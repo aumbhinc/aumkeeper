@@ -83,6 +83,10 @@ type Setup struct {
 	OpenRoles []string
 	// PerDay is the rounds an average day will have once drafts are on.
 	PerDay float64
+	// Site is where the store is and what it has. Ask is what the library
+	// could not settle for that place.
+	Site routines.Site
+	Ask  []string
 	// Missing are the facts the owner must give before approving.
 	Missing []error
 }
@@ -96,6 +100,12 @@ func (s *RoutineService) Setup(ctx context.Context, acct domain.Account) (Setup,
 	var err error
 	if out.Settings, err = s.repo.Settings(ctx, acct.Workspace.ID); err != nil {
 		return out, err
+	}
+	if out.Site, err = s.repo.Site(ctx, acct.Workspace.ID); err != nil {
+		return out, err
+	}
+	if plan, err := routines.ForSite(routines.Packages[0].Key, out.Site); err == nil {
+		out.Ask = plan.Ask
 	}
 	if out.Routines, err = s.repo.List(ctx, acct.Workspace.ID); err != nil {
 		return out, err
@@ -200,11 +210,18 @@ func (s *RoutineService) StagePackage(ctx context.Context, acct domain.Account, 
 	if err := manager(acct); err != nil {
 		return 0, err
 	}
-	_, list, err := routines.Load(key)
+	site, err := s.repo.Site(ctx, acct.Workspace.ID)
 	if err != nil {
 		return 0, err
 	}
-	return s.stage(ctx, acct, list)
+	if len(site.Has) == 0 {
+		return 0, RoutineError("First say where the store is and what it has, so you get the right set.")
+	}
+	plan, err := routines.ForSite(key, site)
+	if err != nil {
+		return 0, err
+	}
+	return s.stage(ctx, acct, plan.Routines)
 }
 
 func (s *RoutineService) stage(ctx context.Context, acct domain.Account, list []routines.Template) (int, error) {
@@ -428,19 +445,63 @@ func (s *RoutineService) DiscardDrafts(ctx context.Context, acct domain.Account)
 	return s.repo.DiscardDrafts(ctx, acct.Workspace.ID)
 }
 
+// SaveSite keeps where the store is and what it has.
+func (s *RoutineService) SaveSite(ctx context.Context, acct domain.Account, place string, has []string) error {
+	if err := manager(acct); err != nil {
+		return err
+	}
+	var site routines.Site
+	places, err := routines.Places()
+	if err != nil {
+		return err
+	}
+	if place != "" {
+		i := slices.IndexFunc(places, func(j routines.Jurisdiction) bool { return j.Key == place })
+		if i < 0 {
+			return RoutineError("Choose a place from the list.")
+		}
+		if w := places[i].Within; w != "" {
+			site.Jurisdictions = append(site.Jurisdictions, w)
+		}
+		site.Jurisdictions = append(site.Jurisdictions, place)
+	}
+	for f := range routines.Features {
+		if slices.Contains(has, f) {
+			site.Has = append(site.Has, f)
+		}
+	}
+	slices.Sort(site.Has)
+	if len(site.Has) == 0 {
+		return RoutineError("Tick what the store has.")
+	}
+	return s.repo.SaveSite(ctx, acct.Workspace.ID, site)
+}
+
+// ErrRequired stops someone dropping what a rule or safety asks for by
+// accident. An owner who is sure can still do it: their store, their call.
+var ErrRequired = RoutineError("A rule or people's safety depends on this one. If it really does not apply to your store, tick that you are sure.")
+
 // SetStatus pauses, resumes or removes one routine.
-func (s *RoutineService) SetStatus(ctx context.Context, acct domain.Account, id int, status string) error {
+func (s *RoutineService) SetStatus(ctx context.Context, acct domain.Account, id int, status string, sure bool) error {
 	if err := manager(acct); err != nil {
 		return err
 	}
 	if !slices.Contains([]string{domain.RoutineActive, domain.RoutinePaused, domain.RoutineRemoved}, status) {
 		return ErrInvalidInput
 	}
-	if status == domain.RoutineActive {
-		r, err := s.Routine(ctx, acct, id)
-		if err != nil {
-			return err
+	r, err := s.Routine(ctx, acct, id)
+	if err != nil {
+		return err
+	}
+	if status != domain.RoutineActive && r.Required() {
+		if acct.Role != domain.RoleOwner {
+			return RoutineError("Only the owner can turn off what a rule or people's safety asks for.")
 		}
+		if !sure {
+			return ErrRequired
+		}
+	}
+	if status == domain.RoutineActive {
 		set, err := s.repo.Settings(ctx, acct.Workspace.ID)
 		if err != nil {
 			return err
@@ -616,8 +677,11 @@ func (s *RoutineService) Photo(ctx context.Context, acct domain.Account, id int)
 // round's proof; a photo's value is ignored.
 type RoundInput struct {
 	Values []string
-	Photo  []byte
-	Note   string
+	// Why, for each proof, says it was not possible: nothing cooked yet, the
+	// power is still off. It replaces the value and is flagged.
+	Why   []string
+	Photo []byte
+	Note  string
 	// Broken, if set, says what needs repair and opens a repair task.
 	Broken string
 	// SameAs is the open repair this is about, or 0 for a new problem.
@@ -645,13 +709,24 @@ func (s *RoutineService) Finish(ctx context.Context, acct domain.Account, id int
 			v = tidy(in.Values[i])
 		}
 		rd := domain.Reading{Label: p.Label, Kind: p.Kind}
+		if i < len(in.Why) && tidy(in.Why[i]) != "" && p.Kind != routines.ProofNote {
+			if v != "" || p.Kind == routines.ProofPhoto && len(in.Photo) > 0 {
+				return r, RoutineError("Give the reading or say why it was not possible, not both: " + p.Label + ".")
+			}
+			if rd.Why = tidy(in.Why[i]); utf8.RuneCountInString(rd.Why) > 300 {
+				return r, RoutineError("Keep the reason under 300 characters.")
+			}
+			rd.Out, f.OutOfRange = true, true
+			f.Readings = append(f.Readings, rd)
+			continue
+		}
 		switch p.Kind {
 		case routines.ProofPhoto:
 			if len(in.Photo) == 0 {
 				if r.HasPhoto { // sent back: the earlier photo still counts
 					continue
 				}
-				return r, RoutineError("Add a photo: " + p.Label + ".")
+				return r, RoutineError("Add a photo, or say why it is not possible: " + p.Label + ".")
 			}
 			m, err := CheckUpload(in.Photo)
 			var me *MediaError
@@ -674,7 +749,7 @@ func (s *RoutineService) Finish(ctx context.Context, acct domain.Account, id int
 		default:
 			n, err := strconv.ParseFloat(strings.ReplaceAll(strings.TrimPrefix(v, "$"), ",", ""), 64)
 			if err != nil || math.IsNaN(n) || math.Abs(n) > 1e9 {
-				return r, RoutineError("Enter a number: " + p.Label + ".")
+				return r, RoutineError("Enter a number, or say why it is not possible: " + p.Label + ".")
 			}
 			rd.Value, rd.Out = &n, p.OutOfRange(n)
 			f.OutOfRange = f.OutOfRange || rd.Out
@@ -721,6 +796,9 @@ func (s *RoutineService) CanRecord(r domain.Round) bool {
 	return r.Status == domain.RoundOpen || r.Status == domain.RoundMissed && r.DueAt.After(s.now().Add(-time.Hour))
 }
 
+// Emergencies can be reported with one tap and no typing.
+var Emergencies = []string{"fire", "gas_smell", "incident", "fuel_spill", "hazard"}
+
 // Report starts the routines for something that just happened. A broken
 // piece of equipment also opens its repair at once, so it waits for nobody.
 func (s *RoutineService) Report(ctx context.Context, acct domain.Account, event, what, token string) (int, error) {
@@ -728,6 +806,9 @@ func (s *RoutineService) Report(ctx context.Context, acct domain.Account, event,
 		return 0, ErrNoWorkspace
 	}
 	what = tidy(what)
+	if what == "" && slices.Contains(Emergencies, event) {
+		what = "Reported with one tap. Details to follow." // steps first, typing later
+	}
 	if what == "" || utf8.RuneCountInString(what) > 1000 {
 		return 0, ErrReportText
 	}
@@ -892,4 +973,32 @@ func (s *RoutineService) Events(ctx context.Context, acct domain.Account) ([]str
 		}
 	}
 	return out, nil
+}
+
+// PlanWorkload estimates each shift's work for a crew, and suggests quieter
+// times for what does not fit. It uses what runs and what is staged.
+func (s *RoutineService) PlanWorkload(ctx context.Context, acct domain.Account, crews []routines.Crew, free float64) ([]routines.ShiftLoad, []routines.Move, error) {
+	setup, err := s.Setup(ctx, acct)
+	if err != nil {
+		return nil, nil, err
+	}
+	if len(setup.Missing) > 0 {
+		return nil, nil, RoutineError("Before planning: " + errors.Join(setup.Missing...).Error() + ".")
+	}
+	var list []routines.Template
+	for _, r := range setup.Routines {
+		if r.Status == domain.RoutineActive || r.Status == domain.RoutineDraft && !r.StartsPaused {
+			list = append(list, r.Template)
+		}
+	}
+	loc, as := config.BusinessLocation(ctx, s.loc), routines.Assumptions{FreeShare: free}
+	loads, err := routines.Workload(list, setup.Settings, crews, s.Now(ctx), 28, loc, as)
+	if errors.Is(err, routines.ErrNoShifts) {
+		return nil, nil, RoutineError("Before planning: " + err.Error() + ".")
+	}
+	if err != nil {
+		return nil, nil, err
+	}
+	_, moves, err := routines.Suggest(list, setup.Settings, crews, s.Now(ctx), loc, as)
+	return loads, moves, err
 }

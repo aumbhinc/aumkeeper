@@ -1,0 +1,10 @@
+ALTER TABLE routine_settings DROP COLUMN IF EXISTS last_summary_on;
+ALTER TABLE routine_settings DROP COLUMN IF EXISTS features;
+ALTER TABLE routine_settings DROP COLUMN IF EXISTS jurisdictions;
+ALTER TABLE routine_rounds DROP COLUMN IF EXISTS qualified;
+ALTER TABLE routine_rounds DROP COLUMN IF EXISTS basis;
+ALTER TABLE routines DROP COLUMN IF EXISTS qualified;
+ALTER TABLE routines DROP COLUMN IF EXISTS people;
+ALTER TABLE routines DROP COLUMN IF EXISTS away;
+ALTER TABLE routines DROP COLUMN IF EXISTS minutes;
+ALTER TABLE routines DROP COLUMN IF EXISTS basis;

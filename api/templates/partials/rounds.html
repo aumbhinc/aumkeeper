@@ -21,6 +21,12 @@
 .rd-hint{font-size:14px;font-weight:400;color:var(--text-muted);margin:0}
 .rd-steps{margin:12px 0;padding-left:22px;display:grid;gap:8px;line-height:1.45}
 .rd-more summary{min-height:44px;display:flex;align-items:center;font-weight:600;cursor:pointer}
+.rd-em-h{font-size:15px;margin:16px 0 8px}
+.rd-em{display:grid;grid-template-columns:repeat(auto-fit,minmax(150px,1fr));gap:8px}
+.rd-em form{margin:0}
+.rd-em-b{width:100%;min-height:52px;white-space:normal;background:var(--problem-soft);color:var(--problem)}
+.rd-tag.need{background:var(--action-soft);color:var(--action)}
+.rd-why summary{min-height:44px;display:flex;align-items:center;font-size:15px;color:var(--action);cursor:pointer}
 .rd-sec{margin-top:16px}
 .rd-sec h2{font-size:18px;margin:0 0 8px}
 </style>
@@ -31,6 +37,12 @@
 <section class="card md-section" id="rounds" aria-labelledby="h-rounds">
   <h2 id="h-rounds">Due now{{ with .Rounds }} ({{ len . }}){{ end }}</h2>
   {{ if .Rounds }}{{ template "round_rows" .Rounds }}{{ else }}<p class="empty">Nothing due right now.</p>{{ end }}
+  {{ if .Emergencies }}
+  <h3 class="rd-em-h">Emergency? Tap once for what to do</h3>
+  <div class="rd-em">{{ $tok := .ReportToken }}{{ range $i, $e := .Emergencies }}
+    <form method="POST" action="/rounds/report"><input type="hidden" name="token" value="{{ $tok }}{{ $i }}"><input type="hidden" name="event" value="{{ $e.Value }}"><button class="btn rd-em-b" type="submit">{{ $e.Label }}</button></form>{{ end }}
+  </div>
+  {{ end }}
   {{ if .Events }}
   <details class="rd-more"{{ if not .Rounds }} open{{ end }}>
     <summary>Report something that just happened</summary>

@@ -292,8 +292,9 @@ func screenshotScreens(base string, publicRoutes []string) []screen {
 
 		// Owner, with data.
 		{Name: "owner-routines", Group: "owner", As: "owner", Path: "/routines", Heading: "Routines", Note: "A new set waiting for the owner, above the ones running."},
+		{Name: "owner-routine-workload", Group: "owner", As: "owner", Path: "/routines/workload?plan=1&c0=1&k0=1&c1=1&k1=1&c2=1", Heading: "Can your crew"},
 		{Name: "owner-routine-report", Group: "owner", As: "owner", Path: "/routines/report?range=day", Heading: "Daily summary"},
-		{Name: "owner-round", Group: "owner", As: "owner", Path: "/rounds/9001", Heading: "Chicken cooked"},
+		{Name: "owner-round", Group: "owner", As: "owner", Path: "/rounds/9001", Heading: "Hourly chicken"},
 		{Name: "owner-dashboard", Group: "owner", As: "owner", Path: "/dashboard", Heading: "Good"},
 		{Name: "owner-products", Group: "owner", As: "owner", Path: "/products", Heading: "products"},
 		{Name: "owner-orders", Group: "owner", As: "owner", Path: "/orders", Heading: "orders"},
@@ -477,6 +478,7 @@ func seedRoutines(t *testing.T, ctx context.Context, pool *pgxpool.Pool, owner d
 	repo := repository.NewRoutineRepository(repos)
 	svc := services.NewRoutineService(repo, services.NewTaskService(repository.NewTaskRepository(repos)), nil).WithClock(clock)
 	must(svc.SaveSettings(ctx, owner, "06:00, 14:00, 22:00", "00:00", "00:00"))
+	must(svc.SaveSite(ctx, owner, "us-la", []string{"kitchen", "fryer", "hood", "cold_food", "fuel", "tanks", "tobacco"}))
 	_, err := svc.StagePackage(ctx, owner, "restaurant")
 	must(err)
 	_, err = svc.Approve(ctx, owner, math.MaxInt32)
@@ -490,12 +492,12 @@ func seedRoutines(t *testing.T, ctx context.Context, pool *pgxpool.Pool, owner d
 			continue
 		}
 		var id int
-		must(pool.QueryRow(ctx, `SELECT id FROM routine_rounds WHERE title LIKE 'Chicken cooked%' AND status = 'open'`).Scan(&id))
+		must(pool.QueryRow(ctx, `SELECT id FROM routine_rounds WHERE title LIKE 'Hourly chicken%' AND status = 'open'`).Scan(&id))
 		_, err = svc.Finish(ctx, owner, id, services.RoundInput{Values: []string{"158.5"}, Broken: "Left fryer is slow to heat"})
 		must(err)
 	}
 	// A fixed address for the picture of one round.
-	_, err = pool.Exec(ctx, `UPDATE routine_rounds SET id = 9001 WHERE title LIKE 'Chicken cooked%' AND status = 'open'`)
+	_, err = pool.Exec(ctx, `UPDATE routine_rounds SET id = 9001 WHERE title LIKE 'Hourly chicken%' AND status = 'open'`)
 	must(err)
 	_, err = svc.StagePackage(ctx, owner, "gas-station-24h")
 	must(err)

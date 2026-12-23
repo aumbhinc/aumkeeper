@@ -58,7 +58,7 @@
   <section class="card">
     <h1>Routines</h1>
     <p class="rt-lead">Work that comes back by the clock, the shift or an event. People see what is due in My Day, and you see what was done.</p>
-    <div class="rt-acts"><a class="btn" href="/routines/report">Shift handover and summaries</a></div>
+    <div class="rt-acts"><a class="btn" href="/routines/report">Shift handover and summaries</a><a class="btn" href="/routines/workload">Can your crew do it?</a></div>
   </section>
 
   <section class="card rd-sec" id="times">
@@ -74,11 +74,25 @@
     </form>
   </section>
 
+  <section class="card rd-sec" id="site">
+    <details class="rd-more"{{ if not .HasSite }} open{{ end }}>
+      <summary><h2 style="margin:0">Your store</h2></summary>
+      <form class="rd-form" method="POST" action="/routines/site">
+        <label>Where is it?<select name="place"><option value="">My state is not listed yet</option>{{ range .Places }}<option value="{{ .Value }}"{{ if .On }} selected{{ end }}>{{ .Label }}</option>{{ end }}</select><span class="rd-hint">Inside or outside city limits matters: alcohol rules differ. If yours is not listed you get the federal rules only, so ask your state and city what else applies.</span></label>
+        <fieldset style="border:0;padding:0;margin:0"><legend style="font-weight:600">What does it have?</legend>
+          <div class="rt-two" style="gap:0 12px">{{ range .Features }}<label class="rd-check"><input type="checkbox" name="has" value="{{ .Value }}"{{ if .On }} checked{{ end }}> {{ .Label }}</label>{{ end }}</div></fieldset>
+        <button class="btn btn-primary" type="submit">Save store</button>
+      </form>
+    </details>
+    {{ if and .HasSite .Ask }}<details class="rd-more"><summary>Rules to confirm for your place ({{ len .Ask }})</summary><ul>{{ range .Ask }}<li>{{ . }}</li>{{ end }}</ul></details>{{ end }}
+  </section>
+
   {{ if .Drafts }}
   <section class="card rd-sec" id="review">
     <h2>Waiting for the owner: {{ .DraftCount }} routines</h2>
     <p>Nothing here is running. Read them, change what doesn't fit, and remove what you don't need.</p>
-    <p>With everything on, your team will have about <b>{{ .PerDay }} rounds a day</b> between them.</p>
+    <p>With everything on, your team will have about <b>{{ .PerDay }} rounds a day</b> between them. <a href="/routines/workload">Check that against your crew</a></p>
+    <p>{{ .RequiredCount }} are required by a rule, a safety standard or to protect people. The rest are recommended.</p>
     {{ range .Missing }}<p class="rt-confirm">{{ . }} <a href="#times">Add them above</a></p>{{ end }}
     {{ with .OpenRoles }}<p class="rt-confirm">Nobody on your staff list has these jobs yet: {{ range $i, $r := . }}{{ if $i }}, {{ end }}{{ $r }}{{ end }}. Until someone does, those rounds go to everyone on shift.</p>{{ end }}
     <div class="rt-acts">
@@ -131,18 +145,20 @@
   {{ range .Rows }}
   <details class="rt-item" id="routine-{{ .ID }}">
     <summary><b>{{ .Title }}</b>{{ if eq .Status "paused" }} <span class="rd-tag">Paused</span>{{ end }}{{ if and (eq .Status "draft") .StartsPaused }} <span class="rd-tag">Starts off</span>{{ end }}{{ if eq .Priority "critical" }} <span class="rd-tag bad">Critical</span>{{ end }}
+      <span class="rd-tag{{ if .Required }} need{{ end }}">{{ .Basis }}</span>
       <span class="rd-meta">{{ .HowOften }} · {{ .Who }}{{ with .Location }} · {{ . }}{{ end }}</span></summary>
     <ol class="rd-steps">{{ range .Steps }}<li>{{ . }}</li>{{ end }}</ol>
     {{ with .Proof }}<p class="rd-meta">They record: {{ range $i, $p := . }}{{ if $i }}; {{ end }}{{ $p }}{{ end }}</p>{{ end }}
     {{ if .Approval }}<p class="rd-meta">A manager checks it when it's done.</p>{{ end }}
     {{ with .Source }}<p class="rd-meta">Based on: {{ . }}</p>{{ end }}
+    {{ with .Qualified }}<p class="rd-meta">Who may do it: {{ . }}</p>{{ end }}
     {{ with .Confirm }}<p class="rt-confirm">Check first: {{ . }}</p>{{ end }}
     {{ with .Next }}<p class="rd-meta">Next: {{ . }}</p>{{ end }}
     <div class="rt-acts">
       <a class="btn" href="/routines/{{ .ID }}/edit" aria-label="Edit {{ .Title }}">Edit</a>
-      {{ if .CanStop }}<form method="POST" action="/routines/{{ .ID }}/status"><input type="hidden" name="status" value="paused"><button class="btn" type="submit" aria-label="Pause {{ .Title }}">Pause</button></form>{{ end }}
+      {{ if .CanStop }}<form method="POST" action="/routines/{{ .ID }}/status"><input type="hidden" name="status" value="paused">{{ if .Required }}<label class="rd-check"><input type="checkbox" name="sure" value="1" required> It does not apply to my store</label>{{ end }}<button class="btn" type="submit" aria-label="Pause {{ .Title }}">Pause</button></form>{{ end }}
       {{ if .CanResume }}<form method="POST" action="/routines/{{ .ID }}/status"><input type="hidden" name="status" value="active"><button class="btn" type="submit" aria-label="Turn on {{ .Title }}">Turn on</button></form>{{ end }}
-      <form method="POST" action="/routines/{{ .ID }}/status" onsubmit="return confirm('Remove this routine? Its past rounds are kept.')"><input type="hidden" name="status" value="removed"><button class="btn" type="submit" aria-label="Remove {{ .Title }}">Remove</button></form>
+      <form method="POST" action="/routines/{{ .ID }}/status" onsubmit="return confirm('Remove this routine? Its past rounds are kept.')"><input type="hidden" name="status" value="removed">{{ if .Required }}<label class="rd-check"><input type="checkbox" name="sure" value="1" required> It does not apply to my store</label>{{ end }}<button class="btn" type="submit" aria-label="Remove {{ .Title }}">Remove</button></form>
     </div>
   </details>
   {{ end }}

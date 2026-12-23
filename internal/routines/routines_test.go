@@ -263,7 +263,7 @@ func TestPackages(t *testing.T) {
 		if p := byKey["chicken-cook"].Proof[0]; !p.OutOfRange(164.9) || p.OutOfRange(165) {
 			t.Error("chicken limit is not 165°F")
 		}
-		if p := byKey["hot-holding"].Proof[0]; !p.OutOfRange(134.9) || p.OutOfRange(135) {
+		if p := byKey["kitchen-temps"].Proof[0]; !p.OutOfRange(134.9) || p.OutOfRange(135) {
 			t.Error("hot holding limit is not 135°F")
 		}
 		if p := byKey["cooler-temps"].Proof[0]; !p.OutOfRange(41.1) || p.OutOfRange(41) {

@@ -40,7 +40,10 @@ type Reading struct {
 	Kind  string   `json:"kind"`
 	Value *float64 `json:"value,omitempty"`
 	Text  string   `json:"text,omitempty"`
-	Out   bool     `json:"out,omitempty"` // outside its limits
+	Out   bool     `json:"out,omitempty"` // outside its limits, or not possible
+	// Why it could not be read, in the person's words. Then there is no
+	// value: a made-up reading is worse than none.
+	Why string `json:"why,omitempty"`
 }
 
 // Round is one time a routine came due.
@@ -55,6 +58,7 @@ type Round struct {
 	Proof                             []routines.Proof
 	Approval                          bool
 	Report                            string
+	Basis, Qualified                  string
 	Status                            string
 	Readings                          []Reading
 	OutOfRange                        bool

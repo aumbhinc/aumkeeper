@@ -1,0 +1,218 @@
+package routines
+
+import (
+	"slices"
+	"strings"
+	"testing"
+	"time"
+)
+
+var everything = func() []string {
+	var out []string
+	for k := range Features {
+		out = append(out, k)
+	}
+	return out
+}()
+
+func find(t *testing.T, list []Template, key string) Template {
+	t.Helper()
+	i := slices.IndexFunc(list, func(x Template) bool { return x.Key == key })
+	if i < 0 {
+		t.Fatalf("no %s", key)
+	}
+	return list[i]
+}
+
+func TestEveryRoutineIsPlannedAndLabelled(t *testing.T) {
+	_, list, err := Load("gas-station-kitchen-24h")
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, x := range list {
+		c := cadence(t, x.Cadence)
+		if c.Unit != OnEvent && x.Minutes == 0 {
+			t.Errorf("%s has no estimate of time", x.Key)
+		}
+		// What a rule asks for is never offered switched off, unless it
+		// applies only to some stores and says so.
+		if x.Off && x.Required() && x.Confirm == "" {
+			t.Errorf("%s is required, off, and does not say when to turn it on", x.Key)
+		}
+		if c.Unit == OnEvent && x.Priority == "critical" && !x.Required() {
+			t.Errorf("%s is an emergency an owner could drop as advice", x.Key)
+		}
+	}
+	// An emergency never sends anyone back for a photo, and people come first.
+	for _, key := range []string{"fire", "gas-smell", "incident", "fuel-spill", "hazard", "equipment-failure", "power-outage", "no-water", "illness"} {
+		x := find(t, list, key)
+		for _, p := range x.Proof {
+			if p.Kind == ProofPhoto {
+				t.Errorf("%s asks for a photo", key)
+			}
+		}
+	}
+	for key, first := range map[string]string{"fire": "everyone out", "gas-smell": "Leave now", "incident": "get away", "fuel-spill": "Move people away", "illness": "911", "hazard": "danger"} {
+		if got := find(t, list, key).Steps[0]; !strings.Contains(got, first) {
+			t.Errorf("%s starts with %q", key, got)
+		}
+	}
+}
+
+func TestForSite(t *testing.T) {
+	base, err := ForSite("gas-station-kitchen-24h", Site{Has: everything})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(base.Ask) == 0 {
+		t.Error("a site with no state is not told its rules are missing")
+	}
+	for key := range must(jurisdictions()) {
+		site := Site{Has: everything, Jurisdictions: []string{"us-la"}}
+		if key != "us-la" {
+			site.Jurisdictions = append(site.Jurisdictions, key)
+		}
+		p, err := ForSite("gas-station-kitchen-24h", site)
+		if err != nil {
+			t.Fatalf("%s: %v", key, err)
+		}
+		for _, x := range base.Routines { // a jurisdiction removes nothing
+			find(t, p.Routines, x.Key)
+		}
+		for _, x := range p.Routines {
+			if x.Basis == BasisLaw && x.Source == "" {
+				t.Errorf("%s: %s names no rule", key, x.Key)
+			}
+		}
+		if len(p.Ask) == 0 {
+			t.Errorf("%s claims nothing is left to check", key)
+		}
+	}
+	// Every change must still name a library routine.
+	_, lib, _ := Load("gas-station-kitchen-24h")
+	added := map[string]bool{}
+	for _, j := range must(jurisdictions()) {
+		for _, a := range j.Add {
+			added[a.Key] = true
+		}
+	}
+	for key, j := range must(jurisdictions()) {
+		for _, c := range j.Change {
+			if !added[c.Key] && !slices.ContainsFunc(lib, func(x Template) bool { return x.Key == c.Key }) {
+				t.Errorf("%s changes %s, which does not exist", key, c.Key)
+			}
+		}
+	}
+
+	la, _ := ForSite("gas-station-kitchen-24h", Site{Has: everything, Jurisdictions: []string{"us-la"}})
+	if x := find(t, la.Routines, "kitchen-temps"); x.Basis != BasisLaw || !strings.Contains(x.Source, "LAC 51") {
+		t.Errorf("Louisiana food temperatures: %s, %s", x.Basis, x.Source)
+	}
+	if x := find(t, base.Routines, "kitchen-temps"); x.Basis != BasisStandard {
+		t.Error("the shared library was changed, or calls the model Food Code law everywhere")
+	}
+	// No alcohol or tanks, no routines for them.
+	small, _ := ForSite("gas-station-kitchen-24h", Site{Has: []string{"kitchen", "fryer"}, Jurisdictions: []string{"us-la", "us-la-bossier-city"}})
+	for _, x := range small.Routines {
+		if x.Key == "alcohol-hours" || x.Key == "ust-30-day" || x.Key == "la-server-permits" {
+			t.Errorf("%s at a site without it", x.Key)
+		}
+	}
+	if _, err := ForSite("restaurant", Site{Jurisdictions: []string{"us-la-bossier-city"}}); err == nil {
+		t.Error("a city without its state")
+	}
+	if p, err := ForSite("restaurant", Site{Jurisdictions: []string{"us-tx"}}); err != nil || !strings.Contains(strings.Join(p.Ask, " "), "us-tx") {
+		t.Errorf("an unknown state should be said, not hidden: %v %v", p.Ask, err)
+	}
+}
+
+func must[T any](v T, err error) T {
+	if err != nil {
+		panic(err)
+	}
+	return v
+}
+
+func TestARuleCannotLoosen(t *testing.T) {
+	x := Template{Key: "x", Title: "X", Category: "store", Department: "store", Role: "Cashier", Priority: "high", Cadence: "every 2 hours", Steps: []string{"a"}}
+	if _, err := (RuleChange{Cadence: "every 4 hours"}).apply(x); err == nil {
+		t.Error("made rarer")
+	}
+	if _, err := (RuleChange{DueMinutes: 200}).apply(x); err == nil {
+		t.Error("made slower")
+	}
+	y, err := (RuleChange{Cadence: "every 1 hours", AddSteps: []string{"b"}}).apply(x)
+	if err != nil || y.Cadence != "every 1 hours" || len(y.Steps) != 2 || len(x.Steps) != 1 {
+		t.Errorf("%+v %v", y, err)
+	}
+}
+
+func TestWorkload(t *testing.T) {
+	set := Settings{ShiftStarts: []int{6 * 60, 14 * 60, 22 * 60}}
+	r := func(key, cad, role string, mins int, edit func(*Template)) Template {
+		x := Template{Key: key, Title: key, Role: role, Cadence: cad, Minutes: mins, Priority: "medium", DueMinutes: 60}
+		if edit != nil {
+			edit(&x)
+		}
+		return x
+	}
+	crews := func(night map[string]int) []Crew {
+		return []Crew{{0, map[string]int{"Cashier": 1, "Shift lead": 1}}, {1, map[string]int{"Cashier": 1, "Shift lead": 1}}, {2, night}}
+	}
+	run := func(list []Template, night map[string]int) []ShiftLoad {
+		t.Helper()
+		out, err := Workload(list, set, crews(night), local(t, "2026-12-21 00:00"), 7, chicago, Assumptions{FreeShare: 0.5})
+		if err != nil {
+			t.Fatal(err)
+		}
+		return out
+	}
+	why := func(l ShiftLoad) string {
+		var s []string
+		for _, c := range l.Conflicts {
+			s = append(s, c.Key+": "+c.Why)
+		}
+		return strings.Join(s, "; ")
+	}
+
+	out := run([]Template{r("till", "every 1 hours", "Cashier", 10, nil), r("event", "on fire", "Cashier", 10, nil)}, map[string]int{"Cashier": 1})
+	for i, l := range out {
+		if l.Rounds != 8 || l.Minutes != 80 || len(l.Conflicts) != 0 {
+			t.Errorf("shift %d: %d rounds, %d minutes, %s", i, l.Rounds, l.Minutes, why(l))
+		}
+	}
+	if out[2].Capacity != 240 {
+		t.Errorf("night capacity %d, want half of one person's 8 hours", out[2].Capacity)
+	}
+	// One person cannot leave the counter; with two, one stays.
+	mop := []Template{r("mop", "daily at 02:00", AnyoneOnShift, 35, func(x *Template) { x.Away = true })}
+	if got := why(run(mop, map[string]int{"Cashier": 1})[2]); !strings.Contains(got, "only person away") {
+		t.Errorf("alone: %q", got)
+	}
+	if got := why(run(mop, map[string]int{"Cashier": 2})[2]); got != "" {
+		t.Errorf("two people: %q", got)
+	}
+	two := append(slices.Clone(mop), r("bins", "daily at 02:00", AnyoneOnShift, 35, func(x *Template) { x.Away = true }))
+	if got := why(run(two, map[string]int{"Cashier": 2})[2]); !strings.Contains(got, "no one free") {
+		t.Errorf("both away in the same hour: %q", got)
+	}
+	if got := why(run([]Template{r("safe", "daily at 03:00", "Cashier", 5, func(x *Template) { x.People = 2 })}, map[string]int{"Cashier": 1})[2]); !strings.Contains(got, "needs 2 people") {
+		t.Errorf("two-person job alone: %q", got)
+	}
+	if got := why(run([]Template{r("cook", "daily at 03:00", "Manager", 5, nil)}, map[string]int{"Cashier": 1})[2]); !strings.Contains(got, "nobody on this shift") {
+		t.Errorf("nobody qualified: %q", got)
+	}
+
+	// Suggest moves what may move, and leaves what a rule asks for.
+	law := r("rule", "daily at 02:00", AnyoneOnShift, 20, func(x *Template) { x.Away, x.Basis, x.Source = true, BasisLaw, "a rule" })
+	list, moves, err := Suggest(append(slices.Clone(mop), law), set, crews(map[string]int{"Cashier": 1}), local(t, "2026-12-21 00:00"), chicago, Assumptions{FreeShare: 0.5})
+	if err != nil || len(moves) != 1 || moves[0].Key != "mop" || find(t, list, "rule").Cadence != "daily at 02:00" {
+		t.Fatalf("moves %+v %v", moves, err)
+	}
+	if got := why(run(list[:1], map[string]int{"Cashier": 1})[2]); got != "" {
+		t.Errorf("the suggested time does not work: %q", got)
+	}
+	if _, err := Workload(mop, Settings{}, nil, time.Now(), 1, chicago, Assumptions{FreeShare: 0.5}); err != ErrNoShifts {
+		t.Errorf("no shifts: %v", err)
+	}
+}

@@ -1,0 +1,125 @@
+{
+  "key": "us-la",
+  "name": "Louisiana",
+  "checked": "2026-12-23",
+  "unknown": [
+    "Weighing and measuring inspection of pumps, and the lottery's own retailer rules, were not read. Ask the Department of Agriculture and Forestry and the Louisiana Lottery.",
+    "The fire marshal's list of adopted codes (LAC 55:V.103) names the 2015 Fire Code. Ask your fire inspector how often your hood and ducts must be cleaned.",
+    "Rules were read from published copies dated March 2024 to June 2025. Ask each agency whether anything has changed."
+  ],
+  "change": [
+    {
+      "key": "ust-30-day",
+      "basis": "law",
+      "source": "LAC 33:XI.513: every 30 days",
+      "confirm": "Do the first one within 30 days of your last. After that it comes every 28 days. Louisiana wants a list of what was checked, the result and any repair, kept 3 years."
+    },
+    {
+      "key": "ust-annual",
+      "basis": "law",
+      "source": "LAC 33:XI.513: every 12 months",
+      "add_steps": [
+        "Check under each dispenser and at each tank pump, even where there is no sump",
+        "Keep the record 3 years"
+      ]
+    },
+    {
+      "key": "fuel-annual-tests",
+      "basis": "law",
+      "source": "LAC 33:XI.515 and 40 CFR 280.40: every 12 months",
+      "add_steps": [
+        "Shear valve under every dispenser: anchored, and trips to stop the fuel",
+        "Keep the reports 3 years"
+      ]
+    },
+    {
+      "key": "ust-three-year",
+      "source": "LAC 33:XI.511 and Chapter 6"
+    },
+    {
+      "key": "fuel-spill",
+      "source": "LAC 33:XI.707",
+      "confirm": "Louisiana: an emergency is reported at once, and a suspected leak within 24 hours, to the Department of Environmental Quality. The State Police hazardous materials line is 225-925-6595. Check both numbers and post them by the phone."
+    },
+    {
+      "key": "chicken-cook",
+      "basis": "law",
+      "source": "LAC 51:XXIII.1305; FDA Food Code 3-401.11: poultry to 165°F"
+    },
+    {
+      "key": "kitchen-temps",
+      "basis": "law",
+      "source": "LAC 51:XXIII.1307 and 1309: hot food at 135°F or above, cold food at 41°F or below"
+    },
+    {
+      "key": "roller-grill",
+      "basis": "law",
+      "source": "LAC 51:XXIII.1307: hot food at 135°F or above"
+    },
+    {
+      "key": "cooler-temps",
+      "basis": "law",
+      "source": "LAC 51:XXIII.1309: cold food at 41°F or below"
+    },
+    {
+      "key": "cooling-log",
+      "basis": "law",
+      "source": "LAC 51:XXIII.1311: 135°F to 70°F within 2 hours"
+    },
+    {
+      "key": "cooling-final",
+      "basis": "law",
+      "source": "LAC 51:XXIII.1311: then 41°F within 4 more hours"
+    },
+    {
+      "key": "food-certificates",
+      "basis": "law",
+      "source": "R.S. 40:5.5 and LAC 51:XXIII.305",
+      "confirm": "Louisiana: one owner or employee at each store must hold the state food safety certificate, the one with the gold seal. It is renewed every 5 years and must be on display."
+    },
+    {
+      "key": "hood-suppression",
+      "basis": "law",
+      "source": "LAC 55:V.3059: every 6 months, by a firm the fire marshal has endorsed"
+    },
+    {
+      "key": "extinguisher-annual",
+      "basis": "law",
+      "source": "LAC 55:V.3059 and OSHA 29 CFR 1910.157(e): every year, by an endorsed firm"
+    }
+  ],
+  "add": [
+    {
+      "key": "la-server-permits",
+      "title": "Alcohol and tobacco seller permits are current",
+      "category": "compliance",
+      "department": "management",
+      "role": "Manager",
+      "location": "Office",
+      "priority": "critical",
+      "cadence": "every 4 weeks on wed at 11:00",
+      "due_minutes": 2880,
+      "steps": [
+        "List everyone who sells alcohol or tobacco",
+        "New sellers: responsible vendor course done and permit received within 45 days of starting",
+        "Check each permit's end date. They last 4 years",
+        "Nobody without a valid permit, or inside their first 45 days, sells these products",
+        "Keep the training records",
+        "Check the signs about no sales to minors are up"
+      ],
+      "proof": [
+        {
+          "kind": "note",
+          "label": "Who is due next, and by when"
+        }
+      ],
+      "basis": "law",
+      "minutes": 15,
+      "needs": [
+        "tobacco"
+      ],
+      "source": "R.S. 26:934; Louisiana Alcohol and Tobacco Control: permit within 45 days, valid 4 years",
+      "confirm": "Your city or parish may also want its own employee card before the first day."
+    }
+  ]
+}

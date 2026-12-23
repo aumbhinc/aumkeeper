@@ -7,14 +7,32 @@
     "role": "anyone on shift",
     "location": "Store",
     "priority": "high",
-    "cadence": "every 1 hours",
+    "cadence": "every 1 hours 06:00-22:00",
     "steps": [
-      "Restrooms: clean, stocked, dry floor, working lock and light",
       "Floor and entrance: dry, clear, no trip hazards",
-      "Coffee, fountain and condiment area: wiped and stocked",
+      "Restrooms: clean, stocked, dry floor, working lock and light",
+      "Coffee, fountain and condiments: wiped, stocked and fresh. Throw out coffee past its hold time",
       "Bins: empty if over three quarters full",
       "Face up the busiest shelves"
-    ]
+    ],
+    "minutes": 10
+  },
+  {
+    "key": "store-round-night",
+    "title": "Night store and restroom round",
+    "category": "store",
+    "department": "store",
+    "role": "anyone on shift",
+    "location": "Store",
+    "priority": "high",
+    "cadence": "every 2 hours 22:00-06:00",
+    "steps": [
+      "Floor and entrance: dry, clear, no trip hazards",
+      "Restrooms: clean, stocked, working lock and light. If you are alone, go only when the store is empty",
+      "Coffee and condiments wiped and stocked",
+      "Bins: empty if over three quarters full, and keep the bags inside until daylight"
+    ],
+    "minutes": 10
   },
   {
     "key": "coffee-fresh",
@@ -30,7 +48,9 @@
       "Throw out old coffee and brew fresh",
       "Refill cups, lids, sugar and cream"
     ],
-    "confirm": "Use the hold time from your coffee supplier."
+    "off": true,
+    "confirm": "The store round already covers coffee. Turn this on for a busy coffee bar, with your supplier's hold time.",
+    "minutes": 4
   },
   {
     "key": "cooler-temps",
@@ -40,12 +60,14 @@
     "role": "Shift lead",
     "location": "Coolers",
     "priority": "critical",
-    "cadence": "shift start",
+    "cadence": "every 4 hours",
     "due_minutes": 60,
     "steps": [
       "Read the thermometer in the walk-in, reach-ins and open cases",
       "Record the warmest cooler and the warmest freezer",
-      "If a cooler is above 41°F, check the food itself with a probe, move safe food and call the manager"
+      "A cooler above 41°F: probe the food itself",
+      "Food above 41°F: do not sell it. Throw it out if it was above 41°F for 4 hours, or nobody knows how long",
+      "Move safe food to a working cooler and report broken equipment"
     ],
     "proof": [
       {
@@ -60,7 +82,41 @@
       }
     ],
     "source": "FDA Food Code 3-501.16: hold cold food at 41°F or below",
-    "confirm": "Food must stay frozen in the freezer. 10°F is a starting alarm level; use your equipment's setting."
+    "confirm": "Food must stay frozen in the freezer. 10°F is a starting alarm level; use your equipment's setting.",
+    "basis": "standard",
+    "minutes": 6,
+    "needs": [
+      "cold_food"
+    ]
+  },
+  {
+    "key": "roller-grill",
+    "title": "Hot food in the store at 135°F or above",
+    "category": "food_safety",
+    "department": "store",
+    "role": "Cashier",
+    "location": "Store",
+    "priority": "critical",
+    "cadence": "every 2 hours 06:00-22:00",
+    "due_minutes": 60,
+    "steps": [
+      "Clean and sanitize the probe before each food, always between raw chicken and ready-to-eat food",
+      "Probe one of each item on the roller grill and in the hot case",
+      "Record the coolest",
+      "Below 135°F: take it off sale. Throw it out unless it was 135°F or above at the last check, 2 hours ago or less"
+    ],
+    "proof": [
+      {
+        "kind": "temperature",
+        "label": "Coolest item",
+        "min": 135
+      }
+    ],
+    "off": true,
+    "source": "FDA Food Code 3-501.16",
+    "confirm": "Turn this on if you sell hot food outside the chicken kitchen, such as a roller grill.",
+    "basis": "standard",
+    "minutes": 4
   },
   {
     "key": "cooler-stock",
@@ -77,6 +133,11 @@
       "Move older dates to the front",
       "Pull damaged or out-of-date items",
       "Close the walk-in door"
+    ],
+    "minutes": 45,
+    "away": true,
+    "needs": [
+      "cold_food"
     ]
   },
   {
@@ -100,7 +161,8 @@
         "label": "Items pulled",
         "min": 0
       }
-    ]
+    ],
+    "minutes": 15
   },
   {
     "key": "aisle-dates",
@@ -122,7 +184,8 @@
         "kind": "note",
         "label": "Aisle done and items pulled"
       }
-    ]
+    ],
+    "minutes": 25
   },
   {
     "key": "floor-care",
@@ -139,7 +202,9 @@
       "Sweep, then mop in sections so customers have a dry path",
       "Clean mats and the entrance glass",
       "Take signs in when dry"
-    ]
+    ],
+    "minutes": 40,
+    "away": true
   },
   {
     "key": "restroom-deep",
@@ -152,6 +217,7 @@
     "cadence": "daily at 03:00",
     "due_minutes": 180,
     "steps": [
+      "Needle or blood: stop, close the room and tell the manager",
       "Close one restroom at a time",
       "Wear gloves and never mix cleaning products",
       "Scrub toilets, sinks, walls and floor",
@@ -163,7 +229,9 @@
         "kind": "photo",
         "label": "Finished restroom"
       }
-    ]
+    ],
+    "minutes": 35,
+    "away": true
   },
   {
     "key": "beverage-clean",
@@ -176,27 +244,32 @@
     "cadence": "daily at 01:00",
     "due_minutes": 240,
     "steps": [
+      "Unplug it and let hot parts cool",
       "Take off nozzles and diffusers",
       "Wash, rinse, sanitize and air dry them",
       "Wipe the machine and drip trays",
       "Put it back together and test"
     ],
-    "confirm": "If one person works nights, move some cleaning to a shift with two. Follow each machine's own cleaning instructions."
+    "confirm": "If one person works nights, move some cleaning to a shift with two. Follow each machine's own cleaning instructions.",
+    "minutes": 35,
+    "away": true
   },
   {
     "key": "ice-machine",
     "title": "Clean and sanitize the ice machine",
     "category": "cleaning",
     "department": "store",
-    "role": "Manager",
+    "role": "Shift lead",
     "location": "Ice machine",
     "priority": "high",
-    "cadence": "monthly on day 5 at 02:00",
+    "cadence": "monthly on day 5 at 10:00",
     "due_minutes": 4320,
     "steps": [
-      "Turn it off and throw out the ice",
-      "Clean and sanitize the bin, scoop and parts the manual names",
-      "Check the filter date",
+      "Turn it off, unplug it and throw out the ice",
+      "Wear gloves and eye protection. Never mix cleaner and sanitizer",
+      "Clean the bin, scoop and parts the manual names",
+      "Rinse as the manual says between cleaner and sanitizer",
+      "Sanitize and check the filter date",
       "Throw out the first batch"
     ],
     "proof": [
@@ -205,7 +278,12 @@
         "label": "Clean bin"
       }
     ],
-    "confirm": "Use the schedule in the manual if it is shorter."
+    "confirm": "Use the schedule in the manual if it is shorter.",
+    "minutes": 75,
+    "away": true,
+    "needs": [
+      "ice_machine"
+    ]
   },
   {
     "key": "trash-dumpster",
@@ -217,12 +295,15 @@
     "priority": "medium",
     "cadence": "shift end",
     "steps": [
+      "Alone at night: leave the trash inside for the next shift",
       "Empty store, kitchen and restroom bins",
       "Break down boxes",
       "Close the dumpster lid and gate",
       "Pick up around it",
       "Look for signs of pests"
-    ]
+    ],
+    "minutes": 12,
+    "away": true
   },
   {
     "key": "age-check",
@@ -241,7 +322,12 @@
       "Check the register's age prompt works"
     ],
     "source": "FDA tobacco retailer rules (21 CFR 1140)",
-    "confirm": "Add your state's alcohol, lottery and vape rules."
+    "confirm": "Add your state's alcohol, lottery and vape rules.",
+    "basis": "law",
+    "minutes": 3,
+    "needs": [
+      "tobacco"
+    ]
   },
   {
     "key": "weekly-store-walk",
@@ -264,7 +350,8 @@
         "kind": "note",
         "label": "Three things to fix"
       }
-    ]
+    ],
+    "minutes": 30
   },
   {
     "key": "lottery-count",
@@ -289,7 +376,11 @@
         "max": 0
       }
     ],
-    "confirm": "Turn off if you do not sell lottery."
+    "confirm": "Turn off if you do not sell lottery.",
+    "minutes": 12,
+    "needs": [
+      "lottery"
+    ]
   },
   {
     "key": "online-ready",
@@ -307,7 +398,11 @@
       "Make sure someone is named to watch for new orders"
     ],
     "off": true,
-    "confirm": "Turn on once your online store is live."
+    "confirm": "Turn on once your online store is live.",
+    "minutes": 3,
+    "needs": [
+      "online"
+    ]
   },
   {
     "key": "online-queue",
@@ -324,7 +419,11 @@
       "Move ready orders to the pickup spot"
     ],
     "off": true,
-    "confirm": "New orders already make their own task. Turn this on only if orders are being missed."
+    "confirm": "New orders already make their own task. Turn this on only if orders are being missed.",
+    "minutes": 2,
+    "needs": [
+      "online"
+    ]
   },
   {
     "key": "online-review",
@@ -347,7 +446,11 @@
       }
     ],
     "off": true,
-    "confirm": "Turn on once your online store is live."
+    "confirm": "Turn on once your online store is live.",
+    "minutes": 20,
+    "needs": [
+      "online"
+    ]
   },
   {
     "key": "vendor-delivery",
@@ -388,7 +491,8 @@
     "cadence": "on cold_delivery",
     "due_minutes": 30,
     "steps": [
-      "Probe cold food before signing: refuse it above 41°F, or if frozen food has thawed",
+      "Probe between packs before signing. Do not pierce them",
+      "Refuse cold food above 41°F, and frozen food that has thawed",
       "Check the invoice against your order and count cases",
       "Put cold and frozen food away first",
       "Write shortages and refusals on the invoice",
@@ -411,7 +515,11 @@
     ],
     "approval": true,
     "source": "FDA Food Code 3-202.11",
-    "confirm": "Some foods, such as milk and eggs, may have a different receiving limit in your state."
+    "confirm": "Some foods, such as milk and eggs, may have a different receiving limit in your state.",
+    "basis": "standard",
+    "needs": [
+      "cold_food"
+    ]
   },
   {
     "key": "low-stock",
@@ -459,6 +567,11 @@
         "min": 0,
         "max": 0
       }
+    ],
+    "minutes": 20,
+    "away": true,
+    "needs": [
+      "tobacco"
     ]
   },
   {
@@ -482,7 +595,8 @@
         "label": "Orders placed"
       }
     ],
-    "confirm": "Set the day to match your suppliers."
+    "confirm": "Set the day to match your suppliers.",
+    "minutes": 60
   },
   {
     "key": "cycle-count",
@@ -503,7 +617,9 @@
         "kind": "note",
         "label": "Section and value of the difference"
       }
-    ]
+    ],
+    "minutes": 45,
+    "away": true
   },
   {
     "key": "inventory-full",
@@ -527,6 +643,9 @@
         "label": "Total and largest differences"
       }
     ],
-    "approval": true
+    "approval": true,
+    "minutes": 300,
+    "away": true,
+    "people": 2
   }
 ]

@@ -3281,6 +3281,29 @@
       "status": "blocked:no-typed-tool",
       "tool": "",
       "autonomy": "none"
+    },
+    {
+      "key": "POST /routines/site",
+      "surface": "form",
+      "route": "POST /routines/site",
+      "job": "team-operations",
+      "service": "services.RoutineService",
+      "permission": "owner-admin",
+      "status": "blocked:no-typed-tool",
+      "tool": "",
+      "autonomy": "none"
+    },
+    {
+      "key": "GET /routines/workload",
+      "surface": "form",
+      "route": "GET /routines/workload",
+      "job": "team-operations",
+      "service": "services.RoutineService",
+      "permission": "owner-admin",
+      "status": "blocked:no-typed-tool",
+      "tool": "",
+      "autonomy": "none",
+      "note": "Routines (#1405): compares planned work with a crew the owner types. It changes nothing."
     }
   ]
 }

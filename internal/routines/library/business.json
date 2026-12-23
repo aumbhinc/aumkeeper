@@ -20,7 +20,8 @@
         "label": "Opening cash in dollars",
         "min": 0
       }
-    ]
+    ],
+    "minutes": 6
   },
   {
     "key": "drawer-end",
@@ -36,7 +37,7 @@
       "Count cash out of customers' sight",
       "Match cash, card and other payments with the register report",
       "Enter the count as it is, even when it is short or over",
-      "Drop the money in the safe with a witness"
+      "Drop the money in the safe with a witness or on camera"
     ],
     "proof": [
       {
@@ -51,7 +52,8 @@
       }
     ],
     "approval": true,
-    "confirm": "Choose the difference you accept. It starts at $5."
+    "confirm": "Choose the difference you accept. It starts at $5.",
+    "minutes": 15
   },
   {
     "key": "safe-drop",
@@ -61,13 +63,14 @@
     "role": "Cashier",
     "location": "Counter",
     "priority": "high",
-    "cadence": "every 2 hours",
+    "cadence": "every 4 hours",
     "steps": [
-      "If the drawer is over the limit, take out the extra",
+      "Any time the drawer is over the limit, drop the extra. Do not wait for this check",
       "Drop it in the safe and record it",
       "Never count cash in front of customers"
     ],
-    "confirm": "Set your drawer limit."
+    "confirm": "Set your drawer limit.",
+    "minutes": 3
   },
   {
     "key": "bank-deposit",
@@ -96,7 +99,10 @@
         "label": "Deposit slip, account number covered"
       }
     ],
-    "approval": true
+    "approval": true,
+    "minutes": 25,
+    "away": true,
+    "people": 2
   },
   {
     "key": "daily-books",
@@ -120,7 +126,8 @@
         "kind": "note",
         "label": "One thing to act on"
       }
-    ]
+    ],
+    "minutes": 25
   },
   {
     "key": "handover",
@@ -144,7 +151,8 @@
         "kind": "note",
         "label": "What the next shift needs to know"
       }
-    ]
+    ],
+    "minutes": 15
   },
   {
     "key": "shift-ready",
@@ -161,8 +169,11 @@
       "Cover any gap or call the manager",
       "Read the last shift's handover",
       "Give each person their area",
-      "Check uniforms, name tags and that nobody is working sick"
-    ]
+      "Nobody works sick",
+      "Every register works with paper and change",
+      "A second person is ready when three people are waiting"
+    ],
+    "minutes": 8
   },
   {
     "key": "schedule-publish",
@@ -179,7 +190,8 @@
       "Compare planned hours with expected sales",
       "Publish it so staff see it in My Day"
     ],
-    "confirm": "Confirm your minimum staffing for each shift."
+    "confirm": "Confirm your minimum staffing for each shift.",
+    "minutes": 45
   },
   {
     "key": "timesheet-review",
@@ -195,7 +207,8 @@
       "Ask the employee before correcting a punch",
       "Check breaks and overtime",
       "Approve the week"
-    ]
+    ],
+    "minutes": 30
   },
   {
     "key": "staff-one-to-one",
@@ -213,7 +226,8 @@
       "Thank them for one specific thing",
       "Agree one thing to learn",
       "Follow up on training"
-    ]
+    ],
+    "minutes": 120
   },
   {
     "key": "training-refresh",
@@ -236,7 +250,8 @@
         "label": "Who attended and what was covered"
       }
     ],
-    "approval": true
+    "approval": true,
+    "minutes": 60
   },
   {
     "key": "door-lock-check",
@@ -252,7 +267,9 @@
       "Every exit still opens from the inside without a key and nothing blocks it",
       "Check outside lights and look over the lot from inside",
       "Do not go out alone if something feels wrong"
-    ]
+    ],
+    "basis": "safety",
+    "minutes": 5
   },
   {
     "key": "camera-check",
@@ -269,7 +286,8 @@
       "Check it is recording",
       "Check the panic button light and alarm panel",
       "Report a fault"
-    ]
+    ],
+    "minutes": 5
   },
   {
     "key": "incident",
@@ -282,10 +300,11 @@
     "cadence": "on incident",
     "due_minutes": 60,
     "steps": [
-      "Robbery: do what they ask, give the money, and never resist or follow",
-      "When they leave, lock the door and call 911",
-      "Help anyone hurt",
-      "For any threat, fight or injury, call 911 and keep people away",
+      "In danger now: get away or lock yourself in, then call 911",
+      "Robbery: give them what they ask for. Do not resist, argue or follow",
+      "When they have gone, lock the door and call 911",
+      "Anyone hurt: call 911 first, then help. Wear gloves if there is blood",
+      "Theft: do not chase, block or touch the person",
       "Call the manager",
       "Leave the area untouched and save the camera video",
       "Write down only what you saw and heard"
@@ -297,7 +316,8 @@
       }
     ],
     "approval": true,
-    "confirm": "Do not name a suspect as guilty. Keep the record private: police, your insurer, your lawyer and any agency you must report to. Owner: a work-related death must reach OSHA within 8 hours, and a hospital admission, amputation or loss of an eye within 24."
+    "confirm": "Do not name a suspect as guilty. Keep the record private: police, your insurer, your lawyer and any agency you must report to. Owner: a work-related death must reach OSHA within 8 hours, and a hospital admission, amputation or loss of an eye within 24.",
+    "basis": "safety"
   },
   {
     "key": "power-outage",
@@ -314,8 +334,10 @@
       "Fryers and other cooking off at once: the hood has stopped",
       "Keep cooler and freezer doors shut and note the time",
       "Lock the doors to new customers, but keep every exit opening from inside",
+      "Never run a generator indoors or near a door",
       "Probe food before selling when power is back",
-      "Throw out cold food that was above 41°F for more than 4 hours, or if you do not know how long"
+      "Throw out cold food that was above 41°F for 4 hours or more, or if you do not know how long",
+      "Throw out hot food that fell below 135°F, unless the lead knows it was under 4 hours and your manual allows it"
     ],
     "proof": [
       {
@@ -329,7 +351,8 @@
       }
     ],
     "approval": true,
-    "confirm": "Ask your health department what you may keep after an outage."
+    "confirm": "Ask your health department what you may keep after an outage.",
+    "basis": "safety"
   },
   {
     "key": "fire",
@@ -342,11 +365,13 @@
     "cadence": "on fire",
     "due_minutes": 60,
     "steps": [
-      "Get everyone out and call 911 from outside",
-      "Kitchen: pull the hood fire system on your way out if you can reach it safely",
+      "Shout FIRE. Get everyone out now",
+      "Only if it is on your way out and safe: pull the hood fire handle, or press the emergency fuel stop",
+      "Call 911 from outside",
+      "Pump fire: leave the nozzle in the car and back away",
+      "Go to the meeting place. Tell firefighters if anyone is missing",
       "Never put water on a grease or fuel fire",
-      "Use an extinguisher only if you are trained, the fire is small and your way out is clear: Class K for cooking oil",
-      "Fuel: hit the emergency stop if it is safe",
+      "Use an extinguisher only if you are trained, the fire is small and your way out is clear",
       "Do not go back in until the fire service says so",
       "Call the manager"
     ],
@@ -357,7 +382,8 @@
       }
     ],
     "approval": true,
-    "confirm": "Agree a meeting place outside. Do not reopen until the fire service and health department allow it."
+    "confirm": "Agree a meeting place outside. Do not reopen until the fire service and health department allow it.",
+    "basis": "safety"
   },
   {
     "key": "gas-smell",
@@ -370,8 +396,8 @@
     "cadence": "on gas_smell",
     "due_minutes": 60,
     "steps": [
-      "Touch no switches, phones or flames inside",
-      "Get everyone out and away",
+      "Leave now and take everyone with you. Read the rest outside",
+      "On the way out, touch no switches, phones or flames. Do not start a car nearby",
       "Call 911 and the gas company from outside",
       "Keep people and cars back",
       "Go in again only when they say it is safe",
@@ -384,7 +410,8 @@
       }
     ],
     "approval": true,
-    "confirm": "Add your gas company's emergency number."
+    "confirm": "Add your gas company's emergency number.",
+    "basis": "safety"
   },
   {
     "key": "staff-signoff",
@@ -394,7 +421,7 @@
     "role": "Manager",
     "location": "Office",
     "priority": "high",
-    "cadence": "weekly on wed at 14:00",
+    "cadence": "weekly on wed at 11:00",
     "steps": [
       "List anyone who started in the last 30 days",
       "Each one shows you: the emergency fuel stop, robbery and fire steps, extinguishers, age checks and handwashing",
@@ -407,7 +434,36 @@
         "label": "Who was signed off, or nobody new"
       }
     ],
-    "confirm": "Tank rules call this Class C operator training."
+    "confirm": "Tank rules call this Class C operator training.",
+    "basis": "law",
+    "source": "40 CFR 280 Subpart J: tank emergency training before working alone",
+    "minutes": 20
+  },
+  {
+    "key": "hazard",
+    "title": "Something looks unsafe",
+    "category": "security",
+    "department": "store",
+    "role": "anyone on shift",
+    "location": "Store",
+    "priority": "critical",
+    "cadence": "on hazard",
+    "due_minutes": 30,
+    "steps": [
+      "Anyone in danger: move them away, and call 911 if it cannot wait",
+      "Block it off: a cone, a sign or a locked door",
+      "Fix it only if it is simple and safe, such as a wet floor",
+      "Tell the lead what it is and where",
+      "The lead decides what stays closed until it is fixed"
+    ],
+    "proof": [
+      {
+        "kind": "note",
+        "label": "What is unsafe, where, and what you did"
+      }
+    ],
+    "confirm": "Examples: wet floor, blocked exit, broken glass, bare wire, bad lighting, aggressive person.",
+    "basis": "safety"
   },
   {
     "key": "equipment-failure",
@@ -420,24 +476,21 @@
     "cadence": "on equipment_failure",
     "due_minutes": 30,
     "steps": [
-      "Gas smell, fire or heavy smoke: touch no switches, get everyone out and call 911 from outside",
+      "Gas smell, fire or heavy smoke: get everyone out now and call 911 from outside",
       "Do not touch wet or sparking equipment",
       "Otherwise stop using it and switch it off if that is safe",
       "Put an out-of-order sign on it",
-      "Move food if a cooler or warmer failed",
+      "Cooler or warmer failed: probe the food. Keep it only if it is still 41°F or below, or 135°F or above. If not, ask the lead",
       "Say what is broken and what it was doing",
       "The manager calls the repair company"
     ],
     "proof": [
       {
-        "kind": "photo",
-        "label": "The equipment"
-      },
-      {
         "kind": "note",
         "label": "What is broken and since when"
       }
-    ]
+    ],
+    "basis": "safety"
   },
   {
     "key": "safety-walk",
@@ -461,7 +514,10 @@
         "kind": "note",
         "label": "Problems found, or none"
       }
-    ]
+    ],
+    "basis": "safety",
+    "minutes": 25,
+    "away": true
   },
   {
     "key": "extinguisher-monthly",
@@ -476,6 +532,7 @@
       "In place, easy to see and not blocked",
       "Gauge in the green",
       "Pin and seal in place, no damage",
+      "Kitchen hood: the pull handle is clear and its gauge is in the green",
       "Initial and date the tag"
     ],
     "proof": [
@@ -486,7 +543,9 @@
       }
     ],
     "source": "OSHA 29 CFR 1910.157(e): monthly look, yearly service",
-    "confirm": "Your fire marshal may ask for more."
+    "confirm": "Your fire marshal may ask for more.",
+    "basis": "law",
+    "minutes": 15
   },
   {
     "key": "extinguisher-annual",
@@ -511,7 +570,10 @@
     ],
     "approval": true,
     "source": "OSHA 29 CFR 1910.157(e)",
-    "confirm": "Set this to start 30 days before your last date runs out. Match the month to the date on your tags."
+    "confirm": "Set this to start 30 days before your last date runs out. Match the month to the date on your tags.",
+    "basis": "law",
+    "minutes": 20,
+    "qualified": "Licensed fire protection company"
   },
   {
     "key": "hvac-refrigeration",
@@ -524,8 +586,9 @@
     "cadence": "quarterly on day 5 at 10:00",
     "due_minutes": 20160,
     "steps": [
-      "Unplug it or lock off its breaker first",
-      "No roof work alone",
+      "Unplug it. If it has no plug, stop and book a technician",
+      "Staff never go on the roof. Book a contractor",
+      "Wear gloves and eye protection. Coil fins are sharp",
       "Clean condenser coils and fans",
       "Change air filters",
       "Check door gaskets and drains",
@@ -536,7 +599,9 @@
         "kind": "note",
         "label": "Units done and repairs needed"
       }
-    ]
+    ],
+    "minutes": 60,
+    "away": true
   },
   {
     "key": "pest-control",
@@ -550,6 +615,7 @@
     "due_minutes": 10080,
     "steps": [
       "Walk with the technician if you can",
+      "Only the licensed company applies pesticide",
       "Check traps and look for droppings or gaps",
       "Fix gaps and food left out",
       "File the report"
@@ -559,7 +625,9 @@
         "kind": "photo",
         "label": "Service report"
       }
-    ]
+    ],
+    "minutes": 30,
+    "qualified": "Licensed pest control company"
   },
   {
     "key": "weekly-profit",
@@ -582,7 +650,8 @@
         "kind": "note",
         "label": "The one change"
       }
-    ]
+    ],
+    "minutes": 45
   },
   {
     "key": "monthly-close",
@@ -606,7 +675,8 @@
         "kind": "note",
         "label": "Profit for the month and open questions"
       }
-    ]
+    ],
+    "minutes": 180
   },
   {
     "key": "tax-calendar",
@@ -629,7 +699,10 @@
         "label": "Filings due and who has each"
       }
     ],
-    "confirm": "Your accountant should confirm which filings apply and their dates."
+    "confirm": "Your accountant should confirm which filings apply and their dates.",
+    "basis": "law",
+    "source": "Federal, state and local tax law",
+    "minutes": 20
   },
   {
     "key": "quarter-review",
@@ -652,7 +725,8 @@
         "kind": "note",
         "label": "Two targets"
       }
-    ]
+    ],
+    "minutes": 90
   },
   {
     "key": "annual-plan",
@@ -675,7 +749,8 @@
         "kind": "note",
         "label": "Main decisions"
       }
-    ]
+    ],
+    "minutes": 180
   },
   {
     "key": "licenses",
@@ -699,7 +774,10 @@
         "label": "Next expiry and what was started"
       }
     ],
-    "confirm": "Confirm which licenses your state, county and city require."
+    "confirm": "Confirm which licenses your state, county and city require.",
+    "basis": "law",
+    "source": "State and local license laws",
+    "minutes": 30
   },
   {
     "key": "labor-posters",
@@ -722,7 +800,10 @@
         "label": "What was updated"
       }
     ],
-    "confirm": "Your state decides which posters apply."
+    "confirm": "Your state decides which posters apply.",
+    "basis": "law",
+    "source": "Federal and state workplace poster rules",
+    "minutes": 30
   },
   {
     "key": "customer-complaint",
@@ -735,9 +816,11 @@
     "cadence": "on customer_complaint",
     "due_minutes": 60,
     "steps": [
+      "Trouble breathing, swelling, collapse or bad injury: call 911 now",
       "Listen and say sorry for the trouble",
       "Fix it now if you can: replace, refund or call the manager",
-      "For illness or injury, take details, admit nothing and call the manager at once",
+      "Food made someone ill: report it as an illness too",
+      "Take details, admit nothing and call the manager",
       "Write down what was done",
       "Follow up within a day if you promised to"
     ],
@@ -750,23 +833,6 @@
     "approval": true
   },
   {
-    "key": "service-peak",
-    "title": "Greet, line and register check",
-    "category": "service",
-    "department": "store",
-    "role": "Shift lead",
-    "location": "Counter",
-    "priority": "medium",
-    "cadence": "shift start",
-    "due_minutes": 60,
-    "steps": [
-      "Every register works with paper and change",
-      "A second person is ready when three people are waiting",
-      "Everyone greets customers",
-      "Counter is clean"
-    ]
-  },
-  {
     "key": "feedback-review",
     "title": "Read customer reviews and complaints",
     "category": "service",
@@ -774,7 +840,7 @@
     "role": "Manager",
     "location": "Office",
     "priority": "medium",
-    "cadence": "weekly on fri at 14:00",
+    "cadence": "weekly on fri at 11:00",
     "steps": [
       "Read new online reviews and this week's complaints",
       "Answer politely without arguing or sharing private details",
@@ -786,7 +852,8 @@
         "kind": "note",
         "label": "The cause to fix"
       }
-    ]
+    ],
+    "minutes": 15
   },
   {
     "key": "inspector-visit",
@@ -795,7 +862,7 @@
     "department": "management",
     "role": "Shift lead",
     "location": "Office",
-    "priority": "critical",
+    "priority": "high",
     "cadence": "on inspection_visit",
     "due_minutes": 240,
     "steps": [

@@ -17,6 +17,7 @@
     <p class="rd-meta"><span{{ if .Card.Late }} class="rd-late"{{ end }}>{{ .Card.Due }}</span>{{ with .Card.Location }} · {{ . }}{{ end }} · {{ .Card.Who }}{{ if .Card.Critical }} · <span class="rd-tag bad">Critical</span>{{ end }}</p>
     {{ with .Report }}<p><b>Reported:</b> {{ . }}</p>{{ end }}
     {{ with .Card.CheckNote }}<div class="alert alert-error">Sent back: {{ . }}</div>{{ end }}
+    <p class="rd-meta"><span class="rd-tag need">{{ .Basis }}</span>{{ with .Qualified }} Who may do it: {{ . }}{{ end }}</p>
     <ol class="rd-steps">{{ range .Steps }}<li>{{ . }}</li>{{ end }}</ol>
 
     {{ if .Open }}
@@ -25,15 +26,17 @@
       {{ range .Proof }}
       {{ if eq .Kind "photo" }}
       <label>Photo: {{ .Label }}{{ if $.Round.Card.HasPhoto }}<span class="rd-hint">Leave empty to keep the photo already added.</span>{{ end }}
-        <input type="file" name="photo" accept="image/*"{{ if not $.Round.Card.HasPhoto }} required{{ end }}></label>
+        <input type="file" name="photo" accept="image/*"></label>
+      {{ template "proof_why" . }}
       {{ else if eq .Kind "note" }}
       <label>{{ .Label }}<textarea name="proof{{ .Index }}" rows="2" maxlength="1000" required>{{ .Value }}</textarea></label>
       {{ else }}
       <label>{{ .Label }}{{ if eq .Kind "temperature" }}, °F{{ end }}{{ with .Limit }}<span class="rd-hint">Limit: {{ . }}</span>{{ end }}
-        <input type="number" step="any" inputmode="decimal" name="proof{{ .Index }}" value="{{ .Value }}" autocomplete="off" required></label>
+        <input type="number" step="any" inputmode="decimal" name="proof{{ .Index }}" value="{{ .Value }}" autocomplete="off"></label>
+      {{ template "proof_why" . }}
       {{ end }}
       {{ end }}
-      {{ if .Proof }}<p class="rd-hint">Write what you really see, even if it is outside the limit.</p>{{ end }}
+      {{ if .Proof }}<p class="rd-hint">Write what you really see, even if it is outside the limit. Never guess a number.</p>{{ end }}
       <label>Anything to add? (optional)<textarea name="note" rows="2" maxlength="1000">{{ .Note }}</textarea></label>
       <details class="rd-more"{{ if .Broken }} open{{ end }}>
         <summary>Something needs repair</summary>
@@ -53,4 +56,9 @@
 </main>
 </body>
 </html>
+{{ end }}
+
+{{ define "proof_why" }}
+<details class="rd-why"{{ if .Why }} open{{ end }}><summary>Not possible right now</summary>
+  <label>Why?<input type="text" name="why{{ .Index }}" value="{{ .Why }}" maxlength="300" placeholder="e.g. Nothing cooked yet"></label></details>
 {{ end }}

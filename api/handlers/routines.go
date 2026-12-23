@@ -76,6 +76,11 @@ func (h *RoutinesHandler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		h.show(w, r, acct, http.StatusOK, render.RoutinesView{})
 	case "GET /routines/report":
 		h.report(w, r, acct)
+	case "GET /routines/workload":
+		h.workload(w, r, acct)
+	case "POST /routines/site":
+		_ = r.ParseForm()
+		h.after(w, r, acct, h.Service.SaveSite(r.Context(), acct, r.PostFormValue("place"), r.PostForm["has"]), "site")
 	case "GET /routines/{id}/edit", "POST /routines/{id}/edit":
 		h.edit(w, r, acct)
 	case "POST /routines/settings":
@@ -99,7 +104,7 @@ func (h *RoutinesHandler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	case "POST /routines/{id}/status":
 		id, _ := strconv.Atoi(r.PathValue("id"))
 		status := r.PostFormValue("status")
-		h.after(w, r, acct, h.Service.SetStatus(r.Context(), acct, id, status), status)
+		h.after(w, r, acct, h.Service.SetStatus(r.Context(), acct, id, status, r.PostFormValue("sure") == "1"), status)
 	case "GET /rounds/{id}":
 		h.round(w, r, acct, http.StatusOK, nil, "")
 	case "GET /rounds/{id}/photo":
@@ -117,6 +122,7 @@ func (h *RoutinesHandler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 
 var routineNotices = map[string]string{
 	"settings":  "Saved. Your routines use these times from now on.",
+	"site":      "Saved. Sets you prepare from now on fit this store.",
 	"staged":    "Ready to review. Nothing runs until the owner turns it on.",
 	"approved":  "Your routines are on. The first rounds appear in My Day when they come due.",
 	"discarded": "The routines waiting for approval were removed.",
@@ -198,6 +204,37 @@ func (h *RoutinesHandler) show(w http.ResponseWriter, r *http.Request, acct doma
 		v.Missing = append(v.Missing, sentence(m.Error()))
 	}
 	now := h.Service.Now(r.Context())
+	v.Ask = setup.Ask
+	if places, err := routines.Places(); err != nil {
+		log.Println("❌ routine places:", err)
+	} else {
+		at := ""
+		if n := len(setup.Site.Jurisdictions); n > 0 {
+			at = setup.Site.Jurisdictions[n-1]
+		}
+		for _, p := range places {
+			name := p.Name
+			if p.Within != "" {
+				name = p.Name
+				for _, q := range places {
+					if q.Key == p.Within {
+						name = q.Name + ": " + p.Name
+					}
+				}
+			}
+			v.Places = append(v.Places, render.RoutineChoice{Value: p.Key, Label: name, On: p.Key == at})
+		}
+	}
+	for k, name := range routines.Features {
+		v.Features = append(v.Features, render.RoutineChoice{Value: k, Label: name, On: slices.Contains(setup.Site.Has, k)})
+	}
+	slices.SortFunc(v.Features, func(a, b render.RoutineChoice) int { return strings.Compare(a.Label, b.Label) })
+	v.HasSite = len(setup.Site.Has) > 0
+	for _, x := range setup.Routines {
+		if x.Status == domain.RoutineDraft && x.Required() {
+			v.RequiredCount++
+		}
+	}
 	for _, c := range routines.Categories {
 		var drafts, running []render.RoutineRow
 		for _, x := range setup.Routines {
@@ -241,6 +278,7 @@ func routineRow(x domain.Routine, set routines.Settings, now time.Time) render.R
 		ID: x.ID, Title: x.Title, HowOften: howOften(x.Cadence), Who: capital(x.Role), Location: x.Location,
 		Priority: x.Priority, PriorityLabel: priorityLabel(x.Priority), Status: x.Status, Steps: x.Steps,
 		Approval: x.Approval, StartsPaused: x.StartsPaused, Source: x.Source, Confirm: x.Confirm,
+		Required: x.Required(), Basis: basisLabel(x.Basis), Qualified: x.Qualified,
 		CanResume: x.Status == domain.RoutinePaused, CanStop: x.Status == domain.RoutineActive,
 	}
 	if x.StaffName != "" {
@@ -259,6 +297,19 @@ func routineRow(x domain.Routine, set routines.Settings, now time.Time) render.R
 		}
 	}
 	return row
+}
+
+// basisLabel keeps what a rule requires apart from what we recommend.
+func basisLabel(b string) string {
+	switch b {
+	case routines.BasisLaw:
+		return "Required by law"
+	case routines.BasisStandard:
+		return "Safety standard"
+	case routines.BasisSafety:
+		return "Protects people"
+	}
+	return "Recommended"
 }
 
 // howOften words a cadence for a person.
@@ -298,6 +349,8 @@ func eventName(e string) string {
 	switch e {
 	case "incident":
 		return "robbery, theft, injury or threat"
+	case "hazard":
+		return "something unsafe"
 	case "gas_smell":
 		return "smell of gas"
 	case "no_water":
@@ -443,13 +496,16 @@ func roundCard(x domain.Round, now time.Time) render.RoundCard {
 	}
 	for _, rd := range x.Readings {
 		v := rd.Text
+		if rd.Why != "" {
+			v = "not possible, " + rd.Why
+		}
 		if rd.Value != nil {
 			v = strconv.FormatFloat(*rd.Value, 'f', -1, 64)
 			if rd.Kind == routines.ProofTemperature {
 				v += "°F"
 			}
 		}
-		c.Readings = append(c.Readings, render.RoundReading{Label: rd.Label, Value: v, Out: rd.Out})
+		c.Readings = append(c.Readings, render.RoundReading{Label: rd.Label, Value: v, Out: rd.Out && rd.Why == ""})
 	}
 	return c
 }
@@ -470,7 +526,7 @@ func (h *RoutinesHandler) round(w http.ResponseWriter, r *http.Request, acct dom
 		return
 	}
 	now := h.Service.Now(r.Context())
-	v := render.RoundView{Card: roundCard(x, now), Report: x.Report, Steps: x.Steps, Approval: x.Approval, Error: problem,
+	v := render.RoundView{Card: roundCard(x, now), Report: x.Report, Qualified: x.Qualified, Basis: basisLabel(x.Basis), Steps: x.Steps, Approval: x.Approval, Error: problem,
 		Open: h.Service.CanRecord(x), Missed: x.Status == domain.RoundMissed}
 	if v.Open {
 		repairs, err := h.Service.OpenRepairs(r.Context(), x)
@@ -485,6 +541,9 @@ func (h *RoutinesHandler) round(w http.ResponseWriter, r *http.Request, acct dom
 		rp := render.RoundProof{Index: i, Kind: p.Kind, Label: p.Label, Limit: limitText(p)}
 		if typed != nil && i < len(typed.Values) {
 			rp.Value = typed.Values[i]
+		}
+		if typed != nil && i < len(typed.Why) {
+			rp.Why = typed.Why[i]
 		}
 		v.Proof = append(v.Proof, rp)
 	}
@@ -545,6 +604,7 @@ func (h *RoutinesHandler) finish(w http.ResponseWriter, r *http.Request, acct do
 	in.SameAs, _ = strconv.Atoi(r.PostFormValue("same_as"))
 	for i := range routines.ProofMax {
 		in.Values = append(in.Values, r.PostFormValue("proof"+strconv.Itoa(i)))
+		in.Why = append(in.Why, r.PostFormValue("why"+strconv.Itoa(i)))
 	}
 	if r.MultipartForm != nil && len(r.MultipartForm.File["photo"]) > 0 {
 		f, err := r.MultipartForm.File["photo"][0].Open()
@@ -603,9 +663,13 @@ func (h *RoutinesHandler) check(w http.ResponseWriter, r *http.Request, acct dom
 }
 
 func (h *RoutinesHandler) reportEvent(w http.ResponseWriter, r *http.Request, acct domain.Account) {
-	_, err := h.Service.Report(r.Context(), acct, r.PostFormValue("event"), r.PostFormValue("what"), r.PostFormValue("token"))
+	id, err := h.Service.Report(r.Context(), acct, r.PostFormValue("event"), r.PostFormValue("what"), r.PostFormValue("token"))
 	if err != nil {
 		h.toMyDay(w, r, err)
+		return
+	}
+	if id != 0 { // straight to the steps
+		http.Redirect(w, r, "/rounds/"+strconv.Itoa(id), http.StatusSeeOther)
 		return
 	}
 	http.Redirect(w, r, "/myday?msg=reported#rounds", http.StatusSeeOther)
@@ -670,10 +734,74 @@ func attachRounds(r *http.Request, s *services.RoutineService, acct domain.Accou
 		return
 	}
 	for _, e := range events {
+		if slices.Contains(services.Emergencies, e) {
+			v.Emergencies = append(v.Emergencies, render.Option{Value: e, Label: capital(eventName(e))})
+		}
 		v.Events = append(v.Events, render.Option{Value: e, Label: capital(eventName(e))})
 	}
 	b := make([]byte, 16)
 	if _, err := rand.Read(b); err == nil {
 		v.ReportToken = hex.EncodeToString(b)
 	}
+}
+
+// crewJobs are the jobs the workload page asks about, and their fields.
+var crewJobs = []struct{ Field, Job string }{{"c", "Cashier"}, {"k", "Kitchen"}, {"l", "Shift lead"}, {"m", "Manager"}}
+
+// workload shows whether a crew can do the work. It changes nothing.
+func (h *RoutinesHandler) workload(w http.ResponseWriter, r *http.Request, acct domain.Account) {
+	q := r.URL.Query()
+	v := render.WorkloadView{Free: 40}
+	if n, err := strconv.Atoi(q.Get("free")); err == nil && n >= 10 && n <= 90 {
+		v.Free = n
+	}
+	setup, err := h.Service.Setup(r.Context(), acct)
+	if err != nil {
+		log.Println("❌ workload:", err)
+		v.Error = "This can't be loaded right now. Please refresh in a few seconds."
+	}
+	starts := setup.Settings.ShiftStarts
+	var crews []routines.Crew
+	for i, m := range starts {
+		c := routines.Crew{Shift: i, Jobs: map[string]int{}}
+		row := render.CrewRow{Name: hhmm(m) + " to " + hhmm(starts[(i+1)%len(starts)])}
+		for _, j := range crewJobs {
+			n, _ := strconv.Atoi(q.Get(j.Field + strconv.Itoa(i)))
+			n = max(0, min(n, 20))
+			if n > 0 {
+				c.Jobs[j.Job] = n
+			}
+			row.Jobs = append(row.Jobs, render.CrewJob{Field: j.Field + strconv.Itoa(i), Job: j.Job, Count: n})
+		}
+		v.Crews = append(v.Crews, row)
+		crews = append(crews, c)
+	}
+	if len(starts) == 0 && v.Error == "" {
+		v.Error = "Add the times your shifts start on the Routines page first."
+	}
+	if q.Get("plan") == "1" && v.Error == "" {
+		loads, moves, err := h.Service.PlanWorkload(r.Context(), acct, crews, float64(v.Free)/100)
+		if err != nil {
+			if v.Error = routineProblem(err); v.Error == "" {
+				log.Println("❌ workload:", err)
+				v.Error = "That didn't work. Please try again."
+			}
+		}
+		for i, l := range loads {
+			row := render.LoadRow{Name: v.Crews[i].Name, People: l.People, Rounds: l.Rounds, Hours: fmt.Sprintf("%.1f", float64(l.Minutes)/60),
+				Required: int(math.Round(l.RequiredShare * 100)), Load: int(math.Round(l.Load() * 100)), NoCrew: l.People == 0}
+			for _, c := range l.Conflicts {
+				row.Conflicts = append(row.Conflicts, render.LoadConflict{At: c.At.Format("Mon 3:04 PM"), Title: c.Title, Why: c.Why, Required: c.Required})
+			}
+			v.Loads = append(v.Loads, row)
+		}
+		ids := map[string]int{}
+		for _, x := range setup.Routines {
+			ids[x.Key] = x.ID
+		}
+		for _, m := range moves {
+			v.Moves = append(v.Moves, render.LoadMove{ID: ids[m.Key], Title: m.Title, From: howOften(m.From), To: howOften(m.To)})
+		}
+	}
+	h.Renderer.OK(w, "routine_workload", &render.RenderData{Title: "Can your crew do it?", Description: "Work per shift", Page: "routines", Account: accountFor(r), Workload: v})
 }

@@ -1,6 +1,7 @@
 package repository
 
 import (
+	"cmp"
 	"context"
 	"encoding/json"
 	"errors"
@@ -61,6 +62,40 @@ func (r *RoutineRepository) SaveSettings(ctx context.Context, ws int, s routines
 	})
 }
 
+// Site returns where the business is and what it has.
+func (r *RoutineRepository) Site(ctx context.Context, ws int) (routines.Site, error) {
+	var s routines.Site
+	err := r.repos.DB.QueryRow(ctx, `SELECT jurisdictions, features FROM routine_settings WHERE workspace_id = $1`, ws).Scan(&s.Jurisdictions, &s.Has)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return s, nil
+	}
+	return s, err
+}
+
+// SaveSite keeps it. What is already staged or running does not change.
+func (r *RoutineRepository) SaveSite(ctx context.Context, ws int, s routines.Site) error {
+	_, err := r.repos.DB.Exec(ctx, `
+		INSERT INTO routine_settings (workspace_id, jurisdictions, features) VALUES ($1, $2, $3)
+		ON CONFLICT (workspace_id) DO UPDATE SET jurisdictions = EXCLUDED.jurisdictions, features = EXCLUDED.features, updated_at = NOW()`,
+		ws, append([]string{}, s.Jurisdictions...), append([]string{}, s.Has...))
+	return err
+}
+
+// ClaimSummary takes the right to send day's summary, once per business.
+func (r *RoutineRepository) ClaimSummary(ctx context.Context, ws int, day time.Time) (bool, error) {
+	tag, err := r.repos.DB.Exec(ctx, `
+		INSERT INTO routine_settings (workspace_id, last_summary_on) VALUES ($1, $2::date)
+		ON CONFLICT (workspace_id) DO UPDATE SET last_summary_on = EXCLUDED.last_summary_on
+		WHERE routine_settings.last_summary_on IS NULL OR routine_settings.last_summary_on < EXCLUDED.last_summary_on`, ws, day.Format(time.DateOnly))
+	return err == nil && tag.RowsAffected() == 1, err
+}
+
+// ReleaseSummary puts back a claim whose email reached nobody.
+func (r *RoutineRepository) ReleaseSummary(ctx context.Context, ws int, day time.Time) error {
+	_, err := r.repos.DB.Exec(ctx, `UPDATE routine_settings SET last_summary_on = $2::date - 1 WHERE workspace_id = $1 AND last_summary_on = $2::date`, ws, day.Format(time.DateOnly))
+	return err
+}
+
 // Stage adds templates as drafts and says how many were new. One the
 // business already has, in any state but removed, is left as it is.
 func (r *RoutineRepository) Stage(ctx context.Context, ws, userID int, list []routines.Template) (int, error) {
@@ -73,11 +108,12 @@ func (r *RoutineRepository) Stage(ctx context.Context, ws, userID int, list []ro
 			}
 			tag, err := tx.Exec(ctx, `
 				INSERT INTO routines (workspace_id, key, title, category, department, role, location, priority, cadence,
-				    due_minutes, steps, proof, approval, source, confirm, starts_paused, created_by)
-				VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17)
+				    due_minutes, steps, proof, approval, source, confirm, starts_paused, created_by, basis, minutes, away, people, qualified)
+				VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18,$19,$20,$21,$22)
 				ON CONFLICT (workspace_id, key) WHERE status <> 'removed' DO NOTHING`,
 				ws, t.Key, t.Title, t.Category, t.Department, t.Role, t.Location, t.Priority, t.Cadence,
-				int(t.Due().Minutes()), steps, proof, t.Approval, t.Source, t.Confirm, t.Off, nullIfZero(userID))
+				int(t.Due().Minutes()), steps, proof, t.Approval, t.Source, t.Confirm, t.Off, nullIfZero(userID),
+				cmp.Or(t.Basis, routines.BasisAdvice), t.Minutes, t.Away, max(t.People, 1), t.Qualified)
 			if err != nil {
 				return fmt.Errorf("stage %s: %w", t.Key, err)
 			}
@@ -102,14 +138,15 @@ func encode(t routines.Template) (steps, proof []byte, err error) {
 
 const routineColumns = `r.id, r.workspace_id, r.key, r.title, r.category, r.department, r.role, COALESCE(r.staff_id, 0),
 	COALESCE(trim(s.first_name || ' ' || s.last_name), ''), r.location, r.priority, r.cadence, r.due_minutes, r.steps, r.proof,
-	r.approval, r.source, r.confirm, r.status, r.starts_paused, COALESCE(r.made_until, 'epoch')`
+	r.approval, r.source, r.confirm, r.status, r.starts_paused, COALESCE(r.made_until, 'epoch'),
+	r.basis, r.minutes, r.away, r.people, r.qualified`
 
 func scanRoutine(row pgx.Row) (domain.Routine, error) {
 	var x domain.Routine
 	var steps, proof []byte
 	if err := row.Scan(&x.ID, &x.WorkspaceID, &x.Key, &x.Title, &x.Category, &x.Department, &x.Role, &x.StaffID, &x.StaffName,
 		&x.Location, &x.Priority, &x.Cadence, &x.DueMinutes, &steps, &proof, &x.Approval, &x.Source, &x.Confirm,
-		&x.Status, &x.StartsPaused, &x.MadeUntil); err != nil {
+		&x.Status, &x.StartsPaused, &x.MadeUntil, &x.Basis, &x.Minutes, &x.Away, &x.People, &x.Qualified); err != nil {
 		return x, err
 	}
 	if err := json.Unmarshal(steps, &x.Steps); err != nil {
@@ -272,9 +309,9 @@ func insertRound(ctx context.Context, tx pgx.Tx, ws, routineID int, at time.Time
 	var id int
 	err := tx.QueryRow(ctx, `
 		INSERT INTO routine_rounds (workspace_id, routine_id, occurs_at, due_at, title, category, department, role, staff_id,
-		    location, priority, steps, proof, approval, report)
+		    location, priority, steps, proof, approval, report, basis, qualified)
 		SELECT workspace_id, id, $3::timestamptz, $3::timestamptz + make_interval(mins => due_minutes), title, category, department, role, staff_id,
-		    location, priority, steps, proof, approval, $4
+		    location, priority, steps, proof, approval, $4, basis, qualified
 		FROM routines WHERE workspace_id = $1 AND id = $2
 		ON CONFLICT (routine_id, occurs_at) DO UPDATE SET routine_id = EXCLUDED.routine_id
 		RETURNING id`, ws, routineID, at, report).Scan(&id)
@@ -323,7 +360,8 @@ func (r *RoutineRepository) Report(ctx context.Context, ws int, event, report, t
 const roundColumns = `d.id, d.workspace_id, d.routine_id, d.occurs_at, d.due_at, d.title, d.category, d.department, d.role,
 	COALESCE(d.staff_id, 0), COALESCE(trim(s.first_name || ' ' || s.last_name), ''), d.location, d.priority, d.steps, d.proof,
 	d.approval, d.report, d.status, d.readings, d.out_of_range, d.note, COALESCE(d.done_by_staff, 0), COALESCE(d.done_by_user, 0), d.done_by_name, d.done_at,
-	d.checked_by_name, d.check_note, COALESCE(d.task_id, 0), EXISTS (SELECT 1 FROM routine_photos p WHERE p.round_id = d.id)`
+	d.checked_by_name, d.check_note, COALESCE(d.task_id, 0), EXISTS (SELECT 1 FROM routine_photos p WHERE p.round_id = d.id),
+	d.basis, d.qualified`
 
 const roundFrom = ` FROM routine_rounds d LEFT JOIN staff s ON s.id = d.staff_id `
 
@@ -332,7 +370,7 @@ func scanRound(row pgx.Row) (domain.Round, error) {
 	var steps, proof, readings []byte
 	if err := row.Scan(&x.ID, &x.WorkspaceID, &x.RoutineID, &x.OccursAt, &x.DueAt, &x.Title, &x.Category, &x.Department, &x.Role,
 		&x.StaffID, &x.StaffName, &x.Location, &x.Priority, &steps, &proof, &x.Approval, &x.Report, &x.Status, &readings,
-		&x.OutOfRange, &x.Note, &x.DoneByStaff, &x.DoneByUser, &x.DoneByName, &x.DoneAt, &x.CheckedByName, &x.CheckNote, &x.TaskID, &x.HasPhoto); err != nil {
+		&x.OutOfRange, &x.Note, &x.DoneByStaff, &x.DoneByUser, &x.DoneByName, &x.DoneAt, &x.CheckedByName, &x.CheckNote, &x.TaskID, &x.HasPhoto, &x.Basis, &x.Qualified); err != nil {
 		return x, err
 	}
 	return x, errors.Join(json.Unmarshal(steps, &x.Steps), json.Unmarshal(proof, &x.Proof), json.Unmarshal(readings, &x.Readings))

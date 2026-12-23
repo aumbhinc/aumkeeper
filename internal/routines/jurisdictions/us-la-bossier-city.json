@@ -1,0 +1,43 @@
+{
+  "key": "us-la-bossier-city",
+  "name": "Bossier City",
+  "within": "us-la",
+  "checked": "2026-12-23",
+  "unknown": [
+    "Bossier City's alcohol rules were read from another website's copy of the city code, with no date. Ask the city License Division to confirm the hours and the employee card."
+  ],
+  "change": [
+    {
+      "key": "la-server-permits",
+      "add_steps": [
+        "Bossier City: each person who handles alcohol has the city's employee card before their first day"
+      ]
+    }
+  ],
+  "add": [
+    {
+      "key": "alcohol-hours",
+      "title": "Stop alcohol sales on time",
+      "category": "compliance",
+      "department": "store",
+      "role": "Shift lead",
+      "location": "Coolers",
+      "priority": "critical",
+      "cadence": "daily at 01:55",
+      "due_minutes": 15,
+      "steps": [
+        "Lock or cover the alcohol. No sales from 2:00 to 7:00 in the morning",
+        "Sunday: spirits and other high-alcohol drinks stay locked from 2:00 Sunday until 7:00 Monday",
+        "Set the register to refuse alcohol until 7:00",
+        "If a customer argues, say it is the law and call the manager"
+      ],
+      "basis": "law",
+      "minutes": 4,
+      "needs": [
+        "alcohol"
+      ],
+      "source": "Bossier City Code 6-9 and 6-10, from a copy with no date",
+      "confirm": "Confirm the hours with the city first. What may be sold on Sunday depends on your permit class."
+    }
+  ]
+}

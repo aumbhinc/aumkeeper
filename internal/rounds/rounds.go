@@ -82,6 +82,9 @@ func (w *Worker) RunOnce(ctx context.Context) (int, error) {
 		if err := w.alert(ctx, b); err != nil {
 			log.Printf("❌ routine alerts for workspace %d: %v", b.ID, err)
 		}
+		if err := w.summary(ctx, b); err != nil {
+			log.Printf("❌ routine summary for workspace %d: %v", b.ID, err)
+		}
 	}
 	return made, nil
 }
@@ -131,11 +134,17 @@ func (w *Worker) make(ctx context.Context, b repository.RoutineBusiness) (int, e
 	return made, nil
 }
 
-func (w *Worker) alert(ctx context.Context, b repository.RoutineBusiness) error {
+// canMail reports whether emails can go out.
+func (w *Worker) canMail() bool {
 	if w.Mail == nil || w.People == nil || strings.TrimSpace(w.BaseURL) == "" {
-		return nil
+		return false
 	}
-	if _, off := w.Mail.(mail.Disabled); off {
+	_, off := w.Mail.(mail.Disabled)
+	return !off
+}
+
+func (w *Worker) alert(ctx context.Context, b repository.RoutineBusiness) error {
+	if !w.canMail() {
 		return nil
 	}
 	people, err := w.People.Recipients(ctx, b.ID)
@@ -193,11 +202,14 @@ func Compose(business, to, baseURL string, list []domain.Round, loc *time.Locati
 		}
 		var out []string
 		for _, x := range r.Readings {
-			if x.Out && x.Value != nil {
-				out = append(out, fmt.Sprintf("%s %g", line(x.Label), *x.Value))
+			switch {
+			case x.Why != "":
+				out = append(out, line(x.Label)+": not possible, "+line(x.Why))
+			case x.Out && x.Value != nil:
+				out = append(out, fmt.Sprintf("%s %g, outside its limit", line(x.Label), *x.Value))
 			}
 		}
-		fmt.Fprintf(&b, "outside its limit (%s), by %s\n", strings.Join(out, ", "), line(r.DoneByName))
+		fmt.Fprintf(&b, "%s. By %s\n", strings.Join(out, "; "), line(r.DoneByName))
 	}
 	fmt.Fprintf(&b, "\nSee them: %s/routines/report\n\nYou get this email because you're an owner or admin at %s. Turn task emails off: %s/notifications\n",
 		strings.TrimRight(baseURL, "/"), business, strings.TrimRight(baseURL, "/"))

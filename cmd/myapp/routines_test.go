@@ -26,6 +26,7 @@ import (
 	"aumkeeper/internal/render"
 	"aumkeeper/internal/repository"
 	"aumkeeper/internal/rounds"
+	"aumkeeper/internal/routines"
 	"aumkeeper/internal/services"
 
 	"github.com/jackc/pgx/v5/pgxpool"
@@ -185,10 +186,23 @@ func (s *station) reviewed() url.Values {
 	return url.Values{"up_to": {fmt.Sprint(s.count(`SELECT COALESCE(max(id), 0) FROM routines WHERE status = 'draft'`))}}
 }
 
+// site says the store is in Bossier City and has everything.
+func (s *station) site() {
+	s.t.Helper()
+	form := url.Values{"place": {"us-la-bossier-city"}}
+	for f := range routines.Features {
+		form.Add("has", f)
+	}
+	if rec := s.post(s.owner, "/routines/site", form); rec.Code != http.StatusSeeOther {
+		s.t.Fatalf("site: %d %s", rec.Code, rec.Body)
+	}
+}
+
 // open activates the full package with three shifts and a kitchen.
 func (s *station) open() {
 	s.t.Helper()
 	s.post(s.owner, "/routines/settings", url.Values{"shifts": {"06:00, 14:00, 22:00"}, "open": {"10:00"}, "close": {"01:00"}})
+	s.site()
 	s.post(s.owner, "/routines/stage", url.Values{"package": {"gas-station-kitchen-24h"}})
 	if rec := s.post(s.owner, "/routines/approve", s.reviewed()); rec.Header().Get("Location") != "/routines?msg=approved" {
 		s.t.Fatalf("approve: %d %s", rec.Code, rec.Body)
@@ -226,6 +240,10 @@ func TestRoutinesWithoutDB(t *testing.T) {
 // the facts it depends on are known.
 func TestRoutinesNeedTheOwner(t *testing.T) {
 	s := newStation(t, "e2e_routines_owner")
+	if rec := s.post(s.admin, "/routines/stage", url.Values{"package": {"gas-station-kitchen-24h"}}); rec.Code != http.StatusUnprocessableEntity {
+		t.Fatalf("prepared a set for an unknown store: %d", rec.Code)
+	}
+	s.site()
 	if rec := s.post(s.admin, "/routines/stage", url.Values{"package": {"gas-station-kitchen-24h"}}); rec.Code != http.StatusSeeOther {
 		t.Fatalf("stage: %d %s", rec.Code, rec.Body)
 	}
@@ -259,7 +277,7 @@ func TestRoutinesNeedTheOwner(t *testing.T) {
 	}
 	for _, acct := range []domain.Account{s.cook, s.stranger} {
 		s.post(acct, "/routines/approve", s.reviewed())
-		s.post(acct, fmt.Sprintf("/routines/%d/status", id), url.Values{"status": {"removed"}})
+		s.post(acct, fmt.Sprintf("/routines/%d/status", id), url.Values{"status": {"removed"}, "sure": {"1"}})
 	}
 	if s.count(`SELECT count(*) FROM routines WHERE status = 'draft'`) != drafts {
 		t.Fatal("someone else changed the drafts")
@@ -267,8 +285,8 @@ func TestRoutinesNeedTheOwner(t *testing.T) {
 	if rec := s.post(s.owner, "/routines/approve", s.reviewed()); rec.Code != http.StatusSeeOther {
 		t.Fatalf("approve: %d", rec.Code)
 	}
-	if off := s.count(`SELECT count(*) FROM routines WHERE status = 'paused'`); off != 4 {
-		t.Errorf("%d start paused, want 4", off)
+	if off := s.count(`SELECT count(*) FROM routines WHERE status = 'paused'`); off != 8 {
+		t.Errorf("%d start paused, want 8", off)
 	}
 	if n := s.count(`SELECT count(*) FROM routines WHERE staff_id IS NOT NULL`); n != 0 {
 		t.Errorf("%d routines were given to a person nobody chose", n)
@@ -284,7 +302,7 @@ func TestRoundsAreMadeOnce(t *testing.T) {
 	s := newStation(t, "e2e_routines_once")
 	s.at("2026-12-23 00:00")
 	s.open()
-	s.only("store-round", "chicken-cook", "cooler-temps", "door-lock-check")
+	s.only("store-round", "store-round-night", "chicken-cook", "cooler-temps", "door-lock-check")
 	end := s.now.Add(25 * time.Hour)
 	for s.now = s.now.Add(time.Minute); s.now.Before(end); s.now = s.now.Add(10 * time.Minute) {
 		var wg sync.WaitGroup
@@ -295,7 +313,7 @@ func TestRoundsAreMadeOnce(t *testing.T) {
 		wg.Wait()
 	}
 	for key, want := range map[string]int{
-		"store-round": 24, "chicken-cook": 15 /* 10:00 to 01:00 */, "cooler-temps": 3, "door-lock-check": 3, /* 04:00, 20:00, 00:00 */
+		"store-round": 16, "store-round-night": 4, "chicken-cook": 15 /* 10:00 to 01:00 */, "cooler-temps": 6, "door-lock-check": 3, /* 04:00, 20:00, 00:00 */
 	} {
 		got := s.count(`SELECT count(*) FROM routine_rounds d JOIN routines r ON r.id = d.routine_id WHERE r.key = $1`, key)
 		if got != want {
@@ -330,15 +348,15 @@ func TestRoundProofAndRoles(t *testing.T) {
 	path := fmt.Sprintf("/rounds/%d", chicken)
 
 	// Off shift: nothing. On a published overnight shift or clocked in: their work.
-	if strings.Contains(s.get(s.cook, "/myday"), "Chicken cooked") {
+	if strings.Contains(s.get(s.cook, "/myday"), "Hourly chicken check") {
 		t.Error("someone off shift was given work")
 	}
 	s.exec(`INSERT INTO shifts (workspace_id, staff_id, starts_at, ends_at, published_at) VALUES ($1, $2, $3, $4, now())`, s.owner.Workspace.ID, s.cookID, s.now.Add(-time.Hour), s.now.Add(12*time.Hour))
 	s.exec(`INSERT INTO time_entries (staff_id, clock_in) VALUES ($1, $2)`, s.cashierID, s.now.Add(-2*time.Hour))
-	if p := s.get(s.cook, "/myday"); !strings.Contains(p, "Chicken cooked") || !strings.Contains(p, "Store and restroom round") || strings.Contains(p, "Count the drawer in") {
+	if p := s.get(s.cook, "/myday"); !strings.Contains(p, "Hourly chicken check") || !strings.Contains(p, "Store and restroom round") || strings.Contains(p, "Count the drawer in") {
 		t.Error("the cook should see kitchen work and shared work, not the till")
 	}
-	if p := s.get(s.cashier, "/myday"); strings.Contains(p, "Chicken cooked") || !strings.Contains(p, "Count the drawer in") {
+	if p := s.get(s.cashier, "/myday"); strings.Contains(p, "Hourly chicken check") || !strings.Contains(p, "Count the drawer in") {
 		t.Error("the cashier should see the till, not the kitchen")
 	}
 	if rec := s.post(s.cashier, path+"/done", url.Values{"proof0": {"170"}}); rec.Header().Get("Location") != "/myday?err=round_not_yours" {
@@ -444,7 +462,7 @@ func TestLateCriticalRoundsAlertManagers(t *testing.T) {
 	s.tick()
 	s.mail.fail = false
 	s.tick() // the failed one is tried again
-	if len(s.mail.sent) != 2 || !strings.Contains(s.mail.sent[0].Body, "Chicken cooked to a safe temperature: not done, was due Dec 23, 3:00 PM") || strings.Contains(s.mail.sent[0].Body, "Store and restroom") {
+	if len(s.mail.sent) != 2 || !strings.Contains(s.mail.sent[0].Body, "Hourly chicken check: cooked and in date: not done, was due Dec 23, 3:00 PM") || strings.Contains(s.mail.sent[0].Body, "Store and restroom") {
 		t.Fatalf("alerts: %+v", s.mail.sent)
 	}
 	s.at("2026-12-23 15:30")
@@ -479,9 +497,9 @@ func TestReportingAnEvent(t *testing.T) {
 		t.Fatal("no way to report on My Day")
 	}
 	form := url.Values{"event": {"equipment_failure"}, "what": {"Walk-in cooler is warm"}, "token": {token[1]}}
-	for range 2 { // a double tap
-		if rec := s.post(s.cashier, "/rounds/report", form); rec.Header().Get("Location") != "/myday?msg=reported#rounds" {
-			t.Fatalf("report: %s", rec.Header().Get("Location"))
+	for _, want := range []string{"/rounds/", "/myday?msg=reported#rounds"} { // a double tap
+		if rec := s.post(s.cashier, "/rounds/report", form); !strings.HasPrefix(rec.Header().Get("Location"), want) {
+			t.Fatalf("report: %s, want %s", rec.Header().Get("Location"), want)
 		}
 	}
 	if r, k := s.count(`SELECT count(*) FROM routine_rounds`), s.count(`SELECT count(*) FROM tasks WHERE priority = 'critical' AND notes LIKE 'Walk-in cooler is warm%'`); r != 1 || k != 1 {
@@ -564,7 +582,7 @@ func TestRoutineReviewFindings(t *testing.T) {
 
 	// Pausing keeps what a person reported.
 	pause := func(key, status string) {
-		s.post(s.owner, fmt.Sprintf("/routines/%d/status", s.count(`SELECT id FROM routines WHERE key = $1`, key)), url.Values{"status": {status}})
+		s.post(s.owner, fmt.Sprintf("/routines/%d/status", s.count(`SELECT id FROM routines WHERE key = $1`, key)), url.Values{"status": {status}, "sure": {"1"}})
 	}
 	pause("equipment-failure", "paused")
 	if n := s.count(`SELECT count(*) FROM routine_rounds WHERE report <> '' AND status = 'open'`); n != 2 {
@@ -612,7 +630,7 @@ func TestRoutineReviewFindings(t *testing.T) {
 	done(s.admin, late, "120")
 	s.at("2026-12-23 19:31")
 	s.tick()
-	if before == 0 || len(s.mail.sent) <= before || !strings.Contains(s.mail.sent[len(s.mail.sent)-1].Body, "Lowest reading 120") {
+	if before == 0 || len(s.mail.sent) <= before || !strings.Contains(s.mail.sent[len(s.mail.sent)-1].Body, "Lowest reading of the latest batch 120") {
 		t.Errorf("no email about the reading: %d then %d", before, len(s.mail.sent))
 	}
 
@@ -656,5 +674,103 @@ func TestRoutineReviewFindings(t *testing.T) {
 	s.post(s.owner, "/routines/approve", shown)
 	if n := s.count(`SELECT count(*) FROM routines WHERE title = 'Added later' AND status = 'draft'`); n != 1 {
 		t.Error("a routine the owner never saw was turned on")
+	}
+}
+
+// What the safety review asked for: nobody has to invent a reading, an
+// emergency needs one tap, and what a rule asks for is not dropped by
+// accident.
+func TestRoutineSafety(t *testing.T) {
+	s := newStation(t, "e2e_routines_safety")
+	s.open()
+	s.exec(`INSERT INTO time_entries (staff_id, clock_in) VALUES ($1, $2)`, s.cashierID, s.now.Add(-time.Hour))
+
+	// One tap, no typing, straight to the steps, people first.
+	page := s.get(s.cashier, "/myday")
+	for _, want := range []string{"Emergency? Tap once", ">Fire</button>", ">Smell of gas</button>", ">Something unsafe</button>"} {
+		if !strings.Contains(page, want) {
+			t.Errorf("My Day lacks %q", want)
+		}
+	}
+	rec := s.post(s.cashier, "/rounds/report", url.Values{"event": {"fire"}, "token": {strings.Repeat("a", 33)}})
+	if body := s.get(s.cashier, rec.Header().Get("Location")); !strings.Contains(body, "Get everyone out now") || strings.Contains(body, `type="file"`) {
+		t.Errorf("one tap for a fire led to %s", rec.Header().Get("Location"))
+	}
+	if rec := s.post(s.cashier, "/rounds/report", url.Values{"event": {"customer_complaint"}, "token": {strings.Repeat("b", 33)}}); rec.Header().Get("Location") != "/myday?err=report_text" {
+		t.Errorf("a complaint with no words: %s", rec.Header().Get("Location"))
+	}
+	s.exec(`DELETE FROM routine_rounds`)
+
+	// "Not possible" is an answer, is flagged, and reaches a manager.
+	s.only("chicken-cook")
+	s.at("2026-12-23 14:01")
+	s.tick()
+	id := s.round("chicken-cook")
+	path := fmt.Sprintf("/rounds/%d", id)
+	if rec := s.post(s.owner, path+"/done", url.Values{"proof0": {"170"}, "why0": {"none cooked"}}); rec.Code != http.StatusUnprocessableEntity {
+		t.Errorf("a reading and a reason together: %d", rec.Code)
+	}
+	if rec := s.post(s.owner, path+"/done", url.Values{"why0": {"Nothing cooked yet"}}); rec.Header().Get("Location") != "/myday?msg=round_flagged" {
+		t.Fatalf("not possible: %d %s", rec.Code, rec.Header().Get("Location"))
+	}
+	if n := s.count(`SELECT count(*) FROM routine_rounds WHERE id = $1 AND out_of_range AND readings->0->>'why' = 'Nothing cooked yet' AND readings->0->'value' IS NULL`, id); n != 1 {
+		t.Error("the reason was not kept, or a value was made up")
+	}
+	s.tick()
+	if len(s.mail.sent) == 0 || !strings.Contains(s.mail.sent[0].Body, "not possible, Nothing cooked yet") {
+		t.Errorf("managers were not told: %+v", s.mail.sent)
+	}
+
+	// Turning off what a rule asks for takes the owner, and a second thought.
+	rid := s.count(`SELECT id FROM routines WHERE key = 'chicken-cook'`)
+	off := func(acct domain.Account, sure string) int {
+		s.post(acct, fmt.Sprintf("/routines/%d/status", rid), url.Values{"status": {"paused"}, "sure": {sure}})
+		return s.count(`SELECT count(*) FROM routines WHERE id = $1 AND status = 'active'`, rid)
+	}
+	if off(s.admin, "1") != 1 || off(s.owner, "") != 1 || off(s.owner, "1") != 0 {
+		t.Error("a required routine was turned off too easily, or not at all")
+	}
+
+	// The owner's summary goes out once a day, in business time, and names
+	// nobody.
+	s.exec(`UPDATE routines SET status = 'active', made_until = $1 WHERE key IN ('store-round', 'chicken-cook')`, s.now)
+	s.mail.sent = nil
+	s.at("2026-12-24 06:50")
+	s.tick()
+	summaries := func() (n int, body string) {
+		for _, m := range s.mail.sent {
+			if strings.Contains(m.Subject, "rounds done on") {
+				n, body = n+1, m.Body
+			}
+		}
+		return n, body
+	}
+	if n, _ := summaries(); n != 0 {
+		t.Error("summary before 7")
+	}
+	s.at("2026-12-24 07:00")
+	s.tick()
+	s.tick()
+	n, body := summaries()
+	if n != 2 || !strings.Contains(body, "Wednesday, December 23") || !strings.Contains(body, "could not be checked (1)") {
+		t.Errorf("%d summaries: %s", n, body)
+	}
+
+	// The set follows the place, and says what is law and what is advice.
+	page = s.get(s.owner, "/routines")
+	for _, want := range []string{"LAC 51:XXIII.1307", "Required by law", "Recommended", "Alcohol and tobacco seller permits", "Bossier City's alcohol rules were read from another website"} {
+		if !strings.Contains(page, want) {
+			t.Errorf("routines page lacks %q", want)
+		}
+	}
+	s.exec(`UPDATE routines SET status = 'active' WHERE key IN ('restroom-deep', 'floor-care')`)
+	page = s.get(s.owner, "/routines/workload?plan=1&c0=1&l0=1&k0=1&c1=1&l1=1&k1=1&c2=1&free=40")
+	for _, want := range []string{"22:00 to 06:00", "takes the only person away from the counter", "Try these times"} {
+		if !strings.Contains(page, want) {
+			t.Errorf("workload page lacks %q", want)
+		}
+	}
+	if body := s.get(s.cook, "/routines/workload"); strings.Contains(body, "Can your crew") {
+		t.Error("staff can see planning")
 	}
 }

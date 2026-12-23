@@ -70,7 +70,7 @@ var exportQueries = []exportQuery{
 		"FROM task_issues i JOIN tasks t ON t.id = i.task_id WHERE t.workspace_id = $1", "i.task_id, i.id"},
 	{"task_comments", []string{"c.id", "c.task_id", "c.author", "c.body", "c.created_at"},
 		"FROM task_comments c JOIN tasks t ON t.id = c.task_id WHERE t.workspace_id = $1", "c.task_id, c.id"},
-	{"routines", []string{"id", "title", "category", "department", "role", "staff_id", "location", "priority", "cadence", "due_minutes", "steps", "proof", "approval", "status", "approved_at", "created_at"},
+	{"routines", []string{"id", "title", "category", "department", "role", "staff_id", "location", "priority", "cadence", "due_minutes", "steps", "proof", "approval", "basis", "source", "status", "approved_at", "created_at"},
 		"FROM routines WHERE workspace_id = $1", "id"},
 	{"routine_rounds", []string{"id", "routine_id", "occurs_at", "due_at", "title", "location", "priority", "report", "status", "readings", "out_of_range", "note", "done_by_staff", "done_by_name", "done_at", "checked_by_name", "checked_at", "check_note", "task_id"},
 		"FROM routine_rounds WHERE workspace_id = $1", "id"},

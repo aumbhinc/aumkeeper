@@ -86,10 +86,36 @@ type Template struct {
 	Approval bool `json:"approval,omitempty"`
 	// Off means it is offered but starts paused.
 	Off bool `json:"off,omitempty"`
+	// Basis says whether a rule requires this or it is good practice. It is
+	// never guessed: BasisLaw and BasisStandard must name their Source.
+	Basis string `json:"basis,omitempty"`
+	// Minutes is an estimate of the work, for planning only.
+	Minutes int `json:"minutes,omitempty"`
+	// Away means the person cannot serve customers meanwhile.
+	Away bool `json:"away,omitempty"`
+	// People is how many it takes; 0 means one.
+	People int `json:"people,omitempty"`
+	// Needs are site features (see Features) without which it is pointless.
+	Needs []string `json:"needs,omitempty"`
+	// Qualified is the training someone must have first, in plain words.
+	Qualified string `json:"qualified,omitempty"`
 	// Source names the public rule a limit or interval comes from.
 	Source string `json:"source,omitempty"`
 	// Confirm is what the owner must check for their own site first.
 	Confirm string `json:"confirm,omitempty"`
+}
+
+// Why a routine exists. An empty Basis is BasisAdvice.
+const (
+	BasisLaw      = "law"      // a federal, state or local rule requires it
+	BasisStandard = "standard" // a published safety standard or code calls for it
+	BasisSafety   = "safety"   // it protects life; no rule is quoted for it
+	BasisAdvice   = "advice"   // good practice; the owner decides
+)
+
+// Required reports whether an owner should be stopped before dropping it.
+func (t Template) Required() bool {
+	return t.Basis == BasisLaw || t.Basis == BasisStandard || t.Basis == BasisSafety
 }
 
 // Limits for a template.
@@ -154,6 +180,23 @@ func (t Template) Validate() error {
 	}
 	for i, s := range t.Steps {
 		text(fmt.Sprintf("step %d", i+1), s, StepMax)
+	}
+	switch t.Basis {
+	case "", BasisAdvice, BasisSafety:
+	case BasisLaw, BasisStandard:
+		if t.Source == "" {
+			add("it is called required but names no rule")
+		}
+	default:
+		add("basis %q is not law, standard, safety or advice", t.Basis)
+	}
+	if t.Minutes < 0 || t.Minutes > 24*60 || t.People < 0 || t.People > 10 {
+		add("the estimate of time or people is out of range")
+	}
+	for _, n := range t.Needs {
+		if _, ok := Features[n]; !ok {
+			add("site feature %q is not one of the list", n)
+		}
 	}
 	if len(t.Proof) > ProofMax {
 		add("ask for at most %d kinds of proof", ProofMax)

@@ -1,0 +1,35 @@
+{
+  "key": "us-la-bossier-parish",
+  "name": "Bossier Parish, outside city limits",
+  "within": "us-la",
+  "checked": "2026-12-23",
+  "unknown": [
+    "Bossier Parish's weekday alcohol hours were not found. Ask the Police Jury, 318-965-2329, for the hours and the rules for your ward.",
+    "Some parish wards have their own alcohol limits. Ask which ward and district the store is in."
+  ],
+  "add": [
+    {
+      "key": "alcohol-sunday",
+      "title": "No package spirits on Sunday",
+      "category": "compliance",
+      "department": "store",
+      "role": "Shift lead",
+      "location": "Counter",
+      "priority": "critical",
+      "cadence": "weekly on sun at 00:00",
+      "due_minutes": 15,
+      "steps": [
+        "Lock or cover the spirits for all of Sunday",
+        "Set the register to refuse them",
+        "If a customer argues, say it is a parish rule and call the manager"
+      ],
+      "basis": "law",
+      "minutes": 4,
+      "needs": [
+        "alcohol"
+      ],
+      "source": "Bossier Parish ordinance, as the parish attorney described it in March 2024",
+      "confirm": "Confirm with the Police Jury that this still applies, and what it means for beer and wine."
+    }
+  ]
+}

@@ -9,12 +9,64 @@ type RoutinesView struct {
 	Drafts, Running         []RoutineGroup
 	DraftCount, ActiveCount int
 	UpTo                    int // the last draft shown
+	RequiredCount           int
+	HasSite                 bool
+	Places, Features        []RoutineChoice
+	Ask                     []string
 	PerDay                  int
 	Missing                 []string
 	OpenRoles               []string
 	Edit                    *RoutineForm
 	Staff                   []Option
 	Priorities, Columns     []string
+}
+
+// RoutineChoice is one thing to tick or pick.
+type RoutineChoice struct {
+	Value, Label string
+	On           bool
+}
+
+// WorkloadView says whether a crew can do the work (/routines/workload).
+type WorkloadView struct {
+	Error string
+	Free  int // percent of a shift
+	Crews []CrewRow
+	Loads []LoadRow
+	Moves []LoadMove
+}
+
+// CrewRow is one shift's crew, as typed.
+type CrewRow struct {
+	Name string
+	Jobs []CrewJob
+}
+
+// CrewJob is how many hold a job on a shift.
+type CrewJob struct {
+	Field, Job string
+	Count      int
+}
+
+// LoadRow is one shift's estimate on its busiest day.
+type LoadRow struct {
+	Name                           string
+	People, Rounds, Required, Load int
+	Hours                          string
+	NoCrew                         bool
+	Conflicts                      []LoadConflict
+}
+
+// LoadConflict is one round that does not fit.
+type LoadConflict struct {
+	At, Title, Why string
+	Required       bool
+}
+
+// LoadMove is a suggested time.
+type LoadMove struct {
+	ID              int
+	Title, From, To string
 }
 
 // RoutinePackage is a ready-made set an owner can choose.
@@ -36,7 +88,8 @@ type RoutineRow struct {
 	Priority, PriorityLabel, Status            string
 	Steps, Proof                               []string
 	Approval, StartsPaused, CanResume, CanStop bool
-	Source, Confirm                            string
+	Source, Confirm, Basis, Qualified          string
+	Required                                   bool
 }
 
 // RoutineForm is the edit form.
@@ -70,6 +123,8 @@ type RoundView struct {
 	Card         RoundCard
 	Open, Missed bool // Open: a result can still be recorded
 	Repairs      []Option
+	Basis        string
+	Qualified    string
 	Report       string
 	Steps        []string
 	Proof        []RoundProof
@@ -82,6 +137,7 @@ type RoundView struct {
 type RoundProof struct {
 	Index                     int
 	Kind, Label, Limit, Value string
+	Why                       string
 }
 
 // RoutineReportView is a shift handover or an owner's summary.

@@ -212,6 +212,7 @@ type RenderData struct {
 	Routines RoutinesView
 	Round    RoundView
 	Report   RoutineReportView
+	Workload WorkloadView
 	// Catalog is the view model for the catalog page.
 	Catalog CatalogView
 
@@ -1993,6 +1994,8 @@ type MyDayView struct {
 	Rounds      []RoundCard
 	Events      []Option
 	ReportToken string
+	// Emergencies are the events reported with one tap.
+	Emergencies []Option
 	// NextTask is the one task to do first: sent-back work, then the
 	// first open task. Nil when nothing is assigned.
 	NextTask *TaskRow

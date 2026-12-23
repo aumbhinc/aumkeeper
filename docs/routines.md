@@ -22,16 +22,29 @@ Tracking: #1405. Work that comes back by the clock, the shift or an event, with 
 - **Proof is required.** Without every reading, note or photo asked for, a round stays open. A reading outside its limit is saved as typed and flagged.
 - **Repairs are ordinary tasks**, named after the problem, unassigned, checked by a manager. Each report opens its own unless the person says it is one already open.
 - **Checking:** an admin cannot approve their own round; an owner can, since they may be the only manager.
+- **Not possible is an answer.** Instead of a reading or photo, a person can say why there is none. It is saved without a value, flagged, and a critical one is emailed to managers.
+- **Emergencies need one tap** and open the steps at once. Every emergency starts with people, never with stock or a photo.
+- **Why it exists is always shown:** required by law, safety standard, protects people, or recommended. Only the owner can turn off one of the first three, and only by saying it does not apply.
 - **Pausing or removing** calls off rounds not due yet. Reports from people and work sent back stay open.
 - **Alerts:** late or out-of-range critical rounds are emailed to owners and admins, at most one email an hour per business, to those with task emails on.
 
+- **Daily summary:** from 7 AM local time, owners and admins with task emails on get yesterday's numbers once: what a rule or safety needed and was not done, what was out of limits, and repairs. It names nobody.
+
 `ROUTINES_DISABLED=true` stops the worker. Pages keep working and no new rounds appear.
+
+## Places and stores
+
+An owner says where the store is and what it has (`Features` in `internal/routines/site.go`). `ForSite` drops what the store cannot need, then applies the rules in `internal/routines/jurisdictions`, state before city or parish. A place can add routines and tighten them. It cannot make one rarer or slower; the code refuses that. What the library could not settle for a place goes in `ask` and is shown to the owner. A state with no file gets the federal set only, and the page says so.
+
+## Can the crew do it?
+
+`/routines/workload` takes a crew for each shift and the share of a shift that is free, then plays four weeks, earliest deadline first. It shows the busiest day, what does not fit and why, and quieter times for recommended work. It never moves what a rule or safety asks for, and it changes nothing. The minutes in the library are estimates, not measurements.
 
 ## Adding to the library
 
 Add a routine to a module in `internal/routines/library`, or a package to `Packages`. `go test ./internal/routines` refuses a bad one. Library text is public: never name a customer or a brand. If a limit or interval comes from a rule, put the rule in `source` and what the owner must check in `confirm`. Businesses keep their own copy, so a change reaches only sets prepared after it.
 
-Rules used, checked 23 Dec 2026: FDA Food Code (165°F poultry, 135°F hot, 41°F cold, cooling in 2 and 6 hours), 40 CFR 280.35 and 280.36 (tank walkthroughs at least every 30 days and yearly, tests every 3 years), 280.40, 280.50 and 280.53 (yearly leak detection tests, reporting leaks and spills), 29 CFR 570.34 (fryer work under 16), NFPA 96, read through secondary sources (hood inspection every 3 months for high-volume or 24-hour cooking, suppression service every 6), OSHA 29 CFR 1910.157, 21 CFR 1140 (tobacco: photo ID under 30, no sale under 21). State and brand rules can be stricter.
+Rules used, checked 23 Dec 2026: FDA Food Code (165°F poultry, 135°F hot, 41°F cold, cooling in 2 and 6 hours), 40 CFR 280.35 and 280.36 (tank walkthroughs at least every 30 days and yearly, tests every 3 years), 280.40, 280.50 and 280.53 (yearly leak detection tests, reporting leaks and spills), 29 CFR 570.34 (fryer work under 16), NFPA 96 Table 12.4, read in NFPA's own published committee papers (hood inspection every 3 months for high-volume or 24-hour cooking), OSHA 29 CFR 1910.157, 21 CFR 1140 (tobacco: photo ID under 30, no sale under 21). Louisiana: LAC 51:XXIII (food), LAC 33:XI (tanks), LAC 55:V.3059 (kitchen fire systems every 6 months, extinguishers yearly), R.S. 26:934 (seller permits). Bossier City's alcohol rules were read in a copy on another website and must be confirmed with the city. Brand rules can be stricter.
 
 ## Not built yet
 
