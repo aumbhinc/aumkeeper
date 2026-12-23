@@ -66,3 +66,31 @@ func TestExecutiveTemplateRendersWaste(t *testing.T) {
 		t.Error("empty waste section should say nothing was marked damaged")
 	}
 }
+
+// When gross profit is unavailable, the page names the products missing a
+// cost, links each to its cost field, and says a new cost counts toward new
+// sales only (#1294).
+func TestExecutiveTemplateNamesMissingCosts(t *testing.T) {
+	render1 := func(v render.ExecutiveView) string {
+		rec := httptest.NewRecorder()
+		render.NewRenderer(loadTemplates(t), false).OK(rec, "executive", &render.RenderData{Executive: v})
+		return rec.Body.String()
+	}
+	body := render1(render.ExecutiveView{
+		From: "2026-12-01", To: "2026-12-06", Label: "Dec 1, 2026 – Dec 6, 2026", StaffHours: "0.0",
+		MissingSalesCosts: 3, MissingCostMore: true,
+		MissingCost: []render.MissingCostRow{
+			{Name: "Curry", URL: "/products/7#cost", Lines: 2},
+			{Name: "Beans", URL: "/products/9#cost", Lines: 1, CostNow: true},
+			{Lines: 1},
+		},
+	})
+	for _, want := range []string{`id="missing-costs"`, "Products missing a cost", `<a href="/products/7#cost">Curry</a>`, `<a href="/products/7#cost">Add a cost</a>`, "On file", "Items not in your product list", "Showing the 3 products with the most sales.", "counts toward new sales", "keep the cost they had"} {
+		if !strings.Contains(body, want) {
+			t.Errorf("missing-cost section missing %q", want)
+		}
+	}
+	if body := render1(render.ExecutiveView{From: "2026-12-01", To: "2026-12-06", StaffHours: "0.0", GrossProfitKnown: true}); strings.Contains(body, `id="missing-costs"`) {
+		t.Error("missing-cost section shown while gross profit is known")
+	}
+}

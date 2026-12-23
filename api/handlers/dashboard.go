@@ -121,6 +121,9 @@ func (h *DashboardHandler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 				h.loadDecisions(r, &data.Dashboard, acct)
 			}
 		}
+		if acct.Workspace != nil && acct.Workspace.Industry == services.IndustryRestaurant {
+			menuFirstSteps(&data.Dashboard)
+		}
 	}
 	data.Dashboard.Assistant = h.Assistant && signedIn && !acct.IsStore()
 	h.Renderer.OK(w, "dashboard", data)
@@ -183,6 +186,42 @@ func (h *DashboardHandler) dismissFirstRun(w http.ResponseWriter, r *http.Reques
 		return
 	}
 	http.Redirect(w, r, "/dashboard", http.StatusSeeOther)
+}
+
+// menuFirstSteps puts a restaurant's first-sale card and tour in menu
+// words (#1296). Links and progress stay as they are; only the words change.
+// Stock is still counted for every item until made-to-order lands (#1158),
+// so the hint asks how many can be made today.
+func menuFirstSteps(v *render.DashboardView) {
+	const (
+		addLabel = "Add your first menu item"
+		addHint  = "Add one dish you serve, with its price and how many you can make today."
+		sellHint = "Pick the dish and place the order, just like at the counter."
+	)
+	switch v.FirstSaleLabel {
+	case "Add your first product":
+		v.FirstSaleLabel = addLabel
+		v.FirstSaleHint = addHint + " Then you go straight to your first order."
+	case "Make your first sale":
+		v.FirstSaleLabel = "Ring up your first order"
+		v.FirstSaleHint = "Ring up an order. Your receipt appears once it's placed."
+	}
+	if v.Tour == nil {
+		return
+	}
+	for i := range v.Tour.Steps {
+		switch v.Tour.Steps[i].Href {
+		case "/addproduct?next=order":
+			v.Tour.Steps[i].Label, v.Tour.Steps[i].Hint = addLabel, addHint
+		case "/addorder":
+			v.Tour.Steps[i].Label, v.Tour.Steps[i].Hint = "Ring up an order", sellHint
+		case "":
+			if v.Tour.Steps[i].Label == "See your sale in your sales list" {
+				v.Tour.Steps[i].Label = "See your order in your sales list"
+			}
+		}
+	}
+	v.Tour.Menu = true
 }
 
 // firstRunSteps is the shortest path to a new owner's first staff

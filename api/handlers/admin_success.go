@@ -1,14 +1,18 @@
 package handlers
 
 import (
+	"errors"
 	"fmt"
 	"html"
 	"log"
 	"net/http"
 	"net/url"
+	"strconv"
 	"strings"
 	"time"
 
+	"aumkeeper/internal/aumai"
+	"aumkeeper/internal/domain"
 	"aumkeeper/internal/success"
 )
 
@@ -31,11 +35,55 @@ func (h *AdminHandler) success(w http.ResponseWriter, r *http.Request) {
 	if loc == nil {
 		loc = time.UTC
 	}
+	var inbox *aumai.Inbox
+	inboxErr := false
+	if h.Incidents != nil {
+		in, err := h.Incidents(r.Context())
+		if err != nil {
+			log.Println("❌ admin success: aum ai inbox:", err)
+			inboxErr = true
+		} else {
+			inbox = &in
+		}
+	}
 	w.Header().Set("Content-Type", "text/html; charset=utf-8")
-	fmt.Fprint(w, successPage(list, truncated, time.Now(), loc))
+	fmt.Fprint(w, successPage(list, truncated, inbox, inboxErr, time.Now(), loc))
 }
 
-func successPage(list []success.Customer, truncated bool, now time.Time, loc *time.Location) string {
+// incidentAct handles POST /admin/success/incidents/{id}/{acknowledge|close}.
+// It changes only the incident: no approval, message or deploy follows.
+func (h *AdminHandler) incidentAct(w http.ResponseWriter, r *http.Request, acct domain.Account) {
+	if r.Method != http.MethodPost {
+		w.Header().Set("Allow", http.MethodPost)
+		http.Error(w, "Method not allowed", http.StatusMethodNotAllowed)
+		return
+	}
+	if h.IncidentAct == nil {
+		http.NotFound(w, r)
+		return
+	}
+	parts := strings.Split(strings.TrimPrefix(r.URL.Path, "/admin/success/incidents/"), "/")
+	if len(parts) != 2 || (parts[1] != "acknowledge" && parts[1] != "close") {
+		http.NotFound(w, r)
+		return
+	}
+	id, err := strconv.ParseInt(parts[0], 10, 64)
+	if err != nil || id <= 0 {
+		http.NotFound(w, r)
+		return
+	}
+	switch err := h.IncidentAct(r.Context(), id, parts[1], int64(acct.User.ID)); {
+	case errors.Is(err, aumai.ErrNoChange):
+		// Already done or already resolved: show the current state.
+	case err != nil:
+		log.Println("❌ admin success: incident action:", err)
+		http.Error(w, "That couldn't be saved. Try again in a minute.", http.StatusServiceUnavailable)
+		return
+	}
+	http.Redirect(w, r, "/admin/success#incident-"+strconv.FormatInt(id, 10), http.StatusSeeOther)
+}
+
+func successPage(list []success.Customer, truncated bool, inbox *aumai.Inbox, inboxErr bool, now time.Time, loc *time.Location) string {
 	sum := success.Summarize(list)
 	var b strings.Builder
 	b.WriteString(`<!doctype html>
@@ -58,6 +106,12 @@ func successPage(list []success.Customer, truncated bool, now time.Time, loc *ti
     .obstacle{margin:.3rem 0 0}
     .next{margin:.3rem 0 0;font-weight:600}
     a{display:inline-flex;align-items:center;min-height:44px}
+    .card.critical{border:2px solid #c0392b}
+    .tag{display:inline-block;border:1px solid GrayText;border-radius:.4rem;padding:0 .4rem;font-size:.8rem;margin-right:.3rem}
+    .acts{display:flex;flex-wrap:wrap;gap:.5rem;margin-top:.5rem}
+    .acts button{min-height:44px;padding:0 .9rem;font:inherit}
+    details{margin-top:.4rem}
+    pre{white-space:pre-wrap;font-size:.85rem}
   </style>
 </head>
 <body>
@@ -75,6 +129,8 @@ func successPage(list []success.Customer, truncated bool, now time.Time, loc *ti
 	if truncated {
 		fmt.Fprintf(&b, "  <p>Showing the newest %d businesses.</p>\n", success.Limit)
 	}
+
+	b.WriteString(inboxSection(inbox, inboxErr, now, loc))
 
 	groups := []struct {
 		title string
@@ -144,6 +200,105 @@ func successCard(c success.Customer, now time.Time, loc *time.Location) string {
 	if subject, body, ok := success.OwnerDraft(c); ok && c.OwnerEmail != "" && (c.NeedsPerson || c.Stalled) {
 		href := "mailto:" + url.PathEscape(c.OwnerEmail) + "?subject=" + url.PathEscape(subject) + "&body=" + url.PathEscape(body)
 		fmt.Fprintf(&b, `<a href="%s">Email the owner a draft about this</a>`, html.EscapeString(href))
+	}
+	b.WriteString("</section>\n")
+	return b.String()
+}
+
+// inboxSection is Aum AI's Action Required inbox (#1201, #1199): founder
+// decisions and critical incidents first, then other open incidents, then
+// what was resolved in the last 24 hours and how.
+func inboxSection(in *aumai.Inbox, failed bool, now time.Time, loc *time.Location) string {
+	var b strings.Builder
+	b.WriteString("  <h2>Action required</h2>\n")
+	switch {
+	case failed:
+		b.WriteString("  <p>Aum AI's incidents can't be loaded right now. The businesses below are still current.</p>\n")
+		return b.String()
+	case in == nil:
+		b.WriteString("  <p>Aum AI is not connected on this server.</p>\n")
+		return b.String()
+	}
+	m := in.Metrics
+	last := "not run yet"
+	if m.LastRun != nil {
+		last = "last check " + success.Ago(now.Sub(*m.LastRun)) + " ago"
+	}
+	mean := "none yet"
+	if m.MeanResolve > 0 {
+		mean = success.Ago(m.MeanResolve)
+	}
+	fmt.Fprintf(&b, "  <p>Aum AI (%s): <strong>%d open</strong>, %d critical · resolved in 7 days: %d (mean %s) · came back in 7 days: %d</p>\n",
+		html.EscapeString(last), m.Open, m.Critical, m.Resolved7d, html.EscapeString(mean), m.Recurred7d)
+	if len(in.Action) == 0 {
+		b.WriteString("  <p>Nothing needs your decision right now.</p>\n")
+	}
+	for _, i := range in.Action {
+		b.WriteString(incidentCard(i, true, now, loc))
+	}
+	if len(in.Others) > 0 {
+		b.WriteString("  <h3>Being handled by engineering or the owner</h3>\n")
+		for _, i := range in.Others {
+			b.WriteString(incidentCard(i, false, now, loc))
+		}
+	}
+	if len(in.Resolved) > 0 {
+		b.WriteString("  <h3>Resolved in the last 24 hours</h3>\n")
+		for _, i := range in.Resolved {
+			how := "verified cleared from the business's records"
+			if i.Resolution == "founder_closed" {
+				how = "closed by the founder as an exception"
+			}
+			fmt.Fprintf(&b, `  <p id="incident-%d">%s · %s: %s, %s.</p>`+"\n", i.ID,
+				html.EscapeString(businessName(i)), html.EscapeString(i.Rule().Problem), html.EscapeString(how),
+				html.EscapeString(adminWhen(*i.ResolvedAt, now, loc)))
+		}
+	}
+	return b.String()
+}
+
+func businessName(i aumai.Incident) string {
+	if strings.TrimSpace(i.Business) == "" {
+		return fmt.Sprintf("Business %d", i.WorkspaceID)
+	}
+	return i.Business
+}
+
+func incidentCard(i aumai.Incident, action bool, now time.Time, loc *time.Location) string {
+	r := i.Rule()
+	class := "card"
+	if i.Severity == aumai.Critical {
+		class += " critical"
+	}
+	who := map[aumai.Owner]string{aumai.Founder: "Your decision", aumai.Engineering: "Engineering", aumai.Customer: "Business owner"}[i.Owner]
+	var b strings.Builder
+	fmt.Fprintf(&b, `  <section class="%s" id="incident-%d"><h3>%s</h3>`, class, i.ID, html.EscapeString(businessName(i)))
+	fmt.Fprintf(&b, `<p><span class="tag">%s</span><span class="tag">%s</span><span class="tag">%s</span></p>`,
+		html.EscapeString(string(i.Severity)), html.EscapeString(who), html.EscapeString(i.Status))
+	meta := "Found " + adminWhen(i.DetectedAt, now, loc) + " · open " + success.Ago(now.Sub(i.DetectedAt))
+	if i.Checkpoints > 0 && i.LastCheckpoint != nil {
+		meta += fmt.Sprintf(" · %d checkpoints, last %s ago", i.Checkpoints, success.Ago(now.Sub(*i.LastCheckpoint)))
+	}
+	fmt.Fprintf(&b, `<p class="meta">%s</p>`, html.EscapeString(meta))
+	fmt.Fprintf(&b, `<p class="why">%s</p><p class="obstacle">Impact: %s</p>`, html.EscapeString(r.Problem), html.EscapeString(r.Impact))
+	fmt.Fprintf(&b, `<p class="next">Minimum action: %s</p>`, html.EscapeString(r.Action))
+	fmt.Fprintf(&b, `<p>Recommended: %s. Risk: %s.</p>`, html.EscapeString(r.Recommend), html.EscapeString(r.Risk))
+	fmt.Fprintf(&b, `<p class="meta">Resolved when: %s (checked by Aum AI every minute)</p>`, html.EscapeString(r.Clears))
+	if i.IssueURL != "" {
+		fmt.Fprintf(&b, `<p><a href="%s">Engineering issue</a></p>`, html.EscapeString(i.IssueURL))
+	}
+	if i.Owner == aumai.Engineering {
+		d := i.Draft()
+		fmt.Fprintf(&b, `<details><summary>Sanitized issue draft</summary><p><strong>%s</strong></p><pre>%s</pre></details>`,
+			html.EscapeString(d.Title), html.EscapeString(d.Body))
+	}
+	if action {
+		b.WriteString(`<div class="acts">`)
+		if i.Status == "open" {
+			fmt.Fprintf(&b, `<form method="post" action="/admin/success/incidents/%d/acknowledge"><button>Acknowledge</button></form>`, i.ID)
+		}
+		fmt.Fprintf(&b, `<form method="post" action="/admin/success/incidents/%d/close"><button>Close as exception</button></form>`, i.ID)
+		b.WriteString(`</div>`)
 	}
 	b.WriteString("</section>\n")
 	return b.String()
