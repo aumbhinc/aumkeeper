@@ -28,11 +28,10 @@ func (h *CustomersHandler) WithStatements(db repository.CommerceDB, loc *time.Lo
 	return h
 }
 
-func usdCents(c int64) string { return render.USD(float64(c) / 100) }
-
 // statement shows a customer's account for a date range, or the same rows
 // as a CSV download with ?format=csv. Owners and admins only.
 func (h *CustomersHandler) statement(w http.ResponseWriter, r *http.Request, c domain.Customer) {
+	usdCents := businessCurrency(r).Cents
 	if !canManage(r) {
 		http.Error(w, "Only the workspace owner or an admin can view statements.", http.StatusForbidden)
 		return
