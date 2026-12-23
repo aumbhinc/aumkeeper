@@ -21,6 +21,8 @@ type ImportProductsView struct {
 	// CSV carries the previewed file into the commit form, so the commit
 	// adds exactly what was previewed.
 	CSV string
+	// RequestKey is the commit form's one-time key.
+	RequestKey string
 
 	Created, Skipped, Failed int
 }
