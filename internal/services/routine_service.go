@@ -91,6 +91,8 @@ type Setup struct {
 	// Gaps are what a rule or safety asks for here that this business lacks
 	// or has made weaker.
 	Gaps []string
+	// Alone is what one person alone at night cannot safely do as planned.
+	Alone []string
 	// DraftPrint is the fingerprint of the drafts, to approve just these.
 	DraftPrint string
 	// Missing are the facts the owner must give before approving.
@@ -110,7 +112,7 @@ func (s *RoutineService) Setup(ctx context.Context, acct domain.Account) (Setup,
 	if out.Site, err = s.repo.Site(ctx, acct.Workspace.ID); err != nil {
 		return out, err
 	}
-	pkg, err := s.repo.Package(ctx, acct.Workspace.ID)
+	pkg, prepared, err := s.repo.Package(ctx, acct.Workspace.ID)
 	if err != nil {
 		return out, err
 	}
@@ -143,6 +145,20 @@ func (s *RoutineService) Setup(ctx context.Context, acct domain.Account) (Setup,
 	}
 	if pkg != "" && out.Site.Night() == "" {
 		out.Missing = append(out.Missing, routines.ErrNoNight)
+	}
+	if pkg != "" && out.Site.Night() != "" && prepared.Night() != out.Site.Night() {
+		out.Missing = append(out.Missing, errors.New("prepare the set again, because who works at night changed"))
+	}
+	if out.Site.Night() == routines.NightOne {
+		var on []routines.Template
+		for _, r := range out.Routines {
+			if r.Status == domain.RoutineActive || r.Status == domain.RoutineDraft && !r.StartsPaused {
+				on = append(on, r.Template)
+			}
+		}
+		if out.Alone = routines.Alone(on, out.Settings, config.BusinessLocation(ctx, s.loc)); len(out.Alone) > 0 {
+			out.Missing = append(out.Missing, errors.New("change what a clerk who is alone at night cannot safely do. The list is on this page"))
+		}
 	}
 	titles, err := s.repo.JobTitles(ctx, acct.Workspace.ID)
 	if err != nil {
@@ -284,12 +300,94 @@ func (s *RoutineService) StagePackage(ctx context.Context, acct domain.Account, 
 	if err != nil {
 		return 0, err
 	}
+	refit, drop, err := s.refit(ctx, acct, key, plan.Routines)
+	if err != nil {
+		return 0, err
+	}
 	n, err := s.stage(ctx, acct, plan.Routines)
 	if err != nil {
 		return n, err
 	}
-	return n, s.repo.SavePackage(ctx, acct.Workspace.ID, key)
+	for _, r := range refit {
+		if err := s.repo.Update(ctx, r, s.now()); err != nil {
+			return n, err
+		}
+	}
+	for _, r := range drop {
+		status := domain.RoutinePaused // the owner can turn it back on
+		if r.Status == domain.RoutineDraft {
+			status = domain.RoutineRemoved
+		}
+		if err := s.repo.SetStatus(ctx, acct.Workspace.ID, r.ID, status, s.now()); err != nil {
+			return n, err
+		}
+	}
+	return n, s.repo.SavePackage(ctx, acct.Workspace.ID, key, site)
 }
+
+// refit finds the routines a business already has that must follow a change
+// of place or night crew: those that still read as they were prepared. One
+// the business has changed itself is left alone. Nothing a rule or safety
+// asks for is made weaker, and only the owner may change what is running.
+func (s *RoutineService) refit(ctx context.Context, acct domain.Account, key string, plan []routines.Template) (change, drop []domain.Routine, err error) {
+	pkg, was, err := s.repo.Package(ctx, acct.Workspace.ID)
+	if err != nil || pkg == "" {
+		return nil, nil, err
+	}
+	old, err := routines.ForSite(pkg, was)
+	if err != nil {
+		return nil, nil, err
+	}
+	have, err := s.repo.List(ctx, acct.Workspace.ID)
+	if err != nil {
+		return nil, nil, err
+	}
+	by := func(list []routines.Template, key string) (routines.Template, bool) {
+		i := slices.IndexFunc(list, func(t routines.Template) bool { return t.Key == key })
+		if i < 0 {
+			return routines.Template{}, false
+		}
+		t := list[i]
+		if c, err := routines.ParseCadence(t.Cadence); err == nil {
+			t.Cadence = c.String()
+		}
+		t.DueMinutes = int(t.Due().Minutes())
+		return t, true
+	}
+	same := func(a, b routines.Template) bool {
+		return a.Cadence == b.Cadence && a.DueMinutes == b.DueMinutes && slices.Equal(a.Steps, b.Steps)
+	}
+	for _, r := range have {
+		before, ok := by(old.Routines, r.Key)
+		after, ok2 := by(plan, r.Key)
+		if !ok || !same(r.Template, before) || ok2 && same(before, after) {
+			continue
+		}
+		if !ok2 {
+			// The new answer has no place for it. An extra check that a rule
+			// or safety asked for does no harm, so it stays.
+			// Nor does preparing a second set undo the first.
+			if pkg == key && (r.Status == domain.RoutineDraft || r.Status == domain.RoutineActive && !r.Required()) {
+				drop = append(drop, r)
+			}
+			continue
+		}
+		if r.Required() && routines.Loosens(r.Template, after) != "" {
+			continue
+		}
+		if r.Status == domain.RoutineActive && acct.Role != domain.RoleOwner {
+			return nil, nil, errOwnerRefits
+		}
+		r.Cadence, r.DueMinutes, r.Steps = after.Cadence, after.DueMinutes, after.Steps
+		change = append(change, r)
+	}
+	if acct.Role != domain.RoleOwner && slices.ContainsFunc(drop, func(r domain.Routine) bool { return r.Status == domain.RoutineActive }) {
+		return nil, nil, errOwnerRefits
+	}
+	return change, drop, nil
+}
+
+var errOwnerRefits = RoutineError("Only the owner can prepare the set again now, because routines that are running would change.")
 
 func (s *RoutineService) stage(ctx context.Context, acct domain.Account, list []routines.Template) (int, error) {
 	have, err := s.repo.List(ctx, acct.Workspace.ID)
@@ -705,7 +803,7 @@ func (v viewer) may(r domain.Round) bool {
 		return true // whoever reports a fire must see what to do
 	case v.staffID == 0:
 		return false
-	case v.onShift && r.Priority == "critical" && r.Status == domain.RoundOpen && v.now.After(r.DueAt):
+	case v.onShift && r.Priority == "critical" && r.Status == domain.RoundOpen && v.now.After(r.DueAt) && !management(r.Role) && r.Report == "":
 		return true // late and critical: whoever is here must see it
 	case v.active(r.StaffID):
 		return r.StaffID == v.staffID
@@ -939,7 +1037,7 @@ func (s *RoutineService) CanRecord(r domain.Round) bool {
 }
 
 // Emergencies can be reported with one tap and no typing.
-var Emergencies = []string{"fire", "gas_smell", "incident", "fuel_spill", "hazard", "severe_weather"}
+var Emergencies = []string{"fire", "gas_smell", "medical", "incident", "fuel_spill", "hazard", "severe_weather"}
 
 // Report starts the routines for something that just happened. A broken
 // piece of equipment also opens its repair at once, so it waits for nobody.
@@ -1129,6 +1227,7 @@ func (s *RoutineService) PlanWorkload(ctx context.Context, acct domain.Account, 
 	if err != nil {
 		return nil, nil, false, err
 	}
+	setup.Missing = slices.DeleteFunc(setup.Missing, func(error) bool { return len(setup.Alone) > 0 }) // planning is how to find out
 	if len(setup.Missing) > 0 {
 		return nil, nil, false, RoutineError("Before planning: " + errors.Join(setup.Missing...).Error() + ".")
 	}

@@ -1069,3 +1069,112 @@ func TestRoutineReviewThree(t *testing.T) {
 		t.Error("turning it on again skipped a round")
 	}
 }
+
+// What the final review proved about a clerk who is alone at night.
+func TestRoutineReviewFour(t *testing.T) {
+	s := newStation(t, "e2e_routines_review4")
+	night := func(who string) {
+		t.Helper()
+		form := url.Values{"place": {"us-la-bossier-city"}, "night": {who}}
+		for f := range routines.Features {
+			form.Add("has", f)
+		}
+		if rec := s.post(s.owner, "/routines/site", form); rec.Code != http.StatusSeeOther {
+			t.Fatalf("site: %d", rec.Code)
+		}
+	}
+	times := func(open, close string) {
+		s.post(s.owner, "/routines/settings", url.Values{"shifts": {"06:00, 14:00, 22:00"}, "open": {open}, "close": {close}})
+	}
+	stage := func(who domain.Account) int {
+		return s.post(who, "/routines/stage", url.Values{"package": {"gas-station-kitchen-24h"}}).Code
+	}
+	cadence := func(key string) (c string) {
+		if err := s.pool.QueryRow(s.ctx, `SELECT cadence FROM routines WHERE key = $1 AND status <> 'removed'`, key).Scan(&c); err != nil {
+			t.Fatal(key, err)
+		}
+		return c
+	}
+	approve := func() int { return s.post(s.owner, "/routines/approve", s.reviewed()).Code }
+	times("06:00", "22:00")
+	night("night_two")
+	stage(s.owner)
+	s.exec(`UPDATE routines SET cadence = 'every 1 days at 01:30' WHERE key = 'beverage-clean'`) // the owner's own choice
+
+	// Changing the answer to one person is not enough: the set must follow.
+	night("night_one")
+	if approve() != 422 {
+		t.Fatal("a two-person set was turned on for one person alone")
+	}
+	stage(s.owner)
+	if c := cadence("cooler-stock"); c != "every 1 days at 14:30" {
+		t.Errorf("preparing again left the cooler at %s", c)
+	}
+	page := s.get(s.owner, "/routines")
+	if approve() != 422 || !strings.Contains(page, "Not safe for one person at night (1)") || !strings.Contains(page, "at 01:30") {
+		t.Error("the owner's own night time was not named, or was let through")
+	}
+	s.exec(`UPDATE routines SET cadence = 'every 1 days at 19:00', due_minutes = 170 WHERE key = 'beverage-clean'`)
+	times("00:00", "00:00")
+	if approve() != 422 {
+		t.Error("one person alone was left with an open kitchen")
+	}
+	times("06:00", "22:00")
+	if c := approve(); c != http.StatusSeeOther {
+		t.Fatalf("approve: %d %s", c, s.get(s.owner, "/routines"))
+	}
+
+	// A missed check-in is told at once, whatever was emailed before.
+	s.only("cooler-temps", "night-check-in", "tax-calendar")
+	s.exec(`INSERT INTO time_entries (staff_id, clock_in) VALUES ($1, $2)`, s.cashierID, s.now)
+	s.exec(`UPDATE routines SET made_until = $1 WHERE status = 'active'`, s.now)
+	s.at("2026-12-24 00:01")
+	s.exec(`UPDATE time_entries SET clock_in = $1`, s.now.Add(-time.Hour))
+	s.tick()
+	s.at("2026-12-24 01:01")
+	s.tick() // the cooler check is late: that is this hour's email
+	s.mail.sent = nil
+	s.at("2026-12-24 01:16")
+	s.tick()
+	s.tick()
+	if len(s.mail.sent) != 2 || !strings.Contains(s.mail.sent[0].Subject, "night clerk has not checked in") || !strings.Contains(s.mail.sent[0].Body, "Call the store now") {
+		t.Errorf("a missed check-in: %+v", s.mail.sent)
+	}
+
+	// Late and critical shows to whoever is here, but not the owner's work.
+	s.exec(`INSERT INTO routine_rounds (workspace_id, routine_id, occurs_at, due_at, title, category, department, role, priority, steps, proof, approval)
+		SELECT workspace_id, id, $1::timestamptz - interval '2 days', $1::timestamptz - interval '1 day', title, category, department, role, 'critical', steps, proof, approval FROM routines WHERE key = 'tax-calendar'`, s.now)
+	if p := s.get(s.cashier, "/myday"); strings.Contains(p, "Check tax filings") || !strings.Contains(p, "cooler and freezer") {
+		t.Error("late work: the owner's was shown, or the cooler's was not")
+	}
+
+	// The same page ten minutes on is a new emergency, even if the first is
+	// still open.
+	s.exec(`UPDATE routines SET status = 'active' WHERE key = 'medical'`)
+	report := func() string {
+		return s.post(s.cashier, "/rounds/report", url.Values{"event": {"medical"}, "token": {strings.Repeat("m", 33)}}).Header().Get("Location")
+	}
+	first := report()
+	if again := report(); again != first {
+		t.Error("a double tap made two")
+	}
+	s.now = s.now.Add(11 * time.Minute)
+	if again := report(); again == first || !strings.HasPrefix(again, "/rounds/") {
+		t.Errorf("a second emergency led to %s", again)
+	}
+	if !strings.Contains(s.get(s.cashier, first), "Call 911 now") {
+		t.Error("the medical steps do not start with 911")
+	}
+
+	// Closing at night drops the night rounds. While they run, only the
+	// owner may do that.
+	s.exec(`UPDATE routines SET status = 'active' WHERE key = 'store-round-night'`)
+	night("night_closed")
+	if stage(s.admin) != 422 {
+		t.Error("an admin changed what is running")
+	}
+	stage(s.owner)
+	if n := s.count(`SELECT count(*) FROM routines WHERE key = 'store-round-night' AND status = 'active'`); n != 0 {
+		t.Error("a closed store still gets night rounds")
+	}
+}

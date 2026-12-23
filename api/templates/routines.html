@@ -90,6 +90,10 @@
     {{ if and .HasSite .Ask }}<details class="rd-more"><summary>Rules to confirm for your place ({{ len .Ask }})</summary><ul>{{ range .Ask }}<li>{{ . }}</li>{{ end }}</ul></details>{{ end }}
   </section>
 
+  {{ if .Alone }}
+  <section class="card rd-sec"><h2>Not safe for one person at night ({{ len .Alone }})</h2><p>You said one person works alone at night. These would take them away from the counter, or leave them with an open kitchen.</p>
+    <ul>{{ range .Alone }}<li>{{ . }}</li>{{ end }}</ul><p class="rd-hint">Prepare the set again to move what you have not changed yourself. Change the times of the rest.</p></section>
+  {{ end }}
   {{ if .Gaps }}
   <section class="card rd-sec"><h2>Check these ({{ len .Gaps }})</h2><p>A rule or people's safety asks for them at a store like yours.</p>
     <ul>{{ range .Gaps }}<li>{{ . }}</li>{{ end }}</ul><p class="rd-hint">Missing ones come back when you prepare the set again. Change the others yourself.</p></section>
@@ -100,7 +104,7 @@
     <p>Nothing here is running. Read them, change what doesn't fit, and remove what you don't need.</p>
     <p>With everything on, your team will have about <b>{{ .PerDay }} rounds a day</b> between them. <a href="/routines/workload">Check that against your crew</a></p>
     <p>{{ .RequiredCount }} are required by a rule, a safety standard or to protect people. The rest are recommended.</p>
-    {{ range .Missing }}<p class="rt-confirm">{{ . }} <a href="#times">Add them above</a></p>{{ end }}
+    {{ range .Missing }}<p class="rt-confirm">{{ . }} <a href="#times">See your answers above</a></p>{{ end }}
     {{ with .OpenRoles }}<p class="rt-confirm">Nobody on your staff list has these jobs yet: {{ range $i, $r := . }}{{ if $i }}, {{ end }}{{ $r }}{{ end }}. Until someone does, those rounds go to everyone on shift.</p>{{ end }}
     <div class="rt-acts">
       {{ if .IsOwner }}

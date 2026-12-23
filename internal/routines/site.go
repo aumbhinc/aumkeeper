@@ -57,20 +57,67 @@ func (s Site) Night() string {
 	return ""
 }
 
+// CheckIn is the key of the round in which a clerk who is alone says they
+// are fine. Managers hear at once when it is late.
+const CheckIn = "night-check-in"
+
+// Alone lists what a clerk who is alone at night cannot safely do in a set:
+// work away from the counter that comes up, or is still waiting, when only
+// they are there, and a kitchen that stays open. The night is the last
+// shift. What has half a day or more to be done waits for daylight.
+func Alone(list []Template, set Settings, loc *time.Location) []string {
+	if len(set.ShiftStarts) == 0 {
+		return nil
+	}
+	starts := set.ShiftStarts
+	night := Window{From: starts[len(starts)-1], To: starts[0]}
+	var out []string
+	if k := set.Kitchen; k != nil {
+		// A cook may close up in the first two hours.
+		late := (k.To - night.From + 24*60) % (24 * 60)
+		if k.From == k.To || late > 2*60 && late < night.minutes()+1 || inside(night, k.From) && k.From != night.To {
+			out = append(out, "The kitchen is open while one person is alone. Say that two people work, or change the kitchen hours")
+		}
+	}
+	from := time.Date(2027, 1, 4, 0, 0, 0, 0, loc) // a plain week, no clock change
+	for _, t := range list {
+		c, err := ParseCadence(t.Cadence)
+		if err != nil || !t.Away || c.Unit == OnEvent || strings.EqualFold(t.Role, "Owner") || t.Due() >= 12*time.Hour || c.Missing(set) != nil {
+			continue
+		}
+		for _, at := range c.Next(from, 120, loc, set) {
+			if at.After(from.AddDate(0, 0, 40)) {
+				break
+			}
+			m := at.In(loc).Hour()*60 + at.In(loc).Minute()
+			untilNight := (night.From - m + 24*60) % (24 * 60)
+			if inside(night, m) || int(t.Due().Minutes()) > untilNight {
+				out = append(out, fmt.Sprintf("%s, at %02d:%02d", t.Title, m/60, m%60))
+				break
+			}
+		}
+	}
+	return out
+}
+
+func inside(w Window, m int) bool { return (m-w.From+24*60)%(24*60) < w.minutes() }
+
 // Staffing is how a night crew changes a set.
 type Staffing struct {
 	Key    string       `json:"key"`
 	Name   string       `json:"name"`
 	Change []RuleChange `json:"change"`
 	Add    []Template   `json:"add"`
+	// Drop lists rounds that make no sense, because nobody is there.
+	Drop []string `json:"drop,omitempty"`
 }
 
 //go:embed staffing/*.json
 var staffingFiles embed.FS
 
 var staffing = sync.OnceValues(func() (map[string]Staffing, error) {
-	out := map[string]Staffing{NightClosed: {Key: NightClosed}}
-	for _, key := range []string{NightOne, NightTwo} {
+	out := map[string]Staffing{}
+	for _, key := range []string{NightOne, NightTwo, NightClosed} {
 		data, err := staffingFiles.ReadFile("staffing/" + key + ".json")
 		if err != nil {
 			return nil, err
@@ -220,7 +267,7 @@ func ForSite(packageKey string, site Site) (Plan, error) {
 			if i < 0 {
 				continue // the site does not have it
 			}
-			t, err := c.apply(p.Routines[i], move && !p.Routines[i].Required())
+			t, err := c.apply(p.Routines[i], move && (site.Night() == NightClosed || !p.Routines[i].Required()))
 			if err != nil {
 				return fmt.Errorf("%s: %w", c.Key, err)
 			}
@@ -255,6 +302,7 @@ func ForSite(packageKey string, site Site) (Plan, error) {
 	if err != nil {
 		return p, err
 	}
+	p.Routines = slices.DeleteFunc(p.Routines, func(t Template) bool { return slices.Contains(crews[night].Drop, t.Key) })
 	if err := change(crews[night].Change, true); err != nil {
 		return p, fmt.Errorf("%s: %w", night, err)
 	}

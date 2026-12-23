@@ -3,6 +3,7 @@ DROP INDEX IF EXISTS idx_routine_rounds_due;
 ALTER TABLE routine_reports DROP COLUMN IF EXISTS round_id;
 ALTER TABLE routine_rounds DROP COLUMN IF EXISTS reported_by_staff;
 ALTER TABLE routine_rounds DROP COLUMN IF EXISTS reported_by;
+ALTER TABLE routine_settings DROP COLUMN IF EXISTS prepared;
 ALTER TABLE routine_settings DROP COLUMN IF EXISTS package;
 ALTER TABLE routine_settings DROP COLUMN IF EXISTS last_summary_on;
 ALTER TABLE routine_settings DROP COLUMN IF EXISTS features;

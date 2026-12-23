@@ -227,12 +227,22 @@ func ComposeReport(business, to, baseURL string, list []domain.Round, loc *time.
 	line := func(s string) string { return strings.Join(strings.Fields(s), " ") }
 	business, baseURL = line(business), strings.TrimRight(baseURL, "/")
 	var b strings.Builder
-	fmt.Fprintf(&b, "Reported at %s:\n\n", business)
+	fmt.Fprintf(&b, "At %s:\n\n", business)
+	missed := 0
 	for _, r := range list {
+		if r.Report == "" { // a clerk who is alone has not checked in
+			missed++
+			fmt.Fprintf(&b, "- NO CHECK-IN from the night clerk. It was due %s. Call the store now. No answer: call 911.\n", r.DueAt.In(loc).Format("Jan 2, 3:04 PM"))
+			continue
+		}
 		fmt.Fprintf(&b, "- %s, %s: %s/rounds/%d\n", line(r.Title), r.OccursAt.In(loc).Format("Jan 2, 3:04 PM"), baseURL, r.ID)
 	}
 	fmt.Fprintf(&b, "\nCall the store to see that everyone is safe.\n\nYou get this email because you're an owner or admin at %s. Turn task emails off: %s/notifications\n", business, baseURL)
-	return mail.Message{To: to, Subject: fmt.Sprintf("%s: %s reported", business, line(list[0].Title)), Body: b.String()}
+	subject := fmt.Sprintf("%s: %s reported", business, line(list[0].Title))
+	if missed > 0 {
+		subject = business + ": the night clerk has not checked in"
+	}
+	return mail.Message{To: to, Subject: subject, Body: b.String()}
 }
 
 // Compose writes the alert. It says what is known: late or out of range.

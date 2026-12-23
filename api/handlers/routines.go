@@ -204,7 +204,7 @@ func (h *RoutinesHandler) show(w http.ResponseWriter, r *http.Request, acct doma
 		v.Missing = append(v.Missing, sentence(m.Error()))
 	}
 	now := h.Service.Now(r.Context())
-	v.Ask, v.Gaps, v.Seen = setup.Ask, setup.Gaps, setup.DraftPrint
+	v.Ask, v.Gaps, v.Seen, v.Alone = setup.Ask, setup.Gaps, setup.DraftPrint, setup.Alone
 	for _, n := range routines.Nights {
 		v.Nights = append(v.Nights, render.RoutineChoice{Value: n.Key, Label: n.Name, On: setup.Site.Night() == n.Key})
 	}
@@ -352,6 +352,8 @@ func eventName(e string) string {
 	switch e {
 	case "incident":
 		return "robbery, theft, injury or threat"
+	case "medical":
+		return "medical emergency"
 	case "severe_weather":
 		return "storm, tornado or flood warning"
 	case "hazard":

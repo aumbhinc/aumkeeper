@@ -34,17 +34,17 @@
     },
     {
       "key": "alcohol-sunday",
-      "title": "Sunday: packaged beer only",
+      "title": "Saturday midnight: lock liquor and wine for Sunday",
       "category": "compliance",
       "department": "store",
       "role": "Shift lead",
       "location": "Coolers",
       "priority": "critical",
-      "cadence": "weekly on sun at 06:45",
+      "cadence": "weekly on sat at 23:45",
       "due_minutes": 15,
       "steps": [
-        "Liquor and wine stay locked all of Sunday, until 7:00 on Monday",
-        "Packaged beer may be sold from 7:00 to midnight",
+        "By midnight, lock or cover the liquor and wine. They stay locked all of Sunday, until 7:00 on Monday",
+        "Packaged beer may be sold until 2:00 in the morning, then on Sunday from 7:00 to midnight",
         "Set the register to refuse the rest",
         "If a customer argues, say it is the law and call the manager"
       ],

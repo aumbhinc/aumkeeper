@@ -33,7 +33,7 @@ Tracking: #1405. Work that comes back by the clock, the shift or an event, with 
 
 - **Daily summary:** from 7 AM local time, owners and admins with task emails on get yesterday's numbers once: what a rule or safety needed and was not done, what was out of limits, and repairs. It names nobody.
 
-`ROUTINES_DISABLED=true` stops the worker. Pages keep working and no new rounds appear.
+`ROUTINES_DISABLED=true` (exactly that) stops the worker: no new rounds and no routine emails, **also none about emergencies**. Pages and buttons keep working. To switch one store off, pause its routines instead.
 
 ## Places and stores
 
@@ -45,6 +45,10 @@ The owner picks one person, two or more, or closed. `internal/routines/staffing`
 
 - **One, alone:** no work outside, in the kitchen, or away from the counter. Cleaning, stocking and bins move to the afternoon. The clerk checks in every 2 hours, and a missed check-in is emailed. A cook closes the kitchen.
 - **Two or more:** the usual night work, one person always at the counter.
+
+- **Closed:** night rounds are dropped and the rest fall in the day.
+
+Changing the answer changes nothing by itself: the set must be prepared again before it can be turned on. That moves what still reads as prepared and leaves the owner's own changes. `Alone` then checks the result, and one person alone cannot be left with work away from the counter or an open kitchen. A missed check-in is emailed at once, outside the hourly limit. Email is only a backup: the person on call watches the time.
 
 The times in the one-person plan suit a night from 22:00 to 06:00. Change them for other hours.
 
@@ -60,7 +64,7 @@ Rules used, checked 23 Dec 2026: FDA Food Code (165°F poultry, 135°F hot, 41°
 
 ## Rolling back
 
-The migration only adds columns, so the app before it runs on the new schema. Undoing the migration loses why each routine is required; preparing the set again restores it.
+Tell the stores first: with an older app their routines and emergency steps are gone from the screen. The migration only adds columns, so the app before it runs on the new schema. Undoing the migration loses why each routine is required; preparing the set again restores it.
 
 ## Not built yet
 

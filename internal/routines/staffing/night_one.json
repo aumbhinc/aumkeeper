@@ -92,6 +92,13 @@
     {
       "key": "shift-ready",
       "due_minutes": 120
+    },
+    {
+      "key": "cooler-temps",
+      "add_after": 1,
+      "add_steps": [
+        "Alone at night: go to the walk-in only when the store is empty, or read a display outside it"
+      ]
     }
   ],
   "add": [
@@ -130,8 +137,9 @@
       "steps": [
         "In danger: get safe and call 911 first",
         "Call or text the person on call and say you are fine",
-        "Finish this check. If it is late, managers get an email",
-        "Person on call: no check-in and no answer, call the store, then 911"
+        "Finish this check",
+        "Person on call: watch the time yourself. No check-in and no answer: call the store, then 911",
+        "Managers also get an email when this is late. That is only a backup"
       ],
       "basis": "safety",
       "minutes": 2,
@@ -156,5 +164,6 @@
         "fuel"
       ]
     }
-  ]
+  ],
+  "drop": []
 }

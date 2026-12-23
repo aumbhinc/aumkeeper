@@ -339,7 +339,7 @@ func TestNightCrews(t *testing.T) {
 				}
 				return out
 			}
-			base := plan(NightClosed)
+			base := plan("") // before anyone has said
 			for _, night := range []string{NightOne, NightTwo} {
 				got := plan(night)
 				for k, x := range base {
@@ -374,6 +374,51 @@ func TestNightCrews(t *testing.T) {
 			}
 			if _, ok := alone["night-check-in"]; pkg.Key != "restaurant" && !ok {
 				t.Error("nobody checks on a clerk who is alone")
+			}
+		}
+	}
+
+	// First aid comes before any phone call to an agency.
+	la, err := ForSite("gas-station-24h", Site{Jurisdictions: []string{"us-la"}, Has: []string{"fuel", NightTwo}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	spill := find(t, la.Routines, "fuel-spill").Steps
+	if e, c := slices.IndexFunc(spill, func(x string) bool { return strings.HasPrefix(x, "Fuel in the eyes") }), slices.IndexFunc(spill, func(x string) bool { return strings.Contains(x, "hazmat line") }); e < 0 || c < e {
+		t.Errorf("the spill steps call the state before rinsing eyes: %q", spill)
+	}
+
+	// The check that guards approval agrees with the plans.
+	for _, night := range []string{NightOne, NightTwo} {
+		p, err := ForSite("gas-station-kitchen-24h", Site{Has: append(slices.Clone(everything), night)})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if bad := Alone(p.Routines, set, chicago); (len(bad) == 0) != (night == NightOne) {
+			t.Errorf("%s: %v", night, bad)
+		}
+	}
+	for _, k := range []struct {
+		w  Window
+		ok bool
+	}{{Window{0, 0}, false}, {Window{360, 1320}, true}, {Window{600, 1380}, true}, {Window{600, 120}, false}, {Window{1200, 300}, false}, {Window{300, 1320}, false}} {
+		if bad := Alone(nil, Settings{ShiftStarts: set.ShiftStarts, Kitchen: &k.w}, chicago); (len(bad) == 0) != k.ok {
+			t.Errorf("kitchen %v with one person at night: %v", k.w, bad)
+		}
+	}
+	closed, err := ForSite("gas-station-kitchen-24h", Site{Jurisdictions: []string{"us-la", "us-la-bossier-city"}, Has: append(slices.Clone(everything), NightClosed)})
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, x := range closed.Routines {
+		c, _ := ParseCadence(x.Cadence)
+		if x.Off || c.Unit == OnEvent || c.Unit == ShiftStart || c.Unit == ShiftEnd || c.AtKitchen != "" || x.Role == "Owner" {
+			continue
+		}
+		for _, at := range c.Next(local(t, "2027-01-04 00:00"), 60, chicago, set) {
+			if h := at.In(chicago).Hour(); h >= 22 || h < 6 {
+				t.Errorf("closed at night, yet %s comes at %s", x.Key, at.In(chicago).Format("15:04"))
+				break
 			}
 		}
 	}

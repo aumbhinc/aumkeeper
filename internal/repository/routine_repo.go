@@ -90,21 +90,31 @@ func (r *RoutineRepository) ClaimSummary(ctx context.Context, ws int, day time.T
 	return err == nil && tag.RowsAffected() == 1, err
 }
 
-// Package returns the key of the set the business prepared last, or "".
-func (r *RoutineRepository) Package(ctx context.Context, ws int) (string, error) {
+// Package returns the key of the set the business prepared last, or "", and
+// the site it was prepared for.
+func (r *RoutineRepository) Package(ctx context.Context, ws int) (string, routines.Site, error) {
 	var key string
-	err := r.repos.DB.QueryRow(ctx, `SELECT package FROM routine_settings WHERE workspace_id = $1`, ws).Scan(&key)
+	var site routines.Site
+	var raw []byte
+	err := r.repos.DB.QueryRow(ctx, `SELECT package, prepared FROM routine_settings WHERE workspace_id = $1`, ws).Scan(&key, &raw)
 	if errors.Is(err, pgx.ErrNoRows) {
-		return "", nil
+		return "", site, nil
 	}
-	return key, err
+	if err == nil && raw != nil {
+		err = json.Unmarshal(raw, &site)
+	}
+	return key, site, err
 }
 
-// SavePackage remembers it.
-func (r *RoutineRepository) SavePackage(ctx context.Context, ws int, key string) error {
-	_, err := r.repos.DB.Exec(ctx, `
-		INSERT INTO routine_settings (workspace_id, package) VALUES ($1, $2)
-		ON CONFLICT (workspace_id) DO UPDATE SET package = EXCLUDED.package`, ws, key)
+// SavePackage remembers them.
+func (r *RoutineRepository) SavePackage(ctx context.Context, ws int, key string, site routines.Site) error {
+	raw, err := json.Marshal(site)
+	if err != nil {
+		return err
+	}
+	_, err = r.repos.DB.Exec(ctx, `
+		INSERT INTO routine_settings (workspace_id, package, prepared) VALUES ($1, $2, $3)
+		ON CONFLICT (workspace_id) DO UPDATE SET package = EXCLUDED.package, prepared = EXCLUDED.prepared`, ws, key, raw)
 	return err
 }
 
@@ -392,13 +402,13 @@ func (r *RoutineRepository) Report(ctx context.Context, ws int, userID, staffID 
 		}
 		if tag.RowsAffected() == 0 {
 			// The same tap twice, while the first is still being dealt with.
-			// Later it is a new emergency, from a page left open.
+			// Ten minutes later it is a new emergency, from a page left open.
 			var id int
 			var open bool
 			if err := tx.QueryRow(ctx, `
-				SELECT COALESCE(p.round_id, 0), COALESCE(d.status = 'open', false) FROM routine_reports p
+				SELECT COALESCE(p.round_id, 0), COALESCE(d.status = 'open' AND d.occurs_at > $3::timestamptz - interval '10 minutes', false) FROM routine_reports p
 				LEFT JOIN routine_rounds d ON d.id = p.round_id
-				WHERE p.workspace_id = $1 AND p.token = $2 FOR UPDATE OF p`, ws, token).Scan(&id, &open); err != nil {
+				WHERE p.workspace_id = $1 AND p.token = $2 FOR UPDATE OF p`, ws, token, at).Scan(&id, &open); err != nil {
 				return err
 			}
 			if open {
@@ -718,7 +728,7 @@ func (r *RoutineRepository) ClaimAlerts(ctx context.Context, ws int, now time.Ti
 		}
 		rows, err := tx.Query(ctx, `
 			SELECT id FROM routine_rounds
-			WHERE workspace_id = $1 AND priority = 'critical' AND alerted_at IS NULL AND occurs_at > $2::timestamptz - interval '90 days'
+			WHERE workspace_id = $1 AND priority = 'critical' AND alerted_at IS NULL AND told_at IS NULL AND occurs_at > $2::timestamptz - interval '90 days'
 			  AND (status IN ('open', 'missed') AND checked_at IS NULL AND due_at < $2 AND due_at > $2::timestamptz - interval '12 hours'
 			       OR out_of_range AND done_at > $2::timestamptz - interval '12 hours')
 			ORDER BY due_at LIMIT 100 FOR UPDATE SKIP LOCKED`, ws, now)
@@ -764,13 +774,17 @@ func (r *RoutineRepository) ReleaseAlerts(ctx context.Context, ws int, ids []int
 }
 
 // ClaimReports takes the critical events people reported that no manager
-// has been told about. Each is told once, with no hourly limit.
+// has been told about, and check-ins a lone clerk missed. Each is told
+// once, with no hourly limit.
 func (r *RoutineRepository) ClaimReports(ctx context.Context, ws int, now time.Time) ([]domain.Round, error) {
 	rows, err := r.repos.DB.Query(ctx, `
 		UPDATE routine_rounds SET told_at = $2 WHERE id IN (
-		    SELECT id FROM routine_rounds WHERE workspace_id = $1 AND report <> '' AND priority = 'critical' AND told_at IS NULL
-		      AND occurs_at > $2::timestamptz - interval '12 hours' ORDER BY id LIMIT 20 FOR UPDATE SKIP LOCKED)
-		RETURNING id`, ws, now)
+		    SELECT d.id FROM routine_rounds d JOIN routines r ON r.id = d.routine_id
+		    WHERE d.workspace_id = $1 AND d.told_at IS NULL AND d.occurs_at > $2::timestamptz - interval '12 hours'
+		      AND (d.report <> '' AND d.priority = 'critical'
+		           OR r.key = $3 AND d.status IN ('open', 'missed') AND d.due_at < $2)
+		    ORDER BY d.id LIMIT 20 FOR UPDATE OF d SKIP LOCKED)
+		RETURNING id`, ws, now, routines.CheckIn)
 	if err != nil {
 		return nil, fmt.Errorf("claim reports: %w", err)
 	}

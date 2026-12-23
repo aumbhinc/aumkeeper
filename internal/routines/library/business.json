@@ -320,6 +320,35 @@
     "basis": "safety"
   },
   {
+    "key": "medical",
+    "title": "Medical emergency: collapse, choking, chest pain or bad bleeding",
+    "category": "security",
+    "department": "store",
+    "role": "anyone on shift",
+    "priority": "critical",
+    "cadence": "on medical",
+    "due_minutes": 60,
+    "steps": [
+      "Call 911 now, or tell one person to call. Put the phone on speaker and stay with them",
+      "Do what 911 tells you. They will talk you through it",
+      "Not breathing normally: push hard and fast in the middle of the chest, and send someone for the defibrillator (AED) if there is one",
+      "Choking and can't speak or cough: tell 911, and give back blows and belly thrusts if you know how",
+      "Heavy bleeding: press hard with a clean cloth and do not let go. Wear gloves if you can",
+      "Keep people back and send someone to wave the ambulance in",
+      "Call the manager",
+      "Afterwards write down only what you saw and did"
+    ],
+    "proof": [
+      {
+        "kind": "note",
+        "label": "When, what happened and who was called. Leave out names and medical details"
+      }
+    ],
+    "approval": true,
+    "confirm": "Know who on each shift has first aid training and where the first aid kit and any AED are.",
+    "basis": "safety"
+  },
+  {
     "key": "severe-weather",
     "title": "Storm, tornado or flood warning",
     "category": "security",

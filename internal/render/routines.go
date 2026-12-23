@@ -14,7 +14,7 @@ type RoutinesView struct {
 	Places, Features        []RoutineChoice
 	Nights                  []RoutineChoice
 	Seen                    string // fingerprint of the drafts shown
-	Ask, Gaps               []string
+	Ask, Gaps, Alone        []string
 	PerDay                  int
 	Missing                 []string
 	OpenRoles               []string
