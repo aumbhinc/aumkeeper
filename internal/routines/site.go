@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"embed"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"slices"
 	"strings"
@@ -27,6 +28,63 @@ var Features = map[string]string{
 	"tobacco":     "Tobacco or vape sales",
 	"online":      "Online ordering",
 }
+
+// Nights are the answers to "Who works at night?". They change who does
+// what and when, never whether a rule or people's safety is met.
+var Nights = []struct{ Key, Name string }{
+	{NightOne, "One person, alone"},
+	{NightTwo, "Two or more people"},
+	{NightClosed, "Nobody, we close at night"},
+}
+
+// Keys of Nights, kept in Site.Has beside the features.
+const (
+	NightOne    = "night_one"
+	NightTwo    = "night_two"
+	NightClosed = "night_closed"
+)
+
+// ErrNoNight means nobody has said who works at night.
+var ErrNoNight = errors.New("say who works at night")
+
+// Night is the answer, or "" while nobody has given one.
+func (s Site) Night() string {
+	for _, n := range Nights {
+		if slices.Contains(s.Has, n.Key) {
+			return n.Key
+		}
+	}
+	return ""
+}
+
+// Staffing is how a night crew changes a set.
+type Staffing struct {
+	Key    string       `json:"key"`
+	Name   string       `json:"name"`
+	Change []RuleChange `json:"change"`
+	Add    []Template   `json:"add"`
+}
+
+//go:embed staffing/*.json
+var staffingFiles embed.FS
+
+var staffing = sync.OnceValues(func() (map[string]Staffing, error) {
+	out := map[string]Staffing{NightClosed: {Key: NightClosed}}
+	for _, key := range []string{NightOne, NightTwo} {
+		data, err := staffingFiles.ReadFile("staffing/" + key + ".json")
+		if err != nil {
+			return nil, err
+		}
+		var s Staffing
+		dec := json.NewDecoder(bytes.NewReader(data))
+		dec.DisallowUnknownFields()
+		if err := dec.Decode(&s); err != nil {
+			return nil, fmt.Errorf("%s: %w", key, err)
+		}
+		out[key] = s
+	}
+	return out, nil
+})
 
 // Site is what is known about one location.
 type Site struct {
@@ -148,6 +206,28 @@ func ForSite(packageKey string, site Site) (Plan, error) {
 			p.Routines = append(p.Routines, t)
 		}
 	}
+	add := func(list []Template) {
+		for _, t := range list {
+			if fits(t) {
+				p.Routines = append(p.Routines, t)
+			}
+		}
+	}
+	// A crew may move recommended work. Nothing may loosen the rest.
+	change := func(list []RuleChange, move bool) error {
+		for _, c := range list {
+			i := slices.IndexFunc(p.Routines, func(t Template) bool { return t.Key == c.Key })
+			if i < 0 {
+				continue // the site does not have it
+			}
+			t, err := c.apply(p.Routines[i], move && !p.Routines[i].Required())
+			if err != nil {
+				return fmt.Errorf("%s: %w", c.Key, err)
+			}
+			p.Routines[i] = t
+		}
+		return nil
+	}
 	if len(site.Jurisdictions) == 0 {
 		p.Ask = append(p.Ask, "Which state and local rules apply. Only federal rules are included.")
 	}
@@ -161,29 +241,31 @@ func ForSite(packageKey string, site Site) (Plan, error) {
 			return p, fmt.Errorf("%s applies only within %s", key, j.Within)
 		}
 		p.Ask = append(p.Ask, j.Unknown...)
-		for _, c := range j.Change {
-			i := slices.IndexFunc(p.Routines, func(t Template) bool { return t.Key == c.Key })
-			if i < 0 {
-				continue // the site does not have it
-			}
-			t, err := c.apply(p.Routines[i])
-			if err != nil {
-				return p, fmt.Errorf("%s: %s: %w", key, c.Key, err)
-			}
-			p.Routines[i] = t
+		if err := change(j.Change, false); err != nil {
+			return p, fmt.Errorf("%s: %w", key, err)
 		}
-		for _, t := range j.Add {
-			if fits(t) {
-				p.Routines = append(p.Routines, t)
-			}
-		}
+		add(j.Add)
 	}
+	night := site.Night()
+	if night == "" {
+		p.Ask = append(p.Ask, "Who works at night. One person alone needs a different plan from two.")
+		return p, nil
+	}
+	crews, err := staffing()
+	if err != nil {
+		return p, err
+	}
+	if err := change(crews[night].Change, true); err != nil {
+		return p, fmt.Errorf("%s: %w", night, err)
+	}
+	add(crews[night].Add)
 	return p, nil
 }
 
 // apply refuses to make a routine rarer or slower: a local rule may ask for
-// more than the library, never excuse less.
-func (c RuleChange) apply(t Template) (Template, error) {
+// more than the library, never excuse less. move lets a crew plan pick
+// another time for recommended work.
+func (c RuleChange) apply(t Template, move bool) (Template, error) {
 	was := t
 	if c.Cadence != "" {
 		t.Cadence = c.Cadence
@@ -207,6 +289,9 @@ func (c RuleChange) apply(t Template) (Template, error) {
 	t.Steps = slices.Insert(slices.Clone(t.Steps), at, c.AddSteps...)
 	if err := t.Validate(); err != nil {
 		return t, err
+	}
+	if move {
+		return t, nil
 	}
 	if why := Loosens(was, t); why != "" {
 		return t, fmt.Errorf("it %s", why)

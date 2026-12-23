@@ -22,6 +22,9 @@ import (
 // AlertGap is the shortest time between two emails to one business.
 const AlertGap = time.Hour
 
+// AlertRetry is the wait after an alert that reached nobody.
+const AlertRetry = 5 * time.Minute
+
 // Recipients lists a business's owners and admins and what they want.
 type Recipients interface {
 	Recipients(ctx context.Context, workspaceID int) ([]digest.Recipient, error)
@@ -36,7 +39,8 @@ type Worker struct {
 	Loc     *time.Location // for a business with no time zone of its own
 	Now     func() time.Time
 
-	retries map[int]retry // summaries to send again, by workspace
+	retries map[int]retry     // summaries to send again, by workspace
+	hold    map[int]time.Time // no alerts before this, after a failure
 }
 
 func (w *Worker) now() time.Time {
@@ -146,40 +150,89 @@ func (w *Worker) canMail() bool {
 }
 
 func (w *Worker) alert(ctx context.Context, b repository.RoutineBusiness) error {
-	if !w.canMail() {
+	if !w.canMail() || w.now().Before(w.hold[b.ID]) {
 		return nil
 	}
 	people, err := w.People.Recipients(ctx, b.ID)
 	if err != nil {
 		return err
 	}
+	if err := w.reports(ctx, b, people); err != nil {
+		return err
+	}
 	list, err := w.Repo.ClaimAlerts(ctx, b.ID, w.now(), AlertGap)
 	if err != nil || len(list) == 0 {
 		return err
 	}
+	if w.tell(ctx, b, people, func(to string) mail.Message { return Compose(b.Name, to, w.BaseURL, list, w.location(b)) }) {
+		return nil
+	}
+	// Even when ctx is what ended the sending, or the alert is lost.
+	rctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 10*time.Second)
+	defer cancel()
+	return w.Repo.ReleaseAlerts(rctx, b.ID, ids(list))
+}
+
+// reports tells managers at once about a critical event somebody reported.
+func (w *Worker) reports(ctx context.Context, b repository.RoutineBusiness, people []digest.Recipient) error {
+	list, err := w.Repo.ClaimReports(ctx, b.ID, w.now())
+	if err != nil || len(list) == 0 {
+		return err
+	}
+	if w.tell(ctx, b, people, func(to string) mail.Message { return ComposeReport(b.Name, to, w.BaseURL, list, w.location(b)) }) {
+		return nil
+	}
+	rctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 10*time.Second)
+	defer cancel()
+	return w.Repo.ReleaseReports(rctx, b.ID, ids(list))
+}
+
+func ids(list []domain.Round) []int {
+	out := make([]int, len(list))
+	for i, r := range list {
+		out[i] = r.ID
+	}
+	return out
+}
+
+// tell emails everyone who wants task emails. It returns false when it
+// reached nobody, and then holds this business's alerts back for a while: a
+// mail service that is down is not helped by a try every minute.
+func (w *Worker) tell(ctx context.Context, b repository.RoutineBusiness, people []digest.Recipient, write func(to string) mail.Message) bool {
 	sent, wanted := 0, 0
 	for _, p := range people {
 		if !p.Prefs.Tasks {
 			continue
 		}
 		wanted++
-		if err := w.Mail.Send(ctx, Compose(b.Name, p.Email, w.BaseURL, list, w.location(b))); err != nil {
+		if err := w.Mail.Send(ctx, write(p.Email)); err != nil {
 			log.Printf("❌ routine alert to user %d in workspace %d: %v", p.UserID, b.ID, err)
 			continue
 		}
 		sent++
 	}
-	if sent == 0 && wanted > 0 {
-		ids := make([]int, len(list))
-		for i, r := range list {
-			ids[i] = r.ID
-		}
-		// Even when ctx is what ended the sending, or the alert is lost.
-		rctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 10*time.Second)
-		defer cancel()
-		return w.Repo.ReleaseAlerts(rctx, b.ID, ids)
+	if sent > 0 || wanted == 0 {
+		return true
 	}
-	return nil
+	if w.hold == nil {
+		w.hold = map[int]time.Time{}
+	}
+	w.hold[b.ID] = w.now().Add(AlertRetry)
+	return false
+}
+
+// ComposeReport writes the email about reported events. It leaves out what
+// the person wrote, which may be private: the link leads to it.
+func ComposeReport(business, to, baseURL string, list []domain.Round, loc *time.Location) mail.Message {
+	line := func(s string) string { return strings.Join(strings.Fields(s), " ") }
+	business, baseURL = line(business), strings.TrimRight(baseURL, "/")
+	var b strings.Builder
+	fmt.Fprintf(&b, "Reported at %s:\n\n", business)
+	for _, r := range list {
+		fmt.Fprintf(&b, "- %s, %s: %s/rounds/%d\n", line(r.Title), r.OccursAt.In(loc).Format("Jan 2, 3:04 PM"), baseURL, r.ID)
+	}
+	fmt.Fprintf(&b, "\nCall the store to see that everyone is safe.\n\nYou get this email because you're an owner or admin at %s. Turn task emails off: %s/notifications\n", business, baseURL)
+	return mail.Message{To: to, Subject: fmt.Sprintf("%s: %s reported", business, line(list[0].Title)), Body: b.String()}
 }
 
 // Compose writes the alert. It says what is known: late or out of range.

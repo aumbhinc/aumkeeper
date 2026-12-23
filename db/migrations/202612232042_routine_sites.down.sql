@@ -1,3 +1,4 @@
+ALTER TABLE routine_rounds DROP COLUMN IF EXISTS told_at;
 DROP INDEX IF EXISTS idx_routine_rounds_due;
 ALTER TABLE routine_reports DROP COLUMN IF EXISTS round_id;
 ALTER TABLE routine_rounds DROP COLUMN IF EXISTS reported_by_staff;

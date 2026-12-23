@@ -91,6 +91,8 @@ type Setup struct {
 	// Gaps are what a rule or safety asks for here that this business lacks
 	// or has made weaker.
 	Gaps []string
+	// DraftPrint is the fingerprint of the drafts, to approve just these.
+	DraftPrint string
 	// Missing are the facts the owner must give before approving.
 	Missing []error
 }
@@ -114,14 +116,33 @@ func (s *RoutineService) Setup(ctx context.Context, acct domain.Account) (Setup,
 	}
 	if plan, err := routines.ForSite(cmp.Or(pkg, routines.Packages[0].Key), out.Site); err == nil {
 		out.Ask = plan.Ask
-		if out.Routines, err = s.repo.List(ctx, acct.Workspace.ID); err != nil {
-			return out, err
+		// The fingerprint must be of the drafts as listed, not of an edit
+		// made a moment later. Without one, nothing can be approved.
+		for range 3 {
+			before, err := s.repo.DraftPrint(ctx, acct.Workspace.ID, math.MaxInt32)
+			if err != nil {
+				return out, err
+			}
+			if out.Routines, err = s.repo.List(ctx, acct.Workspace.ID); err != nil {
+				return out, err
+			}
+			after, err := s.repo.DraftPrint(ctx, acct.Workspace.ID, math.MaxInt32)
+			if err != nil {
+				return out, err
+			}
+			if before == after {
+				out.DraftPrint = after
+				break
+			}
 		}
 		if pkg != "" && len(out.Site.Has) > 0 {
 			out.Gaps = gaps(plan.Routines, out.Routines)
 		}
 	} else {
 		return out, err
+	}
+	if pkg != "" && out.Site.Night() == "" {
+		out.Missing = append(out.Missing, routines.ErrNoNight)
 	}
 	titles, err := s.repo.JobTitles(ctx, acct.Workspace.ID)
 	if err != nil {
@@ -333,8 +354,17 @@ func parseRoutineCSV(in io.Reader) ([]routines.Template, error) {
 	}
 	col := map[string]int{}
 	for i, h := range head {
-		h = strings.ToLower(strings.TrimSpace(strings.TrimPrefix(h, "\ufeff")))
-		col[strings.ReplaceAll(h, " ", "_")] = i
+		h = strings.ReplaceAll(strings.ToLower(strings.TrimSpace(strings.TrimPrefix(h, "\ufeff"))), " ", "_")
+		if h == "" {
+			continue
+		}
+		if !slices.Contains(CSVColumns, h) {
+			return nil, RoutineError(fmt.Sprintf("The heading %q is not one of ours. Use: %s.", h, strings.Join(CSVColumns, ", ")))
+		}
+		if _, twice := col[h]; twice {
+			return nil, RoutineError(fmt.Sprintf("The heading %q is there twice.", h))
+		}
+		col[h] = i
 	}
 	for _, need := range []string{"title", "how_often", "steps"} {
 		if _, ok := col[need]; !ok {
@@ -378,6 +408,16 @@ func parseRoutineCSV(in io.Reader) ([]routines.Template, error) {
 			}
 		}
 		var errs []error
+		// A comma inside a cell without quotation marks moves the rest over.
+		for i, cell := range rec {
+			if strings.TrimSpace(cell) != "" && (i >= len(head) || strings.TrimSpace(head[i]) == "") {
+				errs = append(errs, errors.New("it has more cells than headings. Put quotation marks around a cell with a comma in it"))
+				break
+			}
+		}
+		if a := get("approval", ""); a != "" && !yes(a) && !slices.Contains([]string{"no", "n", "false", "0"}, strings.ToLower(a)) {
+			errs = append(errs, fmt.Errorf("approval should be yes or no, not %q", a))
+		}
 		if d := get("due_minutes", ""); d != "" {
 			if t.DueMinutes, err = strconv.Atoi(d); err != nil || t.DueMinutes < 1 {
 				errs = append(errs, errors.New("due_minutes must be a whole number"))
@@ -461,8 +501,9 @@ func parseProof(s string) ([]routines.Proof, error) {
 
 // Approve turns the drafts on. Only the owner can, and only once the facts
 // the drafts depend on are known. upTo is the last routine they were
-// shown, so one added since waits for its own yes.
-func (s *RoutineService) Approve(ctx context.Context, acct domain.Account, upTo int) (int, error) {
+// shown, so one added since waits for its own yes. seen is the fingerprint
+// of what they read.
+func (s *RoutineService) Approve(ctx context.Context, acct domain.Account, upTo int, seen string) (int, error) {
 	if acct.Workspace == nil {
 		return 0, ErrNoWorkspace
 	}
@@ -476,7 +517,10 @@ func (s *RoutineService) Approve(ctx context.Context, acct domain.Account, upTo 
 	if len(setup.Missing) > 0 {
 		return 0, RoutineError("Before you turn these on: " + errors.Join(setup.Missing...).Error() + ".")
 	}
-	n, err := s.repo.Approve(ctx, acct.Workspace.ID, acct.User.ID, upTo, s.now())
+	n, err := s.repo.Approve(ctx, acct.Workspace.ID, acct.User.ID, upTo, seen, s.now())
+	if errors.Is(err, repository.ErrDraftsChanged) {
+		return 0, RoutineError("Someone changed these routines after you opened the page. Read them again, then turn them on.")
+	}
 	if err == nil && n == 0 {
 		err = ErrNothingToApprove
 	}
@@ -501,7 +545,7 @@ func (s *RoutineService) DiscardDrafts(ctx context.Context, acct domain.Account)
 }
 
 // SaveSite keeps where the store is and what it has.
-func (s *RoutineService) SaveSite(ctx context.Context, acct domain.Account, place string, has []string) error {
+func (s *RoutineService) SaveSite(ctx context.Context, acct domain.Account, place, night string, has []string) error {
 	if err := manager(acct); err != nil {
 		return err
 	}
@@ -529,6 +573,10 @@ func (s *RoutineService) SaveSite(ctx context.Context, acct domain.Account, plac
 	if len(site.Has) == 0 {
 		return RoutineError("Tick what the store has.")
 	}
+	if !slices.ContainsFunc(routines.Nights, func(n struct{ Key, Name string }) bool { return n.Key == night }) {
+		return RoutineError("Say who works at night. One person alone needs a different plan from two.")
+	}
+	site.Has = append(site.Has, night)
 	return s.repo.SaveSite(ctx, acct.Workspace.ID, site)
 }
 
@@ -550,6 +598,9 @@ func (s *RoutineService) SetStatus(ctx context.Context, acct domain.Account, id 
 	r, err := s.Routine(ctx, acct, id)
 	if err != nil {
 		return err
+	}
+	if status == domain.RoutineActive && r.Status == status {
+		return nil // already on: starting again would skip a round due now
 	}
 	if status != domain.RoutineActive && r.Required() {
 		if acct.Role != domain.RoleOwner {
@@ -644,7 +695,8 @@ type viewer struct {
 	manages, onShift bool
 	staffID          int
 	titles           map[int]string // active staff
-	working          map[int]string // the ones on shift
+	working          map[int]string // the ones clocked in
+	now              time.Time
 }
 
 func (v viewer) may(r domain.Round) bool {
@@ -653,6 +705,8 @@ func (v viewer) may(r domain.Round) bool {
 		return true // whoever reports a fire must see what to do
 	case v.staffID == 0:
 		return false
+	case v.onShift && r.Priority == "critical" && r.Status == domain.RoundOpen && v.now.After(r.DueAt):
+		return true // late and critical: whoever is here must see it
 	case v.active(r.StaffID):
 		return r.StaffID == v.staffID
 	case holds(v.titles[v.staffID], r.Role):
@@ -667,11 +721,17 @@ func (v viewer) may(r domain.Round) bool {
 	return false
 }
 
+// wrote reports whether this person reported or recorded the round.
+func (v viewer) wrote(r domain.Round) bool {
+	is := func(user, staff int) bool { return user != 0 && user == v.userID || staff != 0 && staff == v.staffID }
+	return is(r.ReportedBy, r.ReportedByStaff) || is(r.DoneByUser, r.DoneByStaff)
+}
+
 // active reports whether id is a named person who still works here.
 func (v viewer) active(id int) bool { _, ok := v.titles[id]; return id != 0 && ok }
 
 func (s *RoutineService) viewer(ctx context.Context, acct domain.Account) (viewer, error) {
-	v := viewer{userID: acct.User.ID, manages: acct.CanManageTeam()}
+	v := viewer{now: s.now(), userID: acct.User.ID, manages: acct.CanManageTeam()}
 	if acct.Workspace == nil {
 		return v, ErrNoWorkspace
 	}
@@ -683,13 +743,17 @@ func (s *RoutineService) viewer(ctx context.Context, acct domain.Account) (viewe
 	if err != nil {
 		return v, err
 	}
-	v.onShift = on[v.staffID]
+	_, v.onShift = on[v.staffID] // clocked in, or planned to be here
 	if v.titles, err = s.repo.JobTitles(ctx, acct.Workspace.ID); err != nil {
 		return v, err
 	}
 	v.working = map[int]string{}
-	for id := range on {
-		v.working[id] = v.titles[id]
+	// Only a real clock-in means the job is covered: someone who never came
+	// must not hide the work from those who did.
+	for id, clocked := range on {
+		if clocked {
+			v.working[id] = v.titles[id]
+		}
 	}
 	return v, nil
 }
@@ -729,6 +793,11 @@ func (s *RoutineService) Round(ctx context.Context, acct domain.Account, id int)
 		return r, err
 	}
 	if !v.may(r) && (r.DoneByStaff == 0 || r.DoneByStaff != v.staffID) {
+		return domain.Round{}, ErrRoundNotYours
+	}
+	// What somebody reported can be about a person's health or a crime. Once
+	// it is dealt with, only they, whoever recorded it and managers read it.
+	if r.Report != "" && r.Status != domain.RoundOpen && !v.manages && !v.wrote(r) {
 		return domain.Round{}, ErrRoundNotYours
 	}
 	return r, nil

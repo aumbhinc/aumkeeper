@@ -226,17 +226,50 @@ func (r *RoutineRepository) Update(ctx context.Context, x domain.Routine, now ti
 	return nil
 }
 
+// draftPrint is a fingerprint of the drafts up to $2, as they read.
+const draftPrint = `SELECT COALESCE(md5(string_agg(md5(concat_ws('|', id, title, role, staff_id, location, priority, cadence, due_minutes, steps, proof, approval, starts_paused)), '' ORDER BY id)), '')
+	FROM routines WHERE workspace_id = $1 AND status = 'draft' AND id <= $2`
+
+// DraftPrint returns that fingerprint, for the page an owner approves from.
+func (r *RoutineRepository) DraftPrint(ctx context.Context, ws, upTo int) (string, error) {
+	var p string
+	err := r.repos.DB.QueryRow(ctx, draftPrint, ws, upTo).Scan(&p)
+	return p, err
+}
+
+// ErrDraftsChanged means a draft was edited after the owner read it.
+var ErrDraftsChanged = errors.New("the drafts changed")
+
 // Approve turns every draft on, or to paused when it was offered that way.
-// Only the ones up to upTo, the last the owner was shown, are turned on.
-func (r *RoutineRepository) Approve(ctx context.Context, ws, userID, upTo int, now time.Time) (int, error) {
-	tag, err := r.repos.DB.Exec(ctx, `
-		UPDATE routines SET status = CASE WHEN starts_paused THEN 'paused' ELSE 'active' END,
-		    approved_by = $2, approved_at = $3, made_until = $3, updated_at = NOW()
-		WHERE workspace_id = $1 AND status = 'draft' AND id <= $4`, ws, nullIfZero(userID), now, upTo)
+// Only the ones up to upTo, the last the owner was shown, are turned on,
+// and only if they still read as seen, their DraftPrint, says.
+func (r *RoutineRepository) Approve(ctx context.Context, ws, userID, upTo int, seen string, now time.Time) (int, error) {
+	n := 0
+	err := pgx.BeginFunc(ctx, r.repos.DB, func(tx pgx.Tx) error {
+		if _, err := tx.Exec(ctx, `SELECT 1 FROM routines WHERE workspace_id = $1 AND status = 'draft' FOR UPDATE`, ws); err != nil {
+			return err
+		}
+		var current string
+		if err := tx.QueryRow(ctx, draftPrint, ws, upTo).Scan(&current); err != nil {
+			return err
+		}
+		if current != seen && current != "" {
+			return ErrDraftsChanged
+		}
+		tag, err := tx.Exec(ctx, `
+			UPDATE routines SET status = CASE WHEN starts_paused THEN 'paused' ELSE 'active' END,
+			    approved_by = $2, approved_at = $3, made_until = $3, updated_at = NOW()
+			WHERE workspace_id = $1 AND status = 'draft' AND id <= $4`, ws, nullIfZero(userID), now, upTo)
+		n = int(tag.RowsAffected())
+		return err
+	})
+	if errors.Is(err, ErrDraftsChanged) {
+		return 0, err
+	}
 	if err != nil {
 		return 0, fmt.Errorf("approve routines: %w", err)
 	}
-	return int(tag.RowsAffected()), nil
+	return n, nil
 }
 
 // DiscardDrafts deletes what was staged and never approved.
@@ -358,12 +391,20 @@ func (r *RoutineRepository) Report(ctx context.Context, ws int, userID, staffID 
 			return err
 		}
 		if tag.RowsAffected() == 0 {
+			// The same tap twice, while the first is still being dealt with.
+			// Later it is a new emergency, from a page left open.
 			var id int
-			if err := tx.QueryRow(ctx, `SELECT COALESCE(round_id, 0) FROM routine_reports WHERE workspace_id = $1 AND token = $2`, ws, token).Scan(&id); err != nil {
+			var open bool
+			if err := tx.QueryRow(ctx, `
+				SELECT COALESCE(p.round_id, 0), COALESCE(d.status = 'open', false) FROM routine_reports p
+				LEFT JOIN routine_rounds d ON d.id = p.round_id
+				WHERE p.workspace_id = $1 AND p.token = $2 FOR UPDATE OF p`, ws, token).Scan(&id, &open); err != nil {
 				return err
 			}
-			ids = []int{id}
-			return ErrAlreadyDone
+			if open {
+				ids = []int{id}
+				return ErrAlreadyDone
+			}
 		}
 		rows, err := tx.Query(ctx, `SELECT id FROM routines WHERE workspace_id = $1 AND status = 'active' AND cadence = 'on ' || $2::text ORDER BY id`, ws, event)
 		if err != nil {
@@ -594,22 +635,35 @@ func (r *RoutineRepository) Check(ctx context.Context, ws, id int, ok bool, note
 	return nil
 }
 
+// maxPunch is the longest anyone is taken to be at work without clocking
+// out. An older open punch is one somebody forgot to close.
+const maxPunch = 16 * time.Hour
+
 // OnShift lists staff who are clocked in, or on a published shift, at at.
+// The value is true for those who are really clocked in.
 func (r *RoutineRepository) OnShift(ctx context.Context, ws int, at time.Time) (map[int]bool, error) {
 	rows, err := r.repos.DB.Query(ctx, `
-		SELECT s.id FROM staff s WHERE s.workspace_id = $1 AND s.status = 'active' AND (
-		    EXISTS (SELECT 1 FROM time_entries t WHERE t.staff_id = s.id AND t.clock_out IS NULL)
-		 OR EXISTS (SELECT 1 FROM shifts h WHERE h.staff_id = s.id AND h.workspace_id = $1 AND h.published_at IS NOT NULL
-		            AND h.starts_at <= $2 AND h.ends_at > $2))`, ws, at)
+		SELECT id, clocked FROM (
+		    SELECT s.id,
+		        EXISTS (SELECT 1 FROM time_entries t WHERE t.staff_id = s.id AND t.clock_out IS NULL AND t.clock_in > $3) AS clocked,
+		        EXISTS (SELECT 1 FROM shifts h WHERE h.staff_id = s.id AND h.workspace_id = $1 AND h.published_at IS NOT NULL
+		                AND h.starts_at <= $2 AND h.ends_at > $2) AS planned
+		    FROM staff s WHERE s.workspace_id = $1 AND s.status = 'active') x
+		WHERE clocked OR planned`, ws, at, at.Add(-maxPunch))
 	if err != nil {
 		return nil, fmt.Errorf("staff on shift: %w", err)
 	}
-	ids, err := pgx.CollectRows(rows, pgx.RowTo[int])
+	defer rows.Close()
 	out := map[int]bool{}
-	for _, id := range ids {
-		out[id] = true
+	for rows.Next() {
+		var id int
+		var clocked bool
+		if err := rows.Scan(&id, &clocked); err != nil {
+			return nil, err
+		}
+		out[id] = clocked
 	}
-	return out, err
+	return out, rows.Err()
 }
 
 // JobTitles returns each active staff member's job title.
@@ -707,6 +761,30 @@ func (r *RoutineRepository) ReleaseAlerts(ctx context.Context, ws int, ids []int
 		_, err := tx.Exec(ctx, `UPDATE routine_settings SET last_alert_at = NULL WHERE workspace_id = $1`, ws)
 		return err
 	})
+}
+
+// ClaimReports takes the critical events people reported that no manager
+// has been told about. Each is told once, with no hourly limit.
+func (r *RoutineRepository) ClaimReports(ctx context.Context, ws int, now time.Time) ([]domain.Round, error) {
+	rows, err := r.repos.DB.Query(ctx, `
+		UPDATE routine_rounds SET told_at = $2 WHERE id IN (
+		    SELECT id FROM routine_rounds WHERE workspace_id = $1 AND report <> '' AND priority = 'critical' AND told_at IS NULL
+		      AND occurs_at > $2::timestamptz - interval '12 hours' ORDER BY id LIMIT 20 FOR UPDATE SKIP LOCKED)
+		RETURNING id`, ws, now)
+	if err != nil {
+		return nil, fmt.Errorf("claim reports: %w", err)
+	}
+	ids, err := pgx.CollectRows(rows, pgx.RowTo[int])
+	if err != nil || len(ids) == 0 {
+		return nil, err
+	}
+	return collectRounds(r.repos.DB.Query(ctx, `SELECT `+roundColumns+roundFrom+` WHERE d.id = ANY($1::bigint[]) ORDER BY d.id`, ids))
+}
+
+// ReleaseReports puts back a claim whose email reached nobody.
+func (r *RoutineRepository) ReleaseReports(ctx context.Context, ws int, ids []int) error {
+	_, err := r.repos.DB.Exec(ctx, `UPDATE routine_rounds SET told_at = NULL WHERE workspace_id = $1 AND id = ANY($2::bigint[])`, ws, ids)
+	return err
 }
 
 // Events lists the events a running routine waits for.

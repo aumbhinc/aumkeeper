@@ -316,17 +316,17 @@
     "cadence": "shift start",
     "due_minutes": 60,
     "steps": [
-      "Remind every cashier: check photo ID for anyone under 30 buying tobacco or vapes, and sell to no one under 21",
+      "Remind every cashier: check photo ID on every tobacco or vape sale, and sell to no one under 21",
       "Follow your state's rule for alcohol and the lottery",
       "Check the signs are up",
       "Check the register's age prompt works"
     ],
     "source": "Tobacco: FDA rules, 21 CFR 1140. Alcohol and lottery: state law",
-    "confirm": "Add your state's alcohol, lottery and vape rules. The limit is the rule. How often to check is our advice.",
+    "confirm": "Federal rules ask for ID from anyone under 30; some states ask for it from everyone, so this does too. Add your state's alcohol, lottery and vape rules. The limit is the rule. How often to check is our advice.",
     "basis": "law",
     "minutes": 3,
     "needs": [
-      "alcohol|tobacco"
+      "alcohol|tobacco|lottery"
     ]
   },
   {

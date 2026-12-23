@@ -137,13 +137,13 @@ func must[T any](v T, err error) T {
 
 func TestARuleCannotLoosen(t *testing.T) {
 	x := Template{Key: "x", Title: "X", Category: "store", Department: "store", Role: "Cashier", Priority: "high", Cadence: "every 2 hours", Steps: []string{"a"}}
-	if _, err := (RuleChange{Cadence: "every 4 hours"}).apply(x); err == nil {
+	if _, err := (RuleChange{Cadence: "every 4 hours"}).apply(x, false); err == nil {
 		t.Error("made rarer")
 	}
-	if _, err := (RuleChange{DueMinutes: 200}).apply(x); err == nil {
+	if _, err := (RuleChange{DueMinutes: 200}).apply(x, false); err == nil {
 		t.Error("made slower")
 	}
-	y, err := (RuleChange{Cadence: "every 1 hours", AddSteps: []string{"b"}}).apply(x)
+	y, err := (RuleChange{Cadence: "every 1 hours", AddSteps: []string{"b"}}).apply(x, false)
 	if err != nil || y.Cadence != "every 1 hours" || len(y.Steps) != 2 || len(x.Steps) != 1 {
 		t.Errorf("%+v %v", y, err)
 	}
@@ -310,11 +310,86 @@ func TestPlannerReview(t *testing.T) {
 
 	base := Template{Key: "k", Title: "T", Category: "store", Department: "store", Role: AnyoneOnShift, Priority: "high", Cadence: "every 2 hours", Steps: []string{"a", "b"}, Basis: BasisLaw, Source: "s"}
 	for _, c := range []RuleChange{{Cadence: "every 2 hours kitchen"}, {Basis: BasisAdvice}, {Cadence: "on low_stock"}, {DueMinutes: 5000}} {
-		if _, err := c.apply(base); err == nil {
+		if _, err := c.apply(base, false); err == nil {
 			t.Errorf("a place loosened a rule: %+v", c)
 		}
 	}
-	if _, err := (RuleChange{Cadence: "every hour", AddSteps: []string{"c"}}).apply(base); err != nil {
+	if _, err := (RuleChange{Cadence: "every hour", AddSteps: []string{"c"}}).apply(base, false); err != nil {
 		t.Errorf("a place could not tighten: %v", err)
+	}
+}
+
+// One person alone and two people get different nights. Neither gets less
+// of what a rule or safety asks for.
+func TestNightCrews(t *testing.T) {
+	set := Settings{ShiftStarts: []int{6 * 60, 14 * 60, 22 * 60}, Kitchen: &Window{From: 6 * 60, To: 22 * 60}}
+	for _, pkg := range Packages {
+		for _, place := range [][]string{nil, {"us-la"}, {"us-la", "us-la-bossier-city"}, {"us-la", "us-la-bossier-parish"}} {
+			plan := func(night string) map[string]Template {
+				p, err := ForSite(pkg.Key, Site{Jurisdictions: place, Has: append(slices.Clone(everything), night)})
+				if err != nil {
+					t.Fatalf("%s %v %s: %v", pkg.Key, place, night, err)
+				}
+				out := map[string]Template{}
+				for _, x := range p.Routines {
+					if _, twice := out[x.Key]; twice {
+						t.Errorf("%s twice", x.Key)
+					}
+					out[x.Key] = x
+				}
+				return out
+			}
+			base := plan(NightClosed)
+			for _, night := range []string{NightOne, NightTwo} {
+				got := plan(night)
+				for k, x := range base {
+					y, ok := got[k]
+					if !ok {
+						t.Errorf("%s: %s is gone", night, k)
+					} else if why := Loosens(x, y); x.Required() && why != "" {
+						t.Errorf("%s: %s %s", night, k, why)
+					}
+				}
+			}
+			alone := plan(NightOne)
+			for _, x := range alone {
+				c, err := ParseCadence(x.Cadence)
+				if err != nil {
+					t.Fatal(err)
+				}
+				if !x.Away || x.Role == "Owner" || c.Unit == OnEvent {
+					continue
+				}
+				from := local(t, "2026-12-01 00:00")
+				for _, at := range c.Next(from, 200, chicago, set) {
+					// Nor may an afternoon job still be waiting when only the
+					// clerk is left. What has days to be done says "daytime only".
+					day := at.In(chicago)
+					h, late := day.Hour(), x.Due() < 12*time.Hour && at.Add(x.Due()).After(time.Date(day.Year(), day.Month(), day.Day(), 22, 0, 0, 0, chicago))
+					if (h >= 22 || h < 6 || late) && at.Before(from.AddDate(0, 3, 0)) {
+						t.Errorf("alone at night, %s sends the clerk away at %s", x.Key, at.In(chicago).Format("15:04"))
+						break
+					}
+				}
+			}
+			if _, ok := alone["night-check-in"]; pkg.Key != "restaurant" && !ok {
+				t.Error("nobody checks on a clerk who is alone")
+			}
+		}
+	}
+
+	// The plan for one fits one, apart from the kitchen, which a cook closes.
+	crews := []Crew{{0, map[string]int{"Cashier": 1, "Shift lead": 1, "Kitchen": 1, "Manager": 1}}, {1, map[string]int{"Cashier": 1, "Shift lead": 1, "Kitchen": 1}}, {2, map[string]int{"Cashier": 1}}}
+	p, err := ForSite("gas-station-kitchen-24h", Site{Jurisdictions: []string{"us-la", "us-la-bossier-city"}, Has: append(slices.Clone(everything), NightOne)})
+	if err != nil {
+		t.Fatal(err)
+	}
+	list := slices.DeleteFunc(slices.Clone(p.Routines), func(x Template) bool { return strings.Contains(x.Cadence, "at kitchen close") })
+	loads, err := Workload(t.Context(), list, set, crews, local(t, "2026-12-21 00:00"), 28, chicago, Assumptions{FreeShare: 0.4})
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, c := range loads[2].Conflicts {
+		t.Errorf("one person at night can't do %s at %s: %s", c.Key, c.At.In(chicago), c.Why)
 	}
 }

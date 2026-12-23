@@ -18,6 +18,7 @@
       "Look for anyone who needs help"
     ],
     "minutes": 8,
+    "away": true,
     "needs": [
       "fuel"
     ]
@@ -193,6 +194,7 @@
       "Press the emergency fuel stop if you can reach it safely",
       "Large, spreading, near a drain, or anyone hurt: stay back and call 911",
       "Fuel on clothes: keep away from flames, wet the clothes with water, then take them off and wash the skin",
+      "Fuel in the eyes: rinse with clean water for 15 minutes and get medical help",
       "Small spill only: use absorbent and keep it out of drains",
       "Call the manager",
       "Do not restart pumps until the manager says so",

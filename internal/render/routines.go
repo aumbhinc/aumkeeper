@@ -12,6 +12,8 @@ type RoutinesView struct {
 	RequiredCount           int
 	HasSite                 bool
 	Places, Features        []RoutineChoice
+	Nights                  []RoutineChoice
+	Seen                    string // fingerprint of the drafts shown
 	Ask, Gaps               []string
 	PerDay                  int
 	Missing                 []string

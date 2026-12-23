@@ -24,3 +24,6 @@ ALTER TABLE routine_reports ADD COLUMN round_id BIGINT REFERENCES routine_rounds
 CREATE INDEX idx_routine_reports_round ON routine_reports(round_id) WHERE round_id IS NOT NULL;
 -- The daily summary counts what fell due yesterday, done or not.
 CREATE INDEX idx_routine_rounds_due ON routine_rounds(workspace_id, due_at);
+-- When managers were told of a critical event somebody reported.
+ALTER TABLE routine_rounds ADD COLUMN told_at TIMESTAMPTZ;
+CREATE INDEX idx_routine_rounds_tell ON routine_rounds(workspace_id, occurs_at) WHERE report <> '' AND told_at IS NULL;

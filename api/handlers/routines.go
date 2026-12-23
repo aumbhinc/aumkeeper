@@ -80,7 +80,7 @@ func (h *RoutinesHandler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		h.workload(w, r, acct)
 	case "POST /routines/site":
 		_ = r.ParseForm()
-		h.after(w, r, acct, h.Service.SaveSite(r.Context(), acct, r.PostFormValue("place"), r.PostForm["has"]), "site")
+		h.after(w, r, acct, h.Service.SaveSite(r.Context(), acct, r.PostFormValue("place"), r.PostFormValue("night"), r.PostForm["has"]), "site")
 	case "GET /routines/{id}/edit", "POST /routines/{id}/edit":
 		h.edit(w, r, acct)
 	case "POST /routines/settings":
@@ -97,7 +97,7 @@ func (h *RoutinesHandler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		h.importCSV(w, r, acct)
 	case "POST /routines/approve":
 		upTo, _ := strconv.Atoi(r.PostFormValue("up_to"))
-		_, err := h.Service.Approve(r.Context(), acct, upTo)
+		_, err := h.Service.Approve(r.Context(), acct, upTo, r.PostFormValue("seen"))
 		h.after(w, r, acct, err, "approved")
 	case "POST /routines/discard":
 		h.after(w, r, acct, h.Service.DiscardDrafts(r.Context(), acct), "discarded")
@@ -204,7 +204,10 @@ func (h *RoutinesHandler) show(w http.ResponseWriter, r *http.Request, acct doma
 		v.Missing = append(v.Missing, sentence(m.Error()))
 	}
 	now := h.Service.Now(r.Context())
-	v.Ask, v.Gaps = setup.Ask, setup.Gaps
+	v.Ask, v.Gaps, v.Seen = setup.Ask, setup.Gaps, setup.DraftPrint
+	for _, n := range routines.Nights {
+		v.Nights = append(v.Nights, render.RoutineChoice{Value: n.Key, Label: n.Name, On: setup.Site.Night() == n.Key})
+	}
 	if places, err := routines.Places(); err != nil {
 		log.Println("❌ routine places:", err)
 	} else {

@@ -22,7 +22,8 @@
 .rd-steps{margin:12px 0;padding-left:22px;display:grid;gap:8px;line-height:1.45}
 .rd-more summary{min-height:44px;display:flex;align-items:center;font-weight:600;cursor:pointer}
 .sr-only{position:absolute;width:1px;height:1px;overflow:hidden;clip:rect(0 0 0 0)}
-.rd-em-h{font-size:15px;margin:16px 0 8px}
+.rd-em-h{font-size:16px;margin:0 0 8px}
+.rd-em+h2{margin-top:20px}
 .rd-em{display:grid;grid-template-columns:repeat(auto-fit,minmax(150px,1fr));gap:8px}
 .rd-em form{margin:0}
 .rd-em-b{width:100%;min-height:52px;white-space:normal;background:var(--problem-soft);color:var(--problem)}
@@ -36,21 +37,21 @@
 {{ define "rounds_now" }}
 {{ if or .Rounds .Events }}
 <section class="card md-section" id="rounds" aria-labelledby="h-rounds">
-  <h2 id="h-rounds">Due now{{ with .Rounds }} ({{ len . }}){{ end }}</h2>
-  {{ if .Rounds }}{{ template "round_rows" .Rounds }}{{ else }}<p class="empty">Nothing due right now.</p>{{ end }}
   {{ if .Emergencies }}
-  <h3 class="rd-em-h">Emergency? Tap once for what to do</h3>
+  <h2 class="rd-em-h">Emergency? Tap once for what to do</h2>
   <p class="rd-hint"><b>Fire or smell of gas: leave the building first, then tap or call 911.</b></p>
   <div class="rd-em">{{ $tok := .ReportToken }}{{ range $i, $e := .Emergencies }}
     <form method="POST" action="/rounds/report"><input type="hidden" name="token" value="{{ $tok }}{{ $i }}"><input type="hidden" name="event" value="{{ $e.Value }}"><button class="btn rd-em-b" type="submit">{{ $e.Label }}</button></form>{{ end }}
   </div>
   {{ end }}
+  <h2 id="h-rounds">Due now{{ with .Rounds }} ({{ len . }}){{ end }}</h2>
+  {{ if .Rounds }}{{ template "round_rows" .Rounds }}{{ else }}<p class="empty">Nothing due right now.</p>{{ end }}
   {{ if .Events }}
   <details class="rd-more"{{ if not .Rounds }} open{{ end }}>
     <summary>Report something that just happened</summary>
     <form class="rd-form" method="POST" action="/rounds/report">
       <input type="hidden" name="token" value="{{ .ReportToken }}">
-      <p class="rd-hint">In an emergency, get safe and call 911 first.</p>
+      <p class="rd-hint">In an emergency, get safe and call 911 first. Leave out the name of anyone sick, hurt or suspected.</p>
       <label>What is it?
         <select name="event" required><option value="">Choose one</option>{{ range .Events }}<option value="{{ .Value }}">{{ .Label }}</option>{{ end }}</select>
       </label>

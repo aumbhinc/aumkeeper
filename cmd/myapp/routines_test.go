@@ -34,14 +34,16 @@ import (
 )
 
 type outbox struct {
-	mu   sync.Mutex
-	sent []mail.Message
-	fail bool
+	mu    sync.Mutex
+	sent  []mail.Message
+	fail  bool
+	tries int
 }
 
 func (o *outbox) Send(_ context.Context, m mail.Message) error {
 	o.mu.Lock()
 	defer o.mu.Unlock()
+	o.tries++
 	if o.fail {
 		return fmt.Errorf("down")
 	}
@@ -184,13 +186,19 @@ func (s *station) upload(acct domain.Account, path, field string, file []byte, f
 
 // reviewed is the approval form as the owner's page shows it now.
 func (s *station) reviewed() url.Values {
-	return url.Values{"up_to": {fmt.Sprint(s.count(`SELECT COALESCE(max(id), 0) FROM routines WHERE status = 'draft'`))}}
+	page, form := s.get(s.owner, "/routines"), url.Values{}
+	for _, name := range []string{"up_to", "seen"} {
+		if m := regexp.MustCompile(`name="` + name + `" value="([^"]*)"`).FindStringSubmatch(page); m != nil {
+			form.Set(name, m[1])
+		}
+	}
+	return form
 }
 
 // site says the store is in Bossier City and has everything.
 func (s *station) site() {
 	s.t.Helper()
-	form := url.Values{"place": {"us-la-bossier-city"}}
+	form := url.Values{"place": {"us-la-bossier-city"}, "night": {"night_two"}}
 	for f := range routines.Features {
 		form.Add("has", f)
 	}
@@ -357,6 +365,11 @@ func TestRoundProofAndRoles(t *testing.T) {
 	if p := s.get(s.cook, "/myday"); !strings.Contains(p, "Hourly chicken check") || !strings.Contains(p, "Store and restroom round") || strings.Contains(p, "Count the drawer in") {
 		t.Error("the cook should see kitchen work and shared work, not the till")
 	}
+	// Planned is not present: until the cook clocks in, it is everyone's.
+	if !strings.Contains(s.get(s.cashier, "/myday"), "Hourly chicken check") {
+		t.Error("a planned cook who is not here yet hides the kitchen work")
+	}
+	s.exec(`INSERT INTO time_entries (staff_id, clock_in) VALUES ($1, $2)`, s.cookID, s.now)
 	if p := s.get(s.cashier, "/myday"); strings.Contains(p, "Hourly chicken check") || !strings.Contains(p, "Count the drawer in") {
 		t.Error("the cashier should see the till, not the kitchen")
 	}
@@ -462,6 +475,7 @@ func TestLateCriticalRoundsAlertManagers(t *testing.T) {
 	s.at("2026-12-23 15:01")
 	s.tick()
 	s.mail.fail = false
+	s.now = s.now.Add(rounds.AlertRetry)
 	s.tick() // the failed one is tried again
 	if len(s.mail.sent) != 2 || !strings.Contains(s.mail.sent[0].Body, "Hourly chicken check: cooked and in date: not done, was due Dec 23, 3:00 PM") || strings.Contains(s.mail.sent[0].Body, "Store and restroom") {
 		t.Fatalf("alerts: %+v", s.mail.sent)
@@ -759,7 +773,7 @@ func TestRoutineSafety(t *testing.T) {
 
 	// The set follows the place, and says what is law and what is advice.
 	page = s.get(s.owner, "/routines")
-	for _, want := range []string{"LAC 51:XXIII.1307", "Law applies", "Recommended", "Alcohol and tobacco seller permits", "Bossier City's alcohol rules were read from another website"} {
+	for _, want := range []string{"LAC 51:XXIII.1307", "Law applies", "Recommended", "Alcohol and tobacco seller permits", "Bossier City changed its Sunday rule on 2 July 2024"} {
 		if !strings.Contains(page, want) {
 			t.Errorf("routines page lacks %q", want)
 		}
@@ -870,7 +884,7 @@ func TestRoutineReviewTwo(t *testing.T) {
 	s.exec(`DELETE FROM routine_rounds`)
 
 	// Another place's set never takes a reason away.
-	s.post(s.admin, "/routines/site", url.Values{"has": {"fuel", "tanks", "kitchen", "hood", "tobacco"}})
+	s.post(s.admin, "/routines/site", url.Values{"night": {"night_two"}, "has": {"fuel", "tanks", "kitchen", "hood", "tobacco"}})
 	s.post(s.admin, "/routines/stage", url.Values{"package": {"gas-station-kitchen-24h"}})
 	if s.count(`SELECT count(*) FROM routines WHERE key = 'food-certificates' AND basis = 'law' AND source LIKE 'R.S.%'`) != 1 {
 		t.Error("preparing for another place took the legal reason away")
@@ -924,5 +938,134 @@ func TestRoutineReviewTwo(t *testing.T) {
 	}
 	if last := s.mail.sent[len(s.mail.sent)-1].Body; !strings.Contains(last, "due 9:00 AM") {
 		t.Errorf("no due time: %s", last)
+	}
+}
+
+// What the third independent review proved, on the release as a whole.
+func TestRoutineReviewThree(t *testing.T) {
+	s := newStation(t, "e2e_routines_review3")
+
+	// Damaged spreadsheets are refused, never read with a guess.
+	csv := func(text string) string {
+		return s.upload(s.owner, "/routines/import", "file", []byte(text), nil).Body.String()
+	}
+	for text, want := range map[string]string{
+		"title,how_often,steps\nX,weekly on mon,thu at 10:00,Do it\n":      "more cells than headings",
+		"title,how_often,steps,colour\nX,daily at 10:00,Do it,red\n":       "not one of ours",
+		"title,how_often,steps,title\nX,daily at 10:00,Do it,Y\n":          "is there twice",
+		"title,how_often,steps,approval\nX,daily at 10:00,Do it,perhaps\n": "should be yes or no",
+	} {
+		if body := html.UnescapeString(csv(text)); !strings.Contains(body, want) {
+			t.Errorf("%q was not refused with %q", text, want)
+		}
+	}
+	if s.count(`SELECT count(*) FROM routines`) != 0 {
+		t.Fatal("a damaged file left routines behind")
+	}
+
+	// Nothing runs until somebody has said who works at night.
+	s.site()
+	s.post(s.owner, "/routines/settings", url.Values{"shifts": {"06:00, 14:00, 22:00"}, "open": {"06:00"}, "close": {"22:00"}})
+	s.post(s.owner, "/routines/stage", url.Values{"package": {"gas-station-kitchen-24h"}})
+	s.exec(`UPDATE routine_settings SET features = array_remove(features, 'night_two')`)
+	if rec := s.post(s.owner, "/routines/approve", s.reviewed()); rec.Code != 422 {
+		t.Errorf("approved with nobody named for the night: %d", rec.Code)
+	}
+	s.site()
+
+	// An owner approves what they read, not what an admin changed since.
+	seen := s.reviewed()
+	s.exec(`UPDATE routines SET steps = '["Something else"]' WHERE key = 'store-round'`)
+	if rec := s.post(s.owner, "/routines/approve", seen); rec.Code != 422 || s.count(`SELECT count(*) FROM routines WHERE status = 'active'`) != 0 {
+		t.Errorf("turned on text the owner never saw: %d", rec.Code)
+	}
+	if rec := s.post(s.owner, "/routines/approve", s.reviewed()); rec.Code != http.StatusSeeOther {
+		t.Fatalf("approve: %d %s", rec.Code, rec.Body)
+	}
+
+	// A cook who forgot to clock out days ago, or never came, hides nothing.
+	s.only("chicken-cook")
+	s.exec(`INSERT INTO time_entries (staff_id, clock_in) VALUES ($1, $2), ($3, $4)`, s.cookID, s.now.Add(-72*time.Hour), s.cashierID, s.now.Add(-time.Hour))
+	s.tick()
+	s.at("2026-12-23 14:01")
+	s.tick()
+	id := s.round("chicken-cook")
+	if !strings.Contains(s.get(s.cashier, "/myday"), "Hourly chicken check") {
+		t.Error("an old punch hides the check from the person who is here")
+	}
+	s.exec(`INSERT INTO shifts (workspace_id, staff_id, starts_at, ends_at, published_at) SELECT workspace_id, id, $2::timestamptz, $2::timestamptz + interval '8 hours', $2::timestamptz FROM staff WHERE id = $1`, s.cookID, s.now.Add(-time.Hour))
+	if !strings.Contains(s.get(s.cashier, "/myday"), "Hourly chicken check") {
+		t.Error("a no-show hides the check")
+	}
+	s.exec(`INSERT INTO time_entries (staff_id, clock_in) SELECT $1, $2 WHERE NOT EXISTS (SELECT 1 FROM time_entries WHERE staff_id = $1 AND clock_out IS NULL)`, s.cookID, s.now)
+	s.exec(`UPDATE time_entries SET clock_in = $2 WHERE staff_id = $1`, s.cookID, s.now.Add(-time.Hour))
+	if strings.Contains(s.get(s.cashier, "/myday"), "Hourly chicken check") {
+		t.Error("with the cook here it is the cook's")
+	}
+	s.exec(`UPDATE routine_rounds SET due_at = $2 WHERE id = $1`, id, s.now.Add(-time.Minute))
+	if !strings.Contains(s.get(s.cashier, "/myday"), "Hourly chicken check") {
+		t.Error("late and critical: whoever is here must see it")
+	}
+
+	// A reported emergency is emailed at once and once, without what the
+	// person wrote. With mail down it is not tried every minute.
+	s.exec(`UPDATE routine_rounds SET alerted_at = now()`)
+	s.exec(`UPDATE routines SET status = 'active' WHERE key IN ('illness', 'fuel-spill')`)
+	tok := func(c string) url.Values {
+		return url.Values{"event": {"illness"}, "what": {"Sam has a fever"}, "token": {strings.Repeat(c, 33)}}
+	}
+	reported := func() (n int) {
+		for _, m := range s.mail.sent {
+			if strings.HasSuffix(m.Subject, "reported") {
+				n++
+				if strings.Contains(m.Body, "Sam") {
+					t.Error("the email names a sick person")
+				}
+			}
+		}
+		return n
+	}
+	s.mail.sent, s.mail.fail = nil, true
+	loc := s.post(s.cashier, "/rounds/report", tok("a")).Header().Get("Location")
+	tries := s.mail.tries
+	for range 4 {
+		s.tick()
+	}
+	if got := s.mail.tries - tries; got != 2 {
+		t.Errorf("%d tries in one minute with mail down, want one for each manager", got)
+	}
+	s.mail.fail = false
+	s.now = s.now.Add(rounds.AlertRetry)
+	s.tick()
+	s.tick()
+	if n := reported(); n != 2 {
+		t.Errorf("%d emails about the report, want one for each manager", n)
+	}
+
+	// The same page used again after it was dealt with is a new event.
+	if again := s.post(s.cashier, "/rounds/report", tok("a")).Header().Get("Location"); again != loc {
+		t.Errorf("a second tap led to %s, not %s", again, loc)
+	}
+	s.post(s.cashier, loc+"/done", url.Values{"proof0": {"Went home"}})
+	s.now = s.now.Add(5 * time.Hour)
+	if again := s.post(s.cashier, "/rounds/report", tok("a")).Header().Get("Location"); again == loc || !strings.HasPrefix(again, "/rounds/") {
+		t.Errorf("a second event was swallowed: %s", again)
+	}
+
+	// Dealt with, it is private.
+	s.exec(`UPDATE time_entries SET clock_in = $1`, s.now.Add(-time.Hour))
+	if body := s.get(s.cook, loc); strings.Contains(body, "fever") {
+		t.Error("a colleague can read a closed illness report")
+	}
+	if !strings.Contains(s.get(s.cashier, loc), "fever") || !strings.Contains(s.get(s.admin, loc), "fever") {
+		t.Error("the reporter and managers must still read it")
+	}
+
+	// Turning on what is on changes nothing.
+	was := s.count(`SELECT extract(epoch FROM made_until)::bigint FROM routines WHERE key = 'chicken-cook'`)
+	s.now = s.now.Add(time.Hour)
+	s.post(s.owner, fmt.Sprintf("/routines/%d/status", s.count(`SELECT id FROM routines WHERE key = 'chicken-cook'`)), url.Values{"status": {"active"}})
+	if s.count(`SELECT extract(epoch FROM made_until)::bigint FROM routines WHERE key = 'chicken-cook'`) != was {
+		t.Error("turning it on again skipped a round")
 	}
 }
