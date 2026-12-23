@@ -162,6 +162,11 @@ func TestAskAumResumesConversationInBrowser(t *testing.T) {
 				t.Fatalf("after a page change the conversation shows %q, want it to contain %q", got, want)
 			}
 		}
+		visit(t, "/pub")
+		run(t, chromedp.Evaluate(root+`.getElementById("privacy").textContent`, &note))
+		if strings.Contains(note, "stays in this browser tab") {
+			t.Fatalf("a public page must not promise tab-only keeping: %q", note)
+		}
 	})
 
 	t.Run("a problem message is not carried to the next page", func(t *testing.T) {
@@ -194,6 +199,18 @@ func TestAskAumResumesConversationInBrowser(t *testing.T) {
 		visit(t, "/ws/w1u2")
 		if got := logText(t); got != "" {
 			t.Fatalf("after Clear the conversation shows %q", got)
+		}
+	})
+
+	t.Run("Clear on a public page also drops a waiting sign-in copy", func(t *testing.T) {
+		reset(t)
+		visit(t, "/pub")
+		ask(t, "what does it cost")
+		submit(t, "signin", "Check your email")
+		visit(t, "/pub")
+		run(t, chromedp.Evaluate(`(() => { const r = `+root+`; r.getElementById("open").click(); r.getElementById("clear").click(); return true; })()`, nil))
+		if keys := storedKeys(t); strings.Contains(keys, "handoff") {
+			t.Fatalf("Clear left the sign-in copy: %s", keys)
 		}
 	})
 

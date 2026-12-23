@@ -750,6 +750,10 @@
   $("clear").onclick = () => {
     memory = [];
     saveMemory();
+    // Clear also drops a copy waiting for a sign-in to finish (#1330 review).
+    try {
+      disk?.removeItem(HANDOFF);
+    } catch {}
     log.replaceChildren();
     $("clear").hidden = true;
     q.focus();
@@ -757,5 +761,7 @@
   $("privacy").textContent =
     (endpoint || ai ? "Aum uses AI, which can be wrong. Leave out private details." : "Local help. Nothing you type is sent.") +
     // On a shared computer, say where the conversation is kept (#904).
-    (memKey ? " This conversation stays in this browser tab until you tap Clear, sign out or close the tab." : "");
+    // Signed-in pages only: on a public page, starting a sign-in can keep a
+    // copy for the new tab, so a tab-only promise wouldn't be true there.
+    (mode === "workspace" && memKey ? " This conversation stays in this browser tab until you tap Clear or sign out." : "");
 })();
