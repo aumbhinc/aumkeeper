@@ -307,8 +307,8 @@ func (h *OrdersHandler) add(w http.ResponseWriter, r *http.Request) {
 		// The same form came in twice (a double tap or a resubmit after a
 		// slow network): show what the first one placed.
 		log.Printf("ℹ️ Order form submitted again; already placed as id=%d", placed.OrderID)
-		if h.differsFromPlaced(r, placed.OrderID, order, sale, charge) {
-			http.Redirect(w, r, fmt.Sprintf("/orders/%d/receipt?again=changed", placed.OrderID), http.StatusSeeOther)
+		if differs := h.differsFromPlaced(r, placed.OrderID, order, sale, charge); differs != "" {
+			http.Redirect(w, r, fmt.Sprintf("/orders/%d/receipt?again=%s", placed.OrderID, differs), http.StatusSeeOther)
 		} else if charge {
 			http.Redirect(w, r, fmt.Sprintf("/orders/%d/receipt?again=1", placed.OrderID), http.StatusSeeOther)
 		} else {
@@ -347,14 +347,15 @@ func (h *OrdersHandler) add(w http.ResponseWriter, r *http.Request) {
 	http.Redirect(w, r, fmt.Sprintf("/orders?id=%d&done=added", created.ID), http.StatusSeeOther)
 }
 
-// differsFromPlaced reports whether a sale sent again is not the order its
-// one-time key placed: other products or quantities or, when it was charged,
-// another amount taken than was recorded.
-func (h *OrdersHandler) differsFromPlaced(r *http.Request, orderID int, sent domain.Order, sale services.SaleInput, charge bool) bool {
+// differsFromPlaced says how a sale sent again differs from the order its
+// one-time key placed, as render.OrderReceipt.Warn, or "" when it doesn't.
+// Payments are compared by method, each as the amount kept: the cash handed
+// over and the change don't matter, nor does the order they were entered in.
+func (h *OrdersHandler) differsFromPlaced(r *http.Request, orderID int, sent domain.Order, sale services.SaleInput, charge bool) string {
 	placed, err := h.Orders.GetOrder(r.Context(), workspaceID(r), orderID)
 	if err != nil {
 		log.Println("❌ GetOrder error:", err)
-		return true // not known to be the same, so have it checked
+		return "check"
 	}
 	type sold struct{ product, pack int }
 	left := map[sold]int{}
@@ -364,19 +365,36 @@ func (h *OrdersHandler) differsFromPlaced(r *http.Request, orderID int, sent dom
 	for _, it := range sent.Items {
 		left[sold{it.ProductID, it.PackID}] -= it.Quantity
 	}
+	more, fewer := false, false
 	for _, n := range left {
-		if n != 0 {
-			return true
+		more, fewer = more || n < 0, fewer || n > 0
+	}
+	switch {
+	case more && fewer:
+		return "mixed"
+	case more:
+		return "more"
+	case fewer:
+		return "fewer"
+	case !charge:
+		return ""
+	}
+	if state, _ := paymentState(placed.Total, placed.Paid()); state != "paid" {
+		return "unpaid"
+	}
+	cents := map[string]int64{}
+	for _, p := range placed.Payments {
+		cents[p.Method] += domain.Cents(p.Amount)
+	}
+	for _, p := range sale.Payments {
+		cents[p.Method] -= domain.Cents(p.Amount)
+	}
+	for _, c := range cents {
+		if c != 0 {
+			return "tender"
 		}
 	}
-	if !charge {
-		return false
-	}
-	taken := int64(0)
-	for _, p := range sale.Payments {
-		taken += domain.Cents(p.Amount)
-	}
-	return taken != domain.Cents(placed.Paid())
+	return ""
 }
 
 // receipt shows a placed order as a receipt (GET /orders/{id}/receipt):
@@ -489,7 +507,14 @@ func (h *OrdersHandler) receiptWithReversal(w http.ResponseWriter, r *http.Reque
 		rc.QuoteTotal = domain.Dollars(quote.NetCents + quote.TaxCents)
 	}
 	rc.Again = r.URL.Query().Get("again") != ""
-	rc.Changed = r.URL.Query().Get("again") == "changed"
+	switch v := r.URL.Query().Get("again"); v {
+	case "more", "fewer", "mixed", "tender", "check":
+		rc.Warn = v
+	case "unpaid":
+		if rc.PaymentState != "paid" { // it may have been paid since
+			rc.Warn = v
+		}
+	}
 	signalled := false
 	if acct, ok := AccountFrom(r.Context()); ok && r.Method == http.MethodGet {
 		signalled = takeSaleSignal(w, r, workspaceID(r), acct.User.ID, o.ID, time.Now())

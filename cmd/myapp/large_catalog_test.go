@@ -939,25 +939,6 @@ func TestSaleKeyIsUsedOnce(t *testing.T) {
 	if _, err := park("charged"); err == nil {
 		t.Error("a recorded sale was parked")
 	}
-	// Sent again as it was, it shows its receipt; with anything else on it,
-	// the receipt warns that this was not recorded.
-	resend := func(action, qty, amount string) string {
-		return s.owner.do(http.MethodPost, "/addorder", url.Values{"customer": {"walkin"}, "token": {"charged"}, "product": {strconv.Itoa(product)}, "quantity": {qty},
-			"action": {action}, "payMethod": {"card"}, "payAmount": {amount}}).Header().Get("Location")
-	}
-	for _, c := range []struct{ action, qty, amount, to string }{
-		{"charge", "1", "20.00", "/receipt?again=1"}, {"charge", "2", "40.00", "/receipt?again=changed"},
-		{"charge", "1", "19.00", "/receipt?again=changed"}, {"save", "1", "", "&done=added"}, {"save", "2", "", "/receipt?again=changed"},
-	} {
-		if to := resend(c.action, c.qty, c.amount); !strings.HasSuffix(to, c.to) {
-			t.Errorf("%s again with %s for %q went to %q, want %q", c.action, c.qty, c.amount, to, c.to)
-		} else if strings.HasSuffix(to, "changed") {
-			if body := s.owner.page(to); !strings.Contains(body, "was not recorded") || !strings.Contains(body, "$20.00") || strings.Contains(body, "nothing was charged again") {
-				t.Errorf("%s doesn't warn that the change was not recorded", to)
-			}
-		}
-	}
-
 	// Another business using the same keys is not affected.
 	var rival int
 	if err := s.pool.QueryRow(ctx, `SELECT workspace_id FROM products WHERE id = $1`, s.rival).Scan(&rival); err != nil {
@@ -1533,8 +1514,10 @@ func TestSaleKeyConflictsInBrowser(t *testing.T) {
 		ring(t, zebra, two)
 		js(t, "charge", tapCharge)
 		charged(t, before)
-		check(t, "it warns, with the recorded total", `(() => { const w = document.getElementById("not-recorded"); return !!w && w.getAttribute("role") === "alert" && w.innerText.includes("not recorded")
-			&& w.innerText.includes("$20.00") && w.innerText.includes("Check the amount you took") && !document.body.innerText.includes("nothing was charged again"); })()`)
+		check(t, "it warns, with the recorded total", `(() => { const w = document.getElementById("not-recorded"); return !!w && w.getAttribute("role") === "alert" && w.innerText.includes("was not recorded")
+			&& w.innerText.includes("Cash, $20.00") && w.innerText.includes("Check the amount you took") && document.activeElement === w && !document.body.innerText.includes("nothing was charged again"); })()`)
+		s.run(t, "Enter, as a scanner sends", chromedp.KeyEvent("\r"), chromedp.Sleep(300*time.Millisecond))
+		check(t, "it doesn't skip the warning", `location.pathname.endsWith("/receipt")`)
 	})
 
 	t.Run("saving is turned away", func(t *testing.T) {
@@ -1574,4 +1557,136 @@ func TestSaleKeyConflictsInBrowser(t *testing.T) {
 		js(t, "charge", tapCharge)
 		charged(t, before)
 	})
+}
+
+// A sale sent again shows the receipt of the first, and warns when, and only
+// when, it was not the same: each warning says what is recorded and what to do
+// about that difference (the second review of #1413).
+func TestReceiptWarnsOfWhatDiffers(t *testing.T) {
+	ctx := context.Background()
+	s := newLargeCatalog(t, ctx, largeCatalogDB(t), "receipt_warns", 5)
+	type pay struct{ method, amount string }
+	type sent struct {
+		action   string
+		items    map[int]string // quantity by product
+		pays     []pay
+		tendered string
+	}
+	send := func(c shopClient, key string, v sent) string {
+		t.Helper()
+		form := url.Values{"customer": {"walkin"}, "token": {key}, "action": {v.action}, "tendered": {v.tendered}}
+		for id, qty := range v.items {
+			form.Add("product", strconv.Itoa(id))
+			form.Add("quantity", qty)
+		}
+		for _, p := range v.pays {
+			form.Add("payMethod", p.method)
+			form.Add("payAmount", p.amount)
+		}
+		rec := c.do(http.MethodPost, "/addorder", form)
+		if rec.Code != http.StatusSeeOther {
+			t.Fatalf("%s: status %d", key, rec.Code)
+		}
+		return rec.Header().Get("Location")
+	}
+	text := func(html string) string { // the warning, as read
+		_, after, ok := strings.Cut(html, `id="not-recorded"`)
+		if !ok {
+			return ""
+		}
+		_, after, _ = strings.Cut(after, ">")
+		after, _, _ = strings.Cut(after, "</div>")
+		return strings.Join(strings.Fields(regexp.MustCompile(`<[^>]*>`).ReplaceAllString(after, " ")), " ")
+	}
+	one, two := map[int]string{s.zinnia: "1"}, map[int]string{s.zinnia: "1", s.zebra: "1"} // $20.00 and $32.50
+	other := map[int]string{s.zebra: "1"}
+	cash, card, split := []pay{{"cash", "20.00"}}, []pay{{"card", "20.00"}}, []pay{{"cash", "5.00"}, {"card", "15.00"}}
+	const ringUp, refund = "Ring up what is missing", "charged too much"
+	for i, c := range []struct {
+		name          string
+		first, second sent
+		says, not     []string // says empty: no warning
+	}{
+		{"double tap", sent{"charge", one, cash, ""}, sent{"charge", one, cash, ""}, nil, nil},
+		{"double tap, change given", sent{"charge", one, cash, "50.00"}, sent{"charge", one, cash, "50.00"}, nil, nil},
+		{"other cash handed over, same sale", sent{"charge", one, cash, "50.00"}, sent{"charge", one, cash, "20.00"}, nil, nil},
+		{"split in another order", sent{"charge", one, split, ""}, sent{"charge", one, []pay{split[1], split[0]}, ""}, nil, nil},
+		{"one method in two parts", sent{"charge", one, card, ""}, sent{"charge", one, []pay{{"card", "12.00"}, {"card", "8.00"}}, ""}, nil, nil},
+		{"saved twice", sent{"save", one, nil, ""}, sent{"save", one, nil, ""}, nil, nil},
+		{"saved, then charged", sent{"save", one, nil, ""}, sent{"charge", one, cash, ""},
+			[]string{"Already on ORD-", "not paid", "Don’t ring it up again", "$0.00 of $20.00", "create its invoice and record the payment"}, []string{ringUp, refund, "not recorded"}},
+		{"another method", sent{"charge", one, card, ""}, sent{"charge", one, cash, ""},
+			[]string{"already paid", "Recorded as Card, $20.00", "paid twice", "correct the payment"}, []string{ringUp, "not recorded"}},
+		{"another split", sent{"charge", one, split, ""}, sent{"charge", one, card, ""},
+			[]string{"Recorded as Cash, $5.00 and Card, $15.00", "paid twice"}, []string{ringUp}},
+		{"items added", sent{"charge", one, card, ""}, sent{"charge", two, []pay{{"card", "32.50"}}, ""},
+			[]string{"was not recorded", ringUp, "Recorded as Card, $20.00", "Check the amount you took"}, []string{refund}},
+		{"items left out", sent{"charge", two, []pay{{"card", "32.50"}}, ""}, sent{"charge", one, card, ""},
+			[]string{"has more on it than you just rang up", "Recorded as Card, $32.50", refund, "Refund or void below"}, []string{ringUp, "not recorded"}},
+		{"other items", sent{"charge", one, card, ""}, sent{"charge", other, []pay{{"card", "12.50"}}, ""},
+			[]string{"is not the same", ringUp, refund}, nil},
+		{"saved, then charged with more", sent{"save", one, nil, ""}, sent{"charge", two, []pay{{"card", "32.50"}}, ""},
+			[]string{ringUp, "$0.00 of $20.00", "record the payment"}, []string{refund}},
+	} {
+		key := fmt.Sprintf("warn-%d", i)
+		send(s.owner, key, c.first)
+		to := send(s.owner, key, c.second)
+		for _, when := range []string{"at once", "after a refresh"} {
+			got := text(s.owner.page(to))
+			if (got == "") != (c.says == nil) {
+				t.Errorf("%s, %s: warned %q", c.name, when, got)
+			}
+			for _, w := range c.says {
+				if !strings.Contains(got, w) {
+					t.Errorf("%s, %s: %q is missing from %q", c.name, when, w, got)
+				}
+			}
+			for _, w := range c.not {
+				if strings.Contains(got, w) {
+					t.Errorf("%s, %s: %q should not be in %q", c.name, when, w, got)
+				}
+			}
+		}
+	}
+
+	// The way to settle it is one that the person can take, and the warning
+	// goes once it is settled.
+	unpaid := send(s.owner, "settle", sent{"save", one, nil, ""})
+	id := regexp.MustCompile(`id=(\d+)`).FindStringSubmatch(unpaid)[1]
+	to := send(s.member, "settle", sent{"charge", one, cash, ""})
+	if got := text(s.member.page(to)); !strings.Contains(got, "ask an owner or admin to record the payment") || strings.Contains(got, "Open") {
+		t.Errorf("a member is told %q", got)
+	}
+	if body := s.owner.page(to); !strings.Contains(body, `href="/orders?id=`+id+`"`) {
+		t.Error("no link to the order that needs an invoice")
+	}
+	if rec := s.owner.do(http.MethodPost, "/invoices", url.Values{"order": {id}}); rec.Code != http.StatusSeeOther {
+		t.Fatalf("invoice: status %d", rec.Code)
+	}
+	invoice := regexp.MustCompile(`href="(/invoices\?id=(\d+))"`).FindStringSubmatch(s.owner.page(to))
+	if invoice == nil {
+		t.Fatal("no link to the invoice")
+	}
+	pays := func(amount, key string) {
+		t.Helper()
+		if rec := s.owner.do(http.MethodPost, "/invoices/"+invoice[2]+"/payments", url.Values{"amount": {amount}, "method": {"cash"}, "requestKey": {key}}); !strings.Contains(rec.Header().Get("Location"), "done=payment") {
+			t.Fatalf("payment: %d %s", rec.Code, rec.Header().Get("Location"))
+		}
+	}
+	pays("5.00", "settle-payment-1")
+	if got := text(s.owner.page(to)); !strings.Contains(got, "not fully paid") || !strings.Contains(got, "$5.00 of $20.00") {
+		t.Errorf("partly paid: %q", got)
+	}
+	pays("15.00", "settle-payment-2")
+	if got := text(s.owner.page(to)); got != "" {
+		t.Errorf("paid, and still warned %q", got)
+	}
+
+	// A cancelled order doesn't hold the items any more.
+	gone := send(s.owner, "gone", sent{"save", one, nil, ""})
+	id = regexp.MustCompile(`id=(\d+)`).FindStringSubmatch(gone)[1]
+	s.owner.do(http.MethodPost, "/orders/"+id+"/status", url.Values{"status": {"cancelled"}})
+	if got := text(s.owner.page(send(s.owner, "gone", sent{"charge", one, cash, ""}))); !strings.Contains(got, "was cancelled") || !strings.Contains(got, "as a new sale") || strings.Contains(got, "Don’t") {
+		t.Errorf("cancelled: %q", got)
+	}
 }

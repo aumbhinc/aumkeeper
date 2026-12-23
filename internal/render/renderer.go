@@ -972,9 +972,13 @@ type OrderReceipt struct {
 	PDFURL string
 	// Again is set when the same sale was sent twice: it was charged once.
 	Again bool
-	// Changed is set with Again when what was sent again is not what was
-	// recorded: another tab had recorded the sale before it was added to.
-	Changed       bool
+	// Warn is set with Again when what was sent again is not what was
+	// recorded, for example because another tab recorded the sale first:
+	// "more" (items sent that are not on the order), "fewer" (the order has
+	// items not sent), "mixed" (both), "unpaid" (the same items, but the
+	// order is not paid), "tender" (paid another way or another amount) or
+	// "check" (they could not be compared).
+	Warn          string
 	ReturnToken   string
 	CanVoid       bool
 	ReturnItems   []ReceiptReturnItem
