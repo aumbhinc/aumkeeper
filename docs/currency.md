@@ -1,8 +1,20 @@
-# Currency (#834)
+# Currency (#1333, #1332)
 
-Owner decision, 16 Dec 2026: the first commercial release runs in US dollars only.
+Founder decision, 22 Dec 2026 (Operation Aum Global, #1332): AumKeeper works in each business's own currency, starting with US dollars and Nepalese rupees. This replaces the USD-only decision of 16 Dec 2026 (#834).
 
-- Every amount is shown and stored as USD (`render.USD`, `formatUSD` in `api/templates.go`). There is no workspace currency setting.
-- Keep room for more currencies later: new money code should take amounts and formatting through these helpers, not hard-code a `$` or assume dollars in stored values.
-- Existing records in another currency, if any are found, are never converted silently. They are left as they are and raised to the owner.
-- Adding a workspace currency is a separate, owner-approved change.
+**State now:** the foundation only. Every business is `US` / `USD`, and owners cannot choose anything else yet. Nepal is registered but not offered until #1341.
+
+## Rules
+
+- **One business, one currency.** `workspaces.country` and `workspaces.currency` hold ISO codes.
+- **No conversion.** AumKeeper stores no exchange rate and never converts an amount.
+- **The currency is fixed once amounts exist.** A database trigger refuses to change it after the business has a product, order, invoice, ledger entry, purchase, payroll run or any other priced record (`workspace_has_amounts`). A migration that adds a table holding a business's amounts adds that table to the function.
+- **Amounts are stored in hundredths** in every currency: `NUMERIC(…,2)` or whole cents.
+- **One place prints currency:** `internal/currency`. New code calls `currency.For(ws.Currency).Format(v)` or `.Cents(c)`, and never writes a `$` itself. `render.USD` remains for amounts that are always US dollars and for pages not converted yet (#1334, #1335).
+- **AumKeeper's own prices are always US dollars** (#1343), whatever currency the business uses.
+
+## Adding a currency
+
+1. Add it to `currencies` in `internal/currency/currency.go`: code, name, symbol, decimals and grouping. A currency with three decimals needs wider columns first.
+2. Add its country to `countries`, with `Offered` false.
+3. Check its tax, payroll and address rules, then set `Offered`.
