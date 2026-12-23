@@ -38,6 +38,7 @@ const (
 	ImportCreate = "create" // will be added
 	ImportSkip   = "skip"   // already in the catalog, or repeats an earlier row
 	ImportError  = "error"  // not valid; fix the row and preview again
+	ImportUpdate = "update" // changes a product that is already in the catalog
 	ImportFailed = "failed" // refused when saving (for example, a code taken in the meantime)
 )
 
@@ -49,6 +50,8 @@ type ImportRow struct {
 	Outcome string
 	Reason  string
 	product domain.Product
+	// Change is what an ImportUpdate row changes.
+	Change *domain.ImportChange
 }
 
 // Product is the product the row would add.
@@ -66,6 +69,8 @@ type ImportPreview struct {
 	Create  int
 	Skip    int
 	Errors  int
+	Update  int // products already in the catalog that change
+	Matched int // rows that are one product already in the catalog
 }
 
 // ImportResult counts what a commit did.
@@ -101,7 +106,10 @@ type importTable struct {
 	notes   []string // how the file was read, in plain words
 	// byName: a row with no SKU, barcode or family is taken to be the
 	// product that already has its name.
-	byName  bool
+	byName bool
+	// update names the figures to change on products that are already in the
+	// catalog: "price", "cost" and "stock". Empty leaves them alone.
+	update  map[string]bool
 	skipped map[int]string // body rows that aren't products, with the reason
 	marks   []string       // currencies named beside amounts, upper case
 }
@@ -186,7 +194,10 @@ func (s *ProductService) planTable(ctx context.Context, workspaceID int, t impor
 	named := map[string]bool{} // names in the catalog and earlier in the file
 	skuOwner := map[string]string{}
 	codeOwner := map[string]string{}
+	byID, idOf := map[int]domain.Product{}, map[string]int{} // by SKU or barcode
 	for _, p := range existing {
+		byID[p.ID] = p
+		idOf[strings.ToLower(p.SKU)] = p.ID
 		if p.Family != "" {
 			variants[variantKey(p)] = true
 		}
@@ -194,10 +205,13 @@ func (s *ProductService) planTable(ctx context.Context, workspaceID int, t impor
 		skuOwner[strings.ToLower(p.SKU)] = p.Name
 		for _, b := range p.Barcodes {
 			codeOwner[strings.ToLower(b)] = p.Name
+			idOf[strings.ToLower(b)] = p.ID
 		}
 	}
 	seenSKU := map[string]bool{}
 	seenCode := map[string]bool{}
+	changed := map[int]bool{} // products an earlier row changes
+	zeros := 0
 
 	out := ImportPreview{Source: t.source, Ignored: t.ignored, Notes: t.notes}
 	cutDescriptions := 0
@@ -279,6 +293,17 @@ func (s *ProductService) planTable(ctx context.Context, workspaceID int, t impor
 			parseErr = "The spreadsheet shortened this barcode, so its last digits are lost. Format the column as a number with no decimals, save the file and upload it again."
 		}
 
+		// The products that the row's codes belong to: one is a match.
+		var owners []int
+		for _, c := range append([]string{row.SKU}, codes...) {
+			if id := idOf[strings.ToLower(c)]; c != "" && id != 0 && !slices.Contains(owners, id) {
+				owners = append(owners, id)
+			}
+		}
+		if len(owners) == 1 && t.skipped[i] == "" {
+			out.Matched++
+		}
+
 		switch {
 		case t.skipped[i] != "":
 			row.Outcome, row.Reason = ImportSkip, t.skipped[i]
@@ -286,6 +311,38 @@ func (s *ProductService) planTable(ctx context.Context, workspaceID int, t impor
 			row.Outcome, row.Reason = ImportError, attrErr.Error()
 		case parseErr != "":
 			row.Outcome, row.Reason = ImportError, parseErr
+		case len(t.update) > 0 && len(owners) > 1:
+			row.Outcome, row.Reason = ImportError, "Its codes belong to different products: "+byID[owners[0]].Name+" and "+byID[owners[1]].Name+". Neither is changed."
+		case len(t.update) > 0 && len(owners) == 1:
+			old := byID[owners[0]]
+			if row.Name == "" {
+				row.Name = old.Name
+			}
+			change := domain.ImportChange{ProductID: old.ID}
+			money := func(field string, was, now float64) *[2]int64 {
+				a, b := domain.Cents(was), domain.Cents(now)
+				if !t.update[field] || cell(field) == "" || a == b {
+					return nil
+				}
+				if b == 0 { // far more often a missing figure than a free product
+					zeros++
+					return nil
+				}
+				return &[2]int64{a, b}
+			}
+			change.Price, change.Cost = money("price", old.Price, p.Price), money("cost", old.Cost, p.Cost)
+			if t.update["stock"] && cell("stock") != "" && old.StockQuantity != p.StockQuantity {
+				change.Stock = &[2]int64{int64(old.StockQuantity), int64(p.StockQuantity)}
+			}
+			switch {
+			case changed[old.ID]:
+				row.Outcome, row.Reason = ImportSkip, "Repeats an earlier row in this file."
+			case change.Price == nil && change.Cost == nil && change.Stock == nil:
+				row.Outcome, row.Reason = ImportSkip, "Already up to date."
+			default:
+				row.Outcome, row.Change = ImportUpdate, &change
+			}
+			changed[old.ID] = true
 		default:
 			normalizeProduct(&row.product)
 			if errs := validateProduct(row.product); errs != nil {
@@ -337,6 +394,8 @@ func (s *ProductService) planTable(ctx context.Context, workspaceID int, t impor
 		switch row.Outcome {
 		case ImportCreate:
 			out.Create++
+		case ImportUpdate:
+			out.Update++
 		case ImportSkip:
 			out.Skip++
 		case ImportError:
@@ -347,6 +406,10 @@ func (s *ProductService) planTable(ctx context.Context, workspaceID int, t impor
 	if cutDescriptions > 0 {
 		out.Notes = append(out.Notes, fmt.Sprintf("%d %s longer than 2,000 characters, so only the first 2,000 are kept.",
 			cutDescriptions, plural(cutDescriptions, "description was", "descriptions were")))
+	}
+	if zeros > 0 {
+		out.Notes = append(out.Notes, fmt.Sprintf("%d %s 0 in your file for a product that has one now. %s left as %s.", zeros,
+			plural(zeros, "price or cost is", "prices or costs are"), plural(zeros, "It is", "They are"), plural(zeros, "it is", "they are")))
 	}
 	return out, nil
 }
