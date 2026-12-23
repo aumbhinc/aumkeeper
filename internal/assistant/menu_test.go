@@ -101,6 +101,12 @@ func TestMenuPricesBelongToTheirItem(t *testing.T) {
 		{"delivery over", "Free delivery over $20\nBurger beef patty $9\nFries crisp $3", "Burger", "", "9", "9.00"},
 		{"delivery over, shifted", "Free delivery over $20\nBurger beef patty $9\nFries crisp $3", "Burger", "", "20", ""},
 		{"a heading with a price", "Dinner for $20\nBurger beef patty $9\nFries crisp $3", "Burger", "", "9", "9.00"},
+		{"calories after", "Burger $9 540 cal Fries $3", "Burger", "", "9", "9.00"},
+		{"raised cents after a dot", "Burger $4 .99 Fries $3", "Burger", "", "4", ""},
+		{"joined sizes", "Burger S$5 L$8 Fries $3", "Burger", "S", "5", "5.00"},
+		{"an add button", "Burger Add\n$9\nFries Add\n$3", "Burger", "", "9", "9.00"},
+		{"a price above", "Minimum order\n$15\nBurger\n$9\nFries\n$3", "Burger", "", "9", "9.00"},
+		{"a price above, shifted", "Minimum order\n$15\nBurger\n$9\nFries\nsold out", "Burger", "", "15", ""},
 		{"unclear order", "$9 Burger $3 Fries $2 delivery", "Burger", "", "3", ""},
 		{"delivery on its own line", "$3 Burger\n$4 Fries\nDelivery $5", "Burger", "", "3", "3.00"},
 		{"three decimals", "Burger €1.250 Fries €3", "Burger", "", "1.25", ""},
@@ -154,6 +160,8 @@ func TestMenuCurrency(t *testing.T) {
 		{"Burger $25.00 CAD", "CAD", "CAD"}, {"Burger $25.00 CAD", "", "CAD"}, {"Burger 25.00 €", "", "€"}, {"Burger 25.00 €", "$", "€"},
 		{"Burger $25.00. All prices in CAD", "CAD", "CAD"}, {"Burger $25.00", "", "$"}, {"Burger $25.00", "USD", "USD"},
 		{"Burger $25.00 Tea €3.00", "$", "$ + €"}, {"Burger Rs. 25.00", "NPR", "NPR"}, {"Burger 25.00", "€", "€"}, {"Burger 25.00", "", ""},
+		{"Burger CAD $25.00", "$", "CAD"}, {"All prices in CAD\nBurger $25.00", "$", "CAD"}, {"Burger CAD$25.00", "$", "CAD"}, {"Burger A$25.00", "$", "A$"},
+		{"Burger S$25.00", "$", "S$"}, {"USD CAD EUR\nBurger $25.00", "$", "USD OR CAD"}, {"USD CAD EUR\nBurger $25.00", "USD", "USD"}, {"Prices in USD\nBurger $25.00", "$", "USD"},
 	} {
 		d := checkMenu(t, `{"currency":"`+c.model+`","items":[{"name":"Burger","category":"","price":"25.00","description":"","variants":[]}]}`, domain.MenuSource{Text: c.page})
 		if d.Currency != c.want || d.Items[0].Price != "25.00" {

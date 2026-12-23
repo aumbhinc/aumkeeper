@@ -258,6 +258,7 @@ func Text(page []byte, limit int) string {
 		case joinedTags[bare]:
 			continue
 		case name == "sup" && centsAfter(text.String(), src[i:]):
+			text.gap = 0
 			text.add(".") // $4<sup>99</sup>
 			continue
 		case struckTags[bare]:
