@@ -107,11 +107,9 @@ func validateStaff(s domain.Staff) StaffErrors {
 		}
 	}
 
-	required("firstName", s.FirstName, "a first name")
-	required("lastName", s.LastName, "a last name")
-	required("role", s.Role, "a job role")
-	required("email", s.Email, "an email address")
-	required("phoneNumber", s.PhoneNumber, "a phone number")
+	// A name is enough to save. The rest can be filled in later; the Staff
+	// page lists what is missing.
+	required("firstName", s.FirstName, "a name")
 	for field, v := range map[string]string{
 		"firstName": s.FirstName, "middleName": s.MiddleName, "lastName": s.LastName,
 		"role": s.Role,
@@ -125,10 +123,10 @@ func validateStaff(s domain.Staff) StaffErrors {
 	}
 	maxLen("comments", s.Comments, maxCommentsLen)
 
-	if _, set := errs["email"]; !set && !validEmail(s.Email) {
+	if _, set := errs["email"]; !set && s.Email != "" && !validEmail(s.Email) {
 		errs["email"] = "Enter an email address such as name@example.com."
 	}
-	if _, set := errs["phoneNumber"]; !set {
+	if _, set := errs["phoneNumber"]; !set && s.PhoneNumber != "" {
 		if _, ok := normalizePhone(s.PhoneNumber); !ok {
 			errs["phoneNumber"] = "Enter a 10-digit US phone number, such as 555-123-4567."
 		}

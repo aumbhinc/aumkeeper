@@ -2,6 +2,8 @@ package services
 
 import (
 	"context"
+	"crypto/sha256"
+	"encoding/hex"
 	"errors"
 	"fmt"
 	"time"
@@ -39,8 +41,12 @@ func (s *StaffService) CreateStaff(ctx context.Context, staff domain.Staff) (dom
 	if errs := validateStaff(staff); errs != nil {
 		return domain.Staff{}, errs
 	}
+	if staff.RequestKey != "" {
+		staff.RequestKey = staffRequestKey(staff)
+	}
 
-	// System-generated fields and defaults.
+	// System-generated fields and defaults. The pay frequency is not
+	// guessed: a wage of 15 saved as monthly would pay $15 a month.
 	if staff.EmployeeCode == "" {
 		staff.EmployeeCode = generateEmployeeCode()
 	}
@@ -49,9 +55,6 @@ func (s *StaffService) CreateStaff(ctx context.Context, staff domain.Staff) (dom
 	}
 	if staff.TaxFileStatus == "" {
 		staff.TaxFileStatus = "not_filed"
-	}
-	if staff.PaymentFrequency == "" {
-		staff.PaymentFrequency = "monthly"
 	}
 	if staff.CreatedAt.IsZero() {
 		staff.CreatedAt = time.Now()
@@ -123,6 +126,16 @@ func (s *StaffService) ListStaff(ctx context.Context, workspaceID int) ([]domain
 		return nil, ErrNoWorkspace
 	}
 	return s.repo.List(ctx, workspaceID)
+}
+
+// staffRequestKey ties the form's one-time key to what was typed: sending
+// the same form twice adds one person, and changing the name and sending it
+// again adds another.
+func staffRequestKey(s domain.Staff) string {
+	sum := sha256.Sum256([]byte(fmt.Sprintf("%q", []string{
+		s.RequestKey, s.FirstName, s.MiddleName, s.LastName, s.Role, s.Email, s.PhoneNumber,
+	})))
+	return hex.EncodeToString(sum[:])
 }
 
 // Simple but safe generator (replace later with SKU service)

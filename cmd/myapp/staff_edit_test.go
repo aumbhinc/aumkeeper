@@ -93,7 +93,7 @@ func TestStaffAddEditDelete(t *testing.T) {
 	}
 
 	// A previously cached form still saves supported fields and ignores the obsolete input.
-	if loc := do(owner, http.MethodPost, "/addstaff", good()).Header().Get("Location"); loc != "/staffs?msg=added" {
+	if loc := do(owner, http.MethodPost, "/addstaff", good()).Header().Get("Location"); !strings.HasPrefix(loc, "/staffs?msg=added&staff=") {
 		t.Fatalf("add: %q", loc)
 	}
 	var id int
@@ -197,7 +197,7 @@ func TestStaffAddEditDelete(t *testing.T) {
 	if _, err := pool.Exec(ctx, "ALTER TABLE staff DROP COLUMN ssn, DROP COLUMN ssn_last4"); err != nil {
 		t.Fatal(err)
 	}
-	if rec := do(owner, http.MethodPost, "/addstaff", good()); rec.Header().Get("Location") != "/staffs?msg=added" {
+	if rec := do(owner, http.MethodPost, "/addstaff", good()); !strings.HasPrefix(rec.Header().Get("Location"), "/staffs?msg=added&staff=") {
 		t.Fatalf("add after removing columns: %d", rec.Code)
 	}
 	if err := pool.QueryRow(ctx, "SELECT id FROM staff").Scan(&id); err != nil {

@@ -42,6 +42,14 @@ type Staff struct {
 	Comments string
 	Status   string
 
+	// RequestKey is the add form's one-time key. CreateStaff mixes in what
+	// was typed, so an exact repeat finds the first record.
+	RequestKey string
+
+	// PayMissing is set by List when no wage or pay frequency is saved. It
+	// says nothing about the amount; only show it to people who manage pay.
+	PayMissing bool
+
 	// System timestamps
 	CreatedAt time.Time
 	UpdatedAt time.Time
