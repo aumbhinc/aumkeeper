@@ -187,6 +187,15 @@ func (r *ProductImportRepository) Recent(ctx context.Context, workspaceID, limit
 	return out, rows.Err()
 }
 
+// Currency is the business's currency code.
+func (r *ProductImportRepository) Currency(ctx context.Context, workspaceID int) (string, error) {
+	var code string
+	if err := r.repos.DB.QueryRow(ctx, `SELECT currency FROM workspaces WHERE id = $1`, workspaceID).Scan(&code); err != nil {
+		return "", fmt.Errorf("read currency: %w", err)
+	}
+	return code, nil
+}
+
 // SetMapping saves how a draft's columns are read. ErrImportChanged when it
 // is no longer a draft.
 func (r *ProductImportRepository) SetMapping(ctx context.Context, workspaceID int, id int64, mapping []byte) error {

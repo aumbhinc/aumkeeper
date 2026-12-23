@@ -4,7 +4,6 @@ import (
 	"encoding/csv"
 	"errors"
 	"fmt"
-	"io"
 	"log"
 	"mime"
 	"net/http"
@@ -52,12 +51,7 @@ func (h *ImportProductsHandler) upload(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	defer f.Close()
-	data, err := io.ReadAll(io.LimitReader(f, services.MaxUploadBytes+1))
-	if err != nil {
-		h.refuse(w, r, http.StatusBadRequest, "The file did not arrive in full. Upload it again.")
-		return
-	}
-	id, err := h.Imports.Upload(r.Context(), workspaceID(r), actor(r), filepath.Base(head.Filename), data)
+	id, err := h.Imports.Upload(r.Context(), workspaceID(r), actor(r), filepath.Base(head.Filename), f)
 	switch {
 	case errors.Is(err, services.ErrImportFile):
 		h.refuse(w, r, http.StatusBadRequest, importProblem(err))
@@ -246,6 +240,12 @@ func fillReview(v *render.ImportFileView, review services.ImportReview) {
 			break
 		}
 		v.Ignored = append(v.Ignored, short(name, 60))
+	}
+	if len(review.OtherSheets) > 0 {
+		v.Sheet = short(review.Sheet, 40)
+		for _, n := range review.OtherSheets[:min(len(review.OtherSheets), 20)] {
+			v.OtherSheets = append(v.OtherSheets, short(n, 40))
+		}
 	}
 	v.IgnoredCount = len(review.Ignored)
 	for _, n := range review.Notes {

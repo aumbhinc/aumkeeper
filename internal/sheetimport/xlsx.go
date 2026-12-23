@@ -16,16 +16,21 @@ const (
 	maxXLSX       = 64 << 20  // bytes of XML read from one workbook, uncompressed
 	maxXLSXPiece  = 256 << 10 // bytes from the start of one tag to the next
 	maxXLSXDepth  = 64        // tags inside each other
-	maxXLSXSheets = 10        // worksheets looked at for one with text
+	maxXLSXSheets = 10        // worksheets with text that are read
 )
+
+var errSheetList = unreadable("the Excel file's list of sheets could not be read. Open it in Excel, save it again and upload the new file")
+
+// NoFormulaValue stands in a cell whose formula has no saved result.
+const NoFormulaValue = "#FORMULA!"
 
 var errTooLarge = unreadable("the Excel file is too large. Remove columns you don't need or split it into smaller files")
 
-// readXLSX reads the first worksheet that has text. Formulas give their
+// readXLSX reads the worksheets that have text. Formulas give their
 // saved value; numbers are written without Excel's floating-point noise, so
 // 12.5 stays 12.5 and a 13-digit barcode keeps every digit. Each part is
 // read as a stream, so a large sheet is never held in memory as XML.
-func readXLSX(src []byte) ([]Row, error) {
+func readXLSX(src []byte) ([]Sheet, error) {
 	zr, err := zip.NewReader(bytes.NewReader(src), int64(len(src)))
 	if err != nil {
 		return nil, unreadable("the Excel file could not be opened. If it has a password, remove it and save again")
@@ -34,7 +39,10 @@ func readXLSX(src []byte) ([]Row, error) {
 	for _, f := range zr.File {
 		book.files[strings.TrimPrefix(f.Name, "/")] = f
 	}
-	sheets := book.sheetPaths()
+	sheets, err := book.sheetPaths()
+	if err != nil {
+		return nil, err
+	}
 	if len(sheets) == 0 {
 		return nil, unreadable("the Excel file has no worksheet")
 	}
@@ -42,16 +50,31 @@ func readXLSX(src []byte) ([]Row, error) {
 	if err != nil {
 		return nil, err
 	}
-	for _, s := range sheets[:min(len(sheets), maxXLSXSheets)] {
-		rows, err := book.readSheet(s, shared)
-		if err != nil {
+	// All sheets share one allowance of rows and text. The first has to
+	// fit; a later one that doesn't is only named.
+	var out []Sheet
+	size, rows := 0, 0
+	for _, s := range sheets {
+		if len(out) >= maxXLSXSheets {
+			out = append(out, Sheet{Name: s.name})
+			continue
+		}
+		got, err := book.readSheet(s.path, shared, MaxRows-rows, &size)
+		if err != nil && (len(out) == 0 || !errors.Is(err, ErrUnreadable)) {
 			return nil, err
 		}
-		if len(rows) > 0 {
-			return rows, nil
+		if err != nil {
+			got = nil
+		}
+		if err != nil || len(got) > 0 {
+			out = append(out, Sheet{Name: s.name, Rows: got})
+			rows += len(got)
 		}
 	}
-	return nil, unreadable("the Excel file has no rows")
+	if len(out) == 0 {
+		return nil, unreadable("the Excel file has no rows")
+	}
+	return out, nil
 }
 
 // workbookFile is an open workbook. left is what may still be read from it,
@@ -61,7 +84,7 @@ type workbookFile struct {
 	left  int64
 }
 
-func (w *workbookFile) readSheet(name string, shared []string) ([]Row, error) {
+func (w *workbookFile) readSheet(name string, shared []string, room int, size *int) ([]Row, error) {
 	d, done, err := w.open(name)
 	if err != nil {
 		return nil, err
@@ -71,7 +94,8 @@ func (w *workbookFile) readSheet(name string, shared []string) ([]Row, error) {
 		out             []Row
 		cells           []string
 		numbers         []bool
-		line, col, size int
+		line, col       int
+		formula         bool
 		typ             string
 		text            strings.Builder
 		inValue         bool
@@ -102,8 +126,10 @@ func (w *workbookFile) readSheet(name string, shared []string) ([]Row, error) {
 				if n, ok := columnIndex(attr(t, "r")); ok {
 					col = n
 				}
-				typ = attr(t, "t")
+				typ, formula = attr(t, "t"), false
 				text.Reset()
+			case "f":
+				formula = true
 			case "rPh":
 				phonetic++
 			case "v", "t":
@@ -111,6 +137,9 @@ func (w *workbookFile) readSheet(name string, shared []string) ([]Row, error) {
 			}
 		case xml.CharData:
 			if inValue {
+				if text.Len()+len(t) > maxCell {
+					return nil, errTooLarge
+				}
 				text.Write(t)
 			}
 		case xml.EndElement:
@@ -120,6 +149,11 @@ func (w *workbookFile) readSheet(name string, shared []string) ([]Row, error) {
 			case "rPh":
 				phonetic--
 			case "c":
+				if formula && text.Len() == 0 && typ != "str" {
+					// The program that wrote the file didn't work it out.
+					typ = "e"
+					text.WriteString(NoFormulaValue)
+				}
 				if col < 0 || col >= maxColumns || text.Len() == 0 {
 					continue
 				}
@@ -135,7 +169,10 @@ func (w *workbookFile) readSheet(name string, shared []string) ([]Row, error) {
 				}
 			case "row":
 				if row, ok := tidy(cells); ok {
-					if out, err = add(out, Row{Line: line, Cells: row, Numbers: numbers}, &size); err != nil {
+					if len(out) >= room {
+						return nil, errTooManyRows
+					}
+					if out, err = add(out, Row{Line: line, Cells: row, Numbers: numbers}, size); err != nil {
 						return nil, err
 					}
 				}
@@ -161,13 +198,23 @@ func cellText(typ, v string, shared []string) string {
 	return plainNumber(v)
 }
 
+type sheetPath struct{ name, path string }
+
 // sheetPaths lists the workbook's worksheets in tab order, hidden ones
-// last, falling back to the usual name.
-func (w *workbookFile) sheetPaths() []string {
-	files := w.files
+// last. Without a list of them it is the usual name; a list that can't be
+// read is an error, because the usual name could be the wrong tab.
+func (w *workbookFile) sheetPaths() ([]sheetPath, error) {
+	const list, links, usual = "xl/workbook.xml", "xl/_rels/workbook.xml.rels", "xl/worksheets/sheet1.xml"
+	if w.files[list] == nil {
+		if w.files[usual] == nil {
+			return nil, nil
+		}
+		return []sheetPath{{path: usual}}, nil
+	}
 	var book struct {
 		Sheets []struct {
-			ID    string `xml:"http://schemas.openxmlformats.org/officeDocument/2006/relationships id,attr"`
+			Name  string `xml:"name,attr"`
+			ID    string `xml:"id,attr"` // r:id, whose namespace depends on the format
 			State string `xml:"state,attr"`
 		} `xml:"sheets>sheet"`
 	}
@@ -177,33 +224,30 @@ func (w *workbookFile) sheetPaths() []string {
 			Target string `xml:"Target,attr"`
 		} `xml:"Relationship"`
 	}
-	var shown, hidden []string
-	if w.decode("xl/workbook.xml", &book) == nil && w.decode("xl/_rels/workbook.xml.rels", &rel) == nil {
-		target := map[string]string{}
-		for _, r := range rel.Items {
-			if strings.HasPrefix(r.Target, "/") {
-				target[r.ID] = strings.TrimPrefix(r.Target, "/")
-			} else {
-				target[r.ID] = path.Join("xl", r.Target)
-			}
-		}
-		for _, s := range book.Sheets {
-			switch p := target[s.ID]; {
-			case files[p] == nil:
-			case s.State == "" || s.State == "visible":
-				shown = append(shown, p)
-			default:
-				hidden = append(hidden, p)
-			}
+	if err := errors.Join(w.decode(list, &book), w.decode(links, &rel)); err != nil {
+		return nil, errSheetList
+	}
+	target := map[string]string{}
+	for _, r := range rel.Items {
+		if strings.HasPrefix(r.Target, "/") {
+			target[r.ID] = strings.TrimPrefix(r.Target, "/")
+		} else {
+			target[r.ID] = path.Join("xl", r.Target)
 		}
 	}
-	if out := append(shown, hidden...); len(out) > 0 {
-		return out
+	var shown, hidden []sheetPath
+	for _, s := range book.Sheets {
+		p := sheetPath{s.Name, target[s.ID]}
+		switch {
+		case w.files[p.path] == nil:
+			return nil, errSheetList
+		case s.State == "" || s.State == "visible":
+			shown = append(shown, p)
+		default:
+			hidden = append(hidden, p)
+		}
 	}
-	if files["xl/worksheets/sheet1.xml"] != nil {
-		return []string{"xl/worksheets/sheet1.xml"}
-	}
-	return nil
+	return append(shown, hidden...), nil
 }
 
 // sharedStrings reads the workbook's text table, joining the runs of
@@ -244,6 +288,9 @@ func (w *workbookFile) sharedStrings() ([]string, error) {
 			}
 		case xml.CharData:
 			if inText {
+				if b.Len()+len(t) > maxCell {
+					return nil, errTooLarge
+				}
 				b.Write(t)
 			}
 		case xml.EndElement:

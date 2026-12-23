@@ -382,6 +382,12 @@ func squareStock(rec []string, cols []int) string {
 		if v == "" {
 			continue
 		}
+		if dotGrouped.MatchString(v) {
+			if len(cols) == 1 {
+				return v
+			}
+			return v + " (unclear)" // can't be added up
+		}
 		n, ok := wholeQuantity(v)
 		if !ok {
 			return v
@@ -407,6 +413,9 @@ func squareStock(rec []string, cols []int) string {
 
 // vendorStock turns "12.00" into "12"; anything else is passed on.
 func vendorStock(v string) string {
+	if dotGrouped.MatchString(v) {
+		return v // 1 or 1000: decided later over the whole file, or refused
+	}
 	if n, ok := wholeQuantity(v); ok {
 		return strconv.Itoa(n)
 	}
