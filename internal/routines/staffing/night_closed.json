@@ -37,6 +37,10 @@
     {
       "key": "floor-care",
       "cadence": "daily at 20:30"
+    },
+    {
+      "key": "alcohol-sunday",
+      "cadence": "weekly on sat at 21:30"
     }
   ],
   "add": [],

@@ -63,14 +63,18 @@ const CheckIn = "night-check-in"
 
 // Alone lists what a clerk who is alone at night cannot safely do in a set:
 // work away from the counter that comes up, or is still waiting, when only
-// they are there, and a kitchen that stays open. The night is the last
-// shift. What has half a day or more to be done waits for daylight.
+// they are there, and a kitchen that stays open. The night is the shift that
+// covers 3 in the morning. What has half a day or more to be done waits for daylight.
 func Alone(list []Template, set Settings, loc *time.Location) []string {
 	if len(set.ShiftStarts) == 0 {
 		return nil
 	}
 	starts := set.ShiftStarts
-	night := Window{From: starts[len(starts)-1], To: starts[0]}
+	i := shiftAt(starts, 3*60)
+	night := Window{From: starts[i], To: starts[(i+1)%len(starts)]}
+	if len(starts) == 1 { // one long shift: only the night is the problem
+		night = Window{From: 22 * 60, To: 6 * 60}
+	}
 	var out []string
 	if k := set.Kitchen; k != nil {
 		// A cook may close up in the first two hours.
@@ -101,6 +105,24 @@ func Alone(list []Template, set Settings, loc *time.Location) []string {
 }
 
 func inside(w Window, m int) bool { return (m-w.From+24*60)%(24*60) < w.minutes() }
+
+// CrewSteps are the steps a night crew adds. They give way to another
+// crew's: "one of you stays at the counter" is no use to one person.
+func CrewSteps() (steps, keys map[string]bool, err error) {
+	all, err := staffing()
+	steps, keys = map[string]bool{}, map[string]bool{}
+	for _, s := range all {
+		for _, c := range s.Change {
+			for _, x := range c.AddSteps {
+				steps[x] = true
+			}
+		}
+		for _, t := range s.Add {
+			keys[t.Key] = true
+		}
+	}
+	return steps, keys, err
+}
 
 // Staffing is how a night crew changes a set.
 type Staffing struct {

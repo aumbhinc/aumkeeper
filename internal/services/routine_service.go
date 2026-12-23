@@ -146,8 +146,9 @@ func (s *RoutineService) Setup(ctx context.Context, acct domain.Account) (Setup,
 	if pkg != "" && out.Site.Night() == "" {
 		out.Missing = append(out.Missing, routines.ErrNoNight)
 	}
-	if pkg != "" && out.Site.Night() != "" && prepared.Night() != out.Site.Night() {
-		out.Missing = append(out.Missing, errors.New("prepare the set again, because who works at night changed"))
+	if pkg != "" && out.Site.Night() != "" && !sameSite(prepared, out.Site) {
+		out.Missing = append(out.Missing, errors.New("prepare the set again, because your answers about the store changed"))
+		out.Gaps = append([]string{"Your answers about the store changed: prepare the set again"}, out.Gaps...)
 	}
 	if out.Site.Night() == routines.NightOne {
 		var on []routines.Template
@@ -180,6 +181,45 @@ func (s *RoutineService) Setup(ctx context.Context, acct domain.Account) (Setup,
 		}
 	}
 	return out, nil
+}
+
+func sameSite(a, b routines.Site) bool {
+	return slices.Equal(a.Jurisdictions, b.Jurisdictions) && slices.Equal(a.Has, b.Has)
+}
+
+// newlyAlone refuses a change that would give a clerk who is alone at night
+// something they cannot safely do. change edits a copy of what is running.
+func (s *RoutineService) newlyAlone(ctx context.Context, acct domain.Account, change func([]routines.Template, *routines.Settings) []routines.Template) error {
+	site, err := s.repo.Site(ctx, acct.Workspace.ID)
+	if err != nil || site.Night() != routines.NightOne {
+		return err
+	}
+	set, err := s.repo.Settings(ctx, acct.Workspace.ID)
+	if err != nil {
+		return err
+	}
+	have, err := s.repo.List(ctx, acct.Workspace.ID)
+	if err != nil {
+		return err
+	}
+	var on []routines.Template
+	for _, r := range have {
+		if r.Status == domain.RoutineActive {
+			on = append(on, r.Template)
+		}
+	}
+	loc := config.BusinessLocation(ctx, s.loc)
+	before := routines.Alone(on, set, loc)
+	after := change(slices.Clone(on), &set)
+	if len(after) == 0 {
+		return nil // nothing runs yet: approval checks it
+	}
+	for _, x := range routines.Alone(after, set, loc) {
+		if !slices.Contains(before, x) {
+			return RoutineError("One person works alone at night, so this is not safe: " + x + ". Choose another time, or say that two people work at night.")
+		}
+	}
+	return nil
 }
 
 // gaps compares what the place asks for with what the business has.
@@ -269,6 +309,12 @@ func (s *RoutineService) SaveSettings(ctx context.Context, acct domain.Account, 
 			return RoutineError("Routines that are running need this, so it can't be empty: " + m.Error() + ". Pause them first.")
 		}
 	}
+	if err := s.newlyAlone(ctx, acct, func(on []routines.Template, now *routines.Settings) []routines.Template {
+		*now = set
+		return on
+	}); err != nil {
+		return err
+	}
 	return s.repo.SaveSettings(ctx, acct.Workspace.ID, set, s.now())
 }
 
@@ -300,7 +346,7 @@ func (s *RoutineService) StagePackage(ctx context.Context, acct domain.Account, 
 	if err != nil {
 		return 0, err
 	}
-	refit, drop, err := s.refit(ctx, acct, key, plan.Routines)
+	refit, drop, err := s.refit(ctx, acct, site)
 	if err != nil {
 		return 0, err
 	}
@@ -328,13 +374,41 @@ func (s *RoutineService) StagePackage(ctx context.Context, acct domain.Account, 
 // refit finds the routines a business already has that must follow a change
 // of place or night crew: those that still read as they were prepared. One
 // the business has changed itself is left alone. Nothing a rule or safety
-// asks for is made weaker, and only the owner may change what is running.
-func (s *RoutineService) refit(ctx context.Context, acct domain.Account, key string, plan []routines.Template) (change, drop []domain.Routine, err error) {
+// asks for is made weaker, unless nobody is there at night any more, and only the owner may change what is running.
+func (s *RoutineService) refit(ctx context.Context, acct domain.Account, now routines.Site) (change, drop []domain.Routine, err error) {
 	pkg, was, err := s.repo.Package(ctx, acct.Workspace.ID)
 	if err != nil || pkg == "" {
 		return nil, nil, err
 	}
-	old, err := routines.ForSite(pkg, was)
+	// Every set is looked at: a business may have prepared more than one.
+	all := func(site routines.Site) (out []routines.Template, err error) {
+		for _, p := range routines.Packages {
+			plan, err := routines.ForSite(p.Key, site)
+			if err != nil {
+				return nil, err
+			}
+			out = append(out, plan.Routines...)
+		}
+		return out, nil
+	}
+	old, err := all(was)
+	if err != nil {
+		return nil, nil, err
+	}
+	plan, err := all(now)
+	if err != nil {
+		return nil, nil, err
+	}
+	crewSteps, crewKeys, err := routines.CrewSteps()
+	if err != nil {
+		return nil, nil, err
+	}
+	plain := func(t routines.Template) routines.Template {
+		t.Steps = slices.DeleteFunc(slices.Clone(t.Steps), func(x string) bool { return crewSteps[x] })
+		return t
+	}
+	closed := now.Night() == routines.NightClosed // nobody is there to do it
+	people, err := s.repo.JobTitles(ctx, acct.Workspace.ID)
 	if err != nil {
 		return nil, nil, err
 	}
@@ -358,27 +432,35 @@ func (s *RoutineService) refit(ctx context.Context, acct domain.Account, key str
 		return a.Cadence == b.Cadence && a.DueMinutes == b.DueMinutes && slices.Equal(a.Steps, b.Steps)
 	}
 	for _, r := range have {
-		before, ok := by(old.Routines, r.Key)
+		before, ok := by(old, r.Key)
 		after, ok2 := by(plan, r.Key)
+		if ok && ok2 && !same(r.Template, before) && slices.Equal(plain(r.Template).Steps, plain(before).Steps) {
+			// The timing is the business's own. Only the words for the other
+			// crew change.
+			after.Cadence, after.DueMinutes = r.Cadence, r.DueMinutes
+			before = r.Template
+		}
 		if !ok || !same(r.Template, before) || ok2 && same(before, after) {
 			continue
 		}
 		if !ok2 {
 			// The new answer has no place for it. An extra check that a rule
 			// or safety asked for does no harm, so it stays.
-			// Nor does preparing a second set undo the first.
-			if pkg == key && (r.Status == domain.RoutineDraft || r.Status == domain.RoutineActive && !r.Required()) {
+			if r.Status == domain.RoutineDraft || r.Status == domain.RoutineActive && (closed || crewKeys[r.Key] || !r.Required()) {
 				drop = append(drop, r)
 			}
 			continue
 		}
-		if r.Required() && routines.Loosens(r.Template, after) != "" {
+		if r.Required() && !closed && routines.Loosens(plain(r.Template), plain(after)) != "" {
 			continue
 		}
 		if r.Status == domain.RoutineActive && acct.Role != domain.RoleOwner {
 			return nil, nil, errOwnerRefits
 		}
 		r.Cadence, r.DueMinutes, r.Steps = after.Cadence, after.DueMinutes, after.Steps
+		if _, here := people[r.StaffID]; !here {
+			r.StaffID = 0 // they left: the job's holders do it
+		}
 		change = append(change, r)
 	}
 	if acct.Role != domain.RoleOwner && slices.ContainsFunc(drop, func(r domain.Routine) bool { return r.Status == domain.RoutineActive }) {
@@ -718,6 +800,12 @@ func (s *RoutineService) SetStatus(ctx context.Context, acct domain.Account, id 
 		} else if m := c.Missing(set); m != nil {
 			return RoutineError("Before you turn this on: " + m.Error() + ".")
 		}
+		if err := s.newlyAlone(ctx, acct, func(on []routines.Template, _ *routines.Settings) []routines.Template {
+			on = slices.DeleteFunc(on, func(t routines.Template) bool { return t.Key == r.Key })
+			return append(on, r.Template)
+		}); err != nil {
+			return err
+		}
 	}
 	return routineMissing(s.repo.SetStatus(ctx, acct.Workspace.ID, id, status, s.now()))
 }
@@ -776,6 +864,12 @@ func (s *RoutineService) Update(ctx context.Context, acct domain.Account, r doma
 		}
 		if m := c.Missing(set); m != nil {
 			return RoutineError("Before you save this timing: " + m.Error() + ".")
+		}
+		if err := s.newlyAlone(ctx, acct, func(on []routines.Template, _ *routines.Settings) []routines.Template {
+			on = slices.DeleteFunc(on, func(t routines.Template) bool { return t.Key == r.Key })
+			return append(on, r.Template)
+		}); err != nil {
+			return err
 		}
 	}
 	return routineMissing(s.repo.Update(ctx, r, s.now()))

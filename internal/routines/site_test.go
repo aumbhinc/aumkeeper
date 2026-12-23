@@ -406,6 +406,16 @@ func TestNightCrews(t *testing.T) {
 			t.Errorf("kitchen %v with one person at night: %v", k.w, bad)
 		}
 	}
+	// The night is the shift that covers 3 in the morning, whatever the times.
+	mop := Template{Key: "mop", Title: "Mop", Role: AnyoneOnShift, Away: true, DueMinutes: 60}
+	for _, starts := range [][]int{{360, 840, 1320}, {0, 480, 960}, {60, 540, 1020}, {360, 1080}, {420, 900, 1380}, {480}} {
+		for at, bad := range map[string]bool{"daily at 02:00": true, "daily at 14:30": false} {
+			mop.Cadence = at
+			if got := Alone([]Template{mop}, Settings{ShiftStarts: starts}, chicago); (len(got) > 0) != bad {
+				t.Errorf("shifts %v, mop %s: %v", starts, at, got)
+			}
+		}
+	}
 	closed, err := ForSite("gas-station-kitchen-24h", Site{Jurisdictions: []string{"us-la", "us-la-bossier-city"}, Has: append(slices.Clone(everything), NightClosed)})
 	if err != nil {
 		t.Fatal(err)

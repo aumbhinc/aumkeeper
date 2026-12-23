@@ -1124,6 +1124,62 @@ func TestRoutineReviewFour(t *testing.T) {
 		t.Fatalf("approve: %d %s", c, s.get(s.owner, "/routines"))
 	}
 
+	// Nor can it be undone afterwards, by an edit, new hours or switching
+	// something back on.
+	edit := func(who domain.Account, key, how string) int {
+		var id int
+		var title, role, prio, steps string
+		if err := s.pool.QueryRow(s.ctx, `SELECT id, title, role, priority, (SELECT string_agg(v, E'\n' ORDER BY o) FROM jsonb_array_elements_text(steps) WITH ORDINALITY x(v, o)) FROM routines WHERE key = $1`, key).Scan(&id, &title, &role, &prio, &steps); err != nil {
+			t.Fatal(err)
+		}
+		return s.post(who, fmt.Sprintf("/routines/%d/edit", id), url.Values{"title": {title}, "role": {role}, "priority": {prio}, "how_often": {how}, "due_minutes": {"60"}, "steps": {steps}, "sure": {"1"}}).Code
+	}
+	if edit(s.admin, "beverage-clean", "daily at 02:00") != 422 || edit(s.owner, "beverage-clean", "daily at 02:00") != 422 {
+		t.Error("cleaning was moved into the night of a clerk who is alone")
+	}
+	if edit(s.admin, "beverage-clean", "daily at 18:00") != http.StatusSeeOther {
+		t.Error("a safe time was refused")
+	}
+	times("00:00", "00:00")
+	if s.count(`SELECT kitchen_to FROM routine_settings WHERE workspace_id = $1`, s.owner.Workspace.ID) != 22*60 {
+		t.Error("the kitchen was opened all night with one person there")
+	}
+	s.exec(`UPDATE routines SET status = 'paused', cadence = 'every 1 days at 02:00' WHERE key = 'floor-care'`)
+	if s.post(s.owner, fmt.Sprintf("/routines/%d/status", s.count(`SELECT id FROM routines WHERE key = 'floor-care'`)), url.Values{"status": {"active"}}).Code != 422 {
+		t.Error("mopping at 2 was turned back on for one person")
+	}
+
+	// Two people again, while it runs: the lone clerk's checks go, and no
+	// step speaks to the other crew. Someone who left does not stop it.
+	left := s.count(`INSERT INTO staff (workspace_id, first_name, last_name, email, job_role, status) VALUES ($1, 'Old', 'Hand', 'old@example.com', 'Cashier', 'inactive') RETURNING id`, s.owner.Workspace.ID)
+	s.exec(`UPDATE routines SET staff_id = $1 WHERE key = 'pump-security'`, left)
+	night("night_two")
+	if c := stage(s.owner); c != http.StatusSeeOther {
+		t.Fatalf("prepare for two: %d", c)
+	}
+	if s.count(`SELECT count(*) FROM routines WHERE key IN ('night-check-in', 'night-setup') AND status = 'active'`) != 0 || s.count(`SELECT count(*) FROM routines WHERE key = 'pump-security' AND steps::text LIKE '%One of you stays%' AND steps::text NOT LIKE '%before they leave%' AND staff_id IS NULL`) != 1 {
+		t.Error("two people kept the plan for one")
+	}
+	night("night_one")
+	stage(s.owner)
+	if s.count(`SELECT count(*) FROM routines WHERE steps::text LIKE '%One of you stays%'`) != 0 {
+		t.Error("one person is told that one of them stays at the counter")
+	}
+	s.exec(`UPDATE routines SET status = 'active', made_until = $1 WHERE key IN ('night-check-in', 'night-setup')`, s.now)
+
+	// Another place means another set of rules, so the answer alone is not
+	// enough there either.
+	s.exec(`INSERT INTO routines (workspace_id, key, title, category, department, role, priority, cadence, due_minutes, steps) VALUES ($1, 'own:x', 'X', 'store', 'store', 'Cashier', 'low', 'every 1 days at 09:00', 30, '["x"]')`, s.owner.Workspace.ID)
+	parish := url.Values{"place": {"us-la-bossier-parish"}, "night": {"night_one"}}
+	for f := range routines.Features {
+		parish.Add("has", f)
+	}
+	s.post(s.owner, "/routines/site", parish)
+	if approve() != 422 || !strings.Contains(s.get(s.owner, "/routines"), "answers about the store changed") {
+		t.Error("a set for the city was turned on in the parish")
+	}
+	night("night_one")
+
 	// A missed check-in is told at once, whatever was emailed before.
 	s.only("cooler-temps", "night-check-in", "tax-calendar")
 	s.exec(`INSERT INTO time_entries (staff_id, clock_in) VALUES ($1, $2)`, s.cashierID, s.now)
@@ -1146,6 +1202,18 @@ func TestRoutineReviewFour(t *testing.T) {
 		SELECT workspace_id, id, $1::timestamptz - interval '2 days', $1::timestamptz - interval '1 day', title, category, department, role, 'critical', steps, proof, approval FROM routines WHERE key = 'tax-calendar'`, s.now)
 	if p := s.get(s.cashier, "/myday"); strings.Contains(p, "Check tax filings") || !strings.Contains(p, "cooler and freezer") {
 		t.Error("late work: the owner's was shown, or the cooler's was not")
+	}
+
+	// A bad reading on something reported still reaches the managers.
+	s.exec(`UPDATE routines SET status = 'active' WHERE key = 'power-outage'`)
+	loc := s.post(s.cashier, "/rounds/report", url.Values{"event": {"power_outage"}, "what": {"dark"}, "token": {strings.Repeat("p", 33)}}).Header().Get("Location")
+	s.tick()
+	s.mail.sent = nil
+	s.post(s.cashier, loc+"/done", url.Values{"proof0": {"01:20 to 01:40"}, "proof1": {"58"}})
+	s.now = s.now.Add(time.Hour)
+	s.tick()
+	if len(s.mail.sent) == 0 || !strings.Contains(s.mail.sent[0].Body, "58, outside its limit") {
+		t.Errorf("warm food after an outage was not told: %+v", s.mail.sent)
 	}
 
 	// The same page ten minutes on is a new emergency, even if the first is
@@ -1176,5 +1244,8 @@ func TestRoutineReviewFour(t *testing.T) {
 	stage(s.owner)
 	if n := s.count(`SELECT count(*) FROM routines WHERE key = 'store-round-night' AND status = 'active'`); n != 0 {
 		t.Error("a closed store still gets night rounds")
+	}
+	if n := s.count(`SELECT count(*) FROM routines WHERE status = 'active' AND (key IN ('night-check-in', 'alcohol-hours') OR key = 'cooler-temps' AND cadence = 'every 4 hours')`); n != 0 {
+		t.Errorf("%d checks still wait for a clerk who is not there", n)
 	}
 }

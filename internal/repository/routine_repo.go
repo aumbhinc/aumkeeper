@@ -728,8 +728,8 @@ func (r *RoutineRepository) ClaimAlerts(ctx context.Context, ws int, now time.Ti
 		}
 		rows, err := tx.Query(ctx, `
 			SELECT id FROM routine_rounds
-			WHERE workspace_id = $1 AND priority = 'critical' AND alerted_at IS NULL AND told_at IS NULL AND occurs_at > $2::timestamptz - interval '90 days'
-			  AND (status IN ('open', 'missed') AND checked_at IS NULL AND due_at < $2 AND due_at > $2::timestamptz - interval '12 hours'
+			WHERE workspace_id = $1 AND priority = 'critical' AND alerted_at IS NULL AND occurs_at > $2::timestamptz - interval '90 days'
+			  AND (status IN ('open', 'missed') AND checked_at IS NULL AND (told_at IS NULL OR report <> '') AND due_at < $2 AND due_at > $2::timestamptz - interval '12 hours'
 			       OR out_of_range AND done_at > $2::timestamptz - interval '12 hours')
 			ORDER BY due_at LIMIT 100 FOR UPDATE SKIP LOCKED`, ws, now)
 		if err != nil {
