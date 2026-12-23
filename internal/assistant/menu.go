@@ -45,7 +45,7 @@ Rules:
 - An item and its meal with separate names are separate items.
 - description: the menu's own sentence about that item, copied. "" when there is none. A sentence about a whole section is not an item's description.
 - Never report calories, nutrition, ingredients lists, allergens or diet labels anywhere.
-- currency: the currency sign or code printed with the prices, else "".
+- currency: the currency code when the menu names one anywhere, such as CAD in "All prices in CAD". Otherwise the sign printed with the prices, else "".
 - If this is not a menu or nothing is readable, return no items.`
 
 // ReadMenu reads src. It returns ErrUnreadable when it holds no items.
@@ -141,7 +141,7 @@ func CheckMenu(raw []byte, src domain.MenuSource) (domain.MenuDraft, error) {
 	page := newMenuPage(src.Text, names)
 	out := domain.MenuDraft{Currency: cleanText(in.Currency, 10)}
 	if page != nil {
-		out.Currency = pageCurrency(page.marks, out.Currency)
+		out.Currency = pageCurrency(page.marks, page.named, out.Currency)
 	}
 	var unseen, unpriced, twice, dietaryLeft []string
 	total, cut := 0, false
@@ -283,8 +283,9 @@ type menuPage struct {
 	// before: this page prints a price ahead of its item's name. unclear:
 	// it could be read either way, so no price is taken from it.
 	before, unclear bool
-	// marks are the currency marks its prices are printed with.
-	marks []string
+	// marks are the currency marks its prices are printed with, and named
+	// the exact currencies the page mentions anywhere.
+	marks, named []string
 	// left is how much more looking up this page may cost. A page and an
 	// answer can be written to make it endless; past it nothing is found, so
 	// items are left out and prices stay blank (review of #1404).
@@ -302,7 +303,7 @@ type menuWord struct {
 }
 
 var (
-	menuToken = regexp.MustCompile(`\d{1,3}(?:,\d{3})+(?:\.\d{1,2})?|\d+(?:\.\d{1,2})?|(?:us|ca|c|au|nz|hk|mx|r)\$|[\p{L}\p{M}]+|[$€£₹]`)
+	menuToken = regexp.MustCompile(`\d{1,3}(?:,\d{3})+(?:\.\d{1,2})?|\d+(?:\.\d{1,2})?|(?:us|ca|c|au|a|nz|hk|sg|mx|r)\$|[\p{L}\p{M}]+|[$€£₹]`)
 	// notMoney follow a figure that counts or measures something.
 	notMoney = map[string]bool{"cal": true, "cals": true, "kcal": true, "calories": true, "pc": true, "pcs": true, "piece": true, "pieces": true,
 		"oz": true, "lb": true, "lbs": true, "g": true, "mg": true, "kg": true, "ml": true, "l": true, "ct": true, "count": true, "inch": true, "in": true, "am": true, "pm": true, "min": true, "x": true}
@@ -314,7 +315,7 @@ var (
 	// moneyMark is every mark or code a price is printed with, and the
 	// currency it stands for. "$" and "rs" are used by several.
 	moneyMark = map[string]string{"$": "$", "rs": "rs", "रु": "rs", "रू": "rs", "€": "eur", "eur": "eur", "£": "gbp", "gbp": "gbp", "₹": "inr", "inr": "inr", "npr": "npr",
-		"usd": "usd", "us$": "usd", "cad": "cad", "ca$": "cad", "c$": "cad", "aud": "aud", "au$": "aud", "nzd": "nzd", "nz$": "nzd", "hkd": "hkd", "hk$": "hkd", "mxn": "mxn", "mx$": "mxn", "brl": "brl", "r$": "brl"}
+		"usd": "usd", "us$": "usd", "cad": "cad", "ca$": "cad", "c$": "cad", "aud": "aud", "au$": "aud", "a$": "aud", "sgd": "sgd", "sg$": "sgd", "s$": "sgd", "nzd": "nzd", "nz$": "nzd", "hkd": "hkd", "hk$": "hkd", "mxn": "mxn", "mx$": "mxn", "brl": "brl", "r$": "brl"}
 	menuQuiet = strings.NewReplacer("'", "", "’", "", "®", "", "™", "", "\u00ad", "")
 )
 
@@ -337,7 +338,7 @@ func menuWords(s string) []menuWord {
 // pageCurrency is the currency of a page's prices: what is printed beside
 // them, and what the model says only where that settles nothing. Two
 // currencies are given as both, which no business has.
-func pageCurrency(marks []string, model string) string {
+func pageCurrency(marks, named []string, model string) string {
 	byCode, shown := map[string]string{}, []string{}
 	for _, m := range marks {
 		if code := moneyMark[m]; byCode[code] == "" {
@@ -345,20 +346,36 @@ func pageCurrency(marks []string, model string) string {
 			shown = append(shown, code)
 		}
 	}
-	// "$12.00 CAD": the code says which dollar.
-	exact := slices.DeleteFunc(slices.Clone(shown), func(code string) bool { return code == "$" || code == "rs" })
+	model = strings.TrimSpace(model)
+	says := moneyMark[strings.ToLower(strings.TrimRight(model, "."))]
 	switch {
-	case len(exact) > 0 && byCode["rs"] != "" && byCode["inr"]+byCode["npr"] == "",
-		len(exact) > 0 && byCode["$"] != "" && !slices.ContainsFunc(exact, func(code string) bool {
-			return slices.Contains([]string{"usd", "cad", "aud", "nzd", "hkd", "mxn", "brl"}, code)
-		}):
-		// a plain mark of another currency beside an exact one
-	case len(exact) > 0:
-		shown = exact
 	case len(shown) == 0:
 		return model
-	case len(shown) == 1 && model != "" && moneyMark[strings.ToLower(strings.TrimRight(model, "."))] != shown[0]:
-		return model // "all prices in CAD", said somewhere else on the page
+	case len(shown) == 1 && (shown[0] == "$" || shown[0] == "rs"):
+		// Which dollar, or which rupee? "All prices in CAD" may stand
+		// anywhere on the page.
+		of := []string{"usd", "cad", "aud", "nzd", "hkd", "sgd", "mxn", "brl"}
+		if shown[0] == "rs" {
+			of = []string{"npr", "inr"}
+		}
+		named = slices.DeleteFunc(slices.Clone(named), func(code string) bool { return !slices.Contains(of, code) })
+		switch {
+		case len(named) == 1:
+			return strings.ToUpper(named[0])
+		case len(named) > 1 && !slices.Contains(named, says):
+			return strings.ToUpper(strings.Join(named, " or "))
+		case model != "" && says != shown[0]:
+			return model
+		}
+	case len(shown) == 2 && slices.Contains(shown, "$"):
+		// "$12.00 CAD" is one currency; "$" beside "€" is two.
+		if other := shown[1-slices.Index(shown, "$")]; !slices.Contains([]string{"rs", "eur", "gbp", "inr", "npr"}, other) {
+			shown = []string{other}
+		}
+	case len(shown) == 2 && slices.Contains(shown, "rs"):
+		if other := shown[1-slices.Index(shown, "rs")]; other == "npr" || other == "inr" {
+			shown = []string{other}
+		}
 	}
 	for n, code := range shown {
 		shown[n] = strings.ToUpper(byCode[code])
@@ -380,6 +397,8 @@ func menuWordsMarked(s string) (out []menuWord, marks []string) {
 			marks = append(marks, m)
 		}
 	}
+	// "S$25" is Singapore's dollar, but on "S$5 L$8" it is a size.
+	sized := strings.Contains(s, "l$") || strings.Contains(s, "m$")
 	end, line := 0, 0
 	for _, at := range menuToken.FindAllStringIndex(s, -1) {
 		line += strings.Count(s[end:at[0]], "\n")
@@ -393,7 +412,7 @@ func menuWordsMarked(s string) (out []menuWord, marks []string) {
 			broken := digit(at[1]) || len(after) > 1 && strings.IndexByte(",.-/:", after[0]) >= 0 && digit(at[1]+1) || strings.HasPrefix(after, "%") ||
 				at[0] > 1 && strings.IndexByte(",.-/:", s[at[0]-1]) >= 0 && digit(at[0]-2)
 			// "$4 99" is 4.99 or 4, and "€1 250" is 1250 or 1: no telling.
-			if n := len(w.text); beside && known[last] == byMark && !strings.Contains(out[last].text, ".") && (n == 2 || n == 3) && strings.TrimSpace(s[end:at[0]]) == "" {
+			if n := len(w.text); beside && known[last] == byMark && !strings.Contains(out[last].text, ".") && (n == 2 || n == 3) && strings.Trim(s[end:at[0]], " .") == "" && !notMoney[menuToken.FindString(s[at[1]:min(len(s), at[1]+20)])] {
 				out[last].cents, broken = 0, true
 			}
 			c, ok := menuCents(w.text)
@@ -404,10 +423,14 @@ func menuWordsMarked(s string) (out []menuWord, marks []string) {
 			dot := strings.IndexByte(w.text, '.')
 			if last >= 0 && moneyMark[out[last].text] != "" {
 				known[len(out)] = byMark
-				mark(out[last].text)
+				if from := at[0] - 2; !sized && out[last].text == "$" && last > 0 && out[last-1].text == "s" && from > 0 && s[from:at[0]] == "s$" {
+					mark("s$")
+				} else {
+					mark(out[last].text)
+				}
 				// "save $2", "+$1.50"
 				from := at[0] - len(out[last].text)
-				if last > 0 && offers[out[last-1].text] || strings.HasSuffix(strings.TrimRight(s[:max(0, min(from, end-len(out[last].text)))], " "), "+") {
+				if last > 0 && offers[out[last-1].text] && out[last-1].line == out[last].line || strings.HasSuffix(strings.TrimRight(s[:max(0, min(from, end-len(out[last].text)))], " "), "+") {
 					w.cents = 0
 				}
 			} else if dot >= 0 && dot == len(w.text)-3 {
@@ -456,12 +479,23 @@ func menuWordsMarked(s string) (out []menuWord, marks []string) {
 	return kept, marks
 }
 
+// currenciesNamed are the exact currencies a page mentions.
+func currenciesNamed(s string) (out []string) {
+	for _, at := range menuToken.FindAllString(strings.ToLower(s), -1) {
+		if code := moneyMark[at]; code != "" && code != "$" && code != "rs" && !slices.Contains(out, code) {
+			out = append(out, code)
+		}
+	}
+	return out
+}
+
 func newMenuPage(text string, names []string) *menuPage {
 	if text == "" {
 		return nil
 	}
 	p := &menuPage{at: map[string][]int{}, names: map[int]int{}, left: menuLookups}
 	p.words, p.marks = menuWordsMarked(text)
+	p.named = currenciesNamed(text)
 	for n, w := range p.words {
 		p.at[w.text] = append(p.at[w.text], n)
 	}
@@ -495,8 +529,10 @@ func (p *menuPage) order(first, last int) {
 			break
 		}
 	}
-	p.before = !after || ahead && !close
-	p.unclear = after && ahead == close
+	// A price on a line of its own may as well end what came before, such
+	// as "Minimum order", so by itself it proves nothing.
+	p.before = ahead && !(after && close)
+	p.unclear = ahead && after && close || !ahead && !after
 }
 
 // match reports whether want stands at place at.

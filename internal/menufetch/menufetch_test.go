@@ -137,6 +137,7 @@ func TestTextWordsAndCents(t *testing.T) {
 		"<b>T</b>ea <span>hot</span><span>$2</span>": "Tea hot $2",
 		"Burger $4<sup>99</sup><p>Fries":             "Burger $4.99\nFries",
 		"Burger <s>$12</s> <span>$9</span>":          "Burger $9",
+		"Burger $4 <sup>99</sup>":                    "Burger $4.99",
 		"Burger <del>$12":                            "Burger $12",
 		"Tea&nbsp;&amp;  Toast<br>50&cent;":          "Tea & Toast\n50¢",
 	} {
