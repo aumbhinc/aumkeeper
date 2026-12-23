@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"os"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -19,11 +20,12 @@ import (
 
 func reading(t *testing.T, src string, m ImportMapping) (importReading, bool) {
 	t.Helper()
-	rows, err := sheetimport.Read([]byte(src))
+	sheets, err := sheetimport.Read([]byte(src))
 	if err != nil {
 		t.Fatal(err)
 	}
-	return readImport(rows, m)
+	sheet, _ := chooseSheet(sheets)
+	return readImport(sheet.Rows, m)
 }
 
 func (r importReading) cell(row int, field string) string {
@@ -71,7 +73,6 @@ func TestReadImportRecognisesAndRepairs(t *testing.T) {
 		return r
 	}
 	for _, c := range []struct{ head, row, field, want string }{
-		{"Product_Name *,Sell Price (USD)", "Tea,$1,250.00", "price", "1"}, // unquoted: two cells
 		{"Product_Name *,Sell Price (USD)", `Tea,"$1,250.00"`, "price", "1250.00"},
 		{"name;price", "Tea;2,99", "price", "2.99"},
 		{"name\tprice", "Tea\tUSD 4.50", "price", "4.50"},
@@ -115,7 +116,7 @@ func TestImportFiguresAreRightOrRefused(t *testing.T) {
 	}{
 		{"price", "1.250,00|2,99", []float64{1250, 2.99}},
 		{"price", "2,99|3,49|1.250|1,250|2.5", []float64{2.99, 3.49, refused, refused, 2.5}},
-		{"price", "2.99|3.49|2,50|1,250.00|3.499", []float64{2.99, 3.49, 2.5, 1250, 3.5}},
+		{"price", "2.99|3.49|2,50|1,250.00|3.499", []float64{2.99, 3.49, 2.5, 1250, refused}},
 		{"price", "1,250,00|1,25,000|12,3456", []float64{refused, refused, refused}},
 		{"price", "$4|USD 4.50|Rs. 250|€2,50|US$3|.99", []float64{4, 4.5, 250, 2.5, 3, .99}},
 		{"price", "cs 24.00|ea 5.00|CR 5.00|5.00-|(5.00)|5%|1e3x|abc", []float64{refused, refused, refused, refused, refused, refused, refused, refused}},
@@ -173,11 +174,11 @@ func TestImportExcelNumbersAreNotGuessed(t *testing.T) {
 		t.Errorf("%q", r.table.body)
 	}
 	// The mark survives being stored between the upload and the check.
-	b, err := packRows(rows)
+	b, err := importFile{Sheet: sheetimport.Sheet{Name: "A", Rows: rows}, Others: []string{"B"}}.pack()
 	if err != nil {
 		t.Fatal(err)
 	}
-	if back, err := unpackRows(b); err != nil || !back[1].Numbers[2] || back[2].Numbers != nil {
+	if back, err := unpackFile(b); err != nil || !back.Sheet.Rows[1].Numbers[2] || back.Sheet.Rows[2].Numbers != nil || back.Others[0] != "B" {
 		t.Errorf("%+v %v", back, err)
 	}
 }
@@ -194,8 +195,81 @@ func TestImportVendorFiguresFollowTheFile(t *testing.T) {
 		{Line: 1, Cells: strings.Split(strings.TrimSpace(head), "\t")},
 		{Line: 2, Cells: []string{"tea", "Tea", "USD 5.00", "4"}, Numbers: []bool{false, false, false, true}},
 	}
-	if r, _ = readImport(rows, ImportMapping{}); r.cell(0, "price") != "5.00" || r.cell(0, "stock") != "4" || !strings.Contains(strings.Join(r.table.notes, "|"), "marked USD") {
+	if r, _ = readImport(rows, ImportMapping{}); r.cell(0, "price") != "5.00" || r.cell(0, "stock") != "4" || !slices.Equal(r.table.marks, []string{"USD"}) {
 		t.Errorf("%q %q", r.table.body, r.table.notes)
+	}
+}
+
+// planned reads and plans a file, giving each row as "outcome name price
+// stock", or its reason.
+func planned(t *testing.T, src string) []string {
+	t.Helper()
+	r, ok := reading(t, src, ImportMapping{})
+	if !ok {
+		t.Fatalf("%q: no name, %s", src, r.broken)
+	}
+	plan, err := NewProductService(&fakeProductRepo{}).planTable(context.Background(), 1, r.table)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var out []string
+	for _, row := range plan.Rows {
+		if row.Outcome == ImportCreate {
+			out = append(out, fmt.Sprintf("%s %v %d", row.product.Name, row.product.Price, row.product.StockQuantity))
+		} else {
+			reason, _, _ := strings.Cut(row.Reason, ".")
+			out = append(out, row.Outcome+": "+reason)
+		}
+	}
+	return out
+}
+
+// A separator inside a value moves the ones after it: such rows are refused,
+// also when only an empty cell went over the edge.
+func TestImportRefusesShiftedRows(t *testing.T) {
+	const moved = "error: This row has more values than there are headings, so they may be in the wrong columns"
+	for src, want := range map[string][]string{
+		"name,price,stock\nTV,$1,250.00,5\nTea,2,1\n":                                              {moved, "Tea 2 1"},
+		"name,cost,price,stock\nTV,1,100,1,250,5\nTea,1,2,1\n":                                     {moved, "Tea 2 1"},
+		"name,brand,cost,price,stock\nTea, green,,1,3,5\nMug,,1,3,5\nCup, big,,1,3,\nPan,,1,4,5\n": {moved, "Mug 3 5", moved, "Pan 4 5"},
+		// Every line ends with a separator, or some lines are short.
+		"name,price,stock\nTea,2,1,\nMug,3,4,\nCup,5\n": {"Tea 2 1", "Mug 3 4", "Cup 5 0"},
+		"name,price,stock,\nTea,2,1,\nMug,3,4,\n":       {"Tea 2 1", "Mug 3 4"},
+	} {
+		if got := planned(t, src); !slices.Equal(got, want) {
+			t.Errorf("%q:\ngot  %q\nwant %q", src, got, want)
+		}
+	}
+	if r, ok := reading(t, "Handle,Title,Variant Price\ntea,Tea, green,2\n", ImportMapping{}); ok || !strings.Contains(r.broken, "line 2") {
+		t.Errorf("a damaged Shopify file: %v %q", ok, r.broken)
+	}
+}
+
+func TestImportLeavesOutTotalsAndSections(t *testing.T) {
+	got := planned(t, "Item list\nName,UPC,Price,On Hand\nDRINKS\nCola,111,2,4\nTotal cereal,222,5,3\nSubtotal,,7,7\nGrand Total:,,7,7\nTotal for Drinks,,7,7\nTotally Nuts,,3,1\n")
+	const total, section = "skip: This looks like a total, not a product", "skip: This row has only a name, like the title of a section"
+	if want := []string{section, "Cola 2 4", "Total cereal 5 3", total, total, total, "Totally Nuts 3 1"}; !slices.Equal(got, want) {
+		t.Errorf("got  %q\nwant %q", got, want)
+	}
+}
+
+func TestImportChoosesTheSheetWithProducts(t *testing.T) {
+	row := func(cells ...string) sheetimport.Row { return sheetimport.Row{Line: 1, Cells: cells} }
+	sheet, others := chooseSheet([]sheetimport.Sheet{
+		{Name: "Cover", Rows: []sheetimport.Row{row("Corner Store"), row("Printed", "Dec 20")}},
+		{Name: "Too big"},
+		{Name: "Drinks", Rows: []sheetimport.Row{row("Name", "Price"), row("Cola", "2")}},
+		{Name: "Snacks", Rows: []sheetimport.Row{row("Name", "Price"), row("Chips", "3")}},
+	})
+	if sheet.Name != "Drinks" || strings.Join(others, ",") != "Cover,Too big,Snacks" {
+		t.Errorf("%s, not %q", sheet.Name, others)
+	}
+	// One word that could be a heading doesn't make a product the headings.
+	if r, _ := reading(t, "Artikel,Status,Preis\nTee,Available,2\n", ImportMapping{}); r.columns[0].Name != "Artikel" {
+		t.Errorf("headings: %+v", r.columns)
+	}
+	if got := otherCurrencies([]string{"$", "EUR", "US$"}, "USD"); !slices.Equal(got, []string{"EUR"}) {
+		t.Errorf("other currencies: %q", got)
 	}
 }
 
@@ -206,6 +280,7 @@ func TestImportHeadings(t *testing.T) {
 		"Name,Cost (24pcs),Cost (sleeve),Cost (roll),Cost (bag of 10),Cost (per 12),Cost (12 units),Cost (6 ea),Cost (pkg),Cost (12x),Cost (12pk),Cost (dozen),Cost (24 ct),Cost (per_case),Cost (12pack)": {},
 		"Name,Price (Wholesale),Price (Retail)":                             {"price": 2},
 		"Name,Cost (1 pc),Price (1 ct)":                                     {"cost": 1, "price": 2},
+		"Name,Price (2026),Qty (Store 12)":                                  {"price": 1, "stock": 2},
 		"Name,Pack Price,Box Qty":                                           {},
 		"Type,SKU,Name,In stock?,Stock,Sale price,Regular price,Categories": {"sku": 1, "stock": 4, "price": 6, "category": 7},
 	} {
@@ -221,6 +296,16 @@ func TestImportHeadings(t *testing.T) {
 				t.Errorf("%s: %s is column %d (%v), want %d (%v)", head, f, got, has, w, wants)
 			}
 		}
+	}
+	if r, _ := reading(t, "Name,UPC (12 digits)\nTea,012000001291\n", ImportMapping{}); r.cell(0, "barcode") == "" {
+		t.Error("UPC (12 digits) is not read as the barcode")
+	}
+	// A size in a vendor's file is not a figure.
+	if r, _ := readImport([]sheetimport.Row{
+		{Line: 1, Cells: []string{"Handle", "Title", "Option1 Name", "Option1 Value", "Variant SKU", "Variant Price"}},
+		{Line: 2, Cells: []string{"boot", "Boot", "Size", "7.5", "12.5", "80"}, Numbers: []bool{false, false, false, true, true, true}},
+	}, ImportMapping{}); r.cell(0, "variant") != "7.5" || r.cell(0, "sku") != "12.5" {
+		t.Errorf("%q", r.table.body)
 	}
 	// An empty column doesn't take the place of one with values.
 	if r, _ := reading(t, "Name,Price,Retail\nTea,,3\n", ImportMapping{}); r.cell(0, "price") != "3" {
@@ -248,7 +333,6 @@ func TestImportRefusesUnreadableFiles(t *testing.T) {
 		"PDF":         {"%PDF-1.7", "PDF"},
 		"broken xlsx": {"PK\x03\x04broken", "could not be opened"},
 		"too many":    {many.String(), "10,000"},
-		"open quote":  {"name,price,sku\n\"Tea,1,a\n" + strings.Repeat("Mug,2,b\n", 30), "never closed"},
 	} {
 		if _, err := sheetimport.Read([]byte(c.src)); !errors.Is(err, sheetimport.ErrUnreadable) || !strings.Contains(err.Error(), c.want) {
 			t.Errorf("%s: %v", name, err)

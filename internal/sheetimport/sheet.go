@@ -6,12 +6,9 @@ package sheetimport
 
 import (
 	"bytes"
-	"encoding/csv"
 	"errors"
 	"fmt"
-	"io"
 	"strings"
-	stdunicode "unicode"
 	"unicode/utf8"
 
 	"golang.org/x/text/encoding/charmap"
@@ -34,7 +31,6 @@ const (
 	maxColumns = 200
 	maxText    = 16 << 20 // bytes of text in all cells together
 	maxCell    = 100_000  // bytes of text in one cell of a workbook
-	maxFields  = 5000     // separators in one record of a CSV file
 )
 
 // Row is one non-blank row and the line (CSV) or row number (xlsx) it
@@ -42,15 +38,26 @@ const (
 type Row struct {
 	Line  int
 	Cells []string
+	// Width is how many cells a line of a CSV file has, empty ones at its
+	// end included; 0 for a workbook. More than the headings have means a
+	// separator inside a value, which moves the values after it.
+	Width int `json:",omitempty"`
 	// Numbers marks, by column, the cells an Excel file stores as numbers.
 	// Those have a dot for decimals, whatever the owner's country. nil when
 	// there are none.
 	Numbers []bool `json:",omitempty"`
 }
 
-// Read returns the rows of a CSV file, or of the first worksheet with any
-// text in an .xlsx workbook. Cells are trimmed and blank rows are dropped.
-func Read(src []byte) ([]Row, error) {
+// Sheet is one worksheet, or a whole CSV file.
+type Sheet struct {
+	Name string // "" for a CSV file
+	Rows []Row  // nil when there was no room left to read it
+}
+
+// Read returns the worksheets with any text of an .xlsx workbook, in tab
+// order with hidden ones last, or a CSV file as one sheet. Cells are trimmed
+// and blank rows are dropped.
+func Read(src []byte) ([]Sheet, error) {
 	switch {
 	case len(bytes.TrimSpace(src)) == 0:
 		return nil, unreadable("the file is empty")
@@ -65,7 +72,11 @@ func Read(src []byte) ([]Row, error) {
 	if err != nil {
 		return nil, err
 	}
-	return readCSV(text)
+	rows, err := readCSV(text)
+	if err != nil {
+		return nil, err
+	}
+	return []Sheet{{Rows: rows}}, nil
 }
 
 // decodeText turns the bytes of a text file into UTF-8: it removes a byte
@@ -96,40 +107,53 @@ func decodeText(src []byte) (string, error) {
 	return string(out), nil
 }
 
-// readCSV parses text as CSV, choosing comma, semicolon or tab from what
+// readCSV splits text into rows, choosing comma, semicolon or tab from what
 // the first lines use most.
+//
+// It is stricter than encoding/csv's LazyQuotes about what a quoted value
+// is: one that starts with a quotation mark and whose closing mark stands
+// right before a separator or the end of the line. Anything else that starts
+// with a mark, such as "Old Time" Soda or a mark that is never closed, is
+// plain text up to the next separator. LazyQuotes reads on instead, and
+// swallows the rows that follow.
 func readCSV(text string) ([]Row, error) {
-	comma := sniffDelimiter(text)
-	if n := tooWide(text, comma); n > 0 {
-		return nil, unreadable("line %d has too many columns", n)
+	// Old Mac files end lines with a carriage return alone.
+	if strings.Contains(text, "\n") {
+		text = strings.ReplaceAll(text, "\r\n", "\n")
+	} else {
+		text = strings.ReplaceAll(text, "\r", "\n")
 	}
-	r := csv.NewReader(strings.NewReader(text))
-	r.Comma = comma
-	r.FieldsPerRecord = -1
-	r.LazyQuotes = true
-	// A tab is a space too: trimming would swallow the empty cells of a
-	// tab-separated file and move the rest of the row to the left.
-	r.TrimLeadingSpace = comma != '\t'
+	comma := byte(sniffDelimiter(text))
 	var out []Row
-	size := 0
-	for {
-		rec, err := r.Read()
-		if err != nil {
-			if errors.Is(err, io.EOF) {
+	size, line, effort := 0, 1, 20*len(text)+1000
+	for i := 0; i < len(text); {
+		start, width := line, 0
+		var cells []string
+		for more := true; more; width++ {
+			value, n, tried := csvValue(text[i:], comma)
+			if effort -= tried; effort < 0 {
+				return nil, unreadable("line %d has too many quotation marks to make sense of", line)
+			}
+			line += strings.Count(text[i:i+n], "\n")
+			i += n
+			if width < maxColumns {
+				cells = append(cells, value)
+			}
+			more = i < len(text) && text[i] == comma
+			if i < len(text) { // step over the separator or the line's end
+				if text[i] == '\n' {
+					line++
+				}
+				i++
+			}
+			if more && i == len(text) { // the file ends with a separator
+				width += 2 // this value and an empty one
 				break
 			}
-			var pe *csv.ParseError
-			if errors.As(err, &pe) {
-				return nil, unreadable("line %d could not be read as CSV", pe.StartLine)
-			}
-			return nil, unreadable("it could not be read as CSV")
 		}
-		line, _ := r.FieldPos(0)
-		if len(out) > 0 && swallowed(rec, r.Comma, len(out[0].Cells)) {
-			return nil, unreadable("line %d has a quotation mark (\") that is never closed, so the rows after it could not be told apart. Remove it and upload the file again", line)
-		}
-		if row, ok := tidy(rec); ok {
-			if out, err = add(out, Row{Line: line, Cells: row}, &size); err != nil {
+		if row, ok := tidy(cells); ok {
+			var err error
+			if out, err = add(out, Row{Line: start, Cells: row, Width: width}, &size); err != nil {
 				return nil, err
 			}
 		}
@@ -140,53 +164,40 @@ func readCSV(text string) ([]Row, error) {
 	return out, nil
 }
 
-// tooWide returns the line on which a record passes maxFields separators,
-// or 0. The parser holds a whole record at once and a record can span many
-// lines, so this follows the parser's own rules: a quotation mark opens a
-// value only at its start, and closes it only before a separator or the end
-// of the line.
-func tooWide(text string, comma rune) int {
-	line, _ := countFields(text, comma, maxFields)
-	return line
-}
-
-// countFields returns the line on which a record passes limit separators
-// (0 for none) and the most separators seen in one record.
-func countFields(text string, comma rune, limit int) (over, most int) {
-	fields, line := 0, 1
-	quoted, start, skip := false, true, false
-	for i, c := range text {
-		if c == '\n' {
-			line++
-		}
-		switch {
-		case skip:
-			skip = false
-		case quoted:
-			if c != '"' {
+// csvValue reads the value at the start of s. n is its length in s, up to
+// the separator, line end or end of s after it; tried is how much was looked
+// at.
+func csvValue(s string, comma byte) (value string, n, tried int) {
+	lead := 0
+	for lead < len(s) && s[lead] == ' ' {
+		lead++
+	}
+	if lead < len(s) && s[lead] == '"' {
+		var b strings.Builder
+		for i := lead + 1; i < len(s); {
+			j := strings.IndexByte(s[i:], '"')
+			if j < 0 {
+				tried = len(s)
+				break
+			}
+			b.WriteString(s[i : i+j])
+			i += j + 1
+			tried = i
+			if i < len(s) && s[i] == '"' {
+				b.WriteByte('"')
+				i++
 				continue
 			}
-			switch rest := text[i+1:]; {
-			case strings.HasPrefix(rest, `"`):
-				skip = true
-			case rest == "" || rest[0] == '\n' || rest[0] == byte(comma) || strings.HasPrefix(rest, "\r\n"):
-				quoted = false
+			if i == len(s) || s[i] == comma || s[i] == '\n' {
+				return b.String(), i, tried
 			}
-		case c == comma:
-			start = true
-			fields++
-			if most = max(most, fields); fields > limit {
-				return line, most
-			}
-		case c == '\n':
-			fields, start = 0, true
-		case start && c == '"':
-			quoted, start = true, false
-		case comma == '\t' || !stdunicode.IsSpace(c): // as TrimLeadingSpace
-			start = false
+			break // more text after the mark: not a quoted value
 		}
 	}
-	return 0, most
+	for n < len(s) && s[n] != comma && s[n] != '\n' {
+		n++
+	}
+	return s[:n], n, tried + n
 }
 
 // sniffDelimiter picks the separator that the most of the first lines have
@@ -224,33 +235,12 @@ func sniffDelimiter(text string) rune {
 	return best
 }
 
-// swallowed reports whether a cell holds several whole rows, which is what
-// an opening quotation mark with no closing one leaves behind.
-func swallowed(rec []string, comma rune, columns int) bool {
-	if columns < 3 {
-		return false
-	}
-	for _, c := range rec {
-		if strings.Count(c, "\n") < 5 {
-			continue
-		}
-		rows := 0
-		for line := range strings.SplitSeq(c, "\n") {
-			if strings.Count(line, string(comma)) >= columns-1 {
-				rows++
-			}
-		}
-		if rows >= 5 {
-			return true
-		}
-	}
-	return false
-}
+var errTooManyRows = unreadable("it has more than 10,000 products. Split it into smaller files")
 
 // add appends a row, refusing a file past the limits.
 func add(rows []Row, r Row, size *int) ([]Row, error) {
 	if len(rows) >= MaxRows {
-		return nil, unreadable("it has more than 10,000 products. Split it into smaller files")
+		return nil, errTooManyRows
 	}
 	for _, c := range r.Cells {
 		*size += len(c)

@@ -12,6 +12,7 @@
 .import-page h2{margin:28px 0 0;font-size:1.1rem}
 .import-page section>p{margin-top:12px}
 .import-page .file-name{color:var(--muted);overflow-wrap:anywhere;margin-top:4px}
+.import-page .other-sheets{margin-top:12px;padding:12px 14px;border-radius:10px;background:var(--error-bg);line-height:1.5}
 .import-page .hint{color:var(--muted);font-size:.9rem;line-height:1.5}
 .import-page .big{font-size:1.25rem;font-weight:650}
 .import-page table{width:100%;border-collapse:collapse;margin-top:8px;font-size:.95rem}
@@ -43,6 +44,7 @@
   {{ with $v.Problem }}<div class="error-msg" role="alert">{{ . }}</div>{{ end }}
 
   {{ if eq $v.Status "draft" }}
+  {{ with $v.OtherSheets }}<p class="other-sheets" role="alert"><strong>Only the sheet “{{ $v.Sheet }}” is read.</strong> This workbook also has {{ range $i, $n := . }}{{ if $i }}, {{ end }}“{{ $n }}”{{ end }}. If those hold products too, save each as its own file and import it as well.</p>{{ end }}
   {{ if $v.NeedsName }}
   <section><p class="big">Which column has the product name?</p>
   <p>We couldn't tell from the headings. Choose it below, check the others, then update.</p></section>

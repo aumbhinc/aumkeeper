@@ -102,6 +102,9 @@ type importTable struct {
 	// byName: a row with no SKU, barcode or family is taken to be the
 	// product that already has its name.
 	byName bool
+	// refused and skipped are body rows that aren't added, with the reason.
+	refused, skipped map[int]string
+	marks            []string // currencies named beside amounts, upper case
 }
 
 var utf8BOM = []byte{0xEF, 0xBB, 0xBF}
@@ -278,6 +281,10 @@ func (s *ProductService) planTable(ctx context.Context, workspaceID int, t impor
 		}
 
 		switch {
+		case t.refused[i] != "":
+			row.Outcome, row.Reason = ImportError, t.refused[i]
+		case t.skipped[i] != "":
+			row.Outcome, row.Reason = ImportSkip, t.skipped[i]
 		case attrErr != nil:
 			row.Outcome, row.Reason = ImportError, attrErr.Error()
 		case parseErr != "":

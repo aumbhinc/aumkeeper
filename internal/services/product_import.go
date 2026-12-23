@@ -11,6 +11,7 @@ import (
 	"io"
 	"log"
 	"runtime/debug"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -59,6 +60,10 @@ type ImportReview struct {
 	Mapping ImportMapping
 	// NeedsName: no column gives the product's name yet.
 	NeedsName bool
+	// Sheet is the worksheet that is read, and OtherSheets those that
+	// aren't; empty for a CSV file.
+	Sheet       string
+	OtherSheets []string
 	// What the products to add bring in.
 	Units int
 	Value float64 // at cost
@@ -102,20 +107,28 @@ func readUploaded(ctx context.Context, file io.Reader) ([]byte, error) {
 	if len(src) > MaxUploadBytes {
 		return nil, fmt.Errorf("%w: the file is larger than 10 MB", ErrImportFile)
 	}
-	rows, err := sheetimport.Read(src)
+	sheets, err := sheetimport.Read(src)
 	if errors.Is(err, sheetimport.ErrUnreadable) {
 		return nil, fmt.Errorf("%w: %s", ErrImportFile, strings.TrimPrefix(err.Error(), sheetimport.ErrUnreadable.Error()+": "))
 	}
 	if err != nil {
 		return nil, err
 	}
-	return packRows(rows)
+	var f importFile
+	f.Sheet, f.Others = chooseSheet(sheets)
+	return f.pack()
 }
 
-func packRows(rows []sheetimport.Row) ([]byte, error) {
+// importFile is what is stored of an upload.
+type importFile struct {
+	Sheet  sheetimport.Sheet
+	Others []string `json:",omitempty"` // worksheets that aren't imported
+}
+
+func (f importFile) pack() ([]byte, error) {
 	var b bytes.Buffer
 	z := gzip.NewWriter(&b)
-	if err := json.NewEncoder(z).Encode(rows); err != nil {
+	if err := json.NewEncoder(z).Encode(f); err != nil {
 		return nil, err
 	}
 	if err := z.Close(); err != nil {
@@ -124,16 +137,15 @@ func packRows(rows []sheetimport.Row) ([]byte, error) {
 	return b.Bytes(), nil
 }
 
-func unpackRows(stored []byte) ([]sheetimport.Row, error) {
+func unpackFile(stored []byte) (f importFile, err error) {
 	z, err := gzip.NewReader(bytes.NewReader(stored))
 	if err != nil {
-		return nil, fmt.Errorf("read stored import: %w", err)
+		return f, fmt.Errorf("read stored import: %w", err)
 	}
-	var rows []sheetimport.Row
-	if err := json.NewDecoder(z).Decode(&rows); err != nil {
-		return nil, fmt.Errorf("read stored import: %w", err)
+	if err := json.NewDecoder(z).Decode(&f); err != nil {
+		return f, fmt.Errorf("read stored import: %w", err)
 	}
-	return rows, nil
+	return f, nil
 }
 
 // Get returns one of the business's imports, or repository.ErrNotFound.
@@ -162,7 +174,7 @@ func (s *ProductImports) Review(ctx context.Context, i domain.ProductImport) (Im
 }
 
 func (s *ProductImports) review(ctx context.Context, i domain.ProductImport) (ImportReview, error) {
-	rows, err := unpackRows(i.File)
+	file, err := unpackFile(i.File)
 	if err != nil {
 		return ImportReview{}, err
 	}
@@ -170,13 +182,25 @@ func (s *ProductImports) review(ctx context.Context, i domain.ProductImport) (Im
 	if err := json.Unmarshal(i.Mapping, &m); err != nil {
 		return ImportReview{}, fmt.Errorf("read import columns: %w", err)
 	}
-	read, ok := readImport(rows, m)
-	out := ImportReview{Columns: read.columns, Mapping: read.mapping, NeedsName: !ok}
+	read, ok := readImport(file.Sheet.Rows, m)
+	out := ImportReview{Columns: read.columns, Mapping: read.mapping, NeedsName: !ok, Sheet: file.Sheet.Name, OtherSheets: file.Others}
+	if read.broken != "" {
+		return out, fmt.Errorf("%w: %s", ErrImportFile, read.broken)
+	}
 	if !ok {
 		return out, nil
 	}
 	if len(read.table.body) > MaxUploadRows {
 		return out, fmt.Errorf("%w: it has more than 10,000 products. Split it into smaller files", ErrImportFile)
+	}
+	if len(read.table.marks) > 0 {
+		code, err := s.repo.Currency(ctx, i.WorkspaceID)
+		if err != nil {
+			return out, err
+		}
+		if foreign := otherCurrencies(read.table.marks, code); len(foreign) > 0 {
+			read.table.notes = append(read.table.notes, "Some amounts are marked "+strings.Join(foreign, ", ")+". They are added as the same figures in your business's currency, "+code+". Nothing is converted.")
+		}
 	}
 	if out.ImportPreview, err = s.products.planTable(ctx, i.WorkspaceID, read.table); err != nil {
 		return out, err
@@ -188,6 +212,15 @@ func (s *ProductImports) review(ctx context.Context, i domain.ProductImport) (Im
 		}
 	}
 	return out, nil
+}
+
+// otherCurrencies are the marks that don't stand for the currency code.
+func otherCurrencies(marks []string, code string) []string {
+	own := map[string][]string{
+		"USD": {"$", "USD", "US$", "US $"}, "CAD": {"$", "CAD", "CA$", "CA $"}, "AUD": {"$", "AUD"},
+		"NPR": {"RS", "NPR"}, "INR": {"RS", "INR", "₹"}, "EUR": {"€", "EUR"}, "GBP": {"£", "GBP"},
+	}[code]
+	return slices.DeleteFunc(slices.Clone(marks), func(m string) bool { return slices.Contains(own, m) })
 }
 
 // SetColumns saves the owner's choice of columns for a draft.
