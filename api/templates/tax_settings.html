@@ -3,6 +3,11 @@
 <html lang="en" class="dark-ready">
 <head>
 {{ template "auth_head" . }}
+<style>
+.tax-form .field{margin-bottom:20px}
+.tax-form .hint{display:block;margin-top:6px;color:var(--text-muted);font-size:14px}
+.tax-form #useSuggested:not([hidden]){display:inline-flex;width:auto;margin-top:10px}
+</style>
 </head>
 <body>
 {{ template "app_nav" (dict "Active" "addorder" "Account" $.Account) }}
@@ -18,7 +23,7 @@
     <section class="card">
         <h1>Tax settings</h1>
         <p class="lead">The tax {{ .Account.WorkspaceName }} adds to sales, and what invoices and receipts say about it.</p>
-        <form method="POST" action="/addorder/tax" novalidate>
+        <form class="tax-form" method="POST" action="/addorder/tax" novalidate>
             <input type="hidden" name="settings" value="1">
             <div class="field{{ if index $errs "rate" }} has-error{{ end }}">
                 <label for="taxRate">Rate (%)</label>
