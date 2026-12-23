@@ -1,6 +1,7 @@
 package render
 
 import (
+	"aumkeeper/internal/currency"
 	"aumkeeper/internal/domain"
 	"bytes"
 	"fmt"
@@ -118,6 +119,8 @@ type RenderData struct {
 	AumSessions AumSessionsView
 	// TwoFactor is the two-factor sign-in settings and code pages (#468).
 	TwoFactor TwoFactorView
+	// TaxSettings is the owner's tax page (#1339).
+	TaxSettings TaxSettingsView
 	// YourData is the export and delete page.
 	YourData   DataView
 	Audit      AuditView
@@ -512,11 +515,14 @@ type InvoiceRow struct {
 	OrderCode string
 	Customer  string
 	// BillTo is the customer's company, address and contact lines.
-	BillTo    []string
-	IssueDate string
-	DueDate   string
-	PaidOn    string
-	Amount    float64
+	BillTo []string
+	// SellerNumber is the seller's tax registration number and its label,
+	// both "" when none is printed.
+	SellerNumber, SellerNumberLabel string
+	IssueDate                       string
+	DueDate                         string
+	PaidOn                          string
+	Amount                          float64
 	// Status is unpaid, overdue, paid or void.
 	Status      string
 	StatusLabel string // "Unpaid", "Overdue", "Paid", "Void"
@@ -532,6 +538,7 @@ type InvoiceRow struct {
 	Discount      float64
 	TaxRate       float64
 	Tax           float64
+	TaxName       string // "Sales tax", "VAT"
 	Breakdown     bool
 
 	// CustomerEmail is where "Email invoice" sends it ("" if none);
@@ -927,6 +934,10 @@ type OrdersView struct {
 	TaxRate     float64
 	CanDiscount bool
 	Cashier     string
+	// CanTaxSettings links the owner to the tax page (#1339); ExampleRate
+	// is the rate shown as an example, never one that is set.
+	CanTaxSettings bool
+	ExampleRate    string
 	// Today is the business's calendar day (YYYY-MM-DD) in its own time
 	// zone, so the sale screen doesn't treat today as another date when
 	// the device's clock is in a different zone.
@@ -946,8 +957,10 @@ type OrderReceipt struct {
 	JustSold bool
 	Order    OrderRow
 	Business string
-	Placed   string // e.g. "Dec 8, 2026, 1:42 PM"
-	Paid     float64
+	// SellerTax is the business's registration number, when it has one.
+	SellerTax currency.Tax
+	Placed    string // e.g. "Dec 8, 2026, 1:42 PM"
+	Paid      float64
 	// PaymentState is "paid", "partial" or "unpaid" (#401). The receipt
 	// never says a sale is complete or collected unless it is paid.
 	PaymentState string
@@ -1031,6 +1044,7 @@ type OrderRow struct {
 	Discount      float64
 	TaxRate       float64
 	Tax           float64
+	TaxName       string // "Sales tax", "VAT"
 	Breakdown     bool
 	// Open orders can be marked fulfilled or cancelled.
 	Open bool
@@ -1325,6 +1339,17 @@ type TeamInvite struct {
 	ExpiresOn string // e.g. "Dec 13"
 }
 
+// TaxSettingsView is the owner's tax page (/addorder/tax, #1339).
+type TaxSettingsView struct {
+	Saved              bool
+	Name, Number, Rate string // as typed, or as saved
+	// Usual is the tax as named in the business's country; Suggested is
+	// its standard rate there, "" when none is offered.
+	Usual     currency.Tax
+	Suggested string
+	Country   string // in words
+}
+
 // AccountBar identifies the signed-in user on app pages.
 type AccountBar struct {
 	// Store is set for a staff member signed in with their PIN on a store
@@ -1345,6 +1370,9 @@ type AccountBar struct {
 	// Currency is the business's ISO currency code ("USD", "NPR"; #1334).
 	// Pages print the business's amounts in it; empty means US dollars.
 	Currency string
+	// Tax is what the business calls its tax, and its registration number
+	// (#1339).
+	Tax currency.Tax
 	// Scope names this workspace and person ("w12u34"). Browser storage that
 	// holds work in progress is keyed by it, so a shared device never shows
 	// one account's draft to another (#547).

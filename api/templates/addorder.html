@@ -344,7 +344,7 @@ kbd{font:600 12px/1 ui-monospace,SFMono-Regular,Menlo,monospace;padding:3px 6px;
     <ul class="parked-list" id="parkedList" hidden></ul>
   </div>
   <form method="POST" action="/addorder" id="orderForm" novalidate data-scope="{{ $.Account.Scope }}"
-        data-rate="{{ $v.TaxRate }}" data-can-discount="{{ if $v.CanDiscount }}1{{ end }}" data-today="{{ $v.Today }}"
+        data-rate="{{ $v.TaxRate }}" data-tax-name="{{ $.Account.Tax.Label }}" data-can-discount="{{ if $v.CanDiscount }}1{{ end }}" data-today="{{ $v.Today }}"
         data-order-discount="{{ $form.OrderDiscount }}" data-tax-exempt="{{ if $form.TaxExempt }}1{{ end }}"
         data-pay-error="{{ index $errs "payment" }}">
     <input type="hidden" name="token" id="token" value="{{ $form.Token }}">
@@ -464,15 +464,17 @@ kbd{font:600 12px/1 ui-monospace,SFMono-Regular,Menlo,monospace;padding:3px 6px;
               </div>
               <div class="sum-err" id="orderDiscErr" role="alert" hidden></div>
               <p class="opt-hint" id="lineDiscHint" hidden>To take money off one item, use Discount on its line.</p>
-              <div class="srow" id="rTax"><span id="lTax">Sales tax</span><span class="v num" id="sTax"></span>
+              <div class="srow" id="rTax"><span id="lTax">{{ $.Account.Tax.Label }}</span><span class="v num" id="sTax"></span>
                 <button type="button" class="btn-quiet act" id="editTax" hidden>Edit</button></div>
               <div class="inline-edit" id="taxEdit" hidden>
-                <label class="sr-only" for="taxRateInput">Sales tax rate (percent)</label>
-                <input class="field num" id="taxRateInput" placeholder="8.25" inputmode="decimal" autocomplete="off" style="width:90px"><span>%</span>
+                <label class="sr-only" for="taxRateInput">{{ $.Account.Tax.Label }} rate (percent)</label>
+                <input class="field num" id="taxRateInput" placeholder="{{ $v.ExampleRate }}" inputmode="decimal" autocomplete="off" style="width:90px"><span>%</span>
                 <button type="button" class="secondary" id="taxSave" style="padding:0 14px">Save rate</button>
                 <span class="msg" id="taxMsg" role="alert"></span>
+                {{ if $.Account.Tax.SuggestedRate }}<p class="opt-hint">The standard {{ $.Account.Tax.Inline }} rate is {{ $.Account.Tax.SuggestedRate }}%. Save it only if your business is registered for {{ $.Account.Tax.Inline }}. If it is not, charge none.</p>{{ end }}
+                {{ if $v.CanTaxSettings }}<a href="/addorder/tax">Tax settings</a>{{ end }}
               </div>
-              <label class="srow" id="rExempt" hidden><span>No sales tax on this sale</span><input type="checkbox" id="exempt" style="width:22px;height:22px"></label>
+              <label class="srow" id="rExempt" hidden><span>No {{ $.Account.Tax.Inline }} on this sale</span><input type="checkbox" id="exempt" style="width:22px;height:22px"></label>
               <div class="mrow"><label for="dateInput">Date</label><input type="date" class="field" id="dateInput"></div>
               <div class="mrow"><label for="serviceInput">Service</label><select class="field" id="serviceInput"><option value="">Not stated</option><option value="dine_in">Dine-in</option><option value="takeaway">Takeaway</option></select></div>
               <div class="mrow"><label for="noteInput">Note</label><textarea class="field" id="noteInput" maxlength="2000" placeholder="Delivery instructions, PO number…"></textarea></div>
@@ -483,7 +485,7 @@ kbd{font:600 12px/1 ui-monospace,SFMono-Regular,Menlo,monospace;padding:3px 6px;
             <div class="srow" id="rSub"><span>Subtotal</span><span class="v num" id="sSub"></span></div>
             <div class="srow" id="rItemDisc" hidden><span>Item discounts</span><span class="v off num" id="sItemDisc"></span></div>
             <div class="srow" id="rOrderDiscSum" hidden><span id="lOrderDiscSum">Order discount</span><span class="v off num" id="sOrderDisc"></span></div>
-            <div class="srow" id="rTaxSum" hidden><span id="lTaxSum">Sales tax</span><span class="v num" id="sTaxSum"></span><button type="button" class="btn-quiet act" id="setTaxNow" hidden>Set rate</button></div>
+            <div class="srow" id="rTaxSum" hidden><span id="lTaxSum">{{ $.Account.Tax.Label }}</span><span class="v num" id="sTaxSum"></span><button type="button" class="btn-quiet act" id="setTaxNow" hidden>Set rate</button></div>
             <div class="srow grand"><span>Total</span><span class="num" id="sTotal"></span></div>
           </div>
             <span class="need" id="need" aria-live="polite"></span>
@@ -610,6 +612,7 @@ kbd{font:600 12px/1 ui-monospace,SFMono-Regular,Menlo,monospace;padding:3px 6px;
   const parseMoney = s => { const v = parseFloat(String(s || "").replace(/[$, ]/g, "")); return isFinite(v) && v > 0 ? cents(v) : 0; };
 
   // ---------- State ----------
+  const taxName = form.dataset.taxName; // "Sales tax", "VAT"
   const tiles = [...document.querySelectorAll(".tile")];
   const byId = new Map(tiles.map(t => [t.dataset.id, t]));
   const S = {
@@ -909,7 +912,7 @@ kbd{font:600 12px/1 ui-monospace,SFMono-Regular,Menlo,monospace;padding:3px 6px;
     // An owner who hasn't set a sales tax rate still sees that here, so
     // a first sale isn't rung up without tax by accident.
     $("rTaxSum").hidden = !S.rate && !canDiscount; $("sTaxSum").textContent = S.rate ? fmt(P.tax) : "Not set";
-    $("lTaxSum").textContent = !S.rate ? "Sales tax" : S.exempt ? "Sales tax (removed)" : "Sales tax (" + S.rate + "%)";
+    $("lTaxSum").textContent = !S.rate ? taxName : S.exempt ? taxName + " (removed)" : taxName + " (" + S.rate + "%)";
     $("setTaxNow").hidden = !canDiscount || !!S.rate;
     // The choices behind "Discount, tax, date, service or note" (owners and admins).
     $("rOrderDisc").hidden = !canDiscount;
@@ -972,7 +975,7 @@ kbd{font:600 12px/1 ui-monospace,SFMono-Regular,Menlo,monospace;padding:3px 6px;
       const body = await res.json().catch(() => ({}));
       if (!res.ok) { $("taxMsg").textContent = body.error || "Couldn't save the rate. Try again."; return; }
       S.rate = body.rate || 0; taxEdit(false); render();
-      toast(S.rate ? "Sales tax set to " + S.rate + "%" : "Sales tax turned off");
+      toast(S.rate ? taxName + " set to " + S.rate + "%" : taxName + " turned off");
     } catch (e) { $("taxMsg").textContent = "Couldn't reach AumKeeper. Check the connection."; }
     finally { btn.disabled = false; }
   };

@@ -328,7 +328,7 @@ a.fact span{color:var(--action)}
             {{ if .Breakdown }}
             <li class="line"><div class="lbody"><div class="lname">Subtotal</div></div><div class="lamt num">{{ currency .Subtotal }}</div></li>
             {{ if gt .Discount 0.0 }}<li class="line"><div class="lbody"><div class="lname">Order discount</div></div><div class="lamt num">−{{ currency .Discount }}</div></li>{{ end }}
-            {{ if gt .Tax 0.0 }}<li class="line"><div class="lbody"><div class="lname">Sales tax ({{ .TaxRate }}%)</div></div><div class="lamt num">{{ currency .Tax }}</div></li>{{ end }}
+            {{ if gt .Tax 0.0 }}<li class="line"><div class="lbody"><div class="lname">{{ .TaxName }} ({{ .TaxRate }}%)</div></div><div class="lamt num">{{ currency .Tax }}</div></li>{{ end }}
             {{ end }}
             <li class="line total"><div class="lbody"><div class="lname">Total</div></div><div class="lamt num">{{ currency .Total }}</div></li>
           </ul>

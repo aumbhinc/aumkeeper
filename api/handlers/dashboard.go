@@ -541,7 +541,7 @@ func accountBar(acct domain.Account) render.AccountBar {
 	}
 	if acct.Workspace != nil {
 		bar.WorkspaceName = acct.Workspace.Name
-		bar.Currency = acct.Workspace.Currency
+		bar.Currency, bar.Tax = acct.Workspace.Currency, acct.Workspace.Tax()
 		bar.Business = strconv.Itoa(acct.Workspace.ID)
 		bar.Scope = "w" + bar.Business + "u" + strconv.Itoa(acct.User.ID)
 		if acct.IsStore() {

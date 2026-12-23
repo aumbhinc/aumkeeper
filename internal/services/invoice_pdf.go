@@ -110,6 +110,14 @@ func renderInvoice(locale currency.Locale, business string, inv domain.Invoice, 
 	pdf.SetX(margin)
 	pdf.CellFormat(contentW, 6, status, "", 1, "R", false, 0, "")
 
+	// The seller's tax registration number, when it has one (#1339).
+	if inv.Tax.Number != "" {
+		pdf.SetX(margin)
+		pdf.SetFont("Helvetica", "", 9)
+		setTextColor(pdf, brand.TextMuted)
+		pdf.CellFormat(contentW, 5, tr(fit(pdf, inv.Tax.NumberLabel+" "+inv.Tax.Number, contentW)), "", 1, "L", false, 0, "")
+	}
+
 	// Bill to (left) and invoice facts (right).
 	top := pdf.GetY() + 4
 	pdf.SetXY(margin, top)
@@ -247,7 +255,7 @@ func renderInvoice(locale currency.Locale, business string, inv domain.Invoice, 
 			row("Discount", "-"+money(o.Discount))
 		}
 		if o.Tax > 0 {
-			row(fmt.Sprintf("Sales tax (%s%%)", strconv.FormatFloat(o.TaxRate, 'f', -1, 64)), money(o.Tax))
+			row(fmt.Sprintf("%s (%s%%)", inv.Tax.Label(), strconv.FormatFloat(o.TaxRate, 'f', -1, 64)), money(o.Tax))
 		}
 	}
 	pdf.SetX(pageW - margin - 70)

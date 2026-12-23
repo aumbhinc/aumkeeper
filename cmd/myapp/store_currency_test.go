@@ -162,7 +162,11 @@ func testStoreCurrency(t *testing.T, dbURL, code, price, raised, sale, total, co
 		t.Fatalf("sent %d emails, want the owner's and the customer's", len(*mails))
 	}
 	for _, m := range *mails {
-		check("email "+m.Subject, m.Body, total, "Sales tax: ")
+		check("email "+m.Subject, m.Body, total)
+		// A business in Nepal that charges no VAT doesn't mention it (#1339).
+		if got := strings.Contains(m.Body, "Sales tax: "); got != (code == "USD") || strings.Contains(m.Body, "VAT") {
+			t.Errorf("tax line in %q:\n%s", m.Subject, m.Body)
+		}
 	}
 
 	var notes string

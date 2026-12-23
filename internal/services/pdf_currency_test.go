@@ -52,13 +52,44 @@ func saveSample(t *testing.T, name string, data []byte) {
 type localeRepo struct {
 	fakeInvoiceRepo
 	country, code string
+	taxNumber     string
 	list          []domain.Invoice
 }
 
 func (r *localeRepo) Locale(context.Context, int) (string, string, error) {
 	return r.country, r.code, nil
 }
-func (r *localeRepo) List(context.Context, int, int) ([]domain.Invoice, error) { return r.list, nil }
+func (r *localeRepo) List(context.Context, int, int) ([]domain.Invoice, error) {
+	out := append([]domain.Invoice(nil), r.list...)
+	for i := range out {
+		out[i].Tax = currency.TaxFor(r.country, "", r.taxNumber)
+	}
+	return out, nil
+}
+
+// The invoice PDF names the tax and prints the seller's number when there is
+// one. A US invoice with no number says nothing new (#1339).
+func TestInvoicePDFTax(t *testing.T) {
+	day := time.Date(2026, 12, 1, 0, 0, 0, 0, time.UTC)
+	inv := domain.Invoice{ID: 7, WorkspaceID: 1, Number: 7, IssueDate: day, DueDate: day, Status: domain.InvoiceStatusUnpaid, Amount: 113,
+		Order: domain.Order{Number: 12, Subtotal: 100, Tax: 13, TaxRate: 13, Items: []domain.OrderItem{{SKU: "T", Name: "Tea", Quantity: 1, UnitPrice: 100, LineTotal: 100}}}}
+	text := func(country, code, number string) string {
+		t.Helper()
+		s := NewInvoiceService(&localeRepo{country: country, code: code, taxNumber: number, list: []domain.Invoice{inv}}, nil)
+		doc, err := s.InvoicePDF(context.Background(), 1, 7, "Himal Traders")
+		if err != nil {
+			t.Fatal(err)
+		}
+		saveSample(t, "invoice-tax-"+country+".pdf", doc.PDF)
+		return pdfText(t, doc.PDF)
+	}
+	if got := text("NP", "NPR", "301234567"); !strings.Contains(got, "PAN/VAT no. 301234567") || !strings.Contains(got, "VAT (13%)") || strings.Contains(got, "Sales tax") {
+		t.Errorf("Nepal invoice:\n%s", got)
+	}
+	if got := text("US", "USD", ""); !strings.Contains(got, "Sales tax (13%)") || strings.Contains(got, "registration") || strings.Contains(got, "VAT") {
+		t.Errorf("US invoice:\n%s", got)
+	}
+}
 
 func TestInvoicePDFCurrency(t *testing.T) {
 	day := time.Date(2026, 12, 1, 0, 0, 0, 0, time.UTC)

@@ -120,7 +120,7 @@ func NewGuestSubmitHandler(db guestSubmitDB, key []byte, enabled bool, mailer ma
 		var unavailable *repository.ErrPickupUnavailable
 		switch {
 		case err == nil:
-			view := orderPlacedView{Store: store, Pickup: o.PickupDetails, Code: o.Code(), Tax: domain.Cents(o.Tax), Total: domain.Cents(o.Total), Email: form.Email}
+			view := orderPlacedView{Store: store, Pickup: o.PickupDetails, Code: o.Code(), Tax: domain.Cents(o.Tax), ShowTax: !store.Tax.Quiet(o.TaxRate), Total: domain.Cents(o.Total), Email: form.Email}
 			if o.PickupDetails != nil {
 				view.Store.DisplayName = o.PickupDetails.StoreName
 				view.Store.ContactEmail = o.PickupDetails.ContactEmail
@@ -170,7 +170,7 @@ func NewGuestSubmitHandler(db guestSubmitDB, key []byte, enabled bool, mailer ma
 		case errors.Is(err, repository.ErrPickupAddressRequired):
 			renderShopMessage(w, http.StatusConflict, "Pickup unavailable", "The store is not taking pickup orders right now. Your cart is saved.", "/shop/"+store.Slug+"/cart", "Back to your cart")
 		case errors.Is(err, repository.ErrQuoteChanged):
-			again(http.StatusConflict, nil, "A price or the sales tax changed since you opened checkout. Your total was "+currency.For(store.Currency).Cents(q.Total)+". Review the new total below and place your order again.")
+			again(http.StatusConflict, nil, "A price or the "+store.Tax.Inline()+" changed since you opened checkout. Your total was "+currency.For(store.Currency).Cents(q.Total)+". Review the new total below and place your order again.")
 		case errors.Is(err, repository.ErrStoreOrderLimit):
 			w.Header().Set("Retry-After", "3600")
 			renderShopMessage(w, http.StatusTooManyRequests, "This store can't take more online orders right now", "It has received a lot of orders in the last hour. No order was placed. Try again later, or contact the store. "+store.ContactEmail, "/shop/"+store.Slug, "Back to the store")
@@ -194,6 +194,7 @@ type orderPlacedView struct {
 	Code       string // the order reference
 	Lines      []cartLine
 	Tax, Total int64
+	ShowTax    bool   // see guestCheckoutView
 	Emailed    bool   // the mail server accepted the confirmation
 	Email      string // where the confirmation went
 	StatusLink string // relative link to the private status page

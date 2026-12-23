@@ -34,7 +34,7 @@
       "status": "blocked:no-typed-tool",
       "tool": "",
       "autonomy": "none",
-      "note": "Sets the default sales tax rate."
+      "note": "Sets the tax rate (owners and admins). The tax settings page posts here too, for owners only: tax name, registration number and rate (#1339)."
     },
     {
       "key": "POST <dynamic> api/templates/addorder.html#fetch(path)",
