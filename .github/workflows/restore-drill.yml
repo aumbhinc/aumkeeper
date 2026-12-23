@@ -135,11 +135,58 @@ jobs:
                  (SELECT sum(debit_cents) FROM accounting_lines) AS debits,
                  (SELECT sum(debit_cents) - sum(credit_cents) FROM accounting_lines) AS unbalanced_cents;
           SQL
-          sql_b64=$(base64 -w0 "$RUNNER_TEMP/totals.sql")
+          # Fingerprints of the schema, then counts of problems. The last one
+          # is tenant isolation: a record of one business that points at a
+          # record of another, over every pair of linked tables. A table
+          # without workspace_id (order lines, payroll lines) belongs to the
+          # business of the record it hangs on, so its owner is looked up.
+          cat > "$RUNNER_TEMP/checks.sql" <<'CHECKS'
+          WITH RECURSIVE fk AS (
+            SELECT f.oid AS id, f.conrelid AS child, f.confrelid AS parent,
+                   string_agg(format('p.%I = @.%I', pa.attname, ca.attname), ' AND ') COLLATE "default" AS link,
+                   bool_or(ca.attname = 'workspace_id' AND pa.attname = 'workspace_id') AS enforced,
+                   bool_and(ca.attnotnull) AS always
+            FROM pg_constraint f, unnest(f.conkey, f.confkey) AS k(child, parent),
+                 LATERAL (SELECT attname, attnotnull FROM pg_attribute WHERE attrelid = f.conrelid AND attnum = k.child) ca,
+                 LATERAL (SELECT attname FROM pg_attribute WHERE attrelid = f.confrelid AND attnum = k.parent) pa
+            WHERE f.contype = 'f' AND f.connamespace = 'public'::regnamespace
+            GROUP BY f.oid, f.conrelid, f.confrelid
+          ), path AS (
+            SELECT a.attrelid AS rel, '@.workspace_id'::text AS owner, 0 AS depth, true AS always, 0::oid AS via
+            FROM pg_attribute a JOIN pg_class c ON c.oid = a.attrelid
+            WHERE a.attname = 'workspace_id' AND NOT a.attisdropped AND c.relkind = 'r' AND c.relnamespace = 'public'::regnamespace
+            UNION ALL
+            SELECT fk.child, format('(SELECT %s FROM %s p%s WHERE %s)', replace(path.owner, '@', 'p' || path.depth), fk.parent::regclass, path.depth,
+                                    replace(fk.link, 'p.', 'p' || path.depth || '.')) COLLATE "default", path.depth + 1, fk.always AND path.always, fk.id
+            FROM path JOIN fk ON fk.parent = path.rel AND fk.child <> fk.parent
+            WHERE path.depth < 4 AND NOT EXISTS (SELECT 1 FROM pg_attribute a WHERE a.attrelid = fk.child AND a.attname = 'workspace_id' AND NOT a.attisdropped)
+          ), owned AS (
+            SELECT DISTINCT ON (rel) rel, owner, via FROM path ORDER BY rel, always DESC, depth, via
+          ), found AS (
+            SELECT (xpath('//n/text()', query_to_xml(format(
+                     'SELECT count(*) AS n FROM (SELECT %s AS mine, %s AS theirs FROM %s c JOIN %s p ON %s) x WHERE mine <> theirs',
+                     replace(o.owner, '@', 'c'), replace(q.owner, '@', 'p'), fk.child::regclass, fk.parent::regclass, replace(fk.link, '@', 'c')), false, true, '')))[1]::text::bigint AS n
+            FROM fk JOIN owned o ON o.rel = fk.child JOIN owned q ON q.rel = fk.parent
+            WHERE NOT fk.enforced AND fk.id <> o.via
+          )
+          SELECT (SELECT md5(string_agg(concat_ws(' ', table_name, column_name, data_type, is_nullable, column_default), ',' ORDER BY table_name, column_name))
+                    FROM information_schema.columns WHERE table_schema = 'public') AS columns,
+                 (SELECT md5(string_agg(conrelid::regclass || ' ' || conname || ' ' || pg_get_constraintdef(oid), ',' ORDER BY conrelid::regclass::text, conname))
+                    FROM pg_constraint WHERE connamespace = 'public'::regnamespace) AS constraints,
+                 (SELECT md5(string_agg(indexdef, ',' ORDER BY indexdef)) FROM pg_indexes WHERE schemaname = 'public') AS indexes,
+                 (SELECT md5(string_agg(version, ',' ORDER BY version)) FROM schema_migrations) AS migrations,
+                 (SELECT count(*) FROM pg_index WHERE NOT indisvalid) AS bad_indexes,
+                 (SELECT count(*) FROM pg_constraint WHERE NOT convalidated AND connamespace = 'public'::regnamespace) AS unchecked,
+                 (SELECT count(*) FROM (SELECT 1 FROM accounting_lines GROUP BY journal_id HAVING sum(debit_cents) <> sum(credit_cents)) j) AS unbalanced,
+                 (SELECT count(*) FROM found) AS links,
+                 (SELECT coalesce(sum(n), 0) FROM found) AS crossed;
+          CHECKS
+          for q in totals checks; do
+          sql_b64=$(base64 -w0 "$RUNNER_TEMP/$q.sql")
           # The password goes in PGPASSWORD, never in a URL or an argument, and
           # nothing the database machine says is printed: psql's messages can
           # quote what they were given. Problems come back as fixed words.
-          cat > "$RUNNER_TEMP/remote.sh" <<REMOTE
+          cat > "$RUNNER_TEMP/$q.remote.sh" <<REMOTE
           if [ -z "\${OPERATOR_PASSWORD:-}" ]; then echo DRILL_NO_PASSWORD; exit 0; fi
           export PGPASSWORD="\$OPERATOR_PASSWORD" PGHOST=localhost PGPORT=5433 PGUSER=postgres PGCONNECT_TIMEOUT=10
           export PGOPTIONS='-c default_transaction_read_only=on -c lock_timeout=5s -c statement_timeout=60s'
@@ -149,15 +196,22 @@ jobs:
           export PGDATABASE="\$db"
           echo $sql_b64 | base64 -d | psql -XAtq -F'|' -v ON_ERROR_STOP=1 -f - 2>/dev/null || echo DRILL_QUERY_FAILED
           REMOTE
+          done
           cat > "$RUNNER_TEMP/totals.sh" <<'LOCAL'
           #!/usr/bin/env bash
-          # Usage: totals.sh APP OUTFILE. Writes one line of counts and sums.
+          # Usage: totals.sh or checks.sh APP OUTFILE. Writes one line: counts
+          # and sums, or four fingerprints and five counts.
           set -uo pipefail
-          app=$1 out=$2
-          b64=$(base64 -w0 "$RUNNER_TEMP/remote.sh")
+          app=$1 out=$2 what=$(basename "$0" .sh)
+          b64=$(base64 -w0 "$RUNNER_TEMP/$what.remote.sh")
           said=$(flyctl ssh console -a "$app" -C "sh -c 'echo $b64 | base64 -d | sh'" 2>/dev/null | tr -d '\r')
-          # Accept only a migration version followed by 14 numbers or blanks.
-          raw=$(grep -E '^[0-9]{6,}_[a-z0-9_]+(\|-?[0-9]*(\.[0-9]+)?){14}$' <<< "$said" | tail -1)
+          # Accept only a migration version followed by 14 numbers or blanks,
+          # or fingerprints and counts.
+          if [ "$what" = checks ]; then
+            raw=$(grep -E '^([0-9a-f]{32}\|){4}[0-9]+(\|[0-9]+){4}$' <<< "$said" | tail -1)
+          else
+            raw=$(grep -E '^[0-9]{6,}_[a-z0-9_]+(\|-?[0-9]*(\.[0-9]+)?){14}$' <<< "$said" | tail -1)
+          fi
           if [ -n "$raw" ]; then
             printf '%s\n' "$raw" > "$out"
             exit 0
@@ -166,13 +220,14 @@ jobs:
             (*DRILL_NO_PASSWORD*) why="OPERATOR_PASSWORD is not visible over ssh on that machine" ;;
             (*DRILL_NO_LOGIN*) why="the database refused the login or is not up yet" ;;
             (*DRILL_NOT_ONE_DATABASE*) why="the machine does not hold exactly one app database" ;;
-            (*DRILL_QUERY_FAILED*) why="the totals query failed or timed out" ;;
+            (*DRILL_QUERY_FAILED*) why="the query failed or timed out" ;;
             (*) why="the ssh session could not be opened (token, app or machine)" ;;
           esac
-          echo "::${LEVEL:-error}::Could not read totals from $app: $why."
+          echo "::${LEVEL:-error}::Could not read $what from $app: $why."
           exit 1
           LOCAL
-          chmod +x "$RUNNER_TEMP/totals.sh"
+          cp "$RUNNER_TEMP/totals.sh" "$RUNNER_TEMP/checks.sh"
+          chmod +x "$RUNNER_TEMP/totals.sh" "$RUNNER_TEMP/checks.sh"
 
       # Read before the snapshot is asked for and again once it exists, so the
       # snapshot's own totals lie between the two.
@@ -181,6 +236,7 @@ jobs:
         run: |
           set -euo pipefail
           "$RUNNER_TEMP/totals.sh" "$SOURCE_APP" "$RUNNER_TEMP/prod.txt"
+          "$RUNNER_TEMP/checks.sh" "$SOURCE_APP" "$RUNNER_TEMP/prod-checks.txt"
 
       - name: "Step 1: fresh snapshot of the database volume"
         id: snapshot
@@ -311,6 +367,42 @@ jobs:
             exit 1
           fi
 
+      - name: "Step 4b: schema, integrity and tenant isolation on the drill copy"
+        # Also after a difference in step 4, so one run gives all the evidence,
+        # but not after a cancel: cleanup then has only minutes.
+        if: ${{ !cancelled() && inputs.mode == 'full' && steps.restore.outcome == 'success' }}
+        timeout-minutes: 5
+        run: |
+          set -euo pipefail
+          "$RUNNER_TEMP/checks.sh" "$DRILL_APP" "$RUNNER_TEMP/drill-checks.txt"
+          IFS='|' read -r -a a < "$RUNNER_TEMP/prod-checks.txt"
+          IFS='|' read -r -a b < "$RUNNER_TEMP/drill-checks.txt"
+          bad=0
+          row() { # LABEL COMMAND...: says pass or FAIL, never a figure
+            local label=$1 mark=pass
+            shift
+            if ! "$@"; then mark=FAIL; bad=$((bad+1)); fi
+            echo "| $label | $mark |" >> "$GITHUB_STEP_SUMMARY"
+          }
+          {
+            echo
+            echo "| Check of the restored copy | Result |"
+            echo "|---|---|"
+          } >> "$GITHUB_STEP_SUMMARY"
+          row "Columns are the same as in production" test "${a[0]}" = "${b[0]}"
+          row "Constraints are the same as in production" test "${a[1]}" = "${b[1]}"
+          row "Indexes are the same as in production" test "${a[2]}" = "${b[2]}"
+          row "Migrations are the same as in production" test "${a[3]}" = "${b[3]}"
+          row "Every index is usable" test "${b[4]}" = 0
+          row "Every constraint is checked" test "${b[5]}" = 0
+          row "Every journal balances" test "${b[6]}" = 0
+          row "Tenant isolation was checked over linked tables" test "${b[7]}" -ge 50
+          row "Links between records stay inside one business" test "${b[8]}" = 0
+          if [ "$bad" -gt 0 ]; then
+            echo "::error::$bad integrity checks failed on the restored copy. It must not serve customers."
+            exit 1
+          fi
+
       - name: Production totals (check mode)
         if: inputs.mode == 'check'
         env:
@@ -318,8 +410,12 @@ jobs:
         run: |
           set -euo pipefail
           IFS='|' read -r -a p < "$RUNNER_TEMP/prod.txt"
+          IFS='|' read -r -a c < "$RUNNER_TEMP/prod-checks.txt"
           {
-            echo "- Production totals were read. They are not shown, because this page is public."
+            echo "- Production totals and integrity checks were read. They are not shown, because this page is public."
+            if [ "${c[7]}" -ge 50 ] && [ "${c[8]}" = 0 ]; then echo "- Links between records: pass"; else echo "- Links between records: **FAIL**"; fi
+            if [ "${c[4]}" = 0 ] && [ "${c[5]}" = 0 ]; then echo "- Indexes and constraints: pass"; else echo "- Indexes and constraints: **FAIL**"; fi
+            if [ "${c[6]}" = 0 ]; then echo "- Every journal balances: pass"; else echo "- Every journal balances: **FAIL**"; fi
             case "${p[14]:-}" in ("" | 0) echo "- The ledger balances.";; (*) echo "- **The ledger does not balance.**";; esac
             echo
             echo "Check mode created nothing. Latest snapshots:"
@@ -327,6 +423,11 @@ jobs:
           flyctl volumes snapshots list "$VOLUME" -a "$SOURCE_APP" --json \
             | jq -r '.[] | "- `\(.id // .ID)` \(.created_at // .CreatedAt) \(.status // .Status)"' \
             | tail -5 >> "$GITHUB_STEP_SUMMARY"
+          # Red, so that nobody has to spot it in the summary.
+          if grep -qF '**' "$GITHUB_STEP_SUMMARY"; then
+            echo "::error::Production needs a look before a full run. See the summary."
+            exit 1
+          fi
 
       - name: "Step 7: destroy the drill app"
         if: always() && inputs.mode == 'full' && steps.preflight.outputs.clear == 'true'
