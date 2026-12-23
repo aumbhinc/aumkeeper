@@ -33,7 +33,7 @@ Only the founder does this. The key goes from the Claude Console to Fly and nowh
 1. **Make a key that can do little harm.** In the [Claude Console](https://platform.claude.com/settings/workspaces) create a workspace named `aumkeeper-staging`. On its **Spend limits** tab set a low monthly limit, such as $20, and an alert. Create one key inside that workspace. Never use production's key.
 2. **Hand it to staging without leaving a copy.** In a terminal signed in to Fly, paste this **one line** and press Enter. **Only when it says `Staging key:`**, paste the key and press Enter. Nothing is shown, and the key is in neither the command history nor the process list:
    ```sh
-   printf 'Staging key: ' && read -rs K && echo && printf 'ANTHROPIC_API_KEY=%s\n' "$K" | fly secrets import -a aumkeeper-staging; unset K
+   K=; until [ -n "$K" ]; do printf 'Staging key: '; read -rs K; echo; done; printf 'ANTHROPIC_API_KEY=%s\n' "$K" | fly secrets import -a aumkeeper-staging; unset K
    ```
    If the key ever shows on the screen, disable it in the Console and start again.
    Check that the command says `aumkeeper-staging`, never `aumkeeper`. The staging app restarts by itself.
@@ -48,7 +48,7 @@ Only the founder does this. The key goes from the Claude Console to Fly and nowh
 
 **To measure menu reading** before #1103 is on staging, run `cmd/menueval` on your own computer (Go needed), giving it the same key in the same way, as one line:
 ```sh
-printf 'Staging key: ' && read -rs K && echo && ANTHROPIC_API_KEY="$K" go run ./cmd/menueval cmd/menueval/testdata/*.json; unset K
+K=; until [ -n "$K" ]; do printf 'Staging key: '; read -rs K; echo; done; ANTHROPIC_API_KEY="$K" go run ./cmd/menueval cmd/menueval/testdata/*.json; unset K
 ```
 It prints products and prices right, seconds and cost for each menu, and nothing about the key.
 
