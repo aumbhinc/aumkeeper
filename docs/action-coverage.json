@@ -1417,7 +1417,7 @@
     {
       "key": "POST /staffs/import/commit",
       "surface": "form",
-      "route": "/staffs/import/commit",
+      "route": "POST /staffs/import/commit",
       "job": "team-operations",
       "service": "services.StaffService",
       "permission": "owner-admin",
