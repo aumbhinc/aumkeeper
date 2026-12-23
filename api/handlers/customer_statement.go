@@ -8,6 +8,7 @@ import (
 	"strings"
 	"time"
 
+	"aumkeeper/internal/config"
 	"aumkeeper/internal/domain"
 	"aumkeeper/internal/render"
 	"aumkeeper/internal/repository"
@@ -44,7 +45,7 @@ func (h *CustomersHandler) statement(w http.ResponseWriter, r *http.Request, c d
 		http.Error(w, "Statements are unavailable right now.", http.StatusServiceUnavailable)
 		return
 	}
-	loc := h.StatementLoc
+	loc := config.BusinessLocation(r.Context(), h.StatementLoc)
 	today := time.Now().In(loc)
 	today = time.Date(today.Year(), today.Month(), today.Day(), 0, 0, 0, 0, time.UTC)
 	from, to := today.AddDate(0, 0, -89), today

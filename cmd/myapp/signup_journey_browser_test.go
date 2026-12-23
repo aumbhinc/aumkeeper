@@ -289,7 +289,7 @@ func TestSignupToFirstReceiptInBrowser(t *testing.T) {
 	if published != 0 {
 		t.Errorf("%d products listed online; a register product must not be published unasked", published)
 	}
-	if strings.Contains(dashboard, "Make your first sale") {
+	if strings.Contains(dashboard, "Record your first sale") {
 		t.Error("dashboard still offers the first sale after it was made")
 	}
 	if !strings.Contains(dashboard, "$12.00") {

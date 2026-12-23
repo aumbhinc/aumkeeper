@@ -152,8 +152,8 @@ func TestFirstSaleJourneyInBrowser(t *testing.T) {
 		chromedp.Navigate(base+"/dashboard"),
 		chromedp.WaitVisible(firstSale, chromedp.ByQuery),
 	)
-	if href, label := attr(firstSale, "href"), text(firstSale); href != "/addorder" || label != "Make your first sale" {
-		t.Fatalf("dashboard after the first product: %q -> %q, want Make your first sale -> /addorder", label, href)
+	if href, label := attr(firstSale, "href"), text(firstSale); href != "/addorder" || label != "Record your first sale" {
+		t.Fatalf("dashboard after the first product: %q -> %q, want Record your first sale -> /addorder", label, href)
 	}
 	if n := count(`SELECT count(*) FROM orders WHERE workspace_id = $1`); n != 0 {
 		t.Fatalf("%d orders before the sale, want 0", n)

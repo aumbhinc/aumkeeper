@@ -438,7 +438,9 @@ func (r *PickupWorkflowRepository) Transition(ctx context.Context, workspaceID, 
 		if a.ReversePayments {
 			day := a.BusinessDay
 			if day.IsZero() {
-				day = now
+				if day, err = businessDay(ctx, tx, workspaceID, now); err != nil {
+					return PickupResult{}, err
+				}
 			}
 			reverse = &invoiceReversal{Day: time.Date(day.Year(), day.Month(), day.Day(), 0, 0, 0, 0, time.UTC), ActorID: a.Actor.ID}
 		}
