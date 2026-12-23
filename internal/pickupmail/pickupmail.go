@@ -1,6 +1,7 @@
 // Package pickupmail delivers the emails recorded for online pickup orders
-// (#529). Each email is written from the order's state when it is sent, so
-// a "ready" email for an order cancelled in the meantime is dropped.
+// (#529), and the owner's alerts about new quote requests (#1311), which
+// use the same queue. Each email is written from the order's state when it
+// is sent, so a "ready" email for an order cancelled in the meantime is dropped.
 // Temporary failures are retried with backoff; an email whose outcome is
 // unknown is never sent again automatically, and staff see it instead.
 package pickupmail
@@ -19,6 +20,8 @@ import (
 	"aumkeeper/internal/domain"
 	"aumkeeper/internal/mail"
 	"aumkeeper/internal/repository"
+
+	"github.com/jackc/pgx/v5/pgconn"
 )
 
 // SendTimeout bounds one email, so a slow mail server can't hold a
@@ -102,6 +105,12 @@ func Compose(m repository.PickupMail, baseURL, statusURL string) (mail.Message, 
 	}
 
 	switch m.Event {
+	case repository.PickupEventQuoteReceived:
+		// Only the verified owner sign-in email, looked up at send time.
+		if m.Recipient == "" {
+			return mail.Message{}, false
+		}
+		return ComposeQuoteAlert(m.Recipient, base), true
 	case repository.PickupEventStoreReceived:
 		// No verified owner email: send nothing rather than guess (#1281).
 		if cancelled || m.Recipient == "" {
@@ -164,6 +173,41 @@ func Compose(m repository.PickupMail, baseURL, statusURL string) (mail.Message, 
 	return mail.Message{}, false
 }
 
+// ComposeQuoteAlert is the owner's email about a new quote request (privacy
+// hold on #1221): a fixed subject and a link to the signed-in inbox, with no
+// customer name, contact details, message or Reply-To. The owner replies
+// from the inbox, which shows how the customer asked to be reached.
+func ComposeQuoteAlert(to, baseURL string) mail.Message {
+	body := "A customer sent a quote request through your online store.\n\n" +
+		"Sign in to read it and reply:\n" + strings.TrimRight(baseURL, "/") + "/online-store/inquiries\n\n" +
+		"Nothing was ordered or charged.\n"
+	return mail.Message{To: to, Subject: "New quote request", Body: body}
+}
+
+// subject names what an email is about in logs: ids only.
+func subject(m repository.PickupMail) string {
+	if m.Event == repository.PickupEventQuoteReceived {
+		return fmt.Sprintf("quote request %d", m.InquiryID)
+	}
+	return fmt.Sprintf("pickup order %d", m.OrderID)
+}
+
+// errKind describes an error for a log line without its text, which could
+// carry an address or other data: its type, plus the SQLSTATE for a
+// database error.
+func errKind(err error) string {
+	var pg *pgconn.PgError
+	switch {
+	case errors.Is(err, context.DeadlineExceeded):
+		return "timeout"
+	case errors.Is(err, context.Canceled):
+		return "canceled"
+	case errors.As(err, &pg):
+		return "database error " + pg.Code
+	}
+	return fmt.Sprintf("%T", err)
+}
+
 // Deliver sends one claimed email and records the outcome.
 func Deliver(ctx context.Context, db repository.CommerceDB, mailer mail.Mailer, baseURL string, m repository.PickupMail, statusURL string, now func() time.Time) repository.PickupMailOutcome {
 	ctx = context.WithoutCancel(ctx)
@@ -181,12 +225,12 @@ func Deliver(ctx context.Context, db repository.CommerceDB, mailer mail.Mailer, 
 	}
 	if out.Status != repository.PickupMailAccepted && out.Status != repository.PickupMailSuppressed {
 		// Never log the address or the message: only what and why.
-		log.Printf("pickup order %d: %s email %s (%s, attempt %d)", m.OrderID, m.Event, out.Status, out.Reason, m.Attempts)
+		log.Printf("%s: %s email %s (%s, attempt %d)", subject(m), m.Event, out.Status, out.Reason, m.Attempts)
 	}
 	saveCtx, cancel := context.WithTimeout(ctx, SendTimeout)
 	defer cancel()
 	if err := repository.FinishPickupMail(saveCtx, db, m, out, now()); err != nil {
-		log.Printf("pickup order %d: could not record %s email outcome: %v", m.OrderID, m.Event, err)
+		log.Printf("%s: could not record %s email outcome (%s)", subject(m), m.Event, errKind(err))
 	}
 	return out
 }
@@ -207,7 +251,26 @@ func DeliverNow(ctx context.Context, db repository.CommerceDB, mailer mail.Maile
 	return Deliver(ctx, db, mailer, baseURL, m, statusURL, time.Now), true
 }
 
-// Sender retries queued pickup emails. Every machine may run one.
+// DeliverQuoteAlertNow makes the first attempt at a new quote request's
+// owner alert, for the request that queued it. A failed attempt stays
+// queued and the Sender retries it; one interrupted mid-send is never sent
+// again automatically. ok is false when there was nothing to send.
+func DeliverQuoteAlertNow(ctx context.Context, db repository.CommerceDB, mailer mail.Mailer, baseURL string, workspaceID int, inquiryID int64) (repository.PickupMailOutcome, bool) {
+	claimCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), SendTimeout)
+	m, err := repository.ClaimQuoteAlert(claimCtx, db, workspaceID, inquiryID, time.Now())
+	cancel()
+	if err != nil {
+		if !errors.Is(err, repository.ErrNotFound) {
+			// The reason, never the address or the request.
+			log.Printf("quote request %d: claim owner alert failed workspace=%d (%s)", inquiryID, workspaceID, errKind(err))
+		}
+		return repository.PickupMailOutcome{}, false
+	}
+	return Deliver(ctx, db, mailer, baseURL, m, "", time.Now), true
+}
+
+// Sender retries queued pickup emails and quote request alerts. Every
+// machine may run one.
 type Sender struct {
 	DB      repository.CommerceDB
 	Mail    mail.Mailer

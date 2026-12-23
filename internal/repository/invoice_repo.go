@@ -95,8 +95,23 @@ func (r *invoiceRepository) Create(ctx context.Context, workspaceID, orderID int
 		return domain.Invoice{}, ErrOrderCancelled
 	}
 
+	inv, err := issueInvoiceTx(ctx, tx, workspaceID, orderID, issue, due, 0)
+	if err != nil {
+		return domain.Invoice{}, err
+	}
+	if err := tx.Commit(ctx); err != nil {
+		return domain.Invoice{}, fmt.Errorf("commit: %w", err)
+	}
+	return inv, nil
+}
+
+// issueInvoiceTx inserts an unpaid invoice for the order's total with the
+// next number and posts its issue journals, inside tx. The caller holds the
+// workspace lock (numbering) and the order lock. ErrDuplicate if the order
+// already has an invoice.
+func issueInvoiceTx(ctx context.Context, tx pgx.Tx, workspaceID, orderID int, issue, due time.Time, actorID int) (domain.Invoice, error) {
 	inv := domain.Invoice{WorkspaceID: workspaceID, OrderID: orderID, IssueDate: issue, DueDate: due, Status: domain.InvoiceStatusUnpaid}
-	err = tx.QueryRow(ctx, `
+	err := tx.QueryRow(ctx, `
 		INSERT INTO invoices (workspace_id, number, order_id, issue_date, due_date, amount, status)
 		SELECT $1, (SELECT COALESCE(MAX(number), 0) + 1 FROM invoices WHERE workspace_id = $1),
 		       o.id, $3, $4, o.total, 'unpaid'
@@ -111,12 +126,8 @@ func (r *invoiceRepository) Create(ctx context.Context, workspaceID, orderID int
 		}
 		return domain.Invoice{}, fmt.Errorf("insert invoice: %w", err)
 	}
-
-	if err := postInvoiceIssue(ctx, tx, workspaceID, inv.ID, 0); err != nil {
+	if err := postInvoiceIssue(ctx, tx, workspaceID, inv.ID, actorID); err != nil {
 		return domain.Invoice{}, err
-	}
-	if err := tx.Commit(ctx); err != nil {
-		return domain.Invoice{}, fmt.Errorf("commit: %w", err)
 	}
 	return inv, nil
 }
