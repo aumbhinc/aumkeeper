@@ -196,6 +196,8 @@ func TestReadCSVStrayQuotes(t *testing.T) {
 		"name,price\n\"Tea,1\nMug,2\n":                                `1:["name" "price"] 2:["\"Tea" "1"] 3:["Mug" "2"]`,
 		"name,size\nPlate,12\"\n\"Pipe 3\"\"\",\"two\nlines\"\nEnd,1": `1:["name" "size"] 2:["Plate" "12\""] 3:["Pipe 3\"" "two\nlines"] 5:["End" "1"]`,
 		"name,price\rTea,1\rMug,2\r":                                  `1:["name" "price"] 2:["Tea" "1"] 3:["Mug" "2"]`,
+		"name,price\rTea,1\r\n":                                       `1:["name" "price"] 2:["Tea" "1"]`,
+		"name,price\n\"Mug\" ,1\n":                                    `1:["name" "price"] 2:["Mug" "1"]`,
 		"name,price\r\nTea,1\r\n":                                     `1:["name" "price"] 2:["Tea" "1"]`,
 	} {
 		rows, err := one([]byte(src))

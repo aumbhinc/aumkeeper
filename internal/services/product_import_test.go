@@ -232,6 +232,13 @@ func TestImportRefusesShiftedRows(t *testing.T) {
 		"name,price,stock\nTV,$1,250.00,5\nTea,2,1\n":                                              {moved, "Tea 2 1"},
 		"name,cost,price,stock\nTV,1,100,1,250,5\nTea,1,2,1\n":                                     {moved, "Tea 2 1"},
 		"name,brand,cost,price,stock\nTea, green,,1,3,5\nMug,,1,3,5\nCup, big,,1,3,\nPan,,1,4,5\n": {moved, "Mug 3 5", moved, "Pan 4 5"},
+		"name,price,stock,notes\nTV,$1,250.00,5\nTea,2.99,7\nMug,3,1\n":                            {moved, "Tea 2.99 7", "Mug 3 1"},
+		"name,price,stock,notes\nTV,1,250,5\nTea,2.99,7\nMug,3,1\n":                                {moved, "Tea 2.99 7", "Mug 3 1"},
+		"name,price,stock,notes\nTV,1,250\nTea,2.99,7,good\nMug,3,100,x\n":                         {"TV 1 250", "Tea 2.99 7", "Mug 3 100"},
+		"name,price,stock\n\"Big Mug,3,5\nTea,2,1\nPlate 12\",4,9\nEnd,1,1\n": {
+			"error: This value holds several lines of the file, so the products on them are missing", "End 1 1"},
+		"name,price,description\nTea,2,\"Soft, warm\nand green, too\"\n": {"Tea 2 0"},
+		"name,price,stock\nGum,$1,100\nTea,$2,250\n": {"Gum 1 100", "Tea 2 250"},
 		// Every line ends with a separator, or some lines are short.
 		"name,price,stock\nTea,2,1,\nMug,3,4,\nCup,5\n": {"Tea 2 1", "Mug 3 4", "Cup 5 0"},
 		"name,price,stock,\nTea,2,1,\nMug,3,4,\n":       {"Tea 2 1", "Mug 3 4"},
@@ -246,9 +253,9 @@ func TestImportRefusesShiftedRows(t *testing.T) {
 }
 
 func TestImportLeavesOutTotalsAndSections(t *testing.T) {
-	got := planned(t, "Item list\nName,UPC,Price,On Hand\nDRINKS\nCola,111,2,4\nTotal cereal,222,5,3\nSubtotal,,7,7\nGrand Total:,,7,7\nTotal for Drinks,,7,7\nTotally Nuts,,3,1\n")
+	got := planned(t, "Item list\nName,UPC,Price,On Hand\nDRINKS\nCola,111,2,4\nTotal cereal,222,5,3\nSubtotal,,7,7\nGrand Total:,,7,7\nTotal for Drinks,,7,7\nDrinks Total,,7,7\nTotal: 30,,7,7\nGrand Total (USD),,7,7\nTotally Nuts,,3,1\n")
 	const total, section = "skip: This looks like a total, not a product", "skip: This row has only a name, like the title of a section"
-	if want := []string{section, "Cola 2 4", "Total cereal 5 3", total, total, total, "Totally Nuts 3 1"}; !slices.Equal(got, want) {
+	if want := []string{section, "Cola 2 4", "Total cereal 5 3", total, total, total, total, total, total, "Totally Nuts 3 1"}; !slices.Equal(got, want) {
 		t.Errorf("got  %q\nwant %q", got, want)
 	}
 }

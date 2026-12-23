@@ -118,11 +118,7 @@ func decodeText(src []byte) (string, error) {
 // swallows the rows that follow.
 func readCSV(text string) ([]Row, error) {
 	// Old Mac files end lines with a carriage return alone.
-	if strings.Contains(text, "\n") {
-		text = strings.ReplaceAll(text, "\r\n", "\n")
-	} else {
-		text = strings.ReplaceAll(text, "\r", "\n")
-	}
+	text = strings.NewReplacer("\r\n", "\n", "\r", "\n").Replace(text)
 	comma := byte(sniffDelimiter(text))
 	var out []Row
 	size, line, effort := 0, 1, 20*len(text)+1000
@@ -188,8 +184,12 @@ func csvValue(s string, comma byte) (value string, n, tried int) {
 				i++
 				continue
 			}
-			if i == len(s) || s[i] == comma || s[i] == '\n' {
-				return b.String(), i, tried
+			end := i
+			for end < len(s) && s[end] == ' ' {
+				end++
+			}
+			if tried = end; end == len(s) || s[end] == comma || s[end] == '\n' {
+				return b.String(), end, tried
 			}
 			break // more text after the mark: not a quoted value
 		}

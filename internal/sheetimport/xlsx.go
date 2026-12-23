@@ -16,7 +16,7 @@ const (
 	maxXLSX       = 64 << 20  // bytes of XML read from one workbook, uncompressed
 	maxXLSXPiece  = 256 << 10 // bytes from the start of one tag to the next
 	maxXLSXDepth  = 64        // tags inside each other
-	maxXLSXSheets = 10        // worksheets looked at for one with text
+	maxXLSXSheets = 10        // worksheets with text that are read
 )
 
 var errSheetList = unreadable("the Excel file's list of sheets could not be read. Open it in Excel, save it again and upload the new file")
@@ -54,8 +54,8 @@ func readXLSX(src []byte) ([]Sheet, error) {
 	// fit; a later one that doesn't is only named.
 	var out []Sheet
 	size, rows := 0, 0
-	for n, s := range sheets {
-		if n >= maxXLSXSheets {
+	for _, s := range sheets {
+		if len(out) >= maxXLSXSheets {
 			out = append(out, Sheet{Name: s.name})
 			continue
 		}

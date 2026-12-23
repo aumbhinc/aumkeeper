@@ -80,7 +80,7 @@ type importHeading struct {
 
 // perCase marks a heading about a case or pack, not one unit.
 var (
-	perCase   = regexp.MustCompile(`(?i)\b(?:cases?|cs|cartons?|ctn|packs?|packages?|pkg|pk|sleeves?|trays?|crates?|bundles?|rolls?|bags?|dozen|dz|box|boxes|pallets?)\b`)
+	perCase   = regexp.MustCompile(`(?i)\b(?:cases?|cs|cartons?|ctn|packs?|packages?|pkg|pk|sleeves?|trays?|crates?|bundles?|rolls?|bags?|dozen|dz|box|boxes|pallets?|per\s+\d+)\b`)
 	bracketed = regexp.MustCompile(`[(\[][^)\]]*`)
 	anyNumber = regexp.MustCompile(`\d+`)
 )
@@ -225,6 +225,11 @@ func readImport(rows []sheetimport.Row, m ImportMapping) (out importReading, ok 
 		}
 		t.body = append(t.body, rec)
 		t.lines = append(t.lines, r.Line)
+		for _, f := range []string{"name", "sku", "barcode", "price", "cost", "stock"} {
+			if swallowedLine.MatchString(rec[t.cols[f]]) {
+				t.refused[n] = "This value holds several lines of the file, so the products on them are missing. Look for a quotation mark that is opened and not closed, or save the list as an Excel file."
+			}
+		}
 		if shifted[n] {
 			t.refused[n] = "This row has more values than there are headings, so they may be in the wrong columns. A comma inside a name or price does this. Put quotation marks around that value, or save the list as an Excel file."
 		}
@@ -255,7 +260,13 @@ func readImport(rows []sheetimport.Row, m ImportMapping) (out importReading, ok 
 var (
 	// vendorFigure is a Shopify or Square heading over an amount or count.
 	vendorFigure = regexp.MustCompile(`(?i)price|cost|quantity|\bqty\b`)
-	totalRow     = regexp.MustCompile(`(?i)^(?:(?:grand|sub|report|store|department|dept|category|page)[ -]?)*totals?(?: (?:for|of|items?|units?|qty|quantity|products?)\b.*)?\s*:?$`)
+	// swallowedLine is a line break followed by a line with separators.
+	swallowedLine = regexp.MustCompile(`\n[^\n]*[,;\t]`)
+	// "$1" and "250.00" side by side are "$1,250.00" cut in two, and so are
+	// "1" and "250" in a row with a value too many.
+	cutDollars, cutRest = regexp.MustCompile(`^\$\s?\d{1,3}$`), regexp.MustCompile(`^\d{3}(?:\.\d+)?$`)
+	cutPlain            = regexp.MustCompile(`^\$?\s?\d{1,3}$`)
+	totalRow            = regexp.MustCompile(`(?i)^(?:(?:(?:grand|sub|report|store|department|dept|category|page)[ -]?)*totals?(?: (?:for|of|items?|units?|qty|quantity|products?)\b.*|\s*[:(].*)?|.*\btotals?\s*:?)$`)
 )
 
 func filledCells(r sheetimport.Row) (n int) {
@@ -269,7 +280,7 @@ func filledCells(r sheetimport.Row) (n int) {
 
 // shiftedRows finds the rows of a CSV file, by position below the header,
 // that have more values than the headings, or than most rows when there are
-// none. A separator at the end of every line is common and adds none.
+// none, or an amount that its own comma cut in two. A separator at the end of every line is common and adds none.
 func shiftedRows(rows []sheetimport.Row, header int) map[int]bool {
 	body := rows[header+1:]
 	seen := map[int]int{}
@@ -283,13 +294,30 @@ func shiftedRows(rows []sheetimport.Row, header int) map[int]bool {
 	if header >= 0 {
 		allowed, named = rows[header].Width, len(rows[header].Cells)
 	}
+	filled := map[int]int{}
+	most := 0
+	for _, r := range body {
+		if n := len(r.Cells); r.Width > 0 {
+			if filled[n]++; filled[n] > filled[most] || filled[n] == filled[most] && n < most {
+				most = n
+			}
+		}
+	}
+	cut := func(r sheetimport.Row) bool {
+		for i := 1; i < len(r.Cells); i++ {
+			if cutRest.MatchString(r.Cells[i]) && (cutDollars.MatchString(r.Cells[i-1]) && strings.Contains(r.Cells[i], ".") || len(r.Cells) > most && cutPlain.MatchString(r.Cells[i-1])) {
+				return true
+			}
+		}
+		return false
+	}
 	out := map[int]bool{}
 	for n, r := range body {
 		switch {
 		case r.Width == 0: // a workbook's cells can't move
 		case header >= 0 && len(r.Cells) > max(named, allowed):
 			out[n] = true
-		case r.Width > allowed && r.Width != usual:
+		case r.Width > allowed && r.Width != usual, cut(r):
 			out[n] = true
 		}
 	}
@@ -491,18 +519,21 @@ func (t *importTable) tidyValues() {
 			t.notes = append(t.notes, fmt.Sprintf("%d %s", n, plural(n, one, many)))
 		}
 	}
+	blanked := 0
 	for f := range t.cols {
 		switch f {
 		case "price", "cost", "stock": // refused below, never read as zero
 		default:
 			edit(f, func(v string) string {
 				if sheetError.MatchString(v) {
+					blanked++
 					return ""
 				}
 				return v
 			})
 		}
 	}
+	note(blanked, "value is an error in your file, such as #REF!. It is left blank.", "values are errors in your file, such as #REF!. They are left blank.")
 	// Which mark the file uses for decimals is decided over all its figures:
 	// a column of whole stock counts can't show it alone.
 	commas, dots := 0, 0
@@ -560,7 +591,7 @@ func (t *importTable) tidyValues() {
 	}
 	note(count("price", func(v string) bool { return v == "" }), "product has no price in your file. Its price will be 0.", "products have no price in your file. Their price will be 0.")
 	for _, f := range []string{"cost", "stock"} { // blank ones, when the file has the column
-		if n := count(f, func(v string) bool { return v == "" }); n < len(t.body) {
+		if n := count(f, func(v string) bool { return v == "" }); n < count(f, func(string) bool { return true }) {
 			note(n, "product has no "+f+" in your file. It will be 0.", "products have no "+f+" in your file. It will be 0.")
 		}
 	}
