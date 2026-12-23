@@ -217,8 +217,8 @@ func fillReview(v *render.ImportFileView, review services.ImportReview) {
 		}
 		v.Ignored = append(v.Ignored, short(name, 60))
 	}
+	v.Sheet = short(review.Sheet, 40)
 	if len(review.OtherSheets) > 0 {
-		v.Sheet = short(review.Sheet, 40)
 		for _, n := range review.OtherSheets[:min(len(review.OtherSheets), 20)] {
 			v.OtherSheets = append(v.OtherSheets, short(n, 40))
 		}

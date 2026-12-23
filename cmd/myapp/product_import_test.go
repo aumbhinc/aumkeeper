@@ -96,6 +96,11 @@ func TestImportWorkbookThroughThePages(t *testing.T) {
 	}
 	page := owner.page(at)
 	wants(page, "5 products to add", "1 skipped", "1 to fix", "Cola 20 oz", "012000001291", "items &lt;b&gt;.xlsx", "Case Cost", "Nothing has been added yet", "worth $")
+	const compare = "with your own list"
+	if strings.Contains(page, compare) {
+		t.Error("cells can't move in a workbook")
+	}
+	wants(owner.page(upload(owner, "list.csv", []byte("name,price,stock\nTea,2,5\nMug,3,4\n")).Header().Get("Location")), "2 products to add", compare)
 	if n := len(owner.page("/products")); n == 0 || strings.Contains(owner.page("/products"), "Cola 20 oz") {
 		t.Error("products were added before the owner approved")
 	}
