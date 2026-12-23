@@ -25,6 +25,7 @@ import (
 
 	"github.com/jackc/pgx/v5"
 
+	"aumkeeper/internal/httpsec"
 	"aumkeeper/internal/mail"
 	"aumkeeper/internal/pickupmail"
 	"aumkeeper/internal/render"
@@ -276,7 +277,9 @@ func NewServiceInquiriesHandler(db repository.CommerceDB, loc *time.Location) ht
 			return
 		}
 		if r.Method == http.MethodPost {
-			if r.Header.Get("Sec-Fetch-Site") != "same-origin" {
+			// The site-wide rule, which also accepts browsers that send only
+			// Origin, such as Safari before 16.4 (#144, #1347).
+			if !httpsec.IsSameOrigin(r) {
 				http.Error(w, "Invalid request origin", http.StatusForbidden)
 				return
 			}
