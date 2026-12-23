@@ -16,6 +16,7 @@ import (
 	"golang.org/x/image/draw"
 
 	"aumkeeper/internal/brand"
+	"aumkeeper/internal/currency"
 	"aumkeeper/internal/domain"
 	"aumkeeper/internal/mail"
 	"aumkeeper/internal/repository"
@@ -51,6 +52,9 @@ type CatalogOptions struct {
 	ShowStock bool   // print stock on hand
 	// IncludeOutOfStock keeps products with no stock.
 	IncludeOutOfStock bool
+	// Locale is the business's, from its workspace: it sets the currency
+	// prices are printed in and the paper size.
+	Locale currency.Locale
 }
 
 // CatalogService builds product catalogs as PDFs and emails them.
@@ -265,7 +269,8 @@ func shrinkJPEG(data []byte, side int) ([]byte, error) {
 
 // renderCatalog lays out the products two per row, three rows per page.
 func renderCatalog(business string, opts CatalogOptions, items []domain.Product, pictures map[int][]byte, today time.Time) ([]byte, error) {
-	pdf := fpdf.New("P", "mm", "Letter", "")
+	pdf := fpdf.New("P", "mm", paperSize(opts.Locale.Country), "")
+	cur := currency.For(opts.Locale.Currency)
 	tr := pdf.UnicodeTranslatorFromDescriptor("") // UTF-8 -> the core fonts' encoding
 	const (
 		margin = 14.0
@@ -310,7 +315,11 @@ func renderCatalog(business string, opts CatalogOptions, items []domain.Product,
 		pdf.SetX(margin)
 		pdf.SetFont("Helvetica", "", 10)
 		setTextColor(pdf, brand.TextMuted)
-		pdf.CellFormat(0, 6, tr(subtitle), "", 1, "L", false, 0, "")
+		line := subtitle
+		if cur.Code != currency.DefaultCode && pdf.PageNo() == 1 {
+			line += " - prices in " + cur.Code
+		}
+		pdf.CellFormat(0, 6, tr(line), "", 1, "L", false, 0, "")
 	}
 
 	for i, p := range items {
@@ -383,11 +392,11 @@ func renderCatalog(business string, opts CatalogOptions, items []domain.Product,
 		pdf.SetXY(tx, by)
 		pdf.SetFont("Helvetica", "B", 14)
 		setTextColor(pdf, brand.Text)
-		price := money(p.Price)
+		price := cur.Format(p.Price)
 		if u := oneLine(p.Unit, 20); u != "" {
 			price += " / " + u
 		}
-		pdf.CellFormat(tw*0.6, 7, tr(price), "", 0, "L", false, 0, "")
+		amountCell(pdf, cur, tw*0.6, 7, tr(price), "", 0, "L", false)
 		if opts.ShowStock {
 			pdf.SetFont("Helvetica", "", 8.5)
 			stock := fmt.Sprintf("%d in stock", p.StockQuantity)
