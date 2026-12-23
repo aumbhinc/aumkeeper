@@ -377,6 +377,7 @@ type ExecutiveView struct {
 	SalesTax           float64
 	GrossProfit        float64
 	GrossProfitKnown   bool
+	EstimatedFoodCost  float64
 	MissingSalesCosts  int64
 	MissingReturnCosts int64
 	// MissingCost names the products whose sales lack a cost, when gross
@@ -1143,6 +1144,7 @@ type ProductRow struct {
 	OutOfStock bool
 	// MadeToOrder is set for a product sold without tracking stock (#1158).
 	MadeToOrder bool
+	SoldOut     bool // off sale for now
 	// MinAge is the product's age restriction, 0 when none (#1166).
 	MinAge int
 	// StockPercent fills the stock meter: 100 at three times the reorder
@@ -1836,6 +1838,7 @@ type ProductDetailView struct {
 	OutOfStock bool
 	// MadeToOrder products are sold without tracking stock (#1158).
 	MadeToOrder bool
+	SoldOut     bool // off sale for now
 	Reasons     []Choice
 	// ReceiptKey is the receive form's one-time key; ReceivePacks are the
 	// pack sizes a delivery can be counted in. Receipt explains the

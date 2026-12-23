@@ -123,7 +123,7 @@ func checkoutPage(w http.ResponseWriter, r *http.Request, db repository.Commerce
 	for _, item := range items {
 		line := cartLine{ID: item.ID, Quantity: item.Quantity}
 		var stock int
-		err := db.QueryRow(r.Context(), `SELECT p.name,(p.online_price*100)::bigint,CASE WHEN p.track_stock THEN p.stock_quantity ELSE 2147483647 END FROM products p JOIN storefronts s ON s.workspace_id=p.workspace_id WHERE s.slug=$1 AND s.workspace_id=$2 AND s.enabled AND p.id=$3 AND p.online_published AND p.status='active' AND p.online_price IS NOT NULL AND p.online_pickup`, slug, store.WorkspaceID, item.ID).Scan(&line.Name, &line.Price, &stock)
+		err := db.QueryRow(r.Context(), `SELECT p.name,(p.online_price*100)::bigint,CASE WHEN p.track_stock THEN p.stock_quantity WHEN p.sold_out THEN 0 ELSE 2147483647 END FROM products p JOIN storefronts s ON s.workspace_id=p.workspace_id WHERE s.slug=$1 AND s.workspace_id=$2 AND s.enabled AND p.id=$3 AND p.online_published AND p.status='active' AND p.online_price IS NOT NULL AND p.online_pickup`, slug, store.WorkspaceID, item.ID).Scan(&line.Name, &line.Price, &stock)
 		if errors.Is(err, pgx.ErrNoRows) || (err == nil && stock < item.Quantity) {
 			renderShopMessage(w, http.StatusConflict, "Something in your cart changed", "An item can't be picked up in that quantity any more.", "/shop/"+slug+"/cart", "Review your cart")
 			return view, false

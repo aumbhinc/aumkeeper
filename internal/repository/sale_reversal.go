@@ -155,7 +155,7 @@ func (r *orderRepository) ReverseSale(ctx context.Context, workspaceID, orderID 
 	for _, item := range items {
 		previous := totalLineNet
 		totalLineNet += item.net
-		if item.unitCost != nil {
+		if item.unitCost != nil && item.tracked { // as postSale posts it
 			knownCost += *item.unitCost * int64(item.quantity) * int64(item.pack)
 		}
 		selection, ok := request.Items[item.id]
@@ -218,8 +218,12 @@ func (r *orderRepository) ReverseSale(ctx context.Context, workspaceID, orderID 
 		if !ok {
 			continue
 		}
+		// cost is what the reports give back; restoredCost and damagedCost
+		// are what the books do. A made-to-order dish posted no cost, so the
+		// books give none back. Its estimate comes back only when the sale is
+		// voided: the food of a refunded dish was still used.
 		var cost *int64
-		if selection.Restock {
+		if selection.Restock && (item.tracked || request.Kind == domain.SaleVoid) {
 			units := item.pack * selection.Quantity
 			if item.tracked {
 				restocks[item.product] += units
@@ -227,12 +231,14 @@ func (r *orderRepository) ReverseSale(ctx context.Context, workspaceID, orderID 
 			if item.unitCost != nil {
 				amount := *item.unitCost * int64(units)
 				cost = &amount
-				restoredCost += amount
+				if item.tracked {
+					restoredCost += amount
+				}
 			}
 		} else {
 			zero := int64(0)
 			cost = &zero
-			if item.unitCost != nil {
+			if item.unitCost != nil && item.tracked {
 				damagedCost += *item.unitCost * int64(item.pack*selection.Quantity)
 			}
 		}

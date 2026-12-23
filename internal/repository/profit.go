@@ -11,11 +11,14 @@ import (
 // ProfitSnapshot measures fulfilled orders using captured catalog costs.
 // It is an operational estimate, not inventory-ledger or GAAP profit.
 type ProfitSnapshot struct {
-	RevenueCents     int64
-	KnownCostCents   int64
-	MissingOrders    int64
-	TotalOrders      int64
-	MissingReversals int64
+	RevenueCents   int64
+	KnownCostCents int64
+	// EstimatedCostCents is the part of KnownCostCents that is the owner's
+	// estimate of made-to-order food (#1158). The books never hold it.
+	EstimatedCostCents int64
+	MissingOrders      int64
+	TotalOrders        int64
+	MissingReversals   int64
 }
 
 // GrossProfit returns no figure when any fulfilled order lacks a cost.
@@ -40,6 +43,7 @@ func readProfit(ctx context.Context, conn db, ws int, from, to time.Time) (Profi
 		WITH per_order AS (
 			SELECT o.id, o.total - o.tax AS revenue,
 			       COALESCE(SUM(i.unit_cost_snapshot * i.quantity * i.pack_units), 0) AS known_cost,
+			       COALESCE(SUM(i.unit_cost_snapshot * i.quantity * i.pack_units) FILTER (WHERE NOT i.stock_tracked), 0) AS estimated,
 			       COUNT(i.order_id) = 0 OR COUNT(i.unit_cost_snapshot) <> COUNT(i.order_id) AS incomplete
 			FROM orders o
 			LEFT JOIN order_items i ON i.order_id = o.id
@@ -48,18 +52,21 @@ func readProfit(ctx context.Context, conn db, ws int, from, to time.Time) (Profi
 			GROUP BY o.id, o.total, o.tax
 		), per_reversal AS (
 			SELECT r.id, r.net_cents, COALESCE(SUM(i.cost_cents), 0) AS cost_cents,
+			       COALESCE(SUM(i.cost_cents) FILTER (WHERE NOT l.stock_tracked), 0) AS estimated,
 			       BOOL_OR(i.cost_cents IS NULL) AS incomplete
 			FROM sale_reversals r JOIN orders o ON o.id = r.order_id
 			JOIN sale_reversal_items i ON i.reversal_id = r.id
+			JOIN order_items l ON l.id = i.item_id
 			WHERE o.workspace_id = $1 AND o.status = 'fulfilled' AND r.reversal_date BETWEEN $2::date AND $3::date
 			GROUP BY r.id
 		)
 		SELECT (COALESCE(SUM(revenue), 0) * 100 - (SELECT COALESCE(SUM(net_cents), 0) FROM per_reversal))::bigint,
 		       (COALESCE(SUM(known_cost), 0) * 100 - (SELECT COALESCE(SUM(cost_cents), 0) FROM per_reversal))::bigint,
+		       (COALESCE(SUM(estimated), 0) * 100 - (SELECT COALESCE(SUM(estimated), 0) FROM per_reversal))::bigint,
 		       COUNT(*) FILTER (WHERE incomplete), COUNT(*),
 		       (SELECT COUNT(*) FROM per_reversal WHERE incomplete)
 		FROM per_order`, ws, from.Format("2006-01-02"), to.Format("2006-01-02")).Scan(
-		&p.RevenueCents, &p.KnownCostCents, &p.MissingOrders, &p.TotalOrders, &p.MissingReversals)
+		&p.RevenueCents, &p.KnownCostCents, &p.EstimatedCostCents, &p.MissingOrders, &p.TotalOrders, &p.MissingReversals)
 	if err != nil {
 		return ProfitSnapshot{}, fmt.Errorf("profit snapshot: %w", err)
 	}

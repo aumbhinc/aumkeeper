@@ -408,6 +408,36 @@ func (r *productRepository) SavePack(ctx context.Context, workspaceID, productID
 	return pk, tx.Commit(ctx)
 }
 
+func (r *productRepository) SetSoldOut(ctx context.Context, workspaceID, id int, soldOut bool, by domain.User) error {
+	tx, err := r.repos.DB.Begin(ctx)
+	if err != nil {
+		return fmt.Errorf("begin: %w", err)
+	}
+	defer tx.Rollback(ctx)
+	var was bool
+	err = tx.QueryRow(ctx, `SELECT sold_out FROM products WHERE workspace_id = $1 AND id = $2 AND NOT track_stock FOR UPDATE`, workspaceID, id).Scan(&was)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return ErrNotFound
+	}
+	if err != nil {
+		return fmt.Errorf("lock product: %w", err)
+	}
+	if was == soldOut { // a second tap
+		return nil
+	}
+	if _, err := tx.Exec(ctx, `UPDATE products SET sold_out = $2, updated_at = NOW() WHERE id = $1`, id, soldOut); err != nil {
+		return fmt.Errorf("save sold out: %w", err)
+	}
+	summary := "Back on sale"
+	if soldOut {
+		summary = "Marked sold out for now"
+	}
+	if err := logEvents(ctx, tx, workspaceID, id, by, summary); err != nil {
+		return err
+	}
+	return tx.Commit(ctx)
+}
+
 func (r *productRepository) DeletePack(ctx context.Context, workspaceID, productID, packID int, by domain.User, summary string) error {
 	tx, err := r.repos.DB.Begin(ctx)
 	if err != nil {

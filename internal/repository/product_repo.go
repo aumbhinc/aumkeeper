@@ -25,6 +25,10 @@ type ProductRepository interface {
 	// Get returns one product with its barcodes, packs and tiers.
 	Get(ctx context.Context, workspaceID, id int) (domain.Product, error)
 
+	// SetSoldOut takes a made-to-order product off sale for now, or puts it
+	// back. ErrNotFound when it isn't a made-to-order product of the workspace.
+	SetSoldOut(ctx context.Context, workspaceID, id int, soldOut bool, by domain.User) error
+
 	// Lookup says what a SKU or barcode means in the workspace.
 	Lookup(ctx context.Context, workspaceID int, code string) (CodeOwner, bool, error)
 
@@ -87,13 +91,13 @@ func NewProductRepository(r *Repositories) ProductRepository {
 // productColumns and productDest read a product row (joined to its
 // picture as i).
 const productColumns = `p.id, p.workspace_id, p.sku, p.name, p.brand, p.description, p.category,
-	p.unit, p.price::float8, p.wholesale_price::float8, p.cost::float8, p.stock_quantity, p.reorder_level, NOT p.track_stock,
+	p.unit, p.price::float8, p.wholesale_price::float8, p.cost::float8, p.stock_quantity, p.reorder_level, NOT p.track_stock, p.sold_out AND NOT p.track_stock,
 	p.status, i.updated_at, p.created_at, p.updated_at,
     COALESCE(f.name,''), p.variant, p.manufacturer, p.part_number, p.attributes`
 
 func productDest(p *domain.Product) []any {
 	return []any{&p.ID, &p.WorkspaceID, &p.SKU, &p.Name, &p.Brand, &p.Description, &p.Category,
-		&p.Unit, &p.Price, &p.WholesalePrice, &p.Cost, &p.StockQuantity, &p.ReorderLevel, &p.MadeToOrder,
+		&p.Unit, &p.Price, &p.WholesalePrice, &p.Cost, &p.StockQuantity, &p.ReorderLevel, &p.MadeToOrder, &p.SoldOut,
 		&p.Status, &p.ImageUpdatedAt, &p.CreatedAt, &p.UpdatedAt, &p.Family, &p.Variant, &p.Manufacturer, &p.PartNumber, &p.Attributes}
 }
 

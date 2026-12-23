@@ -80,6 +80,9 @@ type Product struct {
 	// no valuation and no reorder alert. It is the inverse of the
 	// products.track_stock column so the zero value stays "tracked".
 	MadeToOrder bool
+	// SoldOut takes a made-to-order product off sale for now. It means
+	// nothing for a tracked product, whose stock says it.
+	SoldOut bool
 
 	Status string
 
@@ -93,9 +96,13 @@ type Product struct {
 }
 
 // SellableStock is how many single units can be sold: the stock on hand,
-// or effectively no limit for a made-to-order product (#1158).
+// or effectively no limit for a made-to-order product (#1158) that isn't
+// marked sold out.
 func (p Product) SellableStock() int {
 	if p.MadeToOrder {
+		if p.SoldOut {
+			return 0
+		}
 		return MadeToOrderStock
 	}
 	return p.StockQuantity

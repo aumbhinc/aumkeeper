@@ -129,4 +129,32 @@ func TestMadeToOrderMenuItem(t *testing.T) {
 	if rec := shopper.do(http.MethodGet, store+"/cart/checkout", nil); rec.Code != http.StatusOK {
 		t.Errorf("checkout of a made-to-order dish: status %d, want 200", rec.Code)
 	}
+
+	// The kitchen runs out: one tap takes the dish off sale everywhere, and
+	// one more puts it back.
+	page := "/products/" + strconv.Itoa(dish)
+	if body := send(pages, http.MethodGet, page, nil).Body.String(); !strings.Contains(body, "Mark sold out") || !strings.Contains(body, "Food cost (your estimate)") {
+		t.Error("a dish's page should offer Mark sold out and call its cost an estimate")
+	}
+	if rec := send(pages, http.MethodPost, page+"/sold-out", url.Values{"soldOut": {"1"}}); rec.Code != http.StatusSeeOther {
+		t.Fatalf("mark sold out: %d", rec.Code)
+	}
+	if body := send(pages, http.MethodGet, "/products", nil).Body.String(); !strings.Contains(body, "Sold out for now") {
+		t.Error("the products list should say Sold out for now")
+	}
+	if body := shopper.page(store + "/p/" + strconv.Itoa(dish)); !strings.Contains(body, "Sold out") || strings.Contains(body, "Add to cart") {
+		t.Error("a sold-out dish should not be orderable from its page")
+	}
+	if tiles := shopper.page(store); !strings.Contains(tiles, ">Sold out</p>") {
+		t.Error("the store should show the dish as sold out")
+	}
+	if body := shopper.page(store + "/cart"); !strings.Contains(strings.ToLower(body), "sold out") {
+		t.Error("a cart that already holds the dish should say it is sold out")
+	}
+	if rec := send(pages, http.MethodPost, page+"/sold-out", url.Values{"soldOut": {"0"}}); rec.Code != http.StatusSeeOther {
+		t.Fatalf("put back on sale: %d", rec.Code)
+	}
+	if body := shopper.page(store + "/p/" + strconv.Itoa(dish)); !strings.Contains(body, "Add to cart") {
+		t.Error("the dish should be back on sale")
+	}
 }

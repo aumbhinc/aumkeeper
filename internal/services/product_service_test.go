@@ -92,6 +92,8 @@ func (f *fakeProductRepo) SetTiers(_ context.Context, _, _, packID int, tiers []
 	return nil
 }
 
+func (f *fakeProductRepo) SetSoldOut(context.Context, int, int, bool, domain.User) error { return nil }
+
 func (f *fakeProductRepo) AdjustStock(_ context.Context, _, _ int, change int, setTo *int, reason, note string, _ domain.User) (domain.StockMovement, error) {
 	if setTo != nil {
 		f.setTotals = append(f.setTotals, *setTo)

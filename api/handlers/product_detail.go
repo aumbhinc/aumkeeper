@@ -103,12 +103,32 @@ func (h *ProductsHandler) productRoute(w http.ResponseWriter, r *http.Request, i
 		h.saveAge(w, r, id)
 	case action == "transfer" && r.Method == http.MethodPost && h.Locations != nil:
 		h.transferStock(w, r, id)
+	case action == "sold-out" && r.Method == http.MethodPost:
+		h.setSoldOut(w, r, id)
 	case action == "stock" && r.Method == http.MethodPost:
 		h.adjustStock(w, r, id)
 	default:
 		return false
 	}
 	return true
+}
+
+// setSoldOut takes a made-to-order dish off sale for now, or puts it back.
+func (h *ProductsHandler) setSoldOut(w http.ResponseWriter, r *http.Request, id int) {
+	if !canPrice(r) {
+		http.Error(w, "Only an owner or administrator can change what is on sale.", http.StatusForbidden)
+		return
+	}
+	err := h.ProductService.SetSoldOut(r.Context(), workspaceID(r), id, r.PostFormValue("soldOut") == "1", actor(r))
+	switch {
+	case errors.Is(err, services.ErrProductNotFound):
+		http.NotFound(w, r)
+	case err != nil:
+		log.Println("❌ SetSoldOut error:", err)
+		http.Error(w, "That didn't save. Go back and try again.", http.StatusInternalServerError)
+	default:
+		http.Redirect(w, r, fmt.Sprintf("/products/%d?msg=sold-out", id), http.StatusSeeOther)
+	}
 }
 
 // lookup answers GET /products/lookup?code=: {"found":false} or
@@ -236,7 +256,7 @@ func (h *ProductsHandler) detail(w http.ResponseWriter, r *http.Request, id, sta
 	}
 	v.Stock, v.Reorder = p.StockQuantity, p.ReorderLevel
 	v.LowStock, v.OutOfStock = p.NeedsReorder(), !p.MadeToOrder && p.StockQuantity <= 0
-	v.MadeToOrder = p.MadeToOrder
+	v.MadeToOrder, v.SoldOut = p.MadeToOrder, p.SoldOut
 	// "Receive a delivery" from the reorder list opens the stock form on
 	// the received reason, so staff only enter the quantity.
 	preselect := ""
@@ -303,6 +323,12 @@ func (h *ProductsHandler) detail(w http.ResponseWriter, r *http.Request, id, sta
 	switch r.URL.Query().Get("msg") {
 	case "saved":
 		v.Notice = "Saved."
+	case "sold-out":
+		if p.SoldOut {
+			v.Notice = "Marked sold out. Nobody can order it until you put it back."
+		} else {
+			v.Notice = "Back on sale."
+		}
 	case "pack":
 		v.Notice = "Pack size saved."
 	case "pack-removed":

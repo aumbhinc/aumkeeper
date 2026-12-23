@@ -731,3 +731,15 @@ func invalidAmount(v float64) bool {
 func generateSKU() string {
 	return fmt.Sprintf("SKU-%d", time.Now().UnixNano())
 }
+
+// SetSoldOut takes a made-to-order product off sale for now, or puts it back.
+func (s *ProductService) SetSoldOut(ctx context.Context, workspaceID, id int, soldOut bool, by domain.User) error {
+	if workspaceID <= 0 {
+		return ErrNoWorkspace
+	}
+	err := s.repo.SetSoldOut(ctx, workspaceID, id, soldOut, by)
+	if errors.Is(err, repository.ErrNotFound) {
+		return ErrProductNotFound
+	}
+	return err
+}

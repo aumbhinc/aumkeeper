@@ -331,7 +331,8 @@ dialog.sheet.closing::backdrop{animation:fade .22s ease reverse forwards}
       <span class="trail">
         <span class="trail-text">
           <span class="price">{{ currency .Price }}</span>
-          {{ if .MadeToOrder }}<span class="stock">Made to order</span>
+          {{ if .SoldOut }}<span class="stock out">Sold out for now</span>
+          {{ else if .MadeToOrder }}<span class="stock">Made to order</span>
           {{ else if .OutOfStock }}<span class="stock out">Out of stock</span>
           {{ else if .LowStock }}<span class="stock low">{{ .StockQuantity }} left<span class="restock-only"> · reorder at {{ .ReorderLevel }}</span></span>
           {{ else }}<span class="stock">{{ .StockQuantity }} in stock</span>{{ end }}

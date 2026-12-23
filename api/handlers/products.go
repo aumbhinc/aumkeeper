@@ -306,7 +306,7 @@ func productRows(products []domain.Product) ([]render.ProductRow, render.Product
 			ID:          p.ID, SKU: p.SKU, Name: p.Name, Description: p.Description,
 			Category: p.Category, Unit: p.Unit, Price: p.Price, Cost: p.Cost,
 			StockQuantity: p.StockQuantity, ReorderLevel: p.ReorderLevel,
-			Status: p.Status, LowStock: p.NeedsReorder(), OutOfStock: !p.MadeToOrder && p.StockQuantity <= 0, MadeToOrder: p.MadeToOrder,
+			Status: p.Status, LowStock: p.NeedsReorder(), OutOfStock: !p.MadeToOrder && p.StockQuantity <= 0, MadeToOrder: p.MadeToOrder, SoldOut: p.SoldOut,
 			ImageURL: productImageURL(p), ThumbURL: productThumbURL(p), Initial: initial(p.Name),
 		}
 		if p.Price > 0 && p.Cost > 0 {

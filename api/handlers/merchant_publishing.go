@@ -141,7 +141,7 @@ func NewPublishingHandler(db repository.CommerceDB) http.Handler {
 		// owner can review that subset first.
 		waitingOnly := r.URL.Query().Get("show") == "waiting"
 		rows, err := db.Query(r.Context(), `SELECT p.id,p.name,(COALESCE(NULLIF(p.online_price,0),p.price)*100)::bigint,p.online_published,p.online_pickup,p.online_delivery,p.online_shipping,p.online_inquiry,
-			CASE WHEN p.track_stock THEN p.stock_quantity ELSE 2147483647 END, EXISTS (SELECT 1 FROM product_images i WHERE i.product_id=p.id),
+			CASE WHEN p.track_stock THEN p.stock_quantity WHEN p.sold_out THEN 0 ELSE 2147483647 END, EXISTS (SELECT 1 FROM product_images i WHERE i.product_id=p.id),
 			(SELECT count(*) FROM products d WHERE d.workspace_id=p.workspace_id AND d.status='active' AND d.id<>p.id AND lower(btrim(d.name))=lower(btrim(p.name)))
 			FROM products p WHERE p.workspace_id=$1 AND p.status='active' AND p.id>$2
 			AND (NOT $3 OR (NOT p.online_published AND COALESCE(NULLIF(p.online_price,0),p.price) > 0))
