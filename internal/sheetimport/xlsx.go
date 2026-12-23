@@ -70,6 +70,7 @@ func (w *workbookFile) readSheet(name string, shared []string) ([]Row, error) {
 	var (
 		out             []Row
 		cells           []string
+		numbers         []bool
 		line, col, size int
 		typ             string
 		text            strings.Builder
@@ -95,7 +96,7 @@ func (w *workbookFile) readSheet(name string, shared []string) ([]Row, error) {
 				if n, err := strconv.Atoi(attr(t, "r")); err == nil && n > 0 {
 					line = n
 				}
-				cells, col = nil, -1
+				cells, numbers, col = nil, nil, -1
 			case "c":
 				col++
 				if n, ok := columnIndex(attr(t, "r")); ok {
@@ -126,9 +127,15 @@ func (w *workbookFile) readSheet(name string, shared []string) ([]Row, error) {
 					cells = append(cells, "")
 				}
 				cells[col] = cellText(typ, text.String(), shared)
+				if typ == "" || typ == "n" {
+					for len(numbers) <= col {
+						numbers = append(numbers, false)
+					}
+					numbers[col] = true
+				}
 			case "row":
 				if row, ok := tidy(cells); ok {
-					if out, err = add(out, Row{Line: line, Cells: row}, &size); err != nil {
+					if out, err = add(out, Row{Line: line, Cells: row, Numbers: numbers}, &size); err != nil {
 						return nil, err
 					}
 				}

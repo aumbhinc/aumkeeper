@@ -78,7 +78,7 @@ type importHeading struct {
 }
 
 // perCase marks a heading about a case or pack, not one unit.
-var perCase = regexp.MustCompile(`(?i)\b(?:cases?|cs|cartons?|ctn|\d*\s*packs?|\d*\s*pk|\d+\s*(?:ct|count)|dozen|dz|box|boxes|pallets?)\b`)
+var perCase = regexp.MustCompile(`(?i)\b(?:cases?|cs|cartons?|ctn|\d*\s*packs?|\d*\s*pk|\d+\s*(?:ct|count|pcs?|pieces)|sleeves?|trays?|crates?|bundles?|dozen|dz|box|boxes|pallets?)\b`)
 
 // headingOf is what a heading names, or "" when it isn't recognised. "In
 // stock?" is a yes or no, not a count.
@@ -145,6 +145,11 @@ func readImport(rows []sheetimport.Row, m ImportMapping) (out importReading, ok 
 			for i, l := range t.lines {
 				t.lines[i] = rows[header+l-1].Line
 			}
+			// A converted row's cells no longer say where they came from. If
+			// any were numbers, none of the file's is guessed at.
+			if slices.ContainsFunc(body, func(r sheetimport.Row) bool { return r.Numbers != nil }) {
+				t.exact = func(int, int) bool { return true }
+			}
 			t.tidyValues()
 			out.table, out.mapping = t, m
 			return out, true
@@ -184,6 +189,13 @@ func readImport(rows []sheetimport.Row, m ImportMapping) (out importReading, ok 
 		if !used[c.Index] {
 			t.ignored = append(t.ignored, c.Name)
 		}
+	}
+	t.exact = func(row, col int) bool {
+		if col >= len(ImportFields) {
+			return false
+		}
+		c, mapped := cols[ImportFields[col].Key]
+		return mapped && c < len(body[row].Numbers) && body[row].Numbers[c]
 	}
 	t.tidyValues()
 	out.table = t
@@ -358,10 +370,21 @@ func (t *importTable) tidyValues() {
 	// Which mark the file uses for decimals is decided over all its figures:
 	// a column of whole stock counts can't show it alone.
 	commas, dots := 0, 0
+	guessed := func(field string, f func(string) string) {
+		c, ok := t.cols[field]
+		if !ok {
+			return
+		}
+		for n, rec := range t.body {
+			if rec[c] != "" && (t.exact == nil || !t.exact(n, c) || strings.Contains(rec[c], ",")) {
+				rec[c] = f(rec[c])
+			}
+		}
+	}
 	figures := []string{"price", "cost", "stock"}
 	for _, f := range figures {
-		edit(f, func(v string) string {
-			v = currencyMark.ReplaceAllString(v, "$1")
+		guessed(f, func(v string) string {
+			v = currencyMark.ReplaceAllString(strings.TrimSpace(v), "$1")
 			switch {
 			case decimalComma.MatchString(v) || dotGrouped.MatchString(v) && strings.Contains(v, ","):
 				commas++
@@ -374,7 +397,7 @@ func (t *importTable) tidyValues() {
 	// Each becomes a plain "1250.00", or stays as it is when it could only
 	// be guessed at, which refuses the row.
 	for _, f := range figures {
-		edit(f, func(v string) string {
+		guessed(f, func(v string) string {
 			plain := strings.Replace(strings.ReplaceAll(v, ".", ""), ",", ".", 1)
 			switch {
 			case blankCell[strings.ToLower(v)]:
@@ -399,8 +422,7 @@ func (t *importTable) tidyValues() {
 		}
 		return n
 	}
-	t.unpriced = count("price", func(v string) bool { return v == "" })
-	note(t.unpriced, "product has no price in your file. Its price will be 0.", "products have no price in your file. Their price will be 0.")
+	note(count("price", func(v string) bool { return v == "" }), "product has no price in your file. Its price will be 0.", "products have no price in your file. Their price will be 0.")
 	fine := func(v string) bool {
 		f, err := strconv.ParseFloat(v, 64)
 		return err == nil && math.Abs(f*100-math.Round(f*100)) > 1e-6

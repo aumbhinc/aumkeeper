@@ -426,7 +426,7 @@ func wholeQuantity(v string) (int, bool) {
 		return n, true
 	}
 	f, err := strconv.ParseFloat(v, 64)
-	if err != nil || f != math.Trunc(f) || math.Abs(f) > MaxImportStock {
+	if err != nil || strings.ContainsAny(v, "eExX") || f != math.Trunc(f) || math.Abs(f) > MaxImportStock {
 		return 0, false
 	}
 	return int(f), true
