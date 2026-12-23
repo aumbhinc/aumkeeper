@@ -347,6 +347,8 @@ type LedgerForm struct {
 	Category    string
 	Description string
 	Amount      string
+	// RequestKey is the form's one-time key.
+	RequestKey string
 }
 
 // ExecutiveView is everything the executive report renders.

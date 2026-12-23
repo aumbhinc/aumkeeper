@@ -18,6 +18,9 @@ type LedgerEntry struct {
 	Category    string
 	Description string
 	Amount      float64
+	// RequestKey is the add form's one-time key; "" means none (no repeat
+	// check).
+	RequestKey string
 
 	// Set for paid invoices.
 	InvoiceID     int
