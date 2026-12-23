@@ -9,10 +9,15 @@ ALTER TABLE routine_rounds ADD COLUMN basis TEXT NOT NULL DEFAULT 'advice' CHECK
 ALTER TABLE routine_rounds ADD COLUMN qualified TEXT NOT NULL DEFAULT '';
 ALTER TABLE routine_settings ADD COLUMN jurisdictions TEXT[] NOT NULL DEFAULT '{}' CHECK (cardinality(jurisdictions) <= 5);
 ALTER TABLE routine_settings ADD COLUMN features TEXT[] NOT NULL DEFAULT '{}' CHECK (cardinality(features) <= 40);
+-- The set the owner prepared last, to say what is missing from it.
+ALTER TABLE routine_settings ADD COLUMN package TEXT NOT NULL DEFAULT '';
 -- The business day the owner's daily summary last went out.
 ALTER TABLE routine_settings ADD COLUMN last_summary_on DATE;
 -- Whoever reports an emergency may always open its steps, on shift or not.
 ALTER TABLE routine_rounds ADD COLUMN reported_by BIGINT REFERENCES users(id) ON DELETE SET NULL;
+-- People who sign in with a PIN have no user account.
+ALTER TABLE routine_rounds ADD COLUMN reported_by_staff BIGINT REFERENCES staff(id) ON DELETE SET NULL;
+CREATE INDEX idx_routine_rounds_reported_staff ON routine_rounds(reported_by_staff) WHERE reported_by_staff IS NOT NULL;
 CREATE INDEX idx_routine_rounds_reported ON routine_rounds(reported_by) WHERE reported_by IS NOT NULL;
 -- A second tap leads to the same round.
 ALTER TABLE routine_reports ADD COLUMN round_id BIGINT REFERENCES routine_rounds(id) ON DELETE CASCADE;

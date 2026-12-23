@@ -13,6 +13,7 @@ import (
 	"net/url"
 	"os"
 	"regexp"
+	"slices"
 	"strings"
 	"sync"
 	"testing"
@@ -820,6 +821,61 @@ func TestRoutineReviewTwo(t *testing.T) {
 	if rec := s.post(s.admin, "/routines/settings", url.Values{"shifts": {"06:00, 14:00, 22:00"}, "open": {"10:00"}, "close": {"10:15"}}); rec.Code != 422 {
 		t.Errorf("an admin cut the kitchen checks by its hours: %d", rec.Code)
 	}
+
+	// Hiding it, moving it to a useless hour, or shuffling the steps is
+	// weakening too.
+	raw := func(key string, change url.Values) int {
+		var id, due int
+		var title, role, loc, prio, how, steps string
+		if err := s.pool.QueryRow(s.ctx, `SELECT id, title, role, location, priority, cadence, due_minutes, (SELECT string_agg(v, E'\n' ORDER BY o) FROM jsonb_array_elements_text(steps) WITH ORDINALITY x(v, o)) FROM routines WHERE key = $1`, key).Scan(&id, &title, &role, &loc, &prio, &how, &due, &steps); err != nil {
+			t.Fatal(err)
+		}
+		form := url.Values{"title": {title}, "role": {role}, "location": {loc}, "priority": {prio}, "how_often": {how}, "due_minutes": {fmt.Sprint(due)}, "steps": {steps}}
+		if s.count(`SELECT count(*) FROM routines WHERE id = $1 AND approval`, id) == 1 {
+			form.Set("approval", "1")
+		}
+		for k, v := range change {
+			form[k] = v
+		}
+		if v := form.Get("steps"); v == "reversed" {
+			l := strings.Split(steps, "\n")
+			slices.Reverse(l)
+			form.Set("steps", strings.Join(l, "\n"))
+		} else if v == "more" {
+			form.Set("steps", steps+"\nTell Maria")
+		}
+		return s.post(s.admin, fmt.Sprintf("/routines/%d/edit", id), form).Code
+	}
+	for _, c := range []struct {
+		key    string
+		change url.Values
+		want   int
+	}{
+		{"chicken-cook", url.Values{"role": {"Owner"}}, 422}, {"alcohol-hours", url.Values{"how_often": {"daily at 12:00"}}, 422},
+		{"gas-smell", url.Values{"steps": {"reversed"}}, 422}, {"chicken-cook", url.Values{"staff": {fmt.Sprint(s.cookID)}}, 422},
+		{"gas-smell", url.Values{"steps": {"more"}}, 303}, {"chicken-cook", nil, 303},
+	} {
+		if got := raw(c.key, c.change); got != c.want {
+			t.Errorf("%s %v: %d, want %d", c.key, c.change, got, c.want)
+		}
+	}
+
+	// Someone signed in with a PIN has no user account.
+	pin := s.cashier
+	pin.User = domain.User{}
+	pin.StoreStaffID = s.cashierID
+	if rec := s.post(pin, "/rounds/report", url.Values{"event": {"gas_smell"}, "token": {tok("z")}}); !strings.Contains(s.get(pin, rec.Header().Get("Location")), "rd-steps") {
+		t.Errorf("a PIN sign-in got no steps: %s", rec.Header().Get("Location"))
+	}
+	s.exec(`DELETE FROM routine_rounds`)
+
+	// Another place's set never takes a reason away.
+	s.post(s.admin, "/routines/site", url.Values{"has": {"fuel", "tanks", "kitchen", "hood", "tobacco"}})
+	s.post(s.admin, "/routines/stage", url.Values{"package": {"gas-station-kitchen-24h"}})
+	if s.count(`SELECT count(*) FROM routines WHERE key = 'food-certificates' AND basis = 'law' AND source LIKE 'R.S.%'`) != 1 {
+		t.Error("preparing for another place took the legal reason away")
+	}
+	s.site()
 
 	// Preparing again fills in why a routine exists and leaves the rest.
 	s.exec(`UPDATE routines SET basis = 'advice', source = '', title = 'Mine' WHERE key = 'ust-30-day'`)

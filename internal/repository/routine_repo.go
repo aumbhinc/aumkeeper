@@ -90,6 +90,24 @@ func (r *RoutineRepository) ClaimSummary(ctx context.Context, ws int, day time.T
 	return err == nil && tag.RowsAffected() == 1, err
 }
 
+// Package returns the key of the set the business prepared last, or "".
+func (r *RoutineRepository) Package(ctx context.Context, ws int) (string, error) {
+	var key string
+	err := r.repos.DB.QueryRow(ctx, `SELECT package FROM routine_settings WHERE workspace_id = $1`, ws).Scan(&key)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return "", nil
+	}
+	return key, err
+}
+
+// SavePackage remembers it.
+func (r *RoutineRepository) SavePackage(ctx context.Context, ws int, key string) error {
+	_, err := r.repos.DB.Exec(ctx, `
+		INSERT INTO routine_settings (workspace_id, package) VALUES ($1, $2)
+		ON CONFLICT (workspace_id) DO UPDATE SET package = EXCLUDED.package`, ws, key)
+	return err
+}
+
 // Stage adds templates as drafts and says how many were new. One the
 // business already has keeps its timing, steps and state; only why it
 // exists and what it takes follow the library.
@@ -106,8 +124,11 @@ func (r *RoutineRepository) Stage(ctx context.Context, ws, userID int, list []ro
 				INSERT INTO routines (workspace_id, key, title, category, department, role, location, priority, cadence,
 				    due_minutes, steps, proof, approval, source, confirm, starts_paused, created_by, basis, minutes, away, people, qualified)
 				VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18,$19,$20,$21,$22)
-				ON CONFLICT (workspace_id, key) WHERE status <> 'removed' DO UPDATE SET basis = EXCLUDED.basis, source = EXCLUDED.source,
-				    confirm = EXCLUDED.confirm, minutes = EXCLUDED.minutes, away = EXCLUDED.away, people = EXCLUDED.people, qualified = EXCLUDED.qualified
+				ON CONFLICT (workspace_id, key) WHERE status <> 'removed' DO UPDATE SET
+				    basis = CASE WHEN `+weaker+` THEN routines.basis ELSE EXCLUDED.basis END,
+				    source = CASE WHEN `+weaker+` THEN routines.source ELSE EXCLUDED.source END,
+				    confirm = CASE WHEN `+weaker+` THEN routines.confirm ELSE EXCLUDED.confirm END,
+				    minutes = EXCLUDED.minutes, away = EXCLUDED.away, people = EXCLUDED.people, qualified = EXCLUDED.qualified
 				RETURNING xmax = 0`,
 				ws, t.Key, t.Title, t.Category, t.Department, t.Role, t.Location, t.Priority, t.Cadence,
 				int(t.Due().Minutes()), steps, proof, t.Approval, t.Source, t.Confirm, t.Off, nullIfZero(userID),
@@ -123,6 +144,10 @@ func (r *RoutineRepository) Stage(ctx context.Context, ws, userID int, list []ro
 	})
 	return added, err
 }
+
+// weaker keeps a routine's reason when a set prepared for another place
+// gives it a lesser one.
+const weaker = `array_position(ARRAY['advice','standard','safety','law'], EXCLUDED.basis) < array_position(ARRAY['advice','standard','safety','law'], routines.basis)`
 
 func encode(t routines.Template) (steps, proof []byte, err error) {
 	if steps, err = json.Marshal(t.Steps); err != nil {
@@ -325,7 +350,7 @@ func insertRound(ctx context.Context, tx pgx.Tx, ws, routineID int, at time.Time
 // a repeated submit harmless: it returns the first round and
 // ErrAlreadyDone. ErrNotFound when
 // no running routine waits for it. fix, if set, opens a repair with it.
-func (r *RoutineRepository) Report(ctx context.Context, ws int, userID int, event, report, token string, at time.Time, fix *Finish) ([]int, error) {
+func (r *RoutineRepository) Report(ctx context.Context, ws int, userID, staffID int, event, report, token string, at time.Time, fix *Finish) ([]int, error) {
 	var ids []int
 	err := pgx.BeginFunc(ctx, r.repos.DB, func(tx pgx.Tx) error {
 		tag, err := tx.Exec(ctx, `INSERT INTO routine_reports (workspace_id, token) VALUES ($1, $2) ON CONFLICT DO NOTHING`, ws, token)
@@ -358,7 +383,7 @@ func (r *RoutineRepository) Report(ctx context.Context, ws int, userID int, even
 			}
 			ids = append(ids, round)
 		}
-		if _, err := tx.Exec(ctx, `UPDATE routine_rounds SET reported_by = $3 WHERE workspace_id = $1 AND id = ANY($2)`, ws, ids, nullIfZero(userID)); err != nil {
+		if _, err := tx.Exec(ctx, `UPDATE routine_rounds SET reported_by = $3, reported_by_staff = $4 WHERE workspace_id = $1 AND id = ANY($2)`, ws, ids, nullIfZero(userID), nullIfZero(staffID)); err != nil {
 			return err
 		}
 		if _, err := tx.Exec(ctx, `UPDATE routine_reports SET round_id = $3 WHERE workspace_id = $1 AND token = $2`, ws, token, ids[0]); err != nil {
@@ -376,7 +401,7 @@ const roundColumns = `d.id, d.workspace_id, d.routine_id, d.occurs_at, d.due_at,
 	COALESCE(d.staff_id, 0), COALESCE(trim(s.first_name || ' ' || s.last_name), ''), d.location, d.priority, d.steps, d.proof,
 	d.approval, d.report, d.status, d.readings, d.out_of_range, d.note, COALESCE(d.done_by_staff, 0), COALESCE(d.done_by_user, 0), d.done_by_name, d.done_at,
 	d.checked_by_name, d.check_note, COALESCE(d.task_id, 0), EXISTS (SELECT 1 FROM routine_photos p WHERE p.round_id = d.id),
-	d.basis, d.qualified, COALESCE(d.reported_by, 0)`
+	d.basis, d.qualified, COALESCE(d.reported_by, 0), COALESCE(d.reported_by_staff, 0)`
 
 const roundFrom = ` FROM routine_rounds d LEFT JOIN staff s ON s.id = d.staff_id `
 
@@ -385,7 +410,7 @@ func scanRound(row pgx.Row) (domain.Round, error) {
 	var steps, proof, readings []byte
 	if err := row.Scan(&x.ID, &x.WorkspaceID, &x.RoutineID, &x.OccursAt, &x.DueAt, &x.Title, &x.Category, &x.Department, &x.Role,
 		&x.StaffID, &x.StaffName, &x.Location, &x.Priority, &steps, &proof, &x.Approval, &x.Report, &x.Status, &readings,
-		&x.OutOfRange, &x.Note, &x.DoneByStaff, &x.DoneByUser, &x.DoneByName, &x.DoneAt, &x.CheckedByName, &x.CheckNote, &x.TaskID, &x.HasPhoto, &x.Basis, &x.Qualified, &x.ReportedBy); err != nil {
+		&x.OutOfRange, &x.Note, &x.DoneByStaff, &x.DoneByUser, &x.DoneByName, &x.DoneAt, &x.CheckedByName, &x.CheckNote, &x.TaskID, &x.HasPhoto, &x.Basis, &x.Qualified, &x.ReportedBy, &x.ReportedByStaff); err != nil {
 		return x, err
 	}
 	return x, errors.Join(json.Unmarshal(steps, &x.Steps), json.Unmarshal(proof, &x.Proof), json.Unmarshal(readings, &x.Readings))

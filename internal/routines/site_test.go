@@ -304,7 +304,7 @@ func TestPlannerReview(t *testing.T) {
 	if x := beer["alcohol-hours"]; x.Cadence != "daily at 01:45" || x.Due() != 15*time.Minute {
 		t.Errorf("alcohol is locked up by %s + %s, sales stop at 2:00", x.Cadence, x.Due())
 	}
-	if s := strings.Join(beer["fuel-spill"].Steps, " "); !strings.Contains(s, "within one hour") {
+	if s := strings.Join(beer["fuel-spill"].Steps, " "); !strings.Contains(s, "One hour at most") {
 		t.Error("the Louisiana spill step is missing")
 	}
 

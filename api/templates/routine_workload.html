@@ -49,6 +49,7 @@
     <ul class="rd-list">{{ range .Moves }}<li class="rd-row"><span class="rd-main"><b>{{ .Title }}</b><span class="rd-meta">{{ .From }}. Try: {{ .To }}</span></span><a class="btn" href="/routines/{{ .ID }}/edit" aria-label="Change {{ .Title }}">Change</a></li>{{ end }}</ul>
   </section>
   {{ end }}
+  {{ if .Cut }}<p class="rd-hint">There are many routines here, so not every other time was tried. Move these first, then work it out again.</p>{{ end }}
   <p class="rd-hint">The minutes are estimates. Time a few rounds yourselves and correct what is far off.</p>
   {{ end }}
 </main>

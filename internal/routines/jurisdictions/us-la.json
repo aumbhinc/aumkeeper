@@ -39,10 +39,11 @@
     {
       "key": "fuel-spill",
       "source": "LAC 33:XI.713",
-      "confirm": "Louisiana: motor fuel over 25 gallons, a sheen on water, or an emergency is reported within one hour to the State Police hazardous materials line, 225-925-6595, with a written report in 7 days. A smaller spill is cleaned up at once; if that takes over 24 hours, report it too. Check the number and post it by the phone.",
+      "confirm": "Louisiana: motor fuel over 25 gallons, a sheen on water, or an emergency is reported right away, one hour at most, to the State Police hazardous materials line, 225-925-6595, with a written report in 7 days. A smaller spill is cleaned up at once; if that takes over 24 hours, report it too. Check the number and post it by the phone.",
       "add_steps": [
-        "Over 25 gallons, a sheen on water, or an emergency: once people are safe, the manager calls the State Police hazmat line, 225-925-6595, within one hour"
-      ]
+        "Over 25 gallons, a sheen on water, or an emergency: once people are safe, call the State Police hazmat line right away, 225-925-6595. One hour at most"
+      ],
+      "add_after": 4
     },
     {
       "key": "chicken-cook",

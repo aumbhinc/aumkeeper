@@ -319,13 +319,6 @@ func (t Template) focused() bool {
 	return t.Away || t.Category == "cash" || t.Department == "management" || strings.Contains(t.Cadence, "at kitchen")
 }
 
-func btoi(b bool) int {
-	if b {
-		return 1
-	}
-	return 0
-}
-
 // can follows the rule rounds are shown by: the job, or anyone when the
 // round is for anyone or nobody on the shift holds that job. A lead or
 // manager may do any round.
@@ -359,7 +352,7 @@ type Move struct {
 // Suggest finds quieter times for daily, weekly and monthly routines that
 // cannot be done when planned. It never moves what a rule or standard asks
 // for, and never makes anything rarer. It changes nothing: the owner does.
-// When ctx ends it returns what it found so far.
+// When ctx ends it returns what it found so far; ctx.Err says so.
 func Suggest(ctx context.Context, list []Template, set Settings, crews []Crew, from time.Time, loc *time.Location, as Assumptions) ([]Template, []Move, error) {
 	list = slices.Clone(list)
 	seen := times{}

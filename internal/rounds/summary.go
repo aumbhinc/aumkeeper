@@ -149,5 +149,8 @@ func ComposeSummary(business, to, baseURL string, list []domain.Round, day, end 
 	part("Outside a limit, or could not be checked", bad)
 	part("Repairs asked for", repairs)
 	fmt.Fprintf(&b, "\nSee the last 24 hours: %s/routines/report?range=day\n\nYou get this email because you're an owner or admin at %s. Turn task emails off: %s/notifications\n", baseURL, business, baseURL)
+	if total == 0 {
+		return mail.Message{To: to, Subject: fmt.Sprintf("%s: rounds on %s", business, day.Format("Jan 2")), Body: b.String()}
+	}
 	return mail.Message{To: to, Subject: fmt.Sprintf("%s: %d of %d rounds done on %s", business, done+late, total, day.Format("Jan 2")), Body: b.String()}
 }

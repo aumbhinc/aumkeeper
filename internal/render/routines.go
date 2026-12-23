@@ -34,6 +34,7 @@ type WorkloadView struct {
 	Crews []CrewRow
 	Loads []LoadRow
 	Moves []LoadMove
+	Cut   bool // time ran out before every time was tried
 }
 
 // CrewRow is one shift's crew, as typed.

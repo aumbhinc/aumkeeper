@@ -2,6 +2,7 @@ package services
 
 import (
 	"bytes"
+	"cmp"
 	"context"
 	"encoding/csv"
 	"errors"
@@ -107,12 +108,16 @@ func (s *RoutineService) Setup(ctx context.Context, acct domain.Account) (Setup,
 	if out.Site, err = s.repo.Site(ctx, acct.Workspace.ID); err != nil {
 		return out, err
 	}
-	if plan, err := routines.ForSite(routines.Packages[0].Key, out.Site); err == nil {
+	pkg, err := s.repo.Package(ctx, acct.Workspace.ID)
+	if err != nil {
+		return out, err
+	}
+	if plan, err := routines.ForSite(cmp.Or(pkg, routines.Packages[0].Key), out.Site); err == nil {
 		out.Ask = plan.Ask
 		if out.Routines, err = s.repo.List(ctx, acct.Workspace.ID); err != nil {
 			return out, err
 		}
-		if len(out.Routines) > 0 {
+		if pkg != "" && len(out.Site.Has) > 0 {
 			out.Gaps = gaps(plan.Routines, out.Routines)
 		}
 	} else {
@@ -258,7 +263,11 @@ func (s *RoutineService) StagePackage(ctx context.Context, acct domain.Account, 
 	if err != nil {
 		return 0, err
 	}
-	return s.stage(ctx, acct, plan.Routines)
+	n, err := s.stage(ctx, acct, plan.Routines)
+	if err != nil {
+		return n, err
+	}
+	return n, s.repo.SavePackage(ctx, acct.Workspace.ID, key)
 }
 
 func (s *RoutineService) stage(ctx context.Context, acct domain.Account, list []routines.Template) (int, error) {
@@ -599,7 +608,11 @@ func (s *RoutineService) Update(ctx context.Context, acct domain.Account, r doma
 	if err := r.Validate(); err != nil {
 		return RoutineError(sentenceOf(err))
 	}
-	if why := routines.Loosens(was.Template, r.Template); was.Required() && why != "" {
+	why := routines.Loosens(was.Template, r.Template)
+	if why == "" && r.StaffID != 0 && r.StaffID != was.StaffID {
+		why = "waits for one person"
+	}
+	if was.Required() && why != "" {
 		if acct.Role != domain.RoleOwner {
 			return ErrOwnerDrops
 		}
@@ -636,7 +649,7 @@ type viewer struct {
 
 func (v viewer) may(r domain.Round) bool {
 	switch {
-	case v.manages, r.ReportedBy != 0 && r.ReportedBy == v.userID:
+	case v.manages, r.ReportedBy != 0 && r.ReportedBy == v.userID, r.ReportedByStaff != 0 && r.ReportedByStaff == v.staffID:
 		return true // whoever reports a fire must see what to do
 	case v.staffID == 0:
 		return false
@@ -881,7 +894,11 @@ func (s *RoutineService) Report(ctx context.Context, acct domain.Account, event,
 		fix = &repository.Finish{Repair: repairTask(what, "Reported by "+actorName(acct), "critical", now.In(config.BusinessLocation(ctx, s.loc))),
 			UserID: acct.User.ID, Name: actorName(acct)}
 	}
-	ids, err := s.repo.Report(ctx, acct.Workspace.ID, acct.User.ID, event, what, token, s.now(), fix)
+	staffID, err := s.tasks.MyStaffID(ctx, acct)
+	if err != nil {
+		return 0, err
+	}
+	ids, err := s.repo.Report(ctx, acct.Workspace.ID, acct.User.ID, staffID, event, what, token, s.now(), fix)
 	switch {
 	case errors.Is(err, repository.ErrAlreadyDone):
 		return ids[0], nil // the same tap twice leads to the same steps
@@ -1036,14 +1053,15 @@ func (s *RoutineService) Events(ctx context.Context, acct domain.Account) ([]str
 }
 
 // PlanWorkload estimates each shift's work for a crew, and suggests quieter
-// times for what does not fit. It uses what runs and what is staged.
-func (s *RoutineService) PlanWorkload(ctx context.Context, acct domain.Account, crews []routines.Crew, free float64) ([]routines.ShiftLoad, []routines.Move, error) {
+// times for what does not fit. It uses what runs and what is staged. cut
+// says time ran out before every suggestion was tried.
+func (s *RoutineService) PlanWorkload(ctx context.Context, acct domain.Account, crews []routines.Crew, free float64) (loads []routines.ShiftLoad, moves []routines.Move, cut bool, err error) {
 	setup, err := s.Setup(ctx, acct)
 	if err != nil {
-		return nil, nil, err
+		return nil, nil, false, err
 	}
 	if len(setup.Missing) > 0 {
-		return nil, nil, RoutineError("Before planning: " + errors.Join(setup.Missing...).Error() + ".")
+		return nil, nil, false, RoutineError("Before planning: " + errors.Join(setup.Missing...).Error() + ".")
 	}
 	var list []routines.Template
 	for _, r := range setup.Routines {
@@ -1055,13 +1073,16 @@ func (s *RoutineService) PlanWorkload(ctx context.Context, acct domain.Account, 
 	// One plan must not tie up a machine: suggestions stop when time is up.
 	ctx, cancel := context.WithTimeout(ctx, 6*time.Second)
 	defer cancel()
-	loads, err := routines.Workload(ctx, list, setup.Settings, crews, s.Now(ctx), 28, loc, as)
+	loads, err = routines.Workload(ctx, list, setup.Settings, crews, s.Now(ctx), 28, loc, as)
 	if errors.Is(err, routines.ErrNoShifts) {
-		return nil, nil, RoutineError("Before planning: " + err.Error() + ".")
+		return nil, nil, false, RoutineError("Before planning: " + err.Error() + ".")
+	}
+	if ctx.Err() != nil {
+		return nil, nil, true, RoutineError("There are too many routines to plan at once.")
 	}
 	if err != nil {
-		return nil, nil, err
+		return nil, nil, false, err
 	}
-	_, moves, err := routines.Suggest(ctx, list, setup.Settings, crews, s.Now(ctx), loc, as)
-	return loads, moves, err
+	_, moves, err = routines.Suggest(ctx, list, setup.Settings, crews, s.Now(ctx), loc, as)
+	return loads, moves, ctx.Err() != nil, err
 }

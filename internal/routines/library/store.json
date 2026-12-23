@@ -321,7 +321,7 @@
       "Check the signs are up",
       "Check the register's age prompt works"
     ],
-    "source": "FDA tobacco retailer rules (21 CFR 1140)",
+    "source": "Tobacco: FDA rules, 21 CFR 1140. Alcohol and lottery: state law",
     "confirm": "Add your state's alcohol, lottery and vape rules. The limit is the rule. How often to check is our advice.",
     "basis": "law",
     "minutes": 3,

@@ -58,6 +58,8 @@ type RuleChange struct {
 	Source     string   `json:"source,omitempty"`
 	Confirm    string   `json:"confirm,omitempty"`
 	AddSteps   []string `json:"add_steps,omitempty"`
+	// AddAfter is how many steps come before AddSteps; 0 puts them last.
+	AddAfter int `json:"add_after,omitempty"`
 }
 
 //go:embed jurisdictions/*.json
@@ -198,7 +200,11 @@ func (c RuleChange) apply(t Template) (Template, error) {
 	if c.Confirm != "" {
 		t.Confirm = c.Confirm
 	}
-	t.Steps = append(slices.Clone(t.Steps), c.AddSteps...)
+	at := len(t.Steps)
+	if c.AddAfter > 0 {
+		at = min(c.AddAfter, at)
+	}
+	t.Steps = slices.Insert(slices.Clone(t.Steps), at, c.AddSteps...)
 	if err := t.Validate(); err != nil {
 		return t, err
 	}
@@ -222,14 +228,23 @@ func Loosens(was, now Template) string {
 	if (a.Unit == OnEvent || b.Unit == OnEvent) && was.Cadence != now.Cadence {
 		return "starts from something else"
 	}
+	more := true
 	// Two sample days: a kitchen that never closes, and one that does.
 	for _, k := range []Window{{0, 0}, {10 * 60, 22 * 60}} {
 		set := Settings{ShiftStarts: []int{0, 8 * 60, 16 * 60}, Kitchen: &k}
 		if b.PerDay(set) < a.PerDay(set)-1e-9 {
 			return "comes less often"
 		}
+		more = more && b.PerDay(set) > a.PerDay(set)+1e-9
+	}
+	// Alcohol locked at noon, or doors checked by day, is no check at all.
+	sameHours := (a.Window == nil) == (b.Window == nil) && (a.Window == nil || *a.Window == *b.Window) && a.Kitchen == b.Kitchen
+	if a.String() != b.String() && (!more || a.Unit != Minutes || !sameHours) {
+		return "comes at another time"
 	}
 	switch {
+	case !strings.EqualFold(now.Role, was.Role) && !strings.EqualFold(now.Role, AnyoneOnShift):
+		return "goes to another job"
 	case now.Due() > was.Due():
 		return "allows more time"
 	case slices.Index(Priorities, now.Priority) < slices.Index(Priorities, was.Priority):
@@ -239,10 +254,15 @@ func Loosens(was, now Template) string {
 	case was.Approval && !now.Approval:
 		return "is no longer checked by a manager"
 	}
-	for _, s := range was.Steps {
-		if !slices.Contains(now.Steps, s) {
-			return "drops or rewords a step"
+	// Every step stays, in order, and the first stays first: "Leave now"
+	// must not follow anything.
+	next := 0
+	for i, s := range was.Steps {
+		at := slices.Index(now.Steps[next:], s)
+		if at < 0 || i == 0 && at > 0 {
+			return fmt.Sprintf("drops, moves or rewords the step %q", s)
 		}
+		next += at + 1
 	}
 	for _, p := range was.Proof {
 		if !slices.ContainsFunc(now.Proof, func(q Proof) bool {

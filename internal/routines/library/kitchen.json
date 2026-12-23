@@ -183,7 +183,7 @@
     "proof": [
       {
         "kind": "temperature",
-        "label": "Reading after 2 hours",
+        "label": "Reading within 2 hours",
         "max": 70
       },
       {
@@ -284,7 +284,7 @@
     "steps": [
       "Fryers and gas off first",
       "For the oil, follow the fryer oil task",
-      "Throw out cooked food unless your cooling checks are on. Label, date and store the rest, and record waste",
+      "Throw out cooked food unless a cooling check shows in My Day. Label, date and store the rest, and record waste",
       "Wash, rinse, sanitize and air dry equipment",
       "Clean the breading station, warmer and counters",
       "Mop only when the oil is cool. Keep water away from it",

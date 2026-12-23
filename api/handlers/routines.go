@@ -782,7 +782,7 @@ func (h *RoutinesHandler) workload(w http.ResponseWriter, r *http.Request, acct 
 		v.Error = "Add the times your shifts start on the Routines page first."
 	}
 	if q.Get("plan") == "1" && v.Error == "" {
-		loads, moves, err := h.Service.PlanWorkload(r.Context(), acct, crews, float64(v.Free)/100)
+		loads, moves, cut, err := h.Service.PlanWorkload(r.Context(), acct, crews, float64(v.Free)/100)
 		if err != nil {
 			if v.Error = routineProblem(err); v.Error == "" {
 				log.Println("❌ workload:", err)
@@ -797,6 +797,7 @@ func (h *RoutinesHandler) workload(w http.ResponseWriter, r *http.Request, acct 
 			}
 			v.Loads = append(v.Loads, row)
 		}
+		v.Cut = cut
 		ids := map[string]int{}
 		for _, x := range setup.Routines {
 			ids[x.Key] = x.ID

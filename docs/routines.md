@@ -24,8 +24,8 @@ Tracking: #1405. Work that comes back by the clock, the shift or an event, with 
 - **Checking:** an admin cannot approve their own round; an owner can, since they may be the only manager.
 - **Not possible is an answer.** Instead of a reading or photo, a person can say why there is none. It is saved without a value, flagged, and a critical one is emailed to managers.
 - **Emergencies need one tap** and open the steps at once. Every emergency starts with people, never with stock or a photo.
-- **Why it exists is always shown:** a law applies, a safety standard, protects people, or recommended. "Law applies" can cover only the limit; the source and "confirm" text say when how often is our advice. Only the owner can turn off one of the first three, and only by saying it does not apply.
-- **Weakening counts as turning off.** `Loosens` compares an edit with what was there: rarer, slower, lower priority, a dropped step or reading. An admin cannot do that to a required routine; an owner must be sure. The Routines page lists what the store lacks or made weaker.
+- **Why it exists is always shown:** a law applies, a safety standard, protects people, or recommended. "Law applies" can cover only the limit; the source and "confirm" text say when how often is our advice. Only the owner can turn off one of the first three, and only after confirming.
+- **Weakening counts as turning off.** `Loosens` compares an edit with what was there: rarer, at another time, slower, lower priority, another job, one named person, a dropped or moved step or reading. An admin cannot do that to a required routine; an owner must be sure. The Routines page lists what the store lacks or made weaker.
 - **Pausing or removing** calls off rounds not due yet. Reports from people and work sent back stay open.
 - **Alerts:** late or out-of-range critical rounds are emailed to owners and admins, at most one email an hour per business, to those with task emails on.
 
