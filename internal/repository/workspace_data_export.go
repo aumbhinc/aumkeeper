@@ -80,6 +80,7 @@ var exportOmitted = map[string]string{
 	"aum_conversation_messages": "Aum conversations",
 	"aum_execution_events":      "internal AI run log",
 	"aum_executions":            "internal AI run log",
+	"aum_incidents":             "AumKeeper's own list of problems to fix, codes and counts only",
 	"aum_memories":              "Aum memory",
 	"aum_objective_events":      "internal AI run log",
 	"aum_objective_schedules":   "Aum working records",
@@ -256,7 +257,7 @@ var exportQueries = []exportQuery{
 		"FROM pickup_notifications WHERE workspace_id = $1", "pickup_notifications.id", anyone, nil},
 
 	// The online store and its settings.
-	{"online_store", []string{"slug", "display_name", "description", "contact_email", "enabled", "public_phone", "pickup_address", "arrival_instructions", "legacy_pickup", "pickup_paused", "pickup_prep_minutes", "pickup_cutoff_minutes", "theme", "updated_at"},
+	{"online_store", []string{"slug", "display_name", "description", "contact_email", "enabled", "public_phone", "pickup_address", "arrival_instructions", "legacy_pickup", "pickup_paused", "pickup_prep_minutes", "pickup_cutoff_minutes", "age_gate", "theme", "updated_at"},
 		"FROM storefronts WHERE workspace_id = $1", "slug", anyone, nil},
 	{"online_store_pickup_hours", []string{"weekday", "opens_minute", "closes_minute"},
 		"FROM storefront_pickup_hours WHERE workspace_id = $1", "storefront_pickup_hours.weekday, storefront_pickup_hours.opens_minute", anyone, nil},
