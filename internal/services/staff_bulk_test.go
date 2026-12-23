@@ -20,10 +20,19 @@ func TestParseStaffList(t *testing.T) {
 			[]person{{"Maria del Carmen", "Lopez", "Cook", "555-123-4567", "maria@example.com"}, {"Jose", "", "", "", "jose@example.com"}}},
 		"headings": {"\ufeffPhone,First Name,Last Name,Hire date,Job_Title\n555-123-4567,Maria,Lopez,2024-01-02,Cook\n",
 			[]person{{"Maria", "Lopez", "Cook", "555-123-4567", ""}}},
-		"pasted from a spreadsheet": {"Name\tRole\tPhone\nLee, Ann\tCashier\t\n", []person{{"Lee,", "Ann", "Cashier", "", ""}}},
-		"semicolons":                {"Maria Lopez;Cook\n", []person{{"Maria", "Lopez", "Cook", "", ""}}},
+		"pasted from a spreadsheet": {"Name\tRole\tPhone\nLee, Ann\tCashier\t\n", []person{{"Ann", "Lee", "Cashier", "", ""}}},
+		// From review: each of these saved the wrong person or lost one.
+		"a role that is also a heading": {"Maria Lopez, Staff\nJose Diaz, Cook", []person{{"Maria", "Lopez", "Staff", "", ""}, {"Jose", "Diaz", "Cook", "", ""}}},
+		"an employee":                   {"Maria Lopez, Employee", []person{{"Maria", "Lopez", "Employee", "", ""}}},
+		"quoted last name first":        {"\"Lopez, Maria\", Cook", []person{{"Maria", "Lopez", "Cook", "", ""}}},
+		"a stray tab":                   {"Maria\tLopez, Cook, 555-123-4567\nJose\nAna", []person{{"Maria", "Lopez", "Cook", "555-123-4567", ""}, {"Jose", "", "", "", ""}, {"Ana", "", "", "", ""}}},
+		"old Mac line ends":             {"Maria\rJose\r", []person{{"Maria", "", "", "", ""}, {"Jose", "", "", "", ""}}},
+		"Excel on Windows":              {"Jos\xe9 N\xfa\xf1ez, Cook\nPat O\x92Neil", []person{{"José", "Núñez", "Cook", "", ""}, {"Pat", "O'Neil", "", "", ""}}},
+		"blank cells before headings":   {",,\nFull Name,Phone #,Pay\nMaria Lopez,555-123-4567,15\n", []person{{"Maria", "Lopez", "", "555-123-4567", ""}}},
+		"semicolons":                    {"Maria Lopez;Cook\n", []person{{"Maria", "Lopez", "Cook", "", ""}}},
 	} {
-		got, err := parseStaffList([]byte(c.src))
+		plan, err := parseStaffList([]byte(c.src))
+		got := plan.Lines
 		if err != nil || len(got) != len(c.want) {
 			t.Errorf("%s: %+v %v", name, got, err)
 			continue
@@ -36,7 +45,7 @@ func TestParseStaffList(t *testing.T) {
 		}
 	}
 	for name, src := range map[string]string{
-		"empty": " \n\n", "headings only": "Name,Role\n", "binary": "PK\x03\x04\x00", "too many": strings.Repeat("A B\n", MaxStaffList+1),
+		"empty": " \n\n", "headings only": "Name,Role\n", "binary": "PK\x03\x04\x00", "open quote": "\"Maria\nJose\n", "unreadable letters": "Jos\x8e", "too many": strings.Repeat("A B\n", MaxStaffList+1),
 		"too large": strings.Repeat("a", MaxStaffListBytes+1),
 	} {
 		if _, err := parseStaffList([]byte(src)); !errors.Is(err, ErrStaffList) {
@@ -44,8 +53,13 @@ func TestParseStaffList(t *testing.T) {
 		}
 	}
 	// Two people run together on one line are not saved as one.
-	if got, _ := parseStaffList([]byte("Maria, 555-123-4567, Jose, 555-123-4568")); got[0].Outcome != StaffLineFix {
-		t.Errorf("two phones: %+v", got[0])
+	if got, _ := parseStaffList([]byte("Maria, 555-123-4567, Jose, 555-123-4568")); got.Lines[0].Outcome != StaffLineFix {
+		t.Errorf("two phones: %+v", got.Lines[0])
+	} else if got.Lines[0].Text != "Maria,555-123-4567,Jose,555-123-4568" {
+		t.Errorf("the line to correct lost something: %q", got.Lines[0].Text)
+	}
+	if got, _ := parseStaffList([]byte("Name,Pay\nMaria,15")); !got.Headings || strings.Join(got.Ignored, ",") != "Pay" {
+		t.Errorf("headings: %+v", got)
 	}
 }
 
@@ -71,7 +85,7 @@ func TestStaffListPlanAndAdd(t *testing.T) {
 	}
 
 	res, err := svc.AddStaffList(ctx, 1, src, "0123456789abcdef")
-	if err != nil || res.Added != 2 || len(res.Failed) != 0 || len(repo.created) != 3 {
+	if err != nil || res.Added != 2 || len(res.Failed) != 1 || res.Failed[0].Text != "Jose,12" || len(repo.created) != 3 {
 		t.Fatalf("add: %+v %v, %d saved", res, err, len(repo.created))
 	}
 	if a, b := repo.created[1].RequestKey, repo.created[2].RequestKey; a == "" || a == b {

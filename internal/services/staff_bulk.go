@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"slices"
 	"strings"
 	"unicode/utf8"
 
@@ -40,104 +41,180 @@ type StaffLine struct {
 	Staff   domain.Staff
 	Outcome string
 	Reason  string
+	// Text is the line again, to correct and send back.
+	Text string
 }
 
 // StaffListPlan is what adding the list would do. Nothing is saved yet.
 type StaffListPlan struct {
 	Lines          []StaffLine
 	Add, Skip, Fix int
+	// Headings is set when the first line named the columns; Ignored are
+	// the ones not used.
+	Headings bool
+	Ignored  []string
 }
 
 // StaffListResult is what adding the list did.
 type StaffListResult struct {
 	Added int
-	// Failed holds the lines that could not be saved, with the reason.
+	// Failed holds the lines that were not saved, with the reason. People
+	// already on the staff list are not among them.
 	Failed []StaffLine
 }
 
 // staffHeadings are the column names a spreadsheet's first row may use.
 var staffHeadings = map[string]string{
-	"name": "name", "full name": "name", "employee": "name", "employee name": "name", "staff": "name", "staff name": "name",
+	"name": "name", "full name": "name", "employee name": "name", "staff name": "name",
 	"first name": "first", "first": "first", "last name": "last", "last": "last", "surname": "last",
+	"middle name": "middle", "middle": "middle",
 	"role": "role", "job": "role", "job role": "role", "job title": "role", "title": "role", "position": "role",
-	"phone": "phone", "phone number": "phone", "mobile": "phone", "cell": "phone", "cell phone": "phone",
-	"email": "email", "e-mail": "email", "email address": "email",
+	"phone": "phone", "phone number": "phone", "phone #": "phone", "mobile": "phone", "mobile number": "phone", "cell": "phone", "cell phone": "phone",
+	"email": "email", "e-mail": "email", "email address": "email", "e-mail address": "email",
+}
+
+// staffListText returns the list as UTF-8 with plain line ends. Excel's
+// ordinary "CSV" on Windows is not UTF-8: "José" arrives as one odd byte.
+func staffListText(src []byte) (string, error) {
+	if len(src) > MaxStaffListBytes {
+		return "", staffListError("The list is too large. Add up to 200 people at a time.")
+	}
+	if bytes.IndexByte(src, 0) >= 0 {
+		return "", staffListError("That file is not a text list. Save the spreadsheet as CSV, or paste the names.")
+	}
+	text := string(bytes.TrimPrefix(src, []byte{0xEF, 0xBB, 0xBF}))
+	if !utf8.ValidString(text) {
+		var b strings.Builder
+		for _, c := range []byte(text) {
+			switch {
+			case c == 0x91 || c == 0x92: // curly apostrophes, as in O'Neil
+				b.WriteByte('\'')
+			case c == 0x96 || c == 0x97: // dashes
+				b.WriteByte('-')
+			case c >= 0x80 && c < 0xA0:
+				return "", staffListError("Some letters in that file could not be read. Save it as CSV UTF-8, or paste the names.")
+			default:
+				b.WriteRune(rune(c)) // the same letters as Latin-1
+			}
+		}
+		text = b.String()
+	}
+	return strings.ReplaceAll(strings.ReplaceAll(text, "\r\n", "\n"), "\r", "\n"), nil
+}
+
+// staffListComma is what separates the values on a line. Tabs count only
+// when most lines have one, as in cells pasted from a spreadsheet; a stray
+// tab in a typed list is a space.
+func staffListComma(text string) (comma rune, out string) {
+	lines, tabs, first := 0, 0, ""
+	for l := range strings.SplitSeq(text, "\n") {
+		if strings.TrimSpace(l) == "" {
+			continue
+		}
+		if lines++; lines == 1 {
+			first = l
+		}
+		if strings.Contains(l, "\t") {
+			tabs++
+		}
+	}
+	switch {
+	case tabs*2 > lines && !(lines == 1 && strings.Contains(first, ",")):
+		return '\t', text
+	case strings.Contains(first, ";") && !strings.Contains(first, ","):
+		return ';', strings.ReplaceAll(text, "\t", " ")
+	}
+	return ',', strings.ReplaceAll(text, "\t", " ")
 }
 
 // parseStaffList reads one person per line. Without a heading row the name
 // comes first, and an email, a phone number and a job role may follow in
-// any order. With one, its columns are used and the others are ignored.
-func parseStaffList(src []byte) ([]StaffLine, error) {
-	src = bytes.TrimPrefix(src, []byte{0xEF, 0xBB, 0xBF})
-	if len(src) > MaxStaffListBytes {
-		return nil, staffListError("The list is too large. Add up to 200 people at a time.")
+// any order. With one, its columns are used and the others are reported.
+func parseStaffList(src []byte) (StaffListPlan, error) {
+	var plan StaffListPlan
+	text, err := staffListText(src)
+	if err != nil {
+		return plan, err
 	}
-	if !utf8.Valid(src) || bytes.IndexByte(src, 0) >= 0 {
-		return nil, staffListError("That file is not a text list. Save the spreadsheet as CSV, or paste the names.")
-	}
-	r := csv.NewReader(bytes.NewReader(src))
-	r.FieldsPerRecord, r.LazyQuotes, r.TrimLeadingSpace = -1, true, true
-	first, _, _ := bytes.Cut(src, []byte("\n"))
-	switch {
-	case bytes.IndexByte(src, '\t') >= 0: // pasted from a spreadsheet
-		r.Comma, r.TrimLeadingSpace = '\t', false
-	case bytes.IndexByte(first, ';') >= 0 && bytes.IndexByte(first, ',') < 0:
-		r.Comma = ';'
-	}
+	comma, text := staffListComma(text)
+	r := csv.NewReader(strings.NewReader(text))
+	r.Comma, r.FieldsPerRecord, r.LazyQuotes, r.TrimLeadingSpace = comma, -1, true, comma != '\t'
 
-	var out []StaffLine
-	var cols []string // the heading of each column, when there is a heading row
-	for start := true; ; start = false {
+	var cols []string // what each column holds, when there is a heading row
+	for start := true; ; {
 		rec, err := r.Read()
 		if errors.Is(err, io.EOF) {
 			break
 		}
 		if err != nil {
-			return nil, staffListError("The list could not be read. Put one person on each line.")
+			return plan, staffListError("The list could not be read. Put one person on each line.")
 		}
 		line, _ := r.FieldPos(0)
 		blank := true
 		for i := range rec {
+			if strings.Contains(rec[i], "\n") {
+				return plan, staffListError(fmt.Sprintf("A quotation mark on line %d is never closed. Remove it and check again.", line))
+			}
 			rec[i] = strings.TrimSpace(rec[i])
 			blank = blank && rec[i] == ""
-		}
-		if start {
-			if cols = staffColumns(rec); cols != nil {
-				continue
-			}
 		}
 		if blank {
 			continue
 		}
-		if len(out) == MaxStaffList {
-			return nil, staffListError("Add up to 200 people at a time.")
+		if start {
+			start = false
+			if cols, plan.Ignored = staffColumns(rec); cols != nil {
+				plan.Headings = true
+				continue
+			}
+		}
+		if len(plan.Lines) == MaxStaffList {
+			return plan, staffListError("Add up to 200 people at a time.")
 		}
 		l := StaffLine{Line: line}
 		if cols != nil {
 			l.Staff = staffFromColumns(cols, rec)
+			name := strings.Join(strings.Fields(l.Staff.FirstName+" "+l.Staff.MiddleName+" "+l.Staff.LastName), " ")
+			rec = []string{name, l.Staff.Role, l.Staff.PhoneNumber, l.Staff.Email}
 		} else if l.Staff, err = staffFromFields(rec); err != nil {
 			l.Outcome, l.Reason = StaffLineFix, err.Error()
 		}
-		out = append(out, l)
+		l.Text = staffLineText(rec)
+		plan.Lines = append(plan.Lines, l)
 	}
-	if len(out) == 0 {
-		return nil, staffListError("Enter at least one name.")
+	if len(plan.Lines) == 0 {
+		return plan, staffListError("Enter at least one name.")
 	}
-	return out, nil
+	return plan, nil
 }
 
-// staffColumns reads a heading row, or returns nil when rec isn't one. It
-// must name the name column and hold nothing that looks like a person.
-func staffColumns(rec []string) []string {
+func staffLineText(rec []string) string {
+	var b strings.Builder
+	w := csv.NewWriter(&b)
+	_ = w.Write(slices.DeleteFunc(slices.Clone(rec), func(v string) bool { return v == "" }))
+	w.Flush()
+	return strings.TrimSpace(b.String())
+}
+
+// staffColumns reads a heading row and the headings not used, or returns
+// nil when rec isn't one. Words that are also job roles, such as Staff or
+// Employee, are not headings: "Maria Lopez, Staff" is a person.
+func staffColumns(rec []string) (cols, ignored []string) {
 	cols, named := make([]string, len(rec)), false
 	for i, h := range rec {
+		if strings.Contains(h, "@") || len(digits(h)) >= 7 {
+			return nil, nil
+		}
 		cols[i] = staffHeadings[strings.ToLower(strings.Join(strings.Fields(strings.ReplaceAll(h, "_", " ")), " "))]
 		named = named || cols[i] == "name" || cols[i] == "first"
+		if cols[i] == "" && h != "" {
+			ignored = append(ignored, h)
+		}
 	}
 	if !named {
-		return nil
+		return nil, nil
 	}
-	return cols
+	return cols, ignored
 }
 
 func staffFromColumns(cols, rec []string) domain.Staff {
@@ -151,6 +228,8 @@ func staffFromColumns(cols, rec []string) domain.Staff {
 			s.FirstName, s.LastName = splitName(v)
 		case "first":
 			s.FirstName = v
+		case "middle":
+			s.MiddleName = v
 		case "last":
 			s.LastName = v
 		case "role":
@@ -191,8 +270,12 @@ func staffFromFields(rec []string) (domain.Staff, error) {
 }
 
 // splitName takes the last word as the last name: "Maria del Carmen Lopez"
-// is Maria del Carmen, Lopez. One word is a first name.
+// is Maria del Carmen, Lopez. "Lopez, Maria" in one cell is the other way
+// round. One word is a first name.
 func splitName(v string) (first, last string) {
+	if l, f, ok := strings.Cut(v, ","); ok && strings.TrimSpace(l) != "" && strings.TrimSpace(f) != "" {
+		return strings.TrimSpace(f), strings.TrimSpace(l)
+	}
 	w := strings.Fields(v)
 	if len(w) < 2 {
 		return v, ""
@@ -205,7 +288,7 @@ func (s *StaffService) PlanStaffList(ctx context.Context, workspaceID int, src [
 	if workspaceID <= 0 {
 		return StaffListPlan{}, ErrNoWorkspace
 	}
-	lines, err := parseStaffList(src)
+	plan, err := parseStaffList(src)
 	if err != nil {
 		return StaffListPlan{}, err
 	}
@@ -224,7 +307,6 @@ func (s *StaffService) PlanStaffList(ctx context.Context, workspaceID int, src [
 		note(st, "already on your staff list")
 	}
 
-	plan := StaffListPlan{Lines: lines}
 	for i := range plan.Lines {
 		l := &plan.Lines[i]
 		l.Staff.WorkspaceID = workspaceID
@@ -267,6 +349,9 @@ func (s *StaffService) AddStaffList(ctx context.Context, workspaceID int, src []
 	}
 	var res StaffListResult
 	for _, l := range plan.Lines {
+		if l.Outcome == StaffLineFix {
+			res.Failed = append(res.Failed, l)
+		}
 		if l.Outcome != StaffLineAdd {
 			continue
 		}

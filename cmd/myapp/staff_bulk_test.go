@@ -84,8 +84,10 @@ func TestAddStaffList(t *testing.T) {
 	var wg sync.WaitGroup
 	for range 4 {
 		wg.Go(func() {
-			if loc := send(owner, "/staffs/import/commit", list, key[1], "").Header().Get("Location"); loc != "/staffs?msg=list_added" {
-				t.Errorf("commit: %q", loc)
+			// Ana's line has a bad phone number, so the page says so.
+			rec := send(owner, "/staffs/import/commit", list, key[1], "")
+			if body := rec.Body.String(); rec.Code != http.StatusOK || !strings.Contains(body, "not saved") || !strings.Contains(body, "10-digit") || strings.Contains(body, "Maria") {
+				t.Errorf("commit: %d", rec.Code)
 			}
 		})
 	}
@@ -98,9 +100,16 @@ func TestAddStaffList(t *testing.T) {
 		t.Errorf("invitations = %d %v", invites, err)
 	}
 
+	if loc := send(owner, "/staffs/import/commit", "Maria Lopez\nJose", key[1], "").Header().Get("Location"); loc != "/staffs?msg=list_added" {
+		t.Errorf("everyone already there: %q", loc)
+	}
+
 	// A CSV file works the same, and people already there are skipped.
 	if page := send(owner, "/staffs/import", "", "", "Name,Role\nmaria lopez,Cook\nEva Diaz,Cashier\n").Body.String(); !strings.Contains(page, "1 to add") || !strings.Contains(page, "already on your staff list") {
 		t.Error("CSV check should skip Maria and add Eva")
+	}
+	if rec := send(owner, "/staffs/import", "Zoe", "", "Name\nEva Diaz\n"); rec.Code != http.StatusUnprocessableEntity || !strings.Contains(rec.Body.String(), "Zoe") {
+		t.Errorf("a list and a file together: %d", rec.Code)
 	}
 	// Another business has its own list; members can't use the page.
 	if page := send(other, "/staffs/import", "Maria Lopez", "", "").Body.String(); !strings.Contains(page, "1 to add") {

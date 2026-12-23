@@ -2,7 +2,6 @@ package handlers
 
 import (
 	"errors"
-	"fmt"
 	"io"
 	"log"
 	"net/http"
@@ -70,6 +69,13 @@ func (h *StaffBulkHandler) check(w http.ResponseWriter, r *http.Request) {
 		h.show(w, r, http.StatusBadRequest, render.StaffBulkView{Problem: "The list could not be read. Add up to 200 people at a time."})
 		return
 	}
+	if len(list) > 0 && strings.TrimSpace(r.PostFormValue("list")) != "" && strings.TrimSpace(r.PostFormValue("list")) != strings.TrimSpace(string(list)) {
+		h.show(w, r, http.StatusUnprocessableEntity, render.StaffBulkView{
+			Problem: "You typed a list and chose a file. Send one at a time: choose the file again after clearing the list, or check the list now.",
+			List:    r.PostFormValue("list"),
+		})
+		return
+	}
 	plan, err := h.Service.PlanStaffList(r.Context(), workspaceID(r), list)
 	if err != nil {
 		h.fail(w, r, list, err)
@@ -78,6 +84,7 @@ func (h *StaffBulkHandler) check(w http.ResponseWriter, r *http.Request) {
 	v := render.StaffBulkView{
 		Checking: true, List: string(list), FormKey: newFormToken(),
 		Add: plan.Add, Skip: plan.Skip, Fix: plan.Fix, Rows: staffBulkRows(plan.Lines),
+		Headings: plan.Headings, Ignored: plan.Ignored,
 	}
 	h.show(w, r, http.StatusOK, v)
 }
@@ -95,9 +102,14 @@ func (h *StaffBulkHandler) commit(w http.ResponseWriter, r *http.Request) {
 	}
 	log.Printf("✅ Staff list: %d added, %d refused", res.Added, len(res.Failed))
 	if len(res.Failed) > 0 {
-		h.show(w, r, http.StatusUnprocessableEntity, render.StaffBulkView{
-			Checking: true, Problem: "Some lines could not be saved.", Added: res.Added,
-			Fix: len(res.Failed), Rows: staffBulkRows(res.Failed),
+		// Sending this page again is safe: nobody is added twice.
+		left := make([]string, len(res.Failed))
+		for i, l := range res.Failed {
+			left[i] = l.Text
+		}
+		h.show(w, r, http.StatusOK, render.StaffBulkView{
+			Checking: true, Done: true, Problem: "These lines were not saved. Correct them below.", Added: res.Added,
+			Fix: len(res.Failed), Rows: staffBulkRows(res.Failed), List: strings.Join(left, "\n"),
 		})
 		return
 	}
@@ -128,13 +140,16 @@ func staffBulkRows(lines []services.StaffLine) []render.StaffBulkRow {
 	out := make([]render.StaffBulkRow, 0, len(lines))
 	for _, l := range lines {
 		var details []string
-		for _, d := range []string{l.Staff.Role, l.Staff.PhoneNumber, l.Staff.Email} {
+		if l.Staff.Role != "" {
+			details = append(details, "Job role: "+l.Staff.Role)
+		}
+		for _, d := range []string{l.Staff.PhoneNumber, l.Staff.Email} {
 			if d != "" {
 				details = append(details, d)
 			}
 		}
 		out = append(out, render.StaffBulkRow{
-			Line: l.Line, Name: strings.TrimSpace(fmt.Sprintf("%s %s", l.Staff.FirstName, l.Staff.LastName)),
+			Line: l.Line, Name: strings.Join(strings.Fields(l.Staff.FirstName+" "+l.Staff.MiddleName+" "+l.Staff.LastName), " "),
 			Details: strings.Join(details, " · "), Label: label[l.Outcome], Reason: l.Reason,
 		})
 	}

@@ -12,7 +12,13 @@ type StaffBulkView struct {
 	Add     int
 	Skip    int
 	Fix     int
-	// Added is how many were saved before a line failed.
+	// Headings is set when the first line was read as column names; Ignored
+	// lists the columns not used.
+	Headings bool
+	Ignored  []string
+	// Done is set after adding, when some lines were not saved. Added is
+	// how many were.
+	Done  bool
 	Added int
 }
 

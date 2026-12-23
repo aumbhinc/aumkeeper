@@ -21,8 +21,8 @@
 <main class="record-form bulk-page">
   <header class="form-header">
     <div class="banner-title">
-      <h1>{{ if $v.Checking }}Check your list{{ else }}Add several staff{{ end }}</h1>
-      <p>{{ if $v.Added }}{{ $v.Added }} added.{{ else if $v.Checking }}Nothing has been saved yet.{{ else }}A name is enough. No invitations are sent.{{ end }}</p>
+      <h1>{{ if $v.Done }}Some lines need a fix{{ else if $v.Checking }}Check your list{{ else }}Add several staff{{ end }}</h1>
+      <p>{{ if $v.Done }}{{ $v.Added }} added now. {{ $v.Fix }} not saved.{{ else if $v.Checking }}Nothing has been saved yet.{{ else }}A name is enough. No invitations are sent.{{ end }}</p>
     </div>
     <a href="/staffs" class="btn">Back</a>
   </header>
@@ -31,7 +31,8 @@
 
   {{ if $v.Checking }}
   <section class="card" aria-label="Your list">
-    <p>{{ $v.Add }} to add · {{ $v.Skip }} skipped · {{ $v.Fix }} to fix</p>
+    {{ if not $v.Done }}<p>{{ $v.Add }} to add · {{ $v.Skip }} skipped · {{ $v.Fix }} to fix</p>{{ end }}
+    {{ if $v.Headings }}<p class="field-hint">The first line was read as column names.{{ with $v.Ignored }} Not used: {{ range $i, $c := . }}{{ if $i }}, {{ end }}{{ $c }}{{ end }}.{{ end }}</p>{{ end }}
     <ul>
       {{ range $v.Rows }}
       <li><strong>{{ with .Name }}{{ . }}{{ else }}No name{{ end }}</strong> · {{ .Label }}{{ if .Reason }} (line {{ .Line }}){{ end }}
