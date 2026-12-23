@@ -76,6 +76,11 @@ func (h *StaffBulkHandler) check(w http.ResponseWriter, r *http.Request) {
 		})
 		return
 	}
+	// The page sends the list back as UTF-8, so convert it first: an Excel
+	// file's own bytes would come back as "Jos?".
+	if text, err := services.StaffListText(list); err == nil {
+		list = []byte(text)
+	}
 	plan, err := h.Service.PlanStaffList(r.Context(), workspaceID(r), list)
 	if err != nil {
 		h.fail(w, r, list, err)

@@ -23,6 +23,9 @@ func TestParseStaffList(t *testing.T) {
 		"pasted from a spreadsheet": {"Name\tRole\tPhone\nLee, Ann\tCashier\t\n", []person{{"Ann", "Lee", "Cashier", "", ""}}},
 		// From review: each of these saved the wrong person or lost one.
 		"a role that is also a heading": {"Maria Lopez, Staff\nJose Diaz, Cook", []person{{"Maria", "Lopez", "Staff", "", ""}, {"Jose", "Diaz", "Cook", "", ""}}},
+		"employee as a heading":         {"Employee,Role,Phone,Mobile\nMaria Lopez,Cook,555-123-4567,555-123-4568", []person{{"Maria", "Lopez", "Cook", "555-123-4567", ""}}},
+		"a line break in a cell":        {"Maria Lopez,\"Cook,\nnights\"\nJose", []person{{"Maria", "Lopez", "Cook, nights", "", ""}, {"Jose", "", "", "", ""}}},
+		"a nickname":                    {"Maria \"Mia\" Lopez", []person{{"Maria \"Mia\"", "Lopez", "", "", ""}}},
 		"an employee":                   {"Maria Lopez, Employee", []person{{"Maria", "Lopez", "Employee", "", ""}}},
 		"quoted last name first":        {"\"Lopez, Maria\", Cook", []person{{"Maria", "Lopez", "Cook", "", ""}}},
 		"a stray tab":                   {"Maria\tLopez, Cook, 555-123-4567\nJose\nAna", []person{{"Maria", "Lopez", "Cook", "555-123-4567", ""}, {"Jose", "", "", "", ""}, {"Ana", "", "", "", ""}}},
@@ -45,7 +48,7 @@ func TestParseStaffList(t *testing.T) {
 		}
 	}
 	for name, src := range map[string]string{
-		"empty": " \n\n", "headings only": "Name,Role\n", "binary": "PK\x03\x04\x00", "open quote": "\"Maria\nJose\n", "unreadable letters": "Jos\x8e", "too many": strings.Repeat("A B\n", MaxStaffList+1),
+		"empty": " \n\n", "headings only": "Name,Role\n", "binary": "PK\x03\x04\x00", "open quote at the end": "Jose\n\"Maria Lopez, Cook", "open quote": "\"Maria\nJose\n", "unreadable letters": "Jos\x8e", "too many": strings.Repeat("A B\n", MaxStaffList+1),
 		"too large": strings.Repeat("a", MaxStaffListBytes+1),
 	} {
 		if _, err := parseStaffList([]byte(src)); !errors.Is(err, ErrStaffList) {
@@ -57,6 +60,9 @@ func TestParseStaffList(t *testing.T) {
 		t.Errorf("two phones: %+v", got.Lines[0])
 	} else if got.Lines[0].Text != "Maria,555-123-4567,Jose,555-123-4568" {
 		t.Errorf("the line to correct lost something: %q", got.Lines[0].Text)
+	}
+	if got, _ := parseStaffList([]byte(",Cook,555-123-4567")); got.Lines[0].Text != ",Cook,555-123-4567" {
+		t.Errorf("a missing name lost its place: %q", got.Lines[0].Text)
 	}
 	if got, _ := parseStaffList([]byte("Name,Pay\nMaria,15")); !got.Headings || strings.Join(got.Ignored, ",") != "Pay" {
 		t.Errorf("headings: %+v", got)

@@ -3,6 +3,7 @@ package main
 import (
 	"bytes"
 	"context"
+	"html"
 	"mime/multipart"
 	"net/http"
 	"net/http/httptest"
@@ -108,6 +109,19 @@ func TestAddStaffList(t *testing.T) {
 	if page := send(owner, "/staffs/import", "", "", "Name,Role\nmaria lopez,Cook\nEva Diaz,Cashier\n").Body.String(); !strings.Contains(page, "1 to add") || !strings.Contains(page, "already on your staff list") {
 		t.Error("CSV check should skip Maria and add Eva")
 	}
+	// A name from Excel's Windows CSV is saved as the check showed it. This
+	// sends the page's own list and key, as a browser does.
+	page = send(owner, "/staffs/import", "", "", "Jos\xe9 N\xfa\xf1ez,Cook\n").Body.String()
+	sent := regexp.MustCompile(`(?s)<textarea name="list" hidden>\n?(.*?)</textarea>\s*<input type="hidden" name="formKey" value="([0-9a-f]{32})"`).FindStringSubmatch(page)
+	if sent == nil {
+		t.Fatal("no list on the check page")
+	}
+	send(owner, "/staffs/import/commit", html.UnescapeString(strings.ToValidUTF8(sent[1], "\uFFFD")), sent[2], "")
+	var saved int
+	if err := pool.QueryRow(ctx, "SELECT count(*) FROM staff WHERE first_name = 'José' AND last_name = 'Núñez'").Scan(&saved); err != nil || saved != 1 {
+		t.Errorf("José Núñez saved %d times %v", saved, err)
+	}
+
 	if rec := send(owner, "/staffs/import", "Zoe", "", "Name\nEva Diaz\n"); rec.Code != http.StatusUnprocessableEntity || !strings.Contains(rec.Body.String(), "Zoe") {
 		t.Errorf("a list and a file together: %d", rec.Code)
 	}

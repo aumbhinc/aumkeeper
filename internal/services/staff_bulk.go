@@ -73,9 +73,9 @@ var staffHeadings = map[string]string{
 	"email": "email", "e-mail": "email", "email address": "email", "e-mail address": "email",
 }
 
-// staffListText returns the list as UTF-8 with plain line ends. Excel's
+// StaffListText returns the list as UTF-8 with plain line ends. Excel's
 // ordinary "CSV" on Windows is not UTF-8: "José" arrives as one odd byte.
-func staffListText(src []byte) (string, error) {
+func StaffListText(src []byte) (string, error) {
 	if len(src) > MaxStaffListBytes {
 		return "", staffListError("The list is too large. Add up to 200 people at a time.")
 	}
@@ -132,9 +132,14 @@ func staffListComma(text string) (comma rune, out string) {
 // any order. With one, its columns are used and the others are reported.
 func parseStaffList(src []byte) (StaffListPlan, error) {
 	var plan StaffListPlan
-	text, err := staffListText(src)
+	text, err := StaffListText(src)
 	if err != nil {
 		return plan, err
+	}
+	for i, l := range strings.Split(text, "\n") {
+		if strings.Count(text, `"`)%2 == 1 && strings.Count(l, `"`)%2 == 1 {
+			return plan, staffListError(fmt.Sprintf("A quotation mark on line %d is never closed. Remove it and check again.", i+1))
+		}
 	}
 	comma, text := staffListComma(text)
 	r := csv.NewReader(strings.NewReader(text))
@@ -152,10 +157,8 @@ func parseStaffList(src []byte) (StaffListPlan, error) {
 		line, _ := r.FieldPos(0)
 		blank := true
 		for i := range rec {
-			if strings.Contains(rec[i], "\n") {
-				return plan, staffListError(fmt.Sprintf("A quotation mark on line %d is never closed. Remove it and check again.", line))
-			}
-			rec[i] = strings.TrimSpace(rec[i])
+			// A spreadsheet cell can hold a line break.
+			rec[i] = strings.TrimSpace(strings.ReplaceAll(rec[i], "\n", " "))
 			blank = blank && rec[i] == ""
 		}
 		if blank {
@@ -191,14 +194,16 @@ func parseStaffList(src []byte) (StaffListPlan, error) {
 func staffLineText(rec []string) string {
 	var b strings.Builder
 	w := csv.NewWriter(&b)
-	_ = w.Write(slices.DeleteFunc(slices.Clone(rec), func(v string) bool { return v == "" }))
+	// The name comes first, so a missing one keeps its place.
+	_ = w.Write(append([]string{rec[0]}, slices.DeleteFunc(slices.Clone(rec[1:]), func(v string) bool { return v == "" })...))
 	w.Flush()
 	return strings.TrimSpace(b.String())
 }
 
 // staffColumns reads a heading row and the headings not used, or returns
-// nil when rec isn't one. Words that are also job roles, such as Staff or
-// Employee, are not headings: "Maria Lopez, Staff" is a person.
+// nil when rec isn't one. Staff and Employee are also job roles, so they
+// name the first column only beside another heading: "Employee, Role" is a
+// heading row and "Maria Lopez, Staff" is a person.
 func staffColumns(rec []string) (cols, ignored []string) {
 	cols, named := make([]string, len(rec)), false
 	for i, h := range rec {
@@ -211,6 +216,9 @@ func staffColumns(rec []string) (cols, ignored []string) {
 			ignored = append(ignored, h)
 		}
 	}
+	if first := strings.ToLower(rec[0]); !named && (first == "staff" || first == "employee") && slices.ContainsFunc(cols, func(c string) bool { return c != "" }) {
+		cols[0], ignored, named = "name", ignored[1:], true
+	}
 	if !named {
 		return nil, nil
 	}
@@ -220,8 +228,8 @@ func staffColumns(rec []string) (cols, ignored []string) {
 func staffFromColumns(cols, rec []string) domain.Staff {
 	var s domain.Staff
 	for i, v := range rec {
-		if i >= len(cols) || v == "" {
-			continue
+		if i >= len(cols) || v == "" || cols[i] == "phone" && s.PhoneNumber != "" || cols[i] == "email" && s.Email != "" {
+			continue // of a Phone and a Mobile column, the first filled one
 		}
 		switch cols[i] {
 		case "name":

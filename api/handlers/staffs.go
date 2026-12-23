@@ -121,7 +121,7 @@ func (h *StaffsHandler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	data.StaffNotice = map[string]string{
 		"added":      "Staff member added.",
 		"updated":    "Changes saved.",
-		"list_added": "Everyone on your list is on the Staff page.",
+		"list_added": "List added. Anyone already here was skipped.",
 		"deleted":    "Staff member deleted.",
 		"clock_in":   "Clocked in.",
 		"clock_out":  "Clocked out.",
