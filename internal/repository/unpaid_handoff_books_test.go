@@ -183,7 +183,7 @@ func TestUnpaidHandoffReachesTheBooks(t *testing.T) {
 	if (errs[0] == nil) == (errs[1] == nil) {
 		t.Errorf("racing handoffs: %v, %v; want exactly one", errs[0], errs[1])
 	}
-	books = moved(books, sale, "racing handoffs")
+	moved(books, sale, "racing handoffs")
 
 	// 7. An order has one invoice, and a voided one counts. If it was voided
 	// before the handoff, the goods still go out, nothing posts, and the
