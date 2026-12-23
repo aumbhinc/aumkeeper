@@ -20,7 +20,7 @@ import (
 // WorkspaceData exports and deletes a whole business
 // (repository.WorkspaceDataStore).
 type WorkspaceData interface {
-	Export(ctx context.Context, workspaceID int) ([]export.Table, error)
+	Export(ctx context.Context, workspaceID int, access export.Access) ([]export.Table, error)
 	Delete(ctx context.Context, workspaceID int, deletedBy string) error
 	SetTimeZone(ctx context.Context, workspaceID, userID int, name string) error
 }
@@ -28,7 +28,7 @@ type WorkspaceData interface {
 // DataHandler is the "Your data" page (#62):
 //
 //	GET  /data             export and delete options
-//	GET  /data/export.zip  every record as CSV files (owners and admins)
+//	GET  /data/export.zip  business records as CSV files (owners and admins)
 //	POST /data/delete      delete the business (owner, typing its name)
 type DataHandler struct {
 	Renderer *render.Renderer
@@ -76,6 +76,7 @@ func (h *DataHandler) page(w http.ResponseWriter, r *http.Request, acct domain.A
 	v.Business = acct.Workspace.Name
 	v.CanExport = acct.CanManageTeam()
 	v.CanDelete = acct.Role == domain.RoleOwner
+	v.CanExportPayroll = acct.CanManagePay()
 	v.Unavailable = h.Data == nil
 	st := acct.Workspace.Subscription.Status
 	v.PlanActive = st == domain.SubActive || st == domain.SubPastDue
@@ -86,7 +87,7 @@ func (h *DataHandler) page(w http.ResponseWriter, r *http.Request, acct domain.A
 	h.Renderer.RenderStatus(w, status, "data", data)
 }
 
-// export sends every record as CSV files in one ZIP.
+// export sends the business's records as CSV files in one ZIP.
 func (h *DataHandler) export(w http.ResponseWriter, r *http.Request, acct domain.Account) {
 	if !acct.CanManageTeam() {
 		http.Error(w, "Only owners and admins can export the business's data.", http.StatusForbidden)
@@ -96,7 +97,9 @@ func (h *DataHandler) export(w http.ResponseWriter, r *http.Request, acct domain
 		http.Error(w, "Your data is unavailable right now. Please try again shortly.", http.StatusServiceUnavailable)
 		return
 	}
-	tables, err := h.Data.Export(r.Context(), acct.Workspace.ID)
+	// Payroll follows the payroll page's rule; owner-only pages stay owner-only.
+	access := export.Access{Payroll: acct.CanManagePay(), Owner: acct.Role == domain.RoleOwner}
+	tables, err := h.Data.Export(r.Context(), acct.Workspace.ID, access)
 	if err != nil {
 		log.Println("❌ export:", err)
 		http.Error(w, "The export could not be made. Please try again.", http.StatusInternalServerError)
