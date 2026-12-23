@@ -611,6 +611,8 @@ func buildRoutesWithMailer(renderer *render.Renderer, pool *pgxpool.Pool, mailer
 		if onboardingService != nil {
 			ownerCheck = storeOwnerCheck(onboardingService)
 		}
+		// Edit Mode on the owner's own store (#1225) waits for AUM_DIRECT=on.
+		handlers.DirectEdit = handlers.DirectEditEnabled()
 		shopMux.Handle("GET /shop/{slug}", browse(handlers.NewPublicStorefrontHandler(pool, ordersEnabled, ownerCheck)))
 		// A product's own page, the link owners share (#1192 WP03).
 		shopMux.Handle("GET /shop/{slug}/p/{id}", browse(handlers.NewPublicProductHandler(pool, ordersEnabled)))
