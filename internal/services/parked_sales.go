@@ -308,7 +308,7 @@ func (s *ParkedSales) Resume(ctx context.Context, ws, id int, by domain.User) (R
 		return ResumedSale{}, fmt.Errorf("parked sale %d: %w", id, err)
 	}
 	out := ResumedSale{ParkedSummary: summarize(p, cartTotal(cart)), Changes: []ParkedChange{}}
-	money := currency.For(cart.Currency).Cents
+	money := currency.For(cart.Currency).Plain
 	kept := cart.Lines[:0]
 	type stockUse struct {
 		name  string
