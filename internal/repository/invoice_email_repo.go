@@ -35,7 +35,7 @@ func (s *InvoiceEmailStore) Claim(ctx context.Context, e invoicemail.Sent) (int6
 		SELECT $1, i.id, $3, $4, $5, $6 FROM invoices i
 		WHERE i.id = $2 AND i.workspace_id = $1 AND NOT EXISTS (
 			SELECT 1 FROM invoice_emails e
-			WHERE e.workspace_id = $1 AND e.invoice_id = i.id AND e.kind = $3 AND e.sent_at > $7)
+			WHERE e.workspace_id = $1 AND e.invoice_id = i.id AND e.kind = $3 AND e.to_email = $4 AND e.sent_at > $7)
 		RETURNING id`,
 		e.WorkspaceID, e.InvoiceID, e.Kind, e.To, e.SentBy, e.SentAt, e.SentAt.Add(-invoicemail.RepeatWindow)).Scan(&id)
 	if errors.Is(err, pgx.ErrNoRows) {

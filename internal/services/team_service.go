@@ -20,10 +20,13 @@ var (
 	ErrAlreadyMember  = errors.New("that person already belongs to a workspace")
 	ErrTooManyInvites = errors.New("too many pending invitations")
 	ErrInviteJustSent = errors.New("that person was just invited")
-	ErrInviteInvalid  = errors.New("this invitation is invalid, expired or already used")
-	ErrInviteNotFound = errors.New("invitation not found")
-	ErrMemberNotFound = errors.New("that person is not on this team")
-	ErrMemberChange   = errors.New("you cannot change this person")
+	// ErrInviteUnconfirmed: the invitation is pending, but its email may not
+	// have gone out (mail.ErrUnconfirmed).
+	ErrInviteUnconfirmed = errors.New("the invitation email was not confirmed")
+	ErrInviteInvalid     = errors.New("this invitation is invalid, expired or already used")
+	ErrInviteNotFound    = errors.New("invitation not found")
+	ErrMemberNotFound    = errors.New("that person is not on this team")
+	ErrMemberChange      = errors.New("you cannot change this person")
 )
 
 const (
@@ -145,6 +148,9 @@ func (s *TeamService) Invite(ctx context.Context, acct domain.Account, rawEmail,
 	})
 	if err != nil {
 		log.Printf("❌ invite email (invite id=%d) failed: %v", inv.ID, err)
+		if errors.Is(err, mailer.ErrUnconfirmed) {
+			return ErrInviteUnconfirmed // the link may have arrived: keep it working
+		}
 		// Nobody has its link, so it isn't pending, and can be sent again now.
 		if rerr := s.team.RevokeInvite(ctx, acct.Workspace.ID, inv.ID, ""); rerr != nil {
 			log.Printf("❌ remove unsent invite id=%d: %v", inv.ID, rerr)

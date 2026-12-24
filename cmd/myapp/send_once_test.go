@@ -172,4 +172,13 @@ func TestInvitationAndInvoiceEmailAreSentOnce(t *testing.T) {
 			}
 		})
 	}
+
+	// A corrected address isn't a repeat: it is sent within the same minute.
+	carl.Email = "carl.client@example.test"
+	if _, err := customers.UpdateCustomer(ctx, carl); err != nil {
+		t.Fatal(err)
+	}
+	if to, err := mailer.Send(ctx, invoicemail.Request{WorkspaceID: ws, InvoiceID: inv.ID, Business: "Shop"}); err != nil || to != carl.Email {
+		t.Errorf("corrected address: %q %v", to, err)
+	}
 }

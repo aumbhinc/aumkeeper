@@ -31,6 +31,7 @@ var (
 		"justsent":  "That invitation was just sent, or is being sent now, so it wasn't sent twice. To send it again, wait a minute.",
 		"limit":     "You have too many pending invitations. Cancel some first.",
 		"mail":      "We could not send the invitation email. Please try again in a few minutes.",
+		"unsure":    "We couldn't confirm that the invitation email went out. If it doesn't arrive in a few minutes, invite them again.",
 		"notfound":  "That invitation no longer exists.",
 		"failed":    "Something went wrong. Please try again.",
 		"nomember":  "That person is no longer on your team.",
@@ -184,6 +185,8 @@ func (h *TeamHandler) invite(w http.ResponseWriter, r *http.Request) {
 		h.back(w, r, "", "member", email, role)
 	case errors.Is(err, services.ErrInviteJustSent):
 		h.back(w, r, "", "justsent", "", "")
+	case errors.Is(err, services.ErrInviteUnconfirmed):
+		h.back(w, r, "", "unsure", "", "")
 	case errors.Is(err, services.ErrTooManyInvites):
 		h.back(w, r, "", "limit", email, role)
 	case errors.Is(err, services.ErrMailUnavailable):
