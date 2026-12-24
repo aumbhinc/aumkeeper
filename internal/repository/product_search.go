@@ -106,6 +106,7 @@ func (r *productRepository) Search(ctx context.Context, workspaceID int, q Produ
 	rows, err := r.repos.DB.Query(ctx, `
 		SELECT `+productColumns+`, count(*) OVER ()
 		FROM products p
+		JOIN workspaces w ON w.id = p.workspace_id
 		LEFT JOIN product_images i ON i.product_id = p.id
 		LEFT JOIN product_families f ON f.workspace_id = p.workspace_id AND f.id = p.family_id
 		WHERE `+strings.Join(where, " AND ")+`
