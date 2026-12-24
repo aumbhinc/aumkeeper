@@ -15,7 +15,7 @@ import (
 // Team errors shown to users.
 var (
 	ErrForbidden      = errors.New("only owners and admins can manage the team")
-	ErrOwnerOnly      = errors.New("only the owner can invite or cancel admins")
+	ErrOwnerOnly      = errors.New("only the owner can invite or cancel admins and accountants")
 	ErrInvalidRole    = errors.New("choose a role")
 	ErrAlreadyMember  = errors.New("that person already belongs to a workspace")
 	ErrTooManyInvites = errors.New("too many pending invitations")
@@ -32,10 +32,16 @@ const (
 )
 
 // InviteRoles are the roles an invitation can grant.
-var InviteRoles = []string{domain.RoleMember, domain.RoleAdmin}
+var InviteRoles = []string{domain.RoleMember, domain.RoleAdmin, domain.RoleAccountant}
+
+// AccountantSees says what an accountant can and can't do, on the invitation
+// and in its email. It follows accountantRoutes in api/handlers.
+const AccountantSees = "An accountant can read and download the reports, ledger, cash drawer, orders, invoices, purchases and business settings, with the customer and supplier details on them. " +
+	"They don't see what each person is paid: the ledger shows a pay run as one total. " +
+	"They can't sell or change anything, except the tax settings if the owner allows it."
 
 // InviteRolesFor is the roles acct may invite people as: owners can
-// invite admins and members, admins only members.
+// invite members, admins and accountants, admins only members.
 func InviteRolesFor(acct domain.Account) []string {
 	switch {
 	case !acct.CanManageTeam():
@@ -123,6 +129,10 @@ func (s *TeamService) Invite(ctx context.Context, acct domain.Account, rawEmail,
 	if inviter == "" {
 		inviter = acct.User.Email
 	}
+	about := ""
+	if role == domain.RoleAccountant {
+		about = AccountantSees + "\n\n"
+	}
 	mctx, cancel := context.WithTimeout(ctx, mailTimeout)
 	defer cancel()
 	err = s.mail.Send(mctx, mailer.Message{
@@ -130,6 +140,7 @@ func (s *TeamService) Invite(ctx context.Context, acct domain.Account, rawEmail,
 		Subject: fmt.Sprintf("%s invited you to %s on AumKeeper", inviter, acct.Workspace.Name),
 		Body: "Hi,\n\n" +
 			fmt.Sprintf("%s invited you to join %s on AumKeeper as %s.\n\n", inviter, acct.Workspace.Name, roleLabel(role)) +
+			about +
 			"Accept the invitation here:\n\n" +
 			inviteBase + "?token=" + token + "\n\n" +
 			fmt.Sprintf("The link works once and expires in %d days.\n", int(InviteTTL.Hours()/24)) +
@@ -163,8 +174,8 @@ func (s *TeamService) Revoke(ctx context.Context, acct domain.Account, inviteID 
 	return err
 }
 
-// RemoveMember takes someone off acct's team. Owners can remove admins and
-// members, admins only members.
+// RemoveMember takes someone off acct's team. Owners can remove admins,
+// members and accountants, admins only members.
 func (s *TeamService) RemoveMember(ctx context.Context, acct domain.Account, userID int) error {
 	if !acct.CanManageTeam() {
 		return ErrForbidden
@@ -172,7 +183,7 @@ func (s *TeamService) RemoveMember(ctx context.Context, acct domain.Account, use
 	return memberErr(s.team.RemoveMember(ctx, acct.Workspace.ID, acct.User.ID, userID))
 }
 
-// SetMemberRole makes someone an admin or a member. Only the owner may.
+// SetMemberRole gives someone another of the InviteRoles. Only the owner may.
 func (s *TeamService) SetMemberRole(ctx context.Context, acct domain.Account, userID int, role string) error {
 	if !acct.CanManageTeam() {
 		return ErrForbidden
@@ -233,6 +244,8 @@ func roleLabel(role string) string {
 		return "an owner"
 	case domain.RoleAdmin:
 		return "an admin"
+	case domain.RoleAccountant:
+		return "their accountant"
 	default:
 		return "a member"
 	}
