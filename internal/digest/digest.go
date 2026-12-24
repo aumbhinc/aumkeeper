@@ -128,7 +128,11 @@ func (s *Sender) RunOnce(ctx context.Context) (int, error) {
 			}
 			if err := s.Mail.Send(ctx, msg); err != nil {
 				log.Printf("❌ digest for user %d in workspace %d: %v", p.UserID, ws.ID, err)
-				if rerr := s.Store.Release(ctx, ws.ID, p.UserID, today); rerr != nil {
+				// Also when ctx ended during the send, or it's never retried (#1514).
+				release, cancel := context.WithTimeout(context.WithoutCancel(ctx), 5*time.Second)
+				rerr := s.Store.Release(release, ws.ID, p.UserID, today)
+				cancel()
+				if rerr != nil {
 					log.Printf("❌ digest release: %v", rerr)
 				}
 				continue

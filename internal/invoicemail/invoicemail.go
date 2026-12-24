@@ -13,6 +13,7 @@ import (
 	"time"
 	"unicode/utf8"
 
+	"aumkeeper/internal/config"
 	"aumkeeper/internal/domain"
 	"aumkeeper/internal/mail"
 )
@@ -66,6 +67,8 @@ type Workspace struct {
 	ID      int
 	Name    string
 	ReplyTo string // the owner's email, so customers' replies reach them
+	// TimeZone is the business's own zone, "" when it hasn't set one.
+	TimeZone string
 }
 
 // Store logs sends and keeps automatic reminders to once each.
@@ -170,9 +173,11 @@ func (m *Mailer) RunReminders(ctx context.Context) (int, error) {
 	if err != nil {
 		return 0, fmt.Errorf("reminder workspaces: %w", err)
 	}
-	today := m.today()
 	sent := 0
 	for _, ws := range spaces {
+		// Due dates are the business's calendar days, not the server's (#1515).
+		ctx := config.WithBusinessLocation(ctx, ws.TimeZone)
+		today := m.today(ctx)
 		invoices, err := m.Invoices.ListInvoices(ctx, ws.ID)
 		if err != nil {
 			log.Printf("❌ reminders for workspace %d: %v", ws.ID, err)
@@ -196,7 +201,12 @@ func (m *Mailer) RunReminders(ctx context.Context) (int, error) {
 			}
 			if err != nil {
 				log.Printf("❌ %s for invoice %d: %v", kind, inv.ID, err)
-				if rerr := m.Store.ReleaseAuto(ctx, ws.ID, inv.ID, kind); rerr != nil {
+				// The send may have failed because ctx ended (a deploy). The
+				// claim must still go, or the reminder is never sent (#1514).
+				release, cancel := context.WithTimeout(context.WithoutCancel(ctx), 5*time.Second)
+				rerr := m.Store.ReleaseAuto(release, ws.ID, inv.ID, kind)
+				cancel()
+				if rerr != nil {
 					log.Printf("❌ release %s for invoice %d: %v", kind, inv.ID, rerr)
 				}
 				continue
@@ -286,7 +296,7 @@ func (m *Mailer) message(ctx context.Context, inv domain.Invoice, kind, business
 	if err != nil {
 		return mail.Message{}, fmt.Errorf("invoice PDF: %w", err)
 	}
-	msg := Compose(inv, kind, business, note, replyTo, m.today())
+	msg := Compose(inv, kind, business, note, replyTo, m.today(ctx))
 	msg.Category = mail.Transactional // invoices are never promotional
 	msg.Attachments = []mail.Attachment{{Name: name, ContentType: "application/pdf", Data: data}}
 	return msg, nil
@@ -355,15 +365,10 @@ func (m *Mailer) now() time.Time {
 	return time.Now()
 }
 
-// today is the current date in the business time zone as a date-only
-// value (midnight UTC), like invoice dates.
-func (m *Mailer) today() time.Time {
-	loc := m.Loc
-	if loc == nil {
-		loc = time.UTC
-	}
-	y, mo, d := m.now().In(loc).Date()
-	return time.Date(y, mo, d, 0, 0, 0, 0, time.UTC)
+// today is the current date in the business time zone carried by ctx, or in
+// m.Loc without one, as a date-only value (midnight UTC), like invoice dates.
+func (m *Mailer) today(ctx context.Context) time.Time {
+	return config.BusinessDate(m.now(), config.BusinessLocation(ctx, m.Loc))
 }
 
 func dayCount(n int) string {
