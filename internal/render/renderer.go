@@ -1032,6 +1032,9 @@ type ReturnLine struct {
 	Name     string
 	Quantity int
 	Restock  bool
+	// MadeToOrder and NotMade are set while a refund is reviewed: a dish has
+	// no stock to go back to, only an estimated food cost.
+	MadeToOrder, NotMade bool
 	// Href links a recorded line to the product, whose stock history
 	// shows the return; empty while a return is only under review.
 	Href string

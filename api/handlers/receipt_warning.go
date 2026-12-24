@@ -77,6 +77,27 @@ type receiptViewer struct {
 // back on the shelf, they would otherwise leave stock twice.
 const restock = " with “Put returned items back in stock” ticked"
 
+// notMade is the same for a made-to-order dish, which has no stock: without
+// it, ringing the dish up again counts its food cost twice.
+const notMade = " with “This food wasn’t made, or this only corrects the record” ticked"
+
+// putBack is the box or boxes to tick when what o sold is given back.
+func putBack(o domain.Order) string {
+	dishes := 0
+	for _, item := range o.Items {
+		if item.MadeToOrder {
+			dishes++
+		}
+	}
+	switch dishes {
+	case 0:
+		return restock
+	case len(o.Items):
+		return notMade
+	}
+	return " with the box under each item ticked"
+}
+
 // correctsOnly goes with a void or refund that puts right how a sale was
 // recorded: its review names money to return that was perhaps never taken.
 const correctsOnly = "This only corrects the record. Give money back only if you really took it that way."
@@ -91,9 +112,9 @@ func undoSale(o domain.Order, state saleState, v receiptViewer) (steps string, m
 	}
 	back := "void it " + on
 	if !v.SameDay || len(o.Reversals) > 0 {
-		back = "refund all of it " + on + restock
+		back = "refund all of it " + on + putBack(o)
 		if len(o.Reversals) > 0 {
-			back = "refund the rest " + on + restock
+			back = "refund the rest " + on + putBack(o)
 		}
 	}
 	open := o.Status == domain.OrderStatusOpen
@@ -268,14 +289,17 @@ func receiptWarning(o domain.Order, sent string, v receiptViewer) *render.Receip
 			say("Ring up what is missing from " + code + " as a new sale.")
 		}
 		if sent != sentMore {
-			items := "refund what they are not taking on its receipt" + restock
+			items := "refund what they are not taking on its receipt" + putBack(o)
 			if v.RefundForm {
-				items = "refund what they are not taking below" + restock
+				items = "refund what they are not taking below" + putBack(o)
 			}
 			if state == saleInvoicedOpen {
 				items = "mark the order fulfilled and " + items
 			}
 			act("if the customer is not taking all of "+code+", ", items, true, page, "")
+			if putBack(o) != restock {
+				say("Leave the box off for food that was cooked.")
+			}
 		}
 		say("Check the amount you took against what is recorded.")
 	}

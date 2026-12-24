@@ -177,6 +177,7 @@ func (s warnShop) giveBack(c shopClient, at, order, kind, items string, tick boo
 				form.Set("quantity-"+m[2], "1")
 				if tick {
 					form.Set("restock-"+m[2], "1")
+					form.Set("notmade-"+m[2], "1") // the box a dish has instead
 				}
 			}
 		}

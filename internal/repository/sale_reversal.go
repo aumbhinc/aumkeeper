@@ -165,12 +165,15 @@ func (r *orderRepository) ReverseSale(ctx context.Context, workspaceID, orderID 
 		if selection.Quantity <= 0 || selection.Quantity > item.quantity-item.reversed {
 			return domain.SaleReversal{}, ErrInvalidReversal
 		}
-		if !item.tracked && selection.Restock {
-			// There is no stock for a dish to go back to, and the receipt
-			// must not say so.
+		// There is no stock for a dish to go back to, and the receipt must
+		// not say so; anything else was made, whatever was sent.
+		if item.tracked {
+			selection.NotMade = false
+		} else {
 			selection.Restock = false
-			request.Items[item.id] = selection
+			selection.NotMade = selection.NotMade || request.Kind == domain.SaleVoid
 		}
+		request.Items[item.id] = selection
 		selected++
 		netShare := allocatedCents(net, totalLineNet, subtotal) - allocatedCents(net, previous, subtotal)
 		taxShare := allocatedCents(tax, totalLineNet, subtotal) - allocatedCents(tax, previous, subtotal)
@@ -226,10 +229,10 @@ func (r *orderRepository) ReverseSale(ctx context.Context, workspaceID, orderID 
 		}
 		// cost is what the reports give back; restoredCost and damagedCost
 		// are what the books do. A made-to-order dish posted no cost, so the
-		// books give none back. Its estimate comes back only when the sale is
-		// voided: the food of a refunded dish was still used.
+		// books give none back. Its estimate comes back when the sale is voided
+		// or the food wasn't made: otherwise the food was still used.
 		var cost *int64
-		if selection.Restock || !item.tracked && request.Kind == domain.SaleVoid {
+		if selection.Restock || selection.NotMade {
 			units := item.pack * selection.Quantity
 			if item.tracked {
 				restocks[item.product] += units

@@ -201,9 +201,12 @@ const firstSaleLabel = "Record your first sale"
 func menuFirstSteps(v *render.DashboardView) {
 	const (
 		addLabel = "Add your first menu item"
-		addHint  = "Add one dish you serve, with its price and how many you can make today, or tick Made to order."
 		sellHint = "Pick the dish and place the order, just like at the counter."
 	)
+	addHint := "Add one dish you serve, with its price and how many you can make today, or tick Made to order."
+	if domain.DishesHeld() { // the page has no such box yet
+		addHint = "Add one dish you serve, with its price and how many you can make today."
+	}
 	switch v.FirstSaleLabel {
 	case "Add your first product":
 		v.FirstSaleLabel = addLabel

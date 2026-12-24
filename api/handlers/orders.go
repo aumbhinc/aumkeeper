@@ -518,7 +518,7 @@ func (h *OrdersHandler) receiptWithReversal(w http.ResponseWriter, r *http.Reque
 		// to stock. The refund total is shown before anything is recorded.
 		for _, item := range o.Items {
 			if ri, ok := quote.Items[item.ID]; ok && ri.Quantity > 0 {
-				rc.QuoteLines = append(rc.QuoteLines, render.ReturnLine{Name: item.Name, Quantity: ri.Quantity, Restock: ri.Restock})
+				rc.QuoteLines = append(rc.QuoteLines, render.ReturnLine{Name: item.Name, Quantity: ri.Quantity, Restock: ri.Restock, MadeToOrder: item.MadeToOrder, NotMade: ri.NotMade})
 			}
 		}
 		rc.QuoteTotal = domain.Dollars(quote.NetCents + quote.TaxCents)
@@ -599,7 +599,8 @@ func (h *OrdersHandler) reverseSale(w http.ResponseWriter, r *http.Request) {
 				return
 			}
 			if quantity > 0 {
-				request.Items[line] = domain.ReturnItem{Quantity: quantity, Restock: r.PostForm.Get("restock-"+itemKey) == "1"}
+				request.Items[line] = domain.ReturnItem{Quantity: quantity, Restock: r.PostForm.Get("restock-"+itemKey) == "1",
+					NotMade: r.PostForm.Get("notmade-"+itemKey) == "1"}
 			}
 		}
 	}

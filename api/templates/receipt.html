@@ -205,7 +205,7 @@ kbd{font:600 12px/1 ui-monospace,Menlo,monospace;padding:3px 6px;border-radius:6
     {{ if $rc.QuoteLines }}
     <ul class="return-lines">
       {{ range $rc.QuoteLines }}
-      <li>{{ .Quantity }} × {{ .Name }}: {{ if .Restock }}back in stock{{ else }}not put back in stock{{ end }}</li>
+      <li>{{ .Quantity }} × {{ .Name }}: {{ if .NotMade }}not made, so its food cost is taken back{{ else if .MadeToOrder }}made, so its food cost stays{{ else if .Restock }}back in stock{{ else }}not put back in stock{{ end }}</li>
       {{ end }}
     </ul>
     <div class="r g"><span>Refund total</span><span class="num">{{ currency $rc.QuoteTotal }}</span></div>
@@ -218,6 +218,7 @@ kbd{font:600 12px/1 ui-monospace,Menlo,monospace;padding:3px 6px;border-radius:6
       {{ range $id, $item := .Items }}
       <input type="hidden" name="quantity-{{ $id }}" value="{{ $item.Quantity }}">
       {{ if $item.Restock }}<input type="hidden" name="restock-{{ $id }}" value="1">{{ end }}
+      {{ if $item.NotMade }}<input type="hidden" name="notmade-{{ $id }}" value="1">{{ end }}
       {{ end }}
       {{ if $rc.QuotePayments }}
       <p>Return the payment through the methods shown above. <strong>If this only corrects the record, give money back only if you really took it that way.</strong> AumKeeper records the refund after you complete it.</p>
@@ -237,7 +238,7 @@ kbd{font:600 12px/1 ui-monospace,Menlo,monospace;padding:3px 6px;border-radius:6
         <legend>{{ .Name }}</legend>
         <p class="return-count">Sold {{ .Sold }} · returned {{ .Returned }} earlier · can return {{ .Available }}</p>
         <label>Quantity to refund <input name="quantity-{{ .ID }}" type="number" min="0" max="{{ .Available }}" value="0"></label>
-        {{ if not .MadeToOrder }}<label class="check"><input type="checkbox" name="restock-{{ .ID }}" value="1"> Put returned items back in stock</label>{{ end }}
+        {{ if .MadeToOrder }}<label class="check"><input type="checkbox" name="notmade-{{ .ID }}" value="1"> This food wasn’t made, or this only corrects the record</label>{{ else }}<label class="check"><input type="checkbox" name="restock-{{ .ID }}" value="1"> Put returned items back in stock</label>{{ end }}
       </fieldset>
       {{ end }}
       <label>Reason <textarea name="reason" required maxlength="500" rows="2"></textarea></label>

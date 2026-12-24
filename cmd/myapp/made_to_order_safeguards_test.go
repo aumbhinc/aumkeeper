@@ -121,7 +121,7 @@ func TestMadeToOrderSafeguards(t *testing.T) {
 		t.Errorf("tracked %v, %d units, want made to order and 0", tracked, units)
 	}
 	// Units that come back later, from a sale made before, aren't forgotten.
-	const left = "from before are still in your inventory value"
+	const left = "came back from earlier sales"
 	if body := send(pages, http.MethodGet, path, nil).Body.String(); strings.Contains(body, left) {
 		t.Error("nothing is left, so nothing to say")
 	}

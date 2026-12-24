@@ -35,6 +35,10 @@ type ReversalLine struct {
 type ReturnItem struct {
 	Quantity int
 	Restock  bool
+	// NotMade is for a made-to-order dish, which has no stock to go back to:
+	// its food was never used, or the refund only corrects how the sale was
+	// recorded, so its estimated cost is given back too.
+	NotMade bool
 }
 
 // ReversalTender records money returned through an original payment method.
