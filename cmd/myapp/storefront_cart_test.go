@@ -110,7 +110,13 @@ func TestStorefrontCartAcceptance(t *testing.T) {
 	if body := post("/cart", http.StatusConflict, add(oat, "1")); !strings.Contains(body, "sold online right now") || strings.Contains(body, "Oat milk") {
 		t.Error("a hidden product can't be added, and its name stays private")
 	}
-	post("/cart", http.StatusBadRequest, add(coffee, "101")) // quantity limit
+	// Limits, for one form or added up, say what to do and link back (#1362).
+	if body := post("/cart", http.StatusBadRequest, add(coffee, "101")); !strings.Contains(body, "Check the quantities") || !strings.Contains(body, `href="`+store+`"`) {
+		t.Errorf("a quantity over the limit needs a page with a way back: %q", body)
+	}
+	if body := post("/cart", http.StatusBadRequest, add(coffee, "99")); !strings.Contains(body, "more than one cart can hold") || !strings.Contains(body, `href="`+store+`/cart"`) {
+		t.Errorf("a cart over the limit needs a page with a way back: %q", body)
+	}
 	if shopper.cookies["aum_cart"] != saved || !strings.Contains(get(shopper, store+"/cart"), `name="qty_`+coffee+`" min="0" max="100" required value="2"`) {
 		t.Fatal("refused requests must keep the saved cart")
 	}
@@ -158,6 +164,13 @@ func TestStorefrontCartAcceptance(t *testing.T) {
 		t.Error("a sold out line should leave the cart with a reason")
 	}
 	exec(`UPDATE products SET stock_quantity = 24 WHERE id = $1`, coffee)
+
+	// A box cleared on a phone doesn't stop the other items (#1362).
+	delete(shopper.cookies, "aum_cart")
+	if body := post("/cart", http.StatusOK, url.Values{"qty_" + coffee: {""}, "qty_" + bagel: {"1"}}); !strings.Contains(body, "Everything bagel") || strings.Contains(body, "Cold brew coffee") {
+		t.Error("a blank quantity should add the other items and nothing of its own")
+	}
+	delete(shopper.cookies, "aum_cart")
 
 	// Remove one saved line; the others stay as shown. The cart lives 24 hours.
 	post("/cart", http.StatusOK, add(coffee, "2"))
