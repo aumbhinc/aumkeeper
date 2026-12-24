@@ -129,11 +129,11 @@ func TestAdviceFactsAreExact(t *testing.T) {
 	}
 	p := f.Products[0]
 	want := advice.Sales{Units: 14, ReturnedUnits: 6, NetCents: 2700 + 400 - 900, CostCents: 2160 + 240 - 720, CostKnown: true,
-		SoldUnits: 20, SoldNetCents: 3100, SoldCostCents: 2400}
+		SoldUnits: 20, KeptUnits: 20, KeptNetCents: 3100, KeptCostCents: 2400}
 	if p.Recent != want {
 		t.Errorf("recent %+v, want %+v", p.Recent, want)
 	}
-	if want := (advice.Sales{Units: 4, NetCents: 800, CostCents: 480, CostKnown: true, SoldUnits: 4, SoldNetCents: 800, SoldCostCents: 480}); p.Prior != want {
+	if want := (advice.Sales{Units: 4, NetCents: 800, CostCents: 480, CostKnown: true, SoldUnits: 4, KeptUnits: 4, KeptNetCents: 800, KeptCostCents: 480}); p.Prior != want {
 		t.Errorf("prior %+v, want %+v", p.Prior, want)
 	}
 	if f.Recent.NetCents != want.NetCents || f.Recent.CostCents != want.CostCents || !f.Recent.CostKnown || f.Recent.Orders != 2 ||
@@ -408,7 +408,7 @@ func TestAdviceIgnoresVoidedSales(t *testing.T) {
 	s.refund("2026-12-11 12:05", o, i, 10, 0, 12000)
 	s.exec(`UPDATE sale_reversals SET kind = 'void' WHERE order_id = $1`, o)
 	f := s.facts(adviceNow)
-	want := advice.Sales{Units: 5, NetCents: 10000, CostCents: 6000, CostKnown: true, SoldUnits: 5, SoldNetCents: 10000, SoldCostCents: 6000}
+	want := advice.Sales{Units: 5, NetCents: 10000, CostCents: 6000, CostKnown: true, SoldUnits: 5, KeptUnits: 5, KeptNetCents: 10000, KeptCostCents: 6000}
 	if got := f.Products[0].Recent; got != want {
 		t.Errorf("%+v, want %+v", got, want)
 	}
@@ -417,4 +417,117 @@ func TestAdviceIgnoresVoidedSales(t *testing.T) {
 			t.Errorf("a voided sale: %+v", it)
 		}
 	}
+}
+
+// Records from the second independent review (#1561).
+func TestAdviceSecondReviewRecords(t *testing.T) {
+	pool := advicePool(t)
+	ctx := context.Background()
+	repo := NewAdviceRepository(pool)
+	brief := func(s *adviceShop, span advice.Span) Brief {
+		t.Helper()
+		b, err := repo.Brief(ctx, s.ws, s.owner, adviceNow, span)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return b
+	}
+	kinds := func(s *adviceShop) map[string]advice.Item {
+		out := map[string]advice.Item{}
+		for _, it := range advice.Recommend(s.facts(adviceNow)) {
+			out[it.Kind] = it
+		}
+		return out
+	}
+	open := func(s *adviceShop, at string, product, qty int, price, channel, stage string) {
+		t.Helper()
+		o, _ := s.sale(at, product, qty, 1, price, "0", "1.20")
+		s.exec(`UPDATE orders SET status = 'open', channel = $2 WHERE id = $1`, o, channel)
+		if stage != "" {
+			s.exec(`INSERT INTO pickup_workflows (order_id, stage) VALUES ($1, $2)`, o, stage)
+		}
+	}
+
+	t.Run("a void is neither a refund nor a discount", func(t *testing.T) {
+		s := newAdviceShop(t, pool, "r-void@example.test")
+		p := s.product("Cola", "2.00", "1.20", 500, "2026-01-05 09:00")
+		for _, d := range []string{"2026-12-02", "2026-12-09", "2026-12-16"} {
+			s.sale(d+" 10:00", p, 50, 1, "2.00", "0", "1.20")
+		}
+		s.sale("2026-12-23 09:00", p, 50, 1, "2.00", "0", "1.20")
+		o, i := s.sale("2026-12-23 10:00", p, 200, 1, "2.00", "100.00", "1.20")
+		s.refund("2026-12-23 10:05", o, i, 200, 30000, 24000)
+		s.exec(`UPDATE sale_reversals SET kind = 'void' WHERE order_id = $1`, o)
+		for _, c := range brief(s, advice.Day).Changes {
+			if c.State == "worse" || c.State == "better" {
+				t.Errorf("%+v", c)
+			}
+		}
+		if f := s.facts(adviceNow.AddDate(0, 0, 1)); f.Recent.DiscountCents != 0 || f.Recent.NetCents != 40000 {
+			t.Errorf("%+v", f.Recent)
+		}
+	})
+	t.Run("a mistake refunded in full isn't a loss", func(t *testing.T) {
+		s := newAdviceShop(t, pool, "r-tv@example.test")
+		tv := s.product("TV", "500.00", "300.00", 5, "2026-01-05 09:00")
+		o, i := s.sale("2026-12-15 10:00", tv, 1, 1, "5.00", "0", "300.00")
+		s.refund("2026-12-16 10:00", o, i, 1, 500, 30000)
+		if it := kinds(s)["sold-below-cost"]; it.Kind != "" {
+			t.Errorf("%+v", it)
+		}
+		// Refunded but thrown away, it did cost the owner.
+		o, i = s.sale("2026-12-15 11:00", tv, 1, 1, "5.00", "0", "300.00")
+		s.refund("2026-12-16 11:00", o, i, 1, 500, 0)
+		s.exec(`UPDATE sale_reversal_items SET restocked = false WHERE item_id = $1`, i)
+		if it := kinds(s)["sold-below-cost"]; it.BenefitCents != 29500 {
+			t.Errorf("%+v", it)
+		}
+	})
+	t.Run("an open order is demand", func(t *testing.T) {
+		s := newAdviceShop(t, pool, "r-desk@example.test")
+		desk := s.product("Desk", "200.00", "100.00", 3, "2026-01-05 09:00")
+		open(s, "2026-12-22 10:00", desk, 9, "200.00", "counter", "")
+		got := kinds(s)
+		if got["not-selling"].Kind != "" || got["reorder"].Kind == "" {
+			t.Errorf("%+v", got)
+		}
+	})
+	t.Run("orders waiting to be collected", func(t *testing.T) {
+		s := newAdviceShop(t, pool, "r-pickup@example.test")
+		p := s.product("Cake", "90.00", "1.20", 50, "2026-01-05 09:00")
+		for _, d := range []string{"2026-12-02", "2026-12-09", "2026-12-16"} {
+			s.sale(d+" 10:00", p, 1, 1, "90.00", "0", "1.20")
+		}
+		open(s, "2026-12-23 10:00", p, 1, "90.00", "online_pickup", "ready")
+		b := brief(s, advice.Day)
+		if c := b.Changes[0]; c.Now != "$90.00" || c.State != "steady" || c.Note != "Includes $90.00 ordered and not handed over yet." {
+			t.Errorf("%+v", c)
+		}
+		if b.Tomorrow.PickupsOpen != 0 {
+			t.Error("a ready order is asked to be got ready")
+		}
+		open(s, "2026-12-23 11:00", p, 1, "90.00", "online_pickup", "accepted")
+		if got := brief(s, advice.Day).Tomorrow.PickupsOpen; got != 1 {
+			t.Errorf("%d to get ready", got)
+		}
+	})
+	t.Run("a shop nine days old has no week before", func(t *testing.T) {
+		s := newAdviceShop(t, pool, "r-young@example.test")
+		p := s.product("Cola", "2.00", "1.20", 500, "2026-12-14 09:00")
+		for d := 14; d <= 22; d++ {
+			s.sale(fmt.Sprintf("2026-12-%d 12:00", d), p, 25, 1, "2.00", "0", "1.20")
+		}
+		if c := brief(s, advice.Week).Changes[0]; c.Usual != "" || c.State != "" {
+			t.Errorf("%+v", c)
+		}
+	})
+	t.Run("a forgotten clock-out", func(t *testing.T) {
+		s := newAdviceShop(t, pool, "r-clock@example.test")
+		staff := s.id(`INSERT INTO staff (workspace_id, first_name, last_name, job_role, email) VALUES ($1, 'A', 'B', 'x', 'x@example.test') RETURNING id`, s.ws)
+		s.exec(`INSERT INTO time_entries (staff_id, clock_in, clock_out) VALUES ($1, '2026-12-16 15:00Z', '2026-12-16 23:00Z'), ($1, '2026-12-17 15:00Z', '2026-12-22 15:00Z')`, staff)
+		b := brief(s, advice.Week)
+		if c := b.Changes[len(b.Changes)-1]; c.Now != "8.0" || c.Note == "" {
+			t.Errorf("%+v", c)
+		}
+	})
 }

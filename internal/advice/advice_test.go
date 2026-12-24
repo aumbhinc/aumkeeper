@@ -33,7 +33,10 @@ func with(change func(*Product)) Product {
 	change(&p)
 	for _, s := range []*Sales{&p.Recent, &p.Prior} {
 		if s.SoldUnits == 0 {
-			s.SoldUnits, s.SoldNetCents, s.SoldCostCents = s.Units, s.NetCents, s.CostCents
+			s.SoldUnits = s.Units
+		}
+		if s.KeptUnits == 0 {
+			s.KeptUnits, s.KeptNetCents, s.KeptCostCents = s.SoldUnits, s.NetCents, s.CostCents
 		}
 	}
 	return p
@@ -85,7 +88,7 @@ func TestProductRules(t *testing.T) {
 		}), 6400, Soon, []string{"56 units", "136 units"}},
 		{"many-returns", with(func(p *Product) {
 			p.Recent.ReturnedUnits = 14
-			p.Recent.SoldUnits, p.Recent.SoldNetCents, p.Recent.SoldCostCents = 70, 14000, 8400
+			p.Recent.SoldUnits, p.Recent.KeptUnits, p.Recent.KeptNetCents, p.Recent.KeptCostCents = 70, 70, 14000, 8400
 		}), 0, Soon, []string{"14 units were refunded", "70 units sold"}},
 		// 2 a day: 7 days' wait + 14 = 42. 80 cents x 14 a week.
 		{"sold-out", with(func(p *Product) { p.Stock = 0 }), 1120, Now, []string{"14.0 a week", "7 days is assumed"}},
@@ -95,7 +98,7 @@ func TestProductRules(t *testing.T) {
 		{"too-much-stock", with(func(p *Product) { p.Stock = 300 }), 21600, Plan, []string{"180 units more than two months"}},
 		{"not-selling", with(func(p *Product) {
 			p.Recent, p.Prior, p.LastSold, p.LastReceived = Sales{CostKnown: true}, Sales{CostKnown: true}, ago(90), ago(100)
-		}), 7200, Plan, []string{"last sold on Sep 24, 2026", "$72.00"}},
+		}), 7200, Plan, []string{"last bought on Sep 24, 2026", "$72.00"}},
 		// 60 + 240 coming = 150 days; 180 beyond 120.
 		{"over-ordered", with(func(p *Product) { p.OnOrder = 240 }), 21600, Soon, []string{"150 days"}},
 		{"counted-short", with(func(p *Product) { p.CountedShort, p.CountedShortEvents = 20, 1 }), 2400, Now, []string{"20 units fewer"}},
@@ -255,7 +258,7 @@ func TestQuietHours(t *testing.T) {
 func TestCompareDay(t *testing.T) {
 	money := currency.For("USD").Cents
 	day := func(net, orders int64) Totals {
-		return Totals{Period: Period{NetCents: net, CostCents: net / 2, CostKnown: true, Orders: orders}, CollectedCents: net, Traded: orders > 0}
+		return Totals{Period: Period{NetCents: net, CostCents: net / 2, CostKnown: true, Orders: orders}, CollectedCents: net, Traded: orders > 0, Whole: true}
 	}
 	before := []Totals{day(10000, 10), day(12000, 12), day(8000, 8), day(0, 0)} // the closed day is left out
 	state := func(cs []Change, label string) Change {
@@ -330,7 +333,7 @@ func TestReviewedCases(t *testing.T) {
 	// 10 mugs at $10 that cost $6; 5 came back damaged, so their cost stays.
 	mug := with(func(p *Product) {
 		p.PriceCents, p.CostCents, p.Stock = 1000, 600, 20
-		p.Recent = Sales{Units: 5, ReturnedUnits: 5, NetCents: 5000, CostCents: 6000, CostKnown: true, SoldUnits: 10, SoldNetCents: 10000, SoldCostCents: 6000}
+		p.Recent = Sales{Units: 5, ReturnedUnits: 5, NetCents: 5000, CostCents: 6000, CostKnown: true, SoldUnits: 10, KeptUnits: 10, KeptNetCents: 10000, KeptCostCents: 6000}
 		p.Prior = p.Recent
 	})
 	if got := kinds(mug); got["sold-below-cost"].Kind != "" || got["thin-margin"].Kind != "" || got["many-returns"].Kind == "" {
@@ -416,5 +419,45 @@ func TestCountedShort(t *testing.T) {
 		if short, more, _ := CountedShort(tc.moves, start, end); short != tc.short || more != tc.more {
 			t.Errorf("%s: %d missing and %d over, want %d and %d", name, short, more, tc.short, tc.more)
 		}
+	}
+}
+
+// Sentences a second independent review proved untrue (#1561).
+func TestSecondReviewedCases(t *testing.T) {
+	kinds := func(p Product) map[string]Item {
+		out := map[string]Item{}
+		for _, it := range Recommend(facts(p)) {
+			out[it.Kind] = it
+		}
+		return out
+	}
+	// 20 sold, then 22, while 14 old ones came back: sales went up.
+	if got := kinds(with(func(p *Product) {
+		p.Recent = Sales{Units: 8, ReturnedUnits: 14, SoldUnits: 22, NetCents: 1600, CostCents: 960, CostKnown: true}
+		p.Prior = Sales{Units: 20, SoldUnits: 20, NetCents: 4000, CostCents: 2400, CostKnown: true}
+	})); got["sales-fell"].Kind != "" {
+		t.Errorf("returns were taken for fewer sales: %+v", got["sales-fell"])
+	}
+	it := kinds(with(func(p *Product) { p.CostCents = 0 }))["missing-cost"]
+	if strings.Contains(it.Why, "nobody can say") {
+		t.Errorf("those sales had a cost: %q", it.Why)
+	}
+	it = kinds(with(func(p *Product) {
+		p.Purchases = []Purchase{{UnitCents: 5.4, On: ago(3)}, {UnitCents: 4.6, On: ago(40)}}
+	}))["cost-rose"]
+	if !strings.Contains(it.Why, "$0.0540") || !strings.Contains(it.Why, "$0.0460") {
+		t.Errorf("costs under a cent: %q", it.Why)
+	}
+	if it = kinds(with(func(p *Product) { p.Stock = 1 }))["reorder"]; it.Title != "Cola will run out within a day" {
+		t.Errorf("%q", it.Title)
+	}
+	// Units on open orders are part of the pace.
+	if it = kinds(with(func(p *Product) { p.Recent.OpenUnits, p.Stock = 56, 20 }))["reorder"]; !strings.Contains(it.Why, "28.0 a week") {
+		t.Errorf("open orders: %+v", it)
+	}
+	money := currency.For("USD").Cents
+	young := Totals{Period: Period{NetCents: 1, Orders: 1, CostKnown: true}, Traded: true}
+	if NoComparison(ComparePeriods(young, young, money), Week) == "" {
+		t.Error("a new shop's first days were compared with a whole week")
 	}
 }
