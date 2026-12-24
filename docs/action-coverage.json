@@ -2305,6 +2305,18 @@
       "autonomy": "none"
     },
     {
+      "key": "POST /data/country",
+      "surface": "form",
+      "route": "/data/",
+      "job": "account-and-data",
+      "service": "repository.WorkspaceDataStore",
+      "permission": "owner",
+      "status": "blocked:no-typed-tool",
+      "tool": "",
+      "autonomy": "none",
+      "note": "Sets the currency too, and only before the business holds any amount. The owner decides it."
+    },
+    {
       "key": "POST /data/delete",
       "surface": "form",
       "route": "/data/",

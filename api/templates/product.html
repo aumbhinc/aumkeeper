@@ -236,6 +236,7 @@ details.pack .body h3{font-size:15px;margin:14px 0 8px}
     {{ end }}
     <form method="POST" action="/products/{{ $v.ID }}/stock" novalidate id="stockForm" data-stock="{{ $v.Stock }}"{{ if $v.CanPrice }} data-cost="{{ printf "%.2f" $v.Cost }}"{{ end }} data-unit="{{ $v.Unit }}">
       <input type="hidden" name="receiptKey" value="{{ $v.ReceiptKey }}">
+      <input type="hidden" name="version" value="{{ $v.Version }}">
       <div class="grid">
         <div><label class="f" for="reason">What happened</label>
           <select class="in" id="reason" name="reason">{{ range $v.Reasons }}<option value="{{ .Key }}"{{ if .Selected }} selected{{ end }}>{{ .Label }}</option>{{ end }}</select></div>

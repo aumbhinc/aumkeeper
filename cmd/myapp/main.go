@@ -440,6 +440,7 @@ func buildRoutesWithMailer(renderer *render.Renderer, pool *pgxpool.Pool, mailer
 		)
 	}
 
+	offerCountries(os.Getenv("OFFER_COUNTRIES"))
 	baseURL := os.Getenv("BASE_URL")
 	devMode := os.Getenv("APP_ENV") == "development"
 	shopHosts := newStorefrontHosts(baseURL, os.Getenv("STOREFRONT_BASE_DOMAIN"), devMode)
