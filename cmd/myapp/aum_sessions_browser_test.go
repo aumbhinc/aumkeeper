@@ -137,6 +137,25 @@ func TestAumSessionsInBrowser(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
+	// tap brings a button to the middle of the screen, as a thumb would, and
+	// presses it. It fails when something else lies over the button there.
+	tap := func(sel string) chromedp.Action {
+		return chromedp.ActionFunc(func(ctx context.Context) error {
+			var over string
+			if err := chromedp.Evaluate(fmt.Sprintf(`(() => {
+				const b = document.querySelector(%q);
+				b.scrollIntoView({block: 'center', behavior: 'instant'});
+				const r = b.getBoundingClientRect(), at = document.elementFromPoint(r.x + r.width/2, r.y + r.height/2);
+				return b.contains(at) ? '' : (at ? at.outerHTML.slice(0, 200) : 'nothing');
+			})()`, sel), &over).Do(ctx); err != nil {
+				return err
+			}
+			if over != "" {
+				return fmt.Errorf("%s is covered by %s", sel, over)
+			}
+			return chromedp.Click(sel, chromedp.ByQuery).Do(ctx)
+		})
+	}
 	open := func(id int64) string { return fmt.Sprintf("/aum/sessions?open=%d", id) }
 	const shown = ".ses-head .ses-state."
 
@@ -147,7 +166,7 @@ func TestAumSessionsInBrowser(t *testing.T) {
 			browse(t, "owner", mobile, open(id),
 				chromedp.WaitVisible(shown+"blocked", chromedp.ByQuery),
 				chromedp.Text(".ses-steps", &stepsText, chromedp.ByQuery),
-				chromedp.Click(`form[action$="/steps/ok/approve"] button`, chromedp.ByQuery),
+				tap(`form[action$="/steps/ok/approve"] button`),
 				chromedp.WaitVisible(shown+"succeeded", chromedp.ByQuery),
 				chromedp.Text(".ses-head .ses-state", &state, chromedp.ByQuery),
 			)
@@ -168,7 +187,7 @@ func TestAumSessionsInBrowser(t *testing.T) {
 			var forms int
 			browse(t, "owner", mobile, open(id),
 				chromedp.WaitVisible(shown+"blocked", chromedp.ByQuery),
-				chromedp.Click(".ses-stop", chromedp.ByQuery),
+				tap(".ses-stop"),
 				chromedp.WaitVisible(shown+"cancelled", chromedp.ByQuery),
 				chromedp.Evaluate(`document.querySelectorAll('.ses-main form').length`, &forms),
 			)
