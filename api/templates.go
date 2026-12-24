@@ -93,12 +93,12 @@ func FuncMap() template.FuncMap {
 		// currencySymbol is what a money field shows before the amount:
 		// "$" here, "Rs " in a business that uses Nepalese rupees.
 		// Usage: <span class="pre">{{ currencySymbol }}</span>
-		"currencySymbol": func() string { return "$" },
+		"currencySymbol": usd.symbol,
 		// currencySign is the symbol alone, for a label: "Price ($)",
 		// "Price (Rs)".
-		"currencySign": func() string { return "$" },
+		"currencySign": usd.sign,
 		// currencyWhole writes a whole amount: {{ currencyWhole 0 }} → $0.
-		"currencyWhole": func(v int64) string { return "$" + strconv.FormatInt(v, 10) },
+		"currencyWhole": usd.whole,
 
 		// inlineTax writes a tax name inside a sentence: "sales tax", "VAT".
 		"inlineTax": currency.InlineTaxName,
@@ -136,11 +136,12 @@ func FuncMap() template.FuncMap {
 
 // CurrencyFuncs are the helpers that print a business's amounts in c.
 func CurrencyFuncs(c currency.Currency) template.FuncMap {
+	h := moneyHelpers{c}
 	return template.FuncMap{
 		"currency":       c.Format,
-		"currencySymbol": func() string { return c.Symbol },
-		"currencySign":   func() string { return strings.TrimSpace(c.Symbol) },
-		"currencyWhole":  func(v int64) string { return wholeNoGroup(c, v) },
+		"currencySymbol": h.symbol,
+		"currencySign":   h.sign,
+		"currencyWhole":  h.whole,
 	}
 }
 
@@ -165,11 +166,19 @@ func CurrencyTemplates(t *template.Template) (map[string]*template.Template, err
 	return out, nil
 }
 
-// wholeNoGroup writes a whole amount the way the US helper does, symbol then
-// digits, so "$0" and "Rs 0" read the same way.
-func wholeNoGroup(c currency.Currency, v int64) string {
-	return c.Symbol + strconv.FormatInt(v, 10)
-}
+// moneyHelpers are the symbol helpers for one currency. Every symbol comes
+// from the currency registry, never from a literal here (#1344's check).
+type moneyHelpers struct{ c currency.Currency }
+
+// usd are the helpers of the default set: US dollars.
+var usd = moneyHelpers{currency.For(currency.DefaultCode)}
+
+func (h moneyHelpers) symbol() string { return h.c.Symbol }
+func (h moneyHelpers) sign() string   { return strings.TrimSpace(h.c.Symbol) }
+
+// whole writes a whole amount as the symbol then the digits, ungrouped:
+// "$0", "Rs 0".
+func (h moneyHelpers) whole(v int64) string { return h.c.Symbol + strconv.FormatInt(v, 10) }
 
 // formatUSD formats v as dollars with thousands separators:
 // 1234.5 → "$1,234.50", -12 → "-$12.00".

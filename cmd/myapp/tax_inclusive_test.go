@@ -71,6 +71,11 @@ func TestPricesThatIncludeVAT(t *testing.T) {
 	has("orders", b.page("/orders"), "Includes VAT (13%)")
 	has("invoices", b.page("/invoices"), "Includes VAT (13%)")
 	has("New sale", b.page("/addorder"), `data-tax-included="Includes VAT"`, "The price stays the same.")
+	// The export says which orders had the tax inside, and whose number each
+	// invoice carried.
+	files := exportFiles(t, []byte(b.page("/data/export.zip")))
+	has("orders.csv", files["orders.csv"], ",tax_inclusive,currency\n", ",true,NPR\n")
+	has("invoices.csv", files["invoices.csv"], ",seller_tax_number,currency\n", ",301234567,NPR\n")
 	report := b.page("/executive")
 	has("report", report, "Rs 100.00", "Rs 13.00", "Net VAT recorded")
 

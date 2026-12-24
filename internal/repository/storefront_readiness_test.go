@@ -119,6 +119,38 @@ func TestStorefrontReadinessIntegration(t *testing.T) {
 		t.Fatalf("the flagged price must not change: %v %v", price, err)
 	}
 
+	// With tax inside the price (#1339), cost is compared with the price less
+	// that tax: 113 with 13% in it keeps 100.
+	loses := add(ws.ID, "A4", "Kettle", 113, 105, 1)
+	add(ws.ID, "A5", "Pan", 113, 100, 1) // keeps exactly its cost
+	warned := func(inclusive bool) bool {
+		t.Helper()
+		exec(`UPDATE workspaces SET sales_tax_rate = 13, prices_include_tax = $2 WHERE id = $1`, ws.ID, inclusive)
+		r, err := LoadStorefrontReadiness(ctx, pool, ws.ID)
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, w := range r.Warnings {
+			if w.ProductID != loses {
+				if w.ProductID != penny && w.ProductID != under {
+					t.Errorf("inclusive %v: unexpected warning %+v", inclusive, w)
+				}
+				continue
+			}
+			if w.Reason != "below what it costs you" || w.PriceCents != 11300 || w.CostCents != 10500 {
+				t.Errorf("warning: %+v", w)
+			}
+			return true
+		}
+		return false
+	}
+	if !warned(true) {
+		t.Error("price 113 with 13% inside, cost 105: want a warning")
+	}
+	if warned(false) {
+		t.Error("price 113 before tax, cost 105: want no warning")
+	}
+
 	// Out of stock everywhere: products is not done.
 	exec(`UPDATE products SET stock_quantity = 0 WHERE workspace_id = $1`, ws.ID)
 	if r, err = LoadStorefrontReadiness(ctx, pool, ws.ID); err != nil || check(r, "products").Done {

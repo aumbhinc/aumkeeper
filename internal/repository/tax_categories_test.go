@@ -10,10 +10,12 @@ import (
 	"os"
 	"path/filepath"
 	"slices"
+	"strconv"
 	"strings"
 	"testing"
 
 	"aumkeeper/internal/domain"
+	"aumkeeper/internal/export"
 
 	"github.com/jackc/pgx/v5/pgconn"
 )
@@ -298,6 +300,24 @@ func TestOrdersWithoutLineTaxReadTheSame(t *testing.T) {
 	}
 }
 
+// The warning that an online price is below cost takes out the tax the
+// product itself carries: 113 with 13% in it keeps 100, exempt keeps 113.
+func TestBelowCostWarningUsesTheProductsTax(t *testing.T) {
+	f := newTaxFixture(t)
+	f.set(13, true, "", "")
+	standard, exempt := f.product("STANDARD", 113, 105), f.product("EXEMPT", 113, 105)
+	f.assign(exempt, f.category("Exempt", domain.TaxExempt, 0))
+	for _, p := range []domain.Product{standard, exempt} {
+		if err := SaveOnlinePublishing(f.ctx, f.pool, f.ws.ID, p.ID, OnlinePublishing{Published: true, PriceCents: 11300, Pickup: true}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	r, err := LoadStorefrontReadiness(f.ctx, f.pool, f.ws.ID)
+	if err != nil || len(r.Warnings) != 1 || r.Warnings[0].ProductID != standard.ID {
+		t.Errorf("warnings %+v (%v), want only the standard-rate product", r.Warnings, err)
+	}
+}
+
 func TestTaxCategoryRules(t *testing.T) {
 	f := newTaxFixture(t)
 	f.set(13, false, "", "")
@@ -420,19 +440,38 @@ func TestTaxCategoryRules(t *testing.T) {
 	}
 }
 
+type exportedFile struct {
+	Header []string
+	Rows   [][]string
+}
+
+type exportedFiles map[string]*exportedFile
+
+type exportSink struct {
+	files exportedFiles
+	open  *exportedFile
+}
+
+func (s *exportSink) File(name string, header []string) error {
+	s.open = &exportedFile{Header: slices.Clone(header)}
+	s.files[name] = s.open
+	return nil
+}
+
+func (s *exportSink) Row(cells []string) error {
+	s.open.Rows = append(s.open.Rows, slices.Clone(cells))
+	return nil
+}
+
 func TestTaxCategoryExportsAndDeletion(t *testing.T) {
 	f := newTaxFixture(t)
 	f.set(13, false, "", "")
 	a, b := f.product("A", 10, 1), f.product("B", 20, 1)
-	files := func() map[string]ExportTable {
+	files := func() exportedFiles {
 		t.Helper()
-		tables, err := ExportWorkspace(f.ctx, f.repos, f.ws.ID)
-		if err != nil {
+		out := exportedFiles{}
+		if err := ExportWorkspace(f.ctx, f.repos, f.ws.ID, export.Access{Owner: true, Payroll: true}, &exportSink{files: out}); err != nil {
 			t.Fatal(err)
-		}
-		out := map[string]ExportTable{}
-		for _, x := range tables {
-			out[x.Name] = x
 		}
 		return out
 	}
@@ -442,7 +481,7 @@ func TestTaxCategoryExportsAndDeletion(t *testing.T) {
 	if _, ok := before["tax_categories"]; ok {
 		t.Error("a business with no categories got a tax_categories file")
 	}
-	for name, last := range map[string]string{"products": "created_at", "order_items": "pack_id", "sale_reversal_items": "cost_cents"} {
+	for name, last := range map[string]string{"products": "online_inquiry", "order_items": "pack_id", "sale_reversal_items": "cost_cents"} {
 		if h := before[name].Header; h[len(h)-1] != last {
 			t.Errorf("%s ends in %q for a business with no categories, want %q", name, h[len(h)-1], last)
 		}
@@ -458,7 +497,7 @@ func TestTaxCategoryExportsAndDeletion(t *testing.T) {
 		return strings.Join(x.Header[len(x.Header)-n:], ",") + " " + strings.Join(row[len(row)-n:], ",")
 	}
 	for got, want := range map[string]string{
-		last("products", 1):            "tax_category Reduced",
+		last("products", 1):            "tax_category_id " + strconv.Itoa(f.findCategory("Reduced").ID),
 		last("order_items", 5):         "tax_category,tax_kind,tax_rate,net_cents,tax_cents Reduced,taxable,5.000,2000,100",
 		last("sale_reversal_items", 2): "net_cents,tax_cents 2000,100",
 	} {
@@ -466,7 +505,7 @@ func TestTaxCategoryExportsAndDeletion(t *testing.T) {
 			t.Errorf("export says %q, want %q", got, want)
 		}
 	}
-	if x := after["tax_categories"]; len(x.Rows) != 1 || x.Rows[0][1] != "Reduced" {
+	if x := after["tax_categories"]; x == nil || len(x.Rows) != 1 || x.Rows[0][1] != "Reduced" {
 		t.Errorf("tax_categories: %+v", x)
 	}
 

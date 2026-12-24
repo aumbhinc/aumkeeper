@@ -257,6 +257,10 @@ func parseReferencePrice(v string) (*int64, bool) {
 }
 
 func prospectPage(w http.ResponseWriter, t *template.Template, data any) {
+	prospectPageStatus(w, http.StatusOK, t, data)
+}
+
+func prospectPageStatus(w http.ResponseWriter, status int, t *template.Template, data any) {
 	var buf bytes.Buffer
 	if err := t.Execute(&buf, data); err != nil {
 		http.Error(w, "Unavailable", http.StatusServiceUnavailable)
@@ -264,6 +268,7 @@ func prospectPage(w http.ResponseWriter, t *template.Template, data any) {
 	}
 	w.Header().Set("Content-Type", "text/html; charset=utf-8")
 	w.Header().Set("Content-Security-Policy", "default-src 'none'; style-src 'unsafe-inline'; frame-ancestors 'none'; base-uri 'none'; form-action 'self'")
+	w.WriteHeader(status)
 	_, _ = w.Write(buf.Bytes())
 }
 
