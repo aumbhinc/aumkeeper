@@ -93,7 +93,7 @@ func TestProductWritesLockWorkspaceFirst(t *testing.T) {
 			}
 		}, 58},
 		{"stock count", func(t *testing.T, p domain.Product) func() error {
-			id, err := CreateStockCount(ctx, f.pool, ws, map[int]int{p.ID: 47}, "", poKey("lock-count"), owner)
+			id, err := CreateStockCount(ctx, f.pool, ws, map[int]int{p.ID: 47}, "", poKey("lock-count"), -1, owner)
 			if err != nil {
 				t.Fatal(err)
 			}
