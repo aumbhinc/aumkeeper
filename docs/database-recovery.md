@@ -18,11 +18,12 @@ Run `fly status -a aumkeeper-icy-smoke-5765` and `fly apps list`. Identify the a
 ## What production runs (checked 2026-12-10)
 
 - Database app `aumkeeper-db`: **unmanaged** Fly Postgres (`flyio/postgres-flex:18.1`), one machine in `dfw` with one encrypted 1 GB volume. Fly does not support or operate it.
+- **Fly is closing Dallas (`dfw`)** and moving it to Ashburn (`iad`). It announced this on 10 Dec 2026: apps start to move on 1 Feb 2027, and all moves should end by the end of March 2027 ([announcement](https://community.fly.io/t/2027-region-consolidation/29308)). New databases can no longer be made in `dfw`: the first full drill, on 24 Dec 2026, failed with `region dfw not found`. **In a real recovery, restore into `iad`.** Open regions: `fly platform regions`.
 - Daily volume snapshots are on and kept 5 days. WAL backups are off, so up to about a day of data can be lost.
 
 ## Rehearsal commands
 
-Not yet run against production snapshots. Step 3 creates a billed app holding **real customer data**; remove it in step 7. Never run `fly postgres attach` or change the web app's `DATABASE_URL` during a rehearsal.
+**Proved on 24 Dec 2026** with a fresh production snapshot, through the workflow below ([run](https://github.com/aumbhinc/aumkeeper/actions/runs/51509181498), evidence on #46): restored into `iad`, readable about 37 seconds after the restore started, every total and check matched, and the copy was destroyed. That is the database only, at that day's size; a real recovery also takes the decisions and checks under "Actual incident". Step 3 creates a billed app holding **real customer data**; remove it in step 7. Never run `fly postgres attach` or change the web app's `DATABASE_URL` during a rehearsal.
 
 1. Find the volume ID (`vol_...`), take a fresh snapshot, then wait until the list shows it as `created`:
 
@@ -51,7 +52,7 @@ Not yet run against production snapshots. Step 3 creates a billed app holding **
 3. Restore the snapshot into a new, separate app, and note the start time. Save the printed password outside this repository.
 
    ```sh
-   fly postgres create --name aumkeeper-db-drill --org personal --region dfw \
+   fly postgres create --name aumkeeper-db-drill --org personal --region iad \
      --image-ref flyio/postgres-flex:18.1 --snapshot-id <vs_...> \
      --volume-size 1 --initial-cluster-size 1 \
      --vm-cpu-kind shared --vm-cpus 1 --vm-memory 1024
@@ -102,7 +103,7 @@ It does not cover ids kept without a foreign key (`audit_events.subject_id`, `cu
 
 It refuses to start if `aumkeeper-db-drill` already exists, prints no totals, keeps the new cluster's password out of the log, and destroys the copy even when an earlier step fails. If the summary says the drill app still exists, destroy it by hand at once: it holds real customer data. `TestRestoreDrillWorkflowStaysSafe` in `db/` fails if a later edit loosens any of these rules.
 
-What the workflow assumes and has not yet been proved against production: the JSON field names that `fly apps list`, `fly volumes list` and `fly volumes snapshots list` print, and that a `fly ssh console` session on a `postgres-flex` machine can see `OPERATOR_PASSWORD` and reach Postgres on `localhost:5433`. Check mode tests all of these except the restore itself.
+What the workflow relies on, proved against production on 24 Dec 2026: the JSON field names that `fly apps list`, `fly volumes list` and `fly volumes snapshots list` print, and that a `fly ssh console` session on a `postgres-flex` machine can see `OPERATOR_PASSWORD` and reach Postgres on `localhost:5433`. Check mode tests all of these except the restore itself.
 
 ## Actual incident
 

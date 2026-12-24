@@ -129,6 +129,9 @@ func ReceiveStockTx(ctx context.Context, tx pgx.Tx, ws, productID int, in Receip
 	case utf8.RuneCountInString(in.VendorRef) > 80 || utf8.RuneCountInString(in.Note) > 500:
 		return Receipt{}, ErrReceiptText
 	}
+	if err := shareWorkspace(ctx, tx, ws); err != nil {
+		return Receipt{}, err
+	}
 	var have int
 	var cost float64
 	err := tx.QueryRow(ctx, `SELECT stock_quantity, cost::float8 FROM products WHERE workspace_id = $1 AND id = $2 FOR UPDATE`,

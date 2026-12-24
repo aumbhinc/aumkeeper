@@ -250,13 +250,14 @@ func (h *ProductsHandler) detail(w http.ResponseWriter, r *http.Request, id, sta
 		v.Reasons = append(v.Reasons, render.Choice{Key: rs.Key, Label: rs.Label, Selected: rs.Key == preselect})
 	}
 	const when = "Jan 2, 3:04 PM"
+	loc := businessLocation(r)
 	for _, m := range act.Movements {
 		note := m.Note
 		if !v.CanPrice {
 			note = noteWithoutCost(note)
 		}
 		row := render.MovementRow{
-			When: m.CreatedAt.Format(when), Balance: m.Balance, Reason: domain.StockReasonLabel(m.Reason),
+			When: m.CreatedAt.In(loc).Format(when), Balance: m.Balance, Reason: domain.StockReasonLabel(m.Reason),
 			Note: note, Who: m.UserEmail, OrderID: m.OrderID, OrderCode: m.OrderCode, In: m.Change > 0,
 		}
 		if m.Change > 0 {
@@ -270,7 +271,7 @@ func (h *ProductsHandler) detail(w http.ResponseWriter, r *http.Request, id, sta
 		if !v.CanPrice && isCostEvent(e.Summary) {
 			continue
 		}
-		v.Events = append(v.Events, render.EventRow{When: e.CreatedAt.Format(when), Summary: e.Summary, Who: e.UserEmail})
+		v.Events = append(v.Events, render.EventRow{When: e.CreatedAt.In(loc).Format(when), Summary: e.Summary, Who: e.UserEmail})
 	}
 	v.Sales = salesRows([]domain.ProductSales{act.Last30, act.Last90}, v.CanPrice)
 
@@ -683,8 +684,14 @@ func (h *ProductsHandler) adjustStock(w http.ResponseWriter, r *http.Request, id
 	}
 	// The stock form's one-time key (named for receiving, which shares it).
 	c := services.StockChange{Reason: r.PostFormValue("reason"), Quantity: q, Note: r.PostFormValue("note"), Key: r.PostFormValue("receiptKey")}
+	// Blank or unreadable means an older form: no version to compare.
+	c.Version, _ = time.Parse(time.RFC3339Nano, r.PostFormValue("version"))
 	_, err = h.ProductService.AdjustStock(r.Context(), workspaceID(r), id, c, actor(r))
+	var moved *repository.ErrStockMoved
 	switch {
+	case errors.As(err, &moved):
+		h.detail(w, r, id, http.StatusConflict, nil, "stock", fmt.Sprintf("This product changed after the page was opened, so nothing was saved. Stock is %d now. Check the shelf, then enter the total again.", moved.Now))
+		return
 	case errors.Is(err, repository.ErrFormKeyUsed):
 		h.detail(w, r, id, http.StatusConflict, nil, "stock", "This form was already used for a different stock change, so nothing new was saved. Check the stock history, then try again.")
 		return

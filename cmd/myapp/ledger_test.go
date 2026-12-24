@@ -8,6 +8,7 @@ import (
 	"os"
 	"strings"
 	"testing"
+	"time"
 
 	"aumkeeper/api/handlers"
 	"aumkeeper/db"
@@ -139,6 +140,20 @@ func TestLedgerFlow(t *testing.T) {
 	}
 	if rec := do(other, http.MethodPost, "/ledger/"+id+"/delete", url.Values{}); rec.Code != http.StatusNotFound {
 		t.Fatalf("other workspace delete: %d", rec.Code)
+	}
+	// Closed books refuse both changes and say why (#1486).
+	locks := repository.NewBooksLock(repository.New(pool))
+	if err := locks.Close(ctx, owner.Workspace.ID, owner.User.ID, svc.Today(ctx)); err != nil {
+		t.Fatal(err)
+	}
+	if rec := do(owner, http.MethodPost, "/ledger", url.Values{"kind": {"expense"}, "date": {today}, "category": {"Late"}, "amount": {"7"}}); rec.Code != http.StatusUnprocessableEntity || !strings.Contains(rec.Body.String(), "Books are closed through") {
+		t.Fatalf("add to closed books: %d", rec.Code)
+	}
+	if rec := do(owner, http.MethodPost, "/ledger/"+id+"/delete", url.Values{}); rec.Code != http.StatusUnprocessableEntity || !strings.Contains(rec.Body.String(), "This entry was not deleted, because the books are closed through") {
+		t.Fatalf("delete from closed books: %d", rec.Code)
+	}
+	if err := locks.Reopen(ctx, owner.Workspace.ID, owner.User.ID, time.Time{}, "Correction"); err != nil {
+		t.Fatal(err)
 	}
 	if rec := do(owner, http.MethodPost, "/ledger/"+id+"/delete", url.Values{}); rec.Code != http.StatusSeeOther {
 		t.Fatalf("delete: %d", rec.Code)

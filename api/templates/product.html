@@ -193,9 +193,9 @@ details.pack .body h3{font-size:15px;margin:14px 0 8px}
     {{ if and $v.Error (eq $v.Section "tiers") }}<div class="alert" role="alert">{{ $v.Error }}</div>{{ end }}
     {{ if $v.CanPrice }}
     <div class="grid">
-      <div><label class="f" for="price">Retail price ($)</label><input class="in num" id="price" name="price" form="detailsForm" inputmode="decimal" value="{{ $f.Price }}"></div>
-      <div><label class="f" for="wholesalePrice">Wholesale price ($) <span class="hint">(blank = retail)</span></label><input class="in num" id="wholesalePrice" name="wholesalePrice" form="detailsForm" inputmode="decimal" value="{{ $f.WholesalePrice }}"></div>
-      <div><label class="f" for="cost">Cost ($) <span class="hint">(what you pay)</span></label><input class="in num" id="cost" name="cost" form="detailsForm" inputmode="decimal" value="{{ $f.Cost }}"></div>
+      <div><label class="f" for="price">Retail price ({{ currencySign }})</label><input class="in num" id="price" name="price" form="detailsForm" inputmode="decimal" value="{{ $f.Price }}"></div>
+      <div><label class="f" for="wholesalePrice">Wholesale price ({{ currencySign }}) <span class="hint">(blank = retail)</span></label><input class="in num" id="wholesalePrice" name="wholesalePrice" form="detailsForm" inputmode="decimal" value="{{ $f.WholesalePrice }}"></div>
+      <div><label class="f" for="cost">Cost ({{ currencySign }}) <span class="hint">(what you pay)</span></label><input class="in num" id="cost" name="cost" form="detailsForm" inputmode="decimal" value="{{ $f.Cost }}"></div>
       <div><label class="f"><input type="checkbox" name="confirmBelowCost" value="1" form="detailsForm"> Allow a selling price below cost</label></div>
       <div><label class="f">Margin</label><div class="in num margin-out" id="marginOut">{{ if $v.HasMargin }}{{ $v.Margin }}% retail{{ if $v.HasWMg }} · {{ $v.WMargin }}% wholesale{{ end }}{{ else }}—{{ end }}</div></div>
     </div>
@@ -204,7 +204,7 @@ details.pack .body h3{font-size:15px;margin:14px 0 8px}
       <summary><span class="more-title">Quantity prices</span><span class="more-sub">{{ with $v.Tiers }}{{ len . }} set{{ else }}Lower prices for buying more{{ end }}</span></summary>
     <form method="POST" action="/products/{{ $v.ID }}/tiers">
       <input type="hidden" name="pack" value="0">
-      <label class="f" for="tiers">Quantity prices <span class="hint">(one per line, such as “10+ 1.25”: 10 or more cost $1.25 each)</span></label>
+      <label class="f" for="tiers">Quantity prices <span class="hint">(one per line, such as “10+ 1.25”: 10 or more cost {{ currencySymbol }}1.25 each)</span></label>
       <textarea class="in num" id="tiers" name="tiers" rows="3" spellcheck="false" placeholder="10+ 1.25&#10;24+ 1.10">{{ $v.TiersText }}</textarea>
       <div class="actions"><button class="btn plain" type="submit">Save quantity prices</button></div>
     </form>
@@ -236,6 +236,7 @@ details.pack .body h3{font-size:15px;margin:14px 0 8px}
     {{ end }}
     <form method="POST" action="/products/{{ $v.ID }}/stock" novalidate id="stockForm" data-stock="{{ $v.Stock }}"{{ if $v.CanPrice }} data-cost="{{ printf "%.2f" $v.Cost }}"{{ end }} data-unit="{{ $v.Unit }}">
       <input type="hidden" name="receiptKey" value="{{ $v.ReceiptKey }}">
+      <input type="hidden" name="version" value="{{ $v.Version }}">
       <div class="grid">
         <div><label class="f" for="reason">What happened</label>
           <select class="in" id="reason" name="reason">{{ range $v.Reasons }}<option value="{{ .Key }}"{{ if .Selected }} selected{{ end }}>{{ .Label }}</option>{{ end }}</select></div>
@@ -244,7 +245,7 @@ details.pack .body h3{font-size:15px;margin:14px 0 8px}
         <div data-receive><label class="f" for="pack">Counted in</label>
           <select class="in" id="pack" name="pack"><option value="0" data-units="1">Single {{ $v.Unit }}</option>{{ range $v.ReceivePacks }}<option value="{{ .ID }}" data-units="{{ .Units }}" data-name="{{ .Name }}">{{ .Name }} ({{ .Units }} {{ $v.Unit }})</option>{{ end }}</select></div>
         <div data-receive><label class="f" for="vendorRef">Supplier reference <span class="hint">(optional: invoice or delivery number)</span></label><input class="in" id="vendorRef" name="vendorRef" maxlength="80"></div>
-        {{ if $v.CanPrice }}<div data-receive><label class="f" for="packCost">Cost per <span id="costPer">{{ $v.Unit }}</span> ($) <span class="hint">(optional)</span></label><input class="in num" id="packCost" name="packCost" inputmode="decimal"></div>{{ end }}
+        {{ if $v.CanPrice }}<div data-receive><label class="f" for="packCost">Cost per <span id="costPer">{{ $v.Unit }}</span> ({{ currencySign }}) <span class="hint">(optional)</span></label><input class="in num" id="packCost" name="packCost" inputmode="decimal"></div>{{ end }}
         <p class="full muted" data-receive id="receivePreview" aria-live="polite"></p>
         <div class="full"><label class="f" for="note">Note <span class="hint">(delivery number, what was damaged…)</span></label><input class="in" id="note" name="note" maxlength="500"></div>
       </div>
@@ -288,8 +289,8 @@ details.pack .body h3{font-size:15px;margin:14px 0 8px}
           <div class="grid" style="margin-top:12px">
             <div><label class="f" for="pn{{ .ID }}">Name</label><input class="in" id="pn{{ .ID }}" name="packName" maxlength="60" value="{{ .Name }}"></div>
             <div><label class="f" for="pu{{ .ID }}">{{ $v.Unit }} in the pack</label><input class="in num" id="pu{{ .ID }}" name="units" inputmode="numeric" value="{{ .Units }}"></div>
-            <div><label class="f" for="pp{{ .ID }}">Price ($)</label><input class="in num" id="pp{{ .ID }}" name="packPrice" inputmode="decimal" value="{{ printf "%.2f" .Price }}"></div>
-            <div><label class="f" for="pw{{ .ID }}">Wholesale price ($) <span class="hint">(blank = retail)</span></label><input class="in num" id="pw{{ .ID }}" name="packWholesale" inputmode="decimal" value="{{ .WholesalePrice }}"></div>
+            <div><label class="f" for="pp{{ .ID }}">Price ({{ currencySign }})</label><input class="in num" id="pp{{ .ID }}" name="packPrice" inputmode="decimal" value="{{ printf "%.2f" .Price }}"></div>
+            <div><label class="f" for="pw{{ .ID }}">Wholesale price ({{ currencySign }}) <span class="hint">(blank = retail)</span></label><input class="in num" id="pw{{ .ID }}" name="packWholesale" inputmode="decimal" value="{{ .WholesalePrice }}"></div>
             <div><label class="f" for="ps{{ .ID }}">Pack SKU <span class="hint">(optional)</span></label><input class="in" id="ps{{ .ID }}" name="packSku" maxlength="64" value="{{ .SKU }}" spellcheck="false" data-check-code></div>
             <div><label class="f" for="pb{{ .ID }}">Pack barcodes <span class="hint">(one per line)</span></label><textarea class="in" id="pb{{ .ID }}" name="packBarcodes" rows="2" spellcheck="false" data-check-code>{{ .Barcodes }}</textarea></div>
             <label class="row full" style="min-height:44px"><input type="checkbox" name="packActive" value="1"{{ if .Active }} checked{{ end }} style="width:20px;height:20px"> For sale</label>
@@ -302,13 +303,13 @@ details.pack .body h3{font-size:15px;margin:14px 0 8px}
         <form method="POST" action="/products/{{ $v.ID }}/tiers">
           <h3>Quantity prices for {{ .Name }}</h3>
           <input type="hidden" name="pack" value="{{ .ID }}">
-          <label class="f" for="pt{{ .ID }}"><span class="hint">One per line, such as “5+ 26.00”: 5 or more {{ .Name }} cost $26.00 each.</span></label>
+          <label class="f" for="pt{{ .ID }}"><span class="hint">One per line, such as “5+ 26.00”: 5 or more {{ .Name }} cost {{ currencySymbol }}26.00 each.</span></label>
           <textarea class="in num" id="pt{{ .ID }}" name="tiers" rows="2" spellcheck="false">{{ .TiersText }}</textarea>
           <div class="actions"><button class="btn plain" type="submit">Save quantity prices</button></div>
         </form>
         {{ else }}
         <div class="readonly" style="margin-top:12px">
-          <div><small>Wholesale</small><b class="num">{{ if .HasWholesale }}${{ .WholesalePrice }}{{ else }}Same as retail{{ end }}</b></div>
+          <div><small>Wholesale</small><b class="num">{{ if .HasWholesale }}{{ currencySymbol }}{{ .WholesalePrice }}{{ else }}Same as retail{{ end }}</b></div>
           {{ range .Tiers }}<div><small>{{ .MinQty }} or more</small><b class="num">{{ currency .Price }} each</b></div>{{ end }}
           {{ with .Barcodes }}<div><small>Barcodes</small><b style="font-size:15px">{{ . }}</b></div>{{ end }}
         </div>
@@ -328,8 +329,8 @@ details.pack .body h3{font-size:15px;margin:14px 0 8px}
           <div class="grid" style="margin-top:12px">
             <div><label class="f" for="npu">{{ $v.Unit }} in the pack</label><input class="in num" id="npu" name="units" inputmode="numeric" placeholder="24" required></div>
             <div><label class="f" for="npn">Name <span class="hint">(blank = “Pack of 24”)</span></label><input class="in" id="npn" name="packName" maxlength="60" placeholder="Case of 24"></div>
-            <div><label class="f" for="npp">Price ($)</label><input class="in num" id="npp" name="packPrice" inputmode="decimal" placeholder="0.00" required><div class="muted" id="npHint"></div></div>
-            <div><label class="f" for="npw">Wholesale price ($) <span class="hint">(blank = retail)</span></label><input class="in num" id="npw" name="packWholesale" inputmode="decimal"></div>
+            <div><label class="f" for="npp">Price ({{ currencySign }})</label><input class="in num" id="npp" name="packPrice" inputmode="decimal" placeholder="0.00" required><div class="muted" id="npHint"></div></div>
+            <div><label class="f" for="npw">Wholesale price ({{ currencySign }}) <span class="hint">(blank = retail)</span></label><input class="in num" id="npw" name="packWholesale" inputmode="decimal"></div>
             <div><label class="f" for="nps">Pack SKU <span class="hint">(optional)</span></label><input class="in" id="nps" name="packSku" maxlength="64" spellcheck="false" data-check-code></div>
             <div><label class="f" for="npb">Pack barcodes <span class="hint">(the case's own barcode)</span></label><textarea class="in" id="npb" name="packBarcodes" rows="2" spellcheck="false" data-check-code></textarea></div>
           </div>
@@ -367,7 +368,7 @@ details.pack .body h3{font-size:15px;margin:14px 0 8px}
     {{ if .MinAge }}<p class="muted">This product is for customers {{ .MinAge }} and over, so it's sold in your store only and can't be shown online.</p>{{ end }}
     <form method="POST" action="/products/{{ $v.ID }}/online" novalidate>
       <div class="grid">
-        <div><label class="f" for="onlinePrice">Online price ($)</label><input class="in num" id="onlinePrice" name="onlinePrice" inputmode="decimal" value="{{ .Price }}"></div>
+        <div><label class="f" for="onlinePrice">Online price ({{ currencySign }})</label><input class="in num" id="onlinePrice" name="onlinePrice" inputmode="decimal" value="{{ .Price }}"></div>
         <label class="row full" style="min-height:44px"><input type="checkbox" name="published" value="1"{{ if .Published }} checked{{ end }}{{ if .MinAge }} disabled{{ end }} style="width:20px;height:20px"> Show in online store</label>
         <label class="row full" style="min-height:44px"><input type="checkbox" name="pickup" value="1"{{ if .Pickup }} checked{{ end }} style="width:20px;height:20px"> Customers pick it up</label>
         <label class="row full" style="min-height:44px"><input type="checkbox" name="inquiry" value="1"{{ if .Inquiry }} checked{{ end }} style="width:20px;height:20px"> Customers can ask for a quote <span class="hint">(for services; no pickup needed, leave the price at 0 for “price on request”)</span></label>
@@ -407,6 +408,8 @@ details.pack .body h3{font-size:15px;margin:14px 0 8px}
 </main>
 <script>
 (() => {
+  // The business's currency symbol (#1334); US dollars when the page names none.
+  const SYM = document.documentElement.dataset.currencySymbol || "$";
   // Confirm before removing a pack.
   document.querySelectorAll("[data-confirm]").forEach(b => b.addEventListener("click", e => { if (!confirm(b.dataset.confirm)) e.preventDefault(); }));
 
@@ -438,7 +441,7 @@ details.pack .body h3{font-size:15px;margin:14px 0 8px}
     if (cost >= 0 && !isNaN(old)) {
       const each = cost / size;
       const next = old > 0 && have > 0 ? (have * old + units * each) / (have + units) : each;
-      text += " Cost per " + unit + " $" + old.toFixed(2) + " → $" + next.toFixed(2) + " (average of the " + have + " on hand and this delivery at $" + each.toFixed(4) + " each). Past sales keep their recorded cost.";
+      text += " Cost per " + unit + " " + SYM + old.toFixed(2) + " → " + SYM + next.toFixed(2) + " (average of the " + have + " on hand and this delivery at " + SYM + each.toFixed(4) + " each). Past sales keep their recorded cost.";
     }
     pv.textContent = text;
   };
@@ -448,7 +451,7 @@ details.pack .body h3{font-size:15px;margin:14px 0 8px}
   // Pack price: show the price per unit as it's typed.
   const nu = document.getElementById("npu"), np = document.getElementById("npp"), nh = document.getElementById("npHint");
   if (nu && np) {
-    const per = () => { const u = parseInt(nu.value, 10), p = parseFloat(np.value); nh.textContent = u > 1 && p > 0 ? "$" + (p / u).toFixed(2) + " each" : ""; };
+    const per = () => { const u = parseInt(nu.value, 10), p = parseFloat(np.value); nh.textContent = u > 1 && p > 0 ? SYM + (p / u).toFixed(2) + " each" : ""; };
     nu.addEventListener("input", per); np.addEventListener("input", per);
   }
 

@@ -28,7 +28,7 @@ The account type has six permission methods: `CanManageTeam` (`account.go:88`), 
 | Change someone's role | yes | no | no | no | `team.go:127`; `team_repo.go:46-48` |
 | See wages, dependents and payroll | yes | yes | no | no | `CanManagePay`, `account.go:94`; `api/handlers/staff_form.go:30`, `timesheet.go:161`, `staff_review.go:44` |
 | Give discounts, sell without sales tax, set the tax rate at the till | yes | yes | no | no | `CanGiveDiscounts`, `account.go:85` |
-| Export the business's data | yes | yes | no | no | `api/handlers/data.go:91` |
+| Export the business's data (payroll follows the payroll page; audit history, books closing, decisions, support access and menu price sources are in the owner's ZIP only) | yes | yes | no | no | `api/handlers/data.go`, `internal/repository/workspace_data_export.go` |
 | Download the accountant export | yes | yes | no | no | `api/handlers/accountant_export.go:40` |
 | Delete the business | yes | no | no | no | `data.go:128,160` |
 | Open the cash drawer manager page | yes | yes | no | no | `api/handlers/cash_drawer.go:39`, `cash_opening.go:41` |
