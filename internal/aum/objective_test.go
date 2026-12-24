@@ -80,6 +80,13 @@ func (m *memStore) Create(_ context.Context, ws, actor int, key string, p Plan, 
 	return *o, copyTasks(m.tasks[o.ID]), true, nil
 }
 
+func (m *memStore) KeyUsed(_ context.Context, ws int, key string) (bool, error) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	_, ok := m.keys[fmt.Sprintf("%d/%s", ws, key)]
+	return ok, nil
+}
+
 func (m *memStore) Get(_ context.Context, ws int, id int64) (Objective, []Task, error) {
 	m.mu.Lock()
 	defer m.mu.Unlock()

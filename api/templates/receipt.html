@@ -67,6 +67,15 @@ kbd{font:600 12px/1 ui-monospace,Menlo,monospace;padding:3px 6px;border-radius:6
 .reverse input[type=number],.reverse textarea{min-height:44px;width:100%;font:inherit;color:var(--text);background:var(--fill);border:1px solid var(--line);border-radius:8px;padding:8px}
 .reverse label.check{display:flex;align-items:center;min-height:44px}
 .reverse .secondary{padding:0 10px}
+/* Reviewing or finishing a refund: that comes first, and the page doesn't
+   also say the sale is complete. */
+.wrap:has(>.first){display:flex;flex-direction:column}
+.wrap>.first{order:-1;margin:0 0 20px;scroll-margin-top:80px}
+.wrap>.first:focus{outline:none}
+.wrap:has(>.first)>:is(.done,.first-sale,.change),.wrap:has(>#reversal-review)>.actions,.wrap:has(>[role=alert].first) kbd{display:none}
+.first h1{font-size:22px;margin:0}
+.first h1+p{margin:4px 0 0}
+#reversal-review form button{background:var(--action);color:var(--on-action);min-height:52px}
 @media print{
   @page{margin:6mm}
   body{background:var(--bg);color:var(--text)}
@@ -171,10 +180,13 @@ kbd{font:600 12px/1 ui-monospace,Menlo,monospace;padding:3px 6px;border-radius:6
     <p class="foot">Thank you!</p>
   </article>
 
-  {{ if $rc.ReversalRecorded }}<p class="again" role="status">Reversal recorded.</p>{{ end }}
-  {{ with $rc.ReversalError }}<p class="again" role="alert">{{ . }}</p>{{ end }}
+  {{ if and $rc.ReversalRecorded $rc.Reversals }}
+  {{ $kind := "Refund" }}{{ $amount := 0.0 }}{{ range $rc.Reversals }}{{ $kind = .Method }}{{ $amount = .Amount }}{{ end }}
+  <div class="again first" id="reversal-note" role="status" tabindex="-1"><h1>{{ $kind }} recorded</h1>{{ if gt $amount 0.0 }}<p><span class="num">{{ currency $amount }}</span> · {{ $o.Code }} · {{ $o.Customer }}</p>{{ end }}</div>
+  {{ end }}
+  {{ with $rc.ReversalError }}<div class="again first" id="reversal-note" role="alert" tabindex="-1"><h1>Not recorded</h1><p>{{ . }}</p></div>{{ end }}
   {{ with $rc.Quote }}
-  <section class="paper reverse" aria-labelledby="return-title">
+  <section class="paper reverse first" id="reversal-review" aria-labelledby="return-title" tabindex="-1">
     <h2 id="return-title">{{ if eq .Kind "void" }}Review sale void{{ else }}Review refund{{ end }}</h2>
     {{ range $rc.QuotePayments }}
     <div class="r"><span>{{ .Method }}</span><span class="num">{{ currency .Amount }}</span></div>
@@ -243,6 +255,23 @@ kbd{font:600 12px/1 ui-monospace,Menlo,monospace;padding:3px 6px;border-radius:6
   });
 })();
 </script>
+{{ if or $rc.Quote (and $rc.ReversalRecorded $rc.Reversals) $rc.ReversalError }}<script>
+(() => {
+  // A refund under review, its result or a refusal is read before anything
+  // else on this page (#1450).
+  const first = document.getElementById("reversal-review") || document.getElementById("reversal-note");
+  first.focus({ preventScroll: true });
+  first.scrollIntoView({ block: "start" });
+  // Enter starts the next sale on a finished receipt, and scanners send it
+  // too. Here it would leave a refund unrecorded, so only a button or a
+  // link that has the focus takes it.
+  // Listening on body leaves Enter to whatever has the focus, Aum's box
+  // included, and only keeps it from the shortcut on document.
+  if (first.getAttribute("role") !== "status") document.body.addEventListener("keydown", e => {
+    if (e.key === "Enter") e.stopPropagation();
+  });
+})();
+</script>{{ end }}
 {{ if $rc.JustSold }}<script src="/static/js/sale-bell.js?v=1" defer></script>{{ end }}
 </body>
 </html>

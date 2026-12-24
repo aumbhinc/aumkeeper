@@ -47,8 +47,10 @@ type InvoiceRepository interface {
 	Locale(ctx context.Context, workspaceID int) (country, currency string, err error)
 
 	// List returns a workspace's most recent invoices (newest first) with
-	// their order, items and customer.
-	List(ctx context.Context, workspaceID, limit int) ([]domain.Invoice, error)
+	// their order, items and customer. Every unpaid invoice is listed
+	// whatever its age, on top of the newest limit, so money owed never
+	// drops off (#1485); include names invoices to list as well.
+	List(ctx context.Context, workspaceID, limit int, include ...int) ([]domain.Invoice, error)
 
 	// SetStatus moves an unpaid invoice to paid, recording a payment of
 	// its remaining balance on paidOn (method "other"), or to void, which
@@ -148,7 +150,7 @@ func issueInvoiceTx(ctx context.Context, tx pgx.Tx, workspaceID, orderID int, is
 	return inv, nil
 }
 
-func (r *invoiceRepository) List(ctx context.Context, workspaceID, limit int) ([]domain.Invoice, error) {
+func (r *invoiceRepository) List(ctx context.Context, workspaceID, limit int, include ...int) ([]domain.Invoice, error) {
 	rows, err := r.repos.DB.Query(ctx, `
 		SELECT i.id, i.workspace_id, i.number, i.order_id, i.issue_date, i.due_date,
 		       i.amount::float8, i.status, i.paid_on, i.created_at, i.updated_at, i.amount_paid::float8,
@@ -160,8 +162,9 @@ func (r *invoiceRepository) List(ctx context.Context, workspaceID, limit int) ([
 		JOIN orders o ON o.id = i.order_id
 		JOIN customers c ON c.id = o.customer_id
 		WHERE i.workspace_id = $1
-		ORDER BY i.number DESC
-		LIMIT $2`, workspaceID, limit)
+		  AND (i.status = 'unpaid' OR i.id = ANY($3)
+		       OR i.id IN (SELECT id FROM invoices WHERE workspace_id = $1 ORDER BY number DESC LIMIT $2))
+		ORDER BY i.number DESC`, workspaceID, limit, include)
 	if err != nil {
 		return nil, fmt.Errorf("list invoices: %w", err)
 	}
