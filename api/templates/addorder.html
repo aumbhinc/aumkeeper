@@ -1139,18 +1139,36 @@ kbd{font:600 12px/1 ui-monospace,SFMono-Regular,Menlo,monospace;padding:3px 6px;
 
   // Sales tax rate (owners and admins): saved for the workspace right away.
   const taxEdit = open => { $("taxEdit").hidden = !open; $("taxMsg").textContent = ""; if (open) { $("taxRateInput").value = S.rate || ""; $("taxRateInput").focus(); } };
-  $("editTax").addEventListener("click", () => taxEdit($("taxEdit").hidden));
-  $("setTaxNow").addEventListener("click", () => { $("more").open = true; taxEdit(true); });
+  // A rate typed but not saved is not in the total: it is never dropped in
+  // silence, and the sale waits for it (#1672). An empty box can be skipped.
+  let savingTax = false;
+  const taxTyped = () => { const v = $("taxEdit").hidden ? "" : $("taxRateInput").value.trim(); return v !== "" && v !== String(S.rate || ""); };
+  $("editTax").addEventListener("click", () => { if (taxTyped()) saveTax(); else taxEdit($("taxEdit").hidden); });
+  $("setTaxNow").addEventListener("click", () => { $("more").open = true; if (taxTyped()) $("taxRateInput").focus(); else taxEdit(true); });
+  const taxWaits = () => {
+    if (savingTax) { toast("Still saving the sales tax rate. Try again in a moment.", true); return true; }
+    if (!taxTyped()) return false;
+    if (S.view === "pay") closePay();
+    if (phone.matches) sheet(true);
+    $("more").open = true;
+    $("taxMsg").textContent = "Save this rate first, or clear the box.";
+    $("taxRateInput").focus();
+    return true;
+  };
   const saveTax = async () => {
+    if (savingTax) return;
+    savingTax = true;
     const btn = $("taxSave"); btn.disabled = true; $("taxMsg").textContent = "";
+    // The sale waits for the answer, but not forever.
+    const ctl = new AbortController(), limit = setTimeout(() => ctl.abort(), 15000);
     try {
-      const res = await fetch("/addorder/tax", { method: "POST", headers: { "Accept": "application/json", "Content-Type": "application/x-www-form-urlencoded" }, body: new URLSearchParams({ rate: $("taxRateInput").value }), credentials: "same-origin" });
-      const body = await res.json().catch(() => ({}));
+      const res = await fetch("/addorder/tax", { method: "POST", signal: ctl.signal, headers: { "Accept": "application/json", "Content-Type": "application/x-www-form-urlencoded" }, body: new URLSearchParams({ rate: $("taxRateInput").value }), credentials: "same-origin" });
+      const body = await res.json().catch(e => { if (res.ok) throw e; return {}; });
       if (!res.ok) { $("taxMsg").textContent = body.error || "Couldn't save the rate. Try again."; return; }
       S.rate = body.rate || 0; taxEdit(false); render();
       toast(S.rate ? "Sales tax set to " + S.rate + "%" : "Sales tax turned off");
     } catch (e) { $("taxMsg").textContent = "Couldn't reach AumKeeper. Check the connection."; }
-    finally { btn.disabled = false; }
+    finally { clearTimeout(limit); savingTax = false; btn.disabled = false; }
   };
   $("taxSave").addEventListener("click", saveTax);
   $("taxRateInput").addEventListener("keydown", e => {
@@ -1237,6 +1255,7 @@ kbd{font:600 12px/1 ui-monospace,SFMono-Regular,Menlo,monospace;padding:3px 6px;
       else if (phone.matches) sheet(true);
       return;
     }
+    if (taxWaits()) return;
     S.view = "pay"; ticket.dataset.view = "pay";
     freeSale = ""; // each sale is asked about again (#1635)
     if (phone.matches) sheet(true);
@@ -1369,6 +1388,7 @@ kbd{font:600 12px/1 ui-monospace,SFMono-Regular,Menlo,monospace;padding:3px 6px;
   const send = action => {
     if (S.sending || form.inert) return;
     if (moving || pending.length) { toast(blocker(), true); return; }
+    if (taxWaits()) return;
     S.sending = true; saveDraft(); fill(action);
     if (action === "charge") {
       renderPay();
