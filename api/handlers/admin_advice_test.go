@@ -14,13 +14,14 @@ import (
 )
 
 func TestAdminAdviceShowsNothingAboutAFewShops(t *testing.T) {
-	score := repository.AdviceScore{Businesses: 9, MeasuredBusinesses: 4, Measured: 40, Rose: 31, Fell: 9, ForecastBusinesses: 4, ForecastProducts: 77, ForecastClose: 66,
+	score := repository.AdviceScore{Businesses: 9, MeasuredBusinesses: 4, Measured: 40, Rose: 31, Fell: 9, TooEarly: 88, ApprovedBusinesses: 4, ForecastBusinesses: 4, ForecastProducts: 77, ForecastClose: 66,
 		Kinds: []repository.AdviceKindScore{{Kind: "reorder", Approved: 12, Businesses: 5}, {Kind: "overdue", Approved: 23, Businesses: 4}}}
 	h := NewAdminAdviceHandler(AdminAdvice{
 		IsAdmin: func(e string) bool { return e == "staff@aumkeeper.test" },
 		Score:   func(context.Context, time.Time) (repository.AdviceScore, error) { return score, nil },
 		Timing: func(context.Context) ([]growth.TaskRow, error) {
-			return []growth.TaskRow{{Task: "find-reorder", Method: "dashboard", Finishers: 5, MedianSeconds: 90}, {Task: "find-reorder", Method: "direct", Finishers: 4, MedianSeconds: 21}}, nil
+			return []growth.TaskRow{{Task: "find-reorder", Method: "dashboard", FirstTried: 5, FirstFinished: 5, FirstSeconds: 90}, {Task: "find-reorder", Method: "direct", FirstTried: 5, FirstFinished: 4, FirstSeconds: 21},
+				{Task: "find-loss", Method: "dashboard", FirstTried: 5, FirstFinished: 5, FirstSeconds: 100}, {Task: "find-loss", Method: "direct", FirstTried: 50, FirstFinished: 5, FirstSeconds: 40}}, nil
 		},
 		AICost: func(context.Context) (domain.AIEconomics, error) { return domain.AIEconomics{}, nil },
 	})
@@ -35,12 +36,12 @@ func TestAdminAdviceShowsNothingAboutAFewShops(t *testing.T) {
 		t.Errorf("an owner got %d", w.Code)
 	}
 	body := get("staff@aumkeeper.test").Body.String()
-	for _, never := range []string{"overdue", ">23<", "higher 31", "66 sold within", "21 s"} {
+	for _, never := range []string{"overdue", ">23<", "higher 31", "66 sold within", "21 s", ": 88.", "60 s"} {
 		if strings.Contains(body, never) {
 			t.Errorf("a figure with too few behind it: %q", never)
 		}
 	}
-	for _, want := range []string{"reorder", "4 of 5 businesses have a result", "1 kind not shown", "Not known yet"} {
+	for _, want := range []string{"reorder", "4 of 5 businesses have a result", "1 kind not shown", "Not known yet", "40 s (5 people, 10% finished)", "None claimed: fewer finished the new way"} {
 		if !strings.Contains(body, want) {
 			t.Errorf("missing %q", want)
 		}

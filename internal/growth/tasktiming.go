@@ -134,6 +134,10 @@ type TaskRow struct {
 	// divided by their first, for finished first and second attempts; 0
 	// when nobody has both.
 	Learning float64
+	// First attempts only, so that practice doesn't look like time saved
+	// (#1576): how many people tried, how many finished, and their median.
+	FirstTried, FirstFinished int
+	FirstSeconds              float64
 }
 
 // Completion is the share of runs finished, in whole percent.
@@ -177,6 +181,9 @@ func TaskReport(ctx context.Context, db DB) ([]TaskRow, error) {
 		a.row.Runs++
 		a.row.Errors += errs
 		a.people[p] = true
+		if attempt == 1 {
+			a.row.FirstTried++
+		}
 		if !finished {
 			a.row.Abandoned++
 			continue
@@ -208,6 +215,11 @@ func TaskReport(ctx context.Context, db DB) ([]TaskRow, error) {
 			r.Finishers = len(a.done)
 			r.MedianSeconds = median(a.secs)
 			r.MedianTaps = median(a.taps)
+			first := make([]float64, 0, len(a.first))
+			for _, s := range a.first {
+				first = append(first, s)
+			}
+			r.FirstFinished, r.FirstSeconds = len(first), median(first)
 			var ratios []float64
 			for p, f := range a.first {
 				if s, ok := a.second[p]; ok && f > 0 {

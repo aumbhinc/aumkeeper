@@ -44,9 +44,9 @@ var adminAdviceTmpl = template.Must(template.New("admin_advice").Funcs(template.
 <body>
 <main>
   <h1>Recommendations: are they worth it?</h1>
-  <p>The last 90 days. Counts only. A figure appears once {{ .Min }} businesses are behind it. Estimates are never added up as results.</p>
+  <p>Counts only. A figure appears once {{ .Min }} businesses are behind it. Estimates are never added up as results.</p>
 
-  <h2>Answers</h2>
+  <h2>Answers in the last 90 days</h2>
   <p>{{ .Score.Businesses }} business{{ if ne .Score.Businesses 1 }}es{{ end }} answered at least one recommendation.</p>
   {{ if .Kinds }}<div class="scroll"><table>
   <thead><tr><th scope="col">Recommendation</th><th scope="col">Businesses</th><th scope="col">Will do</th><th scope="col">Later</th><th scope="col">No</th></tr></thead>
@@ -57,7 +57,7 @@ var adminAdviceTmpl = template.Must(template.New("admin_advice").Funcs(template.
   {{ if ge .Score.MeasuredBusinesses .Min }}
   <p>Gross profit of the product, four weeks after against four weeks before: higher {{ .Score.Rose }}, lower {{ .Score.Fell }}, the same {{ .Score.Same }}, of {{ .Score.Measured }} measured. Other things change too, so this isn't proof of cause.</p>
   {{ else }}<p>Not shown yet: {{ .Score.MeasuredBusinesses }} of {{ .Min }} businesses have a result.</p>{{ end }}
-  <p>Too early to measure: {{ .Score.TooEarly }}. Can't be measured, a cost is missing: {{ .Score.CantTell }}.</p>
+  {{ if ge .Score.ApprovedBusinesses .Min }}<p>Too early to measure: {{ .Score.TooEarly }}. Can't be measured, because a cost is missing or the product was new: {{ .Score.CantTell }}.</p>{{ end }}
 
   <h2>Forecast accuracy</h2>
   {{ if ge .Score.ForecastBusinesses .Min }}
@@ -66,11 +66,11 @@ var adminAdviceTmpl = template.Must(template.New("admin_advice").Funcs(template.
   {{ if .Score.Truncated }}<p>Results and forecasts cover the first 200 businesses only.</p>{{ end }}
 
   <h2>Owner time saved</h2>
-  <p>From timed sessions with people who agreed to them. A task needs {{ .MinPeople }} people who finished it each way.</p>
+  <p>From timed sessions with people who agreed to them, where timing is switched on. Only each person's first try counts. A task needs {{ .MinPeople }} people who finished it each way. Half should start with each way, or practice still looks like time saved.</p>
   <div class="scroll"><table>
   <thead><tr><th scope="col">Task</th><th scope="col">Usual way</th><th scope="col">New pages</th><th scope="col">Saved</th></tr></thead>
   <tbody>{{ range .Saved }}<tr><td>{{ .Label }}</td>
-    {{ if .Known }}<td>{{ seconds .UsualSeconds }} s ({{ .UsualPeople }} people)</td><td>{{ seconds .NewSeconds }} s ({{ .NewPeople }} people)</td><td>{{ seconds .SavedSeconds }} s</td>
+    {{ if .Known }}<td>{{ seconds .UsualSeconds }} s ({{ .UsualPeople }} people, {{ .UsualFinished }}% finished)</td><td>{{ seconds .NewSeconds }} s ({{ .NewPeople }} people, {{ .NewFinished }}% finished)</td><td>{{ if .FewerFinished }}None claimed: fewer finished the new way{{ else }}{{ seconds .SavedSeconds }} s{{ end }}</td>
     {{ else }}<td>{{ .UsualPeople }} people</td><td>{{ .NewPeople }} people</td><td>Not known yet</td>{{ end }}</tr>{{ end }}</tbody></table></div>
 
   <h2>What it costs in AI</h2>

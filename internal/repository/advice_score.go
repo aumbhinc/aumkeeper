@@ -20,6 +20,7 @@ type AdviceScore struct {
 	// After an approval, once four weeks have passed.
 	Measured, Rose, Fell, Same int
 	MeasuredBusinesses         int
+	ApprovedBusinesses         int // with an approval that could be measured
 	TooEarly, CantTell         int
 	// Forecasts of the businesses above that had enough products.
 	ForecastBusinesses, ForecastProducts, ForecastClose int
@@ -95,15 +96,22 @@ func (r *AdviceRepository) Score(ctx context.Context, now time.Time) (AdviceScor
 			if err := wq.outcomes(ctx, ds, today); err != nil {
 				return err
 			}
-			measured := s.Measured
+			measured, seen := s.Measured, map[int]bool{}
+			waiting := s.TooEarly + s.CantTell
 			for _, d := range ds {
 				// Stock and debts are a figure now, not a result over four
 				// weeks, so only gross profit is counted.
 				if d.Status != advice.Approved || d.Measure != advice.MeasureGross {
 					continue
 				}
+				// Two approvals about one product have one result.
+				early := !d.DecidedOn.AddDate(0, 0, advice.WindowDays).Before(today)
+				if !early && seen[d.Ref] {
+					continue
+				}
+				seen[d.Ref] = seen[d.Ref] || !early
 				switch {
-				case !d.DecidedOn.AddDate(0, 0, advice.WindowDays).Before(today):
+				case early:
 					s.TooEarly++
 				case !d.AfterKnown:
 					s.CantTell++
@@ -121,6 +129,9 @@ func (r *AdviceRepository) Score(ctx context.Context, now time.Time) (AdviceScor
 			}
 			if s.Measured > measured {
 				s.MeasuredBusinesses++
+			}
+			if s.Measured+s.TooEarly+s.CantTell > measured+waiting {
+				s.ApprovedBusinesses++
 			}
 			if err := wq.forecast(ctx); err != nil {
 				return err

@@ -10,7 +10,7 @@ import (
 
 func TestTimeSavedNeedsPeopleBothWays(t *testing.T) {
 	row := func(method string, people int, seconds float64) growth.TaskRow {
-		return growth.TaskRow{Task: "find-reorder", Method: method, Runs: people, Finished: people, Finishers: people, MedianSeconds: seconds}
+		return growth.TaskRow{Task: "find-reorder", Method: method, FirstTried: people, FirstFinished: people, FirstSeconds: seconds}
 	}
 	if s := growth.TimeSaved([]growth.TaskRow{row("dashboard", 5, 90), row("direct", 4, 20)})[0]; s.Known {
 		t.Errorf("a figure from four people: %+v", s)
@@ -18,6 +18,11 @@ func TestTimeSavedNeedsPeopleBothWays(t *testing.T) {
 	s := growth.TimeSaved([]growth.TaskRow{row("dashboard", 5, 90), row("direct", 5, 120)})[0]
 	if !s.Known || s.SavedSeconds() != -30 {
 		t.Errorf("slower must show as slower: %+v", s)
+	}
+	quit := row("direct", 5, 20)
+	quit.FirstTried = 50
+	if s := growth.TimeSaved([]growth.TaskRow{row("dashboard", 5, 90), quit})[0]; !s.FewerFinished || s.NewFinished != 10 {
+		t.Errorf("45 people gave up and it still looks faster: %+v", s)
 	}
 	for _, s := range growth.TimeSaved(nil) {
 		if s.Known {

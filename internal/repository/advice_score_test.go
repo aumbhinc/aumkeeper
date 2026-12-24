@@ -19,6 +19,8 @@ func TestAdviceScoreCountsResultsNotEstimates(t *testing.T) {
 	for _, p := range []int{up, down} { // $8.00 gross each in the four weeks after 10 November
 		a.sale("2026-11-20 12:00", p, 10, 1, "2.00", "0", "1.20")
 	}
+	a.sale("2026-10-20 12:00", down, 20, 1, "2.00", "0", "1.20") // $16.00 before, so it fell
+	decide(a, "thin-margin", down, advice.Approved, "2026-11-11", advice.MeasureGross, 900) // one product, one result
 	decide(a, "thin-margin", up, advice.Approved, "2026-11-10", advice.MeasureGross, 500)
 	decide(a, "thin-margin", down, advice.Approved, "2026-11-10", advice.MeasureGross, 900)
 	blank := b.product("Blank", "2.00", "0", 100, "2026-01-05 09:00")
@@ -33,11 +35,11 @@ func TestAdviceScoreCountsResultsNotEstimates(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if s.Businesses != 2 || s.Measured != 2 || s.Rose != 1 || s.Fell != 1 || s.Same != 0 || s.MeasuredBusinesses != 1 || s.TooEarly != 1 || s.CantTell != 1 {
+	if s.Businesses != 2 || s.Measured != 2 || s.Rose != 1 || s.Fell != 1 || s.Same != 0 || s.MeasuredBusinesses != 1 || s.TooEarly != 1 || s.CantTell != 1 || s.ApprovedBusinesses != 2 {
 		t.Errorf("%+v", s)
 	}
 	want := map[string]AdviceKindScore{
-		"thin-margin": {"thin-margin", 3, 0, 0, 2}, "sold-out": {"sold-out", 1, 0, 0, 1},
+		"thin-margin": {"thin-margin", 4, 0, 0, 2}, "sold-out": {"sold-out", 1, 0, 0, 1},
 		"overdue": {"overdue", 1, 0, 0, 1}, "reorder": {"reorder", 0, 1, 0, 1}}
 	if len(s.Kinds) != len(want) {
 		t.Errorf("%+v", s.Kinds)
