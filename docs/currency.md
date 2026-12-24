@@ -10,7 +10,7 @@ Founder decision, 22 Dec 2026 (Operation Aum Global, #1332): AumKeeper works in 
 - **No conversion.** AumKeeper stores no exchange rate and never converts an amount.
 - **The currency is fixed once amounts exist.** A database trigger refuses to change it after the business has a product, order, invoice, ledger entry, purchase, payroll run or any other priced record (`workspace_has_amounts`). A migration that adds a table holding a business's amounts adds that table to the function.
 - **Amounts are stored in hundredths** in every currency: `NUMERIC(…,2)` or whole cents.
-- **One place prints currency:** `internal/currency`. New code calls `currency.For(ws.Currency).Format(v)` or `.Cents(c)`, and never writes a `$` itself. `render.USD` remains for amounts that are always US dollars and for pages not converted yet (#1334, #1336, #1343).
+- **One place prints currency:** `internal/currency`. New code calls `currency.For(ws.Currency).Format(v)` or `.Cents(c)`, and never writes a `$` itself. Store pages, order messages and stock notes call `.Plain(c)`: they always wrote US dollars without separators, and US text does not change. `render.USD` remains for amounts that are always US dollars and for pages not converted yet (#1334, #1336, #1343).
 - **AumKeeper's own prices are always US dollars** (#1343), whatever currency the business uses.
 
 ## Aum (#1342)
