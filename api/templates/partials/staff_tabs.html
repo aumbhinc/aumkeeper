@@ -52,15 +52,15 @@
 </nav>
 {{ end }}
 
-{{/* orders_tabs: "orders" or "invoices". */}}
+{{/* orders_tabs: (dict "Active" "orders" or "invoices" "Account" .Account). */}}
 {{ define "orders_tabs" }}
 {{ template "section_tabs_style" }}
 <nav class="stabs" aria-label="Orders">
-    <a class="stabs-home" href="/dashboard"><span aria-hidden="true">&larr;</span> <span class="stabs-home-label">Dashboard</span></a>
+    <a class="stabs-home" href="/dashboard"><span aria-hidden="true">&larr;</span> <span class="stabs-home-label">{{ if .Account.Accountant }}Reports{{ else }}Dashboard{{ end }}</span></a>
     <span class="stabs-title">Orders</span>
     <ul class="stabs-list">
-        <li><a href="/orders"{{ if eq . "orders" }} aria-current="page"{{ end }}>Orders</a></li>
-        <li><a href="/invoices"{{ if eq . "invoices" }} aria-current="page"{{ end }}>Invoices</a></li>
+        <li><a href="/orders"{{ if eq .Active "orders" }} aria-current="page"{{ end }}>Orders</a></li>
+        <li><a href="/invoices"{{ if eq .Active "invoices" }} aria-current="page"{{ end }}>Invoices</a></li>
     </ul>
 </nav>
 {{ end }}

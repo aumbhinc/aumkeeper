@@ -1332,6 +1332,9 @@ type TeamView struct {
 	// Values to keep in the invite form after an error.
 	InviteEmail string
 	InviteRole  string
+	// AccountantSees says what an accountant can open, on the form and on
+	// their invitation.
+	AccountantSees string
 
 	// Accept page.
 	Token         string
@@ -1397,7 +1400,8 @@ type BusinessSettingsView struct {
 
 	TimeZoneURL string // where the time zone is changed, "" if not by this person
 	YearURL     string // the report for this financial year
-	Owner       bool   // may choose which admins change these settings
+	Owner       bool   // may choose who changes these settings
+	ReadOnly    bool   // an accountant who may look but not change
 	Admins      []SettingChoice
 	History     []FinanceHistoryRow
 	MadeOn      string // on the summary
@@ -1426,9 +1430,13 @@ type AccountBar struct {
 	Store bool
 
 	CanManageCash bool
-	// CanFinance links to Business settings: an owner, or an admin an owner
-	// allowed (#1535).
+	// CanFinance links to Business settings: an owner, an admin an owner
+	// allowed (#1535), or an accountant.
 	CanFinance bool
+	// Accountant is set for a business's outside accountant (#1537): the
+	// menu lists only what they can open, pages leave out what they can't
+	// use, and Aum isn't there.
+	Accountant bool
 	// PlatformAdmin is set for AumKeeper staff (ADMIN_EMAILS): the menu
 	// links to the staff pages. The pages check the address themselves.
 	PlatformAdmin bool
@@ -1828,17 +1836,20 @@ func (r *Renderer) RenderStatus(w http.ResponseWriter, status int, page string, 
 		if b := data.Account.Business; b != "" {
 			fmt.Fprintf(w, `<script src="/static/js/business-binding.js?v=1" data-business="%s"></script>`, template.HTMLEscapeString(b))
 		}
-		// Aum, the one assistant on every page (#604).
-		mode, endpoint := aumSetup(data.Account)
-		// data-scope keys the conversation Aum keeps in the tab (#904), as
-		// drafts are keyed (#547): one person in one business. A store
-		// device (staff PIN sessions) gets none, so Aum keeps nothing there.
-		aumScope := data.Account.Scope
-		if data.Account.Store {
-			aumScope = ""
+		// Aum, the one assistant on every page (#604), except an
+		// accountant's (#1537).
+		if !data.Account.Accountant {
+			mode, endpoint := aumSetup(data.Account)
+			// data-scope keys the conversation Aum keeps in the tab (#904), as
+			// drafts are keyed (#547): one person in one business. A store
+			// device (staff PIN sessions) gets none, so Aum keeps nothing there.
+			aumScope := data.Account.Scope
+			if data.Account.Store {
+				aumScope = ""
+			}
+			fmt.Fprintf(w, `<script defer src="/static/js/ask-aum.js?v=8" data-mode="%s" data-ai="%t" data-endpoint="%s" data-scope="%s"></script>`,
+				mode, aumDrafts(data.Account), endpoint, template.HTMLEscapeString(aumScope))
 		}
-		fmt.Fprintf(w, `<script defer src="/static/js/ask-aum.js?v=8" data-mode="%s" data-ai="%t" data-endpoint="%s" data-scope="%s"></script>`,
-			mode, aumDrafts(data.Account), endpoint, template.HTMLEscapeString(aumScope))
 		body = body[i:]
 	}
 	w.Write(body)

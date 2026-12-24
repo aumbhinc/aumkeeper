@@ -534,7 +534,7 @@ func initials(name string) string {
 }
 
 func accountBar(acct domain.Account) render.AccountBar {
-	bar := render.AccountBar{Email: acct.User.Email, CanManageCash: acct.CanManageTeam(), CanFinance: acct.CanChangeFinance(), Store: acct.IsStore(),
+	bar := render.AccountBar{Email: acct.User.Email, CanManageCash: acct.CanManageTeam(), CanFinance: acct.CanSeeFinance(), Accountant: acct.IsAccountant(), Store: acct.IsStore(),
 		PlatformAdmin: acct.PlatformAdmin && !acct.IsStore()}
 	if f := strings.Fields(acct.User.FullName); len(f) > 0 {
 		bar.FirstName = f[0]

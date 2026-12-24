@@ -32,10 +32,10 @@ details.days .num{text-align:right}
 </head>
 <body>
 {{ template "app_nav" (dict "Active" "reports" "Account" $.Account) }}
-{{ $v := .Executive }}
+{{ $v := .Executive }}{{ $reader := .Account.Accountant }}
 
 <header class="nav" id="nav">
-  <a class="nav-back" href="/dashboard">{{ icon "back" }}Dashboard</a>
+  {{ if .Account.Accountant }}<span></span>{{ else }}<a class="nav-back" href="/dashboard">{{ icon "back" }}Dashboard</a>{{ end }}
   <div class="nav-title" aria-hidden="true">Reports</div>
   <span></span>
 </header>
@@ -51,6 +51,8 @@ details.days .num{text-align:right}
       <a class="btn" href="/invoices">Invoices</a>
     </div>
   </div>
+
+{{ if $reader }}{{ template "accountant_links" $ }}{{ end }}
 
 {{ if $v.Unavailable }}
   <div class="card"><div class="empty">The executive report is unavailable right now.</div></div>
@@ -89,9 +91,9 @@ details.days .num{text-align:right}
     <div class="card">
       <table style="width:100%;border-collapse:collapse;font-size:15px"><thead><tr><th scope="col" style="text-align:left;padding:6px 14px">Product</th><th scope="col" style="text-align:right;padding:6px 14px">Sale lines without a cost</th><th scope="col" style="text-align:right;padding:6px 14px">Cost today</th></tr></thead>
       <tbody>{{ range $v.MissingCost }}<tr>
-        <td style="padding:9px 14px;border-top:.5px solid var(--line)">{{ if .URL }}<a href="{{ .URL }}">{{ .Name }}</a>{{ else }}Items not in your product list{{ end }}</td>
+        <td style="padding:9px 14px;border-top:.5px solid var(--line)">{{ if and .URL (not $reader) }}<a href="{{ .URL }}">{{ .Name }}</a>{{ else if .URL }}{{ .Name }}{{ else }}Items not in your product list{{ end }}</td>
         <td style="padding:9px 14px;border-top:.5px solid var(--line);text-align:right">{{ .Lines }}</td>
-        <td style="padding:9px 14px;border-top:.5px solid var(--line);text-align:right">{{ if not .URL }}{{ else if .CostNow }}On file{{ else }}<a href="{{ .URL }}">Add a cost</a>{{ end }}</td>
+        <td style="padding:9px 14px;border-top:.5px solid var(--line);text-align:right">{{ if not .URL }}{{ else if .CostNow }}On file{{ else if $reader }}None{{ else }}<a href="{{ .URL }}">Add a cost</a>{{ end }}</td>
       </tr>{{ end }}</tbody></table>
       <p class="hint" style="padding:6px 14px 12px">{{ if $v.MissingCostMore }}Showing the {{ len $v.MissingCost }} products with the most sales. {{ end }}A cost you add now counts toward new sales. Sales already made keep the cost they had when they were rung up.</p>
     </div>
@@ -123,12 +125,12 @@ details.days .num{text-align:right}
 
   {{ if $v.AccountantExport }}
   <section id="accountant">
-    <div class="sec"><div><h2>For your accountant</h2><p>Spreadsheet files for {{ $v.From }} to {{ $v.To }}. Totals match this page.</p></div></div>
-    <form class="card" method="GET" action="/executive/export.csv">
+    <div class="sec"><div><h2>{{ if $reader }}Downloads{{ else }}For your accountant{{ end }}</h2><p>Spreadsheet files for {{ $v.From }} to {{ $v.To }}. Totals match this page.</p></div></div>
+    <form class="card" method="GET" action="/executive/export.csv" style="padding:0 14px">
       <input type="hidden" name="from" value="{{ $v.From }}">
       <input type="hidden" name="to" value="{{ $v.To }}">
       <label style="display:flex;gap:10px;align-items:center;min-height:44px"><input type="checkbox" name="names" value="1" style="width:20px;height:20px"> Include customer names</label>
-      <div class="head-actions">
+      <div style="display:flex;flex-wrap:wrap;gap:8px;padding:0 0 12px">
         <button class="btn" type="submit" name="kind" value="sales">Download sales and tax</button>
         <button class="btn" type="submit" name="kind" value="payments">Download payments received</button>
       </div>
@@ -160,7 +162,7 @@ details.days .num{text-align:right}
         {{ range $v.TopProducts }}
         <div class="row"><span>{{ .Name }} <span class="muted">× {{ .Quantity }}</span></span><span class="num">{{ currency .Amount }}</span></div>
         <div class="track"><div class="fill" style="width:{{ .Pct }}%"></div></div>
-        {{ else }}<div class="muted">No sales in this period. Sales from <a href="/addorder">orders</a> appear here.</div>{{ end }}
+        {{ else }}<div class="muted">No sales in this period.{{ if not $reader }} Sales from <a href="/addorder">orders</a> appear here.{{ end }}</div>{{ end }}
       </div>
     </section>
     <section>
@@ -169,11 +171,11 @@ details.days .num{text-align:right}
         {{ range $v.TopCustomers }}
         <div class="row"><span>{{ .Name }} <span class="muted">{{ .Quantity }} order{{ if ne .Quantity 1 }}s{{ end }}</span></span><span class="num">{{ currency .Amount }}</span></div>
         <div class="track"><div class="fill" style="width:{{ .Pct }}%"></div></div>
-        {{ else }}<div class="muted">No sales in this period. Sales from <a href="/addorder">orders</a> appear here.</div>{{ end }}
+        {{ else }}<div class="muted">No sales in this period.{{ if not $reader }} Sales from <a href="/addorder">orders</a> appear here.{{ end }}</div>{{ end }}
       </div>
     </section>
     <section>
-      <div class="sec"><div><h2>Low stock</h2><p>At or below reorder level, today</p></div><a href="/products">Products</a></div>
+      <div class="sec"><div><h2>Low stock</h2><p>At or below reorder level, today</p></div>{{ if not $reader }}<a href="/products">Products</a>{{ end }}</div>
       <div class="card">
         {{ if $v.LowStock }}
         <ul class="list plain low">
@@ -189,7 +191,7 @@ details.days .num{text-align:right}
     </section>
     {{ if $v.WasteShown }}
     <section class="waste" aria-labelledby="waste-title">
-      <div class="sec"><div><h2 id="waste-title">Damaged, expired or lost</h2><p>Stock taken out in this period, at its cost when it was taken out</p></div><a href="/products">Products</a></div>
+      <div class="sec"><div><h2 id="waste-title">Damaged, expired or lost</h2><p>Stock taken out in this period, at its cost when it was taken out</p></div>{{ if not $reader }}<a href="/products">Products</a>{{ end }}</div>
       <div class="card">
         {{ if $v.Waste }}
         <ul class="list plain facts">
@@ -215,6 +217,7 @@ details.days .num{text-align:right}
       </div>
     </section>
     {{ end }}
+    {{ if not $reader }}{{/* hours beside a pay run total would show what people earn */}}
     <section>
       <div class="sec"><h2>Team</h2><a href="/timesheet">Timesheet</a></div>
       <div class="card">
@@ -224,6 +227,7 @@ details.days .num{text-align:right}
         </ul>
       </div>
     </section>
+    {{ end }}
   </div>
 
   {{ end }}

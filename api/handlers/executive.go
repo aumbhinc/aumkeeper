@@ -19,8 +19,8 @@ import (
 type ExecutiveHandler struct {
 	Renderer *render.Renderer
 	Reports  *services.ReportService // nil when no database is configured
-	// accountantExport shows owners and admins the CSV downloads for
-	// the accountant (#419).
+	// accountantExport shows owners, admins and accountants the CSV
+	// downloads for the accountant (#419).
 	accountantExport bool
 	// targets shows the owner's targets against the real figures (#465).
 	targets *services.TargetService
@@ -49,9 +49,9 @@ func (h *ExecutiveHandler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	}
 	// The report shows sales, gross profit (from costs), collections and
 	// who owes what: money that members don't see on the dashboard, the
-	// ledger or product costs either (#547). With no account in the context
+	// ledger or product costs either (#547). An accountant reads it (#1537). With no account in the context
 	// (local mode, no database) there is nothing to protect.
-	if acct, ok := AccountFrom(r.Context()); ok && !acct.CanManageTeam() {
+	if acct, ok := AccountFrom(r.Context()); ok && !acct.CanSeeBooks() {
 		http.Error(w, "Only an owner or administrator can see reports.", http.StatusForbidden)
 		return
 	}
@@ -105,7 +105,7 @@ func (h *ExecutiveHandler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 					}
 				}
 			}
-			if acct, ok := AccountFrom(r.Context()); ok && h.accountantExport && acct.CanManageTeam() {
+			if acct, ok := AccountFrom(r.Context()); ok && h.accountantExport && acct.CanSeeBooks() {
 				view.AccountantExport = true
 			}
 		}

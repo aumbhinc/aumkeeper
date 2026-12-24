@@ -44,8 +44,8 @@ type TeamRepository interface {
 	// there (not those pinned to another business they belong to) and
 	// cancels the open invitations they sent. SetMemberRole changes their
 	// role, cancelling those invitations if they stop being an admin.
-	// Both check actorID's current role: owners manage admins and members,
-	// admins only remove members. ErrNotFound if userID is not a member;
+	// Both check actorID's current role: owners manage admins, members and
+	// accountants, admins only remove members. ErrNotFound if userID is not a member;
 	// ErrNotAllowed if actorID may not make the change.
 	RemoveMember(ctx context.Context, workspaceID, actorID, userID int) error
 	SetMemberRole(ctx context.Context, workspaceID, actorID, userID int, role string) error
@@ -69,7 +69,7 @@ func (r *teamRepository) Members(ctx context.Context, workspaceID int) ([]domain
 		FROM workspace_members m
 		JOIN users u ON u.id = m.user_id
 		WHERE m.workspace_id = $1
-		ORDER BY CASE m.role WHEN 'owner' THEN 0 WHEN 'admin' THEN 1 ELSE 2 END,
+		ORDER BY CASE m.role WHEN 'owner' THEN 0 WHEN 'admin' THEN 1 WHEN 'accountant' THEN 3 ELSE 2 END,
 		         m.created_at, u.id
 	`, workspaceID)
 	if err != nil {
@@ -375,10 +375,14 @@ func (r *teamRepository) SetMemberRole(ctx context.Context, workspaceID, actorID
 	`, workspaceID, userID, role); err != nil {
 		return fmt.Errorf("set member role: %w", err)
 	}
-	if role != domain.RoleAdmin {
+	if role != target {
+		// What an owner allowed their accountant doesn't follow them into
+		// another role, or the other way round.
 		if err := endFinanceAccess(ctx, tx, workspaceID, actorID, userID); err != nil {
 			return err
 		}
+	}
+	if role != domain.RoleAdmin {
 		if err := cancelInvitesFrom(ctx, tx, workspaceID, userID); err != nil {
 			return err
 		}

@@ -84,7 +84,7 @@ func financeActor(ctx context.Context, tx pgx.Tx, workspaceID, userID int, owner
 	err = tx.QueryRow(ctx, `
 		SELECT u.email, m.role FROM workspace_members m JOIN users u ON u.id = m.user_id
 		WHERE m.workspace_id = $1 AND m.user_id = $2
-		  AND (m.role = 'owner' OR (m.role = 'admin' AND m.finance_settings AND NOT $3))`,
+		  AND (m.role = 'owner' OR (m.role IN ('admin', 'accountant') AND m.finance_settings AND NOT $3))`,
 		workspaceID, userID, ownerOnly).Scan(&email, &role)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return "", "", ErrNotFound
@@ -184,12 +184,12 @@ func changeFinance(ctx context.Context, repos *Repositories, workspaceID, userID
 	return tx.Commit(ctx)
 }
 
-// Admins lists the business's admins and whether each may change the
-// settings. Owners always may and are not listed.
+// Admins lists the business's admins and accountants and whether each may
+// change the settings. Owners always may and are not listed.
 func (r *FinanceRepository) Admins(ctx context.Context, workspaceID int) ([]domain.Member, error) {
 	rows, err := r.repos.DB.Query(ctx, `
 		SELECT u.id, u.email, u.full_name, m.role, m.finance_settings FROM workspace_members m JOIN users u ON u.id = m.user_id
-		WHERE m.workspace_id = $1 AND m.role = 'admin' ORDER BY m.created_at, u.id`, workspaceID)
+		WHERE m.workspace_id = $1 AND m.role IN ('admin', 'accountant') ORDER BY m.created_at, u.id`, workspaceID)
 	if err != nil {
 		return nil, fmt.Errorf("admins: %w", err)
 	}
@@ -200,8 +200,9 @@ func (r *FinanceRepository) Admins(ctx context.Context, workspaceID int) ([]doma
 	})
 }
 
-// SetAccess lets an admin change the settings, or stops them. Only an owner
-// may: ErrNotFound for anyone else, or when adminID is not an admin here.
+// SetAccess lets an admin or accountant change the settings, or stops them.
+// Only an owner may: ErrNotFound for anyone else, or when adminID is
+// neither here.
 func (r *FinanceRepository) SetAccess(ctx context.Context, workspaceID, ownerID, adminID int, allow bool) error {
 	tx, err := r.repos.DB.Begin(ctx)
 	if err != nil {
@@ -223,7 +224,7 @@ func (r *FinanceRepository) SetAccess(ctx context.Context, workspaceID, ownerID,
 	var was bool
 	err = tx.QueryRow(ctx, `
 		SELECT u.email, m.finance_settings FROM workspace_members m JOIN users u ON u.id = m.user_id
-		WHERE m.workspace_id = $1 AND m.user_id = $2 AND m.role = 'admin' FOR UPDATE OF m`, workspaceID, adminID).Scan(&admin, &was)
+		WHERE m.workspace_id = $1 AND m.user_id = $2 AND m.role IN ('admin', 'accountant') FOR UPDATE OF m`, workspaceID, adminID).Scan(&admin, &was)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return ErrNotFound
 	}
@@ -252,7 +253,7 @@ func accessChange(admin string, allow bool) domain.FinanceChange {
 }
 
 // endFinanceAccess takes the permission from someone who is being removed or
-// made a member, and records it, so it can't come back with the role.
+// given another role, and records it, so it can't carry over or come back.
 func endFinanceAccess(ctx context.Context, tx pgx.Tx, workspaceID, actorID, userID int) error {
 	var admin string
 	err := tx.QueryRow(ctx, `

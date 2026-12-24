@@ -282,7 +282,7 @@ a.fact span{color:var(--action)}
 </head>
 <body>
 {{ template "app_nav" (dict "Active" "invoices" "Account" $.Account) }}
-{{ template "orders_tabs" "invoices" }}
+{{ template "orders_tabs" (dict "Active" "invoices" "Account" $.Account) }}
 
 <header class="nav" id="nav">
   <a class="nav-back" href="/orders">{{ icon "back" }}Orders</a>
@@ -290,16 +290,16 @@ a.fact span{color:var(--action)}
   <span></span>
 </header>
 
-{{ $v := .Invoices }}{{ $business := $v.Business }}
+{{ $v := .Invoices }}{{ $business := $v.Business }}{{ $reader := .Account.Accountant }}
 <main class="page">
   <div class="head">
     <div>
       <h1 id="title">Invoices</h1>
-      {{ if $v.Rows }}<div class="subtitle">{{ len $v.Rows }} {{ if eq (len $v.Rows) 1 }}invoice{{ else }}invoices{{ end }} · create one from an order</div>{{ end }}
+      {{ if $v.Rows }}<div class="subtitle">{{ len $v.Rows }} {{ if eq (len $v.Rows) 1 }}invoice{{ else }}invoices{{ end }}{{ if not $reader }} · create one from an order{{ end }}</div>{{ end }}
     </div>
     <div class="head-actions">
       <a class="btn" href="/orders">Orders</a>
-      <a class="btn primary" href="/addorder">New order</a>
+      {{ if not $reader }}<a class="btn primary" href="/addorder">New order</a>{{ end }}
     </div>
   </div>
 
@@ -408,7 +408,7 @@ a.fact span{color:var(--action)}
             <li class="line total"><div class="lbody"><div class="lname">{{ if .Payments }}Balance due{{ else }}Amount due{{ end }}</div></div><div class="lamt num">{{ if eq .Status "paid" "void" }}{{ currency 0.0 }}{{ else }}{{ currency .Balance }}{{ end }}</div></li>
           </ul>
 
-          {{ if .Open }}
+          {{ if and .Open (not $reader) }}
           <form class="payform" method="POST" action="/invoices/{{ .ID }}/payments" data-payform>
             <input type="hidden" name="requestKey" value="{{ $v.PaymentKey }}">
             <h3>Record a payment</h3>
@@ -434,7 +434,7 @@ a.fact span{color:var(--action)}
 
           {{ with .Notes }}<div class="facts"><div class="fact"><small>Notes</small><span class="pre">{{ . }}</span></div></div>{{ end }}
 
-          {{ if and $v.MailOn (ne .Status "void") }}
+          {{ if and $v.MailOn (ne .Status "void") (not $reader) }}
           <div class="payform mailform">
             <h3>Email to customer</h3>
             {{ if .CustomerEmail }}
@@ -451,7 +451,7 @@ a.fact span{color:var(--action)}
           {{ end }}
 
           <div class="acts">
-            {{ if .Open }}
+            {{ if and .Open (not $reader) }}
             <form method="POST" action="/invoices/{{ .ID }}/status" data-review="Mark {{ .Code }} paid in full? This records the {{ currency .Balance }} balance as one payment received today." data-review-confirm="Record {{ currency .Balance }} payment"><input type="hidden" name="status" value="paid"><button class="btn" type="submit">{{ icon "check" }}Mark paid</button></form>
             {{ end }}
             <a class="btn" href="/invoices/{{ .ID }}.pdf" download>{{ icon "receipt" }}Download PDF</a>
@@ -472,8 +472,8 @@ a.fact span{color:var(--action)}
     <p>Please try again in a moment.</p>
     {{ else }}
     <h2>No invoices yet</h2>
-    <p>Create an invoice from an order to track what your customer owes and record payments.</p>
-    <a class="btn primary" href="/orders">Go to orders</a>
+    {{ if not $reader }}<p>Create an invoice from an order to track what your customer owes and record payments.</p>
+    <a class="btn primary" href="/orders">Go to orders</a>{{ end }}
     {{ end }}
   </div>
   {{ end }}
@@ -481,7 +481,7 @@ a.fact span{color:var(--action)}
 
 <nav class="toolbar" data-fab-bar aria-label="Actions">
   <a class="btn" href="/orders">Orders</a>
-  <a class="btn primary" href="/addorder">New order</a>
+  {{ if not $reader }}<a class="btn primary" href="/addorder">New order</a>{{ end }}
 </nav>
 
 <div class="toast" id="toast" role="status" aria-live="polite"></div>

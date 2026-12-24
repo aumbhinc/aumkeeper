@@ -362,6 +362,28 @@ func buildRoutes(renderer *render.Renderer, pool *pgxpool.Pool) http.Handler {
 // its worker; tests that build routes never do.
 var aumEngine atomic.Pointer[aumtools.Engine]
 
+// routeMux is a ServeMux that remembers what was registered, so a test can
+// try every route as every role (#1537).
+type routeMux struct {
+	*http.ServeMux
+	patterns []string
+}
+
+func newRouteMux() *routeMux { return &routeMux{ServeMux: http.NewServeMux()} }
+
+func (m *routeMux) Handle(pattern string, h http.Handler) {
+	m.patterns = append(m.patterns, pattern)
+	m.ServeMux.Handle(pattern, h)
+}
+
+func (m *routeMux) HandleFunc(pattern string, h func(http.ResponseWriter, *http.Request)) {
+	m.Handle(pattern, http.HandlerFunc(h))
+}
+
+// appRoutes is the app's and the store pages' routes as built last. Only
+// tests read it.
+var appRoutes atomic.Pointer[[]*routeMux]
+
 func buildRoutesWithMailer(renderer *render.Renderer, pool *pgxpool.Pool, mailer mail.Mailer) http.Handler {
 	var staffService *services.StaffService
 	var timeClockService *services.TimeClockService
@@ -465,8 +487,8 @@ func buildRoutesWithMailer(renderer *render.Renderer, pool *pgxpool.Pool, mailer
 	}
 	teamHandler := handlers.NewTeamHandler(renderer, teamService, baseURL, devMode)
 
-	mux := http.NewServeMux()
-	shopMux := http.NewServeMux()
+	mux, shopMux := newRouteMux(), newRouteMux()
+	appRoutes.Store(&[]*routeMux{mux, shopMux})
 
 	// Static files
 	static := http.StripPrefix(

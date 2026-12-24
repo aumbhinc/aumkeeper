@@ -19,7 +19,8 @@ import (
 )
 
 // PurchasingHandler serves suppliers, purchase orders, receiving, supplier
-// bills and supplier payments for owners and admins (#538). It is a thin
+// bills and supplier payments for owners and admins (#538), and shows them
+// to an accountant (#1537). It is a thin
 // layer over internal/repository/purchase_orders.go, which keeps stock,
 // cost, receipts and the books in step:
 //
@@ -42,8 +43,14 @@ func NewPurchasingHandler(r *render.Renderer, pool *pgxpool.Pool, loc *time.Loca
 	return &PurchasingHandler{Renderer: r, Pool: pool, Location: loc}
 }
 
+// Router is where handlers register their routes: http.ServeMux, or the app's
+// own around it.
+type Router interface {
+	Handle(pattern string, h http.Handler)
+}
+
 // Register adds the purchasing routes, each wrapped (sign-in) by wrap.
-func (h *PurchasingHandler) Register(mux *http.ServeMux, wrap func(http.Handler) http.Handler) {
+func (h *PurchasingHandler) Register(mux Router, wrap func(http.Handler) http.Handler) {
 	for _, p := range []string{
 		"GET " + PurchasingPath,
 		"POST " + PurchasingPath + "/suppliers",
@@ -82,7 +89,7 @@ var poStatusLabel = map[string]string{
 
 func (h *PurchasingHandler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	acct, ok := AccountFrom(r.Context())
-	if !ok || acct.Workspace == nil || !acct.CanManageTeam() {
+	if !ok || acct.Workspace == nil || !mayUseBooks(r, acct) {
 		http.Error(w, "Only the workspace owner or an admin can manage purchasing.", http.StatusForbidden)
 		return
 	}
@@ -337,7 +344,9 @@ func (h *PurchasingHandler) order(w http.ResponseWriter, r *http.Request, id int
 	if err == nil {
 		bills, err = repository.OrderBills(ctx, h.Pool, ws, id)
 	}
-	if err == nil && len(bills) > 0 {
+	acct, _ := AccountFrom(ctx)
+	manage := acct.CanManageTeam() // an accountant is offered no step
+	if err == nil && len(bills) > 0 && manage {
 		accounts, err = repository.PayAccounts(ctx, h.Pool, ws)
 	}
 	if err != nil {
@@ -350,16 +359,17 @@ func (h *PurchasingHandler) order(w http.ResponseWriter, r *http.Request, id int
 		Total: signedAmount(cur, o.OrderedCents()), Outstanding: o.OutstandingUnits(),
 		Received: signedAmount(cur, rec.ReceivedCents), Billed: signedAmount(cur, rec.BilledCents), Unbilled: signedAmount(cur, rec.UnbilledCents),
 		BilledAhead: rec.UnbilledCents < 0}
-	switch o.Status {
-	case repository.POStatusDraft:
+	switch {
+	case !manage:
+	case o.Status == repository.POStatusDraft:
 		d.CanApprove, d.CanCancel = true, true
-	case repository.POStatusApproved:
+	case o.Status == repository.POStatusApproved:
 		d.CanSend, d.CanCancel, d.CanReceive = true, true, true
-	case repository.POStatusSent, repository.POStatusPartlyReceived:
+	case o.Status == repository.POStatusSent, o.Status == repository.POStatusPartlyReceived:
 		d.CanCancel, d.CanReceive = true, true
 	}
 	d.CanReceive = d.CanReceive && o.OutstandingUnits() > 0
-	d.CanBill = o.Status != repository.POStatusDraft && !(o.Status == repository.POStatusCancelled && rec.ReceivedCents == 0)
+	d.CanBill = manage && o.Status != repository.POStatusDraft && !(o.Status == repository.POStatusCancelled && rec.ReceivedCents == 0)
 	if rec.UnbilledCents > 0 {
 		d.SuggestedBill = plainCents(rec.UnbilledCents)
 	}

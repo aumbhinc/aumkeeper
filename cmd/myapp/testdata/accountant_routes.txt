@@ -1,0 +1,315 @@
+# Every route the app registers, and what an accountant may do with it (#1537).
+# TestAccountantRoutes fails when a route is missing here, so a new one gets a
+# decision. The server refuses a new route to accountants either way.
+#
+#   open    some of it is for accountants; the test lists exactly what
+#   closed  refused, whatever the method
+#   public  works without signing in, and shows nothing of the business
+
+open    /account/two-factor
+open    /account/two-factor/
+open    /cash-drawer
+open    /cash-opening
+open    /dashboard
+open    /executive
+open    GET /executive/export.csv
+open    /invoices
+open    /invoices/
+open    /ledger
+open    /orders
+open    /orders/
+open    GET /purchasing
+open    GET /purchasing/orders/{id}
+open    GET /settings/business
+open    POST /settings/business
+open    POST /settings/business/preview
+open    GET /settings/business/summary
+open    GET /settings/business/summary.csv
+
+closed  /addcustomer
+closed  /addorder
+closed  /addorder/
+closed  GET /addorder/parked
+closed  POST /addorder/parked
+closed  POST /addorder/parked/{id}/{action}
+closed  /addproduct
+closed  /addstaff
+closed  /addtask
+closed  GET /admin
+closed  GET /admin/ai-economics
+closed  /admin/billing
+closed  /admin/billing/
+closed  GET /admin/businesses.csv
+closed  /admin/feedback
+closed  /admin/feedback/
+closed  GET /admin/growth
+closed  GET /admin/hq
+closed  GET /admin/influencers
+closed  POST /admin/influencers/credentials/{id}/verify
+closed  GET /admin/pricing-notice
+closed  POST /admin/pricing-notice/sales-test
+closed  POST /admin/pricing-notice/send
+closed  POST /admin/pricing-notice/test
+closed  GET /admin/prospects
+closed  POST /admin/prospects
+closed  POST /admin/prospects/{id}/claim
+closed  POST /admin/prospects/{id}/claim/revoke
+closed  GET /admin/prospects/{id}/edit
+closed  POST /admin/prospects/{id}/import-delfina
+closed  POST /admin/prospects/{id}/info
+closed  POST /admin/prospects/{id}/items/{item}/edit
+closed  POST /admin/prospects/{id}/items/{item}/remove
+closed  GET /admin/prospects/{id}/preview
+closed  GET /admin/stores/live.json
+closed  GET /admin/success
+closed  POST /admin/success/incidents/
+closed  GET /admin/users
+closed  POST /assistant/command
+closed  GET /assistant/drafts/{id}
+closed  POST /assistant/drafts/{id}
+closed  POST /assistant/drafts/{id}/{action}
+closed  GET /assistant/executions/{key}
+closed  POST /assistant/executions/{key}/{action}
+closed  POST /assistant/guide
+closed  POST /assistant/invoice-photo
+closed  GET /assistant/objectives
+closed  POST /assistant/objectives
+closed  GET /assistant/objectives/summary
+closed  GET /assistant/objectives/{id}
+closed  POST /assistant/objectives/{id}/steps/{ref}/{decision}
+closed  GET /assistant/objectives/{id}/{action}
+closed  POST /assistant/objectives/{id}/{action}
+closed  GET /assistant/practice/
+closed  POST /assistant/practice/scan
+closed  POST /assistant/product-photo
+closed  POST /assistant/tools/{tool}
+closed  GET /aum/memory
+closed  POST /aum/memory
+closed  POST /aum/memory/{id}/{action}
+closed  GET /aum/sessions
+closed  POST /aum/sessions
+closed  POST /aum/sessions/{id}/cancel
+closed  POST /aum/sessions/{id}/steps/{ref}/{decision}
+closed  /billing
+closed  /billing/
+closed  /checklists
+closed  POST /checklists/handoff
+closed  POST /checklists/tick
+closed  POST /checklists/{id}/archive
+closed  /customers
+closed  /customers/
+closed  GET /customers/duplicates
+closed  GET /customers/merge
+closed  POST /customers/merge
+closed  GET /customers/{id}/documents
+closed  POST /customers/{id}/documents
+closed  POST /customers/{id}/documents/request
+closed  POST /customers/{id}/documents/requests/{doc}/cancel
+closed  GET /customers/{id}/documents/{doc}
+closed  POST /customers/{id}/documents/{doc}/delete
+closed  POST /customers/{id}/documents/{doc}/verify
+closed  POST /dashboard/first-run/dismiss
+closed  POST /dashboard/first-sale-tour/report
+closed  POST /dashboard/first-sale-tour/resume
+closed  POST /dashboard/first-sale-tour/skip
+closed  POST /dashboard/lifecycle
+closed  GET /dashboard/pickup-alert
+closed  /data
+closed  /data/
+closed  /data/audit
+closed  POST /feedback
+closed  POST /handoffs/{id}/resolve
+closed  GET /influencer
+closed  POST /influencer
+closed  POST /influencer/credentials
+closed  POST /influencer/credentials/{id}/remove
+closed  POST /influencer/withdraw
+closed  GET /launch
+closed  POST /launch/days/{day}/action
+closed  POST /launch/days/{day}/notes
+closed  POST /launch/resume
+closed  POST /launch/review
+closed  POST /launch/start
+closed  /ledger/
+closed  GET /measure
+closed  POST /measure/record
+closed  POST /measure/start
+closed  POST /measure/stop
+closed  /myday
+closed  /myday/
+closed  /notifications
+closed  GET /online-store
+closed  POST /online-store
+closed  POST /online-store/branding/{kind}
+closed  GET /online-store/design
+closed  POST /online-store/design
+closed  GET /online-store/design/hero-image
+closed  POST /online-store/design/hero-image
+closed  GET /online-store/domain
+closed  POST /online-store/domain
+closed  GET /online-store/inquiries
+closed  POST /online-store/inquiries
+closed  GET /online-store/preview
+closed  GET /online-store/preview/branding/{kind}
+closed  GET /online-store/preview/photo/{id}
+closed  GET /online-store/products
+closed  POST /online-store/products
+closed  GET /orders/find
+closed  GET /orders/pickups
+closed  GET /orders/pickups/review
+closed  POST /orders/pickups/{id}
+closed  GET /orders/{id}/timeline
+closed  POST /owner-decisions/{id}
+closed  /payroll
+closed  /payroll/
+closed  GET /performance
+closed  POST /performance/plans/{id}/{action}
+closed  GET /performance/resources/{id}/image
+closed  GET /performance/staff/{id}
+closed  GET /performance/staff/{id}/photo
+closed  GET /performance/staff/{id}/rate
+closed  POST /performance/staff/{id}/{action}
+closed  /performance/tasks/{id}/review
+closed  GET /plan-tasks
+closed  POST /plan-tasks
+closed  GET /pricing-checks
+closed  POST /pricing-checks
+closed  GET /pricing-checks/{id}
+closed  POST /pricing-checks/{id}
+closed  /products
+closed  /products/
+closed  /products/catalog
+closed  /products/catalog.pdf
+closed  /products/catalog/send
+closed  GET /products/counts
+closed  POST /products/counts
+closed  GET /products/counts/{id}
+closed  POST /products/counts/{id}
+closed  /products/import
+closed  /products/import/
+closed  POST /purchasing/orders
+closed  POST /purchasing/orders/{id}
+closed  POST /purchasing/suppliers
+closed  POST /purchasing/suppliers/{id}/archive
+closed  GET /review-business
+closed  POST /review-business/activate
+closed  POST /review-business/prices
+closed  GET /schedule
+closed  POST /schedule/copy
+closed  POST /schedule/publish
+closed  POST /schedule/shifts
+closed  POST /schedule/shifts/{id}/delete
+closed  GET /schedule/shifts/{id}/edit
+closed  POST /schedule/shifts/{id}/edit
+closed  POST /settings/business/access
+closed  GET /setup/business
+closed  POST /setup/business
+closed  GET /staff/review
+closed  /staffs
+closed  POST /staffs/{id}/delete
+closed  /staffs/{id}/edit
+closed  GET /start/live
+closed  GET /start/photo
+closed  POST /start/photo
+closed  GET /start/review
+closed  POST /start/review
+closed  POST /store/devices/{id}/remove
+closed  POST /store/pins/{staff}
+closed  GET /store/setup
+closed  POST /store/setup
+closed  GET /support
+closed  POST /support
+closed  GET /support-access
+closed  POST /support-access/grant
+closed  POST /support-access/revoke
+closed  GET /support/new
+closed  GET /support/{id}
+closed  POST /support/{id}/assign
+closed  POST /support/{id}/notes
+closed  POST /support/{id}/reopen
+closed  POST /support/{id}/resolve
+closed  POST /support/{id}/status
+closed  GET /targets
+closed  POST /targets
+closed  POST /targets/{id}/approve
+closed  POST /targets/{id}/revise
+closed  /tasks
+closed  POST /tasks/bulk
+closed  POST /tasks/{id}/action
+closed  POST /tasks/{id}/comments
+closed  POST /tasks/{id}/delete
+closed  GET /tasks/{id}/edit
+closed  POST /tasks/{id}/edit
+closed  POST /tasks/{id}/issues
+closed  POST /tasks/{id}/issues/{issue}/delete
+closed  POST /tasks/{id}/issues/{issue}/status
+closed  POST /tasks/{id}/media
+closed  GET /tasks/{id}/media/{mid}
+closed  POST /tasks/{id}/media/{mid}/delete
+closed  /team
+closed  /team/
+closed  /timeclock
+closed  /timesheet
+closed  GET /timesheet/review
+closed  GET /timesheet/shifts/new
+closed  POST /timesheet/shifts/new
+closed  GET /timesheet/shifts/{id}
+closed  POST /timesheet/shifts/{id}
+
+public  /
+public  GET /
+public  GET /about
+public  POST /assistant/ask
+public  /auth/
+public  GET /claim/{token}
+public  POST /claim/{token}
+public  GET /connect
+public  GET /demo
+public  GET /demo/store
+public  GET /docs/{token}
+public  POST /docs/{token}
+public  GET /features/{module}
+public  GET /for
+public  GET /for/{slug}
+public  POST /for/{slug}/workflow-click/{action}
+public  GET /founder-direct
+public  POST /founder-direct
+public  POST /growth/event
+public  /healthz
+public  GET /help
+public  /invite
+public  GET /manifest.webmanifest
+public  /onboarding
+public  POST /plan-tasks/handoff
+public  GET /readyz
+public  GET /robots.txt
+public  GET /shop/{slug}
+public  POST /shop/{slug}/age
+public  GET /shop/{slug}/ask
+public  POST /shop/{slug}/ask
+public  GET /shop/{slug}/branding/{kind}
+public  GET /shop/{slug}/cart
+public  POST /shop/{slug}/cart
+public  GET /shop/{slug}/cart/checkout
+public  POST /shop/{slug}/cart/checkout
+public  GET /shop/{slug}/order
+public  POST /shop/{slug}/order/recover
+public  GET /shop/{slug}/p/{id}
+public  GET /shop/{slug}/photo/{id}
+public  GET /sitemap.xml
+public  /static/
+public  GET /static/css/commerce.css
+public  GET /static/css/tokens.css
+public  GET /store
+public  GET /store/pin
+public  POST /store/pin
+public  POST /store/signin
+public  POST /store/signout
+public  /stripe/webhook
+public  GET /sw.js
+public  GET /tools/business-plan-generator
+public  POST /tools/business-plan-generator
+public  GET /tools/profit-margin-calculator
+public  POST /tools/profit-margin-calculator
+public  GET /unsubscribe/{token}
+public  POST /unsubscribe/{token}
