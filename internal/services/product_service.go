@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"math"
+	"math/rand/v2"
 	"regexp"
 	"slices"
 	"sort"
@@ -753,5 +754,5 @@ func invalidAmount(v float64) bool {
 
 // Simple generator, same approach as generateEmployeeCode.
 func generateSKU() string {
-	return fmt.Sprintf("SKU-%d", time.Now().UnixNano())
+	return shortSKU(rand.Uint64())
 }

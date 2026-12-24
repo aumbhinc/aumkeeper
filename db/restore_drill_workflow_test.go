@@ -223,6 +223,38 @@ func runDrillStep(t *testing.T, script, flyctl string, files map[string]string, 
 	return code, string(out), string(said)
 }
 
+// The first full run failed only at the restore, because Fly had closed the
+// region to new databases (#46). Preflight, in check mode too, finds that out.
+func TestRestoreDrillChecksTheRegion(t *testing.T) {
+	const regions = `[{"name":"Ashburn, Virginia (US)","code":"iad"},{"name":"San Jose, California (US)","code":"sjc"}]`
+	for name, c := range map[string]struct {
+		region, regions string
+		open            bool
+	}{
+		"open":              {"iad", regions, true},
+		"closed":            {"dfw", regions, false},
+		"part of a code":    {"ia", regions, false},
+		"no regions listed": {"iad", `[]`, false},
+	} {
+		code, out, _ := runDrillStep(t, drillStep(t, "name: Preflight"), `case "$1 $2" in
+	("apps list") echo '[{"Name":"aumkeeper-db"}]' ;;
+	("platform regions") echo '`+c.regions+`' ;;
+	("volumes list") echo '[{"id":"vol_abc123"}]' ;;
+esac
+`, map[string]string{}, "FLY_API_TOKEN=x", "MODE=check", "ORG=personal", "CONFIRM=", "REGION="+c.region, "GITHUB_OUTPUT="+filepath.Join(t.TempDir(), "output"))
+		if open := code == 0; open != c.open || strings.Contains(out, "Choose another region") == c.open {
+			t.Errorf("%s: exit %d, %s", name, code, out)
+		}
+	}
+	raw, err := os.ReadFile(filepath.Join("..", ".github", "workflows", "restore-drill.yml"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(string(raw), "\n      REGION: iad\n") {
+		t.Error("the copy must go to a region that Fly keeps open")
+	}
+}
+
 // The copy holds real customer data: the step says it is gone only when it
 // is, keeps trying, and otherwise fails loudly.
 func TestRestoreDrillDestroysItsCopy(t *testing.T) {

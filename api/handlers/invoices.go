@@ -82,9 +82,14 @@ func (h *InvoicesHandler) list(w http.ResponseWriter, r *http.Request) {
 		view.Business = acct.Workspace.Name
 	}
 
+	// The invoice a link asked for is listed however old it is.
+	var asked []int
+	if id, err := strconv.Atoi(r.URL.Query().Get("id")); err == nil && id > 0 {
+		asked = append(asked, id)
+	}
 	if h.Invoices == nil {
 		view.Unavailable = true
-	} else if invoices, err := h.Invoices.ListInvoices(r.Context(), workspaceID(r)); err != nil {
+	} else if invoices, err := h.Invoices.ListInvoices(r.Context(), workspaceID(r), asked...); err != nil {
 		log.Println("❌ ListInvoices error:", err)
 		view.Unavailable = true
 	} else {
@@ -135,7 +140,7 @@ func (h *InvoicesHandler) list(w http.ResponseWriter, r *http.Request) {
 					if row.Status == domain.InvoiceStatusPaid {
 						view.Notice = "Payment recorded. " + row.Code + " is paid in full."
 					} else {
-						view.Notice = fmt.Sprintf("Payment recorded. %s still due on %s.", render.USD(row.Balance), row.Code)
+						view.Notice = fmt.Sprintf("Payment recorded. %s still due on %s.", businessCurrency(r).Format(row.Balance), row.Code)
 					}
 				case "payment_removed":
 					view.Notice = "Payment removed from " + row.Code + "."

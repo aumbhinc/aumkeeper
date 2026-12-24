@@ -18,6 +18,7 @@ Run `fly status -a aumkeeper-icy-smoke-5765` and `fly apps list`. Identify the a
 ## What production runs (checked 2026-12-10)
 
 - Database app `aumkeeper-db`: **unmanaged** Fly Postgres (`flyio/postgres-flex:18.1`), one machine in `dfw` with one encrypted 1 GB volume. Fly does not support or operate it.
+- **Fly is closing Dallas (`dfw`)** and moving it to Ashburn (`iad`). It announced this on 10 Dec 2026: apps start to move on 1 Feb 2027, and all moves should end by the end of March 2027 ([announcement](https://community.fly.io/t/2027-region-consolidation/29308)). New databases can no longer be made in `dfw`: the first full drill, on 24 Dec 2026, failed with `region dfw not found`. **In a real recovery, restore into `iad`.** Open regions: `fly platform regions`.
 - Daily volume snapshots are on and kept 5 days. WAL backups are off, so up to about a day of data can be lost.
 
 ## Rehearsal commands
@@ -51,7 +52,7 @@ Not yet run against production snapshots. Step 3 creates a billed app holding **
 3. Restore the snapshot into a new, separate app, and note the start time. Save the printed password outside this repository.
 
    ```sh
-   fly postgres create --name aumkeeper-db-drill --org personal --region dfw \
+   fly postgres create --name aumkeeper-db-drill --org personal --region iad \
      --image-ref flyio/postgres-flex:18.1 --snapshot-id <vs_...> \
      --volume-size 1 --initial-cluster-size 1 \
      --vm-cpu-kind shared --vm-cpus 1 --vm-memory 1024

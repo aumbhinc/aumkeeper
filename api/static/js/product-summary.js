@@ -2,9 +2,26 @@
   const form = document.getElementById('name').form;
   const value = id => document.getElementById(id).value.trim();
   const show = (id, text) => { document.getElementById('summary-' + id).textContent = text; };
-  const usd = new Intl.NumberFormat('en-US', {style:'currency',currency:'USD'});
+  // money writes an amount in the business's currency, named on
+  // <html data-currency…> (#1334). It returns null for US dollars, where the
+  // page names none, so the code below keeps writing dollars as before.
+  const money = (() => {
+    const d = document.documentElement.dataset;
+    if (!d.currency) return null;
+    const sym = d.currencySymbol || d.currency + " ", lakh = "currencyLakh" in d;
+    const places = d.currencyDecimals ? +d.currencyDecimals : 2;
+    const group = i => lakh && i.length > 3 ? i.slice(0, -3).replace(/\B(?=(\d{2})+(?!\d))/g, ",") + "," + i.slice(-3) : i.replace(/\B(?=(\d{3})+(?!\d))/g, ",");
+    return (v, most) => {
+      let [i, f = ""] = Math.abs(v).toFixed(Math.max(places, most || 0)).split(".");
+      while (f.length > places && f.endsWith("0")) f = f.slice(0, -1);
+      return (v < 0 ? "-" : "") + sym + group(i) + (f ? "." + f : "");
+    };
+  })();
+  const dollars = new Intl.NumberFormat('en-US', {style:'currency',currency:'USD'});
+  const usd = money ? { format: v => money(v) } : dollars;
+  const symbol = (document.documentElement.dataset.currencySymbol || '$').trim();
   function cents(id) {
-    const raw = value(id).replace(/^\$/, '');
+    const raw = value(id).replace(/^\$/, '').split(symbol).join('').trim();
     return /^\d+(\.\d{1,2})?$/.test(raw) ? Math.round(Number(raw)*100) : NaN;
   }
   function refresh() {

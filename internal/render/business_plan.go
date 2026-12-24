@@ -1,6 +1,6 @@
 package render
 
-import "strconv"
+import "aumkeeper/internal/currency"
 
 // BusinessPlanView is the free business plan tool
 // (/tools/business-plan-generator). The inputs are echoed back as typed so a
@@ -27,6 +27,8 @@ type BusinessPlanView struct {
 	Loss, Short, EndsNegative, NoBreakEven bool
 
 	Months []BusinessPlanMonth
+	// Cases are the worst, base and best case, in that order (#466).
+	Cases []BusinessPlanCase
 
 	Market, Pricing, Licensing, Readiness PlanRecommendation
 	LaunchTasks                           []PlanRecommendation
@@ -59,26 +61,19 @@ type BusinessPlanMonth struct {
 	LossMonth, NegCash  bool
 }
 
+// BusinessPlanCase is one column of the worst, base and best case table.
+type BusinessPlanCase struct {
+	Name string
+	// Sales and Startup are the assumptions the case uses.
+	Sales, Startup             string
+	Profit, Payback, Gap, Cash string
+	// Loss, Short and NegCash flag figures shown in red.
+	Loss, Short, NegCash bool
+}
+
 // WholeUSD formats whole dollars with thousands separators:
 // 1667 → "$1,667", -2600 → "−$2,600".
-func WholeUSD(v int64) string {
-	neg := v < 0
-	if neg {
-		v = -v
-	}
-	digits := strconv.FormatInt(v, 10)
-	b := make([]byte, 0, len(digits)+len(digits)/3+1)
-	for i := range digits {
-		if i > 0 && (len(digits)-i)%3 == 0 {
-			b = append(b, ',')
-		}
-		b = append(b, digits[i])
-	}
-	if neg {
-		return "−$" + string(b)
-	}
-	return "$" + string(b)
-}
+func WholeUSD(v int64) string { return currency.For("USD").Whole(v) }
 
 // MarginView is the free profit margin calculator
 // (/tools/profit-margin-calculator).

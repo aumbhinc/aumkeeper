@@ -252,13 +252,14 @@ func (h *ProductsHandler) detail(w http.ResponseWriter, r *http.Request, id, sta
 		v.Reasons = append(v.Reasons, render.Choice{Key: rs.Key, Label: rs.Label, Selected: rs.Key == preselect})
 	}
 	const when = "Jan 2, 3:04 PM"
+	loc := businessLocation(r)
 	for _, m := range act.Movements {
 		note := m.Note
 		if !v.CanPrice {
 			note = noteWithoutCost(note)
 		}
 		row := render.MovementRow{
-			When: m.CreatedAt.Format(when), Balance: m.Balance, Reason: domain.StockReasonLabel(m.Reason),
+			When: m.CreatedAt.In(loc).Format(when), Balance: m.Balance, Reason: domain.StockReasonLabel(m.Reason),
 			Note: note, Who: m.UserEmail, OrderID: m.OrderID, OrderCode: m.OrderCode, In: m.Change > 0,
 		}
 		if m.Change > 0 {
@@ -272,7 +273,7 @@ func (h *ProductsHandler) detail(w http.ResponseWriter, r *http.Request, id, sta
 		if !v.CanPrice && isCostEvent(e.Summary) {
 			continue
 		}
-		v.Events = append(v.Events, render.EventRow{When: e.CreatedAt.Format(when), Summary: e.Summary, Who: e.UserEmail})
+		v.Events = append(v.Events, render.EventRow{When: e.CreatedAt.In(loc).Format(when), Summary: e.Summary, Who: e.UserEmail})
 	}
 	v.Sales = salesRows([]domain.ProductSales{act.Last30, act.Last90}, v.CanPrice)
 
