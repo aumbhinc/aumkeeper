@@ -73,10 +73,11 @@ const (
 )
 
 // stockFirstHref is the stock form of the product to stock before a first
-// sale: there are products for sale but none in stock, and no sale yet. A
-// business that has sold its last unit has passed this step.
+// sale: there are products for sale but none in stock, and no order yet. A
+// business whose last unit went to a sale, or to an order still to be paid or
+// picked up, has passed this step.
 func stockFirstHref(t repository.FirstSaleTour) (string, bool) {
-	if t.StockProduct <= 0 || t.HasSale {
+	if t.StockProduct <= 0 || t.HasSale || t.HasOrder {
 		return "", false
 	}
 	return fmt.Sprintf("/products/%d#stock", t.StockProduct), true

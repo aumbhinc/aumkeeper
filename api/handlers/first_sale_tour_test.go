@@ -84,6 +84,18 @@ func TestFirstSaleTourStockStep(t *testing.T) {
 	if _, ok := stockFirstHref(sold); ok {
 		t.Error("stock step offered after a sale")
 	}
+
+	// Nor does an open order that took the last unit, such as an online
+	// pickup or a pay-later sale (review of #1329).
+	open := unstocked
+	open.Started, open.HasOrder = true, true
+	v = firstSaleTourView(open)
+	if v == nil || !v.Steps[0].Done || v.Done != 1 || v.Next != 1 {
+		t.Fatalf("after an open order = %+v, want step 1 done and step 2 next", v)
+	}
+	if _, ok := stockFirstHref(open); ok {
+		t.Error("stock step offered after an open order")
+	}
 }
 
 // fakeTourDB answers the tour's read with fixed flags and counts writes.
