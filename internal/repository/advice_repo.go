@@ -88,7 +88,7 @@ func (r *AdviceRepository) Facts(ctx context.Context, ws, userID int, now time.T
 	err := r.snapshot(ctx, ws, userID, func(tx pgx.Tx, loc *time.Location, money func(int64) string) error {
 		today := config.BusinessDate(now, loc)
 		f = &advice.Facts{Today: today, From: today.AddDate(0, 0, -advice.WindowDays), To: today.AddDate(0, 0, -1), Money: money}
-		q := adviceQuery{tx: tx, ws: ws, loc: loc, f: f,
+		q := adviceQuery{tx: tx, ws: ws, loc: loc, f: f, now: now,
 			start: config.BusinessDayStart(f.From, loc), end: config.BusinessDayStart(today, loc)}
 		for _, step := range []func(context.Context) error{
 			q.products, q.purchases, q.periods, q.hours, q.debtors, q.lateOrders,
@@ -142,6 +142,7 @@ type adviceQuery struct {
 	loc        *time.Location
 	f          *advice.Facts
 	start, end time.Time
+	now        time.Time
 }
 
 // each runs sql and calls scan for every row.
@@ -170,11 +171,17 @@ func (q adviceQuery) products(ctx context.Context) error {
 		       COALESCE(SUM(net_cents) FILTER (WHERE d >= $4::date), 0)::bigint AS n1,
 		       COALESCE(ROUND(SUM(cost_cents) FILTER (WHERE d >= $4::date)), 0)::bigint AS c1,
 		       COUNT(*) FILTER (WHERE d >= $4::date AND cost_cents IS NULL) = 0 AS k1,
+		       COALESCE(SUM(units) FILTER (WHERE d >= $4::date AND back_units = 0), 0)::bigint AS su1,
+		       COALESCE(SUM(net_cents) FILTER (WHERE d >= $4::date AND back_units = 0), 0)::bigint AS sn1,
+		       COALESCE(ROUND(SUM(cost_cents) FILTER (WHERE d >= $4::date AND back_units = 0)), 0)::bigint AS sc1,
 		       COALESCE(SUM(units) FILTER (WHERE d < $4::date), 0)::bigint AS u0,
 		       COALESCE(SUM(back_units) FILTER (WHERE d < $4::date), 0)::bigint AS b0,
 		       COALESCE(SUM(net_cents) FILTER (WHERE d < $4::date), 0)::bigint AS n0,
 		       COALESCE(ROUND(SUM(cost_cents) FILTER (WHERE d < $4::date)), 0)::bigint AS c0,
-		       COUNT(*) FILTER (WHERE d < $4::date AND cost_cents IS NULL) = 0 AS k0
+		       COUNT(*) FILTER (WHERE d < $4::date AND cost_cents IS NULL) = 0 AS k0,
+		       COALESCE(SUM(units) FILTER (WHERE d < $4::date AND back_units = 0), 0)::bigint AS su0,
+		       COALESCE(SUM(net_cents) FILTER (WHERE d < $4::date AND back_units = 0), 0)::bigint AS sn0,
+		       COALESCE(ROUND(SUM(cost_cents) FILTER (WHERE d < $4::date AND back_units = 0)), 0)::bigint AS sc0
 		FROM ev GROUP BY product_id
 	), coming AS (
 		SELECT l.product_id,
@@ -190,9 +197,11 @@ func (q adviceQuery) products(ctx context.Context) error {
 		JOIN suppliers s ON s.workspace_id = o.workspace_id AND s.id = o.supplier_id
 		WHERE l.workspace_id = $1 ORDER BY l.product_id, o.id DESC
 	), counted AS (
-		SELECT product_id, -SUM(change) AS short, COUNT(*) AS n FROM stock_movements
-		WHERE workspace_id = $1 AND reason = 'counted' AND created_at >= $5 AND created_at < $6
-		GROUP BY product_id
+		-- What counts took away, less what later counts and corrections put back.
+		SELECT product_id, -SUM(change) AS short, COUNT(*) FILTER (WHERE reason = 'counted') AS n FROM stock_movements
+		WHERE workspace_id = $1 AND created_at >= $5 AND created_at < $8
+		  AND (reason = 'counted' OR (reason = 'correction' AND change > 0))
+		GROUP BY product_id HAVING COUNT(*) FILTER (WHERE reason = 'counted' AND created_at < $6) > 0
 	), sold AS (
 		SELECT i.product_id, MAX(o.order_date) AS on_day FROM orders o JOIN order_items i ON i.order_id = o.id
 		WHERE o.workspace_id = $1 AND o.status = 'fulfilled' GROUP BY i.product_id
@@ -201,11 +210,16 @@ func (q adviceQuery) products(ctx context.Context) error {
 		WHERE workspace_id = $1 AND reason = 'received' GROUP BY product_id
 	)
 	SELECT p.id, p.name, (p.price * 100)::bigint, (p.cost * 100)::bigint, p.stock_quantity, p.reorder_level,
-	       p.created_at, COALESCE(s.u1, 0), COALESCE(s.b1, 0), COALESCE(s.n1, 0), COALESCE(s.c1, 0), COALESCE(s.k1, true),
-	       COALESCE(s.u0, 0), COALESCE(s.b0, 0), COALESCE(s.n0, 0), COALESCE(s.c0, 0), COALESCE(s.k0, true),
+	       p.created_at, COALESCE(s.u1, 0), COALESCE(s.b1, 0), COALESCE(s.n1, 0), COALESCE(s.c1, 0), COALESCE(s.k1, true), COALESCE(s.su1, 0), COALESCE(s.sn1, 0), COALESCE(s.sc1, 0),
+	       COALESCE(s.u0, 0), COALESCE(s.b0, 0), COALESCE(s.n0, 0), COALESCE(s.c0, 0), COALESCE(s.k0, true), COALESCE(s.su0, 0), COALESCE(s.sn0, 0), COALESCE(s.sc0, 0),
 	       COALESCE(c.ordered, 0)::bigint, COALESCE(c.draft, 0)::bigint, COALESCE(l.lead_time_days, 0),
-	       GREATEST(COALESCE(k.short, 0), 0)::bigint, COALESCE(k.n, 0)::int, sold.on_day, a.at
+	       GREATEST(COALESCE(k.short, 0), 0)::bigint, COALESCE(k.n, 0)::int, sold.on_day, a.at,
+	       -- Goods: something was delivered, or the business sells goods and
+	       -- the number is one a shelf could hold.
+	       NOT p.online_inquiry AND (a.at IS NOT NULL OR
+	         (w.industry IN ('', 'Retail', 'Wholesale & distribution') AND p.stock_quantity < 1000))
 	FROM products p
+	JOIN workspaces w ON w.id = p.workspace_id
 	LEFT JOIN sums s ON s.product_id = p.id
 	LEFT JOIN coming c ON c.product_id = p.id
 	LEFT JOIN lead l ON l.product_id = p.id
@@ -220,9 +234,9 @@ func (q adviceQuery) products(ctx context.Context) error {
 			var sold, arrived *time.Time
 			a, b := &p.Recent, &p.Prior
 			if err := rows.Scan(&p.ID, &p.Name, &p.PriceCents, &p.CostCents, &p.Stock, &p.ReorderLevel, &added,
-				&a.Units, &a.ReturnedUnits, &a.NetCents, &a.CostCents, &a.CostKnown,
-				&b.Units, &b.ReturnedUnits, &b.NetCents, &b.CostCents, &b.CostKnown,
-				&p.OnOrder, &p.InDraftOrders, &p.LeadDays, &p.CountedShort, &p.CountedShortEvents, &sold, &arrived); err != nil {
+				&a.Units, &a.ReturnedUnits, &a.NetCents, &a.CostCents, &a.CostKnown, &a.SoldUnits, &a.SoldNetCents, &a.SoldCostCents,
+				&b.Units, &b.ReturnedUnits, &b.NetCents, &b.CostCents, &b.CostKnown, &b.SoldUnits, &b.SoldNetCents, &b.SoldCostCents,
+				&p.OnOrder, &p.InDraftOrders, &p.LeadDays, &p.CountedShort, &p.CountedShortEvents, &sold, &arrived, &p.Goods); err != nil {
 				return err
 			}
 			p.DaysOnFile = max(int(q.f.Today.Sub(config.BusinessDate(added, q.loc)).Hours()/24), 0)
@@ -236,7 +250,7 @@ func (q adviceQuery) products(ctx context.Context) error {
 			return nil
 		},
 		q.ws, isoDay(q.f.From.AddDate(0, 0, -advice.WindowDays)), isoDay(q.f.To), isoDay(q.f.From),
-		q.start, q.end, maxAdviceProducts)
+		q.start, q.end, maxAdviceProducts, q.now)
 }
 
 // purchases reads each product's ten newest deliveries that had a cost.
@@ -324,9 +338,10 @@ func (q adviceQuery) totals(ctx context.Context, from, to time.Time, until *time
 		       (SELECT COUNT(DISTINCT order_date) FROM sale)::int,
 		       COALESCE((SELECT SUM(net_cents) FROM back), 0)::bigint,
 		       COALESCE((SELECT SUM(cents) FROM financial_tender_events
-		                 WHERE workspace_id = $1 AND business_date BETWEEN $2::date AND $3::date), 0)::bigint`,
+		                 WHERE workspace_id = $1 AND business_date BETWEEN $2::date AND $3::date), 0)::bigint,
+		       EXISTS (SELECT 1 FROM orders WHERE workspace_id = $1 AND status = 'fulfilled' AND order_date BETWEEN $2::date AND $3::date)`,
 		q.ws, isoDay(from), isoDay(to), cut, q.loc.String()).Scan(
-		&t.NetCents, &t.CostCents, &missing, &t.Orders, &t.DiscountCents, &t.ListCents, &t.DaysWithSales, &t.RefundCents, &t.CollectedCents)
+		&t.NetCents, &t.CostCents, &missing, &t.Orders, &t.DiscountCents, &t.ListCents, &t.DaysWithSales, &t.RefundCents, &t.CollectedCents, &t.Traded)
 	if err != nil {
 		return t, fmt.Errorf("advice totals: %w", err)
 	}
@@ -395,7 +410,8 @@ func (q adviceQuery) hours(ctx context.Context) error {
 	if err := q.each(ctx, "staff hours", `
 		SELECT GREATEST(t.clock_in, $2), LEAST(COALESCE(t.clock_out, NOW()), $3)
 		FROM time_entries t JOIN staff s ON s.id = t.staff_id
-		WHERE s.workspace_id = $1 AND t.clock_in < $3 AND COALESCE(t.clock_out, NOW()) > $2`,
+		WHERE s.workspace_id = $1 AND t.clock_in < $3 AND COALESCE(t.clock_out, NOW()) > $2
+		  AND COALESCE(t.clock_out, NOW()) - t.clock_in <= interval '16 hours'`,
 		func(rows pgx.Rows) error {
 			var in, out time.Time
 			if err := rows.Scan(&in, &out); err != nil {
@@ -464,6 +480,9 @@ func (q adviceQuery) lateOrders(ctx context.Context) error {
 		}, q.ws, isoDay(q.f.Today))
 }
 
+// incomeTaxCode is the chart's income tax account (internal/accounting).
+const incomeTaxCode = "8140"
+
 // books reads the last full month's posted expenses and the three months
 // before, or nil when none are posted for it.
 func (r *AdviceRepository) books(ctx context.Context, ws, userID int, today time.Time) (*advice.Books, error) {
@@ -476,6 +495,9 @@ func (r *AdviceRepository) books(ctx context.Context, ws, userID int, today time
 		}
 		m := map[int64]accounting.TrialRow{}
 		for _, row := range tb.Rows {
+			if row.Code == incomeTaxCode {
+				continue // tax on the profit isn't a cost of making it
+			}
 			if row.Group == accounting.GroupOperatingExpense || row.Group == accounting.GroupOtherExpense {
 				m[row.ID] = row
 			}
@@ -494,7 +516,9 @@ func (r *AdviceRepository) books(ctx context.Context, ws, userID int, today time
 				a.Months++
 			}
 		}
-		a.AvgCents = before / 3
+		if a.Months > 0 {
+			a.AvgCents = before / int64(a.Months)
+		}
 		b.OperatingCents += a.Cents
 		if a.Cents != 0 {
 			b.Accounts = append(b.Accounts, a)
@@ -510,6 +534,12 @@ func (r *AdviceRepository) books(ctx context.Context, ws, userID int, today time
 	}
 	b.SalesCents = p.RevenueCents
 	b.GrossCents, b.GrossKnown = p.GrossProfit()
+	if err := r.pool.QueryRow(ctx, `
+		SELECT COUNT(DISTINCT order_date) FILTER (WHERE order_date >= $2::date)::int, COALESCE(BOOL_OR(order_date < $2::date), false)
+		FROM orders WHERE workspace_id = $1 AND status = 'fulfilled' AND order_date < $3::date`,
+		ws, isoDay(month), isoDay(month.AddDate(0, 1, 0))).Scan(&b.DaysWithSales, &b.SoldBefore); err != nil {
+		return nil, fmt.Errorf("advice sales days: %w", err)
+	}
 	return b, nil
 }
 

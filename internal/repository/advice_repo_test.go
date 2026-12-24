@@ -128,11 +128,12 @@ func TestAdviceFactsAreExact(t *testing.T) {
 		t.Fatalf("products: %+v", f.Products)
 	}
 	p := f.Products[0]
-	want := advice.Sales{Units: 14, ReturnedUnits: 6, NetCents: 2700 + 400 - 900, CostCents: 2160 + 240 - 720, CostKnown: true}
+	want := advice.Sales{Units: 14, ReturnedUnits: 6, NetCents: 2700 + 400 - 900, CostCents: 2160 + 240 - 720, CostKnown: true,
+		SoldUnits: 20, SoldNetCents: 3100, SoldCostCents: 2400}
 	if p.Recent != want {
 		t.Errorf("recent %+v, want %+v", p.Recent, want)
 	}
-	if want := (advice.Sales{Units: 4, NetCents: 800, CostCents: 480, CostKnown: true}); p.Prior != want {
+	if want := (advice.Sales{Units: 4, NetCents: 800, CostCents: 480, CostKnown: true, SoldUnits: 4, SoldNetCents: 800, SoldCostCents: 480}); p.Prior != want {
 		t.Errorf("prior %+v, want %+v", p.Prior, want)
 	}
 	if f.Recent.NetCents != want.NetCents || f.Recent.CostCents != want.CostCents || !f.Recent.CostKnown || f.Recent.Orders != 2 ||
@@ -186,10 +187,13 @@ func TestAdviceBuyingFacts(t *testing.T) {
 	count(-9, "2026-12-05 10:00")
 	count(2, "2026-12-12 10:00")
 	count(-50, "2026-11-20 10:00") // before the period
+	// Found again today: a correction after the period still counts.
+	s.exec(`INSERT INTO stock_movements (workspace_id, product_id, change, balance, reason, created_at)
+		VALUES ($1, $2, 3, 5, 'correction', '2026-12-23 08:00'::timestamp AT TIME ZONE 'America/Chicago')`, s.ws, cola)
 
 	f := s.facts(adviceNow)
 	p := f.Products[0]
-	if p.OnOrder != 12 || p.InDraftOrders != 7 || p.LeadDays != 3 || p.CountedShort != 7 || p.CountedShortEvents != 2 {
+	if p.OnOrder != 12 || p.InDraftOrders != 7 || p.LeadDays != 3 || p.CountedShort != 4 || p.CountedShortEvents != 2 {
 		t.Errorf("%+v", p)
 	}
 	if len(p.Purchases) != 2 || p.Purchases[0].Supplier != "Acme" || p.Purchases[0].UnitCents != 120 || p.Purchases[1].UnitCents != 100.5 {
@@ -305,12 +309,16 @@ func TestAdviceBooks(t *testing.T) {
 	cola := s.product("Cola", "2.00", "1.20", 500, "2026-01-05 09:00")
 	s.sale("2026-11-30 23:30", cola, 100, 1, "2.00", "0", "1.20")
 	s.sale("2026-12-01 00:10", cola, 100, 1, "2.00", "0", "1.20")
+	pay(s, "tax", "8140", 40000, "2026-11-20") // income tax isn't a running cost
 	b := s.facts(adviceNow).Books
+	if b != nil && (b.DaysWithSales != 1 || b.SoldBefore) {
+		t.Errorf("sales days %d, before %v", b.DaysWithSales, b.SoldBefore)
+	}
 	if b == nil || b.Month.Format("2006-01") != "2026-11" || b.OperatingCents != 150000 || b.SalesCents != 20000 || b.GrossCents != 8000 || !b.GrossKnown || len(b.Accounts) != 2 {
 		t.Fatalf("%+v", b)
 	}
 	for _, a := range b.Accounts {
-		if (a.Cents == 100000 && (a.AvgCents != 100000 || a.Months != 3)) || (a.Cents == 50000 && (a.AvgCents != 10000 || a.Months != 1)) {
+		if (a.Cents == 100000 && (a.AvgCents != 100000 || a.Months != 3)) || (a.Cents == 50000 && (a.AvgCents != 30000 || a.Months != 1)) {
 			t.Errorf("%+v", a)
 		}
 	}
@@ -325,6 +333,8 @@ func TestAdviceHours(t *testing.T) {
 	staff := s.id(`INSERT INTO staff (workspace_id, first_name, last_name, job_role, email) VALUES ($1, 'A', 'B', 'x', 'x@example.test') RETURNING id`, s.ws)
 	// 10:30 PM to 12:15 AM, over midnight.
 	s.exec(`INSERT INTO time_entries (staff_id, clock_in, clock_out) VALUES ($1, '2026-12-10 22:30'::timestamp AT TIME ZONE 'America/Chicago', '2026-12-11 00:15'::timestamp AT TIME ZONE 'America/Chicago')`, staff)
+	// Forgot to clock out for a day and a half.
+	s.exec(`INSERT INTO time_entries (staff_id, clock_in, clock_out) VALUES ($1, '2026-12-14 09:00'::timestamp AT TIME ZONE 'America/Chicago', '2026-12-15 21:00'::timestamp AT TIME ZONE 'America/Chicago')`, staff)
 	got := map[int]advice.Hour{}
 	for _, h := range s.facts(adviceNow).Hours {
 		got[h.Hour] = h
@@ -334,5 +344,34 @@ func TestAdviceHours(t *testing.T) {
 	}
 	if h := got[23]; h.Orders != 1 || h.NetCents != 1200 || h.CostCents != 720 || !h.CostKnown || h.Days != 1 {
 		t.Errorf("11 PM: %+v", h)
+	}
+}
+
+// A dish, a service and a product whose stock can't be a shelf's aren't
+// goods; anything that was ever delivered is.
+func TestAdviceGoods(t *testing.T) {
+	pool := advicePool(t)
+	s := newAdviceShop(t, pool, "goods@example.test")
+	a := s.product("Cola", "2.00", "1.20", 5, "2026-01-05 09:00")
+	hours := s.product("Haircut", "30.00", "5.00", 9999, "2026-01-05 09:00")
+	quote := s.product("Fence", "0", "0", 5, "2026-01-05 09:00")
+	s.exec(`UPDATE products SET online_inquiry = true WHERE id = $1`, quote)
+	goods := func() map[int]bool {
+		out := map[int]bool{}
+		for _, p := range s.facts(adviceNow).Products {
+			out[p.ID] = p.Goods
+		}
+		return out
+	}
+	if g := goods(); !g[a] || g[hours] || g[quote] {
+		t.Errorf("shop: %v", g)
+	}
+	s.exec(`UPDATE workspaces SET industry = 'Restaurant & food service' WHERE id = $1`, s.ws)
+	if g := goods(); g[a] {
+		t.Errorf("a restaurant's dish was taken for goods")
+	}
+	s.exec(`INSERT INTO stock_movements (workspace_id, product_id, change, balance, reason) VALUES ($1, $2, 5, 5, 'received')`, s.ws, a)
+	if g := goods(); !g[a] {
+		t.Errorf("a delivered product isn't goods")
 	}
 }

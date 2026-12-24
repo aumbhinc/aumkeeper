@@ -74,6 +74,10 @@ type Sales struct {
 	NetCents      int64 // after discounts and refunds, without tax
 	CostCents     int64 // from the cost captured at each sale
 	CostKnown     bool  // every line had a captured cost
+	// Sold are the period's sales alone, before any return. What a unit
+	// sold for and cost comes from these: a damaged return gives the money
+	// back but not the goods, so after returns neither figure is a unit's.
+	SoldUnits, SoldNetCents, SoldCostCents int64
 }
 
 // Purchase is one recorded delivery's unit cost.
@@ -86,8 +90,12 @@ type Purchase struct {
 
 // Product is what the records say about one active product.
 type Product struct {
-	ID                 int
-	Name               string
+	ID   int
+	Name string
+	// Goods is set when the stock count means things on a shelf. A dish
+	// made to order or an hour of work also has a stock number, but it
+	// says nothing about buying, waste or money tied up.
+	Goods              bool
 	PriceCents         int64
 	CostCents          int64 // 0: no cost on file
 	Stock              int64
@@ -133,8 +141,8 @@ type Hour struct {
 type Account struct {
 	ID              int
 	Name            string
-	Cents, AvgCents int64 // the month, and the average of the three before
-	Months          int   // months before with anything posted
+	Cents, AvgCents int64 // the month, and the average of those before
+	Months          int   // months before with anything posted; AvgCents is over these
 }
 
 // Books are the posted journals' figures for the last full month.
@@ -145,6 +153,8 @@ type Books struct {
 	SalesCents     int64 // recorded net sales in the same month
 	GrossCents     int64
 	GrossKnown     bool
+	DaysWithSales  int
+	SoldBefore     bool // something was sold before the month began
 }
 
 // Debtor is one customer with overdue invoices.

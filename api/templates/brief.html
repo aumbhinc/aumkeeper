@@ -20,8 +20,8 @@
   <section class="card">
     <h2>What happened</h2>
     <p class="ad-lead">{{ .Period }}{{ if not .NoComparison }}, against {{ .Versus }}{{ end }}.{{ with .NoComparison }} {{ . }}{{ end }}</p>
-    {{ with .Better }}<p><strong>Better:</strong> {{ range $i, $c := . }}{{ if $i }}; {{ end }}{{ $c.Label }} {{ $c.Now }}, usually {{ $c.Usual }}{{ end }}.</p>{{ end }}
-    {{ with .Worse }}<p><strong>Worse:</strong> {{ range $i, $c := . }}{{ if $i }}; {{ end }}{{ $c.Label }} {{ $c.Now }}, usually {{ $c.Usual }}{{ end }}.</p>{{ end }}
+    {{ with .Better }}<p><strong>Better:</strong> {{ range $i, $c := . }}{{ if $i }}; {{ end }}{{ $c.Label }} {{ $c.Now }}, {{ $.Brief.Was }} {{ $c.Usual }}{{ end }}.</p>{{ end }}
+    {{ with .Worse }}<p><strong>Worse:</strong> {{ range $i, $c := . }}{{ if $i }}; {{ end }}{{ $c.Label }} {{ $c.Now }}, {{ $.Brief.Was }} {{ $c.Usual }}{{ end }}.</p>{{ end }}
     <table class="ad-table">
       <thead><tr><th scope="col">Figure</th><th scope="col">Now</th>{{ if not .NoComparison }}<th scope="col">Before</th>{{ end }}</tr></thead>
       <tbody>{{ range .Changes }}<tr>
@@ -29,7 +29,7 @@
         <td>{{ .Now }}</td>{{ if not $.Brief.NoComparison }}<td>{{ if .Usual }}{{ .Usual }}{{ else }}<span aria-label="not compared">–</span>{{ end }}</td>{{ end }}
       </tr>{{ end }}</tbody>
     </table>
-    {{ if not .NoComparison }}<p class="ad-lead">A figure is called better or worse only when it moved by at least a tenth and by more than the earlier days or weeks did.</p>{{ end }}
+    {{ if not .NoComparison }}<p class="ad-lead">A figure is called better or worse only when it moved by at least a tenth{{ with .Spread }} and {{ . }}{{ end }}.</p>{{ end }}
   </section>
   <section class="card">
     <h2>For tomorrow, {{ .TomorrowDate }}</h2>

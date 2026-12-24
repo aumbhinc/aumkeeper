@@ -22,7 +22,7 @@ The recent period is the last 28 whole days in the business's time zone, ending 
 
 | Kind | Speaks when |
 |---|---|
-| `sold-below-cost` | what customers paid, after discounts and refunds, was less than the captured cost |
+| `sold-below-cost` | what customers paid, after discounts, was less than the captured cost |
 | `priced-below-cost` | the price on file is at or under the cost, with stock to sell |
 | `thin-margin` | the product keeps less than half of what the store keeps overall (store: 20+ sales, every cost known) |
 | `missing-cost` | it sold for $20 or more and has no cost on file |
@@ -39,13 +39,19 @@ The recent period is the last 28 whole days in the business's time zone, ending 
 | `margin-fell` | the store's margin fell by 2 points or more |
 | `discounts-grew` | discounts rose by 2 points, to 3% of sales or more |
 | `break-even` | last month's gross profit didn't cover the expenses posted in the books |
-| `expense-rose` | an expense account was 20% and $50 over its three-month average |
+| `expense-rose` | an expense account was 20% and $50 over its average for the months, of the three before, that had a bill (at least two) |
 | `quiet-hour` | an hour earned under a third of the usual gross profit for an hour of staff time |
 | `waste` | recorded waste of a product cost $20 or more |
 | `overdue` | a customer has invoices past due |
 | `late-order` | a purchase order is past its expected date |
 
-Order quantity: sales a day × (delivery days + 14), less stock, open orders and draft orders. Delivery days are the last supplier's; without one, 7 is assumed and the page says so.
+Order quantity: sales a day × (delivery days + 14), less stock and open orders. A draft order isn't subtracted, because the supplier hasn't seen it; the page points to it. Delivery days are the last supplier's; without one, 7 is assumed and the page says so.
+
+**Goods only.** `sold-out`, `reorder`, `too-much-stock`, `not-selling`, `over-ordered` and `counted-short` need a stock number that means things on a shelf. A product counts as goods when a delivery was ever recorded for it, or when the business is retail or wholesale and the stock is under 1,000. Products sold by quote never do. When made-to-order dishes land (#1161), exclude them here by their own flag.
+
+**Per unit** figures come from the sales alone. A damaged return gives the money back but not the goods, so after returns neither the price nor the cost is a unit's.
+
+**Break-even** needs sales before the month and at least 10 days with sales in it. Income tax is left out.
 
 The thresholds are judgement calls, kept together at the top of `internal/advice/rules.go`. The amounts are in the business's own currency and aren't scaled for it: $20 and 20 rupees use the same number.
 

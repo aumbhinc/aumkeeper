@@ -21,6 +21,9 @@ type Totals struct {
 	RefundCents    int64
 	CollectedCents int64
 	StaffMinutes   int64
+	// Traded is set when the whole period had a sale, also after the time
+	// of day a running day is cut off at.
+	Traded bool
 }
 
 // Change is one line of the brief: a figure against what is usual.
@@ -58,7 +61,7 @@ const minUsualDays = 3
 func CompareDay(now Totals, before []Totals, money func(int64) string) []Change {
 	var usable []Totals
 	for _, t := range before {
-		if t.Orders > 0 {
+		if t.Traded {
 			usable = append(usable, t)
 		}
 	}
@@ -75,7 +78,7 @@ func CompareDay(now Totals, before []Totals, money func(int64) string) []Change 
 
 // ComparePeriods sets a whole period against the one before it.
 func ComparePeriods(now, before Totals, money func(int64) string) []Change {
-	return compare(now, []Totals{before}, before.Orders > 0, money)
+	return compare(now, []Totals{before}, before.Traded, money)
 }
 
 // NoComparison is why nothing in cs has an earlier figure, or "" when

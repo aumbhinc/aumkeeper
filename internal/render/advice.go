@@ -30,6 +30,8 @@ type BriefView struct {
 	Unavailable    bool
 	Spans          []BriefSpan
 	Period, Versus string
+	// Was introduces an earlier figure; Spread is the extra test a day has.
+	Was, Spread string
 	// NoComparison says why there are no earlier figures, when there are none.
 	NoComparison  string
 	Better, Worse []advice.Change

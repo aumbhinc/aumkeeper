@@ -129,6 +129,7 @@ func (h *AdviceHandler) brief(ctx context.Context, w http.ResponseWriter, r *htt
 	}
 	items := advice.Recommend(f)
 	v.Period, v.Changes, v.Advice = dateRange(b.From, b.To), b.Changes, len(items)
+	v.Was = "before"
 	switch span {
 	case advice.Week:
 		v.Versus = "the 7 days before"
@@ -136,6 +137,7 @@ func (h *AdviceHandler) brief(ctx context.Context, w http.ResponseWriter, r *htt
 		v.Versus = "the 4 weeks before"
 	default:
 		v.Versus = "the same weekday in the last 4 weeks, up to this time of day"
+		v.Was, v.Spread = "usually", "is outside everything those days did"
 	}
 	v.NoComparison = advice.NoComparison(b.Changes, span)
 	for _, c := range b.Changes {

@@ -20,13 +20,24 @@ func facts(ps ...Product) *Facts {
 
 // steady is a product no rule has anything to say about.
 func steady() Product {
-	return Product{ID: 1, Name: "Cola", PriceCents: 200, CostCents: 120, Stock: 60, DaysOnFile: 400,
+	return Product{ID: 1, Name: "Cola", Goods: true, PriceCents: 200, CostCents: 120, Stock: 60, DaysOnFile: 400,
 		Recent:   Sales{Units: 56, NetCents: 11200, CostCents: 6720, CostKnown: true},
 		Prior:    Sales{Units: 56, NetCents: 11200, CostCents: 6720, CostKnown: true},
 		LastSold: ago(1), LastReceived: ago(10)}
 }
 
-func with(change func(*Product)) Product { p := steady(); change(&p); return p }
+// with changes the steady product. A test that says nothing about returns
+// has none, so the sales alone are the net figures.
+func with(change func(*Product)) Product {
+	p := steady()
+	change(&p)
+	for _, s := range []*Sales{&p.Recent, &p.Prior} {
+		if s.SoldUnits == 0 {
+			s.SoldUnits, s.SoldNetCents, s.SoldCostCents = s.Units, s.NetCents, s.CostCents
+		}
+	}
+	return p
+}
 
 func only(t *testing.T, items []Item, kind string) Item {
 	t.Helper()
@@ -53,15 +64,15 @@ func TestProductRules(t *testing.T) {
 		urgency Urgency
 		says    []string
 	}{
-		{"sold-below-cost", with(func(p *Product) { p.Recent.NetCents = 5600 }), 1120, Now,
-			[]string{"$1.00 a unit", "cost you $1.20", "price on file, $2.00, is above cost"}},
+		{"sold-below-cost", with(func(p *Product) { p.Recent.NetCents, p.PriceCents = 5600, 100 }), 1120, Now,
+			[]string{"$1.00 a unit", "cost you $1.20"}},
 		{"priced-below-cost", with(func(p *Product) { p.PriceCents = 100 }), 0, Soon, []string{"price is $1.00", "$1.20"}},
 		// Store keeps 40%; this keeps 4%. Half of 40% is 20%: 120/0.8 = 150.
 		// 150-125 = 25 cents x 560 = $140. (125-120)x560/30 = 93.3 -> 94.
 		{"thin-margin", with(func(p *Product) {
 			p.Recent = Sales{Units: 560, NetCents: 70000, CostCents: 67200, CostKnown: true}
-			p.Prior, p.Stock = p.Recent, 600
-		}), 14000, Soon, []string{"You keep 4%", "you keep 40%", "$1.50", "at least 94 of the 560"}},
+			p.Prior, p.Stock, p.PriceCents = p.Recent, 600, 125
+		}), 14000, Soon, []string{"you keep 4%", "you keep 40%", "$1.50", "at least 94 of the 560"}},
 		{"missing-cost", with(func(p *Product) { p.CostCents, p.Recent.CostKnown, p.Recent.CostCents = 0, false, 0 }), 0, Soon, []string{"$112.00"}},
 		// 120 -> 150 cents: 30 x 56 = $16.80, under the least shown, so no estimate.
 		{"cost-rose", with(func(p *Product) {
@@ -115,16 +126,16 @@ func checkItem(t *testing.T, it Item) {
 // Two items about one product must not pull in opposite directions.
 func TestNoDiscountOnALoss(t *testing.T) {
 	got := Recommend(facts(with(func(p *Product) { p.Stock, p.Recent.NetCents = 300, 5600 })))
-	if len(got) != 2 || got[0].Kind != "sold-below-cost" || got[1].Kind != "too-much-stock" || strings.Contains(got[1].Do, "offer") {
+	if len(got) != 2 || got[0].Kind != "sold-below-cost" || got[1].Kind != "too-much-stock" || strings.Contains(got[1].Do, "offer") || strings.Contains(got[1].Do, "discount") {
 		t.Fatalf("%+v", got)
 	}
 }
 
 func TestOrderQuantitySubtractsWhatIsComing(t *testing.T) {
 	p := with(func(p *Product) { p.Stock, p.OnOrder, p.InDraftOrders, p.LeadDays = 4, 6, 2, 10 })
-	// 2 a day for 10 + 14 days is 48, less 4, 6 and 2.
+	// 2 a day for 10 + 14 days is 48, less 4 and 6. The draft was never sent.
 	it := only(t, Recommend(facts(p)), "reorder")
-	if !strings.Contains(it.Do, "36 units") || !strings.Contains(it.Why, "delivery time on file is 10 days") {
+	if !strings.Contains(it.Do, "38 units. That is about $45.60 at the cost on file. You have 2 units in a draft order that hasn't been sent") || !strings.Contains(it.Why, "delivery time on file is 10 days") {
 		t.Fatalf("%q / %q", it.Do, it.Why)
 	}
 	p.OnOrder = 100
@@ -184,7 +195,7 @@ func TestBusinessRules(t *testing.T) {
 	f := facts()
 	f.Recent.CostCents, f.Recent.DiscountCents = 650_000, 60_000 // 40% -> 35%, 0% -> 6%
 	f.Books = &Books{Month: time.Date(2026, 11, 1, 0, 0, 0, 0, time.UTC), OperatingCents: 500_000,
-		SalesCents: 1_000_000, GrossCents: 400_000, GrossKnown: true,
+		SalesCents: 1_000_000, GrossCents: 400_000, GrossKnown: true, SoldBefore: true, DaysWithSales: 25,
 		Accounts: []Account{{ID: 9, Name: "Electricity", Cents: 90_000, AvgCents: 60_000, Months: 3},
 			{ID: 8, Name: "Insurance", Cents: 90_000, AvgCents: 10_000, Months: 1}}}
 	f.Debtors = []Debtor{{ID: 4, Name: "Rosa Diaz", Invoices: 2, OverdueCents: 30_000, OldestDays: 12}, {ID: 5, Name: "Small", Invoices: 1, OverdueCents: 100, OldestDays: 1}}
@@ -200,7 +211,7 @@ func TestBusinessRules(t *testing.T) {
 		if c, ok := want[it.Kind]; !ok || it.BenefitCents != c {
 			t.Errorf("%s: %d, want %d", it.Kind, it.BenefitCents, c)
 		}
-		if it.Kind == "break-even" && !strings.Contains(it.Why, "need sales of $12,500.00") {
+		if it.Kind == "break-even" && (!strings.Contains(it.Why, "need sales of $12,500.00") || !strings.Contains(it.Do, "$500.00 on each day you open")) {
 			t.Errorf("break-even: %q", it.Why)
 		}
 		checkItem(t, it)
@@ -241,7 +252,7 @@ func TestQuietHours(t *testing.T) {
 func TestCompareDay(t *testing.T) {
 	money := currency.For("USD").Cents
 	day := func(net, orders int64) Totals {
-		return Totals{Period: Period{NetCents: net, CostCents: net / 2, CostKnown: true, Orders: orders}, CollectedCents: net}
+		return Totals{Period: Period{NetCents: net, CostCents: net / 2, CostKnown: true, Orders: orders}, CollectedCents: net, Traded: orders > 0}
 	}
 	before := []Totals{day(10000, 10), day(12000, 12), day(8000, 8), day(0, 0)} // the closed day is left out
 	state := func(cs []Change, label string) Change {
@@ -301,5 +312,77 @@ func TestNextSteps(t *testing.T) {
 	want := "Nobody is on the schedule for Wednesday. You usually sell about $500.00 that day.|Get 3 online orders ready.|Have someone ready to receive 1 delivery, and record what arrives.|A. Do a.|Expect payment: 1 invoice is due, worth $10.00.|Finish 2 tasks due that day."
 	if s := strings.Join(all, "|"); s != want {
 		t.Fatalf("got  %s\nwant %s", s, want)
+	}
+}
+
+// The cases an independent review proved wrong before release (#1468).
+func TestReviewedCases(t *testing.T) {
+	kinds := func(p Product) map[string]Item {
+		out := map[string]Item{}
+		for _, it := range Recommend(facts(p)) {
+			out[it.Kind] = it
+		}
+		return out
+	}
+	// 10 mugs at $10 that cost $6; 5 came back damaged, so their cost stays.
+	mug := with(func(p *Product) {
+		p.PriceCents, p.CostCents, p.Stock = 1000, 600, 20
+		p.Recent = Sales{Units: 5, ReturnedUnits: 5, NetCents: 5000, CostCents: 6000, CostKnown: true, SoldUnits: 10, SoldNetCents: 10000, SoldCostCents: 6000}
+		p.Prior = p.Recent
+	})
+	if got := kinds(mug); got["sold-below-cost"].Kind != "" || got["thin-margin"].Kind != "" || got["many-returns"].Kind == "" {
+		t.Errorf("damaged returns: %+v", got)
+	}
+	// Sold at $5 against $6, and the price is $9 now: no cause is invented.
+	it := kinds(with(func(p *Product) {
+		p.PriceCents, p.CostCents = 900, 600
+		p.Recent.NetCents, p.Recent.CostCents = 28000, 33600
+	}))["sold-below-cost"]
+	if it.Urgency != Soon || !strings.Contains(it.Do, "nothing more to do") || strings.Contains(it.Do, "Raise") || !strings.Contains(it.Benefit, "lost") {
+		t.Errorf("fixed price: %+v", it)
+	}
+	// 12-packs at $60 with a $10 shelf price: never suggest less than $10.
+	it = kinds(with(func(p *Product) {
+		p.PriceCents, p.CostCents = 1000, 490
+		p.Recent = Sales{Units: 120, NetCents: 60000, CostCents: 58800, CostKnown: true}
+	}))["thin-margin"]
+	if it.Kind == "" || !strings.HasPrefix(it.Do, "Leave the price") || it.Benefit != "" {
+		t.Errorf("packs: %+v", it)
+	}
+	// A dish or a service has a stock number that means nothing.
+	for name, p := range map[string]Product{
+		"none left":   with(func(p *Product) { p.Goods, p.Stock = false, 0 }),
+		"a big count": with(func(p *Product) { p.Goods, p.Stock, p.CountedShort = false, 9999, 135 }),
+	} {
+		if got := kinds(p); len(got) != 0 {
+			t.Errorf("not goods, %s: %+v", name, got)
+		}
+	}
+	// The newest delivery names nobody and was cheaper than both.
+	if got := kinds(with(func(p *Product) {
+		p.Recent = Sales{Units: 560, NetCents: 112000, CostCents: 67200, CostKnown: true}
+		p.Prior, p.Stock = p.Recent, 600
+		p.Purchases = []Purchase{{0, "", 90, ago(1)}, {1, "Acme", 120, ago(5)}, {2, "Best", 100, ago(50)}}
+	})); got["cheaper-supplier"].Kind != "" {
+		t.Errorf("unnamed supplier: %+v", got)
+	}
+	// A first month, or one with few days of sales, isn't judged.
+	b := Books{Month: ago(40), OperatingCents: 500_000, SalesCents: 100_000, GrossCents: 40_000, GrossKnown: true, SoldBefore: true, DaysWithSales: 25}
+	for i, change := range []func(*Books){func(b *Books) { b.SoldBefore = false }, func(b *Books) { b.DaysWithSales = 9 }} {
+		c := b
+		change(&c)
+		f := facts()
+		f.Books = &c
+		if got := Recommend(f); len(got) != 0 {
+			t.Errorf("partial month %d: %+v", i, got)
+		}
+	}
+	// At 8 AM the last four Wednesdays had no sale yet either. That is a
+	// fair comparison, not a missing one.
+	money := currency.For("USD").Cents
+	quiet := Totals{Traded: true, Period: Period{CostKnown: true}}
+	cs := CompareDay(Totals{Period: Period{CostKnown: true}}, []Totals{quiet, quiet, quiet, quiet}, money)
+	if NoComparison(cs, Day) != "" || cs[0].State != "steady" {
+		t.Errorf("a slow morning: %+v", cs[0])
 	}
 }
