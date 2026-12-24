@@ -22,6 +22,7 @@ type PickupWorkflow struct {
 	FailedMail                             int // customer emails that need a person
 	PreparingAt, ReadyAt                   *time.Time
 	PlacedAt                               time.Time
+	Times                                  PickupTimes // of an open order
 	CollectedAt                            *time.Time
 	// Version is what the page sends back with an action (#524).
 	Version       int
@@ -31,6 +32,10 @@ type PickupWorkflow struct {
 	// CancelsAt is when the order is cancelled by itself if nobody acts;
 	// nil when it isn't (#1556).
 	CancelsAt *time.Time
+	// Items is what to make or pack, such as "2 × Chicken meal (3 pc)".
+	Items []string
+	// Note is what the customer asked for, such as "No onions".
+	Note string
 }
 
 type PickupNotice struct {
@@ -70,7 +75,7 @@ func (r *PickupWorkflowRepository) Queue(ctx context.Context, workspaceID int) (
 			        WHERE n.order_id = o.id AND n.status = 'failed' AND n.event <> 'store_received')::int AS failed_mail,
 			       p.preparing_at, p.ready_at, p.collected_at, COALESCE(p.checkout_email, '') AS checkout_email, p.pickup_details,
 			       COALESCE(p.version, 0) AS version, p.estimate_at, COALESCE(p.decline_reason, '') AS decline_reason, p.unpaid_handoff_cents,
-			       o.created_at,
+			       o.created_at, COALESCE(o.notes, '') AS notes,
 			       r.accept_hours, r.hold_booked, r.collect_days, s.slot_end,
 			       (SELECT min(n.created_at) FROM pickup_notifications n WHERE n.order_id = o.id AND n.event = 'collect_reminder') AS reminded_at,
 			       o.status = 'open' AS active,
@@ -87,6 +92,10 @@ func (r *PickupWorkflowRepository) Queue(ctx context.Context, workspaceID int) (
 		)
 		SELECT id, number, invoice_id, task_id, customer, stage, due, can_notify, notice, failed_mail, preparing_at, ready_at, collected_at, checkout_email, pickup_details,
 		       version, estimate_at, decline_reason, unpaid_handoff_cents, created_at,
+		       -- The size, unless the line's own name already ends with it.
+		       ARRAY(SELECT i.quantity || ' × ' || i.name || CASE WHEN p.variant <> '' AND right(lower(i.name), length(p.variant) + 1) <> ' ' || lower(p.variant)
+		                    AND right(i.name, length(p.variant) + 2) <> '(' || p.variant || ')' THEN ' (' || p.variant || ')' ELSE '' END
+		             FROM order_items i JOIN products p ON p.id = i.product_id WHERE i.order_id = pickups.id ORDER BY i.id) AS items, notes,
 		       accept_hours, hold_booked, collect_days, slot_end, reminded_at
 		FROM pickups WHERE position <= CASE WHEN active THEN 200 ELSE 20 END
 		ORDER BY active DESC, position
@@ -98,15 +107,17 @@ func (r *PickupWorkflowRepository) Queue(ctx context.Context, workspaceID int) (
 	var queue []PickupWorkflow
 	for rows.Next() {
 		var row PickupWorkflow
+		var notes string
 		var hours, days *int
 		var hold *bool
 		var slotEnd, reminded *time.Time
 		if err := rows.Scan(&row.OrderID, &row.Number, &row.InvoiceID, &row.TaskID, &row.Customer, &row.Stage,
 			&row.Due, &row.CanNotify, &row.Notice, &row.FailedMail, &row.PreparingAt, &row.ReadyAt, &row.CollectedAt, &row.CheckoutEmail, &row.Details,
-			&row.Version, &row.EstimateAt, &row.DeclineReason, &row.UnpaidCents, &row.PlacedAt,
+			&row.Version, &row.EstimateAt, &row.DeclineReason, &row.UnpaidCents, &row.PlacedAt, &row.Items, &notes,
 			&hours, &hold, &days, &slotEnd, &reminded); err != nil {
 			return nil, err
 		}
+		row.Note = domain.CustomerNote(notes)
 		if hours != nil && hold != nil && days != nil && row.InvoiceID == 0 {
 			rules := domain.PickupRules{AcceptHours: *hours, HoldBooked: *hold, CollectDays: *days}
 			switch {
@@ -121,7 +132,10 @@ func (r *PickupWorkflowRepository) Queue(ctx context.Context, workspaceID int) (
 		}
 		queue = append(queue, row)
 	}
-	return queue, rows.Err()
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return queue, r.addPickupTimes(ctx, workspaceID, queue)
 }
 
 // Apply reserves the one "ready" email for an order (action "notify"),

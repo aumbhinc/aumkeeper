@@ -2,6 +2,7 @@ package main
 
 import (
 	"context"
+	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -212,4 +213,74 @@ func TestFirstSaleTour(t *testing.T) {
 	has("restaurant owner", body, title, "0 of 3", "Add your first menu item", "how many you can make today", "Ring up an order", `href="/addproduct?next=order"`)
 	lacks("restaurant owner", body, "Add your first product")
 	has("retail owner", view(bob), "Add your first product")
+
+	// #1328: the onboarding photo leaves a draft, then an active product with
+	// no stock. Neither can be sold at the counter, so neither ticks step 1;
+	// the unstocked one sends the tour and the first-sale card to its stock
+	// form instead of to New sale.
+	erin := newAccount(t, ctx, pool, "erin@example.com")
+	erin.Role = domain.RoleOwner
+	mug, err := products.CreateProduct(ctx, domain.Product{WorkspaceID: erin.Workspace.ID, SKU: "MUG", Name: "Mug", Price: 12, Status: domain.ProductStatusDraft})
+	if err != nil {
+		t.Fatal(err)
+	}
+	body = view(erin)
+	// The staff scorecard on the same page also says "0 of 3", so name the
+	// tour's own count: a draft must not tick step 1.
+	card := func(body string) string {
+		t.Helper()
+		_, rest, ok := strings.Cut(body, `aria-labelledby="first-sale"`)
+		if !ok {
+			t.Fatal("no first-sale card")
+		}
+		section, _, _ := strings.Cut(rest, "</section>")
+		return section
+	}
+	reviewHref := fmt.Sprintf(`href="/start/review?id=%d"`, mug.ID)
+	has("draft only", body, title, "First sale tour · 0 of 3", "Check your product and go online")
+	has("draft only first-sale card", card(body), reviewHref, "Check your product and go online")
+	lacks("draft only first-sale card", card(body), `href="/addorder"`)
+	lacks("draft only", body, "Add stock for your product")
+	if _, err := pool.Exec(ctx, `UPDATE products SET status = 'active' WHERE id = $1 AND workspace_id = $2`, mug.ID, erin.Workspace.ID); err != nil {
+		t.Fatal(err)
+	}
+	stockHref := fmt.Sprintf(`href="/products/%d#stock"`, mug.ID)
+	body = view(erin)
+	has("unstocked product", body, title, "First sale tour · 0 of 3", "Add stock for your product", stockHref)
+	if strings.Count(body, stockHref) < 2 {
+		t.Errorf("unstocked product: tour and first-sale card should both link to the stock form")
+	}
+	// Bob's business can't see Erin's product.
+	lacks("bob after erin's product", view(bob), "Add stock for your product", stockHref)
+	if _, err := products.AdjustStock(ctx, erin.Workspace.ID, mug.ID, services.StockChange{Reason: domain.StockReceived, Quantity: 5}, erin.User); err != nil {
+		t.Fatal(err)
+	}
+	body = view(erin)
+	has("stocked product", body, "1 of 3", "Ring up a sale", `href="/addorder"`)
+	lacks("stocked product", body, "Add stock for your product")
+
+	// #1329: a draft with an age limit is sold in the store only, so the
+	// tour doesn't send its owner to the Go online review, which would always
+	// refuse it. An older draft without a limit is still offered.
+	finn := newAccount(t, ctx, pool, "finn@example.com")
+	finn.Role = domain.RoleOwner
+	gum, err := products.CreateProduct(ctx, domain.Product{WorkspaceID: finn.Workspace.ID, SKU: "GUM", Name: "Gum", Price: 2, Status: domain.ProductStatusDraft})
+	if err != nil {
+		t.Fatal(err)
+	}
+	cigs, err := products.CreateProduct(ctx, domain.Product{WorkspaceID: finn.Workspace.ID, SKU: "CIG", Name: "Cigarettes", Price: 9.5, Status: domain.ProductStatusDraft})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := pool.Exec(ctx, `UPDATE products SET min_age = 21 WHERE id = $1 AND workspace_id = $2`, cigs.ID, finn.Workspace.ID); err != nil {
+		t.Fatal(err)
+	}
+	body = view(finn)
+	has("21+ draft and a plain draft", card(body), fmt.Sprintf(`href="/start/review?id=%d"`, gum.ID))
+	lacks("21+ draft and a plain draft", body, fmt.Sprintf(`href="/start/review?id=%d"`, cigs.ID))
+	if _, err := pool.Exec(ctx, `UPDATE products SET min_age = 18 WHERE id = $1 AND workspace_id = $2`, gum.ID, finn.Workspace.ID); err != nil {
+		t.Fatal(err)
+	}
+	body = view(finn)
+	lacks("age-limited drafts only", body, "/start/review?id=", "Check your product and go online")
 }

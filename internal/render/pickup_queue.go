@@ -14,6 +14,8 @@ type PickupQueueRow struct {
 	Code, Customer, Due, Stage, Status, Notice string
 	PreparingAt, ReadyAt, CollectedAt          string
 	NextAction, NextLabel                      string
+	PickupTime                                 string // what the customer booked, on an open order (#531)
+	NoShowFrom                                 string // when a ready order can be marked a no-show, until then (#530)
 	CanNotify, CanResend, Outstanding          bool
 	// Unattended is true when a new order has waited past the escalation threshold (#529).
 	Unattended bool
@@ -29,4 +31,8 @@ type PickupQueueRow struct {
 	// DueCents is the balance the page shows; "Paid, hand over" sends it
 	// back so a payment is taken only for that amount (#1262).
 	DueCents int64
+	// Items is what to make or pack.
+	Items []string
+	// Note is what the customer asked for.
+	Note string
 }

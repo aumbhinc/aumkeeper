@@ -39,6 +39,7 @@ type StorefrontReadiness struct {
 	Checks   []StorefrontCheck
 	Warnings []PriceWarning
 	Live     bool
+	Currency string // of the warnings' prices
 }
 
 // Required returns how many required checks are done, of how many.
@@ -93,10 +94,12 @@ func LoadStorefrontReadiness(ctx context.Context, db CommerceDB, workspaceID int
 		return StorefrontReadiness{}, err
 	}
 	var forSale, inStock int
+	var code string
 	if err := db.QueryRow(ctx, `
-		SELECT count(*), count(*) FILTER (WHERE stock_quantity > 0) FROM products
+		SELECT count(*), count(*) FILTER (WHERE stock_quantity > 0),
+			(SELECT currency FROM workspaces WHERE id=$1) FROM products
 		WHERE workspace_id=$1 AND online_published AND status='active' AND online_price IS NOT NULL
-	`, workspaceID).Scan(&forSale, &inStock); err != nil {
+	`, workspaceID).Scan(&forSale, &inStock, &code); err != nil {
 		return StorefrontReadiness{}, err
 	}
 	hours := false
@@ -107,7 +110,7 @@ func LoadStorefrontReadiness(ctx context.Context, db CommerceDB, workspaceID int
 		}
 		hours = len(sched.Hours) > 0
 	}
-	r := StorefrontReadiness{Live: s.Enabled}
+	r := StorefrontReadiness{Live: s.Enabled, Currency: code}
 	r.Checks = []StorefrontCheck{
 		{Key: "name", Label: "Store name and web address", Hint: "Name your store and pick its web address.",
 			Href: "/online-store#store-details", Done: exists && s.Slug != "" && s.DisplayName != "", Required: true},

@@ -67,6 +67,7 @@ type PickupMail struct {
 	Event, Recipient                           string
 	OrderStatus, Stage                         string
 	StoreName, StoreReplyTo, Slug              string
+	Currency                                   string // the business's, for the amounts
 	CustomerName, CustomerPhone, Notes         string
 	CheckoutEmail                              string
 	// Expired is true when the store did not confirm the order in time (#527).
@@ -242,7 +243,7 @@ func loadPickupMail(ctx context.Context, db pickupStatusDB, id int) (PickupMail,
 		       COALESCE(c.phone_number, ''), COALESCE(o.notes, ''), COALESCE(p.checkout_email, ''),
 		       COALESCE(ROUND(o.tax * 100)::bigint, 0), COALESCE(ROUND(o.total * 100)::bigint, 0), p.pickup_details,
 		       COALESCE(p.expired_by_system_at IS NOT NULL, false),
-		       COALESCE(p.expired_by_system_at IS NOT NULL AND p.ready_at IS NOT NULL, false), COALESCE(w.time_zone, '')
+		       COALESCE(p.expired_by_system_at IS NOT NULL AND p.ready_at IS NOT NULL, false), COALESCE(w.time_zone, ''), w.currency
 		FROM pickup_notifications n
 		JOIN workspaces w ON w.id = n.workspace_id
 		LEFT JOIN orders o ON o.id = n.order_id AND o.workspace_id = n.workspace_id
@@ -252,7 +253,7 @@ func loadPickupMail(ctx context.Context, db pickupStatusDB, id int) (PickupMail,
 		WHERE n.id = $1 AND (n.order_id IS NULL OR o.id IS NOT NULL)
 	`, id).Scan(&m.ID, &m.WorkspaceID, &m.OrderID, &m.InquiryID, &m.Attempts, &m.Event, &m.Recipient,
 		&m.Number, &m.OrderStatus, &m.Stage, &m.StoreName, &m.StoreReplyTo, &m.Slug,
-		&m.CustomerName, &m.CustomerPhone, &m.Notes, &m.CheckoutEmail, &m.TaxCents, &m.TotalCents, &m.Pickup, &m.Expired, &m.Uncollected, &zone)
+		&m.CustomerName, &m.CustomerPhone, &m.Notes, &m.CheckoutEmail, &m.TaxCents, &m.TotalCents, &m.Pickup, &m.Expired, &m.Uncollected, &zone, &m.Currency)
 	if err != nil {
 		return m, fmt.Errorf("load pickup email %d: %w", id, err)
 	}

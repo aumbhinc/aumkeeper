@@ -94,7 +94,7 @@ func StoreSessions(store *services.StoreService, secure bool, next http.Handler)
 			return
 		case err != nil:
 			log.Println("❌ store session lookup:", err)
-			serviceUnavailable(w)
+			serviceUnavailable(w, r)
 			return
 		}
 		if !storeAllowed(r) {

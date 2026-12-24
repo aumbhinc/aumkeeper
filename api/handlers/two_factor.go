@@ -45,7 +45,7 @@ func (h *OnboardingHandler) secondFactor(w http.ResponseWriter, r *http.Request,
 	if _, _, err := h.TwoFactor.Pending(r.Context(), c.Value); err != nil {
 		if !errors.Is(err, services.ErrNotSignedIn) {
 			log.Println("❌ two-factor session lookup:", err)
-			serviceUnavailable(w)
+			serviceUnavailable(w, r)
 			return
 		}
 		// Not waiting for a code: signed in already, or not at all.
@@ -73,7 +73,7 @@ func (h *OnboardingHandler) secondFactor(w http.ResponseWriter, r *http.Request,
 			status = http.StatusUnprocessableEntity
 		default:
 			log.Println("❌ two-factor check:", err)
-			serviceUnavailable(w)
+			serviceUnavailable(w, r)
 			return
 		}
 	}
@@ -191,7 +191,7 @@ func (h *TwoFactorHandler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			return
 		default:
 			log.Println("❌ two-factor settings:", err)
-			serviceUnavailable(w)
+			serviceUnavailable(w, r)
 			return
 		}
 	} else if r.Method != http.MethodGet && r.Method != http.MethodHead {
@@ -205,7 +205,7 @@ func (h *TwoFactorHandler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	st, err := h.Service.Status(ctx, acct.User.ID, acct.User.Email)
 	if err != nil {
 		log.Println("❌ two-factor status:", err)
-		serviceUnavailable(w)
+		serviceUnavailable(w, r)
 		return
 	}
 	view.Enabled, view.CodesLeft = st.Enabled, st.CodesLeft

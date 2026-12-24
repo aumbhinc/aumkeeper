@@ -91,6 +91,19 @@ func TestAddStaffWithOnlyAName(t *testing.T) {
 	}
 
 	// The Staff page lists what to add later. Pay only for owners and admins.
+	// The header actions are hidden on a phone, so the bottom bar carries
+	// "Add several", for those who may manage the team.
+	phoneBar := func(acct domain.Account) string {
+		_, bar, _ := strings.Cut(do(acct, http.MethodGet, "/staffs", nil).Body.String(), `<nav class="toolbar"`)
+		bar, _, _ = strings.Cut(bar, "</nav>")
+		return bar
+	}
+	if bar := phoneBar(owner); !strings.Contains(bar, `href="/staffs/import">Add several</a>`) {
+		t.Errorf("phone bar lacks Add several: %q", bar)
+	}
+	if bar := phoneBar(member); !strings.Contains(bar, "Add staff") || strings.Contains(bar, "/staffs/import") {
+		t.Errorf("a member's phone bar: %q", bar)
+	}
 	list := do(owner, http.MethodGet, "/staffs", nil).Body.String()
 	for _, want := range []string{"3 people have details to add", "Add a phone number", "Set their wage",
 		fmt.Sprintf(`href="/staffs/%d/edit#phoneNumber"`, maria)} {

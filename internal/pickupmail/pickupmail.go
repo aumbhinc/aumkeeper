@@ -17,6 +17,7 @@ import (
 	"time"
 	"unicode"
 
+	"aumkeeper/internal/currency"
 	"aumkeeper/internal/domain"
 	"aumkeeper/internal/mail"
 	"aumkeeper/internal/repository"
@@ -68,8 +69,6 @@ func plain(s string) string {
 	}, s)
 }
 
-func money(cents int64) string { return fmt.Sprintf("$%d.%02d", cents/100, cents%100) }
-
 // Compose writes the email, or reports that it no longer applies. statusURL
 // is the customer's private order link, known only to the request that
 // created it; later attempts point to the link recovery page instead.
@@ -77,6 +76,7 @@ func Compose(m repository.PickupMail, baseURL, statusURL string) (mail.Message, 
 	code := domain.Order{Number: m.Number}.Code()
 	base := strings.TrimRight(baseURL, "/")
 	cancelled := m.OrderStatus == domain.OrderStatusCancelled
+	money := currency.For(m.Currency).Plain
 	var lines strings.Builder
 	for _, it := range m.Lines {
 		fmt.Fprintf(&lines, "%d × %s: %s\n", it.Quantity, it.Name, money(it.TotalCents))
@@ -328,13 +328,21 @@ func (s *Sender) RunOnce(ctx context.Context) (int, error) {
 	if batch <= 0 {
 		batch = 25
 	}
-	due, err := repository.ClaimDuePickupMail(ctx, s.DB, s.now(), batch)
-	if err != nil {
-		return 0, err
-	}
+	// One email is claimed at a time. A claimed email whose sender stops (a
+	// deploy, a crash) is never sent again, so claiming a whole batch would
+	// lose the ones not started yet. Once ctx ends nothing more is claimed.
 	accepted := 0
-	for _, m := range due {
-		if Deliver(ctx, s.DB, s.Mail, s.BaseURL, m, "", s.now).Status == repository.PickupMailAccepted {
+	for i := 0; i < batch && ctx.Err() == nil; i++ {
+		claimCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), SendTimeout)
+		due, err := repository.ClaimDuePickupMail(claimCtx, s.DB, s.now(), 1)
+		cancel()
+		if err != nil {
+			return accepted, err
+		}
+		if len(due) == 0 {
+			break
+		}
+		if Deliver(ctx, s.DB, s.Mail, s.BaseURL, due[0], "", s.now).Status == repository.PickupMailAccepted {
 			accepted++
 		}
 	}
@@ -368,10 +376,8 @@ func (s *Sender) Run(ctx context.Context, first, interval time.Duration) {
 // email, or "" when the customer left none (#1302). Only the store's email
 // carries it: the customer's own confirmation repeats nothing a visitor typed.
 func customerNoteLine(notes string) string {
-	for _, line := range strings.Split(notes, "\n") {
-		if note, ok := strings.CutPrefix(line, "Customer note: "); ok && note != "" {
-			return "Note from the customer: " + plain(note) + "\n"
-		}
+	if note := domain.CustomerNote(notes); note != "" {
+		return "Note from the customer: " + plain(note) + "\n"
 	}
 	return ""
 }

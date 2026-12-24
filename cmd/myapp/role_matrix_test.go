@@ -170,6 +170,7 @@ func TestRoleMatrix(t *testing.T) {
 	reads := []struct{ path, owner, admin, member string }{
 		{"/ledger", ok, ok, forbidden},
 		{"/ledger?format=csv&" + period, ok, ok, forbidden},
+		{"/ledger/trial-balance", ok, ok, forbidden},
 		{"/payroll", ok, ok, forbidden},
 		{"/timesheet", ok, ok, ok}, // hours only, no pay
 		{"/timesheet?format=csv", ok, ok, ok},

@@ -35,6 +35,7 @@ type PickupStatus struct {
 	DueCents   int64
 	TotalCents int64
 	Lines      []PickupStatusLine
+	Times      PickupTimes // of an open order
 	// EstimateAt is when the store said an accepted order is ready.
 	EstimateAt *time.Time
 	// DeclineReason is why the store declined, if it did.
@@ -162,7 +163,12 @@ func PickupStatusByToken(ctx context.Context, db pickupStatusDB, workspaceID int
 		}
 		s.Lines = append(s.Lines, line)
 	}
-	return s, rows.Err()
+	if err := rows.Err(); err != nil {
+		return s, err
+	}
+	times, err := PickupTimesFor(ctx, db, workspaceID, []int{s.OrderID})
+	s.Times = times[s.OrderID]
+	return s, err
 }
 
 // FindPickupForRecovery matches an order number and the email typed at

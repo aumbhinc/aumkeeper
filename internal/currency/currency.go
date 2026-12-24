@@ -93,7 +93,7 @@ func LookupCountry(code string) (Country, bool) {
 func OfferedCountries() []Country {
 	var out []Country
 	for _, c := range countries {
-		if c.Offered {
+		if Offered(c.Code) {
 			out = append(out, c)
 		}
 	}
@@ -144,6 +144,25 @@ func (c Currency) Cents(hundredths int64) string {
 	}
 	return b.String()
 }
+
+// Plain writes an amount held in hundredths for the store pages, order
+// messages and notes that wrote dollars without separators before #1333.
+// US dollars keep that form, "$1234.50", so nothing a US business or its
+// customers read has changed; every other currency is written by Cents.
+func (c Currency) Plain(hundredths int64) string {
+	if c.Code != DefaultCode {
+		return c.Cents(hundredths)
+	}
+	sign, n := "", uint64(hundredths)
+	if hundredths < 0 {
+		sign, n = "-", -n
+	}
+	frac := strconv.FormatUint(n%100, 10)
+	return sign + c.Symbol + strconv.FormatUint(n/100, 10) + "." + strings.Repeat("0", 2-len(frac)) + frac
+}
+
+// PlainAmount is Plain for an amount such as 1234.5.
+func (c Currency) PlainAmount(v float64) string { return c.Plain(int64(math.Round(v * 100))) }
 
 // group puts thousands (or lakh) separators into a run of digits.
 func (c Currency) group(digits string) string {
