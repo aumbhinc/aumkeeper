@@ -142,6 +142,11 @@ func (s *PayrollService) Preview(ctx context.Context, workspaceID int, start tim
 		}
 		seen[st.ID] = true
 		line := payLine(st, t != nil, durHours(t, false), durHours(t, true), weeks)
+		// Salaried pay is per period, not by time worked. Say so for someone
+		// no longer active; how to prorate is not decided.
+		if st.Status != "active" && line.PayType == domain.PaySalaried && line.Gross > 0 {
+			line.Note = "Inactive, but this is pay for the full period. Check it before marking paid."
+		}
 		totalCents += int64(math.Round(line.Gross * 100))
 		p.Run.Lines = append(p.Run.Lines, line)
 	}
