@@ -181,6 +181,72 @@ func TestCountryAndCurrencyChoice(t *testing.T) {
 		t.Fatalf("refused change still changed the business: %+v", got)
 	}
 
+	// Prices alone don't trap a business: its owner enters each one again
+	// (#1530). Nothing changes before the approval.
+	shop := signIn("shop-owner@example.test")
+	must("shop setup", send(http.MethodPost, "/onboarding", url.Values{"quick": {"1"}, "businessName": {"Garland Fashion"}, "timeZone": {"America/Chicago"}}, shop), http.StatusSeeOther)
+	shopID, _ := workspace("shop-owner@example.test")
+	var shawl, ring int
+	if err := pool.QueryRow(ctx, `INSERT INTO products (workspace_id, sku, name, price, online_price, cost, online_published, stock_quantity)
+		VALUES ($1, 'S1', 'Silk shawl', 25, 25, 10, TRUE, 7) RETURNING id`, shopID).Scan(&shawl); err != nil {
+		t.Fatal(err)
+	}
+	if err := pool.QueryRow(ctx, `INSERT INTO products (workspace_id, sku, name, price, online_published)
+		VALUES ($1, 'R1', 'Ring', 30, TRUE) RETURNING id`, shopID).Scan(&ring); err != nil {
+		t.Fatal(err)
+	}
+	if rec := send(http.MethodPost, "/data/country", url.Values{"country": {"NP"}}, shop); rec.Header().Get("Location") != handlers.RepricePath+"?country=NP" {
+		t.Fatalf("priced business: %d %q, want the page to enter prices", rec.Code, rec.Header().Get("Location"))
+	}
+	list := send(http.MethodGet, handlers.RepricePath+"?country=NP", nil, shop)
+	must("reprice page", list, http.StatusOK, "was $25.00", "was $10.00", "was $30.00")
+	if strings.Contains(list.Body.String(), `value="25`) {
+		t.Fatal("an old price is filled in for the new one")
+	}
+	_, after, _ := strings.Cut(list.Body.String(), `name="version" value="`)
+	version, _, _ := strings.Cut(after, `"`)
+	price, cost := "price-"+itoa(shawl), "cost-"+itoa(shawl)
+	answer := url.Values{"country": {"NP"}, "version": {version}, price: {"$25"}, "approve": {"1"}}
+	unchanged := func(what string) {
+		t.Helper()
+		var p, c float64
+		_, ws := workspace("shop-owner@example.test")
+		if err := pool.QueryRow(ctx, `SELECT price::float8, cost::float8 FROM products WHERE id = $1`, shawl).Scan(&p, &c); err != nil || p != 25 || c != 10 || ws.currency != "USD" {
+			t.Fatalf("%s changed something: %v %v %+v %v", what, p, c, ws, err)
+		}
+	}
+	must("dollars typed", send(http.MethodPost, handlers.RepricePath, answer, shop), http.StatusUnprocessableEntity, "not $")
+	unchanged("a refused amount")
+	answer.Set(price, "Rs 2,500.50")
+	must("a product left out", send(http.MethodPost, handlers.RepricePath, answer, shop), http.StatusUnprocessableEntity, "Some products have no new price")
+	unchanged("a missing price")
+	answer.Set("drafts", "1")
+	answer.Set(cost, "10")
+	answer.Del("approve")
+	must("review", send(http.MethodPost, handlers.RepricePath, answer, shop), http.StatusOK, "Rs 2,500.50", "same number as before", "Made drafts until you price them:")
+	unchanged("the review")
+	answer.Set("approve", "1")
+	if _, err := pool.Exec(ctx, `UPDATE products SET price = 31 WHERE id = $1`, ring); err != nil {
+		t.Fatal(err)
+	}
+	must("a price edited meanwhile", send(http.MethodPost, handlers.RepricePath, answer, shop), http.StatusUnprocessableEntity, "since you opened this page")
+	unchanged("an old list")
+	if _, err := pool.Exec(ctx, `UPDATE products SET price = 30 WHERE id = $1`, ring); err != nil {
+		t.Fatal(err)
+	}
+	must("a US business's prices from another account", send(http.MethodGet, handlers.RepricePath+"?country=NP", nil, us), http.StatusSeeOther)
+	if rec := send(http.MethodPost, handlers.RepricePath, answer, shop); rec.Header().Get("Location") != "/data?saved=currency" {
+		t.Fatalf("approve: %d %q", rec.Code, rec.Header().Get("Location"))
+	}
+	if _, got := workspace("shop-owner@example.test"); got != (saved{"NP", "NPR", "Asia/Kathmandu", "", 0}) {
+		t.Fatalf("repriced business: %+v", got)
+	}
+	var row string
+	if err := pool.QueryRow(ctx, `SELECT string_agg(concat_ws(' ', sku, price, COALESCE(online_price::text, '-'), cost, status, online_published, stock_quantity), '; ' ORDER BY sku)
+		FROM products WHERE workspace_id = $1`, shopID).Scan(&row); err != nil || row != "R1 0.00 - 0.00 draft f 0; S1 2500.50 2500.50 10.00 active t 7" {
+		t.Fatalf("products after the move: %q, %v", row, err)
+	}
+
 	// Only the owner, and only their own business.
 	if _, err := pool.Exec(ctx, `UPDATE workspace_members SET role = 'admin' WHERE workspace_id = $1`, npID); err != nil {
 		t.Fatal(err)

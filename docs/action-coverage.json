@@ -2293,6 +2293,18 @@
       "note": "Sets the currency too, and only before the business holds any amount. The owner decides it."
     },
     {
+      "key": "POST /data/currency",
+      "surface": "form",
+      "route": "/data/",
+      "job": "account-and-data",
+      "service": "repository.WorkspaceDataStore",
+      "permission": "owner",
+      "status": "blocked:person-only",
+      "tool": "",
+      "autonomy": "none",
+      "note": "Only the owner can say what each price is in the new currency; Aum must never suggest a conversion (#1530)."
+    },
+    {
       "key": "POST /data/delete",
       "surface": "form",
       "route": "/data/",

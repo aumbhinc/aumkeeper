@@ -12,7 +12,6 @@ import (
 	"aumkeeper/internal/export"
 
 	"github.com/jackc/pgx/v5"
-	"github.com/jackc/pgx/v5/pgconn"
 )
 
 // ErrExportRunning: this business already has an export running, on this
@@ -191,37 +190,17 @@ func (s *WorkspaceDataStore) Delete(ctx context.Context, workspaceID int, delete
 // change (#1333).
 var ErrCurrencyFixed = errors.New("the business has amounts in its currency")
 
-// HasAmounts reports whether the business has any priced or financial record.
-func (s *WorkspaceDataStore) HasAmounts(ctx context.Context, workspaceID int) (bool, error) {
-	var has bool
-	if err := s.repos.DB.QueryRow(ctx, `SELECT workspace_has_amounts($1)`, workspaceID).Scan(&has); err != nil {
-		return false, fmt.Errorf("check workspace amounts: %w", err)
-	}
-	return has, nil
-}
-
 // SetCountry moves a business to another country, for its current owner. The
 // currency follows the country, and the database refuses the whole change
-// (ErrCurrencyFixed) once the business holds amounts. The state and sales tax
-// rate belong to the old country, so they are cleared, never carried over;
-// the time zone changes only when the new country has just one.
+// (ErrCurrencyFixed) while the business holds amounts; see Reprice.
 func (s *WorkspaceDataStore) SetCountry(ctx context.Context, workspaceID, userID int, code string) error {
 	country, ok := currency.LookupCountry(code)
 	if !ok {
 		return fmt.Errorf("set workspace country: unknown country %q", code)
 	}
-	tag, err := s.repos.DB.Exec(ctx, `
-		UPDATE workspaces SET country = $3, currency = $4, state = '', sales_tax_rate = 0,
-			time_zone = CASE WHEN $5::text = '' THEN time_zone ELSE $5::text END, updated_at = NOW()
-		WHERE id = $1 AND EXISTS (
-			SELECT 1 FROM workspace_members WHERE workspace_id = $1 AND user_id = $2 AND role = 'owner'
-		)`, workspaceID, userID, country.Code, country.Currency, currency.LocalFor(country.Code).TimeZone)
-	var pg *pgconn.PgError
-	if errors.As(err, &pg) && pg.ConstraintName == "workspaces_currency_locked" {
-		return ErrCurrencyFixed
-	}
-	if err != nil {
-		return fmt.Errorf("set workspace country: %w", err)
+	tag, err := s.repos.DB.Exec(ctx, moveCountry, workspaceID, userID, country.Code, country.Currency, currency.LocalFor(country.Code).TimeZone)
+	if err := moveCountryError(err); err != nil {
+		return err
 	}
 	if tag.RowsAffected() == 0 {
 		return ErrNotFound

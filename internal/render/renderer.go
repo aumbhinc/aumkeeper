@@ -123,6 +123,7 @@ type RenderData struct {
 	TaxSettings TaxSettingsView
 	// YourData is the export and delete page.
 	YourData   DataView
+	Reprice    RepriceView
 	Audit      AuditView
 	CashDrawer CashDrawerView
 	// CashOpening is the opening cash adjustment page (#831).
