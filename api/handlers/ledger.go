@@ -225,6 +225,8 @@ func (h *LedgerHandler) add(w http.ResponseWriter, r *http.Request) {
 		switch {
 		case errors.As(err, &fe):
 			errs[fe.Field] = fe.Msg
+		case errors.Is(err, accounting.ErrPeriodClosed):
+			errs["date"] = err.Error()
 		case errors.Is(err, repository.ErrFormKeyUsed):
 			// A fresh key, so the owner can add this one after checking.
 			status, form.RequestKey = http.StatusConflict, ""
@@ -257,6 +259,14 @@ func (h *LedgerHandler) delete(w http.ResponseWriter, r *http.Request) {
 	switch {
 	case errors.Is(err, repository.ErrNotFound):
 		http.NotFound(w, r)
+	case errors.Is(err, accounting.ErrPeriodClosed):
+		msg := "This entry was not deleted, because its date is closed."
+		var pc *accounting.PeriodClosedError
+		if errors.As(err, &pc) {
+			msg = fmt.Sprintf("This entry was not deleted, because the books are closed through %s. The owner can reopen them first.", pc.ClosedThrough.Format("2 Jan 2006"))
+		}
+		from, to, _ := h.dateRange(r.Context(), url.Values{"from": {r.PostFormValue("from")}, "to": {r.PostFormValue("to")}})
+		h.page(w, r, http.StatusUnprocessableEntity, from, to, msg, render.LedgerForm{Kind: domain.LedgerExpense, Date: h.Ledger.Today(r.Context()).Format(time.DateOnly)}, nil)
 	case err != nil:
 		log.Println("❌ DeleteEntry error:", err)
 		http.Error(w, "The entry could not be deleted. Please try again.", http.StatusInternalServerError)
