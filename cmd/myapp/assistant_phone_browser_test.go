@@ -409,6 +409,22 @@ func TestAssistantBarOnPhoneAndKeyboard(t *testing.T) {
 		})
 	}
 
+	// The box is brought into view a moment after it gets the focus. Someone
+	// already elsewhere keeps their place, or their next tap misses.
+	t.Run("moving on at once: the page doesn't jump back", func(t *testing.T) {
+		var before, after float64
+		phone(t, 844, []string{phoneRecognition("none")},
+			chromedp.Evaluate(`document.querySelector("#ak-ask-text").focus({ preventScroll: true });
+document.querySelector(".ak-send").focus({ preventScroll: true });
+window.scrollTo(0, 300); window.scrollY`, &before),
+			settle,
+			chromedp.Evaluate(`window.scrollY`, &after),
+		)
+		if before == 0 || after != before {
+			t.Fatalf("the page moved from %.0f to %.0f", before, after)
+		}
+	})
+
 	for _, height := range []int64{844, 420} {
 		height := height
 		t.Run(fmt.Sprintf("photo review table at 390x%d: retry keeps typed text, page does not widen, fields reachable, lines sent", height), func(t *testing.T) {
