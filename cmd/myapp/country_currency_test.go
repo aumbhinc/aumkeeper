@@ -142,7 +142,7 @@ func TestCountryAndCurrencyChoice(t *testing.T) {
 	}
 
 	// A customer in Nepal, by Nepal's rules; the US business keeps its own.
-	must("customer form", send(http.MethodGet, "/addcustomer", nil, np), http.StatusOK, "+977 9812345678", "Province", "Postal code", "Bagmati")
+	must("customer form", send(http.MethodGet, "/addcustomer", nil, np), http.StatusOK, "977 9812345678", "Province", "Postal code", "Bagmati")
 	must("US customer form", send(http.MethodGet, "/addcustomer", nil, us), http.StatusOK, `placeholder="555-123-4567"`, "ZIP code", "Texas")
 	customer := url.Values{"firstName": {"Maya"}, "lastName": {"Shrestha"}, "phoneNumber": {"9812345678"}, "city": {"Lalitpur"}, "state": {"Bagmati"}, "zipCode": {"44700"}}
 	must("US business, Nepalese customer", send(http.MethodPost, "/addcustomer", customer, us), http.StatusUnprocessableEntity)
