@@ -99,6 +99,8 @@ func (h *PickupQueueHandler) show(w http.ResponseWriter, r *http.Request, worksp
 		view.Error = "The amount owed on this order changed since the page loaded, so no payment was recorded. Check the amount and try again."
 	case "drawerclosed":
 		view.Error = "Today's cash drawer is closed, so no payment was recorded. Reopen the drawer, or record the payment on the invoice."
+	case "booksclosed":
+		view.Error = "The books are closed for today's date, so this step could not be recorded. Nothing changed."
 	case "method":
 		view.Error = "Choose cash or card, then try again. Nothing changed."
 	}
@@ -261,6 +263,11 @@ func (h *PickupQueueHandler) transition(w http.ResponseWriter, r *http.Request, 
 		pa.ReversePayments = true
 		pa.BusinessDay = time.Now().In(config.BusinessLocation(r.Context(), h.loc))
 	}
+	if pa.Action == "collect" && pa.AllowUnpaid {
+		// An uninvoiced order is invoiced as it is handed over (#1108).
+		pa.BusinessDay = time.Now().In(config.BusinessLocation(r.Context(), h.loc))
+		pa.InvoiceDueDays = services.InvoiceTermsDays
+	}
 	res, err := h.repo.Transition(r.Context(), account.Workspace.ID, id, pa)
 	switch {
 	case err == nil && res.Replayed:
@@ -283,6 +290,8 @@ func (h *PickupQueueHandler) transition(w http.ResponseWriter, r *http.Request, 
 		h.redirect(w, r, id, "noreverse")
 	case errors.Is(err, repository.ErrOrderInvoiced):
 		h.redirect(w, r, id, "invoiced")
+	case errors.Is(err, repository.ErrPeriodClosed):
+		h.redirect(w, r, id, "booksclosed")
 	default:
 		log.Printf("pickup transition order=%d action=%s: %v", id, action, err)
 		http.Error(w, "The pickup could not be updated.", http.StatusServiceUnavailable)

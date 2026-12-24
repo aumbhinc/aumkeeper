@@ -188,7 +188,14 @@ func TestStorefrontCartInBrowser(t *testing.T) {
 	wait("two in the box", `document.querySelector("input[name^=qty_]").value === "2"`)
 	step("back to the box", chromedp.KeyEvent(kb.Tab, chromedp.KeyModifiers(input.ModifierShift)))
 	tabTo("the quantity box", `document.activeElement && document.activeElement.name && document.activeElement.name.indexOf("qty_") === 0`)
-	step("type 3", chromedp.Evaluate(`document.activeElement.select()`, nil), chromedp.KeyEvent("3"))
+	// Clearing the box to type a new number keeps it in place (#1362).
+	step("clear the box", chromedp.Evaluate(`document.activeElement.select()`, nil), chromedp.KeyEvent(kb.Backspace))
+	wait("the cleared box still open for typing", `document.activeElement.name.indexOf("qty_") === 0 && document.activeElement.value === "" && document.activeElement.offsetParent !== null`)
+	step("leave it blank", chromedp.Evaluate(`document.activeElement.blur()`, nil))
+	wait("a blank box back at zero", `document.querySelector("input[name^=qty_]").value === "0" && document.querySelector(".commerce-stepper").classList.contains("is-empty")`)
+	step("add one again", chromedp.Click(`.commerce-stepper button:last-child`, chromedp.ByQuery),
+		chromedp.Focus(`input[name^=qty_]`, chromedp.ByQuery))
+	step("type 3", chromedp.Evaluate(`document.activeElement.select()`, nil), chromedp.KeyEvent(kb.Backspace), chromedp.KeyEvent("3"))
 	wait("the pending total", `document.getElementById("add-to-cart").textContent.indexOf("Add 3 to cart") === 0`)
 	tabTo("Add to cart", focusedIs("add-to-cart"))
 	step("Enter on Add to cart", chromedp.KeyEvent(kb.Enter))
@@ -226,6 +233,11 @@ func TestStorefrontCartInBrowser(t *testing.T) {
 	step("Enter on Cart", chromedp.KeyEvent(kb.Enter))
 	wait("the cart", `location.pathname === "/shop/corner-shop/cart" && document.querySelector(".commerce-total dd") !== null`)
 	tabTo("the cart quantity box", `document.activeElement && document.activeElement.name && document.activeElement.name.indexOf("qty_") === 0`)
+	// Safari before 16 has no requestSubmit; the change is still saved (#1362).
+	step("type 2 without requestSubmit", chromedp.Evaluate(`HTMLFormElement.prototype.requestSubmit = undefined; document.activeElement.select()`, nil),
+		chromedp.KeyEvent("2"), chromedp.Evaluate(`document.activeElement.blur()`, nil))
+	wait("the saved quantity without requestSubmit", `document.querySelector(".commerce-total dd") !== null && document.querySelector(".commerce-total dd").textContent === "$9.00"`)
+	tabTo("the cart quantity box again", `document.activeElement && document.activeElement.name && document.activeElement.name.indexOf("qty_") === 0`)
 	step("type 1 and Enter", chromedp.Evaluate(`document.activeElement.select()`, nil), chromedp.KeyEvent("1"), chromedp.KeyEvent(kb.Enter))
 	wait("the saved quantity", `document.querySelector(".commerce-total dd") !== null && document.querySelector(".commerce-total dd").textContent === "$4.50"`)
 	tabTo("Remove", `document.activeElement && document.activeElement.textContent.trim() === "Remove"`)
