@@ -205,7 +205,7 @@ func TestAumToolsOverHTTP(t *testing.T) {
 	})
 
 	t.Run("a command's sale draft leaves a durable record", func(t *testing.T) {
-		before := count(`SELECT COUNT(*) FROM aum_executions WHERE workspace_id = $1`, ws)
+		before := count(`SELECT COUNT(*) FROM aum_executions WHERE workspace_id = $1 AND tool = 'record_sale'`, ws)
 		h := handlers.NewAssistantHandler(&assistant.Router{
 			Model:   fixedInterpreter{`{"intent":"record_sale","question":"","sale":{"lines":[{"product":"green tea","quantity":1}],"customer":"","payment":"cash"},"invoice":{"supplier":"","lines":[]},"period":""}`},
 			Catalog: products,
@@ -235,7 +235,7 @@ func TestAumToolsOverHTTP(t *testing.T) {
 		if first["draft"].(map[string]any)["id"] != second["draft"].(map[string]any)["id"] {
 			t.Fatalf("a retry made a second draft: %v vs %v", first["draft"], second["draft"])
 		}
-		if n := count(`SELECT COUNT(*) FROM aum_executions WHERE workspace_id = $1`, ws); n != before+1 {
+		if n := count(`SELECT COUNT(*) FROM aum_executions WHERE workspace_id = $1 AND tool = 'record_sale'`, ws); n != before+1 {
 			t.Fatalf("records = %d, want %d", n, before+1)
 		}
 		// A replay shows the draft as it is now: cancel it, retry, and the
@@ -255,7 +255,7 @@ func TestAumToolsOverHTTP(t *testing.T) {
 		}
 		// Without a key each command is its own request.
 		post("")
-		if n := count(`SELECT COUNT(*) FROM aum_executions WHERE workspace_id = $1`, ws); n != before+2 {
+		if n := count(`SELECT COUNT(*) FROM aum_executions WHERE workspace_id = $1 AND tool = 'record_sale'`, ws); n != before+2 {
 			t.Fatalf("records = %d, want %d", n, before+2)
 		}
 	})
@@ -274,12 +274,12 @@ func TestAumToolsOverHTTP(t *testing.T) {
 		if allowed, err := plans.AllowsAum(ctx, ows); err != nil || allowed {
 			t.Fatalf("expired month: AllowsAum = %v, %v", allowed, err)
 		}
-		before := count(`SELECT COUNT(*) FROM aum_executions WHERE workspace_id = $1`, ows)
+		before := count(`SELECT COUNT(*) FROM aum_executions WHERE workspace_id = $1 AND tool = 'record_sale'`, ows)
 		code, res := call(other, "POST", "/assistant/tools/record_sale", "free-key-00001", `{"lines":[{"product_id":1,"quantity":1}],"payment":"cash"}`)
 		if code != http.StatusPaymentRequired || res["retry"] != false {
 			t.Fatalf("free = %d %v, want 402", code, res)
 		}
-		if n := count(`SELECT COUNT(*) FROM aum_executions WHERE workspace_id = $1`, ows); n != before {
+		if n := count(`SELECT COUNT(*) FROM aum_executions WHERE workspace_id = $1 AND tool = 'record_sale'`, ows); n != before {
 			t.Fatalf("records = %d, want %d: a refused request must leave none", n, before)
 		}
 		if _, err := pool.Exec(ctx, `UPDATE subscriptions SET status = 'active', plan = 'intelligent' WHERE workspace_id = $1`, ows); err != nil {

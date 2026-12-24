@@ -1085,7 +1085,7 @@ func buildRoutesWithMailer(renderer *render.Renderer, pool *pgxpool.Pool, mailer
 		// includes Aum.
 		engine := &aumtools.Engine{
 			Runner: executor, Tools: tools, Store: aumtools.NewPGObjectives(pool), Roles: execStore,
-			Plans: aumPlans,
+			Plans: aumPlans, Claims: executor,
 		}
 		aumEngine.Store(engine)
 		objectives := &handlers.AumObjectivesHandler{Engine: engine}

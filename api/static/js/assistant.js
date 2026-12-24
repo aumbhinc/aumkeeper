@@ -28,6 +28,7 @@
     var out = root.querySelector(".ak-result");
     var busy = false;
     var lastInvoice = "";
+    var sent = null; // the last command's body and Idempotency-Key
 
     form.addEventListener("submit", function (e) {
       e.preventDefault();
@@ -269,7 +270,9 @@
 
     // submit sends the text box. invoiceText, when given, is a corrected
     // invoice from a photo (#566); it is sent as data beside the words.
-    function submit(invoiceText) {
+    // retry is Try again: the same command keeps its key, so the server
+    // does not ask the model twice (#1577). Every Send gets a new key.
+    function submit(invoiceText, retry) {
       var text = input.value.trim();
       if (typeof invoiceText !== "string") invoiceText = "";
       lastInvoice = invoiceText;
@@ -284,13 +287,15 @@
       send.textContent = "Working…";
       clear();
       out.appendChild(p("Working on it…"));
+      var body = JSON.stringify(invoiceText ? { text: text, invoice_text: invoiceText } : { text: text });
+      if (!retry || !sent || sent.body !== body) sent = { body: body, key: newKey() };
       var ctl = window.AbortController ? new AbortController() : null;
       var timer = setTimeout(function () { if (ctl) ctl.abort(); }, 30000);
       fetch(endpoint, {
         method: "POST",
         credentials: "same-origin",
-        headers: { "Content-Type": "application/json", "Accept": "application/json" },
-        body: JSON.stringify(invoiceText ? { text: text, invoice_text: invoiceText } : { text: text }),
+        headers: { "Content-Type": "application/json", "Accept": "application/json", "Idempotency-Key": sent.key },
+        body: body,
         signal: ctl ? ctl.signal : undefined
       }).then(function (res) {
         if (res.status === 429) {
@@ -360,7 +365,7 @@
         again.type = "button";
         again.className = "ak-btn ak-again";
         again.textContent = "Try again";
-        again.addEventListener("click", function () { if (!holdTimer) submit(lastInvoice); });
+        again.addEventListener("click", function () { if (!holdTimer) submit(lastInvoice, true); });
         out.appendChild(again);
       }
     }
@@ -633,6 +638,11 @@
     }
   }
 
+  function newKey() {
+    var b = new Uint8Array(16);
+    window.crypto.getRandomValues(b);
+    return "bar-" + Array.prototype.map.call(b, function (n) { return (n + 256).toString(16).slice(1); }).join("");
+  }
   function el(tag, cls) {
     var e = document.createElement(tag);
     if (cls) e.className = cls;

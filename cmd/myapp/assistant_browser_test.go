@@ -10,6 +10,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"net"
 	"net/http/httptest"
 	"os"
@@ -289,4 +290,27 @@ func TestAssistantBarInBrowser(t *testing.T) {
 			}
 		})
 	}
+
+	// Try again is the same submission; Send is a new one (#1577).
+	t.Run("one key per submission", func(t *testing.T) {
+		var keys []string
+		sends := func(n int) chromedp.Action {
+			return chromedp.Poll(fmt.Sprintf(`window.akKeys.length === %d && !document.querySelector(".ak-send").disabled`, n), nil)
+		}
+		browse(t, "owner", false,
+			chromedp.Evaluate(`window.akKeys = []; const f = window.fetch; window.fetch = (u, o) => {
+				if (u === "/assistant/command") window.akKeys.push(o.headers["Idempotency-Key"] || ""); return f(u, o); }`, nil),
+			chromedp.SendKeys("#ak-ask-text", "this will fail", chromedp.ByQuery),
+			chromedp.Click(".ak-send", chromedp.ByQuery),
+			sends(1),
+			chromedp.Click(".ak-again", chromedp.ByQuery),
+			sends(2),
+			chromedp.Click(".ak-send", chromedp.ByQuery),
+			sends(3),
+			chromedp.Evaluate(`window.akKeys`, &keys),
+		)
+		if len(keys) != 3 || len(keys[0]) < 8 || keys[1] != keys[0] || keys[2] == keys[0] {
+			t.Fatalf("keys = %q", keys)
+		}
+	})
 }
