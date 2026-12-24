@@ -336,7 +336,7 @@ func (h *ProductsHandler) uploadImage(w http.ResponseWriter, r *http.Request, id
 		http.NotFound(w, r)
 	case err != nil:
 		log.Println("❌ SetProductImage error:", err)
-		http.Error(w, "The picture could not be saved. Please try again.", http.StatusInternalServerError)
+		formProblem(w, r, http.StatusInternalServerError, "The picture wasn't saved", "The picture could not be saved. Your product is unchanged. Please try again in a minute.")
 	default:
 		log.Printf("✅ Product image saved: product=%d bytes=%d", id, len(data))
 		http.Redirect(w, r, fmt.Sprintf("/products?msg=image&product=%d", id), http.StatusSeeOther)
