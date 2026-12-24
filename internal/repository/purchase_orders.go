@@ -930,7 +930,7 @@ func RecordSupplierBill(ctx context.Context, pool *pgxpool.Pool, ws int, poID in
 			if err := tx.QueryRow(ctx, `SELECT currency FROM workspaces WHERE id = $1`, ws).Scan(&code); err != nil {
 				return POBill{}, fmt.Errorf("read currency: %w", err)
 			}
-			money := currency.For(code).Cents
+			money := currency.For(code).Plain
 			return POBill{}, fmt.Errorf("%w: %s received, %s already billed, this bill is %s",
 				ErrBillExceedsReceived, money(rec.ReceivedCents), money(rec.BilledCents), money(in.Cents))
 		}

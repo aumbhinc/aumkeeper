@@ -23,3 +23,21 @@ func TestOwnerRecommendations(t *testing.T) {
 		t.Fatalf("changed recommendations: %+v", changed)
 	}
 }
+
+// The ID is a digest of the summary, and an owner's answer keeps the same
+// question quiet for a week. A US summary must read exactly as before #1335,
+// or answered questions come back.
+func TestOwnerRecommendationMoneyText(t *testing.T) {
+	today := time.Date(2026, 12, 24, 0, 0, 0, 0, time.UTC)
+	business := DashboardBusiness{OverdueCount: 2, Overdue: 123456.5}
+	profit := ProfitSnapshot{RevenueCents: 1000, KnownCostCents: 12346600}
+	for code, want := range map[string][2]string{
+		"USD": {"have $123456.50 outstanding", "gross loss is $123456.00."},
+		"NPR": {"have Rs 1,23,456.50 outstanding", "gross loss is Rs 1,23,456.00."},
+	} {
+		got := ownerRecommendations(7, currency.For(code), today, business, DashboardCounts{}, profit, 0)
+		if len(got) != 2 || !strings.Contains(got[0].Summary, want[0]) || !strings.Contains(got[1].Summary, want[1]) {
+			t.Errorf("%s recommendations: %+v", code, got)
+		}
+	}
+}

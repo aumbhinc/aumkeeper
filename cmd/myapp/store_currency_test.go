@@ -36,17 +36,20 @@ func TestStoreCurrency(t *testing.T) {
 	t.Setenv("STOREFRONT_BASE_DOMAIN", "")
 	t.Setenv("STOREFRONT_ORDERS_ENABLED", "true")
 	t.Setenv("CHECKOUT_SIGNING_KEY", strings.Repeat("k", 32))
-	for _, tc := range []struct{ code, price, raised, sale, total, cost string }{
-		{"NPR", "Rs 1,23,456.00", "Rs 1,23,500.00", "Rs 1,23,500.00", "Rs 2,47,000.00", "Rs 1,000.00"},
-		{"USD", "$123,456.00", "$123,500.00", "$123,500.00", "$247,000.00", "$1,000.00"},
+	for _, tc := range []struct{ code, price, raised, sale, total, cost, book string }{
+		{"NPR", "Rs 1,23,456.00", "Rs 1,23,500.00", "Rs 1,23,500.00", "Rs 2,47,000.00", "Rs 1,000.00", "Rs 1,23,500.00"},
+		// As before #1335: store pages, order messages and notes write
+		// dollars without separators; history lines, the digest and invoice
+		// emails (cost, book) with them.
+		{"USD", "$123456.00", "$123500.00", "$123500.00", "$247000.00", "$1,000.00", "$123,500.00"},
 	} {
 		t.Run(tc.code, func(t *testing.T) {
-			testStoreCurrency(t, dbURL, tc.code, tc.price, tc.raised, tc.sale, tc.total, tc.cost)
+			testStoreCurrency(t, dbURL, tc.code, tc.price, tc.raised, tc.sale, tc.total, tc.cost, tc.book)
 		})
 	}
 }
 
-func testStoreCurrency(t *testing.T, dbURL, code, price, raised, sale, total, cost string) {
+func testStoreCurrency(t *testing.T, dbURL, code, price, raised, sale, total, cost, book string) {
 	ctx := context.Background()
 	pool := isolatedPool(t, ctx, dbURL, "e2e_store_currency_"+strings.ToLower(code))
 	if err := db.Migrate(ctx, pool); err != nil {
@@ -210,7 +213,7 @@ func testStoreCurrency(t *testing.T, dbURL, code, price, raised, sale, total, co
 	if !ok {
 		t.Fatal("no digest")
 	}
-	check("digest", msg.Body, "· "+sale+" overdue", "("+sale+" · ")
+	check("digest", msg.Body, "· "+book+" overdue", "("+book+" · ")
 
 	invoices, err := repository.NewInvoiceRepository(repos).List(ctx, ws, 10)
 	if err != nil {
@@ -220,7 +223,7 @@ func testStoreCurrency(t *testing.T, dbURL, code, price, raised, sale, total, co
 		if inv.OrderID == made.ID {
 			inv.Customer.Email = "ana@example.test"
 			for _, kind := range []string{invoicemail.KindInvoice, invoicemail.KindReminder} {
-				check("invoice email "+kind, invoicemail.Compose(inv, kind, "Carpets", "", "", today).Body, sale)
+				check("invoice email "+kind, invoicemail.Compose(inv, kind, "Carpets", "", "", today).Body, book)
 			}
 		}
 	}
