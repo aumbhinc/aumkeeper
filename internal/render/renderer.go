@@ -207,6 +207,12 @@ type RenderData struct {
 	ProductsError  string
 	// ProductsSummary totals the catalog for the products page.
 	ProductsSummary ProductsSummary
+	// ProductsPaged is set for a large catalog: Products is only its first
+	// page, and the page asks /products/rows for the rest (#1391).
+	ProductsPaged bool
+	// ProductsFound is how many products match, and ProductsNext where the
+	// next page starts (0 when there is none).
+	ProductsFound, ProductsNext int
 	// ProductsCanSeeCost is set for owners and admins: cost, margin and
 	// stock value are shown only to them.
 	ProductsCanSeeCost bool
@@ -928,6 +934,14 @@ type OrdersView struct {
 	Categories         []string
 	NewProductID       int
 	ProductImageFailed bool
+	// Paged is set for a large catalog: Products is only its first page and
+	// the page asks /addorder/products for the rest (#1391). ProductsFound
+	// is how many match and ProductsNext where the next page starts (0: no
+	// more). LineProducts are the products on the form's lines, by id, on
+	// that page or not.
+	Paged                       bool
+	ProductsFound, ProductsNext int
+	LineProducts                map[int]*OrderOption
 
 	// Point of sale. TaxRate is the workspace's sales tax rate in percent.
 	// CanDiscount is set for owners and admins: they may give discounts,
@@ -1746,7 +1760,7 @@ func (r *Renderer) RenderStatus(w http.ResponseWriter, status int, page string, 
 		if data.Account.Store {
 			aumScope = ""
 		}
-		fmt.Fprintf(w, `<script defer src="/static/js/ask-aum.js?v=9" data-mode="%s" data-ai="%t" data-endpoint="%s" data-scope="%s"></script>`,
+		fmt.Fprintf(w, `<script defer src="/static/js/ask-aum.js?v=020bd6fc" data-mode="%s" data-ai="%t" data-endpoint="%s" data-scope="%s"></script>`,
 			mode, aumDrafts(data.Account), endpoint, template.HTMLEscapeString(aumScope))
 		body = body[i:]
 	}
