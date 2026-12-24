@@ -224,6 +224,23 @@ func (h *ShiftReviewHandler) save(w http.ResponseWriter, r *http.Request, acct d
 		fail(http.StatusBadRequest, err.Error())
 		return
 	}
+	// The form shows no offset, so on the night clocks go back 1:30 AM can
+	// mean either of two times. The stored punches say which (#1512).
+	// CorrectShift refuses the change if they moved since the form opened.
+	stored, _, err := repository.ShiftForReview(r.Context(), h.DB, workspaceID(r), id)
+	if errors.Is(err, repository.ErrNotFound) {
+		http.NotFound(w, r)
+		return
+	}
+	if err != nil {
+		log.Println("❌ Shift load error:", err)
+		fail(http.StatusInternalServerError, "The shift could not be saved. Please try again.")
+		return
+	}
+	in = matchPunch(in, stored.ClockIn, loc)
+	if out != nil && stored.ClockOut != nil {
+		*out = matchPunch(*out, *stored.ClockOut, loc)
+	}
 	// Leaving clock-out empty keeps an open shift open; the form only
 	// offers that for a shift still in progress.
 	if err := services.ValidateShift(in, out, out == nil, form.Reason, h.Now()); err != nil {
@@ -276,6 +293,24 @@ func parseShiftTimes(inValue, outValue string, loc *time.Location) (time.Time, *
 		return time.Time{}, nil, services.ShiftInputError("Enter the clock-out date and time.")
 	}
 	return in, &out, nil
+}
+
+// matchPunch settles what a submitted time means next to the stored punch it
+// replaces. A field left as the form showed it keeps the stored time, seconds
+// included. A changed time that happens twice, when clocks go back, is the
+// one on the stored punch's side of the change.
+func matchPunch(submitted, stored time.Time, loc *time.Location) time.Time {
+	wall := submitted.In(loc).Format(formTime)
+	if stored.In(loc).Format(formTime) == wall {
+		return stored
+	}
+	_, submittedOffset := submitted.In(loc).Zone()
+	_, storedOffset := stored.In(loc).Zone()
+	other := submitted.Add(time.Duration(submittedOffset-storedOffset) * time.Second)
+	if other.In(loc).Format(formTime) == wall {
+		return other
+	}
+	return submitted
 }
 
 func (h *ShiftReviewHandler) addForm(w http.ResponseWriter, r *http.Request, loc *time.Location, v render.ShiftEditView, status int) {
