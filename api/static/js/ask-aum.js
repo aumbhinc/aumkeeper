@@ -333,6 +333,12 @@
     requestAnimationFrame(() => { clearing = false; clear(); });
   }, { passive: true });
 
+  // A tap can put a new control under the button without any scroll: the
+  // cart sheet slides in, or its payment step replaces the cart. Look again
+  // once the page has changed, and again when a slide ends.
+  document.addEventListener("click", () => requestAnimationFrame(clear));
+  document.addEventListener("transitionend", () => clear());
+
   // ---- The job each page exists for (jobs to be done) ----
   function jobs() {
     const path = location.pathname;
@@ -750,10 +756,18 @@
   $("clear").onclick = () => {
     memory = [];
     saveMemory();
+    // Clear also drops a copy waiting for a sign-in to finish (#1330 review).
+    try {
+      disk?.removeItem(HANDOFF);
+    } catch {}
     log.replaceChildren();
     $("clear").hidden = true;
     q.focus();
   };
   $("privacy").textContent =
-    endpoint || ai ? "Aum uses AI, which can be wrong. Leave out private details." : "Local help. Nothing you type is sent.";
+    (endpoint || ai ? "Aum uses AI, which can be wrong. Leave out private details." : "Local help. Nothing you type is sent.") +
+    // On a shared computer, say where the conversation is kept (#904).
+    // Signed-in pages only: on a public page, starting a sign-in can keep a
+    // copy for the new tab, so a tab-only promise wouldn't be true there.
+    (mode === "workspace" && memKey ? " This conversation stays in this browser tab until you tap Clear or sign out." : "");
 })();

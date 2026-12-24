@@ -24,7 +24,7 @@ import (
 // or workspace from the request.
 //
 //	GET  /online-store/design   the Studio page
-//	POST /online-store/design   action=save|discard|publish|rollback
+//	POST /online-store/design   action=save|template|discard|publish|rollback
 
 const storeStudioPath = "/online-store/design"
 
@@ -39,6 +39,8 @@ type storeStudioView struct {
 	Versions []repository.StoreVersion
 	Notice   string
 	Error    string
+	// Templates are the starting looks by kind of business (#1102).
+	Templates []domain.StoreTemplate
 	// HeroImage is whether the draft has its own hero picture (#925);
 	// HeroTargets are the places the hero button can go.
 	HeroImage   bool
@@ -79,6 +81,7 @@ var studioSectionLabels = map[string]string{
 
 var studioNotices = map[string]string{
 	"saved":     "Draft saved. Customers still see your published design. Preview it, then publish when you're ready.",
+	"template":  "Starting look added to your draft. Customers still see your published design. Preview it, then publish when you're ready.",
 	"discarded": "Draft discarded. Your published design is unchanged.",
 	"published": "Published. Customers see the new design now.",
 	"restored":  "Restored. Customers see that earlier design now.",
@@ -137,7 +140,8 @@ func NewStoreStudioHandler(db studioDB) http.Handler {
 		}
 		view := storeStudioView{
 			Account: accountBar(acct), Store: store, Draft: draft, Versions: versions,
-			Notice: studioNotices[r.URL.Query().Get("done")], Error: studioErrors[r.URL.Query().Get("error")],
+			Templates: domain.StoreTemplates,
+			Notice:    studioNotices[r.URL.Query().Get("done")], Error: studioErrors[r.URL.Query().Get("error")],
 		}
 		if err := studioHeroView(r, db, ws, &view); err != nil {
 			http.Error(w, "Store Studio is temporarily unavailable", http.StatusServiceUnavailable)
@@ -216,6 +220,17 @@ func studioPost(w http.ResponseWriter, r *http.Request, db studioDB, user domain
 		}
 		_, err = repository.SaveStudioDraft(ctx, db, ws, user, theme, number("revision"))
 		done = "saved"
+	case "template":
+		// The draft is read again here, so only saved text is kept; a page
+		// opened before another change is refused by the revision check.
+		var draft repository.StudioDraft
+		if draft, err = repository.LoadStudioDraft(ctx, db, ws); err == nil {
+			var theme domain.StoreTheme
+			if theme, err = draft.Theme.ApplyTemplate(r.PostForm.Get("template")); err == nil {
+				_, err = repository.SaveStudioDraft(ctx, db, ws, user, theme, number("revision"))
+			}
+		}
+		done = "template"
 	case "discard":
 		err = repository.DiscardStudioDraft(ctx, db, ws)
 		done = "discarded"
