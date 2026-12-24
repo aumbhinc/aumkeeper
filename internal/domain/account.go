@@ -62,6 +62,9 @@ type Account struct {
 	User      User
 	Workspace *Workspace
 	Role      string
+	// FinanceAllowed is whether an owner has let this person change the
+	// financial settings. Read it through CanChangeFinance.
+	FinanceAllowed bool
 	// StoreStaffID is set when a staff member signed in with their PIN on
 	// a store device. User then has no ID; it carries their name only, and
 	// the session reaches My Day and their own tasks, nothing else.
@@ -99,9 +102,18 @@ func (a Account) AllowsAum() bool {
 // IsStore reports whether this is a PIN sign-in on a store device.
 func (a Account) IsStore() bool { return a.StoreStaffID != 0 }
 
-// CanGiveDiscounts reports whether the account may give discounts, sell
-// without sales tax and set the tax rate at the point of sale.
+// CanGiveDiscounts reports whether the account may give discounts and sell
+// without sales tax at the point of sale.
 func (a Account) CanGiveDiscounts() bool { return a.CanManageTeam() }
+
+// CanChangeFinance reports whether the account may see and change the
+// financial settings, the sales tax rate included (#1535): an owner always,
+// an admin once an owner has allowed them. The repository checks it again
+// when it saves.
+func (a Account) CanChangeFinance() bool {
+	return a.Workspace != nil && !a.IsStore() &&
+		(a.Role == RoleOwner || (a.Role == RoleAdmin && a.FinanceAllowed))
+}
 
 // CanManageTeam reports whether the account may invite and remove people.
 func (a Account) CanManageTeam() bool {
@@ -119,6 +131,8 @@ type Member struct {
 	FullName string
 	Role     string
 	JoinedAt time.Time
+	// Finance is whether an owner let this admin change financial settings.
+	Finance bool
 }
 
 // Invitation is a pending invite to join a workspace.

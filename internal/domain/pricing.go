@@ -30,6 +30,13 @@ type TaxSettings struct {
 type SaleTax struct {
 	Rate      float64
 	Inclusive bool
+	// NoTaxReduces is the owner's choice for a sale with no tax when prices
+	// include it (#1535): true takes the tax that was inside off the price,
+	// false keeps the shelf price. It means nothing when tax is added.
+	NoTaxReduces bool
+	// Exempt marks one sale as having no tax. PriceSale applies it, so every
+	// sale without tax follows the same rule. It is never a saved setting.
+	Exempt bool
 }
 
 // On works out the tax on amount cents (a sale after its discounts), rounded
@@ -149,13 +156,15 @@ type PricedLine struct {
 //	ItemDiscounts sum of line discounts
 //	Subtotal      ItemsGross − ItemDiscounts
 //	OrderDiscount money off the subtotal
-//	Tax           SaleTax.On(Subtotal − OrderDiscount)
-//	Total         Subtotal − OrderDiscount + Tax, or without adding Tax when
-//	              the prices include it
+//	Tax           SaleTax.On(Subtotal − OrderDiscount), 0 when exempt
+//	TaxRemoved    the tax taken out of the price of an exempt sale, when the
+//	              owner chose that; an order stores it as part of its discount
+//	Total         Subtotal − OrderDiscount − TaxRemoved + Tax, or without
+//	              adding Tax when the prices include it
 //
-// Net sales are Total − Tax in both cases.
+// Net sales are Total − Tax in every case.
 type SaleTotals struct {
-	ItemsGross, ItemDiscounts, Subtotal, OrderDiscount, Tax, Total int64
+	ItemsGross, ItemDiscounts, Subtotal, OrderDiscount, TaxRemoved, Tax, Total int64
 }
 
 // PriceError says which part of a sale cannot be priced. Line is the
@@ -188,6 +197,13 @@ func PriceSale(lines []PriceLine, orderDiscount Discount, tax SaleTax) ([]Priced
 		return nil, SaleTotals{}, &PriceError{Line: -1, Msg: "The order discount can't be more than the subtotal."}
 	}
 	t.Total = t.Subtotal - t.OrderDiscount
+	if tax.Exempt {
+		if tax.Inclusive && tax.NoTaxReduces {
+			t.TaxRemoved = tax.On(t.Total)
+			t.Total -= t.TaxRemoved
+		}
+		return out, t, nil
+	}
 	t.Tax = tax.On(t.Total)
 	if !tax.Inclusive {
 		t.Total += t.Tax

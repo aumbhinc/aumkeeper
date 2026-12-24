@@ -75,11 +75,14 @@ type Order struct {
 	// either way; never work them out from Subtotal. Subtotal is the sum of the
 	// items' line totals (after their own discounts). See PriceSale.
 	Subtotal float64
-	Discount float64 // money off the whole order
-	TaxRate  float64 // percent, copied from the workspace when placed
-	Tax      float64
-	Total    float64
-	TaxName  string // what the tax was called when placed: "Sales tax", "VAT"
+	Discount float64 // money off the whole order, TaxRemoved included
+	// TaxRemoved is the part of Discount that is tax taken out of the price
+	// of a sale with no tax (#1535). GivenDiscount is the rest.
+	TaxRemoved float64
+	TaxRate    float64 // percent, copied from the workspace when placed
+	Tax        float64
+	Total      float64
+	TaxName    string // what the tax was called when placed: "Sales tax", "VAT"
 	// SellerTaxNumber is the business's tax registration number to print
 	// (filled in by Get): as issued on the order's invoice, else the
 	// current one.
@@ -153,6 +156,12 @@ func (o Order) ItemDiscounts() float64 {
 		c += Cents(it.Discount)
 	}
 	return Dollars(c)
+}
+
+// GivenDiscount is the money the business chose to take off the whole order:
+// Discount without the tax that was removed.
+func (o Order) GivenDiscount() float64 {
+	return Dollars(Cents(o.Discount) - Cents(o.TaxRemoved))
 }
 
 // Paid is the sum of the order's payments.

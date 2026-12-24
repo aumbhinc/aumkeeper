@@ -42,6 +42,18 @@ type Country struct {
 	TaxNumberLabel    string
 	SuggestedTaxRate  float64
 	TaxByRegistration bool
+	// RateNote is said beside the rate where one rate doesn't fit every
+	// product; "" says nothing.
+	RateNote string
+
+	// YearMonth and YearDay start the financial year that is usual there
+	// (#1535): a suggestion, never saved without the owner. YearNote says
+	// what an owner should know before using it.
+	YearMonth, YearDay int
+	YearNote           string
+	// AccountantNote is what a local accountant should confirm, shown while
+	// AumKeeper's own knowledge of the country's rules is limited.
+	AccountantNote string
 }
 
 // What a business has when none was chosen: every business before #1333.
@@ -58,10 +70,18 @@ var currencies = map[string]Currency{
 
 var countries = map[string]Country{
 	"US": {Code: "US", Name: "United States", Currency: "USD", Offered: true,
-		TaxName: "Sales tax", TaxNumberLabel: "Tax registration no."},
+		TaxName: "Sales tax", TaxNumberLabel: "Tax registration no.",
+		YearMonth: 1, YearDay: 1},
 	// Off until the rest of Operation Aum Global is live (#1341 turns it on).
 	"NP": {Code: "NP", Name: "Nepal", Currency: "NPR",
-		TaxName: "VAT", TaxNumberLabel: "PAN/VAT no.", SuggestedTaxRate: 13, TaxByRegistration: true},
+		TaxName: "VAT", TaxNumberLabel: "PAN/VAT no.", SuggestedTaxRate: 13, TaxByRegistration: true,
+		RateNote: "13% is the standard rate, not the only one: some supplies have a lower rate, a zero rate or are exempt. Ask your accountant which apply to you.",
+		// Shrawan 1 was 17 July in 2026. It can fall a day earlier or later
+		// in another year, so this is a starting point and not a rule.
+		YearMonth: 7, YearDay: 17,
+		YearNote:       "The fiscal year starts on Shrawan 1, which was July 17 in 2026. The date can move by a day from year to year, so confirm it each year with your accountant.",
+		AccountantNote: "Confirm your VAT registration, rates, invoice wording and how VAT on purchases is treated with an accountant in Nepal. AumKeeper is not certified by Nepal's Inland Revenue Department.",
+	},
 }
 
 // Lookup returns a registered currency.
