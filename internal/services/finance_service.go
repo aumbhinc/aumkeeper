@@ -40,13 +40,14 @@ func NewFinanceService(store FinanceStore) *FinanceService { return &FinanceServ
 type FinanceInput struct {
 	Registration, Name, Number, Rate string
 	Inclusive, NoTaxReduces          bool
+	PurchaseTax                      string // "" from a page that doesn't ask
 	YearMonth, YearDay               string
 	Version                          string // of the settings the page showed
 }
 
 // InputFrom fills the form from the settings as saved.
 func InputFrom(s domain.FinanceSettings) FinanceInput {
-	in := FinanceInput{Registration: s.Registration, Name: s.Tax().Label(), Number: s.Number, Inclusive: s.Inclusive, NoTaxReduces: s.NoTaxReduces,
+	in := FinanceInput{Registration: s.Registration, Name: s.Tax().Label(), Number: s.Number, Inclusive: s.Inclusive, NoTaxReduces: s.NoTaxReduces, PurchaseTax: s.PurchaseTax,
 		YearMonth: strconv.Itoa(s.YearMonth), YearDay: strconv.Itoa(s.YearDay), Version: strconv.Itoa(s.Version)}
 	if s.Rate > 0 {
 		in.Rate = domain.FormatRate(s.Rate)
@@ -55,8 +56,8 @@ func InputFrom(s domain.FinanceSettings) FinanceInput {
 }
 
 // ApplyFinanceInput is now with what was typed, unsaved. Problems come back
-// as ValidationErrors for "rate", "name", "number", "registration" and
-// "year". A blank rate means no tax: a country's usual rate is never filled
+// as ValidationErrors for "rate", "name", "number", "registration",
+// "purchase_tax" and "year". A blank rate means no tax: a country's usual rate is never filled
 // in here. What the form doesn't ask is left as it is.
 func ApplyFinanceInput(now domain.FinanceSettings, in FinanceInput) (domain.FinanceSettings, error) {
 	next, errs := now, ValidationErrors{}
@@ -70,6 +71,13 @@ func ApplyFinanceInput(now domain.FinanceSettings, in FinanceInput) (domain.Fina
 		next.Registration = in.Registration
 	default:
 		errs["registration"] = "Choose one of the answers."
+	}
+	switch in.PurchaseTax {
+	case "": // a page from before this was asked
+	case domain.PurchaseTaxUnset, domain.PurchaseTaxRecoverable, domain.PurchaseTaxInCost:
+		next.PurchaseTax = in.PurchaseTax
+	default:
+		errs["purchase_tax"] = "Choose one of the answers."
 	}
 	usual := domain.FinanceSettings{Country: now.Country}.Tax().Label()
 	next.Name, next.Number = strings.Join(strings.Fields(in.Name), " "), strings.Join(strings.Fields(in.Number), " ")

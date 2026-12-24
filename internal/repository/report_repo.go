@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"time"
 
+	"aumkeeper/internal/accounting"
 	"aumkeeper/internal/domain"
 
 	"github.com/jackc/pgx/v5"
@@ -19,6 +20,9 @@ type ReportRepository interface {
 	// Waste totals stock taken out as damaged, expired or lost between the
 	// instants start (inclusive) and end (exclusive), by product (#1117).
 	Waste(ctx context.Context, workspaceID int, start, end time.Time) (domain.WasteReport, error)
+	// TaxOnBooks is the tax on sales and purchases posted from from to to,
+	// inclusive (#1538).
+	TaxOnBooks(ctx context.Context, workspaceID int, from, to time.Time) (accounting.TaxOnBooks, error)
 }
 
 type reportRepository struct {
@@ -27,6 +31,14 @@ type reportRepository struct {
 
 func NewReportRepository(r *Repositories) ReportRepository {
 	return &reportRepository{repos: r}
+}
+
+func (r *reportRepository) TaxOnBooks(ctx context.Context, ws int, from, to time.Time) (accounting.TaxOnBooks, error) {
+	t, err := accounting.TaxOnBooksFor(ctx, r.repos.DB, int64(ws), from, to)
+	if err != nil {
+		return t, fmt.Errorf("tax on books: %w", err)
+	}
+	return t, nil
 }
 
 func (r *reportRepository) Executive(ctx context.Context, ws int, from, to, today, start, end time.Time) (domain.ExecutiveSummary, error) {

@@ -6,11 +6,16 @@ import (
 	"testing"
 	"time"
 
+	"aumkeeper/internal/accounting"
 	"aumkeeper/internal/config"
 	"aumkeeper/internal/domain"
 )
 
 type fakeReportRepo struct{ from, to, today, start, end time.Time }
+
+func (*fakeReportRepo) TaxOnBooks(context.Context, int, time.Time, time.Time) (accounting.TaxOnBooks, error) {
+	return accounting.TaxOnBooks{}, nil
+}
 
 func (f *fakeReportRepo) Executive(_ context.Context, _ int, from, to, today, start, end time.Time) (domain.ExecutiveSummary, error) {
 	f.from, f.to, f.today, f.start, f.end = from, to, today, start, end
