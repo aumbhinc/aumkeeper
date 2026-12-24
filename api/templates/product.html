@@ -407,6 +407,8 @@ details.pack .body h3{font-size:15px;margin:14px 0 8px}
 </main>
 <script>
 (() => {
+  // The business's currency symbol (#1334); US dollars when the page names none.
+  const SYM = document.documentElement.dataset.currencySymbol || "$";
   // Confirm before removing a pack.
   document.querySelectorAll("[data-confirm]").forEach(b => b.addEventListener("click", e => { if (!confirm(b.dataset.confirm)) e.preventDefault(); }));
 
@@ -438,7 +440,7 @@ details.pack .body h3{font-size:15px;margin:14px 0 8px}
     if (cost >= 0 && !isNaN(old)) {
       const each = cost / size;
       const next = old > 0 && have > 0 ? (have * old + units * each) / (have + units) : each;
-      text += " Cost per " + unit + " $" + old.toFixed(2) + " → $" + next.toFixed(2) + " (average of the " + have + " on hand and this delivery at $" + each.toFixed(4) + " each). Past sales keep their recorded cost.";
+      text += " Cost per " + unit + " " + SYM + old.toFixed(2) + " → " + SYM + next.toFixed(2) + " (average of the " + have + " on hand and this delivery at " + SYM + each.toFixed(4) + " each). Past sales keep their recorded cost.";
     }
     pv.textContent = text;
   };
@@ -448,7 +450,7 @@ details.pack .body h3{font-size:15px;margin:14px 0 8px}
   // Pack price: show the price per unit as it's typed.
   const nu = document.getElementById("npu"), np = document.getElementById("npp"), nh = document.getElementById("npHint");
   if (nu && np) {
-    const per = () => { const u = parseInt(nu.value, 10), p = parseFloat(np.value); nh.textContent = u > 1 && p > 0 ? "$" + (p / u).toFixed(2) + " each" : ""; };
+    const per = () => { const u = parseInt(nu.value, 10), p = parseFloat(np.value); nh.textContent = u > 1 && p > 0 ? SYM + (p / u).toFixed(2) + " each" : ""; };
     nu.addEventListener("input", per); np.addEventListener("input", per);
   }
 
