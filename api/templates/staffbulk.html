@@ -1,0 +1,79 @@
+{{ define "staffbulk" }}{{ $v := .StaffBulk }}
+<!DOCTYPE html>
+<html lang="en" class="dark-ready">
+<head>
+<meta charset="UTF-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1.0" />
+<title>{{ .Title }} · AumKeeper</title>
+{{ template "record_form_styles" }}
+<style>
+.bulk-page{max-width:720px}
+.bulk-page ul{list-style:none;margin:12px 0 0;padding:0}
+.bulk-page li{padding:12px 0;border-top:1px solid var(--line);overflow-wrap:anywhere}
+.bulk-page small{display:block;color:var(--muted);font-size:.875rem;margin-top:2px}
+.bulk-page textarea{min-height:200px}
+.bulk-page .form-group{margin-top:16px}
+</style>
+{{ template "app_meta" . }}
+</head>
+<body>
+{{ template "app_nav" (dict "Active" "staffs" "Account" .Account "Tabs" false) }}
+<main class="record-form bulk-page">
+  <header class="form-header">
+    <div class="banner-title">
+      <h1>{{ if $v.Done }}Some lines need a fix{{ else if $v.Checking }}Check your list{{ else }}Add several staff{{ end }}</h1>
+      <p>{{ if $v.Done }}{{ $v.Added }} added now. {{ $v.Fix }} not saved.{{ else if $v.Checking }}Nothing has been saved yet.{{ else }}A name is enough. No invitations are sent.{{ end }}</p>
+    </div>
+    <a href="/staffs" class="btn">Back</a>
+  </header>
+
+  {{ with $v.Problem }}<div class="error-msg form-error" role="alert">{{ . }}</div>{{ end }}
+
+  {{ if $v.Removed }}<p class="field-hint" role="status">We removed a number that looked like a Social Security number. It was not saved. Please keep those out of this list.</p>{{ end }}
+
+  {{ if $v.Checking }}
+  <section class="card" aria-label="Your list">
+    {{ if not $v.Done }}<p>{{ $v.Add }} to add · {{ $v.Skip }} skipped · {{ $v.Fix }} to fix</p>{{ end }}
+    {{ if $v.Headings }}<p class="field-hint">The first line was read as column names.{{ with $v.Ignored }} Not used: {{ range $i, $c := . }}{{ if $i }}, {{ end }}{{ $c }}{{ end }}.{{ end }}</p>{{ end }}
+    <ul>
+      {{ range $v.Rows }}
+      <li><strong>{{ with .Name }}{{ . }}{{ else }}No name{{ end }}</strong> · {{ .Label }}{{ if .Reason }} (line {{ .Line }}){{ end }}
+        {{ with .Details }}<small>{{ . }}</small>{{ end }}
+        {{ with .Reason }}<small>{{ . }}</small>{{ end }}
+        {{ range .Notes }}<small>{{ . }}</small>{{ end }}
+      </li>
+      {{ end }}
+    </ul>
+  </section>
+  {{ if $v.Add }}
+  <form method="POST" action="/staffs/import/commit" enctype="multipart/form-data">
+    <textarea name="list" hidden>{{ "\n" }}{{ $v.List }}</textarea>
+    <input type="hidden" name="formKey" value="{{ $v.FormKey }}">
+    <div class="form-actions"><button class="btn btn-primary" type="submit">Add {{ $v.Add }} {{ if eq $v.Add 1 }}person{{ else }}people{{ end }}</button></div>
+  </form>
+  {{ end }}
+  {{ if $v.List }}
+  <form method="POST" action="/staffs/import" enctype="multipart/form-data" class="card" style="margin-top:16px">
+    <label for="list">Change the list</label>
+    <textarea id="list" name="list" autocomplete="off" spellcheck="false">{{ "\n" }}{{ $v.List }}</textarea>
+    <div class="form-actions" style="margin-top:12px"><button class="btn" type="submit">Check again</button></div>
+  </form>
+  {{ end }}
+  {{ else }}
+  <form method="POST" action="/staffs/import" enctype="multipart/form-data">
+    <div class="card">
+      <label for="list">One person on each line</label>
+      <p class="field-hint" id="list-help">A role, phone number or email can follow the name, with commas between them.</p>
+      <textarea id="list" name="list" aria-describedby="list-help" autocomplete="off" spellcheck="false" placeholder="Maria Lopez, Cook, 555-123-4567&#10;Jose">{{ "\n" }}{{ $v.List }}</textarea>
+      <div class="form-group">
+        <label for="file">Or choose a spreadsheet saved as CSV</label>
+        <input id="file" name="file" type="file" accept=".csv,.txt,text/csv,text/plain">
+      </div>
+    </div>
+    <div class="form-actions"><button class="btn btn-primary" type="submit">Check the list</button></div>
+  </form>
+  {{ end }}
+</main>
+</body>
+</html>
+{{ end }}

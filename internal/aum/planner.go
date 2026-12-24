@@ -236,8 +236,18 @@ func (e *Engine) StartFromWords(ctx context.Context, actor Actor, key, job strin
 	if !validKey(key) || len(key) > 100 {
 		return Objective{}, nil, false, ErrBadKey
 	}
-	if _, err := e.member(ctx, actor); err != nil {
+	member, err := e.member(ctx, actor)
+	if err != nil {
 		return Objective{}, nil, false, err
+	}
+	// A form already sent cannot start a second session, so asking the model
+	// again would buy nothing (#1473).
+	used, err := e.Store.KeyUsed(ctx, member.WorkspaceID, key)
+	if err != nil {
+		return Objective{}, nil, false, err
+	}
+	if used {
+		return Objective{}, nil, false, ErrKeyReused
 	}
 	plan, err := planner.Draft(ctx, job)
 	if err != nil {
