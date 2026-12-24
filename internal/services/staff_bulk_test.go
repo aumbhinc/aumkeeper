@@ -176,13 +176,56 @@ func TestStaffListKeepsPrivateNumbersOut(t *testing.T) {
 	}
 }
 
+// Members see names and job roles, so pay must never be saved as either.
+func TestStaffListKeepsPayOut(t *testing.T) {
+	for src, want := range map[string]string{ // name|role, or fix
+		"Ana\t$15.00\nBo\t$16.00":                    "Ana|",
+		"Employee,Rate\nAna,$15.00":                  "Ana|",
+		"Staff Member,Hourly\nAna,$15":               "Ana|",
+		"Employee,Pay rate,SSN\nAna,$19,000-12-3456": "Ana|",
+		"Name,Role\nAna,Cook $15":                    "Ana|",
+		"Ana,15/hr":                                  "Ana|",
+		"Ana, 18 an hour":                            "Ana|",
+		"Ana, 15.50 per hour, Cook":                  "Ana|Cook",
+		"Ana, Cook, $15":                             "Ana|Cook",
+		"Ana, USD 15":                                "Ana|",
+		"Ana, €15":                                   "Ana|",
+		"Ana, 30k":                                   "Ana|",
+		"Ana, hourly: 15":                            "Ana|",
+		"Ana - $18/hr":                               "fix",
+		"Ana 18.50":                                  "fix",
+		"Ana 00012-3456 19.50":                       "fix",
+		"Ana, Class 2 driver":                        "Ana|Class 2 driver",
+		"Ana, Shift 3 lead":                          "Ana|Shift 3 lead",
+		"Ana, Hourly cook":                           "Ana|Hourly cook",
+		"Maria Lopez, Team Member\nBo, Cook":         "Maria Lopez|Team Member",
+	} {
+		plan, err := NewStaffService(&fakeRepo{}).PlanStaffList(context.Background(), 1, []byte(src))
+		if err != nil {
+			t.Errorf("%q: %v", src, err)
+			continue
+		}
+		l := plan.Lines[0]
+		got := strings.TrimSpace(l.Staff.FirstName+" "+l.Staff.LastName) + "|" + l.Staff.Role
+		if l.Outcome == StaffLineFix {
+			got = "fix"
+		}
+		if got != want {
+			t.Errorf("%q: got %q, want %q", src, got, want)
+		}
+		if strings.Contains(strings.Join(l.Notes, " ")+l.Reason, "15") || strings.Contains(l.Text+plan.Text, "3456") {
+			t.Errorf("%q: a private number came back: %+v", src, l)
+		}
+	}
+}
+
 func TestDropSSN(t *testing.T) {
 	for in, want := range map[string]string{
 		"000-12-3456": "", "000 12 3456": "", "000.12.3456": "", "000 - 12 - 3456": "", "000\u00a012\u00a03456": "",
 		"000\u201312\u20133456": "", "000123456": "", "00012-3456": "", "XXX-XX-3456": "", "***-**-3456": "",
 		"00123456": "", "SSN: 000-12-3456": "", "Ana Lee (SSN 000123456)": "Ana Lee", "Ana 000-12-3456 Lee": "Ana Lee",
 		"000-12-3456 000-12-3457": "", "ana@example.com 000123456": "ana@example.com", "x000-12-3456@example.com": "",
-		"Ana 000 123456": "Ana", "Ana 00012-3456": "Ana", "Ana 000--12--3456": "Ana", "000:12:3456": "", "Ana (000) 12-3456": "Ana",
+		"Ana 000 123456": "Ana", "Ana 00012-3456 19.50": "Ana 19.50", "19.50 000 12 3456 Ana": "19.50 Ana", "Ana 000 123456 19": "Ana 19", "Ana 00012-3456": "Ana", "Ana 000--12--3456": "Ana", "000:12:3456": "", "Ana (000) 12-3456": "Ana",
 		"000\uff0d12\uff0d3456": "", "000-\u200b12-\u200b3456": "", "000\u00ad12\u00ad3456": "", "000\u204312\ufe633456": "",
 		"\uff10\uff10\uff10-\uff11\uff12-\uff13\uff14\uff15\uff16": "", "ana@example.com/000123456": "ana@example.com",
 	} {

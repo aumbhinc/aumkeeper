@@ -213,7 +213,7 @@ func parseStaffList(src []byte) (StaffListPlan, error) {
 			continue
 		}
 		l := StaffLine{Line: line}
-		if cols != nil {
+		if rec, l.Notes = withoutPay(cols, rec); cols != nil {
 			l.Staff = staffFromColumns(usedCells(cols, cols), rec)
 			name := strings.Join(strings.Fields(l.Staff.FirstName+" "+l.Staff.MiddleName+" "+l.Staff.LastName), " ")
 			rec = []string{name, l.Staff.Role, l.Staff.PhoneNumber, l.Staff.Email}
@@ -338,8 +338,9 @@ func nameFirst(rec []string, gap bool) []string {
 // ssnShape is a Social Security number as people write it, with dashes,
 // dots or spaces, also half hidden (XXX-XX-1234), or nine digits together.
 var (
-	ssnShape = regexp.MustCompile(`[0-9xX*•#]{3}(?: ?[-./_\x{2010}-\x{2015}\x{2212}] ?| )[0-9xX*•#]{2}(?: ?[-./_\x{2010}-\x{2015}\x{2212}] ?| )[0-9]{4}|[0-9]{9}`)
-	ssnLabel = regexp.MustCompile(`(?i)\b(?:ssn|ss|social security(?: number| no)?)\b[ .:#-]*`)
+	ssnShape  = regexp.MustCompile(`[0-9xX*•#]{3}(?: ?[-./_\x{2010}-\x{2015}\x{2212}] ?| )[0-9xX*•#]{2}(?: ?[-./_\x{2010}-\x{2015}\x{2212}] ?| )[0-9]{4}|[0-9]{9}`)
+	ssnGroups = regexp.MustCompile(`(^|[^\p{Nd}])(?:\p{Nd}{3}[^\p{Nd}\p{L}]{1,3}\p{Nd}{2}[^\p{Nd}\p{L}]{1,3}\p{Nd}{4}|\p{Nd}{5}[^\p{Nd}\p{L}]{1,3}\p{Nd}{4}|\p{Nd}{3}[^\p{Nd}\p{L}]{1,3}\p{Nd}{6})($|[^\p{Nd}])`)
+	ssnLabel  = regexp.MustCompile(`(?i)\b(?:ssn|ss|social security(?: number| no)?)\b[ .:#-]*`)
 )
 
 // dropSSN takes what looks like a Social Security number out of one cell.
@@ -379,6 +380,11 @@ func dropSSN(cell string) (string, bool) {
 	}
 	if t, ok := dropNineDigits(s); ok {
 		s, found = t, true
+	}
+	// Beside another number, as in "12345-6789 19.50", the run is longer
+	// than nine digits, but its first or last groups still give it away.
+	for ssnGroups.MatchString(s) {
+		s, found = ssnGroups.ReplaceAllString(s, "$1 $2"), true
 	}
 	if !found {
 		return cell, false
@@ -435,10 +441,37 @@ func staffLineText(rec []string) string {
 	return strings.TrimSpace(b.String())
 }
 
+var (
+	// firstNameHeading is a word that names the first column when another
+	// heading is beside it; alone it can be a job role.
+	firstNameHeading = regexp.MustCompile(`(?i)^(?:staff|employee|worker|crew|(?:staff|team|crew) member)s?$`)
+	// privateHeading is a column of a payroll or personnel list we don't use.
+	privateHeading = regexp.MustCompile(`(?i)\b(?:pay|rate|wages?|hourly|salary|earnings|compensation|ssn|social security|hours|hired?|start date|dob|birth(?:day|date)?|address|department|dept)\b`)
+	// payShape is an amount of pay: $15, 15.00 USD, 15/hr, 30k, 18 an hour.
+	payShape = regexp.MustCompile(`(?i)\p{Sc} ?\p{Nd}|\p{Nd} ?\p{Sc}|\b(?:usd|dollars?) ?\p{Nd}|\p{Nd} ?(?:usd|dollars?|bucks|k)\b|` +
+		`\p{Nd} ?(?:/|per|an?|each|every)? ?(?:h|hr|hrs|hour|hourly|day|daily|wk|week|weekly|biweekly|mo|month|monthly|yr|year|yearly|annual|annually|salary)\b|` +
+		`\b(?:hourly|salary|wage|pay|rate)s?\b[ :=-]*\p{Nd}`)
+)
+
+// withoutPay leaves pay out of the cells that could become a job role.
+// Every member sees job roles, and only owners and admins may see pay.
+func withoutPay(cols, rec []string) ([]string, []string) {
+	var notes []string
+	used := usedCells(cols, cols)
+	rec = slices.Clone(rec)
+	for i, v := range rec {
+		role := cols == nil && i > 0 || cols != nil && i < len(used) && used[i] == "role"
+		if role && !strings.Contains(v, "@") && payShape.MatchString(v) {
+			rec[i], notes = "", []string{"Pay left out, because job roles are seen by the whole team. Add it on their page."}
+		}
+	}
+	return rec, notes
+}
+
 // staffColumns reads a heading row and the headings not used, or returns
 // nil when rec isn't one. Staff and Employee are also job roles, so they
-// name the first column only beside another heading: "Employee, Role" is a
-// heading row and "Maria Lopez, Staff" is a person.
+// name the first column only beside another heading: "Employee, Role" and
+// "Employee, Rate" are heading rows and "Maria Lopez, Staff" is a person.
 func staffColumns(rec []string) (cols, ignored []string) {
 	cols, named := make([]string, len(rec)), false
 	for i, h := range rec {
@@ -451,7 +484,7 @@ func staffColumns(rec []string) (cols, ignored []string) {
 			ignored = append(ignored, h)
 		}
 	}
-	if first := strings.ToLower(rec[0]); !named && (first == "staff" || first == "employee") && slices.ContainsFunc(cols, func(c string) bool { return c != "" }) {
+	if firstNameHeading.MatchString(rec[0]) && !named && (slices.ContainsFunc(cols, func(c string) bool { return c != "" }) || slices.ContainsFunc(rec[1:], privateHeading.MatchString)) {
 		cols[0], ignored, named = "name", ignored[1:], true
 	}
 	if !named {
@@ -599,8 +632,12 @@ func (s *StaffService) PlanStaffList(ctx context.Context, workspaceID int, src [
 		normalizeStaff(&l.Staff)
 		if l.Outcome == "" {
 			errs := validateStaff(l.Staff)
-			l.Notes = leaveOut(&l.Staff, errs)
-			if len(errs) > 0 {
+			l.Notes = append(l.Notes, leaveOut(&l.Staff, errs)...)
+			if strings.ContainsFunc(l.Staff.FirstName+l.Staff.MiddleName+l.Staff.LastName, unicode.IsDigit) {
+				// A number beside a name is usually pay or a private number,
+				// and every member sees names.
+				l.Outcome, l.Reason = StaffLineFix, "There is a number in the name. Put a comma after the name, or remove the number."
+			} else if len(errs) > 0 {
 				l.Outcome, l.Reason = StaffLineFix, errs.Error()
 			} else if where, ok := emails[l.Staff.Email]; ok && l.Staff.Email != "" {
 				l.Outcome, l.Reason = StaffLineSkip, "This email is "+where+"."
