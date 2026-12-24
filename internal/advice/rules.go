@@ -491,7 +491,7 @@ func overOrdered(f *Facts, p *Product) *Item {
 	}
 	tied := extra * p.CostCents
 	return &Item{Kind: "over-ordered", Ref: p.ID, Group: GroupBuying, Urgency: Soon,
-		Title:   "More " + p.Name + " is on order than you need",
+		Title:   "More " + p.Name + " is ordered or planned than you need",
 		Do:      fmt.Sprintf("Cut the order by about %s before it ships.", units(extra)),
 		Why:     fmt.Sprintf("With what is coming you would hold about %s of sales at the current pace of %s.", days(int(cover)), perWeek(rate)),
 		Figures: f.buyFigures(p, rate),
@@ -570,7 +570,7 @@ func countedShort(f *Facts, p *Product) *Item {
 			{"Cost on file", f.Money(p.CostCents) + " a unit"}},
 		Benefit: f.Money(loss) + " lost so far", BenefitCents: loss,
 		Basis:  "The missing units at the cost on file.",
-		Limits: "A delivery entered twice, a sale not rung up or a counting mistake looks the same as theft. The records don't point to anyone.",
+		Limits: "A delivery entered twice, a wrong correction, a sale not rung up or a counting mistake looks the same as theft. The records don't point to anyone.",
 		URL:    productURL(p.ID), Link: "See its stock history"}
 }
 

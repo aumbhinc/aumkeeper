@@ -201,12 +201,13 @@ func (q adviceQuery) products(ctx context.Context) error {
 		WHERE l.workspace_id = $1 ORDER BY l.product_id, o.id DESC
 	), counted AS (
 		-- What counts took away, less what later counts and corrections put
-		-- back. A correction before the count explains nothing about it.
+		-- back. A count typed wrong and counted again comes to nothing. A
+		-- correction before the first count explains nothing about it.
 		SELECT product_id, -SUM(change) AS short, COUNT(*) FILTER (WHERE reason = 'counted') AS n FROM (
-			SELECT m.*, MIN(created_at) FILTER (WHERE reason = 'counted' AND change < 0) OVER (PARTITION BY product_id) AS first_short
+			SELECT m.*, MIN(created_at) FILTER (WHERE reason = 'counted') OVER (PARTITION BY product_id) AS first_count
 			FROM stock_movements m
 			WHERE workspace_id = $1 AND created_at >= $5 AND created_at < $8 AND reason IN ('counted', 'correction')
-		) m WHERE first_short < $6 AND created_at >= first_short AND (reason = 'counted' OR change > 0)
+		) m WHERE first_count < $6 AND created_at >= first_count AND (reason = 'counted' OR change > 0)
 		GROUP BY product_id
 	), sold AS (
 		SELECT i.product_id, MAX(o.order_date) AS on_day FROM orders o JOIN order_items i ON i.order_id = o.id
