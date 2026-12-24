@@ -893,7 +893,7 @@ func (h *OrdersHandler) saleProducts(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "The products could not be loaded. Please try again.", http.StatusInternalServerError)
 		return
 	}
-	data := &render.RenderData{}
+	data := &render.RenderData{Account: accountFor(r)} // the business's currency (#1581)
 	view := &data.Orders
 	for _, p := range products {
 		view.Products = append(view.Products, saleOption(p))

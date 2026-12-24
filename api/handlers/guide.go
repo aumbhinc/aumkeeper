@@ -62,7 +62,9 @@ func GuideHandlerWithGrounding(model GuideModel, budget, perBusiness *RateLimite
 			http.Error(w, "Daily limit reached", http.StatusTooManyRequests)
 			return
 		}
-		ctx, cancel := context.WithTimeout(r.Context(), 15*time.Second)
+		const wait = 15 * time.Second
+		allowSlowModel(w, wait) // the server's own limit is shorter (#1636)
+		ctx, cancel := context.WithTimeout(r.Context(), wait)
 		defer cancel()
 		// A signed-in question is answered for the session's workspace
 		// (#900). The workspace comes from the session only; the body

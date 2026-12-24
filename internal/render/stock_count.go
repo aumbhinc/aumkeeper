@@ -9,6 +9,8 @@ type StockCountView struct {
 	Products      []CountProductRow
 	Recent        []CountSummaryRow
 	Count         *CountReview
+	Business      int      // keys the numbers kept on the device
+	Closed        []string // form tokens of posted or discarded counts
 }
 
 // CountProductRow is a product on the new count form.

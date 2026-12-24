@@ -82,6 +82,9 @@
     });
   }
 
+  // The page that adds many pictures at once shrinks each the same way.
+  window.aumShrinkImage = shrink;
+
   document.querySelectorAll("input[type=file][data-image-source]").forEach(function (src) {
     var target = document.getElementById(src.dataset.imageSource);
     if (target) src.addEventListener("change", function () { handle(src, target); });

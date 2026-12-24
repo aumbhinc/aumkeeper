@@ -19,7 +19,7 @@
         {{ if .Changed }}<p class="commerce-error" role="alert">Your products changed after you opened this page, so nothing was published. These are the numbers now.</p>{{ end }}
         {{ if .Ready }}
         <p>Customers will see {{ if eq .Ready 1 }}it{{ else }}them{{ end }} in your online store for pickup, at your shop price or the online price you already set. Prices, stock and barcodes don't change.</p>
-        {{ with .NoStock }}<p class="commerce-notice"><strong>{{ . }} of these {{ if eq . 1 }}has{{ else }}have{{ end }} no stock.</strong> Customers will see “Sold out” and can't order {{ if eq . 1 }}it{{ else }}them{{ end }} until you enter how many you have on the product's page. We never guess a number.</p>{{ end }}
+        {{ with .NoStock }}<p class="commerce-notice"><strong>{{ . }} of these {{ if eq . 1 }}has{{ else }}have{{ end }} no stock.</strong> Customers will see {{ if eq . 1 }}it{{ else }}them{{ end }} but can't order {{ if eq . 1 }}it{{ else }}them{{ end }} until you enter how many you have, on the product's page or in <a href="/products/counts">Count stock</a>. We never guess a number.</p>{{ end }}
         {{ else }}
         <p>No product here is ready to go online.</p>
         {{ end }}
