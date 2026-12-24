@@ -75,6 +75,14 @@ func checkPeriod(ctx context.Context, tx pgx.Tx, workspaceID int64, day time.Tim
 	return nil
 }
 
+// CheckPeriod refuses a dated record outside the journals (a Ledger page
+// entry, #1486) on or before the lock date, with a *PeriodClosedError. Call
+// it in the transaction that adds or removes the record: it holds the lock
+// closing waits for until that transaction ends.
+func CheckPeriod(ctx context.Context, tx pgx.Tx, workspaceID int64, day time.Time) error {
+	return checkPeriod(ctx, tx, workspaceID, calendarDay(day))
+}
+
 // LockedThrough returns the date the books are closed through, and false
 // when nothing is closed.
 func LockedThrough(ctx context.Context, db interface {
@@ -106,6 +114,11 @@ func lockChange(ctx context.Context, db DB, workspaceID, userID int64, fn func(t
 			return ErrLockNotOwner
 		}
 		return err
+	}
+	// Sales lock the workspace first. Rows written below point at it, so take
+	// it before the period lock, or this and a sale can each wait for the other (#1544).
+	if _, err := tx.Exec(ctx, `SELECT 1 FROM workspaces WHERE id = $1 FOR KEY SHARE`, workspaceID); err != nil {
+		return fmt.Errorf("lock workspace: %w", err)
 	}
 	if _, err := tx.Exec(ctx, `SELECT pg_advisory_xact_lock(`+lockKey+`)`, workspaceID); err != nil {
 		return fmt.Errorf("period lock: %w", err)

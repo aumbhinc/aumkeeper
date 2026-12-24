@@ -1371,10 +1371,15 @@ func buildRoutesWithMailer(renderer *render.Renderer, pool *pgxpool.Pool, mailer
 	if staffService != nil {
 		mux.Handle("/addstaff", protect(handlers.NewAddStaffHandler(renderer, staffService)))
 		editStaff := protect(handlers.NewEditStaffHandler(renderer, staffService))
+		staffBulk := protect(handlers.NewStaffBulkHandler(renderer, staffService))
+		mux.Handle("/staffs/import", staffBulk)
+		mux.Handle("POST /staffs/import/commit", staffBulk)
 		mux.Handle("/staffs/{id}/edit", editStaff)
 		mux.Handle("POST /staffs/{id}/delete", editStaff)
 	} else {
 		mux.HandleFunc("/addstaff", dbUnavailable)
+		mux.HandleFunc("/staffs/import", dbUnavailable)
+		mux.HandleFunc("POST /staffs/import/commit", dbUnavailable)
 		mux.HandleFunc("/staffs/{id}/edit", dbUnavailable)
 		mux.HandleFunc("POST /staffs/{id}/delete", dbUnavailable)
 	}
