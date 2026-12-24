@@ -1,0 +1,90 @@
+{{ define "trial_balance" }}
+<!DOCTYPE html>
+<html lang="en" class="dark-ready">
+<head>
+<meta charset="UTF-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
+<title>{{ .Title }} · AumKeeper</title>
+{{ template "report_page_styles" }}
+<style>
+.custom.asof{grid-template-columns:minmax(0,1fr) auto}
+.note{font-size:15px;color:var(--text-muted);margin:0 4px 16px}
+.note a{color:var(--action)}
+.tb-wrap{overflow-x:auto}
+.tb{width:100%;border-collapse:collapse;font-size:15px}
+.tb th,.tb td{padding:10px 8px;text-align:left;vertical-align:top;border-bottom:.5px solid var(--line)}
+.tb th:first-child,.tb td:first-child{padding-left:14px}
+.tb th:last-child,.tb td:last-child{padding-right:14px}
+.tb thead th{font-size:13px;font-weight:600;color:var(--text-muted)}
+.tb tbody th{font-weight:600;overflow-wrap:anywhere}
+.tb tbody th .muted{display:block;font-weight:400}
+.tb .num{text-align:right;white-space:nowrap}
+.tb tfoot th,.tb tfoot td{font-weight:700;border-bottom:0}
+</style>
+{{ template "app_meta" . }}
+</head>
+<body>
+{{ template "app_nav" (dict "Active" "ledger" "Account" $.Account) }}
+{{ $v := .TrialBalance }}
+
+<header class="nav" id="nav">
+  <a class="nav-back" href="/ledger">{{ icon "back" }}Ledger</a>
+  <div class="nav-title" aria-hidden="true">Trial balance</div>
+  <span></span>
+</header>
+
+<main class="page">
+  <div class="head">
+    <div>
+      <h1 id="title">Trial balance</h1>
+      <div class="subtitle">{{ with $v.Label }}At the end of {{ . }}{{ else }}Check that your books balance{{ end }}</div>
+    </div>
+    <div class="head-actions"><a class="btn" href="/ledger">Back to ledger</a></div>
+  </div>
+
+{{ if $v.Unavailable }}
+  <div class="card"><div class="empty">The trial balance is unavailable right now.</div></div>
+{{ else }}
+
+  <form class="custom asof" method="GET" action="/ledger/trial-balance">
+    <div><label for="date">Show balances at the end of</label><input type="date" id="date" name="date" value="{{ $v.Date }}"></div>
+    <button class="btn" type="submit">Show</button>
+  </form>
+
+  {{ if $v.Error }}
+  <div class="banner error" role="alert">{{ $v.Error }}</div>
+  {{ else if $v.OutOfBalance }}
+  <div class="banner error" role="alert">Your books do not balance at the end of {{ $v.Label }}: the two sides add up to different totals. This should never happen, so no figures are shown.</div>
+  <p class="note">Please <a href="/support">tell AumKeeper support</a> so the cause can be found.</p>
+  {{ else if not $v.Rows }}
+  <div class="card"><div class="empty">Nothing was recorded in your accounting books by the end of {{ $v.Label }}.</div></div>
+  {{ else }}
+  <div class="banner" role="status">Your books balance. Both sides add up to {{ $v.TotalDebit }}.</div>
+  <p class="note">Each amount in your books is recorded on two sides, called debit and credit. When both sides add up to the same total, the books balance.</p>
+
+  <section aria-labelledby="accounts-title">
+    <div class="sec"><h2 id="accounts-title">Accounts</h2><a class="btn" href="{{ $v.CSVURL }}">Download CSV</a></div>
+    <div class="card tb-wrap" tabindex="0" role="region" aria-labelledby="accounts-title">
+      <table class="tb">
+        <thead><tr><th scope="col">Account</th><th scope="col" class="num">Debit</th><th scope="col" class="num">Credit</th></tr></thead>
+        <tbody>
+          {{ range $v.Rows }}
+          <tr><th scope="row">{{ .Name }}<span class="muted">{{ .Code }} · {{ .Group }}</span></th><td class="num">{{ .Debit }}</td><td class="num">{{ .Credit }}</td></tr>
+          {{ end }}
+        </tbody>
+        <tfoot><tr><th scope="row">Total</th><td class="num">{{ $v.TotalDebit }}</td><td class="num">{{ $v.TotalCredit }}</td></tr></tfoot>
+      </table>
+    </div>
+  </section>
+  {{ end }}
+
+  {{ if not $v.Error }}
+  <p class="note">This page covers what is recorded in your accounting books. Income and expenses typed into the Ledger by hand may not be in them, so the two pages can differ.</p>
+  {{ end }}
+{{ end }}
+</main>
+
+{{ template "report_page_script" }}
+</body>
+</html>
+{{ end }}

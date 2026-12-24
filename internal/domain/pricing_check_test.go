@@ -5,12 +5,14 @@ import (
 	"math"
 	"strings"
 	"testing"
+
+	"aumkeeper/internal/currency"
 )
 
 func TestPricingEvaluate(t *testing.T) {
 	// $12.50 price, $7.25 cost: $5.25 a unit; $1,500 fixed; 400 units.
 	s := PricingScenario{PriceCents: 1250, UnitCostCents: 725, FixedCents: 150000, Units: 400}
-	r, err := s.Evaluate()
+	r, err := s.Evaluate(currency.For("USD"))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -43,7 +45,7 @@ func TestPricingBreakEvenRoundsUp(t *testing.T) {
 		{0, 300, 0},
 	} {
 		s := PricingScenario{PriceCents: 300 + 100, UnitCostCents: 100, FixedCents: tc.fixed, Units: 10}
-		r, err := s.Evaluate()
+		r, err := s.Evaluate(currency.For("USD"))
 		if err != nil || r.BreakEvenUnits != tc.want {
 			t.Errorf("fixed %d: break-even %d (%v), want %d", tc.fixed, r.BreakEvenUnits, err, tc.want)
 		}
@@ -61,7 +63,7 @@ func TestPricingVolumeRounding(t *testing.T) {
 		{1, 1, 1, 1},    // 0.75, 1, 1.25
 		{10, 8, 10, 13}, // 7.5, 10, 12.5
 	} {
-		r, err := PricingScenario{PriceCents: 500, UnitCostCents: 100, Units: tc.units}.Evaluate()
+		r, err := PricingScenario{PriceCents: 500, UnitCostCents: 100, Units: tc.units}.Evaluate(currency.For("USD"))
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -74,7 +76,7 @@ func TestPricingVolumeRounding(t *testing.T) {
 
 func TestPricingShortOfBreakEven(t *testing.T) {
 	// Break-even is 4 units; 75% of 4 is 3.
-	r, err := PricingScenario{PriceCents: 400, UnitCostCents: 100, FixedCents: 1000, Units: 4}.Evaluate()
+	r, err := PricingScenario{PriceCents: 400, UnitCostCents: 100, FixedCents: 1000, Units: 4}.Evaluate(currency.For("USD"))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -88,7 +90,7 @@ func TestPricingShortOfBreakEven(t *testing.T) {
 
 func TestPricingLossCases(t *testing.T) {
 	// Negative contribution: every sale loses $2.00 and more sales lose more.
-	r, err := PricingScenario{PriceCents: 500, UnitCostCents: 700, FixedCents: 1000, Units: 10}.Evaluate()
+	r, err := PricingScenario{PriceCents: 500, UnitCostCents: 700, FixedCents: 1000, Units: 10}.Evaluate(currency.For("USD"))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -105,13 +107,13 @@ func TestPricingLossCases(t *testing.T) {
 	}
 
 	// Zero contribution with fixed costs: sales add nothing.
-	r, _ = PricingScenario{PriceCents: 500, UnitCostCents: 500, FixedCents: 1000, Units: 10}.Evaluate()
+	r, _ = PricingScenario{PriceCents: 500, UnitCostCents: 500, FixedCents: 1000, Units: 10}.Evaluate(currency.For("USD"))
 	if r.Reachable || !strings.Contains(r.Explanation, "exactly what it costs") || r.Levels[1].ProfitCents != -1000 {
 		t.Errorf("zero contribution: %+v", r)
 	}
 
 	// Zero contribution and no fixed costs: nothing to explain, profit is zero.
-	r, _ = PricingScenario{PriceCents: 500, UnitCostCents: 500, Units: 10}.Evaluate()
+	r, _ = PricingScenario{PriceCents: 500, UnitCostCents: 500, Units: 10}.Evaluate(currency.For("USD"))
 	if !r.Reachable || r.BreakEvenUnits != 0 || r.Explanation != "" || r.Levels[1].ProfitCents != 0 {
 		t.Errorf("free of fixed costs: %+v", r)
 	}
@@ -132,19 +134,19 @@ func TestPricingInvalid(t *testing.T) {
 	} {
 		s := ok
 		mut(&s)
-		if _, err := s.Evaluate(); !errors.Is(err, ErrInvalidPricingScenario) {
+		if _, err := s.Evaluate(currency.For("USD")); !errors.Is(err, ErrInvalidPricingScenario) {
 			t.Errorf("%s: err %v", name, err)
 		}
 	}
 	// Break-even sales (units x price) must fit in int64: a one-cent
 	// contribution with the largest price and fixed costs would not.
 	over := PricingScenario{PriceCents: MaxPricingUnitCents, UnitCostCents: MaxPricingUnitCents - 1, FixedCents: MaxPricingFixedCents, Units: 1}
-	if _, err := over.Evaluate(); !errors.Is(err, ErrInvalidPricingScenario) {
+	if _, err := over.Evaluate(currency.For("USD")); !errors.Is(err, ErrInvalidPricingScenario) {
 		t.Errorf("overflowing break-even revenue accepted: %v", err)
 	}
 	// The largest values that pass do not overflow.
 	big := PricingScenario{PriceCents: MaxPricingUnitCents, UnitCostCents: MaxPricingUnitCents - 1, FixedCents: math.MaxInt64 / MaxPricingUnitCents, Units: MaxPricingUnits}
-	r, err := big.Evaluate()
+	r, err := big.Evaluate(currency.For("USD"))
 	if err != nil || r.BreakEvenRevenueCents <= 0 {
 		t.Fatalf("%v %+v", err, r)
 	}
