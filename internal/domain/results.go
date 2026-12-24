@@ -10,6 +10,7 @@ type PeriodRecords struct {
 	ClockDays                int        // days somebody clocked in
 	LongShifts               int        // over 16 hours: somebody forgot to clock out
 	WasteDays                int        // days with waste on record
+	Rounds                   int        // every round, of routines since removed too
 	FirstSale                *time.Time // the business's first sale ever
 }
 

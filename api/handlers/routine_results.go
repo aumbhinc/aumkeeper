@@ -44,7 +44,7 @@ func (h *RoutinesHandler) results(w http.ResponseWriter, r *http.Request, acct d
 	}
 	v.Rows = resultRows(b, res.After)
 	v.Records = resultRecords(b)
-	v.NewSales = newToSales(b)
+	v.NewSales, v.RanBefore = newToSales(b), ranBefore(b)
 	v.Old = !res.Started.IsZero() && res.Ready.AddDate(1, 0, 0).Before(h.Service.Now(r.Context()))
 	h.Renderer.OK(w, "routine_results", data)
 }
@@ -96,6 +96,10 @@ func newToSales(b domain.ResultPeriod) bool {
 	return b.FirstSale != nil && b.FirstSale.After(b.From.AddDate(0, 0, -28))
 }
 
+// ranBefore reports that routines already ran in the weeks before, as they
+// do when a set is removed and prepared again. Those weeks are no "before".
+func ranBefore(b domain.ResultPeriod) bool { return b.Rounds > b.Days }
+
 func yesNo(ok bool, yes, no string) string {
 	if ok {
 		return yes
@@ -143,7 +147,7 @@ func resultRows(b domain.ResultPeriod, a *domain.ResultPeriod) []render.ResultRo
 		if strings.HasSuffix(out.Before, "%") {
 			out.Change = fmt.Sprintf("%d points %s", int(math.Abs(float64(int(after)-int(before)))), word)
 		}
-		if up != 0 {
+		if up != 0 && !ranBefore(b) {
 			out.Better, out.Worse = diff*float64(up) > 0, diff*float64(up) < 0
 		}
 		return out
