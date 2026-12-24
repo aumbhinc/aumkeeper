@@ -24,6 +24,10 @@ func TestNewSaleAsksAboutTaxUntilAnswered(t *testing.T) {
 	ctx := context.Background()
 	b, acct, pool := currencyOwner(t, ctx, "e2e_ask_tax", "US", "USD")
 	ws := acct.Workspace.ID
+	// Without a product the page offers to add one instead of the register.
+	if _, err := services.NewProductService(repository.NewProductRepository(repository.New(pool))).CreateProduct(ctx, domain.Product{WorkspaceID: ws, SKU: "PIE", Name: "Pie", Price: 100, StockQuantity: 9}); err != nil {
+		t.Fatal(err)
+	}
 	asked := func() bool { return strings.Contains(b.page("/addorder"), `id="taxAsk"`) }
 	records := func() (n int) {
 		t.Helper()
@@ -111,9 +115,10 @@ func TestPaymentScreenAsksAboutTaxOnPhone(t *testing.T) {
 		chromedp.Text("#taxAskMsg", &empty, chromedp.ByQuery),
 		chromedp.SendKeys("#taxAskRate", "8.25", chromedp.ByQuery),
 		chromedp.Click("#taxAskSave", chromedp.ByQuery),
-		chromedp.WaitNotVisible("#taxAsk", chromedp.ByQuery),
+		chromedp.Poll(`document.getElementById("taxAsk").hidden`, nil, chromedp.WithPollingTimeout(10*time.Second)),
 		chromedp.Text("#dueAmt", &after, chromedp.ByQuery),
 		chromedp.Click("#quick button", chromedp.ByQuery),
+		chromedp.Poll(`document.getElementById("complete").getAttribute("aria-disabled") === "false"`, nil, chromedp.WithPollingTimeout(10*time.Second)),
 		chromedp.Click("#complete", chromedp.ByQuery),
 		chromedp.WaitVisible(".paper", chromedp.ByQuery),
 	); err != nil {

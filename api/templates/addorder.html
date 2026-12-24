@@ -247,7 +247,8 @@ kbd{font:600 12px/1 ui-monospace,SFMono-Regular,Menlo,monospace;padding:3px 6px;
 .tax-ask{margin:4px 14px 12px;padding:12px;border:1px solid var(--line);border-radius:12px;font-size:14px}
 .tax-ask p{margin:2px 0 8px;color:var(--text-muted)}
 .tax-ask .field{width:90px}
-.tax-ask .inline-edit{flex-wrap:wrap}
+.tax-ask .inline-edit{flex-wrap:wrap;padding-bottom:0}
+.tax-ask .msg:empty{display:none}
 .methods{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:8px;padding:8px 14px}
 .methods button,.methods select{min-height:52px;border:0;border-radius:12px;background:var(--fill);font-size:16px;font-weight:600;display:flex;align-items:center;justify-content:center;gap:8px}
 .methods select{padding:0 10px;-webkit-appearance:none;appearance:none;text-align:center;text-align-last:center}
@@ -1181,7 +1182,7 @@ kbd{font:600 12px/1 ui-monospace,SFMono-Regular,Menlo,monospace;padding:3px 6px;
       const asked = askTax;
       S.rate = body.rate || 0; taxAnswered(); taxEdit(false); render();
       if (S.view === "pay") $("backToSale").focus({ preventScroll: true });
-      toast(S.rate ? taxName + " set to " + S.rate + "%" : asked ? "No " + taxName + " is charged" : taxName + " turned off");
+      toast(S.rate ? taxName + " set to " + S.rate + "%" : asked ? taxName + ": none charged" : taxName + " turned off");
     } catch (e) { msg.textContent = "Couldn't reach AumKeeper. Check the connection."; }
     finally { buttons.forEach(b => { b.disabled = false; }); }
   };
