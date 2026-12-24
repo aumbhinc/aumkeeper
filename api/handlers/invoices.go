@@ -10,6 +10,7 @@ import (
 	"strings"
 	"time"
 
+	"aumkeeper/internal/config"
 	"aumkeeper/internal/domain"
 	"aumkeeper/internal/invoicemail"
 	"aumkeeper/internal/render"
@@ -97,6 +98,9 @@ func (h *InvoicesHandler) list(w http.ResponseWriter, r *http.Request) {
 		}
 		for _, inv := range invoices {
 			row := invoiceRow(inv, today)
+			for i, p := range inv.Payments {
+				row.Payments[i].Method = domain.PaymentMethodLabelIn(config.BusinessCountry(r.Context()), p.Method)
+			}
 			if e, ok := sent[inv.ID]; ok {
 				row.LastEmailed = lastEmailed(e, h.Invoices.Location())
 			}
@@ -150,7 +154,7 @@ func (h *InvoicesHandler) list(w http.ResponseWriter, r *http.Request) {
 	if msg, ok := invoiceErrors[q.Get("error")]; ok {
 		view.Error = msg
 	}
-	for _, m := range domain.PaymentMethods {
+	for _, m := range domain.PaymentMethodsIn(config.BusinessCountry(r.Context())) {
 		view.Methods = append(view.Methods, render.PaymentMethodOption{Key: m.Key, Label: m.Label, RefLabel: m.RefLabel})
 	}
 	if h.Invoices != nil {

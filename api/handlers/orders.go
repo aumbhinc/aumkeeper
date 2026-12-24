@@ -431,7 +431,7 @@ func (h *OrdersHandler) receiptWithReversal(w http.ResponseWriter, r *http.Reque
 	if quote != nil {
 		for _, tender := range quote.Tenders {
 			rc.QuotePayments = append(rc.QuotePayments, render.InvoicePaymentRow{
-				Method: domain.PaymentMethodLabel(tender.Method), Amount: domain.Dollars(tender.Cents),
+				Method: domain.PaymentMethodLabelIn(config.BusinessCountry(r.Context()), tender.Method), Amount: domain.Dollars(tender.Cents),
 			})
 		}
 		// Each item being returned, in sale order, with whether it goes back
@@ -451,7 +451,7 @@ func (h *OrdersHandler) receiptWithReversal(w http.ResponseWriter, r *http.Reque
 	rc.JustSold = justSold(o, rc.PaymentState, signalled, rc.Again, rc.ReversalRecorded || quote != nil || reversalError != "")
 	for _, p := range o.Payments {
 		rc.Payments = append(rc.Payments, render.InvoicePaymentRow{
-			ID: p.ID, Date: p.PaidOn.Format("Jan 2, 2006"), Amount: p.Amount, Method: domain.PaymentMethodLabel(p.Method),
+			ID: p.ID, Date: p.PaidOn.Format("Jan 2, 2006"), Amount: p.Amount, Method: domain.PaymentMethodLabelIn(config.BusinessCountry(r.Context()), p.Method),
 			Reference: p.Reference, Note: p.Note, By: p.RecordedBy,
 		})
 		if p.Method == domain.PayCash {
@@ -725,7 +725,7 @@ func (h *OrdersHandler) renderFormWithNotes(w http.ResponseWriter, r *http.Reque
 	for len(view.Form.Lines) < 3 {
 		view.Form.Lines = append(view.Form.Lines, render.OrderLine{})
 	}
-	for _, m := range domain.PaymentMethods {
+	for _, m := range domain.PaymentMethodsIn(config.BusinessCountry(r.Context())) {
 		view.Methods = append(view.Methods, render.PaymentMethodOption{Key: m.Key, Label: m.Label, RefLabel: m.RefLabel})
 	}
 

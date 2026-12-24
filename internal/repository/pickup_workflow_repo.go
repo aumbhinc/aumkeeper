@@ -271,7 +271,8 @@ type PickupAction struct {
 // everything, so a failed submit writes nothing.
 type PickupPayment struct {
 	ExpectedCents int64     // the balance the page showed, in cents
-	Method        string    // domain.PayCash or domain.PayCard
+	Method        string    // a domain.PaymentMethods key
+	Reference     string    // optional, such as a transfer's number
 	Day           time.Time // business date: invoice issue and payment date
 	DueDays       int       // invoice terms, when an invoice is issued
 }
@@ -332,7 +333,7 @@ func (r *PickupWorkflowRepository) Transition(ctx context.Context, workspaceID, 
 	}
 	if a.Payment != nil {
 		if a.AllowUnpaid || a.Payment.ExpectedCents <= 0 || a.Payment.Day.IsZero() ||
-			(a.Payment.Method != domain.PayCash && a.Payment.Method != domain.PayCard) {
+			!domain.ValidPaymentMethod(a.Payment.Method) || utf8.RuneCountInString(a.Payment.Reference) > 100 {
 			return PickupResult{}, ErrPickupReason
 		}
 	}
@@ -592,7 +593,7 @@ func takePickupPayment(ctx context.Context, tx pgx.Tx, workspaceID, orderID int,
 	}
 	return recordAndPostPayment(ctx, tx, workspaceID, invoiceID, domain.InvoicePayment{
 		PaidOn: day, Amount: float64(pay.ExpectedCents) / 100, Method: pay.Method,
-		Note: "Paid at pickup handoff", RecordedBy: a.Actor.Email, RequestKey: a.EventKey,
+		Reference: strings.Join(strings.Fields(pay.Reference), " "), Note: "Paid at pickup handoff", RecordedBy: a.Actor.Email, RequestKey: a.EventKey,
 	}, a.Actor.ID, a.Actor.Email)
 }
 
