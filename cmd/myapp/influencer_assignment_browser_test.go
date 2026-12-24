@@ -45,6 +45,9 @@ func TestInfluencerAssignmentJourneyOnAPhone(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	if _, err := pool.Exec(ctx, `UPDATE users SET email_verified_at = NOW() WHERE id = $1`, pro.ID); err != nil { // as opening a sign-in link does
+		t.Fatal(err)
+	}
 	if err := repository.RegisterInfluencer(ctx, pool, pro.ID, domain.InfluencerInput{DisplayName: "Pat", Classification: "accountant"}); err != nil {
 		t.Fatal(err)
 	}
