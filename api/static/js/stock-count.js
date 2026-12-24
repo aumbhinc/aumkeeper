@@ -200,7 +200,10 @@
     let start = keys.length, next = e.timeStamp;
     while (start > 0 && next - keys[start - 1].at < 50) next = keys[--start].at;
     let burst = keys.slice(start);
-    if (burst.length < 4) burst = keys.length >= 8 ? keys : [];
+    // Eight or more keys is never a count, even from a slow scanner: keep a
+    // fast tail only when it is itself a whole barcode.
+    if (keys.length >= 8) burst = burst.length >= 8 ? burst : keys;
+    else if (burst.length < 4) burst = [];
     keys = [];
     box.focus();
     if (burst.length) {
