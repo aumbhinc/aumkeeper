@@ -39,6 +39,18 @@ const (
 	allocReversal = "reversal"
 )
 
+// PaymentDate is the day the vendor payment ref was posted on, and false
+// when it was not.
+func PaymentDate(ctx context.Context, db DB, workspaceID int64, ref string) (time.Time, bool, error) {
+	tx, err := db.Begin(ctx)
+	if err != nil {
+		return time.Time{}, false, err
+	}
+	defer tx.Rollback(ctx)
+	id, day, err := postedJournalDate(ctx, tx, workspaceID, paymentSource(ref))
+	return day, id != 0, err
+}
+
 func paymentSource(ref string) string         { return "vendor-payment:" + ref }
 func paymentReversalSource(ref string) string { return "vendor-payment-reversal:" + ref }
 func creditSource(ref string) string          { return "vendor-credit:" + ref }
