@@ -238,7 +238,7 @@ kbd{font:600 12px/1 ui-monospace,SFMono-Regular,Menlo,monospace;padding:3px 6px;
 .due small{display:block;font-size:14px;color:var(--text-muted)}
 .due .big{font-size:40px;font-weight:800;letter-spacing:-.02em;line-height:1.1}
 .due .of{font-size:14px;color:var(--text-muted);margin-top:2px}
-.methods{display:grid;grid-template-columns:1fr 1fr 1fr;gap:8px;padding:8px 14px}
+.methods{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:8px;padding:8px 14px}
 .methods button,.methods select{min-height:52px;border:0;border-radius:12px;background:var(--fill);font-size:16px;font-weight:600;display:flex;align-items:center;justify-content:center;gap:8px}
 .methods select{padding:0 10px;-webkit-appearance:none;appearance:none;text-align:center;text-align-last:center}
 .methods [aria-pressed="true"],.methods select.on{background:var(--text);color:var(--surface)}

@@ -47,7 +47,8 @@ func readOwnerRecommendations(ctx context.Context, tx db, ws int) ([]domain.Owne
 	for next := today.AddDate(0, 0, 2); expires.IsZero(); next = next.AddDate(0, 0, 1) {
 		expires = config.BusinessDayStart(next, loc)
 	}
-	return ownerRecommendations(ws, currency.For(code), today, business, counts, profit, longShifts), expires, nil
+	out, err := identifyByRecords(ctx, tx, ws, today, ownerRecommendations(ws, currency.For(code), today, business, counts, profit, longShifts))
+	return out, expires, err
 }
 
 func ownerRecommendations(ws int, cur currency.Currency, today time.Time, b DashboardBusiness, counts DashboardCounts, profit ProfitSnapshot, longShifts int) []domain.OwnerDecision {

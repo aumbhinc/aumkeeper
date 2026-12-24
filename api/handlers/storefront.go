@@ -6,6 +6,7 @@ import (
 	"net/http"
 	"net/url"
 	"os"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -66,6 +67,8 @@ type storefrontView struct {
 	Categories      []string
 	Filtered        bool
 	NextHref        string
+	// Partial is true when the store has products on other pages.
+	Partial bool
 	// The saved cart, not the quantities being chosen on this page.
 	CartCount int
 	CartCents int64
@@ -176,8 +179,15 @@ func NewPublicStorefrontHandler(db repository.CommerceDB, ordering bool, owner .
 		if view.Ordering {
 			view.Pickup = pickupFor(r, db, store)
 		}
+		view.Partial = after > 0 || len(products) == 100
 		if len(products) == 100 {
 			view.Next = products[len(products)-1].ID
+			if featured := store.Theme.Featured; store.Theme.Layout == "kitchen" && after == 0 && !view.Filtered && slices.Contains(view.Categories, featured) {
+				// Without them the page still works.
+				if ps, err := repository.PublicCatalogFiltered(r.Context(), db, store, repository.CatalogFilter{Category: featured}); err == nil {
+					view.Products, view.Next = withFeatured(products, ps)
+				}
+			}
 			next := url.Values{"after": {strconv.Itoa(view.Next)}}
 			if filter.Search != "" {
 				next.Set("q", filter.Search)
@@ -242,6 +252,10 @@ func (v *storefrontView) applyTheme(t domain.StoreTheme) {
 	v.Accent = t.Accent
 	v.SEOTitle = t.PageTitle(v.Store.DisplayName)
 	v.SEODescription = t.PageDescription(v.Store.DisplayName, v.Store.Description)
+	if v.Kitchen() && t.SEO.Description == "" {
+		// Search results show the same short text as the page.
+		v.SEODescription = t.PageDescription(v.Store.DisplayName, v.KitchenAbout())
+	}
 	v.TypeScale = t.Type
 	if v.TypeScale == domain.StoreTypeScales[0] {
 		v.TypeScale = ""

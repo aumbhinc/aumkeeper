@@ -11,6 +11,9 @@ The deploy order (staging first, then production, and when staging is skipped) i
 - Every app machine calls `db.Migrate` after it first reaches Postgres (`cmd/myapp/main.go`).
 - `db.Migrate` holds a Postgres advisory lock (`pg_advisory_lock(727001)`) for the whole run, so when several machines start together only one applies migrations; the others wait, then find nothing left to do.
 - Each `YYYYMMDDHHMM_name.up.sql` file runs in its own transaction together with its row in `schema_migrations`. A failing file is rolled back completely and the machine retries with backoff while it keeps serving the "unavailable" routes, so a bad migration never leaves a half-applied schema.
+- A migration statement waits at most 5 seconds for a lock (`lock_timeout`, `migrateLockTimeout` in `db/migrate.go`). Without this, an `ALTER TABLE` waiting behind a long report or a stuck session would make every later query on that table wait too (#1443). When it gives up, the file is rolled back and retried as above (`SQLSTATE 55P03` in the log). The wait for the advisory lock is not limited by it. Don't change `lock_timeout` inside a migration.
+  - Locks a migration has already taken are held until its file finishes, so keep each file short and touch as few big tables as possible.
+  - `/healthz` stays up while a machine retries, so a deploy continues, but `/readyz` answers 503. If the lock is not freed quickly, the smoke check fails and, because the deploy added a migration, it is not rolled back automatically. Look for the oldest open transactions with `SELECT pid, state, xact_start, query FROM pg_stat_activity WHERE xact_start IS NOT NULL ORDER BY xact_start`, end the one holding the table (`SELECT pg_terminate_backend(pid)`), and the next retry applies the migration.
 - `*.down.sql` files are not embedded in the binary. They are applied by hand only.
 
 ## Writing a migration

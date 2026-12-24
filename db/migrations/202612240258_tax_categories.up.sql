@@ -18,11 +18,10 @@ CREATE TABLE tax_categories (
 CREATE UNIQUE INDEX tax_categories_name ON tax_categories (workspace_id, lower(name)) WHERE active;
 
 -- NULL: the business's standard rate. The key holds both columns, so a
--- product can only have a category of its own business. NOT VALID: every
--- existing row is NULL, so skip the table scan.
+-- product can only have a category of its own business.
 ALTER TABLE products ADD COLUMN tax_category_id BIGINT;
 ALTER TABLE products ADD CONSTRAINT products_tax_category
-    FOREIGN KEY (workspace_id, tax_category_id) REFERENCES tax_categories (workspace_id, id) NOT VALID;
+    FOREIGN KEY (workspace_id, tax_category_id) REFERENCES tax_categories (workspace_id, id);
 CREATE INDEX products_by_tax_category ON products (workspace_id, tax_category_id) WHERE tax_category_id IS NOT NULL;
 
 -- How each line was taxed when it was sold, and its share of the order's net
@@ -43,12 +42,12 @@ ALTER TABLE order_items ADD CONSTRAINT order_items_tax CHECK (
         ELSE tax_kind IN ('taxable', 'zero_rated', 'exempt') AND tax_rate IS NOT NULL AND tax_rate >= 0
              AND net_cents IS NOT NULL AND net_cents >= 0 AND tax_cents IS NOT NULL AND tax_cents >= 0
              AND (tax_kind = 'taxable' OR (tax_rate = 0 AND tax_cents = 0))
-    END) NOT VALID;
+    END);
 
 -- What each returned line gave back. NULL as above.
 ALTER TABLE sale_reversal_items ADD COLUMN net_cents BIGINT, ADD COLUMN tax_cents BIGINT;
 ALTER TABLE sale_reversal_items ADD CONSTRAINT sale_reversal_items_tax CHECK (
-    (net_cents IS NULL) = (tax_cents IS NULL) AND COALESCE(net_cents, 0) >= 0 AND COALESCE(tax_cents, 0) >= 0) NOT VALID;
+    (net_cents IS NULL) = (tax_cents IS NULL) AND COALESCE(net_cents, 0) >= 0 AND COALESCE(tax_cents, 0) >= 0);
 
 -- Each sale's and each reversal's net and tax by how it was taxed. Amounts
 -- are positive; reversal_id is NULL on a sale. For any order or reversal the

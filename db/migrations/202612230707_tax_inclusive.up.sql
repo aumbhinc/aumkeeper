@@ -8,9 +8,10 @@ ALTER TABLE workspaces ADD COLUMN prices_include_tax BOOLEAN NOT NULL DEFAULT FA
 -- total = subtotal - discount, with tax inside it, when it is true.
 -- Net sales are total - tax either way.
 ALTER TABLE orders ADD COLUMN tax_inclusive BOOLEAN NOT NULL DEFAULT FALSE;
--- NOT VALID: no existing row can break it, so skip the table scan.
+-- Checked against existing orders now: the restore drill (#46) refuses a
+-- database with unchecked constraints.
 ALTER TABLE orders ADD CONSTRAINT orders_tax_inside_total
-    CHECK (NOT tax_inclusive OR (total = subtotal - discount AND tax <= total)) NOT VALID;
+    CHECK (NOT tax_inclusive OR (total = subtotal - discount AND tax <= total));
 
 -- What the tax was called when the order was placed, and the seller's tax
 -- number when the invoice was issued ('' for none). NULL means not recorded:

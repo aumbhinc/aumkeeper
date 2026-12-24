@@ -32,7 +32,7 @@ func (h *OnboardingHandler) checkSecondFactor(w http.ResponseWriter, r *http.Req
 
 func (h *OnboardingHandler) secondFactor(w http.ResponseWriter, r *http.Request, post bool) {
 	w.Header().Set("Cache-Control", "no-store")
-	w.Header().Set("Referrer-Policy", "no-referrer")
+	w.Header().Set("Referrer-Policy", "strict-origin")
 	if h.Service == nil || h.TwoFactor == nil {
 		http.Error(w, "DB not configured", http.StatusServiceUnavailable)
 		return
