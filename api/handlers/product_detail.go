@@ -123,9 +123,14 @@ func (h *ProductsHandler) productRoute(w http.ResponseWriter, r *http.Request, i
 }
 
 // lookup answers GET /products/lookup?code=: {"found":false} or
-// {"found":true,"id":3,"name":"Cola","pack":"Case of 24","url":"/products/3"}.
+// {"found":true,"id":3,"name":"Cola","pack":"Case of 24","units":24,"url":"/products/3"}.
+// With scan=1 the code came from a scanner (see ScanCode).
 func (h *ProductsHandler) lookup(w http.ResponseWriter, r *http.Request) {
-	o, found, err := h.ProductService.LookupCode(r.Context(), workspaceID(r), r.URL.Query().Get("code"))
+	find := h.ProductService.LookupCode
+	if r.URL.Query().Get("scan") == "1" {
+		find = h.ProductService.ScanCode
+	}
+	o, found, err := find(r.Context(), workspaceID(r), r.URL.Query().Get("code"))
 	if err != nil {
 		log.Println("❌ LookupCode error:", err)
 		http.Error(w, "Please try again.", http.StatusInternalServerError)
@@ -138,7 +143,7 @@ func (h *ProductsHandler) lookup(w http.ResponseWriter, r *http.Request) {
 			if p, err := h.ProductService.GetProduct(r.Context(), workspaceID(r), o.ProductID); err == nil {
 				for _, pk := range p.Packs {
 					if pk.ID == o.PackID {
-						out["pack"] = pk.Name
+						out["pack"], out["units"] = pk.Name, pk.Units
 					}
 				}
 			}
