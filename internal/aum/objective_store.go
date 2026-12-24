@@ -727,3 +727,10 @@ func (s *PGObjectives) List(ctx context.Context, ws int, f ListFilter) ([]Sessio
 		return x, err
 	})
 }
+
+// KeyUsed implements ObjectiveStore.
+func (s *PGObjectives) KeyUsed(ctx context.Context, ws int, key string) (used bool, err error) {
+	err = s.Pool.QueryRow(ctx, `SELECT EXISTS (SELECT 1 FROM aum_objectives WHERE workspace_id = $1 AND idempotency_key = $2)`,
+		ws, key).Scan(&used)
+	return used, err
+}

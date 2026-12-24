@@ -5,6 +5,7 @@ package render
 type StockCountView struct {
 	Notice, Error string
 	Token         string // one-time key for the new count form
+	Since         string // newest stock movement when the form was opened
 	Products      []CountProductRow
 	Recent        []CountSummaryRow
 	Count         *CountReview

@@ -26,7 +26,7 @@ type InvoicePDF struct {
 // name, in the workspace's currency and on its country's paper. It returns repository.ErrNotFound for an invoice that is
 // not in the workspace.
 func (s *InvoiceService) InvoicePDF(ctx context.Context, workspaceID, invoiceID int, business string) (InvoicePDF, error) {
-	invoices, err := s.ListInvoices(ctx, workspaceID)
+	invoices, err := s.ListInvoices(ctx, workspaceID, invoiceID)
 	if err != nil {
 		return InvoicePDF{}, err
 	}

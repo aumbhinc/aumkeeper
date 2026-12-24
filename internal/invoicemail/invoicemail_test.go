@@ -39,7 +39,7 @@ func (f *fakeStore) ReminderWorkspaces(context.Context) ([]Workspace, error) { r
 
 type fakeInvoices struct{ byWS map[int][]domain.Invoice }
 
-func (f *fakeInvoices) ListInvoices(_ context.Context, ws int) ([]domain.Invoice, error) {
+func (f *fakeInvoices) ListInvoices(_ context.Context, ws int, _ ...int) ([]domain.Invoice, error) {
 	return f.byWS[ws], nil
 }
 func (f *fakeInvoices) PDF(_ context.Context, ws, id int, business string) (string, []byte, error) {
