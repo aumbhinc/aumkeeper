@@ -10,6 +10,9 @@ For whoever sets a store up with its owner. The Routines page shows the same ste
 6. **Check the crew.** If it doesn't fit, add people or move recommended work. Never drop something a rule or safety asks for.
 7. **The owner reads the list and turns it on**, signed in as themselves. Nobody does it for them.
 8. **First week:** read each handover. Fix times that don't suit the store, and ask staff what gets in the way.
-9. **After one week and after four**, open Before and after with the owner. Seasons, prices and fuel traffic change sales too, so talk about causes before giving credit.
+9. **Every Monday**, the owner reads Your week: what got better, what it cost and what is not solved.
+10. **After one week and after four**, open Before and after with the owner. Seasons, prices and fuel traffic change sales too, so talk about causes before giving credit.
+
+Opening another store: `docs/store-expansion.md`.
 
 To stop, pause a routine. Past rounds stay.
