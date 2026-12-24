@@ -76,10 +76,11 @@ func TestEstimateCountsImagesNotTheirBytes(t *testing.T) {
 	img := strings.Repeat("A", 3_000_000)
 	body := fmt.Sprintf(`{"model":"m","max_tokens":100,"messages":[{"role":"user","content":[{"type":"image","source":{"type":"base64","media_type":"image/jpeg","data":"%s"}},{"type":"text","text":"hi"}]}]}`, img)
 	model, est := g.estimate([]byte(body))
-	// The text is about 200 bytes, so about 67 tokens, plus 1,600 for the
-	// image and 100 out: about 1,767 tokens at 1000c/MTok, about 1,767
-	// millicents. A 3 MB image counted as text would be 1,000,000 tokens.
-	if model != "m" || est < 1700 || est > 1900 {
+	// The text is about 200 bytes, so about 67 tokens, plus 4,784 for the
+	// image (the most one costs, #1473) and 100 out: about 4,951 tokens at
+	// 1000c/MTok, about 4,951 millicents. A 3 MB image counted as text would
+	// be 1,000,000 tokens.
+	if model != "m" || est < 4884 || est > 5100 {
 		t.Errorf("estimate %q %d", model, est)
 	}
 }
