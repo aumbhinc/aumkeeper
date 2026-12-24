@@ -11,6 +11,7 @@
 .pickup-head{display:flex;justify-content:space-between;align-items:baseline;gap:10px;flex-wrap:wrap}
 .pickup-head h3{margin:0;font-size:17px}
 .pickup-head a,.pickup-actions a{color:var(--action)}
+.pickup-head p{flex-basis:100%;margin:0}
 .pickup-stage{background:var(--bg-2);padding:3px 10px;border-radius:var(--radius-lg);font-size:14px;font-weight:600}
 .pickup-stage.unattended{background:var(--problem-soft);color:var(--problem);border:1px solid currentColor}
 .pickup-stage.ready{background:var(--done-soft);color:var(--done)}
@@ -60,10 +61,12 @@
   <div class="pickup-head">
     <h3><a href="/orders?id={{ .ID }}">{{ .Code }}</a> · {{ .Customer }}</h3>
     <span class="pickup-stage {{ .Stage }}{{ if .Unattended }} unattended{{ end }}">{{ .Status }}</span>
+    {{ with .PickupTime }}<p>Pickup time: <strong>{{ . }}</strong></p>{{ end }}
   </div>
   {{ if ne .Stage "cancelled" }}
   <p>{{ if .Outstanding }}<strong>{{ .Due }} due</strong>{{ if ne .Stage "collected" }} at pickup{{ end }}{{ else }}<strong>No balance due</strong>{{ end }}</p>
   {{ end }}
+  {{ with .CancelsAt }}<p class="muted">{{ if eq $.Stage "ready" }}Cancelled automatically if not collected by {{ . }}{{ else }}Cancelled automatically if not accepted by {{ . }}{{ end }}</p>{{ end }}
   {{ with .Declined }}<p>Declined: {{ . }}</p>{{ end }}
   {{ with .UnpaidHandoff }}<p><strong>Handed over unpaid: {{ . }} owed.</strong></p>{{ end }}
   {{ if or .EstimateAt .PreparingAt .ReadyAt .CollectedAt }}
@@ -71,6 +74,7 @@
     {{ with .EstimateAt }}<div><dt>Ready about</dt><dd>{{ . }}</dd></div>{{ end }}
     {{ with .PreparingAt }}<div><dt>Started</dt><dd>{{ . }}</dd></div>{{ end }}
     {{ with .ReadyAt }}<div><dt>Marked ready</dt><dd>{{ . }}</dd></div>{{ end }}
+    {{ with .NoShowFrom }}<div><dt>Can be marked no-show from</dt><dd>{{ . }}</dd></div>{{ end }}
     {{ with .CollectedAt }}<div><dt>Collected</dt><dd>{{ . }}</dd></div>{{ end }}
   </dl>
   {{ end }}

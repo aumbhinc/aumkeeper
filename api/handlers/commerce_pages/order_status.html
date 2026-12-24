@@ -19,6 +19,7 @@
         </div>
     </header>
 
+    {{ with .PickupTime }}<p class="commerce-notice"><strong>Pickup time:</strong> {{ . }}</p>{{ end }}
     {{ with .Next }}<p class="commerce-notice">{{ . }}</p>{{ end }}
 
     {{ if .Step }}
