@@ -201,7 +201,7 @@ func (h *CustomersHandler) list(w http.ResponseWriter, r *http.Request) {
 			}
 		}
 		for _, c := range customers {
-			row := customerRow(c)
+			row := customerRow(c, businessLocation(r))
 			addActivity(&row, activity[c.ID])
 			row.CanDocs = canDocs
 			row.CanStatement = h.Statements != nil && canManage(r)
@@ -426,7 +426,8 @@ func customerForm(c domain.Customer) render.CustomerForm {
 	}
 }
 
-func customerRow(c domain.Customer) render.CustomerRow {
+// customerRow shows a customer; loc is the business's time zone.
+func customerRow(c domain.Customer, loc *time.Location) render.CustomerRow {
 	// "Austin, Texas 78701", leaving out any empty part.
 	cityLine := strings.TrimSpace(strings.Join(strings.Fields(c.State+" "+c.ZipCode), " "))
 	if c.City != "" && cityLine != "" {
@@ -452,7 +453,7 @@ func customerRow(c domain.Customer) render.CustomerRow {
 		Address:  strings.Join(address, "\n"),
 		Notes:    c.Notes,
 		Status:   c.Status,
-		Since:    c.CreatedAt.Format("Jan 2, 2006"),
+		Since:    c.CreatedAt.In(loc).Format("Jan 2, 2006"),
 	}
 	if digits := phoneDigits(c.PhoneNumber); digits != "" {
 		// html/template blocks tel: and sms: links unless marked safe;

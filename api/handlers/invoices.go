@@ -316,7 +316,7 @@ func invoiceRow(inv domain.Invoice, today time.Time) render.InvoiceRow {
 		row.PaidOn = inv.PaidOn.Format(day)
 	}
 
-	cr := customerRow(c)
+	cr := customerRow(c, time.UTC)
 	for _, line := range append([]string{c.Company}, strings.Split(cr.Address, "\n")...) {
 		if line != "" && line != row.Customer {
 			row.BillTo = append(row.BillTo, line)
