@@ -91,6 +91,10 @@ func (h *StockCountHandler) list(w http.ResponseWriter, r *http.Request, status 
 	loc := config.BusinessLocation(r.Context(), h.Location)
 	v := render.StockCountView{Error: errMsg, Notice: stockCountNotices[r.URL.Query().Get("done")], Token: newFormToken()}
 	products, err := repository.CountableProducts(r.Context(), h.DB, workspaceID(r))
+	var held map[int]int
+	if err == nil {
+		held, err = repository.HeldForOpenOrders(r.Context(), h.DB, workspaceID(r))
+	}
 	if err == nil {
 		var recent []repository.StockCountSummary
 		recent, err = repository.RecentStockCounts(r.Context(), h.DB, workspaceID(r), 20)
@@ -106,7 +110,7 @@ func (h *StockCountHandler) list(w http.ResponseWriter, r *http.Request, status 
 	}
 	for _, p := range products {
 		v.Products = append(v.Products, render.CountProductRow{ID: p.ID, Name: p.Name, SKU: p.SKU, Unit: p.Unit, Stock: p.Stock,
-			Entered: entered[p.ID]})
+			Entered: entered[p.ID], Held: held[p.ID]})
 	}
 	h.render(w, r, status, "Count stock", v)
 }
@@ -175,10 +179,18 @@ func (h *StockCountHandler) review(w http.ResponseWriter, r *http.Request, id, s
 	if c.PostedAt != nil {
 		cv.PostedAt = c.PostedAt.In(loc).Format("Mon, Jan 2, 3:04 PM")
 	}
+	var held map[int]int
+	if cv.Draft {
+		if held, err = repository.HeldForOpenOrders(r.Context(), h.DB, workspaceID(r)); err != nil {
+			log.Println("❌ Stock count review:", err)
+			http.Error(w, "This count is unavailable right now. Please try again.", http.StatusInternalServerError)
+			return
+		}
+	}
 	for _, l := range c.Lines {
 		row := render.CountLineRow{ProductID: l.ProductID, Name: l.Name, SKU: l.SKU, Unit: l.Unit, Expected: l.Expected,
 			Counted: l.Counted, Difference: signed(l.Variance()), Negative: l.Variance() < 0, Positive: l.Variance() > 0,
-			Current: l.Current, KeepResult: l.Current + l.Variance()}
+			Current: l.Current, KeepResult: l.Current + l.Variance(), Held: held[l.ProductID]}
 		if cv.Draft {
 			row.Stale = l.CountedSince
 			row.Changed = l.Changed() && !l.CountedSince

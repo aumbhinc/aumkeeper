@@ -76,6 +76,7 @@ label.sc-label{display:flex;flex-direction:column;gap:6px;font-weight:600;font-s
           <div><span>Counted</span>{{ .Counted }}</div>
           <div><span>Difference</span><b class="sc-diff{{ if .Negative }} neg{{ else if .Positive }} pos{{ end }}">{{ .Difference }}</b></div>
         </div>
+        {{ with .Held }}<span class="sc-sub">{{ . }} in open orders {{ if eq . 1 }}is{{ else }}are{{ end }} not part of Expected. If your count included {{ if eq . 1 }}it{{ else }}them{{ end }}, discard this count and count again without {{ if eq . 1 }}it{{ else }}them{{ end }}.</span>{{ end }}
         {{ with .Applied }}<span class="sc-sub">Stock changed by {{ . }} when posted.</span>{{ end }}
         {{ if .Stale }}<div class="sc-stale">{{ .ChangeNote }}</div>{{ end }}
         {{ if .Changed }}
@@ -113,7 +114,7 @@ label.sc-label{display:flex;flex-direction:column;gap:6px;font-weight:600;font-s
     <ul class="sc-list" id="count-list">
       {{ range $v.Products }}
       <li class="sc-item" data-name="{{ .Name }} {{ .SKU }}">
-        <label class="sc-name" for="count-{{ .ID }}">{{ .Name }}<small>{{ .SKU }} · {{ .Stock }} {{ .Unit }} expected</small></label>
+        <label class="sc-name" for="count-{{ .ID }}">{{ .Name }}<small>{{ .SKU }} · {{ .Stock }} {{ .Unit }} expected{{ with .Held }} · {{ . }} more in open orders: don't count {{ if eq . 1 }}it{{ else }}them{{ end }}{{ end }}</small></label>
         <input type="number" inputmode="numeric" min="0" step="1" id="count-{{ .ID }}" name="count-{{ .ID }}" value="{{ .Entered }}" placeholder="—">
       </li>
       {{ end }}

@@ -17,6 +17,7 @@ type CountProductRow struct {
 	Unit      string
 	Stock     int
 	Entered   string // typed count, kept after an error
+	Held      int    // units on open orders, already out of Stock
 }
 
 // CountSummaryRow is a count in the recent list.
@@ -56,4 +57,5 @@ type CountLineRow struct {
 	Stale              bool
 	KeepResult         int // stock after posting with CountKeepChanges
 	Applied            string
+	Held               int // units on open orders, draft counts only
 }
