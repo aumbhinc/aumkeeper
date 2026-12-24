@@ -243,6 +243,22 @@ func TestStorefrontCartInBrowser(t *testing.T) {
 	tabTo("Remove", `document.activeElement && document.activeElement.textContent.trim() === "Remove"`)
 	step("Enter on Remove", chromedp.KeyEvent(kb.Enter))
 	wait("the empty cart", `document.body.textContent.indexOf("Your cart is empty") >= 0`)
+
+	// Add only picks a quantity. Going straight to Cart keeps what was
+	// picked (#1457); with nothing picked, Cart leaves the cart as it is.
+	storePage := `location.pathname === "/shop/corner-shop" && document.querySelector("a.commerce-cart-link") !== null && document.querySelector(".commerce-stepper button, .commerce-quantity button") !== null`
+	step("the store again", chromedp.Navigate(base+"/shop/corner-shop"))
+	wait("the store page", storePage)
+	step("tap Add, then Cart", chromedp.Evaluate(`[...document.querySelectorAll(".commerce-quantity button")].find((b) => /^Add/.test(b.textContent.trim()) && b.checkVisibility()).click(); document.querySelector("a.commerce-cart-link").click()`, nil))
+	wait("the picked item in the cart", `location.pathname === "/shop/corner-shop/cart" && document.querySelector(".commerce-total dd") !== null`)
+	total := text(".commerce-total dd")
+	step("the store with a saved cart", chromedp.Navigate(base+"/shop/corner-shop"))
+	wait("the store page", storePage)
+	step("tap Cart only", chromedp.Evaluate(`document.querySelector("a.commerce-cart-link").click()`, nil))
+	wait("the same cart", `location.pathname === "/shop/corner-shop/cart" && document.querySelector(".commerce-total dd") !== null`)
+	if got := text(".commerce-total dd"); got != total || total == "" {
+		t.Errorf("Cart with nothing picked changed the total from %q to %q", total, got)
+	}
 	if len(jsErrs) > 0 {
 		t.Errorf("script errors: %q", jsErrs)
 	}

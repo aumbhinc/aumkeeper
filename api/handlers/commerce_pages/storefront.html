@@ -95,6 +95,15 @@ addEventListener("pageshow", function () {
     }
     inputs.forEach(function (i) { i.addEventListener("input", total); i.addEventListener("change", total); });
     total();
+    // Add picks a quantity; this button puts it in the cart. A shopper who
+    // goes straight to Cart instead means the same, so send what is picked
+    // first (#1457): that ends on the cart page too.
+    var link = document.querySelector("a.commerce-cart-link");
+    if (link) link.addEventListener("click", function (e) {
+        if (bar.hidden || button.disabled || e.button || e.metaKey || e.ctrlKey || e.shiftKey || e.altKey) return;
+        e.preventDefault();
+        button.click();
+    });
 })();
 </script>
 <script defer src="/static/js/ask-aum.js?v=6" data-mode="shop"></script></body>
