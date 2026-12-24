@@ -156,7 +156,7 @@ func (r *customerRepository) Activity(ctx context.Context, workspaceID, recent i
 		SELECT o.customer_id,
 		       count(*),
 		       count(*) FILTER (WHERE o.status = 'open'),
-		       COALESCE(sum(o.total) FILTER (WHERE o.status <> 'cancelled'), 0)::float8,
+		       COALESCE(sum(o.total - COALESCE(rv.returned, 0)) FILTER (WHERE o.status <> 'cancelled'), 0)::float8,
 		       COALESCE(sum(i.amount - i.amount_paid) FILTER (WHERE i.status = 'unpaid'), 0)::float8,
 		       count(i.id) FILTER (WHERE i.status = 'unpaid'),
 		       max(o.order_date),
@@ -165,6 +165,11 @@ func (r *customerRepository) Activity(ctx context.Context, workspaceID, recent i
 		       COALESCE((array_agg((i.amount - i.amount_paid) ORDER BY o.order_date, o.number) FILTER (WHERE i.status = 'unpaid'))[1], 0)::float8
 		FROM orders o
 		LEFT JOIN invoices i ON i.order_id = o.id
+		LEFT JOIN (
+			SELECT r.order_id, sum(r.net_cents + r.tax_cents) / 100.0 AS returned
+			FROM sale_reversals r JOIN orders ro ON ro.id = r.order_id
+			WHERE ro.workspace_id = $1 GROUP BY r.order_id
+		) rv ON rv.order_id = o.id
 		WHERE o.workspace_id = $1
 		GROUP BY o.customer_id
 	`, workspaceID)
