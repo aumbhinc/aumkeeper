@@ -200,6 +200,17 @@ func TestAdviceBuyingFacts(t *testing.T) {
 	if p.OnOrder != 12 || p.Unsent != 15 || p.LeadDays != 3 || p.CountedShort != 4 || p.CountedShortEvents != 2 {
 		t.Errorf("%+v", p)
 	}
+	// A shelf counted 20 too high, then counted again: nothing is missing.
+	watch := s.product("Watch", "80.00", "40.00", 20, "2026-01-05 09:00")
+	for at, change := range map[string]int{"2026-12-08 10:00": 20, "2026-12-09 10:00": -20} {
+		s.exec(`INSERT INTO stock_movements (workspace_id, product_id, change, balance, reason, created_at)
+			VALUES ($1, $2, $3, 40, 'counted', $4::timestamp AT TIME ZONE 'America/Chicago')`, s.ws, watch, change, at)
+	}
+	for _, w := range s.facts(adviceNow).Products {
+		if w.ID == watch && w.CountedShort != 0 {
+			t.Errorf("a recount was taken for a loss of %d", w.CountedShort)
+		}
+	}
 	if len(p.Purchases) != 2 || p.Purchases[0].Supplier != "Acme" || p.Purchases[0].UnitCents != 120 || p.Purchases[1].UnitCents != 100.5 {
 		t.Errorf("deliveries %+v", p.Purchases)
 	}
