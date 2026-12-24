@@ -15,7 +15,7 @@ What the code enforces on 18 Dec 2026, read from `internal/domain/account.go`, t
 
 `Specialist` remains the name of a paid plan tier (`domain.TierSpecialist`, $690/week per location); the Aum Influencer rename (#1196) does not change it. The plan tier decides which features a business has (`internal/domain/entitlement.go:37-39`); it grants no role.
 
-The account type has six permission methods: `CanManageTeam` (`account.go:88`), `CanManagePay` (`:94`) and `CanGiveDiscounts` (`:85`) are all true for an owner or admin with a workspace and false for everyone else; `NeedsTwoFactorSetup` (`:69`) applies to owners and admins; `AllowsAum` (`:76`) is true only when the business's plan includes Aum, and fails closed; `IsStore` (`:81`) marks a PIN sign-in on a store device. Most "manager" checks in handlers are `CanManageTeam`.
+`CanChangeFinance` is described in the table below. The account type has six other permission methods: `CanManageTeam` (`account.go:88`), `CanManagePay` (`:94`) and `CanGiveDiscounts` (`:85`) are all true for an owner or admin with a workspace and false for everyone else; `NeedsTwoFactorSetup` (`:69`) applies to owners and admins; `AllowsAum` (`:76`) is true only when the business's plan includes Aum, and fails closed; `IsStore` (`:81`) marks a PIN sign-in on a store device. Most "manager" checks in handlers are `CanManageTeam`.
 
 ## Role by capability
 
@@ -27,7 +27,9 @@ The account type has six permission methods: `CanManageTeam` (`account.go:88`), 
 | Remove people | admins and members | members only | no | no | `team_service.go:165`; `internal/repository/team_repo.go:46-48`; `api/handlers/team.go:126` |
 | Change someone's role | yes | no | no | no | `team.go:127`; `team_repo.go:46-48` |
 | See wages, dependents and payroll | yes | yes | no | no | `CanManagePay`, `account.go:94`; `api/handlers/staff_form.go:30`, `timesheet.go:161`, `staff_review.go:44` |
-| Give discounts, sell without sales tax, set the tax rate at the till | yes | yes | no | no | `CanGiveDiscounts`, `account.go:85` |
+| Give discounts, sell without sales tax | yes | yes | no | no | `CanGiveDiscounts` in `account.go` |
+| See and change Business settings, the tax rate on New sale included (#1535) | yes | only if an owner allowed them | no | no | `CanChangeFinance` in `account.go`; again at every save in `financeActor`, `internal/repository/finance_repo.go` |
+| Choose which admins may change Business settings | yes | no | no | no | `FinanceRepository.SetAccess` |
 | Export the business's data | yes | yes | no | no | `api/handlers/data.go:91` |
 | Download the accountant export | yes | yes | no | no | `api/handlers/accountant_export.go:40` |
 | Delete the business | yes | no | no | no | `data.go:128,160` |
