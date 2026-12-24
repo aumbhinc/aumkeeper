@@ -1,3 +1,6 @@
+{{ define "quote_only" }}{{/* The number from quoteOnlyCount (#1664). */}}
+{{ with . }}<p class="commerce-notice" data-quote-only="{{ . }}">{{ if eq . 1 }}1 item online only takes quote requests. Customers can't order it yet.{{ else }}{{ . }} items online only take quote requests. Customers can't order them yet.{{ end }} <a class="commerce-link" href="/online-store/products">Choose which ones they can order.</a></p>{{ end }}
+{{ end }}
 {{ define "commerce_head" }}
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">

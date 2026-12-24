@@ -38,6 +38,8 @@ type merchantStoreView struct {
 	Ordering     bool
 	// Products is how many products customers would see.
 	Products int
+	// QuoteOnly is how many priced items only take quotes; see quoteOnlyCount.
+	QuoteOnly int
 	// Pickup hours, closed days and pause (#523).
 	PickupDays   []pickupDayRow
 	Closures     []domain.PickupClosure
@@ -464,6 +466,7 @@ func NewMerchantStoreHandler(db repository.CommerceDB, shopDomain string, orderi
 					log.Printf("product links unavailable workspace=%d: %v", ws, err)
 				}
 			}
+			view.QuoteOnly = quoteOnlyCount(r.Context(), db, s, len(ordering) > 0 && ordering[0])
 			if ready, err := repository.LoadStorefrontReadiness(r.Context(), db, ws); err != nil {
 				log.Printf("store readiness unavailable workspace=%d: %v", ws, err)
 			} else {
