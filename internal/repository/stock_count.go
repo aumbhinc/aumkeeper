@@ -176,6 +176,9 @@ func PostStockCount(ctx context.Context, db StockCountDB, workspaceID, id int, d
 		return err
 	}
 	defer tx.Rollback(ctx)
+	if err := shareWorkspace(ctx, tx, workspaceID); err != nil {
+		return err
+	}
 	var status string
 	err = tx.QueryRow(ctx, `SELECT status FROM stock_counts WHERE id = $1 AND workspace_id = $2 FOR UPDATE`, id, workspaceID).Scan(&status)
 	if errors.Is(err, pgx.ErrNoRows) {
