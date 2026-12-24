@@ -94,7 +94,7 @@ func (r *AdviceRepository) Facts(ctx context.Context, ws, userID int, now time.T
 		q := adviceQuery{tx: tx, ws: ws, loc: loc, f: f, now: now,
 			start: config.BusinessDayStart(f.From, loc), end: config.BusinessDayStart(today, loc)}
 		for _, step := range []func(context.Context) error{
-			q.products, q.purchases, q.periods, q.hours, q.debtors, q.lateOrders,
+			q.products, q.counts, q.purchases, q.periods, q.hours, q.debtors, q.lateOrders,
 		} {
 			if err := step(ctx); err != nil {
 				return err
@@ -199,16 +199,6 @@ func (q adviceQuery) products(ctx context.Context) error {
 		JOIN purchase_orders o ON o.workspace_id = l.workspace_id AND o.id = l.po_id AND o.status <> 'cancelled'
 		JOIN suppliers s ON s.workspace_id = o.workspace_id AND s.id = o.supplier_id
 		WHERE l.workspace_id = $1 ORDER BY l.product_id, o.id DESC
-	), counted AS (
-		-- What counts took away, less what later counts and corrections put
-		-- back. A count typed wrong and counted again comes to nothing. A
-		-- correction before the first count explains nothing about it.
-		SELECT product_id, -SUM(change) AS short, COUNT(*) FILTER (WHERE reason = 'counted') AS n FROM (
-			SELECT m.*, MIN(created_at) FILTER (WHERE reason = 'counted') OVER (PARTITION BY product_id) AS first_count
-			FROM stock_movements m
-			WHERE workspace_id = $1 AND created_at >= $5 AND created_at < $8 AND reason IN ('counted', 'correction')
-		) m WHERE first_count < $6 AND created_at >= first_count AND (reason = 'counted' OR change > 0)
-		GROUP BY product_id
 	), sold AS (
 		SELECT i.product_id, MAX(o.order_date) AS on_day FROM orders o JOIN order_items i ON i.order_id = o.id
 		WHERE o.workspace_id = $1 AND o.status = 'fulfilled' GROUP BY i.product_id
@@ -220,7 +210,7 @@ func (q adviceQuery) products(ctx context.Context) error {
 	       p.created_at, COALESCE(s.u1, 0), COALESCE(s.b1, 0), COALESCE(s.n1, 0), COALESCE(s.c1, 0), COALESCE(s.k1, true), COALESCE(s.su1, 0), COALESCE(s.sn1, 0), COALESCE(s.sc1, 0),
 	       COALESCE(s.u0, 0), COALESCE(s.b0, 0), COALESCE(s.n0, 0), COALESCE(s.c0, 0), COALESCE(s.k0, true), COALESCE(s.su0, 0), COALESCE(s.sn0, 0), COALESCE(s.sc0, 0),
 	       COALESCE(c.ordered, 0)::bigint, COALESCE(c.draft, 0)::bigint, COALESCE(l.lead_time_days, 0),
-	       GREATEST(COALESCE(k.short, 0), 0)::bigint, COALESCE(k.n, 0)::int, sold.on_day, a.at,
+	       sold.on_day, a.at,
 	       -- Goods: it was bought at a recorded cost, or the business sells
 	       -- goods and it was delivered or its number is one a shelf could hold.
 	       NOT p.online_inquiry AND (
@@ -231,11 +221,10 @@ func (q adviceQuery) products(ctx context.Context) error {
 	LEFT JOIN sums s ON s.product_id = p.id
 	LEFT JOIN coming c ON c.product_id = p.id
 	LEFT JOIN lead l ON l.product_id = p.id
-	LEFT JOIN counted k ON k.product_id = p.id
 	LEFT JOIN sold ON sold.product_id = p.id
 	LEFT JOIN arrived a ON a.product_id = p.id
 	WHERE p.workspace_id = $1 AND p.status = 'active'
-	ORDER BY COALESCE(s.n1, 0) DESC, p.stock_quantity * p.cost DESC, p.id LIMIT $7`,
+	ORDER BY COALESCE(s.n1, 0) DESC, p.stock_quantity * p.cost DESC, p.id LIMIT $5`,
 		func(rows pgx.Rows) error {
 			var p advice.Product
 			var added time.Time
@@ -244,7 +233,7 @@ func (q adviceQuery) products(ctx context.Context) error {
 			if err := rows.Scan(&p.ID, &p.Name, &p.PriceCents, &p.CostCents, &p.Stock, &p.ReorderLevel, &added,
 				&a.Units, &a.ReturnedUnits, &a.NetCents, &a.CostCents, &a.CostKnown, &a.SoldUnits, &a.SoldNetCents, &a.SoldCostCents,
 				&b.Units, &b.ReturnedUnits, &b.NetCents, &b.CostCents, &b.CostKnown, &b.SoldUnits, &b.SoldNetCents, &b.SoldCostCents,
-				&p.OnOrder, &p.Unsent, &p.LeadDays, &p.CountedShort, &p.CountedShortEvents, &sold, &arrived, &p.Goods); err != nil {
+				&p.OnOrder, &p.Unsent, &p.LeadDays, &sold, &arrived, &p.Goods); err != nil {
 				return err
 			}
 			p.DaysOnFile = max(int(q.f.Today.Sub(config.BusinessDate(added, q.loc)).Hours()/24), 0)
@@ -258,7 +247,36 @@ func (q adviceQuery) products(ctx context.Context) error {
 			return nil
 		},
 		q.ws, isoDay(q.f.From.AddDate(0, 0, -advice.WindowDays)), isoDay(q.f.To), isoDay(q.f.From),
-		q.start, q.end, maxAdviceProducts, q.now)
+		maxAdviceProducts)
+}
+
+// countsBack is how far before the period counts are read, to recognize one
+// inside it that only takes back a wrong count.
+const countsBack = 8 * 7 * 24 * time.Hour
+
+// counts works out what shelf counts found missing in the period.
+func (q adviceQuery) counts(ctx context.Context) error {
+	moves := map[int][]advice.CountMove{}
+	if err := q.each(ctx, "counts", `
+		SELECT product_id, change, reason = 'counted', created_at FROM stock_movements
+		WHERE workspace_id = $1 AND reason IN ('counted', 'correction') AND created_at >= $2 AND created_at < $3
+		ORDER BY product_id, created_at, id`,
+		func(rows pgx.Rows) error {
+			var id int
+			var m advice.CountMove
+			if err := rows.Scan(&id, &m.Change, &m.Counted, &m.At); err != nil {
+				return err
+			}
+			moves[id] = append(moves[id], m)
+			return nil
+		}, q.ws, q.start.Add(-countsBack), q.now); err != nil {
+		return err
+	}
+	for i := range q.f.Products {
+		p := &q.f.Products[i]
+		p.CountedShort, p.CountedMore, p.CountedShortEvents = advice.CountedShort(moves[p.ID], q.start, q.end)
+	}
+	return nil
 }
 
 // purchases reads each product's ten newest deliveries that had a cost.
