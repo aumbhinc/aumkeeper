@@ -262,7 +262,7 @@ func (s *ProductService) planTable(ctx context.Context, workspaceID int, t impor
 				n, err := strconv.Atoi(ungroup(v))
 				switch {
 				case err != nil || n < 0:
-					parseErr = "Opening stock must be a whole number, zero or more."
+					parseErr = stockProblem(v)
 				case n > MaxImportStock:
 					// Stock is a 32-bit column; a larger figure is a typo (#1285).
 					parseErr = "Opening stock is too large. Check the number."

@@ -72,6 +72,44 @@ func TestImportVendorLayouts(t *testing.T) {
 		"Square's price per location": {
 			"Token,Item Name,Variation Name,SKU,Price,Price Main,Price Airport\n1,Tote,Regular,T,,15.00,15.00\n2,Mug,Regular,M,9.00,,10.00\n",
 			[]string{"Tote||T||15|0|0|", "Mug||M||9|0|0|"}, "1 item has a different price at one of your locations"},
+		"Clover's hidden items": {
+			"Name,Price,Price Type,Hidden\nTea,2,Fixed,No\nOld tea,1,Fixed,Yes\n",
+			[]string{"Tea||||2|0|0|", "Your file marks this as not for sale (Hidden: Yes)"}, "1 row is marked as not for sale"},
+		"Lightspeed's inactive items, blank is active": {
+			"name,supply_price,retail_price,active\nTea,1,2,1\nMug,1,3,0\nPan,1,4,\n",
+			[]string{"Tea||||2|1|0|", "Your file marks this as not for sale (active: 0)", "Pan||||4|1|0|"}, "1 row is marked"},
+		"Petrosoft's inactive items": {
+			"Name,Current Retail,Inactive,Is Not For Sale\nTea,2,0,0\nMug,3,1,0\nIce,3,0,1\n",
+			[]string{"Tea||||2|0|0|", "Your file marks this as not for sale (Inactive: 1)", "Your file marks this as not for sale (Is Not For Sale: 1)"}, "2 rows are marked"},
+		"Shopify's status is its first row's": {
+			"Handle,Title,Option1 Name,Option1 Value,Variant SKU,Variant Price,Status,Hidden (product.metafields.custom.hidden)\n" +
+				"tee,Tee,Size,S,1,9,draft,\ntee,,,M,2,9,,\nmug,Mug,,,3,5,active,true\ncup,Cup,,,4,5,unlisted,\nold,Old,,,5,5,archived,\n",
+			[]string{"Your file marks this as not for sale (Status: draft)", "Your file marks this as not for sale (Status: draft)", "Mug||3||5|0|0|", "Cup||4||5|0|0|", "Your file marks this as not for sale (Status: archived)"},
+			"We can't tell whether you still sell 1 product: Status says unlisted"},
+		"Square's archived and unsellable items": {
+			"Token,Item Name,Variation Name,SKU,Price,Archived,Sellable\n1,Tea,Regular,T,2,N,Y\n2,Mug,Regular,M,3,Y,Y\n3,Flour,Regular,F,1,N,N\n",
+			[]string{"Tea||T||2|0|0|", "Your file marks this as not for sale (Archived: Y)", "Your file marks this as not for sale (Sellable: N)"}, "2 rows are marked"},
+		"marks that aren't clear are said": {
+			"Name,Price,Active,Status\nTea,2,x,In stock\nMug,3,,Seasonal\n",
+			[]string{"Tea||||2|0|0|", "Mug||||3|0|0|"}, "Active says empty. It is read like the others. Delete it from the file if you don't sell it.|We can't tell whether you still sell 1 product: Status says Seasonal"},
+		"a supplier's count is not stock": {
+			"Item #,Description,Count,Cost,SRP\nC1,Belts,17,0.80,1.79\n",
+			[]string{"Belts||C1||1.79|0.8|0|"}, "Count is not used"},
+		"counts that are all pack sizes are in doubt": {
+			"Name,Count,Price\nBelts,24,2\nMints,12,1\n", []string{"Belts||||2|0|0|", "Mints||||1|0|0|"}, "choose it for Stock on hand"},
+		"a count of what is there": {
+			"Name,Count,Price\nBelts,24,2\nMints,17,1\n", []string{"Belts||||2|0|24|", "Mints||||1|0|17|"}, ""},
+		"no pack holds nothing": {
+			"Name,Case Pack,Count,Retail\nBelts,24,12,2\nMints,12,0,1\n", []string{"Belts||||2|0|12|", "Mints||||1|0|0|"}, ""},
+		"Toast's row without a price before the one with it": {
+			"Entity type,Name,PLU,Price\nMENU_ITEM,Burger,101,\nMENU_ITEM,Burger,101,12.50\nMENU_ITEM,Soup,,\nMODIFIER,Soup,,1\nMENU_ITEM,Soup,,5\nMENU_ITEM,Fish,103,\nMENU_ITEM,Fish,104,9\n",
+			[]string{"This row has no price. Row 3 is the same item", "Burger||101||12.5|0|0|", "This row has no price. Row 6 is", "This is a modifier", "Soup||||5|0|0|", "Fish||103||0|0|0|", "Fish||104||9|0|0|"}, "1 product has no price"},
+		"a weight in stock": {
+			"Name,Price,Stock\nTurkey,12,4.25\nHam,9,3 lb\nCola,2,12 ea\n",
+			[]string{"Opening stock must be a whole number, zero or more. This row says 4.25. Parts of a unit, such as weights, can't be kept yet: round it", "Opening stock must be a whole number, zero or more. This row says 3 lb. Parts", "Opening stock must be a whole number, zero or more. This row says 12 ea. Write only a whole number"}, ""},
+		"inactive rows still show how the file writes barcodes": {
+			"Name,UPC,Price,Inactive\nA,41000001000,9,no\nB,41037001134,9,yes\nC,41074001265,9,yes\n",
+			[]string{"A|||041000001000|9|0|0|", "Your file marks", "Your file marks"}, "1 barcode had lost"},
 	} {
 		r, ok := reading(t, c.src, ImportMapping{})
 		if !ok {

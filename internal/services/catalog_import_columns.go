@@ -184,9 +184,13 @@ func readImport(rows []sheetimport.Row, m ImportMapping) (out importReading, ok 
 			}
 			t.notes = append(t.notes, splitAmounts(amounts, body)...)
 			hiddenNote(&t, body)
+			sold := newSaleMarks(names, body)
+			t.skipped = map[int]string{}
 			for i, l := range t.lines {
+				t.skipped[i] = sold.vendorReason(&t, i, rows[header+l-1])
 				t.lines[i] = rows[header+l-1].Line
 			}
+			t.notes = append(t.notes, sold.notes()...)
 			t.tidyValues()
 			out.table, out.mapping = t, m
 			return out, true
@@ -266,13 +270,17 @@ func readImport(rows []sheetimport.Row, m ImportMapping) (out importReading, ok 
 	if _, priced := cols["price"]; !priced && !m.Custom {
 		sizes = sizeColumns(names, body)
 	}
+	sold := newSaleMarks(names, body)
 	kind := slices.IndexFunc(names, func(n string) bool { return sheetimport.NormalizeHeader(n) == "entity type" })
 	// Registers print section names and totals between the products.
 	for n, rec := range t.body {
 		name := rec[t.cols["name"]]
+		inactive := sold.reason(body[n])
 		switch {
 		case kind >= 0 && kind < len(body[n].Cells) && strings.HasPrefix(strings.ToUpper(body[n].Cells[kind]), "MODIFIER"):
 			t.skipped[n] = "This is a modifier, such as an extra or a choice, not a product."
+		case inactive != "":
+			t.skipped[n] = inactive
 		case sizes != "" && filledCells(body[n]) > 1:
 			t.skipped[n] = "Your list has the prices in a column for each size (" + sizes + "). Give each size its own row, with the columns Item, Size and Price, or choose one of them for Selling price."
 		case madeADate(body[n], at("sku"), true), madeADate(body[n], at("name"), false), madeADate(body[n], at("barcode"), false), madeADate(body[n], at("variant"), false):
@@ -282,6 +290,10 @@ func readImport(rows []sheetimport.Row, m ImportMapping) (out importReading, ok 
 		case (priced*2 >= len(t.body) || shortLine(body[n], header, rows)) && filledCells(body[n]) == 1:
 			t.skipped[n] = "This row has only a name, like the title of a section. Give it a price if it is a product."
 		}
+	}
+	t.notes = append(t.notes, sold.notes()...)
+	if kind >= 0 {
+		t.preferPriced()
 	}
 	var amounts []int
 	for _, f := range []string{"price", "cost"} {
@@ -828,21 +840,21 @@ func (t *importTable) tidyValues() {
 }
 
 // eachBarcode calls f with every barcode of low to high digits, and puts its
-// answer in its place.
-func (t *importTable) eachBarcode(low, high int, f func(string) string) {
+// answer in its place. added is false in a row that isn't imported.
+func (t *importTable) eachBarcode(low, high int, f func(v string, added bool) string) {
 	for _, field := range []string{"barcode", "barcodes"} {
 		c, ok := t.cols[field]
 		if !ok {
 			continue
 		}
 		for n, rec := range t.body {
-			if rec[c] == "" || t.skipped[n] != "" {
+			if rec[c] == "" {
 				continue
 			}
 			codes := strings.Split(rec[c], "\n")
-			for n, v := range codes {
+			for i, v := range codes {
 				if len(v) >= low && len(v) <= high && allDigits(v) {
-					codes[n] = f(v)
+					codes[i] = f(v, t.skipped[n] == "")
 				}
 			}
 			rec[c] = strings.Join(codes, "\n")
@@ -855,9 +867,11 @@ func (t *importTable) eachBarcode(low, high int, f func(string) string) {
 // scanner gives the 12 that are printed, and a scan finds only what is saved.
 func (t *importTable) trimPadding(note func(int, string, string)) {
 	padded := 0
-	t.eachBarcode(13, 14, func(v string) string {
+	t.eachBarcode(13, 14, func(v string, added bool) string {
 		if short := v[len(v)-12:]; strings.Trim(v[:len(v)-12], "0") == "" && validUPC(short) && strings.Trim(short, "0") != "" {
-			padded++
+			if added {
+				padded++
+			}
 			return short
 		}
 		return v
@@ -871,30 +885,38 @@ func (t *importTable) trimPadding(note func(int, string, string)) {
 // nearly all of several codes of 9 to 11 digits in the file, so that codes
 // which are really that long are left alone.
 func (t *importTable) restoreZeros(note func(int, string, string)) {
-	each := func(f func(string) string) { t.eachBarcode(9, 11, f) }
-	short, valid := 0, 0
+	// Rows that aren't imported are evidence too, but the notes count only
+	// the others.
+	each := func(f func(string, bool) string) { t.eachBarcode(9, 11, f) }
+	short, valid, shortAdded, validAdded := 0, 0, 0, 0
 	full := func(v string) string { return strings.Repeat("0", 12-len(v)) + v }
-	each(func(v string) string {
+	each(func(v string, added bool) string {
 		short++
+		if added {
+			shortAdded++
+		}
 		if validUPC(full(v)) {
 			valid++
+			if added {
+				validAdded++
+			}
 		}
 		return v
 	})
 	// One code in ten passes by chance, so a few codes prove nothing.
 	if short < 3 || short < 5 && valid < short || valid*10 < short*8 {
 		const why = " A UPC has 12 digits: a spreadsheet may have dropped the zeros at the start, or the list leaves out the last digit. Compare one with the package, because a scan finds only the full number."
-		note(short, "barcode has 9 to 11 digits."+why, "barcodes have 9 to 11 digits."+why)
+		note(shortAdded, "barcode has 9 to 11 digits."+why, "barcodes have 9 to 11 digits."+why)
 		return
 	}
-	each(func(v string) string {
+	each(func(v string, _ bool) string {
 		if f := full(v); validUPC(f) {
 			return f
 		}
 		return v
 	})
-	note(valid, "barcode had lost the zeros at its start. They are put back.", "barcodes had lost the zeros at their start. They are put back.")
-	note(short-valid, "other barcode has 9 to 11 digits and is left as it is. Check it.", "other barcodes have 9 to 11 digits and are left as they are. Check them.")
+	note(validAdded, "barcode had lost the zeros at its start. They are put back.", "barcodes had lost the zeros at their start. They are put back.")
+	note(shortAdded-validAdded, "other barcode has 9 to 11 digits and is left as it is. Check it.", "other barcodes have 9 to 11 digits and are left as they are. Check them.")
 }
 
 // validUPC checks a 12-digit barcode's last digit against the others.
