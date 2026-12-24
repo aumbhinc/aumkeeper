@@ -107,18 +107,20 @@ func PickupDeadlinesFor(ctx context.Context, db interface {
 	var rules domain.PickupRules
 	var placed time.Time
 	var ready, slotEnd, reminded *time.Time
-	var stage string
+	var stage, email string
+	var reminder *string
 	var invoiced bool
 	err := db.QueryRow(ctx, `
 		SELECT r.accept_hours, r.hold_booked, r.collect_days, r.policy_note, o.created_at, p.ready_at, s.slot_end,
 		       CASE WHEN o.status = 'open' THEN COALESCE(p.stage, 'new') ELSE o.status END,
 		       EXISTS (SELECT 1 FROM invoices i WHERE i.order_id = o.id AND i.status <> 'void'),
-		       (SELECT min(n.created_at) FROM pickup_notifications n WHERE n.order_id = o.id AND n.event = 'collect_reminder')
+		       COALESCE(p.checkout_email, ''), rem.status, rem.accepted_at
 		FROM pickup_order_rules r JOIN orders o ON o.id = r.order_id AND o.workspace_id = r.workspace_id
 		LEFT JOIN pickup_workflows p ON p.order_id = o.id
 		LEFT JOIN pickup_order_slots s ON s.order_id = o.id
+		`+collectReminderJoin+`
 		WHERE r.order_id = $1 AND r.workspace_id = $2`, orderID, workspaceID).Scan(
-		&rules.AcceptHours, &rules.HoldBooked, &rules.CollectDays, &rules.Note, &placed, &ready, &slotEnd, &stage, &invoiced, &reminded)
+		&rules.AcceptHours, &rules.HoldBooked, &rules.CollectDays, &rules.Note, &placed, &ready, &slotEnd, &stage, &invoiced, &email, &reminder, &reminded)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return PickupDeadlines{}, nil
 	}
@@ -129,14 +131,12 @@ func PickupDeadlinesFor(ctx context.Context, db interface {
 	if invoiced {
 		return d, nil
 	}
-	switch {
-	case stage == "new":
+	switch stage {
+	case "new":
 		by := rules.AcceptBy(placed, timeOrZero(slotEnd))
 		d.AcceptBy = &by
-	case stage == "ready" && ready != nil:
-		if at := rules.CollectBy(*ready, timeOrZero(slotEnd), timeOrZero(reminded)); !at.IsZero() {
-			d.CollectBy = &at
-		}
+	case "ready":
+		d.CollectBy = collectDeadline(rules, ready, slotEnd, email, reminder, reminded)
 	}
 	return d, nil
 }
@@ -148,10 +148,45 @@ func timeOrZero(t *time.Time) time.Time {
 	return *t
 }
 
+// collectReminderJoin finds the reminder that counts for order o with
+// workflow p, as rem: one queued since the order was last made ready. A
+// reminder from an earlier time it was ready doesn't count. The release, the
+// reminders and every deadline shown all read it here.
+const collectReminderJoin = `LEFT JOIN LATERAL (
+	SELECT n.status, n.accepted_at FROM pickup_notifications n
+	WHERE n.order_id = o.id AND n.event = 'collect_reminder' AND LEAST(n.created_at, n.accepted_at) >= p.ready_at
+	ORDER BY n.status = 'accepted' DESC, n.accepted_at LIMIT 1) rem ON true`
+
+// collectDeadline is when a ready order is released, or nil when nothing
+// releases it: the store keeps it, or its reminder is waiting, failed or was
+// dropped, so the order stays with staff. Before the reminder has gone out,
+// and in the reminder itself, the day after it counts from now.
+func collectDeadline(rules domain.PickupRules, ready, slotEnd *time.Time, email string, reminder *string, accepted *time.Time) *time.Time {
+	if ready == nil || email == "" {
+		return nil
+	}
+	reminded := time.Now()
+	switch {
+	case reminder == nil || *reminder == PickupMailSending:
+	case *reminder == PickupMailAccepted && accepted != nil:
+		reminded = *accepted
+	default:
+		return nil
+	}
+	at := rules.CollectBy(*ready, timeOrZero(slotEnd), reminded)
+	if at.IsZero() {
+		return nil
+	}
+	return &at
+}
+
 // remindUncollected queues one email to each customer whose ready order
 // will be released within a day, or is already past its days. The release
-// waits a day after it, so nobody loses an order they were not told about:
-// the "ready" email is sent only when staff ask for it.
+// waits a day after the mail server took it, so nobody loses an order they
+// were not told about: the "ready" email is sent only when staff ask for it.
+// An order made ready again gets a new reminder. The table holds one per
+// order, so the old one is queued afresh, unless it is being sent right now:
+// then the next run does it.
 func (r *PickupWorkflowRepository) remindUncollected(ctx context.Context, now, floor time.Time) error {
 	_, err := r.repos.DB.Exec(ctx, `
 		INSERT INTO pickup_notifications (workspace_id, order_id, event, recipient, created_at)
@@ -160,13 +195,19 @@ func (r *PickupWorkflowRepository) remindUncollected(ctx context.Context, now, f
 		JOIN pickup_workflows p ON p.order_id = o.id
 		JOIN pickup_order_rules r ON r.order_id = o.id
 		LEFT JOIN pickup_order_slots ps ON ps.order_id = o.id
+		`+collectReminderJoin+`
 		WHERE o.channel = $1 AND o.status = $2 AND o.created_at >= $4
 		  AND p.stage = 'ready' AND p.checkout_email <> '' AND r.collect_days > 0
 		  AND GREATEST(p.ready_at, ps.slot_end) + (r.collect_days - 1) * INTERVAL '24 hours' <= $3
 		  AND NOT EXISTS (SELECT 1 FROM invoices i WHERE i.order_id = o.id AND i.status <> 'void')
-		  AND NOT EXISTS (SELECT 1 FROM pickup_notifications n WHERE n.order_id = o.id AND n.event = 'collect_reminder')
+		  AND rem.status IS NULL
 		ORDER BY o.id LIMIT 500
-		ON CONFLICT DO NOTHING`, domain.OrderChannelOnlinePickup, domain.OrderStatusOpen, now, floor)
+		ON CONFLICT (workspace_id, order_id, event, recipient, channel) DO UPDATE
+		SET status = 'pending', attempts = 0, reason = '', next_attempt_at = NOW(), lease_until = NULL, accepted_at = NULL,
+		    resent_by = NULL, resent_at = NULL, created_at = EXCLUDED.created_at, updated_at = NOW()
+		WHERE pickup_notifications.status <> 'sending'
+		  AND LEAST(pickup_notifications.created_at, pickup_notifications.accepted_at) <
+		      (SELECT p.ready_at FROM pickup_workflows p WHERE p.order_id = EXCLUDED.order_id)`, domain.OrderChannelOnlinePickup, domain.OrderStatusOpen, now, floor)
 	if err != nil {
 		return fmt.Errorf("remind uncollected pickups: %w", err)
 	}

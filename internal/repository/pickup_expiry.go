@@ -76,9 +76,9 @@ func (r *PickupWorkflowRepository) ExpireUnaccepted(ctx context.Context, now tim
 // ExpireUnacceptedWith cancels online pickup orders that were never
 // accepted within the time their store allowed (OlderThan for an order
 // without rules), and ready orders that were not collected within the days
-// their store keeps them (#1556), at least a day after the customer was
-// reminded. Only orders placed at or after GoLive are
-// touched, each under the rules it was placed with. Each one
+// their store keeps them (#1556), at least a day after the mail server took
+// the customer's reminder. Without that the order stays with staff. Only
+// orders placed at or after GoLive are touched, each under the rules it was placed with. Each one
 // goes through the same locked decline transition staff use, so stock
 // returns exactly once, the task is cancelled and the customer is told.
 // Safe to run repeatedly and from several workers: the step key is fixed per
@@ -125,6 +125,7 @@ func (r *PickupWorkflowRepository) ExpireUnacceptedWith(ctx context.Context, o E
 			LEFT JOIN pickup_workflows p ON p.order_id = o.id
 			LEFT JOIN pickup_order_rules r ON r.order_id = o.id
 			LEFT JOIN pickup_order_slots ps ON ps.order_id = o.id
+			`+collectReminderJoin+`
 			WHERE o.channel = $1 AND o.status = $2 AND o.created_at >= $7
 			  AND (o.created_at, o.id) > ($4, $5)
 			  AND NOT EXISTS (SELECT 1 FROM invoices i WHERE i.order_id = o.id AND i.status <> 'void')
@@ -133,8 +134,7 @@ func (r *PickupWorkflowRepository) ExpireUnacceptedWith(ctx context.Context, o E
 			           AND (ps.slot_end IS NULL OR ps.slot_end <= $8 OR NOT COALESCE(r.hold_booked, true))
 			      WHEN 'ready' THEN r.collect_days > 0
 			           AND GREATEST(p.ready_at, ps.slot_end) + r.collect_days * INTERVAL '24 hours' <= $8
-			           AND EXISTS (SELECT 1 FROM pickup_notifications n WHERE n.order_id = o.id AND n.event = 'collect_reminder'
-			                       AND n.created_at <= $8 - INTERVAL '24 hours')
+			           AND rem.status = 'accepted' AND rem.accepted_at <= $8 - INTERVAL '24 hours'
 			      ELSE false END
 			ORDER BY o.created_at, o.id LIMIT $6`,
 			domain.OrderChannelOnlinePickup, domain.OrderStatusOpen, int64(olderThan/time.Second), afterAt, afterID, limit, floor, now)

@@ -4,7 +4,7 @@ CREATE TABLE storefront_pickup_rules (
     workspace_id bigint PRIMARY KEY REFERENCES storefronts(workspace_id) ON DELETE CASCADE,
     accept_hours smallint NOT NULL CHECK (accept_hours BETWEEN 1 AND 168),
     hold_booked boolean NOT NULL,
-    collect_days smallint NOT NULL CHECK (collect_days BETWEEN 0 AND 60), -- 0: never released
+    collect_days smallint NOT NULL DEFAULT 0 CHECK (collect_days BETWEEN 0 AND 60), -- 0: never released
     policy_note text NOT NULL DEFAULT '' CHECK (char_length(policy_note) <= 300)
 );
 
@@ -16,12 +16,12 @@ CREATE TABLE pickup_order_rules (
     workspace_id bigint NOT NULL REFERENCES workspaces(id) ON DELETE CASCADE,
     accept_hours smallint NOT NULL CHECK (accept_hours BETWEEN 1 AND 168),
     hold_booked boolean NOT NULL,
-    collect_days smallint NOT NULL CHECK (collect_days BETWEEN 0 AND 60),
+    collect_days smallint NOT NULL DEFAULT 0 CHECK (collect_days BETWEEN 0 AND 60),
     policy_note text NOT NULL DEFAULT '' CHECK (char_length(policy_note) <= 300)
 );
 CREATE INDEX pickup_order_rules_workspace ON pickup_order_rules (workspace_id);
 
--- The reminder a customer gets at least a day before a ready order is
+-- The reminder a customer must get at least a day before a ready order is
 -- released.
 ALTER TABLE pickup_notifications DROP CONSTRAINT IF EXISTS pickup_notifications_event_check;
 ALTER TABLE pickup_notifications ADD CONSTRAINT pickup_notifications_event_check

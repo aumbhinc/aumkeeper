@@ -68,7 +68,8 @@ func TestPickupRulesPages(t *testing.T) {
 		t.Fatal(err)
 	}
 	const shop, settings = "/shop/rules-shop", "/online-store"
-	if body := office.page(settings); !strings.Contains(body, `name="accept-hours" min="1" max="168" required inputmode="numeric" value="48"`) || !strings.Contains(body, `name="hold-booked" checked`) {
+	if body := office.page(settings); !strings.Contains(body, `name="accept-hours" min="1" max="168" required inputmode="numeric" value="48"`) || !strings.Contains(body, `name="hold-booked" checked`) ||
+		!strings.Contains(body, `name="collect-days" min="0" max="60" required inputmode="numeric" value="0"`) || !strings.Contains(body, "A ready order is kept until you cancel it") {
 		t.Error("the form should start from the defaults")
 	}
 	good := url.Values{"action": {"pickup-rules"}, "accept-hours": {"6"}, "collect-days": {"3"}, "policy-note": {"Call <b>us</b> first."}}

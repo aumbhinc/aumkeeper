@@ -32,9 +32,10 @@ const (
 	MaxPickupRuleNote = 300
 )
 
-// DefaultPickupRules apply until the owner changes them.
+// DefaultPickupRules apply until the owner changes them. Releasing ready
+// orders is off until the owner chooses it, because it cancels real orders.
 func DefaultPickupRules() PickupRules {
-	return PickupRules{AcceptHours: 48, HoldBooked: true, CollectDays: 7}
+	return PickupRules{AcceptHours: 48, HoldBooked: true, CollectDays: 0}
 }
 
 // ErrPickupRules means a rule is outside its limits.
@@ -89,7 +90,7 @@ const PickupReminderNotice = 24 * time.Hour
 
 // CollectBy is when a ready order is released: CollectDays after it was
 // ready, or after its booked time when that is later, and never sooner than
-// a day after the customer was reminded (zero: not yet). Zero when never.
+// a day after the mail server took the customer's reminder. Zero when never.
 func (p PickupRules) CollectBy(ready, slotEnd, reminded time.Time) time.Time {
 	if p.CollectDays == 0 || ready.IsZero() {
 		return time.Time{}

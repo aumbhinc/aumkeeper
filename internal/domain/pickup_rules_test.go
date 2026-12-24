@@ -10,6 +10,9 @@ func TestPickupRules(t *testing.T) {
 	if _, err := DefaultPickupRules().Clean(); err != nil {
 		t.Fatalf("the defaults must be valid: %v", err)
 	}
+	if DefaultPickupRules().CollectDays != 0 {
+		t.Error("releasing uncollected orders must be off until the owner chooses it")
+	}
 	for name, p := range map[string]PickupRules{
 		"no time to accept": {AcceptHours: 0, CollectDays: 7},
 		"over a week":       {AcceptHours: 169, CollectDays: 7},

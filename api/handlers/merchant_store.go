@@ -606,7 +606,7 @@ func pickupRulesSummary(p domain.PickupRules) string {
 	if p.CollectDays == 0 {
 		s += " A ready order is kept until you cancel it, so its items stay out of stock."
 	} else {
-		s += " A ready order that isn't collected within " + p.Days() + " is cancelled the same way, after a reminder by email."
+		s += " A ready order that isn't collected within " + p.Days() + " is cancelled the same way, at least a day after we email the customer a reminder. If that email can't be sent, the order stays on your list."
 	}
 	return s + " An order with an invoice is never cancelled automatically."
 }
