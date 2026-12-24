@@ -4,9 +4,10 @@ package export
 
 import (
 	"archive/zip"
-	"bytes"
 	"encoding/csv"
+	"errors"
 	"fmt"
+	"io"
 	"strconv"
 	"strings"
 	"time"
@@ -14,60 +15,115 @@ import (
 	"aumkeeper/internal/currency"
 )
 
-// Table is one CSV file: a name without ".csv", column names and rows.
-type Table struct {
-	Name   string
-	Header []string
-	Rows   [][]string
+// Sink receives a business's records one row at a time, so an export never
+// has to hold a whole file. File starts the next file; Row adds a row to it.
+// Row may not keep cells: the caller reuses it.
+type Sink interface {
+	File(name string, header []string) error
+	Row(cells []string) error
 }
 
-// Zip writes one CSV per table plus a short README.
-func Zip(tables []Table, business string, now time.Time, in currency.Locale) ([]byte, error) {
-	tables = withCurrency(tables, in)
-	var buf bytes.Buffer
-	zw := zip.NewWriter(&buf)
-	var readme strings.Builder
-	fmt.Fprintf(&readme, "AumKeeper export for %s\nMade %s\n\nOne CSV file per kind of record. Columns ending in _id link records across files (for example orders.customer_id is customers.id). Money is in dollars; times are UTC. Staff Social Security numbers are not included.\n\n",
-		strings.Join(strings.Fields(business), " "), now.Format("January 2, 2006 3:04 PM MST"))
-	for _, t := range tables {
-		fmt.Fprintf(&readme, "%s.csv: %d rows\n", t.Name, len(t.Rows))
-		f, err := zw.CreateHeader(&zip.FileHeader{Name: t.Name + ".csv", Method: zip.Deflate, Modified: now})
-		if err != nil {
-			return nil, err
-		}
-		cw := csv.NewWriter(f)
-		if err := cw.Write(t.Header); err != nil {
-			return nil, err
-		}
-		for _, row := range t.Rows {
-			cells := make([]string, len(row))
-			for i, c := range row {
-				cells[i] = Cell(c)
-			}
-			if err := cw.Write(cells); err != nil {
-				return nil, err
-			}
-		}
-		cw.Flush()
-		if err := cw.Error(); err != nil {
-			return nil, err
-		}
+// Access is what the person exporting may see beyond the ordinary records.
+// The zero value leaves all of it out.
+type Access struct {
+	Payroll bool // payroll runs, pay rates and dependents
+	Owner   bool // records whose pages only the owner may open
+}
+
+// Writer is a Sink that writes one CSV per file into a ZIP as the rows
+// arrive, then a short README. Until Close succeeds the output has no ZIP
+// directory, so an export that stopped partway can't be opened as if it
+// were complete: after an error, never call Close.
+type Writer struct {
+	zw     *zip.Writer
+	now    time.Time
+	readme strings.Builder
+
+	code     string      // the business's currency
+	csv      *csv.Writer // the open file, or nil
+	name     string
+	currency string // what the open file's currency column says, or ""
+	rows     int
+	cells    []string
+}
+
+// NewWriter starts a ZIP of business's records on w. Its amounts are in
+// in's currency: files that hold them end with a currency column (#1336).
+func NewWriter(w io.Writer, business string, now time.Time, in currency.Locale) *Writer {
+	e := &Writer{zw: zip.NewWriter(w), now: now, code: currency.For(in.Currency).Code}
+	money := "Money is in dollars, or in cents where a column name ends in cents"
+	if e.code != currency.DefaultCode {
+		money = "Money is in " + e.code + ", or in hundredths of " + e.code + " where a column name ends in cents (AumKeeper plan charges, in subscription.csv and plan_orders.csv, are in USD)"
 	}
-	f, err := zw.CreateHeader(&zip.FileHeader{Name: "README.txt", Method: zip.Deflate, Modified: now})
+	fmt.Fprintf(&e.readme, "AumKeeper export for %s\nMade %s\n\nOne CSV file per kind of record. Columns ending in _id link records across files (for example orders.customer_id is customers.id). %s; times are UTC. Staff Social Security numbers are not included.\n\n",
+		strings.Join(strings.Fields(business), " "), now.Format("January 2, 2006 3:04 PM MST"), money)
+	return e
+}
+
+// File finishes the current file and starts name.csv.
+func (e *Writer) File(name string, header []string) error {
+	if err := e.endFile(); err != nil {
+		return err
+	}
+	f, err := e.create(name + ".csv")
 	if err != nil {
-		return nil, err
+		return err
 	}
-	text := readme.String()
-	if code := currency.For(in.Currency).Code; code != currency.DefaultCode {
-		text = strings.Replace(text, "Money is in dollars", "Money is in "+code+" (AumKeeper plan charges are in USD)", 1)
+	e.csv, e.name, e.rows = csv.NewWriter(f), name, 0
+	e.currency = e.currencyOf(name)
+	if e.currency != "" {
+		header = append(header[:len(header):len(header)], "currency")
 	}
-	if _, err := f.Write([]byte(text)); err != nil {
-		return nil, err
+	return e.csv.Write(header)
+}
+
+// Row adds one row to the current file.
+func (e *Writer) Row(cells []string) error {
+	if e.csv == nil {
+		return errors.New("export: row before the first file")
 	}
-	if err := zw.Close(); err != nil {
-		return nil, err
+	e.cells = e.cells[:0]
+	for _, c := range cells {
+		e.cells = append(e.cells, Cell(c))
 	}
-	return buf.Bytes(), nil
+	if e.currency != "" {
+		e.cells = append(e.cells, e.currency)
+	}
+	e.rows++
+	return e.csv.Write(e.cells)
+}
+
+// Close adds the README and the ZIP directory. It does not close the
+// underlying writer.
+func (e *Writer) Close() error {
+	if err := e.endFile(); err != nil {
+		return err
+	}
+	f, err := e.create("README.txt")
+	if err != nil {
+		return err
+	}
+	if _, err := io.WriteString(f, e.readme.String()); err != nil {
+		return err
+	}
+	return e.zw.Close()
+}
+
+func (e *Writer) endFile() error {
+	if e.csv == nil {
+		return nil
+	}
+	e.csv.Flush()
+	if err := e.csv.Error(); err != nil {
+		return err
+	}
+	fmt.Fprintf(&e.readme, "%s.csv: %d rows\n", e.name, e.rows)
+	e.csv = nil
+	return nil
+}
+
+func (e *Writer) create(name string) (io.Writer, error) {
+	return e.zw.CreateHeader(&zip.FileHeader{Name: name, Method: zip.Deflate, Modified: e.now})
 }
 
 // Cell keeps numbers as they are (a refund of -12.00 stays a
