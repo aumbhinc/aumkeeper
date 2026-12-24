@@ -33,7 +33,7 @@ func (f *fakeAISpend) SetOwnerCap(_ context.Context, ws, userID int, cents *int6
 }
 
 func TestParseDollars(t *testing.T) {
-	for in, want := range map[string]int64{"12": 1200, "12.5": 1250, "$12.50": 1250, " 0 ": 0, "0.05": 5} {
+	for in, want := range map[string]int64{"12": 1200, "12.5": 1250, "$12.50": 1250, "US$12.50": 1250, " 0 ": 0, "0.05": 5} {
 		if got, ok := parseDollars(in); !ok || got != want {
 			t.Errorf("%q: %d %v", in, got, ok)
 		}
@@ -48,12 +48,12 @@ func TestParseDollars(t *testing.T) {
 func TestAIUsageView(t *testing.T) {
 	five := int64(500)
 	v := aiUsageView(aispend.Usage{SpentCents: 750, PlanCapCents: 1500, OwnerCapCents: &five, CapCents: 500,
-		Features: []aispend.FeatureUse{{Feature: "command", Calls: 3, Cents: 700}, {Feature: "new_thing", Calls: 1, Cents: 50}}})
+		Features: []aispend.FeatureUse{{Feature: "command", Calls: 3, Cents: 700}, {Feature: "new_thing", Calls: 1, Cents: 50}}}, "USD")
 	if v.Spent != "$7.50" || v.Cap != "$5.00" || v.PlanCap != "$15.00" || v.Percent != 100 || !v.AtCap || v.OwnerCap != "5.00" ||
 		v.Features[0].Name != "Aum command bar" || v.Features[1].Name != "new_thing" || v.Features[0].Cost != "$7.00" {
 		t.Errorf("%+v", v)
 	}
-	if v := aiUsageView(aispend.Usage{SpentCents: 0, CapCents: 0}); v.Percent != 0 || !v.AtCap {
+	if v := aiUsageView(aispend.Usage{SpentCents: 0, CapCents: 0}, ""); v.Percent != 0 || !v.AtCap {
 		t.Errorf("zero cap: %+v", v)
 	}
 }

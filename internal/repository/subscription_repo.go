@@ -182,14 +182,14 @@ func (t stripeEventTx) SaveSubscription(ctx context.Context, workspaceID int, su
 const orderColumns = `o.id, o.workspace_id, COALESCE(w.name, ''), o.plan, o.locations,
 	o.contact_name, o.contact_phone, o.notes, o.status, COALESCE(o.created_by, 0),
 	o.created_by_email, o.created_at, COALESCE(o.weeks_paid, o.months_paid, 0), o.activated_at, o.activated_by_email,
-	o.billing_interval, o.unit_price_cents, o.launch_offer, o.start_fee_cents`
+	o.billing_interval, o.unit_price_cents, o.launch_offer, o.start_fee_cents, COALESCE(w.currency, '')`
 
 func scanOrder(row interface{ Scan(...any) error }) (domain.PlanOrder, error) {
 	var o domain.PlanOrder
 	err := row.Scan(&o.ID, &o.WorkspaceID, &o.WorkspaceName, &o.Plan, &o.Locations,
 		&o.ContactName, &o.ContactPhone, &o.Notes, &o.Status, &o.CreatedBy,
 		&o.CreatedByEmail, &o.CreatedAt, &o.PeriodsPaid, &o.ActivatedAt, &o.ActivatedBy,
-		&o.Rate.Interval, &o.Rate.UnitCents, &o.LaunchOffer, &o.StartFeeCents)
+		&o.Rate.Interval, &o.Rate.UnitCents, &o.LaunchOffer, &o.StartFeeCents, &o.WorkspaceCurrency)
 	return o, err
 }
 

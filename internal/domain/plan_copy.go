@@ -1,8 +1,9 @@
 package domain
 
 import (
-	"fmt"
 	"strings"
+
+	"aumkeeper/internal/currency"
 )
 
 // The owner's canonical wording of the plan offer (#731), used by every
@@ -29,22 +30,19 @@ const (
 	SpecialistNotYet = "Specialist is not available yet."
 )
 
-// rateLabel is a rate as customers read it: "$69/month".
-func rateLabel(r BillingRate) string {
-	c := r.UnitCents
-	if c%100 == 0 {
-		return fmt.Sprintf("$%d/%s", c/100, r.Interval)
-	}
-	return fmt.Sprintf("$%d.%02d/%s", c/100, c%100, r.Interval)
+// rateLabel is a rate as customers read it: "$69/month", or "US$69/month"
+// for a business that uses another currency (#1343).
+func rateLabel(r BillingRate, businessCurrency string) string {
+	return currency.PlatformFor(businessCurrency).Price(int64(r.UnitCents)) + "/" + string(r.Interval)
 }
 
 // planPrice is a plan's price as customers read it: "$69/month".
-func planPrice(key string) string {
+func planPrice(key, businessCurrency string) string {
 	p, ok := PlanByKey(key)
 	if !ok {
 		return ""
 	}
-	return rateLabel(p.Rate)
+	return rateLabel(p.Rate, businessCurrency)
 }
 
 // PublicPlanPrice is a catalog plan's price for a pricing card: "$0" for
@@ -52,9 +50,9 @@ func planPrice(key string) string {
 // charged by location. Pricing cards read it so no page types an amount.
 func PublicPlanPrice(p PlanOption) string {
 	if p.Rate.UnitCents == 0 {
-		return "$0"
+		return currency.PlatformFor("").Price(0)
 	}
-	s := rateLabel(p.Rate)
+	s := rateLabel(p.Rate, "")
 	if p.PerLocation {
 		s += " per location"
 	}
@@ -75,7 +73,7 @@ func PublicPlanIncludes(p PlanOption) []string {
 }
 
 // IntelligentPrice is "$69/month", from the catalog.
-func IntelligentPrice() string { return planPrice(PlanIntelligent) }
+func IntelligentPrice() string { return planPrice(PlanIntelligent, "") }
 
 // SpecialistPrice is "$690/week per location", from the catalog: the same
 // text as Specialist's pricing card, so no surface states it without
@@ -89,8 +87,11 @@ func SpecialistPrice() string {
 }
 
 // OfferAfter says what happens once the included month ends.
-func OfferAfter() string {
-	return "After that, continue on Free or choose Intelligent at " + IntelligentPrice() + "."
+func OfferAfter() string { return OfferAfterFor("") }
+
+// OfferAfterFor is OfferAfter as a signed-in business reads it.
+func OfferAfterFor(businessCurrency string) string {
+	return "After that, continue on Free or choose Intelligent at " + planPrice(PlanIntelligent, businessCurrency) + "."
 }
 
 // OfferSpecialist states Specialist's price.

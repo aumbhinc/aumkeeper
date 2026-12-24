@@ -18,6 +18,7 @@ func NewPricingNoticeStore(r *Repositories) *PricingNoticeStore { return &Pricin
 type PricingNoticeBusiness struct {
 	WorkspaceID  int
 	Name         string
+	Currency     string // the business's currency code
 	CreatedAt    time.Time
 	Unclaimed    bool   // a private prospect workspace with no owner yet
 	CreatorEmail string // "" when the creating user is gone or has no email
@@ -30,7 +31,7 @@ type PricingNoticeBusiness struct {
 // Businesses lists every business with its notice, if any, by name.
 func (s *PricingNoticeStore) Businesses(ctx context.Context) ([]PricingNoticeBusiness, error) {
 	rows, err := s.repos.DB.Query(ctx, `
-		SELECT w.id, w.name, w.created_at, w.unclaimed, COALESCE(u.email, ''), n.sent_at, n.pricing_starts_on
+		SELECT w.id, w.name, w.currency, w.created_at, w.unclaimed, COALESCE(u.email, ''), n.sent_at, n.pricing_starts_on
 		FROM workspaces w
 		LEFT JOIN users u ON u.id = w.created_by
 		LEFT JOIN pricing_notices n ON n.workspace_id = w.id
@@ -42,7 +43,7 @@ func (s *PricingNoticeStore) Businesses(ctx context.Context) ([]PricingNoticeBus
 	var out []PricingNoticeBusiness
 	for rows.Next() {
 		var b PricingNoticeBusiness
-		if err := rows.Scan(&b.WorkspaceID, &b.Name, &b.CreatedAt, &b.Unclaimed, &b.CreatorEmail, &b.NoticeSentAt, &b.PricingStartsOn); err != nil {
+		if err := rows.Scan(&b.WorkspaceID, &b.Name, &b.Currency, &b.CreatedAt, &b.Unclaimed, &b.CreatorEmail, &b.NoticeSentAt, &b.PricingStartsOn); err != nil {
 			return nil, fmt.Errorf("pricing notice businesses: %w", err)
 		}
 		out = append(out, b)
