@@ -176,3 +176,66 @@ func TestOwnerDecisionStaysDecided(t *testing.T) {
 		one(t, ws, actor)
 	})
 }
+
+// One product low and turned down, then another one while the first is back:
+// still "1 product", but a new question.
+func TestOwnerDecisionAsksAboutAnotherProduct(t *testing.T) {
+	url := os.Getenv("TEST_DATABASE_URL")
+	if url == "" {
+		t.Skip("TEST_DATABASE_URL not set")
+	}
+	ctx := context.Background()
+	pool, err := pgxpool.New(ctx, url)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer pool.Close()
+	ws := newWorkspace(t, ctx, pool, "another-product@example.test").ID
+	var actor int
+	if err := pool.QueryRow(ctx, "SELECT user_id FROM workspace_members WHERE workspace_id=$1", ws).Scan(&actor); err != nil {
+		t.Fatal(err)
+	}
+	exec := func(sql string, args ...any) {
+		t.Helper()
+		if _, err := pool.Exec(ctx, sql, args...); err != nil {
+			t.Fatal(err)
+		}
+	}
+	exec(`INSERT INTO products (workspace_id, sku, name, stock_quantity) VALUES ($1, 'gum', 'Gum', 0), ($1, 'cola', 'Cola', 9)`, ws)
+	repo := NewOwnerDecisionRepository(New(pool))
+	pending := func() []OwnerDecisionRow {
+		t.Helper()
+		if err := repo.Refresh(ctx, ws); err != nil {
+			t.Fatal(err)
+		}
+		rows, err := repo.List(ctx, ws, actor)
+		if err != nil {
+			t.Fatal(err)
+		}
+		var out []OwnerDecisionRow
+		for _, r := range rows {
+			if r.Status == "pending" {
+				out = append(out, r)
+			}
+		}
+		return out
+	}
+	first := pending()
+	if len(first) != 1 {
+		t.Fatalf("%+v", first)
+	}
+	if err := repo.Decide(ctx, ws, actor, first[0].ID, "rejected", "discontinued"); err != nil {
+		t.Fatal(err)
+	}
+	if got := pending(); len(got) != 0 {
+		t.Fatalf("asked again about the same product: %+v", got)
+	}
+	exec(`UPDATE products SET stock_quantity = 9 - stock_quantity WHERE workspace_id = $1`, ws)
+	second := pending()
+	if len(second) != 1 || second[0].Summary != first[0].Summary {
+		t.Fatalf("the best seller ran out and nobody was told: %+v", second)
+	}
+	if err := repo.Decide(ctx, ws, actor, second[0].ID, "approved", "ordering"); err != nil {
+		t.Errorf("it can't be approved: %v", err)
+	}
+}
