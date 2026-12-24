@@ -19,7 +19,7 @@ func TestAdviceScoreCountsResultsNotEstimates(t *testing.T) {
 	for _, p := range []int{up, down} { // $8.00 gross each in the four weeks after 10 November
 		a.sale("2026-11-20 12:00", p, 10, 1, "2.00", "0", "1.20")
 	}
-	a.sale("2026-10-20 12:00", down, 20, 1, "2.00", "0", "1.20") // $16.00 before, so it fell
+	a.sale("2026-10-20 12:00", down, 20, 1, "2.00", "0", "1.20")                            // $16.00 before, so it fell
 	decide(a, "thin-margin", down, advice.Approved, "2026-11-11", advice.MeasureGross, 900) // one product, one result
 	decide(a, "thin-margin", up, advice.Approved, "2026-11-10", advice.MeasureGross, 500)
 	decide(a, "thin-margin", down, advice.Approved, "2026-11-10", advice.MeasureGross, 900)
