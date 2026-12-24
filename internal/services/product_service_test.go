@@ -105,6 +105,10 @@ func (f *fakeProductRepo) AdjustStock(_ context.Context, _, _ int, change int, s
 	return domain.StockMovement{Change: change, Balance: f.stock, Reason: reason, Note: note}, nil
 }
 
+func (f *fakeProductRepo) SetStockOnce(ctx context.Context, ws, id, total int, _ string, _ time.Time, reason, note string, by domain.User) (domain.StockMovement, error) {
+	return f.AdjustStock(ctx, ws, id, 0, &total, reason, note, by)
+}
+
 func (f *fakeProductRepo) AdjustStockOnce(ctx context.Context, ws, id int, change int, _, reason, note string, by domain.User) (domain.StockMovement, error) {
 	return f.AdjustStock(ctx, ws, id, change, nil, reason, note, by)
 }

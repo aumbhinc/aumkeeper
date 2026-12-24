@@ -613,10 +613,13 @@ type StockChange struct {
 	Reason   string
 	Quantity int
 	Note     string
-	// Key is the form's one-time key, so that a repeated submit adds or
-	// removes Quantity once; "" means none. A count or correction sets the
-	// total, so repeating it changes nothing and the key is not used.
+	// Key is the form's one-time key, so that a repeated submit is applied
+	// once; "" means none.
 	Key string
+	// Version is the product's UpdatedAt when the form was shown. A count
+	// or correction with a Key is refused if the product changed since, as
+	// the total typed may include units sold meanwhile. Zero means unknown.
+	Version time.Time
 }
 
 // AdjustStock records a stock change (anyone on the team). A count sets
@@ -649,6 +652,8 @@ func (s *ProductService) AdjustStock(ctx context.Context, workspaceID, productID
 	var m domain.StockMovement
 	var err error
 	switch {
+	case sign == 0 && c.Key != "":
+		m, err = s.repo.SetStockOnce(ctx, workspaceID, productID, c.Quantity, c.Key, c.Version, c.Reason, note, by)
 	case sign == 0:
 		total := c.Quantity
 		m, err = s.repo.AdjustStock(ctx, workspaceID, productID, 0, &total, c.Reason, note, by)

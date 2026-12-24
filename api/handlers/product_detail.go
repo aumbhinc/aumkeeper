@@ -683,8 +683,14 @@ func (h *ProductsHandler) adjustStock(w http.ResponseWriter, r *http.Request, id
 	}
 	// The stock form's one-time key (named for receiving, which shares it).
 	c := services.StockChange{Reason: r.PostFormValue("reason"), Quantity: q, Note: r.PostFormValue("note"), Key: r.PostFormValue("receiptKey")}
+	// Blank or unreadable means an older form: no version to compare.
+	c.Version, _ = time.Parse(time.RFC3339Nano, r.PostFormValue("version"))
 	_, err = h.ProductService.AdjustStock(r.Context(), workspaceID(r), id, c, actor(r))
+	var moved *repository.ErrStockMoved
 	switch {
+	case errors.As(err, &moved):
+		h.detail(w, r, id, http.StatusConflict, nil, "stock", fmt.Sprintf("This product changed after the page was opened, so nothing was saved. Stock is %d now. Check the shelf, then enter the total again.", moved.Now))
+		return
 	case errors.Is(err, repository.ErrFormKeyUsed):
 		h.detail(w, r, id, http.StatusConflict, nil, "stock", "This form was already used for a different stock change, so nothing new was saved. Check the stock history, then try again.")
 		return
