@@ -28,6 +28,8 @@ type PickupWorkflow struct {
 	EstimateAt    *time.Time
 	DeclineReason string
 	UnpaidCents   *int64 // set when handed over with money owed
+	// Items is what to make or pack, such as "2 × Chicken meal (3 pc)".
+	Items []string
 }
 
 type PickupNotice struct {
@@ -79,7 +81,11 @@ func (r *PickupWorkflowRepository) Queue(ctx context.Context, workspaceID int) (
 			WHERE o.workspace_id = $1 AND o.channel = $2
 		)
 		SELECT id, number, invoice_id, task_id, customer, stage, due, can_notify, notice, failed_mail, preparing_at, ready_at, collected_at, checkout_email, pickup_details,
-		       version, estimate_at, decline_reason, unpaid_handoff_cents, created_at
+		       version, estimate_at, decline_reason, unpaid_handoff_cents, created_at,
+		       -- The size, unless the line's own name already ends with it.
+		       ARRAY(SELECT i.quantity || ' × ' || i.name || CASE WHEN p.variant <> '' AND right(lower(i.name), length(p.variant) + 1) <> ' ' || lower(p.variant)
+		                    AND right(i.name, length(p.variant) + 2) <> '(' || p.variant || ')' THEN ' (' || p.variant || ')' ELSE '' END
+		             FROM order_items i JOIN products p ON p.id = i.product_id WHERE i.order_id = pickups.id ORDER BY i.id) AS items
 		FROM pickups WHERE position <= CASE WHEN active THEN 200 ELSE 20 END
 		ORDER BY active DESC, position
 	`, workspaceID, domain.OrderChannelOnlinePickup)
@@ -92,7 +98,7 @@ func (r *PickupWorkflowRepository) Queue(ctx context.Context, workspaceID int) (
 		var row PickupWorkflow
 		if err := rows.Scan(&row.OrderID, &row.Number, &row.InvoiceID, &row.TaskID, &row.Customer, &row.Stage,
 			&row.Due, &row.CanNotify, &row.Notice, &row.FailedMail, &row.PreparingAt, &row.ReadyAt, &row.CollectedAt, &row.CheckoutEmail, &row.Details,
-			&row.Version, &row.EstimateAt, &row.DeclineReason, &row.UnpaidCents, &row.PlacedAt); err != nil {
+			&row.Version, &row.EstimateAt, &row.DeclineReason, &row.UnpaidCents, &row.PlacedAt, &row.Items); err != nil {
 			return nil, err
 		}
 		queue = append(queue, row)
