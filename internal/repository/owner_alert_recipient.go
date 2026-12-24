@@ -24,3 +24,10 @@ var pickupAlertsWithoutOwner atomic.Int64
 
 // PickupAlertsWithoutOwner reports that count.
 func PickupAlertsWithoutOwner() int64 { return pickupAlertsWithoutOwner.Load() }
+
+// quoteAlertsWithoutOwner counts new quote request alerts not queued because
+// the workspace had no verified owner email, since this process started.
+var quoteAlertsWithoutOwner atomic.Int64
+
+// QuoteAlertsWithoutOwner reports that count.
+func QuoteAlertsWithoutOwner() int64 { return quoteAlertsWithoutOwner.Load() }

@@ -85,12 +85,21 @@ func TestGoOnlineInFourSteps(t *testing.T) {
 	if body := owner.page(handlers.GoOnlinePhotoPath); !strings.Contains(body, `capture="environment"`) || !strings.Contains(body, "Lotus Bakery") {
 		t.Fatal("photo step does not open the camera for this business")
 	}
-	review := uploadPhoto(t, owner, handlers.GoOnlinePhotoPath)
+	key := photoFormKey(t, owner)
+	review := uploadKeyedPhoto(t, owner, key, 1)
 	u, err := url.Parse(review)
 	if err != nil || u.Path != handlers.GoOnlineReviewPath || u.Query().Get("id") == "" {
 		t.Fatalf("photo upload redirect %q, want the review step", review)
 	}
 	productID := u.Query().Get("id")
+	// The same photo sent again (a double tap, a resend) is the same draft.
+	if again := uploadKeyedPhoto(t, owner, key, 1); again != review {
+		t.Fatalf("photo sent twice: %q, want %q", again, review)
+	}
+	var drafts int
+	if err := pool.QueryRow(ctx, `SELECT count(*) FROM products`).Scan(&drafts); err != nil || drafts != 1 {
+		t.Fatalf("products after sending one photo twice: %d (%v), want 1", drafts, err)
+	}
 	var status string
 	if err := pool.QueryRow(ctx, `SELECT status FROM products WHERE id = $1`, productID).Scan(&status); err != nil || status != "draft" {
 		t.Fatalf("product after photo: status %q (%v), want draft", status, err)
@@ -126,7 +135,10 @@ func TestGoOnlineInFourSteps(t *testing.T) {
 	}
 
 	done := owner.page(handlers.GoOnlineLivePath)
-	for _, want := range []string{"/shop/lotus-bakery", "Add prices", "Take orders for pickup", "Add your logo"} {
+	// The first sale leads (#1328): the photo product has no stock yet, so
+	// the primary action is its stock form, not a New sale that refuses it.
+	for _, want := range []string{"/shop/lotus-bakery", "Add prices", "Take orders for pickup", "Add your logo",
+		">Record your first sale</h2>", `href="/products/` + productID + `#stock" data-first-sale-action>Add stock for Honey cake</a>`} {
 		if !strings.Contains(done, want) {
 			t.Fatalf("live page missing %q", want)
 		}
@@ -151,6 +163,42 @@ func TestGoOnlineInFourSteps(t *testing.T) {
 		t.Fatalf("funnel steps recorded: %d (%v), want 2 timed steps", steps, err)
 	}
 
+	// Two submits at once make one draft with its photo; a second photo from
+	// the same form, and the same photo from a new form, are new products.
+	count := func() (n int) {
+		t.Helper()
+		if err := pool.QueryRow(ctx, `SELECT count(*) FROM products`).Scan(&n); err != nil {
+			t.Fatal(err)
+		}
+		return n
+	}
+	key = photoFormKey(t, owner)
+	start := count()
+	taps := make(chan string, 2)
+	for range 2 {
+		tap := &browser{t: t, app: app, cookies: maps.Clone(owner.cookies)}
+		go func() {
+			var to string
+			defer func() { taps <- to }() // also when the upload fails
+			to = uploadKeyedPhoto(t, tap, key, 1)
+		}()
+	}
+	first, resent := <-taps, <-taps
+	if first != resent || count() != start+1 {
+		t.Fatalf("two submits at once: %q and %q, %d new products, want one", first, resent, count()-start)
+	}
+	u, _ = url.Parse(first)
+	var pictures int
+	if err := pool.QueryRow(ctx, `SELECT count(*) FROM product_images WHERE product_id = $1`, u.Query().Get("id")).Scan(&pictures); err != nil || pictures != 1 {
+		t.Fatalf("photo of the draft sent twice: %d (%v), want 1", pictures, err)
+	}
+	if second := uploadKeyedPhoto(t, owner, key, 2); second == first || count() != start+2 {
+		t.Fatalf("a second photo from the same form: %q, %d new products, want 2", second, count()-start)
+	}
+	if fresh := uploadKeyedPhoto(t, owner, photoFormKey(t, owner), 1); fresh == first || count() != start+3 {
+		t.Fatalf("the same photo from a new form: %q, %d new products, want 3", fresh, count()-start)
+	}
+
 	// Another business cannot open this product's review step.
 	other := signIn("other@example.test")
 	other.expect(http.MethodPost, "/onboarding", url.Values{"quick": {"1"}, "businessName": {"Lotus Bakery"}}, handlers.GoOnlinePhotoPath, "", "")
@@ -158,6 +206,13 @@ func TestGoOnlineInFourSteps(t *testing.T) {
 	if rec := other.do(http.MethodPost, handlers.GoOnlineReviewPath, url.Values{"id": {productID}, "name": {"Stolen"}}); rec.Code != http.StatusSeeOther {
 		t.Fatalf("Go Online on another business's product: %d, want redirect", rec.Code)
 	}
+	// A form key counts only inside its business.
+	had := count()
+	theirs := uploadKeyedPhoto(t, other, key, 1)
+	if theirs == first || count() != had+1 {
+		t.Fatalf("another business with the same key: %q, %d new products, want its own", theirs, count()-had)
+	}
+
 	// The same business name gets its own address.
 	review = uploadPhoto(t, other, handlers.GoOnlinePhotoPath)
 	u, _ = url.Parse(review)
@@ -207,6 +262,22 @@ func TestGoOnlineInFourSteps(t *testing.T) {
 	if got := state(productID); got != closed {
 		t.Fatalf("old form reopened the store: %q, want %q", got, closed)
 	}
+
+	// A new draft's review page says that going online reopens the store.
+	const reopens = "Going online opens the store again to customers"
+	review = uploadPhoto(t, owner, handlers.GoOnlinePhotoPath)
+	if !strings.Contains(owner.page(review), reopens) {
+		t.Fatal("review page of a closed store does not say Go online reopens it")
+	}
+	u, _ = url.Parse(review)
+	if rec := owner.do(http.MethodPost, handlers.GoOnlineReviewPath, url.Values{"id": {u.Query().Get("id")}, "version": {formVersion(t, owner.page(review))}, "name": {""}}); !strings.Contains(rec.Body.String(), reopens) {
+		t.Fatal("the warning is lost when the form is shown again")
+	}
+	exec(`UPDATE storefronts s SET enabled = TRUE, updated_at = now() FROM products p WHERE p.id = $1 AND s.workspace_id = p.workspace_id`, productID)
+	if strings.Contains(owner.page(review), reopens) {
+		t.Fatal("an open store's review page says it will reopen")
+	}
+	exec(`UPDATE storefronts s SET enabled = FALSE, updated_at = now() FROM products p WHERE p.id = $1 AND s.workspace_id = p.workspace_id`, productID)
 
 	// A draft's review page that is older than a change to the store or the
 	// item saves nothing and shows the current details to tap again.
@@ -294,15 +365,42 @@ func formVersion(t *testing.T, page string) string {
 // app redirects.
 func uploadPhoto(t *testing.T, b *browser, path string) string {
 	t.Helper()
+	return postPhoto(t, b, path, "", 1)
+}
+
+// photoFormKey reads the one-time key of a freshly opened photo form.
+func photoFormKey(t *testing.T, b *browser) string {
+	t.Helper()
+	m := regexp.MustCompile(`name="key" value="([^"]+)"`).FindStringSubmatch(b.page(handlers.GoOnlinePhotoPath))
+	if m == nil {
+		t.Fatal("photo form has no key")
+	}
+	return m[1]
+}
+
+// uploadKeyedPhoto sends the photo form with its key; shade tells one
+// picture from another.
+func uploadKeyedPhoto(t *testing.T, b *browser, key string, shade uint8) string {
+	t.Helper()
+	return postPhoto(t, b, handlers.GoOnlinePhotoPath, key, shade)
+}
+
+func postPhoto(t *testing.T, b *browser, path, key string, shade uint8) string {
+	t.Helper()
 	img := image.NewRGBA(image.Rect(0, 0, 8, 8))
 	for x := 0; x < 8; x++ {
-		img.Set(x, x, color.RGBA{200, 120, 40, 255})
+		img.Set(x, x, color.RGBA{200, 120, 40 * shade, 255})
 	}
 	var pic, body bytes.Buffer
 	if err := png.Encode(&pic, img); err != nil {
 		t.Fatal(err)
 	}
 	mw := multipart.NewWriter(&body)
+	if key != "" {
+		if err := mw.WriteField("key", key); err != nil {
+			t.Error(err)
+		}
+	}
 	part, err := mw.CreateFormFile("image", "cake.png")
 	if err != nil {
 		t.Fatal(err)

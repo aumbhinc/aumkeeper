@@ -50,6 +50,27 @@ func TestParkedCartServiceJSON(t *testing.T) {
 	}
 }
 
+// A parked cart keeps a chosen order date; the default "today" is not stored,
+// as in carts parked before the field existed (#1308).
+func TestParkedCartDateJSON(t *testing.T) {
+	for _, date := range []string{"2026-12-06", ""} {
+		raw, err := json.Marshal(services.ParkedCart{WalkIn: true, Date: date})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if has := strings.Contains(string(raw), `"date"`); has != (date != "") {
+			t.Errorf("date %q stored as %s", date, raw)
+		}
+		var got services.ParkedCart
+		if err := json.Unmarshal(raw, &got); err != nil {
+			t.Fatal(err)
+		}
+		if got.Date != date {
+			t.Errorf("date %q came back as %q", date, got.Date)
+		}
+	}
+}
+
 func TestParkedSales(t *testing.T) {
 	dbURL := os.Getenv("TEST_DATABASE_URL")
 	if dbURL == "" {
@@ -266,6 +287,7 @@ func TestParkedSales(t *testing.T) {
 			"bad pack":      cart(services.ParkedLine{ProductID: tea.ID, Pack: 999999, Qty: 1}),
 			"bad level":     {Level: "vip", Lines: []services.ParkedLine{{ProductID: tea.ID, Qty: 1}}},
 			"bad service":   {Service: "delivery", Lines: []services.ParkedLine{{ProductID: tea.ID, Qty: 1}}},
+			"bad date":      {Date: "06/12/2026", Lines: []services.ParkedLine{{ProductID: tea.ID, Qty: 1}}},
 		} {
 			if _, err := svc.Park(ctx, ws, owner.User, "", c); err == nil {
 				t.Errorf("%s: parked", name)
@@ -299,7 +321,7 @@ func TestParkedSales(t *testing.T) {
 			_ = json.Unmarshal(rec.Body.Bytes(), &out)
 			return rec.Code, out
 		}
-		code, out := do(owner, "POST", "/addorder/parked", `{"label":"Till 2","cart":{"walk_in":true,"level":"retail","service":"takeaway","lines":[{"id":`+itoa(tea.ID)+`,"qty":2}]}}`)
+		code, out := do(owner, "POST", "/addorder/parked", `{"label":"Till 2","cart":{"walk_in":true,"level":"retail","service":"takeaway","date":"2026-12-06","lines":[{"id":`+itoa(tea.ID)+`,"qty":2}]}}`)
 		if code != http.StatusOK || out["sale"] == nil {
 			t.Fatalf("park: %d %v", code, out)
 		}
@@ -322,6 +344,12 @@ func TestParkedSales(t *testing.T) {
 		}
 		if got := out["resumed"].(map[string]any)["cart"].(map[string]any)["service"]; got != "takeaway" {
 			t.Fatalf("resumed service = %v", got)
+		}
+		if got := out["resumed"].(map[string]any)["cart"].(map[string]any)["date"]; got != "2026-12-06" {
+			t.Fatalf("resumed date = %v", got)
+		}
+		if got, _ := out["today"].(string); len(got) != len("2006-01-02") {
+			t.Fatalf("today = %q", got)
 		}
 		if code, _ := do(owner, "POST", "/addorder/parked/"+itoa(id)+"/resume", `{}`); code != http.StatusConflict {
 			t.Fatalf("second resume: %d", code)

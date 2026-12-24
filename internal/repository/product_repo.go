@@ -45,6 +45,11 @@ type ProductRepository interface {
 	// AdjustStock changes stock by change, or to *setTo when set, and
 	// records why. *ErrStockBelowZero when it would go below zero.
 	AdjustStock(ctx context.Context, workspaceID, productID int, change int, setTo *int, reason, note string, by domain.User) (domain.StockMovement, error)
+	// AdjustStockOnce is AdjustStock by change for a submitted form: an
+	// exact repeat of key returns the first movement and changes nothing.
+	// ErrFormKeyUsed when the key recorded different values, ErrFormKey
+	// when it is malformed.
+	AdjustStockOnce(ctx context.Context, workspaceID, productID int, change int, key, reason, note string, by domain.User) (domain.StockMovement, error)
 	// Movements is a product's stock history, newest first.
 	Movements(ctx context.Context, workspaceID, productID, limit int) ([]domain.StockMovement, error)
 	// Events is a product's change history, newest first.

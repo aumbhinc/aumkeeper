@@ -20,6 +20,10 @@ const (
 	PickupEventReady         = "ready"
 	PickupEventCancelled     = "cancelled"
 	PickupEventCollected     = "collected"
+	// PickupEventQuoteReceived is the owner's alert about a new quote
+	// request (#1311). It rides the same queue, so it is retried and never
+	// sent twice; its row names the request (InquiryID), not an order.
+	PickupEventQuoteReceived = "quote_received"
 )
 
 // Pickup email states.
@@ -56,6 +60,7 @@ func PickupMailRetryDelay(attempts int) time.Duration {
 // PickupMail is a claimed email with what is needed to write it.
 type PickupMail struct {
 	ID, WorkspaceID, OrderID, Number, Attempts int
+	InquiryID                                  int64 // quote request alerts only; OrderID is 0
 	Event, Recipient                           string
 	OrderStatus, Stage                         string
 	StoreName, StoreReplyTo, Slug              string
@@ -146,6 +151,28 @@ func ClaimPickupMail(ctx context.Context, db pickupStatusDB, workspaceID, orderI
 	return loadPickupMail(ctx, db, id)
 }
 
+// ClaimQuoteAlert takes a quote request's pending owner alert for sending
+// now, for the request that recorded it. It returns ErrNotFound if it isn't
+// pending (the background sender has it, or it's done or was never queued).
+func ClaimQuoteAlert(ctx context.Context, db pickupStatusDB, workspaceID int, inquiryID int64, now time.Time) (PickupMail, error) {
+	var id int
+	err := db.QueryRow(ctx, `
+		UPDATE pickup_notifications SET status = 'sending', attempts = attempts + 1,
+		       lease_until = $4, updated_at = NOW()
+		WHERE id = (SELECT id FROM pickup_notifications
+		            WHERE workspace_id = $1 AND inquiry_id = $2 AND event = $3 AND status = 'pending'
+		            ORDER BY id LIMIT 1 FOR UPDATE SKIP LOCKED)
+		RETURNING id
+	`, workspaceID, inquiryID, PickupEventQuoteReceived, now.Add(PickupMailLease)).Scan(&id)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return PickupMail{}, ErrNotFound
+	}
+	if err != nil {
+		return PickupMail{}, err
+	}
+	return loadPickupMail(ctx, db, id)
+}
+
 // ClaimDuePickupMail takes up to limit emails whose next attempt is due.
 // Safe to run on every machine at once.
 func ClaimDuePickupMail(ctx context.Context, db pickupStatusDB, now time.Time, limit int) ([]PickupMail, error) {
@@ -187,35 +214,39 @@ func ClaimDuePickupMail(ctx context.Context, db pickupStatusDB, now time.Time, l
 	return out, nil
 }
 
-// loadPickupMail reads one email. A new-order alert's recipient is looked up
-// again at send time, so an alert queued for the store's public contact
-// before #1281, or resent later, still reaches only a verified owner (empty when
-// there is none, and the alert is then dropped).
+// loadPickupMail reads one email. An owner alert's recipient (new order or
+// quote request) is looked up again at send time, so an alert queued for
+// the store's public contact before #1281, or resent later, still reaches
+// only a verified owner (empty when there is none, and the alert is then
+// dropped). A quote request alert has no order: its order fields are empty.
 func loadPickupMail(ctx context.Context, db pickupStatusDB, id int) (PickupMail, error) {
 	var m PickupMail
 	err := db.QueryRow(ctx, `
-		SELECT n.id, n.workspace_id, n.order_id, n.attempts, n.event,
-		       CASE WHEN n.event = 'store_received' THEN `+verifiedOwnerEmailSQL("n.workspace_id")+`
+		SELECT n.id, n.workspace_id, COALESCE(n.order_id, 0), COALESCE(n.inquiry_id, 0), n.attempts, n.event,
+		       CASE WHEN n.event IN ('store_received', 'quote_received') THEN `+verifiedOwnerEmailSQL("n.workspace_id")+`
 		            ELSE n.recipient END,
-		       o.number, o.status, COALESCE(p.stage, 'new'),
+		       COALESCE(o.number, 0), COALESCE(o.status, ''), COALESCE(p.stage, 'new'),
 		       COALESCE(NULLIF(p.pickup_details->>'store_name', ''), NULLIF(s.display_name, ''), w.name),
 		       COALESCE(p.pickup_details->>'contact_email', s.contact_email, ''), COALESCE(s.slug, ''),
 		       COALESCE(NULLIF(TRIM(c.first_name || ' ' || c.last_name), ''), c.company, ''),
-		       COALESCE(c.phone_number, ''), o.notes, COALESCE(p.checkout_email, ''),
-		       ROUND(o.tax * 100)::bigint, ROUND(o.total * 100)::bigint, p.pickup_details,
-		       p.expired_by_system_at IS NOT NULL
+		       COALESCE(c.phone_number, ''), COALESCE(o.notes, ''), COALESCE(p.checkout_email, ''),
+		       COALESCE(ROUND(o.tax * 100)::bigint, 0), COALESCE(ROUND(o.total * 100)::bigint, 0), p.pickup_details,
+		       COALESCE(p.expired_by_system_at IS NOT NULL, false)
 		FROM pickup_notifications n
-		JOIN orders o ON o.id = n.order_id AND o.workspace_id = n.workspace_id
-		JOIN workspaces w ON w.id = o.workspace_id
-		JOIN customers c ON c.id = o.customer_id
+		JOIN workspaces w ON w.id = n.workspace_id
+		LEFT JOIN orders o ON o.id = n.order_id AND o.workspace_id = n.workspace_id
+		LEFT JOIN customers c ON c.id = o.customer_id
 		LEFT JOIN pickup_workflows p ON p.order_id = o.id
-		LEFT JOIN storefronts s ON s.workspace_id = o.workspace_id
-		WHERE n.id = $1
-	`, id).Scan(&m.ID, &m.WorkspaceID, &m.OrderID, &m.Attempts, &m.Event, &m.Recipient,
+		LEFT JOIN storefronts s ON s.workspace_id = n.workspace_id
+		WHERE n.id = $1 AND (n.order_id IS NULL OR o.id IS NOT NULL)
+	`, id).Scan(&m.ID, &m.WorkspaceID, &m.OrderID, &m.InquiryID, &m.Attempts, &m.Event, &m.Recipient,
 		&m.Number, &m.OrderStatus, &m.Stage, &m.StoreName, &m.StoreReplyTo, &m.Slug,
 		&m.CustomerName, &m.CustomerPhone, &m.Notes, &m.CheckoutEmail, &m.TaxCents, &m.TotalCents, &m.Pickup, &m.Expired)
 	if err != nil {
 		return m, fmt.Errorf("load pickup email %d: %w", id, err)
+	}
+	if m.OrderID == 0 {
+		return m, nil
 	}
 	rows, err := db.Query(ctx, `SELECT name, quantity, ROUND(line_total * 100)::bigint FROM order_items WHERE order_id = $1 ORDER BY id`, m.OrderID)
 	if err != nil {

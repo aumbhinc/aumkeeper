@@ -4,15 +4,43 @@ import (
 	"errors"
 	"log"
 	"net/http"
+	"net/url"
 	"strconv"
 	"strings"
 
 	"github.com/jackc/pgx/v5"
 
 	"aumkeeper/internal/domain"
+	"aumkeeper/internal/httpsec"
 	"aumkeeper/internal/render"
 	"aumkeeper/internal/repository"
 )
+
+// publishProblems are the reasons a product was not saved, by the key in
+// ?problem= (#1347).
+var publishProblems = map[string]string{
+	"price": "Enter the online price as an amount, such as 6.99. Nothing was saved.",
+	"offer": "Turn on pickup or quote requests on the product's own page before you sell it online. Nothing was saved.",
+	"age":   "This product is age-restricted, so it's sold in your store only and can't be shown online. Nothing was saved.",
+	"retry": "That couldn't be saved just now. Please try again.",
+}
+
+// publishProblem returns the owner to the list they were on with the reason
+// a save was refused, at the product when there is one. It redirects, so
+// reloading the page never sends the form again.
+func publishProblem(w http.ResponseWriter, r *http.Request, key string, productID int) {
+	q := url.Values{"problem": {key}}
+	if after, err := strconv.Atoi(r.URL.Query().Get("after")); err == nil && after > 0 {
+		q.Set("after", strconv.Itoa(after))
+	}
+	if r.URL.Query().Get("show") == "waiting" {
+		q.Set("show", "waiting")
+	}
+	if productID > 0 {
+		q.Set("product", strconv.Itoa(productID))
+	}
+	http.Redirect(w, r, "/online-store/products?"+q.Encode()+"#problem", http.StatusSeeOther)
+}
 
 func NewPublishingHandler(db repository.CommerceDB) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -24,13 +52,16 @@ func NewPublishingHandler(db repository.CommerceDB) http.Handler {
 			return
 		}
 		if r.Method == http.MethodPost {
-			if r.Header.Get("Sec-Fetch-Site") != "same-origin" {
-				http.Error(w, "Invalid request origin", http.StatusForbidden)
+			// The site-wide rule, which also accepts browsers that send only
+			// Origin. Requiring Sec-Fetch-Site refused every save from Safari
+			// before 16.4 (#144, #1347).
+			if !httpsec.IsSameOrigin(r) {
+				http.Error(w, "This request came from another site and was blocked.", http.StatusForbidden)
 				return
 			}
 			r.Body = http.MaxBytesReader(w, r.Body, 8192)
 			if err := r.ParseForm(); err != nil {
-				http.Error(w, "Invalid form", http.StatusBadRequest)
+				formProblem(w, r, http.StatusBadRequest, "That didn't go through", "The form couldn't be read. Nothing was saved. Open the page again and try once more.")
 				return
 			}
 			if r.PostForm.Get("action") == "picked" {
@@ -38,7 +69,7 @@ func NewPublishingHandler(db repository.CommerceDB) http.Handler {
 				for _, raw := range r.PostForm["pick"] {
 					id, err := strconv.Atoi(raw)
 					if err != nil || id <= 0 {
-						http.Error(w, "Invalid product", http.StatusBadRequest)
+						formProblem(w, r, http.StatusBadRequest, "That didn't go through", "One of the products couldn't be found. Nothing was saved. Open the page again and choose from the list.")
 						return
 					}
 					ids = append(ids, id)
@@ -50,7 +81,7 @@ func NewPublishingHandler(db repository.CommerceDB) http.Handler {
 				added, err := repository.PublishProducts(r.Context(), db, ws, ids)
 				if err != nil {
 					log.Printf("❌ publish chosen products workspace=%d: %v", ws, err)
-					http.Error(w, "Unable to add those products. Please try again.", http.StatusServiceUnavailable)
+					publishProblem(w, r, "retry", 0)
 					return
 				}
 				http.Redirect(w, r, "/online-store/products?added="+strconv.FormatInt(added, 10), http.StatusSeeOther)
@@ -60,7 +91,7 @@ func NewPublishingHandler(db repository.CommerceDB) http.Handler {
 				added, err := repository.PublishCatalog(r.Context(), db, ws)
 				if err != nil {
 					log.Printf("❌ publish catalog workspace=%d: %v", ws, err)
-					http.Error(w, "Unable to add your products. Please try again.", http.StatusServiceUnavailable)
+					publishProblem(w, r, "retry", 0)
 					return
 				}
 				http.Redirect(w, r, "/online-store/products?added="+strconv.FormatInt(added, 10), http.StatusSeeOther)
@@ -68,13 +99,30 @@ func NewPublishingHandler(db repository.CommerceDB) http.Handler {
 			}
 			id, e1 := strconv.Atoi(r.PostForm.Get("id"))
 			dollars, ok := parseMoney(strings.TrimSpace(r.PostForm.Get("price")))
-			if e1 != nil || !ok || id <= 0 || dollars > 9999999999 {
-				http.Error(w, "Invalid product or price", http.StatusBadRequest)
+			if e1 != nil || id <= 0 {
+				formProblem(w, r, http.StatusBadRequest, "That didn't go through", "That product couldn't be found. Nothing was saved. Open the page again and choose from the list.")
+				return
+			}
+			if !ok || dollars < 0 || dollars > 9999999999 {
+				publishProblem(w, r, "price", id)
 				return
 			}
 			p := repository.OnlinePublishing{Published: r.PostForm.Get("published") == "on", PriceCents: domain.Cents(dollars), Pickup: r.PostForm.Get("pickup") == "on", Delivery: r.PostForm.Get("delivery") == "on", Shipping: r.PostForm.Get("shipping") == "on", Inquiry: r.PostForm.Get("inquiry") == "on"}
-			if err := repository.SaveOnlinePublishing(r.Context(), db, ws, id, p); err != nil {
-				http.Error(w, "Unable to save publishing settings", http.StatusBadRequest)
+			if p.Published && !p.Orderable() {
+				publishProblem(w, r, "offer", id)
+				return
+			}
+			err := repository.SaveOnlinePublishing(r.Context(), db, ws, id, p)
+			switch {
+			case errors.Is(err, repository.ErrAgeRestrictedOnline):
+				publishProblem(w, r, "age", id)
+				return
+			case errors.Is(err, pgx.ErrNoRows):
+				formProblem(w, r, http.StatusBadRequest, "That didn't go through", "That product couldn't be found. Nothing was saved. Open the page again and choose from the list.")
+				return
+			case err != nil:
+				log.Printf("❌ save online product workspace=%d product=%d: %v", ws, id, err)
+				publishProblem(w, r, "retry", id)
 				return
 			}
 			http.Redirect(w, r, "/online-store/products", http.StatusSeeOther)
@@ -126,10 +174,18 @@ func NewPublishingHandler(db repository.CommerceDB) http.Handler {
 			WaitingOnly     bool
 			// NoneChosen: "Sell the chosen ones" was sent with none ticked.
 			NoneChosen bool
+			// Problem is why the last save was refused, and ProblemID the
+			// product it was about (0 when not one product).
+			Problem   string
+			ProblemID int
 			// NewInquiries counts unanswered quote requests (#1192 WP06).
 			NewInquiries int
 		}
 		view.WaitingOnly = waitingOnly
+		view.Problem = publishProblems[r.URL.Query().Get("problem")]
+		if n, err := strconv.Atoi(r.URL.Query().Get("product")); err == nil && n > 0 && view.Problem != "" {
+			view.ProblemID = n
+		}
 		view.NoneChosen = waitingOnly && r.URL.Query().Get("none") == "1"
 		view.Account = accountBar(acct)
 		if n, err := strconv.Atoi(r.URL.Query().Get("added")); err == nil && n >= 0 {
