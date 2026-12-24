@@ -341,10 +341,8 @@ func (s *Sender) Run(ctx context.Context, first, interval time.Duration) {
 // email, or "" when the customer left none (#1302). Only the store's email
 // carries it: the customer's own confirmation repeats nothing a visitor typed.
 func customerNoteLine(notes string) string {
-	for _, line := range strings.Split(notes, "\n") {
-		if note, ok := strings.CutPrefix(line, "Customer note: "); ok && note != "" {
-			return "Note from the customer: " + plain(note) + "\n"
-		}
+	if note := domain.CustomerNote(notes); note != "" {
+		return "Note from the customer: " + plain(note) + "\n"
 	}
 	return ""
 }

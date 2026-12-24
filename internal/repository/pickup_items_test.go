@@ -33,7 +33,7 @@ func TestPickupQueueListsItems(t *testing.T) {
 			items = append(items, domain.OrderItem{ProductID: id, Quantity: n + 1})
 		}
 		if _, err := CreateGuestPickup(ctx, pool, GuestPickup{WorkspaceID: ws, Slug: slug, Name: "Ana", Email: slug + "@example.test", Phone: "555-0100",
-			Token: strings.Repeat(slug, 5)[:40], ExpectedCents: 3000, UnitPrices: []int64{500, 500, 500}, Items: items}); err != nil {
+			Token: strings.Repeat(slug, 5)[:40], ExpectedCents: 3000, UnitPrices: []int64{500, 500, 500}, Items: items, Note: "No onions, nut allergy (" + slug + ")"}); err != nil {
 			t.Fatal(err)
 		}
 		return ws
@@ -46,5 +46,15 @@ func TestPickupQueueListsItems(t *testing.T) {
 	}
 	if want := []string{"1 × Chicken meal (3 pc)", "2 × Fries <b>", "3 × Cola Large"}; !slices.Equal(queue[0].Items, want) {
 		t.Errorf("%q, want %q", queue[0].Items, want)
+	}
+	if want := "No onions, nut allergy (kitchen-one)"; queue[0].Note != want {
+		t.Errorf("note %q, want %q", queue[0].Note, want)
+	}
+	// Staff may edit the order's notes in a browser, which changes line ends.
+	if _, err := pool.Exec(ctx, `UPDATE orders SET notes = replace(notes, E'\n', E'\r\n') || E'\r\nCalled back' WHERE workspace_id = $1`, first); err != nil {
+		t.Fatal(err)
+	}
+	if queue, err = repo.Queue(ctx, first); err != nil || queue[0].Note != "No onions, nut allergy (kitchen-one)" {
+		t.Errorf("after an edit: %+v, %v", queue, err)
 	}
 }

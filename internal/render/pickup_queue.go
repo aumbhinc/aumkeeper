@@ -30,4 +30,6 @@ type PickupQueueRow struct {
 	DueCents int64
 	// Items is what to make or pack.
 	Items []string
+	// Note is what the customer asked for.
+	Note string
 }
