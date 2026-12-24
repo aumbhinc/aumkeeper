@@ -178,7 +178,7 @@ td.num,th.num{text-align:right;font-variant-numeric:tabular-nums}
       </form>
     {{ end }}
   </div>
-  <div class="fine">Gross pay only. No taxes or deductions are withheld. Hourly staff are paid for clocked hours, with time over 40 hours in a week (Monday–Sunday) at 1.5×. Salaried staff are paid a weekly amount: weekly wage, biweekly ÷ 2, monthly × 12 ÷ 52, or annual salary ÷ 52.</div>
+  <div class="fine">Gross pay only. No taxes or deductions are withheld. Hourly staff are paid for clocked hours, with time {{ $.Payroll.OvertimeRule }} (Monday–Sunday) at 1.5×. Salaried staff are paid a weekly amount: weekly wage, biweekly ÷ 2, monthly × 12 ÷ 52, or annual salary ÷ 52.{{ with $.Payroll.Country }} In {{ . }}, Social Security Fund contributions, provident fund, gratuity, festival allowance and income tax are not worked out here. Ask your accountant what applies.{{ end }}</div>
   {{ else }}
   <div class="empty">Choose a week and Calculate to preview a pay run, or open a saved one.</div>
   {{ end }}

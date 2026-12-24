@@ -61,7 +61,7 @@ func TestBuildTimesheet(t *testing.T) {
 		// Ana: started Sunday of the previous week at 20:00; only Monday counts.
 		shift(3, "Ana Lopez", at(6, 20, 0), at(7, 2, 0)),
 	}
-	ts := buildTimesheet(entries, start, loc, now)
+	ts := buildTimesheet(entries, start, loc, now, OvertimeRuleFor("US"))
 
 	if len(ts.Rows) != 3 || ts.Rows[0].Name != "Ana Lopez" || ts.Rows[1].Name != "Jane Doe" {
 		t.Fatalf("rows not sorted by name: %+v", ts.Rows)
@@ -83,7 +83,7 @@ func TestBuildTimesheet(t *testing.T) {
 
 	// Push Jane over 40h: overtime is the excess.
 	entries = append(entries, shift(1, "Jane Doe", at(12, 8, 0), at(12, 14, 15)))
-	ts = buildTimesheet(entries, start, loc, at(13, 12, 0))
+	ts = buildTimesheet(entries, start, loc, at(13, 12, 0), OvertimeRuleFor("US"))
 	jane = ts.Rows[1]
 	// Friday's open shift now runs to Sunday noon: 52h, plus 6.25h Saturday.
 	if want := 36*time.Hour + 52*time.Hour + 6*time.Hour + 15*time.Minute; jane.Total != want {
@@ -100,7 +100,7 @@ func TestBuildTimesheetDST(t *testing.T) {
 	start := time.Date(2026, 3, 2, 0, 0, 0, 0, loc)
 	in := time.Date(2026, 3, 7, 22, 0, 0, 0, loc) // Sat 22:00 CST
 	out := time.Date(2026, 3, 8, 6, 0, 0, 0, loc) // Sun 06:00 CDT
-	ts := buildTimesheet([]domain.TimeEntry{shift(1, "Jane", in, out)}, start, loc, out)
+	ts := buildTimesheet([]domain.TimeEntry{shift(1, "Jane", in, out)}, start, loc, out, OvertimeRuleFor("US"))
 	row := ts.Rows[0]
 	if row.Daily[5] != 2*time.Hour || row.Daily[6] != 5*time.Hour || row.Total != 7*time.Hour {
 		t.Fatalf("DST split: %+v", row.Daily)
@@ -146,7 +146,7 @@ func TestTimesheetFullDSTDaysAndRepeatedHour(t *testing.T) {
 	} {
 		in := time.Date(2026, tc.month, tc.day, 0, 0, 0, 0, loc)
 		out := in.AddDate(0, 0, 1)
-		ts := buildTimesheet([]domain.TimeEntry{shift(1, "Jane", in, out)}, WeekStart(in, loc), loc, out)
+		ts := buildTimesheet([]domain.TimeEntry{shift(1, "Jane", in, out)}, WeekStart(in, loc), loc, out, OvertimeRuleFor("US"))
 		if ts.Rows[0].Daily[6] != tc.hours*time.Hour || ts.Total != tc.hours*time.Hour {
 			t.Fatalf("%s: daily %s, total %s", in, ts.Rows[0].Daily[6], ts.Total)
 		}
@@ -158,8 +158,45 @@ func TestTimesheetFullDSTDaysAndRepeatedHour(t *testing.T) {
 	if in.In(loc).Format("15:04") != out.In(loc).Format("15:04") {
 		t.Fatal("fixture must span the repeated local hour")
 	}
-	ts := buildTimesheet([]domain.TimeEntry{shift(1, "Jane", in, out)}, WeekStart(in, loc), loc, out)
+	ts := buildTimesheet([]domain.TimeEntry{shift(1, "Jane", in, out)}, WeekStart(in, loc), loc, out, OvertimeRuleFor("US"))
 	if ts.Total != time.Hour {
 		t.Fatalf("repeated hour duration %s", ts.Total)
+	}
+}
+
+// Nepal counts overtime past 8 hours a day or 48 a week, the larger of the
+// two; the United States only past 40 a week, as always (#1340).
+func TestOvertimeRules(t *testing.T) {
+	h := func(hours ...float64) (d [7]time.Duration) {
+		for i, v := range hours {
+			d[i] = time.Duration(v * float64(time.Hour))
+		}
+		return d
+	}
+	for _, tc := range []struct {
+		name   string
+		days   [7]time.Duration
+		us, np float64
+	}{
+		{"six 8-hour days", h(8, 8, 8, 8, 8, 8), 8, 0},
+		{"five 8-hour days", h(8, 8, 8, 8, 8), 0, 0},
+		{"one long day", h(11), 0, 3},
+		{"four 10-hour days", h(10, 10, 10, 10), 0, 8},
+		{"seven 8-hour days", h(8, 8, 8, 8, 8, 8, 8), 16, 8},
+		{"long days and a long week", h(10, 10, 10, 10, 10, 10), 20, 12},
+		{"nothing", h(), 0, 0},
+	} {
+		if got := OvertimeRuleFor("US").Overtime(tc.days).Hours(); got != tc.us {
+			t.Errorf("%s: US overtime %v, want %v", tc.name, got, tc.us)
+		}
+		if got := OvertimeRuleFor("NP").Overtime(tc.days).Hours(); got != tc.np {
+			t.Errorf("%s: Nepal overtime %v, want %v", tc.name, got, tc.np)
+		}
+	}
+	if got := OvertimeRuleFor("").String(); got != "over 40 hours in a week" {
+		t.Errorf("US rule reads %q", got)
+	}
+	if got := OvertimeRuleFor("NP").String(); got != "over 8 hours in a day or 48 hours in a week" {
+		t.Errorf("Nepal's rule reads %q", got)
 	}
 }
