@@ -69,6 +69,7 @@ Every quantity rests on the pace of sales. The page checks that pace against wha
 
 An owner can answer *I'll do this*, *Ask me in 7 days* or *No thanks* (`advice_decisions`). An answer is recorded and changes nothing else. The recommendation is worked out again from the records before the answer is saved.
 
-- It comes back after 29 days (approved), 7 (postponed) or 28 (turned down), or sooner when its estimate grows by half and by $20.
+- It comes back after 29 days (approved), 7 (postponed) or 28 (turned down), or sooner when it becomes more urgent, or its estimate grows by half and by a small amount ($20, Rs 2,000). A month's break-even or bill is its own question.
+- The form says what the page showed. If the matter has become more urgent or much larger since, the answer isn't recorded and the page shows the latest.
 - After an approval the page shows the figure kept at the time against the figure since: the product's gross profit in the four weeks before and after, the money in its stock, or what the customer owes past due. Before four weeks have passed, or with a cost missing, it says so and shows no result.
 - It never says that the decision caused the change.

@@ -441,33 +441,38 @@ func TestAdviceDecisionsAndOutcomes(t *testing.T) {
 		}
 		return false
 	}
+	// seen answers what the page shows now.
+	seen := func(shop *adviceShop, who int, now time.Time, kind string, ref int, status string) error {
+		a := Answer{Kind: kind, Ref: ref, Status: status, Urgency: advice.Now, WorthCents: 1 << 40}
+		return repo.Decide(ctx, shop.ws, who, now, a)
+	}
 	rows := func() int { return s.id(`SELECT COUNT(*) FROM advice_decisions`) }
 
 	// Only the owner of this business, and only what the records support.
 	admin := s.id(`INSERT INTO users (email) VALUES ('decide-admin@example.test') RETURNING id`)
 	s.exec(`INSERT INTO workspace_members (workspace_id, user_id, role) VALUES ($1, $2, 'admin')`, s.ws, admin)
 	for _, who := range []int{admin, b.owner, 0} {
-		if err := repo.Decide(ctx, s.ws, who, adviceNow, kind, cola, advice.Approved); !errors.Is(err, ErrAdviceOwner) {
+		if err := seen(s, who, adviceNow, kind, cola, advice.Approved); !errors.Is(err, ErrAdviceOwner) {
 			t.Errorf("user %d answered: %v", who, err)
 		}
 	}
-	if err := repo.Decide(ctx, b.ws, b.owner, adviceNow, kind, cola, advice.Approved); !errors.Is(err, ErrAdviceGone) {
+	if err := seen(b, b.owner, adviceNow, kind, cola, advice.Approved); !errors.Is(err, ErrAdviceGone) {
 		t.Errorf("another business's product: %v", err)
 	}
-	if err := repo.Decide(ctx, s.ws, s.owner, adviceNow, "waste", cola, advice.Approved); !errors.Is(err, ErrAdviceGone) {
+	if err := seen(s, s.owner, adviceNow, "waste", cola, advice.Approved); !errors.Is(err, ErrAdviceGone) {
 		t.Errorf("a recommendation nobody made: %v", err)
 	}
-	if err := repo.Decide(ctx, s.ws, s.owner, adviceNow, kind, cola, "pending"); err == nil || rows() != 0 {
+	if err := seen(s, s.owner, adviceNow, kind, cola, "pending"); err == nil || rows() != 0 {
 		t.Errorf("invalid answer: %v, %d rows", err, rows())
 	}
 
 	// Postponed: a double tap is one answer, another answer the same day is refused.
 	for range 2 {
-		if err := repo.Decide(ctx, s.ws, s.owner, adviceNow, kind, cola, advice.Postponed); err != nil {
+		if err := seen(s, s.owner, adviceNow, kind, cola, advice.Postponed); err != nil {
 			t.Fatal(err)
 		}
 	}
-	if err := repo.Decide(ctx, s.ws, s.owner, adviceNow, kind, cola, advice.Approved); !errors.Is(err, ErrAdviceGone) || rows() != 1 {
+	if err := seen(s, s.owner, adviceNow, kind, cola, advice.Approved); !errors.Is(err, ErrAdviceGone) || rows() != 1 {
 		t.Errorf("second answer: %v, %d rows", err, rows())
 	}
 	if open(adviceNow) || open(adviceNow.AddDate(0, 0, 5)) {
@@ -486,7 +491,7 @@ func TestAdviceDecisionsAndOutcomes(t *testing.T) {
 
 	// Approved, then measured over the four whole weeks after.
 	s.exec(`DELETE FROM advice_decisions`)
-	if err := repo.Decide(ctx, s.ws, s.owner, adviceNow, kind, cola, advice.Approved); err != nil {
+	if err := seen(s, s.owner, adviceNow, kind, cola, advice.Approved); err != nil {
 		t.Fatal(err)
 	}
 	s.sale("2026-12-23 20:00", cola, 7, 1, "9.00", "0", "1.20")   // the day itself: on neither side
@@ -509,7 +514,7 @@ func TestAdviceDecisionsAndOutcomes(t *testing.T) {
 		t.Errorf("the last day still running: %q", got)
 	}
 	// 400 sold at a 20 cent loss each before.
-	if got := outcome(adviceNow.AddDate(0, 0, 29)); got != "It earned -$80.00 after its cost in the four weeks before, and $48.00 in the four weeks after." {
+	if got := outcome(adviceNow.AddDate(0, 0, 29)); got != "It earned -$80.00 after its cost in the four weeks before, and $48.00 in the four weeks after. Refunds count on the day they were given." {
 		t.Errorf("measured: %q", got)
 	}
 	s.sale("2027-01-10 12:00", cola, 1, 1, "2.00", "0", "")
@@ -518,5 +523,103 @@ func TestAdviceDecisionsAndOutcomes(t *testing.T) {
 	}
 	if ds, err := repo.Decisions(ctx, b.ws, b.owner, adviceNow); err != nil || len(ds) != 0 {
 		t.Errorf("another business sees answers: %+v, %v", ds, err)
+	}
+}
+
+// An answer is to what the owner saw, results are never lost, and a month
+// or a merged customer is followed correctly.
+func TestAdviceAnswersMeanWhatWasShown(t *testing.T) {
+	pool := advicePool(t)
+	ctx := context.Background()
+	s := newAdviceShop(t, pool, "shown@example.test")
+	repo := NewAdviceRepository(pool)
+	list := func(now time.Time) (map[string]advice.Item, []advice.Decision) {
+		t.Helper()
+		ds, err := repo.Decisions(ctx, s.ws, s.owner, now)
+		if err != nil {
+			t.Fatal(err)
+		}
+		f, out := s.facts(now), map[string]advice.Item{}
+		for _, it := range advice.Open(advice.Recommend(f), ds, f.Today, f.Scale) {
+			out[it.Kind] = it
+		}
+		return out, ds
+	}
+	answer := func(now time.Time, it advice.Item, status string) error {
+		return repo.Decide(ctx, s.ws, s.owner, now, Answer{Kind: it.Kind, Period: it.Period, Ref: it.Ref, Status: status, Urgency: it.Urgency, WorthCents: it.BenefitCents})
+	}
+	cola := s.product("Cola", "2.00", "1.20", 26, "2026-01-05 09:00")
+	for d := 1; d <= 27; d++ {
+		s.sale(time.Date(2026, 12, 23-d, 0, 0, 0, 0, time.UTC).Format(time.DateOnly)+" 12:00", cola, 2, 1, "2.00", "0", "1.20")
+	}
+	invoice := func(n int, amount string) {
+		o, _ := s.sale("2026-10-01 12:00", cola, 1, 1, amount, "0", "1.20")
+		s.exec(`INSERT INTO invoices (workspace_id, number, order_id, issue_date, due_date, amount) VALUES ($1, $2, $3, '2026-10-01', '2026-11-01', $4::numeric)`, s.ws, n, o, amount)
+	}
+	invoice(1, "30")
+	shown, _ := list(adviceNow)
+
+	// The debt grows from $30 to $5,030 while the page is open.
+	invoice(2, "5000")
+	if err := answer(adviceNow, shown["overdue"], advice.Rejected); !errors.Is(err, ErrAdviceGone) {
+		t.Errorf("an answer to $30 was taken for $5,030: %v", err)
+	}
+	// Turned down with time to spare, then a day of stock left.
+	if shown["reorder"].Urgency != advice.Soon {
+		t.Fatalf("%+v", shown["reorder"])
+	}
+	if err := answer(adviceNow, shown["reorder"], advice.Rejected); err != nil {
+		t.Fatal(err)
+	}
+	if now, _ := list(adviceNow); now["reorder"].Kind != "" {
+		t.Error("a turned-down recommendation is still shown")
+	}
+	s.exec(`UPDATE products SET stock_quantity = 2 WHERE id = $1`, cola)
+	now, _ := list(adviceNow)
+	if now["reorder"].Urgency != advice.Now {
+		t.Error("it became urgent and stayed hidden")
+	}
+	// It can be answered again the same day.
+	if err := answer(adviceNow, now["reorder"], advice.Approved); err != nil {
+		t.Errorf("answering what is shown: %v", err)
+	}
+	// Another answer from an old tab doesn't replace the approval.
+	if err := answer(adviceNow.AddDate(0, 0, 1), now["reorder"], advice.Rejected); !errors.Is(err, ErrAdviceGone) {
+		t.Errorf("an old tab replaced the approval: %v", err)
+	}
+	// Once the result is in, postponing the next one keeps it.
+	later := adviceNow.AddDate(0, 0, 29)
+	s.exec(`INSERT INTO advice_decisions (workspace_id, kind, ref, title, status, decided_on, ask_again_on, worth_cents, urgency)
+		VALUES ($1, 'reorder', $2, 'x', 'postponed', '2027-01-21', '2027-01-28', 0, 1)`, s.ws, cola)
+	_, ds := list(later)
+	kept := false
+	for _, d := range ds {
+		kept = kept || (d.Status == advice.Approved && d.AfterKnown)
+	}
+	if !kept {
+		t.Errorf("the result is gone: %+v", ds)
+	}
+
+	// The customer is merged into another, who still owes it all.
+	now, _ = list(adviceNow)
+	if err := answer(adviceNow, now["overdue"], advice.Approved); err != nil {
+		t.Fatal(err)
+	}
+	kept2 := s.id(`INSERT INTO customers (workspace_id, first_name, last_name, company) VALUES ($1, 'R', 'D', '') RETURNING id`, s.ws)
+	s.exec(`UPDATE orders SET customer_id = $2 WHERE workspace_id = $1`, s.ws, kept2)
+	s.exec(`INSERT INTO customer_merges (workspace_id, kept_customer_id, merged_customer_id) VALUES ($1, $2, $3)`, s.ws, kept2, s.customer)
+	s.exec(`DELETE FROM customers WHERE id = $1`, s.customer)
+	_, ds = list(adviceNow)
+	for _, d := range ds {
+		if d.Kind == "overdue" && (d.After != d.Baseline || d.Baseline != 503000 || !d.AfterKnown) {
+			t.Errorf("after a merge: %+v", d)
+		}
+	}
+
+	// November turned down says nothing about December.
+	it := advice.Item{Kind: "break-even", Period: "2026-12", Urgency: advice.Now, BenefitCents: 100}
+	nov := advice.Decision{Kind: "break-even", Period: "2026-11", Urgency: advice.Now, WorthCents: 1 << 40, AskAgain: later}
+	if nov.Hides(it, adviceNow, 1) {
+		t.Error("one month's answer hides the next")
 	}
 }

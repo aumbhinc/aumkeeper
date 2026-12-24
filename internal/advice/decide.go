@@ -55,6 +55,8 @@ func Baseline(f *Facts, it Item) (measure string, cents int64, ok bool) {
 // Decision is what an owner decided about one recommendation.
 type Decision struct {
 	Kind, Title, Status  string
+	Period               string
+	Urgency              Urgency
 	Ref                  int
 	DecidedOn, AskAgain  time.Time
 	WorthCents, Baseline int64
@@ -64,27 +66,38 @@ type Decision struct {
 	AfterKnown bool
 }
 
-// Hides reports whether d still answers it on today. A recommendation that
-// became much more serious is asked again early: half as much again, and by
-// at least minValueCents.
-func (d Decision) Hides(it Item, today time.Time, scale int64) bool {
-	if d.Kind != it.Kind || d.Ref != it.Ref || !today.Before(d.AskAgain) {
-		return false
-	}
-	return it.BenefitCents < d.WorthCents+max(d.WorthCents/2, minValueCents*max(scale, 1))
+// Same reports whether d answered the same question as it.
+func (d Decision) Same(it Item) bool {
+	return d.Kind == it.Kind && d.Ref == it.Ref && d.Period == it.Period
 }
 
-// Open leaves out what the owner has already answered.
+// Worse reports whether it has become a different matter since somebody saw
+// it at this urgency and worth: more urgent, or half as much again and by
+// at least a small amount.
+func Worse(it Item, urgency Urgency, worthCents, scale int64) bool {
+	return it.Urgency < urgency || it.BenefitCents >= worthCents+max(worthCents/2, minValueCents*max(scale, 1))
+}
+
+// Hides reports whether d still answers it on today.
+func (d Decision) Hides(it Item, today time.Time, scale int64) bool {
+	return d.Same(it) && today.Before(d.AskAgain) && !Worse(it, d.Urgency, d.WorthCents, scale)
+}
+
+// Open leaves out what the owner has already answered. ds is newest first,
+// and only the newest answer to a question counts.
 func Open(items []Item, ds []Decision, today time.Time, scale int64) []Item {
 	var out []Item
-next:
 	for _, it := range items {
+		answered := false
 		for _, d := range ds {
-			if d.Hides(it, today, scale) {
-				continue next
+			if d.Same(it) {
+				answered = d.Hides(it, today, scale)
+				break
 			}
 		}
-		out = append(out, it)
+		if !answered {
+			out = append(out, it)
+		}
 	}
 	return out
 }
@@ -104,12 +117,15 @@ func (d Decision) Outcome(today time.Time, money func(int64) string) string {
 		case !d.AfterKnown:
 			return "It can't be measured: some of its sales since have no cost on file."
 		}
-		return "It earned " + money(d.Baseline) + " after its cost in the four weeks before, and " + money(d.After) + " in the four weeks after."
+		return "It earned " + money(d.Baseline) + " after its cost in the four weeks before, and " + money(d.After) + " in the four weeks after. Refunds count on the day they were given."
 	case MeasureStock:
 		if !d.AfterKnown {
-			return "It can't be measured: the product has no cost on file now."
+			return "It can't be measured: the product is gone, or has no cost on file now."
 		}
 		return "Money in its stock was " + money(d.Baseline) + ". It is " + money(d.After) + " now."
+	}
+	if !d.AfterKnown {
+		return "It can't be measured: the customer is no longer on file."
 	}
 	return "They owed you " + money(d.Baseline) + " past due. It is " + money(d.After) + " now."
 }

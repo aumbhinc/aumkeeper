@@ -27,7 +27,7 @@ type AdviceSource interface {
 	Facts(ctx context.Context, ws, userID int, now time.Time) (*advice.Facts, error)
 	Brief(ctx context.Context, ws, userID int, now time.Time, span advice.Span) (repository.Brief, error)
 	Decisions(ctx context.Context, ws, userID int, now time.Time) ([]advice.Decision, error)
-	Decide(ctx context.Context, ws, userID int, now time.Time, kind string, ref int, status string) error
+	Decide(ctx context.Context, ws, userID int, now time.Time, a repository.Answer) error
 }
 
 // AdviceHandler serves GET /advice and GET /brief to a business's owner.
@@ -81,15 +81,15 @@ func (h *AdviceHandler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	data.Advice.Decided = decidedRows(f, decided)
 	data.Advice.Notice = adviceNotices[r.URL.Query().Get("done")]
 	if r.URL.Query().Get("gone") != "" {
-		data.Advice.Error = "That recommendation has changed since the page was opened, so nothing was recorded. Here is the latest."
+		data.Advice.Error = "That recommendation has changed or was already answered since the page was opened, so nothing was recorded. Here is the latest."
 	}
 	h.Renderer.OK(w, "advice", data)
 }
 
 var adviceNotices = map[string]string{
 	advice.Approved:  "Recorded. Nothing was changed for you: make the change yourself, and this page will show what happens.",
-	advice.Rejected:  "Recorded. You won't be asked again for 4 weeks unless it gets much worse.",
-	advice.Postponed: "Recorded. It comes back in 7 days, or sooner if it gets much worse.",
+	advice.Rejected:  "Recorded. You won't be asked again for 4 weeks, unless it becomes more urgent or much larger.",
+	advice.Postponed: "Recorded. It comes back in 7 days, or sooner if it becomes more urgent or much larger.",
 }
 
 // decide records an answer, POST /advice.
@@ -97,11 +97,15 @@ func (h *AdviceHandler) decide(ctx context.Context, w http.ResponseWriter, r *ht
 	r.Body = http.MaxBytesReader(w, r.Body, 4096)
 	ref, err := strconv.Atoi(r.PostFormValue("ref"))
 	status := r.PostFormValue("answer")
-	if _, ok := advice.AskAgainDays[status]; !ok || err != nil {
+	worth, err2 := strconv.ParseInt(r.PostFormValue("worth"), 10, 64)
+	urgency, err3 := strconv.Atoi(r.PostFormValue("urgency"))
+	if _, ok := advice.AskAgainDays[status]; !ok || err != nil || err2 != nil || err3 != nil || worth < 0 {
 		http.Error(w, "Choose an answer on the page.", http.StatusBadRequest)
 		return
 	}
-	switch err := h.Source.Decide(ctx, acct.Workspace.ID, acct.User.ID, h.Now(), r.PostFormValue("kind"), ref, status); {
+	switch err := h.Source.Decide(ctx, acct.Workspace.ID, acct.User.ID, h.Now(), repository.Answer{
+		Kind: r.PostFormValue("kind"), Period: r.PostFormValue("period"), Ref: ref, Status: status,
+		Urgency: advice.Urgency(urgency), WorthCents: worth}); {
 	case errors.Is(err, repository.ErrAdviceGone):
 		http.Redirect(w, r, AdvicePath+"?gone=1", http.StatusSeeOther)
 	case err != nil:
@@ -115,9 +119,19 @@ func (h *AdviceHandler) decide(ctx context.Context, w http.ResponseWriter, r *ht
 func decidedRows(f *advice.Facts, ds []advice.Decision) []render.AdviceDecided {
 	word := map[string]string{advice.Approved: "You approved this", advice.Rejected: "You turned this down", advice.Postponed: "You postponed this"}
 	var out []render.AdviceDecided
-	for _, d := range ds {
-		if d.Status != advice.Approved && !f.Today.Before(d.AskAgain) {
-			continue // it can be asked again: no longer an answer
+	type question struct {
+		kind, period string
+		ref          int
+	}
+	seen := map[question]bool{}
+	for _, d := range ds { // newest first
+		q := question{d.Kind, d.Period, d.Ref}
+		old := seen[q]
+		seen[q] = true
+		// An approval stays for its result. Any other answer counts only
+		// while it is the newest and still holds.
+		if d.Status != advice.Approved && (old || !f.Today.Before(d.AskAgain)) {
+			continue
 		}
 		row := render.AdviceDecided{Title: d.Title, Answer: word[d.Status] + " on " + d.DecidedOn.Format("January 2"), Outcome: d.Outcome(f.Today, f.Money)}
 		if d.Status != advice.Approved {

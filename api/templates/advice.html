@@ -14,7 +14,7 @@
   <a class="ad-go" href="{{ .URL }}">{{ .Link }}</a>
   {{ if .CanDecide }}
   <form class="ad-answer" method="POST" action="/advice">
-    <input type="hidden" name="kind" value="{{ .Kind }}"><input type="hidden" name="ref" value="{{ .Ref }}">
+    <input type="hidden" name="kind" value="{{ .Kind }}"><input type="hidden" name="ref" value="{{ .Ref }}"><input type="hidden" name="period" value="{{ .Period }}"><input type="hidden" name="urgency" value="{{ printf "%d" .Urgency }}"><input type="hidden" name="worth" value="{{ .BenefitCents }}">
     <button class="btn btn-primary" type="submit" name="answer" value="approved">I'll do this</button>
     <button class="btn" type="submit" name="answer" value="postponed">Ask me in 7 days</button>
     <button class="btn" type="submit" name="answer" value="rejected">No thanks</button>
