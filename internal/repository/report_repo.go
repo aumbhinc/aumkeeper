@@ -19,6 +19,10 @@ type ReportRepository interface {
 	// Waste totals stock taken out as damaged, expired or lost between the
 	// instants start (inclusive) and end (exclusive), by product (#1117).
 	Waste(ctx context.Context, workspaceID int, start, end time.Time) (domain.WasteReport, error)
+	// ProductReport adds up every product sold or returned between the
+	// inclusive dates from and to (#1653), in no particular order. channel
+	// is an order channel, or "" for all of them.
+	ProductReport(ctx context.Context, workspaceID int, from, to time.Time, channel string) (domain.ProductReport, error)
 }
 
 type reportRepository struct {
@@ -161,35 +165,48 @@ func (r *reportRepository) Executive(ctx context.Context, ws int, from, to, toda
 	return s, nil
 }
 
-// Allocate the same whole-order discount across lines that the refund path
+// saleEventsCTE is one row per sold line and per returned line in the date
+// range $2..$3 of workspace $1: what the executive report's top products and
+// the products report (#1653) are both added up from.
+//
+// It allocates the same whole-order discount across lines that the refund path
 // uses. A partial refund takes the difference between cumulative quantities
 // before and after the return. Earlier refunds still count toward rounding
-// when only a later reversal is in the report range.
-const topProductsSQL = `
+// when only a later reversal is in the report range. units counts single
+// units (a case of 24 is 24). cost_cents is the cost recorded on the sale, or
+// given back by the return, and NULL when it isn't known.
+const saleEventsCTE = `
 	WITH orders_in_scope AS (
-		SELECT o.id, o.order_date, (o.total - o.tax) * 100 AS net, o.subtotal
+		SELECT o.id, o.order_date, o.channel, (o.total - o.tax) * 100 AS net, o.subtotal
 		FROM orders o WHERE o.workspace_id = $1 AND o.status = 'fulfilled'
 		  AND (o.order_date BETWEEN $2 AND $3 OR EXISTS (
 		    SELECT 1 FROM sale_reversals r WHERE r.order_id = o.id AND r.reversal_date BETWEEN $2 AND $3
 		  ))
 	), lines AS (
-		SELECT i.id, i.product_id, i.name, i.quantity, o.order_date,
+		SELECT i.id, i.order_id, o.channel, i.product_id, i.name, i.quantity, i.pack_units, o.order_date,
+		       i.unit_cost_snapshot * i.quantity * i.pack_units * 100 AS cost_cents,
 		       COALESCE(FLOOR(o.net * SUM(i.line_total) OVER (PARTITION BY o.id ORDER BY i.id) / NULLIF(o.subtotal, 0))
 		              - FLOOR(o.net * (SUM(i.line_total) OVER (PARTITION BY o.id ORDER BY i.id) - i.line_total)
 		                               / NULLIF(o.subtotal, 0)), 0) AS net_cents
 		FROM orders_in_scope o JOIN order_items i ON i.order_id = o.id
 	), returns AS (
-		SELECT i.product_id, i.name, r.reversal_date, -ri.quantity AS units, i.quantity,
-		       i.net_cents, SUM(ri.quantity) OVER (PARTITION BY i.id ORDER BY r.id) AS returned
+		SELECT i.order_id, i.channel, i.product_id, i.name, r.reversal_date, -ri.quantity AS packs,
+		       -ri.quantity * i.pack_units AS units, i.quantity, i.net_cents, -ri.cost_cents AS cost_cents,
+		       SUM(ri.quantity) OVER (PARTITION BY i.id ORDER BY r.id) AS returned
 		FROM lines i JOIN sale_reversal_items ri ON ri.item_id = i.id
 		JOIN sale_reversals r ON r.id = ri.reversal_id
 	), events AS (
-		SELECT product_id, name, quantity AS units, net_cents FROM lines WHERE order_date BETWEEN $2 AND $3
+		SELECT order_id, channel, product_id, name, quantity * pack_units AS units, net_cents,
+		       cost_cents, TRUE AS sold
+		FROM lines WHERE order_date BETWEEN $2 AND $3
 		UNION ALL
-		SELECT product_id, name, units,
-		       FLOOR(net_cents * (returned + units) / quantity) - FLOOR(net_cents * returned / quantity)
+		SELECT order_id, channel, product_id, name, units,
+		       FLOOR(net_cents * (returned + packs) / quantity) - FLOOR(net_cents * returned / quantity),
+		       cost_cents, FALSE
 		FROM returns WHERE reversal_date BETWEEN $2 AND $3
-	)
+	)`
+
+const topProductsSQL = saleEventsCTE + `
 	SELECT name, SUM(units)::int, (SUM(net_cents) / 100.0)::float8 FROM events
 	GROUP BY product_id, name
 	ORDER BY 3 DESC, 1, product_id LIMIT 5`

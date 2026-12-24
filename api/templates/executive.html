@@ -142,10 +142,10 @@ details.days .num{text-align:right}
 
   <div class="cards">
     <section>
-      <div class="sec"><h2>Top products</h2><span class="muted">by net sales</span></div>
+      <div class="sec"><div><h2>Top products</h2><p>By net sales</p></div><a href="/executive/products?from={{ $v.From }}&amp;to={{ $v.To }}">See all products</a></div>
       <div class="card rank">
         {{ range $v.TopProducts }}
-        <div class="row"><span>{{ .Name }} <span class="muted">× {{ .Quantity }}</span></span><span class="num">{{ currency .Amount }}</span></div>
+        <div class="row"><span>{{ .Name }} <span class="muted">{{ .Quantity }} unit{{ if ne .Quantity 1 }}s{{ end }}</span></span><span class="num">{{ currency .Amount }}</span></div>
         <div class="track"><div class="fill" style="width:{{ .Pct }}%"></div></div>
         {{ else }}<div class="muted">No sales in this period. Sales from <a href="/addorder">orders</a> appear here.</div>{{ end }}
       </div>

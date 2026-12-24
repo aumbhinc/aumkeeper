@@ -234,6 +234,8 @@ type RenderData struct {
 	Invoices InvoicesView
 	// Executive is the view model for the executive report.
 	Executive ExecutiveView
+	// ProductReport is the view model for the products report.
+	ProductReport ProductReportView
 	// Ledger is the view model for the ledger page.
 	Ledger LedgerView
 	// Payroll is the view model for the payroll page.
@@ -445,6 +447,43 @@ type ReportPreset struct {
 	Label  string
 	URL    string
 	Active bool
+}
+
+// ProductReportView is everything the products report renders (#1653).
+type ProductReportView struct {
+	Unavailable bool
+	Error       string
+	From, To    string // yyyy-mm-dd
+	Label       string // e.g. "Dec 1, 2026 – Dec 6, 2026"
+	Sort        string
+	Channel     string // "" for counter and online together
+	Presets     []ReportPreset
+	Sorts       []ReportPreset
+	Channels    []ReportPreset
+	CSVURL      string
+
+	Rows             []ProductReportRow // this page only
+	Total            ProductReportRow   // the whole range
+	Count            int                // products in the whole range
+	Page, Pages      int
+	PrevURL, NextURL string
+
+	MissingProducts int
+	MissingSales    int
+	MissingAmount   float64
+}
+
+// ProductReportRow is one product, or the totals. Cost, Profit and Margin
+// mean nothing unless CostKnown (and HasMargin).
+type ProductReportRow struct {
+	Name, SKU, URL string
+	Units          int
+	Sales          float64
+	Cost           float64
+	Profit         float64
+	Margin         int
+	CostKnown      bool
+	HasMargin      bool
 }
 
 // DayBar is one day in the sales chart; Pct is its height (0-100).
