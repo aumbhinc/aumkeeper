@@ -98,10 +98,10 @@ func (h *DataHandler) reprice(w http.ResponseWriter, r *http.Request, acct domai
 		lastProduct = item.ProductID
 		if posted {
 			row.Value = r.PostForm.Get(item.Key())
-			cents, given, err := services.RepriceAmount(to, item.Kind, row.Value)
+			cents, given, problem := services.RepriceAmount(to, item.Kind, row.Value)
 			switch {
-			case err != nil:
-				row.Error = err.Error()
+			case problem != "":
+				row.Error = problem
 				bad++
 			case given:
 				in.Cents[item.Key()] = cents
