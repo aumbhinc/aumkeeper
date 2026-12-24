@@ -111,10 +111,13 @@ func changeFinance(ctx context.Context, repos *Repositories, workspaceID, userID
 		return fmt.Errorf("begin: %w", err)
 	}
 	defer tx.Rollback(ctx)
-	// The lock holds back sales, invoices and other changes to the settings.
-	// What follows reads after it, so it sees the last change and whether
-	// the person is still allowed.
-	if err := tx.QueryRow(ctx, `SELECT 1 FROM workspaces WHERE id = $1 FOR UPDATE`, workspaceID).Scan(new(int)); errors.Is(err, pgx.ErrNoRows) {
+	// The lock holds back sales, invoices (they take FOR UPDATE) and other
+	// changes to the settings. What follows reads after it, so it sees the
+	// last change and whether the person is still allowed. It is NO KEY
+	// UPDATE so that it doesn't stop a transaction that holds an order, such
+	// as a cancel, from writing rows that reference the workspace: that pair
+	// would deadlock on the records written below.
+	if err := tx.QueryRow(ctx, `SELECT 1 FROM workspaces WHERE id = $1 FOR NO KEY UPDATE`, workspaceID).Scan(new(int)); errors.Is(err, pgx.ErrNoRows) {
 		return ErrNotFound
 	} else if err != nil {
 		return fmt.Errorf("lock workspace: %w", err)

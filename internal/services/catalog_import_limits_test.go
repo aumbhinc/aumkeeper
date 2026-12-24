@@ -116,3 +116,50 @@ func TestSquareImportRejectsOverflowingStock(t *testing.T) {
 		t.Errorf("stock at the limit = %d", s)
 	}
 }
+
+// A file small enough to upload can't write a huge amount of description:
+// Shopify repeats a product's description on each variant row, so one
+// product with 499 variants once planned 450 MB of text (#1318 review).
+// Each description is cut to MaxImportDescription characters, and the
+// preview says so once.
+func TestImportCutsLongDescriptions(t *testing.T) {
+	long := strings.Repeat("ä", 5000) // two bytes each, so a byte cut would split one
+	csv := "name,sku,description\nTea,T1," + long + "\nCup,C1,short\n"
+	plan, err := NewProductService(&fakeProductRepo{}).PlanImport(context.Background(), 1, []byte(csv))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(plan.Rows) != 2 || plan.Rows[0].Outcome != ImportCreate || plan.Rows[1].Outcome != ImportCreate {
+		t.Fatalf("rows = %+v", outcomes(plan))
+	}
+	if got := plan.Rows[0].product.Description; got != strings.Repeat("ä", MaxImportDescription) {
+		t.Fatalf("long description kept %d characters, want %d", len([]rune(got)), MaxImportDescription)
+	}
+	if plan.Rows[1].product.Description != "short" {
+		t.Fatalf("short description changed to %q", plan.Rows[1].product.Description)
+	}
+	note := strings.Join(plan.Notes, " | ")
+	if !strings.Contains(note, "1 description was longer than 2,000 characters") {
+		t.Fatalf("notes = %q, want the cut explained", note)
+	}
+
+	// The Shopify case from the review: 499 variants sharing one 900 KB
+	// description now plan at most 2,000 characters each.
+	var b strings.Builder
+	b.WriteString("Handle,Title,Body (HTML),Option1 Name,Option1 Value,Variant SKU,Variant Price\n")
+	b.WriteString("big,Big,\"" + strings.Repeat("x", 900_000) + "\",Size,S0,B0,1\n")
+	for i := 1; i < 499; i++ {
+		b.WriteString("big,,,,S" + strconv.Itoa(i) + ",B" + strconv.Itoa(i) + ",1\n")
+	}
+	plan, err = NewProductService(&fakeProductRepo{}).PlanImport(context.Background(), 1, []byte(b.String()))
+	if err != nil {
+		t.Fatal(err)
+	}
+	total := 0
+	for _, r := range plan.Rows {
+		total += len(r.product.Description)
+	}
+	if len(plan.Rows) < 400 || total > len(plan.Rows)*MaxImportDescription*4 {
+		t.Fatalf("%d rows plan %d bytes of description", len(plan.Rows), total)
+	}
+}

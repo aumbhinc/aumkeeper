@@ -3,7 +3,7 @@ package export
 import "aumkeeper/internal/currency"
 
 // moneyTables are the files that hold amounts of the business's money. Each
-// gets a currency column. A file that is not in the export is skipped.
+// gets a currency column.
 var moneyTables = map[string]bool{
 	"accounting_bill_allocations": true, "accounting_lines": true, "accounting_opening_balances": true,
 	"bank_deposit_matches": true, "bank_deposits": true, "card_settlements": true,
@@ -21,35 +21,18 @@ var moneyTables = map[string]bool{
 // dollars (#1343).
 var planTables = map[string]bool{"plan_orders": true, "subscription": true}
 
-// withCurrency appends, as the last columns, the currency of each file that
-// holds amounts, and the country and currency to the business's own record.
-func withCurrency(tables []Table, in currency.Locale) []Table {
-	code, country := currency.For(in.Currency).Code, in.Country
-	if country == "" {
-		country = currency.DefaultCountry
-	}
-	out := make([]Table, len(tables))
-	for i, t := range tables {
-		switch {
-		case moneyTables[t.Name]:
-			t = appendColumn(t, "currency", code)
-		case planTables[t.Name]:
-			t = appendColumn(t, "currency", currency.DefaultCode)
-		case t.Name == "business":
-			t = appendColumn(appendColumn(t, "country", country), "currency", code)
-		}
-		out[i] = t
-	}
-	return out
-}
+// HasCurrencyColumn reports whether the export file name ends with a
+// currency column.
+func HasCurrencyColumn(name string) bool { return moneyTables[name] || planTables[name] }
 
-// appendColumn returns a copy of t with one more column holding value.
-func appendColumn(t Table, name, value string) Table {
-	t.Header = append(t.Header[:len(t.Header):len(t.Header)], name)
-	rows := make([][]string, len(t.Rows))
-	for i, r := range t.Rows {
-		rows[i] = append(r[:len(r):len(r)], value)
+// currencyOf is what the currency column of the file name says, or "" for a
+// file without one.
+func (e *Writer) currencyOf(name string) string {
+	switch {
+	case moneyTables[name]:
+		return e.code
+	case planTables[name]:
+		return currency.DefaultCode
 	}
-	t.Rows = rows
-	return t
+	return ""
 }

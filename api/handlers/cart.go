@@ -151,7 +151,7 @@ func NewCartHandler(db repository.CommerceDB, ordering bool) http.Handler {
 		}
 		added, err := parseCartQuantities(r.PostForm)
 		if err != nil {
-			http.Error(w, "Invalid cart quantities", http.StatusBadRequest)
+			renderShopMessage(w, http.StatusBadRequest, "Check the quantities", "Use whole numbers from 0 to 100, for up to 50 different items. Nothing was added, and your saved cart hasn't changed.", "/shop/"+store.Slug, "Back to the store")
 			return
 		}
 		adding := r.Method == http.MethodPost && r.URL.Query().Get("replace") != "1"
@@ -162,7 +162,7 @@ func NewCartHandler(db repository.CommerceDB, ordering bool) http.Handler {
 		case adding:
 			items, err = mergeCartQuantities(saved, added)
 			if err != nil {
-				http.Error(w, "Cart limit exceeded", http.StatusBadRequest)
+				renderShopMessage(w, http.StatusBadRequest, "That's more than one cart can hold", "One cart holds up to 100 of each item and 50 different items. Nothing was added, and your saved cart hasn't changed.", "/shop/"+store.Slug+"/cart", "Review your cart")
 				return
 			}
 		}
@@ -323,6 +323,10 @@ func parseCartQuantities(form url.Values) ([]cartQuantity, error) {
 			return nil, errors.New("invalid cart item")
 		}
 		id, e1 := strconv.Atoi(key[4:])
+		// A box cleared on a phone arrives blank: none of that item (#1362).
+		if values[0] == "" {
+			values = []string{"0"}
+		}
 		qty, e2 := strconv.Atoi(values[0])
 		if e1 != nil || e2 != nil || id <= 0 || qty < 0 || qty > 100 || key != "qty_"+strconv.Itoa(id) {
 			return nil, errors.New("invalid quantity")

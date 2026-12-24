@@ -30,7 +30,7 @@ What the code enforces on 18 Dec 2026, read from `internal/domain/account.go`, t
 | Give discounts, sell without sales tax | yes | yes | no | no | `CanGiveDiscounts` in `account.go` |
 | See and change Business settings, the tax rate on New sale included (#1535) | yes | only if an owner allowed them | no | no | `CanChangeFinance` in `account.go`; again at every save in `financeActor`, `internal/repository/finance_repo.go` |
 | Choose which admins may change Business settings | yes | no | no | no | `FinanceRepository.SetAccess` |
-| Export the business's data | yes | yes | no | no | `api/handlers/data.go:91` |
+| Export the business's data (payroll follows the payroll page; audit history, books closing, decisions, support access and menu price sources are in the owner's ZIP only) | yes | yes | no | no | `api/handlers/data.go`, `internal/repository/workspace_data_export.go` |
 | Download the accountant export | yes | yes | no | no | `api/handlers/accountant_export.go:40` |
 | Delete the business | yes | no | no | no | `data.go:128,160` |
 | Open the cash drawer manager page | yes | yes | no | no | `api/handlers/cash_drawer.go:39`, `cash_opening.go:41` |
