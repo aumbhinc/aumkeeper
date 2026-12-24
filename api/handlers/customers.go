@@ -318,7 +318,7 @@ func (h *CustomersHandler) save(w http.ResponseWriter, r *http.Request, saved *d
 		out, err = h.Service.CreateCustomer(r.Context(), c)
 	} else {
 		c.ID, c.WorkspaceID, msg = saved.ID, saved.WorkspaceID, "updated"
-		c.UpdatedAt = openedVersion(form.Version)
+		c.OpenedVersion = openedVersion(form.Version)
 		out, err = h.Service.UpdateCustomer(r.Context(), c)
 	}
 

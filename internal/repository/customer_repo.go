@@ -99,13 +99,13 @@ func (r *customerRepository) Get(ctx context.Context, workspaceID, id int) (doma
 	return c, nil
 }
 
-// Update saves c. When c.UpdatedAt is set, it is the version the form was
-// opened with: ErrEditConflict means someone else saved the customer since,
+// Update saves c. When c.OpenedVersion is set and is no longer the
+// latest, ErrEditConflict means someone else saved the customer since,
 // and nothing changed (#1545).
 func (r *customerRepository) Update(ctx context.Context, c domain.Customer) (domain.Customer, error) {
 	var opened *time.Time
-	if !c.UpdatedAt.IsZero() {
-		opened = &c.UpdatedAt
+	if !c.OpenedVersion.IsZero() {
+		opened = &c.OpenedVersion
 	}
 	out, err := scanCustomer(r.repos.DB.QueryRow(ctx, `
 		UPDATE customers SET

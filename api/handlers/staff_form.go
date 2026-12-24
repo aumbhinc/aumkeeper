@@ -106,7 +106,7 @@ func (h *EditStaffHandler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	case strings.HasSuffix(r.URL.Path, "/edit") && r.Method == http.MethodPost:
 		staff, form, errs := staffFromForm(r, canPay, saved)
 		staff.ID, staff.WorkspaceID = saved.ID, saved.WorkspaceID
-		staff.UpdatedAt = openedVersion(form.Version)
+		staff.OpenedVersion = openedVersion(form.Version)
 		if errs == nil {
 			_, err := h.StaffService.UpdateStaff(r.Context(), staff)
 			if err == nil {

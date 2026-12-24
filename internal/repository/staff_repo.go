@@ -241,8 +241,8 @@ func (r *staffRepository) Update(ctx context.Context, s domain.Staff) (domain.St
 	defer tx.Rollback(ctx)
 	// The version the form was opened with: a save since then wins (#1545).
 	var opened *time.Time
-	if !s.UpdatedAt.IsZero() {
-		opened = &s.UpdatedAt
+	if !s.OpenedVersion.IsZero() {
+		opened = &s.OpenedVersion
 	}
 	row := tx.QueryRow(ctx, `
 		UPDATE staff SET
