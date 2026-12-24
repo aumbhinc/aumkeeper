@@ -494,6 +494,20 @@ func QuestionnaireFileData(ctx context.Context, pool *pgxpool.Pool, ws int, ques
 	return data, contentType, err
 }
 
+// QuestionnaireMenu reads the menu files ids that the signed-in owner of ws
+// chose, in the order they were sent. One that isn't theirs is ErrNotFound.
+func QuestionnaireMenu(ctx context.Context, pool *pgxpool.Pool, ws int, ids []int64) ([][]byte, error) {
+	rows, err := pool.Query(ctx, `SELECT data FROM owner_questionnaire_files WHERE workspace_id=$1 AND kind='menu' AND id=ANY($2) ORDER BY id`, ws, ids)
+	if err != nil {
+		return nil, err
+	}
+	files, err := pgx.CollectRows(rows, pgx.RowTo[[]byte])
+	if err == nil && len(files) != len(ids) {
+		return nil, ErrNotFound
+	}
+	return files, err
+}
+
 // ApplyQuestionnaire puts the answers the signed-in owner ticked on their
 // store, all or none. shown holds each answer as they saw it; one that has
 // changed since is refused. logo is the file they chose, or 0.

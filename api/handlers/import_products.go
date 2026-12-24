@@ -1,6 +1,7 @@
 package handlers
 
 import (
+	"context"
 	"errors"
 	"fmt"
 	"io"
@@ -23,6 +24,9 @@ type ImportProductsHandler struct {
 	Imports *services.ProductImports
 	// Ents says whether the business's plan includes reading menus (#1103).
 	Ents Entitlements
+	// Sent reads menu files the owner sent with their setup answers (#1570),
+	// so that they don't have to be uploaded again.
+	Sent func(ctx context.Context, workspaceID int, ids []int64) ([][]byte, error)
 }
 
 func NewImportProductsHandler(r *render.Renderer, s *services.ProductService) *ImportProductsHandler {

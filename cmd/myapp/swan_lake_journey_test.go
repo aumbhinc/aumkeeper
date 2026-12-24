@@ -27,8 +27,9 @@ import (
 )
 
 // The whole of the founder's acceptance journey for Swan Lake Food Mart, a gas
-// station with a kitchen (#1103, #1540), through the real pages: photograph
-// the menu, check it, put it on sale, publish it, take a counter order and an
+// station with a kitchen (#1103, #1540, #1570), through the real pages: answer
+// the setup questions and photograph the menu from a private link, without an
+// account; sign in and approve; check the menu, put it on sale, publish it, take a counter order and an
 // online one, cook, take payment, print the receipt and look at the profit.
 //
 // Only the model's answer is scripted, so this says nothing about how well or
@@ -50,7 +51,7 @@ func TestSwanLakeJourney(t *testing.T) {
 	}))
 	defer provider.Close()
 	for k, v := range map[string]string{"ANTHROPIC_API_KEY": "test-not-used", "ANTHROPIC_BASE_URL": provider.URL, "BASE_URL": "https://app.test",
-		"STOREFRONT_BASE_DOMAIN": "", "STOREFRONT_ORDERS_ENABLED": "true", "CHECKOUT_SIGNING_KEY": strings.Repeat("k", 32)} {
+		"STOREFRONT_BASE_DOMAIN": "", "ADMIN_EMAILS": "staff@example.test", "STOREFRONT_ORDERS_ENABLED": "true", "CHECKOUT_SIGNING_KEY": strings.Repeat("k", 32)} {
 		t.Setenv(k, v)
 	}
 	ctx := context.Background()
@@ -105,31 +106,118 @@ func TestSwanLakeJourney(t *testing.T) {
 		}
 	}
 
-	// 1. Photograph the menu.
+	// 1. The store is live with an old address. Staff make a private link; the
+	// owner corrects the details and photographs the menu, without signing in.
+	if err := repository.SaveStorefront(ctx, pool, ws, repository.Storefront{WorkspaceID: ws, Slug: "swan-lake", DisplayName: "Swan Lake Food Mart", PickupAddress: "Old address", Enabled: true}); err != nil {
+		t.Fatal(err)
+	}
+	staffToken := strings.Repeat("a", 43)
+	if err := repository.NewAccountRepository(repository.New(pool)).CreateSession(ctx, newAccount(t, ctx, pool, "staff@example.test").User.ID, scheduleTokenHash(staffToken), time.Now().Add(time.Hour)); err != nil {
+		t.Fatal(err)
+	}
+	staff := &browser{t: t, app: app, cookies: map[string]string{handlers.SessionCookie: staffToken}}
+	made := staff.do(http.MethodPost, "/admin/questionnaires", url.Values{"business": {strconv.Itoa(ws)}, "template": {"gas-kitchen"}})
+	key := regexp.MustCompile(`/answers\?k=([\w-]{43})`).FindStringSubmatch(made.Body.String())
+	if made.Code != http.StatusCreated || key == nil {
+		t.Fatalf("the link: %d %.600s", made.Code, made.Body.String())
+	}
+	phone := &browser{t: t, app: app, cookies: map[string]string{"aum_answers": key[1]}}
+	says("the questions", phone.page("/answers"), "Set up", "Old address", "0 of 12 answered")
+	link := strconv.FormatInt(number(`SELECT id FROM owner_questionnaires WHERE workspace_id = $1`), 10)
+	answer := func(path string, form url.Values) {
+		t.Helper()
+		form.Set("id", link)
+		if rec := phone.do(http.MethodPost, path, form); rec.Code != http.StatusSeeOther {
+			t.Fatalf("answer %v: %d %.600s", form, rec.Code, rec.Body.String())
+		}
+	}
+	answer("/answers/save", url.Values{"question": {"name"}, "do": {"confirm"}, "shown": {"Swan Lake Food Mart"}})
+	answer("/answers/save", url.Values{"question": {"address"}, "do": {"save"}, "answer": {"1 Main St"}})
+	answer("/answers/save", url.Values{"question": {"phone"}, "do": {"save"}, "answer": {"555-010-0100"}})
+	answer("/answers/save", url.Values{"question": {"hours"}, "do": {"save"}, "all-opens": {"00:00"}, "all-closes": {"00:00"}})
+	answer("/answers/save", url.Values{"question": {"prep"}, "do": {"save"}, "answer": {"15"}})
 	var photo, body bytes.Buffer
 	if err := png.Encode(&photo, image.NewGray(image.Rect(0, 0, 40, 40))); err != nil {
 		t.Fatal(err)
 	}
 	m := multipart.NewWriter(&body)
+	for k, v := range map[string]string{"id": link, "question": "menu", "kind": "menu"} {
+		m.WriteField(k, v)
+	}
 	f, _ := m.CreateFormFile("file", "menu.png")
 	f.Write(photo.Bytes())
 	m.Close()
-	req := httptest.NewRequest(http.MethodPost, "https://app.test/products/import/menu", &body)
-	req.AddCookie(&http.Cookie{Name: handlers.SessionCookie, Value: token})
+	req := httptest.NewRequest(http.MethodPost, "https://app.test/answers/file", &body)
+	req.AddCookie(&http.Cookie{Name: "aum_answers", Value: key[1]})
 	req.Header.Set("Content-Type", m.FormDataContentType())
 	req.Header.Set("Origin", "https://app.test")
 	rec := httptest.NewRecorder()
 	app.ServeHTTP(rec, req)
-	menu := rec.Header().Get("Location")
 	if rec.Code != http.StatusSeeOther {
 		t.Fatalf("the photo: %d %.600s", rec.Code, rec.Body.String())
+	}
+	answer("/answers/send", url.Values{"name": {"Sam"}, "consent": {"yes"}})
+	says("staff's page", staff.page("/admin/questionnaires"), "Sent")
+	if n := number(`SELECT count(*) FROM storefronts WHERE workspace_id = $1 AND pickup_address = 'Old address'`); n != 1 {
+		t.Error("the store changed before the owner signed in")
+	}
+	step("answers and menu photo")
+
+	// The owner signs in, puts the answers on the store, and has the photo
+	// they already sent read. Nobody else can read it.
+	const answers = "/online-store/answers"
+	use := url.Values{}
+	page := owner.page(answers)
+	for _, x := range regexp.MustCompile(`name="value-(\w+)" value="([^"]*)"`).FindAllStringSubmatch(page, -1) {
+		use.Add("use", x[1])
+		use.Set("value-"+x[1], html.UnescapeString(x[2]))
+	}
+	post("use the answers", answers, use, answers+"?msg=saved")
+	if n := number(`SELECT count(*) FROM storefronts WHERE workspace_id = $1 AND pickup_address = '1 Main St' AND public_phone = '555-010-0100' AND pickup_prep_minutes = 15`); n != 1 {
+		t.Errorf("the answers aren't on the store: %v", use)
+	}
+	sent := regexp.MustCompile(`name="sent" value="(\d+)"`).FindStringSubmatch(page)
+	if sent == nil || !strings.Contains(page, "Read my menu") {
+		t.Fatal("the owner isn't offered to have the menu read")
+	}
+	readMenu := func(token string) *httptest.ResponseRecorder {
+		var body bytes.Buffer
+		m := multipart.NewWriter(&body)
+		m.WriteField("sent", sent[1])
+		m.Close()
+		req := httptest.NewRequest(http.MethodPost, "https://app.test/products/import/menu", &body)
+		req.AddCookie(&http.Cookie{Name: handlers.SessionCookie, Value: token})
+		req.Header.Set("Content-Type", m.FormDataContentType())
+		req.Header.Set("Origin", "https://app.test")
+		rec := httptest.NewRecorder()
+		app.ServeHTTP(rec, req)
+		return rec
+	}
+	if rec := readMenu(staffToken); rec.Code != http.StatusConflict {
+		t.Errorf("another business read the photo: %d", rec.Code)
+	}
+	setRole := func(role string) {
+		t.Helper()
+		if _, err := pool.Exec(ctx, `UPDATE workspace_members SET role = $2 WHERE workspace_id = $1`, ws, role); err != nil {
+			t.Fatal(err)
+		}
+	}
+	setRole("admin") // may import a menu, but the owner's files are the owner's
+	if rec := readMenu(token); rec.Code != http.StatusBadRequest {
+		t.Errorf("an administrator read the owner's photo: %d", rec.Code)
+	}
+	setRole("owner")
+	rec = readMenu(token)
+	menu := rec.Header().Get("Location")
+	if rec.Code != http.StatusSeeOther {
+		t.Fatalf("read the menu: %d %.600s", rec.Code, rec.Body.String())
 	}
 	check := owner.page(menu)
 	for n := 0; n < 100 && strings.Contains(check, "Aum is reading"); n++ {
 		time.Sleep(50 * time.Millisecond)
 		check = owner.page(menu)
 	}
-	step("photograph and read")
+	step("sign in, approve and read")
 
 	// 2. The owner checks it: nothing is on sale before that. One size's price
 	// is corrected, and the bucket, whose price wasn't printed, stays a draft.
@@ -171,9 +259,6 @@ func TestSwanLakeJourney(t *testing.T) {
 	step("drinks and estimates")
 
 	// 3. Publish: two picked, then the rest at once. The draft stays off.
-	if err := repository.SaveStorefront(ctx, pool, ws, repository.Storefront{WorkspaceID: ws, Slug: "swan-lake", DisplayName: "Swan Lake Food Mart", PickupAddress: "1 Main St", Enabled: true}); err != nil {
-		t.Fatal(err)
-	}
 	const list, store = "/online-store/products", "/shop/swan-lake"
 	if strings.Contains(shopper.page(store), "Chicken Meal") {
 		t.Error("the menu is online before the owner published it")

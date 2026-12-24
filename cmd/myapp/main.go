@@ -990,6 +990,9 @@ func buildRoutesWithMailer(renderer *render.Renderer, pool *pgxpool.Pool, mailer
 	if productService != nil {
 		if pool != nil {
 			importPages.WithImports(newProductImports(pool))
+			importPages.Sent = func(ctx context.Context, ws int, ids []int64) ([][]byte, error) {
+				return repository.QuestionnaireMenu(ctx, pool, ws, ids)
+			}
 		}
 		importProducts := protect(importPages)
 		mux.Handle("/products/import", importProducts)
@@ -1319,7 +1322,7 @@ func buildRoutesWithMailer(renderer *render.Renderer, pool *pgxpool.Pool, mailer
 		for _, route := range []string{"GET /answers", "POST /answers/save", "POST /answers/file", "POST /answers/file/remove", "POST /answers/send", "POST /answers/reopen"} {
 			mux.Handle(route, answers)
 		}
-		ownerAnswers := protect(handlers.NewQuestionnaireOwnerHandler(pool))
+		ownerAnswers := protect(handlers.NewQuestionnaireOwnerHandler(pool, importPages.Imports.Menus()))
 		mux.Handle("GET /online-store/answers", ownerAnswers)
 		mux.Handle("POST /online-store/answers", ownerAnswers)
 		mux.Handle("GET /online-store/answers/file/{id}", ownerAnswers)

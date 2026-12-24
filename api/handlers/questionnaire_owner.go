@@ -4,11 +4,13 @@ import (
 	"errors"
 	"log"
 	"net/http"
+	"slices"
 	"strconv"
 	"time"
 
 	"aumkeeper/internal/domain"
 	"aumkeeper/internal/repository"
+	"aumkeeper/internal/services"
 
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
@@ -28,6 +30,25 @@ type questionnaireOwnerView struct {
 	Logos                []repository.QuestionnaireFile
 	Advice               []string
 	Saved, HasStore      bool
+	Menus                []menuBatch
+}
+
+// menuBatch is what the menu reader takes at once: one PDF, or a few photos.
+type menuBatch []repository.QuestionnaireFile
+
+func menuBatches(files []repository.QuestionnaireFile) (out []menuBatch) {
+	var photos menuBatch
+	for _, f := range files {
+		if f.ContentType == "application/pdf" {
+			out = append(out, menuBatch{f})
+			continue
+		}
+		photos = append(photos, f)
+	}
+	for part := range slices.Chunk(photos, services.MaxMenuPhotos) {
+		out = append(out, part)
+	}
+	return out
 }
 
 type questionnaireUse struct {
@@ -36,7 +57,9 @@ type questionnaireUse struct {
 	Same           bool
 }
 
-func NewQuestionnaireOwnerHandler(pool *pgxpool.Pool) http.Handler {
+// NewQuestionnaireOwnerHandler serves the owner's side. menus says whether
+// menus can be read into products (#1103).
+func NewQuestionnaireOwnerHandler(pool *pgxpool.Pool, menus bool) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Cache-Control", "no-store")
 		acct, ok := AccountFrom(r.Context())
@@ -51,7 +74,7 @@ func NewQuestionnaireOwnerHandler(pool *pgxpool.Pool) http.Handler {
 			return
 		}
 		if r.Method == http.MethodGet {
-			questionnaireOwnerPage(w, r, pool, ws, http.StatusOK, "")
+			questionnaireOwnerPage(w, r, pool, menus, ws, http.StatusOK, "")
 			return
 		}
 		if s := r.Header.Get("Sec-Fetch-Site"); s != "" && s != "same-origin" {
@@ -72,7 +95,7 @@ func NewQuestionnaireOwnerHandler(pool *pgxpool.Pool) http.Handler {
 			shown["logo"] = "files"
 		}
 		if len(shown) == 0 {
-			questionnaireOwnerPage(w, r, pool, ws, http.StatusBadRequest, "Tick what you want to use first.")
+			questionnaireOwnerPage(w, r, pool, menus, ws, http.StatusBadRequest, "Tick what you want to use first.")
 			return
 		}
 		err := repository.ApplyQuestionnaire(r.Context(), pool, acct.User.ID, ws, shown, logo, time.Now())
@@ -80,19 +103,19 @@ func NewQuestionnaireOwnerHandler(pool *pgxpool.Pool) http.Handler {
 		case err == nil:
 			http.Redirect(w, r, "/online-store/answers?msg=saved", http.StatusSeeOther)
 		case errors.Is(err, repository.ErrQuestionnaireChanged):
-			questionnaireOwnerPage(w, r, pool, ws, http.StatusConflict, "An answer changed after you opened this page, so nothing was saved. Check it again below.")
+			questionnaireOwnerPage(w, r, pool, menus, ws, http.StatusConflict, "An answer changed after you opened this page, so nothing was saved. Check it again below.")
 		case errors.Is(err, pgx.ErrNoRows):
-			questionnaireOwnerPage(w, r, pool, ws, http.StatusConflict, "Set up your online store first. Then come back here.")
+			questionnaireOwnerPage(w, r, pool, menus, ws, http.StatusConflict, "Set up your online store first. Then come back here.")
 		case errors.Is(err, repository.ErrNotFound), errors.Is(err, repository.ErrProspectInvalid):
 			http.NotFound(w, r)
 		default:
 			log.Printf("❌ questionnaire apply: %v", err)
-			questionnaireOwnerPage(w, r, pool, ws, http.StatusServiceUnavailable, "Nothing was saved. Try again in a minute.")
+			questionnaireOwnerPage(w, r, pool, menus, ws, http.StatusServiceUnavailable, "Nothing was saved. Try again in a minute.")
 		}
 	})
 }
 
-func questionnaireOwnerPage(w http.ResponseWriter, r *http.Request, pool *pgxpool.Pool, ws, status int, problem string) {
+func questionnaireOwnerPage(w http.ResponseWriter, r *http.Request, pool *pgxpool.Pool, menus bool, ws, status int, problem string) {
 	q, err := repository.QuestionnaireForWorkspace(r.Context(), pool, ws)
 	if errors.Is(err, repository.ErrNotFound) {
 		http.NotFound(w, r)
@@ -133,6 +156,9 @@ func questionnaireOwnerPage(w http.ResponseWriter, r *http.Request, pool *pgxpoo
 			}
 		}
 		v.Logos, v.Advice = q.FilesOf("logo"), questionnaireAdvice(q)
+	}
+	if menus {
+		v.Menus = menuBatches(q.FilesOf("menu"))
 	}
 	renderQuestionnaire(w, status, "questionnaire_owner.html", &v, func(n string) { v.Nonce = n })
 }
