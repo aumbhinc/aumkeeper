@@ -173,12 +173,13 @@ func NewPublishingHandler(db repository.CommerceDB) http.Handler {
 			Look   domain.AgeLook // see catalogCheck.Look
 		}
 		var view struct {
-			Account render.AccountBar
-			Rows    []row
-			Next    int
-			Waiting int // priced products not yet online
-			Added   string
-			Open    bool // the public catalog is switched on
+			Account  render.AccountBar
+			Currency string
+			Rows     []row
+			Next     int
+			Waiting  int // priced products not yet online
+			Added    string
+			Open     bool // the public catalog is switched on
 			// StoreIssues are gaps in the store itself (pickup, contact
 			// details), shown apart from the per-product issues.
 			StoreIssues []catalogIssue
@@ -205,7 +206,7 @@ func NewPublishingHandler(db repository.CommerceDB) http.Handler {
 			view.ProblemID = n
 		}
 		view.NoneChosen = waitingOnly && r.URL.Query().Get("none") == "1"
-		view.Account = accountBar(acct)
+		view.Account, view.Currency = accountBar(acct), businessCurrency(r).Code
 		if n, err := strconv.Atoi(r.URL.Query().Get("added")); err == nil && n >= 0 {
 			view.Added = strconv.Itoa(n)
 		}

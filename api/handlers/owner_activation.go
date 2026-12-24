@@ -8,6 +8,7 @@ import (
 	"strconv"
 	"strings"
 
+	"aumkeeper/internal/currency"
 	"aumkeeper/internal/domain"
 	"aumkeeper/internal/httpsec"
 	"aumkeeper/internal/repository"
@@ -118,8 +119,7 @@ func renderReview(w http.ResponseWriter, r *http.Request, pool *pgxpool.Pool, st
 	for i, it := range items {
 		row := map[string]any{"ID": it.ProductID, "Name": it.Name, "Category": it.Category, "Published": it.Published, "Price": "", "Ref": "none"}
 		if it.RefCents != nil {
-			// The business's currency symbol, digits as before (#1334).
-			row["Ref"] = businessCurrency(r).Symbol + fmt.Sprintf("%d.%02d", *it.RefCents/100, *it.RefCents%100)
+			row["Ref"] = businessCurrency(r).Plain(*it.RefCents)
 		}
 		if it.PriceCents > 0 {
 			row["Price"] = fmt.Sprintf("%d.%02d", it.PriceCents/100, it.PriceCents%100)
@@ -137,7 +137,11 @@ func renderReview(w http.ResponseWriter, r *http.Request, pool *pgxpool.Pool, st
 	if a.LeftOut {
 		leftOut = loadLeftOut(r, pool, acct.Workspace.ID, false)
 	}
-	prospectPageStatus(w, status, reviewTmpl, map[string]any{"LeftOut": leftOut, "Items": rows, "Live": live, "Name": acct.Workspace.Name,
+	unit := "dollars"
+	if cur := businessCurrency(r); cur.Code != currency.DefaultCode {
+		unit = cur.Code
+	}
+	prospectPageStatus(w, status, reviewTmpl, map[string]any{"LeftOut": leftOut, "Items": rows, "Unit": unit, "Live": live, "Name": acct.Workspace.Name,
 		"Msg": a.Msg, "Problem": a.Problem, "NeedAddress": a.NeedAddress})
 }
 
@@ -168,7 +172,7 @@ var reviewTmpl = mustProspectTemplate(leftOutNotice + `<p class="note"><a href="
 <p>Reference prices come from the source and are unconfirmed. They are never used as your selling price. Type the price you want to charge for each item.</p>
 <form method="post" action="/review-business/prices">
 {{range .Items}}<label>{{.Name}} <span class="note">({{.Category}}, reference {{.Ref}}{{if .Published}}, live{{end}})</span>
-<input name="price-{{.ID}}" inputmode="decimal" maxlength="10" value="{{.Price}}" placeholder="Your price in dollars"{{if .Bad}} aria-invalid="true" aria-describedby="price-{{.ID}}-error" style="border:3px solid"{{if .Focus}} autofocus{{end}}{{end}}></label>
+<input name="price-{{.ID}}" inputmode="decimal" maxlength="10" value="{{.Price}}" placeholder="Your price in {{$.Unit}}"{{if .Bad}} aria-invalid="true" aria-describedby="price-{{.ID}}-error" style="border:3px solid"{{if .Focus}} autofocus{{end}}{{end}}></label>
 {{if .Bad}}<p id="price-{{.ID}}-error" style="margin:.25rem 0 0"><strong>Use a number above zero, such as 12.50.</strong></p>{{end}}
 {{else}}<p>No items.</p>{{end}}
 <button>Save my prices</button></form>

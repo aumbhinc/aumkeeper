@@ -320,7 +320,7 @@ if (slug && preview) {
     <div class="commerce-notice" role="status" data-price-warnings>
         <p><strong>Check these prices.</strong> They look wrong. Nothing has been changed; edit them if they're mistakes.</p>
         <ul>
-            {{ range .Warnings }}<li>{{ .Name }}: {{ money .PriceCents }} is {{ .Reason }}{{ if .CostCents }} (cost {{ money .CostCents }}){{ end }}. <a class="commerce-link" href="/online-store/products#product-{{ .ProductID }}">Check price</a></li>{{ end }}
+            {{ range .Warnings }}<li>{{ .Name }}: {{ money $.Currency .PriceCents }} is {{ .Reason }}{{ if .CostCents }} (cost {{ money $.Currency .CostCents }}){{ end }}. <a class="commerce-link" href="/online-store/products#product-{{ .ProductID }}">Check price</a></li>{{ end }}
         </ul>
     </div>
     {{ end }}

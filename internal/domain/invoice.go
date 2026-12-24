@@ -19,7 +19,8 @@ const (
 type Invoice struct {
 	ID          int
 	WorkspaceID int
-	Number      int // per workspace, shown as INV-0001
+	Number      int    // per workspace, shown as INV-0001
+	Currency    string // the business's ISO code; filled in by List
 
 	OrderID  int
 	Order    Order // filled in by List: number, customer, items, notes
