@@ -278,8 +278,9 @@ func TestCreateStaffByCountry(t *testing.T) {
 	if err != nil || got.PhoneNumber != "+977 9812345678" {
 		t.Fatalf("in Nepal: %+v, %v", got, err)
 	}
+	// 981 could be an American area code, so there only the province is wrong.
 	var se StaffErrors
-	if _, err := NewStaffService(repo).CreateStaff(context.Background(), s); !errors.As(err, &se) || se["phoneNumber"] == "" || se["state"] == "" {
+	if _, err := NewStaffService(repo).CreateStaff(context.Background(), s); !errors.As(err, &se) || se["state"] == "" {
 		t.Fatalf("in the United States: %v", err)
 	}
 }
