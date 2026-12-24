@@ -48,6 +48,7 @@
 .ad-state{font-size:.9375rem}.ad-state.better{color:var(--done);font-weight:600}.ad-state.worse{color:var(--problem);font-weight:600}
 .ad-note{display:block;font-size:.9375rem;color:var(--text-muted);text-align:left}
 .ad-answer{display:flex;flex-wrap:wrap;gap:8px;margin-top:8px}.ad-answer .btn{min-height:44px}
+.ad-gap{margin-top:16px}.ad-gap h3{margin:0;font-size:1.0625rem}.ad-gap p{margin:4px 0 0;max-width:66ch}
 main .card+.card{margin-top:16px}
 </style>
 {{ end }}
@@ -75,7 +76,7 @@ main .card+.card{margin-top:16px}
   {{ if .Unavailable }}
   <section class="card"><p class="empty">Your records can't be read right now. Please refresh in a few seconds.</p></section>
   {{ else if not .Count }}
-  <section class="card"><h2>Nothing stands out</h2><p class="ad-lead">Either things are running well, or there aren't enough sales and costs recorded yet to say anything fair. Record each sale, and keep a cost on every product, and this page gets more useful.</p></section>
+  <section class="card"><h2>{{ if .Decided }}Nothing new{{ else if .Gaps }}Not enough to go on yet{{ else }}Nothing stands out{{ end }}</h2><p class="ad-lead">{{ if .Decided }}You have answered everything your records support. What you decided is below.{{ else if .Gaps }}Your records don't support a fair recommendation yet, so none is made. Here is what would help.{{ else }}Your records are complete enough to judge, and nothing in them needs you.{{ end }}</p></section>
   {{ else }}
   {{ range .Groups }}
   <section aria-labelledby="g-{{ .Key }}" style="margin-top:24px">
@@ -86,6 +87,18 @@ main .card+.card{margin-top:16px}
       <ul class="ad-list">{{ range .More }}{{ template "advice_item" . }}{{ end }}</ul>
     </details>
     {{ end }}
+  </section>
+  {{ end }}
+  {{ if .Gaps }}
+  <section class="card" aria-labelledby="g-gaps" style="margin-top:24px">
+    <h2 id="g-gaps">Get more from this page</h2>
+    {{ range .Gaps }}<div class="ad-gap"><h3>{{ .Title }}{{ with .Progress }} <span class="ad-when">{{ . }}</span>{{ end }}</h3><p>{{ .Unlocks }}</p><a class="ad-go" href="{{ .URL }}">{{ .Link }}</a></div>{{ end }}
+  </section>
+  {{ end }}
+  {{ with .Forecast }}
+  <section class="card" aria-labelledby="g-forecast" style="margin-top:16px">
+    <h2 id="g-forecast">How good are these forecasts?</h2>
+    <p class="ad-lead">{{ . }}</p>
   </section>
   {{ end }}
   {{ end }}

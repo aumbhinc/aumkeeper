@@ -10,6 +10,7 @@ import (
 
 	"aumkeeper/internal/advice"
 	"aumkeeper/internal/config"
+	"aumkeeper/internal/currency"
 )
 
 // ErrAdviceGone means the records no longer support the recommendation that
@@ -73,56 +74,69 @@ func (r *AdviceRepository) Decide(ctx context.Context, ws, userID int, now time.
 // recommendation, with the figure since for those that were approved.
 func (r *AdviceRepository) Decisions(ctx context.Context, ws, userID int, now time.Time) ([]advice.Decision, error) {
 	var out []advice.Decision
-	err := r.snapshot(ctx, ws, userID, func(tx pgx.Tx, loc *time.Location, _ func(int64) string) error {
+	err := r.snapshot(ctx, ws, userID, func(tx pgx.Tx, loc *time.Location, _ currency.Currency) error {
 		today := config.BusinessDate(now, loc)
 		q := adviceQuery{tx: tx, ws: ws, loc: loc}
-		if err := q.each(ctx, "decisions", `
-			SELECT * FROM (
-				SELECT DISTINCT ON (kind, ref) kind, ref, title, status, decided_on, ask_again_on, worth_cents,
-				       COALESCE(measure, ''), COALESCE(baseline_cents, 0)
-				FROM advice_decisions WHERE workspace_id = $1 AND decided_on > $2::date - 90
-				ORDER BY kind, ref, decided_on DESC
-			) d ORDER BY decided_on DESC, kind, ref LIMIT 500`,
-			func(rows pgx.Rows) error {
-				var d advice.Decision
-				if err := rows.Scan(&d.Kind, &d.Ref, &d.Title, &d.Status, &d.DecidedOn, &d.AskAgain, &d.WorthCents, &d.Measure, &d.Baseline); err != nil {
-					return err
-				}
-				out = append(out, d)
-				return nil
-			}, ws, isoDay(today)); err != nil {
+		var err error
+		if out, err = q.decisions(ctx, today); err != nil {
 			return err
 		}
-		for i := range out {
-			d := &out[i]
-			if d.Status != advice.Approved {
+		return q.outcomes(ctx, out, today)
+	})
+	return out, err
+}
+
+// outcomes fills in the figure since for each approved answer in ds.
+func (q adviceQuery) outcomes(ctx context.Context, ds []advice.Decision, today time.Time) error {
+	for i := range ds {
+		d := &ds[i]
+		if d.Status != advice.Approved {
+			continue
+		}
+		var err error
+		switch d.Measure {
+		case advice.MeasureGross:
+			// The four whole weeks after the day of the decision.
+			from, to := d.DecidedOn.AddDate(0, 0, 1), d.DecidedOn.AddDate(0, 0, advice.WindowDays)
+			if !to.Before(today) {
 				continue
 			}
-			var err error
-			switch d.Measure {
-			case advice.MeasureGross:
-				// The four whole weeks after the day of the decision.
-				from, to := d.DecidedOn.AddDate(0, 0, 1), d.DecidedOn.AddDate(0, 0, advice.WindowDays)
-				if !to.Before(today) {
-					continue
-				}
-				err = tx.QueryRow(ctx, saleLines+` SELECT COALESCE(SUM(net_cents), 0)::bigint - COALESCE(ROUND(SUM(cost_cents)), 0)::bigint,
-					COUNT(*) FILTER (WHERE cost_cents IS NULL) = 0 FROM ev WHERE product_id = $4`,
-					ws, isoDay(from), isoDay(to), d.Ref).Scan(&d.After, &d.AfterKnown)
-			case advice.MeasureStock:
-				err = tx.QueryRow(ctx, `SELECT COALESCE(SUM(stock_quantity * cost * 100), 0)::bigint, COALESCE(BOOL_AND(cost > 0), false)
-					FROM products WHERE workspace_id = $1 AND id = $2`, ws, d.Ref).Scan(&d.After, &d.AfterKnown)
-			case advice.MeasureOverdue:
-				d.AfterKnown = true
-				err = tx.QueryRow(ctx, `SELECT COALESCE(SUM(i.amount - i.amount_paid) * 100, 0)::bigint
-					FROM invoices i JOIN orders o ON o.id = i.order_id AND o.workspace_id = i.workspace_id
-					WHERE i.workspace_id = $1 AND o.customer_id = $2 AND i.status = 'unpaid' AND i.due_date < $3::date`, ws, d.Ref, isoDay(today)).Scan(&d.After)
-			}
-			if err != nil {
-				return fmt.Errorf("advice outcome: %w", err)
-			}
+			err = q.tx.QueryRow(ctx, saleLines+` SELECT COALESCE(SUM(net_cents), 0)::bigint - COALESCE(ROUND(SUM(cost_cents)), 0)::bigint,
+				COUNT(*) FILTER (WHERE cost_cents IS NULL) = 0 FROM ev WHERE product_id = $4`,
+				q.ws, isoDay(from), isoDay(to), d.Ref).Scan(&d.After, &d.AfterKnown)
+		case advice.MeasureStock:
+			err = q.tx.QueryRow(ctx, `SELECT COALESCE(SUM(stock_quantity * cost * 100), 0)::bigint, COALESCE(BOOL_AND(cost > 0), false)
+				FROM products WHERE workspace_id = $1 AND id = $2`, q.ws, d.Ref).Scan(&d.After, &d.AfterKnown)
+		case advice.MeasureOverdue:
+			d.AfterKnown = true
+			err = q.tx.QueryRow(ctx, `SELECT COALESCE(SUM(i.amount - i.amount_paid) * 100, 0)::bigint
+				FROM invoices i JOIN orders o ON o.id = i.order_id AND o.workspace_id = i.workspace_id
+				WHERE i.workspace_id = $1 AND o.customer_id = $2 AND i.status = 'unpaid' AND i.due_date < $3::date`, q.ws, d.Ref, isoDay(today)).Scan(&d.After)
 		}
-		return nil
-	})
+		if err != nil {
+			return fmt.Errorf("advice outcome: %w", err)
+		}
+	}
+	return nil
+}
+
+// decisions reads the newest answer to each recommendation of the last 90 days.
+func (q adviceQuery) decisions(ctx context.Context, today time.Time) ([]advice.Decision, error) {
+	var out []advice.Decision
+	err := q.each(ctx, "decisions", `
+		SELECT * FROM (
+			SELECT DISTINCT ON (kind, ref) kind, ref, title, status, decided_on, ask_again_on, worth_cents,
+			       COALESCE(measure, ''), COALESCE(baseline_cents, 0)
+			FROM advice_decisions WHERE workspace_id = $1 AND decided_on > $2::date - 90
+			ORDER BY kind, ref, decided_on DESC
+		) d ORDER BY decided_on DESC, kind, ref LIMIT 500`,
+		func(rows pgx.Rows) error {
+			var d advice.Decision
+			if err := rows.Scan(&d.Kind, &d.Ref, &d.Title, &d.Status, &d.DecidedOn, &d.AskAgain, &d.WorthCents, &d.Measure, &d.Baseline); err != nil {
+				return err
+			}
+			out = append(out, d)
+			return nil
+		}, q.ws, isoDay(today))
 	return out, err
 }

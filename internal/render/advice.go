@@ -10,6 +10,9 @@ type AdviceView struct {
 	// Period is the four weeks the figures cover.
 	Period string
 	// CanDecide shows the answer buttons. A read-only business has none.
+	// Gaps are records that are missing; Forecast how old forecasts did.
+	Gaps          []advice.Gap
+	Forecast      string
 	CanDecide     bool
 	Notice, Error string
 	Decided       []AdviceDecided

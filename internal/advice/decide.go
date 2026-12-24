@@ -67,20 +67,20 @@ type Decision struct {
 // Hides reports whether d still answers it on today. A recommendation that
 // became much more serious is asked again early: half as much again, and by
 // at least minValueCents.
-func (d Decision) Hides(it Item, today time.Time) bool {
+func (d Decision) Hides(it Item, today time.Time, scale int64) bool {
 	if d.Kind != it.Kind || d.Ref != it.Ref || !today.Before(d.AskAgain) {
 		return false
 	}
-	return it.BenefitCents < d.WorthCents+max(d.WorthCents/2, minValueCents)
+	return it.BenefitCents < d.WorthCents+max(d.WorthCents/2, minValueCents*max(scale, 1))
 }
 
 // Open leaves out what the owner has already answered.
-func Open(items []Item, ds []Decision, today time.Time) []Item {
+func Open(items []Item, ds []Decision, today time.Time, scale int64) []Item {
 	var out []Item
 next:
 	for _, it := range items {
 		for _, d := range ds {
-			if d.Hides(it, today) {
+			if d.Hides(it, today, scale) {
 				continue next
 			}
 		}

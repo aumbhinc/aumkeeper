@@ -53,7 +53,17 @@ Order quantity: sales a day × (delivery days + 14), less stock and orders alrea
 
 **Break-even** needs 5 days with sales in the four weeks before the month and 10 in it. Income tax is left out.
 
-The thresholds are judgement calls, kept together at the top of `internal/advice/rules.go`. The amounts are in the business's own currency and aren't scaled for it: $20 and 20 rupees use the same number.
+The thresholds are judgement calls, kept together at the top of `internal/advice/rules.go`. `advice.Scale` makes them fit the currency: $20 and Rs 2,000. It is a judgement about small amounts, not an exchange rate, and nothing is converted with it.
+
+## When the records are thin
+
+The page names what is missing, how far along it is and what it would show (`internal/advice/gaps.go`), and asks only for what this kind of business has. It makes no finding from thin records.
+
+## Checking the forecasts
+
+Every quantity rests on the pace of sales. The page checks that pace against what then happened: what it would have expected four weeks ago, using only sales typed by then, and what was sold since. A product that ran out in between is left out and counted. Fewer than five products gives no figure. When fewer than half were close, the page says to treat quantities as a starting point.
+
+`TestAdviceScenarios` runs healthy, troubled and brand-new retail, restaurant and service businesses in USD and NPR, and lists exactly what must be said about each.
 
 ## Answers and outcomes
 

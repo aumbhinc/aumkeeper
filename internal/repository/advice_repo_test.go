@@ -434,7 +434,7 @@ func TestAdviceDecisionsAndOutcomes(t *testing.T) {
 			t.Fatal(err)
 		}
 		f := s.facts(now)
-		for _, it := range advice.Open(advice.Recommend(f), ds, f.Today) {
+		for _, it := range advice.Open(advice.Recommend(f), ds, f.Today, f.Scale) {
 			if it.Kind == kind {
 				return true
 			}

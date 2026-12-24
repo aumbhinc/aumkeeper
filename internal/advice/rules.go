@@ -96,7 +96,7 @@ func perWeek(rate float64) string { return fmt.Sprintf("%.1f a week", rate*7) }
 func soldBelowCost(f *Facts, p *Product) *Item {
 	price, cost, ok := p.Recent.each()
 	loss := p.Recent.SoldCostCents - p.Recent.SoldNetCents
-	if !ok || loss < 100 {
+	if !ok || loss < f.small(100) {
 		return nil
 	}
 	costNow := p.CostCents
@@ -130,7 +130,7 @@ func pricedBelowCost(f *Facts, p *Product) *Item {
 	if p.CostCents <= 0 || p.PriceCents <= 0 || p.PriceCents > p.CostCents || p.Stock <= 0 {
 		return nil
 	}
-	if s := p.Recent; s.CostKnown && s.SoldCostCents-s.SoldNetCents >= 100 {
+	if s := p.Recent; s.CostKnown && s.SoldCostCents-s.SoldNetCents >= f.small(100) {
 		return nil // soldBelowCost already says it, with real sales
 	}
 	what := "less than"
@@ -168,7 +168,7 @@ func thinMargin(f *Facts, p *Product) *Item {
 	}
 	raised := math.Ceil(avgCost/(1-target/100) - 1e-9)
 	gain := int64((raised - avgPrice) * float64(s.SoldUnits))
-	if gain < minValueCents {
+	if gain < f.small(minValueCents) {
 		return nil
 	}
 	it := &Item{Kind: "thin-margin", Ref: p.ID, Group: GroupProfit, Urgency: Soon,
@@ -197,7 +197,7 @@ func thinMargin(f *Facts, p *Product) *Item {
 
 // missingCost: profit can't be known for it.
 func missingCost(f *Facts, p *Product) *Item {
-	if p.CostCents > 0 || p.Recent.Units < 1 || p.Recent.NetCents < minValueCents {
+	if p.CostCents > 0 || p.Recent.Units < 1 || p.Recent.NetCents < f.small(minValueCents) {
 		return nil
 	}
 	return &Item{Kind: "missing-cost", Ref: p.ID, Group: GroupProfit, Urgency: Soon,
@@ -236,7 +236,7 @@ func costRose(f *Facts, p *Product) *Item {
 		Limits: "It compares two deliveries. A small order or a one-time freight charge can make one look dear.",
 		URL:    productURL(p.ID), Link: "Open the product"}
 	if rate, ok := f.rate(p); ok {
-		if worth := int64(extra * rate * WindowDays); worth >= minValueCents {
+		if worth := int64(extra * rate * WindowDays); worth >= f.small(minValueCents) {
 			it.Benefit, it.BenefitCents = "about "+f.Money(worth)+" every four weeks", worth
 			it.Basis = fmt.Sprintf("The rise a unit, times %s sold in four weeks at the current pace.", units(int64(math.Round(rate*WindowDays))))
 		}
@@ -262,7 +262,7 @@ func salesFell(f *Facts, p *Product) *Item {
 		Limits:  "A season, a holiday, or some days out of stock can explain it. The records can't tell which.",
 		URL:     productURL(p.ID), Link: "Open the product"}
 	if g, ok := unitGross(p.Prior); ok && g > 0 {
-		if worth := int64(g * float64(drop)); worth >= minValueCents {
+		if worth := int64(g * float64(drop)); worth >= f.small(minValueCents) {
 			it.Benefit, it.BenefitCents = "up to "+f.Money(worth)+" every four weeks", worth
 			it.Basis = "The units no longer sold, times what each earned you before."
 		}
@@ -421,7 +421,7 @@ func tooMuchStock(f *Facts, p *Product) *Item {
 	}
 	extra := p.Stock - roundUp(rate*keepDays, 1)
 	tied := extra * p.CostCents
-	if tied < minStockCents {
+	if tied < f.small(minStockCents) {
 		return nil
 	}
 	return &Item{Kind: "too-much-stock", Ref: p.ID, Group: GroupBuying, Urgency: Plan,
@@ -453,7 +453,7 @@ func notSelling(f *Facts, p *Product) *Item {
 		still = int(f.Today.Sub(since).Hours() / 24)
 	}
 	tied := p.Stock * p.CostCents
-	if still < notSoldDays || tied < minStockCents {
+	if still < notSoldDays || tied < f.small(minStockCents) {
 		return nil
 	}
 	last := "It has never sold here."
@@ -486,7 +486,7 @@ func overOrdered(f *Facts, p *Product) *Item {
 	}
 	cover := float64(p.Stock+coming) / rate
 	extra := min(coming, p.Stock+coming-roundUp(rate*keepDays, 1))
-	if cover < tooMuchDays || extra*p.CostCents < minStockCents {
+	if cover < tooMuchDays || extra*p.CostCents < f.small(minStockCents) {
 		return nil
 	}
 	tied := extra * p.CostCents
@@ -533,7 +533,7 @@ func cheaperSupplier(f *Facts, p *Product) *Item {
 		return nil
 	}
 	saving := int64((current.UnitCents - best.UnitCents) * rate * WindowDays)
-	if saving < minValueCents {
+	if saving < f.small(minValueCents) {
 		return nil
 	}
 	return &Item{Kind: "cheaper-supplier", Ref: p.ID, Group: GroupBuying, Urgency: Soon,
@@ -559,7 +559,7 @@ func countedShort(f *Facts, p *Product) *Item {
 		return nil
 	}
 	loss := p.CountedShort * p.CostCents
-	if loss < minValueCents {
+	if loss < f.small(minValueCents) {
 		return nil
 	}
 	return &Item{Kind: "counted-short", Ref: p.ID, Group: GroupStock, Urgency: Now,
@@ -582,7 +582,7 @@ func marginFell(f *Facts) []Item {
 	}
 	a, b := pct(now, f.Recent.NetCents), pct(was, f.Prior.NetCents)
 	worth := int64((b - a) / 100 * float64(f.Recent.NetCents))
-	if b-a < 2 || worth < minValueCents {
+	if b-a < 2 || worth < f.small(minValueCents) {
 		return nil
 	}
 	return []Item{{Kind: "margin-fell", Group: GroupProfit, Urgency: Soon,
@@ -603,7 +603,7 @@ func discountsGrew(f *Facts) []Item {
 	}
 	a, b := pct(f.Recent.DiscountCents, f.Recent.ListCents), pct(f.Prior.DiscountCents, f.Prior.ListCents)
 	worth := int64((a - b) / 100 * float64(f.Recent.ListCents))
-	if a < 3 || a-b < 2 || worth < minValueCents {
+	if a < 3 || a-b < 2 || worth < f.small(minValueCents) {
 		return nil
 	}
 	return []Item{{Kind: "discounts-grew", Group: GroupProfit, Urgency: Soon,
@@ -652,7 +652,7 @@ func expensesRose(f *Facts) []Item {
 	var out []Item
 	for _, a := range f.Books.Accounts {
 		rise := a.Cents - a.AvgCents
-		if a.Months < 2 || a.AvgCents <= 0 || rise < 5000 || float64(rise) < 0.2*float64(a.AvgCents) {
+		if a.Months < 2 || a.AvgCents <= 0 || rise < f.small(5000) || float64(rise) < 0.2*float64(a.AvgCents) {
 			continue
 		}
 		month := f.Books.Month.Format("January")
@@ -731,7 +731,7 @@ func wasted(f *Facts) []Item {
 		if len(out) == 3 {
 			break
 		}
-		if !w.CostKnown || w.CostCents < minValueCents {
+		if !w.CostKnown || w.CostCents < f.small(minValueCents) {
 			continue
 		}
 		out = append(out, Item{Kind: "waste", Ref: w.ProductID, Group: GroupStock, Urgency: Soon,
@@ -757,7 +757,7 @@ func overdue(f *Facts) []Item {
 	})
 	var out []Item
 	for _, d := range ds {
-		if len(out) == maxNamedPeople || d.OverdueCents < minValueCents {
+		if len(out) == maxNamedPeople || d.OverdueCents < f.small(minValueCents) {
 			break
 		}
 		inv := "1 invoice"

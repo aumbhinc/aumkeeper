@@ -77,7 +77,7 @@ func (h *AdviceHandler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		h.Renderer.RenderStatus(w, http.StatusServiceUnavailable, "advice", data)
 		return
 	}
-	data.Advice = adviceView(f, advice.Open(advice.Recommend(f), decided, f.Today), !data.Account.PlanEnded)
+	data.Advice = adviceView(f, advice.Open(advice.Recommend(f), decided, f.Today, f.Scale), !data.Account.PlanEnded)
 	data.Advice.Decided = decidedRows(f, decided)
 	data.Advice.Notice = adviceNotices[r.URL.Query().Get("done")]
 	if r.URL.Query().Get("gone") != "" {
@@ -129,7 +129,7 @@ func decidedRows(f *advice.Facts, ds []advice.Decision) []render.AdviceDecided {
 }
 
 func adviceView(f *advice.Facts, items []advice.Item, canDecide bool) render.AdviceView {
-	v := render.AdviceView{Count: len(items), CanDecide: canDecide, Period: dateRange(f.From, f.To)}
+	v := render.AdviceView{Count: len(items), CanDecide: canDecide, Period: dateRange(f.From, f.To), Gaps: advice.Gaps(f), Forecast: f.Forecast.Text()}
 	when := map[advice.Urgency]string{advice.Now: "Do this now", advice.Soon: "This week", advice.Plan: "When you have time"}
 	for _, g := range []struct{ key, title string }{
 		{advice.GroupProfit, "Earn more on what you sell"},
@@ -192,7 +192,7 @@ func (h *AdviceHandler) brief(ctx context.Context, w http.ResponseWriter, r *htt
 		h.Renderer.RenderStatus(w, http.StatusServiceUnavailable, "brief", data)
 		return
 	}
-	items := advice.Open(advice.Recommend(f), decided, f.Today)
+	items := advice.Open(advice.Recommend(f), decided, f.Today, f.Scale)
 	v.Period, v.Changes, v.Advice = dateRange(b.From, b.To), b.Changes, len(items)
 	v.Was = "before"
 	switch span {

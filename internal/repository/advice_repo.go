@@ -30,7 +30,7 @@ var ErrAdviceOwner = errors.New("advice: owner access required")
 
 // snapshot runs f in one read-only snapshot after checking, in it, that
 // userID owns ws. It gives f the business's time zone and currency.
-func (r *AdviceRepository) snapshot(ctx context.Context, ws, userID int, f func(tx pgx.Tx, loc *time.Location, money func(int64) string) error) error {
+func (r *AdviceRepository) snapshot(ctx context.Context, ws, userID int, f func(tx pgx.Tx, loc *time.Location, cur currency.Currency) error) error {
 	return pgx.BeginTxFunc(ctx, r.pool, pgx.TxOptions{IsoLevel: pgx.RepeatableRead, AccessMode: pgx.ReadOnly}, func(tx pgx.Tx) error {
 		var zone, code string
 		err := tx.QueryRow(ctx, `
@@ -44,7 +44,7 @@ func (r *AdviceRepository) snapshot(ctx context.Context, ws, userID int, f func(
 			return fmt.Errorf("advice business: %w", err)
 		}
 		loc := config.BusinessLocation(config.WithBusinessLocation(ctx, zone), config.Location())
-		return f(tx, loc, currency.For(code).Cents)
+		return f(tx, loc, currency.For(code))
 	})
 }
 
@@ -88,13 +88,13 @@ func isoDay(t time.Time) string { return t.Format(time.DateOnly) }
 // Facts reads everything the recommendations need as of now.
 func (r *AdviceRepository) Facts(ctx context.Context, ws, userID int, now time.Time) (*advice.Facts, error) {
 	var f *advice.Facts
-	err := r.snapshot(ctx, ws, userID, func(tx pgx.Tx, loc *time.Location, money func(int64) string) error {
+	err := r.snapshot(ctx, ws, userID, func(tx pgx.Tx, loc *time.Location, cur currency.Currency) error {
 		today := config.BusinessDate(now, loc)
-		f = &advice.Facts{Today: today, From: today.AddDate(0, 0, -advice.WindowDays), To: today.AddDate(0, 0, -1), Money: money}
+		f = &advice.Facts{Today: today, From: today.AddDate(0, 0, -advice.WindowDays), To: today.AddDate(0, 0, -1), Money: cur.Cents, Scale: advice.Scale(cur.Code)}
 		q := adviceQuery{tx: tx, ws: ws, loc: loc, f: f, now: now,
 			start: config.BusinessDayStart(f.From, loc), end: config.BusinessDayStart(today, loc)}
 		for _, step := range []func(context.Context) error{
-			q.products, q.purchases, q.periods, q.hours, q.debtors, q.lateOrders,
+			q.products, q.purchases, q.periods, q.hours, q.debtors, q.lateOrders, q.forecast,
 		} {
 			if err := step(ctx); err != nil {
 				return err
@@ -451,6 +451,47 @@ func (q adviceQuery) hours(ctx context.Context) error {
 	return nil
 }
 
+// forecast reads what each product's pace was four weeks ago, using only
+// sales typed by then, and what was sold since. A return is left out on
+// both sides: it says nothing about how many people wanted the product.
+func (q adviceQuery) forecast(ctx context.Context) error {
+	var past []advice.Past
+	if err := q.each(ctx, "forecast", `
+		WITH sale AS (
+			SELECT i.product_id, i.quantity::bigint * i.pack_units AS units, o.order_date, o.created_at
+			FROM orders o JOIN order_items i ON i.order_id = o.id
+			WHERE o.workspace_id = $1 AND o.status = 'fulfilled' AND o.order_date BETWEEN $2::date AND $4::date
+			  AND NOT EXISTS (SELECT 1 FROM sale_reversals v WHERE v.order_id = o.id AND v.kind = 'void')
+		), sums AS (
+			SELECT product_id,
+			       COALESCE(SUM(units) FILTER (WHERE order_date < $3::date AND created_at < $5), 0)::bigint AS before,
+			       COALESCE(SUM(units) FILTER (WHERE order_date >= $3::date), 0)::bigint AS since
+			FROM sale GROUP BY product_id
+		)
+		SELECT s.before, p.created_at, s.since,
+		       p.stock_quantity <= 0 OR EXISTS (SELECT 1 FROM stock_movements m
+		         WHERE m.workspace_id = $1 AND m.product_id = p.id AND m.created_at >= $5 AND m.balance <= 0)
+		FROM sums s JOIN products p ON p.id = s.product_id AND p.workspace_id = $1
+		WHERE p.status = 'active' AND s.before > 0 ORDER BY p.id`,
+		func(rows pgx.Rows) error {
+			var p advice.Past
+			var added time.Time
+			if err := rows.Scan(&p.UnitsBefore, &added, &p.Since, &p.RanOut); err != nil {
+				return err
+			}
+			p.DaysOnFile = int(q.f.From.Sub(config.BusinessDate(added, q.loc)).Hours() / 24)
+			past = append(past, p)
+			return nil
+		}, q.ws, isoDay(q.f.From.AddDate(0, 0, -advice.WindowDays)), isoDay(q.f.From), isoDay(q.f.To), q.start); err != nil {
+		return err
+	}
+	q.f.Forecast = advice.CheckForecasts(past)
+	if err := q.tx.QueryRow(ctx, `SELECT COUNT(*) FROM staff WHERE workspace_id = $1 AND status = 'active'`, q.ws).Scan(&q.f.ActiveStaff); err != nil {
+		return fmt.Errorf("advice staff: %w", err)
+	}
+	return nil
+}
+
 func (q adviceQuery) debtors(ctx context.Context) error {
 	return q.each(ctx, "overdue invoices", `
 		SELECT c.id, COALESCE(NULLIF(TRIM(c.first_name || ' ' || c.last_name), ''), NULLIF(c.company, ''), 'A customer'),
@@ -574,7 +615,7 @@ type Brief struct {
 // tomorrow. A day is today so far; a week and four weeks end yesterday.
 func (r *AdviceRepository) Brief(ctx context.Context, ws, userID int, now time.Time, span advice.Span) (Brief, error) {
 	var b Brief
-	err := r.snapshot(ctx, ws, userID, func(tx pgx.Tx, loc *time.Location, money func(int64) string) error {
+	err := r.snapshot(ctx, ws, userID, func(tx pgx.Tx, loc *time.Location, cur currency.Currency) error {
 		today := config.BusinessDate(now, loc)
 		q := adviceQuery{tx: tx, ws: ws, loc: loc}
 		if span == advice.Day {
@@ -592,7 +633,7 @@ func (r *AdviceRepository) Brief(ctx context.Context, ws, userID int, now time.T
 				}
 				before = append(before, was)
 			}
-			b.Changes = advice.CompareDay(t, before, money)
+			b.Changes = advice.CompareDay(t, before, cur.Cents, advice.Scale(cur.Code))
 		} else {
 			n := 7
 			if span == advice.Month {
@@ -607,7 +648,7 @@ func (r *AdviceRepository) Brief(ctx context.Context, ws, userID int, now time.T
 			if err != nil {
 				return err
 			}
-			b.Changes = advice.ComparePeriods(t, was, money)
+			b.Changes = advice.ComparePeriods(t, was, cur.Cents, advice.Scale(cur.Code))
 		}
 		var err error
 		b.Tomorrow, err = q.tomorrow(ctx, today.AddDate(0, 0, 1))
