@@ -302,6 +302,20 @@ func TestGoOnlineInFourSteps(t *testing.T) {
 	exec(`UPDATE products SET description = 'Edited elsewhere', updated_at = now() WHERE id = $1`, second)
 	refused("item changed after review")
 
+	// A draft with an age limit is sold in the store only. Go online says
+	// so and leaves it a draft; it doesn't ask the owner to tap again, which
+	// could never work (#1329).
+	exec(`UPDATE products SET min_age = 21 WHERE id = $1`, second)
+	limited := state(second)
+	rec := owner.do(http.MethodPost, handlers.GoOnlineReviewPath, form)
+	if body := rec.Body.String(); rec.Code != http.StatusUnprocessableEntity || !strings.Contains(body, "has an age limit") || strings.Contains(body, "tap Go online again") {
+		t.Fatalf("go online with a 21+ draft: %d, want 422 and the reason, not a request to tap again", rec.Code)
+	}
+	if got := state(second); got != limited {
+		t.Fatalf("a refused 21+ draft left %q, want %q", got, limited)
+	}
+	exec(`UPDATE products SET min_age = NULL WHERE id = $1`, second)
+
 	// All or nothing: when the store can't be switched on, the item stays a
 	// draft, and the same form works once the fault is gone.
 	exec(`CREATE FUNCTION fail_go_live() RETURNS trigger LANGUAGE plpgsql AS $$ BEGIN RAISE EXCEPTION 'injected fault'; END $$`)
