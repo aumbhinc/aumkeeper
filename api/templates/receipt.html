@@ -49,8 +49,9 @@ kbd{font:600 12px/1 ui-monospace,Menlo,monospace;padding:3px 6px;border-radius:6
 .it{display:grid;grid-template-columns:1fr auto;gap:0 12px;padding:6px 0}
 .it .d{font-size:13px;color:var(--text-muted)}
 .tot{border-top:1px dashed var(--line);margin-top:8px;padding-top:8px}
-.r{display:flex;justify-content:space-between;padding:2px 0;font-size:15px;color:var(--text-muted)}
+.r{display:flex;justify-content:space-between;gap:12px;padding:2px 0;font-size:15px;color:var(--text-muted)}
 .r.g{font-size:20px;font-weight:700;color:var(--text);padding:6px 0}
+.r .num{white-space:nowrap}
 .r .off{color:var(--done)}
 .stock-go{padding:0 12px;text-align:center}
 .stock-link{font-size:13px;font-weight:600;color:var(--action);padding:4px 0;display:inline-block}
@@ -152,10 +153,10 @@ kbd{font:600 12px/1 ui-monospace,Menlo,monospace;padding:3px 6px;border-radius:6
       <div class="r"><span>Subtotal</span><span class="num">{{ currency $o.Subtotal }}</span></div>
       {{ if gt $o.Discount 0.0 }}<div class="r"><span>Discount</span><span class="num off">−{{ currency $o.Discount }}</span></div>{{ end }}
       {{ if gt $o.TaxRemoved 0.0 }}<div class="r"><span>{{ $o.TaxName }} removed</span><span class="num off">−{{ currency $o.TaxRemoved }}</span></div>{{ end }}
-      {{ if and (gt $o.Tax 0.0) (not $o.TaxInclusive) }}<div class="r"><span>{{ $o.TaxName }} ({{ $o.TaxRate }}%)</span><span class="num">{{ currency $o.Tax }}</span></div>{{ end }}
+      {{ range $o.TaxAdded }}<div class="r"><span>{{ .Label }}{{ if .Base }} on {{ currency .Base }}{{ end }}</span><span class="num">{{ currency .Amount }}</span></div>{{ end }}
       {{ end }}
-      <div class="r g"><span>Total</span><span class="num">{{ currency $o.Total }}</span></div>{{ if and (gt $o.Tax 0.0) $o.TaxInclusive }}
-      <div class="r"><span>Includes {{ inlineTax $o.TaxName }} ({{ $o.TaxRate }}%)</span><span class="num">{{ currency $o.Tax }}</span></div>{{ end }}
+      <div class="r g"><span>Total</span><span class="num">{{ currency $o.Total }}</span></div>{{ range $o.TaxNotes }}
+      <div class="r"><span>{{ .Label }}{{ if .Base }} on {{ currency .Base }}{{ end }}</span><span class="num">{{ currency .Amount }}</span></div>{{ end }}
       {{ range $rc.Payments }}
       <div class="r"><span>{{ .Method }}{{ with .Reference }} · {{ . }}{{ end }}</span><span class="num">{{ currency .Amount }}</span></div>
       {{ end }}

@@ -100,7 +100,7 @@
         {{ template "addproduct_name" . }}
         {{ template "addproduct_price" . }}
         {{ template "addproduct_stock" . }}
-        {{ template "addproduct_cost" . }}
+        {{ template "addproduct_cost" . }}{{ template "addproduct_tax" . }}
         {{ template "addproduct_below_cost" . }}
       </div>
     </div>
@@ -149,7 +149,7 @@
       <div class="form-grid">
         {{ template "addproduct_price" . }}
         {{ template "addproduct_wholesale" . }}
-        {{ template "addproduct_cost" . }}
+        {{ template "addproduct_cost" . }}{{ template "addproduct_tax" . }}
         {{ template "addproduct_below_cost" . }}
         {{ template "addproduct_stock" . }}
         {{ template "addproduct_reorder" . }}
@@ -330,6 +330,14 @@
           {{ with index .Errors "wholesalePrice" }}<div class="error-msg" id="wholesalePrice-error">{{ . }}</div>{{ end }}
         </div>
 {{ end }}
+{{ define "product_tax_options" }}{{ range . }}<option value="{{ .ID }}" data-rate="{{ .InPrice }}"{{ if .Selected }} selected{{ end }}>{{ .Label }}</option>{{ end }}{{ end }}
+{{ define "addproduct_tax" }}{{ if .ProductTaxes }}
+        <div class="form-group">
+          <label for="taxCategory">{{ .Account.Tax.Label }}</label>
+          <select id="taxCategory" name="taxCategory"{{ if index .Errors "tax" }} aria-invalid="true" aria-describedby="tax-error"{{ end }}>{{ template "product_tax_options" .ProductTaxes }}</select>
+          {{ with index .Errors "tax" }}<div class="error-msg" id="tax-error">{{ . }}</div>{{ end }}
+        </div>
+{{ end }}{{ end }}
 {{ define "addproduct_cost" }}
         <div class="form-group">
           <label for="cost">Cost ({{ currencySign }})</label>

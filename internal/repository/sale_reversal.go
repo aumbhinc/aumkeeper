@@ -7,7 +7,6 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"math/big"
 	"sort"
 	"strings"
 	"time"
@@ -28,52 +27,7 @@ type reversibleItem struct {
 	id, product, quantity, pack, reversed int
 	net                                   int64
 	unitCost                              *int64
-}
-
-// allocatedCents assigns the cumulative fraction of a nonnegative amount,
-// rounded down. Differences of successive allocations recover every cent.
-func allocatedCents(amount, numerator, denominator int64) int64 {
-	if denominator == 0 {
-		return 0
-	}
-	var result big.Int
-	result.Mul(big.NewInt(amount), big.NewInt(numerator))
-	return result.Quo(&result, big.NewInt(denominator)).Int64()
-}
-
-// saleShares divides a sale's money among its lines and units, for refunds
-// and for the reports that must agree with them. Added tax is refunded
-// beside the net, each share on its own. When prices include the tax the
-// customer gets back exactly their share of the price, and the tax is found
-// inside it, so a Rs 100 item is refunded as Rs 100.00 and not a paisa less.
-type saleShares struct {
-	base int64 // what is shared out: the net, or the whole total when tax is inside
-	tax  int64 // the tax inside base; 0 when tax was added
-}
-
-func newSaleShares(net, tax int64, inclusive bool) saleShares {
-	if inclusive {
-		return saleShares{base: net + tax, tax: tax}
-	}
-	return saleShares{base: net}
-}
-
-// line is where a line starts and ends in base, from the running total of
-// line amounts before and after it.
-func (s saleShares) line(before, after, subtotal int64) (from, to int64) {
-	return allocatedCents(s.base, before, subtotal), allocatedCents(s.base, after, subtotal)
-}
-
-// units is the part of base that units before..after of a line's qty take.
-func units(from, to, before, after, qty int64) (int64, int64) {
-	return from + allocatedCents(to-from, before, qty), from + allocatedCents(to-from, after, qty)
-}
-
-// taxIn is the tax inside the stretch from..to of base. It is a difference
-// of running totals, so the parts always add up to the whole tax, and it is
-// never more than the stretch.
-func (s saleShares) taxIn(from, to int64) int64 {
-	return allocatedCents(s.tax, to, s.base) - allocatedCents(s.tax, from, s.base)
+	sold                                  domain.TaxedLine
 }
 
 func (r *orderRepository) ReverseSale(ctx context.Context, workspaceID, orderID int, actor domain.User, request domain.SaleReversal) (domain.SaleReversal, error) {
@@ -156,16 +110,17 @@ func (r *orderRepository) ReverseSale(ctx context.Context, workspaceID, orderID 
 	}
 
 	rows, err := tx.Query(ctx, `
-		SELECT i.id, i.product_id, i.quantity, i.pack_units, (i.line_total*100)::bigint,
-		       (i.unit_cost_snapshot*100)::bigint,
-		       COALESCE((SELECT sum(ri.quantity) FROM sale_reversal_items ri WHERE ri.item_id = i.id), 0)::int
-		FROM order_items i WHERE i.order_id = $1 ORDER BY i.id`, orderID)
+		SELECT oi.id, oi.product_id, oi.quantity, oi.pack_units, (oi.line_total*100)::bigint,
+		       (oi.unit_cost_snapshot*100)::bigint,
+		       COALESCE((SELECT sum(ri.quantity) FROM sale_reversal_items ri WHERE ri.item_id = oi.id), 0)::int, `+soldColumns+`
+		FROM order_items oi WHERE oi.order_id = $1 ORDER BY oi.id`, orderID)
 	if err != nil {
 		return domain.SaleReversal{}, err
 	}
 	items, err := pgx.CollectRows(rows, func(row pgx.CollectableRow) (reversibleItem, error) {
 		var item reversibleItem
-		err := row.Scan(&item.id, &item.product, &item.quantity, &item.pack, &item.net, &item.unitCost, &item.reversed)
+		err := row.Scan(append([]any{&item.id, &item.product, &item.quantity, &item.pack, &item.net, &item.unitCost, &item.reversed}, soldDest(&item.sold)...)...)
+		item.sold.Total = item.net
 		return item, err
 	})
 	if err != nil {
@@ -184,11 +139,20 @@ func (r *orderRepository) ReverseSale(ctx context.Context, workspaceID, orderID 
 		}
 	}
 	request.NetCents, request.TaxCents = 0, 0
-	shares := newSaleShares(net, tax, inclusive)
+	sold := make([]domain.TaxedLine, len(items))
+	for i, item := range items {
+		sold[i] = item.sold
+	}
+	// Each line gives back its own net and tax, as they were when it sold.
+	shares, ok := domain.ShareSale(sold, net, tax, inclusive)
+	if !ok {
+		return domain.SaleReversal{}, ErrInvalidReversal
+	}
+	type returned struct{ net, tax int64 }
+	gaveBack := make(map[int]returned, len(request.Items))
 	var totalLineNet, knownCost int64
 	selected := 0
-	for _, item := range items {
-		previous := totalLineNet
+	for i, item := range items {
 		totalLineNet += item.net
 		if item.unitCost != nil {
 			knownCost += *item.unitCost * int64(item.quantity) * int64(item.pack)
@@ -201,16 +165,10 @@ func (r *orderRepository) ReverseSale(ctx context.Context, workspaceID, orderID 
 			return domain.SaleReversal{}, ErrInvalidReversal
 		}
 		selected++
-		before, after, qty := int64(item.reversed), int64(item.reversed+selection.Quantity), int64(item.quantity)
-		from, to := shares.line(previous, totalLineNet, subtotal)
-		from, to = units(from, to, before, after, qty)
-		inside := shares.taxIn(from, to)
-		request.NetCents += to - from - inside
-		request.TaxCents += inside
-		if !inclusive {
-			taxShare := allocatedCents(tax, totalLineNet, subtotal) - allocatedCents(tax, previous, subtotal)
-			request.TaxCents += allocatedCents(taxShare, after, qty) - allocatedCents(taxShare, before, qty)
-		}
+		lineNet, lineTax := shares[i].Units(int64(item.reversed), int64(item.reversed+selection.Quantity), int64(item.quantity))
+		gaveBack[item.id] = returned{lineNet, lineTax}
+		request.NetCents += lineNet
+		request.TaxCents += lineTax
 	}
 	if selected == 0 || selected != len(request.Items) || totalLineNet != subtotal ||
 		(subtotal == 0 && net+tax != 0) {
@@ -275,8 +233,8 @@ func (r *orderRepository) ReverseSale(ctx context.Context, workspaceID, orderID 
 			}
 		}
 		if _, err := tx.Exec(ctx, `
-			INSERT INTO sale_reversal_items (reversal_id, item_id, quantity, restocked, cost_cents)
-			VALUES ($1,$2,$3,$4,$5)`, request.ID, item.id, selection.Quantity, selection.Restock, cost); err != nil {
+			INSERT INTO sale_reversal_items (reversal_id, item_id, quantity, restocked, cost_cents, net_cents, tax_cents)
+			VALUES ($1,$2,$3,$4,$5,$6,$7)`, request.ID, item.id, selection.Quantity, selection.Restock, cost, gaveBack[item.id].net, gaveBack[item.id].tax); err != nil {
 			return domain.SaleReversal{}, err
 		}
 	}

@@ -28,6 +28,8 @@ type ProductsHandler struct {
 	ProductService *services.ProductService // nil when no database is configured
 	// Online is the online store's database; nil hides it on product pages.
 	Online repository.CommerceDB
+	// TaxCategories lists the business's tax categories; nil offers none.
+	TaxCategories TaxCategoryLister
 }
 
 func NewProductsHandler(r *render.Renderer, svc *services.ProductService) *ProductsHandler {
@@ -309,7 +311,7 @@ func productRows(r *http.Request, products []domain.Product) ([]render.ProductRo
 			ImageURL: productImageURL(p), ThumbURL: productThumbURL(p), Initial: initial(p.Name),
 		}
 		if p.Price > 0 && p.Cost > 0 {
-			row.Margin, row.HasMargin = margin(keptPrice(r, p.Price), p.Cost)
+			row.Margin, row.HasMargin = margin(keptPrice(r, p.Price, p.Tax), p.Cost)
 		}
 		switch {
 		case p.StockQuantity <= 0:

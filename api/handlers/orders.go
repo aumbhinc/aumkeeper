@@ -875,6 +875,8 @@ func orderRow(o domain.Order) render.OrderRow {
 		TaxInclusive:  o.TaxInclusive,
 	}
 	row.Breakdown = row.ItemDiscounts > 0 || row.Discount > 0 || row.TaxRemoved > 0 || (row.Tax > 0 && !row.TaxInclusive)
+	row.TaxAdded, row.TaxNotes = o.TaxLines()
+	row.Breakdown = row.Breakdown || o.HasTaxCategories()
 	if o.InvoiceID != 0 {
 		row.InvoiceID = o.InvoiceID
 		row.InvoiceCode = domain.Invoice{Number: o.InvoiceNumber}.Code()
@@ -892,7 +894,11 @@ func orderRow(o domain.Order) render.OrderRow {
 // script: cents for prices so the page prices exactly as the server does.
 //
 //	{"p":1299,"w":1050,"t":[[10,1150]],"c":["0490…"],
+//	 "x":{"k":"taxable","r":5000},
 //	 "k":[{"id":4,"n":"Case of 24","u":24,"p":2800,"w":null,"t":[],"c":["…"],"s":"COLA-24"}]}
+//
+// x is there only for a product in a tax category (#1536): its kind, and its
+// rate in thousandths of a percent.
 //
 // It also returns the codes (for search) and the active packs' names.
 func sellJSON(p domain.Product) (string, string, string) {
@@ -921,13 +927,21 @@ func sellJSON(p domain.Product) (string, string, string) {
 		Codes []string `json:"c"`
 		SKU   string   `json:"s"`
 	}
+	type lineTax struct {
+		Kind  string `json:"k"`
+		Milli int64  `json:"r"`
+	}
 	out := struct {
 		Price int64    `json:"p"`
 		W     *int64   `json:"w"`
 		Tiers []tier   `json:"t"`
 		Codes []string `json:"c"`
+		Tax   *lineTax `json:"x,omitempty"`
 		Packs []pack   `json:"k"`
 	}{Price: domain.Cents(p.Price), W: cents(p.WholesalePrice), Tiers: tiers(p.Tiers), Codes: append([]string{}, p.Barcodes...), Packs: []pack{}}
+	if p.Tax != nil {
+		out.Tax = &lineTax{Kind: p.Tax.Kind, Milli: int64(math.Round(p.Tax.Rate * 1000))}
+	}
 	codes := append([]string{}, p.Barcodes...)
 	var names []string
 	for _, pk := range p.Packs {

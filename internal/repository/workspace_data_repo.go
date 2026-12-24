@@ -53,7 +53,16 @@ func ExportWorkspace(ctx context.Context, r *Repositories, workspaceID int, acce
 		return ErrExportRunning
 	}
 
+	// A business that never made a tax category gets the files it always had.
+	var categories bool
+	if err := tx.QueryRow(ctx, `SELECT EXISTS (SELECT 1 FROM tax_categories WHERE workspace_id = $1)`, workspaceID).Scan(&categories); err != nil {
+		return fmt.Errorf("export tax categories: %w", err)
+	}
+
 	for _, q := range exportQueries {
+		if q.name == "tax_categories" && !categories {
+			continue
+		}
 		// Asked before the file starts, since the header can't change once
 		// rows are sent. The snapshot makes the answer hold for the rows.
 		for _, extra := range exportExtras[q.name] {
@@ -64,6 +73,11 @@ func ExportWorkspace(ctx context.Context, r *Repositories, workspaceID int, acce
 			}
 			if used {
 				q = q.withExtra(extra.column)
+			}
+		}
+		if categories {
+			for _, column := range categoryColumns[q.name] {
+				q = q.withExtra(column)
 			}
 		}
 		sql, header, ok := q.statement(access)

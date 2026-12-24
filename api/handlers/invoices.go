@@ -339,7 +339,8 @@ func invoiceRow(inv domain.Invoice, today time.Time) render.InvoiceRow {
 	if inv.Tax.Number != "" {
 		row.SellerNumber, row.SellerNumberLabel = inv.Tax.Number, inv.Tax.NumberLabel
 	}
-	row.Breakdown = row.ItemDiscounts > 0 || row.Discount > 0 || row.TaxRemoved > 0 || (row.Tax > 0 && !row.TaxInclusive)
+	row.Breakdown = row.ItemDiscounts > 0 || row.Discount > 0 || row.TaxRemoved > 0 || (row.Tax > 0 && !row.TaxInclusive) || o.HasTaxCategories()
+	row.TaxAdded, row.TaxNotes = o.TaxLines()
 	return row
 }
 

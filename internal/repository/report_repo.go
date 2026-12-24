@@ -173,28 +173,42 @@ func (r *reportRepository) Executive(ctx context.Context, ws int, from, to, toda
 	return s, nil
 }
 
-// Allocate the same whole-order discount across lines that the refund path
-// uses. A partial refund takes the difference between cumulative quantities
-// before and after the return. Earlier refunds still count toward rounding
-// when only a later reversal is in the report range. For prices that include
-// tax the whole total is shared out and the tax inside each part taken off,
-// as saleShares does. DIV drops the fraction exactly, as Go's big.Int does; "tax" is 0 for added tax, whose base is the net alone.
-const topProductsSQL = `
-	WITH orders_in_scope AS (
-		SELECT o.id, o.order_date, o.subtotal,
+// lineSharesSQL divides each order in the CTE orders_in_scope among its lines
+// (the CTE "lines"), as a refund divides it. Lines taxed alike form a group,
+// and lo to hi is a line's stretch of the group's base: its net sales, or the
+// whole price when prices include tax, with "tax" then the tax inside the
+// base. Lines keep their own shares (#1536). Those of an order from before
+// that share the whole order by running totals; DIV drops the fraction
+// exactly, as domain.AllocateCents does.
+const lineSharesSQL = `
+	orders_in_scope AS (
+		SELECT o.id, o.order_date, o.subtotal, o.tax_inclusive,
 		       (CASE WHEN o.tax_inclusive THEN o.total ELSE o.total - o.tax END) * 100 AS base,
 		       (CASE WHEN o.tax_inclusive THEN o.tax ELSE 0 END) * 100 AS tax
 		FROM orders o WHERE o.workspace_id = $1 AND o.status = 'fulfilled'
 		  AND (o.order_date BETWEEN $2 AND $3 OR EXISTS (
 		    SELECT 1 FROM sale_reversals r WHERE r.order_id = o.id AND r.reversal_date BETWEEN $2 AND $3
 		  ))
-	), lines AS (
-		SELECT i.id, i.product_id, i.name, i.quantity, o.order_date, o.base, o.tax,
-		       COALESCE(DIV(o.base * SUM(i.line_total) OVER (PARTITION BY o.id ORDER BY i.id), NULLIF(o.subtotal, 0)), 0) AS hi,
-		       COALESCE(DIV(o.base * (SUM(i.line_total) OVER (PARTITION BY o.id ORDER BY i.id) - i.line_total),
-		                    NULLIF(o.subtotal, 0)), 0) AS lo
+	), line_shares AS (
+		SELECT i.id, i.product_id, i.name, i.quantity, i.pack_units, i.unit_cost_snapshot, i.order_id, i.tax_kind, i.tax_rate, o.order_date, o.tax,
+		       CASE WHEN i.net_cents IS NOT NULL THEN i.net_cents + CASE WHEN o.tax_inclusive THEN i.tax_cents ELSE 0 END
+		            ELSE COALESCE(DIV(o.base * SUM(i.line_total) OVER sold, NULLIF(o.subtotal, 0)), 0)
+		               - COALESCE(DIV(o.base * (SUM(i.line_total) OVER sold - i.line_total), NULLIF(o.subtotal, 0)), 0) END AS share,
+		       CASE WHEN o.tax_inclusive THEN i.tax_cents ELSE 0 END AS inside
 		FROM orders_in_scope o JOIN order_items i ON i.order_id = o.id
-	), returns AS (
+		WINDOW sold AS (PARTITION BY o.id ORDER BY i.id)
+	), lines AS (
+		SELECT id, product_id, name, quantity, pack_units, unit_cost_snapshot, order_date,
+		       SUM(share) OVER alike AS base, COALESCE(SUM(inside) OVER alike, tax) AS tax,
+		       SUM(share) OVER (alike ORDER BY id) - share AS lo, SUM(share) OVER (alike ORDER BY id) AS hi
+		FROM line_shares WINDOW alike AS (PARTITION BY order_id, tax_kind, tax_rate)
+	)`
+
+// A partial refund takes the difference between cumulative quantities before
+// and after the return. Earlier refunds still count toward rounding when only
+// a later reversal is in the report range.
+const topProductsSQL = `
+	WITH ` + lineSharesSQL + `, returns AS (
 		SELECT i.product_id, i.name, r.reversal_date, -ri.quantity AS units, i.quantity,
 		       i.base, i.tax, i.lo, i.hi - i.lo AS share, SUM(ri.quantity) OVER (PARTITION BY i.id ORDER BY r.id) AS returned
 		FROM lines i JOIN sale_reversal_items ri ON ri.item_id = i.id

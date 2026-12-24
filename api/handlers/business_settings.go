@@ -37,6 +37,7 @@ const (
 //	POST /settings/business/access       let an admin or accountant change them (owners)
 //	GET  /settings/business/summary      a page to print; ?download=1 saves it
 //	GET  /settings/business/summary.csv  the same as a spreadsheet
+//	GET, POST /settings/business/tax-categories  products taxed differently
 //
 // Every one is for an owner or an admin an owner has allowed, and an
 // accountant may read them. The role and permission are read from the
@@ -69,6 +70,8 @@ func (h *BusinessSettingsHandler) ServeHTTP(w http.ResponseWriter, r *http.Reque
 	}
 	p := &settingsPage{h: h, r: r, acct: acct, saved: saved, form: services.InputFrom(saved)}
 	switch r.URL.Path {
+	case TaxCategoriesPath:
+		p.categories(w)
 	case BusinessSettingsPath + "/preview":
 		p.preview(w)
 	case BusinessSettingsPath + "/access":
@@ -300,6 +303,15 @@ func (p *settingsPage) describe(history int) {
 		render.Fact{Label: "Financial year starts", Value: s.YearStart()},
 		render.Fact{Label: "Country and currency", Value: country + ", " + cur.Name + " (" + cur.Code + ")"},
 		render.Fact{Label: "Time zone", Value: loc.String()})
+	categories, err := p.h.finance.TaxCategories(p.r.Context(), p.acct.Workspace.ID)
+	if err != nil {
+		log.Println("❌ business settings tax categories:", err)
+	}
+	for _, c := range categories {
+		if c.Active {
+			v.Facts = append(v.Facts, render.Fact{Label: "Tax category: " + c.Name, Value: c.Tax().Treatment() + ", " + countOf(c.Products, "product")})
+		}
+	}
 	changes, err := p.h.finance.History(p.r.Context(), p.acct.Workspace.ID, history)
 	if err != nil {
 		log.Println("❌ business settings history:", err)
@@ -335,6 +347,8 @@ func settingLabel(field string, tax currency.Tax) string {
 		return "Financial year starts"
 	case domain.FieldAllowedAdmin:
 		return "Can change these settings"
+	case domain.FieldTaxCategory:
+		return "Tax category"
 	case domain.FieldConfirmed:
 		return "Settings confirmed, no change"
 	}
@@ -352,7 +366,7 @@ func settingWords(field, value string) string {
 		}
 	case field == domain.FieldTaxName && value == "":
 		return "the usual name"
-	case field == domain.FieldTaxNumber && value == "":
+	case (field == domain.FieldTaxNumber || field == domain.FieldTaxCategory) && value == "":
 		return "none"
 	}
 	if words, ok := map[string]string{

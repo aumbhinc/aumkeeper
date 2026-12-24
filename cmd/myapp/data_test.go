@@ -758,7 +758,7 @@ func TestEveryBusinessTableIsExportedOrOmitted(t *testing.T) {
 func checkExportCurrencies(t *testing.T, ctx context.Context, pool *pgxpool.Pool) {
 	t.Helper()
 	notMoney := map[string]bool{
-		"orders.tax_rate": true, "workspaces.sales_tax_rate": true,
+		"orders.tax_rate": true, "workspaces.sales_tax_rate": true, "tax_categories.rate": true, "order_items.tax_rate": true,
 		"payroll_lines.regular_hours": true, "payroll_lines.overtime_hours": true,
 		"task_reviews.overall": true, "improvement_plans.baseline_rating": true,
 	}

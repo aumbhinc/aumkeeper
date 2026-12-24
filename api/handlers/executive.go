@@ -24,6 +24,14 @@ type ExecutiveHandler struct {
 	accountantExport bool
 	// targets shows the owner's targets against the real figures (#465).
 	targets *services.TargetService
+	// taxCategories says whether to link the tax by rate (#1536).
+	taxCategories TaxCategoryLister
+}
+
+// WithTaxCategories links the tax by rate for a business that has any.
+func (h *ExecutiveHandler) WithTaxCategories(l TaxCategoryLister) *ExecutiveHandler {
+	h.taxCategories = l
+	return h
 }
 
 // WithTargets shows targets and their progress on the report.
@@ -107,6 +115,13 @@ func (h *ExecutiveHandler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			}
 			if acct, ok := AccountFrom(r.Context()); ok && h.accountantExport && acct.CanSeeBooks() {
 				view.AccountantExport = true
+			}
+			if h.taxCategories != nil {
+				categories, err := h.taxCategories(r.Context(), workspaceID(r))
+				if err != nil {
+					log.Println("❌ Executive tax categories:", err)
+				}
+				view.TaxByRate = len(categories) > 0
 			}
 		}
 	}
