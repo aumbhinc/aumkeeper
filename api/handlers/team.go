@@ -28,6 +28,7 @@ var (
 		"member":    "That person already belongs to a workspace.",
 		"forbidden": "Only owners and admins can invite or remove people.",
 		"owneronly": "Only the owner can invite or cancel admins.",
+		"justsent":  "That invitation was just sent, or is being sent now, so it wasn't sent twice. To send it again, wait a minute.",
 		"limit":     "You have too many pending invitations. Cancel some first.",
 		"mail":      "We could not send the invitation email. Please try again in a few minutes.",
 		"notfound":  "That invitation no longer exists.",
@@ -181,6 +182,8 @@ func (h *TeamHandler) invite(w http.ResponseWriter, r *http.Request) {
 		h.back(w, r, "", "owneronly", email, "")
 	case errors.Is(err, services.ErrAlreadyMember):
 		h.back(w, r, "", "member", email, role)
+	case errors.Is(err, services.ErrInviteJustSent):
+		h.back(w, r, "", "justsent", "", "")
 	case errors.Is(err, services.ErrTooManyInvites):
 		h.back(w, r, "", "limit", email, role)
 	case errors.Is(err, services.ErrMailUnavailable):

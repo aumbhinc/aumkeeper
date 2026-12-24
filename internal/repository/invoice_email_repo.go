@@ -2,8 +2,11 @@ package repository
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"time"
+
+	"github.com/jackc/pgx/v5"
 
 	"aumkeeper/internal/invoicemail"
 )
@@ -16,13 +19,40 @@ func NewInvoiceEmailStore(r *Repositories) *InvoiceEmailStore { return &InvoiceE
 
 var _ invoicemail.Store = (*InvoiceEmailStore)(nil)
 
-func (s *InvoiceEmailStore) Record(ctx context.Context, e invoicemail.Sent) error {
-	_, err := s.repos.DB.Exec(ctx, `
-		INSERT INTO invoice_emails (workspace_id, invoice_id, kind, to_email, sent_by, sent_at)
-		SELECT $1, i.id, $3, $4, $5, $6 FROM invoices i WHERE i.id = $2 AND i.workspace_id = $1`,
-		e.WorkspaceID, e.InvoiceID, e.Kind, e.To, e.SentBy, e.SentAt)
+func (s *InvoiceEmailStore) Claim(ctx context.Context, e invoicemail.Sent) (int64, bool, error) {
+	tx, err := s.repos.DB.Begin(ctx)
 	if err != nil {
-		return fmt.Errorf("record invoice email: %w", err)
+		return 0, false, fmt.Errorf("claim invoice email: %w", err)
+	}
+	defer tx.Rollback(ctx)
+	// Two taps at once are checked one after the other.
+	if _, err := tx.Exec(ctx, `SELECT pg_advisory_xact_lock(hashtextextended('invoice_email:' || $1::bigint::text, 0))`, e.InvoiceID); err != nil {
+		return 0, false, fmt.Errorf("claim invoice email: %w", err)
+	}
+	var id int64
+	err = tx.QueryRow(ctx, `
+		INSERT INTO invoice_emails (workspace_id, invoice_id, kind, to_email, sent_by, sent_at)
+		SELECT $1, i.id, $3, $4, $5, $6 FROM invoices i
+		WHERE i.id = $2 AND i.workspace_id = $1 AND NOT EXISTS (
+			SELECT 1 FROM invoice_emails e
+			WHERE e.workspace_id = $1 AND e.invoice_id = i.id AND e.kind = $3 AND e.sent_at > $7)
+		RETURNING id`,
+		e.WorkspaceID, e.InvoiceID, e.Kind, e.To, e.SentBy, e.SentAt, e.SentAt.Add(-invoicemail.RepeatWindow)).Scan(&id)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return 0, false, nil
+	}
+	if err != nil {
+		return 0, false, fmt.Errorf("claim invoice email: %w", err)
+	}
+	if err := tx.Commit(ctx); err != nil {
+		return 0, false, fmt.Errorf("claim invoice email: %w", err)
+	}
+	return id, true, nil
+}
+
+func (s *InvoiceEmailStore) Release(ctx context.Context, workspaceID int, id int64) error {
+	if _, err := s.repos.DB.Exec(ctx, `DELETE FROM invoice_emails WHERE workspace_id = $1 AND id = $2`, workspaceID, id); err != nil {
+		return fmt.Errorf("release invoice email: %w", err)
 	}
 	return nil
 }

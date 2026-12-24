@@ -31,6 +31,10 @@ var autoSchedule = []struct {
 	Kind string
 }{{1, KindAuto1}, {7, KindAuto7}}
 
+// RepeatWindow is how long the same manual email for an invoice counts as a
+// double tap or a retry, and isn't sent again (#1519).
+const RepeatWindow = time.Minute
+
 // MaxMessage is the longest personal note allowed on a manual send.
 const MaxMessage = 1000
 
@@ -47,6 +51,8 @@ var (
 	ErrRateLimit = errors.New("too many invoice emails in the last hour; please try again later")
 	// ErrMessageTooLong: the personal note is over MaxMessage characters.
 	ErrMessageTooLong = fmt.Errorf("keep the note under %d characters", MaxMessage)
+	// ErrJustSent: the same email went out, or began to, within RepeatWindow.
+	ErrJustSent = errors.New("this email was just sent")
 	// ErrNotFound: no such invoice in the workspace.
 	ErrNotFound = errors.New("invoice not found")
 )
@@ -70,7 +76,11 @@ type Workspace struct {
 
 // Store logs sends and keeps automatic reminders to once each.
 type Store interface {
-	Record(ctx context.Context, s Sent) error
+	// Claim logs a manual email before it's sent. ok is false when the same
+	// kind was logged for the invoice within RepeatWindow.
+	Claim(ctx context.Context, s Sent) (id int64, ok bool, err error)
+	// Release forgets a claim whose send failed, so it can be sent again.
+	Release(ctx context.Context, workspaceID int, id int64) error
 	// ClaimAuto records an automatic reminder before it's sent; false if
 	// it was already sent (by this or another machine).
 	ClaimAuto(ctx context.Context, workspaceID, invoiceID int, kind, to string) (bool, error)
@@ -146,16 +156,27 @@ func (m *Mailer) Send(ctx context.Context, req Request) (string, error) {
 	if err != nil {
 		return "", err
 	}
+	// From here the email and its record finish together, even if the
+	// browser has gone: otherwise the page says "Not emailed yet" about an
+	// invoice the customer has, and the owner sends it twice.
+	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), mail.DefaultSendTimeout+10*time.Second)
+	defer cancel()
+	id, ok, err := m.Store.Claim(ctx, Sent{WorkspaceID: req.WorkspaceID, InvoiceID: inv.ID, Kind: kind,
+		To: msg.To, SentBy: req.SentBy, SentAt: m.now()})
+	if err != nil {
+		return "", err
+	}
+	if !ok {
+		return "", ErrJustSent
+	}
 	if err := m.Mail.Send(ctx, msg); err != nil {
+		if rerr := m.Store.Release(ctx, req.WorkspaceID, id); rerr != nil {
+			log.Printf("❌ release invoice email %d: %v", inv.ID, rerr)
+		}
 		if errors.Is(err, mail.ErrNotConfigured) {
 			return "", ErrMailOff
 		}
 		return "", err
-	}
-	if err := m.Store.Record(ctx, Sent{WorkspaceID: req.WorkspaceID, InvoiceID: inv.ID, Kind: kind,
-		To: msg.To, SentBy: req.SentBy, SentAt: m.now()}); err != nil {
-		// The email went out; only the log line is missing.
-		log.Printf("❌ log invoice email %d: %v", inv.ID, err)
 	}
 	return msg.To, nil
 }
