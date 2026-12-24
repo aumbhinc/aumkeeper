@@ -116,6 +116,52 @@ func TestAddStaffWithOnlyAName(t *testing.T) {
 		t.Error("a finished record should leave the to do list")
 	}
 
+	// Older releases saved "monthly" for people with no wage. The edit page
+	// doesn't offer that as chosen, so a wage can't be saved as monthly pay
+	// unless someone picks it.
+	old := added(do(owner, http.MethodPost, "/addstaff", url.Values{"firstName": {"Old"}}))
+	oldEdit := fmt.Sprintf("/staffs/%d/edit", old)
+	if _, err := pool.Exec(ctx, "UPDATE staff SET wage = 0, payment_frequency = 'monthly' WHERE id = $1", old); err != nil {
+		t.Fatal(err)
+	}
+	page = do(owner, http.MethodGet, oldEdit, nil).Body.String()
+	_, page, _ = strings.Cut(page, `<select id="paymentFrequency"`)
+	page, _, _ = strings.Cut(page, "</select>")
+	if !strings.Contains(page, `value="monthly"`) || strings.Contains(page, "selected") {
+		t.Errorf("no wage: a frequency is already chosen: %s", page)
+	}
+	pay := func() (wage float64, freq string) {
+		t.Helper()
+		if err := pool.QueryRow(ctx, "SELECT wage::float8, payment_frequency FROM staff WHERE id = $1", old).Scan(&wage, &freq); err != nil {
+			t.Fatal(err)
+		}
+		return wage, freq
+	}
+	// What that page sends when only the wage is filled in.
+	oldForm := url.Values{"firstName": {"Old"}, "wage": {"18.50"}, "paymentFrequency": {""}}
+	if rec := do(owner, http.MethodPost, oldEdit, oldForm); rec.Code != http.StatusUnprocessableEntity || !strings.Contains(rec.Body.String(), "Choose how this wage is paid") {
+		t.Errorf("wage on an old record without a frequency: %d", rec.Code)
+	}
+	if wage, _ := pay(); wage != 0 {
+		t.Errorf("a refused wage was saved: %v", wage)
+	}
+	oldForm.Set("paymentFrequency", "hourly")
+	if loc := do(owner, http.MethodPost, oldEdit, oldForm).Header().Get("Location"); loc != "/staffs?msg=updated" {
+		t.Errorf("wage with a frequency: %q", loc)
+	}
+	if wage, freq := pay(); wage != 18.5 || freq != "hourly" {
+		t.Errorf("saved %v %q", wage, freq)
+	}
+	// A frequency saved with a wage is still shown.
+	if page := do(owner, http.MethodGet, oldEdit, nil).Body.String(); !strings.Contains(page, `value="hourly" selected`) {
+		t.Error("a chosen frequency should show as selected")
+	}
+
+	// A name with a hidden character gets a message, not a server error.
+	if rec := do(owner, http.MethodPost, "/addstaff", url.Values{"firstName": {"Ma\x00ria"}}); rec.Code != http.StatusUnprocessableEntity || !strings.Contains(rec.Body.String(), "hidden characters") {
+		t.Errorf("NUL in a name: %d", rec.Code)
+	}
+
 	// Two people still can't share a real email.
 	if rec := do(owner, http.MethodPost, "/addstaff", url.Values{"firstName": {"Mia"}, "email": {"maria@example.com"}}); !strings.Contains(rec.Body.String(), "already exists") {
 		t.Errorf("duplicate email: %d", rec.Code)
