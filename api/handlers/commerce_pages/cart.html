@@ -53,6 +53,8 @@
 <script>
 // A changed quantity saves itself, so checkout always matches the screen.
 var cart = document.getElementById("cart");
+// Tells the store page that what was picked there is in the cart (#1457).
+if (cart) try { sessionStorage.setItem("aum-picks-taken", "1"); } catch (_) {}
 // Safari before 16 has no requestSubmit: press the hidden Update cart button.
 if (cart) cart.addEventListener("change", function () {
     if (cart.requestSubmit) cart.requestSubmit();
