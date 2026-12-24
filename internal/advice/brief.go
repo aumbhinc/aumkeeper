@@ -24,6 +24,15 @@ type Totals struct {
 	// Traded is set when the whole period had a sale, also after the time
 	// of day a running day is cut off at.
 	Traded bool
+	// OpenCents are orders placed and not handed over yet. They are part of
+	// a running day's sales, on every day it is set against, because an
+	// earlier day's orders have since been handed over.
+	OpenCents int64
+	// LongShifts were left out of StaffMinutes: over 16 hours is a
+	// forgotten clock-out.
+	LongShifts int
+	// Whole is set when the business was already selling when the period began.
+	Whole bool
 }
 
 // Change is one line of the brief: a figure against what is usual.
@@ -42,14 +51,17 @@ type Tomorrow struct {
 	TasksDue      int
 	InvoicesDue   int
 	InvoicesCents int64
-	PickupsOpen   int // online orders not yet handed over
+	PickupsOpen   int // online orders still to get ready
 	ShiftsPlanned int
 	UsesSchedule  bool  // shifts were planned in the last four weeks
 	UsualCents    int64 // average sales on that weekday
 	UsualDays     int   // how many of the last four had sales
 }
 
-const paymentsLabel = "Payments received"
+const (
+	paymentsLabel = "Payments received"
+	hoursLabel    = "Hours worked"
+)
 
 // minUsualDays is how many of the last four same weekdays need sales
 // before a day is compared with them.
@@ -66,6 +78,9 @@ func CompareDay(now Totals, before []Totals, money func(int64) string, scale int
 		}
 	}
 	out := compare(now, usable, len(usable) >= minUsualDays, money, scale)
+	if now.OpenCents != 0 {
+		out[0].Note = "Includes " + money(now.OpenCents) + " ordered and not handed over yet."
+	}
 	for i := range out {
 		if out[i].Label == paymentsLabel && out[i].Usual != "" {
 			// Payments carry a date but no time, so a day still running
@@ -78,7 +93,7 @@ func CompareDay(now Totals, before []Totals, money func(int64) string, scale int
 
 // ComparePeriods sets a whole period against the one before it.
 func ComparePeriods(now, before Totals, money func(int64) string, scale int64) []Change {
-	return compare(now, []Totals{before}, before.Traded, money, scale)
+	return compare(now, []Totals{before}, before.Traded && before.Whole, money, scale)
 }
 
 // NoComparison is why nothing in cs has an earlier figure, or "" when
@@ -92,7 +107,7 @@ func NoComparison(cs []Change, span Span) string {
 	if span == Day {
 		return fmt.Sprintf("There is no comparison yet: at least %d of the last 4 same weekdays need sales first.", minUsualDays)
 	}
-	return "There is no comparison yet: nothing was sold in the period before."
+	return "There is no comparison yet: it needs a whole earlier period with sales."
 }
 
 func compare(now Totals, before []Totals, enough bool, money func(int64) string, scale int64) []Change {
@@ -141,9 +156,12 @@ func compare(now Totals, before []Totals, enough bool, money func(int64) string,
 	// Money received and hours worked are facts, not good or bad news.
 	for _, c := range []Change{
 		line(paymentsLabel, true, 1000*max(scale, 1), money, func(t Totals) (int64, bool) { return t.CollectedCents, true }),
-		line("Hours worked", true, 60, func(m int64) string { return fmt.Sprintf("%.1f", float64(m)/60) }, func(t Totals) (int64, bool) { return t.StaffMinutes, true }),
+		line(hoursLabel, true, 60, func(m int64) string { return fmt.Sprintf("%.1f", float64(m)/60) }, func(t Totals) (int64, bool) { return t.StaffMinutes, true }),
 	} {
 		c.State = ""
+		if c.Label == hoursLabel && now.LongShifts > 0 {
+			c.Note = "Leaves out shifts of more than 16 hours, which look like a forgotten clock-out."
+		}
 		out = append(out, c)
 	}
 	return out

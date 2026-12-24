@@ -141,7 +141,7 @@ func TestOwnerAdviceInBrowser(t *testing.T) {
 		t.Errorf("an answered recommendation is still listed:\n%s", text)
 	}
 	shot("answered")
-	if text, _ = open("/brief?span=week", 390); !strings.Contains(text, "nothing was sold in the period before") || !strings.Contains(text, "For tomorrow") {
+	if text, _ = open("/brief?span=week", 390); !strings.Contains(text, "it needs a whole earlier period with sales") || !strings.Contains(text, "For tomorrow") {
 		t.Errorf("/brief: %s", text)
 	}
 	shot("brief-week")

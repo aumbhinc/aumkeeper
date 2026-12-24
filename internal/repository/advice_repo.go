@@ -68,16 +68,18 @@ const saleLines = `
 		                               / NULLIF(o.subtotal, 0)), 0) AS net_cents
 		FROM scope o JOIN order_items i ON i.order_id = o.id
 	), back AS (
-		SELECT l.*, r.reversal_date, r.created_at AS returned_at, ri.quantity AS qty, ri.cost_cents AS back_cost,
+		SELECT l.*, ri.restocked, r.reversal_date, r.created_at AS returned_at, ri.quantity AS qty, ri.cost_cents AS back_cost,
 		       SUM(ri.quantity) OVER (PARTITION BY l.id ORDER BY r.id) AS returned
 		FROM line l JOIN sale_reversal_items ri ON ri.item_id = l.id
 		JOIN sale_reversals r ON r.id = ri.reversal_id
 	), ev AS (
 		SELECT order_id, product_id, order_date AS d, created_at AS at, quantity::bigint * pack_units AS units, 0::bigint AS back_units, NOT voided AS sold,
+		       NOT voided AND NOT EXISTS (SELECT 1 FROM back WHERE back.id = line.id GROUP BY back.id
+		         HAVING SUM(back.qty) >= line.quantity AND BOOL_AND(back.restocked)) AS kept,
 		       net_cents, unit_cost_snapshot * quantity * pack_units * 100 AS cost_cents
 		FROM line WHERE order_date BETWEEN $2::date AND $3::date
 		UNION ALL
-		SELECT order_id, product_id, reversal_date, returned_at, -(qty::bigint * pack_units), CASE WHEN voided THEN 0 ELSE qty::bigint * pack_units END, false,
+		SELECT order_id, product_id, reversal_date, returned_at, -(qty::bigint * pack_units), CASE WHEN voided THEN 0 ELSE qty::bigint * pack_units END, false, false,
 		       FLOOR(net_cents * (returned - qty) / quantity) - FLOOR(net_cents * returned / quantity),
 		       -back_cost
 		FROM back WHERE reversal_date BETWEEN $2::date AND $3::date
@@ -175,16 +177,18 @@ func (q adviceQuery) products(ctx context.Context) error {
 		       COALESCE(ROUND(SUM(cost_cents) FILTER (WHERE d >= $4::date)), 0)::bigint AS c1,
 		       COUNT(*) FILTER (WHERE d >= $4::date AND cost_cents IS NULL) = 0 AS k1,
 		       COALESCE(SUM(units) FILTER (WHERE d >= $4::date AND sold), 0)::bigint AS su1,
-		       COALESCE(SUM(net_cents) FILTER (WHERE d >= $4::date AND sold), 0)::bigint AS sn1,
-		       COALESCE(ROUND(SUM(cost_cents) FILTER (WHERE d >= $4::date AND sold)), 0)::bigint AS sc1,
+		       COALESCE(SUM(units) FILTER (WHERE d >= $4::date AND kept), 0)::bigint AS ku1,
+		       COALESCE(SUM(net_cents) FILTER (WHERE d >= $4::date AND kept), 0)::bigint AS sn1,
+		       COALESCE(ROUND(SUM(cost_cents) FILTER (WHERE d >= $4::date AND kept)), 0)::bigint AS sc1,
 		       COALESCE(SUM(units) FILTER (WHERE d < $4::date), 0)::bigint AS u0,
 		       COALESCE(SUM(back_units) FILTER (WHERE d < $4::date), 0)::bigint AS b0,
 		       COALESCE(SUM(net_cents) FILTER (WHERE d < $4::date), 0)::bigint AS n0,
 		       COALESCE(ROUND(SUM(cost_cents) FILTER (WHERE d < $4::date)), 0)::bigint AS c0,
 		       COUNT(*) FILTER (WHERE d < $4::date AND cost_cents IS NULL) = 0 AS k0,
 		       COALESCE(SUM(units) FILTER (WHERE d < $4::date AND sold), 0)::bigint AS su0,
-		       COALESCE(SUM(net_cents) FILTER (WHERE d < $4::date AND sold), 0)::bigint AS sn0,
-		       COALESCE(ROUND(SUM(cost_cents) FILTER (WHERE d < $4::date AND sold)), 0)::bigint AS sc0
+		       COALESCE(SUM(units) FILTER (WHERE d < $4::date AND kept), 0)::bigint AS ku0,
+		       COALESCE(SUM(net_cents) FILTER (WHERE d < $4::date AND kept), 0)::bigint AS sn0,
+		       COALESCE(ROUND(SUM(cost_cents) FILTER (WHERE d < $4::date AND kept)), 0)::bigint AS sc0
 		FROM ev GROUP BY product_id
 	), coming AS (
 		SELECT l.product_id,
@@ -200,17 +204,21 @@ func (q adviceQuery) products(ctx context.Context) error {
 		JOIN suppliers s ON s.workspace_id = o.workspace_id AND s.id = o.supplier_id
 		WHERE l.workspace_id = $1 ORDER BY l.product_id, o.id DESC
 	), sold AS (
-		SELECT i.product_id, MAX(o.order_date) AS on_day FROM orders o JOIN order_items i ON i.order_id = o.id
-		WHERE o.workspace_id = $1 AND o.status = 'fulfilled' GROUP BY i.product_id
+		-- An open order counts: somebody wants it, and it has left the stock.
+		SELECT i.product_id, MAX(o.order_date) AS on_day,
+		       COALESCE(SUM(i.quantity::bigint * i.pack_units) FILTER (WHERE o.status = 'open' AND o.order_date BETWEEN $4::date AND $3::date), 0)::bigint AS open_units
+		FROM orders o JOIN order_items i ON i.order_id = o.id
+		WHERE o.workspace_id = $1 AND o.status IN ('fulfilled', 'open')
+		  AND NOT EXISTS (SELECT 1 FROM sale_reversals v WHERE v.order_id = o.id AND v.kind = 'void') GROUP BY i.product_id
 	), arrived AS (
 		SELECT product_id, MAX(created_at) AS at FROM stock_movements
 		WHERE workspace_id = $1 AND reason = 'received' GROUP BY product_id
 	)
 	SELECT p.id, p.name, (p.price * 100)::bigint, (p.cost * 100)::bigint, p.stock_quantity, p.reorder_level,
-	       p.created_at, COALESCE(s.u1, 0), COALESCE(s.b1, 0), COALESCE(s.n1, 0), COALESCE(s.c1, 0), COALESCE(s.k1, true), COALESCE(s.su1, 0), COALESCE(s.sn1, 0), COALESCE(s.sc1, 0),
-	       COALESCE(s.u0, 0), COALESCE(s.b0, 0), COALESCE(s.n0, 0), COALESCE(s.c0, 0), COALESCE(s.k0, true), COALESCE(s.su0, 0), COALESCE(s.sn0, 0), COALESCE(s.sc0, 0),
+	       p.created_at, COALESCE(s.u1, 0), COALESCE(s.b1, 0), COALESCE(s.n1, 0), COALESCE(s.c1, 0), COALESCE(s.k1, true), COALESCE(s.su1, 0), COALESCE(s.ku1, 0), COALESCE(s.sn1, 0), COALESCE(s.sc1, 0),
+	       COALESCE(s.u0, 0), COALESCE(s.b0, 0), COALESCE(s.n0, 0), COALESCE(s.c0, 0), COALESCE(s.k0, true), COALESCE(s.su0, 0), COALESCE(s.ku0, 0), COALESCE(s.sn0, 0), COALESCE(s.sc0, 0),
 	       COALESCE(c.ordered, 0)::bigint, COALESCE(c.draft, 0)::bigint, COALESCE(l.lead_time_days, 0),
-	       sold.on_day, a.at,
+	       sold.on_day, COALESCE(sold.open_units, 0), a.at,
 	       -- Goods: it was bought at a recorded cost, or the business sells
 	       -- goods and it was delivered or its number is one a shelf could hold.
 	       NOT p.online_inquiry AND (
@@ -231,9 +239,9 @@ func (q adviceQuery) products(ctx context.Context) error {
 			var sold, arrived *time.Time
 			a, b := &p.Recent, &p.Prior
 			if err := rows.Scan(&p.ID, &p.Name, &p.PriceCents, &p.CostCents, &p.Stock, &p.ReorderLevel, &added,
-				&a.Units, &a.ReturnedUnits, &a.NetCents, &a.CostCents, &a.CostKnown, &a.SoldUnits, &a.SoldNetCents, &a.SoldCostCents,
-				&b.Units, &b.ReturnedUnits, &b.NetCents, &b.CostCents, &b.CostKnown, &b.SoldUnits, &b.SoldNetCents, &b.SoldCostCents,
-				&p.OnOrder, &p.Unsent, &p.LeadDays, &sold, &arrived, &p.Goods); err != nil {
+				&a.Units, &a.ReturnedUnits, &a.NetCents, &a.CostCents, &a.CostKnown, &a.SoldUnits, &a.KeptUnits, &a.KeptNetCents, &a.KeptCostCents,
+				&b.Units, &b.ReturnedUnits, &b.NetCents, &b.CostCents, &b.CostKnown, &b.SoldUnits, &b.KeptUnits, &b.KeptNetCents, &b.KeptCostCents,
+				&p.OnOrder, &p.Unsent, &p.LeadDays, &sold, &a.OpenUnits, &arrived, &p.Goods); err != nil {
 				return err
 			}
 			p.DaysOnFile = max(int(q.f.Today.Sub(config.BusinessDate(added, q.loc)).Hours()/24), 0)
@@ -327,7 +335,9 @@ func (q adviceQuery) periods(ctx context.Context) error {
 
 // totals reads one inclusive range of dates. With until, sales and refunds
 // entered later in the day than that are left out, so that a day still
-// running can be set against the same hours of an earlier one. An entry
+// running can be set against the same hours of an earlier one, and orders
+// not handed over yet are counted on every day: an earlier day's have been
+// handed over since. A voided sale never happened. An entry
 // dated to another day than it was typed counts for its whole date.
 func (q adviceQuery) totals(ctx context.Context, from, to time.Time, until *time.Time) (advice.Totals, error) {
 	var t advice.Totals
@@ -339,8 +349,9 @@ func (q adviceQuery) totals(ctx context.Context, from, to time.Time, until *time
 	var missing int64
 	err := q.tx.QueryRow(ctx, `
 		WITH sale AS (
-			SELECT o.id, o.order_date, (o.total - o.tax) * 100 AS net, o.discount, o.subtotal
-			FROM orders o WHERE o.workspace_id = $1 AND o.status = 'fulfilled' AND o.order_date BETWEEN $2::date AND $3::date
+			SELECT o.id, o.order_date, (o.total - o.tax) * 100 AS net, o.discount, o.subtotal, o.status
+			FROM orders o WHERE o.workspace_id = $1 AND (o.status = 'fulfilled' OR ($4::time IS NOT NULL AND o.status = 'open')) AND o.order_date BETWEEN $2::date AND $3::date
+			  AND NOT EXISTS (SELECT 1 FROM sale_reversals v WHERE v.order_id = o.id AND v.kind = 'void')
 			  AND ($4::time IS NULL OR (o.created_at AT TIME ZONE $5)::date <> o.order_date OR (o.created_at AT TIME ZONE $5)::time <= $4::time)
 		), item AS (
 			SELECT s.id, COALESCE(SUM(i.unit_cost_snapshot * i.quantity * i.pack_units), 0) * 100 AS cost,
@@ -351,7 +362,7 @@ func (q adviceQuery) totals(ctx context.Context, from, to time.Time, until *time
 			SELECT r.id, r.net_cents, COALESCE(SUM(ri.cost_cents), 0) AS cost, COALESCE(BOOL_OR(ri.cost_cents IS NULL), false) AS incomplete
 			FROM sale_reversals r JOIN orders o ON o.id = r.order_id
 			LEFT JOIN sale_reversal_items ri ON ri.reversal_id = r.id
-			WHERE o.workspace_id = $1 AND o.status = 'fulfilled' AND r.reversal_date BETWEEN $2::date AND $3::date
+			WHERE o.workspace_id = $1 AND o.status = 'fulfilled' AND r.kind <> 'void' AND r.reversal_date BETWEEN $2::date AND $3::date
 			  AND ($4::time IS NULL OR (r.created_at AT TIME ZONE $5)::date <> r.reversal_date OR (r.created_at AT TIME ZONE $5)::time <= $4::time)
 			GROUP BY r.id
 		)
@@ -365,9 +376,11 @@ func (q adviceQuery) totals(ctx context.Context, from, to time.Time, until *time
 		       COALESCE((SELECT SUM(net_cents) FROM back), 0)::bigint,
 		       COALESCE((SELECT SUM(cents) FROM financial_tender_events
 		                 WHERE workspace_id = $1 AND business_date BETWEEN $2::date AND $3::date), 0)::bigint,
-		       EXISTS (SELECT 1 FROM orders WHERE workspace_id = $1 AND status = 'fulfilled' AND order_date BETWEEN $2::date AND $3::date)`,
+		       EXISTS (SELECT 1 FROM orders WHERE workspace_id = $1 AND status = 'fulfilled' AND order_date BETWEEN $2::date AND $3::date),
+		       COALESCE((SELECT SUM(net) FROM sale WHERE status = 'open'), 0)::bigint,
+		       EXISTS (SELECT 1 FROM orders WHERE workspace_id = $1 AND status = 'fulfilled' AND order_date <= $2::date)`,
 		q.ws, isoDay(from), isoDay(to), cut, q.loc.String()).Scan(
-		&t.NetCents, &t.CostCents, &missing, &t.Orders, &t.DiscountCents, &t.ListCents, &t.DaysWithSales, &t.RefundCents, &t.CollectedCents, &t.Traded)
+		&t.NetCents, &t.CostCents, &missing, &t.Orders, &t.DiscountCents, &t.ListCents, &t.DaysWithSales, &t.RefundCents, &t.CollectedCents, &t.Traded, &t.OpenCents, &t.Whole)
 	if err != nil {
 		return t, fmt.Errorf("advice totals: %w", err)
 	}
@@ -381,10 +394,12 @@ func (q adviceQuery) totals(ctx context.Context, from, to time.Time, until *time
 		}
 	}
 	if err := q.tx.QueryRow(ctx, `
-		SELECT COALESCE(ROUND(SUM(EXTRACT(EPOCH FROM LEAST(COALESCE(t.clock_out, NOW()), $3) - GREATEST(t.clock_in, $2))) / 60), 0)::bigint
+		SELECT COALESCE(ROUND(SUM(EXTRACT(EPOCH FROM LEAST(COALESCE(t.clock_out, NOW()), $3) - GREATEST(t.clock_in, $2)))
+		         FILTER (WHERE COALESCE(t.clock_out, NOW()) - t.clock_in <= interval '16 hours') / 60), 0)::bigint,
+		       COUNT(*) FILTER (WHERE COALESCE(t.clock_out, NOW()) - t.clock_in > interval '16 hours')::int
 		FROM time_entries t JOIN staff s ON s.id = t.staff_id
 		WHERE s.workspace_id = $1 AND t.clock_in < $3 AND COALESCE(t.clock_out, NOW()) > $2`,
-		q.ws, start, end).Scan(&t.StaffMinutes); err != nil {
+		q.ws, start, end).Scan(&t.StaffMinutes, &t.LongShifts); err != nil {
 		return t, fmt.Errorf("advice staff time: %w", err)
 	}
 	return t, nil
@@ -417,7 +432,8 @@ func (q adviceQuery) hours(ctx context.Context) error {
 			FROM sale_reversals r WHERE r.order_id = o.id
 		) b ON true
 		WHERE o.workspace_id = $1 AND o.status = 'fulfilled' AND o.channel = 'counter'
-		  AND o.order_date BETWEEN $2::date AND $3::date AND (o.created_at AT TIME ZONE $4)::date = o.order_date`,
+		  AND o.order_date BETWEEN $2::date AND $3::date AND (o.created_at AT TIME ZONE $4)::date = o.order_date
+		  AND NOT EXISTS (SELECT 1 FROM sale_reversals v WHERE v.order_id = o.id AND v.kind = 'void')`,
 		func(rows pgx.Rows) error {
 			var h int
 			var day string
@@ -688,7 +704,8 @@ func (q adviceQuery) tomorrow(ctx context.Context, day time.Time) (advice.Tomorr
 		       (SELECT COUNT(*) FROM tasks WHERE workspace_id = $1 AND status IN ('todo', 'in_progress') AND due_date = $2::date),
 		       (SELECT COUNT(*) FROM invoices WHERE workspace_id = $1 AND status = 'unpaid' AND due_date = $2::date),
 		       (SELECT COALESCE(SUM(amount - amount_paid) * 100, 0)::bigint FROM invoices WHERE workspace_id = $1 AND status = 'unpaid' AND due_date = $2::date),
-		       (SELECT COUNT(*) FROM orders WHERE workspace_id = $1 AND status = 'open' AND channel = 'online_pickup'),
+		       (SELECT COUNT(*) FROM orders o LEFT JOIN pickup_workflows w ON w.order_id = o.id
+		          WHERE o.workspace_id = $1 AND o.status = 'open' AND o.channel = 'online_pickup' AND COALESCE(w.stage, 'new') IN ('new', 'accepted', 'preparing')),
 		       (SELECT COUNT(*) FROM shifts WHERE workspace_id = $1 AND starts_at < $4 AND ends_at > $3),
 		       EXISTS (SELECT 1 FROM shifts WHERE workspace_id = $1 AND starts_at >= $3::timestamptz - interval '28 days' AND starts_at < $3),
 		       COALESCE((SELECT AVG(net) FROM usual WHERE n > 0), 0)::bigint, (SELECT COUNT(*) FROM usual WHERE n > 0)`,
