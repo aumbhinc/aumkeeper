@@ -202,10 +202,10 @@ func (h *CustomersHandler) list(w http.ResponseWriter, r *http.Request) {
 		}
 		for _, c := range customers {
 			row := customerRow(c)
-			row.Since = c.CreatedAt.In(businessLocation(r)).Format("Jan 2, 2006")
 			addActivity(&row, activity[c.ID])
 			row.CanDocs = canDocs
 			row.CanStatement = h.Statements != nil && canManage(r)
+			row.Since = c.CreatedAt.In(businessLocation(r)).Format("Jan 2, 2006")
 			if row.Wholesale = c.PriceLevel == domain.PriceLevelWholesale; row.Wholesale && canDocs {
 				row.Resale = resale[c.ID]
 				row.ResaleLabel = map[string]string{
