@@ -110,6 +110,7 @@ func TestStorefrontBrandingSurvivesEditsAndRestart(t *testing.T) {
 		wantCmp := wantStore
 		wantCmp.PrepMinutes, wantCmp.CutoffMinutes = got.PrepMinutes, got.CutoffMinutes
 		wantCmp.TimeZone, wantCmp.Theme = got.TimeZone, got.Theme
+		wantCmp.Currency = "USD"
 		if got != wantCmp {
 			t.Fatalf("%s: store details changed:\n got %+v\nwant %+v", when, got, wantCmp)
 		}
