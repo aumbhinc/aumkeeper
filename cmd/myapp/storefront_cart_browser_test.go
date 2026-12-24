@@ -3,6 +3,7 @@ package main
 import (
 	"context"
 	"errors"
+	"fmt"
 	"net"
 	"net/http/httptest"
 	"strconv"
@@ -243,6 +244,98 @@ func TestStorefrontCartInBrowser(t *testing.T) {
 	tabTo("Remove", `document.activeElement && document.activeElement.textContent.trim() === "Remove"`)
 	step("Enter on Remove", chromedp.KeyEvent(kb.Enter))
 	wait("the empty cart", `document.body.textContent.indexOf("Your cart is empty") >= 0`)
+
+	// Add only picks a quantity. Going straight to Cart keeps what was
+	// picked (#1457); with nothing picked, Cart leaves the cart as it is.
+	storePage := `location.pathname === "/shop/corner-shop" && document.querySelector("a.commerce-cart-link") !== null && document.querySelector(".commerce-stepper button, .commerce-quantity button") !== null`
+	step("the store again", chromedp.Navigate(base+"/shop/corner-shop"))
+	wait("the store page", storePage)
+	step("tap Add, then Cart", chromedp.Evaluate(`[...document.querySelectorAll(".commerce-quantity button")].find((b) => /^Add/.test(b.textContent.trim()) && b.checkVisibility()).click(); document.querySelector("a.commerce-cart-link").click()`, nil))
+	wait("the picked item in the cart", `location.pathname === "/shop/corner-shop/cart" && document.querySelector(".commerce-total dd") !== null`)
+	total := text(".commerce-total dd")
+	step("the store with a saved cart", chromedp.Navigate(base+"/shop/corner-shop"))
+	wait("the store page", storePage)
+	step("tap Cart only", chromedp.Evaluate(`document.querySelector("a.commerce-cart-link").click()`, nil))
+	wait("the same cart", `location.pathname === "/shop/corner-shop/cart" && document.querySelector(".commerce-total dd") !== null`)
+	if got := text(".commerce-total dd"); got != total || total == "" {
+		t.Errorf("Cart with nothing picked changed the total from %q to %q", total, got)
+	}
+
+	// Back from the cart, the browser fills the quantity in again. It is in
+	// the cart already, so adding something else must not send it twice.
+	var first, second string
+	pick := `[...document.querySelectorAll(".commerce-quantity button")].filter((b) => b.checkVisibility() && b.textContent.trim() !== "−")`
+	step("empty the cart", chromedp.Evaluate(`[...document.querySelectorAll("button")].find((b) => b.textContent.trim() === "Remove").click()`, nil))
+	wait("the empty cart again", `document.body.textContent.indexOf("Your cart is empty") >= 0`)
+	step("the store once more", chromedp.Navigate(base+"/shop/corner-shop"))
+	wait("the store page", storePage)
+	step("Add the first item, then Cart", chromedp.Evaluate(pick+`[0].click(); document.querySelector("a.commerce-cart-link").click()`, nil))
+	wait("one item in the cart", `location.pathname === "/shop/corner-shop/cart" && document.querySelectorAll("input[name^=qty_]").length === 1`)
+	quantities := `[...document.querySelectorAll("input[name^=qty_]")].map((i) => i.value).join(" ")`
+	step("read the cart", chromedp.Evaluate(quantities, &first))
+	step("Back", chromedp.Evaluate(`history.back()`, nil))
+	wait("the store page after Back", storePage)
+	step("settle", chromedp.Sleep(400*time.Millisecond))
+	step("Add the second item, then Cart", chromedp.Evaluate(pick+`[1].click(); document.querySelector("a.commerce-cart-link").click()`, nil))
+	wait("two items in the cart", `location.pathname === "/shop/corner-shop/cart" && document.querySelectorAll("input[name^=qty_]").length === 2`)
+	step("read the cart", chromedp.Evaluate(quantities, &second))
+	if first != "1" || second != "1 1" {
+		t.Errorf("quantities %q, then after Back and another item %q; want 1, then 1 1", first, second)
+	}
+
+	// The store refuses one item: nothing went into the cart, so Back still
+	// has everything the shopper picked.
+	empty := func() {
+		t.Helper()
+		step("open the cart", chromedp.Navigate(base+"/shop/corner-shop/cart"))
+		for range 5 {
+			var left int
+			step("count the lines", chromedp.Evaluate(`document.querySelectorAll("input[name^=qty_]").length`, &left))
+			if left == 0 {
+				break
+			}
+			step("remove a line", chromedp.Evaluate(`[...document.querySelectorAll("button")].find((b) => b.textContent.trim() === "Remove").click()`, nil))
+			wait("one line fewer", fmt.Sprintf(`document.readyState === "complete" && document.querySelectorAll("input[name^=qty_]").length < %d`, left))
+		}
+		step("the store", chromedp.Navigate(base+"/shop/corner-shop"))
+		wait("the store page", storePage)
+	}
+	empty()
+	var soldOut int
+	step("pick two items", chromedp.Evaluate(pick+`.slice(0, 2).forEach((b) => b.click()); Number([...document.querySelectorAll("input[name^=qty_]")].filter((i) => i.value === "1")[1].name.slice(4))`, &soldOut))
+	var had int
+	if err := pool.QueryRow(ctx, `WITH was AS (SELECT stock_quantity FROM products WHERE id = $1)
+		UPDATE products SET stock_quantity = 0 WHERE id = $1 RETURNING (SELECT stock_quantity FROM was)`, soldOut).Scan(&had); err != nil {
+		t.Fatal(err)
+	}
+	step("tap Cart", chromedp.Evaluate(`document.querySelector("a.commerce-cart-link").click()`, nil))
+	wait("the refusal", `/sold out|not enough/i.test(document.body.textContent) && !document.querySelector("a.commerce-cart-link")`)
+	step("Back", chromedp.Evaluate(`history.back()`, nil))
+	wait("the store page after a refusal", storePage)
+	step("settle", chromedp.Sleep(400*time.Millisecond))
+	var kept2 string
+	step("read the picks", chromedp.Evaluate(`[...document.querySelectorAll("input[name^=qty_]")].filter((i) => i.value !== "0").map((i) => i.value).join(" ")`, &kept2))
+	if kept2 != "1 1" {
+		t.Errorf("after a refusal and Back the picks are %q, want 1 1", kept2)
+	}
+	if _, err := pool.Exec(ctx, `UPDATE products SET stock_quantity = $2 WHERE id = $1`, soldOut, had); err != nil {
+		t.Fatal(err)
+	}
+
+	// Two quick taps on Cart send the pick once.
+	empty()
+	var sends int
+	step("tap Cart twice", chromedp.Evaluate(pick+`[0].click();
+		window.sends = 0;
+		addEventListener("submit", (e) => { if (!e.defaultPrevented) window.sends++; });
+		document.querySelector("a.commerce-cart-link").click();
+		document.querySelector("a.commerce-cart-link").click();
+		window.sends`, &sends))
+	wait("the cart after two taps", `location.pathname === "/shop/corner-shop/cart" && document.querySelectorAll("input[name^=qty_]").length === 1`)
+	step("read the cart", chromedp.Evaluate(quantities, &first))
+	if sends != 1 || first != "1" {
+		t.Errorf("two taps on Cart sent the pick %d times and left %q in the cart, want once and 1", sends, first)
+	}
 	if len(jsErrs) > 0 {
 		t.Errorf("script errors: %q", jsErrs)
 	}

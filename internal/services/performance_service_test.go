@@ -6,6 +6,7 @@ import (
 	"testing"
 	"time"
 
+	"aumkeeper/internal/config"
 	"aumkeeper/internal/domain"
 )
 
@@ -74,7 +75,7 @@ func TestResolvePeriod(t *testing.T) {
 	}}
 	check := func(key, from, to, wantFrom, wantTo string) {
 		t.Helper()
-		p, err := s.ResolvePeriod(key, from, to)
+		p, err := s.ResolvePeriod(context.Background(), key, from, to)
 		if err != nil {
 			t.Fatalf("%s: %v", key, err)
 		}
@@ -96,14 +97,14 @@ func TestResolvePeriod(t *testing.T) {
 	check("custom", "2026-11-01", "2026-11-15", "2026-11-01", "2026-11-15")
 
 	var fe FieldErrors
-	if _, err := s.ResolvePeriod("custom", "2026-11-15", "2026-11-01"); !errors.As(err, &fe) || fe["to"] == "" {
+	if _, err := s.ResolvePeriod(context.Background(), "custom", "2026-11-15", "2026-11-01"); !errors.As(err, &fe) || fe["to"] == "" {
 		t.Errorf("reversed range: %v", err)
 	}
-	if _, err := s.ResolvePeriod("custom", "soon", ""); !errors.As(err, &fe) || fe["from"] == "" {
+	if _, err := s.ResolvePeriod(context.Background(), "custom", "soon", ""); !errors.As(err, &fe) || fe["from"] == "" {
 		t.Errorf("bad dates: %v", err)
 	}
 
-	p, _ := s.ResolvePeriod("week", "", "")
+	p, _ := s.ResolvePeriod(context.Background(), "week", "", "")
 	prev, ok := p.previous()
 	if !ok || prev.From.Format("2006-01-02") != "2026-11-30" || prev.To.Format("2006-01-02") != "2026-12-06" {
 		t.Errorf("previous week: %v %v", prev.From, prev.To)
@@ -117,6 +118,31 @@ func TestAddResourceRejectsUnsafeLinks(t *testing.T) {
 		var fe FieldErrors
 		if !errors.As(err, &fe) || fe["resource_url"] == "" {
 			t.Errorf("%q: %v", link, err)
+		}
+	}
+}
+
+// The day is the business's own, not the app's (#1516): 06:30 UTC is still
+// the evening before in Los Angeles.
+func TestPerformanceUsesBusinessTimeZone(t *testing.T) {
+	chicago, err := time.LoadLocation("America/Chicago")
+	if err != nil {
+		t.Fatal(err)
+	}
+	s := &PerformanceService{loc: chicago, now: func() time.Time {
+		return time.Date(2026, 12, 23, 6, 30, 0, 0, time.UTC)
+	}}
+	for zone, want := range map[string]string{"America/Los_Angeles": "2026-12-22", "": "2026-12-23"} {
+		ctx := config.WithBusinessLocation(context.Background(), zone)
+		if got := s.Today(ctx).Format(time.DateOnly); got != want {
+			t.Errorf("zone %q: today is %s, want %s", zone, got, want)
+		}
+		p, err := s.ResolvePeriod(ctx, "day", "", "")
+		if err != nil || p.From.Format(time.DateOnly) != want {
+			t.Errorf("zone %q: the day filter starts %v (%v), want %s", zone, p.From, err, want)
+		}
+		if zone != "" && s.tz(ctx) != zone {
+			t.Errorf("counts use %s, want %s", s.tz(ctx), zone)
 		}
 	}
 }

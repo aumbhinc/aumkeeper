@@ -78,6 +78,9 @@ type ParkedSummary struct {
 	ParkedBy string    `json:"parked_by"`
 	ParkedAt time.Time `json:"parked_at"`
 	Expires  time.Time `json:"expires_at"`
+	// Products are the products on it, so a till showing only part of a
+	// large catalog can load them before picking the sale up (#1391).
+	Products []int `json:"products,omitempty"`
 }
 
 // ParkedChange is something that differs since the sale was parked.
@@ -253,7 +256,11 @@ func (s *ParkedSales) List(ctx context.Context, ws int) ([]ParkedSummary, error)
 	for _, r := range rows {
 		var c ParkedCart
 		_ = json.Unmarshal(r.Payload, &c)
-		out = append(out, summarize(r, cartTotal(c)))
+		sum := summarize(r, cartTotal(c))
+		for _, l := range c.Lines {
+			sum.Products = append(sum.Products, l.ProductID)
+		}
+		out = append(out, sum)
 	}
 	return out, nil
 }
