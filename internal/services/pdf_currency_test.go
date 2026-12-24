@@ -58,7 +58,7 @@ type localeRepo struct {
 func (r *localeRepo) Locale(context.Context, int) (string, string, error) {
 	return r.country, r.code, nil
 }
-func (r *localeRepo) List(context.Context, int, int) ([]domain.Invoice, error) { return r.list, nil }
+func (r *localeRepo) List(context.Context, int, int, ...int) ([]domain.Invoice, error) { return r.list, nil }
 
 func TestInvoicePDFCurrency(t *testing.T) {
 	day := time.Date(2026, 12, 1, 0, 0, 0, 0, time.UTC)
