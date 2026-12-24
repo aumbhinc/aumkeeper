@@ -15,7 +15,7 @@ Founder decision, 22 Dec 2026 (Operation Aum Global, #1332): AumKeeper works in 
 
 ## Tax name, number and rate (#1339)
 
-- **One tax per business.** The owner sets its name, the business's registration number and the rate on **Business settings** (`/settings/business`, below). `workspaces.tax_name` and `tax_number` are `''` until then; `''` for the name means the usual one in the country.
+- **One tax per business**, at one rate unless a product has a category (#1536). The owner sets its name, the business's registration number and the rate on **Business settings** (`/settings/business`, below). `workspaces.tax_name` and `tax_number` are `''` until then; `''` for the name means the usual one in the country.
 - **Country defaults** are fields of `Country` in `internal/currency`: `TaxName` ("Sales tax", "VAT"), `TaxNumberLabel` ("PAN/VAT no."), `SuggestedTaxRate` and `TaxByRegistration`, and for Business settings (below) `RateNote`, `YearMonth`, `YearDay`, `YearNote` and `AccountantNote`. Code asks `Workspace.Tax()` or `currency.TaxFor`; it never tests for a country.
 - **A rate is offered, never set.** Nepal's published standard rate, 13%, appears beside the empty rate box. Nothing is saved until the owner saves it. A business not registered for VAT charges none, and until it has a rate its store and customer emails don't mention VAT.
 - **Prices that already include tax.** `workspaces.prices_include_tax` is the owner's choice for new sales. Tax is then found inside the discounted total, `total × rate / (100 + rate)` rounded half up to a hundredth, and the total is `subtotal − discount`. Otherwise tax is added on top, as it always was. `domain.SaleTax` holds both rules, and the New sale page repeats them in JavaScript.
@@ -24,7 +24,7 @@ Founder decision, 22 Dec 2026 (Operation Aum Global, #1332): AumKeeper works in 
 - **Refunds of prices that include tax** give back the customer's share of the price paid, and the tax is found inside it (`saleShares`). Parts always add up to the whole sale.
 - **Whether costs include VAT is up to the owner.** AumKeeper takes VAT off the price, not off the cost, so a business that reclaims VAT enters costs without it.
 - **The number** is printed on invoices (page and PDF) and receipts when set, and nowhere on the public store.
-- **Not covered:** exempt and zero-rated products. One rate applies to the whole sale; product-level tax is #1100.
+- **Products taxed differently** have a tax category, below.
 - **Not claimed:** AumKeeper is not certified by Nepal's Inland Revenue Department and does not claim to meet its invoice or electronic billing rules. A Nepalese accountant must confirm wording, thresholds and exemptions first.
 
 ## Business settings (#1535)
@@ -37,6 +37,20 @@ Founder decision, 22 Dec 2026 (Operation Aum Global, #1332): AumKeeper works in 
 - **A sale with no tax when prices include it** (`no_tax_price`). `keep` leaves the shelf price; `reduce` takes off the tax inside it. `SaleTax.Exempt` and `NoTaxReduces` carry it into `PriceSale`. The order keeps the amount in `tax_removed`, which is part of `discount`, so `total = subtotal − discount` still holds.
 - **Financial year.** A month and a day. Nepal's Shrawan 1 moves in the Gregorian calendar, so July 17 is offered as 2026's date with a note to confirm it each year. It sets the "this year's report" link and appears in the summary; no report closes on it.
 - **Not offered yet.** How tax on purchases is treated (`purchase_tax`): the column exists, and the page says bills don't record it, until #1538.
+
+## Tax categories (#1536)
+
+An owner can define ways of taxing products other than the standard rate on `/settings/business/tax-categories`: a name, a kind (`taxable` at a rate, `zero_rated` or `exempt`) and, for a taxable one, the rate. `products.tax_category_id` picks one; NULL is the standard rate. AumKeeper creates none and never suggests which products belong in one.
+
+- **One rate is one sale.** `internal/domain/line_tax.go` groups a sale's lines by kind and rate. The order discount is shared among the groups by running totals, and each group is then taxed, stored and refunded exactly as a one-rate sale always was. So a business with no categories is unchanged to the cent; `TestOneRateIsUnchanged` holds it to a frozen copy of the old arithmetic. The New sale page repeats the rule in JavaScript, and `TestNewSaleMixedRatesInBrowser` runs that code against the server's.
+- **Groups go highest rate first**, not in the order rung up, so the same basket always comes to the same total.
+- **"No tax" on the whole sale** still wins over every category.
+- **Each line keeps its tax** in `order_items`: category name, kind, rate, and its share of net sales and tax in cents. A refund gives back the line's own net and tax (`domain.ShareSale`), kept on `sale_reversal_items`. NULLs mean an order from before this, or from the previous release during a deploy: it reads as one group at `orders.tax_rate`. The view `sale_tax_lines` does this for SQL. `orders.tax_rate` is the one rate of every line, or the standard rate when they differ: print `Order.TaxLines`, not `tax_rate`.
+- **Changing a category affects new sales only.** It takes the same workspace lock a sale does, needs the financial settings permission, and goes in the settings history. A category in use can't be retired; none is ever deleted.
+- **A quote is for the tax it showed.** Online checkout and Aum's drafts are refused if an item's rate or kind changed, even when the total didn't. A counter sale, parked or not, is refused when the payment no longer matches the total.
+- **The report** `/executive/tax` splits the sales, invoices, refunds and voids posted to Sales tax payable (2130) by rate, and says if they don't add up to the account. It counts an invoice on its issue date. The accountant's sales file counts orders handed over, so the two differ while an invoiced order is still open.
+- **Rolling back the code** once a business has categories would sell everything at the standard rate, and refund a mixed sale's lines by proportion. Fix forward instead. The down migration refuses.
+- **Not covered:** a category column in the CSV import, tax on shipping, compound taxes and US jurisdiction lookup.
 
 ## Adding a currency
 

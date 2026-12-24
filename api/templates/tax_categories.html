@@ -34,6 +34,8 @@
 .choice input{width:22px;height:22px;min-height:0;flex:none;margin:1px 0 0;accent-color:var(--action)}
 .choice small{display:block;color:var(--text-muted);font-size:var(--text-small)}
 main p{margin-bottom:10px}
+.sr-only{position:absolute;width:1px;height:1px;overflow:hidden;clip-path:inset(50%);white-space:nowrap}
+main a:not(.btn):not(.back-link){color:var(--action)}
 </style>
 </head>
 <body>
@@ -62,7 +64,7 @@ main p{margin-bottom:10px}
         <p class="lead">{{ if $v.Standard }}Your products are charged {{ $v.Standard }} {{ $tax.Inline }}{{ else }}Your products are charged no {{ $tax.Inline }}{{ end }} unless you give them a category here. Add one, then choose it on each product.</p>
         {{ if $v.Rows }}<ul class="tc-list">
             {{ range $v.Rows }}<li>
-                <div class="tc-top"><div><strong>{{ .Title }}</strong><small>{{ if .Active }}{{ .Products }} product{{ if ne .Products 1 }}s{{ end }}{{ else }}Retired: not offered on products{{ end }}</small></div><strong>{{ .Treatment }}</strong></div>
+                <div class="tc-top"><div><strong>{{ .Title }}</strong><small>{{ if .Active }}{{ .Products }} product{{ if ne .Products 1 }}s{{ end }}{{ else }}Retired: not offered on products{{ end }}</small></div>{{ if ne .Treatment .Title }}<strong>{{ .Treatment }}</strong>{{ end }}</div>
                 {{ if .Active }}<details{{ if .Open }} open{{ end }}><summary>Change<span class="sr-only"> {{ .Title }}</span></summary>
                 <form method="POST" action="/settings/business/tax-categories">
                     <input type="hidden" name="id" value="{{ .ID }}"><input type="hidden" name="was" value="{{ .Was }}">

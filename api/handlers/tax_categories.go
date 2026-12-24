@@ -185,7 +185,11 @@ func taxChoices(r *http.Request, list TaxCategoryLister, chosen int) ([]render.T
 	out := []render.TaxChoice{{Label: standard, Selected: chosen == 0, InPrice: inPrice(tax.Rate)}}
 	for _, c := range categories {
 		if c.Active || c.ID == chosen {
-			out = append(out, render.TaxChoice{ID: c.ID, Label: c.Name + " (" + c.Tax().Treatment() + ")", Selected: c.ID == chosen, InPrice: inPrice(c.Rate)})
+			label := c.Name
+			if t := c.Tax().Treatment(); t != label {
+				label += " (" + t + ")"
+			}
+			out = append(out, render.TaxChoice{ID: c.ID, Label: label, Selected: c.ID == chosen, InPrice: inPrice(c.Rate)})
 		}
 	}
 	if len(out) == 1 {
