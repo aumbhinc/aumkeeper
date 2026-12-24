@@ -40,13 +40,13 @@
             {{ range .Lines }}
             <li>
                 <span>{{ .Name }} × {{ .Quantity }}</span>
-                <strong class="commerce-price">{{ money .Total }}</strong>
+                <strong class="commerce-price">{{ money $.Store.Currency .Total }}</strong>
             </li>
             {{ end }}
         </ul>
         <dl class="commerce-totals">
-            <div><dt>Total</dt><dd>{{ money .Total }}</dd></div>
-            {{ if ne .Stage "cancelled" }}<div class="commerce-total"><dt>Amount due at pickup</dt><dd>{{ money .Due }}</dd></div>{{ end }}
+            <div><dt>Total</dt><dd>{{ money $.Store.Currency .Total }}</dd></div>
+            {{ if ne .Stage "cancelled" }}<div class="commerce-total"><dt>Amount due at pickup</dt><dd>{{ money $.Store.Currency .Due }}</dd></div>{{ end }}
         </dl>
     </section>
 

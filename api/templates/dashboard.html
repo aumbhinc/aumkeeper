@@ -263,6 +263,8 @@ a.row:active{background:var(--fill)}
 .orders-nav-icon{position:relative;display:inline-flex}
 .orders-nav-count{position:absolute;top:-7px;left:calc(100% - 5px);min-width:18px;height:18px;padding:0 4px;border-radius:999px;display:grid;place-items:center;background:var(--problem-soft);color:var(--problem);border:1px solid var(--problem);font:700 11px/1 var(--font);font-variant-numeric:tabular-nums}
 .m-tabs [aria-current=page]{color:var(--action)}
+/* What gets focus is never left under the fixed bars */
+@media (max-width:1023.98px){ html{scroll-padding:calc(60px + var(--safe-t)) 0 calc(72px + var(--safe-b))} }
 @media (min-width:1024px){ .m-tabs{display:none} }
 @media (max-height:480px) and (orientation:landscape){ .m-tabs a,.m-tabs button{min-height:40px;font-size:0;gap:0} .m-tabs .ic{width:22px;height:22px} }
 
