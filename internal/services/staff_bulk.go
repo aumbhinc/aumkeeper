@@ -48,6 +48,8 @@ type StaffLine struct {
 	Notes []string
 	// Text is the line again, to correct and send back.
 	Text string
+	// HasDetails is set when the line had more than a name.
+	HasDetails bool
 }
 
 // StaffListPlan is what adding the list would do. Nothing is saved yet.
@@ -147,6 +149,12 @@ func staffListComma(text string) (comma rune, out string) {
 // Plan.Text is set with an error too.
 func parseStaffList(src []byte) (StaffListPlan, error) {
 	var plan StaffListPlan
+	if isWorkbook(src) {
+		var err error
+		if src, err = staffWorkbookText(src); err != nil {
+			return plan, err
+		}
+	}
 	text, err := StaffListText(src)
 	if err != nil {
 		return plan, err
@@ -212,7 +220,7 @@ func parseStaffList(src []byte) (StaffListPlan, error) {
 			tooMany = true // read on, so the whole list can be sent back
 			continue
 		}
-		l := StaffLine{Line: line}
+		l := StaffLine{Line: line, HasDetails: len(rec) > 1 && !allBlank(rec[1:])}
 		if rec, l.Notes = withoutPay(cols, rec); cols != nil {
 			l.Staff = staffFromColumns(usedCells(cols, cols), rec)
 			name := strings.Join(strings.Fields(l.Staff.FirstName+" "+l.Staff.MiddleName+" "+l.Staff.LastName), " ")

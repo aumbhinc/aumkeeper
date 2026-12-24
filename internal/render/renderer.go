@@ -1533,6 +1533,10 @@ type StaffRow struct {
 	// ToDo is what is still missing from an active person's record. It is
 	// a reminder and blocks nothing.
 	ToDo []StaffToDo
+	// CanInvite offers an invitation to sign in, as a Member. Invited is
+	// set while one is waiting. Both are for owners and admins only.
+	CanInvite bool
+	Invited   bool
 }
 
 // StaffToDo is one detail to add later, linked to its field.
