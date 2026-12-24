@@ -28,4 +28,6 @@ type PickupQueueRow struct {
 	// DueCents is the balance the page shows; "Paid, hand over" sends it
 	// back so a payment is taken only for that amount (#1262).
 	DueCents int64
+	// Items is what to make or pack.
+	Items []string
 }

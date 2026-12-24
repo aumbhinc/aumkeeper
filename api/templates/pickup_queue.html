@@ -8,6 +8,8 @@
 .pickup-list{list-style:none;padding:0;margin:0}
 .pickup-list li{padding:16px 0;border-top:1px solid var(--line);overflow-wrap:anywhere}
 .pickup-list p{margin:6px 0}
+.pickup-list .pickup-items{list-style:none;padding:0;margin:8px 0;font-weight:600}
+.pickup-list .pickup-items li{padding:2px 0;border:0}
 .pickup-head{display:flex;justify-content:space-between;align-items:baseline;gap:10px;flex-wrap:wrap}
 .pickup-head h3{margin:0;font-size:17px}
 .pickup-head a,.pickup-actions a{color:var(--action)}
@@ -61,6 +63,7 @@
     <h3><a href="/orders?id={{ .ID }}">{{ .Code }}</a> · {{ .Customer }}</h3>
     <span class="pickup-stage {{ .Stage }}{{ if .Unattended }} unattended{{ end }}">{{ .Status }}</span>
   </div>
+  {{ with .Items }}<ul class="pickup-items" aria-label="Items">{{ range . }}<li>{{ . }}</li>{{ end }}</ul>{{ end }}
   {{ if ne .Stage "cancelled" }}
   <p>{{ if .Outstanding }}<strong>{{ .Due }} due</strong>{{ if ne .Stage "collected" }} at pickup{{ end }}{{ else }}<strong>No balance due</strong>{{ end }}</p>
   {{ end }}
