@@ -1,6 +1,7 @@
 package handlers
 
 import (
+	"errors"
 	"fmt"
 	"net/http"
 	"net/url"
@@ -89,6 +90,29 @@ func TestSupportDesignDraftNeedsGrantAndOwnerPublishes(t *testing.T) {
 	}
 	if !strings.Contains(live(), "Hot chicken") {
 		t.Fatal("the owner's publish did not go live")
+	}
+
+	// A page left open on a finished draft can't publish or replace the next
+	// one, whether the first was published or discarded.
+	last := 2
+	for _, end := range []string{"published", "discarded"} {
+		if code := do(prospectAdmin, "POST", form("0", "Unseen "+end)); code != http.StatusSeeOther {
+			t.Fatalf("staff draft after one was %s: %d", end, code)
+		}
+		if _, err := repository.PublishStudioDraft(d.ctx, d.pool, d.ws, d.owner.User, last); !errors.Is(err, repository.ErrStudioDraftConflict) {
+			t.Errorf("%s: an old page published text the owner never saw: %v", end, err)
+		}
+		if code := do(prospectAdmin, "POST", form(fmt.Sprint(last), "Old staff page")); code != http.StatusConflict {
+			t.Errorf("%s: an old staff page replaced a newer draft: %d", end, code)
+		}
+		now, err := repository.LoadStudioDraft(d.ctx, d.pool, d.ws)
+		if err != nil || now.Revision <= last {
+			t.Fatalf("%s: draft number %d after %d, %v", end, now.Revision, last, err)
+		}
+		last = now.Revision
+		if err := repository.DiscardStudioDraft(d.ctx, d.pool, d.ws); err != nil {
+			t.Fatal(err)
+		}
 	}
 
 	d.support(d.owner, "POST", "/support-access/revoke", url.Values{})

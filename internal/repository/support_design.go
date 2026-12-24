@@ -35,7 +35,8 @@ func SupportStudioDraft(ctx context.Context, pool *pgxpool.Pool, ws int) (Studio
 }
 
 // SaveSupportStudioDraft saves c into ws's Studio draft. Customers see no
-// change: only the owner publishes, from Store Studio, and that publish
+// change: only the business's owner or an administrator publishes, from Store
+// Studio, and that publish
 // names the revision they reviewed. baseRevision is the revision staff
 // loaded, so an owner's newer draft is never overwritten.
 func SaveSupportStudioDraft(ctx context.Context, pool *pgxpool.Pool, admin string, ws int, c DesignCopy, baseRevision int) error {
@@ -44,6 +45,11 @@ func SaveSupportStudioDraft(ctx context.Context, pool *pgxpool.Pool, admin strin
 		return err
 	}
 	defer tx.Rollback(ctx)
+	// The store first, then the business, as publishing does; the other way
+	// round the two could wait for each other.
+	if _, err := tx.Exec(ctx, `SELECT 1 FROM storefronts WHERE workspace_id=$1 FOR UPDATE`, ws); err != nil {
+		return err
+	}
 	delegated, err := lockEditable(ctx, tx, ws, "design")
 	if err != nil {
 		return err
