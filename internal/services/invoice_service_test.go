@@ -45,7 +45,9 @@ func (f *fakeInvoiceRepo) Create(_ context.Context, _, orderID int, issue, due t
 	return domain.Invoice{ID: 1, Number: 1, OrderID: orderID, IssueDate: issue, DueDate: due, Status: "unpaid"}, nil
 }
 
-func (f *fakeInvoiceRepo) List(context.Context, int, int) ([]domain.Invoice, error) { return nil, nil }
+func (f *fakeInvoiceRepo) List(context.Context, int, int, ...int) ([]domain.Invoice, error) {
+	return nil, nil
+}
 
 func (f *fakeInvoiceRepo) SetStatus(_ context.Context, _, _ int, status string, paidOn time.Time) error {
 	if f.err != nil {

@@ -14,15 +14,17 @@ import (
 	"github.com/anthropics/anthropic-sdk-go/v2/option"
 )
 
-// imageTokens is what one image is assumed to cost before the call: the
-// provider resizes large images to about 1.15 megapixels, about 1,600
-// tokens, so this is an upper bound for one image.
-const imageTokens = 1600
+// imageTokens is what one image is assumed to cost before the call. The
+// provider downscales a large image to at most 4,784 tokens on the models
+// with high-resolution vision, and to 1,568 on the others, so this is an
+// upper bound for one image (read 23 Dec 2026):
+// https://platform.claude.com/docs/en/build-with-claude/vision
+const imageTokens = 4784
 
 // pdfTokens is what one PDF is assumed to cost before the call: a menu of
 // about 20 pages, each read as text and as an image. The real count is
 // charged afterwards.
-const pdfTokens = 20 * 3000
+const pdfTokens = 20 * (imageTokens + 1500)
 
 // maxBody is the most of a request or response the guard reads.
 const maxBody = 32 << 20
@@ -85,12 +87,7 @@ func (g *Guard) middleware(req *http.Request, next option.MiddlewareNext) (*http
 	resp.Body = io.NopCloser(bytes.NewReader(raw))
 	var answer struct {
 		Model string `json:"model"`
-		Usage struct {
-			In          int64 `json:"input_tokens"`
-			Out         int64 `json:"output_tokens"`
-			CacheCreate int64 `json:"cache_creation_input_tokens"`
-			CacheRead   int64 `json:"cache_read_input_tokens"`
-		} `json:"usage"`
+		Usage usage  `json:"usage"`
 	}
 	if rerr != nil || json.Unmarshal(raw, &answer) != nil || (answer.Usage.In == 0 && answer.Usage.Out == 0) {
 		// Billed but unreadable: keep the worst case.
@@ -102,9 +99,8 @@ func (g *Guard) middleware(req *http.Request, next option.MiddlewareNext) (*http
 	if answer.Model != "" {
 		model = answer.Model
 	}
-	u := answer.Usage
-	// Cache reads and writes are priced as plain input: never cheaper.
-	if serr := g.Settle(after, id, model, u.In+u.CacheCreate+u.CacheRead, u.Out); serr != nil {
+	in, out, cost := g.Config.Prices.charge(model, answer.Usage)
+	if serr := g.settleCost(after, id, model, in, out, cost); serr != nil {
 		log.Printf("⚠️ aispend settle %d: %v", id, serr)
 	}
 	return resp, nil
@@ -143,11 +139,13 @@ func (g *Guard) estimate(body []byte) (string, int64) {
 	}
 	_ = json.Unmarshal(body, &req)
 	var tree any
-	textBytes, media := int64(len(body)), int64(0)
+	textBytes, media, percent := int64(len(body)), int64(0), int64(100)
 	if json.Unmarshal(body, &tree) == nil {
+		percent = cacheWritePercent(tree)
 		walkMedia(tree, &textBytes, &media)
 	}
-	in := (textBytes+2)/3 + media
+	// A prompt that asks to be cached may be charged the write premium.
+	in := ceilDiv(((textBytes+2)/3+media)*percent, 100)
 	out := req.MaxTokens
 	if out <= 0 {
 		out = 4096

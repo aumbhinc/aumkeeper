@@ -77,7 +77,7 @@ func TestAumSessionsBadgeShowsNewSessionsAndClearsOnOpen(t *testing.T) {
 
 	// A missing notice store shows no badge and still renders.
 	h.Notices = nil
-	if code, body = getSessions(t, h, member, "/aum/sessions"); code != http.StatusOK || strings.Contains(body, "ses-new\">") {
-		t.Errorf("without notices: status %d, badge shown: %v", code, strings.Contains(body, "ses-new\">"))
+	if code, body = getSessions(t, h, member, "/aum/sessions"); code != http.StatusOK || strings.Contains(body, "ses-tag\">") {
+		t.Errorf("without notices: status %d, badge shown: %v", code, strings.Contains(body, "ses-tag\">"))
 	}
 }

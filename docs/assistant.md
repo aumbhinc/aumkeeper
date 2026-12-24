@@ -29,6 +29,8 @@ The response is always JSON with a `kind`:
 
 The "Ask or tell AumKeeper" bar (`partials/assistant_bar.html`, `static/js/assistant.js`) sits under the greeting when the assistant is on. Typing works everywhere; **Speak** appears only where the browser offers dictation. Dictated words go into the text box and are never sent until Send (or Enter) is pressed, so they can be corrected first. If the microphone is blocked or missing, the bar says so and typing keeps working. Errors keep the words in the box and offer **Try again**. Example buttons fill the box without sending. Staff see only the sale example.
 
+A command that is only a gross profit question for a named period, such as "What was my gross profit today?", is answered without a model call (#1473).
+
 Profit answers never guess. With any sale or return missing a cost there is no gross profit figure, only the count of records to fix; with no sales the margin is left out. Every answer says gross profit is not net income.
 
 ## Reviewing and recording a sale (#569, #567)
@@ -144,7 +146,7 @@ An objective is a plan of steps with dependencies that Aum carries to the end, w
 
 ## AI spending caps (#905)
 
-Every model call (command bar, photos, field guide, website helper, and the session planner) passes through `internal/aispend` as SDK middleware. Before a call, its worst-case cost (input size, images at about 1,600 tokens each, `max_tokens` of output, at the model's price) is reserved under one database lock against three caps. The call is refused, and never sent, if any cap would be passed:
+Every model call (command bar, photos, field guide, website helper, and the session planner) passes through `internal/aispend` as SDK middleware. Before a call, its worst-case cost (input size, images at up to 4,784 tokens each, any prompt-cache write premium, `max_tokens` of output, at the model's price) is reserved under one database lock against three caps. The call is refused, and never sent, if any cap would be passed:
 
 | Cap | Default | Setting |
 |---|---|---|
@@ -152,7 +154,7 @@ Every model call (command bar, photos, field guide, website helper, and the sess
 | The public website helper, per UTC day | $3 | `AI_PUBLIC_DAILY_CAP_CENTS` |
 | The whole platform, per UTC day | $50 | `AI_PLATFORM_DAILY_CAP_CENTS` |
 
-`AI_SPEND_KILL=1` stops every model call at once (an emergency stop; it works even without a database). An owner's own cap (`ai_spend_limits`) can only lower the plan's. After the call, the reservation becomes the actual cost from the reported tokens; a failed call is released; one we stopped waiting for counts at its worst case, since it may still be billed; an unsettled reservation stops counting after 15 minutes.
+`AI_SPEND_KILL=1` stops every model call at once (an emergency stop; it works even without a database). An owner's own cap (`ai_spend_limits`) can only lower the plan's. After the call, the reservation becomes the actual cost from the reported tokens, with cache writes at 1.25x or 2x and every server-side fallback attempt included ([ai-cost-audit.md](ai-cost-audit.md)); a failed call is released; one we stopped waiting for counts at its worst case, since it may still be billed; an unsettled reservation stops counting after 15 minutes.
 
 Prices: `AI_PRICES="model=in:out,prefix*=in:out"`, in cents per million tokens. A model not listed is priced at a deliberately high fallback ($15 in, $75 out per million tokens), so costs are never under-estimated. Set real prices for the models in use. The caps above are placeholders until the founder sets them.
 

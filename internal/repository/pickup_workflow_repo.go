@@ -351,6 +351,11 @@ func (r *PickupWorkflowRepository) Transition(ctx context.Context, workspaceID, 
 		if err := lockDrawerWorkspace(ctx, tx, workspaceID); err != nil {
 			return PickupResult{}, err
 		}
+	} else if a.Action == "decline" {
+		// Declining puts the stock back (see shareWorkspace).
+		if err := shareWorkspace(ctx, tx, workspaceID); err != nil {
+			return PickupResult{}, err
+		}
 	}
 
 	var status string
