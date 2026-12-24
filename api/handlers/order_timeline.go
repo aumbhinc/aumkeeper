@@ -1,6 +1,7 @@
 package handlers
 
 import (
+	"aumkeeper/internal/currency"
 	"errors"
 	"log"
 	"net/http"
@@ -75,7 +76,7 @@ func (h *OrderTimelineHandler) find(w http.ResponseWriter, r *http.Request) {
 	}
 	loc := config.BusinessLocation(r.Context(), h.Location)
 	for _, o := range orders {
-		v.Rows = append(v.Rows, orderFindRow(o, loc))
+		v.Rows = append(v.Rows, orderFindRow(o, loc, businessCurrency(r)))
 	}
 	h.Renderer.OK(w, "order_find", data)
 }
@@ -116,7 +117,7 @@ func (h *OrderTimelineHandler) timeline(w http.ResponseWriter, r *http.Request) 
 	v.ID, v.Code = o.ID, o.Code()
 	v.PickupDetails = o.PickupDetails
 	v.Customer, v.Date = o.CustomerName, o.OrderDate.Format("Jan 2, 2006")
-	v.Status, v.Channel, v.Total = o.Status, o.Channel, render.USD(o.Total)
+	v.Status, v.Channel, v.Total = o.Status, o.Channel, businessCurrency(r).Format(o.Total)
 	v.Service = domain.OrderServiceDisplay(o.Channel, o.Service)
 	for _, e := range events {
 		row := render.OrderEventRow{Timed: e.Timed, Kind: e.Kind, Title: e.Title, Detail: e.Detail, Actor: e.Actor, When: "Time not recorded"}
@@ -128,7 +129,7 @@ func (h *OrderTimelineHandler) timeline(w http.ResponseWriter, r *http.Request) 
 	h.Renderer.OK(w, "order_timeline", data)
 }
 
-func orderFindRow(o domain.Order, loc *time.Location) render.OrderFindRow {
+func orderFindRow(o domain.Order, loc *time.Location, money currency.Currency) render.OrderFindRow {
 	return render.OrderFindRow{
 		ID:       o.ID,
 		Code:     o.Code(),
@@ -137,7 +138,7 @@ func orderFindRow(o domain.Order, loc *time.Location) render.OrderFindRow {
 		Status:   o.Status,
 		Channel:  o.Channel,
 		Service:  domain.OrderServiceDisplay(o.Channel, o.Service),
-		Total:    render.USD(o.Total),
+		Total:    money.Format(o.Total),
 	}
 }
 

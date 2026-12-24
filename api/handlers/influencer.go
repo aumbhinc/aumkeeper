@@ -11,6 +11,7 @@ import (
 
 	"aumkeeper/internal/aum"
 	"aumkeeper/internal/domain"
+	"aumkeeper/internal/httpsec"
 	"aumkeeper/internal/repository"
 
 	"github.com/jackc/pgx/v5"
@@ -105,7 +106,8 @@ func newInfluencerHandler(pool *pgxpool.Pool, assignments *aum.Assignments, perA
 			http.NotFound(w, r)
 			return
 		}
-		if r.Header.Get("Sec-Fetch-Site") != "same-origin" {
+		// Also accepts browsers that send only Origin (Safari before 16.4, #1357).
+		if !httpsec.IsSameOrigin(r) {
 			http.Error(w, "Invalid request origin", http.StatusForbidden)
 			return
 		}
@@ -256,7 +258,8 @@ func NewAdminInfluencersHandler(pool *pgxpool.Pool, isAdmin func(email string) b
 			http.NotFound(w, r)
 			return
 		}
-		if r.Header.Get("Sec-Fetch-Site") != "same-origin" {
+		// Also accepts browsers that send only Origin (Safari before 16.4, #1357).
+		if !httpsec.IsSameOrigin(r) {
 			http.Error(w, "Invalid request origin", http.StatusForbidden)
 			return
 		}

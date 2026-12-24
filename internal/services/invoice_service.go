@@ -62,12 +62,14 @@ func (s *InvoiceService) CreateInvoice(ctx context.Context, workspaceID, orderID
 	return inv, err
 }
 
-// ListInvoices returns a workspace's most recent invoices, newest first.
-func (s *InvoiceService) ListInvoices(ctx context.Context, workspaceID int) ([]domain.Invoice, error) {
+// ListInvoices returns a workspace's unpaid invoices of any age and its most
+// recent ones, newest first. Invoices named by include are listed too, so one
+// invoice can be opened however old it is.
+func (s *InvoiceService) ListInvoices(ctx context.Context, workspaceID int, include ...int) ([]domain.Invoice, error) {
 	if workspaceID <= 0 {
 		return nil, ErrNoWorkspace
 	}
-	return s.repo.List(ctx, workspaceID, 200)
+	return s.repo.List(ctx, workspaceID, 200, include...)
 }
 
 // SetInvoiceStatus marks an unpaid invoice paid (today) or void.
