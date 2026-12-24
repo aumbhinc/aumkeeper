@@ -135,7 +135,7 @@ func (h *InvoicesHandler) list(w http.ResponseWriter, r *http.Request) {
 					if row.Status == domain.InvoiceStatusPaid {
 						view.Notice = "Payment recorded. " + row.Code + " is paid in full."
 					} else {
-						view.Notice = fmt.Sprintf("Payment recorded. %s still due on %s.", render.USD(row.Balance), row.Code)
+						view.Notice = fmt.Sprintf("Payment recorded. %s still due on %s.", businessCurrency(r).Format(row.Balance), row.Code)
 					}
 				case "payment_removed":
 					view.Notice = "Payment removed from " + row.Code + "."

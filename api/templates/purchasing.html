@@ -160,7 +160,7 @@ details.pu-card summary{cursor:pointer;font-weight:600;min-height:44px;display:f
         {{ range $v.Reorder }}
         <li><label class="pu-check pu-name"><input type="checkbox" name="pick" value="{{ .ProductID }}" checked>
           <span>{{ .Name }}<small>{{ .SKU }} · {{ .Stock }} on hand, reorder at {{ .Level }}{{ if .OnOrder }}, {{ .OnOrder }} on order{{ end }}</small></span></label>
-          <span class="pu-num">Order {{ .Units }} at ${{ .UnitCost }}</span></li>
+          <span class="pu-num">Order {{ .Units }} at {{ currencySymbol }}{{ .UnitCost }}</span></li>
         {{ end }}
       </ul>
       {{ if $v.Suppliers }}

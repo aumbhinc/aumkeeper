@@ -115,7 +115,8 @@ func renderReview(w http.ResponseWriter, r *http.Request, pool *pgxpool.Pool, st
 	for i, it := range items {
 		row := map[string]any{"ID": it.ProductID, "Name": it.Name, "Category": it.Category, "Published": it.Published, "Price": "", "Ref": "none"}
 		if it.RefCents != nil {
-			row["Ref"] = fmt.Sprintf("$%d.%02d", *it.RefCents/100, *it.RefCents%100)
+			// The business's currency symbol, digits as before (#1334).
+			row["Ref"] = businessCurrency(r).Symbol + fmt.Sprintf("%d.%02d", *it.RefCents/100, *it.RefCents%100)
 		}
 		if it.PriceCents > 0 {
 			row["Price"] = fmt.Sprintf("%d.%02d", it.PriceCents/100, it.PriceCents%100)
