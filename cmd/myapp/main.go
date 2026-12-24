@@ -1304,6 +1304,13 @@ func buildRoutesWithMailer(renderer *render.Renderer, pool *pgxpool.Pool, mailer
 		mux.Handle("POST /influencer/credentials/{id}/remove", influencer)
 		adminInfluencers := staffPages(handlers.NewAdminInfluencersHandler(pool, billingService.IsAdmin))
 		mux.Handle("GET /admin/influencers", adminInfluencers)
+		adminRepo := repository.NewAdminRepository(repository.New(pool))
+		mux.Handle("GET "+handlers.AdminAdvicePath, staffPages(handlers.NewAdminAdviceHandler(handlers.AdminAdvice{
+			IsAdmin: billingService.IsAdmin,
+			Score:   repository.NewAdviceRepository(pool).Score,
+			Timing:  func(ctx context.Context) ([]growth.TaskRow, error) { return growth.TaskReport(ctx, pool) },
+			AICost:  func(ctx context.Context) (domain.AIEconomics, error) { return adminRepo.AIEconomics(ctx, time.Now()) },
+		})))
 		mux.Handle("POST /admin/influencers/credentials/{id}/verify", adminInfluencers)
 	}
 	// AumKeeper staff's overview of every business (ADMIN_EMAILS).

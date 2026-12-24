@@ -73,3 +73,9 @@ An owner can answer *I'll do this*, *Ask me in 7 days* or *No thanks* (`advice_d
 - The form says what the page showed. If the matter has become more urgent or much larger since, the answer isn't recorded and the page shows the latest.
 - After an approval the page shows the figure kept at the time against the figure since: the product's gross profit in the four weeks before and after, the money in its stock, or what the customer owes past due. Before four weeks have passed, or with a cost missing, it says so and shows no result.
 - It never says that the decision caused the change.
+
+## Is it worth anything?
+
+`/admin/advice` (AumKeeper staff only) counts, over 90 days, how each kind was answered, how gross profit moved after an approval, how close the forecasts were, and owner time saved. A figure appears only with five businesses, or five timed people, behind it. Estimates are never added up as results. Recommendations and the brief use no AI model; the page shows what the rest of AumKeeper spends on AI.
+
+Time saved comes from the consented task timing ([task-timing.md](task-timing.md)): four tasks, each done the usual way and with the new pages. Nothing is claimed before people have done it.

@@ -13,6 +13,10 @@ Task timing is off unless `TASK_TIMING=on`. Turn it on in staging only: with it 
 3. A small timing bar appears at the bottom left of every app page. Pick the task and whether it is the first or second try, press **Start**, let the participant do the task the usual way, then press **Done**, or **Give up** if they stop.
 4. When the session ends, press **Stop measuring** on `/measure`. Signing out also ends it, and it ends by itself after four hours.
 
+## Time saved by recommendations (#1576)
+
+Four more tasks can be timed two ways: find what to reorder, find a product that loses money, say how last week went, and list what needs doing tomorrow. For these the bar also asks for the way: **Usual way** (stored as `dashboard`) or **New pages** (`direct`, meaning What to do next and Your brief). Let half the people start with one way and half with the other, or practice will look like time saved. `/admin/advice` compares them once five people finished a task each way.
+
 ## What is recorded
 
 One row per attempt in `task_timing_runs`: participant code, task, method (`dashboard` today; `direct` once Edit Mode exists), attempt (1 or 2), finished or given up, time, taps and error count. No user, business, name, email, typed input, page address or page content. Nothing is stored unless a session was started on `/measure`.
