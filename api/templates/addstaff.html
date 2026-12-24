@@ -86,6 +86,7 @@
             {{ with .FormData.Version }}<input type="hidden" name="version" value="{{ . }}">{{ end }}
 
             {{ template "record_form_error" .Errors }}
+            {{ template "record_form_typed" .FormData.Typed }}
             {{ if .StaffForm.Added }}<p class="field-hint" role="status" style="margin-bottom:16px">Saved. Add the next person, or go <a href="/staffs">back to Staff</a>.</p>{{ end }}
             {{ with .StaffForm.FormKey }}<input type="hidden" name="formKey" value="{{ . }}">{{ end }}
 

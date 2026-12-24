@@ -116,8 +116,16 @@ func (h *EditStaffHandler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			}
 			if errors.Is(err, services.ErrEditConflict) {
 				if latest, err := h.StaffService.GetStaff(r.Context(), saved.WorkspaceID, saved.ID); err == nil {
+					typed := staffDifferences(services.NormalizedStaff(staff), latest, canPay)
+					if len(typed) == 0 {
+						// Already saved, as after a double tap on Save.
+						http.Redirect(w, r, "/staffs?msg=updated", http.StatusSeeOther)
+						return
+					}
 					page.staff = &latest
-					renderStaffForm(h.Renderer, w, r, http.StatusConflict, page, formDataFrom(latest), map[string]string{"form": fmt.Sprintf(staleSaveMsg, "staff member")})
+					shown := formDataFrom(latest)
+					shown.Typed = typed
+					renderStaffForm(h.Renderer, w, r, http.StatusConflict, page, shown, map[string]string{"form": fmt.Sprintf(staleSaveMsg, "staff member")})
 					return
 				}
 			}

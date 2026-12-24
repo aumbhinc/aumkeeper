@@ -63,6 +63,7 @@
             {{ with .Customers.Form.Version }}<input type="hidden" name="version" value="{{ . }}">{{ end }}
 
             {{ template "record_form_error" .Errors }}
+            {{ template "record_form_typed" .Customers.Form.Typed }}
 
             <!-- CUSTOMER -->
 

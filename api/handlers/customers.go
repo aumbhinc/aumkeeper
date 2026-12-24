@@ -338,7 +338,14 @@ func (h *CustomersHandler) save(w http.ResponseWriter, r *http.Request, saved *d
 			h.renderForm(w, r, http.StatusConflict, saved, form, map[string]string{"form": "Someone else saved this customer while you were editing, so nothing was saved. Open the customer again and make your change."})
 			return
 		}
-		h.renderForm(w, r, http.StatusConflict, &latest, customerForm(latest), map[string]string{"form": fmt.Sprintf(staleSaveMsg, "customer")})
+		typed := customerDifferences(services.NormalizedCustomer(r.Context(), c), latest, currency.LocalFor(config.BusinessCountry(r.Context())), canPrice(r))
+		if len(typed) == 0 {
+			out = latest // already saved, as after a double tap on Save
+			break
+		}
+		shown := customerForm(latest)
+		shown.Typed = typed
+		h.renderForm(w, r, http.StatusConflict, &latest, shown, map[string]string{"form": fmt.Sprintf(staleSaveMsg, "customer")})
 		return
 	case err != nil:
 		log.Printf("❌ Save customer (%s) error: %v", msg, err)

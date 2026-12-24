@@ -31,7 +31,13 @@ type FormData struct {
 	// Version is when the staff member was last saved, as the form was
 	// opened, so a stale save is refused (#1545). Empty when adding.
 	Version string
+	// Typed is what a refused stale save had that differs from the latest
+	// version shown in the form.
+	Typed []TypedValue
 }
+
+// TypedValue is one form field's label and value.
+type TypedValue struct{ Label, Value string }
 
 // StaffFormView is the add / edit staff page's extra state.
 type StaffFormView struct {
@@ -1319,6 +1325,9 @@ type CustomerForm struct {
 	// Version is when the customer was last saved, as the form was opened,
 	// so a stale save is refused (#1545). Empty when adding.
 	Version string
+	// Typed is what a refused stale save had that differs from the latest
+	// version shown in the form.
+	Typed []TypedValue
 }
 
 // TeamView is everything the team and invitation pages render.

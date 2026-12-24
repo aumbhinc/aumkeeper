@@ -17,8 +17,9 @@ import (
 )
 
 // #1545: two people open the same customer (or staff member). The first
-// save stands; the second is refused, says why and shows the latest version,
-// and then saves. It used to put the first person's change back silently.
+// save stands; the second is refused, says why, shows the latest version with
+// what was typed listed beside it, and then saves. It used to put the first
+// person's change back silently. A second tap on Save is not a second person.
 func TestStaleSaveIsRefused(t *testing.T) {
 	dbURL := os.Getenv("TEST_DATABASE_URL")
 	if dbURL == "" {
@@ -85,11 +86,21 @@ func TestStaleSaveIsRefused(t *testing.T) {
 			t.Fatal(err)
 		}
 		path := "/customers/" + itoa(id) + "/edit"
-		firstEdit, secondEdit := map[string]string{"priceLevel": "wholesale"}, map[string]string{"phoneNumber": "(601) 555-0100"}
+		// Untidy values, which saving tidies: a double tap must still match.
+		firstEdit := map[string]string{"priceLevel": "wholesale", "company": " Corner   Cafe ", "notes": "Back door.\r\nRing twice. "}
+		secondEdit := map[string]string{"phoneNumber": "(601) 555-0100", "notes": "<b>gate code</b>"}
 		firstWant := "wholesale"
+		// What the refused person typed, and what of it the list must show.
+		typed := map[string]string{"Phone number": "601-555-0100", "Price level": "Retail prices", "Internal notes": "&lt;b&gt;gate code&lt;/b&gt;"}
+		notInForm := `value="601-555-0100"`
 		if tc.name == "staff" {
 			path = "/staffs/" + itoa(id) + "/edit"
-			firstEdit, secondEdit, firstWant = map[string]string{"wage": "21.00"}, map[string]string{"role": "Manager"}, "21.00"
+			firstEdit = map[string]string{"wage": "$21", "comments": "Back door.\r\nRing twice. "}
+			// The form has no SSN field; one sent anyway is never shown.
+			secondEdit = map[string]string{"role": "Manager", "comments": "<b>gate code</b>", "ssn": "123-45-6789"}
+			firstWant = "21.00"
+			typed = map[string]string{"Job role": "Manager", "Wage / salary": "18.50", "Internal notes": "&lt;b&gt;gate code&lt;/b&gt;"}
+			notInForm = `value="Manager"`
 		}
 		saved := func(col string) (v string) {
 			t.Helper()
@@ -104,6 +115,10 @@ func TestStaleSaveIsRefused(t *testing.T) {
 		if rec := b.do(http.MethodPost, path, form(firstEdit)); rec.Code != http.StatusSeeOther {
 			t.Fatalf("%s: first save: %d %s", tc.name, rec.Code, rec.Body)
 		}
+		// The same form sent again, as by a double tap, was saved.
+		if rec := b.do(http.MethodPost, path, form(firstEdit)); rec.Code != http.StatusSeeOther {
+			t.Errorf("%s: the same save sent twice: %d, want 303", tc.name, rec.Code)
+		}
 		rec := b.do(http.MethodPost, path, form(secondEdit))
 		if rec.Code != http.StatusConflict || !strings.Contains(rec.Body.String(), "Someone else saved this") {
 			t.Errorf("%s: stale save: %d, want 409 with the reason", tc.name, rec.Code)
@@ -113,6 +128,19 @@ func TestStaleSaveIsRefused(t *testing.T) {
 		}
 		if rec.Code != http.StatusConflict {
 			continue
+		}
+		body := rec.Body.String()
+		for label, value := range typed {
+			item := `<dt[^>]*>` + regexp.QuoteMeta(label) + `</dt>\s*<dd[^>]*>` + regexp.QuoteMeta(value) + `</dd>`
+			if !regexp.MustCompile(item).MatchString(body) {
+				t.Errorf("%s: the refusal does not list %s = %q", tc.name, label, value)
+			}
+		}
+		if n := strings.Count(body, "<dt"); n != len(typed) {
+			t.Errorf("%s: the list has %d values, want only the %d that differ", tc.name, n, len(typed))
+		}
+		if strings.Contains(body, notInForm) || strings.Contains(body, "<b>gate") || strings.Contains(body, "123-45-6789") {
+			t.Errorf("%s: the form was refilled with what was typed, or showed it unescaped or an SSN", tc.name)
 		}
 
 		// The page now holds the latest version, so saving again works and
