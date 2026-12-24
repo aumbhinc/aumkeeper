@@ -3307,12 +3307,12 @@
     },
     {
       "key": "GET /routines/results",
-      "surface": "form",
+      "surface": "route",
       "route": "GET /routines/results",
       "job": "team-operations",
       "service": "services.ResultsService",
       "permission": "owner-admin",
-      "status": "blocked:no-typed-tool",
+      "status": "exception:read-only",
       "tool": "",
       "autonomy": "none",
       "note": "Routines (#1428): compares the business with itself. It changes nothing."
