@@ -188,6 +188,8 @@ func (s *CustomerService) UpdateCustomer(ctx context.Context, c domain.Customer)
 		return domain.Customer{}, CustomerErrors{"email": "Another customer already has this email."}
 	case errors.Is(err, repository.ErrNotFound):
 		return domain.Customer{}, ErrCustomerNotFound
+	case errors.Is(err, repository.ErrEditConflict):
+		return domain.Customer{}, ErrEditConflict
 	}
 	return out, err
 }

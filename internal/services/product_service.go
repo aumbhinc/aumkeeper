@@ -433,7 +433,7 @@ func (s *ProductService) UpdateProduct(ctx context.Context, workspaceID, id int,
 
 // ErrEditConflict means someone else saved the product after it was
 // opened; reload and make the change again.
-var ErrEditConflict = errors.New("someone else changed this product while you were editing it")
+var ErrEditConflict = errors.New("someone else changed this record while you were editing it")
 
 // PackInput is a pack size as entered.
 type PackInput struct {
