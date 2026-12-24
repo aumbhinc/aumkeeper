@@ -57,6 +57,8 @@ func tenthsText(t int64) string {
 
 // calculatePlanProfit validates the form and fills the view.
 func calculatePlanProfit(v render.PlanProfitView) render.PlanProfitView {
+	// Set first: the form's wording depends on it, results or not.
+	v.EarlyAccess = domain.EarlyAccess
 	var in domain.PlanProfitInput
 	ok := true
 	check := func(good bool) {
@@ -150,7 +152,10 @@ func calculatePlanProfit(v render.PlanProfitView) render.PlanProfitView {
 		case p.FreeInEarlyAccess:
 			row.Note = "Free during early access, with every feature. AumKeeper will email before any pricing starts."
 		case p.CostCents == 0:
-			row.Note = "Free forever. No AI assistant or automation."
+			row.Note = "Free forever. No AI assistant."
+			if v.EarlyAccess {
+				row.Note = "Free forever. On Free after early access: no AI assistant."
+			}
 			if v.HasPaidOnly {
 				row.Note += " Leaves out the gains you marked as needing a paid plan."
 			}
@@ -169,7 +174,6 @@ func calculatePlanProfit(v render.PlanProfitView) render.PlanProfitView {
 		}
 		v.Plans = append(v.Plans, row)
 	}
-	v.EarlyAccess = domain.EarlyAccess
 	v.Ready = true
 	return v
 }

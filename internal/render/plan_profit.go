@@ -23,7 +23,8 @@ type PlanProfitView struct {
 	HasPaidOnly     bool
 	Plans           []PlanProfitRowView
 	// EarlyAccess: AumKeeper is free during early access, so no plan
-	// costs anything today.
+	// costs anything today and Aum's help is included. The Free
+	// comparison is then worded as Free after early access.
 	EarlyAccess bool
 }
 

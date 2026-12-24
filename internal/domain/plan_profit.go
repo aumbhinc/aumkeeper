@@ -70,7 +70,8 @@ type PlanProfitRow struct {
 	FreeInEarlyAccess bool
 	// ImprovementCents is the expected improvement with this plan: the
 	// whole of it for a paid plan, only the gains not marked as needing a
-	// paid plan for Free.
+	// paid plan for Free. While EarlyAccess is on, the Free row is Free
+	// after early access: today every business has every feature.
 	ImprovementCents int64
 	// CostCents is what the plan costs a month today: the price
 	// normalized to a month, or zero (see ComingSoon, FreeInEarlyAccess).

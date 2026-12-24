@@ -114,25 +114,25 @@ legend{font-weight:700;font-size:18px;margin-bottom:10px}
       </fieldset>
       <fieldset>
         <legend>What you expect to improve (optional)</legend>
-        <p class="hint">Your own estimates. Leave them empty to see only what each plan must save to pay for itself. Tick "Needs a paid plan" for a gain you only expect with a paid plan, such as help from Aum.</p>
+        <p class="hint">Your own estimates. Leave them empty to see only what each plan must save to pay for itself. {{ if $m.EarlyAccess }}Aum's help is included during early access. Tick "Needs a paid plan" for a gain you would only expect with a paid plan after early access, such as help from Aum.{{ else }}Tick "Needs a paid plan" for a gain you only expect with a paid plan, such as help from Aum.{{ end }}</p>
       <div class="fields">
         <div class="field">
           <label for="waste">Product cost saved, %</label>
           <div class="ctl"><input id="waste" name="waste" type="number" inputmode="decimal" min="0" step="any" max="100" value="{{ $m.Waste }}" aria-describedby="waste-hint"></div>
           <p class="hint" id="waste-hint">From less waste, spoilage and overstock. 2 means 2%.</p>
-          <label class="paid"><input type="checkbox" name="waste_paid" value="1"{{ if $m.WastePaidOnly }} checked{{ end }}>Needs a paid plan</label>
+          <label class="paid"><input type="checkbox" name="waste_paid" value="1"{{ if $m.WastePaidOnly }} checked{{ end }}>Needs a paid plan<span class="sr-only"> for product cost saved</span></label>
         </div>
         <div class="field">
           <label for="paid_hours_cut">Paid hours cut a month</label>
           <div class="ctl"><input id="paid_hours_cut" name="paid_hours_cut" type="number" inputmode="decimal" min="0" step="any" max="100000" value="{{ $m.PaidHoursCut }}" aria-describedby="paid_hours_cut-hint"></div>
           <p class="hint" id="paid_hours_cut-hint">Only hours you would stop paying for. Your own time, or staff time moved to other work, doesn't lower your costs.</p>
-          <label class="paid"><input type="checkbox" name="hours_paid" value="1"{{ if $m.HoursPaidOnly }} checked{{ end }}>Needs a paid plan</label>
+          <label class="paid"><input type="checkbox" name="hours_paid" value="1"{{ if $m.HoursPaidOnly }} checked{{ end }}>Needs a paid plan<span class="sr-only"> for paid hours cut</span></label>
         </div>
         <div class="field">
           <label for="added_sales">Added sales a month</label>
           <div class="ctl money"><span class="pre" aria-hidden="true">$</span><input id="added_sales" name="added_sales" type="number" inputmode="decimal" min="0" step="any" value="{{ $m.AddedSales }}" aria-describedby="added_sales-hint"></div>
           <p class="hint" id="added_sales-hint">For example from online orders.</p>
-          <label class="paid"><input type="checkbox" name="sales_paid" value="1"{{ if $m.SalesPaidOnly }} checked{{ end }}>Needs a paid plan</label>
+          <label class="paid"><input type="checkbox" name="sales_paid" value="1"{{ if $m.SalesPaidOnly }} checked{{ end }}>Needs a paid plan<span class="sr-only"> for added sales</span></label>
         </div>
       </div>
       </fieldset>
@@ -149,8 +149,8 @@ legend{font-weight:700;font-size:18px;margin-bottom:10px}
           {{ end }}
         </dl>
         {{ if $m.HasImprovement }}
-        <h2>Your expected improvement: {{ $m.ImprovementTotal }} a month{{ if $m.HasPaidOnly }} with a paid plan{{ end }}</h2>
-        {{ if $m.HasPaidOnly }}<p class="hint">Without a paid plan: {{ $m.ImprovementFree }} a month, leaving out the gains you marked.</p>{{ end }}
+        <h2>Your expected improvement: {{ $m.ImprovementTotal }} a month{{ if and $m.HasPaidOnly (not $m.EarlyAccess) }} with a paid plan{{ end }}</h2>
+        {{ if $m.HasPaidOnly }}<p class="hint">{{ if $m.EarlyAccess }}On Free after early access{{ else }}Without a paid plan{{ end }}: {{ $m.ImprovementFree }} a month, leaving out the gains you marked.{{ if $m.EarlyAccess }} Aum's help is included during early access.{{ end }}</p>{{ end }}
         <dl class="stats">
           {{ range $m.Improvement }}<div class="stat"><dt>{{ .Label }}</dt><dd>{{ .Value }}</dd></div>
           {{ end }}
@@ -169,7 +169,7 @@ legend{font-weight:700;font-size:18px;margin-bottom:10px}
           </tbody>
         </table>
         </div>
-        <p class="hint">Weekly prices count 52 weeks over 12 months. "Pays for itself" uses your cost of a paid hour and your gross margin. Free gets every gain you didn't mark as needing a paid plan; Free has no AI assistant or automation, so judge what each plan can really do for you.</p>
+        <p class="hint">Weekly prices count 52 weeks over 12 months. "Pays for itself" uses your cost of a paid hour and your gross margin. {{ if $m.EarlyAccess }}On Free after early access, you get every gain you didn't mark as needing a paid plan, and there is no AI assistant{{ else }}Free gets every gain you didn't mark as needing a paid plan; Free has no AI assistant{{ end }}, so judge what each plan can really do for you.</p>
       </section>
       {{ end }}
     </form>
@@ -179,7 +179,7 @@ legend{font-weight:700;font-size:18px;margin-bottom:10px}
 <section class="learn">
   <div class="wrap">
     <h2>How the comparison is worked out</h2>
-    <p>Gross profit is sales less product cost. Net profit is gross profit less staff hours at their cost and your other expenses. An improvement adds the product cost you save, the paid hours you cut at their cost, and the gross profit on any added sales. Time saved that stays on payroll, including your own, is not counted as cash. Each plan's net profit is today's net profit plus that improvement, less what the plan costs you today. Gains you mark as needing a paid plan count only for paid plans.</p>
+    <p>Gross profit is sales less product cost. Net profit is gross profit less staff hours at their cost and your other expenses. An improvement adds the product cost you save, the paid hours you cut at their cost, and the gross profit on any added sales. Time saved that stays on payroll, including your own, is not counted as cash. Each plan's net profit is today's net profit plus that improvement, less what the plan costs you today. {{ if $m.EarlyAccess }}Aum's help is included during early access. Gains you mark as needing a paid plan are left out of the Free row, which shows Free after early access.{{ else }}Gains you mark as needing a paid plan count only for paid plans.{{ end }}</p>
     <p>Working out a price instead? Try the <a href="/tools/profit-margin-calculator">free profit margin calculator</a>.</p>
   </div>
 </section>
