@@ -91,10 +91,6 @@ func (h *StockCountHandler) list(w http.ResponseWriter, r *http.Request, status 
 	loc := config.BusinessLocation(r.Context(), h.Location)
 	v := render.StockCountView{Error: errMsg, Notice: stockCountNotices[r.URL.Query().Get("done")], Token: newFormToken()}
 	products, err := repository.CountableProducts(r.Context(), h.DB, workspaceID(r))
-	var held map[int]int
-	if err == nil {
-		held, err = repository.HeldForOpenOrders(r.Context(), h.DB, workspaceID(r))
-	}
 	if err == nil {
 		var recent []repository.StockCountSummary
 		recent, err = repository.RecentStockCounts(r.Context(), h.DB, workspaceID(r), 20)
@@ -107,6 +103,12 @@ func (h *StockCountHandler) list(w http.ResponseWriter, r *http.Request, status 
 		log.Println("❌ Stock count list:", err)
 		v.Error = "Stock counts are unavailable right now. Please try again."
 		status = http.StatusInternalServerError
+	}
+	held, heldErr := repository.HeldForOpenOrders(r.Context(), h.DB, workspaceID(r))
+	if heldErr != nil {
+		log.Println("❌ Stock count list:", heldErr)
+		v.Error = "Stock counts are unavailable right now. Please try again."
+		status, products = http.StatusInternalServerError, nil
 	}
 	for _, p := range products {
 		v.Products = append(v.Products, render.CountProductRow{ID: p.ID, Name: p.Name, SKU: p.SKU, Unit: p.Unit, Stock: p.Stock,
