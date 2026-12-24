@@ -1,0 +1,278 @@
+// Count stock with a barcode scanner or the phone camera (#1651).
+// Typed numbers are kept on this device only, until the count is posted or
+// discarded; nothing is sent before the owner presses Review count.
+(() => {
+  const byId = id => document.getElementById(id);
+  const main = byId('stock-count');
+  if (!main) return;
+  const KEY = 'aumkeeper.count.' + main.dataset.business;
+  const MODE_KEY = 'aumkeeper.count.scan-adds';
+  const storage = {
+    get(k) { try { return localStorage.getItem(k); } catch { return null; } },
+    set(k, v) { try { localStorage.setItem(k, v); } catch { /* this page only */ } },
+    remove(k) { try { localStorage.removeItem(k); } catch { /* nothing kept */ } },
+  };
+
+  // draft.n: product ID -> {v: typed number, s: stock movement when typed}.
+  // draft.sent: form token -> the numbers submitted with it.
+  let draft = { n: {}, sent: {} };
+  try {
+    const d = JSON.parse(storage.get(KEY));
+    if (d && d.n && d.sent) draft = d;
+  } catch { /* unreadable: start again */ }
+  const save = () => {
+    if (Object.keys(draft.n).length || Object.keys(draft.sent).length) storage.set(KEY, JSON.stringify(draft));
+    else storage.remove(KEY);
+  };
+
+  // Drop the numbers whose count has since been posted or discarded. A
+  // number changed after it was submitted stays, as newly typed.
+  for (const token of (main.dataset.closed || '').split(' ')) {
+    const sent = token && Object.hasOwn(draft.sent, token) && draft.sent[token];
+    if (!sent) continue;
+    for (const [id, v] of Object.entries(sent)) {
+      if (draft.n[id]?.v === v) delete draft.n[id];
+      else if (draft.n[id]) delete draft.n[id].s;
+    }
+    delete draft.sent[token];
+  }
+  save();
+
+  const list = byId('count-list');
+  if (!list) return; // the review page
+  const form = list.closest('form');
+  const since = form.elements.since;
+  const pageSince = since.value;
+  const box = byId('scan-box');
+  const adds = byId('scan-adds');
+  const status = byId('scan-status');
+  const restored = byId('scan-restored');
+  const clear = byId('scan-clear');
+  const countInput = el => el?.matches?.('input[name^="count-"]') ? el : null;
+
+  // A count keeps the oldest "since" of its numbers, so a sale made between
+  // counting and a reload is still asked about at review.
+  function useSince() {
+    let oldest = pageSince;
+    for (const e of Object.values(draft.n)) {
+      if (e.s !== undefined && Number(e.s) < Number(oldest)) oldest = e.s;
+    }
+    since.value = oldest;
+  }
+
+  function showClear() {
+    byId('scan-draft').hidden = Object.keys(draft.n).length === 0;
+  }
+
+  function remember(input) {
+    const id = input.name.slice('count-'.length);
+    if (input.value === '') delete draft.n[id];
+    else draft.n[id] = { v: input.value, s: draft.n[id]?.s ?? pageSince };
+    useSince();
+    save();
+    showClear();
+  }
+
+  let kept = 0;
+  for (const [id, e] of Object.entries(draft.n)) {
+    const input = byId('count-' + id);
+    if (!input) { // no longer on the list: it can't be submitted
+      delete draft.n[id];
+      continue;
+    }
+    e.s ??= pageSince;
+    input.value = e.v;
+    kept++;
+  }
+  if (kept) restored.textContent = kept === 1 ? '1 number typed earlier on this device is filled in.' : kept + ' numbers typed earlier on this device are filled in.';
+  // Numbers the server sent back after an error are part of the draft too.
+  for (const input of list.querySelectorAll('input[value]:not([value=""])')) {
+    if (!draft.n[input.name.slice('count-'.length)]) remember(input);
+  }
+  useSince();
+  save();
+  showClear();
+
+  form.addEventListener('input', e => { if (countInput(e.target)) remember(e.target); });
+  form.addEventListener('submit', () => {
+    useSince();
+    const sent = {};
+    for (const [id, e] of Object.entries(draft.n)) sent[id] = e.v;
+    draft.sent[form.elements.token.value] = sent;
+    save();
+  });
+  clear.onclick = () => {
+    if (!confirm('Clear all the numbers typed for this count?')) return;
+    draft = { n: {}, sent: {} };
+    save();
+    for (const input of list.querySelectorAll('input[name^="count-"]')) input.value = '';
+    since.value = pageSince;
+    restored.textContent = '';
+    status.textContent = '';
+    showClear();
+    box.focus();
+  };
+
+  function show(input) {
+    const row = input.closest('li');
+    if (row.hidden) {
+      const filter = byId('count-filter');
+      filter.value = '';
+      filter.dispatchEvent(new Event('input'));
+    }
+    row.scrollIntoView({ block: 'center' });
+  }
+
+  let waiting = 0;
+  async function handle(code) {
+    let found;
+    try {
+      const res = await fetch('/products/lookup?scan=1&code=' + encodeURIComponent(code),
+        { headers: { Accept: 'application/json' }, signal: AbortSignal.timeout?.(10000) });
+      if (!res.ok) throw new Error();
+      found = await res.json();
+    } catch {
+      status.textContent = 'Could not look up ' + code + '. Check the connection and scan it again.';
+      return;
+    }
+    if (!found.found) {
+      status.textContent = 'No product has the code ' + code + '. Nothing was counted.';
+      return;
+    }
+    const input = byId('count-' + found.id);
+    if (!input) {
+      status.textContent = found.name + ' (code ' + code + ') is not on this list. Reload the page if you just added it; only active products are counted.';
+      return;
+    }
+    const pack = found.pack && found.units ? '. ' + found.pack + ': ' + found.units + ' units' : '';
+    show(input);
+    if (adds.checked) {
+      input.value = String((parseInt(input.value, 10) || 0) + (pack ? found.units : 1));
+      remember(input);
+      status.textContent = found.name + pack + '. Counted so far: ' + input.value;
+      return;
+    }
+    status.textContent = found.name + pack + (pack ? '. Type the number of single units.' : '. Type the number on the shelf.');
+    // Don't move the cursor while the next code is arriving.
+    if (waiting === 1 && box.value === '') {
+      input.focus({ preventScroll: true });
+      input.select();
+    }
+  }
+
+  let queue = Promise.resolve();
+  function scan(code) {
+    code = code.trim();
+    if (!code) return;
+    waiting++;
+    status.textContent = 'Looking up ' + code + '…';
+    queue = queue.then(() => handle(code)).finally(() => waiting--);
+  }
+
+  box.addEventListener('keydown', e => {
+    if (e.key !== 'Enter') return;
+    e.preventDefault();
+    const code = box.value;
+    box.value = '';
+    scan(code);
+  });
+
+  // A handheld scanner types far faster than a person, and a barcode is
+  // longer than any real count. If one fires while the cursor is in a count
+  // box, that code is looked up, not counted.
+  let keys = [];
+  list.addEventListener('focusin', e => {
+    keys = [];
+    if (countInput(e.target)) e.target.enterKeyHint = 'done';
+  });
+  list.addEventListener('keydown', e => {
+    const input = countInput(e.target);
+    if (!input) return;
+    if (e.key.length === 1) {
+      keys.push({ key: e.key, at: e.timeStamp, before: input.value });
+      return;
+    }
+    if (e.key !== 'Enter') {
+      if (e.key !== 'Shift') keys = [];
+      return;
+    }
+    e.preventDefault(); // Enter goes back to the scan box; it never submits
+    let start = keys.length, next = e.timeStamp;
+    while (start > 0 && next - keys[start - 1].at < 50) next = keys[--start].at;
+    let burst = keys.slice(start);
+    if (burst.length < 4) burst = keys.length >= 8 ? keys : [];
+    keys = [];
+    box.focus();
+    if (burst.length) {
+      input.value = burst[0].before;
+      remember(input);
+      scan(burst.map(k => k.key).join(''));
+    }
+  });
+
+  adds.checked = storage.get(MODE_KEY) === '1';
+  adds.onchange = () => {
+    storage.set(MODE_KEY, adds.checked ? '1' : '0');
+    box.focus();
+  };
+
+  // Camera: the same vendored reader Add product uses (product-labels.js).
+  const scanner = byId('scanner');
+  const video = byId('camera-feed');
+  const camera = byId('scan-camera');
+  camera.hidden = !navigator.mediaDevices?.getUserMedia;
+  let session = 0;
+  let controls;
+  function stop() {
+    session++;
+    controls?.stop();
+    controls = null;
+    video.srcObject?.getTracks().forEach(track => track.stop());
+    video.srcObject = null;
+    scanner.close();
+  }
+  scanner.oncancel = stop;
+  byId('stop-scan').onclick = stop;
+  window.addEventListener('pagehide', stop);
+  camera.onclick = async () => {
+    const current = ++session;
+    scanner.showModal();
+    try {
+      if (!window.ZXingBrowser) {
+        await new Promise((resolve, reject) => {
+          const script = document.createElement('script');
+          script.src = '/static/js/vendor/zxing.js';
+          script.onload = resolve;
+          script.onerror = reject;
+          document.head.append(script);
+        });
+      }
+      if (current !== session) return;
+      const reader = new ZXingBrowser.BrowserMultiFormatOneDReader();
+      const stream = await navigator.mediaDevices.getUserMedia({video: {facingMode: {ideal: 'environment'}}});
+      if (current !== session) {
+        stream.getTracks().forEach(track => track.stop());
+        return;
+      }
+      video.srcObject = stream;
+      await video.play();
+      if (current !== session) return;
+      const active = reader.scan(video, result => {
+        if (result && current === session) {
+          stop();
+          scan(result.getText());
+        }
+      });
+      if (current === session) controls = active;
+      else active.stop();
+    } catch {
+      if (current !== session) return;
+      stop();
+      status.textContent = 'Camera unavailable. Allow camera access, use a handheld scanner or type the code.';
+      box.focus();
+    }
+  };
+
+  byId('scan-card').hidden = false;
+  box.focus();
+})();
