@@ -108,6 +108,10 @@ func pickupStatusFor(store repository.Storefront, s repository.PickupStatus, tok
 	if store.TimeZone != "" {
 		loc = repository.StoreLocation(store)
 	}
+	// With automatic cancelling off nothing keeps a deadline, so none is stated.
+	if !pickupexpiry.Enabled(os.Getenv) {
+		s.Times.AcceptBy, s.Deadlines.AcceptBy, s.Deadlines.CollectBy = nil, nil, nil
+	}
 	when := func(t time.Time) string { return t.In(loc).Format("Mon, Jan 2 at 3:04 PM MST") }
 	v := pickupStatusView{
 		Store: store, Code: domain.Order{Number: s.Number}.Code(), Stage: s.Stage,
@@ -187,7 +191,7 @@ func pickupStatusFor(store repository.Storefront, s repository.PickupStatus, tok
 		v.Next = "Wait for the store to mark it ready before you go, or contact the store. " + pay
 	}
 	// A deadline from the store's own rules (#1556) is kept as it is.
-	if by := s.Times.AcceptBy; by != nil && s.Stage == "new" && pickupexpiry.Enabled(os.Getenv) && !strings.Contains(v.Next, "accepted it by") {
+	if by := s.Times.AcceptBy; by != nil && s.Stage == "new" && !strings.Contains(v.Next, "accepted it by") {
 		v.Next += " If the store hasn't accepted it by " + when(*by) + ", it is cancelled and you pay nothing."
 	}
 	if !v.Terminal {

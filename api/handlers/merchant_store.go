@@ -7,6 +7,7 @@ import (
 	"log"
 	"net/http"
 	"net/mail"
+	"os"
 	"regexp"
 	"strconv"
 	"strings"
@@ -15,6 +16,7 @@ import (
 
 	"aumkeeper/internal/domain"
 	"aumkeeper/internal/httpsec"
+	"aumkeeper/internal/pickupexpiry"
 	"aumkeeper/internal/render"
 	"aumkeeper/internal/repository"
 
@@ -51,6 +53,9 @@ type merchantStoreView struct {
 	// RulesSummary says what they mean (#1556).
 	PickupRules  domain.PickupRules
 	RulesSummary string
+	// AutoCancel is true while orders past their deadline are cancelled
+	// automatically (pickupexpiry.Enabled).
+	AutoCancel bool
 	// ProductLinks are the products customers see, for share links (#1192).
 	ProductLinks []repository.PublicProduct
 	// BusinessName names the business on the Go Online button before a
@@ -523,7 +528,7 @@ func fillPickupSettings(ctx context.Context, db repository.CommerceDB, view *mer
 	if view.PickupRules, err = repository.PickupRulesFor(ctx, db, view.WorkspaceID); err != nil {
 		return err
 	}
-	view.RulesSummary = pickupRulesSummary(view.PickupRules)
+	view.RulesSummary, view.AutoCancel = pickupRulesSummary(view.PickupRules), pickupexpiry.Enabled(os.Getenv)
 	switch a := sched.At(now); {
 	case a.Open && a.HoursSet:
 		view.PickupStatus = "Customers can place pickup orders now."
@@ -599,6 +604,9 @@ func handlePickupSettings(w http.ResponseWriter, r *http.Request, db repository.
 
 // pickupRulesSummary says what the rules do, for the owner.
 func pickupRulesSummary(p domain.PickupRules) string {
+	if !pickupexpiry.Enabled(os.Getenv) {
+		return "Orders are not cancelled automatically right now. Each one stays on your list, and its items stay out of stock, until you complete or cancel it."
+	}
 	s := "A new order you don't accept within " + p.Hours() + " is cancelled, its items go back into stock and the customer is emailed."
 	if p.HoldBooked {
 		s += " An order booked for a later time waits until that time has ended."

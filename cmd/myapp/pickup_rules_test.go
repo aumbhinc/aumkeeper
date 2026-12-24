@@ -28,6 +28,7 @@ func TestPickupRulesPages(t *testing.T) {
 	}
 	t.Setenv("BASE_URL", "https://app.test")
 	t.Setenv("STOREFRONT_BASE_DOMAIN", "")
+	t.Setenv("PICKUP_EXPIRY_DISABLED", "")
 	t.Setenv("STOREFRONT_ORDERS_ENABLED", "true")
 	t.Setenv("CHECKOUT_SIGNING_KEY", strings.Repeat("k", 32))
 	ctx := context.Background()
@@ -117,5 +118,23 @@ func TestPickupRulesPages(t *testing.T) {
 	}
 	if page := office.page(handlers.PickupQueuePath); !strings.Contains(page, "Cancelled automatically if not accepted by") {
 		t.Error("staff should see the deadline")
+	}
+
+	// With automatic cancelling off, no page promises it.
+	t.Setenv("PICKUP_EXPIRY_DISABLED", "true")
+	if rec := shopper.do(http.MethodPost, shop+"/cart", url.Values{"qty_" + strconv.Itoa(tea.ID): {"1"}}); rec.Code >= 400 {
+		t.Fatalf("add to cart: %d", rec.Code)
+	}
+	if page := shopper.page(shop + "/cart/checkout"); !strings.Contains(page, `name="quote"`) || strings.Contains(page, `id="order-rules"`) || !strings.Contains(page, "&lt;b&gt;us") {
+		t.Error("switched off: checkout should show only the store's own note")
+	}
+	if page := shopper.page(path); strings.Contains(page, "accepted it by") {
+		t.Error("switched off: the order page gives a deadline")
+	}
+	if page := office.page(handlers.PickupQueuePath); strings.Contains(page, "Cancelled automatically") {
+		t.Error("switched off: staff see a deadline")
+	}
+	if page := office.page(settings); !strings.Contains(page, "not cancelled automatically right now") || strings.Contains(page, "Then it is cancelled") {
+		t.Error("switched off: the settings promise automatic cancelling")
 	}
 }

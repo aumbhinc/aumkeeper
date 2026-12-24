@@ -133,6 +133,10 @@ func pickupQueueRow(row repository.PickupWorkflow, loc *time.Location, mailEnabl
 		}
 		return value.In(loc).Format("Jan 2, 3:04 PM MST")
 	}
+	// With automatic cancelling off nothing keeps a deadline, so none is stated.
+	if !pickupexpiry.Enabled(os.Getenv) {
+		row.CancelsAt, row.Times.AcceptBy = nil, nil
+	}
 	item := render.PickupQueueRow{
 		Version: row.Version, Event: newPickupEventKey(), Declined: row.DeclineReason,
 		EstimateAt: date(row.EstimateAt), CancelsAt: date(row.CancelsAt),
@@ -150,7 +154,7 @@ func pickupQueueRow(row repository.PickupWorkflow, loc *time.Location, mailEnabl
 		item.PickupTime = pickupTimeLabel(row.Times.Slot, loc)
 	}
 	// A deadline from the store's own rules (#1556) is kept as it is.
-	if item.CancelsAt == "" && row.Stage == "new" && pickupexpiry.Enabled(os.Getenv) {
+	if item.CancelsAt == "" && row.Stage == "new" {
 		item.CancelsAt = date(row.Times.AcceptBy)
 	}
 	switch row.Stage {

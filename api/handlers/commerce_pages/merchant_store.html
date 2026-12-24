@@ -168,7 +168,7 @@
             <label class="commerce-field">
                 <span>Days you keep a ready order <span class="commerce-optional">(0 to 60)</span></span>
                 <input type="number" name="collect-days" min="0" max="60" required inputmode="numeric" value="{{ .PickupRules.CollectDays }}">
-                <span class="commerce-muted">Then it is cancelled and its items go back into stock. Enter 0 to keep it until you cancel it yourself. For food that won't keep, cancel it yourself and correct the stock.</span>
+                <span class="commerce-muted">{{ if .AutoCancel }}Then it is cancelled and its items go back into stock. {{ end }}Enter 0 to keep it until you cancel it yourself. For food that won't keep, cancel it yourself and correct the stock.</span>
             </label>
             <label class="commerce-field">
                 <span>Changes and cancellations <span class="commerce-optional">(optional)</span></span>

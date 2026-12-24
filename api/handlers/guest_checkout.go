@@ -3,9 +3,11 @@ package handlers
 import (
 	"errors"
 	"net/http"
+	"os"
 	"time"
 
 	"aumkeeper/internal/domain"
+	"aumkeeper/internal/pickupexpiry"
 	"aumkeeper/internal/repository"
 
 	"github.com/jackc/pgx/v5"
@@ -202,8 +204,11 @@ func checkoutPage(w http.ResponseWriter, r *http.Request, db repository.Commerce
 }
 
 // checkoutRulesLine tells the customer, before they order, when the order
-// would be cancelled by itself.
+// would be cancelled by itself. It is "" when automatic cancelling is off.
 func checkoutRulesLine(p domain.PickupRules) string {
+	if !pickupexpiry.Enabled(os.Getenv) {
+		return ""
+	}
 	s := "The store has " + p.Hours() + " to accept your order"
 	if p.HoldBooked {
 		s += ", or until your pickup time has ended if that is later"

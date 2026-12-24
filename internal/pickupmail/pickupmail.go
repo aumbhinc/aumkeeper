@@ -13,6 +13,7 @@ import (
 	"log"
 	"net"
 	"net/textproto"
+	"os"
 	"strings"
 	"time"
 	"unicode"
@@ -20,6 +21,7 @@ import (
 	"aumkeeper/internal/currency"
 	"aumkeeper/internal/domain"
 	"aumkeeper/internal/mail"
+	"aumkeeper/internal/pickupexpiry"
 	"aumkeeper/internal/repository"
 
 	"github.com/jackc/pgx/v5/pgconn"
@@ -103,7 +105,11 @@ func Compose(m repository.PickupMail, baseURL, statusURL string) (mail.Message, 
 	if m.StoreReplyTo != "" {
 		contact = "\nQuestions? Reply to this email.\n"
 	}
-	// What the store's own rules mean for this order (#1556).
+	// What the store's own rules mean for this order (#1556). With automatic
+	// cancelling off nothing keeps a deadline, so none is stated.
+	if !pickupexpiry.Enabled(os.Getenv) {
+		m.AcceptBy, m.CollectBy = "", ""
+	}
 	acceptBy, collectBy := "", ""
 	if m.AcceptBy != "" {
 		acceptBy = "If the store has not accepted it by " + m.AcceptBy + ", it is cancelled and you pay nothing.\n"
