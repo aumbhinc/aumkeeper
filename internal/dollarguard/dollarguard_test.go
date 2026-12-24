@@ -167,6 +167,8 @@ func TestDollarRules(t *testing.T) {
 		{"a.go", `var s = groups.ReplaceAllString(v, "$$5 off")`, true},
 		{"a.go", `var s = label(groups.ReplaceAllString(v, "x"), "$5")`, true},
 		{"a.go", `var s = groups.ReplaceAllString("costs $5", v)`, true},
+		{"a.go", `var s = strings.ReplaceAll(msg, "$", symbol)`, false},
+		{"a.go", `var s = strings.ReplaceAll(msg, "USD ", "$5 ")`, true},
 		{"a.go", `var q = fmt.Sprintf("$%d", len(args))`, false},
 		{"a.go", `var q = fmt.Sprintf("$%d", len(args)+1)`, false},
 		{"a.go", `var s = fmt.Sprintf("$%d", dollars)`, true},
@@ -405,6 +407,12 @@ func readsSign(stack []ast.Node) bool {
 		case *ast.CallExpr:
 			switch fn := p.Fun.(type) {
 			case *ast.SelectorExpr:
+				// strings.ReplaceAll(s, "$", symbol) looks for the sign in
+				// order to replace it. Only that second argument is read;
+				// the third is written, and is still checked.
+				if fn.Sel.Name == "ReplaceAll" || fn.Sel.Name == "Replace" {
+					return len(p.Args) > 2 && p.Args[1] == stack[i+1]
+				}
 				return readers[fn.Sel.Name]
 			case *ast.Ident:
 				return readers[fn.Name]
