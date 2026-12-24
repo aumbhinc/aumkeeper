@@ -105,3 +105,14 @@ func TestPayAllowedFailsClosed(t *testing.T) {
 		t.Error("owner cannot see pay")
 	}
 }
+
+// A pay frequency stored with no wage was a default, not a choice, so the
+// edit form leaves it blank (#1396).
+func TestEditFormLeavesUnchosenFrequencyBlank(t *testing.T) {
+	if f := formDataFrom(domain.Staff{PaymentFrequency: "monthly"}); f.PaymentFrequency != "" {
+		t.Errorf("no wage: frequency %q is preselected", f.PaymentFrequency)
+	}
+	if f := formDataFrom(domain.Staff{Wage: 3000, PaymentFrequency: "monthly"}); f.PaymentFrequency != "monthly" {
+		t.Errorf("a chosen frequency was lost: %q", f.PaymentFrequency)
+	}
+}
