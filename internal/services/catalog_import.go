@@ -200,7 +200,7 @@ func (s *ProductService) planTable(ctx context.Context, workspaceID int, t impor
 	seenCode := map[string]bool{}
 
 	out := ImportPreview{Source: t.source, Ignored: t.ignored, Notes: t.notes}
-	cutDescriptions := 0
+	cutDescriptions, dearer, dearest := 0, 0, ""
 	shortened := map[string]string{} // over-long cells, by what the file said
 	for i, rec := range body {
 		row := ImportRow{Line: t.lines[i]}
@@ -322,6 +322,11 @@ func (s *ProductService) planTable(ctx context.Context, workspaceID int, t impor
 				row.Outcome, row.Reason = ImportSkip, "A product with this name is already in your catalog or earlier in this file. Add a SKU or barcode if it is a different product."
 			default:
 				row.Outcome = ImportCreate
+				if p := row.product; p.Price > 0 && p.Cost > p.Price {
+					if dearer++; dearest == "" {
+						dearest = fmt.Sprintf("%s (row %d)", row.Name, row.Line)
+					}
+				}
 				named[strings.ToLower(row.product.Name)] = true
 				if row.product.Family != "" {
 					variants[variantKey(row.product)] = true
@@ -343,6 +348,10 @@ func (s *ProductService) planTable(ctx context.Context, workspaceID int, t impor
 			out.Errors++
 		}
 		out.Rows = append(out.Rows, row)
+	}
+	if dearer > 0 {
+		out.Notes = append(out.Notes, fmt.Sprintf("%d %s more than %s for, such as %s. Check that the cost is for one unit, not a whole case.",
+			dearer, plural(dearer, "product costs", "products cost"), plural(dearer, "it sells", "they sell"), dearest))
 	}
 	if cutDescriptions > 0 {
 		out.Notes = append(out.Notes, fmt.Sprintf("%d %s longer than 2,000 characters, so only the first 2,000 are kept.",

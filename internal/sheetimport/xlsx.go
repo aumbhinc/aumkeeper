@@ -50,6 +50,9 @@ func readXLSX(src []byte) ([]Sheet, error) {
 	if err != nil {
 		return nil, err
 	}
+	if book.formats, err = book.numberFormats(); err != nil {
+		return nil, err
+	}
 	// All sheets share one allowance of rows and text. The first has to
 	// fit; a later one that doesn't is only named.
 	var out []Sheet
@@ -80,8 +83,10 @@ func readXLSX(src []byte) ([]Sheet, error) {
 // workbookFile is an open workbook. left is what may still be read from it,
 // all parts together, whatever sizes the file claims.
 type workbookFile struct {
-	files map[string]*zip.File
-	left  int64
+	files   map[string]*zip.File
+	left    int64
+	formats []numberFormat // by a cell's style
+	mac1904 bool           // dates count from 1904
 }
 
 func (w *workbookFile) readSheet(name string, shared []string, room int, size *int) ([]Row, error) {
@@ -95,8 +100,8 @@ func (w *workbookFile) readSheet(name string, shared []string, room int, size *i
 		cells           []string
 		numbers         []bool
 		line, col       int
-		formula         bool
-		typ             string
+		formula, hidden bool
+		typ, style      string
 		text            strings.Builder
 		inValue         bool
 		phonetic, depth int
@@ -121,12 +126,13 @@ func (w *workbookFile) readSheet(name string, shared []string, room int, size *i
 					line = n
 				}
 				cells, numbers, col = nil, nil, -1
+				hidden = attr(t, "hidden") == "1" || attr(t, "hidden") == "true"
 			case "c":
 				col++
 				if n, ok := columnIndex(attr(t, "r")); ok {
 					col = n
 				}
-				typ, formula = attr(t, "t"), false
+				typ, style, formula = attr(t, "t"), attr(t, "s"), false
 				text.Reset()
 			case "f":
 				formula = true
@@ -162,6 +168,9 @@ func (w *workbookFile) readSheet(name string, shared []string, room int, size *i
 				}
 				cells[col] = cellText(typ, text.String(), shared)
 				if typ == "" || typ == "n" {
+					if n, err := strconv.Atoi(style); err == nil && n >= 0 && n < len(w.formats) {
+						cells[col] = w.formats[n].show(cells[col], w.mac1904)
+					}
 					for len(numbers) <= col {
 						numbers = append(numbers, false)
 					}
@@ -172,12 +181,12 @@ func (w *workbookFile) readSheet(name string, shared []string, room int, size *i
 					if len(out) >= room {
 						return nil, errTooManyRows
 					}
-					if out, err = add(out, Row{Line: line, Cells: row, Numbers: numbers}, size); err != nil {
+					if out, err = add(out, Row{Line: line, Cells: row, Numbers: numbers, Hidden: hidden}, size); err != nil {
 						return nil, err
 					}
 				}
 			case "sheetData":
-				return out, nil
+				return w.fillMerged(d, out, size)
 			}
 		}
 	}
@@ -212,6 +221,9 @@ func (w *workbookFile) sheetPaths() ([]sheetPath, error) {
 		return []sheetPath{{path: usual}}, nil
 	}
 	var book struct {
+		Settings struct {
+			Date1904 string `xml:"date1904,attr"`
+		} `xml:"workbookPr"`
 		Sheets []struct {
 			Name  string `xml:"name,attr"`
 			ID    string `xml:"id,attr"` // r:id, whose namespace depends on the format
@@ -227,6 +239,7 @@ func (w *workbookFile) sheetPaths() ([]sheetPath, error) {
 	if err := errors.Join(w.decode(list, &book), w.decode(links, &rel)); err != nil {
 		return nil, errSheetList
 	}
+	w.mac1904 = book.Settings.Date1904 == "1" || book.Settings.Date1904 == "true"
 	target := map[string]string{}
 	for _, r := range rel.Items {
 		if strings.HasPrefix(r.Target, "/") {

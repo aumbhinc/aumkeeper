@@ -49,6 +49,8 @@ type Row struct {
 	// Those have a dot for decimals, whatever the owner's country. nil when
 	// there are none.
 	Numbers []bool `json:",omitempty"`
+	// Hidden is a row the owner hid or filtered out in Excel.
+	Hidden bool `json:",omitempty"`
 }
 
 // Sheet is one worksheet, or a whole CSV file.
@@ -103,11 +105,35 @@ func decodeText(src []byte) (string, error) {
 	if utf8.Valid(src) {
 		return string(src), nil
 	}
-	out, _, err := transform.Bytes(charmap.Windows1252.NewDecoder(), src)
+	out, _, err := transform.Bytes(codePage(src).NewDecoder(), src)
 	if err != nil {
 		return "", unreadable("the text could not be read")
 	}
 	return string(out), nil
+}
+
+// codePage picks the character set of text that isn't Unicode. Excel's "CSV
+// (Macintosh)" and "CSV (MS-DOS)" have accents of their own: read as Windows
+// text, "Café" becomes "CafŽ" or "Caf‚". Only Mac files end lines with a
+// carriage return alone. Otherwise a letter is followed by a mark that no
+// Windows text has there.
+func codePage(src []byte) *charmap.Charmap {
+	lone := bytes.Count(src, []byte("\r")) - bytes.Count(src, []byte("\r\n"))
+	if lone > 0 && !bytes.Contains(src, []byte("\n")) {
+		return charmap.Macintosh
+	}
+	lower := func(c byte) bool { return c >= 'a' && c <= 'z' }
+	for i := 1; i < len(src); i++ {
+		switch c := src[i]; {
+		case !lower(src[i-1]):
+		case c == 0x8E: // é on a Mac, Ž in Windows
+			return charmap.Macintosh
+		case c == 0x82, // é in MS-DOS, a low quotation mark in Windows
+			i+1 < len(src) && lower(src[i+1]) && (c >= 0x83 && c <= 0x84 || c >= 0x87 && c <= 0x8B || c == 0xA4):
+			return charmap.CodePage437
+		}
+	}
+	return charmap.Windows1252
 }
 
 // readCSV splits text into rows, choosing comma, semicolon or tab from what
@@ -275,6 +301,10 @@ func tidy(rec []string) ([]string, bool) {
 		// ="0123" is how some systems make a spreadsheet keep the zeros.
 		if v, ok := strings.CutPrefix(c, `="`); ok && strings.HasSuffix(v, `"`) {
 			c = strings.TrimSuffix(v, `"`)
+		}
+		// So is '0123, as Shopify writes its SKUs and barcodes.
+		if v, ok := strings.CutPrefix(c, "'"); ok && v != "" && strings.Trim(v, "0123456789") == "" {
+			c = v
 		}
 		out[i] = c
 		if c != "" {
