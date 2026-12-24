@@ -9,6 +9,9 @@ type AdviceView struct {
 	Count       int
 	// Period is the four weeks the figures cover.
 	Period string
+	// Gaps are records that are missing; Forecast how old forecasts did.
+	Gaps     []advice.Gap
+	Forecast string
 }
 
 // AdviceGroup is one heading and what belongs under it.

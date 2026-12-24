@@ -197,7 +197,28 @@ type Facts struct {
 	Waste         []Waste
 	// Money formats cents in the business's own currency.
 	Money func(cents int64) string
+	// Scale makes the smallest amounts worth showing fit the currency (see
+	// Scale). 0 means 1.
+	Scale int64
+	// ActiveStaff is how many people work there.
+	ActiveStaff int
+	// Forecast is the check of the sales pace against what then happened.
+	Forecast Forecast
 }
+
+// Scale is how many units of a currency make about as small an amount as
+// one dollar does in a shop. It is a judgement for thresholds only: it is
+// not an exchange rate and nothing is ever converted with it.
+func Scale(code string) int64 {
+	if code == "NPR" {
+		return 100
+	}
+	return 1
+}
+
+// small is a threshold written in cents of a dollar, in the business's own
+// currency.
+func (f *Facts) small(cents int64) int64 { return cents * max(f.Scale, 1) }
 
 // Rules, in no special order; Recommend sorts what they return.
 var productRules = []func(*Facts, *Product) *Item{

@@ -271,28 +271,28 @@ func TestCompareDay(t *testing.T) {
 		net  int64
 		want string
 	}{{20000, "better"}, {5000, "worse"}, {12000, "steady"}, {8100, "steady"}} {
-		c := state(CompareDay(day(tc.net, 10), before, money), "Sales, without tax")
+		c := state(CompareDay(day(tc.net, 10), before, money, 1), "Sales, without tax")
 		if c.State != tc.want || c.Usual != "$100.00" {
 			t.Errorf("%d: %+v, want %s", tc.net, c, tc.want)
 		}
 	}
-	if c := state(CompareDay(day(1, 1), before[:2], money), "Sales, without tax"); c.State != "" || c.Usual != "" {
+	if c := state(CompareDay(day(1, 1), before[:2], money, 1), "Sales, without tax"); c.State != "" || c.Usual != "" {
 		t.Errorf("judged on two days: %+v", c)
 	}
-	if NoComparison(CompareDay(day(1, 1), before[:2], money), Day) == "" || NoComparison(CompareDay(day(1, 1), before, money), Day) != "" {
+	if NoComparison(CompareDay(day(1, 1), before[:2], money, 1), Day) == "" || NoComparison(CompareDay(day(1, 1), before, money, 1), Day) != "" {
 		t.Error("the brief doesn't say when it can't compare")
 	}
-	if c := state(CompareDay(day(20000, 10), before, money), paymentsLabel); c.State != "" || c.Usual != "" || c.Now != "$200.00" {
+	if c := state(CompareDay(day(20000, 10), before, money, 1), paymentsLabel); c.State != "" || c.Usual != "" || c.Now != "$200.00" {
 		t.Errorf("payments compared by the hour: %+v", c)
 	}
 	unknown := day(20000, 10)
 	unknown.CostKnown = false
-	if c := state(CompareDay(unknown, before, money), "Gross profit"); c.Now != "Unknown" || c.State != "" {
+	if c := state(CompareDay(unknown, before, money, 1), "Gross profit"); c.Now != "Unknown" || c.State != "" {
 		t.Errorf("unknown profit shown: %+v", c)
 	}
 	more := day(10000, 10)
 	more.DiscountCents = 5000
-	if c := state(ComparePeriods(more, day(10000, 10), money), "Discounts given"); c.State != "worse" {
+	if c := state(ComparePeriods(more, day(10000, 10), money, 1), "Discounts given"); c.State != "worse" {
 		t.Errorf("more discounts: %+v", c)
 	}
 }
@@ -388,7 +388,7 @@ func TestReviewedCases(t *testing.T) {
 	// fair comparison, not a missing one.
 	money := currency.For("USD").Cents
 	quiet := Totals{Traded: true, Period: Period{CostKnown: true}}
-	cs := CompareDay(Totals{Period: Period{CostKnown: true}}, []Totals{quiet, quiet, quiet, quiet}, money)
+	cs := CompareDay(Totals{Period: Period{CostKnown: true}}, []Totals{quiet, quiet, quiet, quiet}, money, 1)
 	if NoComparison(cs, Day) != "" || cs[0].State != "steady" {
 		t.Errorf("a slow morning: %+v", cs[0])
 	}

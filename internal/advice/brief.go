@@ -58,14 +58,14 @@ const minUsualDays = 3
 // CompareDay sets a day so far against the same weekday of the last four
 // weeks, each cut off at the same time of day. A difference is called one
 // only when it is at least a tenth and outside everything those days did.
-func CompareDay(now Totals, before []Totals, money func(int64) string) []Change {
+func CompareDay(now Totals, before []Totals, money func(int64) string, scale int64) []Change {
 	var usable []Totals
 	for _, t := range before {
 		if t.Traded {
 			usable = append(usable, t)
 		}
 	}
-	out := compare(now, usable, len(usable) >= minUsualDays, money)
+	out := compare(now, usable, len(usable) >= minUsualDays, money, scale)
 	for i := range out {
 		if out[i].Label == paymentsLabel && out[i].Usual != "" {
 			// Payments carry a date but no time, so a day still running
@@ -77,8 +77,8 @@ func CompareDay(now Totals, before []Totals, money func(int64) string) []Change 
 }
 
 // ComparePeriods sets a whole period against the one before it.
-func ComparePeriods(now, before Totals, money func(int64) string) []Change {
-	return compare(now, []Totals{before}, before.Traded, money)
+func ComparePeriods(now, before Totals, money func(int64) string, scale int64) []Change {
+	return compare(now, []Totals{before}, before.Traded, money, scale)
 }
 
 // NoComparison is why nothing in cs has an earlier figure, or "" when
@@ -95,7 +95,7 @@ func NoComparison(cs []Change, span Span) string {
 	return "There is no comparison yet: nothing was sold in the period before."
 }
 
-func compare(now Totals, before []Totals, enough bool, money func(int64) string) []Change {
+func compare(now Totals, before []Totals, enough bool, money func(int64) string, scale int64) []Change {
 	count := func(n int64) string { return fmt.Sprint(n) }
 	line := func(label string, more bool, least int64, show func(int64) string, of func(Totals) (int64, bool)) Change {
 		c := Change{Label: label}
@@ -132,15 +132,15 @@ func compare(now Totals, before []Totals, enough bool, money func(int64) string)
 		return c
 	}
 	out := []Change{
-		line("Sales, without tax", true, 1000, money, func(t Totals) (int64, bool) { return t.NetCents, true }),
+		line("Sales, without tax", true, 1000*max(scale, 1), money, func(t Totals) (int64, bool) { return t.NetCents, true }),
 		line("Number of sales", true, 2, count, func(t Totals) (int64, bool) { return t.Orders, true }),
-		line("Gross profit", true, 1000, money, func(t Totals) (int64, bool) { return t.Gross() }),
-		line("Discounts given", false, 1000, money, func(t Totals) (int64, bool) { return t.DiscountCents, true }),
-		line("Refunds", false, 1000, money, func(t Totals) (int64, bool) { return t.RefundCents, true }),
+		line("Gross profit", true, 1000*max(scale, 1), money, func(t Totals) (int64, bool) { return t.Gross() }),
+		line("Discounts given", false, 1000*max(scale, 1), money, func(t Totals) (int64, bool) { return t.DiscountCents, true }),
+		line("Refunds", false, 1000*max(scale, 1), money, func(t Totals) (int64, bool) { return t.RefundCents, true }),
 	}
 	// Money received and hours worked are facts, not good or bad news.
 	for _, c := range []Change{
-		line(paymentsLabel, true, 1000, money, func(t Totals) (int64, bool) { return t.CollectedCents, true }),
+		line(paymentsLabel, true, 1000*max(scale, 1), money, func(t Totals) (int64, bool) { return t.CollectedCents, true }),
 		line("Hours worked", true, 60, func(m int64) string { return fmt.Sprintf("%.1f", float64(m)/60) }, func(t Totals) (int64, bool) { return t.StaffMinutes, true }),
 	} {
 		c.State = ""
