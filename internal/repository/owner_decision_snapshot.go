@@ -72,6 +72,9 @@ func ownerRecommendations(ws int, today time.Time, b DashboardBusiness, counts D
 			say = fmt.Sprintf("Month-to-date gross loss is about $%.2f. It includes $%.2f of food cost you estimated, not what you paid. Review prices and estimates.",
 				-float64(gross)/100, float64(profit.EstimatedCostCents)/100)
 		}
+		if profit.UncountedCostCents != 0 {
+			say += fmt.Sprintf(" It includes $%.2f for ingredients your sales used beyond your stock count.", float64(profit.UncountedCostCents)/100)
+		}
 		add("gross-loss", say)
 	}
 	if counts.OverdueTasks > 0 {

@@ -383,6 +383,9 @@ func fillMoney(v *render.DashboardView, o services.Overview) {
 			if e := o.Profit.EstimatedCostCents; e != 0 {
 				v.ProfitNote += fmt.Sprintf(" Includes %s of food cost you estimated, not what you paid.", render.USD(float64(e)/100))
 			}
+			if u := o.Profit.UncountedCostCents; u != 0 {
+				v.ProfitNote += fmt.Sprintf(" Includes %s for ingredients your sales used beyond your stock count.", render.USD(float64(u)/100))
+			}
 		} else if o.Profit.MissingReversals > 0 {
 			v.ProfitNote = fmt.Sprintf("Historical costs are missing from %d sales and %d reversals. Profit cannot be calculated.", o.Profit.MissingOrders, o.Profit.MissingReversals)
 		} else {

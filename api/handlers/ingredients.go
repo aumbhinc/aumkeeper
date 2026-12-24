@@ -92,14 +92,12 @@ func (h *ProductsHandler) showIngredients(w http.ResponseWriter, r *http.Request
 		http.Redirect(w, r, fmt.Sprintf("/products/%d", id), http.StatusSeeOther)
 		return
 	}
-	var cents int64
-	v.HasCost = len(used) > 0
+	v.Stocked = !p.MadeToOrder
 	for _, d := range used {
 		v.Used = append(v.Used, ingredientRow(d))
-		cents += d.CostCents * int64(d.Units)
-		v.HasCost = v.HasCost && d.CostCents > 0
 	}
-	v.Cost = float64(cents) / 100
+	cents, known := ingredientsCost(used)
+	v.Cost, v.HasCost = float64(cents)/100, known
 	for _, d := range found {
 		v.Matches = append(v.Matches, ingredientRow(d))
 	}
@@ -108,9 +106,23 @@ func (h *ProductsHandler) showIngredients(w http.ResponseWriter, r *http.Request
 	})
 }
 
+// ingredientsCost is what one dish costs at today's recorded costs, and
+// whether every ingredient has one.
+func ingredientsCost(used []domain.DishIngredient) (cents int64, known bool) {
+	known = len(used) > 0
+	for _, d := range used {
+		cents += d.CostCents * int64(d.Units)
+		known = known && d.CostCents > 0
+	}
+	return cents, known
+}
+
 func ingredientRow(d domain.DishIngredient) render.IngredientRow {
 	return render.IngredientRow{
 		ID: d.ProductID, Name: d.Name, SKU: d.SKU, Unit: d.Unit, Units: d.Units, Stock: d.Stock,
 		Cost: float64(d.CostCents) / 100, Usable: d.Usable, Uncounted: d.Uncounted,
+		// Costs are kept to the cent, so a unit under 25 cents can be off by
+		// more than 2%.
+		Tiny: d.CostCents > 0 && d.CostCents < 25,
 	}
 }

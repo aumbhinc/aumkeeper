@@ -34,13 +34,14 @@
 
   <section class="card" aria-labelledby="h-used">
     <h2 class="card-title" id="h-used">One dish uses</h2>
-    {{ if $v.Used }}
-    <p class="field-hint">{{ if $v.HasCost }}{{ currency $v.Cost }} for one dish at today's recorded costs. {{ else }}Some ingredients have no cost, so profit on this dish can't be worked out. {{ end }}Each sale takes these out of stock and posts what they cost as cost of goods.</p>
-    <ul>
+    {{ if $v.Stocked }}<p class="field-hint"><strong>Not used now:</strong> this product is sold from its own stock. Its ingredients count again if you set it back to made to order.</p>{{ else if $v.Used }}
+    <p class="field-hint">{{ if $v.HasCost }}{{ currency $v.Cost }} for one dish at today's recorded costs. {{ else }}Some ingredients have no cost, so profit on this dish can't be worked out. {{ end }}Each sale takes these out of stock and posts what they cost as cost of goods.</p>{{ end }}
+    {{ if $v.Used }}<ul>
       {{ range $v.Used }}
       <li><strong>{{ .Name }}</strong>
         <small>{{ .Stock }} {{ .Unit }} in stock · {{ if .Cost }}{{ currency .Cost }} each{{ else }}no cost set{{ end }}</small>
         {{ if not .Usable }}<small>This product was archived or its stock is no longer tracked. Remove it or <a href="/products/{{ .ID }}">check it</a>.</small>{{ end }}
+        {{ if .Tiny }}<small>Costs are kept to the cent, so a unit this cheap can be off. Use a larger unit if you can.</small>{{ end }}
         {{ if .Uncounted }}<small>In the last 30 days this dish used {{ .Uncounted }} more than your count held. The sales went through, but those units have no booked cost. <a href="/products/{{ .ID }}#stock">Receive or count them</a>.</small>{{ end }}
         <form class="row" method="POST" action="/products/{{ $v.DishID }}/ingredients">
           <input type="hidden" name="ingredient" value="{{ .ID }}">
@@ -80,12 +81,12 @@
       {{ end }}
     </ul>
     {{ end }}
-    <p class="field-hint" style="margin-top:12px">Use whole numbers. Keep an ingredient in the unit you cook with, such as pieces or ounces.</p>
+    <p class="field-hint" style="margin-top:12px">Use whole numbers. Keep each ingredient in a unit that costs at least 25 cents, such as a piece or a pound. Costs are kept to the cent, so smaller units would not be exact.</p>
   </section>
 
   <section class="card" aria-labelledby="h-books">
     <h2 class="card-title" id="h-books">Don't count food twice</h2>
-    <p class="field-hint">Receive these ingredients into stock when you buy them. Don't also record them under Food bought or as an expense. A refunded dish keeps its cost, because the food was used. Cancelling an order or voiding a sale puts the ingredients back; if the food was already cooked, write it off on the ingredient's page. Ask your accountant how your business should treat food cost.</p>
+    <p class="field-hint">Receive these ingredients into stock when you buy them. Don't also record them under Food bought or as an expense. A refunded dish keeps its cost, because the food was used. Voiding a sale or cancelling an order puts the ingredients back, so if the food was already cooked, refund the sale instead. Ask your accountant how your business should treat food cost.</p>
   </section>
 </main>
 </body>

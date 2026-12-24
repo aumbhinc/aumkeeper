@@ -144,7 +144,7 @@ func fillExecutive(v *render.ExecutiveView, s domain.ExecutiveSummary) {
 	v.Label = s.From.Format("Jan 2, 2006") + " – " + s.To.Format("Jan 2, 2006")
 	v.Orders, v.Sales = s.Orders, s.Sales
 	v.SalesTax, v.GrossProfit, v.GrossProfitKnown = s.SalesTax, s.GrossProfit, s.GrossProfitKnown
-	v.EstimatedFoodCost, v.FoodBought = s.EstimatedFoodCost, s.FoodBought
+	v.EstimatedFoodCost, v.FoodBought, v.UncountedCost = s.EstimatedFoodCost, s.FoodBought, s.UncountedCost
 	v.Food = s.EstimatedFoodCost != 0 || s.FoodBought != 0
 	v.MissingSalesCosts, v.MissingReturnCosts = s.MissingSalesCosts, s.MissingReturnCosts
 	if !s.GrossProfitKnown {

@@ -240,6 +240,22 @@ func (h *ProductsHandler) detail(w http.ResponseWriter, r *http.Request, id, sta
 	for _, s := range domain.ProductStatuses {
 		v.Statuses = append(v.Statuses, render.Choice{Key: s.Key, Label: s.Label, Selected: s.Key == v.Form.Status})
 	}
+	if v.CanPrice && p.MadeToOrder && h.Ingredients != nil {
+		used, err := h.Ingredients.List(r.Context(), workspaceID(r), p.ID)
+		if err != nil {
+			log.Println("❌ dish ingredients error:", err)
+		} else {
+			v.CanUseIngredients, v.Ingredients = true, len(used)
+		}
+		if v.Ingredients > 0 {
+			// From here on the page shows what a sale costs: the
+			// ingredients, or nothing when one has no cost.
+			cents, known := ingredientsCost(used)
+			if p.Cost = 0; known {
+				p.Cost = float64(cents) / 100
+			}
+		}
+	}
 	v.Price, v.Cost = p.Price, p.Cost
 	v.Margin, v.HasMargin = margin(p.Price, p.Cost)
 	if p.WholesalePrice != nil {
@@ -260,15 +276,6 @@ func (h *ProductsHandler) detail(w http.ResponseWriter, r *http.Request, id, sta
 	v.Stock, v.Reorder = p.StockQuantity, p.ReorderLevel
 	v.LowStock, v.OutOfStock = p.NeedsReorder(), !p.MadeToOrder && p.StockQuantity <= 0
 	v.MadeToOrder, v.SoldOut = p.MadeToOrder, p.SoldOut
-	if v.CanPrice && p.MadeToOrder && h.Ingredients != nil {
-		v.CanUseIngredients = true
-		if used, err := h.Ingredients.List(r.Context(), workspaceID(r), p.ID); err != nil {
-			log.Println("❌ dish ingredients error:", err)
-			v.CanUseIngredients = false
-		} else {
-			v.Ingredients = len(used)
-		}
-	}
 	// "Receive a delivery" from the reorder list opens the stock form on
 	// the received reason, so staff only enter the quantity.
 	preselect := ""

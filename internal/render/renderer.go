@@ -382,6 +382,7 @@ type ExecutiveView struct {
 	GrossProfit        float64
 	GrossProfitKnown   bool
 	EstimatedFoodCost  float64
+	UncountedCost      float64
 	FoodBought         float64
 	Food               bool // show the two side by side
 	MissingSalesCosts  int64

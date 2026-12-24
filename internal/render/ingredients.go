@@ -5,6 +5,7 @@ type IngredientsView struct {
 	DishID  int
 	Dish    string
 	Error   string
+	Stocked bool // the product is now sold from its own stock
 	Saved   bool
 	Search  string
 	Used    []IngredientRow
@@ -25,4 +26,5 @@ type IngredientRow struct {
 	Cost      float64
 	Usable    bool
 	Uncounted int
+	Tiny      bool // a unit so cheap that a cost in cents is not exact
 }

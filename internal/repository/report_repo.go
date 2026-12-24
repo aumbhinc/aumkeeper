@@ -78,6 +78,7 @@ func (r *reportRepository) Executive(ctx context.Context, ws int, from, to, toda
 	gross, known := profit.GrossProfit()
 	s.GrossProfit, s.GrossProfitKnown = domain.Dollars(gross), known
 	s.EstimatedFoodCost = domain.Dollars(profit.EstimatedCostCents)
+	s.UncountedCost = domain.Dollars(profit.UncountedCostCents)
 	if err := db.QueryRow(ctx, `
 		SELECT COALESCE(SUM(amount), 0)::float8 FROM ledger_entries
 		WHERE workspace_id = $1 AND kind = 'expense' AND lower(trim(category)) = lower($4) AND entry_date BETWEEN $2 AND $3`,
