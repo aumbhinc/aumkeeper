@@ -27,8 +27,11 @@ func TestMatchPunchWhenClocksGoBack(t *testing.T) {
 		"changed, stays before the change": {"2026-11-01T01:40", "2026-11-01T01:30:00-05:00", "2026-11-01T01:40:00-05:00"},
 		"moved to an hour that is unique":  {"2026-11-01T03:00", "2026-11-01T01:30:00-05:00", "2026-11-01T03:00:00-06:00"},
 		"moved back over the change":       {"2026-10-31T23:00", "2026-11-01T01:30:00-06:00", "2026-10-31T23:00:00-05:00"},
-		"ordinary day":                     {"2026-12-08T17:30", "2026-12-08T17:00:09-06:00", "2026-12-08T17:30:00-06:00"},
-		"summer time replaces winter time": {"2026-07-01T09:00", "2026-12-08T17:00:00-06:00", "2026-07-01T09:00:00-05:00"},
+		// Which 1:30 was meant can't be known from the form: read as before.
+		"clock-out 9 AM moved into the hour": {"2026-11-01T01:30", "2026-11-01T09:00:00-06:00", "2026-11-01T01:30:00-05:00"},
+		"clock-in 3 AM moved into the hour":  {"2026-11-01T01:30", "2026-11-01T03:00:00-06:00", "2026-11-01T01:30:00-05:00"},
+		"ordinary day":                       {"2026-12-08T17:30", "2026-12-08T17:00:09-06:00", "2026-12-08T17:30:00-06:00"},
+		"summer time replaces winter time":   {"2026-07-01T09:00", "2026-12-08T17:00:00-06:00", "2026-07-01T09:00:00-05:00"},
 	} {
 		in, _, err := parseShiftTimes(tt.form, "", loc)
 		if err != nil {
