@@ -59,7 +59,8 @@ type TaskRepository interface {
 	Update(ctx context.Context, t domain.Task) error
 	// SpawnNext creates the next occurrence of a finished or cancelled
 	// repeating task, due on due, at most once per task. It returns the
-	// new task's ID, or 0 if there was nothing to create.
+	// new task's ID, or 0 if there was nothing to create. The new task is
+	// unassigned if the person is no longer active.
 	SpawnNext(ctx context.Context, workspaceID, id int, due time.Time) (int, error)
 	// CommentsFor groups the requested tasks' comments by task, oldest first.
 	CommentsFor(ctx context.Context, workspaceID int, taskIDs []int) (map[int][]domain.TaskComment, error)
