@@ -16,6 +16,10 @@
 .rt-two{display:grid;gap:12px}
 @media(min-width:600px){.rt-two{grid-template-columns:repeat(2,minmax(0,1fr))}}
 .rt-confirm{background:var(--soon-soft);color:var(--soon);padding:10px 12px;border-radius:10px;font-size:14px}
+.rt-todo{padding-left:22px;margin:8px 0 0}
+.rt-todo li{padding:8px 0}
+.rt-todo a{display:inline-flex;align-items:center;min-height:44px;font-weight:600}
+.rt-todo .rd-hint{display:block}
 </style>
 </head>
 <body>
@@ -60,8 +64,15 @@
   <section class="card">
     <h1>Routines</h1>
     <p class="rt-lead">Work that comes back by the clock, the shift or an event. People see what is due in My Day, and you see what was done.</p>
-    <div class="rt-acts"><a class="btn" href="/routines/report">Shift handover and summaries</a><a class="btn" href="/routines/workload">Can your crew do it?</a></div>
+    <div class="rt-acts"><a class="btn" href="/routines/report">Shift handover and summaries</a><a class="btn" href="/routines/workload">Can your crew do it?</a><a class="btn" href="/routines/results">Before and after</a></div>
   </section>
+
+  {{ if .TodoLeft }}
+  <section class="card rd-sec" id="start">
+    <h2>Getting started</h2>
+    <ol class="rt-todo">{{ range .Todo }}<li><a href="{{ .URL }}">{{ .Name }}</a>{{ if .Done }} <span class="rd-tag">Done</span>{{ end }}{{ if not .Done }}<span class="rd-hint">{{ .Hint }}</span>{{ end }}</li>{{ end }}</ol>
+  </section>
+  {{ end }}
 
   <section class="card rd-sec" id="times">
     <h2>Your times</h2>
@@ -124,7 +135,7 @@
   </section>
   {{ end }}
 
-  <section class="card rd-sec">
+  <section class="card rd-sec" id="add">
     <h2>{{ if or .Drafts .Running }}Add more{{ else }}Start with a full set{{ end }}</h2>
     <p class="rt-lead">Adding a set only prepares it. Nothing runs until the owner turns it on, and one you already have is not added twice.</p>
     {{ range .Packages }}

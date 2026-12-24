@@ -875,7 +875,11 @@ func buildRoutesWithMailer(renderer *render.Renderer, pool *pgxpool.Pool, mailer
 	if pool != nil {
 		routineService = services.NewRoutineService(repository.NewRoutineRepository(repository.New(pool)), taskService, config.Location())
 	}
-	registerRoutines(mux, protect(handlers.NewRoutinesHandler(renderer, routineService, staffService, config.Location())))
+	routinesHandler := handlers.NewRoutinesHandler(renderer, routineService, staffService, config.Location())
+	if pool != nil && reportService != nil {
+		routinesHandler.WithResults(services.NewResultsService(repository.NewRoutineRepository(repository.New(pool)), reportService, config.Location()))
+	}
+	registerRoutines(mux, protect(routinesHandler))
 	myDayHandler := protect(handlers.NewMyDayHandler(renderer, myDayService, taskService, config.Location()).WithChecklists(checklistService).WithSchedule(scheduleService).WithRoutines(routineService))
 	mux.Handle("/myday", myDayHandler)
 	mux.Handle("/myday/", myDayHandler)
@@ -1548,7 +1552,7 @@ func stripeClient() services.StripeAPI {
 // owners and admins, rounds for whoever is on shift.
 func registerRoutines(mux *http.ServeMux, h http.Handler) {
 	for _, p := range []string{
-		"GET /routines", "GET /routines/report", "GET /routines/workload", "GET /routines/{id}/edit", "POST /routines/site",
+		"GET /routines", "GET /routines/report", "GET /routines/workload", "GET /routines/results", "GET /routines/{id}/edit", "POST /routines/site",
 		"POST /routines/settings", "POST /routines/stage", "POST /routines/import",
 		"POST /routines/approve", "POST /routines/discard",
 		"POST /routines/{id}/edit", "POST /routines/{id}/status",

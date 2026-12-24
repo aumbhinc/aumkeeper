@@ -21,6 +21,39 @@ type RoutinesView struct {
 	Edit                    *RoutineForm
 	Staff                   []Option
 	Priorities, Columns     []string
+	Todo                    []RoutineStep // from setting up to the first results
+	TodoLeft                int
+}
+
+// RoutineStep is one step of getting started. Done comes from what is
+// saved, never from a tick. Look steps can't be known, so they are not
+// counted.
+type RoutineStep struct {
+	Name, Hint, URL string
+	Done, Look      bool
+}
+
+// ResultsView compares four weeks before the routines with now
+// (/routines/results).
+type ResultsView struct {
+	Unavailable            bool
+	Started, Before, After string
+	Ready                  string // when the second side can first be shown
+	AfterDays              int
+	Rows                   []ResultRow
+	Records                []ResultRecord
+}
+
+// ResultRow is one measure. A side with no figure says why.
+type ResultRow struct {
+	Name, About, Before, After, WhyBefore, WhyAfter, Change string
+	Better, Worse                                           bool
+}
+
+// ResultRecord is how complete the baseline is for one kind of record.
+type ResultRecord struct {
+	Name, Have, Need string
+	OK               bool
 }
 
 // RoutineChoice is one thing to tick or pick.

@@ -3304,6 +3304,18 @@
       "tool": "",
       "autonomy": "none",
       "note": "Routines (#1405): compares planned work with a crew the owner types. It changes nothing."
+    },
+    {
+      "key": "GET /routines/results",
+      "surface": "form",
+      "route": "GET /routines/results",
+      "job": "team-operations",
+      "service": "services.ResultsService",
+      "permission": "owner-admin",
+      "status": "blocked:no-typed-tool",
+      "tool": "",
+      "autonomy": "none",
+      "note": "Routines (#1428): compares the business with itself. It changes nothing."
     }
   ]
 }

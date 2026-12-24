@@ -85,6 +85,7 @@ func newStation(t *testing.T, schema string) *station {
 	svc := services.NewRoutineService(repo, tasks, nil).WithClock(clock)
 	r := render.NewRenderer(loadTemplates(t), false)
 	h := handlers.NewRoutinesHandler(r, svc, staff, nil)
+	h.WithResults(services.NewResultsService(repo, services.NewReportService(repository.NewReportRepository(repos), time.UTC), nil).WithClock(clock))
 	registerRoutines(s.mux, h)
 	s.mux.Handle("/myday", handlers.NewMyDayHandler(r, services.NewMyDayService(repository.NewMyDayRepository(repos), tasks, entries, nil), tasks, nil).WithRoutines(svc))
 	s.worker = &rounds.Worker{Repo: repo, People: repository.NewDigestStore(repos), Mail: s.mail, BaseURL: "https://app.test", Loc: time.UTC, Now: clock}

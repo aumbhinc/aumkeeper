@@ -213,6 +213,7 @@ type RenderData struct {
 	Round    RoundView
 	Report   RoutineReportView
 	Workload WorkloadView
+	Results  ResultsView
 	// Catalog is the view model for the catalog page.
 	Catalog CatalogView
 

@@ -1,0 +1,55 @@
+{{ define "routine_results" }}
+<!DOCTYPE html>
+<html lang="en" class="dark-ready">
+<head>
+{{ template "auth_head" . }}
+{{ template "round_styles" }}
+<style>
+.rs-row{border-top:1px solid var(--line);padding:14px 0}
+.rs-row h3{margin:0;font-size:17px}
+.rs-two{display:grid;grid-template-columns:1fr 1fr;gap:10px;margin:8px 0 0}
+.rs-two dt{font-size:14px;color:var(--text-muted)}
+.rs-two dd{margin:0;font-size:20px;font-weight:700;overflow-wrap:anywhere}
+.rs-two dd.none{font-size:15px;font-weight:400}
+.rs-two.rs-one{grid-template-columns:1fr}
+.rs-list li{padding:10px 0}
+.rs-change{margin:8px 0 0}
+</style>
+</head>
+<body>
+{{ template "app_nav" (dict "Active" "staffs" "Account" $.Account) }}
+{{ template "auth_nav" . }}
+{{ template "staff_tabs" "routines" }}
+<main class="page wide">
+  {{ with .Results }}
+  <section class="card">
+    <p><a class="back-link" href="/routines">&larr; Routines</a></p>
+    <h1>Before and after</h1>
+    {{ if .Unavailable }}<p class="empty">This can't be loaded right now. Please refresh in a few seconds.</p>
+    {{ else if .After }}<p>Your routines started on {{ .Started }}. Before is {{ .Before }}. Now is {{ .After }}.</p>
+    {{ if lt .AfterDays 28 }}<p class="rd-hint">Now covers {{ .AfterDays }} days so far. Wait for 28 before you decide anything.</p>{{ end }}
+    {{ else if .Started }}<p>Your routines started on {{ .Started }}. This is how things were before, from {{ .Before }}. The comparison appears on {{ .Ready }}, after a full week.</p>
+    {{ else }}<p>No routines are running yet. This is your starting point, from {{ .Before }}. Once they run, you'll see what changed.</p>{{ end }}
+  </section>
+  {{ if not .Unavailable }}
+  {{ $after := .After }}
+  <section class="card rd-sec"><h2>{{ if $after }}What changed{{ else }}How things are{{ end }}</h2>
+    {{ range .Rows }}
+    <div class="rs-row"><h3>{{ .Name }}</h3><p class="rd-hint">{{ .About }}</p>
+      <dl class="rs-two{{ if not $after }} rs-one{{ end }}"><div><dt>Before</dt>{{ if .WhyBefore }}<dd class="none">{{ .WhyBefore }}</dd>{{ else }}<dd>{{ .Before }}</dd>{{ end }}</div>
+      {{ if $after }}<div><dt>Now</dt>{{ if .WhyAfter }}<dd class="none">{{ .WhyAfter }}</dd>{{ else }}<dd>{{ .After }}</dd>{{ end }}</div>{{ end }}</dl>
+      {{ with .Change }}<p class="rs-change">{{ . }}</p>{{ end }}{{ if .Better }}<span class="rd-tag">Better</span>{{ end }}{{ if .Worse }}<span class="rd-tag bad">Worse</span>{{ end }}
+    </div>
+    {{ end }}
+    {{ if $after }}<p class="rd-hint">This shows what changed, not why. Season, prices and traffic matter too. More waste on record can mean people started writing it down.</p>{{ end }}
+  </section>
+  <section class="card rd-sec"><h2>How good is the starting point?</h2>
+    <p class="rd-hint">A comparison is only as good as the four weeks before it.</p>
+    <ul class="rd-list rs-list">{{ range .Records }}<li><b>{{ .Name }}</b> {{ if .OK }}<span class="rd-tag">Good</span>{{ else }}<span class="rd-tag bad">Not enough</span>{{ end }}<br><span class="rd-meta">{{ .Have }}.{{ if not .OK }} {{ .Need }}.{{ end }}</span></li>{{ end }}</ul>
+  </section>
+  {{ end }}
+  {{ end }}
+</main>
+</body>
+</html>
+{{ end }}

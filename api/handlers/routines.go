@@ -34,6 +34,7 @@ type RoutinesHandler struct {
 	Service  *services.RoutineService // nil without a database
 	Staff    *services.StaffService
 	Location *time.Location
+	Results  *services.ResultsService // nil: no before-and-after page
 }
 
 func NewRoutinesHandler(r *render.Renderer, s *services.RoutineService, staff *services.StaffService, loc *time.Location) *RoutinesHandler {
@@ -78,6 +79,8 @@ func (h *RoutinesHandler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		h.report(w, r, acct)
 	case "GET /routines/workload":
 		h.workload(w, r, acct)
+	case "GET /routines/results":
+		h.results(w, r, acct)
 	case "POST /routines/site":
 		_ = r.ParseForm()
 		h.after(w, r, acct, h.Service.SaveSite(r.Context(), acct, r.PostFormValue("place"), r.PostFormValue("night"), r.PostForm["has"]), "site")
@@ -271,7 +274,28 @@ func (h *RoutinesHandler) show(w http.ResponseWriter, r *http.Request, acct doma
 		}
 		v.Packages = append(v.Packages, render.RoutinePackage{Key: p.Key, Name: p.Name, About: p.About, Count: len(list)})
 	}
+	v.Todo = routineSteps(setup, v)
+	for _, t := range v.Todo {
+		if !t.Done && !t.Look {
+			v.TodoLeft++
+		}
+	}
 	h.page(w, r, status, v)
+}
+
+// routineSteps walks an owner from an empty page to routines that run. Each
+// step is read from what is saved, so it can't be ticked by hand.
+func routineSteps(s services.Setup, v render.RoutinesView) []render.RoutineStep {
+	any := v.DraftCount+len(v.Running) > 0
+	return []render.RoutineStep{
+		{Name: "Save your shift times", Hint: "When each shift starts, and kitchen hours if you cook", URL: "#times", Done: len(s.Settings.ShiftStarts) > 0},
+		{Name: "Say where your store is, what it has and who works at night", Hint: "This decides which rules and safety steps you get", URL: "#site", Done: v.HasSite},
+		{Name: "Prepare a set", Hint: "Nothing runs yet", URL: "#add", Done: any},
+		{Name: "Give people the jobs these need", Hint: "Until then those rounds go to everyone on shift", URL: "/staffs", Done: any && len(v.OpenRoles) == 0},
+		{Name: "Look at how things are today", Hint: "Four weeks of sales, waste and hours to compare with later", URL: "/routines/results", Look: true},
+		{Name: "Check that your crew can do it", Hint: "Without cutting anything a rule or safety asks for", URL: "/routines/workload", Look: true},
+		{Name: "Read them, then turn them on", Hint: "Only the owner can do this", URL: "#review", Done: v.ActiveCount > 0},
+	}
 }
 
 func hhmm(m int) string { return fmt.Sprintf("%02d:%02d", m/60, m%60) }
