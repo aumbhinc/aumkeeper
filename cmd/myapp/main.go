@@ -121,6 +121,9 @@ func main() {
 	app := &swapHandler{}
 	app.set(buildRoutes(renderer, nil))
 
+	// Shutdown waits for these to finish the email in hand (#1584).
+	var emails workers
+
 	if dbURL := os.Getenv("DATABASE_URL"); dbURL != "" {
 		// Staging must never reach production data (#612).
 		if config.Staging() {
@@ -193,7 +196,8 @@ func main() {
 			}
 			// Each finished, failed or waiting-for-approval session is
 			// emailed to the person who started it once (#954).
-			go (&aumtools.NoticeMailer{Store: aumtools.NewPGNotices(pool), Mail: mail.FromEnv(), BaseURL: os.Getenv("BASE_URL")}).Run(ctx, 30*time.Second)
+			notices := &aumtools.NoticeMailer{Store: aumtools.NewPGNotices(pool), Mail: mail.FromEnv(), BaseURL: os.Getenv("BASE_URL")}
+			emails.run(func() { notices.Run(ctx, 30*time.Second) })
 			go services.RunOwnerRecommendations(ctx, repository.NewOwnerDecisionRepository(repository.New(pool)))
 			// Saved Ask Aum conversations idle past their retention are
 			// purged hourly (#903).
@@ -201,8 +205,9 @@ func main() {
 
 			// Automatic overdue invoice reminders for businesses that turn
 			// them on (#64), checked hourly; each goes out once.
-			go newInvoiceMailer(pool, services.NewInvoiceService(
-				repository.NewInvoiceRepository(repository.New(pool)), config.Location())).Run(ctx, 2*time.Minute, time.Hour)
+			reminders := newInvoiceMailer(pool, services.NewInvoiceService(
+				repository.NewInvoiceRepository(repository.New(pool)), config.Location()))
+			emails.run(func() { reminders.Run(ctx, 2*time.Minute, time.Hour) })
 
 			// Daily digest of overdue tasks, low stock and overdue invoices
 			// to owners and admins (#63): checked hourly, sent from 7am,
@@ -213,7 +218,7 @@ func main() {
 				BaseURL: os.Getenv("BASE_URL"),
 				Loc:     config.Location(),
 			}
-			go digests.Run(ctx, 3*time.Minute, time.Hour)
+			emails.run(func() { digests.Run(ctx, 3*time.Minute, time.Hour) })
 
 			// Trial reminder and follow-up emails (#205), checked hourly.
 			// Every machine runs this; each email still goes out once.
@@ -227,13 +232,13 @@ func main() {
 				Loc:          config.Location(),
 			}
 			if !domain.EarlyAccess { // no trial ends during early access
-				go trials.Run(ctx, time.Minute, time.Hour)
+				emails.run(func() { trials.Run(ctx, time.Minute, time.Hour) })
 			}
 
 			// Pickup order emails that couldn't go out at once (#529):
 			// retried with backoff every minute. Safe on every machine.
 			pickupMail := &pickupmail.Sender{DB: pool, Mail: mail.FromEnv(), BaseURL: os.Getenv("BASE_URL")}
-			go pickupMail.Run(ctx, 30*time.Second, time.Minute)
+			emails.run(func() { pickupMail.Run(ctx, 30*time.Second, time.Minute) })
 
 			// Online pickup orders staff never accepted within 48 hours are
 			// cancelled and their stock returns (#527). Only orders placed
@@ -295,7 +300,8 @@ func main() {
 
 	<-ctx.Done()
 
-	gracefulShutdown(server, 10*time.Second)
+	gracefulShutdown(server, requestDrain)
+	emails.wait(emailDrain)
 }
 
 // --------------------------------------------------
@@ -440,6 +446,7 @@ func buildRoutesWithMailer(renderer *render.Renderer, pool *pgxpool.Pool, mailer
 		)
 	}
 
+	offerCountries(os.Getenv("OFFER_COUNTRIES"))
 	baseURL := os.Getenv("BASE_URL")
 	devMode := os.Getenv("APP_ENV") == "development"
 	shopHosts := newStorefrontHosts(baseURL, os.Getenv("STOREFRONT_BASE_DOMAIN"), devMode)
@@ -781,7 +788,7 @@ func buildRoutesWithMailer(renderer *render.Renderer, pool *pgxpool.Pool, mailer
 		goOnlinePage := protect(goOnline)
 		goOnlinePhotos := handlers.NewRateLimiter(10, time.Minute).WithStore(rateStore, "go-online")
 		mux.Handle("GET "+handlers.GoOnlinePhotoPath, goOnlinePage)
-		mux.Handle("POST "+handlers.GoOnlinePhotoPath, protect(httpsec.RateLimit(goOnlinePhotos, time.Minute, handlers.WithIdempotencyKey(goOnline))))
+		mux.Handle("POST "+handlers.GoOnlinePhotoPath, protect(handlers.LimitPhotos(goOnlinePhotos, handlers.WithIdempotencyKey(goOnline))))
 		mux.Handle("GET "+handlers.GoOnlineReviewPath, goOnlinePage)
 		mux.Handle("POST "+handlers.GoOnlineReviewPath, goOnlinePage)
 		mux.Handle("GET "+handlers.GoOnlineLivePath, goOnlinePage)

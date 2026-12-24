@@ -9,6 +9,7 @@ import (
 	"time"
 	"unicode/utf8"
 
+	"aumkeeper/internal/currency"
 	"aumkeeper/internal/domain"
 	"aumkeeper/internal/repository"
 )
@@ -53,6 +54,9 @@ type ParkedCart struct {
 	// Service is dine-in, takeaway or "" (not stated). Carts parked before
 	// it existed read as "".
 	Service string `json:"service,omitempty"`
+	// Currency is the code the sale was parked in, set by the server.
+	// Carts parked before it existed read as "" (US dollars).
+	Currency string `json:"currency,omitempty"`
 	// Date is the order date (YYYY-MM-DD) the cashier chose, or "" for
 	// today, whichever day the sale is resumed (#1308).
 	Date string `json:"date,omitempty"`
@@ -78,6 +82,9 @@ type ParkedSummary struct {
 	ParkedBy string    `json:"parked_by"`
 	ParkedAt time.Time `json:"parked_at"`
 	Expires  time.Time `json:"expires_at"`
+	// Products are the products on it, so a till showing only part of a
+	// large catalog can load them before picking the sale up (#1391).
+	Products []int `json:"products,omitempty"`
 }
 
 // ParkedChange is something that differs since the sale was parked.
@@ -253,7 +260,11 @@ func (s *ParkedSales) List(ctx context.Context, ws int) ([]ParkedSummary, error)
 	for _, r := range rows {
 		var c ParkedCart
 		_ = json.Unmarshal(r.Payload, &c)
-		out = append(out, summarize(r, cartTotal(c)))
+		sum := summarize(r, cartTotal(c))
+		for _, l := range c.Lines {
+			sum.Products = append(sum.Products, l.ProductID)
+		}
+		out = append(out, sum)
 	}
 	return out, nil
 }
@@ -297,6 +308,7 @@ func (s *ParkedSales) Resume(ctx context.Context, ws, id int, by domain.User) (R
 		return ResumedSale{}, fmt.Errorf("parked sale %d: %w", id, err)
 	}
 	out := ResumedSale{ParkedSummary: summarize(p, cartTotal(cart)), Changes: []ParkedChange{}}
+	money := currency.For(cart.Currency).Plain
 	kept := cart.Lines[:0]
 	type stockUse struct {
 		name  string
@@ -326,7 +338,7 @@ func (s *ParkedSales) Resume(ctx context.Context, ws, id int, by domain.User) (R
 		}
 		if unit != l.Unit {
 			out.Changes = append(out.Changes, ParkedChange{ProductID: l.ProductID, Pack: l.Pack, Kind: "price", Was: l.Unit, Now: unit,
-				Message: fmt.Sprintf("%s is now %s each (was %s).", prod.Name, centsText(unit), centsText(l.Unit))})
+				Message: fmt.Sprintf("%s is now %s each (was %s).", prod.Name, money(unit), money(l.Unit))})
 		}
 		l.Unit, l.Name = unit, prod.Name
 		kept = append(kept, l)
@@ -361,12 +373,4 @@ func (s *ParkedSales) Discard(ctx context.Context, ws, id int, by domain.User) e
 		return s.closed(ctx, ws, id)
 	}
 	return err
-}
-
-func centsText(c int64) string {
-	sign := ""
-	if c < 0 {
-		sign, c = "-", -c
-	}
-	return fmt.Sprintf("%s$%d.%02d", sign, c/100, c%100)
 }

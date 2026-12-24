@@ -16,9 +16,10 @@
         </div>
     </header>
 
-    {{ if .Problem }}<p class="commerce-error" id="problem" role="alert">{{ .Problem }}{{ with .ProblemID }} <a class="commerce-link" href="#product-{{ . }}">Go to the product</a>{{ end }}</p>{{ end }}
+    {{ if .Problem }}<p class="commerce-error" id="problem" role="alert">{{ .Problem }}{{ with .ProblemID }} <a class="commerce-link" href="{{ if $.CheckAge }}/products/{{ . }}#age{{ else }}#product-{{ . }}{{ end }}">Go to the product</a>{{ end }}</p>{{ end }}
     {{ with .NewInquiries }}<p class="commerce-notice" role="status"><strong>{{ . }} new quote request{{ if ne . 1 }}s{{ end }}.</strong> <a class="commerce-link" href="/online-store/inquiries">Reply to customers</a></p>{{ end }}
     {{ with .Added }}<p class="commerce-notice" role="status">Products added to your online store: {{ . }}.</p>{{ end }}
+    {{ with .LeftOut }}{{ template "left_out" . }}{{ end }}
     {{ if not .Open }}<p class="commerce-notice">Customers can't see these yet. <a href="/online-store">Turn on your store</a>.</p>{{ end }}
     {{ if .Waiting }}
     <form class="commerce-card commerce-stack" method="post">
@@ -59,14 +60,14 @@
         <form class="commerce-card commerce-stack" method="post" aria-labelledby="product-{{ .ID }}">
             <h2 id="product-{{ .ID }}">{{ .Name }}</h2>
             <input type="hidden" name="id" value="{{ .ID }}">
-            {{ if $.WaitingOnly }}<label class="commerce-check"><input type="checkbox" name="pick" value="{{ .ID }}" form="publish-picked" checked> Include in “Sell the chosen ones”</label>{{ end }}
+            {{ if and $.WaitingOnly (not .Look) }}<label class="commerce-check"><input type="checkbox" name="pick" value="{{ .ID }}" form="publish-picked" checked> Include in “Sell the chosen ones”</label>{{ end }}
             {{ $name := .Name }}{{ with .Issues }}
             <ul aria-label="Issues for {{ $name }}">
                 {{ range . }}<li>{{ if .Blocking }}<strong>Fix:</strong>{{ else }}Check:{{ end }} {{ .Message }} <a class="commerce-link" href="{{ .Link }}">{{ .LinkText }}</a></li>{{ end }}
             </ul>
             {{ end }}
             <label class="commerce-field">
-                Online price ($)
+                Online price ({{ symbol $.Currency }})
                 <input id="price-{{ .ID }}" name="price" type="number" inputmode="decimal" min="0" max="9999999999" step="0.01" required value="{{ price .PriceCents }}">
             </label>
             {{ if or .Pickup (not .Inquiry) }}<input type="hidden" name="pickup" value="on">{{ end }}

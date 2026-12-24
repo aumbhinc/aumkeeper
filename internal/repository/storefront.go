@@ -23,6 +23,9 @@ type Storefront struct {
 	PickupPaused               bool
 	PrepMinutes, CutoffMinutes int
 	TimeZone                   string
+	// Currency is the business's ISO 4217 code; every price in the store is
+	// in it.
+	Currency string
 	// Restaurant is set when the business picked restaurant at setup
 	// (services.IndustryRestaurant, spelled out in the projection), so the
 	// store says "Menu" (#1304).
@@ -58,7 +61,8 @@ const storefrontProjection = `
 		s.pickup_paused, s.pickup_prep_minutes, s.pickup_cutoff_minutes,
 		COALESCE((SELECT w.time_zone FROM workspaces w WHERE w.id = s.workspace_id), ''),
 		COALESCE((SELECT w.industry = 'Restaurant & food service' FROM workspaces w WHERE w.id = s.workspace_id), false),
-		s.theme, COALESCE(s.age_gate, 0)
+		s.theme, COALESCE(s.age_gate, 0),
+		(SELECT w.currency FROM workspaces w WHERE w.id = s.workspace_id)
 	FROM storefronts s
 `
 
@@ -67,7 +71,7 @@ func scanStorefront(row pgx.Row) (Storefront, error) {
 	var theme []byte
 	err := row.Scan(&s.WorkspaceID, &s.Slug, &s.DisplayName, &s.Description, &s.ContactEmail, &s.Enabled,
 		&s.PickupAddress, &s.PublicPhone, &s.ArrivalInstructions, &s.LegacyPickup, &s.HasLogo, &s.HasBanner,
-		&s.PickupPaused, &s.PrepMinutes, &s.CutoffMinutes, &s.TimeZone, &s.Restaurant, &theme, &s.AgeGate)
+		&s.PickupPaused, &s.PrepMinutes, &s.CutoffMinutes, &s.TimeZone, &s.Restaurant, &theme, &s.AgeGate, &s.Currency)
 	if err != nil {
 		return s, err
 	}
