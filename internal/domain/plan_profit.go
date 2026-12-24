@@ -26,7 +26,7 @@ type PlanProfitInput struct {
 	AddedSalesCents    int64 // additional monthly sales, for example online
 
 	// The owner marks which improvements need a paid plan (for example
-	// online sales or Aum): those are left out of the Free row, so Free is
+	// help from Aum): those are left out of the Free row, so Free is
 	// not credited with gains it can't deliver.
 	WastePaidOnly, HoursPaidOnly, SalesPaidOnly bool
 }

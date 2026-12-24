@@ -83,6 +83,9 @@ func TestPlanProfitPage(t *testing.T) {
 	}
 	page = rec.Body.String()
 	for _, want := range []string{
+		// Only help from Aum is gated by plan among these gains; online
+		// sales work on Free.
+		"for a gain you only expect with a paid plan, such as help from Aum.",
 		"Your expected improvement: $1,075.00 a month with a paid plan",
 		"Without a paid plan: $600.00 a month, leaving out the gains you marked.",
 		"Leaves out the gains you marked as needing a paid plan.",
