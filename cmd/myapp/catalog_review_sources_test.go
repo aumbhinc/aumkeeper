@@ -262,7 +262,7 @@ func TestCatalogReviewByProductSource(t *testing.T) {
 		"Imported poster":  {fix: []string{"No online price"}, check: []string{"No photo"}, links: []string{`href="#price-` + idStr("Imported poster") + `"`}},
 		"Imported sticker": {check: []string{"Out of stock", "No photo"}, links: []string{`href="/products/` + idStr("Imported sticker") + `"`}},
 		"Live jam":         {check: []string{"No photo"}, links: []string{`href="/products/` + idStr("Live jam") + `"`}},
-		"Live card":        {fix: []string{"Not offered for pickup"}, check: []string{"No photo"}, links: []string{`href="#product-` + idStr("Live card") + `"`}},
+		"Live card":        {check: []string{"Show only.", "No photo"}, links: []string{`href="#mode-` + idStr("Live card") + `"`}},
 	}
 	for name, w := range expect {
 		card := reviewCard(t, body, id[name])
@@ -310,10 +310,10 @@ func TestCatalogReviewByProductSource(t *testing.T) {
 			}
 		}
 	}
-	// The whole catalog: Manual gift card, Imported poster and Live card
-	// are blocked; the four others are only worth a second look.
-	has("summary", body, "3 in your catalog can't be sold yet.", true)
-	has("summary", body, "4 more to double-check.", true)
+	// The whole catalog: Manual gift card and Imported poster are blocked;
+	// the five others, show-only Live card included, are worth a second look.
+	has("summary", body, "2 in your catalog can't be sold yet.", true)
+	has("summary", body, "5 more to double-check.", true)
 	has("summary", body, "Review only the 3 not yet online", true)
 	// The manual products really are the manual form's: the repeated SKU
 	// in the import was skipped, not created twice.
@@ -419,22 +419,22 @@ func TestCatalogReviewByProductSource(t *testing.T) {
 		t.Errorf("Live card: published %v pickup %v price %d, want true false 400", p, pickup, cents)
 	}
 
-	// The review afterwards: nothing is left to add, the blocked three are
+	// The review afterwards: nothing is left to add, the blocked two are
 	// still blocked, and the newly online products are clean of blockers.
 	after := s.owner.page("/online-store/products")
 	has("after selling", after, `name="action" value="all"`, false)
 	has("after selling", after, "Review only the", false)
-	has("after selling", after, "3 in your catalog can't be sold yet.", true)
-	has("after selling", after, "4 more to double-check.", true)
+	has("after selling", after, "2 in your catalog can't be sold yet.", true)
+	has("after selling", after, "5 more to double-check.", true)
 	for name, published := range map[string]bool{"Manual tea": true, "Imported mug": true, "Imported sticker": true, "Live jam": true, "Live card": true,
 		"Manual gift card": false, "Imported poster": false} {
 		card := reviewCard(t, after, id[name])
 		has(name+" after selling", card, `name="published" checked`, published)
 	}
-	for _, name := range []string{"Manual tea", "Imported mug", "Imported sticker", "Live jam"} {
+	for _, name := range []string{"Manual tea", "Imported mug", "Imported sticker", "Live jam", "Live card"} {
 		has(name+" after selling", reviewCard(t, after, id[name]), "<strong>Fix:</strong>", false)
 	}
-	for _, name := range []string{"Manual gift card", "Imported poster", "Live card"} {
+	for _, name := range []string{"Manual gift card", "Imported poster"} {
 		has(name+" after selling", reviewCard(t, after, id[name]), "<strong>Fix:</strong>", true)
 	}
 	has("after selling", after, "Theirs", false)

@@ -44,6 +44,54 @@ type OnlinePublishing struct {
 	// Inquiry: customers can ask for a quote (#1192 WP06). An item sold
 	// only this way needs no pickup and may show "price on request" (0).
 	Inquiry bool
+	// ShowOnly confirms the owner chose to show the item with no way to
+	// order or ask (#1499). It is not stored: it only lets
+	// SaveOnlinePublishing tell that choice from a form that lost its boxes.
+	ShowOnly bool
+}
+
+// Selling modes (#1499): how customers buy an item in the online store.
+// SellOrderOrQuote exists because an item could already have both.
+const (
+	SellOrder        = "order"
+	SellQuote        = "quote"
+	SellShow         = "show"
+	SellOrderOrQuote = "order_or_quote"
+)
+
+// Mode is the selling mode the saved settings amount to.
+func (p OnlinePublishing) Mode() string {
+	order := p.Pickup || p.Delivery || p.Shipping
+	switch {
+	case order && p.Inquiry:
+		return SellOrderOrQuote
+	case order:
+		return SellOrder
+	case p.Inquiry:
+		return SellQuote
+	}
+	return SellShow
+}
+
+// WithMode returns p sold the way mode says; ok is false for an unknown
+// mode. Price, visibility and any delivery or shipping setting of an item
+// that stays orderable are kept.
+func (p OnlinePublishing) WithMode(mode string) (OnlinePublishing, bool) {
+	p.ShowOnly = false
+	switch mode {
+	case SellOrder:
+		p.Pickup, p.Inquiry = true, false
+	case SellOrderOrQuote:
+		p.Pickup, p.Inquiry = true, true
+	case SellQuote:
+		p.Pickup, p.Delivery, p.Shipping, p.Inquiry = false, false, false, true
+	case SellShow:
+		p.Pickup, p.Delivery, p.Shipping, p.Inquiry = false, false, false, false
+		p.ShowOnly = true
+	default:
+		return p, false
+	}
+	return p, true
 }
 
 // Orderable reports whether a published item can be ordered or asked
@@ -74,7 +122,7 @@ func GetProductOnline(ctx context.Context, db CommerceDB, workspaceID, productID
 
 // SaveOnlinePublishing requires prior owner authorization.
 func SaveOnlinePublishing(ctx context.Context, db CommerceDB, workspaceID, productID int, p OnlinePublishing) error {
-	if workspaceID <= 0 || productID <= 0 || p.PriceCents < 0 || p.PriceCents > 999999999999 || (p.Published && !p.Orderable()) {
+	if workspaceID <= 0 || productID <= 0 || p.PriceCents < 0 || p.PriceCents > 999999999999 || (p.Published && !p.Orderable() && !p.ShowOnly) {
 		return errors.New("invalid publishing settings")
 	}
 	tag, err := db.Exec(ctx, `
@@ -90,6 +138,58 @@ func SaveOnlinePublishing(ctx context.Context, db CommerceDB, workspaceID, produ
 		return pgx.ErrNoRows
 	}
 	return nil
+}
+
+// PricedQuoteItem is a product customers can only ask about although it has
+// an online price (#1499).
+type PricedQuoteItem struct {
+	ID         int
+	Name       string
+	PriceCents int64
+	InStock    bool
+}
+
+const pricedQuoteItems = `workspace_id=$1 AND status='active' AND online_published AND online_inquiry
+	AND NOT online_pickup AND NOT online_delivery AND NOT online_shipping
+	AND online_price > 0 AND min_age IS NULL`
+
+// PricedQuoteItems lists up to 100 of them, for the owner to choose from.
+func PricedQuoteItems(ctx context.Context, db CommerceDB, workspaceID int) ([]PricedQuoteItem, error) {
+	rows, err := db.Query(ctx, `SELECT id, name, (online_price*100)::bigint, stock_quantity > 0
+		FROM products WHERE `+pricedQuoteItems+` ORDER BY id LIMIT 100`, workspaceID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var out []PricedQuoteItem
+	for rows.Next() {
+		var p PricedQuoteItem
+		if err := rows.Scan(&p.ID, &p.Name, &p.PriceCents, &p.InStock); err != nil {
+			return nil, err
+		}
+		out = append(out, p)
+	}
+	return out, rows.Err()
+}
+
+// TakeOrdersFor lets customers order the priced quote items the owner chose,
+// for pickup at the online price they already show. Prices never change. An
+// ID that is another business's, or no longer a priced quote item, is
+// skipped. It requires prior owner authorization.
+func TakeOrdersFor(ctx context.Context, db CommerceDB, workspaceID int, ids []int) (int64, error) {
+	if len(ids) == 0 {
+		return 0, nil
+	}
+	if len(ids) > 100 {
+		return 0, errors.New("too many products")
+	}
+	want := make([]int64, len(ids))
+	for i, id := range ids {
+		want[i] = int64(id)
+	}
+	tag, err := db.Exec(ctx, `UPDATE products SET online_pickup=TRUE, online_inquiry=FALSE, updated_at=now()
+		WHERE `+pricedQuoteItems+` AND id = ANY($2::bigint[])`, workspaceID, want)
+	return tag.RowsAffected(), err
 }
 
 // PublicProduct deliberately excludes costs, stock counts and internal notes.

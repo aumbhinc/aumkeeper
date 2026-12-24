@@ -181,8 +181,8 @@ func obstacle(c Customer) (string, string) {
 	case s.StoreEnabled && s.PublishedCount == 0:
 		return "Store is on but shows nothing", "Put one product online"
 	case s.PublishedCount > 0 && s.OrderableCount == 0 && s.InquiryCount == 0:
-		return "No online product offers pickup, delivery, shipping or a quote request, so nobody can order or ask",
-			"Turn on pickup for a priced product, or quote requests for a service"
+		return "Every online product is show only, so nobody can order or ask",
+			"Ask whether that is what the owner wants; if not, set products to Order online or Ask for a quote"
 	}
 	switch c.Stage {
 	case Registered:
@@ -228,7 +228,7 @@ func OwnerDraft(c Customer) (subject, body string, ok bool) {
 	case s.StoreEnabled && s.PublishedCount == 0:
 		problem, step = "your online store is on but shows nothing yet", "open a product and tick Show in online store"
 	case s.PublishedCount > 0 && s.OrderableCount == 0 && s.InquiryCount == 0:
-		problem, step = "customers can see your items online but can't order or ask about them yet", "open a product and turn on pickup, or tick Customers can ask for a quote if it's a service"
+		problem, step = "customers can see your items online but can't order or ask about them yet", "if that isn't what you want, open a product and choose Order online, or Ask for a quote if it's a service"
 	case c.Stage == Registered:
 		problem, step = "your business is set up but has no products yet", "add your first product or service with a price; it takes about a minute"
 	case c.Stage == Product:
