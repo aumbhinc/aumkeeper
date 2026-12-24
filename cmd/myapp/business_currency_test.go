@@ -84,7 +84,7 @@ func moneyPages(product, receipt, unpaid string) []string {
 	timeline := strings.TrimSuffix(unpaid, "/receipt") + "/timeline"
 	return []string{"/dashboard", "/addorder", "/orders", receipt, unpaid, timeline, "/products", product,
 		"/addproduct", "/invoices", "/customers", "/ledger", "/executive", "/targets", "/purchasing",
-		"/cash-drawer", "/payroll"}
+		"/cash-drawer", "/payroll", "/pricing-checks"}
 }
 
 var (

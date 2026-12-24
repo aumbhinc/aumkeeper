@@ -31,7 +31,7 @@ Every journal goes through one function, `accounting.PostEntry` ([post.go](../..
 | Opening balances (books library) | `opening-balances` | Constant per workspace; approval is bound to the draft version | `TestOpeningBalancesPostOnce` |
 | Any journal | any | `PostEntry` | `TestPostReplayAndImmutability` (8 at once), `TestPostAtomicWithBusinessEvent` |
 
-Stock receipts, stock counts, transfers, pickup stage changes and guest pickup orders post no journal of their own. A pickup's money goes through the invoice payment row above; its stock is covered by #527 (`TestStockReconcilesAcrossCounterAndPickup`).
+Stock receipts, stock counts, transfers, pickup stage changes and guest pickup orders post no journal of their own, except that handing a pickup over unpaid issues the order's invoice through the invoice issue row above (#1108, `TestUnpaidHandoffReachesTheBooks`). A pickup's money goes through the invoice payment row above; its stock is covered by #527 (`TestStockReconcilesAcrossCounterAndPickup`).
 
 ## Defect found and fixed
 
