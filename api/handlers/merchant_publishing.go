@@ -20,7 +20,7 @@ import (
 // ?problem= (#1347).
 var publishProblems = map[string]string{
 	"price": "Enter the online price as an amount, such as 6.99. Nothing was saved.",
-	"offer": "Turn on pickup or quote requests on the product's own page before you sell it online. Nothing was saved.",
+	"offer": "Choose how customers buy it before you sell it online. Nothing was saved.",
 	"free":  "Enter a price above zero, or choose “Ask for a quote” to show “Price on request”. Nothing was saved.",
 	"age":   "This product is age-restricted, so it's sold in your store only and can't be shown online. Nothing was saved.",
 	"retry": "That couldn't be saved just now. Please try again.",

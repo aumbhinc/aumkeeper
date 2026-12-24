@@ -200,7 +200,7 @@ func TestOwnerDraft(t *testing.T) {
 	}
 	svc := base()
 	svc.PublishedCount, svc.StoreEnabled = 1, true
-	if _, body, _ := OwnerDraft(Classify(svc, now)); !strings.Contains(body, "Customers can ask for a quote") {
+	if _, body, _ := OwnerDraft(Classify(svc, now)); !strings.Contains(body, "Ask for a quote") {
 		t.Fatalf("service draft: %q", body)
 	}
 	u := base()

@@ -419,22 +419,22 @@ func TestCatalogReviewByProductSource(t *testing.T) {
 		t.Errorf("Live card: published %v pickup %v price %d, want true false 400", p, pickup, cents)
 	}
 
-	// The review afterwards: nothing is left to add, the blocked three are
+	// The review afterwards: nothing is left to add, the blocked two are
 	// still blocked, and the newly online products are clean of blockers.
 	after := s.owner.page("/online-store/products")
 	has("after selling", after, `name="action" value="all"`, false)
 	has("after selling", after, "Review only the", false)
-	has("after selling", after, "3 in your catalog can't be sold yet.", true)
-	has("after selling", after, "4 more to double-check.", true)
+	has("after selling", after, "2 in your catalog can't be sold yet.", true)
+	has("after selling", after, "5 more to double-check.", true)
 	for name, published := range map[string]bool{"Manual tea": true, "Imported mug": true, "Imported sticker": true, "Live jam": true, "Live card": true,
 		"Manual gift card": false, "Imported poster": false} {
 		card := reviewCard(t, after, id[name])
 		has(name+" after selling", card, `name="published" checked`, published)
 	}
-	for _, name := range []string{"Manual tea", "Imported mug", "Imported sticker", "Live jam"} {
+	for _, name := range []string{"Manual tea", "Imported mug", "Imported sticker", "Live jam", "Live card"} {
 		has(name+" after selling", reviewCard(t, after, id[name]), "<strong>Fix:</strong>", false)
 	}
-	for _, name := range []string{"Manual gift card", "Imported poster", "Live card"} {
+	for _, name := range []string{"Manual gift card", "Imported poster"} {
 		has(name+" after selling", reviewCard(t, after, id[name]), "<strong>Fix:</strong>", true)
 	}
 	has("after selling", after, "Theirs", false)

@@ -19,7 +19,7 @@
     {{ if .Problem }}<p class="commerce-error" id="problem" role="alert">{{ .Problem }}{{ with .ProblemID }} <a class="commerce-link" href="#product-{{ . }}">Go to the product</a>{{ end }}</p>{{ end }}
     {{ with .NewInquiries }}<p class="commerce-notice" role="status"><strong>{{ . }} new quote request{{ if ne . 1 }}s{{ end }}.</strong> <a class="commerce-link" href="/online-store/inquiries">Reply to customers</a></p>{{ end }}
     {{ with .Added }}<p class="commerce-notice" role="status">Products added to your online store: {{ . }}.</p>{{ end }}
-    {{ with .NowOrdering }}<p class="commerce-notice" role="status">{{ if eq . "0" }}Nothing changed. Tick at least one item to let customers order it.{{ else }}Items customers can now order instead of asking for a quote: {{ . }}.{{ if not $.PickupReady }} Orders open once you <a class="commerce-link" href="/online-store#store-details">add a pickup address</a>. Until then customers can see these items but can't order them.{{ end }}{{ end }}</p>{{ end }}
+    {{ with .NowOrdering }}<p class="commerce-notice" role="status">{{ if eq . "0" }}Nothing changed. Tick at least one item to let customers order it.{{ else }}Items now set to order instead of a quote: {{ . }}.{{ if not $.PickupReady }} Orders open once you <a class="commerce-link" href="/online-store#store-details">add a pickup address</a>. Until then customers can see these items but can't order them.{{ end }}{{ end }}</p>{{ end }}
     {{ if not .Open }}<p class="commerce-notice">Customers can't see these yet. <a href="/online-store">Turn on your store</a>.</p>{{ end }}
     {{ if .Waiting }}
     <form class="commerce-card commerce-stack" method="post">

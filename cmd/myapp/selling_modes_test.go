@@ -136,6 +136,9 @@ func TestOwnerTurnsPricedQuoteItemsIntoOrders(t *testing.T) {
 	if strings.Contains(shop, `name="qty_`+strconv.Itoa(suit)+`"`) || strings.Contains(shop, "/ask?product="+strconv.Itoa(suit)) || !strings.Contains(shop, "Made-to-measure suit") {
 		t.Error("the show-only suit should be listed with no way to order or ask")
 	}
+	if found := shopper.page("/shop/test-boutique?q=suit"); strings.Contains(found, "aren’t sold online") || strings.Contains(found, "Sold out") {
+		t.Error("finding only a show-only item must not say the store sells nothing online")
+	}
 	shopper.do(http.MethodPost, "/shop/test-boutique/cart", url.Values{"qty_" + strconv.Itoa(dress): {"1"}})
 	checkout := shopper.page("/shop/test-boutique/cart/checkout")
 	_, quote, _ := strings.Cut(checkout, `name="quote" value="`)

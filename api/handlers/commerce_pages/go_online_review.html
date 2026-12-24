@@ -54,7 +54,7 @@
             <label class="commerce-check"><input type="radio" name="sell" value="quote"{{ if eq .Sell "quote" }} checked{{ end }}> <span>Ask for a quote</span></label>
             <label class="commerce-check"><input type="radio" name="sell" value="show"{{ if eq .Sell "show" }} checked{{ end }}> <span>Just show it</span></label>
             {{ with index .Errors "sell" }}<span class="commerce-error">{{ . }}</span>{{ end }}
-            <p class="commerce-muted">Orders need a price and stock{{ if not .PickupReady }}, and a public pickup address. Until you add the address, customers can see an item set to order but can't order it{{ end }}. You can change this any time.</p>
+            <p class="commerce-muted">Orders need a price{{ if .PickupReady }} and stock{{ else }}, stock and a public pickup address{{ end }}. An item set to order shows as “Sold out” until you add stock. You can change this any time.</p>
         </fieldset>
         {{ if .StoreClosed }}<p class="commerce-notice" role="status"><strong>Your store is switched off.</strong> Going online opens the store again to customers, not just this item.</p>{{ end }}
         <button class="commerce-button go-live">Go online</button>

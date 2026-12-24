@@ -602,7 +602,7 @@ func (h *ProductsHandler) saveOnline(w http.ResponseWriter, r *http.Request, id 
 		}
 	}
 	if p.Published && !p.Orderable() && !p.ShowOnly {
-		h.detail(w, r, id, http.StatusUnprocessableEntity, nil, "online", "Turn on pickup or quote requests to show this online.")
+		h.detail(w, r, id, http.StatusUnprocessableEntity, nil, "online", "Choose how customers buy this to show it online.")
 		return
 	}
 	// With quote requests only, no price means "price on request".

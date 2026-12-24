@@ -294,10 +294,10 @@ func (h *GoOnlineHandler) showReview(w http.ResponseWriter, r *http.Request, vie
 		}
 	}
 	view.PickupReady = h.pickupReady(r)
-	// Ready to take orders and a price: start from ordering. Otherwise from
-	// asking, so a new store never opens with an item nobody can act on.
+	// An address, a price and stock: start from ordering. Otherwise from
+	// asking, so an item never goes live as sold out or with no way to buy.
 	view.Sell = repository.SellQuote
-	if view.PickupReady && view.Price != "" {
+	if view.PickupReady && view.Price != "" && p.StockQuantity > 0 {
 		view.Sell = repository.SellOrder
 	}
 	h.render(w, http.StatusOK, "go_online_review.html", view)
@@ -551,7 +551,7 @@ func (h *GoOnlineHandler) laterTasks(ctx context.Context, ws int, store reposito
 		tasks = append(tasks, laterTask{"Add prices", "Items without a price show \"Price on request\".", "/online-store/products", "Add prices"})
 	}
 	if store.PickupAddress == "" {
-		tasks = append(tasks, laterTask{"Take orders for pickup", "Add your address and opening hours, then turn on pickup for each item.", "/online-store#store-details", "Add address and hours"})
+		tasks = append(tasks, laterTask{"Take orders for pickup", "Add your address and opening hours, then set each item to Order online.", "/online-store#store-details", "Add address and hours"})
 	}
 	if products < 5 {
 		tasks = append(tasks, laterTask{"Add more products", "Snap a photo of each one. Aum fills in the details.", GoOnlinePhotoPath, "Add a product"})
