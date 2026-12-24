@@ -22,6 +22,14 @@ type ProductRepository interface {
 	// packs and price tiers.
 	List(ctx context.Context, workspaceID int) ([]domain.Product, error)
 
+	// Search returns the page of products q asks for, and how many match in
+	// all (0 when the page itself is empty).
+	Search(ctx context.Context, workspaceID int, q ProductQuery) ([]domain.Product, int, error)
+	// Totals counts and values the whole catalog.
+	Totals(ctx context.Context, workspaceID int) (ProductTotals, error)
+	// Categories lists the catalog's categories (forSale: of active products).
+	Categories(ctx context.Context, workspaceID int, forSale bool) ([]string, error)
+
 	// Get returns one product with its barcodes, packs and tiers.
 	Get(ctx context.Context, workspaceID, id int) (domain.Product, error)
 
@@ -50,6 +58,11 @@ type ProductRepository interface {
 	// ErrFormKeyUsed when the key recorded different values, ErrFormKey
 	// when it is malformed.
 	AdjustStockOnce(ctx context.Context, workspaceID, productID int, change int, key, reason, note string, by domain.User) (domain.StockMovement, error)
+	// SetStockOnce sets stock to total for a submitted form: an exact
+	// repeat of key returns the first movement and changes nothing, and
+	// *ErrStockMoved when the product changed since version (its UpdatedAt
+	// when the form was shown; zero means unknown).
+	SetStockOnce(ctx context.Context, workspaceID, productID, total int, key string, version time.Time, reason, note string, by domain.User) (domain.StockMovement, error)
 	// Movements is a product's stock history, newest first.
 	Movements(ctx context.Context, workspaceID, productID, limit int) ([]domain.StockMovement, error)
 	// Events is a product's change history, newest first.

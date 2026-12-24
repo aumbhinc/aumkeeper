@@ -67,6 +67,7 @@ The deployment files set only `BASE_URL` (`fly.toml`) and `APP_ENV` and `BASE_UR
 | Variable | Read in | What it does | Default or behaviour when unset | Secret |
 |---|---|---|---|---|
 | `STOREFRONT_BASE_DOMAIN` | `cmd/myapp/main.go:422` | AumKeeper-controlled domain for `<slug>.<domain>` shop hosts ([commerce-release-scope.md](commerce-release-scope.md)) | Shops are served only under `/shop/<slug>` on `BASE_URL` | no |
+| `OFFER_COUNTRIES` | `cmd/myapp/main.go` | Countries owners on this server can choose before they are offered everywhere, such as `NP` ([currency.md](currency.md)). For staging; leave it unset in production | Only countries marked `Offered` in `internal/currency` | no |
 | `STOREFRONT_ORDERS_ENABLED` | `cmd/myapp/main.go:455` | `true` registers `POST /shop/{slug}/cart/checkout` so guests can place pickup orders | Checkout stays a read-only preview | no |
 | `CHECKOUT_SIGNING_KEY` | `cmd/myapp/main.go:454` | Key that signs checkout quotes; at least 32 bytes is required for orders to be on | Orders are off even if `STOREFRONT_ORDERS_ENABLED=true` | yes |
 | `STORE_PIN_KEY` | `cmd/myapp/main.go:1324` | HMAC key for store-device staff PINs; 32 or more characters | PINs are off (a fixed built-in key is used in development only) | yes |

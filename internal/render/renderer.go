@@ -1,6 +1,7 @@
 package render
 
 import (
+	"aumkeeper/internal/currency"
 	"aumkeeper/internal/domain"
 	"bytes"
 	"fmt"
@@ -44,6 +45,10 @@ type StaffFormView struct {
 	PhotoURL string
 	// CanPay is set for owners and admins: only they see wages and dependents.
 	CanPay bool
+	// FormKey is the add form's one-time key, so a double tap adds one
+	// person. Added is set after "Save and add another".
+	FormKey string
+	Added   bool
 	// Choices for the selects.
 	States      []string
 	Frequencies []Option
@@ -92,10 +97,14 @@ type RenderData struct {
 	Feature FeaturePage
 	// BusinessPlan is the free business plan tool.
 	BusinessPlan *BusinessPlanView
+	// StaffBulk is the page that adds many staff at once (/staffs/import).
+	StaffBulk StaffBulkView
 	// ImportProducts is the spreadsheet product import (/products/import).
 	ImportProducts ImportProductsView
 	// Margin is the free profit margin calculator.
 	Margin *MarginView
+	// PlanProfit is the free plan profitability calculator (#625).
+	PlanProfit *PlanProfitView
 	// Help is the public help page (/help).
 	Help                   HelpView
 	FounderDirectAvailable bool
@@ -199,6 +208,12 @@ type RenderData struct {
 	ProductsError  string
 	// ProductsSummary totals the catalog for the products page.
 	ProductsSummary ProductsSummary
+	// ProductsPaged is set for a large catalog: Products is only its first
+	// page, and the page asks /products/rows for the rest (#1391).
+	ProductsPaged bool
+	// ProductsFound is how many products match, and ProductsNext where the
+	// next page starts (0 when there is none).
+	ProductsFound, ProductsNext int
 	// ProductsCanSeeCost is set for owners and admins: cost, margin and
 	// stock value are shown only to them.
 	ProductsCanSeeCost bool
@@ -575,6 +590,9 @@ type DashboardStore struct {
 }
 
 type DashboardView struct {
+	// Currency is the business's currency code; amounts are written in it
+	// (#1334). Empty means US dollars.
+	Currency string
 	// BusinessSetUp is set when the workspace has its time zone (#940).
 	BusinessSetUp bool
 	Lifecycle     *DashboardLifecycle
@@ -908,6 +926,10 @@ type OrdersView struct {
 	Error  string
 	// Counts by status, for the list's filters.
 	Open, Fulfilled, Cancelled int
+	// Older is where the next page of older orders starts (?before=), or 0
+	// for none. OlderPage is set on every page but the newest.
+	Older     int
+	OlderPage bool
 
 	// Add order form.
 	Form      OrderForm
@@ -917,6 +939,14 @@ type OrdersView struct {
 	Categories         []string
 	NewProductID       int
 	ProductImageFailed bool
+	// Paged is set for a large catalog: Products is only its first page and
+	// the page asks /addorder/products for the rest (#1391). ProductsFound
+	// is how many match and ProductsNext where the next page starts (0: no
+	// more). LineProducts are the products on the form's lines, by id, on
+	// that page or not.
+	Paged                       bool
+	ProductsFound, ProductsNext int
+	LineProducts                map[int]*OrderOption
 
 	// Point of sale. TaxRate is the workspace's sales tax rate in percent.
 	// CanDiscount is set for owners and admins: they may give discounts,
@@ -1184,6 +1214,9 @@ type CustomersView struct {
 	HasOrders bool
 	// States lists the choices for the state field.
 	States []string
+	// Local is how addresses and phone numbers read in the business's
+	// country (#1341).
+	Local currency.Local
 }
 
 // CustomerRow is one customer in the list and detail panel.
@@ -1339,6 +1372,9 @@ type AccountBar struct {
 	// every POST form and script write on the page carries it. Empty
 	// outside a business.
 	Business string
+	// Currency is the business's ISO currency code ("USD", "NPR"; #1334).
+	// Pages print the business's amounts in it; empty means US dollars.
+	Currency string
 	// Scope names this workspace and person ("w12u34"). Browser storage that
 	// holds work in progress is keyed by it, so a shared device never shows
 	// one account's draft to another (#547).
@@ -1408,6 +1444,22 @@ type AuthView struct {
 	TeamSizes  []string
 	States     []string
 	TimeZones  []TimeZoneChoice
+	// Countries is empty while only the default one is offered: then
+	// nothing about countries is shown.
+	Countries []CountryChoice
+}
+
+// CountryChoice is one country an owner can choose, at setup or on the
+// Data page (#1341).
+type CountryChoice struct {
+	Code, Name string
+	// Money is the currency that comes with it: "Nepalese rupee (Rs)".
+	Money string
+	// Zones holds the names a device there may give its time zone, the one
+	// to save first, separated by spaces. Empty when it has several zones.
+	Zones      string
+	RegionName string
+	Regions    []string
 }
 
 // TimeZoneChoice is one option of the setup form's time zone select.
@@ -1424,6 +1476,7 @@ type WorkspaceForm struct {
 	State        string
 	SalesTaxRate string // optional, percent as typed; blank means not set yet
 	TimeZone     string // optional IANA name; blank keeps the deployment default
+	Country      string // ISO code; blank means the default country (#1341)
 	// Quick is the one-question setup (#1204): only the business name is
 	// asked, and the owner's name may stay blank.
 	Quick bool
@@ -1516,6 +1569,15 @@ type StaffRow struct {
 	OpenTasks int
 	// Selected is the staff member whose tasks the page shows first.
 	Selected bool
+	// ToDo is what is still missing from an active person's record. It is
+	// a reminder and blocks nothing.
+	ToDo []StaffToDo
+}
+
+// StaffToDo is one detail to add later, linked to its field.
+type StaffToDo struct {
+	Label string
+	Href  string
 }
 
 // TasksView is everything the task list and add task pages render.
@@ -1637,6 +1699,28 @@ type TaskForm struct {
 type Renderer struct {
 	Tmpl  *template.Template
 	Debug bool
+	// byCurrency holds a copy of Tmpl for each currency other than US
+	// dollars, whose currency helpers print that currency (#1334). A page
+	// for a business in one of them renders from its copy; every other page
+	// renders from Tmpl, so US pages are unchanged.
+	byCurrency map[string]*template.Template
+}
+
+// AddCurrency registers the template set used for a business whose amounts
+// are in code. Call it while setting up, before serving.
+func (r *Renderer) AddCurrency(code string, t *template.Template) {
+	if r.byCurrency == nil {
+		r.byCurrency = map[string]*template.Template{}
+	}
+	r.byCurrency[code] = t
+}
+
+// templatesFor is the template set for a business's currency.
+func (r *Renderer) templatesFor(code string) *template.Template {
+	if t, ok := r.byCurrency[code]; ok {
+		return t
+	}
+	return r.Tmpl
 }
 
 func NewRenderer(t *template.Template, debug bool) *Renderer {
@@ -1669,7 +1753,7 @@ func (r *Renderer) RenderStatus(w http.ResponseWriter, status int, page string, 
 		log.Println("RENDER START:", page)
 	}
 
-	t := r.Tmpl.Lookup(page)
+	t := r.templatesFor(data.Account.Currency).Lookup(page)
 	if t == nil {
 		http.Error(w, fmt.Sprintf("template not found: %s", page), http.StatusInternalServerError)
 		return
@@ -1686,6 +1770,7 @@ func (r *Renderer) RenderStatus(w http.ResponseWriter, status int, page string, 
 	w.WriteHeader(status)
 	// Install once per complete document, including pages without app_nav.
 	body := BindForms(buf.Bytes(), data.Account.Business)
+	body = markCurrency(body, data.Account.Currency)
 	if i := bytes.LastIndex(body, []byte("</body>")); i >= 0 {
 		w.Write(body[:i])
 		if b := data.Account.Business; b != "" {
@@ -1700,7 +1785,7 @@ func (r *Renderer) RenderStatus(w http.ResponseWriter, status int, page string, 
 		if data.Account.Store {
 			aumScope = ""
 		}
-		fmt.Fprintf(w, `<script defer src="/static/js/ask-aum.js?v=7" data-mode="%s" data-ai="%t" data-endpoint="%s" data-scope="%s"></script>`,
+		fmt.Fprintf(w, `<script defer src="/static/js/ask-aum.js?v=020bd6fc" data-mode="%s" data-ai="%t" data-endpoint="%s" data-scope="%s"></script>`,
 			mode, aumDrafts(data.Account), endpoint, template.HTMLEscapeString(aumScope))
 		body = body[i:]
 	}
@@ -1757,6 +1842,8 @@ type StaffSummary struct {
 	Inactive  int
 	OnClock   int
 	OpenTasks int
+	// ToDo is how many active people have details to add.
+	ToDo int
 	// CanClock: the viewer may clock staff in and out from this page.
 	CanClock bool
 }

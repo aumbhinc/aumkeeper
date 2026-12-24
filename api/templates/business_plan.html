@@ -86,6 +86,7 @@
 .proj th:first-child,.proj td:first-child{text-align:left}
 .proj thead th{font-size:13px;color:var(--muted);font-weight:600;background:var(--bg-2)}
 .proj tbody tr:last-child td{font-weight:700}
+.cases tbody th{font-weight:600}
 .checklist{list-style:none;display:grid;grid-template-columns:1fr 1fr;gap:4px 28px}
 .checklist li{display:flex;gap:10px;padding:8px 0;font-size:16px;border-bottom:1px solid var(--line)}
 .checklist .ic{flex:none;width:18px;height:18px;color:var(--green);margin-top:3px}
@@ -102,6 +103,10 @@
   .form-actions .btn{width:100%}
   .stat dd{font-size:22px}
   .verdict{font-size:16.5px;padding:16px}
+  .cases{font-size:14px}
+  .cases th,.cases td{padding:10px 6px;white-space:normal}
+  .cases th:first-child{padding-left:12px}
+  .cases td:last-child,.cases th:last-child{padding-right:12px}
 }
 #challenge{margin:0 auto 24px}
 #challenge label{display:block;margin:14px 0}
@@ -317,6 +322,27 @@
           <li><span class="when">Days 61–90</span><h3>Decide</h3><p>Review real sales, margins and cash every week. Expand only if demand and funding support it.</p></li>
         </ol>
       </section>
+
+      {{ with $p.Cases }}
+      <section class="plan-sec" aria-labelledby="cases-h">
+        <h2 id="cases-h">What if sales are lower or higher?</h2>
+        <p class="sec-sub">The worst case has 25% lower sales and startup costs 20% over budget. The best case has 25% higher sales. Fixed costs and margin stay the same. These are example assumptions, not a forecast.</p>
+        <div class="table-wrap" tabindex="0" role="region" aria-labelledby="cases-h">
+          <table class="proj cases">
+            <caption>Same limits as the 12-month projection: before taxes, loan payments, changes in inventory and owner pay.</caption>
+            <thead><tr><th scope="col">Over 12 months</th>{{ range . }}<th scope="col">{{ .Name }}</th>{{ end }}</tr></thead>
+            <tbody>
+            <tr><th scope="row">Monthly sales</th>{{ range . }}<td>{{ .Sales }}</td>{{ end }}</tr>
+            <tr><th scope="row">Startup costs</th>{{ range . }}<td>{{ .Startup }}</td>{{ end }}</tr>
+            <tr><th scope="row">Monthly profit</th>{{ range . }}<td{{ if .Loss }} class="neg"{{ end }}>{{ .Profit }}</td>{{ end }}</tr>
+            <tr><th scope="row">Startup costs earned back</th>{{ range . }}<td>{{ .Payback }}</td>{{ end }}</tr>
+            <tr><th scope="row">Extra money needed</th>{{ range . }}<td{{ if .Short }} class="neg"{{ end }}>{{ .Gap }}</td>{{ end }}</tr>
+            <tr><th scope="row">Cash after 12 months</th>{{ range . }}<td{{ if .NegCash }} class="neg"{{ end }}>{{ .Cash }}</td>{{ end }}</tr>
+            </tbody>
+          </table>
+        </div>
+      </section>
+      {{ end }}
 
       <section class="plan-sec" aria-labelledby="proj-h">
         <h2 id="proj-h">12-month cash projection</h2>
