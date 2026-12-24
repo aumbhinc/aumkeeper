@@ -200,8 +200,8 @@
 </dialog>
 <div id="label-sheet"></div>
 <script defer src="/static/js/vendor/code128.js"></script>
-<script defer src="/static/js/product-labels.js"></script>
-<script defer src="/static/js/product-summary.js"></script>
+<script defer src="/static/js/product-labels.js?v=2"></script>
+<script defer src="/static/js/product-summary.js?v=2"></script>
 {{ template "image_upload_script" }}
 {{ template "record_form_focus" }}
 <script>
@@ -319,21 +319,21 @@
 {{ end }}
 {{ define "addproduct_price" }}
         <div class="form-group">
-          <label for="price">Selling price ($)</label>
+          <label for="price">Selling price ({{ currencySign }})</label>
           <input id="price" name="price"{{ if .ProductFromSale }} required="required"{{ end }} inputmode="decimal" placeholder="0.00" value="{{ .ProductForm.Price }}"{{ if index .Errors "price" }} aria-invalid="true" aria-describedby="price-error"{{ end }}>
           {{ with index .Errors "price" }}<div class="error-msg" id="price-error">{{ . }}</div>{{ end }}
         </div>
 {{ end }}
 {{ define "addproduct_wholesale" }}
         <div class="form-group">
-          <label for="wholesalePrice">Wholesale price ($) <span class="hint">(blank = same as retail)</span></label>
+          <label for="wholesalePrice">Wholesale price ({{ currencySign }}) <span class="hint">(blank = same as retail)</span></label>
           <input id="wholesalePrice" name="wholesalePrice" inputmode="decimal" placeholder="0.00" value="{{ .ProductForm.WholesalePrice }}"{{ if index .Errors "wholesalePrice" }} aria-invalid="true" aria-describedby="wholesalePrice-error"{{ end }}>
           {{ with index .Errors "wholesalePrice" }}<div class="error-msg" id="wholesalePrice-error">{{ . }}</div>{{ end }}
         </div>
 {{ end }}
 {{ define "addproduct_cost" }}
         <div class="form-group">
-          <label for="cost">Cost ($)</label>
+          <label for="cost">Cost ({{ currencySign }})</label>
           <input id="cost" name="cost" inputmode="decimal" placeholder="0.00" value="{{ .ProductForm.Cost }}"{{ if index .Errors "cost" }} aria-invalid="true" aria-describedby="cost-error"{{ end }}>
           {{ with index .Errors "cost" }}<div class="error-msg" id="cost-error">{{ . }}</div>{{ end }}
         </div>

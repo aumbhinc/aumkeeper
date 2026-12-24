@@ -83,6 +83,7 @@ label.sc-label{display:flex;flex-direction:column;gap:6px;font-weight:600;font-s
           <legend class="sc-sub">{{ .ChangeNote }}</legend>
           <label><input type="radio" name="apply-{{ .ProductID }}" value="keep" required> Apply the difference ({{ .Difference }}): stock becomes {{ .KeepResult }}</label>
           <label><input type="radio" name="apply-{{ .ProductID }}" value="exact"> Set stock to exactly {{ .Counted }}</label>
+          <p class="sc-sub">Counted before this change? Apply the difference. Counted after it? Set stock to exactly {{ .Counted }}.</p>
         </fieldset>
         {{ end }}
       </div>
@@ -116,6 +117,7 @@ label.sc-label{display:flex;flex-direction:column;gap:6px;font-weight:600;font-s
   {{ if $v.Products }}
   <form method="post" action="/products/counts" class="sc-card">
     <input type="hidden" name="token" value="{{ $v.Token }}">
+    <input type="hidden" name="since" value="{{ $v.Since }}">
     {{ if $v.Paged }}<input type="hidden" name="q" value="{{ $v.Query }}"><input type="hidden" name="from" value="{{ $v.From }}">
     {{ else }}<input class="sc-search" type="search" id="count-filter" placeholder="Find a product" aria-label="Find a product" hidden>{{ end }}
     <ul class="sc-list" id="count-list">

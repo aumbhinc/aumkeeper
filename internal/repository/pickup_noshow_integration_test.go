@@ -201,10 +201,14 @@ func TestPickupNoShowAndPaidCancellation(t *testing.T) {
 		t.Error("the invoice should be void with no payments left")
 	}
 	checkBalanced("after paid no-show")
-	// Every account nets to zero: the sale, its payment and its cost are all reversed.
+	// Every account nets to zero: the sale, its payment and its cost are all
+	// reversed. The order handed over unpaid above still stands in the books
+	// as a sale the customer owes for (#1108), so its invoice is left out.
 	if n := one(`SELECT COUNT(*)::text FROM (
 		SELECT l.account_id FROM accounting_lines l JOIN accounting_journals j ON j.id = l.journal_id
-		WHERE j.workspace_id = $1 AND j.posted GROUP BY l.account_id HAVING SUM(l.debit_cents - l.credit_cents) <> 0) x`, ws.ID); n != "0" {
+		WHERE j.workspace_id = $1 AND j.posted
+		  AND NOT EXISTS (SELECT 1 FROM invoices i WHERE i.order_id = $2 AND j.source_key IN ('invoice-issue:' || i.id, 'invoice-cost:' || i.id))
+		GROUP BY l.account_id HAVING SUM(l.debit_cents - l.credit_cents) <> 0) x`, ws.ID, handed); n != "0" {
 		t.Errorf("%s accounts do not net to zero after the reversal", n)
 	}
 

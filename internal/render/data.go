@@ -10,6 +10,8 @@ type DataView struct {
 	Unavailable       bool
 	CanExport         bool // owners and admins
 	CanDelete         bool // the owner
+	// CanExportPayroll: the download holds pay rates and payroll runs.
+	CanExportPayroll bool
 	// PlanActive: a paid plan is running, so it must be cancelled first.
 	PlanActive bool
 	Business   string

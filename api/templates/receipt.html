@@ -36,6 +36,10 @@ a{color:inherit;text-decoration:none}
 .change small{display:block;font-weight:600}
 .change .big{font-size:40px;font-weight:800;line-height:1.1}
 .again{border-radius:14px;background:var(--fill);padding:12px 14px;margin-bottom:16px;font-size:15px}
+.again.warn{background:color-mix(in srgb,var(--problem) 10%,var(--surface));color:var(--text);border:1px solid var(--problem)}
+.again.warn>strong{color:var(--problem);font-size:17px}
+.again.warn p{margin:6px 0 0}
+.again.warn .secondary{margin-top:12px}
 .actions{display:grid;gap:8px;margin-bottom:20px}
 .primary{min-height:56px;border:0;border-radius:14px;background:var(--action);color:var(--on-action);font-size:18px;font-weight:700;display:flex;align-items:center;justify-content:center;gap:8px;cursor:pointer}
 .primary:hover{background:var(--action-hover)}
@@ -67,6 +71,15 @@ kbd{font:600 12px/1 ui-monospace,Menlo,monospace;padding:3px 6px;border-radius:6
 .reverse input[type=number],.reverse textarea{min-height:44px;width:100%;font:inherit;color:var(--text);background:var(--fill);border:1px solid var(--line);border-radius:8px;padding:8px}
 .reverse label.check{display:flex;align-items:center;min-height:44px}
 .reverse .secondary{padding:0 10px}
+/* Reviewing or finishing a refund: that comes first, and the page doesn't
+   also say the sale is complete. */
+.wrap:has(>.first){display:flex;flex-direction:column}
+.wrap>.first{order:-1;margin:0 0 20px;scroll-margin-top:80px}
+.wrap>.first:focus{outline:none}
+.wrap:has(>.first)>:is(.done,.first-sale,.change),.wrap:has(>#reversal-review)>.actions,.wrap:has(>[role=alert].first) kbd{display:none}
+.first h1{font-size:22px;margin:0}
+.first h1+p{margin:4px 0 0}
+#reversal-review form button{background:var(--action);color:var(--on-action);min-height:52px}
 @media print{
   @page{margin:6mm}
   body{background:var(--bg);color:var(--text)}
@@ -83,6 +96,13 @@ kbd{font:600 12px/1 ui-monospace,Menlo,monospace;padding:3px 6px;border-radius:6
 {{ template "app_nav" (dict "Active" "orders" "Account" $.Account "Tabs" false) }}
 {{ $rc := .Orders.Receipt }}{{ $o := $rc.Order }}
 <main class="wrap">
+  {{ with $rc.Warn }}
+  <div class="again warn" id="not-recorded" role="alert" tabindex="-1">
+    <strong>{{ .Title }}</strong>
+    {{ range .Text }}<p>{{ . }}</p>
+    {{ end }}{{ if .Href }}<a class="secondary" href="{{ .Href }}">{{ .Link }}</a>{{ end }}
+  </div>
+  {{ end }}
   <div class="done">
     <span class="mark">{{ icon "check" }}</span>
     {{ if eq $rc.PaymentState "paid" }}
@@ -111,7 +131,7 @@ kbd{font:600 12px/1 ui-monospace,Menlo,monospace;padding:3px 6px;border-radius:6
   </section>
   {{ end }}
 
-  {{ if $rc.Again }}
+  {{ if and $rc.Again (not $rc.Warn) }}
   <div class="again" role="status">This sale had already gone through, so nothing was charged again. This is its receipt.</div>
   {{ end }}
   {{ if gt $rc.Change 0.0 }}
@@ -119,7 +139,7 @@ kbd{font:600 12px/1 ui-monospace,Menlo,monospace;padding:3px 6px;border-radius:6
   {{ end }}
 
   <div class="actions">
-    <a class="primary" href="/addorder" id="next" autofocus>{{ icon "plus" }}New sale <kbd aria-hidden="true">Enter</kbd></a>
+    <a class="primary" href="/addorder" id="next"{{ if not $rc.Warn }} autofocus{{ end }}>{{ icon "plus" }}New sale{{ if not $rc.Warn }} <kbd aria-hidden="true">Enter</kbd>{{ end }}</a>
     <div class="row2">
       <button type="button" class="secondary" id="print">{{ icon "receipt" }}Print receipt</button>
       {{ with $rc.PDFURL }}<a class="secondary" href="{{ . }}">{{ icon "mail" }}Invoice PDF</a>{{ else }}<a class="secondary" href="/orders?id={{ $o.ID }}">View order</a>{{ end }}
@@ -170,10 +190,13 @@ kbd{font:600 12px/1 ui-monospace,Menlo,monospace;padding:3px 6px;border-radius:6
     <p class="foot">Thank you!</p>
   </article>
 
-  {{ if $rc.ReversalRecorded }}<p class="again" role="status">Reversal recorded.</p>{{ end }}
-  {{ with $rc.ReversalError }}<p class="again" role="alert">{{ . }}</p>{{ end }}
+  {{ if and $rc.ReversalRecorded $rc.Reversals }}
+  {{ $kind := "Refund" }}{{ $amount := 0.0 }}{{ range $rc.Reversals }}{{ $kind = .Method }}{{ $amount = .Amount }}{{ end }}
+  <div class="again first" id="reversal-note" role="status" tabindex="-1"><h1>{{ $kind }} recorded</h1>{{ if gt $amount 0.0 }}<p><span class="num">{{ currency $amount }}</span> · {{ $o.Code }} · {{ $o.Customer }}</p>{{ end }}</div>
+  {{ end }}
+  {{ with $rc.ReversalError }}<div class="again first" id="reversal-note" role="alert" tabindex="-1"><h1>Not recorded</h1><p>{{ . }}</p></div>{{ end }}
   {{ with $rc.Quote }}
-  <section class="paper reverse" aria-labelledby="return-title">
+  <section class="paper reverse first" id="reversal-review" aria-labelledby="return-title" tabindex="-1">
     <h2 id="return-title">{{ if eq .Kind "void" }}Review sale void{{ else }}Review refund{{ end }}</h2>
     {{ range $rc.QuotePayments }}
     <div class="r"><span>{{ .Method }}</span><span class="num">{{ currency .Amount }}</span></div>
@@ -187,7 +210,7 @@ kbd{font:600 12px/1 ui-monospace,Menlo,monospace;padding:3px 6px;border-radius:6
     </ul>
     <div class="r g"><span>Refund total</span><span class="num">{{ currency $rc.QuoteTotal }}</span></div>
     {{ end }}
-    <form method="post" action="/orders/{{ $o.ID }}/receipt">
+    <form method="post" action="/orders/{{ $o.ID }}/receipt{{ with $rc.Differs }}?again={{ . }}{{ end }}">
       <input type="hidden" name="token" value="{{ .Token }}">
       <input type="hidden" name="kind" value="{{ .Kind }}">
       <input type="hidden" name="reason" value="{{ .Reason }}">
@@ -197,17 +220,17 @@ kbd{font:600 12px/1 ui-monospace,Menlo,monospace;padding:3px 6px;border-radius:6
       {{ if $item.Restock }}<input type="hidden" name="restock-{{ $id }}" value="1">{{ end }}
       {{ end }}
       {{ if $rc.QuotePayments }}
-      <p>Return the payment through the methods shown above. AumKeeper records the refund after you complete it.</p>
-      <label class="check"><input type="checkbox" required> I returned the payment.</label>
+      <p>Return the payment through the methods shown above. <strong>If this only corrects the record, give money back only if you really took it that way.</strong> AumKeeper records the refund after you complete it.</p>
+      <label class="check"><input type="checkbox" required> I returned the payment, or never took it that way.</label>
       {{ end }}
       <button class="secondary" type="submit">{{ if eq .Kind "void" }}Record void{{ else }}Record refund{{ end }}</button>
-      <a class="secondary" href="/orders/{{ $o.ID }}/receipt">Cancel</a>
+      <a class="secondary" href="/orders/{{ $o.ID }}/receipt{{ with $rc.Differs }}?again={{ . }}{{ end }}">Cancel</a>
     </form>
   </section>
   {{ else }}{{ if $rc.ReturnToken }}
   <details class="paper reverse">
     <summary>Refund or void</summary>
-    <form method="post" action="/orders/{{ $o.ID }}/receipt">
+    <form method="post" action="/orders/{{ $o.ID }}/receipt{{ with $rc.Differs }}?again={{ . }}{{ end }}">
       <input type="hidden" name="token" value="{{ $rc.ReturnToken }}">
       {{ range $rc.ReturnItems }}
       <fieldset>
@@ -234,14 +257,34 @@ kbd{font:600 12px/1 ui-monospace,Menlo,monospace;padding:3px 6px;border-radius:6
   try { localStorage.removeItem("aumkeeper.pos.draft.{{ $.Account.Scope }}"); } catch (e) {}
   document.getElementById("print").addEventListener("click", () => window.print());
   const next = document.getElementById("next");
-  next.focus();
+  // A warning is read before the next sale: Enter, which a scanner also
+  // sends, must not skip it.
+  const warning = document.getElementById("not-recorded");
+  (warning || next).focus();
   document.addEventListener("keydown", e => {
     if (e.target.matches("input, textarea, select")) return;
-    if (e.key === "Enter" && e.target !== next && !e.target.matches("a, button")) { e.preventDefault(); next.click(); }
+    if (e.key === "Enter" && !warning && e.target !== next && !e.target.matches("a, button")) { e.preventDefault(); next.click(); }
     if (e.key.toLowerCase() === "p" && !e.metaKey && !e.ctrlKey) { e.preventDefault(); window.print(); }
   });
 })();
 </script>
+{{ if or $rc.Quote (and $rc.ReversalRecorded $rc.Reversals) $rc.ReversalError }}<script>
+(() => {
+  // A refund under review, its result or a refusal is read before anything
+  // else on this page (#1450).
+  const first = document.getElementById("reversal-review") || document.getElementById("reversal-note");
+  first.focus({ preventScroll: true });
+  first.scrollIntoView({ block: "start" });
+  // Enter starts the next sale on a finished receipt, and scanners send it
+  // too. Here it would leave a refund unrecorded, so only a button or a
+  // link that has the focus takes it.
+  // Listening on body leaves Enter to whatever has the focus, Aum's box
+  // included, and only keeps it from the shortcut on document.
+  if (first.getAttribute("role") !== "status") document.body.addEventListener("keydown", e => {
+    if (e.key === "Enter") e.stopPropagation();
+  });
+})();
+</script>{{ end }}
 {{ if $rc.JustSold }}<script src="/static/js/sale-bell.js?v=1" defer></script>{{ end }}
 </body>
 </html>

@@ -15,6 +15,9 @@ import (
 // hours (#523). Submission decides again inside the order transaction.
 type pickupState struct {
 	Open bool
+	// Reason is why orders are off, a domain.PickupReason; "" when open
+	// or unknown.
+	Reason string
 	// Notice explains why orders are off and when they open again.
 	Notice string
 	// Ready says when an order placed now is ready, if the store set a
@@ -34,7 +37,7 @@ func pickupFor(r *http.Request, db repository.CommerceDB, store repository.Store
 		return pickupState{Notice: "Pickup orders are unavailable right now. Please try again shortly."}
 	}
 	a := sched.At(now)
-	st := pickupState{Open: a.Open, Notice: a.Message(now), Hours: pickupHoursLines(sched.Hours)}
+	st := pickupState{Open: a.Open, Reason: a.Reason, Notice: a.Message(now), Hours: pickupHoursLines(sched.Hours)}
 	if a.Open && !a.ReadyAbout.IsZero() {
 		st.Ready = fmt.Sprintf("Orders take about %d minutes to get ready.", sched.PrepMinutes)
 	}
