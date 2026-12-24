@@ -233,7 +233,7 @@ func TestPickupOrderConfirmation(t *testing.T) {
 	apply(office, first, "collect", "unpaid") // $20.00 still owed
 	apply(office, first, "collect", "reason", "unpaid", "1")
 	apply(office, first, "collect", "", "unpaid", "1", "reason", "Regular customer, pays Friday")
-	requireQueue("No pickups are waiting.", "Handed over unpaid: $20.00 owed.", "<dt>Collected</dt>", "$20.00 due", "Open order to invoice", `href="`+taskLink+`"`)
+	requireQueue("No pickups are waiting.", "Handed over unpaid: $20.00 owed.", "<dt>Collected</dt>", "$20.00 due", "View invoice", `href="`+taskLink+`"`)
 	timeline := office.page("/orders/" + strconv.Itoa(first) + "/timeline")
 	for _, title := range []string{"Pickup preparation started", "Pickup ready", "Pickup collected"} {
 		if !strings.Contains(timeline, title) {
@@ -242,10 +242,10 @@ func TestPickupOrderConfirmation(t *testing.T) {
 	}
 
 	var status string
-	var invoiceCount int
-	if err := pool.QueryRow(ctx, `SELECT o.status, COUNT(i.id) FROM orders o LEFT JOIN invoices i ON i.order_id = o.id
-		WHERE o.id = $1 GROUP BY o.id`, first).Scan(&status, &invoiceCount); err != nil || status != "fulfilled" || invoiceCount != 0 {
-		t.Fatalf("unpaid handoff changed payment state: status %q, invoices %d, err %v", status, invoiceCount, err)
+	var owed string
+	if err := pool.QueryRow(ctx, `SELECT o.status, i.status || ' ' || i.amount || ' ' || i.amount_paid || ' ' || (i.due_date - i.issue_date)
+		FROM orders o JOIN invoices i ON i.order_id = o.id WHERE o.id = $1`, first).Scan(&status, &owed); err != nil || status != "fulfilled" || owed != "unpaid 20.00 0.00 30" {
+		t.Fatalf("unpaid handoff should leave one unpaid invoice (#1108): status %q, invoice %q, err %v", status, owed, err)
 	}
 
 	place := func(token, name, email string) domain.Order {
