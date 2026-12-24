@@ -115,6 +115,11 @@ func TestGoOnlineInFourSteps(t *testing.T) {
 	if rec := owner.do(http.MethodPost, handlers.GoOnlineReviewPath, url.Values{"id": {productID}, "name": {"Honey cake"}, "price": {"abc"}}); rec.Code != http.StatusUnprocessableEntity {
 		t.Fatalf("Go Online with a bad price: %d, want 422", rec.Code)
 	}
+	// An item that looks like alcohol is asked about first (#1594).
+	if rec := owner.do(http.MethodPost, handlers.GoOnlineReviewPath, url.Values{"id": {productID}, "name": {"Pumpkin ale"}}); rec.Code != http.StatusUnprocessableEntity ||
+		!strings.Contains(rec.Body.String(), "This looks like alcohol") || !strings.Contains(rec.Body.String(), `name="anyAge"`) {
+		t.Fatalf("Go Online with a look-alike: %d, want 422 and the question", rec.Code)
+	}
 	reviewed := url.Values{"id": {productID}, "version": {formVersion(t, owner.page(review))},
 		"name": {"Honey cake"}, "description": {"Baked this morning."}, "category": {"Bakery"}}
 	owner.expect(http.MethodPost, handlers.GoOnlineReviewPath, reviewed, handlers.GoOnlineLivePath, "", "")

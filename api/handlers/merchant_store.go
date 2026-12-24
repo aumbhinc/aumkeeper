@@ -55,6 +55,8 @@ type merchantStoreView struct {
 	// Readiness is the launch checklist and price warnings; nil if it
 	// could not be loaded.
 	Readiness *repository.StorefrontReadiness
+	// LeftOut names products Go online left out, right after it did.
+	LeftOut *leftOutView
 	repository.Storefront
 }
 
@@ -345,8 +347,8 @@ func NewMerchantStoreHandler(db repository.CommerceDB, shopDomain string, orderi
 					log.Printf("go online failed workspace=%d error_type=%T", ws, err)
 					http.Error(w, "Store settings are temporarily unavailable. Please try again.", http.StatusServiceUnavailable)
 				default:
-					log.Printf("go online workspace=%d by user=%d created=%t products_shown=%d", ws, acct.User.ID, res.Created, res.ProductsShown)
-					http.Redirect(w, r, "/online-store?saved=online#store-state", http.StatusSeeOther)
+					log.Printf("go online workspace=%d by user=%d created=%t products_shown=%d left_out=%d", ws, acct.User.ID, res.Created, res.ProductsShown, res.LeftOut)
+					http.Redirect(w, r, "/online-store?saved=online"+leftOutQuery(res.LeftOut)+"#store-state", http.StatusSeeOther)
 				}
 				return
 			}
@@ -470,6 +472,9 @@ func NewMerchantStoreHandler(db repository.CommerceDB, shopDomain string, orderi
 		}
 		if s.Slug == "" {
 			_ = db.QueryRow(r.Context(), `SELECT name FROM workspaces WHERE id=$1`, ws).Scan(&view.BusinessName)
+		}
+		if r.URL.Query().Get("left") == "1" {
+			view.LeftOut = loadLeftOut(r, db, ws, true)
 		}
 		renderPage(http.StatusOK, view)
 	})

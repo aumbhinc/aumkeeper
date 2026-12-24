@@ -1972,7 +1972,11 @@ type ProductAgeView struct {
 type ProductOnlineView struct {
 	// MinAge is set when the product is age-restricted: it can't be put
 	// online (#1164), so the section says so instead of offering it.
-	MinAge            int
+	MinAge int
+	// Look is what an unmarked product that isn't online looks like when it
+	// may need an age limit ("alcohol"), so the section asks (#1594).
+	Look              string
+	AnyAge            bool // the owner just said customers of any age can buy it
 	Published, Pickup bool
 	Inquiry           bool // customers can ask for a quote (#1192 WP06)
 	Price             string
