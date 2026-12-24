@@ -75,14 +75,6 @@ func checkPeriod(ctx context.Context, tx pgx.Tx, workspaceID int64, day time.Tim
 	return nil
 }
 
-// CheckPeriod refuses a dated record outside the journals (a Ledger page
-// entry, #1486) on or before the lock date, with a *PeriodClosedError. Call
-// it in the transaction that adds or removes the record: it holds the lock
-// closing waits for until that transaction ends.
-func CheckPeriod(ctx context.Context, tx pgx.Tx, workspaceID int64, day time.Time) error {
-	return checkPeriod(ctx, tx, workspaceID, calendarDay(day))
-}
-
 // LockedThrough returns the date the books are closed through, and false
 // when nothing is closed.
 func LockedThrough(ctx context.Context, db interface {

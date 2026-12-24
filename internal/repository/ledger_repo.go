@@ -6,7 +6,6 @@ import (
 	"fmt"
 	"time"
 
-	"aumkeeper/internal/accounting"
 	"aumkeeper/internal/domain"
 
 	"github.com/jackc/pgx/v5"
@@ -24,15 +23,13 @@ var (
 type LedgerRepository interface {
 	// Create stores a manual entry. With e.RequestKey set, an exact repeat
 	// returns the first entry and adds nothing; ErrFormKeyUsed when the
-	// key recorded different values, ErrFormKey when it is malformed. A new
-	// entry dated in a closed period is accounting.ErrPeriodClosed.
+	// key recorded different values, ErrFormKey when it is malformed.
 	Create(ctx context.Context, e domain.LedgerEntry, createdBy int) (domain.LedgerEntry, error)
 	// List returns manual entries, invoice payments (as income, category
 	// "Sales") and paid pay runs (as expenses, category "Payroll"), dated
 	// when paid, between from and to inclusive, newest first.
 	List(ctx context.Context, workspaceID int, from, to time.Time) ([]domain.LedgerEntry, error)
-	// Delete removes a manual entry. ErrNotFound if it is not in the
-	// workspace; accounting.ErrPeriodClosed if its date is closed.
+	// Delete removes a manual entry. ErrNotFound if it is not in the workspace.
 	Delete(ctx context.Context, workspaceID, id int) error
 	// Categories returns the workspace's categories in use, by kind.
 	Categories(ctx context.Context, workspaceID int) (income, expense []string, err error)
@@ -61,14 +58,9 @@ func (r *ledgerRepository) Create(ctx context.Context, e domain.LedgerEntry, cre
 			return prior, err
 		}
 	}
-	tx, err := r.repos.DB.Begin(ctx)
-	if err != nil {
-		return domain.LedgerEntry{}, fmt.Errorf("begin: %w", err)
-	}
-	defer tx.Rollback(ctx)
 	// A second submit running at the same time waits here on the unique
 	// index, inserts nothing, and reads the first one's entry below.
-	err = tx.QueryRow(ctx, `
+	err := r.repos.DB.QueryRow(ctx, `
 		INSERT INTO ledger_entries (workspace_id, entry_date, kind, category, description, amount, created_by, request_key)
 		VALUES ($1, $2, $3, $4, $5, $6, $7, NULLIF($8, ''))
 		ON CONFLICT (workspace_id, request_key) WHERE request_key IS NOT NULL DO NOTHING
@@ -84,13 +76,6 @@ func (r *ledgerRepository) Create(ctx context.Context, e domain.LedgerEntry, cre
 	}
 	if err != nil {
 		return domain.LedgerEntry{}, fmt.Errorf("create ledger entry: %w", err)
-	}
-	// Only a new entry is refused in a closed period; the rollback removes it.
-	if err := accounting.CheckPeriod(ctx, tx, int64(e.WorkspaceID), e.Date); err != nil {
-		return domain.LedgerEntry{}, err
-	}
-	if err := tx.Commit(ctx); err != nil {
-		return domain.LedgerEntry{}, fmt.Errorf("commit: %w", err)
 	}
 	return e, nil
 }
@@ -161,23 +146,14 @@ func (r *ledgerRepository) List(ctx context.Context, workspaceID int, from, to t
 }
 
 func (r *ledgerRepository) Delete(ctx context.Context, workspaceID, id int) error {
-	tx, err := r.repos.DB.Begin(ctx)
-	if err != nil {
-		return fmt.Errorf("begin: %w", err)
-	}
-	defer tx.Rollback(ctx)
-	var day time.Time
-	err = tx.QueryRow(ctx, `DELETE FROM ledger_entries WHERE id = $1 AND workspace_id = $2 RETURNING entry_date`, id, workspaceID).Scan(&day)
-	if errors.Is(err, pgx.ErrNoRows) {
-		return ErrNotFound
-	}
+	tag, err := r.repos.DB.Exec(ctx, `DELETE FROM ledger_entries WHERE id = $1 AND workspace_id = $2`, id, workspaceID)
 	if err != nil {
 		return fmt.Errorf("delete ledger entry: %w", err)
 	}
-	if err := accounting.CheckPeriod(ctx, tx, int64(workspaceID), day); err != nil {
-		return err
+	if tag.RowsAffected() == 0 {
+		return ErrNotFound
 	}
-	return tx.Commit(ctx)
+	return nil
 }
 
 func (r *ledgerRepository) Categories(ctx context.Context, workspaceID int) (income, expense []string, err error) {
