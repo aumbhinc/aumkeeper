@@ -60,7 +60,9 @@ jobs:
       FLY_API_TOKEN: ${{ secrets.FLY_RESTORE_DRILL_TOKEN }}
       SOURCE_APP: aumkeeper-db
       DRILL_APP: aumkeeper-db-drill
-      REGION: dfw
+      # Not dfw, where production runs: Fly is closing Dallas and opens no new
+      # databases there. It moves Dallas to Ashburn, so the copy goes there.
+      REGION: iad
       IMAGE_REF: flyio/postgres-flex:18.1
       MODE: ${{ inputs.mode }}
       ORG: ${{ inputs.org }}
@@ -95,6 +97,12 @@ jobs:
           fi
           if ! grep -qx "$SOURCE_APP" <<< "$apps"; then
             echo "::error::$SOURCE_APP is not visible to this token."
+            exit 1
+          fi
+          # Fly closes regions. Check mode finds that out, not the restore.
+          regions=$(flyctl platform regions --json | jq -r '.[] | (.code // .Code)')
+          if ! grep -qx "$REGION" <<< "$regions"; then
+            echo "::error::Fly doesn't open new databases in $REGION. Choose another region for the restore."
             exit 1
           fi
           vols=$(flyctl volumes list -a "$SOURCE_APP" --json | jq -r '.[] | (.id // .ID)')
