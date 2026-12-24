@@ -115,6 +115,11 @@ func lockChange(ctx context.Context, db DB, workspaceID, userID int64, fn func(t
 		}
 		return err
 	}
+	// Sales lock the workspace first. Rows written below point at it, so take
+	// it before the period lock, or this and a sale can each wait for the other (#1544).
+	if _, err := tx.Exec(ctx, `SELECT 1 FROM workspaces WHERE id = $1 FOR KEY SHARE`, workspaceID); err != nil {
+		return fmt.Errorf("lock workspace: %w", err)
+	}
 	if _, err := tx.Exec(ctx, `SELECT pg_advisory_xact_lock(`+lockKey+`)`, workspaceID); err != nil {
 		return fmt.Errorf("period lock: %w", err)
 	}

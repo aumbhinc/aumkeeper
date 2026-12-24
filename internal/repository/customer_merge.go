@@ -246,6 +246,11 @@ func MergeCustomers(ctx context.Context, pool *pgxpool.Pool, workspaceID, keepID
 	}
 	defer tx.Rollback(ctx)
 
+	// Sales lock the workspace first. Rows written below point at it, so take
+	// it before the customers, or this and a sale can each wait for the other (#1544).
+	if _, err := tx.Exec(ctx, `SELECT 1 FROM workspaces WHERE id = $1 FOR KEY SHARE`, workspaceID); err != nil {
+		return res, fmt.Errorf("lock workspace: %w", err)
+	}
 	p, err := previewMerge(ctx, tx, workspaceID, keepID, dropID, true)
 	if errors.Is(err, ErrNotFound) {
 		var kept int
