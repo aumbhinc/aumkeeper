@@ -2145,16 +2145,13 @@
       "autonomy": "none"
     },
     {
-      "key": "POST <self> api/handlers/commerce_pages/publishing.html#2",
+      "key": "GET /online-store/products",
       "surface": "form",
-      "paths": [
-        "/online-store/products"
-      ],
-      "route": "POST /online-store/products",
+      "route": "GET /online-store/products",
       "job": "storefront",
       "service": "repository.CommerceDB",
       "permission": "owner-admin",
-      "status": "blocked:no-typed-tool",
+      "status": "exception:read-only",
       "tool": "",
       "autonomy": "none"
     },

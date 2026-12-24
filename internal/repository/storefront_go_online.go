@@ -128,7 +128,7 @@ func GoOnline(ctx context.Context, db txBeginner, workspaceID int) (GoOnlineResu
 		return res, err
 	}
 	if shown == 0 {
-		bulk, err := publishBulk(ctx, tx, workspaceID, nil, true)
+		bulk, err := publishBulk(ctx, tx, workspaceID, nil, nil, true)
 		if err != nil {
 			return res, err
 		}
