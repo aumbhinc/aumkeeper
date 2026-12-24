@@ -36,17 +36,17 @@ func TestGuestPickupKeepsChosenOption(t *testing.T) {
 		t.Fatal(err)
 	}
 	var items []domain.OrderItem
-	for _, size := range []string{"M", ""} {
+	for _, size := range []string{"M", "", "XL"} {
 		var id int
 		if err := pool.QueryRow(ctx, `INSERT INTO products (workspace_id, sku, name, price, stock_quantity, status, online_published, online_pickup, online_price, family_id, variant)
-			VALUES ($1, 'OPT-' || $2::text, CASE WHEN $2::text = '' THEN 'Scarf' ELSE 'Wrap shirt' END, 20, 5, 'active', true, true, 20,
+			VALUES ($1, 'OPT-' || $2::text, CASE $2::text WHEN '' THEN 'Scarf' WHEN 'XL' THEN 'Wrap shirt XL' ELSE 'Wrap shirt' END, 20, 5, 'active', true, true, 20,
 				CASE WHEN $2::text = '' THEN NULL ELSE $3::bigint END, $2::text) RETURNING id`, ws.ID, size, family).Scan(&id); err != nil {
 			t.Fatal(err)
 		}
 		items = append(items, domain.OrderItem{ProductID: id, Quantity: 1})
 	}
 	o, err := CreateGuestPickup(ctx, pool, GuestPickup{WorkspaceID: ws.ID, Slug: "option-shop", Name: "Ana Lee", Email: "ana-option@example.test", Phone: "555-0100",
-		Token: strings.Repeat("option", 7)[:40], ExpectedCents: 4000, UnitPrices: []int64{2000, 2000}, Items: items})
+		Token: strings.Repeat("option", 7)[:40], ExpectedCents: 6000, UnitPrices: []int64{2000, 2000, 2000}, Items: items})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -54,7 +54,7 @@ func TestGuestPickupKeepsChosenOption(t *testing.T) {
 	if err := pool.QueryRow(ctx, `SELECT string_agg(name, '|' ORDER BY id) FROM order_items WHERE order_id = $1`, o.ID).Scan(&names); err != nil {
 		t.Fatal(err)
 	}
-	if names != "Wrap shirt (M)|Scarf" || o.Items[0].Name != "Wrap shirt (M)" {
+	if names != "Wrap shirt (M)|Scarf|Wrap shirt XL" || o.Items[0].Name != "Wrap shirt (M)" {
 		t.Errorf("order lines = %q, returned %q", names, o.Items[0].Name)
 	}
 }

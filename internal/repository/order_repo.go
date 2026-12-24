@@ -402,7 +402,8 @@ func createOrderWithChannel(ctx context.Context, tx pgx.Tx, o domain.Order, pick
 			note = "Online pickup"
 			// The size or option the shopper chose, as the cart shows it: the
 			// order, its emails and the task all use this name (#1501).
-			if variant != "" {
+			// A name that already ends with it is left alone, as on New sale.
+			if variant != "" && !strings.HasSuffix(strings.ToLower(p.Name), " "+strings.ToLower(variant)) {
 				o.Items[i].Name = p.Name + " (" + variant + ")"
 			}
 		}

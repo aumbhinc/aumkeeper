@@ -190,6 +190,13 @@ const topProductsSQL = `
 		       FLOOR(net_cents * (returned + units) / quantity) - FLOOR(net_cents * returned / quantity)
 		FROM returns WHERE reversal_date BETWEEN $2 AND $3
 	)
-	SELECT name, SUM(units)::int, (SUM(net_cents) / 100.0)::float8 FROM events
-	GROUP BY product_id, name
-	ORDER BY 3 DESC, 1, product_id LIMIT 5`
+	-- An online line's name ends with the chosen option (#1501) and a counter
+	-- line's doesn't: read both as one product.
+	SELECT sold.name, SUM(sold.units)::int, (SUM(sold.net_cents) / 100.0)::float8 FROM (
+		SELECT e.product_id, e.units, e.net_cents,
+		       CASE WHEN p.variant <> '' AND right(e.name, length(p.variant) + 3) = ' (' || p.variant || ')'
+		            THEN left(e.name, -(length(p.variant) + 3)) ELSE e.name END AS name
+		FROM events e JOIN products p ON p.id = e.product_id
+	) sold
+	GROUP BY sold.product_id, sold.name
+	ORDER BY 3 DESC, 1, sold.product_id LIMIT 5`
