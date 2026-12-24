@@ -87,7 +87,7 @@
       <label class="check"><input type="checkbox" name="confirmed" value="1"{{ if $v.Confirmed }} checked{{ end }}> <span><strong>I've checked the prices and they are right</strong></span></label>
       <p class="hint">Ticked: everything with a price can be sold at your counter right away. Anything without a price is added as a draft.</p>
       <div class="actions">
-        <button class="btn btn-primary" type="submit" name="then" value="add">Add to my products</button>
+        <button class="btn btn-primary" style="flex:1 1 100%" type="submit" name="then" value="add">Add to my products</button>
         {{ if $v.Priced }}<button class="btn btn-secondary" type="submit" name="then" value="drafts">Add all as drafts</button>{{ end }}
         <button class="btn btn-secondary" type="submit" name="then" value="save">Save and check later</button>
       </div>
