@@ -117,7 +117,11 @@ addEventListener("pageshow", function () {
     {{ if and .Ordering (not .Preview) }}{{ template "pickup_hours" .Pickup }}{{ end }}
 
     <section class="commerce-card shop-intro" aria-labelledby="shop-intro-heading">
-        {{ if .Ordering }}
+        {{ if .ShowOnly }}
+        <h2 id="shop-intro-heading">Browse what we sell</h2>
+        {{ with .Store.Description }}<p class="commerce-description">{{ . }}</p>{{ end }}
+        <p class="commerce-muted">These items aren’t sold online.{{ if or .Store.PublicPhone .Store.ContactEmail }} Contact the store to buy one.{{ end }}</p>
+        {{ else if .Ordering }}
         <h2 id="shop-intro-heading">Order ahead for pickup</h2>
         {{ with .Store.Description }}<p class="commerce-description">{{ . }}</p>{{ end }}
         {{ if .Products }}

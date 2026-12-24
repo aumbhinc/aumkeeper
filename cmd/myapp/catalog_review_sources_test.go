@@ -262,7 +262,7 @@ func TestCatalogReviewByProductSource(t *testing.T) {
 		"Imported poster":  {fix: []string{"No online price"}, check: []string{"No photo"}, links: []string{`href="#price-` + idStr("Imported poster") + `"`}},
 		"Imported sticker": {check: []string{"Out of stock", "No photo"}, links: []string{`href="/products/` + idStr("Imported sticker") + `"`}},
 		"Live jam":         {check: []string{"No photo"}, links: []string{`href="/products/` + idStr("Live jam") + `"`}},
-		"Live card":        {fix: []string{"Not offered for pickup"}, check: []string{"No photo"}, links: []string{`href="#product-` + idStr("Live card") + `"`}},
+		"Live card":        {check: []string{"Show only.", "No photo"}, links: []string{`href="#mode-` + idStr("Live card") + `"`}},
 	}
 	for name, w := range expect {
 		card := reviewCard(t, body, id[name])
@@ -310,10 +310,10 @@ func TestCatalogReviewByProductSource(t *testing.T) {
 			}
 		}
 	}
-	// The whole catalog: Manual gift card, Imported poster and Live card
-	// are blocked; the four others are only worth a second look.
-	has("summary", body, "3 in your catalog can't be sold yet.", true)
-	has("summary", body, "4 more to double-check.", true)
+	// The whole catalog: Manual gift card and Imported poster are blocked;
+	// the five others, show-only Live card included, are worth a second look.
+	has("summary", body, "2 in your catalog can't be sold yet.", true)
+	has("summary", body, "5 more to double-check.", true)
 	has("summary", body, "Review only the 3 not yet online", true)
 	// The manual products really are the manual form's: the repeated SKU
 	// in the import was skipped, not created twice.

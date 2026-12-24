@@ -72,7 +72,7 @@ func TestCatalogReviewStoreAndAvailability(t *testing.T) {
 	has(body, "set up yet", true)
 	has(body, "No pickup address", false)
 	has(body, "Pickup orders are paused", false)
-	has(body, "Not offered for pickup", false)
+	has(body, "Show only.", false)
 
 	// Missing: a store with no address and no contact details.
 	exec(`INSERT INTO storefronts (workspace_id, slug, display_name, enabled) VALUES ($1,'our-shop','Ours',false)`, owner.Workspace.ID)
@@ -96,16 +96,16 @@ func TestCatalogReviewStoreAndAvailability(t *testing.T) {
 	exec(`UPDATE storefronts SET pickup_paused=false WHERE workspace_id=$1`, owner.Workspace.ID)
 	has(get(owner), "Pickup orders are paused", false)
 
-	// Availability: a published product without pickup is blocked and
-	// counted once; the other business's identical product is not counted.
+	// Availability: a published product without pickup or quotes is show
+	// only (#1499), a check counted once; the other business's identical product is not counted.
 	ours := add(owner, "Ours", "O1")
 	exec(`UPDATE products SET online_published=true, online_pickup=false WHERE id=$1`, ours)
 	body = get(owner)
-	has(body, "Not offered for pickup", true)
-	has(body, `href="#product-`, true)
-	has(body, "1 in your catalog can't be sold yet", true)
+	has(body, "Show only.", true)
+	has(body, `href="#mode-`, true)
+	has(body, "can't be sold yet", false)
 	has(body, "Theirs", false)
 
 	exec(`UPDATE products SET online_pickup=true WHERE id=$1`, ours)
-	has(get(owner), "Not offered for pickup", false)
+	has(get(owner), "Show only.", false)
 }

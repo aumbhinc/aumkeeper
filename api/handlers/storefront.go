@@ -93,6 +93,17 @@ func (v storefrontView) CartItems() bool {
 	return false
 }
 
+// ShowOnly reports whether customers can look at every listed item but
+// neither order nor ask about any: the owner chose a catalog (#1499).
+func (v storefrontView) ShowOnly() bool {
+	for _, p := range v.Products {
+		if p.Pickup || p.Delivery || p.Shipping || p.Inquiry {
+			return false
+		}
+	}
+	return len(v.Products) > 0
+}
+
 // DirectEdit turns on Edit Mode on the owner's own storefront (#1225,
 // AUM_DIRECT=on). It stays off in production until Edit Mode can change
 // something (#1226), so owners never see a mode that does nothing.

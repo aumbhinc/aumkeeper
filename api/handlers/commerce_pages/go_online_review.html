@@ -48,7 +48,14 @@
             <input name="price" inputmode="decimal" maxlength="12" placeholder="Price on request" value="{{ .Price }}"{{ with index .Errors "price" }} aria-invalid="true"{{ end }}>
             {{ with index .Errors "price" }}<span class="commerce-error">{{ . }}</span>{{ end }}
         </label>
-        <p class="commerce-muted">Customers can see this item and ask you about it. Online buying turns on later, once you add pickup details and stock.</p>
+        <fieldset class="commerce-stack">
+            <legend>How do customers buy it?</legend>
+            <label class="commerce-check"><input type="radio" name="sell" value="order"{{ if eq .Sell "order" }} checked{{ end }}> <span>Order it online, pay when they pick it up</span></label>
+            <label class="commerce-check"><input type="radio" name="sell" value="quote"{{ if eq .Sell "quote" }} checked{{ end }}> <span>Ask for a quote</span></label>
+            <label class="commerce-check"><input type="radio" name="sell" value="show"{{ if eq .Sell "show" }} checked{{ end }}> <span>Just show it</span></label>
+            {{ with index .Errors "sell" }}<span class="commerce-error">{{ . }}</span>{{ end }}
+            <p class="commerce-muted">Orders need a price and stock{{ if not .PickupReady }}, and a public pickup address. Until you add the address, customers can see an item set to order but can't order it{{ end }}. You can change this any time.</p>
+        </fieldset>
         {{ if .StoreClosed }}<p class="commerce-notice" role="status"><strong>Your store is switched off.</strong> Going online opens the store again to customers, not just this item.</p>{{ end }}
         <button class="commerce-button go-live">Go online</button>
     </form>

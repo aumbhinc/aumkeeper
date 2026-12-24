@@ -22,8 +22,8 @@ type catalogCheck struct {
 	HasPhoto   bool
 	Published  bool
 	// Pickup is whether the product is offered for pickup, the only way
-	// an online order is taken today. A published product without it
-	// cannot be ordered.
+	// an online order is taken today. A published product without it is
+	// show only, unless it takes quote requests.
 	Pickup bool
 	// Inquiry is whether customers can ask for a quote (#1192 WP06). Such
 	// an item needs no pickup and may have no price ("price on request").
@@ -42,7 +42,8 @@ func catalogIssues(c catalogCheck) []catalogIssue {
 		blocking = append(blocking, catalogIssue{true, "No online price. Customers can't order it.", fmt.Sprintf("#price-%d", c.ID), "Set a price"})
 	}
 	if c.Published && !c.Pickup && !c.Inquiry {
-		blocking = append(blocking, catalogIssue{true, "Not offered for pickup. Customers can see it but can't order it.", fmt.Sprintf("#product-%d", c.ID), "Save it for pickup"})
+		// An owner may choose this (#1499), so it is a check, not a fix.
+		warn = append(warn, catalogIssue{false, "Show only. Customers can see it but can't order it or ask for a quote.", fmt.Sprintf("#mode-%d", c.ID), "Change how it's sold"})
 	}
 	if c.SameName > 0 {
 		warn = append(warn, catalogIssue{false, fmt.Sprintf("%d other product%s share this name, so customers may not tell them apart.", c.SameName, pluralS(c.SameName)), product, "Rename it"})
