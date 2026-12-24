@@ -9,6 +9,7 @@ import (
 	"log"
 	"math"
 	"net/http"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
@@ -77,13 +78,15 @@ func (h *OrdersHandler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		h.setTaxRate(w, r)
 	case r.URL.Path == "/addorder/placed" && r.Method == http.MethodGet:
 		h.placed(w, r)
+	case r.URL.Path == "/addorder/products" && r.Method == http.MethodGet:
+		h.saleProducts(w, r)
 	case strings.HasPrefix(r.URL.Path, "/orders/") && strings.HasSuffix(r.URL.Path, "/status") && r.Method == http.MethodPost:
 		h.setStatus(w, r)
 	case strings.HasPrefix(r.URL.Path, "/orders/") && strings.HasSuffix(r.URL.Path, "/receipt") && r.Method == http.MethodGet:
 		h.receipt(w, r)
 	case strings.HasPrefix(r.URL.Path, "/orders/") && strings.HasSuffix(r.URL.Path, "/receipt") && r.Method == http.MethodPost:
 		h.reverseSale(w, r)
-	case r.URL.Path == "/orders" || r.URL.Path == "/addorder" || r.URL.Path == "/addorder/tax" || r.URL.Path == "/addorder/placed" ||
+	case r.URL.Path == "/orders" || r.URL.Path == "/addorder" || r.URL.Path == "/addorder/tax" || r.URL.Path == "/addorder/placed" || r.URL.Path == "/addorder/products" ||
 		strings.HasSuffix(r.URL.Path, "/status") || strings.HasSuffix(r.URL.Path, "/receipt"):
 		http.Error(w, http.StatusText(http.StatusMethodNotAllowed), http.StatusMethodNotAllowed)
 	default:
@@ -775,48 +778,125 @@ func (h *OrdersHandler) renderFormWithNotes(w http.ResponseWriter, r *http.Reque
 			})
 		}
 		newProductID, _ := strconv.Atoi(r.URL.Query().Get("product"))
-		products, err := h.Products.ListProducts(r.Context(), ws)
-		if err != nil {
+		if err := h.loadSaleProducts(r, view, newProductID); err != nil {
 			log.Println("❌ ListProducts error:", err)
 			view.Unavailable = true
-		}
-		for _, p := range products {
-			if p.Status != domain.ProductStatusActive {
-				continue
-			}
-			if p.ID == newProductID {
-				view.NewProductID = p.ID
-				view.ProductImageFailed = r.URL.Query().Get("error") == "image-type"
-			}
-			sell, codes, packNames := sellJSON(p)
-			displayName := p.Name
-			if p.Variant != "" && !strings.HasSuffix(strings.ToLower(p.Name), " "+strings.ToLower(p.Variant)) {
-				displayName += " · " + p.Variant
-			}
-			view.Products = append(view.Products, render.OrderOption{
-				ID: p.ID, Label: displayName + " (" + p.SKU + ")", Price: p.Price, Stock: p.StockQuantity,
-				Name: displayName, Sub: p.SKU, Category: p.Category, Thumb: productThumbURL(p),
-				Search: strings.ToLower(strings.Join([]string{p.Name, p.SKU, p.Category, p.Brand, p.Family, p.Variant, p.PartNumber, codes}, " ")),
-				Sell:   sell, Packs: packNames,
-			})
 		}
 		sort.SliceStable(view.Customers, func(i, j int) bool {
 			return strings.ToLower(view.Customers[i].Name) < strings.ToLower(view.Customers[j].Name)
 		})
-		seen := map[string]bool{}
-		for _, p := range view.Products {
-			if p.Category != "" && !seen[p.Category] {
-				seen[p.Category] = true
-				view.Categories = append(view.Categories, p.Category)
-			}
-		}
-		sort.Strings(view.Categories)
 	}
 
 	if acct, ok := AccountFrom(r.Context()); ok {
 		data.Account = accountBar(acct)
 	}
 	h.Renderer.RenderStatus(w, status, "addorder", data)
+}
+
+// loadSaleProducts fills in the products to sell: all of a small catalog, or
+// the first page of a large one (#1391) with the products already on the
+// form's lines, which must keep their product wherever it is in the catalog.
+func (h *OrdersHandler) loadSaleProducts(r *http.Request, view *render.OrdersView, newProductID int) error {
+	ctx, ws := r.Context(), workspaceID(r)
+	products, found, err := h.Products.SearchProducts(ctx, ws, repository.ProductQuery{ForSale: true, Limit: services.SmallCatalog})
+	if err != nil {
+		return err
+	}
+	if found > services.SmallCatalog {
+		view.Paged, view.ProductsFound = true, found
+		products = products[:services.ProductPage]
+		view.ProductsNext = nextOffset(0, len(products), found)
+
+		ids := []int{newProductID}
+		for _, l := range view.Form.Lines {
+			ids = append(ids, l.ProductID)
+		}
+		chosen, _, err := h.Products.SearchProducts(ctx, ws, repository.ProductQuery{ForSale: true, IDs: ids})
+		if err != nil {
+			return err
+		}
+		view.LineProducts = map[int]*render.OrderOption{}
+		for _, p := range chosen {
+			o := saleOption(p)
+			view.LineProducts[p.ID] = &o
+			// A product just added is offered first, ready to tap.
+			if p.ID == newProductID {
+				products = append([]domain.Product{p}, slices.DeleteFunc(products, func(x domain.Product) bool { return x.ID == p.ID })...)
+			}
+		}
+		if view.Categories, err = h.Products.ProductCategories(ctx, ws, true); err != nil {
+			return err
+		}
+	}
+	seen := map[string]bool{}
+	for _, p := range products {
+		if p.ID == newProductID {
+			view.NewProductID = p.ID
+			view.ProductImageFailed = r.URL.Query().Get("error") == "image-type"
+		}
+		view.Products = append(view.Products, saleOption(p))
+		if !view.Paged && p.Category != "" && !seen[p.Category] {
+			seen[p.Category] = true
+			view.Categories = append(view.Categories, p.Category)
+		}
+	}
+	sort.Strings(view.Categories)
+	return nil
+}
+
+// saleOption is a product as the sale page offers it.
+func saleOption(p domain.Product) render.OrderOption {
+	sell, codes, packNames := sellJSON(p)
+	displayName := p.Name
+	if p.Variant != "" && !strings.HasSuffix(strings.ToLower(p.Name), " "+strings.ToLower(p.Variant)) {
+		displayName += " · " + p.Variant
+	}
+	return render.OrderOption{
+		ID: p.ID, Label: displayName + " (" + p.SKU + ")", Price: p.Price, Stock: p.StockQuantity,
+		Name: displayName, Sub: p.SKU, Category: p.Category, Thumb: productThumbURL(p),
+		Search: strings.ToLower(strings.Join([]string{p.Name, p.SKU, p.Category, p.Brand, p.Family, p.Variant, p.PartNumber, codes}, " ")),
+		Sell:   sell, Packs: packNames,
+	}
+}
+
+// saleProducts answers GET /addorder/products with product tiles as HTML,
+// for a catalog too large to send whole (#1391): a page of what ?q= and
+// ?category= find from ?offset=, or the products in ?ids=3,7 (up to
+// services.ProductPage of them) for lines already in a sale.
+func (h *OrdersHandler) saleProducts(w http.ResponseWriter, r *http.Request) {
+	if h.Products == nil {
+		http.Error(w, "Products are unavailable right now.", http.StatusServiceUnavailable)
+		return
+	}
+	q := r.URL.Query()
+	query := repository.ProductQuery{ForSale: true, Text: q.Get("q"), Category: q.Get("category")}
+	query.Offset, _ = strconv.Atoi(q.Get("offset"))
+	query.Offset = max(query.Offset, 0)
+	if q.Has("ids") {
+		query = repository.ProductQuery{ForSale: true, IDs: []int{}}
+		for _, s := range strings.Split(q.Get("ids"), ",") {
+			id, err := strconv.Atoi(s)
+			if err != nil || len(query.IDs) == services.ProductPage {
+				http.Error(w, "Invalid product list.", http.StatusBadRequest)
+				return
+			}
+			query.IDs = append(query.IDs, id)
+		}
+	}
+	products, found, err := h.Products.SearchProducts(r.Context(), workspaceID(r), query)
+	if err != nil {
+		log.Println("❌ SearchProducts error:", err)
+		http.Error(w, "The products could not be loaded. Please try again.", http.StatusInternalServerError)
+		return
+	}
+	data := &render.RenderData{}
+	view := &data.Orders
+	for _, p := range products {
+		view.Products = append(view.Products, saleOption(p))
+	}
+	view.ProductsFound, view.ProductsNext = found, nextOffset(query.Offset, len(products), found)
+	w.Header().Set("Cache-Control", "private, no-store")
+	h.Renderer.OK(w, "sale_tiles", data)
 }
 
 // newFormToken is a random one-time key for an order form.
