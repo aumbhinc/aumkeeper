@@ -1,6 +1,10 @@
 app = "aumkeeper-icy-smoke-5765"
 primary_region = "dfw"
 
+# How long a stopping machine may take to finish its requests and the email
+# being sent (cmd/myapp/deadline.go). Fly's default is 5 seconds.
+kill_timeout = "30s"
+
 [build]
 
 # Replace one machine at a time and wait for its health check before the

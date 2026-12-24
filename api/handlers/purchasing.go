@@ -117,19 +117,6 @@ func (h *PurchasingHandler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	}
 }
 
-// dollars formats cents as "$1,234.56", with a minus sign when negative.
-func poDollars(c int64) string {
-	sign := ""
-	if c < 0 {
-		sign, c = "−", -c
-	}
-	whole := strconv.FormatInt(c/100, 10)
-	for i := len(whole) - 3; i > 0; i -= 3 {
-		whole = whole[:i] + "," + whole[i:]
-	}
-	return fmt.Sprintf("%s$%s.%02d", sign, whole, c%100)
-}
-
 // parseCents reads a dollar amount typed in a form.
 func poParseCents(s string) (int64, bool) {
 	c, err := moneyfmt.Parse(strings.ReplaceAll(s, ",", ""))
@@ -154,6 +141,7 @@ func (h *PurchasingHandler) render(w http.ResponseWriter, r *http.Request, statu
 }
 
 func (h *PurchasingHandler) overview(w http.ResponseWriter, r *http.Request, status int, errMsg string) {
+	cur := businessCurrency(r)
 	ctx, ws := r.Context(), workspaceID(r)
 	loc := config.BusinessLocation(ctx, h.Location)
 	v := render.PurchasingView{Error: errMsg, Notice: purchasingNotices[r.URL.Query().Get("done")], Token: newFormToken(),
@@ -177,7 +165,7 @@ func (h *PurchasingHandler) overview(w http.ResponseWriter, r *http.Request, sta
 	}
 	for _, o := range orders {
 		v.Orders = append(v.Orders, render.PurchaseOrderRow{ID: o.ID, Label: o.Label(), Supplier: o.SupplierName,
-			Status: poStatusLabel[o.Status], StatusClass: o.Status, Total: poDollars(o.OrderedCents()),
+			Status: poStatusLabel[o.Status], StatusClass: o.Status, Total: signedAmount(cur, o.OrderedCents()),
 			Outstanding: o.OutstandingUnits(), Created: o.CreatedAt.In(loc).Format("Jan 2, 2006")})
 	}
 	suppliers, err := repository.ListSuppliers(ctx, h.Pool, ws, false)
@@ -189,7 +177,7 @@ func (h *PurchasingHandler) overview(w http.ResponseWriter, r *http.Request, sta
 		if b, err := repository.SupplierBalanceFor(ctx, h.Pool, ws, s.ID); err != nil {
 			fail("supplier balance", err)
 		} else {
-			row.OnOrder, row.Unbilled, row.Owed = poDollars(b.OnOrderCents), poDollars(b.UnbilledReceivedCents), poDollars(b.OwedCents)
+			row.OnOrder, row.Unbilled, row.Owed = signedAmount(cur, b.OnOrderCents), signedAmount(cur, b.UnbilledReceivedCents), signedAmount(cur, b.OwedCents)
 			row.OwesSomething = b.OwedCents > 0
 		}
 		v.Suppliers = append(v.Suppliers, row)
@@ -332,6 +320,7 @@ func (h *PurchasingHandler) createOrder(w http.ResponseWriter, r *http.Request, 
 // order shows one order. entered carries typed delivery units back after
 // an error.
 func (h *PurchasingHandler) order(w http.ResponseWriter, r *http.Request, id int64, status int, errMsg string, entered map[int64]string) {
+	cur := businessCurrency(r)
 	ctx, ws := r.Context(), workspaceID(r)
 	loc := config.BusinessLocation(ctx, h.Location)
 	o, err := repository.GetPurchaseOrder(ctx, h.Pool, ws, id)
@@ -358,8 +347,8 @@ func (h *PurchasingHandler) order(w http.ResponseWriter, r *http.Request, id int
 	}
 	d := &render.PurchaseOrderDetail{ID: o.ID, Label: o.Label(), Supplier: o.SupplierName, Status: poStatusLabel[o.Status],
 		StatusClass: o.Status, Note: o.Note, Created: o.CreatedAt.In(loc).Format("Mon, Jan 2, 2006"),
-		Total: poDollars(o.OrderedCents()), Outstanding: o.OutstandingUnits(),
-		Received: poDollars(rec.ReceivedCents), Billed: poDollars(rec.BilledCents), Unbilled: poDollars(rec.UnbilledCents),
+		Total: signedAmount(cur, o.OrderedCents()), Outstanding: o.OutstandingUnits(),
+		Received: signedAmount(cur, rec.ReceivedCents), Billed: signedAmount(cur, rec.BilledCents), Unbilled: signedAmount(cur, rec.UnbilledCents),
 		BilledAhead: rec.UnbilledCents < 0}
 	switch o.Status {
 	case repository.POStatusDraft:
@@ -377,14 +366,14 @@ func (h *PurchasingHandler) order(w http.ResponseWriter, r *http.Request, id int
 	for _, l := range o.Lines {
 		d.Lines = append(d.Lines, render.PurchaseLineRow{LineID: l.ID, Name: l.Name, SKU: l.SKU, Ordered: l.OrderedUnits,
 			Received: l.ReceivedUnits, Cancelled: l.CancelledUnits, Outstanding: l.Outstanding(),
-			UnitCost: poDollars(l.UnitCostCents), Entered: entered[l.ID]})
+			UnitCost: signedAmount(cur, l.UnitCostCents), Entered: entered[l.ID]})
 	}
 	for _, b := range bills {
 		row := render.PurchaseBillRow{ID: b.ID, InvoiceRef: b.InvoiceRef, BilledOn: b.BilledOn.Format("Jan 2, 2006"),
-			Amount: poDollars(b.Cents), Paid: poDollars(b.PaidCents + b.CreditCents), Owed: poDollars(b.OwedCents),
+			Amount: signedAmount(cur, b.Cents), Paid: signedAmount(cur, b.PaidCents+b.CreditCents), Owed: signedAmount(cur, b.OwedCents),
 			OwedValue: plainCents(b.OwedCents), Open: b.OwedCents > 0}
 		if b.AheadCents > 0 {
-			row.Ahead = poDollars(b.AheadCents)
+			row.Ahead = signedAmount(cur, b.AheadCents)
 		}
 		d.Bills = append(d.Bills, row)
 	}
