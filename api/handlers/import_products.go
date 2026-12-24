@@ -2,8 +2,10 @@ package handlers
 
 import (
 	"errors"
+	"fmt"
 	"io"
 	"net/http"
+	"strconv"
 	"strings"
 
 	"aumkeeper/internal/render"
@@ -63,6 +65,10 @@ func (h *ImportProductsHandler) ServeHTTP(w http.ResponseWriter, r *http.Request
 		w.Header().Set("Content-Disposition", `attachment; filename="aumkeeper-products-sample.csv"`)
 		io.WriteString(w, importSampleCSV)
 	case r.URL.Path == "/products/import" && r.Method == http.MethodGet:
+		if v, ok := importDone(r); ok {
+			h.show(w, http.StatusOK, v)
+			return
+		}
 		h.show(w, http.StatusOK, render.ImportProductsView{Stage: "form", Menu: importsMenu(r)})
 	case r.URL.Path == "/products/import" && r.Method == http.MethodPost:
 		h.preview(w, r)
@@ -136,14 +142,28 @@ func (h *ImportProductsHandler) commit(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	data := []byte(r.PostFormValue("csv"))
-	res, err := h.Service.CommitImport(r.Context(), workspaceID(r), data, actor(r))
+	// The key is absent from a preview opened before #1356: no repeat check.
+	key := onceKey(r.PostFormValue("requestKey"), string(data))
+	res, err := h.Service.CommitImportOnce(r.Context(), workspaceID(r), data, actor(r), key)
 	if err != nil {
 		h.failFile(w, err)
 		return
 	}
-	h.show(w, http.StatusOK, render.ImportProductsView{
-		Stage: "done", Created: res.Created, Skipped: res.Skipped, Failed: res.Failed,
-	})
+	// Redirect to the result, so that reloading it sends nothing again.
+	http.Redirect(w, r, fmt.Sprintf("/products/import?added=%d&skipped=%d&failed=%d", res.Created, res.Skipped, res.Failed), http.StatusSeeOther)
+}
+
+// importDone reads the result a commit redirected to. ok is false when the
+// address has no such counts, or ones that no import could produce.
+func importDone(r *http.Request) (v render.ImportProductsView, ok bool) {
+	v.Stage = "done"
+	for name, n := range map[string]*int{"added": &v.Created, "skipped": &v.Skipped, "failed": &v.Failed} {
+		var err error
+		if *n, err = strconv.Atoi(r.URL.Query().Get(name)); err != nil || *n < 0 || *n > services.MaxImportRows {
+			return render.ImportProductsView{}, false
+		}
+	}
+	return v, true
 }
 
 // failFile shows a file-level problem on the upload form.
@@ -157,7 +177,7 @@ func (h *ImportProductsHandler) failFile(w http.ResponseWriter, err error) {
 
 func previewView(plan services.ImportPreview, csv string) render.ImportProductsView {
 	v := render.ImportProductsView{
-		Stage: "preview", Create: plan.Create, Skip: plan.Skip, Errors: plan.Errors, CSV: csv,
+		Stage: "preview", Create: plan.Create, Skip: plan.Skip, Errors: plan.Errors, CSV: csv, RequestKey: newFormToken(),
 		Source: plan.Source, Ignored: plan.Ignored, Notes: plan.Notes,
 	}
 	for _, row := range plan.Rows {

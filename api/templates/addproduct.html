@@ -86,6 +86,7 @@
   </header>
 
   <form method="POST" action="/addproduct{{ if .ProductFromSale }}?next=order{{ end }}" enctype="multipart/form-data" novalidate>
+    <input type="hidden" name="requestKey" value="{{ .ProductForm.RequestKey }}">
     {{ template "record_form_error" .Errors }}
     {{ if and .Errors (not (index .Errors "image")) }}<p class="field-hint" id="picture-again">If you chose a picture, choose it again before saving.</p>{{ end }}
 

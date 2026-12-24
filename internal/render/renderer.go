@@ -1123,6 +1123,7 @@ type ProductFormData struct {
 	StockQuantity                                             string
 	ReorderLevel                                              string
 	Status                                                    string
+	RequestKey                                                string // the add form's one-time key
 }
 
 // ProductRow is the view model for one catalog entry.

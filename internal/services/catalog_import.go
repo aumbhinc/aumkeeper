@@ -322,12 +322,38 @@ func (s *ProductService) PlanImport(ctx context.Context, workspaceID int, src []
 // CommitImport adds the rows the plan marks as creatable. It runs the same
 // plan first, so a retry after a partial import skips what is already there.
 func (s *ProductService) CommitImport(ctx context.Context, workspaceID int, src []byte, by domain.User) (ImportResult, error) {
+	return s.CommitImportOnce(ctx, workspaceID, src, by, "")
+}
+
+// CommitImportOnce is CommitImport for a submitted form. key stands for
+// that form and this file, and each row gets its own key from it, so a
+// repeat, even at the same time, adds each row once and finishes an import
+// that was cut off. A row the form already added counts as created. "" means
+// no repeat check.
+func (s *ProductService) CommitImportOnce(ctx context.Context, workspaceID int, src []byte, by domain.User, key string) (ImportResult, error) {
 	plan, err := s.PlanImport(ctx, workspaceID, src)
 	if err != nil {
 		return ImportResult{}, err
 	}
+	made := map[string]int{}
+	if key != "" {
+		keys := make([]string, len(plan.Rows))
+		for i := range plan.Rows {
+			keys[i] = key + "-" + strconv.Itoa(i)
+			plan.Rows[i].product.RequestKey = keys[i]
+		}
+		// Read after the plan: a row the plan skips because a repeat of
+		// this form just added it is then found here.
+		if made, err = s.repo.ByRequestKeys(ctx, workspaceID, keys); err != nil {
+			return ImportResult{}, err
+		}
+	}
 	var res ImportResult
 	for _, row := range plan.Rows {
+		if _, ok := made[row.product.RequestKey]; ok {
+			res.Created++
+			continue
+		}
 		switch row.Outcome {
 		case ImportSkip:
 			res.Skipped++

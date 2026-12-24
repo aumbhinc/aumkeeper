@@ -1,7 +1,12 @@
 package handlers
 
 import (
+	"context"
+	"crypto/sha256"
+	"encoding/hex"
 	"errors"
+	"fmt"
+	"io"
 	"log"
 	"net/http"
 	"strconv"
@@ -89,6 +94,9 @@ func (h *AddProductHandler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			StockQuantity:  strings.TrimSpace(r.FormValue("stockQuantity")),
 			ReorderLevel:   strings.TrimSpace(r.FormValue("reorderLevel")),
 			Status:         r.FormValue("status"),
+			// Kept on a re-rendered form. Empty from a page opened before
+			// #1356: no repeat check.
+			RequestKey: r.PostFormValue("requestKey"),
 		}
 
 		readMaster(r, &form)
@@ -125,6 +133,9 @@ func (h *AddProductHandler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		product.WorkspaceID = workspaceID(r)
+		// The same form sent again finds the product it added (#1356).
+		// Going back and typing another product is a new one.
+		product.RequestKey = onceKey(form.RequestKey, fmt.Sprintf("%q", form), string(imageData))
 		created, err := h.ProductService.CreateProductAs(r.Context(), product, actor(r))
 		if err != nil {
 			var invalid services.ProductErrors
@@ -145,13 +156,15 @@ func (h *AddProductHandler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 
-		log.Printf("✅ Product created: id=%d sku=%s", created.ID, created.SKU)
-		destination := "/products?msg=added"
+		log.Printf("✅ Product saved: id=%d sku=%s", created.ID, created.SKU)
+		destination := "/products?msg=added&product=" + strconv.Itoa(created.ID)
 		if fromSale {
 			destination = "/addorder?product=" + strconv.Itoa(created.ID)
 		}
-		if imageData != nil {
-			if _, err := h.ProductService.SetProductImage(r.Context(), created.WorkspaceID, created.ID, imageData); err != nil {
+		// A repeat saves the picture only if the first submit has not. The
+		// product exists, so finish even if a second tap cancelled this one.
+		if imageData != nil && created.ImageUpdatedAt == nil {
+			if _, err := h.ProductService.SetProductImage(context.WithoutCancel(r.Context()), created.WorkspaceID, created.ID, imageData); err != nil {
 				log.Println("❌ SetProductImage error:", err)
 				http.Redirect(w, r, destination+"&error=image-type", http.StatusSeeOther)
 				return
@@ -162,6 +175,21 @@ func (h *AddProductHandler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	default:
 		http.Error(w, http.StatusText(http.StatusMethodNotAllowed), http.StatusMethodNotAllowed)
 	}
+}
+
+// onceKey is what the database keeps for a form's one-time key together with
+// what was sent on it: only an exact repeat gives the same value. "" (no key)
+// means no repeat check.
+func onceKey(key string, sent ...string) string {
+	if key == "" {
+		return ""
+	}
+	h := sha256.New()
+	for _, s := range append([]string{key}, sent...) {
+		fmt.Fprintf(h, "%d:", len(s))
+		io.WriteString(h, s)
+	}
+	return hex.EncodeToString(h.Sum(nil)[:16])
 }
 
 // productFromForm converts the form strings into a Product. Numbers that do
@@ -212,6 +240,9 @@ func productFromForm(f render.ProductFormData) (domain.Product, map[string]strin
 }
 
 func (h *AddProductHandler) render(w http.ResponseWriter, r *http.Request, status int, form render.ProductFormData, errs map[string]string) {
+	if form.RequestKey == "" {
+		form.RequestKey = newFormToken()
+	}
 	h.Renderer.RenderStatus(w, status, "addproduct", &render.RenderData{
 		Account:         accountFor(r),
 		Title:           "Add Product",
