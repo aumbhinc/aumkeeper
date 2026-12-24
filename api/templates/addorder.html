@@ -594,11 +594,18 @@ kbd{font:600 12px/1 ui-monospace,SFMono-Regular,Menlo,monospace;padding:3px 6px;
   const phone = matchMedia("(max-width: 699px)");
 
   // ---------- Money: the same rules as internal/domain/pricing.go ----------
-  const fmt = c => { const s = (Math.abs(c) / 100).toFixed(2).replace(/\B(?=(\d{3})+(?!\d))/g, ","); return (c < 0 ? "−$" : "$") + s; };
+  // In the business's currency (#1334): <html data-currency…> names one
+  // other than US dollars; without it this writes dollars as before.
+  const CUR = document.documentElement.dataset, SYM = CUR.currencySymbol || "$", LAKH = "currencyLakh" in CUR;
+  const PLACES = CUR.currencyDecimals ? +CUR.currencyDecimals : 2;
+  const group = i => LAKH && i.length > 3 ? i.slice(0, -3).replace(/\B(?=(\d{2})+(?!\d))/g, ",") + "," + i.slice(-3) : i.replace(/\B(?=(\d{3})+(?!\d))/g, ",");
+  const fmt = c => { const [i, f] = (Math.abs(c) / 100).toFixed(PLACES).split("."); return (c < 0 ? "−" : "") + SYM + group(i) + (f ? "." + f : ""); };
+  // unSym takes the currency symbol out of a typed amount ("Rs 2.50").
+  const unSym = s => String(s || "").split(SYM.trim()).join("");
   const cents = v => Math.round(v * 100);
   // A discount as typed: "10%", "$2.50", "2.50" or "". null when unreadable.
   const parseDiscount = s => {
-    s = String(s || "").trim().replace(/[$, ]/g, "");
+    s = unSym(s).trim().replace(/[$, ]/g, "");
     if (!s) return { pct: 0, amt: 0 };
     let m = /^(\d+(?:\.\d+)?|\.\d+)%$/.exec(s);
     if (m) { const v = parseFloat(m[1]); return v <= 100 ? { pct: v, amt: 0 } : null; }
@@ -607,7 +614,7 @@ kbd{font:600 12px/1 ui-monospace,SFMono-Regular,Menlo,monospace;padding:3px 6px;
     return null;
   };
   const off = (d, base) => d.amt > 0 ? cents(d.amt) : d.pct > 0 ? Math.floor((base * Math.round(d.pct * 1000) + 50000) / 100000) : 0;
-  const parseMoney = s => { const v = parseFloat(String(s || "").replace(/[$, ]/g, "")); return isFinite(v) && v > 0 ? cents(v) : 0; };
+  const parseMoney = s => { const v = parseFloat(unSym(s).replace(/[$, ]/g, "")); return isFinite(v) && v > 0 ? cents(v) : 0; };
 
   // ---------- State ----------
   const tiles = [...document.querySelectorAll(".tile")];
