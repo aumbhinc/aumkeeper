@@ -393,3 +393,28 @@ func TestReviewedCases(t *testing.T) {
 		t.Errorf("a slow morning: %+v", cs[0])
 	}
 }
+
+func TestCountedShort(t *testing.T) {
+	start, end := ago(28), ago(0)
+	c := func(days int, change int64) CountMove { return CountMove{change, true, ago(days)} }
+	fix := func(days int, change int64) CountMove { return CountMove{change, false, ago(days)} }
+	for name, tc := range map[string]struct {
+		moves       []CountMove
+		short, more int64
+	}{
+		"a loss":                           {[]CountMove{c(10, -5)}, 5, 0},
+		"a miscount put right":             {[]CountMove{c(10, 20), c(9, -20)}, 0, 0},
+		"miscounted before the period":     {[]CountMove{c(40, 20), c(9, -20)}, 0, 0},
+		"a surplus, then a loss":           {[]CountMove{c(20, 20), c(8, -10)}, 10, 20},
+		"found again by a count":           {[]CountMove{c(10, -9), c(5, 2)}, 7, 0},
+		"found again by a correction":      {[]CountMove{c(10, -5), fix(9, 5)}, 0, 0},
+		"a correction before says nothing": {[]CountMove{fix(11, 5), c(10, -5)}, 5, 0},
+		"lost before the period":           {[]CountMove{c(40, -50)}, 0, 0},
+		"a correction down isn't a count":  {[]CountMove{fix(10, -5)}, 0, 0},
+		"counted today":                    {[]CountMove{c(0, -5)}, 0, 0},
+	} {
+		if short, more, _ := CountedShort(tc.moves, start, end); short != tc.short || more != tc.more {
+			t.Errorf("%s: %d missing and %d over, want %d and %d", name, short, more, tc.short, tc.more)
+		}
+	}
+}

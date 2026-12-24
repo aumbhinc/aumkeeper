@@ -562,7 +562,7 @@ func countedShort(f *Facts, p *Product) *Item {
 	if loss < f.small(minValueCents) {
 		return nil
 	}
-	return &Item{Kind: "counted-short", Ref: p.ID, Group: GroupStock, Urgency: Now,
+	it := &Item{Kind: "counted-short", Ref: p.ID, Group: GroupStock, Urgency: Now,
 		Title: fmt.Sprintf("%s of %s went missing", units(p.CountedShort), p.Name),
 		Do:    "Look at sales, deliveries and waste for it since the last count. If you find nothing, count it weekly for a while.",
 		Why:   fmt.Sprintf("Shelf counts in the last four weeks found %s fewer than your records, after any corrections since.", units(p.CountedShort)),
@@ -572,6 +572,11 @@ func countedShort(f *Facts, p *Product) *Item {
 		Basis:  "The missing units at the cost on file.",
 		Limits: "A delivery entered twice, a wrong correction, a sale not rung up or a counting mistake looks the same as theft. The records don't point to anyone.",
 		URL:    productURL(p.ID), Link: "See its stock history"}
+	if p.CountedMore > 0 {
+		it.Figures = append(it.Figures, Figure{"Found over the records", units(p.CountedMore)})
+		it.Why += fmt.Sprintf(" Counts in the same time also found %s more than the records, which may be part of the same mistake.", units(p.CountedMore))
+	}
+	return it
 }
 
 func marginFell(f *Facts) []Item {
@@ -632,7 +637,7 @@ func breakEven(f *Facts) []Item {
 	}
 	short := b.OperatingCents - b.GrossCents
 	month := b.Month.Format("January 2006")
-	return []Item{{Kind: "break-even", Group: GroupProfit, Urgency: Now,
+	return []Item{{Kind: "break-even", Period: b.Month.Format("2006-01"), Group: GroupProfit, Urgency: Now,
 		Title: "Sales in " + month + " didn't cover your expenses",
 		Do:    fmt.Sprintf("Aim for sales of about %s on each day you open, or bring the largest expense down.", f.Money(roundUp(float64(need), float64(b.DaysWithSales)))),
 		Why: fmt.Sprintf("You kept %s of each sale after the cost of the goods. At that rate, expenses of %s need sales of %s in a month. You had %s.",
@@ -657,7 +662,7 @@ func expensesRose(f *Facts) []Item {
 		}
 		month := f.Books.Month.Format("January")
 		before := fmt.Sprintf("Average of the %d months before with a bill", a.Months)
-		out = append(out, Item{Kind: "expense-rose", Ref: a.ID, Group: GroupMoney, Urgency: Soon,
+		out = append(out, Item{Kind: "expense-rose", Ref: a.ID, Period: f.Books.Month.Format("2006-01"), Group: GroupMoney, Urgency: Soon,
 			Title:   a.Name + " cost more than usual in " + month,
 			Do:      "Open the bills behind it. Ask whether it is one-time, a price rise, or something you no longer need.",
 			Why:     fmt.Sprintf("It came to %s. In the three months before, the %d that had a bill averaged %s.", f.Money(a.Cents), a.Months, f.Money(a.AvgCents)),

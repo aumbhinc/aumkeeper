@@ -50,8 +50,11 @@ type Item struct {
 	// Kind names the rule; Ref the record it is about (a product, supplier,
 	// order or account id; 0 for the whole business). Together they name
 	// the same question from one day to the next.
-	Kind    string
-	Ref     int
+	Kind string
+	Ref  int
+	// Period is set when the question is about one month, "2026-11": next
+	// month's is another question.
+	Period  string
 	Group   string
 	Urgency Urgency
 	Title   string // what was found
@@ -109,6 +112,7 @@ type Product struct {
 	LeadDays           int       // the last supplier's, 0 when not on file
 	CountedShort       int64
 	CountedShortEvents int
+	CountedMore        int64 // found over the records in the same time
 	// Purchases are deliveries with a cost, newest first.
 	Purchases []Purchase
 }
