@@ -3,11 +3,11 @@ package rounds
 import (
 	"context"
 	"fmt"
-	"log"
 	"strings"
 	"time"
 
 	"aumkeeper/internal/config"
+	"aumkeeper/internal/digest"
 	"aumkeeper/internal/domain"
 	"aumkeeper/internal/mail"
 	"aumkeeper/internal/repository"
@@ -18,9 +18,9 @@ import (
 const SummaryHour = 7
 
 // summary emails owners and admins the last business day, once.
-func (w *Worker) summary(ctx context.Context, b repository.RoutineBusiness) error {
+func (w *Worker) summary(ctx context.Context, b repository.RoutineBusiness, people []digest.Recipient) error {
 	loc, now := w.location(b), w.now()
-	if !w.canMail() || now.In(loc).Hour() < SummaryHour {
+	if now.In(loc).Hour() < SummaryHour {
 		return nil
 	}
 	today := config.BusinessDate(now, loc)
@@ -31,10 +31,6 @@ func (w *Worker) summary(ctx context.Context, b repository.RoutineBusiness) erro
 	list, err := w.Repo.DueOrDone(ctx, b.ID, from, to)
 	if err != nil || len(list) == 0 {
 		return err // nothing came due: nothing to say
-	}
-	people, err := w.People.Recipients(ctx, b.ID)
-	if err != nil {
-		return err
 	}
 	if ok, err := w.Repo.ClaimSummary(ctx, b.ID, today); err != nil || !ok {
 		return err
@@ -49,7 +45,7 @@ func (w *Worker) summary(ctx context.Context, b repository.RoutineBusiness) erro
 	return nil
 }
 
-// retry is a summary the mail service refused.
+// retry is email the mail service refused.
 type retry struct {
 	mail  []mail.Message
 	at    time.Time
@@ -65,13 +61,7 @@ const (
 // keep sends messages and holds back only the ones that failed. They live
 // in memory: a restart loses at most one day's email, never repeats one.
 func (w *Worker) keep(ctx context.Context, ws int, list []mail.Message, now time.Time, try int) {
-	var failed []mail.Message
-	for _, m := range list {
-		if err := w.Mail.Send(ctx, m); err != nil {
-			log.Printf("❌ routine summary in workspace %d, try %d: %v", ws, try, err)
-			failed = append(failed, m)
-		}
-	}
+	failed := w.send(ctx, ws, "summary", list)
 	delete(w.retries, ws)
 	if len(failed) > 0 && try < RetryMax {
 		if w.retries == nil {

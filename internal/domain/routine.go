@@ -58,6 +58,7 @@ type Round struct {
 	Proof                             []routines.Proof
 	Approval                          bool
 	Report                            string
+	Event                             string // what it waits for, of routines.Events, or ""
 	Basis, Qualified                  string
 	ReportedBy, ReportedByStaff       int // who reported the event: user, staff
 	Status                            string

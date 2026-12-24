@@ -15,6 +15,8 @@ type RoutinesView struct {
 	Nights                  []RoutineChoice
 	Seen                    string // fingerprint of the drafts shown
 	Ask, Gaps, Alone        []string
+	Cook, CookConfirmed     bool // ask whether a cook stays, and the answer
+	NoEmails                bool // no manager gets emails about emergencies
 	PerDay                  int
 	Missing                 []string
 	OpenRoles               []string
@@ -130,6 +132,7 @@ type RoundView struct {
 	Basis        string
 	Qualified    string
 	Report       string
+	Emergency    bool // somebody may be in danger: say to call 911 first
 	Steps        []string
 	Proof        []RoundProof
 	Approval     bool

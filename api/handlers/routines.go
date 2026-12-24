@@ -84,9 +84,9 @@ func (h *RoutinesHandler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	case "GET /routines/{id}/edit", "POST /routines/{id}/edit":
 		h.edit(w, r, acct)
 	case "POST /routines/settings":
-		err := h.Service.SaveSettings(r.Context(), acct, r.PostFormValue("shifts"), r.PostFormValue("open"), r.PostFormValue("close"))
+		err := h.Service.SaveSettings(r.Context(), acct, r.PostFormValue("shifts"), r.PostFormValue("open"), r.PostFormValue("close"), r.PostFormValue("cook") == "1")
 		if err != nil {
-			h.fail(w, r, acct, err, render.RoutinesView{Shifts: r.PostFormValue("shifts"), Open: r.PostFormValue("open"), Close: r.PostFormValue("close")})
+			h.fail(w, r, acct, err, render.RoutinesView{Shifts: r.PostFormValue("shifts"), Open: r.PostFormValue("open"), Close: r.PostFormValue("close"), Cook: true})
 			return
 		}
 		h.back(w, r, "settings")
@@ -203,6 +203,7 @@ func (h *RoutinesHandler) show(w http.ResponseWriter, r *http.Request, acct doma
 	for _, m := range setup.Missing {
 		v.Missing = append(v.Missing, sentence(m.Error()))
 	}
+	v.Cook, v.CookConfirmed, v.NoEmails = v.Cook && oneAtNight(setup) || setup.CookStays, setup.CookConfirmed, setup.NoEmails
 	now := h.Service.Now(r.Context())
 	v.Ask, v.Gaps, v.Seen, v.Alone = setup.Ask, setup.Gaps, setup.DraftPrint, setup.Alone
 	for _, n := range routines.Nights {
@@ -274,6 +275,8 @@ func (h *RoutinesHandler) show(w http.ResponseWriter, r *http.Request, acct doma
 	h.page(w, r, status, v)
 }
 
+func oneAtNight(s services.Setup) bool { return s.Site.Night() == routines.NightOne }
+
 func hhmm(m int) string { return fmt.Sprintf("%02d:%02d", m/60, m%60) }
 
 func routineRow(x domain.Routine, set routines.Settings, now time.Time) render.RoutineRow {
@@ -332,7 +335,8 @@ func howOften(spec string) string {
 	s := c.String()
 	for _, x := range [][2]string{
 		{"every 1 hours", "every hour"}, {"every 1 days", "every day"}, {"every 1 weeks", "every week"}, {"every 1 months in jan", "every month"},
-		{"every 3 months in jan", "every quarter"}, {"every 12 months", "every year"}, {" kitchen", " while the kitchen is open"},
+		{"every 3 months in jan", "every quarter"}, {"every 12 months", "every year"}, {" at " + strconv.Itoa(c.BeforeNight) + " minutes before night", ", " + strconv.Itoa(c.BeforeNight) + " minutes before the night shift"}, {" hours night", " hours during the night shift"}, {" minutes night", " minutes during the night shift"},
+		{" kitchen", " while the kitchen is open"},
 		{"at while the kitchen is open open", "when the kitchen opens"}, {"at while the kitchen is open close", "when the kitchen closes"},
 	} {
 		s = strings.Replace(s, x[0], x[1], 1)
@@ -533,7 +537,7 @@ func (h *RoutinesHandler) round(w http.ResponseWriter, r *http.Request, acct dom
 		return
 	}
 	now := h.Service.Now(r.Context())
-	v := render.RoundView{Card: roundCard(x, now), Report: x.Report, Qualified: x.Qualified, Basis: basisLabel(x.Basis), Steps: x.Steps, Approval: x.Approval, Error: problem,
+	v := render.RoundView{Card: roundCard(x, now), Report: x.Report, Emergency: x.Report != "" && slices.Contains(routines.Emergencies, x.Event), Qualified: x.Qualified, Basis: basisLabel(x.Basis), Steps: x.Steps, Approval: x.Approval, Error: problem,
 		Open: h.Service.CanRecord(x), Missed: x.Status == domain.RoundMissed}
 	if v.Open {
 		repairs, err := h.Service.OpenRepairs(r.Context(), x)

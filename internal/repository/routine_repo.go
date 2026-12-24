@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"slices"
 	"time"
 
 	"aumkeeper/internal/domain"
@@ -60,6 +61,34 @@ func (r *RoutineRepository) SaveSettings(ctx context.Context, ws int, s routines
 		_, err := tx.Exec(ctx, `UPDATE routines SET made_until = $2 WHERE workspace_id = $1 AND status = 'active'`, ws, now)
 		return err
 	})
+}
+
+// CookUntil returns the kitchen closing time until which the owner confirmed
+// that a cook stays, or -1.
+func (r *RoutineRepository) CookUntil(ctx context.Context, ws int) (int, error) {
+	until := -1
+	err := r.repos.DB.QueryRow(ctx, `SELECT COALESCE(cook_until, -1) FROM routine_settings WHERE workspace_id = $1`, ws).Scan(&until)
+	if errors.Is(err, pgx.ErrNoRows) {
+		err = nil
+	}
+	return until, err
+}
+
+// SaveCookUntil keeps it; -1 takes it back.
+func (r *RoutineRepository) SaveCookUntil(ctx context.Context, ws, until int) error {
+	_, err := r.repos.DB.Exec(ctx, `UPDATE routine_settings SET cook_until = NULLIF($2::int, -1), updated_at = NOW() WHERE workspace_id = $1`, ws, until)
+	return err
+}
+
+// ManagersEmailed is how many owners and admins get task emails, which
+// carry the ones about emergencies.
+func (r *RoutineRepository) ManagersEmailed(ctx context.Context, ws int) (int, error) {
+	n := 0
+	err := r.repos.DB.QueryRow(ctx, `
+		SELECT count(*) FROM workspace_members m JOIN users u ON u.id = m.user_id
+		LEFT JOIN digest_prefs p ON p.workspace_id = m.workspace_id AND p.user_id = m.user_id
+		WHERE m.workspace_id = $1 AND m.role IN ('owner', 'admin') AND trim(u.email) <> '' AND COALESCE(p.tasks, true)`, ws).Scan(&n)
+	return n, err
 }
 
 // Site returns where the business is and what it has.
@@ -406,9 +435,9 @@ func (r *RoutineRepository) Report(ctx context.Context, ws int, userID, staffID 
 			var id int
 			var open bool
 			if err := tx.QueryRow(ctx, `
-				SELECT COALESCE(p.round_id, 0), COALESCE(d.status = 'open' AND d.occurs_at > $3::timestamptz - interval '10 minutes', false) FROM routine_reports p
-				LEFT JOIN routine_rounds d ON d.id = p.round_id
-				WHERE p.workspace_id = $1 AND p.token = $2 FOR UPDATE OF p`, ws, token, at).Scan(&id, &open); err != nil {
+				SELECT COALESCE(p.round_id, 0), COALESCE(d.status = 'open' AND d.occurs_at > $3::timestamptz - interval '10 minutes' AND e.cadence = 'on ' || $4::text, false)
+				FROM routine_reports p LEFT JOIN routine_rounds d ON d.id = p.round_id LEFT JOIN routines e ON e.id = d.routine_id
+				WHERE p.workspace_id = $1 AND p.token = $2 FOR UPDATE OF p`, ws, token, at, event).Scan(&id, &open); err != nil {
 				return err
 			}
 			if open {
@@ -416,7 +445,7 @@ func (r *RoutineRepository) Report(ctx context.Context, ws int, userID, staffID 
 				return ErrAlreadyDone
 			}
 		}
-		rows, err := tx.Query(ctx, `SELECT id FROM routines WHERE workspace_id = $1 AND status = 'active' AND cadence = 'on ' || $2::text ORDER BY id`, ws, event)
+		rows, err := tx.Query(ctx, `SELECT id FROM routines WHERE workspace_id = $1 AND status = 'active' AND cadence = 'on ' || $2::text ORDER BY id FOR UPDATE`, ws, event)
 		if err != nil {
 			return err
 		}
@@ -426,6 +455,17 @@ func (r *RoutineRepository) Report(ctx context.Context, ws int, userID, staffID 
 		}
 		if len(routineIDs) == 0 {
 			return ErrNotFound
+		}
+		if slices.Contains(routines.Emergencies, event) {
+			first, err := join(ctx, tx, ws, userID, staffID, routineIDs, report, at)
+			if err != nil {
+				return fmt.Errorf("join report: %w", err)
+			}
+			if first != 0 {
+				ids = []int{first}
+				_, err := tx.Exec(ctx, `UPDATE routine_reports SET round_id = $3 WHERE workspace_id = $1 AND token = $2`, ws, token, first)
+				return err
+			}
 		}
 		for _, id := range routineIDs {
 			round, err := insertRound(ctx, tx, ws, id, at, report)
@@ -448,11 +488,39 @@ func (r *RoutineRepository) Report(ctx context.Context, ws int, userID, staffID 
 	return ids, err
 }
 
+// OneTap is what a report says when an emergency button was tapped.
+const OneTap = "Reported with one tap. Details to follow."
+
+// join finds the same emergency, reported by the same person in the last ten
+// minutes and still open, for example before they loaded the page again. It
+// returns 0 when there is none, or when both reports say different things in
+// their own words: that is a second emergency.
+func join(ctx context.Context, tx pgx.Tx, ws, userID, staffID int, routineIDs []int, report string, at time.Time) (int, error) {
+	var id int
+	var said string
+	var when time.Time
+	err := tx.QueryRow(ctx, `
+		SELECT id, report, occurs_at FROM routine_rounds
+		WHERE workspace_id = $1 AND routine_id = $2 AND status = 'open' AND occurs_at > $3::timestamptz - interval '10 minutes'
+		  AND (reported_by = $4 OR reported_by_staff = $5) AND ($6 = $7 OR report IN ($6, $7))
+		ORDER BY occurs_at DESC, id DESC LIMIT 1`, ws, routineIDs[0], at, nullIfZero(userID), nullIfZero(staffID), report, OneTap).Scan(&id, &said, &when)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return 0, nil
+	}
+	if err == nil && said == OneTap && report != OneTap { // now they say what happened
+		_, err = tx.Exec(ctx, `
+			UPDATE routine_rounds SET report = $4 WHERE workspace_id = $1 AND routine_id = ANY($2) AND occurs_at = $3 AND report = $5`,
+			ws, routineIDs, when, report, OneTap)
+	}
+	return id, err
+}
+
 const roundColumns = `d.id, d.workspace_id, d.routine_id, d.occurs_at, d.due_at, d.title, d.category, d.department, d.role,
 	COALESCE(d.staff_id, 0), COALESCE(trim(s.first_name || ' ' || s.last_name), ''), d.location, d.priority, d.steps, d.proof,
 	d.approval, d.report, d.status, d.readings, d.out_of_range, d.note, COALESCE(d.done_by_staff, 0), COALESCE(d.done_by_user, 0), d.done_by_name, d.done_at,
 	d.checked_by_name, d.check_note, COALESCE(d.task_id, 0), EXISTS (SELECT 1 FROM routine_photos p WHERE p.round_id = d.id),
-	d.basis, d.qualified, COALESCE(d.reported_by, 0), COALESCE(d.reported_by_staff, 0)`
+	d.basis, d.qualified, COALESCE(d.reported_by, 0), COALESCE(d.reported_by_staff, 0),
+	COALESCE((SELECT substr(e.cadence, 4) FROM routines e WHERE e.id = d.routine_id AND e.cadence LIKE 'on %'), '')`
 
 const roundFrom = ` FROM routine_rounds d LEFT JOIN staff s ON s.id = d.staff_id `
 
@@ -461,7 +529,7 @@ func scanRound(row pgx.Row) (domain.Round, error) {
 	var steps, proof, readings []byte
 	if err := row.Scan(&x.ID, &x.WorkspaceID, &x.RoutineID, &x.OccursAt, &x.DueAt, &x.Title, &x.Category, &x.Department, &x.Role,
 		&x.StaffID, &x.StaffName, &x.Location, &x.Priority, &steps, &proof, &x.Approval, &x.Report, &x.Status, &readings,
-		&x.OutOfRange, &x.Note, &x.DoneByStaff, &x.DoneByUser, &x.DoneByName, &x.DoneAt, &x.CheckedByName, &x.CheckNote, &x.TaskID, &x.HasPhoto, &x.Basis, &x.Qualified, &x.ReportedBy, &x.ReportedByStaff); err != nil {
+		&x.OutOfRange, &x.Note, &x.DoneByStaff, &x.DoneByUser, &x.DoneByName, &x.DoneAt, &x.CheckedByName, &x.CheckNote, &x.TaskID, &x.HasPhoto, &x.Basis, &x.Qualified, &x.ReportedBy, &x.ReportedByStaff, &x.Event); err != nil {
 		return x, err
 	}
 	return x, errors.Join(json.Unmarshal(steps, &x.Steps), json.Unmarshal(proof, &x.Proof), json.Unmarshal(readings, &x.Readings))
@@ -773,18 +841,18 @@ func (r *RoutineRepository) ReleaseAlerts(ctx context.Context, ws int, ids []int
 	})
 }
 
-// ClaimReports takes the critical events people reported that no manager
-// has been told about, and check-ins a lone clerk missed. Each is told
-// once, with no hourly limit.
-func (r *RoutineRepository) ClaimReports(ctx context.Context, ws int, now time.Time) ([]domain.Round, error) {
+// ClaimReports takes the emergencies people reported that no manager has
+// been told about, and check-ins a lone clerk missed. Each is told once,
+// with no hourly limit. after, if set, leaves out what is not newer than it.
+func (r *RoutineRepository) ClaimReports(ctx context.Context, ws int, now, after time.Time) ([]domain.Round, error) {
 	rows, err := r.repos.DB.Query(ctx, `
 		UPDATE routine_rounds SET told_at = $2 WHERE id IN (
 		    SELECT d.id FROM routine_rounds d JOIN routines r ON r.id = d.routine_id
 		    WHERE d.workspace_id = $1 AND d.told_at IS NULL AND d.occurs_at > $2::timestamptz - interval '12 hours'
-		      AND (d.report <> '' AND d.priority = 'critical'
-		           OR r.key = $3 AND d.status IN ('open', 'missed') AND d.due_at < $2)
-		    ORDER BY d.id LIMIT 20 FOR UPDATE OF d SKIP LOCKED)
-		RETURNING id`, ws, now, routines.CheckIn)
+		      AND (d.report <> '' AND r.cadence LIKE 'on %' AND substr(r.cadence, 4) = ANY($4::text[]) AND d.occurs_at > $5
+		           OR r.key = $3 AND d.status IN ('open', 'missed') AND d.due_at < $2 AND d.due_at >= $5)
+		    ORDER BY array_position($4::text[], substr(r.cadence, 4)) NULLS FIRST, d.id LIMIT 100 FOR UPDATE OF d SKIP LOCKED)
+		RETURNING id`, ws, now, routines.CheckIn, routines.Emergencies, after)
 	if err != nil {
 		return nil, fmt.Errorf("claim reports: %w", err)
 	}

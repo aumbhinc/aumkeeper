@@ -41,22 +41,34 @@ var Events = []string{
 	"delivery", "cold_delivery", "fuel_delivery", "low_stock", "customer_complaint", "inspection_visit",
 }
 
+// Emergencies are the events managers are emailed about at once, the most
+// serious first. It is a fixed list: a delivery or a broken screen is
+// critical work, but nobody is in danger. Those are emailed only when late.
+var Emergencies = []string{
+	"fire", "gas_smell", "incident", "medical", "severe_weather", "fuel_spill", "power_outage", "no_water", "illness", "hazard",
+}
+
 // Cadence is how often a routine comes back. Build one with ParseCadence.
 type Cadence struct {
 	Unit  Unit
 	Every int // of Unit; 1 for shifts and events
 	// Window limits a minutes cadence to part of the day. It may cross
-	// midnight. Kitchen uses the business's kitchen hours instead.
+	// midnight. Kitchen uses the business's kitchen hours instead, and
+	// Night the hours of its night shift. The first round of the night comes
+	// half a gap in, so the start and the end of the night wait equally long.
 	Window  *Window
 	Kitchen bool
+	Night   bool
 	// At is the time of day for days, weeks and months, in minutes after
-	// midnight; AtKitchen replaces it with "open" or "close".
-	At        int
-	AtKitchen string
-	Weekdays  []time.Weekday // weeks
-	MonthDay  int            // months: 1 to 31, or the last day if shorter
-	Month     time.Month     // months: the first month, 1 to 12
-	Event     string
+	// midnight; AtKitchen replaces it with "open" or "close", and
+	// BeforeNight, if not 0, with that many minutes before the night shift.
+	At          int
+	AtKitchen   string
+	BeforeNight int
+	Weekdays    []time.Weekday // weeks
+	MonthDay    int            // months: 1 to 31, or the last day if shorter
+	Month       time.Month     // months: the first month, 1 to 12
+	Event       string
 }
 
 // Window is a time of day range in minutes after midnight. To may be
@@ -78,6 +90,16 @@ type Settings struct {
 	Kitchen     *Window // when the kitchen cooks
 }
 
+// NightShift is the shift that covers 3 in the morning. With one long shift,
+// or none given yet, only 22:00 to 06:00 counts as the night.
+func (s Settings) NightShift() Window {
+	if len(s.ShiftStarts) < 2 {
+		return Window{From: 22 * 60, To: 6 * 60}
+	}
+	i := shiftAt(s.ShiftStarts, 3*60)
+	return Window{From: s.ShiftStarts[i], To: s.ShiftStarts[(i+1)%len(s.ShiftStarts)]}
+}
+
 // ErrNoShifts and ErrNoKitchen say which fact is missing.
 var (
 	ErrNoShifts  = errors.New("the times your shifts start are needed")
@@ -86,7 +108,7 @@ var (
 
 // Missing reports the first setting c needs that s lacks.
 func (c Cadence) Missing(s Settings) error {
-	if (c.Unit == ShiftStart || c.Unit == ShiftEnd) && len(s.ShiftStarts) == 0 {
+	if (c.Unit == ShiftStart || c.Unit == ShiftEnd || c.Night || c.BeforeNight != 0) && len(s.ShiftStarts) == 0 {
 		return ErrNoShifts
 	}
 	if (c.Kitchen || c.AtKitchen != "") && s.Kitchen == nil {
@@ -98,6 +120,7 @@ func (c Cadence) Missing(s Settings) error {
 var (
 	reEvery = regexp.MustCompile(`^every (\d+ )?(minute|hour|day|week|month)s?\b`)
 	reClock = regexp.MustCompile(`^([01]?\d|2[0-3]):([0-5]\d)$`)
+	reNight = regexp.MustCompile(`^(\d{1,3}) minutes before night$`)
 	reDay   = regexp.MustCompile(`^day (\d{1,2})$`)
 	weekday = map[string]time.Weekday{"sun": 0, "mon": 1, "tue": 2, "wed": 3, "thu": 4, "fri": 5, "sat": 6}
 	months  = []string{"jan", "feb", "mar", "apr", "may", "jun", "jul", "aug", "sep", "oct", "nov", "dec"}
@@ -158,8 +181,8 @@ func ParseShiftStarts(s string) ([]int, error) {
 // ParseCadence reads one line that a person, a spreadsheet or Aum can
 // write. The forms are:
 //
-//	every 15 minutes | every 2 hours | hourly       [06:00-22:00 | kitchen]
-//	daily | every 3 days                            [at 05:30 | at kitchen open | at kitchen close]
+//	every 15 minutes | every 2 hours | hourly       [06:00-22:00 | kitchen | night]
+//	daily | every 3 days                            [at 05:30 | at kitchen open | at kitchen close | at 30 minutes before night]
 //	weekly | every 2 weeks                          on mon,thu [at 10:00]
 //	monthly | quarterly | annually | every 6 months [in feb] on day 1 [at 09:00]
 //	shift start | shift end
@@ -210,6 +233,8 @@ func ParseCadence(s string) (Cadence, error) {
 		case "":
 		case "kitchen":
 			c.Kitchen = true
+		case "night":
+			c.Night = true
 		default:
 			w, err := ParseWindow(rest)
 			if err != nil {
@@ -231,6 +256,12 @@ func ParseCadence(s string) (Cadence, error) {
 		case "kitchen open", "kitchen close":
 			c.AtKitchen = strings.TrimPrefix(at, "kitchen ")
 		default:
+			if m := reNight.FindStringSubmatch(at); m != nil {
+				if c.BeforeNight, _ = strconv.Atoi(m[1]); c.BeforeNight < 1 || c.BeforeNight > 240 {
+					return bad("use 1 to 240 minutes before night")
+				}
+				break
+			}
 			min, err := ParseClock(at)
 			if err != nil {
 				return bad(err.Error())
@@ -308,6 +339,8 @@ func (c Cadence) String() string {
 		}
 		if c.Kitchen {
 			s += " kitchen"
+		} else if c.Night {
+			s += " night"
 		} else if c.Window != nil {
 			s += " " + clock(c.Window.From) + "-" + clock(c.Window.To)
 		}
@@ -326,6 +359,9 @@ func (c Cadence) String() string {
 	}
 	if c.AtKitchen != "" {
 		return s + " at kitchen " + c.AtKitchen
+	}
+	if c.BeforeNight != 0 {
+		return s + fmt.Sprintf(" at %d minutes before night", c.BeforeNight)
 	}
 	return s + " at " + clock(c.At)
 }
@@ -391,6 +427,18 @@ func (c Cadence) Next(after time.Time, n int, loc *time.Location, s Settings) []
 	return out
 }
 
+// window is the part of the day a minutes cadence runs in, or nil for all.
+func (c Cadence) window(s Settings) *Window {
+	switch {
+	case c.Kitchen:
+		return s.Kitchen
+	case c.Night:
+		w := s.NightShift()
+		return &w
+	}
+	return c.Window
+}
+
 // onDay lists, in order, the rounds that belong to a business day (its
 // window or shift started on that date).
 func (c Cadence) onDay(day time.Time, loc *time.Location, s Settings) []time.Time {
@@ -399,10 +447,7 @@ func (c Cadence) onDay(day time.Time, loc *time.Location, s Settings) []time.Tim
 	}
 	switch c.Unit {
 	case Minutes:
-		w := c.Window
-		if c.Kitchen {
-			w = s.Kitchen
-		}
+		w := c.window(s)
 		start, end := config.BusinessDayStart(day, loc), config.BusinessDayStart(day.AddDate(0, 0, 1), loc)
 		if w != nil && w.From != w.To {
 			start = at(day, w.From)
@@ -411,6 +456,9 @@ func (c Cadence) onDay(day time.Time, loc *time.Location, s Settings) []time.Tim
 			} else {
 				end = at(day.AddDate(0, 0, 1), w.To)
 			}
+		}
+		if c.Night {
+			start = start.Add(time.Duration(c.Every/2) * time.Minute)
 		}
 		// Steps are elapsed time, so the gap never grows when clocks change.
 		var out []time.Time
@@ -438,6 +486,9 @@ func (c Cadence) onDay(day time.Time, loc *time.Location, s Settings) []time.Tim
 		return nil
 	}
 	min := c.At
+	if c.BeforeNight != 0 {
+		min = s.NightShift().From - c.BeforeNight // may be the evening before
+	}
 	switch c.AtKitchen {
 	case "open":
 		min = s.Kitchen.From
@@ -475,13 +526,13 @@ func (c Cadence) runsOn(day time.Time) bool {
 func (c Cadence) PerDay(s Settings) float64 {
 	switch c.Unit {
 	case Minutes:
-		w := c.Window
-		if c.Kitchen {
-			w = s.Kitchen
-		}
+		w := c.window(s)
 		n := 24 * 60
 		if w != nil {
 			n = w.minutes()
+		}
+		if c.Night {
+			n -= c.Every / 2
 		}
 		return float64((n + c.Every - 1) / c.Every)
 	case ShiftStart, ShiftEnd:

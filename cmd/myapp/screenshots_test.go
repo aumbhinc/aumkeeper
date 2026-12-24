@@ -477,7 +477,7 @@ func seedRoutines(t *testing.T, ctx context.Context, pool *pgxpool.Pool, owner d
 	repos := repository.New(pool)
 	repo := repository.NewRoutineRepository(repos)
 	svc := services.NewRoutineService(repo, services.NewTaskService(repository.NewTaskRepository(repos)), nil).WithClock(clock)
-	must(svc.SaveSettings(ctx, owner, "06:00, 14:00, 22:00", "00:00", "00:00"))
+	must(svc.SaveSettings(ctx, owner, "06:00, 14:00, 22:00", "00:00", "00:00", false))
 	must(svc.SaveSite(ctx, owner, "us-la", "night_two", []string{"kitchen", "fryer", "hood", "cold_food", "fuel", "tanks", "tobacco"}))
 	_, err := svc.StagePackage(ctx, owner, "restaurant")
 	must(err)

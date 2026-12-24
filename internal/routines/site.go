@@ -69,23 +69,23 @@ func Alone(list []Template, set Settings, loc *time.Location) []string {
 	if len(set.ShiftStarts) == 0 {
 		return nil
 	}
-	starts := set.ShiftStarts
-	i := shiftAt(starts, 3*60)
-	night := Window{From: starts[i], To: starts[(i+1)%len(starts)]}
-	if len(starts) == 1 { // one long shift: only the night is the problem
-		night = Window{From: 22 * 60, To: 6 * 60}
-	}
+	night := set.NightShift()
 	var out []string
 	if k := set.Kitchen; k != nil {
-		// A cook may close up in the first two hours.
+		// A cook may close up in the first two hours, once the owner has
+		// confirmed that one stays: see CookStays.
 		late := (k.To - night.From + 24*60) % (24 * 60)
-		if k.From == k.To || late > 2*60 && late < night.minutes()+1 || inside(night, k.From) && k.From != night.To {
+		if k.From == k.To || inside(night, k.From) || CookStays(set) && late > 2*60 {
 			out = append(out, "The kitchen is open while one person is alone. Say that two people work, or change the kitchen hours")
 		}
 	}
 	from := time.Date(2027, 1, 4, 0, 0, 0, 0, loc) // a plain week, no clock change
 	for _, t := range list {
 		c, err := ParseCadence(t.Cadence)
+		if err == nil && t.Key == CheckIn && !c.covers(night, set) {
+			out = append(out, fmt.Sprintf("%s: the check-ins do not cover the whole night shift, %s to %s. For how often, write every 2 hours night", t.Title, clock(night.From), clock(night.To)))
+			continue
+		}
 		if err != nil || !t.Away || c.Unit == OnEvent || strings.EqualFold(t.Role, "Owner") || t.Due() >= 12*time.Hour || c.Missing(set) != nil {
 			continue
 		}
@@ -102,6 +102,55 @@ func Alone(list []Template, set Settings, loc *time.Location) []string {
 		}
 	}
 	return out
+}
+
+// covers reports whether c comes back all through the night: from its first
+// minute to its last there is never more than one gap without a round, and
+// no gap is longer than 4 hours.
+func (c Cadence) covers(night Window, set Settings) bool {
+	if c.Unit != Minutes {
+		return false
+	}
+	w, first := Window{}, 0
+	if x := c.window(set); x != nil {
+		w = *x
+	}
+	if c.Night {
+		first = c.Every / 2
+	}
+	var at []int // minutes into the night
+	for m := first; m < w.minutes(); m += c.Every {
+		if inside(night, w.From+m) {
+			at = append(at, (w.From+m-night.From+48*60)%(24*60))
+		}
+	}
+	slices.Sort(at)
+	last := 0
+	for _, m := range append(at, night.minutes()) {
+		if m-last > min(c.Every, 4*60) {
+			return false
+		}
+		last = m
+	}
+	return true
+}
+
+// CookStays reports whether the kitchen is still open after the night shift
+// starts. With one person at night a cook must then stay until it is closed.
+func CookStays(set Settings) bool {
+	return set.Kitchen != nil && set.Kitchen.From != set.Kitchen.To && inside(*set.Kitchen, set.NightShift().From)
+}
+
+// AtNight reports whether t falls in the business's night shift.
+func AtNight(set Settings, t time.Time, loc *time.Location) bool {
+	t = t.In(loc)
+	return inside(set.NightShift(), t.Hour()*60+t.Minute())
+}
+
+// KitchenJob reports whether a job title is a kitchen job.
+func KitchenJob(title string) bool {
+	title = strings.ToLower(title)
+	return slices.ContainsFunc([]string{"kitchen", "cook", "chef"}, func(w string) bool { return strings.Contains(title, w) })
 }
 
 func inside(w Window, m int) bool { return (m-w.From+24*60)%(24*60) < w.minutes() }
@@ -393,7 +442,7 @@ func Loosens(was, now Template) string {
 		more = more && b.PerDay(set) > a.PerDay(set)+1e-9
 	}
 	// Alcohol locked at noon, or doors checked by day, is no check at all.
-	sameHours := (a.Window == nil) == (b.Window == nil) && (a.Window == nil || *a.Window == *b.Window) && a.Kitchen == b.Kitchen
+	sameHours := (a.Window == nil) == (b.Window == nil) && (a.Window == nil || *a.Window == *b.Window) && a.Kitchen == b.Kitchen && a.Night == b.Night
 	if a.String() != b.String() && (!more || a.Unit != Minutes || !sameHours) {
 		return "comes at another time"
 	}

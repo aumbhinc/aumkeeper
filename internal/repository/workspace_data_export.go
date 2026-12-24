@@ -175,7 +175,7 @@ var exportQueries = []exportQuery{
 		"FROM routines WHERE workspace_id = $1", "id", anyone, nil},
 	{"routine_rounds", []string{"id", "routine_id", "occurs_at", "due_at", "title", "location", "priority", "report", "status", "readings", "out_of_range", "note", "done_by_staff", "done_by_name", "done_at", "checked_by_name", "checked_at", "check_note", "task_id"},
 		"FROM routine_rounds WHERE workspace_id = $1", "id", anyone, nil},
-	{"routine_settings", []string{"shift_starts", "kitchen_from", "kitchen_to", "jurisdictions", "features", "package"},
+	{"routine_settings", []string{"shift_starts", "kitchen_from", "kitchen_to", "cook_until", "jurisdictions", "features", "package"},
 		"FROM routine_settings WHERE workspace_id = $1", "workspace_id", anyone, nil},
 	{"customer_documents", []string{"d.id", "d.customer_id", "d.kind", "d.title", "d.number", "d.issuing_state", "d.expires_on", "d.file_name", "d.source", "d.verified_at", "d.created_at"},
 		"FROM customer_documents d WHERE d.workspace_id = $1", "d.customer_id, d.id", anyone, nil},

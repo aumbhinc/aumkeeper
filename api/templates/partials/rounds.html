@@ -22,6 +22,7 @@
 .rd-steps{margin:12px 0;padding-left:22px;display:grid;gap:8px;line-height:1.45}
 .rd-more summary{min-height:44px;display:flex;align-items:center;font-weight:600;cursor:pointer}
 .sr-only{position:absolute;width:1px;height:1px;overflow:hidden;clip:rect(0 0 0 0)}
+.rd-911{margin:0 0 8px;color:var(--problem)}
 .rd-em-h{font-size:16px;margin:0 0 8px}
 .rd-em+h2{margin-top:20px}
 .rd-em{display:grid;grid-template-columns:repeat(auto-fit,minmax(150px,1fr));gap:8px}
@@ -34,12 +35,15 @@
 </style>
 {{ end }}
 
+{{ define "not_help" }}In danger? Get safe and call 911 first. This button only shows the steps. It does not call for help.{{ end }}
+
 {{ define "rounds_now" }}
 {{ if or .Rounds .Events }}
 <section class="card md-section" id="rounds" aria-labelledby="h-rounds">
   {{ if .Emergencies }}
   <h2 class="rd-em-h">Emergency? Tap once for what to do</h2>
-  <p class="rd-hint"><b>Fire or smell of gas: leave the building first, then tap or call 911.</b></p>
+  <p class="rd-911"><b>{{ template "not_help" }}</b></p>
+  <p class="rd-hint">Fire or smell of gas: leave the building first.</p>
   <div class="rd-em">{{ $tok := .ReportToken }}{{ range $i, $e := .Emergencies }}
     <form method="POST" action="/rounds/report"><input type="hidden" name="token" value="{{ $tok }}{{ $i }}"><input type="hidden" name="event" value="{{ $e.Value }}"><button class="btn rd-em-b" type="submit">{{ $e.Label }}</button></form>{{ end }}
   </div>
@@ -51,7 +55,8 @@
     <summary>Report something that just happened</summary>
     <form class="rd-form" method="POST" action="/rounds/report">
       <input type="hidden" name="token" value="{{ .ReportToken }}">
-      <p class="rd-hint">In an emergency, get safe and call 911 first. Leave out the name of anyone sick, hurt or suspected.</p>
+      <p class="rd-911"><b>{{ template "not_help" }}</b></p>
+      <p class="rd-hint">Leave out the name of anyone sick, hurt or suspected.</p>
       <label>What is it?
         <select name="event" required><option value="">Choose one</option>{{ range .Events }}<option value="{{ .Value }}">{{ .Label }}</option>{{ end }}</select>
       </label>

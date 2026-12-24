@@ -24,12 +24,13 @@ Tracking: #1405. Work that comes back by the clock, the shift or an event, with 
 - **Repairs are ordinary tasks**, named after the problem, unassigned, checked by a manager. Each report opens its own unless the person says it is one already open.
 - **Checking:** an admin cannot approve their own round; an owner can, since they may be the only manager.
 - **Not possible is an answer.** Instead of a reading or photo, a person can say why there is none. It is saved without a value, flagged, and a critical one is emailed to managers.
-- **Emergencies need one tap** and open the steps at once. Managers are emailed at once about every critical event reported, without what the person wrote. The same page used again later reports a new event.
+- **Emergencies need one tap** and open the steps at once. Managers are emailed at once about the events in `routines.Emergencies`, a fixed list, without what the person wrote. The email starts by saying that it is not a call for help and to call 911 first; so do the buttons and the steps. Deliveries, broken equipment and other critical work are emailed only when late. Several in one minute go in one email, the most serious in the subject.
+- **One emergency, one report.** The same person reporting the same kind again within 10 minutes, for example after a reload, joins the first while it is open. If they wrote something different both times, or somebody else reports it, it is a new one.
 - **Closed reports are private.** What someone reported is then read only by them, whoever recorded it, and owners and admins. Every emergency starts with people, never with stock or a photo.
 - **Why it exists is always shown:** a law applies, a safety standard, protects people, or recommended. "Law applies" can cover only the limit; the source and "confirm" text say when how often is our advice. Only the owner can turn off one of the first three, and only after confirming.
 - **Weakening counts as turning off.** `Loosens` compares an edit with what was there: rarer, at another time, slower, lower priority, another job, one named person, a dropped or moved step or reading. An admin cannot do that to a required routine; an owner must be sure. The Routines page lists what the store lacks or made weaker.
 - **Pausing or removing** calls off rounds not due yet. Reports from people and work sent back stay open.
-- **Alerts:** late or out-of-range critical rounds are emailed to owners and admins, at most one email an hour per business, to those with task emails on.
+- **Alerts:** late or out-of-range critical rounds are emailed to owners and admins, at most one email an hour per business, to those with task emails on. An email that reached nobody goes back in the queue and is tried after 1, 2 and then every 5 minutes; when only some failed, just those are sent again, up to 8 tries in about half an hour. That second list is in memory, so a restart loses it. One email may take 20 seconds. The Routines page warns when every owner and admin has task emails off.
 
 - **Daily summary:** from 7 AM local time, owners and admins with task emails on get yesterday's numbers once: what a rule or safety needed and was not done, what was out of limits, and repairs. It names nobody.
 
@@ -43,14 +44,14 @@ An owner says where the store is and what it has (`Features` in `internal/routin
 
 The owner picks one person, two or more, or closed. `internal/routines/staffing` holds what each answer changes. Recommended work moves; nothing a rule or safety asks for is loosened.
 
-- **One, alone:** no work outside, in the kitchen, or away from the counter. Cleaning, stocking and bins move to the afternoon. The clerk checks in every 2 hours, and a missed check-in is emailed. A cook closes the kitchen.
+- **One, alone:** no work outside, in the kitchen, or away from the counter. Cleaning, stocking and bins move to the afternoon. The clerk checks in every 2 hours, and a missed check-in is emailed. A cook closes the kitchen: during the night shift kitchen work shows only to people whose job title has Kitchen, Cook or Chef in it, even when it is late. Managers are emailed about late critical kitchen work. If the kitchen closes after the night shift starts, the owner must confirm that a cook stays; another closing time asks again, and more than 2 hours into the night is refused.
 - **Two or more:** the usual night work, one person always at the counter.
 
 - **Closed:** night rounds are dropped and the rest fall in the day.
 
 Changing the answer changes nothing by itself: the set must be prepared again before it can be turned on. That moves what still reads as prepared and leaves the owner's own changes. What the new answer has no use for is removed, and comes back as a draft if the old answer does. `Alone` then checks the result, and one person alone cannot be left with work away from the counter or an open kitchen. The same check stops later edits, new hours and turning a routine back on. It cannot see that an imported routine takes someone away from the counter. A missed check-in is emailed at once, outside the hourly limit. Email is only a backup: the person on call watches the time.
 
-The times in the one-person plan suit a night from 22:00 to 06:00. Change them for other hours.
+The night is the shift that covers 3 in the morning. The check-ins (`every 2 hours night`) and the handover to the night clerk (`daily at 30 minutes before night`) follow the shift times, and check-ins that leave part of the night out are refused. The other times in the one-person plan suit a night from 22:00 to 06:00. For a longer night the page lists what to move.
 
 ## Can the crew do it?
 
@@ -64,7 +65,7 @@ Rules used, checked 23 Dec 2026: FDA Food Code (165°F poultry, 135°F hot, 41°
 
 ## Rolling back
 
-Tell the stores first: with an older app their routines and emergency steps are gone from the screen. The migration only adds columns, so the app before it runs on the new schema. Undoing the migration loses why each routine is required; preparing the set again restores it.
+Tell the stores first: with an older app their routines and emergency steps are gone from the screen. The migrations only add columns, so the app before it runs on the new schema. Undoing the migration loses why each routine is required; preparing the set again restores it.
 
 ## Not built yet
 

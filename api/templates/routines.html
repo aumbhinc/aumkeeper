@@ -39,7 +39,7 @@
     <form class="rd-form" method="POST" action="/routines/{{ .ID }}/edit">
       <label>What to do<input type="text" name="title" value="{{ .Title }}" maxlength="120" required></label>
       <label>How often<input type="text" name="how_often" value="{{ .HowOften }}" maxlength="120" required autocapitalize="none">
-        <span class="rd-hint">For example: every 30 minutes 06:00-22:00, every 2 hours kitchen, shift start, shift end, daily at 05:30, weekly on mon,thu at 10:00, monthly on day 1, quarterly on day 1, on delivery</span></label>
+        <span class="rd-hint">For example: every 30 minutes 06:00-22:00, every 2 hours kitchen, every 2 hours night, shift start, shift end, daily at 05:30, daily at 30 minutes before night, weekly on mon,thu at 10:00, monthly on day 1, quarterly on day 1, on delivery</span></label>
       <div class="rt-two">
         <label>Minutes allowed to finish<input type="number" name="due_minutes" value="{{ .DueMinutes }}" min="1" max="86400" required></label>
         <label>Priority<select name="priority">{{ $p := .Priority }}{{ range $v.Priorities }}<option value="{{ . }}"{{ if eq . $p }} selected{{ end }}>{{ . }}</option>{{ end }}</select></label>
@@ -63,6 +63,7 @@
     <div class="rt-acts"><a class="btn" href="/routines/report">Shift handover and summaries</a><a class="btn" href="/routines/workload">Can your crew do it?</a></div>
   </section>
 
+  {{ if .NoEmails }}<div class="alert alert-error" role="alert"><b>Nobody will get an email about an emergency.</b> Every owner and admin has task emails off, and emergency emails go out with those. The same goes for a missed night check-in and late critical work. <a href="/notifications">Turn task emails on</a></div>{{ end }}
   <section class="card rd-sec" id="times">
     <h2>Your times</h2>
     <form class="rd-form" method="POST" action="/routines/settings">
@@ -72,6 +73,9 @@
         <label>Kitchen closes<input type="text" name="close" value="{{ .Close }}" placeholder="22:00" autocomplete="off"></label>
       </div>
       <p class="rd-hint">Leave both empty if you have no kitchen. The same time in both means it never closes.</p>
+      {{ if .Cook }}{{ if .IsOwner }}<label class="rd-check"><input type="checkbox" name="cook" value="1"{{ if .CookConfirmed }} checked{{ end }}> A cook stays until the kitchen is closed and clean</label>
+      <p class="rd-hint">One person works alone at night and the kitchen closes after the night shift starts. The clerk never gets kitchen work, so a cook has to finish it. If nobody does, managers are emailed about what is critical.</p>
+      {{ else }}<p class="rd-hint">The kitchen closes after the night shift starts, and one person works alone at night. {{ if .CookConfirmed }}The owner confirmed that a cook stays until it is closed.{{ else }}The owner has to confirm here that a cook stays until it is closed.{{ end }}</p>{{ end }}{{ end }}
       <button class="btn btn-primary" type="submit">Save times</button>
     </form>
   </section>
@@ -81,7 +85,7 @@
       <summary><h2 style="margin:0">Your store</h2></summary>
       <form class="rd-form" method="POST" action="/routines/site">
         <label>Where is it?<select name="place"><option value="">My state is not listed yet</option>{{ range .Places }}<option value="{{ .Value }}"{{ if .On }} selected{{ end }}>{{ .Label }}</option>{{ end }}</select><span class="rd-hint">Inside or outside city limits matters: alcohol rules differ. If yours is not listed you get the federal rules only, so ask your state and city what else applies.</span></label>
-        <label>Who works at night?<select name="night" required><option value="">Choose one</option>{{ range .Nights }}<option value="{{ .Value }}"{{ if .On }} selected{{ end }}>{{ .Label }}</option>{{ end }}</select><span class="rd-hint">One person alone gets no work outside, in the kitchen or away from the counter at night, and checks in every 2 hours.</span></label>
+        <label>Who works at night?<select name="night" required><option value="">Choose one</option>{{ range .Nights }}<option value="{{ .Value }}"{{ if .On }} selected{{ end }}>{{ .Label }}</option>{{ end }}</select><span class="rd-hint">One person alone gets no work outside, in the kitchen or away from the counter at night, and checks in every 2 hours. Kitchen work at night shows only to people whose job title has Kitchen, Cook or Chef in it.</span></label>
         <fieldset style="border:0;padding:0;margin:0"><legend style="font-weight:600">What does it have?</legend>
           <div class="rt-two" style="gap:0 12px">{{ range .Features }}<label class="rd-check"><input type="checkbox" name="has" value="{{ .Value }}"{{ if .On }} checked{{ end }}> {{ .Label }}</label>{{ end }}</div></fieldset>
         <button class="btn btn-primary" type="submit">Save store</button>

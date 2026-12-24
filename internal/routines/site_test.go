@@ -448,3 +448,50 @@ func TestNightCrews(t *testing.T) {
 		t.Errorf("one person at night can't do %s at %s: %s", c.Key, c.At.In(chicago), c.Why)
 	}
 }
+
+// The night follows the shift times, and check-ins leave no part of it out.
+func TestNightFollowsTheShifts(t *testing.T) {
+	in := func(cadence string, shifts ...int) []string {
+		x := Template{Key: CheckIn, Title: "Check in", Role: AnyoneOnShift, Cadence: cadence, DueMinutes: 15}
+		return Alone([]Template{x}, Settings{ShiftStarts: shifts}, chicago)
+	}
+	for _, shifts := range [][]int{{360, 840, 1320}, {420, 1140}, {0, 480, 960}, {480}, {300, 1380}} {
+		if bad := in("every 2 hours night", shifts...); len(bad) != 0 {
+			t.Errorf("shifts %v: %v", shifts, bad)
+		}
+		night := Settings{ShiftStarts: shifts}.NightShift()
+		c := cadence(t, "daily at 30 minutes before night")
+		at := c.Next(local(t, "2026-12-01 00:00"), 1, chicago, Settings{ShiftStarts: shifts})[0].In(chicago)
+		if got := at.Hour()*60 + at.Minute(); got != (night.From+24*60-30)%(24*60) {
+			t.Errorf("shifts %v: the night is set up at %s", shifts, at.Format("15:04"))
+		}
+	}
+	for cad, ok := range map[string]bool{"every 2 hours 23:00-06:00": false, "every 2 hours 19:00-07:00": true, "every 1 hours": true, "every 12 hours 20:00-22:00": false, "daily at 02:00": false, "every 1 hours 19:00-05:00": false} {
+		if bad := in(cad, 420, 1140); (len(bad) == 0) != ok {
+			t.Errorf("%s for 19:00 to 07:00: %v", cad, bad)
+		}
+	}
+	for _, s := range []string{"every 2 hours night", "every 1 days at 30 minutes before night"} {
+		if c := cadence(t, s); c.String() != s || c.Missing(Settings{}) != ErrNoShifts {
+			t.Errorf("%q became %q", s, c)
+		}
+	}
+	// A kitchen open all through the night is named even when it closes
+	// after the night does.
+	if len(Alone(nil, Settings{ShiftStarts: []int{360, 840, 1320}, Kitchen: &Window{From: 20 * 60, To: 7 * 60}}, chicago)) == 0 {
+		t.Error("a kitchen open from 20:00 to 07:00 was missed")
+	}
+}
+
+func TestEmergenciesAreReal(t *testing.T) {
+	for _, e := range Emergencies {
+		if !slices.Contains(Events, e) {
+			t.Errorf("%s can't be reported", e)
+		}
+	}
+	for _, e := range []string{"delivery", "cold_delivery", "fuel_delivery", "equipment_failure", "low_stock", "customer_complaint", "inspection_visit"} {
+		if slices.Contains(Emergencies, e) {
+			t.Errorf("%s is not an emergency", e)
+		}
+	}
+}
