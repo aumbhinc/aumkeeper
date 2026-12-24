@@ -90,7 +90,8 @@ func TestPublishAllHoldsBackMixedCategories(t *testing.T) {
 		"<strong>0</strong> online", "<strong>4</strong> ready to publish", "<strong>4</strong> left out: may need an age limit",
 		"<strong>2</strong> left out: in a category where many products have an age limit or look like tobacco, vapor or alcohol (TOB).",
 		`<option value="Snacks">Snacks (3)</option>`, `<option value="TOB">TOB (2), look through it first</option>`)
-	has("confirm all", do(http.MethodGet, list+"?confirm=all", nil).Body.String(),
+	confirmAll := do(http.MethodGet, list+"?confirm=all", nil).Body.String()
+	has("confirm all", confirmAll,
 		"Publish 4 products?", "Yes, publish 4", "None of the 4 needs an age limit.", "<strong>2</strong> left out: in a category where many products have an age limit or look like")
 
 	// The review of what isn't online lists the two with a box that isn't
@@ -103,7 +104,7 @@ func TestPublishAllHoldsBackMixedCategories(t *testing.T) {
 	has("review", waiting, "Not ticked: many products in its category have an age limit or look like tobacco, vapor or alcohol.")
 
 	// Everything: the two unknown brands stay out with their category.
-	rec := do(http.MethodPost, list, url.Values{"action": {"all"}, "confirm": {"yes"}, "checked": {"yes"}})
+	rec := do(http.MethodPost, list, url.Values{"action": {"all"}, "confirm": {"yes"}, "seen": {seenOn(t, confirmAll)}, "checked": {"yes"}})
 	if loc := rec.Header().Get("Location"); rec.Code != http.StatusSeeOther || loc != list+"?added=4&left=1" || online() != "Potato chips,Trail mix,Pretzels,Motor oil" {
 		t.Fatalf("publish all: %d %q, online %q", rec.Code, loc, online())
 	}
@@ -121,13 +122,13 @@ func TestPublishAllHoldsBackMixedCategories(t *testing.T) {
 	if strings.Contains(held, "left out: in a category") {
 		t.Error("the page lists the products it is about to publish as left out")
 	}
-	rec = do(http.MethodPost, list, url.Values{"action": {"category"}, "category": {"TOB"}, "confirm": {"yes"}})
+	rec = do(http.MethodPost, list, url.Values{"action": {"category"}, "category": {"TOB"}, "confirm": {"yes"}, "seen": {seenOn(t, held)}})
 	if loc := rec.Header().Get("Location"); rec.Code != http.StatusSeeOther || loc != list+"?category=TOB&confirm=category&tick=1#age-check" || online() != "Potato chips,Trail mix,Pretzels,Motor oil" {
 		t.Fatalf("held category without the tick: %d %q, online %q", rec.Code, loc, online())
 	}
 	// By name and with the tick it is the owner's decision. The three the
 	// look knows still stay out.
-	rec = do(http.MethodPost, list, url.Values{"action": {"category"}, "category": {"TOB"}, "confirm": {"yes"}, "checked": {"yes"}})
+	rec = do(http.MethodPost, list, url.Values{"action": {"category"}, "category": {"TOB"}, "confirm": {"yes"}, "seen": {seenOn(t, held)}, "checked": {"yes"}})
 	if loc := rec.Header().Get("Location"); rec.Code != http.StatusSeeOther || loc != list+"?added=2&left=1" || online() != "Pyramid Red 100,Doral Gold 100,Potato chips,Trail mix,Pretzels,Motor oil" {
 		t.Fatalf("publish the held category by name: %d %q, online %q", rec.Code, loc, online())
 	}
@@ -149,7 +150,9 @@ func TestPublishAllHoldsBackMixedCategories(t *testing.T) {
 	if strings.Contains(page, "may need an age limit") {
 		t.Fatal("a look-alike is still counted, so this doesn't test the held category alone")
 	}
-	rec = do(http.MethodPost, list, url.Values{"action": {"category"}, "category": {"TOB"}, "confirm": {"yes"}})
+	last := do(http.MethodGet, list+"?confirm=category&category=TOB", nil).Body.String()
+	has("its confirmation", last, "Publish 1 product?", "3 products in this category have an age limit or look like tobacco, vapor or alcohol.", "I've looked. It doesn't need an age limit.")
+	rec = do(http.MethodPost, list, url.Values{"action": {"category"}, "category": {"TOB"}, "confirm": {"yes"}, "seen": {seenOn(t, last)}})
 	if loc := rec.Header().Get("Location"); rec.Code != http.StatusSeeOther || loc != list+"?category=TOB&confirm=category&tick=1#age-check" {
 		t.Fatalf("a held category whose look-alikes are all online, without the tick: %d %q", rec.Code, loc)
 	}

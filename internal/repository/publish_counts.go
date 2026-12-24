@@ -3,10 +3,32 @@ package repository
 import (
 	"context"
 	"sort"
+	"strconv"
 	"strings"
 
 	"aumkeeper/internal/domain"
 )
+
+// readySet fingerprints a set of products by their IDs, in any order. The
+// confirmation page carries it, and the step it confirms is refused when
+// the set has changed since: the owner agreed to what the page listed, not
+// to what an import added a minute later (#1639).
+type readySet struct {
+	n   int
+	sum uint64
+}
+
+func (s *readySet) add(id int64) {
+	x := uint64(id) + 0x9e3779b97f4a7c15
+	x = (x ^ (x >> 30)) * 0xbf58476d1ce4e5b9
+	x = (x ^ (x >> 27)) * 0x94d049bb133111eb
+	s.n++
+	s.sum += x ^ (x >> 31)
+}
+
+func (s readySet) String() string {
+	return strconv.Itoa(s.n) + "-" + strconv.FormatUint(s.sum, 16)
+}
 
 // PublishCounts says where every active product stands with the online
 // store (#1639). Online, Ready and the four reasons in LeftOut never
@@ -14,8 +36,10 @@ import (
 type PublishCounts struct {
 	Online int
 	// Ready would go online with PublishCatalog. ReadyNoStock of them have
-	// no stock, so customers would see them as sold out.
+	// no stock, so customers would see them as sold out. Seen fingerprints
+	// exactly those products.
 	Ready, ReadyNoStock int
+	Seen                string
 	// Why the others would be left out.
 	AgeLimit int // the owner set a minimum age
 	Looks    int // no age limit, but looks like tobacco, vapor or alcohol
@@ -35,6 +59,7 @@ type PublishCounts struct {
 type PublishCategoryCount struct {
 	Name           string // "" for products without a category
 	Ready, NoStock int
+	Seen           string // fingerprint of the Ready products
 	// Held: PublishCatalog leaves this category out. Restricted is how many
 	// of its products have an age limit or look age-restricted.
 	Held       bool
@@ -45,12 +70,12 @@ type PublishCategoryCount struct {
 // out.
 func (c PublishCounts) LeftOut() int { return c.AgeLimit + c.Looks + c.NoPrice + c.HeldCategory }
 
-// NeedsAgeCheck says whether the catalog holds anything age-restricted or
-// that looks it. The look goes by names and misses brands it doesn't know,
-// so the owner of such a catalog says they have looked before a bulk step.
-// A held category counts too: the products that hold it back may all be
-// online already.
-func (c PublishCounts) NeedsAgeCheck() bool { return c.AgeLimit+c.Looks+c.HeldCategory > 0 }
+// SeesAgeRestricted says whether the catalog shows anything age-restricted
+// or that looks it, a held category included: the products that hold it
+// back may all be online already. It only chooses the words on the
+// confirmation. The owner's tick is asked either way, because a catalog in
+// which the look recognizes nothing may still be all lesser-known brands.
+func (c PublishCounts) SeesAgeRestricted() bool { return c.AgeLimit+c.Looks+c.HeldCategory > 0 }
 
 // Besides is the counts as they read on the confirmation for one category:
 // a held category the owner is about to publish by name is no longer among
@@ -90,7 +115,7 @@ func (c PublishCounts) Category(name string) PublishCategoryCount {
 			return k
 		}
 	}
-	return PublishCategoryCount{Name: name}
+	return PublishCategoryCount{Name: name, Seen: readySet{}.String()}
 }
 
 // CountPublishing counts a workspace's catalog by the same rules as
@@ -98,7 +123,7 @@ func (c PublishCounts) Category(name string) PublishCategoryCount {
 func CountPublishing(ctx context.Context, db CommerceDB, workspaceID int) (PublishCounts, error) {
 	var c PublishCounts
 	rows, err := db.Query(ctx, `
-		SELECT name, category, brand, status = 'active', online_published, min_age IS NOT NULL,
+		SELECT id, name, category, brand, status = 'active', online_published, min_age IS NOT NULL,
 		COALESCE(NULLIF(online_price,0), price) > 0, stock_quantity > 0
 		FROM products WHERE workspace_id=$1 AND status IN ('active','draft','inactive')
 	`, workspaceID)
@@ -107,6 +132,7 @@ func CountPublishing(ctx context.Context, db CommerceDB, workspaceID int) (Publi
 	}
 	defer rows.Close()
 	type product struct {
+		id                                           int64
 		category                                     string
 		active, online, aged, looks, priced, stocked bool
 	}
@@ -116,7 +142,7 @@ func CountPublishing(ctx context.Context, db CommerceDB, workspaceID int) (Publi
 	for rows.Next() {
 		var name, brand string
 		var p product
-		if err := rows.Scan(&name, &p.category, &brand, &p.active, &p.online, &p.aged, &p.priced, &p.stocked); err != nil {
+		if err := rows.Scan(&p.id, &name, &p.category, &brand, &p.active, &p.online, &p.aged, &p.priced, &p.stocked); err != nil {
 			return PublishCounts{}, err
 		}
 		if p.active {
@@ -129,6 +155,8 @@ func CountPublishing(ctx context.Context, db CommerceDB, workspaceID int) (Publi
 		return PublishCounts{}, err
 	}
 	byName := map[string]*PublishCategoryCount{}
+	sets := map[string]*readySet{}
+	var ready readySet
 	for _, p := range all {
 		switch {
 		case !p.active:
@@ -146,8 +174,10 @@ func CountPublishing(ctx context.Context, db CommerceDB, workspaceID int) (Publi
 			if k == nil {
 				k = &PublishCategoryCount{Name: p.category, Held: tally.Held(p.category), Restricted: tally.Restricted(p.category)}
 				byName[p.category] = k
+				sets[p.category] = &readySet{}
 			}
 			k.Ready++
+			sets[p.category].add(p.id)
 			if !p.stocked {
 				k.NoStock++
 			}
@@ -155,13 +185,16 @@ func CountPublishing(ctx context.Context, db CommerceDB, workspaceID int) (Publi
 				c.HeldCategory++
 			} else {
 				c.Ready++
+				ready.add(p.id)
 				if !p.stocked {
 					c.ReadyNoStock++
 				}
 			}
 		}
 	}
-	for _, k := range byName {
+	c.Seen = ready.String()
+	for name, k := range byName {
+		k.Seen = sets[name].String()
 		c.Categories = append(c.Categories, *k)
 	}
 	sort.Slice(c.Categories, func(i, j int) bool { return c.Categories[i].Name < c.Categories[j].Name })

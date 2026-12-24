@@ -364,7 +364,8 @@ func TestCatalogReviewByProductSource(t *testing.T) {
 	if rec.Code != http.StatusBadRequest {
 		t.Errorf("another business saving our product: status %d, want 400", rec.Code)
 	}
-	rec = s.other.do(http.MethodPost, "/online-store/products", url.Values{"action": {"all"}, "confirm": {"yes"}})
+	rec = s.other.do(http.MethodPost, "/online-store/products", url.Values{"action": {"all"}, "confirm": {"yes"},
+		"seen": {seenOn(t, s.other.page("/online-store/products?confirm=all"))}, "checked": {"yes"}})
 	if loc := rec.Header().Get("Location"); rec.Code != http.StatusSeeOther || loc != "/online-store/products?added=2" {
 		t.Errorf("another business selling all: %d %q, want 303 to ?added=2 (its own two)", rec.Code, loc)
 	}
@@ -393,7 +394,8 @@ func TestCatalogReviewByProductSource(t *testing.T) {
 	// unpriced ones and the two already online stay exactly as they were.
 	teaNow := snap(id["Manual tea"])
 	keep = snap(id["Live jam"], id["Live card"], id["Manual gift card"], id["Imported poster"])
-	rec = s.owner.do(http.MethodPost, "/online-store/products", url.Values{"action": {"all"}, "confirm": {"yes"}})
+	rec = s.owner.do(http.MethodPost, "/online-store/products", url.Values{"action": {"all"}, "confirm": {"yes"},
+		"seen": {seenOn(t, s.owner.page("/online-store/products?confirm=all"))}, "checked": {"yes"}})
 	if loc := rec.Header().Get("Location"); rec.Code != http.StatusSeeOther || loc != "/online-store/products?added=2" {
 		t.Fatalf("sell all online: %d %q, want 303 to ?added=2", rec.Code, loc)
 	}

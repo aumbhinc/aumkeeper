@@ -60,7 +60,22 @@ func TestSellWholeCatalog(t *testing.T) {
 		return
 	}
 
-	rec := do(http.MethodPost, url.Values{"action": {"all"}, "confirm": {"yes"}})
+	// An ordinary catalog is asked for the tick too: the look recognizing
+	// nothing doesn't prove there is nothing to recognize (#1639).
+	confirm := httptest.NewRecorder()
+	h.ServeHTTP(confirm, httptest.NewRequest(http.MethodGet, "/online-store/products?confirm=all", nil))
+	if body := confirm.Body.String(); !strings.Contains(body, "We found nothing here that looks like tobacco, vapor or alcohol.") || !strings.Contains(body, `name="checked" value="yes" required`) {
+		t.Fatal("the confirmation should say the look found nothing, and still ask for the tick")
+	}
+	seen := seenOn(t, confirm.Body.String())
+	rec := do(http.MethodPost, url.Values{"action": {"all"}, "confirm": {"yes"}, "seen": {seen}})
+	if rec.Code != http.StatusSeeOther || rec.Header().Get("Location") != "/online-store/products?confirm=all&tick=1#age-check" {
+		t.Fatalf("sell all without the tick: status %d, %q", rec.Code, rec.Header().Get("Location"))
+	}
+	if names, _ := online(); names != "" {
+		t.Fatalf("online without the tick: %q", names)
+	}
+	rec = do(http.MethodPost, url.Values{"action": {"all"}, "confirm": {"yes"}, "seen": {seen}, "checked": {"yes"}})
 	if rec.Code != http.StatusSeeOther || rec.Header().Get("Location") != "/online-store/products?added=1" {
 		t.Fatalf("sell all: status %d, %q", rec.Code, rec.Header().Get("Location"))
 	}

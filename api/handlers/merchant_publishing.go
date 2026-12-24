@@ -72,14 +72,21 @@ func showPublishConfirm(w http.ResponseWriter, r *http.Request, db repository.Co
 		// Restricted of its products are age-restricted or look it.
 		Held       bool
 		Restricted int
-		// NeedCheck asks the owner to tick that they have looked through
-		// the products. Unticked: the form came back without that tick.
-		NeedCheck, Unticked bool
+		// Sees: the catalog shows something age-restricted or that looks
+		// it, which chooses the words beside the owner's tick. Unticked:
+		// the form came back without that tick.
+		Sees, Unticked bool
+		// Seen fingerprints the products this page lists as ready. The
+		// form sends it back, and the step is refused when the products
+		// have changed since. Changed: that is why the owner is here again.
+		Seen    string
+		Changed bool
 	}{Account: accountBar(acct), Counts: counts, Step: step, Ready: counts.Ready, NoStock: counts.ReadyNoStock,
-		NeedCheck: counts.NeedsAgeCheck(), Unticked: r.URL.Query().Get("tick") == "1"}
+		Sees: counts.SeesAgeRestricted(), Unticked: r.URL.Query().Get("tick") == "1",
+		Seen: counts.Seen, Changed: r.URL.Query().Get("changed") == "1"}
 	if step == "category" {
 		c := counts.Category(r.URL.Query().Get("category"))
-		view.Category, view.Ready, view.NoStock, view.Held, view.Restricted = c.Name, c.Ready, c.NoStock, c.Held, c.Restricted
+		view.Category, view.Ready, view.NoStock, view.Held, view.Restricted, view.Seen = c.Name, c.Ready, c.NoStock, c.Held, c.Restricted, c.Seen
 		// What this step publishes is not also listed as left out.
 		view.Counts = counts.Besides(c.Name)
 	}
@@ -144,24 +151,34 @@ func NewPublishingHandler(db repository.CommerceDB) http.Handler {
 					http.Redirect(w, r, "/online-store/products?"+back.Encode(), http.StatusSeeOther)
 					return
 				}
+				// The owner agreed to the products the page listed. If an
+				// import or an edit has changed them since, they see the
+				// numbers again instead of publishing what they never saw.
+				counts, err := repository.CountPublishing(r.Context(), db, ws)
+				if err != nil {
+					log.Printf("❌ publishing counts workspace=%d: %v", ws, err)
+					publishProblem(w, r, "retry", 0)
+					return
+				}
+				seen := counts.Seen
+				if action == "category" {
+					seen = counts.Category(category).Seen
+				}
+				if r.PostForm.Get("seen") != seen {
+					back.Set("changed", "1")
+					http.Redirect(w, r, "/online-store/products?"+back.Encode(), http.StatusSeeOther)
+					return
+				}
 				// The age look goes by names and misses brands it doesn't
-				// know. A catalog that holds tobacco, vapor or alcohol is
-				// published in bulk only after the owner says they looked.
+				// know, so it can recognize nothing in a catalog of nothing
+				// but lesser-known cigarettes. A bulk step always needs the
+				// owner's word that they looked.
 				if r.PostForm.Get("checked") != "yes" {
-					counts, err := repository.CountPublishing(r.Context(), db, ws)
-					if err != nil {
-						log.Printf("❌ publishing counts workspace=%d: %v", ws, err)
-						publishProblem(w, r, "retry", 0)
-						return
-					}
-					if counts.NeedsAgeCheck() {
-						back.Set("tick", "1")
-						http.Redirect(w, r, "/online-store/products?"+back.Encode()+"#age-check", http.StatusSeeOther)
-						return
-					}
+					back.Set("tick", "1")
+					http.Redirect(w, r, "/online-store/products?"+back.Encode()+"#age-check", http.StatusSeeOther)
+					return
 				}
 				var done repository.BulkPublish
-				var err error
 				if action == "category" {
 					done, err = repository.PublishCategory(r.Context(), db, ws, category)
 				} else {
@@ -172,7 +189,9 @@ func NewPublishingHandler(db repository.CommerceDB) http.Handler {
 					publishProblem(w, r, "retry", 0)
 					return
 				}
-				log.Printf("✅ published online workspace=%d by=%s added=%d left_out=%d held=%d", ws, action, done.Added, done.LeftOut, done.Held)
+				// The owner's tick is part of the record: who published, and
+				// that they said they had looked.
+				log.Printf("✅ published online workspace=%d user=%d step=%s added=%d left_out=%d held=%d looked=yes", ws, acct.User.ID, action, done.Added, done.LeftOut, done.Held)
 				http.Redirect(w, r, "/online-store/products?added="+strconv.FormatInt(done.Added, 10)+leftOutQuery(done.LeftOut), http.StatusSeeOther)
 				return
 			}
