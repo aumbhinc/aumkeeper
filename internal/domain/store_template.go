@@ -20,8 +20,8 @@ var StoreTemplates = []StoreTemplate{
 		accent: "forest", scale: "compact", sections: SectionOrder("categories", "hero", "products", "pickup"), button: "Shop now"},
 	{Name: "retail", Label: "Retail shop", About: "Plum, with your banner, then categories and products.",
 		accent: "plum", sections: SectionOrder("hero", "categories", "products", "pickup"), button: "Shop now"},
-	{Name: "services", Label: "Services", About: "Teal and larger text, with your details before the list and no search box.",
-		accent: "teal", scale: "large", sections: SectionOrder("hero", "pickup", "products"), button: "See our services"},
+	{Name: "services", Label: "Services", About: "Teal and larger text, with your details before the list.",
+		accent: "teal", scale: "large", sections: SectionOrder("hero", "pickup", "categories", "products"), button: "See our services"},
 }
 
 // ApplyTemplate returns the theme with the named template's colour, text

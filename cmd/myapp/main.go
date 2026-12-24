@@ -444,6 +444,7 @@ func buildRoutesWithMailer(renderer *render.Renderer, pool *pgxpool.Pool, mailer
 		)
 	}
 
+	offerCountries(os.Getenv("OFFER_COUNTRIES"))
 	baseURL := os.Getenv("BASE_URL")
 	devMode := os.Getenv("APP_ENV") == "development"
 	shopHosts := newStorefrontHosts(baseURL, os.Getenv("STOREFRONT_BASE_DOMAIN"), devMode)
@@ -785,7 +786,7 @@ func buildRoutesWithMailer(renderer *render.Renderer, pool *pgxpool.Pool, mailer
 		goOnlinePage := protect(goOnline)
 		goOnlinePhotos := handlers.NewRateLimiter(10, time.Minute).WithStore(rateStore, "go-online")
 		mux.Handle("GET "+handlers.GoOnlinePhotoPath, goOnlinePage)
-		mux.Handle("POST "+handlers.GoOnlinePhotoPath, protect(httpsec.RateLimit(goOnlinePhotos, time.Minute, handlers.WithIdempotencyKey(goOnline))))
+		mux.Handle("POST "+handlers.GoOnlinePhotoPath, protect(handlers.LimitPhotos(goOnlinePhotos, handlers.WithIdempotencyKey(goOnline))))
 		mux.Handle("GET "+handlers.GoOnlineReviewPath, goOnlinePage)
 		mux.Handle("POST "+handlers.GoOnlineReviewPath, goOnlinePage)
 		mux.Handle("GET "+handlers.GoOnlineLivePath, goOnlinePage)
