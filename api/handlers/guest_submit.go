@@ -97,6 +97,21 @@ func NewGuestSubmitHandler(db guestSubmitDB, key []byte, enabled bool, mailer ma
 			renderCheckout(w, status, view)
 		}
 		q, err := verifyCheckoutQuote(key, r.PostForm.Get("quote"), store.WorkspaceID, slug, time.Now())
+		if errors.Is(err, errCheckoutExpired) {
+			// A retry long after a lost answer: this page may have placed
+			// its order already, so look before asking for it again (#1513).
+			placed, lookupErr := repository.GuestOrderPlaced(r.Context(), db, store.WorkspaceID, q.Token)
+			if lookupErr != nil {
+				log.Printf("guest checkout: look up expired checkout: %v", lookupErr)
+				renderShopMessage(w, http.StatusServiceUnavailable, "We couldn't check your order", "Your order may already be placed. Check your email for a confirmation, or contact the store before you order again. "+store.ContactEmail, "/shop/"+store.Slug, "Back to the store")
+				return
+			}
+			if placed {
+				setCartCookie(w, r, store.Slug, "", -1)
+				renderOrderPlaced(w, http.StatusConflict, orderPlacedView{Store: store, Repeat: true})
+				return
+			}
+		}
 		if err != nil {
 			again(http.StatusBadRequest, nil, "This checkout page expired, so we checked your order again. Review the total and place your order again.")
 			return

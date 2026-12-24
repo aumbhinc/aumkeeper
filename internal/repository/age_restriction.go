@@ -109,7 +109,9 @@ func ageRestrictedViolation(err error) error {
 
 // SetProductMinAgeLogged is SetProductMinAge for the product page (#1166):
 // in the same statement it writes summary to the product's history, naming
-// by. pgx.ErrNoRows when the product isn't in the workspace.
+// by. pgx.ErrNoRows when the product isn't in the workspace. The workspace
+// is locked before the product, as a sale does (see shareWorkspace): the
+// UPDATE can only match, and so lock, the product once ws has its row.
 func SetProductMinAgeLogged(ctx context.Context, db CommerceDB, workspaceID, productID int, minAge *int, by domain.User, summary string) error {
 	if workspaceID <= 0 || productID <= 0 {
 		return ErrNotFound
@@ -123,11 +125,13 @@ func SetProductMinAgeLogged(ctx context.Context, db CommerceDB, workspaceID, pro
 	}
 	var id int
 	err := db.QueryRow(ctx, `
-		WITH changed AS (
+		WITH ws AS MATERIALIZED (
+			SELECT id FROM workspaces WHERE id = $1 FOR KEY SHARE
+		), changed AS (
 			UPDATE products SET min_age = $3::smallint,
 			online_published = online_published AND $3::smallint IS NULL,
 			updated_at = now()
-			WHERE workspace_id = $1 AND id = $2
+			WHERE workspace_id = (SELECT id FROM ws) AND id = $2
 			RETURNING id
 		), logged AS (
 			INSERT INTO product_events (workspace_id, product_id, summary, user_id, user_email)
