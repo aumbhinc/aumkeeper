@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"time"
 
 	"aumkeeper/internal/domain"
 
@@ -238,6 +239,11 @@ func (r *staffRepository) Update(ctx context.Context, s domain.Staff) (domain.St
 		return domain.Staff{}, err
 	}
 	defer tx.Rollback(ctx)
+	// The version the form was opened with: a save since then wins (#1545).
+	var opened *time.Time
+	if !s.UpdatedAt.IsZero() {
+		opened = &s.UpdatedAt
+	}
 	row := tx.QueryRow(ctx, `
 		UPDATE staff SET
 			first_name = $3, middle_name = $4, last_name = $5, job_role = $6,
@@ -245,16 +251,26 @@ func (r *staffRepository) Update(ctx context.Context, s domain.Staff) (domain.St
 			state = $11, zip_code = $12, dependents_claimed = $13, wage = $14,
 			payment_frequency = $15, notes = $16, status = $17,
 			updated_at = NOW()
-		WHERE workspace_id = $1 AND id = $2
+		WHERE workspace_id = $1 AND id = $2 AND ($18::timestamptz IS NULL OR updated_at = $18)
 		RETURNING `+staffColumns,
 		s.WorkspaceID, s.ID,
 		s.FirstName, nullIfEmpty(s.MiddleName), s.LastName, s.Role,
 		s.Email, nullIfEmpty(s.PhoneNumber), nullIfEmpty(s.Street), nullIfEmpty(s.City),
 		nullIfEmpty(s.State), nullIfEmpty(s.ZipCode), s.DependentClaims, s.Wage,
-		nullIfEmpty(s.PaymentFrequency), nullIfEmpty(s.Comments), s.Status,
+		nullIfEmpty(s.PaymentFrequency), nullIfEmpty(s.Comments), s.Status, opened,
 	)
 	updated, err := scanStaff(row)
 	if errors.Is(err, pgx.ErrNoRows) {
+		if opened != nil {
+			var exists bool
+			if err := tx.QueryRow(ctx, `SELECT EXISTS (SELECT 1 FROM staff WHERE workspace_id = $1 AND id = $2)`,
+				s.WorkspaceID, s.ID).Scan(&exists); err != nil {
+				return domain.Staff{}, fmt.Errorf("update staff: %w", err)
+			}
+			if exists {
+				return domain.Staff{}, ErrEditConflict
+			}
+		}
 		return domain.Staff{}, ErrNotFound
 	}
 	if err != nil {

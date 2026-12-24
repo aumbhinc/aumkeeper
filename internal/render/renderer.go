@@ -27,6 +27,9 @@ type FormData struct {
 	PaymentFrequency string
 	Comments         string
 	Status           string
+	// Version is when the staff member was last saved, as the form was
+	// opened, so a stale save is refused (#1545). Empty when adding.
+	Version string
 }
 
 // StaffFormView is the add / edit staff page's extra state.
@@ -1289,6 +1292,9 @@ type CustomerForm struct {
 	// admins, who choose it.
 	PriceLevel  string
 	CanSetLevel bool
+	// Version is when the customer was last saved, as the form was opened,
+	// so a stale save is refused (#1545). Empty when adding.
+	Version string
 }
 
 // TeamView is everything the team and invitation pages render.
