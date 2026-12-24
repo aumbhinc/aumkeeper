@@ -9,6 +9,7 @@ import (
 	"strings"
 
 	"aumkeeper/internal/domain"
+	"aumkeeper/internal/httpsec"
 	"aumkeeper/internal/repository"
 
 	"github.com/jackc/pgx/v5/pgxpool"
@@ -29,7 +30,8 @@ func NewOwnerActivationHandler(pool *pgxpool.Pool) http.Handler {
 			return
 		}
 		ws := acct.Workspace.ID
-		if r.Method == http.MethodPost && r.Header.Get("Sec-Fetch-Site") != "same-origin" {
+		// Also accepts browsers that send only Origin (Safari before 16.4, #1357).
+		if r.Method == http.MethodPost && !httpsec.IsSameOrigin(r) {
 			http.Error(w, "Invalid request origin", http.StatusForbidden)
 			return
 		}
