@@ -42,11 +42,15 @@ func publishProblem(w http.ResponseWriter, r *http.Request, key string, productI
 	http.Redirect(w, r, "/online-store/products?"+q.Encode()+"#problem", http.StatusSeeOther)
 }
 
-// sameNames gives each active product of workspace $1 the number of others
-// that share its name. It reads the catalog once: comparing every product
-// with every other kept this page from opening with a few thousand of them.
-const sameNames = `SELECT id, count(*) OVER (PARTITION BY lower(btrim(name))) - 1 AS others
-	FROM products WHERE workspace_id=$1 AND status='active'`
+// catalogWithSameNames is the active products of workspace $1, each with the
+// number of others that share its name. It reads the catalog once, whatever
+// Postgres expects to find: joined to the products instead, the names were
+// counted again for every product right after a large import, when the
+// table's statistics still say the shop is empty (#1543). Filters go outside
+// it, so names are always counted across the whole catalog.
+const catalogWithSameNames = `(SELECT id, name, price, online_price, online_published, online_pickup, online_delivery, online_shipping, online_inquiry, stock_quantity,
+	count(*) OVER (PARTITION BY lower(btrim(name))) - 1 AS others
+	FROM products WHERE workspace_id=$1 AND status='active') p`
 
 func NewPublishingHandler(db repository.CommerceDB) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -146,11 +150,10 @@ func NewPublishingHandler(db repository.CommerceDB) http.Handler {
 		// ?show=waiting lists only what "Sell all online" would add, so the
 		// owner can review that subset first.
 		waitingOnly := r.URL.Query().Get("show") == "waiting"
-		rows, err := db.Query(r.Context(), `WITH names AS (`+sameNames+`)
-			SELECT p.id,p.name,(COALESCE(NULLIF(p.online_price,0),p.price)*100)::bigint,p.online_published,p.online_pickup,p.online_delivery,p.online_shipping,p.online_inquiry,
+		rows, err := db.Query(r.Context(), `SELECT p.id,p.name,(COALESCE(NULLIF(p.online_price,0),p.price)*100)::bigint,p.online_published,p.online_pickup,p.online_delivery,p.online_shipping,p.online_inquiry,
 			p.stock_quantity, EXISTS (SELECT 1 FROM product_images i WHERE i.product_id=p.id),
-			names.others
-			FROM products p JOIN names ON names.id=p.id WHERE p.workspace_id=$1 AND p.status='active' AND p.id>$2
+			p.others
+			FROM `+catalogWithSameNames+` WHERE p.id>$2
 			AND (NOT $3 OR (NOT p.online_published AND COALESCE(NULLIF(p.online_price,0),p.price) > 0))
 			ORDER BY p.id LIMIT 100`, ws, after, waitingOnly)
 		if err != nil {
@@ -236,13 +239,13 @@ func NewPublishingHandler(db repository.CommerceDB) http.Handler {
 		// pickup; otherwise warned for a shared name, no stock or no photo.
 		// An item that takes quote requests (#1192 WP06) needs neither a
 		// price nor pickup, and its stock is not counted.
-		if err := db.QueryRow(r.Context(), `WITH names AS (`+sameNames+`), c AS (
+		if err := db.QueryRow(r.Context(), `WITH c AS (
 			SELECT (NOT p.online_inquiry AND (COALESCE(NULLIF(p.online_price,0),p.price) <= 0 OR (p.online_published AND NOT p.online_pickup))) AS blocked,
 				((p.stock_quantity <= 0 AND NOT (p.online_inquiry AND NOT p.online_pickup))
 				 OR NOT EXISTS (SELECT 1 FROM product_images i WHERE i.product_id=p.id)
-				 OR names.others > 0) AS doubtful
-			FROM products p JOIN names ON names.id=p.id WHERE p.workspace_id=$1 AND p.status='active'
-			AND (NOT $2 OR (NOT p.online_published AND COALESCE(NULLIF(p.online_price,0),p.price) > 0)))
+				 OR p.others > 0) AS doubtful
+			FROM `+catalogWithSameNames+`
+			WHERE (NOT $2 OR (NOT p.online_published AND COALESCE(NULLIF(p.online_price,0),p.price) > 0)))
 			SELECT count(*) FILTER (WHERE blocked), count(*) FILTER (WHERE NOT blocked AND doubtful) FROM c`, ws, waitingOnly).Scan(&view.Blocked, &view.Warned); err != nil {
 			http.Error(w, "Catalog unavailable", http.StatusServiceUnavailable)
 			return
