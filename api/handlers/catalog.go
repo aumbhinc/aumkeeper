@@ -192,21 +192,19 @@ func (h *CatalogHandler) render(w http.ResponseWriter, r *http.Request, status i
 	if h.Catalog == nil || h.Products == nil || h.Customers == nil {
 		view.Unavailable = true
 	} else {
-		products, err := h.Products.ListProducts(r.Context(), ws)
+		totals, err := h.Products.ProductTotals(r.Context(), ws)
+		var categories []string
+		if err == nil {
+			categories, err = h.Products.ProductCategories(r.Context(), ws, true)
+		}
 		if err != nil {
-			log.Println("❌ ListProducts error:", err)
+			log.Println("❌ catalog products error:", err)
 			view.Unavailable = true
 		}
+		view.Total, view.InStock = totals.Active, totals.ActiveInStock
 		seen := map[string]bool{}
-		for _, p := range products {
-			if p.Status != domain.ProductStatusActive {
-				continue
-			}
-			view.Total++
-			if p.StockQuantity > 0 {
-				view.InStock++
-			}
-			if c := strings.TrimSpace(p.Category); c != "" && !seen[strings.ToLower(c)] {
+		for _, c := range categories {
+			if c = strings.TrimSpace(c); c != "" && !seen[strings.ToLower(c)] {
 				seen[strings.ToLower(c)] = true
 				view.Categories = append(view.Categories, c)
 			}

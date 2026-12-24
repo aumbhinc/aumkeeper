@@ -5,9 +5,12 @@
 package sheetimport
 
 import (
+	"archive/zip"
 	"bytes"
 	"errors"
 	"fmt"
+	"io"
+	"slices"
 	"strings"
 	"unicode/utf8"
 
@@ -27,10 +30,11 @@ func unreadable(format string, a ...any) error {
 // Limits that keep a hostile or broken file from using up memory. MaxRows
 // leaves room for title rows above the products.
 const (
-	MaxRows    = 10_050
+	MaxRows    = 100_050
 	maxColumns = 200
-	maxText    = 16 << 20 // bytes of text in all cells together
-	maxCell    = 100_000  // bytes of text in one cell of a workbook
+	maxCells   = 6_000_000 // cells kept in all rows together, empty ones between others included
+	maxText    = 32 << 20  // bytes of text in all cells together
+	maxCell    = 100_000   // bytes of text in one cell of a workbook
 )
 
 // Row is one non-blank row and the line (CSV) or row number (xlsx) it
@@ -82,6 +86,24 @@ func Read(src []byte) ([]Sheet, error) {
 	return []Sheet{{Rows: rows}}, nil
 }
 
+// Weight is about how many bytes reading a file of size bytes goes through:
+// that size, or for a workbook that of its parts unpacked. A workbook can't
+// hold more than it says: reading a part past its stated size fails.
+func Weight(src io.ReaderAt, size int64) int64 {
+	var start [4]byte
+	if n, _ := src.ReadAt(start[:], 0); n < 4 || string(start[:]) != "PK\x03\x04" {
+		return size
+	}
+	zr, err := zip.NewReader(src, size)
+	if err != nil {
+		return size // Read refuses it as quickly
+	}
+	for _, f := range zr.File {
+		size += int64(min(f.UncompressedSize64, maxXLSX))
+	}
+	return size
+}
+
 // decodeText turns the bytes of a text file into UTF-8: it removes a byte
 // order mark, decodes UTF-16 (Excel's "Unicode Text"), and falls back to
 // Windows-1252 (older Excel and most point-of-sale exports) when the file
@@ -118,11 +140,13 @@ func decodeText(src []byte) (string, error) {
 // doubled. Anything else is refused: whatever is read from there on would be
 // a guess. A mark later in an unquoted value, as in 12" plate, is text.
 func readCSV(text string) ([]Row, error) {
-	// Old Mac files end lines with a carriage return alone.
-	text = strings.NewReplacer("\r\n", "\n", "\r", "\n").Replace(text)
+	if strings.Contains(text, "\r") {
+		// Old Mac files end lines with a carriage return alone.
+		text = strings.NewReplacer("\r\n", "\n", "\r", "\n").Replace(text)
+	}
 	comma := byte(sniffDelimiter(text))
 	var out []Row
-	size, line := 0, 1
+	size, line := used{}, 1
 	for i := 0; i < len(text); {
 		start, width := line, 0
 		var cells []string
@@ -244,17 +268,23 @@ func sniffDelimiter(text string) rune {
 	return best
 }
 
-var errTooManyRows = unreadable("it has more than 10,000 products. Split it into smaller files")
+var errTooManyRows = unreadable("it has more than 100,000 products. Split it into smaller files")
+
+// used is how much a file's rows take up so far.
+type used struct{ text, cells int }
 
 // add appends a row, refusing a file past the limits.
-func add(rows []Row, r Row, size *int) ([]Row, error) {
+func add(rows []Row, r Row, size *used) ([]Row, error) {
 	if len(rows) >= MaxRows {
 		return nil, errTooManyRows
 	}
 	for _, c := range r.Cells {
-		*size += len(c)
+		size.text += len(c)
 	}
-	if *size > maxText {
+	if size.cells += len(r.Cells); size.cells > maxCells {
+		return nil, unreadable("it has too many columns for so many rows. Remove columns you don't need, or split it into smaller files")
+	}
+	if size.text > maxText {
 		return nil, unreadable("it holds too much text. Remove columns you don't need, such as long descriptions, or split it into smaller files")
 	}
 	return append(rows, r), nil
@@ -281,7 +311,10 @@ func tidy(rec []string) ([]string, bool) {
 			last = i
 		}
 	}
-	return out[:last+1], last >= 0
+	if last+1 < len(out) {
+		out = slices.Clone(out[:last+1]) // don't keep the empty rest in memory
+	}
+	return out, last >= 0
 }
 
 // NormalizeHeader turns a column heading into a lookup key: lower case,

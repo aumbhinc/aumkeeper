@@ -42,12 +42,29 @@ type PurchasableProduct struct {
 	CostCents int64
 }
 
-// PurchasableProducts lists the business's active products by name.
+// MaxPurchasable is how many products the order form can list.
+const MaxPurchasable = 2000
+
+// ProductByCode finds the product a SKU or barcode belongs to. pack is true
+// for the code of a pack of it. ErrNotFound when it is nobody's.
+func ProductByCode(ctx context.Context, q poReader, ws int, code string) (id int, pack bool, err error) {
+	o, ok, err := lookupCode(ctx, q, ws, code)
+	if err != nil {
+		return 0, false, err
+	}
+	if !ok {
+		return 0, false, ErrNotFound
+	}
+	return o.ProductID, o.PackID != 0, nil
+}
+
+// PurchasableProducts lists the business's active products by name; one more
+// than MaxPurchasable when there are more than that.
 func PurchasableProducts(ctx context.Context, q poReader, ws int) ([]PurchasableProduct, error) {
 	rows, err := q.Query(ctx, `
 		SELECT id, sku, name, stock_quantity, round(cost * 100)::bigint
 		FROM products WHERE workspace_id = $1 AND status = $2
-		ORDER BY lower(name), id LIMIT 2000`, ws, domain.ProductStatusActive)
+		ORDER BY lower(name), id LIMIT $3`, ws, domain.ProductStatusActive, MaxPurchasable+1)
 	if err != nil {
 		return nil, fmt.Errorf("list products: %w", err)
 	}

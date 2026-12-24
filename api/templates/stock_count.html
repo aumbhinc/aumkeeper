@@ -106,10 +106,18 @@ label.sc-label{display:flex;flex-direction:column;gap:6px;font-weight:600;font-s
   </div>
   {{ with $v.Notice }}<div class="sc-banner ok" role="status">{{ . }}</div>{{ end }}
   {{ with $v.Error }}<div class="sc-banner problem" role="alert">{{ . }}</div>{{ end }}
+  {{ if $v.Paged }}
+  <form method="get" action="/products/counts" class="sc-card" role="search">
+    <label class="sc-label">Find what you are counting <input class="sc-search" type="search" name="q" value="{{ $v.Query }}" maxlength="100" placeholder="Name, SKU, barcode or category"></label>
+    <div class="sc-actions"><button class="sc-btn" type="submit">Find</button></div>
+    <p class="sc-sub">{{ if $v.Products }}Products {{ $v.First }} to {{ $v.Last }} of {{ $v.Found }}. Review each page before you go to the next: counts you haven't sent are not kept.{{ else }}No product matches. Try a shorter word.{{ end }}</p>
+  </form>
+  {{ end }}
   {{ if $v.Products }}
   <form method="post" action="/products/counts" class="sc-card">
     <input type="hidden" name="token" value="{{ $v.Token }}">
-    <input class="sc-search" type="search" id="count-filter" placeholder="Find a product" aria-label="Find a product" hidden>
+    {{ if $v.Paged }}<input type="hidden" name="q" value="{{ $v.Query }}"><input type="hidden" name="from" value="{{ $v.From }}">
+    {{ else }}<input class="sc-search" type="search" id="count-filter" placeholder="Find a product" aria-label="Find a product" hidden>{{ end }}
     <ul class="sc-list" id="count-list">
       {{ range $v.Products }}
       <li class="sc-item" data-name="{{ .Name }} {{ .SKU }}">
@@ -121,7 +129,11 @@ label.sc-label{display:flex;flex-direction:column;gap:6px;font-weight:600;font-s
     <label class="sc-label">Note <input class="sc-note" type="text" name="note" maxlength="300" placeholder="For example: Back room, Friday close"></label>
     <div class="sc-actions"><button class="sc-btn primary" type="submit">Review count</button></div>
   </form>
-  {{ else }}
+  {{ if or $v.Previous $v.Next }}<nav class="sc-actions" aria-label="More products">
+    {{ with $v.Previous }}<a class="sc-btn" href="{{ . }}">Previous products</a>{{ end }}
+    {{ with $v.Next }}<a class="sc-btn" href="{{ . }}">Next products</a>{{ end }}
+  </nav>{{ end }}
+  {{ else if not $v.Paged }}
   <div class="sc-card"><p>Add products first, then count them here. <a href="/addproduct">Add product</a></p></div>
   {{ end }}
   {{ with $v.Recent }}

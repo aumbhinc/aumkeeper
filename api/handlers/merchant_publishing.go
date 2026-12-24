@@ -140,12 +140,17 @@ func NewPublishingHandler(db repository.CommerceDB) http.Handler {
 		// ?show=waiting lists only what "Sell all online" would add, so the
 		// owner can review that subset first.
 		waitingOnly := r.URL.Query().Get("show") == "waiting"
-		rows, err := db.Query(r.Context(), `SELECT p.id,p.name,(COALESCE(NULLIF(p.online_price,0),p.price)*100)::bigint,p.online_published,p.online_pickup,p.online_delivery,p.online_shipping,p.online_inquiry,
-			p.stock_quantity, EXISTS (SELECT 1 FROM product_images i WHERE i.product_id=p.id),
-			(SELECT count(*) FROM products d WHERE d.workspace_id=p.workspace_id AND d.status='active' AND d.id<>p.id AND lower(btrim(d.name))=lower(btrim(p.name)))
-			FROM products p WHERE p.workspace_id=$1 AND p.status='active' AND p.id>$2
-			AND (NOT $3 OR (NOT p.online_published AND COALESCE(NULLIF(p.online_price,0),p.price) > 0))
-			ORDER BY p.id LIMIT 100`, ws, after, waitingOnly)
+		rows, err := db.Query(r.Context(), `WITH page AS (
+				SELECT p.*, lower(btrim(p.name)) AS plain FROM products p WHERE p.workspace_id=$1 AND p.status='active' AND p.id>$2
+				AND (NOT $3 OR (NOT p.online_published AND COALESCE(NULLIF(p.online_price,0),p.price) > 0))
+				ORDER BY p.id LIMIT 100),
+			-- Read once for the whole page, not once for each product (#1415).
+			named AS (
+				SELECT lower(btrim(d.name)) AS plain, count(*) AS n FROM products d
+				WHERE d.workspace_id=$1 AND d.status='active' AND lower(btrim(d.name)) IN (SELECT plain FROM page) GROUP BY 1)
+			SELECT p.id,p.name,(COALESCE(NULLIF(p.online_price,0),p.price)*100)::bigint,p.online_published,p.online_pickup,p.online_delivery,p.online_shipping,p.online_inquiry,
+			p.stock_quantity, EXISTS (SELECT 1 FROM product_images i WHERE i.product_id=p.id), named.n-1
+			FROM page p JOIN named ON named.plain=p.plain ORDER BY p.id`, ws, after, waitingOnly)
 		if err != nil {
 			http.Error(w, "Catalog unavailable", http.StatusServiceUnavailable)
 			return

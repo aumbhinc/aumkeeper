@@ -1,6 +1,7 @@
 package handlers
 
 import (
+	"context"
 	"errors"
 	"fmt"
 	"log"
@@ -198,6 +199,22 @@ func (h *PurchasingHandler) overview(w http.ResponseWriter, r *http.Request, sta
 	if err != nil {
 		fail("products", err)
 	}
+	if len(products) > repository.MaxPurchasable {
+		// Too many to choose from in a list, so each line takes a code. What
+		// was typed comes back after an error.
+		v.ByCode = true
+		codes, units, costs := r.PostForm["code"], r.PostForm["units"], r.PostForm["cost"]
+		for n := range v.LineSlots {
+			at := func(list []string) string {
+				if n < len(list) {
+					return list[n]
+				}
+				return ""
+			}
+			v.CodeLines = append(v.CodeLines, render.PurchaseCodeLine{Code: at(codes), Units: at(units), Cost: at(costs)})
+		}
+		products = nil
+	}
 	for _, p := range products {
 		v.Products = append(v.Products, render.PurchaseProductOption{ID: p.ID,
 			Label: fmt.Sprintf("%s (%s) · %d on hand", p.Name, p.SKU, p.Stock), UnitCost: plainCents(p.CostCents)})
@@ -276,6 +293,18 @@ func (h *PurchasingHandler) createOrder(w http.ResponseWriter, r *http.Request, 
 		o, err = repository.CreateDraftFromReorder(ctx, h.Pool, ws, supplierID, ids, key, acct.User)
 	} else {
 		products, units, costs := r.PostForm["product"], r.PostForm["units"], r.PostForm["cost"]
+		if codes := r.PostForm["code"]; len(codes) > 0 {
+			var problem string
+			if products, problem, err = h.productsByCode(ctx, ws, codes); err != nil {
+				log.Println("❌ Purchasing codes:", err)
+				h.overview(w, r, http.StatusInternalServerError, "The order could not be saved. Please try again.")
+				return
+			}
+			if problem != "" {
+				h.overview(w, r, http.StatusBadRequest, problem)
+				return
+			}
+		}
 		var lines []repository.POLineInput
 		for i, ps := range products {
 			if strings.TrimSpace(ps) == "" {
@@ -327,6 +356,30 @@ func (h *PurchasingHandler) createOrder(w http.ResponseWriter, r *http.Request, 
 	default:
 		http.Redirect(w, r, fmt.Sprintf("%s/orders/%d?done=created", PurchasingPath, o.ID), http.StatusSeeOther)
 	}
+}
+
+// productsByCode turns typed SKUs and barcodes into product IDs, blank lines
+// staying blank. problem says which code can't be used.
+func (h *PurchasingHandler) productsByCode(ctx context.Context, ws int, codes []string) (ids []string, problem string, err error) {
+	for _, c := range codes[:min(len(codes), 100)] {
+		c = strings.TrimSpace(strings.ToValidUTF8(strings.ReplaceAll(c, "\x00", ""), ""))
+		if c == "" {
+			ids = append(ids, "")
+			continue
+		}
+		id, pack, err := repository.ProductByCode(ctx, h.Pool, ws, c)
+		c, _ = cutText(c, 64)
+		switch {
+		case errors.Is(err, repository.ErrNotFound):
+			return nil, fmt.Sprintf("No product has the SKU or barcode %s. Check it on the Products page.", c), nil
+		case err != nil:
+			return nil, "", err
+		case pack:
+			return nil, fmt.Sprintf("%s is the code of a pack. Enter the code of a single one, and how many single units to order.", c), nil
+		}
+		ids = append(ids, strconv.Itoa(id))
+	}
+	return ids, "", nil
 }
 
 // order shows one order. entered carries typed delivery units back after

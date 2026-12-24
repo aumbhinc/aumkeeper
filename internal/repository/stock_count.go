@@ -43,25 +43,43 @@ type CountableProduct struct {
 	Stock     int
 }
 
-// CountableProducts lists workspaceID's active products by name.
-func CountableProducts(ctx context.Context, db StockCountDB, workspaceID int) ([]CountableProduct, error) {
+// CountActiveProducts is how many products a business sells.
+func CountActiveProducts(ctx context.Context, db StockCountDB, workspaceID int) (int, error) {
+	var n int
+	if err := db.QueryRow(ctx, `SELECT count(*) FROM products WHERE workspace_id = $1 AND status = 'active'`, workspaceID).Scan(&n); err != nil {
+		return 0, fmt.Errorf("count products: %w", err)
+	}
+	return n, nil
+}
+
+// CountableProducts lists up to limit of workspaceID's active products by
+// name, after skipping offset, and how many there are. A search finds text in
+// the name, SKU and category, or a whole barcode.
+func CountableProducts(ctx context.Context, db StockCountDB, workspaceID int, search string, offset, limit int) ([]CountableProduct, int, error) {
+	where, args := "", []any{workspaceID, offset, limit}
+	if search != "" {
+		where = ` AND (strpos(lower(concat_ws(' ', name, sku, category)), lower($4)) > 0
+			OR id IN (SELECT c.product_id FROM product_codes c WHERE c.workspace_id = $1 AND upper(c.code) = upper($4)))`
+		args = append(args, search)
+	}
 	rows, err := db.Query(ctx, `
-		SELECT id, name, COALESCE(sku, ''), COALESCE(unit, ''), stock_quantity
-		FROM products WHERE workspace_id = $1 AND status = 'active'
-		ORDER BY lower(name), id`, workspaceID)
+		SELECT id, name, COALESCE(sku, ''), COALESCE(unit, ''), stock_quantity, count(*) OVER ()
+		FROM products WHERE workspace_id = $1 AND status = 'active'`+where+`
+		ORDER BY lower(name), id OFFSET $2 LIMIT $3`, args...)
 	if err != nil {
-		return nil, fmt.Errorf("countable products: %w", err)
+		return nil, 0, fmt.Errorf("countable products: %w", err)
 	}
 	defer rows.Close()
 	var out []CountableProduct
+	total := 0
 	for rows.Next() {
 		var p CountableProduct
-		if err := rows.Scan(&p.ID, &p.Name, &p.SKU, &p.Unit, &p.Stock); err != nil {
-			return nil, fmt.Errorf("scan countable product: %w", err)
+		if err := rows.Scan(&p.ID, &p.Name, &p.SKU, &p.Unit, &p.Stock, &total); err != nil {
+			return nil, 0, fmt.Errorf("scan countable product: %w", err)
 		}
 		out = append(out, p)
 	}
-	return out, rows.Err()
+	return out, total, rows.Err()
 }
 
 // CreateStockCount saves a draft count of the given products (product ID

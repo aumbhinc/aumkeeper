@@ -11,7 +11,11 @@ type PurchasingView struct {
 	Suppliers     []SupplierRow
 	Products      []PurchaseProductOption
 	LineSlots     []int // empty line rows on the new order form
-	Order         *PurchaseOrderDetail
+	// ByCode: there are too many products to list, so each line of a new
+	// order takes a SKU or barcode. CodeLines is what was typed.
+	ByCode    bool
+	CodeLines []PurchaseCodeLine
+	Order     *PurchaseOrderDetail
 }
 
 // ReorderRow is a product at or under its reorder level.
@@ -100,3 +104,6 @@ type PayAccountOption struct {
 	ID   int64
 	Name string
 }
+
+// PurchaseCodeLine is a line of the new order form of a large catalog.
+type PurchaseCodeLine struct{ Code, Units, Cost string }

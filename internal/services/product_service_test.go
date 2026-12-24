@@ -195,6 +195,25 @@ func (f *fakeProductRepo) List(_ context.Context, ws int) ([]domain.Product, err
 	return out, nil
 }
 
+func (f *fakeProductRepo) CatalogCodes(ctx context.Context, ws int) (entries []repository.CatalogEntry, codes []repository.CatalogCode, err error) {
+	all, err := f.List(ctx, ws)
+	for _, p := range all {
+		entries = append(entries, repository.CatalogEntry{ID: p.ID, SKU: p.SKU, Name: p.Name, Family: p.Family, Variant: p.Variant,
+			Status: p.Status, Price: p.Price, Cost: p.Cost, Stock: p.StockQuantity})
+		for _, b := range p.Barcodes {
+			codes = append(codes, repository.CatalogCode{Code: b, ProductID: p.ID})
+		}
+		for _, pk := range p.Packs {
+			for _, c := range append([]string{pk.SKU}, pk.Barcodes...) {
+				if c != "" {
+					codes = append(codes, repository.CatalogCode{Code: c, ProductID: p.ID, Pack: pk.Name})
+				}
+			}
+		}
+	}
+	return entries, codes, err
+}
+
 func (f *fakeProductRepo) Search(ctx context.Context, ws int, _ repository.ProductQuery) ([]domain.Product, int, error) {
 	out, err := f.List(ctx, ws)
 	return out, len(out), err

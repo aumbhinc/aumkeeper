@@ -247,3 +247,32 @@ func TestReadNamesEverySheet(t *testing.T) {
 		}
 	}
 }
+
+// Very many columns in very many rows take memory even when they are empty.
+func TestReadRefusesTooManyCells(t *testing.T) {
+	line := strings.Repeat(",", maxColumns-1) + "x\n"
+	rows := maxCells/maxColumns + 1
+	if _, err := Read([]byte(strings.Repeat(line, rows))); !errors.Is(err, ErrUnreadable) || !strings.Contains(err.Error(), "too many columns") {
+		t.Fatal(err)
+	}
+	if got, err := one([]byte(strings.Repeat(line, rows-1))); err != nil || len(got) != rows-1 {
+		t.Fatalf("%d rows, %v", len(got), err)
+	}
+}
+
+func TestWeightIsWhatAWorkbookUnpacksTo(t *testing.T) {
+	book := workbook(t, map[string]string{"xl/worksheets/sheet1.xml": strings.Repeat(" ", 5<<20)})
+	for name, c := range map[string]struct {
+		src      []byte
+		min, max int64
+	}{
+		"csv":      {[]byte("name\nTea\n"), 9, 9},
+		"workbook": {book, 5 << 20, 5<<20 + 1<<20},
+		"broken":   {[]byte("PK\x03\x04broken"), 10, 10},
+		"tiny":     {[]byte("a"), 1, 1},
+	} {
+		if w := Weight(bytes.NewReader(c.src), int64(len(c.src))); w < c.min || w > c.max {
+			t.Errorf("%s: %d", name, w)
+		}
+	}
+}

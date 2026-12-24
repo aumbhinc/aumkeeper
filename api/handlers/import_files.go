@@ -36,7 +36,7 @@ func (h *ImportProductsHandler) refuse(w http.ResponseWriter, r *http.Request, s
 }
 
 func (h *ImportProductsHandler) upload(w http.ResponseWriter, r *http.Request) {
-	const tooLarge = "That file is larger than 10 MB. Split it into smaller files, or remove pictures and columns you don't need."
+	const tooLarge = "That file is larger than 20 MB. Split it into smaller files, or remove pictures and columns you don't need."
 	r.Body = http.MaxBytesReader(w, r.Body, services.MaxUploadBytes+64<<10)
 	if err := r.ParseMultipartForm(1 << 20); err != nil {
 		var over *http.MaxBytesError

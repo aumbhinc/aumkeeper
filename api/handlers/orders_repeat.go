@@ -7,6 +7,7 @@ import (
 
 	"aumkeeper/internal/domain"
 	"aumkeeper/internal/render"
+	"aumkeeper/internal/repository"
 )
 
 // repeatOrder fills the sale form from an earlier order (?repeat=ID), so a
@@ -46,7 +47,11 @@ func (h *OrdersHandler) repeatOrder(r *http.Request, form render.OrderForm) (ren
 	if h.Products == nil {
 		return form, notes
 	}
-	products, err := h.Products.ListProducts(ctx, ws)
+	ids := []int{}
+	for _, it := range order.Items {
+		ids = append(ids, it.ProductID)
+	}
+	products, _, err := h.Products.SearchProducts(ctx, ws, repository.ProductQuery{IDs: ids})
 	if err != nil {
 		return form, append(notes, "Products could not be loaded, so the items were not repeated.")
 	}

@@ -395,7 +395,7 @@ func TestImportRefusesUnreadableFiles(t *testing.T) {
 		"old Excel":   {"\xD0\xCF\x11\xE0rest", "older Excel"},
 		"PDF":         {"%PDF-1.7", "PDF"},
 		"broken xlsx": {"PK\x03\x04broken", "could not be opened"},
-		"too many":    {many.String(), "10,000"},
+		"too many":    {many.String(), "100,000"},
 	} {
 		if _, err := sheetimport.Read([]byte(c.src)); !errors.Is(err, sheetimport.ErrUnreadable) || !strings.Contains(err.Error(), c.want) {
 			t.Errorf("%s: %v", name, err)
@@ -809,19 +809,24 @@ func TestProductImportUpdateOnceAndUndoSafely(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	for n := range 7 {
-		if err := repo.ApplyChange(ctx, dead, importedRow(n, r.Rows[n]), *r.Rows[n].Change); err != nil {
-			t.Fatal(err)
+	apply := func(positions ...int) error {
+		var rows []domain.ProductImportRow
+		for _, n := range positions {
+			rows = append(rows, importedRow(n, r.Rows[n]))
 		}
+		return repo.ApplyChanges(ctx, dead, rows, r.changes())
 	}
-	if err := repo.ApplyChange(ctx, dead, importedRow(3, r.Rows[3]), *r.Rows[3].Change); err == nil {
+	if err := apply(0, 1, 2, 3, 4, 5, 6); err != nil {
+		t.Fatal(err)
+	}
+	if err := apply(3); err == nil {
 		t.Fatal("one row was applied twice")
 	}
 	if _, err := pool.Exec(ctx, `UPDATE product_imports SET lease_until = NOW() - interval '1 second' WHERE id = $1`, id); err != nil {
 		t.Fatal(err)
 	}
 	work(t, ctx, s)
-	if err := repo.ApplyChange(ctx, dead, importedRow(8, r.Rows[8]), *r.Rows[8].Change); err == nil {
+	if err := apply(8); err == nil {
 		t.Fatal("the dead machine can still write")
 	}
 	var units, moves int
@@ -941,13 +946,13 @@ func TestProductImportStopsAndUndoesInFull(t *testing.T) {
 	s := NewProductImports(repository.NewProductImportRepository(repos), NewProductService(repository.NewProductRepository(repos)))
 	if _, err := pool.Exec(ctx, `
 		CREATE FUNCTION full_disk() RETURNS trigger LANGUAGE plpgsql AS $$ BEGIN
-			IF NEW.name = 'Product 30' THEN RAISE EXCEPTION 'disk full' USING ERRCODE = '53100'; END IF; RETURN NEW; END $$;
+			IF NEW.name = 'Product 230' THEN RAISE EXCEPTION 'disk full' USING ERRCODE = '53100'; END IF; RETURN NEW; END $$;
 		CREATE TRIGGER full_disk BEFORE INSERT ON products FOR EACH ROW EXECUTE FUNCTION full_disk()`); err != nil {
 		t.Fatal(err)
 	}
 	var b strings.Builder
 	b.WriteString("name\n")
-	for n := range 50 {
+	for n := range 250 {
 		fmt.Fprintf(&b, "Product %d\n", n)
 	}
 	i := startImport(t, ctx, s, ws, b.String())
@@ -957,7 +962,7 @@ func TestProductImportStopsAndUndoesInFull(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	if i = getImport(t, ctx, s, ws, i.ID); i.Status != domain.ImportFailed || i.Created != 30 {
+	if i = getImport(t, ctx, s, ws, i.ID); i.Status != domain.ImportFailed || i.Created != 200 {
 		t.Fatalf("after repeated failures: %+v", i)
 	}
 	// As if the last rows had never been recorded.
@@ -972,7 +977,7 @@ func TestProductImportStopsAndUndoesInFull(t *testing.T) {
 	if err := pool.QueryRow(ctx, `SELECT count(*) FROM products WHERE workspace_id = $1`, ws).Scan(&left); err != nil {
 		t.Fatal(err)
 	}
-	if i = getImport(t, ctx, s, ws, i.ID); left != 0 || i.Status != domain.ImportUndone || i.Removed != 30 || i.Created != 30 {
+	if i = getImport(t, ctx, s, ws, i.ID); left != 0 || i.Status != domain.ImportUndone || i.Removed != 200 || i.Created != 200 {
 		t.Fatalf("%d products left, %+v", left, i)
 	}
 }
@@ -1014,8 +1019,8 @@ func TestProductImportThatCrashesDoesNotBlockOthers(t *testing.T) {
 	}
 }
 
-// TestProductImportLargeCatalog adds 10,000 products to a business that has
-// 2,000. Set IMPORT_ROWS to change the size.
+// TestProductImportLargeCatalog times MaxUploadRows products in the service
+// alone; TestLargeImport in cmd/myapp measures the whole app and its memory.
 func TestProductImportLargeCatalog(t *testing.T) {
 	if testing.Short() || os.Getenv("PERF") != "1" {
 		t.Skip("set PERF=1 to run")

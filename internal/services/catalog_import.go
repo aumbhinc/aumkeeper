@@ -14,6 +14,7 @@ import (
 	"unicode"
 
 	"aumkeeper/internal/domain"
+	"aumkeeper/internal/repository"
 )
 
 // Limits for a catalog import: a spreadsheet of a few hundred products.
@@ -50,7 +51,7 @@ type ImportRow struct {
 	SKU     string
 	Outcome string
 	Reason  string
-	product domain.Product
+	product *domain.Product // as read, for ImportCreate and ImportError
 	// Change is what an ImportUpdate row changes. Name and SKU are then the
 	// product's own, and Theirs is the file's name for it if that differs.
 	Change *domain.ImportChange
@@ -60,8 +61,8 @@ type ImportRow struct {
 	Archived bool
 }
 
-// Product is the product the row would add.
-func (r ImportRow) Product() domain.Product { return r.product }
+// Product is the product an ImportCreate row would add.
+func (r ImportRow) Product() domain.Product { return *r.product }
 
 // ImportPreview is what an import of a spreadsheet would do. Nothing is
 // saved until CommitImport runs.
@@ -192,38 +193,41 @@ func (s *ProductService) PlanImport(ctx context.Context, workspaceID int, src []
 // planTable is PlanImport for a file already read into AumKeeper's columns.
 func (s *ProductService) planTable(ctx context.Context, workspaceID int, t importTable) (ImportPreview, error) {
 	body, cols := t.body, t.cols
-	existing, err := s.ListProducts(ctx, workspaceID)
+	existing, existingCodes, err := s.repo.CatalogCodes(ctx, workspaceID)
 	if err != nil {
 		return ImportPreview{}, err
 	}
 	variants := map[[2]string]bool{}
-	variantKey := func(p domain.Product) [2]string {
-		return [2]string{strings.ToLower(p.Family), strings.ToLower(p.Variant)}
+	variantKey := func(family, variant string) [2]string {
+		return [2]string{strings.ToLower(family), strings.ToLower(variant)}
 	}
-	named := map[string]bool{} // names in the catalog and earlier in the file
-	skuOwner := map[string]string{}
-	codeOwner := map[string]string{}
-	byID, idOf := map[int]domain.Product{}, map[string]int{} // by SKU or barcode
-	packOf := map[string]string{}                            // codes of a case or other pack
-	for _, p := range existing {
-		byID[p.ID] = p
-		idOf[strings.ToLower(p.SKU)] = p.ID
+	named := make(map[string]bool, len(existing)) // names in the catalog and earlier in the file
+	skuOwner := make(map[string]string, len(existing))
+	codeOwner := make(map[string]string, len(existingCodes))
+	at := make(map[int]int, len(existing))                         // place in existing by ID
+	idOf := make(map[string]int, len(existing)+len(existingCodes)) // by SKU or barcode
+	packOf := map[string]string{}                                  // codes of a case or other pack
+	product := func(id int) repository.CatalogEntry { return existing[at[id]] }
+	for n, p := range existing {
+		at[p.ID] = n
+		sku := strings.ToLower(p.SKU)
+		idOf[sku], skuOwner[sku] = p.ID, p.Name
 		if p.Family != "" {
-			variants[variantKey(p)] = true
-		}
-		for _, pk := range p.Packs {
-			for _, c := range append([]string{pk.SKU}, pk.Barcodes...) {
-				if c != "" {
-					packOf[strings.ToLower(c)] = pk.Name + " of " + p.Name
-					skuOwner[strings.ToLower(c)], codeOwner[strings.ToLower(c)] = p.Name, p.Name
-				}
-			}
+			variants[variantKey(p.Family, p.Variant)] = true
 		}
 		named[strings.ToLower(p.Name)] = true
-		skuOwner[strings.ToLower(p.SKU)] = p.Name
-		for _, b := range p.Barcodes {
-			codeOwner[strings.ToLower(b)] = p.Name
-			idOf[strings.ToLower(b)] = p.ID
+	}
+	for _, c := range existingCodes {
+		n, ok := at[c.ProductID]
+		if !ok {
+			continue // added since the products were read
+		}
+		code, name := strings.ToLower(c.Code), existing[n].Name
+		codeOwner[code] = name
+		if c.Pack != "" {
+			packOf[code], skuOwner[code] = c.Pack+" of "+name, name
+		} else {
+			idOf[code] = c.ProductID
 		}
 	}
 	seenSKU := map[string]bool{}
@@ -231,7 +235,7 @@ func (s *ProductService) planTable(ctx context.Context, workspaceID int, t impor
 	changed := map[int]bool{} // products an earlier row changes
 	zeros := 0
 
-	out := ImportPreview{Source: t.source, Ignored: t.ignored, Notes: t.notes}
+	out := ImportPreview{Source: t.source, Ignored: t.ignored, Notes: t.notes, Rows: make([]ImportRow, 0, len(body))}
 	cutDescriptions := 0
 	shortened := map[string]string{} // over-long cells, by what the file said
 	for i, rec := range body {
@@ -302,7 +306,6 @@ func (s *ProductService) planTable(ctx context.Context, workspaceID int, t impor
 				p.StockQuantity = n
 			}
 		}
-		row.product = p
 
 		if parseErr == "" && t.byName && shortenedCode.MatchString(row.SKU) {
 			parseErr = "The spreadsheet shortened this SKU, so its last digits are lost. Format the column as a number with no decimals, save the file and upload it again."
@@ -339,12 +342,12 @@ func (s *ProductService) planTable(ctx context.Context, workspaceID int, t impor
 		case t.nameless && len(owners) == 0:
 			row.Outcome, row.Reason = ImportError, "No product in your catalog has this code."
 		case t.nameless && len(t.update) == 0 && len(owners) == 1:
-			row.Name = byID[owners[0]].Name
+			row.Name = product(owners[0]).Name
 			row.Outcome, row.Reason = ImportSkip, "Choose above what to update."
 		case len(t.update) > 0 && len(owners) > 1:
-			row.Outcome, row.Reason = ImportError, "Its codes belong to different products: "+byID[owners[0]].Name+" and "+byID[owners[1]].Name+". Neither is changed."
+			row.Outcome, row.Reason = ImportError, "Its codes belong to different products: "+product(owners[0]).Name+" and "+product(owners[1]).Name+". Neither is changed."
 		case len(t.update) > 0 && len(owners) == 1:
-			old := byID[owners[0]]
+			old := product(owners[0])
 			// What changes is named as in the catalog: a list from someone
 			// else may use the same item number for something different.
 			theirs := row.Name
@@ -369,8 +372,8 @@ func (s *ProductService) planTable(ctx context.Context, workspaceID int, t impor
 				return &[2]int64{a, b}
 			}
 			change.Price, change.Cost = money("price", old.Price, p.Price), money("cost", old.Cost, p.Cost)
-			if t.update["stock"] && cell("stock") != "" && old.StockQuantity != p.StockQuantity {
-				change.Stock = &[2]int64{int64(old.StockQuantity), int64(p.StockQuantity)}
+			if t.update["stock"] && cell("stock") != "" && old.Stock != p.StockQuantity {
+				change.Stock = &[2]int64{int64(old.Stock), int64(p.StockQuantity)}
 			}
 			switch {
 			case changed[old.ID]:
@@ -382,12 +385,12 @@ func (s *ProductService) planTable(ctx context.Context, workspaceID int, t impor
 			}
 			changed[old.ID] = true
 		default:
-			normalizeProduct(&row.product)
-			if errs := validateProduct(row.product); errs != nil {
+			normalizeProduct(&p)
+			if errs := validateProduct(p); errs != nil {
 				row.Outcome, row.Reason = ImportError, errs.Error()
 				break
 			}
-			sku := strings.ToLower(row.product.SKU)
+			sku := strings.ToLower(p.SKU)
 			var lower []string
 			for _, c := range codes {
 				lower = append(lower, strings.ToLower(c))
@@ -400,7 +403,7 @@ func (s *ProductService) planTable(ctx context.Context, workspaceID int, t impor
 				}
 			}
 			switch {
-			case row.product.Family != "" && variants[variantKey(row.product)]:
+			case p.Family != "" && variants[variantKey(p.Family, p.Variant)]:
 				row.Outcome, row.Reason = ImportSkip, "This family already has that variant."
 			case sku != "" && seenSKU[sku]:
 				row.Outcome, row.Reason = ImportSkip, "Repeats an earlier row in this file."
@@ -410,16 +413,16 @@ func (s *ProductService) planTable(ctx context.Context, workspaceID int, t impor
 				row.Outcome, row.Reason = ImportSkip, "SKU is already used by "+skuOwner[sku]+". Existing products are not changed."
 			case owner != "":
 				row.Outcome, row.Reason = ImportSkip, "Barcode is already used by "+owner+". Existing products are not changed."
-			case t.byName && sku == "" && len(codes) == 0 && row.product.Family == "" && named[strings.ToLower(row.product.Name)]:
+			case t.byName && sku == "" && len(codes) == 0 && p.Family == "" && named[strings.ToLower(p.Name)]:
 				// With no SKU or barcode the name is all there is to go by.
 				// Without this, uploading the same file again adds every
 				// such product again (#627).
 				row.Outcome, row.Reason = ImportSkip, "A product with this name is already in your catalog or earlier in this file. Add a SKU or barcode if it is a different product."
 			default:
 				row.Outcome = ImportCreate
-				named[strings.ToLower(row.product.Name)] = true
-				if row.product.Family != "" {
-					variants[variantKey(row.product)] = true
+				named[strings.ToLower(p.Name)] = true
+				if p.Family != "" {
+					variants[variantKey(p.Family, p.Variant)] = true
 				}
 			}
 			if sku != "" {
@@ -428,6 +431,9 @@ func (s *ProductService) planTable(ctx context.Context, workspaceID int, t impor
 			for _, c := range lower {
 				seenCode[c] = true
 			}
+		}
+		if row.Outcome == ImportCreate || row.Outcome == ImportError {
+			row.product = &p
 		}
 		switch row.Outcome {
 		case ImportCreate:
@@ -482,7 +488,9 @@ func (s *ProductService) CommitImportOnce(ctx context.Context, workspaceID int, 
 		keys := make([]string, len(plan.Rows))
 		for i := range plan.Rows {
 			keys[i] = key + "-" + strconv.Itoa(i)
-			plan.Rows[i].product.RequestKey = keys[i]
+			if p := plan.Rows[i].product; p != nil {
+				p.RequestKey = keys[i]
+			}
 		}
 		// Read after the plan: a row the plan skips because a repeat of
 		// this form just added it is then found here.
@@ -491,8 +499,8 @@ func (s *ProductService) CommitImportOnce(ctx context.Context, workspaceID int, 
 		}
 	}
 	var res ImportResult
-	for _, row := range plan.Rows {
-		if _, ok := made[row.product.RequestKey]; ok {
+	for i, row := range plan.Rows {
+		if _, ok := made[key+"-"+strconv.Itoa(i)]; ok {
 			res.Created++
 			continue
 		}
@@ -502,7 +510,7 @@ func (s *ProductService) CommitImportOnce(ctx context.Context, workspaceID int, 
 		case ImportError:
 			res.Failed++
 		case ImportCreate:
-			if _, err := s.CreateProductAs(ctx, row.product, by); err != nil {
+			if _, err := s.CreateProductAs(ctx, *row.product, by); err != nil {
 				var taken *CodeTakenError
 				if errors.As(err, &taken) {
 					res.Skipped++ // taken since the preview; leave it alone

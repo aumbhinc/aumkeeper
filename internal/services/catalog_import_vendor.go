@@ -121,12 +121,26 @@ func (t *importTable) addRow(line int, values map[string]string) {
 func vendorTable(records [][]string) (importTable, bool) {
 	h := newVendorHeader(records[0])
 	switch {
-	case (h.has("url handle") || h.has("handle")) && h.has("title") && (h.has("price") || h.has("variant price")):
+	case h.shopify():
 		return shopifyTable(h, records), true
-	case h.has("item name") && (h.has("variation name") || h.has("token")):
+	case h.square():
 		return squareTable(h, records), true
 	}
 	return importTable{}, false
+}
+
+// isVendorHeader reports whether vendorTable knows these headings.
+func isVendorHeader(header []string) bool {
+	h := newVendorHeader(header)
+	return h.shopify() || h.square()
+}
+
+func (h *vendorHeader) shopify() bool {
+	return (h.has("url handle") || h.has("handle")) && h.has("title") && (h.has("price") || h.has("variant price"))
+}
+
+func (h *vendorHeader) square() bool {
+	return h.has("item name") && (h.has("variation name") || h.has("token"))
 }
 
 func shopifyTable(h *vendorHeader, records [][]string) importTable {

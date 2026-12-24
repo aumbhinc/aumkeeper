@@ -752,6 +752,18 @@
       "note": "Reads a supplier invoice photo into lines to check; nothing is received (#566, #572)."
     },
     {
+      "key": "GET /products/counts",
+      "surface": "form",
+      "route": "GET /products/counts",
+      "job": "purchasing",
+      "service": "handlers.StockCountHandler",
+      "permission": "owner-admin",
+      "status": "exception:read-only",
+      "tool": "",
+      "autonomy": "none",
+      "note": "Read-only filter or download."
+    },
+    {
       "key": "POST /products/counts",
       "surface": "form",
       "route": "POST /products/counts",

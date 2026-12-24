@@ -32,12 +32,14 @@ type ProductQuery struct {
 	// no longer sold don't count, the category is matched as written, and
 	// an exact code, then an exact name, comes before other matches.
 	ForSale       bool
+	InStock       bool // only products with stock
 	Limit, Offset int
 }
 
 // ProductTotals are the whole catalog's numbers on the products page.
 type ProductTotals struct {
 	Total, Active, Restock, NoReorderLevel, OutOfStock int
+	ActiveInStock                                      int
 	CostValue, RetailValue                             float64
 }
 
@@ -58,6 +60,9 @@ func (r *productRepository) Search(ctx context.Context, workspaceID int, q Produ
 	}
 	if q.ForSale {
 		where = append(where, "p.status = 'active'")
+	}
+	if q.InStock {
+		where = append(where, "p.stock_quantity > 0")
 	}
 	switch q.Show {
 	case ShowActive:
@@ -139,10 +144,11 @@ func (r *productRepository) Totals(ctx context.Context, workspaceID int) (Produc
 		       count(*) FILTER (WHERE `+onReorderList+`),
 		       count(*) FILTER (WHERE p.status = 'active' AND p.reorder_level <= 0),
 		       count(*) FILTER (WHERE p.stock_quantity <= 0),
+		       count(*) FILTER (WHERE p.status = 'active' AND p.stock_quantity > 0),
 		       COALESCE(sum(p.cost * p.stock_quantity) FILTER (WHERE p.stock_quantity > 0), 0)::float8,
 		       COALESCE(sum(p.price * p.stock_quantity) FILTER (WHERE p.stock_quantity > 0), 0)::float8
 		FROM products p WHERE p.workspace_id = $1`, workspaceID).
-		Scan(&t.Total, &t.Active, &t.Restock, &t.NoReorderLevel, &t.OutOfStock, &t.CostValue, &t.RetailValue)
+		Scan(&t.Total, &t.Active, &t.Restock, &t.NoReorderLevel, &t.OutOfStock, &t.ActiveInStock, &t.CostValue, &t.RetailValue)
 	if err != nil {
 		return ProductTotals{}, fmt.Errorf("total products: %w", err)
 	}

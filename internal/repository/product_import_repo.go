@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"strconv"
 	"time"
 
 	"aumkeeper/internal/domain"
@@ -197,7 +198,7 @@ func (r *ProductImportRepository) Claim(ctx context.Context, token string) (doma
 		WHERE id = (
 			SELECT id FROM product_imports
 			WHERE status IN ('queued', 'running', 'undoing') AND (lease_until IS NULL OR lease_until < NOW())
-			ORDER BY attempts, started_at NULLS LAST, id LIMIT 1 FOR UPDATE SKIP LOCKED)
+			ORDER BY attempts, lease_until NULLS FIRST, started_at NULLS LAST, id LIMIT 1 FOR UPDATE SKIP LOCKED)
 		RETURNING `+importColumns+`, file, basis`, token).Scan(append(importDest(&i), &i.File, &i.Basis)...)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return i, ErrNotFound
@@ -230,30 +231,57 @@ func (r *ProductImportRepository) SaveRows(ctx context.Context, i domain.Product
 		return fmt.Errorf("begin: %w", err)
 	}
 	defer tx.Rollback(ctx)
+	if err := saveProgress(ctx, tx, i, rows); err != nil {
+		return err
+	}
+	if err := saveRows(ctx, tx, i, rows, nil); err != nil {
+		return err
+	}
+	return tx.Commit(ctx)
+}
+
+// saveProgress counts rows in the import's progress. ErrImportLeaseLost
+// when another machine has taken over. It locks the import until tx ends.
+func saveProgress(ctx context.Context, tx pgx.Tx, i domain.ProductImport, rows []domain.ProductImportRow) error {
 	n := map[string]int{}
 	for _, x := range rows {
 		n[x.Outcome]++
 	}
 	tag, err := tx.Exec(ctx, `
-		UPDATE product_imports SET created = created + $3, skipped = skipped + $4, failed = failed + $5,
+		UPDATE product_imports SET created = created + $3, skipped = skipped + $4, failed = failed + $5, updated = updated + $6,
 			attempts = 1, lease_until = NOW() + interval '`+importLease+`'
 		WHERE id = $1 AND lease_token = $2 AND status = 'running'`,
-		i.ID, i.LeaseToken, n[domain.ImportRowCreated], n[domain.ImportRowSkipped], n[domain.ImportRowFailed])
+		i.ID, i.LeaseToken, n[domain.ImportRowCreated], n[domain.ImportRowSkipped], n[domain.ImportRowFailed], n[domain.ImportRowUpdated])
 	if err != nil {
 		return fmt.Errorf("save import progress: %w", err)
 	}
 	if tag.RowsAffected() == 0 {
 		return ErrImportLeaseLost
 	}
-	if _, err := tx.CopyFrom(ctx, pgx.Identifier{"product_import_rows"},
-		[]string{"workspace_id", "import_id", "position", "line", "name", "sku", "outcome", "reason", "product_id"},
-		pgx.CopyFromSlice(len(rows), func(k int) ([]any, error) {
+	return nil
+}
+
+// saveRows records rows; changes are those of updated ones, by position.
+func saveRows(ctx context.Context, tx pgx.Tx, i domain.ProductImport, rows []domain.ProductImportRow, changes map[int]domain.ImportChange) error {
+	return copyRows(ctx, tx, "product_import_rows",
+		[]string{"workspace_id", "import_id", "position", "line", "name", "sku", "outcome", "reason", "product_id", "change"}, len(rows), func(k int) []any {
 			x := rows[k]
-			return []any{i.WorkspaceID, i.ID, x.Position, x.Line, x.Name, x.SKU, x.Outcome, x.Reason, nullIfZero(x.ProductID)}, nil
-		})); err != nil {
-		return fmt.Errorf("save import rows: %w", err)
+			var change any
+			if c, ok := changes[x.Position]; ok && x.Outcome == domain.ImportRowUpdated {
+				change = c
+			}
+			return []any{i.WorkspaceID, i.ID, x.Position, x.Line, x.Name, x.SKU, x.Outcome, x.Reason, nullIfZero(x.ProductID), change}
+		})
+}
+
+func copyRows(ctx context.Context, tx pgx.Tx, table string, columns []string, n int, row func(int) []any) error {
+	if n == 0 {
+		return nil
 	}
-	return tx.Commit(ctx)
+	if _, err := tx.CopyFrom(ctx, pgx.Identifier{table}, columns, pgx.CopyFromSlice(n, func(k int) ([]any, error) { return row(k), nil })); err != nil {
+		return fmt.Errorf("save %s: %w", table, err)
+	}
+	return nil
 }
 
 // DonePositions are the rows already recorded for an import.
@@ -290,6 +318,32 @@ func (r *ProductImportRepository) Finish(ctx context.Context, i domain.ProductIm
 	return nil
 }
 
+// OthersWaiting reports whether another import could be worked on now.
+func (r *ProductImportRepository) OthersWaiting(ctx context.Context, i domain.ProductImport) (bool, error) {
+	var waiting bool
+	if err := r.repos.DB.QueryRow(ctx, `
+		SELECT EXISTS (SELECT 1 FROM product_imports
+			WHERE status IN ('queued', 'running', 'undoing') AND (lease_until IS NULL OR lease_until < NOW()) AND id <> $1)`, i.ID).Scan(&waiting); err != nil {
+		return false, fmt.Errorf("look for waiting imports: %w", err)
+	}
+	return waiting, nil
+}
+
+// Yield ends the turn of an import that got on well, so that another gets
+// one. It waits a second itself, behind those that are waiting now.
+func (r *ProductImportRepository) Yield(ctx context.Context, i domain.ProductImport) error {
+	tag, err := r.repos.DB.Exec(ctx, `
+		UPDATE product_imports SET attempts = 0, lease_token = '', lease_until = NOW() + interval '1 second'
+		WHERE id = $1 AND lease_token = $2`, i.ID, i.LeaseToken)
+	if err != nil {
+		return fmt.Errorf("yield import: %w", err)
+	}
+	if tag.RowsAffected() == 0 {
+		return ErrImportLeaseLost
+	}
+	return nil
+}
+
 // Release lets the import be picked up again after wait.
 func (r *ProductImportRepository) Release(ctx context.Context, i domain.ProductImport, wait time.Duration) error {
 	_, err := r.repos.DB.Exec(ctx, `
@@ -314,193 +368,69 @@ const untouched = `(p.updated_at = p.created_at AND NOT p.online_published
 // ImportKeyPrefix starts the one-time key of every product of an import.
 func ImportKeyPrefix(id int64) string { return fmt.Sprintf("import-%d-", id) }
 
-// UndoBatch deletes up to limit products that the import added and nobody
-// has used or changed since, and returns how many. A product that was sold,
+// importKeys are the one-time keys of an import's rows from up to to.
+func importKeys(id int64, from, to int) []string {
+	keys := make([]string, 0, to-from)
+	for n := from; n < to; n++ {
+		keys = append(keys, ImportKeyPrefix(id)+strconv.Itoa(n))
+	}
+	return keys
+}
+
+// UndoBatch deletes those products that the import added for its rows from
+// up to to and nobody has used or changed since. A product that was sold,
 // ordered, counted, edited, put online or given a picture stays. Products
 // are found by their one-time key, so one saved just before a crash, with no
-// row recorded, is not missed; created is corrected to match.
-func (r *ProductImportRepository) UndoBatch(ctx context.Context, i domain.ProductImport, limit int) (int, error) {
+// row recorded, is not missed.
+func (r *ProductImportRepository) UndoBatch(ctx context.Context, i domain.ProductImport, from, to int) error {
 	tx, err := r.repos.DB.Begin(ctx)
 	if err != nil {
-		return 0, fmt.Errorf("begin: %w", err)
+		return fmt.Errorf("begin: %w", err)
 	}
 	defer tx.Rollback(ctx)
 	// Lock the products, then check them again: a sale or edit at the same
 	// moment either waits and finds no product, or is seen by the delete.
 	rows, err := tx.Query(ctx, `
 		SELECT p.id FROM products p
-		WHERE p.workspace_id = $1 AND starts_with(p.request_key, $2) AND `+untouched+`
-		ORDER BY p.id LIMIT $3 FOR UPDATE`, i.WorkspaceID, ImportKeyPrefix(i.ID), limit)
+		WHERE p.workspace_id = $1 AND p.request_key = ANY($2) AND `+untouched+`
+		ORDER BY p.id FOR UPDATE`, i.WorkspaceID, importKeys(i.ID, from, to))
 	if err != nil {
-		return 0, fmt.Errorf("lock imported products: %w", err)
+		return fmt.Errorf("lock imported products: %w", err)
 	}
 	ids, err := pgx.CollectRows(rows, pgx.RowTo[int64])
 	if err != nil {
-		return 0, fmt.Errorf("lock imported products: %w", err)
+		return fmt.Errorf("lock imported products: %w", err)
 	}
-	tag, err := tx.Exec(ctx, `DELETE FROM products p WHERE p.workspace_id = $1 AND p.id = ANY($2) AND `+untouched, i.WorkspaceID, ids)
-	if err != nil {
-		return 0, fmt.Errorf("undo import: %w", err)
-	}
-	n := int(tag.RowsAffected())
-	tag, err = tx.Exec(ctx, `
-		UPDATE product_imports SET removed = removed + $3,
-			created = removed + $3 + (SELECT count(*) FROM products p WHERE p.workspace_id = $4 AND starts_with(p.request_key, $5)),
-			attempts = 1, lease_until = NOW() + interval '`+importLease+`'
-		WHERE id = $1 AND lease_token = $2 AND status = 'undoing'`, i.ID, i.LeaseToken, n, i.WorkspaceID, ImportKeyPrefix(i.ID))
-	if err != nil {
-		return 0, fmt.Errorf("save undo progress: %w", err)
-	}
-	if tag.RowsAffected() == 0 {
-		return 0, ErrImportLeaseLost
-	}
-	return n, tx.Commit(ctx)
-}
-
-// ApplyChange changes a product that is already in the catalog as approved,
-// and records the row, in one transaction. A product whose figures are no
-// longer those the owner was shown is left alone.
-func (r *ProductImportRepository) ApplyChange(ctx context.Context, i domain.ProductImport, row domain.ProductImportRow, c domain.ImportChange) error {
-	tx, err := r.repos.DB.Begin(ctx)
-	if err != nil {
-		return fmt.Errorf("begin: %w", err)
-	}
-	defer tx.Rollback(ctx)
-	row.Outcome, row.Reason, row.ProductID = domain.ImportRowUpdated, "", c.ProductID
-	now, err := lockFigures(ctx, tx, i.WorkspaceID, c.ProductID)
-	switch {
-	case errors.Is(err, ErrNotFound):
-		row.Outcome, row.Reason, row.ProductID = domain.ImportRowSkipped, "This product was removed after you checked the file.", 0
-	case err != nil:
-		return err
-	case !now.are(c, 0):
-		row.Outcome, row.Reason = domain.ImportRowSkipped, "This product was sold, counted or edited after you checked the file. It is left as it is."
-	default:
-		if err := setFigures(ctx, tx, i, c, 1, "Import of "+i.FileName); err != nil {
-			return err
+	n := 0
+	if len(ids) > 0 {
+		tag, err := tx.Exec(ctx, `DELETE FROM products p WHERE p.workspace_id = $1 AND p.id = ANY($2) AND `+untouched, i.WorkspaceID, ids)
+		if err != nil {
+			return fmt.Errorf("undo import: %w", err)
 		}
-	}
-	column, change := "updated", any(c)
-	if row.Outcome == domain.ImportRowSkipped {
-		column, change = "skipped", nil
+		n = int(tag.RowsAffected())
 	}
 	tag, err := tx.Exec(ctx, `
-		UPDATE product_imports SET `+column+` = `+column+` + 1, attempts = 1, lease_until = NOW() + interval '`+importLease+`'
-		WHERE id = $1 AND lease_token = $2 AND status = 'running'`, i.ID, i.LeaseToken)
+		UPDATE product_imports SET removed = removed + $3, created = GREATEST(created, removed + $3),
+			attempts = 1, lease_until = NOW() + interval '`+importLease+`'
+		WHERE id = $1 AND lease_token = $2 AND status = 'undoing'`, i.ID, i.LeaseToken, n)
 	if err != nil {
-		return fmt.Errorf("save import progress: %w", err)
+		return fmt.Errorf("save undo progress: %w", err)
 	}
 	if tag.RowsAffected() == 0 {
 		return ErrImportLeaseLost
 	}
-	if _, err := tx.Exec(ctx, `
-		INSERT INTO product_import_rows (workspace_id, import_id, position, line, name, sku, outcome, reason, product_id, change)
-		VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10)`,
-		i.WorkspaceID, i.ID, row.Position, row.Line, row.Name, row.SKU, row.Outcome, row.Reason, nullIfZero(row.ProductID), change); err != nil {
-		return fmt.Errorf("save import row: %w", err)
-	}
 	return tx.Commit(ctx)
 }
 
-// RestoreNext undoes one updated row: the product gets its old figures back
-// if they are still the ones the import set. more is false when none is left.
-func (r *ProductImportRepository) RestoreNext(ctx context.Context, i domain.ProductImport) (more bool, err error) {
-	tx, err := r.repos.DB.Begin(ctx)
-	if err != nil {
-		return false, fmt.Errorf("begin: %w", err)
+// CountCreated corrects how many products an import that was undone had
+// added, for one that was saved just before a crash and never counted.
+func (r *ProductImportRepository) CountCreated(ctx context.Context, i domain.ProductImport) error {
+	if _, err := r.repos.DB.Exec(ctx, `
+		UPDATE product_imports SET created = removed + (SELECT count(*) FROM products p WHERE p.workspace_id = $3 AND starts_with(p.request_key, $4))
+		WHERE id = $1 AND lease_token = $2 AND status = 'undoing'`, i.ID, i.LeaseToken, i.WorkspaceID, ImportKeyPrefix(i.ID)); err != nil {
+		return fmt.Errorf("count imported products: %w", err)
 	}
-	defer tx.Rollback(ctx)
-	var position int
-	var productID *int
-	var c domain.ImportChange
-	err = tx.QueryRow(ctx, `
-		SELECT position, product_id, change FROM product_import_rows
-		WHERE workspace_id = $1 AND import_id = $2 AND outcome = 'updated' ORDER BY position LIMIT 1`, i.WorkspaceID, i.ID).Scan(&position, &productID, &c)
-	if errors.Is(err, pgx.ErrNoRows) {
-		return false, nil
-	}
-	if err != nil {
-		return false, fmt.Errorf("read updated row: %w", err)
-	}
-	outcome, restored := domain.ImportRowKept, 0
-	if productID != nil {
-		now, err := lockFigures(ctx, tx, i.WorkspaceID, *productID)
-		if err != nil && !errors.Is(err, ErrNotFound) {
-			return false, err
-		}
-		if err == nil && now.are(c, 1) {
-			if err := setFigures(ctx, tx, i, c, 0, "Undo of the import of "+i.FileName); err != nil {
-				return false, err
-			}
-			outcome, restored = domain.ImportRowRestored, 1
-		}
-	}
-	if _, err := tx.Exec(ctx, `UPDATE product_import_rows SET outcome = $3 WHERE import_id = $1 AND position = $2`, i.ID, position, outcome); err != nil {
-		return false, fmt.Errorf("save restored row: %w", err)
-	}
-	tag, err := tx.Exec(ctx, `
-		UPDATE product_imports SET restored = restored + $3, attempts = 1, lease_until = NOW() + interval '`+importLease+`'
-		WHERE id = $1 AND lease_token = $2 AND status = 'undoing'`, i.ID, i.LeaseToken, restored)
-	if err != nil {
-		return false, fmt.Errorf("save undo progress: %w", err)
-	}
-	if tag.RowsAffected() == 0 {
-		return false, ErrImportLeaseLost
-	}
-	return true, tx.Commit(ctx)
-}
-
-// figures are a product's price and cost in cents, and its stock.
-type figures struct{ price, cost, stock int64 }
-
-// lockFigures reads them and locks the product. The workspace comes first,
-// as for a sale (#544), so the two can't deadlock.
-func lockFigures(ctx context.Context, tx pgx.Tx, workspaceID, productID int) (f figures, err error) {
-	if _, err := tx.Exec(ctx, `SELECT 1 FROM workspaces WHERE id = $1 FOR KEY SHARE`, workspaceID); err != nil {
-		return f, fmt.Errorf("lock workspace: %w", err)
-	}
-	err = tx.QueryRow(ctx, `
-		SELECT round(price * 100)::bigint, round(cost * 100)::bigint, stock_quantity FROM products
-		WHERE workspace_id = $1 AND id = $2 FOR UPDATE`, workspaceID, productID).Scan(&f.price, &f.cost, &f.stock)
-	if errors.Is(err, pgx.ErrNoRows) {
-		return f, ErrNotFound
-	}
-	if err != nil {
-		return f, fmt.Errorf("lock product: %w", err)
-	}
-	return f, nil
-}
-
-// are reports whether every figure that c changes has its old (0) or new (1)
-// value.
-func (f figures) are(c domain.ImportChange, side int) bool {
-	return (c.Price == nil || c.Price[side] == f.price) && (c.Cost == nil || c.Cost[side] == f.cost) && (c.Stock == nil || c.Stock[side] == f.stock)
-}
-
-// setFigures gives a locked product the old (0) or new (1) values of c, with
-// the same history as an edit and a stock count by hand.
-func setFigures(ctx context.Context, tx pgx.Tx, i domain.ProductImport, c domain.ImportChange, side int, note string) error {
-	var events []string
-	for _, f := range []struct {
-		label, column string
-		v             *[2]int64
-	}{{"Price", "price", c.Price}, {"Cost", "cost", c.Cost}} {
-		if f.v == nil {
-			continue
-		}
-		if _, err := tx.Exec(ctx, `UPDATE products SET `+f.column+` = $3::numeric / 100, updated_at = NOW() WHERE workspace_id = $1 AND id = $2`,
-			i.WorkspaceID, c.ProductID, f.v[side]); err != nil {
-			return fmt.Errorf("update %s: %w", f.column, err)
-		}
-		amount := func(cents int64) string { return fmt.Sprintf("%d.%02d", cents/100, cents%100) }
-		events = append(events, fmt.Sprintf("%s %s → %s. %s", f.label, amount(f.v[1-side]), amount(f.v[side]), note))
-	}
-	if c.Stock != nil {
-		if _, err := moveStock(ctx, tx, i.WorkspaceID, c.ProductID, int(c.Stock[side]-c.Stock[1-side]), domain.StockCounted, note, 0, i.User); err != nil {
-			return err
-		}
-	}
-	return logEvents(ctx, tx, i.WorkspaceID, c.ProductID, i.User, events...)
+	return nil
 }
 
 // DropOldDrafts deletes uploads nobody approved within a week.

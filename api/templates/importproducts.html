@@ -78,7 +78,7 @@
     <p>Upload the product list you already have: an Excel file (.xlsx) or a CSV file from your old register, your supplier or a spreadsheet. You don't need to rename or move any columns.</p>
     <form method="post" action="/products/import" enctype="multipart/form-data">
       <div class="field">
-        <label for="file">Excel or CSV file (up to 10,000 products and 10 MB)</label>
+        <label for="file">Excel or CSV file (up to 100,000 products and 20 MB)</label>
         <input id="file" name="file" type="file" accept=".xlsx,.csv,.txt,.tsv,text/csv,application/vnd.openxmlformats-officedocument.spreadsheetml.sheet" required>
       </div>
       <div class="actions"><button class="btn btn-primary" type="submit">Upload and check</button></div>

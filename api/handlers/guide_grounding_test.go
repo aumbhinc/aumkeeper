@@ -122,4 +122,6 @@ func TestGuideHandlerGroundsQuestionsNotDrafts(t *testing.T) {
 
 type fakeProducts []domain.Product
 
-func (f fakeProducts) ListProducts(_ context.Context, _ int) ([]domain.Product, error) { return f, nil }
+func (f fakeProducts) SearchProducts(context.Context, int, repository.ProductQuery) ([]domain.Product, int, error) {
+	return f, len(f), nil
+}

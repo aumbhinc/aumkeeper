@@ -13,7 +13,7 @@ import (
 )
 
 const (
-	maxXLSX       = 64 << 20  // bytes of XML read from one workbook, uncompressed
+	maxXLSX       = 160 << 20 // bytes of XML read from one workbook, uncompressed
 	maxXLSXPiece  = 256 << 10 // bytes from the start of one tag to the next
 	maxXLSXDepth  = 64        // tags inside each other
 	maxXLSXSheets = 10        // worksheets with text that are read
@@ -53,7 +53,7 @@ func readXLSX(src []byte) ([]Sheet, error) {
 	// All sheets share one allowance of rows and text. The first has to
 	// fit; a later one that doesn't is only named.
 	var out []Sheet
-	size, rows := 0, 0
+	size, rows := used{}, 0
 	for _, s := range sheets {
 		if len(out) >= maxXLSXSheets {
 			out = append(out, Sheet{Name: s.name})
@@ -84,7 +84,7 @@ type workbookFile struct {
 	left  int64
 }
 
-func (w *workbookFile) readSheet(name string, shared []string, room int, size *int) ([]Row, error) {
+func (w *workbookFile) readSheet(name string, shared []string, room int, size *used) ([]Row, error) {
 	d, done, err := w.open(name)
 	if err != nil {
 		return nil, err
@@ -300,7 +300,7 @@ func (w *workbookFile) sharedStrings() ([]string, error) {
 			case "rPh":
 				phonetic--
 			case "si":
-				if size += b.Len() + 16; size > 2*maxText {
+				if size += b.Len() + 16; size > maxText {
 					return nil, errTooLarge
 				}
 				out = append(out, b.String())

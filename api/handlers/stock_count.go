@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"log"
 	"net/http"
+	"net/url"
 	"strconv"
 	"strings"
 	"time"
@@ -90,7 +91,7 @@ func (h *StockCountHandler) render(w http.ResponseWriter, r *http.Request, statu
 func (h *StockCountHandler) list(w http.ResponseWriter, r *http.Request, status int, errMsg string, entered map[int]string) {
 	loc := config.BusinessLocation(r.Context(), h.Location)
 	v := render.StockCountView{Error: errMsg, Notice: stockCountNotices[r.URL.Query().Get("done")], Token: newFormToken()}
-	products, err := repository.CountableProducts(r.Context(), h.DB, workspaceID(r))
+	products, err := h.countable(r, &v)
 	if err == nil {
 		var recent []repository.StockCountSummary
 		recent, err = repository.RecentStockCounts(r.Context(), h.DB, workspaceID(r), 20)
@@ -109,6 +110,48 @@ func (h *StockCountHandler) list(w http.ResponseWriter, r *http.Request, status 
 			Entered: entered[p.ID]})
 	}
 	h.render(w, r, status, "Count stock", v)
+}
+
+// A business with more than countAll products gets them countPage at a time,
+// with a search: all of them on one page is too much for a phone, and for
+// this machine (#1415).
+const countAll, countPage = 2000, 100
+
+// countable lists the products on the form: all, or the page that q and from
+// in the address, or in the form sent, ask for.
+func (h *StockCountHandler) countable(r *http.Request, v *render.StockCountView) ([]repository.CountableProduct, error) {
+	n, err := repository.CountActiveProducts(r.Context(), h.DB, workspaceID(r))
+	if err != nil || n == 0 {
+		return nil, err
+	}
+	if n <= countAll {
+		products, _, err := repository.CountableProducts(r.Context(), h.DB, workspaceID(r), "", 0, countAll)
+		return products, err
+	}
+	v.Paged = true
+	v.Query, _ = cutText(strings.TrimSpace(strings.ReplaceAll(strings.ToValidUTF8(r.FormValue("q"), ""), "\x00", "")), 100)
+	v.From, _ = strconv.Atoi(r.FormValue("from"))
+	v.From = min(max(v.From, 0), n)
+	products, found, err := repository.CountableProducts(r.Context(), h.DB, workspaceID(r), v.Query, v.From, countPage)
+	v.Found, v.First, v.Last = found, v.From+1, v.From+len(products)
+	page := func(from int) string {
+		return "/products/counts?" + url.Values{"q": {v.Query}, "from": {strconv.Itoa(from)}}.Encode()
+	}
+	if v.Last < found {
+		v.Next = page(v.Last)
+	}
+	if v.From > 0 {
+		v.Previous = page(max(v.From-countPage, 0))
+	}
+	return products, err
+}
+
+// cutText is the first n characters of s, and whether that is less.
+func cutText(s string, n int) (string, bool) {
+	if r := []rune(s); len(r) > n {
+		return string(r[:n]), true
+	}
+	return s, false
 }
 
 func (h *StockCountHandler) create(w http.ResponseWriter, r *http.Request, acct domain.Account) {

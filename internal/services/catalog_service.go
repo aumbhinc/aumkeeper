@@ -88,7 +88,8 @@ func (s *CatalogService) Build(ctx context.Context, workspaceID int, business st
 	if workspaceID <= 0 {
 		return Catalog{}, ErrNoWorkspace
 	}
-	all, err := s.products.List(ctx, workspaceID)
+	all, _, err := s.products.Search(ctx, workspaceID, repository.ProductQuery{
+		Show: repository.ShowActive, Category: strings.TrimSpace(opts.Category), InStock: !opts.IncludeOutOfStock, Limit: maxCatalogProducts})
 	if err != nil {
 		return Catalog{}, err
 	}

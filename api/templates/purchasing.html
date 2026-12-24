@@ -186,19 +186,27 @@ details.pu-card summary{cursor:pointer;font-weight:600;min-height:44px;display:f
       {{ end }}
     </ul>
     {{ else }}<p class="pu-sub">No purchase orders yet.</p>{{ end }}
-    {{ if and $v.Suppliers $v.Products }}
-    <details class="pu-card">
+    {{ if and $v.Suppliers (or $v.Products $v.ByCode) }}
+    <details class="pu-card"{{ if and $v.ByCode $v.Error }} open{{ end }}>
       <summary>New order</summary>
       <form method="post" action="/purchasing/orders" class="pu-grid">
         <input type="hidden" name="token" value="{{ $v.Token }}">
         <label class="pu-field">Supplier<select name="supplier" required>{{ range $v.Suppliers }}<option value="{{ .ID }}">{{ .Name }}</option>{{ end }}</select></label>
-        {{ range $v.LineSlots }}
+        {{ if $v.ByCode }}<p class="pu-sub">Scan or type the SKU or barcode of each product. <a href="/products">Find it on the Products page</a>.</p>{{ end }}
+        {{ range $v.CodeLines }}
+        <div class="pu-row">
+          <input name="code" value="{{ .Code }}" maxlength="64" placeholder="SKU or barcode" aria-label="SKU or barcode" autocomplete="off">
+          <input name="units" inputmode="numeric" value="{{ .Units }}" placeholder="Units" aria-label="Units">
+          <input name="cost" inputmode="decimal" value="{{ .Cost }}" placeholder="Unit cost" aria-label="Unit cost">
+        </div>
+        {{ end }}
+        {{ if not $v.ByCode }}{{ range $v.LineSlots }}
         <div class="pu-row">
           <select name="product" aria-label="Product"><option value="">Product</option>{{ range $v.Products }}<option value="{{ .ID }}">{{ .Label }}</option>{{ end }}</select>
           <input name="units" inputmode="numeric" placeholder="Units" aria-label="Units">
           <input name="cost" inputmode="decimal" placeholder="Unit cost" aria-label="Unit cost">
         </div>
-        {{ end }}
+        {{ end }}{{ end }}
         <label class="pu-field">Note (optional)<input name="note" maxlength="500"></label>
         <div class="pu-actions"><button class="pu-btn primary" type="submit">Save draft order</button></div>
       </form>

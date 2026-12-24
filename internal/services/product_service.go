@@ -187,6 +187,26 @@ func (s *ProductService) CreateProduct(ctx context.Context, p domain.Product) (d
 // errors wrap ErrInvalidInput; a SKU or barcode in use is a
 // *CodeTakenError (which also wraps ErrInvalidInput).
 func (s *ProductService) CreateProductAs(ctx context.Context, p domain.Product, by domain.User) (domain.Product, error) {
+	p, err := prepareNew(p)
+	if err != nil {
+		return domain.Product{}, err
+	}
+	created, err := s.repo.Create(ctx, p, by)
+	if err != nil {
+		err = codeError(err, p.SKU)
+		var taken *CodeTakenError
+		if errors.As(err, &taken) {
+			return domain.Product{}, fmt.Errorf("%w: %w", ErrInvalidInput, taken)
+		}
+		return domain.Product{}, err
+	}
+	created.Barcodes = p.Barcodes
+	return created, nil
+}
+
+// prepareNew is a new product as it is stored: normalized, with a SKU, and
+// valid. Validation errors wrap ErrInvalidInput.
+func prepareNew(p domain.Product) (domain.Product, error) {
 	if p.WorkspaceID <= 0 {
 		return domain.Product{}, ErrNoWorkspace
 	}
@@ -200,17 +220,7 @@ func (s *ProductService) CreateProductAs(ctx context.Context, p domain.Product, 
 	if errs := validateProduct(p); errs != nil {
 		return domain.Product{}, fmt.Errorf("%w: %w", ErrInvalidInput, errs)
 	}
-	created, err := s.repo.Create(ctx, p, by)
-	if err != nil {
-		err = codeError(err, p.SKU)
-		var taken *CodeTakenError
-		if errors.As(err, &taken) {
-			return domain.Product{}, fmt.Errorf("%w: %w", ErrInvalidInput, taken)
-		}
-		return domain.Product{}, err
-	}
-	created.Barcodes = p.Barcodes
-	return created, nil
+	return p, nil
 }
 
 // ListProducts returns a workspace's product catalog ordered by name.

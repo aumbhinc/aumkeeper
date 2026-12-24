@@ -6,8 +6,14 @@ type StockCountView struct {
 	Notice, Error string
 	Token         string // one-time key for the new count form
 	Products      []CountProductRow
-	Recent        []CountSummaryRow
-	Count         *CountReview
+	// Paged: the catalog is too large for one page, so Products are those
+	// from First to Last of Found that match Query.
+	Paged                    bool
+	Query                    string
+	From, First, Last, Found int
+	Previous, Next           string // addresses, "" for none
+	Recent                   []CountSummaryRow
+	Count                    *CountReview
 }
 
 // CountProductRow is a product on the new count form.

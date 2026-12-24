@@ -12,6 +12,7 @@ import (
 	aummemory "aumkeeper/internal/aum/memory"
 	"aumkeeper/internal/domain"
 	moneyfmt "aumkeeper/internal/money"
+	"aumkeeper/internal/repository"
 )
 
 // GuideGrounder reads the records Ask Aum may use for one signed-in
@@ -23,7 +24,7 @@ import (
 type GuideGrounder struct {
 	Memory   *aummemory.Store
 	Products interface {
-		ListProducts(ctx context.Context, workspaceID int) ([]domain.Product, error)
+		SearchProducts(ctx context.Context, workspaceID int, q repository.ProductQuery) ([]domain.Product, int, error)
 	}
 	Profits assistant.ProfitReader
 	Now     func() time.Time
@@ -67,7 +68,7 @@ func (g *GuideGrounder) Facts(ctx context.Context, acct domain.Account) []assist
 		}
 	}
 	if g.Products != nil {
-		ps, err := g.Products.ListProducts(ctx, ws)
+		ps, _, err := g.Products.SearchProducts(ctx, ws, repository.ProductQuery{Show: repository.ShowActive, Limit: groundProducts + 1})
 		if err != nil {
 			log.Printf("⚠️ guide grounding: products (workspace %d): %v", ws, err)
 		}

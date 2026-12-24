@@ -28,6 +28,10 @@ type ProductRepository interface {
 	// packs and price tiers.
 	List(ctx context.Context, workspaceID int) ([]domain.Product, error)
 
+	// CatalogCodes returns what an import file is compared with: every
+	// product's figures and names, and every barcode and pack code.
+	CatalogCodes(ctx context.Context, workspaceID int) ([]CatalogEntry, []CatalogCode, error)
+
 	// Search returns the page of products q asks for, and how many match in
 	// all (0 when the page itself is empty).
 	Search(ctx context.Context, workspaceID int, q ProductQuery) ([]domain.Product, int, error)
@@ -147,7 +151,11 @@ func (r *productRepository) byRequestKey(ctx context.Context, p domain.Product) 
 }
 
 func (r *productRepository) ByRequestKeys(ctx context.Context, workspaceID int, keys []string) (map[string]int, error) {
-	rows, err := r.repos.DB.Query(ctx,
+	return requestKeys(ctx, r.repos.DB, workspaceID, keys)
+}
+
+func requestKeys(ctx context.Context, q db, workspaceID int, keys []string) (map[string]int, error) {
+	rows, err := q.Query(ctx,
 		`SELECT request_key, id FROM products WHERE workspace_id = $1 AND request_key = ANY($2)`, workspaceID, keys)
 	if err != nil {
 		return nil, fmt.Errorf("read product keys: %w", err)

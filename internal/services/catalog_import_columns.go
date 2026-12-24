@@ -171,13 +171,24 @@ func readImport(rows []sheetimport.Row, m ImportMapping) (out importReading, ok 
 		return out, false
 	}
 
-	if !m.Custom && header >= 0 {
+	if !m.Custom && header >= 0 && isVendorHeader(names) {
+		// Rows are only copied when a figure in them changes: a vendor's
+		// file has dozens of columns.
+		var figures []int
+		for c, n := range names {
+			if vendorFigure.MatchString(n) {
+				figures = append(figures, c)
+			}
+		}
 		records := make([][]string, 0, len(body)+1)
 		for _, r := range rows[header:] {
-			rec := slices.Clone(r.Cells)
-			for c := range rec {
-				if c < len(names) && vendorFigure.MatchString(names[c]) {
-					rec[c] = exactNumber(r, c)
+			rec := r.Cells
+			if r.Numbers != nil {
+				rec = slices.Clone(rec)
+				for _, c := range figures {
+					if c < len(rec) {
+						rec[c] = exactNumber(r, c)
+					}
 				}
 			}
 			records = append(records, rec)
@@ -220,6 +231,7 @@ func readImport(rows []sheetimport.Row, m ImportMapping) (out importReading, ok 
 		t.cols[f.Key] = i
 	}
 	t.skipped = map[int]string{}
+	t.body, t.lines = make([][]string, 0, len(body)), make([]int, 0, len(body))
 	priced := 0
 	for _, r := range body {
 		rec := make([]string, len(ImportFields)+1)
@@ -399,6 +411,7 @@ func splitAmounts(columns []int, body []sheetimport.Row) []string {
 		return cents*2 > filled
 	}
 	var lines []string
+	listed := map[int]bool{}
 	slices.Sort(columns)
 	for _, c := range slices.Compact(columns) {
 		cents, next := mostlyCents(c), mostlyCents(c+1)
@@ -406,8 +419,9 @@ func splitAmounts(columns []int, body []sheetimport.Row) []string {
 			if r.Width == 0 || c+1 >= len(r.Cells) || !wholeAmount.MatchString(bareAmount(r.Cells[c])) || !threeDigits.MatchString(bareAmount(r.Cells[c+1])) {
 				continue
 			}
-			if line := strconv.Itoa(r.Line); (cents || !next && withCents.MatchString(bareAmount(r.Cells[c+1]))) && !slices.Contains(lines, line) {
-				lines = append(lines, line)
+			if (cents || !next && withCents.MatchString(bareAmount(r.Cells[c+1]))) && !listed[r.Line] {
+				listed[r.Line] = true
+				lines = append(lines, strconv.Itoa(r.Line))
 			}
 		}
 	}
