@@ -7,6 +7,7 @@ import (
 	"image/color"
 	"image/jpeg"
 	"image/png"
+	"slices"
 	"testing"
 )
 
@@ -46,7 +47,7 @@ func TestPictureMemory(t *testing.T) {
 		{"the largest PNG", encode(image.NewNRGBA(small), false), 8000, 256, true},
 		{"the largest interlaced PNG", interlaced, 8000, 512, false},
 		{"the largest 16-bit PNG", encode(deep, false), 8000, 512, false},
-		{"not a whole JPEG", photo[:12], 8000, 1280, false},
+		{"not a whole JPEG", photo[:12], 8000, 1536, false},
 	} {
 		format, cfg := "jpeg", image.Config{ColorModel: color.YCbCrModel, Width: x.side, Height: x.side}
 		if bytes.HasPrefix(x.data, []byte("\x89PNG")) {
@@ -67,29 +68,58 @@ func TestPictureMemory(t *testing.T) {
 }
 
 // A picture that would take too much memory is refused with a way forward
-// before it is decoded; an ordinary one of the largest size still works.
+// before it is decoded; an ordinary one still works.
 func TestPictureTooDetailed(t *testing.T) {
-	if testing.Short() {
-		t.Skip("encodes large pictures")
-	}
+	was := maxPictureMemory
+	maxPictureMemory = 3_500_000
+	defer func() { maxPictureMemory = was }()
+	bounds := image.Rect(0, 0, 300, 300)
 	var b bytes.Buffer
-	if err := (&png.Encoder{CompressionLevel: png.BestSpeed}).Encode(&b, image.NewNRGBA64(image.Rect(0, 0, 7600, 7600))); err != nil {
+	if err := jpeg.Encode(&b, image.NewYCbCr(bounds, image.YCbCrSubsampleRatio420), nil); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := CheckProductImage(b.Bytes()); !errors.Is(err, errPictureMemory) {
-		t.Errorf("a picture that needs too much: %v", err)
-	}
-	if _, err := shrinkJPEG(b.Bytes(), 320); !errors.Is(err, errPictureMemory) {
-		t.Errorf("reading it: %v", err)
-	}
+	photo := bytes.Clone(b.Bytes())
 	b.Reset()
-	if err := jpeg.Encode(&b, image.NewGray(image.Rect(0, 0, 8000, 6000)), nil); err != nil {
+	if err := png.Encode(&b, image.NewGray16(bounds)); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := CheckProductImage(b.Bytes()); err != nil {
-		t.Errorf("a large photo: %v", err)
+	gray := b.Bytes()
+	after := func(extra ...byte) []byte { return slices.Concat(photo[:2], extra, photo[2:]) }
+	// What follows a restart marker looks like a segment holding a smaller
+	// size; the decoder doesn't take it for one.
+	hidden := after(0xFF, 0xD0)
+	adobe := append([]byte{0xFF, 0xEE, 0, 14}, "Adobe\x00d\x00\x00\x00\x00\x00"...)
+	for _, x := range []struct {
+		name string
+		data []byte
+		ok   bool
+	}{
+		{"a photo", photo, true},
+		{"16-bit gray, perhaps with transparency", gray, false},
+		{"a marker without a length", hidden, false},
+		{"colors that need converting", after(adobe...), true}, // 5.5 bytes a pixel fit
+	} {
+		_, checked := CheckProductImage(x.data)
+		_, read := shrinkJPEG(x.data, ProductThumbSide)
+		if ok := checked == nil; ok != x.ok || !ok && !errors.Is(checked, errPictureMemory) {
+			t.Errorf("%s: check: %v", x.name, checked)
+		}
+		if ok := read == nil; ok != x.ok || !ok && !errors.Is(read, errPictureMemory) {
+			t.Errorf("%s: read: %v", x.name, read)
+		}
 	}
-	if _, err := shrinkJPEG(b.Bytes(), 320); err != nil {
-		t.Errorf("shrinking it: %v", err)
+	if per := jpegBytesPerPixel(photo); per != 1.5 {
+		t.Errorf("a photo stores %v bytes a pixel", per)
+	}
+	cfg := image.Config{ColorModel: color.YCbCrModel, Width: 100, Height: 100}
+	if a, b := pictureMemory(photo, cfg, "jpeg", 10), pictureMemory(after(adobe...), cfg, "jpeg", 10); b-a != 40_000 {
+		t.Errorf("converting colors counts %d bytes", b-a)
+	}
+	four := slices.Clone(photo) // four components, as in print files
+	n := bytes.Index(four, []byte{0xFF, 0xC0})
+	four[n+9] = 4
+	four = slices.Insert(four, n+19, 4, 0x11, 0)
+	if per := jpegBytesPerPixel(four); per != 1.75+4 {
+		t.Errorf("four components store %v bytes a pixel", per)
 	}
 }
