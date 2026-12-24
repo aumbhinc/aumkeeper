@@ -939,7 +939,12 @@ kbd{font:600 12px/1 ui-monospace,SFMono-Regular,Menlo,monospace;padding:3px 6px;
     prodSearch.addEventListener("input", () => { typedSince = true; });
     $("tilesMore").addEventListener("click", () => loadGrid(true));
   }
-  $("missedOK").addEventListener("click", () => { missed = []; missedChanged(); prodSearch.focus(); });
+  // The dismissed scan leaves the search box too, or the next customer's
+  // products stay filtered by it.
+  $("missedOK").addEventListener("click", () => {
+    if (missed.some(m => m.text === prodSearch.value.trim())) { prodSearch.value = ""; filterTiles(); }
+    missed = []; missedChanged(); prodSearch.focus();
+  });
   $("missedAgain").addEventListener("click", () => {
     if (held()) return;
     const again = missed, reload = gridFailed;
