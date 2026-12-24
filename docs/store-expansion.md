@@ -12,7 +12,7 @@ Go on only when all of these hold. Read the figures from the store's own pages, 
 | Four full weeks since the start are on record | Before and after | "Now" covers 28 days |
 | Required checks are done | Before and after | 95% or more on time, and the cause of each miss is known |
 | No safety problem was left open | Your week | Nothing overdue or missed that a rule or safety asks for, no report still open, no critical repair older than 7 days |
-| Nobody is alone when they shouldn't be | Can your crew do it? | "Enough people are scheduled every night" |
+| Nobody is alone when they shouldn't be | Can your crew do it? | No night is listed as short, and the nights checked reach the end of your schedule |
 | The extra work paid for itself | Your week, and the accountant's statement | The gain is larger than the extra pay, bills and AumKeeper's price |
 | The people who do it want to keep it | Ask each shift | The owner and most staff say yes |
 

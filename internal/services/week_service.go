@@ -206,62 +206,79 @@ func limitCell(v *float64) string {
 // NightGap is a stretch of a night with fewer people than the owner said.
 type NightGap struct {
 	From, To time.Time
-	People   int // 0: nobody
+	People   int  // 0: nobody
+	More     bool // the same night has other stretches under the number
 }
 
 // NightCover is what the published schedule says about the nights ahead.
 type NightCover struct {
-	Asked bool // the owner said how many work at night, and somebody does
-	Found bool // a published shift was there to check
-	Until time.Time
-	Gaps  []NightGap // the thinnest stretch of each night, soonest first
+	Unknown bool       // the owner hasn't said who works at night
+	Closed  bool       // nobody works at night
+	Nights  int        // nights checked, from start to end; 0: nothing to check
+	Last    time.Time  // the evening the last one starts
+	Gaps    []NightGap // the thinnest stretch of each night, soonest first
 }
 
-// NightCover checks every night from now on, minute by minute, against how
+// NightCover checks the nights from now on, minute by minute, against how
 // many people the owner said work then. It is stricter than PlannedCrew on
-// purpose: two people who each work half the night are never together.
+// purpose: two people who each work half the night are never together. It
+// says which nights it checked, so that nobody reads more into it.
 func (s *RoutineService) NightCover(ctx context.Context, acct domain.Account, set routines.Settings, site routines.Site) (NightCover, error) {
 	var out NightCover
 	if err := manager(acct); err != nil {
 		return out, err
 	}
 	need := map[string]int{"night_one": 1, "night_two": 2}[site.Night()]
-	if out.Asked = need > 0; !out.Asked {
+	if need == 0 {
+		out.Closed = site.Night() == "night_closed"
+		out.Unknown = !out.Closed
 		return out, nil
 	}
 	loc, now := config.BusinessLocation(ctx, s.loc), s.now()
 	today := config.BusinessDate(now, loc)
-	list, err := s.repo.Scheduled(ctx, acct.Workspace.ID, now, config.BusinessDayStart(today.AddDate(0, 0, 9), loc))
-	if err != nil || len(list) == 0 {
+	const days = 14
+	list, err := s.repo.Scheduled(ctx, acct.Workspace.ID, now, config.BusinessDayStart(today.AddDate(0, 0, days+1), loc))
+	if err != nil {
 		return out, err
 	}
-	out.Found = true
-	for _, x := range list {
-		if x.End.After(out.Until) {
-			out.Until = x.End.In(loc)
+	start, end := nightHours(set)
+	for d := -1; d < days; d++ {
+		at := func(m int) time.Time {
+			return time.Date(today.Year(), today.Month(), today.Day()+d+1, 0, m, 0, 0, loc)
 		}
-	}
-	w := routines.NightWindow(set)
-	for d := -1; d < 8; d++ {
-		at := func(plus, m int) time.Time {
-			return time.Date(today.Year(), today.Month(), today.Day()+d+plus, m/60, m%60, 0, 0, loc)
-		}
-		from, to := at(0, w.From), at(0, w.To)
-		if !to.After(from) {
-			to = at(1, w.To)
-		}
+		from, to := at(start), at(end)
 		if from.Before(now) {
 			from = now.In(loc)
 		}
-		// Past the last published shift nobody is planned yet.
-		if !to.After(from) || !from.Before(out.Until) {
+		// Left out only when nothing at all is published from that day on.
+		day := time.Date(today.Year(), today.Month(), today.Day()+d, 0, 0, 0, 0, loc)
+		planned := slices.ContainsFunc(list, func(x repository.ScheduledShift) bool {
+			return !x.Start.Before(day) || x.End.After(from)
+		})
+		if !to.After(from) || !planned {
 			continue
 		}
+		out.Nights, out.Last = out.Nights+1, day
 		if g, thin := thinnest(list, from, to, need); thin {
 			out.Gaps = append(out.Gaps, g)
 		}
 	}
 	return out, nil
+}
+
+// nightHours are the minutes from midnight between which a night runs: at
+// least 22:00 to 06:00, and the evening or early morning of the shift that
+// covers it.
+func nightHours(set routines.Settings) (from, to int) {
+	w := routines.NightWindow(set)
+	from, to = -2*60, 6*60
+	if w.From >= 12*60 {
+		from = min(from, w.From-24*60)
+	}
+	if w.To <= 8*60 {
+		to = max(to, w.To)
+	}
+	return from, to
 }
 
 // thinnest finds the stretch of [from, to) with the fewest people, if it is
@@ -293,8 +310,15 @@ func thinnest(list []repository.ScheduledShift, from, to time.Time, need int) (w
 		} else {
 			last = NightGap{From: a.In(from.Location()), To: b.In(from.Location()), People: len(on)}
 		}
-		if last.People < need && (!thin || last.People < worst.People || last.From.Equal(worst.From)) {
+		if last.People >= need {
+			continue
+		}
+		if !thin || last.People < worst.People || last.From.Equal(worst.From) {
+			more := thin && !last.From.Equal(worst.From) || worst.More
 			worst, thin = last, true
+			worst.More = more
+		} else {
+			worst.More = true
 		}
 	}
 	return worst, thin

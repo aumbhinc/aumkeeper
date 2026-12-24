@@ -106,7 +106,7 @@
     {{ if and .HasSite .Ask }}<details class="rd-more"><summary>Rules to confirm for your place ({{ len .Ask }})</summary><ul>{{ range .Ask }}<li>{{ . }}</li>{{ end }}</ul></details>{{ end }}
   </section>
 
-  {{ if or .Cover.Failed .Cover.Gaps }}<section class="card rd-sec"><h2>Who works at night</h2>{{ template "night_check" .Cover }}</section>{{ end }}
+  {{ if or .Cover.Failed .Cover.Gaps .Cover.None .Cover.Unknown }}<section class="card rd-sec"><h2>Who works at night</h2>{{ template "night_check" .Cover }}</section>{{ end }}
   {{ if .Alone }}
   <section class="card rd-sec"><h2>Not safe for one person at night ({{ len .Alone }})</h2><p>You said one person works alone at night. These would take them away from the counter, or leave them with an open kitchen.</p>
     <ul>{{ range .Alone }}<li>{{ . }}</li>{{ end }}</ul><p class="rd-hint">Prepare the set again to move what you have not changed yourself. Change the times of the rest. We can't tell this for routines you imported, so check those yourself.</p></section>

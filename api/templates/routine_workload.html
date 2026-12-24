@@ -60,6 +60,7 @@
 {{ end }}
 
 {{ define "night_check" }}{{ if .Failed }}<div class="alert alert-error" role="alert">We couldn't check who works at night. Look at the schedule yourself.</div>
-{{ else if .None }}<p class="rd-hint">There is no published schedule, so we can't check that enough people work at night.</p>
-{{ else if .Gaps }}<div class="alert alert-error" role="alert"><b>Too few people at night on the published schedule:</b><ul>{{ range .Gaps }}<li>{{ . }}</li>{{ end }}</ul>Add someone, or change who works at night under <a href="/routines#site">Your store</a> and prepare the set again. Work outside, in the kitchen or away from the counter is not safe for one person at night.</div>
-{{ else if .Until }}<p class="rd-hint">Enough people are scheduled every night up to {{ .Until }}.</p>{{ end }}{{ end }}
+{{ else if .Unknown }}<p><a href="/routines#site">Say who works at night</a>, so we can check the schedule.</p>
+{{ else if .None }}<p>There is no published schedule, so we can't check that enough people work at night.</p>
+{{ else if .Nights }}{{ if .Gaps }}<div class="alert alert-error" role="alert"><b>Too few people at night on the published schedule:</b><ul>{{ range .Gaps }}<li>{{ . }}</li>{{ end }}</ul>Add someone, or change who works at night under <a href="/routines#site">Your store</a> and prepare the set again. Work outside, in the kitchen or away from the counter is not safe for one person at night.</div>{{ end }}
+<p class="rd-hint">{{ if not .Gaps }}Enough people are on the schedule for each night checked. {{ end }}Checked {{ .Nights }} {{ if eq .Nights 1 }}night{{ else }}nights{{ end }}, the last starting {{ .Last }}. This reads the schedule, not who really comes in.</p>{{ end }}{{ end }}

@@ -101,11 +101,14 @@ type WorkloadView struct {
 }
 
 // NightCheck is what the published schedule says about the nights ahead. All
-// empty: the owner hasn't said how many work at night, or nobody does.
+// empty: nobody works at night.
 type NightCheck struct {
-	Failed, None bool     // it could not be read; nothing is published
-	Until        string   // the last day it could check
-	Gaps         []string // too few people, one line a night
+	Failed  bool // it could not be read
+	Unknown bool // the owner hasn't said who works at night
+	None    bool // nothing published
+	Nights  int  // how many it checked
+	Last    string
+	Gaps    []string // too few people, one line a night
 }
 
 // CrewRow is one shift's crew, as typed.

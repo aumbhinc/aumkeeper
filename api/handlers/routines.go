@@ -803,16 +803,21 @@ func (h *RoutinesHandler) nights(r *http.Request, acct domain.Account, setup ser
 	case err != nil:
 		log.Println("❌ night cover:", err)
 		return render.NightCheck{Failed: true}
-	case !c.Asked:
+	case c.Closed:
 		return render.NightCheck{}
-	case !c.Found:
+	case c.Unknown:
+		return render.NightCheck{Unknown: true}
+	case c.Nights == 0:
 		return render.NightCheck{None: true}
 	}
-	out := render.NightCheck{Until: c.Until.Format("Monday, January 2")}
+	out := render.NightCheck{Nights: c.Nights, Last: c.Last.Format("Monday, January 2")}
 	for _, g := range c.Gaps {
 		who := "one person"
 		if g.People == 0 {
 			who = "nobody"
+		}
+		if g.More {
+			who += ", and too few at other times that night"
 		}
 		out.Gaps = append(out.Gaps, fmt.Sprintf("%s, %s to %s: %s", g.From.Format("Monday, January 2"), g.From.Format("3:04 PM"), g.To.Format("3:04 PM"), who))
 	}
