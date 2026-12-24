@@ -22,12 +22,17 @@ type WorkspaceData interface {
 	Export(ctx context.Context, workspaceID int, access export.Access, sink export.Sink) error
 	Delete(ctx context.Context, workspaceID int, deletedBy string) error
 	SetTimeZone(ctx context.Context, workspaceID, userID int, name string) error
+	// HasAmounts reports whether the business holds any price or financial
+	// record; SetCountry is refused with ErrCurrencyFixed once it does.
+	HasAmounts(ctx context.Context, workspaceID int) (bool, error)
+	SetCountry(ctx context.Context, workspaceID, userID int, country string) error
 }
 
 // DataHandler is the "Your data" page (#62):
 //
 //	GET  /data             export and delete options
 //	GET  /data/export.zip  business records as CSV files (owners and admins)
+//	POST /data/country     change the country and currency (owner)
 //	POST /data/delete      delete the business (owner, typing its name)
 type DataHandler struct {
 	Renderer *render.Renderer
@@ -66,6 +71,8 @@ func (h *DataHandler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		h.export(w, r, acct)
 	case r.URL.Path == "/data/time-zone" && r.Method == http.MethodPost:
 		h.setTimeZone(w, r, acct)
+	case r.URL.Path == "/data/country" && r.Method == http.MethodPost:
+		h.setCountry(w, r, acct)
 	case r.URL.Path == "/data/delete" && r.Method == http.MethodPost:
 		h.delete(w, r, acct)
 	default:
@@ -83,6 +90,10 @@ func (h *DataHandler) page(w http.ResponseWriter, r *http.Request, acct domain.A
 	if r.URL.Query().Get("saved") == "time-zone" {
 		v.Notice = "Business time zone saved."
 	}
+	if r.URL.Query().Get("saved") == "country" {
+		v.Notice = "Country and currency saved. Check the business time zone below, and enter your tax rate again on New sale."
+	}
+	h.countryView(r, acct, v)
 	v.Business = acct.Workspace.Name
 	v.CanExport = acct.CanManageTeam()
 	v.CanDelete = acct.Role == domain.RoleOwner

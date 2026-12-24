@@ -995,6 +995,18 @@
       "note": "Owner reopens the books with a reason, recorded (#587)."
     },
     {
+      "key": "GET /ledger/trial-balance",
+      "surface": "form",
+      "route": "/ledger/",
+      "job": "daily-reconciliation",
+      "service": "repository.BooksLock",
+      "permission": "owner-admin",
+      "status": "exception:read-only",
+      "tool": "",
+      "autonomy": "none",
+      "note": "Read-only filter or download (#585)."
+    },
+    {
       "key": "POST /ledger/{}/delete",
       "surface": "form",
       "route": "/ledger/",
@@ -2375,6 +2387,18 @@
       "status": "blocked:no-typed-tool",
       "tool": "",
       "autonomy": "none"
+    },
+    {
+      "key": "POST /data/country",
+      "surface": "form",
+      "route": "/data/",
+      "job": "account-and-data",
+      "service": "repository.WorkspaceDataStore",
+      "permission": "owner",
+      "status": "blocked:no-typed-tool",
+      "tool": "",
+      "autonomy": "none",
+      "note": "Sets the currency too, and only before the business holds any amount. The owner decides it."
     },
     {
       "key": "POST /data/delete",
