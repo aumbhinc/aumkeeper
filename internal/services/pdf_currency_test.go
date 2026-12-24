@@ -59,7 +59,7 @@ type localeRepo struct {
 func (r *localeRepo) Locale(context.Context, int) (string, string, error) {
 	return r.country, r.code, nil
 }
-func (r *localeRepo) List(context.Context, int, int) ([]domain.Invoice, error) {
+func (r *localeRepo) List(context.Context, int, int, ...int) ([]domain.Invoice, error) {
 	out := append([]domain.Invoice(nil), r.list...)
 	for i := range out {
 		out[i].Tax = currency.TaxFor(r.country, "", r.taxNumber)
