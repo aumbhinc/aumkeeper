@@ -172,6 +172,7 @@ details.days .num{text-align:right}
           {{ end }}
         </ul>
         {{ else }}<div class="empty">Nothing is running low.</div>{{ end }}
+        {{ if $v.NotCounted }}<p class="muted">{{ $v.NotCounted }} not counted yet, so not judged here. <a href="/products?show=uncounted">See products to count</a></p>{{ end }}
       </div>
     </section>
     {{ if $v.WasteShown }}

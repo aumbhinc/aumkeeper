@@ -98,16 +98,16 @@ func NewProductRepository(r *Repositories) ProductRepository {
 }
 
 // productColumns and productDest read a product row (joined to its
-// picture as i).
-const productColumns = `p.id, p.workspace_id, p.sku, p.name, p.brand, p.description, p.category,
+// picture as i) in a query whose $1 is the workspace.
+var productColumns = `p.id, p.workspace_id, p.sku, p.name, p.brand, p.description, p.category,
 	p.unit, p.price::float8, p.wholesale_price::float8, p.cost::float8, p.stock_quantity, p.reorder_level,
 	p.status, i.updated_at, p.created_at, p.updated_at,
-    COALESCE(f.name,''), p.variant, p.manufacturer, p.part_number, p.attributes`
+    COALESCE(f.name,''), p.variant, p.manufacturer, p.part_number, p.attributes, ` + neverCounted("$1")
 
 func productDest(p *domain.Product) []any {
 	return []any{&p.ID, &p.WorkspaceID, &p.SKU, &p.Name, &p.Brand, &p.Description, &p.Category,
 		&p.Unit, &p.Price, &p.WholesalePrice, &p.Cost, &p.StockQuantity, &p.ReorderLevel,
-		&p.Status, &p.ImageUpdatedAt, &p.CreatedAt, &p.UpdatedAt, &p.Family, &p.Variant, &p.Manufacturer, &p.PartNumber, &p.Attributes}
+		&p.Status, &p.ImageUpdatedAt, &p.CreatedAt, &p.UpdatedAt, &p.Family, &p.Variant, &p.Manufacturer, &p.PartNumber, &p.Attributes, &p.NotCounted}
 }
 
 func (r *productRepository) Create(ctx context.Context, p domain.Product, by domain.User) (domain.Product, error) {
@@ -149,6 +149,7 @@ func (r *productRepository) Create(ctx context.Context, p domain.Product, by dom
 	if _, err := moveStock(ctx, tx, p.WorkspaceID, p.ID, p.StockQuantity, domain.StockOpening, "", 0, by); err != nil {
 		return domain.Product{}, err
 	}
+	p.NotCounted = p.StockQuantity == 0
 	if err := logEvents(ctx, tx, p.WorkspaceID, p.ID, by, "Added the product"); err != nil {
 		return domain.Product{}, err
 	}

@@ -102,7 +102,7 @@
     <div class="kitchen-buy">
         <strong class="commerce-price">{{ if and .Inquiry (eq .PriceCents 0) }}Price on request{{ else }}{{ money .PriceCents }}{{ end }}</strong>
         {{ if and .Inquiry $.Asking }}{{ if not $.Preview }}<a class="commerce-button commerce-secondary" href="/shop/{{ $.Store.Slug }}/ask?product={{ .ID }}">Request a quote<span class="commerce-sr-only"> for {{ .Name }}</span></a>{{ end }}{{ end }}
-        {{ if or .Pickup .Delivery .Shipping }}{{ if not .InStock }}<span class="commerce-small commerce-muted">Sold out</span>{{ else if $.Ordering }}
+        {{ if or .Pickup .Delivery .Shipping }}{{ if not .InStock }}<span class="commerce-small commerce-muted">{{ if .NotCounted }}Not available online yet{{ else }}Sold out{{ end }}</span>{{ else if $.Ordering }}
         <div class="commerce-quantity">
             <input type="number" inputmode="numeric" name="qty_{{ .ID }}" min="0" max="100" value="0"
                 aria-label="Quantity of {{ .Name }}{{ with .Variant }}, {{ . }}{{ end }}" data-stepper="{{ .Name }}" data-add data-cents="{{ .PriceCents }}">

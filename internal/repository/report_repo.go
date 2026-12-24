@@ -129,8 +129,9 @@ func (r *reportRepository) Executive(ctx context.Context, ws int, from, to, toda
 
 	rows, err = db.Query(ctx, `
 		SELECT id, sku, name, unit, stock_quantity, reorder_level
-		FROM products
+		FROM products p
 		WHERE workspace_id = $1 AND status = 'active' AND reorder_level > 0 AND stock_quantity <= reorder_level
+		  AND NOT `+neverCounted("$1")+`
 		ORDER BY stock_quantity, lower(name) LIMIT 10`, ws)
 	if err != nil {
 		return s, fmt.Errorf("low stock: %w", err)
@@ -146,6 +147,9 @@ func (r *reportRepository) Executive(ctx context.Context, ws int, from, to, toda
 	rows.Close()
 	if err := rows.Err(); err != nil {
 		return s, fmt.Errorf("low stock: %w", err)
+	}
+	if s.NotCounted, err = NotCountedProducts(ctx, db, ws); err != nil {
+		return s, err
 	}
 
 	if err := db.QueryRow(ctx, `
