@@ -259,7 +259,7 @@ func (w *Worker) tell(ctx context.Context, key holdKey, people []digest.Recipien
 		}
 	}
 	started := w.now() // what is reported while this sends was not in it
-	failed := w.send(ctx, key.workspace, "alert", list)
+	failed, unsure := w.send(ctx, key.workspace, "alert", list)
 	now := w.now()
 	if len(failed) > 0 && len(failed) == len(list) {
 		if w.hold == nil {
@@ -272,25 +272,39 @@ func (w *Worker) tell(ctx context.Context, key holdKey, people []digest.Recipien
 		return false
 	}
 	delete(w.hold, key)
-	w.keepAlert(key.workspace, failed, now, 1)
+	w.keepAlert(key.workspace, retry{mail: failed, tries: 1, emergency: key.emergency}, unsure, now)
 	return true
 }
 
 // ResendMax is how often one failed email is tried, over about half an hour.
 const ResendMax = 8
 
-func (w *Worker) keepAlert(ws int, failed []mail.Message, now time.Time, tries int) {
-	if len(failed) == 0 || tries >= ResendMax {
-		return
-	}
+// SameReport is in the one more copy of an emergency email that may have
+// arrived already.
+const SameReport = "You may already have this. It is the same report, not a second one."
+
+// keepAlert keeps what failed in r, to send again after a pause. unsure is
+// what the mail server never answered for. An emergency among it goes out
+// one more time: losing a fire is worse than one copy too many. Nothing else
+// does, nor a second time (#1514).
+func (w *Worker) keepAlert(ws int, r retry, unsure []mail.Message, now time.Time) {
 	if w.resend == nil {
 		w.resend = map[int][]retry{}
 	}
-	w.resend[ws] = append(w.resend[ws], retry{mail: failed, at: now.Add(backoff(tries)), tries: tries})
+	if len(r.mail) > 0 && r.tries < ResendMax {
+		r.at = now.Add(backoff(r.tries))
+		w.resend[ws] = append(w.resend[ws], r)
+	}
+	if len(unsure) == 0 || !r.emergency || r.second {
+		return
+	}
+	for i := range unsure { // the subject stays, so mail apps group them
+		unsure[i].Body = strings.Replace(unsure[i].Body, NotHelp, NotHelp+"\n\n"+SameReport, 1)
+	}
+	w.resend[ws] = append(w.resend[ws], retry{mail: unsure, at: now.Add(backoff(1)), tries: 1, emergency: true, second: true})
 }
 
-// sendAgain retries the emails that failed while others arrived, to people
-// who still want them.
+// sendAgain sends what keepAlert kept, to people who still want it.
 func (w *Worker) sendAgain(ctx context.Context, b repository.RoutineBusiness, people []digest.Recipient) error {
 	waiting, now := w.resend[b.ID], w.now()
 	delete(w.resend, b.ID)
@@ -302,7 +316,9 @@ func (w *Worker) sendAgain(ctx context.Context, b repository.RoutineBusiness, pe
 		r.mail = slices.DeleteFunc(r.mail, func(m mail.Message) bool {
 			return !slices.ContainsFunc(people, func(p digest.Recipient) bool { return p.Prefs.Tasks && p.Email == m.To })
 		})
-		w.keepAlert(b.ID, w.send(ctx, b.ID, "alert, again", r.mail), now, r.tries+1)
+		failed, unsure := w.send(ctx, b.ID, "alert, again", r.mail)
+		r.mail, r.tries = failed, r.tries+1
+		w.keepAlert(b.ID, r, unsure, now)
 	}
 	return nil
 }
@@ -312,13 +328,13 @@ func (w *Worker) sendAgain(ctx context.Context, b repository.RoutineBusiness, pe
 const SendLimit = 20 * time.Second
 
 // send sends messages side by side, a few at a time, and returns the ones
-// that surely failed.
-func (w *Worker) send(ctx context.Context, ws int, what string, list []mail.Message) []mail.Message {
+// that surely failed, and the ones that may have arrived.
+func (w *Worker) send(ctx context.Context, ws int, what string, list []mail.Message) (failed, unsure []mail.Message) {
 	limit := w.SendLimit
 	if limit <= 0 {
 		limit = SendLimit
 	}
-	bad := make([]bool, len(list))
+	errs := make([]error, len(list))
 	var wg sync.WaitGroup
 	slot := make(chan struct{}, 5)
 	for i, m := range list {
@@ -330,20 +346,20 @@ func (w *Worker) send(ctx context.Context, ws int, what string, list []mail.Mess
 			defer cancel()
 			if err := w.Mail.Send(ctx, m); err != nil {
 				log.Printf("❌ routine %s in workspace %d: %v", what, ws, err)
-				// It may have gone out: never send it twice (#1514). An
-				// emergency nobody dealt with is in the hourly email too.
-				bad[i] = !errors.Is(err, mail.ErrUnconfirmed)
+				errs[i] = err
 			}
 		}()
 	}
 	wg.Wait()
-	var failed []mail.Message
 	for i, m := range list {
-		if bad[i] {
+		switch {
+		case errors.Is(errs[i], mail.ErrUnconfirmed):
+			unsure = append(unsure, m)
+		case errs[i] != nil:
 			failed = append(failed, m)
 		}
 	}
-	return failed
+	return failed, unsure
 }
 
 // NotHelp opens every email that has an emergency in it. An email is never a call for help.

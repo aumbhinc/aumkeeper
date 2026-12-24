@@ -50,6 +50,9 @@ type retry struct {
 	mail  []mail.Message
 	at    time.Time
 	tries int
+	// For alerts: an emergency, and whether this already is the one more
+	// copy of an email whose first copy the mail server never answered for.
+	emergency, second bool
 }
 
 // RetryGap and RetryMax bound how a failed summary is sent again.
@@ -61,7 +64,7 @@ const (
 // keep sends messages and holds back only the ones that failed. They live
 // in memory: a restart loses at most one day's email, never repeats one.
 func (w *Worker) keep(ctx context.Context, ws int, list []mail.Message, now time.Time, try int) {
-	failed := w.send(ctx, ws, "summary", list)
+	failed, _ := w.send(ctx, ws, "summary", list)
 	delete(w.retries, ws)
 	if len(failed) > 0 && try < RetryMax {
 		if w.retries == nil {

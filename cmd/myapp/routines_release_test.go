@@ -28,6 +28,7 @@ type picky struct {
 	fail, hang map[string]bool
 	unsure     map[string]bool // taken by the server, which never said so
 	tries      map[string]int
+	tried      []mail.Message
 	during     func() // runs once, while an email is being sent
 }
 
@@ -35,6 +36,7 @@ func (p *picky) Send(ctx context.Context, m mail.Message) error {
 	p.mu.Lock()
 	fail, hang, unsure := p.fail[m.To], p.hang[m.To], p.unsure[m.To]
 	p.tries[m.To]++
+	p.tried = append(p.tried, m)
 	if p.during != nil {
 		p.during()
 		p.during = nil
@@ -167,18 +169,6 @@ func TestOnlyFailedEmergencyEmailsAreSentAgain(t *testing.T) {
 	s.tick()
 	if a, o := len(p.to("admin@example.com")), len(p.to("owner@example.com")); a != 1 || o != 1 {
 		t.Errorf("admin got %d and owner %d, want 1 each", a, o)
-	}
-
-	// One the mail server may have taken is never sent twice.
-	p.unsure = map[string]bool{"owner@example.com": true, "admin@example.com": true}
-	tried := p.tries["owner@example.com"]
-	s.report(s.owner, "severe_weather", "")
-	s.tick()
-	s.now = s.now.Add(10 * time.Minute)
-	s.tick()
-	p.unsure = nil
-	if n := p.tries["owner@example.com"] - tried; n != 1 {
-		t.Errorf("an email that may have arrived was sent %d times", n)
 	}
 
 	// With everything down, a new emergency still goes out at once.
@@ -530,5 +520,124 @@ func TestHourlyEmailWithAnEmergencySaysCall911(t *testing.T) {
 	s.tick()
 	if !starts() {
 		t.Errorf("the email starts with %q", s.mail.sent[0].Body[:60])
+	}
+}
+
+// When the mail server never answers, an emergency goes to that person one
+// more time. Every other email that may have arrived is left at one.
+func TestUnansweredEmergencyIsSentOnceMore(t *testing.T) {
+	s := newStation(t, "e2e_routines_unanswered")
+	s.open()
+	s.only("fire", "medical", "gas-smell")
+	p := s.picky()
+	owner := map[string]bool{"owner@example.com": true}
+	got := func() (out []mail.Message) {
+		for _, m := range p.tried {
+			if m.To == "owner@example.com" {
+				out = append(out, m)
+			}
+		}
+		return out
+	}
+	hours := func() { // minute by minute, past every retry
+		for range 50 {
+			s.now = s.now.Add(time.Minute)
+			s.exec(`UPDATE routine_rounds SET alerted_at = $1 WHERE report <> ''`, s.now) // not the hourly email
+			s.tick()
+		}
+	}
+
+	// Unanswered twice: two, and no third.
+	p.unsure = owner
+	s.report(s.owner, "fire", "")
+	s.tick()
+	s.tick()
+	if n := len(got()); n != 1 {
+		t.Fatalf("%d emails before the pause, want 1", n)
+	}
+	s.now = s.now.Add(time.Minute)
+	s.tick()
+	if n := len(got()); n != 2 {
+		t.Fatalf("%d emails after the pause, want 2", n)
+	}
+	hours()
+	list := got()
+	if len(list) != 2 {
+		t.Fatalf("%d emails the server never answered for, want 2", len(list))
+	}
+	const first = "This is not a call for help. If anyone may be in danger, call 911 first, then the store.\n\n"
+	const same = "You may already have this. It is the same report, not a second one.\n\n"
+	a, b := list[0], list[1]
+	if a.Subject != b.Subject || strings.Contains(a.Body, same) || b.Body != first+same+strings.TrimPrefix(a.Body, first) {
+		t.Errorf("the second copy: %q\n%s", b.Subject, b.Body)
+	}
+	if n := p.tries["admin@example.com"]; n != 1 {
+		t.Errorf("%d emails to the manager whose copy was confirmed, want 1", n)
+	}
+
+	// Confirmed: one. The second copy confirmed: two in all.
+	p.unsure, p.tried = nil, nil
+	s.report(s.owner, "medical", "")
+	s.tick()
+	hours()
+	if n := len(got()); n != 1 {
+		t.Errorf("%d emails after a confirmed one, want 1", n)
+	}
+
+	// Refused, then unanswered, then refused, then unanswered again: a
+	// refusal is tried again as ever, an open answer only once.
+	p.tried = nil
+	step := func(refuse, unsure bool) {
+		p.fail, p.unsure = map[string]bool{"owner@example.com": refuse}, map[string]bool{"owner@example.com": unsure}
+		n := len(got())
+		if n == 0 {
+			s.report(s.owner, "gas_smell", "")
+		}
+		for range 6 {
+			if s.tick(); len(got()) > n {
+				return
+			}
+			s.now = s.now.Add(time.Minute)
+		}
+		t.Fatalf("no try number %d", n+1)
+	}
+	step(true, false)
+	step(false, true)
+	step(true, false)
+	step(false, true)
+	hours()
+	if list := got(); len(list) != 4 || strings.Contains(list[1].Body, same) || !strings.Contains(list[2].Body, same) || strings.Count(list[3].Body, same) != 1 {
+		t.Errorf("%d tries, want 4", len(list))
+	}
+
+	// Ordinary email: one.
+	p.fail, p.unsure, p.tried = nil, owner, nil
+	s.exec(`UPDATE routines SET status = 'active', made_until = $1 WHERE key = 'chicken-cook'`, s.now)
+	s.exec(`UPDATE routine_settings SET last_alert_at = NULL`)
+	s.exec(`UPDATE routine_rounds SET alerted_at = $1`, s.now)
+	s.exec(`INSERT INTO routine_rounds (workspace_id, routine_id, occurs_at, due_at, title, category, department, role, priority, steps, proof, approval, basis)
+		SELECT workspace_id, id, $1::timestamptz - interval '7 minutes', $1::timestamptz - interval '1 minute', title, category, department, role, priority, steps, proof, approval, basis FROM routines WHERE key = 'chicken-cook'`, s.now)
+	for range 20 {
+		s.tick()
+		s.now = s.now.Add(time.Minute)
+	}
+	if list := got(); len(list) != 1 || !strings.Contains(list[0].Subject, "attention") {
+		t.Errorf("%d ordinary emails the server never answered for, want 1", len(list))
+	}
+	// Nor is yesterday's summary.
+	p.tried = nil
+	s.at("2026-12-24 07:00")
+	for range 40 {
+		s.tick()
+		s.now = s.now.Add(time.Minute)
+	}
+	n := 0
+	for _, m := range got() {
+		if strings.Contains(m.Subject, "rounds done on") {
+			n++
+		}
+	}
+	if n != 1 {
+		t.Errorf("%d summaries the server never answered for, want 1", n)
 	}
 }
