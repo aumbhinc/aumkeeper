@@ -44,7 +44,7 @@
     {{ end }}
     {{ if $after }}<p class="rd-hint">This shows what changed, not why. Season, prices and traffic matter too. If you started ringing up more of your sales, clocking in or writing down waste, the figures grow without the business changing.</p>{{ end }}
     {{ if .NewSales }}<p class="rd-hint">Your first sale in AumKeeper was around the start of these weeks, so sales are not called better or worse.</p>{{ end }}
-    {{ if .RanBefore }}<p class="rt-confirm"><b>Routines already ran in the weeks before.</b> Most of the ones you have now were turned on again on {{ .Started }}. So nothing here is called better or worse.</p>{{ end }}
+    {{ if .RanBefore }}<p class="rt-confirm"><b>Routines already ran in the weeks before.</b> So nothing here is called better or worse.</p>{{ end }}
     {{ if .Old }}<p class="rd-hint">Your starting point is over a year old. Prices alone have changed since.</p>{{ end }}
     <p class="rd-hint">Net profit is not here. Your bills and pay are kept in separate places in AumKeeper, so adding them up could show a profit you don't have. Use your accountant's monthly statement.</p>
   </section>
