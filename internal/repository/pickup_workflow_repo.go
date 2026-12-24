@@ -22,6 +22,7 @@ type PickupWorkflow struct {
 	FailedMail                             int // customer emails that need a person
 	PreparingAt, ReadyAt                   *time.Time
 	PlacedAt                               time.Time
+	Times                                  PickupTimes // of an open order
 	CollectedAt                            *time.Time
 	// Version is what the page sends back with an action (#524).
 	Version       int
@@ -107,7 +108,10 @@ func (r *PickupWorkflowRepository) Queue(ctx context.Context, workspaceID int) (
 		row.Note = domain.CustomerNote(notes)
 		queue = append(queue, row)
 	}
-	return queue, rows.Err()
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return queue, r.addPickupTimes(ctx, workspaceID, queue)
 }
 
 // Apply reserves the one "ready" email for an order (action "notify"),
