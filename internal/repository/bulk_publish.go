@@ -14,6 +14,9 @@ import (
 // none can forget what it leaves out: products with an age limit (#1164),
 // and products with none that look like tobacco, vapor or alcohol (#1594).
 // The owner decides about those one at a time, on the product's own page.
+// A step for the whole catalog also leaves out the rest of a category that
+// is largely such products (#1639): the look goes by names and misses
+// brands it doesn't know. The owner publishes that category by name.
 
 // BulkPublish is what a bulk step did.
 type BulkPublish struct {
@@ -21,6 +24,9 @@ type BulkPublish struct {
 	// LeftOut counts products left out only because they look like
 	// tobacco, vapor or alcohol and have no age limit.
 	LeftOut int
+	// Held counts products a whole-catalog step left out only because
+	// their category is held back (domain.CategoryAgeTally).
+	Held int
 }
 
 // LeftOutProduct is one product a bulk step left out, and why.
@@ -90,9 +96,36 @@ func bulkCandidates(ctx context.Context, db CommerceDB, workspaceID int, ids []i
 	})
 }
 
+// categoryAgeTally counts the workspace's active products by category:
+// those with an age limit or that look age-restricted, and all of them.
+func categoryAgeTally(ctx context.Context, db CommerceDB, workspaceID int) (domain.CategoryAgeTally, error) {
+	var tally domain.CategoryAgeTally
+	rows, err := db.Query(ctx, `
+		SELECT name, category, brand, min_age IS NOT NULL FROM products
+		WHERE workspace_id=$1 AND status='active' AND category <> ''
+	`, workspaceID)
+	if err != nil {
+		return tally, err
+	}
+	defer rows.Close()
+	for rows.Next() {
+		var name, category, brand string
+		var aged bool
+		if err := rows.Scan(&name, &category, &brand, &aged); err != nil {
+			return domain.CategoryAgeTally{}, err
+		}
+		tally.Add(category, aged || domain.LooksAgeRestricted(name, category, brand) != "")
+	}
+	if err := rows.Err(); err != nil {
+		return domain.CategoryAgeTally{}, err
+	}
+	return tally, nil
+}
+
 // publishBulk publishes the candidates that don't look age-restricted, for
 // pickup at their price. With quotes, a product without a price is shown as
-// a quote item instead of skipped.
+// a quote item instead of skipped. With neither ids nor a category it is a
+// step for the whole catalog, which also leaves out the held categories.
 //
 // The update repeats every condition and compares the name, category and
 // brand with what was read, in one statement. A product that is renamed,
@@ -107,11 +140,23 @@ func publishBulk(ctx context.Context, db CommerceDB, workspaceID int, ids []int6
 	if err != nil {
 		return res, err
 	}
+	// Products the owner chose, and a category the owner named, are theirs
+	// to decide. Only a step for everything holds categories back.
+	var tally domain.CategoryAgeTally
+	if ids == nil && category == nil && len(all) > 0 {
+		if tally, err = categoryAgeTally(ctx, db, workspaceID); err != nil {
+			return res, err
+		}
+	}
 	var okIDs []int64
 	var names, categories, brands []string
 	for _, c := range all {
 		if domain.LooksAgeRestricted(c.name, c.category, c.brand) != "" {
 			res.LeftOut++
+			continue
+		}
+		if tally.Held(c.category) {
+			res.Held++
 			continue
 		}
 		okIDs = append(okIDs, c.id)

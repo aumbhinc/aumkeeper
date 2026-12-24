@@ -68,10 +68,18 @@ func showPublishConfirm(w http.ResponseWriter, r *http.Request, db repository.Co
 		Counts         repository.PublishCounts
 		Step, Category string
 		Ready, NoStock int
-	}{Account: accountBar(acct), Counts: counts, Step: step, Ready: counts.Ready, NoStock: counts.ReadyNoStock}
+		// Held: publishing everything leaves this category out, because
+		// Restricted of its products are age-restricted or look it.
+		Held       bool
+		Restricted int
+		// NeedCheck asks the owner to tick that they have looked through
+		// the products. Unticked: the form came back without that tick.
+		NeedCheck, Unticked bool
+	}{Account: accountBar(acct), Counts: counts, Step: step, Ready: counts.Ready, NoStock: counts.ReadyNoStock,
+		NeedCheck: counts.NeedsAgeCheck(), Unticked: r.URL.Query().Get("tick") == "1"}
 	if step == "category" {
 		c := counts.Category(r.URL.Query().Get("category"))
-		view.Category, view.Ready, view.NoStock = c.Name, c.Ready, c.NoStock
+		view.Category, view.Ready, view.NoStock, view.Held, view.Restricted = c.Name, c.Ready, c.NoStock, c.Held, c.Restricted
 	}
 	w.Header().Set("Content-Type", "text/html; charset=utf-8")
 	_ = commercePages.ExecuteTemplate(w, "publishing_confirm.html", view)
@@ -126,13 +134,29 @@ func NewPublishingHandler(db repository.CommerceDB) http.Handler {
 				category := r.PostForm.Get("category")
 				// Nothing goes online in bulk until the owner has seen the
 				// numbers. A page opened before this rule lands there too.
+				back := url.Values{"confirm": {action}}
+				if action == "category" {
+					back.Set("category", category)
+				}
 				if r.PostForm.Get("confirm") != "yes" {
-					q := url.Values{"confirm": {action}}
-					if action == "category" {
-						q.Set("category", category)
-					}
-					http.Redirect(w, r, "/online-store/products?"+q.Encode(), http.StatusSeeOther)
+					http.Redirect(w, r, "/online-store/products?"+back.Encode(), http.StatusSeeOther)
 					return
+				}
+				// The age look goes by names and misses brands it doesn't
+				// know. A catalog that holds tobacco, vapor or alcohol is
+				// published in bulk only after the owner says they looked.
+				if r.PostForm.Get("checked") != "yes" {
+					counts, err := repository.CountPublishing(r.Context(), db, ws)
+					if err != nil {
+						log.Printf("❌ publishing counts workspace=%d: %v", ws, err)
+						publishProblem(w, r, "retry", 0)
+						return
+					}
+					if counts.NeedsAgeCheck() {
+						back.Set("tick", "1")
+						http.Redirect(w, r, "/online-store/products?"+back.Encode()+"#age-check", http.StatusSeeOther)
+						return
+					}
 				}
 				var done repository.BulkPublish
 				var err error
@@ -146,7 +170,7 @@ func NewPublishingHandler(db repository.CommerceDB) http.Handler {
 					publishProblem(w, r, "retry", 0)
 					return
 				}
-				log.Printf("✅ published online workspace=%d by=%s added=%d left_out=%d", ws, action, done.Added, done.LeftOut)
+				log.Printf("✅ published online workspace=%d by=%s added=%d left_out=%d held=%d", ws, action, done.Added, done.LeftOut, done.Held)
 				http.Redirect(w, r, "/online-store/products?added="+strconv.FormatInt(done.Added, 10)+leftOutQuery(done.LeftOut), http.StatusSeeOther)
 				return
 			}

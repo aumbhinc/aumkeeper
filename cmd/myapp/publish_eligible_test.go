@@ -114,22 +114,36 @@ func TestPublishEligibleProducts(t *testing.T) {
 		t.Fatalf("unconfirmed category: %q, online %q", loc, online())
 	}
 	has("confirm all", do(http.MethodGet, list+"?confirm=all", nil).Body.String(),
-		"Publish 4 products?", "1 of these has no stock.", "Yes, publish 4", `name="confirm" value="yes"`, "left out: no price")
+		"Publish 4 products?", "1 of these has no stock.", "Yes, publish 4", `name="confirm" value="yes"`, "left out: no price",
+		"Some of your products have an age limit or look like tobacco, vapor or alcohol.", `name="checked" value="yes" required`, "None of the 4 needs an age limit.")
 	has("confirm category", do(http.MethodGet, list+"?confirm=category&category=Snacks", nil).Body.String(),
 		"Publish 2 products?", "Category: Snacks", `name="category" value="Snacks"`)
 	if body := do(http.MethodGet, list+"?confirm=category&category=Nowhere", nil).Body.String(); !strings.Contains(body, "Nothing to publish") || strings.Contains(body, "Yes, publish") {
 		t.Error("an unknown category should offer nothing to publish")
 	}
 
+	// This catalog has a look-alike and an age limit, and the look misses
+	// brands it doesn't know. So a bulk step also needs the owner's tick
+	// that they looked. Without it nothing changes.
+	rec = do(http.MethodPost, list, url.Values{"action": {"all"}, "confirm": {"yes"}})
+	if loc := rec.Header().Get("Location"); rec.Code != http.StatusSeeOther || loc != list+"?confirm=all&tick=1#age-check" || online() != "" {
+		t.Fatalf("publish without the tick: %d %q, online %q", rec.Code, loc, online())
+	}
+	rec = do(http.MethodPost, list, url.Values{"action": {"category"}, "category": {"Snacks"}, "confirm": {"yes"}})
+	if loc := rec.Header().Get("Location"); rec.Code != http.StatusSeeOther || loc != list+"?category=Snacks&confirm=category&tick=1#age-check" || online() != "" {
+		t.Fatalf("category without the tick: %d %q, online %q", rec.Code, loc, online())
+	}
+	has("unticked", do(http.MethodGet, list+"?confirm=all&tick=1", nil).Body.String(), "Tick the box to say you've looked. Nothing was published.")
+
 	// One category, then the products without one, then the rest.
 	for _, step := range []struct {
 		form     url.Values
 		loc, now string
 	}{
-		{url.Values{"action": {"category"}, "category": {"Snacks"}, "confirm": {"yes"}}, "?added=2&left=1", "Potato chips,Trail mix"},
-		{url.Values{"action": {"category"}, "category": {""}, "confirm": {"yes"}}, "?added=1", "Potato chips,Trail mix,Motor oil"},
-		{url.Values{"action": {"all"}, "confirm": {"yes"}}, "?added=1&left=1", "Potato chips,Trail mix,Motor oil,Dish soap"},
-		{url.Values{"action": {"all"}, "confirm": {"yes"}}, "?added=0&left=1", "Potato chips,Trail mix,Motor oil,Dish soap"},
+		{url.Values{"action": {"category"}, "category": {"Snacks"}, "confirm": {"yes"}, "checked": {"yes"}}, "?added=2&left=1", "Potato chips,Trail mix"},
+		{url.Values{"action": {"category"}, "category": {""}, "confirm": {"yes"}, "checked": {"yes"}}, "?added=1", "Potato chips,Trail mix,Motor oil"},
+		{url.Values{"action": {"all"}, "confirm": {"yes"}, "checked": {"yes"}}, "?added=1&left=1", "Potato chips,Trail mix,Motor oil,Dish soap"},
+		{url.Values{"action": {"all"}, "confirm": {"yes"}, "checked": {"yes"}}, "?added=0&left=1", "Potato chips,Trail mix,Motor oil,Dish soap"},
 	} {
 		rec := do(http.MethodPost, list, step.form)
 		if loc := rec.Header().Get("Location"); rec.Code != http.StatusSeeOther || loc != list+step.loc || online() != step.now {

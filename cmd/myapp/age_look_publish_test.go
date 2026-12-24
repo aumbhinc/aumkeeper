@@ -62,7 +62,13 @@ func TestLookAlikesNeedTheOwnersAnswer(t *testing.T) {
 	if page := office.page(list + "?show=waiting"); strings.Count(page, `name="pick"`) != 1 || !strings.Contains(page, "Looks like tobacco or vapor.") {
 		t.Fatal("the review should point out the look-alikes and not offer them as a choice")
 	}
+	// A catalog with look-alikes is published in bulk only after the owner
+	// says they looked through it (#1639).
 	rec := office.do(http.MethodPost, list, url.Values{"action": {"all"}, "confirm": {"yes"}})
+	if loc := rec.Header().Get("Location"); rec.Code != http.StatusSeeOther || loc != list+"?confirm=all&tick=1#age-check" || online(gum) {
+		t.Fatalf("sell all without the tick: %d %q, gum online=%t", rec.Code, loc, online(gum))
+	}
+	rec = office.do(http.MethodPost, list, url.Values{"action": {"all"}, "confirm": {"yes"}, "checked": {"yes"}})
 	if loc := rec.Header().Get("Location"); rec.Code != http.StatusSeeOther || loc != list+"?added=1&left=1" {
 		t.Fatalf("sell all: %d %q", rec.Code, loc)
 	}

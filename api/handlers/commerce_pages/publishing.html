@@ -34,20 +34,21 @@
             <input type="hidden" name="confirm" value="all">
             <div class="commerce-actions"><button class="commerce-button">Publish all eligible products</button></div>
         </form>
-        {{ if gt (len .Categories) 1 }}
+        {{ end }}
+        {{/* A held category is published only by name, so its form shows even when it is the only one. */}}
+        {{ if or (gt (len .Categories) 1) .HeldCategory }}
         <form class="commerce-stack" method="get" action="/online-store/products">
             <input type="hidden" name="confirm" value="category">
             <div class="commerce-field">
-                <label for="publish-category">Or publish one category</label>
+                <label for="publish-category">{{ if .Ready }}Or publish one category{{ else }}Publish one category{{ end }}</label>
                 <select id="publish-category" name="category">
-                    {{ range .Categories }}<option value="{{ .Name }}">{{ or .Name "No category" }} ({{ .Ready }})</option>{{ end }}
+                    {{ range .Categories }}<option value="{{ .Name }}">{{ or .Name "No category" }} ({{ .Ready }}){{ if .Held }}, look through it first{{ end }}</option>{{ end }}
                 </select>
             </div>
             <div class="commerce-actions"><button class="commerce-button commerce-secondary">Publish this category</button></div>
         </form>
         {{ end }}
-        <p class="commerce-muted">You see the numbers and confirm before anything goes online.</p>
-        {{ end }}
+        {{ if or .Ready .HeldCategory }}<p class="commerce-muted">You see the numbers and confirm before anything goes online.</p>{{ end }}
     </section>
     {{ end }}
 

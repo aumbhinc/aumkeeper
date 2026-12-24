@@ -3,12 +3,13 @@ package repository
 import (
 	"context"
 	"sort"
+	"strings"
 
 	"aumkeeper/internal/domain"
 )
 
 // PublishCounts says where every active product stands with the online
-// store (#1639). Online, Ready and the three reasons in LeftOut never
+// store (#1639). Online, Ready and the four reasons in LeftOut never
 // overlap and add up to all active products.
 type PublishCounts struct {
 	Online int
@@ -19,10 +20,14 @@ type PublishCounts struct {
 	AgeLimit int // the owner set a minimum age
 	Looks    int // no age limit, but looks like tobacco, vapor or alcohol
 	NoPrice  int
+	// HeldCategory would be ready, but PublishCatalog holds their category
+	// back because much of it is age-restricted or looks it. PublishCategory
+	// still publishes them, once the owner has looked.
+	HeldCategory int
 	// Inactive counts drafts and inactive products, which are in none of
 	// the figures above. Archived and discontinued ones aren't counted.
 	Inactive int
-	// Categories with something ready, in name order.
+	// Categories with something PublishCategory would add, in name order.
 	Categories []PublishCategoryCount
 }
 
@@ -30,10 +35,32 @@ type PublishCounts struct {
 type PublishCategoryCount struct {
 	Name           string // "" for products without a category
 	Ready, NoStock int
+	// Held: PublishCatalog leaves this category out. Restricted is how many
+	// of its products have an age limit or look age-restricted.
+	Held       bool
+	Restricted int
 }
 
-// LeftOut is how many active products can't go online in a bulk step.
-func (c PublishCounts) LeftOut() int { return c.AgeLimit + c.Looks + c.NoPrice }
+// LeftOut is how many active products a step for the whole catalog leaves
+// out.
+func (c PublishCounts) LeftOut() int { return c.AgeLimit + c.Looks + c.NoPrice + c.HeldCategory }
+
+// NeedsAgeCheck says whether the catalog holds anything age-restricted or
+// that looks it. The look goes by names and misses brands it doesn't know,
+// so the owner of such a catalog says they have looked before a bulk step.
+func (c PublishCounts) NeedsAgeCheck() bool { return c.AgeLimit+c.Looks > 0 }
+
+// HeldNames lists the held categories that have something to publish, for
+// a sentence: "TOB, PKG BEV".
+func (c PublishCounts) HeldNames() string {
+	var names []string
+	for _, k := range c.Categories {
+		if k.Held {
+			names = append(names, k.Name)
+		}
+	}
+	return strings.Join(names, ", ")
+}
 
 // Category returns the counts of one category, zero when nothing is ready.
 func (c PublishCounts) Category(name string) PublishCategoryCount {
@@ -58,40 +85,60 @@ func CountPublishing(ctx context.Context, db CommerceDB, workspaceID int) (Publi
 		return c, err
 	}
 	defer rows.Close()
-	byName := map[string]*PublishCategoryCount{}
+	type product struct {
+		category                                     string
+		active, online, aged, looks, priced, stocked bool
+	}
+	var all []product
+	// The same tally as publishBulk: every active product with a category.
+	var tally domain.CategoryAgeTally
 	for rows.Next() {
-		var name, category, brand string
-		var active, online, aged, priced, stocked bool
-		if err := rows.Scan(&name, &category, &brand, &active, &online, &aged, &priced, &stocked); err != nil {
+		var name, brand string
+		var p product
+		if err := rows.Scan(&name, &p.category, &brand, &p.active, &p.online, &p.aged, &p.priced, &p.stocked); err != nil {
 			return PublishCounts{}, err
 		}
-		switch {
-		case !active:
-			c.Inactive++
-		case online:
-			c.Online++
-		case aged:
-			c.AgeLimit++
-		case domain.LooksAgeRestricted(name, category, brand) != "":
-			c.Looks++
-		case !priced:
-			c.NoPrice++
-		default:
-			k := byName[category]
-			if k == nil {
-				k = &PublishCategoryCount{Name: category}
-				byName[category] = k
-			}
-			c.Ready++
-			k.Ready++
-			if !stocked {
-				c.ReadyNoStock++
-				k.NoStock++
-			}
+		if p.active {
+			p.looks = domain.LooksAgeRestricted(name, p.category, brand) != ""
+			tally.Add(p.category, p.aged || p.looks)
 		}
+		all = append(all, p)
 	}
 	if err := rows.Err(); err != nil {
 		return PublishCounts{}, err
+	}
+	byName := map[string]*PublishCategoryCount{}
+	for _, p := range all {
+		switch {
+		case !p.active:
+			c.Inactive++
+		case p.online:
+			c.Online++
+		case p.aged:
+			c.AgeLimit++
+		case p.looks:
+			c.Looks++
+		case !p.priced:
+			c.NoPrice++
+		default:
+			k := byName[p.category]
+			if k == nil {
+				k = &PublishCategoryCount{Name: p.category, Held: tally.Held(p.category), Restricted: tally.Restricted(p.category)}
+				byName[p.category] = k
+			}
+			k.Ready++
+			if !p.stocked {
+				k.NoStock++
+			}
+			if k.Held {
+				c.HeldCategory++
+			} else {
+				c.Ready++
+				if !p.stocked {
+					c.ReadyNoStock++
+				}
+			}
+		}
 	}
 	for _, k := range byName {
 		c.Categories = append(c.Categories, *k)
