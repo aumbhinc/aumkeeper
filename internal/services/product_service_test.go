@@ -195,6 +195,17 @@ func (f *fakeProductRepo) List(_ context.Context, ws int) ([]domain.Product, err
 	return out, nil
 }
 
+func (f *fakeProductRepo) Search(ctx context.Context, ws int, _ repository.ProductQuery) ([]domain.Product, int, error) {
+	out, err := f.List(ctx, ws)
+	return out, len(out), err
+}
+
+func (f *fakeProductRepo) Totals(context.Context, int) (repository.ProductTotals, error) {
+	return repository.ProductTotals{Total: len(f.created)}, nil
+}
+
+func (f *fakeProductRepo) Categories(context.Context, int, bool) ([]string, error) { return nil, nil }
+
 func validProduct() domain.Product {
 	return domain.Product{WorkspaceID: 1, Name: "Basmati Rice 5kg", Price: 12.99, Cost: 8.5, StockQuantity: 40, ReorderLevel: 10}
 }
