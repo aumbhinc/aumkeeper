@@ -14,6 +14,7 @@ import (
 	"time"
 
 	"aumkeeper/internal/domain"
+	"aumkeeper/internal/httpsec"
 	mailer "aumkeeper/internal/mail"
 	"aumkeeper/internal/repository"
 	"aumkeeper/internal/services"
@@ -330,5 +331,20 @@ func TestOwnerClaimConcurrentExactlyOne(t *testing.T) {
 	e.pool.QueryRow(e.ctx, `SELECT count(*) FROM workspace_members WHERE workspace_id=$1 AND role='owner'`, e.ws).Scan(&owners)
 	if ok != 1 || notFound != 1 || owners != 1 {
 		t.Fatalf("codes=%v owners=%d, want exactly one success", codes, owners)
+	}
+}
+
+// Accepting a claim link needs no session, so another site must not be able
+// to post it for a visitor whose old browser sends neither Origin nor
+// Sec-Fetch-Site (review of #1361).
+func TestOwnerClaimRefusesAPostWithNoOrigin(t *testing.T) {
+	e := newClaimEnv(t)
+	token, _ := e.invite(t, uniqueEmail("claim-no-origin"))
+	req := httptest.NewRequest(http.MethodPost, "https://claim.example.test/claim/"+token, nil)
+	req.Header.Set("Referer", "https://evil.test/lure.html")
+	w := httptest.NewRecorder()
+	httpsec.SameOrigin(e.mux, nil).ServeHTTP(w, req)
+	if signedIn := strings.Contains(strings.Join(w.Header().Values("Set-Cookie"), ";"), SessionCookie); w.Code != http.StatusForbidden || signedIn {
+		t.Errorf("status %d, session cookie set=%t; want 403 and no session", w.Code, signedIn)
 	}
 }

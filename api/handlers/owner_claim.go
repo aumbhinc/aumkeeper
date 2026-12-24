@@ -8,7 +8,6 @@ import (
 	"net/http"
 	"time"
 
-	"aumkeeper/internal/httpsec"
 	"aumkeeper/internal/services"
 )
 
@@ -46,7 +45,10 @@ func NewOwnerClaimHandler(svc *services.OwnerClaimService, baseURL string, dev b
 			return
 		}
 		// Also accepts browsers that send only Origin (Safari before 16.4, #1357).
-		if !httpsec.IsSameOrigin(r) {
+		// Accepting needs no session cookie, so unlike the signed-in forms a
+		// post with neither Origin nor Sec-Fetch-Site is refused: another site
+		// could otherwise sign a visitor in to a business (review of #1361).
+		if !guestCheckoutSameOrigin(r) {
 			http.Error(w, "Invalid request origin", http.StatusForbidden)
 			return
 		}

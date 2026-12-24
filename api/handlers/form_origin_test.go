@@ -14,7 +14,8 @@ import (
 )
 
 // Every form here checks its origin again after the site-wide check. Each
-// must use the same rule (httpsec.IsSameOrigin): requiring Sec-Fetch-Site
+// must use the same rule (httpsec.IsSameOrigin; the claim link, which needs no
+// session, also refuses a post with neither header): requiring Sec-Fetch-Site
 // refused every owner on Safari before 16.4 (#1357).
 //
 // No database: each form is one its handler answers before any query, with a
@@ -90,7 +91,10 @@ func TestFormsFollowTheSharedOriginRule(t *testing.T) {
 				rec := httptest.NewRecorder()
 				f.handler().ServeHTTP(rec, req.WithContext(WithAccount(req.Context(), f.acct)))
 				want := http.StatusForbidden
-				if o.allowed {
+				// The claim link needs no session, so it accepts only a post
+				// that says it came from its own page.
+				strict := f.path == "/claim/short" && o.origin == "" && o.site != "same-origin"
+				if o.allowed && !strict {
 					want = f.passed
 				}
 				if rec.Code != want {
