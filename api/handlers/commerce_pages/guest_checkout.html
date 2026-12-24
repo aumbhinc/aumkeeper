@@ -32,7 +32,7 @@
         <ul class="commerce-lines">
             {{ range .Lines }}
             <li>
-                <span>{{ .Name }} × {{ .Quantity }}</span>
+                <span>{{ .Name }}{{ with .Variant }} ({{ . }}){{ end }} × {{ .Quantity }}</span>
                 <strong class="commerce-price">{{ money .Total }}</strong>
             </li>
             {{ end }}

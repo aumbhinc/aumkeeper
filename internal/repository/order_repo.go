@@ -391,7 +391,8 @@ func createOrderWithChannel(ctx context.Context, tx pgx.Tx, o domain.Order, pick
 				return domain.Order{}, ErrNotFound
 			}
 			// Product rows are already locked. Never accept a browser price.
-			err := tx.QueryRow(ctx, `SELECT (online_price*100)::bigint FROM products WHERE workspace_id=$1 AND id=$2 AND status='active' AND online_published AND online_pickup AND online_price IS NOT NULL`, o.WorkspaceID, it.ProductID).Scan(&unit)
+			var variant string
+			err := tx.QueryRow(ctx, `SELECT (online_price*100)::bigint, variant FROM products WHERE workspace_id=$1 AND id=$2 AND status='active' AND online_published AND online_pickup AND online_price IS NOT NULL`, o.WorkspaceID, it.ProductID).Scan(&unit, &variant)
 			if errors.Is(err, pgx.ErrNoRows) {
 				return domain.Order{}, ErrNotFound
 			}
@@ -399,6 +400,11 @@ func createOrderWithChannel(ctx context.Context, tx pgx.Tx, o domain.Order, pick
 				return domain.Order{}, err
 			}
 			note = "Online pickup"
+			// The size or option the shopper chose, as the cart shows it: the
+			// order, its emails and the task all use this name (#1501).
+			if variant != "" {
+				o.Items[i].Name = p.Name + " (" + variant + ")"
+			}
 		}
 		o.Items[i].UnitPrice, o.Items[i].PriceNote = domain.Dollars(unit), note
 		need[it.ProductID] += o.Items[i].StockUnits()
