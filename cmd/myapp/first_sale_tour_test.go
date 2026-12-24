@@ -225,14 +225,28 @@ func TestFirstSaleTour(t *testing.T) {
 		t.Fatal(err)
 	}
 	body = view(erin)
-	has("draft only", body, title, "0 of 3", "Add your first product")
+	// The staff scorecard on the same page also says "0 of 3", so name the
+	// tour's own count: a draft must not tick step 1.
+	card := func(body string) string {
+		t.Helper()
+		_, rest, ok := strings.Cut(body, `aria-labelledby="first-sale"`)
+		if !ok {
+			t.Fatal("no first-sale card")
+		}
+		section, _, _ := strings.Cut(rest, "</section>")
+		return section
+	}
+	reviewHref := fmt.Sprintf(`href="/start/review?id=%d"`, mug.ID)
+	has("draft only", body, title, "First sale tour · 0 of 3", "Check your product and go online")
+	has("draft only first-sale card", card(body), reviewHref, "Check your product and go online")
+	lacks("draft only first-sale card", card(body), `href="/addorder"`)
 	lacks("draft only", body, "Add stock for your product")
 	if _, err := pool.Exec(ctx, `UPDATE products SET status = 'active' WHERE id = $1 AND workspace_id = $2`, mug.ID, erin.Workspace.ID); err != nil {
 		t.Fatal(err)
 	}
 	stockHref := fmt.Sprintf(`href="/products/%d#stock"`, mug.ID)
 	body = view(erin)
-	has("unstocked product", body, title, "0 of 3", "Add stock for your product", stockHref)
+	has("unstocked product", body, title, "First sale tour · 0 of 3", "Add stock for your product", stockHref)
 	if strings.Count(body, stockHref) < 2 {
 		t.Errorf("unstocked product: tour and first-sale card should both link to the stock form")
 	}

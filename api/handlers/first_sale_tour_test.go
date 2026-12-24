@@ -8,6 +8,7 @@ import (
 	"testing"
 
 	"aumkeeper/internal/domain"
+	"aumkeeper/internal/render"
 	"aumkeeper/internal/repository"
 
 	"github.com/jackc/pgx/v5"
@@ -36,6 +37,9 @@ func TestFirstSaleTourView(t *testing.T) {
 		{"all three", repository.FirstSaleTour{Started: true, NewBusiness: true, HasProduct: true, HasSale: true, ReportSeen: true}, false, "done", 3, 0},
 		{"finished and closed", repository.FirstSaleTour{Started: true, Skipped: true, NewBusiness: true, HasProduct: true, HasSale: true, ReportSeen: true}, true, "", 0, 0},
 		{"skipped keeps its place", repository.FirstSaleTour{Started: true, Skipped: true, HasProduct: true}, false, "skipped", 1, 1},
+		{"sale but no active product, never saw the tour", repository.FirstSaleTour{NewBusiness: true, HasSale: true}, true, "", 0, 0},
+		{"sale but no active product keeps step 1", repository.FirstSaleTour{Started: true, NewBusiness: true, HasSale: true}, false, "active", 2, 2},
+		{"order but no active product keeps step 1", repository.FirstSaleTour{Started: true, NewBusiness: true, HasOrder: true, DraftProduct: 7}, false, "active", 1, 1},
 		{"started older business shows", repository.FirstSaleTour{Started: true}, false, "active", 0, 0},
 	}
 	for _, c := range cases {
@@ -98,6 +102,31 @@ func TestFirstSaleTourStockStep(t *testing.T) {
 	}
 }
 
+// #1329: with only a draft, step 1 and the first-sale card both go to its
+// review, never to New sale; with no draft either, to the add-product page.
+func TestFirstSaleDraftOnly(t *testing.T) {
+	for _, c := range []struct {
+		name        string
+		in          repository.FirstSaleTour
+		href, label string
+	}{
+		{"draft", repository.FirstSaleTour{NewBusiness: true, DraftProduct: 7}, "/start/review?id=7", reviewDraftLabel},
+		{"nothing for sale", repository.FirstSaleTour{NewBusiness: true}, "/addproduct?next=order", "Add your first product"},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			v := &render.DashboardView{FirstSaleShow: true, FirstSaleHref: "/addorder", FirstSaleLabel: firstSaleLabel}
+			firstSaleCard(v, c.in)
+			if v.FirstSaleHref != c.href || v.FirstSaleLabel != c.label {
+				t.Errorf("card = %q %q, want %q %q", v.FirstSaleHref, v.FirstSaleLabel, c.href, c.label)
+			}
+			first := firstSaleTourView(c.in).Steps[0]
+			if first.Done || first.Href != c.href || first.Label != c.label {
+				t.Errorf("step 1 = %+v, want %q %q, not done", first, c.href, c.label)
+			}
+		})
+	}
+}
+
 // fakeTourDB answers the tour's read with fixed flags and counts writes.
 type fakeTourDB struct {
 	hasSale bool
@@ -124,8 +153,8 @@ func (r fakeTourRow) Scan(dest ...any) error {
 }
 
 func (f *fakeTourDB) QueryRow(context.Context, string, ...any) pgx.Row {
-	// started, skipped, product, product to stock, sale, order, report seen, new business
-	return fakeTourRow{[]any{true, false, true, 0, f.hasSale, f.hasSale, false, true}}
+	// started, skipped, product, product to stock, draft, sale, order, report seen, new business
+	return fakeTourRow{[]any{true, false, true, 0, 0, f.hasSale, f.hasSale, false, true}}
 }
 
 func (f *fakeTourDB) Exec(context.Context, string, ...any) (pgconn.CommandTag, error) {

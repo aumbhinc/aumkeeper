@@ -286,6 +286,11 @@ func (h *GoOnlineHandler) showReview(w http.ResponseWriter, r *http.Request, vie
 	view.ProductID, view.Name, view.Description, view.Category = p.ID, p.Name, p.Description, p.Category
 	view.PhotoVersion, view.Version = photoVersion(p), version
 	view.Drafted = r.URL.Query().Get("aum") == "1"
+	// A draft opened again later may have a price: show it, so that going
+	// online doesn't clear it (#1329).
+	if p.Price > 0 {
+		view.Price = strconv.FormatFloat(p.Price, 'f', 2, 64)
+	}
 	if price := r.URL.Query().Get("price"); price != "" {
 		if _, ok := parseMoney(price); ok {
 			view.Price = price

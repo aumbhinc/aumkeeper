@@ -28,6 +28,9 @@ type FirstSaleTour struct {
 	// product from the onboarding photo starts with none (#1328). 0 when
 	// some product is in stock or there is none.
 	StockProduct int
+	// DraftProduct is the newest draft when no product is active: it is
+	// waiting on the Go online review (#1329). 0 otherwise.
+	DraftProduct int
 	HasSale      bool
 	HasOrder     bool // any order that isn't cancelled: the business already rings up sales
 	ReportSeen   bool
@@ -60,11 +63,16 @@ func (r *FirstSaleTourRepository) Get(ctx context.Context, workspaceID, userID i
 			    AND NOT EXISTS (SELECT 1 FROM products q
 			      WHERE q.workspace_id = $1 AND q.status = 'active' AND q.stock_quantity > 0)
 			  ORDER BY p.id LIMIT 1), 0),
+			COALESCE((SELECT p.id FROM products p
+			  WHERE p.workspace_id = $1 AND p.status = 'draft'
+			    AND NOT EXISTS (SELECT 1 FROM products q
+			      WHERE q.workspace_id = $1 AND q.status = 'active')
+			  ORDER BY p.id DESC LIMIT 1), 0),
 			EXISTS (SELECT 1 FROM orders o WHERE o.workspace_id = $1 AND o.status = 'fulfilled'),
 			EXISTS (SELECT 1 FROM orders o WHERE o.workspace_id = $1 AND o.status <> 'cancelled'),
 			COALESCE((SELECT report_seen_at IS NOT NULL FROM s), false),
 			COALESCE((SELECT created_at > NOW() - interval '30 days' FROM workspaces WHERE id = $1), false)
-	`, workspaceID, userID).Scan(&t.Started, &t.Skipped, &t.HasProduct, &t.StockProduct, &t.HasSale, &t.HasOrder, &t.ReportSeen, &t.NewBusiness)
+	`, workspaceID, userID).Scan(&t.Started, &t.Skipped, &t.HasProduct, &t.StockProduct, &t.DraftProduct, &t.HasSale, &t.HasOrder, &t.ReportSeen, &t.NewBusiness)
 	if err != nil {
 		return FirstSaleTour{}, fmt.Errorf("first sale tour: %w", err)
 	}
