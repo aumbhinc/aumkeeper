@@ -16,7 +16,7 @@ import (
 // Manual subscription payments (#938): partial payments add up to the
 // amount due and then activate the plan; a resubmitted form records
 // nothing; refunds never exceed what was paid; a full refund of the
-// latest order gives back exactly the days it added; every entry is
+// latest order puts back the subscription it replaced; every entry is
 // audited and the ledger is append-only.
 func TestPlanPayments(t *testing.T) {
 	url := os.Getenv("TEST_DATABASE_URL")
@@ -124,12 +124,12 @@ func TestPlanPayments(t *testing.T) {
 		t.Errorf("refund over paid: err %v, want ErrRefundOverPaid", err)
 	}
 
-	// Refunding the rest ends a first plan: no earlier paid days remain.
+	// Refunding the rest of a first plan puts back the free trial.
 	res = mustRecord(o, domain.PlanPaymentRefund, 2*rate-500, 0)
-	if !res.Reversed || !res.Ended || res.PaidCents != 0 || res.Order.Status != "refunded" {
+	if !res.Reversed || res.Ended || res.PaidThrough != nil || res.PaidCents != 0 || res.Order.Status != "refunded" {
 		t.Fatalf("full refund: %+v", res)
 	}
-	if s := sub(ws.ID); s.Status != "canceled" || !s.PaidThrough.Equal(day(2026, 12, 16)) {
+	if s := sub(ws.ID); s.Status != "trialing" || s.Plan != "trial" || s.PaidThrough != nil {
 		t.Fatalf("subscription after the full refund: %+v", s)
 	}
 	if _, err := record(o, domain.PlanPaymentRefund, 1, 0); !errors.Is(err, ErrOrderClosed) {

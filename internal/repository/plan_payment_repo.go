@@ -24,10 +24,13 @@ var (
 	// ErrOrderClosed: the order was refunded in full, or (for a payment) is
 	// cancelled or already activated.
 	ErrOrderClosed = errors.New("the order does not take this entry")
-	// ErrRefundSuperseded: a full refund of an order whose days were since
-	// extended by a later order, or that was paid before refunds were
-	// tracked. Refund the later order first, or record a partial refund.
-	ErrRefundSuperseded = errors.New("a later payment extended this plan")
+	// ErrRefundSuperseded: a full refund of an order whose plan was since
+	// extended by a later order, or changed. Refund the later order first,
+	// or record a partial refund.
+	ErrRefundSuperseded = errors.New("the plan changed after this order")
+	// ErrRefundUntracked: a full refund of an order activated before the
+	// subscription it replaced was kept, so that can't be put back.
+	ErrRefundUntracked = errors.New("what this order replaced is not known")
 	// ErrPaymentKeyReused: the idempotency key belongs to another order.
 	ErrPaymentKeyReused = errors.New("payment key already used for another order")
 	// ErrPlanPaymentKeyChanged: the idempotency key was already recorded for
@@ -44,10 +47,9 @@ type PlanPaymentRepository interface {
 	// Record saves a payment or refund in one audited transaction. A
 	// payment that covers the balance activates the order, as
 	// ActivateOrder does. A refund of everything paid for an activated
-	// order gives back the days it added, or ends the plan when no paid
-	// days remain. A partial refund changes no dates. Money left on a
-	// cancelled order can still be refunded. A key already recorded for the
-	// same order returns that entry with Duplicate set when the details
+	// order puts back the subscription the order replaced. A partial refund
+	// changes no dates. Money left on a cancelled order can still be
+	// refunded. A key already recorded for the same order returns that entry with Duplicate set when the details
 	// match, and ErrPlanPaymentKeyChanged when they don't.
 	Record(ctx context.Context, in domain.PlanPaymentInput, today time.Time) (domain.PlanPaymentResult, error)
 	// ForOrders lists each order's payments and refunds, oldest first.
@@ -128,7 +130,6 @@ type lockedOrder struct {
 	launch      bool
 	periodsDue  *int
 	after       *time.Time
-	before      *time.Time
 }
 
 // sameEntry reports whether in repeats the recorded entry p. Who submitted
@@ -154,9 +155,9 @@ func (r *planPaymentRepository) Record(ctx context.Context, in domain.PlanPaymen
 	// Lock the order first: entries for one order are recorded one at a time.
 	var lo lockedOrder
 	err = tx.QueryRow(ctx, `
-		SELECT workspace_id, status, billing_interval, launch_offer, periods_due, paid_through_after, paid_through_before
+		SELECT workspace_id, status, billing_interval, launch_offer, periods_due, paid_through_after
 		FROM plan_orders WHERE id = $1 FOR UPDATE`, in.OrderID).
-		Scan(&lo.workspaceID, &lo.status, &lo.interval, &lo.launch, &lo.periodsDue, &lo.after, &lo.before)
+		Scan(&lo.workspaceID, &lo.status, &lo.interval, &lo.launch, &lo.periodsDue, &lo.after)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return res, ErrNotFound
 	}
@@ -264,36 +265,51 @@ func (r *planPaymentRepository) Record(ctx context.Context, in domain.PlanPaymen
 	return out, nil
 }
 
-// reverseActivation takes back the days a fully refunded order added. It
-// refuses when a later order has extended the plan since (the plan's
-// paid-through day is no longer the one this order set). It reports
-// whether the plan ended because no paid days remain.
+// reverseActivation puts back the subscription a fully refunded order
+// replaced: status, plan, locations, rate, payment method and paid-through
+// day (activation never changes the trial's end). It refuses when the
+// subscription is no longer the one this order set, so it can't undo a later
+// order or change. It reports whether no paid or trial days remain.
 func reverseActivation(ctx context.Context, tx pgx.Tx, orderID int, lo lockedOrder, today time.Time) (bool, error) {
 	if lo.after == nil {
-		return false, ErrRefundSuperseded
+		return false, ErrRefundUntracked
 	}
 	var current *time.Time
-	var method string
-	err := tx.QueryRow(ctx, `SELECT paid_through, payment_method FROM subscriptions WHERE workspace_id = $1 FOR UPDATE`,
-		lo.workspaceID).Scan(&current, &method)
+	var unchanged bool
+	err := tx.QueryRow(ctx, `
+		SELECT s.paid_through, s.status = 'active' AND s.payment_method = 'in_person'
+		       AND (s.plan, s.locations, s.billing_interval, s.unit_price_cents)
+		         = (o.plan, o.locations, o.billing_interval, o.unit_price_cents)
+		FROM subscriptions s JOIN plan_orders o ON o.workspace_id = s.workspace_id
+		WHERE o.id = $1 FOR UPDATE OF s`, orderID).Scan(&current, &unchanged)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return false, ErrRefundSuperseded
 	}
 	if err != nil {
 		return false, fmt.Errorf("refund plan order: %w", err)
 	}
-	if method != "in_person" || current == nil || !sameDay(*current, *lo.after) {
+	if !unchanged || current == nil || !sameDay(*current, *lo.after) {
 		return false, ErrRefundSuperseded
 	}
-	ended := lo.before == nil || lo.before.Before(today)
-	if ended {
-		_, err = tx.Exec(ctx, `
-			UPDATE subscriptions SET status = 'canceled', paid_through = $2::date - 1, updated_at = NOW()
-			WHERE workspace_id = $1`, lo.workspaceID, today.Format("2006-01-02"))
-	} else {
-		_, err = tx.Exec(ctx, `UPDATE subscriptions SET paid_through = $2, updated_at = NOW() WHERE workspace_id = $1`,
-			lo.workspaceID, *lo.before)
-	}
+	// Without a subscription before the order there is nothing to put back:
+	// the plan ends yesterday, or on its last paid day if that was earlier.
+	var ended bool
+	err = tx.QueryRow(ctx, `
+		UPDATE subscriptions s
+		SET status = COALESCE(o.status_before, 'canceled'),
+		    plan = COALESCE(o.plan_before, s.plan),
+		    locations = COALESCE(o.locations_before, s.locations),
+		    billing_interval = COALESCE(o.billing_interval_before, s.billing_interval),
+		    unit_price_cents = COALESCE(o.unit_price_cents_before, s.unit_price_cents),
+		    payment_method = COALESCE(o.payment_method_before, s.payment_method),
+		    paid_through = CASE WHEN o.status_before IS NULL THEN LEAST(s.paid_through, $2::date - 1)
+		                        ELSE o.paid_through_before END,
+		    updated_at = NOW()
+		FROM plan_orders o WHERE o.id = $1 AND s.workspace_id = o.workspace_id
+		RETURNING CASE s.status WHEN 'canceled' THEN true
+		                        WHEN 'trialing' THEN s.trial_ends_at <= NOW()
+		                        ELSE s.payment_method = 'in_person' AND COALESCE(s.paid_through < $2::date, false) END`,
+		orderID, today.Format("2006-01-02")).Scan(&ended)
 	if err != nil {
 		return false, fmt.Errorf("refund plan order: %w", err)
 	}

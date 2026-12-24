@@ -64,9 +64,9 @@ type PlanPaymentResult struct {
 	Duplicate bool
 	// Activated: this payment covered the balance and started the plan.
 	Activated bool
-	// Reversed: this full refund took back the days the order had added.
+	// Reversed: this full refund put back the subscription the order replaced.
 	Reversed bool
-	// Ended: after the reversal no paid days remain, so the plan ended.
+	// Ended: after the reversal no paid or trial days remain.
 	Ended bool
 	// PaidThrough is the business's in-person paid-through day afterwards.
 	PaidThrough *time.Time

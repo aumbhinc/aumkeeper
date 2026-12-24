@@ -57,11 +57,24 @@ func TestRecordPlanPaymentChecksInput(t *testing.T) {
 		}
 	}
 
+	// A long reference is cut between characters, never inside one.
+	repo := &fakePayments{}
+	svc, _ := paymentService(repo)
+	in := ok
+	in.Reference = "x" + strings.Repeat("é", 250)
+	if _, err := svc.RecordPlanPayment(ctx, staff, in); err != nil {
+		t.Fatal(err)
+	}
+	if want := "x" + strings.Repeat("é", 199); repo.got[0].Reference != want {
+		t.Errorf("long reference stored as %q", repo.got[0].Reference)
+	}
+
 	// Ledger refusals become messages the admin page can show.
 	for repoErr, want := range map[error]error{
 		repository.ErrPaymentOverBalance:    PayErrOverDue,
 		repository.ErrRefundOverPaid:        PayErrOverPaid,
 		repository.ErrRefundSuperseded:      PayErrSuperseded,
+		repository.ErrRefundUntracked:       PayErrUntracked,
 		repository.ErrOrderClosed:           PayErrClosed,
 		repository.ErrPaymentKeyReused:      PayErrForm,
 		repository.ErrPlanPaymentKeyChanged: PayErrChanged,
@@ -77,7 +90,7 @@ func TestRecordPlanPaymentChecksInput(t *testing.T) {
 	}
 
 	// Without the ledger nothing is recorded.
-	svc := NewBillingService(&invoiceRepo{}, nil, BillingConfig{})
+	svc = NewBillingService(&invoiceRepo{}, nil, BillingConfig{})
 	if _, err := svc.RecordPlanPayment(ctx, staff, ok); !errors.Is(err, PayErrOff) {
 		t.Errorf("no ledger: err %v", err)
 	}
@@ -105,6 +118,9 @@ func TestPlanPaymentReceipts(t *testing.T) {
 		{"refund ends plan", domain.PlanPaymentResult{Order: order, DueCents: 13800, Reversed: true, Ended: true,
 			Payment: domain.PlanPayment{ID: 10, Kind: domain.PlanPaymentRefund, AmountCents: 13300}},
 			[]string{"refunded in full", "paid plan has ended"}},
+		{"refund restores the trial", domain.PlanPaymentResult{Order: order, DueCents: 6900, Reversed: true,
+			Payment: domain.PlanPayment{ID: 11, Kind: domain.PlanPaymentRefund, AmountCents: 6900}},
+			[]string{"refunded in full", "back on the trial or plan it had before"}},
 	}
 	for _, c := range cases {
 		repo := &fakePayments{res: c.res}

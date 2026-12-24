@@ -29,6 +29,7 @@ const (
 	PayErrKind       PaymentError = "kind"
 	PayErrClosed     PaymentError = "closed"
 	PayErrSuperseded PaymentError = "superseded"
+	PayErrUntracked  PaymentError = "untracked"
 	PayErrForm       PaymentError = "form"
 	PayErrChanged    PaymentError = "changed"
 	PayErrOff        PaymentError = "off"
@@ -52,7 +53,9 @@ func PaymentErrorMessage(code string) string {
 	case PayErrClosed:
 		return "That order can't take this entry: it is cancelled, refunded or already paid in full."
 	case PayErrSuperseded:
-		return "A later payment extended this plan, or this order was paid before refunds were tracked. Refund the later order first, or record a partial refund."
+		return "This plan has changed since the order was paid, for example by a later payment. Nothing was recorded. Refund the later order first, or record a partial refund."
+	case PayErrUntracked:
+		return "This order was activated before AumKeeper kept what an order replaces, so the earlier plan, locations, price and dates can't be put back. Nothing was recorded and the plan was not changed. A refund of less than the full amount can still be recorded."
 	case PayErrForm:
 		return "This form was already used for another order. Reload the page and try again."
 	case PayErrChanged:
@@ -108,9 +111,7 @@ func (s *BillingService) RecordPlanPayment(ctx context.Context, admin domain.Use
 	case in.Key == "" || len(in.Key) > 100:
 		return domain.PlanPaymentResult{}, PayErrForm
 	}
-	if len(in.Reference) > 200 {
-		in.Reference = in.Reference[:200]
-	}
+	in.Reference, _ = cutRunes(in.Reference, 200)
 	t := s.now().UTC()
 	today := time.Date(t.Year(), t.Month(), t.Day(), 0, 0, 0, 0, time.UTC)
 	res, err := s.payments.Record(ctx, in, today)
@@ -127,6 +128,8 @@ func (s *BillingService) RecordPlanPayment(ctx context.Context, admin domain.Use
 		return res, PayErrClosed
 	case errors.Is(err, repository.ErrRefundSuperseded):
 		return res, PayErrSuperseded
+	case errors.Is(err, repository.ErrRefundUntracked):
+		return res, PayErrUntracked
 	case errors.Is(err, repository.ErrPaymentKeyReused):
 		return res, PayErrForm
 	case errors.Is(err, repository.ErrPlanPaymentKeyChanged):
@@ -172,6 +175,8 @@ func (s *BillingService) sendPaymentReceipt(ctx context.Context, res domain.Plan
 	case res.Reversed && res.PaidThrough != nil:
 		status = fmt.Sprintf("This order was refunded in full. Your plan stays active until %s (inclusive), from earlier payments.",
 			res.PaidThrough.Format("2 Jan 2006"))
+	case res.Reversed:
+		status = "This order was refunded in full. Your business is back on the trial or plan it had before."
 	case p.Kind == domain.PlanPaymentRefund:
 		status = "Your plan dates are unchanged."
 	case res.Activated && res.PaidThrough != nil:

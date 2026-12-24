@@ -79,7 +79,7 @@
                             <input class="ref" id="refund-ref-{{ .ID }}" name="reference" maxlength="200" placeholder="Reason">
                             <button class="btn" type="submit">Record refund</button>
                         </form>
-                        {{ if eq .Status "activated" }}<div class="muted">Refunding all {{ .Paid }} of an active order takes back the days it added. A smaller refund keeps the plan dates.</div>{{ end }}
+                        {{ if eq .Status "activated" }}<div class="muted">Refunding all {{ .Paid }} of an active order puts back the plan, locations, price and dates from before it. A smaller refund keeps the plan dates.</div>{{ end }}
                     </details>
                     {{ end }}
                     {{ else if and $.BillingAdmin.LedgerDown (eq .Status "pending") }}<span class="muted">Waiting for payment. Actions are off until payments load.</span>

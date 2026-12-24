@@ -324,10 +324,10 @@ func paidThroughFrom(start string) string {
 
 // activateOrderTx marks an open order paid for the given periods inside tx
 // and puts its workspace on that plan (see ActivateOrder). It also keeps
-// the paid-through days before and after, so a full refund can restore them.
+// the subscription it replaces, so a full refund can restore it.
 func activateOrderTx(ctx context.Context, tx pgx.Tx, orderID, periods int, interval domain.BillingInterval, by string, today time.Time) (domain.PlanOrder, time.Time, error) {
-	// Lock the order, then the plan (the order refunds use), so the days
-	// kept for a later refund are the ones this activation adds to.
+	// Lock the order, then the plan (the order refunds use), so what is
+	// kept for a later refund is what this activation replaces.
 	var workspaceID int
 	var periodsDue *int
 	err := tx.QueryRow(ctx, `
@@ -349,6 +349,15 @@ func activateOrderTx(ctx context.Context, tx pgx.Tx, orderID, periods int, inter
 		SELECT CASE WHEN payment_method = 'in_person' THEN paid_through END
 		FROM subscriptions WHERE workspace_id = $1 FOR UPDATE`, workspaceID).Scan(&before)
 	if err != nil && !errors.Is(err, pgx.ErrNoRows) {
+		return domain.PlanOrder{}, time.Time{}, fmt.Errorf("activate plan order: %w", err)
+	}
+
+	if _, err := tx.Exec(ctx, `
+		UPDATE plan_orders o
+		SET status_before = s.status, plan_before = s.plan, locations_before = s.locations,
+		    billing_interval_before = s.billing_interval, unit_price_cents_before = s.unit_price_cents,
+		    payment_method_before = s.payment_method
+		FROM subscriptions s WHERE o.id = $1 AND s.workspace_id = o.workspace_id`, orderID); err != nil {
 		return domain.PlanOrder{}, time.Time{}, fmt.Errorf("activate plan order: %w", err)
 	}
 

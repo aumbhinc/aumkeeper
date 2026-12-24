@@ -189,3 +189,167 @@ func TestPlanPaymentReviewFindings(t *testing.T) {
 		}
 	})
 }
+
+// A full refund puts back the whole subscription the order replaced, not
+// only its paid-through day, and never undoes a later change (#1014 review).
+func TestFullRefundRestoresTheSubscription(t *testing.T) {
+	url := os.Getenv("TEST_DATABASE_URL")
+	if url == "" {
+		t.Skip("TEST_DATABASE_URL not set")
+	}
+	ctx := context.Background()
+	pool, err := pgxpool.New(ctx, url)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(pool.Close)
+	if _, err := pool.Exec(ctx, "TRUNCATE plan_payments, trial_emails, plan_orders, subscriptions, invitations, order_items, orders, products, customers, users, workspaces RESTART IDENTITY CASCADE"); err != nil {
+		t.Fatal(err)
+	}
+	subs := NewSubscriptionRepository(New(pool))
+	pays := NewPlanPaymentRepository(New(pool))
+	standard, _ := domain.PlanByKey(domain.PlanStandard)
+	specialist, _ := domain.PlanByKey(domain.PlanSpecialist)
+	today := time.Date(2026, 12, 17, 0, 0, 0, 0, time.UTC)
+
+	keys := 0
+	record := func(o domain.PlanOrder, kind domain.PlanPaymentKind, cents int, on time.Time) (domain.PlanPaymentResult, error) {
+		keys++
+		in := domain.PlanPaymentInput{OrderID: o.ID, Kind: kind, AmountCents: cents, Method: "cash",
+			Key: fmt.Sprintf("restore-%d", keys), RecordedBy: "staff@aumkeeper.test"}
+		if kind == domain.PlanPaymentReceived {
+			in.Periods = 1
+		}
+		return pays.Record(ctx, in, on)
+	}
+	// buy orders one period of a plan and pays for it in full.
+	buy := func(t *testing.T, wsID int, plan domain.PlanOption, locations int) (domain.PlanOrder, int) {
+		t.Helper()
+		o, err := subs.CreateOrder(ctx, domain.PlanOrder{WorkspaceID: wsID, Plan: plan.Key, Locations: locations,
+			Rate: plan.Rate, ContactName: "Ann"})
+		if err != nil {
+			t.Fatal(err)
+		}
+		cents := plan.Rate.TotalCents(locations)
+		if res, err := record(o, domain.PlanPaymentReceived, cents, today); err != nil || !res.Activated {
+			t.Fatalf("pay %d: %+v, %v", cents, res, err)
+		}
+		return o, cents
+	}
+	refund := func(t *testing.T, o domain.PlanOrder, cents int, on time.Time) domain.PlanPaymentResult {
+		t.Helper()
+		res, err := record(o, domain.PlanPaymentRefund, cents, on)
+		if err != nil || !res.Reversed || res.Order.Status != "refunded" || res.PaidCents != 0 {
+			t.Fatalf("refund of %d: %+v, %v", cents, res, err)
+		}
+		return res
+	}
+	// stored is the subscription as saved, whatever today's date is.
+	stored := func(t *testing.T, wsID int) string {
+		t.Helper()
+		var s string
+		if err := pool.QueryRow(ctx, `
+			SELECT ROW(status, plan, locations, billing_interval, unit_price_cents, payment_method, paid_through, trial_ends_at)::text
+			FROM subscriptions WHERE workspace_id = $1`, wsID).Scan(&s); err != nil {
+			t.Fatal(err)
+		}
+		return s
+	}
+
+	for _, c := range []struct {
+		name          string
+		first, second domain.PlanOption
+		from, to      int // locations
+	}{
+		{"upgrade from Standard to Specialist", standard, specialist, 1, 2},
+		{"added locations", specialist, specialist, 1, 3},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			ws := newWorkspace(t, ctx, pool, fmt.Sprintf("restore-%d-%d@example.com", c.from, c.to)).ID
+			buy(t, ws, c.first, c.from)
+			before := stored(t, ws)
+			o, cents := buy(t, ws, c.second, c.to)
+			if stored(t, ws) == before {
+				t.Fatal("the second order changed nothing")
+			}
+			if res := refund(t, o, cents, today); res.Ended || res.PaidThrough == nil {
+				t.Errorf("result: %+v, want earlier paid days left", res)
+			}
+			if got := stored(t, ws); got != before {
+				t.Errorf("after the refund: %s\nbefore the order: %s", got, before)
+			}
+		})
+	}
+
+	t.Run("paid during the free trial", func(t *testing.T) {
+		ws := newWorkspace(t, ctx, pool, "restore-trial@example.com").ID
+		before := stored(t, ws)
+		o, cents := buy(t, ws, standard, 1)
+		if res := refund(t, o, cents, today); res.Ended || res.PaidThrough != nil {
+			t.Errorf("result: %+v, want the trial back", res)
+		}
+		if got := stored(t, ws); got != before {
+			t.Errorf("after the refund: %s\nbefore the order: %s", got, before)
+		}
+	})
+
+	t.Run("an expired order never moves the paid-through day later", func(t *testing.T) {
+		later := time.Date(2027, 3, 10, 0, 0, 0, 0, time.UTC)
+		ws := newWorkspace(t, ctx, pool, "restore-expired@example.com").ID
+		buy(t, ws, standard, 1)
+		before := stored(t, ws) // paid through 16 Jan 2027
+		o, cents := buy(t, ws, standard, 1)
+		if res := refund(t, o, cents, later); !res.Ended {
+			t.Errorf("result: %+v, want no paid days left", res)
+		}
+		if got := stored(t, ws); got != before {
+			t.Errorf("after the refund: %s\nbefore the order: %s", got, before)
+		}
+
+		// With no subscription before the order, its own last day stands.
+		ws = newWorkspace(t, ctx, pool, "restore-none@example.com").ID
+		if _, err := pool.Exec(ctx, `DELETE FROM subscriptions WHERE workspace_id = $1`, ws); err != nil {
+			t.Fatal(err)
+		}
+		o, cents = buy(t, ws, standard, 1)
+		if res := refund(t, o, cents, later); !res.Ended {
+			t.Errorf("result: %+v, want the plan ended", res)
+		}
+		if got, want := stored(t, ws), "(canceled,standard,1,month,6900,in_person,2027-01-16,)"; got != want {
+			t.Errorf("after the refund: %s, want %s", got, want)
+		}
+	})
+
+	t.Run("a later change is not overwritten", func(t *testing.T) {
+		ws := newWorkspace(t, ctx, pool, "restore-changed@example.com").ID
+		o, cents := buy(t, ws, specialist, 1)
+		if _, err := pool.Exec(ctx, `UPDATE subscriptions SET locations = 5 WHERE workspace_id = $1`, ws); err != nil {
+			t.Fatal(err)
+		}
+		before := stored(t, ws)
+		if _, err := record(o, domain.PlanPaymentRefund, cents, today); !errors.Is(err, ErrRefundSuperseded) {
+			t.Errorf("refund: err %v, want ErrRefundSuperseded", err)
+		}
+		if got := stored(t, ws); got != before {
+			t.Errorf("a refused refund changed the plan: %s, was %s", got, before)
+		}
+	})
+
+	t.Run("an order activated before this was kept is refused", func(t *testing.T) {
+		ws := newWorkspace(t, ctx, pool, "restore-legacy@example.com").ID
+		o, cents := buy(t, ws, standard, 1)
+		// As the release before this one would have left it.
+		if _, err := pool.Exec(ctx, `UPDATE plan_orders SET paid_through_before = NULL, paid_through_after = NULL, status_before = NULL,
+			plan_before = NULL, locations_before = NULL, billing_interval_before = NULL, unit_price_cents_before = NULL,
+			payment_method_before = NULL WHERE id = $1`, o.ID); err != nil {
+			t.Fatal(err)
+		}
+		before := stored(t, ws)
+		if _, err := record(o, domain.PlanPaymentRefund, cents, today); !errors.Is(err, ErrRefundUntracked) {
+			t.Errorf("refund: err %v, want ErrRefundUntracked", err)
+		}
+		if got := stored(t, ws); got != before {
+			t.Errorf("a refused refund changed the plan: %s, was %s", got, before)
+		}
+	})
+}

@@ -93,7 +93,7 @@ func paymentNotice(q url.Values) string {
 	case "refund":
 		return "Partial refund recorded. Plan dates are unchanged."
 	case "reversed":
-		return "Refunded in full. The days this order added were taken back."
+		return "Refunded in full. The plan, locations, price and dates from before this order are back."
 	case "ended":
 		return "Refunded in full. No paid days remain, so the plan has ended."
 	case "duplicate":
