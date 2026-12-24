@@ -149,7 +149,7 @@ func orderError(err error) error {
 	case errors.As(err, &price):
 		return &FieldError{"discount", price.Msg}
 	case errors.As(err, &total):
-		return &FieldError{"payment", fmt.Sprintf("The total is now %s, so the payment no longer matches. Nothing was charged. Check the sale and take the payment again.", currency.For(total.Currency).Format(total.Total))}
+		return &FieldError{"payment", fmt.Sprintf("The total is now %s, so the payment no longer matches. Nothing was charged. Check the sale and take the payment again.", currency.For(total.Currency).PlainAmount(total.Total))}
 	}
 	return err
 }
@@ -224,7 +224,7 @@ func (s *OrderService) CreateSale(ctx context.Context, o domain.Order, in SaleIn
 			if err != nil {
 				return domain.Order{}, orderError(err)
 			}
-			money := currency.For(code).Cents
+			money := currency.For(code).Plain
 			pays[cashAt].Note = fmt.Sprintf("Cash handed over %s, change %s", money(tendered), money(tendered-cash))
 		}
 	}

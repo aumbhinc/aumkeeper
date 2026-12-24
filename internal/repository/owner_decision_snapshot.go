@@ -61,7 +61,7 @@ func ownerRecommendations(ws int, cur currency.Currency, today time.Time, b Dash
 		out = append(out, domain.OwnerDecision{WorkspaceID: ws, ID: id, Kind: kind, Summary: summary})
 	}
 	if b.OverdueCount > 0 {
-		add("receivables", fmt.Sprintf("%d overdue invoices have %s outstanding. Review which customers to follow up with.", b.OverdueCount, cur.Format(b.Overdue)))
+		add("receivables", fmt.Sprintf("%d overdue invoices have %s outstanding. Review which customers to follow up with.", b.OverdueCount, cur.PlainAmount(b.Overdue)))
 	}
 	if b.Restock > 0 {
 		add("inventory", fmt.Sprintf("%d products are out of stock or at their reorder level. Check stock before replenishing.", b.Restock))
@@ -69,7 +69,7 @@ func ownerRecommendations(ws int, cur currency.Currency, today time.Time, b Dash
 	if profit.MissingOrders > 0 || profit.MissingReversals > 0 {
 		add("cost-coverage", fmt.Sprintf("Historical costs are missing from %d of %d fulfilled sales and %d reversals. Review cost coverage before relying on gross profit.", profit.MissingOrders, profit.TotalOrders, profit.MissingReversals))
 	} else if gross, ok := profit.GrossProfit(); ok && gross < 0 {
-		add("gross-loss", fmt.Sprintf("Month-to-date gross loss is %s. Review prices and costs.", cur.Cents(-gross)))
+		add("gross-loss", fmt.Sprintf("Month-to-date gross loss is %s. Review prices and costs.", cur.Plain(-gross)))
 	}
 	if counts.OverdueTasks > 0 {
 		add("workforce-tasks", fmt.Sprintf("%d staff tasks are overdue. Review their assignments and due dates.", counts.OverdueTasks))

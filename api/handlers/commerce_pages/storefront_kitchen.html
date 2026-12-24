@@ -43,7 +43,7 @@
         <div class="kitchen-bar">
             {{/* The script hides the button until something is chosen;
                  without script it stays, so an order can still be made. */}}
-            <div class="commerce-actions"><button class="commerce-button" id="add-to-cart"{{ if .Preview }} disabled title="Preview only"{{ end }}>Add to cart</button></div>
+            <div class="commerce-actions"><button class="commerce-button" id="add-to-cart"{{ template "cart_money" .Money }}{{ if .Preview }} disabled title="Preview only"{{ end }}>Add to cart</button></div>
             {{ if and .CartCount (not .Preview) }}<a class="commerce-button" href="/shop/{{ .Store.Slug }}/cart">View cart · {{ .CartCount }} {{ if eq .CartCount 1 }}item{{ else }}items{{ end }} · {{ money .Store.Currency .CartCents }}</a>{{ end }}
         </div>
         {{ end }}
