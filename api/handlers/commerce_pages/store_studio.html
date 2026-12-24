@@ -55,6 +55,33 @@
         <input type="hidden" name="action" value="save">
         <input type="hidden" name="revision" value="{{ .Draft.Revision }}">
         <label class="commerce-field">
+            Layout
+            <select name="layout">
+                {{ range .Layouts }}<option value="{{ .Value }}"{{ if .Selected }} selected{{ end }}>{{ .Label }}</option>{{ end }}
+            </select>
+            <span class="commerce-muted">Gas station and kitchen puts pictures, food categories and products first and your details after. It uses its own page order.</span>
+        </label>
+        <fieldset class="commerce-stack">
+            <legend>For the gas station and kitchen layout</legend>
+            {{ if .Featured }}
+            <label class="commerce-field">
+                Featured category
+                <select name="featured">
+                    {{ range .Featured }}<option value="{{ .Value }}"{{ if .Selected }} selected{{ end }}>{{ .Label }}</option>{{ end }}
+                </select>
+            </label>
+            {{ end }}
+            <label class="commerce-field commerce-check">
+                <input type="checkbox" name="open_all_day" value="1"{{ if .Draft.Theme.OpenAllDay }} checked{{ end }}>
+                The store is open 24 hours
+            </label>
+            <span class="commerce-muted">Shown apart from your kitchen and pickup hours, which you set under Online store.</span>
+            <label class="commerce-field">
+                <span>About your store <span class="commerce-optional">(two short sentences)</span></span>
+                <textarea name="about" maxlength="200" rows="3">{{ .Draft.Theme.About }}</textarea>
+            </label>
+        </fieldset>
+        <label class="commerce-field">
             Accent color
             <select name="accent">
                 {{ range .Accents }}<option value="{{ .Value }}"{{ if .Selected }} selected{{ end }}>{{ .Label }}</option>{{ end }}

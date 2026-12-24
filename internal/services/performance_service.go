@@ -511,21 +511,27 @@ type Rater struct {
 	Manager bool
 }
 
-// MyStaff returns the staff records that are the signed-in user: those
-// with the same email. Nobody may rate them, and the user sees their
-// scorecards.
-func (s *PerformanceService) MyStaff(ctx context.Context, workspaceID int, u domain.User) ([]domain.Staff, error) {
-	email := strings.ToLower(strings.TrimSpace(u.Email))
-	if email == "" {
-		return nil, nil
+// isStaffOf reports whether st is u's own record: the one linked to their
+// login, or one with their email. A staff record may have no email, so the
+// link alone must be enough.
+func isStaffOf(st domain.Staff, u domain.User) bool {
+	if u.ID != 0 && st.UserID == u.ID {
+		return true
 	}
+	email := strings.TrimSpace(u.Email)
+	return email != "" && strings.EqualFold(strings.TrimSpace(st.Email), email)
+}
+
+// MyStaff returns the staff records that are the signed-in user. Nobody
+// may rate their own, and the user sees their scorecards.
+func (s *PerformanceService) MyStaff(ctx context.Context, workspaceID int, u domain.User) ([]domain.Staff, error) {
 	staff, err := s.staff.List(ctx, workspaceID)
 	if err != nil {
 		return nil, err
 	}
 	var mine []domain.Staff
 	for _, st := range staff {
-		if strings.ToLower(strings.TrimSpace(st.Email)) == email {
+		if isStaffOf(st, u) {
 			mine = append(mine, st)
 		}
 	}
@@ -708,11 +714,10 @@ func (s *PerformanceService) TeamToRate(ctx context.Context, workspaceID int, u 
 	if err != nil {
 		return out, err
 	}
-	email := strings.ToLower(strings.TrimSpace(u.Email))
 	var skip []int
 	for _, st := range staff {
 		switch {
-		case email != "" && strings.ToLower(strings.TrimSpace(st.Email)) == email:
+		case isStaffOf(st, u):
 			out.Mine = append(out.Mine, st)
 			skip = append(skip, st.ID)
 		case st.Status == "" || st.Status == StaffActive:

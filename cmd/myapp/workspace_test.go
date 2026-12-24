@@ -130,7 +130,7 @@ func TestWorkspaceAccess(t *testing.T) {
 			"firstName": {first}, "lastName": {"Smith"}, "role": {"Baker"},
 			"email": {email}, "phoneNumber": {"555-123-4567"},
 		})
-		if loc := rec.Header().Get("Location"); loc != "/staffs?msg=added" {
+		if loc := rec.Header().Get("Location"); !strings.HasPrefix(loc, "/staffs?msg=added&staff=") {
 			t.Fatalf("add %s: %d %q", first, rec.Code, loc)
 		}
 	}
