@@ -155,7 +155,7 @@ func TestCountryAndCurrencyChoice(t *testing.T) {
 	// Settings: an owner with no amounts yet can move the business. The old
 	// country's state and tax rate don't come along.
 	usID, _ := workspace("us-owner@example.test")
-	must("settings", send(http.MethodGet, "/data", nil, us), http.StatusOK, "Country and currency", "Prices and records are in US dollar ($).", `action="/data/country"`)
+	must("settings", send(http.MethodGet, "/data", nil, us), http.StatusOK, "Country and currency", "Prices and records use the US dollar ($).", `action="/data/country"`)
 	must("unknown country", send(http.MethodPost, "/data/country", url.Values{"country": {"XX"}}, us), http.StatusUnprocessableEntity)
 	must("move to Nepal", send(http.MethodPost, "/data/country", url.Values{"country": {"NP"}}, us), http.StatusSeeOther)
 	if _, got := workspace("us-owner@example.test"); got != (saved{"NP", "NPR", "Asia/Kathmandu", "", 0}) {

@@ -48,7 +48,7 @@
     {{ if $v.ShowCountry }}
     <section class="card" id="country">
         <h2>Country and currency</h2>
-        <p>{{ $v.CountryName }}. Prices and records are in {{ $v.Money }}.</p>
+        <p>{{ $v.CountryName }}. Prices and records use the {{ $v.Money }}.</p>
         {{ if $v.CurrencyFixed }}
         <p>The currency is fixed because {{ $v.Business }} already has prices or records in it. AumKeeper never converts an amount, so changing it would show every price and total wrong.</p>
         {{ else if $v.Countries }}
@@ -59,7 +59,7 @@
                     {{ range $v.Countries }}<option value="{{ .Code }}"{{ if eq .Code $v.Country }} selected{{ end }}>{{ .Name }}: {{ .Money }}</option>
                     {{ end }}
                 </select>
-                <small id="country-help">You can change this until you add your first product, price or sale. Changing it clears your tax rate.</small>
+                <small id="country-help">You can change this until the business has its first amount, such as a price, sale, expense, wage or target. Changing it clears your state and tax rate.</small>
             </div>
             <button class="btn btn-primary" type="submit">Save country and currency</button>
         </form>

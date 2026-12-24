@@ -1,7 +1,6 @@
 package handlers
 
 import (
-	"aumkeeper/internal/currency"
 	"errors"
 	"fmt"
 	"html/template"
