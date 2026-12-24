@@ -447,10 +447,11 @@ var (
 	firstNameHeading = regexp.MustCompile(`(?i)^(?:staff|employee|worker|crew|(?:staff|team|crew) member)s?$`)
 	// privateHeading is a column of a payroll or personnel list we don't use.
 	privateHeading = regexp.MustCompile(`(?i)\b(?:pay|rate|wages?|hourly|salary|earnings|compensation|ssn|social security|hours|hired?|start date|dob|birth(?:day|date)?|address|department|dept)\b`)
-	// payShape is an amount of pay: $15, 15.00 USD, 15/hr, 30k, 18 an hour.
+	// payShape is an amount of pay: $15, 15.00 USD, 15/hr, 30k, 18 an hour, 15.50.
 	payShape = regexp.MustCompile(`(?i)\p{Sc} ?\p{Nd}|\p{Nd} ?\p{Sc}|\b(?:usd|dollars?) ?\p{Nd}|\p{Nd} ?(?:usd|dollars?|bucks|k)\b|` +
 		`\p{Nd} ?(?:/|per|an?|each|every)? ?(?:h|hr|hrs|hour|hourly|day|daily|wk|week|weekly|biweekly|mo|month|monthly|yr|year|yearly|annual|annually|salary)\b|` +
-		`\b(?:hourly|salary|wage|pay|rate)s?\b[ :=-]*\p{Nd}`)
+		`\b(?:hourly|salary|wage|pay|rate)s?\b[ :=-]*\p{Nd}` +
+		`|(?:^|[^\p{Nd}.,])\p{Nd}{1,3}(?:,?\p{Nd}{3})*[.,]\p{Nd}{2}(?:$|[^\p{Nd}.,])`)
 )
 
 // withoutPay leaves pay out of the cells that could become a job role.
