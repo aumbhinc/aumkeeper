@@ -332,11 +332,19 @@ func updateProductTx(ctx context.Context, tx pgx.Tx, p domain.Product, version t
 	if _, err := tx.Exec(ctx, `SELECT 1 FROM workspaces WHERE id = $1 FOR KEY SHARE`, p.WorkspaceID); err != nil {
 		return domain.Product{}, fmt.Errorf("lock workspace: %w", err)
 	}
+	if err := checkCodesFree(ctx, tx, p.WorkspaceID, p.ID, 0, append([]string{p.SKU}, p.Barcodes...)); err != nil {
+		return domain.Product{}, err
+	}
+	familyID, err := resolveFamily(ctx, tx, &p)
+	if err != nil {
+		return domain.Product{}, err
+	}
 	if p.MadeToOrder {
-		// Locked, so that nothing is sold or received in between.
+		// Locked, so that nothing is sold or received in between: the lock the
+		// update below takes anyway, at the same point.
 		var tracked bool
 		var units int
-		err := tx.QueryRow(ctx, `SELECT track_stock, stock_quantity FROM products WHERE workspace_id = $1 AND id = $2 FOR UPDATE`,
+		err := tx.QueryRow(ctx, `SELECT track_stock, stock_quantity FROM products WHERE workspace_id = $1 AND id = $2 FOR NO KEY UPDATE`,
 			p.WorkspaceID, p.ID).Scan(&tracked, &units)
 		switch {
 		case errors.Is(err, pgx.ErrNoRows):
@@ -348,13 +356,6 @@ func updateProductTx(ctx context.Context, tx pgx.Tx, p domain.Product, version t
 		case tracked && units != 0:
 			return domain.Product{}, &ErrStockOnHand{Units: units}
 		}
-	}
-	if err := checkCodesFree(ctx, tx, p.WorkspaceID, p.ID, 0, append([]string{p.SKU}, p.Barcodes...)); err != nil {
-		return domain.Product{}, err
-	}
-	familyID, err := resolveFamily(ctx, tx, &p)
-	if err != nil {
-		return domain.Product{}, err
 	}
 	err = tx.QueryRow(ctx, `
 		UPDATE products SET sku = $3, name = $4, brand = $5, description = $6, category = $7, unit = $8,
