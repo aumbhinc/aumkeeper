@@ -364,6 +364,15 @@ type MissingCostRow struct {
 	CostNow bool
 }
 
+// TaxOnBooksView is the report's tax section, as printed amounts. Other is
+// "" when nothing else touched the tax accounts.
+type TaxOnBooksView struct {
+	Collected, Recoverable, Net, Other string
+	// Claimable is set when more was paid on purchases than collected; Net
+	// is then printed without its sign.
+	Claimable bool
+}
+
 type ExecutiveView struct {
 	Unavailable bool
 	Error       string
@@ -375,9 +384,12 @@ type ExecutiveView struct {
 	Label    string
 	Presets  []ReportPreset
 
-	Orders             int
-	Sales              float64
-	SalesTax           float64
+	Orders   int
+	Sales    float64
+	SalesTax float64
+	// TaxOnBooks is tax on sales beside tax claimed back on purchases, from
+	// the ledger (#1538); nil for a business that claims none back.
+	TaxOnBooks         *TaxOnBooksView
 	GrossProfit        float64
 	GrossProfitKnown   bool
 	MissingSalesCosts  int64
@@ -1377,6 +1389,11 @@ type BusinessSettingsView struct {
 	ExampleTax   string // the tax column's heading
 	ExampleError string
 	Asking       []string
+	AskingSales  bool // the change is to what sales charge
+
+	// PurchaseTax is the choice for tax on purchases (#1538), and
+	// PurchaseTaxNote what the country's profile says about it.
+	PurchaseTax, PurchaseTaxNote string
 
 	TimeZoneURL string // where the time zone is changed, "" if not by this person
 	YearURL     string // the report for this financial year
@@ -1428,6 +1445,10 @@ type AccountBar struct {
 	// Tax is what the business calls its tax, and its registration number
 	// (#1339).
 	Tax currency.Tax
+	// CostTaxHint says whether to type costs with or without tax (#1538);
+	// "" while the business hasn't said how tax on purchases is treated.
+	CostTaxHint string
+	PurchaseTax string // the setting itself, a domain.PurchaseTax constant
 	// PriceTaxRate is the tax rate inside the business's prices, in
 	// percent; 0 when tax is added or none is charged. Pages that compare
 	// a price with a cost take it off first.

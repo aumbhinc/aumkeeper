@@ -334,7 +334,8 @@
         <div class="form-group">
           <label for="cost">Cost ({{ currencySign }})</label>
           <input id="cost" name="cost" inputmode="decimal" placeholder="0.00" value="{{ .ProductForm.Cost }}"{{ if index .Errors "cost" }} aria-invalid="true" aria-describedby="cost-error"{{ end }}>
-          {{ with index .Errors "cost" }}<div class="error-msg" id="cost-error">{{ . }}</div>{{ end }}
+          {{ with index .Errors "cost" }}<div class="error-msg" id="cost-error">{{ . }}</div>{{ end }}{{ with .Account.CostTaxHint }}
+          <div class="hint">{{ . }}</div>{{ end }}
         </div>
 {{ end }}
 {{ define "addproduct_below_cost" }}

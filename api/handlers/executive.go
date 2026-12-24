@@ -9,6 +9,7 @@ import (
 	"strconv"
 	"time"
 
+	"aumkeeper/internal/currency"
 	"aumkeeper/internal/domain"
 	"aumkeeper/internal/render"
 	"aumkeeper/internal/services"
@@ -93,6 +94,7 @@ func (h *ExecutiveHandler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			} else {
 				fillWaste(view, waste)
 			}
+			h.taxOnBooks(r, view, from, to)
 			if acct, ok := AccountFrom(r.Context()); ok && h.targets != nil && acct.CanManageTeam() {
 				if progress, err := h.targets.Progress(r.Context(), workspaceID(r)); err != nil {
 					log.Println("❌ Executive targets:", err)
@@ -115,6 +117,30 @@ func (h *ExecutiveHandler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	}
 	data.Account = accountFor(r)
 	h.Renderer.RenderStatus(w, status, "executive", data)
+}
+
+// taxOnBooks adds tax on sales and purchases for a business that claims tax
+// back, or has in this period (#1538).
+func (h *ExecutiveHandler) taxOnBooks(r *http.Request, view *render.ExecutiveView, from, to time.Time) {
+	acct, ok := AccountFrom(r.Context())
+	if !ok || acct.Workspace == nil {
+		return
+	}
+	t, err := h.Reports.TaxOnBooks(r.Context(), acct.Workspace.ID, from, to)
+	if err != nil {
+		log.Println("❌ Executive tax on books:", err)
+		return
+	}
+	if acct.Workspace.PurchaseTax != domain.PurchaseTaxRecoverable && t.RecoverableCents == 0 {
+		return
+	}
+	money := currency.For(acct.Workspace.Currency).Cents
+	net := t.NetCents()
+	view.TaxOnBooks = &render.TaxOnBooksView{Collected: money(t.CollectedCents), Recoverable: money(t.RecoverableCents),
+		Net: money(max(net, -net)), Claimable: net < 0}
+	if t.OtherCents != 0 {
+		view.TaxOnBooks.Other = money(t.OtherCents)
+	}
 }
 
 // rangePresets are quick date-range links for a report page at path.

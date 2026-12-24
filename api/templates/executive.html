@@ -70,7 +70,20 @@ details.days .num{text-align:right}
     <div class="kpi"><div class="label">Overdue today</div><div class="value{{ if $v.OverdueCount }} red{{ end }}">{{ currency $v.Overdue }}</div><div class="sub">{{ $v.OverdueCount }} invoice{{ if ne $v.OverdueCount 1 }}s{{ end }}</div></div>
   </div>
 
-  {{ if $v.MissingCost }}
+  {{ with $v.TaxOnBooks }}
+  <section id="tax-on-books">
+    <div class="sec"><div><h2>{{ $.Account.Tax.Label }} on sales and purchases</h2><p>From your records. Not a tax return.</p></div></div>
+    <div class="card">
+      <ul class="list plain facts">
+        <li class="row-i"><span class="body">Collected on sales</span><strong class="num">{{ .Collected }}</strong></li>
+        <li class="row-i"><span class="body">Can be claimed back on purchases</span><strong class="num">{{ .Recoverable }}</strong></li>
+        <li class="row-i"><span class="body">{{ if .Claimable }}More to claim back than collected{{ else }}Difference{{ end }}</span><strong class="num">{{ .Net }}</strong></li>
+        {{ with .Other }}<li class="row-i"><span class="body">Other entries on these accounts, such as opening balances</span><strong class="num">{{ . }}</strong></li>{{ end }}
+      </ul>
+      <p class="hint" style="padding:6px 14px 12px">Counted on the day each sale, refund and supplier bill went into your books, so it can differ from Net {{ $.Account.Tax.Inline }} recorded above, which counts fulfilled sales. Ask your accountant what you can claim.</p>
+    </div>
+  </section>
+  {{ end }}{{ if $v.MissingCost }}
   <section id="missing-costs">
     <div class="sec"><div><h2>Products missing a cost</h2><p>Sales of these products in this period have no cost recorded, so gross profit can't be worked out.</p></div></div>
     <div class="card">

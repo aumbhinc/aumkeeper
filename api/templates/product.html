@@ -195,7 +195,7 @@ details.pack .body h3{font-size:15px;margin:14px 0 8px}
     <div class="grid">
       <div><label class="f" for="price">Retail price ({{ currencySign }})</label><input class="in num" id="price" name="price" form="detailsForm" inputmode="decimal" value="{{ $f.Price }}"></div>
       <div><label class="f" for="wholesalePrice">Wholesale price ({{ currencySign }}) <span class="hint">(blank = retail)</span></label><input class="in num" id="wholesalePrice" name="wholesalePrice" form="detailsForm" inputmode="decimal" value="{{ $f.WholesalePrice }}"></div>
-      <div><label class="f" for="cost">Cost ({{ currencySign }}) <span class="hint">(what you pay)</span></label><input class="in num" id="cost" name="cost" form="detailsForm" inputmode="decimal" value="{{ $f.Cost }}"></div>
+      <div><label class="f" for="cost">Cost ({{ currencySign }}) <span class="hint">(what you pay)</span></label><input class="in num" id="cost" name="cost" form="detailsForm" inputmode="decimal" value="{{ $f.Cost }}">{{ with $.Account.CostTaxHint }}<p class="muted">{{ . }}</p>{{ end }}</div>
       <div><label class="f"><input type="checkbox" name="confirmBelowCost" value="1" form="detailsForm"> Allow a selling price below cost</label></div>
       <div><label class="f">Margin</label><div class="in num margin-out" id="marginOut"{{ if $.Account.PriceTaxRate }} title="After taking {{ $.Account.Tax.Inline }} out of the price"{{ end }}>{{ if $v.HasMargin }}{{ $v.Margin }}% retail{{ if $v.HasWMg }} · {{ $v.WMargin }}% wholesale{{ end }}{{ else }}—{{ end }}</div></div>
     </div>
@@ -244,7 +244,7 @@ details.pack .body h3{font-size:15px;margin:14px 0 8px}
         <div data-receive><label class="f" for="pack">Counted in</label>
           <select class="in" id="pack" name="pack"><option value="0" data-units="1">Single {{ $v.Unit }}</option>{{ range $v.ReceivePacks }}<option value="{{ .ID }}" data-units="{{ .Units }}" data-name="{{ .Name }}">{{ .Name }} ({{ .Units }} {{ $v.Unit }})</option>{{ end }}</select></div>
         <div data-receive><label class="f" for="vendorRef">Supplier reference <span class="hint">(optional: invoice or delivery number)</span></label><input class="in" id="vendorRef" name="vendorRef" maxlength="80"></div>
-        {{ if $v.CanPrice }}<div data-receive><label class="f" for="packCost">Cost per <span id="costPer">{{ $v.Unit }}</span> ({{ currencySign }}) <span class="hint">(optional)</span></label><input class="in num" id="packCost" name="packCost" inputmode="decimal"></div>{{ end }}
+        {{ if $v.CanPrice }}<div data-receive><label class="f" for="packCost">Cost per <span id="costPer">{{ $v.Unit }}</span> ({{ currencySign }}) <span class="hint">(optional)</span></label><input class="in num" id="packCost" name="packCost" inputmode="decimal">{{ with $.Account.CostTaxHint }}<p class="muted">{{ . }}</p>{{ end }}</div>{{ end }}
         <p class="full muted" data-receive id="receivePreview" aria-live="polite"></p>
         <div class="full"><label class="f" for="note">Note <span class="hint">(delivery number, what was damaged…)</span></label><input class="in" id="note" name="note" maxlength="500"></div>
       </div>

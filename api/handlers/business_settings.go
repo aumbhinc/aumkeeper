@@ -108,7 +108,7 @@ func (p *settingsPage) show(w http.ResponseWriter) {
 func (p *settingsPage) read() (domain.FinanceSettings, error) {
 	v := p.r.PostFormValue
 	p.form = services.FinanceInput{Registration: v("registration"), Name: v("name"), Number: v("number"), Rate: v("rate"),
-		Inclusive: v("inclusive") == "1", NoTaxReduces: v("no_tax") == "reduce",
+		Inclusive: v("inclusive") == "1", NoTaxReduces: v("no_tax") == "reduce", PurchaseTax: v("purchase_tax"),
 		YearMonth: v("year_month"), YearDay: v("year_day"), Version: v("version")}
 	return services.ApplyFinanceInput(p.saved, p.form)
 }
@@ -129,10 +129,13 @@ func (p *settingsPage) post(w http.ResponseWriter) {
 	}
 	switch step {
 	case "save", "confirm":
-		// A change to what customers pay is shown first and needs a second,
-		// deliberate press.
-		if step == "save" && !next.SaleTax.SameCharges(p.saved.SaleTax) {
-			p.view.Asking = p.moneyChanges(next)
+		// A change to what customers pay, or to what goes in the books for
+		// purchases, is shown first and needs a second, deliberate press.
+		sales := !next.SaleTax.SameCharges(p.saved.SaleTax)
+		if step == "save" && (sales || next.PurchaseTax != p.saved.PurchaseTax) {
+			if p.view.AskingSales = sales; sales {
+				p.view.Asking = p.moneyChanges(next)
+			}
 			for _, f := range next.ChangeFindings(p.saved) {
 				p.view.Asking = append(p.view.Asking, f.Text)
 			}
@@ -202,6 +205,9 @@ func (p *settingsPage) render(w http.ResponseWriter, status int, errs map[string
 	p.describe(settingsHistoryShown)
 	v.Registration, v.Name, v.Number, v.Rate = in.Registration, in.Name, in.Number, in.Rate
 	v.Inclusive, v.NoTaxReduces = in.Inclusive, in.NoTaxReduces
+	if in.PurchaseTax != "" {
+		v.PurchaseTax = in.PurchaseTax
+	}
 	v.YearMonth, v.YearDay, v.Version = in.YearMonth, in.YearDay, in.Version
 	for m := time.January; m <= time.December; m++ {
 		n := strconv.Itoa(int(m))
@@ -210,7 +216,7 @@ func (p *settingsPage) render(w http.ResponseWriter, status int, errs map[string
 	v.Usual = currency.TaxFor(s.Country, "", "")
 	v.Country = s.Country
 	if c, ok := currency.LookupCountry(s.Country); ok {
-		v.Country, v.RateNote, v.YearNote = c.Name, c.RateNote, c.YearNote
+		v.Country, v.RateNote, v.YearNote, v.PurchaseTaxNote = c.Name, c.RateNote, c.YearNote, c.PurchaseTaxNote
 		if c.YearMonth != 1 || c.YearDay != 1 {
 			v.SuggestedMonth, v.SuggestedDay = c.YearMonth, c.YearDay
 			v.SuggestedYear = domain.FinanceSettings{YearMonth: c.YearMonth, YearDay: c.YearDay}.YearStart()
@@ -253,7 +259,7 @@ func (p *settingsPage) render(w http.ResponseWriter, status int, errs map[string
 func (p *settingsPage) describe(history int) {
 	v, s := &p.view, p.saved
 	loc := config.BusinessLocation(p.r.Context(), p.h.fallback)
-	v.Business, v.Findings = p.acct.Workspace.Name, s.Findings()
+	v.Business, v.Findings, v.PurchaseTax = p.acct.Workspace.Name, s.Findings(), s.PurchaseTax
 	if s.ConfirmedAt != nil {
 		v.Confirmed = settingsTime(*s.ConfirmedAt, loc) + " by " + s.ConfirmedBy
 	}
@@ -279,6 +285,9 @@ func (p *settingsPage) describe(history int) {
 	if s.Rate > 0 && s.Inclusive {
 		v.Facts = append(v.Facts, render.Fact{Label: "A sale with no " + tax.Inline(),
 			Value: settingWords(domain.FieldNoTaxPrice, map[bool]string{true: "reduce", false: "keep"}[s.NoTaxReduces])})
+	}
+	if s.PurchaseTax != domain.PurchaseTaxUnset {
+		v.Facts = append(v.Facts, render.Fact{Label: settingLabel(domain.FieldPurchaseTax, tax), Value: settingWords(domain.FieldPurchaseTax, s.PurchaseTax)})
 	}
 	v.Facts = append(v.Facts,
 		render.Fact{Label: "Financial year starts", Value: s.YearStart()},
@@ -313,6 +322,8 @@ func settingLabel(field string, tax currency.Tax) string {
 		return "A sale with no " + tax.Inline()
 	case domain.FieldRegistration:
 		return "Registered for " + tax.Inline()
+	case domain.FieldPurchaseTax:
+		return tax.Label() + " on purchases"
 	case domain.FieldYearStart:
 		return "Financial year starts"
 	case domain.FieldAllowedAdmin:
@@ -338,11 +349,14 @@ func settingWords(field, value string) string {
 		return "none"
 	}
 	if words, ok := map[string]string{
-		domain.FieldRegistration + domain.RegistrationUnset: "Not stated",
-		domain.FieldRegistration + domain.Registered:        "Yes",
-		domain.FieldRegistration + domain.NotRegistered:     "No",
-		domain.FieldNoTaxPrice + "keep":                     "Keeps the same price",
-		domain.FieldNoTaxPrice + "reduce":                   "Costs less by the tax inside the price",
+		domain.FieldRegistration + domain.RegistrationUnset:     "Not stated",
+		domain.FieldRegistration + domain.Registered:            "Yes",
+		domain.FieldRegistration + domain.NotRegistered:         "No",
+		domain.FieldPurchaseTax + domain.PurchaseTaxUnset:       "Not recorded separately",
+		domain.FieldPurchaseTax + domain.PurchaseTaxRecoverable: "Claimed back, not a cost",
+		domain.FieldPurchaseTax + domain.PurchaseTaxInCost:      "Not claimed back, part of the cost",
+		domain.FieldNoTaxPrice + "keep":                         "Keeps the same price",
+		domain.FieldNoTaxPrice + "reduce":                       "Costs less by the tax inside the price",
 	}[field+value]; ok {
 		return words
 	}
