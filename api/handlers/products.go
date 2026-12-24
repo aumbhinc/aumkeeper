@@ -23,7 +23,8 @@ import (
 // ProductsHandler serves the catalog (/products) and product pictures:
 // GET /products/{id}/image shows one, POST /products/{id}/image uploads or
 // replaces it, and POST /products/{id}/image/delete removes it.
-// GET /products/rows is a page of a large catalog.
+// GET /products/rows is a page of a large catalog, and /products/photos adds
+// many pictures at once (product_photos.go).
 type ProductsHandler struct {
 	Locations      *pgxpool.Pool
 	Renderer       *render.Renderer
@@ -56,6 +57,10 @@ func (h *ProductsHandler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	}
 	if r.URL.Path == "/products/rows" && r.Method == http.MethodGet {
 		h.rows(w, r)
+		return
+	}
+	if r.URL.Path == "/products/photos" || strings.HasPrefix(r.URL.Path, "/products/photos/") {
+		h.photos(w, r)
 		return
 	}
 

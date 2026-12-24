@@ -653,6 +653,30 @@
       "note": "Route family; page actions are listed separately."
     },
     {
+      "key": "POST /products/photos/match",
+      "surface": "script",
+      "route": "/products/",
+      "job": "purchasing",
+      "service": "services.ProductService",
+      "permission": "member",
+      "status": "exception:read-only",
+      "tool": "",
+      "autonomy": "none",
+      "note": "Says which product each picture file name stands for; nothing is saved (#1652)."
+    },
+    {
+      "key": "POST /products/photos/{}",
+      "surface": "script",
+      "route": "/products/",
+      "job": "purchasing",
+      "service": "services.ProductService",
+      "permission": "member",
+      "status": "blocked:no-typed-tool",
+      "tool": "",
+      "autonomy": "none",
+      "note": "Saves one of the owner's own pictures after they confirm it on the check page (#1652)."
+    },
+    {
       "key": "POST /products/import",
       "surface": "form",
       "route": "/products/import",
