@@ -22,7 +22,7 @@ func (h *UnsubscribeHandler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	store := h.store
 	{
 		w.Header().Set("Cache-Control", "no-store, private")
-		w.Header().Set("Referrer-Policy", "no-referrer")
+		w.Header().Set("Referrer-Policy", "strict-origin")
 		w.Header().Set("X-Robots-Tag", "noindex, nofollow")
 		w.Header().Set("Content-Type", "text/html; charset=utf-8")
 		token := r.PathValue("token")
