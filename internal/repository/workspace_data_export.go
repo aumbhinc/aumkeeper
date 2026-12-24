@@ -130,6 +130,11 @@ var exportQueries = []exportQuery{
 		"FROM customers WHERE workspace_id = $1", "id", anyone, nil},
 	{"products", []string{"id", "sku", "name", "brand", "category", "description", "unit", "price", "wholesale_price", "cost", "stock_quantity", "reorder_level", "status", "created_at", "family_id", "variant", "manufacturer", "part_number", "attributes", "min_age", "online_published", "online_price", "online_pickup", "online_delivery", "online_shipping", "online_inquiry"},
 		"FROM products WHERE workspace_id = $1", "id", anyone, nil},
+	// What each product import did. The uploaded file itself isn't kept.
+	{"product_imports", []string{"id", "file_name", "status", "total_rows", "created", "skipped", "failed", "removed", "user_email", "created_at", "started_at", "finished_at"},
+		"FROM product_imports WHERE workspace_id = $1", "id", anyone, nil},
+	{"product_import_rows", []string{"import_id", "line", "name", "sku", "outcome", "reason", "product_id"},
+		"FROM product_import_rows WHERE workspace_id = $1", "import_id, position", anyone, nil},
 	{"orders", []string{"id", "number", "customer_id", "order_date", "status", "subtotal", "discount", "tax_rate", "tax", "total", "notes", "channel", "service", "created_at"},
 		"FROM orders WHERE workspace_id = $1", "id", anyone, nil},
 	{"order_items", []string{"i.id", "i.order_id", "i.product_id", "i.sku", "i.name", "i.quantity", "i.unit_price", "i.discount", "i.line_total", "i.price_note", "i.unit_cost_snapshot", "i.pack_units", "i.pack_id"},
