@@ -790,6 +790,10 @@ func (r *orderRepository) SetStatus(ctx context.Context, workspaceID, orderID in
 	}
 	defer tx.Rollback(ctx)
 
+	// Before the order too: a refund locks the workspace, then the order.
+	if err := shareWorkspace(ctx, tx, workspaceID); err != nil {
+		return err
+	}
 	var current, channel string
 	if err := tx.QueryRow(ctx,
 		`SELECT status, channel FROM orders WHERE id = $1 AND workspace_id = $2 FOR UPDATE`,
