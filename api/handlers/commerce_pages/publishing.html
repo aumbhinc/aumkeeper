@@ -86,7 +86,7 @@
         </section>
         {{ end }}
     </div>
-    {{ if .Next }}<a class="commerce-link" href="?after={{ .Next }}">More products</a>{{ end }}
+    {{ if .Next }}<a class="commerce-link" href="?after={{ .Next }}{{ if .WaitingOnly }}&amp;show=waiting{{ end }}">More products</a>{{ end }}
 </main>
 <script defer src="/static/js/ask-aum.js?v=020bd6fc" data-mode="shop"></script></body>
 </html>
