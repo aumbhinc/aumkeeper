@@ -1,6 +1,7 @@
 package handlers
 
 import (
+	"aumkeeper/internal/currency"
 	"errors"
 	"fmt"
 	"log"
@@ -9,7 +10,6 @@ import (
 	"strconv"
 	"strings"
 
-	"aumkeeper/internal/domain"
 	"aumkeeper/internal/render"
 	"aumkeeper/internal/repository"
 
@@ -58,11 +58,11 @@ func (h *CustomerMergeHandler) ServeHTTP(w http.ResponseWriter, r *http.Request)
 	}
 }
 
-func card(c repository.MergeCustomer) render.MergeCustomerCard {
+func card(c repository.MergeCustomer, money currency.Currency) render.MergeCustomerCard {
 	return render.MergeCustomerCard{
 		ID: c.ID, Name: c.Name, Email: c.Email, Phone: c.Phone, Address: c.Address,
 		Status: c.Status, PriceLevel: c.PriceLevel, Since: c.CreatedAt.Format("Jan 2, 2006"),
-		Sales: render.USD(domain.Dollars(c.OrderTotalCents)), Balance: render.USD(domain.Dollars(c.BalanceCents)),
+		Sales: money.Cents(c.OrderTotalCents), Balance: money.Cents(c.BalanceCents),
 		Orders: c.Orders, OpenOrders: c.OpenOrders, Invoices: c.Invoices, Documents: c.Documents + c.DocRequests,
 		HasPhoto: c.HasPhoto,
 	}
@@ -95,7 +95,7 @@ func (h *CustomerMergeHandler) duplicates(w http.ResponseWriter, r *http.Request
 			}
 		}
 		data.CustomerMerge.Pairs = append(data.CustomerMerge.Pairs, render.DuplicatePairRow{
-			A: card(p.A), B: card(p.B), Reasons: strings.Join(reasons, ", "),
+			A: card(p.A, businessCurrency(r)), B: card(p.B, businessCurrency(r)), Reasons: strings.Join(reasons, ", "),
 		})
 	}
 	h.renderer.OK(w, "customer_duplicates", data)
@@ -130,7 +130,7 @@ func (h *CustomerMergeHandler) preview(w http.ResponseWriter, r *http.Request, w
 	}
 	data := h.page(r, "Merge customers")
 	view := &data.CustomerMerge
-	view.Keep, view.Drop = card(p.Keep), card(p.Drop)
+	view.Keep, view.Drop = card(p.Keep, businessCurrency(r)), card(p.Drop, businessCurrency(r))
 	view.Blockers, view.Notes, view.Version = p.Blockers, p.Notes, p.Version
 	view.CanMerge = len(p.Blockers) == 0
 	view.Error = problem
