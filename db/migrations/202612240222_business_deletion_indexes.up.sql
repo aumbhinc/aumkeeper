@@ -14,3 +14,7 @@ CREATE INDEX IF NOT EXISTS idx_stock_receipts_movement
     ON stock_receipts(movement_id) WHERE movement_id IS NOT NULL;
 CREATE INDEX IF NOT EXISTS idx_invoice_emails_invoice
     ON invoice_emails(invoice_id);
+CREATE INDEX IF NOT EXISTS idx_assistant_drafts_order
+    ON assistant_drafts(order_id) WHERE order_id IS NOT NULL;
+CREATE INDEX IF NOT EXISTS idx_support_cases_order
+    ON support_cases(order_id) WHERE order_id IS NOT NULL;
