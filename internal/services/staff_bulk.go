@@ -10,6 +10,7 @@ import (
 	"regexp"
 	"slices"
 	"strings"
+	"unicode"
 	"unicode/utf8"
 
 	"aumkeeper/internal/domain"
@@ -376,11 +377,44 @@ func dropSSN(cell string) (string, bool) {
 		}
 		s, found, from = s[:a]+" "+s[b:], true, a
 	}
+	if t, ok := dropNineDigits(s); ok {
+		s, found = t, true
+	}
 	if !found {
 		return cell, false
 	}
 	s = strings.NewReplacer("( )", "", "()", "").Replace(ssnLabel.ReplaceAllString(s, ""))
-	return strings.Trim(strings.Join(strings.Fields(s), " "), " -:;,/#"), true
+	return strings.TrimRight(strings.Trim(strings.Join(strings.Fields(s), " "), " -:;,/#"), " ("), true
+}
+
+// dropNineDigits takes out any nine digits written together or with up to
+// three marks or spaces between them, however they are grouped and in any
+// script: 123--45--6789, 12345-6789, 123:45:6789. A longer run, such as a
+// phone number, stays, and so does a mailbox name of nine digits.
+func dropNineDigits(s string) (string, bool) {
+	rs, found := []rune(s), false
+	var out []rune
+	for i := 0; i < len(rs); {
+		if !unicode.IsDigit(rs[i]) {
+			out = append(out, rs[i])
+			i++
+			continue
+		}
+		n, end := 0, i // end is just past the run's last digit
+		for j := i; j < len(rs) && j-end <= 3 && !unicode.IsLetter(rs[j]); j++ {
+			if unicode.IsDigit(rs[j]) {
+				n, end = n+1, j+1
+			}
+		}
+		mailbox := end-i == 9 && end < len(rs) && rs[end] == '@'
+		if n == 9 && !mailbox {
+			out, found = append(out, ' '), true
+		} else {
+			out = append(out, rs[i:end]...)
+		}
+		i = end
+	}
+	return string(out), found
 }
 
 func isDigit(c byte) bool { return c >= '0' && c <= '9' }

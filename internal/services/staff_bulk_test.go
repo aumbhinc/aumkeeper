@@ -182,13 +182,17 @@ func TestDropSSN(t *testing.T) {
 		"000\u201312\u20133456": "", "000123456": "", "00012-3456": "", "XXX-XX-3456": "", "***-**-3456": "",
 		"00123456": "", "SSN: 000-12-3456": "", "Ana Lee (SSN 000123456)": "Ana Lee", "Ana 000-12-3456 Lee": "Ana Lee",
 		"000-12-3456 000-12-3457": "", "ana@example.com 000123456": "ana@example.com", "x000-12-3456@example.com": "",
+		"Ana 000 123456": "Ana", "Ana 00012-3456": "Ana", "Ana 000--12--3456": "Ana", "000:12:3456": "", "Ana (000) 12-3456": "Ana",
+		"000\uff0d12\uff0d3456": "", "000-\u200b12-\u200b3456": "", "000\u00ad12\u00ad3456": "", "000\u204312\ufe633456": "",
+		"\uff10\uff10\uff10-\uff11\uff12-\uff13\uff14\uff15\uff16": "", "ana@example.com/000123456": "ana@example.com",
 	} {
 		if got, found := dropSSN(in); got != want || !found {
 			t.Errorf("dropSSN(%q) = %q %v, want %q", in, got, found, want)
 		}
 	}
 	for _, keep := range []string{"", "Ana Lee", "555-123-4567", "(555) 123-4567", "+1 555 123 4567", "5551234567", "15551234567",
-		"555 123 4567", "123-4567", "12", "123456789@example.com", "Cook, nights", "Alex Knox", "Class 2 driver"} {
+		"555 123 4567", "123-4567", "12", "123456789@example.com", "Cook, nights", "Alex Knox", "Class 2 driver",
+		"+44 20 7946 0958", "Ana 2nd", "Ana 555-123-4567", "Shift 2, 555-123-4567", "2026-12-24", "St. Rose, LA 70087"} {
 		if got, found := dropSSN(keep); got != keep || found {
 			t.Errorf("dropSSN(%q) = %q %v", keep, got, found)
 		}
