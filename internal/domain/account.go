@@ -14,12 +14,16 @@ type User struct {
 
 // Workspace is one business using AumKeeper.
 type Workspace struct {
-	ID        int
-	Name      string
-	Industry  string
-	TeamSize  string
-	State     string
-	TimeZone  string
+	ID       int
+	Name     string
+	Industry string
+	TeamSize string
+	State    string
+	TimeZone string
+	// Country and Currency are ISO codes ("US", "USD"), described in
+	// internal/currency. Every amount the business has is in Currency.
+	Country   string
+	Currency  string
 	CreatedBy int
 	// RequireTwoFactor means the owner and admins must use two-factor
 	// sign-in to open this business (#468).
