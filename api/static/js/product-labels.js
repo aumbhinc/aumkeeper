@@ -105,7 +105,9 @@
     }
     status.textContent = '';
     preview.querySelector('strong').textContent = name;
-    preview.querySelector('div').textContent = price ? '$' + Number(price).toFixed(2) : '';
+    // The business's currency symbol (#1334); US dollars when the page names none.
+    const symbol = document.documentElement.dataset.currencySymbol || '$';
+    preview.querySelector('div').textContent = price ? symbol + Number(price).toFixed(2) : '';
     preview.querySelector('span').textContent = code;
     labels.showModal();
   };
