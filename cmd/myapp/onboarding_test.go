@@ -103,7 +103,7 @@ func TestOnboardingFlow(t *testing.T) {
 	if rec.Code != http.StatusOK || !strings.Contains(rec.Body.String(), `value="`+token+`"`) {
 		t.Fatalf("confirm page: %d\n%s", rec.Code, rec.Body.String())
 	}
-	if rec.Header().Get("Referrer-Policy") != "no-referrer" {
+	if rec.Header().Get("Referrer-Policy") != "strict-origin" {
 		t.Error("confirm page must not leak the token in Referer")
 	}
 

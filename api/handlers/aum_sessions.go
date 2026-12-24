@@ -189,11 +189,12 @@ func (h *AumSessionsHandler) page(w http.ResponseWriter, r *http.Request, acct d
 		log.Printf("⚠️ aum sessions: %v", err)
 		v.Unavailable = true
 	}
+	loc := businessLocation(r)
 	for _, s := range rows {
 		state := sessionState(s.Objective, s.Blocked)
 		v.Sessions = append(v.Sessions, render.AumSessionRow{ID: s.ID, Title: s.Title, State: state,
 			StateLabel: sessionStateLabel(state), StepsDone: s.StepsDone, StepsTotal: s.StepsTotal,
-			Created: s.CreatedAt, Current: s.ID == openID, New: unseen[s.ID] && s.ID != openID})
+			Created: s.CreatedAt.In(loc), Current: s.ID == openID, New: unseen[s.ID] && s.ID != openID})
 	}
 	v.Unseen = len(unseen)
 	if len(rows) == aum.DefaultListLimit {
@@ -213,7 +214,11 @@ func (h *AumSessionsHandler) page(w http.ResponseWriter, r *http.Request, acct d
 			v.Unavailable = true
 		default:
 			blocked := false
-			d := &render.AumSessionDetail{Finished: obj.FinishedAt}
+			d := &render.AumSessionDetail{}
+			if obj.FinishedAt != nil {
+				finished := obj.FinishedAt.In(loc)
+				d.Finished = &finished
+			}
 			sort.SliceStable(tasks, func(i, j int) bool { return tasks[i].Seq < tasks[j].Seq })
 			for _, t := range tasks {
 				blocked = blocked || t.Status == aum.TaskAwaitingApproval
@@ -225,7 +230,7 @@ func (h *AumSessionsHandler) page(w http.ResponseWriter, r *http.Request, acct d
 			}
 			state := sessionState(obj, blocked)
 			d.ID, d.Title, d.State, d.StateLabel = obj.ID, obj.Title, state, sessionStateLabel(state)
-			d.StepsTotal, d.Created, d.Current = len(tasks), obj.CreatedAt, true
+			d.StepsTotal, d.Created, d.Current = len(tasks), obj.CreatedAt.In(loc), true
 			d.Live = obj.Status == aum.ObjectiveRunning
 			d.Signature = SessionSignature(obj.Status, tasks)
 			if events, err := h.Sessions.Trail(r.Context(), actor, openID); err != nil {
@@ -233,7 +238,7 @@ func (h *AumSessionsHandler) page(w http.ResponseWriter, r *http.Request, acct d
 				d.TrailUnavailable = true
 			} else {
 				for _, e := range events {
-					d.Trail = append(d.Trail, render.AumSessionEvent{At: e.CreatedAt, Step: e.TaskRef,
+					d.Trail = append(d.Trail, render.AumSessionEvent{At: e.CreatedAt.In(loc), Step: e.TaskRef,
 						Label: eventLabel(e.Event), Detail: e.Detail, ByPerson: e.ActorID != 0})
 				}
 			}
