@@ -121,10 +121,13 @@ func methodLabels(keys []string) string {
 // first, then the totals and the tax collected at each rate. Net and tax
 // totals equal the executive report's net sales and net sales tax. When any
 // sale's prices included tax, a last column says which: their subtotal less
-// discount is the total, not the net. Without one the file is as it always was.
+// discount is the total, not the net. When any sale had its tax taken out of
+// the price, another says how much of its discount that was. Without either
+// the file is as it always was.
 func writeAccountantSales(cw *csv.Writer, sales []repository.AccountantSale, withNames bool, code string) error {
 	mixed := slices.ContainsFunc(sales, func(s repository.AccountantSale) bool { return s.TaxInclusive })
-	inside := "" // the row's answer in that column
+	removed := slices.ContainsFunc(sales, func(s repository.AccountantSale) bool { return s.TaxRemovedCents != 0 })
+	inside, taken := "", "" // the row's answers in those columns
 	row := func(cells ...string) []string {
 		if !withNames {
 			cells = append(cells[:4:4], cells[5:]...) // drop Customer
@@ -132,13 +135,16 @@ func writeAccountantSales(cw *csv.Writer, sales []repository.AccountantSale, wit
 		if mixed {
 			cells = append(cells, inside)
 		}
+		if removed {
+			cells = append(cells, taken)
+		}
 		return append(cells, code) // the currency of the row's amounts
 	}
-	inside = "Prices include tax"
+	inside, taken = "Prices include tax", "Tax removed (in discount)"
 	header := row("Date", "Type", "Order", "Invoice", "Customer", "Subtotal", "Discount", "Net sales", "Tax rate (%)", "Tax", "Total", "Paid by")
 	header[len(header)-1] = "Currency"
 	cw.Write(header)
-	inside = ""
+	inside, taken = "", ""
 
 	type rateTotal struct{ net, tax int64 }
 	byRate := map[string]*rateTotal{}
@@ -155,6 +161,10 @@ func writeAccountantSales(cw *csv.Writer, sales []repository.AccountantSale, wit
 		inside = "No"
 		if s.TaxInclusive {
 			inside = "Yes"
+		}
+		taken = ""
+		if s.TaxRemovedCents != 0 {
+			taken = csvMoney(s.TaxRemovedCents)
 		}
 		cw.Write(row(s.Date.Format(time.DateOnly), accountantKind(s.Kind),
 			domain.Order{Number: s.OrderNumber}.Code(), invoice, csvSafe(s.Customer),
@@ -173,7 +183,7 @@ func writeAccountantSales(cw *csv.Writer, sales []repository.AccountantSale, wit
 		t.tax += s.TaxCents
 	}
 
-	inside = ""
+	inside, taken = "", ""
 	cw.Write(nil)
 	cw.Write(row("", "Total", "", "", "", csvMoney(subtotal), csvMoney(discount), csvMoney(net), "", csvMoney(tax), csvMoney(net+tax), ""))
 	rates := make([]string, 0, len(byRate))

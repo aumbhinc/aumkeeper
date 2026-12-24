@@ -15,8 +15,8 @@ Founder decision, 22 Dec 2026 (Operation Aum Global, #1332): AumKeeper works in 
 
 ## Tax name, number and rate (#1339)
 
-- **One tax per business.** The owner sets its name, the business's registration number and the rate on **Tax settings** (`/addorder/tax`, linked from the rate on New sale). `workspaces.tax_name` and `tax_number` are `''` until then; `''` for the name means the usual one in the country.
-- **Country defaults** are fields of `Country` in `internal/currency`: `TaxName` ("Sales tax", "VAT"), `TaxNumberLabel` ("PAN/VAT no."), `SuggestedTaxRate` and `TaxByRegistration`. Code asks `Workspace.Tax()` or `currency.TaxFor`; it never tests for a country.
+- **One tax per business.** The owner sets its name, the business's registration number and the rate on **Business settings** (`/settings/business`, below). `workspaces.tax_name` and `tax_number` are `''` until then; `''` for the name means the usual one in the country.
+- **Country defaults** are fields of `Country` in `internal/currency`: `TaxName` ("Sales tax", "VAT"), `TaxNumberLabel` ("PAN/VAT no."), `SuggestedTaxRate` and `TaxByRegistration`, and for Business settings (below) `RateNote`, `YearMonth`, `YearDay`, `YearNote` and `AccountantNote`. Code asks `Workspace.Tax()` or `currency.TaxFor`; it never tests for a country.
 - **A rate is offered, never set.** Nepal's published standard rate, 13%, appears beside the empty rate box. Nothing is saved until the owner saves it. A business not registered for VAT charges none, and until it has a rate its store and customer emails don't mention VAT.
 - **Prices that already include tax.** `workspaces.prices_include_tax` is the owner's choice for new sales. Tax is then found inside the discounted total, `total × rate / (100 + rate)` rounded half up to a hundredth, and the total is `subtotal − discount`. Otherwise tax is added on top, as it always was. `domain.SaleTax` holds both rules, and the New sale page repeats them in JavaScript.
 - **Net sales are always `total − tax`.** Never work them out as `subtotal − discount`: that holds the tax when prices include it. Compare a cost with `SaleTax.Net(price)`, not with the price.
@@ -26,6 +26,17 @@ Founder decision, 22 Dec 2026 (Operation Aum Global, #1332): AumKeeper works in 
 - **The number** is printed on invoices (page and PDF) and receipts when set, and nowhere on the public store.
 - **Not covered:** exempt and zero-rated products. One rate applies to the whole sale; product-level tax is #1100.
 - **Not claimed:** AumKeeper is not certified by Nepal's Inland Revenue Department and does not claim to meet its invoice or electronic billing rules. A Nepalese accountant must confirm wording, thresholds and exemptions first.
+
+## Business settings (#1535)
+
+`/settings/business` is the one place an owner sets tax, pricing and the financial year. `internal/domain/finance.go` holds the engine: `FinanceSettings`, its `Findings` and `ChangeFindings`, and `SaleExamples`, which price through `domain.PriceSale`. It names no country: suggestions and notes come from the country's profile.
+
+- **Who.** Owners, and an admin an owner has allowed (`workspace_members.finance_settings`). This covers the rate on New sale too. `financeActor` checks it in the database at every save. Being removed, or made a member, ends the permission.
+- **One recorded path.** Only `internal/repository/finance_repo.go` writes the tax columns of `workspaces` and `business_finance_settings`; a test enforces it. Each changed field is a row in `business_finance_changes`, which can't be edited, with the old and new value.
+- **Nothing silent.** A change to what customers pay is shown and needs a second press. A page older than the last change can't save (`version`). A rate saved from New sale clears the confirmation.
+- **A sale with no tax when prices include it** (`no_tax_price`). `keep` leaves the shelf price; `reduce` takes off the tax inside it. `SaleTax.Exempt` and `NoTaxReduces` carry it into `PriceSale`. The order keeps the amount in `tax_removed`, which is part of `discount`, so `total = subtotal − discount` still holds.
+- **Financial year.** A month and a day. Nepal's Shrawan 1 moves in the Gregorian calendar, so July 17 is offered as 2026's date with a note to confirm it each year. It sets the "this year's report" link and appears in the summary; no report closes on it.
+- **Not offered yet.** How tax on purchases is treated (`purchase_tax`): the column exists, and the page says bills don't record it, until #1538.
 
 ## Adding a currency
 

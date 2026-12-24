@@ -5,8 +5,10 @@ package main
 
 import (
 	"context"
+	"html"
 	"net/http"
 	"net/url"
+	"regexp"
 	"strconv"
 	"strings"
 	"testing"
@@ -48,8 +50,34 @@ func memberBrowser(t *testing.T, app http.Handler, pool *pgxpool.Pool, ws int, r
 	return &browser{t: t, app: app, cookies: map[string]string{"aumkeeper_session": token}}
 }
 
-func taxForm(rate, name, number string) url.Values {
-	return url.Values{"settings": {"1"}, "rate": {rate}, "name": {name}, "number": {number}}
+// settingsForm is the Business settings form as b's page shows it, with the
+// given fields changed: pairs of name and value.
+func settingsForm(b *browser, changes ...string) url.Values {
+	b.t.Helper()
+	page := b.page("/settings/business")
+	form := url.Values{"step": {"confirm"}, "no_tax": {"keep"}, "inclusive": {"0"}, "registration": {"unset"}}
+	for _, name := range []string{"version", "rate", "name", "number", "year_day"} {
+		m := regexp.MustCompile(`name="` + name + `"[^>]*value="([^"]*)"`).FindStringSubmatch(page)
+		if m == nil {
+			b.t.Fatalf("Business settings has no %q", name)
+		}
+		form.Set(name, html.UnescapeString(m[1]))
+	}
+	form.Set("year_month", regexp.MustCompile(`<option value="(\d+)" selected>`).FindStringSubmatch(page)[1])
+	for name := range form {
+		if m := regexp.MustCompile(`type="radio" name="` + name + `" value="([^"]+)" checked`).FindStringSubmatch(page); m != nil {
+			form.Set(name, m[1])
+		}
+	}
+	for i := 0; i < len(changes); i += 2 {
+		form.Set(changes[i], changes[i+1])
+	}
+	return form
+}
+
+func saveSettings(b *browser, changes ...string) {
+	b.t.Helper()
+	b.expect(http.MethodPost, "/settings/business", settingsForm(b, changes...), "/settings/business", "saved", "1")
 }
 
 func TestTaxSettingsOfferNepalsRateWithoutSavingIt(t *testing.T) {
@@ -57,10 +85,11 @@ func TestTaxSettingsOfferNepalsRateWithoutSavingIt(t *testing.T) {
 	b, acct, pool := currencyOwner(t, ctx, "e2e_tax_settings_np", "NP", "NPR")
 	ws := acct.Workspace.ID
 
-	page := b.page("/addorder/tax")
-	for _, want := range []string{"PAN/VAT no.", `value="VAT"`, "The standard VAT rate in Nepal is 13%", "not registered charges none", "Use 13%", "never sets a rate"} {
+	page := b.page("/settings/business")
+	for _, want := range []string{"PAN/VAT no.", `value="VAT"`, "The standard VAT rate in Nepal is 13%", "not registered charges none", "Use 13%", "never sets a rate",
+		"not the only one", "Use July 17", "confirm it each year with your accountant"} {
 		if !strings.Contains(page, want) {
-			t.Errorf("tax page missing %q", want)
+			t.Errorf("settings page missing %q", want)
 		}
 	}
 	// The rate box itself is empty: 13 is an offer.
@@ -71,22 +100,28 @@ func TestTaxSettingsOfferNepalsRateWithoutSavingIt(t *testing.T) {
 	if got := taxOf(t, pool, ws); got != "||0.000" {
 		t.Fatalf("looking at the pages saved %q", got)
 	}
+	// Confirming the page as it is doesn't take the offer either.
+	saveSettings(b)
+	if got := taxOf(t, pool, ws); got != "||0.000" {
+		t.Fatalf("confirming saved %q", got)
+	}
 	// An owner who is not registered saves the page with no rate.
-	b.expect(http.MethodPost, "/addorder/tax", taxForm("", "VAT", "301234567"), "/addorder/tax", "saved", "1")
+	saveSettings(b, "number", "301234567", "registration", "not_registered")
 	if got := taxOf(t, pool, ws); got != "|301234567|0.000" {
 		t.Fatalf("saved %q, want the number and no rate", got)
 	}
-	b.expect(http.MethodPost, "/addorder/tax", taxForm("13", "", "301234567"), "/addorder/tax", "saved", "1")
+	saveSettings(b, "rate", "13", "name", "")
 	if got := taxOf(t, pool, ws); got != "|301234567|13.000" {
 		t.Fatalf("confirmed rate: %q", got)
 	}
 
 	// Problems keep what was typed and save nothing.
-	for _, bad := range []url.Values{
-		taxForm("31", "VAT", "1"), taxForm("thirteen", "VAT", "1"), taxForm("13", "मूअक", "1"),
-		taxForm("13", strings.Repeat("V", 31), "1"), taxForm("13", "VAT", "<b>1</b>"), taxForm("13", "VAT", strings.Repeat("9", 41)),
+	for _, bad := range [][]string{
+		{"rate", "31"}, {"rate", "thirteen"}, {"rate", "NaN"}, {"rate", "-1"}, {"name", "मूअक"}, {"name", strings.Repeat("V", 31)},
+		{"number", "<b>1</b>"}, {"number", strings.Repeat("9", 41)}, {"registration", "maybe"},
+		{"year_day", "31", "year_month", "4"}, {"year_day", "29", "year_month", "2"}, {"year_day", "0"}, {"year_month", "13"},
 	} {
-		rec := b.do(http.MethodPost, "/addorder/tax", bad)
+		rec := b.do(http.MethodPost, "/settings/business", settingsForm(b, append(bad, "step", "save")...))
 		if rec.Code != http.StatusUnprocessableEntity || !strings.Contains(rec.Body.String(), "field-error") {
 			t.Errorf("%v: status %d", bad, rec.Code)
 		}
@@ -96,34 +131,22 @@ func TestTaxSettingsOfferNepalsRateWithoutSavingIt(t *testing.T) {
 	}
 }
 
-func TestTaxSettingsAreTheOwnersOnly(t *testing.T) {
+func TestOldTaxPageLeadsToBusinessSettings(t *testing.T) {
 	ctx := context.Background()
-	b, acct, pool := currencyOwner(t, ctx, "e2e_tax_settings_role", "NP", "NPR")
-	ws := acct.Workspace.ID
-	other := newAccount(t, ctx, pool, "neighbour@tax.test")
-	for _, role := range []string{domain.RoleAdmin, domain.RoleMember} {
-		m := memberBrowser(t, b.app, pool, ws, role)
-		if rec := m.do(http.MethodGet, "/addorder/tax", nil); rec.Code != http.StatusForbidden {
-			t.Errorf("%s opened the tax page: %d", role, rec.Code)
-		}
-		if rec := m.do(http.MethodPost, "/addorder/tax", taxForm("13", "Mine", "1")); rec.Code != http.StatusForbidden {
-			t.Errorf("%s saved tax settings: %d", role, rec.Code)
-		}
-		if strings.Contains(m.page("/addorder"), `href="/addorder/tax"`) {
-			t.Errorf("%s is offered the tax page", role)
-		}
+	b, acct, pool := currencyOwner(t, ctx, "e2e_tax_settings_old", "NP", "NPR")
+	if rec := b.do(http.MethodGet, "/addorder/tax", nil); rec.Code != http.StatusSeeOther || rec.Header().Get("Location") != "/settings/business" {
+		t.Errorf("old page: %d to %q", rec.Code, rec.Header().Get("Location"))
 	}
-	// The repository checks the role itself, and touches one business.
-	repo := repository.NewOrderRepository(repository.New(pool))
-	if err := repo.SaveTaxSettings(ctx, ws, other.User.ID, domain.TaxSettings{Name: "Theirs"}); err != repository.ErrNotFound {
-		t.Errorf("another business's owner: %v", err)
+	// A form opened before the page moved must not save half of itself.
+	rec := b.do(http.MethodPost, "/addorder/tax", url.Values{"settings": {"1"}, "rate": {"13"}, "name": {"VAT"}, "number": {"7"}, "inclusive": {"1"}})
+	if rec.Code != http.StatusSeeOther || rec.Header().Get("Location") != "/settings/business?moved=1" {
+		t.Errorf("old form: %d to %q", rec.Code, rec.Header().Get("Location"))
 	}
-	b.expect(http.MethodPost, "/addorder/tax", taxForm("13", "VAT", "77"), "/addorder/tax", "saved", "1")
-	if got := taxOf(t, pool, ws); got != "|77|13.000" {
-		t.Errorf("owner saved %q", got)
+	if got := taxOf(t, pool, acct.Workspace.ID); got != "||0.000" {
+		t.Errorf("old form saved %q", got)
 	}
-	if got := taxOf(t, pool, other.Workspace.ID); got != "||0.000" {
-		t.Errorf("the other business changed: %q", got)
+	if !strings.Contains(b.page("/settings/business?moved=1"), "Nothing was saved. Tax settings are now on this page.") {
+		t.Error("the owner isn't told the old form saved nothing")
 	}
 }
 
@@ -143,7 +166,7 @@ func TestTaxNameAndNumberOnSales(t *testing.T) {
 			b, acct, pool := currencyOwner(t, ctx, tc.schema, tc.country, tc.code)
 			ws := acct.Workspace.ID
 			if tc.number != "" {
-				b.expect(http.MethodPost, "/addorder/tax", taxForm(tc.rate, "", tc.number), "/addorder/tax", "saved", "1")
+				saveSettings(b, "rate", tc.rate, "number", tc.number)
 			} else if rec := b.do(http.MethodPost, "/addorder/tax", url.Values{"rate": {tc.rate}}); rec.Code != http.StatusSeeOther {
 				t.Fatalf("rate: %d", rec.Code)
 			}
@@ -229,4 +252,12 @@ func TestUnregisteredNepalStoreSaysNothingAboutVAT(t *testing.T) {
 			t.Errorf("%s mentions a tax the business does not charge", path)
 		}
 	}
+}
+
+func nowPlusHour() time.Time { return time.Now().Add(time.Hour) }
+
+// businessExport downloads the business's data: file name to contents.
+func businessExport(t *testing.T, b *browser) map[string]string {
+	t.Helper()
+	return exportFiles(t, b.do(http.MethodGet, "/data/export.zip", nil).Body.Bytes())
 }

@@ -151,6 +151,7 @@ kbd{font:600 12px/1 ui-monospace,Menlo,monospace;padding:3px 6px;border-radius:6
       {{ if $o.Breakdown }}
       <div class="r"><span>Subtotal</span><span class="num">{{ currency $o.Subtotal }}</span></div>
       {{ if gt $o.Discount 0.0 }}<div class="r"><span>Discount</span><span class="num off">−{{ currency $o.Discount }}</span></div>{{ end }}
+      {{ if gt $o.TaxRemoved 0.0 }}<div class="r"><span>{{ $o.TaxName }} removed</span><span class="num off">−{{ currency $o.TaxRemoved }}</span></div>{{ end }}
       {{ if and (gt $o.Tax 0.0) (not $o.TaxInclusive) }}<div class="r"><span>{{ $o.TaxName }} ({{ $o.TaxRate }}%)</span><span class="num">{{ currency $o.Tax }}</span></div>{{ end }}
       {{ end }}
       <div class="r g"><span>Total</span><span class="num">{{ currency $o.Total }}</span></div>{{ if and (gt $o.Tax 0.0) $o.TaxInclusive }}

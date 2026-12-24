@@ -344,7 +344,7 @@ kbd{font:600 12px/1 ui-monospace,SFMono-Regular,Menlo,monospace;padding:3px 6px;
     <ul class="parked-list" id="parkedList" hidden></ul>
   </div>
   <form method="POST" action="/addorder" id="orderForm" novalidate data-scope="{{ $.Account.Scope }}"
-        data-rate="{{ $v.TaxRate }}" data-tax-name="{{ $.Account.Tax.Label }}"{{ if $v.TaxInclusive }} data-tax-included="Includes {{ $.Account.Tax.Inline }}"{{ end }} data-can-discount="{{ if $v.CanDiscount }}1{{ end }}" data-today="{{ $v.Today }}"
+        data-rate="{{ $v.TaxRate }}" data-tax-name="{{ $.Account.Tax.Label }}"{{ if $v.TaxInclusive }} data-tax-included="Includes {{ $.Account.Tax.Inline }}"{{ end }}{{ if $v.NoTaxReduces }} data-no-tax-reduces="1"{{ end }} data-can-discount="{{ if $v.CanDiscount }}1{{ end }}" data-can-tax="{{ if $v.CanSetTax }}1{{ end }}" data-today="{{ $v.Today }}"
         data-order-discount="{{ $form.OrderDiscount }}" data-tax-exempt="{{ if $form.TaxExempt }}1{{ end }}"
         data-pay-error="{{ index $errs "payment" }}">
     <input type="hidden" name="token" id="token" value="{{ $form.Token }}">
@@ -472,9 +472,9 @@ kbd{font:600 12px/1 ui-monospace,SFMono-Regular,Menlo,monospace;padding:3px 6px;
                 <button type="button" class="secondary" id="taxSave" style="padding:0 14px">Save rate</button>
                 <span class="msg" id="taxMsg" role="alert"></span>
                 {{ if $.Account.Tax.SuggestedRate }}<p class="opt-hint">The standard {{ $.Account.Tax.Inline }} rate is {{ $.Account.Tax.SuggestedRate }}%. Save it only if your business is registered for {{ $.Account.Tax.Inline }}. If it is not, charge none.</p>{{ end }}
-                {{ if $v.CanTaxSettings }}<a href="/addorder/tax">Tax settings</a>{{ end }}
+                {{ if $v.CanSetTax }}<a href="/settings/business">All tax settings</a>{{ end }}
               </div>
-              <label class="srow" id="rExempt" hidden><span>No {{ $.Account.Tax.Inline }} on this sale{{ if $v.TaxInclusive }}<br><small>The price stays the same.</small>{{ end }}</span><input type="checkbox" id="exempt" style="width:22px;height:22px"></label>
+              <label class="srow" id="rExempt" hidden><span>No {{ $.Account.Tax.Inline }} on this sale{{ if $v.TaxInclusive }}<br><small>{{ if $v.NoTaxReduces }}The {{ $.Account.Tax.Inline }} inside the price comes off.{{ else }}The price stays the same.{{ end }}</small>{{ end }}</span><input type="checkbox" id="exempt" style="width:22px;height:22px"></label>
               <div class="mrow"><label for="dateInput">Date</label><input type="date" class="field" id="dateInput"></div>
               <div class="mrow"><label for="serviceInput">Service</label><select class="field" id="serviceInput"><option value="">Not stated</option><option value="dine_in">Dine-in</option><option value="takeaway">Takeaway</option></select></div>
               <div class="mrow"><label for="noteInput">Note</label><textarea class="field" id="noteInput" maxlength="2000" placeholder="Delivery instructions, PO number…"></textarea></div>
@@ -593,6 +593,7 @@ kbd{font:600 12px/1 ui-monospace,SFMono-Regular,Menlo,monospace;padding:3px 6px;
   try { localStorage.removeItem("aumkeeper.pos.draft"); } catch (e) {}
   const MAX = 100000;
   const canDiscount = form.dataset.canDiscount === "1";
+  const canSetTax = form.dataset.canTax === "1"; // owners, and admins an owner allowed
   const phone = matchMedia("(max-width: 699px)");
 
   // ---------- Money: the same rules as internal/domain/pricing.go ----------
@@ -613,6 +614,7 @@ kbd{font:600 12px/1 ui-monospace,SFMono-Regular,Menlo,monospace;padding:3px 6px;
 
   // ---------- State ----------
   const taxName = form.dataset.taxName; // "Sales tax", "VAT"
+  const noTaxReduces = form.dataset.noTaxReduces === "1";
   const taxIncluded = form.dataset.taxIncluded || ""; // "Includes VAT" when prices already hold it
   const tiles = [...document.querySelectorAll(".tile")];
   const byId = new Map(tiles.map(t => [t.dataset.id, t]));
@@ -666,12 +668,13 @@ kbd{font:600 12px/1 ui-monospace,SFMono-Regular,Menlo,monospace;padding:3px 6px;
     const orderOff = od ? off(od, sub) : 0;
     const odErr = !od ? "Enter the discount as 10% or 5.00." : orderOff > sub ? "The order discount can't be more than the subtotal." : "";
     const disc = odErr ? 0 : orderOff;
-    const rate = S.exempt ? 0 : S.rate;
-    // The same rule as domain.SaleTax: added on top, or found inside the price.
-    const milli = Math.round(rate * 1000), net = sub - disc;
-    const tax = !(rate > 0) ? 0 : taxIncluded ? Math.floor((net * milli * 2 + 100000 + milli) / (2 * (100000 + milli)))
+    // The same rule as domain.PriceSale: added on top, or found inside the
+    // price. A sale with no tax keeps the price, or loses the tax inside it.
+    const milli = Math.round(S.rate * 1000), net = sub - disc;
+    const full = !(S.rate > 0) ? 0 : taxIncluded ? Math.floor((net * milli * 2 + 100000 + milli) / (2 * (100000 + milli)))
       : Math.floor((net * milli + 50000) / 100000);
-    return { lines, gross, itemDisc, sub, disc, odErr, tax, total: taxIncluded ? net : net + tax, lineErr, count: S.lines.reduce((n, l) => n + l.qty, 0) };
+    const tax = S.exempt ? 0 : full, removed = S.exempt && taxIncluded && noTaxReduces ? full : 0;
+    return { lines, gross, itemDisc, sub, disc, odErr, tax, removed, total: taxIncluded ? net - removed : net + tax, lineErr, count: S.lines.reduce((n, l) => n + l.qty, 0) };
   };
 
   // ---------- Draft: a sale survives a reload or a lost connection ----------
@@ -910,23 +913,23 @@ kbd{font:600 12px/1 ui-monospace,SFMono-Regular,Menlo,monospace;padding:3px 6px;
     // reads as one Total.
     const od = parseDiscount(S.orderDisc);
     const odLabel = "Order discount" + (od && od.pct ? " (" + od.pct + "%)" : "");
-    $("rSub").hidden = !(P.itemDisc || P.disc || (S.rate && !taxIncluded)); $("sSub").textContent = fmt(P.sub);
+    $("rSub").hidden = !(P.itemDisc || P.disc || P.removed || (S.rate && !taxIncluded)); $("sSub").textContent = fmt(P.sub);
     $("rItemDisc").hidden = !P.itemDisc; $("sItemDisc").textContent = "−" + fmt(P.itemDisc);
     $("rOrderDiscSum").hidden = !P.disc; $("sOrderDisc").textContent = "−" + fmt(P.disc); $("lOrderDiscSum").textContent = odLabel;
     // An owner who hasn't set a sales tax rate still sees that here, so
     // a first sale isn't rung up without tax by accident.
-    $("rTaxSum").hidden = !S.rate && !canDiscount; $("sTaxSum").textContent = S.rate ? fmt(P.tax) : "Not set";
+    $("rTaxSum").hidden = !S.rate && !canSetTax; $("sTaxSum").textContent = P.removed ? "−" + fmt(P.removed) : S.rate ? fmt(P.tax) : "Not set";
     $("lTaxSum").textContent = !S.rate ? taxName : S.exempt ? taxName + " (removed)" : (taxIncluded || taxName) + " (" + S.rate + "%)";
-    $("setTaxNow").hidden = !canDiscount || !!S.rate;
+    $("setTaxNow").hidden = !canSetTax || !!S.rate;
     // The choices behind "Discount, tax, date, service or note" (owners and admins).
     $("rOrderDisc").hidden = !canDiscount;
     $("lOrderDisc").textContent = odLabel; $("sOrderDiscSet").textContent = P.disc ? "−" + fmt(P.disc) : "";
     $("editOrderDisc").hidden = !canDiscount; $("editOrderDisc").textContent = S.orderDisc ? "Change" : "Add discount";
     $("orderDiscErr").hidden = !P.odErr; $("orderDiscErr").textContent = P.odErr;
     $("lineDiscHint").hidden = !canDiscount;
-    $("rTax").hidden = !canDiscount;
+    $("rTax").hidden = !(canSetTax || (canDiscount && S.rate));
     $("sTax").textContent = S.rate ? S.rate + "%" : "Not set";
-    $("editTax").hidden = !canDiscount; $("editTax").textContent = S.rate ? "Edit" : "Set rate";
+    $("editTax").hidden = !canSetTax; $("editTax").textContent = S.rate ? "Edit" : "Set rate";
     $("rExempt").hidden = !canDiscount || !S.rate; $("exempt").checked = S.exempt;
     // A discount that needs fixing is never folded away.
     if ((P.odErr || P.lineErr) && has && !$("more").open) $("more").open = true;
@@ -968,7 +971,7 @@ kbd{font:600 12px/1 ui-monospace,SFMono-Regular,Menlo,monospace;padding:3px 6px;
   });
   $("exempt").addEventListener("change", e => { S.exempt = e.target.checked; render(); });
 
-  // Sales tax rate (owners and admins): saved for the workspace right away.
+  // Sales tax rate (owners, and admins an owner allowed): saved for the workspace right away.
   const taxEdit = open => { $("taxEdit").hidden = !open; $("taxMsg").textContent = ""; if (open) { $("taxRateInput").value = S.rate || ""; $("taxRateInput").focus(); } };
   $("editTax").addEventListener("click", () => taxEdit($("taxEdit").hidden));
   $("setTaxNow").addEventListener("click", () => { $("more").open = true; taxEdit(true); });

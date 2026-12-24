@@ -155,7 +155,7 @@ func (r *invoiceRepository) List(ctx context.Context, workspaceID, limit int) ([
 		       o.number, o.order_date, o.notes, o.subtotal::float8, o.discount::float8, o.tax_rate::float8, o.tax::float8, o.total::float8,
 		       c.id, c.first_name, c.last_name, c.company, c.email, c.phone_number,
 		       c.street_address, c.city, c.state, c.zip_code, w.currency, w.country,
-		       COALESCE(o.tax_name, w.tax_name), COALESCE(i.seller_tax_number, w.tax_number), o.tax_inclusive
+		       COALESCE(o.tax_name, w.tax_name), COALESCE(i.seller_tax_number, w.tax_number), o.tax_inclusive, o.tax_removed::float8
 		FROM invoices i
 		JOIN workspaces w ON w.id = i.workspace_id
 		JOIN orders o ON o.id = i.order_id
@@ -178,7 +178,7 @@ func (r *invoiceRepository) List(ctx context.Context, workspaceID, limit int) ([
 			&inv.Amount, &inv.Status, &paidOn, &inv.CreatedAt, &inv.UpdatedAt, &inv.AmountPaid,
 			&inv.Order.Number, &inv.Order.OrderDate, &inv.Order.Notes, &inv.Order.Subtotal, &inv.Order.Discount, &inv.Order.TaxRate, &inv.Order.Tax, &inv.Order.Total,
 			&c.ID, &c.FirstName, &c.LastName, &c.Company, &c.Email, &c.PhoneNumber,
-			&c.Street, &c.City, &c.State, &c.ZipCode, &inv.Currency, &country, &taxName, &taxNumber, &inv.Order.TaxInclusive); err != nil {
+			&c.Street, &c.City, &c.State, &c.ZipCode, &inv.Currency, &country, &taxName, &taxNumber, &inv.Order.TaxInclusive, &inv.Order.TaxRemoved); err != nil {
 			rows.Close()
 			return nil, fmt.Errorf("scan invoice: %w", err)
 		}

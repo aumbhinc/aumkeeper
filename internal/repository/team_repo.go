@@ -333,6 +333,9 @@ func (r *teamRepository) RemoveMember(ctx context.Context, workspaceID, actorID,
 	if !allowed {
 		return ErrNotAllowed
 	}
+	if err := endFinanceAccess(ctx, tx, workspaceID, actorID, userID); err != nil {
+		return err
+	}
 	if _, err := tx.Exec(ctx, `
 		DELETE FROM workspace_members WHERE workspace_id = $1 AND user_id = $2
 	`, workspaceID, userID); err != nil {
@@ -373,6 +376,9 @@ func (r *teamRepository) SetMemberRole(ctx context.Context, workspaceID, actorID
 		return fmt.Errorf("set member role: %w", err)
 	}
 	if role != domain.RoleAdmin {
+		if err := endFinanceAccess(ctx, tx, workspaceID, actorID, userID); err != nil {
+			return err
+		}
 		if err := cancelInvitesFrom(ctx, tx, workspaceID, userID); err != nil {
 			return err
 		}

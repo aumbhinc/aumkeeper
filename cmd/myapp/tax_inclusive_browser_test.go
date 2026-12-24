@@ -20,7 +20,7 @@ import (
 
 // The New sale page's own totals follow the business's setting (#1339): VAT
 // inside the price leaves the total at the shelf price, and the server
-// charges the same. The tax page's "Use 13%" fills the box and saves nothing.
+// charges the same. The settings page's "Use 13%" fills the box and saves nothing.
 func TestNewSaleTotalsWithVATInsideInBrowser(t *testing.T) {
 	dbURL, chrome := needBrowser(t)
 	ln, err := net.Listen("tcp", "127.0.0.1:0")
@@ -78,7 +78,8 @@ func TestNewSaleTotalsWithVATInsideInBrowser(t *testing.T) {
 	if err := chromedp.Run(bctx,
 		chromedp.EmulateViewport(1280, 900),
 		network.SetCookie("aumkeeper_session", token).WithDomain("127.0.0.1").WithPath("/").WithHTTPOnly(true),
-		chromedp.Navigate(base+"/addorder/tax"),
+		chromedp.Navigate(base+"/settings/business"),
+		chromedp.Click("#change > summary", chromedp.ByQuery),
 		chromedp.Click("#useSuggested", chromedp.ByQuery),
 		chromedp.Value("#taxRate", &typed, chromedp.ByQuery),
 		shot("tax-settings.png"),
@@ -97,7 +98,13 @@ func TestNewSaleTotalsWithVATInsideInBrowser(t *testing.T) {
 		{true, "Includes VAT (13%)", "Rs 23.01", "Rs 199.99", 199.99, 23.01},
 		{false, "VAT (13%)", "Rs 26.00", "Rs 225.99", 225.99, 26},
 	} {
-		if err := repository.NewOrderRepository(repos).SaveTaxSettings(ctx, ws, owner.User.ID, domain.TaxSettings{SaleTax: domain.SaleTax{Rate: 13, Inclusive: tc.inclusive}}); err != nil {
+		finance := repository.NewFinanceRepository(repos)
+		set, err := finance.Get(ctx, ws)
+		if err != nil {
+			t.Fatal(err)
+		}
+		set.Rate, set.Inclusive = 13, tc.inclusive
+		if err := finance.Save(ctx, ws, owner.User.ID, set); err != nil {
 			t.Fatal(err)
 		}
 		var label, tax, total string

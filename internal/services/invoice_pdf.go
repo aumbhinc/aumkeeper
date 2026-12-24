@@ -251,8 +251,11 @@ func renderInvoice(locale currency.Locale, business string, inv domain.Invoice, 
 			amountCell(pdf, cur, 40, 7, amount, "", 1, "R", false)
 		}
 		row("Subtotal", money(o.Subtotal))
-		if o.Discount > 0 {
-			row("Discount", "-"+money(o.Discount))
+		if d := o.GivenDiscount(); d > 0 {
+			row("Discount", "-"+money(d))
+		}
+		if o.TaxRemoved > 0 {
+			row(inv.Tax.Label()+" removed", "-"+money(o.TaxRemoved))
 		}
 		if o.Tax > 0 && !o.TaxInclusive {
 			row(fmt.Sprintf("%s (%s%%)", inv.Tax.Label(), strconv.FormatFloat(o.TaxRate, 'f', -1, 64)), money(o.Tax))

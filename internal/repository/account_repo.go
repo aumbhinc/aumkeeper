@@ -289,7 +289,7 @@ func (r *accountRepository) AccountBySession(ctx context.Context, hash []byte, n
 		SELECT u.id, u.email, u.full_name, u.email_verified_at, u.created_at,
 		       w.id, w.name, w.industry, w.team_size, w.state, w.time_zone, w.country, w.currency, w.tax_name, w.tax_number,
 		       w.sales_tax_rate::float8, w.prices_include_tax, w.created_by, w.created_at,
-		       COALESCE(w.role, ''),
+		       COALESCE(w.role, ''), COALESCE(w.finance_settings, FALSE),
 		       `+effectiveStatus("sub", "$2")+`, sub.plan,
 		       -- A workspace with no subscription row (should not happen)
 		       -- is treated as on a trial from when it was created.
@@ -300,7 +300,7 @@ func (r *accountRepository) AccountBySession(ctx context.Context, hash []byte, n
 		FROM sessions s
 		JOIN users u ON u.id = s.user_id
 		LEFT JOIN LATERAL (
-			SELECT w.*, m.role FROM workspace_members m
+			SELECT w.*, m.role, m.finance_settings FROM workspace_members m
 			JOIN workspaces w ON w.id = m.workspace_id
 			WHERE m.user_id = u.id AND (s.workspace_id IS NULL OR m.workspace_id = s.workspace_id)
 			ORDER BY m.created_at, w.id
@@ -311,7 +311,7 @@ func (r *accountRepository) AccountBySession(ctx context.Context, hash []byte, n
 	`, hash, now, domain.TrialLength).Scan(
 		&a.User.ID, &a.User.Email, &a.User.FullName, &a.User.EmailVerifiedAt, &a.User.CreatedAt,
 		&wsID, &wsName, &wsInd, &wsSize, &wsSt, &wsZone, &wsCountry, &wsCurrency, &wsTaxName, &wsTaxNumber, &wsTaxRate, &wsTaxIncl, &wsBy, &wsAt,
-		&a.Role,
+		&a.Role, &a.FinanceAllowed,
 		&subStatus, &subPlan, &subTrialEnds,
 		&pinned, &wsRequire2FA,
 		&a.SecondFactorPending, &a.TwoFactorOn,

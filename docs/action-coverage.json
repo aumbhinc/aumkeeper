@@ -34,7 +34,7 @@
       "status": "blocked:no-typed-tool",
       "tool": "",
       "autonomy": "none",
-      "note": "Sets the tax rate (owners and admins). The tax settings page posts here too, for owners only: rate, whether prices include the tax, its name and the registration number (#1339)."
+      "note": "Sets the tax rate alone, for owners and admins an owner has allowed (#1535)."
     },
     {
       "key": "POST <dynamic> api/templates/addorder.html#fetch(path)",
@@ -2302,6 +2302,42 @@
       "status": "blocked:no-typed-tool",
       "tool": "",
       "autonomy": "none"
+    },
+    {
+      "key": "POST /settings/business",
+      "surface": "form",
+      "route": "POST /settings/business",
+      "job": "account-and-data",
+      "service": "services.FinanceService",
+      "permission": "owner-admin",
+      "status": "blocked:owner-decision",
+      "tool": "",
+      "autonomy": "none",
+      "note": "Owners, and admins an owner has allowed (#1535). Aum may explain these settings, never change them."
+    },
+    {
+      "key": "POST /settings/business/access",
+      "surface": "form",
+      "route": "POST /settings/business/access",
+      "job": "account-and-data",
+      "service": "services.FinanceService",
+      "permission": "owner",
+      "status": "blocked:access-change",
+      "tool": "",
+      "autonomy": "none",
+      "note": "An owner chooses which admins may change the financial settings."
+    },
+    {
+      "key": "POST /settings/business/preview",
+      "surface": "script",
+      "route": "POST /settings/business/preview",
+      "job": "account-and-data",
+      "service": "services.FinanceService",
+      "permission": "owner-admin",
+      "status": "exception:read-only",
+      "tool": "",
+      "autonomy": "none",
+      "note": "Works out example sales for what is typed; saves nothing."
     },
     {
       "key": "ANY /data/audit",

@@ -281,15 +281,16 @@ func (s *OrderService) SaleTax(ctx context.Context, workspaceID int) (domain.Sal
 var ErrTaxRate = fmt.Errorf("enter a sales tax rate from 0 to %d%%, such as 8.25", domain.MaxSalesTaxRate)
 
 // SetTaxRate sets the workspace's sales tax rate in percent (up to three
-// decimals). It applies to orders placed from now on.
-func (s *OrderService) SetTaxRate(ctx context.Context, workspaceID int, rate float64) error {
+// decimals). It applies to orders placed from now on. Only someone who may
+// change the financial settings can: anyone else gets repository.ErrNotFound.
+func (s *OrderService) SetTaxRate(ctx context.Context, workspaceID, userID int, rate float64) error {
 	if workspaceID <= 0 {
 		return ErrNoWorkspace
 	}
 	if math.IsNaN(rate) || rate < 0 || rate > domain.MaxSalesTaxRate {
 		return ErrTaxRate
 	}
-	return s.repo.SetTaxRate(ctx, workspaceID, math.Round(rate*1000)/1000)
+	return s.repo.SetTaxRate(ctx, workspaceID, userID, math.Round(rate*1000)/1000)
 }
 
 // ListOrders returns a workspace's most recent orders, newest first.

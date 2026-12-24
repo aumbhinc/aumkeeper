@@ -97,6 +97,13 @@ func TestInvoicePDFTax(t *testing.T) {
 	if got := text("US", "USD", ""); !strings.Contains(got, "Sales tax (13%)") || strings.Contains(got, "registration") || strings.Contains(got, "VAT") {
 		t.Errorf("US invoice:\n%s", got)
 	}
+	// A sale with no tax whose price dropped by the tax: a line of its own,
+	// apart from the discount given.
+	o := &inv.Order
+	o.Tax, o.TaxRate, o.TaxInclusive, o.Subtotal, o.Discount, o.TaxRemoved, o.Total, inv.Amount = 0, 0, true, 123, 23, 13, 100, 100
+	if got := text("NP", "NPR", ""); !strings.Contains(got, "Discount\n-Rs 10.00\nVAT removed\n-Rs 13.00\nTotal\nRs 100.00") {
+		t.Errorf("tax removed: %q", got)
+	}
 }
 
 func TestInvoicePDFCurrency(t *testing.T) {

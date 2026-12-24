@@ -61,7 +61,7 @@ func newTaxFixture(t *testing.T) *taxFixture {
 
 func (f *taxFixture) set(rate float64, inclusive bool, name, number string) {
 	f.Helper()
-	if err := f.orders.SaveTaxSettings(f.ctx, f.ws.ID, f.actor.ID, domain.TaxSettings{Name: name, Number: number,
+	if err := saveTestTax(f.ctx, f.repos, f.ws.ID, f.actor.ID, domain.TaxSettings{Name: name, Number: number,
 		SaleTax: domain.SaleTax{Rate: rate, Inclusive: inclusive}}); err != nil {
 		f.Fatal(err)
 	}
