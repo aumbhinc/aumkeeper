@@ -44,7 +44,7 @@ func (r *RoutineRepository) PeriodRecords(ctx context.Context, ws int, start, en
 		        WHERE s.workspace_id = $1 AND t.clock_in < $3 AND COALESCE(t.clock_out, $3) > $2 AND COALESCE(t.clock_out, $3) - t.clock_in > INTERVAL '16 hours'),
 		       (SELECT count(DISTINCT (created_at AT TIME ZONE $5)::date) FROM stock_movements
 		        WHERE workspace_id = $1 AND reason = $6 AND change < 0 AND created_at >= $2 AND created_at < $3),
-		       (SELECT min(order_date) FROM orders WHERE workspace_id = $1 AND total > 0),
+		       (SELECT min(order_date) FROM orders WHERE workspace_id = $1 AND total > 0 AND status = 'fulfilled'),
 		       (SELECT count(*) FROM routine_rounds WHERE workspace_id = $1 AND occurs_at >= $2 AND occurs_at < $3)`,
 		ws, start, end, routines.BasisAdvice, zone, domain.StockDamaged).
 		Scan(&p.Required, &p.OnTime, &p.Missed, &p.Repairs, &p.RepairsDone, &p.ClockDays, &p.LongShifts, &p.WasteDays, &p.FirstSale, &p.Rounds)

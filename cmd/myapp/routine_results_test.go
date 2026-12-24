@@ -110,6 +110,11 @@ func TestRoutineResults(t *testing.T) {
 	if strings.Contains(p, "more Better") || !strings.Contains(p, "not called better or worse") {
 		t.Errorf("starting to ring up sales looks like growth: %s", p)
 	}
+	// A cancelled order is no sale, however old.
+	s.exec(`INSERT INTO orders (workspace_id, customer_id, number, order_date, subtotal, total, status) SELECT $1, id, 9001, '2025-01-01', 10, 10, 'cancelled' FROM customers WHERE workspace_id = $1 LIMIT 1`, ws)
+	if q := words(s.get(s.owner, "/routines/results")); strings.Contains(q, "more Better") {
+		t.Errorf("a cancelled order hides that sales are new: %s", q)
+	}
 	s.day(ws, s.cookID, product, "2026-09-01", 100, 8, 0)
 	p = words(s.get(s.owner, "/routines/results"))
 	for _, want := range []string{"$20.00 more Better", "$5.00 more Better"} {
@@ -122,7 +127,7 @@ func TestRoutineResults(t *testing.T) {
 	s.exec(`INSERT INTO routine_rounds (workspace_id, routine_id, title, category, department, role, priority, steps, proof, approval, basis, occurs_at, due_at, status, done_at, done_by_name)
 		SELECT $1, (SELECT min(id) FROM routines WHERE workspace_id = $1), 'Law', 'store', 'store', 'Cashier', 'medium', '[]', '[]', false, 'law', t, t, CASE WHEN n <= 996 THEN 'done' ELSE 'missed' END, CASE WHEN n <= 996 THEN t END, 'x'
 		FROM (SELECT n, '2026-12-25 12:00Z'::timestamptz + n * interval '1 minute' AS t FROM generate_series(1, 1000) n) x`, ws)
-	if q := words(s.get(s.owner, "/routines/results")); !strings.Contains(q, "99%") || strings.Contains(q, "100%") {
+	if q := words(s.get(s.owner, "/routines/results")); !strings.Contains(q, "99% (996 of 1000)") || strings.Contains(q, "100%") {
 		t.Errorf("missed checks are rounded away: %s", q)
 	}
 	// One forgotten clock-out takes the hours out, on that side only.
