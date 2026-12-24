@@ -162,6 +162,13 @@ func TestRunOnceRetriesAndReady(t *testing.T) {
 	if n, _ := s.RunOnce(context.Background()); n != 1 {
 		t.Fatalf("retry sent %d", n)
 	}
+	// One the mail server may have taken is not sent again.
+	store.claims, store.released, m.err = map[string]bool{}, 0, fmt.Errorf("smtp send: %w", mail.ErrUnconfirmed)
+	s.RunOnce(context.Background())
+	m.err = nil
+	if n, _ := s.RunOnce(context.Background()); n != 0 || store.released != 0 {
+		t.Fatalf("unconfirmed digest: sent again %d, released %d", n, store.released)
+	}
 	for name, bad := range map[string]*Sender{
 		"nil":      nil,
 		"mail off": {Store: store, Mail: mail.Disabled{}, BaseURL: "https://x.test"},

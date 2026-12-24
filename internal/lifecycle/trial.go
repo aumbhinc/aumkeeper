@@ -6,6 +6,7 @@ package lifecycle
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"log"
 	"strings"
@@ -109,6 +110,9 @@ func (m *TrialMailer) RunOnce(ctx context.Context) (int, error) {
 		cancel()
 		if err != nil {
 			log.Printf("❌ %s email for workspace %d: %v", c.Kind, c.WorkspaceID, err)
+			if errors.Is(err, mail.ErrUnconfirmed) {
+				continue // it may have gone out: never send it twice
+			}
 			releaseCtx, cancel := mail.Finish(ctx, mail.ClaimTimeout)
 			rerr := m.Store.ReleaseTrialEmail(releaseCtx, c.WorkspaceID, c.Kind)
 			cancel()

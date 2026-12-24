@@ -186,18 +186,27 @@ func (s *SMTPMailer) Send(ctx context.Context, m Message) error {
 	defer stop()
 
 	if err := sendOn(conn, s.Host, auth, fromAddr, m.To, raw); err != nil {
+		cause := err
 		if ctx.Err() != nil {
-			return fmt.Errorf("smtp send: %w", ctx.Err())
-		}
-		if errors.Is(err, os.ErrDeadlineExceeded) {
+			cause = ctx.Err()
+		} else if errors.Is(err, os.ErrDeadlineExceeded) {
 			// The connection deadline is ctx's deadline; it can fire a
 			// moment before ctx itself reports it.
-			return fmt.Errorf("smtp send: %w", context.DeadlineExceeded)
+			cause = context.DeadlineExceeded
 		}
-		return fmt.Errorf("smtp send: %w", err)
+		if errors.Is(err, ErrUnconfirmed) && cause != err {
+			return fmt.Errorf("smtp send: %w: %w", ErrUnconfirmed, cause)
+		}
+		return fmt.Errorf("smtp send: %w", cause)
 	}
 	return nil
 }
+
+// ErrUnconfirmed is a send that broke off after the whole message was handed
+// to the mail server and before it answered: the message may have been taken.
+// Sending it again could deliver it twice, so a scheduled email keeps its
+// claim (#1514). A refusal, or a failure before that point, is another error.
+var ErrUnconfirmed = errors.New("the mail server did not confirm the message")
 
 // DefaultSendTimeout bounds a send whose context has no deadline.
 const DefaultSendTimeout = 30 * time.Second
@@ -257,9 +266,15 @@ func sendOn(conn net.Conn, host string, auth smtp.Auth, from, to string, raw []b
 		return err
 	}
 	if err := w.Close(); err != nil {
-		return err
+		var refused *textproto.Error
+		if errors.As(err, &refused) {
+			return err
+		}
+		return fmt.Errorf("%w: %w", ErrUnconfirmed, err)
 	}
-	return c.Quit()
+	// The server has the message now. How the goodbye goes changes nothing.
+	c.Quit()
+	return nil
 }
 
 // Build renders m as a MIME message from the given From header. Header

@@ -7,6 +7,7 @@ package digest
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"log"
 	"strings"
@@ -141,6 +142,9 @@ func (s *Sender) RunOnce(ctx context.Context) (int, error) {
 			cancel()
 			if err != nil {
 				log.Printf("❌ digest for user %d in workspace %d: %v", p.UserID, ws.ID, err)
+				if errors.Is(err, mail.ErrUnconfirmed) {
+					continue // it may have gone out: never send it twice
+				}
 				releaseCtx, cancel := mail.Finish(ctx, mail.ClaimTimeout)
 				rerr := s.Store.Release(releaseCtx, ws.ID, p.UserID, today)
 				cancel()

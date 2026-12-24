@@ -245,6 +245,18 @@ func TestRunReminders(t *testing.T) {
 	if n, _ := mm2.RunReminders(context.Background()); n != 1 {
 		t.Fatalf("retry sent %d", n)
 	}
+
+	// One the mail server may have taken is not: the next hourly runs would
+	// send the customer the same reminder again.
+	mm3, store3, m3 := setup(today, invoice(1, domain.InvoiceStatusUnpaid, date(2026, 12, 6), "a@x.test"))
+	m3.err = fmt.Errorf("smtp send: %w: %w", mail.ErrUnconfirmed, context.DeadlineExceeded)
+	if n, _ := mm3.RunReminders(context.Background()); n != 0 || store3.released != 0 {
+		t.Fatalf("unconfirmed: n %d released %d", n, store3.released)
+	}
+	m3.err = nil
+	if n, _ := mm3.RunReminders(context.Background()); n != 0 {
+		t.Fatalf("an unconfirmed reminder was sent again (%d)", n)
+	}
 }
 
 func TestUSD(t *testing.T) {

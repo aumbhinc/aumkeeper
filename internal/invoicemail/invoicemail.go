@@ -213,6 +213,9 @@ func (m *Mailer) RunReminders(ctx context.Context) (int, error) {
 			cancel()
 			if err != nil {
 				log.Printf("❌ %s for invoice %d: %v", kind, inv.ID, err)
+				if errors.Is(err, mail.ErrUnconfirmed) {
+					continue // it may have gone out: never send it twice
+				}
 				releaseCtx, cancel := mail.Finish(ctx, mail.ClaimTimeout)
 				rerr := m.Store.ReleaseAuto(releaseCtx, ws.ID, inv.ID, kind)
 				cancel()

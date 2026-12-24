@@ -3,6 +3,7 @@ package lifecycle
 import (
 	"context"
 	"errors"
+	"fmt"
 	"strings"
 	"testing"
 	"time"
@@ -121,6 +122,29 @@ func TestRunOnceRetriesFailedSends(t *testing.T) {
 	}
 	if !strings.Contains(m.sent[0].Body, "for your business ends") {
 		t.Errorf("blank business name should read naturally:\n%s", m.sent[0].Body)
+	}
+}
+
+// unconfirmedMail is a mail server that takes messages without saying so.
+type unconfirmedMail struct{ taken int }
+
+func (u *unconfirmedMail) Send(context.Context, mail.Message) error {
+	u.taken++
+	return fmt.Errorf("smtp send: %w", mail.ErrUnconfirmed)
+}
+
+func TestUnconfirmedTrialEmailIsNotSentAgain(t *testing.T) {
+	now := time.Date(2026, 12, 8, 10, 0, 0, 0, la)
+	store := &fakeStore{claimed: map[string]bool{}, due: []TrialCandidate{
+		{WorkspaceID: 3, OwnerEmail: "x@shop.test", Kind: KindTrialEnding, TrialEndsAt: now.Add(30 * time.Hour)},
+	}}
+	tm, server := newMailer(store, &fakeMail{}, now), &unconfirmedMail{}
+	tm.Mail = server
+	for range 2 {
+		tm.RunOnce(context.Background())
+	}
+	if server.taken != 1 || len(store.released) != 0 {
+		t.Fatalf("handed over %d times, released %v; want once and kept", server.taken, store.released)
 	}
 }
 
