@@ -26,13 +26,14 @@ type picky struct {
 	mu         sync.Mutex
 	sent       []mail.Message
 	fail, hang map[string]bool
+	unsure     map[string]bool // taken by the server, which never said so
 	tries      map[string]int
 	during     func() // runs once, while an email is being sent
 }
 
 func (p *picky) Send(ctx context.Context, m mail.Message) error {
 	p.mu.Lock()
-	fail, hang := p.fail[m.To], p.hang[m.To]
+	fail, hang, unsure := p.fail[m.To], p.hang[m.To], p.unsure[m.To]
 	p.tries[m.To]++
 	if p.during != nil {
 		p.during()
@@ -42,6 +43,9 @@ func (p *picky) Send(ctx context.Context, m mail.Message) error {
 	if hang {
 		<-ctx.Done()
 		return ctx.Err()
+	}
+	if unsure {
+		return fmt.Errorf("smtp send: %w", mail.ErrUnconfirmed)
 	}
 	if fail {
 		return fmt.Errorf("refused")
@@ -163,6 +167,18 @@ func TestOnlyFailedEmergencyEmailsAreSentAgain(t *testing.T) {
 	s.tick()
 	if a, o := len(p.to("admin@example.com")), len(p.to("owner@example.com")); a != 1 || o != 1 {
 		t.Errorf("admin got %d and owner %d, want 1 each", a, o)
+	}
+
+	// One the mail server may have taken is never sent twice.
+	p.unsure = map[string]bool{"owner@example.com": true, "admin@example.com": true}
+	tried := p.tries["owner@example.com"]
+	s.report(s.owner, "severe_weather", "")
+	s.tick()
+	s.now = s.now.Add(10 * time.Minute)
+	s.tick()
+	p.unsure = nil
+	if n := p.tries["owner@example.com"] - tried; n != 1 {
+		t.Errorf("an email that may have arrived was sent %d times", n)
 	}
 
 	// With everything down, a new emergency still goes out at once.

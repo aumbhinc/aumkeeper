@@ -7,6 +7,7 @@ package rounds
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"log"
 	"slices"
@@ -311,7 +312,7 @@ func (w *Worker) sendAgain(ctx context.Context, b repository.RoutineBusiness, pe
 const SendLimit = 20 * time.Second
 
 // send sends messages side by side, a few at a time, and returns the ones
-// that failed.
+// that surely failed.
 func (w *Worker) send(ctx context.Context, ws int, what string, list []mail.Message) []mail.Message {
 	limit := w.SendLimit
 	if limit <= 0 {
@@ -329,7 +330,9 @@ func (w *Worker) send(ctx context.Context, ws int, what string, list []mail.Mess
 			defer cancel()
 			if err := w.Mail.Send(ctx, m); err != nil {
 				log.Printf("❌ routine %s in workspace %d: %v", what, ws, err)
-				bad[i] = true
+				// It may have gone out: never send it twice (#1514). An
+				// emergency nobody dealt with is in the hourly email too.
+				bad[i] = !errors.Is(err, mail.ErrUnconfirmed)
 			}
 		}()
 	}
