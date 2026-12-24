@@ -43,7 +43,8 @@ type TaskRepository interface {
 	Get(ctx context.Context, workspaceID, id int) (domain.Task, error)
 	// Delete removes a task; ErrNotFound if it is not in the workspace.
 	Delete(ctx context.Context, workspaceID, id int) error
-	// Check approves submitted work (done) or sends it back (in progress,
+	// Check approves submitted work (done, dated when it was handed in, so
+	// a late check does not make the work late) or sends it back (in progress,
 	// with note). ErrNotFound; ErrTaskClosed if it isn't waiting.
 	Check(ctx context.Context, workspaceID, id int, approve bool, note string, by int, at time.Time) error
 	// IssuesFor groups the requested tasks' issues by parent task ID.
@@ -253,7 +254,7 @@ func (r *taskRepository) Check(ctx context.Context, workspaceID, id int, approve
 	tag, err := r.repos.DB.Exec(ctx, `
 		UPDATE tasks
 		SET status = CASE WHEN $3 THEN 'done' ELSE 'in_progress' END,
-		    completed_at = CASE WHEN $3 THEN $6::timestamptz END,
+		    completed_at = CASE WHEN $3 THEN COALESCE(submitted_at, $6::timestamptz) END,
 		    submitted_at = NULL,
 		    checked_by = $5, checked_at = $6,
 		    check_note = CASE WHEN $3 THEN '' ELSE $4 END,
