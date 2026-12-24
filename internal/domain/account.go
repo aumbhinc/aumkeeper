@@ -37,8 +37,8 @@ type Workspace struct {
 	// keeps its own.
 	SaleTax   SaleTax
 	CreatedBy int
-	// RequireTwoFactor means the owner and admins must use two-factor
-	// sign-in to open this business (#468).
+	// RequireTwoFactor means the owner, admins and accountants must use
+	// two-factor sign-in to open this business (#468).
 	RequireTwoFactor bool
 	CreatedAt        time.Time
 
@@ -54,6 +54,10 @@ const (
 	RoleOwner  = "owner"
 	RoleAdmin  = "admin"
 	RoleMember = "member"
+	// RoleAccountant is an outside accountant an owner invited (#1537). It
+	// reads the books and nothing else: every page is closed to it until
+	// accountantRoutes in api/handlers lists it.
+	RoleAccountant = "accountant"
 )
 
 // Account is a signed-in user and their workspace (nil until onboarding
@@ -86,17 +90,20 @@ type Account struct {
 	PlatformAdmin bool
 }
 
-// NeedsTwoFactorSetup reports whether the business requires two-factor
-// sign-in of this person (its owner and admins) and they haven't set it up.
-func (a Account) NeedsTwoFactorSetup() bool {
-	return a.Workspace != nil && a.Workspace.RequireTwoFactor && !a.TwoFactorOn &&
-		!a.IsStore() && (a.Role == RoleOwner || a.Role == RoleAdmin)
+// TwoFactorRequired reports whether the business requires two-factor sign-in
+// of this person: its owner, admins and accountants, who see the money.
+func (a Account) TwoFactorRequired() bool {
+	return a.Workspace != nil && a.Workspace.RequireTwoFactor && !a.IsStore() && a.CanSeeBooks()
 }
+
+// NeedsTwoFactorSetup reports whether two-factor sign-in is required of this
+// person and they haven't set it up.
+func (a Account) NeedsTwoFactorSetup() bool { return a.TwoFactorRequired() && !a.TwoFactorOn }
 
 // AllowsAum reports whether pages may offer Aum to this account (#761).
 // It fails closed: an entitlement that was not read allows nothing.
 func (a Account) AllowsAum() bool {
-	return a.Entitlement != nil && a.Entitlement.Allows(FeatureAum)
+	return !a.IsAccountant() && a.Entitlement != nil && a.Entitlement.Allows(FeatureAum)
 }
 
 // IsStore reports whether this is a PIN sign-in on a store device.
@@ -108,12 +115,23 @@ func (a Account) CanGiveDiscounts() bool { return a.CanManageTeam() }
 
 // CanChangeFinance reports whether the account may see and change the
 // financial settings, the sales tax rate included (#1535): an owner always,
-// an admin once an owner has allowed them. The repository checks it again
-// when it saves.
+// an admin or accountant once an owner has allowed them. The repository
+// checks it again when it saves.
 func (a Account) CanChangeFinance() bool {
 	return a.Workspace != nil && !a.IsStore() &&
-		(a.Role == RoleOwner || (a.Role == RoleAdmin && a.FinanceAllowed))
+		(a.Role == RoleOwner || ((a.Role == RoleAdmin || a.IsAccountant()) && a.FinanceAllowed))
 }
+
+// CanSeeFinance reports whether the account may open Business settings:
+// everyone who may change them, and an accountant to read them.
+func (a Account) CanSeeFinance() bool { return a.CanChangeFinance() || a.IsAccountant() }
+
+// IsAccountant reports whether this is the business's outside accountant.
+func (a Account) IsAccountant() bool { return a.Workspace != nil && a.Role == RoleAccountant }
+
+// CanSeeBooks reports whether the account may read reports, the ledger, the
+// cash drawer and purchasing. Changing any of them takes CanManageTeam.
+func (a Account) CanSeeBooks() bool { return a.CanManageTeam() || a.IsAccountant() }
 
 // CanManageTeam reports whether the account may invite and remove people.
 func (a Account) CanManageTeam() bool {
@@ -131,7 +149,8 @@ type Member struct {
 	FullName string
 	Role     string
 	JoinedAt time.Time
-	// Finance is whether an owner let this admin change financial settings.
+	// Finance is whether an owner let this admin or accountant change the
+	// financial settings.
 	Finance bool
 }
 
