@@ -92,8 +92,44 @@ func TestAddProductFullFormUnchanged(t *testing.T) {
 	if strings.Contains(body, `<details class="card more-details"`) || strings.Contains(body, "What are you selling?") {
 		t.Error("full form should not use the quick layout")
 	}
-	if strings.Contains(body, `name="price" required`) {
-		t.Error("price is optional outside the sale flow")
+	// A price is asked for here too (#1619); stock is only asked for on the
+	// way to a sale.
+	if !strings.Contains(body, `name="price" required="required"`) {
+		t.Error("price should be required")
+	}
+	if strings.Contains(body, `name="stockQuantity" required`) {
+		t.Error("stock is optional outside the sale flow")
+	}
+}
+
+// The full form refuses an empty price and keeps what was typed (#1619).
+// An explicit 0 and a real price pass validation and reach the save, which
+// this handler answers with 503 for lack of a database.
+func TestAddProductFullFormAsksForAPrice(t *testing.T) {
+	h := addProductPage(t)
+	post := func(price string) *httptest.ResponseRecorder {
+		t.Helper()
+		form := url.Values{"name": {"Honey cake"}, "price": {price}, "stockQuantity": {"7"}}
+		req := httptest.NewRequest(http.MethodPost, "/addproduct", strings.NewReader(form.Encode()))
+		req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
+		rec := httptest.NewRecorder()
+		h.ServeHTTP(rec, req)
+		return rec
+	}
+
+	rec := post("")
+	if rec.Code != http.StatusUnprocessableEntity {
+		t.Fatalf("empty price: status %d, want 422", rec.Code)
+	}
+	for _, want := range []string{`aria-describedby="price-error"`, "Enter the selling price, including 0.00 for a free item.", `value="Honey cake"`, `value="7"`} {
+		if !strings.Contains(rec.Body.String(), want) {
+			t.Errorf("empty price: page missing %q", want)
+		}
+	}
+	for _, price := range []string{"0", "0.00", "12.50"} {
+		if rec := post(price); rec.Code != http.StatusServiceUnavailable {
+			t.Errorf("price %q: status %d, want it to reach the save", price, rec.Code)
+		}
 	}
 }
 

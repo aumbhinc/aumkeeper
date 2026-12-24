@@ -138,7 +138,7 @@ func seedCatalogSources(t *testing.T, ctx context.Context, pool *pgxpool.Pool, a
 	}
 
 	addManual(s.owner, "Manual tea", "MAN-1", "8.00", "5")
-	addManual(s.owner, "Manual gift card", "MAN-2", "", "3")
+	addManual(s.owner, "Manual gift card", "MAN-2", "0.00", "3")
 	// The last row repeats a manual product's SKU, so the import skips it.
 	importCSV(s.owner, s.ownerWS, "Imported mug,IMP-1,6.50,4,each\r\nImported poster,IMP-2,,2,each\r\nImported sticker,IMP-3,1.25,0,each\r\nTea again,MAN-1,3.00,1,each\r\n", 3)
 	live(owner, "Live jam", "LIVE-1", 5, repository.OnlinePublishing{Published: true, PriceCents: 999, Pickup: true, Delivery: true})
