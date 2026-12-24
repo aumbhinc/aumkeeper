@@ -10,6 +10,8 @@ import (
 	"strings"
 	"time"
 
+	"aumkeeper/internal/config"
+	"aumkeeper/internal/currency"
 	"aumkeeper/internal/domain"
 	"aumkeeper/internal/render"
 	"aumkeeper/internal/services"
@@ -153,10 +155,11 @@ type staffFormPage struct {
 func renderStaffForm(rd *render.Renderer, w http.ResponseWriter, r *http.Request, status int, page staffFormPage, form render.FormData, errs map[string]string) {
 	view := render.StaffFormView{
 		Action:      "/addstaff",
-		States:      services.USStates,
 		Frequencies: frequencyOptions(),
 		CanPay:      page.canPay,
 	}
+	view.Local = currency.LocalFor(config.BusinessCountry(r.Context()))
+	view.States = view.Local.Regions
 	title, desc := "Add Staff", "Create employee onboarding record"
 	if page.staff == nil {
 		// A form with an error keeps its key, so sending it again is still
@@ -278,7 +281,7 @@ func staffFromForm(r *http.Request, canPay bool, current domain.Staff) (domain.S
 
 	// Also report the other fields' problems, so everything can be fixed
 	// in one go.
-	if verrs := services.ValidateStaff(staff); verrs != nil {
+	if verrs := services.ValidateStaff(r.Context(), staff); verrs != nil {
 		for k, v := range verrs {
 			if _, set := errs[k]; !set {
 				errs[k] = v

@@ -165,7 +165,7 @@
                             id="phoneNumber"
                             name="phoneNumber"
                             value="{{ .FormData.PhoneNumber }}"
-                            placeholder="555-123-4567" inputmode="tel" autocomplete="off"
+                            placeholder="{{ .StaffForm.Local.PhoneExample }}" inputmode="tel" autocomplete="off"
                             {{ with index .Errors "phoneNumber" }}aria-invalid="true" aria-describedby="phoneNumber-error"{{ end }}
                         />
                         {{ with index .Errors "phoneNumber" }}
@@ -255,9 +255,9 @@
 
 
                     <div class="form-group">
-                        <label for="state">State</label>
+                        <label for="state">{{ .StaffForm.Local.RegionName }}</label>
                         <select id="state" name="state"{{ with index .Errors "state" }} aria-invalid="true" aria-describedby="state-error"{{ end }}>
-                            <option value="">Select state</option>
+                            <option value="">Select {{ if eq .StaffForm.Local.RegionName "State" }}state{{ else }}province{{ end }}</option>
                             {{ $state := .FormData.State }}
                             {{ range .StaffForm.States }}
                             <option value="{{ . }}"{{ if eq . $state }} selected{{ end }}>{{ . }}</option>
@@ -270,13 +270,13 @@
 
 
                     <div class="form-group">
-                        <label for="zipCode">ZIP code</label>
+                        <label for="zipCode">{{ .StaffForm.Local.PostalName }}</label>
                         <input
                             type="text"
                             id="zipCode"
                             name="zipCode"
                             value="{{ .FormData.ZipCode }}"
-                            placeholder="78701" inputmode="numeric" maxlength="10" autocomplete="off"
+                            placeholder="{{ .StaffForm.Local.PostalExample }}" inputmode="numeric" maxlength="10" autocomplete="off"
                             {{ with index .Errors "zipCode" }}aria-invalid="true" aria-describedby="zipCode-error"{{ end }}
                         />
                         {{ with index .Errors "zipCode" }}
@@ -296,7 +296,7 @@
                     <h2 class="card-title">{{ if .StaffForm.CanPay }}Payroll preparation{{ else }}Employment status{{ end }}</h2>
                     {{ if .StaffForm.CanPay }}
                     <div class="card-subtitle">
-                        Wage and pay frequency for gross payroll preparation. Keep Social Security numbers out of staff notes.
+                        Wage and pay frequency for gross payroll preparation. {{ if .StaffForm.Local.USTaxForms }}Keep Social Security numbers out of staff notes.{{ else }}Keep citizenship and other identity numbers out of staff notes.{{ end }}
                     </div>
                     {{ end }}
                 </div>
@@ -304,7 +304,7 @@
                 <div class="form-grid">
 
                     {{ if .StaffForm.CanPay }}
-                    <div class="form-group">
+                    {{ if .StaffForm.Local.USTaxForms }}<div class="form-group">
                         <label for="dependentClaims">Dependents claimed</label>
                         <input
                             type="number"
@@ -317,7 +317,7 @@
                         {{ with index .Errors "dependentClaims" }}
                         <div class="error-msg" id="dependentClaims-error">{{ . }}</div>
                         {{ end }}
-                    </div>
+                    </div>{{ end }}
 
 
                     <div class="form-group">
@@ -444,7 +444,7 @@
                         </p>
                     </div>
 
-                    <div class="info-item">
+{{ if .StaffForm.Local.USTaxForms }}                    <div class="info-item">
 
                         <p>
                             Collect W-4 payroll tax form
@@ -457,7 +457,7 @@
                             Complete I-9 employment verification
                         </p>
                     </div>
-
+{{ end }}
                     <div class="info-item">
 
                         <p>

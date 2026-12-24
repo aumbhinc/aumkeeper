@@ -1,6 +1,7 @@
 package services
 
 import (
+	"context"
 	"math"
 	"net/mail"
 	"regexp"
@@ -8,6 +9,8 @@ import (
 	"strings"
 	"unicode/utf8"
 
+	"aumkeeper/internal/config"
+	"aumkeeper/internal/currency"
 	"aumkeeper/internal/domain"
 	"aumkeeper/internal/repository"
 )
@@ -64,7 +67,6 @@ const (
 )
 
 var (
-	zipRe = regexp.MustCompile(`^\d{5}(-\d{4})?$`)
 	// emailRe is a sanity check on top of net/mail: a dot in the domain,
 	// no spaces. net/mail alone accepts "a@b" and display names.
 	emailRe = regexp.MustCompile(`^[^\s@]+@[^\s@]+\.[^\s@]+$`)
@@ -72,7 +74,7 @@ var (
 
 // normalizeStaff trims every text field and puts email and phone in
 // one standard format, so the same person is not saved two ways.
-func normalizeStaff(s *domain.Staff) {
+func normalizeStaff(s *domain.Staff, local currency.Local) {
 	for _, f := range []*string{
 		&s.FirstName, &s.MiddleName, &s.LastName, &s.Role, &s.Email,
 		&s.PhoneNumber, &s.Street, &s.City, &s.State, &s.ZipCode,
@@ -90,14 +92,15 @@ func normalizeStaff(s *domain.Staff) {
 	}
 	s.PaymentFrequency = strings.ToLower(s.PaymentFrequency)
 	s.Status = strings.ToLower(s.Status)
-	if p, ok := normalizePhone(s.PhoneNumber); ok {
+	if p, ok := local.Phone(s.PhoneNumber); ok {
 		s.PhoneNumber = p
 	}
 	s.Wage = math.Round(s.Wage*100) / 100
 }
 
-// validateStaff checks a normalized staff record.
-func validateStaff(s domain.Staff) StaffErrors {
+// validateStaff checks a normalized staff record by the address and phone
+// rules of the business's country.
+func validateStaff(s domain.Staff, local currency.Local) StaffErrors {
 	errs := StaffErrors{}
 
 	required := func(field, value, label string) {
@@ -140,15 +143,15 @@ func validateStaff(s domain.Staff) StaffErrors {
 		errs["email"] = "Enter an email address such as name@example.com."
 	}
 	if _, set := errs["phoneNumber"]; !set && s.PhoneNumber != "" {
-		if _, ok := normalizePhone(s.PhoneNumber); !ok {
-			errs["phoneNumber"] = "Enter a 10-digit US phone number, such as 555-123-4567."
+		if _, ok := local.Phone(s.PhoneNumber); !ok {
+			errs["phoneNumber"] = local.PhoneError
 		}
 	}
-	if s.State != "" && !contains(USStates, s.State) {
-		errs["state"] = "Choose a state from the list."
+	if s.State != "" && !local.HasRegion(s.State) {
+		errs["state"] = "Choose a " + strings.ToLower(local.RegionName) + " from the list."
 	}
-	if s.ZipCode != "" && !zipRe.MatchString(s.ZipCode) {
-		errs["zipCode"] = "Enter a 5-digit ZIP code, such as 78701."
+	if s.ZipCode != "" && !local.ValidPostal(s.ZipCode) {
+		errs["zipCode"] = local.PostalError
 	}
 	if s.DependentClaims < 0 || s.DependentClaims > maxDependents {
 		errs["dependentClaims"] = "Enter a whole number from 0 to " + itoa(maxDependents) + "."
@@ -193,40 +196,12 @@ func validFrequency(v string) bool {
 	return false
 }
 
-// normalizePhone accepts a US number in any common format ("(555)
-// 123-4567", "+1 555.123.4567", ...) and returns it as "555-123-4567".
-func normalizePhone(s string) (string, bool) {
-	d := digits(s)
-	if len(d) == 11 && d[0] == '1' {
-		d = d[1:]
-	}
-	// US area codes never start with 0 or 1.
-	if len(d) != 10 || d[0] < '2' {
-		return "", false
-	}
-	if strings.ContainsFunc(s, func(r rune) bool {
-		return !strings.ContainsRune("0123456789 ()-.+", r)
-	}) {
-		return "", false
-	}
-	return d[:3] + "-" + d[3:6] + "-" + d[6:], true
-}
-
-func digits(s string) string {
-	var b strings.Builder
-	for _, r := range s {
-		if r >= '0' && r <= '9' {
-			b.WriteRune(r)
-		}
-	}
-	return b.String()
-}
-
 func itoa(n int) string { return strconv.Itoa(n) }
 
 // ValidateStaff runs the same checks as CreateStaff on a copy of s,
 // without saving. Handlers use it to report every problem at once.
-func ValidateStaff(s domain.Staff) StaffErrors {
-	normalizeStaff(&s)
-	return validateStaff(s)
+func ValidateStaff(ctx context.Context, s domain.Staff) StaffErrors {
+	local := currency.LocalFor(config.BusinessCountry(ctx))
+	normalizeStaff(&s, local)
+	return validateStaff(s, local)
 }

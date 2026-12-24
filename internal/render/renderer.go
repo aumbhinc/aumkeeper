@@ -52,6 +52,9 @@ type StaffFormView struct {
 	// Choices for the selects.
 	States      []string
 	Frequencies []Option
+	// Local is how addresses and phone numbers read in the business's
+	// country (#1551).
+	Local currency.Local
 }
 
 // Option is one choice in a select.

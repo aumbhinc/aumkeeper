@@ -6,6 +6,8 @@ import (
 	"strings"
 	"testing"
 
+	"aumkeeper/internal/config"
+	"aumkeeper/internal/currency"
 	"aumkeeper/internal/domain"
 	"aumkeeper/internal/repository"
 )
@@ -260,8 +262,24 @@ func TestNormalizePhone(t *testing.T) {
 		"5551234567": "555-123-4567", "(555) 123-4567": "555-123-4567",
 		"1-555-123-4567": "555-123-4567", "555.123.4567": "555-123-4567",
 	} {
-		if got, ok := normalizePhone(in); !ok || got != want {
+		if got, ok := currency.LocalFor("US").Phone(in); !ok || got != want {
 			t.Errorf("phone %q = %q, %v", in, got, ok)
 		}
+	}
+}
+
+// An employee in Nepal is checked by Nepal's rules, and saved with a number
+// that can be called; an American business refuses the same record (#1551).
+func TestCreateStaffByCountry(t *testing.T) {
+	s := valid()
+	s.PhoneNumber, s.State, s.ZipCode = "9812345678", "Bagmati", "44600"
+	repo := &fakeRepo{}
+	got, err := NewStaffService(repo).CreateStaff(config.WithBusinessCountry(context.Background(), "NP"), s)
+	if err != nil || got.PhoneNumber != "+977 9812345678" {
+		t.Fatalf("in Nepal: %+v, %v", got, err)
+	}
+	var se StaffErrors
+	if _, err := NewStaffService(repo).CreateStaff(context.Background(), s); !errors.As(err, &se) || se["phoneNumber"] == "" || se["state"] == "" {
+		t.Fatalf("in the United States: %v", err)
 	}
 }

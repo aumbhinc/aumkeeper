@@ -8,6 +8,8 @@ import (
 	"fmt"
 	"time"
 
+	"aumkeeper/internal/config"
+	"aumkeeper/internal/currency"
 	"aumkeeper/internal/domain"
 	"aumkeeper/internal/repository"
 )
@@ -37,8 +39,9 @@ func (s *StaffService) CreateStaff(ctx context.Context, staff domain.Staff) (dom
 		return domain.Staff{}, ErrNoWorkspace
 	}
 
-	normalizeStaff(&staff)
-	if errs := validateStaff(staff); errs != nil {
+	local := currency.LocalFor(config.BusinessCountry(ctx))
+	normalizeStaff(&staff, local)
+	if errs := validateStaff(staff, local); errs != nil {
 		return domain.Staff{}, errs
 	}
 	if staff.RequestKey != "" {
@@ -87,11 +90,12 @@ func (s *StaffService) UpdateStaff(ctx context.Context, staff domain.Staff) (dom
 		return domain.Staff{}, ErrNoWorkspace
 	}
 
-	normalizeStaff(&staff)
+	local := currency.LocalFor(config.BusinessCountry(ctx))
+	normalizeStaff(&staff, local)
 	if staff.Status == "" {
 		staff.Status = StaffActive
 	}
-	if errs := validateStaff(staff); errs != nil {
+	if errs := validateStaff(staff, local); errs != nil {
 		return domain.Staff{}, errs
 	}
 
