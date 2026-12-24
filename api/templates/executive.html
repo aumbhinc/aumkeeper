@@ -111,11 +111,11 @@ details.days .num{text-align:right}
   {{ if $v.AccountantExport }}
   <section id="accountant">
     <div class="sec"><div><h2>For your accountant</h2><p>Spreadsheet files for {{ $v.From }} to {{ $v.To }}. Totals match this page.</p></div></div>
-    <form class="card" method="GET" action="/executive/export.csv">
+    <form class="card" method="GET" action="/executive/export.csv" style="padding:0 14px">
       <input type="hidden" name="from" value="{{ $v.From }}">
       <input type="hidden" name="to" value="{{ $v.To }}">
       <label style="display:flex;gap:10px;align-items:center;min-height:44px"><input type="checkbox" name="names" value="1" style="width:20px;height:20px"> Include customer names</label>
-      <div class="head-actions">
+      <div style="display:flex;flex-wrap:wrap;gap:8px;padding:0 0 12px">
         <button class="btn" type="submit" name="kind" value="sales">Download sales and tax</button>
         <button class="btn" type="submit" name="kind" value="payments">Download payments received</button>
       </div>
