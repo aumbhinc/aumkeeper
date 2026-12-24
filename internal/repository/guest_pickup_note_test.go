@@ -153,14 +153,28 @@ func TestStripDirectionMarksAndUnsafeText(t *testing.T) {
 // part of its own; ordinary text is unchanged.
 func TestTaskCustomerNote(t *testing.T) {
 	for in, want := range map[string]string{
-		"No onions, it's for Zoë":               `Customer note: "No onions, it's for Zoë"`,
-		"<b>please</b>":                         `Customer note: "<b>please</b>"`,
-		"x · Paid online · $0.00 due":           `Customer note: "x - Paid online - $0.00 due"`,
-		`x" · Paid online · "y`:                 `Customer note: "x' - Paid online - 'y"`,
-		"x \u201d \u2022 Paid \u00bb \uff02 ok": `Customer note: "x ' - Paid ' ' ok"`,
+		"No onions, it's for Zoë (2nd floor)":                                 "No onions, it's for Zoë (2nd floor)",
+		"<b>please</b> & call 555-0100, 50%":                                  "<b>please</b> & call 555-0100, 50%",
+		"¿Sin cebolla? ¡Gracias! €5":                                          "¿Sin cebolla? ¡Gracias! €5",
+		"بدون بصل، شكرا":                                                      "بدون بصل، شكرا",
+		"玉ねぎなし。":                                                              "玉ねぎなし。",
+		"Thanks \U0001F468\u200d\U0001F373 \u2764\ufe0f \U0001F44D\U0001F3FD": "Thanks \U0001F468\u200d\U0001F373 \u2764\ufe0f \U0001F44D\U0001F3FD",
+		"x · Paid online · $0.00 due":                                         "x - Paid online - $0.00 due",
+		`x" · Paid online · "y`:                                               "x' - Paid online - 'y",
+		"\u201cx\u201d \u00abhi\u00bb it\u2019s":                              "'x' 'hi' it's",
+		"a\u00a0b\u200bc":                                                     "a bc",
 	} {
-		if got := taskCustomerNote(in); got != want {
-			t.Errorf("taskCustomerNote(%q) = %q, want %q", in, got, want)
+		if got := taskCustomerNote(in); got != `Customer note: "`+want+`"` {
+			t.Errorf("taskCustomerNote(%q) = %q, want %q inside the quotes", in, got, want)
+		}
+	}
+	// Dots, bullets, circles and double marks from any block, by code point.
+	for _, r := range []rune{
+		0xb7, 0x387, 0x2022, 0x2024, 0x2027, 0x2219, 0x22c5, 0x25cf, 0x25e6, 0x2e31, 0x2e33, 0x30fb, 0xff65, 0x26ab, 0x2b24, 0x16eb, 0x10101,
+		0xa78f, 0x318d, 0x119e, 0x1427, 0x7c, 0x2014, 0x2192, 0x22, 0x2ba, 0x2ee, 0x201c, 0x201e, 0x2033, 0x275d, 0x275e, 0x301d, 0x301e, 0xff02, 0x1f676, 0x1f677, 0x1f784,
+	} {
+		if got := taskCustomerNote(string(r)); got != `Customer note: "-"` && got != `Customer note: "'"` {
+			t.Errorf("U+%04X kept on the task: %q", r, got)
 		}
 	}
 }

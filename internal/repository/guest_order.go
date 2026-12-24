@@ -83,19 +83,40 @@ func StripDirectionMarks(s string) string {
 }
 
 // taskCustomerNote is how the customer's note reads on the pickup task. The
-// task joins its parts with " · ", so every dot or bullet that looks like
-// that separator, and every double quote, is replaced inside the quotes. A
-// note such as `x" · Paid online · $0.00 due` then can't close its quotes
-// or pass for a part AumKeeper wrote (#1326). The order keeps the note as
-// the customer typed it.
+// task joins its parts with " · ", so inside the quotes only ordinary text
+// is kept (see taskNoteRune). A note such as `x" · Paid online · $0.00 due`
+// then can't close its quotes or pass for a part AumKeeper wrote (#1326).
+// The order keeps the note as the customer typed it.
 func taskCustomerNote(note string) string {
-	return `Customer note: "` + taskNoteReplacer.Replace(note) + `"`
+	return `Customer note: "` + strings.Map(taskNoteRune, note) + `"`
 }
 
-var taskNoteReplacer = strings.NewReplacer(
-	"\u00b7", "-", "\u2022", "-", "\u2027", "-", "\u2219", "-", "\u22c5", "-", "\u30fb", "-", "\uff65", "-",
-	`"`, "'", "\u201c", "'", "\u201d", "'", "\u201e", "'", "\u201f", "'", "\u00ab", "'", "\u00bb", "'", "\uff02", "'",
-)
+// taskNoteRune keeps letters, marks, digits, currency signs, emoji and plain
+// punctuation, writes any double quote as an apostrophe and any other space
+// as a space, and turns every other symbol into "-". It lists what is kept,
+// not what is refused, because too many characters look like the task's dot.
+func taskNoteRune(r rune) rune {
+	switch {
+	case strings.ContainsRune("\"\u201c\u201d\u201e\u201f\u00ab\u00bb\u2018\u2019\u02ba\u02ee", r):
+		return '\''
+	case r == '\ua78f', r == '\u318d', r == '\u119e', r == '\u1427':
+		return '-' // letters drawn as a middle dot
+	case r == '\u200c', r == '\u200d':
+		return r // joiners, used by emoji and several scripts
+	case unicode.Is(unicode.Cf, r):
+		return -1 // other invisible characters
+	case unicode.IsSpace(r):
+		return ' '
+	case unicode.IsLetter(r), unicode.IsMark(r), unicode.IsDigit(r), unicode.Is(unicode.Sc, r),
+		strings.ContainsRune(".,!?'-()/:;&+#%@*=_<>\u00bf\u00a1\u00b0\u3001\u3002\uff0c\uff01\uff1f\u060c\u061f", r):
+		return r
+	case r >= 0x1f650 && r <= 0x1f67f, r >= 0x1f700 && r <= 0x1f7df:
+		return '-' // ornamental quotes and small circles
+	case r >= 0x1f300 && r <= 0x1faff, r >= 0x2600 && r <= 0x26a9, r == 0x2764:
+		return r // emoji
+	}
+	return '-'
+}
 
 func unsafeTextRune(r rune) bool {
 	switch {
