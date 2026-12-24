@@ -161,7 +161,9 @@ func TestPickupDiscrepancies(t *testing.T) {
 		paidCancelled:      {DiscrepancyPaidButCancelled: true},
 		handedOverNoRecord: {DiscrepancyNoPaymentRecord: true},
 		owes:               {DiscrepancyBalanceAfterHandoff: true},
-		mismatch:           {DiscrepancyStageMismatch: true, DiscrepancyNoPaymentRecord: true},
+		// Handed over unpaid before such orders were invoiced (#1108).
+		handedOverUnpaidRecorded: {DiscrepancyUnpaidNotInvoiced: true},
+		mismatch:                 {DiscrepancyStageMismatch: true, DiscrepancyNoPaymentRecord: true},
 	}
 	got := map[int]map[string]bool{}
 	for _, d := range found {
@@ -186,7 +188,7 @@ func TestPickupDiscrepancies(t *testing.T) {
 			t.Errorf("order %d: findings %v, want exactly %v", id, got[id], kinds)
 		}
 	}
-	for _, id := range []int{healthy, cancelledOK, handedOverUnpaidRecorded} {
+	for _, id := range []int{healthy, cancelledOK} {
 		if len(got[id]) != 0 {
 			t.Errorf("order %d is consistent but was flagged: %v", id, got[id])
 		}
