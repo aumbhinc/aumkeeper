@@ -108,6 +108,8 @@ var exportOmitted = map[string]string{
 	"feedback":                 "messages people sent to AumKeeper's team, with browser details",
 	"first_sale_tour":          "each person's progress through the welcome tour",
 	"growth_conversion_events": "AumKeeper's product analytics",
+	"product_imports":          "working copies of uploaded product files; the products are in products",
+	"product_import_rows":      "log of what each upload did; the products are in products",
 	"pricing_notices":          "log of AumKeeper's pricing emails",
 	"prospect_audit":           "log of AumKeeper staff actions",
 	"storefront_slug_claims":   "reservation of web addresses; the current one is in online_store",

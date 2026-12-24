@@ -116,9 +116,16 @@ func MenuSchema() map[string]any {
 	}, "currency", "has_choices", "items")
 }
 
+// plainHyphen writes every hyphen as "-", so that "nut‑free" is found.
+var plainHyphen = strings.NewReplacer("\u2010", "-", "\u2011", "-", "\u2012", "-", "\u2013", "-", "\u2212", "-", "\u00ad", "", "\u00a0", " ")
+
 // dietary matches statements about nutrition and allergens. A partial or
 // misread one could hurt somebody, so a description with one is left out.
-var dietary = regexp.MustCompile(`(?i)\b(?:(?:k?cals?|(?:kilo)?calories|nutrition\w*|allerg\w*|gluten|sodium|cholesterol|carbs|carbohydrates?|[a-z]+-free|(?:dairy|nuts?|peanuts?|soy|eggs?|milk|wheat|shellfish|lactose|sugar|fat)[- ]free|free (?:of|from)|(?:low|reduced|high)[- ](?:fat|carb|sodium|sugar|protein|calorie)|\d+\s*m?g|contains?|containing|traces? of|same facility|intoleran\w*|c(?:o)?eliacs?|diabetics?|vegans?|vegetarians?|plant[- ]based|halal|kosher|keto|paleo|protein|fib(?:er|re)|healthy)\b)`)
+var dietary = regexp.MustCompile(`(?i)\b(?:(?:k?cals?|(?:kilo)?calories|nutrition\w*|allerg\w*|gluten\w*|sodium|cholesterol|carbs|carbohydrates?|[a-z]+-free|(?:dairy|nuts?|peanuts?|soy|eggs?|milk|wheat|shellfish|lactose|sugar|fat)[- ]free|free (?:of|from)|(?:no|non|without|zero|made without)[- ](?:added )?(?:dairy|nuts?|peanuts?|soy|eggs?|milk|wheat|shellfish|fish|sesame|lactose|sugar|meat|pork|animal)|gf|(?:low|reduced|high)[- ](?:fat|carb|sodium|sugar|protein|calorie)|\d+\s*m?g|contains?|containing|traces? of|same facility|intoleran\w*|c(?:o)?eliacs?|diabetics?|vegans?|vegetarians?|plant[- ]based|halal|kosher|keto|paleo|protein|fib(?:er|re)|healthy)\b)`)
+
+// isDietary reports whether s makes a claim about allergens, diets or
+// nutrition, which only the owner can stand behind.
+func isDietary(s string) bool { return dietary.MatchString(plainHyphen.Replace(s)) }
 
 // CheckMenu validates the model's raw answer against src. Values that can't
 // be a price are dropped, and from a web page so is anything its text
@@ -181,7 +188,7 @@ func CheckMenu(raw []byte, src domain.MenuSource) (domain.MenuDraft, error) {
 			item.Category = ""
 		}
 		if d := cleanText(x.Description, 1000); src.Descriptions && d != "" && page.says(d) {
-			if dietary.MatchString(d) {
+			if isDietary(d) {
 				dietaryLeft = append(dietaryLeft, name)
 			} else {
 				item.Description = d
@@ -312,7 +319,11 @@ var (
 	// currency mark.
 	alwaysMeasure = map[string]bool{"cal": true, "cals": true, "kcal": true, "calories": true, "oz": true, "ml": true, "mg": true, "inch": true}
 	// offers stand before an amount that is not the item's price.
-	offers = map[string]bool{"save": true, "over": true, "under": true, "add": true, "was": true, "were": true}
+	offers = map[string]bool{"save": true, "over": true, "under": true, "from": true, "starting": true, "add": true, "was": true, "were": true}
+	someOf = map[string]bool{"two": true, "three": true, "four": true, "five": true, "six": true, "ten": true, "dozen": true}
+	// notOnePrice is "$8 - $15", "$12/$14", "2/$5" and "Reg. $12.99 Sale":
+	// more than one price, or not the one asked today.
+	notOnePrice = regexp.MustCompile(`[$€£₹][ \t]*\d[\d,.]*[ \t]*(?:[-–—/]|to|or)[ \t]*[$€£₹][ \t]*\d[\d,.]*|\d[ \t]*/[ \t]*[$€£₹][ \t]*\d[\d,.]*|reg(?:ular(?:ly)?)?\.?[ \t]*(?:price)?:?[ \t]*[$€£₹][ \t]*\d[\d,.]*[ \t]*[,;]?[ \t]*(?:sale|now)`)
 	// moneyMark is every mark or code a price is printed with, and the
 	// currency it stands for. "$" and "rs" are used by several.
 	moneyMark = map[string]string{"$": "$", "rs": "rs", "रु": "rs", "रू": "rs", "€": "eur", "eur": "eur", "£": "gbp", "gbp": "gbp", "₹": "inr", "inr": "inr", "npr": "npr",
@@ -406,6 +417,7 @@ func menuWordsMarked(s string) (out []menuWord, marks []string) {
 	}
 	// "S$25" is Singapore's dollar, but on "S$5 L$8" it is a size.
 	sized := strings.Contains(s, "l$") || strings.Contains(s, "m$")
+	unclear := notOnePrice.FindAllStringIndex(s, -1)
 	end, line := 0, 0
 	for _, at := range menuToken.FindAllStringIndex(s, -1) {
 		line += strings.Count(s[end:at[0]], "\n")
@@ -438,8 +450,11 @@ func menuWordsMarked(s string) (out []menuWord, marks []string) {
 				// "save $2", "+$1.50"
 				from := at[0] - len(out[last].text)
 				// "2 for $5" is not the price of one
-				several := last > 1 && out[last-1].text == "for" && out[last-2].text[0] >= '0' && out[last-2].text[0] <= '9' && out[last-2].line == line
-				if several || last > 0 && offers[out[last-1].text] && out[last-1].line == out[last].line || strings.HasSuffix(strings.TrimRight(s[:max(0, min(from, end-len(out[last].text)))], " "), "+") {
+				several := last > 1 && out[last-1].text == "for" && (out[last-2].text[0] >= '0' && out[last-2].text[0] <= '9' || someOf[out[last-2].text]) && out[last-2].line == line
+				for len(unclear) > 0 && unclear[0][1] <= at[0] {
+					unclear = unclear[1:]
+				}
+				if len(unclear) > 0 && unclear[0][0] <= at[0] || several || last > 0 && offers[out[last-1].text] && out[last-1].line == out[last].line || strings.HasSuffix(strings.TrimRight(s[:max(0, min(from, end-len(out[last].text)))], " "), "+") {
 					w.cents = 0
 				}
 			} else if dot >= 0 && dot == len(w.text)-3 {

@@ -2,6 +2,7 @@ package services
 
 import (
 	"context"
+	"encoding/binary"
 	"errors"
 	"os"
 	"strings"
@@ -342,7 +343,24 @@ func TestWithoutExif(t *testing.T) {
 	if got := string(withoutExif([]byte(photo))); got != want {
 		t.Errorf("%q", got)
 	}
-	for _, odd := range []string{"", "\x89PNG", "\xFF\xD8", "\xFF\xD8\xFF\xE1\xFF\xFFshort", "\xFF\xD8\xFF\xE1\x00\x00"} {
+	chunk := func(kind, body string) string {
+		return string(binary.BigEndian.AppendUint32(nil, uint32(len(body)))) + kind + body + "\x00\x00\x00\x00"
+	}
+	const head = "\x89PNG\r\n\x1a\n"
+	if got := string(withoutExif([]byte(head + chunk("IHDR", "size") + chunk("eXIf", "GPS") + chunk("tEXt", "Place") + chunk("IDAT", "picture") + chunk("IEND", "")))); got != head+chunk("IHDR", "size")+chunk("IDAT", "picture")+chunk("IEND", "") {
+		t.Errorf("PNG: %q", got)
+	}
+	riff := func(chunks ...string) string {
+		body := "WEBP" + strings.Join(chunks, "")
+		return "RIFF" + string(binary.LittleEndian.AppendUint32(nil, uint32(len(body)))) + body
+	}
+	part := func(kind, body string) string {
+		return kind + string(binary.LittleEndian.AppendUint32(nil, uint32(len(body)))) + body + strings.Repeat("\x00", len(body)%2)
+	}
+	if got := string(withoutExif([]byte(riff(part("VP8X", "\x0C123456789"), part("VP8 ", "pic"), part("EXIF", "GPS"), part("XMP ", "where"))))); got != riff(part("VP8X", "\x00123456789"), part("VP8 ", "pic")) {
+		t.Errorf("WebP: %q", got)
+	}
+	for _, odd := range []string{"", "\x89PNG", head + "\xFF\xFF\xFF\xFFeXIf0000", "RIFF0000WEBPEXIF\xFF\xFF\xFF\x7F", "\xFF\xD8", "\xFF\xD8\xFF\xE1\xFF\xFFshort", "\xFF\xD8\xFF\xE1\x00\x00"} {
 		if got := string(withoutExif([]byte(odd))); got != odd {
 			t.Errorf("%q became %q", odd, got)
 		}

@@ -128,7 +128,9 @@ func (h *ImportProductsHandler) saveMenu(w http.ResponseWriter, r *http.Request,
 			edits[n] = services.MenuEdit{Keep: r.PostFormValue("keep"+line) == "1", Name: r.PostFormValue("name" + line), Price: r.PostFormValue("price" + line)}
 		}
 	}
-	confirmed, then := r.PostFormValue("confirmed") == "1", r.PostFormValue("then")
+	then := r.PostFormValue("then")
+	// "Add all as drafts" means all of them, ticked box or not.
+	confirmed := r.PostFormValue("confirmed") == "1" && then != "drafts"
 	next, err := h.Imports.EditMenu(r.Context(), i, revision, edits, confirmed)
 	if err != nil || then != "add" && then != "drafts" {
 		h.after(w, r, i, err)

@@ -198,6 +198,22 @@ func TestMenuPhotoThroughThePages(t *testing.T) {
 		t.Errorf("the model was asked %d times", n)
 	}
 
+	// "Add all as drafts" sells nothing, even with the price box ticked.
+	if _, err := pool.Exec(ctx, `DELETE FROM products WHERE workspace_id = $1`, acct.Workspace.ID); err != nil {
+		t.Fatal(err)
+	}
+	second := upload(nil, photo.Bytes()).Header().Get("Location")
+	for n := 0; n < 100 && strings.Contains(owner.page(second), "Aum is reading"); n++ {
+		time.Sleep(50 * time.Millisecond)
+	}
+	if rec := owner.do(http.MethodPost, second+"/menu", url.Values{"revision": {"1"}, "then": {"drafts"}, "confirmed": {"1"}, "line": {"0", "1", "2"}, "keep0": {"1"}, "name0": {"Chicken Meal"}, "price0": {"7.99"}, "keep2": {"1"}, "name2": {"Fries"}, "price2": {"2.75"}}); rec.Code != http.StatusSeeOther {
+		t.Fatalf("add as drafts: %d %.600s", rec.Code, rec.Body)
+	}
+	if worked, err := newProductImports(pool).Work(ctx); err != nil || !worked {
+		t.Fatalf("work: %v %v", worked, err)
+	}
+	wants(owner.page(second), "2 products added", "0 for sale, 2 not yet")
+
 	// Once the free month is over the page says what is needed.
 	if tag, err := pool.Exec(ctx, `UPDATE entitlement_grants SET starts_at = now() - interval '60 days', ends_at = now() - interval '30 days' WHERE workspace_id = $1`, acct.Workspace.ID); err != nil || tag.RowsAffected() != 1 {
 		t.Fatalf("end the free month: %v", err)
@@ -205,7 +221,7 @@ func TestMenuPhotoThroughThePages(t *testing.T) {
 	if rec := upload(nil, photo.Bytes()); rec.Code != http.StatusPaymentRequired || !strings.Contains(rec.Body.String(), "Excel or CSV") {
 		t.Errorf("without the plan: %d", rec.Code)
 	}
-	if n := calls.Load(); n != 1 {
+	if n := calls.Load(); n != 2 {
 		t.Errorf("the model was asked without the plan")
 	}
 	if _, err := pool.Exec(ctx, `UPDATE workspace_members SET role = 'member' WHERE user_id = $1`, acct.User.ID); err != nil {

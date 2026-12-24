@@ -88,6 +88,15 @@ func TestMenuPricesBelongToTheirItem(t *testing.T) {
 		{"an extra's price", "Burger $9 add cheese $0.75 Fries $3", "Burger", "", "0.75", ""},
 		{"an offer", "Burger Save $2 now $9 Fries $3", "Burger", "", "9", "9.00"},
 		{"an offer's saving", "Burger Save $2 now $9 Fries $3", "Burger", "", "2", ""},
+		{"a range", "Burger $8 - $15 Fries $3", "Burger", "", "8", ""},
+		{"a range's end", "Burger $8 to $15 Fries $3", "Burger", "", "15", ""},
+		{"starting price", "Burger from $8 Fries $3", "Burger", "", "8", ""},
+		{"one or the other", "Burger $12/$14 Fries $3", "Burger", "", "12", ""},
+		{"two for, in words", "Burger two for $5 Fries $3", "Burger", "", "5", ""},
+		{"two for, short", "Burger 2/$5 Fries $3", "Burger", "", "5", ""},
+		{"a regular price", "Burger Reg. $12.99 Sale $9.99 Fries $3", "Burger", "", "12.99", ""},
+		{"a sale price", "Burger Reg. $12.99 Sale $9.99 Fries $3", "Burger", "", "9.99", "9.99"},
+		{"a size called Reg", "Burger Reg $5 L $7 Fries $3", "Burger", "L", "7", "7.00"},
 		{"a was price", "Burger Was $12 Now $9 Fries $3", "Burger", "", "12", ""},
 		{"a now price", "Burger Was $12 Now $9 Fries $3", "Burger", "", "9", "9.00"},
 		{"two for one price", "Burger 2 for $5 Fries $3", "Burger", "", "5", ""},
@@ -251,10 +260,11 @@ func TestCheckMenuFromAPhoto(t *testing.T) {
 func TestDietary(t *testing.T) {
 	for s, want := range map[string]bool{
 		"California roll with calamari": false, "Slow cooked, contained heat": false, "Served with fries": false, "Free refills all day": false, "Hand-breaded and spicy": false,
-		"Contains peanuts and milk.": true, "Peanut-free kitchen": true, "Safe for celiacs": true, "Vegan and halal": true, "Free from nuts": true, "Low sodium": true, "Made in the same facility as wheat": true,
+		"Contains peanuts and milk.": true, "Glutenfree bun": true, "Made without nuts": true, "No nuts, no dairy": true, "Non-dairy cheese": true, "GF option": true, "Nut‑free kitchen": true, "No waiting, made fresh": false,
+		"Peanut-free kitchen": true, "Safe for celiacs": true, "Vegan and halal": true, "Free from nuts": true, "Low sodium": true, "Made in the same facility as wheat": true,
 		"450 cal": true, "Gluten-free bun": true, "Contains: milk, eggs": true, "12g protein": true, "Allergen: soy": true, "May contain nuts": true,
 	} {
-		if dietary.MatchString(s) != want {
+		if isDietary(s) != want {
 			t.Errorf("%q: %v", s, !want)
 		}
 	}
