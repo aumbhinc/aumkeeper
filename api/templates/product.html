@@ -230,12 +230,13 @@ details.pack .body h3{font-size:15px;margin:14px 0 8px}
     <div class="notice" role="status" id="receipt">
       {{ if .Again }}<p><b>This delivery was already recorded, so nothing was added again.</b></p>{{ end }}
       <p>Received <b class="num">{{ .Units }}</b> {{ .Unit }}{{ with .Counted }} ({{ . }}){{ end }}{{ with .VendorRef }} · ref {{ . }}{{ end }}. Stock went from <span class="num">{{ .StockBefore }}</span> to <span class="num">{{ .StockAfter }}</span>.</p>
-      {{ if .HasCost }}<p>Cost per {{ .Unit }}: {{ currency .CostBefore }} → <b>{{ currency .CostAfter }}</b>, the average of the stock on hand and this delivery at {{ printf "$%.4f" .UnitCost }} each. Sales already made keep the cost recorded when they were sold.</p>{{ end }}
+      {{ if .HasCost }}<p>Cost per {{ .Unit }}: {{ currency .CostBefore }} → <b>{{ currency .CostAfter }}</b>, the average of the stock on hand and this delivery at {{ currencySymbol }}{{ printf "%.4f" .UnitCost }} each. Sales already made keep the cost recorded when they were sold.</p>{{ end }}
       {{ if .ReorderLevel }}<p>{{ if .StillLow }}Still at or below the reorder level of {{ .ReorderLevel }}, so it stays on the reorder list.{{ else }}Above the reorder level of {{ .ReorderLevel }}, so it is off the reorder list.{{ end }}</p>{{ end }}
     </div>
     {{ end }}
     <form method="POST" action="/products/{{ $v.ID }}/stock" novalidate id="stockForm" data-stock="{{ $v.Stock }}"{{ if $v.CanPrice }} data-cost="{{ printf "%.2f" $v.Cost }}"{{ end }} data-unit="{{ $v.Unit }}">
       <input type="hidden" name="receiptKey" value="{{ $v.ReceiptKey }}">
+      <input type="hidden" name="version" value="{{ $v.Version }}">
       <div class="grid">
         <div><label class="f" for="reason">What happened</label>
           <select class="in" id="reason" name="reason">{{ range $v.Reasons }}<option value="{{ .Key }}"{{ if .Selected }} selected{{ end }}>{{ .Label }}</option>{{ end }}</select></div>
@@ -371,6 +372,8 @@ details.pack .body h3{font-size:15px;margin:14px 0 8px}
         <label class="row full" style="min-height:44px"><input type="checkbox" name="published" value="1"{{ if .Published }} checked{{ end }}{{ if .MinAge }} disabled{{ end }} style="width:20px;height:20px"> Show in online store</label>
         <label class="row full" style="min-height:44px"><input type="checkbox" name="pickup" value="1"{{ if .Pickup }} checked{{ end }} style="width:20px;height:20px"> Customers pick it up</label>
         <label class="row full" style="min-height:44px"><input type="checkbox" name="inquiry" value="1"{{ if .Inquiry }} checked{{ end }} style="width:20px;height:20px"> Customers can ask for a quote <span class="hint">(for services; no pickup needed, leave the price at 0 for “price on request”)</span></label>
+        {{ if .Look }}<div class="full"><p class="muted">This looks like {{ .Look }}. If customers must be old enough to buy it, <a href="#age">set the age limit</a> instead, and it stays in your store only.</p>
+        <label class="row" style="min-height:44px"><input type="checkbox" name="anyAge" value="1"{{ if .AnyAge }} checked{{ end }} style="width:20px;height:20px"> Customers of any age can buy this</label></div>{{ end }}
       </div>
       <div class="actions">
         {{ if and .Published .StoreEnabled .Active }}<a class="btn plain" href="/shop/{{ .Slug }}">View store</a>{{ end }}

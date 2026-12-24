@@ -3,8 +3,10 @@ package handlers
 import (
 	"context"
 	"errors"
+	"html"
 	"log"
 	"net/http"
+	"strings"
 	"time"
 
 	"aumkeeper/internal/aispend"
@@ -26,6 +28,7 @@ func WithAccount(ctx context.Context, acct domain.Account) context.Context {
 		// Model calls made for this request count against this business's
 		// AI allowance (#905).
 		ctx = aispend.WithWorkspace(ctx, *acct.Workspace)
+		ctx = config.WithBusinessCountry(ctx, acct.Workspace.Country)
 	}
 	return config.WithBusinessLocation(context.WithValue(ctx, accountKey{}, acct), zone)
 }
@@ -122,7 +125,7 @@ func requireWorkspace(svc *services.OnboardingService, rule workspaceRule, next 
 			// user to sign in would fail too and look like they were
 			// logged out; say what happened and keep the session.
 			log.Println("❌ session lookup error:", err)
-			serviceUnavailable(w)
+			serviceUnavailable(w, r)
 			return
 		}
 		if acct.Workspace == nil && rule != workspaceOptional && !(rule == workspaceOrPlatformAdmin && acct.PlatformAdmin) {
@@ -189,14 +192,24 @@ func RequireWritable(next http.Handler) http.Handler {
 
 // serviceUnavailable answers 503 with a short page asking the user to retry.
 // It needs no database or templates, so it works during an outage.
-func serviceUnavailable(w http.ResponseWriter) {
+// After a form it links back to the form's page: reloading would send the
+// form again, at an address that may only take forms.
+func serviceUnavailable(w http.ResponseWriter, r *http.Request) {
 	h := w.Header()
 	h.Set("Content-Type", "text/html; charset=utf-8")
 	h.Set("Cache-Control", "no-store")
 	h.Set("Retry-After", "30")
 	w.WriteHeader(http.StatusServiceUnavailable)
-	_, _ = w.Write([]byte(unavailablePage))
+	page := unavailablePage
+	if r.Method != http.MethodGet && r.Method != http.MethodHead {
+		page = strings.Replace(page, unavailableReload,
+			`If you were saving something, check whether it is there before you save it again. <a href="`+html.EscapeString(formPage(r))+`">Open the page again</a>`, 1)
+	}
+	_, _ = w.Write([]byte(page))
 }
+
+// unavailableReload is the part of unavailablePage that a form replaces.
+const unavailableReload = `<a href="">Reload this page</a>`
 
 const unavailablePage = `<!doctype html>
 <html lang="en"><head><meta charset="utf-8">

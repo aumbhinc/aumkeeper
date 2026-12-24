@@ -50,7 +50,7 @@ func (s *InvoiceEmailStore) ReleaseAuto(ctx context.Context, workspaceID, invoic
 
 func (s *InvoiceEmailStore) ReminderWorkspaces(ctx context.Context) ([]invoicemail.Workspace, error) {
 	rows, err := s.repos.DB.Query(ctx, `
-		SELECT w.id, w.name, COALESCE(u.email, '')
+		SELECT w.id, w.name, COALESCE(u.email, ''), COALESCE(w.time_zone, '')
 		FROM workspaces w LEFT JOIN users u ON u.id = w.created_by
 		WHERE w.invoice_reminders
 		ORDER BY w.id`)
@@ -61,7 +61,7 @@ func (s *InvoiceEmailStore) ReminderWorkspaces(ctx context.Context) ([]invoicema
 	var out []invoicemail.Workspace
 	for rows.Next() {
 		var w invoicemail.Workspace
-		if err := rows.Scan(&w.ID, &w.Name, &w.ReplyTo); err != nil {
+		if err := rows.Scan(&w.ID, &w.Name, &w.ReplyTo, &w.TimeZone); err != nil {
 			return nil, fmt.Errorf("reminder workspaces: %w", err)
 		}
 		out = append(out, w)
