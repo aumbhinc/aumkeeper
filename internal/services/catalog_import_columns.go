@@ -124,7 +124,14 @@ type ImportMapping struct {
 	// NoHeader: the first row is already a product.
 	NoHeader bool           `json:"noHeader,omitempty"`
 	Columns  map[string]int `json:"columns,omitempty"`
+	// Update names the figures to change on products that are already in the
+	// catalog: "price", "cost", "stock" (#1414).
+	Update map[string]bool `json:"update,omitempty"`
 }
+
+// ImportUpdatable are the figures an import can change on a product that is
+// already in the catalog.
+var ImportUpdatable = []string{"price", "cost", "stock"}
 
 // ImportColumn is one column of the owner's file.
 type ImportColumn struct {
@@ -186,6 +193,7 @@ func readImport(rows []sheetimport.Row, m ImportMapping) (out importReading, ok 
 			for i, l := range t.lines {
 				t.lines[i] = rows[header+l-1].Line
 			}
+			t.update = m.Update
 			t.tidyValues()
 			out.table, out.mapping = t, m
 			return out, true
@@ -204,10 +212,10 @@ func readImport(rows []sheetimport.Row, m ImportMapping) (out importReading, ok 
 	}
 	m.Columns = cols
 	out.mapping = m
-	if _, named := cols["name"]; !named {
+	if _, named := cols["name"]; !named && !priceList(cols) {
 		return out, false
 	}
-	t := importTable{cols: map[string]int{"barcodes": len(ImportFields)}}
+	t := importTable{update: m.Update, cols: map[string]int{"barcodes": len(ImportFields)}}
 	for i, f := range ImportFields {
 		t.cols[f.Key] = i
 	}
@@ -238,6 +246,10 @@ func readImport(rows []sheetimport.Row, m ImportMapping) (out importReading, ok 
 		case (priced*2 >= len(t.body) || shortLine(body[n], header, rows)) && filledCells(body[n]) == 1:
 			t.skipped[n] = "This row has only a name, like the title of a section. Give it a price if it is a product."
 		}
+	}
+	if _, named := cols["name"]; !named {
+		t.nameless = true
+		t.notes = append(t.notes, "No column has the product's name, so this list can only update products you already have.")
 	}
 	var amounts []int
 	for _, f := range []string{"price", "cost"} {
@@ -422,6 +434,15 @@ func exactNumber(r sheetimport.Row, c int) string {
 		v += strings.Repeat("0", max(0, 4-(len(v)-i-1)))
 	}
 	return v
+}
+
+// priceList reports columns that can't add a product, having no name, but
+// can update the ones there are: a code and a figure.
+func priceList(cols map[string]int) bool {
+	has := func(fields ...string) bool {
+		return slices.ContainsFunc(fields, func(f string) bool { _, ok := cols[f]; return ok })
+	}
+	return has("sku", "barcode") && has(ImportUpdatable...)
 }
 
 // headerRow finds the row of headings: the one of the first ten with the
@@ -681,10 +702,10 @@ func (t *importTable) tidyValues() {
 		}
 		return n
 	}
-	note(count("price", func(v string) bool { return v == "" }), "product has no price in your file. Its price will be 0.", "products have no price in your file. Their price will be 0.")
+	note(count("price", func(v string) bool { return v == "" }), "product has no price in your file. A new one gets a price of 0.", "products have no price in your file. New ones get a price of 0.")
 	for _, f := range []string{"cost", "stock"} { // blank ones, when the file has the column
 		if n := count(f, func(v string) bool { return v == "" }); n < count(f, func(string) bool { return true }) {
-			note(n, "product has no "+f+" in your file. It will be 0.", "products have no "+f+" in your file. It will be 0.")
+			note(n, "product has no "+f+" in your file. A new one gets 0.", "products have no "+f+" in your file. New ones get 0.")
 		}
 	}
 	fine := func(v string) bool {
@@ -701,11 +722,11 @@ func (t *importTable) tidyValues() {
 			return v
 		case n < 0:
 			negative++
-			return "0"
+			return "" // 0 for a new product, no change to one there is
 		}
 		return strconv.Itoa(n)
 	})
-	note(negative, "product has stock below zero in your file. It starts at 0.", "products have stock below zero in your file. They start at 0.")
+	note(negative, "product has stock below zero in your file. A new one gets 0, and one you already have keeps its stock.", "products have stock below zero in your file. New ones get 0, and those you already have keep their stock.")
 
 	code := func(v string) string {
 		if blankCell[strings.ToLower(v)] || strings.Trim(v, "0") == "" {
