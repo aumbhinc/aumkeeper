@@ -364,7 +364,7 @@ func TestReloadedEmergencyJoinsTheFirst(t *testing.T) {
 	first := s.report(s.cashier, "fire", "")
 	s.tick()
 	s.now = s.now.Add(5 * time.Minute)
-	if again := s.report(s.cashier, "fire", "Fryer 2 is burning"); again != first {
+	if again := s.report(s.cashier, "fire", "Fryer 2 is burning"); again != first+"?joined=1" {
 		t.Errorf("the same fire led to %s and %s", first, again)
 	}
 	if !strings.Contains(s.get(s.cashier, first), "Fryer 2 is burning") {
@@ -422,5 +422,97 @@ func TestImportRefusesUnevenRows(t *testing.T) {
 	}
 	if s.count(`SELECT count(*) FROM routines`) != 0 {
 		t.Error("an uneven file left routines behind")
+	}
+}
+
+// Back brings the same form, and its token, back for something else.
+func TestSameFormOtherWordsIsAnotherReport(t *testing.T) {
+	s := newStation(t, "e2e_routines_same_form")
+	s.open()
+	s.exec(`INSERT INTO time_entries (staff_id, clock_in) VALUES ($1, $2)`, s.cashierID, s.now.Add(-time.Hour))
+	send := func(event, what string) string {
+		return s.post(s.cashier, "/rounds/report", url.Values{"event": {event}, "what": {what}, "token": {strings.Repeat("k", 32)}}).Header().Get("Location")
+	}
+	floor := send("hazard", "wet floor")
+	s.tick()
+	s.mail.sent = nil
+	knife := send("hazard", "man with a knife outside") // in the same instant, too
+	if knife == floor || strings.Contains(knife, "joined") || !strings.Contains(s.get(s.cashier, knife), "man with a knife outside") {
+		t.Fatalf("the second report led to %s, the first to %s", knife, floor)
+	}
+	s.tick()
+	if len(s.mail.sent) != 2 || !strings.Contains(s.mail.sent[0].Body, knife+"\n") {
+		t.Fatalf("%d emails about the knife, want one for each manager", len(s.mail.sent))
+	}
+	// A double tap on the changed form, and the first form sent once more.
+	s.now = s.now.Add(30 * time.Second)
+	if again := send("hazard", "man with a knife outside"); again != knife+"?joined=1" {
+		t.Errorf("a double tap led to %s", again)
+	}
+	if again := send("hazard", "wet floor"); again != floor+"?joined=1" {
+		t.Errorf("the first form again led to %s", again)
+	}
+	s.tick()
+	if n := s.count(`SELECT count(*) FROM routine_rounds`); n != 2 || len(s.mail.sent) != 2 {
+		t.Errorf("%d reports and %d emails, want 2 and 2", n, len(s.mail.sent))
+	}
+	page := s.get(s.cashier, knife+"?joined=1")
+	if !strings.Contains(page, `Added to your report from 1:05 PM. Something else? <a href="/myday#rounds">Write what happened</a>.`) {
+		t.Error("the page does not say that it joined the earlier report")
+	}
+	if strings.Contains(s.get(s.cashier, knife), "Added to your report") {
+		t.Error("a new report is called an old one")
+	}
+
+	// Broken equipment: one repair for each thing, however often it is sent.
+	pump, cooler := send("equipment_failure", "Pump 4 is dark"), send("equipment_failure", "Cooler is warm")
+	if pump == cooler || send("equipment_failure", "Cooler is warm") != cooler+"?joined=1" || send("equipment_failure", "Pump 4 is dark") != pump+"?joined=1" {
+		t.Error("breakdowns were mixed up")
+	}
+	if n := s.count(`SELECT count(*) FROM tasks WHERE title LIKE 'Repair:%'`); n != 2 {
+		t.Errorf("%d repairs for two breakdowns", n)
+	}
+
+	// Taps at the same moment, on both kinds.
+	for i, ev := range []string{"hazard", "equipment_failure"} {
+		var wg sync.WaitGroup
+		for range 6 {
+			wg.Go(func() { send(ev, "at once") })
+		}
+		wg.Wait()
+		if n := s.count(`SELECT count(*) FROM routine_rounds WHERE report = 'at once'`); n != i+1 {
+			t.Errorf("%s: %d reports after six taps at once, want %d", ev, n, i+1)
+		}
+	}
+	if n := s.count(`SELECT count(*) FROM tasks WHERE title = 'Repair: at once'`); n != 1 {
+		t.Errorf("%d repairs after six taps at once", n)
+	}
+}
+
+func TestHourlyEmailWithAnEmergencySaysCall911(t *testing.T) {
+	s := newStation(t, "e2e_routines_hourly_911")
+	s.open()
+	s.only("chicken-cook", "medical")
+	starts := func() bool {
+		s.t.Helper()
+		if len(s.mail.sent) == 0 || !strings.Contains(s.mail.sent[0].Subject, "attention") {
+			t.Fatalf("no hourly email: %+v", s.mail.sent)
+		}
+		return strings.HasPrefix(s.mail.sent[0].Body, "This is not a call for help. If anyone may be in danger, call 911 first, then the store.\n\n")
+	}
+	s.at("2026-12-23 14:01")
+	s.tick()
+	s.at("2026-12-23 15:01")
+	s.tick()
+	if starts() {
+		t.Error("a late chicken check is no emergency")
+	}
+	s.report(s.cashier, "medical", "")
+	s.tick()
+	s.mail.sent = nil
+	s.at("2026-12-23 16:10")
+	s.tick()
+	if !starts() {
+		t.Errorf("the email starts with %q", s.mail.sent[0].Body[:60])
 	}
 }

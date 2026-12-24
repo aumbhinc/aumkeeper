@@ -1,6 +1,7 @@
 package domain
 
 import (
+	"slices"
 	"time"
 
 	"aumkeeper/internal/routines"
@@ -71,6 +72,12 @@ type Round struct {
 	CheckedByName, CheckNote          string
 	TaskID                            int
 	HasPhoto                          bool
+}
+
+// Emergency reports whether somebody may be in danger: it was reported, and
+// is one of routines.Emergencies.
+func (r Round) Emergency() bool {
+	return r.Report != "" && slices.Contains(routines.Emergencies, r.Event)
 }
 
 // Late reports whether the round was finished after it was due, or is

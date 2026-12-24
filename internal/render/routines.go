@@ -132,7 +132,8 @@ type RoundView struct {
 	Basis        string
 	Qualified    string
 	Report       string
-	Emergency    bool // somebody may be in danger: say to call 911 first
+	Joined       string // the time of the report this one was added to
+	Emergency    bool   // somebody may be in danger: say to call 911 first
 	Steps        []string
 	Proof        []RoundProof
 	Approval     bool

@@ -57,6 +57,10 @@ func (s Site) Night() string {
 	return ""
 }
 
+// KitchenOff is the step of the handover to a clerk who is alone, in a store
+// that cooks.
+const KitchenOff = "Fryers and gas are off, or a cook stays"
+
 // CheckIn is the key of the round in which a clerk who is alone says they
 // are fine. Managers hear at once when it is late.
 const CheckIn = "night-check-in"
@@ -378,6 +382,12 @@ func ForSite(packageKey string, site Site) (Plan, error) {
 		return p, fmt.Errorf("%s: %w", night, err)
 	}
 	add(crews[night].Add)
+	// The kitchen may close just as the clerk takes over, alone.
+	if night == NightOne && (slices.Contains(site.Has, "kitchen") || slices.Contains(site.Has, "fryer")) {
+		if i := slices.IndexFunc(p.Routines, func(t Template) bool { return t.Key == "night-setup" }); i >= 0 {
+			p.Routines[i].Steps = slices.Insert(slices.Clone(p.Routines[i].Steps), 1, KitchenOff)
+		}
+	}
 	return p, nil
 }
 

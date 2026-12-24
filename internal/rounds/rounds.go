@@ -343,7 +343,7 @@ func (w *Worker) send(ctx context.Context, ws int, what string, list []mail.Mess
 	return failed
 }
 
-// NotHelp opens every emergency email. An email is never a call for help.
+// NotHelp opens every email that has an emergency in it. An email is never a call for help.
 const NotHelp = "This is not a call for help. If anyone may be in danger, call 911 first, then the store."
 
 // seriousness orders emergencies, the most serious first. A clerk who is
@@ -397,6 +397,9 @@ func Compose(business, to, baseURL string, list []domain.Round, loc *time.Locati
 		noun = "critical check needs"
 	}
 	var b strings.Builder
+	if slices.ContainsFunc(list, domain.Round.Emergency) {
+		fmt.Fprintf(&b, "%s\n\n", NotHelp)
+	}
 	fmt.Fprintf(&b, "%d %s attention at %s.\n\n", len(list), noun, business)
 	for i, r := range list {
 		if i == 15 {

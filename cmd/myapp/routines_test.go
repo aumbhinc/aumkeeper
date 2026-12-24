@@ -21,7 +21,6 @@ import (
 
 	"aumkeeper/api/handlers"
 	"aumkeeper/db"
-	"aumkeeper/internal/config"
 	"aumkeeper/internal/domain"
 	"aumkeeper/internal/mail"
 	"aumkeeper/internal/render"
@@ -91,9 +90,11 @@ func newStation(t *testing.T, schema string) *station {
 
 	s.owner = newAccount(t, ctx, s.pool, "owner@example.com")
 	s.owner.Role = domain.RoleOwner
-	s.exec(`UPDATE workspaces SET time_zone = 'America/Chicago' WHERE id = $1`, s.owner.Workspace.ID)
 	s.stranger = newAccount(t, ctx, s.pool, "stranger@example.com")
 	s.stranger.Role = domain.RoleOwner
+	// Both shops keep Chicago time, in the database and signed in.
+	s.exec(`UPDATE workspaces SET time_zone = 'America/Chicago'`)
+	s.owner.Workspace.TimeZone, s.stranger.Workspace.TimeZone = "America/Chicago", "America/Chicago"
 	accounts := repository.NewAccountRepository(repos)
 	join := func(email, role, job string) (domain.Account, int) {
 		u, err := accounts.UpsertUser(ctx, email)
@@ -153,7 +154,6 @@ func (s *station) tick() int {
 
 func (s *station) serve(acct domain.Account, req *http.Request) *httptest.ResponseRecorder {
 	rec := httptest.NewRecorder()
-	req = req.WithContext(config.WithBusinessLocation(req.Context(), "America/Chicago"))
 	asAccount(acct, s.mux).ServeHTTP(rec, req)
 	return rec
 }
@@ -1043,7 +1043,7 @@ func TestRoutineReviewThree(t *testing.T) {
 	}
 
 	// The same page used again after it was dealt with is a new event.
-	if again := s.post(s.cashier, "/rounds/report", tok("a")).Header().Get("Location"); again != loc {
+	if again := s.post(s.cashier, "/rounds/report", tok("a")).Header().Get("Location"); again != loc+"?joined=1" {
 		t.Errorf("a second tap led to %s, not %s", again, loc)
 	}
 	s.post(s.cashier, loc+"/done", url.Values{"proof0": {"Went home"}})
@@ -1250,7 +1250,7 @@ func TestRoutineReviewFour(t *testing.T) {
 		return s.post(s.cashier, "/rounds/report", url.Values{"event": {"medical"}, "token": {strings.Repeat("m", 33)}}).Header().Get("Location")
 	}
 	first := report()
-	if again := report(); again != first {
+	if again := report(); again != first+"?joined=1" {
 		t.Error("a double tap made two")
 	}
 	s.now = s.now.Add(11 * time.Minute)

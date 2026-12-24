@@ -418,13 +418,14 @@ func insertRound(ctx context.Context, tx pgx.Tx, ws, routineID int, at time.Time
 	return id, err
 }
 
-// Report starts the running routines that wait for event. The token makes
-// a repeated submit harmless: it returns the first round and
-// ErrAlreadyDone. ErrNotFound when
-// no running routine waits for it. fix, if set, opens a repair with it.
-func (r *RoutineRepository) Report(ctx context.Context, ws int, userID, staffID int, event, report, token string, at time.Time, fix *Finish) ([]int, error) {
-	var ids []int
-	err := pgx.BeginFunc(ctx, r.repos.DB, func(tx pgx.Tx) error {
+// Report starts the running routines that wait for event. joined says that
+// it repeats an earlier report, whose first round is returned instead. The
+// token finds a form sent twice, but Back brings the same form back for
+// something else, so only the same kind in the same words is a repeat.
+// ErrNotFound when no running routine waits for it. fix, if set, opens a
+// repair with it.
+func (r *RoutineRepository) Report(ctx context.Context, ws int, userID, staffID int, event, report, token string, at time.Time, fix *Finish) (ids []int, joined bool, err error) {
+	err = pgx.BeginFunc(ctx, r.repos.DB, func(tx pgx.Tx) error {
 		tag, err := tx.Exec(ctx, `INSERT INTO routine_reports (workspace_id, token) VALUES ($1, $2) ON CONFLICT DO NOTHING`, ws, token)
 		if err != nil {
 			return err
@@ -432,17 +433,22 @@ func (r *RoutineRepository) Report(ctx context.Context, ws int, userID, staffID 
 		if tag.RowsAffected() == 0 {
 			// The same tap twice, while the first is still being dealt with.
 			// Ten minutes later it is a new emergency, from a page left open.
-			var id int
-			var open bool
-			if err := tx.QueryRow(ctx, `
-				SELECT COALESCE(p.round_id, 0), COALESCE(d.status = 'open' AND d.occurs_at > $3::timestamptz - interval '10 minutes' AND e.cadence = 'on ' || $4::text, false)
-				FROM routine_reports p LEFT JOIN routine_rounds d ON d.id = p.round_id LEFT JOIN routines e ON e.id = d.routine_id
-				WHERE p.workspace_id = $1 AND p.token = $2 FOR UPDATE OF p`, ws, token, at, event).Scan(&id, &open); err != nil {
+			// Lock first and look after, to see what the other tap just saved.
+			if _, err := tx.Exec(ctx, `SELECT 1 FROM routine_reports WHERE workspace_id = $1 AND token = $2 FOR UPDATE`, ws, token); err != nil {
 				return err
 			}
-			if open {
-				ids = []int{id}
-				return ErrAlreadyDone
+			var id int
+			err := tx.QueryRow(ctx, `
+				SELECT d.id FROM routine_rounds d JOIN routines e ON e.id = d.routine_id
+				WHERE d.workspace_id = $1 AND e.cadence = 'on ' || $2::text AND d.report = $3 AND d.status = 'open'
+				  AND d.occurs_at > $4::timestamptz - interval '10 minutes' AND (d.reported_by = $5 OR d.reported_by_staff = $6)
+				ORDER BY d.occurs_at DESC, d.id LIMIT 1`, ws, event, report, at, nullIfZero(userID), nullIfZero(staffID)).Scan(&id)
+			if err == nil {
+				ids, joined = []int{id}, true
+				return nil
+			}
+			if !errors.Is(err, pgx.ErrNoRows) {
+				return err
 			}
 		}
 		rows, err := tx.Query(ctx, `SELECT id FROM routines WHERE workspace_id = $1 AND status = 'active' AND cadence = 'on ' || $2::text ORDER BY id FOR UPDATE`, ws, event)
@@ -462,9 +468,19 @@ func (r *RoutineRepository) Report(ctx context.Context, ws int, userID, staffID 
 				return fmt.Errorf("join report: %w", err)
 			}
 			if first != 0 {
-				ids = []int{first}
+				ids, joined = []int{first}, true
 				_, err := tx.Exec(ctx, `UPDATE routine_reports SET round_id = $3 WHERE workspace_id = $1 AND token = $2`, ws, token, first)
 				return err
+			}
+		}
+		// Two reports in the same instant are still two. The routines are
+		// locked, so a free moment stays free.
+		for taken := true; taken; {
+			if err := tx.QueryRow(ctx, `SELECT EXISTS (SELECT 1 FROM routine_rounds WHERE routine_id = ANY($1) AND occurs_at = $2)`, routineIDs, at).Scan(&taken); err != nil {
+				return err
+			}
+			if taken {
+				at = at.Add(time.Microsecond)
 			}
 		}
 		for _, id := range routineIDs {
@@ -485,7 +501,7 @@ func (r *RoutineRepository) Report(ctx context.Context, ws int, userID, staffID 
 		}
 		return nil
 	})
-	return ids, err
+	return ids, joined, err
 }
 
 // OneTap is what a report says when an emergency button was tapped.

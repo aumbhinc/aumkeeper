@@ -537,8 +537,11 @@ func (h *RoutinesHandler) round(w http.ResponseWriter, r *http.Request, acct dom
 		return
 	}
 	now := h.Service.Now(r.Context())
-	v := render.RoundView{Card: roundCard(x, now), Report: x.Report, Emergency: x.Report != "" && slices.Contains(routines.Emergencies, x.Event), Qualified: x.Qualified, Basis: basisLabel(x.Basis), Steps: x.Steps, Approval: x.Approval, Error: problem,
+	v := render.RoundView{Card: roundCard(x, now), Report: x.Report, Emergency: x.Emergency(), Qualified: x.Qualified, Basis: basisLabel(x.Basis), Steps: x.Steps, Approval: x.Approval, Error: problem,
 		Open: h.Service.CanRecord(x), Missed: x.Status == domain.RoundMissed}
+	if x.Report != "" && r.URL.Query().Get("joined") == "1" {
+		v.Joined = x.OccursAt.In(now.Location()).Format("3:04 PM")
+	}
 	if v.Open {
 		repairs, err := h.Service.OpenRepairs(r.Context(), x)
 		if err != nil {
@@ -674,13 +677,17 @@ func (h *RoutinesHandler) check(w http.ResponseWriter, r *http.Request, acct dom
 }
 
 func (h *RoutinesHandler) reportEvent(w http.ResponseWriter, r *http.Request, acct domain.Account) {
-	id, err := h.Service.Report(r.Context(), acct, r.PostFormValue("event"), r.PostFormValue("what"), r.PostFormValue("token"))
+	id, joined, err := h.Service.Report(r.Context(), acct, r.PostFormValue("event"), r.PostFormValue("what"), r.PostFormValue("token"))
 	if err != nil {
 		h.toMyDay(w, r, err)
 		return
 	}
 	if id != 0 { // straight to the steps
-		http.Redirect(w, r, "/rounds/"+strconv.Itoa(id), http.StatusSeeOther)
+		to := "/rounds/" + strconv.Itoa(id)
+		if joined {
+			to += "?joined=1"
+		}
+		http.Redirect(w, r, to, http.StatusSeeOther)
 		return
 	}
 	http.Redirect(w, r, "/myday?msg=reported#rounds", http.StatusSeeOther)
