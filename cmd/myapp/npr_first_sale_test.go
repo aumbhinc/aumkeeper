@@ -201,7 +201,10 @@ func TestNepalFirstSale(t *testing.T) {
 		}
 	}
 	now := time.Now()
-	profit, err := repository.NewDashboardRepository(repository.New(pool)).Profit(ctx, ws, now.AddDate(0, 0, -2), now.AddDate(0, 0, 2))
+	reports := repository.NewDashboardRepository(repository.New(pool)).(interface {
+		Profit(ctx context.Context, ws int, from, to time.Time) (repository.ProfitSnapshot, error)
+	})
+	profit, err := reports.Profit(ctx, ws, now.AddDate(0, 0, -2), now.AddDate(0, 0, 2))
 	if gross, known := profit.GrossProfit(); err != nil || !known || profit.RevenueCents != 400000 || profit.KnownCostCents != 240000 || gross != 160000 {
 		t.Errorf("profit: %+v, %v", profit, err)
 	}
