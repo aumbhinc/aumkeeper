@@ -14,6 +14,10 @@ const (
 	// to answer. The Stripe client's own timeout applies to each call, and
 	// checkout makes up to four.
 	stripeBudget = 8 * time.Second
+	// On shutdown, requests get requestDrain to finish and then the email
+	// being sent gets emailDrain. fly.toml's kill_timeout outlasts both.
+	requestDrain = 10 * time.Second
+	emailDrain   = 15 * time.Second
 )
 
 // withDeadline cancels the request's context after d, so a hung dependency

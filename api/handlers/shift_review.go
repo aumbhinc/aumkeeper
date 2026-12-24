@@ -224,6 +224,23 @@ func (h *ShiftReviewHandler) save(w http.ResponseWriter, r *http.Request, acct d
 		fail(http.StatusBadRequest, err.Error())
 		return
 	}
+	// The form shows no offset, so on the night clocks go back 1:30 AM can
+	// mean either of two times. The stored punches say which (#1512).
+	// CorrectShift refuses the change if they moved since the form opened.
+	stored, _, err := repository.ShiftForReview(r.Context(), h.DB, workspaceID(r), id)
+	if errors.Is(err, repository.ErrNotFound) {
+		http.NotFound(w, r)
+		return
+	}
+	if err != nil {
+		log.Println("❌ Shift load error:", err)
+		fail(http.StatusInternalServerError, "The shift could not be saved. Please try again.")
+		return
+	}
+	in = matchPunch(in, stored.ClockIn, loc)
+	if out != nil {
+		*out = matchClockOut(in, *out, stored.ClockOut, loc)
+	}
 	// Leaving clock-out empty keeps an open shift open; the form only
 	// offers that for a shift still in progress.
 	if err := services.ValidateShift(in, out, out == nil, form.Reason, h.Now()); err != nil {
@@ -276,6 +293,54 @@ func parseShiftTimes(inValue, outValue string, loc *time.Location) (time.Time, *
 		return time.Time{}, nil, services.ShiftInputError("Enter the clock-out date and time.")
 	}
 	return in, &out, nil
+}
+
+// matchPunch settles what a submitted time means next to the stored punch it
+// replaces. A field left as the form showed it keeps the stored time, seconds
+// included. When clocks go back, an hour happens twice: a time changed within
+// that hour stays on the stored punch's side of the change. When the stored
+// punch was outside it, nothing says which of the two times was meant, so the
+// submitted one is used as it was read (the pay question is open on #1512).
+func matchPunch(submitted, stored time.Time, loc *time.Location) time.Time {
+	if stored.In(loc).Format(formTime) == submitted.In(loc).Format(formTime) {
+		return stored
+	}
+	if !happensTwice(stored, loc) {
+		return submitted
+	}
+	return onSideOf(submitted, stored, loc)
+}
+
+// onSideOf returns the submitted wall-clock time in the UTC offset in force
+// at ref, or submitted itself when that is a different wall-clock time.
+func onSideOf(submitted, ref time.Time, loc *time.Location) time.Time {
+	_, submittedOffset := submitted.In(loc).Zone()
+	_, refOffset := ref.In(loc).Zone()
+	other := submitted.Add(time.Duration(submittedOffset-refOffset) * time.Second)
+	if other.In(loc).Format(formTime) == submitted.In(loc).Format(formTime) {
+		return other
+	}
+	return submitted
+}
+
+// happensTwice reports whether t's wall-clock time comes round again, because
+// clocks go back within hours of it.
+func happensTwice(t time.Time, loc *time.Location) bool {
+	return !onSideOf(t, t.Add(-6*time.Hour), loc).Equal(t) || !onSideOf(t, t.Add(6*time.Hour), loc).Equal(t)
+}
+
+// matchClockOut settles a submitted clock-out. A shift still open has no
+// stored one, so a repeated time that would come before the clock-in is the
+// second of the two, the one after the change.
+func matchClockOut(in, submitted time.Time, stored *time.Time, loc *time.Location) time.Time {
+	if stored != nil {
+		return matchPunch(submitted, *stored, loc)
+	}
+	if submitted.After(in) {
+		return submitted
+	}
+	// Six hours on, the change is over; its offset gives the second time.
+	return onSideOf(submitted, submitted.Add(6*time.Hour), loc)
 }
 
 func (h *ShiftReviewHandler) addForm(w http.ResponseWriter, r *http.Request, loc *time.Location, v render.ShiftEditView, status int) {
