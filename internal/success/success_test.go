@@ -96,7 +96,7 @@ func TestObstacles(t *testing.T) {
 	s := base()
 	s.FirstProductAt, s.FirstPublishedAt, s.PublishedCount, s.StoreEnabled = ago(time.Minute), ago(time.Minute), 2, true
 	c := Classify(s, now)
-	if !strings.Contains(c.Obstacle, "nobody can order or ask") || !strings.Contains(c.Next, "quote requests") {
+	if !strings.Contains(c.Obstacle, "nobody can order or ask") || !strings.Contains(c.Next, "Ask for a quote") {
 		t.Fatalf("service business with nothing orderable: %q / %q", c.Obstacle, c.Next)
 	}
 
