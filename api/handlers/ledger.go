@@ -66,6 +66,9 @@ func (h *LedgerHandler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		if h.Ledger != nil {
 			form.Date = h.Ledger.Today(r.Context()).Format(time.DateOnly)
 		}
+		if r.URL.Query().Get("add") == "food" {
+			form.Category = domain.FoodCategory
+		}
 		h.page(w, r, status, from, to, errMsg, form, nil)
 	case r.URL.Path == "/ledger" && r.Method == http.MethodPost:
 		h.add(w, r)
@@ -129,6 +132,10 @@ func (h *LedgerHandler) page(w http.ResponseWriter, r *http.Request, status int,
 	h.booksPanel(r, v)
 
 	var err error
+	if v.SellsFood, err = h.Ledger.SellsFood(r.Context(), ws); err != nil {
+		log.Println("❌ Ledger food error:", err) // only a shortcut is missing
+	}
+	v.AddFood = (r.URL.Query().Get("add") == "food" || r.PostFormValue("food") == "1") && v.Form.Kind == domain.LedgerExpense && v.Form.Category == domain.FoodCategory
 	if v.IncomeCategories, v.ExpenseCategories, err = h.Ledger.Categories(r.Context(), ws); err != nil {
 		log.Println("❌ Ledger categories error:", err)
 		v.Unavailable = true
