@@ -359,7 +359,7 @@ func TestSupportCasesFollowMerge(t *testing.T) {
 // own data export) reads case notes, so no customer page, document, statement
 // or email can show them.
 func TestSupportNotesStayPrivate(t *testing.T) {
-	allowed := map[string]bool{"support_repo.go": true, "workspace_data_repo.go": true}
+	allowed := map[string]bool{"support_repo.go": true, "workspace_data_export.go": true}
 	roots := []string{"../../internal", "../../api", "../../cmd"}
 	for _, root := range roots {
 		_ = filepath.Walk(root, func(path string, info os.FileInfo, err error) error {
