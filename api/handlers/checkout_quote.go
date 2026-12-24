@@ -27,6 +27,10 @@ type checkoutQuote struct {
 
 var errCheckoutQuote = errors.New("invalid or expired checkout quote")
 
+// errCheckoutExpired is a quote this store signed that is past its time. It
+// can't place an order, but it still names the one it may have placed.
+var errCheckoutExpired = errors.New("expired checkout quote")
+
 func signCheckoutQuote(key []byte, q checkoutQuote, now time.Time) (string, error) {
 	if len(key) < 32 || q.WorkspaceID <= 0 || q.Slug == "" || len(q.Items) == 0 || len(q.Items) > 50 || q.Total < 0 {
 		return "", errCheckoutQuote
@@ -78,8 +82,11 @@ func verifyCheckoutQuote(key []byte, signed string, workspaceID int, slug string
 	}
 	mac := hmac.New(sha256.New, key)
 	mac.Write(raw)
-	if !hmac.Equal(sig, mac.Sum(nil)) || json.Unmarshal(raw, &q) != nil || q.WorkspaceID != workspaceID || q.Slug != slug || q.Expires <= now.Unix() {
+	if !hmac.Equal(sig, mac.Sum(nil)) || json.Unmarshal(raw, &q) != nil || q.WorkspaceID != workspaceID || q.Slug != slug {
 		return checkoutQuote{}, errCheckoutQuote
+	}
+	if q.Expires <= now.Unix() {
+		return q, errCheckoutExpired
 	}
 	return q, nil
 }

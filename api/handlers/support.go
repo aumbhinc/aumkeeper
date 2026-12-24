@@ -151,7 +151,7 @@ func supportRow(c domain.SupportCase, today time.Time) render.SupportRow {
 		Kind: c.Kind, KindLabel: supportKindLabels[c.Kind], Subject: c.Subject, Details: c.Details,
 		Status: c.Status, StatusLabel: supportStatusLabels[c.Status], Assignee: c.AssigneeName,
 		Resolution: c.Resolution, ResolvedBy: c.ResolvedByName, Reopened: c.ReopenedCount,
-		OpenedOn: c.CreatedAt.Format("Jan 2, 2006"), OpenedBy: c.OpenedByName,
+		OpenedOn: c.CreatedAt.In(today.Location()).Format("Jan 2, 2006"), OpenedBy: c.OpenedByName,
 		Resolved: c.Status == domain.SupportResolved, Waiting: c.Status == domain.SupportWaiting,
 		Open: c.IsOpen(),
 	}
@@ -160,13 +160,19 @@ func supportRow(c domain.SupportCase, today time.Time) render.SupportRow {
 		row.Overdue = row.Open && c.Due.Format("2006-01-02") < today.Format("2006-01-02")
 	}
 	if c.ResolvedAt != nil {
-		row.ResolvedOn = c.ResolvedAt.Format("Jan 2, 2006")
+		row.ResolvedOn = c.ResolvedAt.In(today.Location()).Format("Jan 2, 2006")
 	}
 	return row
 }
 
 func supportToday(r *http.Request) time.Time {
-	return time.Now().In(config.BusinessLocation(r.Context(), time.UTC))
+	return time.Now().In(businessLocation(r))
+}
+
+// businessLocation is the signed-in business's time zone. The server runs
+// in UTC, so a stored time is moved to it before it is shown (#1451).
+func businessLocation(r *http.Request) *time.Location {
+	return config.BusinessLocation(r.Context(), time.UTC)
 }
 
 func (h *SupportHandler) page(r *http.Request, title string, v render.SupportView) *render.RenderData {

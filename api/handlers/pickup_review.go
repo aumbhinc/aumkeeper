@@ -1,6 +1,7 @@
 package handlers
 
 import (
+	"aumkeeper/internal/currency"
 	"fmt"
 	"log"
 	"net/http"
@@ -51,7 +52,7 @@ func (h *PickupReviewHandler) ServeHTTP(w http.ResponseWriter, r *http.Request) 
 	loc := config.BusinessLocation(r.Context(), h.loc)
 	view.Truncated = truncated
 	for _, d := range found {
-		problem, next := describePickupDiscrepancy(d)
+		problem, next := describePickupDiscrepancy(d, businessCurrency(r))
 		view.Rows = append(view.Rows, render.PickupReviewRow{
 			OrderID: d.OrderID, InvoiceID: d.InvoiceID, Code: domain.Order{Number: d.Number}.Code(),
 			Placed: d.PlacedAt.In(loc).Format("Jan 2, 3:04 PM MST"), Problem: problem, Next: next,
@@ -62,7 +63,7 @@ func (h *PickupReviewHandler) ServeHTTP(w http.ResponseWriter, r *http.Request) 
 
 // describePickupDiscrepancy says in plain words what disagrees and what a
 // person should look at. It never suggests an automatic fix.
-func describePickupDiscrepancy(d repository.PickupDiscrepancy) (problem, next string) {
+func describePickupDiscrepancy(d repository.PickupDiscrepancy, money currency.Currency) (problem, next string) {
 	item := d.Detail
 	if item == "" {
 		item = "an item"
@@ -75,17 +76,17 @@ func describePickupDiscrepancy(d repository.PickupDiscrepancy) (problem, next st
 	case repository.DiscrepancyStockReturnedTwice:
 		return fmt.Sprintf("This order is cancelled and the stock for %s came back more than once.", item), "Check the product's stock history, and count the shelf."
 	case repository.DiscrepancyNoPaymentRecord:
-		return fmt.Sprintf("Handed over with no invoice, payment or unpaid-handoff record (order total %s).", render.USD(d.Amount)), "Find out if the customer paid. Record it from the order, or note it as unpaid."
+		return fmt.Sprintf("Handed over with no invoice, payment or unpaid-handoff record (order total %s).", money.Format(d.Amount)), "Find out if the customer paid. Record it from the order, or note it as unpaid."
 	case repository.DiscrepancyUnpaidNotInvoiced:
-		problem = fmt.Sprintf("Handed over unpaid (%s owed) with no invoice, so the sale and the amount owed are not in your books.", render.USD(d.Amount))
+		problem = fmt.Sprintf("Handed over unpaid (%s owed) with no invoice, so the sale and the amount owed are not in your books.", money.Format(d.Amount))
 		if d.Detail == "void" {
 			return problem, "Its invoice was voided before the handoff and an order can't have a second one. Ask your bookkeeper how to record it."
 		}
 		return problem, "Open the order and create its invoice."
 	case repository.DiscrepancyBalanceAfterHandoff:
-		return fmt.Sprintf("Handed over, but the invoice still shows %s owed and no unpaid handoff was recorded.", render.USD(d.Amount)), "Open the invoice and record the payment if it was received."
+		return fmt.Sprintf("Handed over, but the invoice still shows %s owed and no unpaid handoff was recorded.", money.Format(d.Amount)), "Open the invoice and record the payment if it was received."
 	case repository.DiscrepancyPaidButCancelled:
-		return fmt.Sprintf("This order is cancelled but its invoice has %s paid against it.", render.USD(d.Amount)), "Decide whether the customer needs a refund, then fix the invoice."
+		return fmt.Sprintf("This order is cancelled but its invoice has %s paid against it.", money.Format(d.Amount)), "Decide whether the customer needs a refund, then fix the invoice."
 	case repository.DiscrepancyStageMismatch:
 		return fmt.Sprintf("The order's status and its pickup stage (%s) disagree.", d.Detail), "Open the order and check what happened to it."
 	}

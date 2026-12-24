@@ -43,7 +43,8 @@ type TaskRepository interface {
 	Get(ctx context.Context, workspaceID, id int) (domain.Task, error)
 	// Delete removes a task; ErrNotFound if it is not in the workspace.
 	Delete(ctx context.Context, workspaceID, id int) error
-	// Check approves submitted work (done) or sends it back (in progress,
+	// Check approves submitted work (done, dated when it was handed in, so
+	// a late check does not make the work late) or sends it back (in progress,
 	// with note). ErrNotFound; ErrTaskClosed if it isn't waiting.
 	Check(ctx context.Context, workspaceID, id int, approve bool, note string, by int, at time.Time) error
 	// IssuesFor groups the requested tasks' issues by parent task ID.
@@ -58,7 +59,8 @@ type TaskRepository interface {
 	Update(ctx context.Context, t domain.Task) error
 	// SpawnNext creates the next occurrence of a finished or cancelled
 	// repeating task, due on due, at most once per task. It returns the
-	// new task's ID, or 0 if there was nothing to create.
+	// new task's ID, or 0 if there was nothing to create. The new task is
+	// unassigned if the person is no longer active.
 	SpawnNext(ctx context.Context, workspaceID, id int, due time.Time) (int, error)
 	// CommentsFor groups the requested tasks' comments by task, oldest first.
 	CommentsFor(ctx context.Context, workspaceID int, taskIDs []int) (map[int][]domain.TaskComment, error)
@@ -253,7 +255,7 @@ func (r *taskRepository) Check(ctx context.Context, workspaceID, id int, approve
 	tag, err := r.repos.DB.Exec(ctx, `
 		UPDATE tasks
 		SET status = CASE WHEN $3 THEN 'done' ELSE 'in_progress' END,
-		    completed_at = CASE WHEN $3 THEN $6::timestamptz END,
+		    completed_at = CASE WHEN $3 THEN COALESCE(submitted_at, $6::timestamptz) END,
 		    submitted_at = NULL,
 		    checked_by = $5, checked_at = $6,
 		    check_note = CASE WHEN $3 THEN '' ELSE $4 END,
