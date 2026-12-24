@@ -218,7 +218,7 @@ func TestSwanLakeJourney(t *testing.T) {
 		t.Fatalf("online order: %d %.600s", placed.Code, placed.Body.String())
 	}
 	online := number(`SELECT max(id) FROM orders WHERE workspace_id = $1`)
-	says("the kitchen's list", owner.page(handlers.PickupQueuePath), "Chicken Meal", "Guest")
+	says("the kitchen's list", owner.page(handlers.PickupQueuePath), "2 × Chicken Meal (2 pc)", "1 × Cola", "Guest")
 	at := handlers.PickupQueuePath + "/" + strconv.FormatInt(online, 10)
 	due := number(`SELECT (total * 100)::bigint FROM orders WHERE workspace_id = $1 AND id = $2`, online)
 	for n, form := range []url.Values{{"action": {"accept"}, "estimate": {"15"}}, {"action": {"prepare"}}, {"action": {"ready"}},
