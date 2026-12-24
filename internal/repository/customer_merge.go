@@ -80,7 +80,9 @@ const mergeCustomerColumns = `
 	 WHERE o.customer_id = c.id AND o.workspace_id = c.workspace_id AND i.status <> 'void')::int,
 	(SELECT COUNT(*) FROM customer_documents d WHERE d.customer_id = c.id AND d.workspace_id = c.workspace_id)::int,
 	(SELECT COUNT(*) FROM customer_document_requests r WHERE r.customer_id = c.id AND r.workspace_id = c.workspace_id)::int,
-	(SELECT COALESCE(ROUND(SUM(o.total) * 100), 0) FROM orders o WHERE o.customer_id = c.id AND o.workspace_id = c.workspace_id AND o.status <> 'cancelled')::bigint,
+	(SELECT COALESCE(ROUND(SUM(o.total) * 100), 0) FROM orders o WHERE o.customer_id = c.id AND o.workspace_id = c.workspace_id AND o.status <> 'cancelled')::bigint
+	- (SELECT COALESCE(SUM(sr.net_cents + sr.tax_cents), 0) FROM sale_reversals sr JOIN orders o ON o.id = sr.order_id
+	   WHERE o.customer_id = c.id AND o.workspace_id = c.workspace_id AND o.status <> 'cancelled')::bigint,
 	(SELECT COALESCE(ROUND(SUM(GREATEST(i.amount - i.amount_paid, 0)) * 100), 0) FROM invoices i JOIN orders o ON o.id = i.order_id
 	 WHERE o.customer_id = c.id AND o.workspace_id = c.workspace_id AND i.status <> 'void')::bigint,
 	EXISTS (SELECT 1 FROM customer_photos p WHERE p.customer_id = c.id),
@@ -244,6 +246,11 @@ func MergeCustomers(ctx context.Context, pool *pgxpool.Pool, workspaceID, keepID
 	}
 	defer tx.Rollback(ctx)
 
+	// Sales lock the workspace first. Rows written below point at it, so take
+	// it before the customers, or this and a sale can each wait for the other (#1544).
+	if _, err := tx.Exec(ctx, `SELECT 1 FROM workspaces WHERE id = $1 FOR KEY SHARE`, workspaceID); err != nil {
+		return res, fmt.Errorf("lock workspace: %w", err)
+	}
 	p, err := previewMerge(ctx, tx, workspaceID, keepID, dropID, true)
 	if errors.Is(err, ErrNotFound) {
 		var kept int

@@ -55,6 +55,39 @@ func TestBusinessPlanGenerator(t *testing.T) {
 	}
 }
 
+// #466: the plan shows a worst and a best case beside the visitor's own
+// numbers, which match the figures at the top of the page.
+func TestBusinessPlanCases(t *testing.T) {
+	form := url.Values{"idea": {"Coffee cart"}, "capital": {"25000"}, "startup": {"15000"}, "revenue": {"12000"}, "fixed": {"4000"}, "margin": {"45"}}
+	code, body := postPlan(t, form)
+	if code != 200 {
+		t.Fatalf("status %d", code)
+	}
+	for _, want := range []string{
+		`<th scope="col">Worst case</th><th scope="col">Your numbers</th><th scope="col">Best case</th>`,
+		`<th scope="row">Monthly sales</th><td>$9,000</td><td>$12,000</td><td>$15,000</td>`,
+		`<th scope="row">Startup costs</th><td>$18,000</td><td>$15,000</td><td>$15,000</td>`,
+		`<th scope="row">Monthly profit</th><td>$50</td><td>$1,400</td><td>$2,750</td>`,
+		`<th scope="row">Startup costs earned back</th><td>After 10 years</td><td>Month 11</td><td>Month 6</td>`,
+		`<th scope="row">Extra money needed</th><td>None</td><td>None</td><td>None</td>`,
+		`<th scope="row">Cash after 12 months</th><td>$7,600</td><td>$26,800</td><td>$43,000</td>`,
+		"<tr><td>12</td><td>$12,000</td><td>$1,400</td><td>$26,800</td></tr>",
+	} {
+		if !strings.Contains(body, want) {
+			t.Errorf("missing %q", want)
+		}
+	}
+	form.Set("margin", "0")
+	if _, body = postPlan(t, form); !strings.Contains(body, `<td>Not at these numbers</td>`) || !strings.Contains(body, `<td class="neg">−$4,000</td>`) {
+		t.Error("a losing plan should say the costs are not earned back and show the loss in red")
+	}
+	form.Set("startup", "0")
+	form.Set("margin", "45")
+	if _, body = postPlan(t, form); !strings.Contains(body, `<td>No startup costs</td>`) {
+		t.Error("a plan without startup costs has nothing to earn back")
+	}
+}
+
 // A failed submit keeps what was typed and marks only the bad fields.
 func TestBusinessPlanKeepsInputOnError(t *testing.T) {
 	form := planForm("50")
