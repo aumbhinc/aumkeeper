@@ -573,7 +573,7 @@ kbd{font:600 12px/1 ui-monospace,SFMono-Regular,Menlo,monospace;padding:3px 6px;
   </form>
 
   <div class="bar">
-    <button type="button" class="info" id="barInfo" aria-label="View cart"><span class="n" id="barCount">Cart is empty</span><span class="v num" id="barTotal">$0.00</span></button>
+    <button type="button" class="info" id="barInfo" aria-label="View cart"><span class="n" id="barCount">Cart is empty</span><span class="v num" id="barTotal">{{ currency 0.0 }}</span></button>
     <button type="button" class="primary" id="barCharge">Charge</button>
   </div>
   {{ end }}
