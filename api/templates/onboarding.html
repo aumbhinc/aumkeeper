@@ -79,6 +79,28 @@
                     {{ with index $errs "teamSize" }}<span class="field-error">{{ . }}</span>{{ end }}
                 </fieldset>
 
+                {{ if .Auth.Countries }}
+                <div class="field full{{ if index $errs "country" }} has-error{{ end }}">
+                    <label for="country">Country and currency</label>
+                    <select id="country" name="country" autocomplete="off"{{ if index $errs "country" }} aria-invalid="true" aria-describedby="country-error"{{ end }}>
+                        {{ range .Auth.Countries }}<option value="{{ .Code }}" data-zones="{{ .Zones }}" data-region="{{ .RegionName }}"{{ if eq .Code (or $f.Country "US") }} selected{{ end }}>{{ .Name }}: {{ .Money }}</option>
+                        {{ end }}
+                    </select>
+                    {{ with index $errs "country" }}<span class="field-error" id="country-error">{{ . }}</span>{{ end }}
+                </div>
+
+                <div class="field full{{ if index $errs "state" }} has-error{{ end }}">
+                    <label for="state"><span data-region-name>State or province</span> <span class="opt">(optional)</span></label>
+                    <select id="state" name="state" autocomplete="address-level1">
+                        <option value="">Choose one</option>
+                        {{ range .Auth.Countries }}<optgroup label="{{ .Name }}" data-country="{{ .Code }}">
+                        {{ range .Regions }}<option value="{{ . }}"{{ if eq . $f.State }} selected{{ end }}>{{ . }}</option>
+                        {{ end }}</optgroup>
+                        {{ end }}
+                    </select>
+                    {{ with index $errs "state" }}<span class="field-error">{{ . }}</span>{{ end }}
+                </div>
+                {{ else }}
                 <div class="field full{{ if index $errs "state" }} has-error{{ end }}">
                     <label for="state">State <span class="opt">(optional)</span></label>
                     <select id="state" name="state" autocomplete="address-level1">
@@ -89,6 +111,7 @@
                     </select>
                     {{ with index $errs "state" }}<span class="field-error">{{ . }}</span>{{ end }}
                 </div>
+                {{ end }}
 
                 <div class="field full{{ if index $errs "timeZone" }} has-error{{ end }}">
                     <label for="timeZone">Time zone</label>
@@ -137,6 +160,37 @@
   if (zone && !zone.hasAttribute("data-posted") && !zone.value && here.includes("/")) {
     if (![...zone.options].some(o => o.value === here)) zone.add(new Option(here, here));
     zone.value = here;
+  }
+  // Suggest the country the device is in, and show only the chosen
+  // country's regions and time zone. Without scripts every choice is listed.
+  const country = form.querySelector("#country"), region = form.querySelector("#state");
+  if (country && region) {
+    const zones = o => (o.dataset.zones || "").split(" ").filter(Boolean);
+    const groups = [...region.querySelectorAll("optgroup")];
+    const show = () => {
+      const o = country.selectedOptions[0], kept = region.value;
+      form.querySelector("[data-region-name]").textContent = o.dataset.region;
+      groups.forEach(g => { g.dataset.country === o.value ? region.append(g) : g.remove(); });
+      region.value = kept;
+      if (region.selectedIndex < 0) region.value = "";
+    };
+    if (!zone.hasAttribute("data-posted")) {
+      const local = [...country.options].find(o => zones(o).includes(here));
+      if (local) {
+        country.value = local.value;
+        zone.value = zones(local)[0];
+        if (zone.value !== here) [...zone.options].filter(o => o.value === here).forEach(o => o.remove()); // its older name
+      }
+    }
+    show();
+    let before = country.selectedOptions[0];
+    country.addEventListener("change", () => {
+      const now = country.selectedOptions[0];
+      if (zones(now).length) zone.value = zones(now)[0];
+      else if (zones(before).includes(zone.value)) zone.value = "";
+      before = now;
+      show();
+    });
   }
   // Start where the answer is needed: the first problem, else the first empty field.
   const target = form.querySelector('[aria-invalid="true"]') || [...form.querySelectorAll("#fullName,#businessName")].find(i => !i.value);

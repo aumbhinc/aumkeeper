@@ -33,6 +33,8 @@ type BooksLocker interface {
 	Close(ctx context.Context, workspaceID, userID int, through time.Time) error
 	Reopen(ctx context.Context, workspaceID, userID int, through time.Time, reason string) error
 	History(ctx context.Context, workspaceID, limit int) ([]accounting.LockEvent, error)
+	// TrialBalance reads the books at the end of a day (#585).
+	TrialBalance(ctx context.Context, workspaceID, userID int, asOf time.Time) (accounting.TrialBalance, error)
 }
 
 // WithBooks adds the close-the-books actions.
@@ -71,6 +73,8 @@ func (h *LedgerHandler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		h.add(w, r)
 	case (r.URL.Path == "/ledger/close-books" || r.URL.Path == "/ledger/reopen-books") && r.Method == http.MethodPost:
 		h.changeLock(w, r)
+	case r.URL.Path == TrialBalancePath:
+		h.trialBalance(w, r)
 	case strings.HasPrefix(r.URL.Path, "/ledger/") && strings.HasSuffix(r.URL.Path, "/delete") && r.Method == http.MethodPost:
 		h.delete(w, r)
 	case r.URL.Path == "/ledger" || r.URL.Path == "/ledger/close-books" || r.URL.Path == "/ledger/reopen-books" || strings.HasSuffix(r.URL.Path, "/delete"):

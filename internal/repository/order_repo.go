@@ -7,6 +7,7 @@ import (
 	"sort"
 	"time"
 
+	"aumkeeper/internal/accounting"
 	"aumkeeper/internal/currency"
 	"aumkeeper/internal/domain"
 
@@ -69,6 +70,25 @@ func (e *ErrSaleDateNotToday) Error() string {
 	return fmt.Sprintf("a charged sale must be dated %s, not %s", e.Today.Format(time.DateOnly), e.Got.Format(time.DateOnly))
 }
 
+// OrderPage asks for the newest Limit orders numbered below Before (0 for
+// the newest of all).
+type OrderPage struct {
+	Before, Limit int
+	PickupOnly    bool // only open online pickup orders
+	// OpenLimit adds up to this many older open orders to the first page, so
+	// work still to do is seen without paging back to it.
+	OpenLimit int
+	// Include adds the workspace's order with this ID, however old it is.
+	Include int
+}
+
+// OrderPageResult is a page of orders. Older is the Before of the next page,
+// or 0 when there are no older orders.
+type OrderPageResult struct {
+	Orders []domain.Order
+	Older  int
+}
+
 type OrderRepository interface {
 	ReverseSale(context.Context, int, int, domain.User, domain.SaleReversal) (domain.SaleReversal, error)
 
@@ -98,7 +118,8 @@ type OrderRepository interface {
 	// List returns a workspace's most recent orders (newest first), with
 	// customer names and items.
 	List(ctx context.Context, workspaceID, limit int) ([]domain.Order, error)
-	ListOpenPickup(ctx context.Context, workspaceID, limit int) ([]domain.Order, error)
+	// Page returns one page of a workspace's orders, newest first (#1488).
+	Page(ctx context.Context, workspaceID int, q OrderPage) (OrderPageResult, error)
 
 	// SetStatus moves an open order to fulfilled or cancelled. Cancelling
 	// puts its quantities back into stock. ErrNotFound for an unknown
@@ -137,6 +158,12 @@ func (r *orderRepository) Create(ctx context.Context, o domain.Order) (domain.Or
 	}
 	defer tx.Rollback(ctx)
 	if o, err = createOrder(ctx, tx, o); err != nil {
+		return domain.Order{}, err
+	}
+	// An order to be paid later posts no journal yet, so the books don't see
+	// it, but sales reports count it on its date (#1490). Checked last: a
+	// repeated submit still finds its order, and the workspace is locked first.
+	if err := accounting.CheckPeriod(ctx, tx, int64(o.WorkspaceID), o.OrderDate); err != nil {
 		return domain.Order{}, err
 	}
 	if err := tx.Commit(ctx); err != nil {
@@ -670,14 +697,58 @@ func (r *orderRepository) SaleTax(ctx context.Context, workspaceID int) (domain.
 }
 
 func (r *orderRepository) List(ctx context.Context, workspaceID, limit int) ([]domain.Order, error) {
-	return r.list(ctx, workspaceID, limit, false)
+	page, err := r.Page(ctx, workspaceID, OrderPage{Limit: limit})
+	return page.Orders, err
 }
 
-func (r *orderRepository) ListOpenPickup(ctx context.Context, workspaceID, limit int) ([]domain.Order, error) {
-	return r.list(ctx, workspaceID, limit, true)
+func (r *orderRepository) Page(ctx context.Context, workspaceID int, q OrderPage) (OrderPageResult, error) {
+	var page OrderPageResult
+	// One more than the page holds tells whether there are older orders.
+	rows, err := r.repos.DB.Query(ctx, `
+		SELECT id, number FROM orders
+		WHERE workspace_id = $1 AND ($2 = 0 OR number < $2)
+		  AND (NOT $4 OR (channel = $5 AND status = $6))
+		ORDER BY number DESC LIMIT $3 + 1`,
+		workspaceID, q.Before, q.Limit, q.PickupOnly, domain.OrderChannelOnlinePickup, domain.OrderStatusOpen)
+	if err != nil {
+		return page, fmt.Errorf("page orders: %w", err)
+	}
+	ids := []int{}
+	var id, number, last int
+	_, err = pgx.ForEachRow(rows, []any{&id, &number}, func() error {
+		if len(ids) == q.Limit {
+			page.Older = last
+			return nil
+		}
+		ids, last = append(ids, id), number
+		return nil
+	})
+	if err != nil {
+		return page, fmt.Errorf("page orders: %w", err)
+	}
+	if page.Older > 0 && q.Before == 0 && !q.PickupOnly && q.OpenLimit > 0 {
+		rows, err := r.repos.DB.Query(ctx, `
+			SELECT id FROM orders WHERE workspace_id = $1 AND status = $2 AND number < $3
+			ORDER BY number DESC LIMIT $4`, workspaceID, domain.OrderStatusOpen, page.Older, q.OpenLimit)
+		if err != nil {
+			return page, fmt.Errorf("older open orders: %w", err)
+		}
+		open, err := pgx.CollectRows(rows, pgx.RowTo[int])
+		if err != nil {
+			return page, fmt.Errorf("older open orders: %w", err)
+		}
+		ids = append(ids, open...)
+	}
+	if q.Include > 0 {
+		ids = append(ids, q.Include) // the workspace is checked in listIDs
+	}
+	page.Orders, err = r.listIDs(ctx, workspaceID, ids)
+	return page, err
 }
 
-func (r *orderRepository) list(ctx context.Context, workspaceID, limit int, pickupOnly bool) ([]domain.Order, error) {
+// listIDs reads the workspace's orders among ids, newest first, with
+// customer names, invoices and items.
+func (r *orderRepository) listIDs(ctx context.Context, workspaceID int, want []int) ([]domain.Order, error) {
 	rows, err := r.repos.DB.Query(ctx, `
 		SELECT o.id, o.workspace_id, o.number, o.customer_id,
 		       COALESCE(NULLIF(TRIM(c.first_name || ' ' || c.last_name), ''), c.company),
@@ -688,9 +759,8 @@ func (r *orderRepository) list(ctx context.Context, workspaceID, limit int, pick
 		JOIN workspaces w ON w.id = o.workspace_id
 		JOIN customers c ON c.id = o.customer_id
 		LEFT JOIN invoices i ON i.order_id = o.id
-		WHERE o.workspace_id = $1 AND (NOT $3 OR (o.channel = $4 AND o.status = $5))
-		ORDER BY o.number DESC
-		LIMIT $2`, workspaceID, limit, pickupOnly, domain.OrderChannelOnlinePickup, domain.OrderStatusOpen)
+		WHERE o.workspace_id = $1 AND o.id = ANY($2)
+		ORDER BY o.number DESC`, workspaceID, want)
 	if err != nil {
 		return nil, fmt.Errorf("list orders: %w", err)
 	}

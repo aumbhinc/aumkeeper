@@ -162,6 +162,13 @@ func TestRunOnceRetriesAndReady(t *testing.T) {
 	if n, _ := s.RunOnce(context.Background()); n != 1 {
 		t.Fatalf("retry sent %d", n)
 	}
+	// One the mail server may have taken is not sent again.
+	store.claims, store.released, m.err = map[string]bool{}, 0, fmt.Errorf("smtp send: %w", mail.ErrUnconfirmed)
+	s.RunOnce(context.Background())
+	m.err = nil
+	if n, _ := s.RunOnce(context.Background()); n != 0 || store.released != 0 {
+		t.Fatalf("unconfirmed digest: sent again %d, released %d", n, store.released)
+	}
 	for name, bad := range map[string]*Sender{
 		"nil":      nil,
 		"mail off": {Store: store, Mail: mail.Disabled{}, BaseURL: "https://x.test"},
@@ -173,5 +180,39 @@ func TestRunOnceRetriesAndReady(t *testing.T) {
 		if n, err := bad.RunOnce(context.Background()); n != 0 || err != nil {
 			t.Errorf("%s: %d %v", name, n, err)
 		}
+	}
+}
+
+// deployMail is a send during which a deploy ends the app's context. Like the
+// real mailer it gives up when its own context has ended.
+type deployMail struct {
+	stop context.CancelFunc
+	to   *fakeMail
+}
+
+func (d deployMail) Send(ctx context.Context, m mail.Message) error {
+	d.stop()
+	if err := ctx.Err(); err != nil {
+		return err
+	}
+	return d.to.Send(ctx, m)
+}
+
+// A deploy lets the digest in hand go out and starts no other; the next run
+// sends the rest (#1514).
+func TestRunOnceDuringADeploy(t *testing.T) {
+	store := &fakeStore{claims: map[string]bool{}, due: []Workspace{busy()}, people: map[int][]Recipient{1: {
+		{UserID: 10, Email: "owner@rivera.test", Prefs: AllOn}, {UserID: 11, Email: "admin@rivera.test", Prefs: AllOn}}}}
+	m := &fakeMail{}
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	s := &Sender{Store: store, Mail: deployMail{cancel, m}, BaseURL: "https://x.test", Loc: la,
+		Now: func() time.Time { return time.Date(2026, 12, 8, 9, 0, 0, 0, la) }}
+	if n, err := s.RunOnce(ctx); err != nil || n != 1 || len(store.claims) != 1 {
+		t.Fatalf("deploy: sent %d, %v, claims %v; want the one in hand", n, err, store.claims)
+	}
+	s.Mail = m
+	if n, err := s.RunOnce(context.Background()); err != nil || n != 1 || len(m.sent) != 2 {
+		t.Fatalf("next run sent %d, %v, %d in all; want the other one", n, err, len(m.sent))
 	}
 }

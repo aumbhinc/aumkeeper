@@ -24,6 +24,8 @@ var commercePages = template.Must(template.New("commerce").Funcs(template.FuncMa
 	"price":  func(cents int64) string { return fmt.Sprintf("%d.%02d", cents/100, cents%100) },
 }).ParseFS(commerceTemplates, "commerce_pages/*.html"))
 
+var _ = template.Must(commercePages.Parse(leftOutNotice))
+
 // renderShopMessage tells a shopper what went wrong and what to do next.
 func renderShopMessage(w http.ResponseWriter, status int, title, text, link, action string) {
 	w.Header().Set("Content-Type", "text/html; charset=utf-8")

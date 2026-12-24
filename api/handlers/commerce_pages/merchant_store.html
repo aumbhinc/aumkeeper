@@ -16,6 +16,7 @@
     </header>
 
     {{ with .Notice }}<p class="commerce-notice commerce-saved" role="status">{{ . }}</p>{{ end }}
+    {{ with .LeftOut }}{{ template "left_out" . }}{{ end }}
 
     {{ if .PublishError }}<p class="commerce-notice commerce-error" role="alert">Add a public pickup address before putting the store live for orders.</p>{{ end }}
 

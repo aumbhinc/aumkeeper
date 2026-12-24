@@ -7,6 +7,7 @@ package digest
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"log"
 	"strings"
@@ -110,26 +111,45 @@ func (s *Sender) RunOnce(ctx context.Context) (int, error) {
 	}
 	sent := 0
 	for _, ws := range due {
+		if ctx.Err() != nil {
+			break // stopping: the next run takes the rest
+		}
 		people, err := s.Store.Recipients(ctx, ws.ID)
 		if err != nil {
 			log.Printf("❌ digest recipients for workspace %d: %v", ws.ID, err)
 			continue
 		}
 		for _, p := range people {
+			// Once ctx ends nothing more is claimed, and the digest already
+			// claimed is still sent or released (#1514).
+			if ctx.Err() != nil {
+				break
+			}
 			msg, ok := Compose(ws, p, s.BaseURL, today)
 			if !ok {
 				continue // nothing this person wants to hear about
 			}
-			claimed, err := s.Store.Claim(ctx, ws.ID, p.UserID, today)
+			claimCtx, cancel := mail.Finish(ctx, mail.ClaimTimeout)
+			claimed, err := s.Store.Claim(claimCtx, ws.ID, p.UserID, today)
+			cancel()
 			if err != nil {
 				return sent, fmt.Errorf("digest claim: %w", err)
 			}
 			if !claimed {
 				continue
 			}
-			if err := s.Mail.Send(ctx, msg); err != nil {
+			sendCtx, cancel := mail.Finish(ctx, mail.ScheduledSendTimeout)
+			err = s.Mail.Send(sendCtx, msg)
+			cancel()
+			if err != nil {
 				log.Printf("❌ digest for user %d in workspace %d: %v", p.UserID, ws.ID, err)
-				if rerr := s.Store.Release(ctx, ws.ID, p.UserID, today); rerr != nil {
+				if errors.Is(err, mail.ErrUnconfirmed) {
+					continue // it may have gone out: never send it twice
+				}
+				releaseCtx, cancel := mail.Finish(ctx, mail.ClaimTimeout)
+				rerr := s.Store.Release(releaseCtx, ws.ID, p.UserID, today)
+				cancel()
+				if rerr != nil {
 					log.Printf("❌ digest release: %v", rerr)
 				}
 				continue
