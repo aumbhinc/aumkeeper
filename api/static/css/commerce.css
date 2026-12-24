@@ -135,6 +135,8 @@ legend { padding: 0; font-weight: 650; }
     font-weight: 400;
 }
 .commerce-field textarea { resize: vertical; }
+/* A link to a field keeps its label in view. */
+.commerce-field input, .commerce-field select, .commerce-field textarea { scroll-margin-top: 48px; }
 .commerce-field :disabled { background: var(--commerce-bg); }
 .commerce-field .commerce-muted { font-size: .875rem; font-weight: 400; }
 .commerce-check { display: flex; align-items: center; gap: 10px; min-height: 44px; }
