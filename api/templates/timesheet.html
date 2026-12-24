@@ -122,7 +122,7 @@ tfoot td{font-weight:600;background:var(--fill);border-bottom:none}
 </div>
 <p class="note">
   Hours in decimal (7.50 = 7h 30m). Days run midnight to midnight, {{ $ts.Timezone }}; shifts that cross midnight are split.
-  Overtime is time over 40 hours in the week.{{ if $ts.AnyOpen }} Open shifts are counted up to now.{{ end }}
+  Overtime is time {{ if eq $ts.OvertimeRule "over 40 hours in a week" }}over 40 hours in the week{{ else }}{{ $ts.OvertimeRule }}{{ end }}.{{ if $ts.AnyOpen }} Open shifts are counted up to now.{{ end }}
 </p>
 </main>
 </body>

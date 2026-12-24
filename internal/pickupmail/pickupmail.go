@@ -17,6 +17,7 @@ import (
 	"time"
 	"unicode"
 
+	"aumkeeper/internal/currency"
 	"aumkeeper/internal/domain"
 	"aumkeeper/internal/mail"
 	"aumkeeper/internal/repository"
@@ -68,8 +69,6 @@ func plain(s string) string {
 	}, s)
 }
 
-func money(cents int64) string { return fmt.Sprintf("$%d.%02d", cents/100, cents%100) }
-
 // Compose writes the email, or reports that it no longer applies. statusURL
 // is the customer's private order link, known only to the request that
 // created it; later attempts point to the link recovery page instead.
@@ -77,11 +76,18 @@ func Compose(m repository.PickupMail, baseURL, statusURL string) (mail.Message, 
 	code := domain.Order{Number: m.Number}.Code()
 	base := strings.TrimRight(baseURL, "/")
 	cancelled := m.OrderStatus == domain.OrderStatusCancelled
+	money := currency.For(m.Currency).Cents
 	var lines strings.Builder
 	for _, it := range m.Lines {
 		fmt.Fprintf(&lines, "%d × %s: %s\n", it.Quantity, it.Name, money(it.TotalCents))
 	}
-	fmt.Fprintf(&lines, "Sales tax: %s\nTotal due: %s\n", money(m.TaxCents), money(m.TotalCents))
+	if m.TaxName != "" && !m.TaxIncluded {
+		fmt.Fprintf(&lines, "%s: %s\n", m.TaxName, money(m.TaxCents))
+	}
+	fmt.Fprintf(&lines, "Total due: %s\n", money(m.TotalCents))
+	if m.TaxIncluded && m.TaxCents > 0 {
+		fmt.Fprintf(&lines, "Includes %s: %s\n", currency.InlineTaxName(m.TaxName), money(m.TaxCents))
+	}
 	from := m.StoreName + " via AumKeeper"
 	track := ""
 	switch {

@@ -1,6 +1,7 @@
 package handlers
 
 import (
+	"cmp"
 	"errors"
 	"fmt"
 	"log"
@@ -11,6 +12,7 @@ import (
 	"unicode/utf8"
 
 	"aumkeeper/internal/config"
+	"aumkeeper/internal/currency"
 	"aumkeeper/internal/domain"
 	moneyc "aumkeeper/internal/money"
 	"aumkeeper/internal/render"
@@ -110,16 +112,27 @@ func parsePricingScenario(price, cost, fixed, units string) (domain.PricingScena
 	return s, s.Validate()
 }
 
-// pricingMessage is the text after "invalid pricing scenario: ".
-func pricingMessage(err error) string {
+// priceHint asks again for the price to try or test.
+func priceHint(cur currency.Currency, verb string) string {
+	unit := "dollars"
+	if cur.Code != currency.DefaultCode {
+		unit = "an amount in " + cur.Code
+	}
+	return fmt.Sprintf("Enter the price to %s as %s above %s0, such as 12.50.", verb, unit, cur.Symbol)
+}
+
+// pricingMessage is the text after "invalid pricing scenario: ", with the
+// limits it quotes in the business's currency.
+func pricingMessage(cur currency.Currency, err error) string {
 	msg := strings.TrimPrefix(err.Error(), domain.ErrInvalidPricingScenario.Error()+": ")
 	if msg == "" {
 		return "Check the numbers and try again."
 	}
-	return strings.ToUpper(msg[:1]) + msg[1:] + "."
+	return strings.ReplaceAll(strings.ToUpper(msg[:1])+msg[1:]+".", "$", cur.Symbol)
 }
 
 func (h *PricingCheckHandler) start(w http.ResponseWriter, r *http.Request, status int, errMsg string, v render.PricingCheckView) {
+	cur := businessCurrency(r)
 	loc := config.BusinessLocation(r.Context(), h.Location)
 	v.Error, v.Token = errMsg, newFormToken()
 	recent, err := repository.RecentPricingChecks(r.Context(), h.DB, workspaceID(r), 20)
@@ -132,7 +145,7 @@ func (h *PricingCheckHandler) start(w http.ResponseWriter, r *http.Request, stat
 		if label == "" {
 			label = "Pricing checks #" + strconv.Itoa(c.ID)
 		}
-		v.Recent = append(v.Recent, render.PricingCheckRow{ID: c.ID, Label: label, Price: moneyc.Cents(c.PlanPriceCents).String(),
+		v.Recent = append(v.Recent, render.PricingCheckRow{ID: c.ID, Label: label, Price: cur.Cents(c.PlanPriceCents),
 			When: c.CreatedAt.In(loc).Format("Mon, Jan 2, 3:04 PM"), Status: pricingStatus(c)})
 	}
 	h.render(w, r, status, "Pricing checks", v)
@@ -156,9 +169,16 @@ func (h *PricingCheckHandler) create(w http.ResponseWriter, r *http.Request, acc
 	f := r.PostForm
 	typed := render.PricingCheckView{Label: strings.TrimSpace(f.Get("label")), Price: f.Get("price"), UnitCost: f.Get("cost"),
 		Fixed: f.Get("fixed"), Units: f.Get("units")}
-	s, err := parsePricingScenario(typed.Price, typed.UnitCost, typed.Fixed, typed.Units)
+	price, err1 := typedMoney(r, typed.Price)
+	cost, err2 := typedMoney(r, typed.UnitCost)
+	fixed, err3 := typedMoney(r, typed.Fixed)
+	if err := cmp.Or(err1, err2, err3); err != nil {
+		h.start(w, r, http.StatusBadRequest, err.Error(), typed)
+		return
+	}
+	s, err := parsePricingScenario(price, cost, fixed, typed.Units)
 	if err != nil {
-		h.start(w, r, http.StatusBadRequest, pricingMessage(err), typed)
+		h.start(w, r, http.StatusBadRequest, pricingMessage(businessCurrency(r), err), typed)
 		return
 	}
 	if len(typed.Label) > 120 {
@@ -178,24 +198,24 @@ func (h *PricingCheckHandler) create(w http.ResponseWriter, r *http.Request, acc
 	http.Redirect(w, r, fmt.Sprintf("/pricing-checks/%d", id), http.StatusSeeOther)
 }
 
-func pricingTable(s domain.PricingScenario) (render.PricingTable, error) {
-	res, err := s.Evaluate()
+func pricingTable(cur currency.Currency, s domain.PricingScenario) (render.PricingTable, error) {
+	res, err := s.Evaluate(cur)
 	if err != nil {
 		return render.PricingTable{}, err
 	}
-	t := render.PricingTable{Price: moneyc.Cents(s.PriceCents).String(), UnitCost: moneyc.Cents(s.UnitCostCents).String(),
-		Contribution: moneyc.Cents(res.ContributionCents).String(), ContributionLoss: res.ContributionCents < 0, Explanation: res.Explanation}
+	t := render.PricingTable{Price: cur.Cents(s.PriceCents), UnitCost: cur.Cents(s.UnitCostCents),
+		Contribution: cur.Cents(res.ContributionCents), ContributionLoss: res.ContributionCents < 0, Explanation: res.Explanation}
 	switch {
 	case !res.Reachable:
 		t.BreakEven, t.NoBreakEven = "Not reachable at this price and cost", true
 	case res.BreakEvenUnits == 0:
 		t.BreakEven = "0 units (no fixed costs to cover)"
 	default:
-		t.BreakEven = fmt.Sprintf("%s units (%s in sales a month)", strconv.FormatInt(res.BreakEvenUnits, 10), moneyc.Cents(res.BreakEvenRevenueCents).String())
+		t.BreakEven = fmt.Sprintf("%s units (%s in sales a month)", strconv.FormatInt(res.BreakEvenUnits, 10), cur.Cents(res.BreakEvenRevenueCents))
 	}
 	for _, l := range res.Levels {
-		row := render.PricingLevelRow{Percent: l.Percent, Units: strconv.FormatInt(l.Units, 10), Revenue: moneyc.Cents(l.RevenueCents).String(),
-			Profit: moneyc.Cents(l.ProfitCents).String(), Loss: l.ProfitCents < 0, Covers: l.CoversBreakEven}
+		row := render.PricingLevelRow{Percent: l.Percent, Units: strconv.FormatInt(l.Units, 10), Revenue: cur.Cents(l.RevenueCents),
+			Profit: cur.Cents(l.ProfitCents), Loss: l.ProfitCents < 0, Covers: l.CoversBreakEven}
 		switch {
 		case !res.Reachable:
 			row.Verdict = "Cannot break even"
@@ -210,6 +230,7 @@ func pricingTable(s domain.PricingScenario) (render.PricingTable, error) {
 }
 
 func (h *PricingCheckHandler) detail(w http.ResponseWriter, r *http.Request, id, status int, errMsg string) {
+	cur := businessCurrency(r)
 	loc := config.BusinessLocation(r.Context(), h.Location)
 	c, err := repository.GetPricingCheck(r.Context(), h.DB, workspaceID(r), id)
 	if errors.Is(err, repository.ErrNotFound) {
@@ -221,15 +242,15 @@ func (h *PricingCheckHandler) detail(w http.ResponseWriter, r *http.Request, id,
 		http.Error(w, "These checks are unavailable right now. Please try again.", http.StatusInternalServerError)
 		return
 	}
-	snap, err := pricingTable(c.Scenario)
+	snap, err := pricingTable(cur, c.Scenario)
 	if err != nil {
 		log.Println("❌ Pricing checks snapshot:", err)
 		http.Error(w, "These checks are unavailable right now.", http.StatusInternalServerError)
 		return
 	}
 	d := &render.PricingCheckDetail{ID: c.ID, Label: c.Label, StartedBy: c.CreatedEmail, StartedAt: c.CreatedAt.In(loc).Format("Mon, Jan 2, 3:04 PM"),
-		Fixed: moneyc.Cents(c.Scenario.FixedCents).String(), Units: strconv.FormatInt(c.Scenario.Units, 10), Snapshot: snap,
-		PlanPrice: moneyc.Cents(c.PlanPriceCents).String(), PlanChanged: c.PlanPriceCents != c.Scenario.PriceCents,
+		Fixed: cur.Cents(c.Scenario.FixedCents), Units: strconv.FormatInt(c.Scenario.Units, 10), Snapshot: snap,
+		PlanPrice: cur.Cents(c.PlanPriceCents), PlanChanged: c.PlanPriceCents != c.Scenario.PriceCents,
 		Compared: c.ComparedAt != nil, DecisionNote: c.DecisionNote, CostsNote: c.CostsNote}
 	if d.Label == "" {
 		d.Label = "Pricing checks #" + strconv.Itoa(c.ID)
@@ -262,11 +283,14 @@ func (h *PricingCheckHandler) detail(w http.ResponseWriter, r *http.Request, id,
 	// ?try= previews a price without saving anything.
 	if try := strings.TrimSpace(r.URL.Query().Get("try")); try != "" && c.DecidedAt == nil {
 		d.TestPrice = try
-		cents, perr := moneyc.Parse(try)
+		plain, typedErr := typedMoney(r, try)
+		cents, perr := moneyc.Parse(plain)
 		scn := c.Scenario
 		scn.PriceCents = int64(cents)
-		if perr != nil || scn.Validate() != nil {
-			errMsg, status = "Enter the price to try as dollars above $0, such as 12.50.", http.StatusBadRequest
+		if typedErr != nil {
+			errMsg, status = typedErr.Error(), http.StatusBadRequest
+		} else if perr != nil || scn.Validate() != nil {
+			errMsg, status = priceHint(cur, "try"), http.StatusBadRequest
 		} else {
 			testCents, d.Exploring = &scn.PriceCents, true
 		}
@@ -274,7 +298,7 @@ func (h *PricingCheckHandler) detail(w http.ResponseWriter, r *http.Request, id,
 	if testCents != nil {
 		scn := c.Scenario
 		scn.PriceCents = *testCents
-		if t, err := pricingTable(scn); err == nil {
+		if t, err := pricingTable(cur, scn); err == nil {
 			d.Test = &t
 		}
 	}
@@ -297,9 +321,14 @@ func (h *PricingCheckHandler) act(w http.ResponseWriter, r *http.Request, acct d
 	case "verify":
 		done, err = "verify", repository.VerifyPricingCosts(ctx, h.DB, ws, id, note)
 	case "test":
-		cents, perr := moneyc.Parse(f.Get("test_price"))
+		typed, typedErr := typedMoney(r, f.Get("test_price"))
+		if typedErr != nil {
+			h.detail(w, r, id, http.StatusBadRequest, typedErr.Error())
+			return
+		}
+		cents, perr := moneyc.Parse(typed)
 		if perr != nil || cents <= 0 {
-			h.detail(w, r, id, http.StatusBadRequest, "Enter the price to test as dollars above $0, such as 12.50.")
+			h.detail(w, r, id, http.StatusBadRequest, priceHint(businessCurrency(r), "test"))
 			return
 		}
 		done, err = "test", repository.SavePricingTest(ctx, h.DB, ws, id, int64(cents))
@@ -327,7 +356,7 @@ func (h *PricingCheckHandler) act(w http.ResponseWriter, r *http.Request, acct d
 	case errors.Is(err, repository.ErrNotFound):
 		http.NotFound(w, r)
 	case errors.Is(err, domain.ErrInvalidPricingScenario):
-		h.detail(w, r, id, http.StatusBadRequest, pricingMessage(err))
+		h.detail(w, r, id, http.StatusBadRequest, pricingMessage(businessCurrency(r), err))
 	case errors.Is(err, repository.ErrPricingDecided):
 		h.detail(w, r, id, http.StatusConflict, "These checks already have a decision, so nothing changed.")
 	case errors.Is(err, repository.ErrPricingStep):

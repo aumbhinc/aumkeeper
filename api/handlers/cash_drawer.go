@@ -1,6 +1,7 @@
 package handlers
 
 import (
+	"aumkeeper/internal/currency"
 	"context"
 	"errors"
 	"fmt"
@@ -96,7 +97,7 @@ func (h *CashDrawerHandler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		case errors.Is(err, repository.ErrDrawerClosed), errors.Is(err, repository.ErrDrawerNotOpen),
 			errors.Is(err, repository.ErrDrawerCounts), errors.Is(err, repository.ErrDrawerNote),
 			errors.Is(err, repository.ErrDrawerAlreadyOpen),
-			errors.Is(err, repository.ErrDrawerAmount):
+			errors.Is(err, repository.ErrDrawerAmount), errors.As(err, new(*currency.InputError)):
 			message, status = err.Error(), http.StatusUnprocessableEntity
 		default:
 			log.Printf("record cash drawer: %v", err)
@@ -127,7 +128,7 @@ func (h *CashDrawerHandler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		repository.CheckDrawerCounts(drawer, action) == nil {
 		reviewing = true
 	}
-	view := drawerView(drawer, today, loc, action, reviewing && (status == http.StatusOK || action.Kind == "close"))
+	view := drawerView(config.BusinessCountry(r.Context()), drawer, today, loc, action, reviewing && (status == http.StatusOK || action.Kind == "close"), businessCurrency(r))
 	view.Error = message
 	switch action.Kind {
 	case "open":
@@ -164,7 +165,11 @@ func drawerAction(r *http.Request) (domain.DrawerAction, error) {
 		Note: strings.TrimSpace(r.PostForm.Get("note")),
 	}
 	if a.Kind != "close" && a.Kind != "review" && a.Kind != "edit-counts" {
-		cents, ok := drawerCents(r.PostForm.Get("amount"))
+		typed, err := typedMoney(r, r.PostForm.Get("amount"))
+		if err != nil {
+			return a, err
+		}
+		cents, ok := drawerCents(typed)
 		if !ok {
 			return a, repository.ErrDrawerAmount
 		}
@@ -181,7 +186,12 @@ func drawerAction(r *http.Request) (domain.DrawerAction, error) {
 		if len(values) == 1 && strings.TrimSpace(values[0]) == "" {
 			continue
 		}
-		cents, ok := drawerCents(values[0])
+		typed, err := typedMoney(r, values[0])
+		if err != nil {
+			countErr = err
+			continue
+		}
+		cents, ok := drawerCents(typed)
 		if !ok || len(values) != 1 {
 			countErr = repository.ErrDrawerCounts
 			continue
@@ -191,8 +201,8 @@ func drawerAction(r *http.Request) (domain.DrawerAction, error) {
 	return a, countErr
 }
 
-func drawerView(d domain.CashDrawer, today time.Time, loc *time.Location, action domain.DrawerAction, reviewing bool) render.CashDrawerView {
-	money := func(amount int64) string { return render.USD(domain.Dollars(amount)) }
+func drawerView(country string, d domain.CashDrawer, today time.Time, loc *time.Location, action domain.DrawerAction, reviewing bool, cur currency.Currency) render.CashDrawerView {
+	money := func(amount int64) string { return cur.Format(domain.Dollars(amount)) }
 	v := render.CashDrawerView{
 		Day: d, Date: d.Date.Format(time.DateOnly), DateLabel: d.Date.Format("Monday, Jan 2, 2006"),
 		Today: today.Format(time.DateOnly), Location: loc.String(), Reviewing: reviewing,
@@ -227,7 +237,7 @@ func drawerView(d domain.CashDrawer, today time.Time, loc *time.Location, action
 			t.Counted = counted
 		}
 		row := render.CashDrawerTender{
-			Required: required, Key: t.Method, Name: domain.PaymentMethodLabel(t.Method),
+			Required: required, Key: t.Method, Name: domain.PaymentMethodLabelIn(country, t.Method),
 			Expected: money(t.Expected), Receipts: money(t.Receipts), Refunds: money(t.Refunds),
 			Counted: money(t.Counted), Diff: "Balanced",
 		}
@@ -253,7 +263,7 @@ func drawerView(d domain.CashDrawer, today time.Time, loc *time.Location, action
 	for _, s := range d.Sources {
 		row := render.CashDrawerSource{
 			InvoiceID: s.InvoiceID, Invoice: fmt.Sprintf("INV-%04d", s.Number),
-			Kind: "Payment", ID: s.PaymentID, Method: domain.PaymentMethodLabel(s.Method), Amount: money(s.Cents),
+			Kind: "Payment", ID: s.PaymentID, Method: domain.PaymentMethodLabelIn(country, s.Method), Amount: money(s.Cents),
 		}
 		if s.ReversalID != 0 {
 			row.Kind, row.ID = "Reversal", s.ReversalID

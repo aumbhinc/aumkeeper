@@ -10,8 +10,8 @@ import (
 
 	"aumkeeper/internal/assistant"
 	aummemory "aumkeeper/internal/aum/memory"
+	"aumkeeper/internal/currency"
 	"aumkeeper/internal/domain"
-	moneyfmt "aumkeeper/internal/money"
 )
 
 // GuideGrounder reads the records Ask Aum may use for one signed-in
@@ -49,6 +49,7 @@ func (g *GuideGrounder) Facts(ctx context.Context, acct domain.Account) []assist
 		return nil
 	}
 	ws, now := acct.Workspace.ID, g.now()
+	money := currency.For(acct.Workspace.Currency)
 	var facts []assistant.ContextFact
 	if g.Memory != nil && acct.User.ID != 0 {
 		ms, err := g.Memory.Retrieve(ctx, aummemory.Actor{WorkspaceID: ws, UserID: acct.User.ID}, groundMemories, now)
@@ -82,7 +83,7 @@ func (g *GuideGrounder) Facts(ctx context.Context, acct domain.Account) []assist
 				break
 			}
 			n++
-			text := fmt.Sprintf("Price %s; %d in stock", moneyfmt.Cents(int64(math.Round(p.Price*100))), p.StockQuantity)
+			text := fmt.Sprintf("Price %s; %d in stock", money.Cents(int64(math.Round(p.Price*100))), p.StockQuantity)
 			if p.OnReorderList() {
 				text += "; on the reorder list"
 			}
@@ -103,7 +104,7 @@ func (g *GuideGrounder) Facts(ctx context.Context, acct domain.Account) []assist
 		} else {
 			span := first.Format(time.DateOnly) + " to " + last.Format(time.DateOnly)
 			facts = append(facts, assistant.ContextFact{Source: "Sales report, " + span,
-				Text: fmt.Sprintf("Net sales %s from %d completed orders", moneyfmt.Cents(snap.RevenueCents), snap.TotalOrders)})
+				Text: fmt.Sprintf("Net sales %s from %d completed orders", money.Cents(snap.RevenueCents), snap.TotalOrders)})
 		}
 	}
 	return facts

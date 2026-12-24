@@ -10,6 +10,7 @@ import (
 	"strings"
 	"time"
 
+	"aumkeeper/internal/config"
 	"aumkeeper/internal/domain"
 	"aumkeeper/internal/invoicemail"
 	"aumkeeper/internal/render"
@@ -97,6 +98,9 @@ func (h *InvoicesHandler) list(w http.ResponseWriter, r *http.Request) {
 		}
 		for _, inv := range invoices {
 			row := invoiceRow(inv, today)
+			for i, p := range inv.Payments {
+				row.Payments[i].Method = domain.PaymentMethodLabelIn(config.BusinessCountry(r.Context()), p.Method)
+			}
 			if e, ok := sent[inv.ID]; ok {
 				row.LastEmailed = lastEmailed(e, h.Invoices.Location())
 			}
@@ -135,7 +139,7 @@ func (h *InvoicesHandler) list(w http.ResponseWriter, r *http.Request) {
 					if row.Status == domain.InvoiceStatusPaid {
 						view.Notice = "Payment recorded. " + row.Code + " is paid in full."
 					} else {
-						view.Notice = fmt.Sprintf("Payment recorded. %s still due on %s.", render.USD(row.Balance), row.Code)
+						view.Notice = fmt.Sprintf("Payment recorded. %s still due on %s.", businessCurrency(r).Format(row.Balance), row.Code)
 					}
 				case "payment_removed":
 					view.Notice = "Payment removed from " + row.Code + "."
@@ -150,7 +154,7 @@ func (h *InvoicesHandler) list(w http.ResponseWriter, r *http.Request) {
 	if msg, ok := invoiceErrors[q.Get("error")]; ok {
 		view.Error = msg
 	}
-	for _, m := range domain.PaymentMethods {
+	for _, m := range domain.PaymentMethodsIn(config.BusinessCountry(r.Context())) {
 		view.Methods = append(view.Methods, render.PaymentMethodOption{Key: m.Key, Label: m.Label, RefLabel: m.RefLabel})
 	}
 	if h.Invoices != nil {
@@ -334,8 +338,11 @@ func invoiceRow(inv domain.Invoice, today time.Time) render.InvoiceRow {
 		})
 	}
 	o := inv.Order
-	row.Subtotal, row.ItemDiscounts, row.Discount, row.TaxRate, row.Tax = o.Subtotal, o.ItemDiscounts(), o.Discount, o.TaxRate, o.Tax
-	row.Breakdown = row.ItemDiscounts > 0 || row.Discount > 0 || row.Tax > 0
+	row.Subtotal, row.ItemDiscounts, row.Discount, row.TaxRate, row.Tax, row.TaxName, row.TaxInclusive = o.Subtotal, o.ItemDiscounts(), o.Discount, o.TaxRate, o.Tax, o.TaxName, o.TaxInclusive
+	if inv.Tax.Number != "" {
+		row.SellerNumber, row.SellerNumberLabel = inv.Tax.Number, inv.Tax.NumberLabel
+	}
+	row.Breakdown = row.ItemDiscounts > 0 || row.Discount > 0 || (row.Tax > 0 && !row.TaxInclusive)
 	return row
 }
 
@@ -353,6 +360,7 @@ var invoiceErrors = map[string]string{
 	"has_payments":     "This invoice has payments. Remove them before voiding it.",
 	"closed":           "This invoice is already paid or void.",
 	"amount":           "Enter the amount received, up to the balance due.",
+	"money":            "The amount couldn't be read, so nothing was saved. Enter it in your business's own currency, without another currency's symbol.",
 	"overpaid":         "That's more than the balance due. Enter the balance or less.",
 	"paid_on":          "Enter the day the money was received (not in the future).",
 	"method":           "Choose how they paid.",
@@ -421,8 +429,13 @@ func (h *InvoicesHandler) payments(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
+	typed, err := typedMoney(r, r.PostFormValue("amount"))
+	if err != nil {
+		back("error=money")
+		return
+	}
 	in := services.PaymentInput{
-		Amount: services.ParseAmount(r.PostFormValue("amount")), Method: r.PostFormValue("method"),
+		Amount: services.ParseAmount(typed), Method: r.PostFormValue("method"),
 		Reference: r.PostFormValue("reference"), Note: r.PostFormValue("note"),
 		RequestKey: strings.TrimSpace(r.PostFormValue("requestKey")),
 	}

@@ -8,6 +8,7 @@ import (
 	"time"
 
 	"aumkeeper/internal/config"
+	"aumkeeper/internal/currency"
 	"aumkeeper/internal/export"
 
 	"github.com/jackc/pgx/v5"
@@ -183,6 +184,28 @@ func (s *WorkspaceDataStore) Export(ctx context.Context, workspaceID int, access
 
 func (s *WorkspaceDataStore) Delete(ctx context.Context, workspaceID int, deletedBy string) error {
 	return DeleteWorkspace(ctx, s.repos, workspaceID, deletedBy)
+}
+
+// ErrCurrencyFixed means the business holds amounts, so its currency can't
+// change (#1333).
+var ErrCurrencyFixed = errors.New("the business has amounts in its currency")
+
+// SetCountry moves a business to another country, for its current owner. The
+// currency follows the country, and the database refuses the whole change
+// (ErrCurrencyFixed) while the business holds amounts; see Reprice.
+func (s *WorkspaceDataStore) SetCountry(ctx context.Context, workspaceID, userID int, code string) error {
+	country, ok := currency.LookupCountry(code)
+	if !ok {
+		return fmt.Errorf("set workspace country: unknown country %q", code)
+	}
+	tag, err := s.repos.DB.Exec(ctx, moveCountry, workspaceID, userID, country.Code, country.Currency, currency.LocalFor(country.Code).TimeZone)
+	if err := moveCountryError(err); err != nil {
+		return err
+	}
+	if tag.RowsAffected() == 0 {
+		return ErrNotFound
+	}
+	return nil
 }
 
 // SetTimeZone updates the business calendar for its current owner.

@@ -1,0 +1,73 @@
+{{ define "reprice" }}
+<!DOCTYPE html>
+<html lang="en" class="dark-ready">
+<head>
+{{ template "auth_head" . }}
+<style>
+.rp{list-style:none;margin:0;padding:0}
+.rp li{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,150px);gap:4px 12px;align-items:center;padding:8px 0}
+.rp .name{display:block;font-weight:600;padding-top:10px;border-top:1px solid var(--field-border);overflow-wrap:anywhere}
+.rp label small,.rp .new small{display:block;color:var(--text-muted)}
+.rp input{font:inherit;font-size:16px;min-height:44px;width:100%;padding:0 12px;border:1px solid var(--field-border);border-radius:10px;text-align:right}
+.rp input[aria-invalid=true]{border-color:var(--problem)}
+.rp .err{grid-column:1/-1;color:var(--problem);font-size:14px}
+.rp .new{text-align:right;font-weight:600}
+.agree{display:flex;gap:10px;align-items:flex-start;margin:16px 0;min-height:44px}
+.agree input{width:22px;height:22px;flex:none;margin:1px 0 0}
+.rp-actions{display:flex;flex-wrap:wrap;gap:10px;margin-top:16px}
+</style>
+</head>
+<body>
+{{ template "app_nav" (dict "Active" "data" "Account" $.Account) }}
+{{ template "auth_nav" . }}
+{{ $v := .Reprice }}
+<main class="page wide">
+    <a class="back-link" href="/data#country">{{ icon "back" }}Your data</a>
+    {{ with $v.Error }}<div class="alert alert-error" role="alert">{{ . }}</div>{{ end }}
+    <section class="card">
+        {{ if $v.Review }}
+        <h1>Check your new prices</h1>
+        <p class="lead">Nothing has changed yet. When you approve, {{ $v.Business }} moves to {{ $v.CountryName }} and uses {{ $v.NewMoney }} with exactly these amounts.</p>
+        {{ if $v.SameNumber }}<div class="alert alert-error" role="alert">{{ $v.SameNumber }} {{ if eq $v.SameNumber 1 }}amount has{{ else }}amounts have{{ end }} the same number as before, marked below. Make sure {{ if eq $v.SameNumber 1 }}it is{{ else }}they are{{ end }} right in the new currency.</div>{{ end }}
+        {{ else }}
+        <h1>Enter your prices in {{ $v.NewMoney }}</h1>
+        <p class="lead">AumKeeper never converts a price. Type each one as you want to charge it, such as {{ $v.Example }}. You check everything before it is saved.</p>
+        {{ end }}
+        <form method="post" action="/data/currency" novalidate>
+            <input type="hidden" name="country" value="{{ $v.Country }}">
+            <input type="hidden" name="version" value="{{ $v.Version }}">
+            <ul class="rp">
+                {{ range $v.Rows }}
+                {{ with .Product }}<li class="name">{{ . }}</li>{{ end }}
+                <li>
+                    {{ if $v.Review }}
+                    <span>{{ .Label }}</span>
+                    <span class="new">{{ if .New }}{{ .New }}{{ else if .Required }}Draft{{ else }}Not entered{{ end }}<small>was {{ .Old }}{{ if .Same }}. Same number{{ end }}</small></span>
+                    <input type="hidden" name="{{ .Key }}" value="{{ .Value }}">
+                    {{ else }}
+                    <label for="{{ .Key }}">{{ .Label }}<small>was {{ .Old }}{{ if not .Required }} · optional{{ end }}</small></label>
+                    <input id="{{ .Key }}" name="{{ .Key }}" type="text" inputmode="decimal" autocomplete="off" maxlength="24" value="{{ .Value }}"{{ if .Error }} aria-invalid="true" aria-describedby="{{ .Key }}-error"{{ end }}>
+                    {{ if .Error }}<span class="err" id="{{ .Key }}-error">{{ .Error }}</span>{{ end }}
+                    {{ end }}
+                </li>
+                {{ end }}
+            </ul>
+            {{ if $v.Review }}
+            {{ if or $v.Drafts $v.NotListed }}<p><strong>Made drafts until you price them:</strong> {{ range $i, $d := $v.Drafts }}{{ if $i }}, {{ end }}{{ $d }}{{ end }}{{ if $v.NotListed }}{{ if $v.Drafts }}, and {{ end }}{{ $v.NotListed }} more{{ end }}.</p>{{ end }}
+            {{ if $v.DraftUnpriced }}<input type="hidden" name="drafts" value="1">{{ end }}
+            <p>A cost or wage shown as "Not entered" counts as not known, so profit is not right until you add it. A wholesale or quantity price shown that way is removed. Your tax rate is cleared.</p>
+            <div class="rp-actions">
+                <button class="btn btn-primary" type="submit" name="approve" value="1">Approve and switch</button>
+                <button class="btn" type="submit" name="edit" value="1">Change something</button>
+            </div>
+            {{ else }}
+            {{ if $v.NotListed }}<p>{{ $v.NotListed }} more {{ if eq $v.NotListed 1 }}product is{{ else }}products are{{ end }} not listed here. Tick the box to move {{ if eq $v.NotListed 1 }}it as a draft{{ else }}them as drafts{{ end }}, then price {{ if eq $v.NotListed 1 }}it{{ else }}them{{ end }} on Products.</p>{{ end }}
+            <label class="agree"><input type="checkbox" name="drafts" value="1"{{ if $v.DraftUnpriced }} checked{{ end }}><span>Make any product I leave without a price a draft. It comes off my store and New sale until I price it.</span></label>
+            <div class="rp-actions"><button class="btn btn-primary" type="submit">Check my prices</button></div>
+            {{ end }}
+        </form>
+    </section>
+</main>
+</body>
+</html>
+{{ end }}

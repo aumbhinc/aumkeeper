@@ -1,6 +1,7 @@
 package render
 
 import (
+	"aumkeeper/internal/currency"
 	"aumkeeper/internal/domain"
 	"bytes"
 	"fmt"
@@ -44,9 +45,16 @@ type StaffFormView struct {
 	PhotoURL string
 	// CanPay is set for owners and admins: only they see wages and dependents.
 	CanPay bool
+	// FormKey is the add form's one-time key, so a double tap adds one
+	// person. Added is set after "Save and add another".
+	FormKey string
+	Added   bool
 	// Choices for the selects.
 	States      []string
 	Frequencies []Option
+	// Local is how addresses and phone numbers read in the business's
+	// country (#1551).
+	Local currency.Local
 }
 
 // Option is one choice in a select.
@@ -118,8 +126,11 @@ type RenderData struct {
 	AumSessions AumSessionsView
 	// TwoFactor is the two-factor sign-in settings and code pages (#468).
 	TwoFactor TwoFactorView
+	// TaxSettings is the owner's tax page (#1339).
+	TaxSettings TaxSettingsView
 	// YourData is the export and delete page.
 	YourData   DataView
+	Reprice    RepriceView
 	Audit      AuditView
 	CashDrawer CashDrawerView
 	// CashOpening is the opening cash adjustment page (#831).
@@ -225,6 +236,10 @@ type RenderData struct {
 
 // PayrollView is everything the payroll page renders.
 type PayrollView struct {
+	// OvertimeRule reads "over 40 hours in a week"; Country is set outside
+	// the United States, to say what is not worked out there (#1340).
+	OvertimeRule, Country string
+
 	Unavailable bool
 	Notice      string
 	Error       string
@@ -512,11 +527,14 @@ type InvoiceRow struct {
 	OrderCode string
 	Customer  string
 	// BillTo is the customer's company, address and contact lines.
-	BillTo    []string
-	IssueDate string
-	DueDate   string
-	PaidOn    string
-	Amount    float64
+	BillTo []string
+	// SellerNumber is the seller's tax registration number and its label,
+	// both "" when none is printed.
+	SellerNumber, SellerNumberLabel string
+	IssueDate                       string
+	DueDate                         string
+	PaidOn                          string
+	Amount                          float64
 	// Status is unpaid, overdue, paid or void.
 	Status      string
 	StatusLabel string // "Unpaid", "Overdue", "Paid", "Void"
@@ -532,6 +550,8 @@ type InvoiceRow struct {
 	Discount      float64
 	TaxRate       float64
 	Tax           float64
+	TaxName       string // "Sales tax", "VAT"
+	TaxInclusive  bool   // Tax is inside Total, not added to it
 	Breakdown     bool
 
 	// CustomerEmail is where "Email invoice" sends it ("" if none);
@@ -575,6 +595,9 @@ type DashboardStore struct {
 }
 
 type DashboardView struct {
+	// Currency is the business's currency code; amounts are written in it
+	// (#1334). Empty means US dollars.
+	Currency string
 	// BusinessSetUp is set when the workspace has its time zone (#940).
 	BusinessSetUp bool
 	Lifecycle     *DashboardLifecycle
@@ -924,6 +947,12 @@ type OrdersView struct {
 	TaxRate     float64
 	CanDiscount bool
 	Cashier     string
+	// TaxInclusive means the prices already include the tax.
+	TaxInclusive bool
+	// CanTaxSettings links the owner to the tax page (#1339); ExampleRate
+	// is the rate shown as an example, never one that is set.
+	CanTaxSettings bool
+	ExampleRate    string
 	// Today is the business's calendar day (YYYY-MM-DD) in its own time
 	// zone, so the sale screen doesn't treat today as another date when
 	// the device's clock is in a different zone.
@@ -943,8 +972,11 @@ type OrderReceipt struct {
 	JustSold bool
 	Order    OrderRow
 	Business string
-	Placed   string // e.g. "Dec 8, 2026, 1:42 PM"
-	Paid     float64
+	// SellerTax is the business's registration number as issued on the
+	// invoice, when it had one.
+	SellerTax currency.Tax
+	Placed    string // e.g. "Dec 8, 2026, 1:42 PM"
+	Paid      float64
 	// PaymentState is "paid", "partial" or "unpaid" (#401). The receipt
 	// never says a sale is complete or collected unless it is paid.
 	PaymentState string
@@ -1028,6 +1060,8 @@ type OrderRow struct {
 	Discount      float64
 	TaxRate       float64
 	Tax           float64
+	TaxName       string // "Sales tax", "VAT"
+	TaxInclusive  bool   // Tax is inside Total, not added to it
 	Breakdown     bool
 	// Open orders can be marked fulfilled or cancelled.
 	Open bool
@@ -1184,6 +1218,9 @@ type CustomersView struct {
 	HasOrders bool
 	// States lists the choices for the state field.
 	States []string
+	// Local is how addresses and phone numbers read in the business's
+	// country (#1341).
+	Local currency.Local
 }
 
 // CustomerRow is one customer in the list and detail panel.
@@ -1322,6 +1359,18 @@ type TeamInvite struct {
 	ExpiresOn string // e.g. "Dec 13"
 }
 
+// TaxSettingsView is the owner's tax page (/addorder/tax, #1339).
+type TaxSettingsView struct {
+	Saved              bool
+	Name, Number, Rate string // as typed, or as saved
+	Inclusive          bool
+	// Usual is the tax as named in the business's country; Suggested is
+	// its standard rate there, "" when none is offered.
+	Usual     currency.Tax
+	Suggested string
+	Country   string // in words
+}
+
 // AccountBar identifies the signed-in user on app pages.
 type AccountBar struct {
 	// Store is set for a staff member signed in with their PIN on a store
@@ -1339,6 +1388,16 @@ type AccountBar struct {
 	// every POST form and script write on the page carries it. Empty
 	// outside a business.
 	Business string
+	// Currency is the business's ISO currency code ("USD", "NPR"; #1334).
+	// Pages print the business's amounts in it; empty means US dollars.
+	Currency string
+	// Tax is what the business calls its tax, and its registration number
+	// (#1339).
+	Tax currency.Tax
+	// PriceTaxRate is the tax rate inside the business's prices, in
+	// percent; 0 when tax is added or none is charged. Pages that compare
+	// a price with a cost take it off first.
+	PriceTaxRate float64
 	// Scope names this workspace and person ("w12u34"). Browser storage that
 	// holds work in progress is keyed by it, so a shared device never shows
 	// one account's draft to another (#547).
@@ -1408,6 +1467,22 @@ type AuthView struct {
 	TeamSizes  []string
 	States     []string
 	TimeZones  []TimeZoneChoice
+	// Countries is empty while only the default one is offered: then
+	// nothing about countries is shown.
+	Countries []CountryChoice
+}
+
+// CountryChoice is one country an owner can choose, at setup or on the
+// Data page (#1341).
+type CountryChoice struct {
+	Code, Name string
+	// Money is the currency that comes with it: "Nepalese rupee (Rs)".
+	Money string
+	// Zones holds the names a device there may give its time zone, the one
+	// to save first, separated by spaces. Empty when it has several zones.
+	Zones      string
+	RegionName string
+	Regions    []string
 }
 
 // TimeZoneChoice is one option of the setup form's time zone select.
@@ -1424,6 +1499,7 @@ type WorkspaceForm struct {
 	State        string
 	SalesTaxRate string // optional, percent as typed; blank means not set yet
 	TimeZone     string // optional IANA name; blank keeps the deployment default
+	Country      string // ISO code; blank means the default country (#1341)
 	// Quick is the one-question setup (#1204): only the business name is
 	// asked, and the owner's name may stay blank.
 	Quick bool
@@ -1431,14 +1507,15 @@ type WorkspaceForm struct {
 
 // TimesheetView is everything the weekly timesheet page renders.
 type TimesheetView struct {
-	Unavailable bool
-	Range       string    // e.g. "Dec 7 – Dec 13, 2026"
-	Timezone    string    // e.g. "America/Chicago"
-	Days        [7]string // e.g. "Mon 7"
-	PrevWeek    string    // YYYY-MM-DD of the previous Monday
-	NextWeek    string
-	ThisWeek    string
-	CSVURL      string
+	OvertimeRule string // "over 40 hours in a week"
+	Unavailable  bool
+	Range        string    // e.g. "Dec 7 – Dec 13, 2026"
+	Timezone     string    // e.g. "America/Chicago"
+	Days         [7]string // e.g. "Mon 7"
+	PrevWeek     string    // YYYY-MM-DD of the previous Monday
+	NextWeek     string
+	ThisWeek     string
+	CSVURL       string
 	// CanReview links owners and admins to Review hours (#428).
 	CanReview bool
 	Week      string // YYYY-MM-DD of the Monday shown
@@ -1516,6 +1593,15 @@ type StaffRow struct {
 	OpenTasks int
 	// Selected is the staff member whose tasks the page shows first.
 	Selected bool
+	// ToDo is what is still missing from an active person's record. It is
+	// a reminder and blocks nothing.
+	ToDo []StaffToDo
+}
+
+// StaffToDo is one detail to add later, linked to its field.
+type StaffToDo struct {
+	Label string
+	Href  string
 }
 
 // TasksView is everything the task list and add task pages render.
@@ -1637,6 +1723,28 @@ type TaskForm struct {
 type Renderer struct {
 	Tmpl  *template.Template
 	Debug bool
+	// byCurrency holds a copy of Tmpl for each currency other than US
+	// dollars, whose currency helpers print that currency (#1334). A page
+	// for a business in one of them renders from its copy; every other page
+	// renders from Tmpl, so US pages are unchanged.
+	byCurrency map[string]*template.Template
+}
+
+// AddCurrency registers the template set used for a business whose amounts
+// are in code. Call it while setting up, before serving.
+func (r *Renderer) AddCurrency(code string, t *template.Template) {
+	if r.byCurrency == nil {
+		r.byCurrency = map[string]*template.Template{}
+	}
+	r.byCurrency[code] = t
+}
+
+// templatesFor is the template set for a business's currency.
+func (r *Renderer) templatesFor(code string) *template.Template {
+	if t, ok := r.byCurrency[code]; ok {
+		return t
+	}
+	return r.Tmpl
 }
 
 func NewRenderer(t *template.Template, debug bool) *Renderer {
@@ -1669,7 +1777,7 @@ func (r *Renderer) RenderStatus(w http.ResponseWriter, status int, page string, 
 		log.Println("RENDER START:", page)
 	}
 
-	t := r.Tmpl.Lookup(page)
+	t := r.templatesFor(data.Account.Currency).Lookup(page)
 	if t == nil {
 		http.Error(w, fmt.Sprintf("template not found: %s", page), http.StatusInternalServerError)
 		return
@@ -1686,6 +1794,7 @@ func (r *Renderer) RenderStatus(w http.ResponseWriter, status int, page string, 
 	w.WriteHeader(status)
 	// Install once per complete document, including pages without app_nav.
 	body := BindForms(buf.Bytes(), data.Account.Business)
+	body = markCurrency(body, data.Account.Currency)
 	if i := bytes.LastIndex(body, []byte("</body>")); i >= 0 {
 		w.Write(body[:i])
 		if b := data.Account.Business; b != "" {
@@ -1757,6 +1866,8 @@ type StaffSummary struct {
 	Inactive  int
 	OnClock   int
 	OpenTasks int
+	// ToDo is how many active people have details to add.
+	ToDo int
 	// CanClock: the viewer may clock staff in and out from this page.
 	CanClock bool
 }
@@ -2330,7 +2441,10 @@ type AIUsageView struct {
 	AtCap               bool
 	Stopped             bool   // the platform stop is on
 	OwnerCap            string // the owner's own cap in dollars, "" when none
-	Features            []AIFeatureUse
+	// LabelUSD says "US dollars" at the cap field: the business uses another
+	// currency (#1343).
+	LabelUSD bool
+	Features []AIFeatureUse
 }
 
 // AIFeatureUse is one feature's line on the AI spending card.

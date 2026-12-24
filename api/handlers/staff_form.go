@@ -10,6 +10,8 @@ import (
 	"strings"
 	"time"
 
+	"aumkeeper/internal/config"
+	"aumkeeper/internal/currency"
 	"aumkeeper/internal/domain"
 	"aumkeeper/internal/render"
 	"aumkeeper/internal/services"
@@ -35,12 +37,17 @@ func (h *AddStaffHandler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	case http.MethodPost:
 		staff, form, errs := staffFromForm(r, canPay, domain.Staff{})
 		staff.WorkspaceID = workspaceID(r)
+		staff.RequestKey = staffFormKey(r)
 		if errs == nil {
 			created, err := h.StaffService.CreateStaff(r.Context(), staff)
 			if err == nil {
 				// Never log the full record: it contains personal information.
 				log.Printf("✅ Staff created: id=%d code=%s", created.ID, created.EmployeeCode)
-				http.Redirect(w, r, "/staffs?msg=added", http.StatusSeeOther)
+				target := fmt.Sprintf("/staffs?msg=added&staff=%d", created.ID)
+				if r.PostFormValue("then") == "another" {
+					target = "/addstaff?msg=added"
+				}
+				http.Redirect(w, r, target, http.StatusSeeOther)
 				return
 			}
 			errs = formErrors(err, "create")
@@ -148,11 +155,20 @@ type staffFormPage struct {
 func renderStaffForm(rd *render.Renderer, w http.ResponseWriter, r *http.Request, status int, page staffFormPage, form render.FormData, errs map[string]string) {
 	view := render.StaffFormView{
 		Action:      "/addstaff",
-		States:      services.USStates,
 		Frequencies: frequencyOptions(),
 		CanPay:      page.canPay,
 	}
+	view.Local = currency.LocalFor(config.BusinessCountry(r.Context()))
+	view.States = view.Local.Regions
 	title, desc := "Add Staff", "Create employee onboarding record"
+	if page.staff == nil {
+		// A form with an error keeps its key, so sending it again is still
+		// the same form.
+		if view.FormKey = staffFormKey(r); view.FormKey == "" {
+			view.FormKey = newFormToken()
+		}
+		view.Added = r.Method == http.MethodGet && r.URL.Query().Get("msg") == "added"
+	}
 	if page.staff != nil {
 		view.Editing = true
 		view.ID = page.staff.ID
@@ -179,6 +195,16 @@ func renderStaffForm(rd *render.Renderer, w http.ResponseWriter, r *http.Request
 		Errors:      errs,
 		StaffForm:   view,
 	})
+}
+
+// staffFormKey is the posted one-time key, or "" when it is missing or
+// malformed. A page opened before a deploy has none and still saves.
+func staffFormKey(r *http.Request) string {
+	k := r.PostFormValue("formKey")
+	if len(k) < 16 || len(k) > 64 {
+		return ""
+	}
+	return k
 }
 
 // staffFromForm reads the posted form. It returns the staff record, the
@@ -232,10 +258,15 @@ func staffFromForm(r *http.Request, canPay bool, current domain.Staff) (domain.S
 		} else {
 			errs["dependentClaims"] = "Enter a whole number of 0 or more"
 		}
-		if v, ok := parseMoney(form.Wage); ok {
+		if typed, err := typedMoney(r, form.Wage); err != nil {
+			errs["wage"] = err.Error()
+		} else if v, ok := parseMoney(typed); ok {
 			staff.Wage = v
 		} else {
 			errs["wage"] = "Enter an amount such as 18.50"
+		}
+		if staff.Wage > 0 && strings.TrimSpace(form.PaymentFrequency) == "" {
+			errs["paymentFrequency"] = "Choose how this wage is paid, such as Hourly."
 		}
 	} else {
 		// Ignore whatever was posted for pay and keep the stored values.
@@ -252,7 +283,7 @@ func staffFromForm(r *http.Request, canPay bool, current domain.Staff) (domain.S
 
 	// Also report the other fields' problems, so everything can be fixed
 	// in one go.
-	if verrs := services.ValidateStaff(staff); verrs != nil {
+	if verrs := services.ValidateStaff(r.Context(), staff); verrs != nil {
 		for k, v := range verrs {
 			if _, set := errs[k]; !set {
 				errs[k] = v
@@ -290,7 +321,13 @@ func frequencyOptions() []render.Option {
 	return out
 }
 
+// formDataFrom fills the edit form from a saved record. A pay frequency
+// stored with no wage was never chosen: older releases saved "monthly" for
+// everyone. It is left blank, so whoever enters the wage has to choose it.
 func formDataFrom(staff domain.Staff) render.FormData {
+	if staff.Wage == 0 {
+		staff.PaymentFrequency = ""
+	}
 	return render.FormData{
 		FirstName:        staff.FirstName,
 		MiddleName:       staff.MiddleName,

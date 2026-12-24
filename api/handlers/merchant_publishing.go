@@ -98,11 +98,16 @@ func NewPublishingHandler(db repository.CommerceDB) http.Handler {
 				return
 			}
 			id, e1 := strconv.Atoi(r.PostForm.Get("id"))
-			dollars, ok := parseMoney(strings.TrimSpace(r.PostForm.Get("price")))
+			typed, err := typedMoney(r, r.PostForm.Get("price"))
 			if e1 != nil || id <= 0 {
 				formProblem(w, r, http.StatusBadRequest, "That didn't go through", "That product couldn't be found. Nothing was saved. Open the page again and choose from the list.")
 				return
 			}
+			if err != nil {
+				formProblem(w, r, http.StatusBadRequest, "That wasn't saved", err.Error())
+				return
+			}
+			dollars, ok := parseMoney(strings.TrimSpace(typed))
 			if !ok || dollars < 0 || dollars > 9999999999 {
 				publishProblem(w, r, "price", id)
 				return
@@ -112,7 +117,7 @@ func NewPublishingHandler(db repository.CommerceDB) http.Handler {
 				publishProblem(w, r, "offer", id)
 				return
 			}
-			err := repository.SaveOnlinePublishing(r.Context(), db, ws, id, p)
+			err = repository.SaveOnlinePublishing(r.Context(), db, ws, id, p)
 			switch {
 			case errors.Is(err, repository.ErrAgeRestrictedOnline):
 				publishProblem(w, r, "age", id)
@@ -158,12 +163,13 @@ func NewPublishingHandler(db repository.CommerceDB) http.Handler {
 			Issues []catalogIssue
 		}
 		var view struct {
-			Account render.AccountBar
-			Rows    []row
-			Next    int
-			Waiting int // priced products not yet online
-			Added   string
-			Open    bool // the public catalog is switched on
+			Account  render.AccountBar
+			Currency string
+			Rows     []row
+			Next     int
+			Waiting  int // priced products not yet online
+			Added    string
+			Open     bool // the public catalog is switched on
 			// StoreIssues are gaps in the store itself (pickup, contact
 			// details), shown apart from the per-product issues.
 			StoreIssues []catalogIssue
@@ -187,7 +193,7 @@ func NewPublishingHandler(db repository.CommerceDB) http.Handler {
 			view.ProblemID = n
 		}
 		view.NoneChosen = waitingOnly && r.URL.Query().Get("none") == "1"
-		view.Account = accountBar(acct)
+		view.Account, view.Currency = accountBar(acct), businessCurrency(r).Code
 		if n, err := strconv.Atoi(r.URL.Query().Get("added")); err == nil && n >= 0 {
 			view.Added = strconv.Itoa(n)
 		}

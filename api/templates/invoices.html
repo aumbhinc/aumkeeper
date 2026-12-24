@@ -354,9 +354,10 @@ a.fact span{color:var(--action)}
         {{ range $v.Rows }}
         <section class="person invoice" data-id="{{ .ID }}"{{ if .Selected }} data-selected="1"{{ end }} hidden aria-label="{{ .Code }}">
           <div class="top">
-            {{ with $business }}<div class="business">{{ . }}</div>{{ end }}
+            {{ with $business }}<div class="business">{{ . }}</div>{{ end }}{{ if .SellerNumber }}
+            <div class="role">{{ .SellerNumberLabel }} {{ .SellerNumber }}</div>{{ end }}
             <h2>Invoice {{ .Code }}</h2>
-            <div class="big-amt num">{{ if eq .Status "paid" "void" }}$0.00{{ else }}{{ currency .Balance }}{{ end }}</div>
+            <div class="big-amt num">{{ if eq .Status "paid" "void" }}{{ currency 0.0 }}{{ else }}{{ currency .Balance }}{{ end }}</div>
             <div class="role">{{ if eq .Status "paid" }}Paid in full{{ else if eq .Status "void" }}Voided{{ else if .PartlyPaid }}{{ currency .AmountPaid }} of {{ currency .Amount }} paid · Due {{ .DueDate }}{{ else }}Due {{ .DueDate }}{{ end }}</div>
             <span class="badge {{ .Status }}">{{ .StatusLabel }}</span>
           </div>
@@ -387,11 +388,11 @@ a.fact span{color:var(--action)}
             {{ if .Breakdown }}
             <li class="line"><div class="lbody"><div class="lname">Subtotal</div></div><div class="lamt num">{{ currency .Subtotal }}</div></li>
             {{ if gt .Discount 0.0 }}<li class="line"><div class="lbody"><div class="lname">Order discount</div></div><div class="lamt num">−{{ currency .Discount }}</div></li>{{ end }}
-            {{ if gt .Tax 0.0 }}<li class="line"><div class="lbody"><div class="lname">Sales tax ({{ .TaxRate }}%)</div></div><div class="lamt num">{{ currency .Tax }}</div></li>{{ end }}
-            {{ if not .Payments }}<li class="line"><div class="lbody"><div class="lname">Invoice total</div></div><div class="lamt num">{{ currency .Amount }}</div></li>{{ end }}
+            {{ if and (gt .Tax 0.0) (not .TaxInclusive) }}<li class="line"><div class="lbody"><div class="lname">{{ .TaxName }} ({{ .TaxRate }}%)</div></div><div class="lamt num">{{ currency .Tax }}</div></li>{{ end }}
+            {{ if not .Payments }}<li class="line"><div class="lbody"><div class="lname">Invoice total</div></div><div class="lamt num">{{ currency .Amount }}</div></li>{{ if and (gt .Tax 0.0) .TaxInclusive }}<li class="line"><div class="lbody"><div class="lname">Includes {{ inlineTax .TaxName }} ({{ .TaxRate }}%)</div></div><div class="lamt num">{{ currency .Tax }}</div></li>{{ end }}{{ end }}
             {{ end }}
             {{ if .Payments }}
-            <li class="line"><div class="lbody"><div class="lname">Invoice total</div></div><div class="lamt num">{{ currency .Amount }}</div></li>
+            <li class="line"><div class="lbody"><div class="lname">Invoice total</div></div><div class="lamt num">{{ currency .Amount }}</div></li>{{ if and (gt .Tax 0.0) .TaxInclusive }}<li class="line"><div class="lbody"><div class="lname">Includes {{ inlineTax .TaxName }} ({{ .TaxRate }}%)</div></div><div class="lamt num">{{ currency .Tax }}</div></li>{{ end }}
             {{ $inv := . }}
             {{ range .Payments }}
             <li class="line pay">
@@ -403,7 +404,7 @@ a.fact span{color:var(--action)}
             </li>
             {{ end }}
             {{ end }}
-            <li class="line total"><div class="lbody"><div class="lname">{{ if .Payments }}Balance due{{ else }}Amount due{{ end }}</div></div><div class="lamt num">{{ if eq .Status "paid" "void" }}$0.00{{ else }}{{ currency .Balance }}{{ end }}</div></li>
+            <li class="line total"><div class="lbody"><div class="lname">{{ if .Payments }}Balance due{{ else }}Amount due{{ end }}</div></div><div class="lamt num">{{ if eq .Status "paid" "void" }}{{ currency 0.0 }}{{ else }}{{ currency .Balance }}{{ end }}</div></li>
           </ul>
 
           {{ if .Open }}

@@ -14,15 +14,18 @@ import (
 )
 
 type fakeOrderRepo struct {
-	sameDay bool // refuse a charged sale whose order date is not the issue date, as the real repository does
-	created []domain.Order
-	err     error
-	status  map[int]string
+	currency string
+	sameDay  bool // refuse a charged sale whose order date is not the issue date, as the real repository does
+	created  []domain.Order
+	err      error
+	status   map[int]string
 
 	sales    [][]domain.InvoicePayment
 	saleDay  time.Time
 	taxRate  float64
 	setRates []float64
+
+	taxSettings []domain.TaxSettings
 }
 
 func (f *fakeOrderRepo) CreateSale(_ context.Context, o domain.Order, p []domain.InvoicePayment, _ int, issue time.Time) (domain.Order, error) {
@@ -58,10 +61,22 @@ func (f *fakeOrderRepo) PlacedWith(_ context.Context, _ int, token string) (int,
 	return 0, f.err
 }
 
+// currency defaults to "", which prints as US dollars.
+func (f *fakeOrderRepo) Currency(context.Context, int) (string, error) { return f.currency, nil }
+
 func (f *fakeOrderRepo) TaxRate(context.Context, int) (float64, error) { return f.taxRate, f.err }
+
+func (f *fakeOrderRepo) SaleTax(context.Context, int) (domain.SaleTax, error) {
+	return domain.SaleTax{Rate: f.taxRate}, f.err
+}
 
 func (f *fakeOrderRepo) SetTaxRate(_ context.Context, _ int, rate float64) error {
 	f.setRates = append(f.setRates, rate)
+	return f.err
+}
+
+func (f *fakeOrderRepo) SaveTaxSettings(_ context.Context, _, _ int, s domain.TaxSettings) error {
+	f.taxSettings = append(f.taxSettings, s)
 	return f.err
 }
 

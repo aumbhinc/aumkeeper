@@ -26,6 +26,7 @@ func WithAccount(ctx context.Context, acct domain.Account) context.Context {
 		// Model calls made for this request count against this business's
 		// AI allowance (#905).
 		ctx = aispend.WithWorkspace(ctx, *acct.Workspace)
+		ctx = config.WithBusinessCountry(ctx, acct.Workspace.Country)
 	}
 	return config.WithBusinessLocation(context.WithValue(ctx, accountKey{}, acct), zone)
 }

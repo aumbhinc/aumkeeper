@@ -2,10 +2,14 @@ package services
 
 import (
 	"context"
+	"crypto/sha256"
+	"encoding/hex"
 	"errors"
 	"fmt"
 	"time"
 
+	"aumkeeper/internal/config"
+	"aumkeeper/internal/currency"
 	"aumkeeper/internal/domain"
 	"aumkeeper/internal/repository"
 )
@@ -35,12 +39,17 @@ func (s *StaffService) CreateStaff(ctx context.Context, staff domain.Staff) (dom
 		return domain.Staff{}, ErrNoWorkspace
 	}
 
-	normalizeStaff(&staff)
-	if errs := validateStaff(staff); errs != nil {
+	local := currency.LocalFor(config.BusinessCountry(ctx))
+	normalizeStaff(&staff, local)
+	if errs := validateStaff(staff, local); errs != nil {
 		return domain.Staff{}, errs
 	}
+	if staff.RequestKey != "" {
+		staff.RequestKey = staffRequestKey(staff)
+	}
 
-	// System-generated fields and defaults.
+	// System-generated fields and defaults. The pay frequency is not
+	// guessed: a wage of 15 saved as monthly would pay $15 a month.
 	if staff.EmployeeCode == "" {
 		staff.EmployeeCode = generateEmployeeCode()
 	}
@@ -49,9 +58,6 @@ func (s *StaffService) CreateStaff(ctx context.Context, staff domain.Staff) (dom
 	}
 	if staff.TaxFileStatus == "" {
 		staff.TaxFileStatus = "not_filed"
-	}
-	if staff.PaymentFrequency == "" {
-		staff.PaymentFrequency = "monthly"
 	}
 	if staff.CreatedAt.IsZero() {
 		staff.CreatedAt = time.Now()
@@ -84,11 +90,12 @@ func (s *StaffService) UpdateStaff(ctx context.Context, staff domain.Staff) (dom
 		return domain.Staff{}, ErrNoWorkspace
 	}
 
-	normalizeStaff(&staff)
+	local := currency.LocalFor(config.BusinessCountry(ctx))
+	normalizeStaff(&staff, local)
 	if staff.Status == "" {
 		staff.Status = StaffActive
 	}
-	if errs := validateStaff(staff); errs != nil {
+	if errs := validateStaff(staff, local); errs != nil {
 		return domain.Staff{}, errs
 	}
 
@@ -123,6 +130,17 @@ func (s *StaffService) ListStaff(ctx context.Context, workspaceID int) ([]domain
 		return nil, ErrNoWorkspace
 	}
 	return s.repo.List(ctx, workspaceID)
+}
+
+// staffRequestKey ties the form's one-time key to everything typed: sending
+// the same form twice adds one person. Changing anything and sending it
+// again adds another, so a corrected wage is never quietly dropped.
+func staffRequestKey(s domain.Staff) string {
+	sum := sha256.Sum256([]byte(fmt.Sprintf("%q", []string{
+		s.RequestKey, s.FirstName, s.MiddleName, s.LastName, s.Role, s.Email, s.PhoneNumber,
+		s.Street, s.City, s.State, s.ZipCode, itoa(s.DependentClaims), fmt.Sprint(s.Wage), s.PaymentFrequency, s.Comments,
+	})))
+	return hex.EncodeToString(sum[:])
 }
 
 // Simple but safe generator (replace later with SKU service)

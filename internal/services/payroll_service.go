@@ -114,7 +114,7 @@ func (s *PayrollService) Preview(ctx context.Context, workspaceID int, start tim
 			}
 			counted[e.ID] = true
 		}
-		for _, row := range buildTimesheet(entries, wkStart, loc, s.now()).Rows {
+		for _, row := range buildTimesheet(entries, wkStart, loc, s.now(), OvertimeRuleFor(config.BusinessCountry(ctx))).Rows {
 			t := hours[row.StaffID]
 			if t == nil {
 				t = &payTally{}

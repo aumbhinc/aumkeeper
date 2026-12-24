@@ -56,6 +56,8 @@ type Order struct {
 	ID          int
 	WorkspaceID int
 	Number      int // per workspace, shown as ORD-0001
+	// Currency is the business's ISO code, set when the order is priced.
+	Currency string
 
 	CustomerID   int
 	CustomerName string // filled in by List
@@ -68,13 +70,22 @@ type Order struct {
 	PickupDetails *PickupDetails // public details agreed at checkout
 	PickupSlot    *PickupSlot    // the pickup time the customer chose, if the store schedules pickup (#531)
 
-	// Money. Total = Subtotal − Discount + Tax; Subtotal is the sum of the
+	// Money. Total = Subtotal − Discount + Tax, or Subtotal − Discount
+	// with Tax inside it when TaxInclusive. Net sales are Total − Tax
+	// either way; never work them out from Subtotal. Subtotal is the sum of the
 	// items' line totals (after their own discounts). See PriceSale.
 	Subtotal float64
 	Discount float64 // money off the whole order
 	TaxRate  float64 // percent, copied from the workspace when placed
 	Tax      float64
 	Total    float64
+	TaxName  string // what the tax was called when placed: "Sales tax", "VAT"
+	// SellerTaxNumber is the business's tax registration number to print
+	// (filled in by Get): as issued on the order's invoice, else the
+	// current one.
+	SellerTaxNumber string
+	// TaxInclusive is whether the prices included the tax when placed.
+	TaxInclusive bool
 
 	// Set when placing an order; not stored as such.
 	WalkIn        bool     // sell to the workspace's walk-in customer

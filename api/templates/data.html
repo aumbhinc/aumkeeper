@@ -7,7 +7,7 @@
 .danger-zone{border:1px solid color-mix(in srgb,var(--problem) 30%,transparent)}
 .danger-zone h2{color:var(--problem)}
 .confirm-row{display:grid;gap:8px;margin:12px 0}
-.confirm-row input{font:inherit;font-size:16px;min-height:44px;padding:0 12px;border:1px solid var(--field-border);border-radius:10px}
+.confirm-row input,.confirm-row select{font:inherit;font-size:16px;min-height:44px;padding:0 12px;border:1px solid var(--field-border);border-radius:10px}
 .btn-danger{background:var(--problem);color:var(--on-status);border:0}
 .facts{margin:8px 0 14px;padding-left:20px;color:var(--text-muted)}
 </style>
@@ -44,6 +44,29 @@
         <p>Ask an owner or admin of {{ $v.Business }} for a copy of the business's data.</p>
         {{ end }}
     </section>
+
+    {{ if $v.ShowCountry }}
+    <section class="card" id="country">
+        <h2>Country and currency</h2>
+        <p>{{ $v.CountryName }}. Prices and records are in {{ $v.Money }}.</p>
+        {{ if $v.CurrencyFixed }}
+        <p>The currency is fixed because {{ $v.Business }} already has {{ range $i, $b := $v.FixedBy }}{{ if $i }}, {{ end }}{{ $b }}{{ end }}. AumKeeper never converts an amount, so changing it would show past totals wrong. To sell in another currency, set up a separate business with another email address.</p>
+        {{ else if $v.Countries }}
+        <form method="post" action="/data/country">
+            <div class="confirm-row">
+                <label for="business-country">Country</label>
+                <select id="business-country" name="country" aria-describedby="country-help">
+                    {{ range $v.Countries }}<option value="{{ .Code }}"{{ if eq .Code $v.Country }} selected{{ end }}>{{ .Name }}: {{ .Money }}</option>
+                    {{ end }}
+                </select>
+                <small id="country-help">{{ if $v.MustReprice }}You already have prices. You will enter each one again in the new currency and approve them before anything changes.{{ else }}You can change this freely until you add your first price or sale.{{ end }} Changing it clears your tax rate.</small>
+            </div>
+            <button class="btn btn-primary" type="submit">{{ if $v.MustReprice }}Continue{{ else }}Save country and currency{{ end }}</button>
+        </form>
+        {{ end }}
+        <p><small>Your AumKeeper plan is always priced in US dollars.</small></p>
+    </section>
+    {{ end }}
 
     <section class="card">
         <h2>Business time zone</h2>

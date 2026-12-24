@@ -57,7 +57,7 @@ func TestSpecialistPriceSaysPerWeekPerLocation(t *testing.T) {
 	if !ok || !p.PerLocation || p.Rate.Interval != BillingWeek {
 		t.Fatalf("Specialist plan %+v: want a weekly per-location plan", p)
 	}
-	rate := rateLabel(p.Rate) // "$690/week"
+	rate := rateLabel(p.Rate, "") // "$690/week"
 	for name, text := range map[string]string{
 		"SpecialistPrice": SpecialistPrice(),
 		"OfferSpecialist": OfferSpecialist(),

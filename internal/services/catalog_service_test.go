@@ -169,12 +169,7 @@ func TestSendCatalogRateLimit(t *testing.T) {
 	}
 }
 
-func TestMoneyAndSlug(t *testing.T) {
-	for v, want := range map[float64]string{0: "$0.00", 4.5: "$4.50", 1234.5: "$1,234.50", 1234567.891: "$1,234,567.89"} {
-		if got := money(v); got != want {
-			t.Errorf("money(%v) = %q", v, got)
-		}
-	}
+func TestFileSlug(t *testing.T) {
 	for in, want := range map[string]string{"Rivera Coffee": "rivera-coffee", "  Café & Co.  ": "caf-co", "../etc": "etc", "": "product"} {
 		if got := fileSlug(in); got != want {
 			t.Errorf("fileSlug(%q) = %q", in, got)

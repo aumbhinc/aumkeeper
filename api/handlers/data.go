@@ -22,12 +22,22 @@ type WorkspaceData interface {
 	Export(ctx context.Context, workspaceID int, access export.Access, sink export.Sink) error
 	Delete(ctx context.Context, workspaceID int, deletedBy string) error
 	SetTimeZone(ctx context.Context, workspaceID, userID int, name string) error
+	// CurrencyState tells whether the country and currency can change:
+	// freely (SetCountry), only with every price entered again (Reprice),
+	// or not at all. SetCountry and Reprice check it again themselves.
+	CurrencyState(ctx context.Context, workspaceID int) (repository.CurrencyState, error)
+	SetCountry(ctx context.Context, workspaceID, userID int, country string) error
+	RepriceItems(ctx context.Context, workspaceID int) (items []repository.RepriceItem, version string, err error)
+	Reprice(ctx context.Context, workspaceID, userID int, in repository.RepriceInput) error
 }
 
 // DataHandler is the "Your data" page (#62):
 //
 //	GET  /data             export and delete options
 //	GET  /data/export.zip  business records as CSV files (owners and admins)
+//	POST /data/country     change the country and currency (owner)
+//	GET  /data/currency    enter every price again in another currency (owner)
+//	POST /data/currency    review those prices, then approve them
 //	POST /data/delete      delete the business (owner, typing its name)
 type DataHandler struct {
 	Renderer *render.Renderer
@@ -66,6 +76,10 @@ func (h *DataHandler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		h.export(w, r, acct)
 	case r.URL.Path == "/data/time-zone" && r.Method == http.MethodPost:
 		h.setTimeZone(w, r, acct)
+	case r.URL.Path == "/data/country" && r.Method == http.MethodPost:
+		h.setCountry(w, r, acct)
+	case r.URL.Path == "/data/currency" && (r.Method == http.MethodGet || r.Method == http.MethodPost):
+		h.reprice(w, r, acct)
 	case r.URL.Path == "/data/delete" && r.Method == http.MethodPost:
 		h.delete(w, r, acct)
 	default:
@@ -83,6 +97,13 @@ func (h *DataHandler) page(w http.ResponseWriter, r *http.Request, acct domain.A
 	if r.URL.Query().Get("saved") == "time-zone" {
 		v.Notice = "Business time zone saved."
 	}
+	if r.URL.Query().Get("saved") == "currency" {
+		v.Notice = "Done. " + acct.Workspace.Name + " now uses " + moneyName(acct.Workspace.Currency) + ", with the prices you approved. Check the business time zone below, and enter your tax rate again on New sale."
+	}
+	if r.URL.Query().Get("saved") == "country" {
+		v.Notice = "Country and currency saved. Check the business time zone below, and enter your tax rate again on New sale."
+	}
+	h.countryView(r, acct, v)
 	v.Business = acct.Workspace.Name
 	v.CanExport = acct.CanManageTeam()
 	v.CanDelete = acct.Role == domain.RoleOwner

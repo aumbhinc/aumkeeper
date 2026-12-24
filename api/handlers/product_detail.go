@@ -1,6 +1,7 @@
 package handlers
 
 import (
+	"cmp"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -14,6 +15,7 @@ import (
 
 	"github.com/jackc/pgx/v5"
 
+	"aumkeeper/internal/currency"
 	"aumkeeper/internal/domain"
 	"aumkeeper/internal/render"
 	"aumkeeper/internal/repository"
@@ -38,7 +40,17 @@ import (
 // costNotePart matches the cost part of a delivery's stock note, as
 // receiptMovementNote writes it ("$26.88 per Case"). The optional tail
 // also matches a part cut off by the note's trailing "…".
-var costNotePart = regexp.MustCompile(`^\$[0-9][0-9,]*(\.[0-9]{0,2})?( (p(e(r( .*)?)?)?)?)?$`)
+var costNotePart = regexp.MustCompile(`^(` + currencySymbols() + `)[0-9][0-9,]*(\.[0-9]{0,2})?( (p(e(r( .*)?)?)?)?)?$`)
+
+// currencySymbols matches any registered currency's symbol, so a delivery's
+// cost is hidden whatever currency the business uses.
+func currencySymbols() string {
+	var out []string
+	for _, cur := range currency.All() {
+		out = append(out, regexp.QuoteMeta(cur.Symbol))
+	}
+	return strings.Join(out, "|")
+}
 
 // noteWithoutCost drops the cost part of a stock movement note and keeps
 // the rest, so staff who may not see cost still see packs, the reference
@@ -218,10 +230,10 @@ func (h *ProductsHandler) detail(w http.ResponseWriter, r *http.Request, id, sta
 		v.Statuses = append(v.Statuses, render.Choice{Key: s.Key, Label: s.Label, Selected: s.Key == v.Form.Status})
 	}
 	v.Price, v.Cost = p.Price, p.Cost
-	v.Margin, v.HasMargin = margin(p.Price, p.Cost)
+	v.Margin, v.HasMargin = margin(keptPrice(r, p.Price), p.Cost)
 	if p.WholesalePrice != nil {
 		v.WholesalePrice, v.HasWholesale = *p.WholesalePrice, true
-		v.WMargin, v.HasWMg = margin(*p.WholesalePrice, p.Cost)
+		v.WMargin, v.HasWMg = margin(keptPrice(r, *p.WholesalePrice), p.Cost)
 	}
 	v.Tiers, v.TiersText = tierRows(p.Tiers), services.FormatTiers(p.Tiers)
 	for _, pk := range p.Packs {
@@ -231,7 +243,7 @@ func (h *ProductsHandler) detail(w http.ResponseWriter, r *http.Request, id, sta
 			SKU: pk.SKU, Barcodes: strings.Join(pk.Barcodes, "\n"), Active: pk.Active,
 			TiersText: services.FormatTiers(pk.Tiers), Tiers: tierRows(pk.Tiers), InStock: p.StockQuantity / pk.Units,
 		}
-		row.Margin, row.HasMargin = margin(pk.Price, p.Cost*float64(pk.Units))
+		row.Margin, row.HasMargin = margin(keptPrice(r, pk.Price), p.Cost*float64(pk.Units))
 		v.Packs = append(v.Packs, row)
 	}
 	v.Stock, v.Reorder = p.StockQuantity, p.ReorderLevel
@@ -444,9 +456,16 @@ func (h *ProductsHandler) saveDetails(w http.ResponseWriter, r *http.Request, id
 		e.Master = &master
 	}
 	var ok1, ok2, ok3 bool
-	e.Price, ok1 = amount(f.Price)
-	e.Cost, ok2 = amount(f.Cost)
-	e.WholesalePrice, ok3 = optAmount(f.WholesalePrice)
+	price, err1 := typedMoney(r, f.Price)
+	cost, err2 := typedMoney(r, f.Cost)
+	wholesale, err3 := typedMoney(r, f.WholesalePrice)
+	if err := cmp.Or(err1, err2, err3); err != nil {
+		h.detail(w, r, id, http.StatusUnprocessableEntity, &f, "details", err.Error())
+		return
+	}
+	e.Price, ok1 = amount(price)
+	e.Cost, ok2 = amount(cost)
+	e.WholesalePrice, ok3 = optAmount(wholesale)
 	n, err := strconv.Atoi(strings.TrimSpace(f.ReorderLevel))
 	if strings.TrimSpace(f.ReorderLevel) == "" {
 		n, err = 0, nil
@@ -456,7 +475,7 @@ func (h *ProductsHandler) saveDetails(w http.ResponseWriter, r *http.Request, id
 		h.detail(w, r, id, http.StatusUnprocessableEntity, &f, "details", "Enter prices as amounts such as 12.50, and the reorder level as a whole number.")
 		return
 	}
-	if canPrice(r) && belowCost(e.Price, e.Cost) && r.PostFormValue("confirmBelowCost") != "1" {
+	if canPrice(r) && belowCost(keptPrice(r, e.Price), e.Cost) && r.PostFormValue("confirmBelowCost") != "1" {
 		// Only a change to the price or cost needs confirming; saving
 		// other details of a product already priced below cost does not.
 		cur, err := h.ProductService.GetProduct(r.Context(), workspaceID(r), id)
@@ -500,8 +519,14 @@ func (h *ProductsHandler) savePack(w http.ResponseWriter, r *http.Request, id in
 		in.Active = true
 	}
 	units, err := strconv.Atoi(strings.TrimSpace(r.PostFormValue("units")))
-	price, ok1 := amount(r.PostFormValue("packPrice"))
-	wp, ok2 := optAmount(r.PostFormValue("packWholesale"))
+	typedPrice, err1 := typedMoney(r, r.PostFormValue("packPrice"))
+	typedWholesale, err2 := typedMoney(r, r.PostFormValue("packWholesale"))
+	if err := cmp.Or(err1, err2); err != nil {
+		h.detail(w, r, id, http.StatusUnprocessableEntity, nil, packSection(in.ID), err.Error())
+		return
+	}
+	price, ok1 := amount(typedPrice)
+	wp, ok2 := optAmount(typedWholesale)
 	if err != nil || !ok1 || !ok2 || strings.TrimSpace(r.PostFormValue("packPrice")) == "" {
 		h.detail(w, r, id, http.StatusUnprocessableEntity, nil, packSection(in.ID), "Enter how many units the pack holds and its price, such as 24 and 28.00.")
 		return
@@ -539,7 +564,11 @@ func (h *ProductsHandler) saveTiers(w http.ResponseWriter, r *http.Request, id i
 	if packID != 0 {
 		section = packSection(packID)
 	}
-	tiers, err := services.ParseTiers(r.PostFormValue("tiers"))
+	tiers, err := services.ParseTiersIn(businessCurrency(r), r.PostFormValue("tiers"))
+	if errors.As(err, new(*currency.InputError)) {
+		h.detail(w, r, id, http.StatusUnprocessableEntity, nil, section, err.Error())
+		return
+	}
 	if err != nil {
 		h.detail(w, r, id, http.StatusUnprocessableEntity, nil, section, "Write each quantity price as quantity and price, such as 10+ 11.50.")
 		return
@@ -577,7 +606,12 @@ func (h *ProductsHandler) saveOnline(w http.ResponseWriter, r *http.Request, id 
 		http.Error(w, "Please try again.", http.StatusInternalServerError)
 		return
 	}
-	price, ok := parseMoney(strings.TrimSpace(r.PostFormValue("onlinePrice")))
+	typed, err := typedMoney(r, r.PostFormValue("onlinePrice"))
+	if err != nil {
+		h.detail(w, r, id, http.StatusUnprocessableEntity, nil, "online", err.Error())
+		return
+	}
+	price, ok := parseMoney(strings.TrimSpace(typed))
 	if !ok || price < 0 || price > 9999999999 {
 		h.detail(w, r, id, http.StatusUnprocessableEntity, nil, "online", "Enter the online price in dollars, such as 6.99.")
 		return
@@ -718,6 +752,11 @@ func (h *ProductsHandler) receiveStock(w http.ResponseWriter, r *http.Request, i
 	if c := strings.TrimSpace(r.PostFormValue("packCost")); c != "" {
 		if !canPrice(r) {
 			h.detail(w, r, id, http.StatusForbidden, nil, "stock", "Only an owner or admin can record what a delivery cost. Leave the cost blank.")
+			return
+		}
+		c, err := typedMoney(r, c)
+		if err != nil {
+			h.detail(w, r, id, http.StatusUnprocessableEntity, nil, "stock", err.Error())
 			return
 		}
 		v, ok := optAmount(c)

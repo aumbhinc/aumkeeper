@@ -18,6 +18,7 @@ import (
 	"unicode/utf8"
 
 	"aumkeeper/internal/accounting"
+	"aumkeeper/internal/currency"
 	"aumkeeper/internal/domain"
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgconn"
@@ -143,9 +144,6 @@ func (o PurchaseOrder) OutstandingUnits() int {
 	}
 	return n
 }
-
-// centsText formats cents as dollars for messages.
-func centsText(c int64) string { return fmt.Sprintf("$%d.%02d", c/100, c%100) }
 
 func poUnique(err error) bool {
 	var pgErr *pgconn.PgError
@@ -928,8 +926,13 @@ func RecordSupplierBill(ctx context.Context, pool *pgxpool.Pool, ws int, poID in
 	var ahead int64
 	if excess := rec.BilledCents + in.Cents - rec.ReceivedCents; excess > 0 {
 		if !in.AcceptAhead {
+			var code string
+			if err := tx.QueryRow(ctx, `SELECT currency FROM workspaces WHERE id = $1`, ws).Scan(&code); err != nil {
+				return POBill{}, fmt.Errorf("read currency: %w", err)
+			}
+			money := currency.For(code).Cents
 			return POBill{}, fmt.Errorf("%w: %s received, %s already billed, this bill is %s",
-				ErrBillExceedsReceived, centsText(rec.ReceivedCents), centsText(rec.BilledCents), centsText(in.Cents))
+				ErrBillExceedsReceived, money(rec.ReceivedCents), money(rec.BilledCents), money(in.Cents))
 		}
 		if in.AheadReason == "" {
 			return POBill{}, ErrBillAheadReason

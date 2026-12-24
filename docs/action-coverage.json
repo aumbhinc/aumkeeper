@@ -34,7 +34,7 @@
       "status": "blocked:no-typed-tool",
       "tool": "",
       "autonomy": "none",
-      "note": "Sets the default sales tax rate."
+      "note": "Sets the tax rate (owners and admins). The tax settings page posts here too, for owners only: rate, whether prices include the tax, its name and the registration number (#1339)."
     },
     {
       "key": "POST <dynamic> api/templates/addorder.html#fetch(path)",
@@ -2279,6 +2279,30 @@
       "status": "blocked:no-typed-tool",
       "tool": "",
       "autonomy": "none"
+    },
+    {
+      "key": "POST /data/country",
+      "surface": "form",
+      "route": "/data/",
+      "job": "account-and-data",
+      "service": "repository.WorkspaceDataStore",
+      "permission": "owner",
+      "status": "blocked:no-typed-tool",
+      "tool": "",
+      "autonomy": "none",
+      "note": "Sets the currency too, and only before the business holds any amount. The owner decides it."
+    },
+    {
+      "key": "POST /data/currency",
+      "surface": "form",
+      "route": "/data/",
+      "job": "account-and-data",
+      "service": "repository.WorkspaceDataStore",
+      "permission": "owner",
+      "status": "blocked:person-only",
+      "tool": "",
+      "autonomy": "none",
+      "note": "Only the owner can say what each price is in the new currency; Aum must never suggest a conversion (#1530)."
     },
     {
       "key": "POST /data/delete",

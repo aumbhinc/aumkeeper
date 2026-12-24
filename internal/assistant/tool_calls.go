@@ -40,6 +40,8 @@ func (rt *Router) RouteProposal(ctx context.Context, actor Actor, cmd Command) R
 type InvoiceCall struct {
 	Supplier string            `json:"supplier"`
 	Lines    []InvoiceCallLine `json:"lines" aum:"max=200"`
+	// Currency is the one the invoice shows; "" when it shows none.
+	Currency string `json:"currency,omitempty"`
 }
 
 // InvoiceCallLine is one line of an InvoiceCall: Quantity of the counted
@@ -70,7 +72,7 @@ func proposeInvoice(a answer) Result {
 	}
 	// Text is trimmed to the lengths Route keeps, so a long description is
 	// shortened as before and not refused by the input check.
-	call := InvoiceCall{Supplier: cleanText(a.Invoice.Supplier, 100), Lines: make([]InvoiceCallLine, 0, len(a.Invoice.Lines))}
+	call := InvoiceCall{Supplier: cleanText(a.Invoice.Supplier, 100), Currency: cleanText(a.Currency, 10), Lines: make([]InvoiceCallLine, 0, len(a.Invoice.Lines))}
 	for _, l := range a.Invoice.Lines {
 		call.Lines = append(call.Lines, InvoiceCallLine{
 			Description: cleanText(l.Description, maxTextRunes), Quantity: l.Quantity,
@@ -106,7 +108,7 @@ func (rt *Router) RunTool(ctx context.Context, actor Actor, name string, input j
 			return Result{}, err
 		}
 		var a answer
-		a.Invoice.Supplier = call.Supplier
+		a.Invoice.Supplier, a.Currency = call.Supplier, call.Currency
 		for _, l := range call.Lines {
 			a.Invoice.Lines = append(a.Invoice.Lines, answerInvoiceLine{
 				Description: l.Description, Quantity: l.Quantity,
@@ -147,7 +149,8 @@ func strictJSON(input json.RawMessage, v any) error {
 
 // CheckPhotoFields reports whether fields is what ProductPhoto could have
 // returned: only known keys, each already trimmed and within its limit,
-// prices and barcodes well formed. The product_photo tool uses it to
+// prices and barcodes well formed, a currency only with a price and a
+// question only without one. The product_photo tool uses it to
 // verify a draft.
 func CheckPhotoFields(fields map[string]string) error {
 	raw, err := json.Marshal(fields)
@@ -157,6 +160,12 @@ func CheckPhotoFields(fields map[string]string) error {
 	clean, err := photoFields(string(raw))
 	if err != nil {
 		return err
+	}
+	if code := fields[photoCurrency]; code != "" && clean["price"] != "" {
+		clean[photoCurrency] = code
+	}
+	if q := fields[photoQuestion]; q != "" && clean["price"] == "" {
+		clean[photoQuestion] = q
 	}
 	if len(clean) != len(fields) {
 		return errors.New("assistant: product draft has fields that are unknown or not valid")

@@ -100,7 +100,15 @@ func main() {
 	// Renderer (FIXED)
 	// --------------------------------------------------
 
+	// Copy the templates for each currency before any of them runs (#1334).
+	byCurrency, err := api.CurrencyTemplates(templates)
+	if err != nil {
+		log.Fatalf("❌ currency templates: %v", err)
+	}
 	renderer := render.NewRenderer(templates, false)
+	for code, t := range byCurrency {
+		renderer.AddCurrency(code, t)
+	}
 
 	// --------------------------------------------------
 	// Routes + Database
@@ -432,6 +440,7 @@ func buildRoutesWithMailer(renderer *render.Renderer, pool *pgxpool.Pool, mailer
 		)
 	}
 
+	offerCountries(os.Getenv("OFFER_COUNTRIES"))
 	baseURL := os.Getenv("BASE_URL")
 	devMode := os.Getenv("APP_ENV") == "development"
 	shopHosts := newStorefrontHosts(baseURL, os.Getenv("STOREFRONT_BASE_DOMAIN"), devMode)

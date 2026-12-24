@@ -11,6 +11,7 @@ import (
 	"strings"
 	"time"
 
+	"aumkeeper/internal/currency"
 	"aumkeeper/internal/domain"
 	"aumkeeper/internal/mail"
 )
@@ -37,6 +38,8 @@ type TrialCandidate struct {
 	TrialEndsAt  time.Time
 	Kind         string
 	Activation   domain.Activation
+	// Currency is the business's currency code, for labeling the price.
+	Currency string
 }
 
 // TrialStore finds who is due an email and records what was sent.
@@ -160,10 +163,8 @@ func (m *TrialMailer) Compose(c TrialCandidate, now time.Time) mail.Message {
 	if name == "" {
 		name = "your business"
 	}
-	price := "$69"
-	if p, ok := domain.PlanByKey(domain.PlanStandard); ok {
-		price = fmt.Sprintf("$%d", p.Rate.UnitCents/100)
-	}
+	plan, _ := domain.PlanByKey(domain.PlanStandard)
+	price := currency.PlatformFor(c.Currency).Price(int64(plan.Rate.UnitCents))
 	end := c.TrialEndsAt.In(m.loc()).Format("Monday, January 2")
 
 	var b strings.Builder

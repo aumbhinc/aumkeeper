@@ -34,6 +34,14 @@ type Country struct {
 	// Offered is whether owners can choose it. A country stays off until
 	// every page, message and record handles its currency.
 	Offered bool
+
+	// How the tax on sales reads there (#1339); see Tax. SuggestedTaxRate
+	// is a published standard rate, offered to the owner and never saved
+	// without them.
+	TaxName           string
+	TaxNumberLabel    string
+	SuggestedTaxRate  float64
+	TaxByRegistration bool
 }
 
 // What a business has when none was chosen: every business before #1333.
@@ -49,9 +57,11 @@ var currencies = map[string]Currency{
 }
 
 var countries = map[string]Country{
-	"US": {Code: "US", Name: "United States", Currency: "USD", Offered: true},
+	"US": {Code: "US", Name: "United States", Currency: "USD", Offered: true,
+		TaxName: "Sales tax", TaxNumberLabel: "Tax registration no."},
 	// Off until the rest of Operation Aum Global is live (#1341 turns it on).
-	"NP": {Code: "NP", Name: "Nepal", Currency: "NPR"},
+	"NP": {Code: "NP", Name: "Nepal", Currency: "NPR",
+		TaxName: "VAT", TaxNumberLabel: "PAN/VAT no.", SuggestedTaxRate: 13, TaxByRegistration: true},
 }
 
 // Lookup returns a registered currency.
@@ -93,7 +103,7 @@ func LookupCountry(code string) (Country, bool) {
 func OfferedCountries() []Country {
 	var out []Country
 	for _, c := range countries {
-		if c.Offered {
+		if Offered(c.Code) {
 			out = append(out, c)
 		}
 	}
@@ -162,4 +172,19 @@ func (c Currency) group(digits string) string {
 		b.WriteRune(d)
 	}
 	return b.String()
+}
+
+// Whole writes a whole amount with no decimals, such as 1667 as "$1,667" or
+// "Rs 1,667". A loss starts with "−" (U+2212), as the plan pages print it.
+func (c Currency) Whole(v int64) string {
+	neg := v < 0
+	n := uint64(v)
+	if neg {
+		n = -n
+	}
+	out := c.Symbol + c.group(strconv.FormatUint(n, 10))
+	if neg {
+		return "−" + out
+	}
+	return out
 }

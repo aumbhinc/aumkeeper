@@ -3,7 +3,6 @@ package handlers
 import (
 	"context"
 	"errors"
-	"fmt"
 	"log"
 	"net/http"
 	netmail "net/mail"
@@ -12,6 +11,7 @@ import (
 	"time"
 	"unicode/utf8"
 
+	"aumkeeper/internal/currency"
 	"aumkeeper/internal/domain"
 	"aumkeeper/internal/mail"
 	"aumkeeper/internal/repository"
@@ -105,7 +105,7 @@ func NewGuestSubmitHandler(db guestSubmitDB, key []byte, enabled bool, mailer ma
 			again(http.StatusBadRequest, problems, "")
 			return
 		}
-		g := repository.GuestPickup{WorkspaceID: store.WorkspaceID, Slug: slug, Name: form.Name, Email: form.Email, Phone: form.Phone, Token: q.Token, ExpectedCents: q.Total, ExpectedTax: q.Tax, UnitPrices: q.UnitPrices, Caps: GuestOrderCaps, Note: form.Note}
+		g := repository.GuestPickup{WorkspaceID: store.WorkspaceID, Slug: slug, Name: form.Name, Email: form.Email, Phone: form.Phone, Token: q.Token, ExpectedCents: q.Total, ExpectedTax: q.Tax, TaxIncluded: q.TaxIncluded, UnitPrices: q.UnitPrices, Caps: GuestOrderCaps, Note: form.Note}
 		for _, item := range q.Items {
 			g.Items = append(g.Items, domain.OrderItem{ProductID: item.ID, Quantity: item.Quantity})
 		}
@@ -120,7 +120,7 @@ func NewGuestSubmitHandler(db guestSubmitDB, key []byte, enabled bool, mailer ma
 		var unavailable *repository.ErrPickupUnavailable
 		switch {
 		case err == nil:
-			view := orderPlacedView{Store: store, Pickup: o.PickupDetails, Code: o.Code(), Tax: domain.Cents(o.Tax), Total: domain.Cents(o.Total), Email: form.Email}
+			view := orderPlacedView{Store: store, Pickup: o.PickupDetails, Code: o.Code(), Tax: domain.Cents(o.Tax), ShowTax: !store.Tax.Quiet(o.TaxRate), TaxIncluded: o.TaxInclusive, Total: domain.Cents(o.Total), Email: form.Email}
 			if o.PickupDetails != nil {
 				view.Store.DisplayName = o.PickupDetails.StoreName
 				view.Store.ContactEmail = o.PickupDetails.ContactEmail
@@ -170,7 +170,7 @@ func NewGuestSubmitHandler(db guestSubmitDB, key []byte, enabled bool, mailer ma
 		case errors.Is(err, repository.ErrPickupAddressRequired):
 			renderShopMessage(w, http.StatusConflict, "Pickup unavailable", "The store is not taking pickup orders right now. Your cart is saved.", "/shop/"+store.Slug+"/cart", "Back to your cart")
 		case errors.Is(err, repository.ErrQuoteChanged):
-			again(http.StatusConflict, nil, "A price or the sales tax changed since you opened checkout. Your total was "+formatCents(q.Total)+". Review the new total below and place your order again.")
+			again(http.StatusConflict, nil, "A price or the "+store.Tax.Inline()+" changed since you opened checkout. Your total was "+currency.For(store.Currency).Cents(q.Total)+". Review the new total below and place your order again.")
 		case errors.Is(err, repository.ErrStoreOrderLimit):
 			w.Header().Set("Retry-After", "3600")
 			renderShopMessage(w, http.StatusTooManyRequests, "This store can't take more online orders right now", "It has received a lot of orders in the last hour. No order was placed. Try again later, or contact the store. "+store.ContactEmail, "/shop/"+store.Slug, "Back to the store")
@@ -194,10 +194,12 @@ type orderPlacedView struct {
 	Code       string // the order reference
 	Lines      []cartLine
 	Tax, Total int64
-	Emailed    bool   // the mail server accepted the confirmation
-	Email      string // where the confirmation went
-	StatusLink string // relative link to the private status page
-	SlotLabel  string // the chosen pickup time, when the store schedules pickup
+	// ShowTax and TaxIncluded are as in guestCheckoutView.
+	ShowTax, TaxIncluded bool
+	Emailed              bool   // the mail server accepted the confirmation
+	Email                string // where the confirmation went
+	StatusLink           string // relative link to the private status page
+	SlotLabel            string // the chosen pickup time, when the store schedules pickup
 	// Repeat is a submit of an order that was already placed.
 	Repeat bool
 }
@@ -225,11 +227,6 @@ func contactProblems(f checkoutForm) []checkoutFieldError {
 		out = append(out, checkoutFieldError{"note", "Keep your note for the store to one line of up to 200 characters."})
 	}
 	return out
-}
-
-// formatCents writes cents as dollars, "$12.50".
-func formatCents(c int64) string {
-	return fmt.Sprintf("$%d.%02d", c/100, c%100)
 }
 
 func renderOrderPlaced(w http.ResponseWriter, status int, view orderPlacedView) {

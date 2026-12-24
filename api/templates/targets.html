@@ -60,7 +60,7 @@ details.tg-revise summary{min-height:44px;display:flex;align-items:center;color:
       </div>
       {{ if .HasPace }}<p class="tg-meta pace">{{ if .AheadOfPace }}<strong>{{ currency .PaceGap }}</strong> ahead of pace{{ else }}<strong>{{ currency .PaceGap }}</strong> behind pace{{ end }}: by today, even progress would be {{ currency .Pace }}.</p>{{ end }}
       {{ else }}
-      <p><span class="tg-tag">{{ .StateLabel }}</span>{{ if eq .State "nodata" }}: nothing is recorded in this period yet, which is different from $0.{{ end }}</p>
+      <p><span class="tg-tag">{{ .StateLabel }}</span>{{ if eq .State "nodata" }}: nothing is recorded in this period yet, which is different from {{ currencyWhole 0 }}.{{ end }}</p>
       {{ end }}
       <p class="tg-meta">{{ if .HasBaseline }}Baseline {{ currency .Baseline }}{{ else }}No baseline given{{ end }}{{ if .HasBudget }} · budget {{ currency .Budget }}{{ end }}</p>
       <div class="tg-actions">
@@ -73,8 +73,8 @@ details.tg-revise summary{min-height:44px;display:flex;align-items:center;color:
         <summary>Change target</summary>
         <form class="tg-form" method="POST" action="/targets/{{ .ID }}/revise">
           <div class="tg-grid">
-            <label>New target ($)<input name="target" inputmode="decimal" value="{{ .TargetInput }}" required></label>
-            <label>Budget ($, optional)<input name="budget" inputmode="decimal" value="{{ .BudgetInput }}"></label>
+            <label>New target ({{ currencySign }})<input name="target" inputmode="decimal" value="{{ .TargetInput }}" required></label>
+            <label>Budget ({{ currencySign }}, optional)<input name="budget" inputmode="decimal" value="{{ .BudgetInput }}"></label>
           </div>
           <label>Why are you changing it?<input name="reason" maxlength="500" required></label>
           <div class="tg-actions"><button class="btn" type="submit">Record the change</button></div>
@@ -98,9 +98,9 @@ details.tg-revise summary{min-height:44px;display:flex;align-items:center;color:
             <option value="collected">Net collections (payments less refunds)</option>
           </select>
         </label>
-        <label>Target ($)<input name="target" inputmode="decimal" placeholder="1000.00" required></label>
-        <label>Baseline ($, optional)<input name="baseline" inputmode="decimal" placeholder="where it is now"></label>
-        <label>Budget ($, optional)<input name="budget" inputmode="decimal" placeholder="what you will spend"></label>
+        <label>Target ({{ currencySign }})<input name="target" inputmode="decimal" placeholder="1000.00" required></label>
+        <label>Baseline ({{ currencySign }}, optional)<input name="baseline" inputmode="decimal" placeholder="where it is now"></label>
+        <label>Budget ({{ currencySign }}, optional)<input name="budget" inputmode="decimal" placeholder="what you will spend"></label>
         <label>From<input type="date" name="from" value="{{ .Today }}" required></label>
         <label>To<input type="date" name="to" value="{{ .Today }}" required></label>
         <label>Owner

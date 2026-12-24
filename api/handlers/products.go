@@ -6,7 +6,6 @@ import (
 	"fmt"
 	"io"
 	"log"
-	"math"
 	"net/http"
 	"sort"
 	"strconv"
@@ -93,7 +92,7 @@ func (h *ProductsHandler) list(w http.ResponseWriter, r *http.Request) {
 		log.Println("❌ ListProducts error:", err)
 		data.ProductsUnavailable = true
 	} else {
-		data.Products, data.ProductsSummary = productRows(products)
+		data.Products, data.ProductsSummary = productRows(r, products)
 		// Age-restricted products carry an 18+ or 21+ badge (#1166).
 		if h.Online != nil {
 			if ages, err := repository.RestrictedProductAges(r.Context(), h.Online, workspaceID(r)); err != nil {
@@ -282,7 +281,7 @@ func initial(name string) string {
 }
 
 // productRows builds the catalog rows and their totals.
-func productRows(products []domain.Product) ([]render.ProductRow, render.ProductsSummary) {
+func productRows(r *http.Request, products []domain.Product) ([]render.ProductRow, render.ProductsSummary) {
 	var (
 		rows []render.ProductRow
 		sum  render.ProductsSummary
@@ -310,8 +309,7 @@ func productRows(products []domain.Product) ([]render.ProductRow, render.Product
 			ImageURL: productImageURL(p), ThumbURL: productThumbURL(p), Initial: initial(p.Name),
 		}
 		if p.Price > 0 && p.Cost > 0 {
-			row.HasMargin = true
-			row.Margin = int(math.Round((p.Price - p.Cost) / p.Price * 100))
+			row.Margin, row.HasMargin = margin(keptPrice(r, p.Price), p.Cost)
 		}
 		switch {
 		case p.StockQuantity <= 0:

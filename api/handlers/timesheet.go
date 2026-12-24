@@ -81,6 +81,7 @@ func (h *TimesheetHandler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	for i := range view.Days {
 		view.Days[i] = config.BusinessDate(start, loc).AddDate(0, 0, i).Format("Mon 2")
 	}
+	view.OvertimeRule = services.OvertimeRuleFor(config.BusinessCountry(r.Context())).String()
 	if !unavailable {
 		for _, row := range ts.Rows {
 			rv := render.TimesheetRowView{

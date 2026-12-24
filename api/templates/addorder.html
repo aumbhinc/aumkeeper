@@ -344,7 +344,7 @@ kbd{font:600 12px/1 ui-monospace,SFMono-Regular,Menlo,monospace;padding:3px 6px;
     <ul class="parked-list" id="parkedList" hidden></ul>
   </div>
   <form method="POST" action="/addorder" id="orderForm" novalidate data-scope="{{ $.Account.Scope }}"
-        data-rate="{{ $v.TaxRate }}" data-can-discount="{{ if $v.CanDiscount }}1{{ end }}" data-today="{{ $v.Today }}"
+        data-rate="{{ $v.TaxRate }}" data-tax-name="{{ $.Account.Tax.Label }}"{{ if $v.TaxInclusive }} data-tax-included="Includes {{ $.Account.Tax.Inline }}"{{ end }} data-can-discount="{{ if $v.CanDiscount }}1{{ end }}" data-today="{{ $v.Today }}"
         data-order-discount="{{ $form.OrderDiscount }}" data-tax-exempt="{{ if $form.TaxExempt }}1{{ end }}"
         data-pay-error="{{ index $errs "payment" }}">
     <input type="hidden" name="token" id="token" value="{{ $form.Token }}">
@@ -464,15 +464,17 @@ kbd{font:600 12px/1 ui-monospace,SFMono-Regular,Menlo,monospace;padding:3px 6px;
               </div>
               <div class="sum-err" id="orderDiscErr" role="alert" hidden></div>
               <p class="opt-hint" id="lineDiscHint" hidden>To take money off one item, use Discount on its line.</p>
-              <div class="srow" id="rTax"><span id="lTax">Sales tax</span><span class="v num" id="sTax"></span>
+              <div class="srow" id="rTax"><span id="lTax">{{ $.Account.Tax.Label }}</span><span class="v num" id="sTax"></span>
                 <button type="button" class="btn-quiet act" id="editTax" hidden>Edit</button></div>
               <div class="inline-edit" id="taxEdit" hidden>
-                <label class="sr-only" for="taxRateInput">Sales tax rate (percent)</label>
-                <input class="field num" id="taxRateInput" placeholder="8.25" inputmode="decimal" autocomplete="off" style="width:90px"><span>%</span>
+                <label class="sr-only" for="taxRateInput">{{ $.Account.Tax.Label }} rate (percent)</label>
+                <input class="field num" id="taxRateInput" placeholder="{{ $v.ExampleRate }}" inputmode="decimal" autocomplete="off" style="width:90px"><span>%</span>
                 <button type="button" class="secondary" id="taxSave" style="padding:0 14px">Save rate</button>
                 <span class="msg" id="taxMsg" role="alert"></span>
+                {{ if $.Account.Tax.SuggestedRate }}<p class="opt-hint">The standard {{ $.Account.Tax.Inline }} rate is {{ $.Account.Tax.SuggestedRate }}%. Save it only if your business is registered for {{ $.Account.Tax.Inline }}. If it is not, charge none.</p>{{ end }}
+                {{ if $v.CanTaxSettings }}<a href="/addorder/tax">Tax settings</a>{{ end }}
               </div>
-              <label class="srow" id="rExempt" hidden><span>No sales tax on this sale</span><input type="checkbox" id="exempt" style="width:22px;height:22px"></label>
+              <label class="srow" id="rExempt" hidden><span>No {{ $.Account.Tax.Inline }} on this sale{{ if $v.TaxInclusive }}<br><small>The price stays the same.</small>{{ end }}</span><input type="checkbox" id="exempt" style="width:22px;height:22px"></label>
               <div class="mrow"><label for="dateInput">Date</label><input type="date" class="field" id="dateInput"></div>
               <div class="mrow"><label for="serviceInput">Service</label><select class="field" id="serviceInput"><option value="">Not stated</option><option value="dine_in">Dine-in</option><option value="takeaway">Takeaway</option></select></div>
               <div class="mrow"><label for="noteInput">Note</label><textarea class="field" id="noteInput" maxlength="2000" placeholder="Delivery instructions, PO number…"></textarea></div>
@@ -483,7 +485,7 @@ kbd{font:600 12px/1 ui-monospace,SFMono-Regular,Menlo,monospace;padding:3px 6px;
             <div class="srow" id="rSub"><span>Subtotal</span><span class="v num" id="sSub"></span></div>
             <div class="srow" id="rItemDisc" hidden><span>Item discounts</span><span class="v off num" id="sItemDisc"></span></div>
             <div class="srow" id="rOrderDiscSum" hidden><span id="lOrderDiscSum">Order discount</span><span class="v off num" id="sOrderDisc"></span></div>
-            <div class="srow" id="rTaxSum" hidden><span id="lTaxSum">Sales tax</span><span class="v num" id="sTaxSum"></span><button type="button" class="btn-quiet act" id="setTaxNow" hidden>Set rate</button></div>
+            <div class="srow" id="rTaxSum" hidden><span id="lTaxSum">{{ $.Account.Tax.Label }}</span><span class="v num" id="sTaxSum"></span><button type="button" class="btn-quiet act" id="setTaxNow" hidden>Set rate</button></div>
             <div class="srow grand"><span>Total</span><span class="num" id="sTotal"></span></div>
           </div>
             <span class="need" id="need" aria-live="polite"></span>
@@ -573,7 +575,7 @@ kbd{font:600 12px/1 ui-monospace,SFMono-Regular,Menlo,monospace;padding:3px 6px;
   </form>
 
   <div class="bar">
-    <button type="button" class="info" id="barInfo" aria-label="View cart"><span class="n" id="barCount">Cart is empty</span><span class="v num" id="barTotal">$0.00</span></button>
+    <button type="button" class="info" id="barInfo" aria-label="View cart"><span class="n" id="barCount">Cart is empty</span><span class="v num" id="barTotal">{{ currency 0.0 }}</span></button>
     <button type="button" class="primary" id="barCharge">Charge</button>
   </div>
   {{ end }}
@@ -594,11 +596,25 @@ kbd{font:600 12px/1 ui-monospace,SFMono-Regular,Menlo,monospace;padding:3px 6px;
   const phone = matchMedia("(max-width: 699px)");
 
   // ---------- Money: the same rules as internal/domain/pricing.go ----------
-  const fmt = c => { const s = (Math.abs(c) / 100).toFixed(2).replace(/\B(?=(\d{3})+(?!\d))/g, ","); return (c < 0 ? "−$" : "$") + s; };
+  // In the business's currency (#1334): <html data-currency…> names one
+  // other than US dollars; without it this writes dollars as before.
+  const CUR = document.documentElement.dataset, SYM = CUR.currencySymbol || "$", LAKH = "currencyLakh" in CUR;
+  const PLACES = CUR.currencyDecimals ? +CUR.currencyDecimals : 2;
+  const group = i => LAKH && i.length > 3 ? i.slice(0, -3).replace(/\B(?=(\d{2})+(?!\d))/g, ",") + "," + i.slice(-3) : i.replace(/\B(?=(\d{3})+(?!\d))/g, ",");
+  const fmt = c => { const [i, f] = (Math.abs(c) / 100).toFixed(PLACES).split("."); return (c < 0 ? "−" : "") + SYM + group(i) + (f ? "." + f : ""); };
+  // unSym takes the business's own symbol off a typed amount: "Rs 2.50", and
+  // "Rs. 250" with its dot, which is not a decimal point. Another currency's
+  // symbol stays, so the amount is unreadable rather than relabelled.
+  const unSym = s => {
+    s = String(s || "").trim();
+    if (SYM === "$") return s.split("$").join("");
+    const own = SYM.trim();
+    return s.toLowerCase().startsWith(own.toLowerCase()) ? s.slice(own.length).replace(/^\./, "") : s;
+  };
   const cents = v => Math.round(v * 100);
   // A discount as typed: "10%", "$2.50", "2.50" or "". null when unreadable.
   const parseDiscount = s => {
-    s = String(s || "").trim().replace(/[$, ]/g, "");
+    s = unSym(s).replace(/[, ]/g, "");
     if (!s) return { pct: 0, amt: 0 };
     let m = /^(\d+(?:\.\d+)?|\.\d+)%$/.exec(s);
     if (m) { const v = parseFloat(m[1]); return v <= 100 ? { pct: v, amt: 0 } : null; }
@@ -607,9 +623,11 @@ kbd{font:600 12px/1 ui-monospace,SFMono-Regular,Menlo,monospace;padding:3px 6px;
     return null;
   };
   const off = (d, base) => d.amt > 0 ? cents(d.amt) : d.pct > 0 ? Math.floor((base * Math.round(d.pct * 1000) + 50000) / 100000) : 0;
-  const parseMoney = s => { const v = parseFloat(String(s || "").replace(/[$, ]/g, "")); return isFinite(v) && v > 0 ? cents(v) : 0; };
+  const parseMoney = s => { const v = parseFloat(unSym(s).replace(/[, ]/g, "")); return isFinite(v) && v > 0 ? cents(v) : 0; };
 
   // ---------- State ----------
+  const taxName = form.dataset.taxName; // "Sales tax", "VAT"
+  const taxIncluded = form.dataset.taxIncluded || ""; // "Includes VAT" when prices already hold it
   const tiles = [...document.querySelectorAll(".tile")];
   const byId = new Map(tiles.map(t => [t.dataset.id, t]));
   const S = {
@@ -663,8 +681,11 @@ kbd{font:600 12px/1 ui-monospace,SFMono-Regular,Menlo,monospace;padding:3px 6px;
     const odErr = !od ? "Enter the discount as 10% or 5.00." : orderOff > sub ? "The order discount can't be more than the subtotal." : "";
     const disc = odErr ? 0 : orderOff;
     const rate = S.exempt ? 0 : S.rate;
-    const tax = rate > 0 ? Math.floor(((sub - disc) * Math.round(rate * 1000) + 50000) / 100000) : 0;
-    return { lines, gross, itemDisc, sub, disc, odErr, tax, total: sub - disc + tax, lineErr, count: S.lines.reduce((n, l) => n + l.qty, 0) };
+    // The same rule as domain.SaleTax: added on top, or found inside the price.
+    const milli = Math.round(rate * 1000), net = sub - disc;
+    const tax = !(rate > 0) ? 0 : taxIncluded ? Math.floor((net * milli * 2 + 100000 + milli) / (2 * (100000 + milli)))
+      : Math.floor((net * milli + 50000) / 100000);
+    return { lines, gross, itemDisc, sub, disc, odErr, tax, total: taxIncluded ? net : net + tax, lineErr, count: S.lines.reduce((n, l) => n + l.qty, 0) };
   };
 
   // ---------- Draft: a sale survives a reload or a lost connection ----------
@@ -903,13 +924,13 @@ kbd{font:600 12px/1 ui-monospace,SFMono-Regular,Menlo,monospace;padding:3px 6px;
     // reads as one Total.
     const od = parseDiscount(S.orderDisc);
     const odLabel = "Order discount" + (od && od.pct ? " (" + od.pct + "%)" : "");
-    $("rSub").hidden = !(P.itemDisc || P.disc || S.rate); $("sSub").textContent = fmt(P.sub);
+    $("rSub").hidden = !(P.itemDisc || P.disc || (S.rate && !taxIncluded)); $("sSub").textContent = fmt(P.sub);
     $("rItemDisc").hidden = !P.itemDisc; $("sItemDisc").textContent = "−" + fmt(P.itemDisc);
     $("rOrderDiscSum").hidden = !P.disc; $("sOrderDisc").textContent = "−" + fmt(P.disc); $("lOrderDiscSum").textContent = odLabel;
     // An owner who hasn't set a sales tax rate still sees that here, so
     // a first sale isn't rung up without tax by accident.
     $("rTaxSum").hidden = !S.rate && !canDiscount; $("sTaxSum").textContent = S.rate ? fmt(P.tax) : "Not set";
-    $("lTaxSum").textContent = !S.rate ? "Sales tax" : S.exempt ? "Sales tax (removed)" : "Sales tax (" + S.rate + "%)";
+    $("lTaxSum").textContent = !S.rate ? taxName : S.exempt ? taxName + " (removed)" : (taxIncluded || taxName) + " (" + S.rate + "%)";
     $("setTaxNow").hidden = !canDiscount || !!S.rate;
     // The choices behind "Discount, tax, date, service or note" (owners and admins).
     $("rOrderDisc").hidden = !canDiscount;
@@ -972,7 +993,7 @@ kbd{font:600 12px/1 ui-monospace,SFMono-Regular,Menlo,monospace;padding:3px 6px;
       const body = await res.json().catch(() => ({}));
       if (!res.ok) { $("taxMsg").textContent = body.error || "Couldn't save the rate. Try again."; return; }
       S.rate = body.rate || 0; taxEdit(false); render();
-      toast(S.rate ? "Sales tax set to " + S.rate + "%" : "Sales tax turned off");
+      toast(S.rate ? taxName + " set to " + S.rate + "%" : taxName + " turned off");
     } catch (e) { $("taxMsg").textContent = "Couldn't reach AumKeeper. Check the connection."; }
     finally { btn.disabled = false; }
   };

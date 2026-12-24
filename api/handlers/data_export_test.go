@@ -32,6 +32,14 @@ func (f exportFunc) Export(ctx context.Context, _ int, _ export.Access, sink exp
 }
 func (exportFunc) Delete(context.Context, int, string) error           { return nil }
 func (exportFunc) SetTimeZone(context.Context, int, int, string) error { return nil }
+func (exportFunc) SetCountry(context.Context, int, int, string) error  { return nil }
+func (exportFunc) CurrencyState(context.Context, int) (repository.CurrencyState, error) {
+	return repository.CurrencyState{}, nil
+}
+func (exportFunc) RepriceItems(context.Context, int) ([]repository.RepriceItem, string, error) {
+	return nil, "", nil
+}
+func (exportFunc) Reprice(context.Context, int, int, repository.RepriceInput) error { return nil }
 
 const exportTestWriteTimeout = 300 * time.Millisecond
 

@@ -16,6 +16,7 @@ import (
 
 	"aumkeeper/internal/accounting"
 	"aumkeeper/internal/config"
+	"aumkeeper/internal/currency"
 	"aumkeeper/internal/domain"
 	"aumkeeper/internal/render"
 	"aumkeeper/internal/repository"
@@ -66,14 +67,20 @@ func (h *OrdersHandler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		form.WalkIn = form.CustomerID <= 0
 		var errs map[string]string
 		if r.URL.Query().Get("error") == "tax" {
-			errs = map[string]string{"form": "Enter a sales tax rate from 0 to 30, such as 8.25."}
+			errs = map[string]string{"form": "Enter a " + businessTax(r).Inline() + " rate from 0 to 30, such as " + exampleRate(r) + "."}
 		}
 		form, repeatNotes := h.repeatOrder(r, form)
 		h.renderFormWithNotes(w, r, http.StatusOK, form, errs, repeatNotes)
 	case r.URL.Path == "/addorder" && r.Method == http.MethodPost:
 		h.add(w, r)
 	case r.URL.Path == "/addorder/tax" && r.Method == http.MethodPost:
+		if r.PostFormValue("settings") != "" {
+			h.saveTaxSettings(w, r)
+			return
+		}
 		h.setTaxRate(w, r)
+	case r.URL.Path == "/addorder/tax" && (r.Method == http.MethodGet || r.Method == http.MethodHead):
+		h.taxSettings(w, r)
 	case r.URL.Path == "/addorder/placed" && r.Method == http.MethodGet:
 		h.placed(w, r)
 	case strings.HasPrefix(r.URL.Path, "/orders/") && strings.HasSuffix(r.URL.Path, "/status") && r.Method == http.MethodPost:
@@ -222,7 +229,11 @@ func (h *OrdersHandler) add(w http.ResponseWriter, r *http.Request) {
 			errs["items"] = "Enter each quantity as a whole number, such as 3."
 			continue
 		}
-		d, err := domain.ParseDiscount(disc)
+		d, err := domain.ParseDiscountIn(businessCurrency(r), disc)
+		if errors.As(err, new(*currency.InputError)) {
+			errs["discount"] = err.Error()
+			continue
+		}
 		if err != nil {
 			errs["discount"] = "Enter each discount as a percentage or an amount, such as 10% or 2.50."
 			continue
@@ -230,14 +241,16 @@ func (h *OrdersHandler) add(w http.ResponseWriter, r *http.Request) {
 		discounted = discounted || !d.IsZero()
 		order.Items = append(order.Items, domain.OrderItem{ProductID: id, PackID: packID, Quantity: n, LineDiscount: d})
 	}
-	if d, err := domain.ParseDiscount(form.OrderDiscount); err != nil {
+	if d, err := domain.ParseDiscountIn(businessCurrency(r), form.OrderDiscount); errors.As(err, new(*currency.InputError)) {
+		errs["discount"] = err.Error()
+	} else if err != nil {
 		errs["discount"] = "Enter the order discount as a percentage or an amount, such as 10% or 5.00."
 	} else {
 		order.OrderDiscount = d
 		discounted = discounted || !d.IsZero()
 	}
 	if discounted && !acct.CanGiveDiscounts() {
-		errs["discount"] = "Only an owner or admin can give discounts or remove sales tax."
+		errs["discount"] = "Only an owner or admin can give discounts or remove " + businessTax(r).Inline() + "."
 	}
 
 	if form.OrderDate != "" {
@@ -264,7 +277,11 @@ func (h *OrdersHandler) add(w http.ResponseWriter, r *http.Request) {
 		for i, m := range methods {
 			p := services.PaymentInput{Method: m}
 			if i < len(amounts) {
-				p.Amount = services.ParseAmount(amounts[i])
+				typed, err := typedMoney(r, amounts[i])
+				if err != nil {
+					errs["form"] = err.Error()
+				}
+				p.Amount = services.ParseAmount(typed)
 			}
 			if i < len(refs) {
 				p.Reference = refs[i]
@@ -273,7 +290,11 @@ func (h *OrdersHandler) add(w http.ResponseWriter, r *http.Request) {
 		}
 		// No payments is only right for a sale that comes to $0.00; the
 		// server checks the payments against the total it works out.
-		sale.Tendered = services.ParseAmount(r.PostFormValue("tendered"))
+		typed, err := typedMoney(r, r.PostFormValue("tendered"))
+		if err != nil {
+			errs["form"] = err.Error()
+		}
+		sale.Tendered = services.ParseAmount(typed)
 	}
 
 	if len(errs) > 0 {
@@ -390,7 +411,7 @@ func (h *OrdersHandler) receiptWithReversal(w http.ResponseWriter, r *http.Reque
 	rc.Order = orderRow(o)
 	rc.Placed = o.CreatedAt.In(config.BusinessLocation(r.Context(), h.Location)).Format("Jan 2, 2006, 3:04 PM")
 	if acct, ok := AccountFrom(r.Context()); ok && acct.Workspace != nil {
-		rc.Business = acct.Workspace.Name
+		rc.Business, rc.SellerTax = acct.Workspace.Name, currency.TaxFor(acct.Workspace.Country, o.TaxName, o.SellerTaxNumber)
 	}
 	rc.Paid = o.Paid()
 	rc.PaymentState, rc.Balance = paymentState(o.Total, rc.Paid)
@@ -431,7 +452,7 @@ func (h *OrdersHandler) receiptWithReversal(w http.ResponseWriter, r *http.Reque
 	if quote != nil {
 		for _, tender := range quote.Tenders {
 			rc.QuotePayments = append(rc.QuotePayments, render.InvoicePaymentRow{
-				Method: domain.PaymentMethodLabel(tender.Method), Amount: domain.Dollars(tender.Cents),
+				Method: domain.PaymentMethodLabelIn(config.BusinessCountry(r.Context()), tender.Method), Amount: domain.Dollars(tender.Cents),
 			})
 		}
 		// Each item being returned, in sale order, with whether it goes back
@@ -451,7 +472,7 @@ func (h *OrdersHandler) receiptWithReversal(w http.ResponseWriter, r *http.Reque
 	rc.JustSold = justSold(o, rc.PaymentState, signalled, rc.Again, rc.ReversalRecorded || quote != nil || reversalError != "")
 	for _, p := range o.Payments {
 		rc.Payments = append(rc.Payments, render.InvoicePaymentRow{
-			ID: p.ID, Date: p.PaidOn.Format("Jan 2, 2006"), Amount: p.Amount, Method: domain.PaymentMethodLabel(p.Method),
+			ID: p.ID, Date: p.PaidOn.Format("Jan 2, 2006"), Amount: p.Amount, Method: domain.PaymentMethodLabelIn(config.BusinessCountry(r.Context()), p.Method),
 			Reference: p.Reference, Note: p.Note, By: p.RecordedBy,
 		})
 		if p.Method == domain.PayCash {
@@ -566,13 +587,14 @@ func (h *OrdersHandler) placed(w http.ResponseWriter, r *http.Request) {
 }
 
 // changeFromNote reads the change given from a cash payment's note
-// ("Cash handed over $40.00, change $7.32"), or 0.
+// ("Cash handed over $40.00, change $7.32", in the business's currency), or 0.
 func changeFromNote(note string) float64 {
-	_, after, ok := strings.Cut(note, "change $")
-	if !ok {
-		return 0
+	for _, cur := range currency.All() {
+		if _, after, ok := strings.Cut(note, "change "+cur.Symbol); ok {
+			return services.ParseAmount(after)
+		}
 	}
-	return services.ParseAmount(after)
+	return 0
 }
 
 // setTaxRate saves the workspace's sales tax rate (POST /addorder/tax),
@@ -586,7 +608,7 @@ func (h *OrdersHandler) setTaxRate(w http.ResponseWriter, r *http.Request) {
 	}
 	acct, _ := AccountFrom(r.Context())
 	if !acct.CanGiveDiscounts() {
-		http.Error(w, "Only an owner or admin can change the sales tax rate.", http.StatusForbidden)
+		http.Error(w, "Only an owner or admin can change the "+businessTax(r).Inline()+" rate.", http.StatusForbidden)
 		return
 	}
 	raw := strings.TrimSpace(strings.TrimSuffix(strings.TrimSpace(r.PostFormValue("rate")), "%"))
@@ -606,7 +628,7 @@ func (h *OrdersHandler) setTaxRate(w http.ResponseWriter, r *http.Request) {
 		if asJSON {
 			w.Header().Set("Content-Type", "application/json")
 			w.WriteHeader(http.StatusUnprocessableEntity)
-			fmt.Fprintf(w, `{"error":%q}`, "Enter a rate from 0 to 30, such as 8.25.")
+			fmt.Fprintf(w, `{"error":%q}`, "Enter a rate from 0 to 30, such as "+exampleRate(r)+".")
 			return
 		}
 		http.Redirect(w, r, "/addorder?error=tax", http.StatusSeeOther)
@@ -725,12 +747,13 @@ func (h *OrdersHandler) renderFormWithNotes(w http.ResponseWriter, r *http.Reque
 	for len(view.Form.Lines) < 3 {
 		view.Form.Lines = append(view.Form.Lines, render.OrderLine{})
 	}
-	for _, m := range domain.PaymentMethods {
+	for _, m := range domain.PaymentMethodsIn(config.BusinessCountry(r.Context())) {
 		view.Methods = append(view.Methods, render.PaymentMethodOption{Key: m.Key, Label: m.Label, RefLabel: m.RefLabel})
 	}
 
 	acct, _ := AccountFrom(r.Context())
-	view.CanDiscount = acct.CanGiveDiscounts()
+	view.CanDiscount, view.CanTaxSettings = acct.CanGiveDiscounts(), acct.Role == domain.RoleOwner
+	view.ExampleRate = exampleRate(r)
 	view.Cashier = acct.User.FullName
 	if view.Cashier == "" {
 		view.Cashier = acct.User.Email
@@ -741,12 +764,12 @@ func (h *OrdersHandler) renderFormWithNotes(w http.ResponseWriter, r *http.Reque
 		view.Unavailable = true
 	} else {
 		if h.Orders != nil {
-			rate, err := h.Orders.TaxRate(r.Context(), ws)
+			tax, err := h.Orders.SaleTax(r.Context(), ws)
 			if err != nil && !errors.Is(err, repository.ErrNotFound) {
 				log.Println("❌ TaxRate error:", err)
 				view.Unavailable = true
 			}
-			view.TaxRate = rate
+			view.TaxRate, view.TaxInclusive = tax.Rate, tax.Inclusive
 		}
 		customers, err := h.Customers.ListCustomers(r.Context(), ws)
 		if err != nil {
@@ -846,8 +869,10 @@ func orderRow(o domain.Order) render.OrderRow {
 		Discount:      o.Discount,
 		TaxRate:       o.TaxRate,
 		Tax:           o.Tax,
+		TaxName:       o.TaxName,
+		TaxInclusive:  o.TaxInclusive,
 	}
-	row.Breakdown = row.ItemDiscounts > 0 || row.Discount > 0 || row.Tax > 0
+	row.Breakdown = row.ItemDiscounts > 0 || row.Discount > 0 || (row.Tax > 0 && !row.TaxInclusive)
 	if o.InvoiceID != 0 {
 		row.InvoiceID = o.InvoiceID
 		row.InvoiceCode = domain.Invoice{Number: o.InvoiceNumber}.Code()

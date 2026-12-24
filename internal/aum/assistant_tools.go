@@ -32,8 +32,8 @@ type CommandRunner interface {
 
 // PhotoReader reads a photo with the model. *assistant.Claude is one.
 type PhotoReader interface {
-	InvoicePhoto(ctx context.Context, img domain.ProductImage) (assistant.InvoicePhotoDraft, error)
-	ProductPhoto(ctx context.Context, img domain.ProductImage) (map[string]string, error)
+	InvoicePhoto(ctx context.Context, b assistant.Business, img domain.ProductImage) (assistant.InvoicePhotoDraft, error)
+	ProductPhoto(ctx context.Context, b assistant.Business, img domain.ProductImage) (map[string]string, error)
 }
 
 // PhotoInput is the input recorded for a photo request: a hash and the
@@ -55,6 +55,8 @@ type SupplierInvoiceInput struct {
 	Lines       []assistant.InvoiceCallLine `json:"lines" aum:"max=200"`
 	ImageSHA256 string                      `json:"image_sha256"`
 	ImageType   string                      `json:"image_type"`
+	// Currency is the one a typed invoice shows, or "" for the business's.
+	Currency string `json:"currency"`
 }
 
 // GrossProfitInput is gross_profit's input: a period the assistant knows,
@@ -78,7 +80,8 @@ func WithImage(ctx context.Context, img domain.ProductImage) context.Context {
 }
 
 // CommandToolOutput is what supplier_invoice and gross_profit return:
-// Result for a typed request, Photo for an invoice photo.
+// Result for a typed request, Photo for an invoice photo. A photo of an
+// invoice in another currency gives a Result with the question instead.
 type CommandToolOutput struct {
 	Result *assistant.Result            `json:"result,omitempty"`
 	Photo  *assistant.InvoicePhotoDraft `json:"photo,omitempty"`
@@ -123,7 +126,7 @@ func AssistantTools(cmds CommandRunner, photos PhotoReader) []Tool {
 					return nil, commandFailure(assistant.ErrToolInput)
 				}
 				if in.ImageSHA256 == "" {
-					typed, err := json.Marshal(assistant.InvoiceCall{Supplier: in.Supplier, Lines: in.Lines})
+					typed, err := json.Marshal(assistant.InvoiceCall{Supplier: in.Supplier, Lines: in.Lines, Currency: in.Currency})
 					if err != nil {
 						return nil, err
 					}
@@ -133,9 +136,13 @@ func AssistantTools(cmds CommandRunner, photos PhotoReader) []Tool {
 				if err != nil {
 					return nil, err
 				}
-				draft, err := photos.InvoicePhoto(ctx, img)
+				draft, err := photos.InvoicePhoto(ctx, a.Business, img)
 				if errors.Is(err, assistant.ErrUnreadable) {
 					return nil, &Failure{Message: MsgInvoiceUnreadable}
+				}
+				var ask *assistant.CurrencyQuestion
+				if errors.As(err, &ask) {
+					return commandOutput(CommandToolOutput{Result: &assistant.Result{Kind: assistant.KindClarify, Message: ask.Message}})
 				}
 				if err != nil {
 					return nil, err
@@ -156,7 +163,7 @@ func AssistantTools(cmds CommandRunner, photos PhotoReader) []Tool {
 				if err != nil {
 					return nil, err
 				}
-				fields, err := photos.ProductPhoto(ctx, img)
+				fields, err := photos.ProductPhoto(ctx, a.Business, img)
 				if err != nil {
 					return nil, err
 				}
