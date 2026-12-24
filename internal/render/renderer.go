@@ -133,6 +133,8 @@ type RenderData struct {
 	CashDrawer CashDrawerView
 	// CashOpening is the opening cash adjustment page (#831).
 	CashOpening CashOpeningView
+	// TrialBalance is the trial balance page (#585).
+	TrialBalance TrialBalanceView
 	// OrderFind is the order lookup (/orders/find); OrderTimeline is one
 	// order's history (/orders/{id}/timeline).
 	OrderFind     OrderFindView

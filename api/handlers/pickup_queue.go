@@ -10,6 +10,7 @@ import (
 	"log"
 	"math"
 	"net/http"
+	"os"
 	"strconv"
 	"strings"
 	"time"
@@ -17,6 +18,7 @@ import (
 	"aumkeeper/internal/config"
 	"aumkeeper/internal/domain"
 	"aumkeeper/internal/mail"
+	"aumkeeper/internal/pickupexpiry"
 	"aumkeeper/internal/pickupmail"
 	"aumkeeper/internal/render"
 	"aumkeeper/internal/repository"
@@ -144,6 +146,13 @@ func pickupQueueRow(row repository.PickupWorkflow, loc *time.Location, mailEnabl
 	if row.UnpaidCents != nil {
 		item.UnpaidHandoff = money.Cents(int64(*row.UnpaidCents))
 	}
+	if row.Stage != "collected" && row.Stage != "cancelled" {
+		item.PickupTime = pickupTimeLabel(row.Times.Slot, loc)
+	}
+	// A deadline from the store's own rules (#1556) is kept as it is.
+	if item.CancelsAt == "" && row.Stage == "new" && pickupexpiry.Enabled(os.Getenv) {
+		item.CancelsAt = date(row.Times.AcceptBy)
+	}
 	switch row.Stage {
 	case "new":
 		item.Status, item.CanAccept = "New: accept or decline", true
@@ -158,7 +167,11 @@ func pickupQueueRow(row repository.PickupWorkflow, loc *time.Location, mailEnabl
 	case "ready":
 		item.Status, item.NextAction, item.NextLabel = "Ready", "collect", "Mark collected"
 		if row.ReadyAt != nil {
-			item.CanNoShow = domain.ReviewNoShow(*row.ReadyAt, time.Now(), 0, false).Due
+			review := domain.ReviewNoShow(*row.ReadyAt, time.Now(), 0, false)
+			item.CanNoShow = review.Due
+			if !review.Due {
+				item.NoShowFrom = date(&review.At)
+			}
 		}
 	case "collected":
 		item.Status = "Collected"
@@ -185,6 +198,15 @@ func pickupQueueRow(row repository.PickupWorkflow, loc *time.Location, mailEnabl
 		item.Notice = strings.TrimSpace(item.Notice + " An email to this customer couldn't be delivered.")
 	}
 	return item
+}
+
+// pickupTimeLabel says when the customer wants an order, in the store's
+// time: the time they booked, or as soon as possible when they booked none.
+func pickupTimeLabel(slot *domain.PickupSlot, loc *time.Location) string {
+	if slot == nil {
+		return "As soon as possible"
+	}
+	return repository.PickupSlotLabel(domain.PickupSlot{Start: slot.Start.In(loc), End: slot.End.In(loc)})
 }
 
 func (h *PickupQueueHandler) apply(w http.ResponseWriter, r *http.Request, account domain.Account) {
