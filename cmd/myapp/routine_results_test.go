@@ -117,15 +117,23 @@ func TestRoutineResults(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	post("b1", "2026-12-01", cash, revenue, 280000)
-	post("a1", "2026-12-25", cash, revenue, 84000)
-	if p = words(s.get(s.owner, "/routines/results")); !strings.Contains(p, "Sales or bills are missing from the books") {
+	// A month at a time: rent on the 1st must not depend on the weeks shown.
+	post("nov", "2026-11-20", cash, revenue, 280000)
+	post("dec", "2026-12-25", cash, revenue, 84000)
+	if p = words(s.get(s.owner, "/routines/results")); !strings.Contains(p, "November 2026: sales or bills are missing") || !strings.Contains(p, "Needs a whole calendar month since the start") {
 		t.Errorf("sales alone shown as profit: %s", p)
 	}
-	post("b2", "2026-12-02", rent, cash, 140000)
-	post("a2", "2026-12-26", rent, cash, 14000)
-	if p = words(s.get(s.owner, "/routines/results")); !strings.Contains(p, "Before $50.00 Now $100.00 $50.00 more Better") {
+	post("nov-rent", "2026-11-01", rent, cash, 140000)
+	s.at("2027-02-01 08:00")
+	post("jan", "2027-01-31", cash, revenue, 300000)
+	post("jan-rent", "2027-01-01", rent, cash, 150000)
+	post("feb", "2027-02-01", rent, cash, 999900)
+	if p = words(s.get(s.owner, "/routines/results")); !strings.Contains(p, "Before $1,400.00 in November 2026 Now $1,500.00 in January 2027 $100.00 more Better") {
 		t.Errorf("profit in the books: %s", p)
+	}
+	// Four weeks with hardly any records: no figure, not a fall to nothing.
+	if !strings.Contains(p, "Sales on only 0 of 28 days") {
+		t.Errorf("thin weeks: %s", p)
 	}
 
 	// Another business's records change nothing here, and staff see none of it.
