@@ -355,7 +355,7 @@ kbd{font:600 12px/1 ui-monospace,SFMono-Regular,Menlo,monospace;padding:3px 6px;
     <ul class="parked-list" id="parkedList" hidden></ul>
   </div>
   <form method="POST" action="/addorder" id="orderForm" novalidate data-scope="{{ $.Account.Scope }}"
-        data-rate="{{ $v.TaxRate }}" data-tax-name="{{ $.Account.Tax.Label }}"{{ if $v.TaxInclusive }} data-tax-included="Includes {{ $.Account.Tax.Inline }}"{{ end }}{{ if $v.NoTaxReduces }} data-no-tax-reduces="1"{{ end }} data-can-discount="{{ if $v.CanDiscount }}1{{ end }}" data-can-tax="{{ if $v.CanSetTax }}1{{ end }}" data-today="{{ $v.Today }}"
+        data-rate="{{ $v.TaxRate }}" data-tax-name="{{ $.Account.Tax.Label }}" data-tax-inline="{{ $.Account.Tax.Inline }}"{{ if $v.TaxInclusive }} data-tax-included="Includes {{ $.Account.Tax.Inline }}"{{ end }}{{ if $v.NoTaxReduces }} data-no-tax-reduces="1"{{ end }} data-can-discount="{{ if $v.CanDiscount }}1{{ end }}" data-can-tax="{{ if $v.CanSetTax }}1{{ end }}" data-today="{{ $v.Today }}"
         data-order-discount="{{ $form.OrderDiscount }}" data-tax-exempt="{{ if $form.TaxExempt }}1{{ end }}"
         data-pay-error="{{ index $errs "payment" }}">
     <input type="hidden" name="token" id="token" value="{{ $form.Token }}">
@@ -642,6 +642,7 @@ kbd{font:600 12px/1 ui-monospace,SFMono-Regular,Menlo,monospace;padding:3px 6px;
   // ---------- State ----------
   const taxName = form.dataset.taxName; // "Sales tax", "VAT"
   let askTax = !!$("taxAsk"); // nobody has said yet what tax is charged (#1618)
+  let savingTax = false; // an answer is on its way: the total may still change
   const noTaxReduces = form.dataset.noTaxReduces === "1";
   const taxIncluded = form.dataset.taxIncluded || ""; // "Includes VAT" when prices already hold it
   // A large catalog is not all on the page (issue 1391): the grid holds what
@@ -1175,17 +1176,20 @@ kbd{font:600 12px/1 ui-monospace,SFMono-Regular,Menlo,monospace;padding:3px 6px;
   // be completed without an answer; it is then asked on the next one.
   const taxAnswered = () => { askTax = false; if ($("taxAsk")) $("taxAsk").hidden = true; };
   const postTax = async (rate, msg, buttons) => {
-    buttons.forEach(b => { b.disabled = true; }); msg.textContent = "";
+    if (savingTax) return;
+    savingTax = true; buttons.forEach(b => { b.disabled = true; }); msg.textContent = "";
+    // The sale waits for the answer (taxWaits), but not forever.
+    const ctl = new AbortController(), limit = setTimeout(() => ctl.abort(), 15000);
     try {
-      const res = await fetch("/addorder/tax", { method: "POST", headers: { "Accept": "application/json", "Content-Type": "application/x-www-form-urlencoded" }, body: new URLSearchParams({ rate }), credentials: "same-origin" });
-      const body = await res.json().catch(() => ({}));
+      const res = await fetch("/addorder/tax", { method: "POST", signal: ctl.signal, headers: { "Accept": "application/json", "Content-Type": "application/x-www-form-urlencoded" }, body: new URLSearchParams({ rate }), credentials: "same-origin" });
+      const body = await res.json().catch(e => { if (res.ok) throw e; return {}; });
       if (!res.ok) { msg.textContent = body.error || "Couldn't save the rate. Try again."; return; }
       const asked = askTax;
       S.rate = body.rate || 0; taxAnswered(); taxEdit(false); render();
       if (S.view === "pay") $("backToSale").focus({ preventScroll: true });
       toast(S.rate ? taxName + " set to " + S.rate + "%" : asked ? taxName + ": none charged" : taxName + " turned off");
     } catch (e) { msg.textContent = "Couldn't reach AumKeeper. Check the connection."; }
-    finally { buttons.forEach(b => { b.disabled = false; }); }
+    finally { clearTimeout(limit); savingTax = false; buttons.forEach(b => { b.disabled = false; }); }
   };
   const saveTax = () => {
     // While nobody has answered, an empty box is no answer either.
@@ -1203,6 +1207,23 @@ kbd{font:600 12px/1 ui-monospace,SFMono-Regular,Menlo,monospace;padding:3px 6px;
     $("taxAskNone").addEventListener("click", () => postTax("0", $("taxAskMsg"), buttons));
     $("taxAskRate").addEventListener("keydown", e => { if (e.key === "Enter" && !e.metaKey && !e.ctrlKey) { e.preventDefault(); e.stopPropagation(); if (!$("taxAskSave").disabled) saveAsked(); } });
   }
+  // A rate typed but not saved, or still being saved, is not in the total:
+  // the sale waits and says why. An empty box can be skipped.
+  const taxWaits = () => {
+    if (savingTax) { toast("Still saving the " + form.dataset.taxInline + " rate. Try again in a moment.", true); return true; }
+    const edited = $("taxEdit").hidden ? "" : $("taxRateInput").value.trim();
+    let box = "taxAskRate", msg = "taxAskMsg";
+    if (askTax && $(box).value.trim()) {
+      if (S.view !== "pay") openPay();
+    } else if (edited && edited !== String(S.rate)) {
+      box = "taxRateInput"; msg = "taxMsg";
+      if (S.view === "pay") closePay();
+      $("more").open = true;
+    } else return false;
+    $(msg).textContent = "Save this rate first, or clear the box.";
+    $(box).focus();
+    return true;
+  };
   $("taxSave").addEventListener("click", saveTax);
   $("taxRateInput").addEventListener("keydown", e => {
     if (e.key === "Enter") { e.preventDefault(); saveTax(); }
@@ -1420,6 +1441,7 @@ kbd{font:600 12px/1 ui-monospace,SFMono-Regular,Menlo,monospace;padding:3px 6px;
   const send = action => {
     if (S.sending || form.inert) return;
     if (moving || pending.length) { toast(blocker(), true); return; }
+    if (taxWaits()) return;
     S.sending = true; saveDraft(); fill(action);
     if (action === "charge") {
       renderPay();
