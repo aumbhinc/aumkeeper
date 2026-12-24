@@ -117,7 +117,7 @@ func NewPublishingHandler(db repository.CommerceDB) http.Handler {
 				publishProblem(w, r, "offer", id)
 				return
 			}
-			err := repository.SaveOnlinePublishing(r.Context(), db, ws, id, p)
+			err = repository.SaveOnlinePublishing(r.Context(), db, ws, id, p)
 			switch {
 			case errors.Is(err, repository.ErrAgeRestrictedOnline):
 				publishProblem(w, r, "age", id)
