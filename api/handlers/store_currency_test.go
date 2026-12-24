@@ -1,6 +1,12 @@
 package handlers
 
-import "testing"
+import (
+	"strings"
+	"testing"
+
+	"aumkeeper/internal/currency"
+	"aumkeeper/internal/repository"
+)
 
 // #1335: stock history notes are parsed in every currency. Staff who may not
 // see cost must not see it in rupees either, and change given still counts.
@@ -23,6 +29,16 @@ func TestCurrencyNotesAreReadBack(t *testing.T) {
 	} {
 		if got := changeFromNote(note); got != want {
 			t.Errorf("changeFromNote(%q) = %v, want %v", note, got, want)
+		}
+	}
+}
+
+// The pickup order check writes the order total in the business's currency.
+func TestPickupDiscrepancyUsesTheBusinessCurrency(t *testing.T) {
+	d := repository.PickupDiscrepancy{Kind: repository.DiscrepancyNoPaymentRecord, Amount: 1234.5}
+	for code, want := range map[string]string{"USD": "(order total $1,234.50)", "NPR": "(order total Rs 1,234.50)"} {
+		if problem, _ := describePickupDiscrepancy(d, currency.For(code)); !strings.Contains(problem, want) {
+			t.Errorf("%s: %q missing %q", code, problem, want)
 		}
 	}
 }
