@@ -30,6 +30,8 @@ type PickupWorkflow struct {
 	UnpaidCents   *int64 // set when handed over with money owed
 	// Items is what to make or pack, such as "2 × Chicken meal (3 pc)".
 	Items []string
+	// Note is what the customer asked for, such as "No onions".
+	Note string
 }
 
 type PickupNotice struct {
@@ -69,7 +71,7 @@ func (r *PickupWorkflowRepository) Queue(ctx context.Context, workspaceID int) (
 			        WHERE n.order_id = o.id AND n.status = 'failed' AND n.event <> 'store_received')::int AS failed_mail,
 			       p.preparing_at, p.ready_at, p.collected_at, COALESCE(p.checkout_email, '') AS checkout_email, p.pickup_details,
 			       COALESCE(p.version, 0) AS version, p.estimate_at, COALESCE(p.decline_reason, '') AS decline_reason, p.unpaid_handoff_cents,
-			       o.created_at,
+			       o.created_at, COALESCE(o.notes, '') AS notes,
 			       o.status = 'open' AS active,
 			       row_number() OVER (PARTITION BY (o.status = 'open')
 			         ORDER BY CASE WHEN o.status <> 'open' THEN o.updated_at END DESC, o.id ASC) AS position
@@ -85,7 +87,7 @@ func (r *PickupWorkflowRepository) Queue(ctx context.Context, workspaceID int) (
 		       -- The size, unless the line's own name already ends with it.
 		       ARRAY(SELECT i.quantity || ' × ' || i.name || CASE WHEN p.variant <> '' AND right(lower(i.name), length(p.variant) + 1) <> ' ' || lower(p.variant)
 		                    AND right(i.name, length(p.variant) + 2) <> '(' || p.variant || ')' THEN ' (' || p.variant || ')' ELSE '' END
-		             FROM order_items i JOIN products p ON p.id = i.product_id WHERE i.order_id = pickups.id ORDER BY i.id) AS items
+		             FROM order_items i JOIN products p ON p.id = i.product_id WHERE i.order_id = pickups.id ORDER BY i.id) AS items, notes
 		FROM pickups WHERE position <= CASE WHEN active THEN 200 ELSE 20 END
 		ORDER BY active DESC, position
 	`, workspaceID, domain.OrderChannelOnlinePickup)
@@ -96,11 +98,13 @@ func (r *PickupWorkflowRepository) Queue(ctx context.Context, workspaceID int) (
 	var queue []PickupWorkflow
 	for rows.Next() {
 		var row PickupWorkflow
+		var notes string
 		if err := rows.Scan(&row.OrderID, &row.Number, &row.InvoiceID, &row.TaskID, &row.Customer, &row.Stage,
 			&row.Due, &row.CanNotify, &row.Notice, &row.FailedMail, &row.PreparingAt, &row.ReadyAt, &row.CollectedAt, &row.CheckoutEmail, &row.Details,
-			&row.Version, &row.EstimateAt, &row.DeclineReason, &row.UnpaidCents, &row.PlacedAt, &row.Items); err != nil {
+			&row.Version, &row.EstimateAt, &row.DeclineReason, &row.UnpaidCents, &row.PlacedAt, &row.Items, &notes); err != nil {
 			return nil, err
 		}
+		row.Note = domain.CustomerNote(notes)
 		queue = append(queue, row)
 	}
 	return queue, rows.Err()

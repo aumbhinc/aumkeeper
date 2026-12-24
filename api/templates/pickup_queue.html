@@ -10,6 +10,7 @@
 .pickup-list p{margin:6px 0}
 .pickup-list .pickup-items{list-style:none;padding:0;margin:8px 0;font-weight:600}
 .pickup-list .pickup-items li{padding:2px 0;border:0}
+.pickup-list .pickup-note{border-left:4px solid currentColor;padding:4px 0 4px 10px}
 .pickup-head{display:flex;justify-content:space-between;align-items:baseline;gap:10px;flex-wrap:wrap}
 .pickup-head h3{margin:0;font-size:17px}
 .pickup-head a,.pickup-actions a{color:var(--action)}
@@ -64,6 +65,7 @@
     <span class="pickup-stage {{ .Stage }}{{ if .Unattended }} unattended{{ end }}">{{ .Status }}</span>
   </div>
   {{ with .Items }}<ul class="pickup-items" aria-label="Items">{{ range . }}<li>{{ . }}</li>{{ end }}</ul>{{ end }}
+  {{ with .Note }}<p class="pickup-note"><strong>Customer's note:</strong> {{ . }}</p>{{ end }}
   {{ if ne .Stage "cancelled" }}
   <p>{{ if .Outstanding }}<strong>{{ .Due }} due</strong>{{ if ne .Stage "collected" }} at pickup{{ end }}{{ else }}<strong>No balance due</strong>{{ end }}</p>
   {{ end }}
