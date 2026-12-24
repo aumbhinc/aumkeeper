@@ -141,6 +141,12 @@ body.show-restock .restock-only{display:inline}
 .no-match{display:none;text-align:center;padding:48px 24px;color:var(--text-muted);font-size:15px}
 .no-match button{border:0;background:none;color:var(--action);font-weight:600;cursor:pointer;min-height:44px}
 
+/* Large catalogs: a page of the list at a time. */
+.list.loading{opacity:.5}
+.more-rows{text-align:center;padding:12px 16px;color:var(--text-muted);font-size:14px}
+.more-rows p{margin:0 0 10px}
+#rows-error{color:var(--problem);font-weight:600}
+
 /* Bottom toolbar (phone): actions within thumb reach. */
 .toolbar{position:fixed;left:0;right:0;bottom:0;z-index:20;display:flex;gap:10px;padding:10px 16px calc(10px + var(--safe-b));background:var(--bar);-webkit-backdrop-filter:saturate(180%) blur(20px);backdrop-filter:saturate(180%) blur(20px);border-top:.5px solid var(--line)}
 .toolbar .btn{flex:1 1 0;min-width:0;height:50px;padding:0 8px;border-radius:14px;font-size:16px;white-space:nowrap}
@@ -262,7 +268,7 @@ dialog.sheet.closing::backdrop{animation:fade .22s ease reverse forwards}
   {{ end }}
 
   {{ $s := .ProductsSummary }}
-  {{ if .Products }}
+  {{ if or .Products .ProductsPaged }}
   <section class="summary" aria-label="Inventory">
     <div>
       {{ if $.ProductsCanSeeCost }}
@@ -318,34 +324,19 @@ dialog.sheet.closing::backdrop{animation:fade .22s ease reverse forwards}
   </div>
   {{ end }}
 
-  <section class="list" id="list" aria-label="Products">
+  <section class="list" id="list" aria-label="Products"{{ if .ProductsPaged }} data-found="{{ .ProductsFound }}" data-next="{{ .ProductsNext }}"{{ end }}>
     {{ range .Products }}
-    <button type="button" class="item{{ if ne .Status "active" }} inactive{{ end }}"
-      data-id="{{ .ID }}" data-name="{{ .Name }}" data-sku="{{ .SKU }}" data-category="{{ .Category }}"
-      data-desc="{{ .Description }}" data-unit="{{ .Unit }}" data-status="{{ .Status }}" data-status-label="{{ .StatusLabel }}"
-      data-family="{{ .Family }}" data-brand="{{ .Brand }}" data-packs="{{ .Packs }}"
-      data-price="{{ .Price }}" data-price-text="{{ currency .Price }}" data-cost-text="{{ if and $.ProductsCanSeeCost .Cost }}{{ currency .Cost }}{{ end }}"
-      data-margin="{{ if and $.ProductsCanSeeCost .HasMargin }}{{ .Margin }}{{ end }}" data-stock="{{ .StockQuantity }}" data-reorder="{{ .ReorderLevel }}"
-      data-low="{{ if .LowStock }}1{{ end }}" data-out="{{ if .OutOfStock }}1{{ end }}"
-      data-img="{{ .ImageURL }}" data-initial="{{ .Initial }}"
-      data-search="{{ .Name }} {{ .SKU }} {{ .Category }} {{ .Brand }} {{ .Codes }} {{ .Family }} {{ .Variant }} {{ .Specifications }}">
-      <span class="pic">{{ if .ThumbURL }}<img src="{{ .ThumbURL }}" alt="" loading="lazy" decoding="async">{{ else }}<span class="ph" aria-hidden="true">{{ .Initial }}</span>{{ end }}</span>
-      <span class="text">
-        <span class="name">{{ .Name }}{{ if .MinAge }} <span class="age-badge" title="Sold to customers {{ .MinAge }} and over, in store only">{{ .MinAge }}+</span>{{ end }}</span>
-        <span class="sub">{{ if .Family }}{{ .Family }} · {{ .Variant }} · {{ end }}{{ with .Brand }}{{ . }} · {{ end }}{{ if .Category }}{{ .Category }}{{ else }}{{ .SKU }}{{ end }}{{ with .Packs }} · {{ . }}{{ end }}</span>
-      </span>
-      <span class="trail">
-        <span class="trail-text">
-          <span class="price">{{ currency .Price }}</span>
-          {{ if .OutOfStock }}<span class="stock out">Out of stock</span>
-          {{ else if .LowStock }}<span class="stock low">{{ .StockQuantity }} left<span class="restock-only"> · reorder at {{ .ReorderLevel }}</span></span>
-          {{ else }}<span class="stock">{{ .StockQuantity }} in stock</span>{{ end }}
-        </span>
-        <svg class="chev" width="8" height="13" viewBox="0 0 8 13" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m1.5 1.5 5 5-5 5"/></svg>
-      </span>
-    </button>
+    {{ template "product_item" (dict "Product" . "Cost" $.ProductsCanSeeCost) }}
     {{ end }}
   </section>
+  {{ if .ProductsPaged }}
+  <div class="more-rows">
+    <noscript><p>Turn on JavaScript to search and see every product.</p></noscript>
+    <p id="rows-count" role="status">Showing {{ len .Products }} of {{ .ProductsFound }}</p>
+    <p id="rows-error" role="alert" hidden>The products could not be loaded. Check your connection, then try again.</p>
+    <button type="button" class="btn plain" id="rows-more"{{ if not .ProductsNext }} hidden{{ end }}>Show more</button>
+  </div>
+  {{ end }}
   <p class="restock-note" id="restock-note" hidden>
     Out of stock first, then products at or below their reorder level.{{ if $s.NoReorderLevel }}
     {{ $s.NoReorderLevel }} active product{{ if ne $s.NoReorderLevel 1 }}s have{{ else }} has{{ end }} no reorder level, so {{ if ne $s.NoReorderLevel 1 }}they{{ else }}it{{ end }} will not appear here. Open a product and set “Reorder at” to track it.{{ end }}
@@ -466,6 +457,7 @@ dialog.sheet.closing::backdrop{animation:fade .22s ease reverse forwards}
 
     /* ---------- Filter, search, sort ---------- */
     function apply() {
+      if (paged) { reload(); return; }
       var shown = 0;
       items.forEach(function (el) {
         var d = el.dataset, ok = true;
@@ -478,12 +470,72 @@ dialog.sheet.closing::backdrop{animation:fade .22s ease reverse forwards}
         el.hidden = !ok;
         if (ok) shown++;
       });
-      $("no-match").style.display = shown ? "none" : "block";
+      showNone(!shown);
+    }
+    function showNone(none) {
+      $("no-match").style.display = none ? "block" : "none";
       $("no-match-text").textContent = state.q ? "No results for “" + $("q").value.trim() + "”" :
         state.seg === "restock" ? "Nothing needs restocking. Nice." : "No products here";
     }
 
+    /* ---------- Large catalogs: the server searches, filters and sorts ---------- */
+    var paged = list.dataset.found !== undefined, next = Number(list.dataset.next), loadTimer, loading;
+    function fetchRows(query, ctl) {
+      var limit = setTimeout(function () { ctl.abort(); }, 15000);
+      return fetch("/products/rows?" + new URLSearchParams(query), { credentials: "same-origin", signal: ctl.signal })
+        .then(function (res) { if (!res.ok) throw new Error("HTTP " + res.status); return res.text(); })
+        .then(function (html) {
+          var t = document.createElement("template"); t.innerHTML = html;
+          var page = t.content.querySelector("[data-rows]");
+          if (!page) throw new Error("Not a product list"); // the sign-in page, for one
+          return page;
+        })
+        .finally(function () { clearTimeout(limit); });
+    }
+    // Several changes at once (a segment also sets the sort) are one request.
+    function reload(wait) {
+      clearTimeout(loadTimer);
+      if (loading) { loading.abort(); loading = null; }
+      list.classList.add("loading"); $("rows-more").disabled = true;
+      loadTimer = setTimeout(function () { load(0); }, wait || 0);
+    }
+    function load(offset) {
+      var ctl = loading = new AbortController();
+      $("rows-more").disabled = true;
+      fetchRows({ q: state.q, show: state.seg, category: state.cat, family: state.family || "", sort: state.sort, offset: offset }, ctl).then(function (page) {
+        if (loading !== ctl) return;
+        var first = null;
+        if (!offset) list.textContent = "";
+        page.querySelectorAll(".item").forEach(function (el) {
+          // A product added meanwhile moves the rest along; none shows twice.
+          if (offset && list.querySelector('.item[data-id="' + el.dataset.id + '"]')) return;
+          list.appendChild(el); first = first || el;
+        });
+        next = Number(page.dataset.next);
+        var shown = list.children.length;
+        $("rows-count").textContent = shown ? "Showing " + shown + " of " + Math.max(shown, page.dataset.found) : "";
+        settle(false);
+        showNone(!shown);
+        if (offset && first) first.focus({ preventScroll: true });
+      }).catch(function () {
+        if (loading !== ctl) return;
+        // Rows that don't answer the search must not look as if they do.
+        if (!offset) { list.textContent = ""; $("rows-count").textContent = ""; next = 0; showNone(false); }
+        settle(true);
+      });
+    }
+    function settle(failed) {
+      loading = null;
+      list.classList.remove("loading");
+      $("rows-error").hidden = !failed;
+      $("rows-more").textContent = failed ? "Try again" : "Show more";
+      $("rows-more").hidden = !failed && !next;
+      $("rows-more").disabled = false;
+    }
+    if (paged) $("rows-more").addEventListener("click", function () { load(next); });
+
     function sortItems() {
+      if (paged) { reload(); return; }
       var by = {
         "name": function (a, b) { return a.dataset.name.localeCompare(b.dataset.name, undefined, { sensitivity: "base" }); },
         "price-desc": function (a, b) { return b.dataset.price - a.dataset.price; },
@@ -534,7 +586,7 @@ dialog.sheet.closing::backdrop{animation:fade .22s ease reverse forwards}
     q.addEventListener("input", function () {
       state.family = ""; state.q = q.value.trim().toLowerCase();
       qWrap.classList.toggle("has-text", q.value !== "");
-      apply();
+      if (paged) reload(250); else apply();
     });
     q.addEventListener("keydown", function (e) { if (e.key === "Enter") q.blur(); });
     if (params.get("family")) { q.value=params.get("family"); state.q=q.value.toLowerCase(); state.family=state.q; qWrap.classList.add("has-text"); apply(); }
@@ -545,7 +597,7 @@ dialog.sheet.closing::backdrop{animation:fade .22s ease reverse forwards}
       document.querySelectorAll(".cats button").forEach(function (o, i) { o.setAttribute("aria-pressed", i === 0 ? "true" : "false"); });
       setSeg("active");
     });
-    apply();
+    if (!paged) apply();
 
     /* ---------- Product sheet ---------- */
     var sheet = $("sheet");
@@ -617,7 +669,7 @@ dialog.sheet.closing::backdrop{animation:fade .22s ease reverse forwards}
     sheet.addEventListener("cancel", function (e) { e.preventDefault(); close(); });
     sheet.addEventListener("click", function (e) { if (e.target === sheet) close(); });
     $("s-close").addEventListener("click", close);
-    items.forEach(function (el) { el.addEventListener("click", function () { open(el); }); });
+    list.addEventListener("click", function (e) { var el = e.target.closest(".item"); if (el) open(el); });
 
     // Drag the handle down to close (phones).
     var grab = $("grab"), startY = null, dy = 0;
@@ -652,11 +704,16 @@ dialog.sheet.closing::backdrop{animation:fade .22s ease reverse forwards}
     // Come back to the product after a photo change.
     var pid = params.get("product");
     if (pid) {
-      var el = list.querySelector('.item[data-id="' + pid.replace(/\D/g, "") + '"]');
-      if (el) {
+      pid = pid.replace(/\D/g, "");
+      var comeBack = function (el) {
+        if (!el) return;
         if (el.dataset.status === "inactive") setSeg("inactive");
         open(el);
-      }
+      };
+      var el = list.querySelector('.item[data-id="' + pid + '"]');
+      if (el || !paged) comeBack(el);
+      else fetchRows({ product: pid }, new AbortController()).then(function (page) { comeBack(page.querySelector(".item")); })
+        .catch(function () { toast("That product could not be opened. Search for it to try again.", "error"); });
     }
   }
 })();
@@ -664,3 +721,32 @@ dialog.sheet.closing::backdrop{animation:fade .22s ease reverse forwards}
 </body>
 </html>
 {{ end }}
+
+{{/* One product in the list; .Cost is whether the viewer may see cost and margin. */}}
+{{ define "product_item" }}{{ $cost := .Cost }}{{ with .Product }}<button type="button" class="item{{ if ne .Status "active" }} inactive{{ end }}"
+      data-id="{{ .ID }}" data-name="{{ .Name }}" data-sku="{{ .SKU }}" data-category="{{ .Category }}"
+      data-desc="{{ .Description }}" data-unit="{{ .Unit }}" data-status="{{ .Status }}" data-status-label="{{ .StatusLabel }}"
+      data-family="{{ .Family }}" data-brand="{{ .Brand }}" data-packs="{{ .Packs }}"
+      data-price="{{ .Price }}" data-price-text="{{ currency .Price }}" data-cost-text="{{ if and $cost .Cost }}{{ currency .Cost }}{{ end }}"
+      data-margin="{{ if and $cost .HasMargin }}{{ .Margin }}{{ end }}" data-stock="{{ .StockQuantity }}" data-reorder="{{ .ReorderLevel }}"
+      data-low="{{ if .LowStock }}1{{ end }}" data-out="{{ if .OutOfStock }}1{{ end }}"
+      data-img="{{ .ImageURL }}" data-initial="{{ .Initial }}"
+      data-search="{{ .Name }} {{ .SKU }} {{ .Category }} {{ .Brand }} {{ .Codes }} {{ .Family }} {{ .Variant }} {{ .Specifications }}">
+      <span class="pic">{{ if .ThumbURL }}<img src="{{ .ThumbURL }}" alt="" loading="lazy" decoding="async">{{ else }}<span class="ph" aria-hidden="true">{{ .Initial }}</span>{{ end }}</span>
+      <span class="text">
+        <span class="name">{{ .Name }}{{ if .MinAge }} <span class="age-badge" title="Sold to customers {{ .MinAge }} and over, in store only">{{ .MinAge }}+</span>{{ end }}</span>
+        <span class="sub">{{ if .Family }}{{ .Family }} · {{ .Variant }} · {{ end }}{{ with .Brand }}{{ . }} · {{ end }}{{ if .Category }}{{ .Category }}{{ else }}{{ .SKU }}{{ end }}{{ with .Packs }} · {{ . }}{{ end }}</span>
+      </span>
+      <span class="trail">
+        <span class="trail-text">
+          <span class="price">{{ currency .Price }}</span>
+          {{ if .OutOfStock }}<span class="stock out">Out of stock</span>
+          {{ else if .LowStock }}<span class="stock low">{{ .StockQuantity }} left<span class="restock-only"> · reorder at {{ .ReorderLevel }}</span></span>
+          {{ else }}<span class="stock">{{ .StockQuantity }} in stock</span>{{ end }}
+        </span>
+        <svg class="chev" width="8" height="13" viewBox="0 0 8 13" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m1.5 1.5 5 5-5 5"/></svg>
+      </span>
+    </button>{{ end }}{{ end }}
+
+{{/* GET /products/rows: a page of a large catalog (issue 1391). */}}
+{{ define "product_rows" }}<div data-rows data-found="{{ .ProductsFound }}" data-next="{{ .ProductsNext }}">{{ range .Products }}{{ template "product_item" (dict "Product" . "Cost" $.ProductsCanSeeCost) }}{{ end }}</div>{{ end }}
