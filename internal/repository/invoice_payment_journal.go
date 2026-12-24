@@ -123,8 +123,13 @@ func postInvoiceIssue(ctx context.Context, tx pgx.Tx, workspaceID, invoiceID int
 		WHERE i.id = $1 AND i.workspace_id = $2`, invoiceID, workspaceID).Scan(&number, &issue, &total, &tax); err != nil {
 		return fmt.Errorf("read invoice to issue: %w", err)
 	}
-	if total <= 0 {
-		return nil
+	if total < 0 {
+		return nil // invoices.amount cannot be negative
+	}
+	if total == 0 {
+		// Given away free: no revenue or receivable, but the goods still
+		// cost what they cost, as on a free counter sale (#1656).
+		return postInvoiceCost(ctx, tx, workspaceID, invoiceID, issue, actorID)
 	}
 	if tax > total {
 		tax = total
