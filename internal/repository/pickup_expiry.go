@@ -78,7 +78,9 @@ func (r *PickupWorkflowRepository) ExpireUnaccepted(ctx context.Context, now tim
 // order, the order lock serialises concurrent runs, and an order staff
 // accepted, declined or collected first is left alone (its version or stage
 // no longer matches). Orders with an invoice are never candidates, as for a
-// staff decline. A run cancels at most MaxPerRun orders. One failing order
+// staff decline. An order booked for a pickup time is not a candidate until
+// that time has ended, however long ago it was placed: customers can book a
+// week ahead (#1520). A run cancels at most MaxPerRun orders. One failing order
 // does not stop the others: the first error is returned after the run.
 func (r *PickupWorkflowRepository) ExpireUnacceptedWith(ctx context.Context, o ExpireOptions) (ExpireResult, error) {
 	now, olderThan, limit := o.Now, o.OlderThan, o.BatchSize
@@ -115,8 +117,9 @@ func (r *PickupWorkflowRepository) ExpireUnacceptedWith(ctx context.Context, o E
 			WHERE o.channel = $1 AND o.status = $2 AND COALESCE(p.stage, 'new') = 'new' AND o.created_at <= $3 AND o.created_at >= $7
 			  AND (o.created_at, o.id) > ($4, $5)
 			  AND NOT EXISTS (SELECT 1 FROM invoices i WHERE i.order_id = o.id AND i.status <> 'void')
+			  AND NOT EXISTS (SELECT 1 FROM pickup_order_slots ps WHERE ps.order_id = o.id AND ps.slot_end > $8)
 			ORDER BY o.created_at, o.id LIMIT $6`,
-			domain.OrderChannelOnlinePickup, domain.OrderStatusOpen, cutoff, afterAt, afterID, limit, floor)
+			domain.OrderChannelOnlinePickup, domain.OrderStatusOpen, cutoff, afterAt, afterID, limit, floor, now)
 		if err != nil {
 			return res, fmt.Errorf("find unaccepted pickups: %w", err)
 		}
