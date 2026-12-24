@@ -22,6 +22,10 @@ func TestHistoryShowsBusinessTime(t *testing.T) {
 	if dbURL == "" {
 		t.Skip("TEST_DATABASE_URL not set")
 	}
+	// Production runs in UTC; pgx reads times in time.Local.
+	local := time.Local
+	time.Local = time.UTC
+	t.Cleanup(func() { time.Local = local })
 	ctx := context.Background()
 	pool := isolatedPool(t, ctx, dbURL, "e2e_history_time")
 	if err := db.Migrate(ctx, pool); err != nil {
