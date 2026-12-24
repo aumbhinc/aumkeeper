@@ -26,6 +26,24 @@ var paymentMethodLabels = map[string]string{
 	"cash": "Cash", "check": "Check", "card": "Card terminal", "bank_transfer": "Bank transfer", "other": "Other",
 }
 
+// fullRefundHint tells staff what refunding all of paid does to an active
+// order's plan, before they record it.
+func fullRefundHint(outcome, paid string) string {
+	switch outcome {
+	case domain.FullRefundRestores:
+		return "Refunding all " + paid + " puts back the plan, locations, price and dates from before this order."
+	case domain.FullRefundEnds:
+		return "Refunding all " + paid + " ends the plan: this business had none before this order."
+	case domain.FullRefundUntracked:
+		return "A full refund can't be recorded: this order was activated before AumKeeper kept what an order replaces."
+	case domain.FullRefundChanged:
+		return "A full refund can't be recorded: the plan has changed since this order, for example by a later payment."
+	case domain.FullRefundCard:
+		return "A full refund can't be recorded: this order replaced a card plan. Check it in Stripe first."
+	}
+	return ""
+}
+
 // newFormKey is a random idempotency key for one rendered form, so
 // submitting it twice records one entry.
 func newFormKey() string {
@@ -72,6 +90,9 @@ func addPayments(ctx context.Context, svc *services.BillingService, orders []dom
 			})
 		}
 		row.Paid = money(row.PaidCents)
+		if o.Status == domain.OrderActivated {
+			row.RefundHint = fullRefundHint(o.FullRefund, row.Paid)
+		}
 		if row.DueCents = domain.PlanOrderDueCents(o); row.DueCents > 0 {
 			bal := max(0, row.DueCents-row.PaidCents)
 			row.Due, row.Balance, row.BalanceInput = money(row.DueCents), money(bal), centsInput(bal)

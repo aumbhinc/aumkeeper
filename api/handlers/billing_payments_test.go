@@ -149,3 +149,28 @@ func TestBillingOrderRefusalsAreExplained(t *testing.T) {
 		t.Errorf("cancel a paid order: %q", got)
 	}
 }
+
+// The refund form says what a full refund would really do to the plan.
+func TestRefundHintMatchesTheOrder(t *testing.T) {
+	const restores = "puts back the plan"
+	for outcome, want := range map[string]string{
+		domain.FullRefundRestores:  "Refunding all $69.00 " + restores,
+		domain.FullRefundEnds:      "Refunding all $69.00 ends the plan",
+		domain.FullRefundUntracked: "activated before AumKeeper kept what an order replaces",
+		domain.FullRefundChanged:   "the plan has changed since this order",
+		domain.FullRefundCard:      "this order replaced a card plan. Check it in Stripe first.",
+	} {
+		order := planOrdersByStatus()[1]
+		order.FullRefund = outcome
+		body := staffBilling(t, &fakePlanOrders{orders: []domain.PlanOrder{order}}, &fakePlanLedger{pays: map[int][]domain.PlanPayment{
+			2: {{Kind: domain.PlanPaymentReceived, AmountCents: 6900, Method: "cash"}},
+		}}, http.MethodGet, "/admin/billing", nil).Body.String()
+		// The page escapes apostrophes, so want has none.
+		if !strings.Contains(body, want) {
+			t.Errorf("%s: the page lacks %q", outcome, want)
+		}
+		if outcome != domain.FullRefundRestores && strings.Contains(body, restores) {
+			t.Errorf("%s: the page promises a restore", outcome)
+		}
+	}
+}

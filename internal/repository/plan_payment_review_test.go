@@ -335,6 +335,40 @@ func TestFullRefundRestoresTheSubscription(t *testing.T) {
 		}
 	})
 
+	t.Run("a card plan is not put back", func(t *testing.T) {
+		for _, status := range []string{"active", "past_due", "trialing"} {
+			ws := newWorkspace(t, ctx, pool, "restore-card-"+status+"@example.com").ID
+			if _, err := pool.Exec(ctx, `UPDATE subscriptions SET status = $2, plan = 'standard', unit_price_cents = 6900,
+				stripe_subscription_id = 'sub_' || $2 WHERE workspace_id = $1`, ws, status); err != nil {
+				t.Fatal(err)
+			}
+			o, cents := buy(t, ws, standard, 1)
+			before := stored(t, ws)
+			if _, err := record(o, domain.PlanPaymentRefund, cents, today); !errors.Is(err, ErrRefundCardPlan) {
+				t.Errorf("%s card plan: err %v, want ErrRefundCardPlan", status, err)
+			}
+			if got := stored(t, ws); got != before {
+				t.Errorf("%s card plan: a refused refund changed the plan: %s, was %s", status, got, before)
+			}
+			if got, err := pays.ForOrders(ctx, []int{o.ID}); err != nil || len(got[o.ID]) != 1 {
+				t.Errorf("%s card plan: ledger %+v, %v, want only the payment", status, got[o.ID], err)
+			}
+		}
+
+		// A card plan that had already ended has nothing left to end.
+		ws := newWorkspace(t, ctx, pool, "restore-card-canceled@example.com").ID
+		if _, err := pool.Exec(ctx, `UPDATE subscriptions SET status = 'canceled', plan = 'none',
+			stripe_subscription_id = 'sub_canceled' WHERE workspace_id = $1`, ws); err != nil {
+			t.Fatal(err)
+		}
+		before := stored(t, ws)
+		o, cents := buy(t, ws, standard, 1)
+		refund(t, o, cents, today)
+		if got := stored(t, ws); got != before {
+			t.Errorf("after the refund: %s\nbefore the order: %s", got, before)
+		}
+	})
+
 	t.Run("an order activated before this was kept is refused", func(t *testing.T) {
 		ws := newWorkspace(t, ctx, pool, "restore-legacy@example.com").ID
 		o, cents := buy(t, ws, standard, 1)

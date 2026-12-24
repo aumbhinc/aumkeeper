@@ -290,7 +290,10 @@ type PlanOrder struct {
 	PeriodsPaid    int
 	// PeriodsDue is the billing periods the order's payments are for,
 	// fixed by its first payment (0 until then; #938).
-	PeriodsDue  int
+	PeriodsDue int
+	// FullRefund is what a full refund would do (FullRefundRestores and so
+	// on), as Orders reads it. It only applies to an activated order.
+	FullRefund  string
 	ActivatedAt *time.Time
 	ActivatedBy string
 

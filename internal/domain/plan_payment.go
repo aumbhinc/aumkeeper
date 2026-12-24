@@ -54,6 +54,16 @@ type PlanPaymentInput struct {
 	RecordedBy string
 }
 
+// What refunding everything paid for an activated order does now
+// (PlanOrder.FullRefund). The last three are refused.
+const (
+	FullRefundRestores  = "restores"  // puts back the subscription it replaced
+	FullRefundEnds      = "ends"      // no subscription before it: the plan ends
+	FullRefundUntracked = "untracked" // what it replaced was not kept
+	FullRefundChanged   = "changed"   // the plan changed after the order
+	FullRefundCard      = "card"      // it replaced a card plan Stripe may have ended
+)
+
 // PlanPaymentResult is the order after a payment or refund.
 type PlanPaymentResult struct {
 	Payment   PlanPayment

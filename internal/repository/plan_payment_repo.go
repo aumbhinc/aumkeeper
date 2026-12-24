@@ -31,6 +31,10 @@ var (
 	// ErrRefundUntracked: a full refund of an order activated before the
 	// subscription it replaced was kept, so that can't be put back.
 	ErrRefundUntracked = errors.New("what this order replaced is not known")
+	// ErrRefundCardPlan: a full refund of an order that replaced a card plan
+	// still open in Stripe then. Stripe's events are ignored while a plan is
+	// paid in person, so the card plan may have ended since.
+	ErrRefundCardPlan = errors.New("this order replaced a card plan")
 	// ErrPaymentKeyReused: the idempotency key belongs to another order.
 	ErrPaymentKeyReused = errors.New("payment key already used for another order")
 	// ErrPlanPaymentKeyChanged: the idempotency key was already recorded for
@@ -129,7 +133,6 @@ type lockedOrder struct {
 	interval    domain.BillingInterval
 	launch      bool
 	periodsDue  *int
-	after       *time.Time
 }
 
 // sameEntry reports whether in repeats the recorded entry p. Who submitted
@@ -155,9 +158,9 @@ func (r *planPaymentRepository) Record(ctx context.Context, in domain.PlanPaymen
 	// Lock the order first: entries for one order are recorded one at a time.
 	var lo lockedOrder
 	err = tx.QueryRow(ctx, `
-		SELECT workspace_id, status, billing_interval, launch_offer, periods_due, paid_through_after
+		SELECT workspace_id, status, billing_interval, launch_offer, periods_due
 		FROM plan_orders WHERE id = $1 FOR UPDATE`, in.OrderID).
-		Scan(&lo.workspaceID, &lo.status, &lo.interval, &lo.launch, &lo.periodsDue, &lo.after)
+		Scan(&lo.workspaceID, &lo.status, &lo.interval, &lo.launch, &lo.periodsDue)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return res, ErrNotFound
 	}
@@ -240,7 +243,7 @@ func (r *planPaymentRepository) Record(ctx context.Context, in domain.PlanPaymen
 			return res, ErrRefundOverPaid
 		}
 		if lo.status == "activated" && in.AmountCents == paid {
-			ended, err := reverseActivation(ctx, tx, in.OrderID, lo, today)
+			ended, err := reverseActivation(ctx, tx, in.OrderID, today)
 			if err != nil {
 				return res, err
 			}
@@ -265,31 +268,43 @@ func (r *planPaymentRepository) Record(ctx context.Context, in domain.PlanPaymen
 	return out, nil
 }
 
+// fullRefundSQL is what a full refund of the activated order o does to its
+// business's subscription s: one of the domain.FullRefund values.
+const fullRefundSQL = `CASE
+	WHEN o.paid_through_after IS NULL THEN 'untracked'
+	WHEN (s.status, s.payment_method, s.plan, s.locations, s.billing_interval, s.unit_price_cents, s.paid_through)
+	     IS DISTINCT FROM ('active', 'in_person', o.plan, o.locations, o.billing_interval, o.unit_price_cents, o.paid_through_after)
+	     THEN 'changed'
+	WHEN o.payment_method_before = 'card' AND o.status_before IN ('active', 'past_due', 'trialing')
+	     AND COALESCE(s.stripe_subscription_id, '') <> '' THEN 'card'
+	WHEN o.status_before IS NULL THEN 'ends'
+	ELSE 'restores' END`
+
 // reverseActivation puts back the subscription a fully refunded order
 // replaced: status, plan, locations, rate, payment method and paid-through
 // day (activation never changes the trial's end). It refuses when the
 // subscription is no longer the one this order set, so it can't undo a later
-// order or change. It reports whether no paid or trial days remain.
-func reverseActivation(ctx context.Context, tx pgx.Tx, orderID int, lo lockedOrder, today time.Time) (bool, error) {
-	if lo.after == nil {
-		return false, ErrRefundUntracked
-	}
-	var current *time.Time
-	var unchanged bool
+// order or change, or when it replaced a card plan that may have ended in
+// Stripe since. It reports whether no paid or trial days remain.
+func reverseActivation(ctx context.Context, tx pgx.Tx, orderID int, today time.Time) (bool, error) {
+	var outcome string
 	err := tx.QueryRow(ctx, `
-		SELECT s.paid_through, s.status = 'active' AND s.payment_method = 'in_person'
-		       AND (s.plan, s.locations, s.billing_interval, s.unit_price_cents)
-		         = (o.plan, o.locations, o.billing_interval, o.unit_price_cents)
+		SELECT `+fullRefundSQL+`
 		FROM subscriptions s JOIN plan_orders o ON o.workspace_id = s.workspace_id
-		WHERE o.id = $1 FOR UPDATE OF s`, orderID).Scan(&current, &unchanged)
+		WHERE o.id = $1 FOR UPDATE OF s`, orderID).Scan(&outcome)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return false, ErrRefundSuperseded
 	}
 	if err != nil {
 		return false, fmt.Errorf("refund plan order: %w", err)
 	}
-	if !unchanged || current == nil || !sameDay(*current, *lo.after) {
+	switch outcome {
+	case domain.FullRefundUntracked:
+		return false, ErrRefundUntracked
+	case domain.FullRefundChanged:
 		return false, ErrRefundSuperseded
+	case domain.FullRefundCard:
+		return false, ErrRefundCardPlan
 	}
 	// Without a subscription before the order there is nothing to put back:
 	// the plan ends yesterday, or on its last paid day if that was earlier.
@@ -317,10 +332,6 @@ func reverseActivation(ctx context.Context, tx pgx.Tx, orderID int, lo lockedOrd
 		return false, fmt.Errorf("refund plan order: %w", err)
 	}
 	return ended, nil
-}
-
-func sameDay(a, b time.Time) bool {
-	return a.Format("2006-01-02") == b.Format("2006-01-02")
 }
 
 func loadOrder(ctx context.Context, tx pgx.Tx, orderID int) (domain.PlanOrder, error) {

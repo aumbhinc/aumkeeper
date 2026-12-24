@@ -30,6 +30,7 @@ const (
 	PayErrClosed     PaymentError = "closed"
 	PayErrSuperseded PaymentError = "superseded"
 	PayErrUntracked  PaymentError = "untracked"
+	PayErrCardPlan   PaymentError = "cardplan"
 	PayErrForm       PaymentError = "form"
 	PayErrChanged    PaymentError = "changed"
 	PayErrOff        PaymentError = "off"
@@ -56,6 +57,8 @@ func PaymentErrorMessage(code string) string {
 		return "This plan has changed since the order was paid, for example by a later payment. Nothing was recorded. Refund the later order first, or record a partial refund."
 	case PayErrUntracked:
 		return "This order was activated before AumKeeper kept what an order replaces, so the earlier plan, locations, price and dates can't be put back. Nothing was recorded and the plan was not changed. A refund of less than the full amount can still be recorded."
+	case PayErrCardPlan:
+		return "This order replaced a card plan, which may have ended in Stripe since. Check it in Stripe first. Nothing was recorded and the plan was not changed. A refund of less than the full amount can still be recorded."
 	case PayErrForm:
 		return "This form was already used for another order. Reload the page and try again."
 	case PayErrChanged:
@@ -130,6 +133,8 @@ func (s *BillingService) RecordPlanPayment(ctx context.Context, admin domain.Use
 		return res, PayErrSuperseded
 	case errors.Is(err, repository.ErrRefundUntracked):
 		return res, PayErrUntracked
+	case errors.Is(err, repository.ErrRefundCardPlan):
+		return res, PayErrCardPlan
 	case errors.Is(err, repository.ErrPaymentKeyReused):
 		return res, PayErrForm
 	case errors.Is(err, repository.ErrPlanPaymentKeyChanged):

@@ -75,6 +75,7 @@ func TestRecordPlanPaymentChecksInput(t *testing.T) {
 		repository.ErrRefundOverPaid:        PayErrOverPaid,
 		repository.ErrRefundSuperseded:      PayErrSuperseded,
 		repository.ErrRefundUntracked:       PayErrUntracked,
+		repository.ErrRefundCardPlan:        PayErrCardPlan,
 		repository.ErrOrderClosed:           PayErrClosed,
 		repository.ErrPaymentKeyReused:      PayErrForm,
 		repository.ErrPlanPaymentKeyChanged: PayErrChanged,

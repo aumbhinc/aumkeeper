@@ -27,10 +27,10 @@ How to connect: [database-recovery.md](database-recovery.md), step 2 of the rest
 
 The script prints two result sets:
 
-- One row per business: id, name, created date, whether it is an unclaimed prospect, and counts of members, store staff, products, customers, orders (and online pickup orders), invoices, invoice payments (count and total), plan orders (and activated ones), subscription status, plan and payment method, whether a card subscription exists, journal entries (and posted ones), payroll runs (and paid ones), time entries, whether a storefront exists and is published, Aum executions and Aum objectives.
+- One row per business: id, name, created date, whether it is an unclaimed prospect, and counts of members, store staff, products, customers, orders (and online pickup orders), invoices, invoice payments (count and total), plan orders (and activated ones), plan payments and refunds, subscription status, plan and payment method, whether a card subscription exists, journal entries (and posted ones), payroll runs (and paid ones), time entries, whether a storefront exists and is published, Aum executions and Aum objectives.
 - One summary row: total businesses, and how many have an invoice payment, a plan payment, or either. These are the businesses that need the founder's "records that must be kept" decision.
 
-There is no plan payments table in this repository. A plan paid in person is a `plan_orders` row with status `activated`; a card plan has a Stripe subscription id. The script reports both and the summary counts either as a plan payment.
+Money received or refunded for a plan paid in person is in `plan_payments`, also for an order that is not activated yet. The order itself is in `plan_orders`, and a card plan has a Stripe subscription id. The script reports all three, and the summary counts a `plan_payments` row, an activated order or a Stripe subscription id as a plan payment.
 
 Save both result sets on #1048 as the evidence for condition 1.
 

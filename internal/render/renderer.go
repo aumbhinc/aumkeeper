@@ -864,6 +864,7 @@ type BillingOrder struct {
 	BalanceInput string // balance as "34.50", to prefill the amount
 	Key          string
 	RefundKey    string
+	RefundHint   string // what a full refund of an active order does
 	Payments     []BillingPayment
 }
 
