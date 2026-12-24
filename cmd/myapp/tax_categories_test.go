@@ -562,7 +562,7 @@ func TestAccountantFileSplitsCategoriesThatShareARate(t *testing.T) {
 					t.Fatalf("product %d: %d %s", i, rec.Code, rec.Body)
 				}
 				var id int
-				if err := pool.QueryRow(ctx, `SELECT id FROM products WHERE workspace_id = $1 AND sku = $2`, ws, p.name).Scan(&id); err != nil {
+				if err := pool.QueryRow(ctx, `SELECT id FROM products WHERE workspace_id = $1 AND name = $2`, ws, p.name).Scan(&id); err != nil {
 					t.Fatal(err)
 				}
 				ids = append(ids, strconv.Itoa(id))
