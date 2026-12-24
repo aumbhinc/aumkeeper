@@ -1,7 +1,6 @@
 package services
 
 import (
-	"errors"
 	"strings"
 
 	"aumkeeper/internal/currency"
@@ -13,21 +12,22 @@ import (
 const maxRepriceCents = 1_000_000_000 // 10,000,000.00
 
 // RepriceAmount reads a new amount an owner typed for one RepriceItem kind.
-// given is false for a blank box. A mark of another currency is refused.
-func RepriceAmount(c currency.Currency, kind, typed string) (cents int64, given bool, err error) {
+// given is false for a blank box. problem says, for the owner, why an amount
+// was refused; another currency's mark is.
+func RepriceAmount(c currency.Currency, kind, typed string) (cents int64, given bool, problem string) {
 	if strings.TrimSpace(typed) == "" {
-		return 0, false, nil
+		return 0, false, ""
 	}
-	cents, err = c.Parse(typed)
+	cents, err := c.Parse(typed)
 	switch {
 	case err != nil:
-		return 0, false, err
+		return 0, false, err.Error()
 	case cents < 0:
-		return 0, false, errors.New("Enter an amount above 0.")
+		return 0, false, "Enter an amount above 0."
 	case cents > maxRepriceCents:
-		return 0, false, errors.New("Enter an amount up to " + c.Cents(maxRepriceCents) + ".")
+		return 0, false, "Enter an amount up to " + c.Cents(maxRepriceCents) + "."
 	case cents == 0 && kind != repository.RepriceCost && kind != repository.RepriceWage:
-		return 0, false, errors.New("Enter an amount above 0, or leave it blank.")
+		return 0, false, "Enter an amount above 0, or leave it blank."
 	}
-	return cents, cents > 0, nil
+	return cents, cents > 0, ""
 }
