@@ -75,12 +75,14 @@ func (h *OrdersHandler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		h.add(w, r)
 	case r.URL.Path == "/addorder/tax" && r.Method == http.MethodPost:
 		if r.PostFormValue("settings") != "" {
-			h.saveTaxSettings(w, r)
+			// A tax settings page opened before it moved. Its form lacks
+			// what the new one asks, so nothing is saved.
+			http.Redirect(w, r, BusinessSettingsPath+"?moved=1", http.StatusSeeOther)
 			return
 		}
 		h.setTaxRate(w, r)
 	case r.URL.Path == "/addorder/tax" && (r.Method == http.MethodGet || r.Method == http.MethodHead):
-		h.taxSettings(w, r)
+		http.Redirect(w, r, BusinessSettingsPath, http.StatusSeeOther)
 	case r.URL.Path == "/addorder/placed" && r.Method == http.MethodGet:
 		h.placed(w, r)
 	case strings.HasPrefix(r.URL.Path, "/orders/") && strings.HasSuffix(r.URL.Path, "/status") && r.Method == http.MethodPost:
@@ -584,7 +586,7 @@ func changeFromNote(note string) float64 {
 }
 
 // setTaxRate saves the workspace's sales tax rate (POST /addorder/tax),
-// for owners and admins. The new order page sends it in the background
+// for whoever may change the financial settings (#1535). The new order page sends it in the background
 // (Accept: application/json) and keeps the sale in progress; without
 // JavaScript it comes back to the page.
 func (h *OrdersHandler) setTaxRate(w http.ResponseWriter, r *http.Request) {
@@ -593,8 +595,18 @@ func (h *OrdersHandler) setTaxRate(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	acct, _ := AccountFrom(r.Context())
-	if !acct.CanGiveDiscounts() {
-		http.Error(w, "Only an owner or admin can change the "+businessTax(r).Inline()+" rate.", http.StatusForbidden)
+	forbidden := func() {
+		msg := "Only an owner, or an admin an owner has allowed, can change the " + businessTax(r).Inline() + " rate."
+		if strings.Contains(r.Header.Get("Accept"), "application/json") {
+			w.Header().Set("Content-Type", "application/json")
+			w.WriteHeader(http.StatusForbidden)
+			fmt.Fprintf(w, `{"error":%q}`, msg)
+			return
+		}
+		http.Error(w, msg, http.StatusForbidden)
+	}
+	if !acct.CanChangeFinance() {
+		forbidden()
 		return
 	}
 	raw := strings.TrimSpace(strings.TrimSuffix(strings.TrimSpace(r.PostFormValue("rate")), "%"))
@@ -606,7 +618,7 @@ func (h *OrdersHandler) setTaxRate(w http.ResponseWriter, r *http.Request) {
 		rate, err = v, nil
 	}
 	if err == nil {
-		err = h.Orders.SetTaxRate(r.Context(), workspaceID(r), rate)
+		err = h.Orders.SetTaxRate(r.Context(), workspaceID(r), acct.User.ID, rate)
 	}
 	asJSON := strings.Contains(r.Header.Get("Accept"), "application/json")
 	switch {
@@ -618,6 +630,9 @@ func (h *OrdersHandler) setTaxRate(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		http.Redirect(w, r, "/addorder?error=tax", http.StatusSeeOther)
+		return
+	case errors.Is(err, repository.ErrNotFound): // not allowed any more
+		forbidden()
 		return
 	case err != nil:
 		log.Println("❌ SetTaxRate error:", err)
@@ -738,7 +753,7 @@ func (h *OrdersHandler) renderFormWithNotes(w http.ResponseWriter, r *http.Reque
 	}
 
 	acct, _ := AccountFrom(r.Context())
-	view.CanDiscount, view.CanTaxSettings = acct.CanGiveDiscounts(), acct.Role == domain.RoleOwner
+	view.CanDiscount, view.CanSetTax = acct.CanGiveDiscounts(), acct.CanChangeFinance()
 	view.ExampleRate = exampleRate(r)
 	view.Cashier = acct.User.FullName
 	if view.Cashier == "" {
@@ -755,7 +770,7 @@ func (h *OrdersHandler) renderFormWithNotes(w http.ResponseWriter, r *http.Reque
 				log.Println("❌ TaxRate error:", err)
 				view.Unavailable = true
 			}
-			view.TaxRate, view.TaxInclusive = tax.Rate, tax.Inclusive
+			view.TaxRate, view.TaxInclusive, view.NoTaxReduces = tax.Rate, tax.Inclusive, tax.NoTaxReduces
 		}
 		customers, err := h.Customers.ListCustomers(r.Context(), ws)
 		if err != nil {
@@ -852,13 +867,14 @@ func orderRow(o domain.Order) render.OrderRow {
 
 		Subtotal:      o.Subtotal,
 		ItemDiscounts: o.ItemDiscounts(),
-		Discount:      o.Discount,
+		Discount:      o.GivenDiscount(),
+		TaxRemoved:    o.TaxRemoved,
 		TaxRate:       o.TaxRate,
 		Tax:           o.Tax,
 		TaxName:       o.TaxName,
 		TaxInclusive:  o.TaxInclusive,
 	}
-	row.Breakdown = row.ItemDiscounts > 0 || row.Discount > 0 || (row.Tax > 0 && !row.TaxInclusive)
+	row.Breakdown = row.ItemDiscounts > 0 || row.Discount > 0 || row.TaxRemoved > 0 || (row.Tax > 0 && !row.TaxInclusive)
 	if o.InvoiceID != 0 {
 		row.InvoiceID = o.InvoiceID
 		row.InvoiceCode = domain.Invoice{Number: o.InvoiceNumber}.Code()
@@ -931,4 +947,20 @@ func sellJSON(p domain.Product) (string, string, string) {
 		return "{}", "", ""
 	}
 	return string(b), strings.Join(codes, " "), strings.Join(names, " · ")
+}
+
+// businessTax is how the signed-in business names its tax (#1339).
+func businessTax(r *http.Request) currency.Tax {
+	if acct, ok := AccountFrom(r.Context()); ok && acct.Workspace != nil {
+		return acct.Workspace.Tax()
+	}
+	return currency.TaxFor("", "", "")
+}
+
+// exampleRate is the rate shown as an example of what to type.
+func exampleRate(r *http.Request) string {
+	if s := businessTax(r).SuggestedRate; s > 0 {
+		return domain.FormatRate(s)
+	}
+	return "8.25"
 }

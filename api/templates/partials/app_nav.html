@@ -106,6 +106,7 @@ body:has(.workspace-auth-nav) .appnav-account{display:none}
     {{ if or .Account.CanManageCash (not .Account.Email) }}<a href="/ledger"{{ if eq $a "ledger" }} aria-current="page"{{ end }}>{{ icon "bank" }}Ledger</a>{{ end }}
     {{ if or .Account.CanManageCash (not .Account.Email) }}<a href="/executive"{{ if eq $a "reports" }} aria-current="page"{{ end }}>{{ icon "chart" }}Reports</a>{{ end }}
     <div class="appnav-h">Settings</div>
+    {{ if .Account.CanFinance }}<a href="/settings/business"{{ if eq $a "business-settings" }} aria-current="page"{{ end }}>{{ icon "bank" }}Business settings</a>{{ end }}
     <a href="/team"{{ if eq $a "team" }} aria-current="page"{{ end }}>{{ icon "team" }}Team</a>
     <a href="/billing"{{ if eq $a "billing" }} aria-current="page"{{ end }}>{{ icon "card" }}Billing</a>
     <a href="/notifications"{{ if eq $a "notifications" }} aria-current="page"{{ end }}>{{ icon "mail" }}Daily email</a>

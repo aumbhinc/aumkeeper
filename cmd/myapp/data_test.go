@@ -233,7 +233,7 @@ func TestExportAndDeleteBusiness(t *testing.T) {
 	}
 	for _, table := range []string{"customers", "products", "orders", "invoices", "invoice_payments", "staff", "tasks",
 		"service_inquiries", "ledger_entries", "suppliers", "purchase_orders", "purchase_order_lines",
-		"purchase_order_bills", "stock_receipts",
+		"purchase_order_bills", "stock_receipts", "business_finance_settings", "business_finance_changes",
 		"accounting_journals", "accounting_lines", "accounting_accounts", "subscriptions", "workspace_members"} {
 		if n := count(`SELECT count(*) FROM `+table+` WHERE workspace_id = $1`, ws); n != 0 {
 			t.Errorf("%s: %d rows left", table, n)

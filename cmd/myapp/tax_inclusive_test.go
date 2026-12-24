@@ -36,11 +36,7 @@ func TestPricesThatIncludeVAT(t *testing.T) {
 	ws := acct.Workspace.ID
 	settings := func(inclusive bool) {
 		t.Helper()
-		form := taxForm("13", "", "301234567")
-		if inclusive {
-			form.Set("inclusive", "1")
-		}
-		b.expect(http.MethodPost, "/addorder/tax", form, "/addorder/tax", "saved", "1")
+		saveSettings(b, "rate", "13", "number", "301234567", "inclusive", map[bool]string{true: "1", false: "0"}[inclusive])
 	}
 	has := func(what, page string, want ...string) {
 		t.Helper()
@@ -60,7 +56,7 @@ func TestPricesThatIncludeVAT(t *testing.T) {
 	}
 
 	settings(true)
-	has("settings", b.page("/addorder/tax"), `name="inclusive" value="1" checked`, "My prices already include VAT")
+	has("settings", b.page("/settings/business"), `name="inclusive" value="1" checked`, "My prices already include VAT")
 	repos := repository.New(pool)
 	products := services.NewProductService(repository.NewProductRepository(repos))
 	p, err := products.CreateProduct(ctx, domain.Product{WorkspaceID: ws, SKU: "SHAWL", Name: "Shawl", Price: 113, Cost: 50, StockQuantity: 50})

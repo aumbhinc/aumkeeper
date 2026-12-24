@@ -27,6 +27,11 @@ type exportQuery struct {
 }
 
 var exportQueries = []exportQuery{
+	{"business_settings", []string{"w.country", "w.time_zone", "w.tax_name", "w.tax_number", "w.sales_tax_rate", "w.prices_include_tax",
+		"f.tax_registration", "f.no_tax_price", "f.purchase_tax", "f.year_start_month", "f.year_start_day", "f.confirmed_at", "f.confirmed_label", "w.currency"},
+		"FROM workspaces w LEFT JOIN business_finance_settings f ON f.workspace_id = w.id WHERE w.id = $1", "w.id"},
+	{"business_settings_changes", []string{"id", "changed_at", "actor_label", "actor_role", "field", "old_value", "new_value"},
+		"FROM business_finance_changes WHERE workspace_id = $1", "id"},
 	{"customers", []string{"id", "first_name", "last_name", "company", "email", "phone_number", "street_address", "city", "state", "zip_code", "price_level", "status", "notes", "created_at"},
 		"FROM customers WHERE workspace_id = $1", "id"},
 	{"products", []string{"id", "sku", "name", "brand", "category", "description", "unit", "price", "wholesale_price", "cost", "stock_quantity", "reorder_level", "status", "created_at"},
@@ -96,12 +101,16 @@ var exportQueries = []exportQuery{
 		"FROM task_reviews WHERE workspace_id = $1", "id"},
 }
 
-// exportExtras is one more last column for a file, left out while every row
-// holds its usual value, so the file of a business that doesn't use it stays
-// as it was. orders.tax_inclusive: the tax is inside the total, not added.
-var exportExtras = map[string]struct{ column, usual string }{
-	"orders":   {"tax_inclusive", "false"},
-	"invoices": {"seller_tax_number", ""},
+type extraColumn struct{ column, usual string }
+
+// exportExtras are more last columns for a file, each left out while every
+// row holds its usual value and nothing follows it, so the file of a business
+// that doesn't use them stays as it was. orders.tax_inclusive: the tax is
+// inside the total, not added. orders.tax_removed: how much of the discount
+// is tax taken out of the price of a sale with no tax.
+var exportExtras = map[string][]extraColumn{
+	"orders":   {{"tax_inclusive", "false"}, {"tax_removed", "0.00"}},
+	"invoices": {{"seller_tax_number", ""}},
 }
 
 // dropUsualColumn removes the last column when all its values are usual.
@@ -130,9 +139,10 @@ func ExportWorkspace(ctx context.Context, r *Repositories, workspaceID int) ([]E
 
 	var out []ExportTable
 	for _, q := range exportQueries {
-		extra, hasExtra := exportExtras[q.name]
-		if hasExtra {
-			q.columns = append(q.columns[:len(q.columns):len(q.columns)], extra.column)
+		extras := exportExtras[q.name]
+		q.columns = q.columns[:len(q.columns):len(q.columns)]
+		for _, e := range extras {
+			q.columns = append(q.columns, e.column)
 		}
 		cols := make([]string, len(q.columns))
 		header := make([]string, len(q.columns))
@@ -168,8 +178,11 @@ func ExportWorkspace(ctx context.Context, r *Repositories, workspaceID int) ([]E
 		if err := rows.Err(); err != nil {
 			return nil, fmt.Errorf("export %s: %w", q.name, err)
 		}
-		if hasExtra {
-			t = dropUsualColumn(t, extra.usual)
+		for i := len(extras) - 1; i >= 0; i-- {
+			before := len(t.Header)
+			if t = dropUsualColumn(t, extras[i].usual); len(t.Header) == before {
+				break
+			}
 		}
 		out = append(out, t)
 	}

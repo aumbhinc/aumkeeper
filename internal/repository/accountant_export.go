@@ -31,7 +31,10 @@ type AccountantSale struct {
 	// TaxInclusive means the order's prices, so its subtotal and discount,
 	// had the tax inside them: subtotal - discount is then net plus tax.
 	TaxInclusive bool
-	Methods      []string // payment method keys used for the sale or refund
+	// TaxRemovedCents is the part of the discount that is tax taken out of
+	// the price of a sale with no tax (#1535).
+	TaxRemovedCents int64
+	Methods         []string // payment method keys used for the sale or refund
 }
 
 // AccountantPayment is one row of the "payments received" export: a
@@ -73,6 +76,7 @@ func AccountantSales(ctx context.Context, db AccountantQueryer, workspaceID int,
 		SELECT e.business_date, e.kind, o.number, COALESCE(inv.number, 0),
 		       CASE WHEN $4 THEN `+customerNameSQL+` ELSE '' END,
 		       e.subtotal, e.discount, e.net, o.tax_rate::text, e.tax, o.tax_inclusive,
+		       CASE WHEN e.kind = 'sale' THEN (o.tax_removed * 100)::bigint ELSE 0 END,
 		       COALESCE(tm.methods, '{}')
 		FROM events e
 		JOIN orders o ON o.id = e.order_id AND o.workspace_id = $1
@@ -102,7 +106,7 @@ func AccountantSales(ctx context.Context, db AccountantQueryer, workspaceID int,
 	for rows.Next() {
 		var s AccountantSale
 		if err := rows.Scan(&s.Date, &s.Kind, &s.OrderNumber, &s.InvoiceNumber, &s.Customer,
-			&s.SubtotalCents, &s.DiscountCents, &s.NetCents, &s.TaxRate, &s.TaxCents, &s.TaxInclusive, &s.Methods); err != nil {
+			&s.SubtotalCents, &s.DiscountCents, &s.NetCents, &s.TaxRate, &s.TaxCents, &s.TaxInclusive, &s.TaxRemovedCents, &s.Methods); err != nil {
 			return nil, fmt.Errorf("scan accountant sale: %w", err)
 		}
 		out = append(out, s)

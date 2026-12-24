@@ -1014,6 +1014,15 @@ func buildRoutesWithMailer(renderer *render.Renderer, pool *pgxpool.Pool, mailer
 	mux.Handle("GET "+handlers.PickupQueuePath, pickupQueue)
 	mux.Handle("POST "+handlers.PickupQueuePath+"/{id}", pickupQueue)
 	mux.Handle("GET "+handlers.PickupReviewPath, protect(handlers.NewPickupReviewHandler(renderer, pickupRepo, config.Location())))
+	if pool != nil {
+		// Business settings: tax, pricing and the financial year (#1535).
+		finance := protect(handlers.NewBusinessSettingsHandler(renderer,
+			services.NewFinanceService(repository.NewFinanceRepository(repository.New(pool))), config.Location()))
+		for _, p := range []string{"GET /settings/business", "POST /settings/business", "POST /settings/business/preview",
+			"POST /settings/business/access", "GET /settings/business/summary", "GET /settings/business/summary.csv"} {
+			mux.Handle(p, finance)
+		}
+	}
 	mux.Handle("/addorder", ordersHandler)
 	mux.Handle("/addorder/", ordersHandler) // /addorder/tax
 	// Park and resume a counter sale (#443). More specific than /addorder/.

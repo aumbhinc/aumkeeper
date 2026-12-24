@@ -314,6 +314,7 @@ a.row:active{background:var(--fill)}
 
     <div class="nav-h" id="nav-settings">Settings</div>
     <div role="group" aria-labelledby="nav-settings">
+      {{ if .Account.CanFinance }}<a href="/settings/business">{{ icon "bank" }}Business settings</a>{{ end }}
       <a href="/team">{{ icon "team" }}Team</a>
       <a href="/billing">{{ icon "card" }}Billing</a>
       <a href="/notifications">{{ icon "mail" }}Daily email</a>

@@ -119,8 +119,8 @@ type RenderData struct {
 	AumSessions AumSessionsView
 	// TwoFactor is the two-factor sign-in settings and code pages (#468).
 	TwoFactor TwoFactorView
-	// TaxSettings is the owner's tax page (#1339).
-	TaxSettings TaxSettingsView
+	// BusinessSettings is the financial settings page and its summary (#1535).
+	BusinessSettings BusinessSettingsView
 	// YourData is the export and delete page.
 	YourData   DataView
 	Audit      AuditView
@@ -536,6 +536,7 @@ type InvoiceRow struct {
 	Subtotal      float64
 	ItemDiscounts float64
 	Discount      float64
+	TaxRemoved    float64 // tax taken out of the price of a sale with no tax
 	TaxRate       float64
 	Tax           float64
 	TaxName       string // "Sales tax", "VAT"
@@ -930,17 +931,19 @@ type OrdersView struct {
 	ProductImageFailed bool
 
 	// Point of sale. TaxRate is the workspace's sales tax rate in percent.
-	// CanDiscount is set for owners and admins: they may give discounts,
-	// remove tax and change the tax rate. Cashier names who is selling.
+	// CanDiscount is set for owners and admins: they may give discounts
+	// and remove tax. CanSetTax is set for those who may change the tax
+	// rate and the other financial settings (#1535). Cashier names who is selling.
 	TaxRate     float64
 	CanDiscount bool
+	CanSetTax   bool
 	Cashier     string
 	// TaxInclusive means the prices already include the tax.
 	TaxInclusive bool
-	// CanTaxSettings links the owner to the tax page (#1339); ExampleRate
-	// is the rate shown as an example, never one that is set.
-	CanTaxSettings bool
-	ExampleRate    string
+	// NoTaxReduces means a sale with no tax loses the tax inside its price.
+	NoTaxReduces bool
+	// ExampleRate is the rate shown as an example, never one that is set.
+	ExampleRate string
 	// Today is the business's calendar day (YYYY-MM-DD) in its own time
 	// zone, so the sale screen doesn't treat today as another date when
 	// the device's clock is in a different zone.
@@ -1046,6 +1049,7 @@ type OrderRow struct {
 	Subtotal      float64
 	ItemDiscounts float64
 	Discount      float64
+	TaxRemoved    float64 // tax taken out of the price of a sale with no tax
 	TaxRate       float64
 	Tax           float64
 	TaxName       string // "Sales tax", "VAT"
@@ -1344,17 +1348,59 @@ type TeamInvite struct {
 	ExpiresOn string // e.g. "Dec 13"
 }
 
-// TaxSettingsView is the owner's tax page (/addorder/tax, #1339).
-type TaxSettingsView struct {
-	Saved              bool
-	Name, Number, Rate string // as typed, or as saved
-	Inclusive          bool
-	// Usual is the tax as named in the business's country; Suggested is
-	// its standard rate there, "" when none is offered.
-	Usual     currency.Tax
-	Suggested string
-	Country   string // in words
+// BusinessSettingsView is Business settings (/settings/business, #1535), its
+// live example and the summary for an accountant.
+type BusinessSettingsView struct {
+	Notice, Problem string // what just happened; Problem when nothing was saved
+	Business        string
+	Facts           []Fact // the settings as saved, in words
+	Findings        []domain.Finding
+	Confirmed       string // "Dec 24, 2026, 9:15 AM by owner@example.com", "" if not
+	Open            bool   // show the form unfolded
+
+	// The form, as typed or as saved, and what the country suggests.
+	Registration, Name, Number, Rate string
+	Inclusive, NoTaxReduces          bool
+	YearMonth, YearDay, Version      string
+	Months                           []SettingChoice
+	Usual                            currency.Tax
+	Suggested, RateNote              string
+	SuggestedMonth, SuggestedDay     int // 0 when it is the calendar year
+	SuggestedYear, YearNote          string
+	Country                          string
+
+	// Examples are sales under the values in the form; ExampleError stands
+	// in when they can't be read. Asking lists what a money change does
+	// and is set when the page is asking the owner to confirm one.
+	Examples     []ExampleRow
+	ExamplePrice string
+	ExampleTax   string // the tax column's heading
+	ExampleError string
+	Asking       []string
+
+	TimeZoneURL string // where the time zone is changed, "" if not by this person
+	YearURL     string // the report for this financial year
+	Owner       bool   // may choose which admins change these settings
+	Admins      []SettingChoice
+	History     []FinanceHistoryRow
+	MadeOn      string // on the summary
 }
+
+// Fact is one setting in words.
+type Fact struct{ Label, Value string }
+
+// SettingChoice is an option; On is whether it is chosen.
+type SettingChoice struct {
+	Value, Label string
+	On           bool
+}
+
+// ExampleRow is one example sale. Was is what the customer pays now, when
+// that would change.
+type ExampleRow struct{ Label, Pays, Was, Tax, Keep string }
+
+// FinanceHistoryRow is one change to the settings.
+type FinanceHistoryRow struct{ At, Who, What, Old, New string }
 
 // AccountBar identifies the signed-in user on app pages.
 type AccountBar struct {
@@ -1363,6 +1409,9 @@ type AccountBar struct {
 	Store bool
 
 	CanManageCash bool
+	// CanFinance links to Business settings: an owner, or an admin an owner
+	// allowed (#1535).
+	CanFinance bool
 	// PlatformAdmin is set for AumKeeper staff (ADMIN_EMAILS): the menu
 	// links to the staff pages. The pages check the address themselves.
 	PlatformAdmin bool
