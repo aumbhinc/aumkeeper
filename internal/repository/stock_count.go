@@ -117,20 +117,14 @@ func CreateStockCount(ctx context.Context, db StockCountDB, workspaceID int, cou
 const linesSQL = `
 	SELECT l.product_id, p.name, COALESCE(p.sku, ''), COALESCE(p.unit, ''), l.expected, l.counted, l.counted_at,
 	       p.stock_quantity,
-	       COALESCE(SUM(m.change), 0)::int, COUNT(m.id)::int,
-	       -- A newer count that matched wrote no movement, so also look for
-	       -- a later count of this product that was posted (#1480).
-	       COALESCE(bool_or(m.reason = 'counted'), false) OR EXISTS (
-	           SELECT 1 FROM stock_count_lines nl JOIN stock_counts nc ON nc.id = nl.count_id
-	           WHERE nl.product_id = l.product_id AND nl.count_id <> l.count_id
-	             AND nc.status = 'posted' AND nl.counted_at > l.counted_at),
+	       COALESCE(SUM(m.change), 0)::int, COUNT(m.id)::int, COALESCE(bool_or(m.reason = 'counted'), false),
 	       l.applied_change
 	FROM stock_count_lines l
 	JOIN products p ON p.id = l.product_id
 	LEFT JOIN stock_movements m ON m.product_id = l.product_id AND m.id > l.last_movement_id
 	     AND (l.movement_id IS NULL OR m.id < l.movement_id)
 	WHERE l.count_id = $1
-	GROUP BY l.count_id, l.product_id, p.name, p.sku, p.unit, l.expected, l.counted, l.counted_at, p.stock_quantity, l.applied_change
+	GROUP BY l.product_id, p.name, p.sku, p.unit, l.expected, l.counted, l.counted_at, p.stock_quantity, l.applied_change
 	ORDER BY lower(p.name), l.product_id`
 
 func readLines(ctx context.Context, q interface {
