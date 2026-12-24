@@ -1,6 +1,7 @@
 package handlers
 
 import (
+	"aumkeeper/internal/currency"
 	"context"
 	"fmt"
 	"log"
@@ -97,6 +98,7 @@ func (h *DashboardHandler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		log.Println("❌ Dashboard error:", err)
 		data.Dashboard.Unavailable = true
 	} else {
+		data.Dashboard.Currency = businessCurrency(r).Code
 		fillDashboard(&data.Dashboard, o)
 		if data.Dashboard.CanManage && h.Storefront != nil {
 			data.Dashboard.Store = dashboardStore(r, h.Storefront)
@@ -249,6 +251,7 @@ func firstRunSteps(c repository.DashboardCounts) []render.SetupStep {
 
 // fillDashboard turns the overview into display strings.
 func fillDashboard(v *render.DashboardView, o services.Overview) {
+	money := currency.For(v.Currency)
 	c := o.Counts
 	v.Greeting = greeting(o.Now)
 	v.Date = o.Now.Format("Monday, January 2")
@@ -281,7 +284,7 @@ func fillDashboard(v *render.DashboardView, o services.Overview) {
 			v.Attention = append(v.Attention, render.AttentionItem{
 				Icon: "receipt", Tone: "red", Href: "/invoices",
 				Title:  plural(b.OverdueCount, "invoice") + " overdue",
-				Detail: render.USD(b.Overdue) + " past due. Review balances and follow up.",
+				Detail: money.Format(b.Overdue) + " past due. Review balances and follow up.",
 			})
 		}
 	}
@@ -369,16 +372,17 @@ func fillDashboard(v *render.DashboardView, o services.Overview) {
 }
 
 func fillMoney(v *render.DashboardView, o services.Overview) {
+	money := currency.For(v.Currency)
 	b := o.Business
-	v.SalesToday, v.OrdersToday = render.USD(b.SalesToday), b.OrdersToday
-	v.SalesMonth, v.OrdersMonth = render.USD(b.SalesMonth), b.OrdersMonth
-	v.Owed = render.USD(b.Owed)
-	v.CollectedToday = render.USD(b.CollectedToday)
-	v.CollectedMonth = render.USD(b.CollectedMonth)
+	v.SalesToday, v.OrdersToday = money.Format(b.SalesToday), b.OrdersToday
+	v.SalesMonth, v.OrdersMonth = money.Format(b.SalesMonth), b.OrdersMonth
+	v.Owed = money.Format(b.Owed)
+	v.CollectedToday = money.Format(b.CollectedToday)
+	v.CollectedMonth = money.Format(b.CollectedMonth)
 	v.GrossProfit, v.ProfitNote = "Unavailable", "Profit data could not be loaded."
 	if o.Profit != nil {
 		if cents, ok := o.Profit.GrossProfit(); ok {
-			v.GrossProfit = render.USD(float64(cents) / 100)
+			v.GrossProfit = money.Format(float64(cents) / 100)
 			v.ProfitNote = fmt.Sprintf("%d of %d fulfilled orders have captured costs; before operating expenses.", o.Profit.TotalOrders, o.Profit.TotalOrders)
 			if e := o.Profit.EstimatedCostCents; e != 0 {
 				v.ProfitNote += fmt.Sprintf(" Includes %s of food cost you estimated, not what you paid.", render.USD(float64(e)/100))
@@ -390,7 +394,7 @@ func fillMoney(v *render.DashboardView, o services.Overview) {
 		}
 	}
 	if b.Overdue > 0 {
-		v.Overdue = render.USD(b.Overdue)
+		v.Overdue = money.Format(b.Overdue)
 	}
 
 	weekday := o.Now.Format("Monday")
@@ -398,7 +402,7 @@ func fillMoney(v *render.DashboardView, o services.Overview) {
 	if v.TodayTrend.Text == "" && b.SalesToday == 0 {
 		v.TodayTrend.Text = "Net sales are zero today"
 	} else if v.TodayTrend.Text == "" {
-		v.TodayTrend.Text = "Net sales last " + weekday + " were " + render.USD(b.SalesWeekAgo)
+		v.TodayTrend.Text = "Net sales last " + weekday + " were " + money.Format(b.SalesWeekAgo)
 	}
 	prevMonth := o.Now.AddDate(0, 0, 1-o.Now.Day()).AddDate(0, -1, 0).Format("January")
 	v.MonthTrend = trend(b.SalesMonth, b.SalesPrevMonth, "this point in "+prevMonth)
@@ -409,7 +413,7 @@ func fillMoney(v *render.DashboardView, o services.Overview) {
 		v.WeekHasNegative = v.WeekHasNegative || d.Amount < 0
 		total += d.Amount
 	}
-	v.WeekTotal = render.USD(total)
+	v.WeekTotal = money.Format(total)
 	today := o.Now.Format("2006-01-02")
 	amounts, todayIdx := make([]float64, 0, len(b.Last7)), -1
 	for i, d := range b.Last7 {
@@ -422,7 +426,7 @@ func fillMoney(v *render.DashboardView, o services.Overview) {
 	for _, d := range b.Last7 {
 		bar := render.DashboardBar{
 			Label:    d.Day.Format("Mon"),
-			Amount:   render.USD(d.Amount),
+			Amount:   money.Format(d.Amount),
 			Today:    d.Day.Format("2006-01-02") == today,
 			Negative: d.Amount < 0,
 		}
@@ -439,7 +443,7 @@ func fillMoney(v *render.DashboardView, o services.Overview) {
 			Number:      domain.Order{Number: r.Number}.Code(),
 			Customer:    r.Customer,
 			Date:        relativeDay(r.Date, o.Now),
-			Total:       render.USD(r.Total),
+			Total:       money.Format(r.Total),
 			Status:      r.Status,
 			StatusLabel: orderStatusLabel(r.Status),
 		})
@@ -540,6 +544,7 @@ func accountBar(acct domain.Account) render.AccountBar {
 	}
 	if acct.Workspace != nil {
 		bar.WorkspaceName = acct.Workspace.Name
+		bar.Currency = acct.Workspace.Currency
 		bar.Business = strconv.Itoa(acct.Workspace.ID)
 		bar.Scope = "w" + bar.Business + "u" + strconv.Itoa(acct.User.ID)
 		if acct.IsStore() {

@@ -559,7 +559,7 @@ func (h *PurchasingHandler) pay(w http.ResponseWriter, r *http.Request, acct dom
 	billID, _ := strconv.ParseInt(r.PostFormValue("bill"), 10, 64)
 	accountID, _ := strconv.ParseInt(r.PostFormValue("account"), 10, 64)
 	res, err := repository.PaySupplierBill(r.Context(), h.Pool, workspaceID(r), id, repository.SupplierPayInput{
-		BillID: billID, Cents: cents, AccountID: accountID, Key: poFormKey(r), On: h.today(r),
+		BillID: billID, Cents: cents, AccountID: accountID, Key: poFormKey(r),
 	}, acct.User)
 	switch {
 	case errors.Is(err, repository.ErrBillNotOnPurchase):
@@ -570,7 +570,10 @@ func (h *PurchasingHandler) pay(w http.ResponseWriter, r *http.Request, acct dom
 		h.order(w, r, id, http.StatusConflict, "That is more than is still owed on the bill, so nothing was recorded.", nil)
 	case errors.Is(err, repository.ErrPayPeriodClosed):
 		h.order(w, r, id, http.StatusConflict, "Your books are closed for today's date, so the payment can't be recorded. Reopen the period first.", nil)
-	case errors.Is(err, repository.ErrPayKeyUsed), errors.Is(err, repository.ErrPOKey):
+	case errors.Is(err, repository.ErrPayKeyUsed):
+		// Never ask to enter it again: the first one was recorded.
+		h.order(w, r, id, http.StatusConflict, "This form already recorded a different payment. Look at what is still owed on this order before you enter another.", nil)
+	case errors.Is(err, repository.ErrPOKey):
 		h.order(w, r, id, http.StatusBadRequest, "This form expired. Please enter the payment again.", nil)
 	case errors.Is(err, repository.ErrPayAmount):
 		h.order(w, r, id, http.StatusBadRequest, "Enter the amount paid, such as 20.00.", nil)

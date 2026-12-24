@@ -142,6 +142,11 @@ func (s *PayrollService) Preview(ctx context.Context, workspaceID int, start tim
 		}
 		seen[st.ID] = true
 		line := payLine(st, t != nil, durHours(t, false), durHours(t, true), weeks)
+		// Salaried pay is per period, not by time worked. Say so for someone
+		// no longer active; how to prorate is not decided.
+		if st.Status != "active" && line.PayType == domain.PaySalaried && line.Gross > 0 {
+			line.Note = "Inactive, but this is pay for the full period. Check it before marking paid."
+		}
 		totalCents += int64(math.Round(line.Gross * 100))
 		p.Run.Lines = append(p.Run.Lines, line)
 	}
@@ -186,25 +191,41 @@ func payLine(st domain.StaffPay, worked bool, regular, overtime float64, weeks i
 	switch freq {
 	case "hourly":
 		l.PayType, l.Rate = domain.PayHourly, st.Wage
-		l.Gross = round2(regular*st.Wage + overtime*st.Wage*OvertimeMultiplier)
+		l.Gross = hourlyGross(regular, overtime, st.Wage)
 		if !worked {
 			l.Note = "No hours"
 		}
 	case "weekly", "biweekly", "monthly", "salary":
-		weekly := map[string]float64{
-			"weekly":   st.Wage,
-			"biweekly": st.Wage / 2,
-			"monthly":  st.Wage * 12 / 52,
-			"salary":   st.Wage / 52, // annual salary
+		// Weekly pay as a fraction of the wage.
+		part := map[string][2]int64{
+			"weekly":   {1, 1},
+			"biweekly": {1, 2},
+			"monthly":  {12, 52},
+			"salary":   {1, 52}, // annual salary
 		}[freq]
-		l.PayType, l.Rate = domain.PaySalaried, round2(weekly)
-		l.Gross = round2(weekly * float64(weeks))
+		wage := domain.Cents(st.Wage)
+		l.PayType = domain.PaySalaried
+		l.Rate = domain.Dollars(divHalfUp(wage*part[0], part[1]))
+		l.Gross = domain.Dollars(divHalfUp(wage*part[0]*int64(weeks), part[1]))
 	default:
 		l.PayType = domain.PayHourly
 		l.Note = fmt.Sprintf("Unknown pay frequency %q", st.Frequency)
 	}
 	return l
 }
+
+// hourlyGross is regular hours at wage plus overtime at OvertimeMultiplier,
+// to the cent. It counts hundredths of an hour and whole cents, because in
+// floating point a half cent can land just under and be lost (#1372).
+func hourlyGross(regular, overtime, wage float64) float64 {
+	hundredths := func(hours float64) int64 { return int64(math.Round(hours * 100)) }
+	// OvertimeMultiplier as whole tenths, so the sum stays exact.
+	const tenths = int64(OvertimeMultiplier * 10)
+	return domain.Dollars(divHalfUp(domain.Cents(wage)*(hundredths(regular)*10+hundredths(overtime)*tenths), 1000))
+}
+
+// divHalfUp divides nonnegative n by positive d, rounding half up.
+func divHalfUp(n, d int64) int64 { return (2*n + d) / (2 * d) }
 
 // hasUnpaidHours reports whether any line has worked hours and no pay.
 func hasUnpaidHours(lines []domain.PayrollLine) bool {

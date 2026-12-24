@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"math"
+	"math/rand/v2"
 	"slices"
 	"sort"
 	"strconv"
@@ -729,7 +730,7 @@ func invalidAmount(v float64) bool {
 
 // Simple generator, same approach as generateEmployeeCode.
 func generateSKU() string {
-	return fmt.Sprintf("SKU-%d", time.Now().UnixNano())
+	return shortSKU(rand.Uint64())
 }
 
 // SetSoldOut takes a made-to-order product off sale for now, or puts it back.
