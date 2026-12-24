@@ -3,6 +3,10 @@ package render
 // ImportProductsView is the product import page: the upload, the preview of
 // what it would do, or the result of a commit.
 type ImportProductsView struct {
+	// Files: any Excel or CSV list is accepted and added in the background.
+	Files bool
+	// Recent are the business's past imports.
+	Recent []ImportFileRow
 	// Stage is "form", "preview" or "done".
 	Stage string
 	// Menu offers the sample menu, for restaurants (#1298).
@@ -34,4 +38,59 @@ type ImportProductsRow struct {
 	SKU    string
 	Label  string // what happens: "Will add", "Skipped", "Fix this row"
 	Reason string
+
+	Barcode     string
+	Price, Cost float64
+	Stock       int
+}
+
+// ImportFileRow is a past import in the list.
+type ImportFileRow struct {
+	ID                             int64
+	Name, When, By, Status, Result string
+}
+
+// ImportFileView is one uploaded product file: the check before anything is
+// added, the progress, or the result.
+type ImportFileView struct {
+	ID       int64
+	Name     string
+	Status   string // a domain import status
+	Revision int
+	Problem  string
+
+	// The check.
+	Source                 string // a recognised export file
+	NeedsName              bool
+	Sheet                  string   // the worksheet that is read; empty for a CSV file
+	OtherSheets            []string // those that aren't
+	NoHeader               bool
+	Fields, MoreFields     []ImportFieldChoice
+	MoreOpen               bool
+	Ignored, Notes         []string
+	IgnoredCount           int
+	Create, Skip, Errors   int
+	Units                  int
+	Value                  float64
+	Adding, NotAdding      []ImportProductsRow
+	MoreAdding, MoreNotAdd int
+
+	// Progress and result.
+	Total, Processed, Percent         int
+	Created, Skipped, Failed, Removed int
+	Kept                              int // left in place by an undo
+}
+
+// ImportFieldChoice is one product detail and the columns it can be read
+// from.
+type ImportFieldChoice struct {
+	Key, Label string
+	Chosen     int // column number, or -1
+	Columns    []ImportColumnChoice
+	Sample     string // values in the chosen column
+}
+
+type ImportColumnChoice struct {
+	Index int
+	Name  string
 }

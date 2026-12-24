@@ -7,6 +7,8 @@ import (
 	"errors"
 	"fmt"
 	"math"
+	"regexp"
+	"slices"
 	"strconv"
 	"strings"
 
@@ -48,6 +50,9 @@ type ImportRow struct {
 	Reason  string
 	product domain.Product
 }
+
+// Product is the product the row would add.
+func (r ImportRow) Product() domain.Product { return r.product }
 
 // ImportPreview is what an import of a spreadsheet would do. Nothing is
 // saved until CommitImport runs.
@@ -94,6 +99,11 @@ type importTable struct {
 	source  string
 	ignored []string // header names that are not used
 	notes   []string // how the file was read, in plain words
+	// byName: a row with no SKU, barcode or family is taken to be the
+	// product that already has its name.
+	byName  bool
+	skipped map[int]string // body rows that aren't products, with the reason
+	marks   []string       // currencies named beside amounts, upper case
 }
 
 var utf8BOM = []byte{0xEF, 0xBB, 0xBF}
@@ -159,6 +169,11 @@ func (s *ProductService) PlanImport(ctx context.Context, workspaceID int, src []
 	if err != nil {
 		return ImportPreview{}, err
 	}
+	return s.planTable(ctx, workspaceID, t)
+}
+
+// planTable is PlanImport for a file already read into AumKeeper's columns.
+func (s *ProductService) planTable(ctx context.Context, workspaceID int, t importTable) (ImportPreview, error) {
 	body, cols := t.body, t.cols
 	existing, err := s.ListProducts(ctx, workspaceID)
 	if err != nil {
@@ -168,12 +183,14 @@ func (s *ProductService) PlanImport(ctx context.Context, workspaceID int, src []
 	variantKey := func(p domain.Product) [2]string {
 		return [2]string{strings.ToLower(p.Family), strings.ToLower(p.Variant)}
 	}
+	named := map[string]bool{} // names in the catalog and earlier in the file
 	skuOwner := map[string]string{}
 	codeOwner := map[string]string{}
 	for _, p := range existing {
 		if p.Family != "" {
 			variants[variantKey(p)] = true
 		}
+		named[strings.ToLower(p.Name)] = true
 		skuOwner[strings.ToLower(p.SKU)] = p.Name
 		for _, b := range p.Barcodes {
 			codeOwner[strings.ToLower(b)] = p.Name
@@ -242,7 +259,7 @@ func (s *ProductService) PlanImport(ctx context.Context, workspaceID int, src []
 		}
 		if parseErr == "" {
 			if v := cell("stock"); v != "" {
-				n, err := strconv.Atoi(strings.ReplaceAll(v, ",", ""))
+				n, err := strconv.Atoi(ungroup(v))
 				switch {
 				case err != nil || n < 0:
 					parseErr = "Opening stock must be a whole number, zero or more."
@@ -255,7 +272,16 @@ func (s *ProductService) PlanImport(ctx context.Context, workspaceID int, src []
 		}
 		row.product = p
 
+		if parseErr == "" && t.byName && shortenedCode.MatchString(row.SKU) {
+			parseErr = "The spreadsheet shortened this SKU, so its last digits are lost. Format the column as a number with no decimals, save the file and upload it again."
+		}
+		if parseErr == "" && slices.ContainsFunc(codes, shortenedCode.MatchString) {
+			parseErr = "The spreadsheet shortened this barcode, so its last digits are lost. Format the column as a number with no decimals, save the file and upload it again."
+		}
+
 		switch {
+		case t.skipped[i] != "":
+			row.Outcome, row.Reason = ImportSkip, t.skipped[i]
 		case attrErr != nil:
 			row.Outcome, row.Reason = ImportError, attrErr.Error()
 		case parseErr != "":
@@ -289,8 +315,14 @@ func (s *ProductService) PlanImport(ctx context.Context, workspaceID int, src []
 				row.Outcome, row.Reason = ImportSkip, "SKU is already used by "+skuOwner[sku]+". Existing products are not changed."
 			case owner != "":
 				row.Outcome, row.Reason = ImportSkip, "Barcode is already used by "+owner+". Existing products are not changed."
+			case t.byName && sku == "" && len(codes) == 0 && row.product.Family == "" && named[strings.ToLower(row.product.Name)]:
+				// With no SKU or barcode the name is all there is to go by.
+				// Without this, uploading the same file again adds every
+				// such product again (#627).
+				row.Outcome, row.Reason = ImportSkip, "A product with this name is already in your catalog or earlier in this file. Add a SKU or barcode if it is a different product."
 			default:
 				row.Outcome = ImportCreate
+				named[strings.ToLower(row.product.Name)] = true
 				if row.product.Family != "" {
 					variants[variantKey(row.product)] = true
 				}
@@ -375,15 +407,27 @@ func (s *ProductService) CommitImportOnce(ctx context.Context, workspaceID int, 
 	return res, nil
 }
 
+// grouped is a number with commas between its thousands. "0,125" is not.
+var grouped = regexp.MustCompile(`^-?[1-9]\d{0,2}(?:,\d{3})+(?:\.\d+)?$`)
+
+// ungroup takes the commas out of a grouped number. Any other comma stays,
+// so that "12,00" is refused and not read as 1200 (#627).
+func ungroup(v string) string {
+	if grouped.MatchString(v) {
+		return strings.ReplaceAll(v, ",", "")
+	}
+	return v
+}
+
 // importMoney reads a price or cost such as "12.50" or "$1,250".
 func importMoney(v, label string) (float64, string) {
 	if v == "" {
 		return 0, ""
 	}
-	f, err := strconv.ParseFloat(strings.NewReplacer("$", "", ",", "").Replace(v), 64)
+	f, err := strconv.ParseFloat(ungroup(strings.TrimSpace(strings.TrimPrefix(v, "$"))), 64)
 	// ParseFloat also reads "NaN" and "Inf"; neither is an amount (#1285).
 	// Prices and costs are NUMERIC(12,2), so anything larger can't be saved.
-	if err != nil || math.IsNaN(f) || math.IsInf(f, 0) || f < 0 {
+	if err != nil || strings.ContainsAny(v, "eExX") || math.IsNaN(f) || math.IsInf(f, 0) || f < 0 {
 		return 0, label + " must be an amount such as 12.50."
 	}
 	if f > MaxImportAmount {
