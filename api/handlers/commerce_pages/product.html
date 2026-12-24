@@ -31,7 +31,7 @@
         <div class="commerce-stack">
             <h1 id="product-name" style="overflow-wrap:anywhere">{{ .Product.Name }}</h1>
             {{ with .Product.Variant }}<p><span class="commerce-muted">Option:</span> {{ . }}</p>{{ end }}
-            <p><strong class="commerce-price">{{ if and .Product.Inquiry (eq .Product.PriceCents 0) }}Price on request{{ else }}{{ money .Product.PriceCents }}{{ end }}</strong></p>
+            <p><strong class="commerce-price">{{ if and .Product.Inquiry (eq .Product.PriceCents 0) }}Price on request{{ else }}{{ money .Store.Currency .Product.PriceCents }}{{ end }}</strong></p>
             {{ if or .Product.Pickup .Product.Delivery .Product.Shipping }}
             <p class="{{ if not .Product.InStock }}commerce-muted{{ end }}">{{ if .Product.InStock }}Available{{ else }}Sold out{{ end }}</p>
             {{ end }}

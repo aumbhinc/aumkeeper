@@ -79,6 +79,8 @@ func (h *ParkedSalesHandler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			writeJSON(w, http.StatusBadRequest, parkedReply{Message: "That sale was not readable. Try again."})
 			return
 		}
+		// The currency is the business's, whatever the page sent.
+		body.Cart.Currency = businessCurrency(r).Code
 		sum, err := h.Sales.Park(ctx, ws, acct.User, body.Label, body.Cart)
 		if err != nil {
 			h.fail(w, ws, err)
