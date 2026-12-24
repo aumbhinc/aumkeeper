@@ -94,7 +94,7 @@ addEventListener("pageshow", function () {
         bar.hidden = count === 0;
         var d = Number(button.getAttribute("data-decimals"));
         button.textContent = "Add " + count + " to cart · " + button.getAttribute("data-symbol") +
-            (cents / 100).toLocaleString(button.getAttribute("data-locale"), { minimumFractionDigits: d, maximumFractionDigits: d });
+            (cents / 100).toLocaleString(button.getAttribute("data-locale"), { minimumFractionDigits: d, maximumFractionDigits: d, useGrouping: button.hasAttribute("data-grouped") });
     }
     inputs.forEach(function (i) { i.addEventListener("input", total); i.addEventListener("change", total); });
     total();
@@ -239,7 +239,7 @@ addEventListener("pageshow", function () {
             {{ end }}
         </div>
         {{ if and .Products .Ordering .CartItems }}
-        <div class="commerce-actions commerce-cartbar"><button class="commerce-button" id="add-to-cart" data-symbol="{{ .Money.Symbol }}" data-decimals="{{ .Money.Decimals }}" data-locale="{{ if .Money.Lakh }}en-IN{{ else }}en-US{{ end }}"{{ if .Preview }} disabled title="Preview only"{{ end }}>Add to cart</button></div>
+        <div class="commerce-actions commerce-cartbar"><button class="commerce-button" id="add-to-cart"{{ template "cart_money" .Money }}{{ if .Preview }} disabled title="Preview only"{{ end }}>Add to cart</button></div>
         {{ end }}
     </form>
     {{ if .NextHref }}<a class="commerce-link" href="{{ .NextHref }}">More products</a>{{ else if .Next }}<a class="commerce-link" href="?after={{ .Next }}{{ if .Draft }}&amp;draft=1{{ end }}">More products</a>{{ end }}
@@ -252,3 +252,6 @@ addEventListener("pageshow", function () {
     </section>
     {{ end }}
 {{ end }}
+{{/* How the script writes the Add to cart total, the same as the prices the
+     server writes: US dollars without separators. */}}
+{{ define "cart_money" }} data-symbol="{{ .Symbol }}" data-decimals="{{ .Decimals }}" data-locale="{{ if .Lakh }}en-IN{{ else }}en-US{{ end }}"{{ if ne .Code "USD" }} data-grouped{{ end }}{{ end }}
