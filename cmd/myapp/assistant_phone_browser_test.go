@@ -381,6 +381,34 @@ func TestAssistantBarOnPhoneAndKeyboard(t *testing.T) {
 		}
 	})
 
+	// As an owner does it: type, then tap Send where it is. The menu took the
+	// tap and opened Products, and the words were gone (#1580). Dictation shows
+	// the Speak button, which puts Send on a second row, lower down.
+	for _, dictation := range []string{"none", "says"} {
+		t.Run("short screen: type, then tap Send, dictation "+dictation, func(t *testing.T) {
+			var path string
+			phone(t, 420, []string{phoneRecognition(dictation)},
+				chromedp.SendKeys("#ak-ask-text", words, chromedp.ByQuery),
+				settle,
+				chromedp.ActionFunc(func(ctx context.Context) error {
+					var v phoneView
+					if err := chromedp.Evaluate(phoneProbe(".ak-send"), &v).Do(ctx); err != nil {
+						return err
+					}
+					if v.Box.Covered {
+						return fmt.Errorf("something covers Send: %+v in a %v high window", v.Box, v.VH)
+					}
+					return chromedp.MouseClickXY((v.Box.Left+v.Box.Right)/2, (v.Box.Top+v.Box.Bottom)/2).Do(ctx)
+				}),
+				resultText("Record sale"),
+				chromedp.Evaluate(`location.pathname`, &path),
+			)
+			if path != "/dashboard" {
+				t.Fatalf("tapping Send opened %s", path)
+			}
+		})
+	}
+
 	for _, height := range []int64{844, 420} {
 		height := height
 		t.Run(fmt.Sprintf("photo review table at 390x%d: retry keeps typed text, page does not widen, fields reachable, lines sent", height), func(t *testing.T) {
