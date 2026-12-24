@@ -1,6 +1,7 @@
 package render
 
 import (
+	"aumkeeper/internal/currency"
 	"aumkeeper/internal/domain"
 	"bytes"
 	"fmt"
@@ -135,6 +136,8 @@ type RenderData struct {
 	CashDrawer CashDrawerView
 	// CashOpening is the opening cash adjustment page (#831).
 	CashOpening CashOpeningView
+	// TrialBalance is the trial balance page (#585).
+	TrialBalance TrialBalanceView
 	// OrderFind is the order lookup (/orders/find); OrderTimeline is one
 	// order's history (/orders/{id}/timeline).
 	OrderFind     OrderFindView
@@ -210,6 +213,12 @@ type RenderData struct {
 	ProductsError  string
 	// ProductsSummary totals the catalog for the products page.
 	ProductsSummary ProductsSummary
+	// ProductsPaged is set for a large catalog: Products is only its first
+	// page, and the page asks /products/rows for the rest (#1391).
+	ProductsPaged bool
+	// ProductsFound is how many products match, and ProductsNext where the
+	// next page starts (0 when there is none).
+	ProductsFound, ProductsNext int
 	// ProductsCanSeeCost is set for owners and admins: cost, margin and
 	// stock value are shown only to them.
 	ProductsCanSeeCost bool
@@ -922,6 +931,10 @@ type OrdersView struct {
 	Error  string
 	// Counts by status, for the list's filters.
 	Open, Fulfilled, Cancelled int
+	// Older is where the next page of older orders starts (?before=), or 0
+	// for none. OlderPage is set on every page but the newest.
+	Older     int
+	OlderPage bool
 
 	// Add order form.
 	Form      OrderForm
@@ -931,6 +944,14 @@ type OrdersView struct {
 	Categories         []string
 	NewProductID       int
 	ProductImageFailed bool
+	// Paged is set for a large catalog: Products is only its first page and
+	// the page asks /addorder/products for the rest (#1391). ProductsFound
+	// is how many match and ProductsNext where the next page starts (0: no
+	// more). LineProducts are the products on the form's lines, by id, on
+	// that page or not.
+	Paged                       bool
+	ProductsFound, ProductsNext int
+	LineProducts                map[int]*OrderOption
 
 	// Point of sale. TaxRate is the workspace's sales tax rate in percent.
 	// CanDiscount is set for owners and admins: they may give discounts,
@@ -1198,6 +1219,9 @@ type CustomersView struct {
 	HasOrders bool
 	// States lists the choices for the state field.
 	States []string
+	// Local is how addresses and phone numbers read in the business's
+	// country (#1341).
+	Local currency.Local
 }
 
 // CustomerRow is one customer in the list and detail panel.
@@ -1428,6 +1452,22 @@ type AuthView struct {
 	TeamSizes  []string
 	States     []string
 	TimeZones  []TimeZoneChoice
+	// Countries is empty while only the default one is offered: then
+	// nothing about countries is shown.
+	Countries []CountryChoice
+}
+
+// CountryChoice is one country an owner can choose, at setup or on the
+// Data page (#1341).
+type CountryChoice struct {
+	Code, Name string
+	// Money is the currency that comes with it: "Nepalese rupee (Rs)".
+	Money string
+	// Zones holds the names a device there may give its time zone, the one
+	// to save first, separated by spaces. Empty when it has several zones.
+	Zones      string
+	RegionName string
+	Regions    []string
 }
 
 // TimeZoneChoice is one option of the setup form's time zone select.
@@ -1444,6 +1484,7 @@ type WorkspaceForm struct {
 	State        string
 	SalesTaxRate string // optional, percent as typed; blank means not set yet
 	TimeZone     string // optional IANA name; blank keeps the deployment default
+	Country      string // ISO code; blank means the default country (#1341)
 	// Quick is the one-question setup (#1204): only the business name is
 	// asked, and the owner's name may stay blank.
 	Quick bool
@@ -1939,7 +1980,11 @@ type ProductAgeView struct {
 type ProductOnlineView struct {
 	// MinAge is set when the product is age-restricted: it can't be put
 	// online (#1164), so the section says so instead of offering it.
-	MinAge            int
+	MinAge int
+	// Look is what an unmarked product that isn't online looks like when it
+	// may need an age limit ("alcohol"), so the section asks (#1594).
+	Look              string
+	AnyAge            bool // the owner just said customers of any age can buy it
 	Published, Pickup bool
 	Inquiry           bool // customers can ask for a quote (#1192 WP06)
 	Price             string

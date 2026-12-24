@@ -106,7 +106,7 @@
 
                     <div class="form-group">
                         <label for="phoneNumber">Phone number</label>
-                        <input type="tel" id="phoneNumber" name="phoneNumber" placeholder="555-123-4567" value="{{ .Customers.Form.PhoneNumber }}" autocomplete="off" {{ if index .Errors "phoneNumber" }}aria-invalid="true" aria-describedby="phoneNumber-error"{{ end }} />
+                        <input type="tel" id="phoneNumber" name="phoneNumber" placeholder="{{ .Customers.Local.PhoneExample }}" value="{{ .Customers.Form.PhoneNumber }}" autocomplete="off" {{ if index .Errors "phoneNumber" }}aria-invalid="true" aria-describedby="phoneNumber-error"{{ end }} />
                         {{ with index .Errors "phoneNumber" }}<div class="error-msg" id="phoneNumber-error">{{ . }}</div>{{ end }}
                     </div>
 
@@ -143,9 +143,9 @@
                     </div>
 
                     <div class="form-group">
-                        <label for="state">State</label>
+                        <label for="state">{{ .Customers.Local.RegionName }}</label>
                         <select id="state" name="state" {{ if index .Errors "state" }}aria-invalid="true" aria-describedby="state-error"{{ end }}>
-                            <option value="">Select state</option>
+                            <option value="">Select {{ if eq .Customers.Local.RegionName "State" }}state{{ else }}province{{ end }}</option>
                             {{ $state := .Customers.Form.State }}
                             {{ range .Customers.States }}<option value="{{ . }}"{{ if eq . $state }} selected{{ end }}>{{ . }}</option>
                             {{ end }}
@@ -154,8 +154,8 @@
                     </div>
 
                     <div class="form-group">
-                        <label for="zipCode">ZIP code</label>
-                        <input type="text" id="zipCode" name="zipCode" placeholder="78701" maxlength="10" value="{{ .Customers.Form.ZipCode }}" inputmode="numeric" autocomplete="off" {{ if index .Errors "zipCode" }}aria-invalid="true" aria-describedby="zipCode-error"{{ end }} />
+                        <label for="zipCode">{{ .Customers.Local.PostalName }}</label>
+                        <input type="text" id="zipCode" name="zipCode" placeholder="{{ .Customers.Local.PostalExample }}" maxlength="10" value="{{ .Customers.Form.ZipCode }}" inputmode="numeric" autocomplete="off" {{ if index .Errors "zipCode" }}aria-invalid="true" aria-describedby="zipCode-error"{{ end }} />
                         {{ with index .Errors "zipCode" }}<div class="error-msg" id="zipCode-error">{{ . }}</div>{{ end }}
                     </div>
 

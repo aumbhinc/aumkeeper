@@ -11,6 +11,7 @@ import (
 	"unicode/utf8"
 
 	"aumkeeper/internal/config"
+	"aumkeeper/internal/currency"
 	"aumkeeper/internal/domain"
 	"aumkeeper/internal/repository"
 )
@@ -148,7 +149,7 @@ func orderError(err error) error {
 	case errors.As(err, &price):
 		return &FieldError{"discount", price.Msg}
 	case errors.As(err, &total):
-		return &FieldError{"payment", fmt.Sprintf("The total is now $%.2f, so the payment no longer matches. Nothing was charged. Check the sale and take the payment again.", total.Total)}
+		return &FieldError{"payment", fmt.Sprintf("The total is now %s, so the payment no longer matches. Nothing was charged. Check the sale and take the payment again.", currency.For(total.Currency).PlainAmount(total.Total))}
 	}
 	return err
 }
@@ -219,7 +220,12 @@ func (s *OrderService) CreateSale(ctx context.Context, o domain.Order, in SaleIn
 			return domain.Order{}, &FieldError{"payment", "The cash handed over is less than the cash payment."}
 		}
 		if tendered > cash {
-			pays[cashAt].Note = fmt.Sprintf("Cash handed over $%.2f, change $%.2f", domain.Dollars(tendered), domain.Dollars(tendered-cash))
+			code, err := s.repo.Currency(ctx, o.WorkspaceID)
+			if err != nil {
+				return domain.Order{}, orderError(err)
+			}
+			money := currency.For(code).Plain
+			pays[cashAt].Note = fmt.Sprintf("Cash handed over %s, change %s", money(tendered), money(tendered-cash))
 		}
 	}
 
@@ -285,12 +291,24 @@ func (s *OrderService) ListOrders(ctx context.Context, workspaceID int) ([]domai
 	return s.repo.List(ctx, workspaceID, 200)
 }
 
-// ListOpenPickupOrders returns the workspace's open online pickup orders.
-func (s *OrderService) ListOpenPickupOrders(ctx context.Context, workspaceID int) ([]domain.Order, error) {
+// Sizes of the Orders page: a page of orders, and the most older open orders
+// shown with the first one.
+const (
+	orderPageSize      = 200
+	olderOpenPageLimit = 500
+)
+
+// OrdersPage returns one page of orders, newest first: the newest ones, or
+// those numbered below before. The first page also has older orders that are
+// still open, and any page has order include, so an open order never drops
+// out of reach (#1488).
+func (s *OrderService) OrdersPage(ctx context.Context, workspaceID, before, include int, pickupOnly bool) (repository.OrderPageResult, error) {
 	if workspaceID <= 0 {
-		return nil, ErrNoWorkspace
+		return repository.OrderPageResult{}, ErrNoWorkspace
 	}
-	return s.repo.ListOpenPickup(ctx, workspaceID, 200)
+	return s.repo.Page(ctx, workspaceID, repository.OrderPage{
+		Before: max(before, 0), Limit: orderPageSize, PickupOnly: pickupOnly, OpenLimit: olderOpenPageLimit, Include: max(include, 0),
+	})
 }
 
 // ErrOrderStatus is returned by SetOrderStatus for a status change that is

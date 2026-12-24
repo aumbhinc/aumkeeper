@@ -30,6 +30,9 @@ type GoOnlineResult struct {
 	Created bool
 	// ProductsShown is how many products this call put in the store.
 	ProductsShown int64
+	// LeftOut counts products this call left out for the owner to check,
+	// see publishBulk.
+	LeftOut int
 }
 
 // reservedSlugs mirror the storefronts table's CHECK constraint.
@@ -97,7 +100,8 @@ var ErrNoFreeStoreAddress = errors.New("no free web address for this store")
 // item at price 0 ("Price on request").
 // Products already chosen for the store are left as the owner set them.
 // Age-restricted products stay offline (#1164): publishing one would break
-// products_age_restricted_offline and refuse the whole Go Online.
+// products_age_restricted_offline and refuse the whole Go Online. So do
+// unmarked ones that look like tobacco, vapor or alcohol (#1594).
 // An unclaimed prospect workspace is refused by the database (23514).
 func GoOnline(ctx context.Context, db txBeginner, workspaceID int) (GoOnlineResult, error) {
 	var res GoOnlineResult
@@ -124,18 +128,11 @@ func GoOnline(ctx context.Context, db txBeginner, workspaceID int) (GoOnlineResu
 		return res, err
 	}
 	if shown == 0 {
-		tag, err := tx.Exec(ctx, `
-			UPDATE products SET online_published=TRUE,
-			online_price=COALESCE(NULLIF(online_price,0), NULLIF(price,0), 0),
-			online_pickup=(COALESCE(NULLIF(online_price,0), NULLIF(price,0)) IS NOT NULL),
-			online_inquiry=(COALESCE(NULLIF(online_price,0), NULLIF(price,0)) IS NULL),
-			updated_at=now()
-			WHERE workspace_id=$1 AND status='active' AND NOT online_published
-			AND min_age IS NULL`, workspaceID)
+		bulk, err := publishBulk(ctx, tx, workspaceID, nil, true)
 		if err != nil {
 			return res, err
 		}
-		res.ProductsShown = tag.RowsAffected()
+		res.ProductsShown, res.LeftOut = bulk.Added, bulk.LeftOut
 	}
 	if _, err := tx.Exec(ctx, `UPDATE storefronts SET enabled=TRUE, updated_at=now() WHERE workspace_id=$1`, workspaceID); err != nil {
 		return res, err
