@@ -318,12 +318,24 @@ func (s *OrderService) ListOrders(ctx context.Context, workspaceID int) ([]domai
 	return s.repo.List(ctx, workspaceID, 200)
 }
 
-// ListOpenPickupOrders returns the workspace's open online pickup orders.
-func (s *OrderService) ListOpenPickupOrders(ctx context.Context, workspaceID int) ([]domain.Order, error) {
+// Sizes of the Orders page: a page of orders, and the most older open orders
+// shown with the first one.
+const (
+	orderPageSize      = 200
+	olderOpenPageLimit = 500
+)
+
+// OrdersPage returns one page of orders, newest first: the newest ones, or
+// those numbered below before. The first page also has older orders that are
+// still open, and any page has order include, so an open order never drops
+// out of reach (#1488).
+func (s *OrderService) OrdersPage(ctx context.Context, workspaceID, before, include int, pickupOnly bool) (repository.OrderPageResult, error) {
 	if workspaceID <= 0 {
-		return nil, ErrNoWorkspace
+		return repository.OrderPageResult{}, ErrNoWorkspace
 	}
-	return s.repo.ListOpenPickup(ctx, workspaceID, 200)
+	return s.repo.Page(ctx, workspaceID, repository.OrderPage{
+		Before: max(before, 0), Limit: orderPageSize, PickupOnly: pickupOnly, OpenLimit: olderOpenPageLimit, Include: max(include, 0),
+	})
 }
 
 // ErrOrderStatus is returned by SetOrderStatus for a status change that is

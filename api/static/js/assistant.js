@@ -408,6 +408,7 @@
     // while edits are not yet priced by the server.
     function review(d) {
       if (d.status === "posted") {
+        if (d.customer) out.appendChild(p("Saved as a walk-in sale. It isn't on " + d.customer + "'s record.", "ak-note"));
         if (d.order_href && d.order_href.charAt(0) === "/") {
           var a = document.createElement("a");
           a.href = d.order_href;
@@ -465,6 +466,19 @@
       pay.addEventListener("change", dirty);
       form.appendChild(payLab);
       form.appendChild(pay);
+
+      // Sales recorded here are walk-in sales at retail prices (#571). When
+      // the person named a customer, say so before they confirm.
+      if (d.customer) {
+        var walkIn = p("This will be a walk-in sale at your regular prices. It won't be on " + d.customer + "'s record. To sell to them by name, use ", "ak-note ak-walk-in");
+        var byName = document.createElement("a");
+        byName.href = "/addorder";
+        byName.textContent = "New sale";
+        byName.style.textDecoration = "underline";
+        walkIn.appendChild(byName);
+        walkIn.appendChild(document.createTextNode("."));
+        form.appendChild(walkIn);
+      }
 
       var totals = el("ul", "ak-lines ak-totals");
       totals.appendChild(row("Subtotal", usd(d.subtotal)));

@@ -64,6 +64,11 @@ type ProductRepository interface {
 	// ErrFormKeyUsed when the key recorded different values, ErrFormKey
 	// when it is malformed.
 	AdjustStockOnce(ctx context.Context, workspaceID, productID int, change int, key, reason, note string, by domain.User) (domain.StockMovement, error)
+	// SetStockOnce sets stock to total for a submitted form: an exact
+	// repeat of key returns the first movement and changes nothing, and
+	// *ErrStockMoved when the product changed since version (its UpdatedAt
+	// when the form was shown; zero means unknown).
+	SetStockOnce(ctx context.Context, workspaceID, productID, total int, key string, version time.Time, reason, note string, by domain.User) (domain.StockMovement, error)
 	// Movements is a product's stock history, newest first.
 	Movements(ctx context.Context, workspaceID, productID, limit int) ([]domain.StockMovement, error)
 	// Events is a product's change history, newest first.
