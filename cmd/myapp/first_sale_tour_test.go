@@ -2,6 +2,7 @@ package main
 
 import (
 	"context"
+	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -212,4 +213,35 @@ func TestFirstSaleTour(t *testing.T) {
 	has("restaurant owner", body, title, "0 of 3", "Add your first menu item", "how many you can make today", "Ring up an order", `href="/addproduct?next=order"`)
 	lacks("restaurant owner", body, "Add your first product")
 	has("retail owner", view(bob), "Add your first product")
+
+	// #1328: the onboarding photo leaves a draft, then an active product with
+	// no stock. Neither can be sold at the counter, so neither ticks step 1;
+	// the unstocked one sends the tour and the first-sale card to its stock
+	// form instead of to New sale.
+	erin := newAccount(t, ctx, pool, "erin@example.com")
+	erin.Role = domain.RoleOwner
+	mug, err := products.CreateProduct(ctx, domain.Product{WorkspaceID: erin.Workspace.ID, SKU: "MUG", Name: "Mug", Price: 12, Status: domain.ProductStatusDraft})
+	if err != nil {
+		t.Fatal(err)
+	}
+	body = view(erin)
+	has("draft only", body, title, "0 of 3", "Add your first product")
+	lacks("draft only", body, "Add stock for your product")
+	if _, err := pool.Exec(ctx, `UPDATE products SET status = 'active' WHERE id = $1 AND workspace_id = $2`, mug.ID, erin.Workspace.ID); err != nil {
+		t.Fatal(err)
+	}
+	stockHref := fmt.Sprintf(`href="/products/%d#stock"`, mug.ID)
+	body = view(erin)
+	has("unstocked product", body, title, "0 of 3", "Add stock for your product", stockHref)
+	if strings.Count(body, stockHref) < 2 {
+		t.Errorf("unstocked product: tour and first-sale card should both link to the stock form")
+	}
+	// Bob's business can't see Erin's product.
+	lacks("bob after erin's product", view(bob), "Add stock for your product", stockHref)
+	if _, err := products.AdjustStock(ctx, erin.Workspace.ID, mug.ID, services.StockChange{Reason: domain.StockReceived, Quantity: 5}, erin.User); err != nil {
+		t.Fatal(err)
+	}
+	body = view(erin)
+	has("stocked product", body, "1 of 3", "Ring up a sale", `href="/addorder"`)
+	lacks("stocked product", body, "Add stock for your product")
 }
