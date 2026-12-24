@@ -130,6 +130,7 @@ func TestCurrencyLockCoversMoneyTables(t *testing.T) {
 		"accounting_bill_allocations": "needs a purchase_order_bills row",
 		"accounting_lines":            "needs an accounting_journals row",
 		"bank_deposit_matches":        "needs a bank_deposits row",
+		"order_item_ingredients":      "needs an orders row",
 		"pickup_events":               "needs an orders row",
 		"product_packs":               "needs a products row",
 		"purchase_order_lines":        "needs a purchase_orders row",

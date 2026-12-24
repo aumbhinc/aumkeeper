@@ -14,6 +14,7 @@ import (
 
 	"aumkeeper/internal/customdomain"
 	"aumkeeper/internal/domain"
+	"aumkeeper/internal/httpsec"
 	"aumkeeper/internal/render"
 	"aumkeeper/internal/repository"
 )
@@ -184,7 +185,8 @@ func NewDomainSettingsHandler(cfg DomainSettings) http.Handler {
 			renderDomainSettings(w, http.StatusOK, view)
 			return
 		}
-		if r.Method == http.MethodPost && r.Header.Get("Sec-Fetch-Site") != "same-origin" {
+		// Also accepts browsers that send only Origin (Safari before 16.4, #1357).
+		if r.Method == http.MethodPost && !httpsec.IsSameOrigin(r) {
 			http.Error(w, "Invalid request origin", http.StatusForbidden)
 			return
 		}

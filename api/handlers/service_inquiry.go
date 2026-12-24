@@ -123,7 +123,7 @@ func inquiryProblems(f inquiryForm) []checkoutFieldError {
 
 func renderInquiry(w http.ResponseWriter, status int, view inquiryView) {
 	w.Header().Set("Content-Type", "text/html; charset=utf-8")
-	w.Header().Set("Referrer-Policy", "no-referrer")
+	w.Header().Set("Referrer-Policy", "strict-origin")
 	w.WriteHeader(status)
 	_ = commercePages.ExecuteTemplate(w, "inquiry.html", view)
 }

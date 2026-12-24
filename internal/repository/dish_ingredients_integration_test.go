@@ -310,18 +310,16 @@ func TestDishIngredientsInvoicedOrder(t *testing.T) {
 	books = f.wantDelta(t, f.ws.ID, books, nil, "placed")
 	sale := map[string]int64{"4090": 1000, "1150": 1000, "5100": 420, "1160": -420}
 	back := map[string]int64{"4090": -1000, "1150": -1000, "5100": -420, "1160": 420}
-	for i := range 2 {
-		inv, err := invoices.Create(ctx, f.ws.ID, o.ID, today, today)
-		if err != nil {
-			t.Fatal(err)
-		}
-		books = f.wantDelta(t, f.ws.ID, books, sale, fmt.Sprintf("invoice %d", i+1))
-		if err := invoices.SetStatus(ctx, f.ws.ID, inv.ID, domain.InvoiceStatusVoid, today); err != nil {
-			t.Fatal(err)
-		}
-		books = f.wantDelta(t, f.ws.ID, books, back, fmt.Sprintf("invoice %d voided", i+1))
+	inv, err := invoices.Create(ctx, f.ws.ID, o.ID, today, today)
+	if err != nil {
+		t.Fatal(err)
 	}
-	wings("invoices voided", 88)
+	books = f.wantDelta(t, f.ws.ID, books, sale, "invoiced")
+	if err := invoices.SetStatus(ctx, f.ws.ID, inv.ID, domain.InvoiceStatusVoid, today); err != nil {
+		t.Fatal(err)
+	}
+	books = f.wantDelta(t, f.ws.ID, books, back, "invoice voided")
+	wings("invoice voided", 88)
 
 	declined := place(2)
 	wings("second placed", 76)

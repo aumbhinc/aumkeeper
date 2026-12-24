@@ -1862,6 +1862,18 @@
       "autonomy": "none"
     },
     {
+      "key": "GET /products/{}/ingredients",
+      "surface": "form",
+      "route": "/products/",
+      "job": "daily-reconciliation",
+      "service": "services.IngredientService",
+      "permission": "owner-admin",
+      "status": "blocked:no-typed-tool",
+      "tool": "",
+      "autonomy": "none",
+      "note": "Finds a tracked product to add to a made-to-order dish; reads only (#1529)."
+    },
+    {
       "key": "POST /products/{}/ingredients",
       "surface": "form",
       "route": "/products/",
@@ -2832,6 +2844,18 @@
       "route": "POST /tools/profit-margin-calculator",
       "job": "public-site",
       "service": "handlers.ProfitMarginHandler",
+      "permission": "public",
+      "status": "exception:read-only",
+      "tool": "",
+      "autonomy": "none",
+      "note": "Public calculator; saves nothing."
+    },
+    {
+      "key": "POST /tools/plan-profit-calculator",
+      "surface": "form",
+      "route": "POST /tools/plan-profit-calculator",
+      "job": "public-site",
+      "service": "handlers.PlanProfitHandler",
       "permission": "public",
       "status": "exception:read-only",
       "tool": "",
