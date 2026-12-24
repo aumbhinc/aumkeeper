@@ -734,6 +734,8 @@ func TestLargeCatalogPendingScansInBrowser(t *testing.T) {
 		js(t, "park with refused scans left", `document.getElementById("parkGo").click();`)
 		check(t, "they come first", `!document.getElementById("ticket").inert && document.activeElement.id === "missedAgain"`)
 		js(t, "dismiss them", `document.getElementById("missedOK").click();`)
+		check(t, "the search is empty again", `document.getElementById("prodSearch").value === ""`)
+		s.wait(t, "every product is offered again", `document.querySelector('.tile[data-sku="S-1"]')`)
 		js(t, "park for real", hold(``))
 		js(t, "tap a product", first)
 		check(t, "the tap is refused", refused)
