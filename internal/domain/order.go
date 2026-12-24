@@ -2,6 +2,7 @@ package domain
 
 import (
 	"fmt"
+	"slices"
 	"time"
 )
 
@@ -79,10 +80,12 @@ type Order struct {
 	// TaxRemoved is the part of Discount that is tax taken out of the price
 	// of a sale with no tax (#1535). GivenDiscount is the rest.
 	TaxRemoved float64
-	TaxRate    float64 // percent, copied from the workspace when placed
-	Tax        float64
-	Total      float64
-	TaxName    string // what the tax was called when placed: "Sales tax", "VAT"
+	// TaxRate is in percent, copied from the workspace when placed: the one
+	// rate of every line, or the standard rate when they differ.
+	TaxRate float64
+	Tax     float64
+	Total   float64
+	TaxName string // what the tax was called when placed: "Sales tax", "VAT"
 	// SellerTaxNumber is the business's tax registration number to print
 	// (filled in by Get): as issued on the order's invoice, else the
 	// current one.
@@ -129,6 +132,11 @@ type OrderItem struct {
 	Discount  float64 // money off this line
 	LineTotal float64 // UnitPrice × Quantity − Discount
 
+	// Sold is how the line was taxed and its share of the order's net sales
+	// and tax, as kept when it was sold; Taxed is false for a line from
+	// before that (#1536). See Order.TaxByRate.
+	Sold TaxedLine
+
 	// LineDiscount is the discount as typed when placing the order.
 	LineDiscount Discount
 
@@ -162,6 +170,31 @@ func (o Order) ItemDiscounts() float64 {
 // Discount without the tax that was removed.
 func (o Order) GivenDiscount() float64 {
 	return Dollars(Cents(o.Discount) - Cents(o.TaxRemoved))
+}
+
+// TaxByRate is the order's net sales and tax by how each line was taxed,
+// highest rate first. An order from before lines kept their own is all at
+// its single rate.
+func (o Order) TaxByRate() []TaxAmount {
+	var out []TaxAmount
+	for _, it := range o.Items {
+		if !it.Sold.Taxed {
+			out = nil
+			break
+		}
+		out = append(out, TaxAmount{LineTax: it.Sold.LineTax, Net: it.Sold.Net, TaxCents: it.Sold.TaxCents})
+	}
+	if out == nil {
+		tax := Cents(o.Tax)
+		return []TaxAmount{{LineTax: LineTax{Kind: TaxTaxable, Rate: o.TaxRate}, Net: Cents(o.Total) - tax, TaxCents: tax}}
+	}
+	return SumTax(out)
+}
+
+// HasTaxCategories reports whether any line was sold in a tax category, so
+// the tax is worth showing rate by rate.
+func (o Order) HasTaxCategories() bool {
+	return slices.ContainsFunc(o.Items, func(it OrderItem) bool { return it.Sold.Category != "" })
 }
 
 // Paid is the sum of the order's payments.

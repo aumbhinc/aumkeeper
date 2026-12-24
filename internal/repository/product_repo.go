@@ -89,12 +89,12 @@ func NewProductRepository(r *Repositories) ProductRepository {
 const productColumns = `p.id, p.workspace_id, p.sku, p.name, p.brand, p.description, p.category,
 	p.unit, p.price::float8, p.wholesale_price::float8, p.cost::float8, p.stock_quantity, p.reorder_level,
 	p.status, i.updated_at, p.created_at, p.updated_at,
-    COALESCE(f.name,''), p.variant, p.manufacturer, p.part_number, p.attributes, w.currency`
+    COALESCE(f.name,''), p.variant, p.manufacturer, p.part_number, p.attributes, w.currency, COALESCE(p.tax_category_id, 0)`
 
 func productDest(p *domain.Product) []any {
 	return []any{&p.ID, &p.WorkspaceID, &p.SKU, &p.Name, &p.Brand, &p.Description, &p.Category,
 		&p.Unit, &p.Price, &p.WholesalePrice, &p.Cost, &p.StockQuantity, &p.ReorderLevel,
-		&p.Status, &p.ImageUpdatedAt, &p.CreatedAt, &p.UpdatedAt, &p.Family, &p.Variant, &p.Manufacturer, &p.PartNumber, &p.Attributes, &p.Currency}
+		&p.Status, &p.ImageUpdatedAt, &p.CreatedAt, &p.UpdatedAt, &p.Family, &p.Variant, &p.Manufacturer, &p.PartNumber, &p.Attributes, &p.Currency, &p.TaxCategoryID}
 }
 
 func (r *productRepository) Create(ctx context.Context, p domain.Product, by domain.User) (domain.Product, error) {
@@ -107,6 +107,9 @@ func (r *productRepository) Create(ctx context.Context, p domain.Product, by dom
 	if err := checkCodesFree(ctx, tx, p.WorkspaceID, 0, 0, append([]string{p.SKU}, p.Barcodes...)); err != nil {
 		return domain.Product{}, err
 	}
+	if err := productTaxCategory(ctx, tx, p); err != nil {
+		return domain.Product{}, err
+	}
 	familyID, err := resolveFamily(ctx, tx, &p)
 	if err != nil {
 		return domain.Product{}, err
@@ -114,11 +117,11 @@ func (r *productRepository) Create(ctx context.Context, p domain.Product, by dom
 	// Stock starts at 0 and the starting amount is recorded as a movement.
 	err = tx.QueryRow(ctx, `
 		INSERT INTO products (workspace_id, sku, name, brand, description, category, unit,
-		                      price, wholesale_price, cost, stock_quantity, reorder_level, status,family_id,variant,manufacturer,part_number,attributes)
-		VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,0,$11,$12,NULLIF($13::bigint,0),$14,$15,$16,$17)
+		                      price, wholesale_price, cost, stock_quantity, reorder_level, status,family_id,variant,manufacturer,part_number,attributes,tax_category_id)
+		VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,0,$11,$12,NULLIF($13::bigint,0),$14,$15,$16,$17,NULLIF($18::bigint,0))
 		RETURNING id, created_at`,
 		p.WorkspaceID, p.SKU, p.Name, p.Brand, p.Description, p.Category, p.Unit,
-		p.Price, p.WholesalePrice, p.Cost, p.ReorderLevel, p.Status, familyID, p.Variant, p.Manufacturer, p.PartNumber, p.Attributes,
+		p.Price, p.WholesalePrice, p.Cost, p.ReorderLevel, p.Status, familyID, p.Variant, p.Manufacturer, p.PartNumber, p.Attributes, p.TaxCategoryID,
 	).Scan(&p.ID, &p.CreatedAt)
 	if err != nil {
 		var pgErr *pgconn.PgError

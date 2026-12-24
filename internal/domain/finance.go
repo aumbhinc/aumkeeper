@@ -236,6 +236,7 @@ const (
 	FieldPurchaseTax  = "purchase_tax"
 	FieldYearStart    = "year_start"
 	FieldAllowedAdmin = "allowed_admin"
+	FieldTaxCategory  = "tax_category" // a TaxCategory in words (#1536)
 	FieldConfirmed    = "confirmed"
 )
 

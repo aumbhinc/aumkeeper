@@ -253,3 +253,38 @@ func SumTax(amounts []TaxAmount) []TaxAmount {
 	slices.SortStableFunc(out, func(a, b TaxAmount) int { return compareTax(a.LineTax, b.LineTax) })
 	return out
 }
+
+// TaxCategory is a way of taxing products that the owner set up, such as a
+// reduced rate or exempt goods.
+type TaxCategory struct {
+	ID     int
+	Name   string
+	Kind   string
+	Rate   float64
+	Active bool // false: retired, no longer offered
+	// Products is how many products, archived ones aside, are taxed this way.
+	Products int
+}
+
+// Tax is how a product in the category is taxed.
+func (c TaxCategory) Tax() LineTax { return LineTax{Category: c.Name, Kind: c.Kind, Rate: c.Rate} }
+
+// Treatment says what the category does: "5%", "Zero-rated" or "Exempt".
+func (l LineTax) Treatment() string {
+	switch l.Kind {
+	case TaxZeroRated:
+		return "Zero-rated"
+	case TaxExempt:
+		return "Exempt"
+	}
+	return FormatRate(l.Rate) + "%"
+}
+
+// String is the category as the settings' history records it.
+func (c TaxCategory) String() string {
+	s := c.Name + ": " + c.Tax().Treatment()
+	if !c.Active {
+		s += ", retired"
+	}
+	return s
+}
