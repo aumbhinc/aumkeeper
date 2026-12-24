@@ -166,6 +166,12 @@ func TestDollarRules(t *testing.T) {
 		{"a.go", `var s = groups.ReplaceAllString(v, "$1 $2")`, false},
 		{"a.go", `var s = groups.ReplaceAllString(v, "$$5 off")`, true},
 		{"a.go", `var s = label(groups.ReplaceAllString(v, "x"), "$5")`, true},
+		{"a.go", `var s = groups.ReplaceAllString("costs $5", v)`, true},
+		{"a.go", `var q = fmt.Sprintf("$%d", len(args))`, false},
+		{"a.go", `var q = fmt.Sprintf("$%d", len(args)+1)`, false},
+		{"a.go", `var s = fmt.Sprintf("$%d", dollars)`, true},
+		{"a.go", `var s = fmt.Sprintf("$%d", len(args)*5)`, true},
+		{"a.go", `var s = fmt.Sprintf("Total $%d", len(args))`, true},
 		{"a.go", `var s = strings.TrimPrefix(v, "$")`, false},
 		{"a.go", `var s = strings.NewReplacer("$", "", ",", "").Replace(v)`, false},
 		{"a.go", `func f(r rune) bool { return r == '$' }`, false},
@@ -339,7 +345,7 @@ func scanGo(name string, src []byte, lines map[int]bool) error {
 			return true
 		}
 		value, err := strconv.Unquote(lit.Value)
-		if err != nil || !strings.Contains(value, "$") || readsSign(stack) || namesParam(value, stack) || namesGroups(value, stack) {
+		if err != nil || !strings.Contains(value, "$") || readsSign(stack) || namesParam(value, stack) || namesGroups(value, stack) || numbersParam(value, stack) {
 			return true
 		}
 		for _, at := range goDollars(value) {
@@ -412,7 +418,8 @@ func readsSign(stack []ast.Node) bool {
 }
 
 // expanders are the regexp calls whose replacement text names the groups a
-// pattern matched: in "$1 $2" the signs are references, not amounts.
+// pattern matched: in "$1 $2" the signs are references, not amounts. Each
+// has that text as its second argument; the others are ordinary text.
 var expanders = map[string]bool{"ReplaceAllString": true, "ExpandString": true}
 
 // namesGroups reports whether value is the replacement text of such a call,
@@ -423,11 +430,41 @@ func namesGroups(value string, stack []ast.Node) bool {
 		return false
 	}
 	call, ok := stack[len(stack)-2].(*ast.CallExpr)
-	if !ok {
+	if !ok || len(call.Args) < 2 || call.Args[1] != stack[len(stack)-1] {
 		return false
 	}
 	fn, ok := call.Fun.(*ast.SelectorExpr)
 	return ok && expanders[fn.Sel.Name]
+}
+
+// numbersParam reports whether value is the "$%d" of a query placeholder
+// numbered by how many arguments there are so far:
+// fmt.Sprintf("$%d", len(args)). A "$%d" filled with anything else can be
+// whole dollars, and is still checked.
+func numbersParam(value string, stack []ast.Node) bool {
+	if value != "$%d" || len(stack) < 2 {
+		return false
+	}
+	call, ok := stack[len(stack)-2].(*ast.CallExpr)
+	if !ok || len(call.Args) != 2 || call.Args[0] != stack[len(stack)-1] {
+		return false
+	}
+	if fn, ok := call.Fun.(*ast.SelectorExpr); !ok || fn.Sel.Name != "Sprintf" {
+		return false
+	}
+	count := call.Args[1]
+	if sum, ok := count.(*ast.BinaryExpr); ok && sum.Op == token.ADD {
+		if n, ok := sum.Y.(*ast.BasicLit); !ok || n.Kind != token.INT {
+			return false
+		}
+		count = sum.X
+	}
+	length, ok := count.(*ast.CallExpr)
+	if !ok {
+		return false
+	}
+	name, ok := length.Fun.(*ast.Ident)
+	return ok && name.Name == "len"
 }
 
 // namesParam reports whether value is a parameter such as "$2" handed to a
