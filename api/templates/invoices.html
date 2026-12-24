@@ -356,7 +356,7 @@ a.fact span{color:var(--action)}
           <div class="top">
             {{ with $business }}<div class="business">{{ . }}</div>{{ end }}
             <h2>Invoice {{ .Code }}</h2>
-            <div class="big-amt num">{{ if eq .Status "paid" "void" }}$0.00{{ else }}{{ currency .Balance }}{{ end }}</div>
+            <div class="big-amt num">{{ if eq .Status "paid" "void" }}{{ currency 0.0 }}{{ else }}{{ currency .Balance }}{{ end }}</div>
             <div class="role">{{ if eq .Status "paid" }}Paid in full{{ else if eq .Status "void" }}Voided{{ else if .PartlyPaid }}{{ currency .AmountPaid }} of {{ currency .Amount }} paid · Due {{ .DueDate }}{{ else }}Due {{ .DueDate }}{{ end }}</div>
             <span class="badge {{ .Status }}">{{ .StatusLabel }}</span>
           </div>
@@ -403,7 +403,7 @@ a.fact span{color:var(--action)}
             </li>
             {{ end }}
             {{ end }}
-            <li class="line total"><div class="lbody"><div class="lname">{{ if .Payments }}Balance due{{ else }}Amount due{{ end }}</div></div><div class="lamt num">{{ if eq .Status "paid" "void" }}$0.00{{ else }}{{ currency .Balance }}{{ end }}</div></li>
+            <li class="line total"><div class="lbody"><div class="lname">{{ if .Payments }}Balance due{{ else }}Amount due{{ end }}</div></div><div class="lamt num">{{ if eq .Status "paid" "void" }}{{ currency 0.0 }}{{ else }}{{ currency .Balance }}{{ end }}</div></li>
           </ul>
 
           {{ if .Open }}

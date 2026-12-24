@@ -322,11 +322,7 @@ func (g *Guard) Reserve(ctx context.Context, feature, model string, estimate int
 // Settle turns reservation id into the actual cost of in and out tokens of
 // model. Settling twice changes nothing.
 func (g *Guard) Settle(ctx context.Context, id int64, model string, in, out int64) error {
-	cost := g.Config.Prices.For(model).Millicents(in, out)
-	_, err := g.Pool.Exec(ctx, `UPDATE ai_spend_events SET status = 'settled', model = $2, input_tokens = $3,
-		output_tokens = $4, cost_millicents = $5, settled_at = now() WHERE id = $1 AND status = 'reserved'`,
-		id, clip(model, 80), in, out, cost)
-	return err
+	return g.settleCost(ctx, id, model, in, out, g.Config.Prices.For(model).Millicents(in, out))
 }
 
 // Release drops reservation id: the call failed and was not billed.

@@ -11,6 +11,8 @@ import (
 	"strings"
 	"time"
 
+	"aumkeeper/internal/config"
+	"aumkeeper/internal/currency"
 	"aumkeeper/internal/domain"
 	"aumkeeper/internal/render"
 	"aumkeeper/internal/repository"
@@ -202,9 +204,10 @@ func (h *CustomersHandler) list(w http.ResponseWriter, r *http.Request) {
 		}
 		for _, c := range customers {
 			row := customerRow(c)
-			addActivity(&row, activity[c.ID])
+			addActivity(&row, activity[c.ID], businessCurrency(r))
 			row.CanDocs = canDocs
 			row.CanStatement = h.Statements != nil && canManage(r)
+			row.Since = c.CreatedAt.In(businessLocation(r)).Format("Jan 2, 2006")
 			if row.Wholesale = c.PriceLevel == domain.PriceLevelWholesale; row.Wholesale && canDocs {
 				row.Resale = resale[c.ID]
 				row.ResaleLabel = map[string]string{
@@ -371,7 +374,9 @@ func canManage(r *http.Request) bool {
 // renderForm shows the add form (saved is nil) or the edit form for saved.
 func (h *CustomersHandler) renderForm(w http.ResponseWriter, r *http.Request, status int, saved *domain.Customer, form render.CustomerForm, errs map[string]string) {
 	form.CanSetLevel = canPrice(r)
-	view := render.CustomersView{Form: form, Action: "/addcustomer", States: services.USStates}
+	view := render.CustomersView{Form: form, Action: "/addcustomer"}
+	view.Local = currency.LocalFor(config.BusinessCountry(r.Context()))
+	view.States = view.Local.Regions
 	// From "New customer" on the add order page: come back to the order.
 	if saved == nil && r.URL.Query().Get("next") == "order" {
 		view.Action = "/addcustomer?next=order"
@@ -463,7 +468,7 @@ func customerRow(c domain.Customer) render.CustomerRow {
 }
 
 // addActivity copies a customer's order history into their row.
-func addActivity(row *render.CustomerRow, a domain.CustomerActivity) {
+func addActivity(row *render.CustomerRow, a domain.CustomerActivity, money currency.Currency) {
 	row.Orders, row.OpenOrders = a.Orders, a.OpenOrders
 	row.Sales, row.Unpaid, row.UnpaidCount = a.Sales, a.Unpaid, a.UnpaidCount
 	row.NextInvoiceID, row.NextInvoiceBalance = a.OldestUnpaidID, a.OldestUnpaidBalance
@@ -497,7 +502,7 @@ func addActivity(row *render.CustomerRow, a domain.CustomerActivity) {
 		row.Money = append(row.Money, render.CustomerMoneyRow{
 			Date:   l.Date.Format("Jan 2, 2006"),
 			Label:  statementDescription(l),
-			Amount: usdCents(abs64(l.Cents)),
+			Amount: money.Cents(abs64(l.Cents)),
 			In:     l.Kind == domain.StatementPayment,
 		})
 	}
