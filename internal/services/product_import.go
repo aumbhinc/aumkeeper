@@ -176,6 +176,11 @@ func (s *ProductImports) Problems(ctx context.Context, workspaceID int, id int64
 	return s.repo.Rows(ctx, workspaceID, id, limit, domain.ImportRowFailed, domain.ImportRowSkipped)
 }
 
+// ForSale is how many of the products an import added can be sold now.
+func (s *ProductImports) ForSale(ctx context.Context, workspaceID int, id int64) (int, error) {
+	return s.repo.ForSale(ctx, workspaceID, id)
+}
+
 // Review works out what a draft would do. It changes nothing.
 func (s *ProductImports) Review(ctx context.Context, i domain.ProductImport) (ImportReview, error) {
 	done, err := readSlot(ctx)

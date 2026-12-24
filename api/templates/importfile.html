@@ -67,7 +67,7 @@
     {{ if $v.Unpriced }}<p>{{ $v.Unpriced }} {{ if eq $v.Unpriced 1 }}has{{ else }}have{{ end }} no price. Type yours, or add {{ if eq $v.Unpriced 1 }}it{{ else }}them{{ end }} later.</p>{{ end }}
     {{ range $v.ReadNotes }}<p class="hint">{{ . }}</p>{{ end }}
     {{ range $v.Notes }}<p class="hint">{{ . }}</p>{{ end }}
-    <p class="hint">Nothing has been added yet, and nothing goes on your online store. Untick what you don't sell. These are made to order, so you never count stock for them. Aum doesn't read nutrition or allergens: get those from the brand or your own recipes.</p>
+    <p class="hint">Nothing has been added yet, and nothing goes on your online store. Check that nothing on your menu is missing, and untick what you don't sell. These are made to order, so you never count stock for them. Aum doesn't read nutrition or allergens: get those from the brand or your own recipes.</p>
     <form method="post" action="/products/import/{{ $v.ID }}/menu">
       <input type="hidden" name="revision" value="{{ $v.Revision }}">
       {{/* The Enter key presses a form's first button: it must save, never add. */}}
@@ -84,10 +84,11 @@
         {{ with .Reason }}<span class="hint"><strong>{{ . }}</strong></span>{{ end }}
       </div>{{ end }}
       {{ end }}
-      <label class="check"><input type="checkbox" name="confirmed" value="1"> <span><strong>I've checked the prices and they are right</strong></span></label>
-      <p class="hint">Ticked: everything with a price can be sold at your counter right away. Anything without a price, or everything if you leave this unticked, is added as a draft.</p>
+      <label class="check"><input type="checkbox" name="confirmed" value="1"{{ if $v.Confirmed }} checked{{ end }}> <span><strong>I've checked the prices and they are right</strong></span></label>
+      <p class="hint">Ticked: everything with a price can be sold at your counter right away. Anything without a price is added as a draft.</p>
       <div class="actions">
         <button class="btn btn-primary" type="submit" name="then" value="add">Add to my products</button>
+        {{ if $v.Priced }}<button class="btn btn-secondary" type="submit" name="then" value="drafts">Add all as drafts</button>{{ end }}
         <button class="btn btn-secondary" type="submit" name="then" value="save">Save and check later</button>
       </div>
     </form>
@@ -181,8 +182,8 @@
     {{ else }}
     <p class="big">{{ $v.Created }} product{{ if ne $v.Created 1 }}s{{ end }} added</p>
     <p>{{ $v.Skipped }} skipped &middot; {{ $v.Failed }} not added.</p>
-    {{ if and $v.IsMenu $v.Created }}<p>Those with a checked price can be sold now. The rest are drafts: open one on the Products page, set its price and make it active when it's ready to sell.</p>{{ end }}
-    <div class="actions">{{ if and $v.IsMenu $v.Created }}<a class="btn btn-primary" href="/addorder">Start a sale</a><a href="/products">View products</a>{{ else }}<a class="btn btn-primary" href="/products">View products</a><a href="/products/import">Import another file</a>{{ end }}</div>
+    {{ if and $v.IsMenu $v.Created }}<p><strong>{{ $v.ForSale }} for sale{{ if $v.Drafts }}, {{ $v.Drafts }} not yet{{ end }}.</strong>{{ if $v.Drafts }} To sell a draft, open it on the Products page, check its price and make it active.{{ end }}</p>{{ end }}
+    <div class="actions">{{ if $v.ForSale }}<a class="btn btn-primary" href="/addorder">Start a sale</a><a href="/products">View products</a>{{ else }}<a class="btn btn-primary" href="/products">View products</a><a href="/products/import">Import another file</a>{{ end }}</div>
     {{ end }}
   </section>
   {{ if $v.NotAdding }}

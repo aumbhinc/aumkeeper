@@ -40,6 +40,7 @@ Rules:
 - items: every food or drink a customer can order, in menu order. Leave out headings, slogans, navigation, addresses, opening hours, offers that need a coupon and links.
 - category: the menu's own section heading for the item, else "".
 - price: digits only, like 6.50, without a currency sign. "" when no price is printed beside that item. A calorie count, piece count, phone number or item number is not a price.
+- A struck-out or "was" price is not the price. For an offer on several, like "2 for $5", use "".
 - variants: when one item comes in several sizes, piece counts or as a meal, one entry for each, with the size as printed ("2 pc", "Large") and its own price. Leave the item's own price "" then. Otherwise an empty list. Never list a size that isn't printed.
 - Leave out paid extras ("add cheese +0.75") and choices that come with an item ("choose a side"). Set has_choices to true when the menu has any.
 - An item and its meal with separate names are separate items.
@@ -117,7 +118,7 @@ func MenuSchema() map[string]any {
 
 // dietary matches statements about nutrition and allergens. A partial or
 // misread one could hurt somebody, so a description with one is left out.
-var dietary = regexp.MustCompile(`(?i)\b(?:(?:k?cals?|(?:kilo)?calories|nutrition\w*|allerg\w*|gluten|sodium|cholesterol|carbs|carbohydrates?|(?:dairy|nut|soy|egg|lactose|sugar|fat)[- ]free|\d+\s*m?g|may contain)\b|contains?:)`)
+var dietary = regexp.MustCompile(`(?i)\b(?:(?:k?cals?|(?:kilo)?calories|nutrition\w*|allerg\w*|gluten|sodium|cholesterol|carbs|carbohydrates?|[a-z]+-free|(?:dairy|nuts?|peanuts?|soy|eggs?|milk|wheat|shellfish|lactose|sugar|fat)[- ]free|free (?:of|from)|(?:low|reduced|high)[- ](?:fat|carb|sodium|sugar|protein|calorie)|\d+\s*m?g|contains?|containing|traces? of|same facility|intoleran\w*|c(?:o)?eliacs?|diabetics?|vegans?|vegetarians?|plant[- ]based|halal|kosher|keto|paleo|protein|fib(?:er|re)|healthy)\b)`)
 
 // CheckMenu validates the model's raw answer against src. Values that can't
 // be a price are dropped, and from a web page so is anything its text
@@ -311,7 +312,7 @@ var (
 	// currency mark.
 	alwaysMeasure = map[string]bool{"cal": true, "cals": true, "kcal": true, "calories": true, "oz": true, "ml": true, "mg": true, "inch": true}
 	// offers stand before an amount that is not the item's price.
-	offers = map[string]bool{"save": true, "over": true, "under": true, "add": true}
+	offers = map[string]bool{"save": true, "over": true, "under": true, "add": true, "was": true, "were": true}
 	// moneyMark is every mark or code a price is printed with, and the
 	// currency it stands for. "$" and "rs" are used by several.
 	moneyMark = map[string]string{"$": "$", "rs": "rs", "रु": "rs", "रू": "rs", "€": "eur", "eur": "eur", "£": "gbp", "gbp": "gbp", "₹": "inr", "inr": "inr", "npr": "npr",
@@ -436,7 +437,9 @@ func menuWordsMarked(s string) (out []menuWord, marks []string) {
 				}
 				// "save $2", "+$1.50"
 				from := at[0] - len(out[last].text)
-				if last > 0 && offers[out[last-1].text] && out[last-1].line == out[last].line || strings.HasSuffix(strings.TrimRight(s[:max(0, min(from, end-len(out[last].text)))], " "), "+") {
+				// "2 for $5" is not the price of one
+				several := last > 1 && out[last-1].text == "for" && out[last-2].text[0] >= '0' && out[last-2].text[0] <= '9' && out[last-2].line == line
+				if several || last > 0 && offers[out[last-1].text] && out[last-1].line == out[last].line || strings.HasSuffix(strings.TrimRight(s[:max(0, min(from, end-len(out[last].text)))], " "), "+") {
 					w.cents = 0
 				}
 			} else if dot >= 0 && dot == len(w.text)-3 {

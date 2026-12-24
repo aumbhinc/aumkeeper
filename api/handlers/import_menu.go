@@ -23,6 +23,8 @@ const menuImportPath = "/products/import/menu"
 
 const msgMenuBusy = "A menu is already being read. Wait until it finishes, then try again."
 
+const msgMenuUnconfirmed = "Nothing is added yet. To sell these, tick “I've checked the prices and they are right”, then add. Or add them all as drafts, which can't be sold until you check them."
+
 func (h *ImportProductsHandler) refuseMenu(w http.ResponseWriter, r *http.Request, status int, problem string) {
 	h.show(w, status, render.ImportProductsView{Stage: "form", Menu: importsMenu(r), Problem: problem, Recent: h.recent(r),
 		MenuAddress: short(r.PostFormValue("url"), 2000)})
@@ -126,8 +128,9 @@ func (h *ImportProductsHandler) saveMenu(w http.ResponseWriter, r *http.Request,
 			edits[n] = services.MenuEdit{Keep: r.PostFormValue("keep"+line) == "1", Name: r.PostFormValue("name" + line), Price: r.PostFormValue("price" + line)}
 		}
 	}
-	next, err := h.Imports.EditMenu(r.Context(), i, revision, edits, r.PostFormValue("confirmed") == "1")
-	if err != nil || r.PostFormValue("then") != "add" {
+	confirmed, then := r.PostFormValue("confirmed") == "1", r.PostFormValue("then")
+	next, err := h.Imports.EditMenu(r.Context(), i, revision, edits, confirmed)
+	if err != nil || then != "add" && then != "drafts" {
 		h.after(w, r, i, err)
 		return
 	}
@@ -144,7 +147,10 @@ func (h *ImportProductsHandler) saveMenu(w http.ResponseWriter, r *http.Request,
 		h.showFile(w, r, saved, http.StatusUnprocessableEntity, "Your changes are saved. Fix the marked items, or untick them, then add.")
 	case review.Create == 0:
 		h.showFile(w, r, saved, http.StatusUnprocessableEntity, "There is nothing new to add.")
+	case then == "add" && !confirmed && review.PricedMenu() > 0:
+		h.showFile(w, r, saved, http.StatusUnprocessableEntity, msgMenuUnconfirmed)
 	default:
-		h.after(w, r, i, h.Imports.Start(r.Context(), i.WorkspaceID, i.ID, next))
+		// saved, so that a refusal shows the owner's own corrections.
+		h.after(w, r, saved, h.Imports.Start(r.Context(), i.WorkspaceID, i.ID, next))
 	}
 }
