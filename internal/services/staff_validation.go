@@ -152,6 +152,9 @@ func validateStaff(s domain.Staff, local currency.Local) StaffErrors {
 	}
 	if s.ZipCode != "" && !local.ValidPostal(s.ZipCode) {
 		errs["zipCode"] = local.PostalError
+		if local.USTaxForms {
+			errs["zipCode"] = "Enter a 5-digit ZIP code, such as 78701." // as this form always said
+		}
 	}
 	if s.DependentClaims < 0 || s.DependentClaims > maxDependents {
 		errs["dependentClaims"] = "Enter a whole number from 0 to " + itoa(maxDependents) + "."
