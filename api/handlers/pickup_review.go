@@ -76,6 +76,12 @@ func describePickupDiscrepancy(d repository.PickupDiscrepancy) (problem, next st
 		return fmt.Sprintf("This order is cancelled and the stock for %s came back more than once.", item), "Check the product's stock history, and count the shelf."
 	case repository.DiscrepancyNoPaymentRecord:
 		return fmt.Sprintf("Handed over with no invoice, payment or unpaid-handoff record (order total %s).", render.USD(d.Amount)), "Find out if the customer paid. Record it from the order, or note it as unpaid."
+	case repository.DiscrepancyUnpaidNotInvoiced:
+		problem = fmt.Sprintf("Handed over unpaid (%s owed) with no invoice, so the sale and the amount owed are not in your books.", render.USD(d.Amount))
+		if d.Detail == "void" {
+			return problem, "Its invoice was voided before the handoff and an order can't have a second one. Ask your bookkeeper how to record it."
+		}
+		return problem, "Open the order and create its invoice."
 	case repository.DiscrepancyBalanceAfterHandoff:
 		return fmt.Sprintf("Handed over, but the invoice still shows %s owed and no unpaid handoff was recorded.", render.USD(d.Amount)), "Open the invoice and record the payment if it was received."
 	case repository.DiscrepancyPaidButCancelled:
