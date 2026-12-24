@@ -1217,6 +1217,13 @@ func buildRoutesWithMailer(renderer *render.Renderer, pool *pgxpool.Pool, mailer
 	ledgerPage := handlers.NewLedgerHandler(renderer, ledgerService)
 	if pool != nil {
 		ledgerPage = ledgerPage.WithBooks(repository.NewBooksLock(repository.New(pool)))
+		// How food cost reaches the books (#1540).
+		foodStore := repository.NewFoodCostRepository(repository.New(pool))
+		ledgerPage.FoodCosts = foodStore
+		foodCosts := protect(&handlers.FoodCostsHandler{Renderer: renderer, Store: foodStore, Period: reportService.MonthToDate})
+		mux.Handle("GET "+handlers.FoodCostsPath, foodCosts)
+		mux.Handle("POST "+handlers.FoodCostsPath+"/method", foodCosts)
+		mux.Handle("POST "+handlers.FoodCostsPath+"/estimates", foodCosts)
 	}
 	ledgerHandler := protect(ledgerPage)
 	mux.Handle("/ledger", ledgerHandler)

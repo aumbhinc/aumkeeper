@@ -161,6 +161,14 @@
             <input type="text" id="amount" name="amount" inputmode="decimal" value="{{ $v.Form.Amount }}" placeholder="0.00"{{ if index $errs "amount" }} class="invalid"{{ end }}>
             {{ with index $errs "amount" }}<div class="err">{{ . }}</div>{{ end }}
           </div>
+          {{ if $v.PayAccounts }}
+          <div class="field">
+            <label for="paid-from">Paid from</label>
+            <select name="paidFrom" id="paid-from"{{ if index $errs "paidFrom" }} class="invalid"{{ end }}>{{ range $v.PayAccounts }}<option value="{{ .Code }}"{{ if eq .Code $v.Form.PaidFrom }} selected{{ end }}>{{ .Name }}</option>{{ end }}</select>
+            {{ with index $errs "paidFrom" }}<div class="err">{{ . }}</div>{{ end }}
+            <p class="hint">{{ $v.FoodPostsWhen }} If you paid from the register drawer, record the pay-out in <a href="/cash-drawer">Cash drawer</a> too.</p>
+          </div>
+          {{ end }}
           <div class="field">
             <label for="description">Where from <span class="muted">(optional)</span></label>
             <input type="text" id="description" name="description" value="{{ $v.Form.Description }}">

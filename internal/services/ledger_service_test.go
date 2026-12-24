@@ -24,7 +24,7 @@ func (f *fakeLedgerRepo) List(context.Context, int, time.Time, time.Time) ([]dom
 	return f.entries, nil
 }
 func (f *fakeLedgerRepo) SellsFood(context.Context, int) (bool, error) { return false, nil }
-func (f *fakeLedgerRepo) Delete(context.Context, int, int) error       { return nil }
+func (f *fakeLedgerRepo) Delete(context.Context, int, int, int) error  { return nil }
 func (f *fakeLedgerRepo) Categories(context.Context, int) ([]string, []string, error) {
 	return nil, f.used, nil
 }

@@ -31,9 +31,10 @@ type LedgerRepository interface {
 	// "Sales") and paid pay runs (as expenses, category "Payroll"), dated
 	// when paid, between from and to inclusive, newest first.
 	List(ctx context.Context, workspaceID int, from, to time.Time) ([]domain.LedgerEntry, error)
-	// Delete removes a manual entry. ErrNotFound if it is not in the
-	// workspace; accounting.ErrPeriodClosed if its date is closed.
-	Delete(ctx context.Context, workspaceID, id int) error
+	// Delete removes a manual entry and reverses what it posted. ErrNotFound
+	// if it is not in the workspace; accounting.ErrPeriodClosed if its date is
+	// closed.
+	Delete(ctx context.Context, workspaceID, id, by int) error
 	// Categories returns the workspace's categories in use, by kind.
 	Categories(ctx context.Context, workspaceID int) (income, expense []string, err error)
 	// SellsFood reports whether the workspace has a made-to-order product.
@@ -99,6 +100,13 @@ func (r *ledgerRepository) Create(ctx context.Context, e domain.LedgerEntry, cre
 	if err := accounting.CheckPeriod(ctx, tx, int64(e.WorkspaceID), e.Date); err != nil {
 		return domain.LedgerEntry{}, err
 	}
+	// Food reaches the books here or not at all (#1540): the entry and its
+	// journal are saved together.
+	if e.IsFoodPurchase() {
+		if e.InBooks, err = postFoodPurchase(ctx, tx, e, createdBy); err != nil {
+			return domain.LedgerEntry{}, fmt.Errorf("post food purchase: %w", err)
+		}
+	}
 	if err := tx.Commit(ctx); err != nil {
 		return domain.LedgerEntry{}, fmt.Errorf("commit: %w", err)
 	}
@@ -112,8 +120,13 @@ func (r *ledgerRepository) byRequestKey(ctx context.Context, e domain.LedgerEntr
 	var same bool
 	err := r.repos.DB.QueryRow(ctx, `
 		SELECT id, entry_date = $3 AND kind = $4 AND category = $5 AND description = $6 AND amount = $7::numeric(14,2)
+		  AND ($8 = '' OR NOT EXISTS (
+		    SELECT 1 FROM accounting_journals j JOIN accounting_lines l ON l.workspace_id = j.workspace_id AND l.journal_id = j.id AND l.credit_cents > 0
+		    JOIN accounting_accounts a ON a.workspace_id = l.workspace_id AND a.id = l.account_id
+		    WHERE j.workspace_id = ledger_entries.workspace_id AND j.source_key = 'food-purchase:' || ledger_entries.id AND a.code <> $8)),
+		  EXISTS (SELECT 1 FROM accounting_journals j WHERE j.workspace_id = ledger_entries.workspace_id AND j.source_key = 'food-purchase:' || ledger_entries.id AND j.posted)
 		FROM ledger_entries WHERE workspace_id = $1 AND request_key = $2`,
-		e.WorkspaceID, e.RequestKey, e.Date, e.Kind, e.Category, e.Description, e.Amount).Scan(&e.ID, &same)
+		e.WorkspaceID, e.RequestKey, e.Date, e.Kind, e.Category, e.Description, e.Amount, e.PaidFrom).Scan(&e.ID, &same, &e.InBooks)
 	switch {
 	case errors.Is(err, pgx.ErrNoRows):
 		return domain.LedgerEntry{}, ErrNotFound
@@ -170,7 +183,7 @@ func (r *ledgerRepository) List(ctx context.Context, workspaceID int, from, to t
 	return out, rows.Err()
 }
 
-func (r *ledgerRepository) Delete(ctx context.Context, workspaceID, id int) error {
+func (r *ledgerRepository) Delete(ctx context.Context, workspaceID, id, by int) error {
 	tx, err := r.repos.DB.Begin(ctx)
 	if err != nil {
 		return fmt.Errorf("begin: %w", err)
@@ -186,6 +199,9 @@ func (r *ledgerRepository) Delete(ctx context.Context, workspaceID, id int) erro
 	}
 	if err := accounting.CheckPeriod(ctx, tx, int64(workspaceID), day); err != nil {
 		return err
+	}
+	if err := unpostFoodPurchase(ctx, tx, workspaceID, id, by); err != nil {
+		return fmt.Errorf("reverse food purchase: %w", err)
 	}
 	return tx.Commit(ctx)
 }

@@ -25,6 +25,8 @@ type LedgerHandler struct {
 	Renderer *render.Renderer
 	Ledger   *services.LedgerService // nil when no database is configured
 	Books    BooksLocker             // nil when no database is configured
+	// FoodCosts says whether food purchases post to the books (#1540).
+	FoodCosts FoodCostStore
 }
 
 // BooksLocker closes and reopens the books (#587).
@@ -122,6 +124,10 @@ func (h *LedgerHandler) page(w http.ResponseWriter, r *http.Request, status int,
 	switch r.URL.Query().Get("done") {
 	case "added":
 		v.Notice = "Entry added."
+	case "food-in-books":
+		v.Notice = "Food purchase added. It is in your accounting books too."
+	case "food-not-in-books":
+		v.Notice = "Food purchase added to the Ledger. It isn't in your accounting books: see Food cost & accounting."
 	case "deleted":
 		v.Notice = "Entry deleted."
 	case "closed":
@@ -136,6 +142,20 @@ func (h *LedgerHandler) page(w http.ResponseWriter, r *http.Request, status int,
 		log.Println("❌ Ledger food error:", err) // only a shortcut is missing
 	}
 	v.AddFood = (r.URL.Query().Get("add") == "food" || r.PostFormValue("food") == "1") && v.Form.Kind == domain.LedgerExpense && v.Form.Category == domain.FoodCategory
+	if v.AddFood && h.FoodCosts != nil {
+		if methods, err := h.FoodCosts.Methods(r.Context(), ws); err != nil {
+			log.Println("❌ Ledger food method:", err)
+		} else if spans := domain.FoodSpans(methods); len(spans) > 0 {
+			// Whether it posts depends on its date, so the form says which.
+			v.FoodPostsWhen = domain.FoodSpanWords(spans)
+			if v.Form.PaidFrom == "" {
+				v.Form.PaidFrom = spans[0].PayCode
+			}
+			for _, a := range domain.FoodPayAccounts {
+				v.PayAccounts = append(v.PayAccounts, render.FoodAccountOption(a))
+			}
+		}
+	}
 	if v.IncomeCategories, v.ExpenseCategories, err = h.Ledger.Categories(r.Context(), ws); err != nil {
 		log.Println("❌ Ledger categories error:", err)
 		v.Unavailable = true
@@ -196,11 +216,12 @@ func (h *LedgerHandler) add(w http.ResponseWriter, r *http.Request) {
 		// Kept on a re-rendered form, so retrying after a failed save
 		// cannot record twice. Empty from an older form: no protection.
 		RequestKey: r.PostFormValue("requestKey"),
+		PaidFrom:   r.PostFormValue("paidFrom"),
 	}
 	// Keep the range the user was looking at.
 	from, to, _ := h.dateRange(r.Context(), url.Values{"from": {r.PostFormValue("from")}, "to": {r.PostFormValue("to")}})
 
-	entry := domain.LedgerEntry{WorkspaceID: workspaceID(r), Kind: form.Kind, Category: form.Category, Description: form.Description, RequestKey: form.RequestKey}
+	entry := domain.LedgerEntry{WorkspaceID: workspaceID(r), Kind: form.Kind, Category: form.Category, Description: form.Description, RequestKey: form.RequestKey, PaidFrom: form.PaidFrom}
 	errs := map[string]string{}
 	status := http.StatusUnprocessableEntity
 	if d, err := time.Parse(time.DateOnly, form.Date); err != nil {
@@ -220,7 +241,7 @@ func (h *LedgerHandler) add(w http.ResponseWriter, r *http.Request) {
 		if acct, ok := AccountFrom(r.Context()); ok {
 			userID = acct.User.ID
 		}
-		_, err := h.Ledger.AddEntry(r.Context(), entry, userID)
+		saved, err := h.Ledger.AddEntry(r.Context(), entry, userID)
 		var fe *services.FieldError
 		switch {
 		case errors.As(err, &fe):
@@ -234,11 +255,19 @@ func (h *LedgerHandler) add(w http.ResponseWriter, r *http.Request) {
 		case errors.Is(err, repository.ErrFormKey):
 			status, form.RequestKey = http.StatusBadRequest, ""
 			errs["form"] = "The page was out of date, so nothing was saved. Check your ledger, then try again."
+		case errors.Is(err, repository.ErrFoodAccount):
+			errs["form"] = "An account you chose for food is archived in your books, so nothing was saved. Make it active again, or choose another on the Food cost & accounting page."
 		case err != nil:
 			log.Println("❌ AddEntry error:", err)
 			errs["form"] = "The entry could not be saved. Please try again."
 		default:
-			http.Redirect(w, r, "/ledger?"+url.Values{"from": {from.Format(time.DateOnly)}, "to": {to.Format(time.DateOnly)}, "done": {"added"}}.Encode(), http.StatusSeeOther)
+			done := "added"
+			if saved.IsFoodPurchase() && h.FoodCosts != nil {
+				if done = "food-not-in-books"; saved.InBooks {
+					done = "food-in-books"
+				}
+			}
+			http.Redirect(w, r, "/ledger?"+url.Values{"from": {from.Format(time.DateOnly)}, "to": {to.Format(time.DateOnly)}, "done": {done}}.Encode(), http.StatusSeeOther)
 			return
 		}
 	}
@@ -255,7 +284,11 @@ func (h *LedgerHandler) delete(w http.ResponseWriter, r *http.Request) {
 		http.NotFound(w, r)
 		return
 	}
-	err = h.Ledger.DeleteEntry(r.Context(), workspaceID(r), id)
+	by := 0
+	if acct, ok := AccountFrom(r.Context()); ok {
+		by = acct.User.ID
+	}
+	err = h.Ledger.DeleteEntry(r.Context(), workspaceID(r), id, by)
 	switch {
 	case errors.Is(err, repository.ErrNotFound):
 		http.NotFound(w, r)
