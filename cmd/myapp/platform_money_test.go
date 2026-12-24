@@ -5,6 +5,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"os"
+	"regexp"
 	"strings"
 	"testing"
 
@@ -68,7 +69,8 @@ func TestPlanMoneyStaysUSDollars(t *testing.T) {
 		if rec.Code != http.StatusOK {
 			t.Fatalf("billing page: status %d", rec.Code)
 		}
-		return rec.Body.String()
+		// The page's scripts are told the business's currency on <html> (#1334).
+		return regexp.MustCompile(`(<html[^>]*?) data-currency="[^>]*>`).ReplaceAllString(rec.Body.String(), "$1>")
 	}
 	stored := func() string {
 		t.Helper()

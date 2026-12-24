@@ -13,6 +13,7 @@ import (
 	"testing"
 	"time"
 
+	"aumkeeper/api"
 	"aumkeeper/api/handlers"
 	"aumkeeper/db"
 	"aumkeeper/internal/currency"
@@ -53,7 +54,17 @@ func TestNepalFirstSale(t *testing.T) {
 		t.Fatal(err)
 	}
 	mailer := &captureMailer{}
-	app := secureHandler(buildRoutesWithMailer(render.NewRenderer(loadTemplates(t), false), pool, mailer), false)
+	// The same page sets main() builds: one per currency.
+	tmpl := loadTemplates(t)
+	sets, err := api.CurrencyTemplates(tmpl)
+	if err != nil {
+		t.Fatal(err)
+	}
+	pages := render.NewRenderer(tmpl, false)
+	for code, set := range sets {
+		pages.AddCurrency(code, set)
+	}
+	app := secureHandler(buildRoutesWithMailer(pages, pool, mailer), false)
 	owner := &browser{t: t, app: app, cookies: map[string]string{}}
 	shopper := &browser{t: t, app: app, cookies: map[string]string{}}
 
@@ -65,7 +76,8 @@ func TestNepalFirstSale(t *testing.T) {
 				t.Errorf("%s: missing %q", name, text)
 			}
 		}
-		if shown := script.ReplaceAllString(body, ""); strings.Contains(shown, "$") {
+		// "US$" is AumKeeper's own plan price, always in US dollars.
+		if shown := strings.ReplaceAll(script.ReplaceAllString(body, ""), "US$", ""); strings.Contains(shown, "$") {
 			i := strings.Index(shown, "$")
 			t.Errorf("%s: shows a dollar sign near %q", name, shown[max(0, i-80):min(len(shown), i+40)])
 		}
