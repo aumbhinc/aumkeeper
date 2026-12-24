@@ -24,6 +24,10 @@ emails and PDFs.
   character: SKUs, barcodes, order and invoice numbers, PINs. It separates
   0/O and 1/l/I.
 - No decorative or "dyslexia" fonts.
+- **One exception** (founder, 23 Dec 2026, #1497): a store that picks the
+  "Fashion and boutique" layout has serif headings, from the serifs already on
+  the shopper's device. Body text, prices and buttons keep `--font`, and
+  nothing is downloaded.
 
 ## Size scale
 

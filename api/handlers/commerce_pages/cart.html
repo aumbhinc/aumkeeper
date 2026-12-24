@@ -2,13 +2,13 @@
 <html lang="en" class="dark-ready">
 <head>
     {{ template "commerce_head" }}
-    <title>Shopping cart</title>
+    <title>{{ if .Bag }}Shopping bag{{ else }}Shopping cart{{ end }}</title>
 </head>
 <body>
 <main class="commerce-page commerce-narrow">
     <a class="commerce-link" href="/shop/{{ .Slug }}">Back to shop</a>
     <header class="commerce-heading">
-        <h1>Your cart</h1>
+        <h1>{{ if .Bag }}Your bag{{ else }}Your cart{{ end }}</h1>
     </header>
 
     {{ if .Notes }}
@@ -45,7 +45,7 @@
     <a class="commerce-button commerce-wide" href="/shop/{{ .Slug }}/cart/checkout">{{ if .Ordering }}Checkout{{ else }}Preview checkout{{ end }}</a>
     <p class="commerce-muted commerce-small commerce-center">Your cart stays on this device for 24 hours after your last change. Sales tax is added at checkout. Pay at the store when you pick up.</p>
     {{ else }}
-    <p class="commerce-card">Your cart is empty.</p>
+    <p class="commerce-card">Your {{ if .Bag }}bag{{ else }}cart{{ end }} is empty.</p>
     <a class="commerce-button commerce-wide" href="/shop/{{ .Slug }}">Start shopping</a>
     {{ end }}
 </main>

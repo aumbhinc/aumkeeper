@@ -1,0 +1,93 @@
+{{/* The "Fashion and boutique" layout (issue 1497). Order: collections, banner,
+     products, then ordering, pickup details and a short about. Descriptions are
+     on each product's own page. */}}
+{{ define "shop_fashion" }}
+    {{ with .Collections }}
+    <nav class="fashion-collections" aria-label="Collections"><ul>{{ range . }}<li>{{ if .Href }}<a href="{{ .Href }}"{{ if .Current }} aria-current="page"{{ end }}>{{ .Name }}</a>{{ else }}<span{{ if .Current }} aria-current="page"{{ end }}>{{ .Name }}</span>{{ end }}</li>{{ end }}</ul></nav>
+    {{ end }}
+    {{ template "shop_promo" . }}
+    {{ if not .Filtered }}
+    {{ $banner := and (not .Theme.Hero.HideBanner) (or .DraftHeroImage .Store.HasBanner) }}
+    {{ if or $banner .Theme.Hero.Headline .Theme.Hero.Subline }}
+    <section class="fashion-hero"{{ if .Theme.Hero.Headline }} aria-labelledby="shop-hero-heading"{{ end }}>
+        {{ if $banner }}<img src="{{ if .DraftHeroImage }}/online-store/design/hero-image{{ else }}{{ .BrandBase }}banner{{ end }}" alt="">{{ end }}
+        {{ if or .Theme.Hero.Headline .Theme.Hero.Subline .Theme.Hero.ButtonLabel }}
+        <div>
+            {{ with .Theme.Hero.Headline }}<h2 id="shop-hero-heading">{{ . }}</h2>{{ end }}
+            {{ with .Theme.Hero.Subline }}<p>{{ . }}</p>{{ end }}
+            {{ template "shop_hero_button" . }}
+        </div>
+        {{ end }}
+    </section>
+    {{ end }}
+    {{ end }}
+
+    <section aria-labelledby="products-heading">
+        <h2 id="products-heading"{{ if not .Filtered }} class="commerce-sr-only"{{ end }}>{{ if .Query }}Results for “{{ .Query }}”{{ if .Category }} in {{ .Category }}{{ end }}{{ else if .Category }}{{ .Category }}{{ else }}Products{{ end }}</h2>
+        <div class="fashion-grid">
+            {{ range .FashionItems }}{{ template "fashion_card" (fashioncard $ .) }}{{ end }}
+        </div>
+        {{ if not .Products }}
+        {{ if .Filtered }}<p class="fashion-empty" role="status">Nothing matches. Try fewer or different words, or <a class="commerce-link" href="/shop/{{ .Store.Slug }}">see everything</a>.</p>
+        {{ else }}<p class="fashion-empty">New pieces are coming soon.{{ if .Preview }} <a class="commerce-link" href="/online-store/products">Choose products to sell</a>{{ end }}</p>{{ end }}
+        {{ end }}
+        {{ if .NextHref }}<a class="commerce-link" href="{{ .NextHref }}">More products</a>{{ else if .Next }}<a class="commerce-link" href="?after={{ .Next }}{{ if .Draft }}&amp;draft=1{{ end }}">More products</a>{{ end }}
+    </section>
+
+    {{ if and (or .Products .Filtered) (not .Preview) }}
+    <form class="shop-search" method="get" action="/shop/{{ .Store.Slug }}" role="search" aria-label="Search this store">
+        <div class="commerce-field shop-search-q">
+            <label for="shop-q">Search this store</label>
+            <input id="shop-q" type="search" name="q" value="{{ .Query }}" maxlength="100" autocomplete="off" enterkeyhint="search">
+        </div>
+        <button class="commerce-button commerce-secondary" type="submit">Search</button>
+    </form>
+    {{ end }}
+
+    <div class="fashion-info">
+        {{ if and .Ordering .CartItems }}
+        <section aria-labelledby="how-heading">
+            <h2 id="how-heading">How ordering works</h2>
+            <p>Order here, wait for the store to confirm it’s ready, then pick it up and pay. Nothing is charged online.</p>
+            {{ if not .Preview }}{{ template "pickup_hours" .Pickup }}{{ end }}
+        </section>
+        {{ else if and .Asking .AskOnly }}
+        <section aria-labelledby="how-heading">
+            <h2 id="how-heading">How to buy</h2>
+            <p>Tap “Request a quote” on a piece you like and the store will get back to you. Nothing is ordered or charged.</p>
+        </section>
+        {{ else if .CartItems }}
+        <section aria-labelledby="how-heading">
+            <h2 id="how-heading">Online ordering isn’t open yet</h2>
+            <p>You can still browse everything here.{{ if or .Store.PublicPhone .Store.ContactEmail }} Contact the store to buy a piece.{{ end }}</p>
+        </section>
+        {{ end }}
+        {{ with .KitchenAbout }}<section aria-labelledby="about-heading"><h2 id="about-heading">About</h2><p>{{ . }}</p></section>{{ end }}
+        {{ if or .Ordering .Store.PickupAddress .Store.PublicPhone .Store.ArrivalInstructions }}{{ template "pickup_location" .Store.PickupDetails }}{{ end }}
+    </div>
+{{ end }}
+
+{{ define "fashion_card" }}{{ $ := .Page }}{{ $it := .Item }}{{ with $it.Product }}
+<article class="fashion-card">
+    {{ if $.Preview }}<div class="fashion-photo">{{ else }}<a class="fashion-photo" href="/shop/{{ $.Store.Slug }}/p/{{ .ID }}" tabindex="-1" aria-hidden="true">{{ end }}
+        {{ if .PhotoVersion }}<img src="{{ $.PhotoBase }}{{ .ID }}?v={{ .PhotoVersion }}" alt="" width="360" height="480" loading="lazy" decoding="async">{{ else }}<span aria-hidden="true">{{ printf "%.1s" .Name }}</span>{{ end }}
+    {{ if $.Preview }}</div>{{ else }}</a>{{ end }}
+    <h3 id="product-{{ .ID }}">{{ if $.Preview }}{{ .Name }}{{ else }}<a class="shop-product-link" href="/shop/{{ $.Store.Slug }}/p/{{ .ID }}">{{ .Name }}</a>{{ end }}</h3>
+    <p class="fashion-price"><span class="commerce-price">{{ if and .Inquiry (eq .PriceCents 0) }}Price on request{{ else if $it.FromCents }}From {{ money $it.FromCents }}{{ else }}{{ money .PriceCents }}{{ end }}</span>{{ if gt $it.Options 1 }} <span class="commerce-muted">{{ $it.Options }} options</span>{{ else }}{{ with .Variant }} <span class="commerce-muted">{{ . }}</span>{{ end }}{{ end }}</p>
+    <div class="fashion-buy">
+    {{ if $.Preview }}
+        <span class="commerce-button commerce-secondary" aria-disabled="true" title="Preview only">{{ if gt $it.Options 1 }}Choose options{{ else if $it.Available }}Add to bag{{ else if .Inquiry }}Request a quote{{ else }}View{{ end }}</span>
+    {{ else if gt $it.Options 1 }}
+        <a class="commerce-button commerce-secondary" href="/shop/{{ $.Store.Slug }}/p/{{ .ID }}">Choose options<span class="commerce-sr-only"> for {{ .Name }}</span></a>
+    {{ else if and $.Ordering $it.Available }}
+        <form method="post" action="/shop/{{ $.Store.Slug }}/cart"><button class="commerce-button" name="qty_{{ .ID }}" value="1">Add to bag<span class="commerce-sr-only">: {{ .Name }}</span></button></form>
+    {{ else if and .Inquiry $.Asking }}
+        <a class="commerce-button commerce-secondary" href="/shop/{{ $.Store.Slug }}/ask?product={{ .ID }}">Request a quote<span class="commerce-sr-only"> for {{ .Name }}</span></a>
+    {{ else if and (or .Pickup .Delivery .Shipping) (not .InStock) }}
+        <span class="fashion-soldout">Sold out</span>
+    {{ else }}
+        <a class="commerce-button commerce-secondary" href="/shop/{{ $.Store.Slug }}/p/{{ .ID }}">View<span class="commerce-sr-only"> {{ .Name }}</span></a>
+    {{ end }}
+    </div>
+</article>
+{{ end }}{{ end }}

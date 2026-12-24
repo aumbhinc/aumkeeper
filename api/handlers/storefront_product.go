@@ -3,6 +3,7 @@ package handlers
 import (
 	"bytes"
 	"errors"
+	"log"
 	"net/http"
 	"strconv"
 
@@ -22,6 +23,10 @@ type productPageView struct {
 	Ordering, CanOrder, Asking bool
 	PhotoURL                   string
 	Accent, TypeScale          string
+	// Options are the sizes or options of this product, itself included;
+	// empty when it has none. Bag is the fashion layout (#1497).
+	Options []repository.PublicProduct
+	Bag     bool
 }
 
 // NewPublicProductHandler serves /shop/{slug}/p/{id}: a product the owner
@@ -75,6 +80,13 @@ func NewPublicProductHandler(db repository.CommerceDB, ordering bool) http.Handl
 		if p.PhotoVersion != 0 {
 			view.PhotoURL = "https://" + r.Host + "/shop/" + store.Slug + "/photo/" + strconv.Itoa(p.ID) + "?v=" + strconv.FormatInt(p.PhotoVersion, 10)
 		}
+		// Without them the page still sells this one option.
+		if opts, err := repository.PublicProductOptions(r.Context(), db, store, p.Family); err != nil {
+			log.Printf("❌ product options product=%d: %v", p.ID, err)
+		} else if len(opts) > 1 {
+			view.Options = opts
+		}
+		view.Bag = store.Theme.Layout == "fashion"
 		t := store.Theme
 		view.Accent = t.Accent
 		if t.Type != "" && t.Type != domain.StoreTypeScales[0] {

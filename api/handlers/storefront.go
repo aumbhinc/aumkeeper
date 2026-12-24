@@ -248,7 +248,7 @@ func (v *storefrontView) applyTheme(t domain.StoreTheme) {
 	v.Accent = t.Accent
 	v.SEOTitle = t.PageTitle(v.Store.DisplayName)
 	v.SEODescription = t.PageDescription(v.Store.DisplayName, v.Store.Description)
-	if v.Kitchen() && t.SEO.Description == "" {
+	if (v.Kitchen() || v.Fashion()) && t.SEO.Description == "" {
 		// Search results show the same short text as the page.
 		v.SEODescription = t.PageDescription(v.Store.DisplayName, v.KitchenAbout())
 	}

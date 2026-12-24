@@ -15,6 +15,7 @@ var commercePages = template.Must(template.New("commerce").Funcs(template.FuncMa
 	"foodicon": foodIcon,
 	// kitchencard gives a product card its page: a template takes one value.
 	"kitchencard": func(page storefrontView, p repository.PublicProduct) kitchenCard { return kitchenCard{page, p} },
+	"fashioncard": func(page storefrontView, i fashionItem) fashionCard { return fashionCard{page, i} },
 	"money":       func(cents int64) string { return fmt.Sprintf("$%d.%02d", cents/100, cents%100) },
 	"price":       func(cents int64) string { return fmt.Sprintf("%d.%02d", cents/100, cents%100) },
 }).ParseFS(commerceTemplates, "commerce_pages/*.html"))

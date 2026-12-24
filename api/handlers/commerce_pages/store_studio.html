@@ -45,13 +45,13 @@
             <select name="layout">
                 {{ range .Layouts }}<option value="{{ .Value }}"{{ if .Selected }} selected{{ end }}>{{ .Label }}</option>{{ end }}
             </select>
-            <span class="commerce-muted">Gas station and kitchen puts pictures, food categories and products first and your details after. It uses its own page order.</span>
+            <span class="commerce-muted">Gas station and kitchen puts pictures, food categories and products first and your details after. Fashion and boutique uses tall photos, a collection menu and a shopping bag. Both use their own page order.</span>
         </label>
         <fieldset class="commerce-stack">
-            <legend>For the gas station and kitchen layout</legend>
+            <legend>For the kitchen and fashion layouts</legend>
             {{ if .Featured }}
             <label class="commerce-field">
-                Featured category
+                Featured category (kitchen layout)
                 <select name="featured">
                     {{ range .Featured }}<option value="{{ .Value }}"{{ if .Selected }} selected{{ end }}>{{ .Label }}</option>{{ end }}
                 </select>
@@ -59,7 +59,7 @@
             {{ end }}
             <label class="commerce-field commerce-check">
                 <input type="checkbox" name="open_all_day" value="1"{{ if .Draft.Theme.OpenAllDay }} checked{{ end }}>
-                The store is open 24 hours
+                The store is open 24 hours (kitchen layout)
             </label>
             <span class="commerce-muted">Shown apart from your kitchen and pickup hours, which you set under Online store.</span>
             <label class="commerce-field">

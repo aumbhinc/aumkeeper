@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"net/http"
 	"net/url"
+	"slices"
 	"sort"
 	"strconv"
 
@@ -136,7 +137,8 @@ func NewCartHandler(db repository.CommerceDB, ordering bool) http.Handler {
 			Ordering bool
 			Pickup   pickupState
 			Notes    []string
-		}{Slug: store.Slug, Ordering: ordering && store.PickupLocationReady()}
+			Bag      bool // the fashion layout says bag (#1497)
+		}{Slug: store.Slug, Bag: store.Theme.Layout == "fashion", Ordering: ordering && store.PickupLocationReady()}
 		if view.Ordering && r.Method == http.MethodGet {
 			view.Pickup = pickupFor(r, db, store)
 		}
@@ -146,11 +148,19 @@ func NewCartHandler(db repository.CommerceDB, ordering bool) http.Handler {
 			return
 		}
 		adding := r.Method == http.MethodPost && r.URL.Query().Get("replace") != "1"
+		// Buy now adds the item like Add to bag, then opens checkout, where
+		// the shopper still reviews and places the order (#1497).
+		buyNow := adding && r.URL.Query().Get("buy") == "1"
 		items := added
 		switch {
 		case r.Method == http.MethodGet:
 			items = saved
 		case adding:
+			if buyNow {
+				// The quantity on the button is the quantity bought, so
+				// going back and tapping again never doubles it.
+				saved = withoutItems(saved, added)
+			}
 			items, err = mergeCartQuantities(saved, added)
 			if err != nil {
 				renderShopMessage(w, http.StatusBadRequest, "That's more than one cart can hold", "One cart holds up to 100 of each item and 50 different items. Nothing was added, and your saved cart hasn't changed.", "/shop/"+store.Slug+"/cart", "Review your cart")
@@ -219,6 +229,10 @@ func NewCartHandler(db repository.CommerceDB, ordering bool) http.Handler {
 			} else {
 				setCartCookie(w, r, store.Slug, encodeCart(store.WorkspaceID, check.Items, check.Prices), cartLifetime)
 			}
+		}
+		if buyNow && view.Ordering && len(added) > 0 {
+			http.Redirect(w, r, "/shop/"+store.Slug+"/cart/checkout", http.StatusSeeOther)
+			return
 		}
 		w.Header().Set("Content-Type", "text/html; charset=utf-8")
 		_ = commercePages.ExecuteTemplate(w, "cart.html", view)
@@ -358,6 +372,17 @@ func readCart(r *http.Request, workspaceID int) ([]cartQuantity, map[int]int64) 
 		return nil, nil
 	}
 	return items, saved.Prices
+}
+
+// withoutItems is saved without the lines that drop names.
+func withoutItems(saved, drop []cartQuantity) []cartQuantity {
+	out := make([]cartQuantity, 0, len(saved))
+	for _, it := range saved {
+		if !slices.ContainsFunc(drop, func(d cartQuantity) bool { return d.ID == it.ID }) {
+			out = append(out, it)
+		}
+	}
+	return out
 }
 
 func mergeCartQuantities(saved, added []cartQuantity) ([]cartQuantity, error) {

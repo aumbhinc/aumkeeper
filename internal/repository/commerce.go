@@ -147,6 +147,9 @@ type PublicProduct struct {
 	Variant string
 	// InStock is whether any can be ordered now. The count stays private.
 	InStock bool
+	// Family groups the sizes or options of one product; 0 means it has
+	// none (#1497).
+	Family int64
 }
 
 // PublicCatalog returns a bounded page of published products for an enabled slug.
@@ -191,7 +194,7 @@ func PublicCatalogFiltered(ctx context.Context, db CommerceDB, store Storefront,
 	rows, err := db.Query(ctx, `
 		SELECT p.id,p.name,p.description,p.category,(p.online_price*100)::bigint,
 		p.online_pickup,p.online_delivery,p.online_shipping,p.online_inquiry,
-		COALESCE(EXTRACT(EPOCH FROM i.updated_at)::bigint,0),p.variant,p.stock_quantity>0
+		COALESCE(EXTRACT(EPOCH FROM i.updated_at)::bigint,0),p.variant,p.stock_quantity>0,COALESCE(p.family_id,0)
 		FROM products p JOIN storefronts s ON s.workspace_id=p.workspace_id
 		LEFT JOIN product_images i ON i.product_id=p.id AND i.workspace_id=p.workspace_id
 		WHERE s.slug=$1 AND s.workspace_id=$3 AND s.enabled AND p.online_published AND p.status='active'
@@ -208,7 +211,35 @@ func PublicCatalogFiltered(ctx context.Context, db CommerceDB, store Storefront,
 	out := make([]PublicProduct, 0)
 	for rows.Next() {
 		var p PublicProduct
-		if err := rows.Scan(&p.ID, &p.Name, &p.Description, &p.Category, &p.PriceCents, &p.Pickup, &p.Delivery, &p.Shipping, &p.Inquiry, &p.PhotoVersion, &p.Variant, &p.InStock); err != nil {
+		if err := rows.Scan(&p.ID, &p.Name, &p.Description, &p.Category, &p.PriceCents, &p.Pickup, &p.Delivery, &p.Shipping, &p.Inquiry, &p.PhotoVersion, &p.Variant, &p.InStock, &p.Family); err != nil {
+			return nil, err
+		}
+		out = append(out, p)
+	}
+	return out, rows.Err()
+}
+
+// PublicProductOptions lists the sizes or options of one product family that
+// an enabled store shows, up to 100, for a product's own page (#1497).
+func PublicProductOptions(ctx context.Context, db CommerceDB, store Storefront, family int64) ([]PublicProduct, error) {
+	if family <= 0 {
+		return nil, nil
+	}
+	rows, err := db.Query(ctx, `
+		SELECT p.id,p.name,p.variant,(p.online_price*100)::bigint,p.stock_quantity>0,p.online_pickup,p.online_inquiry
+		FROM products p JOIN storefronts s ON s.workspace_id=p.workspace_id
+		WHERE s.slug=$1 AND s.workspace_id=$2 AND s.enabled AND p.family_id=$3 AND p.online_published
+		AND p.status='active' AND p.online_price IS NOT NULL AND p.min_age IS NULL
+		ORDER BY p.id LIMIT 100
+	`, store.Slug, store.WorkspaceID, family)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var out []PublicProduct
+	for rows.Next() {
+		p := PublicProduct{Family: family}
+		if err := rows.Scan(&p.ID, &p.Name, &p.Variant, &p.PriceCents, &p.InStock, &p.Pickup, &p.Inquiry); err != nil {
 			return nil, err
 		}
 		out = append(out, p)

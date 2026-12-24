@@ -13,18 +13,21 @@
     .shop-product-page{display:grid;gap:20px}
     .shop-product-page img,.shop-product-page .commerce-photo{width:100%;max-width:480px;height:auto;aspect-ratio:1;object-fit:contain;border-radius:var(--radius-lg)}
     .shop-product-page .commerce-photo{display:grid;place-items:center;font-size:3rem}
+    .shop-options{display:flex;flex-wrap:wrap;gap:8px;list-style:none;margin:0;padding:0}
+    .shop-options a{display:inline-flex;align-items:center;justify-content:center;min-width:52px;min-height:44px;padding:0 14px;border:1px solid var(--commerce-control-border);border-radius:10px;background:var(--commerce-card);color:var(--commerce-text);text-decoration:none}
+    .shop-options a[aria-current]{border-color:var(--commerce-text);box-shadow:inset 0 0 0 1px var(--commerce-text);font-weight:650}
     @media (min-width:760px){.shop-product-page{grid-template-columns:minmax(0,1fr) minmax(0,1fr)}}
     </style>
 </head>
 <body{{ with .Accent }} data-accent="{{ . }}"{{ end }}>
-<main class="commerce-page">
+<main class="commerce-page{{ if .Bag }} shop-fashion{{ end }}">
     <header class="commerce-shop-head">
         <p style="min-width:0;overflow-wrap:anywhere;margin:0"><a class="commerce-link" href="/shop/{{ .Store.Slug }}">← {{ .Store.DisplayName }}</a></p>
-        {{ if .Ordering }}<a class="commerce-button commerce-secondary commerce-cart-link" href="/shop/{{ .Store.Slug }}/cart">Cart</a>{{ end }}
+        {{ if .Ordering }}<a class="commerce-button commerce-secondary commerce-cart-link" href="/shop/{{ .Store.Slug }}/cart">{{ if .Bag }}Bag{{ else }}Cart{{ end }}</a>{{ end }}
     </header>
     <article class="shop-product-page" aria-labelledby="product-name">
         {{ if .Product.PhotoVersion }}
-        <img src="/shop/{{ .Store.Slug }}/photo/{{ .Product.ID }}?v={{ .Product.PhotoVersion }}" alt="" decoding="async">
+        <img src="/shop/{{ .Store.Slug }}/photo/{{ .Product.ID }}?v={{ .Product.PhotoVersion }}" alt="{{ if .Bag }}{{ .Product.Name }}{{ end }}" decoding="async">
         {{ else }}
         <div class="commerce-photo" aria-hidden="true">{{ printf "%.1s" .Product.Name }}</div>
         {{ end }}
@@ -35,13 +38,18 @@
             {{ if or .Product.Pickup .Product.Delivery .Product.Shipping }}
             <p class="{{ if not .Product.InStock }}commerce-muted{{ end }}">{{ if .Product.InStock }}Available{{ else }}Sold out{{ end }}</p>
             {{ end }}
-            {{ with .Product.Description }}<p class="commerce-description">{{ . }}</p>{{ end }}
+            {{ if .Options }}
+            <nav aria-label="Options">
+                <ul class="shop-options">{{ range .Options }}<li><a href="/shop/{{ $.Store.Slug }}/p/{{ .ID }}"{{ if eq .ID $.Product.ID }} aria-current="true"{{ end }}>{{ .Variant }}{{ if and (not .InStock) (or .Pickup (not .Inquiry)) }} · sold out{{ end }}</a></li>{{ end }}</ul>
+            </nav>
+            {{ end }}
+            {{ if not .Bag }}{{ with .Product.Description }}<p class="commerce-description">{{ . }}</p>{{ end }}{{ end }}
             {{ if .CanOrder }}
             <form method="post" action="/shop/{{ .Store.Slug }}/cart" class="commerce-stack">
                 <label class="commerce-field">Quantity
                     <input type="number" inputmode="numeric" name="qty_{{ .Product.ID }}" min="1" max="100" required value="1" data-stepper="{{ .Product.Name }}">
                 </label>
-                <div class="commerce-actions"><button class="commerce-button">Add to cart</button></div>
+                <div class="commerce-actions"><button class="commerce-button">Add to {{ if .Bag }}bag{{ else }}cart{{ end }}</button>{{ if .Bag }}<button class="commerce-button commerce-secondary" formaction="/shop/{{ .Store.Slug }}/cart?buy=1">Buy now</button>{{ end }}</div>
                 <p class="commerce-muted">You pay at the store when you pick up. Nothing is charged online.</p>
             </form>
             {{ end }}
@@ -54,6 +62,7 @@
                 {{ with .Store.ContactEmail }}<a class="commerce-button{{ if $.Store.PublicPhone }} commerce-secondary{{ end }}" href="mailto:{{ . }}?subject={{ $.Product.Name | urlquery }}">Email the store</a>{{ end }}
             </div>
             {{ end }}
+            {{ if .Bag }}{{ with .Product.Description }}<section aria-labelledby="details-heading"><h2 id="details-heading">Details</h2><p class="commerce-description">{{ . }}</p></section>{{ end }}{{ end }}
             <div class="commerce-actions">
                 <button type="button" class="commerce-button commerce-secondary" id="share" hidden>Share</button>
                 <a class="commerce-link" href="/shop/{{ .Store.Slug }}">See everything in this store</a>

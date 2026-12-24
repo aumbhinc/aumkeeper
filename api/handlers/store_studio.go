@@ -77,7 +77,7 @@ var studioTypeLabels = map[string]string{
 }
 
 var studioLayoutLabels = map[string]string{
-	"standard": "Standard", "kitchen": "Gas station and kitchen (food first)",
+	"standard": "Standard", "kitchen": "Gas station and kitchen (food first)", "fashion": "Fashion and boutique (large photos, collections, shopping bag)",
 }
 
 var studioSectionLabels = map[string]string{

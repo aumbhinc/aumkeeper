@@ -126,7 +126,9 @@ var (
 	StoreSections   = []string{"hero", "pickup", "categories", "products"}
 	// StoreLayouts are whole-page layouts. "kitchen" is for a gas station
 	// or shop with hot food: pictures and food first, details after.
-	StoreLayouts = []string{"standard", "kitchen"}
+	// "fashion" is for clothing, jewelry and boutiques: large portrait
+	// photos, collections and a shopping bag (#1497).
+	StoreLayouts = []string{"standard", "kitchen", "fashion"}
 	// StoreHeroTargets are where the hero button can jump to.
 	StoreHeroTargets = []string{"products", "search"}
 	// DefaultStoreSections is the order stores had before Studio.
