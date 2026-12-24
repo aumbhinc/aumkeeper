@@ -7,6 +7,7 @@ import (
 	"sort"
 	"time"
 
+	"aumkeeper/internal/currency"
 	"aumkeeper/internal/domain"
 
 	"github.com/jackc/pgx/v5"
@@ -114,6 +115,9 @@ type OrderRepository interface {
 	TaxRate(ctx context.Context, workspaceID int) (float64, error)
 	// SetTaxRate changes it (0 to domain.MaxSalesTaxRate).
 	SetTaxRate(ctx context.Context, workspaceID int, rate float64) error
+	// SaveTaxSettings saves the name, number and rate together, only while
+	// userID is an owner of the workspace; otherwise ErrNotFound.
+	SaveTaxSettings(ctx context.Context, workspaceID, userID int, s domain.TaxSettings) error
 }
 
 type orderRepository struct {
@@ -271,10 +275,12 @@ func orderChannel(pickupSlug string) string {
 func createOrderWithChannel(ctx context.Context, tx pgx.Tx, o domain.Order, pickupSlug string) (domain.Order, error) {
 	// Serialise order numbering within the workspace, and read its tax rate.
 	var taxRate float64
+	var country, taxName string
 	if err := tx.QueryRow(ctx,
-		`SELECT sales_tax_rate::float8, currency FROM workspaces WHERE id = $1 FOR UPDATE`, o.WorkspaceID).Scan(&taxRate, &o.Currency); err != nil {
+		`SELECT sales_tax_rate::float8, currency, country, tax_name FROM workspaces WHERE id = $1 FOR UPDATE`, o.WorkspaceID).Scan(&taxRate, &o.Currency, &country, &taxName); err != nil {
 		return domain.Order{}, fmt.Errorf("lock workspace: %w", err)
 	}
+	o.TaxName = currency.TaxFor(country, taxName, "").Label()
 
 	if pickupSlug != "" {
 		var enabled bool
@@ -477,13 +483,15 @@ func createOrderWithChannel(ctx context.Context, tx pgx.Tx, o domain.Order, pick
 
 func (r *orderRepository) Get(ctx context.Context, workspaceID, orderID int) (domain.Order, error) {
 	var o domain.Order
+	var country, taxName string
 	err := r.repos.DB.QueryRow(ctx, `
 		SELECT o.id, o.workspace_id, o.number, o.customer_id,
 		       COALESCE(NULLIF(TRIM(c.first_name || ' ' || c.last_name), ''), c.company),
 		       o.order_date, o.status, o.notes, o.channel, o.service, o.subtotal::float8, o.discount::float8, o.tax_rate::float8,
 		       o.tax::float8, o.total::float8, o.created_at, o.updated_at,
-		       COALESCE(i.id, 0), COALESCE(i.number, 0), pw.pickup_details
+		       COALESCE(i.id, 0), COALESCE(i.number, 0), pw.pickup_details, w.country, w.tax_name
 		FROM orders o
+		JOIN workspaces w ON w.id = o.workspace_id
 		JOIN customers c ON c.id = o.customer_id AND c.workspace_id = o.workspace_id
 		LEFT JOIN invoices i ON i.order_id = o.id AND i.workspace_id = o.workspace_id
 		LEFT JOIN pickup_workflows pw ON pw.order_id = o.id
@@ -491,13 +499,14 @@ func (r *orderRepository) Get(ctx context.Context, workspaceID, orderID int) (do
 	).Scan(&o.ID, &o.WorkspaceID, &o.Number, &o.CustomerID, &o.CustomerName,
 		&o.OrderDate, &o.Status, &o.Notes, &o.Channel, &o.Service, &o.Subtotal, &o.Discount, &o.TaxRate,
 		&o.Tax, &o.Total, &o.CreatedAt, &o.UpdatedAt,
-		&o.InvoiceID, &o.InvoiceNumber, &o.PickupDetails)
+		&o.InvoiceID, &o.InvoiceNumber, &o.PickupDetails, &country, &taxName)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return domain.Order{}, ErrNotFound
 	}
 	if err != nil {
 		return domain.Order{}, fmt.Errorf("get order: %w", err)
 	}
+	o.TaxName = currency.TaxFor(country, taxName, "").Label()
 
 	items, err := r.repos.DB.Query(ctx, `
 		SELECT id, product_id, sku, name, quantity, unit_price::float8, discount::float8, line_total::float8,
@@ -637,6 +646,21 @@ func (r *orderRepository) SetTaxRate(ctx context.Context, workspaceID int, rate 
 	return nil
 }
 
+func (r *orderRepository) SaveTaxSettings(ctx context.Context, workspaceID, userID int, s domain.TaxSettings) error {
+	tag, err := r.repos.DB.Exec(ctx, `
+		UPDATE workspaces SET tax_name = $3, tax_number = $4, sales_tax_rate = round($5::numeric, 3), updated_at = NOW()
+		WHERE id = $1 AND EXISTS (
+			SELECT 1 FROM workspace_members WHERE workspace_id = $1 AND user_id = $2 AND role = 'owner'
+		)`, workspaceID, userID, s.Name, s.Number, s.Rate)
+	if err != nil {
+		return fmt.Errorf("save tax settings: %w", err)
+	}
+	if tag.RowsAffected() == 0 {
+		return ErrNotFound
+	}
+	return nil
+}
+
 func (r *orderRepository) List(ctx context.Context, workspaceID, limit int) ([]domain.Order, error) {
 	return r.list(ctx, workspaceID, limit, false)
 }
@@ -651,8 +675,9 @@ func (r *orderRepository) list(ctx context.Context, workspaceID, limit int, pick
 		       COALESCE(NULLIF(TRIM(c.first_name || ' ' || c.last_name), ''), c.company),
 		       o.order_date, o.status, o.notes, o.channel, o.service, o.subtotal::float8, o.discount::float8, o.tax_rate::float8,
 		       o.tax::float8, o.total::float8, o.created_at, o.updated_at,
-		       COALESCE(i.id, 0), COALESCE(i.number, 0)
+		       COALESCE(i.id, 0), COALESCE(i.number, 0), w.country, w.tax_name
 		FROM orders o
+		JOIN workspaces w ON w.id = o.workspace_id
 		JOIN customers c ON c.id = o.customer_id
 		LEFT JOIN invoices i ON i.order_id = o.id
 		WHERE o.workspace_id = $1 AND (NOT $3 OR (o.channel = $4 AND o.status = $5))
@@ -666,13 +691,15 @@ func (r *orderRepository) list(ctx context.Context, workspaceID, limit int, pick
 	ids := []int{}
 	for rows.Next() {
 		var o domain.Order
+		var country, taxName string
 		if err := rows.Scan(&o.ID, &o.WorkspaceID, &o.Number, &o.CustomerID, &o.CustomerName,
 			&o.OrderDate, &o.Status, &o.Notes, &o.Channel, &o.Service, &o.Subtotal, &o.Discount, &o.TaxRate,
 			&o.Tax, &o.Total, &o.CreatedAt, &o.UpdatedAt,
-			&o.InvoiceID, &o.InvoiceNumber); err != nil {
+			&o.InvoiceID, &o.InvoiceNumber, &country, &taxName); err != nil {
 			rows.Close()
 			return nil, fmt.Errorf("scan order: %w", err)
 		}
+		o.TaxName = currency.TaxFor(country, taxName, "").Label()
 		index[o.ID] = len(out)
 		ids = append(ids, o.ID)
 		out = append(out, o)

@@ -19,6 +19,14 @@ import (
 // percent.
 const MaxSalesTaxRate = 30
 
+// TaxSettings is what a business charges and prints as its tax (#1339).
+// Name is "" for the usual name in its country; Number is its registration
+// number, "" when it has none to print. Rate is in percent, 0 for no tax.
+type TaxSettings struct {
+	Name, Number string
+	Rate         float64
+}
+
 // Discount is money off a line or a whole order: a percentage or a fixed
 // amount. The zero value is no discount.
 type Discount struct {

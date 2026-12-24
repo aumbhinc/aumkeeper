@@ -103,6 +103,13 @@ func cartLabel(l cartLine) string {
 	return l.Name
 }
 
+// storeTaxRate is the tax rate the store charges now, in percent.
+func storeTaxRate(ctx context.Context, db repository.CommerceDB, store repository.Storefront) (float64, error) {
+	var rate float64
+	err := db.QueryRow(ctx, `SELECT sales_tax_rate::float8 FROM workspaces WHERE id=$1`, store.WorkspaceID).Scan(&rate)
+	return rate, err
+}
+
 // Cart quantities persist in a store-path cookie; all values remain untrusted.
 // No stock is reserved and no order is created here.
 func NewCartHandler(db repository.CommerceDB, ordering bool) http.Handler {
@@ -136,6 +143,7 @@ func NewCartHandler(db repository.CommerceDB, ordering bool) http.Handler {
 			Ordering bool
 			Pickup   pickupState
 			Notes    []string
+			TaxNote  string
 		}{Slug: store.Slug, Currency: store.Currency, Ordering: ordering && store.PickupLocationReady()}
 		if view.Ordering && r.Method == http.MethodGet {
 			view.Pickup = pickupFor(r, db, store)
@@ -209,6 +217,14 @@ func NewCartHandler(db repository.CommerceDB, ordering bool) http.Handler {
 					return
 				}
 			}
+		}
+		rate, err := storeTaxRate(r.Context(), db, store)
+		if err != nil {
+			http.Error(w, "Cart unavailable", http.StatusServiceUnavailable)
+			return
+		}
+		if !store.Tax.Quiet(rate) {
+			view.TaxNote = store.Tax.Label() + " is added at checkout."
 		}
 		view.Lines, view.Subtotal, view.Notes = check.Lines, check.Subtotal, check.Notes
 		// A page reached from another site may show the corrected cart but

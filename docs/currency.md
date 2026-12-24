@@ -24,6 +24,15 @@ Founder decision, 22 Dec 2026 (Operation Aum Global, #1332): AumKeeper works in 
 - **Address and phone rules** are `Local` in `internal/currency/local.go`: region names, postal codes, phone format. Nepalese numbers are stored as `+977 9812345678`. Customers follow them; staff and document forms still use US rules.
 - **Prices already in another currency are entered again (#1530).** A business whose only amounts are product prices, costs and wages can move: `/data/currency` lists each old amount as text beside an empty box, the owner reviews and approves, and one transaction clears every old number, changes the currency and writes the approved ones. A product without a new price becomes a draft. Nothing is pre-filled and no rate is suggested. A sale, invoice, purchase or any other record keeps the currency fixed.
 
+## Tax name, number and rate (#1339)
+
+- **One tax per business.** The owner sets its name, the business's registration number and the rate on **Tax settings** (`/addorder/tax`, linked from the rate on New sale). `workspaces.tax_name` and `tax_number` are `''` until then; `''` for the name means the usual one in the country.
+- **Country defaults** are fields of `Country` in `internal/currency`: `TaxName` ("Sales tax", "VAT"), `TaxNumberLabel` ("PAN/VAT no."), `SuggestedTaxRate` and `TaxByRegistration`. Code asks `Workspace.Tax()` or `currency.TaxFor`; it never tests for a country.
+- **A rate is offered, never set.** Nepal's published standard rate, 13%, appears beside the empty rate box. Nothing is saved until the owner saves it. A business not registered for VAT charges none, and until it has a rate its store and customer emails don't mention VAT.
+- **The number** is printed on invoices (page and PDF) and receipts when set, and nowhere on the public store.
+- **Not covered:** exempt and zero-rated products. One rate applies to the whole sale; product-level tax is #1100.
+- **Not claimed:** AumKeeper is not certified by Nepal's Inland Revenue Department and does not claim to meet its invoice or electronic billing rules. A Nepalese accountant must confirm wording, thresholds and exemptions first.
+
 ## Adding a currency
 
 1. Add it to `currencies` in `internal/currency/currency.go`: code, name, symbol, decimals and grouping. A currency with three decimals needs wider columns first. Add how people type it to `typedMarks` in `input.go`.

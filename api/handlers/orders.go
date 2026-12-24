@@ -67,14 +67,20 @@ func (h *OrdersHandler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		form.WalkIn = form.CustomerID <= 0
 		var errs map[string]string
 		if r.URL.Query().Get("error") == "tax" {
-			errs = map[string]string{"form": "Enter a sales tax rate from 0 to 30, such as 8.25."}
+			errs = map[string]string{"form": "Enter a " + businessTax(r).Inline() + " rate from 0 to 30, such as " + exampleRate(r) + "."}
 		}
 		form, repeatNotes := h.repeatOrder(r, form)
 		h.renderFormWithNotes(w, r, http.StatusOK, form, errs, repeatNotes)
 	case r.URL.Path == "/addorder" && r.Method == http.MethodPost:
 		h.add(w, r)
 	case r.URL.Path == "/addorder/tax" && r.Method == http.MethodPost:
+		if r.PostFormValue("settings") != "" {
+			h.saveTaxSettings(w, r)
+			return
+		}
 		h.setTaxRate(w, r)
+	case r.URL.Path == "/addorder/tax" && (r.Method == http.MethodGet || r.Method == http.MethodHead):
+		h.taxSettings(w, r)
 	case r.URL.Path == "/addorder/placed" && r.Method == http.MethodGet:
 		h.placed(w, r)
 	case strings.HasPrefix(r.URL.Path, "/orders/") && strings.HasSuffix(r.URL.Path, "/status") && r.Method == http.MethodPost:
@@ -244,7 +250,7 @@ func (h *OrdersHandler) add(w http.ResponseWriter, r *http.Request) {
 		discounted = discounted || !d.IsZero()
 	}
 	if discounted && !acct.CanGiveDiscounts() {
-		errs["discount"] = "Only an owner or admin can give discounts or remove sales tax."
+		errs["discount"] = "Only an owner or admin can give discounts or remove " + businessTax(r).Inline() + "."
 	}
 
 	if form.OrderDate != "" {
@@ -405,7 +411,7 @@ func (h *OrdersHandler) receiptWithReversal(w http.ResponseWriter, r *http.Reque
 	rc.Order = orderRow(o)
 	rc.Placed = o.CreatedAt.In(config.BusinessLocation(r.Context(), h.Location)).Format("Jan 2, 2006, 3:04 PM")
 	if acct, ok := AccountFrom(r.Context()); ok && acct.Workspace != nil {
-		rc.Business = acct.Workspace.Name
+		rc.Business, rc.SellerTax = acct.Workspace.Name, acct.Workspace.Tax()
 	}
 	rc.Paid = o.Paid()
 	rc.PaymentState, rc.Balance = paymentState(o.Total, rc.Paid)
@@ -602,7 +608,7 @@ func (h *OrdersHandler) setTaxRate(w http.ResponseWriter, r *http.Request) {
 	}
 	acct, _ := AccountFrom(r.Context())
 	if !acct.CanGiveDiscounts() {
-		http.Error(w, "Only an owner or admin can change the sales tax rate.", http.StatusForbidden)
+		http.Error(w, "Only an owner or admin can change the "+businessTax(r).Inline()+" rate.", http.StatusForbidden)
 		return
 	}
 	raw := strings.TrimSpace(strings.TrimSuffix(strings.TrimSpace(r.PostFormValue("rate")), "%"))
@@ -622,7 +628,7 @@ func (h *OrdersHandler) setTaxRate(w http.ResponseWriter, r *http.Request) {
 		if asJSON {
 			w.Header().Set("Content-Type", "application/json")
 			w.WriteHeader(http.StatusUnprocessableEntity)
-			fmt.Fprintf(w, `{"error":%q}`, "Enter a rate from 0 to 30, such as 8.25.")
+			fmt.Fprintf(w, `{"error":%q}`, "Enter a rate from 0 to 30, such as "+exampleRate(r)+".")
 			return
 		}
 		http.Redirect(w, r, "/addorder?error=tax", http.StatusSeeOther)
@@ -746,7 +752,8 @@ func (h *OrdersHandler) renderFormWithNotes(w http.ResponseWriter, r *http.Reque
 	}
 
 	acct, _ := AccountFrom(r.Context())
-	view.CanDiscount = acct.CanGiveDiscounts()
+	view.CanDiscount, view.CanTaxSettings = acct.CanGiveDiscounts(), acct.Role == domain.RoleOwner
+	view.ExampleRate = exampleRate(r)
 	view.Cashier = acct.User.FullName
 	if view.Cashier == "" {
 		view.Cashier = acct.User.Email
@@ -862,6 +869,7 @@ func orderRow(o domain.Order) render.OrderRow {
 		Discount:      o.Discount,
 		TaxRate:       o.TaxRate,
 		Tax:           o.Tax,
+		TaxName:       o.TaxName,
 	}
 	row.Breakdown = row.ItemDiscounts > 0 || row.Discount > 0 || row.Tax > 0
 	if o.InvoiceID != 0 {

@@ -560,7 +560,7 @@ a.row:active{background:var(--fill)}
       {{/* Before the first sale there is nothing to count: the first-sale card above is the one action (issue 609). */}}
       <section class="card hero" aria-labelledby="sales-today">
         <div class="label" id="sales-today">Sales today</div>
-        <p class="note">Fulfilled sales less refunds, excluding sales tax.</p>
+        <p class="note">Fulfilled sales less refunds, excluding {{ $.Account.Tax.Inline }}.</p>
         <div class="amount num">{{ $d.SalesToday }}</div>
         <div class="meta">
           <span class="num">{{ $d.OrdersToday }} order{{ if ne $d.OrdersToday 1 }}s{{ end }}</span>
