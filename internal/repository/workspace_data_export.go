@@ -206,6 +206,13 @@ var exportQueries = []exportQuery{
 	{"plan_orders", []string{"id", "plan", "locations", "billing_interval", "unit_price_cents", "start_fee_cents", "months_paid", "weeks_paid", "launch_offer", "status", "contact_name", "contact_phone", "notes", "created_by_email", "created_at", "activated_at"},
 		"FROM plan_orders WHERE workspace_id = $1", "plan_orders.id", anyone, nil},
 
+	// Work given to Aum Influencers (#1212, #1213). The one-time form key
+	// and the access grant's number stay out.
+	{"influencer_assignments", []string{"id", "invited_email", "title", "scope", "deliverables", "tools", "ends_on", "status", "terms_version", "created_at", "accepted_at", "declined_at", "ended_at", "ended_by"},
+		"FROM influencer_assignments WHERE workspace_id = $1", "influencer_assignments.id", anyone, nil},
+	{"influencer_contributions", []string{"assignment_id", "seq", "kind", "deliverable", "note", "rating", "side", "recorded_at", "prev_hash", "hash"},
+		"FROM influencer_contributions WHERE workspace_id = $1", "influencer_contributions.assignment_id, influencer_contributions.seq", anyone, nil},
+
 	// Catalog, stock and purchasing.
 	{"product_families", []string{"id", "name"},
 		"FROM product_families WHERE workspace_id = $1", "product_families.id", anyone, nil},

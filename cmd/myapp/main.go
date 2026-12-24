@@ -1290,12 +1290,30 @@ func buildRoutesWithMailer(renderer *render.Renderer, pool *pgxpool.Pool, mailer
 	// anyone signed in, business or not, and staff verification of
 	// credentials (ADMIN_EMAILS only).
 	if pool != nil {
-		influencer := handlers.RequireSignedIn(onboardingService, handlers.NewInfluencerHandler(pool))
+		// Assignments (#1212, #1213) issue and revoke ordinary access
+		// grants. The registry here only says which tools an owner may name;
+		// it runs nothing, so it needs no AI key and no plan check.
+		grantTools, err := newAumRegistry(&services.SaleDrafts{}, productService, nil, nil)
+		if err != nil {
+			log.Fatalf("aum tool registry: %v", err)
+		}
+		grantStore := aumtools.NewPGStore(pool)
+		assignments := &aumtools.Assignments{Exec: &aumtools.Executor{Tools: grantTools, Store: grantStore}, Store: grantStore}
+		influencer := handlers.RequireSignedIn(onboardingService, handlers.NewInfluencerHandler(pool, assignments))
 		mux.Handle("GET /influencer", influencer)
 		mux.Handle("POST /influencer", influencer)
 		mux.Handle("POST /influencer/withdraw", influencer)
 		mux.Handle("POST /influencer/credentials", influencer)
 		mux.Handle("POST /influencer/credentials/{id}/remove", influencer)
+		myAssignments := handlers.RequireSignedIn(onboardingService, &handlers.InfluencerAssignmentsHandler{Assignments: assignments})
+		mux.Handle("GET /influencer/assignments", myAssignments)
+		mux.Handle("POST /influencer/assignments/{id}/{action}", myAssignments)
+		mux.Handle("POST /influencer/assignments/{id}/deliverables/{n}/{action}", myAssignments)
+		businessAssignments := protect(handlers.NewAssignmentsHandler(assignments, config.Location()))
+		mux.Handle("GET /assignments", businessAssignments)
+		mux.Handle("POST /assignments", businessAssignments)
+		mux.Handle("POST /assignments/{id}/{action}", businessAssignments)
+		mux.Handle("POST /assignments/{id}/deliverables/{n}/{action}", businessAssignments)
 		adminInfluencers := staffPages(handlers.NewAdminInfluencersHandler(pool, billingService.IsAdmin))
 		mux.Handle("GET /admin/influencers", adminInfluencers)
 		mux.Handle("POST /admin/influencers/credentials/{id}/verify", adminInfluencers)

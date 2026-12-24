@@ -3171,6 +3171,66 @@
       "tool": "",
       "autonomy": "none",
       "note": "Staff record how an Aum Influencer credential was checked; append-only (#1209)."
+    },
+    {
+      "key": "POST /assignments",
+      "surface": "route",
+      "route": "POST /assignments",
+      "job": "account-and-data",
+      "service": "handlers.AssignmentsHandler",
+      "permission": "owner",
+      "status": "blocked:access-change",
+      "tool": "",
+      "autonomy": "none",
+      "note": "The owner asks an Aum Influencer to do named work and agrees to the access it gives (#1212). Aum never gives access."
+    },
+    {
+      "key": "POST /assignments/{}/{}",
+      "surface": "route",
+      "route": "POST /assignments/{id}/{action}",
+      "job": "account-and-data",
+      "service": "handlers.AssignmentsHandler",
+      "permission": "owner",
+      "status": "blocked:access-change",
+      "tool": "",
+      "autonomy": "none",
+      "note": "end: the owner ends an assignment and its access at once. rate: the owner's satisfaction, once (#1213)."
+    },
+    {
+      "key": "POST /assignments/{}/deliverables/{}/{}",
+      "surface": "route",
+      "route": "POST /assignments/{id}/deliverables/{n}/{action}",
+      "job": "account-and-data",
+      "service": "handlers.AssignmentsHandler",
+      "permission": "owner-admin",
+      "status": "blocked:owner-decision",
+      "tool": "",
+      "autonomy": "none",
+      "note": "confirm or dispute delivered work; append-only (#1213)."
+    },
+    {
+      "key": "POST /influencer/assignments/{}/{}",
+      "surface": "route",
+      "route": "POST /influencer/assignments/{id}/{action}",
+      "job": "account-and-data",
+      "service": "handlers.InfluencerAssignmentsHandler",
+      "permission": "signed-in",
+      "status": "blocked:person-only",
+      "tool": "",
+      "autonomy": "none",
+      "note": "accept (with the confidentiality terms), decline or leave; only the person the assignment names (#1212)."
+    },
+    {
+      "key": "POST /influencer/assignments/{}/deliverables/{}/{}",
+      "surface": "route",
+      "route": "POST /influencer/assignments/{id}/deliverables/{n}/{action}",
+      "job": "account-and-data",
+      "service": "handlers.InfluencerAssignmentsHandler",
+      "permission": "signed-in",
+      "status": "blocked:person-only",
+      "tool": "",
+      "autonomy": "none",
+      "note": "deliver: the influencer records their own delivered work (#1213)."
     }
   ]
 }
