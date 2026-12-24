@@ -1,6 +1,7 @@
 package handlers
 
 import (
+	"aumkeeper/internal/currency"
 	"errors"
 	"fmt"
 	"html/template"
@@ -202,7 +203,7 @@ func (h *CustomersHandler) list(w http.ResponseWriter, r *http.Request) {
 		}
 		for _, c := range customers {
 			row := customerRow(c)
-			addActivity(&row, activity[c.ID])
+			addActivity(&row, activity[c.ID], businessCurrency(r))
 			row.CanDocs = canDocs
 			row.CanStatement = h.Statements != nil && canManage(r)
 			row.Since = c.CreatedAt.In(businessLocation(r)).Format("Jan 2, 2006")
@@ -464,7 +465,7 @@ func customerRow(c domain.Customer) render.CustomerRow {
 }
 
 // addActivity copies a customer's order history into their row.
-func addActivity(row *render.CustomerRow, a domain.CustomerActivity) {
+func addActivity(row *render.CustomerRow, a domain.CustomerActivity, money currency.Currency) {
 	row.Orders, row.OpenOrders = a.Orders, a.OpenOrders
 	row.Sales, row.Unpaid, row.UnpaidCount = a.Sales, a.Unpaid, a.UnpaidCount
 	row.NextInvoiceID, row.NextInvoiceBalance = a.OldestUnpaidID, a.OldestUnpaidBalance
@@ -498,7 +499,7 @@ func addActivity(row *render.CustomerRow, a domain.CustomerActivity) {
 		row.Money = append(row.Money, render.CustomerMoneyRow{
 			Date:   l.Date.Format("Jan 2, 2006"),
 			Label:  statementDescription(l),
-			Amount: usdCents(abs64(l.Cents)),
+			Amount: money.Cents(abs64(l.Cents)),
 			In:     l.Kind == domain.StatementPayment,
 		})
 	}
