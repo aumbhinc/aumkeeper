@@ -135,13 +135,31 @@ func TestGoOnlineInFourSteps(t *testing.T) {
 	}
 
 	done := owner.page(handlers.GoOnlineLivePath)
-	// The first sale leads (#1328): the photo product has no stock yet, so
-	// the primary action is its stock form, not a New sale that refuses it.
+	// The first sale leads (#1328). The owner left the price blank, so that
+	// comes first (#1608); then stock, as New sale refuses a product without it.
 	for _, want := range []string{"/shop/lotus-bakery", "Add prices", "Take orders for pickup", "Add your logo",
-		">Record your first sale</h2>", `href="/products/` + productID + `#stock" data-first-sale-action>Add stock for Honey cake</a>`} {
+		">Record your first sale</h2>", `href="/products/` + productID + `#price" data-first-sale-action>Set a price for Honey cake</a>`} {
 		if !strings.Contains(done, want) {
 			t.Fatalf("live page missing %q", want)
 		}
+	}
+	if body := owner.page("/products/" + productID); !strings.Contains(body, `id="price"`) {
+		t.Fatal("the product page has no price field to land on")
+	}
+	if _, err := pool.Exec(ctx, `UPDATE products SET price = 6 WHERE id = $1`, productID); err != nil {
+		t.Fatal(err)
+	}
+	if done := owner.page(handlers.GoOnlineLivePath); !strings.Contains(done, `href="/products/`+productID+`#stock" data-first-sale-action>Add stock for Honey cake</a>`) {
+		t.Fatal("with a price and no stock, the live page doesn't ask for stock")
+	}
+	if _, err := pool.Exec(ctx, `UPDATE products SET stock_quantity = 3 WHERE id = $1`, productID); err != nil {
+		t.Fatal(err)
+	}
+	if done := owner.page(handlers.GoOnlineLivePath); !strings.Contains(done, `href="/addorder" data-first-sale-action>Record your first sale</a>`) {
+		t.Fatal("with a price and stock, the live page doesn't lead to New sale")
+	}
+	if _, err := pool.Exec(ctx, `UPDATE products SET price = 0, stock_quantity = 0 WHERE id = $1`, productID); err != nil {
+		t.Fatal(err)
 	}
 	shopper := &browser{t: t, app: app, cookies: map[string]string{}}
 	shop := shopper.page("/shop/lotus-bakery")
