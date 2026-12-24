@@ -1237,7 +1237,7 @@ kbd{font:600 12px/1 ui-monospace,SFMono-Regular,Menlo,monospace;padding:3px 6px;
       else if (phone.matches) sheet(true);
       return;
     }
-    S.view = "pay"; ticket.dataset.view = "pay";
+    S.view = "pay"; ticket.dataset.view = "pay"; freeSale = "";
     if (phone.matches) sheet(true);
     if (paid() > P.total) S.tenders = [];
     setMethod(S.method); renderPay();
@@ -1380,13 +1380,16 @@ kbd{font:600 12px/1 ui-monospace,SFMono-Regular,Menlo,monospace;padding:3px 6px;
     form.submit();
   };
   // A sale that comes to nothing because an item has no price is usually a
-  // forgotten price (#1608). Ask once for these items; a gift can still go through.
-  let freeSale = "";
+  // forgotten price (#1608). Ask once each time
+  // the payment screen opens, so the next sale is asked too; a gift can still
+  // go through. A press within a second of asking is a double tap, not a yes.
+  let freeSale = "", askedAt = 0;
   const askFree = () => {
     const unpriced = P.total === 0 ? P.lines.filter(x => !x.unit).map(x => x.p.name) : [];
     const key = unpriced.join("\n");
-    if (!key || key === freeSale) return false;
-    freeSale = key;
+    if (!key) return false;
+    if (key === freeSale) return performance.now() - askedAt < 1000;
+    freeSale = key; askedAt = performance.now();
     payErr((unpriced.length === 1 ? unpriced[0] + " has no price" : unpriced.length + " items have no price") + ", so this sale is " + fmt(0) + ". To charge for it, go back and set the price on the product's page. To give it away, press Complete sale again.");
     return true;
   };

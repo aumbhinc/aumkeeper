@@ -67,7 +67,8 @@ func TestNewSaleAsksBeforeChargingZeroForAnUnpricedItem(t *testing.T) {
 		chromedp.Click(`.tile[data-name="Everything bagel"]`, chromedp.ByQuery),
 		press("charge"),
 		chromedp.WaitVisible("#complete", chromedp.ByQuery),
-		press("complete"),
+		// A double tap is one press: it must not answer the question.
+		chromedp.Evaluate(`document.getElementById("complete").click(); document.getElementById("complete").click()`, nil),
 		chromedp.WaitVisible("#payErr", chromedp.ByQuery),
 		chromedp.Text("#payErr", &asked, chromedp.ByQuery),
 		chromedp.Evaluate(`location.pathname`, &path),
@@ -77,7 +78,7 @@ func TestNewSaleAsksBeforeChargingZeroForAnUnpricedItem(t *testing.T) {
 	if !strings.Contains(asked, "Everything bagel has no price") || path != "/addorder" || orders() != before {
 		t.Fatalf("first press: %q at %s with %d new orders; want a question and no sale", asked, path, orders()-before)
 	}
-	if err := chromedp.Run(bctx, press("complete"), chromedp.WaitNotPresent("#payErr", chromedp.ByQuery),
+	if err := chromedp.Run(bctx, chromedp.Sleep(1200*time.Millisecond), press("complete"), chromedp.WaitNotPresent("#payErr", chromedp.ByQuery),
 		chromedp.WaitReady("body", chromedp.ByQuery), chromedp.Evaluate(`location.pathname`, &path)); err != nil {
 		t.Fatal(err)
 	}
