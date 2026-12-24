@@ -49,7 +49,7 @@ func (h *RoutinesHandler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			h.page(w, r, http.StatusOK, render.RoutinesView{Unavailable: true})
 			return
 		}
-		serviceUnavailable(w)
+		serviceUnavailable(w, r)
 		return
 	}
 	acct, _ := AccountFrom(r.Context())

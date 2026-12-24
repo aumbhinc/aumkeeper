@@ -16,6 +16,7 @@ import (
 	"unicode/utf8"
 
 	"aumkeeper/internal/config"
+	"aumkeeper/internal/currency"
 	"aumkeeper/internal/domain"
 	mailer "aumkeeper/internal/mail"
 	"aumkeeper/internal/repository"
@@ -67,18 +68,9 @@ var (
 		"Construction & trades", "Healthcare", "Manufacturing", "Other",
 	}
 	TeamSizes = []string{"Just me", "2–10", "11–50", "51–200", "200+"}
-	USStates  = []string{
-		"Alabama", "Alaska", "Arizona", "Arkansas", "California", "Colorado",
-		"Connecticut", "Delaware", "District of Columbia", "Florida", "Georgia",
-		"Hawaii", "Idaho", "Illinois", "Indiana", "Iowa", "Kansas", "Kentucky",
-		"Louisiana", "Maine", "Maryland", "Massachusetts", "Michigan",
-		"Minnesota", "Mississippi", "Missouri", "Montana", "Nebraska", "Nevada",
-		"New Hampshire", "New Jersey", "New Mexico", "New York",
-		"North Carolina", "North Dakota", "Ohio", "Oklahoma", "Oregon",
-		"Pennsylvania", "Rhode Island", "South Carolina", "South Dakota",
-		"Tennessee", "Texas", "Utah", "Vermont", "Virginia", "Washington",
-		"West Virginia", "Wisconsin", "Wyoming",
-	}
+	// USStates are the default country's regions; currency.LocalFor has
+	// every country's.
+	USStates = currency.LocalFor(currency.DefaultCountry).Regions
 	// USTimeZones are the zones listed on the setup form. The page adds the
 	// browser's own zone when it is not one of these, and the server
 	// accepts any zone the Data page would (config.ParseBusinessLocation).
@@ -104,11 +96,16 @@ type TimeZoneChoice struct {
 // posted but is not listed (the browser's own, added by the page) stays
 // selectable when the form is shown again.
 func SetupTimeZones(posted string) []TimeZoneChoice {
-	out := append(make([]TimeZoneChoice, 0, len(USTimeZones)+1), USTimeZones...)
+	out := append(make([]TimeZoneChoice, 0, len(USTimeZones)+2), USTimeZones...)
+	for _, c := range currency.OfferedCountries() {
+		if zone := currency.LocalFor(c.Code).TimeZone; zone != "" {
+			out = append(out, TimeZoneChoice{Value: zone, Label: c.Name + " time"})
+		}
+	}
 	if posted == "" {
 		return out
 	}
-	for _, c := range USTimeZones {
+	for _, c := range out {
 		if c.Value == posted {
 			return out
 		}
@@ -128,6 +125,7 @@ type WorkspaceInput struct {
 	State        string
 	SalesTaxRate string // optional, percent as typed; blank means not set yet
 	TimeZone     string // optional IANA name; blank keeps the deployment default
+	Country      string // ISO code; blank means the default country (#1341)
 	// Quick is the one-question setup (#1204): the owner's name is
 	// optional and can be added later from the Later list.
 	Quick bool
@@ -382,8 +380,18 @@ func (s *OnboardingService) CreateWorkspace(ctx context.Context, userID int, in 
 	if in.TeamSize != "" && !contains(TeamSizes, in.TeamSize) {
 		errs["teamSize"] = "Choose a team size."
 	}
-	if in.State != "" && !contains(USStates, in.State) {
-		errs["state"] = "Choose a state."
+	// The currency follows from the country, so the country has to be one
+	// owners are offered; a crafted form can't pick another.
+	in.Country = strings.TrimSpace(in.Country)
+	if in.Country == "" {
+		in.Country = currency.DefaultCountry
+	}
+	local := currency.LocalFor(in.Country)
+	if !currency.Offered(in.Country) {
+		errs["country"] = "Choose a country from the list."
+	}
+	if in.State != "" && !local.HasRegion(in.State) {
+		errs["state"] = "Choose a " + strings.ToLower(local.RegionName) + "."
 	}
 	if _, _, err := ParseSalesTaxRate(in.SalesTaxRate); err != nil {
 		errs["salesTaxRate"] = fmt.Sprintf("Enter a rate from 0 to %d, such as 8.25, or leave it blank.", domain.MaxSalesTaxRate)
@@ -391,6 +399,11 @@ func (s *OnboardingService) CreateWorkspace(ctx context.Context, userID int, in 
 	// The same rule as the Data page, so setup cannot save a zone that
 	// page would refuse.
 	in.TimeZone = strings.TrimSpace(in.TimeZone)
+	if in.TimeZone == "" || (in.Quick && local.TimeZone != "") {
+		// A country with one time zone: use it. The quick page sends the
+		// device's zone, which is wrong for an owner setting up abroad.
+		in.TimeZone = local.TimeZone
+	}
 	if in.TimeZone != "" {
 		if _, err := config.ParseBusinessLocation(in.TimeZone); err != nil {
 			errs["timeZone"] = "Choose your time zone from the list, or choose Not sure yet."
@@ -402,7 +415,7 @@ func (s *OnboardingService) CreateWorkspace(ctx context.Context, userID int, in 
 
 	ws, err := s.repo.CreateWorkspace(ctx, userID, in.FullName, domain.Workspace{
 		Name: in.BusinessName, Industry: in.Industry, TeamSize: in.TeamSize, State: in.State,
-		TimeZone: in.TimeZone,
+		TimeZone: in.TimeZone, Country: in.Country,
 	})
 	if errors.Is(err, repository.ErrWorkspaceExists) {
 		return domain.Workspace{}, ErrAlreadyOnboarded

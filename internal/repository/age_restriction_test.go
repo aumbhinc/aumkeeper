@@ -99,11 +99,11 @@ func TestAgeRestrictedProductsStayOfflineIntegration(t *testing.T) {
 	if err := SetProductMinAge(ctx, pool, ws.ID, cigars.ID, age(18)); err != nil {
 		t.Fatal(err)
 	}
-	if n, err := PublishProducts(ctx, pool, ws.ID, []int{vape.ID, cigars.ID}); err != nil || n != 0 {
-		t.Fatalf("PublishProducts restricted: %d, %v", n, err)
+	if n, err := PublishProducts(ctx, pool, ws.ID, []int{vape.ID, cigars.ID}); err != nil || n.Added != 0 {
+		t.Fatalf("PublishProducts restricted: %+v, %v", n, err)
 	}
-	if n, err := PublishCatalog(ctx, pool, ws.ID); err != nil || n != 1 {
-		t.Fatalf("PublishCatalog should add only the soda: %d, %v", n, err)
+	if n, err := PublishCatalog(ctx, pool, ws.ID); err != nil || n.Added != 1 {
+		t.Fatalf("PublishCatalog should add only the soda: %+v, %v", n, err)
 	}
 	if !online(soda.ID) || online(vape.ID) || online(cigars.ID) {
 		t.Fatal("only the unrestricted product should be online")
