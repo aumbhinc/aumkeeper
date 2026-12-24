@@ -56,7 +56,7 @@ func catalogIssues(c catalogCheck) []catalogIssue {
 		warn = append(warn, catalogIssue{false, fmt.Sprintf("%d other product%s share this name, so customers may not tell them apart.", c.SameName, pluralS(c.SameName)), product, "Rename it"})
 	}
 	if c.Stock <= 0 && !(c.Inquiry && !c.Pickup) {
-		warn = append(warn, catalogIssue{false, "Out of stock. Customers can see it but can't have it.", product, "Update stock"})
+		warn = append(warn, catalogIssue{false, "AumKeeper has no stock for it. Customers can see it but can't order it.", product, "Update stock"})
 	}
 	if !c.HasPhoto {
 		warn = append(warn, catalogIssue{false, "No photo. Products with a photo are easier to choose.", product, "Add a photo"})
