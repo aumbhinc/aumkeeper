@@ -25,6 +25,8 @@ type LedgerHandler struct {
 	Renderer *render.Renderer
 	Ledger   *services.LedgerService // nil when no database is configured
 	Books    BooksLocker             // nil when no database is configured
+	// FoodCosts says whether food purchases post to the books (#1540).
+	FoodCosts FoodCostStore
 }
 
 // BooksLocker closes and reopens the books (#587).
@@ -136,6 +138,18 @@ func (h *LedgerHandler) page(w http.ResponseWriter, r *http.Request, status int,
 		log.Println("❌ Ledger food error:", err) // only a shortcut is missing
 	}
 	v.AddFood = (r.URL.Query().Get("add") == "food" || r.PostFormValue("food") == "1") && v.Form.Kind == domain.LedgerExpense && v.Form.Category == domain.FoodCategory
+	if v.AddFood && h.FoodCosts != nil {
+		if methods, err := h.FoodCosts.Methods(r.Context(), ws); err != nil {
+			log.Println("❌ Ledger food method:", err)
+		} else if len(methods) > 0 && methods[0].Method == domain.FoodWhenBought {
+			if v.Form.PaidFrom == "" {
+				v.Form.PaidFrom = methods[0].PayCode
+			}
+			for _, a := range domain.FoodPayAccounts {
+				v.PayAccounts = append(v.PayAccounts, render.FoodAccountOption(a))
+			}
+		}
+	}
 	if v.IncomeCategories, v.ExpenseCategories, err = h.Ledger.Categories(r.Context(), ws); err != nil {
 		log.Println("❌ Ledger categories error:", err)
 		v.Unavailable = true
@@ -196,11 +210,12 @@ func (h *LedgerHandler) add(w http.ResponseWriter, r *http.Request) {
 		// Kept on a re-rendered form, so retrying after a failed save
 		// cannot record twice. Empty from an older form: no protection.
 		RequestKey: r.PostFormValue("requestKey"),
+		PaidFrom:   r.PostFormValue("paidFrom"),
 	}
 	// Keep the range the user was looking at.
 	from, to, _ := h.dateRange(r.Context(), url.Values{"from": {r.PostFormValue("from")}, "to": {r.PostFormValue("to")}})
 
-	entry := domain.LedgerEntry{WorkspaceID: workspaceID(r), Kind: form.Kind, Category: form.Category, Description: form.Description, RequestKey: form.RequestKey}
+	entry := domain.LedgerEntry{WorkspaceID: workspaceID(r), Kind: form.Kind, Category: form.Category, Description: form.Description, RequestKey: form.RequestKey, PaidFrom: form.PaidFrom}
 	errs := map[string]string{}
 	status := http.StatusUnprocessableEntity
 	if d, err := time.Parse(time.DateOnly, form.Date); err != nil {
@@ -232,6 +247,8 @@ func (h *LedgerHandler) add(w http.ResponseWriter, r *http.Request) {
 		case errors.Is(err, repository.ErrFormKey):
 			status, form.RequestKey = http.StatusBadRequest, ""
 			errs["form"] = "The page was out of date, so nothing was saved. Check your ledger, then try again."
+		case errors.Is(err, accounting.ErrPeriodClosed):
+			errs["date"] = "Your books are closed for this date, so nothing was saved. Use a later date, or reopen the books first."
 		case err != nil:
 			log.Println("❌ AddEntry error:", err)
 			errs["form"] = "The entry could not be saved. Please try again."
@@ -253,8 +270,14 @@ func (h *LedgerHandler) delete(w http.ResponseWriter, r *http.Request) {
 		http.NotFound(w, r)
 		return
 	}
-	err = h.Ledger.DeleteEntry(r.Context(), workspaceID(r), id)
+	by := 0
+	if acct, ok := AccountFrom(r.Context()); ok {
+		by = acct.User.ID
+	}
+	err = h.Ledger.DeleteEntry(r.Context(), workspaceID(r), id, by)
 	switch {
+	case errors.Is(err, accounting.ErrPeriodClosed):
+		http.Error(w, "Your books are closed for this entry's date, so it was not deleted. Reopen the books first.", http.StatusConflict)
 	case errors.Is(err, repository.ErrNotFound):
 		http.NotFound(w, r)
 	case err != nil:

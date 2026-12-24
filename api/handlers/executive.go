@@ -145,7 +145,8 @@ func fillExecutive(v *render.ExecutiveView, s domain.ExecutiveSummary) {
 	v.Orders, v.Sales = s.Orders, s.Sales
 	v.SalesTax, v.GrossProfit, v.GrossProfitKnown = s.SalesTax, s.GrossProfit, s.GrossProfitKnown
 	v.EstimatedFoodCost, v.FoodBought = s.EstimatedFoodCost, s.FoodBought
-	v.Food = s.EstimatedFoodCost != 0 || s.FoodBought != 0
+	v.Food = s.EstimatedFoodCost != 0 || s.Food.Any()
+	v.FoodInBooks, v.BooksGap = domain.Dollars(s.Food.Posted), s.Food.BooksGap()
 	v.MissingSalesCosts, v.MissingReturnCosts = s.MissingSalesCosts, s.MissingReturnCosts
 	if !s.GrossProfitKnown {
 		for _, m := range s.MissingCostProducts {

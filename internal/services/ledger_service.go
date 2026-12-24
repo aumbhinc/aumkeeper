@@ -57,6 +57,9 @@ func (s *LedgerService) AddEntry(ctx context.Context, e domain.LedgerEntry, crea
 	case math.IsNaN(e.Amount) || e.Amount <= 0 || e.Amount > maxAmount:
 		return domain.LedgerEntry{}, &FieldError{"amount", "Enter an amount greater than 0, such as 120.50."}
 	}
+	if e.PaidFrom != "" && domain.FoodAccountName(domain.FoodPayAccounts, e.PaidFrom) == "" {
+		return domain.LedgerEntry{}, &FieldError{"paidFrom", "Choose what you paid from."}
+	}
 	e.Amount = math.Round(e.Amount*100) / 100
 	if e.Amount <= 0 {
 		return domain.LedgerEntry{}, &FieldError{"amount", "Enter an amount greater than 0, such as 120.50."}
@@ -129,11 +132,11 @@ func sortedTotals(m map[string]float64) []CategoryTotal {
 }
 
 // DeleteEntry removes a manual entry. repository.ErrNotFound otherwise.
-func (s *LedgerService) DeleteEntry(ctx context.Context, workspaceID, id int) error {
+func (s *LedgerService) DeleteEntry(ctx context.Context, workspaceID, id, by int) error {
 	if workspaceID <= 0 {
 		return ErrNoWorkspace
 	}
-	return s.repo.Delete(ctx, workspaceID, id)
+	return s.repo.Delete(ctx, workspaceID, id, by)
 }
 
 // SellsFood reports whether the business has made-to-order products, and so
