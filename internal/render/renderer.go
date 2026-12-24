@@ -1457,14 +1457,14 @@ type WorkspaceForm struct {
 // TimesheetView is everything the weekly timesheet page renders.
 type TimesheetView struct {
 	OvertimeRule string // "over 40 hours in a week"
-	Unavailable bool
-	Range       string    // e.g. "Dec 7 – Dec 13, 2026"
-	Timezone    string    // e.g. "America/Chicago"
-	Days        [7]string // e.g. "Mon 7"
-	PrevWeek    string    // YYYY-MM-DD of the previous Monday
-	NextWeek    string
-	ThisWeek    string
-	CSVURL      string
+	Unavailable  bool
+	Range        string    // e.g. "Dec 7 – Dec 13, 2026"
+	Timezone     string    // e.g. "America/Chicago"
+	Days         [7]string // e.g. "Mon 7"
+	PrevWeek     string    // YYYY-MM-DD of the previous Monday
+	NextWeek     string
+	ThisWeek     string
+	CSVURL       string
 	// CanReview links owners and admins to Review hours (#428).
 	CanReview bool
 	Week      string // YYYY-MM-DD of the Monday shown
