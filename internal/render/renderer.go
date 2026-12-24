@@ -92,6 +92,8 @@ type RenderData struct {
 	Feature FeaturePage
 	// BusinessPlan is the free business plan tool.
 	BusinessPlan *BusinessPlanView
+	// Ingredients is what a made-to-order dish uses (/products/{id}/ingredients).
+	Ingredients IngredientsView
 	// ImportProducts is the spreadsheet product import (/products/import).
 	ImportProducts ImportProductsView
 	// Margin is the free profit margin calculator.
@@ -1808,14 +1810,18 @@ type FeedbackRow struct {
 
 // ProductDetailView is everything the product page shows.
 type ProductDetailView struct {
-	Locations     []domain.StockLocation
-	LocationError bool
-	ID            int
-	Name          string
-	Initial       string
-	ImageURL      string
-	Status        string
-	StatusTag     string // draft, active, …: for the badge
+	// CanUseIngredients shows the ingredient list of a made-to-order product;
+	// Ingredients is how many it has (#1529).
+	CanUseIngredients bool
+	Ingredients       int
+	Locations         []domain.StockLocation
+	LocationError     bool
+	ID                int
+	Name              string
+	Initial           string
+	ImageURL          string
+	Status            string
+	StatusTag         string // draft, active, …: for the badge
 	// Form holds the details as saved (or as typed, after an error).
 	Form ProductFormData
 	// Version is the product's last change time, so a save can tell when

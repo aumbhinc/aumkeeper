@@ -30,6 +30,7 @@ import (
 //	POST /products/{id}/stock               record a stock change
 //	POST /products/{id}/online              publish to the online store
 //	POST /products/{id}/age                 set or clear the age restriction (#1166)
+//	GET, POST /products/{id}/ingredients    what a made-to-order dish uses (#1529)
 //	GET  /products/lookup?code=             what a SKU or barcode belongs to (JSON)
 //
 // Owners and admins change prices, cost, status and pack sizes, and see
@@ -103,6 +104,8 @@ func (h *ProductsHandler) productRoute(w http.ResponseWriter, r *http.Request, i
 		h.saveAge(w, r, id)
 	case action == "transfer" && r.Method == http.MethodPost && h.Locations != nil:
 		h.transferStock(w, r, id)
+	case action == "ingredients" && (r.Method == http.MethodGet || r.Method == http.MethodPost) && h.Ingredients != nil:
+		h.ingredients(w, r, id)
 	case action == "sold-out" && r.Method == http.MethodPost:
 		h.setSoldOut(w, r, id)
 	case action == "stock" && r.Method == http.MethodPost:
@@ -257,6 +260,15 @@ func (h *ProductsHandler) detail(w http.ResponseWriter, r *http.Request, id, sta
 	v.Stock, v.Reorder = p.StockQuantity, p.ReorderLevel
 	v.LowStock, v.OutOfStock = p.NeedsReorder(), !p.MadeToOrder && p.StockQuantity <= 0
 	v.MadeToOrder, v.SoldOut = p.MadeToOrder, p.SoldOut
+	if v.CanPrice && p.MadeToOrder && h.Ingredients != nil {
+		v.CanUseIngredients = true
+		if used, err := h.Ingredients.List(r.Context(), workspaceID(r), p.ID); err != nil {
+			log.Println("❌ dish ingredients error:", err)
+			v.CanUseIngredients = false
+		} else {
+			v.Ingredients = len(used)
+		}
+	}
 	// "Receive a delivery" from the reorder list opens the stock form on
 	// the received reason, so staff only enter the quantity.
 	preselect := ""

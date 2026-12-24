@@ -656,7 +656,7 @@ func (r *productRepository) Sales(ctx context.Context, workspaceID, productID in
 // several partial returns lose and invent no cent), and the cost recorded on
 // the return (a restocked unit gives its cost back; a damaged unit does not).
 // A made-to-order line sold before its dish had an estimate takes today's
-// (lineCost). A line or return with no recorded cost counts as missing, and the profit is
+// (lineCost), and one that lists ingredients takes theirs (lineTotalCost). A line or return with no recorded cost counts as missing, and the profit is
 // then unknown rather than guessed.
 func (r *productRepository) salesProfit(ctx context.Context, workspaceID, productID int, since time.Time, s *domain.ProductSales) error {
 	var revenue, cost int64
@@ -664,13 +664,13 @@ func (r *productRepository) salesProfit(ctx context.Context, workspaceID, produc
 	// The window runs over every line of the order, so the product's share
 	// of the order-level discount is the same whichever product is asked for.
 	lineRows, err := r.repos.DB.Query(ctx, `
-		SELECT id, quantity, pack_units, cum, line, net, subtotal, unit_cost, sold
+		SELECT id, quantity, cum, line, net, subtotal, line_cost, sold
 		FROM (
-			SELECT i.id, i.product_id, i.quantity, i.pack_units,
+			SELECT i.id, i.product_id, i.quantity,
 			       SUM((i.line_total*100)::bigint) OVER (PARTITION BY o.id ORDER BY i.id)::bigint AS cum,
 			       (i.line_total*100)::bigint AS line,
 			       ((o.total-o.tax)*100)::bigint AS net, (o.subtotal*100)::bigint AS subtotal,
-			       ((`+lineCost+`)*100)::bigint AS unit_cost, o.order_date >= $3 AS sold
+			       (`+lineTotalCost+`*100)::bigint AS line_cost, o.order_date >= $3 AS sold
 			FROM orders o JOIN order_items i ON i.order_id = o.id
 			LEFT JOIN products p ON p.id = i.product_id AND p.workspace_id = o.workspace_id
 			WHERE o.workspace_id = $1 AND o.status = 'fulfilled'
@@ -684,11 +684,11 @@ func (r *productRepository) salesProfit(ctx context.Context, workspaceID, produc
 	netShare := map[int]int64{} // net revenue cents of each line, discounts included
 	lineQty := map[int]int64{}
 	for lineRows.Next() {
-		var id, qty, pack int
+		var id, qty int
 		var cum, line, net, subtotal int64
-		var unitCost *int64
+		var lineCost *int64
 		var sold bool
-		if err := lineRows.Scan(&id, &qty, &pack, &cum, &line, &net, &subtotal, &unitCost, &sold); err != nil {
+		if err := lineRows.Scan(&id, &qty, &cum, &line, &net, &subtotal, &lineCost, &sold); err != nil {
 			return fmt.Errorf("scan product line: %w", err)
 		}
 		share := allocatedCents(net, cum, subtotal) - allocatedCents(net, cum-line, subtotal)
@@ -697,10 +697,10 @@ func (r *productRepository) salesProfit(ctx context.Context, workspaceID, produc
 			continue
 		}
 		revenue += share
-		if unitCost == nil {
+		if lineCost == nil {
 			missing++
 		} else {
-			cost += *unitCost * int64(qty) * int64(pack)
+			cost += *lineCost
 		}
 	}
 	if err := lineRows.Err(); err != nil {
@@ -711,7 +711,7 @@ func (r *productRepository) salesProfit(ctx context.Context, workspaceID, produc
 	// Every return of a line that has one in the period, oldest first, so the
 	// share of the line already returned before each one is known.
 	rows, err := r.repos.DB.Query(ctx, `
-		SELECT i.id, ri.quantity, COALESCE(ri.cost_cents, ((`+lineCost+`)*100)::bigint * ri.quantity * i.pack_units), r.reversal_date >= $3
+		SELECT i.id, ri.quantity, COALESCE(ri.cost_cents, (`+lineTotalCost+` * 100 * ri.quantity / i.quantity)::bigint), r.reversal_date >= $3
 		FROM order_items i JOIN orders o ON o.id = i.order_id
 		LEFT JOIN products p ON p.id = i.product_id AND p.workspace_id = o.workspace_id
 		JOIN sale_reversal_items ri ON ri.item_id = i.id

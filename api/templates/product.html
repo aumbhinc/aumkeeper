@@ -224,7 +224,7 @@ details.pack .body h3{font-size:15px;margin:14px 0 8px}
   <!-- Stock -->
   <section class="card" id="stock" aria-labelledby="h-stock">
     <h2 id="h-stock">Stock</h2>
-    {{ if $v.MadeToOrder }}<p class="lead">This product is made to order, so its stock is not tracked. Sales and returns leave the count alone. The food cost is your estimate, for reports only. Record what you really pay with <a href="/ledger?add=food">Food bought</a>.</p>{{ else }}
+    {{ if $v.MadeToOrder }}<p class="lead">This product is made to order, so its stock is not tracked. Sales and returns leave the count alone. {{ if $v.Ingredients }}It uses {{ $v.Ingredients }} tracked ingredient{{ if ne $v.Ingredients 1 }}s{{ end }}: each sale takes them out of stock at their recorded cost, and the food cost above isn't used. <a href="/products/{{ $v.ID }}/ingredients">See or change them</a>.{{ else }}The food cost is your estimate, for reports only. Record what you really pay with <a href="/ledger?add=food">Food bought</a>.{{ if $v.CanUseIngredients }} If you keep its ingredients in stock here, you can <a href="/products/{{ $v.ID }}/ingredients">track them instead</a>.{{ end }}{{ end }}</p>{{ else }}
     <p class="lead"><b class="num">{{ $v.Stock }}</b> {{ $v.Unit }} on hand{{ range $v.Packs }}{{ if .Active }} · {{ .InStock }} × {{ .Name }}{{ end }}{{ end }}{{ if $v.Reorder }} · reorder at {{ $v.Reorder }}{{ end }}. Every change is recorded below.</p>{{ end }}
     {{ if and $v.Error (eq $v.Section "stock") }}<div class="alert" role="alert">{{ $v.Error }}</div>{{ end }}
     {{ if and (not $v.MadeToOrder) (or $v.LowStock $v.OutOfStock) }}<p><a class="btn" href="/products/{{ $v.ID }}?receive=1#stock">Receive a delivery</a></p>{{ end }}
@@ -385,7 +385,7 @@ details.pack .body h3{font-size:15px;margin:14px 0 8px}
   <!-- Sales -->
   <section class="card" id="sales" aria-labelledby="h-sales">
     <h2 id="h-sales">Sales</h2>
-    <p class="lead">From orders that weren't cancelled. Packs count as the {{ $v.Unit }} they hold.{{ if $v.CanPrice }}{{ if $v.MadeToOrder }} Profit is an estimate: it uses the food cost you estimated, not what you paid. Sales from before you gave an estimate use today's.{{ else }} Profit counts fulfilled orders at the cost recorded when each sold, less returns.{{ end }}{{ end }}</p>
+    <p class="lead">From orders that weren't cancelled. Packs count as the {{ $v.Unit }} they hold.{{ if $v.CanPrice }}{{ if and $v.MadeToOrder $v.Ingredients }} Profit uses the recorded cost of the ingredients each sale took, and your estimate for sales from before you listed them.{{ else if $v.MadeToOrder }} Profit is an estimate: it uses the food cost you estimated, not what you paid. Sales from before you gave an estimate use today's.{{ else }} Profit counts fulfilled orders at the cost recorded when each sold, less returns.{{ end }}{{ end }}</p>
     <div class="sales">
       {{ range $v.Sales }}
       <div>

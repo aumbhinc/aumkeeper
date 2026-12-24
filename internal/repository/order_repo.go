@@ -332,6 +332,10 @@ func createOrderWithChannel(ctx context.Context, tx pgx.Tx, o domain.Order, pick
 			return domain.Order{}, err
 		}
 	}
+	recipes, err := lockRecipes(ctx, tx, o.WorkspaceID, ids)
+	if err != nil {
+		return domain.Order{}, err
+	}
 	rows, err := tx.Query(ctx, `
 		SELECT id, sku, name, price::float8, wholesale_price::float8, stock_quantity, NOT track_stock, sold_out
 		FROM products
@@ -438,17 +442,23 @@ func createOrderWithChannel(ctx context.Context, tx pgx.Tx, o domain.Order, pick
 	for i, it := range o.Items {
 		// The unit price was worked out above from the locked catalog rows;
 		// the line total must match what was priced.
+		var itemID int
 		if err := tx.QueryRow(ctx, `
 			INSERT INTO order_items (order_id, product_id, sku, name, quantity, unit_price, discount, line_total,
 			                         pack_id, pack_units, price_note, unit_cost_snapshot, stock_tracked)
 			VALUES ($1, $2, $3, $4, $5::int, $6::numeric, $7::numeric, $6::numeric * $5::int - $7::numeric,
 			        NULLIF($8, 0), $9, $10, (SELECT NULLIF(cost, 0) FROM products WHERE id = $2 AND workspace_id = $11), $12)
-			RETURNING unit_price::float8, discount::float8, line_total::float8`,
+			RETURNING id, unit_price::float8, discount::float8, line_total::float8`,
 			o.ID, it.ProductID, o.Items[i].SKU, o.Items[i].Name, it.Quantity,
 			domain.DecimalString(lines[i].UnitCents), domain.DecimalString(priced[i].Discount),
 			it.PackID, o.Items[i].PackUnits, o.Items[i].PriceNote, o.WorkspaceID, !products[it.ProductID].MadeToOrder,
-		).Scan(&o.Items[i].UnitPrice, &o.Items[i].Discount, &o.Items[i].LineTotal); err != nil {
+		).Scan(&itemID, &o.Items[i].UnitPrice, &o.Items[i].Discount, &o.Items[i].LineTotal); err != nil {
 			return domain.Order{}, fmt.Errorf("insert item: %w", err)
+		}
+		if recipe := recipes[it.ProductID]; len(recipe) > 0 && products[it.ProductID].MadeToOrder {
+			if err := useIngredients(ctx, tx, o.WorkspaceID, itemID, o.Items[i].StockUnits(), recipe, need); err != nil {
+				return domain.Order{}, err
+			}
 		}
 		if domain.Cents(o.Items[i].LineTotal) != priced[i].Net {
 			return domain.Order{}, fmt.Errorf("line %d: stored total %.2f does not match priced %d cents", i, o.Items[i].LineTotal, priced[i].Net)
@@ -766,9 +776,14 @@ func cancelOrderWith(ctx context.Context, tx pgx.Tx, workspaceID, orderID int, r
 	}
 	// Only lines that took stock when they were sold give it back: the
 	// product may have been switched to or from made to order since (#1158).
+	// A dish gives back the ingredients it took (#1529).
 	rows, err := tx.Query(ctx, `
-		SELECT product_id, SUM(quantity * pack_units)::int FROM order_items
-		WHERE order_id = $1 AND stock_tracked GROUP BY product_id ORDER BY product_id`, orderID)
+		SELECT product_id, SUM(n)::int FROM (
+			SELECT product_id, quantity * pack_units AS n FROM order_items WHERE order_id = $1 AND stock_tracked
+			UNION ALL
+			SELECT x.product_id, x.units_taken FROM order_item_ingredients x
+			JOIN order_items i ON i.id = x.item_id WHERE i.order_id = $1 AND x.units_taken > 0
+		) t GROUP BY product_id ORDER BY product_id`, orderID)
 	if err != nil {
 		return fmt.Errorf("restock: %w", err)
 	}

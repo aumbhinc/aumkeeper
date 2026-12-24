@@ -28,6 +28,18 @@ type ProfitSnapshot struct {
 // the whole business's gross profit (#1161 review).
 const lineCost = `COALESCE(i.unit_cost_snapshot, CASE WHEN NOT i.stock_tracked THEN NULLIF(p.cost, 0) END)`
 
+// lineTotalCost is what the whole of order line i cost, for reports, in
+// dollars. A dish that lists ingredients (#1529) cost what they did when it
+// was sold; every other line, lineCost for each unit. NULL when not known.
+const lineTotalCost = `(CASE WHEN i.ingredient_cost_cents IS NOT NULL
+	THEN (i.ingredient_cost_cents + i.ingredient_estimate_cents)::numeric / 100
+	ELSE (` + lineCost + `) * i.quantity * i.pack_units END)`
+
+// lineEstimatedCost is the part of lineTotalCost the books don't hold: all of
+// a dish's estimate, or the ingredients its sale used beyond the stock count.
+const lineEstimatedCost = `(CASE WHEN i.ingredient_cost_cents IS NOT NULL THEN i.ingredient_estimate_cents::numeric / 100
+	WHEN NOT i.stock_tracked THEN (` + lineCost + `) * i.quantity * i.pack_units END)`
+
 // GrossProfit returns no figure when any fulfilled order lacks a cost.
 func (p ProfitSnapshot) GrossProfit() (int64, bool) {
 	if p.MissingOrders != 0 || p.MissingReversals != 0 {
@@ -49,9 +61,9 @@ func readProfit(ctx context.Context, conn db, ws int, from, to time.Time) (Profi
 	err := conn.QueryRow(ctx, `
 		WITH per_order AS (
 			SELECT o.id, o.total - o.tax AS revenue,
-			       COALESCE(SUM(`+lineCost+` * i.quantity * i.pack_units), 0) AS known_cost,
-			       COALESCE(SUM(`+lineCost+` * i.quantity * i.pack_units) FILTER (WHERE NOT i.stock_tracked), 0) AS estimated,
-			       COUNT(i.order_id) = 0 OR COUNT(`+lineCost+`) <> COUNT(i.order_id) AS incomplete
+			       COALESCE(SUM(`+lineTotalCost+`), 0) AS known_cost,
+			       COALESCE(SUM(`+lineEstimatedCost+`), 0) AS estimated,
+			       COUNT(i.order_id) = 0 OR COUNT(`+lineTotalCost+`) <> COUNT(i.order_id) AS incomplete
 			FROM orders o
 			LEFT JOIN order_items i ON i.order_id = o.id
 			LEFT JOIN products p ON p.id = i.product_id AND p.workspace_id = o.workspace_id
@@ -59,14 +71,18 @@ func readProfit(ctx context.Context, conn db, ws int, from, to time.Time) (Profi
 			  AND o.order_date BETWEEN $2::date AND $3::date
 			GROUP BY o.id, o.total, o.tax
 		), returned AS (
-			SELECT x.reversal_id, i.stock_tracked,
-			       COALESCE(x.cost_cents, ((`+lineCost+`) * 100)::bigint * x.quantity * i.pack_units) AS cost_cents
+			SELECT x.reversal_id,
+			       COALESCE(x.cost_cents, (`+lineTotalCost+` * 100 * x.quantity / i.quantity)::bigint) AS cost_cents,
+			       CASE WHEN x.cost_cents = 0 THEN 0
+			            WHEN i.ingredient_cost_cents IS NOT NULL THEN (`+lineEstimatedCost+` * 100 * x.quantity / i.quantity)::bigint
+			            WHEN NOT i.stock_tracked THEN COALESCE(x.cost_cents, (`+lineTotalCost+` * 100 * x.quantity / i.quantity)::bigint)
+			       END AS estimated
 			FROM sale_reversal_items x JOIN order_items i ON i.id = x.item_id JOIN orders o ON o.id = i.order_id
 			LEFT JOIN products p ON p.id = i.product_id AND p.workspace_id = o.workspace_id
 			WHERE o.workspace_id = $1
 		), per_reversal AS (
 			SELECT r.id, r.net_cents, COALESCE(SUM(i.cost_cents), 0) AS cost_cents,
-			       COALESCE(SUM(i.cost_cents) FILTER (WHERE NOT i.stock_tracked), 0) AS estimated,
+			       COALESCE(SUM(i.estimated), 0) AS estimated,
 			       BOOL_OR(i.cost_cents IS NULL) AS incomplete
 			FROM sale_reversals r JOIN orders o ON o.id = r.order_id
 			JOIN returned i ON i.reversal_id = r.id
@@ -95,13 +111,13 @@ func readMissingCostProducts(ctx context.Context, conn db, ws int, from, to time
 		return nil, false, fmt.Errorf("invalid missing-cost scope or date range")
 	}
 	rows, err := conn.Query(ctx, `
-		SELECT COALESCE(p.id, 0), COALESCE(p.name, ''), COUNT(*), COALESCE(p.cost > 0, false)
+		SELECT COALESCE(p.id, 0), COALESCE(p.name, ''), COUNT(*), COALESCE(p.cost > 0, false) AND BOOL_AND(i.ingredient_cost_cents IS NULL)
 		FROM orders o
 		JOIN order_items i ON i.order_id = o.id
 		LEFT JOIN products p ON p.id = i.product_id AND p.workspace_id = o.workspace_id
 		WHERE o.workspace_id = $1 AND o.status = 'fulfilled'
 		  AND o.order_date BETWEEN $2::date AND $3::date
-		  AND `+lineCost+` IS NULL
+		  AND `+lineTotalCost+` IS NULL
 		GROUP BY p.id, p.name, p.cost
 		ORDER BY COUNT(*) DESC, p.id IS NULL, LOWER(COALESCE(p.name, '')), p.id
 		LIMIT $4`, ws, from.Format("2006-01-02"), to.Format("2006-01-02"), domain.MissingCostLimit+1)

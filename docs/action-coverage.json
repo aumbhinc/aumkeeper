@@ -1862,6 +1862,18 @@
       "autonomy": "none"
     },
     {
+      "key": "POST /products/{}/ingredients",
+      "surface": "form",
+      "route": "/products/",
+      "job": "daily-reconciliation",
+      "service": "services.IngredientService",
+      "permission": "owner-admin",
+      "status": "blocked:no-typed-tool",
+      "tool": "",
+      "autonomy": "none",
+      "note": "Sets how much of a tracked product a made-to-order dish uses (#1529)."
+    },
+    {
       "key": "POST /products/{}/sold-out",
       "surface": "form",
       "route": "/products/",
