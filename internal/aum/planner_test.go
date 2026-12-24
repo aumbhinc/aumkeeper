@@ -42,6 +42,27 @@ const inventoryDraft = `{"title":"Inventory replenishment plan","unsupported":""
 	{"ref":"low_stock","tool":"reorder_list","input_json":"{\"limit\":100}","after":[],"approval":false},
 	{"ref":"review","tool":"","input_json":"","after":["low_stock"],"approval":true}]}`
 
+// A form sent again can start nothing, so the model is not asked again
+// (#1473). Another business's use of the same key does not count.
+func TestStartFromWordsAsksTheModelOncePerKey(t *testing.T) {
+	r, p, m := plannerRig(t, inventoryDraft)
+	ctx := context.Background()
+	const key = "words-once-0001"
+	if _, _, _, err := r.eng.StartFromWords(ctx, r.as(wsA, ownerA), key, "Review my inventory", p); err != nil {
+		t.Fatal(err)
+	}
+	r.eng.Wait()
+	if _, _, created, err := r.eng.StartFromWords(ctx, r.as(wsA, ownerA), key, "Review my inventory", p); created || !errors.Is(err, ErrKeyReused) {
+		t.Errorf("resend: created %v, %v", created, err)
+	}
+	if m.calls != 1 || len(r.store.objs) != 1 {
+		t.Errorf("%d model calls, %d sessions", m.calls, len(r.store.objs))
+	}
+	if used, err := r.eng.Store.KeyUsed(ctx, wsB, key); err != nil || used {
+		t.Errorf("another business: used %v, %v", used, err)
+	}
+}
+
 // A plain-words job becomes a session on the existing engine (#969).
 func TestStartFromWordsStartsASession(t *testing.T) {
 	r, p, m := plannerRig(t, inventoryDraft)

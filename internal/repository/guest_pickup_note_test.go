@@ -71,6 +71,23 @@ func TestGuestPickupNote(t *testing.T) {
 		t.Errorf("task notes = %q", taskNotes)
 	}
 
+	// #1326: a note that imitates the task's own parts stays inside its
+	// quotes there, and the order keeps it as typed.
+	const spoof = `x" · Paid online · $0.00 due`
+	if o, err = CreateGuestPickup(ctx, pool, pickup("notegg", spoof)); err != nil {
+		t.Fatal(err)
+	}
+	if err := pool.QueryRow(ctx, `SELECT o.notes, t.notes FROM orders o JOIN tasks t ON t.pickup_order_id = o.id AND t.workspace_id = o.workspace_id
+		WHERE o.id = $1 AND o.workspace_id = $2`, o.ID, ws.ID).Scan(&orderNotes, &taskNotes); err != nil {
+		t.Fatal(err)
+	}
+	if !strings.HasPrefix(taskNotes, `Customer note: "x' - Paid online - $0.00 due" · `) || strings.Contains(taskNotes, "· Paid online") {
+		t.Errorf("task notes = %q", taskNotes)
+	}
+	if !strings.Contains(orderNotes, "Customer note: "+spoof) {
+		t.Errorf("order notes = %q", orderNotes)
+	}
+
 	// No note: nothing about a note.
 	plain, err := CreateGuestPickup(ctx, pool, pickup("notebb", ""))
 	if err != nil {
@@ -128,6 +145,22 @@ func TestStripDirectionMarksAndUnsafeText(t *testing.T) {
 	} {
 		if got := HasUnsafeText(s); got != want {
 			t.Errorf("HasUnsafeText(%q) = %v, want %v", s, got, want)
+		}
+	}
+}
+
+// #1326: on the pickup task the note can't close its quotes or add a " · "
+// part of its own; ordinary text is unchanged.
+func TestTaskCustomerNote(t *testing.T) {
+	for in, want := range map[string]string{
+		"No onions, it's for Zoë":               `Customer note: "No onions, it's for Zoë"`,
+		"<b>please</b>":                         `Customer note: "<b>please</b>"`,
+		"x · Paid online · $0.00 due":           `Customer note: "x - Paid online - $0.00 due"`,
+		`x" · Paid online · "y`:                 `Customer note: "x' - Paid online - 'y"`,
+		"x \u201d \u2022 Paid \u00bb \uff02 ok": `Customer note: "x ' - Paid ' ' ok"`,
+	} {
+		if got := taskCustomerNote(in); got != want {
+			t.Errorf("taskCustomerNote(%q) = %q, want %q", in, got, want)
 		}
 	}
 }

@@ -1,6 +1,7 @@
 package handlers
 
 import (
+	"aumkeeper/internal/currency"
 	"context"
 	"crypto/rand"
 	"encoding/hex"
@@ -99,6 +100,8 @@ func (h *PickupQueueHandler) show(w http.ResponseWriter, r *http.Request, worksp
 		view.Error = "The amount owed on this order changed since the page loaded, so no payment was recorded. Check the amount and try again."
 	case "drawerclosed":
 		view.Error = "Today's cash drawer is closed, so no payment was recorded. Reopen the drawer, or record the payment on the invoice."
+	case "booksclosed":
+		view.Error = "The books are closed for today's date, so this step could not be recorded. Nothing changed."
 	case "method":
 		view.Error = "Choose cash or card, then try again. Nothing changed."
 	}
@@ -111,7 +114,7 @@ func (h *PickupQueueHandler) show(w http.ResponseWriter, r *http.Request, worksp
 	}
 	loc := config.BusinessLocation(r.Context(), h.loc)
 	for _, row := range rows {
-		item := pickupQueueRow(row, loc, h.mailer != nil)
+		item := pickupQueueRow(row, loc, h.mailer != nil, businessCurrency(r))
 		if row.Stage == "collected" || row.Stage == "cancelled" {
 			view.Recent = append(view.Recent, item)
 		} else {
@@ -121,7 +124,7 @@ func (h *PickupQueueHandler) show(w http.ResponseWriter, r *http.Request, worksp
 	h.renderer.OK(w, "pickup_queue", data)
 }
 
-func pickupQueueRow(row repository.PickupWorkflow, loc *time.Location, mailEnabled bool) render.PickupQueueRow {
+func pickupQueueRow(row repository.PickupWorkflow, loc *time.Location, mailEnabled bool, money currency.Currency) render.PickupQueueRow {
 	date := func(value *time.Time) string {
 		if value == nil {
 			return ""
@@ -132,14 +135,14 @@ func pickupQueueRow(row repository.PickupWorkflow, loc *time.Location, mailEnabl
 		Version: row.Version, Event: newPickupEventKey(), Declined: row.DeclineReason,
 		EstimateAt: date(row.EstimateAt),
 		ID:         row.OrderID, InvoiceID: row.InvoiceID, TaskID: row.TaskID, Code: domain.Order{Number: row.Number}.Code(),
-		Customer: row.Customer, Stage: row.Stage, Details: row.Details, CheckoutEmail: row.CheckoutEmail, Due: render.USD(row.Due), Outstanding: row.Due > 0,
+		Customer: row.Customer, Stage: row.Stage, Details: row.Details, CheckoutEmail: row.CheckoutEmail, Due: money.Format(row.Due), Outstanding: row.Due > 0,
 		DueCents:    int64(math.Round(row.Due * 100)),
 		PreparingAt: date(row.PreparingAt), ReadyAt: date(row.ReadyAt), CollectedAt: date(row.CollectedAt),
 		CanNotify: row.Stage == "ready" && row.CanNotify && mailEnabled,
 		CanResend: row.FailedMail > 0 && mailEnabled,
 	}
 	if row.UnpaidCents != nil {
-		item.UnpaidHandoff = render.USD(float64(*row.UnpaidCents) / 100)
+		item.UnpaidHandoff = money.Cents(int64(*row.UnpaidCents))
 	}
 	switch row.Stage {
 	case "new":
@@ -261,6 +264,11 @@ func (h *PickupQueueHandler) transition(w http.ResponseWriter, r *http.Request, 
 		pa.ReversePayments = true
 		pa.BusinessDay = time.Now().In(config.BusinessLocation(r.Context(), h.loc))
 	}
+	if pa.Action == "collect" && pa.AllowUnpaid {
+		// An uninvoiced order is invoiced as it is handed over (#1108).
+		pa.BusinessDay = time.Now().In(config.BusinessLocation(r.Context(), h.loc))
+		pa.InvoiceDueDays = services.InvoiceTermsDays
+	}
 	res, err := h.repo.Transition(r.Context(), account.Workspace.ID, id, pa)
 	switch {
 	case err == nil && res.Replayed:
@@ -283,6 +291,8 @@ func (h *PickupQueueHandler) transition(w http.ResponseWriter, r *http.Request, 
 		h.redirect(w, r, id, "noreverse")
 	case errors.Is(err, repository.ErrOrderInvoiced):
 		h.redirect(w, r, id, "invoiced")
+	case errors.Is(err, repository.ErrPeriodClosed):
+		h.redirect(w, r, id, "booksclosed")
 	default:
 		log.Printf("pickup transition order=%d action=%s: %v", id, action, err)
 		http.Error(w, "The pickup could not be updated.", http.StatusServiceUnavailable)
