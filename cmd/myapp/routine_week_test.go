@@ -153,7 +153,7 @@ func TestNightCover(t *testing.T) {
 		list  []sh
 		want  []string
 	}{
-		{"together", "06:00, 14:00, 22:00", []sh{{a, 23, 22, 8}, {b, 23, 22, 8}, {a, 24, 22, 8}, {b, 24, 22, 8}}, []string{"Enough people are on the schedule for each night checked. Checked 2 nights, the last starting Thursday, December 24"}},
+		{"together", "06:00, 14:00, 22:00", []sh{{a, 23, 22, 8}, {b, 23, 22, 8}, {a, 24, 22, 8}, {b, 24, 22, 8}}, []string{"Enough people are on the schedule for each night checked. Checked 2 nights, 10:00 PM to 6:00 AM, the last starting Thursday, December 24"}},
 		{"half each", "06:00, 14:00, 22:00", []sh{{a, 24, 22, 4}, {b, 24, 26, 4}}, []string{"Thursday, December 24, 10:00 PM to 6:00 AM: one person"}},
 		{"alone after 2", "06:00, 14:00, 22:00", []sh{{a, 24, 22, 8}, {b, 24, 22, 4}}, []string{"Friday, December 25, 2:00 AM to 6:00 AM: one person"}},
 		{"long nights", "06:00, 18:00", []sh{{a, 24, 18, 12}, {b, 24, 18, 6}}, []string{"Friday, December 25, 12:00 AM to 6:00 AM: one person"}},
@@ -167,8 +167,11 @@ func TestNightCover(t *testing.T) {
 		{"ninth night", "06:00, 14:00, 22:00", []sh{{a, 31, 22, 8}}, []string{"Thursday, December 31, 10:00 PM to 6:00 AM: one person"}},
 		{"shifts from midnight", "00:00, 08:00, 16:00", []sh{{a, 23, 16, 8}, {a, 24, 0, 8}, {b, 24, 0, 8}}, []string{"Wednesday, December 23, 10:00 PM to 12:00 AM: one person"}},
 		{"shifts from 3", "03:00, 11:00, 19:00", []sh{{a, 23, 19, 8}, {a, 24, 3, 8}, {b, 24, 3, 8}}, []string{"Wednesday, December 23, 10:00 PM to 3:00 AM: one person"}},
+		{"a long night shift", "09:00, 21:00", []sh{{a, 23, 21, 12}, {b, 23, 21, 9}}, []string{"Thursday, December 24, 6:00 AM to 8:00 AM: one person"}},
+		{"midnight store, whole", "00:00, 08:00, 16:00", []sh{{a, 23, 16, 8}, {b, 23, 16, 8}, {a, 24, 0, 8}, {b, 24, 0, 8}}, []string{"Enough people are on the schedule for each night checked. Checked 1 night, 10:00 PM to 8:00 AM"}},
+		{"two shifts", "06:00, 14:00", []sh{{a, 23, 14, 16}, {b, 23, 18, 12}}, []string{"Enough people are on the schedule for each night checked. Checked 1 night, 6:00 PM to 6:00 AM"}},
 		{"two gaps", "06:00, 14:00, 22:00", []sh{{a, 23, 22, 6}, {b, 23, 23, 5}, {a, 23, 29, 1}, {b, 23, 29, 1}}, []string{"Thursday, December 24, 4:00 AM to 5:00 AM: nobody, and too few at other times that night"}},
-		{"nothing published", "06:00, 14:00, 22:00", nil, []string{"There is no published schedule"}},
+		{"nothing published", "06:00, 14:00, 22:00", nil, []string{"Nothing is published on the schedule"}},
 	} {
 		s.exec(`DELETE FROM shifts`)
 		s.post(s.owner, "/routines/settings", url.Values{"shifts": {c.times}, "open": {"10:00"}, "close": {"22:00"}})
@@ -188,6 +191,12 @@ func TestNightCover(t *testing.T) {
 				t.Errorf("%s: the Routines page is silent", c.name)
 			}
 		}
+	}
+	// Closed at night, but somebody is scheduled.
+	s.post(s.owner, "/routines/site", url.Values{"place": {"us-la"}, "night": {"night_closed"}, "has": {"fuel"}})
+	s.exec(`INSERT INTO shifts (workspace_id, staff_id, starts_at, ends_at, published_at) VALUES ($1, $2, '2026-12-26 04:00Z', '2026-12-26 12:00Z', now())`, ws, a)
+	if p := words(s.get(s.owner, "/routines/workload")); !strings.Contains(p, "someone at 3 AM on Saturday, December 26") {
+		t.Errorf("closed at night: %.700s", p)
 	}
 	// Before the owner says who works at night, the page asks.
 	if p := words(s.get(s.stranger, "/routines/workload")); !strings.Contains(p, "Say who works at night") {

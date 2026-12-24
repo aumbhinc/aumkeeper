@@ -212,11 +212,15 @@ type NightGap struct {
 
 // NightCover is what the published schedule says about the nights ahead.
 type NightCover struct {
-	Unknown bool       // the owner hasn't said who works at night
-	Closed  bool       // nobody works at night
-	Nights  int        // nights checked, from start to end; 0: nothing to check
-	Last    time.Time  // the evening the last one starts
-	Gaps    []NightGap // the thinnest stretch of each night, soonest first
+	Unknown bool // the owner hasn't said who works at night
+	Closed  bool // nobody works at night
+	// Someone is a night with somebody at 3 in the morning although the
+	// owner said nobody works then, or zero.
+	Someone  time.Time
+	From, To time.Time  // the hours a night was checked, for display
+	Nights   int        // nights checked, from start to end; 0: nothing to check
+	Last     time.Time  // the evening the last one starts
+	Gaps     []NightGap // the thinnest stretch of each night, soonest first
 }
 
 // NightCover checks the nights from now on, minute by minute, against how
@@ -231,8 +235,9 @@ func (s *RoutineService) NightCover(ctx context.Context, acct domain.Account, se
 	need := map[string]int{"night_one": 1, "night_two": 2}[site.Night()]
 	if need == 0 {
 		out.Closed = site.Night() == "night_closed"
-		out.Unknown = !out.Closed
-		return out, nil
+		if out.Unknown = !out.Closed; out.Unknown {
+			return out, nil
+		}
 	}
 	loc, now := config.BusinessLocation(ctx, s.loc), s.now()
 	today := config.BusinessDate(now, loc)
@@ -241,7 +246,19 @@ func (s *RoutineService) NightCover(ctx context.Context, acct domain.Account, se
 	if err != nil {
 		return out, err
 	}
+	if out.Closed {
+		for d := range days {
+			at := time.Date(today.Year(), today.Month(), today.Day()+d, 3, 0, 0, 0, loc)
+			if at.After(now) && slices.ContainsFunc(list, func(x repository.ScheduledShift) bool { return !x.Start.After(at) && x.End.After(at) }) {
+				out.Someone = at
+				break
+			}
+		}
+		return out, nil
+	}
 	start, end := nightHours(set)
+	clock := func(m int) time.Time { return time.Date(2027, 1, 5, 0, m, 0, 0, time.UTC) }
+	out.From, out.To = clock(start), clock(end)
 	for d := -1; d < days; d++ {
 		at := func(m int) time.Time {
 			return time.Date(today.Year(), today.Month(), today.Day()+d+1, 0, m, 0, 0, loc)
@@ -253,7 +270,8 @@ func (s *RoutineService) NightCover(ctx context.Context, acct domain.Account, se
 		// Left out only when nothing at all is published from that day on.
 		day := time.Date(today.Year(), today.Month(), today.Day()+d, 0, 0, 0, 0, loc)
 		planned := slices.ContainsFunc(list, func(x repository.ScheduledShift) bool {
-			return !x.Start.Before(day) || x.End.After(from)
+			// One that starts before 4:00 belongs to the night before.
+			return !x.Start.Before(day.Add(4*time.Hour)) || x.End.After(from)
 		})
 		if !to.After(from) || !planned {
 			continue
@@ -267,16 +285,16 @@ func (s *RoutineService) NightCover(ctx context.Context, acct domain.Account, se
 }
 
 // nightHours are the minutes from midnight between which a night runs: at
-// least 22:00 to 06:00, and the evening or early morning of the shift that
-// covers it.
+// least 22:00 to 06:00, and more of the shift that covers it, from 18:00 at
+// the earliest to 08:00 at the latest.
 func nightHours(set routines.Settings) (from, to int) {
 	w := routines.NightWindow(set)
 	from, to = -2*60, 6*60
 	if w.From >= 12*60 {
-		from = min(from, w.From-24*60)
+		from = min(from, max(w.From, 18*60)-24*60)
 	}
-	if w.To <= 8*60 {
-		to = max(to, w.To)
+	if w.To <= 12*60 && (w.From >= 12*60 || w.From < 3*60) {
+		to = max(to, min(w.To, 8*60))
 	}
 	return from, to
 }

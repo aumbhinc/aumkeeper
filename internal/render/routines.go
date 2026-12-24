@@ -108,6 +108,8 @@ type NightCheck struct {
 	None    bool // nothing published
 	Nights  int  // how many it checked
 	Last    string
+	Hours   string
+	Someone string   // a night with somebody, though the owner said nobody works
 	Gaps    []string // too few people, one line a night
 }
 
