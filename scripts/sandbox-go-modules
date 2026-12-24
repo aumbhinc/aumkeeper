@@ -1,0 +1,322 @@
+#!/usr/bin/env python3
+"""sandbox-go-modules: build AumKeeper where proxy.golang.org is blocked.
+
+Some agent sandboxes can reach GitHub but not proxy.golang.org, so the go
+command cannot download the modules in go.sum. This script fetches each
+module version's source from the GitHub repository it is published from,
+packs it with Go's own module-zip code (golang.org/x/mod/zip, itself
+fetched from github.com/golang/mod), and writes a folder the go command
+can use as GOPROXY.
+
+It is safe to trust the result for everything in go.sum: the go command
+checks each .mod and .zip against it, so a wrong or changed archive is
+refused, never used. A module that is NOT in go.sum would be accepted
+unchecked, which is why GOSUMDB=off must never be used to add a dependency.
+The mirror holds only what go.sum names, so `go mod tidy`, `go get` and
+`go mod download all` do not work with it.
+
+    scripts/sandbox-go-modules            # build the mirror (about 5 minutes)
+    scripts/sandbox-go-modules --apply    # also run the `go env -w` lines
+
+Not covered: tools that are not in go.sum (govulncheck, staticcheck). Those
+gates stay with CI. See docs/development.md, "Building in an agent sandbox".
+"""
+import argparse
+import json
+import os
+import re
+import shutil
+import subprocess
+import sys
+import tarfile
+import urllib.request
+
+XMOD_TAG = "v0.20.0"  # github.com/golang/mod, the source of golang.org/x/mod
+
+MKZIP_GO = r'''// mkzip MODPATH VERSION DIR OUT.zip writes a Go module zip for the module
+// rooted at DIR, in the layout the go command expects.
+package main
+
+import (
+	"fmt"
+	"os"
+
+	"golang.org/x/mod/module"
+	"golang.org/x/mod/zip"
+)
+
+func main() {
+	if len(os.Args) != 5 {
+		fmt.Fprintln(os.Stderr, "usage: mkzip MODPATH VERSION DIR OUT.zip")
+		os.Exit(2)
+	}
+	f, err := os.Create(os.Args[4])
+	if err != nil {
+		fmt.Fprintln(os.Stderr, err)
+		os.Exit(1)
+	}
+	defer f.Close()
+	m := module.Version{Path: os.Args[1], Version: os.Args[2]}
+	if err := zip.CreateFromDir(f, m, os.Args[3]); err != nil {
+		fmt.Fprintln(os.Stderr, err)
+		os.Exit(1)
+	}
+}
+'''
+
+GO_SUM = PROXY = WORK = MKZIP = ""
+
+# What a module path and a version may look like. Anything else in go.sum is
+# skipped, so a path such as "a/../../b" can never write outside the mirror.
+SAFE_PATH = re.compile(r"^[A-Za-z0-9._~-]+(/[A-Za-z0-9._~-]+)*$")
+SAFE_VERSION = re.compile(r"^v[0-9][A-Za-z0-9.+-]*$")
+
+# module path prefix -> (github owner/repo, subdirectory prefix inside it)
+HOSTS = [
+    ("golang.org/x/", lambda rest: ("golang/" + rest.split("/")[0], "/".join(rest.split("/")[1:]))),
+    ("go.opentelemetry.io/otel", lambda rest: ("open-telemetry/opentelemetry-go", rest.lstrip("/"))),
+    ("go.opentelemetry.io/auto", lambda rest: ("open-telemetry/opentelemetry-go-instrumentation", rest.lstrip("/"))),
+    ("go.opentelemetry.io/contrib", lambda rest: ("open-telemetry/opentelemetry-go-contrib", rest.lstrip("/"))),
+    ("google.golang.org/protobuf", lambda rest: ("protocolbuffers/protobuf-go", rest.lstrip("/"))),
+    ("google.golang.org/grpc", lambda rest: ("grpc/grpc-go", rest.lstrip("/"))),
+    ("google.golang.org/genproto", lambda rest: ("googleapis/go-genproto", rest.lstrip("/"))),
+    ("google.golang.org/api", lambda rest: ("googleapis/google-api-go-client", rest.lstrip("/"))),
+    ("cloud.google.com/go", lambda rest: ("googleapis/google-cloud-go", rest.lstrip("/"))),
+    ("go.opencensus.io", lambda rest: ("census-instrumentation/opencensus-go", rest.lstrip("/"))),
+    ("go.yaml.in/yaml", lambda rest: ("yaml/go-yaml", "")),
+    ("gopkg.in/yaml.", lambda rest: ("go-yaml/yaml", "")),
+    ("gopkg.in/check.", lambda rest: ("go-check/check", "")),
+    ("pgregory.net/rapid", lambda rest: ("flyingmutant/rapid", "")),
+]
+
+
+def locate(mod):
+    """module path -> (owner/repo, subdir, major suffix or '')."""
+    if mod.startswith("github.com/"):
+        parts = mod.split("/")
+        repo = "/".join(parts[1:3])
+        sub = "/".join(parts[3:])
+    else:
+        for prefix, fn in HOSTS:
+            if mod.startswith(prefix):
+                repo, sub = fn(mod[len(prefix):])
+                break
+        else:
+            raise KeyError("no GitHub mapping for " + mod)
+    major = ""
+    m = re.search(r"(^|/)(v[0-9]+)$", sub)
+    if m:
+        major = m.group(2)
+    return repo, sub, major
+
+
+def escape(path):
+    return re.sub(r"[A-Z]", lambda m: "!" + m.group(0).lower(), path)
+
+
+def fetch(repo, ref):
+    """Download and unpack owner/repo at ref; returns the unpacked root."""
+    key = re.sub(r"[^A-Za-z0-9._-]", "_", repo + "@" + ref)
+    dest = os.path.join(WORK, key)
+    if os.path.isdir(dest):
+        return os.path.join(dest, os.listdir(dest)[0])
+    url = "https://codeload.github.com/%s/tar.gz/%s" % (repo, ref)
+    tmp = dest + ".tgz"
+    try:
+        with urllib.request.urlopen(url, timeout=120) as r, open(tmp, "wb") as f:
+            shutil.copyfileobj(r, f)
+    except Exception as e:  # noqa: BLE001
+        if os.path.exists(tmp):
+            os.remove(tmp)
+        raise RuntimeError("%s: %s" % (url, e))
+    os.makedirs(dest + ".part", exist_ok=True)
+    with tarfile.open(tmp) as t:
+        unpack(t, dest + ".part")
+    os.remove(tmp)
+    os.rename(dest + ".part", dest)
+    return os.path.join(dest, os.listdir(dest)[0])
+
+
+def refs_for(sub_candidates, version):
+    v = version.replace("+incompatible", "")
+    m = re.match(r"^v[0-9]+\.[0-9]+\.[0-9]+-(?:[0-9A-Za-z.]+\.)?(?:0\.)?[0-9]{14}-([0-9a-f]{12})$", v)
+    if m:
+        return [m.group(1)]
+    out = []
+    for sub in sub_candidates:
+        out.append("refs/tags/" + (sub + "/" if sub else "") + v)
+    return out
+
+
+def module_root(root, mod, sub, major):
+    """Find the directory inside the unpacked repo that is this module."""
+    cands = [sub]
+    if major:
+        stripped = sub[: -len(major)].rstrip("/")
+        cands.append(stripped)
+    for c in cands:
+        d = os.path.join(root, c) if c else root
+        gm = os.path.join(d, "go.mod")
+        if os.path.isfile(gm):
+            with open(gm) as f:
+                txt = f.read()
+            m = re.search(r"^\s*module\s+\"?([^\s\"]+)", txt, re.M)
+            if m and m.group(1) == mod:
+                return d, True
+    # no go.mod naming this module: a pre-modules repository
+    d = os.path.join(root, cands[-1]) if cands[-1] else root
+    return d, False
+
+
+def build():
+    need = {}
+    with open(GO_SUM) as f:
+        for line in f:
+            p = line.split()
+            if len(p) != 3:
+                continue
+            mod, ver = p[0], p[1]
+            zipped = not ver.endswith("/go.mod")
+            ver = ver.replace("/go.mod", "")
+            if not SAFE_PATH.match(mod) or ".." in mod.split("/") or not SAFE_VERSION.match(ver):
+                print("SKIP unsafe go.sum entry: %r %r" % (mod, ver), flush=True)
+                continue
+            need[(mod, ver)] = need.get((mod, ver), False) or zipped
+    ok = fail = 0
+    for (mod, ver), zipped in sorted(need.items()):
+        vdir = os.path.join(PROXY, escape(mod), "@v")
+        if os.path.exists(os.path.join(vdir, ver + (".zip" if zipped else ".mod"))):
+            ok += 1
+            continue
+        try:
+            repo, sub, major = locate(mod)
+            subs = [sub]
+            if major:
+                subs.append(sub[: -len(major)].rstrip("/"))
+            root = None
+            err = None
+            for ref in refs_for(subs, ver):
+                try:
+                    root = fetch(repo, ref)
+                    break
+                except RuntimeError as e:
+                    err = e
+            if root is None:
+                raise err
+            d, has_mod = module_root(root, mod, sub, major)
+            os.makedirs(vdir, exist_ok=True)
+            with open(os.path.join(vdir, ver + ".info"), "w") as f:
+                json.dump({"Version": ver}, f)
+            modfile = os.path.join(vdir, ver + ".mod")
+            if has_mod:
+                shutil.copyfile(os.path.join(d, "go.mod"), modfile + ".tmp")
+            else:
+                with open(modfile + ".tmp", "w") as f:
+                    f.write("module %s\n" % mod)
+            if not zipped:
+                os.rename(modfile + ".tmp", modfile)  # last step: marks this entry done
+            if zipped:
+                # a nested module without its own LICENSE gets the repository's
+                if d != root and not os.path.exists(os.path.join(d, "LICENSE")) \
+                        and os.path.exists(os.path.join(root, "LICENSE")):
+                    shutil.copyfile(os.path.join(root, "LICENSE"), os.path.join(d, "LICENSE"))
+                out = os.path.join(vdir, ver + ".zip")
+                r = subprocess.run([MKZIP, mod, ver, d, out + ".tmp"], capture_output=True, text=True)
+                if r.returncode != 0:
+                    raise RuntimeError("mkzip: " + r.stderr.strip()[:300])
+                os.rename(modfile + ".tmp", modfile)
+                os.rename(out + ".tmp", out)  # last step: marks this entry done
+            ok += 1
+        except Exception as e:  # noqa: BLE001
+            fail += 1
+            print("FAIL %s %s: %s" % (mod, ver, str(e)[:200]), flush=True)
+    print("done: %d ok, %d failed" % (ok, fail))
+    return fail
+
+
+
+def unpack(t, dest):
+    """Extract a GitHub source archive, refusing paths outside dest."""
+    try:
+        t.extractall(dest, filter="data")
+    except TypeError:  # Python before 3.12 has no extraction filters
+        root = os.path.realpath(dest)
+        for m in t.getmembers():
+            target = os.path.realpath(os.path.join(dest, m.name))
+            if not (target == root or target.startswith(root + os.sep)) or m.islnk() or m.issym():
+                continue
+            t.extract(m, dest)
+
+
+def make_mkzip(base):
+    """Build the zip tool from github.com/golang/mod; returns its path."""
+    tool = os.path.join(base, "mkzip")
+    if os.path.exists(tool):
+        return tool
+    xmod = os.path.join(base, "xmod")
+    if not os.path.isdir(xmod):
+        url = "https://codeload.github.com/golang/mod/tar.gz/refs/tags/" + XMOD_TAG
+        tmp = xmod + ".tgz"
+        with urllib.request.urlopen(url, timeout=120) as r, open(tmp, "wb") as f:
+            shutil.copyfileobj(r, f)
+            shutil.rmtree(xmod + ".part", ignore_errors=True)
+        os.makedirs(xmod + ".part")
+        with tarfile.open(tmp) as t:
+            unpack(t, xmod + ".part")
+        os.remove(tmp)
+        inner = os.path.join(xmod + ".part", os.listdir(xmod + ".part")[0])
+        # x/mod names x/tools for its own tests only; the zip package needs nothing else.
+        gm = os.path.join(inner, "go.mod")
+        with open(gm) as f:
+            lines = [ln for ln in f if "golang.org/x/tools" not in ln]
+        with open(gm, "w") as f:
+            f.writelines(lines)
+        os.rename(inner, xmod)
+        shutil.rmtree(xmod + ".part")
+    src = os.path.join(base, "mkzip-src")
+    os.makedirs(src, exist_ok=True)
+    with open(os.path.join(src, "main.go"), "w") as f:
+        f.write(MKZIP_GO)
+    with open(os.path.join(src, "go.mod"), "w") as f:
+        f.write("module mkzip\n\ngo 1.22\n\nrequire golang.org/x/mod v0.20.0\n\nreplace golang.org/x/mod => ../xmod\n")
+    env = dict(os.environ, GOFLAGS="-mod=mod", GOPROXY="off", GOSUMDB="off", GOTOOLCHAIN="local")
+    r = subprocess.run(["go", "build", "-o", tool, "."], cwd=src, env=env, capture_output=True, text=True)
+    if r.returncode != 0:
+        sys.exit("could not build the zip tool:\n" + r.stderr)
+    return tool
+
+
+def main():
+    global GO_SUM, PROXY, WORK, MKZIP
+    ap = argparse.ArgumentParser(description=__doc__.split("\n")[0])
+    ap.add_argument("--go-sum", default="go.sum", help="path to go.sum (default: ./go.sum)")
+    ap.add_argument("--dir", default=os.path.expanduser("~/.cache/aumkeeper-gomod"),
+                    help="where to keep the mirror (default: ~/.cache/aumkeeper-gomod)")
+    ap.add_argument("--apply", action="store_true", help="run `go env -w` so the go command uses the mirror")
+    a = ap.parse_args()
+    if not os.path.isfile(a.go_sum):
+        sys.exit("no go.sum at %s: run this from the repository root" % a.go_sum)
+    base = os.path.abspath(a.dir)
+    GO_SUM, PROXY, WORK = a.go_sum, os.path.join(base, "proxy"), os.path.join(base, "work")
+    os.makedirs(PROXY, exist_ok=True)
+    os.makedirs(WORK, exist_ok=True)
+    MKZIP = make_mkzip(base)
+    failed = build()
+    setting = ["go", "env", "-w", "GOPROXY=file://" + PROXY, "GOSUMDB=off"]
+    if a.apply:
+        subprocess.run(setting, check=True)
+        got = subprocess.run(["go", "env", "GOPROXY"], capture_output=True, text=True).stdout.strip()
+        if got != "file://" + PROXY:
+            sys.exit("go env -w ran, but go still uses GOPROXY=%s: a GOPROXY environment "
+                     "variable overrides it. Unset it, or export GOPROXY=file://%s" % (got, PROXY))
+        print("go now reads modules from", PROXY)
+    else:
+        print("to use it:  " + " ".join(setting))
+    print("go checks every module in go.sum against it. Undo with:  go env -u GOPROXY GOSUMDB")
+    print("(this is go's per-user setting; -u goes back to go's defaults, not to an earlier -w)")
+    if failed:
+        sys.exit("%d module(s) could not be fetched; the build may still work if they are not needed" % failed)
+
+
+if __name__ == "__main__":
+    main()
