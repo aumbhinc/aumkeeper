@@ -146,7 +146,7 @@ func TestRoutineResults(t *testing.T) {
 	// The set was approved again: the weeks before already had routines.
 	s.exec(`INSERT INTO routine_rounds (workspace_id, routine_id, title, category, department, role, priority, steps, proof, approval, basis, occurs_at, due_at, status)
 		SELECT $1, (SELECT min(id) FROM routines WHERE workspace_id = $1), 'Old', 'store', 'store', 'Cashier', 'medium', '[]', '[]', false, 'advice', t, t, 'missed'
-		FROM (SELECT '2026-12-05 12:00Z'::timestamptz + n * interval '1 minute' AS t FROM generate_series(1, 100) n) x`, ws)
+		FROM (SELECT '2026-12-05 12:00Z'::timestamptz + n * interval '1 minute' AS t FROM generate_series(1, 1) n) x`, ws)
 	if q := words(s.get(s.owner, "/routines/results")); !strings.Contains(q, "Routines already ran in the weeks before") || strings.Contains(q, "more Better") {
 		t.Errorf("a second approval looks like the start: %s", q)
 	}

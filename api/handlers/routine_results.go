@@ -98,7 +98,7 @@ func newToSales(b domain.ResultPeriod) bool {
 
 // ranBefore reports that routines already ran in the weeks before, as they
 // do when a set is removed and prepared again. Those weeks are no "before".
-func ranBefore(b domain.ResultPeriod) bool { return b.Rounds > b.Days }
+func ranBefore(b domain.ResultPeriod) bool { return b.Rounds > 0 }
 
 func yesNo(ok bool, yes, no string) string {
 	if ok {
