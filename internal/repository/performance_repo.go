@@ -345,7 +345,7 @@ func (r *performanceRepository) SaveReview(ctx context.Context, rv domain.TaskRe
 			completion, quality, timeliness, consistency, training, overall, comment,
 			reviewer_id, reviewer_name, kind, by_manager)
 		SELECT $1, t.id, t.staff_id,
-		       concat_ws(' ', s.first_name, NULLIF(s.middle_name, ''), s.last_name), s.job_role,
+		       concat_ws(' ', s.first_name, NULLIF(s.middle_name, ''), NULLIF(s.last_name, '')), s.job_role,
 		       t.title, t.kind, t.due_date, t.completed_at,
 		       CASE WHEN t.due_date IS NULL OR t.completed_at IS NULL THEN NULL
 		            ELSE (t.completed_at AT TIME ZONE $3)::date <= t.due_date END,
@@ -419,7 +419,7 @@ func (r *performanceRepository) SaveTeammateRating(ctx context.Context, rv domai
 			completion, quality, timeliness, consistency, training, overall, comment,
 			reviewer_id, reviewer_name, kind, by_manager, rated_on, reviewed_at)
 		SELECT $1, NULL, s.id,
-		       concat_ws(' ', s.first_name, NULLIF(s.middle_name, ''), s.last_name), s.job_role,
+		       concat_ws(' ', s.first_name, NULLIF(s.middle_name, ''), NULLIF(s.last_name, '')), s.job_role,
 		       '', 'work',
 		       $3, $4, $5, $6, $7, $8, $9, $10, $11, 'teammate', $12, $13::date, NOW()
 		FROM staff s

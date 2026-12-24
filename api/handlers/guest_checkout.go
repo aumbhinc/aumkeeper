@@ -26,6 +26,7 @@ func NewGuestCheckoutHandlerWithOrders(db repository.CommerceDB, submit bool, ke
 
 type guestCheckoutView struct {
 	Slug, StoreName string
+	Currency        string
 	Pickup          domain.PickupDetails
 	Lines           []cartLine
 	Subtotal, Tax   int64
@@ -117,7 +118,7 @@ func checkoutPage(w http.ResponseWriter, r *http.Request, db repository.Commerce
 		return guestCheckoutView{}, false
 	}
 	view := guestCheckoutView{
-		Slug: slug, StoreName: store.DisplayName, Pickup: store.PickupDetails(),
+		Slug: slug, StoreName: store.DisplayName, Currency: store.Currency, Pickup: store.PickupDetails(),
 		CanSubmit: submit && len(key) >= 32 && store.PickupLocationReady(),
 	}
 	for _, item := range items {

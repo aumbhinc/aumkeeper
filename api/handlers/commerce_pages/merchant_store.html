@@ -97,6 +97,36 @@
                 <label>Closes <input type="time" name="closes-{{ .Weekday }}" value="{{ .Closes }}"></label>
             </fieldset>
             {{ end }}
+            <div id="same-hours-row"><button type="button" class="commerce-button commerce-secondary" id="same-hours" hidden></button><p class="commerce-muted" id="same-hours-done" role="status"></p></div>
+            <script>
+            // One day's hours for every day (#1463). It only fills in the form:
+            // nothing changes until Save pickup hours.
+            (function () {
+                var button = document.getElementById("same-hours"), done = document.getElementById("same-hours-done");
+                var days = Array.prototype.map.call(button.form.querySelectorAll("fieldset"), function (f) {
+                    var times = f.querySelectorAll("input[type=time]");
+                    return { box: f, name: f.querySelector("legend").textContent, opens: times[0], closes: times[1] };
+                }).filter(function (d) { return d.opens && d.closes; });
+                function first() { return days.filter(function (d) { return d.opens.value && d.closes.value; })[0]; }
+                function same(d) { return days.every(function (o) { return o.opens.value === d.opens.value && o.closes.value === d.closes.value; }); }
+                function show() {
+                    var d = first();
+                    button.hidden = !d || same(d);
+                    if (!d) return;
+                    button.textContent = "Use " + d.name + "\u2019s hours every day";
+                    // Offered right under the day that was filled in.
+                    if (d.box.nextElementSibling !== button.parentNode) d.box.after(button.parentNode);
+                }
+                button.form.addEventListener("input", function () { done.textContent = ""; show(); });
+                button.addEventListener("click", function () {
+                    var d = first();
+                    days.forEach(function (o) { o.opens.value = d.opens.value; o.closes.value = d.closes.value; });
+                    show();
+                    done.textContent = "Every day now has " + d.name + "\u2019s hours. Clear any day you\u2019re closed, then save.";
+                });
+                show();
+            })();
+            </script>
             <label class="commerce-field">
                 <span>Prep time in minutes <span class="commerce-optional">(optional)</span></span>
                 <input type="number" name="prep" min="0" max="720" inputmode="numeric" value="{{ .PrepMinutes }}">
@@ -267,7 +297,7 @@ if (slug && preview) {
     });
 }
 </script>
-<script defer src="/static/js/ask-aum.js?v=6" data-mode="shop"></script></body>
+<script defer src="/static/js/ask-aum.js?v=020bd6fc" data-mode="shop"></script></body>
 </html>
 
 {{ define "launch_checklist" }}
@@ -289,7 +319,7 @@ if (slug && preview) {
     <div class="commerce-notice" role="status" data-price-warnings>
         <p><strong>Check these prices.</strong> They look wrong. Nothing has been changed; edit them if they're mistakes.</p>
         <ul>
-            {{ range .Warnings }}<li>{{ .Name }}: {{ money .PriceCents }} is {{ .Reason }}{{ if .CostCents }} (cost {{ money .CostCents }}){{ end }}. <a class="commerce-link" href="/online-store/products#product-{{ .ProductID }}">Check price</a></li>{{ end }}
+            {{ range .Warnings }}<li>{{ .Name }}: {{ money $.Currency .PriceCents }} is {{ .Reason }}{{ if .CostCents }} (cost {{ money $.Currency .CostCents }}){{ end }}. <a class="commerce-link" href="/online-store/products#product-{{ .ProductID }}">Check price</a></li>{{ end }}
         </ul>
     </div>
     {{ end }}

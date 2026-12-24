@@ -200,10 +200,11 @@ func (h *ScheduleHandler) show(w http.ResponseWriter, r *http.Request, start tim
 		}
 		v.DayList = append(v.DayList, list)
 	}
+	symbol := businessCurrency(r).Symbol
 	for _, row := range wk.Rows {
 		rv := render.ScheduleRowView{StaffID: row.StaffID, Name: row.Name, Hours: shiftHours(row.Hours) + "h", Overlap: row.Overlap}
 		if row.Cost > 0 && payAllowed(r) { // pay is for owners and admins only
-			rv.Cost = fmt.Sprintf("$%.0f", row.Cost)
+			rv.Cost = fmt.Sprintf("%s%.0f", symbol, row.Cost)
 		}
 		for i, cell := range row.Days {
 			for _, sh := range cell {
@@ -213,7 +214,7 @@ func (h *ScheduleHandler) show(w http.ResponseWriter, r *http.Request, start tim
 		v.Rows = append(v.Rows, rv)
 	}
 	v.Hours = shiftHours(wk.Hours)
-	v.Cost, v.ShowCost = fmt.Sprintf("$%.0f", wk.Cost), payAllowed(r) && wk.Cost > 0
+	v.Cost, v.ShowCost = fmt.Sprintf("%s%.0f", symbol, wk.Cost), payAllowed(r) && wk.Cost > 0
 	v.Drafts, v.Shifts = wk.Drafts, wk.Shifts
 	if v.CanEdit && !v.Unavailable {
 		h.coverage(r, v, start, loc)

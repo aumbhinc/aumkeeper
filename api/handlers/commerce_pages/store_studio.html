@@ -36,10 +36,51 @@
         </div>
     </section>
 
+    <section class="commerce-card commerce-stack" aria-labelledby="starting-look">
+        <h2 id="starting-look">Start from a look</h2>
+        <p class="commerce-muted">Sets the color, text size and page order in your draft. Your own words, menu, categories and pictures stay as they are.</p>
+        {{ range .Templates }}
+        <form method="post" action="/online-store/design" class="commerce-stack">
+            <input type="hidden" name="action" value="template">
+            <input type="hidden" name="template" value="{{ .Name }}">
+            <input type="hidden" name="revision" value="{{ $.Draft.Revision }}">
+            <p id="look-{{ .Name }}"><strong>{{ .Label }}</strong><br><span class="commerce-muted">{{ .About }}</span></p>
+            <div class="commerce-actions"><button class="commerce-button commerce-secondary" aria-describedby="look-{{ .Name }}" data-confirm="Use the look for {{ .Label }}? It replaces the color, text size and page order in your draft. Anything you typed on this page and haven't saved is lost. Customers see no change until you publish.">Use this look</button></div>
+        </form>
+        {{ end }}
+    </section>
+
     <form class="commerce-card commerce-stack" method="post" action="/online-store/design" aria-labelledby="design-form">
         <h2 id="design-form">Design</h2>
         <input type="hidden" name="action" value="save">
         <input type="hidden" name="revision" value="{{ .Draft.Revision }}">
+        <label class="commerce-field">
+            Layout
+            <select name="layout">
+                {{ range .Layouts }}<option value="{{ .Value }}"{{ if .Selected }} selected{{ end }}>{{ .Label }}</option>{{ end }}
+            </select>
+            <span class="commerce-muted">Gas station and kitchen puts pictures, food categories and products first and your details after. It uses its own page order.</span>
+        </label>
+        <fieldset class="commerce-stack">
+            <legend>For the gas station and kitchen layout</legend>
+            {{ if .Featured }}
+            <label class="commerce-field">
+                Featured category
+                <select name="featured">
+                    {{ range .Featured }}<option value="{{ .Value }}"{{ if .Selected }} selected{{ end }}>{{ .Label }}</option>{{ end }}
+                </select>
+            </label>
+            {{ end }}
+            <label class="commerce-field commerce-check">
+                <input type="checkbox" name="open_all_day" value="1"{{ if .Draft.Theme.OpenAllDay }} checked{{ end }}>
+                The store is open 24 hours
+            </label>
+            <span class="commerce-muted">Shown apart from your kitchen and pickup hours, which you set under Online store.</span>
+            <label class="commerce-field">
+                <span>About your store <span class="commerce-optional">(two short sentences)</span></span>
+                <textarea name="about" maxlength="200" rows="3">{{ .Draft.Theme.About }}</textarea>
+            </label>
+        </fieldset>
         <label class="commerce-field">
             Accent color
             <select name="accent">

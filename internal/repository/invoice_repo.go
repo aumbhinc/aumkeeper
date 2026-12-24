@@ -42,8 +42,10 @@ type InvoiceRepository interface {
 	Create(ctx context.Context, workspaceID, orderID int, issue, due time.Time) (domain.Invoice, error)
 
 	// List returns a workspace's most recent invoices (newest first) with
-	// their order, items and customer.
-	List(ctx context.Context, workspaceID, limit int) ([]domain.Invoice, error)
+	// their order, items and customer. Every unpaid invoice is listed
+	// whatever its age, on top of the newest limit, so money owed never
+	// drops off (#1485); include names invoices to list as well.
+	List(ctx context.Context, workspaceID, limit int, include ...int) ([]domain.Invoice, error)
 
 	// SetStatus moves an unpaid invoice to paid, recording a payment of
 	// its remaining balance on paidOn (method "other"), or to void, which
@@ -132,19 +134,21 @@ func issueInvoiceTx(ctx context.Context, tx pgx.Tx, workspaceID, orderID int, is
 	return inv, nil
 }
 
-func (r *invoiceRepository) List(ctx context.Context, workspaceID, limit int) ([]domain.Invoice, error) {
+func (r *invoiceRepository) List(ctx context.Context, workspaceID, limit int, include ...int) ([]domain.Invoice, error) {
 	rows, err := r.repos.DB.Query(ctx, `
 		SELECT i.id, i.workspace_id, i.number, i.order_id, i.issue_date, i.due_date,
 		       i.amount::float8, i.status, i.paid_on, i.created_at, i.updated_at, i.amount_paid::float8,
 		       o.number, o.order_date, o.notes, o.subtotal::float8, o.discount::float8, o.tax_rate::float8, o.tax::float8, o.total::float8,
 		       c.id, c.first_name, c.last_name, c.company, c.email, c.phone_number,
-		       c.street_address, c.city, c.state, c.zip_code
+		       c.street_address, c.city, c.state, c.zip_code, w.currency
 		FROM invoices i
+		JOIN workspaces w ON w.id = i.workspace_id
 		JOIN orders o ON o.id = i.order_id
 		JOIN customers c ON c.id = o.customer_id
 		WHERE i.workspace_id = $1
-		ORDER BY i.number DESC
-		LIMIT $2`, workspaceID, limit)
+		  AND (i.status = 'unpaid' OR i.id = ANY($3)
+		       OR i.id IN (SELECT id FROM invoices WHERE workspace_id = $1 ORDER BY number DESC LIMIT $2))
+		ORDER BY i.number DESC`, workspaceID, limit, include)
 	if err != nil {
 		return nil, fmt.Errorf("list invoices: %w", err)
 	}
@@ -159,7 +163,7 @@ func (r *invoiceRepository) List(ctx context.Context, workspaceID, limit int) ([
 			&inv.Amount, &inv.Status, &paidOn, &inv.CreatedAt, &inv.UpdatedAt, &inv.AmountPaid,
 			&inv.Order.Number, &inv.Order.OrderDate, &inv.Order.Notes, &inv.Order.Subtotal, &inv.Order.Discount, &inv.Order.TaxRate, &inv.Order.Tax, &inv.Order.Total,
 			&c.ID, &c.FirstName, &c.LastName, &c.Company, &c.Email, &c.PhoneNumber,
-			&c.Street, &c.City, &c.State, &c.ZipCode); err != nil {
+			&c.Street, &c.City, &c.State, &c.ZipCode, &inv.Currency); err != nil {
 			rows.Close()
 			return nil, fmt.Errorf("scan invoice: %w", err)
 		}

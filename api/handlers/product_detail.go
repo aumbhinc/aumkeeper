@@ -14,6 +14,7 @@ import (
 
 	"github.com/jackc/pgx/v5"
 
+	"aumkeeper/internal/currency"
 	"aumkeeper/internal/domain"
 	"aumkeeper/internal/render"
 	"aumkeeper/internal/repository"
@@ -38,7 +39,17 @@ import (
 // costNotePart matches the cost part of a delivery's stock note, as
 // receiptMovementNote writes it ("$26.88 per Case"). The optional tail
 // also matches a part cut off by the note's trailing "…".
-var costNotePart = regexp.MustCompile(`^\$[0-9][0-9,]*(\.[0-9]{0,2})?( (p(e(r( .*)?)?)?)?)?$`)
+var costNotePart = regexp.MustCompile(`^(` + currencySymbols() + `)[0-9][0-9,]*(\.[0-9]{0,2})?( (p(e(r( .*)?)?)?)?)?$`)
+
+// currencySymbols matches any registered currency's symbol, so a delivery's
+// cost is hidden whatever currency the business uses.
+func currencySymbols() string {
+	var out []string
+	for _, cur := range currency.All() {
+		out = append(out, regexp.QuoteMeta(cur.Symbol))
+	}
+	return strings.Join(out, "|")
+}
 
 // noteWithoutCost drops the cost part of a stock movement note and keeps
 // the rest, so staff who may not see cost still see packs, the reference
@@ -250,13 +261,14 @@ func (h *ProductsHandler) detail(w http.ResponseWriter, r *http.Request, id, sta
 		v.Reasons = append(v.Reasons, render.Choice{Key: rs.Key, Label: rs.Label, Selected: rs.Key == preselect})
 	}
 	const when = "Jan 2, 3:04 PM"
+	loc := businessLocation(r)
 	for _, m := range act.Movements {
 		note := m.Note
 		if !v.CanPrice {
 			note = noteWithoutCost(note)
 		}
 		row := render.MovementRow{
-			When: m.CreatedAt.Format(when), Balance: m.Balance, Reason: domain.StockReasonLabel(m.Reason),
+			When: m.CreatedAt.In(loc).Format(when), Balance: m.Balance, Reason: domain.StockReasonLabel(m.Reason),
 			Note: note, Who: m.UserEmail, OrderID: m.OrderID, OrderCode: m.OrderCode, In: m.Change > 0,
 		}
 		if m.Change > 0 {
@@ -270,7 +282,7 @@ func (h *ProductsHandler) detail(w http.ResponseWriter, r *http.Request, id, sta
 		if !v.CanPrice && isCostEvent(e.Summary) {
 			continue
 		}
-		v.Events = append(v.Events, render.EventRow{When: e.CreatedAt.Format(when), Summary: e.Summary, Who: e.UserEmail})
+		v.Events = append(v.Events, render.EventRow{When: e.CreatedAt.In(loc).Format(when), Summary: e.Summary, Who: e.UserEmail})
 	}
 	v.Sales = salesRows([]domain.ProductSales{act.Last30, act.Last90}, v.CanPrice)
 
