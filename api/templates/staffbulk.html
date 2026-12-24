@@ -29,6 +29,8 @@
 
   {{ with $v.Problem }}<div class="error-msg form-error" role="alert">{{ . }}</div>{{ end }}
 
+  {{ if $v.Removed }}<p class="field-hint" role="status">We removed a number that looked like a Social Security number. It was not saved. Please keep those out of this list.</p>{{ end }}
+
   {{ if $v.Checking }}
   <section class="card" aria-label="Your list">
     {{ if not $v.Done }}<p>{{ $v.Add }} to add · {{ $v.Skip }} skipped · {{ $v.Fix }} to fix</p>{{ end }}
@@ -38,6 +40,7 @@
       <li><strong>{{ with .Name }}{{ . }}{{ else }}No name{{ end }}</strong> · {{ .Label }}{{ if .Reason }} (line {{ .Line }}){{ end }}
         {{ with .Details }}<small>{{ . }}</small>{{ end }}
         {{ with .Reason }}<small>{{ . }}</small>{{ end }}
+        {{ range .Notes }}<small>{{ . }}</small>{{ end }}
       </li>
       {{ end }}
     </ul>

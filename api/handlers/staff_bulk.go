@@ -69,25 +69,23 @@ func (h *StaffBulkHandler) check(w http.ResponseWriter, r *http.Request) {
 		h.show(w, r, http.StatusBadRequest, render.StaffBulkView{Problem: "The list could not be read. Add up to 200 people at a time."})
 		return
 	}
-	if len(list) > 0 && strings.TrimSpace(r.PostFormValue("list")) != "" && strings.TrimSpace(r.PostFormValue("list")) != strings.TrimSpace(string(list)) {
+	if typed := strings.TrimSpace(r.PostFormValue("list")); len(list) > 0 && typed != "" && typed != strings.TrimSpace(string(list)) {
+		text, removed := services.StaffListShown([]byte(r.PostFormValue("list")))
 		h.show(w, r, http.StatusUnprocessableEntity, render.StaffBulkView{
 			Problem: "You typed a list and chose a file. Send one at a time: choose the file again after clearing the list, or check the list now.",
-			List:    r.PostFormValue("list"),
+			List:    text, Removed: removed,
 		})
 		return
 	}
-	// The page sends the list back as UTF-8, so convert it first: an Excel
-	// file's own bytes would come back as "Jos?".
-	if text, err := services.StaffListText(list); err == nil {
-		list = []byte(text)
-	}
 	plan, err := h.Service.PlanStaffList(r.Context(), workspaceID(r), list)
 	if err != nil {
-		h.fail(w, r, list, err)
+		h.fail(w, r, plan.Text, plan.Removed, err)
 		return
 	}
+	// Only plan.Text goes back to the page, never the list as sent: it can
+	// have Social Security numbers and pay in it.
 	v := render.StaffBulkView{
-		Checking: true, List: string(list), FormKey: newFormToken(),
+		Checking: true, List: plan.Text, Removed: plan.Removed, FormKey: newFormToken(),
 		Add: plan.Add, Skip: plan.Skip, Fix: plan.Fix, Rows: staffBulkRows(plan.Lines),
 		Headings: plan.Headings, Ignored: plan.Ignored,
 	}
@@ -102,7 +100,7 @@ func (h *StaffBulkHandler) commit(w http.ResponseWriter, r *http.Request) {
 	}
 	res, err := h.Service.AddStaffList(r.Context(), workspaceID(r), list, staffFormKey(r))
 	if err != nil {
-		h.fail(w, r, list, err)
+		h.fail(w, r, res.Text, res.Removed, err)
 		return
 	}
 	log.Printf("✅ Staff list: %d added, %d refused", res.Added, len(res.Failed))
@@ -114,27 +112,24 @@ func (h *StaffBulkHandler) commit(w http.ResponseWriter, r *http.Request) {
 		}
 		h.show(w, r, http.StatusOK, render.StaffBulkView{
 			Checking: true, Done: true, Problem: "These lines were not saved. Correct them below.", Added: res.Added,
-			Fix: len(res.Failed), Rows: staffBulkRows(res.Failed), List: strings.Join(left, "\n"),
+			Fix: len(res.Failed), Rows: staffBulkRows(res.Failed), List: strings.Join(left, "\n"), Removed: res.Removed,
 		})
 		return
 	}
 	http.Redirect(w, r, "/staffs?msg=list_added", http.StatusSeeOther)
 }
 
-// fail shows the list again, so nothing typed is lost.
-func (h *StaffBulkHandler) fail(w http.ResponseWriter, r *http.Request, list []byte, err error) {
+// fail shows the list again, so what was typed is not lost. text is the
+// service's own copy of it (StaffListPlan.Text).
+func (h *StaffBulkHandler) fail(w http.ResponseWriter, r *http.Request, text string, removed bool, err error) {
 	if errors.Is(err, services.ErrStaffList) {
-		v := render.StaffBulkView{Problem: err.Error()}
-		if len(list) <= services.MaxStaffListBytes {
-			v.List = strings.ToValidUTF8(string(list), "")
-		}
-		h.show(w, r, http.StatusUnprocessableEntity, v)
+		h.show(w, r, http.StatusUnprocessableEntity, render.StaffBulkView{Problem: err.Error(), List: text, Removed: removed})
 		return
 	}
 	log.Println("❌ staff list error:", err)
 	h.show(w, r, http.StatusInternalServerError, render.StaffBulkView{
 		Problem: "Something went wrong, and some people may not have been added. Check the list again: anyone already added is skipped.",
-		List:    string(list),
+		List:    text, Removed: removed,
 	})
 }
 
@@ -155,7 +150,7 @@ func staffBulkRows(lines []services.StaffLine) []render.StaffBulkRow {
 		}
 		out = append(out, render.StaffBulkRow{
 			Line: l.Line, Name: strings.Join(strings.Fields(l.Staff.FirstName+" "+l.Staff.MiddleName+" "+l.Staff.LastName), " "),
-			Details: strings.Join(details, " · "), Label: label[l.Outcome], Reason: l.Reason,
+			Details: strings.Join(details, " · "), Label: label[l.Outcome], Reason: l.Reason, Notes: l.Notes,
 		})
 	}
 	return out

@@ -5,8 +5,11 @@ package render
 type StaffBulkView struct {
 	Checking bool
 	Problem  string
-	// List is the text as sent, so the check adds exactly what it showed.
+	// List is the list to send back, so the check adds exactly what it
+	// showed. It has only the columns used and no Social Security numbers;
+	// Removed is set when one was taken out.
 	List    string
+	Removed bool
 	FormKey string
 	Rows    []StaffBulkRow
 	Add     int
@@ -29,4 +32,5 @@ type StaffBulkRow struct {
 	Details string // role, phone and email
 	Label   string // "Will add", "Skipped", "Fix this line"
 	Reason  string
+	Notes   []string // details left out
 }

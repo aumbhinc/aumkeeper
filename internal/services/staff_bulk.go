@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"regexp"
 	"slices"
 	"strings"
 	"unicode/utf8"
@@ -41,6 +42,9 @@ type StaffLine struct {
 	Staff   domain.Staff
 	Outcome string
 	Reason  string
+	// Notes are details that can't be used and are left out. They never
+	// stop the person being added.
+	Notes []string
 	// Text is the line again, to correct and send back.
 	Text string
 }
@@ -53,6 +57,12 @@ type StaffListPlan struct {
 	// the ones not used.
 	Headings bool
 	Ignored  []string
+	// Text is the list to send back to the owner, also when there is an
+	// error. It holds only the columns that are used and no number that
+	// looks like a Social Security number. Never send back the list itself.
+	Text string
+	// Removed is set when such a number was taken out.
+	Removed bool
 }
 
 // StaffListResult is what adding the list did.
@@ -61,6 +71,9 @@ type StaffListResult struct {
 	// Failed holds the lines that were not saved, with the reason. People
 	// already on the staff list are not among them.
 	Failed []StaffLine
+	// Text and Removed are as in StaffListPlan.
+	Text    string
+	Removed bool
 }
 
 // staffHeadings are the column names a spreadsheet's first row may use.
@@ -130,53 +143,77 @@ func staffListComma(text string) (comma rune, out string) {
 // parseStaffList reads one person per line. Without a heading row the name
 // comes first, and an email, a phone number and a job role may follow in
 // any order. With one, its columns are used and the others are reported.
+// Plan.Text is set with an error too.
 func parseStaffList(src []byte) (StaffListPlan, error) {
 	var plan StaffListPlan
 	text, err := StaffListText(src)
 	if err != nil {
 		return plan, err
 	}
+	comma, text := staffListComma(text)
 	for i, l := range strings.Split(text, "\n") {
 		if strings.Count(text, `"`)%2 == 1 && strings.Count(l, `"`)%2 == 1 {
-			return plan, staffListError(fmt.Sprintf("A quotation mark on line %d is never closed. Remove it and check again.", i+1))
+			return brokenStaffList(text, comma, fmt.Sprintf("A quotation mark on line %d is never closed. Remove it and check again.", i+1))
 		}
 	}
-	comma, text := staffListComma(text)
 	r := csv.NewReader(strings.NewReader(text))
 	r.Comma, r.FieldsPerRecord, r.LazyQuotes, r.TrimLeadingSpace = comma, -1, true, comma != '\t'
 
-	var cols []string // what each column holds, when there is a heading row
+	var (
+		cols    []string // what each column holds, when there is a heading row
+		kept    staffListWriter
+		tooMany bool
+	)
 	for start := true; ; {
 		rec, err := r.Read()
 		if errors.Is(err, io.EOF) {
 			break
 		}
 		if err != nil {
-			return plan, staffListError("The list could not be read. Put one person on each line.")
+			return brokenStaffList(text, comma, "The list could not be read. Put one person on each line.")
 		}
 		line, _ := r.FieldPos(0)
-		blank := true
 		for i := range rec {
 			// A spreadsheet cell can hold a line break.
-			rec[i] = strings.TrimSpace(strings.ReplaceAll(rec[i], "\n", " "))
-			blank = blank && rec[i] == ""
+			rec[i] = strings.TrimSpace(cellBreaks.Replace(rec[i]))
 		}
-		if blank {
+		if allBlank(rec) {
 			continue
 		}
 		if start {
 			start = false
 			if cols, plan.Ignored = staffColumns(rec); cols != nil {
 				plan.Headings = true
+				kept.write(line, usedCells(cols, rec))
 				continue
 			}
 		}
+		if cols != nil {
+			// From here on, the other columns are gone.
+			rec = usedCells(cols, rec)
+		}
+		gap := false
+		for i, v := range rec {
+			var found bool
+			if rec[i], found = dropSSN(v); found {
+				plan.Removed = true
+				gap = gap || i == 0 && rec[i] == ""
+			}
+		}
+		if allBlank(rec) {
+			continue
+		}
+		if cols == nil {
+			rec = nameFirst(rec, gap)
+		}
+		kept.write(line, rec)
 		if len(plan.Lines) == MaxStaffList {
-			return plan, staffListError("Add up to 200 people at a time.")
+			tooMany = true // read on, so the whole list can be sent back
+			continue
 		}
 		l := StaffLine{Line: line}
 		if cols != nil {
-			l.Staff = staffFromColumns(cols, rec)
+			l.Staff = staffFromColumns(usedCells(cols, cols), rec)
 			name := strings.Join(strings.Fields(l.Staff.FirstName+" "+l.Staff.MiddleName+" "+l.Staff.LastName), " ")
 			rec = []string{name, l.Staff.Role, l.Staff.PhoneNumber, l.Staff.Email}
 		} else if l.Staff, err = staffFromFields(rec); err != nil {
@@ -185,10 +222,174 @@ func parseStaffList(src []byte) (StaffListPlan, error) {
 		l.Text = staffLineText(rec)
 		plan.Lines = append(plan.Lines, l)
 	}
+	if plan.Text = text; plan.Headings || plan.Removed {
+		plan.Text = kept.String()
+	}
+	if tooMany {
+		return plan, staffListError("Add up to 200 people at a time.")
+	}
 	if len(plan.Lines) == 0 {
 		return plan, staffListError("Enter at least one name.")
 	}
 	return plan, nil
+}
+
+// brokenStaffList is the answer to a list that can't be split into cells.
+// Its lines are sent back to correct, unless a column may be one we don't
+// use: then there is no telling which cells to leave out.
+func brokenStaffList(text string, comma rune, problem string) (StaffListPlan, error) {
+	var plan StaffListPlan
+	lines, first := strings.Split(text, "\n"), true
+	for i, l := range lines {
+		cells := strings.Split(l, string(comma))
+		if first && strings.TrimSpace(l) != "" {
+			first = false
+			heads := strings.Split(strings.ReplaceAll(l, `"`, ""), string(comma))
+			for j := range heads {
+				heads[j] = strings.TrimSpace(heads[j])
+			}
+			if cols, _ := staffColumns(heads); slices.Contains(cols, "") {
+				return plan, staffListError(problem + " The list is not shown again because it has columns we don't use. Paste it or choose the file again.")
+			}
+		}
+		for j, c := range cells {
+			var found bool
+			if cells[j], found = dropSSN(c); found {
+				plan.Removed = true
+			}
+		}
+		lines[i] = strings.Join(cells, string(comma))
+	}
+	plan.Text = strings.Join(lines, "\n")
+	return plan, staffListError(problem)
+}
+
+// StaffListShown is a list as it may be sent back: see StaffListPlan.Text.
+func StaffListShown(src []byte) (text string, removed bool) {
+	plan, _ := parseStaffList(src)
+	return plan.Text, plan.Removed
+}
+
+// staffListWriter writes a list again, each person on the line they had, so
+// a line number means the same in both.
+type staffListWriter struct {
+	strings.Builder
+	line int // lines written
+}
+
+func (w *staffListWriter) write(line int, rec []string) {
+	first := w.Len() == 0
+	for ; w.line < line-1; w.line++ {
+		w.WriteByte('\n')
+	}
+	n := len(rec)
+	for n > 1 && rec[n-1] == "" {
+		n--
+	}
+	rec = slices.Clone(rec[:n])
+	if first && n == 1 {
+		// Without a comma on the first line, a semicolon is read as one.
+		if strings.Contains(rec[0], ";") {
+			rec = append(rec, "")
+		}
+	}
+	c := csv.NewWriter(w)
+	_ = c.Write(rec) // a strings.Builder never fails
+	c.Flush()
+	w.line++
+}
+
+var cellBreaks = strings.NewReplacer("\n", " ", "\t", " ")
+
+func allBlank(rec []string) bool {
+	return !slices.ContainsFunc(rec, func(v string) bool { return v != "" })
+}
+
+// usedCells are rec's cells in the columns that are used, "" when missing.
+func usedCells(cols, rec []string) []string {
+	var out []string
+	for i, c := range cols {
+		if c == "" {
+			continue
+		}
+		v := ""
+		if i < len(rec) {
+			v = rec[i]
+		}
+		out = append(out, v)
+	}
+	return out
+}
+
+// nameFirst puts the whole name first on a line with no headings: gap is
+// set when a number was taken out before it, and in "Sam King, Jr., Cook"
+// the name goes on after the comma.
+func nameFirst(rec []string, gap bool) []string {
+	for gap && rec[0] == "" {
+		rec = rec[1:]
+	}
+	if len(rec) > 1 && rec[0] != "" && nameSuffix(rec[1]) {
+		return append([]string{rec[0] + ", " + rec[1]}, rec[2:]...)
+	}
+	return rec
+}
+
+// ssnShape is a Social Security number as people write it, with dashes,
+// dots or spaces, also half hidden (XXX-XX-1234), or nine digits together.
+var (
+	ssnShape = regexp.MustCompile(`[0-9xX*•#]{3}(?: ?[-./_\x{2010}-\x{2015}\x{2212}] ?| )[0-9xX*•#]{2}(?: ?[-./_\x{2010}-\x{2015}\x{2212}] ?| )[0-9]{4}|[0-9]{9}`)
+	ssnLabel = regexp.MustCompile(`(?i)\b(?:ssn|ss|social security(?: number| no)?)\b[ .:#-]*`)
+)
+
+// dropSSN takes what looks like a Social Security number out of one cell.
+// They are never stored, shown or logged (founder rule), so it takes out
+// more rather than less: no US phone number has nine digits, and Excel
+// makes eight of a number that starts with 0.
+func dropSSN(cell string) (string, bool) {
+	if n := len(digits(cell)); (n == 9 && phoneLike(cell)) || (n == 8 && n == len(cell)) {
+		return "", true
+	}
+	s, found := strings.Join(strings.Fields(cell), " "), false
+	for from := 0; from < len(s); {
+		m := ssnShape.FindStringIndex(s[from:])
+		if m == nil {
+			break
+		}
+		a, b := from+m[0], from+m[1]
+		if a > 0 && isDigit(s[a-1]) || b < len(s) && isDigit(s[b]) {
+			_, n := utf8.DecodeRuneInString(s[a:])
+			from = a + n // part of a longer number, such as a phone
+			continue
+		}
+		// Inside an email address, the address goes too. Nine digits alone
+		// can be a whole mailbox name.
+		lo, hi := strings.LastIndexByte(s[:a], ' ')+1, len(s)
+		if i := strings.IndexByte(s[b:], ' '); i >= 0 {
+			hi = b + i
+		}
+		if strings.Contains(s[lo:hi], "@") {
+			if b-a == 9 {
+				from = b
+				continue
+			}
+			a, b = lo, hi
+		}
+		s, found, from = s[:a]+" "+s[b:], true, a
+	}
+	if !found {
+		return cell, false
+	}
+	s = strings.NewReplacer("( )", "", "()", "").Replace(ssnLabel.ReplaceAllString(s, ""))
+	return strings.Trim(strings.Join(strings.Fields(s), " "), " -:;,/#"), true
+}
+
+func isDigit(c byte) bool { return c >= '0' && c <= '9' }
+
+// phoneLike reports whether v holds only what a phone number may.
+func phoneLike(v string) bool {
+	return strings.ContainsAny(v, "0123456789") && !strings.ContainsFunc(v, func(r rune) bool {
+		return !strings.ContainsRune("0123456789 ()-.+", r)
+	})
 }
 
 func staffLineText(rec []string) string {
@@ -266,9 +467,7 @@ func staffFromFields(rec []string) (domain.Staff, error) {
 		case v == "":
 		case strings.Contains(v, "@"):
 			set(&s.Email, v, "email")
-		case strings.ContainsAny(v, "0123456789") && !strings.ContainsFunc(v, func(r rune) bool {
-			return !strings.ContainsRune("0123456789 ()-.+", r)
-		}):
+		case phoneLike(v):
 			set(&s.PhoneNumber, v, "phone number")
 		default:
 			set(&s.Role, v, "job role")
@@ -279,8 +478,21 @@ func staffFromFields(rec []string) (domain.Staff, error) {
 
 // splitName takes the last word as the last name: "Maria del Carmen Lopez"
 // is Maria del Carmen, Lopez. "Lopez, Maria" in one cell is the other way
-// round. One word is a first name.
+// round. One word is a first name. A suffix stays with the last name, so
+// "Sam King, Jr." is Sam, King, Jr.
 func splitName(v string) (first, last string) {
+	if i := strings.LastIndexAny(v, " ,"); i > 0 && nameSuffix(v[i+1:]) {
+		if name := strings.TrimRight(v[:i+1], " ,"); name != "" {
+			first, last = splitName(name)
+			if last == "" {
+				return first, v[i+1:]
+			}
+			if strings.Contains(v[len(name):], ",") {
+				last += ","
+			}
+			return first, last + " " + v[i+1:]
+		}
+	}
 	if l, f, ok := strings.Cut(v, ","); ok && strings.TrimSpace(l) != "" && strings.TrimSpace(f) != "" {
 		return strings.TrimSpace(f), strings.TrimSpace(l)
 	}
@@ -291,18 +503,50 @@ func splitName(v string) (first, last string) {
 	return strings.Join(w[:len(w)-1], " "), w[len(w)-1]
 }
 
-// PlanStaffList says what adding the list would do. It saves nothing.
+// nameSuffix reports whether v is a suffix to a name, not a name or a job.
+func nameSuffix(v string) bool {
+	switch strings.ToLower(strings.TrimSuffix(strings.TrimSpace(v), ".")) {
+	case "jr", "sr", "ii", "iii", "iv":
+		return true
+	}
+	return false
+}
+
+// leaveOut clears the details validateStaff refused, other than the name,
+// and says which. The values are not repeated: a number in the wrong place
+// can be private.
+func leaveOut(s *domain.Staff, errs StaffErrors) (notes []string) {
+	for _, d := range []struct {
+		field string
+		value *string
+		note  string
+	}{
+		{"role", &s.Role, "Job role left out: it is too long or has hidden characters."},
+		{"phoneNumber", &s.PhoneNumber, "Phone number left out: it needs 10 digits, such as 555-123-4567."},
+		{"email", &s.Email, "Email left out: it needs to look like name@example.com."},
+	} {
+		if _, bad := errs[d.field]; bad {
+			*d.value = ""
+			delete(errs, d.field)
+			notes = append(notes, d.note)
+		}
+	}
+	return notes
+}
+
+// PlanStaffList says what adding the list would do. It saves nothing. With
+// an error, the plan has only Text and Removed.
 func (s *StaffService) PlanStaffList(ctx context.Context, workspaceID int, src []byte) (StaffListPlan, error) {
 	if workspaceID <= 0 {
 		return StaffListPlan{}, ErrNoWorkspace
 	}
 	plan, err := parseStaffList(src)
 	if err != nil {
-		return StaffListPlan{}, err
+		return StaffListPlan{Text: plan.Text, Removed: plan.Removed}, err
 	}
 	current, err := s.repo.List(ctx, workspaceID)
 	if err != nil {
-		return StaffListPlan{}, err
+		return StaffListPlan{Text: plan.Text, Removed: plan.Removed}, err
 	}
 	names, emails := map[string]string{}, map[string]string{}
 	note := func(st domain.Staff, where string) {
@@ -320,7 +564,9 @@ func (s *StaffService) PlanStaffList(ctx context.Context, workspaceID int, src [
 		l.Staff.WorkspaceID = workspaceID
 		normalizeStaff(&l.Staff)
 		if l.Outcome == "" {
-			if errs := validateStaff(l.Staff); errs != nil {
+			errs := validateStaff(l.Staff)
+			l.Notes = leaveOut(&l.Staff, errs)
+			if len(errs) > 0 {
 				l.Outcome, l.Reason = StaffLineFix, errs.Error()
 			} else if where, ok := emails[l.Staff.Email]; ok && l.Staff.Email != "" {
 				l.Outcome, l.Reason = StaffLineSkip, "This email is "+where+"."
@@ -330,6 +576,9 @@ func (s *StaffService) PlanStaffList(ctx context.Context, workspaceID int, src [
 				l.Outcome = StaffLineAdd
 				note(l.Staff, fmt.Sprintf("already on line %d", l.Line))
 			}
+		}
+		if l.Outcome != StaffLineAdd {
+			l.Notes = nil
 		}
 		switch l.Outcome {
 		case StaffLineAdd:
@@ -352,10 +601,10 @@ func staffNameKey(s domain.Staff) string {
 // nobody twice and finishes a list that was cut off.
 func (s *StaffService) AddStaffList(ctx context.Context, workspaceID int, src []byte, key string) (StaffListResult, error) {
 	plan, err := s.PlanStaffList(ctx, workspaceID, src)
+	res := StaffListResult{Text: plan.Text, Removed: plan.Removed}
 	if err != nil {
-		return StaffListResult{}, err
+		return res, err
 	}
-	var res StaffListResult
 	for _, l := range plan.Lines {
 		if l.Outcome == StaffLineFix {
 			res.Failed = append(res.Failed, l)

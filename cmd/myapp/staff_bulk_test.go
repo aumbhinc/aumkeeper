@@ -65,10 +65,11 @@ func TestAddStaffList(t *testing.T) {
 		return n
 	}
 
-	const list = "Maria Lopez, Cook, 555-123-4567\r\nJose\r\n<b>Ana</b>, 12\r\n"
+	// Jose's phone number is left out; Ana's line has two people's numbers.
+	const list = "Maria Lopez, Cook, 555-123-4567\r\nJose, 12\r\n<b>Ana</b>, 555-123-4567, 555-123-4568\r\n"
 	rec := send(owner, "/staffs/import", list, "", "")
 	page := rec.Body.String()
-	for _, want := range []string{"2 to add", "1 to fix", "Add 2 people", "10-digit", "&lt;b&gt;Ana"} {
+	for _, want := range []string{"2 to add", "1 to fix", "Add 2 people", "Phone number left out", "more than one phone number", "&lt;b&gt;Ana"} {
 		if !strings.Contains(page, want) {
 			t.Errorf("check page missing %q", want)
 		}
@@ -85,9 +86,9 @@ func TestAddStaffList(t *testing.T) {
 	var wg sync.WaitGroup
 	for range 4 {
 		wg.Go(func() {
-			// Ana's line has a bad phone number, so the page says so.
+			// Ana's line has two phone numbers, so the page says so.
 			rec := send(owner, "/staffs/import/commit", list, key[1], "")
-			if body := rec.Body.String(); rec.Code != http.StatusOK || !strings.Contains(body, "not saved") || !strings.Contains(body, "10-digit") || strings.Contains(body, "Maria") {
+			if body := rec.Body.String(); rec.Code != http.StatusOK || !strings.Contains(body, "not saved") || !strings.Contains(body, "more than one phone number") || strings.Contains(body, "Maria") {
 				t.Errorf("commit: %d", rec.Code)
 			}
 		})
@@ -120,6 +121,43 @@ func TestAddStaffList(t *testing.T) {
 	var saved int
 	if err := pool.QueryRow(ctx, "SELECT count(*) FROM staff WHERE first_name = 'José' AND last_name = 'Núñez'").Scan(&saved); err != nil || saved != 1 {
 		t.Errorf("José Núñez saved %d times %v", saved, err)
+	}
+
+	// Social Security numbers and pay never come back, whatever happens to
+	// the list, and are never saved. These numbers are made up.
+	const private = "Name,SSN,Pay,Phone\nPat Roe,000-12-3456,19.25,12\nKim Poe,000123456,21.75,000 12 3456\n"
+	for name, c := range map[string]struct {
+		target, list, file string
+		code               int
+		want               string
+	}{
+		"check a file":      {"/staffs/import", "", private, http.StatusOK, "2 to add"},
+		"check a paste":     {"/staffs/import", private, "", http.StatusOK, "looked like a Social Security number"},
+		"no headings":       {"/staffs/import", "Pat Roe,000-12-3456\nKim Poe,000123456", "", http.StatusOK, "looked like a Social Security number"},
+		"typed and a file":  {"/staffs/import", private, "Name\nEva Diaz\n", http.StatusUnprocessableEntity, "Send one at a time"},
+		"never closed":      {"/staffs/import", "", private + "\"Lee,000-12-3456,19.25\n", http.StatusUnprocessableEntity, "never closed"},
+		"too many":          {"/staffs/import", private + strings.Repeat("Lee,000-12-3456,19.25\n", services.MaxStaffList), "", http.StatusUnprocessableEntity, "up to 200"},
+		"too many to add":   {"/staffs/import/commit", private + strings.Repeat("Lee,000-12-3456,19.25\n", services.MaxStaffList), "", http.StatusUnprocessableEntity, "up to 200"},
+		"a line to correct": {"/staffs/import/commit", "Mo,555-123-4567,555-123-4568,000-12-3456", "", http.StatusOK, "not saved"},
+	} {
+		rec := send(owner, c.target, c.list, key[1], c.file)
+		body := rec.Body.String()
+		if rec.Code != c.code || !strings.Contains(body, c.want) {
+			t.Errorf("%s: %d, want %d with %q", name, rec.Code, c.code, c.want)
+		}
+		for _, secret := range []string{"000-12", "000 12", "0001234", "12-3456", "19.25", "21.75"} {
+			if strings.Contains(body, secret) {
+				t.Errorf("%s: %q came back on the page", name, secret)
+			}
+		}
+	}
+	if loc := send(owner, "/staffs/import/commit", private, key[1], "").Header().Get("Location"); loc != "/staffs?msg=list_added" {
+		t.Errorf("add a list with private columns: %q", loc)
+	}
+	var clean int
+	if err := pool.QueryRow(ctx, `SELECT count(*) FROM staff WHERE first_name IN ('Pat', 'Kim') AND phone_number = ''
+		AND COALESCE(wage, 0) = 0 AND first_name || last_name || job_role || email NOT LIKE '%3456%'`).Scan(&clean); err != nil || clean < 2 {
+		t.Errorf("clean records = %d %v", clean, err)
 	}
 
 	if rec := send(owner, "/staffs/import", "Zoe", "", "Name\nEva Diaz\n"); rec.Code != http.StatusUnprocessableEntity || !strings.Contains(rec.Body.String(), "Zoe") {

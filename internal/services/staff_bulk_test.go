@@ -3,6 +3,7 @@ package services
 import (
 	"context"
 	"errors"
+	"fmt"
 	"strings"
 	"testing"
 
@@ -32,6 +33,8 @@ func TestParseStaffList(t *testing.T) {
 		"old Mac line ends":             {"Maria\rJose\r", []person{{"Maria", "", "", "", ""}, {"Jose", "", "", "", ""}}},
 		"Excel on Windows":              {"Jos\xe9 N\xfa\xf1ez, Cook\nPat O\x92Neil", []person{{"José", "Núñez", "Cook", "", ""}, {"Pat", "O'Neil", "", "", ""}}},
 		"blank cells before headings":   {",,\nFull Name,Phone #,Pay\nMaria Lopez,555-123-4567,15\n", []person{{"Maria", "Lopez", "", "555-123-4567", ""}}},
+		"a suffix":                      {"\"Sam King, Jr.\"\nAl Lee, sr, Cook\nBo Diaz III\n\"Lopez, Ana, II\"\n\"Ray, Cy IV\"", []person{{"Sam", "King, Jr.", "", "", ""}, {"Al", "Lee, sr", "Cook", "", ""}, {"Bo", "Diaz III", "", "", ""}, {"Ana", "Lopez, II", "", "", ""}, {"Cy", "Ray IV", "", "", ""}}},
+		"a suffix under a heading":      {"Name,Job\n\"Sam King, Jr.\",Cook", []person{{"Sam", "King, Jr.", "Cook", "", ""}}},
 		"semicolons":                    {"Maria Lopez;Cook\n", []person{{"Maria", "Lopez", "Cook", "", ""}}},
 	} {
 		plan, err := parseStaffList([]byte(c.src))
@@ -73,7 +76,7 @@ func TestStaffListPlanAndAdd(t *testing.T) {
 	ctx := context.Background()
 	repo := &fakeRepo{created: []domain.Staff{{ID: 1, WorkspaceID: 1, FirstName: "Jane", LastName: "Doe", Email: "jane@example.com"}}}
 	svc := NewStaffService(repo)
-	src := []byte("jane  doe\nJ. Doe, JANE@example.com\nMaria Lopez, Cook\nmaria lopez\nJose, 12\nAna")
+	src := []byte("jane  doe\nJ. Doe, JANE@example.com\nMaria Lopez, Cook\nmaria lopez\nJose, 555-123-4567, 555-123-4568\nAna")
 
 	plan, err := svc.PlanStaffList(ctx, 1, src)
 	if err != nil {
@@ -91,7 +94,7 @@ func TestStaffListPlanAndAdd(t *testing.T) {
 	}
 
 	res, err := svc.AddStaffList(ctx, 1, src, "0123456789abcdef")
-	if err != nil || res.Added != 2 || len(res.Failed) != 1 || res.Failed[0].Text != "Jose,12" || len(repo.created) != 3 {
+	if err != nil || res.Added != 2 || len(res.Failed) != 1 || res.Failed[0].Text != "Jose,555-123-4567,555-123-4568" || len(repo.created) != 3 {
 		t.Fatalf("add: %+v %v, %d saved", res, err, len(repo.created))
 	}
 	if a, b := repo.created[1].RequestKey, repo.created[2].RequestKey; a == "" || a == b {
@@ -102,5 +105,122 @@ func TestStaffListPlanAndAdd(t *testing.T) {
 	}
 	if _, err := svc.PlanStaffList(ctx, 0, src); !errors.Is(err, ErrNoWorkspace) {
 		t.Errorf("no workspace: %v", err)
+	}
+}
+
+// Social Security numbers and columns that aren't used never come back, on
+// the check or with an error (#1397). Every number here is made up.
+func TestStaffListKeepsPrivateNumbersOut(t *testing.T) {
+	tooMany := strings.Repeat("Ana,000-12-3456,000123456,19.25\n", MaxStaffList+1)
+	for name, c := range map[string]struct {
+		src, text string // text is what is sent back
+		removed   bool
+		bad       bool
+	}{
+		"unused columns": {src: "Name,SSN,Pay,Phone\nAna,000-12-3456,19.25,555-123-4567\n\nBo,000123456,19.25,\n",
+			text: "Name,Phone\nAna,555-123-4567\n\nBo\n"},
+		"a column with no heading":       {src: "Name,,Job\nAna,000123456,Cook,000-12-3456\n", text: "Name,Job\nAna,Cook\n"},
+		"under the wrong heading":        {src: "Name,Phone\nAna 000-12-3456,000123456\n", text: "Name,Phone\nAna\n", removed: true},
+		"no headings":                    {src: "Ana,000-12-3456\nBo,000 12 3456,Cook\nCy,000123456\n", text: "Ana\nBo,,Cook\nCy\n", removed: true},
+		"the number first":               {src: "000-12-3456,Ana Diaz,Cook\n", text: "Ana Diaz,Cook\n", removed: true},
+		"only a number on a line":        {src: "000-12-3456\nAna\n", text: "\nAna\n", removed: true},
+		"tabs":                           {src: "Name\tSSN\nAna\t000123456\n", text: "Name\nAna\n"},
+		"a semicolon in the name":        {src: "Ana;B\t000123456\nBo\t1\n", text: "Ana;B,\nBo,1\n", removed: true},
+		"split over two lines":           {src: "Ana,\"000-12-\n3456\"\nBo", text: "Ana\n\nBo\n", removed: true},
+		"nothing private":                {src: "Ana,  Cook\r\n\r\nBo", text: "Ana,  Cook\n\nBo"},
+		"error: too many":                {src: "Name,SSN,Other,Pay\n" + tooMany, text: "Name\n" + strings.Repeat("Ana\n", MaxStaffList+1), bad: true},
+		"error: nobody":                  {src: "Name,SSN\n,000-12-3456\n", text: "Name\n", bad: true},
+		"error: open quote":              {src: "\"Ana,000-12-3456\nBo,000123456,Cook", text: "\"Ana,\nBo,,Cook", removed: true, bad: true},
+		"error: open quote, headings":    {src: "Name,SSN,Pay\n\"Ana,000123456,19.25\n", bad: true},
+		"error: open quote in a heading": {src: "\"Name,SSN,Pay\nAna,000123456,19.25\n", bad: true},
+		"error: unreadable letters":      {src: "Name,SSN\nJos\x8e,000-12-3456", bad: true},
+		"error: too large":               {src: strings.Repeat("Ana,000-12-3456\n", 5000), bad: true},
+	} {
+		plan, err := NewStaffService(&fakeRepo{}).PlanStaffList(context.Background(), 1, []byte(c.src))
+		if plan.Text != c.text || plan.Removed != c.removed || (err != nil) != c.bad {
+			t.Errorf("%s: text %q removed %v err %v", name, plan.Text, plan.Removed, err)
+		}
+		if out := fmt.Sprintf("%+v %v", plan, err); strings.Contains(out, "3456") || strings.Contains(out, "19.25") {
+			t.Errorf("%s: a private number is in the result: %s", name, out)
+		}
+		if text, removed := StaffListShown([]byte(c.src)); text != c.text || removed != c.removed {
+			t.Errorf("%s: shown %q %v", name, text, removed)
+		}
+		if err != nil {
+			continue
+		}
+		// What was sent back means the same people on the same lines.
+		again, err := NewStaffService(&fakeRepo{}).PlanStaffList(context.Background(), 1, []byte(plan.Text))
+		if err != nil || again.Removed || again.Text != plan.Text || len(again.Lines) != len(plan.Lines) {
+			t.Errorf("%s again: %+v %v", name, again, err)
+			continue
+		}
+		for i, l := range again.Lines {
+			if was := plan.Lines[i]; l.Line != was.Line || l.Staff != was.Staff || l.Outcome != was.Outcome {
+				t.Errorf("%s again, line %d: %+v, was %+v", name, l.Line, l, was)
+			}
+		}
+	}
+
+	// Nothing saved has one either, and a database error doesn't return it.
+	repo := &fakeRepo{}
+	src := []byte("Ana Diaz 000-12-3456, Cook 000 12 3456, 000123456, ana.000-12-3456@example.com")
+	if res, err := NewStaffService(repo).AddStaffList(context.Background(), 1, src, "0123456789abcdef"); err != nil || res.Added != 1 || !res.Removed {
+		t.Fatalf("add: %+v %v", res, err)
+	}
+	if s := repo.created[0]; s.FirstName != "Ana" || s.LastName != "Diaz" || s.Role != "Cook" || s.PhoneNumber != "" || s.Email != "" {
+		t.Errorf("saved %+v", s)
+	}
+	if res, err := NewStaffService(&fakeRepo{err: errors.New("down")}).AddStaffList(context.Background(), 1, src, ""); err == nil || strings.Contains(fmt.Sprint(res, err), "3456") {
+		t.Errorf("database error: %+v %v", res, err)
+	}
+}
+
+func TestDropSSN(t *testing.T) {
+	for in, want := range map[string]string{
+		"000-12-3456": "", "000 12 3456": "", "000.12.3456": "", "000 - 12 - 3456": "", "000\u00a012\u00a03456": "",
+		"000\u201312\u20133456": "", "000123456": "", "00012-3456": "", "XXX-XX-3456": "", "***-**-3456": "",
+		"00123456": "", "SSN: 000-12-3456": "", "Ana Lee (SSN 000123456)": "Ana Lee", "Ana 000-12-3456 Lee": "Ana Lee",
+		"000-12-3456 000-12-3457": "", "ana@example.com 000123456": "ana@example.com", "x000-12-3456@example.com": "",
+	} {
+		if got, found := dropSSN(in); got != want || !found {
+			t.Errorf("dropSSN(%q) = %q %v, want %q", in, got, found, want)
+		}
+	}
+	for _, keep := range []string{"", "Ana Lee", "555-123-4567", "(555) 123-4567", "+1 555 123 4567", "5551234567", "15551234567",
+		"555 123 4567", "123-4567", "12", "123456789@example.com", "Cook, nights", "Alex Knox", "Class 2 driver"} {
+		if got, found := dropSSN(keep); got != keep || found {
+			t.Errorf("dropSSN(%q) = %q %v", keep, got, found)
+		}
+	}
+}
+
+// A detail that can't be used is left out and said so; the person is added.
+func TestStaffListLeavesOutBadDetails(t *testing.T) {
+	repo := &fakeRepo{}
+	svc := NewStaffService(repo)
+	src := []byte("Ana, 12, ana@\nBo, " + strings.Repeat("a", 101) + ", 555-123-4567\nCy, cy@example.com\nD\u202eee")
+	plan, err := svc.PlanStaffList(context.Background(), 1, src)
+	if err != nil || plan.Add != 3 || plan.Fix != 1 {
+		t.Fatalf("plan: %+v %v", plan, err)
+	}
+	for i, want := range [][]string{{"Phone number left out", "Email left out"}, {"Job role left out"}, {}, {}} {
+		notes := plan.Lines[i].Notes
+		if len(notes) != len(want) {
+			t.Errorf("line %d notes: %q", i+1, notes)
+			continue
+		}
+		for j, w := range want {
+			if !strings.HasPrefix(notes[j], w) {
+				t.Errorf("line %d note %q, want %q", i+1, notes[j], w)
+			}
+		}
+	}
+	res, err := svc.AddStaffList(context.Background(), 1, src, "0123456789abcdef")
+	if err != nil || res.Added != 3 || len(res.Failed) != 1 {
+		t.Fatalf("add: %+v %v", res, err)
+	}
+	if a, b := repo.created[0], repo.created[1]; a.FirstName != "Ana" || a.PhoneNumber != "" || a.Email != "" || b.Role != "" || b.PhoneNumber != "555-123-4567" {
+		t.Errorf("saved %+v and %+v", a, b)
 	}
 }
