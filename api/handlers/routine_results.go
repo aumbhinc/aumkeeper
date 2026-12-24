@@ -135,7 +135,7 @@ func resultRows(b domain.ResultPeriod, a *domain.ResultPeriod) []render.ResultRo
 			return out
 		}
 		diff := after - before
-		if show(before) == show(after) {
+		if show(before) == show(after) || up != 0 && math.Abs(diff) < math.Abs(before)/50 { // under 2% is noise
 			out.Change = "About the same"
 			return out
 		}
@@ -162,7 +162,7 @@ func resultRows(b domain.ResultPeriod, a *domain.ResultPeriod) []render.ResultRo
 	if newToSales(b) {
 		judge = 0
 	}
-	return []render.ResultRow{
+	rows := []render.ResultRow{
 		row("Sales", "a day, without tax", judge, dollars, func(p domain.ResultPeriod) (float64, string) { return p.PerDay(p.Sales), sales(p) }),
 		row("Gross profit", "a day: sales less what the goods cost", judge, dollars, func(p domain.ResultPeriod) (float64, string) {
 			if why := sales(p); why != "" {
@@ -194,7 +194,7 @@ func resultRows(b domain.ResultPeriod, a *domain.ResultPeriod) []render.ResultRo
 			}
 			return p.PerDay(p.StaffHours), ""
 		}),
-		row("Required checks done on time", "those a rule or safety asks for", 1, percent, func(p domain.ResultPeriod) (float64, string) {
+		row("Required checks done on time", "those a rule or safety asks for", 0, percent, func(p domain.ResultPeriod) (float64, string) {
 			if p.Required == 0 {
 				return 0, "Not recorded in AumKeeper"
 			}
@@ -207,4 +207,27 @@ func resultRows(b domain.ResultPeriod, a *domain.ResultPeriod) []render.ResultRo
 			return 100 * float64(p.RepairsDone) / float64(p.Repairs), ""
 		}),
 	}
+	// A share says little without the number behind it: 100% can be one check.
+	for i := range rows {
+		counts := func(p domain.ResultPeriod) (int, int) { return p.OnTime, p.Required }
+		switch rows[i].Name {
+		case "Repairs asked for and finished":
+			counts = func(p domain.ResultPeriod) (int, int) { return p.RepairsDone, p.Repairs }
+		case "Required checks done on time":
+		default:
+			continue
+		}
+		with := func(text string, p domain.ResultPeriod) string {
+			if text == "" {
+				return ""
+			}
+			n, of := counts(p)
+			return fmt.Sprintf("%s (%d of %d)", text, n, of)
+		}
+		rows[i].Before = with(rows[i].Before, b)
+		if a != nil {
+			rows[i].After = with(rows[i].After, *a)
+		}
+	}
+	return rows
 }
