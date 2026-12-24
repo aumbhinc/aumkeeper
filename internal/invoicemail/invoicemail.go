@@ -13,6 +13,8 @@ import (
 	"time"
 	"unicode/utf8"
 
+	"aumkeeper/internal/config"
+	"aumkeeper/internal/currency"
 	"aumkeeper/internal/domain"
 	"aumkeeper/internal/mail"
 )
@@ -66,6 +68,8 @@ type Workspace struct {
 	ID      int
 	Name    string
 	ReplyTo string // the owner's email, so customers' replies reach them
+	// TimeZone is the business's own zone, "" when it hasn't set one.
+	TimeZone string
 }
 
 // Store logs sends and keeps automatic reminders to once each.
@@ -82,7 +86,7 @@ type Store interface {
 
 // Invoices reads a workspace's invoices and renders one as a PDF.
 type Invoices interface {
-	ListInvoices(ctx context.Context, workspaceID int) ([]domain.Invoice, error)
+	ListInvoices(ctx context.Context, workspaceID int, include ...int) ([]domain.Invoice, error)
 	PDF(ctx context.Context, workspaceID, invoiceID int, business string) (fileName string, data []byte, err error)
 }
 
@@ -170,33 +174,53 @@ func (m *Mailer) RunReminders(ctx context.Context) (int, error) {
 	if err != nil {
 		return 0, fmt.Errorf("reminder workspaces: %w", err)
 	}
-	today := m.today()
 	sent := 0
 	for _, ws := range spaces {
+		if ctx.Err() != nil {
+			break // stopping: the next run takes the rest
+		}
+		// Due dates are the business's calendar days, not the server's (#1515).
+		ctx := config.WithBusinessLocation(ctx, ws.TimeZone)
+		today := m.today(ctx)
 		invoices, err := m.Invoices.ListInvoices(ctx, ws.ID)
 		if err != nil {
 			log.Printf("❌ reminders for workspace %d: %v", ws.ID, err)
 			continue
 		}
 		for _, inv := range invoices {
+			// Once ctx ends nothing more is claimed, and the reminder
+			// already claimed is still sent or released (#1514).
+			if ctx.Err() != nil {
+				break
+			}
 			kind := AutoKindDue(inv, today)
 			if kind == "" || sendable(inv, kind) != nil {
 				continue
 			}
-			ok, err := m.Store.ClaimAuto(ctx, ws.ID, inv.ID, kind, inv.Customer.Email)
+			claimCtx, cancel := mail.Finish(ctx, mail.ClaimTimeout)
+			ok, err := m.Store.ClaimAuto(claimCtx, ws.ID, inv.ID, kind, inv.Customer.Email)
+			cancel()
 			if err != nil {
 				return sent, fmt.Errorf("claim reminder: %w", err)
 			}
 			if !ok {
 				continue
 			}
-			msg, err := m.message(ctx, inv, kind, ws.Name, "", ws.ReplyTo)
+			sendCtx, cancel := mail.Finish(ctx, mail.ScheduledSendTimeout)
+			msg, err := m.message(sendCtx, inv, kind, ws.Name, "", ws.ReplyTo)
 			if err == nil {
-				err = m.Mail.Send(ctx, msg)
+				err = m.Mail.Send(sendCtx, msg)
 			}
+			cancel()
 			if err != nil {
 				log.Printf("❌ %s for invoice %d: %v", kind, inv.ID, err)
-				if rerr := m.Store.ReleaseAuto(ctx, ws.ID, inv.ID, kind); rerr != nil {
+				if errors.Is(err, mail.ErrUnconfirmed) {
+					continue // it may have gone out: never send it twice
+				}
+				releaseCtx, cancel := mail.Finish(ctx, mail.ClaimTimeout)
+				rerr := m.Store.ReleaseAuto(releaseCtx, ws.ID, inv.ID, kind)
+				cancel()
+				if rerr != nil {
 					log.Printf("❌ release %s for invoice %d: %v", kind, inv.ID, rerr)
 				}
 				continue
@@ -268,7 +292,7 @@ func sendable(inv domain.Invoice, kind string) error {
 }
 
 func (m *Mailer) find(ctx context.Context, workspaceID, invoiceID int) (domain.Invoice, error) {
-	invoices, err := m.Invoices.ListInvoices(ctx, workspaceID)
+	invoices, err := m.Invoices.ListInvoices(ctx, workspaceID, invoiceID)
 	if err != nil {
 		return domain.Invoice{}, err
 	}
@@ -286,7 +310,7 @@ func (m *Mailer) message(ctx context.Context, inv domain.Invoice, kind, business
 	if err != nil {
 		return mail.Message{}, fmt.Errorf("invoice PDF: %w", err)
 	}
-	msg := Compose(inv, kind, business, note, replyTo, m.today())
+	msg := Compose(inv, kind, business, note, replyTo, m.today(ctx))
 	msg.Category = mail.Transactional // invoices are never promotional
 	msg.Attachments = []mail.Attachment{{Name: name, ContentType: "application/pdf", Data: data}}
 	return msg, nil
@@ -303,9 +327,10 @@ func Compose(inv domain.Invoice, kind, business, note, replyTo string, today tim
 	if f := oneLine(inv.Customer.FirstName, 40); f != "" {
 		greeting = "Hi " + f
 	}
+	money := currency.For(inv.Currency).Format
 	code := inv.Code()
 	due := inv.DueDate.Format("January 2, 2006")
-	balance := usd(inv.Balance())
+	balance := money(inv.Balance())
 
 	var subject string
 	var b strings.Builder
@@ -318,11 +343,11 @@ func Compose(inv domain.Invoice, kind, business, note, replyTo string, today tim
 		subject = fmt.Sprintf("Invoice %s from %s", code, sender)
 		switch {
 		case inv.Status == domain.InvoiceStatusPaid:
-			fmt.Fprintf(&b, "Attached is invoice %s for %s. It's paid in full. Thank you!\n", code, usd(inv.Amount))
+			fmt.Fprintf(&b, "Attached is invoice %s for %s. It's paid in full. Thank you!\n", code, money(inv.Amount))
 		case inv.PartlyPaid():
-			fmt.Fprintf(&b, "Attached is invoice %s for %s. %s has been paid, leaving %s due by %s.\n", code, usd(inv.Amount), usd(inv.AmountPaid), balance, due)
+			fmt.Fprintf(&b, "Attached is invoice %s for %s. %s has been paid, leaving %s due by %s.\n", code, money(inv.Amount), money(inv.AmountPaid), balance, due)
 		default:
-			fmt.Fprintf(&b, "Attached is invoice %s for %s, due by %s.\n", code, usd(inv.Amount), due)
+			fmt.Fprintf(&b, "Attached is invoice %s for %s, due by %s.\n", code, money(inv.Amount), due)
 		}
 	default: // reminders
 		if inv.Overdue(today) {
@@ -355,15 +380,10 @@ func (m *Mailer) now() time.Time {
 	return time.Now()
 }
 
-// today is the current date in the business time zone as a date-only
-// value (midnight UTC), like invoice dates.
-func (m *Mailer) today() time.Time {
-	loc := m.Loc
-	if loc == nil {
-		loc = time.UTC
-	}
-	y, mo, d := m.now().In(loc).Date()
-	return time.Date(y, mo, d, 0, 0, 0, 0, time.UTC)
+// today is the current date in the business time zone carried by ctx, or in
+// m.Loc without one, as a date-only value (midnight UTC), like invoice dates.
+func (m *Mailer) today(ctx context.Context) time.Time {
+	return config.BusinessDate(m.now(), config.BusinessLocation(ctx, m.Loc))
 }
 
 func dayCount(n int) string {
@@ -381,22 +401,4 @@ func oneLine(s string, n int) string {
 		s = string([]rune(s)[:n])
 	}
 	return s
-}
-
-// usd formats dollars as $1,234.56.
-func usd(v float64) string {
-	neg := v < 0
-	if neg {
-		v = -v
-	}
-	cents := int64(v*100 + 0.5)
-	whole, frac := cents/100, cents%100
-	s := fmt.Sprintf("%d", whole)
-	for i := len(s) - 3; i > 0; i -= 3 {
-		s = s[:i] + "," + s[i:]
-	}
-	if neg {
-		return fmt.Sprintf("-$%s.%02d", s, frac)
-	}
-	return fmt.Sprintf("$%s.%02d", s, frac)
 }

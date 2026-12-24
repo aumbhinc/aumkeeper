@@ -2,6 +2,21 @@
 // Server answers are rendered with textContent only, never as HTML.
 (function () {
   "use strict";
+  // money writes an amount in the business's currency, named on
+  // <html data-currency…> (#1334). It returns null for US dollars, where the
+  // page names none, so the code below keeps writing dollars as before.
+  const money = (() => {
+    const d = document.documentElement.dataset;
+    if (!d.currency) return null;
+    const sym = d.currencySymbol || d.currency + " ", lakh = "currencyLakh" in d;
+    const places = d.currencyDecimals ? +d.currencyDecimals : 2;
+    const group = i => lakh && i.length > 3 ? i.slice(0, -3).replace(/\B(?=(\d{2})+(?!\d))/g, ",") + "," + i.slice(-3) : i.replace(/\B(?=(\d{3})+(?!\d))/g, ",");
+    return (v, most) => {
+      let [i, f = ""] = Math.abs(v).toFixed(Math.max(places, most || 0)).split(".");
+      while (f.length > places && f.endsWith("0")) f = f.slice(0, -1);
+      return (v < 0 ? "-" : "") + sym + group(i) + (f ? "." + f : "");
+    };
+  })();
   document.querySelectorAll("[data-assistant]").forEach(setup);
   // Public pages: the Ask button opens the helper's dialog.
   document.querySelectorAll("[data-ak-open]").forEach(function (b) {
@@ -51,9 +66,17 @@
       }
       sentByEnter = false;
     });
-    // On phones, keep the box above the keyboard.
+    // On phones, keep the box above the keyboard, and Send clear of the
+    // bottom menu: a tap meant for Send would open another page and lose the
+    // words (#1580). The dashboard's scroll-padding keeps room for the menu.
+    // Someone who has moved on by then keeps their place: a page that jumps
+    // as they tap makes the tap miss.
     input.addEventListener("focus", function () {
-      setTimeout(function () { input.scrollIntoView({ block: "center", behavior: "auto" }); }, 300);
+      setTimeout(function () {
+        if (document.activeElement !== input) return;
+        input.scrollIntoView({ block: "center", behavior: "auto" });
+        send.scrollIntoView({ block: "nearest", behavior: "auto" });
+      }, 300);
     });
     root.querySelectorAll("[data-example]").forEach(function (b) {
       b.addEventListener("click", function () {
@@ -393,6 +416,7 @@
     // while edits are not yet priced by the server.
     function review(d) {
       if (d.status === "posted") {
+        if (d.customer) out.appendChild(p("Saved as a walk-in sale. It isn't on " + d.customer + "'s record.", "ak-note"));
         if (d.order_href && d.order_href.charAt(0) === "/") {
           var a = document.createElement("a");
           a.href = d.order_href;
@@ -450,6 +474,19 @@
       pay.addEventListener("change", dirty);
       form.appendChild(payLab);
       form.appendChild(pay);
+
+      // Sales recorded here are walk-in sales at retail prices (#571). When
+      // the person named a customer, say so before they confirm.
+      if (d.customer) {
+        var walkIn = p("This will be a walk-in sale at your regular prices. It won't be on " + d.customer + "'s record. To sell to them by name, use ", "ak-note ak-walk-in");
+        var byName = document.createElement("a");
+        byName.href = "/addorder";
+        byName.textContent = "New sale";
+        byName.style.textDecoration = "underline";
+        walkIn.appendChild(byName);
+        walkIn.appendChild(document.createTextNode("."));
+        form.appendChild(walkIn);
+      }
 
       var totals = el("ul", "ak-lines ak-totals");
       totals.appendChild(row("Subtotal", usd(d.subtotal)));
@@ -555,6 +592,7 @@
     // unitCost shows a cost per single unit: cents, or up to four decimals
     // when a case does not divide evenly.
     function unitCost(dollars) {
+      if (money) return money(dollars, 4);
       return dollars.toLocaleString("en-US", { style: "currency", currency: "USD", minimumFractionDigits: 2, maximumFractionDigits: 4 });
     }
 
@@ -664,6 +702,7 @@
     return li;
   }
   function usd(cents) {
+    if (money) return money(cents / 100);
     return (cents / 100).toLocaleString("en-US", { style: "currency", currency: "USD" });
   }
 })();

@@ -4,13 +4,14 @@ import (
 	"context"
 	"fmt"
 
+	"aumkeeper/internal/currency"
 	"aumkeeper/internal/domain"
 
 	"github.com/jackc/pgx/v5"
 )
 
 func createPickupOrderTask(ctx context.Context, tx pgx.Tx, order domain.Order) error {
-	notes := fmt.Sprintf("Pay at pickup · $%.2f due. Open the order for the product list and quantities. Assign this task to the staff member handling pickup.", order.Total)
+	notes := fmt.Sprintf("Pay at pickup · %s due. Open the order for the product list and quantities. Assign this task to the staff member handling pickup.", currency.For(order.Currency).PlainAmount(order.Total))
 	var taskID int
 	if err := tx.QueryRow(ctx, `
 		INSERT INTO tasks (workspace_id, pickup_order_id, title, notes, priority)

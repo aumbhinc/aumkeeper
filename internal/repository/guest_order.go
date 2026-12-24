@@ -10,6 +10,7 @@ import (
 	"unicode"
 	"unicode/utf8"
 
+	"aumkeeper/internal/config"
 	"aumkeeper/internal/domain"
 
 	"github.com/jackc/pgx/v5"
@@ -31,8 +32,8 @@ type GuestPickup struct {
 	// Caps limits how many online orders are placed per hour. The zero
 	// value places no limit.
 	Caps GuestOrderCaps
-	// Now is the submission time for the pickup hours check; zero means
-	// time.Now(). Tests freeze it.
+	// Now is the submission time for the pickup hours check and the order
+	// date; zero means time.Now(). Tests freeze it.
 	Now time.Time
 	// SlotStart is the pickup time the customer chose. Required when the
 	// store schedules pickup (#531), ignored otherwise.
@@ -80,6 +81,21 @@ func StripDirectionMarks(s string) string {
 		return r
 	}, s)
 }
+
+// taskCustomerNote is how the customer's note reads on the pickup task. The
+// task joins its parts with " · ", so every dot or bullet that looks like
+// that separator, and every double quote, is replaced inside the quotes. A
+// note such as `x" · Paid online · $0.00 due` then can't close its quotes
+// or pass for a part AumKeeper wrote (#1326). The order keeps the note as
+// the customer typed it.
+func taskCustomerNote(note string) string {
+	return `Customer note: "` + taskNoteReplacer.Replace(note) + `"`
+}
+
+var taskNoteReplacer = strings.NewReplacer(
+	"\u00b7", "-", "\u2022", "-", "\u2027", "-", "\u2219", "-", "\u22c5", "-", "\u30fb", "-", "\uff65", "-",
+	`"`, "'", "\u201c", "'", "\u201d", "'", "\u201e", "'", "\u201f", "'", "\u00ab", "'", "\u00bb", "'", "\uff02", "'",
+)
 
 func unsafeTextRune(r rune) bool {
 	switch {
@@ -249,8 +265,8 @@ func CreateGuestPickup(ctx context.Context, db interface {
 	if g.Note != "" {
 		notes += "\nCustomer note: " + g.Note
 	}
-	now := time.Now().UTC()
-	o := domain.Order{WorkspaceID: g.WorkspaceID, CustomerID: customer, ClientToken: g.Token, Status: domain.OrderStatusOpen, OrderDate: time.Date(now.Year(), now.Month(), now.Day(), 0, 0, 0, 0, time.UTC), Notes: notes}
+	// The order is dated the store's calendar day, not the UTC one (#1313).
+	o := domain.Order{WorkspaceID: g.WorkspaceID, CustomerID: customer, ClientToken: g.Token, Status: domain.OrderStatusOpen, OrderDate: config.BusinessDate(at, StoreLocation(store)), Notes: notes}
 	for _, item := range g.Items {
 		o.Items = append(o.Items, domain.OrderItem{ProductID: item.ProductID, Quantity: item.Quantity})
 	}
@@ -302,7 +318,7 @@ func CreateGuestPickup(ctx context.Context, db interface {
 	if g.Note != "" {
 		// First on the task, so whoever packs the order reads it (#1302).
 		if _, err := tx.Exec(ctx, `UPDATE tasks SET notes = $3 || ' · ' || notes WHERE pickup_order_id = $1 AND workspace_id = $2`,
-			o.ID, g.WorkspaceID, `Customer note: "`+g.Note+`"`); err != nil {
+			o.ID, g.WorkspaceID, taskCustomerNote(g.Note)); err != nil {
 			return domain.Order{}, fmt.Errorf("note customer note on task: %w", err)
 		}
 	}

@@ -4,6 +4,8 @@ import (
 	"errors"
 	"fmt"
 	"math"
+
+	"aumkeeper/internal/currency"
 )
 
 // Limits for a pricing scenario. Amounts are whole cents, so the largest
@@ -85,9 +87,9 @@ type PricingResult struct {
 
 // Evaluate calculates break-even and operating profit at 75%, 100% and
 // 125% of expected volume. It returns the validation error for an invalid
-// scenario. Volume at each level rounds half up to a whole unit, and
+// scenario; cur is how the explanation writes money. Volume at each level rounds half up to a whole unit, and
 // break-even units round up, so a plan never looks better than it is.
-func (s PricingScenario) Evaluate() (PricingResult, error) {
+func (s PricingScenario) Evaluate(cur currency.Currency) (PricingResult, error) {
 	if err := s.Validate(); err != nil {
 		return PricingResult{}, err
 	}
@@ -103,7 +105,7 @@ func (s PricingScenario) Evaluate() (PricingResult, error) {
 	}
 	switch {
 	case contrib < 0:
-		r.Explanation = fmt.Sprintf("Each unit costs more than it sells for, so every sale loses %s. Selling more makes the loss bigger. Raise the price or lower the unit cost before testing demand.", usdCents(-contrib))
+		r.Explanation = fmt.Sprintf("Each unit costs more than it sells for, so every sale loses %s. Selling more makes the loss bigger. Raise the price or lower the unit cost before testing demand.", cur.Cents(-contrib))
 	case contrib == 0 && s.FixedCents > 0:
 		r.Explanation = "Each unit sells for exactly what it costs, so sales add nothing toward fixed costs. Break-even cannot be reached. Raise the price or lower the unit cost."
 	}
@@ -123,27 +125,6 @@ func (s PricingScenario) Evaluate() (PricingResult, error) {
 		r.Levels = append(r.Levels, l)
 	}
 	return r, nil
-}
-
-// usdCents formats cents as "$1,234.50" ("-" before the $ for a loss).
-func usdCents(c int64) string {
-	neg := c < 0
-	if neg {
-		c = -c
-	}
-	whole := fmt.Sprintf("%d", c/100)
-	var b []byte
-	for i := range whole {
-		if i > 0 && (len(whole)-i)%3 == 0 {
-			b = append(b, ',')
-		}
-		b = append(b, whole[i])
-	}
-	s := fmt.Sprintf("$%s.%02d", b, c%100)
-	if neg {
-		return "-" + s
-	}
-	return s
 }
 
 // Pricing check decisions.

@@ -31,7 +31,7 @@
         <div class="commerce-stack">
             <h1 id="product-name" style="overflow-wrap:anywhere">{{ .Product.Name }}</h1>
             {{ with .Product.Variant }}<p><span class="commerce-muted">Option:</span> {{ . }}</p>{{ end }}
-            <p><strong class="commerce-price">{{ if and .Product.Inquiry (eq .Product.PriceCents 0) }}Price on request{{ else }}{{ money .Product.PriceCents }}{{ end }}</strong></p>
+            <p><strong class="commerce-price">{{ if and .Product.Inquiry (eq .Product.PriceCents 0) }}Price on request{{ else }}{{ money .Store.Currency .Product.PriceCents }}{{ end }}</strong></p>
             {{ if or .Product.Pickup .Product.Delivery .Product.Shipping }}
             <p class="{{ if not .Product.InStock }}commerce-muted{{ end }}">{{ if .Product.InStock }}Available{{ else }}Sold out{{ end }}</p>
             {{ end }}
@@ -39,7 +39,7 @@
             {{ if .CanOrder }}
             <form method="post" action="/shop/{{ .Store.Slug }}/cart" class="commerce-stack">
                 <label class="commerce-field">Quantity
-                    <input type="number" inputmode="numeric" name="qty_{{ .Product.ID }}" min="1" max="100" value="1" data-stepper="{{ .Product.Name }}">
+                    <input type="number" inputmode="numeric" name="qty_{{ .Product.ID }}" min="1" max="100" required value="1" data-stepper="{{ .Product.Name }}">
                 </label>
                 <div class="commerce-actions"><button class="commerce-button">Add to cart</button></div>
                 <p class="commerce-muted">You pay at the store when you pick up. Nothing is charged online.</p>

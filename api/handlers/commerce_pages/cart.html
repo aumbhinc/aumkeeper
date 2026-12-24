@@ -27,18 +27,18 @@
                 <div>
                     <h2>{{ .Name }}</h2>
                     {{ with .Variant }}<p class="commerce-muted commerce-small">{{ . }}</p>{{ end }}
-                    <p class="commerce-muted commerce-small">{{ money .Price }} each</p>
+                    <p class="commerce-muted commerce-small">{{ money $.Currency .Price }} each</p>
                 </div>
                 <div class="commerce-quantity">
                     <input type="number" inputmode="numeric" name="qty_{{ .ID }}" min="0" max="100" required value="{{ .Quantity }}"
                         aria-label="Quantity of {{ .Name }}{{ with .Variant }}, {{ . }}{{ end }}" data-stepper="{{ .Name }}">
                 </div>
-                <strong class="commerce-price">{{ money .Total }}</strong>
+                <strong class="commerce-price">{{ money $.Currency .Total }}</strong>
                 <button class="commerce-button commerce-secondary" type="submit" formaction="/shop/{{ $.Slug }}/cart?replace=1&amp;remove={{ .ID }}" aria-label="Remove {{ .Name }}{{ with .Variant }}, {{ . }}{{ end }} from your cart">Remove</button>
             </li>
             {{ end }}
         </ul>
-        <dl class="commerce-totals"><div class="commerce-total"><dt>Subtotal</dt><dd>{{ money .Subtotal }}</dd></div></dl>
+        <dl class="commerce-totals"><div class="commerce-total"><dt>Subtotal</dt><dd>{{ money .Currency .Subtotal }}</dd></div></dl>
         <noscript><button class="commerce-button commerce-secondary">Update cart</button></noscript>
     </form>
     {{ if .Ordering }}{{ template "pickup_hours" .Pickup }}{{ end }}
@@ -53,7 +53,13 @@
 <script>
 // A changed quantity saves itself, so checkout always matches the screen.
 var cart = document.getElementById("cart");
-if (cart) cart.addEventListener("change", function () { cart.requestSubmit(); });
+// Tells the store page that what was picked there is in the cart (#1457).
+if (cart) try { sessionStorage.setItem("aum-picks-taken", "1"); } catch (_) {}
+// Safari before 16 has no requestSubmit: press the hidden Update cart button.
+if (cart) cart.addEventListener("change", function () {
+    if (cart.requestSubmit) cart.requestSubmit();
+    else cart.querySelector("button[type=submit]").click();
+});
 </script>
-<script defer src="/static/js/ask-aum.js?v=6" data-mode="shop"></script></body>
+<script defer src="/static/js/ask-aum.js?v=020bd6fc" data-mode="shop"></script></body>
 </html>

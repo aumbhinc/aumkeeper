@@ -3,6 +3,7 @@ package lifecycle
 import (
 	"context"
 	"errors"
+	"fmt"
 	"strings"
 	"testing"
 	"time"
@@ -124,6 +125,29 @@ func TestRunOnceRetriesFailedSends(t *testing.T) {
 	}
 }
 
+// unconfirmedMail is a mail server that takes messages without saying so.
+type unconfirmedMail struct{ taken int }
+
+func (u *unconfirmedMail) Send(context.Context, mail.Message) error {
+	u.taken++
+	return fmt.Errorf("smtp send: %w", mail.ErrUnconfirmed)
+}
+
+func TestUnconfirmedTrialEmailIsNotSentAgain(t *testing.T) {
+	now := time.Date(2026, 12, 8, 10, 0, 0, 0, la)
+	store := &fakeStore{claimed: map[string]bool{}, due: []TrialCandidate{
+		{WorkspaceID: 3, OwnerEmail: "x@shop.test", Kind: KindTrialEnding, TrialEndsAt: now.Add(30 * time.Hour)},
+	}}
+	tm, server := newMailer(store, &fakeMail{}, now), &unconfirmedMail{}
+	tm.Mail = server
+	for range 2 {
+		tm.RunOnce(context.Background())
+	}
+	if server.taken != 1 || len(store.released) != 0 {
+		t.Fatalf("handed over %d times, released %v; want once and kept", server.taken, store.released)
+	}
+}
+
 func TestNotReadyDoesNothing(t *testing.T) {
 	store := &fakeStore{claimed: map[string]bool{}, due: []TrialCandidate{{WorkspaceID: 1, OwnerEmail: "a@b.test", Kind: KindTrialEnded}}}
 	for name, tm := range map[string]*TrialMailer{
@@ -204,5 +228,38 @@ func TestComposeOffersCardOnlyWhenConfigured(t *testing.T) {
 		if !strings.Contains(strings.ToLower(on.Body), "pay by card") || !strings.Contains(on.Body, "pay in person") {
 			t.Errorf("%s, card on: must offer both:\n%s", kind, on.Body)
 		}
+	}
+}
+
+// deployMail is a send during which a deploy ends the app's context. Like the
+// real mailer it gives up when its own context has ended.
+type deployMail struct {
+	stop context.CancelFunc
+	to   *fakeMail
+}
+
+func (d deployMail) Send(ctx context.Context, m mail.Message) error {
+	d.stop()
+	if err := ctx.Err(); err != nil {
+		return err
+	}
+	return d.to.Send(ctx, m)
+}
+
+// A deploy lets the email in hand go out and starts no other; the next run
+// sends the rest (#1514).
+func TestRunOnceDuringADeploy(t *testing.T) {
+	now := time.Date(2026, 12, 8, 10, 0, 0, 0, la)
+	store := &fakeStore{claimed: map[string]bool{}, due: []TrialCandidate{
+		{WorkspaceID: 1, OwnerEmail: "ana@rivera.test", Kind: KindTrialEnded, TrialEndsAt: now.AddDate(0, 0, -1)},
+		{WorkspaceID: 2, OwnerEmail: "kim@tools.test", Kind: KindTrialEnded, TrialEndsAt: now.AddDate(0, 0, -1)}}}
+	m := &fakeMail{}
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	if n, err := newMailer(store, deployMail{cancel, m}, now).RunOnce(ctx); err != nil || n != 1 || len(store.claimed) != 1 {
+		t.Fatalf("deploy: sent %d, %v, claims %v; want the one in hand", n, err, store.claimed)
+	}
+	if n, err := newMailer(store, m, now).RunOnce(context.Background()); err != nil || n != 1 || len(m.sent) != 2 {
+		t.Fatalf("next run sent %d, %v, %d in all; want the other one", n, err, len(m.sent))
 	}
 }

@@ -98,7 +98,11 @@ func OrderBills(ctx context.Context, q poReader, ws int, poID int64) ([]OrderBil
 	if len(out) == 0 {
 		return out, nil
 	}
-	open, err := accounting.OpenBills(ctx, q, int64(ws), time.Now().UTC())
+	asOf, err := openBillsAsOf(ctx, q, ws)
+	if err != nil {
+		return nil, err
+	}
+	open, err := accounting.OpenBills(ctx, q, int64(ws), asOf)
 	if err != nil {
 		return nil, fmt.Errorf("read open bills: %w", err)
 	}
@@ -161,8 +165,13 @@ type SupplierPayInput struct {
 	BillID    int64
 	Cents     int64
 	AccountID int64
-	On        time.Time // zero means today
-	Key       string
+	// On is the business date. Zero means today, or, when this key already
+	// paid, the day it paid on: a form sent again after midnight is the same
+	// payment (#1354).
+	On  time.Time
+	Key string
+	// Now is the clock used when On is zero; zero means time.Now().
+	Now time.Time
 }
 
 // SupplierPayResult is what a payment did.
@@ -212,15 +221,32 @@ func PaySupplierBill(ctx context.Context, pool *pgxpool.Pool, ws int, poID int64
 	if !allowed {
 		return SupplierPayResult{}, ErrPayAccount
 	}
+	pay := func(day time.Time) (accounting.Posted, error) {
+		return accounting.PayBills(ctx, pool, accounting.VendorPayment{
+			WorkspaceID: int64(ws), Ref: "po-pay-" + in.Key, Date: time.Date(day.Year(), day.Month(), day.Day(), 0, 0, 0, 0, time.UTC),
+			PaymentAccountID: in.AccountID, Bills: []accounting.BillAmount{{BillKey: billKey, Cents: in.Cents}},
+		}, int64(by.ID))
+	}
+	paidOn := func() (time.Time, bool, error) {
+		return accounting.PaymentDate(ctx, pool, int64(ws), "po-pay-"+in.Key)
+	}
 	day := in.On
 	if day.IsZero() {
-		day = time.Now().UTC()
+		var found bool
+		if day, found, err = paidOn(); err == nil && !found {
+			day, err = businessDay(ctx, pool, ws, in.Now)
+		}
+		if err != nil {
+			return SupplierPayResult{}, err
+		}
 	}
-	day = time.Date(day.Year(), day.Month(), day.Day(), 0, 0, 0, 0, time.UTC)
-	posted, err := accounting.PayBills(ctx, pool, accounting.VendorPayment{
-		WorkspaceID: int64(ws), Ref: "po-pay-" + in.Key, Date: day, PaymentAccountID: in.AccountID,
-		Bills: []accounting.BillAmount{{BillKey: billKey, Cents: in.Cents}},
-	}, int64(by.ID))
+	posted, err := pay(day)
+	if in.On.IsZero() && errors.Is(err, accounting.ErrReplayConflict) {
+		// Both were sent at once, one on each side of midnight.
+		if first, found, dateErr := paidOn(); dateErr == nil && found && !first.Equal(day) {
+			posted, err = pay(first)
+		}
+	}
 	switch {
 	case errors.Is(err, accounting.ErrOverpayment):
 		return SupplierPayResult{}, ErrPayMoreThanOwed

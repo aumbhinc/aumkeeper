@@ -1,8 +1,28 @@
-# Currency (#834)
+# Currency (#1333, #1332)
 
-Owner decision, 16 Dec 2026: the first commercial release runs in US dollars only.
+Founder decision, 22 Dec 2026 (Operation Aum Global, #1332): AumKeeper works in each business's own currency, starting with US dollars and Nepalese rupees. This replaces the USD-only decision of 16 Dec 2026 (#834).
 
-- Every amount is shown and stored as USD (`render.USD`, `formatUSD` in `api/templates.go`). There is no workspace currency setting.
-- Keep room for more currencies later: new money code should take amounts and formatting through these helpers, not hard-code a `$` or assume dollars in stored values.
-- Existing records in another currency, if any are found, are never converted silently. They are left as they are and raised to the owner.
-- Adding a workspace currency is a separate, owner-approved change.
+**State now:** owners can be asked for a country at setup and on **Your data** (#1341), but Nepal is not offered yet, so every business is `US` / `USD` and no page mentions countries. Offering it means setting `Offered` on Nepal, and that waits until #1334, #1335, #1337, #1338, #1339 and #1342 are live. Staging can try it earlier with `OFFER_COUNTRIES=NP`.
+
+## Rules
+
+- **One business, one currency.** `workspaces.country` and `workspaces.currency` hold ISO codes.
+- **No conversion.** AumKeeper stores no exchange rate and never converts an amount.
+- **The currency is fixed once amounts exist.** A database trigger refuses to change it after the business has a product, order, invoice, ledger entry, purchase, payroll run or any other priced record (`workspace_has_amounts`). A migration that adds a table holding a business's amounts adds that table to the function.
+- **Amounts are stored in hundredths** in every currency: `NUMERIC(…,2)` or whole cents.
+- **One place prints currency:** `internal/currency`. New code calls `currency.For(ws.Currency).Format(v)` or `.Cents(c)`, and never writes a `$` itself. Store pages, order messages and stock notes call `.Plain(c)`: they always wrote US dollars without separators, and US text does not change. `render.USD` remains for amounts that are always US dollars and for pages not converted yet (#1334, #1336, #1343).
+- **AumKeeper's own prices are always US dollars** (#1343), whatever currency the business uses.
+
+## Choosing a country (#1341)
+
+- **The owner chooses a country; the currency follows.** The server accepts only offered countries, whatever a form sends.
+- **Setup** suggests Nepal when the device's time zone is Nepal's (`Asia/Kathmandu`, or its older name `Asia/Katmandu`, which many browsers still report). The choice is shown and can be changed.
+- **Your data → Country and currency** changes it until the business holds an amount. After that the page says why it is fixed. A change clears the state and the tax rate, because both belong to the old country, and sets the time zone when the new country has only one.
+- **Address and phone rules** are `Local` in `internal/currency/local.go`: region names, postal codes, phone format. Nepalese numbers are stored as `+977 9812345678`. Customers follow them; staff and document forms still use US rules.
+- **Prices already in dollars are never relabelled.** Moving a business that has priced products to another currency is not possible yet.
+
+## Adding a currency
+
+1. Add it to `currencies` in `internal/currency/currency.go`: code, name, symbol, decimals and grouping. A currency with three decimals needs wider columns first.
+2. Add its country to `countries`, with `Offered` false, and its address and phone rules to `locals`.
+3. Check its tax, payroll and address rules, then set `Offered`.

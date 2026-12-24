@@ -3,7 +3,7 @@
 <head>
     {{ template "commerce_head" }}
     <meta name="robots" content="noindex, nofollow">
-    <meta name="referrer" content="no-referrer">
+    <meta name="referrer" content="strict-origin">
     <title>Find your order</title>
 </head>
 <body>
@@ -31,5 +31,5 @@
     {{ with .Store.ContactEmail }}<p>Need help? Email <a class="commerce-link" href="mailto:{{ . }}">{{ . }}</a></p>{{ end }}
     {{ if .Store.Enabled }}<a class="commerce-button commerce-secondary commerce-wide" href="/shop/{{ .Store.Slug }}">Back to the store</a>{{ end }}
 </main>
-<script defer src="/static/js/ask-aum.js?v=6" data-mode="shop"></script></body>
+<script defer src="/static/js/ask-aum.js?v=020bd6fc" data-mode="shop"></script></body>
 </html>

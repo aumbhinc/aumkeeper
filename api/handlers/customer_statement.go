@@ -8,6 +8,7 @@ import (
 	"strings"
 	"time"
 
+	"aumkeeper/internal/config"
 	"aumkeeper/internal/domain"
 	"aumkeeper/internal/render"
 	"aumkeeper/internal/repository"
@@ -27,11 +28,10 @@ func (h *CustomersHandler) WithStatements(db repository.CommerceDB, loc *time.Lo
 	return h
 }
 
-func usdCents(c int64) string { return render.USD(float64(c) / 100) }
-
 // statement shows a customer's account for a date range, or the same rows
 // as a CSV download with ?format=csv. Owners and admins only.
 func (h *CustomersHandler) statement(w http.ResponseWriter, r *http.Request, c domain.Customer) {
+	usdCents := businessCurrency(r).Cents
 	if !canManage(r) {
 		http.Error(w, "Only the workspace owner or an admin can view statements.", http.StatusForbidden)
 		return
@@ -44,7 +44,7 @@ func (h *CustomersHandler) statement(w http.ResponseWriter, r *http.Request, c d
 		http.Error(w, "Statements are unavailable right now.", http.StatusServiceUnavailable)
 		return
 	}
-	loc := h.StatementLoc
+	loc := config.BusinessLocation(r.Context(), h.StatementLoc)
 	today := time.Now().In(loc)
 	today = time.Date(today.Year(), today.Month(), today.Day(), 0, 0, 0, 0, time.UTC)
 	from, to := today.AddDate(0, 0, -89), today

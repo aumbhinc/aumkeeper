@@ -263,6 +263,8 @@ a.row:active{background:var(--fill)}
 .orders-nav-icon{position:relative;display:inline-flex}
 .orders-nav-count{position:absolute;top:-7px;left:calc(100% - 5px);min-width:18px;height:18px;padding:0 4px;border-radius:999px;display:grid;place-items:center;background:var(--problem-soft);color:var(--problem);border:1px solid var(--problem);font:700 11px/1 var(--font);font-variant-numeric:tabular-nums}
 .m-tabs [aria-current=page]{color:var(--action)}
+/* What gets focus is never left under the fixed bars */
+@media (max-width:1023.98px){ html{scroll-padding:calc(60px + var(--safe-t)) 0 calc(72px + var(--safe-b))} }
 @media (min-width:1024px){ .m-tabs{display:none} }
 @media (max-height:480px) and (orientation:landscape){ .m-tabs a,.m-tabs button{min-height:40px;font-size:0;gap:0} .m-tabs .ic{width:22px;height:22px} }
 
@@ -376,7 +378,7 @@ a.row:active{background:var(--fill)}
   <div class="banner ended stack" role="alert">
     <span class="badge-ic">{{ icon "alert" }}</span>
     <div class="txt"><strong>Your included month of Intelligent has ended.</strong> <span>You continue on Free. {{ offerPromise }}</span></div>
-    <a class="btn primary" href="/billing">See plans</a>
+    <a class="btn primary" href="/billing{{ if not earlyAccess }}#order{{ end }}">See plans</a>
   </div>
   {{ else if .PaymentDue }}
   <div class="banner warn stack" role="status">
@@ -385,7 +387,7 @@ a.row:active{background:var(--fill)}
     <a class="btn" href="/billing">Update payment</a>
   </div>
   {{ else if and .TrialDaysLeft (le .TrialDaysLeft 3) }}
-  <a class="banner warn" href="/billing">
+  <a class="banner warn" href="/billing{{ if not earlyAccess }}#order{{ end }}">
     <span class="badge-ic">{{ icon "clock" }}</span>
     <div class="txt"><strong>Intelligent included: {{ .TrialDaysLeft }} day{{ if ne .TrialDaysLeft 1 }}s{{ end }} left.</strong> <span>{{ offerAfter }}</span></div>
     <span class="go">{{ icon "chevron" }}</span>
@@ -442,7 +444,7 @@ a.row:active{background:var(--fill)}
   </section>
   {{ else if $d.FirstSaleShow }}
   <section class="card first-sale next-action" aria-labelledby="first-sale">
-    <div class="card-head"><h2 id="first-sale">Make your first sale</h2></div>
+    <div class="card-head"><h2 id="first-sale">Record your first sale</h2></div>
     <p class="note">{{ $d.FirstSaleHint }}</p>
     <p><a class="btn primary" href="{{ $d.FirstSaleHref }}">{{ $d.FirstSaleLabel }}</a></p>
   </section>
@@ -681,7 +683,7 @@ a.row:active{background:var(--fill)}
       <div class="card-head"><h2 id="decision-center">Owner decisions</h2></div>
       {{ if $d.DecisionFailed }}<p role="alert">Some decisions could not be loaded.</p>{{ end }}
       {{ if $d.PendingDecisions }}
-      <p class="note">Record which exceptions to follow up on.</p>
+      <p class="note">Record which exceptions to follow up on. Once you decide, we won't ask again for 7 days (1 day for long-open shifts) unless something changes.</p>
       {{ range $d.PendingDecisions }}
       <article class="decision">
         <strong>{{ if .URL }}<a href="{{ .URL }}">{{ .Title }}</a>{{ else }}{{ .Title }}{{ end }}</strong><p class="note">{{ .Summary }}</p>
@@ -773,7 +775,7 @@ a.row:active{background:var(--fill)}
 
   {{ with .Account }}
   {{ if and (not .PlanEnded) (not .PaymentDue) (gt .TrialDaysLeft 3) }}
-  <a class="banner trial-info" href="/billing">
+  <a class="banner trial-info" href="/billing{{ if not earlyAccess }}#order{{ end }}">
     <span class="badge-ic">{{ icon "clock" }}</span>
     <div class="txt"><strong>Intelligent included: {{ .TrialDaysLeft }} days left.</strong></div>
     <span class="go">{{ icon "chevron" }}</span>

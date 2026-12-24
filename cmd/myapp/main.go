@@ -100,7 +100,15 @@ func main() {
 	// Renderer (FIXED)
 	// --------------------------------------------------
 
+	// Copy the templates for each currency before any of them runs (#1334).
+	byCurrency, err := api.CurrencyTemplates(templates)
+	if err != nil {
+		log.Fatalf("❌ currency templates: %v", err)
+	}
 	renderer := render.NewRenderer(templates, false)
+	for code, t := range byCurrency {
+		renderer.AddCurrency(code, t)
+	}
 
 	// --------------------------------------------------
 	// Routes + Database
@@ -112,6 +120,9 @@ func main() {
 	// are swapped in. The app never exits because the database is down.
 	app := &swapHandler{}
 	app.set(buildRoutes(renderer, nil))
+
+	// Shutdown waits for these to finish the email in hand (#1584).
+	var emails workers
 
 	if dbURL := os.Getenv("DATABASE_URL"); dbURL != "" {
 		// Staging must never reach production data (#612).
@@ -185,7 +196,8 @@ func main() {
 			}
 			// Each finished, failed or waiting-for-approval session is
 			// emailed to the person who started it once (#954).
-			go (&aumtools.NoticeMailer{Store: aumtools.NewPGNotices(pool), Mail: mail.FromEnv(), BaseURL: os.Getenv("BASE_URL")}).Run(ctx, 30*time.Second)
+			notices := &aumtools.NoticeMailer{Store: aumtools.NewPGNotices(pool), Mail: mail.FromEnv(), BaseURL: os.Getenv("BASE_URL")}
+			emails.run(func() { notices.Run(ctx, 30*time.Second) })
 			go services.RunOwnerRecommendations(ctx, repository.NewOwnerDecisionRepository(repository.New(pool)))
 			// Saved Ask Aum conversations idle past their retention are
 			// purged hourly (#903).
@@ -193,8 +205,9 @@ func main() {
 
 			// Automatic overdue invoice reminders for businesses that turn
 			// them on (#64), checked hourly; each goes out once.
-			go newInvoiceMailer(pool, services.NewInvoiceService(
-				repository.NewInvoiceRepository(repository.New(pool)), config.Location())).Run(ctx, 2*time.Minute, time.Hour)
+			reminders := newInvoiceMailer(pool, services.NewInvoiceService(
+				repository.NewInvoiceRepository(repository.New(pool)), config.Location()))
+			emails.run(func() { reminders.Run(ctx, 2*time.Minute, time.Hour) })
 
 			// Daily digest of overdue tasks, low stock and overdue invoices
 			// to owners and admins (#63): checked hourly, sent from 7am,
@@ -205,7 +218,7 @@ func main() {
 				BaseURL: os.Getenv("BASE_URL"),
 				Loc:     config.Location(),
 			}
-			go digests.Run(ctx, 3*time.Minute, time.Hour)
+			emails.run(func() { digests.Run(ctx, 3*time.Minute, time.Hour) })
 
 			// Trial reminder and follow-up emails (#205), checked hourly.
 			// Every machine runs this; each email still goes out once.
@@ -219,13 +232,13 @@ func main() {
 				Loc:          config.Location(),
 			}
 			if !domain.EarlyAccess { // no trial ends during early access
-				go trials.Run(ctx, time.Minute, time.Hour)
+				emails.run(func() { trials.Run(ctx, time.Minute, time.Hour) })
 			}
 
 			// Pickup order emails that couldn't go out at once (#529):
 			// retried with backoff every minute. Safe on every machine.
 			pickupMail := &pickupmail.Sender{DB: pool, Mail: mail.FromEnv(), BaseURL: os.Getenv("BASE_URL")}
-			go pickupMail.Run(ctx, 30*time.Second, time.Minute)
+			emails.run(func() { pickupMail.Run(ctx, 30*time.Second, time.Minute) })
 
 			// Online pickup orders staff never accepted within 48 hours are
 			// cancelled and their stock returns (#527). Only orders placed
@@ -287,7 +300,8 @@ func main() {
 
 	<-ctx.Done()
 
-	gracefulShutdown(server, 10*time.Second)
+	gracefulShutdown(server, requestDrain)
+	emails.wait(emailDrain)
 }
 
 // --------------------------------------------------
@@ -432,6 +446,7 @@ func buildRoutesWithMailer(renderer *render.Renderer, pool *pgxpool.Pool, mailer
 		)
 	}
 
+	offerCountries(os.Getenv("OFFER_COUNTRIES"))
 	baseURL := os.Getenv("BASE_URL")
 	devMode := os.Getenv("APP_ENV") == "development"
 	shopHosts := newStorefrontHosts(baseURL, os.Getenv("STOREFRONT_BASE_DOMAIN"), devMode)
@@ -574,6 +589,7 @@ func buildRoutesWithMailer(renderer *render.Renderer, pool *pgxpool.Pool, mailer
   <url><loc>https://aumkeeper.com/features/staff</loc></url>
   <url><loc>https://aumkeeper.com/tools/profit-margin-calculator</loc></url>
   <url><loc>https://aumkeeper.com/tools/business-plan-generator</loc></url>
+  <url><loc>https://aumkeeper.com/tools/plan-profit-calculator</loc></url>
 ` + industrySitemap() + `</urlset>
 `))
 	})
@@ -592,6 +608,10 @@ func buildRoutesWithMailer(renderer *render.Renderer, pool *pgxpool.Pool, mailer
 	profitMargin := handlers.NewProfitMarginHandler(renderer)
 	mux.Handle("GET /tools/profit-margin-calculator", profitMargin)
 	mux.Handle("POST /tools/profit-margin-calculator", profitMargin)
+	// Plan profitability calculator (#625).
+	planProfit := handlers.NewPlanProfitHandler(renderer)
+	mux.Handle("GET /tools/plan-profit-calculator", planProfit)
+	mux.Handle("POST /tools/plan-profit-calculator", planProfit)
 	// Add to home screen (#65): the app manifest and service worker.
 	mux.HandleFunc("GET /manifest.webmanifest", handlers.Manifest)
 	mux.HandleFunc("GET /sw.js", handlers.ServiceWorker)
@@ -768,7 +788,7 @@ func buildRoutesWithMailer(renderer *render.Renderer, pool *pgxpool.Pool, mailer
 		goOnlinePage := protect(goOnline)
 		goOnlinePhotos := handlers.NewRateLimiter(10, time.Minute).WithStore(rateStore, "go-online")
 		mux.Handle("GET "+handlers.GoOnlinePhotoPath, goOnlinePage)
-		mux.Handle("POST "+handlers.GoOnlinePhotoPath, protect(httpsec.RateLimit(goOnlinePhotos, time.Minute, handlers.WithIdempotencyKey(goOnline))))
+		mux.Handle("POST "+handlers.GoOnlinePhotoPath, protect(handlers.LimitPhotos(goOnlinePhotos, handlers.WithIdempotencyKey(goOnline))))
 		mux.Handle("GET "+handlers.GoOnlineReviewPath, goOnlinePage)
 		mux.Handle("POST "+handlers.GoOnlineReviewPath, goOnlinePage)
 		mux.Handle("GET "+handlers.GoOnlineLivePath, goOnlinePage)
@@ -1358,10 +1378,15 @@ func buildRoutesWithMailer(renderer *render.Renderer, pool *pgxpool.Pool, mailer
 	if staffService != nil {
 		mux.Handle("/addstaff", protect(handlers.NewAddStaffHandler(renderer, staffService)))
 		editStaff := protect(handlers.NewEditStaffHandler(renderer, staffService))
+		staffBulk := protect(handlers.NewStaffBulkHandler(renderer, staffService))
+		mux.Handle("/staffs/import", staffBulk)
+		mux.Handle("POST /staffs/import/commit", staffBulk)
 		mux.Handle("/staffs/{id}/edit", editStaff)
 		mux.Handle("POST /staffs/{id}/delete", editStaff)
 	} else {
 		mux.HandleFunc("/addstaff", dbUnavailable)
+		mux.HandleFunc("/staffs/import", dbUnavailable)
+		mux.HandleFunc("POST /staffs/import/commit", dbUnavailable)
 		mux.HandleFunc("/staffs/{id}/edit", dbUnavailable)
 		mux.HandleFunc("POST /staffs/{id}/delete", dbUnavailable)
 	}

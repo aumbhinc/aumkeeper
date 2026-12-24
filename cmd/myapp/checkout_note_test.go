@@ -119,10 +119,14 @@ func TestCheckoutNoteForTheStore(t *testing.T) {
 		t.Fatal(err)
 	}
 	office := &browser{t: t, app: app, cookies: map[string]string{"aumkeeper_session": token}}
-	for _, path := range []string{"/orders?id=" + strconv.Itoa(orderID), "/tasks"} {
+	for _, path := range []string{"/orders?id=" + strconv.Itoa(orderID), "/tasks", "/orders/pickups"} {
 		body := office.page(path)
 		if !strings.Contains(body, "extra napkins &lt;b&gt;please&lt;/b&gt;") || strings.Contains(body, "<b>please</b>") {
 			t.Errorf("%s should show the note as escaped text", path)
 		}
+	}
+	// The kitchen works from the list, so it says what to make as well (#1554).
+	if body := office.page("/orders/pickups"); !strings.Contains(body, `<ul class="pickup-items" aria-label="Items"><li>1 × `) {
+		t.Error("the pickup list doesn't say what to make")
 	}
 }

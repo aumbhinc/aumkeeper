@@ -8,6 +8,7 @@ import (
 	"time"
 	"unicode/utf8"
 
+	"aumkeeper/internal/currency"
 	"aumkeeper/internal/domain"
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
@@ -129,10 +130,15 @@ func ReceiveStockTx(ctx context.Context, tx pgx.Tx, ws, productID int, in Receip
 	case utf8.RuneCountInString(in.VendorRef) > 80 || utf8.RuneCountInString(in.Note) > 500:
 		return Receipt{}, ErrReceiptText
 	}
+	if err := shareWorkspace(ctx, tx, ws); err != nil {
+		return Receipt{}, err
+	}
 	var have int
 	var cost float64
-	err := tx.QueryRow(ctx, `SELECT stock_quantity, cost::float8 FROM products WHERE workspace_id = $1 AND id = $2 FOR UPDATE`,
-		ws, productID).Scan(&have, &cost)
+	var code string
+	err := tx.QueryRow(ctx, `SELECT p.stock_quantity, p.cost::float8, w.currency FROM products p
+		JOIN workspaces w ON w.id = p.workspace_id WHERE p.workspace_id = $1 AND p.id = $2 FOR UPDATE OF p`,
+		ws, productID).Scan(&have, &cost, &code)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return Receipt{}, ErrNotFound
 	}
@@ -149,6 +155,7 @@ func ReceiveStockTx(ctx context.Context, tx pgx.Tx, ws, productID int, in Receip
 	} else if !errors.Is(err, ErrNotFound) {
 		return Receipt{}, err
 	}
+	cur := currency.For(code)
 	packName, packUnits := "", 1
 	if in.PackID != 0 {
 		err := tx.QueryRow(ctx, `SELECT name, units FROM product_packs WHERE workspace_id = $1 AND product_id = $2 AND id = $3`,
@@ -181,13 +188,13 @@ func ReceiveStockTx(ctx context.Context, tx pgx.Tx, ws, productID int, in Receip
 			return Receipt{}, fmt.Errorf("update cost: %w", err)
 		}
 		if domain.Cents(after) != domain.Cents(cost) {
-			summary := fmt.Sprintf("Cost %s → %s from a delivery of %d (average with %d on hand)", money2(cost), money2(after), units, have)
+			summary := fmt.Sprintf("Cost %s → %s from a delivery of %d (average with %d on hand)", cur.PlainAmount(cost), cur.PlainAmount(after), units, have)
 			if err := logEvents(ctx, tx, ws, productID, by, summary); err != nil {
 				return Receipt{}, err
 			}
 		}
 	}
-	bal, err := moveStock(ctx, tx, ws, productID, int(units), domain.StockReceived, receiptMovementNote(in, packName, packUnits), 0, by)
+	bal, err := moveStock(ctx, tx, ws, productID, int(units), domain.StockReceived, receiptMovementNote(cur, in, packName, packUnits), 0, by)
 	if err != nil {
 		return Receipt{}, err
 	}
@@ -220,11 +227,9 @@ func ReceiveStockTx(ctx context.Context, tx pgx.Tx, ws, productID int, in Receip
 
 var errReceiptRace = errors.New("receipt key used concurrently")
 
-func money2(v float64) string { return fmt.Sprintf("$%.2f", v) }
-
 // receiptMovementNote is the stock history line: what arrived, the
 // reference and cost, then the person's note.
-func receiptMovementNote(in ReceiptInput, packName string, packUnits int) string {
+func receiptMovementNote(cur currency.Currency, in ReceiptInput, packName string, packUnits int) string {
 	var parts []string
 	if packName != "" {
 		parts = append(parts, fmt.Sprintf("%d × %s (%d each)", in.Packs, packName, packUnits))
@@ -237,7 +242,7 @@ func receiptMovementNote(in ReceiptInput, packName string, packUnits int) string
 		if packName != "" {
 			per = packName
 		}
-		parts = append(parts, fmt.Sprintf("%s per %s", money2(float64(*in.PackCostCents)/100), per))
+		parts = append(parts, fmt.Sprintf("%s per %s", cur.Plain(*in.PackCostCents), per))
 	}
 	if in.Note != "" {
 		parts = append(parts, in.Note)

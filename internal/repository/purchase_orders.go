@@ -18,6 +18,7 @@ import (
 	"unicode/utf8"
 
 	"aumkeeper/internal/accounting"
+	"aumkeeper/internal/currency"
 	"aumkeeper/internal/domain"
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgconn"
@@ -143,9 +144,6 @@ func (o PurchaseOrder) OutstandingUnits() int {
 	}
 	return n
 }
-
-// centsText formats cents as dollars for messages.
-func centsText(c int64) string { return fmt.Sprintf("$%d.%02d", c/100, c%100) }
 
 func poUnique(err error) bool {
 	var pgErr *pgconn.PgError
@@ -810,10 +808,12 @@ func ReceivePurchaseOrder(ctx context.Context, pool *pgxpool.Pool, ws int, poID 
 type POBillInput struct {
 	Cents       int64
 	InvoiceRef  string
-	On          time.Time // zero means today
+	On          time.Time // the business date; zero means the business's today
 	Key         string
 	AcceptAhead bool
 	AheadReason string
+	// Now is the clock used when On is zero; zero means time.Now().
+	Now time.Time
 }
 
 // POBill is a recorded supplier bill.
@@ -846,14 +846,17 @@ func RecordSupplierBill(ctx context.Context, pool *pgxpool.Pool, ws int, poID in
 	case utf8.RuneCountInString(in.InvoiceRef) > 80 || utf8.RuneCountInString(in.AheadReason) > 200:
 		return POBill{}, ErrPOText
 	}
-	day := in.On
-	if day.IsZero() {
-		day = time.Now().UTC()
-	}
-	day = time.Date(day.Year(), day.Month(), day.Day(), 0, 0, 0, 0, time.UTC)
 	if err := requireManager(ctx, pool, ws, by.ID); err != nil {
 		return POBill{}, err
 	}
+	day := in.On
+	if day.IsZero() {
+		var err error
+		if day, err = businessDay(ctx, pool, ws, in.Now); err != nil {
+			return POBill{}, err
+		}
+	}
+	day = time.Date(day.Year(), day.Month(), day.Day(), 0, 0, 0, 0, time.UTC)
 	tx, err := pool.Begin(ctx)
 	if err != nil {
 		return POBill{}, fmt.Errorf("begin: %w", err)
@@ -923,8 +926,13 @@ func RecordSupplierBill(ctx context.Context, pool *pgxpool.Pool, ws int, poID in
 	var ahead int64
 	if excess := rec.BilledCents + in.Cents - rec.ReceivedCents; excess > 0 {
 		if !in.AcceptAhead {
+			var code string
+			if err := tx.QueryRow(ctx, `SELECT currency FROM workspaces WHERE id = $1`, ws).Scan(&code); err != nil {
+				return POBill{}, fmt.Errorf("read currency: %w", err)
+			}
+			money := currency.For(code).Plain
 			return POBill{}, fmt.Errorf("%w: %s received, %s already billed, this bill is %s",
-				ErrBillExceedsReceived, centsText(rec.ReceivedCents), centsText(rec.BilledCents), centsText(in.Cents))
+				ErrBillExceedsReceived, money(rec.ReceivedCents), money(rec.BilledCents), money(in.Cents))
 		}
 		if in.AheadReason == "" {
 			return POBill{}, ErrBillAheadReason
@@ -1111,7 +1119,11 @@ func SupplierBalanceFor(ctx context.Context, pool *pgxpool.Pool, ws int, supplie
 	if err := rows.Err(); err != nil {
 		return b, fmt.Errorf("read bills: %w", err)
 	}
-	open, err := accounting.OpenBills(ctx, pool, int64(ws), time.Now().UTC())
+	asOf, err := openBillsAsOf(ctx, pool, ws)
+	if err != nil {
+		return b, err
+	}
+	open, err := accounting.OpenBills(ctx, pool, int64(ws), asOf)
 	if err != nil {
 		return b, fmt.Errorf("read open bills: %w", err)
 	}
