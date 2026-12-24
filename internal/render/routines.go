@@ -43,6 +43,7 @@ type ResultsView struct {
 	Ready                  string // when the second side can first be shown
 	AfterDays              int
 	NewSales               bool // sales were first rung up around the baseline
+	RanBefore              bool // routines already ran in the baseline
 	Old                    bool // the baseline is over a year back
 	Rows                   []ResultRow
 	Records                []ResultRecord
