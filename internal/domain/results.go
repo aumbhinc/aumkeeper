@@ -5,9 +5,12 @@ import "time"
 // PeriodRecords is what a business recorded about checks and repairs
 // in a period (#1428).
 type PeriodRecords struct {
-	Required, OnTime, Missed int // checks a rule or safety asks for
-	Repairs, RepairsDone     int // asked for on a round
-	ClockDays                int // days somebody clocked in
+	Required, OnTime, Missed int        // checks a rule or safety asks for
+	Repairs, RepairsDone     int        // asked for on a round
+	ClockDays                int        // days somebody clocked in
+	LongShifts               int        // over 16 hours: somebody forgot to clock out
+	WasteDays                int        // days with waste on record
+	FirstSale                *time.Time // the business's first sale ever
 }
 
 // ResultPeriod is one side of a before-and-after comparison.
@@ -32,14 +35,3 @@ func (p ResultPeriod) PerDay(v float64) float64 {
 	}
 	return v / float64(p.Days)
 }
-
-// BooksMonth is a calendar month in the books. Its figures mean something
-// only when it holds both sales and bills.
-type BooksMonth struct {
-	Month                   time.Time // its first day
-	ProfitCents, BillsCents int64     // bills: operating and other expenses
-	HasSales, HasBills      bool
-}
-
-// Complete reports whether the month can be shown.
-func (m BooksMonth) Complete() bool { return m.HasSales && m.HasBills }

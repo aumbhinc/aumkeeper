@@ -54,7 +54,7 @@ The times in the one-person plan suit a night from 22:00 to 06:00. Change them f
 
 ## Can the crew do it?
 
-`/routines/results` compares four weeks before the first routine was turned on with the latest one to four whole weeks since, a day at a time. The day it started is in neither. Before anything runs it shows the last four weeks and how complete the records are. A figure with thin records is left out and says why, because a guess would look like a result. Profit in the books compares whole calendar months, because rent and pay fall on single days. It names no person, and it does not claim that the routines caused a change. Steps for a new store are in `docs/routines-activation.md`.
+`/routines/results` compares four weeks before the first routine was turned on with the latest one to four whole weeks since, a day at a time. The day it started is in neither. Before anything runs it shows the last four weeks and how complete the records are. A figure with thin records is left out and says why, because a guess would look like a result. It has no net profit: bills typed in the ledger and pay runs don't post to the journals, so a sum of the journals can show a profit that isn't there. The start is the day most of today's running routines were turned on. It names no person, and it does not claim that the routines caused a change. Steps for a new store are in `docs/routines-activation.md`.
 
 `/routines/workload` takes a crew for each shift and the share of a shift that is free, then plays four weeks, earliest deadline first. It shows the busiest day, what does not fit and why, and quieter times for recommended work. It never moves what a rule or safety asks for, and it changes nothing. The minutes in the library are estimates, not measurements.
 

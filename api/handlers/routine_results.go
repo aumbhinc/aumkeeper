@@ -5,6 +5,7 @@ import (
 	"log"
 	"math"
 	"net/http"
+	"strings"
 
 	"aumkeeper/internal/domain"
 	"aumkeeper/internal/render"
@@ -41,8 +42,10 @@ func (h *RoutinesHandler) results(w http.ResponseWriter, r *http.Request, acct d
 	if res.After != nil {
 		v.After, v.AfterDays = res.After.From.Format(day)+" to "+res.After.To.Format(day), res.After.Days
 	}
-	v.Rows = append(resultRows(b, res.After), booksRow(res.BooksBefore, res.BooksAfter))
-	v.Records = resultRecords(b, res.BooksBefore)
+	v.Rows = resultRows(b, res.After)
+	v.Records = resultRecords(b)
+	v.NewSales = newToSales(b)
+	v.Old = !res.Started.IsZero() && res.Ready.AddDate(1, 0, 0).Before(h.Service.Now(r.Context()))
 	h.Renderer.OK(w, "routine_results", data)
 }
 
@@ -52,14 +55,45 @@ func enoughDays(have, of int) bool { return of > 0 && have*7 >= of*6 }
 
 // resultRecords says how complete the four weeks before are, because a
 // comparison is worth no more than its baseline.
-func resultRecords(b domain.ResultPeriod, books domain.BooksMonth) []render.ResultRecord {
+func resultRecords(b domain.ResultPeriod) []render.ResultRecord {
 	return []render.ResultRecord{
 		{Name: "Sales", OK: enoughDays(b.SalesDays, b.Days), Have: fmt.Sprintf("Recorded on %d of %d days", b.SalesDays, b.Days), Need: "Ring up every sale in AumKeeper"},
 		{Name: "Costs", OK: b.GrossProfitKnown && b.SalesDays > 0, Have: yesNo(b.GrossProfitKnown && b.SalesDays > 0, "Every item sold has a cost", yesNo(b.SalesDays == 0, "No sales to check yet", "Some items sold have no cost")), Need: "Add what you pay for each product"},
-		{Name: "Hours worked", OK: enoughDays(b.ClockDays, b.Days), Have: fmt.Sprintf("Someone clocked in on %d of %d days", b.ClockDays, b.Days), Need: "Everyone clocks in and out"},
-		{Name: "Waste", OK: b.WasteLines > 0 && b.WasteUnknown == 0, Have: yesNo(b.WasteLines > 0, fmt.Sprintf("Recorded for products: %d, without a cost: %d", b.WasteLines, b.WasteUnknown), "Nothing recorded"), Need: "Record what is thrown out, damaged or lost"},
-		{Name: "Bills", OK: books.Complete(), Have: yesNo(books.Complete(), "Sales and bills are in the books for "+month(books), "Sales or bills are missing from the books for "+month(books)), Need: "Enter rent, pay and other bills"},
+		{Name: "Hours worked", OK: hoursWhy(b) == "", Have: fmt.Sprintf("Someone clocked in on %d of %d days", b.ClockDays, b.Days) + yesNo(b.LongShifts > 0, fmt.Sprintf(". Shifts over 16 hours: %d", b.LongShifts), ""), Need: "Everyone clocks in and out, and a forgotten clock-out is corrected"},
+		{Name: "Waste", OK: wasteWhy(b) == "", Have: yesNo(b.WasteDays > 0, fmt.Sprintf("Recorded on %d of %d days", b.WasteDays, b.Days)+yesNo(b.WasteUnknown > 0, ", some of it without a cost", ""), "Nothing recorded"), Need: "Record what is thrown out, damaged or lost, every day"},
 	}
+}
+
+// hoursWhy says why the clocked hours can't be used, or "".
+func hoursWhy(p domain.ResultPeriod) string {
+	switch {
+	case !enoughDays(p.ClockDays, p.Days) || p.StaffHours <= 0:
+		return fmt.Sprintf("Clocked in on only %d of %d days", p.ClockDays, p.Days)
+	case p.LongShifts > 0:
+		return "A shift runs over 16 hours. Correct the clock-out first"
+	}
+	return ""
+}
+
+// wasteWhy says why the waste can't be used, or "". Twice a week is the
+// least that looks like a habit.
+func wasteWhy(p domain.ResultPeriod) string {
+	switch {
+	case p.WasteDays == 0:
+		return "Nothing recorded, which rarely means nothing was wasted"
+	case p.WasteDays*7 < p.Days*2:
+		return fmt.Sprintf("Recorded on only %d of %d days", p.WasteDays, p.Days)
+	case p.WasteUnknown > 0:
+		return "Some of it has no cost"
+	}
+	return ""
+}
+
+// newToSales reports that the business began ringing up sales here less
+// than four weeks before the baseline, or during it. More sales on record
+// can then be more ringing up, not more selling.
+func newToSales(b domain.ResultPeriod) bool {
+	return b.FirstSale != nil && b.FirstSale.After(b.From.AddDate(0, 0, -28))
 }
 
 func yesNo(ok bool, yes, no string) string {
@@ -75,7 +109,7 @@ func yesNo(ok bool, yes, no string) string {
 // when the page should not judge.
 func resultRows(b domain.ResultPeriod, a *domain.ResultPeriod) []render.ResultRow {
 	dollars := func(v float64) string { return render.USD(v) }
-	percent := func(v float64) string { return fmt.Sprintf("%.0f%%", v) }
+	percent := func(v float64) string { return fmt.Sprintf("%d%%", int(v)) } // rounded down: 100% means all
 	plain := func(v float64) string { return fmt.Sprintf("%.1f", v) }
 	type get func(p domain.ResultPeriod) (float64, string) // the figure, or why there is none
 	row := func(name, about string, up int, show func(float64) string, g get) render.ResultRow {
@@ -106,6 +140,9 @@ func resultRows(b domain.ResultPeriod, a *domain.ResultPeriod) []render.ResultRo
 			word = "less"
 		}
 		out.Change = show(math.Abs(diff)) + " " + word
+		if strings.HasSuffix(out.Before, "%") {
+			out.Change = fmt.Sprintf("%d points %s", int(math.Abs(float64(int(after)-int(before)))), word)
+		}
 		if up != 0 {
 			out.Better, out.Worse = diff*float64(up) > 0, diff*float64(up) < 0
 		}
@@ -117,9 +154,13 @@ func resultRows(b domain.ResultPeriod, a *domain.ResultPeriod) []render.ResultRo
 		}
 		return ""
 	}
+	judge := 1
+	if newToSales(b) {
+		judge = 0
+	}
 	return []render.ResultRow{
-		row("Sales", "a day, without tax", 1, dollars, func(p domain.ResultPeriod) (float64, string) { return p.PerDay(p.Sales), sales(p) }),
-		row("Gross profit", "a day: sales less what the goods cost", 1, dollars, func(p domain.ResultPeriod) (float64, string) {
+		row("Sales", "a day, without tax", judge, dollars, func(p domain.ResultPeriod) (float64, string) { return p.PerDay(p.Sales), sales(p) }),
+		row("Gross profit", "a day: sales less what the goods cost", judge, dollars, func(p domain.ResultPeriod) (float64, string) {
 			if why := sales(p); why != "" {
 				return 0, why
 			}
@@ -129,26 +170,23 @@ func resultRows(b domain.ResultPeriod, a *domain.ResultPeriod) []render.ResultRo
 			return p.PerDay(p.GrossProfit), ""
 		}),
 		row("Waste", "a day, at cost", 0, dollars, func(p domain.ResultPeriod) (float64, string) {
-			switch {
-			case p.WasteLines == 0:
-				return 0, "Nothing recorded, which rarely means nothing was wasted"
-			case p.WasteUnknown > 0:
-				return 0, "Some of it has no cost"
+			if why := wasteWhy(p); why != "" {
+				return 0, why
 			}
 			return p.PerDay(float64(p.WasteCents) / 100), ""
 		}),
-		row("Sales for each hour worked", "sales divided by hours clocked", 1, dollars, func(p domain.ResultPeriod) (float64, string) {
+		row("Sales for each hour worked", "sales divided by hours clocked", judge, dollars, func(p domain.ResultPeriod) (float64, string) {
 			if why := sales(p); why != "" {
 				return 0, why
 			}
-			if !enoughDays(p.ClockDays, p.Days) || p.StaffHours <= 0 {
-				return 0, fmt.Sprintf("Clocked in on only %d of %d days", p.ClockDays, p.Days)
+			if why := hoursWhy(p); why != "" {
+				return 0, why
 			}
 			return p.Sales / p.StaffHours, ""
 		}),
 		row("Hours worked", "a day, everyone together", 0, plain, func(p domain.ResultPeriod) (float64, string) {
-			if !enoughDays(p.ClockDays, p.Days) {
-				return 0, fmt.Sprintf("Clocked in on only %d of %d days", p.ClockDays, p.Days)
+			if why := hoursWhy(p); why != "" {
+				return 0, why
 			}
 			return p.PerDay(p.StaffHours), ""
 		}),
@@ -165,28 +203,4 @@ func resultRows(b domain.ResultPeriod, a *domain.ResultPeriod) []render.ResultRo
 			return 100 * float64(p.RepairsDone) / float64(p.Repairs), ""
 		}),
 	}
-}
-
-func month(m domain.BooksMonth) string { return m.Month.Format("January 2006") }
-
-// booksRow compares whole calendar months.
-func booksRow(b domain.BooksMonth, a *domain.BooksMonth) render.ResultRow {
-	out := render.ResultRow{Name: "Profit in your books", About: "for a whole calendar month, after the bills you entered"}
-	show := func(m domain.BooksMonth) (string, string) {
-		if !m.Complete() {
-			return "", month(m) + ": sales or bills are missing from the books"
-		}
-		return money(int(m.ProfitCents)) + " in " + month(m), ""
-	}
-	out.Before, out.WhyBefore = show(b)
-	if a == nil {
-		out.WhyAfter = "Needs a whole calendar month since the start"
-		return out
-	}
-	out.After, out.WhyAfter = show(*a)
-	if d := a.ProfitCents - b.ProfitCents; b.Complete() && a.Complete() && d != 0 {
-		out.Better, out.Worse = d > 0, d < 0
-		out.Change = money(int(max(d, -d))) + yesNo(d > 0, " more", " less")
-	}
-	return out
 }

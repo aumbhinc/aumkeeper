@@ -41,7 +41,10 @@
       {{ with .Change }}<p class="rs-change">{{ . }}</p>{{ end }}{{ if .Better }}<span class="rd-tag">Better</span>{{ end }}{{ if .Worse }}<span class="rd-tag bad">Worse</span>{{ end }}
     </div>
     {{ end }}
-    {{ if $after }}<p class="rd-hint">This shows what changed, not why. Season, prices and traffic matter too. More waste on record can mean people started writing it down.</p>{{ end }}
+    {{ if $after }}<p class="rd-hint">This shows what changed, not why. Season, prices and traffic matter too. If you started ringing up more of your sales, clocking in or writing down waste, the figures grow without the business changing.</p>{{ end }}
+    {{ if .NewSales }}<p class="rd-hint">Your first sale in AumKeeper was around the start of these weeks, so sales are not called better or worse.</p>{{ end }}
+    {{ if .Old }}<p class="rd-hint">Your starting point is over a year old. Prices alone have changed since.</p>{{ end }}
+    <p class="rd-hint">Net profit is not here. Your bills and pay are kept in separate places in AumKeeper, so adding them up could show a profit you don't have. Use your accountant's monthly statement.</p>
   </section>
   <section class="card rd-sec"><h2>How good is the starting point?</h2>
     <p class="rd-hint">A comparison is only as good as the four weeks before it.</p>
