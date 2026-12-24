@@ -1,0 +1,16 @@
+-- #1511: deleting a business deletes its invoices, orders, products and stock
+-- movements one by one, and each looks up the rows that point at it. Without
+-- these indexes every lookup scanned every business's rows, so a business with
+-- ordinary sales history could not be deleted in time.
+CREATE INDEX IF NOT EXISTS idx_stock_movements_order
+    ON stock_movements(order_id) WHERE order_id IS NOT NULL;
+CREATE INDEX IF NOT EXISTS idx_order_items_product
+    ON order_items(product_id);
+CREATE INDEX IF NOT EXISTS idx_stock_count_lines_movement
+    ON stock_count_lines(movement_id) WHERE movement_id IS NOT NULL;
+CREATE INDEX IF NOT EXISTS idx_stock_count_lines_product
+    ON stock_count_lines(product_id);
+CREATE INDEX IF NOT EXISTS idx_stock_receipts_movement
+    ON stock_receipts(movement_id) WHERE movement_id IS NOT NULL;
+CREATE INDEX IF NOT EXISTS idx_invoice_emails_invoice
+    ON invoice_emails(invoice_id);
