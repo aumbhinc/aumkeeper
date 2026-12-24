@@ -491,14 +491,15 @@ func (h *GoOnlineHandler) firstSale(ctx context.Context, ws int) *firstSaleActio
 	var sold bool
 	var priceID, stockID int
 	var priceName, stockName string
+	var dish bool
 	if err := h.DB.QueryRow(ctx, `
 		SELECT
 			EXISTS (SELECT 1 FROM orders WHERE workspace_id = $1 AND status <> 'cancelled'),
-			COALESCE(u.id, 0), COALESCE(u.name, ''),
+			COALESCE(u.id, 0), COALESCE(u.name, ''), COALESCE(NOT u.track_stock, false),
 			COALESCE(p.id, 0), COALESCE(p.name, '')
 		FROM (SELECT 1) one
 		LEFT JOIN LATERAL (
-			SELECT id, name FROM products
+			SELECT id, name, track_stock FROM products
 			WHERE workspace_id = $1 AND status = 'active'
 			  AND NOT EXISTS (SELECT 1 FROM products q
 			    WHERE q.workspace_id = $1 AND q.status = 'active' AND q.price > 0)
@@ -512,22 +513,27 @@ func (h *GoOnlineHandler) firstSale(ctx context.Context, ws int) *firstSaleActio
 			      AND CASE WHEN q.track_stock THEN q.stock_quantity > 0 ELSE NOT q.sold_out END)
 			ORDER BY id LIMIT 1
 		) p ON true
-	`, ws).Scan(&sold, &priceID, &priceName, &stockID, &stockName); err != nil {
+	`, ws).Scan(&sold, &priceID, &priceName, &dish, &stockID, &stockName); err != nil {
 		log.Printf("go online: first sale action workspace=%d: %v", ws, err)
 		return newFirstSaleAction(false, 0, "")
 	}
 	if !sold && priceID > 0 {
-		return priceFirstAction(priceID, priceName)
+		return priceFirstAction(priceID, priceName, dish)
 	}
 	return newFirstSaleAction(sold, stockID, stockName)
 }
 
-// priceFirstAction asks for the price before anything is sold.
-func priceFirstAction(id int, name string) *firstSaleAction {
+// priceFirstAction asks for the price before anything is sold. A dish, made
+// to order, has no stock to add after it.
+func priceFirstAction(id int, name string, dish bool) *firstSaleAction {
+	then := "Then add your stock and record your first sale."
+	if dish {
+		then = "Then record your first sale."
+	}
 	return &firstSaleAction{
 		Href:  "/products/" + strconv.Itoa(id) + "#price",
 		Label: "Set a price for " + name,
-		Hint:  name + " has no price, so a sale would be recorded at zero. Enter what you charge in your shop. Then add your stock and record your first sale.",
+		Hint:  name + " has no price, so a sale would be recorded at zero. Enter what you charge in your shop. " + then,
 	}
 }
 

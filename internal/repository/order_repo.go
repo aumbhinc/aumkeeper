@@ -614,7 +614,8 @@ func (r *orderRepository) Get(ctx context.Context, workspaceID, orderID int) (do
 	}
 	// What each reversal returned and whether it went back to stock (#447).
 	lines, err := r.repos.DB.Query(ctx, `
-		SELECT ri.reversal_id, COALESCE(oi.product_id, 0), oi.name, ri.quantity, ri.restocked
+		SELECT ri.reversal_id, COALESCE(oi.product_id, 0), oi.name, ri.quantity, ri.restocked,
+		       NOT oi.stock_tracked, NOT oi.stock_tracked AND ri.cost_cents IS DISTINCT FROM 0
 		FROM sale_reversal_items ri
 		JOIN sale_reversals sr ON sr.id = ri.reversal_id
 		JOIN order_items oi ON oi.id = ri.item_id
@@ -631,7 +632,7 @@ func (r *orderRepository) Get(ctx context.Context, workspaceID, orderID int) (do
 	for lines.Next() {
 		var id int
 		var line domain.ReversalLine
-		if err := lines.Scan(&id, &line.ProductID, &line.Name, &line.Quantity, &line.Restocked); err != nil {
+		if err := lines.Scan(&id, &line.ProductID, &line.Name, &line.Quantity, &line.Restocked, &line.MadeToOrder, &line.NotMade); err != nil {
 			return domain.Order{}, fmt.Errorf("scan reversal line: %w", err)
 		}
 		if i, ok := byID[id]; ok {

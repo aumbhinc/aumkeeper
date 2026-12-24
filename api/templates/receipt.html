@@ -182,7 +182,7 @@ kbd{font:600 12px/1 ui-monospace,Menlo,monospace;padding:3px 6px;border-radius:6
     {{ range $rc.Reversals }}
     <div class="r"><span>{{ .Method }} · {{ .Date }}</span><span class="num">−{{ currency .Amount }}</span></div>
     {{ with .Lines }}<ul class="return-lines">
-      {{ range . }}<li>{{ .Quantity }} × {{ if .Href }}<a href="{{ .Href }}">{{ .Name }}</a>{{ else }}{{ .Name }}{{ end }}: {{ if .Restock }}back in stock{{ else }}not put back in stock{{ end }}</li>
+      {{ range . }}<li>{{ .Quantity }} × {{ if .Href }}<a href="{{ .Href }}">{{ .Name }}</a>{{ else }}{{ .Name }}{{ end }}: {{ if .NotMade }}not made{{ else if .MadeToOrder }}made{{ else if .Restock }}back in stock{{ else }}not put back in stock{{ end }}</li>
       {{ end }}
     </ul>{{ end }}
     {{ end }}

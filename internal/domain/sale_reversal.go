@@ -30,6 +30,9 @@ type ReversalLine struct {
 	Name      string
 	Quantity  int
 	Restocked bool
+	// A made-to-order dish has no stock to go back to; NotMade means its
+	// food cost was given back instead.
+	MadeToOrder, NotMade bool
 }
 
 type ReturnItem struct {

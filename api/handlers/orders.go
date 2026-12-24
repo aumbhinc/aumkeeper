@@ -491,7 +491,7 @@ func (h *OrdersHandler) receiptWithReversal(w http.ResponseWriter, r *http.Reque
 			Note: reversal.Reason,
 		}
 		for _, line := range reversal.Lines {
-			returned := render.ReturnLine{Name: line.Name, Quantity: line.Quantity, Restock: line.Restocked}
+			returned := render.ReturnLine{Name: line.Name, Quantity: line.Quantity, Restock: line.Restocked, MadeToOrder: line.MadeToOrder, NotMade: line.NotMade}
 			if line.ProductID > 0 {
 				returned.Href = fmt.Sprintf("/products/%d", line.ProductID)
 			}

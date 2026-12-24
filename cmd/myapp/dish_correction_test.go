@@ -62,6 +62,13 @@ func TestDishCorrectionCountsFoodOnce(t *testing.T) {
 			t.Errorf("%s: a dish should have its own box and stocked items theirs", name)
 		}
 		shop.giveBack(shop.owner, at, order, "refund", items, tick)
+		want := ": made</li>"
+		if tick {
+			want = ": not made</li>"
+		}
+		if after := shop.owner.page(at); strings.Count(after, want) != len(dishes) {
+			t.Errorf("%s: the receipt doesn't say %q for each dish", name, want)
+		}
 		if tick {
 			shop.sell(shop.owner, shop.key(), "charge", basket{items: items, method: "card"})
 		}
