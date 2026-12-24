@@ -5,6 +5,8 @@ import (
 	"errors"
 	"strings"
 
+	"aumkeeper/internal/domain"
+
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgconn"
 )
@@ -147,35 +149,48 @@ type PricedQuoteItem struct {
 	Name       string
 	PriceCents int64
 	InStock    bool
+
+	category, brand string
 }
 
 const pricedQuoteItems = `workspace_id=$1 AND status='active' AND online_published AND online_inquiry
 	AND NOT online_pickup AND NOT online_delivery AND NOT online_shipping
 	AND online_price > 0 AND min_age IS NULL`
 
-// PricedQuoteItems lists up to 100 of them, for the owner to choose from.
-func PricedQuoteItems(ctx context.Context, db CommerceDB, workspaceID int) ([]PricedQuoteItem, error) {
-	rows, err := db.Query(ctx, `SELECT id, name, (online_price*100)::bigint, stock_quantity > 0
-		FROM products WHERE `+pricedQuoteItems+` ORDER BY id LIMIT 100`, workspaceID)
+// PricedQuoteItems lists up to 100 of them, for the owner to choose from,
+// and counts those left out because they look like tobacco, vapor or alcohol.
+func PricedQuoteItems(ctx context.Context, db CommerceDB, workspaceID int) (items []PricedQuoteItem, leftOut int, err error) {
+	return pricedQuotes(ctx, db, workspaceID, nil)
+}
+
+// pricedQuotes reads them, all or only ids, and counts instead of returning
+// those that look like tobacco, vapor or alcohol: a bulk step leaves those
+// out (#1594), and the owner changes them one at a time.
+func pricedQuotes(ctx context.Context, db CommerceDB, workspaceID int, ids []int64) (items []PricedQuoteItem, leftOut int, err error) {
+	rows, err := db.Query(ctx, `SELECT id, name, category, brand, (online_price*100)::bigint, stock_quantity > 0
+		FROM products WHERE `+pricedQuoteItems+` AND ($2::bigint[] IS NULL OR id = ANY($2::bigint[])) ORDER BY id`, workspaceID, ids)
 	if err != nil {
-		return nil, err
+		return nil, 0, err
 	}
 	defer rows.Close()
-	var out []PricedQuoteItem
 	for rows.Next() {
 		var p PricedQuoteItem
-		if err := rows.Scan(&p.ID, &p.Name, &p.PriceCents, &p.InStock); err != nil {
-			return nil, err
+		if err := rows.Scan(&p.ID, &p.Name, &p.category, &p.brand, &p.PriceCents, &p.InStock); err != nil {
+			return nil, 0, err
 		}
-		out = append(out, p)
+		if domain.LooksAgeRestricted(p.Name, p.category, p.brand) != "" {
+			leftOut++
+		} else if len(items) < 100 {
+			items = append(items, p)
+		}
 	}
-	return out, rows.Err()
+	return items, leftOut, rows.Err()
 }
 
 // TakeOrdersFor lets customers order the priced quote items the owner chose,
 // for pickup at the online price they already show. Prices never change. An
-// ID that is another business's, or no longer a priced quote item, is
-// skipped. It requires prior owner authorization.
+// ID that is another business's, no longer a priced quote item, or looks like
+// tobacco, vapor or alcohol is skipped. It requires prior owner authorization.
 func TakeOrdersFor(ctx context.Context, db CommerceDB, workspaceID int, ids []int) (int64, error) {
 	if len(ids) == 0 {
 		return 0, nil
@@ -187,8 +202,20 @@ func TakeOrdersFor(ctx context.Context, db CommerceDB, workspaceID int, ids []in
 	for i, id := range ids {
 		want[i] = int64(id)
 	}
+	items, _, err := pricedQuotes(ctx, db, workspaceID, want)
+	if err != nil {
+		return 0, err
+	}
+	var okIDs []int64
+	var names, categories, brands []string
+	for _, p := range items {
+		okIDs = append(okIDs, int64(p.ID))
+		names, categories, brands = append(names, p.Name), append(categories, p.category), append(brands, p.brand)
+	}
+	// The same item as was read: one renamed in between is skipped.
 	tag, err := db.Exec(ctx, `UPDATE products SET online_pickup=TRUE, online_inquiry=FALSE, updated_at=now()
-		WHERE `+pricedQuoteItems+` AND id = ANY($2::bigint[])`, workspaceID, want)
+		WHERE `+pricedQuoteItems+` AND (id, name, category, brand) IN
+			(SELECT * FROM unnest($2::bigint[], $3::text[], $4::text[], $5::text[]))`, workspaceID, okIDs, names, categories, brands)
 	return tag.RowsAffected(), err
 }
 

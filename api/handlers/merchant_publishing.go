@@ -226,6 +226,9 @@ func NewPublishingHandler(db repository.CommerceDB) http.Handler {
 			LeftOut  *leftOutView // after a bulk step that left some out
 			// QuoteItems have a price but only take quote requests (#1499).
 			QuoteItems []repository.PricedQuoteItem
+			// QuoteLeftOut counts those not listed because they look like
+			// tobacco, vapor or alcohol (#1594).
+			QuoteLeftOut int
 			// NowOrdering is how many the owner just switched to ordering;
 			// PickupReady whether the store can take those orders.
 			NowOrdering string
@@ -307,10 +310,10 @@ func NewPublishingHandler(db repository.CommerceDB) http.Handler {
 		if r.URL.Query().Get("left") == "1" {
 			view.LeftOut = loadLeftOut(r, db, ws, false)
 		}
-		if view.QuoteItems, err = repository.PricedQuoteItems(r.Context(), db, ws); err != nil {
+		if view.QuoteItems, view.QuoteLeftOut, err = repository.PricedQuoteItems(r.Context(), db, ws); err != nil {
 			// The rest of the page works without the offer.
 			log.Printf("❌ priced quote items workspace=%d: %v", ws, err)
-			view.QuoteItems = nil
+			view.QuoteItems, view.QuoteLeftOut = nil, 0
 		}
 		w.Header().Set("Content-Type", "text/html; charset=utf-8")
 		_ = commercePages.ExecuteTemplate(w, "publishing.html", view)

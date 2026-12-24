@@ -108,6 +108,25 @@ func TestOwnerTurnsPricedQuoteItemsIntoOrders(t *testing.T) {
 		t.Fatalf("price after the switch: %d (%v)", cents, err)
 	}
 
+	// An item that looks like tobacco is never in the list, and the page says
+	// so. Ticked anyway, it stays quote-only, and the count shown is what
+	// changed (#1594).
+	cigs, scarf := quoteItem(owner.Workspace.ID, "Marlboro Red", 9), quoteItem(owner.Workspace.ID, "Wool scarf", 12)
+	page = office(http.MethodGet, "/online-store/products", nil).Body.String()
+	_, offer, _ = strings.Cut(page, `id="quote-items-h"`)
+	offer, _, _ = strings.Cut(offer, "</form>")
+	if strings.Contains(offer, "Marlboro") || !strings.Contains(offer, "Wool scarf") || !strings.Contains(page, "1 item that takes quotes looks like tobacco") {
+		t.Error("the look-alike should be left out of the list, and the page should say so")
+	}
+	loc := office(http.MethodPost, "/online-store/products", url.Values{"action": {"take-orders"},
+		"pick": {strconv.Itoa(cigs), strconv.Itoa(scarf)}}).Header().Get("Location")
+	if mode(cigs) != repository.SellQuote || mode(scarf) != repository.SellOrder {
+		t.Errorf("after the bulk step cigarettes are sold by %q and the scarf by %q", mode(cigs), mode(scarf))
+	}
+	if shown := office(http.MethodGet, loc, nil).Body.String(); !strings.Contains(shown, "Items now set to order instead of a quote: 1.") {
+		t.Errorf("the owner should be told 1 item changed (at %s)", loc)
+	}
+
 	// One product at a time: show only, and a price is needed to sell.
 	save := func(id int, m, price string) string {
 		return office(http.MethodPost, "/online-store/products", url.Values{"id": {strconv.Itoa(id)}, "price": {price}, "published": {"on"}, "mode": {m}}).Header().Get("Location")

@@ -43,6 +43,8 @@
     </form>
     {{ end }}
 
+    {{ with .QuoteLeftOut }}<p class="commerce-notice" id="quote-left-out">{{ if eq . 1 }}1 item that takes quotes looks like tobacco, vapor or alcohol, so it isn't in a list to tick. Change it on the product's own page.{{ else }}{{ . }} items that take quotes look like tobacco, vapor or alcohol, so they aren't in a list to tick. Change those one at a time on each product's own page.{{ end }}</p>{{ end }}
+
     {{ if or .Blocked .Warned .StoreIssues }}
     <section class="commerce-card commerce-stack" aria-labelledby="review-h">
         <h2 id="review-h">Review before you sell</h2>
