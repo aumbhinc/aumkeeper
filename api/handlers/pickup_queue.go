@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"log"
+	"math"
 	"net/http"
 	"strconv"
 	"strings"
@@ -18,6 +19,7 @@ import (
 	"aumkeeper/internal/pickupmail"
 	"aumkeeper/internal/render"
 	"aumkeeper/internal/repository"
+	"aumkeeper/internal/services"
 )
 
 const PickupQueuePath = "/orders/pickups"
@@ -91,6 +93,16 @@ func (h *PickupQueueHandler) show(w http.ResponseWriter, r *http.Request, worksp
 		view.Error = "This order is not a no-show yet: it must be ready, and the grace period after ready must have ended."
 	case "noreverse":
 		view.Error = "The payments on this order can't be reversed today (the cash drawer is closed or the sale is already posted). Nothing changed."
+	case "paid":
+		view.Notice = "Payment recorded and order handed over."
+	case "balance":
+		view.Error = "The amount owed on this order changed since the page loaded, so no payment was recorded. Check the amount and try again."
+	case "drawerclosed":
+		view.Error = "Today's cash drawer is closed, so no payment was recorded. Reopen the drawer, or record the payment on the invoice."
+	case "booksclosed":
+		view.Error = "The books are closed for today's date, so this step could not be recorded. Nothing changed."
+	case "method":
+		view.Error = "Choose cash or card, then try again. Nothing changed."
 	}
 	rows, err := h.repo.Queue(r.Context(), workspaceID)
 	if err != nil {
@@ -123,6 +135,7 @@ func pickupQueueRow(row repository.PickupWorkflow, loc *time.Location, mailEnabl
 		EstimateAt: date(row.EstimateAt),
 		ID:         row.OrderID, InvoiceID: row.InvoiceID, TaskID: row.TaskID, Code: domain.Order{Number: row.Number}.Code(),
 		Customer: row.Customer, Stage: row.Stage, Details: row.Details, CheckoutEmail: row.CheckoutEmail, Due: render.USD(row.Due), Outstanding: row.Due > 0,
+		DueCents:    int64(math.Round(row.Due * 100)),
 		PreparingAt: date(row.PreparingAt), ReadyAt: date(row.ReadyAt), CollectedAt: date(row.CollectedAt),
 		CanNotify: row.Stage == "ready" && row.CanNotify && mailEnabled,
 		CanResend: row.FailedMail > 0 && mailEnabled,
@@ -190,6 +203,9 @@ func (h *PickupQueueHandler) apply(w http.ResponseWriter, r *http.Request, accou
 	case "accept", "decline", "noshow", "prepare", "ready", "collect":
 		h.transition(w, r, account, id, action)
 		return
+	case "paid":
+		h.paidHandoff(w, r, account, id)
+		return
 	case "revoke_link":
 		h.revokeLink(w, r, workspaceID, id)
 		return
@@ -247,6 +263,11 @@ func (h *PickupQueueHandler) transition(w http.ResponseWriter, r *http.Request, 
 		pa.ReversePayments = true
 		pa.BusinessDay = time.Now().In(config.BusinessLocation(r.Context(), h.loc))
 	}
+	if pa.Action == "collect" && pa.AllowUnpaid {
+		// An uninvoiced order is invoiced as it is handed over (#1108).
+		pa.BusinessDay = time.Now().In(config.BusinessLocation(r.Context(), h.loc))
+		pa.InvoiceDueDays = services.InvoiceTermsDays
+	}
 	res, err := h.repo.Transition(r.Context(), account.Workspace.ID, id, pa)
 	switch {
 	case err == nil && res.Replayed:
@@ -269,6 +290,8 @@ func (h *PickupQueueHandler) transition(w http.ResponseWriter, r *http.Request, 
 		h.redirect(w, r, id, "noreverse")
 	case errors.Is(err, repository.ErrOrderInvoiced):
 		h.redirect(w, r, id, "invoiced")
+	case errors.Is(err, repository.ErrPeriodClosed):
+		h.redirect(w, r, id, "booksclosed")
 	default:
 		log.Printf("pickup transition order=%d action=%s: %v", id, action, err)
 		http.Error(w, "The pickup could not be updated.", http.StatusServiceUnavailable)
@@ -369,4 +392,48 @@ func (h *PickupQueueHandler) resend(w http.ResponseWriter, r *http.Request, work
 	}
 	log.Printf("pickup order %d: %d failed email(s) resent by user %d", id, n, userID)
 	h.redirect(w, r, id, result)
+}
+
+// paidHandoff takes the balance the page showed at the counter and hands
+// the order over in one submit (#1262). Everything happens in the collect
+// transaction (repository.PickupPayment): the stage, version, event key and
+// balance are checked under lock before anything is written, and any
+// refusal writes nothing. The form's event ID is the payment's request key
+// and the handoff's event key, so a repeated submit records one of each.
+func (h *PickupQueueHandler) paidHandoff(w http.ResponseWriter, r *http.Request, account domain.Account, id int) {
+	version, err := strconv.Atoi(r.PostForm.Get("version"))
+	if err != nil || version < 0 {
+		version = -1
+	}
+	method := r.PostForm.Get("method")
+	expected, err := strconv.ParseInt(r.PostForm.Get("due"), 10, 64)
+	if err != nil || expected <= 0 {
+		expected = -1
+	}
+	day := time.Now().In(config.BusinessLocation(r.Context(), h.loc))
+	res, err := h.repo.Transition(r.Context(), account.Workspace.ID, id, repository.PickupAction{
+		Action: "collect", Version: version, EventKey: r.PostForm.Get("event"), Actor: account.User,
+		Payment: &repository.PickupPayment{ExpectedCents: expected, Method: method, Day: day, DueDays: services.InvoiceTermsDays},
+	})
+	switch {
+	case err == nil && res.Replayed:
+		h.redirect(w, r, id, "done")
+	case err == nil:
+		h.redirect(w, r, id, "paid")
+	case errors.Is(err, repository.ErrNotFound):
+		http.NotFound(w, r)
+	case errors.Is(err, repository.ErrPickupReason):
+		h.redirect(w, r, id, "method")
+	case errors.Is(err, repository.ErrStatusChange):
+		h.redirect(w, r, id, "changed")
+	case errors.Is(err, repository.ErrPickupKeyReused):
+		h.redirect(w, r, id, "reused")
+	case errors.Is(err, repository.ErrPickupBalanceChanged):
+		h.redirect(w, r, id, "balance")
+	case errors.Is(err, repository.ErrDrawerClosed):
+		h.redirect(w, r, id, "drawerclosed")
+	default:
+		log.Printf("pickup paid handoff order=%d: %v", id, err)
+		http.Error(w, "The pickup could not be updated.", http.StatusServiceUnavailable)
+	}
 }

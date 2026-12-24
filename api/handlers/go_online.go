@@ -2,6 +2,8 @@ package handlers
 
 import (
 	"context"
+	"crypto/sha256"
+	"encoding/binary"
 	"errors"
 	"log"
 	"net/http"
@@ -51,13 +53,23 @@ type goOnlineView struct {
 	Description  string
 	Category     string
 	Price        string
+	FormKey      string // one-time key of the photo form
 	Version      string // repository.GoOnlineReviewVersion the form shows
+	StoreClosed  bool   // the store is switched off and Go online opens it
 	Drafted      bool   // Aum filled in the details
 	PhotoVersion int64
 	Error        string
 	Errors       map[string]string
 	ShopURL      string
+	FirstSale    *firstSaleAction // the primary action on the live page; nil once the business has a sale
 	Later        []laterTask
+}
+
+// firstSaleAction is the primary action after going online (#1328): record
+// the first sale at the counter, or first add stock when the only products
+// for sale have none, because New sale refuses an out-of-stock item.
+type firstSaleAction struct {
+	Href, Label, Hint string
 }
 
 // laterTask is one item of the Later list shown after going online.
@@ -94,6 +106,12 @@ func (h *GoOnlineHandler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 }
 
 func (h *GoOnlineHandler) render(w http.ResponseWriter, status int, page string, view goOnlineView) {
+	if page == "go_online_photo.html" {
+		view.FormKey = newFormToken()
+	}
+	// Read from the version the form sends back, so the warning and what
+	// PublishReviewedItem checks can't disagree.
+	view.StoreClosed = repository.ReviewedStoreClosed(view.Version)
 	w.Header().Set("Content-Type", "text/html; charset=utf-8")
 	w.WriteHeader(status)
 	if err := commercePages.ExecuteTemplate(w, page, view); err != nil {
@@ -121,6 +139,19 @@ func (h *GoOnlineHandler) takePhoto(w http.ResponseWriter, r *http.Request, acct
 		return
 	}
 
+	// The same photo from the same form is one product (#1309): a double tap
+	// or a resend lands on the first draft, without asking Aum again.
+	sku := photoSKU(r.PostFormValue("key"), data)
+	if sku != "" {
+		owner, found, err := h.Products.LookupCode(r.Context(), acct.Workspace.ID, sku)
+		if err != nil {
+			log.Printf("go online: look up photo workspace=%d: %v", acct.Workspace.ID, err)
+		} else if found {
+			h.photoTaken(w, r, acct, owner.ProductID, data, nil)
+			return
+		}
+	}
+
 	fields := map[string]string{}
 	if h.Draft != nil {
 		ctx, cancel := context.WithTimeout(r.Context(), 30*time.Second)
@@ -134,7 +165,6 @@ func (h *GoOnlineHandler) takePhoto(w http.ResponseWriter, r *http.Request, acct
 		}
 	}
 	name := strings.TrimSpace(fields["name"])
-	drafted := name != ""
 	if name == "" {
 		name = "New product"
 	}
@@ -143,25 +173,67 @@ func (h *GoOnlineHandler) takePhoto(w http.ResponseWriter, r *http.Request, acct
 		unit = "each"
 	}
 	p := domain.Product{
-		WorkspaceID: acct.Workspace.ID, Name: name, Brand: fields["brand"],
+		WorkspaceID: acct.Workspace.ID, SKU: sku, Name: name, Brand: fields["brand"],
 		Description: fields["description"], Category: fields["category"],
 		Unit: unit, Status: domain.ProductStatusDraft,
 	}
 	created, err := h.Products.CreateProductAs(r.Context(), p, acct.User)
 	if err != nil {
+		// A second submit running at the same time saved this photo first:
+		// the workspace's unique SKU refused this one.
+		var taken *services.CodeTakenError
+		if sku != "" && errors.As(err, &taken) {
+			if owner, found, lookupErr := h.Products.LookupCode(r.Context(), acct.Workspace.ID, sku); lookupErr == nil && found {
+				h.photoTaken(w, r, acct, owner.ProductID, data, fields)
+				return
+			}
+		}
 		log.Printf("❌ go online: create draft product workspace=%d: %v", acct.Workspace.ID, err)
 		view.Error = "We couldn't save that photo just now. Please try again."
 		h.render(w, http.StatusServiceUnavailable, "go_online_photo.html", view)
 		return
 	}
-	if _, err := h.Products.SetProductImage(r.Context(), created.WorkspaceID, created.ID, data); err != nil {
-		log.Printf("❌ go online: save photo workspace=%d product=%d: %v", created.WorkspaceID, created.ID, err)
+	h.photoTaken(w, r, acct, created.ID, data, fields)
+}
+
+// photoSKU is the SKU of the product made from this photo on this form, in
+// the shape of a generated one; the catalog's unique SKU per workspace then
+// makes the photo step idempotent. Another photo, or a freshly opened form,
+// is another product. "" (no key) lets the catalog generate one.
+func photoSKU(key string, photo []byte) string {
+	if key == "" || len(key) > 64 {
+		return ""
 	}
-	if err := repository.RecordOnboardingStep(r.Context(), h.DB, acct.Workspace.ID, acct.User.ID, repository.OnboardingPhotoTaken); err != nil {
-		log.Printf("go online: funnel photo step workspace=%d: %v", acct.Workspace.ID, err)
+	h := sha256.New()
+	h.Write([]byte(key))
+	h.Write([]byte{0})
+	h.Write(photo)
+	return "SKU-" + strconv.FormatUint(binary.BigEndian.Uint64(h.Sum(nil)), 10)
+}
+
+// photoTaken gives the draft its photo and shows the review step. fields is
+// what Aum read on this request (nil if it was not asked). A repeated submit
+// ends here too, and saves the photo if the first one has not.
+func (h *GoOnlineHandler) photoTaken(w http.ResponseWriter, r *http.Request, acct domain.Account, id int, data []byte, fields map[string]string) {
+	// The product exists: finish even if a second tap has cancelled this
+	// request.
+	ctx := context.WithoutCancel(r.Context())
+	ws := acct.Workspace.ID
+	p, err := h.Products.GetProduct(ctx, ws, id)
+	if err != nil {
+		log.Printf("❌ go online: read draft workspace=%d product=%d: %v", ws, id, err)
 	}
-	log.Printf("growth_event=onboarding_photo workspace_id=%d drafted=%t", acct.Workspace.ID, drafted)
-	next := GoOnlineReviewPath + "?id=" + strconv.Itoa(created.ID)
+	if err != nil || p.ImageUpdatedAt == nil {
+		if _, err := h.Products.SetProductImage(ctx, ws, id, data); err != nil {
+			log.Printf("❌ go online: save photo workspace=%d product=%d: %v", ws, id, err)
+		}
+	}
+	if err := repository.RecordOnboardingStep(ctx, h.DB, ws, acct.User.ID, repository.OnboardingPhotoTaken); err != nil {
+		log.Printf("go online: funnel photo step workspace=%d: %v", ws, err)
+	}
+	drafted := strings.TrimSpace(fields["name"]) != "" || (fields == nil && p.Name != "" && p.Name != "New product")
+	log.Printf("growth_event=onboarding_photo workspace_id=%d drafted=%t", ws, drafted)
+	next := GoOnlineReviewPath + "?id=" + strconv.Itoa(id)
 	if drafted {
 		next += "&aum=1"
 	}
@@ -389,8 +461,55 @@ func (h *GoOnlineHandler) showLive(w http.ResponseWriter, r *http.Request, view 
 			view.ShopURL = link
 		}
 	}
+	view.FirstSale = h.firstSale(r.Context(), ws)
 	view.Later = h.laterTasks(r.Context(), ws, store)
 	h.render(w, http.StatusOK, "go_online_live.html", view)
+}
+
+// firstSale picks where "Record your first sale" leads. It is nil once the
+// business has a sale. Same rule as the first-sale tour: an active product
+// with stock goes straight to New sale; if none has stock, the first active
+// product's stock form comes first.
+func (h *GoOnlineHandler) firstSale(ctx context.Context, ws int) *firstSaleAction {
+	var sold bool
+	var stockID int
+	var stockName string
+	if err := h.DB.QueryRow(ctx, `
+		SELECT
+			EXISTS (SELECT 1 FROM orders WHERE workspace_id = $1 AND status <> 'cancelled'),
+			COALESCE(p.id, 0), COALESCE(p.name, '')
+		FROM (SELECT 1) one
+		LEFT JOIN LATERAL (
+			SELECT id, name FROM products
+			WHERE workspace_id = $1 AND status = 'active'
+			  AND NOT EXISTS (SELECT 1 FROM products q
+			    WHERE q.workspace_id = $1 AND q.status = 'active' AND q.stock_quantity > 0)
+			ORDER BY id LIMIT 1
+		) p ON true
+	`, ws).Scan(&sold, &stockID, &stockName); err != nil {
+		log.Printf("go online: first sale action workspace=%d: %v", ws, err)
+		return newFirstSaleAction(false, 0, "")
+	}
+	return newFirstSaleAction(sold, stockID, stockName)
+}
+
+func newFirstSaleAction(sold bool, stockID int, stockName string) *firstSaleAction {
+	switch {
+	case sold:
+		return nil
+	case stockID > 0:
+		return &firstSaleAction{
+			Href:  "/products/" + strconv.Itoa(stockID) + "#stock",
+			Label: "Add stock for " + stockName,
+			Hint:  stockName + " shows as out of stock at the counter until you enter how many you have. Then record your first sale.",
+		}
+	default:
+		return &firstSaleAction{
+			Href:  "/addorder",
+			Label: firstSaleLabel,
+			Hint:  "Selling to someone in person? Pick the product and take the payment. Sales tax is asked on your first sale; AumKeeper never guesses it.",
+		}
+	}
 }
 
 // laterTasks is the personalized Later list: only what is still missing,
@@ -415,7 +534,6 @@ func (h *GoOnlineHandler) laterTasks(ctx context.Context, ws int, store reposito
 	}
 	tasks = append(tasks,
 		laterTask{"Count your stock", "So the store only sells what you have.", "/products", "Open products"},
-		laterTask{"Set your sales tax", "Asked on your first counter sale. AumKeeper never guesses it.", "/addorder", "Open New sale"},
 	)
 	if !store.HasLogo {
 		tasks = append(tasks, laterTask{"Add your logo and colors", "Optional. Your store already works without them.", "/online-store/design", "Open Store design"})

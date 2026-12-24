@@ -188,6 +188,10 @@ func (h *DashboardHandler) dismissFirstRun(w http.ResponseWriter, r *http.Reques
 	http.Redirect(w, r, "/dashboard", http.StatusSeeOther)
 }
 
+// firstSaleLabel is the primary action for a business with no sale yet, on
+// the dashboard and right after going online (#1328).
+const firstSaleLabel = "Record your first sale"
+
 // menuFirstSteps puts a restaurant's first-sale card and tour in menu
 // words (#1296). Links and progress stay as they are; only the words change.
 // Stock is still counted for every item until made-to-order lands (#1158),
@@ -202,7 +206,7 @@ func menuFirstSteps(v *render.DashboardView) {
 	case "Add your first product":
 		v.FirstSaleLabel = addLabel
 		v.FirstSaleHint = addHint + " Then you go straight to your first order."
-	case "Make your first sale":
+	case firstSaleLabel:
 		v.FirstSaleLabel = "Ring up your first order"
 		v.FirstSaleHint = "Ring up an order. Your receipt appears once it's placed."
 	}
@@ -347,7 +351,7 @@ func fillDashboard(v *render.DashboardView, o services.Overview) {
 			v.FirstSaleHref, v.FirstSaleLabel = "/addproduct?next=order", "Add your first product"
 			v.FirstSaleHint = "Add one thing you sell, with its price and how many you have. Then you go straight to your first sale."
 		} else {
-			v.FirstSaleHref, v.FirstSaleLabel = "/addorder", "Make your first sale"
+			v.FirstSaleHref, v.FirstSaleLabel = "/addorder", firstSaleLabel
 			v.FirstSaleHint = "Ring up a sale. Your receipt appears once it's placed."
 		}
 	}

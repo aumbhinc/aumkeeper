@@ -25,6 +25,8 @@ func TestContactProblemsName(t *testing.T) {
 		"carriage return":        {"A\rB", true},
 		"tab":                    {"A\tB", true},
 		"empty":                  {"", true},
+		"line separator":         {"Ana\u2028Paid", true},
+		"right-to-left override": {"Ana \u202eeerf", true},
 	} {
 		var got bool
 		for _, p := range contactProblems(checkoutForm{Name: tt.in, Email: "a@example.com", Phone: "555 010 0100"}) {
