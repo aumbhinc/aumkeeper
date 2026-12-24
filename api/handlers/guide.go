@@ -71,7 +71,8 @@ func GuideHandlerWithGrounding(model GuideModel, budget, perBusiness *RateLimite
 			ctx = assistant.WithWorkspaceContext(ctx, assistant.WorkspaceContext{
 				WorkspaceID: acct.Workspace.ID, Name: acct.Workspace.Name, Industry: acct.Workspace.Industry,
 				TeamSize: acct.Workspace.TeamSize, State: acct.Workspace.State, TimeZone: acct.Workspace.TimeZone, Role: acct.Role,
-				Facts: groundFacts(ctx, grounder, acct, input.Draft),
+				Business: businessOf(acct),
+				Facts:    groundFacts(ctx, grounder, acct, input.Draft),
 			})
 		}
 		answer, err := model.Guide(ctx, input.Question, input.Draft)

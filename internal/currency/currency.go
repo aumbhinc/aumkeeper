@@ -18,6 +18,10 @@ type Currency struct {
 	Code   string // ISO 4217, such as "NPR"
 	Name   string // "Nepalese rupee"
 	Symbol string // put before the digits, with its space if it has one: "$", "Rs "
+	// Signs are what people write for it on a price or an invoice, usual
+	// ones first. Another currency may share one ("$"). They tell Aum which
+	// signs mean the business's currency and which never do (#1342).
+	Signs []string
 	// Decimals is how many decimal places are shown, 0 to 2. Amounts are
 	// stored to two places, so a currency that needs three cannot be added
 	// without changing the columns first.
@@ -63,9 +67,9 @@ const (
 )
 
 var currencies = map[string]Currency{
-	"USD": {Code: "USD", Name: "US dollar", Symbol: "$", Decimals: 2},
+	"USD": {Code: "USD", Name: "US dollar", Symbol: "$", Signs: []string{"$", "¢"}, Decimals: 2},
 	// "Rs" rather than "रु": the built-in PDF fonts cannot print Devanagari.
-	"NPR": {Code: "NPR", Name: "Nepalese rupee", Symbol: "Rs ", Decimals: 2, Lakh: true},
+	"NPR": {Code: "NPR", Name: "Nepalese rupee", Symbol: "Rs ", Signs: []string{"Rs", "NRs", "₨", "रु", "रू", "rupees"}, Decimals: 2, Lakh: true},
 }
 
 var countries = map[string]Country{

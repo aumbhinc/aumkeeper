@@ -74,9 +74,13 @@ func InvoicePhotoHandler(read func(context.Context, domain.ProductImage) (assist
 		ctx, cancel := context.WithTimeout(r.Context(), 45*time.Second)
 		defer cancel()
 		draft, err := read(ctx, img)
+		var ask *assistant.CurrencyQuestion
 		switch {
 		case err == nil:
 			writeJSON(w, http.StatusOK, InvoicePhotoReply{Message: msgPhotoRead, Draft: &draft})
+		case errors.As(err, &ask):
+			// In another currency: ask the owner, draft nothing (#1342).
+			writeJSON(w, http.StatusUnprocessableEntity, InvoicePhotoReply{Message: ask.Message})
 		case errors.Is(err, assistant.ErrUnreadable):
 			writeJSON(w, http.StatusUnprocessableEntity, InvoicePhotoReply{Message: msgPhotoUnreadable, Retake: true})
 		case photoExecStatus(err) != 0:
