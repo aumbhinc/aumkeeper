@@ -80,7 +80,9 @@ const mergeCustomerColumns = `
 	 WHERE o.customer_id = c.id AND o.workspace_id = c.workspace_id AND i.status <> 'void')::int,
 	(SELECT COUNT(*) FROM customer_documents d WHERE d.customer_id = c.id AND d.workspace_id = c.workspace_id)::int,
 	(SELECT COUNT(*) FROM customer_document_requests r WHERE r.customer_id = c.id AND r.workspace_id = c.workspace_id)::int,
-	(SELECT COALESCE(ROUND(SUM(o.total) * 100), 0) FROM orders o WHERE o.customer_id = c.id AND o.workspace_id = c.workspace_id AND o.status <> 'cancelled')::bigint,
+	(SELECT COALESCE(ROUND(SUM(o.total) * 100), 0) FROM orders o WHERE o.customer_id = c.id AND o.workspace_id = c.workspace_id AND o.status <> 'cancelled')::bigint
+	- (SELECT COALESCE(SUM(sr.net_cents + sr.tax_cents), 0) FROM sale_reversals sr JOIN orders o ON o.id = sr.order_id
+	   WHERE o.customer_id = c.id AND o.workspace_id = c.workspace_id AND o.status <> 'cancelled')::bigint,
 	(SELECT COALESCE(ROUND(SUM(GREATEST(i.amount - i.amount_paid, 0)) * 100), 0) FROM invoices i JOIN orders o ON o.id = i.order_id
 	 WHERE o.customer_id = c.id AND o.workspace_id = c.workspace_id AND i.status <> 'void')::bigint,
 	EXISTS (SELECT 1 FROM customer_photos p WHERE p.customer_id = c.id),
