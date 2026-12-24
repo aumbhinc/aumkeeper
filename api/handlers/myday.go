@@ -127,16 +127,18 @@ func (h *MyDayHandler) show(w http.ResponseWriter, r *http.Request) {
 		if shifts, err := h.Schedule.Upcoming(r.Context(), acct.Workspace.ID, d.StaffID, 7); err != nil {
 			log.Println("❌ MyDay shifts:", err)
 		} else {
-			startsToday := false
 			for _, sh := range shifts {
 				chip := shiftChip(sh, loc)
 				chip.Now = !sh.Start.After(now)
 				v.Shifts = append(v.Shifts, chip)
-				if config.BusinessDate(sh.Start, loc).Equal(d.Today) {
-					startsToday = true
-				}
 			}
-			v.NoShiftToday = !startsToday
+			// Upcoming leaves out finished shifts, so ask about today itself.
+			on, err := h.Schedule.WorksBetween(r.Context(), acct.Workspace.ID, d.StaffID,
+				config.BusinessDayStart(d.Today, loc), config.BusinessDayStart(d.Today.AddDate(0, 0, 1), loc))
+			if err != nil {
+				log.Println("❌ MyDay shift today:", err)
+			}
+			v.NoShiftToday = err == nil && !on
 		}
 	}
 	if d.OnClock {
