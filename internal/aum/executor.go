@@ -13,6 +13,7 @@ import (
 	"time"
 	"unicode"
 
+	"aumkeeper/internal/assistant"
 	"aumkeeper/internal/domain"
 )
 
@@ -86,6 +87,8 @@ type Finish struct {
 // for example cancelled, and logs the late result.
 type Store interface {
 	MemberRole(ctx context.Context, workspaceID, userID int) (string, error)
+	// Business returns the workspace's country and currency (#1342).
+	Business(ctx context.Context, workspaceID int) (assistant.Business, error)
 	Begin(ctx context.Context, s Start) (exec Execution, run bool, err error)
 	Finish(ctx context.Context, workspaceID int, id int64, attempt int, f Finish) (Execution, error)
 	Cancel(ctx context.Context, workspaceID, actorID int, key string) (Execution, error)
@@ -318,7 +321,7 @@ func (e *Executor) Status(ctx context.Context, actor Actor, key string) (Result,
 // Replays of a stored result pass it too, so a refused person cannot read
 // a result back through Execute. Status and Cancel check membership only,
 // so a business whose plan ended can still see and stop its own work.
-// It returns the actor with the database's role, and the grant's ID for a
+// It returns the actor with the database's role and the business's currency, and the grant's ID for a
 // specialist (0 for a member).
 func (e *Executor) dispatch(ctx context.Context, actor Actor, tool Tool, now time.Time) (Actor, int64, error) {
 	actor, grant, err := e.member(ctx, actor, tool.Name, now)
@@ -336,6 +339,11 @@ func (e *Executor) dispatch(ctx context.Context, actor Actor, tool Tool, now tim
 	}
 	if err := e.entitled(ctx, actor.WorkspaceID); err != nil {
 		return Actor{}, 0, err
+	}
+	// The tool answers in the workspace's own currency, whoever asked and
+	// from wherever: a session, an objective or a schedule (#1342).
+	if actor.Business, err = e.Store.Business(ctx, actor.WorkspaceID); err != nil {
+		return Actor{}, 0, fmt.Errorf("aum: reading the business's currency: %w", err)
 	}
 	return actor, grant, nil
 }

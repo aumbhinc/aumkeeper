@@ -15,7 +15,7 @@ func TestCheckInvoicePhotoClean(t *testing.T) {
 		"lines": [
 			{"description": "Coffee beans 1kg", "quantity": 12, "pack_size": 0, "unit_cost": "6.50", "line_total": "78.00", "uncertain": []},
 			{"description": "Green tea 12 x 50g", "quantity": 1, "pack_size": 12, "unit_cost": "15", "line_total": "15.00", "uncertain": []}
-		]}`))
+		]}`), Business{})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -32,7 +32,7 @@ func TestCheckInvoicePhotoClean(t *testing.T) {
 
 func TestCheckInvoicePhotoMismatchedLine(t *testing.T) {
 	d, err := CheckInvoicePhoto([]byte(`{"supplier":"S","invoice_number":"","subtotal":"","total":"","uncertain":[],
-		"lines":[{"description":"Beans","quantity":12,"pack_size":0,"unit_cost":"6.50","line_total":"68.00","uncertain":[]}]}`))
+		"lines":[{"description":"Beans","quantity":12,"pack_size":0,"unit_cost":"6.50","line_total":"68.00","uncertain":[]}]}`), Business{})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -47,7 +47,7 @@ func TestCheckInvoicePhotoMismatchedLine(t *testing.T) {
 func TestCheckInvoicePhotoMismatchedTotals(t *testing.T) {
 	// Subtotal disagrees with the lines.
 	d, err := CheckInvoicePhoto([]byte(`{"supplier":"S","invoice_number":"1","subtotal":"90.00","total":"","uncertain":[],
-		"lines":[{"description":"Beans","quantity":2,"pack_size":0,"unit_cost":"50","line_total":"100","uncertain":[]}]}`))
+		"lines":[{"description":"Beans","quantity":2,"pack_size":0,"unit_cost":"50","line_total":"100","uncertain":[]}]}`), Business{})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -56,7 +56,7 @@ func TestCheckInvoicePhotoMismatchedTotals(t *testing.T) {
 	}
 	// No subtotal: the total is compared and tax is mentioned.
 	d, err = CheckInvoicePhoto([]byte(`{"supplier":"S","invoice_number":"1","subtotal":"","total":"108.00","uncertain":[],
-		"lines":[{"description":"Beans","quantity":2,"pack_size":0,"unit_cost":"50","line_total":"","uncertain":[]}]}`))
+		"lines":[{"description":"Beans","quantity":2,"pack_size":0,"unit_cost":"50","line_total":"","uncertain":[]}]}`), Business{})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -67,7 +67,7 @@ func TestCheckInvoicePhotoMismatchedTotals(t *testing.T) {
 
 func TestCheckInvoicePhotoBlurryFieldsFlagged(t *testing.T) {
 	d, err := CheckInvoicePhoto([]byte(`{"supplier":"","invoice_number":"7","subtotal":"12,5O","total":"","uncertain":["invoice_number","bogus"],
-		"lines":[{"description":"Milk","quantity":-3,"pack_size":99999,"unit_cost":"abc","line_total":"","uncertain":["description","made_up"]}]}`))
+		"lines":[{"description":"Milk","quantity":-3,"pack_size":99999,"unit_cost":"abc","line_total":"","uncertain":["description","made_up"]}]}`), Business{})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -91,11 +91,11 @@ func TestCheckInvoicePhotoUnreadable(t *testing.T) {
 		"no lines":    `{"supplier":"","invoice_number":"","subtotal":"","total":"","uncertain":[],"lines":[]}`,
 		"empty lines": `{"supplier":"","invoice_number":"","subtotal":"","total":"","uncertain":[],"lines":[{"description":"","quantity":0,"pack_size":0,"unit_cost":"","line_total":"","uncertain":[]}]}`,
 	} {
-		if _, err := CheckInvoicePhoto([]byte(raw)); !errors.Is(err, ErrUnreadable) {
+		if _, err := CheckInvoicePhoto([]byte(raw), Business{}); !errors.Is(err, ErrUnreadable) {
 			t.Fatalf("%s: got %v", name, err)
 		}
 	}
-	if _, err := CheckInvoicePhoto([]byte(`not json`)); err == nil || errors.Is(err, ErrUnreadable) {
+	if _, err := CheckInvoicePhoto([]byte(`not json`), Business{}); err == nil || errors.Is(err, ErrUnreadable) {
 		t.Fatalf("garbled answer should be an error, not unreadable: %v", err)
 	}
 }
@@ -114,7 +114,7 @@ func TestCheckInvoicePhotoLineCap(t *testing.T) {
 		lines[i] = line{Description: "Item", Quantity: 1, UnitCost: "1.00", LineTotal: "1.00", Uncertain: []string{}}
 	}
 	raw, _ := json.Marshal(map[string]any{"supplier": "S", "invoice_number": "", "subtotal": "", "total": "", "uncertain": []string{}, "lines": lines})
-	d, err := CheckInvoicePhoto(raw)
+	d, err := CheckInvoicePhoto(raw, Business{})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -125,7 +125,7 @@ func TestCheckInvoicePhotoLineCap(t *testing.T) {
 
 func TestCheckInvoicePhotoNeutralizesText(t *testing.T) {
 	d, err := CheckInvoicePhoto([]byte(`{"supplier":"Acme\u0000\n Ltd","invoice_number":"","subtotal":"","total":"","uncertain":[],
-		"lines":[{"description":"Tea\tbags","quantity":1,"pack_size":0,"unit_cost":"2","line_total":"2","uncertain":[]}]}`))
+		"lines":[{"description":"Tea\tbags","quantity":1,"pack_size":0,"unit_cost":"2","line_total":"2","uncertain":[]}]}`), Business{})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -135,8 +135,8 @@ func TestCheckInvoicePhotoNeutralizesText(t *testing.T) {
 }
 
 func TestInvoicePhotoSchemaRequiresEveryField(t *testing.T) {
-	s := InvoicePhotoSchema()
-	if len(s["required"].([]string)) != 6 || s["additionalProperties"] != false {
+	s := InvoicePhotoSchema(Business{})
+	if len(s["required"].([]string)) != 7 || s["additionalProperties"] != false {
 		t.Fatalf("%v", s)
 	}
 }

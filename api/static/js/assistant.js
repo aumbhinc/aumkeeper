@@ -17,6 +17,8 @@
       return (v < 0 ? "-" : "") + sym + group(i) + (f ? "." + f : "");
     };
   })();
+  // symbol is what goes before a cost sent back as invoice text (#1342).
+  const symbol = document.documentElement.dataset.currencySymbol || "$";
   document.querySelectorAll("[data-assistant]").forEach(setup);
   // Public pages: the Ask button opens the helper's dialog.
   document.querySelectorAll("[data-ak-open]").forEach(function (b) {
@@ -221,14 +223,14 @@
           rows.forEach(function (row, i) {
             var desc = row.desc.value.trim();
             var qty = parseInt(row.qty.value, 10);
-            var cost = row.cost.value.replace(/[$,\s]/g, "");
+            var cost = typedCost(row.cost.value);
             if (!desc && !row.qty.value && !cost) return; // cleared line
             if (!desc || !(qty > 0) || !/^\d+(\.\d{1,2})?$/.test(cost)) {
               if (!bad) bad = "Line " + (i + 1) + " needs an item, a quantity and a unit cost like 6.50.";
               return;
             }
             var pack = parseInt(row.pack.value, 10);
-            lines.push(desc + (pack > 0 ? " (case of " + pack + ")" : "") + " | qty " + qty + " | unit cost $" + cost);
+            lines.push(desc + (pack > 0 ? " (case of " + pack + ")" : "") + " | qty " + qty + " | unit cost " + symbol + cost);
           });
           if (!bad && !lines.length) bad = "Add at least one line.";
           msg.hidden = !bad;
@@ -682,5 +684,17 @@
   function usd(cents) {
     if (money) return money(cents / 100);
     return (cents / 100).toLocaleString("en-US", { style: "currency", currency: "USD" });
+  }
+  // typedCost takes commas, spaces and the business's own symbol off a cost
+  // (#1342). Another currency's symbol stays, so the line is refused, not
+  // relabelled.
+  function typedCost(text) {
+    var cost = text.replace(/[,\s]/g, "");
+    var own = symbol.trim();
+    if (cost.toLowerCase().indexOf(own.toLowerCase()) === 0) {
+      cost = cost.slice(own.length);
+      if (own !== "$") cost = cost.replace(/^\./, "");
+    }
+    return cost;
   }
 })();

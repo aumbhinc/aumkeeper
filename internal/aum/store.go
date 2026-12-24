@@ -9,6 +9,8 @@ import (
 
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
+
+	"aumkeeper/internal/assistant"
 )
 
 // PGStore keeps executions in Postgres (aum_executions and
@@ -48,6 +50,13 @@ func (s *PGStore) MemberRole(ctx context.Context, workspaceID, userID int) (stri
 		return "", nil
 	}
 	return role, err
+}
+
+// Business returns the workspace's country and currency.
+func (s *PGStore) Business(ctx context.Context, workspaceID int) (assistant.Business, error) {
+	var b assistant.Business
+	err := s.Pool.QueryRow(ctx, `SELECT country, currency FROM workspaces WHERE id = $1`, workspaceID).Scan(&b.Country, &b.Currency)
+	return b, err
 }
 
 func event(ctx context.Context, tx pgx.Tx, x Execution, actorID int, kind, detail string) error {
