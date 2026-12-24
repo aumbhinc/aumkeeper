@@ -259,6 +259,28 @@ func TestStorefrontCartInBrowser(t *testing.T) {
 	if got := text(".commerce-total dd"); got != total || total == "" {
 		t.Errorf("Cart with nothing picked changed the total from %q to %q", total, got)
 	}
+
+	// Back from the cart, the browser fills the quantity in again. It is in
+	// the cart already, so adding something else must not send it twice.
+	var first, second string
+	pick := `[...document.querySelectorAll(".commerce-quantity button")].filter((b) => b.checkVisibility() && b.textContent.trim() !== "−")`
+	step("empty the cart", chromedp.Evaluate(`[...document.querySelectorAll("button")].find((b) => b.textContent.trim() === "Remove").click()`, nil))
+	wait("the empty cart again", `document.body.textContent.indexOf("Your cart is empty") >= 0`)
+	step("the store once more", chromedp.Navigate(base+"/shop/corner-shop"))
+	wait("the store page", storePage)
+	step("Add the first item, then Cart", chromedp.Evaluate(pick+`[0].click(); document.querySelector("a.commerce-cart-link").click()`, nil))
+	wait("one item in the cart", `location.pathname === "/shop/corner-shop/cart" && document.querySelectorAll("input[name^=qty_]").length === 1`)
+	quantities := `[...document.querySelectorAll("input[name^=qty_]")].map((i) => i.value).join(" ")`
+	step("read the cart", chromedp.Evaluate(quantities, &first))
+	step("Back", chromedp.Evaluate(`history.back()`, nil))
+	wait("the store page after Back", storePage)
+	step("settle", chromedp.Sleep(400*time.Millisecond))
+	step("Add the second item, then Cart", chromedp.Evaluate(pick+`[1].click(); document.querySelector("a.commerce-cart-link").click()`, nil))
+	wait("two items in the cart", `location.pathname === "/shop/corner-shop/cart" && document.querySelectorAll("input[name^=qty_]").length === 2`)
+	step("read the cart", chromedp.Evaluate(quantities, &second))
+	if first != "1" || second != "1 1" {
+		t.Errorf("quantities %q, then after Back and another item %q; want 1, then 1 1", first, second)
+	}
 	if len(jsErrs) > 0 {
 		t.Errorf("script errors: %q", jsErrs)
 	}
