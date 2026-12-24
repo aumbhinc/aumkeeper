@@ -71,12 +71,7 @@ func (g *Guard) middleware(req *http.Request, next option.MiddlewareNext) (*http
 	resp.Body = io.NopCloser(bytes.NewReader(raw))
 	var answer struct {
 		Model string `json:"model"`
-		Usage struct {
-			In          int64 `json:"input_tokens"`
-			Out         int64 `json:"output_tokens"`
-			CacheCreate int64 `json:"cache_creation_input_tokens"`
-			CacheRead   int64 `json:"cache_read_input_tokens"`
-		} `json:"usage"`
+		Usage usage  `json:"usage"`
 	}
 	if rerr != nil || json.Unmarshal(raw, &answer) != nil || (answer.Usage.In == 0 && answer.Usage.Out == 0) {
 		// Billed but unreadable: keep the worst case.
@@ -88,9 +83,8 @@ func (g *Guard) middleware(req *http.Request, next option.MiddlewareNext) (*http
 	if answer.Model != "" {
 		model = answer.Model
 	}
-	u := answer.Usage
-	// Cache reads and writes are priced as plain input: never cheaper.
-	if serr := g.Settle(after, id, model, u.In+u.CacheCreate+u.CacheRead, u.Out); serr != nil {
+	in, out, cost := g.Config.Prices.charge(model, answer.Usage)
+	if serr := g.settleCost(after, id, model, in, out, cost); serr != nil {
 		log.Printf("⚠️ aispend settle %d: %v", id, serr)
 	}
 	return resp, nil
@@ -129,11 +123,13 @@ func (g *Guard) estimate(body []byte) (string, int64) {
 	}
 	_ = json.Unmarshal(body, &req)
 	var tree any
-	textBytes, images := int64(len(body)), int64(0)
+	textBytes, images, percent := int64(len(body)), int64(0), int64(100)
 	if json.Unmarshal(body, &tree) == nil {
+		percent = cacheWritePercent(tree)
 		walkImages(tree, &textBytes, &images)
 	}
-	in := (textBytes+2)/3 + images*imageTokens
+	// A prompt that asks to be cached may be charged the write premium.
+	in := ceilDiv(((textBytes+2)/3+images*imageTokens)*percent, 100)
 	out := req.MaxTokens
 	if out <= 0 {
 		out = 4096
