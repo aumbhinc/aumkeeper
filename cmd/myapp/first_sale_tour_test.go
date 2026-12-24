@@ -258,4 +258,29 @@ func TestFirstSaleTour(t *testing.T) {
 	body = view(erin)
 	has("stocked product", body, "1 of 3", "Ring up a sale", `href="/addorder"`)
 	lacks("stocked product", body, "Add stock for your product")
+
+	// #1329: a draft with an age limit is sold in the store only, so the
+	// tour doesn't send its owner to the Go online review, which would always
+	// refuse it. An older draft without a limit is still offered.
+	finn := newAccount(t, ctx, pool, "finn@example.com")
+	finn.Role = domain.RoleOwner
+	gum, err := products.CreateProduct(ctx, domain.Product{WorkspaceID: finn.Workspace.ID, SKU: "GUM", Name: "Gum", Price: 2, Status: domain.ProductStatusDraft})
+	if err != nil {
+		t.Fatal(err)
+	}
+	cigs, err := products.CreateProduct(ctx, domain.Product{WorkspaceID: finn.Workspace.ID, SKU: "CIG", Name: "Cigarettes", Price: 9.5, Status: domain.ProductStatusDraft})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := pool.Exec(ctx, `UPDATE products SET min_age = 21 WHERE id = $1 AND workspace_id = $2`, cigs.ID, finn.Workspace.ID); err != nil {
+		t.Fatal(err)
+	}
+	body = view(finn)
+	has("21+ draft and a plain draft", card(body), fmt.Sprintf(`href="/start/review?id=%d"`, gum.ID))
+	lacks("21+ draft and a plain draft", body, fmt.Sprintf(`href="/start/review?id=%d"`, cigs.ID))
+	if _, err := pool.Exec(ctx, `UPDATE products SET min_age = 18 WHERE id = $1 AND workspace_id = $2`, gum.ID, finn.Workspace.ID); err != nil {
+		t.Fatal(err)
+	}
+	body = view(finn)
+	lacks("age-limited drafts only", body, "/start/review?id=", "Check your product and go online")
 }

@@ -29,7 +29,9 @@ type FirstSaleTour struct {
 	// some product is in stock or there is none.
 	StockProduct int
 	// DraftProduct is the newest draft when no product is active: it is
-	// waiting on the Go online review (#1329). 0 otherwise.
+	// waiting on the Go online review (#1329). 0 otherwise. A draft with an
+	// age limit is left out: it is sold in the store only, so that review
+	// can never put it online.
 	DraftProduct int
 	HasSale      bool
 	HasOrder     bool // any order that isn't cancelled: the business already rings up sales
@@ -64,7 +66,7 @@ func (r *FirstSaleTourRepository) Get(ctx context.Context, workspaceID, userID i
 			      WHERE q.workspace_id = $1 AND q.status = 'active' AND q.stock_quantity > 0)
 			  ORDER BY p.id LIMIT 1), 0),
 			COALESCE((SELECT p.id FROM products p
-			  WHERE p.workspace_id = $1 AND p.status = 'draft'
+			  WHERE p.workspace_id = $1 AND p.status = 'draft' AND p.min_age IS NULL
 			    AND NOT EXISTS (SELECT 1 FROM products q
 			      WHERE q.workspace_id = $1 AND q.status = 'active')
 			  ORDER BY p.id DESC LIMIT 1), 0),

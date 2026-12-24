@@ -430,6 +430,12 @@ func (h *GoOnlineHandler) goOnline(w http.ResponseWriter, r *http.Request, acct 
 	case errors.Is(err, repository.ErrReviewOutdated):
 		h.outdated(w, r, view)
 		return
+	case errors.Is(err, repository.ErrAgeRestrictedOnline),
+		errors.As(err, &pgErr) && pgErr.ConstraintName == "products_age_restricted_offline":
+		// Tapping again can never work, so say why and what does.
+		view.Error = "This product has an age limit, so it can be sold in your store only, not online. To sell it at the counter, open it under Products and make it active."
+		h.render(w, http.StatusUnprocessableEntity, "go_online_review.html", view)
+		return
 	case errors.As(err, &pgErr) && pgErr.Code == "23514":
 		log.Printf("go online refused workspace=%d constraint=%s", ws, pgErr.ConstraintName)
 		view.Error = "This business can't go online yet. Contact support."
