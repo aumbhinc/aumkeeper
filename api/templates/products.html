@@ -139,6 +139,8 @@ h1{font-size:34px;line-height:1.1;font-weight:700;letter-spacing:.01em;margin:0}
 .restock-only{display:none}
 body.show-restock .restock-only{display:inline}
 .restock-note{margin:8px 16px 0;font-size:13px;color:var(--text-muted)}
+.restock-note.above{margin:0 16px 8px}
+.restock-note a{display:inline-flex;align-items:center;min-height:44px;color:var(--action);font-weight:600}
 .no-match{display:none;text-align:center;padding:48px 24px;color:var(--text-muted);font-size:15px}
 .no-match button{border:0;background:none;color:var(--action);font-weight:600;cursor:pointer;min-height:44px}
 
@@ -326,6 +328,9 @@ dialog.sheet.closing::backdrop{animation:fade .22s ease reverse forwards}
   </div>
   {{ end }}
 
+  {{ if $s.Uncounted }}<p class="restock-note above" id="uncounted-note" hidden>
+    Nobody has counted these products yet, so AumKeeper can’t say how many you have, and they can’t be sold until they are counted or a delivery is received.{{ if .ProductsCanSeeCost }} <a href="/products/counts">Count stock</a>{{ else }} Ask an owner or admin to count stock.{{ end }}
+  </p>{{ end }}
   <section class="list" id="list" aria-label="Products"{{ if .ProductsPaged }} data-found="{{ .ProductsFound }}" data-next="{{ .ProductsNext }}"{{ end }}>
     {{ range .Products }}
     {{ template "product_item" (dict "Product" . "Cost" $.ProductsCanSeeCost) }}
@@ -344,9 +349,6 @@ dialog.sheet.closing::backdrop{animation:fade .22s ease reverse forwards}
     {{ $s.NoReorderLevel }} active product{{ if ne $s.NoReorderLevel 1 }}s have{{ else }} has{{ end }} no reorder level, so {{ if ne $s.NoReorderLevel 1 }}they{{ else }}it{{ end }} will not appear here. Open a product and set “Reorder at” to track it.{{ end }}{{ if $s.Uncounted }}
     {{ $s.Uncounted }} not counted yet, so not listed here.{{ if .ProductsCanSeeCost }} <a href="/products/counts">Count stock</a>{{ end }}{{ end }}
   </p>
-  {{ if $s.Uncounted }}<p class="restock-note" id="uncounted-note" hidden>
-    Nobody has counted these products yet, so AumKeeper can’t say how many you have, and they can’t be sold until they are counted or a delivery is received.{{ if .ProductsCanSeeCost }} <a href="/products/counts">Count stock</a>{{ else }} Ask an owner or admin to count stock.{{ end }}
-  </p>{{ end }}
   <div class="no-match" id="no-match" role="status">
     <div id="no-match-text">No products</div>
     <button type="button" id="reset">Show all products</button>
