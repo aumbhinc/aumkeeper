@@ -208,6 +208,8 @@ closed  GET /staff/review
 closed  /staffs
 closed  POST /staffs/{id}/delete
 closed  /staffs/{id}/edit
+closed  /staffs/import
+closed  POST /staffs/import/commit
 closed  GET /start/live
 closed  GET /start/photo
 closed  POST /start/photo
@@ -269,6 +271,8 @@ public  GET /demo/store
 public  GET /docs/{token}
 public  POST /docs/{token}
 public  GET /features/{module}
+public  GET /tools/plan-profit-calculator
+public  POST /tools/plan-profit-calculator
 public  GET /for
 public  GET /for/{slug}
 public  POST /for/{slug}/workflow-click/{action}

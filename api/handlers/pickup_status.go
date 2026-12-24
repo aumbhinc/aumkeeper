@@ -185,6 +185,8 @@ func renderPickupStatus(w http.ResponseWriter, v pickupStatusView) {
 
 func renderPickupRecover(w http.ResponseWriter, status int, v pickupRecoverView) {
 	w.Header().Set("Content-Type", "text/html; charset=utf-8")
+	// Replaces privatePage's no-referrer: this page has a form (#1377).
+	w.Header().Set("Referrer-Policy", "strict-origin")
 	w.WriteHeader(status)
 	if err := commercePages.ExecuteTemplate(w, "order_recover.html", v); err != nil {
 		log.Printf("render order recover: %v", err)

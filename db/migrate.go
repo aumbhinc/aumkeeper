@@ -9,6 +9,7 @@ import (
 	"log"
 	"sort"
 	"strings"
+	"time"
 
 	"github.com/jackc/pgx/v5/pgxpool"
 )
@@ -20,10 +21,26 @@ var migrationFiles embed.FS
 // machine runs migrations at a time.
 const migrateLockID = 727001
 
+// migrateLockTimeout is how long a migration statement waits for a lock
+// (#1443). While ALTER TABLE waits, every later query on that table waits
+// behind it, so this is also how long one attempt can stall selling. Five
+// seconds is long enough for ordinary requests to finish, and well under
+// DefaultStatementTimeout, so the queries queued behind the migration
+// still succeed. It is not a limit on how long a migration runs.
+const migrateLockTimeout = 5 * time.Second
+
 // Migrate applies every *.up.sql file that has not been applied yet, in
 // file-name order, each in its own transaction. Applied versions are
 // recorded in schema_migrations.
 func Migrate(ctx context.Context, pool *pgxpool.Pool) error {
+	return withMigrationConn(ctx, pool, func(conn *pgxpool.Conn) error {
+		return applyPending(ctx, conn)
+	})
+}
+
+// withMigrationConn runs fn on one connection that holds the migration
+// advisory lock and has the migration timeouts, and puts both back.
+func withMigrationConn(ctx context.Context, pool *pgxpool.Pool, fn func(*pgxpool.Conn) error) error {
 	conn, err := pool.Acquire(ctx)
 	if err != nil {
 		return fmt.Errorf("acquire conn: %w", err)
@@ -43,6 +60,20 @@ func Migrate(ctx context.Context, pool *pgxpool.Pool) error {
 	}
 	defer conn.Exec(context.Background(), "RESET statement_timeout")
 
+	// Set only after the advisory lock is held: lock_timeout applies to
+	// advisory locks too, and another machine must wait for this one. A
+	// migration that can't get a table lock fails with SQLSTATE 55P03, is
+	// rolled back, and startup retries it with backoff.
+	if _, err := conn.Exec(ctx, fmt.Sprintf("SET lock_timeout = %d", migrateLockTimeout.Milliseconds())); err != nil {
+		return fmt.Errorf("set lock timeout: %w", err)
+	}
+	defer conn.Exec(context.Background(), "RESET lock_timeout")
+
+	return fn(conn)
+}
+
+// applyPending applies the embedded migrations that are not recorded yet.
+func applyPending(ctx context.Context, conn *pgxpool.Conn) error {
 	if _, err := conn.Exec(ctx, `CREATE TABLE IF NOT EXISTS schema_migrations (
 		version TEXT PRIMARY KEY,
 		applied_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
@@ -74,22 +105,31 @@ func Migrate(ctx context.Context, pool *pgxpool.Pool) error {
 			return err
 		}
 
-		tx, err := conn.Begin(ctx)
-		if err != nil {
+		if err := applyMigration(ctx, conn, version, string(sql)); err != nil {
 			return err
 		}
-		if _, err := tx.Exec(ctx, string(sql)); err != nil {
-			tx.Rollback(ctx)
-			return fmt.Errorf("apply %s: %w", version, err)
-		}
-		if _, err := tx.Exec(ctx, "INSERT INTO schema_migrations (version) VALUES ($1)", version); err != nil {
-			tx.Rollback(ctx)
-			return fmt.Errorf("record %s: %w", version, err)
-		}
-		if err := tx.Commit(ctx); err != nil {
-			return fmt.Errorf("commit %s: %w", version, err)
-		}
 		log.Printf("✅ Applied migration %s", version)
+	}
+	return nil
+}
+
+// applyMigration runs one migration and records it in a single
+// transaction, so a failure leaves nothing behind.
+func applyMigration(ctx context.Context, conn *pgxpool.Conn, version, sql string) error {
+	tx, err := conn.Begin(ctx)
+	if err != nil {
+		return err
+	}
+	if _, err := tx.Exec(ctx, sql); err != nil {
+		tx.Rollback(ctx)
+		return fmt.Errorf("apply %s: %w", version, err)
+	}
+	if _, err := tx.Exec(ctx, "INSERT INTO schema_migrations (version) VALUES ($1)", version); err != nil {
+		tx.Rollback(ctx)
+		return fmt.Errorf("record %s: %w", version, err)
+	}
+	if err := tx.Commit(ctx); err != nil {
+		return fmt.Errorf("commit %s: %w", version, err)
 	}
 	return nil
 }

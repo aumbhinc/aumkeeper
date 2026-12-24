@@ -48,7 +48,9 @@ func (f *fakeInvoiceRepo) Create(_ context.Context, _, orderID int, issue, due t
 func (f *fakeInvoiceRepo) Locale(context.Context, int) (string, string, error) {
 	return "US", "USD", nil
 }
-func (f *fakeInvoiceRepo) List(context.Context, int, int) ([]domain.Invoice, error) { return nil, nil }
+func (f *fakeInvoiceRepo) List(context.Context, int, int, ...int) ([]domain.Invoice, error) {
+	return nil, nil
+}
 
 func (f *fakeInvoiceRepo) SetStatus(_ context.Context, _, _ int, status string, paidOn time.Time) error {
 	if f.err != nil {

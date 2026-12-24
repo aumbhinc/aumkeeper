@@ -130,6 +130,9 @@ func ReceiveStockTx(ctx context.Context, tx pgx.Tx, ws, productID int, in Receip
 	case utf8.RuneCountInString(in.VendorRef) > 80 || utf8.RuneCountInString(in.Note) > 500:
 		return Receipt{}, ErrReceiptText
 	}
+	if err := shareWorkspace(ctx, tx, ws); err != nil {
+		return Receipt{}, err
+	}
 	var have int
 	var cost float64
 	var code string
@@ -185,7 +188,7 @@ func ReceiveStockTx(ctx context.Context, tx pgx.Tx, ws, productID int, in Receip
 			return Receipt{}, fmt.Errorf("update cost: %w", err)
 		}
 		if domain.Cents(after) != domain.Cents(cost) {
-			summary := fmt.Sprintf("Cost %s → %s from a delivery of %d (average with %d on hand)", cur.Format(cost), cur.Format(after), units, have)
+			summary := fmt.Sprintf("Cost %s → %s from a delivery of %d (average with %d on hand)", cur.PlainAmount(cost), cur.PlainAmount(after), units, have)
 			if err := logEvents(ctx, tx, ws, productID, by, summary); err != nil {
 				return Receipt{}, err
 			}
@@ -239,7 +242,7 @@ func receiptMovementNote(cur currency.Currency, in ReceiptInput, packName string
 		if packName != "" {
 			per = packName
 		}
-		parts = append(parts, fmt.Sprintf("%s per %s", cur.Cents(*in.PackCostCents), per))
+		parts = append(parts, fmt.Sprintf("%s per %s", cur.Plain(*in.PackCostCents), per))
 	}
 	if in.Note != "" {
 		parts = append(parts, in.Note)

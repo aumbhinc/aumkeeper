@@ -52,6 +52,10 @@
 .drawer-grid summary{cursor:pointer;min-height:44px;align-content:center;font-weight:600}
 .drawer-variance{font-weight:600}
 .drawer-alert{margin-top:var(--space-3)}
+/* The count under review comes before the rest of the day. */
+.drawer-grid:has(>#closeout-review){display:flex;flex-direction:column}
+#closeout-review{order:-1;scroll-margin-top:80px}
+#closeout-review:focus{outline:none}
 </style>
 </head>
 <body>
@@ -77,7 +81,7 @@
             </nav>
         </div>
         <p class="drawer-meta"><a href="/cash-opening">Review cash history from before the drawer</a></p>
-        {{ with $v.Error }}<div class="alert alert-error drawer-alert" role="alert">{{ . }}</div>{{ end }}
+        {{ if not $v.Reviewing }}{{ with $v.Error }}<div class="alert alert-error drawer-alert" role="alert">{{ . }}</div>{{ end }}{{ end }}
     </section>
 
     {{ if not $v.Opened }}
@@ -120,12 +124,14 @@
     </section>
     {{ end }}
 
-    <section class="card" aria-labelledby="drawer-count">
+    <section class="card" aria-labelledby="drawer-count"{{ if $v.Reviewing }} id="closeout-review" tabindex="-1"{{ end }}>
         <h2 id="drawer-count">{{ if $v.Closed }}Closeout record{{ else if $v.Reviewing }}Review closeout{{ else if $reader }}Closeout{{ else }}Count tenders{{ end }}</h2>
         {{ if $v.Closed }}
         <p>Closed by {{ $v.Day.ClosedBy }} on {{ $v.ClosedTime }}. This business date is locked.</p>
         {{ with $v.Day.Note }}<p><strong>Closeout note</strong> · {{ . }}</p>{{ end }}
         {{ end }}
+        {{ if $v.Reviewing }}{{ with $v.Error }}<div class="alert alert-error drawer-alert" role="alert">{{ . }}</div>{{ end }}
+        <p>The drawer is still open. Check the counts, then confirm to close it.</p>{{ end }}
         {{ if or $v.Closed $v.Reviewing }}
         <p class="drawer-variance">{{ if $v.HasVariance }}One or more tenders are over or short.{{ else }}All tender counts match.{{ end }}</p>
         <ul class="drawer-reconciliations" aria-label="Tender reconciliation">
@@ -196,6 +202,14 @@
     </details>
     {{ end }}
 </main>
+{{ if $v.Reviewing }}<script>
+// The review is read next, not the top of the page (#1461).
+(() => {
+  const review = document.getElementById("closeout-review");
+  review.focus({ preventScroll: true });
+  review.scrollIntoView({ block: "start" });
+})();
+</script>{{ end }}
 </body>
 </html>
 {{ end }}

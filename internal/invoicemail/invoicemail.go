@@ -83,7 +83,7 @@ type Store interface {
 
 // Invoices reads a workspace's invoices and renders one as a PDF.
 type Invoices interface {
-	ListInvoices(ctx context.Context, workspaceID int) ([]domain.Invoice, error)
+	ListInvoices(ctx context.Context, workspaceID int, include ...int) ([]domain.Invoice, error)
 	PDF(ctx context.Context, workspaceID, invoiceID int, business string) (fileName string, data []byte, err error)
 }
 
@@ -269,7 +269,7 @@ func sendable(inv domain.Invoice, kind string) error {
 }
 
 func (m *Mailer) find(ctx context.Context, workspaceID, invoiceID int) (domain.Invoice, error) {
-	invoices, err := m.Invoices.ListInvoices(ctx, workspaceID)
+	invoices, err := m.Invoices.ListInvoices(ctx, workspaceID, invoiceID)
 	if err != nil {
 		return domain.Invoice{}, err
 	}
