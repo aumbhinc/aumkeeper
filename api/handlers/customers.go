@@ -13,7 +13,6 @@ import (
 	"time"
 
 	"aumkeeper/internal/config"
-	"aumkeeper/internal/currency"
 	"aumkeeper/internal/domain"
 	"aumkeeper/internal/render"
 	"aumkeeper/internal/repository"

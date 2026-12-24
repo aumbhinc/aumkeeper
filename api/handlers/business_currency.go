@@ -1,8 +1,6 @@
 package handlers
 
 import (
-	"net/http"
-
 	"aumkeeper/internal/currency"
 )
 
