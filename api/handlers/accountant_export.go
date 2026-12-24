@@ -131,9 +131,7 @@ func writeAccountantSales(cw *csv.Writer, sales []repository.AccountantSale, wit
 	removed := slices.ContainsFunc(sales, func(s repository.AccountantSale) bool { return s.TaxRemovedCents != 0 })
 	inside, taken := "", "" // the row's answers in those columns
 	var rates []domain.TaxAmount
-	if slices.ContainsFunc(sales, func(s repository.AccountantSale) bool {
-		return slices.ContainsFunc(s.ByRate, func(a domain.TaxAmount) bool { return a.Category != "" })
-	}) {
+	if slices.ContainsFunc(sales, func(s repository.AccountantSale) bool { return s.HasTaxCategories }) {
 		for _, s := range sales {
 			rates = append(rates, s.ByRate...)
 		}

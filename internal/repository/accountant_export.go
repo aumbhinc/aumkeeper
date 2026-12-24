@@ -3,6 +3,7 @@ package repository
 import (
 	"context"
 	"fmt"
+	"slices"
 	"time"
 
 	"aumkeeper/internal/domain"
@@ -41,6 +42,9 @@ type AccountantSale struct {
 	// nil for a business that never made a tax category (#1536): then
 	// TaxRate covers the whole row.
 	ByRate []domain.TaxAmount
+	// HasTaxCategories reports whether any line was in a tax category. ByRate
+	// can't say: it has no name where categories share a rate.
+	HasTaxCategories bool
 }
 
 // AccountantPayment is one row of the "payments received" export: a
@@ -125,6 +129,7 @@ func AccountantSales(ctx context.Context, db AccountantQueryer, workspaceID int,
 				s.ByRate[i].Net, s.ByRate[i].TaxCents = -s.ByRate[i].Net, -s.ByRate[i].TaxCents
 			}
 		}
+		s.HasTaxCategories = slices.ContainsFunc(s.ByRate, func(a domain.TaxAmount) bool { return a.Category != "" })
 		s.ByRate = domain.SumTax(s.ByRate)
 		out = append(out, s)
 	}

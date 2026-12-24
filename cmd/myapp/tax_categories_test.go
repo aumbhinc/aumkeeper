@@ -520,3 +520,84 @@ func TestNewSaleMixedRatesInBrowser(t *testing.T) {
 		t.Errorf("the server charged %.2f with %.2f VAT", charged, chargedTax)
 	}
 }
+
+// Two categories of one kind in one order share a column and lose their
+// names there; the accountant's file must still split the sale by rate.
+func TestAccountantFileSplitsCategoriesThatShareARate(t *testing.T) {
+	ctx := context.Background()
+	t.Setenv("BASE_URL", "https://app.test")
+	for _, c := range []struct {
+		schema        string
+		first, second string // the categories' kinds, "" for none
+		columns       []string
+		cells         []string // the sale's amounts in those columns
+		totals        []string // label, net, rate, tax, total
+		paid          string
+	}{
+		{"e2e_tax_two_exempt", "exempt", "exempt",
+			[]string{"Net at 13%", "Tax at 13%", "Exempt sales"}, []string{"100.00", "13.00", "200.00"},
+			[]string{"Tax at rate,100.00,13.000,13.00,113.00", "Exempt sales,200.00,,0.00,200.00"}, "313.00"},
+		{"e2e_tax_two_zero", "zero_rated", "zero_rated",
+			[]string{"Net at 13%", "Tax at 13%", "Zero-rated sales"}, []string{"100.00", "13.00", "200.00"},
+			[]string{"Tax at rate,100.00,13.000,13.00,113.00", "Zero-rated sales,200.00,,0.00,200.00"}, "313.00"},
+		{"e2e_tax_zero_exempt", "zero_rated", "exempt",
+			[]string{"Net at 13%", "Tax at 13%", "Zero-rated sales", "Exempt sales"}, []string{"100.00", "13.00", "100.00", "100.00"},
+			[]string{"Tax at rate,100.00,13.000,13.00,113.00", "Zero-rated sales,100.00,,0.00,100.00", "Exempt sales,100.00,,0.00,100.00"}, "313.00"},
+		{"e2e_tax_no_category", "", "",
+			nil, nil, []string{"Tax at rate,300.00,13.000,39.00,339.00"}, "339.00"},
+	} {
+		t.Run(c.schema, func(t *testing.T) {
+			b, acct, pool := currencyOwner(t, ctx, c.schema, "NP", "NPR")
+			b.app = secureHandler(buildRoutesWithMailer(nprRenderer(t), pool, &sentMail{}), false)
+			ws, repos := acct.Workspace.ID, repository.New(pool)
+			saveSettings(b, "rate", "13", "inclusive", "0")
+			var ids []string
+			for i, p := range []struct{ name, kind string }{{"Shawl", ""}, {"Groceries", c.first}, {"Medicine", c.second}} {
+				form := url.Values{"name": {p.name}, "sku": {p.name}, "unit": {"each"}, "price": {"100"}, "stockQuantity": {"5"}, "status": {"active"}}
+				if p.kind != "" {
+					b.do(http.MethodPost, categoriesPath, url.Values{"step": {"save"}, "name": {p.name}, "kind": {p.kind}})
+					form.Set("taxCategory", strconv.Itoa(categoryNow(t, repos, ws, p.name).ID))
+				}
+				if rec := b.do(http.MethodPost, "/addproduct", form); rec.Code != http.StatusSeeOther {
+					t.Fatalf("product %d: %d %s", i, rec.Code, rec.Body)
+				}
+				var id int
+				if err := pool.QueryRow(ctx, `SELECT id FROM products WHERE workspace_id = $1 AND sku = $2`, ws, p.name).Scan(&id); err != nil {
+					t.Fatal(err)
+				}
+				ids = append(ids, strconv.Itoa(id))
+			}
+			token := regexp.MustCompile(`name="token" id="token" value="([^"]+)"`).FindStringSubmatch(b.page("/addorder"))[1]
+			if rec := b.do(http.MethodPost, "/addorder", url.Values{"token": {token}, "customer": {"walkin"}, "action": {"charge"},
+				"product": ids, "quantity": {"1", "1", "1"}, "lineDiscount": {"", "", ""}, "pack": {"0", "0", "0"},
+				"payMethod": {"cash"}, "payAmount": {c.paid}, "tendered": {c.paid}}); rec.Code != http.StatusSeeOther {
+				t.Fatalf("sale: %d", rec.Code)
+			}
+
+			year := time.Now().Format("2006")
+			r := csv.NewReader(strings.NewReader(b.do(http.MethodGet, "/executive/export.csv?kind=sales&from="+year+"-01-01&to="+year+"-12-31", nil).Body.String()))
+			r.FieldsPerRecord = -1
+			rows, err := r.ReadAll()
+			if err != nil {
+				t.Fatal(err)
+			}
+			header := slices.Concat([]string{"Date", "Type", "Order", "Invoice", "Subtotal", "Discount", "Net sales", "Tax rate (%)", "Tax", "Total", "Paid by"}, c.columns, []string{"Currency"})
+			if len(rows) != 3+len(c.totals) || !slices.Equal(rows[0], header) {
+				t.Fatalf("file %q", rows)
+			}
+			rate, tax, total := "Mixed", "13.00", "313.00"
+			if c.columns == nil {
+				rate, tax, total = "13.000", "39.00", "339.00"
+			}
+			sale := slices.Concat([]string{"300.00", "0.00", "300.00", rate, tax, total, "Cash"}, c.cells, []string{"NPR"})
+			if !slices.Equal(rows[1][4:], sale) {
+				t.Errorf("sale %q, want %q", rows[1][4:], sale)
+			}
+			for i, row := range rows[3:] {
+				if got := strings.Join([]string{row[1], row[6], row[7], row[8], row[9]}, ","); got != c.totals[i] {
+					t.Errorf("total %q, want %q", got, c.totals[i])
+				}
+			}
+		})
+	}
+}
