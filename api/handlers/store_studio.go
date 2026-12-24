@@ -5,6 +5,7 @@ import (
 	"errors"
 	"log"
 	"net/http"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
@@ -47,6 +48,8 @@ type storeStudioView struct {
 	HeroTargets []studioChoice
 	// Categories are the store's product categories, in the draft's order.
 	Categories []studioCategory
+	// Layouts and Featured are the layout choices (#1409).
+	Layouts, Featured []studioChoice
 }
 
 type studioChoice struct {
@@ -75,6 +78,10 @@ var studioTypeLabels = map[string]string{
 	"standard": "Standard", "large": "Large (easier to read)", "compact": "Compact (smaller headings, more on screen)",
 }
 
+var studioLayoutLabels = map[string]string{
+	"standard": "Standard", "kitchen": "Gas station and kitchen (food first)",
+}
+
 var studioSectionLabels = map[string]string{
 	"hero": "Banner and headline", "pickup": "Pickup details", "categories": "Search and categories", "products": "Products",
 }
@@ -88,7 +95,7 @@ var studioNotices = map[string]string{
 }
 
 var studioErrors = map[string]string{
-	"invalid":  "Check the design: headlines are plain text up to 80 characters, the subline up to 200, a button needs both its text (up to 24 characters) and where it goes, menu labels up to 24, the search title up to 60, the search description up to 160, and the product list must stay visible.",
+	"invalid":  "Check the design: headlines are plain text up to 80 characters, the subline up to 200, a button needs both its text (up to 24 characters) and where it goes, menu labels up to 24, the search title up to 60, the search description up to 160, the about text up to 200, the featured category can't be hidden, and the product list must stay visible.",
 	"conflict": "Someone changed the draft after you opened this page. Here is the latest draft; review it and try again.",
 	"nodraft":  "There is no draft to publish. Make and save a change first.",
 	"version":  "That design version was not found.",
@@ -154,6 +161,9 @@ func NewStoreStudioHandler(db studioDB) http.Handler {
 		for _, ty := range domain.StoreTypeScales {
 			view.Types = append(view.Types, studioChoice{Value: ty, Label: studioTypeLabels[ty], Selected: ty == theme.Type})
 		}
+		for _, l := range domain.StoreLayouts {
+			view.Layouts = append(view.Layouts, studioChoice{Value: l, Label: studioLayoutLabels[l], Selected: l == theme.Layout})
+		}
 		order := theme.Sections.List()
 		positions := make([]int, len(domain.StoreSections))
 		for i := range positions {
@@ -171,6 +181,10 @@ func NewStoreStudioHandler(db studioDB) http.Handler {
 		view.NavRows = studioNavRows(theme.Nav)
 		if cats, err := repository.StoreCategories(r.Context(), db, ws); err == nil {
 			view.Categories = studioCategoryRows(cats, theme.Categories)
+			view.Featured = []studioChoice{{Label: "None", Selected: theme.Featured == ""}}
+			for _, c := range cats {
+				view.Featured = append(view.Featured, studioChoice{Value: c, Label: c, Selected: c == theme.Featured})
+			}
 		}
 		w.Header().Set("Content-Type", "text/html; charset=utf-8")
 		if err := commercePages.ExecuteTemplate(w, "store_studio.html", view); err != nil {
@@ -207,6 +221,10 @@ func studioPost(w http.ResponseWriter, r *http.Request, db studioDB, user domain
 			var cats []string
 			if cats, err = repository.StoreCategories(ctx, db, ws); err == nil {
 				theme.Categories, ok = studioCategoriesFromForm(r.PostForm, cats)
+				// Like the list above: only a category the store has.
+				if !slices.Contains(cats, theme.Featured) {
+					theme.Featured = ""
+				}
 			}
 		}
 		if err != nil {
@@ -291,6 +309,11 @@ func studioThemeFromForm(form map[string][]string) (domain.StoreTheme, bool) {
 		SEO: domain.StoreSEO{Title: oneLine(get("seo_title")), Description: oneLine(get("seo_description"))},
 	}
 	t.Promo = promoFromForm(get)
+	t.Layout, t.About = get("layout"), oneLine(get("about"))
+	t.OpenAllDay, t.Featured = get("open_all_day") == "1", get("featured")
+	if t.Layout == domain.StoreLayouts[0] {
+		t.Layout = "" // the default stays unset
+	}
 	if t.Accent == domain.StoreAccents[0] {
 		t.Accent = "" // the default stays unset
 	}
