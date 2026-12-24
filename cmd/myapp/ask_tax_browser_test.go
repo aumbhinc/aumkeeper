@@ -193,7 +193,7 @@ func TestCompleteSaleWaitsForTypedTaxRate(t *testing.T) {
 	held("F9")
 	// An empty box is no answer, and the question can be skipped.
 	if err := chromedp.Run(bctx,
-		chromedp.SetValue("#taxAskRate", "", chromedp.ByQuery),
+		chromedp.Evaluate(`document.getElementById("taxAskRate").value = ""; true`, nil),
 		chromedp.Click("#complete", chromedp.ByQuery),
 		chromedp.WaitVisible(".paper", chromedp.ByQuery),
 	); err != nil {
