@@ -810,10 +810,12 @@ func ReceivePurchaseOrder(ctx context.Context, pool *pgxpool.Pool, ws int, poID 
 type POBillInput struct {
 	Cents       int64
 	InvoiceRef  string
-	On          time.Time // zero means today
+	On          time.Time // the business date; zero means the business's today
 	Key         string
 	AcceptAhead bool
 	AheadReason string
+	// Now is the clock used when On is zero; zero means time.Now().
+	Now time.Time
 }
 
 // POBill is a recorded supplier bill.
@@ -846,14 +848,17 @@ func RecordSupplierBill(ctx context.Context, pool *pgxpool.Pool, ws int, poID in
 	case utf8.RuneCountInString(in.InvoiceRef) > 80 || utf8.RuneCountInString(in.AheadReason) > 200:
 		return POBill{}, ErrPOText
 	}
-	day := in.On
-	if day.IsZero() {
-		day = time.Now().UTC()
-	}
-	day = time.Date(day.Year(), day.Month(), day.Day(), 0, 0, 0, 0, time.UTC)
 	if err := requireManager(ctx, pool, ws, by.ID); err != nil {
 		return POBill{}, err
 	}
+	day := in.On
+	if day.IsZero() {
+		var err error
+		if day, err = businessDay(ctx, pool, ws, in.Now); err != nil {
+			return POBill{}, err
+		}
+	}
+	day = time.Date(day.Year(), day.Month(), day.Day(), 0, 0, 0, 0, time.UTC)
 	tx, err := pool.Begin(ctx)
 	if err != nil {
 		return POBill{}, fmt.Errorf("begin: %w", err)
@@ -1111,7 +1116,11 @@ func SupplierBalanceFor(ctx context.Context, pool *pgxpool.Pool, ws int, supplie
 	if err := rows.Err(); err != nil {
 		return b, fmt.Errorf("read bills: %w", err)
 	}
-	open, err := accounting.OpenBills(ctx, pool, int64(ws), time.Now().UTC())
+	asOf, err := openBillsAsOf(ctx, pool, ws)
+	if err != nil {
+		return b, err
+	}
+	open, err := accounting.OpenBills(ctx, pool, int64(ws), asOf)
 	if err != nil {
 		return b, fmt.Errorf("read open bills: %w", err)
 	}
