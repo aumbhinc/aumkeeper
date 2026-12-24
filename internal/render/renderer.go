@@ -96,6 +96,8 @@ type RenderData struct {
 	ImportProducts ImportProductsView
 	// Margin is the free profit margin calculator.
 	Margin *MarginView
+	// PlanProfit is the free plan profitability calculator (#625).
+	PlanProfit *PlanProfitView
 	// Help is the public help page (/help).
 	Help                   HelpView
 	FounderDirectAvailable bool
