@@ -189,7 +189,9 @@ func (r *ProductImportRepository) GiveUp(ctx context.Context, max int) (int64, e
 }
 
 // Claim gives this worker an import to work on: one that is waiting, or one
-// whose worker stopped. ErrNotFound when there is none.
+// whose worker stopped. The one that has waited longest comes first, whether
+// it is new, gave up its turn or lost its machine, so none waits forever
+// behind others that keep taking turns. ErrNotFound when there is none.
 func (r *ProductImportRepository) Claim(ctx context.Context, token string) (domain.ProductImport, error) {
 	var i domain.ProductImport
 	err := r.repos.DB.QueryRow(ctx, `
@@ -198,7 +200,7 @@ func (r *ProductImportRepository) Claim(ctx context.Context, token string) (doma
 		WHERE id = (
 			SELECT id FROM product_imports
 			WHERE status IN ('queued', 'running', 'undoing') AND (lease_until IS NULL OR lease_until < NOW())
-			ORDER BY attempts, lease_until NULLS FIRST, started_at NULLS LAST, id LIMIT 1 FOR UPDATE SKIP LOCKED)
+			ORDER BY COALESCE(lease_until, started_at) NULLS LAST, id LIMIT 1 FOR UPDATE SKIP LOCKED)
 		RETURNING `+importColumns+`, file, basis`, token).Scan(append(importDest(&i), &i.File, &i.Basis)...)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return i, ErrNotFound
@@ -388,6 +390,9 @@ func (r *ProductImportRepository) UndoBatch(ctx context.Context, i domain.Produc
 		return fmt.Errorf("begin: %w", err)
 	}
 	defer tx.Rollback(ctx)
+	if err := shareWorkspace(ctx, tx, i.WorkspaceID); err != nil {
+		return err
+	}
 	// Lock the products, then check them again: a sale or edit at the same
 	// moment either waits and finds no product, or is seen by the delete.
 	rows, err := tx.Query(ctx, `

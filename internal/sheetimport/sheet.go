@@ -89,19 +89,47 @@ func Read(src []byte) ([]Sheet, error) {
 // Weight is about how many bytes reading a file of size bytes goes through:
 // that size, or for a workbook that of its parts unpacked. A workbook can't
 // hold more than it says: reading a part past its stated size fails.
-func Weight(src io.ReaderAt, size int64) int64 {
+func Weight(src io.ReaderAt, size int64) (int64, error) {
 	var start [4]byte
 	if n, _ := src.ReadAt(start[:], 0); n < 4 || string(start[:]) != "PK\x03\x04" {
-		return size
+		return size, nil
 	}
-	zr, err := zip.NewReader(src, size)
+	zr, err := openZip(src, size)
 	if err != nil {
-		return size // Read refuses it as quickly
+		return 0, err
 	}
 	for _, f := range zr.File {
 		size += int64(min(f.UncompressedSize64, maxXLSX))
 	}
-	return size
+	return size, nil
+}
+
+// openZip opens a workbook. Opening takes some 400 bytes for each part it
+// lists, which a file can list by the hundred thousand, so they are counted
+// first. The count at the end of the file is only a claim that the zip
+// reader checks after it has read them all; the parts' own headers are what
+// it reads.
+func openZip(src io.ReaderAt, size int64) (*zip.Reader, error) {
+	header := []byte("PK\x01\x02")
+	buf := make([]byte, 64<<10)
+	for parts, at := 0, int64(0); at < size; {
+		n, err := src.ReadAt(buf[:min(int64(len(buf)), size-at)], at)
+		if err != nil && err != io.EOF {
+			return nil, err
+		}
+		if n < len(header) {
+			break
+		}
+		if parts += bytes.Count(buf[:n], header); parts > maxXLSXParts {
+			return nil, unreadable("the Excel file holds too many parts, such as pictures. Copy the products into a new workbook, or save the sheet as CSV")
+		}
+		at += int64(n - len(header) + 1) // a header can lie across two pieces
+	}
+	zr, err := zip.NewReader(src, size)
+	if err != nil {
+		return nil, unreadable("the Excel file could not be opened. If it has a password, remove it and save again")
+	}
+	return zr, nil
 }
 
 // decodeText turns the bytes of a text file into UTF-8: it removes a byte

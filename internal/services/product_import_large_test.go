@@ -1,6 +1,7 @@
 package services
 
 import (
+	"archive/zip"
 	"bytes"
 	"context"
 	"errors"
@@ -370,4 +371,75 @@ func TestStoredImportFileKeepsItsForm(t *testing.T) {
 	if got, err := unpackFile(empty); err != nil || len(got.Sheet.Rows) != 0 {
 		t.Fatalf("%+v %v", got, err)
 	}
+}
+
+// An import whose machine crashed gets its turn even while two large ones
+// keep taking turns.
+func TestCrashedImportDoesNotWaitForever(t *testing.T) {
+	ctx, pool, ws, other := importTestDB(t)
+	s := newImports(pool)
+	var third int
+	if err := pool.QueryRow(ctx, `INSERT INTO workspaces (name) VALUES ('Third Store') RETURNING id`).Scan(&third); err != nil {
+		t.Fatal(err)
+	}
+	crashed := startImport(t, ctx, s, ws, "name\nTea\n")
+	if i, err := s.repo.Claim(ctx, "dies"); err != nil || i.ID != crashed.ID {
+		t.Fatalf("%+v %v", i, err)
+	}
+	startImport(t, ctx, s, other, "name\nTea\n")
+	startImport(t, ctx, s, third, "name\nTea\n")
+	sql := func(q string, id int64) {
+		t.Helper()
+		if _, err := pool.Exec(ctx, q, id); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for turn := range 10 {
+		if turn == 2 { // its lease ends after both have had a turn
+			sql(`UPDATE product_imports SET lease_until = NOW() - interval '1 millisecond' WHERE id = $1`, crashed.ID)
+		}
+		i, err := s.repo.Claim(ctx, fmt.Sprint("turn ", turn))
+		if err != nil {
+			t.Fatal(err)
+		}
+		if i.ID == crashed.ID {
+			if turn > 4 {
+				t.Fatalf("it waited until turn %d", turn)
+			}
+			return
+		}
+		if err := s.repo.Yield(ctx, i); err != nil {
+			t.Fatal(err)
+		}
+		// As if the turn had taken longer than the second it now waits.
+		sql(`UPDATE product_imports SET lease_until = NOW() WHERE id = $1`, i.ID)
+		time.Sleep(2 * time.Millisecond)
+	}
+	t.Fatal("the crashed import never got a turn")
+}
+
+// Uploads that are weighed take turns, and a workbook with a hundred
+// thousand parts is refused as any other bad file is.
+func TestUploadsAreWeighedInTurn(t *testing.T) {
+	var b bytes.Buffer
+	z := zip.NewWriter(&b)
+	for n := range 100_000 {
+		if _, err := z.CreateRaw(&zip.FileHeader{Name: fmt.Sprint(n)}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	z.Close()
+	if _, err := readUploaded(context.Background(), bytes.NewReader(b.Bytes())); !errors.Is(err, ErrImportFile) || !strings.Contains(err.Error(), "too many parts") {
+		t.Fatalf("a workbook of many parts: %v", err)
+	}
+	done, err := readSlot(context.Background(), 1)
+	if err != nil { // also: the refusal above gave its turn back
+		t.Fatal(err)
+	}
+	soon, cancel := context.WithTimeout(context.Background(), 50*time.Millisecond)
+	defer cancel()
+	if _, err := readUploaded(soon, bytes.NewReader(b.Bytes())); !errors.Is(err, context.DeadlineExceeded) {
+		t.Fatalf("a file was weighed out of turn: %v", err)
+	}
+	done()
 }

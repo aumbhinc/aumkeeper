@@ -16,6 +16,7 @@ const (
 	maxXLSX       = 160 << 20 // bytes of XML read from one workbook, uncompressed
 	maxXLSXPiece  = 256 << 10 // bytes from the start of one tag to the next
 	maxXLSXDepth  = 64        // tags inside each other
+	maxXLSXParts  = 1000      // files inside the workbook
 	maxXLSXSheets = 10        // worksheets with text that are read
 )
 
@@ -31,9 +32,9 @@ var errTooLarge = unreadable("the Excel file is too large. Remove columns you do
 // 12.5 stays 12.5 and a 13-digit barcode keeps every digit. Each part is
 // read as a stream, so a large sheet is never held in memory as XML.
 func readXLSX(src []byte) ([]Sheet, error) {
-	zr, err := zip.NewReader(bytes.NewReader(src), int64(len(src)))
+	zr, err := openZip(bytes.NewReader(src), int64(len(src)))
 	if err != nil {
-		return nil, unreadable("the Excel file could not be opened. If it has a password, remove it and save again")
+		return nil, err
 	}
 	book := &workbookFile{files: map[string]*zip.File{}, left: maxXLSX}
 	for _, f := range zr.File {

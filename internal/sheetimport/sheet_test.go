@@ -9,6 +9,7 @@ import (
 	"math/rand/v2"
 	"runtime"
 	"slices"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -268,11 +269,48 @@ func TestWeightIsWhatAWorkbookUnpacksTo(t *testing.T) {
 	}{
 		"csv":      {[]byte("name\nTea\n"), 9, 9},
 		"workbook": {book, 5 << 20, 5<<20 + 1<<20},
-		"broken":   {[]byte("PK\x03\x04broken"), 10, 10},
 		"tiny":     {[]byte("a"), 1, 1},
 	} {
-		if w := Weight(bytes.NewReader(c.src), int64(len(c.src))); w < c.min || w > c.max {
-			t.Errorf("%s: %d", name, w)
+		if w, err := Weight(bytes.NewReader(c.src), int64(len(c.src))); err != nil || w < c.min || w > c.max {
+			t.Errorf("%s: %d %v", name, w, err)
+		}
+	}
+}
+
+// A zip of a few megabytes can list hundreds of thousands of empty parts,
+// and say at its end that there are only a few.
+func TestWorkbookWithTooManyPartsIsRefusedCheaply(t *testing.T) {
+	parts := map[string]string{"xl/worksheets/sheet1.xml": "<worksheet><sheetData><row><c><v>1</v></c></row></sheetData></worksheet>"}
+	for n := range maxXLSXParts - 1 {
+		parts[fmt.Sprintf("m/%d", n)] = ""
+	}
+	if _, err := Read(workbook(t, parts)); err != nil {
+		t.Fatalf("%d parts: %v", len(parts), err)
+	}
+	parts["one more"] = ""
+	if _, err := Read(workbook(t, parts)); !errors.Is(err, ErrUnreadable) || !strings.Contains(err.Error(), "too many parts") {
+		t.Fatalf("%d parts: %v", len(parts), err)
+	}
+	var b bytes.Buffer
+	z := zip.NewWriter(&b)
+	for n := range 200_000 {
+		if _, err := z.CreateRaw(&zip.FileHeader{Name: strconv.Itoa(n)}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	z.Close()
+	honest := b.Bytes()
+	lying := bytes.Clone(honest)
+	end := bytes.LastIndex(lying, []byte("PK\x05\x06"))
+	copy(lying[end+8:], []byte{1, 0, 1, 0}) // one part
+	for name, src := range map[string][]byte{"honest": honest, "lying": lying} {
+		var before, after runtime.MemStats
+		runtime.ReadMemStats(&before)
+		_, err := Weight(bytes.NewReader(src), int64(len(src)))
+		_, readErr := Read(src)
+		runtime.ReadMemStats(&after)
+		if mb := (after.TotalAlloc - before.TotalAlloc) >> 20; mb > 2 || !errors.Is(err, ErrUnreadable) || !errors.Is(readErr, ErrUnreadable) {
+			t.Errorf("%s, %d MB: allocated %d MB, %v, %v", name, len(src)>>20, mb, err, readErr)
 		}
 	}
 }

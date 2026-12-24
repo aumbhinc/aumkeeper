@@ -146,6 +146,38 @@ label.sc-label{display:flex;flex-direction:column;gap:6px;font-weight:600;font-s
     </ul>
   </section>
   {{ end }}
+{{ if $v.Paged }}
+<script>
+(function () {
+  // Counts typed on this page are lost on the way to another one: ask first.
+  var list = document.getElementById("count-list");
+  if (!list) return;
+  var leaving = false;
+  function typed() {
+    return Array.prototype.some.call(list.querySelectorAll("input"), function (i) { return i.value !== "" || i.validity.badInput; });
+  }
+  function ask(e) {
+    if (e.defaultPrevented) return;
+    if (typed() && !confirm("You haven't reviewed the counts typed on this page. Leave and lose them?")) { e.preventDefault(); return; }
+    leaving = true;
+  }
+  // Phones often skip beforeunload, so the ways on from here ask themselves.
+  document.addEventListener("click", function (e) {
+    var a = e.target.closest && e.target.closest("a[href]");
+    if (!a || e.button || e.metaKey || e.ctrlKey || e.shiftKey || a.target === "_blank" || a.getAttribute("href").charAt(0) === "#") return;
+    ask(e);
+  });
+  document.addEventListener("submit", function (e) {
+    if (list.closest("form") === e.target) { leaving = true; return; }
+    ask(e);
+  });
+  window.addEventListener("beforeunload", function (e) {
+    if (!leaving && typed()) { e.preventDefault(); e.returnValue = ""; }
+  });
+  window.addEventListener("pageshow", function () { leaving = false; });
+})();
+</script>
+{{ end }}
 <script>
 (function () {
   var f = document.getElementById("count-filter"), list = document.getElementById("count-list");

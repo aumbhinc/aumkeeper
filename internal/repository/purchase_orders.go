@@ -639,6 +639,9 @@ func ReceivePurchaseOrder(ctx context.Context, pool *pgxpool.Pool, ws int, poID 
 		return POReceiveResult{}, fmt.Errorf("begin: %w", err)
 	}
 	defer tx.Rollback(ctx)
+	if err := shareWorkspace(ctx, tx, ws); err != nil {
+		return POReceiveResult{}, err
+	}
 
 	status, err := lockOrderStatus(ctx, tx, ws, poID)
 	if err != nil {
@@ -721,6 +724,17 @@ func ReceivePurchaseOrder(ctx context.Context, pool *pgxpool.Pool, ws int, poID 
 		if out := s.ordered - s.received - s.cancelled; l.Units > out {
 			return POReceiveResult{}, fmt.Errorf("%w: %d arrived, %d outstanding", ErrOverReceipt, l.Units, out)
 		}
+	}
+
+	// Every product of the delivery at once and by ID, as an import, a sale
+	// and a stock count do. One after the other in the delivery's own order,
+	// they deadlock with those (#1415).
+	products := make([]int, 0, len(in.Lines))
+	for _, l := range in.Lines {
+		products = append(products, lines[l.LineID].product)
+	}
+	if _, err := tx.Exec(ctx, `SELECT 1 FROM products WHERE workspace_id = $1 AND id = ANY($2) ORDER BY id FOR UPDATE`, ws, products); err != nil {
+		return POReceiveResult{}, fmt.Errorf("lock products: %w", err)
 	}
 
 	res := POReceiveResult{}

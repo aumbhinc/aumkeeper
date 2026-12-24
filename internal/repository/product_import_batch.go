@@ -306,8 +306,8 @@ type figures struct{ price, cost, stock int64 }
 // workspace comes first, as for a sale (#544), and the products in order,
 // so the two can't deadlock. Products that are gone are left out.
 func lockFigures(ctx context.Context, tx pgx.Tx, workspaceID int, ids []int) (map[int]figures, error) {
-	if _, err := tx.Exec(ctx, `SELECT 1 FROM workspaces WHERE id = $1 FOR KEY SHARE`, workspaceID); err != nil {
-		return nil, fmt.Errorf("lock workspace: %w", err)
+	if err := shareWorkspace(ctx, tx, workspaceID); err != nil {
+		return nil, err
 	}
 	rows, err := tx.Query(ctx, `
 		SELECT id, round(price * 100)::bigint, round(cost * 100)::bigint, stock_quantity FROM products

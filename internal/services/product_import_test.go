@@ -1003,7 +1003,7 @@ func TestProductImportThatCrashesDoesNotBlockOthers(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		if _, err := pool.Exec(ctx, `UPDATE product_imports SET lease_until = NOW() - interval '1 second' WHERE id = $1`, i.ID); err != nil {
+		if _, err := pool.Exec(ctx, `UPDATE product_imports SET lease_until = NOW() WHERE id = $1`, i.ID); err != nil {
 			t.Fatal(err)
 		}
 		return i.ID

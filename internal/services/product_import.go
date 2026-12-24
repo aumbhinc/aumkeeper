@@ -83,16 +83,38 @@ type ImportReview struct {
 
 // readSlot waits for this machine's turn to read a file of weight bytes.
 func readSlot(ctx context.Context, weight int64) (func(), error) {
-	slot := readingFile
 	if weight > largeFile {
-		slot = readingLarge
+		return takeSlot(ctx, readingLarge)
 	}
+	return takeSlot(ctx, readingFile)
+}
+
+func takeSlot(ctx context.Context, slot chan struct{}) (func(), error) {
 	select {
 	case slot <- struct{}{}:
 		return func() { <-slot }, nil
 	case <-ctx.Done():
 		return nil, ctx.Err()
 	}
+}
+
+// uploadSlot is readSlot for a file that isn't measured yet. Measuring a
+// workbook takes memory too, so it is done one at a time, in the turn of an
+// ordinary file.
+func uploadSlot(ctx context.Context, file io.ReaderAt, size int64) (func(), error) {
+	done, err := takeSlot(ctx, readingFile)
+	if err != nil {
+		return nil, err
+	}
+	weight, err := sheetimport.Weight(file, size)
+	if err == nil && weight <= largeFile {
+		return done, nil
+	}
+	done()
+	if err != nil {
+		return nil, err
+	}
+	return takeSlot(ctx, readingLarge)
 }
 
 // UploadedFile is a file that can be measured before it is taken into
@@ -126,9 +148,9 @@ func readUploaded(ctx context.Context, file UploadedFile) ([]byte, error) {
 	if size > MaxUploadBytes {
 		return nil, fmt.Errorf("%w: the file is larger than 20 MB", ErrImportFile)
 	}
-	done, err := readSlot(ctx, sheetimport.Weight(file, size))
+	done, err := uploadSlot(ctx, file, size)
 	if err != nil {
-		return nil, err
+		return nil, fileProblem(err)
 	}
 	defer done()
 	src := make([]byte, size)
@@ -136,11 +158,8 @@ func readUploaded(ctx context.Context, file UploadedFile) ([]byte, error) {
 		return nil, fmt.Errorf("read upload: %w", err)
 	}
 	sheets, err := sheetimport.Read(src)
-	if errors.Is(err, sheetimport.ErrUnreadable) {
-		return nil, fmt.Errorf("%w: %s", ErrImportFile, strings.TrimPrefix(err.Error(), sheetimport.ErrUnreadable.Error()+": "))
-	}
 	if err != nil {
-		return nil, err
+		return nil, fileProblem(err)
 	}
 	var f importFile
 	f.Sheet, f.Others = chooseSheet(sheets)
@@ -148,6 +167,14 @@ func readUploaded(ctx context.Context, file UploadedFile) ([]byte, error) {
 		return nil, fmt.Errorf("%w: %s", ErrImportFile, read.broken)
 	}
 	return f.pack()
+}
+
+// fileProblem makes the reader's refusal of a file an ErrImportFile.
+func fileProblem(err error) error {
+	if errors.Is(err, sheetimport.ErrUnreadable) {
+		return fmt.Errorf("%w: %s", ErrImportFile, strings.TrimPrefix(err.Error(), sheetimport.ErrUnreadable.Error()+": "))
+	}
+	return err
 }
 
 // importFile is what is stored of an upload.

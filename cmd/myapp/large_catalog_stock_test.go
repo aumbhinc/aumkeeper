@@ -8,7 +8,12 @@ import (
 	"regexp"
 	"strconv"
 	"strings"
+	"sync/atomic"
 	"testing"
+	"time"
+
+	"github.com/chromedp/cdproto/page"
+	"github.com/chromedp/chromedp"
 )
 
 // A business with more products than fit on a page counts and orders any of
@@ -84,6 +89,37 @@ func TestLargeCatalogCountsAndOrders(t *testing.T) {
 		}
 	})
 
+	t.Run("a sale while counting is asked about, also after a mistake", func(t *testing.T) {
+		since := regexp.MustCompile(`name="since" value="([^"]*)"`)
+		marker := func(body string) string {
+			t.Helper()
+			m := since.FindStringSubmatch(body)
+			if m == nil || m[1] == "" {
+				t.Fatal("the form doesn't say when it was opened")
+			}
+			return m[1]
+		}
+		opened := marker(s.owner.page("/products/counts?q=zinnia"))
+		if _, err := s.pool.Exec(ctx, `WITH p AS (UPDATE products SET stock_quantity = stock_quantity - 2 WHERE id = $2 RETURNING stock_quantity)
+			INSERT INTO stock_movements (workspace_id, product_id, change, balance, reason) SELECT $1, $2, -2, stock_quantity, 'sale' FROM p`, s.ws, s.zinnia); err != nil {
+			t.Fatal(err)
+		}
+		field := "count-" + strconv.Itoa(s.zinnia)
+		form := url.Values{"q": {"zinnia"}, "from": {"0"}, "since": {opened}, "token": {"t-2"}, field: {"-1"}}
+		rec := s.owner.do(http.MethodPost, "/products/counts", form)
+		if again := marker(rec.Body.String()); rec.Code != http.StatusBadRequest || again != opened {
+			t.Fatalf("status %d; opened at %s, then at %s", rec.Code, opened, again)
+		}
+		form.Set(field, "40")
+		rec = s.owner.do(http.MethodPost, "/products/counts", form)
+		if rec.Code != http.StatusSeeOther {
+			t.Fatalf("status %d", rec.Code)
+		}
+		if page := s.owner.page(rec.Header().Get("Location")); !strings.Contains(page, "Stock changed by −2 since you counted") {
+			t.Error("the sale made while counting is not asked about")
+		}
+	})
+
 	t.Run("order by code", func(t *testing.T) {
 		var supplier int
 		if err := s.pool.QueryRow(ctx, `INSERT INTO suppliers (workspace_id, name) VALUES ($1, 'Main') RETURNING id`, s.ws).Scan(&supplier); err != nil {
@@ -133,5 +169,51 @@ func TestPublishingWarnsOfSharedNames(t *testing.T) {
 	after := strings.Count(s.owner.page("/online-store/products"), "share this name")
 	if after != before+2 {
 		t.Fatalf("%d warnings of a shared name, then %d; want two more", before, after)
+	}
+}
+
+// Counts typed on one page are not lost without a question.
+func TestLargeCatalogCountAsksBeforeLeavingInBrowser(t *testing.T) {
+	s := newLargeCatalogTill(t, "e2e_large_count", 2100, chromedp.EmulateViewport(390, 844, chromedp.EmulateMobile))
+	var asked atomic.Int32
+	var accept atomic.Bool
+	chromedp.ListenTarget(s.ctx, func(ev any) {
+		if _, ok := ev.(*page.EventJavascriptDialogOpening); ok {
+			asked.Add(1)
+			go chromedp.Run(s.ctx, page.HandleJavaScriptDialog(accept.Load()))
+		}
+	})
+	here := func() (at string) {
+		t.Helper()
+		s.run(t, "read the address", chromedp.Location(&at))
+		return strings.TrimPrefix(at, s.base)
+	}
+	next := func() {
+		t.Helper()
+		s.run(t, "go on", chromedp.Evaluate(`Array.from(document.querySelectorAll("a")).find(a => a.textContent === "Next products").click()`, nil), chromedp.Sleep(700*time.Millisecond))
+	}
+	s.run(t, "open", chromedp.Navigate(s.base+"/products/counts"), chromedp.WaitVisible("#count-list"))
+	next()
+	if at := here(); asked.Load() != 0 || !strings.Contains(at, "from=100") {
+		t.Fatalf("with nothing typed: asked %d times, now at %s", asked.Load(), at)
+	}
+	s.run(t, "type a count", chromedp.SendKeys("#count-list input", "7", chromedp.ByQuery))
+	next()
+	if at := here(); asked.Load() != 1 || !strings.Contains(at, "from=100") {
+		t.Fatalf("after no: asked %d times, now at %s", asked.Load(), at)
+	}
+	s.run(t, "search", chromedp.Evaluate(`document.querySelector('form[role="search"]').requestSubmit()`, nil), chromedp.Sleep(700*time.Millisecond))
+	if at := here(); asked.Load() != 2 || !strings.Contains(at, "from=100") {
+		t.Fatalf("after no to a search: asked %d times, now at %s", asked.Load(), at)
+	}
+	accept.Store(true)
+	next()
+	if at := here(); asked.Load() != 3 || !strings.Contains(at, "from=200") {
+		t.Fatalf("after yes: asked %d times, now at %s", asked.Load(), at)
+	}
+	s.run(t, "review a count", chromedp.SendKeys("#count-list input", "7", chromedp.ByQuery),
+		chromedp.Evaluate(`document.getElementById("count-list").closest("form").requestSubmit()`, nil), chromedp.Sleep(700*time.Millisecond))
+	if at := here(); asked.Load() != 3 || !regexp.MustCompile(`^/products/counts/\d+$`).MatchString(at) {
+		t.Fatalf("reviewing: asked %d times, now at %s", asked.Load(), at)
 	}
 }
