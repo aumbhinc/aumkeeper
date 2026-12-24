@@ -40,10 +40,11 @@ func TestFormsFollowTheSharedOriginRule(t *testing.T) {
 		{"owner claim, bad token", func() http.Handler {
 			return NewOwnerClaimHandler(services.NewOwnerClaimService(pool, nil, nil), "https://example.com", false)
 		}, domain.Account{}, "/claim/short", map[string]string{"token": "short"}, nil, http.StatusNotFound},
-		{"owner prices, bad price", func() http.Handler { return NewOwnerActivationHandler(pool) },
-			owner, "/review-business/prices", nil, url.Values{"price-1": {"abc"}}, http.StatusBadRequest},
-		{"owner activation, not confirmed", func() http.Handler { return NewOwnerActivationHandler(pool) },
-			owner, "/review-business/activate", nil, nil, http.StatusBadRequest},
+		// Prices and activation share one check ahead of both. Their own
+		// refusals load the page again (#1363), so an unknown action stands
+		// in for them here: it is answered without a query.
+		{"owner review, unknown action", func() http.Handler { return NewOwnerActivationHandler(pool) },
+			owner, "/review-business/unknown", nil, nil, http.StatusNotFound},
 		{"support access, not confirmed", func() http.Handler { return NewSupportAccessHandler(pool) },
 			owner, "/support-access/grant", nil, nil, http.StatusBadRequest},
 		{"influencer credential, bad date", func() http.Handler { return NewInfluencerHandler(pool) },
