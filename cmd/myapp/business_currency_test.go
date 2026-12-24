@@ -92,6 +92,10 @@ var (
 	dollarAmount  = regexp.MustCompile(`\$\s?[0-9]`)
 )
 
+// productFragments are the pieces of a page the product list and the sale
+// page fetch when they search or show more of a large catalog (#1581).
+var productFragments = []string{"/products/rows?q=tea", "/addorder/products?q=tea"}
+
 // A business that keeps its books in Nepalese rupees sees rupees on every
 // money page: the template helpers, the symbol before money fields and the
 // amounts written on the server (#1334). Scripts are #1334's second part.
@@ -122,6 +126,13 @@ func TestPagesShowTheBusinessCurrency(t *testing.T) {
 			t.Errorf("%s missing %q", path, want)
 		}
 	}
+	// A fragment has no <html> element to mark, so it is checked apart.
+	for _, path := range productFragments {
+		body := b.page(path)
+		if !strings.Contains(body, "Rs 1,234.50") || dollarAmount.MatchString(body) {
+			t.Errorf("%s does not show the price in rupees: %s", path, body)
+		}
+	}
 }
 
 // The same pages for a US business still show dollars and say nothing
@@ -143,6 +154,12 @@ func TestPagesStayInDollarsForUSBusinesses(t *testing.T) {
 	for path, want := range map[string]string{receipt: "$1,234.50", product: "$1,234.50", "/addproduct": "Selling price ($)"} {
 		if page := b.page(path); !strings.Contains(page, want) {
 			t.Errorf("%s missing %q", path, want)
+		}
+	}
+	for _, path := range productFragments {
+		body := b.page(path)
+		if !strings.Contains(body, "$1,234.50") || strings.Contains(body, "Rs ") {
+			t.Errorf("%s does not show the price in dollars: %s", path, body)
 		}
 	}
 }

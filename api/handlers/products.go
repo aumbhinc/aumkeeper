@@ -209,7 +209,8 @@ func (h *ProductsHandler) rows(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "The products could not be loaded. Please try again.", http.StatusInternalServerError)
 		return
 	}
-	data := &render.RenderData{ProductsCanSeeCost: canPrice(r), ProductsFound: found}
+	// The account picks the business's currency (#1581).
+	data := &render.RenderData{Account: accountFor(r), ProductsCanSeeCost: canPrice(r), ProductsFound: found}
 	data.Products, _ = productRows(products)
 	data.ProductsNext = nextOffset(query.Offset, len(products), found)
 	h.addAges(r, data.Products)
