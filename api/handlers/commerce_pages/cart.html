@@ -53,7 +53,11 @@
 <script>
 // A changed quantity saves itself, so checkout always matches the screen.
 var cart = document.getElementById("cart");
-if (cart) cart.addEventListener("change", function () { cart.requestSubmit(); });
+// Safari before 16 has no requestSubmit: press the hidden Update cart button.
+if (cart) cart.addEventListener("change", function () {
+    if (cart.requestSubmit) cart.requestSubmit();
+    else cart.querySelector("button[type=submit]").click();
+});
 </script>
 <script defer src="/static/js/ask-aum.js?v=6" data-mode="shop"></script></body>
 </html>
