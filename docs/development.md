@@ -15,8 +15,19 @@ Checked against the repository on 18 Dec 2026. Anything not in the repository is
 Some agent sessions can't reach `proxy.golang.org`, so `go` fails at "downloading go1.26.12" and at `go mod download`.
 - **Toolchain:** the same build `actions/setup-go` uses can be downloaded from GitHub. Unpack it and run with `GOTOOLCHAIN=local`:
   `curl -sL "$(curl -s https://raw.githubusercontent.com/actions/go-versions/main/versions-manifest.json | python3 -c "import json,sys;print(next(f['download_url'] for v in json.load(sys.stdin) if v['version']=='1.26.12' for f in v['files'] if f['platform']=='linux' and f['arch']=='x64'))")" | (mkdir -p /opt/go126 && tar -xz -C /opt/go126)`
-- **Modules:** several dependencies are served only from golang.org, gopkg.in, go.yaml.in and go.opentelemetry.io. Without `proxy.golang.org` and `sum.golang.org` allowed in the session's network settings, the module graph can't be downloaded, and CI is the build and test environment (founder authorization, 15 Dec 2026). `gofmt` works without modules.
-- **Postgres:** the sandbox has PostgreSQL 16 (`/usr/lib/postgresql/16/bin`), CI has 18. Start a throwaway cluster as the `postgres` user with `initdb` and `pg_ctl`; a migration that needs a newer server than 16 is reported as a sandbox limit, not a defect.
+- **Modules:** `scripts/sandbox-go-modules --apply`, from the repository root. Several dependencies are served only from golang.org, gopkg.in, go.yaml.in and go.opentelemetry.io, which a sandbox may not reach, but all of them are published from GitHub. The script fetches each version in `go.sum` from its own GitHub repository, packs it with Go's module-zip code, and points `go` at that folder. `go` still checks every file against `go.sum`, so a wrong archive is refused, never used. Measured on 24 Dec 2026 on 2 cores: about 5 minutes to build the mirror, then `go build ./...` in 75 seconds. After that `go build`, `go vet` and the tests run locally. Undo with `go env -u GOPROXY GOSUMDB`.
+  - It needs `codeload.github.com` to be reachable. Where it isn't, CI is the build and test environment (founder authorization, 15 Dec 2026). `gofmt` works without modules.
+  - `govulncheck` and `staticcheck` (the *Quality gates* workflow) are not in `go.sum`, so those two stay with CI.
+  - Never add a dependency from a sandbox built this way: `go get` and `go mod tidy` can't check a new module against the checksum database there.
+- **Postgres:** the sandbox has PostgreSQL 16 (`/usr/lib/postgresql/16/bin`), CI has 18. Start a throwaway cluster as the `postgres` user with `initdb` and `pg_ctl`; a migration that needs a newer server than 16 is reported as a sandbox limit, not a defect. For example:
+  ```sh
+  mkdir -p /tmp/pg && chown postgres /tmp/pg
+  su postgres -c "/usr/lib/postgresql/16/bin/initdb -D /tmp/pg/data -U postgres --auth=trust"
+  su postgres -c "/usr/lib/postgresql/16/bin/pg_ctl -D /tmp/pg/data -o '-c fsync=off -c unix_socket_directories=/tmp' -l /tmp/pg/log start"
+  psql -h localhost -U postgres -c "ALTER USER postgres PASSWORD 'postgres'" -c "CREATE DATABASE aumkeeper_test"
+  export TEST_DATABASE_URL='postgres://postgres:postgres@localhost:5432/aumkeeper_test?sslmode=disable'
+  ```
+  On 24 Dec 2026 all 143 migrations applied on 16, and every package except `cmd/myapp` passed in under 4 minutes. Agents working side by side each need their own database: the tests create and drop schemas.
 
 ## A disposable Postgres
 
