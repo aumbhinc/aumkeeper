@@ -474,30 +474,50 @@ func (h *GoOnlineHandler) showLive(w http.ResponseWriter, r *http.Request, view 
 }
 
 // firstSale picks where "Record your first sale" leads. It is nil once the
-// business has a sale. Same rule as the first-sale tour: an active product
-// with stock goes straight to New sale; if none has stock, the first active
-// product's stock form comes first.
+// business has a sale. An active product with a price and stock goes
+// straight to New sale. If none has a price, that comes first, or the sale
+// is recorded at $0.00 (#1608); then stock, as in the first-sale tour.
 func (h *GoOnlineHandler) firstSale(ctx context.Context, ws int) *firstSaleAction {
 	var sold bool
-	var stockID int
-	var stockName string
+	var priceID, stockID int
+	var priceName, stockName string
 	if err := h.DB.QueryRow(ctx, `
 		SELECT
 			EXISTS (SELECT 1 FROM orders WHERE workspace_id = $1 AND status <> 'cancelled'),
+			COALESCE(u.id, 0), COALESCE(u.name, ''),
 			COALESCE(p.id, 0), COALESCE(p.name, '')
 		FROM (SELECT 1) one
 		LEFT JOIN LATERAL (
 			SELECT id, name FROM products
 			WHERE workspace_id = $1 AND status = 'active'
 			  AND NOT EXISTS (SELECT 1 FROM products q
-			    WHERE q.workspace_id = $1 AND q.status = 'active' AND q.stock_quantity > 0)
+			    WHERE q.workspace_id = $1 AND q.status = 'active' AND q.price > 0)
+			ORDER BY id LIMIT 1
+		) u ON true
+		LEFT JOIN LATERAL (
+			SELECT id, name FROM products
+			WHERE workspace_id = $1 AND status = 'active' AND price > 0
+			  AND NOT EXISTS (SELECT 1 FROM products q
+			    WHERE q.workspace_id = $1 AND q.status = 'active' AND q.price > 0 AND q.stock_quantity > 0)
 			ORDER BY id LIMIT 1
 		) p ON true
-	`, ws).Scan(&sold, &stockID, &stockName); err != nil {
+	`, ws).Scan(&sold, &priceID, &priceName, &stockID, &stockName); err != nil {
 		log.Printf("go online: first sale action workspace=%d: %v", ws, err)
 		return newFirstSaleAction(false, 0, "")
 	}
+	if !sold && priceID > 0 {
+		return priceFirstAction(priceID, priceName)
+	}
 	return newFirstSaleAction(sold, stockID, stockName)
+}
+
+// priceFirstAction asks for the price before anything is sold.
+func priceFirstAction(id int, name string) *firstSaleAction {
+	return &firstSaleAction{
+		Href:  "/products/" + strconv.Itoa(id) + "#price",
+		Label: "Set a price for " + name,
+		Hint:  name + " has no price, so a sale would be recorded at zero. Enter what you charge in your shop. Then add your stock and record your first sale.",
+	}
 }
 
 func newFirstSaleAction(sold bool, stockID int, stockName string) *firstSaleAction {
