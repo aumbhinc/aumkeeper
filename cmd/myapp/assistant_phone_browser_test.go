@@ -352,6 +352,7 @@ func TestAssistantBarOnPhoneAndKeyboard(t *testing.T) {
 	// A short window stands in for the phone keyboard being open.
 	t.Run("short screen: box and Send stay visible and uncovered", func(t *testing.T) {
 		var input, send, sendNoScroll phoneView
+		var tabsTop, topBar float64
 		phone(t, 420, []string{phoneRecognition("none")},
 			chromedp.Focus("#ak-ask-text", chromedp.ByQuery),
 			settle,
@@ -360,6 +361,8 @@ func TestAssistantBarOnPhoneAndKeyboard(t *testing.T) {
 			chromedp.Focus(".ak-send", chromedp.ByQuery),
 			settle,
 			chromedp.Evaluate(phoneProbe(".ak-send"), &send),
+			chromedp.Evaluate(`document.querySelector(".m-tabs").getBoundingClientRect().top`, &tabsTop),
+			chromedp.Evaluate(`document.querySelector(".m-top").getBoundingClientRect().bottom`, &topBar),
 		)
 		if input.VH != 420 {
 			t.Fatalf("window is %v high, want 420", input.VH)
@@ -370,6 +373,11 @@ func TestAssistantBarOnPhoneAndKeyboard(t *testing.T) {
 		t.Logf("Send without scrolling: top %.0f bottom %.0f of %.0f", sendNoScroll.Box.Top, sendNoScroll.Box.Bottom, sendNoScroll.VH)
 		if b := send.Box; b.Top < 0 || b.Bottom > send.VH || b.Covered {
 			t.Fatalf("Send with focus: %+v in a %v high window", b, send.VH)
+		}
+		// All of Send, not only its middle: a tap on a covered edge opens
+		// another page and the typed words are gone.
+		if send.Box.Bottom > tabsTop || send.Box.Top < topBar {
+			t.Fatalf("Send with focus is %.0f to %.0f, under the menu at %.0f or the bar that ends at %.0f", send.Box.Top, send.Box.Bottom, tabsTop, topBar)
 		}
 	})
 
