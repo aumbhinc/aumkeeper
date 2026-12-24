@@ -76,6 +76,8 @@ func TestBusinessSettingsPermissions(t *testing.T) {
 	for who, b := range map[string]*browser{"admin": admin, "member": member} {
 		if page := b.page("/addorder"); strings.Contains(page, settingsPath) || !strings.Contains(page, `data-can-tax=""`) {
 			t.Errorf("%s is offered the settings on New sale", who)
+		} else if told := strings.Contains(page, "Only an owner can change the VAT rate"); told != (who == "admin") {
+			t.Errorf("%s is told who can change the rate: %v", who, told)
 		}
 	}
 	if !strings.Contains(owner.page("/dashboard"), `href="`+settingsPath+`"`) || !strings.Contains(owner.page("/addorder"), `data-can-tax="1"`) {

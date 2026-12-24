@@ -123,7 +123,7 @@ func LookupCountry(code string) (Country, bool) {
 func OfferedCountries() []Country {
 	var out []Country
 	for _, c := range countries {
-		if c.Offered {
+		if Offered(c.Code) {
 			out = append(out, c)
 		}
 	}

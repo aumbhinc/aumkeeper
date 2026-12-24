@@ -3,6 +3,8 @@ package handlers
 import (
 	"fmt"
 	"strings"
+
+	"aumkeeper/internal/domain"
 )
 
 // catalogIssue is one thing an owner should look at before a product goes
@@ -32,6 +34,9 @@ type catalogCheck struct {
 	// name (ignoring case). Duplicate SKUs and barcodes cannot happen: the
 	// database refuses them.
 	SameName int
+	// Look is what an unmarked product that isn't online yet looks like,
+	// when that may need an age limit (#1594).
+	Look domain.AgeLook
 }
 
 // catalogIssues lists what is wrong with one product, blocking first.
@@ -43,6 +48,9 @@ func catalogIssues(c catalogCheck) []catalogIssue {
 	}
 	if c.Published && !c.Pickup && !c.Inquiry {
 		blocking = append(blocking, catalogIssue{true, "Not offered for pickup. Customers can see it but can't order it.", fmt.Sprintf("#product-%d", c.ID), "Save it for pickup"})
+	}
+	if c.Look != "" {
+		warn = append(warn, catalogIssue{false, fmt.Sprintf("Looks like %s. It stays out when you add many products at once.", c.Look), product + "#age", "Check its age limit"})
 	}
 	if c.SameName > 0 {
 		warn = append(warn, catalogIssue{false, fmt.Sprintf("%d other product%s share this name, so customers may not tell them apart.", c.SameName, pluralS(c.SameName)), product, "Rename it"})

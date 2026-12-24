@@ -479,6 +479,7 @@ kbd{font:600 12px/1 ui-monospace,SFMono-Regular,Menlo,monospace;padding:3px 6px;
                 {{ if $.Account.Tax.SuggestedRate }}<p class="opt-hint">The standard {{ $.Account.Tax.Inline }} rate is {{ $.Account.Tax.SuggestedRate }}%. Save it only if your business is registered for {{ $.Account.Tax.Inline }}. If it is not, charge none.</p>{{ end }}
                 {{ if $v.CanSetTax }}<a href="/settings/business">All tax settings</a>{{ end }}
               </div>
+              {{ if and $v.CanDiscount (not $v.CanSetTax) }}<p class="opt-hint">Only an owner can change the {{ $.Account.Tax.Inline }} rate, or allow you to in Business settings.</p>{{ end }}
               <label class="srow" id="rExempt" hidden><span>No {{ $.Account.Tax.Inline }} on this sale{{ if $v.TaxInclusive }}<br><small>{{ if $v.NoTaxReduces }}The {{ $.Account.Tax.Inline }} inside the price comes off.{{ else }}The price stays the same.{{ end }}</small>{{ end }}</span><input type="checkbox" id="exempt" style="width:22px;height:22px"></label>
               <div class="mrow"><label for="dateInput">Date</label><input type="date" class="field" id="dateInput"></div>
               <div class="mrow"><label for="serviceInput">Service</label><select class="field" id="serviceInput"><option value="">Not stated</option><option value="dine_in">Dine-in</option><option value="takeaway">Takeaway</option></select></div>
@@ -1288,6 +1289,7 @@ kbd{font:600 12px/1 ui-monospace,SFMono-Regular,Menlo,monospace;padding:3px 6px;
       return;
     }
     S.view = "pay"; ticket.dataset.view = "pay";
+    freeSale = ""; // each sale is asked about again (#1635)
     if (phone.matches) sheet(true);
     if (paid() > P.total) S.tenders = [];
     setMethod(S.method); renderPay();
@@ -1429,7 +1431,23 @@ kbd{font:600 12px/1 ui-monospace,SFMono-Regular,Menlo,monospace;padding:3px 6px;
     }
     form.submit();
   };
-  $("complete").addEventListener("click", () => { if ($("complete").getAttribute("aria-disabled") !== "true") send("charge"); });
+  // A sale that comes to nothing because an item has no price is usually a
+  // forgotten price (#1608). Ask once for these items; a gift can still go through.
+  // The answer is a separate press: a double tap or a held key, each press
+  // within 0.7 s of the last, only keeps the question open (#1635).
+  let freeSale = "", freePress = 0;
+  const askFree = () => {
+    const unpriced = P.total === 0 ? P.lines.filter(x => !x.unit).map(x => x.p.name) : [];
+    const key = unpriced.join("\n");
+    if (!key) return false;
+    const now = Date.now(), answered = key === freeSale && now - freePress > 700;
+    freePress = now;
+    if (answered) return false;
+    freeSale = key;
+    payErr((unpriced.length === 1 ? unpriced[0] + " has no price" : unpriced.length + " items have no price") + ", so this sale is " + fmt(0) + ". To charge for it, go back and set the price on the product's page. To give it away, press Complete sale again.");
+    return true;
+  };
+  $("complete").addEventListener("click", () => { if ($("complete").getAttribute("aria-disabled") !== "true" && !askFree()) send("charge"); });
   const saveForLater = () => {
     const need = blocker();
     if (need) { toast(need, true); return; }

@@ -342,6 +342,7 @@ func (h *OnboardingHandler) createWorkspace(w http.ResponseWriter, r *http.Reque
 		State:        r.PostFormValue("state"),
 		SalesTaxRate: r.PostFormValue("salesTaxRate"),
 		TimeZone:     r.PostFormValue("timeZone"),
+		Country:      r.PostFormValue("country"),
 		Quick:        r.PostFormValue("quick") == "1",
 	}
 	if form.Quick && strings.TrimSpace(form.FullName) == "" {
@@ -417,6 +418,7 @@ func (h *OnboardingHandler) renderSetup(w http.ResponseWriter, status int, acct 
 			TeamSizes:     services.TeamSizes,
 			States:        services.USStates,
 			TimeZones:     setupTimeZones(form.TimeZone),
+			Countries:     countryChoices(),
 		},
 	})
 }

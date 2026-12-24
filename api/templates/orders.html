@@ -231,6 +231,8 @@ a.fact span{color:var(--action)}
 @media (max-width:520px){ .doc-meta{grid-template-columns:1fr} }
 .doc-meta a{color:var(--action)}
 
+.pages{display:flex;flex-wrap:wrap;gap:10px;justify-content:center;padding:14px}
+
 /* Actions */
 .acts{display:grid;gap:10px;margin-top:20px}
 .acts form{display:grid}
@@ -300,6 +302,12 @@ a.fact span{color:var(--action)}
       </button>
       {{ end }}
       <div class="no-match" id="no-match" hidden>No orders here.</div>
+      {{ if or $v.Older $v.OlderPage }}
+      <nav class="pages" aria-label="More orders">
+        {{ if $v.OlderPage }}<a class="btn" href="/orders{{ if $v.PickupOnly }}?show=pickup{{ end }}">Newest orders</a>{{ end }}
+        {{ if $v.Older }}<a class="btn" rel="next" href="/orders?before={{ $v.Older }}{{ if $v.PickupOnly }}&amp;show=pickup{{ end }}">Older orders</a>{{ end }}
+      </nav>
+      {{ end }}
     </section>
 
     <div class="scrim" id="scrim" hidden></div>
@@ -365,7 +373,7 @@ a.fact span{color:var(--action)}
     <h2>Orders are unavailable right now</h2>
     <p>Please try again in a moment.</p>
     {{ else }}
-    {{ if $v.PickupOnly }}<h2>No open pickup orders</h2><p>New online pickup orders will appear here.</p>{{ else }}
+    {{ if $v.OlderPage }}<h2>No older orders</h2><p>You've reached the first one.</p><a class="btn" href="/orders{{ if $v.PickupOnly }}?show=pickup{{ end }}">Newest orders</a>{{ else if $v.PickupOnly }}<h2>No open pickup orders</h2><p>New online pickup orders will appear here.</p>{{ else }}
     <h2>No orders yet</h2>
     <p>Create your first order to record a sale and update inventory.</p>
     <a class="btn primary" href="/addorder">New order</a>

@@ -8,9 +8,11 @@ import (
 	"time"
 
 	"aumkeeper/internal/config"
+	"aumkeeper/internal/currency"
 	"aumkeeper/internal/export"
 
 	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/pgconn"
 )
 
 // ErrExportRunning: this business already has an export running, on this
@@ -195,6 +197,65 @@ func (s *WorkspaceDataStore) Export(ctx context.Context, workspaceID int, access
 
 func (s *WorkspaceDataStore) Delete(ctx context.Context, workspaceID int, deletedBy string) error {
 	return DeleteWorkspace(ctx, s.repos, workspaceID, deletedBy)
+}
+
+// ErrCurrencyFixed means the business holds amounts, so its currency can't
+// change (#1333).
+var ErrCurrencyFixed = errors.New("the business has amounts in its currency")
+
+// HasAmounts reports whether the business has any priced or financial record.
+func (s *WorkspaceDataStore) HasAmounts(ctx context.Context, workspaceID int) (bool, error) {
+	var has bool
+	if err := s.repos.DB.QueryRow(ctx, `SELECT workspace_has_amounts($1)`, workspaceID).Scan(&has); err != nil {
+		return false, fmt.Errorf("check workspace amounts: %w", err)
+	}
+	return has, nil
+}
+
+// SetCountry moves a business to another country, for its current owner. The
+// currency follows the country, and the database refuses the whole change
+// (ErrCurrencyFixed) once the business holds amounts. The state and what was
+// said about tax belong to the old country, so they are cleared, never
+// carried over; the time zone changes only when the new country has just one.
+func (s *WorkspaceDataStore) SetCountry(ctx context.Context, workspaceID, userID int, code string) error {
+	country, ok := currency.LookupCountry(code)
+	if !ok {
+		return fmt.Errorf("set workspace country: unknown country %q", code)
+	}
+	tx, err := s.repos.DB.Begin(ctx)
+	if err != nil {
+		return fmt.Errorf("begin: %w", err)
+	}
+	defer tx.Rollback(ctx)
+	// The lock the currency trigger takes, taken first: taking a weaker one
+	// now and that one later could deadlock with a record being saved.
+	var from string
+	if err := tx.QueryRow(ctx, `SELECT country FROM workspaces WHERE id = $1 FOR UPDATE`, workspaceID).Scan(&from); errors.Is(err, pgx.ErrNoRows) {
+		return ErrNotFound
+	} else if err != nil {
+		return fmt.Errorf("lock workspace: %w", err)
+	}
+	if _, _, err := financeActor(ctx, tx, workspaceID, userID, true); err != nil {
+		return err
+	}
+	if from == country.Code {
+		return nil // the same change sent twice
+	}
+	_, err = tx.Exec(ctx, `
+		UPDATE workspaces SET country = $2, currency = $3, state = '',
+			time_zone = CASE WHEN $4::text = '' THEN time_zone ELSE $4::text END, updated_at = NOW()
+		WHERE id = $1`, workspaceID, country.Code, country.Currency, currency.LocalFor(country.Code).TimeZone)
+	var pg *pgconn.PgError
+	if errors.As(err, &pg) && pg.ConstraintName == "workspaces_currency_locked" {
+		return ErrCurrencyFixed
+	}
+	if err != nil {
+		return fmt.Errorf("set workspace country: %w", err)
+	}
+	if err := leaveCountryTax(ctx, tx, workspaceID, userID, from, country.Code); err != nil {
+		return err
+	}
+	return tx.Commit(ctx)
 }
 
 // SetTimeZone updates the business calendar for its current owner.
