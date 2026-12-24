@@ -8,6 +8,7 @@ import (
 	"slices"
 	"strings"
 	"testing"
+	"time"
 
 	"aumkeeper/internal/domain"
 )
@@ -321,5 +322,31 @@ func TestShopifyBarcodes(t *testing.T) {
 		if got := shopifyBarcodes(c.in, c.sku); !slices.Equal(got, c.want) {
 			t.Errorf("shopifyBarcodes(%q) = %q, want %q", c.in, got, c.want)
 		}
+	}
+}
+
+// An uploaded file must not be able to tie up the server (#1315): 1 MB of
+// script tags took over 30 seconds and 1 MB of unfinished tags over 6, because
+// each tag rescanned the rest of the text. Read once, they take milliseconds;
+// the limit leaves room for a slow machine under -race.
+func TestHTMLToTextStaysFastOnHostileInput(t *testing.T) {
+	const size = 1 << 20
+	for name, in := range map[string]string{
+		"script tags":       strings.Repeat("<script></script>", size/17),
+		"open script tags":  strings.Repeat("<script>", size/8),
+		"other closing":     "<script>" + strings.Repeat("</", size/2),
+		"unfinished tags":   strings.Repeat("<a", size/2),
+		"unfinished + text": "<b>" + strings.Repeat("<a", size/2),
+		"open comments":     strings.Repeat("<!--", size/4),
+	} {
+		start := time.Now()
+		htmlToText(in)
+		if took := time.Since(start); took > 3*time.Second {
+			t.Errorf("%s: %v for 1 MB", name, took)
+		}
+	}
+	// Case and text around the block are still handled.
+	if got := htmlToText("<p>Oak</p><SCRIPT>x</Script><p>\u0130 table</p>"); got != "Oak\n\u0130 table" {
+		t.Errorf("got %q", got)
 	}
 }

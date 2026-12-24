@@ -2,13 +2,28 @@ package repository
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"time"
 
 	"aumkeeper/internal/domain"
+
+	"github.com/jackc/pgx/v5"
+)
+
+// One-time form keys (#1314): a form submitted twice records once.
+var (
+	ErrFormKey = errors.New("form key is malformed")
+	// ErrFormKeyUsed: the key already recorded something with other
+	// values. Nothing is saved, and the first record is never reported as
+	// this one.
+	ErrFormKeyUsed = errors.New("form key was used for a different entry")
 )
 
 type LedgerRepository interface {
+	// Create stores a manual entry. With e.RequestKey set, an exact repeat
+	// returns the first entry and adds nothing; ErrFormKeyUsed when the
+	// key recorded different values, ErrFormKey when it is malformed.
 	Create(ctx context.Context, e domain.LedgerEntry, createdBy int) (domain.LedgerEntry, error)
 	// List returns manual entries, invoice payments (as income, category
 	// "Sales") and paid pay runs (as expenses, category "Payroll"), dated
@@ -33,13 +48,54 @@ func (r *ledgerRepository) Create(ctx context.Context, e domain.LedgerEntry, cre
 	if createdBy > 0 {
 		by = createdBy
 	}
-	if err := r.repos.DB.QueryRow(ctx, `
-		INSERT INTO ledger_entries (workspace_id, entry_date, kind, category, description, amount, created_by)
-		VALUES ($1, $2, $3, $4, $5, $6, $7)
+	if e.RequestKey != "" {
+		if !validReceiptKey(e.RequestKey) {
+			return domain.LedgerEntry{}, ErrFormKey
+		}
+		// Look first: a repeat must still succeed if, say, the books have
+		// been closed since the entry was saved.
+		if prior, err := r.byRequestKey(ctx, e); !errors.Is(err, ErrNotFound) {
+			return prior, err
+		}
+	}
+	// A second submit running at the same time waits here on the unique
+	// index, inserts nothing, and reads the first one's entry below.
+	err := r.repos.DB.QueryRow(ctx, `
+		INSERT INTO ledger_entries (workspace_id, entry_date, kind, category, description, amount, created_by, request_key)
+		VALUES ($1, $2, $3, $4, $5, $6, $7, NULLIF($8, ''))
+		ON CONFLICT (workspace_id, request_key) WHERE request_key IS NOT NULL DO NOTHING
 		RETURNING id, amount::float8`,
-		e.WorkspaceID, e.Date, e.Kind, e.Category, e.Description, e.Amount, by,
-	).Scan(&e.ID, &e.Amount); err != nil {
+		e.WorkspaceID, e.Date, e.Kind, e.Category, e.Description, e.Amount, by, e.RequestKey,
+	).Scan(&e.ID, &e.Amount)
+	if errors.Is(err, pgx.ErrNoRows) && e.RequestKey != "" {
+		prior, err := r.byRequestKey(ctx, e)
+		if err != nil {
+			return domain.LedgerEntry{}, fmt.Errorf("read repeated ledger entry: %w", err)
+		}
+		return prior, nil
+	}
+	if err != nil {
 		return domain.LedgerEntry{}, fmt.Errorf("create ledger entry: %w", err)
+	}
+	return e, nil
+}
+
+// byRequestKey returns e as already saved under its key in its workspace:
+// ErrNotFound when the key is unused, ErrFormKeyUsed when the saved entry
+// differs from e.
+func (r *ledgerRepository) byRequestKey(ctx context.Context, e domain.LedgerEntry) (domain.LedgerEntry, error) {
+	var same bool
+	err := r.repos.DB.QueryRow(ctx, `
+		SELECT id, entry_date = $3 AND kind = $4 AND category = $5 AND description = $6 AND amount = $7::numeric(14,2)
+		FROM ledger_entries WHERE workspace_id = $1 AND request_key = $2`,
+		e.WorkspaceID, e.RequestKey, e.Date, e.Kind, e.Category, e.Description, e.Amount).Scan(&e.ID, &same)
+	switch {
+	case errors.Is(err, pgx.ErrNoRows):
+		return domain.LedgerEntry{}, ErrNotFound
+	case err != nil:
+		return domain.LedgerEntry{}, fmt.Errorf("read ledger key: %w", err)
+	case !same:
+		return domain.LedgerEntry{}, ErrFormKeyUsed
 	}
 	return e, nil
 }
