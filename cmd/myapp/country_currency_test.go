@@ -205,7 +205,7 @@ func TestCountryAndCurrencyChoice(t *testing.T) {
 	}
 	_, after, _ := strings.Cut(list.Body.String(), `name="version" value="`)
 	version, _, _ := strings.Cut(after, `"`)
-	price, cost, ringPrice := "price-"+itoa(shawl), "cost-"+itoa(shawl), "price-"+itoa(ring)
+	price, cost := "price-"+itoa(shawl), "cost-"+itoa(shawl)
 	answer := url.Values{"country": {"NP"}, "version": {version}, price: {"$25"}, "approve": {"1"}}
 	unchanged := func(what string) {
 		t.Helper()
