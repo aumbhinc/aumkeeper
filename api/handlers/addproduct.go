@@ -96,17 +96,26 @@ func (h *AddProductHandler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			Status:         r.FormValue("status"),
 			// Kept on a re-rendered form. Empty from a page opened before
 			// #1356: no repeat check.
-			RequestKey: r.PostFormValue("requestKey"),
+			RequestKey:  r.PostFormValue("requestKey"),
+			MadeToOrder: r.FormValue("madeToOrder") == "1",
 		}
 
 		readMaster(r, &form)
 		product, fieldErrs := productFromForm(form)
+		product.MadeToOrder = form.MadeToOrder
+		if form.MadeToOrder {
+			// Stock is not tracked, so a count typed before ticking the box
+			// is ignored rather than refused.
+			product.StockQuantity, product.ReorderLevel = 0, 0
+			delete(fieldErrs, "stockQuantity")
+			delete(fieldErrs, "reorderLevel")
+		}
 		fromSale := r.URL.Query().Get("next") == "order"
 		if fromSale {
 			if form.Price == "" {
 				fieldErrs["price"] = "Enter the selling price, including 0.00 for a free item."
 			}
-			if product.StockQuantity == 0 && fieldErrs["stockQuantity"] == "" {
+			if product.StockQuantity == 0 && !product.MadeToOrder && fieldErrs["stockQuantity"] == "" {
 				fieldErrs["stockQuantity"] = "Enter at least 1 in stock to sell this product."
 			}
 			product.Status = domain.ProductStatusActive
@@ -135,7 +144,7 @@ func (h *AddProductHandler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		product.WorkspaceID = workspaceID(r)
 		// The same form sent again finds the product it added (#1356).
 		// Going back and typing another product is a new one.
-		product.RequestKey = onceKey(form.RequestKey, fmt.Sprintf("%q", form), string(imageData))
+		product.RequestKey = onceKey(form.RequestKey, fmt.Sprintf("%#v", form), string(imageData))
 		created, err := h.ProductService.CreateProductAs(r.Context(), product, actor(r))
 		if err != nil {
 			var invalid services.ProductErrors

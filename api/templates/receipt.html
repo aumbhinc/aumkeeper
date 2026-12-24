@@ -237,13 +237,13 @@ kbd{font:600 12px/1 ui-monospace,Menlo,monospace;padding:3px 6px;border-radius:6
         <legend>{{ .Name }}</legend>
         <p class="return-count">Sold {{ .Sold }} · returned {{ .Returned }} earlier · can return {{ .Available }}</p>
         <label>Quantity to refund <input name="quantity-{{ .ID }}" type="number" min="0" max="{{ .Available }}" value="0"></label>
-        <label class="check"><input type="checkbox" name="restock-{{ .ID }}" value="1"> Put returned items back in stock</label>
+        {{ if not .MadeToOrder }}<label class="check"><input type="checkbox" name="restock-{{ .ID }}" value="1"> Put returned items back in stock</label>{{ end }}
       </fieldset>
       {{ end }}
       <label>Reason <textarea name="reason" required maxlength="500" rows="2"></textarea></label>
       <button name="kind" value="refund" class="secondary" type="submit">Review refund</button>
       {{ if $rc.CanVoid }}
-      <button name="kind" value="void" class="secondary" type="submit">Review full void and restock</button>
+      <button name="kind" value="void" class="secondary" type="submit">Review full void</button>
       {{ end }}
     </form>
   </details>

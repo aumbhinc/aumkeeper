@@ -933,6 +933,80 @@ func TestProductImportUpdateMatching(t *testing.T) {
 	}
 }
 
+// A made-to-order product has no stock: no file gives it any, not even when
+// it became one after the owner approved the count.
+func TestProductImportLeavesDishStockAlone(t *testing.T) {
+	ctx, pool, ws, _ := importTestDB(t)
+	repos := repository.New(pool)
+	repo := repository.NewProductRepository(repos)
+	products := NewProductService(repo)
+	s := NewProductImports(repository.NewProductImportRepository(repos), products)
+	by := domain.User{Email: "o@example.com"}
+	made := map[string]int{}
+	for _, p := range []domain.Product{{SKU: "WINGS", Name: "Wings", Price: 9, Cost: 3, MadeToOrder: true}, {SKU: "SOUP", Name: "Soup", Price: 5, Cost: 2}, {SKU: "TEA", Name: "Tea", Price: 2, Cost: 1}} {
+		p.WorkspaceID = ws
+		p, err := products.CreateProduct(ctx, p)
+		if err != nil {
+			t.Fatal(err)
+		}
+		made[p.SKU] = p.ID
+	}
+	n, err := s.Upload(ctx, ws, by, "count.csv", strings.NewReader("SKU,Price,On hand\nWINGS,9.00,12\nSOUP,5.00,7\nTEA,2.00,8\n"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := s.SetUpdates(ctx, getImport(t, ctx, s, ws, n), map[string]bool{"price": true, "stock": true}); err != nil {
+		t.Fatal(err)
+	}
+	i := getImport(t, ctx, s, ws, n)
+	r, err := s.Review(ctx, i)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if r.Update != 2 || r.Rows[0].Outcome != ImportSkip || r.Rows[0].Reason != "Made to order, so its stock isn't counted." {
+		t.Fatalf("%+v", r.Rows)
+	}
+	if err := s.Start(ctx, i, i.Revision, r.Digest()); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := pool.Exec(ctx, `UPDATE products SET track_stock = false WHERE id = $1`, made["SOUP"]); err != nil {
+		t.Fatal(err)
+	}
+	work(t, ctx, s)
+	for sku, want := range map[string]int{"WINGS": 0, "SOUP": 0, "TEA": 8} {
+		if p, err := products.GetProduct(ctx, ws, made[sku]); err != nil || p.StockQuantity != want {
+			t.Errorf("%s: %d in stock, want %d (%v)", sku, p.StockQuantity, want, err)
+		}
+	}
+
+	// The products page of a large catalog counts as the plain one does.
+	list, err := products.ListProducts(ctx, ws)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var want repository.ProductTotals
+	for _, p := range list {
+		want.Total++
+		want.Active++
+		if p.OnReorderList() {
+			want.Restock++
+		}
+		if !p.MadeToOrder && p.ReorderLevel <= 0 {
+			want.NoReorderLevel++
+		}
+		if !p.MadeToOrder && p.StockQuantity <= 0 {
+			want.OutOfStock++
+		}
+		if !p.MadeToOrder {
+			want.CostValue += p.Cost * float64(p.StockQuantity)
+			want.RetailValue += p.Price * float64(p.StockQuantity)
+		}
+	}
+	if got, err := repo.Totals(ctx, ws); err != nil || got != want || got.CostValue != 8 {
+		t.Errorf("totals %+v, want %+v (%v)", got, want, err)
+	}
+}
+
 // The database refuses to save partway, every time. What was added is on
 // record, and an undo finds all of it, recorded or not.
 func TestProductImportStopsAndUndoesInFull(t *testing.T) {

@@ -22,3 +22,13 @@ func TestOwnerRecommendations(t *testing.T) {
 		t.Fatalf("changed recommendations: %+v", changed)
 	}
 }
+
+// A loss that rests on the owner's own food estimate says so (#1161 review).
+func TestGrossLossSaysWhenItIsAnEstimate(t *testing.T) {
+	for estimate, want := range map[int64]string{0: "gross loss is $3.00. Review", 800: "about $3.00. It includes $8.00 of food cost you estimated, not what you paid"} {
+		got := ownerRecommendations(7, time.Now(), DashboardBusiness{}, DashboardCounts{}, ProfitSnapshot{RevenueCents: 500, KnownCostCents: 800, EstimatedCostCents: estimate, TotalOrders: 1}, 0)
+		if len(got) != 1 || !strings.Contains(got[0].Summary, want) {
+			t.Errorf("%d: %+v", estimate, got)
+		}
+	}
+}

@@ -63,7 +63,7 @@ details.days .num{text-align:right}
   <div class="kpis">
     <div class="kpi wide"><div class="label">Net sales</div><div class="value">{{ currency $v.Sales }}</div><div class="sub">{{ $v.Orders }} fulfilled order{{ if ne $v.Orders 1 }}s{{ end }} · excluding tax</div></div>
     <div class="kpi"><div class="label">Net collections</div><div class="value">{{ currency $v.Collected }}</div><div class="sub">Payments less refunds</div></div>
-    <div class="kpi" id="gross-profit"><div class="label">Gross profit</div><div class="value">{{ if $v.GrossProfitKnown }}{{ currency $v.GrossProfit }}{{ else }}Unavailable{{ end }}</div><div class="sub">{{ if $v.GrossProfitKnown }}Using captured product costs{{ else }}Missing historical costs for {{ $v.MissingSalesCosts }} sales and {{ $v.MissingReturnCosts }} reversals{{ end }}</div></div>
+    <div class="kpi" id="gross-profit"><div class="label">Gross profit</div><div class="value">{{ if $v.GrossProfitKnown }}{{ currency $v.GrossProfit }}{{ else }}Unavailable{{ end }}</div><div class="sub">{{ if $v.GrossProfitKnown }}Using captured product costs{{ if $v.EstimatedFoodCost }}. An estimate: it includes {{ currency $v.EstimatedFoodCost }} of food cost you estimated, not what you paid{{ end }}{{ else }}Missing historical costs for {{ $v.MissingSalesCosts }} sales and {{ $v.MissingReturnCosts }} reversals{{ end }}</div></div>
     <div class="kpi"><div class="label">Net sales tax recorded</div><div class="value">{{ currency $v.SalesTax }}</div><div class="sub">Sales tax less tax refunded</div></div>
     <div class="kpi"><div class="label">Invoices issued</div><div class="value">{{ currency $v.Invoiced }}</div><div class="sub">Original invoice amounts</div></div>
     <div class="kpi"><div class="label">Outstanding today</div><div class="value">{{ currency $v.Outstanding }}</div><div class="sub"><a href="/invoices">View invoices</a></div></div>
@@ -80,7 +80,7 @@ details.days .num{text-align:right}
         <td style="padding:9px 14px;border-top:.5px solid var(--line);text-align:right">{{ .Lines }}</td>
         <td style="padding:9px 14px;border-top:.5px solid var(--line);text-align:right">{{ if not .URL }}{{ else if .CostNow }}On file{{ else }}<a href="{{ .URL }}">Add a cost</a>{{ end }}</td>
       </tr>{{ end }}</tbody></table>
-      <p class="hint" style="padding:6px 14px 12px">{{ if $v.MissingCostMore }}Showing the {{ len $v.MissingCost }} products with the most sales. {{ end }}A cost you add now counts toward new sales. Sales already made keep the cost they had when they were rung up.</p>
+      <p class="hint" style="padding:6px 14px 12px">{{ if $v.MissingCostMore }}Showing the {{ len $v.MissingCost }} products with the most sales. {{ end }}A cost you add now counts toward new sales. Sales already made keep the cost they had when they were rung up, except made-to-order dishes: their cost is your estimate, so it counts for sales already made too.</p>
     </div>
   </section>
   {{ end }}

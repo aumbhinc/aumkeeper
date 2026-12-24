@@ -42,7 +42,7 @@ type ProductTotals struct {
 }
 
 // onReorderList is domain.Product.OnReorderList in SQL.
-const onReorderList = `(p.status = 'active' AND (p.stock_quantity <= 0 OR (p.reorder_level > 0 AND p.stock_quantity <= p.reorder_level)))`
+const onReorderList = `(p.status = 'active' AND p.track_stock AND (p.stock_quantity <= 0 OR (p.reorder_level > 0 AND p.stock_quantity <= p.reorder_level)))`
 
 func (r *productRepository) Search(ctx context.Context, workspaceID int, q ProductQuery) ([]domain.Product, int, error) {
 	args := []any{workspaceID}
@@ -100,7 +100,7 @@ func (r *productRepository) Search(ctx context.Context, workspaceID int, q Produ
 	case "price-asc":
 		order += "p.price, "
 	case "stock-asc":
-		order += "p.stock_quantity, "
+		order += "p.track_stock DESC, p.stock_quantity, " // dishes have none, so they come last
 	}
 
 	rows, err := r.repos.DB.Query(ctx, `
@@ -137,10 +137,10 @@ func (r *productRepository) Totals(ctx context.Context, workspaceID int) (Produc
 		SELECT count(*),
 		       count(*) FILTER (WHERE p.status = 'active'),
 		       count(*) FILTER (WHERE `+onReorderList+`),
-		       count(*) FILTER (WHERE p.status = 'active' AND p.reorder_level <= 0),
-		       count(*) FILTER (WHERE p.stock_quantity <= 0),
-		       COALESCE(sum(p.cost * p.stock_quantity) FILTER (WHERE p.stock_quantity > 0), 0)::float8,
-		       COALESCE(sum(p.price * p.stock_quantity) FILTER (WHERE p.stock_quantity > 0), 0)::float8
+		       count(*) FILTER (WHERE p.status = 'active' AND p.track_stock AND p.reorder_level <= 0),
+		       count(*) FILTER (WHERE p.track_stock AND p.stock_quantity <= 0),
+		       COALESCE(sum(p.cost * p.stock_quantity) FILTER (WHERE p.track_stock AND p.stock_quantity > 0), 0)::float8,
+		       COALESCE(sum(p.price * p.stock_quantity) FILTER (WHERE p.track_stock AND p.stock_quantity > 0), 0)::float8
 		FROM products p WHERE p.workspace_id = $1`, workspaceID).
 		Scan(&t.Total, &t.Active, &t.Restock, &t.NoReorderLevel, &t.OutOfStock, &t.CostValue, &t.RetailValue)
 	if err != nil {

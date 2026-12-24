@@ -1900,12 +1900,12 @@ kbd{font:600 12px/1 ui-monospace,SFMono-Regular,Menlo,monospace;padding:3px 6px;
               {{ with .Sub }}<span class="sku">{{ . }}</span>{{ end }}
               {{ with .Packs }}<span class="sku packs">Also {{ . }}</span>{{ end }}
               <span class="row"><span class="p num">{{ currency .Price }}</span>
-                <span class="s{{ if le .Stock 0 }} out{{ else if le .Stock 5 }} low{{ end }}">{{ if le .Stock 0 }}Out of stock{{ else }}{{ .Stock }} in stock{{ end }}</span></span>
+                <span class="s{{ if le .Stock 0 }} out{{ else if le .Stock 5 }} low{{ end }}">{{ if le .Stock 0 }}{{ if .MadeToOrder }}Sold out{{ else }}Out of stock{{ end }}{{ else if .MadeToOrder }}Made to order{{ else }}{{ .Stock }} in stock{{ end }}</span></span>
               {{ if gt .Stock 0 }}<span class="add-label" aria-hidden="true">{{ icon "plus" }}Add</span>{{ end }}
               <span class="badge num" aria-hidden="true"></span>
             </span>
           </button>
-          {{ if le .Stock 0 }}<a class="stock-link" href="/products/{{ .ID }}#stock" aria-label="Manage stock for {{ .Name }}">Manage stock</a>{{ end }}
+          {{ if le .Stock 0 }}{{ if .MadeToOrder }}<a class="stock-link" href="/products/{{ .ID }}" aria-label="Put {{ .Name }} back on sale">Put back on sale</a>{{ else }}<a class="stock-link" href="/products/{{ .ID }}#stock" aria-label="Manage stock for {{ .Name }}">Manage stock</a>{{ end }}{{ end }}
           </div>{{ end }}{{ end }}
 
 {{/* GET /addorder/products: tiles of a large catalog (issue 1391). */}}

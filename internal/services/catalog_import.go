@@ -369,7 +369,7 @@ func (s *ProductService) planTable(ctx context.Context, workspaceID int, t impor
 				return &[2]int64{a, b}
 			}
 			change.Price, change.Cost = money("price", old.Price, p.Price), money("cost", old.Cost, p.Cost)
-			if t.update["stock"] && cell("stock") != "" && old.StockQuantity != p.StockQuantity {
+			if t.update["stock"] && cell("stock") != "" && !old.MadeToOrder && old.StockQuantity != p.StockQuantity {
 				change.Stock = &[2]int64{int64(old.StockQuantity), int64(p.StockQuantity)}
 			}
 			switch {
@@ -377,6 +377,9 @@ func (s *ProductService) planTable(ctx context.Context, workspaceID int, t impor
 				row.Outcome, row.Reason = ImportSkip, "Repeats an earlier row in this file."
 			case change.Price == nil && change.Cost == nil && change.Stock == nil:
 				row.Outcome, row.Reason = ImportSkip, "Already up to date."
+				if t.update["stock"] && cell("stock") != "" && old.MadeToOrder {
+					row.Reason = "Made to order, so its stock isn't counted."
+				}
 			default:
 				row.Outcome, row.Change = ImportUpdate, &change
 			}

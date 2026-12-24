@@ -201,7 +201,7 @@ func readDashboardBusiness(ctx context.Context, db db, ws int, today, monthStart
 		       (SELECT COALESCE(SUM(amount), 0)::float8 FROM collections WHERE paid_on = $2::date),
 		       (SELECT COALESCE(SUM(amount), 0)::float8 FROM collections WHERE paid_on BETWEEN $3::date AND $2::date),
 		       (SELECT count(*) FROM orders WHERE workspace_id = $1 AND status = 'open'),
-		       (SELECT count(*) FROM products WHERE workspace_id = $1 AND status = 'active'
+		       (SELECT count(*) FROM products WHERE workspace_id = $1 AND status = 'active' AND track_stock
 		          AND (stock_quantity <= 0 OR (reorder_level > 0 AND stock_quantity <= reorder_level)))
 		FROM o, i`,
 		ws, day(today), day(monthStart), day(prevStart), day(prevEnd)).Scan(

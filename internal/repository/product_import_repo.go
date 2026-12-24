@@ -451,7 +451,10 @@ func (r *ProductImportRepository) RestoreNext(ctx context.Context, i domain.Prod
 }
 
 // figures are a product's price and cost in cents, and its stock.
-type figures struct{ price, cost, stock int64 }
+type figures struct {
+	price, cost, stock int64
+	tracked            bool // false for a made-to-order product, which has no stock
+}
 
 // lockFigures reads them and locks the product. The workspace comes first,
 // as for a sale (#544), so the two can't deadlock.
@@ -460,8 +463,8 @@ func lockFigures(ctx context.Context, tx pgx.Tx, workspaceID, productID int) (f 
 		return f, fmt.Errorf("lock workspace: %w", err)
 	}
 	err = tx.QueryRow(ctx, `
-		SELECT round(price * 100)::bigint, round(cost * 100)::bigint, stock_quantity FROM products
-		WHERE workspace_id = $1 AND id = $2 FOR UPDATE`, workspaceID, productID).Scan(&f.price, &f.cost, &f.stock)
+		SELECT round(price * 100)::bigint, round(cost * 100)::bigint, stock_quantity, track_stock FROM products
+		WHERE workspace_id = $1 AND id = $2 FOR UPDATE`, workspaceID, productID).Scan(&f.price, &f.cost, &f.stock, &f.tracked)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return f, ErrNotFound
 	}
@@ -472,9 +475,9 @@ func lockFigures(ctx context.Context, tx pgx.Tx, workspaceID, productID int) (f 
 }
 
 // are reports whether every figure that c changes has its old (0) or new (1)
-// value.
+// value. Stock never does once the product is made to order.
 func (f figures) are(c domain.ImportChange, side int) bool {
-	return (c.Price == nil || c.Price[side] == f.price) && (c.Cost == nil || c.Cost[side] == f.cost) && (c.Stock == nil || c.Stock[side] == f.stock)
+	return (c.Price == nil || c.Price[side] == f.price) && (c.Cost == nil || c.Cost[side] == f.cost) && (c.Stock == nil || f.tracked && c.Stock[side] == f.stock)
 }
 
 // setFigures gives a locked product the old (0) or new (1) values of c, with

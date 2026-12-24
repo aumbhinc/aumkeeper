@@ -141,7 +141,7 @@ func NewPublishingHandler(db repository.CommerceDB) http.Handler {
 		// owner can review that subset first.
 		waitingOnly := r.URL.Query().Get("show") == "waiting"
 		rows, err := db.Query(r.Context(), `SELECT p.id,p.name,(COALESCE(NULLIF(p.online_price,0),p.price)*100)::bigint,p.online_published,p.online_pickup,p.online_delivery,p.online_shipping,p.online_inquiry,
-			p.stock_quantity, EXISTS (SELECT 1 FROM product_images i WHERE i.product_id=p.id),
+			CASE WHEN p.track_stock THEN p.stock_quantity WHEN p.sold_out THEN 0 ELSE 2147483647 END, EXISTS (SELECT 1 FROM product_images i WHERE i.product_id=p.id),
 			(SELECT count(*) FROM products d WHERE d.workspace_id=p.workspace_id AND d.status='active' AND d.id<>p.id AND lower(btrim(d.name))=lower(btrim(p.name)))
 			FROM products p WHERE p.workspace_id=$1 AND p.status='active' AND p.id>$2
 			AND (NOT $3 OR (NOT p.online_published AND COALESCE(NULLIF(p.online_price,0),p.price) > 0))
@@ -231,7 +231,7 @@ func NewPublishingHandler(db repository.CommerceDB) http.Handler {
 		// price nor pickup, and its stock is not counted.
 		if err := db.QueryRow(r.Context(), `WITH c AS (
 			SELECT (NOT p.online_inquiry AND (COALESCE(NULLIF(p.online_price,0),p.price) <= 0 OR (p.online_published AND NOT p.online_pickup))) AS blocked,
-				((p.stock_quantity <= 0 AND NOT (p.online_inquiry AND NOT p.online_pickup))
+				((p.track_stock AND p.stock_quantity <= 0 AND NOT (p.online_inquiry AND NOT p.online_pickup))
 				 OR NOT EXISTS (SELECT 1 FROM product_images i WHERE i.product_id=p.id)
 				 OR EXISTS (SELECT 1 FROM products d WHERE d.workspace_id=p.workspace_id AND d.status='active' AND d.id<>p.id AND lower(btrim(d.name))=lower(btrim(p.name)))) AS doubtful
 			FROM products p WHERE p.workspace_id=$1 AND p.status='active'

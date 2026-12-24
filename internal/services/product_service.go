@@ -168,6 +168,13 @@ func codeError(err error, fallback string) error {
 	if errors.Is(err, repository.ErrVariantTaken) {
 		return ProductErrors{"master": "That variant already exists in this family. Choose another variant or open the existing product."}
 	}
+	if errors.Is(err, repository.ErrDishesHeld) {
+		return ProductErrors{"madeToOrder": "Made to order opens with the next update. Please try again later."}
+	}
+	var onHand *repository.ErrStockOnHand
+	if errors.As(err, &onHand) {
+		return ProductErrors{"madeToOrder": fmt.Sprintf("There are still %d on hand. Under Stock, sell, count or write them off so that none are left. Then tick Made to order again.", onHand.Units)}
+	}
 	var taken *repository.ErrCodeTaken
 	if errors.As(err, &taken) {
 		return &CodeTakenError{Code: taken.Code, ProductID: taken.ProductID, ProductName: taken.ProductName}
@@ -197,6 +204,10 @@ func (s *ProductService) CreateProductAs(ctx context.Context, p domain.Product, 
 	}
 	if p.SKU == "" {
 		p.SKU = generateSKU()
+	}
+	if p.MadeToOrder {
+		// Nothing to count or reorder for a dish made when it is ordered.
+		p.StockQuantity, p.ReorderLevel = 0, 0
 	}
 	if errs := validateProduct(p); errs != nil {
 		return domain.Product{}, fmt.Errorf("%w: %w", ErrInvalidInput, errs)
@@ -349,6 +360,13 @@ func productChanges(old, p domain.Product) []string {
 	if old.ReorderLevel != p.ReorderLevel {
 		out = append(out, fmt.Sprintf("Reorder level %d → %d", old.ReorderLevel, p.ReorderLevel))
 	}
+	if old.MadeToOrder != p.MadeToOrder {
+		if p.MadeToOrder {
+			out = append(out, "Made to order: stock is no longer tracked")
+		} else {
+			out = append(out, "Stock is tracked again")
+		}
+	}
 	if old.Status != p.Status {
 		out = append(out, fmt.Sprintf("Status %s → %s", statusLabel(old.Status), statusLabel(p.Status)))
 	}
@@ -373,6 +391,8 @@ type ProductEdit struct {
 	Price, Cost                                           float64
 	WholesalePrice                                        *float64
 	ReorderLevel                                          int
+	// MadeToOrder sells the product without tracking stock (#1158).
+	MadeToOrder bool
 }
 
 // PrepareEdit applies e to old: the normalized, validated product and the
@@ -386,6 +406,7 @@ func PrepareEdit(old domain.Product, e ProductEdit) (domain.Product, []string, e
 	}
 	p.SKU, p.Name, p.Brand, p.Description, p.Category, p.Unit = e.SKU, e.Name, e.Brand, e.Description, e.Category, e.Unit
 	p.Status, p.Barcodes, p.Price, p.Cost, p.WholesalePrice, p.ReorderLevel = e.Status, e.Barcodes, e.Price, e.Cost, e.WholesalePrice, e.ReorderLevel
+	p.MadeToOrder = e.MadeToOrder
 	normalizeProduct(&p)
 	if p.SKU == "" {
 		p.SKU = old.SKU
@@ -411,7 +432,7 @@ func (s *ProductService) UpdateProduct(ctx context.Context, workspaceID, id int,
 	}
 	if !canPrice {
 		changed := domain.Cents(p.Price) != domain.Cents(old.Price) || domain.Cents(p.Cost) != domain.Cents(old.Cost) ||
-			optMoney(p.WholesalePrice) != optMoney(old.WholesalePrice) || p.Status != old.Status
+			optMoney(p.WholesalePrice) != optMoney(old.WholesalePrice) || p.Status != old.Status || p.MadeToOrder != old.MadeToOrder
 		if changed {
 			return domain.Product{}, ErrPricesLocked
 		}
@@ -706,6 +727,8 @@ func (s *ProductService) AdjustStock(ctx context.Context, workspaceID, productID
 	switch {
 	case errors.Is(err, repository.ErrNotFound):
 		return domain.StockMovement{}, ErrProductNotFound
+	case errors.Is(err, repository.ErrStockNotTracked):
+		return domain.StockMovement{}, ProductErrors{"form": "This product is made to order, so its stock is not tracked."}
 	case errors.As(err, &below):
 		return domain.StockMovement{}, ProductErrors{"quantity": fmt.Sprintf("Only %d on hand, so you can't take out %d.", below.Available, c.Quantity)}
 	}
@@ -759,4 +782,16 @@ func invalidAmount(v float64) bool {
 // Simple generator, same approach as generateEmployeeCode.
 func generateSKU() string {
 	return shortSKU(rand.Uint64())
+}
+
+// SetSoldOut takes a made-to-order product off sale for now, or puts it back.
+func (s *ProductService) SetSoldOut(ctx context.Context, workspaceID, id int, soldOut bool, by domain.User) error {
+	if workspaceID <= 0 {
+		return ErrNoWorkspace
+	}
+	err := s.repo.SetSoldOut(ctx, workspaceID, id, soldOut, by)
+	if errors.Is(err, repository.ErrNotFound) {
+		return ErrProductNotFound
+	}
+	return err
 }

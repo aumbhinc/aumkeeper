@@ -483,6 +483,9 @@ func (rt *Router) answerProfit(ctx context.Context, actor Actor, q *ProfitQuery)
 			msg += fmt.Sprintf(" (%.1f%% margin)", m)
 		}
 		msg += "."
+		if snap.EstimatedCostCents != 0 {
+			msg += fmt.Sprintf(" It includes %s of food cost you estimated, not what you paid.", money.Cents(snap.EstimatedCostCents))
+		}
 	}
 	return Result{Kind: KindProfitAnswer, Message: msg, Profit: q}
 }

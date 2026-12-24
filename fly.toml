@@ -10,6 +10,9 @@ primary_region = "dfw"
 
 [env]
   BASE_URL = "https://aumkeeper.com"
+  # Remove this line in the release after #1161, once every machine runs it.
+  # Until then a machine on older code would count a dish as stock.
+  MADE_TO_ORDER = "off"
 
 [http_service]
   internal_port = 8080

@@ -58,6 +58,10 @@ func TestGuideGroundingScopedToSessionPerson(t *testing.T) {
 	}
 	product(a.ws.ID, "Alpha beans")
 	product(b.ws.ID, "Bravo secret blend")
+	if _, err := pool.Exec(ctx, `INSERT INTO products (workspace_id, sku, name, price, track_stock) VALUES ($1,$2,'Alpha soup',8,FALSE)`,
+		a.ws.ID, fmt.Sprintf("S%d", tag)); err != nil {
+		t.Fatal(err)
+	}
 	remember := func(ws, user int, n aummemory.New) {
 		if _, err := mem.Remember(ctx, aummemory.Actor{WorkspaceID: ws, UserID: user}, n, now); err != nil {
 			t.Fatal(err)
@@ -81,7 +85,7 @@ func TestGuideGroundingScopedToSessionPerson(t *testing.T) {
 	owner := render(domain.Account{User: a.owner, Workspace: &wsA, Role: domain.RoleOwner})
 	member := render(domain.Account{User: a.member, Workspace: &wsA, Role: domain.RoleMember})
 
-	for _, want := range []string{"[Product: Alpha beans] Price $12.50; 4 in stock", "Alpha closes early on Sundays", "[Memory #", "[Sales report, 2026-12-12 to 2026-12-18] Net sales $0.00 from 0 completed orders"} {
+	for _, want := range []string{"[Product: Alpha beans] Price $12.50; 4 in stock", "[Product: Alpha soup] Price $8.00; made to order, so stock is not tracked", "Alpha closes early on Sundays", "[Memory #", "[Sales report, 2026-12-12 to 2026-12-18] Net sales $0.00 from 0 completed orders"} {
 		if !strings.Contains(owner, want) {
 			t.Errorf("owner facts lack %q:\n%s", want, owner)
 		}

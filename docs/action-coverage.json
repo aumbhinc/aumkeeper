@@ -1946,6 +1946,18 @@
       "autonomy": "none"
     },
     {
+      "key": "POST /products/{}/sold-out",
+      "surface": "form",
+      "route": "/products/",
+      "job": "daily-reconciliation",
+      "service": "services.ProductService",
+      "permission": "owner-admin",
+      "status": "blocked:no-typed-tool",
+      "tool": "",
+      "autonomy": "none",
+      "note": "Takes a made-to-order dish off sale for now, or puts it back (#1158)."
+    },
+    {
       "key": "POST /products/{}/age",
       "surface": "form",
       "route": "/products/",

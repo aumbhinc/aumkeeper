@@ -422,7 +422,7 @@ func (s *ParkedSales) Resume(ctx context.Context, ws, id int, by domain.User, ke
 		kept = append(kept, l)
 		u, seen := use[prod.ID]
 		if !seen {
-			u = &stockUse{name: prod.Name, stock: prod.StockQuantity}
+			u = &stockUse{name: prod.Name, stock: prod.SellableStock()}
 			use[prod.ID] = u
 			order = append(order, prod.ID)
 		}

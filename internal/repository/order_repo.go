@@ -18,9 +18,13 @@ import (
 type ErrInsufficientStock struct {
 	Product   string
 	Available int
+	SoldOut   bool // a made-to-order product the owner took off sale for now
 }
 
 func (e *ErrInsufficientStock) Error() string {
+	if e.SoldOut {
+		return e.Product + " is sold out for now"
+	}
 	return fmt.Sprintf("only %d of %s in stock", e.Available, e.Product)
 }
 
@@ -352,7 +356,7 @@ func createOrderWithChannel(ctx context.Context, tx pgx.Tx, o domain.Order, pick
 		}
 	}
 	rows, err := tx.Query(ctx, `
-		SELECT id, sku, name, price::float8, wholesale_price::float8, stock_quantity
+		SELECT id, sku, name, price::float8, wholesale_price::float8, stock_quantity, NOT track_stock, sold_out
 		FROM products
 		WHERE workspace_id = $1 AND id = ANY($2) AND status = 'active'
 		ORDER BY id
@@ -363,7 +367,7 @@ func createOrderWithChannel(ctx context.Context, tx pgx.Tx, o domain.Order, pick
 	var locked []domain.Product
 	for rows.Next() {
 		var p domain.Product
-		if err := rows.Scan(&p.ID, &p.SKU, &p.Name, &p.Price, &p.WholesalePrice, &p.StockQuantity); err != nil {
+		if err := rows.Scan(&p.ID, &p.SKU, &p.Name, &p.Price, &p.WholesalePrice, &p.StockQuantity, &p.MadeToOrder, &p.SoldOut); err != nil {
 			rows.Close()
 			return domain.Order{}, fmt.Errorf("scan product: %w", err)
 		}
@@ -424,7 +428,12 @@ func createOrderWithChannel(ctx context.Context, tx pgx.Tx, o domain.Order, pick
 			note = "Online pickup"
 		}
 		o.Items[i].UnitPrice, o.Items[i].PriceNote = domain.Dollars(unit), note
-		need[it.ProductID] += o.Items[i].StockUnits()
+		if p.MadeToOrder && p.SoldOut {
+			return domain.Order{}, &ErrInsufficientStock{Product: p.Name, SoldOut: true}
+		}
+		if !p.MadeToOrder {
+			need[it.ProductID] += o.Items[i].StockUnits()
+		}
 		lines[i] = domain.PriceLine{UnitCents: unit, Quantity: it.Quantity, Discount: it.LineDiscount}
 	}
 	for id, n := range need {
@@ -454,13 +463,13 @@ func createOrderWithChannel(ctx context.Context, tx pgx.Tx, o domain.Order, pick
 		// the line total must match what was priced.
 		if err := tx.QueryRow(ctx, `
 			INSERT INTO order_items (order_id, product_id, sku, name, quantity, unit_price, discount, line_total,
-			                         pack_id, pack_units, price_note, unit_cost_snapshot)
+			                         pack_id, pack_units, price_note, unit_cost_snapshot, stock_tracked)
 			VALUES ($1, $2, $3, $4, $5::int, $6::numeric, $7::numeric, $6::numeric * $5::int - $7::numeric,
-			        NULLIF($8, 0), $9, $10, (SELECT NULLIF(cost, 0) FROM products WHERE id = $2 AND workspace_id = $11))
+			        NULLIF($8, 0), $9, $10, (SELECT NULLIF(cost, 0) FROM products WHERE id = $2 AND workspace_id = $11), $12)
 			RETURNING unit_price::float8, discount::float8, line_total::float8`,
 			o.ID, it.ProductID, o.Items[i].SKU, o.Items[i].Name, it.Quantity,
 			domain.DecimalString(lines[i].UnitCents), domain.DecimalString(priced[i].Discount),
-			it.PackID, o.Items[i].PackUnits, o.Items[i].PriceNote, o.WorkspaceID,
+			it.PackID, o.Items[i].PackUnits, o.Items[i].PriceNote, o.WorkspaceID, !products[it.ProductID].MadeToOrder,
 		).Scan(&o.Items[i].UnitPrice, &o.Items[i].Discount, &o.Items[i].LineTotal); err != nil {
 			return domain.Order{}, fmt.Errorf("insert item: %w", err)
 		}
@@ -522,7 +531,7 @@ func (r *orderRepository) Get(ctx context.Context, workspaceID, orderID int) (do
 	items, err := r.repos.DB.Query(ctx, `
 		SELECT id, product_id, sku, name, quantity, unit_price::float8, discount::float8, line_total::float8,
 		       COALESCE(pack_id, 0), pack_units, price_note,
-		       COALESCE((SELECT SUM(ri.quantity) FROM sale_reversal_items ri WHERE ri.item_id = oi.id), 0)::int
+		       COALESCE((SELECT SUM(ri.quantity) FROM sale_reversal_items ri WHERE ri.item_id = oi.id), 0)::int, NOT stock_tracked
 		FROM order_items oi WHERE order_id = $1 ORDER BY id`, o.ID)
 	if err != nil {
 		return domain.Order{}, fmt.Errorf("get items: %w", err)
@@ -530,7 +539,7 @@ func (r *orderRepository) Get(ctx context.Context, workspaceID, orderID int) (do
 	for items.Next() {
 		var it domain.OrderItem
 		if err := items.Scan(&it.ID, &it.ProductID, &it.SKU, &it.Name, &it.Quantity, &it.UnitPrice, &it.Discount, &it.LineTotal,
-			&it.PackID, &it.PackUnits, &it.PriceNote, &it.Reversed); err != nil {
+			&it.PackID, &it.PackUnits, &it.PriceNote, &it.Reversed, &it.MadeToOrder); err != nil {
 			items.Close()
 			return domain.Order{}, fmt.Errorf("scan item: %w", err)
 		}
@@ -826,9 +835,11 @@ func cancelOrderWith(ctx context.Context, tx pgx.Tx, workspaceID, orderID int, r
 			return err
 		}
 	}
+	// Only lines that took stock when they were sold give it back: the
+	// product may have been switched to or from made to order since (#1158).
 	rows, err := tx.Query(ctx, `
 		SELECT product_id, SUM(quantity * pack_units)::int FROM order_items
-		WHERE order_id = $1 GROUP BY product_id ORDER BY product_id`, orderID)
+		WHERE order_id = $1 AND stock_tracked GROUP BY product_id ORDER BY product_id`, orderID)
 	if err != nil {
 		return fmt.Errorf("restock: %w", err)
 	}
