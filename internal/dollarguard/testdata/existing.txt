@@ -21,19 +21,16 @@ api/handlers/industries.go	{Label: "Restaurant accounts", Value: "3 owe $1,240"}
 api/handlers/industries.go	{Label: "Sales", Value: "$14,920.00", Strong: true},
 api/handlers/industries.go	{Label: "Sales", Value: "$2,184.30", Strong: true},
 api/handlers/industries.go	{Label: "Unpaid", Value: "$1,284.50", Tag: "2 invoices", TagKind: "late", Strong: true},
-api/handlers/owner_activation.go	row["Ref"] = fmt.Sprintf("$%d.%02d", *it.RefCents/100, *it.RefCents%100)
+api/handlers/plan_profit.go	v.Error = "Enter amounts of zero or more (up to $100 million), shares from 0 to 100 and hours up to 100,000 a month."
 api/handlers/pricing_check.go	errMsg, status = "Enter the price to try as dollars above $0, such as 12.50.", http.StatusBadRequest
 api/handlers/pricing_check.go	h.detail(w, r, id, http.StatusBadRequest, "Enter the price to test as dollars above $0, such as 12.50.")
 api/handlers/purchasing.go	return fmt.Sprintf("%s$%s.%02d", sign, whole, c%100)
 api/handlers/schedule.go	rv.Cost = fmt.Sprintf("$%.0f", row.Cost)
 api/handlers/schedule.go	v.Cost, v.ShowCost = fmt.Sprintf("$%.0f", wk.Cost), payAllowed(r) && wk.Cost > 0
 api/static/js/assistant.js	lines.push(desc + (pack > 0 ? " (case of " + pack + ")" : "") + " | qty " + qty + " | unit cost $" + cost);
-api/static/js/product-labels.js	preview.querySelector('div').textContent = price ? '$' + Number(price).toFixed(2) : '';
-api/templates/addorder.html	<button type="button" class="info" id="barInfo" aria-label="View cart"><span class="n" id="barCount">Cart is empty</span><span class="v num" id="barTotal">$0.00</span></button>
-api/templates/addorder.html	const fmt = c => { const s = (Math.abs(c) / 100).toFixed(2).replace(/\B(?=(\d{3})+(?!\d))/g, ","); return (c < 0 ? "−$" : "$") + s; };
-api/templates/addproduct.html	<label for="cost">Cost ($)</label>
-api/templates/addproduct.html	<label for="price">Selling price ($)</label>
-api/templates/addproduct.html	<label for="wholesalePrice">Wholesale price ($) <span class="hint">(blank = same as retail)</span></label>
+api/static/js/product-labels.js	const symbol = document.documentElement.dataset.currencySymbol || '$';
+api/static/js/product-summary.js	const symbol = (document.documentElement.dataset.currencySymbol || '$').trim();
+api/templates/addorder.html	const CUR = document.documentElement.dataset, SYM = CUR.currencySymbol || "$", LAKH = "currencyLakh" in CUR;
 api/templates/business_plan.html	<div class="ctl money"><span class="pre" aria-hidden="true">$</span><input id="bp-capital" name="capital" type="number" inputmode="numeric" min="0" max="100000000" step="1" required placeholder="25,000" value="{{ $p.Capital }}" aria-describedby="bp-capital-hint{{ with index $e "capital" }} bp-capital-err{{ end }}"{{ with index $e "capital" }} aria-invalid="true"{{ end }}></div>
 api/templates/business_plan.html	<div class="ctl money"><span class="pre" aria-hidden="true">$</span><input id="bp-fixed" name="fixed" type="number" inputmode="numeric" min="0" max="100000000" step="1" required placeholder="4,000" value="{{ $p.Fixed }}" aria-describedby="bp-fixed-hint{{ with index $e "fixed" }} bp-fixed-err{{ end }}"{{ with index $e "fixed" }} aria-invalid="true"{{ end }}></div>
 api/templates/business_plan.html	<div class="ctl money"><span class="pre" aria-hidden="true">$</span><input id="bp-revenue" name="revenue" type="number" inputmode="numeric" min="0" max="100000000" step="1" required placeholder="12,000" value="{{ $p.Revenue }}" aria-describedby="bp-revenue-hint{{ with index $e "revenue" }} bp-revenue-err{{ end }}"{{ with index $e "revenue" }} aria-invalid="true"{{ end }}></div>
@@ -43,9 +40,6 @@ api/templates/business_plan.html	<p>Explore $1 million in annual revenue over 25
 api/templates/business_plan.html	<select id="example-price"><option value="20">$20</option><option value="50" selected>$50</option><option value="100">$100</option></select>
 api/templates/business_plan.html	const detail = challenge ? "At $" + examples.value + " per sale over 250 selling days" : "My launch roadmap is ready";
 api/templates/business_plan.html	const heading = challenge ? "The $1M challenge" : "I built my plan";
-api/templates/cash_drawer.html	<label>Amount ($) <input name="amount" type="number" min="0.01" step="0.01" inputmode="decimal" value="{{ $v.MovementInput }}" required></label>
-api/templates/cash_drawer.html	<label>Cash at opening ($) <input name="amount" type="number" min="0" step="0.01" inputmode="decimal" value="{{ $v.OpeningInput }}" required></label>
-api/templates/cash_drawer.html	<label>Counted {{ .Name }} ($)
 api/templates/connect.html	<li>Check that Cash total is $7.00. Choose <strong>Record sample sale</strong>.</li>
 api/templates/connect.html	<li>Find $7.00 on the sample receipt and 10 bottles remaining. Choose <strong>Reset demo</strong> to try again.</li>
 api/templates/feature.html	<img src="/static/images/sample-checkout.png?v=b6e79a07" width="820" height="559" alt="Sample checkout showing a $7.00 cash receipt and 10 bottles left out of 12 after selling two.">
@@ -55,36 +49,23 @@ api/templates/home.html	<div class="task"><span class="t">Cash · Dec 2</span><s
 api/templates/home.html	<div class="task"><span class="t">Total</span><strong>$1,284.50</strong></div>
 api/templates/home.html	<div class="task"><span class="t">Zelle · Dec 5</span><span class="paid">−$500.00</span></div>
 api/templates/home.html	<div class="task"><strong class="t">Balance due</strong><strong>$284.50</strong></div>
-api/templates/invoices.html	<div class="big-amt num">{{ if eq .Status "paid" "void" }}$0.00{{ else }}{{ currency .Balance }}{{ end }}</div>
-api/templates/invoices.html	<li class="line total"><div class="lbody"><div class="lname">{{ if .Payments }}Balance due{{ else }}Amount due{{ end }}</div></div><div class="lamt num">{{ if eq .Status "paid" "void" }}$0.00{{ else }}{{ currency .Balance }}{{ end }}</div></li>
 api/templates/partials/assistant_bar.html	<button type="button" class="ak-chip" data-example="Received 12 boxes of coffee beans from Rivera Wholesale at $6.50 each">Enter a supplier delivery</button>
+api/templates/plan_profit.html	<div class="ctl money"><span class="pre" aria-hidden="true">$</span><input id="added_sales" name="added_sales" type="number" inputmode="decimal" min="0" step="any" value="{{ $m.AddedSales }}" aria-describedby="added_sales-hint"></div>
+api/templates/plan_profit.html	<div class="ctl money"><span class="pre" aria-hidden="true">$</span><input id="other" name="other" type="number" inputmode="decimal" min="0" step="any" value="{{ $m.Other }}" aria-describedby="other-hint"></div>
+api/templates/plan_profit.html	<div class="ctl money"><span class="pre" aria-hidden="true">$</span><input id="sales" name="sales" type="number" inputmode="decimal" min="0" step="any" required value="{{ $m.Sales }}" aria-describedby="sales-hint"></div>
+api/templates/plan_profit.html	<div class="ctl money"><span class="pre" aria-hidden="true">$</span><input id="wage" name="wage" type="number" inputmode="decimal" min="0" step="any" value="{{ $m.Wage }}" aria-describedby="wage-hint"></div>
 api/templates/pricing_check.html	<label class="pc-label">Cost of one unit ($)<input type="text" inputmode="decimal" name="cost" value="{{ $v.UnitCost }}" required placeholder="7.25"></label>
 api/templates/pricing_check.html	<label class="pc-label">Fixed costs a month ($)<input type="text" inputmode="decimal" name="fixed" value="{{ $v.Fixed }}" required placeholder="1500"></label>
 api/templates/pricing_check.html	<label class="pc-label">Selling price of one unit ($)<input type="text" inputmode="decimal" name="price" value="{{ $v.Price }}" required placeholder="12.50"></label>
-api/templates/product.html	<div><label class="f" for="cost">Cost ($) <span class="hint">(what you pay)</span></label><input class="in num" id="cost" name="cost" form="detailsForm" inputmode="decimal" value="{{ $f.Cost }}"></div>
-api/templates/product.html	<div><label class="f" for="npp">Price ($)</label><input class="in num" id="npp" name="packPrice" inputmode="decimal" placeholder="0.00" required><div class="muted" id="npHint"></div></div>
-api/templates/product.html	<div><label class="f" for="npw">Wholesale price ($) <span class="hint">(blank = retail)</span></label><input class="in num" id="npw" name="packWholesale" inputmode="decimal"></div>
-api/templates/product.html	<div><label class="f" for="onlinePrice">Online price ($)</label><input class="in num" id="onlinePrice" name="onlinePrice" inputmode="decimal" value="{{ .Price }}"></div>
-api/templates/product.html	<div><label class="f" for="pp{{ .ID }}">Price ($)</label><input class="in num" id="pp{{ .ID }}" name="packPrice" inputmode="decimal" value="{{ printf "%.2f" .Price }}"></div>
-api/templates/product.html	<div><label class="f" for="price">Retail price ($)</label><input class="in num" id="price" name="price" form="detailsForm" inputmode="decimal" value="{{ $f.Price }}"></div>
-api/templates/product.html	<div><label class="f" for="pw{{ .ID }}">Wholesale price ($) <span class="hint">(blank = retail)</span></label><input class="in num" id="pw{{ .ID }}" name="packWholesale" inputmode="decimal" value="{{ .WholesalePrice }}"></div>
-api/templates/product.html	<div><label class="f" for="wholesalePrice">Wholesale price ($) <span class="hint">(blank = retail)</span></label><input class="in num" id="wholesalePrice" name="wholesalePrice" form="detailsForm" inputmode="decimal" value="{{ $f.WholesalePrice }}"></div>
-api/templates/product.html	<div><small>Wholesale</small><b class="num">{{ if .HasWholesale }}${{ .WholesalePrice }}{{ else }}Same as retail{{ end }}</b></div>
-api/templates/product.html	<label class="f" for="pt{{ .ID }}"><span class="hint">One per line, such as “5+ 26.00”: 5 or more {{ .Name }} cost $26.00 each.</span></label>
-api/templates/product.html	<label class="f" for="tiers">Quantity prices <span class="hint">(one per line, such as “10+ 1.25”: 10 or more cost $1.25 each)</span></label>
-api/templates/product.html	const per = () => { const u = parseInt(nu.value, 10), p = parseFloat(np.value); nh.textContent = u > 1 && p > 0 ? "$" + (p / u).toFixed(2) + " each" : ""; };
-api/templates/product.html	text += " Cost per " + unit + " $" + old.toFixed(2) + " → $" + next.toFixed(2) + " (average of the " + have + " on hand and this delivery at $" + each.toFixed(4) + " each). Past sales keep their recorded cost.";
-api/templates/product.html	{{ if $v.CanPrice }}<div data-receive><label class="f" for="packCost">Cost per <span id="costPer">{{ $v.Unit }}</span> ($) <span class="hint">(optional)</span></label><input class="in num" id="packCost" name="packCost" inputmode="decimal"></div>{{ end }}
+api/templates/product.html	const SYM = document.documentElement.dataset.currencySymbol || "$";
 api/templates/product.html	{{ if .HasCost }}<p>Cost per {{ .Unit }}: {{ currency .CostBefore }} → <b>{{ currency .CostAfter }}</b>, the average of the stock on hand and this delivery at {{ printf "$%.4f" .UnitCost }} each. Sales already made keep the cost recorded when they were sold.</p>{{ end }}
 api/templates/profit_margin.html	<div class="ctl money"><span class="pre" aria-hidden="true">$</span><input id="cost" name="cost" type="number" inputmode="decimal" min="0" step="any" required value="{{ $m.Cost }}" aria-describedby="cost-hint"></div>
 api/templates/profit_margin.html	<div class="ctl money"><span class="pre" aria-hidden="true">$</span><input id="price" name="price" type="number" inputmode="decimal" min="0.000001" step="any" required value="{{ $m.Price }}" aria-describedby="price-hint"></div>
 api/templates/profit_margin.html	<p>If a product costs $6 and sells for $10, gross profit is $4 per unit. Gross margin is 40% of the selling price, while markup is 66.67% of cost. Selling 100 units generates $1,000 in revenue and $400 in gross profit before operating expenses.</p>
-api/templates/purchasing.html	<span class="pu-num">Order {{ .Units }} at ${{ .UnitCost }}</span></li>
 api/templates/sale_demo.html	<output for="sample-sale-quantity" id="sample-sale-total">$7.00</output>
 api/templates/sale_demo.html	<p>One sparkling lemonade costs $3.50 in this demo. Tax is set to $0.00.</p>
 api/templates/targets.html	<label>New target ($)<input name="target" inputmode="decimal" value="{{ .TargetInput }}" required></label>
 api/templates/targets.html	<label>Target ($)<input name="target" inputmode="decimal" placeholder="1000.00" required></label>
-api/templates/targets.html	<p><span class="tg-tag">{{ .StateLabel }}</span>{{ if eq .State "nodata" }}: nothing is recorded in this period yet, which is different from $0.{{ end }}</p>
 examples/ask-aum/app.js	const usd = (c) => "$" + (c / 100).toFixed(2);
 examples/ask-aum/app.js	mode === "sale" ? "Selling price ($)" : "Unit cost ($)";
 examples/ask-aum/index.html	<small>Product</small><small>Qty</small><small>Cost ($)</small>
@@ -103,8 +84,6 @@ internal/invoicemail/invoicemail.go	return fmt.Sprintf("$%s.%02d", s, frac)
 internal/invoicemail/invoicemail.go	return fmt.Sprintf("-$%s.%02d", s, frac)
 internal/money/money.go	b.WriteByte('$')
 internal/pickupmail/pickupmail.go	func money(cents int64) string { return fmt.Sprintf("$%d.%02d", cents/100, cents%100) }
-internal/render/business_plan.go	return "$" + string(b)
-internal/render/business_plan.go	return "−$" + string(b)
 internal/repository/owner_decision_snapshot.go	add("gross-loss", fmt.Sprintf("Month-to-date gross loss is $%.2f. Review prices and costs.", -float64(gross)/100))
 internal/repository/owner_decision_snapshot.go	add("receivables", fmt.Sprintf("%d overdue invoices have $%.2f outstanding. Review which customers to follow up with.", b.OverdueCount, b.Overdue))
 internal/repository/pickup_order_task.go	notes := fmt.Sprintf("Pay at pickup · $%.2f due. Open the order for the product list and quantities. Assign this task to the staff member handling pickup.", order.Total)
