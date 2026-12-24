@@ -9,6 +9,7 @@ import (
 	"log"
 	"math"
 	"net/http"
+	"net/url"
 	"slices"
 	"sort"
 	"strconv"
@@ -77,6 +78,8 @@ func (h *OrdersHandler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		h.setTaxRate(w, r)
 	case r.URL.Path == "/addorder/placed" && r.Method == http.MethodGet:
 		h.placed(w, r)
+	case r.URL.Path == "/addorder/startover" && r.Method == http.MethodPost:
+		h.startOver(w, r)
 	case r.URL.Path == "/addorder/products" && r.Method == http.MethodGet:
 		h.saleProducts(w, r)
 	case strings.HasPrefix(r.URL.Path, "/orders/") && strings.HasSuffix(r.URL.Path, "/status") && r.Method == http.MethodPost:
@@ -85,7 +88,7 @@ func (h *OrdersHandler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		h.receipt(w, r)
 	case strings.HasPrefix(r.URL.Path, "/orders/") && strings.HasSuffix(r.URL.Path, "/receipt") && r.Method == http.MethodPost:
 		h.reverseSale(w, r)
-	case r.URL.Path == "/orders" || r.URL.Path == "/addorder" || r.URL.Path == "/addorder/tax" || r.URL.Path == "/addorder/placed" || r.URL.Path == "/addorder/products" ||
+	case r.URL.Path == "/orders" || r.URL.Path == "/addorder" || r.URL.Path == "/addorder/tax" || r.URL.Path == "/addorder/placed" || r.URL.Path == "/addorder/products" || r.URL.Path == "/addorder/startover" ||
 		strings.HasSuffix(r.URL.Path, "/status") || strings.HasSuffix(r.URL.Path, "/receipt"):
 		http.Error(w, http.StatusText(http.StatusMethodNotAllowed), http.StatusMethodNotAllowed)
 	default:
@@ -305,7 +308,9 @@ func (h *OrdersHandler) add(w http.ResponseWriter, r *http.Request) {
 		// The same form came in twice (a double tap or a resubmit after a
 		// slow network): show what the first one placed.
 		log.Printf("ℹ️ Order form submitted again; already placed as id=%d", placed.OrderID)
-		if charge {
+		if differs := h.differsFromPlaced(r, placed.OrderID, order, sale, charge); differs != "" {
+			http.Redirect(w, r, fmt.Sprintf("/orders/%d/receipt?again=%s", placed.OrderID, differs), http.StatusSeeOther)
+		} else if charge {
 			http.Redirect(w, r, fmt.Sprintf("/orders/%d/receipt?again=1", placed.OrderID), http.StatusSeeOther)
 		} else {
 			http.Redirect(w, r, fmt.Sprintf("/orders?id=%d&done=added", placed.OrderID), http.StatusSeeOther)
@@ -317,6 +322,12 @@ func (h *OrdersHandler) add(w http.ResponseWriter, r *http.Request) {
 	case errors.Is(err, accounting.ErrPeriodClosed):
 		// The sale's date is in a closed period (#587): nothing was saved.
 		h.renderForm(w, r, http.StatusUnprocessableEntity, form, map[string]string{"form": err.Error() + " Nothing was charged."})
+		return
+	case errors.Is(err, repository.ErrKeyClosed):
+		// The sale comes back with its used-up key: the page then asks the
+		// cashier whether to keep it, and only then gives it a new one.
+		h.renderForm(w, r, http.StatusConflict, form, map[string]string{"key": "used",
+			"form": "This sale was already parked or started over, so nothing was charged. It is still here."})
 		return
 	case errors.As(err, &fe):
 		h.renderForm(w, r, http.StatusUnprocessableEntity, form, map[string]string{fe.Field: fe.Msg})
@@ -335,6 +346,71 @@ func (h *OrdersHandler) add(w http.ResponseWriter, r *http.Request) {
 	}
 	log.Printf("✅ Order created: id=%d %s", created.ID, created.Code())
 	http.Redirect(w, r, fmt.Sprintf("/orders?id=%d&done=added", created.ID), http.StatusSeeOther)
+}
+
+// differsFromPlaced says how a sale sent again differs from the order its
+// one-time key placed (sentMore and so on), or "" when it doesn't. Payments
+// are compared by method, each as the amount kept: the cash handed over and
+// the change don't matter, nor does the order they were entered in.
+func (h *OrdersHandler) differsFromPlaced(r *http.Request, orderID int, sent domain.Order, sale services.SaleInput, charge bool) string {
+	placed, err := h.Orders.GetOrder(r.Context(), workspaceID(r), orderID)
+	if err != nil {
+		log.Println("❌ GetOrder error:", err)
+		return sentCheck
+	}
+	if state := saleStateOf(placed); state == saleCancelled || state == saleGivenBack {
+		return sentGone
+	}
+	type sold struct{ product, pack int }
+	left := map[sold]int{}
+	for _, it := range placed.Items {
+		left[sold{it.ProductID, it.PackID}] += it.Quantity
+	}
+	for _, it := range sent.Items {
+		left[sold{it.ProductID, it.PackID}] -= it.Quantity
+	}
+	more, fewer := false, false
+	for _, n := range left {
+		more, fewer = more || n < 0, fewer || n > 0
+	}
+	switch {
+	case more && fewer:
+		return sentMixed
+	case more:
+		return sentMore
+	case fewer:
+		return sentFewer
+	case !charge:
+		return ""
+	}
+	if state, _ := paymentState(placed.Total, placed.Paid()); state != "paid" {
+		taken := int64(0)
+		for _, p := range sale.Payments {
+			taken += domain.Cents(p.Amount)
+		}
+		if taken != domain.Cents(placed.Total) {
+			return sentAmount // it was priced differently: a discount, say
+		}
+		return sentUnpaid
+	}
+	cents := map[string]int64{}
+	for _, p := range placed.Payments {
+		cents[p.Method] += domain.Cents(p.Amount)
+	}
+	for _, p := range sale.Payments {
+		cents[p.Method] -= domain.Cents(p.Amount)
+	}
+	differs, total := "", int64(0)
+	for _, c := range cents {
+		total += c
+		if c != 0 {
+			differs = sentTender
+		}
+	}
+	if total != 0 {
+		return sentAmount
+	}
+	return differs
 }
 
 // receipt shows a placed order as a receipt (GET /orders/{id}/receipt):
@@ -419,6 +495,7 @@ func (h *OrdersHandler) receiptWithReversal(w http.ResponseWriter, r *http.Reque
 		}
 		rc.Reversals = append(rc.Reversals, row)
 	}
+	sameDay := o.OrderDate.Format(time.DateOnly) == time.Now().In(config.BusinessLocation(r.Context(), h.Location)).Format(time.DateOnly)
 	if acct, ok := AccountFrom(r.Context()); ok && acct.CanManageTeam() && o.Status == domain.OrderStatusFulfilled &&
 		o.InvoiceID != 0 && domain.Cents(rc.Paid) == domain.Cents(o.Total) {
 		for _, item := range o.Items {
@@ -428,7 +505,7 @@ func (h *OrdersHandler) receiptWithReversal(w http.ResponseWriter, r *http.Reque
 		}
 		if len(rc.ReturnItems) != 0 {
 			rc.ReturnToken = newFormToken()
-			rc.CanVoid = len(o.Reversals) == 0 && o.OrderDate.Format(time.DateOnly) == time.Now().In(config.BusinessLocation(r.Context(), h.Location)).Format(time.DateOnly)
+			rc.CanVoid = len(o.Reversals) == 0 && sameDay
 		}
 	}
 	if quote != nil {
@@ -447,6 +524,12 @@ func (h *OrdersHandler) receiptWithReversal(w http.ResponseWriter, r *http.Reque
 		rc.QuoteTotal = domain.Dollars(quote.NetCents + quote.TaxCents)
 	}
 	rc.Again = r.URL.Query().Get("again") != ""
+	account, signedIn := AccountFrom(r.Context())
+	if rc.Warn = receiptWarning(o, r.URL.Query().Get("again"), receiptViewer{
+		Manager: !signedIn || account.CanManageTeam(), RefundForm: rc.ReturnToken != "", SameDay: sameDay,
+	}); rc.Warn != nil {
+		rc.Differs = r.URL.Query().Get("again") // stays through the refund's review
+	}
 	signalled := false
 	if acct, ok := AccountFrom(r.Context()); ok && r.Method == http.MethodGet {
 		signalled = takeSaleSignal(w, r, workspaceID(r), acct.User.ID, o.ID, time.Now())
@@ -538,12 +621,22 @@ func (h *OrdersHandler) reverseSale(w http.ResponseWriter, r *http.Request) {
 	case request.Quote && result.ID == 0:
 		h.receiptWithReversal(w, r, &result, "")
 	default:
-		http.Redirect(w, r, fmt.Sprintf("/orders/%d/receipt?reversed=1", id), http.StatusSeeOther)
+		to := fmt.Sprintf("/orders/%d/receipt?reversed=1", id)
+		if again := r.URL.Query().Get("again"); again != "" {
+			// Keep saying what is still to be rung up, but not once some
+			// items were given back as advised.
+			o, err := h.Orders.GetOrder(r.Context(), account.Workspace.ID, id)
+			if again == sentTender || again == sentAmount || err == nil && saleStateOf(o) == saleGivenBack {
+				to += "&again=" + url.QueryEscape(again)
+			}
+		}
+		http.Redirect(w, r, to, http.StatusSeeOther)
 	}
 }
 
 // placed answers whether an order form's one-time key already placed an
-// order (GET /addorder/placed?token=…): {"id": 12} or {"id": 0}. The sale
+// order (GET /addorder/placed?token=…): {"id": 12} or {"id": 0}, with
+// "closed" when the sale was parked or started over instead. The sale
 // page asks before bringing back a sale it kept, so a sale that went
 // through is not shown again as if it hadn't.
 func (h *OrdersHandler) placed(w http.ResponseWriter, r *http.Request) {
@@ -557,6 +650,44 @@ func (h *OrdersHandler) placed(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "Please try again.", http.StatusInternalServerError)
 		return
 	}
+	closed := false
+	if id == 0 {
+		if closed, err = h.Orders.KeyClosed(r.Context(), workspaceID(r), r.URL.Query().Get("token")); err != nil {
+			log.Println("❌ KeyClosed error:", err)
+			http.Error(w, "Please try again.", http.StatusInternalServerError)
+			return
+		}
+	}
+	h.writePlaced(w, r, id, closed)
+}
+
+// startOver uses up an order form's one-time key before the sale page
+// throws its sale away (POST /addorder/startover, token=…), so a charge
+// still on its way can't be recorded as well. It answers as placed does.
+func (h *OrdersHandler) startOver(w http.ResponseWriter, r *http.Request) {
+	if h.Orders == nil {
+		http.Error(w, "Orders are unavailable right now.", http.StatusServiceUnavailable)
+		return
+	}
+	acct, _ := AccountFrom(r.Context())
+	id, err := h.Orders.StartOver(r.Context(), workspaceID(r), r.PostFormValue("token"), acct.User)
+	switch {
+	case errors.Is(err, services.ErrSaleKey):
+		http.Error(w, "This sale form has no one-time key.", http.StatusBadRequest)
+		return
+	case errors.Is(err, repository.ErrTooManyKeys):
+		http.Error(w, "Too many sales were started over in the last hour.", http.StatusTooManyRequests)
+		return
+	}
+	if err != nil {
+		log.Println("❌ StartOver error:", err)
+		http.Error(w, "Please try again.", http.StatusInternalServerError)
+		return
+	}
+	h.writePlaced(w, r, id, id == 0)
+}
+
+func (h *OrdersHandler) writePlaced(w http.ResponseWriter, r *http.Request, id int, closed bool) {
 	code := ""
 	if id > 0 {
 		if o, err := h.Orders.GetOrder(r.Context(), workspaceID(r), id); err == nil {
@@ -565,7 +696,11 @@ func (h *OrdersHandler) placed(w http.ResponseWriter, r *http.Request) {
 	}
 	w.Header().Set("Content-Type", "application/json")
 	w.Header().Set("Cache-Control", "no-store")
-	fmt.Fprintf(w, `{"id":%d,"code":%q}`, id, code)
+	out := map[string]any{"id": id, "code": code}
+	if closed {
+		out["closed"] = true
+	}
+	_ = json.NewEncoder(w).Encode(out)
 }
 
 // changeFromNote reads the change given from a cash payment's note

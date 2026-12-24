@@ -48,6 +48,17 @@ type ErrAlreadyPlaced struct{ ID int }
 
 func (e *ErrAlreadyPlaced) Error() string { return fmt.Sprintf("order %d was already placed", e.ID) }
 
+// ErrKeyClosed is returned by Create and CreateSale when the order's client
+// token was used up without placing it: the sale was parked or started over
+// (#1391).
+var ErrKeyClosed = errors.New("the sale was parked or started over")
+
+// ErrTooManyKeys is returned by CloseKey to someone who has used up
+// maxClosedKeys keys in the last hour.
+var ErrTooManyKeys = errors.New("too many sales started over")
+
+const maxClosedKeys = 60
+
 // ErrPaymentTotal is returned by CreateSale when the payments do not add up
 // to the order's total (for example because a price changed). Total is the
 // order's total as priced now.
@@ -104,6 +115,13 @@ type OrderRepository interface {
 
 	// PlacedWith returns the order placed with a client token, or 0.
 	PlacedWith(ctx context.Context, workspaceID int, token string) (int, error)
+	// KeyClosed reports whether a client token was used up without placing
+	// an order, so it can't place one any more.
+	KeyClosed(ctx context.Context, workspaceID int, token string) (bool, error)
+	// CloseKey uses up a client token, so a request still on its way with it
+	// is refused with ErrKeyClosed. It waits for one being recorded, and
+	// returns that order's id (0 when there is none).
+	CloseKey(ctx context.Context, workspaceID, by int, token string) (int, error)
 
 	// TaxRate is the workspace's sales tax rate in percent (0 for none).
 	TaxRate(ctx context.Context, workspaceID int) (float64, error)
@@ -293,6 +311,11 @@ func createOrderWithChannel(ctx context.Context, tx pgx.Tx, o domain.Order, pick
 		if !errors.Is(err, pgx.ErrNoRows) {
 			return domain.Order{}, fmt.Errorf("check token: %w", err)
 		}
+		if parked, err := parkedWithKey(ctx, tx, o.WorkspaceID, o.ClientToken); err != nil {
+			return domain.Order{}, err
+		} else if parked != 0 {
+			return domain.Order{}, ErrKeyClosed
+		}
 	}
 
 	if o.WalkIn {
@@ -477,7 +500,9 @@ func (r *orderRepository) Get(ctx context.Context, workspaceID, orderID int) (do
 		       COALESCE(NULLIF(TRIM(c.first_name || ' ' || c.last_name), ''), c.company),
 		       o.order_date, o.status, o.notes, o.channel, o.service, o.subtotal::float8, o.discount::float8, o.tax_rate::float8,
 		       o.tax::float8, o.total::float8, o.created_at, o.updated_at,
-		       COALESCE(i.id, 0), COALESCE(i.number, 0), pw.pickup_details
+		       COALESCE(i.id, 0), COALESCE(i.number, 0), COALESCE(i.status = 'void', false),
+		       EXISTS (SELECT 1 FROM accounting_journals j WHERE j.workspace_id = o.workspace_id AND j.source_key = 'pos-sale:' || o.id::text AND j.posted),
+		       pw.pickup_details
 		FROM orders o
 		JOIN customers c ON c.id = o.customer_id AND c.workspace_id = o.workspace_id
 		LEFT JOIN invoices i ON i.order_id = o.id AND i.workspace_id = o.workspace_id
@@ -486,7 +511,7 @@ func (r *orderRepository) Get(ctx context.Context, workspaceID, orderID int) (do
 	).Scan(&o.ID, &o.WorkspaceID, &o.Number, &o.CustomerID, &o.CustomerName,
 		&o.OrderDate, &o.Status, &o.Notes, &o.Channel, &o.Service, &o.Subtotal, &o.Discount, &o.TaxRate,
 		&o.Tax, &o.Total, &o.CreatedAt, &o.UpdatedAt,
-		&o.InvoiceID, &o.InvoiceNumber, &o.PickupDetails)
+		&o.InvoiceID, &o.InvoiceNumber, &o.InvoiceVoid, &o.SalePosted, &o.PickupDetails)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return domain.Order{}, ErrNotFound
 	}
@@ -594,6 +619,48 @@ func (r *orderRepository) PlacedWith(ctx context.Context, workspaceID int, token
 		return 0, fmt.Errorf("order by token: %w", err)
 	}
 	return id, nil
+}
+
+func (r *orderRepository) KeyClosed(ctx context.Context, workspaceID int, token string) (bool, error) {
+	id, err := parkedWithKey(ctx, r.repos.DB, workspaceID, token)
+	return id != 0, err
+}
+
+func (r *orderRepository) CloseKey(ctx context.Context, workspaceID, by int, token string) (int, error) {
+	tx, err := r.repos.DB.Begin(ctx)
+	if err != nil {
+		return 0, fmt.Errorf("begin: %w", err)
+	}
+	defer tx.Rollback(ctx)
+	orderID, parkedID, err := lockSaleKey(ctx, tx, workspaceID, token)
+	if err != nil || orderID != 0 || parkedID != 0 || token == "" {
+		return orderID, err
+	}
+	// Kept as a parked sale already thrown away: it is on no list, and
+	// placing or parking an order looks here for its key. Once keys are no
+	// longer looked for (parkedWithKey) the row has done its work, so nobody
+	// can pile them up.
+	const mine = ` FROM parked_sales WHERE workspace_id = $1 AND COALESCE(parked_by, 0) = $2 AND status = 'discarded' AND payload ? 'started_over'`
+	if _, err := tx.Exec(ctx, `DELETE`+mine+` AND created_at BETWEEN NOW() - INTERVAL '90 days' AND NOW() - INTERVAL '8 days'`, workspaceID, by); err != nil {
+		return 0, fmt.Errorf("drop old tokens: %w", err)
+	}
+	var recent int
+	if err := tx.QueryRow(ctx, `SELECT count(*)`+mine+` AND created_at > NOW() - INTERVAL '1 hour'`, workspaceID, by).Scan(&recent); err != nil {
+		return 0, fmt.Errorf("count closed tokens: %w", err)
+	}
+	if recent >= maxClosedKeys {
+		return 0, ErrTooManyKeys
+	}
+	if _, err := tx.Exec(ctx, `
+		INSERT INTO parked_sales (workspace_id, parked_by, items, payload, status, closed_by, closed_at, expires_at)
+		VALUES ($1, NULLIF($2, 0), 1, jsonb_build_object('token', $3::text, 'lines', '[]'::jsonb, 'started_over', true), 'discarded', NULLIF($2, 0), NOW(), NOW())`,
+		workspaceID, by, token); err != nil {
+		return 0, fmt.Errorf("close token: %w", err)
+	}
+	if err := tx.Commit(ctx); err != nil {
+		return 0, fmt.Errorf("commit: %w", err)
+	}
+	return 0, nil
 }
 
 func (r *orderRepository) TaxRate(ctx context.Context, workspaceID int) (float64, error) {
