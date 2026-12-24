@@ -1,0 +1,180 @@
+<!DOCTYPE html>
+<html lang="en" class="dark-ready">
+<head>
+    {{ template "commerce_head" . }}
+    <meta name="robots" content="noindex,nofollow">
+    <title>Set up {{ .Q.Business }}</title>
+</head>
+<body>
+<main class="commerce-page ask-page" data-id="{{ .Q.ID }}">
+    <header class="commerce-stack">
+        <p class="commerce-muted">AumKeeper</p>
+        <h1>{{ if .Sent }}Thank you, {{ .Q.SubmittedName }}{{ else }}Set up {{ .Q.Business }}{{ end }}</h1>
+        {{ if .Sent }}<p>Your answers are with us. Nothing on your store has changed. You approve what goes live after signing in.</p>
+        <p><a class="commerce-link" href="/online-store/answers">Sign in and use my answers</a></p>
+        {{ else }}<p>Check what we have and fix what’s wrong. Your answers save as you go, so you can stop and open this link again later.</p>{{ end }}
+    </header>
+    {{ with .Problem }}<p class="commerce-notice" role="alert">{{ . }}</p>{{ end }}
+    <div class="ask-progress">
+        <p id="ask-count" role="status">{{ .Done }} of {{ .Total }} answered</p>
+        <progress id="ask-bar" max="{{ .Total }}" value="{{ .Done }}" aria-labelledby="ask-count"></progress>
+    </div>
+    {{ range .Cards }}{{ template "ask_card" . }}{{ end }}
+    {{ if .Sent }}
+    {{ if .CanReopen }}<form method="post" action="/answers/reopen"><input type="hidden" name="id" value="{{ .Q.ID }}"><button class="commerce-button commerce-secondary">Change something</button></form>{{ end }}
+    {{ else }}
+    <form class="commerce-card commerce-stack" method="post" action="/answers/send" aria-labelledby="send-heading">
+        <h2 id="send-heading">Send your answers</h2>
+        <p class="commerce-muted">You can send now and leave some questions for later.</p>
+        <input type="hidden" name="id" value="{{ .Q.ID }}">
+        <label class="commerce-field">Your name<input name="name" maxlength="120" autocomplete="name" required></label>
+        <label class="commerce-check ask-consent"><input type="checkbox" name="consent" value="yes" required><span>{{ .Consent }}</span></label>
+        <button class="commerce-button">Send answers</button>
+    </form>
+    {{ end }}
+</main>
+{{ if not .Sent }}{{ template "ask_script" . }}{{ end }}
+</body>
+</html>
+{{ define "ask_card" }}
+<section class="commerce-card ask-card{{ if .Done }} is-done{{ end }}" id="q-{{ .Key }}" aria-labelledby="h-{{ .Key }}">
+    <h2 id="h-{{ .Key }}">{{ .Ask }}</h2>
+    {{ with .Help }}<p class="commerce-muted">{{ . }}</p>{{ end }}
+    {{ with .Note }}<p class="commerce-muted">{{ . }}</p>{{ end }}
+    <p class="ask-state" data-state role="status">{{ template "ask_state" . }}</p>
+    {{ if not .Locked }}
+    <p class="ask-problem" data-problem role="alert">{{ .Problem }}</p>
+    {{ if eq .Question.Kind "files" }}
+        {{ $c := . }}
+        {{ range .Uploads }}
+        <form class="ask-upload" method="post" action="/answers/file" enctype="multipart/form-data" data-upload>
+            <input type="hidden" name="id" value="{{ $c.ID }}"><input type="hidden" name="question" value="{{ $c.Key }}"><input type="hidden" name="kind" value="{{ .Kind }}">
+            <label class="commerce-button commerce-secondary ask-pick">Add {{ .Label }}<input type="file" name="file" multiple accept="image/jpeg,image/png,image/webp{{ if .PDF }},application/pdf{{ end }}" required></label>
+            <button class="commerce-button" data-nojs>Upload</button>
+        </form>
+        {{ range $i, $f := .Files }}
+        <form class="ask-file" method="post" action="/answers/file/remove">
+            <input type="hidden" name="id" value="{{ $c.ID }}"><input type="hidden" name="question" value="{{ $c.Key }}"><input type="hidden" name="file" value="{{ $f.ID }}">
+            <span>{{ if eq $f.ContentType "application/pdf" }}PDF{{ else }}Photo{{ end }} received</span>
+            <button class="commerce-link" aria-label="Remove this file">Remove</button>
+        </form>
+        {{ end }}
+        {{ end }}
+        <form method="post" action="/answers/save" data-save><input type="hidden" name="id" value="{{ .ID }}"><input type="hidden" name="question" value="{{ .Key }}">
+            <button class="commerce-button commerce-secondary" name="do" value="none">I don’t have any</button></form>
+    {{ else if eq .Question.Kind "yesno" }}
+        <form class="ask-buttons" method="post" action="/answers/save" data-save><input type="hidden" name="id" value="{{ .ID }}"><input type="hidden" name="question" value="{{ .Key }}">
+            <button class="commerce-button commerce-secondary" name="do" value="yes" aria-pressed="{{ eq .Value "yes" }}">Yes</button>
+            <button class="commerce-button commerce-secondary" name="do" value="no" aria-pressed="{{ eq .Value "no" }}">No</button>
+            <button class="commerce-link" name="do" value="unsure">I’m not sure</button>
+        </form>
+    {{ else }}
+        {{ if .Known }}
+        <div class="ask-known"><p class="commerce-muted">{{ if .Suggested }}We suggest{{ else }}What we have{{ end }}</p><p class="ask-value">{{ .KnownText }}</p></div>
+        <form class="ask-confirm" method="post" action="/answers/save" data-save><input type="hidden" name="id" value="{{ .ID }}"><input type="hidden" name="question" value="{{ .Key }}"><input type="hidden" name="shown" value="{{ .Known }}">
+            <button class="commerce-button" name="do" value="confirm">Yes, that’s right</button></form>
+        {{ end }}
+        <details{{ if or (not .Known) .Problem }} open{{ end }}><summary>{{ if .Known }}Change it{{ else }}Your answer{{ end }}</summary>
+        <form class="commerce-stack" method="post" action="/answers/save" data-save data-auto><input type="hidden" name="id" value="{{ .ID }}"><input type="hidden" name="question" value="{{ .Key }}">
+            {{ template "ask_input" . }}
+            <button class="commerce-button commerce-secondary" name="do" value="save">Save</button>
+        </form></details>
+        <form method="post" action="/answers/save" data-save><input type="hidden" name="id" value="{{ .ID }}"><input type="hidden" name="question" value="{{ .Key }}"><button class="commerce-link" name="do" value="unsure">I’m not sure</button></form>
+    {{ end }}
+    {{ end }}
+</section>
+{{ end }}
+{{ define "ask_state" }}{{ if eq .State "confirmed" }}Confirmed: {{ .Text }}{{ else if eq .State "corrected" }}Changed to: {{ .Text }}{{ else if eq .State "answered" }}Your answer: {{ .Text }}{{ else if eq .State "unsure" }}Not sure. We’ll ask you about it.{{ end }}{{ end }}
+{{ define "ask_input" }}
+{{ if eq .Question.Kind "hours" }}
+<fieldset class="ask-hours"><legend>The same every day</legend>
+    <label class="commerce-field">Opens<input type="time" name="all-opens" value="{{ .AllOpens }}"></label>
+    <label class="commerce-field">Closes<input type="time" name="all-closes" value="{{ .AllClose }}"></label></fieldset>
+<details{{ if and (not .AllOpens) .Known }} open{{ end }}><summary>Different on some days</summary>
+    <p class="commerce-muted">Fill in every day the kitchen is open. Leave a closed day empty.</p>
+    {{ range .Days }}<fieldset class="ask-hours"><legend>{{ .Name }}</legend>
+    <label class="commerce-field">Opens<input type="time" name="opens-{{ .Day }}" value="{{ .Opens }}"></label>
+    <label class="commerce-field">Closes<input type="time" name="closes-{{ .Day }}" value="{{ .Closes }}"></label></fieldset>{{ end }}
+</details>
+{{ else if eq .Question.Kind "long" }}<textarea class="ask-input" name="answer" rows="3" maxlength="1000" aria-labelledby="h-{{ .Key }}">{{ .Prefill }}</textarea>
+{{ else }}<input class="ask-input" name="answer" aria-labelledby="h-{{ .Key }}" value="{{ .Prefill }}"{{ if eq .Question.Kind "phone" }} type="tel" autocomplete="tel" maxlength="40"{{ else if eq .Question.Kind "minutes" }} inputmode="numeric" maxlength="3"{{ else if eq .Question.Kind "percent" }} inputmode="decimal" maxlength="7" placeholder="For example 9.45"{{ else }} maxlength="120"{{ end }}>{{ end }}
+{{ end }}
+{{ define "ask_script" }}
+<script nonce="{{ .Nonce }}">
+(function () {
+    document.documentElement.classList.add("js");
+    var count = document.getElementById("ask-count"), bar = document.getElementById("ask-bar");
+    var words = { confirmed: "Confirmed: ", corrected: "Changed to: ", answered: "Your answer: " };
+    function send(form, data) {
+        var card = form.closest(".ask-card"), problem = card.querySelector("[data-problem]"), state = card.querySelector("[data-state]");
+        // Saves for one question go one after another, so the last one wins.
+        var turn = (card.saving || Promise.resolve()).then(function () {
+            state.textContent = "Saving…";
+            return fetch(form.action, { method: "POST", body: data, headers: { Accept: "application/json" }, credentials: "same-origin" })
+                .then(function (r) { return r.json().catch(function () { return {}; }).then(function (b) { return { ok: r.ok, body: b }; }); })
+                .catch(function () { return { ok: false, body: { error: "Not saved: no connection. Try again." } }; })
+                .then(function (a) {
+                    if (!a.ok) {
+                        problem.textContent = a.body.error || "Not saved. Try again.";
+                        state.textContent = "";
+                        return false;
+                    }
+                    problem.textContent = "";
+                    state.textContent = a.body.state === "unsure" ? "Not sure. We’ll ask you about it." : (words[a.body.state] || "") + (a.body.text || "");
+                    card.classList.toggle("is-done", a.body.state !== "open");
+                    count.textContent = a.body.done + " of " + a.body.total + " answered";
+                    bar.value = a.body.done;
+                    return true;
+                });
+        });
+        card.saving = turn;
+        return turn;
+    }
+    function encode(form, button) {
+        var data = new URLSearchParams(new FormData(form));
+        data.set("do", button ? button.value : "save");
+        return data;
+    }
+    document.querySelectorAll("form[data-save]").forEach(function (form) {
+        form.addEventListener("submit", function (e) {
+            e.preventDefault();
+            var button = e.submitter;
+            send(form, encode(form, button)).then(function (ok) {
+                if (!ok || !button) return;
+                form.querySelectorAll("[aria-pressed]").forEach(function (b) { b.setAttribute("aria-pressed", String(b === button)); });
+            });
+        });
+        if (form.hasAttribute("data-auto")) form.addEventListener("change", function () {
+            var times = Array.from(form.querySelectorAll("input[type=time]"));
+            if (times.length && times.some(function (t) { return t.name.indexOf("opens") >= 0 && !t.value !== !times.find(function (c) { return c.name === t.name.replace("opens", "closes"); }).value; })) return;
+            send(form, encode(form));
+        });
+    });
+    // Phone photos are made smaller before they are sent.
+    function smaller(file) {
+        if (file.type === "application/pdf" || file.size < 1500000 || !window.createImageBitmap) return Promise.resolve(file);
+        return createImageBitmap(file, { imageOrientation: "from-image" }).then(function (b) {
+            var s = Math.min(1, 2400 / Math.max(b.width, b.height)), c = document.createElement("canvas");
+            c.width = Math.round(b.width * s); c.height = Math.round(b.height * s);
+            c.getContext("2d").drawImage(b, 0, 0, c.width, c.height);
+            return new Promise(function (done) { c.toBlob(function (out) { done(out && out.size < file.size ? out : file); }, "image/jpeg", 0.88); });
+        }).catch(function () { return file; });
+    }
+    document.querySelectorAll("form[data-upload]").forEach(function (form) {
+        var input = form.querySelector("input[type=file]");
+        input.addEventListener("change", function () {
+            var files = Array.from(input.files), all = true, next = Promise.resolve();
+            files.forEach(function (file) {
+                next = next.then(function () { return smaller(file); }).then(function (small) {
+                    var data = new FormData(form);
+                    data.delete("file");
+                    data.append("file", small, "photo");
+                    return send(form, data);
+                }).then(function (ok) { all = all && ok; });
+            });
+            next.then(function () { input.value = ""; if (all && files.length) location.replace("/answers?r=" + Date.now() + "#" + form.closest(".ask-card").id); });
+        });
+    });
+})();
+</script>
+{{ end }}

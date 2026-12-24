@@ -61,6 +61,7 @@ func (q exportQuery) statement(access export.Access) (sql string, header []strin
 var exportOmitted = map[string]string{
 	// Sign-in and security material.
 	"ownership_claims":          "hand-over links made by AumKeeper staff (token hashes)",
+	"owner_questionnaires":      "a private link made by AumKeeper staff (token hash); its answers are in owner_questionnaire_answers",
 	"pickup_status_links":       "private order-status links (token digests)",
 	"store_devices":             "which devices are signed in for store PIN use (token hashes)",
 	"store_sessions":            "sign-in sessions",
@@ -94,6 +95,7 @@ var exportOmitted = map[string]string{
 
 	// Photos and files.
 	"customer_photos":               "photos",
+	"owner_questionnaire_files":     "photos and menus the owner sent",
 	"product_images":                "photos",
 	"staff_photos":                  "photos",
 	"storefront_brand_images":       "pictures",
@@ -126,6 +128,8 @@ func ExportCoverage() (exported map[string]bool, omitted map[string]string) {
 }
 
 var exportQueries = []exportQuery{
+	{"owner_questionnaire_answers", []string{"a.question", "a.known", "a.state", "a.answer", "a.answered_at", "a.applied_at", "q.submitted_at", "q.submitted_name", "q.consent_text"},
+		"FROM owner_questionnaire_answers a JOIN owner_questionnaires q ON q.id = a.questionnaire_id WHERE q.workspace_id = $1", "a.question", ownerOnly, nil},
 	{"customers", []string{"id", "first_name", "last_name", "company", "email", "phone_number", "street_address", "city", "state", "zip_code", "price_level", "is_walk_in", "status", "notes", "created_at"},
 		"FROM customers WHERE workspace_id = $1", "id", anyone, nil},
 	{"products", []string{"id", "sku", "name", "brand", "category", "description", "unit", "price", "wholesale_price", "cost", "stock_quantity", "reorder_level", "status", "created_at", "family_id", "variant", "manufacturer", "part_number", "attributes", "min_age", "online_published", "online_price", "online_pickup", "online_delivery", "online_shipping", "online_inquiry"},
