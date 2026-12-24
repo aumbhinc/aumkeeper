@@ -237,6 +237,7 @@ const (
 	FieldYearStart    = "year_start"
 	FieldAllowedAdmin = "allowed_admin"
 	FieldConfirmed    = "confirmed"
+	FieldCountry      = "country"
 )
 
 // Changes lists what differs from was to s, one entry a field, as the

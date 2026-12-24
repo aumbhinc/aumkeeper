@@ -319,6 +319,8 @@ func settingLabel(field string, tax currency.Tax) string {
 		return "Can change these settings"
 	case domain.FieldConfirmed:
 		return "Settings confirmed, no change"
+	case domain.FieldCountry:
+		return "Country"
 	}
 	return strings.ReplaceAll(field, "_", " ")
 }
@@ -331,6 +333,10 @@ func settingWords(field, value string) string {
 	case field == domain.FieldYearStart:
 		if t, err := time.Parse("01-02", value); err == nil {
 			return t.Format("January 2")
+		}
+	case field == domain.FieldCountry:
+		if c, ok := currency.LookupCountry(value); ok {
+			return c.Name
 		}
 	case field == domain.FieldTaxName && value == "":
 		return "the usual name"

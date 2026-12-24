@@ -60,7 +60,7 @@
                     {{ range $v.Countries }}<option value="{{ .Code }}"{{ if eq .Code $v.Country }} selected{{ end }}>{{ .Name }}: {{ .Money }}</option>
                     {{ end }}
                 </select>
-                <small id="country-help">You can change this until the business has its first amount, such as a price, sale, expense, wage or target. Changing it clears your state and tax rate.</small>
+                <small id="country-help">You can change this until the business has its first amount, such as a price, sale, expense, wage or target. Changing it clears your state, your tax rate and whether you are registered for tax.</small>
             </div>
             <button class="btn btn-primary" type="submit">Save country and currency</button>
         </form>

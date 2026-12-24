@@ -474,6 +474,7 @@ kbd{font:600 12px/1 ui-monospace,SFMono-Regular,Menlo,monospace;padding:3px 6px;
                 {{ if $.Account.Tax.SuggestedRate }}<p class="opt-hint">The standard {{ $.Account.Tax.Inline }} rate is {{ $.Account.Tax.SuggestedRate }}%. Save it only if your business is registered for {{ $.Account.Tax.Inline }}. If it is not, charge none.</p>{{ end }}
                 {{ if $v.CanSetTax }}<a href="/settings/business">All tax settings</a>{{ end }}
               </div>
+              {{ if and $v.CanDiscount (not $v.CanSetTax) }}<p class="opt-hint">Only an owner can change the {{ $.Account.Tax.Inline }} rate, or allow you to in Business settings.</p>{{ end }}
               <label class="srow" id="rExempt" hidden><span>No {{ $.Account.Tax.Inline }} on this sale{{ if $v.TaxInclusive }}<br><small>{{ if $v.NoTaxReduces }}The {{ $.Account.Tax.Inline }} inside the price comes off.{{ else }}The price stays the same.{{ end }}</small>{{ end }}</span><input type="checkbox" id="exempt" style="width:22px;height:22px"></label>
               <div class="mrow"><label for="dateInput">Date</label><input type="date" class="field" id="dateInput"></div>
               <div class="mrow"><label for="serviceInput">Service</label><select class="field" id="serviceInput"><option value="">Not stated</option><option value="dine_in">Dine-in</option><option value="takeaway">Takeaway</option></select></div>

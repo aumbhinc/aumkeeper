@@ -33,7 +33,7 @@ Founder decision, 22 Dec 2026 (Operation Aum Global, #1332): AumKeeper works in 
 
 - **Who.** Owners, and an admin an owner has allowed (`workspace_members.finance_settings`). This covers the rate on New sale too. `financeActor` checks it in the database at every save. Being removed, or made a member, ends the permission.
 - **One recorded path.** Only `internal/repository/finance_repo.go` writes the tax columns of `workspaces` and `business_finance_settings`; a test enforces it. Each changed field is a row in `business_finance_changes`, which can't be edited, with the old and new value.
-- **Nothing silent.** A change to what customers pay is shown and needs a second press. A page older than the last change can't save (`version`). A rate saved from New sale clears the confirmation.
+- **Nothing silent.** A change to what customers pay is shown and needs a second press. A page older than the last change can't save (`version`). A rate saved from New sale, or a change of country, clears the confirmation.
 - **A sale with no tax when prices include it** (`no_tax_price`). `keep` leaves the shelf price; `reduce` takes off the tax inside it. `SaleTax.Exempt` and `NoTaxReduces` carry it into `PriceSale`. The order keeps the amount in `tax_removed`, which is part of `discount`, so `total = subtotal − discount` still holds.
 - **Financial year.** A month and a day. Nepal's Shrawan 1 moves in the Gregorian calendar, so July 17 is offered as 2026's date with a note to confirm it each year. It sets the "this year's report" link and appears in the summary; no report closes on it.
 - **Not offered yet.** How tax on purchases is treated (`purchase_tax`): the column exists, and the page says bills don't record it, until #1538.
@@ -42,7 +42,7 @@ Founder decision, 22 Dec 2026 (Operation Aum Global, #1332): AumKeeper works in 
 
 - **The owner chooses a country; the currency follows.** The server accepts only offered countries, whatever a form sends.
 - **Setup** suggests Nepal when the device's time zone is Nepal's (`Asia/Kathmandu`, or its older name `Asia/Katmandu`, which many browsers still report). The choice is shown and can be changed.
-- **Your data → Country and currency** changes it until the business holds an amount. After that the page says why it is fixed. A change clears the state and the tax rate, because both belong to the old country, and sets the time zone when the new country has only one.
+- **Your data → Country and currency** changes it until the business holds an amount. After that the page says why it is fixed. A change clears the state, the tax rate and the tax registration answer, because they belong to the old country, and sets the time zone when the new country has only one.
 - **Address and phone rules** are `Local` in `internal/currency/local.go`: region names, postal codes, phone format. Nepalese numbers are stored as `+977 9812345678`. Customers follow them; staff and document forms still use US rules.
 - **Prices already in dollars are never relabelled.** Moving a business that has priced products to another currency is not possible yet.
 

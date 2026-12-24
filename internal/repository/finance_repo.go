@@ -78,6 +78,17 @@ func setTaxRate(ctx context.Context, repos *Repositories, workspaceID, userID in
 	})
 }
 
+// leaveCountryTax ends what the business said about tax in the country it is
+// leaving: the rate goes to 0, the registration is unknown again and the
+// settings wait to be confirmed. The country's own row means there is always
+// a record, also when the rate was 0. The caller holds the workspace lock.
+func leaveCountryTax(ctx context.Context, tx pgx.Tx, workspaceID, userID int, from, to string) error {
+	return changeFinanceTx(ctx, tx, workspaceID, userID, false, func(now domain.FinanceSettings) (domain.FinanceSettings, error) {
+		now.Rate, now.Registration = 0, domain.RegistrationUnset
+		return now, nil
+	}, domain.FinanceChange{Field: domain.FieldCountry, Old: from, New: to})
+}
+
 // financeActor is who is changing the settings and their role now, or
 // ErrNotFound for someone who may not.
 func financeActor(ctx context.Context, tx pgx.Tx, workspaceID, userID int, ownerOnly bool) (email, role string, err error) {
@@ -122,6 +133,16 @@ func changeFinance(ctx context.Context, repos *Repositories, workspaceID, userID
 	} else if err != nil {
 		return fmt.Errorf("lock workspace: %w", err)
 	}
+	if err := changeFinanceTx(ctx, tx, workspaceID, userID, confirm, edit); err != nil {
+		return err
+	}
+	return tx.Commit(ctx)
+}
+
+// changeFinanceTx is changeFinance inside the caller's transaction, which
+// holds the workspace lock and commits. also is recorded after the change.
+func changeFinanceTx(ctx context.Context, tx pgx.Tx, workspaceID, userID int, confirm bool,
+	edit func(now domain.FinanceSettings) (domain.FinanceSettings, error), also ...domain.FinanceChange) error {
 	email, role, err := financeActor(ctx, tx, workspaceID, userID, false)
 	if err != nil {
 		return err
@@ -134,7 +155,7 @@ func changeFinance(ctx context.Context, repos *Repositories, workspaceID, userID
 	if err != nil {
 		return err
 	}
-	changes := next.Changes(was)
+	changes := append(next.Changes(was), also...)
 	if len(changes) == 0 {
 		if !confirm || was.ConfirmedAt != nil && next.Version != was.Version {
 			return nil // nothing to do, or the same save again
@@ -181,7 +202,7 @@ func changeFinance(ctx context.Context, repos *Repositories, workspaceID, userID
 			return err
 		}
 	}
-	return tx.Commit(ctx)
+	return nil
 }
 
 // Admins lists the business's admins and whether each may change the

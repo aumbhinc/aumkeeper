@@ -375,6 +375,96 @@ func TestNoTaxPriceReconciles(t *testing.T) {
 	}
 }
 
+// Another country's tax is another question (#1341): the change ends the old
+// answer, a confirmed 0 included, and is in the history.
+func TestCountryChangeClearsConfirmedTax(t *testing.T) {
+	f := newTaxFixture(t)
+	r, data := NewFinanceRepository(f.repos), NewWorkspaceDataStore(f.repos)
+	const owner = "vat-owner@example.test"
+	if _, err := f.pool.Exec(f.ctx, `UPDATE workspaces SET country = 'US', currency = 'USD' WHERE id = $1`, f.ws.ID); err != nil {
+		t.Fatal(err)
+	}
+	admin := f.joinMember("admin@example.test", domain.RoleAdmin)
+	do := func(err error) {
+		t.Helper()
+		if err != nil {
+			t.Fatal(err)
+		}
+	}
+	asked := func() bool {
+		t.Helper()
+		ready, err := LoadStorefrontReadiness(f.ctx, f.pool, f.ws.ID)
+		do(err)
+		return ready.TaxAsked()
+	}
+	confirm := func(rate float64, registration string) domain.FinanceSettings {
+		t.Helper()
+		s, err := r.Get(f.ctx, f.ws.ID)
+		do(err)
+		s.Rate, s.Registration = rate, registration
+		do(r.Save(f.ctx, f.ws.ID, f.actor.ID, s))
+		s, err = r.Get(f.ctx, f.ws.ID)
+		do(err)
+		if s.ConfirmedAt == nil || asked() {
+			t.Fatalf("not confirmed: %+v", s)
+		}
+		return s
+	}
+	cleared := func(country string, was domain.FinanceSettings) {
+		t.Helper()
+		s, err := r.Get(f.ctx, f.ws.ID)
+		do(err)
+		if s.Country != country || s.Rate != 0 || s.Registration != domain.RegistrationUnset || s.ConfirmedAt != nil || s.Version != was.Version+1 {
+			t.Errorf("after moving to %s: %+v", country, s)
+		}
+		if !asked() {
+			t.Errorf("the checklist doesn't ask about tax in %s", country)
+		}
+	}
+
+	page := confirm(8.25, domain.Registered)
+	do(r.SetAccess(f.ctx, f.ws.ID, f.actor.ID, admin, true))
+	if err := data.SetCountry(f.ctx, f.ws.ID, admin, "NP"); err != ErrNotFound {
+		t.Errorf("an allowed admin moves the business: %v", err)
+	}
+	do(data.SetCountry(f.ctx, f.ws.ID, f.actor.ID, "NP"))
+	do(data.SetCountry(f.ctx, f.ws.ID, f.actor.ID, "NP")) // a double tap
+	cleared("NP", page)
+	page.Number = "late"
+	if err := r.Save(f.ctx, f.ws.ID, f.actor.ID, page); err != ErrFinanceStale {
+		t.Errorf("a page from before the move saves: %v", err)
+	}
+
+	page = confirm(0, domain.NotRegistered) // 0% on purpose, there
+	do(data.SetCountry(f.ctx, f.ws.ID, f.actor.ID, "US"))
+	cleared("US", page)
+
+	want := []changeRow{
+		{owner, "owner", "tax_registration", "unset", "registered"},
+		{owner, "owner", "tax_rate", "0", "8.25"},
+		{owner, "owner", "allowed_admin", "admin@example.test: no", "admin@example.test: yes"},
+		{owner, "owner", "tax_registration", "registered", "unset"},
+		{owner, "owner", "tax_rate", "8.25", "0"},
+		{owner, "owner", "country", "US", "NP"},
+		{owner, "owner", "tax_registration", "unset", "not_registered"},
+		{owner, "owner", "tax_registration", "not_registered", "unset"},
+		{owner, "owner", "country", "NP", "US"},
+	}
+	if got := financeHistory(t, f); !slices.Equal(got, want) {
+		t.Errorf("history\n%v\nwant\n%v", got, want)
+	}
+
+	// Refused once there are amounts: then the tax stays as it was too.
+	page = confirm(8.25, domain.Registered)
+	f.product("PIE", 10, 4)
+	if err := data.SetCountry(f.ctx, f.ws.ID, f.actor.ID, "NP"); err != ErrCurrencyFixed {
+		t.Errorf("moving a business with prices: %v", err)
+	}
+	if s, err := r.Get(f.ctx, f.ws.ID); err != nil || s.Country != "US" || s.Rate != 8.25 || s.ConfirmedAt == nil || s.Version != page.Version {
+		t.Errorf("a refused move changed the tax: %+v, %v", s, err)
+	}
+}
+
 // Only the recorded path writes the settings: a new query elsewhere would
 // change money with no history.
 func TestOnlyFinanceRepoWritesFinancialSettings(t *testing.T) {
