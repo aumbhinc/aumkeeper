@@ -246,7 +246,7 @@ func TestStaffPerformanceFlow(t *testing.T) {
 
 	// The dashboard: averages use only submitted reviews; cancelled and
 	// unassigned tasks are not counted.
-	all, _ := perf.ResolvePeriod("all", "", "")
+	all, _ := perf.ResolvePeriod(ctx, "all", "", "")
 	d, err := perf.Dashboard(ctx, alice.Workspace.ID, all, "")
 	if err != nil {
 		t.Fatal(err)
@@ -272,7 +272,7 @@ func TestStaffPerformanceFlow(t *testing.T) {
 	if len(cooks.Leaderboard) != 1 || cooks.Leaderboard[0].Staff.ID != sam {
 		t.Errorf("position filter: %+v", cooks.Leaderboard)
 	}
-	old, _ := perf.ResolvePeriod("custom", "2000-01-01", "2000-01-31")
+	old, _ := perf.ResolvePeriod(ctx, "custom", "2000-01-01", "2000-01-31")
 	if past, _ := perf.Dashboard(ctx, alice.Workspace.ID, old, ""); past.Reviews != 0 || past.Totals.Overdue != 1 || past.Totals.Cancelled != 1 {
 		t.Errorf("custom range: %d reviews %+v", past.Reviews, past.Totals)
 	}

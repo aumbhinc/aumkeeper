@@ -2827,6 +2827,18 @@
       "note": "Public calculator; saves nothing."
     },
     {
+      "key": "POST /tools/plan-profit-calculator",
+      "surface": "form",
+      "route": "POST /tools/plan-profit-calculator",
+      "job": "public-site",
+      "service": "handlers.PlanProfitHandler",
+      "permission": "public",
+      "status": "exception:read-only",
+      "tool": "",
+      "autonomy": "none",
+      "note": "Public calculator; saves nothing."
+    },
+    {
       "key": "POST /launch/start",
       "surface": "form",
       "route": "POST /launch/start",

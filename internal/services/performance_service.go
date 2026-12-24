@@ -11,6 +11,7 @@ import (
 	"time"
 	"unicode/utf8"
 
+	"aumkeeper/internal/config"
 	"aumkeeper/internal/domain"
 	"aumkeeper/internal/repository"
 )
@@ -112,21 +113,23 @@ func NewPerformanceService(repo repository.PerformanceRepository, staff reposito
 }
 
 // Today is the current business day as midnight UTC.
-func (s *PerformanceService) Today() time.Time {
-	t := s.now().In(s.loc)
-	return time.Date(t.Year(), t.Month(), t.Day(), 0, 0, 0, 0, time.UTC)
+func (s *PerformanceService) Today(ctx context.Context) time.Time {
+	return config.BusinessDate(s.now(), s.Location(ctx))
 }
 
-func (s *PerformanceService) tz() string { return s.loc.String() }
+func (s *PerformanceService) tz(ctx context.Context) string { return s.Location(ctx).String() }
 
-// Location is the business timezone, for showing times.
-func (s *PerformanceService) Location() *time.Location { return s.loc }
+// Location is the business's own timezone carried by ctx, or the app's when
+// it hasn't set one (#1516).
+func (s *PerformanceService) Location(ctx context.Context) *time.Location {
+	return config.BusinessLocation(ctx, s.loc)
+}
 
 // ResolvePeriod turns the period filter into dates. Unknown keys mean
 // "month". A custom range needs from and to as YYYY-MM-DD, at most about
 // five years apart; problems are returned as FieldErrors.
-func (s *PerformanceService) ResolvePeriod(key, from, to string) (Period, error) {
-	today := s.Today()
+func (s *PerformanceService) ResolvePeriod(ctx context.Context, key, from, to string) (Period, error) {
+	today := s.Today(ctx)
 	day := func(t time.Time) *time.Time { return &t }
 	switch key {
 	case "day":
@@ -320,11 +323,11 @@ func (s *PerformanceService) Dashboard(ctx context.Context, workspaceID int, p P
 	if d.AwaitingReview, err = s.repo.AwaitingReview(ctx, workspaceID); err != nil {
 		return d, err
 	}
-	today := s.Today()
-	if d.Weekly, err = s.repo.Trend(ctx, workspaceID, "week", today.AddDate(0, 0, -7*(dashboardTrendWeek-1)), today, s.tz(), 0, d.Role); err != nil {
+	today := s.Today(ctx)
+	if d.Weekly, err = s.repo.Trend(ctx, workspaceID, "week", today.AddDate(0, 0, -7*(dashboardTrendWeek-1)), today, s.tz(ctx), 0, d.Role); err != nil {
 		return d, err
 	}
-	if d.Monthly, err = s.repo.Trend(ctx, workspaceID, "month", today.AddDate(0, -(dashboardTrendMon-1), 0), today, s.tz(), 0, d.Role); err != nil {
+	if d.Monthly, err = s.repo.Trend(ctx, workspaceID, "month", today.AddDate(0, -(dashboardTrendMon-1), 0), today, s.tz(ctx), 0, d.Role); err != nil {
 		return d, err
 	}
 	return d, nil
@@ -332,17 +335,17 @@ func (s *PerformanceService) Dashboard(ctx context.Context, workspaceID int, p P
 
 // measure gathers the period's numbers for the staff that keep allows.
 func (s *PerformanceService) measure(ctx context.Context, workspaceID int, p Period, staff []domain.Staff, keep func(domain.Staff) bool) ([]StaffPerformance, error) {
-	counts, err := s.repo.TaskCounts(ctx, workspaceID, p.dates(), s.Today(), s.tz(), 0)
+	counts, err := s.repo.TaskCounts(ctx, workspaceID, p.dates(), s.Today(ctx), s.tz(ctx), 0)
 	if err != nil {
 		return nil, err
 	}
-	ratings, err := s.repo.RatingStats(ctx, workspaceID, p.dates(), s.tz(), 0)
+	ratings, err := s.repo.RatingStats(ctx, workspaceID, p.dates(), s.tz(ctx), 0)
 	if err != nil {
 		return nil, err
 	}
 	var before []domain.StaffRatingStats
 	if prev, ok := p.previous(); ok {
-		if before, err = s.repo.RatingStats(ctx, workspaceID, prev.dates(), s.tz(), 0); err != nil {
+		if before, err = s.repo.RatingStats(ctx, workspaceID, prev.dates(), s.tz(ctx), 0); err != nil {
 			return nil, err
 		}
 	}
@@ -460,11 +463,11 @@ func (s *PerformanceService) Scorecard(ctx context.Context, workspaceID, staffID
 		return Scorecard{}, err
 	}
 	sc := Scorecard{StaffPerformance: people[0], Period: p}
-	today := s.Today()
-	if sc.Weekly, err = s.repo.Trend(ctx, workspaceID, "week", today.AddDate(0, 0, -7*(dashboardTrendWeek-1)), today, s.tz(), staffID, ""); err != nil {
+	today := s.Today(ctx)
+	if sc.Weekly, err = s.repo.Trend(ctx, workspaceID, "week", today.AddDate(0, 0, -7*(dashboardTrendWeek-1)), today, s.tz(ctx), staffID, ""); err != nil {
 		return sc, err
 	}
-	if sc.Monthly, err = s.repo.Trend(ctx, workspaceID, "month", today.AddDate(0, -(dashboardTrendMon-1), 0), today, s.tz(), staffID, ""); err != nil {
+	if sc.Monthly, err = s.repo.Trend(ctx, workspaceID, "month", today.AddDate(0, -(dashboardTrendMon-1), 0), today, s.tz(ctx), staffID, ""); err != nil {
 		return sc, err
 	}
 	if sc.Reviews, err = s.repo.Reviews(ctx, workspaceID, staffID, scorecardReviews); err != nil {
@@ -627,7 +630,7 @@ func (s *PerformanceService) SubmitReview(ctx context.Context, workspaceID int, 
 		return domain.TaskReview{}, err
 	}
 	rv.WorkspaceID, rv.TaskID, rv.Kind = workspaceID, taskID, domain.ReviewKindTask
-	saved, err := s.repo.SaveReview(ctx, rv, s.tz())
+	saved, err := s.repo.SaveReview(ctx, rv, s.tz(ctx))
 	if errors.Is(err, repository.ErrNotFound) {
 		// The task changed between the check and the save.
 		return domain.TaskReview{}, ErrNotReviewable
@@ -645,7 +648,7 @@ func (s *PerformanceService) TeammateTarget(ctx context.Context, workspaceID int
 		return domain.Staff{}, nil, err
 	}
 	var existing *domain.TaskReview
-	rv, err := s.repo.TeammateRating(ctx, workspaceID, staffID, rater.ID, s.Today())
+	rv, err := s.repo.TeammateRating(ctx, workspaceID, staffID, rater.ID, s.Today(ctx))
 	switch {
 	case err == nil:
 		existing = &rv
@@ -676,7 +679,7 @@ func (s *PerformanceService) RateTeammate(ctx context.Context, workspaceID int, 
 		return domain.TaskReview{}, err
 	}
 	rv.WorkspaceID, rv.StaffID, rv.Kind = workspaceID, staffID, domain.ReviewKindTeammate
-	saved, err := s.repo.SaveTeammateRating(ctx, rv, s.Today())
+	saved, err := s.repo.SaveTeammateRating(ctx, rv, s.Today(ctx))
 	if errors.Is(err, repository.ErrNotFound) {
 		return domain.TaskReview{}, ErrStaffNotFound
 	}
@@ -719,7 +722,7 @@ func (s *PerformanceService) TeamToRate(ctx context.Context, workspaceID int, u 
 	sort.SliceStable(out.Teammates, func(i, j int) bool {
 		return strings.ToLower(fullName(out.Teammates[i])) < strings.ToLower(fullName(out.Teammates[j]))
 	})
-	since := s.Today().AddDate(0, 0, -RateableDays)
+	since := s.Today(ctx).AddDate(0, 0, -RateableDays)
 	out.Tasks, err = s.repo.RateableTasks(ctx, workspaceID, u.ID, skip, since, 30)
 	return out, err
 }
