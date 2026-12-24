@@ -125,6 +125,91 @@ func TestDollarPromptsKeepTheirWords(t *testing.T) {
 	}
 }
 
+// Which signs mean the business's currency depends on that currency: "$" is
+// never rupees and "Rs" is never dollars (#1342).
+func TestCurrencyRuleNamesTheBusinessSigns(t *testing.T) {
+	const start = `the code of the currency the amounts are shown in, by a symbol, code or name; "" when none is shown; OTHER when it is one not listed or you cannot tell which.`
+	const unless = ` unless something else, such as another code or symbol or a supplier's address in another country, shows it is not.`
+	const report = `: report the currency it shows, or OTHER when you cannot tell which.`
+	for name, c := range map[string]struct {
+		b    Business
+		want string
+	}{
+		"NPR": {nepal, start + ` "Rs", "NRs", "₨", "रु", "रू" or "rupees" means NPR` + unless + ` "$" or "¢" never means NPR` + report + ` Never convert.`},
+		"USD": {usa, start + ` "$" or "¢" means USD` + unless + ` "Rs", "NRs", "₨", "रु", "रू" or "rupees" never means USD` + report + ` Never convert.`},
+		// Not registered: it has no signs, so none may be taken for it.
+		"XYZ": {Business{Country: "XX", Currency: "XYZ"}, start + ` "Rs", "NRs", "₨", "रु", "रू", "rupees", "$" or "¢" never means XYZ` + report + ` Never convert.`},
+	} {
+		if got := c.b.currencyRule(); got != c.want {
+			t.Errorf("%s rule:\n%s\nwant\n%s", name, got, c.want)
+		}
+		for _, prompt := range []string{systemPrompt(c.b), invoicePhotoPrompt(c.b), photoPrompt(c.b)} {
+			if !strings.Contains(prompt, c.want) {
+				t.Errorf("%s prompt lacks the rule:\n%s", name, prompt)
+			}
+		}
+	}
+}
+
+// The owner's own words are checked whatever the model reports: here it
+// always says the amounts are in the business's currency (#1342).
+func TestOwnerWordsInAnotherCurrencyAsk(t *testing.T) {
+	const sale = `{"intent":"record_sale","question":"","sale":{"lines":[{"product":"Green Tea","quantity":2}],"customer":"","payment":""},
+		"invoice":{"supplier":"","lines":[]},"period":"","currency":"%"}`
+	const invoice = `{"intent":"supplier_invoice","question":"","sale":{"lines":[],"customer":"","payment":""},
+		"invoice":{"supplier":"S","lines":[{"description":"Green Tea","quantity":1,"unit_cost":50,"units_per_case":0}]},"period":"","currency":"%"}`
+	const profit = `{"intent":"gross_profit","question":"","sale":{"lines":[],"customer":"","payment":""},
+		"invoice":{"supplier":"","lines":[]},"period":"today","currency":"%"}`
+	shop := &fakeCatalog{byWorkspace: map[int][]domain.Product{shopA: {
+		{ID: 1, WorkspaceID: shopA, Name: "Green Tea", Status: domain.ProductStatusActive},
+		{ID: 2, WorkspaceID: shopA, Name: "€5 Gift Card", Status: domain.ProductStatusActive},
+		{ID: 3, WorkspaceID: shopA, Name: "Cable", SKU: "INR 40", Status: domain.ProductStatusActive},
+	}}}
+	for _, c := range []struct {
+		b      Business
+		answer string
+		cmd    Command
+		shown  string // "" when a draft is expected
+	}{
+		{nepal, sale, Command{Text: "sold 2 green teas for $50"}, "USD (US dollar)"},
+		{nepal, sale, Command{Text: "sold 2 green teas, 50 USD"}, "USD (US dollar)"},
+		{usa, sale, Command{Text: "sold 2 green teas for Rs 50"}, "NPR (Nepalese rupee)"},
+		{usa, sale, Command{Text: "sold 2 green teas for C$20"}, "CAD"},
+		{usa, sale, Command{Text: "sold 2 green teas for A$20"}, "AUD"},
+		{usa, sale, Command{Text: "2 €5 gift cards and a tea for €5"}, "EUR"},
+		{nepal, invoice, Command{InvoiceText: "Green Tea x1\r\n$50.00\r\n"}, "USD (US dollar)"},
+		{usa, invoice, Command{Text: "enter this", InvoiceText: "Green Tea 1 @ €5"}, "EUR"},
+		{usa, invoice, Command{InvoiceText: "Green Tea | qty 1 | unit cost Rs 50"}, "NPR (Nepalese rupee)"},
+
+		{nepal, sale, Command{Text: "sold 2 green teas for Rs 50"}, ""},
+		{usa, sale, Command{Text: "sold 2 green teas for $50"}, ""},
+		{usa, sale, Command{Text: "Sell 2 €5 gift cards"}, ""}, // its name in the catalog
+		{usa, sale, Command{Text: "Sell 2 inr  40"}, ""},       // its SKU
+		{usa, invoice, Command{InvoiceText: "Parle-G Rs 10 pack (case of 12) | qty 1 | unit cost $50"}, ""},
+		{nepal, invoice, Command{InvoiceText: "Green Tea x1 50"}, ""},
+		{nepal, profit, Command{Text: "did I make $50 today?"}, ""}, // no draft to keep out
+	} {
+		actor := owner
+		actor.Business = c.b
+		rt := router(&fakeModel{answer: strings.Replace(c.answer, "%", c.b.Currency, 1)}, shop)
+		for _, got := range []Result{rt.Route(context.Background(), actor, c.cmd), rt.RouteProposal(context.Background(), actor, c.cmd)} {
+			asked := got.Kind == KindClarify && got.Sale == nil && got.Invoice == nil && got.Call == nil &&
+				strings.Contains(got.Message, " is in "+c.shown+", but your business works in "+c.b.Currency)
+			if asked != (c.shown != "") || (c.shown == "" && got.Kind == KindError) {
+				t.Errorf("%s: %+v: %+v", c.b.Currency, c.cmd, got)
+			}
+		}
+	}
+
+	// A catalog that cannot be read does not let the draft through.
+	actor := owner
+	actor.Business = usa
+	rt := router(&fakeModel{answer: strings.Replace(sale, "%", "USD", 1)}, &fakeCatalog{err: errors.New("down")})
+	if got := rt.Route(context.Background(), actor, Command{Text: "tea for €5"}); got.Kind != KindError || !got.Retry {
+		t.Errorf("%+v", got)
+	}
+}
+
 func TestForeignCurrency(t *testing.T) {
 	for _, c := range []struct {
 		b        Business
@@ -134,9 +219,9 @@ func TestForeignCurrency(t *testing.T) {
 	}{
 		{nepal, "", "50.00", ""}, {nepal, "NPR", "50", ""}, {nepal, "npr", "Rs. 50", ""}, {nepal, "Rs", "₨50", ""},
 		{nepal, "USD", "50", "USD"}, {nepal, "", "$6.50", "USD"}, {nepal, "", "USD 6.50", "USD"},
-		{nepal, "OTHER", "50", "OTHER"}, {nepal, "INR", "50", "INR"}, {nepal, "", "₹50", "OTHER"},
+		{nepal, "OTHER", "50", "OTHER"}, {nepal, "INR", "50", "INR"}, {nepal, "", "₹50", "INR"}, {nepal, "$", "50", "USD"}, {nepal, "Rs", "50", ""},
 		{usa, "", "$6.50", ""}, {usa, "USD", "6.50", ""}, {usa, "$", "6.50", ""}, {Business{}, "USD", "$6.50", ""},
-		{usa, "NPR", "50", "NPR"}, {usa, "", "Rs 50", "NPR"}, {usa, "", "€5", "OTHER"},
+		{usa, "NPR", "50", "NPR"}, {usa, "", "Rs 50", "NPR"}, {usa, "", "€5", "EUR"}, {usa, "", "C$20", "CAD"}, {usa, "", "A$20", "AUD"}, {usa, "USD", "$20 CAD", "CAD"}, {usa, "", "₿5", "OTHER"},
 		{usa, "", "12,5O", ""}, {usa, "", "abc", ""}, // unreadable, not foreign
 		{Business{Country: "XX", Currency: "XYZ"}, "XYZ", "5", ""}, {Business{Country: "XX", Currency: "XYZ"}, "USD", "5", "USD"},
 	} {

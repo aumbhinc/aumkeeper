@@ -123,6 +123,12 @@ func (rt *Router) Route(ctx context.Context, actor Actor, cmd Command) Result {
 		return Result{Kind: KindError, Message: msgGarbled, Retry: true}
 	}
 
+	if a.Intent == IntentSale || (a.Intent == IntentSupplierInvoice && actor.seesCost()) {
+		if ask := rt.foreignWords(ctx, actor, a.Intent, cmd); ask != nil {
+			return *ask
+		}
+	}
+
 	switch a.Intent {
 	case IntentClarify:
 		q := cleanText(a.Question, 300)
@@ -157,6 +163,26 @@ func (rt *Router) Route(ctx context.Context, actor Actor, cmd Command) Result {
 	}
 	// decodeAnswer only lets known intents through.
 	return Result{Kind: KindError, Message: msgGarbled, Retry: true}
+}
+
+// foreignWords is the question to ask when the command or the pasted invoice
+// shows an amount in another currency, whatever the model answered.
+func (rt *Router) foreignWords(ctx context.Context, actor Actor, intent Intent, cmd Command) *Result {
+	shown, err := actor.Business.foreignText(cmd, func() ([]domain.Product, error) {
+		return rt.Catalog.ListProducts(ctx, actor.WorkspaceID)
+	})
+	if err != nil {
+		log.Printf("⚠️ assistant: list products (workspace %d): %v", actor.WorkspaceID, err)
+		return &Result{Kind: KindError, Message: msgUnavailable, Retry: true}
+	}
+	if shown == "" {
+		return nil
+	}
+	what := "That sale"
+	if intent == IntentSupplierInvoice {
+		what = "This invoice"
+	}
+	return &Result{Kind: KindClarify, Message: actor.Business.foreignQuestion(what, shown)}
 }
 
 func (rt *Router) now() time.Time {

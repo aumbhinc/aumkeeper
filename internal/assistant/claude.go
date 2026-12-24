@@ -97,7 +97,7 @@ func (c *Claude) Interpret(ctx context.Context, in Input) (json.RawMessage, erro
 
 // systemPrompt says how to answer, in b's currency.
 func systemPrompt(b Business) string {
-	return fmt.Sprintf(commandPrompt, b.amounts()) + currencyRule + "\n\n" + b.Prompt()
+	return fmt.Sprintf(commandPrompt, b.amounts()) + b.currencyRule() + "\n\n" + b.Prompt()
 }
 
 const commandPrompt = `You turn one command from a small shop's owner or staff into JSON for the shop's bookkeeping app. You only interpret; you never record anything, and the app asks a person to approve every change.

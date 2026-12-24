@@ -149,8 +149,8 @@ func strictJSON(input json.RawMessage, v any) error {
 
 // CheckPhotoFields reports whether fields is what ProductPhoto could have
 // returned: only known keys, each already trimmed and within its limit,
-// prices and barcodes well formed, a currency only with a price and a
-// question only without one. The product_photo tool uses it to
+// prices and barcodes well formed, a currency only with a price, and a
+// question (with the currency it is about) only without one. The product_photo tool uses it to
 // verify a draft.
 func CheckPhotoFields(fields map[string]string) error {
 	raw, err := json.Marshal(fields)
@@ -166,6 +166,9 @@ func CheckPhotoFields(fields map[string]string) error {
 	}
 	if q := fields[photoQuestion]; q != "" && clean["price"] == "" {
 		clean[photoQuestion] = q
+		if shown := fields[photoShown]; shown != "" {
+			clean[photoShown] = shown
+		}
 	}
 	if len(clean) != len(fields) {
 		return errors.New("assistant: product draft has fields that are unknown or not valid")

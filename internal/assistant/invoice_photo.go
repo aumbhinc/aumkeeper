@@ -70,7 +70,7 @@ var (
 
 // invoicePhotoPrompt is the prompt for a business's own currency.
 func invoicePhotoPrompt(b Business) string {
-	return fmt.Sprintf(invoicePhotoRules, b.amounts()) + currencyRule + "\n\n" + b.Prompt()
+	return fmt.Sprintf(invoicePhotoRules, b.amounts()) + b.currencyRule() + "\n\n" + b.Prompt()
 }
 
 const invoicePhotoRules = `You read one photo of a supplier invoice or delivery note for a small shop's bookkeeping app. You only read; a person checks and corrects everything before anything is recorded.
