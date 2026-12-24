@@ -3,7 +3,6 @@ package handlers
 import (
 	"context"
 	"errors"
-	"fmt"
 	"log"
 	"net/http"
 	netmail "net/mail"
@@ -12,6 +11,7 @@ import (
 	"time"
 	"unicode/utf8"
 
+	"aumkeeper/internal/currency"
 	"aumkeeper/internal/domain"
 	"aumkeeper/internal/mail"
 	"aumkeeper/internal/repository"
@@ -185,7 +185,7 @@ func NewGuestSubmitHandler(db guestSubmitDB, key []byte, enabled bool, mailer ma
 		case errors.Is(err, repository.ErrPickupAddressRequired):
 			renderShopMessage(w, http.StatusConflict, "Pickup unavailable", "The store is not taking pickup orders right now. Your cart is saved.", "/shop/"+store.Slug+"/cart", "Back to your cart")
 		case errors.Is(err, repository.ErrQuoteChanged):
-			again(http.StatusConflict, nil, "A price or the sales tax changed since you opened checkout. Your total was "+formatCents(q.Total)+". Review the new total below and place your order again.")
+			again(http.StatusConflict, nil, "A price or the sales tax changed since you opened checkout. Your total was "+currency.For(store.Currency).Plain(q.Total)+". Review the new total below and place your order again.")
 		case errors.Is(err, repository.ErrStoreOrderLimit):
 			w.Header().Set("Retry-After", "3600")
 			renderShopMessage(w, http.StatusTooManyRequests, "This store can't take more online orders right now", "It has received a lot of orders in the last hour. No order was placed. Try again later, or contact the store. "+store.ContactEmail, "/shop/"+store.Slug, "Back to the store")
@@ -240,11 +240,6 @@ func contactProblems(f checkoutForm) []checkoutFieldError {
 		out = append(out, checkoutFieldError{"note", "Keep your note for the store to one line of up to 200 characters."})
 	}
 	return out
-}
-
-// formatCents writes cents as dollars, "$12.50".
-func formatCents(c int64) string {
-	return fmt.Sprintf("$%d.%02d", c/100, c%100)
 }
 
 func renderOrderPlaced(w http.ResponseWriter, status int, view orderPlacedView) {
