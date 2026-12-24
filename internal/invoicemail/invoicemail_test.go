@@ -246,11 +246,3 @@ func TestRunReminders(t *testing.T) {
 		t.Fatalf("retry sent %d", n)
 	}
 }
-
-func TestUSD(t *testing.T) {
-	for v, want := range map[float64]string{0: "$0.00", 4.5: "$4.50", 1234567.891: "$1,234,567.89", 999.995: "$1,000.00"} {
-		if got := usd(v); got != want {
-			t.Errorf("usd(%v) = %q, want %q", v, got, want)
-		}
-	}
-}

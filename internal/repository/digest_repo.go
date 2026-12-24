@@ -6,6 +6,7 @@ import (
 	"strings"
 	"time"
 
+	"aumkeeper/internal/currency"
 	"aumkeeper/internal/digest"
 )
 
@@ -21,7 +22,7 @@ var _ digest.Store = (*DigestStore)(nil)
 // retried, or a trial that hasn't ended) with something to act on today.
 func (s *DigestStore) Due(ctx context.Context, today time.Time) ([]digest.Workspace, error) {
 	rows, err := s.repos.DB.Query(ctx, `
-		SELECT w.id, w.name
+		SELECT w.id, w.name, w.currency
 		FROM workspaces w JOIN subscriptions sub ON sub.workspace_id = w.id
 		WHERE sub.status IN ('active', 'past_due')
 		   OR (sub.status = 'trialing' AND sub.trial_ends_at > NOW())
@@ -32,7 +33,7 @@ func (s *DigestStore) Due(ctx context.Context, today time.Time) ([]digest.Worksp
 	var spaces []digest.Workspace
 	for rows.Next() {
 		var w digest.Workspace
-		if err := rows.Scan(&w.ID, &w.Business); err != nil {
+		if err := rows.Scan(&w.ID, &w.Business, &w.Currency); err != nil {
 			rows.Close()
 			return nil, fmt.Errorf("digest workspaces: %w", err)
 		}
@@ -132,6 +133,7 @@ func (s *DigestStore) fill(ctx context.Context, w *digest.Workspace, day string,
 		return fmt.Errorf("digest invoices: %w", err)
 	}
 	defer rows.Close()
+	money := currency.For(w.Currency).Format
 	var total float64
 	for rows.Next() {
 		var number int
@@ -148,14 +150,14 @@ func (s *DigestStore) fill(ctx context.Context, w *digest.Workspace, day string,
 		}
 		w.Invoices.Items = append(w.Invoices.Items, digest.Item{
 			Title:  fmt.Sprintf("INV-%04d · %s", number, customer),
-			Detail: fmt.Sprintf("%s · %d %s late", digest.USD(balance), late, days),
+			Detail: fmt.Sprintf("%s · %d %s late", money(balance), late, days),
 		})
 	}
 	if err := rows.Err(); err != nil {
 		return fmt.Errorf("digest invoices: %w", err)
 	}
 	if w.Invoices.Count > 0 {
-		w.Invoices.Total = digest.USD(total) + " overdue"
+		w.Invoices.Total = money(total) + " overdue"
 	}
 	return nil
 }
