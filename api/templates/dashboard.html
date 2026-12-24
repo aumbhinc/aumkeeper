@@ -681,7 +681,7 @@ a.row:active{background:var(--fill)}
       <div class="card-head"><h2 id="decision-center">Owner decisions</h2></div>
       {{ if $d.DecisionFailed }}<p role="alert">Some decisions could not be loaded.</p>{{ end }}
       {{ if $d.PendingDecisions }}
-      <p class="note">Record which exceptions to follow up on.</p>
+      <p class="note">Record which exceptions to follow up on. Once you decide, we won't ask about the same thing again for 7 days (1 day for long-open shifts) unless it changes.</p>
       {{ range $d.PendingDecisions }}
       <article class="decision">
         <strong>{{ if .URL }}<a href="{{ .URL }}">{{ .Title }}</a>{{ else }}{{ .Title }}{{ end }}</strong><p class="note">{{ .Summary }}</p>

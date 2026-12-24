@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"slices"
+	"strings"
 	"time"
 
 	"aumkeeper/internal/domain"
@@ -22,6 +23,35 @@ func NewOwnerDecisionRepository(r *Repositories) *OwnerDecisionRepository {
 
 var ErrStaleOwnerDecision = errors.New("recommendation is no longer current")
 
+// ownerDecisionQuietHours is how long the same facts stay unasked after the
+// owner approves ("I'll handle it") or rejects them. A shift open 12+ hours is
+// a payroll risk, and its summary only counts shifts, so tomorrow's "1 shift"
+// may be a different one: it goes quiet for a day, everything else for a week.
+func ownerDecisionQuietHours(kind string) int {
+	if kind == "workforce-shifts" {
+		return 24
+	}
+	return 7 * 24
+}
+
+// recentlyDecided reports whether this workspace's owner decided the same kind
+// and summary digest (the end of the ID) within the quiet period. The period
+// runs from the decision, so it holds across midnight; decided_at and the
+// cutoff both come from the database clock.
+func recentlyDecided(ctx context.Context, tx pgx.Tx, ws int, d domain.OwnerDecision) (bool, error) {
+	digest := d.ID[strings.LastIndexByte(d.ID, '-'):]
+	var decided bool
+	err := tx.QueryRow(ctx, `
+		SELECT EXISTS (
+			SELECT 1 FROM owner_decision_audit a
+			JOIN owner_decisions o ON o.workspace_id = a.workspace_id AND o.id = a.decision_id
+			WHERE a.workspace_id = $1 AND o.kind = $2 AND right(o.id, length($3)) = $3
+			  AND a.decided_at > transaction_timestamp() - make_interval(hours => $4)
+		)
+	`, ws, d.Kind, digest, ownerDecisionQuietHours(d.Kind)).Scan(&decided)
+	return decided, err
+}
+
 // Refresh publishes and expires recommendations in the same transaction as
 // the source snapshot. A failed read leaves the last successful snapshot intact.
 func (r *OwnerDecisionRepository) Refresh(ctx context.Context, ws int) error {
@@ -32,6 +62,14 @@ func (r *OwnerDecisionRepository) Refresh(ctx context.Context, ws int) error {
 		}
 		active := make([]string, 0, len(recommendations))
 		for _, d := range recommendations {
+			quiet, err := recentlyDecided(ctx, tx, ws, d)
+			if err != nil {
+				return err
+			}
+			if quiet {
+				// Left out of active, so a pending copy of it expires below.
+				continue
+			}
 			active = append(active, d.ID)
 			if _, err := tx.Exec(ctx, `
 				INSERT INTO owner_decisions (workspace_id, id, kind, summary, expires_at)
@@ -108,8 +146,8 @@ func (r *OwnerDecisionRepository) Decide(ctx context.Context, ws, actor int, id,
 		if _, err := tx.Exec(ctx, `
 			INSERT INTO owner_decision_audit
 			(workspace_id, decision_id, actor_id, from_status, to_status, reason, decided_at)
-			VALUES ($1, $2, $3, $4, $5, $6, $7)
-		`, audit.WorkspaceID, audit.DecisionID, audit.ActorID, audit.From, audit.To, audit.Reason, audit.At); err != nil {
+			VALUES ($1, $2, $3, $4, $5, $6, clock_timestamp())
+		`, audit.WorkspaceID, audit.DecisionID, audit.ActorID, audit.From, audit.To, audit.Reason); err != nil {
 			return err
 		}
 		return nil
