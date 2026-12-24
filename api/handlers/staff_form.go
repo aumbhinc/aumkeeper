@@ -316,7 +316,13 @@ func frequencyOptions() []render.Option {
 	return out
 }
 
+// formDataFrom fills the edit form from a saved record. A pay frequency
+// stored with no wage was never chosen: older releases saved "monthly" for
+// everyone. It is left blank, so whoever enters the wage has to choose it.
 func formDataFrom(staff domain.Staff) render.FormData {
+	if staff.Wage == 0 {
+		staff.PaymentFrequency = ""
+	}
 	return render.FormData{
 		FirstName:        staff.FirstName,
 		MiddleName:       staff.MiddleName,

@@ -175,6 +175,42 @@ func TestStaffRequestKey(t *testing.T) {
 	}
 }
 
+// Control characters, broken UTF-8 and direction overrides are refused with
+// a message on the field; Postgres would fail on the first two.
+func TestStaffHiddenCharacters(t *testing.T) {
+	fields := map[string]func(*domain.Staff, string){
+		"firstName":  func(s *domain.Staff, v string) { s.FirstName = v },
+		"middleName": func(s *domain.Staff, v string) { s.MiddleName = v },
+		"lastName":   func(s *domain.Staff, v string) { s.LastName = v },
+		"role":       func(s *domain.Staff, v string) { s.Role = v },
+		"email":      func(s *domain.Staff, v string) { s.Email = v + "@example.com" },
+		"street":     func(s *domain.Staff, v string) { s.Street = v },
+		"city":       func(s *domain.Staff, v string) { s.City = v },
+		"comments":   func(s *domain.Staff, v string) { s.Comments = v },
+	}
+	for field, set := range fields {
+		for _, bad := range []string{"a\x00b", "a\x07b", "a\xffb", "a\uFFFDb", "a\u202eb", "a\u2067b"} {
+			s := valid()
+			set(&s, bad)
+			repo := &fakeRepo{}
+			_, err := NewStaffService(repo).CreateStaff(context.Background(), s)
+			var errs StaffErrors
+			if !errors.As(err, &errs) || !strings.Contains(errs[field], "hidden characters") || len(repo.created) != 0 {
+				t.Errorf("%s %q: %v", field, bad, err)
+			}
+			if _, err := NewStaffService(repo).UpdateStaff(context.Background(), s); !errors.As(err, &errs) || len(repo.updated) != 0 {
+				t.Errorf("update %s %q: %v", field, bad, err)
+			}
+		}
+	}
+	// Ordinary names in any script, and notes of several lines, are fine.
+	s := valid()
+	s.FirstName, s.LastName, s.Comments = "José", "سارة", "Nights only.\r\n\tHas a key."
+	if _, err := NewStaffService(&fakeRepo{}).CreateStaff(context.Background(), s); err != nil {
+		t.Errorf("ordinary text refused: %v", err)
+	}
+}
+
 func TestCreateStaffDuplicateEmail(t *testing.T) {
 	_, err := NewStaffService(&fakeRepo{err: repository.ErrDuplicate}).CreateStaff(context.Background(), valid())
 	var errs StaffErrors
