@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"math"
+	"math/rand/v2"
 	"slices"
 	"sort"
 	"strconv"
@@ -330,15 +331,11 @@ type ProductEdit struct {
 	ReorderLevel                                          int
 }
 
-// UpdateProduct saves changes to a product loaded at version (its
-// UpdatedAt). Only owners and admins (canPrice) may change prices, cost
-// or status: ErrPricesLocked. ErrEditConflict when someone else saved it
-// first; ProductErrors for bad fields; *CodeTakenError.
-func (s *ProductService) UpdateProduct(ctx context.Context, workspaceID, id int, e ProductEdit, version time.Time, by domain.User, canPrice bool) (domain.Product, error) {
-	old, err := s.GetProduct(ctx, workspaceID, id)
-	if err != nil {
-		return domain.Product{}, err
-	}
+// PrepareEdit applies e to old: the normalized, validated product and the
+// history lines for what changed. It saves nothing and checks no
+// permission, for a caller that writes inside its own transaction.
+// ProductErrors for bad fields.
+func PrepareEdit(old domain.Product, e ProductEdit) (domain.Product, []string, error) {
 	p := old
 	if e.Master != nil {
 		p.ProductMaster = *e.Master
@@ -350,7 +347,23 @@ func (s *ProductService) UpdateProduct(ctx context.Context, workspaceID, id int,
 		p.SKU = old.SKU
 	}
 	if errs := validateProduct(p); errs != nil {
-		return domain.Product{}, errs
+		return domain.Product{}, nil, errs
+	}
+	return p, productChanges(old, p), nil
+}
+
+// UpdateProduct saves changes to a product loaded at version (its
+// UpdatedAt). Only owners and admins (canPrice) may change prices, cost
+// or status: ErrPricesLocked. ErrEditConflict when someone else saved it
+// first; ProductErrors for bad fields; *CodeTakenError.
+func (s *ProductService) UpdateProduct(ctx context.Context, workspaceID, id int, e ProductEdit, version time.Time, by domain.User, canPrice bool) (domain.Product, error) {
+	old, err := s.GetProduct(ctx, workspaceID, id)
+	if err != nil {
+		return domain.Product{}, err
+	}
+	p, changes, err := PrepareEdit(old, e)
+	if err != nil {
+		return domain.Product{}, err
 	}
 	if !canPrice {
 		changed := domain.Cents(p.Price) != domain.Cents(old.Price) || domain.Cents(p.Cost) != domain.Cents(old.Cost) ||
@@ -359,7 +372,6 @@ func (s *ProductService) UpdateProduct(ctx context.Context, workspaceID, id int,
 			return domain.Product{}, ErrPricesLocked
 		}
 	}
-	changes := productChanges(old, p)
 	if len(changes) == 0 {
 		return old, nil
 	}
@@ -602,6 +614,10 @@ type StockChange struct {
 	Reason   string
 	Quantity int
 	Note     string
+	// Key is the form's one-time key, so that a repeated submit adds or
+	// removes Quantity once; "" means none. A count or correction sets the
+	// total, so repeating it changes nothing and the key is not used.
+	Key string
 }
 
 // AdjustStock records a stock change (anyone on the team). A count sets
@@ -633,10 +649,13 @@ func (s *ProductService) AdjustStock(ctx context.Context, workspaceID, productID
 	}
 	var m domain.StockMovement
 	var err error
-	if sign == 0 {
+	switch {
+	case sign == 0:
 		total := c.Quantity
 		m, err = s.repo.AdjustStock(ctx, workspaceID, productID, 0, &total, c.Reason, note, by)
-	} else {
+	case c.Key != "":
+		m, err = s.repo.AdjustStockOnce(ctx, workspaceID, productID, sign*c.Quantity, c.Key, c.Reason, note, by)
+	default:
 		m, err = s.repo.AdjustStock(ctx, workspaceID, productID, sign*c.Quantity, nil, c.Reason, note, by)
 	}
 	var below *repository.ErrStockBelowZero
@@ -695,5 +714,5 @@ func invalidAmount(v float64) bool {
 
 // Simple generator, same approach as generateEmployeeCode.
 func generateSKU() string {
-	return fmt.Sprintf("SKU-%d", time.Now().UnixNano())
+	return shortSKU(rand.Uint64())
 }

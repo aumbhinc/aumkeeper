@@ -1,0 +1,111 @@
+<!doctype html>
+<html lang="en" class="dark-ready">
+<head>
+    {{ template "commerce_head" }}
+    <meta name="robots" content="noindex">
+    <title>Take a product photo · AumKeeper</title>
+    <style>
+    .go-steps{display:flex;gap:6px;margin:0 0 12px}
+    .go-steps span{flex:1;height:4px;border-radius:2px;background:var(--field-border)}
+    .go-steps span.on{background:var(--action)}
+    .go-camera{display:flex;flex-direction:column;align-items:center;justify-content:center;gap:10px;min-height:220px;border:2px dashed var(--field-border);border-radius:16px;font-size:18px;font-weight:600;cursor:pointer;text-align:center;padding:20px}
+    .go-camera svg{width:56px;height:56px}
+    .go-camera:focus-within{outline:3px solid var(--focus);outline-offset:2px}
+    .go-busy{display:none;text-align:center;font-weight:600}
+    form.is-busy .go-camera,form.is-busy .go-send{display:none}
+    form.is-busy .go-busy{display:block}
+    </style>
+</head>
+<body>
+<main class="commerce-page commerce-narrow">
+    <div class="go-steps" aria-hidden="true"><span class="on"></span><span class="on"></span><span></span></div>
+    <header class="commerce-heading">
+        <div>
+            <p class="commerce-muted">Step 2 of 3 · {{ .BusinessName }}</p>
+            <h1>Snap one thing you sell</h1>
+            <p>Aum writes the name, description and category for you. You check it on the next screen.</p>
+        </div>
+    </header>
+
+    {{ with .Error }}<p class="commerce-notice commerce-error" role="alert">{{ . }}</p>{{ end }}
+
+    <form method="post" action="/start/photo" enctype="multipart/form-data" class="commerce-card commerce-stack" data-go-photo>
+        <input type="hidden" name="key" value="{{ .FormKey }}">
+        <label class="go-camera">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><path d="M4 8h3l2-3h6l2 3h3v11H4z"/><circle cx="12" cy="13" r="3.5"/></svg>
+            <span>Tap to take a photo</span>
+            <span class="commerce-muted">or choose one from your phone</span>
+            <input class="commerce-sr-only" type="file" name="image" accept="image/*" capture="environment" required>
+        </label>
+        <p class="go-busy" role="status" aria-live="polite">Aum is reading your photo…</p>
+        <div class="commerce-actions go-send">
+            <button class="commerce-button">Use this photo</button>
+        </div>
+    </form>
+    <p class="commerce-muted"><a class="commerce-link" href="/dashboard?welcome=1">Skip for now</a> · you can add products any time.</p>
+</main>
+<script>
+(function () {
+    var form = document.querySelector("[data-go-photo]");
+    if (!form) return;
+    var input = form.querySelector("input[type=file]");
+    var MAX_SIDE = 2000, SMALL = 1.5 * 1024 * 1024, WAIT_MS = 10000;
+    var TYPES = ["image/jpeg", "image/png", "image/gif", "image/webp"];
+    // Shrink the photo before it is sent, as Add product does
+    // (partials/image_upload.html): the server refuses pictures over 5 MB or
+    // 8000 pixels, and a phone camera can take larger ones.
+    // Resolves to null when the photo should be sent as it is.
+    var shrink = function (file) {
+        return new Promise(function (resolve) {
+            if (file.type === "image/gif") return resolve(null);
+            var url = URL.createObjectURL(file), img = new Image();
+            var done = function (out) { URL.revokeObjectURL(url); resolve(out); };
+            setTimeout(function () { resolve(null); }, WAIT_MS);
+            img.onerror = function () { done(null); };
+            img.onload = function () {
+                try {
+                    var w = img.naturalWidth, h = img.naturalHeight;
+                    var scale = Math.min(1, MAX_SIDE / Math.max(w, h));
+                    if (scale === 1 && TYPES.indexOf(file.type) >= 0 && file.size <= SMALL) return done(null);
+                    var c = document.createElement("canvas");
+                    c.width = Math.max(1, Math.round(w * scale));
+                    c.height = Math.max(1, Math.round(h * scale));
+                    var ctx = c.getContext("2d");
+                    ctx.fillStyle = "#fff";
+                    ctx.fillRect(0, 0, c.width, c.height);
+                    ctx.drawImage(img, 0, 0, c.width, c.height);
+                    c.toBlob(function (blob) {
+                        done(blob ? new File([blob], "photo.jpg", { type: "image/jpeg" }) : null);
+                    }, "image/jpeg", 0.85);
+                } catch (e) { done(null); }
+            };
+            img.src = url;
+        });
+    };
+    var sending = false;
+    var send = function () {
+        if (sending || !input.files || !input.files.length) return;
+        sending = true;
+        form.classList.add("is-busy");
+        shrink(input.files[0]).then(function (small) {
+            if (small) {
+                try {
+                    var dt = new DataTransfer();
+                    dt.items.add(small);
+                    input.files = dt.files;
+                } catch (e) { /* very old browser: send the original */ }
+            }
+            form.submit();
+        });
+    };
+    // Taking the picture is the last tap: send it right away.
+    input.addEventListener("change", send);
+    form.addEventListener("submit", function (e) { e.preventDefault(); send(); });
+    // Coming back with the Back button can show the page as it was left.
+    window.addEventListener("pageshow", function (e) {
+        if (e.persisted) { sending = false; form.classList.remove("is-busy"); }
+    });
+})();
+</script>
+</body>
+</html>

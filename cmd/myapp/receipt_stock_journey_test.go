@@ -102,7 +102,7 @@ func TestPopulatedWorkspaceCounterSale(t *testing.T) {
 	before := stockOf()
 
 	dashboard := owner.page("/dashboard")
-	for _, bad := range []string{`aria-labelledby="first-sale"`, "Add your first product", "Make your first sale"} {
+	for _, bad := range []string{`aria-labelledby="first-sale"`, "Add your first product", "Record your first sale"} {
 		if strings.Contains(dashboard, bad) {
 			t.Fatalf("a workspace with products and orders still shows the first-sale card (%q)", bad)
 		}

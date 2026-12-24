@@ -20,6 +20,7 @@ import (
 	"strings"
 
 	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/pgconn"
 )
 
 // GoOnlineResult is what Go Online did.
@@ -95,6 +96,8 @@ var ErrNoFreeStoreAddress = errors.New("no free web address for this store")
 // online price, else its shop price, for pickup; with neither, as a quote
 // item at price 0 ("Price on request").
 // Products already chosen for the store are left as the owner set them.
+// Age-restricted products stay offline (#1164): publishing one would break
+// products_age_restricted_offline and refuse the whole Go Online.
 // An unclaimed prospect workspace is refused by the database (23514).
 func GoOnline(ctx context.Context, db txBeginner, workspaceID int) (GoOnlineResult, error) {
 	var res GoOnlineResult
@@ -111,31 +114,8 @@ func GoOnline(ctx context.Context, db txBeginner, workspaceID int) (GoOnlineResu
 	if err := tx.QueryRow(ctx, `SELECT name FROM workspaces WHERE id=$1 FOR UPDATE`, workspaceID).Scan(&name); err != nil {
 		return res, err
 	}
-	err = tx.QueryRow(ctx, `SELECT slug FROM storefronts WHERE workspace_id=$1 FOR UPDATE`, workspaceID).Scan(&res.Slug)
-	if errors.Is(err, pgx.ErrNoRows) {
-		name = strings.TrimSpace(name)
-		if r := []rune(name); len(r) > 120 {
-			name = string(r[:120])
-		}
-		for _, slug := range slugCandidates(SlugFromName(name), workspaceID) {
-			// ON CONFLICT DO NOTHING covers a taken address without
-			// aborting the transaction; the workspace row lock above
-			// stops a second Go Online for this workspace racing it.
-			tag, err := tx.Exec(ctx, `
-				INSERT INTO storefronts (workspace_id, slug, display_name, enabled)
-				VALUES ($1,$2,$3,FALSE) ON CONFLICT DO NOTHING`, workspaceID, slug, name)
-			if err != nil {
-				return res, err
-			}
-			if tag.RowsAffected() == 1 {
-				res.Slug, res.Created = slug, true
-				break
-			}
-		}
-		if res.Slug == "" {
-			return res, ErrNoFreeStoreAddress
-		}
-	} else if err != nil {
+	res.Slug, res.Created, err = ensureStorefront(ctx, tx, workspaceID, name)
+	if err != nil {
 		return res, err
 	}
 
@@ -150,7 +130,8 @@ func GoOnline(ctx context.Context, db txBeginner, workspaceID int) (GoOnlineResu
 			online_pickup=(COALESCE(NULLIF(online_price,0), NULLIF(price,0)) IS NOT NULL),
 			online_inquiry=(COALESCE(NULLIF(online_price,0), NULLIF(price,0)) IS NULL),
 			updated_at=now()
-			WHERE workspace_id=$1 AND status='active' AND NOT online_published`, workspaceID)
+			WHERE workspace_id=$1 AND status='active' AND NOT online_published
+			AND min_age IS NULL`, workspaceID)
 		if err != nil {
 			return res, err
 		}
@@ -160,6 +141,47 @@ func GoOnline(ctx context.Context, db txBeginner, workspaceID int) (GoOnlineResu
 		return res, err
 	}
 	return res, tx.Commit(ctx)
+}
+
+// ensureStorefront returns the workspace's store address, creating the
+// store, still hidden, from the business name when there is none. It runs
+// inside the caller's transaction, which must hold the workspace's row lock.
+func ensureStorefront(ctx context.Context, tx pgx.Tx, workspaceID int, name string) (slug string, created bool, err error) {
+	err = tx.QueryRow(ctx, `SELECT slug FROM storefronts WHERE workspace_id=$1 FOR UPDATE`, workspaceID).Scan(&slug)
+	if err == nil {
+		return slug, false, nil
+	}
+	if !errors.Is(err, pgx.ErrNoRows) {
+		return "", false, err
+	}
+	name = strings.TrimSpace(name)
+	if r := []rune(name); len(r) > 120 {
+		name = string(r[:120])
+	}
+	for _, candidate := range slugCandidates(SlugFromName(name), workspaceID) {
+		// ON CONFLICT handles current addresses. A retired address
+		// collides in the AFTER trigger instead (migration 000049).
+		// Use a savepoint so that error only rolls back this attempt.
+		var tag pgconn.CommandTag
+		err := pgx.BeginFunc(ctx, tx, func(attempt pgx.Tx) error {
+			var insertErr error
+			tag, insertErr = attempt.Exec(ctx, `
+				INSERT INTO storefronts (workspace_id, slug, display_name, enabled)
+				VALUES ($1,$2,$3,FALSE) ON CONFLICT DO NOTHING`, workspaceID, candidate, name)
+			return insertErr
+		})
+		if err != nil {
+			var pgErr *pgconn.PgError
+			if errors.As(err, &pgErr) && pgErr.Code == "23505" && pgErr.ConstraintName == "storefront_slug_claims_pkey" {
+				continue
+			}
+			return "", false, err
+		}
+		if tag.RowsAffected() == 1 {
+			return candidate, true, nil
+		}
+	}
+	return "", false, ErrNoFreeStoreAddress
 }
 
 // PublicProductByID is one product of an enabled store, for its own page
@@ -175,6 +197,7 @@ func PublicProductByID(ctx context.Context, db CommerceDB, store Storefront, pro
 		LEFT JOIN product_images i ON i.product_id=p.id AND i.workspace_id=p.workspace_id
 		WHERE s.slug=$1 AND s.workspace_id=$2 AND s.enabled AND p.id=$3
 		AND p.online_published AND p.status='active' AND p.online_price IS NOT NULL
+		AND p.min_age IS NULL
 	`, store.Slug, store.WorkspaceID, productID).Scan(&p.ID, &p.Name, &p.Description, &p.Category, &p.PriceCents,
 		&p.Pickup, &p.Delivery, &p.Shipping, &p.Inquiry, &p.PhotoVersion, &p.Variant, &p.InStock)
 	return p, err
@@ -186,6 +209,7 @@ func StoreProductLinks(ctx context.Context, db CommerceDB, workspaceID int) ([]P
 	rows, err := db.Query(ctx, `
 		SELECT id,name,variant FROM products
 		WHERE workspace_id=$1 AND online_published AND status='active' AND online_price IS NOT NULL
+		AND min_age IS NULL
 		ORDER BY id LIMIT 50`, workspaceID)
 	if err != nil {
 		return nil, err

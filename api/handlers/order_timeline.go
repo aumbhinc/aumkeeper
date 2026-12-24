@@ -1,6 +1,7 @@
 package handlers
 
 import (
+	"aumkeeper/internal/currency"
 	"errors"
 	"log"
 	"net/http"
@@ -43,7 +44,13 @@ func (h *OrderTimelineHandler) find(w http.ResponseWriter, r *http.Request) {
 	v := &data.OrderFind
 	q := r.URL.Query()
 	v.Query = strings.TrimSpace(q.Get("q"))
-	v.Status, v.Channel = q.Get("status"), q.Get("channel")
+	v.Status, v.Channel, v.Service = q.Get("status"), q.Get("channel"), q.Get("service")
+	// A service the page does not offer is not applied: say so, and search
+	// on whatever else was asked for (#1156).
+	if !domain.ValidOrderService(v.Service) {
+		v.Notice = "That service isn't one we know, so it was not applied. Choose Any service, Dine-in or Takeaway."
+		v.Service = ""
+	}
 	if h.Service == nil {
 		v.Unavailable = true
 		h.Renderer.OK(w, "order_find", data)
@@ -55,12 +62,12 @@ func (h *OrderTimelineHandler) find(w http.ResponseWriter, r *http.Request) {
 		h.Renderer.OK(w, "order_find", data)
 		return
 	}
-	v.Searched = v.Query != "" || v.Status != "" || v.Channel != ""
+	v.Searched = v.Query != "" || v.Status != "" || v.Channel != "" || v.Service != ""
 	if !v.Searched {
 		h.Renderer.OK(w, "order_find", data)
 		return
 	}
-	orders, err := h.Service.Find(r.Context(), acct.Workspace.ID, v.Query, v.Status, v.Channel)
+	orders, err := h.Service.Find(r.Context(), acct.Workspace.ID, v.Query, v.Status, v.Channel, v.Service)
 	if err != nil {
 		log.Println("❌ find orders:", err)
 		v.Error = "The search didn't work. Please try again."
@@ -69,7 +76,7 @@ func (h *OrderTimelineHandler) find(w http.ResponseWriter, r *http.Request) {
 	}
 	loc := config.BusinessLocation(r.Context(), h.Location)
 	for _, o := range orders {
-		v.Rows = append(v.Rows, orderFindRow(o, loc))
+		v.Rows = append(v.Rows, orderFindRow(o, loc, businessCurrency(r)))
 	}
 	h.Renderer.OK(w, "order_find", data)
 }
@@ -110,7 +117,8 @@ func (h *OrderTimelineHandler) timeline(w http.ResponseWriter, r *http.Request) 
 	v.ID, v.Code = o.ID, o.Code()
 	v.PickupDetails = o.PickupDetails
 	v.Customer, v.Date = o.CustomerName, o.OrderDate.Format("Jan 2, 2006")
-	v.Status, v.Channel, v.Total = o.Status, o.Channel, render.USD(o.Total)
+	v.Status, v.Channel, v.Total = o.Status, o.Channel, businessCurrency(r).Format(o.Total)
+	v.Service = domain.OrderServiceDisplay(o.Channel, o.Service)
 	for _, e := range events {
 		row := render.OrderEventRow{Timed: e.Timed, Kind: e.Kind, Title: e.Title, Detail: e.Detail, Actor: e.Actor, When: "Time not recorded"}
 		if e.Timed {
@@ -121,7 +129,7 @@ func (h *OrderTimelineHandler) timeline(w http.ResponseWriter, r *http.Request) 
 	h.Renderer.OK(w, "order_timeline", data)
 }
 
-func orderFindRow(o domain.Order, loc *time.Location) render.OrderFindRow {
+func orderFindRow(o domain.Order, loc *time.Location, money currency.Currency) render.OrderFindRow {
 	return render.OrderFindRow{
 		ID:       o.ID,
 		Code:     o.Code(),
@@ -129,7 +137,8 @@ func orderFindRow(o domain.Order, loc *time.Location) render.OrderFindRow {
 		Date:     o.OrderDate.In(loc).Format("Jan 2, 2006"),
 		Status:   o.Status,
 		Channel:  o.Channel,
-		Total:    render.USD(o.Total),
+		Service:  domain.OrderServiceDisplay(o.Channel, o.Service),
+		Total:    money.Format(o.Total),
 	}
 }
 

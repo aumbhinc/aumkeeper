@@ -23,6 +23,7 @@ import (
 	aumtools "aumkeeper/internal/aum"
 	"aumkeeper/internal/aum/conversation"
 	aummemory "aumkeeper/internal/aum/memory"
+	"aumkeeper/internal/aumai"
 	"aumkeeper/internal/billing"
 	"aumkeeper/internal/config"
 	"aumkeeper/internal/consent"
@@ -38,6 +39,7 @@ import (
 	"aumkeeper/internal/render"
 	"aumkeeper/internal/repository"
 	"aumkeeper/internal/services"
+	"aumkeeper/internal/success"
 
 	"github.com/jackc/pgx/v5/pgxpool"
 	"github.com/joho/godotenv"
@@ -98,7 +100,15 @@ func main() {
 	// Renderer (FIXED)
 	// --------------------------------------------------
 
+	// Copy the templates for each currency before any of them runs (#1334).
+	byCurrency, err := api.CurrencyTemplates(templates)
+	if err != nil {
+		log.Fatalf("❌ currency templates: %v", err)
+	}
 	renderer := render.NewRenderer(templates, false)
+	for code, t := range byCurrency {
+		renderer.AddCurrency(code, t)
+	}
 
 	// --------------------------------------------------
 	// Routes + Database
@@ -231,6 +241,14 @@ func main() {
 			// at a time. PICKUP_EXPIRY_DISABLED=true turns it off.
 			if expiry := pickupexpiry.FromEnv(pool); expiry != nil {
 				go expiry.Run(ctx, 2*time.Minute, 15*time.Minute)
+			}
+
+			// Aum AI (#1201): every minute, turn verified obstacles into
+			// deduplicated incidents, checkpoint critical ones every two
+			// minutes and verify when they clear. Reads only; one machine at
+			// a time. AUM_AI_DISABLED=true turns it off.
+			if aum := aumai.FromEnv(pool); aum != nil {
+				go aum.Run(ctx, time.Minute, time.Minute)
 			}
 
 			// Custom domain ownership and certificates (#1055), when on.
@@ -437,6 +455,8 @@ func buildRoutesWithMailer(renderer *render.Renderer, pool *pgxpool.Pool, mailer
 	}
 	if pool != nil {
 		onboardingHandler.BusinessSetup = true
+		// New owners answer one question, then go online from a photo (#1204).
+		onboardingHandler.GoOnline = handlers.GoOnlinePhotoPath
 		onboardingHandler.NoteEntry = func(ctx context.Context, email, entry string) {
 			if err := growth.RecordSignupEntry(ctx, pool, email, entry); err != nil {
 				log.Print("growth sign-up entry unavailable")
@@ -458,6 +478,9 @@ func buildRoutesWithMailer(renderer *render.Renderer, pool *pgxpool.Pool, mailer
 	// Checkout and merchant status must agree on whether orders can be signed.
 	checkoutKey := []byte(os.Getenv("CHECKOUT_SIGNING_KEY"))
 	ordersEnabled := os.Getenv("STOREFRONT_ORDERS_ENABLED") == "true" && len(checkoutKey) >= 32
+	handlers.SetStoreAppOrigin(baseURL)
+	// Any shop path the routes below don't serve gets the branded 404.
+	shopMux.HandleFunc("GET /", handlers.StorefrontNotFound)
 	shopMux.Handle("GET "+storefrontStylesheet, static)
 	shopMux.Handle("GET "+storefrontTokens, static)
 
@@ -525,12 +548,18 @@ func buildRoutesWithMailer(renderer *render.Renderer, pool *pgxpool.Pool, mailer
 		})
 	})
 	mux.Handle("GET /demo/store", handlers.NewSampleStorefrontHandler())
-	mux.Handle("GET /help", handlers.NewHelpHandler(renderer))
+	direct := handlers.NewFounderDirect(renderer, baseURL, rateStore)
+	mux.Handle("GET /founder-direct", direct)
+	mux.Handle("POST /founder-direct", direct)
+	help := handlers.NewHelpHandler(renderer)
+	help.FounderDirectAvailable = direct != nil
+	mux.Handle("GET /help", help)
 	mux.HandleFunc("GET /connect", func(w http.ResponseWriter, r *http.Request) {
 		renderer.OK(w, "connect", &render.RenderData{
-			Title:       "AumKeeper Connect",
-			Description: "Try AumKeeper, set up your business on any device and get help from anywhere.",
-			Page:        "connect",
+			Title:                  "AumKeeper Connect",
+			Description:            "Try AumKeeper, set up your business on any device and get help from anywhere.",
+			Page:                   "connect",
+			FounderDirectAvailable: direct != nil,
 		})
 	})
 	mux.Handle("GET /about", handlers.NewAboutHandler(renderer))
@@ -595,9 +624,13 @@ func buildRoutesWithMailer(renderer *render.Renderer, pool *pgxpool.Pool, mailer
 		if onboardingService != nil {
 			ownerCheck = storeOwnerCheck(onboardingService)
 		}
+		// Edit Mode on the owner's own store (#1225) waits for AUM_DIRECT=on.
+		handlers.DirectEdit = handlers.DirectEditEnabled()
 		shopMux.Handle("GET /shop/{slug}", browse(handlers.NewPublicStorefrontHandler(pool, ordersEnabled, ownerCheck)))
 		// A product's own page, the link owners share (#1192 WP03).
 		shopMux.Handle("GET /shop/{slug}/p/{id}", browse(handlers.NewPublicProductHandler(pool, ordersEnabled)))
+		// The age check at a store's door (#1166): the visitor's own answer.
+		shopMux.Handle("POST /shop/{slug}/age", write(handlers.NewStoreAgeConfirmHandler(pool)))
 		// One catalog page asks for up to 100 pictures, so they have their
 		// own, larger allowance.
 		shopPhotos := handlers.NewRateLimiter(600, time.Minute).WithStore(rateStore, "shop-photos")
@@ -613,7 +646,7 @@ func buildRoutesWithMailer(renderer *render.Renderer, pool *pgxpool.Pool, mailer
 		}
 		// Quote requests for services (#1192 WP06): no cart or pickup. The
 		// form is shown read-only when orders are off; POST needs them on.
-		inquiry := handlers.NewServiceInquiryHandler(pool, checkoutKey, ordersEnabled)
+		inquiry := handlers.NewServiceInquiryHandlerWithAlerts(pool, checkoutKey, ordersEnabled, mailer, baseURL)
 		shopMux.Handle("GET /shop/{slug}/ask", browse(inquiry))
 		if ordersEnabled {
 			shopMux.Handle("POST /shop/{slug}/ask", write(inquiry))
@@ -629,6 +662,8 @@ func buildRoutesWithMailer(renderer *render.Renderer, pool *pgxpool.Pool, mailer
 	// App pages need a signed-in user with a workspace (in DB mode). Saving
 	// works on every plan, Free included (#730); paid features are checked
 	// separately with handlers.RequireFeature.
+	// The Go Online flow (#1204); nil without a database.
+	var goOnline *handlers.GoOnlineHandler
 	protectAPI := func(h http.Handler) http.Handler {
 		return handlers.RequireWorkspace(onboardingService, handlers.RequireWritable(h))
 	}
@@ -668,10 +703,31 @@ func buildRoutesWithMailer(renderer *render.Renderer, pool *pgxpool.Pool, mailer
 		dashboard.Decisions = repository.NewOwnerDecisionRepository(repository.New(pool))
 		dashboard.PickupAlerts = true
 		dashboard.Storefront = pool
+		tours := repository.NewFirstSaleTourRepository(pool)
+		dashboard.Tours = tours
+		tourHandler := protect(&handlers.FirstSaleTourHandler{Tours: tours})
+		for _, p := range []string{handlers.TourSkipPath, handlers.TourResumePath, handlers.TourReportPath} {
+			mux.Handle("POST "+p, tourHandler)
+		}
 		mux.Handle("GET /dashboard/pickup-alert", protect(handlers.NewPickupAlertHandler(pool)))
 	}
 	dashboardHandler := protect(dashboard)
 	mux.Handle("/dashboard", dashboardHandler)
+	// Consented task timing for Operation Aum Direct (#1224): signed-in
+	// people only, and nothing is stored without a session started on
+	// /measure. pages, not protect: a read-only business can still be timed.
+	// Off unless TASK_TIMING=on (staging), so production owners never see it.
+	taskTiming := handlers.NewTaskTimingHandler(api.TaskTimingEnabled(), func(ctx context.Context, run growth.TaskRun) error {
+		if pool == nil {
+			return fmt.Errorf("task timing: no database")
+		}
+		return growth.RecordTaskRun(ctx, pool, time.Now(), run)
+	})
+	taskTimingLimit := handlers.NewRateLimiter(120, time.Minute)
+	mux.Handle("GET /measure", pages(http.HandlerFunc(taskTiming.Page)))
+	mux.Handle("POST /measure/start", pages(http.HandlerFunc(taskTiming.Start)))
+	mux.Handle("POST /measure/stop", pages(http.HandlerFunc(taskTiming.Stop)))
+	mux.Handle("POST /measure/record", httpsec.RateLimit(taskTimingLimit, time.Minute, pages(http.HandlerFunc(taskTiming.RecordRun))))
 	// Aum drafts field values on workspace pages (#604): on whenever a
 	// Claude key is set, unless AUM_GUIDE=off. It reaches the model, so it
 	// is part of Intelligent like the rest of Aum (#730, #761): a signed-in
@@ -683,7 +739,16 @@ func buildRoutesWithMailer(renderer *render.Renderer, pool *pgxpool.Pool, mailer
 		limit := handlers.NewRateLimiter(5, time.Minute).WithStore(rateStore, "guide-minute")
 		budget := handlers.NewRateLimiter(500, 24*time.Hour).WithStore(rateStore, "guide-day")
 		perBusiness := handlers.NewRateLimiter(handlers.GuideBusinessDailyLimit, 24*time.Hour).WithStore(rateStore, "guide-day-ws")
-		guide := httpsec.RateLimit(limit, time.Minute, handlers.GuideHandler(newGuideModel(), budget, perBusiness))
+		// Signed-in questions are answered from the business's own memory,
+		// products and (owners and admins) recent sales, with sources (#902).
+		grounder := &handlers.GuideGrounder{Memory: aummemory.NewStore(pool)}
+		if productService != nil {
+			grounder.Products = productService
+		}
+		if p, ok := repository.NewDashboardRepository(repository.New(pool)).(assistant.ProfitReader); ok {
+			grounder.Profits = p
+		}
+		guide := httpsec.RateLimit(limit, time.Minute, handlers.GuideHandlerWithGrounding(newGuideModel(), budget, perBusiness, grounder))
 		mux.Handle("POST /assistant/guide", protectAPI(handlers.RequireFeature(guideEnts, domain.FeatureAum, guide)))
 	}
 	practice := http.HandlerFunc(handlers.AskPractice)
@@ -709,6 +774,17 @@ func buildRoutesWithMailer(renderer *render.Renderer, pool *pgxpool.Pool, mailer
 		businessSetup := protect(handlers.NewBusinessSetupHandler(pool))
 		mux.Handle("GET "+handlers.BusinessSetupPath, businessSetup)
 		mux.Handle("POST "+handlers.BusinessSetupPath, businessSetup)
+		// Go Online (#1204): photo, review, live. Aum drafts the details when
+		// it is on (goOnline.Draft is set with the executor below).
+		goOnline = &handlers.GoOnlineHandler{DB: pool, Products: productService,
+			ShopLink: handlers.StorefrontLink(pool, shopHosts.shopDomain, baseURL)}
+		goOnlinePage := protect(goOnline)
+		goOnlinePhotos := handlers.NewRateLimiter(10, time.Minute).WithStore(rateStore, "go-online")
+		mux.Handle("GET "+handlers.GoOnlinePhotoPath, goOnlinePage)
+		mux.Handle("POST "+handlers.GoOnlinePhotoPath, protect(httpsec.RateLimit(goOnlinePhotos, time.Minute, handlers.WithIdempotencyKey(goOnline))))
+		mux.Handle("GET "+handlers.GoOnlineReviewPath, goOnlinePage)
+		mux.Handle("POST "+handlers.GoOnlineReviewPath, goOnlinePage)
+		mux.Handle("GET "+handlers.GoOnlineLivePath, goOnlinePage)
 		publishing := protect(handlers.NewPublishingHandler(pool))
 		// The owner's own read-only preview, also while the store is hidden (#391).
 		preview := protect(handlers.NewStorefrontPreviewHandler(pool, ordersEnabled))
@@ -1001,6 +1077,9 @@ func buildRoutesWithMailer(renderer *render.Renderer, pool *pgxpool.Pool, mailer
 		assistantHandler.Exec = executor
 		// The photo routes run supplier_invoice and product_photo through
 		// the executor too (#961).
+		if goOnline != nil {
+			goOnline.Draft = handlers.ExecProductPhoto(executor)
+		}
 		mux.Handle("POST /assistant/product-photo", aum(httpsec.RateLimit(commands, time.Minute, handlers.WithIdempotencyKey(handlers.ProductPhotoHandler(handlers.ExecProductPhoto(executor))))))
 		mux.Handle("POST "+handlers.InvoicePhotoPath, aum(httpsec.RateLimit(commands, time.Minute, handlers.WithIdempotencyKey(handlers.InvoicePhotoHandler(handlers.ExecInvoicePhoto(executor))))))
 		toolsHandler := &handlers.AumToolsHandler{Exec: executor}
@@ -1220,6 +1299,20 @@ func buildRoutesWithMailer(renderer *render.Renderer, pool *pgxpool.Pool, mailer
 		mux.Handle("POST /admin/prospects/{id}/items/{item}/edit", prospects)
 		mux.Handle("POST /admin/prospects/{id}/items/{item}/remove", prospects)
 	}
+	// Aum Influencer registration (#1209, AI01-1): the person's own page for
+	// anyone signed in, business or not, and staff verification of
+	// credentials (ADMIN_EMAILS only).
+	if pool != nil {
+		influencer := handlers.RequireSignedIn(onboardingService, handlers.NewInfluencerHandler(pool))
+		mux.Handle("GET /influencer", influencer)
+		mux.Handle("POST /influencer", influencer)
+		mux.Handle("POST /influencer/withdraw", influencer)
+		mux.Handle("POST /influencer/credentials", influencer)
+		mux.Handle("POST /influencer/credentials/{id}/remove", influencer)
+		adminInfluencers := staffPages(handlers.NewAdminInfluencersHandler(pool, billingService.IsAdmin))
+		mux.Handle("GET /admin/influencers", adminInfluencers)
+		mux.Handle("POST /admin/influencers/credentials/{id}/verify", adminInfluencers)
+	}
 	// AumKeeper staff's overview of every business (ADMIN_EMAILS).
 	adminHandler := handlers.NewAdminHandler(renderer, adminService, billingService, config.Location())
 	adminHandler.Growth = func(ctx context.Context) ([3]int64, error) {
@@ -1234,8 +1327,23 @@ func buildRoutesWithMailer(renderer *render.Renderer, pool *pgxpool.Pool, mailer
 		adminHandler.Journey = func(ctx context.Context) ([]growth.PathRow, error) {
 			return growth.Report(ctx, pool, time.Now())
 		}
+		adminHandler.GoOnline = func(ctx context.Context) (repository.OnboardingFunnel, error) {
+			return repository.OnboardingFunnelSince(ctx, pool, growth.ReportDays)
+		}
 		adminHandler.Funnel = func(ctx context.Context) (growth.Funnel, error) {
 			return growth.FunnelReport(ctx, pool, time.Now())
+		}
+		adminHandler.TaskTiming = func(ctx context.Context) ([]growth.TaskRow, error) {
+			return growth.TaskReport(ctx, pool)
+		}
+		adminHandler.Success = func(ctx context.Context) ([]success.Customer, bool, error) {
+			return success.Load(ctx, pool, time.Now())
+		}
+		adminHandler.Incidents = func(ctx context.Context) (aumai.Inbox, error) {
+			return aumai.LoadInbox(ctx, pool, time.Now())
+		}
+		adminHandler.IncidentAct = func(ctx context.Context, id int64, action string, userID int64) error {
+			return aumai.Act(ctx, pool, id, action, userID, time.Now())
 		}
 	}
 	if aiSpend != nil {
@@ -1249,7 +1357,10 @@ func buildRoutesWithMailer(renderer *render.Renderer, pool *pgxpool.Pool, mailer
 	}
 	adminOverview := staffPages(adminHandler)
 	mux.Handle("GET /admin/growth", adminOverview)
+	mux.Handle("GET /admin/success", adminOverview)
+	mux.Handle("POST /admin/success/incidents/", adminOverview)
 	mux.Handle("GET /admin/ai-economics", adminOverview)
+	mux.Handle("GET /admin/hq", adminOverview)
 	mux.Handle("GET /admin", adminOverview)
 	mux.Handle("GET /admin/businesses.csv", adminOverview)
 	mux.Handle("GET /admin/stores/live.json", adminOverview)

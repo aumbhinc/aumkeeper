@@ -8,6 +8,7 @@ package handlers
 // Nothing here emails the customer.
 
 import (
+	"context"
 	"crypto/hmac"
 	"crypto/rand"
 	"crypto/sha256"
@@ -24,6 +25,9 @@ import (
 
 	"github.com/jackc/pgx/v5"
 
+	"aumkeeper/internal/httpsec"
+	"aumkeeper/internal/mail"
+	"aumkeeper/internal/pickupmail"
 	"aumkeeper/internal/render"
 	"aumkeeper/internal/repository"
 )
@@ -119,7 +123,7 @@ func inquiryProblems(f inquiryForm) []checkoutFieldError {
 
 func renderInquiry(w http.ResponseWriter, status int, view inquiryView) {
 	w.Header().Set("Content-Type", "text/html; charset=utf-8")
-	w.Header().Set("Referrer-Policy", "no-referrer")
+	w.Header().Set("Referrer-Policy", "strict-origin")
 	w.WriteHeader(status)
 	_ = commercePages.ExecuteTemplate(w, "inquiry.html", view)
 }
@@ -127,7 +131,16 @@ func renderInquiry(w http.ResponseWriter, status int, view inquiryView) {
 // NewServiceInquiryHandler serves GET and POST /shop/{slug}/ask. enabled
 // and a signing key of at least 32 bytes are both needed to take requests.
 func NewServiceInquiryHandler(db repository.CommerceDB, key []byte, enabled bool) http.Handler {
+	return NewServiceInquiryHandlerWithAlerts(db, key, enabled, nil, "")
+}
+
+// NewServiceInquiryHandlerWithAlerts also emails the business about each
+// new request (#1198: an owner must not miss a customer). The alert is
+// queued with the request and retried like pickup emails (#1311); the
+// request itself stays in the inbox whatever happens to the email.
+func NewServiceInquiryHandlerWithAlerts(db repository.CommerceDB, key []byte, enabled bool, mailer mail.Mailer, baseURL string) http.Handler {
 	key = append([]byte(nil), key...)
+	baseURL = strings.TrimRight(baseURL, "/")
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Cache-Control", "no-store")
 		w.Header().Set("X-Content-Type-Options", "nosniff")
@@ -151,7 +164,7 @@ func NewServiceInquiryHandler(db repository.CommerceDB, key []byte, enabled bool
 		slug := r.PathValue("slug")
 		store, err := repository.PublicStorefront(r.Context(), db, slug)
 		if errors.Is(err, pgx.ErrNoRows) {
-			http.NotFound(w, r)
+			StorefrontNotFound(w, r)
 			return
 		}
 		if err != nil {
@@ -231,6 +244,12 @@ func NewServiceInquiryHandler(db repository.CommerceDB, key []byte, enabled bool
 		}
 		// Ids only: the customer's contact details stay out of logs.
 		log.Printf("service inquiry %d workspace=%d product=%d repeat=%t", inquiryID, store.WorkspaceID, product.ID, repeat)
+		if !repeat && mailer != nil {
+			// The alert was queued with the request. Try it now, off the
+			// customer's request; a failure stays queued and the background
+			// sender retries it (#1311).
+			go pickupmail.DeliverQuoteAlertNow(context.Background(), db, mailer, baseURL, store.WorkspaceID, inquiryID)
+		}
 		view.Sent, view.Repeat = true, repeat
 		status := http.StatusCreated
 		if repeat {
@@ -258,7 +277,9 @@ func NewServiceInquiriesHandler(db repository.CommerceDB, loc *time.Location) ht
 			return
 		}
 		if r.Method == http.MethodPost {
-			if r.Header.Get("Sec-Fetch-Site") != "same-origin" {
+			// The site-wide rule, which also accepts browsers that send only
+			// Origin, such as Safari before 16.4 (#144, #1347).
+			if !httpsec.IsSameOrigin(r) {
 				http.Error(w, "Invalid request origin", http.StatusForbidden)
 				return
 			}

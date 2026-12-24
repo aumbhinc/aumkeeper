@@ -14,7 +14,8 @@ type sessionAccounts interface {
 }
 
 // storeOwnerCheck decides whether a storefront visitor is that store's own
-// signed-in owner, so the page can offer "Edit my website" (#1223). It fails
+// signed-in owner, so the page can offer "Edit my website" (#1223) and Edit
+// Mode (#1225, the CanEditDirect capability). It fails
 // closed: no session cookie (customers, custom domains), a session waiting
 // for its second factor, a store PIN sign-in, an admin or member, another
 // business, or any lookup error all return false. Store Studio edits the
@@ -34,7 +35,7 @@ func storeOwnerCheck(accounts sessionAccounts) handlers.StoreOwnerCheck {
 			return false
 		}
 		return !acct.SecondFactorPending && !acct.IsStore() &&
-			acct.Role == domain.RoleOwner &&
+			domain.CanEditDirect(acct.Role) &&
 			acct.Workspace != nil && acct.Workspace.ID == workspaceID
 	}
 }

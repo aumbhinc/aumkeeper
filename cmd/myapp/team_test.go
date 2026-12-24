@@ -118,7 +118,7 @@ func TestTeamInvitations(t *testing.T) {
 	alice := signUp("alice@example.com", "Alice Bakery")
 
 	body := do(alice, http.MethodGet, "/team", nil).Body.String()
-	for _, want := range []string{`data-member="alice@example.com"`, `badge owner`, `action="/team/invite"`, "No pending invitations."} {
+	for _, want := range []string{`data-member="alice@example.com"`, `badge owner`, `href="/support-access"`, `action="/team/invite"`, "No pending invitations."} {
 		if !strings.Contains(body, want) {
 			t.Errorf("owner team page missing %q", want)
 		}
@@ -147,7 +147,7 @@ func TestTeamInvitations(t *testing.T) {
 	// Opening the link shows a Join button and does not use it.
 	rec := do(nil, http.MethodGet, "/invite?token="+carolToken, nil)
 	if rec.Code != http.StatusOK || !strings.Contains(rec.Body.String(), "Join Alice Bakery") ||
-		rec.Header().Get("Referrer-Policy") != "no-referrer" {
+		rec.Header().Get("Referrer-Policy") != "strict-origin" {
 		t.Fatalf("invite page: %d\n%s", rec.Code, rec.Body.String())
 	}
 
@@ -221,6 +221,9 @@ func TestTeamInvitations(t *testing.T) {
 
 	// Only the owner can invite or cancel admins; admins handle members.
 	ginaPage := do(gina, http.MethodGet, "/team", nil).Body.String()
+	if strings.Contains(ginaPage, `href="/support-access"`) {
+		t.Error("support access controls are owner-only")
+	}
 	if strings.Contains(ginaPage, `<option value="admin"`) {
 		t.Error("admin should not be offered the Admin role")
 	}

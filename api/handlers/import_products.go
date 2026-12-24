@@ -4,6 +4,7 @@ import (
 	"errors"
 	"io"
 	"net/http"
+	"strings"
 
 	"aumkeeper/internal/render"
 	"aumkeeper/internal/services"
@@ -25,15 +26,44 @@ const importSampleCSV = "name,sku,barcode,price,cost,opening stock,family,varian
 	"House blend coffee 12 oz,COF-012,0123456789012,12.50,7.20,24,House blend,12 oz,Sample Roasters,Coffee,bag,,,Roast: Medium,Whole bean coffee\r\n" +
 	"Ceramic mug,MUG-01,,9.00,3.50,12,,,Sample Ceramics,Kitchen,each,,,Color: Blue,Glazed mug\r\n"
 
+// importMenuSampleCSV is the same columns as a short made-up menu, for
+// restaurants (#1298). Opening stock is portions, because stock is counted
+// for every item until made-to-order lands (#1158). Every row carries the
+// brand "Sample Kitchen", as the retail rows carry "Sample Roasters", so a
+// sample imported as is stays recognisable as sample data.
+const importMenuSampleCSV = "name,sku,barcode,price,cost,opening stock,family,variant,brand,category,unit,manufacturer,part number,specifications,description\r\n" +
+	"Chicken curry plate,CURRY-01,,13.50,4.10,30,,,Sample Kitchen,Mains,plate,,,Spice: Medium,Chicken curry with rice\r\n" +
+	"Garlic naan,NAAN-01,,3.00,0.60,40,,,Sample Kitchen,Sides,piece,,,,Baked to order\r\n" +
+	"Mango lassi 16 oz,LASSI-16,,4.50,1.20,20,,,Sample Kitchen,Drinks,cup,,,,Mango and yogurt\r\n"
+
+// importsMenu reports whether this business picked restaurant at setup, so
+// the import offers a sample menu in place of retail products.
+func importsMenu(r *http.Request) bool {
+	acct, ok := AccountFrom(r.Context())
+	return ok && acct.Workspace != nil && acct.Workspace.Industry == services.IndustryRestaurant
+}
+
 func (h *ImportProductsHandler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("Cache-Control", "no-store")
+	// An import sets prices, costs and status, which only owners and
+	// administrators may change (as on a product's page, #1285). With no
+	// account in the context (local mode) there is nothing to protect.
+	if acct, ok := AccountFrom(r.Context()); ok && !acct.CanManageTeam() {
+		http.Error(w, "Only an owner or administrator can import products.", http.StatusForbidden)
+		return
+	}
 	switch {
 	case r.URL.Path == "/products/import/sample.csv" && (r.Method == http.MethodGet || r.Method == http.MethodHead):
 		w.Header().Set("Content-Type", "text/csv; charset=utf-8")
+		if importsMenu(r) {
+			w.Header().Set("Content-Disposition", `attachment; filename="aumkeeper-menu-sample.csv"`)
+			io.WriteString(w, importMenuSampleCSV)
+			break
+		}
 		w.Header().Set("Content-Disposition", `attachment; filename="aumkeeper-products-sample.csv"`)
 		io.WriteString(w, importSampleCSV)
 	case r.URL.Path == "/products/import" && r.Method == http.MethodGet:
-		h.show(w, http.StatusOK, render.ImportProductsView{Stage: "form"})
+		h.show(w, http.StatusOK, render.ImportProductsView{Stage: "form", Menu: importsMenu(r)})
 	case r.URL.Path == "/products/import" && r.Method == http.MethodPost:
 		h.preview(w, r)
 	case r.URL.Path == "/products/import/commit" && r.Method == http.MethodPost:
@@ -91,12 +121,21 @@ func (h *ImportProductsHandler) commit(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "Import is unavailable right now.", http.StatusServiceUnavailable)
 		return
 	}
+	// The preview form posts the file back as multipart, which sends it as
+	// it is: URL encoding grew a CSV up to three times, so a file that
+	// previewed failed here (#1285). URL-encoded posts still work.
 	r.Body = http.MaxBytesReader(w, r.Body, services.MaxImportBytes+64<<10)
-	if err := r.ParseForm(); err != nil {
+	var err error
+	if strings.HasPrefix(r.Header.Get("Content-Type"), "multipart/form-data") {
+		err = r.ParseMultipartForm(services.MaxImportBytes + 64<<10)
+	} else {
+		err = r.ParseForm()
+	}
+	if err != nil {
 		h.show(w, http.StatusBadRequest, render.ImportProductsView{Stage: "form", Problem: "The import was too large. Preview the file again."})
 		return
 	}
-	data := []byte(r.PostForm.Get("csv"))
+	data := []byte(r.PostFormValue("csv"))
 	res, err := h.Service.CommitImport(r.Context(), workspaceID(r), data, actor(r))
 	if err != nil {
 		h.failFile(w, err)
@@ -119,6 +158,7 @@ func (h *ImportProductsHandler) failFile(w http.ResponseWriter, err error) {
 func previewView(plan services.ImportPreview, csv string) render.ImportProductsView {
 	v := render.ImportProductsView{
 		Stage: "preview", Create: plan.Create, Skip: plan.Skip, Errors: plan.Errors, CSV: csv,
+		Source: plan.Source, Ignored: plan.Ignored, Notes: plan.Notes,
 	}
 	for _, row := range plan.Rows {
 		label := map[string]string{

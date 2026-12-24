@@ -99,7 +99,8 @@ type RenderData struct {
 	// PlanProfit is the free plan profitability calculator (#625).
 	PlanProfit *PlanProfitView
 	// Help is the public help page (/help).
-	Help HelpView
+	Help                   HelpView
+	FounderDirectAvailable bool
 
 	// Account is the signed-in user and workspace (empty in local mode).
 	Account AccountBar
@@ -348,9 +349,20 @@ type LedgerForm struct {
 	Category    string
 	Description string
 	Amount      string
+	// RequestKey is the form's one-time key.
+	RequestKey string
 }
 
 // ExecutiveView is everything the executive report renders.
+// MissingCostRow is one product on the executive report whose sales in the
+// range have no recorded cost. URL is empty for lines with no catalog product.
+type MissingCostRow struct {
+	Name    string
+	URL     string
+	Lines   int64
+	CostNow bool
+}
+
 type ExecutiveView struct {
 	Unavailable bool
 	Error       string
@@ -369,12 +381,16 @@ type ExecutiveView struct {
 	GrossProfitKnown   bool
 	MissingSalesCosts  int64
 	MissingReturnCosts int64
-	HasNegativeDays    bool
-	Invoiced           float64
-	Collected          float64
-	Outstanding        float64
-	Overdue            float64
-	OverdueCount       int
+	// MissingCost names the products whose sales lack a cost, when gross
+	// profit is unavailable (#1294).
+	MissingCost     []MissingCostRow
+	MissingCostMore bool
+	HasNegativeDays bool
+	Invoiced        float64
+	Collected       float64
+	Outstanding     float64
+	Overdue         float64
+	OverdueCount    int
 
 	Days []DayBar
 	// AxisStart / AxisEnd label the chart's first and last day.
@@ -389,6 +405,24 @@ type ExecutiveView struct {
 
 	StaffHours  string // e.g. "312.5"
 	ActiveStaff int
+
+	// Waste is stock taken out as damaged, expired or lost in the range,
+	// at its cost when taken out (#1117). WasteShown is false when the
+	// figure could not be read.
+	WasteShown   bool
+	Waste        []WasteRow
+	WasteUnits   int
+	WasteCost    float64 // known lines only
+	WasteUnknown int     // products whose cost is unavailable
+}
+
+// WasteRow is one product's damaged, expired or lost stock.
+type WasteRow struct {
+	Name, SKU, Unit string
+	Units           int
+	Cost            float64
+	CostKnown       bool
+	Reason          string
 }
 
 // ReportPreset is a quick date-range link, e.g. "Last month".
@@ -543,6 +577,9 @@ type DashboardStore struct {
 }
 
 type DashboardView struct {
+	// Currency is the business's currency code; amounts are written in it
+	// (#1334). Empty means US dollars.
+	Currency string
 	// BusinessSetUp is set when the workspace has its time zone (#940).
 	BusinessSetUp bool
 	Lifecycle     *DashboardLifecycle
@@ -617,6 +654,25 @@ type DashboardView struct {
 	FirstSaleShow                 bool
 	FirstSaleHref, FirstSaleLabel string
 	FirstSaleHint                 string
+
+	// Tour is the "first sale in five minutes" rehearsal (#1177); nil when
+	// it should not show.
+	Tour *FirstSaleTourView
+}
+
+// FirstSaleTourView is one owner's place in the first-sale tour. State is
+// "active", "skipped" or "done". Next is the index of the step to do now.
+type FirstSaleTourView struct {
+	State   string
+	Active  bool
+	Steps   []SetupStep
+	Next    int
+	Done    int
+	Percent int
+	// Menu is set for restaurants: steps and notes use menu words (#1296).
+	Menu bool
+
+	SkipPath, ResumePath, PracticePath, ReportPath string
 }
 
 // MailApp is a webmail link: "Open Gmail".
@@ -886,6 +942,10 @@ type OrdersView struct {
 
 // OrderReceipt is a placed order shown as a receipt.
 type OrderReceipt struct {
+	// JustSold: this receipt is the landing page of a counter sale that was
+	// committed and fully paid moments ago, not a repeat submit, a reversal
+	// or a later visit. The page rings the sale sound once for it (#1192 WP05).
+	JustSold bool
 	Order    OrderRow
 	Business string
 	Placed   string // e.g. "Dec 8, 2026, 1:42 PM"
@@ -955,6 +1015,10 @@ type OrderRow struct {
 	StatusLabel string // "Open", "Fulfilled", "Cancelled"
 	// Online is set for orders placed through the online store.
 	Online bool
+	// Service is "dine_in", "takeaway" or ""; ServiceLabel is it in words
+	// ("" when not stated).
+	Service      string
+	ServiceLabel string
 	// Selected opens this order's card (?id=ID).
 	Selected  bool
 	Total     float64
@@ -996,6 +1060,7 @@ type OrderForm struct {
 	WalkIn     bool
 	OrderDate  string // YYYY-MM-DD
 	Notes      string
+	Service    string // "", "dine_in" or "takeaway" (#1154)
 	Lines      []OrderLine
 	// OrderDiscount is as typed ("10%" or "5.00"); TaxExempt removes tax.
 	OrderDiscount string
@@ -1077,6 +1142,8 @@ type ProductRow struct {
 	HasMargin bool
 	// OutOfStock is set at zero stock (LowStock is set too when tracked).
 	OutOfStock bool
+	// MinAge is the product's age restriction, 0 when none (#1166).
+	MinAge int
 	// StockPercent fills the stock meter: 100 at three times the reorder
 	// level (or 100 when reordering is not tracked and stock remains).
 	StockPercent  int
@@ -1277,6 +1344,9 @@ type AccountBar struct {
 	// every POST form and script write on the page carries it. Empty
 	// outside a business.
 	Business string
+	// Currency is the business's ISO currency code ("USD", "NPR"; #1334).
+	// Pages print the business's amounts in it; empty means US dollars.
+	Currency string
 	// Scope names this workspace and person ("w12u34"). Browser storage that
 	// holds work in progress is keyed by it, so a shared device never shows
 	// one account's draft to another (#547).
@@ -1362,6 +1432,9 @@ type WorkspaceForm struct {
 	State        string
 	SalesTaxRate string // optional, percent as typed; blank means not set yet
 	TimeZone     string // optional IANA name; blank keeps the deployment default
+	// Quick is the one-question setup (#1204): only the business name is
+	// asked, and the owner's name may stay blank.
+	Quick bool
 }
 
 // TimesheetView is everything the weekly timesheet page renders.
@@ -1572,6 +1645,28 @@ type TaskForm struct {
 type Renderer struct {
 	Tmpl  *template.Template
 	Debug bool
+	// byCurrency holds a copy of Tmpl for each currency other than US
+	// dollars, whose currency helpers print that currency (#1334). A page
+	// for a business in one of them renders from its copy; every other page
+	// renders from Tmpl, so US pages are unchanged.
+	byCurrency map[string]*template.Template
+}
+
+// AddCurrency registers the template set used for a business whose amounts
+// are in code. Call it while setting up, before serving.
+func (r *Renderer) AddCurrency(code string, t *template.Template) {
+	if r.byCurrency == nil {
+		r.byCurrency = map[string]*template.Template{}
+	}
+	r.byCurrency[code] = t
+}
+
+// templatesFor is the template set for a business's currency.
+func (r *Renderer) templatesFor(code string) *template.Template {
+	if t, ok := r.byCurrency[code]; ok {
+		return t
+	}
+	return r.Tmpl
 }
 
 func NewRenderer(t *template.Template, debug bool) *Renderer {
@@ -1604,7 +1699,7 @@ func (r *Renderer) RenderStatus(w http.ResponseWriter, status int, page string, 
 		log.Println("RENDER START:", page)
 	}
 
-	t := r.Tmpl.Lookup(page)
+	t := r.templatesFor(data.Account.Currency).Lookup(page)
 	if t == nil {
 		http.Error(w, fmt.Sprintf("template not found: %s", page), http.StatusInternalServerError)
 		return
@@ -1621,6 +1716,7 @@ func (r *Renderer) RenderStatus(w http.ResponseWriter, status int, page string, 
 	w.WriteHeader(status)
 	// Install once per complete document, including pages without app_nav.
 	body := BindForms(buf.Bytes(), data.Account.Business)
+	body = markCurrency(body, data.Account.Currency)
 	if i := bytes.LastIndex(body, []byte("</body>")); i >= 0 {
 		w.Write(body[:i])
 		if b := data.Account.Business; b != "" {
@@ -1628,8 +1724,15 @@ func (r *Renderer) RenderStatus(w http.ResponseWriter, status int, page string, 
 		}
 		// Aum, the one assistant on every page (#604).
 		mode, endpoint := aumSetup(data.Account)
-		fmt.Fprintf(w, `<script defer src="/static/js/ask-aum.js?v=5" data-mode="%s" data-ai="%t" data-endpoint="%s"></script>`,
-			mode, aumDrafts(data.Account), endpoint)
+		// data-scope keys the conversation Aum keeps in the tab (#904), as
+		// drafts are keyed (#547): one person in one business. A store
+		// device (staff PIN sessions) gets none, so Aum keeps nothing there.
+		aumScope := data.Account.Scope
+		if data.Account.Store {
+			aumScope = ""
+		}
+		fmt.Fprintf(w, `<script defer src="/static/js/ask-aum.js?v=9" data-mode="%s" data-ai="%t" data-endpoint="%s" data-scope="%s"></script>`,
+			mode, aumDrafts(data.Account), endpoint, template.HTMLEscapeString(aumScope))
 		body = body[i:]
 	}
 	w.Write(body)
@@ -1770,6 +1873,9 @@ type ProductDetailView struct {
 
 	// Online is nil when the viewer can't manage the online store.
 	Online *ProductOnlineView
+	// Age is the product's age restriction (#1166); nil when the viewer
+	// can't change it.
+	Age *ProductAgeView
 
 	Notice string
 	Error  string
@@ -1800,7 +1906,17 @@ type ReceiptView struct {
 }
 
 // ProductOnlineView is the product page's online store section.
+// ProductAgeView is the age restriction section of a product page
+// (#1166). MinAge is 0 when the product is unrestricted.
+type ProductAgeView struct {
+	MinAge  int
+	Choices []Choice
+}
+
 type ProductOnlineView struct {
+	// MinAge is set when the product is age-restricted: it can't be put
+	// online (#1164), so the section says so instead of offering it.
+	MinAge            int
 	Published, Pickup bool
 	Inquiry           bool // customers can ask for a quote (#1192 WP06)
 	Price             string

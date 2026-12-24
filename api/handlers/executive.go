@@ -88,6 +88,11 @@ func (h *ExecutiveHandler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			view.Unavailable = true
 		default:
 			fillExecutive(view, summary)
+			if waste, err := h.Reports.Waste(r.Context(), workspaceID(r), from, to); err != nil {
+				log.Println("❌ Executive waste:", err)
+			} else {
+				fillWaste(view, waste)
+			}
 			if acct, ok := AccountFrom(r.Context()); ok && h.targets != nil && acct.CanManageTeam() {
 				if progress, err := h.targets.Progress(r.Context(), workspaceID(r)); err != nil {
 					log.Println("❌ Executive targets:", err)
@@ -140,6 +145,16 @@ func fillExecutive(v *render.ExecutiveView, s domain.ExecutiveSummary) {
 	v.Orders, v.Sales = s.Orders, s.Sales
 	v.SalesTax, v.GrossProfit, v.GrossProfitKnown = s.SalesTax, s.GrossProfit, s.GrossProfitKnown
 	v.MissingSalesCosts, v.MissingReturnCosts = s.MissingSalesCosts, s.MissingReturnCosts
+	if !s.GrossProfitKnown {
+		for _, m := range s.MissingCostProducts {
+			row := render.MissingCostRow{Name: m.Name, Lines: m.Lines, CostNow: m.CostNow}
+			if m.ProductID > 0 {
+				row.URL = "/products/" + strconv.Itoa(m.ProductID) + "#cost"
+			}
+			v.MissingCost = append(v.MissingCost, row)
+		}
+		v.MissingCostMore = s.MissingCostMore
+	}
 	v.Invoiced, v.Collected = s.Invoiced, s.Collected
 	v.Outstanding, v.Overdue, v.OverdueCount = s.Outstanding, s.Overdue, s.OverdueCount
 	v.StaffHours = strconv.FormatFloat(math.Round(s.StaffHours*10)/10, 'f', 1, 64)
@@ -160,6 +175,20 @@ func fillExecutive(v *render.ExecutiveView, s domain.ExecutiveSummary) {
 	v.TopCustomers = rankRows(s.TopCustomers)
 	for _, p := range s.LowStock {
 		v.LowStock = append(v.LowStock, render.LowStockRow{Name: p.Name, SKU: p.SKU, Unit: p.Unit, Stock: p.StockQuantity, Reorder: p.ReorderLevel})
+	}
+}
+
+// fillWaste shows damaged, expired or lost stock (#1117). Amounts are
+// whole cents from the repository, so the total equals the listed rows.
+func fillWaste(v *render.ExecutiveView, w domain.WasteReport) {
+	v.WasteShown = true
+	v.WasteUnits, v.WasteUnknown = w.Units, w.UnknownLines
+	v.WasteCost = float64(w.CostCents) / 100
+	for _, l := range w.Lines {
+		v.Waste = append(v.Waste, render.WasteRow{
+			Name: l.Name, SKU: l.SKU, Unit: l.Unit, Units: l.Units,
+			Cost: float64(l.CostCents) / 100, CostKnown: l.CostKnown, Reason: l.Reason,
+		})
 	}
 }
 

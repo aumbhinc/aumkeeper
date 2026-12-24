@@ -282,7 +282,7 @@ func (h *TeamHandler) back(w http.ResponseWriter, r *http.Request, msg, errCode,
 // confirm shows the invitation with a Join button. Opening the link alone
 // does not use it (mail scanners open links).
 func (h *TeamHandler) confirm(w http.ResponseWriter, r *http.Request) {
-	w.Header().Set("Referrer-Policy", "no-referrer")
+	w.Header().Set("Referrer-Policy", "strict-origin")
 	w.Header().Set("Cache-Control", "no-store")
 
 	token := r.URL.Query().Get("token")
@@ -306,7 +306,7 @@ func (h *TeamHandler) confirm(w http.ResponseWriter, r *http.Request) {
 }
 
 func (h *TeamHandler) accept(w http.ResponseWriter, r *http.Request) {
-	w.Header().Set("Referrer-Policy", "no-referrer")
+	w.Header().Set("Referrer-Policy", "strict-origin")
 	w.Header().Set("Cache-Control", "no-store")
 	r.Body = http.MaxBytesReader(w, r.Body, 4<<10)
 	_ = r.ParseForm()

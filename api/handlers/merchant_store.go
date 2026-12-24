@@ -143,6 +143,7 @@ var onlineStoreNotices = map[string]string{
 	"slots":    "Pickup times saved. Orders already placed keep their times.",
 	"paused":   "Pickup orders are paused. Customers can still browse, and orders already placed are not affected.",
 	"resumed":  "Pickup orders are on again.",
+	"age-gate": "Age check saved.",
 }
 
 var storeSlugPattern = regexp.MustCompile("^[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?$")
@@ -296,6 +297,29 @@ func NewMerchantStoreHandler(db repository.CommerceDB, shopDomain string, orderi
 				http.Error(w, "Invalid form", http.StatusBadRequest)
 				return
 			}
+			// The age check at the store's door (#1166): none, 18 or 21.
+			if r.PostForm.Get("action") == "age-gate" {
+				age := 0
+				if raw := strings.TrimSpace(r.PostForm.Get("age")); raw != "" {
+					n, err := strconv.Atoi(raw)
+					if err != nil || (n != 18 && n != 21) {
+						http.Error(w, "Choose no age check, 18 or 21.", http.StatusUnprocessableEntity)
+						return
+					}
+					age = n
+				}
+				switch err := repository.SetStorefrontAgeGate(r.Context(), db, ws, age); {
+				case errors.Is(err, pgx.ErrNoRows):
+					http.Redirect(w, r, "/online-store#store-details", http.StatusSeeOther)
+				case err != nil:
+					log.Printf("age gate save failed workspace=%d error_type=%T", ws, err)
+					http.Error(w, "Store settings are temporarily unavailable. Please try again.", http.StatusServiceUnavailable)
+				default:
+					log.Printf("age gate workspace=%d by user=%d age=%d", ws, acct.User.ID, age)
+					http.Redirect(w, r, "/online-store?saved=age-gate#age-gate", http.StatusSeeOther)
+				}
+				return
+			}
 			if action := r.PostForm.Get("action"); strings.HasPrefix(action, "pickup-") {
 				handlePickupSettings(w, r, db, acct.User, ws, action)
 				return
@@ -417,8 +441,13 @@ func NewMerchantStoreHandler(db repository.CommerceDB, shopDomain string, orderi
 			view.StoreURL = "/shop/" + s.Slug
 			if shopDomain != "" {
 				view.StoreURL = "https://" + s.Slug + "." + shopDomain + view.StoreURL
+				view.StoreAddress = strings.TrimPrefix(view.StoreURL, "https://")
+			} else {
+				// Without shop subdomains the store lives under the app's
+				// own host. Show that host too: a bare /shop/... path opens
+				// nothing when an owner pastes it into a text or a bio (#1272).
+				view.StoreAddress = r.Host + view.StoreURL
 			}
-			view.StoreAddress = strings.TrimPrefix(view.StoreURL, "https://")
 			if view.Products, err = repository.StorefrontProductCount(r.Context(), db, ws); err != nil {
 				http.Error(w, "Settings unavailable", http.StatusServiceUnavailable)
 				return

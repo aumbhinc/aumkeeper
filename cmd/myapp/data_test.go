@@ -5,11 +5,13 @@ import (
 	"bytes"
 	"context"
 	"encoding/csv"
+	"errors"
 	"io"
 	"net/http"
 	"net/http/httptest"
 	"net/url"
 	"os"
+	"runtime"
 	"strings"
 	"testing"
 	"time"
@@ -17,9 +19,13 @@ import (
 	"aumkeeper/api/handlers"
 	"aumkeeper/db"
 	"aumkeeper/internal/domain"
+	"aumkeeper/internal/export"
 	"aumkeeper/internal/render"
 	"aumkeeper/internal/repository"
 	"aumkeeper/internal/services"
+
+	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/pgxpool"
 )
 
 // Owners and admins can download everything; only the owner can delete,
@@ -87,6 +93,24 @@ func TestExportAndDeleteBusiness(t *testing.T) {
 		}
 		exec(`INSERT INTO task_issues (task_id, title, resolved) VALUES ($1, $2, true), ($1, $3, false)`,
 			taskID, "Check register "+tag, "Check window "+tag)
+		exec(`INSERT INTO service_inquiries (workspace_id, product_id, product_name, name, email, message, token)
+			VALUES ($1, $2, 'Shower door', 'Quinn', $3, 'How much?', $4)`, ws, p.ID, "quote-"+tag+"@client.test", "secret-form-token-"+tag)
+		// A quote alert is about the quote request, not an order (#1311).
+		exec(`INSERT INTO pickup_notifications (workspace_id, inquiry_id, event, channel, recipient)
+			SELECT workspace_id, id, 'quote_received', 'email', $2 FROM service_inquiries WHERE workspace_id = $1`, ws, "alert-"+tag+"@shop.test")
+		exec(`INSERT INTO prospect_menu_items (workspace_id, product_id, item_key, historical_price_cents, source) VALUES ($1, $2, $3, 995, $4)`,
+			ws, p.ID, "menu-item-key-"+tag, "Old menu "+tag)
+		exec(`INSERT INTO ledger_entries (workspace_id, entry_date, kind, category, description, amount) VALUES ($1, '2026-12-01', 'expense', 'Rent', $2, 850.25)`, ws, "Shop rent "+tag)
+		exec(`WITH s AS (INSERT INTO suppliers (workspace_id, name) VALUES ($1, $2) RETURNING id),
+			po AS (INSERT INTO purchase_orders (workspace_id, supplier_id, number, note, request_key) SELECT $1, id, 1, $3, $4 FROM s RETURNING id)
+			INSERT INTO purchase_order_lines (workspace_id, po_id, product_id, ordered_units, unit_cost_cents) SELECT $1, id, $5, 12, 345 FROM po`,
+			ws, "Supply house "+tag, "Weekly order "+tag, "secret-request-key-"+tag, p.ID)
+		// A receipt and a bill hang off the order; together they used to block
+		// the delete below (#1275).
+		exec(`INSERT INTO stock_receipts (workspace_id, product_id, packs, units, cost_before, cost_after, stock_before, request_key, po_line_id)
+			SELECT $1, product_id, 12, 12, 0, 3.45, 0, $2, id FROM purchase_order_lines WHERE workspace_id = $1`, ws, "receipt-request-key-"+tag)
+		exec(`INSERT INTO purchase_order_bills (workspace_id, po_id, supplier_id, bill_key, cents, billed_on, request_key)
+			SELECT $1, id, supplier_id, $2, 4140, '2026-12-01', $3 FROM purchase_orders WHERE workspace_id = $1`, ws, "bill-key-for-order-"+tag, "bill-request-key-000-"+tag)
 		// A posted journal, which is otherwise immutable.
 		var a1, a2, j int
 		if err := pool.QueryRow(ctx, `INSERT INTO accounting_accounts (workspace_id, code, name, account_group, normal_side) VALUES ($1, '9001', 'Cash test', 1, 'debit') RETURNING id`, ws).Scan(&a1); err != nil {
@@ -100,6 +124,16 @@ func TestExportAndDeleteBusiness(t *testing.T) {
 		}
 		exec(`INSERT INTO accounting_lines (workspace_id, journal_id, account_id, debit_cents, credit_cents) VALUES ($1, $2, $3, 2000, 0), ($1, $2, $4, 0, 2000)`, ws, j, a1, a2)
 		exec(`UPDATE accounting_journals SET posted = true WHERE id = $1`, j)
+		// A supplier bill's journal and a supplier payment carry one-time
+		// form keys, which must stay out of the files.
+		exec(`INSERT INTO accounting_journals (workspace_id, entry_date, source_key, description) VALUES
+			($1, CURRENT_DATE, 'receipt:bill-key-for-order-'||$2::text, 'Supplier bill'),
+			($1, CURRENT_DATE, 'vendor-payment:po-pay-secretpay'||$2::text, 'Vendor payment po-pay-secretpay'||$2::text)`, ws, tag)
+		exec(`INSERT INTO shifts (workspace_id, staff_id, starts_at, ends_at, position) VALUES ($1, $2, '2026-12-01 09:00Z', '2026-12-01 17:00Z', $3)`, ws, st.ID, "Front counter "+tag)
+		exec(`WITH r AS (INSERT INTO payroll_runs (workspace_id, period_start, period_end, total_gross) VALUES ($1, '2026-11-01', '2026-11-15', 640) RETURNING id)
+			INSERT INTO payroll_lines (run_id, staff_id, name, pay_type, rate, regular_hours, overtime_hours, gross) SELECT id, $2, $3, 'hourly', 16, 40, 0, 640 FROM r`, ws, st.ID, "Payline "+tag)
+		exec(`UPDATE staff SET wage = 16.75 WHERE id = $1`, st.ID)
+		exec(`INSERT INTO audit_events (workspace_id, actor_label, subject, subject_id, action, fields) VALUES ($1, $2, 'staff', $3, 'update', '{wage}')`, ws, "auditor-"+tag, st.ID)
 	}
 
 	owner := newAccount(t, ctx, pool, "owner@example.com")
@@ -146,16 +180,19 @@ func TestExportAndDeleteBusiness(t *testing.T) {
 		t.Fatal(err)
 	}
 	all := ""
-	files := map[string]string{}
-	for _, f := range zr.File {
-		rc, _ := f.Open()
-		b, _ := io.ReadAll(rc)
-		rc.Close()
-		content := string(b)
-		files[f.Name] = content
+	files := zipFiles(t, rec.Body.Bytes())
+	for _, content := range files {
 		all += content
 	}
-	for _, n := range []string{"customers.csv", "products.csv", "orders.csv", "order_items.csv", "invoices.csv", "invoice_payments.csv", "staff.csv", "time_entries.csv", "tasks.csv", "task_issues.csv", "ratings.csv", "README.txt"} {
+	if len(zr.File) != len(files) {
+		t.Errorf("duplicate file names in the export")
+	}
+	for _, n := range []string{"customers.csv", "products.csv", "orders.csv", "order_items.csv", "invoices.csv", "invoice_payments.csv", "staff.csv", "time_entries.csv", "tasks.csv", "task_issues.csv", "ratings.csv", "README.txt",
+		"quote_requests.csv", "income_and_expenses.csv", "suppliers.csv", "purchase_orders.csv", "purchase_order_items.csv",
+		"supplier_bills.csv", "stock_receipts.csv", "stock_movements.csv", "stock_counts.csv", "stock_count_lines.csv", "shifts.csv",
+		"accounting_accounts.csv", "accounting_journals.csv", "accounting_lines.csv", "payroll_runs.csv", "payroll_lines.csv",
+		"parked_sales.csv", "online_store.csv", "pickup_steps.csv", "product_packs.csv", "price_tiers.csv", "product_codes.csv",
+		"product_families.csv", "improvement_plans.csv", "customer_consent.csv", "audit_history.csv", "business.csv", "team_members.csv"} {
 		if _, ok := files[n]; !ok {
 			t.Errorf("export missing %s", n)
 		}
@@ -166,6 +203,45 @@ func TestExportAndDeleteBusiness(t *testing.T) {
 		!strings.Contains(issues, ",Check window a,false\n") ||
 		strings.Contains(issues, ",Check register b,") || strings.Contains(issues, ",Check window b,") {
 		t.Errorf("task issues export must contain this business's issues with their resolution status: %q", issues)
+	}
+	// Records owners typed or customers sent, which a delete would destroy
+	// (#1274): this business's only, without internal tokens.
+	for file, want := range map[string]string{
+		"quote_requests.csv": "quote-a@client.test", "income_and_expenses.csv": "Rent,Shop rent a,850.25",
+		"suppliers.csv": "Supply house a", "purchase_orders.csv": "Weekly order a", "purchase_order_items.csv": ",12,345,0,0",
+	} {
+		if !strings.Contains(files[file], want) || strings.Count(files[file], "\n") != 2 {
+			t.Errorf("%s must hold this business's one record %q: %q", file, want, files[file])
+		}
+	}
+	// A quote alert has no order, so it names its quote request.
+	quotes, messages := csvRows(t, files["quote_requests.csv"]), csvRows(t, files["pickup_messages.csv"])
+	if len(quotes) != 1 || len(messages) != 1 || quotes[0]["id"] == "" ||
+		messages[0]["event"] != "quote_received" || messages[0]["order_id"] != "" || messages[0]["inquiry_id"] != quotes[0]["id"] {
+		t.Errorf("the quote alert must link to its quote request: messages %v, quotes %v", messages, quotes)
+	}
+	// The records added in #1307, this business's only.
+	for file, want := range map[string]string{
+		"supplier_bills.csv": ",4140,", "shifts.csv": "Front counter a", "payroll_runs.csv": "640.00",
+		"payroll_lines.csv": "Payline a", "accounting_journals.csv": "test-a", "accounting_accounts.csv": "Cash test",
+		"accounting_lines.csv": ",2000,0", "staff.csv": "16.75", "audit_history.csv": "auditor-a",
+		"menu_price_sources.csv": ",995,Old menu a",
+		"team_members.csv":       "owner@example.com",
+	} {
+		if !strings.Contains(files[file], want) {
+			t.Errorf("%s must hold %q: %q", file, want, files[file])
+		}
+	}
+	for _, theirs := range []string{"Front counter b", "Payline b", "test-b", "auditor-b", "other@example.com", "Supply house b", "Old menu b", "alert-b@shop.test"} {
+		if strings.Contains(all, theirs) {
+			t.Errorf("export holds another business's %q", theirs)
+		}
+	}
+	if strings.Contains(all, "bill-key-for-order") || strings.Contains(all, "secretpay") || strings.Contains(all, "menu-item-key") {
+		t.Error("export must not include one-time form keys")
+	}
+	if strings.Contains(all, "secret-form-token") || strings.Contains(all, "secret-request-key") {
+		t.Error("export must not include internal tokens")
 	}
 	if !strings.Contains(all, "a@client.test") || strings.Contains(all, "b@client.test") {
 		t.Error("export must hold this business's records and no other's")
@@ -180,6 +256,28 @@ func TestExportAndDeleteBusiness(t *testing.T) {
 	admin.Role = domain.RoleAdmin
 	if rec := do(member, http.MethodGet, "/data/export.zip", nil); rec.Code != http.StatusForbidden {
 		t.Errorf("member export: %d", rec.Code)
+	}
+	// An admin may see payroll, so gets it, but not the owner-only records.
+	adminFiles := zipFiles(t, do(admin, http.MethodGet, "/data/export.zip", nil).Body.Bytes())
+	if !strings.Contains(adminFiles["payroll_lines.csv"], "Payline a") {
+		t.Error("an admin's export must hold payroll")
+	}
+	if _, ok := adminFiles["audit_history.csv"]; ok {
+		t.Error("audit history is the owner's only")
+	}
+	if _, ok := adminFiles["menu_price_sources.csv"]; ok {
+		t.Error("menu price sources are the owner's only, like their review page")
+	}
+	// With no permission given, payroll, pay and owner-only records stay out.
+	for _, tb := range exportedTables(t, ctx, repos, ws, export.Access{}) {
+		switch tb.Name {
+		case "payroll_runs", "payroll_lines", "audit_history", "menu_price_sources":
+			t.Errorf("%s exported without permission", tb.Name)
+		case "staff":
+			if h := strings.Join(tb.Header, ","); strings.Contains(h, "wage") || strings.Contains(h, "dependents") {
+				t.Errorf("pay columns exported without permission: %s", h)
+			}
+		}
 	}
 	if rec := do(admin, http.MethodPost, "/data/delete", url.Values{"confirm": {owner.Workspace.Name}}); rec.Code != http.StatusForbidden {
 		t.Errorf("admin delete: %d", rec.Code)
@@ -205,9 +303,16 @@ func TestExportAndDeleteBusiness(t *testing.T) {
 		t.Fatalf("delete: %d %s", rec.Code, rec.Body.String())
 	}
 	for _, table := range []string{"customers", "products", "orders", "invoices", "invoice_payments", "staff", "tasks",
+		"service_inquiries", "ledger_entries", "suppliers", "purchase_orders", "purchase_order_lines",
+		"purchase_order_bills", "stock_receipts",
 		"accounting_journals", "accounting_lines", "accounting_accounts", "subscriptions", "workspace_members"} {
 		if n := count(`SELECT count(*) FROM `+table+` WHERE workspace_id = $1`, ws); n != 0 {
 			t.Errorf("%s: %d rows left", table, n)
+		}
+	}
+	for _, table := range []string{"service_inquiries", "purchase_orders", "purchase_order_lines", "purchase_order_bills", "stock_receipts"} {
+		if n := count(`SELECT count(*) FROM `+table+` WHERE workspace_id = $1`, other.Workspace.ID); n != 1 {
+			t.Errorf("%s: the other business has %d rows, want 1", table, n)
 		}
 	}
 	if n := count(`SELECT count(*) FROM users WHERE email = 'owner@example.com'`); n != 1 {
@@ -371,5 +476,276 @@ func TestExportOrderItemsIncludeRecordedCostAndPackSize(t *testing.T) {
 	}
 	if row := bySKU["NOCOST"]; row == nil || row[col["unit_cost_snapshot"]] != "" || row[col["pack_units"]] != "1" {
 		t.Errorf("line with no recorded cost should export an empty cost cell: %v", row)
+	}
+}
+
+// exportedTable is one file of an export, collected for a test.
+type exportedTable struct {
+	Name   string
+	Header []string
+	Rows   [][]string
+}
+
+// tableSink is an export.Sink that keeps everything.
+type tableSink struct{ tables []exportedTable }
+
+func (s *tableSink) File(name string, header []string) error {
+	s.tables = append(s.tables, exportedTable{Name: name, Header: header})
+	return nil
+}
+
+func (s *tableSink) Row(cells []string) error {
+	t := &s.tables[len(s.tables)-1]
+	t.Rows = append(t.Rows, append([]string(nil), cells...))
+	return nil
+}
+
+func exportedTables(t *testing.T, ctx context.Context, repos *repository.Repositories, ws int, access export.Access) []exportedTable {
+	t.Helper()
+	var s tableSink
+	if err := repository.ExportWorkspace(ctx, repos, ws, access, &s); err != nil {
+		t.Fatal(err)
+	}
+	return s.tables
+}
+
+// csvRows reads a CSV file into one map per row, by column name.
+func csvRows(t *testing.T, content string) []map[string]string {
+	t.Helper()
+	records, err := csv.NewReader(strings.NewReader(content)).ReadAll()
+	if err != nil || len(records) == 0 {
+		t.Fatalf("not a CSV with a header: %v %q", err, content)
+	}
+	var out []map[string]string
+	for _, rec := range records[1:] {
+		row := map[string]string{}
+		for i, name := range records[0] {
+			row[name] = rec[i]
+		}
+		out = append(out, row)
+	}
+	return out
+}
+
+// hookSink calls hooks as an export runs, and keeps only counts.
+type hookSink struct {
+	file   string
+	rows   map[string]int
+	onFile func(name string) error
+	onRow  func(file string, n int) error
+}
+
+func (s *hookSink) File(name string, _ []string) error {
+	s.file = name
+	if s.onFile != nil {
+		return s.onFile(name)
+	}
+	return nil
+}
+
+func (s *hookSink) Row([]string) error {
+	if s.rows == nil {
+		s.rows = map[string]int{}
+	}
+	s.rows[s.file]++
+	if s.onRow != nil {
+		return s.onRow(s.file, s.rows[s.file])
+	}
+	return nil
+}
+
+// A business with a long history is exported row by row (#1319 review):
+// memory doesn't grow with the rows, a slow reader isn't cut off by the
+// pool's statement timeout, every file comes from one snapshot, one export
+// runs per business at a time, and a stopped export frees its connection.
+func TestExportStreamsLargeBusiness(t *testing.T) {
+	dbURL := os.Getenv("TEST_DATABASE_URL")
+	if dbURL == "" {
+		t.Skip("TEST_DATABASE_URL not set")
+	}
+	ctx := context.Background()
+	seed := isolatedPool(t, ctx, dbURL, "e2e_data_stream")
+	if err := db.Migrate(ctx, seed); err != nil {
+		t.Fatal(err)
+	}
+	ws := newAccount(t, ctx, seed, "big@example.test").Workspace.ID
+	neighbor := newAccount(t, ctx, seed, "big-neighbor@example.test").Workspace.ID
+	const rows = 200_000
+	if _, err := seed.Exec(ctx, `INSERT INTO audit_events (workspace_id, actor_label, subject, subject_id, action, fields)
+		SELECT $1, 'auditor ' || md5(n::text), 'staff', n, 'update', ARRAY[md5((n + 1)::text)] FROM generate_series(1, $2::int) n`, ws, rows); err != nil {
+		t.Fatal(err)
+	}
+
+	// Production's kind of limits, far shorter, and one spare connection.
+	cfg := seed.Config()
+	cfg.MaxConns = 2
+	cfg.ConnConfig.RuntimeParams["statement_timeout"] = "500ms"
+	cfg.ConnConfig.RuntimeParams["idle_in_transaction_session_timeout"] = "500ms"
+	pool, err := pgxpool.NewWithConfig(ctx, cfg)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(pool.Close)
+	repos := repository.New(pool)
+	owner := export.Access{Payroll: true, Owner: true}
+
+	live := func() int64 {
+		runtime.GC()
+		var m runtime.MemStats
+		runtime.ReadMemStats(&m)
+		return int64(m.HeapAlloc)
+	}
+	var start, most int64
+	sink := &hookSink{
+		onFile: func(name string) error {
+			if name != "customers" { // the first file
+				return nil
+			}
+			// Saved after the snapshot, so it must not show up later on.
+			if _, err := seed.Exec(ctx, `INSERT INTO products (workspace_id, sku, name, price) VALUES ($1, 'LATE', 'Late', 1)`, ws); err != nil {
+				return err
+			}
+			if err := repository.ExportWorkspace(ctx, repos, ws, owner, &hookSink{}); !errors.Is(err, repository.ErrExportRunning) {
+				t.Errorf("a second export of the same business: %v, want ErrExportRunning", err)
+			}
+			if err := repository.ExportWorkspace(ctx, repos, neighbor, owner, &hookSink{}); err != nil {
+				t.Errorf("another business's export must not wait: %v", err)
+			}
+			return nil
+		},
+		onRow: func(file string, n int) error {
+			if file != "audit_history" {
+				return nil
+			}
+			if n == 1 {
+				time.Sleep(1500 * time.Millisecond) // a reader slower than the timeouts
+				start = live()
+			} else if n%50_000 == 0 {
+				most = max(most, live()-start)
+			}
+			return nil
+		},
+	}
+	if err := repository.ExportWorkspace(ctx, repos, ws, owner, sink); err != nil {
+		t.Fatal(err)
+	}
+	if sink.rows["audit_history"] < rows {
+		t.Errorf("%d audit rows exported, want at least %d", sink.rows["audit_history"], rows)
+	}
+	if sink.rows["products"] != 0 {
+		t.Error("a product saved during the export must not be in it")
+	}
+	t.Logf("live heap grew by at most %d bytes over %d rows", most, rows)
+	if most > 16<<20 {
+		t.Errorf("live heap grew %d bytes over %d rows: the export holds rows in memory", most, rows)
+	}
+
+	// The reader goes away partway: the error comes back, and the business
+	// can export again.
+	gone := errors.New("reader gone")
+	stopped := &hookSink{onRow: func(file string, n int) error {
+		if file == "audit_history" && n == 1000 {
+			return gone
+		}
+		return nil
+	}}
+	if err := repository.ExportWorkspace(ctx, repos, ws, owner, stopped); !errors.Is(err, gone) {
+		t.Fatalf("stopped export: %v", err)
+	}
+	if stopped.rows["audit_history"] != 1000 {
+		t.Errorf("%d rows sent after the reader left", stopped.rows["audit_history"]-1000)
+	}
+	again := &hookSink{}
+	for deadline := time.Now().Add(10 * time.Second); ; time.Sleep(50 * time.Millisecond) {
+		// Postgres notices the dropped connection a moment later.
+		if err = repository.ExportWorkspace(ctx, repos, ws, owner, again); !errors.Is(err, repository.ErrExportRunning) || time.Now().After(deadline) {
+			break
+		}
+	}
+	if err != nil {
+		t.Fatalf("export after a stopped one: %v", err)
+	}
+	if again.rows["products"] != 1 {
+		t.Errorf("the next export has %d products, want the one saved since", again.rows["products"])
+	}
+}
+
+func zipFiles(t *testing.T, data []byte) map[string]string {
+	t.Helper()
+	zr, err := zip.NewReader(bytes.NewReader(data), int64(len(data)))
+	if err != nil {
+		t.Fatal(err)
+	}
+	files := map[string]string{}
+	for _, f := range zr.File {
+		rc, err := f.Open()
+		if err != nil {
+			t.Fatal(err)
+		}
+		b, err := io.ReadAll(rc)
+		rc.Close()
+		if err != nil {
+			t.Fatal(err)
+		}
+		files[f.Name] = string(b)
+	}
+	return files
+}
+
+// Every table that holds a business's data, by workspace_id or through a
+// parent row, is either in the export or listed as left out with a reason
+// (#1307), so a new table forces the decision.
+func TestEveryBusinessTableIsExportedOrOmitted(t *testing.T) {
+	dbURL := os.Getenv("TEST_DATABASE_URL")
+	if dbURL == "" {
+		t.Skip("TEST_DATABASE_URL not set")
+	}
+	ctx := context.Background()
+	pool := isolatedPool(t, ctx, dbURL, "e2e_data_coverage")
+	if err := db.Migrate(ctx, pool); err != nil {
+		t.Fatal(err)
+	}
+	rows, err := pool.Query(ctx, `
+		WITH RECURSIVE owned(oid) AS (
+			SELECT c.oid FROM pg_class c WHERE c.relnamespace = current_schema()::regnamespace AND c.relkind IN ('r', 'p')
+				AND (c.relname = 'workspaces' OR EXISTS (SELECT 1 FROM pg_attribute a
+					WHERE a.attrelid = c.oid AND a.attname = 'workspace_id' AND NOT a.attisdropped))
+			UNION
+			SELECT f.conrelid FROM pg_constraint f JOIN owned ON f.confrelid = owned.oid WHERE f.contype = 'f'
+		)
+		SELECT c.relname FROM owned JOIN pg_class c ON c.oid = owned.oid ORDER BY 1`)
+	if err != nil {
+		t.Fatal(err)
+	}
+	tables, err := pgx.CollectRows(rows, pgx.RowTo[string])
+	if err != nil {
+		t.Fatal(err)
+	}
+	exported, omitted := repository.ExportCoverage()
+	found := map[string]bool{}
+	for _, table := range tables {
+		found[table] = true
+		_, out := omitted[table]
+		switch {
+		case !exported[table] && !out:
+			t.Errorf("%s holds business data: add it to exportQueries, or to exportOmitted with the reason", table)
+		case exported[table] && out:
+			t.Errorf("%s is both exported and omitted", table)
+		}
+	}
+	for table := range exported {
+		if !found[table] {
+			t.Errorf("exportQueries reads %s, which holds no business data", table)
+		}
+	}
+	for table, reason := range omitted {
+		if reason == "" {
+			t.Errorf("exportOmitted entry %s has no reason", table)
+		}
+		// Only noted: an entry may arrive before the change that adds its
+		// table (admin_removal_audit, #1120), and leaves nothing out.
+		if !found[table] {
+			t.Logf("exportOmitted lists %s, which is not in the schema", table)
+		}
 	}
 }

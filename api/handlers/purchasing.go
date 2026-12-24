@@ -503,6 +503,11 @@ func (h *PurchasingHandler) receive(w http.ResponseWriter, r *http.Request, acct
 	}
 }
 
+// today is the business's calendar date, for dating a bill or payment.
+func (h *PurchasingHandler) today(r *http.Request) time.Time {
+	return config.BusinessDate(time.Now(), config.BusinessLocation(r.Context(), h.Location))
+}
+
 func (h *PurchasingHandler) bill(w http.ResponseWriter, r *http.Request, acct domain.Account, id int64) {
 	cents, ok := poParseCents(r.PostFormValue("amount"))
 	if !ok || cents <= 0 {
@@ -512,6 +517,7 @@ func (h *PurchasingHandler) bill(w http.ResponseWriter, r *http.Request, acct do
 	b, err := repository.RecordSupplierBill(r.Context(), h.Pool, workspaceID(r), id, repository.POBillInput{
 		Cents: cents, InvoiceRef: r.PostFormValue("invoice"), Key: poFormKey(r),
 		AcceptAhead: r.PostFormValue("ahead") == "yes", AheadReason: r.PostFormValue("aheadReason"),
+		On: h.today(r),
 	}, acct.User)
 	switch {
 	case errors.Is(err, repository.ErrNotFound):
@@ -562,7 +568,10 @@ func (h *PurchasingHandler) pay(w http.ResponseWriter, r *http.Request, acct dom
 		h.order(w, r, id, http.StatusConflict, "That is more than is still owed on the bill, so nothing was recorded.", nil)
 	case errors.Is(err, repository.ErrPayPeriodClosed):
 		h.order(w, r, id, http.StatusConflict, "Your books are closed for today's date, so the payment can't be recorded. Reopen the period first.", nil)
-	case errors.Is(err, repository.ErrPayKeyUsed), errors.Is(err, repository.ErrPOKey):
+	case errors.Is(err, repository.ErrPayKeyUsed):
+		// Never ask to enter it again: the first one was recorded.
+		h.order(w, r, id, http.StatusConflict, "This form already recorded a different payment. Look at what is still owed on this order before you enter another.", nil)
+	case errors.Is(err, repository.ErrPOKey):
 		h.order(w, r, id, http.StatusBadRequest, "This form expired. Please enter the payment again.", nil)
 	case errors.Is(err, repository.ErrPayAmount):
 		h.order(w, r, id, http.StatusBadRequest, "Enter the amount paid, such as 20.00.", nil)

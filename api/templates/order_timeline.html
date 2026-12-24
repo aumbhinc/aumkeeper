@@ -33,6 +33,7 @@
             <span>{{ .OrderTimeline.Date }}</span>
             <span>{{ .OrderTimeline.Status }}</span>
             <span>{{ .OrderTimeline.Channel }}</span>
+            {{ with .OrderTimeline.Service }}<span>{{ . }}</span>{{ end }}
             <span>{{ .OrderTimeline.Total }}</span>
         </div>
         {{ with .OrderTimeline.PickupDetails }}

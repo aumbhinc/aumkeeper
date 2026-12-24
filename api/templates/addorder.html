@@ -238,7 +238,7 @@ kbd{font:600 12px/1 ui-monospace,SFMono-Regular,Menlo,monospace;padding:3px 6px;
 .due small{display:block;font-size:14px;color:var(--text-muted)}
 .due .big{font-size:40px;font-weight:800;letter-spacing:-.02em;line-height:1.1}
 .due .of{font-size:14px;color:var(--text-muted);margin-top:2px}
-.methods{display:grid;grid-template-columns:1fr 1fr 1fr;gap:8px;padding:8px 14px}
+.methods{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:8px;padding:8px 14px}
 .methods button,.methods select{min-height:52px;border:0;border-radius:12px;background:var(--fill);font-size:16px;font-weight:600;display:flex;align-items:center;justify-content:center;gap:8px}
 .methods select{padding:0 10px;-webkit-appearance:none;appearance:none;text-align:center;text-align-last:center}
 .methods [aria-pressed="true"],.methods select.on{background:var(--text);color:var(--surface)}
@@ -320,6 +320,7 @@ kbd{font:600 12px/1 ui-monospace,SFMono-Regular,Menlo,monospace;padding:3px 6px;
   {{ with index $errs "items" }}<div class="alert" role="alert">{{ . }}</div>{{ end }}
   {{ with index $errs "discount" }}<div class="alert" role="alert">{{ . }}</div>{{ end }}
   {{ with index $errs "orderDate" }}<div class="alert" role="alert">{{ . }}</div>{{ end }}
+  {{ with index $errs "service" }}<div class="alert" role="alert">{{ . }}</div>{{ end }}
 
   {{ end }}
   {{ if $v.Unavailable }}
@@ -366,6 +367,7 @@ kbd{font:600 12px/1 ui-monospace,SFMono-Regular,Menlo,monospace;padding:3px 6px;
   {{ with index $errs "items" }}<div class="alert" role="alert">{{ . }}</div>{{ end }}
   {{ with index $errs "discount" }}<div class="alert" role="alert">{{ . }}</div>{{ end }}
   {{ with index $errs "orderDate" }}<div class="alert" role="alert">{{ . }}</div>{{ end }}
+  {{ with index $errs "service" }}<div class="alert" role="alert">{{ . }}</div>{{ end }}
 
         {{ with $v.RepeatNotes }}<div class="note-ok" role="status" id="repeatNotes">{{ range . }}<div>{{ . }}</div>{{ end }}</div>{{ end }}
         {{ if $v.NewProductID }}
@@ -452,7 +454,7 @@ kbd{font:600 12px/1 ui-monospace,SFMono-Regular,Menlo,monospace;padding:3px 6px;
                  products, Charge, payment. Opening this also shows Discount
                  on each line. -->
             <details class="more" id="more" hidden>
-              <summary>{{ icon "chevron" }}{{ if $v.CanDiscount }}Discount, tax, date or note{{ else }}Date or note{{ end }}</summary>
+              <summary>{{ icon "chevron" }}{{ if $v.CanDiscount }}Discount, tax, date, service or note{{ else }}Date, service or note{{ end }}</summary>
               <div class="srow" id="rOrderDisc"><span id="lOrderDisc">Order discount</span><span class="v num" id="sOrderDiscSet"></span><button type="button" class="btn-quiet act" id="editOrderDisc">Add discount</button></div>
               <div class="inline-edit" id="orderDiscEdit" hidden>
                 <label class="sr-only" for="orderDiscInput">Order discount</label>
@@ -472,6 +474,7 @@ kbd{font:600 12px/1 ui-monospace,SFMono-Regular,Menlo,monospace;padding:3px 6px;
               </div>
               <label class="srow" id="rExempt" hidden><span>No sales tax on this sale</span><input type="checkbox" id="exempt" style="width:22px;height:22px"></label>
               <div class="mrow"><label for="dateInput">Date</label><input type="date" class="field" id="dateInput"></div>
+              <div class="mrow"><label for="serviceInput">Service</label><select class="field" id="serviceInput"><option value="">Not stated</option><option value="dine_in">Dine-in</option><option value="takeaway">Takeaway</option></select></div>
               <div class="mrow"><label for="noteInput">Note</label><textarea class="field" id="noteInput" maxlength="2000" placeholder="Delivery instructions, PO number…"></textarea></div>
             </details>
           </div>
@@ -541,6 +544,12 @@ kbd{font:600 12px/1 ui-monospace,SFMono-Regular,Menlo,monospace;padding:3px 6px;
         </select>
         <label for="orderDate">Order date</label>
         <input type="date" id="orderDate" name="orderDate" value="{{ $form.OrderDate }}">
+        <label for="service">Service (optional)</label>
+        <select id="service" name="service">
+          <option value=""{{ if eq $form.Service "" }} selected{{ end }}>Not stated</option>
+          <option value="dine_in"{{ if eq $form.Service "dine_in" }} selected{{ end }}>Dine-in</option>
+          <option value="takeaway"{{ if eq $form.Service "takeaway" }} selected{{ end }}>Takeaway</option>
+        </select>
       </div>
       <div class="card" id="classicLines">
         {{ range $form.Lines }}{{ $line := . }}
@@ -564,7 +573,7 @@ kbd{font:600 12px/1 ui-monospace,SFMono-Regular,Menlo,monospace;padding:3px 6px;
   </form>
 
   <div class="bar">
-    <button type="button" class="info" id="barInfo" aria-label="View cart"><span class="n" id="barCount">Cart is empty</span><span class="v num" id="barTotal">$0.00</span></button>
+    <button type="button" class="info" id="barInfo" aria-label="View cart"><span class="n" id="barCount">Cart is empty</span><span class="v num" id="barTotal">{{ currency 0.0 }}</span></button>
     <button type="button" class="primary" id="barCharge">Charge</button>
   </div>
   {{ end }}
@@ -585,11 +594,18 @@ kbd{font:600 12px/1 ui-monospace,SFMono-Regular,Menlo,monospace;padding:3px 6px;
   const phone = matchMedia("(max-width: 699px)");
 
   // ---------- Money: the same rules as internal/domain/pricing.go ----------
-  const fmt = c => { const s = (Math.abs(c) / 100).toFixed(2).replace(/\B(?=(\d{3})+(?!\d))/g, ","); return (c < 0 ? "−$" : "$") + s; };
+  // In the business's currency (#1334): <html data-currency…> names one
+  // other than US dollars; without it this writes dollars as before.
+  const CUR = document.documentElement.dataset, SYM = CUR.currencySymbol || "$", LAKH = "currencyLakh" in CUR;
+  const PLACES = CUR.currencyDecimals ? +CUR.currencyDecimals : 2;
+  const group = i => LAKH && i.length > 3 ? i.slice(0, -3).replace(/\B(?=(\d{2})+(?!\d))/g, ",") + "," + i.slice(-3) : i.replace(/\B(?=(\d{3})+(?!\d))/g, ",");
+  const fmt = c => { const [i, f] = (Math.abs(c) / 100).toFixed(PLACES).split("."); return (c < 0 ? "−" : "") + SYM + group(i) + (f ? "." + f : ""); };
+  // unSym takes the currency symbol out of a typed amount ("Rs 2.50").
+  const unSym = s => String(s || "").split(SYM.trim()).join("");
   const cents = v => Math.round(v * 100);
   // A discount as typed: "10%", "$2.50", "2.50" or "". null when unreadable.
   const parseDiscount = s => {
-    s = String(s || "").trim().replace(/[$, ]/g, "");
+    s = unSym(s).trim().replace(/[$, ]/g, "");
     if (!s) return { pct: 0, amt: 0 };
     let m = /^(\d+(?:\.\d+)?|\.\d+)%$/.exec(s);
     if (m) { const v = parseFloat(m[1]); return v <= 100 ? { pct: v, amt: 0 } : null; }
@@ -598,7 +614,7 @@ kbd{font:600 12px/1 ui-monospace,SFMono-Regular,Menlo,monospace;padding:3px 6px;
     return null;
   };
   const off = (d, base) => d.amt > 0 ? cents(d.amt) : d.pct > 0 ? Math.floor((base * Math.round(d.pct * 1000) + 50000) / 100000) : 0;
-  const parseMoney = s => { const v = parseFloat(String(s || "").replace(/[$, ]/g, "")); return isFinite(v) && v > 0 ? cents(v) : 0; };
+  const parseMoney = s => { const v = parseFloat(unSym(s).replace(/[$, ]/g, "")); return isFinite(v) && v > 0 ? cents(v) : 0; };
 
   // ---------- State ----------
   const tiles = [...document.querySelectorAll(".tile")];
@@ -665,7 +681,7 @@ kbd{font:600 12px/1 ui-monospace,SFMono-Regular,Menlo,monospace;padding:3px 6px;
     if (form.inert) return;
     try {
       if (!S.lines.length) { localStorage.removeItem(DRAFT); return; }
-      localStorage.setItem(DRAFT, JSON.stringify({ token: $("token").value, lines: S.lines, walkIn: S.walkIn, custId: S.custId, orderDisc: S.orderDisc, exempt: S.exempt, note: $("noteInput").value, date: $("dateInput").value, at: Date.now() }));
+      localStorage.setItem(DRAFT, JSON.stringify({ token: $("token").value, lines: S.lines, walkIn: S.walkIn, custId: S.custId, orderDisc: S.orderDisc, exempt: S.exempt, note: $("noteInput").value, date: chosenDate(), service: $("serviceInput").value, at: Date.now() }));
     } catch (e) {}
   };
   const loadDraft = () => { try { const d = JSON.parse(localStorage.getItem(DRAFT) || "null"); return d && Date.now() - d.at < 12 * 3600e3 ? d : null; } catch (e) { return null; } };
@@ -902,7 +918,7 @@ kbd{font:600 12px/1 ui-monospace,SFMono-Regular,Menlo,monospace;padding:3px 6px;
     $("rTaxSum").hidden = !S.rate && !canDiscount; $("sTaxSum").textContent = S.rate ? fmt(P.tax) : "Not set";
     $("lTaxSum").textContent = !S.rate ? "Sales tax" : S.exempt ? "Sales tax (removed)" : "Sales tax (" + S.rate + "%)";
     $("setTaxNow").hidden = !canDiscount || !!S.rate;
-    // The choices behind "Discount, tax, date or note" (owners and admins).
+    // The choices behind "Discount, tax, date, service or note" (owners and admins).
     $("rOrderDisc").hidden = !canDiscount;
     $("lOrderDisc").textContent = odLabel; $("sOrderDiscSet").textContent = P.disc ? "−" + fmt(P.disc) : "";
     $("editOrderDisc").hidden = !canDiscount; $("editOrderDisc").textContent = S.orderDisc ? "Change" : "Add discount";
@@ -979,7 +995,7 @@ kbd{font:600 12px/1 ui-monospace,SFMono-Regular,Menlo,monospace;padding:3px 6px;
   $("clearSale").addEventListener("click", () => {
     if (!clearArmed) { clearArmed = true; $("clearSale").textContent = "Tap again to clear"; clearTimer = setTimeout(disarmClear, 3000); return; }
     disarmClear();
-    S.lines = []; S.orderDisc = ""; S.exempt = false; S.tenders = []; $("noteInput").value = "";
+    S.lines = []; S.orderDisc = ""; S.exempt = false; S.tenders = []; $("noteInput").value = ""; $("serviceInput").value = ""; setDate("");
     S.walkIn = true; S.custId = ""; showCust();
     $("token").value = newToken();
     render(); toast("Sale cleared"); prodSearch.focus();
@@ -990,14 +1006,24 @@ kbd{font:600 12px/1 ui-monospace,SFMono-Regular,Menlo,monospace;padding:3px 6px;
   // Today is the business's day from the server, not the device's: a phone
   // or till on another time zone (or a clock just past midnight) must not
   // see today's sale as back-dated and open the options.
-  const today = form.dataset.today || (() => { const d = new Date(); return d.getFullYear() + "-" + String(d.getMonth() + 1).padStart(2, "0") + "-" + String(d.getDate()).padStart(2, "0"); })();
-  $("dateInput").value = $("orderDate").value || today;
+  let today = form.dataset.today || (() => { const d = new Date(); return d.getFullYear() + "-" + String(d.getMonth() + 1).padStart(2, "0") + "-" + String(d.getDate()).padStart(2, "0"); })();
+  // Only a date the cashier chose is kept with a sale (issue 1308). The
+  // default follows the day, so it is never saved.
+  let dateChosen = false;
+  const setDate = d => { dateChosen = !!d && d !== today; $("dateInput").value = d || today; };
+  const chosenDate = () => dateChosen ? $("dateInput").value : "";
+  setDate($("orderDate").value);
   $("noteInput").value = $("notes").value;
+  $("serviceInput").value = $("service").value;
+  if ($("service").value) $("more").open = true;
   if ($("notes").value.trim() || $("dateInput").value !== today) $("more").open = true;
   $("noteInput").addEventListener("input", saveDraft);
   // Opening the options shows Discount on each line; closing hides it again.
   $("more").addEventListener("toggle", () => render());
-  $("dateInput").addEventListener("change", saveDraft);
+  // Any date picked in the field counts as chosen, today's too: a page
+  // loaded last night still knows "today" as last night's date (#1380).
+  $("dateInput").addEventListener("change", () => { dateChosen = !!$("dateInput").value; saveDraft(); });
+  $("serviceInput").addEventListener("change", saveDraft);
 
   // ---------- Phones: the sale opens over the products ----------
   const sheetBackground = document.querySelectorAll(".catalog, .bar, .appnav-account, .fb-fab");
@@ -1151,8 +1177,12 @@ kbd{font:600 12px/1 ui-monospace,SFMono-Regular,Menlo,monospace;padding:3px 6px;
     $("classicLines").querySelectorAll(".line-row").forEach(r => r.remove());
     for (const l of S.lines) { put("product", l.id); put("pack", l.pack || 0); put("quantity", l.qty); put("discount", l.disc); }
     $("customer").value = S.walkIn ? "walkin" : S.custId;
-    $("orderDate").value = $("dateInput").value || today;
+    // Only a chosen date is sent. Without one the server dates the sale on
+    // the business's own day, so a page left open past midnight can't date
+    // a new sale yesterday (#1380).
+    $("orderDate").value = chosenDate();
     $("notes").value = $("noteInput").value;
+    $("service").value = $("serviceInput").value;
     put("orderDiscount", S.orderDisc);
     if (S.exempt) put("taxExempt", "1");
     put("action", action);
@@ -1258,15 +1288,17 @@ kbd{font:600 12px/1 ui-monospace,SFMono-Regular,Menlo,monospace;padding:3px 6px;
       if (S.walkIn) { S.walkIn = d.walkIn; S.custId = d.custId || ""; }
       S.orderDisc = d.orderDisc || ""; S.exempt = !!d.exempt;
       if (d.note) $("noteInput").value = d.note;
-      if (d.date) $("dateInput").value = d.date;
-      if (d.note || (d.date && d.date !== today)) $("more").open = true;
+      if (d.date) setDate(d.date);
+      // Only a choice the form offers comes back; anything else stays "Not stated".
+      if (d.service === "dine_in" || d.service === "takeaway") { $("serviceInput").value = d.service; $("more").open = true; }
+      if (d.note || dateChosen) $("more").open = true;
       if (d.token) { $("token").value = d.token; recoveryToken = d.token; }
       if (S.lines.length) $("restored").hidden = false;
     }
   }
   const clearRecoveredCart = () => {
-    dropDraft(); S.lines = []; S.orderDisc = ""; S.exempt = false; S.walkIn = true; S.custId = ""; $("noteInput").value = "";
-    $("dateInput").value = today; $("token").value = newToken(); showCust(); render();
+    dropDraft(); S.lines = []; S.orderDisc = ""; S.exempt = false; S.walkIn = true; S.custId = ""; $("noteInput").value = ""; $("serviceInput").value = "";
+    setDate(""); $("token").value = newToken(); showCust(); render();
   };
 
   // ---------- Park and resume (issue 443): serve the next customer ----------
@@ -1330,6 +1362,7 @@ kbd{font:600 12px/1 ui-monospace,SFMono-Regular,Menlo,monospace;padding:3px 6px;
     const cart = {
       walk_in: S.walkIn, customer_id: S.walkIn ? 0 : (parseInt(S.custId, 10) || 0), level: S.level || "retail",
       order_disc: S.orderDisc || "", exempt: !!S.exempt, note: $("noteInput").value || "",
+      service: $("serviceInput").value, date: chosenDate(),
       lines: S.lines.map(l => ({ id: parseInt(l.id, 10), pack: l.pack || 0, qty: l.qty, disc: l.disc || "" })),
     };
     try {
@@ -1359,6 +1392,13 @@ kbd{font:600 12px/1 ui-monospace,SFMono-Regular,Menlo,monospace;padding:3px 6px;
     S.walkIn = !!c.walk_in || !c.customer_id; S.custId = S.walkIn ? "" : String(c.customer_id);
     S.orderDisc = canDiscount ? (c.order_disc || "") : ""; S.exempt = canDiscount && !!c.exempt;
     $("noteInput").value = c.note || ""; if (c.note) $("more").open = true;
+    // Always set it, so a sale parked without one can't inherit the last choice.
+    $("serviceInput").value = c.service === "dine_in" || c.service === "takeaway" ? c.service : "";
+    if ($("serviceInput").value) $("more").open = true;
+    // Likewise the date: without one, the sale is for today.
+    today = r.data.today || today;
+    setDate(c.date);
+    if (dateChosen) $("more").open = true;
     $("token").value = newToken(); $("restored").hidden = true;
     showCust(); render();
     parkNote(r.data.message, r.data.resumed.changes);

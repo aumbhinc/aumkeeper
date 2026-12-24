@@ -136,8 +136,12 @@ func TestAumButtonLeavesPagesUsableOnPhones(t *testing.T) {
 	}
 
 	// A field sitting under the button moves the button away once focused.
+	// The button's home spot: a tucked button (#1263), or one still sliding,
+	// is measured as if it weren't, so "under the button" means where it normally floats.
 	overlaps := `(sel) => {
-	  const a = document.querySelector("aum-guide").shadowRoot.getElementById("open").getBoundingClientRect();
+	  const o = document.querySelector("aum-guide").shadowRoot.getElementById("open"), b = o.getBoundingClientRect();
+	  const dx = new DOMMatrixReadOnly(getComputedStyle(o).transform).m41 || 0;
+	  const a = { left: b.left - dx, right: b.right - dx, top: b.top, bottom: b.bottom };
 	  const r = document.querySelector(sel).getBoundingClientRect();
 	  return r.left < a.right && r.right > a.left && r.top < a.bottom && r.bottom > a.top;
 	}`
@@ -173,6 +177,92 @@ func TestAumButtonLeavesPagesUsableOnPhones(t *testing.T) {
 			if after {
 				t.Error("Aum still covers the focused control")
 			}
+		})
+	}
+
+	// #1263 (#1198 audit, obstacle 2): on a store, the button never sits on
+	// an Add or + button. Scrolled through the whole catalog, the topmost
+	// element at the centre of every visible stepper button is that button.
+	t.Run("store/add-buttons-reachable", func(t *testing.T) {
+		var covered []string
+		var positions int
+		run(t, "owner", "/shop/corner-shop", false, chromedp.ActionFunc(func(ctx context.Context) error {
+			var height int
+			if err := chromedp.Evaluate(`document.documentElement.scrollHeight`, &height).Do(ctx); err != nil {
+				return err
+			}
+			for y := 0; y <= height; y += 40 {
+				var hit []string
+				if err := chromedp.Evaluate(fmt.Sprintf(`window.scrollTo(0, %d); true`, y), nil).Do(ctx); err != nil {
+					return err
+				}
+				if err := chromedp.Sleep(80 * time.Millisecond).Do(ctx); err != nil {
+					return err
+				}
+				if err := chromedp.Evaluate(`[...document.querySelectorAll(".commerce-stepper button, #add-to-cart")].filter((b) => {
+				  const r = b.getBoundingClientRect(), x = (r.left + r.right) / 2, y = (r.top + r.bottom) / 2;
+				  return r.width && y >= 0 && y < innerHeight && document.elementFromPoint(x, y) !== b;
+				}).map((b) => b.getAttribute("aria-label") || b.textContent)`, &hit).Do(ctx); err != nil {
+					return err
+				}
+				positions++
+				for _, h := range hit {
+					covered = append(covered, fmt.Sprintf("%s at scroll %d", h, y))
+				}
+			}
+			return nil
+		}))
+		if positions == 0 {
+			t.Fatal("setup: the store page was not scrolled")
+		}
+		if len(covered) > 0 {
+			t.Errorf("Aum covers store buttons: %v", covered)
+		}
+	})
+
+	// #1447: taking a payment. The cart slides in, and the payment step
+	// replaces it, with no scroll to make the button look again. Both ends
+	// and the middle of every button in the sale must reach that button, and
+	// nothing may run past the edge of the screen.
+	for _, width := range []int64{320, 360, 390, 430} {
+		t.Run(fmt.Sprintf("sale/payment-reachable-%d", width), func(t *testing.T) {
+			reachable := func(step, button string) chromedp.Action {
+				return chromedp.ActionFunc(func(ctx context.Context) error {
+					var bad []string
+					if err := chromedp.Evaluate(`(() => {
+					  const shown = [...document.querySelectorAll(".ticket :is(button,select,input)")].filter((b) => {
+					    const r = b.getBoundingClientRect();
+					    return r.width > 24 && r.height > 24 && b.checkVisibility({ visibilityProperty: true });
+					  });
+					  const name = (b) => b.id || b.getAttribute("aria-label") || b.textContent.trim();
+					  const out = shown.filter((b) => b.getBoundingClientRect().right > innerWidth).map((b) => name(b) + " runs off the screen");
+					  if (!shown.some((b) => b.matches("`+button+`"))) out.push("`+button+` is not shown");
+					  for (const b of shown.filter((b) => b.matches("#charge,#saveLater,#complete,#payLater"))) {
+					    const r = b.getBoundingClientRect();
+					    for (const x of [r.left + 16, (r.left + r.right) / 2, r.right - 24]) {
+					      const top = document.elementFromPoint(x, (r.top + r.bottom) / 2);
+					      if (!b.contains(top)) out.push(name(b) + " is covered by " + (top ? top.tagName.toLowerCase() : "nothing"));
+					    }
+					  }
+					  return out;
+					})()`, &bad).Do(ctx); err != nil {
+						return err
+					}
+					if len(bad) > 0 {
+						t.Errorf("%s: %s", step, strings.Join(bad, "; "))
+					}
+					return nil
+				})
+			}
+			run(t, "owner", "/addorder", false,
+				chromedp.EmulateViewport(width, 740, chromedp.EmulateMobile),
+				chromedp.Evaluate(`document.querySelector(".tile:not(.out)").click(); document.getElementById("barInfo").click(); true`, nil),
+				chromedp.Sleep(700*time.Millisecond),
+				reachable("cart", "#charge"),
+				chromedp.Evaluate(`document.getElementById("charge").click(); true`, nil),
+				chromedp.Sleep(500*time.Millisecond),
+				reachable("payment", "#otherMethod"),
+			)
 		})
 	}
 }

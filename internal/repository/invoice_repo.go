@@ -42,8 +42,10 @@ type InvoiceRepository interface {
 	Create(ctx context.Context, workspaceID, orderID int, issue, due time.Time) (domain.Invoice, error)
 
 	// List returns a workspace's most recent invoices (newest first) with
-	// their order, items and customer.
-	List(ctx context.Context, workspaceID, limit int) ([]domain.Invoice, error)
+	// their order, items and customer. Every unpaid invoice is listed
+	// whatever its age, on top of the newest limit, so money owed never
+	// drops off (#1485); include names invoices to list as well.
+	List(ctx context.Context, workspaceID, limit int, include ...int) ([]domain.Invoice, error)
 
 	// SetStatus moves an unpaid invoice to paid, recording a payment of
 	// its remaining balance on paidOn (method "other"), or to void, which
@@ -95,8 +97,23 @@ func (r *invoiceRepository) Create(ctx context.Context, workspaceID, orderID int
 		return domain.Invoice{}, ErrOrderCancelled
 	}
 
+	inv, err := issueInvoiceTx(ctx, tx, workspaceID, orderID, issue, due, 0)
+	if err != nil {
+		return domain.Invoice{}, err
+	}
+	if err := tx.Commit(ctx); err != nil {
+		return domain.Invoice{}, fmt.Errorf("commit: %w", err)
+	}
+	return inv, nil
+}
+
+// issueInvoiceTx inserts an unpaid invoice for the order's total with the
+// next number and posts its issue journals, inside tx. The caller holds the
+// workspace lock (numbering) and the order lock. ErrDuplicate if the order
+// already has an invoice.
+func issueInvoiceTx(ctx context.Context, tx pgx.Tx, workspaceID, orderID int, issue, due time.Time, actorID int) (domain.Invoice, error) {
 	inv := domain.Invoice{WorkspaceID: workspaceID, OrderID: orderID, IssueDate: issue, DueDate: due, Status: domain.InvoiceStatusUnpaid}
-	err = tx.QueryRow(ctx, `
+	err := tx.QueryRow(ctx, `
 		INSERT INTO invoices (workspace_id, number, order_id, issue_date, due_date, amount, status)
 		SELECT $1, (SELECT COALESCE(MAX(number), 0) + 1 FROM invoices WHERE workspace_id = $1),
 		       o.id, $3, $4, o.total, 'unpaid'
@@ -111,17 +128,13 @@ func (r *invoiceRepository) Create(ctx context.Context, workspaceID, orderID int
 		}
 		return domain.Invoice{}, fmt.Errorf("insert invoice: %w", err)
 	}
-
-	if err := postInvoiceIssue(ctx, tx, workspaceID, inv.ID, 0); err != nil {
+	if err := postInvoiceIssue(ctx, tx, workspaceID, inv.ID, actorID); err != nil {
 		return domain.Invoice{}, err
-	}
-	if err := tx.Commit(ctx); err != nil {
-		return domain.Invoice{}, fmt.Errorf("commit: %w", err)
 	}
 	return inv, nil
 }
 
-func (r *invoiceRepository) List(ctx context.Context, workspaceID, limit int) ([]domain.Invoice, error) {
+func (r *invoiceRepository) List(ctx context.Context, workspaceID, limit int, include ...int) ([]domain.Invoice, error) {
 	rows, err := r.repos.DB.Query(ctx, `
 		SELECT i.id, i.workspace_id, i.number, i.order_id, i.issue_date, i.due_date,
 		       i.amount::float8, i.status, i.paid_on, i.created_at, i.updated_at, i.amount_paid::float8,
@@ -132,8 +145,9 @@ func (r *invoiceRepository) List(ctx context.Context, workspaceID, limit int) ([
 		JOIN orders o ON o.id = i.order_id
 		JOIN customers c ON c.id = o.customer_id
 		WHERE i.workspace_id = $1
-		ORDER BY i.number DESC
-		LIMIT $2`, workspaceID, limit)
+		  AND (i.status = 'unpaid' OR i.id = ANY($3)
+		       OR i.id IN (SELECT id FROM invoices WHERE workspace_id = $1 ORDER BY number DESC LIMIT $2))
+		ORDER BY i.number DESC`, workspaceID, limit, include)
 	if err != nil {
 		return nil, fmt.Errorf("list invoices: %w", err)
 	}

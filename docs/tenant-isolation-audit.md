@@ -49,7 +49,7 @@ Roles: **Owner**, **Admin** and **Member** of business A; **PIN**, a staff membe
 | `/invoices/{id}.pdf`, `/orders/{id}/receipt` | 200 | 200 | 200 | → My day | 404 |
 | `/customers/{id}/statement` | 200 | 200 | 403 | → My day | 404 |
 | `/customers/{id}`, `/products/{id}` | 200 | 200 | 200 | → My day | 404 |
-| `/admin`, `/admin/users`, `/admin/growth`, `/admin/businesses.csv`, `/admin/billing`, `/admin/feedback` | 404 | 404 | 404 | → My day | 404 (Staff: 200) |
+| `/admin`, `/admin/users`, `/admin/growth`, `/admin/ai-economics`, `/admin/hq`, `/admin/businesses.csv`, `/admin/billing`, `/admin/pricing-notice`, `/admin/feedback` | 404 | 404 | 404 | → My day | 404 (Staff: 200) |
 
 Saves (POST), all checked against the database:
 

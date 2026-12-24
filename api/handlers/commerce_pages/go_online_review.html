@@ -1,0 +1,57 @@
+<!doctype html>
+<html lang="en" class="dark-ready">
+<head>
+    {{ template "commerce_head" }}
+    <meta name="robots" content="noindex">
+    <title>Check and go online · AumKeeper</title>
+    <style>
+    .go-steps{display:flex;gap:6px;margin:0 0 12px}
+    .go-steps span{flex:1;height:4px;border-radius:2px;background:var(--action)}
+    .go-photo{width:100%;max-height:260px;object-fit:contain;border-radius:12px;background:var(--surface)}
+    .go-live{min-height:56px;font-size:18px;width:100%}
+    </style>
+</head>
+<body>
+<main class="commerce-page commerce-narrow">
+    <div class="go-steps" aria-hidden="true"><span></span><span></span><span></span></div>
+    <header class="commerce-heading">
+        <div>
+            <p class="commerce-muted">Step 3 of 3 · {{ .BusinessName }}</p>
+            <h1>Looks right? Go online</h1>
+            <p>{{ if .Drafted }}Aum filled this in from your photo. Fix anything that's off.{{ else }}Give your product a name. Everything else is optional.{{ end }}</p>
+        </div>
+    </header>
+
+    {{ with .Error }}<p class="commerce-notice commerce-error" role="alert">{{ . }}</p>{{ end }}
+
+    <form method="post" action="/start/review" class="commerce-card commerce-stack">
+        <input type="hidden" name="id" value="{{ .ProductID }}">
+        <input type="hidden" name="version" value="{{ .Version }}">
+        {{ if .PhotoVersion }}<img class="go-photo" src="/products/{{ .ProductID }}/image?v={{ .PhotoVersion }}" alt="Your product photo">{{ end }}
+        <label class="commerce-field">
+            <span>Product name</span>
+            <input name="name" maxlength="200" value="{{ if ne .Name "New product" }}{{ .Name }}{{ end }}" required autocapitalize="words"{{ with index .Errors "name" }} aria-invalid="true"{{ end }}>
+            {{ with index .Errors "name" }}<span class="commerce-error">{{ . }}</span>{{ end }}
+        </label>
+        <label class="commerce-field">
+            <span>Description <span class="commerce-optional">(optional)</span></span>
+            <textarea name="description" rows="3" maxlength="2000"{{ with index .Errors "description" }} aria-invalid="true"{{ end }}>{{ .Description }}</textarea>
+            {{ with index .Errors "description" }}<span class="commerce-error">{{ . }}</span>{{ end }}
+        </label>
+        <label class="commerce-field">
+            <span>Category <span class="commerce-optional">(optional)</span></span>
+            <input name="category" maxlength="100" value="{{ .Category }}"{{ with index .Errors "category" }} aria-invalid="true"{{ end }}>
+            {{ with index .Errors "category" }}<span class="commerce-error">{{ . }}</span>{{ end }}
+        </label>
+        <label class="commerce-field">
+            <span>Price <span class="commerce-optional">(optional)</span></span>
+            <input name="price" inputmode="decimal" maxlength="12" placeholder="Price on request" value="{{ .Price }}"{{ with index .Errors "price" }} aria-invalid="true"{{ end }}>
+            {{ with index .Errors "price" }}<span class="commerce-error">{{ . }}</span>{{ end }}
+        </label>
+        <p class="commerce-muted">Customers can see this item and ask you about it. Online buying turns on later, once you add pickup details and stock.</p>
+        {{ if .StoreClosed }}<p class="commerce-notice" role="status"><strong>Your store is switched off.</strong> Going online opens the store again to customers, not just this item.</p>{{ end }}
+        <button class="commerce-button go-live">Go online</button>
+    </form>
+</main>
+</body>
+</html>

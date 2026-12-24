@@ -77,7 +77,10 @@ func (r *taskRepository) SpawnNext(ctx context.Context, workspaceID, id int, due
 			RETURNING workspace_id, staff_id, title, notes, priority, created_by, kind, needs_check, repeat
 		)
 		INSERT INTO tasks (workspace_id, staff_id, title, notes, priority, status, due_date, created_by, kind, needs_check, repeat)
-		SELECT workspace_id, staff_id, title, notes, priority, 'todo', $3, created_by, kind, needs_check, repeat
+		SELECT workspace_id,
+		       (SELECT st.id FROM staff st WHERE st.id = src.staff_id
+		          AND COALESCE(NULLIF(st.status, ''), 'active') = 'active'),
+		       title, notes, priority, 'todo', $3, created_by, kind, needs_check, repeat
 		FROM src
 		RETURNING id
 	`, workspaceID, id, due).Scan(&next)

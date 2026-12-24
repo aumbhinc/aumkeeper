@@ -9,6 +9,8 @@ import (
 	"regexp"
 	"strconv"
 	"strings"
+
+	"aumkeeper/api/handlers"
 )
 
 const storefrontStylesheet = "/static/css/commerce.css"
@@ -140,7 +142,9 @@ func serveStorefrontHost(w http.ResponseWriter, r *http.Request, shops http.Hand
 		// request host and query string.
 		r = r.Clone(r.Context())
 		r.URL.Path, r.URL.RawPath = path, ""
-	case storefrontStylesheet, storefrontTokens, path, path + "/cart", path + "/cart/checkout", path + "/order", path + "/order/recover", path + "/ask":
+	// path+"/age" answers the store's age check (#1166); without it a
+	// visitor on the store's own host could never get past the check.
+	case storefrontStylesheet, storefrontTokens, path, path + "/cart", path + "/cart/checkout", path + "/order", path + "/order/recover", path + "/ask", path + "/age":
 	default:
 		// Product pages (#1192 WP03), product photos and the merchant's
 		// logo and banner are the only variable shop paths; the shop mux
@@ -154,8 +158,7 @@ func serveStorefrontHost(w http.ResponseWriter, r *http.Request, shops http.Hand
 }
 
 func storefrontNotFound(w http.ResponseWriter, r *http.Request) {
-	w.Header().Set("Cache-Control", "no-store")
-	http.NotFound(w, r)
+	handlers.StorefrontNotFound(w, r)
 }
 
 func requestHostname(authority string) string {

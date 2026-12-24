@@ -5,6 +5,7 @@ import (
 	"errors"
 	"net/http"
 	"net/url"
+	"os"
 	"strconv"
 	"strings"
 	"time"
@@ -30,6 +31,12 @@ type storefrontView struct {
 	// OwnerEdit shows the store's signed-in owner a link to Store Studio
 	// (#1223). Never set for customers, previews or the sample store.
 	OwnerEdit bool
+	// CanEditDirect offers the owner Edit Mode on their own store (#1225):
+	// OwnerEdit and DirectEdit both on. EditMode is set while it is open
+	// (?edit=1); ExitHref leaves it. Customers never get either.
+	CanEditDirect bool
+	EditMode      bool
+	ExitHref      string
 	// Draft is the owner's Store Studio draft preview (#931): Preview is
 	// also set, and Theme is the draft's.
 	Draft bool
@@ -86,6 +93,25 @@ func (v storefrontView) CartItems() bool {
 	return false
 }
 
+// DirectEdit turns on Edit Mode on the owner's own storefront (#1225,
+// AUM_DIRECT=on). It stays off in production until Edit Mode can change
+// something (#1226), so owners never see a mode that does nothing.
+var DirectEdit bool
+
+// DirectEditEnabled reads AUM_DIRECT for DirectEdit at start-up. Only the
+// exact value "on" turns Edit Mode on: unset, empty or anything else keeps
+// it off, so production is off unless someone switches it on on purpose.
+func DirectEditEnabled() bool { return os.Getenv("AUM_DIRECT") == "on" }
+
+// directEditState decides Edit Mode for one storefront request: it is
+// offered only to the store's own owner with DirectEdit on, and open only
+// when that owner asked for it with ?edit=1. Anyone else's ?edit=1 is
+// ignored.
+func directEditState(r *http.Request, isOwner bool) (offer, editing bool) {
+	offer = isOwner && DirectEdit
+	return offer, offer && r.URL.Query().Get("edit") == "1"
+}
+
 // StoreOwnerCheck reports whether the request comes from the signed-in
 // owner of the business with this workspace ID. It must fail closed: no
 // session, another business, an admin or member, or a lookup error is false.
@@ -112,11 +138,14 @@ func NewPublicStorefrontHandler(db repository.CommerceDB, ordering bool, owner .
 		slug := r.PathValue("slug")
 		store, err := repository.PublicStorefront(r.Context(), db, slug)
 		if errors.Is(err, pgx.ErrNoRows) {
-			http.NotFound(w, r)
+			StorefrontNotFound(w, r)
 			return
 		}
 		if err != nil {
 			http.Error(w, "Store temporarily unavailable", http.StatusServiceUnavailable)
+			return
+		}
+		if serveAgeGate(w, r, store) {
 			return
 		}
 		after := 0
@@ -162,6 +191,8 @@ func NewPublicStorefrontHandler(db repository.CommerceDB, ordering bool, owner .
 				view.OwnerEdit = true
 			}
 		}
+		view.CanEditDirect, view.EditMode = directEditState(r, view.OwnerEdit)
+		view.ExitHref = "/shop/" + store.Slug
 		// Customers only ever see the published theme.
 		view.applyTheme(store.Theme)
 		view.applyPromo(store.Theme, store, time.Now())
