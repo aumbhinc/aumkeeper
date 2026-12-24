@@ -95,6 +95,13 @@ func TestStaffJourneyInBrowser(t *testing.T) {
 					run("type", chromedp.KeyEvent(key))
 				}
 			}
+			// On a phone the card slides up. A tap before it stops can miss.
+			settled := func() {
+				t.Helper()
+				if screen.name == "phone" {
+					run("the card settles", chromedp.Poll(`document.querySelector("#pane.open")?.getBoundingClientRect().bottom <= innerHeight + 0.5`, nil))
+				}
+			}
 			shot := func(name string) {
 				if dir := os.Getenv("STAFF_SHOTS"); dir != "" {
 					var png []byte
@@ -141,7 +148,11 @@ func TestStaffJourneyInBrowser(t *testing.T) {
 
 			// Ten people: Add several, ten names, Add staff.
 			before, start, taps = count("staff"), time.Now(), 0
-			if screen.name == "phone" { // the header has only a plus
+			if screen.name == "phone" {
+				// The new person's card is open over the header. Close it.
+				tap("#pane-close", `header a[href="/addstaff"]`)
+				run("the card closes", chromedp.WaitNotPresent(".pane.open", chromedp.ByQuery))
+				// The header has only a plus.
 				tap(`header a[href="/addstaff"]`, "#firstName")
 			}
 			tap(`main a[href="/staffs/import"]`, "textarea#list") // it has the focus
@@ -165,6 +176,7 @@ func TestStaffJourneyInBrowser(t *testing.T) {
 			}
 			run("card", chromedp.Evaluate(`[...document.querySelectorAll("button.item")].find(e => e.dataset.search.startsWith("`+first+`")).click()`, nil),
 				chromedp.WaitVisible(`.person:not([hidden]) a[href^="/schedule?staff="]`, chromedp.ByQuery))
+			settled()
 			shot("4-card")
 			tap(`.person:not([hidden]) a[href^="/schedule?staff="]`, "#shift-form")
 			shot("5-shift")
@@ -174,6 +186,7 @@ func TestStaffJourneyInBrowser(t *testing.T) {
 			}
 			run("open the task form", chromedp.Navigate(base+"/staffs"), chromedp.WaitVisible("#list", chromedp.ByQuery),
 				chromedp.Evaluate(`[...document.querySelectorAll("button.item")].find(e => e.dataset.search.startsWith("`+first+`")).click()`, nil))
+			settled()
 			tap(`.person:not([hidden]) .sec a[href^="/addtask"]`, "#title")
 			run("save the task", chromedp.SendKeys("#title", "Open the kitchen", chromedp.ByQuery), chromedp.Submit("#title", chromedp.ByQuery), chromedp.WaitVisible("#list", chromedp.ByQuery))
 			if n := count("tasks WHERE staff_id = $1 AND title = 'Open the kitchen'", id); n != 1 {

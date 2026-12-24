@@ -136,6 +136,10 @@ func TestStaffNamesOnlyExcelAndInvite(t *testing.T) {
 			t.Errorf("%s: %d, %d staff", name, rec.Code, count("staff"))
 		}
 	}
+	// A damaged list is refused, not saved as fewer people (review of #1610).
+	if rec := send(owner, "Cy\n\"Di\nEm\n\"Flo\nGus", key[1], nil); rec.Code != http.StatusUnprocessableEntity || !strings.Contains(rec.Body.String(), "Line 2 ") || count("staff") != 2 {
+		t.Errorf("damaged list: %d, %d staff", rec.Code, count("staff"))
+	}
 	if send(owner, "Cy", "", nil); count("staff") != 2 {
 		t.Error("saved without a form key")
 	}
@@ -163,6 +167,17 @@ func TestStaffNamesOnlyExcelAndInvite(t *testing.T) {
 	}
 	if count("staff") != 2 {
 		t.Error("the Excel check saved someone")
+	}
+	// Pay typed as $18.50 is stored by Excel as 18.5 and is not a job role.
+	// A line break in a cell is a space, not a damaged list.
+	page = send(owner, "", key[1], staffWorkbook(t, [][]string{{"Name", "Title"}, {"Hal", "#18.5"}, {"Ida", "Cook\r\nnights"}, {"Jo", "Shift 2 lead"}})).Body.String()
+	for _, want := range []string{"3 to add", "Job role: Cook nights", "Job role: Shift 2 lead", "Pay left out"} {
+		if !strings.Contains(page, want) {
+			t.Errorf("Excel roles lack %q", want)
+		}
+	}
+	if strings.Contains(page, "Job role: 18") {
+		t.Error("a number became a job role")
 	}
 	// With no headings, private numbers are taken out as in a pasted list.
 	page = send(owner, "", key[1], staffWorkbook(t, [][]string{{"Flo", "#123456789"}, {"Gus", "$19"}})).Body.String()
