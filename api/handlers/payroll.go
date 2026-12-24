@@ -10,6 +10,8 @@ import (
 	"strings"
 	"time"
 
+	"aumkeeper/internal/config"
+	"aumkeeper/internal/currency"
 	"aumkeeper/internal/domain"
 	"aumkeeper/internal/render"
 	"aumkeeper/internal/repository"
@@ -59,6 +61,11 @@ func period(run domain.PayrollRun) string {
 func (h *PayrollHandler) page(w http.ResponseWriter, r *http.Request, status int, errMsg string) {
 	data := &render.RenderData{Title: "Payroll prep", Description: "Gross pay from hours and wages, before taxes", Page: "payroll"}
 	v := &data.Payroll
+	country := config.BusinessCountry(r.Context())
+	v.OvertimeRule = services.OvertimeRuleFor(country).String()
+	if c, ok := currency.LookupCountry(country); ok && country != currency.DefaultCountry {
+		v.Country = c.Name
+	}
 	v.Error = errMsg
 	if h.Payroll == nil {
 		v.Unavailable = true

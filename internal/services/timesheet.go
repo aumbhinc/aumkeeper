@@ -13,6 +13,51 @@ import (
 // (US FLSA standard workweek).
 const OvertimeThreshold = 40 * time.Hour
 
+// OvertimeRule says when a week's time becomes overtime in one country. The
+// overtime rate is OvertimeMultiplier everywhere.
+type OvertimeRule struct {
+	Weekly time.Duration
+	Daily  time.Duration // 0 where only the week counts
+}
+
+var overtimeRules = map[string]OvertimeRule{
+	// Labour Act 2017 (2074), section 28: 8 hours a day and 48 a week, with
+	// overtime at 1.5 times (#1340). An accountant in Nepal should confirm it.
+	"NP": {Weekly: 48 * time.Hour, Daily: 8 * time.Hour},
+}
+
+// OvertimeRuleFor is the rule of a country (an ISO code); the American one
+// where no other is known.
+func OvertimeRuleFor(country string) OvertimeRule {
+	if r, ok := overtimeRules[country]; ok {
+		return r
+	}
+	return OvertimeRule{Weekly: OvertimeThreshold}
+}
+
+// Overtime is the part of a week that is overtime: time past the daily limit
+// on each day, or past the weekly one, whichever is more. An hour is never
+// counted twice.
+func (r OvertimeRule) Overtime(days [7]time.Duration) time.Duration {
+	var total, daily time.Duration
+	for _, d := range days {
+		total += d
+		if r.Daily > 0 && d > r.Daily {
+			daily += d - r.Daily
+		}
+	}
+	return max(daily, total-r.Weekly, 0)
+}
+
+// String says the rule in a sentence: "over 40 hours in a week".
+func (r OvertimeRule) String() string {
+	week := itoa(int(r.Weekly/time.Hour)) + " hours in a week"
+	if r.Daily > 0 {
+		return "over " + itoa(int(r.Daily/time.Hour)) + " hours in a day or " + week
+	}
+	return "over " + week
+}
+
 // Timesheet is one week of worked hours, Monday through Sunday, with days
 // split at midnight in Location.
 type Timesheet struct {
@@ -57,12 +102,12 @@ func (s *TimeClockService) WeeklyTimesheet(ctx context.Context, workspaceID int,
 	if err != nil {
 		return Timesheet{}, err
 	}
-	return buildTimesheet(entries, start, loc, s.now()), nil
+	return buildTimesheet(entries, start, loc, s.now(), OvertimeRuleFor(config.BusinessCountry(ctx))), nil
 }
 
 // buildTimesheet allocates each shift's time to the days it covers. Shifts
 // that cross midnight are split; open shifts run until now.
-func buildTimesheet(entries []domain.TimeEntry, start time.Time, loc *time.Location, now time.Time) Timesheet {
+func buildTimesheet(entries []domain.TimeEntry, start time.Time, loc *time.Location, now time.Time, rule OvertimeRule) Timesheet {
 	ts := Timesheet{WeekStart: start, Location: loc}
 	// Day boundaries via time.Date so DST days are 23 or 25 hours long.
 	var bounds [8]time.Time
@@ -106,9 +151,7 @@ func buildTimesheet(entries []domain.TimeEntry, start time.Time, loc *time.Locat
 			row.Total += v
 			ts.DayTotals[d] += v
 		}
-		if row.Total > OvertimeThreshold {
-			row.Overtime = row.Total - OvertimeThreshold
-		}
+		row.Overtime = rule.Overtime(row.Daily)
 		ts.Total += row.Total
 		ts.Overtime += row.Overtime
 		ts.Rows = append(ts.Rows, *row)

@@ -236,6 +236,10 @@ type RenderData struct {
 
 // PayrollView is everything the payroll page renders.
 type PayrollView struct {
+	// OvertimeRule reads "over 40 hours in a week"; Country is set outside
+	// the United States, to say what is not worked out there (#1340).
+	OvertimeRule, Country string
+
 	Unavailable bool
 	Notice      string
 	Error       string
@@ -1503,6 +1507,7 @@ type WorkspaceForm struct {
 
 // TimesheetView is everything the weekly timesheet page renders.
 type TimesheetView struct {
+	OvertimeRule string // "over 40 hours in a week"
 	Unavailable bool
 	Range       string    // e.g. "Dec 7 – Dec 13, 2026"
 	Timezone    string    // e.g. "America/Chicago"
