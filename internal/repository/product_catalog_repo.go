@@ -30,7 +30,7 @@ func (e *ErrCodeTaken) Error() string {
 
 // ErrEditConflict is returned when a product changed since it was loaded
 // for editing.
-var ErrEditConflict = errors.New("the product was changed by someone else")
+var ErrEditConflict = errors.New("the record was changed by someone else")
 
 // ErrStockBelowZero is returned when a stock change would leave less than
 // none. Available is what's on hand.
