@@ -27,6 +27,8 @@ type BusinessPlanView struct {
 	Loss, Short, EndsNegative, NoBreakEven bool
 
 	Months []BusinessPlanMonth
+	// Cases are the worst, base and best case, in that order (#466).
+	Cases []BusinessPlanCase
 
 	Market, Pricing, Licensing, Readiness PlanRecommendation
 	LaunchTasks                           []PlanRecommendation
@@ -57,6 +59,16 @@ type BusinessPlanMonth struct {
 	Month               int
 	Sales, Profit, Cash string
 	LossMonth, NegCash  bool
+}
+
+// BusinessPlanCase is one column of the worst, base and best case table.
+type BusinessPlanCase struct {
+	Name string
+	// Sales and Startup are the assumptions the case uses.
+	Sales, Startup             string
+	Profit, Payback, Gap, Cash string
+	// Loss, Short and NegCash flag figures shown in red.
+	Loss, Short, NegCash bool
 }
 
 // WholeUSD formats whole dollars with thousands separators:

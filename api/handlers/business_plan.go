@@ -6,6 +6,7 @@ import (
 	"strconv"
 	"strings"
 
+	"aumkeeper/internal/domain"
 	"aumkeeper/internal/render"
 )
 
@@ -186,6 +187,9 @@ func buildBusinessPlan(v *render.BusinessPlanView, f map[string][]string, errs m
 		})
 	}
 
+	worst, base, best := domain.PlanCases(domain.PlanInput{Capital: capital, Startup: startup, Revenue: revenue, Fixed: fixed, MarginPct: margin})
+	v.Cases = []render.BusinessPlanCase{planCaseView("Worst case", worst), planCaseView("Your numbers", base), planCaseView("Best case", best)}
+
 	v.MonthlyProfit = render.WholeUSD(profit)
 	v.AnnualProfit = render.WholeUSD(profit * 12)
 	v.FundingGap = render.WholeUSD(gap)
@@ -208,4 +212,26 @@ func buildBusinessPlan(v *render.BusinessPlanView, f map[string][]string, errs m
 	}
 	v.Ready = true
 	return true
+}
+
+func planCaseView(name string, c domain.PlanCase) render.BusinessPlanCase {
+	v := render.BusinessPlanCase{
+		Name: name, Sales: render.WholeUSD(c.Revenue), Startup: render.WholeUSD(c.Startup),
+		Profit: render.WholeUSD(c.MonthlyProfit), Gap: "None", Cash: render.WholeUSD(c.EndingCash),
+		Loss: c.MonthlyProfit < 0, Short: c.FundingGap > 0, NegCash: c.EndingCash < 0,
+	}
+	if c.FundingGap > 0 {
+		v.Gap = render.WholeUSD(c.FundingGap)
+	}
+	switch {
+	case c.PaysBack && c.PaybackMonths == 0:
+		v.Payback = "No startup costs"
+	case c.PaysBack:
+		v.Payback = "Month " + strconv.FormatInt(c.PaybackMonths, 10)
+	case c.MonthlyProfit > 0:
+		v.Payback = "After " + strconv.Itoa(domain.MaxPlanPaybackMonth/12) + " years"
+	default:
+		v.Payback = "Not at these numbers"
+	}
+	return v
 }
