@@ -7,6 +7,7 @@ import (
 	"sort"
 	"time"
 
+	"aumkeeper/internal/accounting"
 	"aumkeeper/internal/domain"
 
 	"github.com/jackc/pgx/v5"
@@ -146,6 +147,12 @@ func (r *orderRepository) Create(ctx context.Context, o domain.Order) (domain.Or
 	}
 	defer tx.Rollback(ctx)
 	if o, err = createOrder(ctx, tx, o); err != nil {
+		return domain.Order{}, err
+	}
+	// An order to be paid later posts no journal yet, so the books don't see
+	// it, but sales reports count it on its date (#1490). Checked last: a
+	// repeated submit still finds its order, and the workspace is locked first.
+	if err := accounting.CheckPeriod(ctx, tx, int64(o.WorkspaceID), o.OrderDate); err != nil {
 		return domain.Order{}, err
 	}
 	if err := tx.Commit(ctx); err != nil {
