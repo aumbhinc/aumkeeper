@@ -435,6 +435,11 @@ func ApproveOpening(ctx context.Context, db DB, workspaceID, ownerID int64, vers
 	if err := checkOpeningAccounts(ctx, tx, workspaceID, d.Opening); err != nil {
 		return OpeningDraft{}, err
 	}
+	// Sales lock the workspace first. Rows written below point at it, so take
+	// it before the period lock, or this and a sale can each wait for the other (#1544).
+	if _, err := tx.Exec(ctx, `SELECT 1 FROM workspaces WHERE id = $1 FOR KEY SHARE`, workspaceID); err != nil {
+		return OpeningDraft{}, fmt.Errorf("lock workspace: %w", err)
+	}
 	// Hold postings for this business while the ledger is compared with
 	// the balances, so nothing dated earlier slips in between (#586).
 	if _, err := tx.Exec(ctx, `SELECT pg_advisory_xact_lock(`+lockKey+`)`, workspaceID); err != nil {
