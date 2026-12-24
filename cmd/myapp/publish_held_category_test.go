@@ -88,10 +88,19 @@ func TestPublishAllHoldsBackMixedCategories(t *testing.T) {
 
 	has("list", do(http.MethodGet, list, nil).Body.String(),
 		"<strong>0</strong> online", "<strong>4</strong> ready to publish", "<strong>4</strong> left out: may need an age limit",
-		"<strong>2</strong> left out: in a category where many products look like tobacco, vapor or alcohol (TOB).",
+		"<strong>2</strong> left out: in a category where many products have an age limit or look like tobacco, vapor or alcohol (TOB).",
 		`<option value="Snacks">Snacks (3)</option>`, `<option value="TOB">TOB (2), look through it first</option>`)
 	has("confirm all", do(http.MethodGet, list+"?confirm=all", nil).Body.String(),
-		"Publish 4 products?", "Yes, publish 4", "None of the 4 needs an age limit.", "left out: in a category where many products look like")
+		"Publish 4 products?", "Yes, publish 4", "None of the 4 needs an age limit.", "<strong>2</strong> left out: in a category where many products have an age limit or look like")
+
+	// The review of what isn't online lists the two with a box that isn't
+	// ticked in advance, so "Sell the chosen ones" doesn't carry them past
+	// the hold. The four ordinary ones start ticked, as before.
+	waiting := do(http.MethodGet, list+"?show=waiting", nil).Body.String()
+	if boxes, ticked := strings.Count(waiting, `name="pick"`), strings.Count(waiting, `form="publish-picked" checked>`); boxes != 6 || ticked != 4 {
+		t.Fatalf("review: %d boxes, %d ticked in advance; want 6 and 4", boxes, ticked)
+	}
+	has("review", waiting, "Not ticked: many products in its category have an age limit or look like tobacco, vapor or alcohol.")
 
 	// Everything: the two unknown brands stay out with their category.
 	rec := do(http.MethodPost, list, url.Values{"action": {"all"}, "confirm": {"yes"}, "checked": {"yes"}})
@@ -105,9 +114,13 @@ func TestPublishAllHoldsBackMixedCategories(t *testing.T) {
 	if strings.Contains(page, "Publish all eligible products") {
 		t.Error("only a held category is left, but the button for everything is still there")
 	}
-	has("confirm the held category", do(http.MethodGet, list+"?confirm=category&category=TOB", nil).Body.String(),
+	held := do(http.MethodGet, list+"?confirm=category&category=TOB", nil).Body.String()
+	has("confirm the held category", held,
 		"Publish 2 products?", "Category: TOB", "3 products in this category have an age limit or look like tobacco, vapor or alcohol.",
-		"may be the same kind of thing under a name we don't know", "None of the 2 needs an age limit.")
+		"may be the same kind of thing under a name we don't know", "None of the 2 needs an age limit.", "<strong>4</strong> left out: may need an age limit")
+	if strings.Contains(held, "left out: in a category") {
+		t.Error("the page lists the products it is about to publish as left out")
+	}
 	rec = do(http.MethodPost, list, url.Values{"action": {"category"}, "category": {"TOB"}, "confirm": {"yes"}})
 	if loc := rec.Header().Get("Location"); rec.Code != http.StatusSeeOther || loc != list+"?category=TOB&confirm=category&tick=1#age-check" || online() != "Potato chips,Trail mix,Pretzels,Motor oil" {
 		t.Fatalf("held category without the tick: %d %q, online %q", rec.Code, loc, online())
@@ -119,4 +132,25 @@ func TestPublishAllHoldsBackMixedCategories(t *testing.T) {
 		t.Fatalf("publish the held category by name: %d %q, online %q", rec.Code, loc, online())
 	}
 	has("at the end", do(http.MethodGet, list, nil).Body.String(), "<strong>6</strong> online", "<strong>0</strong> ready to publish", "<strong>4</strong> left out: may need an age limit")
+
+	// The products that hold a category back may all be online already
+	// (the owner said anyone can buy them), with no age limit anywhere. No
+	// look-alike is then left to count, and the tick is still asked for
+	// what remains in that category.
+	if _, err := pool.Exec(ctx, `UPDATE products SET online_published=TRUE, online_pickup=TRUE, online_price=price
+		WHERE workspace_id=$1 AND name IN ('Marlboro Gold Box','Newport Menthol Box','Camel Blue','Marlboro Red')`, owner.Workspace.ID); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := pool.Exec(ctx, `UPDATE products SET online_published=FALSE, online_pickup=FALSE WHERE workspace_id=$1 AND name='Doral Gold 100'`, owner.Workspace.ID); err != nil {
+		t.Fatal(err)
+	}
+	page = do(http.MethodGet, list, nil).Body.String()
+	has("held by products already online", page, "<strong>9</strong> online", "<strong>1</strong> left out: in a category where many products have an age limit or look like")
+	if strings.Contains(page, "may need an age limit") {
+		t.Fatal("a look-alike is still counted, so this doesn't test the held category alone")
+	}
+	rec = do(http.MethodPost, list, url.Values{"action": {"category"}, "category": {"TOB"}, "confirm": {"yes"}})
+	if loc := rec.Header().Get("Location"); rec.Code != http.StatusSeeOther || loc != list+"?category=TOB&confirm=category&tick=1#age-check" {
+		t.Fatalf("a held category whose look-alikes are all online, without the tick: %d %q", rec.Code, loc)
+	}
 }

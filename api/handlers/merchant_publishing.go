@@ -80,6 +80,8 @@ func showPublishConfirm(w http.ResponseWriter, r *http.Request, db repository.Co
 	if step == "category" {
 		c := counts.Category(r.URL.Query().Get("category"))
 		view.Category, view.Ready, view.NoStock, view.Held, view.Restricted = c.Name, c.Ready, c.NoStock, c.Held, c.Restricted
+		// What this step publishes is not also listed as left out.
+		view.Counts = counts.Besides(c.Name)
 	}
 	w.Header().Set("Content-Type", "text/html; charset=utf-8")
 	_ = commercePages.ExecuteTemplate(w, "publishing_confirm.html", view)
@@ -251,6 +253,11 @@ func NewPublishingHandler(db repository.CommerceDB) http.Handler {
 			repository.OnlinePublishing
 			Issues []catalogIssue
 			Look   domain.AgeLook // see catalogCheck.Look
+			// Category decides Held: publishing everything leaves the
+			// product's category out, so its box in the review isn't
+			// ticked in advance. PreTick: the box starts ticked.
+			Category      string
+			Held, PreTick bool
 		}
 		var view struct {
 			Account render.AccountBar
@@ -308,6 +315,7 @@ func NewPublishingHandler(db repository.CommerceDB) http.Handler {
 				chk.Look = p.Look
 			}
 			p.Issues = catalogIssues(chk)
+			p.Category = category
 			view.Rows = append(view.Rows, p)
 		}
 		if rows.Err() != nil {
@@ -352,6 +360,16 @@ func NewPublishingHandler(db repository.CommerceDB) http.Handler {
 			log.Printf("❌ publishing counts workspace=%d: %v", ws, err)
 		} else {
 			view.Counts = &c
+		}
+		// In the review, a product's box starts ticked only when its
+		// category isn't held back; "Sell the chosen ones" has no other
+		// check on a held category. Without the counts no box starts
+		// ticked, and the owner ticks what they mean to sell.
+		if view.Counts != nil {
+			for i := range view.Rows {
+				view.Rows[i].Held = view.Counts.Category(view.Rows[i].Category).Held
+				view.Rows[i].PreTick = !view.Rows[i].Held
+			}
 		}
 		// The count is a reminder; the page works without it.
 		view.NewInquiries, _ = repository.CountNewServiceInquiries(r.Context(), db, ws)

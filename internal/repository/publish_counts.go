@@ -48,7 +48,28 @@ func (c PublishCounts) LeftOut() int { return c.AgeLimit + c.Looks + c.NoPrice +
 // NeedsAgeCheck says whether the catalog holds anything age-restricted or
 // that looks it. The look goes by names and misses brands it doesn't know,
 // so the owner of such a catalog says they have looked before a bulk step.
-func (c PublishCounts) NeedsAgeCheck() bool { return c.AgeLimit+c.Looks > 0 }
+// A held category counts too: the products that hold it back may all be
+// online already.
+func (c PublishCounts) NeedsAgeCheck() bool { return c.AgeLimit+c.Looks+c.HeldCategory > 0 }
+
+// Besides is the counts as they read on the confirmation for one category:
+// a held category the owner is about to publish by name is no longer among
+// those left out.
+func (c PublishCounts) Besides(category string) PublishCounts {
+	k := c.Category(category)
+	if !k.Held {
+		return c
+	}
+	c.HeldCategory -= k.Ready
+	rest := make([]PublishCategoryCount, 0, len(c.Categories))
+	for _, other := range c.Categories {
+		if other.Name != category {
+			rest = append(rest, other)
+		}
+	}
+	c.Categories = rest
+	return c
+}
 
 // HeldNames lists the held categories that have something to publish, for
 // a sentence: "TOB, PKG BEV".

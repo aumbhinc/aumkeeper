@@ -33,7 +33,7 @@
             <input type="hidden" name="confirm" value="yes">
             {{ if .NeedCheck }}
             <div class="commerce-notice commerce-stack" id="age-check">
-                {{ if .Held }}<p><strong>{{ .Restricted }} product{{ if ne .Restricted 1 }}s{{ end }} in this category {{ if eq .Restricted 1 }}has an age limit or looks{{ else }}have an age limit or look{{ end }} like tobacco, vapor or alcohol.</strong> We keep those out. The {{ if eq .Ready 1 }}one{{ else }}{{ .Ready }}{{ end }} you are about to publish may be the same kind of thing under a name we don't know.</p>
+                {{ if .Held }}<p><strong>{{ .Restricted }} product{{ if ne .Restricted 1 }}s{{ end }} in this category {{ if eq .Restricted 1 }}has an age limit or looks{{ else }}have an age limit or look{{ end }} like tobacco, vapor or alcohol.</strong> The {{ if eq .Ready 1 }}one{{ else }}{{ .Ready }}{{ end }} you are about to publish may be the same kind of thing under a name we don't know.</p>
                 {{ else }}<p><strong>Some of your products have an age limit or look like tobacco, vapor or alcohol.</strong> We keep out the ones we recognize. We go by names and categories only, so we miss brands we don't know.</p>{{ end }}
                 <p><a class="commerce-link" href="/online-store/products?show=waiting">Look through the products that aren't online yet</a>. If one needs an age limit, set it on the product's own page.</p>
                 {{ if .Unticked }}<p class="commerce-error" role="alert">Tick the box to say you've looked. Nothing was published.</p>{{ end }}
@@ -53,5 +53,5 @@
 {{ define "publish_left_out" }}{{ with .NoPrice }}<li><strong>{{ . }}</strong> left out: no price</li>{{ end }}
 {{ with .AgeLimit }}<li><strong>{{ . }}</strong> left out: age limit, sold in your store only</li>{{ end }}
 {{ with .Looks }}<li><strong>{{ . }}</strong> left out: may need an age limit (looks like tobacco, vapor or alcohol)</li>{{ end }}
-{{ with .HeldCategory }}<li><strong>{{ . }}</strong> left out: in a category where many products look like tobacco, vapor or alcohol ({{ $.HeldNames }}). Look through it, then publish that category by name</li>{{ end }}
+{{ with .HeldCategory }}<li><strong>{{ . }}</strong> left out: in a category where many products have an age limit or look like tobacco, vapor or alcohol ({{ $.HeldNames }}). Look through each category, then publish it by name</li>{{ end }}
 {{ with .Inactive }}<li><strong>{{ . }}</strong> not active, so not counted above</li>{{ end }}{{ end }}
