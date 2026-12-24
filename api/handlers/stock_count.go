@@ -197,7 +197,7 @@ func (h *StockCountHandler) review(w http.ResponseWriter, r *http.Request, id, s
 	}
 	var held map[int]int
 	if cv.Draft {
-		if held, err = repository.HeldForOpenOrders(r.Context(), h.DB, workspaceID(r)); err != nil {
+		if held, err = repository.HeldWhenCounted(r.Context(), h.DB, workspaceID(r), c.ID); err != nil {
 			log.Println("❌ Stock count review:", err)
 			http.Error(w, "This count is unavailable right now. Please try again.", http.StatusInternalServerError)
 			return

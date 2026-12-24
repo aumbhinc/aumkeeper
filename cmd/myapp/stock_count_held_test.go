@@ -66,6 +66,32 @@ func TestStockCountSaysWhatOpenOrdersHold(t *testing.T) {
 		t.Fatalf("the review does not say 3 are held:\n%s", page)
 	}
 
+	// An order placed after the count was saved is part of its Expected, so
+	// the review must not say to count again.
+	if err := orders.SetStatus(ctx, ws, o.ID, domain.OrderStatusCancelled); err != nil {
+		t.Fatal(err)
+	}
+	rec = b.do(http.MethodPost, "/products/counts", url.Values{"token": {"h2"}, "count-" + strconv.Itoa(apples): {"10"}})
+	later := rec.Header().Get("Location")
+	o = order()
+	if page := b.page(later); strings.Contains(page, "in open orders") {
+		t.Fatalf("an order placed after the count is called not part of Expected:\n%s", page)
+	}
+	// The same for one placed while counting, before the count was saved.
+	if err := orders.SetStatus(ctx, ws, o.ID, domain.OrderStatusCancelled); err != nil {
+		t.Fatal(err)
+	}
+	since, err := repository.LatestStockMovement(ctx, pool, ws)
+	if err != nil {
+		t.Fatal(err)
+	}
+	o = order()
+	rec = b.do(http.MethodPost, "/products/counts", url.Values{"token": {"h3"}, "since": {strconv.FormatInt(since, 10)},
+		"count-" + strconv.Itoa(apples): {"10"}})
+	if page := b.page(rec.Header().Get("Location")); strings.Contains(page, "in open orders") {
+		t.Fatalf("an order placed while counting is called not part of Expected:\n%s", page)
+	}
+
 	// Cancelled orders hold nothing.
 	if err := orders.SetStatus(ctx, ws, o.ID, domain.OrderStatusCancelled); err != nil {
 		t.Fatal(err)
