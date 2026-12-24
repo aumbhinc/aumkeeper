@@ -66,6 +66,7 @@ type storefrontView struct {
 	Query, Category string
 	Categories      []string
 	Filtered        bool
+	Later           bool // a page after the first
 	NextHref        string
 	// Partial is true when the store has products on other pages.
 	Partial bool
@@ -98,6 +99,21 @@ func (v storefrontView) CartItems() bool {
 		}
 	}
 	return false
+}
+
+// ShowOnly reports whether customers can look at every item in the store but
+// neither order nor ask about any: the owner chose a catalog (#1499). A
+// search, a category or one page of several says nothing about the store.
+func (v storefrontView) ShowOnly() bool {
+	if v.Filtered || v.Later || v.Next != 0 {
+		return false
+	}
+	for _, p := range v.Products {
+		if p.Pickup || p.Delivery || p.Shipping || p.Inquiry {
+			return false
+		}
+	}
+	return len(v.Products) > 0
 }
 
 // DirectEdit turns on Edit Mode on the owner's own storefront (#1225,
@@ -172,6 +188,7 @@ func NewPublicStorefrontHandler(db repository.CommerceDB, ordering bool, owner .
 		view := storefrontView{Store: store, Products: products, Ordering: ordering && store.PickupLocationReady(), Asking: ordering,
 			PhotoBase: "/shop/" + store.Slug + "/photo/", BrandBase: "/shop/" + store.Slug + "/branding/",
 			Query: filter.Search, Category: filter.Category, Filtered: filter.Search != "" || filter.Category != ""}
+		view.Later = after > 0
 		// The filter is a convenience: without the category list the
 		// search still works.
 		view.Categories, _ = repository.PublicCategories(r.Context(), db, store)

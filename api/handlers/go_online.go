@@ -53,6 +53,8 @@ type goOnlineView struct {
 	Description  string
 	Category     string
 	Price        string
+	Sell         string         // repository.SellOrder, SellQuote or SellShow
+	PickupReady  bool           // the store has a public pickup address, so orders can open
 	FormKey      string         // one-time key of the photo form
 	Version      string         // repository.GoOnlineReviewVersion the form shows
 	StoreClosed  bool           // the store is switched off and Go online opens it
@@ -299,7 +301,20 @@ func (h *GoOnlineHandler) showReview(w http.ResponseWriter, r *http.Request, vie
 			view.Price = price
 		}
 	}
+	view.PickupReady = h.pickupReady(r)
+	// An address, a price and stock: start from ordering. Otherwise from
+	// asking, so an item never goes live as sold out or with no way to buy.
+	view.Sell = repository.SellQuote
+	if view.PickupReady && view.Price != "" && p.StockQuantity > 0 {
+		view.Sell = repository.SellOrder
+	}
 	h.render(w, http.StatusOK, "go_online_review.html", view)
+}
+
+// pickupReady reports whether this business's store can take pickup orders.
+func (h *GoOnlineHandler) pickupReady(r *http.Request) bool {
+	store, err := repository.OwnerStorefront(r.Context(), h.DB, workspaceID(r))
+	return err == nil && store.PickupLocationReady()
 }
 
 // reviewVersion is "" with no error for an id that names no product here.
@@ -378,11 +393,21 @@ func (h *GoOnlineHandler) goOnline(w http.ResponseWriter, r *http.Request, acct 
 	view.Description = strings.TrimSpace(r.PostForm.Get("description"))
 	view.Category = strings.Join(strings.Fields(r.PostForm.Get("category")), " ")
 	view.Price = strings.TrimSpace(r.PostForm.Get("price"))
+	view.PickupReady = h.pickupReady(r)
 	view.Errors = map[string]string{}
 	view.Look = domain.LooksAgeRestricted(view.Name, view.Category, p.Brand)
 	view.AnyAge = r.PostForm.Get("anyAge") == "1"
 	if view.Look != "" && !view.AnyAge {
 		view.Errors["age"] = "Can customers of any age buy this? If so, tick the box and tap Go online again."
+	}
+	// A page opened before the choice existed sends none: quotes, as then.
+	view.Sell = r.PostForm.Get("sell")
+	if view.Sell == "" {
+		view.Sell = repository.SellQuote
+	}
+	if view.Sell != repository.SellOrder && view.Sell != repository.SellQuote && view.Sell != repository.SellShow {
+		view.Sell = repository.SellQuote
+		view.Errors["sell"] = "Choose how customers buy this."
 	}
 	if view.Name == "" || view.Name == "New product" {
 		view.Errors["name"] = "Give the product a name customers will recognize."
@@ -393,6 +418,9 @@ func (h *GoOnlineHandler) goOnline(w http.ResponseWriter, r *http.Request, acct 
 	dollars, priceOK := parseMoney(view.Price)
 	if !priceOK || dollars < 0 || dollars > 99999999 {
 		view.Errors["price"] = "Enter a price such as 12.99, or leave it blank for \"Price on request\"."
+	}
+	if priceOK && dollars == 0 && view.Sell != repository.SellQuote && view.Errors["price"] == "" {
+		view.Errors["price"] = "Enter a price, or choose \"Ask for a quote\" to show \"Price on request\"."
 	}
 	if len(view.Errors) > 0 {
 		h.render(w, http.StatusUnprocessableEntity, "go_online_review.html", view)
@@ -429,7 +457,7 @@ func (h *GoOnlineHandler) goOnline(w http.ResponseWriter, r *http.Request, acct 
 		return
 	}
 	err = repository.PublishReviewedItem(r.Context(), beginner, ws, repository.ReviewedItem{
-		Product: edited, ReadAt: p.UpdatedAt, Version: view.Version, Changes: changes,
+		Product: edited, ReadAt: p.UpdatedAt, Version: view.Version, Changes: changes, Mode: view.Sell,
 	}, acct.User)
 	var pgErr *pgconn.PgError
 	switch {
@@ -564,7 +592,7 @@ func (h *GoOnlineHandler) laterTasks(ctx context.Context, ws int, store reposito
 		tasks = append(tasks, laterTask{"Add prices", "Items without a price show \"Price on request\".", "/online-store/products", "Add prices"})
 	}
 	if store.PickupAddress == "" {
-		tasks = append(tasks, laterTask{"Take orders for pickup", "Add your address and opening hours, then turn on pickup for each item.", "/online-store#store-details", "Add address and hours"})
+		tasks = append(tasks, laterTask{"Take orders for pickup", "Add your address and opening hours, then set each item to Order online.", "/online-store#store-details", "Add address and hours"})
 	}
 	if products < 5 {
 		tasks = append(tasks, laterTask{"Add more products", "Snap a photo of each one. Aum fills in the details.", GoOnlinePhotoPath, "Add a product"})
