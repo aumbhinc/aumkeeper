@@ -45,7 +45,8 @@ const (
 type CustomerActivity struct {
 	Orders     int
 	OpenOrders int
-	// Sales is the total of orders that were not cancelled.
+	// Sales is the total of orders that were not cancelled, tax included,
+	// less what was refunded or voided on them.
 	Sales float64
 	// Unpaid is what the customer owes on unpaid invoices.
 	Unpaid      float64

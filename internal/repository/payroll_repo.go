@@ -50,7 +50,7 @@ func NewPayrollRepository(r *Repositories) PayrollRepository {
 
 func (r *payrollRepository) StaffPay(ctx context.Context, workspaceID int) ([]domain.StaffPay, error) {
 	rows, err := r.repos.DB.Query(ctx, `
-		SELECT id, concat_ws(' ', first_name, NULLIF(middle_name, ''), last_name), status,
+		SELECT id, concat_ws(' ', first_name, NULLIF(middle_name, ''), NULLIF(last_name, '')), status,
 		       COALESCE(wage, 0)::float8, COALESCE(payment_frequency, '')
 		FROM staff WHERE workspace_id = $1
 		ORDER BY last_name, first_name, id`, workspaceID)

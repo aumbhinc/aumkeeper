@@ -60,7 +60,7 @@ details.tg-revise summary{min-height:44px;display:flex;align-items:center;color:
       </div>
       {{ if .HasPace }}<p class="tg-meta pace">{{ if .AheadOfPace }}<strong>{{ currency .PaceGap }}</strong> ahead of pace{{ else }}<strong>{{ currency .PaceGap }}</strong> behind pace{{ end }}: by today, even progress would be {{ currency .Pace }}.</p>{{ end }}
       {{ else }}
-      <p><span class="tg-tag">{{ .StateLabel }}</span>{{ if eq .State "nodata" }}: nothing is recorded in this period yet, which is different from $0.{{ end }}</p>
+      <p><span class="tg-tag">{{ .StateLabel }}</span>{{ if eq .State "nodata" }}: nothing is recorded in this period yet, which is different from {{ currencyWhole 0 }}.{{ end }}</p>
       {{ end }}
       <p class="tg-meta">{{ if .HasBaseline }}Baseline {{ currency .Baseline }}{{ else }}No baseline given{{ end }}{{ if .HasBudget }} · budget {{ currency .Budget }}{{ end }}</p>
       <div class="tg-actions">
