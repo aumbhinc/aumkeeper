@@ -7,13 +7,14 @@ import (
 	"time"
 
 	"aumkeeper/internal/config"
+	"aumkeeper/internal/currency"
 	"aumkeeper/internal/domain"
 )
 
 func readOwnerRecommendations(ctx context.Context, tx db, ws int) ([]domain.OwnerDecision, time.Time, error) {
-	var zone string
+	var zone, code string
 	var now time.Time
-	if err := tx.QueryRow(ctx, "SELECT time_zone, transaction_timestamp() FROM workspaces WHERE id = $1", ws).Scan(&zone, &now); err != nil {
+	if err := tx.QueryRow(ctx, "SELECT time_zone, currency, transaction_timestamp() FROM workspaces WHERE id = $1", ws).Scan(&zone, &code, &now); err != nil {
 		return nil, time.Time{}, err
 	}
 	loc := config.BusinessLocation(config.WithBusinessLocation(ctx, zone), config.Location())
@@ -46,11 +47,11 @@ func readOwnerRecommendations(ctx context.Context, tx db, ws int) ([]domain.Owne
 	for next := today.AddDate(0, 0, 2); expires.IsZero(); next = next.AddDate(0, 0, 1) {
 		expires = config.BusinessDayStart(next, loc)
 	}
-	out, err := identifyByRecords(ctx, tx, ws, today, ownerRecommendations(ws, today, business, counts, profit, longShifts))
+	out, err := identifyByRecords(ctx, tx, ws, today, ownerRecommendations(ws, currency.For(code), today, business, counts, profit, longShifts))
 	return out, expires, err
 }
 
-func ownerRecommendations(ws int, today time.Time, b DashboardBusiness, counts DashboardCounts, profit ProfitSnapshot, longShifts int) []domain.OwnerDecision {
+func ownerRecommendations(ws int, cur currency.Currency, today time.Time, b DashboardBusiness, counts DashboardCounts, profit ProfitSnapshot, longShifts int) []domain.OwnerDecision {
 	var out []domain.OwnerDecision
 	add := func(kind, summary string) {
 		// An approval belongs to the facts displayed in the form. A material
@@ -60,7 +61,7 @@ func ownerRecommendations(ws int, today time.Time, b DashboardBusiness, counts D
 		out = append(out, domain.OwnerDecision{WorkspaceID: ws, ID: id, Kind: kind, Summary: summary})
 	}
 	if b.OverdueCount > 0 {
-		add("receivables", fmt.Sprintf("%d overdue invoices have $%.2f outstanding. Review which customers to follow up with.", b.OverdueCount, b.Overdue))
+		add("receivables", fmt.Sprintf("%d overdue invoices have %s outstanding. Review which customers to follow up with.", b.OverdueCount, cur.PlainAmount(b.Overdue)))
 	}
 	if b.Restock > 0 {
 		add("inventory", fmt.Sprintf("%d products are out of stock or at their reorder level. Check stock before replenishing.", b.Restock))
@@ -68,7 +69,7 @@ func ownerRecommendations(ws int, today time.Time, b DashboardBusiness, counts D
 	if profit.MissingOrders > 0 || profit.MissingReversals > 0 {
 		add("cost-coverage", fmt.Sprintf("Historical costs are missing from %d of %d fulfilled sales and %d reversals. Review cost coverage before relying on gross profit.", profit.MissingOrders, profit.TotalOrders, profit.MissingReversals))
 	} else if gross, ok := profit.GrossProfit(); ok && gross < 0 {
-		add("gross-loss", fmt.Sprintf("Month-to-date gross loss is $%.2f. Review prices and costs.", -float64(gross)/100))
+		add("gross-loss", fmt.Sprintf("Month-to-date gross loss is %s. Review prices and costs.", cur.Plain(-gross)))
 	}
 	if counts.OverdueTasks > 0 {
 		add("workforce-tasks", fmt.Sprintf("%d staff tasks are overdue. Review their assignments and due dates.", counts.OverdueTasks))

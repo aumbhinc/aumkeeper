@@ -66,9 +66,17 @@
       }
       sentByEnter = false;
     });
-    // On phones, keep the box above the keyboard.
+    // On phones, keep the box above the keyboard, and Send clear of the
+    // bottom menu: a tap meant for Send would open another page and lose the
+    // words (#1580). The dashboard's scroll-padding keeps room for the menu.
+    // Someone who has moved on by then keeps their place: a page that jumps
+    // as they tap makes the tap miss.
     input.addEventListener("focus", function () {
-      setTimeout(function () { input.scrollIntoView({ block: "center", behavior: "auto" }); }, 300);
+      setTimeout(function () {
+        if (document.activeElement !== input) return;
+        input.scrollIntoView({ block: "center", behavior: "auto" });
+        send.scrollIntoView({ block: "nearest", behavior: "auto" });
+      }, 300);
     });
     root.querySelectorAll("[data-example]").forEach(function (b) {
       b.addEventListener("click", function () {

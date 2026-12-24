@@ -50,6 +50,9 @@ type Product struct {
 	ID          int
 	WorkspaceID int
 	SKU         string
+	// Currency is the business's ISO code, read with the product; Price,
+	// Cost and the rest are in it.
+	Currency string
 
 	// Catalog
 	Name        string
