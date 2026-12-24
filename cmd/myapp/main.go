@@ -746,6 +746,11 @@ func buildRoutesWithMailer(renderer *render.Renderer, pool *pgxpool.Pool, mailer
 	mux.Handle("POST "+handlers.DashboardLifecyclePath, dashboardHandler)
 	if pool != nil {
 		mux.Handle("POST /owner-decisions/{id}", protect(handlers.NewOwnerDecisionHandler(repository.NewOwnerDecisionRepository(repository.New(pool)))))
+		// The owner's recommendations and brief (#1467). pages, not
+		// protect: a read-only business can still read them.
+		ownerAdvice := pages(handlers.NewAdviceHandler(renderer, repository.NewAdviceRepository(pool)))
+		mux.Handle("GET "+handlers.AdvicePath, ownerAdvice)
+		mux.Handle("GET "+handlers.BriefPath, ownerAdvice)
 		reviewBusiness := protect(handlers.NewOwnerActivationHandler(pool))
 		mux.Handle("GET /review-business", reviewBusiness)
 		mux.Handle("POST /review-business/prices", reviewBusiness)

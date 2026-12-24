@@ -153,6 +153,10 @@ type RenderData struct {
 	Support SupportView
 	// Targets is the targets page (#465).
 	Targets TargetsView
+
+	// Advice and Brief are the owner's recommendations and brief (#1467).
+	Advice AdviceView
+	Brief  BriefView
 	// ShiftEdit corrects one shift or adds a missed one (#428).
 	ShiftEdit ShiftEditView
 	// Customers is the view model for the customer list and add form.

@@ -1,0 +1,46 @@
+package render
+
+import "aumkeeper/internal/advice"
+
+// AdviceView is the owner's recommendations page (/advice).
+type AdviceView struct {
+	Unavailable bool
+	Groups      []AdviceGroup
+	Count       int
+	// Period is the four weeks the figures cover.
+	Period string
+}
+
+// AdviceGroup is one heading and what belongs under it.
+type AdviceGroup struct {
+	Key, Title string
+	Items      []AdviceRow
+	// More are the items after the first few, folded away.
+	More []AdviceRow
+}
+
+// AdviceRow is one recommendation with its urgency in words.
+type AdviceRow struct {
+	advice.Item
+	When string
+}
+
+// BriefView is the owner's brief (/brief).
+type BriefView struct {
+	Unavailable    bool
+	Spans          []BriefSpan
+	Period, Versus string
+	// NoComparison says why there are no earlier figures, when there are none.
+	NoComparison  string
+	Better, Worse []advice.Change
+	Changes       []advice.Change
+	Steps         []advice.Step
+	TomorrowDate  string
+	Advice        int
+}
+
+// BriefSpan is one choice of day, week or four weeks.
+type BriefSpan struct {
+	Label, URL string
+	Current    bool
+}

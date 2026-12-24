@@ -180,6 +180,8 @@ func TestRoleMatrix(t *testing.T) {
 		{"/data/export.zip", ok, ok, forbidden},
 		{"/data/audit", ok, forbidden, forbidden},
 		{"/executive", ok, ok, forbidden},
+		{"/advice", ok, forbidden, forbidden},
+		{"/brief", ok, forbidden, forbidden},
 		{"/executive/export.csv?kind=sales&" + period, ok, ok, forbidden},
 		{"/products/catalog.pdf", ok, ok, ok},
 		{"/team", ok, ok, ok},

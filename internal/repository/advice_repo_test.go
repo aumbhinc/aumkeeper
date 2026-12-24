@@ -1,0 +1,338 @@
+package repository
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"os"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/jackc/pgx/v5/pgxpool"
+
+	"aumkeeper/internal/accounting"
+	"aumkeeper/internal/advice"
+)
+
+// adviceShop is a business with raw records at known dates. Times are in
+// its own zone, Chicago, so a late sale falls on the next UTC day.
+type adviceShop struct {
+	t             *testing.T
+	pool          *pgxpool.Pool
+	ws, owner     int
+	customer, seq int
+}
+
+func (s *adviceShop) id(sql string, args ...any) int {
+	s.t.Helper()
+	var id int
+	if err := s.pool.QueryRow(context.Background(), sql, args...).Scan(&id); err != nil {
+		s.t.Fatalf("%s: %v", sql, err)
+	}
+	return id
+}
+
+func (s *adviceShop) exec(sql string, args ...any) {
+	s.t.Helper()
+	if _, err := s.pool.Exec(context.Background(), sql, args...); err != nil {
+		s.t.Fatalf("%s: %v", sql, err)
+	}
+}
+
+func newAdviceShop(t *testing.T, pool *pgxpool.Pool, email string) *adviceShop {
+	t.Helper()
+	s := &adviceShop{t: t, pool: pool, ws: newWorkspace(t, context.Background(), pool, email).ID}
+	s.exec(`UPDATE workspaces SET time_zone = 'America/Chicago' WHERE id = $1`, s.ws)
+	s.owner = s.id(`SELECT user_id FROM workspace_members WHERE workspace_id = $1`, s.ws)
+	s.customer = s.id(`INSERT INTO customers (workspace_id, first_name, last_name, company) VALUES ($1, 'Rosa', 'Diaz', '') RETURNING id`, s.ws)
+	return s
+}
+
+func (s *adviceShop) product(name, price, cost string, stock int, added string) int {
+	s.seq++
+	return s.id(`INSERT INTO products (workspace_id, sku, name, price, cost, stock_quantity, created_at)
+		VALUES ($1, $2, $3, $4::numeric, $5::numeric, $6, $7::timestamp AT TIME ZONE 'America/Chicago') RETURNING id`,
+		s.ws, fmt.Sprintf("A%d", s.seq), name, price, cost, stock, added)
+}
+
+// sale records one fulfilled counter sale of qty packs of units each, with
+// a whole-order discount. cost "" captures none.
+func (s *adviceShop) sale(at string, product, qty, units int, price, off, cost string) (order, item int) {
+	s.seq++
+	order = s.id(`INSERT INTO orders (workspace_id, number, customer_id, order_date, status, subtotal, discount, tax, total, created_at)
+		VALUES ($1, $2, $3, $4::timestamp::date, 'fulfilled', $5::int * $6::numeric, $7::numeric, 1, $5::int * $6::numeric - $7::numeric + 1,
+		        $4::timestamp AT TIME ZONE 'America/Chicago') RETURNING id`, s.ws, s.seq, s.customer, at, qty, price, off)
+	item = s.id(`INSERT INTO order_items (order_id, product_id, sku, name, quantity, unit_price, line_total, pack_units, unit_cost_snapshot)
+		VALUES ($1, $2, 'x', 'x', $3::int, $4::numeric, $3::int * $4::numeric, $5, NULLIF($6, '')::numeric) RETURNING id`, order, product, qty, price, units, cost)
+	return order, item
+}
+
+func (s *adviceShop) refund(at string, order, item, qty int, netCents, costCents int64) {
+	s.seq++
+	r := s.id(`INSERT INTO sale_reversals (order_id, token, confirmation, kind, reversal_date, reason, actor_email, net_cents, tax_cents, created_at)
+		VALUES ($1, $2, repeat('c', 64), 'refund', $3::timestamp::date, 'r', 'x', $4, 0, $3::timestamp AT TIME ZONE 'America/Chicago') RETURNING id`,
+		order, fmt.Sprint("t", s.seq), at, netCents)
+	s.exec(`INSERT INTO sale_reversal_items (reversal_id, item_id, quantity, restocked, cost_cents) VALUES ($1, $2, $3, true, $4)`, r, item, qty, costCents)
+}
+
+func (s *adviceShop) facts(now time.Time) *advice.Facts {
+	s.t.Helper()
+	f, err := NewAdviceRepository(s.pool).Facts(context.Background(), s.ws, s.owner, now)
+	if err != nil {
+		s.t.Fatal(err)
+	}
+	return f
+}
+
+func advicePool(t *testing.T) *pgxpool.Pool {
+	t.Helper()
+	url := os.Getenv("TEST_DATABASE_URL")
+	if url == "" {
+		t.Skip("TEST_DATABASE_URL not set")
+	}
+	pool, err := pgxpool.New(context.Background(), url)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(pool.Close)
+	if _, err := pool.Exec(context.Background(), "TRUNCATE users, workspaces RESTART IDENTITY CASCADE"); err != nil {
+		t.Fatal(err)
+	}
+	return pool
+}
+
+// adviceNow is 23 Dec 2026, 3 PM in Chicago: the recent period is
+// 25 Nov to 22 Dec, the earlier one 28 Oct to 24 Nov.
+var adviceNow = time.Date(2026, 12, 23, 21, 0, 0, 0, time.UTC)
+
+func TestAdviceFactsAreExact(t *testing.T) {
+	pool := advicePool(t)
+	s := newAdviceShop(t, pool, "advice@example.test")
+	cola := s.product("Cola", "2.00", "1.20", 60, "2026-01-05 09:00")
+
+	// Recent: 3 packs of 6 at $10 less $3 off = $27 net, cost 18 x $1.20.
+	o, i := s.sale("2026-11-25 00:10", cola, 3, 6, "10.00", "3.00", "1.20")
+	// The last moment of the recent period; already the 23rd in UTC.
+	s.sale("2026-12-22 23:50", cola, 2, 1, "2.00", "0", "1.20")
+	// Outside it: today, and the day before it began.
+	s.sale("2026-12-23 09:00", cola, 50, 1, "2.00", "0", "1.20")
+	s.sale("2026-11-24 23:50", cola, 4, 1, "2.00", "0", "1.20")
+	// One pack back: a third of $27, and its captured cost.
+	s.refund("2026-12-01 12:00", o, i, 1, 900, 720)
+	// A refund today is not in the period.
+	s.refund("2026-12-23 10:00", o, i, 1, 900, 720)
+
+	f := s.facts(adviceNow)
+	if len(f.Products) != 1 {
+		t.Fatalf("products: %+v", f.Products)
+	}
+	p := f.Products[0]
+	want := advice.Sales{Units: 14, ReturnedUnits: 6, NetCents: 2700 + 400 - 900, CostCents: 2160 + 240 - 720, CostKnown: true}
+	if p.Recent != want {
+		t.Errorf("recent %+v, want %+v", p.Recent, want)
+	}
+	if want := (advice.Sales{Units: 4, NetCents: 800, CostCents: 480, CostKnown: true}); p.Prior != want {
+		t.Errorf("prior %+v, want %+v", p.Prior, want)
+	}
+	if f.Recent.NetCents != want.NetCents || f.Recent.CostCents != want.CostCents || !f.Recent.CostKnown || f.Recent.Orders != 2 ||
+		f.Recent.DiscountCents != 300 || f.Recent.ListCents != 3400 {
+		t.Errorf("business %+v", f.Recent)
+	}
+	if p.DaysOnFile != 352 || p.LastSold.Format(time.DateOnly) != "2026-12-23" {
+		t.Errorf("days on file %d, last sold %s", p.DaysOnFile, p.LastSold)
+	}
+	// The business figure and the existing profit report agree.
+	profit, err := readProfit(context.Background(), pool, s.ws, f.From, f.To)
+	if err != nil || profit.RevenueCents != f.Recent.NetCents || profit.KnownCostCents != f.Recent.CostCents {
+		t.Errorf("profit report %+v, %v; advice %+v", profit, err, f.Recent)
+	}
+
+	// A line without a captured cost makes it unknown, never zero.
+	s.sale("2026-12-10 12:00", cola, 1, 1, "2.00", "0", "")
+	f = s.facts(adviceNow)
+	if f.Products[0].Recent.CostKnown || f.Recent.CostKnown {
+		t.Errorf("a missing cost was taken as known")
+	}
+}
+
+func TestAdviceBuyingFacts(t *testing.T) {
+	pool := advicePool(t)
+	s := newAdviceShop(t, pool, "buying@example.test")
+	cola := s.product("Cola", "2.00", "1.20", 5, "2026-01-05 09:00")
+	acme := s.id(`INSERT INTO suppliers (workspace_id, name, lead_time_days) VALUES ($1, 'Acme', 3) RETURNING id`, s.ws)
+	best := s.id(`INSERT INTO suppliers (workspace_id, name, lead_time_days) VALUES ($1, 'Best', 9) RETURNING id`, s.ws)
+	po := func(n, supplier int, status string, expected any, ordered, received, cancelled int, cents int64) (order, line int) {
+		order = s.id(`INSERT INTO purchase_orders (workspace_id, supplier_id, number, status, expected_on, request_key)
+			VALUES ($1, $2, $3, $4, $5::text::date, $6) RETURNING id`, s.ws, supplier, n, status, expected, fmt.Sprintf("request-key-%06d", n))
+		line = s.id(`INSERT INTO purchase_order_lines (workspace_id, po_id, product_id, ordered_units, received_units, cancelled_units, unit_cost_cents)
+			VALUES ($1, $2, $3, $4, $5, $6, $7) RETURNING id`, s.ws, order, cola, ordered, received, cancelled, cents)
+		return order, line
+	}
+	_, l1 := po(1, best, "received", nil, 10, 10, 0, 100)
+	_, l2 := po(2, acme, "partly_received", "2026-12-20", 24, 10, 2, 120)
+	po(3, acme, "draft", nil, 7, 0, 0, 120)
+	po(4, best, "cancelled", nil, 99, 0, 99, 1)
+	receipt := func(key string, line int, cost, at string) {
+		s.exec(`INSERT INTO stock_receipts (workspace_id, product_id, packs, units, pack_cost, unit_cost, cost_before, cost_after, stock_before, request_key, po_line_id, created_at)
+			VALUES ($1, $2, 10, 10, round($3::numeric, 2), $3::numeric, 0, 0, 0, $4, $5, $6::timestamp AT TIME ZONE 'America/Chicago')`, s.ws, cola, cost, key, line, at)
+	}
+	receipt("receipt-key-000001", l1, "1.0050", "2026-11-01 10:00")
+	receipt("receipt-key-000002", l2, "1.2000", "2026-12-15 10:00")
+	count := func(change int, at string) {
+		s.exec(`INSERT INTO stock_movements (workspace_id, product_id, change, balance, reason, created_at)
+			VALUES ($1, $2, $3, 5, 'counted', $4::timestamp AT TIME ZONE 'America/Chicago')`, s.ws, cola, change, at)
+	}
+	count(-9, "2026-12-05 10:00")
+	count(2, "2026-12-12 10:00")
+	count(-50, "2026-11-20 10:00") // before the period
+
+	f := s.facts(adviceNow)
+	p := f.Products[0]
+	if p.OnOrder != 12 || p.InDraftOrders != 7 || p.LeadDays != 3 || p.CountedShort != 7 || p.CountedShortEvents != 2 {
+		t.Errorf("%+v", p)
+	}
+	if len(p.Purchases) != 2 || p.Purchases[0].Supplier != "Acme" || p.Purchases[0].UnitCents != 120 || p.Purchases[1].UnitCents != 100.5 {
+		t.Errorf("deliveries %+v", p.Purchases)
+	}
+	if len(f.LateOrders) != 1 || f.LateOrders[0].Number != 2 || f.LateOrders[0].DaysLate != 3 || f.LateOrders[0].Units != 12 || f.LateOrders[0].CostCents != 1440 {
+		t.Errorf("late %+v", f.LateOrders)
+	}
+}
+
+func TestAdviceIsolationAndAccess(t *testing.T) {
+	pool := advicePool(t)
+	ctx := context.Background()
+	a, b := newAdviceShop(t, pool, "a@example.test"), newAdviceShop(t, pool, "b@example.test")
+	repo := NewAdviceRepository(pool)
+	mine := a.product("Mine", "2.00", "1.20", 60, "2026-01-05 09:00")
+	a.sale("2026-12-10 12:00", mine, 5, 1, "2.00", "0", "1.20")
+	snapshot := func() string {
+		out := fmt.Sprintf("%+v %+v", advice.Recommend(a.facts(adviceNow)), a.facts(adviceNow).Products)
+		for _, span := range []advice.Span{advice.Day, advice.Week, advice.Month} {
+			br, err := repo.Brief(ctx, a.ws, a.owner, adviceNow, span)
+			if err != nil {
+				t.Fatal(err)
+			}
+			out += fmt.Sprintf("%+v", br)
+		}
+		return out
+	}
+	before := snapshot()
+	// Everything the other business could have.
+	theirs := b.product("Theirs", "1.00", "9.00", 0, "2026-01-05 09:00")
+	for d := 1; d <= 27; d++ {
+		b.sale(time.Date(2026, 12, 23-d, 15, 0, 0, 0, time.UTC).Format("2006-01-02 15:04"), theirs, 9, 1, "1.00", "0", "9.00")
+	}
+	o, _ := b.sale("2026-12-01 12:00", theirs, 100, 1, "1.00", "0", "9.00")
+	b.exec(`INSERT INTO invoices (workspace_id, number, order_id, issue_date, due_date, amount) VALUES ($1, 1, $2, '2026-12-01', '2026-12-02', 101)`, b.ws, o)
+	b.exec(`INSERT INTO tasks (workspace_id, title, due_date) VALUES ($1, 'x', '2026-12-24')`, b.ws)
+	if after := snapshot(); after != before {
+		t.Fatalf("another business changed the advice:\n%s\n%s", before, after)
+	}
+	if got := advice.Recommend(b.facts(adviceNow)); len(got) == 0 || strings.Contains(fmt.Sprintf("%+v", got), "Mine") {
+		t.Fatalf("other business: %+v", got)
+	}
+	// Nobody but the owner, whatever the caller passes.
+	member := a.id(`INSERT INTO users (email) VALUES ('admin@example.test') RETURNING id`)
+	a.exec(`INSERT INTO workspace_members (workspace_id, user_id, role) VALUES ($1, $2, 'admin')`, a.ws, member)
+	for _, who := range []int{member, b.owner, 0} {
+		if _, err := repo.Facts(ctx, a.ws, who, adviceNow); !errors.Is(err, ErrAdviceOwner) {
+			t.Errorf("user %d read the advice: %v", who, err)
+		}
+		if _, err := repo.Brief(ctx, a.ws, who, adviceNow, advice.Day); !errors.Is(err, ErrAdviceOwner) {
+			t.Errorf("user %d read the brief: %v", who, err)
+		}
+	}
+}
+
+func TestBriefComparesTheSameHours(t *testing.T) {
+	pool := advicePool(t)
+	s := newAdviceShop(t, pool, "brief@example.test")
+	cola := s.product("Cola", "2.00", "1.20", 500, "2026-01-05 09:00")
+	s.sale("2026-12-23 10:00", cola, 20, 1, "2.00", "0", "1.20") // $40 by 3 PM
+	for _, d := range []string{"2026-12-16", "2026-12-09", "2026-12-02"} {
+		s.sale(d+" 10:00", cola, 10, 1, "2.00", "0", "1.20")  // $20 by 3 PM
+		s.sale(d+" 19:00", cola, 100, 1, "2.00", "0", "1.20") // and $200 after it
+	}
+	repo := NewAdviceRepository(pool)
+	b, err := repo.Brief(context.Background(), s.ws, s.owner, adviceNow, advice.Day)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if c := b.Changes[0]; c.Now != "$40.00" || c.Usual != "$20.00" || c.State != "better" {
+		t.Errorf("today: %+v", c)
+	}
+	b, err = repo.Brief(context.Background(), s.ws, s.owner, adviceNow, advice.Week)
+	if err != nil {
+		t.Fatal(err)
+	}
+	// 16 to 22 Dec against 9 to 15 Dec: one such day each, today left out.
+	if c := b.Changes[0]; b.From.Format(time.DateOnly) != "2026-12-16" || c.Now != "$220.00" || c.Usual != "$220.00" || c.State != "steady" {
+		t.Errorf("week from %s: %+v", b.From, c)
+	}
+}
+
+func TestAdviceBooks(t *testing.T) {
+	pool := advicePool(t)
+	s := newAdviceShop(t, pool, "books@example.test")
+	if f := s.facts(adviceNow); f.Books != nil {
+		t.Fatalf("figures from empty books: %+v", f.Books)
+	}
+	ctx := context.Background()
+	other := newAdviceShop(t, pool, "books-b@example.test")
+	pay := func(s *adviceShop, key, code string, cents int64, day string) {
+		t.Helper()
+		if err := accounting.SeedCatalog(ctx, pool, int64(s.ws)); err != nil {
+			t.Fatal(err)
+		}
+		on, _ := time.Parse(time.DateOnly, day)
+		account := func(code string) int64 {
+			return int64(s.id(`SELECT id FROM accounting_accounts WHERE workspace_id = $1 AND code = $2`, s.ws, code))
+		}
+		if _, err := accounting.Post(ctx, pool, accounting.Journal{WorkspaceID: int64(s.ws), Date: on, SourceKey: key, Description: "x",
+			Lines: []accounting.Line{{AccountID: account(code), DebitCents: cents}, {AccountID: account("1100"), CreditCents: cents}}}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for i, m := range []string{"2026-08-10", "2026-09-10", "2026-10-31", "2026-11-01"} {
+		pay(s, fmt.Sprint("rent", i), "6150", 100000, m)
+	}
+	pay(s, "ads0", "6210", 30000, "2026-10-05")
+	pay(s, "ads1", "6210", 50000, "2026-11-30")
+	pay(s, "ads2", "6210", 999900, "2026-12-01") // this month isn't over
+	pay(other, "b", "6210", 7777700, "2026-11-10")
+	cola := s.product("Cola", "2.00", "1.20", 500, "2026-01-05 09:00")
+	s.sale("2026-11-30 23:30", cola, 100, 1, "2.00", "0", "1.20")
+	s.sale("2026-12-01 00:10", cola, 100, 1, "2.00", "0", "1.20")
+	b := s.facts(adviceNow).Books
+	if b == nil || b.Month.Format("2006-01") != "2026-11" || b.OperatingCents != 150000 || b.SalesCents != 20000 || b.GrossCents != 8000 || !b.GrossKnown || len(b.Accounts) != 2 {
+		t.Fatalf("%+v", b)
+	}
+	for _, a := range b.Accounts {
+		if (a.Cents == 100000 && (a.AvgCents != 100000 || a.Months != 3)) || (a.Cents == 50000 && (a.AvgCents != 10000 || a.Months != 1)) {
+			t.Errorf("%+v", a)
+		}
+	}
+}
+
+func TestAdviceHours(t *testing.T) {
+	pool := advicePool(t)
+	s := newAdviceShop(t, pool, "hours@example.test")
+	cola := s.product("Cola", "2.00", "1.20", 500, "2026-01-05 09:00")
+	o, i := s.sale("2026-12-10 23:59", cola, 10, 1, "2.00", "0", "1.20")
+	s.refund("2026-12-11 08:00", o, i, 4, 800, 480) // counted against the hour it was sold
+	staff := s.id(`INSERT INTO staff (workspace_id, first_name, last_name, job_role, email) VALUES ($1, 'A', 'B', 'x', 'x@example.test') RETURNING id`, s.ws)
+	// 10:30 PM to 12:15 AM, over midnight.
+	s.exec(`INSERT INTO time_entries (staff_id, clock_in, clock_out) VALUES ($1, '2026-12-10 22:30'::timestamp AT TIME ZONE 'America/Chicago', '2026-12-11 00:15'::timestamp AT TIME ZONE 'America/Chicago')`, staff)
+	got := map[int]advice.Hour{}
+	for _, h := range s.facts(adviceNow).Hours {
+		got[h.Hour] = h
+	}
+	if len(got) != 3 || got[22].StaffMinutes != 30 || got[23].StaffMinutes != 60 || got[0].StaffMinutes != 15 {
+		t.Fatalf("%+v", got)
+	}
+	if h := got[23]; h.Orders != 1 || h.NetCents != 1200 || h.CostCents != 720 || !h.CostKnown || h.Days != 1 {
+		t.Errorf("11 PM: %+v", h)
+	}
+}

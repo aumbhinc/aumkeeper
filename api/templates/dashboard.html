@@ -160,6 +160,7 @@ a.banner:active{transform:scale(.99)}
 .decision-history summary{min-height:44px;align-content:center;cursor:pointer;font-weight:600}
 .history-entry p{overflow-wrap:anywhere}
 .first-run .card-head .count{white-space:nowrap}
+.owner-links{display:flex;flex-wrap:wrap;gap:8px;margin:0 0 16px}
 .decision{border-top:1px solid var(--line);padding:12px 0}
 .decision input{max-width:100%}
 .decision-actions{display:flex;gap:8px;flex-wrap:wrap;margin-top:8px}
@@ -412,6 +413,10 @@ a.row:active{background:var(--fill)}
     <span class="badge-ic">{{ icon "check" }}</span>
     <div class="txt"><strong>Welcome! {{ .Account.WorkspaceName }} is ready.</strong></div>
   </div>
+  {{ end }}
+
+  {{ if and $d.Lifecycle (not $d.FirstSaleLabel) }}
+  <p class="owner-links"><a class="btn" href="/brief">Your brief</a> <a class="btn" href="/advice">What to do next</a></p>
   {{ end }}
 
   {{ if or $d.Attention $d.MoneyFailed $d.ClockFailed }}

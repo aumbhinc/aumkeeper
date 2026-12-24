@@ -1,0 +1,592 @@
+package repository
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"sort"
+	"time"
+
+	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/pgxpool"
+
+	"aumkeeper/internal/accounting"
+	"aumkeeper/internal/advice"
+	"aumkeeper/internal/config"
+	"aumkeeper/internal/currency"
+)
+
+// AdviceRepository reads the records behind the owner's recommendations and
+// brief (#1467). It only reads: every query runs in one read-only snapshot,
+// and every one is limited to the workspace.
+type AdviceRepository struct {
+	pool *pgxpool.Pool
+}
+
+func NewAdviceRepository(pool *pgxpool.Pool) *AdviceRepository { return &AdviceRepository{pool: pool} }
+
+// ErrAdviceOwner refuses anyone who is not an owner of the workspace.
+var ErrAdviceOwner = errors.New("advice: owner access required")
+
+// snapshot runs f in one read-only snapshot after checking, in it, that
+// userID owns ws. It gives f the business's time zone and currency.
+func (r *AdviceRepository) snapshot(ctx context.Context, ws, userID int, f func(tx pgx.Tx, loc *time.Location, money func(int64) string) error) error {
+	return pgx.BeginTxFunc(ctx, r.pool, pgx.TxOptions{IsoLevel: pgx.RepeatableRead, AccessMode: pgx.ReadOnly}, func(tx pgx.Tx) error {
+		var zone, code string
+		err := tx.QueryRow(ctx, `
+			SELECT w.time_zone, w.currency FROM workspaces w
+			JOIN workspace_members m ON m.workspace_id = w.id AND m.user_id = $2 AND m.role = 'owner'
+			WHERE w.id = $1`, ws, userID).Scan(&zone, &code)
+		if errors.Is(err, pgx.ErrNoRows) {
+			return ErrAdviceOwner
+		}
+		if err != nil {
+			return fmt.Errorf("advice business: %w", err)
+		}
+		loc := config.BusinessLocation(config.WithBusinessLocation(ctx, zone), config.Location())
+		return f(tx, loc, currency.For(code).Cents)
+	})
+}
+
+// saleLines are fulfilled sale lines and their returns as dated events, in
+// single stock units, for $1 the workspace and $2..$3 the dates. A
+// whole-order discount is shared across lines the way refunds share it
+// (see topProductsSQL). cost_cents is NULL when no cost was captured.
+const saleLines = `
+	WITH scope AS (
+		SELECT o.id, o.order_date, o.created_at, (o.total - o.tax) * 100 AS net, o.subtotal
+		FROM orders o WHERE o.workspace_id = $1 AND o.status = 'fulfilled'
+		  AND (o.order_date BETWEEN $2::date AND $3::date OR EXISTS (
+		    SELECT 1 FROM sale_reversals r WHERE r.order_id = o.id AND r.reversal_date BETWEEN $2::date AND $3::date))
+	), line AS (
+		SELECT i.id, o.id AS order_id, i.product_id, i.quantity, i.pack_units, i.unit_cost_snapshot, o.order_date, o.created_at,
+		       COALESCE(FLOOR(o.net * SUM(i.line_total) OVER (PARTITION BY o.id ORDER BY i.id) / NULLIF(o.subtotal, 0))
+		              - FLOOR(o.net * (SUM(i.line_total) OVER (PARTITION BY o.id ORDER BY i.id) - i.line_total)
+		                               / NULLIF(o.subtotal, 0)), 0) AS net_cents
+		FROM scope o JOIN order_items i ON i.order_id = o.id
+	), back AS (
+		SELECT l.*, r.reversal_date, r.created_at AS returned_at, ri.quantity AS qty, ri.cost_cents AS back_cost,
+		       SUM(ri.quantity) OVER (PARTITION BY l.id ORDER BY r.id) AS returned
+		FROM line l JOIN sale_reversal_items ri ON ri.item_id = l.id
+		JOIN sale_reversals r ON r.id = ri.reversal_id
+	), ev AS (
+		SELECT order_id, product_id, order_date AS d, created_at AS at, quantity::bigint * pack_units AS units, 0::bigint AS back_units,
+		       net_cents, unit_cost_snapshot * quantity * pack_units * 100 AS cost_cents
+		FROM line WHERE order_date BETWEEN $2::date AND $3::date
+		UNION ALL
+		SELECT order_id, product_id, reversal_date, returned_at, -(qty::bigint * pack_units), qty::bigint * pack_units,
+		       FLOOR(net_cents * (returned - qty) / quantity) - FLOOR(net_cents * returned / quantity),
+		       -back_cost
+		FROM back WHERE reversal_date BETWEEN $2::date AND $3::date
+	)`
+
+func isoDay(t time.Time) string { return t.Format(time.DateOnly) }
+
+// Facts reads everything the recommendations need as of now.
+func (r *AdviceRepository) Facts(ctx context.Context, ws, userID int, now time.Time) (*advice.Facts, error) {
+	var f *advice.Facts
+	err := r.snapshot(ctx, ws, userID, func(tx pgx.Tx, loc *time.Location, money func(int64) string) error {
+		today := config.BusinessDate(now, loc)
+		f = &advice.Facts{Today: today, From: today.AddDate(0, 0, -advice.WindowDays), To: today.AddDate(0, 0, -1), Money: money}
+		q := adviceQuery{tx: tx, ws: ws, loc: loc, f: f,
+			start: config.BusinessDayStart(f.From, loc), end: config.BusinessDayStart(today, loc)}
+		for _, step := range []func(context.Context) error{
+			q.products, q.purchases, q.periods, q.hours, q.debtors, q.lateOrders,
+		} {
+			if err := step(ctx); err != nil {
+				return err
+			}
+		}
+		return nil
+	})
+	if err != nil {
+		return nil, err
+	}
+	// Waste and the books have their own readers, with their own rules.
+	start, end := f.From, f.Today
+	loc, err := r.location(ctx, ws)
+	if err != nil {
+		return nil, err
+	}
+	waste, err := NewReportRepository(New(r.pool)).Waste(ctx, ws, config.BusinessDayStart(start, loc), config.BusinessDayStart(end, loc))
+	if err != nil {
+		return nil, err
+	}
+	for _, l := range waste.Lines {
+		f.Waste = append(f.Waste, advice.Waste{ProductID: l.ProductID, Name: l.Name, Units: int64(l.Units),
+			CostCents: l.CostCents, CostKnown: l.CostKnown})
+	}
+	if f.Books, err = r.books(ctx, ws, userID, f.Today); err != nil {
+		return nil, err
+	}
+	return f, nil
+}
+
+func (r *AdviceRepository) location(ctx context.Context, ws int) (*time.Location, error) {
+	var zone string
+	if err := r.pool.QueryRow(ctx, `SELECT time_zone FROM workspaces WHERE id = $1`, ws).Scan(&zone); err != nil {
+		return nil, fmt.Errorf("advice time zone: %w", err)
+	}
+	return config.BusinessLocation(config.WithBusinessLocation(ctx, zone), config.Location()), nil
+}
+
+// maxAdviceProducts bounds what one page reads: the products that matter
+// most, by recent sales and then by the money in their stock.
+const maxAdviceProducts = 5000
+
+// adviceQuery is one snapshot's reads. start and end are the instants the
+// recent period begins and ends.
+type adviceQuery struct {
+	tx         pgx.Tx
+	ws         int
+	loc        *time.Location
+	f          *advice.Facts
+	start, end time.Time
+}
+
+// each runs sql and calls scan for every row.
+func (q adviceQuery) each(ctx context.Context, what, sql string, scan func(pgx.Rows) error, args ...any) error {
+	rows, err := q.tx.Query(ctx, sql, args...)
+	if err != nil {
+		return fmt.Errorf("advice %s: %w", what, err)
+	}
+	defer rows.Close()
+	for rows.Next() {
+		if err := scan(rows); err != nil {
+			return fmt.Errorf("advice %s: %w", what, err)
+		}
+	}
+	if err := rows.Err(); err != nil {
+		return fmt.Errorf("advice %s: %w", what, err)
+	}
+	return nil
+}
+
+func (q adviceQuery) products(ctx context.Context) error {
+	return q.each(ctx, "products", saleLines+`, sums AS (
+		SELECT product_id,
+		       COALESCE(SUM(units) FILTER (WHERE d >= $4::date), 0)::bigint AS u1,
+		       COALESCE(SUM(back_units) FILTER (WHERE d >= $4::date), 0)::bigint AS b1,
+		       COALESCE(SUM(net_cents) FILTER (WHERE d >= $4::date), 0)::bigint AS n1,
+		       COALESCE(ROUND(SUM(cost_cents) FILTER (WHERE d >= $4::date)), 0)::bigint AS c1,
+		       COUNT(*) FILTER (WHERE d >= $4::date AND cost_cents IS NULL) = 0 AS k1,
+		       COALESCE(SUM(units) FILTER (WHERE d < $4::date), 0)::bigint AS u0,
+		       COALESCE(SUM(back_units) FILTER (WHERE d < $4::date), 0)::bigint AS b0,
+		       COALESCE(SUM(net_cents) FILTER (WHERE d < $4::date), 0)::bigint AS n0,
+		       COALESCE(ROUND(SUM(cost_cents) FILTER (WHERE d < $4::date)), 0)::bigint AS c0,
+		       COUNT(*) FILTER (WHERE d < $4::date AND cost_cents IS NULL) = 0 AS k0
+		FROM ev GROUP BY product_id
+	), coming AS (
+		SELECT l.product_id,
+		       SUM(l.ordered_units - l.received_units - l.cancelled_units) FILTER (WHERE o.status <> 'draft') AS ordered,
+		       SUM(l.ordered_units - l.received_units - l.cancelled_units) FILTER (WHERE o.status = 'draft') AS draft
+		FROM purchase_order_lines l JOIN purchase_orders o ON o.workspace_id = l.workspace_id AND o.id = l.po_id
+		WHERE l.workspace_id = $1 AND o.status IN ('draft', 'approved', 'sent', 'partly_received')
+		GROUP BY l.product_id
+	), lead AS (
+		SELECT DISTINCT ON (l.product_id) l.product_id, s.lead_time_days
+		FROM purchase_order_lines l
+		JOIN purchase_orders o ON o.workspace_id = l.workspace_id AND o.id = l.po_id AND o.status <> 'cancelled'
+		JOIN suppliers s ON s.workspace_id = o.workspace_id AND s.id = o.supplier_id
+		WHERE l.workspace_id = $1 ORDER BY l.product_id, o.id DESC
+	), counted AS (
+		SELECT product_id, -SUM(change) AS short, COUNT(*) AS n FROM stock_movements
+		WHERE workspace_id = $1 AND reason = 'counted' AND created_at >= $5 AND created_at < $6
+		GROUP BY product_id
+	), sold AS (
+		SELECT i.product_id, MAX(o.order_date) AS on_day FROM orders o JOIN order_items i ON i.order_id = o.id
+		WHERE o.workspace_id = $1 AND o.status = 'fulfilled' GROUP BY i.product_id
+	), arrived AS (
+		SELECT product_id, MAX(created_at) AS at FROM stock_movements
+		WHERE workspace_id = $1 AND reason = 'received' GROUP BY product_id
+	)
+	SELECT p.id, p.name, (p.price * 100)::bigint, (p.cost * 100)::bigint, p.stock_quantity, p.reorder_level,
+	       p.created_at, COALESCE(s.u1, 0), COALESCE(s.b1, 0), COALESCE(s.n1, 0), COALESCE(s.c1, 0), COALESCE(s.k1, true),
+	       COALESCE(s.u0, 0), COALESCE(s.b0, 0), COALESCE(s.n0, 0), COALESCE(s.c0, 0), COALESCE(s.k0, true),
+	       COALESCE(c.ordered, 0)::bigint, COALESCE(c.draft, 0)::bigint, COALESCE(l.lead_time_days, 0),
+	       GREATEST(COALESCE(k.short, 0), 0)::bigint, COALESCE(k.n, 0)::int, sold.on_day, a.at
+	FROM products p
+	LEFT JOIN sums s ON s.product_id = p.id
+	LEFT JOIN coming c ON c.product_id = p.id
+	LEFT JOIN lead l ON l.product_id = p.id
+	LEFT JOIN counted k ON k.product_id = p.id
+	LEFT JOIN sold ON sold.product_id = p.id
+	LEFT JOIN arrived a ON a.product_id = p.id
+	WHERE p.workspace_id = $1 AND p.status = 'active'
+	ORDER BY COALESCE(s.n1, 0) DESC, p.stock_quantity * p.cost DESC, p.id LIMIT $7`,
+		func(rows pgx.Rows) error {
+			var p advice.Product
+			var added time.Time
+			var sold, arrived *time.Time
+			a, b := &p.Recent, &p.Prior
+			if err := rows.Scan(&p.ID, &p.Name, &p.PriceCents, &p.CostCents, &p.Stock, &p.ReorderLevel, &added,
+				&a.Units, &a.ReturnedUnits, &a.NetCents, &a.CostCents, &a.CostKnown,
+				&b.Units, &b.ReturnedUnits, &b.NetCents, &b.CostCents, &b.CostKnown,
+				&p.OnOrder, &p.InDraftOrders, &p.LeadDays, &p.CountedShort, &p.CountedShortEvents, &sold, &arrived); err != nil {
+				return err
+			}
+			p.DaysOnFile = max(int(q.f.Today.Sub(config.BusinessDate(added, q.loc)).Hours()/24), 0)
+			if sold != nil {
+				p.LastSold = *sold
+			}
+			if arrived != nil {
+				p.LastReceived = config.BusinessDate(*arrived, q.loc)
+			}
+			q.f.Products = append(q.f.Products, p)
+			return nil
+		},
+		q.ws, isoDay(q.f.From.AddDate(0, 0, -advice.WindowDays)), isoDay(q.f.To), isoDay(q.f.From),
+		q.start, q.end, maxAdviceProducts)
+}
+
+// purchases reads each product's ten newest deliveries that had a cost.
+func (q adviceQuery) purchases(ctx context.Context) error {
+	at := make(map[int]*advice.Product, len(q.f.Products))
+	for i := range q.f.Products {
+		at[q.f.Products[i].ID] = &q.f.Products[i]
+	}
+	return q.each(ctx, "deliveries", `
+		SELECT product_id, supplier_id, supplier, cents, created_at FROM (
+			SELECT r.product_id, COALESCE(s.id, 0) AS supplier_id, COALESCE(s.name, '') AS supplier,
+			       (r.unit_cost * 100)::float8 AS cents, r.created_at, r.id,
+			       ROW_NUMBER() OVER (PARTITION BY r.product_id ORDER BY r.created_at DESC, r.id DESC) AS n
+			FROM stock_receipts r
+			LEFT JOIN purchase_order_lines l ON l.workspace_id = r.workspace_id AND l.id = r.po_line_id
+			LEFT JOIN purchase_orders o ON o.workspace_id = l.workspace_id AND o.id = l.po_id
+			LEFT JOIN suppliers s ON s.workspace_id = o.workspace_id AND s.id = o.supplier_id
+			WHERE r.workspace_id = $1 AND r.unit_cost > 0
+		) d WHERE n <= 10 ORDER BY product_id, n`,
+		func(rows pgx.Rows) error {
+			var id int
+			var b advice.Purchase
+			var on time.Time
+			if err := rows.Scan(&id, &b.SupplierID, &b.Supplier, &b.UnitCents, &on); err != nil {
+				return err
+			}
+			b.On = config.BusinessDate(on, q.loc)
+			if p := at[id]; p != nil {
+				p.Purchases = append(p.Purchases, b)
+			}
+			return nil
+		}, q.ws)
+}
+
+func (q adviceQuery) periods(ctx context.Context) error {
+	var err error
+	var t advice.Totals
+	if t, err = q.totals(ctx, q.f.From, q.f.To, nil); err != nil {
+		return err
+	}
+	q.f.Recent = t.Period
+	if t, err = q.totals(ctx, q.f.From.AddDate(0, 0, -advice.WindowDays), q.f.From.AddDate(0, 0, -1), nil); err != nil {
+		return err
+	}
+	q.f.Prior = t.Period
+	return nil
+}
+
+// totals reads one inclusive range of dates. With until, sales and refunds
+// entered later in the day than that are left out, so that a day still
+// running can be set against the same hours of an earlier one. An entry
+// dated to another day than it was typed counts for its whole date.
+func (q adviceQuery) totals(ctx context.Context, from, to time.Time, until *time.Time) (advice.Totals, error) {
+	var t advice.Totals
+	var cut *string
+	if until != nil {
+		s := until.In(q.loc).Format("15:04:05.999999")
+		cut = &s
+	}
+	var missing int64
+	err := q.tx.QueryRow(ctx, `
+		WITH sale AS (
+			SELECT o.id, o.order_date, (o.total - o.tax) * 100 AS net, o.discount, o.subtotal
+			FROM orders o WHERE o.workspace_id = $1 AND o.status = 'fulfilled' AND o.order_date BETWEEN $2::date AND $3::date
+			  AND ($4::time IS NULL OR (o.created_at AT TIME ZONE $5)::date <> o.order_date OR (o.created_at AT TIME ZONE $5)::time <= $4::time)
+		), item AS (
+			SELECT s.id, COALESCE(SUM(i.unit_cost_snapshot * i.quantity * i.pack_units), 0) * 100 AS cost,
+			       COALESCE(SUM(i.discount), 0) AS off,
+			       COUNT(i.id) = 0 OR COUNT(i.unit_cost_snapshot) <> COUNT(i.id) AS incomplete
+			FROM sale s LEFT JOIN order_items i ON i.order_id = s.id GROUP BY s.id
+		), back AS (
+			SELECT r.id, r.net_cents, COALESCE(SUM(ri.cost_cents), 0) AS cost, COALESCE(BOOL_OR(ri.cost_cents IS NULL), false) AS incomplete
+			FROM sale_reversals r JOIN orders o ON o.id = r.order_id
+			LEFT JOIN sale_reversal_items ri ON ri.reversal_id = r.id
+			WHERE o.workspace_id = $1 AND o.status = 'fulfilled' AND r.reversal_date BETWEEN $2::date AND $3::date
+			  AND ($4::time IS NULL OR (r.created_at AT TIME ZONE $5)::date <> r.reversal_date OR (r.created_at AT TIME ZONE $5)::time <= $4::time)
+			GROUP BY r.id
+		)
+		SELECT (COALESCE((SELECT SUM(net) FROM sale), 0) - COALESCE((SELECT SUM(net_cents) FROM back), 0))::bigint,
+		       ROUND(COALESCE((SELECT SUM(cost) FROM item), 0) - COALESCE((SELECT SUM(cost) FROM back), 0))::bigint,
+		       (SELECT COUNT(*) FROM item WHERE incomplete) + (SELECT COUNT(*) FROM back WHERE incomplete),
+		       (SELECT COUNT(*) FROM sale),
+		       ((COALESCE((SELECT SUM(discount) FROM sale), 0) + COALESCE((SELECT SUM(off) FROM item), 0)) * 100)::bigint,
+		       ((COALESCE((SELECT SUM(subtotal) FROM sale), 0) + COALESCE((SELECT SUM(off) FROM item), 0)) * 100)::bigint,
+		       (SELECT COUNT(DISTINCT order_date) FROM sale)::int,
+		       COALESCE((SELECT SUM(net_cents) FROM back), 0)::bigint,
+		       COALESCE((SELECT SUM(cents) FROM financial_tender_events
+		                 WHERE workspace_id = $1 AND business_date BETWEEN $2::date AND $3::date), 0)::bigint`,
+		q.ws, isoDay(from), isoDay(to), cut, q.loc.String()).Scan(
+		&t.NetCents, &t.CostCents, &missing, &t.Orders, &t.DiscountCents, &t.ListCents, &t.DaysWithSales, &t.RefundCents, &t.CollectedCents)
+	if err != nil {
+		return t, fmt.Errorf("advice totals: %w", err)
+	}
+	t.CostKnown = missing == 0
+	start, end := config.BusinessDayStart(from, q.loc), config.BusinessDayStart(to.AddDate(0, 0, 1), q.loc)
+	if until != nil {
+		l := until.In(q.loc)
+		end = time.Date(to.Year(), to.Month(), to.Day(), l.Hour(), l.Minute(), l.Second(), l.Nanosecond(), q.loc)
+	}
+	if err := q.tx.QueryRow(ctx, `
+		SELECT COALESCE(ROUND(SUM(EXTRACT(EPOCH FROM LEAST(COALESCE(t.clock_out, NOW()), $3) - GREATEST(t.clock_in, $2))) / 60), 0)::bigint
+		FROM time_entries t JOIN staff s ON s.id = t.staff_id
+		WHERE s.workspace_id = $1 AND t.clock_in < $3 AND COALESCE(t.clock_out, NOW()) > $2`,
+		q.ws, start, end).Scan(&t.StaffMinutes); err != nil {
+		return t, fmt.Errorf("advice staff time: %w", err)
+	}
+	return t, nil
+}
+
+// hours reads counter sales by the hour they were rung up, less what was
+// refunded from them later, and the staff time in each hour. Only sales
+// dated the day they were typed are used.
+func (q adviceQuery) hours(ctx context.Context) error {
+	var hs [24]advice.Hour
+	days := [24]map[string]bool{}
+	for i := range hs {
+		hs[i] = advice.Hour{Hour: i, CostKnown: true}
+		days[i] = map[string]bool{}
+	}
+	if err := q.each(ctx, "hours", `
+		SELECT EXTRACT(HOUR FROM o.created_at AT TIME ZONE $4)::int, o.order_date::text,
+		       ((o.total - o.tax) * 100)::bigint - COALESCE(b.net, 0)::bigint,
+		       ROUND(COALESCE(i.cost, 0) - COALESCE(b.cost, 0))::bigint,
+		       COALESCE(i.complete, false) AND NOT COALESCE(b.incomplete, false)
+		FROM orders o
+		LEFT JOIN LATERAL (
+			SELECT SUM(unit_cost_snapshot * quantity * pack_units) * 100 AS cost, COUNT(unit_cost_snapshot) = COUNT(*) AS complete
+			FROM order_items WHERE order_id = o.id HAVING COUNT(*) > 0
+		) i ON true
+		LEFT JOIN LATERAL (
+			SELECT SUM(r.net_cents) AS net,
+			       (SELECT SUM(x.cost_cents) FROM sale_reversal_items x JOIN sale_reversals y ON y.id = x.reversal_id WHERE y.order_id = o.id) AS cost,
+			       EXISTS (SELECT 1 FROM sale_reversal_items x JOIN sale_reversals y ON y.id = x.reversal_id WHERE y.order_id = o.id AND x.cost_cents IS NULL) AS incomplete
+			FROM sale_reversals r WHERE r.order_id = o.id
+		) b ON true
+		WHERE o.workspace_id = $1 AND o.status = 'fulfilled' AND o.channel = 'counter'
+		  AND o.order_date BETWEEN $2::date AND $3::date AND (o.created_at AT TIME ZONE $4)::date = o.order_date`,
+		func(rows pgx.Rows) error {
+			var h int
+			var day string
+			var net, cost int64
+			var known bool
+			if err := rows.Scan(&h, &day, &net, &cost, &known); err != nil {
+				return err
+			}
+			hs[h].Orders++
+			hs[h].NetCents += net
+			hs[h].CostCents += cost
+			hs[h].CostKnown = hs[h].CostKnown && known
+			days[h][day] = true
+			return nil
+		}, q.ws, isoDay(q.f.From), isoDay(q.f.To), q.loc.String()); err != nil {
+		return err
+	}
+	var seconds [24]float64
+	if err := q.each(ctx, "staff hours", `
+		SELECT GREATEST(t.clock_in, $2), LEAST(COALESCE(t.clock_out, NOW()), $3)
+		FROM time_entries t JOIN staff s ON s.id = t.staff_id
+		WHERE s.workspace_id = $1 AND t.clock_in < $3 AND COALESCE(t.clock_out, NOW()) > $2`,
+		func(rows pgx.Rows) error {
+			var in, out time.Time
+			if err := rows.Scan(&in, &out); err != nil {
+				return err
+			}
+			for at := in; at.Before(out); {
+				l := at.In(q.loc)
+				next := at.Add(time.Hour - time.Duration(l.Minute())*time.Minute - time.Duration(l.Second())*time.Second - time.Duration(l.Nanosecond()))
+				if next.After(out) {
+					next = out
+				}
+				seconds[l.Hour()] += next.Sub(at).Seconds()
+				days[l.Hour()][l.Format(time.DateOnly)] = true
+				at = next
+			}
+			return nil
+		}, q.ws, q.start, q.end); err != nil {
+		return err
+	}
+	for i := range hs {
+		hs[i].StaffMinutes, hs[i].Days = int64(seconds[i]/60+0.5), len(days[i])
+		if hs[i].Orders > 0 || hs[i].StaffMinutes > 0 {
+			q.f.Hours = append(q.f.Hours, hs[i])
+		}
+	}
+	return nil
+}
+
+func (q adviceQuery) debtors(ctx context.Context) error {
+	return q.each(ctx, "overdue invoices", `
+		SELECT c.id, COALESCE(NULLIF(TRIM(c.first_name || ' ' || c.last_name), ''), NULLIF(c.company, ''), 'A customer'),
+		       COUNT(*)::int, (SUM(i.amount - i.amount_paid) * 100)::bigint, MAX($2::date - i.due_date)::int
+		FROM invoices i
+		JOIN orders o ON o.id = i.order_id AND o.workspace_id = i.workspace_id
+		JOIN customers c ON c.id = o.customer_id AND c.workspace_id = i.workspace_id
+		WHERE i.workspace_id = $1 AND i.status = 'unpaid' AND i.due_date < $2::date AND i.amount > i.amount_paid
+		GROUP BY c.id ORDER BY 4 DESC, c.id LIMIT 10`,
+		func(rows pgx.Rows) error {
+			var d advice.Debtor
+			if err := rows.Scan(&d.ID, &d.Name, &d.Invoices, &d.OverdueCents, &d.OldestDays); err != nil {
+				return err
+			}
+			q.f.Debtors = append(q.f.Debtors, d)
+			return nil
+		}, q.ws, isoDay(q.f.Today))
+}
+
+func (q adviceQuery) lateOrders(ctx context.Context) error {
+	return q.each(ctx, "late orders", `
+		SELECT o.id, o.number, s.name, ($2::date - o.expected_on)::int,
+		       SUM(l.ordered_units - l.received_units - l.cancelled_units)::bigint,
+		       SUM((l.ordered_units - l.received_units - l.cancelled_units) * l.unit_cost_cents)::bigint
+		FROM purchase_orders o
+		JOIN suppliers s ON s.workspace_id = o.workspace_id AND s.id = o.supplier_id
+		JOIN purchase_order_lines l ON l.workspace_id = o.workspace_id AND l.po_id = o.id
+		WHERE o.workspace_id = $1 AND o.status IN ('sent', 'partly_received') AND o.expected_on < $2::date
+		GROUP BY o.id, s.name HAVING SUM(l.ordered_units - l.received_units - l.cancelled_units) > 0
+		ORDER BY o.expected_on, o.id LIMIT 10`,
+		func(rows pgx.Rows) error {
+			var o advice.Order
+			if err := rows.Scan(&o.ID, &o.Number, &o.Supplier, &o.DaysLate, &o.Units, &o.CostCents); err != nil {
+				return err
+			}
+			q.f.LateOrders = append(q.f.LateOrders, o)
+			return nil
+		}, q.ws, isoDay(q.f.Today))
+}
+
+// books reads the last full month's posted expenses and the three months
+// before, or nil when none are posted for it.
+func (r *AdviceRepository) books(ctx context.Context, ws, userID int, today time.Time) (*advice.Books, error) {
+	month := time.Date(today.Year(), today.Month(), 1, 0, 0, 0, 0, time.UTC).AddDate(0, -1, 0)
+	var at []map[int64]accounting.TrialRow // balances at the end of each month, oldest first
+	for i := -3; i <= 1; i++ {
+		tb, err := accounting.TrialBalanceAsOf(ctx, r.pool, int64(ws), int64(userID), month.AddDate(0, i, -1))
+		if err != nil {
+			return nil, fmt.Errorf("advice books: %w", err)
+		}
+		m := map[int64]accounting.TrialRow{}
+		for _, row := range tb.Rows {
+			if row.Group == accounting.GroupOperatingExpense || row.Group == accounting.GroupOtherExpense {
+				m[row.ID] = row
+			}
+		}
+		at = append(at, m)
+	}
+	net := func(i int, id int64) int64 { return at[i][id].Debit - at[i][id].Credit }
+	b := &advice.Books{Month: month}
+	last := len(at) - 1
+	for id, row := range at[last] {
+		a := advice.Account{ID: int(id), Name: row.Name, Cents: net(last, id) - net(last-1, id)}
+		var before int64
+		for i := 1; i < last; i++ {
+			if d := net(i, id) - net(i-1, id); d != 0 {
+				before += d
+				a.Months++
+			}
+		}
+		a.AvgCents = before / 3
+		b.OperatingCents += a.Cents
+		if a.Cents != 0 {
+			b.Accounts = append(b.Accounts, a)
+		}
+	}
+	if len(b.Accounts) == 0 {
+		return nil, nil
+	}
+	sort.Slice(b.Accounts, func(i, j int) bool { return b.Accounts[i].ID < b.Accounts[j].ID })
+	p, err := readProfit(ctx, r.pool, ws, month, month.AddDate(0, 1, -1))
+	if err != nil {
+		return nil, err
+	}
+	b.SalesCents = p.RevenueCents
+	b.GrossCents, b.GrossKnown = p.GrossProfit()
+	return b, nil
+}
+
+// Brief is the owner's brief for one span.
+type Brief struct {
+	From, To time.Time
+	Changes  []advice.Change
+	Tomorrow advice.Tomorrow
+}
+
+// Brief reads what happened over span as of now and what is known about
+// tomorrow. A day is today so far; a week and four weeks end yesterday.
+func (r *AdviceRepository) Brief(ctx context.Context, ws, userID int, now time.Time, span advice.Span) (Brief, error) {
+	var b Brief
+	err := r.snapshot(ctx, ws, userID, func(tx pgx.Tx, loc *time.Location, money func(int64) string) error {
+		today := config.BusinessDate(now, loc)
+		q := adviceQuery{tx: tx, ws: ws, loc: loc}
+		if span == advice.Day {
+			b.From, b.To = today, today
+			t, err := q.totals(ctx, today, today, &now)
+			if err != nil {
+				return err
+			}
+			var before []advice.Totals
+			for w := 1; w <= 4; w++ {
+				d := today.AddDate(0, 0, -7*w)
+				was, err := q.totals(ctx, d, d, &now)
+				if err != nil {
+					return err
+				}
+				before = append(before, was)
+			}
+			b.Changes = advice.CompareDay(t, before, money)
+		} else {
+			n := 7
+			if span == advice.Month {
+				n = advice.WindowDays
+			}
+			b.From, b.To = today.AddDate(0, 0, -n), today.AddDate(0, 0, -1)
+			t, err := q.totals(ctx, b.From, b.To, nil)
+			if err != nil {
+				return err
+			}
+			was, err := q.totals(ctx, b.From.AddDate(0, 0, -n), b.From.AddDate(0, 0, -1), nil)
+			if err != nil {
+				return err
+			}
+			b.Changes = advice.ComparePeriods(t, was, money)
+		}
+		var err error
+		b.Tomorrow, err = q.tomorrow(ctx, today.AddDate(0, 0, 1))
+		return err
+	})
+	return b, err
+}
+
+func (q adviceQuery) tomorrow(ctx context.Context, day time.Time) (advice.Tomorrow, error) {
+	t := advice.Tomorrow{Date: day}
+	start, end := config.BusinessDayStart(day, q.loc), config.BusinessDayStart(day.AddDate(0, 0, 1), q.loc)
+	err := q.tx.QueryRow(ctx, `
+		WITH usual AS (
+			SELECT d::date AS d, COALESCE(SUM(e.net_cents), 0) AS net, COALESCE(SUM(e.sale_count), 0) AS n
+			FROM generate_series($2::date - 28, $2::date - 7, interval '7 days') d
+			LEFT JOIN financial_sales_events e ON e.workspace_id = $1 AND e.business_date = d::date GROUP BY d
+		)
+		SELECT (SELECT COUNT(*) FROM purchase_orders WHERE workspace_id = $1 AND status IN ('sent', 'partly_received') AND expected_on = $2::date),
+		       (SELECT COUNT(*) FROM tasks WHERE workspace_id = $1 AND status IN ('todo', 'in_progress') AND due_date = $2::date),
+		       (SELECT COUNT(*) FROM invoices WHERE workspace_id = $1 AND status = 'unpaid' AND due_date = $2::date),
+		       (SELECT COALESCE(SUM(amount - amount_paid) * 100, 0)::bigint FROM invoices WHERE workspace_id = $1 AND status = 'unpaid' AND due_date = $2::date),
+		       (SELECT COUNT(*) FROM orders WHERE workspace_id = $1 AND status = 'open' AND channel = 'online_pickup'),
+		       (SELECT COUNT(*) FROM shifts WHERE workspace_id = $1 AND starts_at < $4 AND ends_at > $3),
+		       EXISTS (SELECT 1 FROM shifts WHERE workspace_id = $1 AND starts_at >= $3::timestamptz - interval '28 days' AND starts_at < $3),
+		       COALESCE((SELECT AVG(net) FROM usual WHERE n > 0), 0)::bigint, (SELECT COUNT(*) FROM usual WHERE n > 0)`,
+		q.ws, isoDay(day), start, end).Scan(&t.Deliveries, &t.TasksDue, &t.InvoicesDue, &t.InvoicesCents, &t.PickupsOpen,
+		&t.ShiftsPlanned, &t.UsesSchedule, &t.UsualCents, &t.UsualDays)
+	if err != nil {
+		return t, fmt.Errorf("advice tomorrow: %w", err)
+	}
+	return t, nil
+}
