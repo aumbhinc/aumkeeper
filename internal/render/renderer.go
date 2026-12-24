@@ -960,6 +960,9 @@ type OrdersView struct {
 	CanDiscount bool
 	CanSetTax   bool
 	Cashier     string
+	// AskTax puts the tax question on the payment screen: nobody has said
+	// what the business charges, and this person may (#1618).
+	AskTax bool
 	// TaxInclusive means the prices already include the tax.
 	TaxInclusive bool
 	// NoTaxReduces means a sale with no tax loses the tax inside its price.

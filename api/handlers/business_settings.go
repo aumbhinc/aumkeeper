@@ -289,6 +289,12 @@ func (p *settingsPage) describe(history int) {
 		log.Println("❌ business settings history:", err)
 	}
 	for _, c := range changes {
+		if c.Field == domain.FieldTaxRate && c.Old == c.New {
+			// The first answer to the tax question on New sale (#1618).
+			v.History = append(v.History, render.FinanceHistoryRow{At: settingsTime(c.At, loc), Who: c.Actor + " (" + c.Role + ")",
+				What: "Said no " + tax.Inline() + " is charged", New: settingWords(c.Field, c.New)})
+			continue
+		}
 		v.History = append(v.History, render.FinanceHistoryRow{At: settingsTime(c.At, loc), Who: c.Actor + " (" + c.Role + ")",
 			What: settingLabel(c.Field, tax), Old: settingWords(c.Field, c.Old), New: settingWords(c.Field, c.New)})
 	}

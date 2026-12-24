@@ -116,6 +116,9 @@ type OrderRepository interface {
 	// SaleTax is that rate and whether the workspace's prices include it,
 	// as the next sale will be priced.
 	SaleTax(ctx context.Context, workspaceID int) (domain.SaleTax, error)
+	// TaxAsked reports whether the business still has to say what tax it
+	// charges: its rate is 0 and nobody ever chose that.
+	TaxAsked(ctx context.Context, workspaceID int) (bool, error)
 	// SetTaxRate changes it (0 to domain.MaxSalesTaxRate) and records the
 	// change, only while userID may change the financial settings;
 	// otherwise ErrNotFound. FinanceRepository.Save changes the rest.

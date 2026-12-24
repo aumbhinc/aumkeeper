@@ -64,6 +64,8 @@ func (f *fakeOrderRepo) Currency(context.Context, int) (string, error) { return 
 
 func (f *fakeOrderRepo) TaxRate(context.Context, int) (float64, error) { return f.taxRate, f.err }
 
+func (f *fakeOrderRepo) TaxAsked(context.Context, int) (bool, error) { return false, f.err }
+
 func (f *fakeOrderRepo) SaleTax(context.Context, int) (domain.SaleTax, error) {
 	return domain.SaleTax{Rate: f.taxRate}, f.err
 }

@@ -774,6 +774,13 @@ func (h *OrdersHandler) renderFormWithNotes(w http.ResponseWriter, r *http.Reque
 				view.Unavailable = true
 			}
 			view.TaxRate, view.TaxInclusive, view.NoTaxReduces = tax.Rate, tax.Inclusive, tax.NoTaxReduces
+			if view.CanSetTax && tax.Rate == 0 {
+				// A failed look-up only leaves the question out: it must
+				// never stop a sale.
+				if view.AskTax, err = h.Orders.TaxAsked(r.Context(), ws); err != nil {
+					log.Println("❌ TaxAsked error:", err)
+				}
+			}
 		}
 		customers, err := h.Customers.ListCustomers(r.Context(), ws)
 		if err != nil {

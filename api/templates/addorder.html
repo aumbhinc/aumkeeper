@@ -244,6 +244,10 @@ kbd{font:600 12px/1 ui-monospace,SFMono-Regular,Menlo,monospace;padding:3px 6px;
 .due small{display:block;font-size:14px;color:var(--text-muted)}
 .due .big{font-size:40px;font-weight:800;letter-spacing:-.02em;line-height:1.1}
 .due .of{font-size:14px;color:var(--text-muted);margin-top:2px}
+.tax-ask{margin:4px 14px 12px;padding:12px;border:1px solid var(--line);border-radius:12px;font-size:14px}
+.tax-ask p{margin:2px 0 8px;color:var(--text-muted)}
+.tax-ask .field{width:90px}
+.tax-ask .inline-edit{flex-wrap:wrap}
 .methods{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:8px;padding:8px 14px}
 .methods button,.methods select{min-height:52px;border:0;border-radius:12px;background:var(--fill);font-size:16px;font-weight:600;display:flex;align-items:center;justify-content:center;gap:8px}
 .methods select{padding:0 10px;-webkit-appearance:none;appearance:none;text-align:center;text-align-last:center}
@@ -506,6 +510,19 @@ kbd{font:600 12px/1 ui-monospace,SFMono-Regular,Menlo,monospace;padding:3px 6px;
               <div class="big num" id="dueAmt"></div>
               <div class="of num" id="dueOf"></div>
             </div>
+            {{ if $v.AskTax }}
+            <div class="tax-ask" id="taxAsk" role="group" aria-labelledby="taxAskTitle">
+              <strong id="taxAskTitle">Do you charge {{ $.Account.Tax.Inline }}?</strong>
+              <p>None is added to this sale. Answer once; you can change it later.</p>
+              <div class="inline-edit">
+                <label class="sr-only" for="taxAskRate">{{ $.Account.Tax.Label }} rate (percent)</label>
+                <input class="field num" id="taxAskRate" placeholder="{{ $v.ExampleRate }}" inputmode="decimal" autocomplete="off"><span>%</span>
+                <button type="button" class="secondary" id="taxAskSave" style="padding:0 14px">Save rate</button>
+                <button type="button" class="btn-quiet" id="taxAskNone">I don't charge it</button>
+                <span class="msg" id="taxAskMsg" role="alert"></span>
+              </div>
+            </div>
+            {{ end }}
             <div class="methods" role="group" aria-label="How they're paying">
               <button type="button" data-method="cash" aria-pressed="true">{{ icon "bank" }}Cash</button>
               <button type="button" data-method="card" aria-pressed="false">{{ icon "card" }}Card</button>
@@ -622,6 +639,7 @@ kbd{font:600 12px/1 ui-monospace,SFMono-Regular,Menlo,monospace;padding:3px 6px;
 
   // ---------- State ----------
   const taxName = form.dataset.taxName; // "Sales tax", "VAT"
+  let askTax = !!$("taxAsk"); // nobody has said yet what tax is charged (#1618)
   const noTaxReduces = form.dataset.noTaxReduces === "1";
   const taxIncluded = form.dataset.taxIncluded || ""; // "Includes VAT" when prices already hold it
   // A large catalog is not all on the page (issue 1391): the grid holds what
@@ -1096,7 +1114,7 @@ kbd{font:600 12px/1 ui-monospace,SFMono-Regular,Menlo,monospace;padding:3px 6px;
     $("rOrderDiscSum").hidden = !P.disc; $("sOrderDisc").textContent = "−" + fmt(P.disc); $("lOrderDiscSum").textContent = odLabel;
     // An owner who hasn't set a sales tax rate still sees that here, so
     // a first sale isn't rung up without tax by accident.
-    $("rTaxSum").hidden = !S.rate && !canSetTax; $("sTaxSum").textContent = P.removed ? "−" + fmt(P.removed) : S.rate ? fmt(P.tax) : "Not set";
+    $("rTaxSum").hidden = !S.rate && !(canSetTax && askTax); $("sTaxSum").textContent = P.removed ? "−" + fmt(P.removed) : S.rate ? fmt(P.tax) : "Not set";
     $("lTaxSum").textContent = !S.rate ? taxName : S.exempt ? taxName + " (removed)" : (taxIncluded || taxName) + " (" + S.rate + "%)";
     $("setTaxNow").hidden = !canSetTax || !!S.rate;
     // The choices behind "Discount, tax, date, service or note" (owners and admins).
@@ -1106,7 +1124,7 @@ kbd{font:600 12px/1 ui-monospace,SFMono-Regular,Menlo,monospace;padding:3px 6px;
     $("orderDiscErr").hidden = !P.odErr; $("orderDiscErr").textContent = P.odErr;
     $("lineDiscHint").hidden = !canDiscount;
     $("rTax").hidden = !(canSetTax || (canDiscount && S.rate));
-    $("sTax").textContent = S.rate ? S.rate + "%" : "Not set";
+    $("sTax").textContent = S.rate ? S.rate + "%" : askTax ? "Not set" : "None";
     $("editTax").hidden = !canSetTax; $("editTax").textContent = S.rate ? "Edit" : "Set rate";
     $("rExempt").hidden = !canDiscount || !S.rate; $("exempt").checked = S.exempt;
     // A discount that needs fixing is never folded away.
@@ -1151,17 +1169,38 @@ kbd{font:600 12px/1 ui-monospace,SFMono-Regular,Menlo,monospace;padding:3px 6px;
   const taxEdit = open => { $("taxEdit").hidden = !open; $("taxMsg").textContent = ""; if (open) { $("taxRateInput").value = S.rate || ""; $("taxRateInput").focus(); } };
   $("editTax").addEventListener("click", () => taxEdit($("taxEdit").hidden));
   $("setTaxNow").addEventListener("click", () => { $("more").open = true; taxEdit(true); });
-  const saveTax = async () => {
-    const btn = $("taxSave"); btn.disabled = true; $("taxMsg").textContent = "";
+  // Asked on the payment screen until someone answers (#1618). The sale can
+  // be completed without an answer; it is then asked on the next one.
+  const taxAnswered = () => { askTax = false; if ($("taxAsk")) $("taxAsk").hidden = true; };
+  const postTax = async (rate, msg, buttons) => {
+    buttons.forEach(b => { b.disabled = true; }); msg.textContent = "";
     try {
-      const res = await fetch("/addorder/tax", { method: "POST", headers: { "Accept": "application/json", "Content-Type": "application/x-www-form-urlencoded" }, body: new URLSearchParams({ rate: $("taxRateInput").value }), credentials: "same-origin" });
+      const res = await fetch("/addorder/tax", { method: "POST", headers: { "Accept": "application/json", "Content-Type": "application/x-www-form-urlencoded" }, body: new URLSearchParams({ rate }), credentials: "same-origin" });
       const body = await res.json().catch(() => ({}));
-      if (!res.ok) { $("taxMsg").textContent = body.error || "Couldn't save the rate. Try again."; return; }
-      S.rate = body.rate || 0; taxEdit(false); render();
-      toast(S.rate ? taxName + " set to " + S.rate + "%" : taxName + " turned off");
-    } catch (e) { $("taxMsg").textContent = "Couldn't reach AumKeeper. Check the connection."; }
-    finally { btn.disabled = false; }
+      if (!res.ok) { msg.textContent = body.error || "Couldn't save the rate. Try again."; return; }
+      const asked = askTax;
+      S.rate = body.rate || 0; taxAnswered(); taxEdit(false); render();
+      if (S.view === "pay") $("backToSale").focus({ preventScroll: true });
+      toast(S.rate ? taxName + " set to " + S.rate + "%" : asked ? "No " + taxName + " is charged" : taxName + " turned off");
+    } catch (e) { msg.textContent = "Couldn't reach AumKeeper. Check the connection."; }
+    finally { buttons.forEach(b => { b.disabled = false; }); }
   };
+  const saveTax = () => {
+    // While nobody has answered, an empty box is no answer either.
+    if (askTax && !$("taxRateInput").value.trim()) { $("taxMsg").textContent = "Enter your rate, or 0 if you charge none."; return; }
+    postTax($("taxRateInput").value, $("taxMsg"), [$("taxSave")]);
+  };
+  if (askTax) {
+    const buttons = [$("taxAskSave"), $("taxAskNone")];
+    const saveAsked = () => {
+      // An empty box is no answer.
+      if (!$("taxAskRate").value.trim()) { $("taxAskMsg").textContent = "Enter your rate, or choose I don't charge it."; $("taxAskRate").focus(); return; }
+      postTax($("taxAskRate").value, $("taxAskMsg"), buttons);
+    };
+    $("taxAskSave").addEventListener("click", saveAsked);
+    $("taxAskNone").addEventListener("click", () => postTax("0", $("taxAskMsg"), buttons));
+    $("taxAskRate").addEventListener("keydown", e => { if (e.key === "Enter" && !e.metaKey && !e.ctrlKey) { e.preventDefault(); e.stopPropagation(); if (!$("taxAskSave").disabled) saveAsked(); } });
+  }
   $("taxSave").addEventListener("click", saveTax);
   $("taxRateInput").addEventListener("keydown", e => {
     if (e.key === "Enter") { e.preventDefault(); saveTax(); }

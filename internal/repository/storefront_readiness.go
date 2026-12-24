@@ -119,8 +119,7 @@ func LoadStorefrontReadiness(ctx context.Context, db CommerceDB, workspaceID int
 			(SELECT prices_include_tax FROM workspaces WHERE id=$1),
 			(SELECT country FROM workspaces WHERE id=$1),
 			(SELECT tax_name FROM workspaces WHERE id=$1),
-			EXISTS (SELECT 1 FROM business_finance_settings WHERE workspace_id=$1
-				AND (confirmed_at IS NOT NULL OR tax_registration = 'not_registered')) FROM products
+			`+taxAnsweredSQL+` FROM products
 		WHERE workspace_id=$1 AND online_published AND status='active' AND online_price IS NOT NULL
 	`, workspaceID).Scan(&forSale, &inStock, &code, &tax.Rate, &tax.Inclusive, &country, &taxName, &taxAnswered); err != nil {
 		return StorefrontReadiness{}, err
@@ -147,8 +146,8 @@ func LoadStorefrontReadiness(ctx context.Context, db CommerceDB, workspaceID int
 		{Key: "products", Label: "Products for sale online", Hint: "Choose at least one product, in stock, for customers to order.",
 			Href: "/online-store/products", Done: inStock > 0, Required: true},
 		// A rate of 0 can mean "none, on purpose" or "never asked" (#1459).
-		// Confirming the settings, or saying the business isn't registered,
-		// is the first. Nothing here says whether tax is due.
+		// taxAnsweredSQL tells them apart. Nothing here says whether tax is
+		// due.
 		{Key: "tax", Label: "Tax on online orders", Hint: "Online orders charge no " + taxInline + " until you set a rate. Set yours, or confirm that you charge none.",
 			Href: "/settings/business", Done: tax.Rate > 0 || taxAnswered},
 		{Key: "logo", Label: "Store logo", Hint: "Upload your logo so customers recognize your store.",

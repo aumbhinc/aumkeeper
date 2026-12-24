@@ -78,6 +78,46 @@ func setTaxRate(ctx context.Context, repos *Repositories, workspaceID, userID in
 	})
 }
 
+// taxAnsweredSQL is whether the business of workspace $1 has said what tax it
+// charges. A rate of 0 alone can mean "none, on purpose" or "never asked"
+// (#1459, #1618): confirming the settings, saying the business isn't
+// registered, or ever saving a rate, 0 included, is an answer.
+const taxAnsweredSQL = `(EXISTS (SELECT 1 FROM business_finance_settings WHERE workspace_id = $1
+		AND (confirmed_at IS NOT NULL OR tax_registration = 'not_registered'))
+	OR EXISTS (SELECT 1 FROM business_finance_changes WHERE workspace_id = $1 AND field = 'tax_rate'))`
+
+// TaxAsked reports whether the business still has to say what tax it charges.
+func (r *orderRepository) TaxAsked(ctx context.Context, workspaceID int) (bool, error) {
+	var asked bool
+	err := r.repos.DB.QueryRow(ctx, `
+		SELECT sales_tax_rate = 0 AND NOT `+taxAnsweredSQL+` FROM workspaces WHERE id = $1`, workspaceID).Scan(&asked)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return false, ErrNotFound
+	}
+	if err != nil {
+		return false, fmt.Errorf("tax question: %w", err)
+	}
+	return asked, nil
+}
+
+// recordNoTax writes the answer "we charge none" to the history, unless the
+// question is answered already. The caller holds the workspace lock, so two
+// taps make one record.
+func recordNoTax(ctx context.Context, tx pgx.Tx, workspaceID, userID int, email, role string) error {
+	var answered bool
+	if err := tx.QueryRow(ctx, `SELECT `+taxAnsweredSQL, workspaceID).Scan(&answered); err != nil {
+		return fmt.Errorf("tax question: %w", err)
+	}
+	if answered {
+		return nil
+	}
+	if err := recordFinanceChange(ctx, tx, workspaceID, userID, email, role,
+		domain.FinanceChange{Field: domain.FieldTaxRate, Old: domain.FormatRate(0), New: domain.FormatRate(0)}); err != nil {
+		return err
+	}
+	return tx.Commit(ctx)
+}
+
 // financeActor is who is changing the settings and their role now, or
 // ErrNotFound for someone who may not.
 func financeActor(ctx context.Context, tx pgx.Tx, workspaceID, userID int, ownerOnly bool) (email, role string, err error) {
@@ -135,6 +175,11 @@ func changeFinance(ctx context.Context, repos *Repositories, workspaceID, userID
 		return err
 	}
 	changes := next.Changes(was)
+	if len(changes) == 0 && !confirm && next.Rate == 0 {
+		// Nothing charged before and nothing now, but someone said so: that
+		// answers the tax question (taxAnsweredSQL). The history keeps it once.
+		return recordNoTax(ctx, tx, workspaceID, userID, email, role)
+	}
 	if len(changes) == 0 {
 		if !confirm || was.ConfirmedAt != nil && next.Version != was.Version {
 			return nil // nothing to do, or the same save again

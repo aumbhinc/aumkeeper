@@ -277,6 +277,14 @@ func (s *OrderService) SaleTax(ctx context.Context, workspaceID int) (domain.Sal
 	return s.repo.SaleTax(ctx, workspaceID)
 }
 
+// TaxAsked reports whether the business still has to say what tax it charges.
+func (s *OrderService) TaxAsked(ctx context.Context, workspaceID int) (bool, error) {
+	if workspaceID == 0 {
+		return false, ErrNoWorkspace
+	}
+	return s.repo.TaxAsked(ctx, workspaceID)
+}
+
 // ErrTaxRate is returned by SetTaxRate for a rate out of range.
 var ErrTaxRate = fmt.Errorf("enter a sales tax rate from 0 to %d%%, such as 8.25", domain.MaxSalesTaxRate)
 
