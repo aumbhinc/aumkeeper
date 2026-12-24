@@ -30,7 +30,7 @@ script is /static/js/assistant.js.
   <div class="ak-examples" role="group" aria-label="Try an example">
     <button type="button" class="ak-chip" data-example="Sell 2 green tea for cash">Sell 2 green tea for cash</button>
     {{ if .CanManage }}
-    <button type="button" class="ak-chip" data-example="Received 12 boxes of coffee beans from Rivera Wholesale at $6.50 each">Enter a supplier delivery</button>
+    <button type="button" class="ak-chip" data-example="Received 12 boxes of coffee beans from Rivera Wholesale at {{ currency 6.50 }} each">Enter a supplier delivery</button>
     <button type="button" class="ak-chip" data-example="What was my gross profit today?">What was my gross profit today?</button>
     {{ end }}
   </div>

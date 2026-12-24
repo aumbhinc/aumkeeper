@@ -470,9 +470,13 @@
 
       var totals = el("ul", "ak-lines ak-totals");
       totals.appendChild(row("Subtotal", usd(d.subtotal)));
-      if (d.tax) totals.appendChild(row("Sales tax", usd(d.tax)));
+      // Tax inside the prices (#1339) is not a line to add up: it is a
+      // note under the total. The server sends a tax name when there is one.
+      var taxName = d.tax_name || "Sales tax";
+      if (d.tax && !d.tax_included) totals.appendChild(row(taxName, usd(d.tax)));
       totals.appendChild(row("Total", usd(d.total)));
       form.appendChild(totals);
+      if (d.tax && d.tax_included) form.appendChild(p("Includes " + taxName + " " + usd(d.tax), "ak-note"));
       (d.missing || []).forEach(function (m) { form.appendChild(p(m, "ak-missing")); });
 
       var acts = el("div", "ak-actions");
