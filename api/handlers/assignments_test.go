@@ -222,6 +222,12 @@ func TestAssignmentRoutesAreClosedToEveryoneElse(t *testing.T) {
 	}
 	do := func(acct domain.Account, r request, done string) {
 		t.Helper()
+		if done == "stale" { // the page itself, with what was typed
+			if w := influencerDo(mux, acct, "POST", r.path, r.form, same); w.Code != http.StatusConflict {
+				t.Fatalf("POST %s: %d, want 409", r.path, w.Code)
+			}
+			return
+		}
 		if w := influencerDo(mux, acct, "POST", r.path, r.form, same); !strings.HasSuffix(w.Header().Get("Location"), "done="+done) {
 			t.Fatalf("POST %s: %d %q %s, want done=%s", r.path, w.Code, w.Header().Get("Location"), w.Body, done)
 		}
@@ -267,4 +273,55 @@ func TestAssignmentRoutesAreClosedToEveryoneElse(t *testing.T) {
 	if err := pool.QueryRow(ctx, `SELECT count(*) FROM aum_access_grants WHERE specialist_id = $1`, other.User.ID).Scan(&grants); err != nil || grants != 0 {
 		t.Errorf("declining gave %d grants, %v", grants, err)
 	}
+}
+
+// Text at the page's own limits fits in Nepali, where a letter is nine bytes
+// in a form, and nothing typed is lost when a form is refused.
+func TestAssignmentFormsKeepWhatWasTyped(t *testing.T) {
+	mux, s := assignmentMux(t)
+	_, ctx := prospectPool(t)
+	owner, pro := newBusiness(t, ctx, "typed"), newInfluencerUser(t, ctx, "typist")
+	registerInfluencer(t, ctx, pro)
+	const same = "same-origin"
+	line := strings.Repeat("क", 159)
+	form := assignmentFields(pro.User.Email)
+	form.Set("title", strings.Repeat("क", 120))
+	form.Set("scope", strings.Repeat("ख", 2000))
+	form.Set("deliverables", strings.TrimSpace(strings.Repeat(line+"\r\n", 10)))
+	if w := influencerDo(mux, owner, "POST", "/assignments", form, same); w.Code != http.StatusSeeOther {
+		t.Fatalf("Nepali at the limits (%d bytes): %d %s", len(form.Encode()), w.Code, w.Body)
+	}
+	list, err := s.List(ctx, aum.Actor{WorkspaceID: owner.Workspace.ID, UserID: owner.User.ID})
+	if err != nil || len(list) != 1 || len(list[0].Deliverables) != 10 {
+		t.Fatalf("saved %+v, %v", list, err)
+	}
+	id := list[0].ID
+	if err := s.Accept(ctx, pro.User.ID, id, domain.AssignmentTermsVersion, true); err != nil {
+		t.Fatal(err)
+	}
+
+	deliver, dispute := fmt.Sprintf("/influencer/assignments/%d/deliverables/1/deliver", id), fmt.Sprintf("/assignments/%d/deliverables/1/dispute", id)
+	refused := func(acct domain.Account, path string, v url.Values, code int, typed string, kept int) {
+		t.Helper()
+		w := influencerDo(mux, acct, "POST", path, v, same)
+		if w.Code != code || strings.Count(w.Body.String(), ">"+typed+"</textarea>") != kept || !strings.Contains(w.Body.String(), `role="alert"`) {
+			t.Errorf("POST %s: %d, want %d with %d copies of what was typed", path, w.Code, code, kept)
+		}
+	}
+	note := "Matched <b>every</b> day"
+	refused(pro, deliver, url.Values{"note": {note}, "seen": {"7"}}, http.StatusConflict, "Matched &lt;b&gt;every&lt;/b&gt; day", 1)
+	if err := s.Deliver(ctx, pro.User.ID, id, 1, note, 1); err != nil {
+		t.Fatal(err)
+	}
+	// The same form sent twice is already saved: it is not offered again.
+	refused(pro, deliver, url.Values{"note": {note}, "seen": {"1"}}, http.StatusConflict, "Matched &lt;b&gt;every&lt;/b&gt; day", 0)
+	refused(owner, dispute, url.Values{"reason": {strings.Repeat("a", 1001)}, "seen": {"2"}}, http.StatusUnprocessableEntity, strings.Repeat("a", 1001), 1)
+
+	// Too many in an hour: the last form comes back filled in.
+	for range assignmentsPerHour {
+		influencerDo(mux, owner, "POST", "/assignments", url.Values{}, same)
+	}
+	form = assignmentFields(pro.User.Email)
+	form.Set("scope", "Keep these words")
+	refused(owner, "/assignments", form, http.StatusTooManyRequests, "Keep these words", 1)
 }

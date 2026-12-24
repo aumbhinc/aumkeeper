@@ -59,8 +59,12 @@ Rules enforced in code (`internal/aum/assignments.go`, `assignment_ledger.go`):
 - **One permission model.** Accepting issues an ordinary row in `aum_access_grants`, in the same transaction, through the checks `GrantAccess` uses (`checkGrant`, `grantTx`). The executor reads only that grant. An assignment with no permissions issues no grant. Only tools marked `Specialists: true` can be named: today `record_sale` and `sale_draft_status`.
 - **Ending is immediate.** The owner ending it, the influencer leaving, and withdrawing the registration each revoke the grant in the same transaction. The last day ends it by time. New requests, replays and queued steps are then refused by the existing checks. A tool run already underway finishes, as with any grant.
 - **Afterwards the influencer keeps** the title, dates, status and their own notes. Nothing else of the business is loaded for them.
-- **The record only grows.** A database trigger refuses any change or removal in `influencer_contributions`, except when the business itself is deleted. Each entry's hash covers the entry before it, starting from the agreed terms, and the owner's page warns when the record does not match (`VerifyLedger`). It does not stop someone with full database access who recomputes every hash.
+- **The record only grows.** A database trigger refuses `UPDATE` and `DELETE` on `influencer_contributions`, except when the business itself is deleted. A record stops at 200 entries (the influencer's deliveries at 150, so the owner can always answer); ending and rating still work.
+- **The owner's page warns when the record does not match** (`VerifyLedger`). Hashes cover the title, work, deliverables, permissions, end time, terms version and every entry's content, author and time. The check also compares who accepted, and when, with the first entry.
+- **What the check does not prove.** It does not cover the assignment's status, who created it, the invited email, how it ended or its grant number. The trigger does not stop `TRUNCATE`, or a database administrator who disables it; the check then notices missing or changed entries only while the assignment row still holds the old length and last hash. Someone who can rewrite both tables can recompute everything unnoticed.
 - **Facts, not scores:** deliverables agreed, delivered, confirmed and ever disputed, days until all were delivered, and Aum tool runs that succeeded under the assignment's grant. No score, no money.
+- **Open assignments always show** on both pages, so they can be ended. Of those that are over, the newest 100 show. A person sees the 5 newest invitations from any one business.
+- The data download says "influencer" when a withdrawal ended an assignment, as the page does.
 - Someone on the business's team can't take its assignments, and nobody decides on their own work.
 
 Not built:
@@ -70,7 +74,16 @@ Not built:
 
 Schema: `db/migrations/202612240330_influencer_assignments`. Both tables are in the business's data download.
 
-Tests: `internal/aum/assignments_db_test.go`, `api/handlers/assignments_test.go`, `cmd/myapp/influencer_assignment_browser_test.go` (phone), `TestRoleMatrix`.
+**Before rolling the code back** to a release without assignments: that release still honours the grants but has no page to end them, and withdrawing a registration there would not revoke them. Revoke them first, then roll back:
+
+```sql
+UPDATE aum_access_grants SET revoked_at = NOW()
+WHERE revoked_at IS NULL AND id IN (SELECT grant_id FROM influencer_assignments);
+```
+
+The assignments then still read as active if the release returns; their owners end them and create new ones. Keep the tables: the down migration deletes the record.
+
+Tests: `internal/aum/assignments_db_test.go` and `assignments_review_db_test.go`, `api/handlers/assignments_test.go`, `cmd/myapp/influencer_assignment_browser_test.go` (phone), `TestRoleMatrix`.
 
 ## Founder decisions
 

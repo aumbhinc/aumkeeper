@@ -12,6 +12,7 @@ import (
 	"aumkeeper/internal/aum"
 	"aumkeeper/internal/config"
 	"aumkeeper/internal/domain"
+	"aumkeeper/internal/httpsec"
 )
 
 // assignmentNotices are the only messages the assignment pages show after an
@@ -28,7 +29,6 @@ var assignmentNotices = map[string]string{
 	"left":      "You left the assignment. Any access it gave stopped at once.",
 	"stale":     "This page had changed since you opened it, or the form was sent twice. Nothing more was saved. Check below.",
 	"closed":    "That is no longer open. Nothing was saved.",
-	"slow-down": "Too many assignments in a short time. Nothing was saved; wait a while and try again.",
 	"error":     "Could not save just now. Nothing was changed.",
 }
 
@@ -121,7 +121,7 @@ func (h *AssignmentsHandler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	owner := acct.Role == domain.RoleOwner
 	loc := config.BusinessLocation(r.Context(), h.Location)
 	if r.Method == http.MethodGet {
-		h.page(w, r, actor, owner, http.StatusOK, assignmentForm{})
+		h.page(w, r, actor, owner, http.StatusOK, assignmentForm{}, assignmentDraft{})
 		return
 	}
 	if !assignmentPost(w, r) {
@@ -143,8 +143,13 @@ func (h *AssignmentsHandler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			http.NotFound(w, r)
 			return
 		}
+		// Whatever goes wrong, the form comes back with what was typed.
+		again := func(status int, msg string) {
+			h.page(w, r, actor, owner, status, assignmentForm{Error: msg, Email: f.Get("email"), Title: f.Get("title"),
+				Scope: f.Get("scope"), Deliverables: f.Get("deliverables"), EndsOn: f.Get("ends_on"), Tools: f["tool"]}, assignmentDraft{})
+		}
 		if !h.create.Allow("u" + strconv.Itoa(acct.User.ID)) {
-			http.Redirect(w, r, "/assignments?done=slow-down", http.StatusSeeOther)
+			again(http.StatusTooManyRequests, "Too many assignments in a short time. Wait a while and try again.")
 			return
 		}
 		day, _ := time.Parse(time.DateOnly, f.Get("ends_on"))
@@ -154,9 +159,12 @@ func (h *AssignmentsHandler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			Consent: f.Get("consent") == "yes",
 		}), "created"
 		if msg := aum.AssignmentProblem(err); msg != "" {
-			// Show the form again with what was typed.
-			h.page(w, r, actor, owner, http.StatusUnprocessableEntity, assignmentForm{Error: msg, Email: f.Get("email"), Title: f.Get("title"),
-				Scope: f.Get("scope"), Deliverables: f.Get("deliverables"), EndsOn: f.Get("ends_on"), Tools: f["tool"]})
+			again(http.StatusUnprocessableEntity, msg)
+			return
+		}
+		if err != nil && !errors.Is(err, aum.ErrDenied) {
+			log.Println("❌ assignment create:", err)
+			again(http.StatusServiceUnavailable, "Could not save just now.")
 			return
 		}
 	case n == "" && action == "end":
@@ -172,7 +180,41 @@ func (h *AssignmentsHandler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		http.NotFound(w, r)
 		return
 	}
+	if msg, status := assignmentAgain(err); msg != "" {
+		h.page(w, r, actor, owner, status, assignmentForm{}, assignmentDraft{ID: id, Item: item, Text: f.Get("reason"), Error: msg})
+		return
+	}
 	assignmentDone(w, r, "/assignments", done, err)
+}
+
+// assignmentDraft is a note or a dispute that was not saved, shown again in
+// its own box with why.
+type assignmentDraft struct {
+	ID    int64
+	Item  int
+	Text  string
+	Error string
+}
+
+// For returns the unsaved text for item of assignment id, unless saved (the
+// same form sent twice) already holds it.
+func (d assignmentDraft) For(id int64, item int, saved string) string {
+	if d.ID != id || d.Item != item || strings.TrimSpace(strings.ReplaceAll(d.Text, "\r\n", "\n")) == saved {
+		return ""
+	}
+	return d.Text
+}
+
+// assignmentAgain says why a note or decision was not saved when the person
+// can correct it or send it again.
+func assignmentAgain(err error) (msg string, status int) {
+	if msg := aum.AssignmentProblem(err); msg != "" {
+		return msg + " Nothing was saved.", http.StatusUnprocessableEntity
+	}
+	if errors.Is(err, aum.ErrAssignmentStale) {
+		return assignmentNotices["stale"], http.StatusConflict
+	}
+	return "", 0
 }
 
 // assignmentForm keeps what the owner typed when the form comes back.
@@ -181,7 +223,7 @@ type assignmentForm struct {
 	Tools                                            []string
 }
 
-func (h *AssignmentsHandler) page(w http.ResponseWriter, r *http.Request, actor aum.Actor, owner bool, status int, form assignmentForm) {
+func (h *AssignmentsHandler) page(w http.ResponseWriter, r *http.Request, actor aum.Actor, owner bool, status int, form assignmentForm, draft assignmentDraft) {
 	list, err := h.Assignments.List(r.Context(), actor)
 	if errors.Is(err, aum.ErrDenied) {
 		http.NotFound(w, r)
@@ -212,7 +254,7 @@ func (h *AssignmentsHandler) page(w http.ResponseWriter, r *http.Request, actor 
 	acct, _ := AccountFrom(r.Context())
 	prospectPageStatus(w, status, assignmentsTmpl, map[string]any{
 		"Rows": viewAssignments(list, now, loc, owner), "Owner": owner, "Name": acct.Workspace.Name, "Msg": assignmentNotices[r.URL.Query().Get("done")],
-		"Form": form, "Tools": tools, "Key": newFormToken(),
+		"Form": form, "Draft": draft, "Tools": tools, "Key": newFormToken(),
 		"Min": now.In(loc).Format(time.DateOnly), "Max": now.In(loc).AddDate(0, 0, aum.MaxAssignmentDays-1).Format(time.DateOnly),
 	})
 }
@@ -236,7 +278,7 @@ func (h *InfluencerAssignmentsHandler) ServeHTTP(w http.ResponseWriter, r *http.
 	}
 	ctx, uid := r.Context(), acct.User.ID
 	if r.Method == http.MethodGet {
-		h.page(w, r, uid, http.StatusOK, "")
+		h.page(w, r, uid, http.StatusOK, assignmentDraft{})
 		return
 	}
 	if !assignmentPost(w, r) {
@@ -246,6 +288,7 @@ func (h *InfluencerAssignmentsHandler) ServeHTTP(w http.ResponseWriter, r *http.
 	var err error
 	var done string
 	n := r.PathValue("n") // set only on the deliverables route
+	item, _ := strconv.Atoi(n)
 	switch action := r.PathValue("action"); {
 	case n == "" && action == "accept":
 		err, done = h.Assignments.Accept(ctx, uid, id, r.PostForm.Get("terms"), r.PostForm.Get("agree") == "yes"), "accepted"
@@ -254,7 +297,6 @@ func (h *InfluencerAssignmentsHandler) ServeHTTP(w http.ResponseWriter, r *http.
 	case n == "" && action == "leave":
 		err, done = h.Assignments.Leave(ctx, uid, id), "left"
 	case n != "" && action == "deliver":
-		item, _ := strconv.Atoi(n)
 		seen, serr := strconv.Atoi(r.PostForm.Get("seen"))
 		if serr != nil {
 			seen = -1
@@ -264,14 +306,14 @@ func (h *InfluencerAssignmentsHandler) ServeHTTP(w http.ResponseWriter, r *http.
 		http.NotFound(w, r)
 		return
 	}
-	if msg := aum.AssignmentProblem(err); msg != "" {
-		h.page(w, r, uid, http.StatusUnprocessableEntity, msg)
+	if msg, status := assignmentAgain(err); msg != "" {
+		h.page(w, r, uid, status, assignmentDraft{ID: id, Item: item, Text: r.PostForm.Get("note"), Error: msg})
 		return
 	}
 	assignmentDone(w, r, "/influencer/assignments", done, err)
 }
 
-func (h *InfluencerAssignmentsHandler) page(w http.ResponseWriter, r *http.Request, uid, status int, problem string) {
+func (h *InfluencerAssignmentsHandler) page(w http.ResponseWriter, r *http.Request, uid, status int, draft assignmentDraft) {
 	list, err := h.Assignments.Mine(r.Context(), uid)
 	if err != nil {
 		log.Println("❌ influencer assignments:", err)
@@ -283,19 +325,20 @@ func (h *InfluencerAssignmentsHandler) page(w http.ResponseWriter, r *http.Reque
 		loc = time.UTC
 	}
 	prospectPageStatus(w, status, influencerAssignmentsTmpl, map[string]any{
-		"Rows": viewAssignments(list, time.Now(), loc, false), "Problem": problem, "Msg": assignmentNotices[r.URL.Query().Get("done")],
+		"Rows": viewAssignments(list, time.Now(), loc, false), "Draft": draft, "MaxInvitations": aum.MaxInvitationsShown, "Msg": assignmentNotices[r.URL.Query().Get("done")],
 		"Terms": domain.AssignmentTerms, "TermsVersion": domain.AssignmentTermsVersion, "TermsNotice": domain.AssignmentTermsNotice,
 	})
 }
 
-// assignmentPost refuses a cross-site or oversized form, as the other
-// influencer pages do.
+// assignmentPost refuses a cross-site or oversized form. The size leaves
+// room for the longest text the page allows in a script such as Devanagari,
+// where one letter is nine bytes in a form.
 func assignmentPost(w http.ResponseWriter, r *http.Request) bool {
-	if r.Header.Get("Sec-Fetch-Site") != "same-origin" {
+	if !httpsec.IsSameOrigin(r) {
 		http.Error(w, "Invalid request origin", http.StatusForbidden)
 		return false
 	}
-	r.Body = http.MaxBytesReader(w, r.Body, 32<<10)
+	r.Body = http.MaxBytesReader(w, r.Body, 64<<10)
 	if err := r.ParseForm(); err != nil {
 		http.Error(w, "Invalid form", http.StatusBadRequest)
 		return false
@@ -309,11 +352,6 @@ func assignmentDone(w http.ResponseWriter, r *http.Request, page, done string, e
 	case errors.Is(err, aum.ErrNotFound), errors.Is(err, aum.ErrDenied):
 		http.NotFound(w, r)
 		return
-	case aum.AssignmentProblem(err) != "":
-		http.Error(w, aum.AssignmentProblem(err), http.StatusUnprocessableEntity)
-		return
-	case errors.Is(err, aum.ErrAssignmentStale):
-		done = "stale"
 	case errors.Is(err, aum.ErrAssignmentClosed):
 		done = "closed"
 	default:
@@ -351,7 +389,7 @@ var assignmentsTmpl = template.Must(template.New("assignments").Funcs(assignment
 <a class="back" href="/dashboard">Back to dashboard</a>
 <h1>Aum Influencer assignments</h1>
 <p>Ask a professional you already know, such as your accountant or consultant, to do named work for {{.Name}}. Nothing starts until they accept and agree to keep your information private. You can end it at any time.</p>
-{{if .Msg}}<p role="status"><strong>{{.Msg}}</strong></p>{{end}}
+{{if .Msg}}<p role="status"><strong>{{.Msg}}</strong></p>{{end}}{{with .Draft.Error}}<p class="alert" role="alert">{{.}}</p>{{end}}
 {{range .Rows}}{{$a := .}}{{$open := or (eq .Status "invited") (eq .Status "active")}}<section aria-labelledby="a{{.ID}}"><h2 id="a{{.ID}}">{{.Title}}</h2>
 <p><strong>{{.StatusLabel}}</strong> · {{.InvitedEmail}} · last day {{.EndsOn.Format "2 Jan 2006"}}{{if .EndedAt}} · ended {{.Day .EndedAt}}{{if eq .EndedBy "owner"}} by the owner{{else}} by the influencer{{end}}{{end}}</p>
 {{if and .Owner $open}}<form method="post" action="/assignments/{{.ID}}/end"><button class="stop">{{if eq .Status "invited"}}Cancel this assignment{{else}}End now{{end}}</button></form>{{end}}
@@ -360,8 +398,8 @@ var assignmentsTmpl = template.Must(template.New("assignments").Funcs(assignment
 {{if not .State}}Not delivered yet.{{else}}{{entry .State}}.{{if and .Disputed (ne .State "disputed")}} Disputed before.{{end}}
 {{if .Note}}<br><span class="note">Their note, {{$a.Day .DeliveredAt}}:</span> <span class="pre">{{.Note}}</span>{{end}}{{if .Reason}}<br><span class="note">Your dispute:</span> <span class="pre">{{.Reason}}</span>{{end}}
 {{if ne .State "confirmed"}}<form method="post" action="/assignments/{{$a.ID}}/deliverables/{{.No}}/confirm"><input type="hidden" name="seen" value="{{$a.Seen}}"><button>Confirm</button></form>{{end}}
-{{if ne .State "disputed"}}<details><summary>Dispute this</summary><form method="post" action="/assignments/{{$a.ID}}/deliverables/{{.No}}/dispute"><input type="hidden" name="seen" value="{{$a.Seen}}">
-<label>What is wrong?<textarea name="reason" required maxlength="1000" rows="3"></textarea></label><button>Record dispute</button></form></details>{{end}}{{end}}</li>{{end}}</ol>
+{{if ne .State "disputed"}}{{$typed := $.Draft.For $a.ID .No .Reason}}<details{{if $typed}} open{{end}}><summary>Dispute this</summary><form method="post" action="/assignments/{{$a.ID}}/deliverables/{{.No}}/dispute"><input type="hidden" name="seen" value="{{$a.Seen}}">
+<label>What is wrong?<textarea name="reason" required maxlength="1000" rows="3">{{$typed}}</textarea></label><button>Record dispute</button></form></details>{{end}}{{end}}</li>{{end}}</ol>
 {{with .Facts}}<h3>What was measured</h3><p>{{.Delivered}} of {{.Agreed}} delivered · {{.Confirmed}} confirmed · {{.Disputed}} disputed at any time{{with .DaysToDeliver}} · all delivered after {{days .}}{{end}} · {{.ToolRuns}} Aum tool {{if eq .ToolRuns 1}}run{{else}}runs{{end}}</p>{{end}}
 {{if .Rating}}<p>Your satisfaction: {{.Rating}} of 5.</p>{{else if and .Owner (not $open)}}<form method="post" action="/assignments/{{.ID}}/rate"><input type="hidden" name="seen" value="{{.Seen}}"><label>How satisfied are you? You can answer once.<select name="rating" required><option value="">Choose</option><option value="5">5, very satisfied</option><option value="4">4</option><option value="3">3</option><option value="2">2</option><option value="1">1, not satisfied</option></select></label><button>Save rating</button></form>{{end}}{{end}}
 <details><summary>Details and full record</summary><p class="pre">{{.Scope}}</p>
@@ -386,8 +424,8 @@ var assignmentsTmpl = template.Must(template.New("assignments").Funcs(assignment
 var influencerAssignmentsTmpl = template.Must(template.New("influencer-assignments").Funcs(assignmentFuncs).Parse(assignmentHead("My assignments") + `
 <a class="back" href="/influencer">Back to my registration</a>
 <h1>My assignments</h1>
-<p class="note">Work that business owners asked you to do. AumKeeper does not check the business or the request. Never send anyone your password or bank details.</p>
-{{if .Msg}}<p role="status"><strong>{{.Msg}}</strong></p>{{end}}{{if .Problem}}<p class="alert" role="alert">{{.Problem}} Nothing was saved.</p>{{end}}
+<p class="note">Work that business owners asked you to do. AumKeeper does not check the business or the request. Never send anyone your password or bank details. You see up to {{.MaxInvitations}} open invitations from one business at a time.</p>
+{{if .Msg}}<p role="status"><strong>{{.Msg}}</strong></p>{{end}}{{with .Draft.Error}}<p class="alert" role="alert">{{.}}</p>{{end}}
 {{range .Rows}}{{$a := .}}<section aria-labelledby="a{{.ID}}"><h2 id="a{{.ID}}">{{.Title}}</h2>
 {{if eq .Status "invited"}}<p><strong>{{.Business}}</strong> asks you to do this by {{.EndsOn.Format "2 Jan 2006"}}.</p>
 <p class="pre">{{.Scope}}</p><h3>Deliverables</h3><ol>{{range .Deliverables}}<li>{{.}}</li>{{end}}</ol>
@@ -400,9 +438,9 @@ var influencerAssignmentsTmpl = template.Must(template.New("influencer-assignmen
 <p class="pre">{{.Scope}}</p><h3>Deliverables</h3><ol>{{range .Items}}<li><strong>{{.Title}}</strong><br>
 {{if not .State}}Not delivered yet.{{else if eq .State "delivered"}}Delivered. Waiting for the owner.{{else if eq .State "disputed"}}Disputed: <span class="pre">{{.Reason}}</span>{{else}}Confirmed by the business.{{end}}
 {{if .Note}}<br><span class="note">Your note:</span> <span class="pre">{{.Note}}</span>{{end}}
-{{if ne .State "confirmed"}}{{if .State}}<details><summary>{{if eq .State "disputed"}}Deliver again{{else}}Correct my note{{end}}</summary>{{end}}
+{{if ne .State "confirmed"}}{{$typed := $.Draft.For $a.ID .No .Note}}{{if .State}}<details{{if $typed}} open{{end}}><summary>{{if eq .State "disputed"}}Deliver again{{else}}Correct my note{{end}}</summary>{{end}}
 <form method="post" action="/influencer/assignments/{{$a.ID}}/deliverables/{{.No}}/deliver"><input type="hidden" name="seen" value="{{$a.Seen}}">
-<label>What you delivered<textarea name="note" required maxlength="1000" rows="3"></textarea></label>
+<label>What you delivered<textarea name="note" required maxlength="1000" rows="3">{{$typed}}</textarea></label>
 <p class="note">Don't write customers' or staff's names, phone numbers or other personal details. Notes can't be changed or removed later.</p>
 <button>Mark as delivered</button></form>{{if .State}}</details>{{end}}{{end}}</li>{{end}}</ol>
 <details><summary>Leave this assignment</summary><form method="post" action="/influencer/assignments/{{.ID}}/leave"><p>It ends now for both of you and can't be restarted.</p><button class="stop">Leave now</button></form></details>

@@ -73,9 +73,18 @@ func (a Assignment) entryHash(c Contribution) string {
 }
 
 // VerifyLedger checks a's entries against the agreed terms, their own
-// hashes and the length and last hash kept on the assignment.
+// hashes and the length and last hash kept on the assignment, and that the
+// person and time of acceptance on the assignment are those recorded. A
+// SpecialistID of 0 means the account was removed; the record keeps its ID.
+// Status, who created it, the invited email and the end are not covered.
 func VerifyLedger(a Assignment) error {
 	prev := a.agreedHash()
+	if len(a.Entries) > 0 {
+		c := a.Entries[0]
+		if c.Kind != EntryAccepted || a.AcceptedAt == nil || !a.AcceptedAt.Equal(c.At) || (a.SpecialistID != 0 && a.SpecialistID != c.ActorID) {
+			return fmt.Errorf("%w: assignment %d was accepted by someone else or at another time", ErrTampered, a.ID)
+		}
+	}
 	for i, c := range a.Entries {
 		if c.Seq != i+1 || c.PrevHash != prev || c.Hash != a.entryHash(c) {
 			return fmt.Errorf("%w: assignment %d, entry %d", ErrTampered, a.ID, i+1)

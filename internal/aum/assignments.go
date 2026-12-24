@@ -21,6 +21,7 @@ import (
 	"time"
 	"unicode/utf8"
 
+	"aumkeeper/internal/config"
 	"aumkeeper/internal/domain"
 
 	"github.com/jackc/pgx/v5"
@@ -52,7 +53,17 @@ const (
 	// MaxAssignmentDays counts the end date: today is 1, so an assignment
 	// always fits in one grant (MaxGrant).
 	MaxAssignmentDays = 30
-	assignmentList    = 100
+	// MaxFinishedAssignments is how many assignments that are over a page
+	// loads, newest first. Open ones always show, so they can be ended.
+	MaxFinishedAssignments = 100
+	// MaxInvitationsShown is how many open invitations from one business a
+	// person sees, newest first, so no business can bury the others.
+	MaxInvitationsShown = 5
+	// MaxEntries bounds one contribution record. The influencer's entries
+	// stop earlier, so they can't use up the room for the owner's answer,
+	// and ending and rating always fit.
+	MaxEntries         = 200
+	maxDeliveryEntries = 150
 )
 
 // Errors of assignments, besides ErrDenied and ErrNotFound.
@@ -175,7 +186,7 @@ func clean(v string) string {
 func (s *Assignments) check(in AssignmentInput, now time.Time) (Assignment, error) {
 	a := Assignment{InvitedEmail: strings.ToLower(clean(in.Email)), Title: clean(in.Title), Scope: clean(in.Scope),
 		Deliverables: []string{}, Tools: []string{}, CreatedAt: now}
-	if len(in.Key) < 16 || len(in.Key) > 64 {
+	if n := utf8.RuneCountInString(in.Key); n < 16 || n > 64 || clean(in.Key) != in.Key {
 		return a, badAssignment("Open the page again and fill in the form.")
 	}
 	if n := len(a.InvitedEmail); n < 3 || n > 254 || !strings.Contains(a.InvitedEmail, "@") || strings.ContainsAny(a.InvitedEmail, " \n\t<>,;") {
@@ -217,7 +228,8 @@ func (s *Assignments) check(in AssignmentInput, now time.Time) (Assignment, erro
 	if in.EndsOn.IsZero() || left < 0 || left >= MaxAssignmentDays {
 		return a, badAssignment("Choose an end date from today to %d days from now.", MaxAssignmentDays-1)
 	}
-	a.EndsAt = time.Date(y, m, d+1, 0, 0, 0, 0, loc)
+	// The start of the next day, also where the clocks skip midnight.
+	a.EndsAt = config.BusinessDayStart(a.EndsOn.AddDate(0, 0, 1), loc).UTC()
 	// A day of 25 hours must not push it past what one grant may last.
 	if limit := now.Add(MaxGrant); a.EndsAt.After(limit) {
 		a.EndsAt = limit
@@ -258,35 +270,44 @@ func (s *Assignments) Create(ctx context.Context, actor Actor, in AssignmentInpu
 	return err
 }
 
-// List returns the business's assignments, newest first, for its owner or
-// an admin.
+// open is the condition under which an assignment is still going at $2.
+const open = `(a.status IN ('invited', 'active') AND a.ends_at > $2)`
+
+// List returns every open assignment of the business, then the newest of
+// those that are over, for its owner or an admin.
 func (s *Assignments) List(ctx context.Context, actor Actor) ([]Assignment, error) {
 	actor, err := s.manager(ctx, actor, false)
 	if err != nil {
 		return nil, err
 	}
-	list, err := loadAssignments(ctx, s.Store.Pool, `WHERE a.workspace_id = $1 ORDER BY a.id DESC LIMIT $2`, actor.WorkspaceID, assignmentList)
-	if err != nil {
-		return nil, err
-	}
-	rows, err := s.Store.Pool.Query(ctx, `SELECT a.id, count(DISTINCT x.id)
-		FROM influencer_assignments a
-		JOIN aum_access_events e ON e.grant_id = a.grant_id AND e.event = 'used'
-		JOIN aum_executions x ON x.id = e.execution_id AND x.workspace_id = a.workspace_id AND x.status = 'succeeded'
-		WHERE a.workspace_id = $1 GROUP BY a.id`, actor.WorkspaceID)
-	if err != nil {
-		return nil, err
-	}
-	runs := map[int64]int{}
-	var id int64
-	var n int
-	if _, err := pgx.ForEachRow(rows, []any{&id, &n}, func() error { runs[id] = n; return nil }); err != nil {
-		return nil, err
-	}
-	for i := range list {
-		list[i].toolRuns = runs[list[i].ID]
-	}
-	return list, nil
+	var list []Assignment
+	err = s.snapshot(ctx, func(tx pgx.Tx) error {
+		list, err = loadAssignments(ctx, tx, `WHERE a.workspace_id = $1 AND (`+open+` OR a.id IN (
+			SELECT a.id FROM influencer_assignments a WHERE a.workspace_id = $1 AND NOT `+open+` ORDER BY a.id DESC LIMIT $3))
+			ORDER BY `+open+` DESC, a.id DESC`, actor.WorkspaceID, s.now(), MaxFinishedAssignments)
+		if err != nil {
+			return err
+		}
+		rows, err := tx.Query(ctx, `SELECT a.id, count(DISTINCT x.id)
+			FROM influencer_assignments a
+			JOIN aum_access_events e ON e.grant_id = a.grant_id AND e.event = 'used'
+			JOIN aum_executions x ON x.id = e.execution_id AND x.workspace_id = a.workspace_id AND x.status = 'succeeded'
+			WHERE a.workspace_id = $1 GROUP BY a.id`, actor.WorkspaceID)
+		if err != nil {
+			return err
+		}
+		runs := map[int64]int{}
+		var id int64
+		var n int
+		if _, err := pgx.ForEachRow(rows, []any{&id, &n}, func() error { runs[id] = n; return nil }); err != nil {
+			return err
+		}
+		for i := range list {
+			list[i].toolRuns = runs[list[i].ID]
+		}
+		return nil
+	})
+	return list, err
 }
 
 // End stops the assignment now and revokes its access with it. Only the
@@ -360,6 +381,9 @@ func (s *Assignments) Review(ctx context.Context, actor Actor, id int64, item in
 		if state := a.Items()[item-1].State; state == "" || state == c.Kind {
 			return ErrAssignmentStale
 		}
+		if a.ledgerLen >= MaxEntries {
+			return badAssignment("This assignment's record is full (%d entries). End it and create a new one.", MaxEntries)
+		}
 		return a.record(ctx, tx, c)
 	})
 }
@@ -414,15 +438,26 @@ const mine = `(a.specialist_id = $2 OR (a.specialist_id IS NULL AND a.status = '
 // Mine returns the assignments of a person: open invitations and active
 // work in full, everything else reduced to the title, dates, status and
 // their own notes. An invitation is shown only to someone registered and
-// not withdrawn, and not after it lapsed.
+// not withdrawn, and not after it lapsed; at most MaxInvitationsShown from
+// one business.
 func (s *Assignments) Mine(ctx context.Context, userID int) ([]Assignment, error) {
-	registered, err := registeredInfluencer(ctx, s.Store.Pool, userID, "")
-	if err != nil {
-		return nil, err
-	}
 	now := s.now()
-	list, err := loadAssignments(ctx, s.Store.Pool, `WHERE `+strings.ReplaceAll(mine, "$2", "$1")+`
-		AND (a.specialist_id IS NOT NULL OR ($2 AND a.ends_at > $3)) ORDER BY a.id DESC LIMIT $4`, userID, registered, now, assignmentList)
+	var list []Assignment
+	err := s.snapshot(ctx, func(tx pgx.Tx) error {
+		registered, err := registeredInfluencer(ctx, tx, userID, "")
+		if err != nil {
+			return err
+		}
+		list, err = loadAssignments(ctx, tx, `WHERE a.id IN (
+			SELECT a.id FROM influencer_assignments a WHERE a.specialist_id = $1 AND `+open+`
+			UNION ALL
+			SELECT n.id FROM (SELECT a.id, row_number() OVER (PARTITION BY a.workspace_id ORDER BY a.id DESC) AS nth
+				FROM influencer_assignments a WHERE a.specialist_id IS NULL AND $3 AND `+open+` AND `+strings.ReplaceAll(mine, "$2", "$1")+`) n WHERE n.nth <= $4
+			UNION ALL
+			(SELECT a.id FROM influencer_assignments a WHERE a.specialist_id = $1 AND NOT `+open+` ORDER BY a.id DESC LIMIT $5))
+			ORDER BY `+open+` DESC, a.status, a.id DESC`, userID, now, registered, MaxInvitationsShown, MaxFinishedAssignments)
+		return err
+	})
 	if err != nil {
 		return nil, err
 	}
@@ -567,6 +602,9 @@ func (s *Assignments) Deliver(ctx context.Context, userID int, id int64, item in
 		if n := utf8.RuneCountInString(note); n < 1 || n > MaxNote {
 			return badAssignment("Say what you delivered, in up to %d characters.", MaxNote)
 		}
+		if a.ledgerLen >= maxDeliveryEntries {
+			return badAssignment("This assignment's record has no room for more deliveries. Ask the owner to create a new assignment.")
+		}
 		return a.record(ctx, tx, Contribution{Kind: EntryDelivered, Deliverable: item, Note: note, Side: SideInfluencer, ActorID: userID, At: now})
 	})
 }
@@ -611,6 +649,13 @@ func (s *Assignments) inTx(ctx context.Context, f func(pgx.Tx) error) error {
 	return pgx.BeginFunc(ctx, s.Store.Pool, f)
 }
 
+// snapshot runs reads that must agree with each other. An assignment and
+// its entries read at different moments would look tampered with whenever
+// something was recorded in between.
+func (s *Assignments) snapshot(ctx context.Context, f func(pgx.Tx) error) error {
+	return pgx.BeginTxFunc(ctx, s.Store.Pool, pgx.TxOptions{IsoLevel: pgx.RepeatableRead, AccessMode: pgx.ReadOnly}, f)
+}
+
 type querier interface {
 	Query(ctx context.Context, sql string, args ...any) (pgx.Rows, error)
 	QueryRow(ctx context.Context, sql string, args ...any) pgx.Row
@@ -644,6 +689,8 @@ func lockAssignment(ctx context.Context, tx pgx.Tx, where string, id int64, arg 
 	return &list[0], nil
 }
 
+// loadAssignments reads assignments and then their entries: q is a
+// snapshot, or a transaction holding the assignment's row lock.
 func loadAssignments(ctx context.Context, q querier, tail string, args ...any) ([]Assignment, error) {
 	rows, err := q.Query(ctx, `SELECT a.id, a.workspace_id, w.name, a.invited_email, COALESCE(a.created_by, 0), COALESCE(a.specialist_id, 0),
 		a.title, a.scope, a.deliverables, a.tools, a.ends_on, a.ends_at, a.status, a.terms_version, a.created_at, a.accepted_at,
