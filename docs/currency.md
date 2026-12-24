@@ -8,23 +8,24 @@ Founder decision, 22 Dec 2026 (Operation Aum Global, #1332): AumKeeper works in 
 
 - **One business, one currency.** `workspaces.country` and `workspaces.currency` hold ISO codes.
 - **No conversion.** AumKeeper stores no exchange rate and never converts an amount.
-- **The currency is fixed once amounts exist.** A database trigger refuses to change it after the business has a product, order, invoice, ledger entry, purchase, payroll run or any other priced record (`workspace_has_amounts`). A migration that adds a table holding a business's amounts adds that table to the function.
+- **The currency is fixed once amounts exist.** A database trigger refuses to change it while the business has any price or cost above zero, or any order, invoice, ledger entry, purchase, payroll run or other record of money (`workspace_has_amounts`). So an old number can never be read in a new currency. A migration that adds a table holding a business's amounts adds that table to the function.
 - **Records keep their currency (#1338).** Orders, invoices, payments, ledger entries, journals, purchase orders, bills and payroll runs have a `currency`. The database copies it from the business when the row is inserted, refuses a different one, and never lets it change. Code doesn't set it. A new table of financial records gets the same two triggers.
 - **Totals across businesses are per currency.** No report adds up money from several businesses today; staff pages only count records. One that does must group by `currency`.
 - **Amounts are stored in hundredths** in every currency: `NUMERIC(…,2)` or whole cents.
 - **One place prints currency:** `internal/currency`. New code calls `currency.For(ws.Currency).Format(v)` or `.Cents(c)`, and never writes a `$` itself. `render.USD` remains for amounts that are always US dollars and for pages not converted yet (#1334, #1335).
 - **AumKeeper's own prices are always US dollars** (#1343), whatever currency the business uses.
+- **One place reads typed amounts:** `Currency.Parse` in `internal/currency/input.go`, in whole hundredths, without floats. It takes the currency's own marks (`Rs`, `Rs.`, `NRs`, `रु`, `₨`, `NPR`), commas in thousands or lakhs, and Devanagari digits. It refuses another currency's mark, so `$50` is never saved as Rs 50. New forms call it. Forms written for US dollars call `Currency.Plain` first, which leaves a US business's text untouched, because those forms disagree about odd input.
 
 ## Choosing a country (#1341)
 
 - **The owner chooses a country; the currency follows.** The server accepts only offered countries, whatever a form sends.
 - **Setup** suggests Nepal when the device's time zone is Nepal's (`Asia/Kathmandu`, or its older name `Asia/Katmandu`, which many browsers still report). The choice is shown and can be changed.
-- **Your data → Country and currency** changes it until the business holds an amount. After that the page says why it is fixed. A change clears the state and the tax rate, because both belong to the old country, and sets the time zone when the new country has only one.
+- **Your data → Country and currency** changes it until the business holds an amount. After that the page says what keeps it fixed. A change clears the state and the tax rate, because both belong to the old country, and sets the time zone when the new country has only one.
 - **Address and phone rules** are `Local` in `internal/currency/local.go`: region names, postal codes, phone format. Nepalese numbers are stored as `+977 9812345678`. Customers follow them; staff and document forms still use US rules.
-- **Prices already in dollars are never relabelled.** Moving a business that has priced products to another currency is not possible yet.
+- **Prices already in another currency are entered again (#1530).** A business whose only amounts are product prices, costs and wages can move: `/data/currency` lists each old amount as text beside an empty box, the owner reviews and approves, and one transaction clears every old number, changes the currency and writes the approved ones. A product without a new price becomes a draft. Nothing is pre-filled and no rate is suggested. A sale, invoice, purchase or any other record keeps the currency fixed.
 
 ## Adding a currency
 
-1. Add it to `currencies` in `internal/currency/currency.go`: code, name, symbol, decimals and grouping. A currency with three decimals needs wider columns first.
+1. Add it to `currencies` in `internal/currency/currency.go`: code, name, symbol, decimals and grouping. A currency with three decimals needs wider columns first. Add how people type it to `typedMarks` in `input.go`.
 2. Add its country to `countries`, with `Offered` false, and its address and phone rules to `locals`.
 3. Check its tax, payroll and address rules, then set `Offered`.

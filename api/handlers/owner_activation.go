@@ -43,6 +43,7 @@ func NewOwnerActivationHandler(pool *pgxpool.Pool) http.Handler {
 				return
 			}
 			prices, typed, bad := map[int]int64{}, map[int]string{}, map[int]bool{}
+			why := "Fix the marked ones, then tap Save my prices." // or the currency's own reason
 			for k, v := range r.PostForm {
 				id, found := strings.CutPrefix(k, "price-")
 				n, err := strconv.Atoi(id)
@@ -53,7 +54,12 @@ func NewOwnerActivationHandler(pool *pgxpool.Pool) http.Handler {
 				if strings.TrimSpace(v[0]) == "" {
 					continue
 				}
-				c, ok := parseReferencePrice(v[0])
+				plain, err := typedMoney(r, v[0])
+				if err != nil {
+					bad[n], why = true, err.Error()
+					continue
+				}
+				c, ok := parseReferencePrice(plain)
 				if !ok || c == nil || *c <= 0 || *c > repository.MaxOwnerPriceCents {
 					bad[n] = true
 					continue
@@ -62,7 +68,7 @@ func NewOwnerActivationHandler(pool *pgxpool.Pool) http.Handler {
 			}
 			if len(bad) > 0 {
 				renderReview(w, r, pool, http.StatusBadRequest, reviewAnswer{Typed: typed, Bad: bad,
-					Problem: "Your prices aren't saved yet. Fix the marked ones, then tap Save my prices."})
+					Problem: "Your prices aren't saved yet. " + why})
 				return
 			}
 			_, err := repository.SetOwnerPrices(r.Context(), pool, acct.User.ID, acct.User.Email, ws, prices)

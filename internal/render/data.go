@@ -27,4 +27,8 @@ type DataView struct {
 	// CurrencyFixed: the business holds amounts, so its currency can't
 	// change any more.
 	CurrencyFixed bool
+	FixedBy       []string // what fixes it: "invoices"
+	// MustReprice: the business has prices, so moving it means entering
+	// every price again (#1530).
+	MustReprice bool
 }

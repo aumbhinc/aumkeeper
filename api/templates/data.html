@@ -50,7 +50,7 @@
         <h2>Country and currency</h2>
         <p>{{ $v.CountryName }}. Prices and records are in {{ $v.Money }}.</p>
         {{ if $v.CurrencyFixed }}
-        <p>The currency is fixed because {{ $v.Business }} already has prices or records in it. AumKeeper never converts an amount, so changing it would show every price and total wrong.</p>
+        <p>The currency is fixed because {{ $v.Business }} already has {{ range $i, $b := $v.FixedBy }}{{ if $i }}, {{ end }}{{ $b }}{{ end }}. AumKeeper never converts an amount, so changing it would show past totals wrong. To sell in another currency, set up a separate business with another email address.</p>
         {{ else if $v.Countries }}
         <form method="post" action="/data/country">
             <div class="confirm-row">
@@ -59,9 +59,9 @@
                     {{ range $v.Countries }}<option value="{{ .Code }}"{{ if eq .Code $v.Country }} selected{{ end }}>{{ .Name }}: {{ .Money }}</option>
                     {{ end }}
                 </select>
-                <small id="country-help">You can change this until you add your first product, price or sale. Changing it clears your tax rate.</small>
+                <small id="country-help">{{ if $v.MustReprice }}You already have prices. You will enter each one again in the new currency and approve them before anything changes.{{ else }}You can change this freely until you add your first price or sale.{{ end }} Changing it clears your tax rate.</small>
             </div>
-            <button class="btn btn-primary" type="submit">Save country and currency</button>
+            <button class="btn btn-primary" type="submit">{{ if $v.MustReprice }}Continue{{ else }}Save country and currency{{ end }}</button>
         </form>
         {{ end }}
         <p><small>Your AumKeeper plan is always priced in US dollars.</small></p>

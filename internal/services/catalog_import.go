@@ -10,6 +10,7 @@ import (
 	"strconv"
 	"strings"
 
+	"aumkeeper/internal/currency"
 	"aumkeeper/internal/domain"
 )
 
@@ -236,9 +237,9 @@ func (s *ProductService) PlanImport(ctx context.Context, workspaceID int, src []
 		p.Attributes = attrs
 		p.Barcodes = codes
 		var parseErr string
-		p.Price, parseErr = importMoney(cell("price"), "Price")
+		p.Price, parseErr = importMoneyIn(s.currency, cell("price"), "Price")
 		if parseErr == "" {
-			p.Cost, parseErr = importMoney(cell("cost"), "Cost")
+			p.Cost, parseErr = importMoneyIn(s.currency, cell("cost"), "Cost")
 		}
 		if parseErr == "" {
 			if v := cell("stock"); v != "" {
@@ -347,6 +348,16 @@ func (s *ProductService) CommitImport(ctx context.Context, workspaceID int, src 
 		}
 	}
 	return res, nil
+}
+
+// importMoneyIn reads a price or cost from a file for a business in c. An
+// amount in another currency is an error on its row, never taken as c.
+func importMoneyIn(c currency.Currency, v, label string) (float64, string) {
+	plain, err := c.Plain(v)
+	if err != nil {
+		return 0, label + ": " + err.Error()
+	}
+	return importMoney(plain, label)
 }
 
 // importMoney reads a price or cost such as "12.50" or "$1,250".

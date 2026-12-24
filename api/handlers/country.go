@@ -57,16 +57,21 @@ func (h *DataHandler) countryView(r *http.Request, acct domain.Account, v *rende
 	if h.Data == nil {
 		return
 	}
-	fixed, err := h.Data.HasAmounts(r.Context(), ws.ID)
+	state, err := h.Data.CurrencyState(r.Context(), ws.ID)
 	if err != nil {
 		// Not knowing is not "it can change": offer nothing.
 		log.Printf("country section workspace=%d: %v", ws.ID, err)
 		return
 	}
-	v.CurrencyFixed = fixed
-	if !fixed && acct.Role == domain.RoleOwner {
-		v.Countries = choices
+	v.CurrencyFixed = len(state.Blockers) > 0
+	for _, b := range state.Blockers {
+		v.FixedBy = append(v.FixedBy, b.Label)
 	}
+	if v.CurrencyFixed || acct.Role != domain.RoleOwner {
+		return
+	}
+	v.Countries = choices
+	v.MustReprice = state.HasAmounts
 }
 
 // setCountry changes the business's country and, with it, its currency. It
@@ -92,6 +97,11 @@ func (h *DataHandler) setCountry(w http.ResponseWriter, r *http.Request, acct do
 	}
 	if code == acct.Workspace.Country {
 		http.Redirect(w, r, "/data", http.StatusSeeOther)
+		return
+	}
+	if state, err := h.Data.CurrencyState(r.Context(), acct.Workspace.ID); err == nil && state.HasAmounts && len(state.Blockers) == 0 {
+		// Only prices, costs or wages: the owner can enter them again.
+		http.Redirect(w, r, RepricePath+"?country="+code, http.StatusSeeOther)
 		return
 	}
 	switch err := h.Data.SetCountry(r.Context(), acct.Workspace.ID, acct.User.ID, code); {

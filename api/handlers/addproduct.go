@@ -3,6 +3,7 @@ package handlers
 import (
 	"errors"
 	"log"
+	"maps"
 	"net/http"
 	"strconv"
 	"strings"
@@ -92,7 +93,7 @@ func (h *AddProductHandler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		}
 
 		readMaster(r, &form)
-		product, fieldErrs := productFromForm(form)
+		product, fieldErrs := productFromTypedForm(r, form)
 		fromSale := r.URL.Query().Get("next") == "order"
 		if fromSale {
 			if form.Price == "" {
@@ -162,6 +163,22 @@ func (h *AddProductHandler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	default:
 		http.Error(w, http.StatusText(http.StatusMethodNotAllowed), http.StatusMethodNotAllowed)
 	}
+}
+
+// productFromTypedForm is productFromForm with the amounts read in the
+// business's currency. form itself keeps what was typed, to show it again.
+func productFromTypedForm(r *http.Request, form render.ProductFormData) (domain.Product, map[string]string) {
+	refused := map[string]string{}
+	for field, v := range map[string]*string{"price": &form.Price, "cost": &form.Cost, "wholesalePrice": &form.WholesalePrice} {
+		plain, err := typedMoney(r, *v)
+		if err != nil {
+			refused[field] = err.Error()
+		}
+		*v = plain
+	}
+	p, errs := productFromForm(form)
+	maps.Copy(errs, refused)
+	return p, errs
 }
 
 // productFromForm converts the form strings into a Product. Numbers that do
