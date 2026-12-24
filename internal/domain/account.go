@@ -35,8 +35,11 @@ type Workspace struct {
 	TaxNumber string
 	// SaleTax is the rate and whether prices include it, now. An order
 	// keeps its own.
-	SaleTax   SaleTax
-	CreatedBy int
+	SaleTax SaleTax
+	// PurchaseTax is how tax on purchases is treated now (#1538), one of the
+	// PurchaseTax constants. It is read with the signed-in account only.
+	PurchaseTax string
+	CreatedBy   int
 	// RequireTwoFactor means the owner and admins must use two-factor
 	// sign-in to open this business (#468).
 	RequireTwoFactor bool

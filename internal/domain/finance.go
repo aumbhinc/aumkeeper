@@ -20,6 +20,22 @@ const (
 	NotRegistered     = "not_registered"
 )
 
+// How the tax a supplier charges is treated (#1538). A bill keeps the one it
+// was recorded under.
+const (
+	PurchaseTaxUnset       = "unset"       // bills don't record tax: the total is the cost
+	PurchaseTaxRecoverable = "recoverable" // claimed back: its own account, never cost
+	PurchaseTaxInCost      = "in_cost"     // not claimed back: part of the cost
+)
+
+// RecoverableTax is the part of a bill's tax that is not cost.
+func RecoverableTax(treatment string, taxCents int64) int64 {
+	if treatment == PurchaseTaxRecoverable {
+		return taxCents
+	}
+	return 0
+}
+
 // FinanceSettings is everything an owner decides about how the business
 // charges tax and keeps its year. The zero value, read through
 // DefaultFinanceSettings, is a business that has chosen nothing.
@@ -28,8 +44,8 @@ type FinanceSettings struct {
 
 	TaxSettings         // name, number, rate, inclusive and what "no tax" does
 	Registration string // RegistrationUnset, Registered or NotRegistered
-	// PurchaseTax is "unset", "recoverable" or "in_cost". Nothing sets or
-	// reads it until supplier bills record tax (#1538).
+	// PurchaseTax is how the tax on new supplier bills is treated (#1538):
+	// PurchaseTaxUnset, PurchaseTaxRecoverable or PurchaseTaxInCost.
 	PurchaseTax string
 	// YearMonth and YearDay are the first day of the financial year.
 	YearMonth, YearDay int
@@ -47,7 +63,7 @@ type FinanceSettings struct {
 
 // DefaultFinanceSettings is what a business has before it chooses anything.
 func DefaultFinanceSettings() FinanceSettings {
-	return FinanceSettings{Registration: RegistrationUnset, PurchaseTax: "unset", YearMonth: 1, YearDay: 1}
+	return FinanceSettings{Registration: RegistrationUnset, PurchaseTax: PurchaseTaxUnset, YearMonth: 1, YearDay: 1}
 }
 
 // Tax is the tax as the business and its country name it.
@@ -142,6 +158,22 @@ func (s FinanceSettings) Findings() []Finding {
 		add("no_tax_reduces", SeverityAccountant, "no_tax", fmt.Sprintf(
 			"A sale marked as having no %s costs the customer less. Ask your accountant when the law allows that.", inline))
 	}
+	switch {
+	case s.PurchaseTax == PurchaseTaxRecoverable && s.Registration == NotRegistered:
+		add("recoverable_not_registered", SeverityWarn, "purchase_tax", fmt.Sprintf(
+			"You say you can claim back the %s on purchases, but also that the business is not registered for it. Usually only a registered business can.", inline))
+	case s.PurchaseTax == PurchaseTaxRecoverable && s.Registration == RegistrationUnset:
+		add("recoverable_registration_unknown", SeverityWarn, "purchase_tax", fmt.Sprintf(
+			"You say you can claim back the %s on purchases. Say whether the business is registered for it: usually only a registered business can.", inline))
+	}
+	switch {
+	case s.PurchaseTax == PurchaseTaxRecoverable:
+		add("purchase_tax_mixed", SeverityAccountant, "purchase_tax", fmt.Sprintf(
+			"AumKeeper counts all the %s you enter on a supplier bill as claimable. Confirm that with your accountant, above all if you sell anything exempt or if only part of it can be claimed: AumKeeper doesn't split it.", inline))
+	case s.PurchaseTax == PurchaseTaxInCost && s.Registration == Registered:
+		add("purchase_tax_registered", SeverityAccountant, "purchase_tax", fmt.Sprintf(
+			"The business is registered for %s, but the %s on its purchases counts as a cost. Ask your accountant whether you can claim it back.", inline, inline))
+	}
 	if country.YearMonth > 0 && (country.YearMonth != 1 || country.YearDay != 1) {
 		// A year other than the calendar's is worth confirming either way.
 		text := country.YearNote
@@ -201,17 +233,32 @@ func SaleExamples(t SaleTax) []SaleExample {
 
 // ChangeFindings is what an owner should know before moving from was to s.
 func (s FinanceSettings) ChangeFindings(was FinanceSettings) []Finding {
-	if !s.SellsOnline || s.SaleTax.SameCharges(was.SaleTax) {
-		return nil
-	}
 	inline := s.Tax().Inline()
+	var out []Finding
+	if s.PurchaseTax != was.PurchaseTax {
+		add := func(code, text string) {
+			out = append(out, Finding{Code: code, Severity: SeverityWarn, Field: "purchase_tax", Text: text})
+		}
+		switch s.PurchaseTax {
+		case PurchaseTaxRecoverable:
+			add("purchase_tax_new", fmt.Sprintf("On new supplier bills, the %s you enter goes to its own account and is not part of what your stock cost. From now on, enter costs on orders, deliveries and products without %s.", inline, inline))
+		case PurchaseTaxInCost:
+			add("purchase_tax_new", fmt.Sprintf("On new supplier bills, the %s is part of what your stock cost. From now on, enter costs on orders, deliveries and products with %s included.", inline, inline))
+		default:
+			add("purchase_tax_new", fmt.Sprintf("New supplier bills won't ask for %s. The whole bill is what your stock cost.", inline))
+		}
+		add("purchase_tax_old", "Bills already recorded stay as they are, and so do the costs of your products. Check any order you have started: its costs were entered before this change.")
+	}
+	if !s.SellsOnline || s.SaleTax.SameCharges(was.SaleTax) {
+		return out
+	}
 	text := fmt.Sprintf("Your online store uses this too. The prices shown there stay the same, but the %s customers are charged at checkout changes.", inline)
 	if s.Inclusive && !was.Inclusive {
 		text = fmt.Sprintf("Your online store uses this too. The prices shown there stay the same, but from now on the %s is inside them instead of added at checkout.", inline)
 	} else if s.Inclusive {
 		text = fmt.Sprintf("Your online store uses this too. The prices shown there stay the same, but the %s inside them changes.", inline)
 	}
-	return []Finding{{Code: "online_prices", Severity: SeverityWarn, Field: "inclusive", Text: text}}
+	return append(out, Finding{Code: "online_prices", Severity: SeverityWarn, Field: "inclusive", Text: text})
 }
 
 // FinanceChange is one row of the settings' history. Old and New are kept
