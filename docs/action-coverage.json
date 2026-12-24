@@ -872,6 +872,18 @@
       "note": "The owner reviews the cash history before the first drawer day and confirms clearing it to opening balance equity, once (#831)."
     },
     {
+      "key": "GET /executive/products",
+      "surface": "route",
+      "route": "GET /executive/products",
+      "job": "daily-reconciliation",
+      "service": "services.ReportService",
+      "permission": "owner-admin",
+      "status": "exception:read-only",
+      "tool": "",
+      "autonomy": "none",
+      "note": "Products report and its CSV download (#1653)."
+    },
+    {
       "key": "ANY /executive",
       "surface": "route",
       "route": "/executive",
@@ -888,6 +900,7 @@
       "surface": "form",
       "paths": [
         "/executive",
+        "/executive/products",
         "/ledger"
       ],
       "route": "/executive",
