@@ -89,6 +89,8 @@ main .card+.card{margin-top:16px}
     {{ end }}
   </section>
   {{ end }}
+  {{ end }}
+  {{ if not .Unavailable }}
   {{ if .Gaps }}
   <section class="card" aria-labelledby="g-gaps" style="margin-top:24px">
     <h2 id="g-gaps">Get more from this page</h2>
