@@ -55,7 +55,7 @@ func memberBrowser(t *testing.T, app http.Handler, pool *pgxpool.Pool, ws int, r
 func settingsForm(b *browser, changes ...string) url.Values {
 	b.t.Helper()
 	page := b.page("/settings/business")
-	form := url.Values{"step": {"confirm"}, "no_tax": {"keep"}, "inclusive": {"0"}, "registration": {"unset"}}
+	form := url.Values{"step": {"confirm"}, "no_tax": {"keep"}, "inclusive": {"0"}, "registration": {"unset"}, "purchase_tax": {"unset"}}
 	for _, name := range []string{"version", "rate", "name", "number", "year_day"} {
 		m := regexp.MustCompile(`name="` + name + `"[^>]*value="([^"]*)"`).FindStringSubmatch(page)
 		if m == nil {
