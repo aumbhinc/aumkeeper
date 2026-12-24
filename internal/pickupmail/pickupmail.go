@@ -103,6 +103,17 @@ func Compose(m repository.PickupMail, baseURL, statusURL string) (mail.Message, 
 	if m.StoreReplyTo != "" {
 		contact = "\nQuestions? Reply to this email.\n"
 	}
+	// What the store's own rules mean for this order (#1556).
+	acceptBy, collectBy := "", ""
+	if m.AcceptBy != "" {
+		acceptBy = "If the store has not accepted it by " + m.AcceptBy + ", it is cancelled and you pay nothing.\n"
+	}
+	if m.PolicyNote != "" {
+		acceptBy += "\nChanges and cancellations: " + m.PolicyNote + "\n"
+	}
+	if m.CollectBy != "" {
+		collectBy = "Please collect it by " + m.CollectBy + ". After that the order is cancelled.\n"
+	}
 
 	switch m.Event {
 	case repository.PickupEventQuoteReceived:
@@ -132,8 +143,8 @@ func Compose(m repository.PickupMail, baseURL, statusURL string) (mail.Message, 
 		return mail.Message{
 			To: m.Recipient, FromName: from, ReplyTo: m.StoreReplyTo,
 			Subject: "Your pickup order " + code,
-			Body: fmt.Sprintf("%s received your order %s.\n\n%s\nPay when your order is ready. The store will let you know.\n%s%s%s",
-				m.StoreName, code, lines.String(), pickup, track, contact),
+			Body: fmt.Sprintf("%s received your order %s.\n\n%s\nPay when your order is ready. The store will let you know.\n%s%s%s%s",
+				m.StoreName, code, lines.String(), acceptBy, pickup, track, contact),
 		}, true
 	case repository.PickupEventReady:
 		if m.OrderStatus != domain.OrderStatusOpen || m.Stage != "ready" {
@@ -142,11 +153,27 @@ func Compose(m repository.PickupMail, baseURL, statusURL string) (mail.Message, 
 		return mail.Message{
 			To: m.Recipient, FromName: from, ReplyTo: m.StoreReplyTo,
 			Subject: "Pickup ready: " + code,
-			Body:    fmt.Sprintf("Your order %s is ready to collect from %s. Bring your order number when you pick up.\n%s%s", code, m.StoreName, pickup, contact),
+			Body:    fmt.Sprintf("Your order %s is ready to collect from %s. Bring your order number when you pick up.\n%s%s%s", code, m.StoreName, collectBy, pickup, contact),
+		}, true
+	case repository.PickupEventCollectReminder:
+		if m.OrderStatus != domain.OrderStatusOpen || m.Stage != "ready" || m.CollectBy == "" {
+			return mail.Message{}, false
+		}
+		return mail.Message{
+			To: m.Recipient, FromName: from, ReplyTo: m.StoreReplyTo,
+			Subject: "Still waiting for you: pickup order " + code,
+			Body:    fmt.Sprintf("Your order %s is ready at %s and hasn't been collected yet.\n%s%s%s%s", code, m.StoreName, collectBy, pickup, track, contact),
 		}, true
 	case repository.PickupEventCancelled:
 		if !cancelled {
 			return mail.Message{}, false
+		}
+		if m.Uncollected {
+			return mail.Message{
+				To: m.Recipient, FromName: from, ReplyTo: m.StoreReplyTo,
+				Subject: "Pickup order cancelled: " + code,
+				Body:    fmt.Sprintf("Your order %s was ready at %s but was not collected in time, so it was cancelled. You have not been charged for it. You are welcome to order again.\n%s", code, m.StoreName, contact),
+			}, true
 		}
 		if m.Expired {
 			return mail.Message{

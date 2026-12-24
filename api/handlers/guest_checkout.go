@@ -38,6 +38,9 @@ type guestCheckoutView struct {
 	// Slots are the pickup times open to choose, when the store schedules
 	// pickup (#531).
 	Slots []slotChoice
+	// RulesLine says when an order is cancelled by itself, and PolicyNote
+	// is the store's own words about cancellations (#1556).
+	RulesLine, PolicyNote string
 	// After a refused submit (#528): what was typed, what to fix, and why
 	// the totals need a fresh look.
 	Form    checkoutForm
@@ -170,6 +173,12 @@ func checkoutPage(w http.ResponseWriter, r *http.Request, db repository.Commerce
 	if view.CanSubmit {
 		p := pickupFor(r, db, store)
 		view.CanSubmit, view.PickupNotice, view.PickupReady = p.Open, p.Notice, p.Ready
+		rules, err := repository.PickupRulesFor(r.Context(), db, store.WorkspaceID)
+		if err != nil {
+			http.Error(w, "Checkout unavailable", http.StatusServiceUnavailable)
+			return view, false
+		}
+		view.RulesLine, view.PolicyNote = checkoutRulesLine(rules), rules.Note
 		// A store that schedules pickup takes orders for open slots even
 		// while closed now, unless paused. Fail closed if unreadable.
 		slots, cfg, err := repository.OpenPickupSlots(r.Context(), db, store, time.Now())
@@ -189,4 +198,18 @@ func checkoutPage(w http.ResponseWriter, r *http.Request, db repository.Commerce
 		}
 	}
 	return view, true
+}
+
+// checkoutRulesLine tells the customer, before they order, when the order
+// would be cancelled by itself.
+func checkoutRulesLine(p domain.PickupRules) string {
+	s := "The store has " + p.Hours() + " to accept your order"
+	if p.HoldBooked {
+		s += ", or until your pickup time has ended if that is later"
+	}
+	s += ". If it doesn't, the order is cancelled and you pay nothing."
+	if p.CollectDays > 0 {
+		s += " Once it's ready, the store keeps it for " + p.Days() + "."
+	}
+	return s
 }

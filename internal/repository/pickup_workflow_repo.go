@@ -28,6 +28,9 @@ type PickupWorkflow struct {
 	EstimateAt    *time.Time
 	DeclineReason string
 	UnpaidCents   *int64 // set when handed over with money owed
+	// CancelsAt is when the order is cancelled by itself if nobody acts;
+	// nil when it isn't (#1556).
+	CancelsAt *time.Time
 }
 
 type PickupNotice struct {
@@ -68,6 +71,8 @@ func (r *PickupWorkflowRepository) Queue(ctx context.Context, workspaceID int) (
 			       p.preparing_at, p.ready_at, p.collected_at, COALESCE(p.checkout_email, '') AS checkout_email, p.pickup_details,
 			       COALESCE(p.version, 0) AS version, p.estimate_at, COALESCE(p.decline_reason, '') AS decline_reason, p.unpaid_handoff_cents,
 			       o.created_at,
+			       r.accept_hours, r.hold_booked, r.collect_days, s.slot_end,
+			       (SELECT min(n.created_at) FROM pickup_notifications n WHERE n.order_id = o.id AND n.event = 'collect_reminder') AS reminded_at,
 			       o.status = 'open' AS active,
 			       row_number() OVER (PARTITION BY (o.status = 'open')
 			         ORDER BY CASE WHEN o.status <> 'open' THEN o.updated_at END DESC, o.id ASC) AS position
@@ -76,10 +81,13 @@ func (r *PickupWorkflowRepository) Queue(ctx context.Context, workspaceID int) (
 			LEFT JOIN invoices i ON i.order_id = o.id AND i.workspace_id = o.workspace_id AND i.status <> 'void'
 			LEFT JOIN pickup_workflows p ON p.order_id = o.id
 			LEFT JOIN tasks t ON t.pickup_order_id = o.id AND t.workspace_id = o.workspace_id
+			LEFT JOIN pickup_order_rules r ON r.order_id = o.id
+			LEFT JOIN pickup_order_slots s ON s.order_id = o.id
 			WHERE o.workspace_id = $1 AND o.channel = $2
 		)
 		SELECT id, number, invoice_id, task_id, customer, stage, due, can_notify, notice, failed_mail, preparing_at, ready_at, collected_at, checkout_email, pickup_details,
-		       version, estimate_at, decline_reason, unpaid_handoff_cents, created_at
+		       version, estimate_at, decline_reason, unpaid_handoff_cents, created_at,
+		       accept_hours, hold_booked, collect_days, slot_end, reminded_at
 		FROM pickups WHERE position <= CASE WHEN active THEN 200 ELSE 20 END
 		ORDER BY active DESC, position
 	`, workspaceID, domain.OrderChannelOnlinePickup)
@@ -90,10 +98,26 @@ func (r *PickupWorkflowRepository) Queue(ctx context.Context, workspaceID int) (
 	var queue []PickupWorkflow
 	for rows.Next() {
 		var row PickupWorkflow
+		var hours, days *int
+		var hold *bool
+		var slotEnd, reminded *time.Time
 		if err := rows.Scan(&row.OrderID, &row.Number, &row.InvoiceID, &row.TaskID, &row.Customer, &row.Stage,
 			&row.Due, &row.CanNotify, &row.Notice, &row.FailedMail, &row.PreparingAt, &row.ReadyAt, &row.CollectedAt, &row.CheckoutEmail, &row.Details,
-			&row.Version, &row.EstimateAt, &row.DeclineReason, &row.UnpaidCents, &row.PlacedAt); err != nil {
+			&row.Version, &row.EstimateAt, &row.DeclineReason, &row.UnpaidCents, &row.PlacedAt,
+			&hours, &hold, &days, &slotEnd, &reminded); err != nil {
 			return nil, err
+		}
+		if hours != nil && hold != nil && days != nil && row.InvoiceID == 0 {
+			rules := domain.PickupRules{AcceptHours: *hours, HoldBooked: *hold, CollectDays: *days}
+			switch {
+			case row.Stage == "new":
+				at := rules.AcceptBy(row.PlacedAt, timeOrZero(slotEnd))
+				row.CancelsAt = &at
+			case row.Stage == "ready" && row.ReadyAt != nil:
+				if at := rules.CollectBy(*row.ReadyAt, timeOrZero(slotEnd), timeOrZero(reminded)); !at.IsZero() {
+					row.CancelsAt = &at
+				}
+			}
 		}
 		queue = append(queue, row)
 	}

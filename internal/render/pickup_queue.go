@@ -22,6 +22,7 @@ type PickupQueueRow struct {
 	Version              int
 	Event                string
 	EstimateAt, Declined string
+	CancelsAt            string // when it is cancelled by itself, "" if it isn't (#1556)
 	CanAccept            bool
 	CanNoShow            bool   // ready, and the grace period has ended (#530)
 	UnpaidHandoff        string // the balance handed over unpaid, if any

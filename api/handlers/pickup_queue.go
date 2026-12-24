@@ -132,8 +132,8 @@ func pickupQueueRow(row repository.PickupWorkflow, loc *time.Location, mailEnabl
 	}
 	item := render.PickupQueueRow{
 		Version: row.Version, Event: newPickupEventKey(), Declined: row.DeclineReason,
-		EstimateAt: date(row.EstimateAt),
-		ID:         row.OrderID, InvoiceID: row.InvoiceID, TaskID: row.TaskID, Code: domain.Order{Number: row.Number}.Code(),
+		EstimateAt: date(row.EstimateAt), CancelsAt: date(row.CancelsAt),
+		ID: row.OrderID, InvoiceID: row.InvoiceID, TaskID: row.TaskID, Code: domain.Order{Number: row.Number}.Code(),
 		Customer: row.Customer, Stage: row.Stage, Details: row.Details, CheckoutEmail: row.CheckoutEmail, Due: render.USD(row.Due), Outstanding: row.Due > 0,
 		DueCents:    int64(math.Round(row.Due * 100)),
 		PreparingAt: date(row.PreparingAt), ReadyAt: date(row.ReadyAt), CollectedAt: date(row.CollectedAt),
@@ -376,7 +376,7 @@ func (h *PickupQueueHandler) resend(w http.ResponseWriter, r *http.Request, work
 		return
 	}
 	result := "resent"
-	for _, event := range []string{repository.PickupEventReceived, repository.PickupEventReady, repository.PickupEventCancelled, repository.PickupEventCollected} {
+	for _, event := range []string{repository.PickupEventReceived, repository.PickupEventReady, repository.PickupEventCollectReminder, repository.PickupEventCancelled, repository.PickupEventCollected} {
 		out, ok := pickupmail.DeliverNow(r.Context(), h.repo.MailDB(), h.mailer, h.baseURL, workspaceID, id, event, "")
 		if !ok {
 			continue

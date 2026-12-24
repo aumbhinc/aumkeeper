@@ -12,9 +12,9 @@ import (
 )
 
 // UnacceptedExpiry is how long an online pickup order may wait for staff to
-// accept or decline it before it is cancelled and its stock returns. It is
-// the owner's provisional standard (15 Dec 2026, #527); per-store settings
-// come later.
+// accept or decline it before it is cancelled and its stock returns, when
+// the order carries no rules of its own: it was placed before stores could
+// set them (#1556).
 const UnacceptedExpiry = 48 * time.Hour
 
 // ExpireEventKeyPrefix starts the step key of every expiry, so a repeated
@@ -22,6 +22,9 @@ const UnacceptedExpiry = 48 * time.Hour
 // an order was expired by the system is recorded in
 // pickup_workflows.expired_by_system_at, which no request can set.
 const ExpireEventKeyPrefix = "expire-unaccepted-"
+
+// releaseEventKeyPrefix is the same for a ready order nobody collected.
+const releaseEventKeyPrefix = "expire-uncollected-"
 
 // Caps on one run. A run cancels at most MaxPerRun orders (default
 // DefaultExpireMaxPerRun) and looks at no more than three times that many
@@ -42,7 +45,7 @@ type ExpireResult struct {
 // ExpireOptions controls one expiry run.
 type ExpireOptions struct {
 	Now       time.Time
-	OlderThan time.Duration // default UnacceptedExpiry
+	OlderThan time.Duration // for orders without rules of their own; default UnacceptedExpiry
 	BatchSize int           // rows read at a time, default 100, at most 500
 	MaxPerRun int           // orders cancelled per run, default 50, at most 1000
 	// GoLive, when set, excludes every order placed before it: only orders
@@ -71,7 +74,11 @@ func (r *PickupWorkflowRepository) ExpireUnaccepted(ctx context.Context, now tim
 }
 
 // ExpireUnacceptedWith cancels online pickup orders that were never
-// accepted within OlderThan and were placed at or after GoLive. Each one
+// accepted within the time their store allowed (OlderThan for an order
+// without rules), and ready orders that were not collected within the days
+// their store keeps them (#1556), at least a day after the customer was
+// reminded. Only orders placed at or after GoLive are
+// touched, each under the rules it was placed with. Each one
 // goes through the same locked decline transition staff use, so stock
 // returns exactly once, the task is cancelled and the customer is told.
 // Safe to run repeatedly and from several workers: the step key is fixed per
@@ -80,7 +87,7 @@ func (r *PickupWorkflowRepository) ExpireUnaccepted(ctx context.Context, now tim
 // no longer matches). Orders with an invoice are never candidates, as for a
 // staff decline. An order booked for a pickup time is not a candidate until
 // that time has ended, however long ago it was placed: customers can book a
-// week ahead (#1520). A run cancels at most MaxPerRun orders. One failing order
+// week ahead (#1520). The store can turn that hold off. A run cancels at most MaxPerRun orders. One failing order
 // does not stop the others: the first error is returned after the run.
 func (r *PickupWorkflowRepository) ExpireUnacceptedWith(ctx context.Context, o ExpireOptions) (ExpireResult, error) {
 	now, olderThan, limit := o.Now, o.OlderThan, o.BatchSize
@@ -102,9 +109,9 @@ func (r *PickupWorkflowRepository) ExpireUnacceptedWith(ctx context.Context, o E
 	}
 	floor := o.GoLive
 	var res ExpireResult
-	var firstErr error
-	reason := fmt.Sprintf("Not accepted within %d hours", int(olderThan/time.Hour))
-	cutoff := now.Add(-olderThan)
+	// A failed reminder never stops the expiry: an order that was not
+	// reminded is not released.
+	firstErr := r.remindUncollected(ctx, now, floor)
 	// Walk the candidates in batches by (created_at, id), so orders that are
 	// skipped or fail never hold back the ones behind them, however many
 	// there are. A failure is kept and returned at the end.
@@ -112,25 +119,38 @@ func (r *PickupWorkflowRepository) ExpireUnacceptedWith(ctx context.Context, o E
 	afterID := 0
 	for {
 		rows, err := r.repos.DB.Query(ctx, `
-			SELECT o.workspace_id, o.id, COALESCE(p.version, 0), o.created_at
-			FROM orders o LEFT JOIN pickup_workflows p ON p.order_id = o.id
-			WHERE o.channel = $1 AND o.status = $2 AND COALESCE(p.stage, 'new') = 'new' AND o.created_at <= $3 AND o.created_at >= $7
+			SELECT o.workspace_id, o.id, COALESCE(p.version, 0), o.created_at, COALESCE(p.stage, 'new') = 'ready',
+			       COALESCE(r.accept_hours, $3::bigint / 3600)::int, COALESCE(r.collect_days, 0)::int
+			FROM orders o
+			LEFT JOIN pickup_workflows p ON p.order_id = o.id
+			LEFT JOIN pickup_order_rules r ON r.order_id = o.id
+			LEFT JOIN pickup_order_slots ps ON ps.order_id = o.id
+			WHERE o.channel = $1 AND o.status = $2 AND o.created_at >= $7
 			  AND (o.created_at, o.id) > ($4, $5)
 			  AND NOT EXISTS (SELECT 1 FROM invoices i WHERE i.order_id = o.id AND i.status <> 'void')
-			  AND NOT EXISTS (SELECT 1 FROM pickup_order_slots ps WHERE ps.order_id = o.id AND ps.slot_end > $8)
+			  AND CASE COALESCE(p.stage, 'new')
+			      WHEN 'new' THEN o.created_at + COALESCE(r.accept_hours * 3600, $3::bigint) * INTERVAL '1 second' <= $8
+			           AND (ps.slot_end IS NULL OR ps.slot_end <= $8 OR NOT COALESCE(r.hold_booked, true))
+			      WHEN 'ready' THEN r.collect_days > 0
+			           AND GREATEST(p.ready_at, ps.slot_end) + r.collect_days * INTERVAL '24 hours' <= $8
+			           AND EXISTS (SELECT 1 FROM pickup_notifications n WHERE n.order_id = o.id AND n.event = 'collect_reminder'
+			                       AND n.created_at <= $8 - INTERVAL '24 hours')
+			      ELSE false END
 			ORDER BY o.created_at, o.id LIMIT $6`,
-			domain.OrderChannelOnlinePickup, domain.OrderStatusOpen, cutoff, afterAt, afterID, limit, floor, now)
+			domain.OrderChannelOnlinePickup, domain.OrderStatusOpen, int64(olderThan/time.Second), afterAt, afterID, limit, floor, now)
 		if err != nil {
 			return res, fmt.Errorf("find unaccepted pickups: %w", err)
 		}
 		type candidate struct {
 			ws, order, version int
 			at                 time.Time
+			ready              bool
+			rules              domain.PickupRules
 		}
 		var found []candidate
 		for rows.Next() {
 			var c candidate
-			if err := rows.Scan(&c.ws, &c.order, &c.version, &c.at); err != nil {
+			if err := rows.Scan(&c.ws, &c.order, &c.version, &c.at, &c.ready, &c.rules.AcceptHours, &c.rules.CollectDays); err != nil {
 				rows.Close()
 				return res, err
 			}
@@ -145,9 +165,14 @@ func (r *PickupWorkflowRepository) ExpireUnacceptedWith(ctx context.Context, o E
 				res.Capped = true
 				return res, firstErr
 			}
+			reason := fmt.Sprintf("Not accepted within %d hours", c.rules.AcceptHours)
+			key := ExpireEventKeyPrefix
+			if c.ready {
+				reason, key = "Not collected within "+c.rules.Days(), releaseEventKeyPrefix
+			}
 			_, err := r.Transition(ctx, c.ws, c.order, PickupAction{
 				Action: "decline", Version: c.version, Reason: reason,
-				EventKey: fmt.Sprintf("%s%d", ExpireEventKeyPrefix, c.order),
+				EventKey: fmt.Sprintf("%s%d", key, c.order),
 				Actor:    domain.User{Email: "system: expiry"}, SystemExpiry: true,
 			})
 			switch {

@@ -1977,6 +1977,21 @@
       "note": "Turns the store's 18+ or 21+ age check on or off (#1166). An owner's decision, never Aum's."
     },
     {
+      "key": "POST <self> api/handlers/commerce_pages/merchant_store.html#pickup-rules",
+      "surface": "form",
+      "paths": [
+        "/online-store"
+      ],
+      "route": "POST /online-store",
+      "job": "storefront",
+      "service": "repository.CommerceDB",
+      "permission": "owner-admin",
+      "status": "blocked:owner-decision",
+      "tool": "",
+      "autonomy": "none",
+      "note": "How long orders wait to be accepted and collected, and the store's cancellation note (#1556). An owner's decision, never Aum's."
+    },
+    {
       "key": "POST <self> api/handlers/commerce_pages/merchant_store.html#4",
       "surface": "form",
       "paths": [
