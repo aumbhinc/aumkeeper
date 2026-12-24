@@ -43,6 +43,8 @@ type GoOnlineHandler struct {
 	Draft func(context.Context, domain.ProductImage) (map[string]string, error)
 	// ShopLink is the store's public address (StorefrontLink).
 	ShopLink func(context.Context, int) (string, error)
+	// Ordering says whether shoppers can place orders on this server.
+	Ordering bool
 }
 
 type goOnlineView struct {
@@ -66,6 +68,7 @@ type goOnlineView struct {
 	Errors       map[string]string
 	ShopURL      string
 	FirstSale    *firstSaleAction // the primary action on the live page; nil once the business has a sale
+	QuoteOnly    int              // see quoteOnlyCount
 	Later        []laterTask
 }
 
@@ -507,8 +510,25 @@ func (h *GoOnlineHandler) showLive(w http.ResponseWriter, r *http.Request, view 
 		}
 	}
 	view.FirstSale = h.firstSale(r.Context(), ws)
+	view.QuoteOnly = quoteOnlyCount(r.Context(), h.DB, store, h.Ordering)
 	view.Later = h.laterTasks(r.Context(), ws, store)
 	h.render(w, http.StatusOK, "go_online_live.html", view)
+}
+
+// quoteOnlyCount is how many priced items online only take quote requests
+// although the store takes pickup orders, by the same rule that makes the
+// shop say "Order ahead for pickup" (#1664). It is 0 while the store can't
+// take orders. The count is a reminder; the page works without it.
+func quoteOnlyCount(ctx context.Context, db repository.CommerceDB, store repository.Storefront, ordering bool) int {
+	if !ordering || !store.Enabled || !store.PickupLocationReady() {
+		return 0
+	}
+	n, err := repository.CountPricedQuoteItems(ctx, db, store.WorkspaceID)
+	if err != nil {
+		log.Printf("❌ count priced quote items workspace=%d: %v", store.WorkspaceID, err)
+		return 0
+	}
+	return n
 }
 
 // firstSale picks where "Record your first sale" leads. It is nil once the

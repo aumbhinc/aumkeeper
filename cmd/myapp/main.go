@@ -783,7 +783,7 @@ func buildRoutesWithMailer(renderer *render.Renderer, pool *pgxpool.Pool, mailer
 		mux.Handle("POST "+handlers.BusinessSetupPath, businessSetup)
 		// Go Online (#1204): photo, review, live. Aum drafts the details when
 		// it is on (goOnline.Draft is set with the executor below).
-		goOnline = &handlers.GoOnlineHandler{DB: pool, Products: productService,
+		goOnline = &handlers.GoOnlineHandler{DB: pool, Products: productService, Ordering: ordersEnabled,
 			ShopLink: handlers.StorefrontLink(pool, shopHosts.shopDomain, baseURL)}
 		goOnlinePage := protect(goOnline)
 		goOnlinePhotos := handlers.NewRateLimiter(10, time.Minute).WithStore(rateStore, "go-online")

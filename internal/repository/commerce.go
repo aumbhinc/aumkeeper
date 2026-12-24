@@ -163,6 +163,26 @@ func PricedQuoteItems(ctx context.Context, db CommerceDB, workspaceID int) (item
 	return pricedQuotes(ctx, db, workspaceID, nil)
 }
 
+// CountPricedQuoteItems counts every item PricedQuoteItems would offer,
+// without its limit of 100, for the notice that leads there (#1664).
+func CountPricedQuoteItems(ctx context.Context, db CommerceDB, workspaceID int) (n int, err error) {
+	rows, err := db.Query(ctx, `SELECT name, category, brand FROM products WHERE `+pricedQuoteItems, workspaceID)
+	if err != nil {
+		return 0, err
+	}
+	defer rows.Close()
+	for rows.Next() {
+		var name, category, brand string
+		if err := rows.Scan(&name, &category, &brand); err != nil {
+			return 0, err
+		}
+		if domain.LooksAgeRestricted(name, category, brand) == "" {
+			n++
+		}
+	}
+	return n, rows.Err()
+}
+
 // pricedQuotes reads them, all or only ids, and counts instead of returning
 // those that look like tobacco, vapor or alcohol: a bulk step leaves those
 // out (#1594), and the owner changes them one at a time.
