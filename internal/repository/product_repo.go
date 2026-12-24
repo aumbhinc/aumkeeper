@@ -106,12 +106,12 @@ func NewProductRepository(r *Repositories) ProductRepository {
 const productColumns = `p.id, p.workspace_id, p.sku, p.name, p.brand, p.description, p.category,
 	p.unit, p.price::float8, p.wholesale_price::float8, p.cost::float8, p.stock_quantity, p.reorder_level,
 	p.status, i.updated_at, p.created_at, p.updated_at,
-    COALESCE(f.name,''), p.variant, p.manufacturer, p.part_number, p.attributes`
+    COALESCE(f.name,''), p.variant, p.manufacturer, p.part_number, p.attributes, w.currency`
 
 func productDest(p *domain.Product) []any {
 	return []any{&p.ID, &p.WorkspaceID, &p.SKU, &p.Name, &p.Brand, &p.Description, &p.Category,
 		&p.Unit, &p.Price, &p.WholesalePrice, &p.Cost, &p.StockQuantity, &p.ReorderLevel,
-		&p.Status, &p.ImageUpdatedAt, &p.CreatedAt, &p.UpdatedAt, &p.Family, &p.Variant, &p.Manufacturer, &p.PartNumber, &p.Attributes}
+		&p.Status, &p.ImageUpdatedAt, &p.CreatedAt, &p.UpdatedAt, &p.Family, &p.Variant, &p.Manufacturer, &p.PartNumber, &p.Attributes, &p.Currency}
 }
 
 func (r *productRepository) Create(ctx context.Context, p domain.Product, by domain.User) (domain.Product, error) {
@@ -169,6 +169,7 @@ func (r *productRepository) List(ctx context.Context, workspaceID int) ([]domain
 	rows, err := r.repos.DB.Query(ctx, `
 		SELECT `+productColumns+`
 		FROM products p
+		JOIN workspaces w ON w.id = p.workspace_id
 		LEFT JOIN product_images i ON i.product_id = p.id
         LEFT JOIN product_families f ON f.workspace_id=p.workspace_id AND f.id=p.family_id
 		WHERE p.workspace_id = $1
