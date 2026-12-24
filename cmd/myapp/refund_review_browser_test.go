@@ -127,6 +127,22 @@ func TestRefundReviewComesFirstInBrowser(t *testing.T) {
 		t.Fatalf("%d refunds recorded before Record refund", n)
 	}
 
+	// A key pressed in Aum's box is Aum's: it is not swallowed on the way in,
+	// and does not leave the review either.
+	var reached bool
+	do("Enter in Aum",
+		chromedp.WaitReady("aum-guide", chromedp.ByQuery),
+		chromedp.Evaluate(`(() => {
+		  const q = document.querySelector("aum-guide").shadowRoot.getElementById("q");
+		  let got = false;
+		  q.addEventListener("keydown", (e) => { got = true; e.preventDefault(); });
+		  q.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true, composed: true, cancelable: true }));
+		  return got;
+		})()`, &reached),
+		chromedp.Sleep(300*time.Millisecond), at)
+	if !reached || path != receipt {
+		t.Errorf("Enter in Aum: reached its box %v, page %s", reached, path)
+	}
 	do("record it",
 		chromedp.Evaluate(`document.querySelector("#reversal-review input[type=checkbox]").checked = true; document.querySelector("#reversal-review button").click(); true`, nil),
 		chromedp.WaitReady("#reversal-note[role=status]", chromedp.ByQuery),

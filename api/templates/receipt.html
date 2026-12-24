@@ -179,7 +179,7 @@ kbd{font:600 12px/1 ui-monospace,Menlo,monospace;padding:3px 6px;border-radius:6
     <p class="foot">Thank you!</p>
   </article>
 
-  {{ if $rc.ReversalRecorded }}
+  {{ if and $rc.ReversalRecorded $rc.Reversals }}
   {{ $kind := "Refund" }}{{ $amount := 0.0 }}{{ range $rc.Reversals }}{{ $kind = .Method }}{{ $amount = .Amount }}{{ end }}
   <div class="again first" id="reversal-note" role="status" tabindex="-1"><h1>{{ $kind }} recorded</h1>{{ if gt $amount 0.0 }}<p><span class="num">{{ currency $amount }}</span> · {{ $o.Code }} · {{ $o.Customer }}</p>{{ end }}</div>
   {{ end }}
@@ -254,7 +254,7 @@ kbd{font:600 12px/1 ui-monospace,Menlo,monospace;padding:3px 6px;border-radius:6
   });
 })();
 </script>
-{{ if or $rc.Quote $rc.ReversalRecorded $rc.ReversalError }}<script>
+{{ if or $rc.Quote (and $rc.ReversalRecorded $rc.Reversals) $rc.ReversalError }}<script>
 (() => {
   // A refund under review, its result or a refusal is read before anything
   // else on this page (#1450).
@@ -264,9 +264,11 @@ kbd{font:600 12px/1 ui-monospace,Menlo,monospace;padding:3px 6px;border-radius:6
   // Enter starts the next sale on a finished receipt, and scanners send it
   // too. Here it would leave a refund unrecorded, so only a button or a
   // link that has the focus takes it.
-  if (first.getAttribute("role") !== "status") addEventListener("keydown", e => {
-    if (e.key === "Enter" && !e.target.matches("a, button, input, textarea, select, summary")) e.stopPropagation();
-  }, true);
+  // Listening on body leaves Enter to whatever has the focus, Aum's box
+  // included, and only keeps it from the shortcut on document.
+  if (first.getAttribute("role") !== "status") document.body.addEventListener("keydown", e => {
+    if (e.key === "Enter") e.stopPropagation();
+  });
 })();
 </script>{{ end }}
 {{ if $rc.JustSold }}<script src="/static/js/sale-bell.js?v=1" defer></script>{{ end }}
