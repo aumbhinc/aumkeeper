@@ -39,6 +39,19 @@ func lockDrawerWorkspace(ctx context.Context, tx pgx.Tx, workspaceID int) error 
 	return err
 }
 
+// shareWorkspace is the lock a write takes before it touches a product. A
+// sale locks the workspace first and its products second. History and stock
+// rows reference the workspace, so inserting one waits for that sale; a
+// write that already holds the product then deadlocks with it, and the
+// database fails one of the two (#544, #1430). Writes holding this lock
+// don't wait for each other.
+func shareWorkspace(ctx context.Context, tx pgx.Tx, workspaceID int) error {
+	if _, err := tx.Exec(ctx, `SELECT 1 FROM workspaces WHERE id = $1 FOR KEY SHARE`, workspaceID); err != nil {
+		return fmt.Errorf("lock workspace: %w", err)
+	}
+	return nil
+}
+
 func checkDrawerDay(ctx context.Context, tx pgx.Tx, workspaceID int, day time.Time) error {
 	var closed bool
 	err := tx.QueryRow(ctx, `

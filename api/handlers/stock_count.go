@@ -90,7 +90,17 @@ func (h *StockCountHandler) render(w http.ResponseWriter, r *http.Request, statu
 func (h *StockCountHandler) list(w http.ResponseWriter, r *http.Request, status int, errMsg string, entered map[int]string) {
 	loc := config.BusinessLocation(r.Context(), h.Location)
 	v := render.StockCountView{Error: errMsg, Notice: stockCountNotices[r.URL.Query().Get("done")], Token: newFormToken()}
-	products, err := repository.CountableProducts(r.Context(), h.DB, workspaceID(r))
+	// Read before the products: a change in between is then asked about,
+	// never missed. A form shown again after an error keeps its first value.
+	since, err := repository.LatestStockMovement(r.Context(), h.DB, workspaceID(r))
+	v.Since = strconv.FormatInt(since, 10)
+	if entered != nil {
+		v.Since = r.PostFormValue("since")
+	}
+	var products []repository.CountableProduct
+	if err == nil {
+		products, err = repository.CountableProducts(r.Context(), h.DB, workspaceID(r))
+	}
 	if err == nil {
 		var recent []repository.StockCountSummary
 		recent, err = repository.RecentStockCounts(r.Context(), h.DB, workspaceID(r), 20)
@@ -152,7 +162,11 @@ func (h *StockCountHandler) create(w http.ResponseWriter, r *http.Request, acct 
 	if len(token) > 64 {
 		token = ""
 	}
-	id, err := repository.CreateStockCount(r.Context(), h.DB, workspaceID(r), counted, note, token, acct.User)
+	since, err := strconv.ParseInt(r.PostFormValue("since"), 10, 64)
+	if err != nil {
+		since = -1 // a form opened before it carried this
+	}
+	id, err := repository.CreateStockCount(r.Context(), h.DB, workspaceID(r), counted, note, token, since, acct.User)
 	switch {
 	case errors.Is(err, repository.ErrNotFound):
 		h.list(w, r, http.StatusBadRequest, "One of those products is no longer in your catalog. Refresh and count again.", entered)

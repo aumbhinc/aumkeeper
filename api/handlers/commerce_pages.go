@@ -1,6 +1,7 @@
 package handlers
 
 import (
+	"aumkeeper/internal/repository"
 	"embed"
 	"fmt"
 	"html/template"
@@ -11,8 +12,11 @@ import (
 var commerceTemplates embed.FS
 
 var commercePages = template.Must(template.New("commerce").Funcs(template.FuncMap{
-	"money": func(cents int64) string { return fmt.Sprintf("$%d.%02d", cents/100, cents%100) },
-	"price": func(cents int64) string { return fmt.Sprintf("%d.%02d", cents/100, cents%100) },
+	"foodicon": foodIcon,
+	// kitchencard gives a product card its page: a template takes one value.
+	"kitchencard": func(page storefrontView, p repository.PublicProduct) kitchenCard { return kitchenCard{page, p} },
+	"money":       func(cents int64) string { return fmt.Sprintf("$%d.%02d", cents/100, cents%100) },
+	"price":       func(cents int64) string { return fmt.Sprintf("%d.%02d", cents/100, cents%100) },
 }).ParseFS(commerceTemplates, "commerce_pages/*.html"))
 
 // renderShopMessage tells a shopper what went wrong and what to do next.
