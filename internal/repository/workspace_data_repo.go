@@ -36,6 +36,9 @@ var exportQueries = []exportQuery{
 		"FROM customers WHERE workspace_id = $1", "id"},
 	{"products", []string{"id", "sku", "name", "brand", "category", "description", "unit", "price", "wholesale_price", "cost", "stock_quantity", "reorder_level", "status", "created_at"},
 		"FROM products WHERE workspace_id = $1", "id"},
+	// Left out of the export while the business has none, see ExportWorkspace.
+	{"tax_categories", []string{"id", "name", "kind", "rate", "active", "created_at", "updated_at"},
+		"FROM tax_categories WHERE workspace_id = $1", "id"},
 	{"orders", []string{"id", "number", "customer_id", "order_date", "status", "subtotal", "discount", "tax_rate", "tax", "total", "notes", "created_at"},
 		"FROM orders WHERE workspace_id = $1", "id"},
 	{"order_items", []string{"i.id", "i.order_id", "i.product_id", "i.sku", "i.name", "i.quantity", "i.unit_price", "i.discount", "i.line_total", "i.price_note", "i.unit_cost_snapshot", "i.pack_units", "i.pack_id"},
@@ -113,6 +116,15 @@ var exportExtras = map[string][]extraColumn{
 	"invoices": {{"seller_tax_number", ""}},
 }
 
+// categoryColumns are more last columns for a business that has made a tax
+// category (#1536): the category of each product, and how each line and
+// return was taxed. "x AS name" is a value and its heading.
+var categoryColumns = map[string][]string{
+	"products":            {"(SELECT c.name FROM tax_categories c WHERE c.workspace_id = products.workspace_id AND c.id = tax_category_id) AS tax_category"},
+	"order_items":         {"i.tax_category", "i.tax_kind", "i.tax_rate", "i.net_cents", "i.tax_cents"},
+	"sale_reversal_items": {"i.net_cents", "i.tax_cents"},
+}
+
 // dropUsualColumn removes the last column when all its values are usual.
 func dropUsualColumn(t ExportTable, usual string) ExportTable {
 	last := len(t.Header) - 1
@@ -137,18 +149,32 @@ func ExportWorkspace(ctx context.Context, r *Repositories, workspaceID int) ([]E
 	}
 	defer tx.Rollback(ctx)
 
+	var categories bool
+	if err := tx.QueryRow(ctx, `SELECT EXISTS (SELECT 1 FROM tax_categories WHERE workspace_id = $1)`, workspaceID).Scan(&categories); err != nil {
+		return nil, fmt.Errorf("export tax categories: %w", err)
+	}
+
 	var out []ExportTable
 	for _, q := range exportQueries {
+		if q.name == "tax_categories" && !categories {
+			continue
+		}
 		extras := exportExtras[q.name]
 		q.columns = q.columns[:len(q.columns):len(q.columns)]
 		for _, e := range extras {
 			q.columns = append(q.columns, e.column)
 		}
+		if categories {
+			q.columns = append(q.columns, categoryColumns[q.name]...)
+		}
 		cols := make([]string, len(q.columns))
 		header := make([]string, len(q.columns))
 		for i, c := range q.columns {
-			cols[i] = c + "::text"
-			header[i] = c[strings.LastIndex(c, ".")+1:]
+			c, name, named := strings.Cut(c, " AS ")
+			cols[i], header[i] = c+"::text", name
+			if !named {
+				header[i] = c[strings.LastIndex(c, ".")+1:]
+			}
 		}
 		sql := "SELECT " + strings.Join(cols, ", ") + " " + q.from + " ORDER BY " + q.order
 		rows, err := tx.Query(ctx, sql, workspaceID)
