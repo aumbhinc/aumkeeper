@@ -3,6 +3,7 @@ package repository
 import (
 	"context"
 	"fmt"
+	"strings"
 	"sync"
 	"testing"
 	"time"
@@ -108,6 +109,24 @@ func TestProductWritesLockWorkspaceFirst(t *testing.T) {
 				t.Fatalf("stock with 3 on order = %d, want 47", got)
 			}
 			return func() error { return f.orders.SetStatus(ctx, ws, o.ID, domain.OrderStatusCancelled) }
+		}, 50},
+		{"declined online pickup", func(t *testing.T, p domain.Product) func() error {
+			slug := fmt.Sprintf("lock-1430-%d", ws)
+			if _, err := f.pool.Exec(ctx, `INSERT INTO storefronts (workspace_id, slug, display_name, enabled, pickup_address) VALUES ($1, $2, $3, true, $4)`, ws, slug, "Lock order", "12 Main St"); err != nil {
+				t.Fatal(err)
+			}
+			if err := SaveOnlinePublishing(ctx, f.pool, ws, p.ID, OnlinePublishing{Published: true, PriceCents: 500, Pickup: true}); err != nil {
+				t.Fatal(err)
+			}
+			if _, err := CreateGuestPickup(ctx, f.pool, GuestPickup{WorkspaceID: ws, Slug: slug, Name: "Test Shopper", Email: "shopper-lock@example.test", Phone: "555-0100",
+				Token: strings.Repeat("L", 40), ExpectedCents: 1000, UnitPrices: []int64{500}, Items: []domain.OrderItem{{ProductID: p.ID, Quantity: 2}}}); err != nil {
+				t.Fatal(err)
+			}
+			order := f.count(t, `SELECT max(id)::int FROM orders WHERE workspace_id = $1`, ws)
+			return func() error {
+				_, err := NewPickupWorkflowRepository(f.repos).Transition(ctx, ws, order, PickupAction{Action: "decline", Reason: "Out of stock", EventKey: poKey("lock-decline"), Actor: owner})
+				return err
+			}
 		}, 50},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
