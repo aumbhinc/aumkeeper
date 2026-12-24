@@ -36,6 +36,16 @@ func TestOwnerReviewPricesAndActivation(t *testing.T) {
 	}
 	if w := d.review(d.owner, "GET", "/review-business", nil); w.Code != http.StatusOK || !strings.Contains(w.Body.String(), "reference $") {
 		t.Fatalf("review page: %d", w.Code)
+	} else if !strings.Contains(w.Body.String(), "Your price in dollars") {
+		t.Error("the US page no longer asks for dollars")
+	}
+	// The same page in a business that uses rupees (#1335).
+	rupees, npr := d.owner, *d.owner.Workspace
+	npr.Currency = "NPR"
+	rupees.Workspace = &npr
+	if body := d.review(rupees, "GET", "/review-business", nil).Body.String(); !strings.Contains(body, "reference Rs ") ||
+		!strings.Contains(body, "Your price in NPR") || strings.Contains(body, "$") || strings.Contains(body, "dollars") {
+		t.Errorf("review page in rupees: %s", body)
 	}
 
 	// Only the owner, with the confirm box, and only with a price set.
