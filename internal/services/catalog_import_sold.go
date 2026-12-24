@@ -43,8 +43,10 @@ type saleMarks struct {
 	crossed map[int]bool
 
 	skipped int
-	unclear map[int][]string // the values, by column
-	doubted map[int]int      // how many rows, by column
+	// drafts and archived are rows added as such, so not for sale.
+	drafts, archived int
+	unclear          map[int][]string // the values, by column
+	doubted          map[int]int      // how many rows, by column
 }
 
 func newSaleMarks(names []string, body []sheetimport.Row) *saleMarks {
@@ -129,13 +131,21 @@ func (m *saleMarks) doubt(col int, value string) {
 }
 
 // vendorReason is reason for row i of a Shopify or Square file, read from r.
-// A Shopify product's status stands only on its first row.
+// A Shopify product's status stands only on its first row. A draft or an
+// archived product comes in as one, so it isn't sold but isn't lost either.
 func (m *saleMarks) vendorReason(t *importTable, i int, r sheetimport.Row) string {
+	if c, ok := t.cols["status"]; ok {
+		switch t.body[i][c] {
+		case domain.ProductStatusDraft:
+			m.drafts++
+			return ""
+		case domain.ProductStatusArchived:
+			m.archived++
+			return ""
+		}
+	}
 	if t.source != SourceShopify {
 		return m.reason(r)
-	}
-	if status := t.body[i][t.cols["status"]]; status != domain.ProductStatusActive {
-		return m.notSold("Status", status)
 	}
 	for _, c := range m.columns {
 		if statusColumn.MatchString(sheetimport.NormalizeHeader(m.names[c])) && c < len(r.Cells) && m.read(c, r.Cells[c]) == saleUnclear {
@@ -148,6 +158,14 @@ func (m *saleMarks) vendorReason(t *importTable, i int, r sheetimport.Row) strin
 func (m *saleMarks) notes() (out []string) {
 	if m.skipped > 0 {
 		out = append(out, fmt.Sprintf("%d %s marked as not for sale in your file, so %s not added.", m.skipped, plural(m.skipped, "row is", "rows are"), plural(m.skipped, "it is", "they are")))
+	}
+	for _, k := range []struct {
+		n    int
+		what string
+	}{{m.drafts, "as a draft"}, {m.archived, "as archived"}} {
+		if k.n > 0 {
+			out = append(out, fmt.Sprintf("%d %s come in %s, as your file says, so %s not for sale yet.", k.n, plural(k.n, "row will", "rows will"), k.what, plural(k.n, "it is", "they are")))
+		}
 	}
 	for _, c := range m.columns {
 		if n := m.doubted[c]; n > 0 {

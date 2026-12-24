@@ -84,11 +84,11 @@ func TestImportVendorLayouts(t *testing.T) {
 		"Shopify's status is its first row's": {
 			"Handle,Title,Option1 Name,Option1 Value,Variant SKU,Variant Price,Status,Hidden (product.metafields.custom.hidden)\n" +
 				"tee,Tee,Size,S,1,9,draft,\ntee,,,M,2,9,,\nmug,Mug,,,3,5,active,true\ncup,Cup,,,4,5,unlisted,\nold,Old,,,5,5,archived,\n",
-			[]string{"Your file marks this as not for sale (Status: draft)", "Your file marks this as not for sale (Status: draft)", "Mug||3||5|0|0|", "Cup||4||5|0|0|", "Your file marks this as not for sale (Status: archived)"},
-			"We can't tell whether you still sell 1 product: Status says unlisted"},
+			[]string{"Tee|S|1||9|0|0|", "Tee|M|2||9|0|0|", "Mug||3||5|0|0|", "Cup||4||5|0|0|", "Old||5||5|0|0|"},
+			"2 rows will come in as a draft, as your file says, so they are not for sale yet.|1 row will come in as archived, as your file says, so it is not for sale yet.|We can't tell whether you still sell 1 product: Status says unlisted"},
 		"Square's archived and unsellable items": {
 			"Token,Item Name,Variation Name,SKU,Price,Archived,Sellable\n1,Tea,Regular,T,2,N,Y\n2,Mug,Regular,M,3,Y,Y\n3,Flour,Regular,F,1,N,N\n",
-			[]string{"Tea||T||2|0|0|", "Your file marks this as not for sale (Archived: Y)", "Your file marks this as not for sale (Sellable: N)"}, "2 rows are marked"},
+			[]string{"Tea||T||2|0|0|", "Mug||M||3|0|0|", "Your file marks this as not for sale (Sellable: N)"}, "1 row will come in as archived"},
 		"marks that aren't clear are said": {
 			"Name,Price,Active,Status\nTea,2,x,In stock\nMug,3,,Seasonal\n",
 			[]string{"Tea||||2|0|0|", "Mug||||3|0|0|"}, "Active says empty. It is read like the others. Delete it from the file if you don't sell it.|We can't tell whether you still sell 1 product: Status says Seasonal"},
