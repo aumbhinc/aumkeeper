@@ -535,7 +535,7 @@ func TestMemoryRunRetention(t *testing.T) {
 	// Remembered while each date was still ahead.
 	add := func(content string, expires *time.Time) {
 		t.Helper()
-		if _, err := f.store.Remember(context.Background(), f.a.owner, New{Content: content, ExpiresAt: expires}, time.Now().Add(-72*time.Hour)); err != nil {
+		if _, err := f.store.Remember(context.Background(), f.a.owner, New{Kind: KindProject, Source: SourcePerson, Content: content, ExpiresAt: expires}, time.Now().Add(-72*time.Hour)); err != nil {
 			t.Fatal(err)
 		}
 	}
