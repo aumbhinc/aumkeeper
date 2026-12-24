@@ -6,6 +6,8 @@ import (
 	"strings"
 	"testing"
 
+	"aumkeeper/internal/config"
+	"aumkeeper/internal/currency"
 	"aumkeeper/internal/domain"
 	"aumkeeper/internal/repository"
 )
@@ -56,13 +58,9 @@ func TestCreateStaffValidation(t *testing.T) {
 		mutate func(*domain.Staff)
 	}{
 		"first name":    {"firstName", func(s *domain.Staff) { s.FirstName = "  " }},
-		"last name":     {"lastName", func(s *domain.Staff) { s.LastName = "" }},
-		"email missing": {"email", func(s *domain.Staff) { s.Email = "" }},
 		"email no at":   {"email", func(s *domain.Staff) { s.Email = "jane.example.com" }},
 		"email no dot":  {"email", func(s *domain.Staff) { s.Email = "jane@localhost" }},
 		"email name":    {"email", func(s *domain.Staff) { s.Email = "Jane <jane@example.com>" }},
-		"job role":      {"role", func(s *domain.Staff) { s.Role = "" }},
-		"phone missing": {"phoneNumber", func(s *domain.Staff) { s.PhoneNumber = "" }},
 		"phone short":   {"phoneNumber", func(s *domain.Staff) { s.PhoneNumber = "555" }},
 		"phone letters": {"phoneNumber", func(s *domain.Staff) { s.PhoneNumber = "555-CALL-NOW" }},
 		"phone area 0":  {"phoneNumber", func(s *domain.Staff) { s.PhoneNumber = "055-123-4567" }},
@@ -100,12 +98,13 @@ func TestCreateStaffValidation(t *testing.T) {
 
 // Every problem is reported at once, not only the first.
 func TestCreateStaffReportsAllProblems(t *testing.T) {
-	_, err := NewStaffService(&fakeRepo{}).CreateStaff(context.Background(), domain.Staff{WorkspaceID: 1})
+	_, err := NewStaffService(&fakeRepo{}).CreateStaff(context.Background(), domain.Staff{
+		WorkspaceID: 1, Email: "jane@", PhoneNumber: "12", ZipCode: "787"})
 	var errs StaffErrors
 	if !errors.As(err, &errs) {
 		t.Fatal(err)
 	}
-	for _, f := range []string{"firstName", "lastName", "role", "email", "phoneNumber"} {
+	for _, f := range []string{"firstName", "email", "phoneNumber", "zipCode"} {
 		if errs[f] == "" {
 			t.Errorf("missing error for %s", f)
 		}
@@ -138,8 +137,79 @@ func TestCreateStaffDefaults(t *testing.T) {
 		t.Fatal(err)
 	}
 	if !strings.HasPrefix(got.EmployeeCode, "EMP-") || got.Status != "active" ||
-		got.TaxFileStatus != "not_filed" || got.PaymentFrequency != "monthly" {
+		got.TaxFileStatus != "not_filed" || got.PaymentFrequency != "" {
 		t.Fatalf("defaults not applied: %+v", got)
+	}
+}
+
+// A name is enough, and nothing else is made up.
+func TestCreateStaffNameOnly(t *testing.T) {
+	got, err := NewStaffService(&fakeRepo{}).CreateStaff(context.Background(), domain.Staff{WorkspaceID: 1, FirstName: "Maria"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got.FirstName != "Maria" || got.LastName != "" || got.Role != "" || got.Email != "" || got.PhoneNumber != "" ||
+		got.Wage != 0 || got.PaymentFrequency != "" || got.Status != StaffActive {
+		t.Fatalf("saved %+v", got)
+	}
+}
+
+// The key covers what was typed: the same form twice matches, a different
+// name on the same form does not.
+func TestStaffRequestKey(t *testing.T) {
+	create := func(key, name string) string {
+		t.Helper()
+		got, err := NewStaffService(&fakeRepo{}).CreateStaff(context.Background(), domain.Staff{WorkspaceID: 1, FirstName: name, RequestKey: key})
+		if err != nil {
+			t.Fatal(err)
+		}
+		return got.RequestKey
+	}
+	maria := create("0123456789abcdef", "Maria")
+	if maria == "" || maria != create("0123456789abcdef", " Maria ") {
+		t.Error("the same form sent twice should keep its key")
+	}
+	if maria == create("0123456789abcdef", "Jose") || maria == create("fedcba9876543210", "Maria") {
+		t.Error("another name or another form should have another key")
+	}
+	if create("", "Maria") != "" {
+		t.Error("no form key means no repeat check")
+	}
+}
+
+// Control characters, broken UTF-8 and direction overrides are refused with
+// a message on the field; Postgres would fail on the first two.
+func TestStaffHiddenCharacters(t *testing.T) {
+	fields := map[string]func(*domain.Staff, string){
+		"firstName":  func(s *domain.Staff, v string) { s.FirstName = v },
+		"middleName": func(s *domain.Staff, v string) { s.MiddleName = v },
+		"lastName":   func(s *domain.Staff, v string) { s.LastName = v },
+		"role":       func(s *domain.Staff, v string) { s.Role = v },
+		"email":      func(s *domain.Staff, v string) { s.Email = v + "@example.com" },
+		"street":     func(s *domain.Staff, v string) { s.Street = v },
+		"city":       func(s *domain.Staff, v string) { s.City = v },
+		"comments":   func(s *domain.Staff, v string) { s.Comments = v },
+	}
+	for field, set := range fields {
+		for _, bad := range []string{"a\x00b", "a\x07b", "a\xffb", "a\uFFFDb", "a\u202eb", "a\u2067b"} {
+			s := valid()
+			set(&s, bad)
+			repo := &fakeRepo{}
+			_, err := NewStaffService(repo).CreateStaff(context.Background(), s)
+			var errs StaffErrors
+			if !errors.As(err, &errs) || !strings.Contains(errs[field], "hidden characters") || len(repo.created) != 0 {
+				t.Errorf("%s %q: %v", field, bad, err)
+			}
+			if _, err := NewStaffService(repo).UpdateStaff(context.Background(), s); !errors.As(err, &errs) || len(repo.updated) != 0 {
+				t.Errorf("update %s %q: %v", field, bad, err)
+			}
+		}
+	}
+	// Ordinary names in any script, and notes of several lines, are fine.
+	s := valid()
+	s.FirstName, s.LastName, s.Comments = "José", "سارة", "Nights only.\r\n\tHas a key."
+	if _, err := NewStaffService(&fakeRepo{}).CreateStaff(context.Background(), s); err != nil {
+		t.Errorf("ordinary text refused: %v", err)
 	}
 }
 
@@ -192,8 +262,24 @@ func TestNormalizePhone(t *testing.T) {
 		"5551234567": "555-123-4567", "(555) 123-4567": "555-123-4567",
 		"1-555-123-4567": "555-123-4567", "555.123.4567": "555-123-4567",
 	} {
-		if got, ok := normalizePhone(in); !ok || got != want {
+		if got, ok := currency.LocalFor("US").Phone(in); !ok || got != want {
 			t.Errorf("phone %q = %q, %v", in, got, ok)
 		}
+	}
+}
+
+// An employee in Nepal is checked by Nepal's rules, and saved with a number
+// that can be called; an American business refuses the same record (#1551).
+func TestCreateStaffByCountry(t *testing.T) {
+	s := valid()
+	s.PhoneNumber, s.State, s.ZipCode = "9812345678", "Bagmati", "44600"
+	repo := &fakeRepo{}
+	got, err := NewStaffService(repo).CreateStaff(config.WithBusinessCountry(context.Background(), "NP"), s)
+	if err != nil || got.PhoneNumber != "+977 9812345678" {
+		t.Fatalf("in Nepal: %+v, %v", got, err)
+	}
+	var se StaffErrors
+	if _, err := NewStaffService(repo).CreateStaff(context.Background(), s); !errors.As(err, &se) || se["phoneNumber"] == "" || se["state"] == "" {
+		t.Fatalf("in the United States: %v", err)
 	}
 }

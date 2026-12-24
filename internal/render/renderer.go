@@ -45,9 +45,16 @@ type StaffFormView struct {
 	PhotoURL string
 	// CanPay is set for owners and admins: only they see wages and dependents.
 	CanPay bool
+	// FormKey is the add form's one-time key, so a double tap adds one
+	// person. Added is set after "Save and add another".
+	FormKey string
+	Added   bool
 	// Choices for the selects.
 	States      []string
 	Frequencies []Option
+	// Local is how addresses and phone numbers read in the business's
+	// country (#1551).
+	Local currency.Local
 }
 
 // Option is one choice in a select.
@@ -1581,6 +1588,15 @@ type StaffRow struct {
 	OpenTasks int
 	// Selected is the staff member whose tasks the page shows first.
 	Selected bool
+	// ToDo is what is still missing from an active person's record. It is
+	// a reminder and blocks nothing.
+	ToDo []StaffToDo
+}
+
+// StaffToDo is one detail to add later, linked to its field.
+type StaffToDo struct {
+	Label string
+	Href  string
 }
 
 // TasksView is everything the task list and add task pages render.
@@ -1845,6 +1861,8 @@ type StaffSummary struct {
 	Inactive  int
 	OnClock   int
 	OpenTasks int
+	// ToDo is how many active people have details to add.
+	ToDo int
 	// CanClock: the viewer may clock staff in and out from this page.
 	CanClock bool
 }

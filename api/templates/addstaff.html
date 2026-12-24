@@ -8,6 +8,12 @@
 <title>{{ .Title }} · AumKeeper</title>
 
 {{ template "record_form_styles" }}
+<style>
+/* The browser's own wrapper inside <details> doesn't pass on the page's
+   box-sizing, so fields would run past the card's edge. */
+.record-form details > * { box-sizing: border-box; }
+.record-form .form-actions .btn { white-space: nowrap; }
+</style>
 {{ template "app_meta" . }}
 </head>
 
@@ -31,7 +37,7 @@
             {{ else }}
             <h1>Add staff</h1>
             <p>
-                Add a staff member for scheduling and payroll
+                A name is enough. Add the rest when you have it.
             </p>
             {{ end }}
         </div>
@@ -77,27 +83,26 @@
             method="POST">
 
             {{ template "record_form_error" .Errors }}
+            {{ if .StaffForm.Added }}<p class="field-hint" role="status" style="margin-bottom:16px">Saved. Add the next person, or go <a href="/staffs">back to Staff</a>.</p>{{ end }}
+            {{ with .StaffForm.FormKey }}<input type="hidden" name="formKey" value="{{ . }}">{{ end }}
 
             <!-- PERSONAL -->
 
             <div class="card">
 
                 <div class="card-header">
-                    <h2 class="card-title">Personal information</h2>
-                    <div class="card-subtitle">
-                        Basic employee identity and contact information
-                    </div>
+                    <h2 class="card-title">Who are they?</h2>
                 </div>
 
                 <div class="form-grid">
 
                     <div class="form-group">
-                        <label for="firstName">First name</label>
+                        <label for="firstName">{{ if .StaffForm.Editing }}First name{{ else }}Name{{ end }}</label>
                         <input
                             type="text"
                             id="firstName"
                             name="firstName"
-                            value="{{ .FormData.FirstName }}" required
+                            value="{{ .FormData.FirstName }}" required{{ if not (or .StaffForm.Editing .Errors) }} autofocus{{ end }}
                             autocomplete="off" maxlength="100"
                             {{ with index .Errors "firstName" }}aria-invalid="true" aria-describedby="firstName-error"{{ end }}
                         />
@@ -106,6 +111,84 @@
                         {{ end }}
                     </div>
 
+                    <div class="form-group">
+                        <label for="lastName">Last name{{ if not .StaffForm.Editing }} (optional){{ end }}</label>
+                        <input
+                            type="text"
+                            id="lastName"
+                            name="lastName"
+                            value="{{ .FormData.LastName }}"
+                            autocomplete="off" maxlength="100"
+                            {{ with index .Errors "lastName" }}aria-invalid="true" aria-describedby="lastName-error"{{ end }}
+                        />
+                        {{ with index .Errors "lastName" }}
+                        <div class="error-msg" id="lastName-error">{{ . }}</div>
+                        {{ end }}
+                    </div>
+
+                </div>
+
+            </div>
+
+            <!-- Everything below is optional. When adding, it starts closed. -->
+
+            <details id="moreDetails"{{ if or .StaffForm.Editing .Errors }} open{{ end }}>
+            <summary class="btn" style="margin-bottom:16px">{{ if .StaffForm.Editing }}Details{{ else }}Add more now (optional){{ end }}</summary>
+
+            <div class="card">
+
+                <div class="card-header">
+                    <h2 class="card-title">Job and contact</h2>
+                </div>
+
+                <div class="form-grid">
+
+                    <div class="form-group">
+                        <label for="role">Job role</label>
+                        <input
+                            type="text"
+                            id="role"
+                            name="role"
+                            value="{{ .FormData.Role }}"
+                            placeholder="Store Manager" maxlength="100"
+                            {{ with index .Errors "role" }}aria-invalid="true" aria-describedby="role-error"{{ end }}
+                        />
+                        {{ with index .Errors "role" }}
+                        <div class="error-msg" id="role-error">{{ . }}</div>
+                        {{ end }}
+                    </div>
+
+                    <div class="form-group">
+                        <label for="phoneNumber">Phone number</label>
+                        <input
+                            type="tel"
+                            id="phoneNumber"
+                            name="phoneNumber"
+                            value="{{ .FormData.PhoneNumber }}"
+                            placeholder="{{ .StaffForm.Local.PhoneExample }}" inputmode="tel" autocomplete="off"
+                            {{ with index .Errors "phoneNumber" }}aria-invalid="true" aria-describedby="phoneNumber-error"{{ end }}
+                        />
+                        {{ with index .Errors "phoneNumber" }}
+                        <div class="error-msg" id="phoneNumber-error">{{ . }}</div>
+                        {{ end }}
+                    </div>
+
+                    <div class="form-group">
+                        <label for="email">Email</label>
+                        <p id="staff-email-help">Only needed if they will sign in. Use the same email you invite through <a href="/team">Team</a>.</p>
+                        <input
+                            type="email"
+                            id="email"
+                            name="email"
+                            value="{{ .FormData.Email }}" autocapitalize="none" spellcheck="false"
+                            autocomplete="off" maxlength="200"
+                            aria-describedby="staff-email-help{{ with index .Errors "email" }} email-error{{ end }}"
+                            {{ with index .Errors "email" }}aria-invalid="true"{{ end }}
+                        />
+                        {{ with index .Errors "email" }}
+                        <div class="error-msg" id="email-error">{{ . }}</div>
+                        {{ end }}
+                    </div>
 
                     <div class="form-group">
                         <label for="middleName">Middle name</label>
@@ -119,72 +202,6 @@
                         />
                         {{ with index .Errors "middleName" }}
                         <div class="error-msg" id="middleName-error">{{ . }}</div>
-                        {{ end }}
-                    </div>
-
-
-                    <div class="form-group">
-                        <label for="lastName">Last name</label>
-                        <input
-                            type="text"
-                            id="lastName"
-                            name="lastName"
-                            value="{{ .FormData.LastName }}" required
-                            autocomplete="off" maxlength="100"
-                            {{ with index .Errors "lastName" }}aria-invalid="true" aria-describedby="lastName-error"{{ end }}
-                        />
-                        {{ with index .Errors "lastName" }}
-                        <div class="error-msg" id="lastName-error">{{ . }}</div>
-                        {{ end }}
-                    </div>
-
-
-                    <div class="form-group">
-                        <label for="role">Job role</label>
-                        <input
-                            type="text"
-                            id="role"
-                            name="role"
-                            value="{{ .FormData.Role }}" required
-                            placeholder="Store Manager" maxlength="100"
-                            {{ with index .Errors "role" }}aria-invalid="true" aria-describedby="role-error"{{ end }}
-                        />
-                        {{ with index .Errors "role" }}
-                        <div class="error-msg" id="role-error">{{ . }}</div>
-                        {{ end }}
-                    </div>
-
-
-                    <div class="form-group">
-                        <label for="email">Staff sign-in email</label>
-                        <p id="staff-email-help">Use the same email you invite through <a href="/team">Team</a>.</p>
-                        <input
-                            type="email"
-                            id="email"
-                            name="email"
-                            value="{{ .FormData.Email }}" autocomplete="email" autocapitalize="none" spellcheck="false" required
-                            autocomplete="off" maxlength="200"
-                            aria-describedby="staff-email-help{{ with index .Errors "email" }} email-error{{ end }}"
-                            {{ with index .Errors "email" }}aria-invalid="true"{{ end }}
-                        />
-                        {{ with index .Errors "email" }}
-                        <div class="error-msg" id="email-error">{{ . }}</div>
-                        {{ end }}
-                    </div>
-
-
-                    <div class="form-group">
-                        <label for="phoneNumber">Phone number</label>
-                        <input
-                            type="tel"
-                            id="phoneNumber"
-                            name="phoneNumber"
-                            value="{{ .FormData.PhoneNumber }}" required
-                            placeholder="555-123-4567" inputmode="tel" autocomplete="off"
-                            {{ with index .Errors "phoneNumber" }}aria-invalid="true" aria-describedby="phoneNumber-error"{{ end }}
-                        />
-                        {{ with index .Errors "phoneNumber" }}
-                        <div class="error-msg" id="phoneNumber-error">{{ . }}</div>
                         {{ end }}
                     </div>
 
@@ -238,9 +255,9 @@
 
 
                     <div class="form-group">
-                        <label for="state">State</label>
+                        <label for="state">{{ .StaffForm.Local.RegionName }}</label>
                         <select id="state" name="state"{{ with index .Errors "state" }} aria-invalid="true" aria-describedby="state-error"{{ end }}>
-                            <option value="">Select state</option>
+                            <option value="">Select {{ if eq .StaffForm.Local.RegionName "State" }}state{{ else }}province{{ end }}</option>
                             {{ $state := .FormData.State }}
                             {{ range .StaffForm.States }}
                             <option value="{{ . }}"{{ if eq . $state }} selected{{ end }}>{{ . }}</option>
@@ -253,13 +270,13 @@
 
 
                     <div class="form-group">
-                        <label for="zipCode">ZIP code</label>
+                        <label for="zipCode">{{ .StaffForm.Local.PostalName }}</label>
                         <input
                             type="text"
                             id="zipCode"
                             name="zipCode"
                             value="{{ .FormData.ZipCode }}"
-                            placeholder="78701" inputmode="numeric" maxlength="10" autocomplete="off"
+                            placeholder="{{ .StaffForm.Local.PostalExample }}" inputmode="numeric" maxlength="10" autocomplete="off"
                             {{ with index .Errors "zipCode" }}aria-invalid="true" aria-describedby="zipCode-error"{{ end }}
                         />
                         {{ with index .Errors "zipCode" }}
@@ -279,7 +296,7 @@
                     <h2 class="card-title">{{ if .StaffForm.CanPay }}Payroll preparation{{ else }}Employment status{{ end }}</h2>
                     {{ if .StaffForm.CanPay }}
                     <div class="card-subtitle">
-                        Wage and pay frequency for gross payroll preparation. Keep Social Security numbers out of staff notes.
+                        Wage and pay frequency for gross payroll preparation. {{ if .StaffForm.Local.USTaxForms }}Keep Social Security numbers out of staff notes.{{ else }}Keep citizenship and other identity numbers out of staff notes.{{ end }}
                     </div>
                     {{ end }}
                 </div>
@@ -287,7 +304,7 @@
                 <div class="form-grid">
 
                     {{ if .StaffForm.CanPay }}
-                    <div class="form-group">
+                    {{ if .StaffForm.Local.USTaxForms }}<div class="form-group">
                         <label for="dependentClaims">Dependents claimed</label>
                         <input
                             type="number"
@@ -300,7 +317,7 @@
                         {{ with index .Errors "dependentClaims" }}
                         <div class="error-msg" id="dependentClaims-error">{{ . }}</div>
                         {{ end }}
-                    </div>
+                    </div>{{ end }}
 
 
                     <div class="form-group">
@@ -365,6 +382,8 @@
 
             </div>
 
+            </details>
+
             <div class="form-actions">
                 {{ if .StaffForm.CanDelete }}
                 <button
@@ -390,6 +409,16 @@
                     {{ if .StaffForm.Editing }}Save Changes{{ else }}Save Staff{{ end }}
                 </button>
 
+                {{ if not .StaffForm.Editing }}
+                <button
+                    type="submit"
+                    form="newStaffForm"
+                    name="then" value="another"
+                    class="btn">
+                    Save and add another
+                </button>
+                {{ end }}
+
             </div>
         </form>
 
@@ -399,6 +428,7 @@
 
         <aside>
 
+            {{ if .StaffForm.Editing }}
             <div class="info-box">
 
                 <h2>
@@ -414,7 +444,7 @@
                         </p>
                     </div>
 
-                    <div class="info-item">
+{{ if .StaffForm.Local.USTaxForms }}                    <div class="info-item">
 
                         <p>
                             Collect W-4 payroll tax form
@@ -427,7 +457,7 @@
                             Complete I-9 employment verification
                         </p>
                     </div>
-
+{{ end }}
                     <div class="info-item">
 
                         <p>
@@ -445,7 +475,7 @@
                 </div>
 
             </div>
-
+            {{ end }}
 
         </aside>
 
@@ -454,6 +484,19 @@
 </main>
 
 <script>
+
+// A browser can't point at a problem inside a closed section, and the save
+// would seem to do nothing. Open it first.
+document
+.getElementById("newStaffForm")
+.addEventListener("invalid", () => {
+    document.getElementById("moreDetails").open = true;
+}, true);
+
+// A "to do later" link names the field to fill in.
+if (/^#\w+$/.test(location.hash)) {
+    document.getElementById(location.hash.slice(1))?.focus();
+}
 
 document
 .getElementById("discardBtn")

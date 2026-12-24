@@ -181,6 +181,8 @@ h1{font-size:34px;line-height:1.1;font-weight:700;letter-spacing:.01em;margin:0}
 .fact span{font-size:16px;word-break:break-word}
 a.fact span{color:var(--action)}
 .edit-link{margin-top:16px;width:100%}
+.todo-note{margin:0 4px 12px;color:var(--text-muted);font-size:15px}
+.fact.todo span::after{content:" \203A"}
 
 /* Bottom toolbar (phones) */
 .toolbar{position:fixed;left:0;right:0;bottom:0;z-index:20;display:flex;gap:10px;padding:10px 16px calc(10px + var(--safe-b));background:var(--bar);-webkit-backdrop-filter:saturate(180%) blur(20px);backdrop-filter:saturate(180%) blur(20px);border-top:.5px solid var(--line)}
@@ -237,6 +239,8 @@ a.fact span{color:var(--action)}
     {{ if $s.Inactive }}<button type="button" data-seg="inactive" aria-pressed="false">Inactive<span class="n num">{{ $s.Inactive }}</span></button>{{ end }}
   </div>
 
+  {{ if $s.ToDo }}<p class="todo-note">To do later: {{ if eq $s.ToDo 1 }}1 person has{{ else }}{{ $s.ToDo }} people have{{ end }} details to add. They can work, clock in and take tasks now.</p>{{ end }}
+
   <div class="split">
     <section class="list" id="list" aria-label="Staff">
       {{ range .Staff }}
@@ -285,6 +289,13 @@ a.fact span{color:var(--action)}
           <div class="clock">
             <div class="txt"><strong>Not clocked in</strong>{{ if $.StaffSummary.CanClock }}Start a shift for {{ .Name }}.{{ end }}</div>
             {{ if $.StaffSummary.CanClock }}<form method="POST" action="/timeclock"><input type="hidden" name="staff_id" value="{{ .ID }}"><input type="hidden" name="action" value="in"><input type="hidden" name="next" value="{{ $next }}"><button class="btn go" type="submit">Clock in</button></form>{{ end }}
+          </div>
+          {{ end }}
+
+          {{ with .ToDo }}
+          <div class="sec"><h3>To do later</h3></div>
+          <div class="facts" style="margin-top:0">
+            {{ range . }}<a class="fact todo" href="{{ .Href }}"><span>{{ .Label }}</span></a>{{ end }}
           </div>
           {{ end }}
 

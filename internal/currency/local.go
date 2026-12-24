@@ -25,13 +25,17 @@ type Local struct {
 	PhoneExample  string
 	PhoneError    string
 
+	// USTaxForms is set where employees fill in American payroll forms
+	// (W-4, I-9, dependents claimed) and have Social Security numbers.
+	USTaxForms bool
+
 	postal *regexp.Regexp
 	phone  func(string) (string, bool)
 }
 
 var locals = map[string]Local{
 	"US": {
-		RegionName: "State",
+		RegionName: "State", USTaxForms: true,
 		Regions: []string{
 			"Alabama", "Alaska", "Arizona", "Arkansas", "California", "Colorado",
 			"Connecticut", "Delaware", "District of Columbia", "Florida", "Georgia",
