@@ -78,6 +78,10 @@ func registerInfluencer(t *testing.T, ctx context.Context, acct domain.Account) 
 	if err := repository.RegisterInfluencer(ctx, pool, acct.User.ID, domain.InfluencerInput{DisplayName: "Pro", Classification: "accountant"}); err != nil {
 		t.Fatal(err)
 	}
+	// As opening a sign-in link does.
+	if _, err := pool.Exec(ctx, `UPDATE users SET email_verified_at = NOW() WHERE id = $1`, acct.User.ID); err != nil {
+		t.Fatal(err)
+	}
 }
 
 func assignmentFields(email string) url.Values {
