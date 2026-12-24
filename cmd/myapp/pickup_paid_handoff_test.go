@@ -273,7 +273,13 @@ func TestPickupPaidHandoff(t *testing.T) {
 	third := place(1)
 	ready(third)
 	step(third, "collect", "unpaid", "1", "reason", "Paying on account")
-	if m := read(third); m.payments != 0 || m.stage != "collected" {
+	if m := read(third); m.invoices != 1 || m.payments != 0 || m.paid != 0 || m.stage != "collected" {
 		t.Fatalf("unpaid handoff: %+v", m)
+	}
+	// Its invoice is in the books (#1108).
+	var issues int
+	if err := pool.QueryRow(ctx, `SELECT count(*)::int FROM accounting_journals j JOIN invoices i ON j.source_key = 'invoice-issue:' || i.id AND j.workspace_id = i.workspace_id
+		WHERE i.order_id = $1 AND j.posted`, third).Scan(&issues); err != nil || issues != 1 {
+		t.Fatalf("unpaid handoff posted %d invoice journals, want 1 (%v)", issues, err)
 	}
 }
