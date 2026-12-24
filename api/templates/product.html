@@ -230,7 +230,7 @@ details.pack .body h3{font-size:15px;margin:14px 0 8px}
     <div class="notice" role="status" id="receipt">
       {{ if .Again }}<p><b>This delivery was already recorded, so nothing was added again.</b></p>{{ end }}
       <p>Received <b class="num">{{ .Units }}</b> {{ .Unit }}{{ with .Counted }} ({{ . }}){{ end }}{{ with .VendorRef }} · ref {{ . }}{{ end }}. Stock went from <span class="num">{{ .StockBefore }}</span> to <span class="num">{{ .StockAfter }}</span>.</p>
-      {{ if .HasCost }}<p>Cost per {{ .Unit }}: {{ currency .CostBefore }} → <b>{{ currency .CostAfter }}</b>, the average of the stock on hand and this delivery at {{ printf "$%.4f" .UnitCost }} each. Sales already made keep the cost recorded when they were sold.</p>{{ end }}
+      {{ if .HasCost }}<p>Cost per {{ .Unit }}: {{ currency .CostBefore }} → <b>{{ currency .CostAfter }}</b>, the average of the stock on hand and this delivery at {{ currencySymbol }}{{ printf "%.4f" .UnitCost }} each. Sales already made keep the cost recorded when they were sold.</p>{{ end }}
       {{ if .ReorderLevel }}<p>{{ if .StillLow }}Still at or below the reorder level of {{ .ReorderLevel }}, so it stays on the reorder list.{{ else }}Above the reorder level of {{ .ReorderLevel }}, so it is off the reorder list.{{ end }}</p>{{ end }}
     </div>
     {{ end }}
