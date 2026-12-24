@@ -37,7 +37,7 @@
 .ses-state.blocked::before,.ses-state.awaiting_approval::before{background:var(--review)}
 .ses-state.succeeded::before{background:var(--done)}
 .ses-state.failed::before{background:var(--problem)}
-.ses-new{display:inline-flex;align-items:center;margin-left:8px;padding:0 8px;min-height:22px;border:1px solid var(--review);border-radius:999px;color:var(--review);font-size:var(--text-small);font-weight:600}
+.ses-tag{display:inline-flex;align-items:center;margin-left:8px;padding:0 8px;min-height:22px;border:1px solid var(--review);border-radius:999px;color:var(--review);font-size:var(--text-small);font-weight:600}
 .ses-badge{margin:12px 0 0;font-weight:600}
 .ses-more{display:inline-flex;align-items:center;min-height:44px;margin-top:8px}
 .ses-head{display:flex;justify-content:space-between;align-items:flex-start;gap:12px;flex-wrap:wrap}
@@ -89,7 +89,7 @@
       </form>
       {{ end }}
       <h2 id="ses-recent" class="sr-only">Recent sessions</h2>
-      {{ if gt $v.Unseen 0 }}<p class="ses-badge" role="status"><span class="ses-new">{{ $v.Unseen }} new</span> {{ if eq $v.Unseen 1 }}session has news for you.{{ else }}sessions have news for you.{{ end }}</p>{{ end }}
+      {{ if gt $v.Unseen 0 }}<p class="ses-badge" role="status"><span class="ses-tag">{{ $v.Unseen }} new</span> {{ if eq $v.Unseen 1 }}session has news for you.{{ else }}sessions have news for you.{{ end }}</p>{{ end }}
       <form class="ses-search" method="GET" action="/aum/sessions" role="search">
         {{ with $v.Status }}<input type="hidden" name="status" value="{{ . }}">{{ end }}
         <label class="sr-only" for="ses-q">Search sessions</label>
@@ -108,7 +108,7 @@
       <ul class="ses-list">
         {{ range $v.Sessions }}
         <li><a href="/aum/sessions?open={{ .ID }}{{ with $v.Status }}&amp;status={{ . }}{{ end }}{{ with $v.Query }}&amp;q={{ . }}{{ end }}"{{ if .Current }} aria-current="true"{{ end }}>
-          <span class="ses-title">{{ .Title }}{{ if .New }}<span class="ses-new">New</span>{{ end }}</span>
+          <span class="ses-title">{{ .Title }}{{ if .New }}<span class="ses-tag">New</span>{{ end }}</span>
           <span class="ses-state {{ .State }}">{{ .StateLabel }}</span>
           <span class="ses-meta">{{ .StepsDone }} of {{ .StepsTotal }} steps done · started {{ .Created.Format "Jan 2, 3:04 PM" }}</span>
         </a></li>
