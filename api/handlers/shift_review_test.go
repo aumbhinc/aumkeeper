@@ -48,6 +48,7 @@ func TestMatchClockOutOfOpenShift(t *testing.T) {
 	}
 	for name, tt := range map[string]struct{ in, form, want string }{
 		"in and out in the second 1 AM hour": {"2026-11-01T01:40:00-06:00", "2026-11-01T01:55", "2026-11-01T01:55:00-06:00"},
+		"in the first hour, out the second":  {"2026-11-01T01:40:00-05:00", "2026-11-01T01:30", "2026-11-01T01:30:00-06:00"},
 		"out before in stays wrong":          {"2026-11-01T05:00:00-06:00", "2026-11-01T04:00", "2026-11-01T04:00:00-06:00"},
 		"ordinary clock-out":                 {"2026-12-08T09:00:00-06:00", "2026-12-08T17:30", "2026-12-08T17:30:00-06:00"},
 	} {

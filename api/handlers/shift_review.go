@@ -315,15 +315,16 @@ func matchPunch(submitted, stored time.Time, loc *time.Location) time.Time {
 
 // matchClockOut settles a submitted clock-out. A shift still open has no
 // stored one, so a repeated time that would come before the clock-in is the
-// later of the two.
+// second of the two, the one after the change.
 func matchClockOut(in, submitted time.Time, stored *time.Time, loc *time.Location) time.Time {
 	if stored != nil {
 		return matchPunch(submitted, *stored, loc)
 	}
-	if !submitted.After(in) {
-		return matchPunch(submitted, in, loc)
+	if submitted.After(in) {
+		return submitted
 	}
-	return submitted
+	// Six hours on, the change is over; its offset gives the second time.
+	return matchPunch(submitted, submitted.Add(6*time.Hour), loc)
 }
 
 func (h *ShiftReviewHandler) addForm(w http.ResponseWriter, r *http.Request, loc *time.Location, v render.ShiftEditView, status int) {
