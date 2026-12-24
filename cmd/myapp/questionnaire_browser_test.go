@@ -59,11 +59,17 @@ func TestQuestionnaireSendOnSlowPhone(t *testing.T) {
 		chromedp.WaitVisible(`#ask-send [name=name]`, chromedp.ByQuery), chromedp.SendKeys(`#ask-send [name=name]`, "Sam", chromedp.ByQuery),
 		chromedp.Click(`#ask-send [name=consent]`, chromedp.ByQuery),
 		chromedp.SendKeys(`#q-products textarea`, "Cold drinks", chromedp.ByQuery),
-		chromedp.Click(`#ask-send button`, chromedp.ByQuery),
-		chromedp.Poll(`document.querySelector("h1").textContent.startsWith("Thank you")`, nil, chromedp.WithPollingTimeout(20*time.Second))); err != nil {
+		chromedp.Click(`#ask-send button`, chromedp.ByQuery)); err != nil {
 		t.Fatalf("send: %v", err)
 	}
-	q, err := repository.QuestionnaireByID(ctx, pool, id)
+	// The page leaves by itself, so wait for the answers rather than for it.
+	var q repository.Questionnaire
+	for range 100 {
+		if q, err = repository.QuestionnaireByID(ctx, pool, id); err != nil || q.Submitted != nil {
+			break
+		}
+		time.Sleep(100 * time.Millisecond)
+	}
 	if err != nil || q.Submitted == nil || q.Answers["products"].Answer != "Cold drinks" {
 		t.Errorf("sent %v, products %q, %v", q.Submitted, q.Answers["products"].Answer, err)
 	}
