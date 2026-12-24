@@ -16,6 +16,8 @@ CREATE TABLE IF NOT EXISTS advice_decisions (
     ask_again_on DATE NOT NULL CHECK (ask_again_on > decided_on),
     -- What the recommendation estimated, so that a much worse one is asked early.
     worth_cents BIGINT NOT NULL DEFAULT 0 CHECK (worth_cents >= 0),
+    -- What it counted when there was no estimate: units returned, days late.
+    size BIGINT NOT NULL DEFAULT 0 CHECK (size >= 0),
     -- 1 now, 2 this week, 3 when there is time: more urgent is asked early too.
     urgency SMALLINT NOT NULL CHECK (urgency BETWEEN 1 AND 3),
     -- The figure to compare later; both NULL when the records had none.

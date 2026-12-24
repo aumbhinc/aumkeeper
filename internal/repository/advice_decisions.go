@@ -18,14 +18,14 @@ import (
 // already answered.
 var ErrAdviceGone = errors.New("advice: recommendation is no longer current")
 
-// Answer is what an owner's form says. Urgency and WorthCents are what the
+// Answer is what an owner's form says. Urgency, WorthCents and Size are what the
 // page showed: an answer to a small matter is never taken for an answer to
 // the large one it has become.
 type Answer struct {
 	Kind, Period, Status string
 	Ref                  int
 	Urgency              advice.Urgency
-	WorthCents           int64
+	WorthCents, Size     int64
 }
 
 // Decide records an owner's answer to a recommendation. The recommendation
@@ -47,7 +47,7 @@ func (r *AdviceRepository) Decide(ctx context.Context, ws, userID int, now time.
 			break
 		}
 	}
-	if item == nil || advice.Worse(*item, a.Urgency, a.WorthCents, f.Scale) {
+	if item == nil || advice.Worse(*item, a.Urgency, a.WorthCents, a.Size, f.Scale) {
 		return ErrAdviceGone
 	}
 	var measure *string
@@ -80,11 +80,11 @@ func (r *AdviceRepository) Decide(ctx context.Context, ws, userID int, now time.
 			break
 		}
 		tag, err := tx.Exec(ctx, `
-			INSERT INTO advice_decisions (workspace_id, kind, ref, period, title, status, decided_on, ask_again_on, worth_cents, urgency, measure, baseline_cents, decided_by)
-			SELECT $1, $3, $4, $5, $6, $7, $8::date, $9::date, $10, $11, $12, $13, $2
+			INSERT INTO advice_decisions (workspace_id, kind, ref, period, title, status, decided_on, ask_again_on, worth_cents, urgency, measure, baseline_cents, size, decided_at, decided_by)
+			SELECT $1, $3, $4, $5, $6, $7, $8::date, $9::date, $10, $11, $12, $13, $14, $15, $2
 			FROM workspace_members WHERE workspace_id = $1 AND user_id = $2 AND role = 'owner'`,
 			ws, userID, item.Kind, item.Ref, item.Period, string(title[:min(len(title), 500)]), a.Status,
-			isoDay(f.Today), isoDay(f.Today.AddDate(0, 0, days)), item.BenefitCents, int(item.Urgency), measure, baseline)
+			isoDay(f.Today), isoDay(f.Today.AddDate(0, 0, days)), item.BenefitCents, int(item.Urgency), measure, baseline, item.Size, now)
 		if err != nil {
 			return fmt.Errorf("advice decision: %w", err)
 		}
@@ -121,14 +121,26 @@ func (q adviceQuery) outcomes(ctx context.Context, ds []advice.Decision, today t
 		var err error
 		switch d.Measure {
 		case advice.MeasureGross:
-			// The four whole weeks after the day of the decision.
-			from, to := d.DecidedOn.AddDate(0, 0, 1), d.DecidedOn.AddDate(0, 0, advice.WindowDays)
-			if !to.Before(today) {
+			// The four whole weeks before the day of the decision and the
+			// four after it, both from the records as they are now.
+			from, to := d.DecidedOn.AddDate(0, 0, -advice.WindowDays), d.DecidedOn.AddDate(0, 0, advice.WindowDays)
+			var added time.Time
+			err = q.tx.QueryRow(ctx, `SELECT created_at FROM products WHERE workspace_id = $1 AND id = $2`, q.ws, d.Ref).Scan(&added)
+			if errors.Is(err, pgx.ErrNoRows) {
 				continue
 			}
-			err = q.tx.QueryRow(ctx, saleLines+` SELECT COALESCE(SUM(net_cents), 0)::bigint - COALESCE(ROUND(SUM(cost_cents)), 0)::bigint,
-				COUNT(*) FILTER (WHERE cost_cents IS NULL) = 0 FROM ev WHERE product_id = $4`,
-				q.ws, isoDay(from), isoDay(to), d.Ref).Scan(&d.After, &d.AfterKnown)
+			if err != nil {
+				return fmt.Errorf("advice outcome: %w", err)
+			}
+			d.TooNew = config.BusinessDate(added, q.loc).After(from)
+			if d.TooNew || !to.Before(today) {
+				continue
+			}
+			err = q.tx.QueryRow(ctx, saleLines+` SELECT
+				COALESCE(SUM(net_cents) FILTER (WHERE d < $5::date), 0)::bigint - COALESCE(ROUND(SUM(cost_cents) FILTER (WHERE d < $5::date)), 0)::bigint,
+				COALESCE(SUM(net_cents) FILTER (WHERE d > $5::date), 0)::bigint - COALESCE(ROUND(SUM(cost_cents) FILTER (WHERE d > $5::date)), 0)::bigint,
+				COUNT(*) FILTER (WHERE cost_cents IS NULL AND d <> $5::date) = 0 FROM ev WHERE product_id = $4`,
+				q.ws, isoDay(from), isoDay(to), d.Ref, isoDay(d.DecidedOn)).Scan(&d.Baseline, &d.After, &d.AfterKnown)
 		case advice.MeasureStock:
 			err = q.tx.QueryRow(ctx, `SELECT COALESCE(SUM(stock_quantity * cost * 100), 0)::bigint, COALESCE(BOOL_AND(cost > 0), false)
 				FROM products WHERE workspace_id = $1 AND id = $2`, q.ws, d.Ref).Scan(&d.After, &d.AfterKnown)
@@ -142,8 +154,9 @@ func (q adviceQuery) outcomes(ctx context.Context, ds []advice.Decision, today t
 				SELECT COALESCE((SELECT SUM(i.amount - i.amount_paid) * 100
 				                 FROM invoices i JOIN orders o ON o.id = i.order_id AND o.workspace_id = i.workspace_id
 				                 WHERE i.workspace_id = $1 AND o.customer_id IN (SELECT id FROM who) AND i.status = 'unpaid' AND i.due_date < $3::date), 0)::bigint,
-				       EXISTS (SELECT 1 FROM customers WHERE workspace_id = $1 AND id IN (SELECT id FROM who))`,
-				q.ws, d.Ref, isoDay(today)).Scan(&d.After, &d.AfterKnown)
+				       EXISTS (SELECT 1 FROM customers WHERE workspace_id = $1 AND id IN (SELECT id FROM who)),
+				       (SELECT COUNT(*) FROM who) > 1`,
+				q.ws, d.Ref, isoDay(today)).Scan(&d.After, &d.AfterKnown, &d.Merged)
 		}
 		if err != nil {
 			return fmt.Errorf("advice outcome: %w", err)
@@ -156,12 +169,12 @@ func (q adviceQuery) outcomes(ctx context.Context, ds []advice.Decision, today t
 func (q adviceQuery) decisions(ctx context.Context, today time.Time) ([]advice.Decision, error) {
 	var out []advice.Decision
 	err := q.each(ctx, "decisions", `
-		SELECT kind, ref, period, title, status, decided_on, ask_again_on, worth_cents, urgency, COALESCE(measure, ''), COALESCE(baseline_cents, 0)
+		SELECT kind, ref, period, title, status, decided_on, ask_again_on, worth_cents, urgency, COALESCE(measure, ''), COALESCE(baseline_cents, 0), size, decided_at
 		FROM advice_decisions WHERE workspace_id = $1 AND decided_on > $2::date - 90
 		ORDER BY decided_on DESC, id DESC LIMIT 1000`,
 		func(rows pgx.Rows) error {
 			var d advice.Decision
-			if err := rows.Scan(&d.Kind, &d.Ref, &d.Period, &d.Title, &d.Status, &d.DecidedOn, &d.AskAgain, &d.WorthCents, &d.Urgency, &d.Measure, &d.Baseline); err != nil {
+			if err := rows.Scan(&d.Kind, &d.Ref, &d.Period, &d.Title, &d.Status, &d.DecidedOn, &d.AskAgain, &d.WorthCents, &d.Urgency, &d.Measure, &d.Baseline, &d.Size, &d.DecidedAt); err != nil {
 				return err
 			}
 			out = append(out, d)

@@ -546,7 +546,7 @@ func TestAdviceAnswersMeanWhatWasShown(t *testing.T) {
 		return out, ds
 	}
 	answer := func(now time.Time, it advice.Item, status string) error {
-		return repo.Decide(ctx, s.ws, s.owner, now, Answer{Kind: it.Kind, Period: it.Period, Ref: it.Ref, Status: status, Urgency: it.Urgency, WorthCents: it.BenefitCents})
+		return repo.Decide(ctx, s.ws, s.owner, now, Answer{Kind: it.Kind, Period: it.Period, Ref: it.Ref, Status: status, Urgency: it.Urgency, WorthCents: it.BenefitCents, Size: it.Size})
 	}
 	cola := s.product("Cola", "2.00", "1.20", 26, "2026-01-05 09:00")
 	for d := 1; d <= 27; d++ {

@@ -79,7 +79,11 @@ func (h *AdviceHandler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	}
 	data.Advice = adviceView(f, advice.Open(advice.Recommend(f), decided, f.Today, f.Scale), !data.Account.PlanEnded)
 	data.Advice.Decided = decidedRows(f, decided)
-	data.Advice.Notice = adviceNotices[r.URL.Query().Get("done")]
+	done := r.URL.Query().Get("done")
+	data.Advice.Notice = adviceNotices[done]
+	if done == advice.Approved && len(decided) > 0 && decided[0].Status == advice.Approved {
+		data.Advice.Notice += " " + advice.Result(decided[0].Kind, decided[0].Measure)
+	}
 	if r.URL.Query().Get("gone") != "" {
 		data.Advice.Error = "That recommendation has changed or was already answered since the page was opened, so nothing was recorded. Here is the latest."
 	}
@@ -87,7 +91,7 @@ func (h *AdviceHandler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 }
 
 var adviceNotices = map[string]string{
-	advice.Approved:  "Recorded. Nothing was changed for you: make the change yourself, and this page will show what happens.",
+	advice.Approved:  "Recorded. Nothing was changed for you: make the change yourself.",
 	advice.Rejected:  "Recorded. You won't be asked again for 4 weeks, unless it becomes more urgent or much larger.",
 	advice.Postponed: "Recorded. It comes back in 7 days, or sooner if it becomes more urgent or much larger.",
 }
@@ -99,13 +103,14 @@ func (h *AdviceHandler) decide(ctx context.Context, w http.ResponseWriter, r *ht
 	status := r.PostFormValue("answer")
 	worth, err2 := strconv.ParseInt(r.PostFormValue("worth"), 10, 64)
 	urgency, err3 := strconv.Atoi(r.PostFormValue("urgency"))
-	if _, ok := advice.AskAgainDays[status]; !ok || err != nil || err2 != nil || err3 != nil || worth < 0 {
+	size, err4 := strconv.ParseInt(r.PostFormValue("size"), 10, 64)
+	if _, ok := advice.AskAgainDays[status]; !ok || err != nil || err2 != nil || err3 != nil || err4 != nil || worth < 0 || size < 0 {
 		http.Error(w, "Choose an answer on the page.", http.StatusBadRequest)
 		return
 	}
 	switch err := h.Source.Decide(ctx, acct.Workspace.ID, acct.User.ID, h.Now(), repository.Answer{
 		Kind: r.PostFormValue("kind"), Period: r.PostFormValue("period"), Ref: ref, Status: status,
-		Urgency: advice.Urgency(urgency), WorthCents: worth}); {
+		Urgency: advice.Urgency(urgency), WorthCents: worth, Size: size}); {
 	case errors.Is(err, repository.ErrAdviceGone):
 		http.Redirect(w, r, AdvicePath+"?gone=1", http.StatusSeeOther)
 	case err != nil:
