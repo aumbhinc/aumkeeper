@@ -159,6 +159,9 @@ func (h *PurchasingHandler) overview(w http.ResponseWriter, r *http.Request, sta
 		v.Reorder = append(v.Reorder, render.ReorderRow{ProductID: s.ProductID, Name: s.Name, SKU: s.SKU, Stock: s.Stock,
 			Level: s.Level, OnOrder: s.OnOrder, Units: s.Units, UnitCost: plainCents(s.UnitCostCents)})
 	}
+	if v.NotCounted, err = repository.NotCountedProducts(ctx, h.Pool, ws); err != nil {
+		fail("products not counted", err)
+	}
 	orders, err := repository.ListPurchaseOrders(ctx, h.Pool, ws, 0, 50)
 	if err != nil {
 		fail("orders", err)

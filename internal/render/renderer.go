@@ -425,6 +425,7 @@ type ExecutiveView struct {
 	TopProducts  []RankRow
 	TopCustomers []RankRow
 	LowStock     []LowStockRow
+	NotCounted   int // active products not counted yet, so not judged
 
 	// Targets are the owner's targets against their actuals (#465).
 	Targets []TargetRow
@@ -1217,6 +1218,8 @@ type ProductRow struct {
 	HasMargin bool
 	// OutOfStock is set at zero stock (LowStock is set too when tracked).
 	OutOfStock bool
+	// NotCounted is set when nobody has counted it yet: the stock is unknown.
+	NotCounted bool
 	// MinAge is the product's age restriction, 0 when none (#1166).
 	MinAge int
 	// StockPercent fills the stock meter: 100 at three times the reorder
@@ -1858,7 +1861,9 @@ type ProductsSummary struct {
 	LowStock, OutOfStock    int
 	// NoReorderLevel counts active products with no reorder level set;
 	// they can run out without ever appearing in the restock list.
-	NoReorderLevel         int
+	NoReorderLevel int
+	// Uncounted counts active products nobody has counted yet.
+	Uncounted              int
 	CostValue, RetailValue float64 // stock on hand at cost / at price
 	Categories             []string
 	// LowNames lists a few low-stock products for the alert.
@@ -1971,6 +1976,7 @@ type ProductDetailView struct {
 	Reorder    int
 	LowStock   bool
 	OutOfStock bool
+	NotCounted bool // nobody has counted it yet; Stock is 0 but unknown
 	Reasons    []Choice
 	// ReceiptKey is the receive form's one-time key; ReceivePacks are the
 	// pack sizes a delivery can be counted in. Receipt explains the

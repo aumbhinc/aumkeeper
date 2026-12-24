@@ -163,7 +163,7 @@ func (h *ProductsHandler) loadCatalog(r *http.Request, data *render.RenderData) 
 	data.ProductsFound, data.ProductsNext = found, nextOffset(0, len(products), found)
 	data.ProductsSummary = render.ProductsSummary{
 		Total: totals.Total, Active: totals.Active, Inactive: totals.Total - totals.Active,
-		LowStock: totals.Restock, OutOfStock: totals.OutOfStock, NoReorderLevel: totals.NoReorderLevel,
+		LowStock: totals.Restock, OutOfStock: totals.OutOfStock, NoReorderLevel: totals.NoReorderLevel, Uncounted: totals.Uncounted,
 		CostValue: totals.CostValue, RetailValue: totals.RetailValue, Categories: categories,
 	}
 	return nil
@@ -195,7 +195,7 @@ func (h *ProductsHandler) addAges(r *http.Request, rows []render.ProductRow) {
 
 // rows answers GET /products/rows with a page of the product list as HTML,
 // for a catalog too large to send whole (#1391): ?q= searches, ?show= is
-// active, inactive or restock, ?category=, ?family=, ?sort= and ?offset= are
+// active, inactive, restock or uncounted, ?category=, ?family=, ?sort= and ?offset= are
 // the page's own controls, and ?product= asks for that one product.
 func (h *ProductsHandler) rows(w http.ResponseWriter, r *http.Request) {
 	q := r.URL.Query()
@@ -395,7 +395,7 @@ func productRows(products []domain.Product) ([]render.ProductRow, render.Product
 			ID:          p.ID, SKU: p.SKU, Name: p.Name, Description: p.Description,
 			Category: p.Category, Unit: p.Unit, Price: p.Price, Cost: p.Cost,
 			StockQuantity: p.StockQuantity, ReorderLevel: p.ReorderLevel,
-			Status: p.Status, LowStock: p.NeedsReorder(), OutOfStock: p.StockQuantity <= 0,
+			Status: p.Status, LowStock: p.NeedsReorder(), OutOfStock: p.OutOfStock(), NotCounted: p.NotCounted,
 			ImageURL: productImageURL(p), ThumbURL: productThumbURL(p), Initial: initial(p.Name),
 		}
 		if p.Price > 0 && p.Cost > 0 {
@@ -427,6 +427,9 @@ func productRows(products []domain.Product) ([]render.ProductRow, render.Product
 		}
 		if p.Status == domain.ProductStatusActive && p.ReorderLevel <= 0 {
 			sum.NoReorderLevel++
+		}
+		if p.Status == domain.ProductStatusActive && p.NotCounted {
+			sum.Uncounted++
 		}
 		if row.OutOfStock {
 			sum.OutOfStock++

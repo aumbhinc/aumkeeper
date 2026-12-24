@@ -514,6 +514,14 @@ func (r *productRepository) adjustStock(ctx context.Context, workspaceID, produc
 		change = *setTo - have
 	}
 	if change == 0 {
+		if setTo != nil && *setTo == 0 {
+			if err := countZero(ctx, tx, workspaceID, productID, note, by); err != nil {
+				return domain.StockMovement{}, err
+			}
+			if err := tx.Commit(ctx); err != nil {
+				return domain.StockMovement{}, fmt.Errorf("commit: %w", err)
+			}
+		}
 		return domain.StockMovement{ProductID: productID, Balance: have, Reason: reason}, nil
 	}
 	bal, err := moveStockKeyed(ctx, tx, workspaceID, productID, change, reason, note, 0, by, key)

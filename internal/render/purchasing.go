@@ -7,6 +7,7 @@ type PurchasingView struct {
 	Notice, Error string
 	Token         string // one-time key for the form on the page
 	Reorder       []ReorderRow
+	NotCounted    int // active products not counted yet, so not suggested
 	Orders        []PurchaseOrderRow
 	Suppliers     []SupplierRow
 	Products      []PurchaseProductOption

@@ -251,7 +251,8 @@ func (h *ProductsHandler) detail(w http.ResponseWriter, r *http.Request, id, sta
 		v.Packs = append(v.Packs, row)
 	}
 	v.Stock, v.Reorder = p.StockQuantity, p.ReorderLevel
-	v.LowStock, v.OutOfStock = p.NeedsReorder(), p.StockQuantity <= 0
+	v.LowStock, v.OutOfStock = p.NeedsReorder(), p.OutOfStock()
+	v.NotCounted = p.NotCounted
 	// "Receive a delivery" from the reorder list opens the stock form on
 	// the received reason, so staff only enter the quantity.
 	preselect := ""
