@@ -137,17 +137,21 @@ func (d Discount) off(base int64) int64 {
 }
 
 // PriceLine is one line to price: the catalog price in cents, how many,
-// and any discount on the line.
+// any discount on the line, and how the product is taxed (nil for the
+// business's standard rate).
 type PriceLine struct {
 	UnitCents int64
 	Quantity  int
 	Discount  Discount
+	Tax       *LineTax
 }
 
 // PricedLine is a line's money: Gross = unit × quantity, Net = Gross −
-// Discount.
+// Discount. Sold is its part of the whole sale, after the order discount:
+// how it was taxed, and its share of net sales and of the tax.
 type PricedLine struct {
 	Gross, Discount, Net int64
+	Sold                 TaxedLine
 }
 
 // SaleTotals is a sale's money, all in cents.
@@ -156,7 +160,9 @@ type PricedLine struct {
 //	ItemDiscounts sum of line discounts
 //	Subtotal      ItemsGross − ItemDiscounts
 //	OrderDiscount money off the subtotal
-//	Tax           SaleTax.On(Subtotal − OrderDiscount), 0 when exempt
+//	Tax           SaleTax.On(Subtotal − OrderDiscount), 0 when exempt; when
+//	              lines have different rates, the sum of each rate's tax on
+//	              its share (line_tax.go)
 //	TaxRemoved    the tax taken out of the price of an exempt sale, when the
 //	              owner chose that; an order stores it as part of its discount
 //	Total         Subtotal − OrderDiscount − TaxRemoved + Tax, or without
@@ -180,7 +186,7 @@ func (e *PriceError) Error() string { return e.Msg }
 // A discount larger than what it applies to is a *PriceError.
 func PriceSale(lines []PriceLine, orderDiscount Discount, tax SaleTax) ([]PricedLine, SaleTotals, error) {
 	var t SaleTotals
-	out := make([]PricedLine, len(lines))
+	out, sold := make([]PricedLine, len(lines)), make([]TaxedLine, len(lines))
 	for i, l := range lines {
 		gross := l.UnitCents * int64(l.Quantity)
 		d := l.Discount.off(gross)
@@ -188,6 +194,7 @@ func PriceSale(lines []PriceLine, orderDiscount Discount, tax SaleTax) ([]Priced
 			return nil, SaleTotals{}, &PriceError{Line: i, Msg: "A line's discount can't be more than the line."}
 		}
 		out[i] = PricedLine{Gross: gross, Discount: d, Net: gross - d}
+		sold[i] = TaxedLine{LineTax: tax.For(l.Tax), Total: gross - d}
 		t.ItemsGross += gross
 		t.ItemDiscounts += d
 	}
@@ -197,16 +204,13 @@ func PriceSale(lines []PriceLine, orderDiscount Discount, tax SaleTax) ([]Priced
 		return nil, SaleTotals{}, &PriceError{Line: -1, Msg: "The order discount can't be more than the subtotal."}
 	}
 	t.Total = t.Subtotal - t.OrderDiscount
-	if tax.Exempt {
-		if tax.Inclusive && tax.NoTaxReduces {
-			t.TaxRemoved = tax.On(t.Total)
-			t.Total -= t.TaxRemoved
-		}
-		return out, t, nil
-	}
-	t.Tax = tax.On(t.Total)
+	t.Tax, t.TaxRemoved = taxLines(sold, t.Total, tax)
+	t.Total -= t.TaxRemoved
 	if !tax.Inclusive {
 		t.Total += t.Tax
+	}
+	for i := range out {
+		out[i].Sold = sold[i]
 	}
 	return out, t, nil
 }
