@@ -16,7 +16,8 @@ import (
 )
 
 // #1608: charging $0.00 because an item has no price is asked about once.
-// Pressing again records it, so a gift still goes through.
+// Pressing again records it, so a gift still goes through. A double tap is not
+// an answer, and going back to the sale asks again (#1635).
 func TestNewSaleAsksBeforeChargingZeroForAnUnpricedItem(t *testing.T) {
 	dbURL, chrome := needBrowser(t)
 	ln, err := net.Listen("tcp", "127.0.0.1:0")
@@ -77,7 +78,28 @@ func TestNewSaleAsksBeforeChargingZeroForAnUnpricedItem(t *testing.T) {
 	if !strings.Contains(asked, "Everything bagel has no price") || path != "/addorder" || orders() != before {
 		t.Fatalf("first press: %q at %s with %d new orders; want a question and no sale", asked, path, orders()-before)
 	}
-	if err := chromedp.Run(bctx, press("complete"), chromedp.WaitNotPresent("#payErr", chromedp.ByQuery),
+	// Two presses in one go are a double tap, here on a freshly opened payment
+	// screen. Then the sale is opened again and asked about again.
+	var doubled, reopened string
+	if err := chromedp.Run(bctx,
+		press("backToSale"), press("charge"),
+		chromedp.Evaluate(`document.getElementById("complete").click(), document.getElementById("complete").click()`, nil),
+		chromedp.WaitVisible("#payErr", chromedp.ByQuery),
+		chromedp.Text("#payErr", &doubled, chromedp.ByQuery),
+		chromedp.Sleep(time.Second),
+		press("backToSale"), press("charge"),
+		chromedp.WaitNotVisible("#payErr", chromedp.ByQuery),
+		press("complete"),
+		chromedp.WaitVisible("#payErr", chromedp.ByQuery),
+		chromedp.Text("#payErr", &reopened, chromedp.ByQuery),
+		chromedp.Evaluate(`location.pathname`, &path),
+	); err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(doubled, "has no price") || !strings.Contains(reopened, "has no price") || path != "/addorder" || orders() != before {
+		t.Fatalf("double tap: %q; opened again: %q; at %s with %d new orders; want the question both times and no sale", doubled, reopened, path, orders()-before)
+	}
+	if err := chromedp.Run(bctx, chromedp.Sleep(time.Second), press("complete"), chromedp.WaitNotPresent("#payErr", chromedp.ByQuery),
 		chromedp.WaitReady("body", chromedp.ByQuery), chromedp.Evaluate(`location.pathname`, &path)); err != nil {
 		t.Fatal(err)
 	}
