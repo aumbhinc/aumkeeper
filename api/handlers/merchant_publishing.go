@@ -253,11 +253,12 @@ func NewPublishingHandler(db repository.CommerceDB) http.Handler {
 			Look   domain.AgeLook // see catalogCheck.Look
 		}
 		var view struct {
-			Account render.AccountBar
-			Rows    []row
-			Next    int
-			Waiting int // priced products not yet online
-			Added   string
+			Account  render.AccountBar
+			Currency string
+			Rows     []row
+			Next     int
+			Waiting  int // priced products not yet online
+			Added    string
 			// Counts is where every product stands; nil if it can't be read.
 			Counts *repository.PublishCounts
 			Open   bool // the public catalog is switched on
@@ -287,7 +288,7 @@ func NewPublishingHandler(db repository.CommerceDB) http.Handler {
 			view.ProblemID = n
 		}
 		view.NoneChosen = waitingOnly && r.URL.Query().Get("none") == "1"
-		view.Account = accountBar(acct)
+		view.Account, view.Currency = accountBar(acct), businessCurrency(r).Code
 		if n, err := strconv.Atoi(r.URL.Query().Get("added")); err == nil && n >= 0 {
 			view.Added = strconv.Itoa(n)
 		}
