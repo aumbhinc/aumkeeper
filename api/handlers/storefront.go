@@ -10,6 +10,7 @@ import (
 	"strings"
 	"time"
 
+	"aumkeeper/internal/currency"
 	"aumkeeper/internal/domain"
 	"aumkeeper/internal/repository"
 
@@ -81,6 +82,9 @@ func catalogText(r *http.Request, name string) string {
 	}
 	return string(s)
 }
+
+// Money is how the store's prices are written, for the page's own total.
+func (v storefrontView) Money() currency.Currency { return currency.For(v.Store.Currency) }
 
 // CartItems reports whether any listed item can go in the cart. A store
 // that only takes quote requests shows no cart button.
