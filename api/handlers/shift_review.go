@@ -238,8 +238,8 @@ func (h *ShiftReviewHandler) save(w http.ResponseWriter, r *http.Request, acct d
 		return
 	}
 	in = matchPunch(in, stored.ClockIn, loc)
-	if out != nil && stored.ClockOut != nil {
-		*out = matchPunch(*out, *stored.ClockOut, loc)
+	if out != nil {
+		*out = matchClockOut(in, *out, stored.ClockOut, loc)
 	}
 	// Leaving clock-out empty keeps an open shift open; the form only
 	// offers that for a shift still in progress.
@@ -309,6 +309,19 @@ func matchPunch(submitted, stored time.Time, loc *time.Location) time.Time {
 	other := submitted.Add(time.Duration(submittedOffset-storedOffset) * time.Second)
 	if other.In(loc).Format(formTime) == wall {
 		return other
+	}
+	return submitted
+}
+
+// matchClockOut settles a submitted clock-out. A shift still open has no
+// stored one, so a repeated time that would come before the clock-in is the
+// later of the two.
+func matchClockOut(in, submitted time.Time, stored *time.Time, loc *time.Location) time.Time {
+	if stored != nil {
+		return matchPunch(submitted, *stored, loc)
+	}
+	if !submitted.After(in) {
+		return matchPunch(submitted, in, loc)
 	}
 	return submitted
 }

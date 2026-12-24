@@ -39,3 +39,28 @@ func TestMatchPunchWhenClocksGoBack(t *testing.T) {
 		}
 	}
 }
+
+// A forgotten clock-out has no stored punch to go by, only the clock-in.
+func TestMatchClockOutOfOpenShift(t *testing.T) {
+	loc, err := time.LoadLocation("America/Chicago")
+	if err != nil {
+		t.Fatal(err)
+	}
+	for name, tt := range map[string]struct{ in, form, want string }{
+		"in and out in the second 1 AM hour": {"2026-11-01T01:40:00-06:00", "2026-11-01T01:55", "2026-11-01T01:55:00-06:00"},
+		"out before in stays wrong":          {"2026-11-01T05:00:00-06:00", "2026-11-01T04:00", "2026-11-01T04:00:00-06:00"},
+		"ordinary clock-out":                 {"2026-12-08T09:00:00-06:00", "2026-12-08T17:30", "2026-12-08T17:30:00-06:00"},
+	} {
+		in, err := time.Parse(time.RFC3339, tt.in)
+		if err != nil {
+			t.Fatal(err)
+		}
+		_, out, err := parseShiftTimes("2026-11-01T00:00", tt.form, loc)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if got := matchClockOut(in, *out, nil, loc).Format(time.RFC3339); got != tt.want {
+			t.Errorf("%s: got %s, want %s", name, got, tt.want)
+		}
+	}
+}
