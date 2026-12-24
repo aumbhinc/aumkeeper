@@ -167,6 +167,13 @@ func codeError(err error, fallback string) error {
 	if errors.Is(err, repository.ErrVariantTaken) {
 		return ProductErrors{"master": "That variant already exists in this family. Choose another variant or open the existing product."}
 	}
+	if errors.Is(err, repository.ErrDishesHeld) {
+		return ProductErrors{"madeToOrder": "Made to order opens with the next update. Please try again later."}
+	}
+	var onHand *repository.ErrStockOnHand
+	if errors.As(err, &onHand) {
+		return ProductErrors{"madeToOrder": fmt.Sprintf("There are still %d on hand. Under Stock, sell, count or write them off so that none are left. Then tick Made to order again.", onHand.Units)}
+	}
 	var taken *repository.ErrCodeTaken
 	if errors.As(err, &taken) {
 		return &CodeTakenError{Code: taken.Code, ProductID: taken.ProductID, ProductName: taken.ProductName}

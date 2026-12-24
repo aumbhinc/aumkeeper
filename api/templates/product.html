@@ -179,7 +179,7 @@ details.pack .body h3{font-size:15px;margin:14px 0 8px}
           {{ template "product_description_draft" }}
         </div>
         <div class="full">{{ template "product_master" $f }}</div>
-        <div class="full"><label class="f"><input type="checkbox" id="madeToOrder" name="madeToOrder" value="1"{{ if $f.MadeToOrder }} checked{{ end }}{{ if not $v.CanPrice }} disabled{{ end }}> Made to order (don't track stock)</label></div>
+        {{ if or $f.MadeToOrder dishesOpen }}<div class="full"><label class="f"><input type="checkbox" id="madeToOrder" name="madeToOrder" value="1"{{ if $f.MadeToOrder }} checked{{ end }}{{ if not $v.CanPrice }} disabled{{ end }}> Made to order (don't track stock)</label></div>{{ end }}
         <div><label class="f" for="reorderLevel">Reorder when stock reaches <span class="hint">(0 = don't track)</span></label><input class="in num" id="reorderLevel" name="reorderLevel" inputmode="numeric" value="{{ $f.ReorderLevel }}"></div>
       </div>
       </details>
@@ -224,7 +224,7 @@ details.pack .body h3{font-size:15px;margin:14px 0 8px}
   <!-- Stock -->
   <section class="card" id="stock" aria-labelledby="h-stock">
     <h2 id="h-stock">Stock</h2>
-    {{ if $v.MadeToOrder }}<p class="lead">This product is made to order, so its stock is not tracked. Sales and returns leave the count alone. The food cost is your estimate, for reports only.</p>{{ else }}
+    {{ if $v.MadeToOrder }}<p class="lead">This product is made to order, so its stock is not tracked. Sales and returns leave the count alone. The food cost is your estimate, for reports only.</p>{{ if $v.Stock }}<p><strong>{{ $v.Stock }} {{ $v.Unit }} from before are still in your inventory value.</strong> To write them off, turn Made to order off, save, and remove them here. Then turn it on again.</p>{{ end }}{{ else }}
     <p class="lead"><b class="num">{{ $v.Stock }}</b> {{ $v.Unit }} on hand{{ range $v.Packs }}{{ if .Active }} · {{ .InStock }} × {{ .Name }}{{ end }}{{ end }}{{ if $v.Reorder }} · reorder at {{ $v.Reorder }}{{ end }}. Every change is recorded below.</p>{{ end }}
     {{ if and $v.Error (eq $v.Section "stock") }}<div class="alert" role="alert">{{ $v.Error }}</div>{{ end }}
     {{ if and (not $v.MadeToOrder) (or $v.LowStock $v.OutOfStock) }}<p><a class="btn" href="/products/{{ $v.ID }}?receive=1#stock">Receive a delivery</a></p>{{ end }}

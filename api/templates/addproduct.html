@@ -353,9 +353,10 @@
         </div>
 {{ end }}
 {{ define "addproduct_stock" }}
-        <div class="form-group">
-          <label><input type="checkbox" id="madeToOrder" name="madeToOrder" value="1"{{ if .ProductForm.MadeToOrder }} checked{{ end }}> Made to order (don't track stock)</label>
-        </div>
+        {{ if or .ProductForm.MadeToOrder dishesOpen }}<div class="form-group">
+          <label><input type="checkbox" id="madeToOrder" name="madeToOrder" value="1"{{ if .ProductForm.MadeToOrder }} checked{{ end }}{{ if index .Errors "madeToOrder" }} aria-invalid="true" aria-describedby="madeToOrder-error"{{ end }}> Made to order (don't track stock)</label>
+          {{ with index .Errors "madeToOrder" }}<div class="error-msg" id="madeToOrder-error">{{ . }}</div>{{ end }}
+        </div>{{ end }}
         <div class="form-group">
           <label for="stockQuantity">Stock on hand</label>
           <input id="stockQuantity" name="stockQuantity"{{ if and .ProductFromSale (not .ProductForm.MadeToOrder) }} required="required"{{ end }}{{ if .ProductForm.MadeToOrder }} disabled{{ end }} inputmode="numeric" placeholder="0" value="{{ .ProductForm.StockQuantity }}"{{ if index .Errors "stockQuantity" }} aria-invalid="true" aria-describedby="stockQuantity-error"{{ end }}>

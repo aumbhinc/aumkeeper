@@ -36,6 +36,8 @@ func TaskTimingEnabled() bool { return os.Getenv("TASK_TIMING") == "on" }
 // FuncMap returns reusable template helpers for all templates.
 func FuncMap() template.FuncMap {
 	return template.FuncMap{
+		// dishesOpen: a product can be made to order (domain.HoldDishes).
+		"dishesOpen": func() bool { return !domain.DishesHeld() },
 		// supportEmail is where customers write for help: SUPPORT_EMAIL,
 		// or SALES_EMAIL until a separate inbox exists. "" hides it.
 		// adsTag and adsSignupConversion render the Google Ads tag (see

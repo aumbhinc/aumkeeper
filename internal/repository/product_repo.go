@@ -102,6 +102,9 @@ func productDest(p *domain.Product) []any {
 }
 
 func (r *productRepository) Create(ctx context.Context, p domain.Product, by domain.User) (domain.Product, error) {
+	if p.MadeToOrder && domain.DishesHeld() {
+		return domain.Product{}, ErrDishesHeld
+	}
 	tx, err := r.repos.DB.Begin(ctx)
 	if err != nil {
 		return domain.Product{}, fmt.Errorf("begin: %w", err)

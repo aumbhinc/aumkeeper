@@ -10,16 +10,11 @@ import (
 )
 
 // setMadeToOrder switches a product the way the product page does.
+// Set in the database: the app refuses it while units are on hand (#1433),
+// but a return has to be right for any product that was switched before.
 func (f posFixture) setMadeToOrder(t *testing.T, id int, on bool) {
 	t.Helper()
-	ctx := context.Background()
-	products := NewProductRepository(f.repos)
-	p, err := products.Get(ctx, f.ws.ID, id)
-	if err != nil {
-		t.Fatal(err)
-	}
-	p.MadeToOrder = on
-	if _, err := products.Update(ctx, p, p.UpdatedAt, f.actor, []string{"Stock tracking changed"}); err != nil {
+	if _, err := f.pool.Exec(context.Background(), `UPDATE products SET track_stock = NOT $3::boolean, updated_at = NOW() WHERE workspace_id = $1 AND id = $2`, f.ws.ID, id, on); err != nil {
 		t.Fatal(err)
 	}
 }

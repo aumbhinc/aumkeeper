@@ -110,6 +110,7 @@ func main() {
 	// answers and pages show "unavailable" messages even while Postgres is
 	// down. When the database is reachable and migrated, the full routes
 	// are swapped in. The app never exits because the database is down.
+	domain.HoldDishes(os.Getenv("MADE_TO_ORDER") == "off")
 	app := &swapHandler{}
 	app.set(buildRoutes(renderer, nil))
 

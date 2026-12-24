@@ -36,6 +36,18 @@ var ErrEditConflict = errors.New("the product was changed by someone else")
 // the stock of a made-to-order product, which has none (#1158).
 var ErrStockNotTracked = errors.New("this product is made to order, so its stock is not tracked")
 
+// ErrDishesHeld is returned when a product would become made to order while
+// that is held (domain.HoldDishes).
+var ErrDishesHeld = errors.New("made to order is not open yet")
+
+// ErrStockOnHand is returned when a product with units on hand would become
+// made to order: they would leave every count and stay in the books (#1433).
+type ErrStockOnHand struct{ Units int }
+
+func (e *ErrStockOnHand) Error() string {
+	return fmt.Sprintf("%d units are still on hand", e.Units)
+}
+
 // ErrStockBelowZero is returned when a stock change would leave less than
 // none. Available is what's on hand.
 type ErrStockBelowZero struct{ Available int }
@@ -319,6 +331,23 @@ func updateProductTx(ctx context.Context, tx pgx.Tx, p domain.Product, version t
 	// history line written below refers to it.
 	if _, err := tx.Exec(ctx, `SELECT 1 FROM workspaces WHERE id = $1 FOR KEY SHARE`, p.WorkspaceID); err != nil {
 		return domain.Product{}, fmt.Errorf("lock workspace: %w", err)
+	}
+	if p.MadeToOrder {
+		// Locked, so that nothing is sold or received in between.
+		var tracked bool
+		var units int
+		err := tx.QueryRow(ctx, `SELECT track_stock, stock_quantity FROM products WHERE workspace_id = $1 AND id = $2 FOR UPDATE`,
+			p.WorkspaceID, p.ID).Scan(&tracked, &units)
+		switch {
+		case errors.Is(err, pgx.ErrNoRows):
+			return domain.Product{}, ErrNotFound
+		case err != nil:
+			return domain.Product{}, fmt.Errorf("lock product: %w", err)
+		case tracked && domain.DishesHeld():
+			return domain.Product{}, ErrDishesHeld
+		case tracked && units != 0:
+			return domain.Product{}, &ErrStockOnHand{Units: units}
+		}
 	}
 	if err := checkCodesFree(ctx, tx, p.WorkspaceID, p.ID, 0, append([]string{p.SKU}, p.Barcodes...)); err != nil {
 		return domain.Product{}, err
