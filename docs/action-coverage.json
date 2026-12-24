@@ -521,6 +521,18 @@
       "note": "First-run and lifecycle cards."
     },
     {
+      "key": "POST /advice",
+      "surface": "form",
+      "route": "POST /advice",
+      "job": "daily-reconciliation",
+      "service": "repository.AdviceRepository",
+      "permission": "owner",
+      "status": "blocked:owner-decision",
+      "tool": "",
+      "autonomy": "none",
+      "note": "An owner's answer to a recommendation stays with the owner."
+    },
+    {
       "key": "POST /owner-decisions/{}",
       "surface": "form",
       "route": "POST /owner-decisions/{id}",

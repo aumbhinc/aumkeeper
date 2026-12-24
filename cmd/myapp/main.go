@@ -751,6 +751,7 @@ func buildRoutesWithMailer(renderer *render.Renderer, pool *pgxpool.Pool, mailer
 		ownerAdvice := pages(handlers.NewAdviceHandler(renderer, repository.NewAdviceRepository(pool)))
 		mux.Handle("GET "+handlers.AdvicePath, ownerAdvice)
 		mux.Handle("GET "+handlers.BriefPath, ownerAdvice)
+		mux.Handle("POST "+handlers.AdvicePath, protect(handlers.NewAdviceHandler(renderer, repository.NewAdviceRepository(pool))))
 		reviewBusiness := protect(handlers.NewOwnerActivationHandler(pool))
 		mux.Handle("GET /review-business", reviewBusiness)
 		mux.Handle("POST /review-business/prices", reviewBusiness)

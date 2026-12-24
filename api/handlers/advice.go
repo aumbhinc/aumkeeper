@@ -2,8 +2,10 @@ package handlers
 
 import (
 	"context"
+	"errors"
 	"log"
 	"net/http"
+	"strconv"
 	"time"
 
 	"aumkeeper/internal/advice"
@@ -12,7 +14,8 @@ import (
 	"aumkeeper/internal/repository"
 )
 
-// The owner's recommendations and brief (#1467). Both pages only read.
+// The owner's recommendations and brief (#1467). An owner's
+// answer is recorded and changes nothing else.
 const (
 	AdvicePath = "/advice"
 	BriefPath  = "/brief"
@@ -23,6 +26,8 @@ const (
 type AdviceSource interface {
 	Facts(ctx context.Context, ws, userID int, now time.Time) (*advice.Facts, error)
 	Brief(ctx context.Context, ws, userID int, now time.Time, span advice.Span) (repository.Brief, error)
+	Decisions(ctx context.Context, ws, userID int, now time.Time) ([]advice.Decision, error)
+	Decide(ctx context.Context, ws, userID int, now time.Time, kind string, ref int, status string) error
 }
 
 // AdviceHandler serves GET /advice and GET /brief to a business's owner.
@@ -51,24 +56,80 @@ func (h *AdviceHandler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	ctx, cancel := context.WithTimeout(r.Context(), adviceTimeout)
 	defer cancel()
 	w.Header().Set("Cache-Control", "no-store")
+	if r.Method == http.MethodPost {
+		h.decide(ctx, w, r, acct)
+		return
+	}
 	if r.URL.Path == BriefPath {
 		h.brief(ctx, w, r, acct)
 		return
 	}
 	data := &render.RenderData{Title: "What to do next", Description: "Recommendations from your own records", Page: "advice", Account: accountBar(acct)}
-	f, err := h.Source.Facts(ctx, acct.Workspace.ID, acct.User.ID, h.Now())
+	now := h.Now()
+	f, err := h.Source.Facts(ctx, acct.Workspace.ID, acct.User.ID, now)
+	var decided []advice.Decision
+	if err == nil {
+		decided, err = h.Source.Decisions(ctx, acct.Workspace.ID, acct.User.ID, now)
+	}
 	if err != nil {
 		log.Println("❌ Advice:", err)
 		data.Advice.Unavailable = true
 		h.Renderer.RenderStatus(w, http.StatusServiceUnavailable, "advice", data)
 		return
 	}
-	data.Advice = adviceView(f, advice.Recommend(f))
+	data.Advice = adviceView(f, advice.Open(advice.Recommend(f), decided, f.Today), !data.Account.PlanEnded)
+	data.Advice.Decided = decidedRows(f, decided)
+	data.Advice.Notice = adviceNotices[r.URL.Query().Get("done")]
+	if r.URL.Query().Get("gone") != "" {
+		data.Advice.Error = "That recommendation has changed since the page was opened, so nothing was recorded. Here is the latest."
+	}
 	h.Renderer.OK(w, "advice", data)
 }
 
-func adviceView(f *advice.Facts, items []advice.Item) render.AdviceView {
-	v := render.AdviceView{Count: len(items), Period: dateRange(f.From, f.To)}
+var adviceNotices = map[string]string{
+	advice.Approved:  "Recorded. Nothing was changed for you: make the change yourself, and this page will show what happens.",
+	advice.Rejected:  "Recorded. You won't be asked again for 4 weeks unless it gets much worse.",
+	advice.Postponed: "Recorded. It comes back in 7 days, or sooner if it gets much worse.",
+}
+
+// decide records an answer, POST /advice.
+func (h *AdviceHandler) decide(ctx context.Context, w http.ResponseWriter, r *http.Request, acct domain.Account) {
+	r.Body = http.MaxBytesReader(w, r.Body, 4096)
+	ref, err := strconv.Atoi(r.PostFormValue("ref"))
+	status := r.PostFormValue("answer")
+	if _, ok := advice.AskAgainDays[status]; !ok || err != nil {
+		http.Error(w, "Choose an answer on the page.", http.StatusBadRequest)
+		return
+	}
+	switch err := h.Source.Decide(ctx, acct.Workspace.ID, acct.User.ID, h.Now(), r.PostFormValue("kind"), ref, status); {
+	case errors.Is(err, repository.ErrAdviceGone):
+		http.Redirect(w, r, AdvicePath+"?gone=1", http.StatusSeeOther)
+	case err != nil:
+		log.Println("❌ Advice decision:", err)
+		http.Error(w, "Your answer couldn't be recorded. Nothing was changed. Please go back and try again.", http.StatusInternalServerError)
+	default:
+		http.Redirect(w, r, AdvicePath+"?done="+status, http.StatusSeeOther)
+	}
+}
+
+func decidedRows(f *advice.Facts, ds []advice.Decision) []render.AdviceDecided {
+	word := map[string]string{advice.Approved: "You approved this", advice.Rejected: "You turned this down", advice.Postponed: "You postponed this"}
+	var out []render.AdviceDecided
+	for _, d := range ds {
+		if d.Status != advice.Approved && !f.Today.Before(d.AskAgain) {
+			continue // it can be asked again: no longer an answer
+		}
+		row := render.AdviceDecided{Title: d.Title, Answer: word[d.Status] + " on " + d.DecidedOn.Format("January 2"), Outcome: d.Outcome(f.Today, f.Money)}
+		if d.Status != advice.Approved {
+			row.Answer += ". It can come back on " + d.AskAgain.Format("January 2")
+		}
+		out = append(out, row)
+	}
+	return out
+}
+
+func adviceView(f *advice.Facts, items []advice.Item, canDecide bool) render.AdviceView {
+	v := render.AdviceView{Count: len(items), CanDecide: canDecide, Period: dateRange(f.From, f.To)}
 	when := map[advice.Urgency]string{advice.Now: "Do this now", advice.Soon: "This week", advice.Plan: "When you have time"}
 	for _, g := range []struct{ key, title string }{
 		{advice.GroupProfit, "Earn more on what you sell"},
@@ -81,7 +142,7 @@ func adviceView(f *advice.Facts, items []advice.Item) render.AdviceView {
 			if it.Group != g.key {
 				continue
 			}
-			row := render.AdviceRow{Item: it, When: when[it.Urgency]}
+			row := render.AdviceRow{Item: it, When: when[it.Urgency], CanDecide: canDecide}
 			if len(group.Items) < adviceShown {
 				group.Items = append(group.Items, row)
 			} else {
@@ -118,8 +179,12 @@ func (h *AdviceHandler) brief(ctx context.Context, w http.ResponseWriter, r *htt
 	now := h.Now()
 	b, err := h.Source.Brief(ctx, acct.Workspace.ID, acct.User.ID, now, span)
 	var f *advice.Facts
+	var decided []advice.Decision
 	if err == nil {
 		f, err = h.Source.Facts(ctx, acct.Workspace.ID, acct.User.ID, now)
+	}
+	if err == nil {
+		decided, err = h.Source.Decisions(ctx, acct.Workspace.ID, acct.User.ID, now)
 	}
 	if err != nil {
 		log.Println("❌ Brief:", err)
@@ -127,7 +192,7 @@ func (h *AdviceHandler) brief(ctx context.Context, w http.ResponseWriter, r *htt
 		h.Renderer.RenderStatus(w, http.StatusServiceUnavailable, "brief", data)
 		return
 	}
-	items := advice.Recommend(f)
+	items := advice.Open(advice.Recommend(f), decided, f.Today)
 	v.Period, v.Changes, v.Advice = dateRange(b.From, b.To), b.Changes, len(items)
 	v.Was = "before"
 	switch span {

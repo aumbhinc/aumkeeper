@@ -12,6 +12,14 @@
     <p><strong>What this can't tell you:</strong> {{ .Limits }}</p>
   </details>
   <a class="ad-go" href="{{ .URL }}">{{ .Link }}</a>
+  {{ if .CanDecide }}
+  <form class="ad-answer" method="POST" action="/advice">
+    <input type="hidden" name="kind" value="{{ .Kind }}"><input type="hidden" name="ref" value="{{ .Ref }}">
+    <button class="btn btn-primary" type="submit" name="answer" value="approved">I'll do this</button>
+    <button class="btn" type="submit" name="answer" value="postponed">Ask me in 7 days</button>
+    <button class="btn" type="submit" name="answer" value="rejected">No thanks</button>
+  </form>
+  {{ end }}
 </li>
 {{ end }}
 
@@ -39,6 +47,7 @@
 .ad-table th:first-child{text-align:left;padding-left:0;font-weight:400}
 .ad-state{font-size:.9375rem}.ad-state.better{color:var(--done);font-weight:600}.ad-state.worse{color:var(--problem);font-weight:600}
 .ad-note{display:block;font-size:.9375rem;color:var(--text-muted);text-align:left}
+.ad-answer{display:flex;flex-wrap:wrap;gap:8px;margin-top:8px}.ad-answer .btn{min-height:44px}
 main .card+.card{margin-top:16px}
 </style>
 {{ end }}
@@ -55,6 +64,8 @@ main .card+.card{margin-top:16px}
 {{ template "auth_nav" . }}
 <main class="page wide">
 {{ with .Advice }}
+  {{ with .Notice }}<div class="alert alert-notice" role="status">{{ . }}</div>{{ end }}
+  {{ with .Error }}<div class="alert alert-error" role="alert">{{ . }}</div>{{ end }}
   <section class="card">
     <h1>What to do next</h1>
     <p class="ad-lead">Worked out from your own sales, costs, stock and bills. Nothing here changes a price, places an order or contacts anyone. You decide.</p>
@@ -77,6 +88,13 @@ main .card+.card{margin-top:16px}
     {{ end }}
   </section>
   {{ end }}
+  {{ end }}
+  {{ if .Decided }}
+  <section class="card" id="decided" style="margin-top:24px">
+    <h2>What you decided</h2>
+    <p class="ad-lead">Figures are what your records show since. Other things change too, so they don't prove that your decision caused it.</p>
+    {{ range .Decided }}<p><strong>{{ .Title }}</strong><br>{{ .Answer }}.{{ with .Outcome }} {{ . }}{{ end }}</p>{{ end }}
+  </section>
   {{ end }}
 {{ end }}
 </main>

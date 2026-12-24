@@ -9,6 +9,15 @@ type AdviceView struct {
 	Count       int
 	// Period is the four weeks the figures cover.
 	Period string
+	// CanDecide shows the answer buttons. A read-only business has none.
+	CanDecide     bool
+	Notice, Error string
+	Decided       []AdviceDecided
+}
+
+// AdviceDecided is one answer the owner gave, and what the records show since.
+type AdviceDecided struct {
+	Title, Answer, Outcome string
 }
 
 // AdviceGroup is one heading and what belongs under it.
@@ -22,7 +31,8 @@ type AdviceGroup struct {
 // AdviceRow is one recommendation with its urgency in words.
 type AdviceRow struct {
 	advice.Item
-	When string
+	When      string
+	CanDecide bool
 }
 
 // BriefView is the owner's brief (/brief).

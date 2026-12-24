@@ -407,3 +407,105 @@ func TestAdviceIgnoresVoidedSales(t *testing.T) {
 		}
 	}
 }
+
+func TestAdviceDecisionsAndOutcomes(t *testing.T) {
+	pool := advicePool(t)
+	ctx := context.Background()
+	s, b := newAdviceShop(t, pool, "decide@example.test"), newAdviceShop(t, pool, "decide-b@example.test")
+	repo := NewAdviceRepository(pool)
+	cola := s.product("Cola", "1.00", "1.20", 60, "2026-01-05 09:00")
+	s.sale("2026-12-01 12:00", cola, 100, 1, "1.00", "0", "1.20") // $20 lost
+	const kind = "sold-below-cost"
+	open := func(now time.Time) bool {
+		t.Helper()
+		ds, err := repo.Decisions(ctx, s.ws, s.owner, now)
+		if err != nil {
+			t.Fatal(err)
+		}
+		f := s.facts(now)
+		for _, it := range advice.Open(advice.Recommend(f), ds, f.Today) {
+			if it.Kind == kind {
+				return true
+			}
+		}
+		return false
+	}
+	rows := func() int { return s.id(`SELECT COUNT(*) FROM advice_decisions`) }
+
+	// Only the owner of this business, and only what the records support.
+	admin := s.id(`INSERT INTO users (email) VALUES ('decide-admin@example.test') RETURNING id`)
+	s.exec(`INSERT INTO workspace_members (workspace_id, user_id, role) VALUES ($1, $2, 'admin')`, s.ws, admin)
+	for _, who := range []int{admin, b.owner, 0} {
+		if err := repo.Decide(ctx, s.ws, who, adviceNow, kind, cola, advice.Approved); !errors.Is(err, ErrAdviceOwner) {
+			t.Errorf("user %d answered: %v", who, err)
+		}
+	}
+	if err := repo.Decide(ctx, b.ws, b.owner, adviceNow, kind, cola, advice.Approved); !errors.Is(err, ErrAdviceGone) {
+		t.Errorf("another business's product: %v", err)
+	}
+	if err := repo.Decide(ctx, s.ws, s.owner, adviceNow, "waste", cola, advice.Approved); !errors.Is(err, ErrAdviceGone) {
+		t.Errorf("a recommendation nobody made: %v", err)
+	}
+	if err := repo.Decide(ctx, s.ws, s.owner, adviceNow, kind, cola, "pending"); err == nil || rows() != 0 {
+		t.Errorf("invalid answer: %v, %d rows", err, rows())
+	}
+
+	// Postponed: a double tap is one answer, another answer the same day is refused.
+	for range 2 {
+		if err := repo.Decide(ctx, s.ws, s.owner, adviceNow, kind, cola, advice.Postponed); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := repo.Decide(ctx, s.ws, s.owner, adviceNow, kind, cola, advice.Approved); !errors.Is(err, ErrAdviceGone) || rows() != 1 {
+		t.Errorf("second answer: %v, %d rows", err, rows())
+	}
+	if open(adviceNow) || open(adviceNow.AddDate(0, 0, 5)) {
+		t.Error("a postponed recommendation is still shown")
+	}
+	s.exec(`UPDATE advice_decisions SET decided_on = decided_on - 7, ask_again_on = ask_again_on - 7`)
+	if !open(adviceNow) {
+		t.Error("it didn't come back on its date")
+	}
+	s.exec(`UPDATE advice_decisions SET decided_on = decided_on + 7, ask_again_on = ask_again_on + 7`)
+	// Much worse: it comes back before its date.
+	s.sale("2026-12-20 12:00", cola, 300, 1, "1.00", "0", "1.20")
+	if !open(adviceNow) {
+		t.Error("a loss four times as large stayed hidden")
+	}
+
+	// Approved, then measured over the four whole weeks after.
+	s.exec(`DELETE FROM advice_decisions`)
+	if err := repo.Decide(ctx, s.ws, s.owner, adviceNow, kind, cola, advice.Approved); err != nil {
+		t.Fatal(err)
+	}
+	s.sale("2026-12-23 20:00", cola, 7, 1, "9.00", "0", "1.20")   // the day itself: on neither side
+	s.sale("2026-12-24 00:05", cola, 50, 1, "2.00", "0", "1.20")  // first day after: $40
+	s.sale("2027-01-20 23:55", cola, 10, 1, "2.00", "0", "1.20")  // last day: $8
+	s.sale("2027-01-21 00:05", cola, 999, 1, "9.00", "0", "1.20") // too late
+	b.sale("2027-01-05 12:00", b.product("Other", "9.00", "1.00", 5, "2026-01-05 09:00"), 9, 1, "9.00", "0", "1.00")
+	outcome := func(now time.Time) string {
+		t.Helper()
+		ds, err := repo.Decisions(ctx, s.ws, s.owner, now)
+		if err != nil || len(ds) != 1 {
+			t.Fatalf("%+v, %v", ds, err)
+		}
+		return ds[0].Outcome(s.facts(now).Today, s.facts(now).Money)
+	}
+	if got := outcome(adviceNow.AddDate(0, 0, 10)); !strings.HasPrefix(got, "Too early to say: 9 days of 28 days") || strings.Contains(got, "$40") {
+		t.Errorf("early: %q", got)
+	}
+	if got := outcome(adviceNow.AddDate(0, 0, 28)); !strings.HasPrefix(got, "Too early") { // 20 Jan isn't over
+		t.Errorf("the last day still running: %q", got)
+	}
+	// 400 sold at a 20 cent loss each before.
+	if got := outcome(adviceNow.AddDate(0, 0, 29)); got != "It earned -$80.00 after its cost in the four weeks before, and $48.00 in the four weeks after." {
+		t.Errorf("measured: %q", got)
+	}
+	s.sale("2027-01-10 12:00", cola, 1, 1, "2.00", "0", "")
+	if got := outcome(adviceNow.AddDate(0, 0, 29)); !strings.HasPrefix(got, "It can't be measured") {
+		t.Errorf("a cost missing since: %q", got)
+	}
+	if ds, err := repo.Decisions(ctx, b.ws, b.owner, adviceNow); err != nil || len(ds) != 0 {
+		t.Errorf("another business sees answers: %+v, %v", ds, err)
+	}
+}

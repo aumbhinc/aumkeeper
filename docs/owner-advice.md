@@ -9,7 +9,7 @@
 ## What holds everywhere
 
 - Owner only, checked in the handler and again in the database snapshot.
-- Read only. No price, order, message or task is made or changed.
+- No price, order, message or task is made or changed. Only an owner's answer is stored.
 - No AI model is called. Every figure is arithmetic on recorded data.
 - A missing cost is unknown, never zero. Too few records give no recommendation.
 - An estimate says how it was worked out and what could make it wrong.
@@ -55,6 +55,10 @@ Order quantity: sales a day × (delivery days + 14), less stock and orders alrea
 
 The thresholds are judgement calls, kept together at the top of `internal/advice/rules.go`. The amounts are in the business's own currency and aren't scaled for it: $20 and 20 rupees use the same number.
 
-## Not here yet
+## Answers and outcomes
 
-Postponing a recommendation and measuring what happened after an approval (#1472) need a migration.
+An owner can answer *I'll do this*, *Ask me in 7 days* or *No thanks* (`advice_decisions`). An answer is recorded and changes nothing else. The recommendation is worked out again from the records before the answer is saved.
+
+- It comes back after 29 days (approved), 7 (postponed) or 28 (turned down), or sooner when its estimate grows by half and by $20.
+- After an approval the page shows the figure kept at the time against the figure since: the product's gross profit in the four weeks before and after, the money in its stock, or what the customer owes past due. Before four weeks have passed, or with a cost missing, it says so and shows no result.
+- It never says that the decision caused the change.

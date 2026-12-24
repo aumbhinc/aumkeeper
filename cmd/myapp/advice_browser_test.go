@@ -124,6 +124,23 @@ func TestOwnerAdviceInBrowser(t *testing.T) {
 		}
 	}
 	shot("advice")
+	// Answer it: it leaves the list, and the answer is shown with no result yet.
+	if err := chromedp.Run(bctx,
+		chromedp.Evaluate(`document.querySelector('`+item+` button[value=approved]').scrollIntoView({block: "center"})`, nil),
+		chromedp.Click(item+" button[value=approved]", chromedp.ByQuery),
+		chromedp.WaitVisible("#decided", chromedp.ByQuery),
+		chromedp.Text("main", &text, chromedp.ByQuery)); err != nil {
+		t.Fatal(err)
+	}
+	for _, want := range []string{"Recorded. Nothing was changed for you", "You approved this on", "Too early to say"} {
+		if !strings.Contains(text, want) {
+			t.Errorf("after answering, the page doesn't say %q:\n%s", want, text)
+		}
+	}
+	if strings.Contains(text, "Do this now") {
+		t.Errorf("an answered recommendation is still listed:\n%s", text)
+	}
+	shot("answered")
 	if text, _ = open("/brief?span=week", 390); !strings.Contains(text, "nothing was sold in the period before") || !strings.Contains(text, "For tomorrow") {
 		t.Errorf("/brief: %s", text)
 	}
