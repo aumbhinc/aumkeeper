@@ -219,4 +219,50 @@ func TestAumButtonLeavesPagesUsableOnPhones(t *testing.T) {
 			t.Errorf("Aum covers store buttons: %v", covered)
 		}
 	})
+
+	// #1447: taking a payment. The cart slides in, and the payment step
+	// replaces it, with no scroll to make the button look again. Both ends
+	// and the middle of every button in the sale must reach that button, and
+	// nothing may run past the edge of the screen.
+	for _, width := range []int64{320, 360, 390, 430} {
+		t.Run(fmt.Sprintf("sale/payment-reachable-%d", width), func(t *testing.T) {
+			reachable := func(step, button string) chromedp.Action {
+				return chromedp.ActionFunc(func(ctx context.Context) error {
+					var bad []string
+					if err := chromedp.Evaluate(`(() => {
+					  const shown = [...document.querySelectorAll(".ticket :is(button,select,input)")].filter((b) => {
+					    const r = b.getBoundingClientRect();
+					    return r.width > 24 && r.height > 24 && b.checkVisibility({ visibilityProperty: true });
+					  });
+					  const name = (b) => b.id || b.getAttribute("aria-label") || b.textContent.trim();
+					  const out = shown.filter((b) => b.getBoundingClientRect().right > innerWidth).map((b) => name(b) + " runs off the screen");
+					  if (!shown.some((b) => b.matches("`+button+`"))) out.push("`+button+` is not shown");
+					  for (const b of shown.filter((b) => b.matches("#charge,#saveLater,#complete,#payLater"))) {
+					    const r = b.getBoundingClientRect();
+					    for (const x of [r.left + 16, (r.left + r.right) / 2, r.right - 24]) {
+					      const top = document.elementFromPoint(x, (r.top + r.bottom) / 2);
+					      if (!b.contains(top)) out.push(name(b) + " is covered by " + (top ? top.tagName.toLowerCase() : "nothing"));
+					    }
+					  }
+					  return out;
+					})()`, &bad).Do(ctx); err != nil {
+						return err
+					}
+					if len(bad) > 0 {
+						t.Errorf("%s: %s", step, strings.Join(bad, "; "))
+					}
+					return nil
+				})
+			}
+			run(t, "owner", "/addorder", false,
+				chromedp.EmulateViewport(width, 740, chromedp.EmulateMobile),
+				chromedp.Evaluate(`document.querySelector(".tile:not(.out)").click(); document.getElementById("barInfo").click(); true`, nil),
+				chromedp.Sleep(700*time.Millisecond),
+				reachable("cart", "#charge"),
+				chromedp.Evaluate(`document.getElementById("charge").click(); true`, nil),
+				chromedp.Sleep(500*time.Millisecond),
+				reachable("payment", "#otherMethod"),
+			)
+		})
+	}
 }

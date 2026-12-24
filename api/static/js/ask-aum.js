@@ -333,6 +333,12 @@
     requestAnimationFrame(() => { clearing = false; clear(); });
   }, { passive: true });
 
+  // A tap can put a new control under the button without any scroll: the
+  // cart sheet slides in, or its payment step replaces the cart. Look again
+  // once the page has changed, and again when a slide ends.
+  document.addEventListener("click", () => requestAnimationFrame(clear));
+  document.addEventListener("transitionend", () => clear());
+
   // ---- The job each page exists for (jobs to be done) ----
   function jobs() {
     const path = location.pathname;
