@@ -1,7 +1,6 @@
 package handlers
 
 import (
-	"aumkeeper/internal/currency"
 	"errors"
 	"fmt"
 	"html/template"
@@ -12,6 +11,8 @@ import (
 	"strings"
 	"time"
 
+	"aumkeeper/internal/config"
+	"aumkeeper/internal/currency"
 	"aumkeeper/internal/domain"
 	"aumkeeper/internal/render"
 	"aumkeeper/internal/repository"
@@ -373,7 +374,9 @@ func canManage(r *http.Request) bool {
 // renderForm shows the add form (saved is nil) or the edit form for saved.
 func (h *CustomersHandler) renderForm(w http.ResponseWriter, r *http.Request, status int, saved *domain.Customer, form render.CustomerForm, errs map[string]string) {
 	form.CanSetLevel = canPrice(r)
-	view := render.CustomersView{Form: form, Action: "/addcustomer", States: services.USStates}
+	view := render.CustomersView{Form: form, Action: "/addcustomer"}
+	view.Local = currency.LocalFor(config.BusinessCountry(r.Context()))
+	view.States = view.Local.Regions
 	// From "New customer" on the add order page: come back to the order.
 	if saved == nil && r.URL.Query().Get("next") == "order" {
 		view.Action = "/addcustomer?next=order"

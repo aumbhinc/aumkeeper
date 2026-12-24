@@ -243,25 +243,24 @@ func (s *CatalogService) allow(workspaceID int) bool {
 // on its longest edge (for PDFs and thumbnails). GIF, PNG and WebP become
 // JPEG on a white background.
 func shrinkJPEG(data []byte, side int) ([]byte, error) {
-	src, _, err := image.Decode(bytes.NewReader(data))
-	if err != nil {
-		return nil, err
-	}
-	b := src.Bounds()
-	w, h := b.Dx(), b.Dy()
-	if w <= 0 || h <= 0 {
-		return nil, errors.New("empty image")
-	}
-	scale := float64(side) / float64(max(w, h))
-	if scale > 1 {
-		scale = 1
-	}
-	dw, dh := max(1, int(float64(w)*scale)), max(1, int(float64(h)*scale))
-	dst := image.NewRGBA(image.Rect(0, 0, dw, dh))
-	draw.Draw(dst, dst.Bounds(), image.White, image.Point{}, draw.Src) // flatten transparency
-	draw.CatmullRom.Scale(dst, dst.Bounds(), src, b, draw.Over, nil)
 	var out bytes.Buffer
-	if err := jpeg.Encode(&out, dst, &jpeg.Options{Quality: 80}); err != nil {
+	err := withPicture(data, side, func(src image.Image) error {
+		b := src.Bounds()
+		w, h := b.Dx(), b.Dy()
+		if w <= 0 || h <= 0 {
+			return errors.New("empty image")
+		}
+		scale := float64(side) / float64(max(w, h))
+		if scale > 1 {
+			scale = 1
+		}
+		dw, dh := max(1, int(float64(w)*scale)), max(1, int(float64(h)*scale))
+		dst := image.NewRGBA(image.Rect(0, 0, dw, dh))
+		draw.Draw(dst, dst.Bounds(), image.White, image.Point{}, draw.Src) // flatten transparency
+		draw.CatmullRom.Scale(dst, dst.Bounds(), src, b, draw.Over, nil)
+		return jpeg.Encode(&out, dst, &jpeg.Options{Quality: 80})
+	})
+	if err != nil {
 		return nil, err
 	}
 	return out.Bytes(), nil
