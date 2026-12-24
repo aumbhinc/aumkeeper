@@ -925,6 +925,10 @@ type OrdersView struct {
 	Error  string
 	// Counts by status, for the list's filters.
 	Open, Fulfilled, Cancelled int
+	// Older is where the next page of older orders starts (?before=), or 0
+	// for none. OlderPage is set on every page but the newest.
+	Older     int
+	OlderPage bool
 
 	// Add order form.
 	Form      OrderForm
