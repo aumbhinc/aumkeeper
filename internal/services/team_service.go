@@ -19,6 +19,7 @@ var (
 	ErrInvalidRole    = errors.New("choose a role")
 	ErrAlreadyMember  = errors.New("that person already belongs to a workspace")
 	ErrTooManyInvites = errors.New("too many pending invitations")
+	ErrInviteJustSent = errors.New("that person was just invited")
 	ErrInviteInvalid  = errors.New("this invitation is invalid, expired or already used")
 	ErrInviteNotFound = errors.New("invitation not found")
 	ErrMemberNotFound = errors.New("that person is not on this team")
@@ -112,9 +113,15 @@ func (s *TeamService) Invite(ctx context.Context, acct domain.Account, rawEmail,
 	if err != nil {
 		return err
 	}
+	// From here the invitation and its email finish together, even if the
+	// browser has gone: otherwise an invitation nobody received is pending.
+	ctx = context.WithoutCancel(ctx)
 	inv, err := s.team.CreateInvite(ctx, domain.Invitation{
 		WorkspaceID: acct.Workspace.ID, Email: email, Role: role, ExpiresAt: now.Add(InviteTTL),
 	}, acct.User.ID, hash)
+	if errors.Is(err, repository.ErrDuplicate) {
+		return ErrInviteJustSent
+	}
 	if err != nil {
 		return err
 	}
@@ -138,6 +145,10 @@ func (s *TeamService) Invite(ctx context.Context, acct domain.Account, rawEmail,
 	})
 	if err != nil {
 		log.Printf("❌ invite email (invite id=%d) failed: %v", inv.ID, err)
+		// Nobody has its link, so it isn't pending, and can be sent again now.
+		if rerr := s.team.RevokeInvite(ctx, acct.Workspace.ID, inv.ID, ""); rerr != nil {
+			log.Printf("❌ remove unsent invite id=%d: %v", inv.ID, rerr)
+		}
 		return ErrMailUnavailable
 	}
 	return nil

@@ -21,7 +21,22 @@ type fakeStore struct {
 	spaces   []Workspace
 }
 
-func (f *fakeStore) Record(_ context.Context, s Sent) error { f.sent = append(f.sent, s); return nil }
+func (f *fakeStore) Claim(ctx context.Context, s Sent) (int64, bool, error) {
+	if err := ctx.Err(); err != nil {
+		return 0, false, err
+	}
+	for _, p := range f.sent {
+		if p.InvoiceID == s.InvoiceID && p.Kind == s.Kind && s.SentAt.Sub(p.SentAt) < RepeatWindow {
+			return 0, false, nil
+		}
+	}
+	f.sent = append(f.sent, s)
+	return int64(len(f.sent)), true, nil
+}
+func (f *fakeStore) Release(_ context.Context, _ int, id int64) error {
+	f.sent = append(f.sent[:id-1], f.sent[id:]...)
+	return nil
+}
 func (f *fakeStore) ClaimAuto(_ context.Context, ws, inv int, kind, _ string) (bool, error) {
 	k := fmt.Sprint(ws, inv, kind)
 	if f.claims[k] {
@@ -232,7 +247,7 @@ func TestRunReminders(t *testing.T) {
 		t.Fatalf("second run sent %d; each reminder goes once", n)
 	}
 	if len(store.sent) != 0 {
-		t.Error("automatic sends are logged by the claim, not Record")
+		t.Error("automatic sends are logged by ClaimAuto, not Claim")
 	}
 
 	// A failed send is released and retried.
