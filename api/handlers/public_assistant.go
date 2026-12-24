@@ -63,6 +63,7 @@ func (h *PublicAssistantHandler) ServeHTTP(w http.ResponseWriter, r *http.Reques
 			return
 		}
 	}
+	allowSlowModel(w, h.Visitor.Timeout)
 	writeAssistant(w, http.StatusOK, h.Visitor.Ask(r.Context(), body.Text))
 }
 
