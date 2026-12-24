@@ -11,22 +11,21 @@ import (
 // plain judgement calls, set so that a handful of sales or a few cents
 // never makes a recommendation.
 const (
-	minUnits       = 5    // units sold before a product's margin is judged
-	minTrendUnits  = 10   // units in the earlier period before a fall is one
-	minOrders      = 20   // orders before the whole business is judged
-	minDaysOnFile  = 14   // days before a sales rate is used
-	minValueCents  = 2000 // the smallest estimate worth showing ($20)
-	minStockCents  = 5000 // the smallest stock value worth freeing ($50)
-	reviewDays     = 7    // how often an owner is assumed to order
-	assumedLead    = 7    // days to deliver when the supplier's isn't on file
-	coverDays      = 14   // days of sales a delivery should last
-	minSalesDays   = 10   // days with sales before a month is judged
-	tooMuchDays    = 120  // days of cover that count as too much
-	keepDays       = 60   // days of cover kept when stock is judged too much
-	notSoldDays    = 60   // days without a sale before stock is called still
-	supplierDays   = 180  // how old a supplier's price may be
-	maxNamedPeople = 3    // customers named in one run
-	monthDays      = 365.0 / 12
+	minUnits      = 5    // units sold before a product's margin is judged
+	minTrendUnits = 10   // units in the earlier period before a fall is one
+	minOrders     = 20   // orders before the whole business is judged
+	minDaysOnFile = 14   // days before a sales rate is used
+	minValueCents = 2000 // the smallest estimate worth showing ($20)
+	minStockCents = 5000 // the smallest stock value worth freeing ($50)
+	reviewDays    = 7    // how often an owner is assumed to order
+	assumedLead   = 7    // days to deliver when the supplier's isn't on file
+	coverDays     = 14   // days of sales a delivery should last
+	minSalesDays  = 10   // days with sales before a month is judged
+	tooMuchDays   = 120  // days of cover that count as too much
+	keepDays      = 60   // days of cover kept when stock is judged too much
+	notSoldDays   = 60   // days without a sale before stock is called still
+	supplierDays  = 180  // how old a supplier's price may be
+	monthDays     = 365.0 / 12
 )
 
 func productURL(id int) string { return fmt.Sprintf("/products/%d", id) }
@@ -147,7 +146,7 @@ func pricedBelowCost(f *Facts, p *Product) *Item {
 	if p.PriceCents == p.CostCents {
 		what = "no more than"
 	}
-	return &Item{Kind: "priced-below-cost", Ref: p.ID, Group: GroupProfit, Urgency: Soon,
+	return &Item{Kind: "priced-below-cost", Ref: p.ID, Group: GroupProfit, Urgency: Soon, Size: p.CostCents - p.PriceCents,
 		Title:   p.Name + " is priced at " + what + " it cost you",
 		Do:      "Check the price and the cost before the next sale.",
 		Why:     fmt.Sprintf("The price is %s and the cost on file is %s. You have %s to sell.", f.Money(p.PriceCents), f.Money(p.CostCents), units(p.Stock)),
@@ -214,7 +213,7 @@ func missingCost(f *Facts, p *Product) *Item {
 	if p.Recent.CostKnown {
 		why = fmt.Sprintf("It brought in %s in the last four weeks. Those sales had a cost, but there is none on file now, so the next ones won't count toward your profit.", f.Money(p.Recent.NetCents))
 	}
-	return &Item{Kind: "missing-cost", Ref: p.ID, Group: GroupProfit, Urgency: Soon,
+	return &Item{Kind: "missing-cost", Ref: p.ID, Group: GroupProfit, Urgency: Soon, Size: p.Recent.SoldUnits,
 		Title:   p.Name + " has no cost on file",
 		Do:      "Add what you pay for it. New sales will then count toward your profit.",
 		Why:     why,
@@ -291,7 +290,7 @@ func manyReturns(f *Facts, p *Product) *Item {
 	if back < 3 || float64(back) < 0.1*float64(sold) {
 		return nil
 	}
-	return &Item{Kind: "many-returns", Ref: p.ID, Group: GroupProfit, Urgency: Soon,
+	return &Item{Kind: "many-returns", Ref: p.ID, Group: GroupProfit, Urgency: Soon, Size: back,
 		Title:   p.Name + " keeps coming back",
 		Do:      "Read the refund reasons, look at the stock you have left, and raise it with the supplier if it is faulty.",
 		Why:     fmt.Sprintf("%s were refunded against %s sold in the last four weeks.", units(back), units(sold)),
@@ -368,7 +367,7 @@ func soldOut(f *Facts, p *Product) *Item {
 	}
 	n := orderQuantity(p, rate)
 	_, note := lead(p)
-	it := &Item{Kind: "sold-out", Ref: p.ID, Group: GroupBuying, Urgency: Now,
+	it := &Item{Kind: "sold-out", Ref: p.ID, Group: GroupBuying, Urgency: Now, Since: p.ArrivedAt,
 		Title:   p.Name + " is sold out, and customers buy it",
 		Figures: f.buyFigures(p, rate),
 		Limits:  "If the shelf isn't really empty, count it first." + rateLimits,
@@ -416,7 +415,7 @@ func reorder(f *Facts, p *Product) *Item {
 	if float64(p.Stock) < rate {
 		title = p.Name + " will run out within a day"
 	}
-	it := &Item{Kind: "reorder", Ref: p.ID, Group: GroupBuying, Urgency: urgency,
+	it := &Item{Kind: "reorder", Ref: p.ID, Group: GroupBuying, Urgency: urgency, Since: p.ArrivedAt,
 		Title: title,
 		Do:    f.order(p, n),
 		Why: fmt.Sprintf("It sells about %s and you have %s. %s The quantity covers the wait and %s after it, less what is already on its way.",
@@ -760,9 +759,6 @@ func wasted(f *Facts) []Item {
 	})
 	var out []Item
 	for _, w := range ws {
-		if len(out) == 3 {
-			break
-		}
 		if !w.CostKnown || w.CostCents < f.small(minValueCents) {
 			continue
 		}
@@ -789,7 +785,7 @@ func overdue(f *Facts) []Item {
 	})
 	var out []Item
 	for _, d := range ds {
-		if len(out) == maxNamedPeople || d.OverdueCents < f.small(minValueCents) {
+		if d.OverdueCents < f.small(minValueCents) {
 			break
 		}
 		inv := "1 invoice"
@@ -815,7 +811,7 @@ func lateOrders(f *Facts) []Item {
 		if o.DaysLate < 1 {
 			continue
 		}
-		out = append(out, Item{Kind: "late-order", Ref: o.ID, Group: GroupBuying, Urgency: Soon,
+		out = append(out, Item{Kind: "late-order", Ref: o.ID, Group: GroupBuying, Urgency: Soon, Size: int64(o.DaysLate),
 			Title:   fmt.Sprintf("Order %d from %s is %s late", o.Number, o.Supplier, days(o.DaysLate)),
 			Do:      "Ask the supplier for a date. If it arrived, record it so that your stock is right.",
 			Why:     fmt.Sprintf("%s worth %s haven't been recorded as received.", units(o.Units), f.Money(o.CostCents)),

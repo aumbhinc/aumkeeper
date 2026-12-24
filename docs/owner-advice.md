@@ -71,7 +71,9 @@ An owner can answer *I'll do this*, *Ask me in 7 days* or *No thanks* (`advice_d
 
 - It comes back after 29 days (approved), 7 (postponed) or 28 (turned down), or sooner when it becomes more urgent, or its estimate grows by half and by a small amount ($20, Rs 2,000). A month's break-even or bill is its own question.
 - The form says what the page showed. If the matter has become more urgent or much larger since, the answer isn't recorded and the page shows the latest.
-- After an approval the page shows the figure kept at the time against the figure since: the product's gross profit in the four weeks before and after, the money in its stock, or what the customer owes past due. Before four weeks have passed, or with a cost missing, it says so and shows no result.
+- After an approval the page shows the product's gross profit in the four weeks before and after, both read from the records as they are now; or the money in its stock, or what the customer owes past due, then and now. It shows no result before four weeks have passed, for a product that had been on file for less than four weeks, or with a cost missing, and says why. Kinds with no one figure to compare say so.
+- An answered shortage is asked about again if goods have arrived since. Kinds without an estimate (returns, late orders, missing costs, a price below cost) come back early when their count grows by half and at least 3.
+- At most three customers and three wasted products are listed at once. The next ones follow as these are answered.
 - It never says that the decision caused the change.
 
 ## Is it worth anything?

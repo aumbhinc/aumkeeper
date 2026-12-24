@@ -249,7 +249,7 @@ func (q adviceQuery) products(ctx context.Context) error {
 				p.LastSold = *sold
 			}
 			if arrived != nil {
-				p.LastReceived = config.BusinessDate(*arrived, q.loc)
+				p.LastReceived, p.ArrivedAt = config.BusinessDate(*arrived, q.loc), *arrived
 			}
 			q.f.Products = append(q.f.Products, p)
 			return nil

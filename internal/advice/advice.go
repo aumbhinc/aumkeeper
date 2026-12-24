@@ -65,9 +65,15 @@ type Item struct {
 	// none. BenefitCents orders items and is 0 when there is no estimate.
 	Benefit      string
 	BenefitCents int64
-	Basis        string // how the estimate was worked out
-	Limits       string // what it can't know
-	URL, Link    string
+	// Size counts what is wrong when there is no estimate: units returned,
+	// days late. A much larger one is asked about again early.
+	Size int64
+	// Since is when goods last arrived, for a question about running out.
+	// A new shortage after a delivery is a new question.
+	Since     time.Time
+	Basis     string // how the estimate was worked out
+	Limits    string // what it can't know
+	URL, Link string
 }
 
 // Sales are one product's figures over one period, net of returns.
@@ -114,6 +120,7 @@ type Product struct {
 	Recent, Prior      Sales
 	LastSold           time.Time // or ordered; zero: never
 	LastReceived       time.Time // zero: never
+	ArrivedAt          time.Time // the same delivery, to the second
 	OnOrder            int64     // sent or partly received, still to come
 	Unsent             int64     // in draft or approved orders the supplier hasn't been sent
 	LeadDays           int       // the last supplier's, 0 when not on file
