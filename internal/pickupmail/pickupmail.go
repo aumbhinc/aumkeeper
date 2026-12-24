@@ -76,7 +76,7 @@ func Compose(m repository.PickupMail, baseURL, statusURL string) (mail.Message, 
 	code := domain.Order{Number: m.Number}.Code()
 	base := strings.TrimRight(baseURL, "/")
 	cancelled := m.OrderStatus == domain.OrderStatusCancelled
-	money := currency.For(m.Currency).Cents
+	money := currency.For(m.Currency).Plain
 	var lines strings.Builder
 	for _, it := range m.Lines {
 		fmt.Fprintf(&lines, "%d × %s: %s\n", it.Quantity, it.Name, money(it.TotalCents))
