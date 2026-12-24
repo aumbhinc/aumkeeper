@@ -53,10 +53,12 @@ type goOnlineView struct {
 	Description  string
 	Category     string
 	Price        string
-	FormKey      string // one-time key of the photo form
-	Version      string // repository.GoOnlineReviewVersion the form shows
-	StoreClosed  bool   // the store is switched off and Go online opens it
-	Drafted      bool   // Aum filled in the details
+	FormKey      string         // one-time key of the photo form
+	Version      string         // repository.GoOnlineReviewVersion the form shows
+	StoreClosed  bool           // the store is switched off and Go online opens it
+	Drafted      bool           // Aum filled in the details
+	Look         domain.AgeLook // the item may need an age limit, so the form asks (#1594)
+	AnyAge       bool           // the owner said customers of any age can buy it
 	PhotoVersion int64
 	Error        string
 	Errors       map[string]string
@@ -286,6 +288,7 @@ func (h *GoOnlineHandler) showReview(w http.ResponseWriter, r *http.Request, vie
 	view.ProductID, view.Name, view.Description, view.Category = p.ID, p.Name, p.Description, p.Category
 	view.PhotoVersion, view.Version = photoVersion(p), version
 	view.Drafted = r.URL.Query().Get("aum") == "1"
+	view.Look = domain.LooksAgeRestricted(p.Name, p.Category, p.Brand)
 	if price := r.URL.Query().Get("price"); price != "" {
 		if _, ok := parseMoney(price); ok {
 			view.Price = price
@@ -341,6 +344,7 @@ func (h *GoOnlineHandler) outdated(w http.ResponseWriter, r *http.Request, view 
 		view.Price = strconv.FormatFloat(p.Price, 'f', 2, 64)
 	}
 	view.PhotoVersion, view.Version, view.Errors = photoVersion(p), version, nil
+	view.Look = domain.LooksAgeRestricted(p.Name, p.Category, p.Brand)
 	view.Error = "Your product or store changed after this page was opened, so nothing was saved. Check the details and tap Go online again."
 	h.render(w, http.StatusConflict, "go_online_review.html", view)
 }
@@ -370,6 +374,11 @@ func (h *GoOnlineHandler) goOnline(w http.ResponseWriter, r *http.Request, acct 
 	view.Category = strings.Join(strings.Fields(r.PostForm.Get("category")), " ")
 	view.Price = strings.TrimSpace(r.PostForm.Get("price"))
 	view.Errors = map[string]string{}
+	view.Look = domain.LooksAgeRestricted(view.Name, view.Category, p.Brand)
+	view.AnyAge = r.PostForm.Get("anyAge") == "1"
+	if view.Look != "" && !view.AnyAge {
+		view.Errors["age"] = "Can customers of any age buy this? If so, tick the box and tap Go online again."
+	}
 	if view.Name == "" || view.Name == "New product" {
 		view.Errors["name"] = "Give the product a name customers will recognize."
 	}
@@ -424,6 +433,11 @@ func (h *GoOnlineHandler) goOnline(w http.ResponseWriter, r *http.Request, acct 
 		return
 	case errors.Is(err, repository.ErrReviewOutdated):
 		h.outdated(w, r, view)
+		return
+	case errors.Is(err, repository.ErrAgeRestrictedOnline):
+		view.Look = ""
+		view.Error = "This product has an age limit, so it's sold in your store only. Take a photo of another product to go online."
+		h.render(w, http.StatusConflict, "go_online_review.html", view)
 		return
 	case errors.As(err, &pgErr) && pgErr.Code == "23514":
 		log.Printf("go online refused workspace=%d constraint=%s", ws, pgErr.ConstraintName)
