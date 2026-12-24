@@ -18,7 +18,8 @@ Some agent sessions can't reach `proxy.golang.org`, so `go` fails at "downloadin
 - **Modules:** `scripts/sandbox-go-modules --apply`, from the repository root. Several dependencies are served only from golang.org, gopkg.in, go.yaml.in and go.opentelemetry.io, which a sandbox may not reach, but all of them are published from GitHub. The script fetches each version in `go.sum` from its own GitHub repository, packs it with Go's module-zip code, and points `go` at that folder. `go` still checks every file against `go.sum`, so a wrong archive is refused, never used. Measured on 24 Dec 2026 on 2 cores: about 5 minutes to build the mirror, then `go build ./...` in 75 seconds. After that `go build`, `go vet` and the tests run locally. Undo with `go env -u GOPROXY GOSUMDB`.
   - It needs `codeload.github.com` to be reachable. Where it isn't, CI is the build and test environment (founder authorization, 15 Dec 2026). `gofmt` works without modules.
   - `govulncheck` and `staticcheck` (the *Quality gates* workflow) are not in `go.sum`, so those two stay with CI.
-  - Never add a dependency from a sandbox built this way: `go get` and `go mod tidy` can't check a new module against the checksum database there.
+  - Never add a dependency from a sandbox built this way. `go` checks what is in `go.sum`, but with `GOSUMDB=off` a module that isn't there would be accepted unchecked. The mirror holds only what `go.sum` names, so `go get`, `go mod tidy` and `go mod download all` don't work with it anyway.
+  - `go env -w` is `go`'s per-user setting, and a `GOPROXY` environment variable overrides it; the script says so if that happens.
 - **Postgres:** the sandbox has PostgreSQL 16 (`/usr/lib/postgresql/16/bin`), CI has 18. Start a throwaway cluster as the `postgres` user with `initdb` and `pg_ctl`; a migration that needs a newer server than 16 is reported as a sandbox limit, not a defect. For example:
   ```sh
   mkdir -p /tmp/pg && chown postgres /tmp/pg
@@ -27,7 +28,7 @@ Some agent sessions can't reach `proxy.golang.org`, so `go` fails at "downloadin
   psql -h localhost -U postgres -c "ALTER USER postgres PASSWORD 'postgres'" -c "CREATE DATABASE aumkeeper_test"
   export TEST_DATABASE_URL='postgres://postgres:postgres@localhost:5432/aumkeeper_test?sslmode=disable'
   ```
-  On 24 Dec 2026 all 143 migrations applied on 16, and every package except `cmd/myapp` passed in under 4 minutes. Agents working side by side each need their own database: the tests create and drop schemas.
+  On 24 Dec 2026 all 143 migrations applied on 16, and every package except `cmd/myapp` passed in under 4 minutes. `cmd/myapp` was not run as a whole there: it takes more than 10 minutes, and CI runs it in two shards. Agents working side by side each need their own database: the tests create and drop schemas.
 
 ## A disposable Postgres
 
