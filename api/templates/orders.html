@@ -252,17 +252,17 @@ a.fact span{color:var(--action)}
 </head>
 <body>
 {{ template "app_nav" (dict "Active" "orders" "Account" $.Account) }}
-{{ template "orders_tabs" "orders" }}
+{{ template "orders_tabs" (dict "Active" "orders" "Account" $.Account) }}
 
 <header class="nav" id="nav">
-  <a class="nav-back" href="/dashboard">{{ icon "back" }}Dashboard</a>
+  <a class="nav-back" href="/dashboard">{{ icon "back" }}{{ if .Account.Accountant }}Reports{{ else }}Dashboard{{ end }}</a>
   <div class="nav-title" aria-hidden="true">Orders</div>
-  <a class="icon-btn" href="/addorder" aria-label="New order">{{ icon "plus" }}</a>
+  {{ if .Account.Accountant }}<span></span>{{ else }}<a class="icon-btn" href="/addorder" aria-label="New order">{{ icon "plus" }}</a>{{ end }}
 </header>
 
-{{ $v := .Orders }}
+{{ $v := .Orders }}{{ $reader := .Account.Accountant }}
 <main class="page">
-  {{ if .Account.CanManageCash }}<div class="actions"><a class="btn" href="/cash-drawer">Cash drawer</a></div>{{ end }}
+  {{ if or .Account.CanManageCash .Account.Accountant }}<div class="actions"><a class="btn" href="/cash-drawer">Cash drawer</a></div>{{ end }}
   <div class="head">
     <div>
       <h1 id="title">{{ if $v.PickupOnly }}Open pickup orders{{ else }}Orders{{ end }}</h1>
@@ -270,7 +270,7 @@ a.fact span{color:var(--action)}
     </div>
     <div class="head-actions">
       {{ if $v.CanManagePickup }}<a class="btn" href="/orders/pickups">Pickup queue</a>{{ end }}
-      {{ if $v.PickupOnly }}<a class="btn" href="/orders">All orders</a>{{ else }}<a class="btn primary" href="/addorder">New order</a>{{ end }}
+      {{ if $v.PickupOnly }}<a class="btn" href="/orders">All orders</a>{{ else if not $reader }}<a class="btn primary" href="/addorder">New order</a>{{ end }}
     </div>
   </div>
 
@@ -337,7 +337,7 @@ a.fact span{color:var(--action)}
           {{ with .Notes }}<div class="facts"><div class="fact"><small>Notes</small><span class="pre">{{ . }}</span></div></div>{{ end }}
 
           <div class="acts">
-            {{ if .Open }}
+            {{ if and .Open (not $reader) }}
             {{ if .Online }}
               {{ if $v.CanManagePickup }}<a class="btn go" href="/orders/pickups#pickup-{{ .ID }}">{{ icon "cart" }}Open pickup queue</a>{{ end }}
             {{ else }}
@@ -347,10 +347,10 @@ a.fact span{color:var(--action)}
             {{ if .InvoiceID }}
             <a class="btn" href="/invoices?id={{ .InvoiceID }}">{{ icon "receipt" }}View {{ .InvoiceCode }}</a>
             {{ if eq .Status "fulfilled" }}<a class="btn" href="/orders/{{ .ID }}/receipt">View receipt</a>{{ end }}
-            {{ else if ne .Status "cancelled" }}
+            {{ else if and (ne .Status "cancelled") (not $reader) }}
             <form method="POST" action="/invoices"><input type="hidden" name="order" value="{{ .ID }}"><button class="btn" type="submit">{{ icon "receipt" }}Create invoice</button></form>
             {{ end }}
-            {{ if and .Open (not .Online) }}{{/* online pickups are declined, with a reason, in the pickup queue (issue 760) */}}
+            {{ if and .Open (not .Online) (not $reader) }}{{/* online pickups are declined, with a reason, in the pickup queue (issue 760) */}}
             <form method="POST" action="/orders/{{ .ID }}/status" data-review="Cancel {{ .Code }}? Its items go back into stock and the order can't be reopened." data-review-confirm="Cancel {{ .Code }}" data-review-tone="danger"><input type="hidden" name="status" value="cancelled"><button class="btn danger" type="submit">Cancel order</button></form>
             {{ end }}
           </div>
@@ -367,8 +367,8 @@ a.fact span{color:var(--action)}
     {{ else }}
     {{ if $v.PickupOnly }}<h2>No open pickup orders</h2><p>New online pickup orders will appear here.</p>{{ else }}
     <h2>No orders yet</h2>
-    <p>Create your first order to record a sale and update inventory.</p>
-    <a class="btn primary" href="/addorder">New order</a>
+    {{ if not $reader }}<p>Create your first order to record a sale and update inventory.</p>
+    <a class="btn primary" href="/addorder">New order</a>{{ end }}
     {{ end }}
     {{ end }}
   </div>
@@ -377,7 +377,7 @@ a.fact span{color:var(--action)}
 
 <nav class="toolbar" data-fab-bar aria-label="Actions">
   <a class="btn" href="/invoices">Invoices</a>
-  <a class="btn primary" href="/addorder">New order</a>
+  {{ if not $reader }}<a class="btn primary" href="/addorder">New order</a>{{ end }}
 </nav>
 
 <div class="toast" id="toast" role="status" aria-live="polite"></div>

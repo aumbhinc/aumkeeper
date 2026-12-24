@@ -34,11 +34,12 @@ const (
 //	GET  /settings/business              the settings and the form
 //	POST /settings/business              step=preview, save, confirm or edit
 //	POST /settings/business/preview      the example sales alone, while typing
-//	POST /settings/business/access       let an admin change them (owners)
+//	POST /settings/business/access       let an admin or accountant change them (owners)
 //	GET  /settings/business/summary      a page to print; ?download=1 saves it
 //	GET  /settings/business/summary.csv  the same as a spreadsheet
 //
-// Every one is for an owner or an admin an owner has allowed, read from the
+// Every one is for an owner or an admin an owner has allowed, and an
+// accountant may read them. The role and permission are read from the
 // database on each request, and the repository checks again when it saves.
 type BusinessSettingsHandler struct {
 	renderer *render.Renderer
@@ -53,7 +54,10 @@ func NewBusinessSettingsHandler(r *render.Renderer, f *services.FinanceService, 
 func (h *BusinessSettingsHandler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("Cache-Control", "private, no-store")
 	acct, _ := AccountFrom(r.Context())
-	if !acct.CanChangeFinance() {
+	// An accountant reads the page, its example and the downloads; saving
+	// takes an owner's permission, as it does for an admin.
+	reading := r.Method == http.MethodGet || r.Method == http.MethodHead || r.URL.Path == BusinessSettingsPath+"/preview"
+	if !acct.CanChangeFinance() && !(reading && acct.CanSeeFinance()) {
 		http.Error(w, "Only an owner, or an admin an owner has allowed, can open Business settings.", http.StatusForbidden)
 		return
 	}
@@ -188,7 +192,7 @@ func (p *settingsPage) access(w http.ResponseWriter) {
 	}
 	switch {
 	case errors.Is(err, repository.ErrNotFound):
-		http.Error(w, "Only an owner can choose who changes these settings, and only for an admin of this business.", http.StatusForbidden)
+		http.Error(w, "Only an owner can choose who changes these settings, and only for an admin or accountant of this business.", http.StatusForbidden)
 	case err != nil:
 		log.Println("❌ business settings access:", err)
 		http.Error(w, "That could not be saved. Please try again.", http.StatusInternalServerError)
@@ -225,7 +229,7 @@ func (p *settingsPage) render(w http.ResponseWriter, status int, errs map[string
 		p.examples(next)
 	}
 
-	v.Owner = p.acct.Role == domain.RoleOwner
+	v.Owner, v.ReadOnly = p.acct.Role == domain.RoleOwner, !p.acct.CanChangeFinance()
 	if v.Owner {
 		v.TimeZoneURL = "/data#business-zone"
 		admins, err := p.h.finance.Admins(p.r.Context(), p.acct.Workspace.ID)
@@ -236,6 +240,9 @@ func (p *settingsPage) render(w http.ResponseWriter, status int, errs map[string
 			label := a.Email
 			if a.FullName != "" {
 				label = a.FullName + " (" + a.Email + ")"
+			}
+			if a.Role == domain.RoleAccountant {
+				label += ", accountant"
 			}
 			v.Admins = append(v.Admins, render.SettingChoice{Value: strconv.Itoa(a.UserID), Label: label, On: a.Finance})
 		}

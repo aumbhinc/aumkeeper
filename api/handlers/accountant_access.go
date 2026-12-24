@@ -66,6 +66,16 @@ func roleMayOpen(r *http.Request, acct domain.Account) bool {
 	return false
 }
 
+// mayUseBooks reports whether acct may make this request of the ledger, the
+// cash drawer or purchasing: reading for everyone who sees the books,
+// anything else for owners and admins.
+func mayUseBooks(r *http.Request, acct domain.Account) bool {
+	if r.Method == http.MethodGet || r.Method == http.MethodHead {
+		return acct.CanSeeBooks()
+	}
+	return acct.CanManageTeam()
+}
+
 // refuseRole answers a request roleMayOpen refused. The dashboard, where
 // sign-in and every page's way back lead, becomes the accountant's reports.
 func refuseRole(w http.ResponseWriter, r *http.Request, acct domain.Account) {

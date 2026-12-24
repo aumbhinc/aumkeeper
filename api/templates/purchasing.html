@@ -53,8 +53,9 @@ details.pu-card summary{cursor:pointer;font-weight:600;min-height:44px;display:f
 </style>
 </head>
 <body>
-{{ template "app_nav" (dict "Active" "products" "Account" $.Account) }}
-{{ template "products_tabs" "purchasing" }}
+{{ $reader := .Account.Accountant }}
+{{ template "app_nav" (dict "Active" (or (and $reader "purchasing") "products") "Account" $.Account) }}
+{{ if not $reader }}{{ template "products_tabs" "purchasing" }}{{ end }}
 {{ $v := .Purchasing }}
 <main class="pu-wrap">
 {{ with $v.Order }}
@@ -65,9 +66,9 @@ details.pu-card summary{cursor:pointer;font-weight:600;min-height:44px;display:f
   {{ with $v.Notice }}<div class="pu-banner ok" role="status">{{ . }}</div>{{ end }}
   {{ with $v.Error }}<div class="pu-banner problem" role="alert">{{ . }}</div>{{ end }}
 
-  <form method="post" action="/purchasing/orders/{{ .ID }}" class="pu-card">
+  {{ if $reader }}<section class="pu-card">{{ else }}<form method="post" action="/purchasing/orders/{{ .ID }}" class="pu-card">{{ end }}
     <h2>Lines</h2>
-    <input type="hidden" name="token" value="{{ $v.Token }}">
+    {{ if not $reader }}<input type="hidden" name="token" value="{{ $v.Token }}">{{ end }}
     <div>
     {{ $canReceive := .CanReceive }}
     {{ range .Lines }}
@@ -94,8 +95,8 @@ details.pu-card summary{cursor:pointer;font-weight:600;min-height:44px;display:f
       {{ if .CanSend }}<button class="pu-btn" type="submit" name="action" value="send" formnovalidate>Mark as sent</button>{{ end }}
       {{ if .CanCancel }}<button class="pu-btn" type="submit" name="action" value="cancel" formnovalidate>{{ if lt .Outstanding 1 }}Cancel order{{ else if eq .Status "Draft" }}Cancel order{{ else }}Cancel what hasn't arrived{{ end }}</button>{{ end }}
     </div>
-    <p class="pu-sub">Ordering doesn't change stock. Stock and the product's cost change only when you receive a delivery. Receiving the same form twice counts once.</p>
-  </form>
+    {{ if not $reader }}<p class="pu-sub">Ordering doesn't change stock. Stock and the product's cost change only when you receive a delivery. Receiving the same form twice counts once.</p>{{ end }}
+  {{ if $reader }}</section>{{ else }}</form>{{ end }}
 
   <section class="pu-card" aria-labelledby="pu-money">
     <h2 id="pu-money">Bills and payments</h2>
@@ -115,7 +116,7 @@ details.pu-card summary{cursor:pointer;font-weight:600;min-height:44px;display:f
     </ul>
     {{ end }}
     {{ $accounts := .PayAccounts }}
-    {{ range .Bills }}{{ if .Open }}
+    {{ range .Bills }}{{ if and .Open (not $reader) }}
     <form method="post" action="/purchasing/orders/{{ $.Purchasing.Order.ID }}" class="pu-grid">
       <input type="hidden" name="token" value="{{ $v.Token }}">
       <input type="hidden" name="bill" value="{{ .ID }}">
@@ -145,11 +146,12 @@ details.pu-card summary{cursor:pointer;font-weight:600;min-height:44px;display:f
 {{ else }}
   <div>
     <h1>Purchasing</h1>
-    <p class="pu-lead">Reorder what's running low, track what's on order, receive deliveries and record what you owe suppliers.</p>
+    <p class="pu-lead">{{ if $reader }}What's on order, what has arrived and what is owed to suppliers.{{ else }}Reorder what's running low, track what's on order, receive deliveries and record what you owe suppliers.{{ end }}</p>
   </div>
   {{ with $v.Notice }}<div class="pu-banner ok" role="status">{{ . }}</div>{{ end }}
   {{ with $v.Error }}<div class="pu-banner problem" role="alert">{{ . }}</div>{{ end }}
 
+  {{ if not $reader }}
   <section class="pu-card" aria-labelledby="pu-reorder">
     <h2 id="pu-reorder">Reorder list</h2>
     {{ if $v.Reorder }}
@@ -174,6 +176,7 @@ details.pu-card summary{cursor:pointer;font-weight:600;min-height:44px;display:f
     <p class="pu-sub">Nothing is at or under its reorder level, counting what's already on order.</p>
     {{ end }}
   </section>
+  {{ end }}
 
   <section class="pu-card" aria-labelledby="pu-orders">
     <h2 id="pu-orders">Purchase orders</h2>
@@ -186,7 +189,7 @@ details.pu-card summary{cursor:pointer;font-weight:600;min-height:44px;display:f
       {{ end }}
     </ul>
     {{ else }}<p class="pu-sub">No purchase orders yet.</p>{{ end }}
-    {{ if and $v.Suppliers $v.Products }}
+    {{ if and $v.Suppliers $v.Products (not $reader) }}
     <details class="pu-card">
       <summary>New order</summary>
       <form method="post" action="/purchasing/orders" class="pu-grid">
@@ -213,11 +216,11 @@ details.pu-card summary{cursor:pointer;font-weight:600;min-height:44px;display:f
       {{ range $v.Suppliers }}
       <li><div class="pu-name">{{ .Name }}<small>{{ with .Terms }}{{ . }} · {{ end }}on order {{ .OnOrder }} · not billed yet {{ .Unbilled }}</small></div>
         <span class="pu-num">{{ if .OwesSomething }}<span class="pu-owed">{{ .Owed }} owed</span>{{ else }}Nothing owed{{ end }}</span>
-        <form method="post" action="/purchasing/suppliers/{{ .ID }}/archive"><button class="pu-btn" type="submit" aria-label="Archive {{ .Name }}">Archive</button></form></li>
+        {{ if not $reader }}<form method="post" action="/purchasing/suppliers/{{ .ID }}/archive"><button class="pu-btn" type="submit" aria-label="Archive {{ .Name }}">Archive</button></form>{{ end }}</li>
       {{ end }}
     </ul>
     {{ else }}<p class="pu-sub">No suppliers yet.</p>{{ end }}
-    <details class="pu-card"{{ if not $v.Suppliers }} open{{ end }}>
+    {{ if not $reader }}<details class="pu-card"{{ if not $v.Suppliers }} open{{ end }}>
       <summary>Add a supplier</summary>
       <form method="post" action="/purchasing/suppliers" class="pu-grid">
         <label class="pu-field">Name<input name="name" maxlength="120" required></label>
@@ -228,7 +231,7 @@ details.pu-card summary{cursor:pointer;font-weight:600;min-height:44px;display:f
         <label class="pu-field">Lead time in days<input name="leadDays" inputmode="numeric"></label>
         <div class="pu-actions"><button class="pu-btn primary" type="submit">Add supplier</button></div>
       </form>
-    </details>
+    </details>{{ end }}
   </section>
 {{ end }}
 </main>

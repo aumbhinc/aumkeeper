@@ -84,13 +84,13 @@ main a:not(.btn):not(.back-link){color:var(--action)}
 </style>
 </head>
 <body>
-{{ template "app_nav" (dict "Active" "business-settings" "Account" $.Account "Tabs" false) }}
+{{ template "app_nav" (dict "Active" "business-settings" "Account" $.Account "Tabs" $.Account.Accountant) }}
 {{ template "auth_nav" . }}
 {{ $v := .BusinessSettings }}
 {{ $errs := .Errors }}
 {{ $tax := $.Account.Tax }}
 <main class="page wide">
-    <a class="back-link" href="/dashboard">{{ icon "back" }}Dashboard</a>
+    <a class="back-link" href="/dashboard">{{ icon "back" }}{{ if .Account.Accountant }}Reports{{ else }}Dashboard{{ end }}</a>
     {{ with $v.Notice }}<div class="alert alert-notice" role="status">{{ . }}</div>{{ end }}
     {{ with $v.Problem }}<div class="alert alert-error" role="alert">{{ . }}</div>{{ end }}
 
@@ -120,15 +120,22 @@ main a:not(.btn):not(.back-link){color:var(--action)}
             {{ end }}
         </dl>
         {{ if $v.Confirmed }}<p class="micro">Confirmed {{ $v.Confirmed }}.</p>
-        {{ else if not $v.Open }}
+        {{ else if not (or $v.Open $v.ReadOnly) }}
         <form method="POST" action="/settings/business">
             {{ template "finance_hidden" $v }}
             <button class="btn btn-primary" type="submit" name="step" value="save">This is right</button>
         </form>
         {{ end }}
-        <p class="micro">AumKeeper records what you choose. It can't tell you which taxes apply to you: ask your accountant or tax office.</p>
+        <p class="micro">AumKeeper records what {{ if $v.ReadOnly }}the business chooses{{ else }}you choose{{ end }}. It can't tell you which taxes apply{{ if not $.Account.Accountant }} to you: ask your accountant or tax office{{ end }}.</p>
     </section>
 
+    {{ if $v.ReadOnly }}
+    <section class="card">
+        <h2>What a sale looks like</h2>
+        {{ template "finance_examples" $ }}
+        <p class="micro">You can read these settings. To change them, ask an owner to allow you under "Who can change these settings".</p>
+    </section>
+    {{ else }}
     <details class="card bs-more" id="change"{{ if $v.Open }} open{{ end }}>
         <summary>{{ icon "chevron" }}Change these settings</summary>
         <form class="bs-form" id="bsForm" method="POST" action="/settings/business" novalidate>
@@ -203,6 +210,7 @@ main a:not(.btn):not(.back-link){color:var(--action)}
             </div>
         </form>
     </details>
+    {{ end }}
 
     <details class="card bs-more">
         <summary>{{ icon "chevron" }}Costs and purchases</summary>
@@ -212,14 +220,14 @@ main a:not(.btn):not(.back-link){color:var(--action)}
 
     <details class="card bs-more" id="people">
         <summary>{{ icon "chevron" }}Who can change these settings</summary>
-        <p>Owners always can. {{ if $v.Owner }}Let an admin change them too, including the {{ $tax.Inline }} rate on New sale.{{ else }}An owner has allowed you. Only an owner can allow someone else.{{ end }}</p>
+        <p>Owners always can. {{ if $v.Owner }}Let an admin or your accountant change them too, including the {{ $tax.Inline }} rate on New sale.{{ else if $v.ReadOnly }}An owner can allow you.{{ else }}An owner has allowed you. Only an owner can allow someone else.{{ end }}</p>
         {{ if $v.Owner }}{{ if $v.Admins }}
         <ul class="bs-people">
             {{ range $v.Admins }}<li><span>{{ .Label }}<br><small>{{ if .On }}Can change these settings{{ else }}Can't change these settings{{ end }}</small></span>
                 <form method="POST" action="/settings/business/access"><input type="hidden" name="user" value="{{ .Value }}"><input type="hidden" name="allow" value="{{ if .On }}0{{ else }}1{{ end }}"><button class="btn" type="submit">{{ if .On }}Stop{{ else }}Allow{{ end }}<span class="sr-only"> {{ .Label }}</span></button></form></li>
             {{ end }}
         </ul>
-        {{ else }}<p>There are no admins. <a href="/team">Invite one on Team</a>.</p>{{ end }}{{ end }}
+        {{ else }}<p>There are no admins or accountants. <a href="/team">Invite one on Team</a>.</p>{{ end }}{{ end }}
     </details>
 
     <details class="card bs-more" id="history">
@@ -233,8 +241,8 @@ main a:not(.btn):not(.back-link){color:var(--action)}
     </details>
 
     <section class="card">
-        <h2>For your accountant</h2>
-        <p>These settings, what to check and recent changes, with nothing else about your business.</p>
+        <h2>{{ if .Account.Accountant }}Summary{{ else }}For your accountant{{ end }}</h2>
+        <p>These settings, what to check and recent changes, with nothing else about {{ if .Account.Accountant }}the{{ else }}your{{ end }} business.</p>
         <div class="bs-actions">
             <a class="btn" href="/settings/business/summary?download=1" download>Download summary</a>
             <a href="/settings/business/summary" target="_blank" rel="noopener">Open to print</a>
