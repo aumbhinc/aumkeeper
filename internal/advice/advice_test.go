@@ -83,7 +83,10 @@ func TestProductRules(t *testing.T) {
 		{"sales-fell", with(func(p *Product) {
 			p.Prior = Sales{Units: 136, NetCents: 27200, CostCents: 16320, CostKnown: true}
 		}), 6400, Soon, []string{"56 units", "136 units"}},
-		{"many-returns", with(func(p *Product) { p.Recent.ReturnedUnits = 14 }), 0, Soon, []string{"14 units were refunded", "70 units sold"}},
+		{"many-returns", with(func(p *Product) {
+			p.Recent.ReturnedUnits = 14
+			p.Recent.SoldUnits, p.Recent.SoldNetCents, p.Recent.SoldCostCents = 70, 14000, 8400
+		}), 0, Soon, []string{"14 units were refunded", "70 units sold"}},
 		// 2 a day: 7 days' wait + 14 = 42. 80 cents x 14 a week.
 		{"sold-out", with(func(p *Product) { p.Stock = 0 }), 1120, Now, []string{"14.0 a week", "7 days is assumed"}},
 		// 10 left is 5 days, under the 7 to deliver: order 42-10.
@@ -132,10 +135,10 @@ func TestNoDiscountOnALoss(t *testing.T) {
 }
 
 func TestOrderQuantitySubtractsWhatIsComing(t *testing.T) {
-	p := with(func(p *Product) { p.Stock, p.OnOrder, p.InDraftOrders, p.LeadDays = 4, 6, 2, 10 })
+	p := with(func(p *Product) { p.Stock, p.OnOrder, p.Unsent, p.LeadDays = 4, 6, 2, 10 })
 	// 2 a day for 10 + 14 days is 48, less 4 and 6. The draft was never sent.
 	it := only(t, Recommend(facts(p)), "reorder")
-	if !strings.Contains(it.Do, "38 units. That is about $45.60 at the cost on file. You have 2 units in a draft order that hasn't been sent") || !strings.Contains(it.Why, "delivery time on file is 10 days") {
+	if !strings.Contains(it.Do, "About 38 units are needed. That is about $45.60 at the cost on file. You already have an order for 2 units that hasn't been sent") || !strings.Contains(it.Why, "delivery time on file is 10 days") {
 		t.Fatalf("%q / %q", it.Do, it.Why)
 	}
 	p.OnOrder = 100
@@ -357,6 +360,10 @@ func TestReviewedCases(t *testing.T) {
 		if got := kinds(p); len(got) != 0 {
 			t.Errorf("not goods, %s: %+v", name, got)
 		}
+	}
+	// A huge order nobody has sent, and four left: one message, not two.
+	if got := kinds(with(func(p *Product) { p.Stock, p.Unsent = 4, 600 })); len(got) != 1 || !strings.Contains(got["reorder"].Do, "set it to what you need") {
+		t.Errorf("unsent order: %+v", got)
 	}
 	// The newest delivery names nobody and was cheaper than both.
 	if got := kinds(with(func(p *Product) {

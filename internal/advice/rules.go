@@ -272,16 +272,16 @@ func salesFell(f *Facts, p *Product) *Item {
 
 func manyReturns(f *Facts, p *Product) *Item {
 	back := p.Recent.ReturnedUnits
-	sold := p.Recent.Units + back
+	sold := p.Recent.SoldUnits
 	if back < 3 || float64(back) < 0.1*float64(sold) {
 		return nil
 	}
 	return &Item{Kind: "many-returns", Ref: p.ID, Group: GroupProfit, Urgency: Soon,
 		Title:   p.Name + " keeps coming back",
 		Do:      "Read the refund reasons, look at the stock you have left, and raise it with the supplier if it is faulty.",
-		Why:     fmt.Sprintf("%s were refunded or voided against %s sold in the last four weeks.", units(back), units(sold)),
-		Figures: []Figure{f.period(), {"Sold", units(sold)}, {"Refunded or voided", units(back)}},
-		Limits:  "A sale rung up by mistake and voided counts here too. A refund can also be for an earlier sale.",
+		Why:     fmt.Sprintf("%s were refunded against %s sold in the last four weeks.", units(back), units(sold)),
+		Figures: []Figure{f.period(), {"Sold", units(sold)}, {"Refunded", units(back)}},
+		Limits:  "A refund can also be for an earlier sale. Voided sales aren't counted.",
 		URL:     productURL(p.ID), Link: "Open the product"}
 }
 
@@ -293,8 +293,8 @@ func lead(p *Product) (n int, note string) {
 }
 
 // orderQuantity is what to order so that stock lasts through the delivery,
-// the wait and coverDays more, less what is on its way. A draft isn't: the
-// supplier has never seen it.
+// the wait and coverDays more, less what is on its way. An order that
+// hasn't been sent isn't: the supplier has never seen it.
 func orderQuantity(p *Product, rate float64) int64 {
 	l, _ := lead(p)
 	need := roundUp(rate*float64(l+coverDays), 1) - p.Stock - p.OnOrder
@@ -306,8 +306,8 @@ func (f *Facts) buyFigures(p *Product, rate float64) []Figure {
 	if p.OnOrder > 0 {
 		fig = append(fig, Figure{"Already on order", units(p.OnOrder)})
 	}
-	if p.InDraftOrders > 0 {
-		fig = append(fig, Figure{"In draft orders", units(p.InDraftOrders)})
+	if p.Unsent > 0 {
+		fig = append(fig, Figure{"In orders not sent yet", units(p.Unsent)})
 	}
 	return fig
 }
@@ -319,13 +319,14 @@ func (f *Facts) costOf(p *Product, n int64) string {
 	return " That is about " + f.Money(n*p.CostCents) + " at the cost on file."
 }
 
-// order says how many to order, pointing at a draft that already exists.
+// order says how many to order. With an order that hasn't been sent there
+// is one thing to do about it, so that nobody orders twice.
 func (f *Facts) order(p *Product, n int64) string {
-	s := fmt.Sprintf("Order about %s.%s", units(n), f.costOf(p, n))
-	if p.InDraftOrders > 0 {
-		s += fmt.Sprintf(" You have %s in a draft order that hasn't been sent: check it and send it.", units(p.InDraftOrders))
+	if p.Unsent == 0 {
+		return fmt.Sprintf("Order about %s.%s", units(n), f.costOf(p, n))
 	}
-	return s
+	return fmt.Sprintf("About %s are needed.%s You already have an order for %s that hasn't been sent: set it to what you need, then send it.",
+		units(n), f.costOf(p, n), units(p.Unsent))
 }
 
 const rateLimits = " Days when it was out of stock make the pace look slower than it is, and a season or an event can change it."
@@ -475,10 +476,13 @@ func overOrdered(f *Facts, p *Product) *Item {
 	if !p.Goods {
 		return nil
 	}
-	coming := p.OnOrder + p.InDraftOrders
+	coming := p.OnOrder + p.Unsent
 	rate, ok := f.rate(p)
 	if !ok || coming <= 0 || p.CostCents <= 0 || p.DaysOnFile < WindowDays {
 		return nil
+	}
+	if soldOut(f, p) != nil || reorder(f, p) != nil {
+		return nil // it is needed: those say how many, and what to do with an unsent order
 	}
 	cover := float64(p.Stock+coming) / rate
 	extra := min(coming, p.Stock+coming-roundUp(rate*keepDays, 1))

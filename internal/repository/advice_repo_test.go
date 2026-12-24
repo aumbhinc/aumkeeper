@@ -180,10 +180,14 @@ func TestAdviceBuyingFacts(t *testing.T) {
 	}
 	receipt("receipt-key-000001", l1, "1.0050", "2026-11-01 10:00")
 	receipt("receipt-key-000002", l2, "1.2000", "2026-12-15 10:00")
+	po(5, acme, "approved", nil, 8, 0, 0, 120) // approved, never sent
 	count := func(change int, at string) {
 		s.exec(`INSERT INTO stock_movements (workspace_id, product_id, change, balance, reason, created_at)
 			VALUES ($1, $2, $3, 5, 'counted', $4::timestamp AT TIME ZONE 'America/Chicago')`, s.ws, cola, change, at)
 	}
+	// Before the first count, so it explains nothing about it.
+	s.exec(`INSERT INTO stock_movements (workspace_id, product_id, change, balance, reason, created_at)
+		VALUES ($1, $2, 5, 5, 'correction', '2026-12-04 08:00'::timestamp AT TIME ZONE 'America/Chicago')`, s.ws, cola)
 	count(-9, "2026-12-05 10:00")
 	count(2, "2026-12-12 10:00")
 	count(-50, "2026-11-20 10:00") // before the period
@@ -193,7 +197,7 @@ func TestAdviceBuyingFacts(t *testing.T) {
 
 	f := s.facts(adviceNow)
 	p := f.Products[0]
-	if p.OnOrder != 12 || p.InDraftOrders != 7 || p.LeadDays != 3 || p.CountedShort != 4 || p.CountedShortEvents != 2 {
+	if p.OnOrder != 12 || p.Unsent != 15 || p.LeadDays != 3 || p.CountedShort != 4 || p.CountedShortEvents != 2 {
 		t.Errorf("%+v", p)
 	}
 	if len(p.Purchases) != 2 || p.Purchases[0].Supplier != "Acme" || p.Purchases[0].UnitCents != 120 || p.Purchases[1].UnitCents != 100.5 {
@@ -370,8 +374,36 @@ func TestAdviceGoods(t *testing.T) {
 	if g := goods(); g[a] {
 		t.Errorf("a restaurant's dish was taken for goods")
 	}
+	// Portions typed in as a delivery carry no cost.
 	s.exec(`INSERT INTO stock_movements (workspace_id, product_id, change, balance, reason) VALUES ($1, $2, 5, 5, 'received')`, s.ws, a)
+	if g := goods(); g[a] {
+		t.Errorf("a dish's portions were taken for goods")
+	}
+	s.exec(`INSERT INTO stock_receipts (workspace_id, product_id, packs, units, pack_cost, unit_cost, cost_before, cost_after, stock_before, request_key)
+		VALUES ($1, $2, 5, 5, 1, 1, 0, 1, 0, 'receipt-key-000009')`, s.ws, a)
 	if g := goods(); !g[a] {
 		t.Errorf("a delivered product isn't goods")
+	}
+}
+
+// A sale rung up by mistake and voided never happened: it is no loss, no
+// thin margin and no return.
+func TestAdviceIgnoresVoidedSales(t *testing.T) {
+	pool := advicePool(t)
+	s := newAdviceShop(t, pool, "void@example.test")
+	vape := s.product("Vape", "20.00", "12.00", 60, "2026-01-05 09:00")
+	s.sale("2026-12-10 12:00", vape, 5, 1, "20.00", "0", "12.00")
+	o, i := s.sale("2026-12-11 12:00", vape, 10, 1, "20.00", "200.00", "12.00")
+	s.refund("2026-12-11 12:05", o, i, 10, 0, 12000)
+	s.exec(`UPDATE sale_reversals SET kind = 'void' WHERE order_id = $1`, o)
+	f := s.facts(adviceNow)
+	want := advice.Sales{Units: 5, NetCents: 10000, CostCents: 6000, CostKnown: true, SoldUnits: 5, SoldNetCents: 10000, SoldCostCents: 6000}
+	if got := f.Products[0].Recent; got != want {
+		t.Errorf("%+v, want %+v", got, want)
+	}
+	for _, it := range advice.Recommend(f) {
+		if it.Kind == "sold-below-cost" || it.Kind == "many-returns" {
+			t.Errorf("a voided sale: %+v", it)
+		}
 	}
 }

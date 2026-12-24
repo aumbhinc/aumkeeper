@@ -104,9 +104,9 @@ type Product struct {
 	Recent, Prior      Sales
 	LastSold           time.Time // zero: never
 	LastReceived       time.Time // zero: never
-	OnOrder            int64     // approved, sent or partly received, still to come
-	InDraftOrders      int64
-	LeadDays           int // the last supplier's, 0 when not on file
+	OnOrder            int64     // sent or partly received, still to come
+	Unsent             int64     // in draft or approved orders the supplier hasn't been sent
+	LeadDays           int       // the last supplier's, 0 when not on file
 	CountedShort       int64
 	CountedShortEvents int
 	// Purchases are deliveries with a cost, newest first.
@@ -154,7 +154,7 @@ type Books struct {
 	GrossCents     int64
 	GrossKnown     bool
 	DaysWithSales  int
-	SoldBefore     bool // something was sold before the month began
+	SoldBefore     bool // at least 5 days with sales in the 4 weeks before the month
 }
 
 // Debtor is one customer with overdue invoices.
