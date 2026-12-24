@@ -196,6 +196,13 @@ func (r *ProductImportRepository) Currency(ctx context.Context, workspaceID int)
 	return code, nil
 }
 
+// ForSale is how many of the products an import added can be sold now.
+func (r *ProductImportRepository) ForSale(ctx context.Context, workspaceID int, id int64) (n int, err error) {
+	err = r.repos.DB.QueryRow(ctx, `SELECT count(*) FROM product_import_rows x JOIN products p ON p.id = x.product_id AND p.workspace_id = x.workspace_id
+		WHERE x.workspace_id = $1 AND x.import_id = $2 AND x.outcome = $3 AND p.status = $4`, workspaceID, id, domain.ImportRowCreated, domain.ProductStatusActive).Scan(&n)
+	return n, err
+}
+
 // SetMapping saves how a draft's columns are read. ErrImportChanged when it
 // is no longer a draft.
 func (r *ProductImportRepository) SetMapping(ctx context.Context, workspaceID int, id int64, mapping []byte) error {

@@ -9,6 +9,8 @@ import (
 	"net/http"
 	"regexp"
 	"runtime/debug"
+	"slices"
+	"strconv"
 	"strings"
 	"sync"
 	"time"
@@ -149,6 +151,51 @@ func (s *ProductImports) ReadMenu(ctx context.Context, ws domain.Workspace, by d
 	return id, nil
 }
 
+// highPrices names up to six products at ten times the usual price or more:
+// "899" where the menu says 8.99.
+func highPrices(lines []menuLine) (names []string) {
+	var all []float64
+	price := func(l menuLine) float64 { f, _ := strconv.ParseFloat(l.Price, 64); return f }
+	for _, l := range lines {
+		if f := price(l); f > 0 {
+			all = append(all, f)
+		}
+	}
+	if len(all) < 3 {
+		return nil
+	}
+	slices.Sort(all)
+	for _, l := range lines {
+		if len(names) < 6 && price(l) >= 10*all[(len(all)-1)/2] {
+			names = append(names, strings.TrimSpace(l.Name+" "+l.Variant)+" "+l.Price)
+		}
+	}
+	return names
+}
+
+// withoutExif drops a JPEG's camera data, which can say where it was taken.
+// Anything it doesn't understand is returned as it is.
+func withoutExif(b []byte) []byte {
+	if !bytes.HasPrefix(b, []byte{0xFF, 0xD8}) {
+		return b
+	}
+	out := append(make([]byte, 0, len(b)), b[:2]...)
+	for i := 2; i+4 <= len(b) && b[i] == 0xFF; {
+		if b[i+1] == 0xDA { // the picture itself
+			return append(out, b[i:]...)
+		}
+		end := i + 2 + int(b[i+2])<<8 + int(b[i+3])
+		if end > len(b) || end < i+4 {
+			break
+		}
+		if b[i+1] != 0xE1 && b[i+1] != 0xED { // Exif and XMP, IPTC
+			out = append(out, b[i:end]...)
+		}
+		i = end
+	}
+	return b
+}
+
 // menuFiles checks uploaded files: one PDF, or a few photos.
 func menuFiles(files [][]byte) (src domain.MenuSource, err error) {
 	if len(files) > MaxMenuPhotos {
@@ -179,6 +226,9 @@ func menuFiles(files [][]byte) (src domain.MenuSource, err error) {
 			}
 			return src, err
 		}
+		// Where a photo was taken is nobody else's business. The page's
+		// script already drops it; this is for a browser that can't.
+		img.Data = withoutExif(img.Data)
 		src.Photos = append(src.Photos, img)
 	}
 	return src, nil
@@ -236,7 +286,11 @@ func (s *ProductImports) readMenu(ctx context.Context, ws domain.Workspace, src 
 	if !prices {
 		notes = append(notes, fmt.Sprintf("The menu's prices are in %s and your business uses %s, so they are left blank.", draft.Currency, currency.For(ws.Currency).Code))
 	}
-	return linesOfMenu(draft, prices), strings.Join(notes, "\n"), nil
+	lines = linesOfMenu(draft, prices)
+	if high := highPrices(lines); len(high) > 0 {
+		notes = append(notes, "Much higher than the rest, so check for a missing decimal point: "+strings.Join(high, ", ")+".")
+	}
+	return lines, strings.Join(notes, "\n"), nil
 }
 
 // sameCurrency reports whether a printed mark can mean the business's own
@@ -325,7 +379,7 @@ func (s *ProductImports) reviewMenu(ctx context.Context, i domain.ProductImport)
 	}
 	for n, l := range lines {
 		out.Menu = append(out.Menu, MenuLine{Index: n, Name: l.Name, Variant: l.Variant, Category: l.Category, Price: l.Price, Description: l.Description,
-			Read: l.Read, Outcome: out.Rows[n].Outcome, Reason: out.Rows[n].Reason})
+			Read: l.Read, Confirmed: l.Confirmed, Outcome: out.Rows[n].Outcome, Reason: out.Rows[n].Reason})
 	}
 	return out, nil
 }
@@ -335,7 +389,18 @@ type MenuLine struct {
 	Index                                       int // position among the menu's products
 	Name, Variant, Category, Price, Description string
 	Read                                        bool // the price is read, not typed
+	Confirmed                                   bool // the owner said the prices are right
 	Outcome, Reason                             string
+}
+
+// PricedMenu is how many of a menu's products to add have a price.
+func (r ImportReview) PricedMenu() (n int) {
+	for _, l := range r.Menu {
+		if l.Outcome == ImportCreate && l.Price != "" {
+			n++
+		}
+	}
+	return n
 }
 
 // MenuEdit is the owner's version of one line.

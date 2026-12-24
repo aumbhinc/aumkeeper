@@ -102,6 +102,7 @@
       </div>
       <label class="check"><input type="checkbox" name="wording" value="1"> <span>I'm allowed to use this menu's descriptions</span></label>
       <p class="hint">Leave it unticked for a brand's menu unless the brand has agreed. Names, sizes and prices are read either way. Pictures are never copied: add your own, or ones you're allowed to use, afterwards.</p>
+      <p class="hint">Aum's AI provider, Anthropic, reads the menu for us. AumKeeper doesn't keep your file or photo.</p>
       <div class="actions"><button class="btn btn-secondary" type="submit">Read this menu</button></div>
     </form>
     {{ end }}
@@ -130,7 +131,7 @@
   </section>
   {{ end }}
 </main>
-{{ if $v.Menus }}<script src="/static/js/menu-import.js?v=1" defer></script>{{ end }}
+{{ if $v.Menus }}<script src="/static/js/menu-import.js?v=2" defer></script>{{ end }}
 </body>
 </html>
 {{ end }}

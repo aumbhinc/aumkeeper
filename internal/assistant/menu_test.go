@@ -88,6 +88,9 @@ func TestMenuPricesBelongToTheirItem(t *testing.T) {
 		{"an extra's price", "Burger $9 add cheese $0.75 Fries $3", "Burger", "", "0.75", ""},
 		{"an offer", "Burger Save $2 now $9 Fries $3", "Burger", "", "9", "9.00"},
 		{"an offer's saving", "Burger Save $2 now $9 Fries $3", "Burger", "", "2", ""},
+		{"a was price", "Burger Was $12 Now $9 Fries $3", "Burger", "", "12", ""},
+		{"a now price", "Burger Was $12 Now $9 Fries $3", "Burger", "", "9", "9.00"},
+		{"two for one price", "Burger 2 for $5 Fries $3", "Burger", "", "5", ""},
 		{"a surcharge", "Burger +$1 bacon $9 Fries $3", "Burger", "", "1", ""},
 		{"a rating", "Burger 4.5 (120 reviews) $9 Fries $3", "Burger", "", "9", "9.00"},
 		{"a decimal size", "Burger 16.9 oz $2.49 Fries $3", "Burger", "", "16.9", ""},
@@ -247,7 +250,8 @@ func TestCheckMenuFromAPhoto(t *testing.T) {
 
 func TestDietary(t *testing.T) {
 	for s, want := range map[string]bool{
-		"California roll with calamari": false, "Slow cooked, contained heat": false, "Served with fries": false,
+		"California roll with calamari": false, "Slow cooked, contained heat": false, "Served with fries": false, "Free refills all day": false, "Hand-breaded and spicy": false,
+		"Contains peanuts and milk.": true, "Peanut-free kitchen": true, "Safe for celiacs": true, "Vegan and halal": true, "Free from nuts": true, "Low sodium": true, "Made in the same facility as wheat": true,
 		"450 cal": true, "Gluten-free bun": true, "Contains: milk, eggs": true, "12g protein": true, "Allergen: soy": true, "May contain nuts": true,
 	} {
 		if dietary.MatchString(s) != want {

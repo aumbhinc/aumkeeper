@@ -165,7 +165,20 @@ func TestMenuPhotoThroughThePages(t *testing.T) {
 	if rec := owner.do(http.MethodPost, at+"/menu", form("1", "add", "two")); rec.Code != http.StatusUnprocessableEntity || !strings.Contains(rec.Body.String(), "Fix the marked items") {
 		t.Fatalf("a wrong price: %d", rec.Code)
 	}
-	again := url.Values{"revision": {"2"}, "then": {"add"}, "confirmed": {"1"}, "line": {"0", "1"}, "keep0": {"1"}, "name0": {"Chicken Meal"}, "price0": {"7.99"}, "keep1": {"1"}, "name1": {"Fries"}, "price1": {"2.75"}}
+	// Correct names, right prices, no tick: the page asks before making drafts.
+	revision := "2"
+	unticked := url.Values{"revision": {revision}, "then": {"add"}, "line": {"0", "1"}, "keep0": {"1"}, "name0": {"Chicken Meal"}, "price0": {"7.99"}, "keep1": {"1"}, "name1": {"Fries"}, "price1": {"2,75"}}
+	unticked.Set("confirmed", "1")
+	if rec := owner.do(http.MethodPost, at+"/menu", unticked); rec.Code != http.StatusUnprocessableEntity || !strings.Contains(rec.Body.String(), `name="confirmed" value="1" checked`) {
+		t.Fatalf("one refused price lost the owner's tick: %d", rec.Code)
+	}
+	unticked.Set("revision", "3")
+	unticked.Set("price1", "2.75")
+	unticked.Del("confirmed")
+	if rec := owner.do(http.MethodPost, at+"/menu", unticked); rec.Code != http.StatusUnprocessableEntity || !strings.Contains(rec.Body.String(), "Nothing is added yet") || !strings.Contains(rec.Body.String(), "Add all as drafts") {
+		t.Fatalf("unticked prices were added without asking: %d", rec.Code)
+	}
+	again := url.Values{"revision": {"4"}, "then": {"add"}, "confirmed": {"1"}, "line": {"0", "1"}, "keep0": {"1"}, "name0": {"Chicken Meal"}, "price0": {"7.99"}, "keep1": {"1"}, "name1": {"Fries"}, "price1": {"2.75"}}
 	for range 2 { // a double tap
 		if rec := owner.do(http.MethodPost, at+"/menu", again); rec.Code != http.StatusSeeOther {
 			t.Fatalf("add: %d %s", rec.Code, rec.Body)
@@ -175,7 +188,7 @@ func TestMenuPhotoThroughThePages(t *testing.T) {
 		t.Fatalf("work: %v %v", worked, err)
 	}
 	page = owner.page(at)
-	wants(page, "2 products added", "can be sold now", "Undo this import")
+	wants(page, "2 products added", "2 for sale", "Undo this import")
 	keep("done", page)
 	var drafts, priced int
 	if err := pool.QueryRow(ctx, `SELECT count(*), count(*) FILTER (WHERE price > 0) FROM products WHERE workspace_id = $1 AND status = 'active' AND NOT track_stock AND NOT online_published`, acct.Workspace.ID).Scan(&drafts, &priced); err != nil || drafts != 2 || priced != 2 {

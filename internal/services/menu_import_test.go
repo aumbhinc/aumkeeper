@@ -323,3 +323,28 @@ func TestMenuPricesNeedConfirming(t *testing.T) {
 		t.Error("a menu can be taken for a spreadsheet")
 	}
 }
+
+func TestHighPrices(t *testing.T) {
+	line := func(name, price string) menuLine { return menuLine{Name: name, Price: price} }
+	got := highPrices([]menuLine{line("Tea", "2.50"), line("Cola", "899"), line("Fries", "3"), line("Platter", "24"), line("Soup", "")})
+	if len(got) != 1 || got[0] != "Cola 899" {
+		t.Errorf("%q", got)
+	}
+	if got := highPrices([]menuLine{line("Tea", "2"), line("Platter", "80")}); got != nil {
+		t.Errorf("two prices say nothing: %q", got)
+	}
+}
+
+func TestWithoutExif(t *testing.T) {
+	segment := func(kind byte, body string) string { return string([]byte{0xFF, kind, 0, byte(len(body) + 2)}) + body }
+	photo := "\xFF\xD8" + segment(0xE0, "JFIF") + segment(0xE1, "Exif GPS 27.7N") + segment(0xDB, "table") + "\xFF\xDA\x00\x02picture\xFF\xD9"
+	want := "\xFF\xD8" + segment(0xE0, "JFIF") + segment(0xDB, "table") + "\xFF\xDA\x00\x02picture\xFF\xD9"
+	if got := string(withoutExif([]byte(photo))); got != want {
+		t.Errorf("%q", got)
+	}
+	for _, odd := range []string{"", "\x89PNG", "\xFF\xD8", "\xFF\xD8\xFF\xE1\xFF\xFFshort", "\xFF\xD8\xFF\xE1\x00\x00"} {
+		if got := string(withoutExif([]byte(odd))); got != odd {
+			t.Errorf("%q became %q", odd, got)
+		}
+	}
+}

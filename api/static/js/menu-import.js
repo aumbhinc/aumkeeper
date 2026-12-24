@@ -1,12 +1,13 @@
 // Menu photos (#1103) are made smaller before they are sent: the server takes
-// up to 5 MB each, and a phone's camera can take larger ones. A PDF or
+// up to 5 MB each, and a phone's camera can take larger ones. Every photo is
+// drawn again, which also leaves out where it was taken. A PDF or
 // spreadsheet is sent as it is.
 (function () {
   var form = document.querySelector('[data-menu-form]');
   if (!form || !window.Promise || !window.DataTransfer) return;
   var input = form.querySelector('input[type=file]');
   var button = form.querySelector('button[type=submit]');
-  var MAX_SIDE = 2400, SMALL = 2 * 1024 * 1024, WAIT_MS = 10000;
+  var MAX_SIDE = 2400, WAIT_MS = 10000;
 
   function shrink(file) {
     return new Promise(function (resolve) {
@@ -18,7 +19,6 @@
       img.onload = function () {
         try {
           var w = img.naturalWidth, h = img.naturalHeight, scale = Math.min(1, MAX_SIDE / Math.max(w, h));
-          if (scale === 1 && file.size <= SMALL && /^image\/(jpeg|png|webp)$/.test(file.type)) return done(file);
           var c = document.createElement('canvas');
           c.width = Math.max(1, Math.round(w * scale));
           c.height = Math.max(1, Math.round(h * scale));

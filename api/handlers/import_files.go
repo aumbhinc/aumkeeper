@@ -209,6 +209,13 @@ func (h *ImportProductsHandler) showFile(w http.ResponseWriter, r *http.Request,
 			return
 		}
 		v.MoreNotAdd = i.Skipped + i.Failed
+		if v.IsMenu {
+			if v.ForSale, err = h.Imports.ForSale(r.Context(), i.WorkspaceID, i.ID); err != nil {
+				h.unavailable(w, err)
+				return
+			}
+			v.Drafts = max(0, i.Created-i.Removed-v.ForSale)
+		}
 		for _, x := range rows {
 			v.NotAdding = append(v.NotAdding, render.ImportProductsRow{Line: x.Line, Name: x.Name, SKU: x.SKU, Reason: x.Reason})
 		}
@@ -222,6 +229,7 @@ func (h *ImportProductsHandler) showFile(w http.ResponseWriter, r *http.Request,
 
 func fillReview(v *render.ImportFileView, review services.ImportReview) {
 	for _, l := range review.Menu {
+		v.Confirmed = v.Confirmed || l.Confirmed // one tick is for all of them
 		if l.Outcome == services.ImportCreate {
 			if l.Price == "" {
 				v.Unpriced++

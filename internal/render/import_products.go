@@ -84,6 +84,9 @@ type ImportFileView struct {
 	MenuGroups []ImportMenuGroup
 	Unpriced   int
 	Priced     int
+	Confirmed  bool // the owner has said the prices are right
+	ForSale    int  // products of a finished menu that can be sold now
+	Drafts     int  // and those that can't yet
 
 	// Progress and result.
 	Total, Processed, Percent         int
