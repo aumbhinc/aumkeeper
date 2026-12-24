@@ -62,7 +62,7 @@ func TestLookAlikesNeedTheOwnersAnswer(t *testing.T) {
 	if page := office.page(list + "?show=waiting"); strings.Count(page, `name="pick"`) != 1 || !strings.Contains(page, "Looks like tobacco or vapor.") {
 		t.Fatal("the review should point out the look-alikes and not offer them as a choice")
 	}
-	rec := office.do(http.MethodPost, list, url.Values{"action": {"all"}})
+	rec := office.do(http.MethodPost, list, url.Values{"action": {"all"}, "confirm": {"yes"}})
 	if loc := rec.Header().Get("Location"); rec.Code != http.StatusSeeOther || loc != list+"?added=1&left=1" {
 		t.Fatalf("sell all: %d %q", rec.Code, loc)
 	}
@@ -104,7 +104,7 @@ func TestLookAlikesNeedTheOwnersAnswer(t *testing.T) {
 	if rec = office.do(http.MethodPost, cigsPath+"/age", url.Values{"minAge": {"21"}}); rec.Code != http.StatusSeeOther {
 		t.Fatalf("set the age limit: status %d", rec.Code)
 	}
-	if page := office.page(list + "?left=1"); strings.Contains(page, `id="left-out"`) || strings.Contains(page, "Sell all online") {
+	if page := office.page(list + "?left=1"); strings.Contains(page, `id="left-out"`) || strings.Contains(page, "Publish all eligible products") {
 		t.Error("a product with an age limit is still offered for online sale")
 	}
 }

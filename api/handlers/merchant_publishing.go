@@ -53,6 +53,30 @@ const catalogWithSameNames = `(SELECT id, name, price, online_price, online_publ
 	count(*) OVER (PARTITION BY lower(btrim(name))) - 1 AS others
 	FROM products WHERE workspace_id=$1 AND status='active') p`
 
+// showPublishConfirm states what a bulk step would do, for the whole
+// catalog or one category, and asks the owner to confirm it (#1639).
+// Nothing changes until that form is sent.
+func showPublishConfirm(w http.ResponseWriter, r *http.Request, db repository.CommerceDB, acct domain.Account, ws int, step string) {
+	counts, err := repository.CountPublishing(r.Context(), db, ws)
+	if err != nil {
+		log.Printf("❌ publishing counts workspace=%d: %v", ws, err)
+		http.Error(w, "Catalog unavailable", http.StatusServiceUnavailable)
+		return
+	}
+	view := struct {
+		Account        render.AccountBar
+		Counts         repository.PublishCounts
+		Step, Category string
+		Ready, NoStock int
+	}{Account: accountBar(acct), Counts: counts, Step: step, Ready: counts.Ready, NoStock: counts.ReadyNoStock}
+	if step == "category" {
+		c := counts.Category(r.URL.Query().Get("category"))
+		view.Category, view.Ready, view.NoStock = c.Name, c.Ready, c.NoStock
+	}
+	w.Header().Set("Content-Type", "text/html; charset=utf-8")
+	_ = commercePages.ExecuteTemplate(w, "publishing_confirm.html", view)
+}
+
 func NewPublishingHandler(db repository.CommerceDB) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Cache-Control", "no-store")
@@ -98,13 +122,31 @@ func NewPublishingHandler(db repository.CommerceDB) http.Handler {
 				http.Redirect(w, r, "/online-store/products?added="+strconv.FormatInt(done.Added, 10)+leftOutQuery(done.LeftOut), http.StatusSeeOther)
 				return
 			}
-			if r.PostForm.Get("action") == "all" {
-				done, err := repository.PublishCatalog(r.Context(), db, ws)
+			if action := r.PostForm.Get("action"); action == "all" || action == "category" {
+				category := r.PostForm.Get("category")
+				// Nothing goes online in bulk until the owner has seen the
+				// numbers. A page opened before this rule lands there too.
+				if r.PostForm.Get("confirm") != "yes" {
+					q := url.Values{"confirm": {action}}
+					if action == "category" {
+						q.Set("category", category)
+					}
+					http.Redirect(w, r, "/online-store/products?"+q.Encode(), http.StatusSeeOther)
+					return
+				}
+				var done repository.BulkPublish
+				var err error
+				if action == "category" {
+					done, err = repository.PublishCategory(r.Context(), db, ws, category)
+				} else {
+					done, err = repository.PublishCatalog(r.Context(), db, ws)
+				}
 				if err != nil {
-					log.Printf("❌ publish catalog workspace=%d: %v", ws, err)
+					log.Printf("❌ publish %s workspace=%d: %v", action, ws, err)
 					publishProblem(w, r, "retry", 0)
 					return
 				}
+				log.Printf("✅ published online workspace=%d by=%s added=%d left_out=%d", ws, action, done.Added, done.LeftOut)
 				http.Redirect(w, r, "/online-store/products?added="+strconv.FormatInt(done.Added, 10)+leftOutQuery(done.LeftOut), http.StatusSeeOther)
 				return
 			}
@@ -152,6 +194,10 @@ func NewPublishingHandler(db repository.CommerceDB) http.Handler {
 			http.Redirect(w, r, "/online-store/products", http.StatusSeeOther)
 			return
 		}
+		if step := r.URL.Query().Get("confirm"); step == "all" || step == "category" {
+			showPublishConfirm(w, r, db, acct, ws, step)
+			return
+		}
 		after := 0
 		if raw := r.URL.Query().Get("after"); raw != "" {
 			var err error
@@ -161,7 +207,7 @@ func NewPublishingHandler(db repository.CommerceDB) http.Handler {
 				return
 			}
 		}
-		// ?show=waiting lists only what "Sell all online" would add, so the
+		// ?show=waiting lists only the priced products not yet online, so the
 		// owner can review that subset first.
 		waitingOnly := r.URL.Query().Get("show") == "waiting"
 		rows, err := db.Query(r.Context(), `SELECT p.id,p.name,(COALESCE(NULLIF(p.online_price,0),p.price)*100)::bigint,p.online_published,p.online_pickup,p.online_delivery,p.online_shipping,p.online_inquiry,
@@ -188,7 +234,9 @@ func NewPublishingHandler(db repository.CommerceDB) http.Handler {
 			Next    int
 			Waiting int // priced products not yet online
 			Added   string
-			Open    bool // the public catalog is switched on
+			// Counts is where every product stands; nil if it can't be read.
+			Counts *repository.PublishCounts
+			Open   bool // the public catalog is switched on
 			// StoreIssues are gaps in the store itself (pickup, contact
 			// details), shown apart from the per-product issues.
 			StoreIssues []catalogIssue
@@ -274,6 +322,12 @@ func NewPublishingHandler(db repository.CommerceDB) http.Handler {
 			SELECT count(*) FILTER (WHERE blocked), count(*) FILTER (WHERE NOT blocked AND doubtful) FROM c`, ws, waitingOnly).Scan(&view.Blocked, &view.Warned); err != nil {
 			http.Error(w, "Catalog unavailable", http.StatusServiceUnavailable)
 			return
+		}
+		// The page still lists every product without the counts.
+		if c, err := repository.CountPublishing(r.Context(), db, ws); err != nil {
+			log.Printf("❌ publishing counts workspace=%d: %v", ws, err)
+		} else {
+			view.Counts = &c
 		}
 		// The count is a reminder; the page works without it.
 		view.NewInquiries, _ = repository.CountNewServiceInquiries(r.Context(), db, ws)

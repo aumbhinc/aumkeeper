@@ -21,12 +21,34 @@
     {{ with .Added }}<p class="commerce-notice" role="status">Products added to your online store: {{ . }}.</p>{{ end }}
     {{ with .LeftOut }}{{ template "left_out" . }}{{ end }}
     {{ if not .Open }}<p class="commerce-notice">Customers can't see these yet. <a href="/online-store">Turn on your store</a>.</p>{{ end }}
-    {{ if .Waiting }}
-    <form class="commerce-card commerce-stack" method="post">
-        <input type="hidden" name="action" value="all">
-        <p>Products with a price that aren't online yet: {{ .Waiting }}. Add them all for pickup at your shop prices.</p>
-        <div class="commerce-actions"><button class="commerce-button">Sell all online</button></div>
-    </form>
+    {{ with .Counts }}
+    <section class="commerce-card commerce-stack" id="publish-counts" aria-labelledby="counts-h">
+        <h2 id="counts-h">Your products</h2>
+        <ul>
+            <li><strong>{{ .Online }}</strong> online</li>
+            <li><strong>{{ .Ready }}</strong> ready to publish{{ with .ReadyNoStock }} ({{ . }} with no stock){{ end }}</li>
+            {{ template "publish_left_out" . }}
+        </ul>
+        {{ if .Ready }}
+        <form method="get" action="/online-store/products">
+            <input type="hidden" name="confirm" value="all">
+            <div class="commerce-actions"><button class="commerce-button">Publish all eligible products</button></div>
+        </form>
+        {{ if gt (len .Categories) 1 }}
+        <form class="commerce-stack" method="get" action="/online-store/products">
+            <input type="hidden" name="confirm" value="category">
+            <div class="commerce-field">
+                <label for="publish-category">Or publish one category</label>
+                <select id="publish-category" name="category">
+                    {{ range .Categories }}<option value="{{ .Name }}">{{ or .Name "No category" }} ({{ .Ready }})</option>{{ end }}
+                </select>
+            </div>
+            <div class="commerce-actions"><button class="commerce-button commerce-secondary">Publish this category</button></div>
+        </form>
+        {{ end }}
+        <p class="commerce-muted">You see the numbers and confirm before anything goes online.</p>
+        {{ end }}
+    </section>
     {{ end }}
 
     {{ if or .Blocked .Warned .StoreIssues }}

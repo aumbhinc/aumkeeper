@@ -35,7 +35,13 @@ type LeftOutProduct struct {
 // except those publishBulk leaves out. It requires prior owner
 // authorization.
 func PublishCatalog(ctx context.Context, db CommerceDB, workspaceID int) (BulkPublish, error) {
-	return publishBulk(ctx, db, workspaceID, nil, false)
+	return publishBulk(ctx, db, workspaceID, nil, nil, false)
+}
+
+// PublishCategory is PublishCatalog for one category, spelled exactly as
+// on the products; "" is the products without one (#1639).
+func PublishCategory(ctx context.Context, db CommerceDB, workspaceID int, category string) (BulkPublish, error) {
+	return publishBulk(ctx, db, workspaceID, nil, &category, false)
 }
 
 // PublishProducts is PublishCatalog for the products an owner chose after
@@ -53,7 +59,7 @@ func PublishProducts(ctx context.Context, db CommerceDB, workspaceID int, ids []
 	for i, id := range ids {
 		want[i] = int64(id)
 	}
-	return publishBulk(ctx, db, workspaceID, want, false)
+	return publishBulk(ctx, db, workspaceID, want, nil, false)
 }
 
 // bulkCandidate is a product a bulk step may publish, as it was read.
@@ -63,15 +69,17 @@ type bulkCandidate struct {
 }
 
 // bulkCandidates are the active, unmarked products not online yet: those
-// with a price, or with quotes also those without. nil ids means all.
-func bulkCandidates(ctx context.Context, db CommerceDB, workspaceID int, ids []int64, quotes bool) ([]bulkCandidate, error) {
+// with a price, or with quotes also those without. nil ids means all, and a
+// nil category every category.
+func bulkCandidates(ctx context.Context, db CommerceDB, workspaceID int, ids []int64, category *string, quotes bool) ([]bulkCandidate, error) {
 	rows, err := db.Query(ctx, `
 		SELECT id, name, category, brand FROM products
 		WHERE workspace_id=$1 AND status='active' AND NOT online_published AND min_age IS NULL
 		AND ($2::boolean OR COALESCE(NULLIF(online_price,0), price) > 0)
 		AND ($3::boolean OR id = ANY($4::bigint[]))
+		AND ($5::text IS NULL OR category = $5::text)
 		ORDER BY id
-	`, workspaceID, quotes, ids == nil, ids)
+	`, workspaceID, quotes, ids == nil, ids, category)
 	if err != nil {
 		return nil, err
 	}
@@ -90,12 +98,12 @@ func bulkCandidates(ctx context.Context, db CommerceDB, workspaceID int, ids []i
 // brand with what was read, in one statement. A product that is renamed,
 // marked or archived in between is therefore skipped, never published on
 // an old reading.
-func publishBulk(ctx context.Context, db CommerceDB, workspaceID int, ids []int64, quotes bool) (BulkPublish, error) {
+func publishBulk(ctx context.Context, db CommerceDB, workspaceID int, ids []int64, category *string, quotes bool) (BulkPublish, error) {
 	var res BulkPublish
 	if workspaceID <= 0 {
 		return res, errors.New("invalid storefront workspace")
 	}
-	all, err := bulkCandidates(ctx, db, workspaceID, ids, quotes)
+	all, err := bulkCandidates(ctx, db, workspaceID, ids, category, quotes)
 	if err != nil {
 		return res, err
 	}
@@ -135,7 +143,7 @@ func publishBulk(ctx context.Context, db CommerceDB, workspaceID int, ids []int6
 // sets its age limit or puts it online. It reads the whole catalog, so
 // call it only right after a bulk step that left something out.
 func LeftOutOfBulk(ctx context.Context, db CommerceDB, workspaceID int, quotes bool, limit int) (int, []LeftOutProduct, error) {
-	all, err := bulkCandidates(ctx, db, workspaceID, nil, quotes)
+	all, err := bulkCandidates(ctx, db, workspaceID, nil, nil, quotes)
 	if err != nil {
 		return 0, nil, err
 	}

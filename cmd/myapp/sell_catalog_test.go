@@ -60,7 +60,7 @@ func TestSellWholeCatalog(t *testing.T) {
 		return
 	}
 
-	rec := do(http.MethodPost, url.Values{"action": {"all"}})
+	rec := do(http.MethodPost, url.Values{"action": {"all"}, "confirm": {"yes"}})
 	if rec.Code != http.StatusSeeOther || rec.Header().Get("Location") != "/online-store/products?added=1" {
 		t.Fatalf("sell all: status %d, %q", rec.Code, rec.Header().Get("Location"))
 	}

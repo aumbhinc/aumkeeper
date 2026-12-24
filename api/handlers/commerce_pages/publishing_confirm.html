@@ -1,0 +1,47 @@
+<!doctype html>
+<html lang="en" class="dark-ready">
+<head>
+    {{ template "commerce_head" }}
+    <meta name="robots" content="noindex">
+    <title>Confirm publishing · AumKeeper</title>
+</head>
+<body>
+<main class="commerce-page">
+    {{ template "merchant_nav" .Account }}
+    <a class="commerce-link" href="/online-store/products">Back to online products</a>
+    <header class="commerce-heading">
+        <div>
+            <h1>{{ if .Ready }}Publish {{ .Ready }} product{{ if ne .Ready 1 }}s{{ end }}?{{ else }}Nothing to publish{{ end }}</h1>
+            {{ if eq .Step "category" }}<p>Category: {{ or .Category "No category" }}</p>{{ end }}
+        </div>
+    </header>
+    <section class="commerce-card commerce-stack" id="publish-confirm">
+        {{ if .Ready }}
+        <p>Customers will see {{ if eq .Ready 1 }}it{{ else }}them{{ end }} in your online store for pickup, at your shop price or the online price you already set. Prices, stock and barcodes don't change.</p>
+        {{ with .NoStock }}<p class="commerce-notice"><strong>{{ . }} of these {{ if eq . 1 }}has{{ else }}have{{ end }} no stock.</strong> Customers will see “Sold out” and can't order {{ if eq . 1 }}it{{ else }}them{{ end }} until you enter how many you have on the product's page. We never guess a number.</p>{{ end }}
+        {{ else }}
+        <p>No product here is ready to go online.</p>
+        {{ end }}
+        {{ if .Counts.LeftOut }}
+        <h2>{{ if eq .Step "category" }}Left out, in your whole catalog{{ else }}Left out{{ end }}</h2>
+        <ul>{{ template "publish_left_out" .Counts }}</ul>
+        {{ end }}
+        {{ if .Ready }}
+        <form method="post" action="/online-store/products">
+            <input type="hidden" name="action" value="{{ .Step }}">
+            {{ if eq .Step "category" }}<input type="hidden" name="category" value="{{ .Category }}">{{ end }}
+            <input type="hidden" name="confirm" value="yes">
+            <div class="commerce-actions">
+                <button class="commerce-button">Yes, publish {{ .Ready }}</button>
+                <a class="commerce-button commerce-secondary" href="/online-store/products">Not now</a>
+            </div>
+        </form>
+        {{ end }}
+    </section>
+</main>
+</body>
+</html>
+{{ define "publish_left_out" }}{{ with .NoPrice }}<li><strong>{{ . }}</strong> left out: no price</li>{{ end }}
+{{ with .AgeLimit }}<li><strong>{{ . }}</strong> left out: age limit, sold in your store only</li>{{ end }}
+{{ with .Looks }}<li><strong>{{ . }}</strong> left out: may need an age limit (looks like tobacco, vapor or alcohol)</li>{{ end }}
+{{ with .Inactive }}<li><strong>{{ . }}</strong> not active, so not counted above</li>{{ end }}{{ end }}
