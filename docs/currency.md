@@ -19,10 +19,13 @@ Founder decision, 22 Dec 2026 (Operation Aum Global, #1332): AumKeeper works in 
 - **The currency comes from the workspace:** the session for a command, and the database again before any tool runs (`Executor.dispatch`).
 - **Tool results carry a currency code.** The command bar writes amounts from `<html data-currency…>` (#1334), and in a photographed invoice's lines it refuses a cost typed with another currency's symbol.
 - **Another currency stops and asks.** The model reports the currency a command, invoice or price tag shows. `Business.foreignCurrency` checks that, and any symbol left on a photographed amount, in Go: anything other than the business's own gives a question and no draft or price. A document that shows no currency counts as the business's.
+- **A sign means the business's currency only if that currency uses it.** `Signs` in `internal/currency` says which do: in an NPR business `Rs` means NPR and `$` never does; in a USD business the reverse. The prompts are written from it (`Business.currencyRule`).
+- **The owner's own words are checked too.** For a sale or an invoice, `Currency.ForeignIn` looks in the typed command and the pasted invoice for another currency's sign, code or name next to a number (`$50`, `50 USD`, `C$20`, `€5`), whatever the model reported. Names and SKUs from the catalog are skipped. `RS 232` and `RS232` are read as model names unless the words around them show a price.
+- **A price tag in another currency leaves the price blank and asks**, on the product form and when going online.
 - **What AumKeeper pays for AI stays in US dollars** (#1343).
 
 ## Adding a currency
 
-1. Add it to `currencies` in `internal/currency/currency.go`: code, name, symbol, decimals and grouping. A currency with three decimals needs wider columns first.
+1. Add it to `currencies` in `internal/currency/currency.go`: code, name, symbol, signs, decimals and grouping. A currency with three decimals needs wider columns first.
 2. Add its country to `countries`, with `Offered` false.
 3. Check its tax, payroll and address rules, then set `Offered`.

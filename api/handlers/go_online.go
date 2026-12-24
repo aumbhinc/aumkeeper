@@ -7,6 +7,7 @@ import (
 	"errors"
 	"log"
 	"net/http"
+	"net/url"
 	"strconv"
 	"strings"
 	"time"
@@ -15,6 +16,8 @@ import (
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgconn"
 
+	"aumkeeper/internal/assistant"
+	"aumkeeper/internal/currency"
 	"aumkeeper/internal/domain"
 	"aumkeeper/internal/httpsec"
 	"aumkeeper/internal/render"
@@ -58,11 +61,16 @@ type goOnlineView struct {
 	StoreClosed  bool   // the store is switched off and Go online opens it
 	Drafted      bool   // Aum filled in the details
 	PhotoVersion int64
-	Error        string
-	Errors       map[string]string
-	ShopURL      string
-	FirstSale    *firstSaleAction // the primary action on the live page; nil once the business has a sale
-	Later        []laterTask
+	// Shown is the currency Aum read on a price tag that is not the
+	// business's own, and PriceQuestion what the owner is asked about it
+	// instead of a price being filled in (#1342).
+	Shown         string
+	PriceQuestion string
+	Error         string
+	Errors        map[string]string
+	ShopURL       string
+	FirstSale     *firstSaleAction // the primary action on the live page; nil once the business has a sale
+	Later         []laterTask
 }
 
 // firstSaleAction is the primary action after going online (#1328): record
@@ -240,6 +248,8 @@ func (h *GoOnlineHandler) photoTaken(w http.ResponseWriter, r *http.Request, acc
 	if price := fields["price"]; price != "" {
 		// Only a price clearly marked in the photo (see photoPrompt).
 		next += "&price=" + price
+	} else if shown := fields["shown"]; shown != "" {
+		next += "&shown=" + url.QueryEscape(shown)
 	}
 	http.Redirect(w, r, next, http.StatusSeeOther)
 }
@@ -291,7 +301,18 @@ func (h *GoOnlineHandler) showReview(w http.ResponseWriter, r *http.Request, vie
 			view.Price = price
 		}
 	}
+	acct, _ := AccountFrom(r.Context()) // ServeHTTP let only a business in
+	view.askPrice(r.URL.Query().Get("shown"), businessOf(acct))
 	h.render(w, http.StatusOK, "go_online_review.html", view)
+}
+
+// askPrice asks what the price is when the tag showed another currency. The
+// page address and the form carry only that currency's code; the words are
+// always our own.
+func (v *goOnlineView) askPrice(shown string, b assistant.Business) {
+	if (shown == currency.Other || currency.Known(shown)) && shown != currency.For(b.Currency).Code {
+		v.Shown, v.PriceQuestion = shown, b.PriceTagQuestion(shown)
+	}
 }
 
 // reviewVersion is "" with no error for an id that names no product here.
@@ -338,6 +359,7 @@ func (h *GoOnlineHandler) outdated(w http.ResponseWriter, r *http.Request, view 
 	}
 	view.Name, view.Description, view.Category, view.Price = p.Name, p.Description, p.Category, ""
 	if p.Price > 0 {
+		view.Shown, view.PriceQuestion = "", ""
 		view.Price = strconv.FormatFloat(p.Price, 'f', 2, 64)
 	}
 	view.PhotoVersion, view.Version, view.Errors = photoVersion(p), version, nil
@@ -369,6 +391,9 @@ func (h *GoOnlineHandler) goOnline(w http.ResponseWriter, r *http.Request, acct 
 	view.Description = strings.TrimSpace(r.PostForm.Get("description"))
 	view.Category = strings.Join(strings.Fields(r.PostForm.Get("category")), " ")
 	view.Price = strings.TrimSpace(r.PostForm.Get("price"))
+	if view.Price == "" {
+		view.askPrice(r.PostForm.Get("shown"), businessOf(acct))
+	}
 	view.Errors = map[string]string{}
 	if view.Name == "" || view.Name == "New product" {
 		view.Errors["name"] = "Give the product a name customers will recognize."

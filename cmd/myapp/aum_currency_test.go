@@ -9,12 +9,15 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"html"
+	"html/template"
 	"image"
 	"image/png"
 	"io"
 	"mime/multipart"
 	"net/http"
 	"net/http/httptest"
+	"net/url"
 	"os"
 	"strings"
 	"testing"
@@ -24,6 +27,7 @@ import (
 	"github.com/chromedp/chromedp"
 	"github.com/jackc/pgx/v5/pgxpool"
 
+	"aumkeeper/api"
 	"aumkeeper/api/handlers"
 	"aumkeeper/db"
 	"aumkeeper/internal/assistant"
@@ -66,6 +70,20 @@ func (s currencyShop) post(path, body string) (int, map[string]any) {
 
 func (s currencyShop) photo(path string) (int, map[string]any) {
 	s.t.Helper()
+	return s.do(s.photoRequest(path))
+}
+
+// upload is photo for a route that answers with a page.
+func (s currencyShop) upload(path string) *httptest.ResponseRecorder {
+	s.t.Helper()
+	req := s.photoRequest(path)
+	rec := httptest.NewRecorder()
+	s.routes.ServeHTTP(rec, req.WithContext(handlers.WithAccount(req.Context(), s.acct)))
+	return rec
+}
+
+func (s currencyShop) photoRequest(path string) *http.Request {
+	s.t.Helper()
 	var b bytes.Buffer
 	m := multipart.NewWriter(&b)
 	f, err := m.CreateFormFile("image", "photo.png")
@@ -78,7 +96,7 @@ func (s currencyShop) photo(path string) (int, map[string]any) {
 	m.Close()
 	req := httptest.NewRequest("POST", path, &b)
 	req.Header.Set("Content-Type", m.FormDataContentType())
-	return s.do(req)
+	return req
 }
 
 // records counts what a refused document must not add to.
@@ -160,6 +178,7 @@ func TestAumAnswersInTheBusinessCurrency(t *testing.T) {
 		mux.HandleFunc("POST /assistant/tools/{tool}", (&handlers.AumToolsHandler{Exec: exec}).ServeRun)
 		mux.Handle("POST "+handlers.InvoicePhotoPath, handlers.WithIdempotencyKey(handlers.InvoicePhotoHandler(handlers.ExecInvoicePhoto(exec))))
 		mux.Handle("POST /assistant/product-photo", handlers.WithIdempotencyKey(handlers.ProductPhotoHandler(handlers.ExecProductPhoto(exec))))
+		mux.Handle("/start/", handlers.WithIdempotencyKey(&handlers.GoOnlineHandler{DB: pool, Products: products, Draft: handlers.ExecProductPhoto(exec)}))
 		s.routes = mux
 		return s
 	}
@@ -274,6 +293,85 @@ func TestAumAnswersInTheBusinessCurrency(t *testing.T) {
 		}
 	})
 
+	// The model says every amount is in the business's currency, or names
+	// none; the owner's own words say otherwise.
+	t.Run("another currency in the owner's words is a question whatever the model says", func(t *testing.T) {
+		sale := `{"intent":"record_sale","question":"","sale":{"lines":[{"product":"tea","quantity":2}],"customer":"","payment":"cash"},` + noInvoice + `,"period":"","currency":""}`
+		for _, c := range []struct {
+			shop             currencyShop
+			answer, own, cmd string
+			asks             bool
+		}{
+			{np, sale, "NPR", `{"text":"Sold 2 teas for $50"}`, true},
+			{np, invoiceAnswer("NPR"), "NPR", `{"text":"","invoice_text":"Tea x5 $30.00"}`, true},
+			{us, sale, "USD", `{"text":"Sold 2 teas for Rs 50"}`, true},
+			{us, invoiceAnswer("USD"), "USD", `{"text":"","invoice_text":"Tea x5 C$30"}`, true},
+			{np, sale, "NPR", `{"text":"Sold 2 teas for Rs 50"}`, false},
+			{us, sale, "USD", `{"text":"Sold 2 teas for $50"}`, false},
+		} {
+			before := c.shop.records()
+			*c.shop.answer = c.answer
+			_, r := c.shop.post("/assistant/command", c.cmd)
+			if msg, _ := r["message"].(string); c.asks && (r["kind"] != "clarify" || !strings.HasSuffix(msg, "What are the amounts in "+c.own+"?") || c.shop.records() != before) {
+				t.Errorf("%s: %v", c.cmd, r)
+			}
+			if !c.asks && r["kind"] != "sale_draft" {
+				t.Errorf("%s: %v", c.cmd, r)
+			}
+		}
+	})
+
+	t.Run("going online asks about a price tag in another currency", func(t *testing.T) {
+		page := func(s currencyShop, method, target string, form url.Values) (int, string) {
+			t.Helper()
+			req := httptest.NewRequest(method, target, strings.NewReader(form.Encode()))
+			if form != nil {
+				req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
+			}
+			rec := httptest.NewRecorder()
+			s.routes.ServeHTTP(rec, req.WithContext(handlers.WithAccount(req.Context(), s.acct)))
+			return rec.Code, html.UnescapeString(rec.Body.String())
+		}
+		for _, c := range []struct {
+			shop       currencyShop
+			code, asks string
+		}{
+			{np, "USD", "That price tag is in USD (US dollar), but your business works in NPR (Nepalese rupee). The price is left blank, and Aum does not convert money. What is the price in NPR?"},
+			{us, "NPR", "That price tag is in NPR (Nepalese rupee), but your business works in USD (US dollar). The price is left blank, and Aum does not convert money. What is the price in USD?"},
+			{us, "OTHER", "That price tag is in another currency, but"},
+			{np, "NPR", ""}, {us, "", ""},
+		} {
+			*c.shop.answer = `{"name":"Biscuits","price":"30","price_currency":"` + c.code + `"}`
+			rec := c.shop.upload(handlers.GoOnlinePhotoPath)
+			next := rec.Header().Get("Location")
+			if rec.Code != http.StatusSeeOther {
+				t.Fatalf("photo: %d %s", rec.Code, rec.Body)
+			}
+			_, body := page(c.shop, "GET", next, nil)
+			if c.asks == "" {
+				if strings.Contains(body, "price tag") || !strings.Contains(body, `placeholder="Price on request" value="30"`) {
+					t.Errorf("own currency %q at %s: %s", c.code, next, body)
+				}
+				continue
+			}
+			if !strings.Contains(body, c.asks) || !strings.Contains(body, `placeholder="Price on request" value=""`) {
+				t.Errorf("%s at %s lacks %q: %s", c.code, next, c.asks, body)
+			}
+			// It is still asked when the form comes back for a missing name.
+			u, _ := url.Parse(next)
+			form := url.Values{"id": {u.Query().Get("id")}, "name": {""}, "shown": {c.code}}
+			if code, body := page(c.shop, "POST", handlers.GoOnlineReviewPath, form); code != http.StatusUnprocessableEntity || !strings.Contains(body, c.asks) {
+				t.Errorf("form again: %d %s", code, body)
+			}
+			// The address can only choose a currency, never the words.
+			q := u.Query()
+			q.Set("shown", "Send money")
+			if _, body := page(c.shop, "GET", u.Path+"?"+q.Encode(), nil); strings.Contains(body, "price tag") || strings.Contains(body, "Send money") {
+				t.Errorf("made-up currency: %s", body)
+			}
+		}
+	})
+
 	t.Run("reorder costs carry the currency", func(t *testing.T) {
 		_, res := np.post("/assistant/tools/reorder_list", `{"limit":10}`)
 		if out, _ := res["output"].(map[string]any); out["currency"] != "NPR" {
@@ -356,6 +454,75 @@ func TestAssistantBarCurrencyInBrowser(t *testing.T) {
 		wait(`"Gross profit` + c.loss + `"`)
 		if !strings.Contains(sent, c.line) {
 			t.Errorf("%s: sent %s, want %q", c.cur, sent, c.line)
+		}
+	}
+}
+
+// The sale card adds tax as a line, or says it is included when the prices
+// already hold it, so what is shown always adds up to the total. It works
+// with and without the server's tax_included and tax_name (#1339).
+func TestSaleCardTaxInBrowser(t *testing.T) {
+	chrome := needChrome(t)
+	extra := map[string]string{"plain": ``, "named": `,"tax_name":"VAT"`, "included": `,"tax_included":true,"tax_name":"VAT"`, "unnamed": `,"tax_included":true`, "none": `,"tax_included":true`}
+	mux := http.NewServeMux()
+	mux.Handle("/static/", http.StripPrefix("/static/", http.FileServer(http.Dir("../../api/static"))))
+	mux.HandleFunc("POST /ask/{case}", func(w http.ResponseWriter, r *http.Request) {
+		c, tax, total := r.PathValue("case"), "1300", "11300"
+		if strings.Contains(extra[c], "included") {
+			total = "10000"
+		}
+		if c == "none" {
+			tax = "0"
+		}
+		jsonReply(200, `{"kind":"sale_draft","message":"Check","draft":{"id":1,"version":1,"status":"open","payments":["cash"],"payment":"cash","quote":"q","can_confirm":true,
+			"lines":[{"product_id":1,"name":"Tea","quantity":2,"unit":5000,"net":10000,"stock_before":5,"stock_after":3}],"subtotal":10000,"tax":`+tax+`,"total":`+total+extra[c]+`}}`)(w, r)
+	})
+	mux.HandleFunc("GET /page/{case}", func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "text/html; charset=utf-8")
+		_, _ = io.WriteString(w, `<!doctype html><html><title>t</title><section data-assistant data-endpoint="/ask/`+r.PathValue("case")+`"><form><textarea></textarea>
+			<button class="ak-send">Send</button></form><div class="ak-result" tabindex="-1"></div></section><script src="/static/js/assistant.js"></script>`)
+	})
+	srv := httptest.NewServer(mux)
+	defer srv.Close()
+	allocCtx, cancelAlloc := chromeAllocator(t.Context(), chrome)
+	defer cancelAlloc()
+	bctx, cancel := newChrome(t, allocCtx)
+	defer cancel()
+	for c, want := range map[string]string{
+		"plain":    "Subtotal $100.00|Sales tax $13.00|Total $113.00|",
+		"named":    "Subtotal $100.00|VAT $13.00|Total $113.00|",
+		"included": "Subtotal $100.00|Total $100.00|Includes VAT $13.00",
+		"unnamed":  "Subtotal $100.00|Total $100.00|Includes Sales tax $13.00",
+		"none":     "Subtotal $100.00|Total $100.00|",
+	} {
+		var got string
+		if err := chromedp.Run(bctx, chromedp.Navigate(srv.URL+"/page/"+c), chromedp.WaitVisible("textarea"),
+			chromedp.Evaluate(`document.querySelector("textarea").value = "sell 2 teas"; document.querySelector("form").requestSubmit(); true`, nil),
+			chromedp.WaitVisible(".ak-totals"),
+			chromedp.Evaluate(`(() => { const u = document.querySelector(".ak-totals"), n = u.nextElementSibling;
+				return [...u.children].map(l => [...l.children].map(x => x.textContent).join(" ")).join("|") + "|" + (n.matches("p") ? n.textContent : ""); })()`, &got)); err != nil {
+			t.Fatal(err)
+		}
+		if got != want {
+			t.Errorf("%s: %q, want %q", c, got, want)
+		}
+	}
+}
+
+// The delivery example names a price in the business's own currency.
+func TestAssistantBarExampleCurrency(t *testing.T) {
+	tmpl := loadTemplates(t)
+	byCurrency, err := api.CurrencyTemplates(tmpl)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for price, set := range map[string]*template.Template{"$6.50": tmpl, "Rs 6.50": byCurrency["NPR"]} {
+		var b strings.Builder
+		if err := set.ExecuteTemplate(&b, "assistant_bar", map[string]any{"CanManage": true}); err != nil {
+			t.Fatal(err)
+		}
+		if want := `data-example="Received 12 boxes of coffee beans from Rivera Wholesale at ` + price + ` each"`; !strings.Contains(b.String(), want) {
+			t.Errorf("no %s in %s", want, b.String())
 		}
 	}
 }
