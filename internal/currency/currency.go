@@ -163,3 +163,18 @@ func (c Currency) group(digits string) string {
 	}
 	return b.String()
 }
+
+// Whole writes a whole amount with no decimals, such as 1667 as "$1,667" or
+// "Rs 1,667". A loss starts with "−" (U+2212), as the plan pages print it.
+func (c Currency) Whole(v int64) string {
+	neg := v < 0
+	n := uint64(v)
+	if neg {
+		n = -n
+	}
+	out := c.Symbol + c.group(strconv.FormatUint(n, 10))
+	if neg {
+		return "−" + out
+	}
+	return out
+}

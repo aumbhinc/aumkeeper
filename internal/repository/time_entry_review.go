@@ -125,7 +125,7 @@ type ShiftActor struct {
 func ShiftForReview(ctx context.Context, db ShiftDB, workspaceID, entryID int) (domain.TimeEntry, []domain.TimeEntryChange, error) {
 	var e domain.TimeEntry
 	err := db.QueryRow(ctx, `
-		SELECT t.id, t.staff_id, concat_ws(' ', s.first_name, NULLIF(s.middle_name, ''), s.last_name),
+		SELECT t.id, t.staff_id, concat_ws(' ', s.first_name, NULLIF(s.middle_name, ''), NULLIF(s.last_name, '')),
 		       t.clock_in, t.clock_out, t.version, t.reviewed_at IS NOT NULL
 		FROM time_entries t JOIN staff s ON s.id = t.staff_id
 		WHERE t.id = $1 AND s.workspace_id = $2`, entryID, workspaceID).
@@ -358,7 +358,7 @@ func nullID(id int) *int {
 // worked in the week being reviewed.
 func ShiftStaff(ctx context.Context, db ShiftDB, workspaceID int) ([]domain.StaffPay, error) {
 	rows, err := db.Query(ctx, `
-		SELECT id, concat_ws(' ', first_name, NULLIF(middle_name, ''), last_name), status
+		SELECT id, concat_ws(' ', first_name, NULLIF(middle_name, ''), NULLIF(last_name, '')), status
 		FROM staff WHERE workspace_id = $1
 		ORDER BY status <> 'active', last_name, first_name, id`, workspaceID)
 	if err != nil {

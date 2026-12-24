@@ -103,7 +103,7 @@ func postStaff(t *testing.T, repo *memStaffRepo, wage, dependents string) *httpt
 	form := url.Values{
 		"firstName": {"Jane"}, "lastName": {"Doe"}, "role": {"Cashier"},
 		"email": {"jane@example.com"}, "phoneNumber": {"555-123-4567"},
-		"wage": {wage}, "dependentClaims": {dependents},
+		"wage": {wage}, "dependentClaims": {dependents}, "paymentFrequency": {"hourly"},
 	}
 	req := httptest.NewRequest(http.MethodPost, "/addstaff", strings.NewReader(form.Encode()))
 	req.Header.Set("Content-Type", "application/x-www-form-urlencoded")

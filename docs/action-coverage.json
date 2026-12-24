@@ -1403,6 +1403,30 @@
       "autonomy": "none"
     },
     {
+      "key": "POST /staffs/import",
+      "surface": "form",
+      "route": "/staffs/import",
+      "job": "team-operations",
+      "service": "services.StaffService",
+      "permission": "owner-admin",
+      "status": "blocked:no-typed-tool",
+      "tool": "",
+      "autonomy": "none",
+      "note": "Adds many staff from a list. Sends no invitations."
+    },
+    {
+      "key": "POST /staffs/import/commit",
+      "surface": "form",
+      "route": "POST /staffs/import/commit",
+      "job": "team-operations",
+      "service": "services.StaffService",
+      "permission": "owner-admin",
+      "status": "blocked:no-typed-tool",
+      "tool": "",
+      "autonomy": "none",
+      "note": "Adds many staff from a list. Sends no invitations."
+    },
+    {
       "key": "ANY /staffs/{id}/edit",
       "surface": "route",
       "route": "/staffs/{id}/edit",
@@ -2820,6 +2844,18 @@
       "route": "POST /tools/profit-margin-calculator",
       "job": "public-site",
       "service": "handlers.ProfitMarginHandler",
+      "permission": "public",
+      "status": "exception:read-only",
+      "tool": "",
+      "autonomy": "none",
+      "note": "Public calculator; saves nothing."
+    },
+    {
+      "key": "POST /tools/plan-profit-calculator",
+      "surface": "form",
+      "route": "POST /tools/plan-profit-calculator",
+      "job": "public-site",
+      "service": "handlers.PlanProfitHandler",
       "permission": "public",
       "status": "exception:read-only",
       "tool": "",

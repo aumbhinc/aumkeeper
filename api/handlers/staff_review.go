@@ -1,6 +1,7 @@
 package handlers
 
 import (
+	"aumkeeper/internal/currency"
 	"log"
 	"net/http"
 	"time"
@@ -145,11 +146,15 @@ const errNoReviewData = reviewError("staff review needs the schedule and time cl
 
 func fillStaffReview(v *render.StaffReviewView, rv services.StaffReview, acct domain.Account) {
 	pay := acct.CanManagePay()
+	money := currency.For("")
+	if acct.Workspace != nil {
+		money = currency.For(acct.Workspace.Currency)
+	}
 	v.SchedulePublished, v.Drafts, v.ChecklistsSetUp = rv.SchedulePublished, rv.Drafts, rv.ChecklistsSetUp
 	v.Scheduled, v.Worked, v.Approved = hours(rv.Scheduled), hours(rv.Worked), hours(rv.Approved)
 	v.TasksDue, v.TasksDone = rv.TasksDue, rv.TasksDone
 	if pay && rv.Cost > 0 {
-		v.Cost = render.USD(rv.Cost)
+		v.Cost = money.Format(rv.Cost)
 	}
 	for _, e := range rv.Exceptions {
 		v.Exceptions = append(v.Exceptions, render.ReviewExceptionView{
@@ -165,7 +170,7 @@ func fillStaffReview(v *render.StaffReviewView, rv services.StaffReview, acct do
 			Exceptions: row.Exceptions, NoActivity: row.NoActivity(),
 		}
 		if pay && row.Cost > 0 {
-			rr.Cost = render.USD(row.Cost)
+			rr.Cost = money.Format(row.Cost)
 		}
 		v.Rows = append(v.Rows, rr)
 	}

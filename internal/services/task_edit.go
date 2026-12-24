@@ -6,6 +6,7 @@ import (
 	"log"
 	"strings"
 
+	"aumkeeper/internal/config"
 	"aumkeeper/internal/domain"
 	"aumkeeper/internal/repository"
 )
@@ -69,7 +70,10 @@ func (s *TaskService) spawnRepeat(ctx context.Context, workspaceID, id int) {
 		}
 		return
 	}
-	due, ok := domain.NextTaskDue(t.DueDate, t.Repeat, s.now())
+	// The business's today, not the server's: in the evening west of UTC the
+	// server is already on tomorrow.
+	today := config.BusinessDate(s.now(), config.BusinessLocation(ctx, config.Location()))
+	due, ok := domain.NextTaskDue(t.DueDate, t.Repeat, today)
 	if !ok {
 		return
 	}
