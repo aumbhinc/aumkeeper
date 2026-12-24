@@ -1013,7 +1013,9 @@ kbd{font:600 12px/1 ui-monospace,SFMono-Regular,Menlo,monospace;padding:3px 6px;
   $("noteInput").addEventListener("input", saveDraft);
   // Opening the options shows Discount on each line; closing hides it again.
   $("more").addEventListener("toggle", () => render());
-  $("dateInput").addEventListener("change", () => { const v = $("dateInput").value; dateChosen = !!v && v !== today; saveDraft(); });
+  // Any date picked in the field counts as chosen, today's too: a page
+  // loaded last night still knows "today" as last night's date (#1380).
+  $("dateInput").addEventListener("change", () => { dateChosen = !!$("dateInput").value; saveDraft(); });
   $("serviceInput").addEventListener("change", saveDraft);
 
   // ---------- Phones: the sale opens over the products ----------
@@ -1168,7 +1170,10 @@ kbd{font:600 12px/1 ui-monospace,SFMono-Regular,Menlo,monospace;padding:3px 6px;
     $("classicLines").querySelectorAll(".line-row").forEach(r => r.remove());
     for (const l of S.lines) { put("product", l.id); put("pack", l.pack || 0); put("quantity", l.qty); put("discount", l.disc); }
     $("customer").value = S.walkIn ? "walkin" : S.custId;
-    $("orderDate").value = $("dateInput").value || today;
+    // Only a chosen date is sent. Without one the server dates the sale on
+    // the business's own day, so a page left open past midnight can't date
+    // a new sale yesterday (#1380).
+    $("orderDate").value = chosenDate();
     $("notes").value = $("noteInput").value;
     $("service").value = $("serviceInput").value;
     put("orderDiscount", S.orderDisc);

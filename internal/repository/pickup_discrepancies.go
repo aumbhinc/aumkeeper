@@ -15,6 +15,7 @@ const (
 	DiscrepancyStockNotReturned    = "stock_not_returned"    // cancelled order whose stock did not come back in full
 	DiscrepancyStockReturnedTwice  = "stock_returned_twice"  // cancelled order whose stock came back more than once
 	DiscrepancyNoPaymentRecord     = "no_payment_record"     // handed over: no invoice and no unpaid-handoff record
+	DiscrepancyUnpaidNotInvoiced   = "unpaid_not_invoiced"   // handed over unpaid with no invoice, so nothing is in the books (#1108)
 	DiscrepancyBalanceAfterHandoff = "balance_after_handoff" // handed over: invoice still owes money, no unpaid-handoff record
 	DiscrepancyPaidButCancelled    = "paid_but_cancelled"    // cancelled order whose invoice has money paid against it
 	DiscrepancyStageMismatch       = "stage_mismatch"        // order status and pickup stage disagree
@@ -51,7 +52,7 @@ func (r *PickupWorkflowRepository) PickupDiscrepancies(ctx context.Context, work
 	rows, err := r.repos.DB.Query(ctx, `
 		WITH po AS (
 			SELECT o.id, o.number, o.status, o.total::float8 AS total, o.created_at,
-			       COALESCE(p.stage, 'new') AS stage, p.unpaid_handoff_cents,
+			       COALESCE(p.stage, 'new') AS stage, p.unpaid_handoff_cents, p.collected_at,
 			       COALESCE(i.id, 0) AS invoice_id,
 			       COALESCE(i.amount, 0)::float8 AS invoice_amount,
 			       COALESCE(i.amount_paid, 0)::float8 AS invoice_paid
@@ -79,6 +80,14 @@ func (r *PickupWorkflowRepository) PickupDiscrepancies(ctx context.Context, work
 			UNION ALL
 			SELECT id, number, created_at, 'no_payment_record', '', total, 0
 			  FROM po WHERE status = 'fulfilled' AND total > 0 AND invoice_id = 0 AND unpaid_handoff_cents IS NULL
+			UNION ALL
+			-- An invoice voided after the handoff was in the books and was taken
+			-- out on purpose, so it is not listed.
+			SELECT id, number, created_at, 'unpaid_not_invoiced',
+			       CASE WHEN EXISTS (SELECT 1 FROM invoices v WHERE v.order_id = po.id AND v.workspace_id = $1) THEN 'void' ELSE '' END,
+			       unpaid_handoff_cents::float8 / 100, 0
+			  FROM po WHERE status = 'fulfilled' AND invoice_id = 0 AND unpaid_handoff_cents IS NOT NULL
+			    AND NOT EXISTS (SELECT 1 FROM invoices v WHERE v.order_id = po.id AND v.workspace_id = $1 AND v.updated_at > po.collected_at)
 			UNION ALL
 			SELECT id, number, created_at, 'balance_after_handoff', '', invoice_amount - invoice_paid, invoice_id
 			  FROM po WHERE status = 'fulfilled' AND invoice_id <> 0 AND invoice_amount - invoice_paid > 0.005 AND unpaid_handoff_cents IS NULL

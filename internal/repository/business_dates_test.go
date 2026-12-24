@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"sync"
 	"testing"
 	"time"
 
@@ -146,5 +147,64 @@ func TestSupplierBillAndPaymentTakeTheBusinessDate(t *testing.T) {
 	pay.Key = poKey("dated-closed-pay")
 	if _, err := PaySupplierBill(ctx, f.pool, f.ws.ID, po.ID, pay, f.actor); !errors.Is(err, ErrPayPeriodClosed) {
 		t.Fatalf("payment in the closed period = %v, want ErrPayPeriodClosed", err)
+	}
+}
+
+// The same payment form sent before and after midnight pays once (#1354).
+func TestSupplierPaymentSentAgainAfterMidnightPaysOnce(t *testing.T) {
+	f := newPOFixture(t, "bizdatepayonce")
+	ctx := context.Background()
+	setZone(t, f.posFixture, "America/Los_Angeles")
+	po := f.order(t, f.poProduct(t, "ONCE", 0, 0, 0), 4, 500)
+	if _, err := f.receive(po, 4, poKey("once-recv"), f.actor); err != nil {
+		t.Fatal(err)
+	}
+	bill, err := RecordSupplierBill(ctx, f.pool, f.ws.ID, po.ID, POBillInput{Cents: 2000, Key: poKey("once-bill"), Now: newYearsEve}, f.actor)
+	if err != nil {
+		t.Fatal(err)
+	}
+	accounts, err := PayAccounts(ctx, f.pool, f.ws.ID)
+	if err != nil || len(accounts) == 0 {
+		t.Fatalf("pay accounts: %v, %v", accounts, err)
+	}
+	payments := func() (n int, cents int64) {
+		if err := f.pool.QueryRow(ctx, `SELECT count(DISTINCT j.id), COALESCE(sum(l.credit_cents), 0) FROM accounting_journals j JOIN accounting_lines l ON l.journal_id = j.id
+			WHERE j.workspace_id = $1 AND j.description LIKE 'Vendor payment %'`, f.ws.ID).Scan(&n, &cents); err != nil {
+			t.Fatal(err)
+		}
+		return n, cents
+	}
+	pay := SupplierPayInput{BillID: bill.ID, Cents: 400, AccountID: accounts[0].ID, Key: poKey("once-pay"), Now: newYearsEve}
+	first, err := PaySupplierBill(ctx, f.pool, f.ws.ID, po.ID, pay, f.actor)
+	if err != nil || first.Duplicate {
+		t.Fatalf("first: %+v, %v", first, err)
+	}
+	pay.Now = newYearsEve.Add(24 * time.Hour)
+	again, err := PaySupplierBill(ctx, f.pool, f.ws.ID, po.ID, pay, f.actor)
+	if err != nil || !again.Duplicate || again.JournalID != first.JournalID {
+		t.Fatalf("after midnight: %+v, %v", again, err)
+	}
+	// A different amount under the same form is refused, not dated anew.
+	other := pay
+	other.Cents = 500
+	if _, err := PaySupplierBill(ctx, f.pool, f.ws.ID, po.ID, other, f.actor); !errors.Is(err, ErrPayKeyUsed) {
+		t.Fatalf("another amount = %v, want ErrPayKeyUsed", err)
+	}
+	// Both at once, one on each side of midnight.
+	var wg sync.WaitGroup
+	results, key := make([]error, 8), poKey("once-race")
+	for i := range results {
+		in := pay
+		in.Key, in.Now = key, newYearsEve.Add(time.Duration(i%2)*24*time.Hour)
+		wg.Go(func() { _, results[i] = PaySupplierBill(ctx, f.pool, f.ws.ID, po.ID, in, f.actor) })
+	}
+	wg.Wait()
+	for _, err := range results {
+		if err != nil {
+			t.Errorf("race: %v", err)
+		}
+	}
+	if n, cents := payments(); n != 2 || cents != 800 {
+		t.Fatalf("%d payments of %d cents, want 2 of 800", n, cents)
 	}
 }
