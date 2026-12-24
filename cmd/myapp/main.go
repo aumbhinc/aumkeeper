@@ -227,6 +227,10 @@ func main() {
 			pickupMail := &pickupmail.Sender{DB: pool, Mail: mail.FromEnv(), BaseURL: os.Getenv("BASE_URL")}
 			go pickupMail.Run(ctx, 30*time.Second, time.Minute)
 
+			// Finished owner questionnaires whose notice couldn't go out at
+			// once (#1569). Safe on every machine.
+			go newQuestionnaireNotices(pool, mail.FromEnv()).Run(ctx, 5*time.Minute)
+
 			// Online pickup orders staff never accepted within 48 hours are
 			// cancelled and their stock returns (#527). Only orders placed
 			// after the recorded go-live moment, capped per run, one machine
@@ -293,6 +297,13 @@ func main() {
 // --------------------------------------------------
 // Helpers
 // --------------------------------------------------
+
+// newQuestionnaireNotices tells ADMIN_EMAILS when an owner finishes the setup
+// questions (#1569).
+func newQuestionnaireNotices(pool *pgxpool.Pool, mailer mail.Mailer) *handlers.QuestionnaireNotices {
+	return &handlers.QuestionnaireNotices{Store: repository.NewQuestionnaireRepository(pool), Mail: mailer,
+		To: alerts.Recipients("", os.Getenv("ADMIN_EMAILS")), BaseURL: os.Getenv("BASE_URL")}
+}
 
 // alertAppName labels alert emails with the site's host.
 func alertAppName() string {
@@ -690,6 +701,7 @@ func buildRoutesWithMailer(renderer *render.Renderer, pool *pgxpool.Pool, mailer
 		dashboard.Decisions = repository.NewOwnerDecisionRepository(repository.New(pool))
 		dashboard.PickupAlerts = true
 		dashboard.Storefront = pool
+		dashboard.SetupAnswers = repository.NewQuestionnaireRepository(pool).Waiting
 		tours := repository.NewFirstSaleTourRepository(pool)
 		dashboard.Tours = tours
 		tourHandler := protect(&handlers.FirstSaleTourHandler{Tours: tours})
@@ -1285,6 +1297,35 @@ func buildRoutesWithMailer(renderer *render.Renderer, pool *pgxpool.Pool, mailer
 		mux.Handle("POST /admin/prospects/{id}/info", prospects)
 		mux.Handle("POST /admin/prospects/{id}/items/{item}/edit", prospects)
 		mux.Handle("POST /admin/prospects/{id}/items/{item}/remove", prospects)
+	}
+	// The owner questionnaire (#1569): a private link without sign-in, the
+	// signed-in owner's page that applies the answers, and the staff page.
+	if pool != nil {
+		store := repository.NewQuestionnaireRepository(pool)
+		notices := newQuestionnaireNotices(pool, mailer)
+		questions := &handlers.QuestionsHandler{Store: store, Limit: handlers.NewRateLimiter(120, time.Minute), Now: time.Now, Notify: func() {
+			go func() {
+				ctx, cancel := context.WithTimeout(context.Background(), time.Minute)
+				defer cancel()
+				notices.Send(ctx)
+			}()
+		}}
+		mux.Handle("GET "+handlers.QuestionsPath, questions)
+		mux.Handle("POST "+handlers.QuestionsPath, questions)
+		mux.Handle("POST "+handlers.QuestionsPath+"/save", questions)
+		mux.Handle("POST "+handlers.QuestionsPath+"/files", questions)
+		mux.Handle("GET "+handlers.QuestionsPath+"/files/{id}", questions)
+		mux.Handle("POST "+handlers.QuestionsPath+"/files/{id}/remove", questions)
+		answers := protect(&handlers.SetupAnswersHandler{Store: store, Now: time.Now})
+		mux.Handle("GET "+handlers.SetupAnswersPath, answers)
+		mux.Handle("POST "+handlers.SetupAnswersPath, answers)
+		mux.Handle("GET "+handlers.SetupAnswersPath+"/files/{id}", answers)
+		staff := staffPages(&handlers.AdminQuestionnairesHandler{Store: store, IsAdmin: billingService.IsAdmin, BaseURL: baseURL, Now: time.Now})
+		mux.Handle("GET "+handlers.AdminQuestionnairesPath, staff)
+		mux.Handle("POST "+handlers.AdminQuestionnairesPath, staff)
+		mux.Handle("GET "+handlers.AdminQuestionnairesPath+"/{id}", staff)
+		mux.Handle("POST "+handlers.AdminQuestionnairesPath+"/{id}/revoke", staff)
+		mux.Handle("GET "+handlers.AdminQuestionnairesPath+"/{questionnaire}/files/{id}", staff)
 	}
 	// Aum Influencer registration (#1209, AI01-1): the person's own page for
 	// anyone signed in, business or not, and staff verification of

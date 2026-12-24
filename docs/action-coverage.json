@@ -225,6 +225,120 @@
       "autonomy": "none"
     },
     {
+      "key": "POST <dynamic> api/static/js/questionnaire.js#fetch(form.dataset.save)",
+      "surface": "script",
+      "paths": [
+        "/questions/save"
+      ],
+      "route": "POST /questions/save",
+      "job": "signup-to-first-sale",
+      "service": "repository.QuestionnaireRepository",
+      "tool": "",
+      "permission": "public",
+      "status": "exception:auth",
+      "autonomy": "none",
+      "note": "Saves answers while they are typed."
+    },
+    {
+      "key": "POST <dynamic> api/static/js/questionnaire.js#fetch(up.action)",
+      "surface": "script",
+      "paths": [
+        "/questions/files"
+      ],
+      "route": "POST /questions/files",
+      "job": "signup-to-first-sale",
+      "service": "repository.QuestionnaireRepository",
+      "tool": "",
+      "permission": "public",
+      "status": "exception:auth",
+      "autonomy": "none",
+      "note": "Sends photos made smaller in the browser."
+    },
+    {
+      "key": "POST /questions",
+      "surface": "route",
+      "route": "POST /questions",
+      "job": "signup-to-first-sale",
+      "service": "repository.QuestionnaireRepository",
+      "permission": "public",
+      "status": "exception:auth",
+      "tool": "",
+      "autonomy": "none",
+      "note": "Finishes the owner questionnaire of a private link. Never changes the live store."
+    },
+    {
+      "key": "POST /questions/save",
+      "surface": "route",
+      "route": "POST /questions/save",
+      "job": "signup-to-first-sale",
+      "service": "repository.QuestionnaireRepository",
+      "permission": "public",
+      "status": "exception:auth",
+      "tool": "",
+      "autonomy": "none",
+      "note": "Saves answers of a private link as they are typed."
+    },
+    {
+      "key": "POST /questions/files",
+      "surface": "route",
+      "route": "POST /questions/files",
+      "job": "signup-to-first-sale",
+      "service": "repository.QuestionnaireRepository",
+      "permission": "public",
+      "status": "exception:auth",
+      "tool": "",
+      "autonomy": "none",
+      "note": "Adds a photo or menu PDF to a private link's questionnaire."
+    },
+    {
+      "key": "POST /questions/files/{}/remove",
+      "surface": "route",
+      "route": "POST /questions/files/{id}/remove",
+      "job": "signup-to-first-sale",
+      "service": "repository.QuestionnaireRepository",
+      "permission": "public",
+      "status": "exception:auth",
+      "tool": "",
+      "autonomy": "none",
+      "note": "Takes such a file back."
+    },
+    {
+      "key": "POST /setup-answers",
+      "surface": "route",
+      "route": "POST /setup-answers",
+      "job": "signup-to-first-sale",
+      "service": "repository.QuestionnaireRepository",
+      "permission": "owner",
+      "status": "blocked:no-typed-tool",
+      "tool": "",
+      "autonomy": "none",
+      "note": "The owner applies the answers they were shown to the live store, once."
+    },
+    {
+      "key": "POST /admin/questionnaires",
+      "surface": "route",
+      "route": "POST /admin/questionnaires",
+      "job": "platform-admin",
+      "service": "repository.QuestionnaireRepository",
+      "permission": "platform-admin",
+      "status": "exception:platform-admin",
+      "tool": "",
+      "autonomy": "none",
+      "note": "Staff make a business's private link. Nothing is sent."
+    },
+    {
+      "key": "POST /admin/questionnaires/{}/revoke",
+      "surface": "route",
+      "route": "POST /admin/questionnaires/{id}/revoke",
+      "job": "platform-admin",
+      "service": "repository.QuestionnaireRepository",
+      "permission": "platform-admin",
+      "status": "exception:platform-admin",
+      "tool": "",
+      "autonomy": "none",
+      "note": "Staff stop a link."
+    },
+    {
       "key": "POST /claim/{}",
       "surface": "route",
       "route": "POST /claim/{token}",

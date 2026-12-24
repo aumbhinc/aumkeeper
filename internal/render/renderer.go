@@ -581,6 +581,7 @@ type DashboardView struct {
 	// Store is the online store's launch readiness, for owners and admins
 	// whose business has a store.
 	Store            *DashboardStore
+	SetupAnswers     bool // the owner's setup answers wait to be used (#1569)
 	DecisionFailed   bool
 	PendingDecisions []DashboardDecision
 	DecisionHistory  []DashboardDecision

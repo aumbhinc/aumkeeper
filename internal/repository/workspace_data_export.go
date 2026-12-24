@@ -94,6 +94,7 @@ var exportOmitted = map[string]string{
 
 	// Photos and files.
 	"customer_photos":               "photos",
+	"owner_questionnaire_files":     "photos the owner sent with the setup answers",
 	"product_images":                "photos",
 	"staff_photos":                  "photos",
 	"storefront_brand_images":       "pictures",
@@ -153,6 +154,8 @@ var exportQueries = []exportQuery{
 		"FROM service_inquiries WHERE workspace_id = $1", "id", anyone, nil},
 	{"income_and_expenses", []string{"id", "entry_date", "kind", "category", "description", "amount", "created_at"},
 		"FROM ledger_entries WHERE workspace_id = $1", "id", anyone, nil},
+	{"setup_answers", []string{"id", "answers", "created_at", "submitted_at", "applied_at"},
+		"FROM owner_questionnaires WHERE workspace_id = $1", "id", ownerOnly, nil},
 	{"suppliers", []string{"id", "name", "contact_name", "email", "phone", "terms", "lead_time_days", "notes", "archived_at", "created_at"},
 		"FROM suppliers WHERE workspace_id = $1", "id", anyone, nil},
 	{"purchase_orders", []string{"id", "number", "supplier_id", "status", "expected_on", "note", "approved_at", "sent_at", "cancelled_at", "created_at", "updated_at"},

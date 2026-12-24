@@ -489,6 +489,14 @@ a.row:active{background:var(--fill)}
   </section>
   {{ end }}
 
+  {{ if $d.SetupAnswers }}
+  <section class="card" aria-labelledby="setup-answers">
+    <div class="card-head"><h2 id="setup-answers">Your setup answers are ready</h2></div>
+    <p class="note">See what they change in your store, then use them with one tap.</p>
+    <p><a class="btn primary" href="/setup-answers">Check my answers</a></p>
+  </section>
+  {{ end }}
+
   {{ with $d.Store }}
   <section class="card" id="online-store-ready" aria-labelledby="store-ready">
     <div class="card-head"><h2 id="store-ready">Online store</h2></div>

@@ -26,6 +26,8 @@ type DashboardHandler struct {
 	PickupAlerts bool
 	// Assistant shows the command bar; set when the assistant route is on.
 	Assistant bool
+	// SetupAnswers reports whether the owner's setup answers wait (#1569).
+	SetupAnswers func(ctx context.Context, workspaceID int) (bool, error)
 	// ReviewNeeded reports whether the owner should review a claimed
 	// business before its store is on (#870). Nil: never.
 	ReviewNeeded func(ctx context.Context, workspaceID int) bool
@@ -100,6 +102,11 @@ func (h *DashboardHandler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		fillDashboard(&data.Dashboard, o)
 		if data.Dashboard.CanManage && h.Storefront != nil {
 			data.Dashboard.Store = dashboardStore(r, h.Storefront)
+		}
+		if h.SetupAnswers != nil && acct.Role == domain.RoleOwner && acct.Workspace != nil && !acct.IsStore() {
+			if data.Dashboard.SetupAnswers, err = h.SetupAnswers(r.Context(), acct.Workspace.ID); err != nil {
+				log.Println("❌ Dashboard setup answers:", err)
+			}
 		}
 		if data.Dashboard.CanManage && h.Tours != nil && acct.Workspace != nil {
 			if t, err := h.Tours.Get(r.Context(), acct.Workspace.ID, acct.User.ID); err != nil {
