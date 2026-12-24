@@ -44,7 +44,9 @@ func TestSlowModelAnswersAreNotCutOff(t *testing.T) {
 		return aum.Objective{ID: 7}, nil
 	}}).ServeStart)
 	mux.HandleFunc("/plain", func(w http.ResponseWriter, _ *http.Request) { time.Sleep(slow); w.WriteHeader(http.StatusOK) })
-	signedIn := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { mux.ServeHTTP(w, r.WithContext(WithAccount(r.Context(), acct))) })
+	signedIn := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		mux.ServeHTTP(w, r.WithContext(WithAccount(r.Context(), acct)))
+	})
 	srv := httptest.NewUnstartedServer(httpsec.RequestID(httpsec.AccessLog(alerts.Middleware(nil, httpsec.BodyLimit(signedIn)))))
 	srv.Config.WriteTimeout = limit
 	srv.Start()
