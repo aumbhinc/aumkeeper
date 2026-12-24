@@ -82,7 +82,7 @@ func checkCart(ctx context.Context, db repository.CommerceDB, store repository.S
 			out.Notes = append(out.Notes, label+": More than is available right now. Choose a smaller quantity.")
 		}
 		if was, ok := seen[item.ID]; ok && was != line.Price {
-			out.Notes = append(out.Notes, "The price of "+label+" changed from "+cur.Cents(was)+" to "+cur.Cents(line.Price)+".")
+			out.Notes = append(out.Notes, "The price of "+label+" changed from "+cur.Plain(was)+" to "+cur.Plain(line.Price)+".")
 			out.Changed = true
 		} else if !ok {
 			out.Changed = true // prices were not recorded yet: record them
