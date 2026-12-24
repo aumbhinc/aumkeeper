@@ -57,6 +57,8 @@ type SalePreview struct {
 	Total    int64         `json:"total"`
 	// TaxIncluded means Tax is inside Subtotal and Total, not added (#1339).
 	TaxIncluded bool `json:"tax_included,omitempty"`
+	// TaxName is what the business calls it: "Sales tax" or "VAT".
+	TaxName string `json:"tax_name"`
 	// Missing lists what must be fixed before confirming.
 	Missing    []string `json:"missing,omitempty"`
 	CanConfirm bool     `json:"can_confirm"`
@@ -554,7 +556,7 @@ func (s *SaleDrafts) preview(ctx context.Context, row repository.AssistantDraft)
 		return SalePreview{}, err
 	}
 	pv := SalePreview{ID: row.ID, Version: row.Version, Status: row.Status, Customer: d.Customer, Payment: d.Payment,
-		Currency: currency.For(row.Currency).Code, OrderID: row.OrderID, Payments: paymentMethodKeys()}
+		Currency: currency.For(row.Currency).Code, TaxName: currency.TaxFor(row.Country, row.TaxName, "").Label(), OrderID: row.OrderID, Payments: paymentMethodKeys()}
 	if row.OrderID != 0 {
 		pv.OrderHref = fmt.Sprintf("/orders?id=%d", row.OrderID)
 	}

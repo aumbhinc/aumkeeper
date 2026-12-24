@@ -492,7 +492,7 @@ func TestSaleCardTaxInBrowser(t *testing.T) {
 		"plain":    "Subtotal $100.00|Sales tax $13.00|Total $113.00|",
 		"named":    "Subtotal $100.00|VAT $13.00|Total $113.00|",
 		"included": "Subtotal $100.00|Total $100.00|Includes VAT $13.00",
-		"unnamed":  "Subtotal $100.00|Total $100.00|Includes Sales tax $13.00",
+		"unnamed":  "Subtotal $100.00|Total $100.00|Includes sales tax $13.00",
 		"none":     "Subtotal $100.00|Total $100.00|",
 	} {
 		var got string

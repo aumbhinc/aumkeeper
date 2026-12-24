@@ -476,7 +476,7 @@
       if (d.tax && !d.tax_included) totals.appendChild(row(taxName, usd(d.tax)));
       totals.appendChild(row("Total", usd(d.total)));
       form.appendChild(totals);
-      if (d.tax && d.tax_included) form.appendChild(p("Includes " + taxName + " " + usd(d.tax), "ak-note"));
+      if (d.tax && d.tax_included) form.appendChild(p("Includes " + taxName.replace(/^[A-Z](?=[a-z])/, function (c) { return c.toLowerCase(); }) + " " + usd(d.tax), "ak-note"));
       (d.missing || []).forEach(function (m) { form.appendChild(p(m, "ak-missing")); });
 
       var acts = el("div", "ak-actions");

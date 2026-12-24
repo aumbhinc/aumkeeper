@@ -38,6 +38,8 @@ type AssistantDraft struct {
 	UpdatedAt time.Time
 	// Currency is the workspace's, which its prices are in (#1342).
 	Currency string
+	// Country and TaxName name the tax on the sale card (#1339).
+	Country, TaxName string
 }
 
 // Draft statuses.
@@ -60,12 +62,14 @@ func NewAssistantDrafts(r *Repositories) *AssistantDrafts { return &AssistantDra
 
 const draftColumns = `id, workspace_id, COALESCE(created_by, 0), kind, payload, version, status, client_token,
 	COALESCE(order_id, 0), COALESCE(posted_by, 0), posted_at, approval, created_at, updated_at,
-	(SELECT w.currency FROM workspaces w WHERE w.id = assistant_drafts.workspace_id)`
+	(SELECT w.currency FROM workspaces w WHERE w.id = assistant_drafts.workspace_id),
+	COALESCE((SELECT w.country FROM workspaces w WHERE w.id = assistant_drafts.workspace_id), ''),
+	COALESCE((SELECT w.tax_name FROM workspaces w WHERE w.id = assistant_drafts.workspace_id), '')`
 
 func scanDraft(row pgx.Row) (AssistantDraft, error) {
 	var d AssistantDraft
 	err := row.Scan(&d.ID, &d.WorkspaceID, &d.CreatedBy, &d.Kind, &d.Payload, &d.Version, &d.Status, &d.ClientToken,
-		&d.OrderID, &d.PostedBy, &d.PostedAt, &d.Approval, &d.CreatedAt, &d.UpdatedAt, &d.Currency)
+		&d.OrderID, &d.PostedBy, &d.PostedAt, &d.Approval, &d.CreatedAt, &d.UpdatedAt, &d.Currency, &d.Country, &d.TaxName)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return AssistantDraft{}, ErrNotFound
 	}
