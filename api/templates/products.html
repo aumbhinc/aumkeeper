@@ -251,6 +251,7 @@ dialog.sheet.closing::backdrop{animation:fade .22s ease reverse forwards}
 <main class="page">
   <div class="head">
     <h1 id="title">Products</h1>
+    {{ if .Products }}<a href="/products/photos" style="display:inline-flex;align-items:center;min-height:44px;margin:-6px 0 -6px auto;color:var(--action);font-weight:600">Add photos</a>{{ end }}
     <div class="head-actions">
       {{ if .Account.CanManageCash }}<a class="btn plain" href="/products/counts">Count stock</a>{{ end }}
       {{ if .Account.CanManageCash }}<a class="btn plain" href="/pricing-checks">Pricing checks</a>{{ end }}

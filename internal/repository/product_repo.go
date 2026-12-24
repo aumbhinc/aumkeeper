@@ -74,6 +74,10 @@ type ProductRepository interface {
 	// ErrNotFound when the product is not in img.WorkspaceID.
 	SetImage(ctx context.Context, img domain.ProductImage) (domain.ProductImage, error)
 
+	// AddImage stores a picture only when the product has none: see
+	// product_photos.go.
+	AddImage(ctx context.Context, img domain.ProductImage) (domain.ProductImage, error)
+
 	// Image returns a product's picture, or ErrNotFound.
 	Image(ctx context.Context, workspaceID, productID int) (domain.ProductImage, error)
 
