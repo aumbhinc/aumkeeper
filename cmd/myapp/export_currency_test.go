@@ -125,6 +125,13 @@ func TestExportsAndPDFCarryTheBusinessCurrency(t *testing.T) {
 				}
 			}
 		}
+		// A business that never used included tax has no columns for it.
+		files := exportFiles(t, archive)
+		for _, name := range []string{"orders.csv", "invoices.csv"} {
+			if head, _, _ := strings.Cut(files[name], "\n"); !strings.HasSuffix(head, ",created_at,currency") {
+				t.Errorf("%s %s header: %s", tc.code, name, head)
+			}
+		}
 		if priced < 10 {
 			t.Errorf("%s: only %d files carry a currency", tc.code, priced)
 		}

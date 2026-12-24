@@ -144,9 +144,9 @@ a{color:var(--action)}
     <label class="pc-label">Name (optional)<input type="text" name="label" maxlength="120" value="{{ $v.Label }}" placeholder="For example: Large coffee"></label>
     {{ if $.Account.PriceTaxRate }}<p class="pc-sub">Your prices include {{ $.Account.Tax.Inline }}. Enter the price without it here, because the {{ $.Account.Tax.Inline }} is not yours to keep.</p>{{ end }}
     <div class="pc-grid">
-      <label class="pc-label">Selling price of one unit ($)<input type="text" inputmode="decimal" name="price" value="{{ $v.Price }}" required placeholder="12.50"></label>
-      <label class="pc-label">Cost of one unit ($)<input type="text" inputmode="decimal" name="cost" value="{{ $v.UnitCost }}" required placeholder="7.25"></label>
-      <label class="pc-label">Fixed costs a month ($)<input type="text" inputmode="decimal" name="fixed" value="{{ $v.Fixed }}" required placeholder="1500"></label>
+      <label class="pc-label">Selling price of one unit ({{ currencySign }})<input type="text" inputmode="decimal" name="price" value="{{ $v.Price }}" required placeholder="12.50"></label>
+      <label class="pc-label">Cost of one unit ({{ currencySign }})<input type="text" inputmode="decimal" name="cost" value="{{ $v.UnitCost }}" required placeholder="7.25"></label>
+      <label class="pc-label">Fixed costs a month ({{ currencySign }})<input type="text" inputmode="decimal" name="fixed" value="{{ $v.Fixed }}" required placeholder="1500"></label>
       <label class="pc-label">Units you expect to sell a month<input type="text" inputmode="numeric" name="units" value="{{ $v.Units }}" required placeholder="400"></label>
     </div>
     <div class="pc-actions"><button class="pc-btn primary" type="submit">Start the checks</button></div>
