@@ -407,9 +407,9 @@ func (s *Assignments) lockForBusiness(ctx context.Context, tx pgx.Tx, actor Acto
 }
 
 // mine is the condition under which an assignment is userID's ($2): they
-// answered it, or it waits for the address they sign in with.
+// answered it, or it waits for the address they have proved is theirs.
 const mine = `(a.specialist_id = $2 OR (a.specialist_id IS NULL AND a.status = 'invited'
-	AND a.invited_email = (SELECT lower(email) FROM users WHERE id = $2)))`
+	AND a.invited_email = (SELECT lower(email) FROM users WHERE id = $2 AND email_verified_at IS NOT NULL)))`
 
 // Mine returns the assignments of a person: open invitations and active
 // work in full, everything else reduced to the title, dates, status and

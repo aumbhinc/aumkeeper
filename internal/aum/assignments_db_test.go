@@ -22,6 +22,14 @@ func (f *fixture) assignments(ex *Executor) *Assignments {
 	return &Assignments{Exec: ex, Store: f.store}
 }
 
+// verify marks u's address as proved, as opening a sign-in link does.
+func (f *fixture) verify(t *testing.T, u domain.User) {
+	t.Helper()
+	if _, err := f.pool.Exec(context.Background(), `UPDATE users SET email_verified_at = NOW() WHERE id = $1`, u.ID); err != nil {
+		t.Fatal(err)
+	}
+}
+
 func (f *fixture) register(t *testing.T, email string) domain.User {
 	t.Helper()
 	ctx := context.Background()
@@ -32,7 +40,30 @@ func (f *fixture) register(t *testing.T, email string) domain.User {
 	if err := repository.RegisterInfluencer(ctx, f.pool, u.ID, domain.InfluencerInput{DisplayName: "Ana", Classification: "accountant"}); err != nil {
 		t.Fatal(err)
 	}
+	f.verify(t, u)
 	return u
+}
+
+// Nobody can see or accept an invitation with an address they never proved.
+func TestAssignmentNeedsAProvedEmail(t *testing.T) {
+	f := newFixture(t, "aum_assignment_proved")
+	ctx := context.Background()
+	s := f.assignments(f.engine(t, nil).Runner.(*Executor))
+	u := f.register(t, "claimed@helpers.example")
+	id := f.assign(t, s, u, "proved", false)
+	if _, err := f.pool.Exec(ctx, `UPDATE users SET email_verified_at = NULL WHERE id = $1`, u.ID); err != nil {
+		t.Fatal(err)
+	}
+	if list, err := s.Mine(ctx, u.ID); err != nil || len(list) != 0 {
+		t.Fatalf("unproved address sees %d invitations, %v", len(list), err)
+	}
+	if err := s.Accept(ctx, u.ID, id, domain.AssignmentTermsVersion, true); !errors.Is(err, ErrNotFound) {
+		t.Fatalf("unproved address accepting: %v", err)
+	}
+	f.verify(t, u)
+	if err := s.Accept(ctx, u.ID, id, domain.AssignmentTermsVersion, true); err != nil {
+		t.Fatal(err)
+	}
 }
 
 func assignmentInput(key, email string, tools ...string) AssignmentInput {
@@ -77,6 +108,7 @@ func TestAssignmentAccessStartsAtAcceptanceAndStopsWhenOwnerEndsIt(t *testing.T)
 	if err := repository.RegisterInfluencer(ctx, f.pool, ana.ID, domain.InfluencerInput{DisplayName: "Ana", Classification: "accountant"}); err != nil {
 		t.Fatal(err)
 	}
+	f.verify(t, ana)
 	obj, _, _, err := eng.Submit(ctx, Actor{WorkspaceID: f.a.ws, UserID: ana.ID}, "assign-obj-0001", Plan{Title: "Ring up after a check", Steps: []Step{
 		{Ref: "ok", Approval: true},
 		{Ref: "sale", Tool: ToolRecordSale, Input: saleInput(f.a.tea.ID, 1), After: []string{"ok"}},
