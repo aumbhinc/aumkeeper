@@ -9,6 +9,7 @@ import (
 	"strings"
 
 	"aumkeeper/internal/domain"
+	"aumkeeper/internal/httpsec"
 	"aumkeeper/internal/repository"
 
 	"github.com/jackc/pgx/v5/pgxpool"
@@ -29,82 +30,125 @@ func NewOwnerActivationHandler(pool *pgxpool.Pool) http.Handler {
 			return
 		}
 		ws := acct.Workspace.ID
-		if r.Method == http.MethodPost && r.Header.Get("Sec-Fetch-Site") != "same-origin" {
+		// Also accepts browsers that send only Origin (Safari before 16.4, #1357).
+		if r.Method == http.MethodPost && !httpsec.IsSameOrigin(r) {
 			http.Error(w, "Invalid request origin", http.StatusForbidden)
 			return
 		}
 		switch {
 		case r.Method == http.MethodGet && r.URL.Path == "/review-business":
-			items, live, err := repository.ReviewItems(r.Context(), pool, ws)
-			if errors.Is(err, repository.ErrNotProspect) {
-				http.NotFound(w, r)
-				return
-			}
-			if err != nil {
-				http.Error(w, "Unavailable", http.StatusServiceUnavailable)
-				return
-			}
-			rows := make([]map[string]any, len(items))
-			for i, it := range items {
-				row := map[string]any{"ID": it.ProductID, "Name": it.Name, "Category": it.Category, "Published": it.Published, "Price": "", "Ref": "none"}
-				if it.RefCents != nil {
-					row["Ref"] = businessCurrency(r).Cents(*it.RefCents)
-				}
-				if it.PriceCents > 0 {
-					row["Price"] = fmt.Sprintf("%d.%02d", it.PriceCents/100, it.PriceCents%100)
-				}
-				rows[i] = row
-			}
-			prospectPage(w, reviewTmpl, map[string]any{"Items": rows, "Live": live, "Msg": r.URL.Query().Get("msg"), "Name": acct.Workspace.Name})
+			renderReview(w, r, pool, http.StatusOK, reviewAnswer{Msg: reviewMessages[r.URL.Query().Get("msg")]})
 		case r.Method == http.MethodPost && r.URL.Path == "/review-business/prices":
 			r.Body = http.MaxBytesReader(w, r.Body, 65536)
 			if err := r.ParseForm(); err != nil {
 				http.Error(w, "Invalid form", http.StatusBadRequest)
 				return
 			}
-			prices := map[int]int64{}
+			prices, typed, bad := map[int]int64{}, map[int]string{}, map[int]bool{}
 			for k, v := range r.PostForm {
 				id, found := strings.CutPrefix(k, "price-")
 				n, err := strconv.Atoi(id)
-				if !found || err != nil || len(v) == 0 || strings.TrimSpace(v[0]) == "" {
+				if !found || err != nil || len(v) == 0 {
+					continue
+				}
+				typed[n] = v[0]
+				if strings.TrimSpace(v[0]) == "" {
 					continue
 				}
 				c, ok := parseReferencePrice(v[0])
-				if !ok || c == nil || *c <= 0 {
-					http.Error(w, "Prices must be numbers above zero, such as 12.50", http.StatusBadRequest)
-					return
+				if !ok || c == nil || *c <= 0 || *c > repository.MaxOwnerPriceCents {
+					bad[n] = true
+					continue
 				}
 				prices[n] = *c
 			}
+			if len(bad) > 0 {
+				renderReview(w, r, pool, http.StatusBadRequest, reviewAnswer{Typed: typed, Bad: bad,
+					Problem: "Your prices aren't saved yet. Fix the marked ones, then tap Save my prices."})
+				return
+			}
 			_, err := repository.SetOwnerPrices(r.Context(), pool, acct.User.ID, acct.User.Email, ws, prices)
-			activationDone(w, r, err, "prices-saved")
+			activationDone(w, r, pool, err, "prices-saved")
 		case r.Method == http.MethodPost && r.URL.Path == "/review-business/activate":
 			r.Body = http.MaxBytesReader(w, r.Body, 4096)
 			if err := r.ParseForm(); err != nil || r.PostForm.Get("confirm") != "yes" {
-				http.Error(w, "Tick the box to confirm", http.StatusBadRequest)
+				renderReview(w, r, pool, http.StatusBadRequest, reviewAnswer{Problem: "Online ordering is still off. Tick the box to confirm, then tap Turn on online ordering."})
 				return
 			}
 			_, err := repository.ActivateStore(r.Context(), pool, acct.User.ID, acct.User.Email, ws)
-			activationDone(w, r, err, "online-ordering-on")
+			activationDone(w, r, pool, err, "online-ordering-on")
 		default:
 			http.NotFound(w, r)
 		}
 	})
 }
 
-func activationDone(w http.ResponseWriter, r *http.Request, err error, msg string) {
+// reviewMessages are the page's own success messages, by ?msg= code. Any
+// other code shows nothing.
+var reviewMessages = map[string]string{
+	"prices-saved":       "Your prices are saved.",
+	"online-ordering-on": "Customers can now order from your store online.",
+}
+
+// reviewAnswer is what the review page says besides the items. After a
+// refused save, Typed holds every price as the owner typed it and Bad the
+// items to fix (#1363).
+type reviewAnswer struct {
+	Msg, Problem string
+	NeedAddress  bool // link to the store's pickup address
+	Typed        map[int]string
+	Bad          map[int]bool
+}
+
+func renderReview(w http.ResponseWriter, r *http.Request, pool *pgxpool.Pool, status int, a reviewAnswer) {
+	acct, _ := AccountFrom(r.Context())
+	items, live, err := repository.ReviewItems(r.Context(), pool, acct.Workspace.ID)
+	if errors.Is(err, repository.ErrNotProspect) {
+		http.NotFound(w, r)
+		return
+	}
+	if err != nil {
+		log.Println("❌ review business:", err)
+		http.Error(w, "Unavailable", http.StatusServiceUnavailable)
+		return
+	}
+	rows := make([]map[string]any, len(items))
+	focused := false
+	for i, it := range items {
+		row := map[string]any{"ID": it.ProductID, "Name": it.Name, "Category": it.Category, "Published": it.Published, "Price": "", "Ref": "none"}
+		if it.RefCents != nil {
+			// The business's currency symbol, digits as before (#1334).
+			row["Ref"] = businessCurrency(r).Symbol + fmt.Sprintf("%d.%02d", *it.RefCents/100, *it.RefCents%100)
+		}
+		if it.PriceCents > 0 {
+			row["Price"] = fmt.Sprintf("%d.%02d", it.PriceCents/100, it.PriceCents%100)
+		}
+		if typed, ok := a.Typed[it.ProductID]; ok {
+			row["Price"] = typed
+		}
+		if a.Bad[it.ProductID] {
+			row["Bad"], row["Focus"] = true, !focused
+			focused = true
+		}
+		rows[i] = row
+	}
+	prospectPageStatus(w, status, reviewTmpl, map[string]any{"Items": rows, "Live": live, "Name": acct.Workspace.Name,
+		"Msg": a.Msg, "Problem": a.Problem, "NeedAddress": a.NeedAddress})
+}
+
+func activationDone(w http.ResponseWriter, r *http.Request, pool *pgxpool.Pool, err error, msg string) {
 	switch {
 	case errors.Is(err, repository.ErrNotProspect):
 		http.NotFound(w, r)
 	case errors.Is(err, repository.ErrProspectInvalid):
-		http.Error(w, "Check the prices", http.StatusBadRequest)
+		renderReview(w, r, pool, http.StatusBadRequest, reviewAnswer{Problem: "Your prices weren't saved. Check them and try again."})
 	case errors.Is(err, repository.ErrNothingToPublish):
-		http.Error(w, "Set a selling price for at least one item first", http.StatusConflict)
+		renderReview(w, r, pool, http.StatusConflict, reviewAnswer{Problem: "Online ordering is still off. Type a price for at least one item and tap Save my prices first."})
 	case errors.Is(err, repository.ErrPickupAddressRequired):
-		http.Error(w, "Add a pickup address to your store first", http.StatusConflict)
+		renderReview(w, r, pool, http.StatusConflict, reviewAnswer{NeedAddress: true, Problem: "Online ordering is still off. Customers need a pickup address first."})
 	case err != nil:
 		log.Println("❌ review business:", err)
-		http.Error(w, "Could not save", http.StatusServiceUnavailable)
+		formProblem(w, r, http.StatusServiceUnavailable, "That wasn't saved", "Something went wrong on our side. Please try again in a moment.")
 	default:
 		http.Redirect(w, r, "/review-business?msg="+msg, http.StatusSeeOther)
 	}
@@ -112,10 +156,12 @@ func activationDone(w http.ResponseWriter, r *http.Request, err error, msg strin
 
 var reviewTmpl = mustProspectTemplate(`<p class="note"><a href="/dashboard">Back to dashboard</a></p>
 <h1>Review {{.Name}}</h1>{{if .Msg}}<p role="status">{{.Msg}}</p>{{end}}
+{{if .Problem}}<p role="alert"><strong>{{.Problem}}</strong>{{if .NeedAddress}} <a href="/online-store#store-details">Add your pickup address</a>{{end}}</p>{{end}}
 <p>Reference prices come from the source and are unconfirmed. They are never used as your selling price. Type the price you want to charge for each item.</p>
 <form method="post" action="/review-business/prices">
 {{range .Items}}<label>{{.Name}} <span class="note">({{.Category}}, reference {{.Ref}}{{if .Published}}, live{{end}})</span>
-<input name="price-{{.ID}}" inputmode="decimal" maxlength="10" value="{{.Price}}" placeholder="Your price in dollars"></label>
+<input name="price-{{.ID}}" inputmode="decimal" maxlength="10" value="{{.Price}}" placeholder="Your price in dollars"{{if .Bad}} aria-invalid="true" aria-describedby="price-{{.ID}}-error" style="border:3px solid"{{if .Focus}} autofocus{{end}}{{end}}></label>
+{{if .Bad}}<p id="price-{{.ID}}-error" style="margin:.25rem 0 0"><strong>Use a number above zero, such as 12.50.</strong></p>{{end}}
 {{else}}<p>No items.</p>{{end}}
 <button>Save my prices</button></form>
 <h2>Online ordering</h2>

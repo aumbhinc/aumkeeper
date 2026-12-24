@@ -18,6 +18,7 @@ Run `fly status -a aumkeeper-icy-smoke-5765` and `fly apps list`. Identify the a
 ## What production runs (checked 2026-12-10)
 
 - Database app `aumkeeper-db`: **unmanaged** Fly Postgres (`flyio/postgres-flex:18.1`), one machine in `dfw` with one encrypted 1 GB volume. Fly does not support or operate it.
+- **Fly is closing Dallas (`dfw`)** and moving it to Ashburn (`iad`). It announced this on 10 Dec 2026: apps start to move on 1 Feb 2027, and all moves should end by the end of March 2027 ([announcement](https://community.fly.io/t/2027-region-consolidation/29308)). New databases can no longer be made in `dfw`: the first full drill, on 24 Dec 2026, failed with `region dfw not found`. **In a real recovery, restore into `iad`.** Open regions: `fly platform regions`.
 - Daily volume snapshots are on and kept 5 days. WAL backups are off, so up to about a day of data can be lost.
 
 ## Rehearsal commands
@@ -51,7 +52,7 @@ Not yet run against production snapshots. Step 3 creates a billed app holding **
 3. Restore the snapshot into a new, separate app, and note the start time. Save the printed password outside this repository.
 
    ```sh
-   fly postgres create --name aumkeeper-db-drill --org personal --region dfw \
+   fly postgres create --name aumkeeper-db-drill --org personal --region iad \
      --image-ref flyio/postgres-flex:18.1 --snapshot-id <vs_...> \
      --volume-size 1 --initial-cluster-size 1 \
      --vm-cpu-kind shared --vm-cpus 1 --vm-memory 1024
@@ -83,13 +84,24 @@ Not yet run against production snapshots. Step 3 creates a billed app holding **
 
 The workflow **Restore drill (manual)** (`.github/workflows/restore-drill.yml`) runs steps 1 to 4 and 7 above without anyone typing commands. It never runs steps 5 or 6. The founder sets it up and starts it:
 
-1. Create a Fly token that can read `aumkeeper-db` and create and destroy apps in its organization. Save it as the secret `FLY_RESTORE_DRILL_TOKEN` in a GitHub environment named `restore-drill`, and add yourself as a required reviewer on that environment. Create that environment by hand before the first run: if a run creates it, GitHub makes it with no protection rules.
-2. Run the workflow in **check** mode first. It is read-only: it lists the apps, the database volume and its recent snapshots, and runs the totals query on production. It creates nothing, so it proves the token and the ssh connection work at no cost.
-3. Run it in **full** mode with the confirm text `restore aumkeeper-db-drill`. It takes a fresh snapshot, records the production totals, restores the snapshot into `aumkeeper-db-drill`, runs the same totals there, compares them and destroys the copy. The job summary shows the snapshot age, the restore duration and the two columns of totals.
+1. **Protect the token's place first.** GitHub, Settings, Environments, New environment, named exactly `restore-drill`:
+   - Required reviewers: yourself. "Prevent self-review" **off**, or nobody can approve your own run.
+   - "Allow administrators to bypass" **off**.
+   - Deployment branches: "Selected branches and tags", and add `main` only.
+2. **Make a short-lived token.** `fly tokens create org -o personal -x 4h -n restore-drill`, and copy the whole line, starting with `FlyV1`. Without a terminal, use the Tokens page of the Fly dashboard; if it offers no short expiry, stop and ask. A full run creates an app, so it needs an organization token. Such a token can manage every app in the organization, production included, which is why it lives for hours.
+3. In that environment, add it as the secret `FLY_RESTORE_DRILL_TOKEN`. Never put it in a chat, an issue or a file.
+4. Run the workflow from branch `main` in **check** mode, and approve it after confirming that it says `main`. It creates nothing. It proves the token and the connection work, and shows the latest snapshots. Agents never approve a run.
+5. With no deploy running and at a quiet time for the shops, run it in **full** mode with the confirm text `restore aumkeeper-db-drill`, and approve again. It takes a fresh snapshot, restores it into the separate app `aumkeeper-db-drill`, compares the totals, checks the copy (below) and destroys it. Don't cancel it. The backup is verified only if the run is green.
+6. **Whatever the run says, look at the app list** in the Fly dashboard. `aumkeeper-db-drill` must be gone. If it is there, delete that app only: it holds real customer data.
+7. Revoke the token (`fly tokens list -o personal`, then `fly tokens revoke <id>`, or the dashboard's Tokens page) and delete the GitHub secret.
 
-**Warning: the repository is public.** Its Actions run logs and job summaries can be read by anyone. As written, a **full** run (and the totals in **check** mode) writes the production totals, counts and sums, to the job summary (#1041, comment of 17 Dec 2026). Before the first run, the founder decides whether those totals may be public; if not, change the workflow to print only "same" or "differs" for each total. A job summary must never print production data.
+The repository is public, so its Actions logs and job summaries can be read by anyone. The workflow therefore prints no totals: each is shown as "same", "between" or "FAIL" (#1041). Production is read just before the snapshot and again just after it, and every total of the copy must lie between the two readings: an exact match when nothing changed. A busy shop can turn a good run red; run it again at a quiet time. It prints nothing that the database machine says, and of a failed restore only `flyctl`'s own `Error` lines. The first checks and the snapshot request do show `flyctl`'s error messages, which name apps and volumes but hold no customer data. A job summary must never print production data.
 
-It refuses to start if `aumkeeper-db-drill` already exists, prints only counts and sums, keeps the new cluster's password out of the log, and destroys the copy even when an earlier step fails. If the summary says the drill app still exists, destroy it by hand at once: it holds real customer data. `TestRestoreDrillWorkflowStaysSafe` in `db/` fails if a later edit loosens any of these rules.
+**What it checks on the copy** besides the totals (#1411): columns, constraints, indexes and migrations equal to production's; every index usable and every constraint checked; every journal balanced; and **tenant isolation**: no record of one business points at a record of another, over every pair of tables linked by a foreign key. A table without `workspace_id`, such as order lines, payroll lines, stock count lines and time entries, belongs to the business of the record it hangs on. Check mode runs the same checks on production first and is red if one fails.
+
+It does not cover ids kept without a foreign key (`audit_events.subject_id`, `customer_merges.merged_customer_id`, `stock_receipts.pack_id`, `stock_count_lines.last_movement_id`, `accounting_opening_drafts.journal_id`), rows that belong to no business (old staff records without `workspace_id`), or files outside the database. It never starts the app on the copy, because a running app would send the emails queued in it. **Before a restored database serves customers**, a person who didn't restore it also signs in as two businesses and confirms that neither sees the other's products, orders or customers.
+
+It refuses to start if `aumkeeper-db-drill` already exists, prints no totals, keeps the new cluster's password out of the log, and destroys the copy even when an earlier step fails. If the summary says the drill app still exists, destroy it by hand at once: it holds real customer data. `TestRestoreDrillWorkflowStaysSafe` in `db/` fails if a later edit loosens any of these rules.
 
 What the workflow assumes and has not yet been proved against production: the JSON field names that `fly apps list`, `fly volumes list` and `fly volumes snapshots list` print, and that a `fly ssh console` session on a `postgres-flex` machine can see `OPERATOR_PASSWORD` and reach Postgres on `localhost:5433`. Check mode tests all of these except the restore itself.
 

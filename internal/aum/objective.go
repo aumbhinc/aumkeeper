@@ -318,6 +318,9 @@ type OpenRef struct {
 type ObjectiveStore interface {
 	Create(ctx context.Context, workspaceID, actorID int, key string, p Plan, hash string, now time.Time) (Objective, []Task, bool, error)
 	Get(ctx context.Context, workspaceID int, id int64) (Objective, []Task, error)
+	// KeyUsed reports whether the business already has an objective made
+	// with key.
+	KeyUsed(ctx context.Context, workspaceID int, key string) (bool, error)
 	Events(ctx context.Context, workspaceID int, id int64) ([]Event, error)
 	Claim(ctx context.Context, workspaceID int, id int64, now, lease time.Time) (Claimed, error)
 	Complete(ctx context.Context, workspaceID int, taskID int64, attempt int, o Outcome, now time.Time) error

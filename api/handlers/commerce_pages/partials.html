@@ -2,7 +2,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <link rel="stylesheet" href="/static/css/tokens.css?v=514f2e1f">
-<link rel="stylesheet" href="/static/css/commerce.css?v=b49e2a4e">
+<link rel="stylesheet" href="/static/css/commerce.css?v=5dc9f3e5">
 {{ end }}
 
 {{/* Turns quantity boxes into tap buttons. Without script the boxes still work. */}}
@@ -29,12 +29,19 @@
         input.parentNode.insertBefore(box, input);
         box.append(less, input, more);
         function sync() {
-            var empty = !(parseInt(input.value, 10) > 0);
-            box.classList.toggle("is-empty", empty && input.hasAttribute("data-add"));
-            more.textContent = empty && input.hasAttribute("data-add") ? "Add" : "+";
+            // Never fold the box away while someone is typing in it (#1362).
+            var empty = !(parseInt(input.value, 10) > 0) && input.hasAttribute("data-add") && document.activeElement !== input;
+            box.classList.toggle("is-empty", empty);
+            more.textContent = empty ? "Add" : "+";
+        }
+        // A box left blank goes back to the number the page came with.
+        function settle() {
+            if (isNaN(parseInt(input.value, 10))) input.value = input.defaultValue;
+            sync();
         }
         input.addEventListener("input", sync);
-        input.addEventListener("change", sync);
+        input.addEventListener("change", settle);
+        input.addEventListener("blur", settle);
         sync();
     });
 })();
