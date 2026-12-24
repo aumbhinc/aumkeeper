@@ -51,15 +51,15 @@
             <p>Order here, wait for the store to confirm it’s ready, then pick it up and pay. Nothing is charged online.</p>
             {{ if not .Preview }}{{ template "pickup_hours" .Pickup }}{{ end }}
         </section>
-        {{ else if and .Asking .AskOnly }}
-        <section aria-labelledby="how-heading">
-            <h2 id="how-heading">How to buy</h2>
-            <p>Tap “Request a quote” on a piece you like and the store will get back to you. Nothing is ordered or charged.</p>
-        </section>
         {{ else if .CartItems }}
         <section aria-labelledby="how-heading">
             <h2 id="how-heading">Online ordering isn’t open yet</h2>
             <p>You can still browse everything here.{{ if or .Store.PublicPhone .Store.ContactEmail }} Contact the store to buy a piece.{{ end }}</p>
+        </section>
+        {{ else if and .Asking .AskOnly }}
+        <section aria-labelledby="how-heading">
+            <h2 id="how-heading">How to buy</h2>
+            <p>Tap “Request a quote” on a piece you like and the store will get back to you. Nothing is ordered or charged.</p>
         </section>
         {{ end }}
         {{ with .KitchenAbout }}<section aria-labelledby="about-heading"><h2 id="about-heading">About</h2><p>{{ . }}</p></section>{{ end }}
