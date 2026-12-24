@@ -444,3 +444,73 @@ func TestTaxSettingsLeaveOldRecordsAlone(t *testing.T) {
 		t.Errorf("refund of the old sale: %+v", r)
 	}
 }
+
+// Cancelling an order locks the order and then, through the rows it writes,
+// the workspace. Saving tax settings locks them the other way round, to
+// write the old tax name onto older orders, so the two must not deadlock.
+func TestSavingTaxSettingsDuringACancelDoesNotDeadlock(t *testing.T) {
+	f := newTaxFixture(t)
+	f.set(13, false, "", "111")
+	p := f.product("SHAWL", 100, 40)
+	c, err := NewCustomerRepository(f.repos).Create(f.ctx, domain.Customer{WorkspaceID: f.ws.ID, FirstName: "Asha", LastName: "Shrestha", Status: "active"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	o, err := f.orders.Create(f.ctx, domain.Order{WorkspaceID: f.ws.ID, CustomerID: c.ID, OrderDate: f.day,
+		Status: domain.OrderStatusOpen, CreatedBy: f.actor, Items: []domain.OrderItem{{ProductID: p.ID, Quantity: 1}}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	// As an earlier release would have left it.
+	if _, err := f.pool.Exec(f.ctx, `UPDATE orders SET tax_name = NULL WHERE id = $1`, o.ID); err != nil {
+		t.Fatal(err)
+	}
+	// Holding the product stops the cancel after it has locked the order and
+	// before it writes anything that points at the workspace.
+	hold, err := f.pool.Begin(f.ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer hold.Rollback(f.ctx)
+	if _, err := hold.Exec(f.ctx, `SELECT 1 FROM products WHERE id = $1 FOR UPDATE`, p.ID); err != nil {
+		t.Fatal(err)
+	}
+	waiting := func(n int) {
+		t.Helper()
+		for end := time.Now().Add(10 * time.Second); time.Now().Before(end); time.Sleep(10 * time.Millisecond) {
+			var got int
+			if err := f.pool.QueryRow(f.ctx, `SELECT count(*) FROM pg_stat_activity
+				WHERE datname = current_database() AND wait_event_type = 'Lock'`).Scan(&got); err != nil {
+				t.Fatal(err)
+			}
+			if got >= n {
+				return
+			}
+		}
+		t.Fatalf("never saw %d transactions waiting", n)
+	}
+	cancelled, saved := make(chan error, 1), make(chan error, 1)
+	go func() { cancelled <- f.orders.SetStatus(f.ctx, f.ws.ID, o.ID, domain.OrderStatusCancelled) }()
+	waiting(1)
+	go func() {
+		saved <- f.orders.SaveTaxSettings(f.ctx, f.ws.ID, f.actor.ID, domain.TaxSettings{Name: "Value added tax", Number: "222",
+			SaleTax: domain.SaleTax{Rate: 13}})
+	}()
+	waiting(2)
+	if err := hold.Rollback(f.ctx); err != nil {
+		t.Fatal(err)
+	}
+	if err := <-cancelled; err != nil {
+		t.Errorf("cancel: %v", err)
+	}
+	if err := <-saved; err != nil {
+		t.Errorf("save tax settings: %v", err)
+	}
+	got, err := f.orders.Get(f.ctx, f.ws.ID, o.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got.Status != domain.OrderStatusCancelled || got.TaxName != "VAT" {
+		t.Errorf("order reads status %q, tax name %q; want cancelled, VAT", got.Status, got.TaxName)
+	}
+}

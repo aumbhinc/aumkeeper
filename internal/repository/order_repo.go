@@ -514,9 +514,7 @@ func (r *orderRepository) Get(ctx context.Context, workspaceID, orderID int) (do
 		return domain.Order{}, fmt.Errorf("get order: %w", err)
 	}
 	if o.TaxName == "" { // placed before orders kept it
-		if o.TaxName == "" {
-			o.TaxName = currency.TaxFor(country, taxName, "").Label()
-		}
+		o.TaxName = currency.TaxFor(country, taxName, "").Label()
 	}
 
 	items, err := r.repos.DB.Query(ctx, `
@@ -675,14 +673,17 @@ func (r *orderRepository) SaveTaxSettings(ctx context.Context, workspaceID, user
 		return fmt.Errorf("begin: %w", err)
 	}
 	defer tx.Rollback(ctx)
-	// The lock holds back sales and invoices while the old name and number
-	// are written onto the records that don't have their own.
+	// The lock holds back sales and invoices (they take FOR UPDATE) while
+	// the old name and number are written onto the records that don't have
+	// their own. It is NO KEY UPDATE so that it doesn't stop a transaction
+	// that holds one of those records, such as a cancel, from writing rows
+	// that reference the workspace: that pair would deadlock.
 	var country, name, number string
 	err = tx.QueryRow(ctx, `
 		SELECT country, tax_name, tax_number FROM workspaces
 		WHERE id = $1 AND EXISTS (
 			SELECT 1 FROM workspace_members WHERE workspace_id = $1 AND user_id = $2 AND role = 'owner'
-		) FOR UPDATE`, workspaceID, userID).Scan(&country, &name, &number)
+		) FOR NO KEY UPDATE`, workspaceID, userID).Scan(&country, &name, &number)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return ErrNotFound
 	}
