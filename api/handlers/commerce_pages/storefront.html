@@ -49,23 +49,24 @@
 {{ end }}
 {{/* data-aum-store marks a store's own page, whatever sections its owner
      hides in Store Studio: the deploy smoke check looks for it (#1198). */}}
-<main class="commerce-page" data-aum-store="{{ .Store.Slug }}">
+<main class="commerce-page{{ if .Kitchen }} shop-kitchen{{ end }}" data-aum-store="{{ .Store.Slug }}">
     <header class="commerce-shop-head">
         <div style="min-width:0;overflow-wrap:anywhere;display:flex;align-items:center;gap:12px">
             {{ if .Store.HasLogo }}<img src="{{ .BrandBase }}logo" alt="" width="56" height="56" style="object-fit:contain">{{ end }}
             <h1>{{ .Store.DisplayName }}</h1>
         </div>
-        {{ if and .Ordering (not .Preview) }}<a class="commerce-button commerce-secondary commerce-cart-link" href="/shop/{{ .Store.Slug }}/cart"><svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round" aria-hidden="true"><path d="M2 4h3l3 12h11l3-9H6"/><circle cx="10" cy="20" r="1"/><circle cx="18" cy="20" r="1"/></svg>Cart{{ if .CartCount }}<span class="shop-cart-sum"> · {{ .CartCount }} {{ if eq .CartCount 1 }}item{{ else }}items{{ end }} · {{ money .CartCents }}</span>{{ end }}</a>{{ end }}
+        {{ if and .Ordering (not .Preview) }}<a class="commerce-button commerce-secondary commerce-cart-link" href="/shop/{{ .Store.Slug }}/cart"><svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round" aria-hidden="true"><path d="M2 4h3l3 12h11l3-9H6"/><circle cx="10" cy="20" r="1"/><circle cx="18" cy="20" r="1"/></svg>Cart{{ if and .Kitchen .CartCount }} ({{ .CartCount }}){{ end }}{{ if .CartCount }}<span class="shop-cart-sum"> · {{ .CartCount }} {{ if eq .CartCount 1 }}item{{ else }}items{{ end }} · {{ money .CartCents }}</span>{{ end }}</a>{{ end }}
     </header>
     {{ with .NavItems }}<nav class="shop-nav" aria-label="Store menu"><ul>{{ range . }}<li>{{ if .Href }}<a class="commerce-link" href="{{ .Href }}">{{ .Label }}</a>{{ else }}<span>{{ .Label }}</span>{{ end }}</li>{{ end }}</ul></nav>{{ end }}
-    {{ template "shop_promo" . }}
+    {{ if .Kitchen }}{{ template "shop_kitchen" . }}{{ else }}{{ template "shop_promo" . }}
     {{/* Sections in the order the owner chose (Store Studio, issue 921); the
          default order is the page as it was before Studio. */}}
-    {{ range .Theme.Sections.List }}{{ if eq . "hero" }}{{ template "shop_hero" $ }}{{ else if eq . "pickup" }}{{ template "shop_pickup" $ }}{{ else if eq . "categories" }}{{ template "shop_search" $ }}{{ else if eq . "products" }}{{ template "shop_products" $ }}{{ end }}{{ end }}
+    {{ range .Theme.Sections.List }}{{ if eq . "hero" }}{{ template "shop_hero" $ }}{{ else if eq . "pickup" }}{{ template "shop_pickup" $ }}{{ else if eq . "categories" }}{{ template "shop_search" $ }}{{ else if eq . "products" }}{{ template "shop_products" $ }}{{ end }}{{ end }}{{ end }}
 
     <footer class="commerce-footer">
         {{ with .Store.ContactEmail }}<p>Questions? Email <a class="commerce-link" href="mailto:{{ . }}">{{ . }}</a></p>{{ end }}
-        {{ with .Store.AgeGate }}<p>For customers {{ . }} and over. ID is checked at pickup.</p>{{ end }}
+        {{ with .Store.AgeGate }}<p>For customers {{ . }} and over. ID is checked at pickup.</p>{{ end }}{{ if .Kitchen }}
+        <p><button class="commerce-button commerce-secondary" type="button" data-aum-open hidden>Help with ordering</button></p>{{ end }}
         <p>Powered by <a class="commerce-link" href="https://aumkeeper.com">AumKeeper</a></p>
         {{ if .OwnerEdit }}<p class="shop-owner-edit"><a class="commerce-button commerce-secondary" href="/online-store/design">Edit my website</a>{{ if and .CanEditDirect (not .EditMode) }} <a class="commerce-button commerce-secondary" href="?edit=1">Edit my store</a>{{ end }}</p>{{ end }}
     </footer>
@@ -97,7 +98,7 @@ addEventListener("pageshow", function () {
     total();
 })();
 </script>
-<script defer src="/static/js/ask-aum.js?v=6" data-mode="shop"></script></body>
+<script defer src="/static/js/ask-aum.js?v=8" data-mode="shop"{{ if .Kitchen }} data-launcher="page"{{ end }}></script></body>
 </html>
 {{ define "shop_hero" }}
     {{ if not .Theme.Hero.HideBanner }}{{ if .DraftHeroImage }}<img src="/online-store/design/hero-image" alt="" style="display:block;width:100%;max-height:220px;object-fit:cover;border-radius:var(--radius-lg);margin-bottom:16px">{{ else if .Store.HasBanner }}<img src="{{ .BrandBase }}banner" alt="" style="display:block;width:100%;max-height:220px;object-fit:cover;border-radius:var(--radius-lg);margin-bottom:16px">{{ end }}{{ end }}

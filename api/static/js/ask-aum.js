@@ -32,6 +32,10 @@
     the round button floats over, so the last field, total or Save button can
     always be scrolled clear of it. */
  :host{display:block;height:var(--fab-room,calc(156px + env(safe-area-inset-bottom,0px)))}
+ /* data-launcher="page": the page has its own button that opens Aum, so
+    nothing floats over it (#1409). */
+ :host(.in-page){height:0}
+ :host(.in-page) #open{display:none}
  :host(.above-tabs){height:calc(var(--fab-room,156px) - 56px)}
  *{box-sizing:border-box}
  button,textarea{font:inherit;color:inherit}
@@ -450,10 +454,17 @@
     open.classList.remove("field");
     open.style.top = open.style.bottom = "";
     if (back?.isConnected) back.focus();
-    else open.focus();
+    else (launcher || open).focus();
     wakeResume();
   }
   open.onclick = () => openAum(false);
+  // A page may hold Aum's button itself. Without one the round button stays.
+  const launcher = script?.dataset.launcher === "page" ? document.querySelector("[data-aum-open]") : null;
+  if (launcher) {
+    host.classList.add("in-page");
+    launcher.hidden = false;
+    launcher.onclick = () => openAum(false);
+  }
   $("close").onclick = closeAum;
   modal.addEventListener("cancel", (e) => {
     e.preventDefault();
