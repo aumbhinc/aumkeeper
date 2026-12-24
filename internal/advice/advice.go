@@ -77,10 +77,17 @@ type Sales struct {
 	NetCents      int64 // after discounts and refunds, without tax
 	CostCents     int64 // from the cost captured at each sale
 	CostKnown     bool  // every line had a captured cost
-	// Sold are the period's sales alone, before any return. What a unit
-	// sold for and cost comes from these: a damaged return gives the money
-	// back but not the goods, so after returns neither figure is a unit's.
-	SoldUnits, SoldNetCents, SoldCostCents int64
+	// SoldUnits are the period's sales alone, before any return.
+	SoldUnits int64
+	// OpenUnits are on orders placed in the period and not handed over yet.
+	// They have left the stock count already.
+	OpenUnits int64
+	// Kept are the sales that stand: a line refunded in full with the goods
+	// back on the shelf was undone, so it says nothing about price or cost.
+	// What a unit sold for and cost comes from these. A damaged return gives
+	// the money back but not the goods, so after returns neither figure is a
+	// unit's.
+	KeptUnits, KeptNetCents, KeptCostCents int64
 }
 
 // Purchase is one recorded delivery's unit cost.
@@ -105,7 +112,7 @@ type Product struct {
 	ReorderLevel       int64
 	DaysOnFile         int // since it was added
 	Recent, Prior      Sales
-	LastSold           time.Time // zero: never
+	LastSold           time.Time // or ordered; zero: never
 	LastReceived       time.Time // zero: never
 	OnOrder            int64     // sent or partly received, still to come
 	Unsent             int64     // in draft or approved orders the supplier hasn't been sent

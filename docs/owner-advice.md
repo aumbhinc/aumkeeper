@@ -16,7 +16,7 @@
 
 ## Periods
 
-The recent period is the last 28 whole days in the business's time zone, ending yesterday; the earlier one is the 28 before. Both hold the same weekdays. The brief for today is set against the same weekday in the last four weeks, each cut off at the same time of day.
+The recent period is the last 28 whole days in the business's time zone, ending yesterday; the earlier one is the 28 before. Both hold the same weekdays. The brief for today is set against the same weekday in the last four weeks, each cut off at the same time of day. Orders not handed over yet count on all of those days, and the page says how much they are. A week or four weeks are compared only when the business was already selling when the earlier period began.
 
 ## Recommendations
 
@@ -49,7 +49,7 @@ Order quantity: sales a day × (delivery days + 14), less stock and orders alrea
 
 **Goods only.** `sold-out`, `reorder`, `too-much-stock`, `not-selling`, `over-ordered` and `counted-short` need a stock number that means things on a shelf. A product counts as goods when a delivery with a cost was ever recorded for it. In a retail or wholesale business it also counts with any delivery, or with stock under 1,000. Products sold by quote never do. When made-to-order dishes land (#1161), exclude them here by their own flag.
 
-**Per unit** figures come from the sales alone. A damaged return gives the money back but not the goods, so after returns neither the price nor the cost is a unit's. A voided sale counts as neither a sale nor a return.
+**Per unit** figures come from the sales alone. A damaged return gives the money back but not the goods, so after returns neither the price nor the cost is a unit's. A voided sale counts as neither a sale nor a return, and a line refunded in full with the goods back on the shelf is left out of price and cost. Units on open orders are part of the pace, because they have left the stock count.
 
 **Break-even** needs 5 days with sales in the four weeks before the month and 10 in it. Income tax is left out.
 

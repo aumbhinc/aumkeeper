@@ -66,24 +66,34 @@ func (f *Facts) period() Figure {
 // rate is units sold a day, from the days the product has been on file.
 // ok is false when it is too new or sold too little to say.
 func (f *Facts) rate(p *Product) (perDay float64, ok bool) {
-	if p.DaysOnFile < minDaysOnFile || p.Recent.Units < minUnits {
+	sold := p.Recent.Units + p.Recent.OpenUnits // less what came back
+	if p.DaysOnFile < minDaysOnFile || sold < minUnits {
 		return 0, false
 	}
-	return float64(p.Recent.Units) / float64(min(p.DaysOnFile, WindowDays)), true
+	return float64(sold) / float64(min(p.DaysOnFile, WindowDays)), true
 }
 
 // each is what a unit sold for and cost, in cents, from the sales alone.
 func (s Sales) each() (price, cost float64, ok bool) {
-	if s.SoldUnits <= 0 || !s.CostKnown {
+	if s.KeptUnits <= 0 || !s.CostKnown {
 		return 0, 0, false
 	}
-	return float64(s.SoldNetCents) / float64(s.SoldUnits), float64(s.SoldCostCents) / float64(s.SoldUnits), true
+	return float64(s.KeptNetCents) / float64(s.KeptUnits), float64(s.KeptCostCents) / float64(s.KeptUnits), true
 }
 
 // unitGross is what a unit sold earned after its cost, in cents.
 func unitGross(s Sales) (float64, bool) {
 	price, cost, ok := s.each()
 	return price - cost, ok
+}
+
+// unitMoney shows a price a unit. One that isn't a whole number of cents is
+// shown to a hundredth of one, or two different prices could look the same.
+func (f *Facts) unitMoney(v float64) string {
+	if part := int64(math.Round(v*100)) % 100; part != 0 && v < 1000 {
+		return fmt.Sprintf("%s%02d", f.Money(int64(math.Round(v*100))/100), part)
+	}
+	return f.Money(cents(v))
 }
 
 func cents(v float64) int64 { return int64(math.Round(v)) }
@@ -95,7 +105,7 @@ func perWeek(rate float64) string { return fmt.Sprintf("%.1f a week", rate*7) }
 // the price and cost on file now, and why it happened isn't in the records.
 func soldBelowCost(f *Facts, p *Product) *Item {
 	price, cost, ok := p.Recent.each()
-	loss := p.Recent.SoldCostCents - p.Recent.SoldNetCents
+	loss := p.Recent.KeptCostCents - p.Recent.KeptNetCents
 	if !ok || loss < f.small(100) {
 		return nil
 	}
@@ -108,11 +118,11 @@ func soldBelowCost(f *Facts, p *Product) *Item {
 		Do:    "Raise the price, or check that the cost on file is right.",
 		Why: fmt.Sprintf("In the last four weeks you took in %s a unit, after discounts, and each unit had cost you %s.",
 			f.Money(cents(price)), f.Money(cents(cost))),
-		Figures: []Figure{f.period(), {"Sold", units(p.Recent.SoldUnits)}, {"Taken in, without tax", f.Money(p.Recent.SoldNetCents)},
-			{"What they cost", f.Money(p.Recent.SoldCostCents)}, {"Price on file now", f.Money(p.PriceCents)}, {"Cost on file now", f.Money(costNow)}},
+		Figures: []Figure{f.period(), {"Sold", units(p.Recent.KeptUnits)}, {"Taken in, without tax", f.Money(p.Recent.KeptNetCents)},
+			{"What they cost", f.Money(p.Recent.KeptCostCents)}, {"Price on file now", f.Money(p.PriceCents)}, {"Cost on file now", f.Money(costNow)}},
 		Benefit: "about " + f.Money(loss) + " every four weeks", BenefitCents: loss,
 		Basis:  "The loss on these sales over the last four weeks. Selling at cost would end it.",
-		Limits: "If the product brings customers in for other things, selling it at a loss may be on purpose. Refunds aren't counted here.",
+		Limits: "If the product brings customers in for other things, selling it at a loss may be on purpose. Sales refunded in full, with the goods back in stock, aren't counted.",
 		URL:    productURL(p.ID), Link: "Open the product"}
 	if p.PriceCents > costNow {
 		it.Urgency = Soon
@@ -130,7 +140,7 @@ func pricedBelowCost(f *Facts, p *Product) *Item {
 	if p.CostCents <= 0 || p.PriceCents <= 0 || p.PriceCents > p.CostCents || p.Stock <= 0 {
 		return nil
 	}
-	if s := p.Recent; s.CostKnown && s.SoldCostCents-s.SoldNetCents >= f.small(100) {
+	if s := p.Recent; s.CostKnown && s.KeptCostCents-s.KeptNetCents >= f.small(100) {
 		return nil // soldBelowCost already says it, with real sales
 	}
 	what := "less than"
@@ -155,7 +165,7 @@ func thinMargin(f *Facts, p *Product) *Item {
 		return nil
 	}
 	avgPrice, avgCost, ok := s.each()
-	if !ok || s.SoldUnits < minUnits || avgPrice <= avgCost || avgCost <= 0 {
+	if !ok || s.KeptUnits < minUnits || avgPrice <= avgCost || avgCost <= 0 {
 		return nil
 	}
 	if now := float64(p.CostCents); now > 0 && math.Abs(now-avgCost) > 0.05*avgCost {
@@ -167,7 +177,7 @@ func thinMargin(f *Facts, p *Product) *Item {
 		return nil
 	}
 	raised := math.Ceil(avgCost/(1-target/100) - 1e-9)
-	gain := int64((raised - avgPrice) * float64(s.SoldUnits))
+	gain := int64((raised - avgPrice) * float64(s.KeptUnits))
 	if gain < f.small(minValueCents) {
 		return nil
 	}
@@ -175,7 +185,7 @@ func thinMargin(f *Facts, p *Product) *Item {
 		Title: p.Name + " earns much less than the rest of your store",
 		Why: fmt.Sprintf("After its cost you keep %s of what it sells for. Across everything you sell, you keep %s.",
 			percent(own), percent(store)),
-		Figures: []Figure{f.period(), {"Sold", units(s.SoldUnits)}, {"Average paid a unit", f.Money(cents(avgPrice))},
+		Figures: []Figure{f.period(), {"Sold", units(s.KeptUnits)}, {"Average paid a unit", f.Money(cents(avgPrice))},
 			{"Average cost a unit", f.Money(cents(avgCost))}, {"Price on file", f.Money(p.PriceCents)}},
 		URL: productURL(p.ID), Link: "Open the product"}
 	if int64(raised) <= p.PriceCents {
@@ -186,25 +196,29 @@ func thinMargin(f *Facts, p *Product) *Item {
 		return it
 	}
 	// The units that must still sell for the higher price to earn as much.
-	keep := roundUp((avgPrice-avgCost)*float64(s.SoldUnits), raised-avgCost)
+	keep := roundUp((avgPrice-avgCost)*float64(s.KeptUnits), raised-avgCost)
 	it.Do = fmt.Sprintf("Consider a price near %s, or ask the supplier for a better cost.", f.Money(int64(raised)))
 	it.Why += fmt.Sprintf(" At about %s you would keep %s, half your store's usual.", f.Money(int64(raised)), percent(target))
 	it.Benefit, it.BenefitCents = "up to "+f.Money(gain)+" every four weeks", gain
-	it.Basis = fmt.Sprintf("The difference a unit, times the %s sold in the last four weeks.", units(s.SoldUnits))
-	it.Limits = fmt.Sprintf("Some customers may buy less at a higher price. You would still earn as much as now if you sold at least %d of the %d.", keep, s.SoldUnits)
+	it.Basis = fmt.Sprintf("The difference a unit, times the %s sold in the last four weeks.", units(s.KeptUnits))
+	it.Limits = fmt.Sprintf("Some customers may buy less at a higher price. You would still earn as much as now if you sold at least %d of the %d.", keep, s.KeptUnits)
 	return it
 }
 
 // missingCost: profit can't be known for it.
 func missingCost(f *Facts, p *Product) *Item {
-	if p.CostCents > 0 || p.Recent.Units < 1 || p.Recent.NetCents < f.small(minValueCents) {
+	if p.CostCents > 0 || p.Recent.SoldUnits < 1 || p.Recent.NetCents < f.small(minValueCents) {
 		return nil
+	}
+	why := fmt.Sprintf("It brought in %s in the last four weeks, but without its cost nobody can say what you earned on it, or on the business as a whole.", f.Money(p.Recent.NetCents))
+	if p.Recent.CostKnown {
+		why = fmt.Sprintf("It brought in %s in the last four weeks. Those sales had a cost, but there is none on file now, so the next ones won't count toward your profit.", f.Money(p.Recent.NetCents))
 	}
 	return &Item{Kind: "missing-cost", Ref: p.ID, Group: GroupProfit, Urgency: Soon,
 		Title:   p.Name + " has no cost on file",
 		Do:      "Add what you pay for it. New sales will then count toward your profit.",
-		Why:     fmt.Sprintf("It brought in %s in the last four weeks, but without its cost nobody can say what you earned on it, or on the business as a whole.", f.Money(p.Recent.NetCents)),
-		Figures: []Figure{f.period(), {"Sold", units(p.Recent.Units)}, {"Taken in, without tax", f.Money(p.Recent.NetCents)}},
+		Why:     why,
+		Figures: []Figure{f.period(), {"Sold", units(p.Recent.SoldUnits)}, {"Taken in, less refunds, without tax", f.Money(p.Recent.NetCents)}},
 		Limits:  "Sales already made keep the cost they had when they were rung up. If it is a service that costs you nothing, you can leave this.",
 		URL:     productURL(p.ID), Link: "Add the cost"}
 }
@@ -229,10 +243,10 @@ func costRose(f *Facts, p *Product) *Item {
 		Title: fmt.Sprintf("%s now costs you %s more", p.Name, percent(extra/was.UnitCents*100)),
 		Do:    "Decide whether to raise the price, ask the supplier, or accept the smaller margin.",
 		Why: fmt.Sprintf("The last delivery cost %s a unit, the one before %s. At today's price of %s you keep %s of it instead of %s.",
-			f.Money(int64(math.Round(now.UnitCents))), f.Money(int64(math.Round(was.UnitCents))), f.Money(p.PriceCents),
+			f.unitMoney(now.UnitCents), f.unitMoney(was.UnitCents), f.Money(p.PriceCents),
 			percent((1-now.UnitCents/float64(p.PriceCents))*100), percent((1-was.UnitCents/float64(p.PriceCents))*100)),
-		Figures: []Figure{{"Delivery on " + date(now.On), f.Money(int64(math.Round(now.UnitCents))) + " a unit"},
-			{"Delivery on " + date(was.On), f.Money(int64(math.Round(was.UnitCents))) + " a unit"}, {"Price now", f.Money(p.PriceCents)}},
+		Figures: []Figure{{"Delivery on " + date(now.On), f.unitMoney(now.UnitCents) + " a unit"},
+			{"Delivery on " + date(was.On), f.unitMoney(was.UnitCents) + " a unit"}, {"Price now", f.Money(p.PriceCents)}},
 		Limits: "It compares two deliveries. A small order or a one-time freight charge can make one look dear.",
 		URL:    productURL(p.ID), Link: "Open the product"}
 	if rate, ok := f.rate(p); ok {
@@ -246,19 +260,20 @@ func costRose(f *Facts, p *Product) *Item {
 
 // salesFell compares two periods of four whole weeks.
 func salesFell(f *Facts, p *Product) *Item {
-	if p.DaysOnFile < 2*WindowDays || p.Prior.Units < minTrendUnits || p.Stock <= 0 {
+	if p.DaysOnFile < 2*WindowDays || p.Prior.SoldUnits < minTrendUnits || p.Stock <= 0 {
 		return nil // too new, too few, or sold out, which soldOut reports
 	}
-	drop := p.Prior.Units - max(p.Recent.Units, 0)
-	if float64(drop) < 0.4*float64(p.Prior.Units) {
+	recent := p.Recent.SoldUnits + p.Recent.OpenUnits
+	drop := p.Prior.SoldUnits - recent
+	if float64(drop) < 0.4*float64(p.Prior.SoldUnits) {
 		return nil
 	}
 	it := &Item{Kind: "sales-fell", Ref: p.ID, Group: GroupProfit, Urgency: Soon,
 		Title: p.Name + " is selling much less than it was",
 		Do:    "Check that it is on the shelf, priced right and easy to find, before you buy more.",
 		Why: fmt.Sprintf("You sold %s in the last four weeks and %s in the four weeks before. You have %s in stock, so it isn't sold out now.",
-			units(max(p.Recent.Units, 0)), units(p.Prior.Units), units(p.Stock)),
-		Figures: []Figure{{"Last four weeks", units(max(p.Recent.Units, 0))}, {"Four weeks before", units(p.Prior.Units)}, {"In stock", units(p.Stock)}},
+			units(recent), units(p.Prior.SoldUnits), units(p.Stock)),
+		Figures: []Figure{{"Last four weeks", units(recent)}, {"Four weeks before", units(p.Prior.SoldUnits)}, {"In stock", units(p.Stock)}},
 		Limits:  "A season, a holiday, or some days out of stock can explain it. The records can't tell which.",
 		URL:     productURL(p.ID), Link: "Open the product"}
 	if g, ok := unitGross(p.Prior); ok && g > 0 {
@@ -302,7 +317,15 @@ func orderQuantity(p *Product, rate float64) int64 {
 }
 
 func (f *Facts) buyFigures(p *Product, rate float64) []Figure {
-	fig := []Figure{f.period(), {"Sold", units(p.Recent.Units) + ", " + perWeek(rate)}, {"In stock", units(p.Stock)}}
+	sold := units(p.Recent.SoldUnits)
+	if p.Recent.ReturnedUnits > 0 {
+		sold += ", " + units(p.Recent.ReturnedUnits) + " came back"
+	}
+	fig := []Figure{f.period(), {"Sold", sold}}
+	if p.Recent.OpenUnits > 0 {
+		fig = append(fig, Figure{"On orders not handed over yet", units(p.Recent.OpenUnits)})
+	}
+	fig = append(fig, Figure{"Pace", perWeek(rate)}, Figure{"In stock", units(p.Stock)})
 	if p.OnOrder > 0 {
 		fig = append(fig, Figure{"Already on order", units(p.OnOrder)})
 	}
@@ -389,8 +412,12 @@ func reorder(f *Facts, p *Product) *Item {
 	if p.OnOrder == 0 && left < float64(l) {
 		urgency = Now
 	}
+	title := p.Name + " will run out in about " + days(int(float64(p.Stock)/rate))
+	if float64(p.Stock) < rate {
+		title = p.Name + " will run out within a day"
+	}
 	it := &Item{Kind: "reorder", Ref: p.ID, Group: GroupBuying, Urgency: urgency,
-		Title: fmt.Sprintf("%s will run out in about %s", p.Name, days(int(float64(p.Stock)/rate))),
+		Title: title,
 		Do:    f.order(p, n),
 		Why: fmt.Sprintf("It sells about %s and you have %s. %s The quantity covers the wait and %s after it, less what is already on its way.",
 			perWeek(rate), units(p.Stock), note, days(coverDays)),
@@ -458,7 +485,7 @@ func notSelling(f *Facts, p *Product) *Item {
 	}
 	last := "It has never sold here."
 	if !p.LastSold.IsZero() {
-		last = "It last sold on " + date(p.LastSold) + "."
+		last = "It was last bought on " + date(p.LastSold) + "."
 	}
 	return &Item{Kind: "not-selling", Ref: p.ID, Group: GroupBuying, Urgency: Plan,
 		Title:   p.Name + " isn't selling",
@@ -540,9 +567,9 @@ func cheaperSupplier(f *Facts, p *Product) *Item {
 		Title: best.Supplier + " charged you less for " + p.Name,
 		Do:    "Ask both suppliers for today's price before the next order.",
 		Why: fmt.Sprintf("Your last delivery with a supplier recorded came from %s at %s a unit. %s charged %s a unit.",
-			current.Supplier, f.Money(int64(math.Round(current.UnitCents))), best.Supplier, f.Money(int64(math.Round(best.UnitCents)))),
-		Figures: []Figure{{current.Supplier + ", " + date(current.On), f.Money(int64(math.Round(current.UnitCents))) + " a unit"},
-			{best.Supplier + ", " + date(best.On), f.Money(int64(math.Round(best.UnitCents))) + " a unit"}, {"Pace", perWeek(rate)}},
+			current.Supplier, f.unitMoney(current.UnitCents), best.Supplier, f.unitMoney(best.UnitCents)),
+		Figures: []Figure{{current.Supplier + ", " + date(current.On), f.unitMoney(current.UnitCents) + " a unit"},
+			{best.Supplier + ", " + date(best.On), f.unitMoney(best.UnitCents) + " a unit"}, {"Pace", perWeek(rate)}},
 		Benefit: "about " + f.Money(saving) + " every four weeks", BenefitCents: saving,
 		Basis:  "The difference a unit, times four weeks of sales at the current pace.",
 		Limits: "These are past prices. Delivery charges, minimum orders and quality aren't in the records, and neither is the supplier of a delivery entered without an order.",
