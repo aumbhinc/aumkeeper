@@ -662,7 +662,67 @@
       "status": "blocked:no-typed-tool",
       "tool": "",
       "autonomy": "none",
-      "note": "CSV import of products."
+      "note": "Product file import."
+    },
+    {
+      "key": "POST /products/import/{}/columns",
+      "surface": "form",
+      "route": "/products/import/",
+      "job": "purchasing",
+      "service": "services.ProductImports",
+      "permission": "owner-admin",
+      "status": "blocked:no-typed-tool",
+      "tool": "",
+      "autonomy": "none",
+      "note": "Says which column of an uploaded product file is which."
+    },
+    {
+      "key": "POST /products/import/menu",
+      "surface": "form",
+      "route": "POST /products/import/menu",
+      "job": "purchasing",
+      "service": "services.ProductImports",
+      "permission": "owner-admin",
+      "status": "blocked:no-typed-tool",
+      "tool": "",
+      "autonomy": "none",
+      "note": "Reads a menu's web page, PDF or photos into a list the owner checks (#1103). Adds nothing."
+    },
+    {
+      "key": "POST /products/import/{}/menu",
+      "surface": "form",
+      "route": "/products/import/",
+      "job": "purchasing",
+      "service": "services.ProductImports",
+      "permission": "owner-admin",
+      "status": "blocked:no-typed-tool",
+      "tool": "",
+      "autonomy": "none",
+      "note": "Saves the owner's corrections to a menu and, when asked, adds its products as drafts."
+    },
+    {
+      "key": "POST /products/import/{}/start",
+      "surface": "form",
+      "route": "/products/import/",
+      "job": "purchasing",
+      "service": "services.ProductImports",
+      "permission": "owner-admin",
+      "status": "blocked:no-typed-tool",
+      "tool": "",
+      "autonomy": "none",
+      "note": "Approves an uploaded product file; its products are added in the background."
+    },
+    {
+      "key": "POST /products/import/{}/undo",
+      "surface": "form",
+      "route": "/products/import/",
+      "job": "purchasing",
+      "service": "services.ProductImports",
+      "permission": "owner-admin",
+      "status": "blocked:destructive",
+      "tool": "",
+      "autonomy": "none",
+      "note": "Deletes an import's products that nobody has used or changed since."
     },
     {
       "key": "POST /products/import/commit",
@@ -674,7 +734,7 @@
       "status": "blocked:no-typed-tool",
       "tool": "",
       "autonomy": "none",
-      "note": "CSV import of products."
+      "note": "Product file import."
     },
     {
       "key": "POST /assistant/invoice-photo",
@@ -1884,6 +1944,18 @@
       "status": "blocked:no-typed-tool",
       "tool": "",
       "autonomy": "none"
+    },
+    {
+      "key": "POST /products/{}/sold-out",
+      "surface": "form",
+      "route": "/products/",
+      "job": "daily-reconciliation",
+      "service": "services.ProductService",
+      "permission": "owner-admin",
+      "status": "blocked:no-typed-tool",
+      "tool": "",
+      "autonomy": "none",
+      "note": "Takes a made-to-order dish off sale for now, or puts it back (#1158)."
     },
     {
       "key": "POST /products/{}/age",

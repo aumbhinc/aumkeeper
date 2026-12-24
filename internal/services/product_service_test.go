@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"math"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -92,6 +93,8 @@ func (f *fakeProductRepo) SetTiers(_ context.Context, _, _, packID int, tiers []
 	return nil
 }
 
+func (f *fakeProductRepo) SetSoldOut(context.Context, int, int, bool, domain.User) error { return nil }
+
 func (f *fakeProductRepo) AdjustStock(_ context.Context, _, _ int, change int, setTo *int, reason, note string, _ domain.User) (domain.StockMovement, error) {
 	if setTo != nil {
 		f.setTotals = append(f.setTotals, *setTo)
@@ -166,9 +169,22 @@ func (f *fakeProductRepo) Create(_ context.Context, p domain.Product, _ domain.U
 	if f.err != nil {
 		return domain.Product{}, f.err
 	}
+	if made, _ := f.ByRequestKeys(context.Background(), p.WorkspaceID, []string{p.RequestKey}); made[p.RequestKey] != 0 {
+		return *f.find(made[p.RequestKey]), nil
+	}
 	p.ID = len(f.created) + 1
 	f.created = append(f.created, p)
 	return p, nil
+}
+
+func (f *fakeProductRepo) ByRequestKeys(_ context.Context, ws int, keys []string) (map[string]int, error) {
+	out := map[string]int{}
+	for _, p := range f.created {
+		if p.RequestKey != "" && p.WorkspaceID == ws && slices.Contains(keys, p.RequestKey) {
+			out[p.RequestKey] = p.ID
+		}
+	}
+	return out, nil
 }
 
 func (f *fakeProductRepo) List(_ context.Context, ws int) ([]domain.Product, error) {

@@ -446,6 +446,7 @@ a.row:active{background:var(--fill)}
     <div class="card-head"><h2 id="first-sale">Record your first sale</h2></div>
     <p class="note">{{ $d.FirstSaleHint }}</p>
     <p><a class="btn primary" href="{{ $d.FirstSaleHref }}">{{ $d.FirstSaleLabel }}</a></p>
+    {{ if $d.MenuImport }}<p><a class="btn" href="/products/import#menu">Or photograph your menu</a></p>{{ end }}
   </section>
   {{ end }}
 

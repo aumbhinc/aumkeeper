@@ -390,7 +390,7 @@ func (h *GoOnlineHandler) goOnline(w http.ResponseWriter, r *http.Request, acct 
 		SKU: p.SKU, Name: view.Name, Brand: p.Brand, Description: view.Description,
 		Category: view.Category, Unit: p.Unit, Status: domain.ProductStatusActive,
 		Barcodes: p.Barcodes, Price: dollars, Cost: p.Cost, WholesalePrice: p.WholesalePrice,
-		ReorderLevel: p.ReorderLevel,
+		ReorderLevel: p.ReorderLevel, MadeToOrder: p.MadeToOrder,
 	}
 	edited, changes, err := services.PrepareEdit(p, edit)
 	if err != nil {
@@ -464,7 +464,7 @@ func (h *GoOnlineHandler) showLive(w http.ResponseWriter, r *http.Request, view 
 
 // firstSale picks where "Record your first sale" leads. It is nil once the
 // business has a sale. Same rule as the first-sale tour: an active product
-// with stock goes straight to New sale; if none has stock, the first active
+// with stock, or made to order, goes straight to New sale; if none has, the first active
 // product's stock form comes first.
 func (h *GoOnlineHandler) firstSale(ctx context.Context, ws int) *firstSaleAction {
 	var sold bool
@@ -477,9 +477,9 @@ func (h *GoOnlineHandler) firstSale(ctx context.Context, ws int) *firstSaleActio
 		FROM (SELECT 1) one
 		LEFT JOIN LATERAL (
 			SELECT id, name FROM products
-			WHERE workspace_id = $1 AND status = 'active'
+			WHERE workspace_id = $1 AND status = 'active' AND track_stock
 			  AND NOT EXISTS (SELECT 1 FROM products q
-			    WHERE q.workspace_id = $1 AND q.status = 'active' AND q.stock_quantity > 0)
+			    WHERE q.workspace_id = $1 AND q.status = 'active' AND CASE WHEN q.track_stock THEN q.stock_quantity > 0 ELSE NOT q.sold_out END)
 			ORDER BY id LIMIT 1
 		) p ON true
 	`, ws).Scan(&sold, &stockID, &stockName); err != nil {

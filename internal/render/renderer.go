@@ -100,6 +100,8 @@ type RenderData struct {
 	StaffBulk StaffBulkView
 	// ImportProducts is the spreadsheet product import (/products/import).
 	ImportProducts ImportProductsView
+	// ImportFile is one uploaded product file (/products/import/{id}).
+	ImportFile ImportFileView
 	// Margin is the free profit margin calculator.
 	Margin *MarginView
 	// PlanProfit is the free plan profitability calculator (#625).
@@ -312,6 +314,8 @@ type LedgerView struct {
 
 	// Add entry form.
 	Form              LedgerForm
+	SellsFood         bool // offer "Food bought"
+	AddFood           bool // the form is for food: it opens with only the amount to fill in
 	IncomeCategories  []string
 	ExpenseCategories []string
 
@@ -385,6 +389,9 @@ type ExecutiveView struct {
 	SalesTax           float64
 	GrossProfit        float64
 	GrossProfitKnown   bool
+	EstimatedFoodCost  float64
+	FoodBought         float64
+	Food               bool // show the two side by side
 	MissingSalesCosts  int64
 	MissingReturnCosts int64
 	// MissingCost names the products whose sales lack a cost, when gross
@@ -658,6 +665,7 @@ type DashboardView struct {
 	// yet (#398). It sends a product-less workspace through the product form
 	// and back to the sale.
 	FirstSaleShow                 bool
+	MenuImport                    bool // Aum can read a menu into the first products (#1103)
 	FirstSaleHref, FirstSaleLabel string
 	FirstSaleHint                 string
 
@@ -984,11 +992,12 @@ type OrderReceipt struct {
 }
 
 type ReceiptReturnItem struct {
-	ID        int
-	Name      string
-	Sold      int // quantity sold on the original sale
-	Returned  int // already returned in earlier reversals
-	Available int // still returnable
+	MadeToOrder bool // nothing goes back to stock
+	ID          int
+	Name        string
+	Sold        int // quantity sold on the original sale
+	Returned    int // already returned in earlier reversals
+	Available   int // still returnable
 }
 
 // ReturnLine is one item in a return being reviewed, before it is recorded.
@@ -1090,6 +1099,9 @@ type OrderOption struct {
 	// Products only: price and stock, for the form's running total.
 	Price float64
 	Stock int
+	// MadeToOrder products are sold without tracking stock (#1158); Stock
+	// then holds a large limit and the page says "Made to order".
+	MadeToOrder bool
 	// Name and Sub show the choice: a product's name and SKU, or a
 	// customer's name and company / email / phone. Search is the text the
 	// search box matches; Category and Thumb are for products.
@@ -1122,7 +1134,9 @@ type ProductFormData struct {
 	Cost                                                      string
 	StockQuantity                                             string
 	ReorderLevel                                              string
+	MadeToOrder                                               bool
 	Status                                                    string
+	RequestKey                                                string // the add form's one-time key
 }
 
 // ProductRow is the view model for one catalog entry.
@@ -1148,6 +1162,9 @@ type ProductRow struct {
 	HasMargin bool
 	// OutOfStock is set at zero stock (LowStock is set too when tracked).
 	OutOfStock bool
+	// MadeToOrder is set for a product sold without tracking stock (#1158).
+	MadeToOrder bool
+	SoldOut     bool // off sale for now
 	// MinAge is the product's age restriction, 0 when none (#1166).
 	MinAge int
 	// StockPercent fills the stock meter: 100 at three times the reorder
@@ -1876,7 +1893,10 @@ type ProductDetailView struct {
 	Reorder    int
 	LowStock   bool
 	OutOfStock bool
-	Reasons    []Choice
+	// MadeToOrder products are sold without tracking stock (#1158).
+	MadeToOrder bool
+	SoldOut     bool // off sale for now
+	Reasons     []Choice
 	// ReceiptKey is the receive form's one-time key; ReceivePacks are the
 	// pack sizes a delivery can be counted in. Receipt explains the
 	// delivery just recorded.

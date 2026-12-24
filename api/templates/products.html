@@ -43,6 +43,10 @@ button{font:inherit;color:inherit}
 h1{font-size:34px;line-height:1.1;font-weight:700;letter-spacing:.01em;margin:0}
 .head-actions{display:none;gap:10px}
 @media (min-width:768px){ .head{padding:28px 4px 18px} .head-actions{display:flex} }
+/* Phones hide the heading's actions, so the import gets its own row. */
+.btn.import-phone{width:100%;margin-bottom:12px}
+.empty .import-hint{margin-top:28px;margin-bottom:12px}
+@media (min-width:768px){ .btn.import-phone{display:none} }
 
 /* Buttons */
 .btn{display:inline-flex;align-items:center;justify-content:center;gap:8px;min-height:44px;padding:0 18px;border-radius:12px;border:0;font-weight:600;font-size:16px;cursor:pointer;transition:transform .12s var(--ease),background .15s}
@@ -244,9 +248,11 @@ dialog.sheet.closing::backdrop{animation:fade .22s ease reverse forwards}
     <div class="head-actions">
       {{ if .Account.CanManageCash }}<a class="btn plain" href="/products/counts">Count stock</a>{{ end }}
       {{ if .Account.CanManageCash }}<a class="btn plain" href="/pricing-checks">Pricing checks</a>{{ end }}
+      {{ if .Account.CanManageCash }}<a class="btn plain" href="/products/import">Import products</a>{{ end }}
       <a class="btn primary" href="/addproduct">Add product</a>
     </div>
   </div>
+  {{ if and .Products .Account.CanManageCash }}<a class="btn plain import-phone" href="/products/import">Import products</a>{{ end }}
 
   {{ if .Account.CanManageCash }}
   <section class="summary" aria-labelledby="online-store-title">
@@ -320,7 +326,7 @@ dialog.sheet.closing::backdrop{animation:fade .22s ease reverse forwards}
       data-family="{{ .Family }}" data-brand="{{ .Brand }}" data-packs="{{ .Packs }}"
       data-price="{{ .Price }}" data-price-text="{{ currency .Price }}" data-cost-text="{{ if and $.ProductsCanSeeCost .Cost }}{{ currency .Cost }}{{ end }}"
       data-margin="{{ if and $.ProductsCanSeeCost .HasMargin }}{{ .Margin }}{{ end }}" data-stock="{{ .StockQuantity }}" data-reorder="{{ .ReorderLevel }}"
-      data-low="{{ if .LowStock }}1{{ end }}" data-out="{{ if .OutOfStock }}1{{ end }}"
+      data-made="{{ if .MadeToOrder }}1{{ end }}" data-low="{{ if .LowStock }}1{{ end }}" data-out="{{ if .OutOfStock }}1{{ end }}"
       data-img="{{ .ImageURL }}" data-initial="{{ .Initial }}"
       data-search="{{ .Name }} {{ .SKU }} {{ .Category }} {{ .Brand }} {{ .Codes }} {{ .Family }} {{ .Variant }} {{ .Specifications }}">
       <span class="pic">{{ if .ThumbURL }}<img src="{{ .ThumbURL }}" alt="" loading="lazy" decoding="async">{{ else }}<span class="ph" aria-hidden="true">{{ .Initial }}</span>{{ end }}</span>
@@ -331,7 +337,9 @@ dialog.sheet.closing::backdrop{animation:fade .22s ease reverse forwards}
       <span class="trail">
         <span class="trail-text">
           <span class="price">{{ currency .Price }}</span>
-          {{ if .OutOfStock }}<span class="stock out">Out of stock</span>
+          {{ if .SoldOut }}<span class="stock out">Sold out for now</span>
+          {{ else if .MadeToOrder }}<span class="stock">Made to order</span>
+          {{ else if .OutOfStock }}<span class="stock out">Out of stock</span>
           {{ else if .LowStock }}<span class="stock low">{{ .StockQuantity }} left<span class="restock-only"> · reorder at {{ .ReorderLevel }}</span></span>
           {{ else }}<span class="stock">{{ .StockQuantity }} in stock</span>{{ end }}
         </span>
@@ -359,6 +367,10 @@ dialog.sheet.closing::backdrop{animation:fade .22s ease reverse forwards}
     <h2>No products yet</h2>
     <p>Add your first product to track stock, set prices and start selling.</p>
     <a class="btn primary" href="/addproduct">Add product</a>
+    {{ if .Account.CanManageCash }}
+    <p class="import-hint">Already have a product list? Bring it in from a spreadsheet, or from a Shopify or Square export file.</p>
+    <a class="btn plain" href="/products/import">Import products</a>
+    {{ end }}
     {{ end }}
   </div>
   {{ end }}
@@ -567,8 +579,8 @@ dialog.sheet.closing::backdrop{animation:fade .22s ease reverse forwards}
       function badge(cls, text) { var b = document.createElement("span"); b.className = "badge " + cls; b.textContent = text; badges.appendChild(b); }
       if (d.status !== "active") badge("inactive", d.statusLabel || d.status);
       if (d.out) badge("out", "Out of stock"); else if (d.low) badge("low", "Low stock");
-      setText("s-stock", d.stock);
-      row("s-reorder-row", d.reorder > 0); setText("s-reorder", d.reorder);
+      setText("s-stock", d.made ? "Made to order" : d.stock);
+      row("s-reorder-row", d.reorder > 0 && !d.made); setText("s-reorder", d.reorder);
       row("s-cost-row", !!d.costText); setText("s-cost", d.costText);
       row("s-margin-row", d.margin !== ""); setText("s-margin", d.margin + "%");
       setText("s-sku", d.sku);

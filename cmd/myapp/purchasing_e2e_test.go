@@ -233,6 +233,20 @@ func TestPurchasingEndToEnd(t *testing.T) {
 	if stock() != 8 {
 		t.Fatalf("an over-receipt changed stock to %d", stock())
 	}
+	// A product switched to made to order can't be received: the page says
+	// why, and nothing is saved (#1158).
+	if _, err := pool.Exec(ctx, `UPDATE products SET track_stock = FALSE WHERE id = $1`, p.ID); err != nil {
+		t.Fatal(err)
+	}
+	if rec := owner.do(http.MethodPost, orderPath, url.Values{"action": {"receive"}, "token": {formToken(owner.page(orderPath))}, "recv-" + fmt.Sprint(lineID): {"1"}}); rec.Code != http.StatusConflict || !strings.Contains(rec.Body.String(), "is now made to order") {
+		t.Fatalf("receiving a made-to-order product: status %d, want 409 with the reason", rec.Code)
+	}
+	if stock() != 8 {
+		t.Fatalf("a refused delivery changed stock to %d", stock())
+	}
+	if _, err := pool.Exec(ctx, `UPDATE products SET track_stock = TRUE WHERE id = $1`, p.ID); err != nil {
+		t.Fatal(err)
+	}
 	agree("after six")
 	if body := owner.page(orderPath); !strings.Contains(body, "Partly received") {
 		t.Fatal("order is not shown as partly received")

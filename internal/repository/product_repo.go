@@ -15,8 +15,14 @@ import (
 type ProductRepository interface {
 	// Create stores a new product with its barcodes and records its
 	// starting stock and its creation in the history. *ErrCodeTaken (or
-	// ErrDuplicate) when its SKU or a barcode is already used.
+	// ErrDuplicate) when its SKU or a barcode is already used. When
+	// product.RequestKey already added a product in the workspace, that
+	// product is returned as it is now and nothing is added.
 	Create(ctx context.Context, product domain.Product, by domain.User) (domain.Product, error)
+
+	// ByRequestKeys maps each of the keys that already added a product in
+	// the workspace to that product's ID.
+	ByRequestKeys(ctx context.Context, workspaceID int, keys []string) (map[string]int, error)
 
 	// List returns a workspace's products ordered by name, with barcodes,
 	// packs and price tiers.
@@ -24,6 +30,10 @@ type ProductRepository interface {
 
 	// Get returns one product with its barcodes, packs and tiers.
 	Get(ctx context.Context, workspaceID, id int) (domain.Product, error)
+
+	// SetSoldOut takes a made-to-order product off sale for now, or puts it
+	// back. ErrNotFound when it isn't a made-to-order product of the workspace.
+	SetSoldOut(ctx context.Context, workspaceID, id int, soldOut bool, by domain.User) error
 
 	// Lookup says what a SKU or barcode means in the workspace.
 	Lookup(ctx context.Context, workspaceID int, code string) (CodeOwner, bool, error)
@@ -87,17 +97,74 @@ func NewProductRepository(r *Repositories) ProductRepository {
 // productColumns and productDest read a product row (joined to its
 // picture as i).
 const productColumns = `p.id, p.workspace_id, p.sku, p.name, p.brand, p.description, p.category,
-	p.unit, p.price::float8, p.wholesale_price::float8, p.cost::float8, p.stock_quantity, p.reorder_level,
+	p.unit, p.price::float8, p.wholesale_price::float8, p.cost::float8, p.stock_quantity, p.reorder_level, NOT p.track_stock, p.sold_out AND NOT p.track_stock,
 	p.status, i.updated_at, p.created_at, p.updated_at,
     COALESCE(f.name,''), p.variant, p.manufacturer, p.part_number, p.attributes`
 
 func productDest(p *domain.Product) []any {
 	return []any{&p.ID, &p.WorkspaceID, &p.SKU, &p.Name, &p.Brand, &p.Description, &p.Category,
-		&p.Unit, &p.Price, &p.WholesalePrice, &p.Cost, &p.StockQuantity, &p.ReorderLevel,
+		&p.Unit, &p.Price, &p.WholesalePrice, &p.Cost, &p.StockQuantity, &p.ReorderLevel, &p.MadeToOrder, &p.SoldOut,
 		&p.Status, &p.ImageUpdatedAt, &p.CreatedAt, &p.UpdatedAt, &p.Family, &p.Variant, &p.Manufacturer, &p.PartNumber, &p.Attributes}
 }
 
 func (r *productRepository) Create(ctx context.Context, p domain.Product, by domain.User) (domain.Product, error) {
+	if p.RequestKey == "" {
+		return r.create(ctx, p, by)
+	}
+	// Look first: a repeat must still find its product after an edit, and
+	// must not be told that its own SKU or barcode is taken.
+	if prior, err := r.byRequestKey(ctx, p); !errors.Is(err, ErrNotFound) {
+		return prior, err
+	}
+	created, err := r.create(ctx, p, by)
+	if err != nil {
+		// A second submit running at the same time waits on a unique index
+		// (its key, SKU, barcode or variant) and is refused once the first
+		// one commits: return the first one's product.
+		if prior, lookupErr := r.byRequestKey(ctx, p); lookupErr == nil {
+			return prior, nil
+		}
+	}
+	return created, err
+}
+
+// byRequestKey returns the product that p's key already added in its
+// workspace, or ErrNotFound.
+func (r *productRepository) byRequestKey(ctx context.Context, p domain.Product) (domain.Product, error) {
+	made, err := r.ByRequestKeys(ctx, p.WorkspaceID, []string{p.RequestKey})
+	if err != nil {
+		return domain.Product{}, err
+	}
+	id, ok := made[p.RequestKey]
+	if !ok {
+		return domain.Product{}, ErrNotFound
+	}
+	return r.Get(ctx, p.WorkspaceID, id)
+}
+
+func (r *productRepository) ByRequestKeys(ctx context.Context, workspaceID int, keys []string) (map[string]int, error) {
+	rows, err := r.repos.DB.Query(ctx,
+		`SELECT request_key, id FROM products WHERE workspace_id = $1 AND request_key = ANY($2)`, workspaceID, keys)
+	if err != nil {
+		return nil, fmt.Errorf("read product keys: %w", err)
+	}
+	defer rows.Close()
+	out := map[string]int{}
+	for rows.Next() {
+		var key string
+		var id int
+		if err := rows.Scan(&key, &id); err != nil {
+			return nil, fmt.Errorf("scan product key: %w", err)
+		}
+		out[key] = id
+	}
+	if err := rows.Err(); err != nil {
+		return nil, fmt.Errorf("read product keys: %w", err)
+	}
+	return out, nil
+}
+
+func (r *productRepository) create(ctx context.Context, p domain.Product, by domain.User) (domain.Product, error) {
 	tx, err := r.repos.DB.Begin(ctx)
 	if err != nil {
 		return domain.Product{}, fmt.Errorf("begin: %w", err)
@@ -111,14 +178,17 @@ func (r *productRepository) Create(ctx context.Context, p domain.Product, by dom
 	if err != nil {
 		return domain.Product{}, err
 	}
+	if p.MadeToOrder {
+		p.StockQuantity = 0 // nothing is counted, so there is no opening stock (#1158)
+	}
 	// Stock starts at 0 and the starting amount is recorded as a movement.
 	err = tx.QueryRow(ctx, `
 		INSERT INTO products (workspace_id, sku, name, brand, description, category, unit,
-		                      price, wholesale_price, cost, stock_quantity, reorder_level, status,family_id,variant,manufacturer,part_number,attributes)
-		VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,0,$11,$12,NULLIF($13::bigint,0),$14,$15,$16,$17)
+		                      price, wholesale_price, cost, stock_quantity, reorder_level, status,family_id,variant,manufacturer,part_number,attributes,request_key,track_stock)
+		VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,0,$11,$12,NULLIF($13::bigint,0),$14,$15,$16,$17,NULLIF($18,''),NOT $19::boolean)
 		RETURNING id, created_at`,
 		p.WorkspaceID, p.SKU, p.Name, p.Brand, p.Description, p.Category, p.Unit,
-		p.Price, p.WholesalePrice, p.Cost, p.ReorderLevel, p.Status, familyID, p.Variant, p.Manufacturer, p.PartNumber, p.Attributes,
+		p.Price, p.WholesalePrice, p.Cost, p.ReorderLevel, p.Status, familyID, p.Variant, p.Manufacturer, p.PartNumber, p.Attributes, p.RequestKey, p.MadeToOrder,
 	).Scan(&p.ID, &p.CreatedAt)
 	if err != nil {
 		var pgErr *pgconn.PgError

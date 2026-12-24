@@ -115,7 +115,7 @@ func seedCatalogSources(t *testing.T, ctx context.Context, pool *pgxpool.Pool, a
 			t.Fatal(err)
 		}
 		rec := c.do(http.MethodPost, "/products/import/commit", url.Values{"csv": {"name,sku,price,opening stock,unit\r\n" + rows}})
-		if rec.Code != http.StatusOK {
+		if rec.Code != http.StatusSeeOther {
 			t.Fatalf("import commit: status %d", rec.Code)
 		}
 		if err := pool.QueryRow(ctx, `SELECT count(*) FROM products WHERE workspace_id = $1`, ws).Scan(&after); err != nil {

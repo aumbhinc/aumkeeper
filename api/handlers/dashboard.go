@@ -128,6 +128,9 @@ func (h *DashboardHandler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 	data.Dashboard.Assistant = h.Assistant && signedIn && !acct.IsStore()
+	// A menu is a kitchen's quickest first products (#1103).
+	data.Dashboard.MenuImport = data.Dashboard.Assistant && data.Dashboard.CanManage && acct.AllowsAum() &&
+		strings.HasPrefix(data.Dashboard.FirstSaleHref, "/addproduct")
 	h.Renderer.OK(w, "dashboard", data)
 }
 
@@ -196,12 +199,12 @@ const firstSaleLabel = "Record your first sale"
 
 // menuFirstSteps puts a restaurant's first-sale card and tour in menu
 // words (#1296). Links and progress stay as they are; only the words change.
-// Stock is still counted for every item until made-to-order lands (#1158),
-// so the hint asks how many can be made today.
+// Stock is counted unless the item is marked made to order (#1158), so the
+// hint asks how many can be made today and names the other choice.
 func menuFirstSteps(v *render.DashboardView) {
 	const (
 		addLabel = "Add your first menu item"
-		addHint  = "Add one dish you serve, with its price and how many you can make today."
+		addHint  = "Add one dish you serve, with its price and how many you can make today, or tick Made to order."
 		sellHint = "Pick the dish and place the order, just like at the counter."
 	)
 	switch v.FirstSaleLabel {
@@ -384,6 +387,9 @@ func fillMoney(v *render.DashboardView, o services.Overview) {
 		if cents, ok := o.Profit.GrossProfit(); ok {
 			v.GrossProfit = money.Format(float64(cents) / 100)
 			v.ProfitNote = fmt.Sprintf("%d of %d fulfilled orders have captured costs; before operating expenses.", o.Profit.TotalOrders, o.Profit.TotalOrders)
+			if e := o.Profit.EstimatedCostCents; e != 0 {
+				v.ProfitNote += fmt.Sprintf(" Includes %s of food cost you estimated, not what you paid.", render.USD(float64(e)/100))
+			}
 		} else if o.Profit.MissingReversals > 0 {
 			v.ProfitNote = fmt.Sprintf("Historical costs are missing from %d sales and %d reversals. Profit cannot be calculated.", o.Profit.MissingOrders, o.Profit.MissingReversals)
 		} else {

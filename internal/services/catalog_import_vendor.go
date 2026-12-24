@@ -382,6 +382,12 @@ func squareStock(rec []string, cols []int) string {
 		if v == "" {
 			continue
 		}
+		if dotGrouped.MatchString(v) {
+			if len(cols) == 1 {
+				return v
+			}
+			return v + " (unclear)" // can't be added up
+		}
 		n, ok := wholeQuantity(v)
 		if !ok {
 			return v
@@ -407,6 +413,9 @@ func squareStock(rec []string, cols []int) string {
 
 // vendorStock turns "12.00" into "12"; anything else is passed on.
 func vendorStock(v string) string {
+	if dotGrouped.MatchString(v) {
+		return v // 1 or 1000: decided later over the whole file, or refused
+	}
 	if n, ok := wholeQuantity(v); ok {
 		return strconv.Itoa(n)
 	}
@@ -418,7 +427,7 @@ func vendorStock(v string) string {
 // add up numbers large enough to overflow (#1285); the caller passes the
 // original text on and the row shows the usual opening stock error.
 func wholeQuantity(v string) (int, bool) {
-	v = strings.ReplaceAll(strings.TrimSpace(v), ",", "")
+	v = ungroup(strings.TrimSpace(v))
 	if n, err := strconv.Atoi(v); err == nil {
 		if n > MaxImportStock || n < -MaxImportStock {
 			return 0, false
@@ -426,7 +435,7 @@ func wholeQuantity(v string) (int, bool) {
 		return n, true
 	}
 	f, err := strconv.ParseFloat(v, 64)
-	if err != nil || f != math.Trunc(f) || math.Abs(f) > MaxImportStock {
+	if err != nil || strings.ContainsAny(v, "eExX") || f != math.Trunc(f) || math.Abs(f) > MaxImportStock {
 		return 0, false
 	}
 	return int(f), true

@@ -1,0 +1,336 @@
+package handlers
+
+import (
+	"encoding/csv"
+	"errors"
+	"fmt"
+	"log"
+	"mime"
+	"net/http"
+	"path/filepath"
+	"regexp"
+	"strconv"
+	"strings"
+
+	"aumkeeper/internal/domain"
+	"aumkeeper/internal/render"
+	"aumkeeper/internal/repository"
+	"aumkeeper/internal/services"
+)
+
+// Product files (#627): /products/import takes an upload, and
+// /products/import/{id} is that file from the owner's check to the result.
+
+var importPath = regexp.MustCompile(`^/products/import/([1-9][0-9]{0,17})(?:/(columns|start|undo|menu|rows\.csv))?$`)
+
+const (
+	importShown    = 10  // products listed on the check
+	importProblems = 100 // rows listed that won't be or weren't added
+)
+
+func (h *ImportProductsHandler) refuse(w http.ResponseWriter, r *http.Request, status int, problem string) {
+	h.show(w, status, render.ImportProductsView{Stage: "form", Menu: importsMenu(r), Problem: problem, Recent: h.recent(r)})
+}
+
+func (h *ImportProductsHandler) upload(w http.ResponseWriter, r *http.Request) {
+	const tooLarge = "That file is larger than 10 MB. Split it into smaller files, or remove pictures and columns you don't need."
+	r.Body = http.MaxBytesReader(w, r.Body, services.MaxUploadBytes+64<<10)
+	if err := r.ParseMultipartForm(1 << 20); err != nil {
+		var over *http.MaxBytesError
+		if errors.As(err, &over) {
+			h.refuse(w, r, http.StatusRequestEntityTooLarge, tooLarge)
+			return
+		}
+		h.refuse(w, r, http.StatusBadRequest, "Choose an Excel or CSV file to upload.")
+		return
+	}
+	defer r.MultipartForm.RemoveAll()
+	f, head, err := r.FormFile("file")
+	if err != nil {
+		h.refuse(w, r, http.StatusBadRequest, "Choose an Excel or CSV file to upload.")
+		return
+	}
+	defer f.Close()
+	id, err := h.Imports.Upload(r.Context(), workspaceID(r), actor(r), filepath.Base(head.Filename), f)
+	switch {
+	case errors.Is(err, services.ErrImportFile):
+		h.refuse(w, r, http.StatusBadRequest, importProblem(err))
+	case err != nil:
+		log.Printf("❌ product import upload: %v", err)
+		h.refuse(w, r, http.StatusServiceUnavailable, "The file could not be saved just now. Nothing was added. Upload it again in a moment.")
+	default:
+		http.Redirect(w, r, importURL(id), http.StatusSeeOther)
+	}
+}
+
+func importURL(id int64) string { return fmt.Sprintf("/products/import/%d", id) }
+
+// importProblem is a file error in the owner's words: a sentence.
+func importProblem(err error) string {
+	msg := strings.TrimPrefix(err.Error(), services.ErrImportFile.Error()+": ")
+	if msg != "" {
+		msg = "This file can't be used: " + strings.TrimSuffix(msg, ".") + "."
+	}
+	return msg
+}
+
+func (h *ImportProductsHandler) recent(r *http.Request) []render.ImportFileRow {
+	if h.Imports == nil {
+		return nil
+	}
+	list, err := h.Imports.Recent(r.Context(), workspaceID(r))
+	if err != nil {
+		log.Printf("❌ product import list: %v", err)
+		return nil
+	}
+	var out []render.ImportFileRow
+	for _, i := range list {
+		row := render.ImportFileRow{ID: i.ID, Name: importName(i), When: i.CreatedAt.Format("Jan 2, 2006"), By: i.User.Email}
+		switch i.Status {
+		case domain.ImportDraft:
+			row.Status = "Not added yet"
+		case domain.ImportReading:
+			row.Status = "Reading the menu"
+		case domain.ImportUnread:
+			row.Status = "Couldn't be read"
+		case domain.ImportDone:
+			row.Status, row.Result = "Finished", fmt.Sprintf("%d added, %d skipped, %d not added", i.Created, i.Skipped, i.Failed)
+		case domain.ImportFailed:
+			row.Status, row.Result = "Stopped partway", fmt.Sprintf("%d of %d rows done", i.Processed(), i.Total)
+		case domain.ImportUndone:
+			row.Status, row.Result = "Undone", fmt.Sprintf("%d removed", i.Removed)
+		default:
+			row.Status = "In progress"
+		}
+		out = append(out, row)
+	}
+	return out
+}
+
+func importName(i domain.ProductImport) string {
+	if i.FileName == "" || i.FileName == "." {
+		return "Product file"
+	}
+	return i.FileName
+}
+
+// file serves /products/import/{id} and its actions.
+func (h *ImportProductsHandler) file(w http.ResponseWriter, r *http.Request) {
+	m := importPath.FindStringSubmatch(r.URL.Path)
+	id, _ := strconv.ParseInt(m[1], 10, 64)
+	action := m[2]
+	read := action == "" || action == "rows.csv"
+	if read && r.Method != http.MethodGet && r.Method != http.MethodHead || !read && r.Method != http.MethodPost {
+		http.Error(w, http.StatusText(http.StatusMethodNotAllowed), http.StatusMethodNotAllowed)
+		return
+	}
+	i, err := h.Imports.Get(r.Context(), workspaceID(r), id)
+	if errors.Is(err, repository.ErrNotFound) {
+		http.NotFound(w, r)
+		return
+	}
+	if err != nil {
+		h.unavailable(w, err)
+		return
+	}
+	switch action {
+	case "":
+		h.showFile(w, r, i, http.StatusOK, "")
+	case "rows.csv":
+		h.rowsCSV(w, r, i)
+	case "menu":
+		h.saveMenu(w, r, i)
+	case "columns":
+		if i.Kind == domain.ImportKindMenu { // its columns are ours
+			http.Redirect(w, r, importURL(i.ID), http.StatusSeeOther)
+			return
+		}
+		m := services.ImportMapping{Custom: true, NoHeader: r.PostFormValue("noHeader") == "1", Columns: map[string]int{}}
+		for _, f := range services.ImportFields {
+			if c, err := strconv.Atoi(r.PostFormValue(f.Key)); err == nil && c >= 0 {
+				m.Columns[f.Key] = c
+			}
+		}
+		h.after(w, r, i, h.Imports.SetColumns(r.Context(), i.WorkspaceID, i.ID, m))
+	case "start":
+		revision, _ := strconv.Atoi(r.PostFormValue("revision"))
+		h.after(w, r, i, h.Imports.Start(r.Context(), i.WorkspaceID, i.ID, revision))
+	case "undo":
+		h.after(w, r, i, h.Imports.Undo(r.Context(), i.WorkspaceID, i.ID))
+	}
+}
+
+// after goes back to the import's page once an action is saved. A second tap
+// finds the import already moved on, and lands on the same page.
+func (h *ImportProductsHandler) after(w http.ResponseWriter, r *http.Request, i domain.ProductImport, err error) {
+	switch {
+	case errors.Is(err, repository.ErrImportBusy):
+		h.showFile(w, r, i, http.StatusConflict, "Another import is still being worked on. Wait until it finishes, then try again.")
+	case err != nil && !errors.Is(err, repository.ErrImportChanged):
+		h.unavailable(w, err)
+	default:
+		http.Redirect(w, r, importURL(i.ID), http.StatusSeeOther)
+	}
+}
+
+func (h *ImportProductsHandler) unavailable(w http.ResponseWriter, err error) {
+	log.Printf("❌ product import: %v", err)
+	http.Error(w, "The import can't be shown right now. Nothing was lost. Try again in a moment.", http.StatusServiceUnavailable)
+}
+
+func (h *ImportProductsHandler) showFile(w http.ResponseWriter, r *http.Request, i domain.ProductImport, status int, problem string) {
+	v := render.ImportFileView{
+		ID: i.ID, Name: importName(i), Status: i.Status, Revision: i.Revision, Problem: problem,
+		Total: i.Total, Processed: i.Processed(), Created: i.Created, Skipped: i.Skipped, Failed: i.Failed,
+		Removed: i.Removed, Kept: i.Created - i.Removed, IsMenu: i.Kind == domain.ImportKindMenu,
+	}
+	if i.Note != "" {
+		v.ReadNotes = strings.Split(i.Note, "\n")
+	}
+	if i.Total > 0 {
+		v.Percent = min(100, 100*v.Processed/i.Total)
+	}
+	switch i.Status {
+	case domain.ImportDraft:
+		review, err := h.Imports.Review(r.Context(), i)
+		if errors.Is(err, services.ErrImportFile) {
+			h.refuse(w, r, http.StatusBadRequest, importProblem(err))
+			return
+		}
+		if err != nil {
+			h.unavailable(w, err)
+			return
+		}
+		fillReview(&v, review)
+	case domain.ImportDone, domain.ImportFailed:
+		rows, err := h.Imports.Problems(r.Context(), i.WorkspaceID, i.ID, importProblems)
+		if err != nil {
+			h.unavailable(w, err)
+			return
+		}
+		v.MoreNotAdd = i.Skipped + i.Failed
+		if v.IsMenu {
+			if v.ForSale, err = h.Imports.ForSale(r.Context(), i.WorkspaceID, i.ID); err != nil {
+				h.unavailable(w, err)
+				return
+			}
+			v.Drafts = max(0, i.Created-i.Removed-v.ForSale)
+		}
+		for _, x := range rows {
+			v.NotAdding = append(v.NotAdding, render.ImportProductsRow{Line: x.Line, Name: x.Name, SKU: x.SKU, Reason: x.Reason})
+		}
+	}
+	data := &render.RenderData{Title: "Import products • AumKeeper", Page: "importproducts", ImportFile: v}
+	if acct, ok := AccountFrom(r.Context()); ok {
+		data.Account = accountBar(acct)
+	}
+	h.Renderer.RenderStatus(w, status, "importfile", data)
+}
+
+func fillReview(v *render.ImportFileView, review services.ImportReview) {
+	for _, l := range review.Menu {
+		v.Confirmed = v.Confirmed || l.Confirmed // one tick is for all of them
+		if l.Outcome == services.ImportCreate {
+			if l.Price == "" {
+				v.Unpriced++
+			} else {
+				v.Priced++
+			}
+		}
+		row := render.ImportMenuRow{Index: l.Index, Name: l.Name, Variant: l.Variant, Price: l.Price, Description: l.Description, Read: l.Read, Reason: l.Reason, Skip: l.Outcome == services.ImportSkip}
+		if n := len(v.MenuGroups); n == 0 || v.MenuGroups[n-1].Category != l.Category {
+			v.MenuGroups = append(v.MenuGroups, render.ImportMenuGroup{Category: l.Category})
+		}
+		g := &v.MenuGroups[len(v.MenuGroups)-1]
+		g.Rows = append(g.Rows, row)
+	}
+	v.Source, v.NeedsName, v.NoHeader = review.Source, review.NeedsName, review.Mapping.NoHeader
+	// These come from the file, so they can be of any number and length.
+	for n, name := range review.Ignored {
+		if n == 40 {
+			v.Ignored = append(v.Ignored, fmt.Sprintf("and %d more", len(review.Ignored)-n))
+			break
+		}
+		v.Ignored = append(v.Ignored, short(name, 60))
+	}
+	v.Sheet = short(review.Sheet, 40)
+	if len(review.OtherSheets) > 0 {
+		for _, n := range review.OtherSheets[:min(len(review.OtherSheets), 20)] {
+			v.OtherSheets = append(v.OtherSheets, short(n, 40))
+		}
+	}
+	v.IgnoredCount = len(review.Ignored)
+	for _, n := range review.Notes {
+		v.Notes = append(v.Notes, short(n, 400))
+	}
+	v.Create, v.Skip, v.Errors, v.Units, v.Value = review.Create, review.Skip, review.Errors, review.Units, review.Value
+	var columns []render.ImportColumnChoice
+	for _, c := range review.Columns {
+		columns = append(columns, render.ImportColumnChoice{Index: c.Index, Name: c.Name})
+	}
+	for _, f := range services.ImportFields {
+		choice := render.ImportFieldChoice{Key: f.Key, Label: f.Label, Chosen: -1, Columns: columns}
+		if c, ok := review.Mapping.Columns[f.Key]; ok && c < len(review.Columns) {
+			choice.Chosen = c
+			choice.Sample = strings.Join(review.Columns[c].Samples, ", ")
+		}
+		if f.More {
+			v.MoreFields = append(v.MoreFields, choice)
+		} else {
+			v.Fields = append(v.Fields, choice)
+		}
+	}
+	// Rows to fix come before rows that are already in the catalog.
+	var skipped []render.ImportProductsRow
+	for _, x := range review.Rows {
+		row := render.ImportProductsRow{Line: x.Line, Name: x.Name, SKU: x.SKU, Reason: x.Reason}
+		switch x.Outcome {
+		case services.ImportCreate:
+			if len(v.Adding) < importShown {
+				p := x.Product()
+				row.Barcode, row.Price, row.Cost, row.Stock = strings.Join(p.Barcodes, ", "), p.Price, p.Cost, p.StockQuantity
+				v.Adding = append(v.Adding, row)
+			}
+		case services.ImportError:
+			if len(v.NotAdding) < importProblems {
+				v.NotAdding = append(v.NotAdding, row)
+			}
+		default:
+			if len(skipped) < importProblems {
+				skipped = append(skipped, row)
+			}
+		}
+	}
+	v.NotAdding = append(v.NotAdding, skipped[:min(len(skipped), importProblems-len(v.NotAdding))]...)
+	v.MoreAdding = v.Create - len(v.Adding)
+	v.MoreNotAdd = v.Skip + v.Errors - len(v.NotAdding)
+}
+
+// short cuts s to n characters.
+func short(s string, n int) string {
+	if r := []rune(s[:min(len(s), 4*n+4)]); len(r) > n {
+		return string(r[:n]) + "…"
+	}
+	return s
+}
+
+// rowsCSV downloads the rows that weren't added, with the reasons.
+func (h *ImportProductsHandler) rowsCSV(w http.ResponseWriter, r *http.Request, i domain.ProductImport) {
+	rows, err := h.Imports.Problems(r.Context(), i.WorkspaceID, i.ID, services.MaxUploadRows)
+	if err != nil {
+		h.unavailable(w, err)
+		return
+	}
+	w.Header().Set("Content-Type", "text/csv; charset=utf-8")
+	w.Header().Set("Content-Disposition", mime.FormatMediaType("attachment", map[string]string{"filename": "rows-not-added.csv"}))
+	out := csv.NewWriter(w)
+	out.Write([]string{"row in your file", "name", "sku", "result", "reason"})
+	for _, x := range rows {
+		result := "not added"
+		if x.Outcome == domain.ImportRowSkipped {
+			result = "skipped"
+		}
+		out.Write([]string{strconv.Itoa(x.Line), csvSafe(x.Name), csvSafe(x.SKU), result, csvSafe(x.Reason)})
+	}
+	out.Flush()
+}

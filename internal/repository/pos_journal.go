@@ -67,9 +67,16 @@ func posTender(accounts map[string]int64, method string, cents int64) accounting
 
 // postSale posts order orderID's sale journal inside the sale's own
 // transaction (#577), from what was just stored: net and tax from the
-// order, known cost from its items' cost snapshots, tenders from its
+// order, known cost from the cost snapshots of the items that left stock,
+// tenders from its
 // invoice's payments, and anything unpaid as a receivable. The source key
 // is the one sale reversals look for, so a refund reverses this journal.
+//
+// A made-to-order dish posts no cost (founder decision on #1161, 23 Dec
+// 2026). Its cost is the owner's estimate and nothing left Inventory.
+// Reports use the estimate (readProfit). What the owner really pays for food
+// is a Ledger expense (domain.FoodCategory, #1417), a cash record that posts
+// no journal either: how food reaches these books needs an accountant first.
 func postSale(ctx context.Context, tx pgx.Tx, workspaceID, orderID int, day time.Time, actorID int) error {
 	var net, tax int64
 	var invoiceID int
@@ -82,7 +89,7 @@ func postSale(ctx context.Context, tx pgx.Tx, workspaceID, orderID int, day time
 	var cost int64
 	if err := tx.QueryRow(ctx, `
 		SELECT COALESCE(SUM((unit_cost_snapshot * 100)::bigint * quantity * pack_units), 0)::bigint
-		FROM order_items WHERE order_id = $1 AND unit_cost_snapshot IS NOT NULL`, orderID).Scan(&cost); err != nil {
+		FROM order_items WHERE order_id = $1 AND unit_cost_snapshot IS NOT NULL AND stock_tracked`, orderID).Scan(&cost); err != nil {
 		return fmt.Errorf("sale journal: cost: %w", err)
 	}
 	if net+tax+cost == 0 {

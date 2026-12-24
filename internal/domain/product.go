@@ -75,6 +75,14 @@ type Product struct {
 	// Inventory
 	StockQuantity int
 	ReorderLevel  int
+	// MadeToOrder products (a dish cooked when it is ordered) are sold
+	// without tracking stock: no stock check, no deduction, no restore,
+	// no valuation and no reorder alert. It is the inverse of the
+	// products.track_stock column so the zero value stays "tracked".
+	MadeToOrder bool
+	// SoldOut takes a made-to-order product off sale for now. It means
+	// nothing for a tracked product, whose stock says it.
+	SoldOut bool
 
 	Status string
 
@@ -82,15 +90,36 @@ type Product struct {
 	// it has none. It also versions the image URL so browsers can cache it.
 	ImageUpdatedAt *time.Time
 
+	// RequestKey is the one-time key of the form or import row that adds
+	// the product; "" means none (no repeat check). Only used when creating.
+	RequestKey string
+
 	// System timestamps
 	CreatedAt time.Time
 	UpdatedAt time.Time
 }
 
+// SellableStock is how many single units can be sold: the stock on hand,
+// or effectively no limit for a made-to-order product (#1158) that isn't
+// marked sold out.
+func (p Product) SellableStock() int {
+	if p.MadeToOrder {
+		if p.SoldOut {
+			return 0
+		}
+		return MadeToOrderStock
+	}
+	return p.StockQuantity
+}
+
+// MadeToOrderStock stands in for "no limit" wherever a sale page or
+// check compares quantities with stock.
+const MadeToOrderStock = 1_000_000
+
 // NeedsReorder reports whether stock has fallen to or below the reorder level.
 // A reorder level of 0 means reordering is not tracked for this product.
 func (p Product) NeedsReorder() bool {
-	return p.ReorderLevel > 0 && p.StockQuantity <= p.ReorderLevel
+	return !p.MadeToOrder && p.ReorderLevel > 0 && p.StockQuantity <= p.ReorderLevel
 }
 
 // OnReorderList reports whether the product is on the reorder list: it is
@@ -100,7 +129,7 @@ func (p Product) NeedsReorder() bool {
 // reorder level (stock not tracked against a level) is listed only when it
 // is out of stock.
 func (p Product) OnReorderList() bool {
-	return p.Status == ProductStatusActive && (p.NeedsReorder() || p.StockQuantity <= 0)
+	return p.Status == ProductStatusActive && !p.MadeToOrder && (p.NeedsReorder() || p.StockQuantity <= 0)
 }
 
 // ProductImage is a product's picture.

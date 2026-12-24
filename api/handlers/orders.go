@@ -420,7 +420,7 @@ func (h *OrdersHandler) receiptWithReversal(w http.ResponseWriter, r *http.Reque
 		o.InvoiceID != 0 && domain.Cents(rc.Paid) == domain.Cents(o.Total) {
 		for _, item := range o.Items {
 			if remaining := item.Quantity - item.Reversed; remaining > 0 {
-				rc.ReturnItems = append(rc.ReturnItems, render.ReceiptReturnItem{ID: item.ID, Name: item.Name, Sold: item.Quantity, Returned: item.Reversed, Available: remaining})
+				rc.ReturnItems = append(rc.ReturnItems, render.ReceiptReturnItem{ID: item.ID, Name: item.Name, Sold: item.Quantity, Returned: item.Reversed, Available: remaining, MadeToOrder: item.MadeToOrder})
 			}
 		}
 		if len(rc.ReturnItems) != 0 {
@@ -792,7 +792,7 @@ func (h *OrdersHandler) renderFormWithNotes(w http.ResponseWriter, r *http.Reque
 				displayName += " · " + p.Variant
 			}
 			view.Products = append(view.Products, render.OrderOption{
-				ID: p.ID, Label: displayName + " (" + p.SKU + ")", Price: p.Price, Stock: p.StockQuantity,
+				ID: p.ID, Label: displayName + " (" + p.SKU + ")", Price: p.Price, Stock: p.SellableStock(), MadeToOrder: p.MadeToOrder,
 				Name: displayName, Sub: p.SKU, Category: p.Category, Thumb: productThumbURL(p),
 				Search: strings.ToLower(strings.Join([]string{p.Name, p.SKU, p.Category, p.Brand, p.Family, p.Variant, p.PartNumber, codes}, " ")),
 				Sell:   sell, Packs: packNames,

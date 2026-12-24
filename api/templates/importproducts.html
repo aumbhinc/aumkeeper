@@ -13,6 +13,15 @@
 .import-page th{font-size:.85rem;color:var(--muted)}
 .import-page .sample{font-weight:600}
 .sr-only{position:absolute;width:1px;height:1px;overflow:hidden;clip:rect(0 0 0 0);white-space:nowrap}
+.import-page section>p,.import-page section>form{margin-top:12px}
+.import-page h2{margin:28px 0 0;font-size:1.1rem}
+.import-page .hint{color:var(--muted);font-size:.9rem}
+.import-page .recent{list-style:none;padding:0;margin:8px 0 0}
+.import-page .recent li{display:flex;flex-direction:column;gap:2px;padding:12px 0;border-bottom:1px solid var(--line);overflow-wrap:anywhere}
+.import-page .recent a{font-weight:600}
+.import-page .field+.field{margin-top:16px}
+.import-page .check{display:flex;gap:10px;align-items:center;min-height:44px;margin-top:8px}
+.import-page .check input{width:20px;height:20px;flex:none}
 .import-page .actions{display:flex;gap:12px;flex-wrap:wrap;align-items:center;margin-top:16px}
 </style>
 {{ template "app_meta" . }}
@@ -22,7 +31,7 @@
 <main class="record-form import-page">
   <header class="form-header">
     <a href="/products">&larr; Products</a>
-    <h1>Import products from a spreadsheet</h1>
+    <h1>Import products{{ if not $v.Menus }} from a spreadsheet{{ end }}</h1>
   </header>
 
   {{ with $v.Problem }}<div class="error-msg" role="alert">{{ . }}</div>{{ end }}
@@ -51,8 +60,9 @@
     {{ if $v.Errors }}<p class="hint">Rows with errors are not added. Fix them in your file and preview again.</p>{{ end }}
     <div class="actions">
       <form method="post" action="/products/import/commit" enctype="multipart/form-data">
+        <input type="hidden" name="requestKey" value="{{ $v.RequestKey }}">
         <input type="hidden" name="csv" value="{{ $v.CSV }}">
-        <button class="btn primary" type="submit"{{ if not $v.Create }} disabled{{ end }}>Add {{ $v.Create }} product{{ if ne $v.Create 1 }}s{{ end }}</button>
+        <button class="btn btn-primary" type="submit"{{ if not $v.Create }} disabled{{ end }}>Add {{ $v.Create }} product{{ if ne $v.Create 1 }}s{{ end }}</button>
       </form>
       <a href="/products/import">Choose a different file</a>
     </div>
@@ -62,11 +72,47 @@
     <h2 id="done-title">Import finished</h2>
     <p>{{ $v.Created }} added &middot; {{ $v.Skipped }} skipped &middot; {{ $v.Failed }} failed.</p>
     <p class="hint">Skipped rows already exist in your catalog and were not changed. Failed rows were not added. Running the same file again only adds what is still missing.</p>
-    <div class="actions"><a class="btn primary" href="/products">View products</a><a href="/products/import">Import another file</a></div>
+    <div class="actions"><a class="btn btn-primary" href="/products">View products</a><a href="/products/import">Import another file</a></div>
   </section>
   {{ else }}
   <section aria-labelledby="steps-title">
     <h2 id="steps-title">Bring in your catalog</h2>
+    {{ if $v.Files }}
+    <p>Upload the product list you already have: an Excel file (.xlsx) or a CSV file from your old register, your supplier or a spreadsheet. You don't need to rename or move any columns.</p>
+    <form method="post" action="/products/import" enctype="multipart/form-data">
+      <div class="field">
+        <label for="file">Excel or CSV file (up to 10,000 products and 10 MB)</label>
+        <input id="file" name="file" type="file" accept=".xlsx,.csv,.txt,.tsv,text/csv,application/vnd.openxmlformats-officedocument.spreadsheetml.sheet" required>
+      </div>
+      <div class="actions"><button class="btn btn-primary" type="submit">Upload and check</button></div>
+    </form>
+    <p class="hint">Next you check how each column is read. Nothing is added until you say so, and nothing goes on your online store.</p>
+    <p class="hint">Shopify and Square export files work as they are. Starting from nothing? Download the <a class="sample" href="/products/import/sample.csv">{{ if $v.Menu }}sample menu{{ else }}sample CSV{{ end }}</a>.</p>
+    {{ if $v.Menus }}
+    <h2 id="menu">From a menu</h2>
+    <p>Give Aum the menu's web page, a PDF or a clear photo. You check every item and add prices before anything is saved.</p>
+    <form method="post" action="/products/import/menu" enctype="multipart/form-data" data-menu-form>
+      <div class="field">
+        <label for="menu-url">Web address of the menu</label>
+        <input id="menu-url" name="url" type="text" inputmode="url" autocapitalize="none" autocorrect="off" spellcheck="false" maxlength="2000" placeholder="https://example.com/menu" value="{{ $v.MenuAddress }}">
+      </div>
+      <div class="field">
+        <label for="menu-file">Or a PDF or photos (up to 4 photos)</label>
+        <input id="menu-file" name="file" type="file" multiple accept="application/pdf,image/*,.xlsx,.csv">
+      </div>
+      <label class="check"><input type="checkbox" name="wording" value="1"> <span>I'm allowed to use this menu's descriptions</span></label>
+      <p class="hint">Leave it unticked for a brand's menu unless the brand has agreed. Names, sizes and prices are read either way. Pictures are never copied: add your own, or ones you're allowed to use, afterwards.</p>
+      <p class="hint">Aum's AI provider, Anthropic, reads the menu for us. AumKeeper doesn't keep your file or photo.</p>
+      <div class="actions"><button class="btn btn-secondary" type="submit">Read this menu</button></div>
+    </form>
+    {{ end }}
+    {{ with $v.Recent }}
+    <h2>Your imports</h2>
+    <ul class="recent">
+      {{ range . }}<li><a href="/products/import/{{ .ID }}">{{ .Name }}</a><span>{{ .Status }}{{ with .Result }} &middot; {{ . }}{{ end }}</span><span class="hint">{{ .When }}{{ with .By }}, {{ . }}{{ end }}</span></li>{{ end }}
+    </ul>
+    {{ end }}
+    {{ else }}
     <ol>
       <li>Download the <a class="sample" href="/products/import/sample.csv">{{ if $v.Menu }}sample menu{{ else }}sample CSV{{ end }}</a>. The first row names the columns. Only <strong>name</strong> is required.</li>
       <li>Columns we recognise: name, sku, barcode, price, cost, opening stock, family, variant, brand, category, unit, manufacturer, part number, specifications and description. Other columns are ignored.</li>
@@ -79,11 +125,13 @@
         <label for="file">Spreadsheet (CSV, up to 1 MB and 500 products)</label>
         <input id="file" name="file" type="file" accept=".csv,text/csv" required>
       </div>
-      <div class="actions"><button class="btn primary" type="submit">Preview import</button></div>
+      <div class="actions"><button class="btn btn-primary" type="submit">Preview import</button></div>
     </form>
+    {{ end }}
   </section>
   {{ end }}
 </main>
+{{ if $v.Menus }}<script src="/static/js/menu-import.js?v=2" defer></script>{{ end }}
 </body>
 </html>
 {{ end }}

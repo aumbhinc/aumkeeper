@@ -199,6 +199,10 @@ func main() {
 			// purged hourly (#903).
 			go conversation.NewStore(pool).RunRetention(ctx, time.Hour, conversation.DefaultRetention)
 
+			// Approved product files are added in the background (#627), one
+			// machine per file.
+			go newProductImports(pool).Run(ctx, 2*time.Second)
+
 			// Automatic overdue invoice reminders for businesses that turn
 			// them on (#64), checked hourly; each goes out once.
 			go newInvoiceMailer(pool, services.NewInvoiceService(
@@ -1003,8 +1007,12 @@ func buildRoutesWithMailer(renderer *render.Renderer, pool *pgxpool.Pool, mailer
 	mux.Handle("/products/catalog/send", catalogHandler)
 	addProduct := handlers.NewAddProductHandler(renderer, productService)
 	mux.Handle("/addproduct", protect(addProduct))
+	importPages := handlers.NewImportProductsHandler(renderer, productService)
 	if productService != nil {
-		importProducts := protect(handlers.NewImportProductsHandler(renderer, productService))
+		if pool != nil {
+			importPages.WithImports(newProductImports(pool))
+		}
+		importProducts := protect(importPages)
 		mux.Handle("/products/import", importProducts)
 		mux.Handle("/products/import/", importProducts)
 	}
@@ -1089,6 +1097,13 @@ func buildRoutesWithMailer(renderer *render.Renderer, pool *pgxpool.Pool, mailer
 			goOnline.Draft = handlers.ExecProductPhoto(executor)
 		}
 		mux.Handle("POST /assistant/product-photo", aum(httpsec.RateLimit(commands, time.Minute, handlers.WithIdempotencyKey(handlers.ProductPhotoHandler(handlers.ExecProductPhoto(executor))))))
+		// Menus become product drafts the owner checks (#1103). The page
+		// itself checks the plan and says so in words, not JSON.
+		if importPages.Imports != nil {
+			importPages.Imports.WithMenus(model)
+			importPages.Ents = ents
+			mux.Handle("POST /products/import/menu", protect(httpsec.RateLimit(commands, time.Minute, importPages)))
+		}
 		mux.Handle("POST "+handlers.InvoicePhotoPath, aum(httpsec.RateLimit(commands, time.Minute, handlers.WithIdempotencyKey(handlers.InvoicePhotoHandler(handlers.ExecInvoicePhoto(executor))))))
 		toolsHandler := &handlers.AumToolsHandler{Exec: executor}
 		mux.Handle("POST /assistant/tools/{tool}", aum(httpsec.RateLimit(commands, time.Minute, http.HandlerFunc(toolsHandler.ServeRun))))
@@ -1571,4 +1586,9 @@ func stripeClient() services.StripeAPI {
 		return nil
 	}
 	return billing.NewClient(key)
+}
+
+func newProductImports(pool *pgxpool.Pool) *services.ProductImports {
+	repos := repository.New(pool)
+	return services.NewProductImports(repository.NewProductImportRepository(repos), services.NewProductService(repository.NewProductRepository(repos)))
 }

@@ -143,17 +143,34 @@
     </section>
 
     <div class="scrim" id="scrim" hidden></div>
-    <aside class="sheet" id="sheet" aria-labelledby="sheet-title"{{ if $errs }} data-open{{ end }}>
+    <aside class="sheet" id="sheet" aria-labelledby="sheet-title"{{ if or $errs $v.AddFood }} data-open{{ end }}>
       <div class="grab" id="grab" aria-hidden="true"><span></span></div>
       <button class="sheet-close" type="button" aria-label="Close">{{ icon "close" }}</button>
       <div class="sheet-scroll">
-        <h2 id="sheet-title">New entry</h2>
-        <p class="hint">Record income or an expense that didn't come from an invoice or pay run.</p>
+        <h2 id="sheet-title">{{ if $v.AddFood }}Food bought{{ else }}New entry{{ end }}</h2>
+        <p class="hint">{{ if $v.AddFood }}What you paid for food and ingredients. Leave out drinks and other goods you count as stock.{{ else }}Record income or an expense that didn't come from an invoice or pay run.{{ end }}</p>
         {{ with index $errs "form" }}<div class="form-error" role="alert">{{ . }}</div>{{ end }}
         <form method="POST" action="/ledger" novalidate>
           <input type="hidden" name="requestKey" value="{{ $v.Form.RequestKey }}">
           <input type="hidden" name="from" value="{{ $v.From }}">
           <input type="hidden" name="to" value="{{ $v.To }}">
+          {{ if $v.AddFood }}
+          <input type="hidden" name="food" value="1"><input type="hidden" name="kind" value="expense"><input type="hidden" name="category" value="{{ $v.Form.Category }}">
+          <div class="field">
+            <label for="amount">Total paid</label>
+            <input type="text" id="amount" name="amount" inputmode="decimal" value="{{ $v.Form.Amount }}" placeholder="0.00"{{ if index $errs "amount" }} class="invalid"{{ end }}>
+            {{ with index $errs "amount" }}<div class="err">{{ . }}</div>{{ end }}
+          </div>
+          <div class="field">
+            <label for="description">Where from <span class="muted">(optional)</span></label>
+            <input type="text" id="description" name="description" value="{{ $v.Form.Description }}">
+          </div>
+          <div class="field">
+            <label for="entry-date">Date</label>
+            <input type="date" id="entry-date" name="date" value="{{ $v.Form.Date }}"{{ if index $errs "date" }} class="invalid"{{ end }}>
+            {{ with index $errs "date" }}<div class="err">{{ . }}</div>{{ end }}
+          </div>
+          {{ else }}
           <div class="pair">
             <div class="field">
               <label for="kind">Type</label>
@@ -183,7 +200,8 @@
             <label for="description">Description <span class="muted">(optional)</span></label>
             <input type="text" id="description" name="description" value="{{ $v.Form.Description }}">
           </div>
-          <button class="btn primary" type="submit">Add entry</button>
+          {{ end }}
+          <button class="btn primary" type="submit">{{ if $v.AddFood }}Save{{ else }}Add entry{{ end }}</button>
         </form>
         <datalist id="cat-income">{{ range $v.IncomeCategories }}<option value="{{ . }}">{{ end }}</datalist>
         <datalist id="cat-expense">{{ range $v.ExpenseCategories }}<option value="{{ . }}">{{ end }}</datalist>
@@ -196,7 +214,8 @@
 {{ if not $v.Unavailable }}
 <nav class="toolbar" data-fab-bar aria-label="Actions">
   {{ with $v.CSVURL }}<a class="btn" href="{{ . }}">Export CSV</a>{{ end }}
-  <button class="btn primary" type="button" data-open-sheet>Add entry</button>
+  {{ if $v.SellsFood }}<a class="btn" href="/ledger?add=food">Food bought</a>{{ end }}
+  {{ if $v.AddFood }}<a class="btn primary" href="/ledger">Add entry</a>{{ else }}<button class="btn primary" type="button" data-open-sheet>Add entry</button>{{ end }}
 </nav>
 {{ end }}
 

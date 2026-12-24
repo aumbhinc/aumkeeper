@@ -32,6 +32,10 @@ func (e *ErrCodeTaken) Error() string {
 // for editing.
 var ErrEditConflict = errors.New("the product was changed by someone else")
 
+// ErrStockNotTracked is returned when someone changes, counts or receives
+// the stock of a made-to-order product, which has none (#1158).
+var ErrStockNotTracked = errors.New("this product is made to order, so its stock is not tracked")
+
 // ErrStockBelowZero is returned when a stock change would leave less than
 // none. Available is what's on hand.
 type ErrStockBelowZero struct{ Available int }
@@ -134,6 +138,10 @@ func logEvents(ctx context.Context, tx pgx.Tx, workspaceID, productID int, by do
 
 // moveStock changes a locked product's stock by change, records why, and
 // returns the new balance. *ErrStockBelowZero when it would go negative.
+// It does not look at products.track_stock: a sale takes stock only for
+// products tracked at that moment, and a cancel or return puts back what
+// that sale took (order_items.stock_tracked), whatever the product's setting
+// is by then (#1158).
 func moveStock(ctx context.Context, tx pgx.Tx, workspaceID, productID, change int, reason, note string, orderID int, by domain.User) (int, error) {
 	return moveStockKeyed(ctx, tx, workspaceID, productID, change, reason, note, orderID, by, "")
 }
@@ -307,6 +315,11 @@ func (r *productRepository) Update(ctx context.Context, p domain.Product, versio
 
 // updateProductTx is Update inside the caller's transaction.
 func updateProductTx(ctx context.Context, tx pgx.Tx, p domain.Product, version time.Time, by domain.User, changes []string) (domain.Product, error) {
+	// Lock the workspace before the product, as a sale does (#544): the
+	// history line written below refers to it.
+	if _, err := tx.Exec(ctx, `SELECT 1 FROM workspaces WHERE id = $1 FOR KEY SHARE`, p.WorkspaceID); err != nil {
+		return domain.Product{}, fmt.Errorf("lock workspace: %w", err)
+	}
 	if err := checkCodesFree(ctx, tx, p.WorkspaceID, p.ID, 0, append([]string{p.SKU}, p.Barcodes...)); err != nil {
 		return domain.Product{}, err
 	}
@@ -316,11 +329,11 @@ func updateProductTx(ctx context.Context, tx pgx.Tx, p domain.Product, version t
 	}
 	err = tx.QueryRow(ctx, `
 		UPDATE products SET sku = $3, name = $4, brand = $5, description = $6, category = $7, unit = $8,
-		       price = $9, wholesale_price = $10, cost = $11, reorder_level = $12, status = $13, family_id=NULLIF($15::bigint,0),variant=$16,manufacturer=$17,part_number=$18,attributes=$19, updated_at = NOW()
+		       price = $9, wholesale_price = $10, cost = $11, reorder_level = $12, status = $13, family_id=NULLIF($15::bigint,0),variant=$16,manufacturer=$17,part_number=$18,attributes=$19, track_stock = NOT $20::boolean, updated_at = NOW()
 		WHERE workspace_id = $1 AND id = $2 AND updated_at = $14
 		RETURNING updated_at`,
 		p.WorkspaceID, p.ID, p.SKU, p.Name, p.Brand, p.Description, p.Category, p.Unit,
-		p.Price, p.WholesalePrice, p.Cost, p.ReorderLevel, p.Status, version, familyID, p.Variant, p.Manufacturer, p.PartNumber, p.Attributes,
+		p.Price, p.WholesalePrice, p.Cost, p.ReorderLevel, p.Status, version, familyID, p.Variant, p.Manufacturer, p.PartNumber, p.Attributes, p.MadeToOrder,
 	).Scan(&p.UpdatedAt)
 	if errors.Is(err, pgx.ErrNoRows) {
 		var exists bool
@@ -398,6 +411,41 @@ func (r *productRepository) SavePack(ctx context.Context, workspaceID, productID
 		return domain.Pack{}, err
 	}
 	return pk, tx.Commit(ctx)
+}
+
+func (r *productRepository) SetSoldOut(ctx context.Context, workspaceID, id int, soldOut bool, by domain.User) error {
+	tx, err := r.repos.DB.Begin(ctx)
+	if err != nil {
+		return fmt.Errorf("begin: %w", err)
+	}
+	defer tx.Rollback(ctx)
+	// Lock the workspace before the product, as a sale does (#544): the
+	// history line written below refers to it.
+	if _, err := tx.Exec(ctx, `SELECT 1 FROM workspaces WHERE id = $1 FOR KEY SHARE`, workspaceID); err != nil {
+		return fmt.Errorf("lock workspace: %w", err)
+	}
+	var was bool
+	err = tx.QueryRow(ctx, `SELECT sold_out FROM products WHERE workspace_id = $1 AND id = $2 AND NOT track_stock FOR UPDATE`, workspaceID, id).Scan(&was)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return ErrNotFound
+	}
+	if err != nil {
+		return fmt.Errorf("lock product: %w", err)
+	}
+	if was == soldOut { // a second tap
+		return nil
+	}
+	if _, err := tx.Exec(ctx, `UPDATE products SET sold_out = $2, updated_at = NOW() WHERE id = $1`, id, soldOut); err != nil {
+		return fmt.Errorf("save sold out: %w", err)
+	}
+	summary := "Back on sale"
+	if soldOut {
+		summary = "Marked sold out for now"
+	}
+	if err := logEvents(ctx, tx, workspaceID, id, by, summary); err != nil {
+		return err
+	}
+	return tx.Commit(ctx)
 }
 
 func (r *productRepository) DeletePack(ctx context.Context, workspaceID, productID, packID int, by domain.User, summary string) error {
@@ -481,13 +529,17 @@ func (r *productRepository) adjustStock(ctx context.Context, workspaceID, produc
 		return domain.StockMovement{}, fmt.Errorf("lock workspace: %w", err)
 	}
 	var have int
-	err = tx.QueryRow(ctx, `SELECT stock_quantity FROM products WHERE workspace_id = $1 AND id = $2 FOR UPDATE`,
-		workspaceID, productID).Scan(&have)
+	var tracked bool
+	err = tx.QueryRow(ctx, `SELECT stock_quantity, track_stock FROM products WHERE workspace_id = $1 AND id = $2 FOR UPDATE`,
+		workspaceID, productID).Scan(&have, &tracked)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return domain.StockMovement{}, ErrNotFound
 	}
 	if err != nil {
 		return domain.StockMovement{}, fmt.Errorf("lock product: %w", err)
+	}
+	if !tracked {
+		return domain.StockMovement{}, ErrStockNotTracked
 	}
 	// With the product locked, an earlier movement with this key is visible.
 	// Checked before the stock limit: repeating a write-off of everything on
@@ -603,7 +655,8 @@ func (r *productRepository) Sales(ctx context.Context, workspaceID, productID in
 // of the line's net revenue for the units returned (cumulative allocation, so
 // several partial returns lose and invent no cent), and the cost recorded on
 // the return (a restocked unit gives its cost back; a damaged unit does not).
-// A line or return with no recorded cost counts as missing, and the profit is
+// A made-to-order line sold before its dish had an estimate takes today's
+// (lineCost). A line or return with no recorded cost counts as missing, and the profit is
 // then unknown rather than guessed.
 func (r *productRepository) salesProfit(ctx context.Context, workspaceID, productID int, since time.Time, s *domain.ProductSales) error {
 	var revenue, cost int64
@@ -617,8 +670,9 @@ func (r *productRepository) salesProfit(ctx context.Context, workspaceID, produc
 			       SUM((i.line_total*100)::bigint) OVER (PARTITION BY o.id ORDER BY i.id)::bigint AS cum,
 			       (i.line_total*100)::bigint AS line,
 			       ((o.total-o.tax)*100)::bigint AS net, (o.subtotal*100)::bigint AS subtotal,
-			       (i.unit_cost_snapshot*100)::bigint AS unit_cost, o.order_date >= $3 AS sold
+			       ((`+lineCost+`)*100)::bigint AS unit_cost, o.order_date >= $3 AS sold
 			FROM orders o JOIN order_items i ON i.order_id = o.id
+			LEFT JOIN products p ON p.id = i.product_id AND p.workspace_id = o.workspace_id
 			WHERE o.workspace_id = $1 AND o.status = 'fulfilled'
 			  AND (o.order_date >= $3 OR EXISTS (
 			    SELECT 1 FROM sale_reversals v WHERE v.order_id = o.id AND v.reversal_date >= $3))
@@ -657,8 +711,9 @@ func (r *productRepository) salesProfit(ctx context.Context, workspaceID, produc
 	// Every return of a line that has one in the period, oldest first, so the
 	// share of the line already returned before each one is known.
 	rows, err := r.repos.DB.Query(ctx, `
-		SELECT i.id, ri.quantity, ri.cost_cents, r.reversal_date >= $3
+		SELECT i.id, ri.quantity, COALESCE(ri.cost_cents, ((`+lineCost+`)*100)::bigint * ri.quantity * i.pack_units), r.reversal_date >= $3
 		FROM order_items i JOIN orders o ON o.id = i.order_id
+		LEFT JOIN products p ON p.id = i.product_id AND p.workspace_id = o.workspace_id
 		JOIN sale_reversal_items ri ON ri.item_id = i.id
 		JOIN sale_reversals r ON r.id = ri.reversal_id
 		WHERE o.workspace_id = $1 AND i.product_id = $2 AND o.status = 'fulfilled'
