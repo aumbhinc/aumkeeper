@@ -4,8 +4,9 @@
 {{ define "shop_kitchen" }}
     {{ template "food_icons" }}
     <div class="kitchen-status">
-        {{ if .Theme.OpenAllDay }}<p><strong>Store open 24 hours</strong></p>{{ end }}
-        {{ if .Pickup.Hours }}<p>{{ if .Pickup.Open }}<strong class="kitchen-open">Kitchen open now</strong>{{ else }}<strong>Kitchen closed now</strong>{{ end }}{{ with .KitchenHours }} <span class="commerce-muted">{{ . }}</span>{{ end }}</p>{{ end }}
+        {{/* On a closure day the notice says the store is closed. */}}
+        {{ if and .Theme.OpenAllDay (ne .Pickup.Reason "closure") }}<p><strong>Store open 24 hours</strong></p>{{ end }}
+        {{ if .Pickup.Hours }}<p><strong{{ if .Pickup.Open }} class="kitchen-open"{{ end }}>{{ .KitchenStatus }}</strong>{{ if or .Pickup.Open (eq .Pickup.Reason "closed") }}{{ with .KitchenHours }} <span class="commerce-muted">{{ . }}</span>{{ end }}{{ end }}</p>{{ end }}
     </div>
     {{ with .Pickup.Notice }}<p class="commerce-notice" role="status" id="pickup-notice">{{ . }}</p>{{ end }}
     {{ template "shop_promo" . }}
@@ -13,8 +14,8 @@
     <section class="kitchen-hero" aria-labelledby="shop-hero-heading">
         {{ if not .Theme.Hero.HideBanner }}{{ if .DraftHeroImage }}<img src="/online-store/design/hero-image" alt="">{{ else if .Store.HasBanner }}<img src="{{ .BrandBase }}banner" alt="">{{ end }}{{ end }}
         <div>
-            <h2 id="shop-hero-heading">{{ with .Theme.Hero.Headline }}{{ . }}{{ else }}Order ahead for pickup{{ end }}</h2>
-            <p>{{ with .Theme.Hero.Subline }}{{ . }}{{ else }}Pick up and pay at the counter.{{ end }}</p>
+            <h2 id="shop-hero-heading">{{ with .Theme.Hero.Headline }}{{ . }}{{ else }}{{ if .AskOnly }}See something you like? Ask us{{ else if .Ordering }}Order ahead for pickup{{ else }}Browse what we sell{{ end }}{{ end }}</h2>
+            <p>{{ with .Theme.Hero.Subline }}{{ . }}{{ else }}{{ if .AskOnly }}Tap “Request a quote” on any item and the store will get back to you. Nothing is ordered or charged.{{ else if .Ordering }}Pick up and pay at the counter.{{ else }}Check back soon to order for pickup.{{ end }}{{ end }}</p>
         </div>
     </section>
     {{ with .KitchenChips }}
@@ -30,8 +31,8 @@
         {{ else }}
         {{ range .KitchenGroups }}
         <section class="kitchen-group" id="{{ .ID }}" aria-labelledby="{{ .ID }}-h">
-            <h3 id="{{ .ID }}-h">{{ .Name }}{{ if eq .Name $.Theme.Featured }} <span class="kitchen-tag">Featured</span>{{ end }}</h3>
-            <div class="{{ if eq .Name $.Theme.Featured }}kitchen-row{{ else }}kitchen-grid{{ end }}">{{ range .Products }}{{ template "kitchen_card" (kitchencard $ .) }}{{ end }}</div>
+            <h3 id="{{ .ID }}-h">{{ .Name }}{{ if .Featured }} <span class="kitchen-tag">Featured</span>{{ end }}</h3>
+            <div class="{{ if .Featured }}kitchen-row{{ else }}kitchen-grid{{ end }}">{{ range .Products }}{{ template "kitchen_card" (kitchencard $ .) }}{{ end }}</div>
         </section>
         {{ else }}
         <p class="commerce-card">The menu is coming soon.{{ if .Store.PublicPhone }} Call the store to ask what’s ready.{{ end }}{{ if .Preview }} <a class="commerce-link" href="/online-store/products">Choose products to sell</a>{{ end }}</p>
@@ -40,7 +41,9 @@
         {{ if .NextHref }}<a class="commerce-link" href="{{ .NextHref }}">More products</a>{{ else if .Next }}<a class="commerce-link" href="?after={{ .Next }}{{ if .Draft }}&amp;draft=1{{ end }}">More products</a>{{ end }}
         {{ if and .Products .Ordering .CartItems }}
         <div class="kitchen-bar">
-            <div class="commerce-actions" hidden><button class="commerce-button" id="add-to-cart"{{ if .Preview }} disabled title="Preview only"{{ end }}>Add to cart</button></div>
+            {{/* The script hides the button until something is chosen;
+                 without script it stays, so an order can still be made. */}}
+            <div class="commerce-actions"><button class="commerce-button" id="add-to-cart"{{ if .Preview }} disabled title="Preview only"{{ end }}>Add to cart</button></div>
             {{ if and .CartCount (not .Preview) }}<a class="commerce-button" href="/shop/{{ .Store.Slug }}/cart">View cart · {{ .CartCount }} {{ if eq .CartCount 1 }}item{{ else }}items{{ end }} · {{ money .CartCents }}</a>{{ end }}
         </div>
         {{ end }}
@@ -56,7 +59,7 @@
     </form>
     {{ end }}
 
-    {{ if and .Ordering .Products }}
+    {{ if and .Ordering .Products (not .AskOnly) }}
     <section class="commerce-card" aria-labelledby="how-heading">
         <h2 id="how-heading">How pickup works</h2>
         <ol class="shop-steps">
@@ -66,14 +69,14 @@
         </ol>
         {{ with .Pickup.Ready }}<p class="commerce-muted">{{ . }}</p>{{ end }}
     </section>
-    {{ else if not .Ordering }}
+    {{ else if not (or .Ordering .AskOnly) }}
     <p class="commerce-notice">Online ordering is paused. You can still see what this store sells.</p>
     {{ end }}
     {{ if or .Ordering .Store.PickupAddress .Store.PublicPhone .Store.ArrivalInstructions }}{{ template "pickup_location" .Store.PickupDetails }}{{ end }}
     {{ if .Pickup.Hours }}
     <section class="commerce-card commerce-stack" aria-labelledby="hours-heading">
         <h2 id="hours-heading">Hours</h2>
-        {{ if .Theme.OpenAllDay }}<p><strong>Store:</strong> open 24 hours, every day</p>{{ end }}
+        {{ if and .Theme.OpenAllDay (ne .Pickup.Reason "closure") }}<p><strong>Store:</strong> open 24 hours, every day</p>{{ end }}
         <p><strong>Kitchen and pickup orders:</strong>{{ with .KitchenHours }} {{ . }}{{ end }}</p>
         {{ if not .KitchenHours }}<ul>{{ range .Pickup.Hours }}<li>{{ . }}</li>{{ end }}</ul>{{ end }}
     </section>

@@ -244,6 +244,9 @@ func (t StoreTheme) Validate() error {
 	if err := t.Categories.Validate(); err != nil {
 		return err
 	}
+	if t.Layout == "kitchen" && t.Featured != "" && oneOf(t.Featured, t.Categories.Hidden()) {
+		return themeError("the featured category %q is hidden", t.Featured)
+	}
 	if l := t.Sections.List(); l != nil {
 		seen := map[string]bool{}
 		for _, s := range l {
@@ -346,7 +349,8 @@ func (t StoreTheme) PageDescription(storeName, storeDescription string) string {
 // FirstSentences returns the first n sentences of s on one line, or fewer
 // when the next one would pass limit characters. It cuts only after a
 // sentence, so what it returns always reads whole; a text without one that
-// fits gives "".
+// fits gives "". A full stop after an abbreviation doesn't end a sentence:
+// when in doubt it returns more, never half a sentence.
 func FirstSentences(s string, n, limit int) string {
 	words := strings.Fields(s)
 	out, count := "", 0
@@ -356,7 +360,7 @@ func FirstSentences(s string, n, limit int) string {
 			cur += " "
 		}
 		cur += w
-		if !strings.HasSuffix(w, ".") && !strings.HasSuffix(w, "!") && !strings.HasSuffix(w, "?") && i != len(words)-1 {
+		if !endsSentence(w) && i != len(words)-1 {
 			continue
 		}
 		next := strings.TrimSpace(out + " " + cur)
@@ -369,4 +373,20 @@ func FirstSentences(s string, n, limit int) string {
 		}
 	}
 	return out
+}
+
+// storeAbbreviations are words store descriptions write with a full stop.
+var storeAbbreviations = strings.Fields(`st ste ave av rd blvd dr ln hwy pkwy pl sq ct rte apt no nos mt ft
+	mr mrs ms jr sr prof rev inc co corp ltd llc bros dept est vs etc approx min hr hrs oz lb lbs pc pcs tel ph ext
+	mon tue tues wed thu thur thurs fri sat sun jan feb mar apr jun jul aug sep sept oct nov dec`)
+
+// endsSentence reports whether a sentence ends after word w. Initials and
+// words with a full stop inside ("U.S.", "p.m.") count as abbreviations.
+func endsSentence(w string) bool {
+	if strings.HasSuffix(w, "!") || strings.HasSuffix(w, "?") {
+		return true
+	}
+	stem, ok := strings.CutSuffix(w, ".")
+	stem = strings.ToLower(strings.TrimLeft(stem, `("'“‘`))
+	return ok && utf8.RuneCountInString(stem) > 1 && !strings.Contains(stem, ".") && !oneOf(stem, storeAbbreviations)
 }

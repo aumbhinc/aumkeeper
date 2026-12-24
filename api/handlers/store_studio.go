@@ -92,7 +92,7 @@ var studioNotices = map[string]string{
 }
 
 var studioErrors = map[string]string{
-	"invalid":  "Check the design: headlines are plain text up to 80 characters, the subline up to 200, a button needs both its text (up to 24 characters) and where it goes, menu labels up to 24, the search title up to 60, the search description up to 160, the about text up to 200, and the product list must stay visible.",
+	"invalid":  "Check the design: headlines are plain text up to 80 characters, the subline up to 200, a button needs both its text (up to 24 characters) and where it goes, menu labels up to 24, the search title up to 60, the search description up to 160, the about text up to 200, the featured category can't be hidden, and the product list must stay visible.",
 	"conflict": "Someone changed the draft after you opened this page. Here is the latest draft; review it and try again.",
 	"nodraft":  "There is no draft to publish. Make and save a change first.",
 	"version":  "That design version was not found.",
