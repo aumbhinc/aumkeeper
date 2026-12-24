@@ -19,6 +19,7 @@ type WorkspaceContext struct {
 	State       string
 	TimeZone    string
 	Role        string
+	Business    Business
 	// Facts are records of this workspace that the person may see, each
 	// with the source Aum must cite when it uses it (#902).
 	Facts []ContextFact
@@ -61,7 +62,7 @@ func (wc WorkspaceContext) prompt() string {
 			b.WriteString(f.label + ": " + v + "\n")
 		}
 	}
-	b.WriteString("</workspace>\n")
+	b.WriteString("</workspace>\n" + wc.Business.Prompt() + "\n")
 	facts := wc.Facts
 	if len(facts) > MaxContextFacts {
 		facts = facts[:MaxContextFacts]

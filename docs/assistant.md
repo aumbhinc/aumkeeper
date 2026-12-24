@@ -50,6 +50,7 @@ Owners and admins tap **Invoice photo** in the command bar (on a phone it opens 
 
 - **What is read:** supplier, invoice number, each goods line (item as printed, quantity, units per case, unit cost, line total), subtotal and total. Amounts are cents. Shipping, tax, deposits and discounts are not lines.
 - **Uncertain fields** are listed per line and for the header: anything the model marked unclear, anything out of range or not a plain amount (dropped, never guessed), and every figure in a sum that does not add up (quantity × unit cost ≠ line total; lines ≠ subtotal, or ≠ total when no subtotal is printed). Each mismatch also gets a sentence in `problems`. The page shows the photo beside the editable lines and marks these fields.
+- **Another currency** → 422 with a question in `message` and no draft (docs/currency.md).
 - **Failures:** not an image → 400; over 5 MB → 413; nothing readable (blurry, cut off, not an invoice) → 422 with `retake`; provider error or timeout → 502 with `retry` and `retake`. The command bar keeps the typed text in all cases.
 - **Nothing is recorded.** "Use these lines" sends the corrected lines as `invoice_text` to `POST /assistant/command`, which only proposes an invoice draft. Receiving stock is a separate, approved step (#572, #567).
 - **Access:** session workspace only; members and store logins get 403 before the photo is read. 20 requests per minute, shared with commands.

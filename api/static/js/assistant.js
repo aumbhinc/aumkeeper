@@ -2,6 +2,23 @@
 // Server answers are rendered with textContent only, never as HTML.
 (function () {
   "use strict";
+  // money writes an amount in the business's currency, named on
+  // <html data-currency…> (#1334). It returns null for US dollars, where the
+  // page names none, so the code below keeps writing dollars as before.
+  const money = (() => {
+    const d = document.documentElement.dataset;
+    if (!d.currency) return null;
+    const sym = d.currencySymbol || d.currency + " ", lakh = "currencyLakh" in d;
+    const places = d.currencyDecimals ? +d.currencyDecimals : 2;
+    const group = i => lakh && i.length > 3 ? i.slice(0, -3).replace(/\B(?=(\d{2})+(?!\d))/g, ",") + "," + i.slice(-3) : i.replace(/\B(?=(\d{3})+(?!\d))/g, ",");
+    return (v, most) => {
+      let [i, f = ""] = Math.abs(v).toFixed(Math.max(places, most || 0)).split(".");
+      while (f.length > places && f.endsWith("0")) f = f.slice(0, -1);
+      return (v < 0 ? "-" : "") + sym + group(i) + (f ? "." + f : "");
+    };
+  })();
+  // symbol is what goes before a cost sent back as invoice text (#1342).
+  const symbol = document.documentElement.dataset.currencySymbol || "$";
   document.querySelectorAll("[data-assistant]").forEach(setup);
   // Public pages: the Ask button opens the helper's dialog.
   document.querySelectorAll("[data-ak-open]").forEach(function (b) {
@@ -206,14 +223,14 @@
           rows.forEach(function (row, i) {
             var desc = row.desc.value.trim();
             var qty = parseInt(row.qty.value, 10);
-            var cost = row.cost.value.replace(/[$,\s]/g, "");
+            var cost = typedCost(row.cost.value);
             if (!desc && !row.qty.value && !cost) return; // cleared line
             if (!desc || !(qty > 0) || !/^\d+(\.\d{1,2})?$/.test(cost)) {
               if (!bad) bad = "Line " + (i + 1) + " needs an item, a quantity and a unit cost like 6.50.";
               return;
             }
             var pack = parseInt(row.pack.value, 10);
-            lines.push(desc + (pack > 0 ? " (case of " + pack + ")" : "") + " | qty " + qty + " | unit cost $" + cost);
+            lines.push(desc + (pack > 0 ? " (case of " + pack + ")" : "") + " | qty " + qty + " | unit cost " + symbol + cost);
           });
           if (!bad && !lines.length) bad = "Add at least one line.";
           msg.hidden = !bad;
@@ -453,9 +470,13 @@
 
       var totals = el("ul", "ak-lines ak-totals");
       totals.appendChild(row("Subtotal", usd(d.subtotal)));
-      if (d.tax) totals.appendChild(row("Sales tax", usd(d.tax)));
+      // Tax inside the prices (#1339) is not a line to add up: it is a
+      // note under the total. The server sends a tax name when there is one.
+      var taxName = d.tax_name || "Sales tax";
+      if (d.tax && !d.tax_included) totals.appendChild(row(taxName, usd(d.tax)));
       totals.appendChild(row("Total", usd(d.total)));
       form.appendChild(totals);
+      if (d.tax && d.tax_included) form.appendChild(p("Includes " + taxName.replace(/^[A-Z](?=[a-z])/, function (c) { return c.toLowerCase(); }) + " " + usd(d.tax), "ak-note"));
       (d.missing || []).forEach(function (m) { form.appendChild(p(m, "ak-missing")); });
 
       var acts = el("div", "ak-actions");
@@ -555,6 +576,7 @@
     // unitCost shows a cost per single unit: cents, or up to four decimals
     // when a case does not divide evenly.
     function unitCost(dollars) {
+      if (money) return money(dollars, 4);
       return dollars.toLocaleString("en-US", { style: "currency", currency: "USD", minimumFractionDigits: 2, maximumFractionDigits: 4 });
     }
 
@@ -664,6 +686,19 @@
     return li;
   }
   function usd(cents) {
+    if (money) return money(cents / 100);
     return (cents / 100).toLocaleString("en-US", { style: "currency", currency: "USD" });
+  }
+  // typedCost takes commas, spaces and the business's own symbol off a cost
+  // (#1342). Another currency's symbol stays, so the line is refused, not
+  // relabelled.
+  function typedCost(text) {
+    var cost = text.replace(/[,\s]/g, "");
+    var own = symbol.trim();
+    if (cost.toLowerCase().indexOf(own.toLowerCase()) === 0) {
+      cost = cost.slice(own.length);
+      if (own !== "$") cost = cost.replace(/^\./, "");
+    }
+    return cost;
   }
 })();
