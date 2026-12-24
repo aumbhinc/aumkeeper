@@ -6,6 +6,7 @@ import (
 	"net/http/httptest"
 	"net/url"
 	"os"
+	"regexp"
 	"strings"
 	"testing"
 
@@ -93,7 +94,7 @@ func TestStaffAddEditDelete(t *testing.T) {
 	}
 
 	// A previously cached form still saves supported fields and ignores the obsolete input.
-	if loc := do(owner, http.MethodPost, "/addstaff", good()).Header().Get("Location"); loc != "/staffs?msg=added" {
+	if loc := do(owner, http.MethodPost, "/addstaff", good()).Header().Get("Location"); !strings.HasPrefix(loc, "/staffs?msg=added&staff=") {
 		t.Fatalf("add: %q", loc)
 	}
 	var id int
@@ -131,7 +132,7 @@ func TestStaffAddEditDelete(t *testing.T) {
 			t.Errorf("edit page missing %q", want)
 		}
 	}
-	if strings.Contains(page, `name="ssn"`) || strings.Contains(page, "9876") || strings.Contains(page, "legacy-test-marker") {
+	if strings.Contains(page, `name="ssn"`) || ssnLast4Shown.MatchString(page) || strings.Contains(page, "legacy-test-marker") {
 		t.Fatal("edit page leaks the SSN")
 	}
 	if strings.Contains(do(member, http.MethodGet, editURL, nil).Body.String(), deleteURL) {
@@ -197,7 +198,7 @@ func TestStaffAddEditDelete(t *testing.T) {
 	if _, err := pool.Exec(ctx, "ALTER TABLE staff DROP COLUMN ssn, DROP COLUMN ssn_last4"); err != nil {
 		t.Fatal(err)
 	}
-	if rec := do(owner, http.MethodPost, "/addstaff", good()); rec.Header().Get("Location") != "/staffs?msg=added" {
+	if rec := do(owner, http.MethodPost, "/addstaff", good()); !strings.HasPrefix(rec.Header().Get("Location"), "/staffs?msg=added&staff=") {
 		t.Fatalf("add after removing columns: %d", rec.Code)
 	}
 	if err := pool.QueryRow(ctx, "SELECT id FROM staff").Scan(&id); err != nil {
@@ -211,4 +212,24 @@ func TestStaffAddEditDelete(t *testing.T) {
 		t.Fatalf("edit after removing columns: %d", rec.Code)
 	}
 
+}
+
+// ssnLast4Shown finds the legacy fixture's last four shown as a number of
+// their own, as a masked SSN would be (***-**-9876, •••• 9876). It ignores
+// the same digits inside a longer number or token, such as the photo link's
+// millisecond cache buster (photo?v=1797987692183), which made the old
+// substring check fail about once in every few thousand runs (#1364).
+var ssnLast4Shown = regexp.MustCompile(`(^|[^0-9A-Za-z_])9876([^0-9A-Za-z_]|$)`)
+
+func TestSSNLast4ShownPattern(t *testing.T) {
+	for _, shown := range []string{"***-**-9876", "•••• 9876", `value="9876"`, "<td>9876</td>", "9876"} {
+		if !ssnLast4Shown.MatchString(shown) {
+			t.Errorf("%q shows the last four but was not caught", shown)
+		}
+	}
+	for _, noise := range []string{`/performance/staff/7/photo?v=1797987692183`, "EMP-1797987692183647713", "csrf_a9876b", "198765"} {
+		if ssnLast4Shown.MatchString(noise) {
+			t.Errorf("%q does not show the last four but was caught", noise)
+		}
+	}
 }

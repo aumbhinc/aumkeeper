@@ -14,7 +14,7 @@ type scopedPDFRepo struct {
 	requested int
 }
 
-func (f *scopedPDFRepo) List(_ context.Context, workspaceID, _ int) ([]domain.Invoice, error) {
+func (f *scopedPDFRepo) List(_ context.Context, workspaceID, _ int, _ ...int) ([]domain.Invoice, error) {
 	f.requested = workspaceID
 	if workspaceID == 1 {
 		return []domain.Invoice{{ID: 42, WorkspaceID: 1, Number: 1}}, nil

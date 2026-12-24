@@ -12,6 +12,7 @@ import (
 	"strings"
 	"time"
 
+	"aumkeeper/internal/httpsec"
 	"aumkeeper/internal/prospectimport"
 	"aumkeeper/internal/repository"
 	"aumkeeper/internal/services"
@@ -53,7 +54,8 @@ func NewAdminProspectsHandlerWithClaims(pool *pgxpool.Pool, isAdmin func(email s
 			return
 		}
 		admin := acct.User.Email
-		if r.Method == http.MethodPost && r.Header.Get("Sec-Fetch-Site") != "same-origin" {
+		// Also accepts browsers that send only Origin (Safari before 16.4, #1357).
+		if r.Method == http.MethodPost && !httpsec.IsSameOrigin(r) {
 			http.Error(w, "Invalid request origin", http.StatusForbidden)
 			return
 		}
@@ -261,6 +263,10 @@ func parseReferencePrice(v string) (*int64, bool) {
 }
 
 func prospectPage(w http.ResponseWriter, t *template.Template, data any) {
+	prospectPageStatus(w, http.StatusOK, t, data)
+}
+
+func prospectPageStatus(w http.ResponseWriter, status int, t *template.Template, data any) {
 	var buf bytes.Buffer
 	if err := t.Execute(&buf, data); err != nil {
 		http.Error(w, "Unavailable", http.StatusServiceUnavailable)
@@ -268,6 +274,7 @@ func prospectPage(w http.ResponseWriter, t *template.Template, data any) {
 	}
 	w.Header().Set("Content-Type", "text/html; charset=utf-8")
 	w.Header().Set("Content-Security-Policy", "default-src 'none'; style-src 'unsafe-inline'; frame-ancestors 'none'; base-uri 'none'; form-action 'self'")
+	w.WriteHeader(status)
 	_, _ = w.Write(buf.Bytes())
 }
 
