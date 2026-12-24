@@ -23,6 +23,8 @@ type RoutinesView struct {
 	Priorities, Columns     []string
 	Todo                    []RoutineStep // from setting up to the first results
 	TodoLeft                int
+	Next                    *RoutineStep // what to do now
+	OwnCount                int          // routines of their own, to take along
 }
 
 // RoutineStep is one step of getting started. Done comes from what is
@@ -43,6 +45,20 @@ type ResultsView struct {
 	Rows                   []ResultRow
 	Records                []ResultRecord
 }
+
+// WeekView is the owner's weekly report (/routines/week).
+type WeekView struct {
+	Unavailable, Started, Compare bool
+	Period, Before                string
+	Better, Worse, Other          []ResultRow
+	Costs                         []ResultRow
+	Repairs                       []WeekProblem
+	RepairCount                   int
+	Missed, OutOfRange            []WeekProblem
+}
+
+// WeekProblem is one thing to solve.
+type WeekProblem struct{ Title, Detail string }
 
 // ResultRow is one measure. A side with no figure says why.
 type ResultRow struct {
@@ -66,10 +82,14 @@ type RoutineChoice struct {
 type WorkloadView struct {
 	Error string
 	Free  int // percent of a shift
-	Crews []CrewRow
-	Loads []LoadRow
-	Moves []LoadMove
-	Cut   bool // time ran out before every time was tried
+	// FromSchedule: the crew came from the published schedule. AloneOn is a
+	// night with one person although the owner said two work then.
+	FromSchedule bool
+	AloneOn      string
+	Crews        []CrewRow
+	Loads        []LoadRow
+	Moves        []LoadMove
+	Cut          bool // time ran out before every time was tried
 }
 
 // CrewRow is one shift's crew, as typed.

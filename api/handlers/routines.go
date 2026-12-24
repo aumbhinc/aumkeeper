@@ -81,6 +81,10 @@ func (h *RoutinesHandler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		h.workload(w, r, acct)
 	case "GET /routines/results":
 		h.results(w, r, acct)
+	case "GET /routines/week":
+		h.week(w, r, acct)
+	case "GET /routines/own.csv":
+		h.exportOwn(w, r, acct)
 	case "POST /routines/site":
 		_ = r.ParseForm()
 		h.after(w, r, acct, h.Service.SaveSite(r.Context(), acct, r.PostFormValue("place"), r.PostFormValue("night"), r.PostForm["has"]), "site")
@@ -237,6 +241,9 @@ func (h *RoutinesHandler) show(w http.ResponseWriter, r *http.Request, acct doma
 	slices.SortFunc(v.Features, func(a, b render.RoutineChoice) int { return strings.Compare(a.Label, b.Label) })
 	v.HasSite = len(setup.Site.Has) > 0
 	for _, x := range setup.Routines {
+		if services.Own(x) {
+			v.OwnCount++
+		}
 		if x.Status == domain.RoutineDraft && x.Required() {
 			v.RequiredCount++
 		}
@@ -276,6 +283,10 @@ func (h *RoutinesHandler) show(w http.ResponseWriter, r *http.Request, acct doma
 	}
 	v.Todo = routineSteps(setup, v)
 	for _, t := range v.Todo {
+		if !t.Done && v.Next == nil && (!t.Look || v.DraftCount > 0 && v.ActiveCount == 0) {
+			next := t
+			v.Next = &next
+		}
 		if !t.Done && !t.Look {
 			v.TodoLeft++
 		}
@@ -292,7 +303,7 @@ func routineSteps(s services.Setup, v render.RoutinesView) []render.RoutineStep 
 		{Name: "Say where your store is, what it has and who works at night", Hint: "This decides which rules and safety steps you get", URL: "#site", Done: v.HasSite},
 		{Name: "Prepare a set", Hint: "Nothing runs yet", URL: "#add", Done: any},
 		{Name: "Give people the jobs these need", Hint: "Until then those rounds go to everyone on shift", URL: "/staffs", Done: any && len(v.OpenRoles) == 0},
-		{Name: "Look at how things are today", Hint: "Four weeks of sales, waste and hours to compare with later", URL: "/routines/results", Look: true},
+		{Name: "See how things are today", Hint: "Four weeks of sales, waste and hours to compare with later", URL: "/routines/results", Look: true},
 		{Name: "Check that your crew can do it", Hint: "Without cutting anything a rule or safety asks for", URL: "/routines/workload", Look: true},
 		{Name: "Read them, then turn them on", Hint: "Only the owner can do this", URL: "#review", Done: v.ActiveCount > 0},
 	}
@@ -792,17 +803,40 @@ func (h *RoutinesHandler) workload(w http.ResponseWriter, r *http.Request, acct 
 		v.Error = "This can't be loaded right now. Please refresh in a few seconds."
 	}
 	starts := setup.Settings.ShiftStarts
+	// Without typed numbers, plan with the people on the published schedule.
+	typed := q.Get("plan") == "1"
+	var planned services.PlannedCrew
+	if v.Error == "" {
+		var titles []string
+		for _, j := range crewJobs {
+			titles = append(titles, j.Job)
+		}
+		if planned, err = h.Service.PlannedCrew(r.Context(), acct, setup.Settings, setup.Site, titles); err != nil {
+			log.Println("❌ planned crew:", err)
+			planned = services.PlannedCrew{}
+		}
+		v.FromSchedule = planned.Found && !typed
+		if !planned.AloneAt.IsZero() {
+			v.AloneOn = planned.AloneAt.Format("Monday, January 2")
+		}
+	}
 	var crews []routines.Crew
 	for i, m := range starts {
 		c := routines.Crew{Shift: i, Jobs: map[string]int{}}
 		row := render.CrewRow{Name: hhmm(m) + " to " + hhmm(starts[(i+1)%len(starts)])}
 		for _, j := range crewJobs {
 			n, _ := strconv.Atoi(q.Get(j.Field + strconv.Itoa(i)))
+			if v.FromSchedule {
+				n = planned.Crews[i].Jobs[j.Job]
+			}
 			n = max(0, min(n, 20))
 			if n > 0 {
 				c.Jobs[j.Job] = n
 			}
 			row.Jobs = append(row.Jobs, render.CrewJob{Field: j.Field + strconv.Itoa(i), Job: j.Job, Count: n})
+		}
+		if v.FromSchedule && !planned.Days[i].IsZero() {
+			row.Name += ", as on " + planned.Days[i].Format("Mon, Jan 2")
 		}
 		v.Crews = append(v.Crews, row)
 		crews = append(crews, c)
@@ -810,7 +844,7 @@ func (h *RoutinesHandler) workload(w http.ResponseWriter, r *http.Request, acct 
 	if len(starts) == 0 && v.Error == "" {
 		v.Error = "Add the times your shifts start on the Routines page first."
 	}
-	if q.Get("plan") == "1" && v.Error == "" {
+	if (typed || v.FromSchedule) && v.Error == "" {
 		loads, moves, cut, err := h.Service.PlanWorkload(r.Context(), acct, crews, float64(v.Free)/100)
 		if err != nil {
 			if v.Error = routineProblem(err); v.Error == "" {

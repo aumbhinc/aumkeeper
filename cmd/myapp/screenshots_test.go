@@ -295,6 +295,7 @@ func screenshotScreens(base string, publicRoutes []string) []screen {
 		{Name: "owner-routine-workload", Group: "owner", As: "owner", Path: "/routines/workload?plan=1&c0=1&k0=1&c1=1&k1=1&c2=1", Heading: "Can your crew"},
 		{Name: "owner-routine-report", Group: "owner", As: "owner", Path: "/routines/report?range=day", Heading: "Daily summary"},
 		{Name: "owner-routine-results", Group: "owner", As: "owner", Path: "/routines/results", Heading: "Before and after"},
+		{Name: "owner-routine-week", Group: "owner", As: "owner", Path: "/routines/week", Heading: "Your week"},
 		{Name: "owner-round", Group: "owner", As: "owner", Path: "/rounds/9001", Heading: "Hourly chicken"},
 		{Name: "owner-dashboard", Group: "owner", As: "owner", Path: "/dashboard", Heading: "Good"},
 		{Name: "owner-products", Group: "owner", As: "owner", Path: "/products", Heading: "products"},

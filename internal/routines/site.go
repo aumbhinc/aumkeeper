@@ -57,6 +57,14 @@ func (s Site) Night() string {
 	return ""
 }
 
+// NightShift is the shift that covers 3 in the morning, or -1.
+func NightShift(set Settings) int {
+	if len(set.ShiftStarts) == 0 {
+		return -1
+	}
+	return shiftAt(set.ShiftStarts, 3*60)
+}
+
 // CheckIn is the key of the round in which a clerk who is alone says they
 // are fine. Managers hear at once when it is late.
 const CheckIn = "night-check-in"

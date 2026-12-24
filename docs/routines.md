@@ -56,7 +56,11 @@ The times in the one-person plan suit a night from 22:00 to 06:00. Change them f
 
 `/routines/results` compares four weeks before the first routine was turned on with the latest one to four whole weeks since, a day at a time. The day it started is in neither. Before anything runs it shows the last four weeks and how complete the records are. A figure with thin records is left out and says why, because a guess would look like a result. Profit in the books compares whole calendar months, because rent and pay fall on single days. It names no person, and it does not claim that the routines caused a change. Steps for a new store are in `docs/routines-activation.md`.
 
-`/routines/workload` takes a crew for each shift and the share of a shift that is free, then plays four weeks, earliest deadline first. It shows the busiest day, what does not fit and why, and quieter times for recommended work. It never moves what a rule or safety asks for, and it changes nothing. The minutes in the library are estimates, not measurements.
+`/routines/week` is the owner's weekly report: the last seven full days next to the four weeks before the start. It lists what got better, what got worse, what it took in hours and pay, and what is not solved: open repairs, required checks missed and readings outside a limit. The Monday email links to it and carries no amounts, because email is easy to forward.
+
+`/routines/own.csv` downloads the routines a business wrote itself, to import at another store. Library routines stay out: each store prepares its own set, so that its own place and crew decide the rules.
+
+`/routines/workload` starts from the published schedule for the coming week: for each shift, the day with the fewest people. It warns when one person is scheduled alone on a night the owner said two would work. It takes a crew for each shift and the share of a shift that is free, then plays four weeks, earliest deadline first. It shows the busiest day, what does not fit and why, and quieter times for recommended work. It never moves what a rule or safety asks for, and it changes nothing. The minutes in the library are estimates, not measurements.
 
 ## Adding to the library
 
