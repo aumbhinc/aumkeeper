@@ -187,7 +187,7 @@ func TestPickupPaidHandoff(t *testing.T) {
 	if m := read(second); m.invoices != 0 || m.payments != 0 || m.stage != "ready" {
 		t.Fatalf("a stale page wrote money records: %+v", m)
 	}
-	// Only cash or card is taken at the counter.
+	// A method AumKeeper doesn't know is refused.
 	bad := url.Values{"action": {"paid"}, "version": {strconv.Itoa(version(second))}, "event": {"paid-handoff-second-002"}, "method": {"crypto"}, "due": {"500"}}
 	office.expect(http.MethodPost, queue+"/"+strconv.Itoa(second), bad, queue, "notice", "method")
 	if m := read(second); m.invoices != 0 || m.payments != 0 {
@@ -281,5 +281,39 @@ func TestPickupPaidHandoff(t *testing.T) {
 	if err := pool.QueryRow(ctx, `SELECT count(*)::int FROM accounting_journals j JOIN invoices i ON j.source_key = 'invoice-issue:' || i.id AND j.workspace_id = i.workspace_id
 		WHERE i.order_id = $1 AND j.posted`, third).Scan(&issues); err != nil || issues != 1 {
 		t.Fatalf("unpaid handoff posted %d invoice journals, want 1 (%v)", issues, err)
+	}
+
+	// 6. A business in Nepal takes a transfer or a wallet too, with its
+	// reference, and the books treat it like any payment (#1550). The
+	// American page above has none of this.
+	if body := office.page(queue); strings.Contains(body, "Bank transfer") || strings.Contains(body, "Khalti") {
+		t.Fatal("an American business sees Nepal's ways to pay")
+	}
+	if _, err := pool.Exec(ctx, `UPDATE workspaces SET country = 'NP' WHERE id = $1`, ws); err != nil {
+		t.Fatal(err)
+	}
+	fifth := place(2)
+	ready(fifth)
+	body = office.page(queue)
+	for _, want := range []string{`name="method" value="cash" checked`, `value="bank_transfer"`, "Bank transfer or QR", "eSewa, Khalti or other", `name="reference"`, "check that the money has arrived"} {
+		if !strings.Contains(body, want) {
+			t.Fatalf("Nepal's handover is missing %q", want)
+		}
+	}
+	transfer := url.Values{"action": {"paid"}, "version": {strconv.Itoa(version(fifth))}, "event": {"paid-handoff-fifth-001"},
+		"method": {"bank_transfer"}, "reference": {strings.Repeat("9", 101)}, "due": {"1000"}}
+	office.expect(http.MethodPost, queue+"/"+strconv.Itoa(fifth), transfer, queue, "notice", "method")
+	nothing(fifth, "a reference that is too long")
+	transfer.Set("reference", " FP  88123 ")
+	office.expect(http.MethodPost, queue+"/"+strconv.Itoa(fifth), transfer, queue, "notice", "paid")
+	if m := read(fifth); m.invoices != 1 || m.payments != 1 || m.method != domain.PayBankTransfer || m.paid != 10 || m.stage != "collected" || m.journals != 2 {
+		t.Fatalf("after a transfer: %+v", m)
+	}
+	var reference string
+	if err := pool.QueryRow(ctx, `SELECT ip.reference FROM invoice_payments ip JOIN invoices i ON i.id = ip.invoice_id WHERE i.order_id = $1`, fifth).Scan(&reference); err != nil || reference != "FP 88123" {
+		t.Fatalf("reference %q, %v", reference, err)
+	}
+	if receipt := office.page("/orders/" + strconv.Itoa(fifth) + "/receipt"); !strings.Contains(receipt, "Bank transfer or QR") || strings.Contains(receipt, "ACH") {
+		t.Fatal("the receipt names the payment the American way")
 	}
 }

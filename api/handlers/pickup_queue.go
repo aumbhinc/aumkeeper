@@ -15,6 +15,7 @@ import (
 	"time"
 
 	"aumkeeper/internal/config"
+	"aumkeeper/internal/currency"
 	"aumkeeper/internal/domain"
 	"aumkeeper/internal/mail"
 	"aumkeeper/internal/pickupmail"
@@ -103,7 +104,7 @@ func (h *PickupQueueHandler) show(w http.ResponseWriter, r *http.Request, worksp
 	case "booksclosed":
 		view.Error = "The books are closed for today's date, so this step could not be recorded. Nothing changed."
 	case "method":
-		view.Error = "Choose cash or card, then try again. Nothing changed."
+		view.Error = "Choose how the customer paid, and keep the reference under 100 characters. Nothing changed."
 	}
 	rows, err := h.repo.Queue(r.Context(), workspaceID)
 	if err != nil {
@@ -115,6 +116,7 @@ func (h *PickupQueueHandler) show(w http.ResponseWriter, r *http.Request, worksp
 	loc := config.BusinessLocation(r.Context(), h.loc)
 	for _, row := range rows {
 		item := pickupQueueRow(row, loc, h.mailer != nil, businessCurrency(r))
+		item.Methods = pickupMethods(r)
 		if row.Stage == "collected" || row.Stage == "cancelled" {
 			view.Recent = append(view.Recent, item)
 		} else {
@@ -122,6 +124,20 @@ func (h *PickupQueueHandler) show(w http.ResponseWriter, r *http.Request, worksp
 		}
 	}
 	h.renderer.OK(w, "pickup_queue", data)
+}
+
+// pickupMethods lists the ways to pay at handover (#1550). An American
+// business keeps its two buttons, cash and card: nil.
+func pickupMethods(r *http.Request) []render.PaymentMethodOption {
+	country := config.BusinessCountry(r.Context())
+	if country == "" || country == currency.DefaultCountry {
+		return nil
+	}
+	var out []render.PaymentMethodOption
+	for _, m := range domain.PaymentMethodsIn(country) {
+		out = append(out, render.PaymentMethodOption{Key: m.Key, Label: m.Label, RefLabel: m.RefLabel})
+	}
+	return out
 }
 
 func pickupQueueRow(row repository.PickupWorkflow, loc *time.Location, mailEnabled bool, money currency.Currency) render.PickupQueueRow {
@@ -414,7 +430,7 @@ func (h *PickupQueueHandler) paidHandoff(w http.ResponseWriter, r *http.Request,
 	day := time.Now().In(config.BusinessLocation(r.Context(), h.loc))
 	res, err := h.repo.Transition(r.Context(), account.Workspace.ID, id, repository.PickupAction{
 		Action: "collect", Version: version, EventKey: r.PostForm.Get("event"), Actor: account.User,
-		Payment: &repository.PickupPayment{ExpectedCents: expected, Method: method, Day: day, DueDays: services.InvoiceTermsDays},
+		Payment: &repository.PickupPayment{ExpectedCents: expected, Method: method, Reference: r.PostForm.Get("reference"), Day: day, DueDays: services.InvoiceTermsDays},
 	})
 	switch {
 	case err == nil && res.Replayed:

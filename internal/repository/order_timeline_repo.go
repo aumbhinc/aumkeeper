@@ -10,6 +10,7 @@ import (
 
 	"github.com/jackc/pgx/v5"
 
+	"aumkeeper/internal/config"
 	"aumkeeper/internal/domain"
 )
 
@@ -113,7 +114,7 @@ func (r *orderTimelineRepository) Events(ctx context.Context, workspaceID, order
 		}
 		events = append(events, domain.OrderEvent{
 			At: at, Timed: true, Kind: domain.OrderEventPayment, Title: "Payment received",
-			Detail: fmt.Sprintf("%.2f by %s", amount, domain.PaymentMethodLabel(method)), Actor: actor,
+			Detail: fmt.Sprintf("%.2f by %s", amount, domain.PaymentMethodLabelIn(config.BusinessCountry(ctx), method)), Actor: actor,
 		})
 	}
 	pay.Close()

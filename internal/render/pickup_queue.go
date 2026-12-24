@@ -25,6 +25,8 @@ type PickupQueueRow struct {
 	CanAccept            bool
 	CanNoShow            bool   // ready, and the grace period has ended (#530)
 	UnpaidHandoff        string // the balance handed over unpaid, if any
+	// Methods are the ways to pay at handover; empty means cash or card.
+	Methods []PaymentMethodOption
 	// DueCents is the balance the page shows; "Paid, hand over" sends it
 	// back so a payment is taken only for that amount (#1262).
 	DueCents int64

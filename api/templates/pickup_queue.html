@@ -105,9 +105,13 @@
       <input type="hidden" name="version" value="{{ .Version }}"><input type="hidden" name="event" value="{{ .Event }}"><input type="hidden" name="due" value="{{ .DueCents }}">
       <fieldset class="pickup-paid">
         <legend>Customer paid {{ .Due }}</legend>
-        <label><input type="radio" name="method" value="cash" checked> Cash</label>
+        {{ if .Methods }}{{ range $i, $m := .Methods }}
+        <label><input type="radio" name="method" value="{{ $m.Key }}"{{ if not $i }} checked{{ end }}> {{ $m.Label }}</label>{{ end }}
+        <label class="pickup-ref">Reference (optional) <input name="reference" maxlength="100" autocomplete="off" placeholder="Transaction number"></label>
+        <small>For a transfer, QR or wallet, check that the money has arrived before you hand over.</small>
+        {{ else }}<label><input type="radio" name="method" value="cash" checked> Cash</label>
         <label><input type="radio" name="method" value="card"> Card</label>
-      </fieldset>
+      {{ end }}</fieldset>
       <button class="btn primary" name="action" value="paid">Paid {{ .Due }}, hand over</button>
     </form>
     {{ end }}

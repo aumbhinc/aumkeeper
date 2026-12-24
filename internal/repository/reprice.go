@@ -196,11 +196,12 @@ type RepriceInput struct {
 }
 
 // moveCountry changes the country and currency for the business's owner
-// ($1, $2). The state and tax rate belong to the old country, so they are
+// ($1, $2). The state and all tax settings belong to the old country, so they are
 // cleared, never carried over; the time zone changes only when the new
 // country has just one.
 const moveCountry = `
 	UPDATE workspaces SET country = $3, currency = $4, state = '', sales_tax_rate = 0,
+		tax_name = '', tax_number = '', prices_include_tax = FALSE,
 		time_zone = CASE WHEN $5::text = '' THEN time_zone ELSE $5::text END, updated_at = NOW()
 	WHERE id = $1 AND EXISTS (
 		SELECT 1 FROM workspace_members WHERE workspace_id = $1 AND user_id = $2 AND role = 'owner'
