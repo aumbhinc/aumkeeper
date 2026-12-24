@@ -13,10 +13,12 @@ import (
 	"github.com/anthropics/anthropic-sdk-go/v2/option"
 )
 
-// imageTokens is what one image is assumed to cost before the call: the
-// provider resizes large images to about 1.15 megapixels, about 1,600
-// tokens, so this is an upper bound for one image.
-const imageTokens = 1600
+// imageTokens is what one image is assumed to cost before the call. The
+// provider downscales a large image to at most 4,784 tokens on the models
+// with high-resolution vision, and to 1,568 on the others, so this is an
+// upper bound for one image (read 23 Dec 2026):
+// https://platform.claude.com/docs/en/build-with-claude/vision
+const imageTokens = 4784
 
 // maxBody is the most of a request or response the guard reads.
 const maxBody = 32 << 20
