@@ -14,6 +14,7 @@ import (
 	"aumkeeper/internal/repository"
 	"aumkeeper/internal/services"
 
+	"github.com/chromedp/cdproto/emulation"
 	"github.com/chromedp/cdproto/network"
 	"github.com/chromedp/chromedp"
 )
@@ -104,6 +105,8 @@ func TestPaymentScreenAsksAboutTaxOnPhone(t *testing.T) {
 	var wide bool
 	if err := chromedp.Run(bctx,
 		chromedp.EmulateViewport(360, 740, chromedp.EmulateMobile),
+		// Motion reduced, so the sheet isn't still sliding when it is tapped.
+		emulation.SetEmulatedMedia().WithFeatures([]*emulation.MediaFeature{{Name: "prefers-reduced-motion", Value: "reduce"}}),
 		network.SetCookie("aumkeeper_session", token).WithDomain("127.0.0.1").WithPath("/").WithHTTPOnly(true),
 		chromedp.Navigate(base+"/addorder"),
 		chromedp.Click(`.tile[data-name="Pie"]`, chromedp.ByQuery),
