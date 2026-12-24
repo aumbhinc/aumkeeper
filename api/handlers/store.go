@@ -98,7 +98,7 @@ func (h *StoreHandler) pad(w http.ResponseWriter, r *http.Request) {
 			view.NoDevice = true
 		case err != nil:
 			log.Println("❌ store pad:", err)
-			serviceUnavailable(w)
+			serviceUnavailable(w, r)
 			return
 		default:
 			view.Business, view.DeviceName = business, device.Name
