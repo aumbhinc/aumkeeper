@@ -175,6 +175,9 @@ func (m *Mailer) RunReminders(ctx context.Context) (int, error) {
 	}
 	sent := 0
 	for _, ws := range spaces {
+		if ctx.Err() != nil {
+			break // stopping: the next run takes the rest
+		}
 		// Due dates are the business's calendar days, not the server's (#1515).
 		ctx := config.WithBusinessLocation(ctx, ws.TimeZone)
 		today := m.today(ctx)
@@ -184,27 +187,34 @@ func (m *Mailer) RunReminders(ctx context.Context) (int, error) {
 			continue
 		}
 		for _, inv := range invoices {
+			// Once ctx ends nothing more is claimed, and the reminder
+			// already claimed is still sent or released (#1514).
+			if ctx.Err() != nil {
+				break
+			}
 			kind := AutoKindDue(inv, today)
 			if kind == "" || sendable(inv, kind) != nil {
 				continue
 			}
-			ok, err := m.Store.ClaimAuto(ctx, ws.ID, inv.ID, kind, inv.Customer.Email)
+			claimCtx, cancel := mail.Finish(ctx, mail.ClaimTimeout)
+			ok, err := m.Store.ClaimAuto(claimCtx, ws.ID, inv.ID, kind, inv.Customer.Email)
+			cancel()
 			if err != nil {
 				return sent, fmt.Errorf("claim reminder: %w", err)
 			}
 			if !ok {
 				continue
 			}
-			msg, err := m.message(ctx, inv, kind, ws.Name, "", ws.ReplyTo)
+			sendCtx, cancel := mail.Finish(ctx, mail.ScheduledSendTimeout)
+			msg, err := m.message(sendCtx, inv, kind, ws.Name, "", ws.ReplyTo)
 			if err == nil {
-				err = m.Mail.Send(ctx, msg)
+				err = m.Mail.Send(sendCtx, msg)
 			}
+			cancel()
 			if err != nil {
 				log.Printf("❌ %s for invoice %d: %v", kind, inv.ID, err)
-				// The send may have failed because ctx ended (a deploy). The
-				// claim must still go, or the reminder is never sent (#1514).
-				release, cancel := context.WithTimeout(context.WithoutCancel(ctx), 5*time.Second)
-				rerr := m.Store.ReleaseAuto(release, ws.ID, inv.ID, kind)
+				releaseCtx, cancel := mail.Finish(ctx, mail.ClaimTimeout)
+				rerr := m.Store.ReleaseAuto(releaseCtx, ws.ID, inv.ID, kind)
 				cancel()
 				if rerr != nil {
 					log.Printf("❌ release %s for invoice %d: %v", kind, inv.ID, rerr)

@@ -2,6 +2,7 @@ package invoicemail
 
 import (
 	"context"
+	"errors"
 	"strings"
 	"testing"
 	"time"
@@ -21,31 +22,46 @@ func (s ctxStore) ReleaseAuto(ctx context.Context, ws, inv int, kind string) err
 	return s.fakeStore.ReleaseAuto(ctx, ws, inv, kind)
 }
 
-// deployMail is a mail server connection cut by a deploy: the context ends
-// during the send.
-type deployMail struct{ cancel context.CancelFunc }
-
-func (d deployMail) Send(ctx context.Context, _ mail.Message) error {
-	d.cancel()
-	return ctx.Err()
+// deployMail is a send during which a deploy ends the app's context. Like the
+// real mailer it gives up when its own context has ended.
+type deployMail struct {
+	stop context.CancelFunc
+	to   *fakeMail
 }
 
-// A reminder cut off by a deploy is sent by the next run (#1514).
-func TestReminderCutOffByDeployIsRetried(t *testing.T) {
-	today := date(2026, 12, 8)
-	mm, store, sent := setup(today, invoice(7, domain.InvoiceStatusUnpaid, date(2026, 12, 7), "carl@client.test"))
-	mm.Store = ctxStore{store}
-	ctx, cancel := context.WithCancel(context.Background())
-	mm.Mail = deployMail{cancel}
-	if n, err := mm.RunReminders(ctx); err != nil || n != 0 {
-		t.Fatalf("cut-off run sent %d, %v", n, err)
+func (d deployMail) Send(ctx context.Context, m mail.Message) error {
+	d.stop()
+	if err := ctx.Err(); err != nil {
+		return err
 	}
-	if len(store.claims) != 0 {
-		t.Fatalf("the unsent reminder is still marked as sent: %v", store.claims)
+	return d.to.Send(ctx, m)
+}
+
+// A deploy lets the reminder in hand go out and starts no other; one the mail
+// server refuses is given back, and the next run sends the rest (#1514).
+func TestRemindersDuringADeploy(t *testing.T) {
+	today, due := date(2026, 12, 8), date(2026, 12, 7)
+	mm, store, sent := setup(today, invoice(7, domain.InvoiceStatusUnpaid, due, "carl@client.test"),
+		invoice(8, domain.InvoiceStatusUnpaid, due, "dora@client.test"))
+	mm.Store = ctxStore{store}
+	deploy := func() (int, error) {
+		ctx, cancel := context.WithCancel(context.Background())
+		defer cancel()
+		mm.Mail = deployMail{cancel, sent}
+		return mm.RunReminders(ctx)
+	}
+
+	sent.err = errors.New("smtp: 421 try again later")
+	if n, err := deploy(); err != nil || n != 0 || len(store.claims) != 0 {
+		t.Fatalf("refused during a deploy: sent %d, %v, still marked as sent %v", n, err, store.claims)
+	}
+	sent.err = nil
+	if n, err := deploy(); err != nil || n != 1 || len(store.claims) != 1 {
+		t.Fatalf("deploy: sent %d, %v, claims %v; want the one in hand", n, err, store.claims)
 	}
 	mm.Mail = sent
-	if n, err := mm.RunReminders(context.Background()); err != nil || n != 1 {
-		t.Fatalf("next run sent %d, %v; want 1", n, err)
+	if n, err := mm.RunReminders(context.Background()); err != nil || n != 1 || len(sent.sent) != 2 {
+		t.Fatalf("next run sent %d, %v, %d in all; want the other one", n, err, len(sent.sent))
 	}
 }
 

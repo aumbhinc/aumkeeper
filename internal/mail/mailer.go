@@ -202,6 +202,23 @@ func (s *SMTPMailer) Send(ctx context.Context, m Message) error {
 // DefaultSendTimeout bounds a send whose context has no deadline.
 const DefaultSendTimeout = 30 * time.Second
 
+// A scheduled email is claimed, sent and, if that fails, released, so that
+// the next run tries it again. A deploy must not cut it off in between: the
+// claim would stay and the email would never go out (#1514). The three steps
+// together stay under the 15 seconds that shutdown waits for them (#1584).
+const (
+	// ClaimTimeout bounds taking or giving back one claim.
+	ClaimTimeout = 2 * time.Second
+	// ScheduledSendTimeout bounds composing and sending one scheduled email.
+	ScheduledSendTimeout = 10 * time.Second
+)
+
+// Finish returns a context for one such step. It keeps ctx's values and goes
+// on for up to d after ctx ends.
+func Finish(ctx context.Context, d time.Duration) (context.Context, context.CancelFunc) {
+	return context.WithTimeout(context.WithoutCancel(ctx), d)
+}
+
 // sendOn runs one SMTP conversation on conn, as smtp.SendMail does:
 // STARTTLS when offered, then AUTH when credentials are set.
 func sendOn(conn net.Conn, host string, auth smtp.Auth, from, to string, raw []byte) error {

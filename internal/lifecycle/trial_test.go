@@ -206,3 +206,36 @@ func TestComposeOffersCardOnlyWhenConfigured(t *testing.T) {
 		}
 	}
 }
+
+// deployMail is a send during which a deploy ends the app's context. Like the
+// real mailer it gives up when its own context has ended.
+type deployMail struct {
+	stop context.CancelFunc
+	to   *fakeMail
+}
+
+func (d deployMail) Send(ctx context.Context, m mail.Message) error {
+	d.stop()
+	if err := ctx.Err(); err != nil {
+		return err
+	}
+	return d.to.Send(ctx, m)
+}
+
+// A deploy lets the email in hand go out and starts no other; the next run
+// sends the rest (#1514).
+func TestRunOnceDuringADeploy(t *testing.T) {
+	now := time.Date(2026, 12, 8, 10, 0, 0, 0, la)
+	store := &fakeStore{claimed: map[string]bool{}, due: []TrialCandidate{
+		{WorkspaceID: 1, OwnerEmail: "ana@rivera.test", Kind: KindTrialEnded, TrialEndsAt: now.AddDate(0, 0, -1)},
+		{WorkspaceID: 2, OwnerEmail: "kim@tools.test", Kind: KindTrialEnded, TrialEndsAt: now.AddDate(0, 0, -1)}}}
+	m := &fakeMail{}
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	if n, err := newMailer(store, deployMail{cancel, m}, now).RunOnce(ctx); err != nil || n != 1 || len(store.claimed) != 1 {
+		t.Fatalf("deploy: sent %d, %v, claims %v; want the one in hand", n, err, store.claimed)
+	}
+	if n, err := newMailer(store, m, now).RunOnce(context.Background()); err != nil || n != 1 || len(m.sent) != 2 {
+		t.Fatalf("next run sent %d, %v, %d in all; want the other one", n, err, len(m.sent))
+	}
+}
