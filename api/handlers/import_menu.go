@@ -3,6 +3,7 @@ package handlers
 import (
 	"bytes"
 	"errors"
+	"fmt"
 	"io"
 	"log"
 	"net/http"
@@ -69,6 +70,27 @@ func (h *ImportProductsHandler) readMenu(w http.ResponseWriter, r *http.Request)
 			up.FileName = filepath.Base(head.Filename)
 		}
 		up.Files = append(up.Files, data)
+	}
+	if sent := r.PostForm["sent"]; len(sent) > 0 && len(up.Files) == 0 && up.Address == "" {
+		if acct.Role != domain.RoleOwner || h.Sent == nil || len(sent) > services.MaxMenuPhotos {
+			h.refuseMenu(w, r, http.StatusBadRequest, fmt.Sprintf("Choose up to %d of your menu photos at a time.", services.MaxMenuPhotos))
+			return
+		}
+		ids := make([]int64, len(sent))
+		for i, s := range sent {
+			ids[i], _ = strconv.ParseInt(s, 10, 64)
+		}
+		files, err := h.Sent(r.Context(), acct.Workspace.ID, ids)
+		if errors.Is(err, repository.ErrNotFound) {
+			h.refuseMenu(w, r, http.StatusConflict, "One of those files was removed. Go back to your answers, or choose the menu here.")
+			return
+		}
+		if err != nil {
+			log.Printf("❌ menu from answers: %v", err)
+			h.refuseMenu(w, r, http.StatusServiceUnavailable, "Your menu photos could not be opened just now. Try again in a moment.")
+			return
+		}
+		up.Files, up.FileName = files, "Menu from your answers"
 	}
 	if up.Address == "" && len(up.Files) == 0 {
 		h.refuseMenu(w, r, http.StatusBadRequest, "Enter the menu's web address, or choose a PDF or photo.")

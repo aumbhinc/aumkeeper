@@ -45,7 +45,7 @@ func newAskEnv(t *testing.T) *askEnv {
 	for _, p := range []string{"GET /answers", "POST /answers/save", "POST /answers/file", "POST /answers/file/remove", "POST /answers/send", "POST /answers/reopen"} {
 		e.mux.Handle(p, pub)
 	}
-	owner := NewQuestionnaireOwnerHandler(e.pool)
+	owner := NewQuestionnaireOwnerHandler(e.pool, true)
 	e.mux.Handle("GET /online-store/answers", owner)
 	e.mux.Handle("POST /online-store/answers", owner)
 	e.mux.Handle("GET /online-store/answers/file/{id}", owner)

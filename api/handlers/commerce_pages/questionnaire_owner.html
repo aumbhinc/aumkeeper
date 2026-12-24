@@ -35,6 +35,16 @@
         <dl class="ask-list">{{ range .Read }}<dt>{{ .Ask }}</dt><dd>{{ if .Text }}{{ .Text }}{{ else if eq .State "unsure" }}Not sure{{ else }}Not answered{{ end }}</dd>{{ end }}</dl>
     </section>
     {{ end }}
+    {{ range .Menus }}
+    <form class="commerce-card commerce-stack" method="post" action="/products/import/menu" enctype="multipart/form-data">
+        <h2>Turn your menu into products</h2>
+        <p>Aum reads your {{ if eq (index . 0).ContentType "application/pdf" }}PDF{{ else if eq (len .) 1 }}photo{{ else }}{{ len . }} photos{{ end }}. Then you check every name and price. Nothing is sold before that.</p>
+        {{ range . }}<input type="hidden" name="sent" value="{{ .ID }}">{{ end }}
+        <label class="commerce-check"><input type="checkbox" name="wording" value="1">I’m allowed to use this menu’s descriptions</label>
+        <p class="commerce-muted">Leave it unticked for a brand’s menu unless the brand has agreed. Aum’s AI provider, Anthropic, reads the menu for us.</p>
+        <button class="commerce-button">Read my menu</button>
+    </form>
+    {{ end }}
     {{ if .Q.Files }}<section class="commerce-card commerce-stack"><h2>Photos and menus</h2><p class="commerce-muted">Only you and AumKeeper’s team can open these.</p>
         <ul class="ask-files">{{ range .Q.Files }}<li><a href="/online-store/answers/file/{{ .ID }}">{{ if eq .ContentType "application/pdf" }}Menu (PDF){{ else }}<img src="/online-store/answers/file/{{ .ID }}" alt="Uploaded {{ .Kind }}" loading="lazy">{{ end }}</a></li>{{ end }}</ul></section>{{ end }}
     {{ with .Advice }}<section class="commerce-card commerce-stack"><h2>Suggestions</h2><ul>{{ range . }}<li>{{ . }}</li>{{ end }}</ul></section>{{ end }}
