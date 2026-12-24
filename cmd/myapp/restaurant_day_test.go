@@ -262,7 +262,7 @@ func TestRestaurantDay(t *testing.T) {
 	// Summary: three meals' food was used ($9, one of them refunded) and
 	// five colas. The estimate and what was paid stand side by side.
 	summary := owner.page("/executive")
-	for _, want := range []string{"$28.60", "$14.60", "food cost you estimated", "Estimated food cost of dishes sold", "$9.00", "Food you recorded buying", "$85.40", "not accounting results"} {
+	for _, want := range []string{"$28.60", "$14.60", "food cost you estimated", "Estimated food cost of dishes sold", "$9.00", "Food you recorded buying", "$85.40", "not accounting results", "Your books are incomplete"} {
 		if !strings.Contains(summary, want) {
 			t.Errorf("the business summary doesn't say %q", want)
 		}
@@ -276,6 +276,155 @@ func TestRestaurantDay(t *testing.T) {
 		os.WriteFile(dir+"/summary.html", []byte(summary), 0o644)
 	}
 
+	// The owner chooses how food reaches the books (#1540).
+	const page = handlers.FoodCostsPath
+	says := func(what, body string, wants ...string) {
+		t.Helper()
+		for _, want := range wants {
+			if !strings.Contains(html.UnescapeString(body), want) {
+				t.Errorf("%s: the page doesn't say %q", what, want)
+			}
+		}
+	}
+	// $19 of meals: $9 after the discount and the refund, $10 online.
+	says("before a choice", owner.page(page), "$19.00 of dishes sold", "$9.00 you estimate", "$10.00", "$85.40", "haven't chosen", "Your books are incomplete", "Not available yet")
+	yes := url.Values{"method": {domain.FoodWhenBought}, "cost": {"5110"}, "pay": {"1110"}, "accountant": {"R. Lama, CPA"}, "approved": {"1"}}
+	for _, left := range []string{"cost", "pay", "accountant", "approved"} {
+		form := url.Values{}
+		for k, v := range yes {
+			if k != left {
+				form[k] = v
+			}
+		}
+		if rec := owner.do(http.MethodPost, page+"/method", form); rec.Code != http.StatusUnprocessableEntity {
+			t.Errorf("a choice without %s: %d", left, rec.Code)
+		}
+	}
+	if rec := owner.do(http.MethodPost, page+"/method", url.Values{"method": {"ingredients"}}); rec.Code != http.StatusUnprocessableEntity {
+		t.Errorf("a method that isn't available: %d", rec.Code)
+	}
+	role := func(to string) {
+		t.Helper()
+		if _, err := pool.Exec(ctx, `UPDATE workspace_members SET role = $2 WHERE workspace_id = $1`, ws, to); err != nil {
+			t.Fatal(err)
+		}
+	}
+	role("admin")
+	if rec := owner.do(http.MethodPost, page+"/method", yes); rec.Code != http.StatusForbidden {
+		t.Errorf("an admin chose the accounting: %d", rec.Code)
+	}
+	role("member")
+	if rec := owner.do(http.MethodGet, page, nil); rec.Code != http.StatusForbidden {
+		t.Errorf("a member sees food costs: %d", rec.Code)
+	}
+	role("owner")
+	if n := number(`SELECT count(*) FROM food_cost_methods WHERE workspace_id = $1`); n != 0 {
+		t.Fatalf("%d refused choices were saved", n)
+	}
+	for range 2 {
+		post("choose", page+"/method", yes, page)
+	}
+	if n := number(`SELECT count(*) FROM food_cost_methods WHERE workspace_id = $1`); n != 1 {
+		t.Errorf("a double tap saved %d choices", n)
+	}
+	// What was recorded before stays out of the books, and the page says so.
+	if got := balance("5110"); got != 0 {
+		t.Errorf("choosing posted %d", got)
+	}
+	says("after choosing", owner.page(page), "R. Lama, CPA", "1 food purchase ($85.40) isn't in them, because it is from before")
+
+	buy := func(key, amount, from string, want int) *httptest.ResponseRecorder {
+		t.Helper()
+		form := url.Values{"food": {"1"}, "kind": {"expense"}, "category": {domain.FoodCategory}, "requestKey": {key}, "date": {date[1]}, "amount": {amount}, "paidFrom": {from}}
+		rec := owner.do(http.MethodPost, "/ledger", form)
+		if rec.Code != want {
+			t.Fatalf("food for %s from %s: %d, want %d", amount, from, rec.Code, want)
+		}
+		return rec
+	}
+	says("the food form", owner.page("/ledger?add=food"), "Paid from", "Register drawer")
+	keyFor := func(n int) string { return strings.Repeat("k", len(key[1])-1) + strconv.Itoa(n) }
+	for range 2 { // a double tap posts it once
+		buy(keyFor(1), "40.10", "", http.StatusSeeOther)
+	}
+	buy(keyFor(2), "12.05", "2110", http.StatusSeeOther)
+	buy(keyFor(2), "12.05", "1110", http.StatusConflict) // the same form, another account
+	buy(keyFor(3), "5.00", "1131", http.StatusSeeOther)
+	buy(keyFor(4), "5.00", "4090", http.StatusUnprocessableEntity)
+	check := func(when string, want map[string]int64) {
+		t.Helper()
+		for code, cents := range want {
+			if got := balance(code); got != cents {
+				t.Errorf("%s: account %s is %d, want %d", when, code, got, cents)
+			}
+		}
+		if n := number(`SELECT COALESCE(SUM(l.debit_cents - l.credit_cents), 0)::bigint FROM accounting_lines l JOIN accounting_journals j ON j.id = l.journal_id AND j.posted WHERE j.workspace_id = $1`); n != 0 {
+			t.Errorf("%s: the books are out of balance by %d", when, n)
+		}
+	}
+	// Cost once, from three places; merchandise cost, stock and sales as before.
+	check("bought", map[string]int64{"5110": 5715, "1110": -4010, "2110": -1205, "1131": -500, "5100": 500, "1160": -500, "4090": -2860})
+	// The estimate is still only an estimate.
+	says("bought", owner.page(page), "$57.15", "$142.55", "$10.00")
+	says("the summary", owner.page("/executive"), "Food cost in your books", "$57.15", "$14.60")
+
+	// Deleting one reverses it, once.
+	entry := number(`SELECT id FROM ledger_entries WHERE workspace_id = $1 AND amount = 12.05`)
+	post("delete", "/ledger/"+strconv.FormatInt(entry, 10)+"/delete", url.Values{}, "/ledger")
+	if rec := owner.do(http.MethodPost, "/ledger/"+strconv.FormatInt(entry, 10)+"/delete", url.Values{}); rec.Code != http.StatusNotFound {
+		t.Errorf("deleted twice: %d", rec.Code)
+	}
+	check("deleted", map[string]int64{"5110": 4510, "2110": 0, "1110": -4010})
+
+	// Closed books refuse both, and nothing is half saved.
+	post("close", "/ledger/close-books", url.Values{"through": {date[1]}}, "/ledger")
+	entries := number(`SELECT count(*) FROM ledger_entries WHERE workspace_id = $1`)
+	says("closed", buy(keyFor(5), "9.99", "1110", http.StatusUnprocessableEntity).Body.String(), "books are closed")
+	entry = number(`SELECT id FROM ledger_entries WHERE workspace_id = $1 AND amount = 40.10`)
+	if rec := owner.do(http.MethodPost, "/ledger/"+strconv.FormatInt(entry, 10)+"/delete", url.Values{}); rec.Code != http.StatusConflict {
+		t.Errorf("deleted from closed books: %d", rec.Code)
+	}
+	if n := number(`SELECT count(*) FROM ledger_entries WHERE workspace_id = $1`); n != entries {
+		t.Errorf("closed books: %d entries, had %d", n, entries)
+	}
+	check("closed", map[string]int64{"5110": 4510, "1110": -4010})
+	if _, err := pool.Exec(ctx, `DELETE FROM accounting_period_locks WHERE workspace_id = $1`, ws); err != nil {
+		t.Logf("reopen by hand: %v", err)
+	}
+
+	// Another choice leaves what is posted alone.
+	post("choose again", page+"/method", url.Values{"method": {domain.FoodOutside}}, page)
+	says("outside", owner.page(page), "outside AumKeeper", "Your books here are incomplete", "R. Lama, CPA")
+	check("outside", map[string]int64{"5110": 4510})
+
+	// Estimates, for every dish on one page.
+	shown := strconv.FormatInt(int64(meal), 10)
+	estimate := func(was, now string) url.Values {
+		return url.Values{"dish": {shown}, "was" + shown: {was}, "cost" + shown: {now}}
+	}
+	for form, want := range map[string]int{"two": http.StatusUnprocessableEntity, "1.234": http.StatusUnprocessableEntity, "-1": http.StatusUnprocessableEntity} {
+		if rec := owner.do(http.MethodPost, page+"/estimates", estimate("300", form)); rec.Code != want {
+			t.Errorf("an estimate of %q: %d", form, rec.Code)
+		}
+	}
+	for range 2 {
+		post("estimate", page+"/estimates", estimate("300", "$3.25"), page)
+	}
+	if rec := owner.do(http.MethodPost, page+"/estimates", estimate("300", "4")); rec.Code != http.StatusConflict {
+		t.Errorf("an old page overwrote an estimate: %d", rec.Code)
+	}
+	stocked := strconv.Itoa(cola)
+	if rec := owner.do(http.MethodPost, page+"/estimates", url.Values{"dish": {stocked}, "was" + stocked: {"100"}, "cost" + stocked: {"5"}}); rec.Code != http.StatusConflict {
+		t.Errorf("a stocked product's cost was changed as an estimate: %d", rec.Code)
+	}
+	if n := number(`SELECT (cost * 100)::bigint FROM products WHERE workspace_id = $1 AND id = $2`, meal); n != 325 {
+		t.Errorf("the estimate is %d", n)
+	}
+	if dir := os.Getenv("DAY_PAGES"); dir != "" {
+		os.WriteFile(dir+"/foodcosts.html", []byte(owner.page(page)), 0o644)
+		os.WriteFile(dir+"/summary2.html", []byte(owner.page("/executive")), 0o644)
+	}
+
 	// A shop with no dishes sees none of this.
 	shopAcct := newAccount(t, ctx, pool, "retail@example.test")
 	shopToken := strings.Repeat("t", 43)
@@ -285,5 +434,12 @@ func TestRestaurantDay(t *testing.T) {
 	shop := &browser{t: t, app: app, cookies: map[string]string{handlers.SessionCookie: shopToken}}
 	if strings.Contains(shop.page("/ledger"), "Food bought") || strings.Contains(shop.page("/executive"), "Food you recorded") {
 		t.Error("a shop with no dishes is offered food records")
+	}
+	// Nor can another business read or change the kitchen's.
+	if other := shop.page(page); strings.Contains(other, "Chicken meal") || strings.Contains(other, "R. Lama") {
+		t.Error("another business sees the kitchen's food costs")
+	}
+	if rec := shop.do(http.MethodPost, page+"/estimates", estimate("325", "9")); rec.Code != http.StatusConflict {
+		t.Errorf("another business changed an estimate: %d", rec.Code)
 	}
 }

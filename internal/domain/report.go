@@ -15,6 +15,7 @@ type ExecutiveSummary struct {
 	GrossProfit        float64
 	GrossProfitKnown   bool
 	FoodBought         float64 // Ledger expenses under FoodCategory
+	Food               FoodCosts
 	EstimatedFoodCost  float64 // in GrossProfit, but not in the books (#1158)
 	MissingSalesCosts  int64
 	MissingReturnCosts int64

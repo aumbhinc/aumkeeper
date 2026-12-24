@@ -21,6 +21,9 @@ type LedgerEntry struct {
 	// RequestKey is the add form's one-time key; "" means none (no repeat
 	// check).
 	RequestKey string
+	// PaidFrom is the account code food was paid from (#1540), or "" for the
+	// owner's usual one. It is kept in the journal, not on the entry.
+	PaidFrom string
 
 	// Set for paid invoices.
 	InvoiceID     int

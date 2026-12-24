@@ -78,12 +78,10 @@ func (r *reportRepository) Executive(ctx context.Context, ws int, from, to, toda
 	gross, known := profit.GrossProfit()
 	s.GrossProfit, s.GrossProfitKnown = domain.Dollars(gross), known
 	s.EstimatedFoodCost = domain.Dollars(profit.EstimatedCostCents)
-	if err := db.QueryRow(ctx, `
-		SELECT COALESCE(SUM(amount), 0)::float8 FROM ledger_entries
-		WHERE workspace_id = $1 AND kind = 'expense' AND lower(trim(category)) = lower($4) AND entry_date BETWEEN $2 AND $3`,
-		ws, from, to, domain.FoodCategory).Scan(&s.FoodBought); err != nil {
-		return s, fmt.Errorf("food bought: %w", err)
+	if s.Food, err = readFoodCosts(ctx, db, ws, from, to, profit); err != nil {
+		return s, err
 	}
+	s.FoodBought = domain.Dollars(s.Food.Bought)
 	s.MissingSalesCosts, s.MissingReturnCosts = profit.MissingOrders, profit.MissingReversals
 	if !known && profit.MissingOrders > 0 {
 		if s.MissingCostProducts, s.MissingCostMore, err = readMissingCostProducts(ctx, db, ws, from, to); err != nil {
@@ -172,7 +170,14 @@ func (r *reportRepository) Executive(ctx context.Context, ws int, from, to, toda
 // uses. A partial refund takes the difference between cumulative quantities
 // before and after the return. Earlier refunds still count toward rounding
 // when only a later reversal is in the report range.
-const topProductsSQL = `
+const topProductsSQL = saleEventsSQL + `
+	SELECT name, SUM(units)::int, (SUM(net_cents) / 100.0)::float8 FROM events
+	GROUP BY product_id, name
+	ORDER BY 3 DESC, 1, product_id LIMIT 5`
+
+// saleEventsSQL is every line sold or returned from $2 to $3 in workspace $1,
+// with its share of the order's discount.
+const saleEventsSQL = `
 	WITH orders_in_scope AS (
 		SELECT o.id, o.order_date, (o.total - o.tax) * 100 AS net, o.subtotal
 		FROM orders o WHERE o.workspace_id = $1 AND o.status = 'fulfilled'
@@ -180,23 +185,20 @@ const topProductsSQL = `
 		    SELECT 1 FROM sale_reversals r WHERE r.order_id = o.id AND r.reversal_date BETWEEN $2 AND $3
 		  ))
 	), lines AS (
-		SELECT i.id, i.product_id, i.name, i.quantity, o.order_date,
+		SELECT i.id, i.product_id, i.name, i.quantity, i.stock_tracked, o.order_date,
 		       COALESCE(FLOOR(o.net * SUM(i.line_total) OVER (PARTITION BY o.id ORDER BY i.id) / NULLIF(o.subtotal, 0))
 		              - FLOOR(o.net * (SUM(i.line_total) OVER (PARTITION BY o.id ORDER BY i.id) - i.line_total)
 		                               / NULLIF(o.subtotal, 0)), 0) AS net_cents
 		FROM orders_in_scope o JOIN order_items i ON i.order_id = o.id
 	), returns AS (
-		SELECT i.product_id, i.name, r.reversal_date, -ri.quantity AS units, i.quantity,
+		SELECT i.product_id, i.name, i.stock_tracked, r.reversal_date, -ri.quantity AS units, i.quantity,
 		       i.net_cents, SUM(ri.quantity) OVER (PARTITION BY i.id ORDER BY r.id) AS returned
 		FROM lines i JOIN sale_reversal_items ri ON ri.item_id = i.id
 		JOIN sale_reversals r ON r.id = ri.reversal_id
 	), events AS (
-		SELECT product_id, name, quantity AS units, net_cents FROM lines WHERE order_date BETWEEN $2 AND $3
+		SELECT product_id, name, stock_tracked, quantity AS units, net_cents FROM lines WHERE order_date BETWEEN $2 AND $3
 		UNION ALL
-		SELECT product_id, name, units,
+		SELECT product_id, name, stock_tracked, units,
 		       FLOOR(net_cents * (returned + units) / quantity) - FLOOR(net_cents * returned / quantity)
 		FROM returns WHERE reversal_date BETWEEN $2 AND $3
-	)
-	SELECT name, SUM(units)::int, (SUM(net_cents) / 100.0)::float8 FROM events
-	GROUP BY product_id, name
-	ORDER BY 3 DESC, 1, product_id LIMIT 5`
+	)`
