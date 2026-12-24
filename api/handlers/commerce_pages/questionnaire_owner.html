@@ -17,13 +17,13 @@
             <h2>{{ .Ask }}</h2>
             <p class="ask-value">{{ .Text }}</p>
             {{ if .Same }}<p class="commerce-muted">Already on your store.</p>
-            {{ else }}<p class="commerce-muted">On your store now: {{ with .Now }}{{ . }}{{ else }}nothing yet{{ end }}</p>
-            <input type="hidden" name="value-{{ .Key }}" value="{{ .Raw }}">
+            {{ else }}<p class="commerce-muted">On your store now: {{ with .NowText }}{{ . }}{{ else }}nothing yet{{ end }}</p>
+            <input type="hidden" name="value-{{ .Key }}" value="{{ .Raw }}"><input type="hidden" name="now-{{ .Key }}" value="{{ .Now }}">
             <label class="commerce-check"><input type="checkbox" name="use" value="{{ .Key }}">Use this</label>{{ end }}
         </section>
         {{ end }}
         {{ if .Logos }}
-        <fieldset class="commerce-card commerce-stack"><legend>Logo</legend>
+        <fieldset class="commerce-card commerce-stack"><legend>Logo</legend><input type="hidden" name="now-logo" value="{{ .LogoNow }}">
             <label class="commerce-check"><input type="radio" name="logo" value="0" checked>Keep my store as it is</label>
             {{ range $i, $f := .Logos }}<label class="commerce-check"><input type="radio" name="logo" value="{{ $f.ID }}"><img class="ask-thumb" src="/online-store/answers/file/{{ $f.ID }}" alt="Uploaded logo" loading="lazy">Use this logo</label>{{ end }}
         </fieldset>

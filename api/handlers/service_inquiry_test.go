@@ -141,7 +141,7 @@ func TestInquiryPages(t *testing.T) {
 			t.Errorf("form missing %q", want)
 		}
 	}
-	if w.Code != http.StatusBadRequest || w.Header().Get("Referrer-Policy") != "no-referrer" {
+	if w.Code != http.StatusBadRequest || w.Header().Get("Referrer-Policy") != "strict-origin" {
 		t.Errorf("status %d, referrer %q", w.Code, w.Header().Get("Referrer-Policy"))
 	}
 

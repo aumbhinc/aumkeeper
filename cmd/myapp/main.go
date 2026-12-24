@@ -100,7 +100,15 @@ func main() {
 	// Renderer (FIXED)
 	// --------------------------------------------------
 
+	// Copy the templates for each currency before any of them runs (#1334).
+	byCurrency, err := api.CurrencyTemplates(templates)
+	if err != nil {
+		log.Fatalf("❌ currency templates: %v", err)
+	}
 	renderer := render.NewRenderer(templates, false)
+	for code, t := range byCurrency {
+		renderer.AddCurrency(code, t)
+	}
 
 	// --------------------------------------------------
 	// Routes + Database
@@ -226,6 +234,14 @@ func main() {
 			// retried with backoff every minute. Safe on every machine.
 			pickupMail := &pickupmail.Sender{DB: pool, Mail: mail.FromEnv(), BaseURL: os.Getenv("BASE_URL")}
 			go pickupMail.Run(ctx, 30*time.Second, time.Minute)
+
+			// AumKeeper's team hears that an owner sent their answers
+			// (#1570); a failed email is tried again.
+			team := os.Getenv("SALES_EMAIL")
+			if team == "" {
+				team, _, _ = strings.Cut(os.Getenv("ADMIN_EMAILS"), ",")
+			}
+			go (&handlers.QuestionnaireMailer{Pool: pool, Mail: mail.FromEnv(), To: strings.TrimSpace(team), BaseURL: os.Getenv("BASE_URL")}).Run(ctx, 30*time.Second)
 
 			// Online pickup orders staff never accepted within 48 hours are
 			// cancelled and their stock returns (#527). Only orders placed
@@ -574,6 +590,7 @@ func buildRoutesWithMailer(renderer *render.Renderer, pool *pgxpool.Pool, mailer
   <url><loc>https://aumkeeper.com/features/staff</loc></url>
   <url><loc>https://aumkeeper.com/tools/profit-margin-calculator</loc></url>
   <url><loc>https://aumkeeper.com/tools/business-plan-generator</loc></url>
+  <url><loc>https://aumkeeper.com/tools/plan-profit-calculator</loc></url>
 ` + industrySitemap() + `</urlset>
 `))
 	})
@@ -592,6 +609,10 @@ func buildRoutesWithMailer(renderer *render.Renderer, pool *pgxpool.Pool, mailer
 	profitMargin := handlers.NewProfitMarginHandler(renderer)
 	mux.Handle("GET /tools/profit-margin-calculator", profitMargin)
 	mux.Handle("POST /tools/profit-margin-calculator", profitMargin)
+	// Plan profitability calculator (#625).
+	planProfit := handlers.NewPlanProfitHandler(renderer)
+	mux.Handle("GET /tools/plan-profit-calculator", planProfit)
+	mux.Handle("POST /tools/plan-profit-calculator", planProfit)
 	// Add to home screen (#65): the app manifest and service worker.
 	mux.HandleFunc("GET /manifest.webmanifest", handlers.Manifest)
 	mux.HandleFunc("GET /sw.js", handlers.ServiceWorker)
@@ -1289,11 +1310,7 @@ func buildRoutesWithMailer(renderer *render.Renderer, pool *pgxpool.Pool, mailer
 	// The owner questionnaire (#1570): the owner's private link, the signed-in
 	// owner's approval, and staff's progress page.
 	if pool != nil {
-		team := os.Getenv("SALES_EMAIL")
-		if team == "" {
-			team, _, _ = strings.Cut(os.Getenv("ADMIN_EMAILS"), ",")
-		}
-		answers := handlers.NewQuestionnaireHandler(pool, strings.HasPrefix(baseURL, "https://"), handlers.QuestionnaireNotifier(mailer, strings.TrimSpace(team), baseURL))
+		answers := handlers.NewQuestionnaireHandler(pool, strings.HasPrefix(baseURL, "https://"))
 		for _, route := range []string{"GET /answers", "POST /answers/save", "POST /answers/file", "POST /answers/file/remove", "POST /answers/send", "POST /answers/reopen"} {
 			mux.Handle(route, answers)
 		}
@@ -1382,10 +1399,15 @@ func buildRoutesWithMailer(renderer *render.Renderer, pool *pgxpool.Pool, mailer
 	if staffService != nil {
 		mux.Handle("/addstaff", protect(handlers.NewAddStaffHandler(renderer, staffService)))
 		editStaff := protect(handlers.NewEditStaffHandler(renderer, staffService))
+		staffBulk := protect(handlers.NewStaffBulkHandler(renderer, staffService))
+		mux.Handle("/staffs/import", staffBulk)
+		mux.Handle("POST /staffs/import/commit", staffBulk)
 		mux.Handle("/staffs/{id}/edit", editStaff)
 		mux.Handle("POST /staffs/{id}/delete", editStaff)
 	} else {
 		mux.HandleFunc("/addstaff", dbUnavailable)
+		mux.HandleFunc("/staffs/import", dbUnavailable)
+		mux.HandleFunc("POST /staffs/import/commit", dbUnavailable)
 		mux.HandleFunc("/staffs/{id}/edit", dbUnavailable)
 		mux.HandleFunc("POST /staffs/{id}/delete", dbUnavailable)
 	}

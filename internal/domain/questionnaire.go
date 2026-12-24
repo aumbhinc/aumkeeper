@@ -1,6 +1,7 @@
 package domain
 
 import (
+	"cmp"
 	"errors"
 	"fmt"
 	"slices"
@@ -160,6 +161,18 @@ func NormalizeAnswer(q Question, in string) (string, error) {
 		h, err := DecodeHours(in)
 		if err != nil || len(h) == 0 {
 			return "", answerError("Enter an opening and a closing time.")
+		}
+		slices.SortFunc(h, func(a, b PickupInterval) int {
+			return cmp.Or(cmp.Compare(a.Weekday, b.Weekday), cmp.Compare(a.Opens, b.Opens))
+		})
+		for i := 1; i < len(h); i++ {
+			end := h[i-1].Closes
+			if end <= h[i-1].Opens { // past midnight
+				end += 1440
+			}
+			if h[i].Weekday == h[i-1].Weekday && h[i].Opens < end {
+				return "", answerError("Two of the times on " + h[i].Weekday.String() + " overlap.")
+			}
 		}
 		return EncodeHours(h), nil
 	}

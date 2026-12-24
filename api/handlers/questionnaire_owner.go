@@ -8,6 +8,7 @@ import (
 	"time"
 
 	"aumkeeper/internal/domain"
+	"aumkeeper/internal/httpsec"
 	"aumkeeper/internal/repository"
 
 	"github.com/jackc/pgx/v5"
@@ -22,18 +23,18 @@ import (
 //	GET  /online-store/answers/file/{id}  one of this business's files
 
 type questionnaireOwnerView struct {
-	Nonce, Problem, Next string
-	Q                    repository.Questionnaire
-	Use, Read            []questionnaireUse
-	Logos                []repository.QuestionnaireFile
-	Advice               []string
-	Saved, HasStore      bool
+	Nonce, Problem, LogoNow string
+	Q                       repository.Questionnaire
+	Use, Read               []questionnaireUse
+	Logos                   []repository.QuestionnaireFile
+	Advice                  []string
+	Saved, HasStore         bool
 }
 
 type questionnaireUse struct {
 	questionCard
-	Raw, Now, Kind string
-	Same           bool
+	Raw, Now, NowText string
+	Same              bool
 }
 
 func NewQuestionnaireOwnerHandler(pool *pgxpool.Pool) http.Handler {
@@ -54,7 +55,7 @@ func NewQuestionnaireOwnerHandler(pool *pgxpool.Pool) http.Handler {
 			questionnaireOwnerPage(w, r, pool, ws, http.StatusOK, "")
 			return
 		}
-		if s := r.Header.Get("Sec-Fetch-Site"); s != "" && s != "same-origin" {
+		if !httpsec.IsSameOrigin(r) {
 			http.Error(w, "Invalid request origin", http.StatusForbidden)
 			return
 		}
@@ -63,24 +64,26 @@ func NewQuestionnaireOwnerHandler(pool *pgxpool.Pool) http.Handler {
 			http.Error(w, "Invalid form", http.StatusBadRequest)
 			return
 		}
-		shown := map[string]string{}
+		shown, live := map[string]string{}, map[string]string{}
 		for _, k := range r.PostForm["use"] {
-			shown[k] = formLines(r.PostForm.Get("value-" + k))
+			shown[k], live[k] = formLines(r.PostForm.Get("value-"+k)), formLines(r.PostForm.Get("now-"+k))
 		}
 		logo, _ := strconv.ParseInt(r.PostForm.Get("logo"), 10, 64)
 		if logo > 0 {
-			shown["logo"] = "files"
+			shown["logo"], live["logo"] = "files", r.PostForm.Get("now-logo")
 		}
 		if len(shown) == 0 {
 			questionnaireOwnerPage(w, r, pool, ws, http.StatusBadRequest, "Tick what you want to use first.")
 			return
 		}
-		err := repository.ApplyQuestionnaire(r.Context(), pool, acct.User.ID, ws, shown, logo, time.Now())
+		err := repository.ApplyQuestionnaire(r.Context(), pool, acct.User.ID, ws, shown, live, logo, time.Now())
 		switch {
 		case err == nil:
 			http.Redirect(w, r, "/online-store/answers?msg=saved", http.StatusSeeOther)
 		case errors.Is(err, repository.ErrQuestionnaireChanged):
 			questionnaireOwnerPage(w, r, pool, ws, http.StatusConflict, "An answer changed after you opened this page, so nothing was saved. Check it again below.")
+		case errors.Is(err, repository.ErrStoreChanged):
+			questionnaireOwnerPage(w, r, pool, ws, http.StatusConflict, "Your store changed after you opened this page, so nothing was saved. Compare the answers with your store again below.")
 		case errors.Is(err, pgx.ErrNoRows):
 			questionnaireOwnerPage(w, r, pool, ws, http.StatusConflict, "Set up your online store first. Then come back here.")
 		case errors.Is(err, repository.ErrNotFound), errors.Is(err, repository.ErrProspectInvalid):
@@ -99,40 +102,34 @@ func questionnaireOwnerPage(w http.ResponseWriter, r *http.Request, pool *pgxpoo
 		return
 	}
 	v := questionnaireOwnerView{Problem: problem, Saved: r.URL.Query().Get("msg") == "saved", Q: q}
-	var store repository.Storefront
-	var hours string
-	var prep int
+	var current map[string]string
 	if err == nil {
-		store, err = repository.OwnerStorefront(r.Context(), pool, ws)
+		current, err = repository.StoreFacts(r.Context(), pool, ws)
 		v.HasStore = err == nil
 		if errors.Is(err, pgx.ErrNoRows) {
 			err = nil
 		}
-	}
-	if err == nil && v.HasStore {
-		hours, prep, err = repository.StoreHoursText(r.Context(), pool, ws)
 	}
 	if err != nil {
 		log.Printf("❌ questionnaire owner page: %v", err)
 		http.Error(w, "This page can't be shown right now. Try again in a minute.", http.StatusServiceUnavailable)
 		return
 	}
-	current := map[string]string{"name": store.DisplayName, "address": store.PickupAddress, "phone": store.PublicPhone, "hours": hours}
-	if prep > 0 {
-		current["prep"] = strconv.Itoa(prep) + " minutes"
-	}
 	if q.Submitted != nil {
 		cards, _ := questionCards(q)
 		for _, c := range cards {
-			u := questionnaireUse{questionCard: c, Raw: c.Value(), Now: current[c.Key], Kind: c.Question.Kind}
-			u.Same = u.Now == c.Text
+			u := questionnaireUse{questionCard: c, Raw: c.Value(), Now: current[c.Key], NowText: domain.AnswerText(c.Question, current[c.Key])}
+			u.Same = u.Now == u.Raw
 			if c.Applies && c.Question.Kind != domain.AskFiles && u.Raw != "" {
 				v.Use = append(v.Use, u)
 			} else {
 				v.Read = append(v.Read, u)
 			}
 		}
-		v.Logos, v.Advice = q.FilesOf("logo"), questionnaireAdvice(q)
+		if q.Answers["logo"].Value() == "files" { // not after "I don't have any"
+			v.Logos, v.LogoNow = q.FilesOf("logo"), current["logo"]
+		}
+		v.Advice = questionnaireAdvice(q)
 	}
 	renderQuestionnaire(w, status, "questionnaire_owner.html", &v, func(n string) { v.Nonce = n })
 }

@@ -16,10 +16,15 @@ CREATE TABLE owner_questionnaires (
     submitted_at TIMESTAMPTZ,
     submitted_name TEXT NOT NULL DEFAULT '' CHECK (char_length(submitted_name) <= 120),
     consent_text TEXT NOT NULL DEFAULT '',
+    -- When to email the team that answers came in (NULL: nothing to send),
+    -- and when that last worked.
+    notice_due_at TIMESTAMPTZ,
+    notice_sent_at TIMESTAMPTZ,
     CHECK (submitted_at IS NULL OR (submitted_name <> '' AND consent_text <> '')),
     UNIQUE (id, workspace_id)
 );
 CREATE UNIQUE INDEX owner_questionnaires_one ON owner_questionnaires (workspace_id);
+CREATE INDEX owner_questionnaires_notice ON owner_questionnaires (notice_due_at) WHERE notice_due_at IS NOT NULL;
 
 CREATE TABLE owner_questionnaire_answers (
     questionnaire_id BIGINT NOT NULL REFERENCES owner_questionnaires(id) ON DELETE CASCADE,

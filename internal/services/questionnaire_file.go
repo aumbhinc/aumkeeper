@@ -15,13 +15,9 @@ import (
 const (
 	MaxQuestionnaireUpload = 15 << 20 // a phone photo as taken
 	maxQuestionnaireStored = 5 << 20
-	questionnaireSide      = 2400       // pixels: a menu's small print stays readable
-	maxQuestionnairePixels = 50_000_000 // what is decoded at once
+	questionnaireSide      = 2400 // pixels: a menu's small print stays readable
+	maxQuestionnairePixels = 50_000_000
 )
-
-// questionnaireDecodes bounds memory: a large photo takes about 200 MB while
-// it is being made smaller.
-var questionnaireDecodes = make(chan struct{}, 2)
 
 // PrepareQuestionnaireFile checks an upload by its contents and returns what
 // is stored: a new JPEG, upright and without the camera's details (such as
@@ -54,17 +50,26 @@ func PrepareQuestionnaireFile(data []byte, pdf bool) (out []byte, contentType st
 	if cfg.Width > 12000 || cfg.Height > 12000 || cfg.Width*cfg.Height > maxQuestionnairePixels {
 		return nil, "", &ImageError{"This photo is too large. Take it again at a smaller size."}
 	}
-	questionnaireDecodes <- struct{}{}
-	defer func() { <-questionnaireDecodes }()
-	src, _, err := image.Decode(bytes.NewReader(data))
+	side := questionnaireSide
+	if cfg.Width*cfg.Height > 40_000_000 {
+		side = 2000 // the largest phone photos would need too much memory
+	}
+	var dst *image.RGBA
+	err = withPicture(data, side, func(src image.Image) error {
+		b := src.Bounds()
+		scale := min(1, float64(side)/float64(max(b.Dx(), b.Dy())))
+		dst = image.NewRGBA(image.Rect(0, 0, max(1, int(float64(b.Dx())*scale)), max(1, int(float64(b.Dy())*scale))))
+		draw.Draw(dst, dst.Bounds(), image.White, image.Point{}, draw.Src)
+		draw.CatmullRom.Scale(dst, dst.Bounds(), src, b, draw.Over, nil)
+		return nil
+	})
+	var refused *ImageError
+	if errors.As(err, &refused) {
+		return nil, "", err
+	}
 	if err != nil {
 		return nil, "", &ImageError{"This photo could not be read. Try taking it again."}
 	}
-	b := src.Bounds()
-	scale := min(1, float64(questionnaireSide)/float64(max(b.Dx(), b.Dy())))
-	dst := image.NewRGBA(image.Rect(0, 0, max(1, int(float64(b.Dx())*scale)), max(1, int(float64(b.Dy())*scale))))
-	draw.Draw(dst, dst.Bounds(), image.White, image.Point{}, draw.Src)
-	draw.CatmullRom.Scale(dst, dst.Bounds(), src, b, draw.Over, nil)
 	if format == "jpeg" {
 		dst = upright(dst, jpegOrientation(data))
 	}

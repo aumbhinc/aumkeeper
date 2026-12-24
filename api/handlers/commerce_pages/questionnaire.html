@@ -3,13 +3,13 @@
 <head>
     {{ template "commerce_head" . }}
     <meta name="robots" content="noindex,nofollow">
-    <title>Set up {{ .Q.Business }}</title>
+    <title>Set up {{ .Q.Title }}</title>
 </head>
 <body>
 <main class="commerce-page ask-page" data-id="{{ .Q.ID }}">
     <header class="commerce-stack">
         <p class="commerce-muted">AumKeeper</p>
-        <h1>{{ if .Sent }}Thank you, {{ .Q.SubmittedName }}{{ else }}Set up {{ .Q.Business }}{{ end }}</h1>
+        <h1>{{ if .Sent }}Thank you, {{ .Q.SubmittedName }}{{ else }}Set up {{ .Q.Title }}{{ end }}</h1>
         {{ if .Sent }}<p>Your answers are with us. Nothing on your store has changed. You approve what goes live after signing in.</p>
         <p><a class="commerce-link" href="/online-store/answers">Sign in and use my answers</a></p>
         {{ else }}<p>Check what we have and fix what’s wrong. Your answers save as you go, so you can stop and open this link again later.</p>{{ end }}
@@ -23,12 +23,13 @@
     {{ if .Sent }}
     {{ if .CanReopen }}<form method="post" action="/answers/reopen"><input type="hidden" name="id" value="{{ .Q.ID }}"><button class="commerce-button commerce-secondary">Change something</button></form>{{ end }}
     {{ else }}
-    <form class="commerce-card commerce-stack" method="post" action="/answers/send" aria-labelledby="send-heading">
+    <form class="commerce-card commerce-stack" method="post" action="/answers/send" aria-labelledby="send-heading" id="ask-send">
         <h2 id="send-heading">Send your answers</h2>
         <p class="commerce-muted">You can send now and leave some questions for later.</p>
         <input type="hidden" name="id" value="{{ .Q.ID }}">
         <label class="commerce-field">Your name<input name="name" maxlength="120" autocomplete="name" required></label>
         <label class="commerce-check ask-consent"><input type="checkbox" name="consent" value="yes" required><span>{{ .Consent }}</span></label>
+        <p class="ask-problem" id="ask-send-problem" role="alert"></p>
         <button class="commerce-button">Send answers</button>
     </form>
     {{ end }}
@@ -94,7 +95,9 @@
     <p class="commerce-muted">Fill in every day the kitchen is open. Leave a closed day empty.</p>
     {{ range .Days }}<fieldset class="ask-hours"><legend>{{ .Name }}</legend>
     <label class="commerce-field">Opens<input type="time" name="opens-{{ .Day }}" value="{{ .Opens }}"></label>
-    <label class="commerce-field">Closes<input type="time" name="closes-{{ .Day }}" value="{{ .Closes }}"></label></fieldset>{{ end }}
+    <label class="commerce-field">Closes<input type="time" name="closes-{{ .Day }}" value="{{ .Closes }}"></label>
+    {{ $day := .Day }}{{ range .More }}<label class="commerce-field">Opens again<input type="time" name="opens-{{ $day }}-{{ .N }}" value="{{ .Opens }}"></label>
+    <label class="commerce-field">Closes<input type="time" name="closes-{{ $day }}-{{ .N }}" value="{{ .Closes }}"></label>{{ end }}</fieldset>{{ end }}
 </details>
 {{ else if eq .Question.Kind "long" }}<textarea class="ask-input" name="answer" rows="3" maxlength="1000" aria-labelledby="h-{{ .Key }}">{{ .Prefill }}</textarea>
 {{ else }}<input class="ask-input" name="answer" aria-labelledby="h-{{ .Key }}" value="{{ .Prefill }}"{{ if eq .Question.Kind "phone" }} type="tel" autocomplete="tel" maxlength="40"{{ else if eq .Question.Kind "minutes" }} inputmode="numeric" maxlength="3"{{ else if eq .Question.Kind "percent" }} inputmode="decimal" maxlength="7" placeholder="For example 9.45"{{ else }} maxlength="120"{{ end }}>{{ end }}
@@ -105,27 +108,43 @@
     document.documentElement.classList.add("js");
     var count = document.getElementById("ask-count"), bar = document.getElementById("ask-bar");
     var words = { confirmed: "Confirmed: ", corrected: "Changed to: ", answered: "Your answer: " };
+    // Nothing on the page moves while a finger or button is down: leaving a box
+    // saves it, and a button that moved away would miss the tap.
+    var still = Promise.resolve();
+    document.addEventListener("mousedown", function () {
+        still = new Promise(function (go) {
+            document.addEventListener("mouseup", function () { setTimeout(go, 0); }, { capture: true, once: true });
+            setTimeout(go, 1500);
+        });
+    }, true);
+    function post(form, data) {
+        return fetch(form.action, { method: "POST", body: data, headers: { Accept: "application/json" }, credentials: "same-origin" })
+            .then(function (r) { return r.json().catch(function () { return {}; }).then(function (b) { return { ok: r.ok, refused: r.status >= 400 && r.status < 500, body: b }; }); })
+            .catch(function () { return { ok: false, body: { error: "Not saved: no connection. Try again." } }; });
+    }
     function send(form, data) {
         var card = form.closest(".ask-card"), problem = card.querySelector("[data-problem]"), state = card.querySelector("[data-state]");
         // Saves for one question go one after another, so the last one wins.
         var turn = (card.saving || Promise.resolve()).then(function () {
-            state.textContent = "Saving…";
-            return fetch(form.action, { method: "POST", body: data, headers: { Accept: "application/json" }, credentials: "same-origin" })
-                .then(function (r) { return r.json().catch(function () { return {}; }).then(function (b) { return { ok: r.ok, body: b }; }); })
-                .catch(function () { return { ok: false, body: { error: "Not saved: no connection. Try again." } }; })
-                .then(function (a) {
-                    if (!a.ok) {
-                        problem.textContent = a.body.error || "Not saved. Try again.";
-                        state.textContent = "";
-                        return false;
-                    }
-                    problem.textContent = "";
-                    state.textContent = a.body.state === "unsure" ? "Not sure. We’ll ask you about it." : (words[a.body.state] || "") + (a.body.text || "");
-                    card.classList.toggle("is-done", a.body.state !== "open");
-                    count.textContent = a.body.done + " of " + a.body.total + " answered";
-                    bar.value = a.body.done;
-                    return true;
-                });
+            still.then(function () { if (card.saving === turn) state.textContent = "Saving…"; });
+            return post(form, data);
+        }).then(function (a) {
+            // What failed is sent again before leaving; a refused photo is not.
+            card.failed = a.ok || (a.refused && form.hasAttribute("data-upload")) ? null : { form: form, data: data };
+            return still.then(function () {
+                if (card.saving === turn) card.saving = null;
+                if (!a.ok) {
+                    problem.textContent = a.body.error || "Not saved. Try again.";
+                    state.textContent = "";
+                    return false;
+                }
+                problem.textContent = "";
+                state.textContent = a.body.state === "unsure" ? "Not sure. We’ll ask you about it." : (words[a.body.state] || "") + (a.body.text || "");
+                card.classList.toggle("is-done", a.body.state !== "open");
+                count.textContent = a.body.done + " of " + a.body.total + " answered";
+                bar.value = a.body.done;
+                return true;
+            });
         });
         card.saving = turn;
         return turn;
@@ -136,20 +155,58 @@
         return data;
     }
     document.querySelectorAll("form[data-save]").forEach(function (form) {
+        // Safari before 15.4 doesn't say which button was pressed.
+        form.addEventListener("click", function (e) { form.pressed = e.target.closest("button"); });
         form.addEventListener("submit", function (e) {
             e.preventDefault();
-            var button = e.submitter;
+            var button = e.submitter || form.pressed;
+            form.closest(".ask-card").querySelectorAll("form").forEach(function (f) { f.typed = false; });
             send(form, encode(form, button)).then(function (ok) {
                 if (!ok || !button) return;
                 form.querySelectorAll("[aria-pressed]").forEach(function (b) { b.setAttribute("aria-pressed", String(b === button)); });
             });
         });
-        if (form.hasAttribute("data-auto")) form.addEventListener("change", function () {
+        if (!form.hasAttribute("data-auto")) return;
+        form.addEventListener("input", function () { form.typed = true; });
+        form.addEventListener("change", function () {
             var times = Array.from(form.querySelectorAll("input[type=time]"));
             if (times.length && times.some(function (t) { return t.name.indexOf("opens") >= 0 && !t.value !== !times.find(function (c) { return c.name === t.name.replace("opens", "closes"); }).value; })) return;
+            form.typed = false;
             send(form, encode(form));
         });
     });
+    // everythingSaved sends what is still only typed, or failed before, waits
+    // for every save, and gives the first question that isn't saved.
+    function everythingSaved() {
+        var cards = Array.from(document.querySelectorAll(".ask-card"));
+        return Promise.all(cards.map(function (card) {
+            var typed = Array.from(card.querySelectorAll("form[data-auto]")).find(function (f) { return f.typed; });
+            if (typed) { typed.typed = false; send(typed, encode(typed)); }
+            return Promise.resolve(card.uploading).then(function () { return card.saving; }).then(function () {
+                if (!card.failed) return null;
+                var box = card.failed.form.querySelector(".ask-input");
+                if (box && !box.value.trim() && !card.classList.contains("is-done")) return null; // emptied again: nothing to keep
+                return typed ? card : send(card.failed.form, card.failed.data).then(function (ok) { return ok ? null : card; });
+            });
+        })).then(function (left) { return left.find(Boolean) || null; });
+    }
+    var last = document.getElementById("ask-send"), leaving = false;
+    last.addEventListener("submit", function (e) {
+        e.preventDefault();
+        if (leaving) return;
+        leaving = true;
+        var button = last.querySelector("button"), problem = document.getElementById("ask-send-problem");
+        button.textContent = "Sending…";
+        problem.textContent = "";
+        everythingSaved().then(function (card) {
+            if (!card) { last.submit(); return; }
+            leaving = false;
+            button.textContent = "Send answers";
+            problem.textContent = "One answer isn’t saved yet: “" + card.querySelector("h2").textContent + "” Check it, then send again.";
+            card.scrollIntoView({ block: "center" });
+        });
+    });
+    window.addEventListener("pageshow", function (e) { if (e.persisted) location.reload(); });
     // Phone photos are made smaller before they are sent.
     function smaller(file) {
         if (file.type === "application/pdf" || file.size < 1500000 || !window.createImageBitmap) return Promise.resolve(file);
@@ -172,7 +229,9 @@
                     return send(form, data);
                 }).then(function (ok) { all = all && ok; });
             });
-            next.then(function () { input.value = ""; if (all && files.length) location.replace("/answers?r=" + Date.now() + "#" + form.closest(".ask-card").id); });
+            // The page is made again to list the photos, once nothing typed can be lost.
+            form.closest(".ask-card").uploading = next;
+            next.then(function () { input.value = ""; return all && files.length ? everythingSaved() : true; }).then(function (left) { if (!left && !leaving) location.replace("/answers?r=" + Date.now() + "#" + form.closest(".ask-card").id); });
         });
     });
 })();

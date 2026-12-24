@@ -4,7 +4,9 @@ import (
 	"bytes"
 	"context"
 	"encoding/binary"
+	"errors"
 	"fmt"
+	"html"
 	"image"
 	"image/color"
 	"image/jpeg"
@@ -18,17 +20,17 @@ import (
 	"time"
 
 	"aumkeeper/internal/domain"
+	"aumkeeper/internal/mail"
 	"aumkeeper/internal/repository"
 	"aumkeeper/internal/services"
 )
 
 type askEnv struct {
 	*delegEnv
-	t      *testing.T
-	mux    *http.ServeMux
-	id     int64
-	key    string
-	notify int
+	t   *testing.T
+	mux *http.ServeMux
+	id  int64
+	key string
 }
 
 var askLinkRE = regexp.MustCompile(`/answers\?k=([\w-]{43})`)
@@ -39,7 +41,7 @@ func newAskEnv(t *testing.T) *askEnv {
 	if _, err := e.pool.Exec(e.ctx, `UPDATE storefronts SET enabled=TRUE, display_name='Fuel Stop', pickup_address='1 Main RdAnytown', public_phone='', pickup_prep_minutes=0 WHERE workspace_id=$1`, e.ws); err != nil {
 		t.Fatal(err)
 	}
-	pub := NewQuestionnaireHandler(e.pool, true, func(context.Context, repository.Questionnaire) { e.notify++ })
+	pub := NewQuestionnaireHandler(e.pool, true)
 	for _, p := range []string{"GET /answers", "POST /answers/save", "POST /answers/file", "POST /answers/file/remove", "POST /answers/send", "POST /answers/reopen"} {
 		e.mux.Handle(p, pub)
 	}
@@ -163,16 +165,13 @@ func TestQuestionnaireFromLinkToStore(t *testing.T) {
 	body := page.Body.String()
 	for _, want := range []string{"Set up Fuel Stop", "0 of 12 answered", "1 Main RdAnytown", "20 minutes"} {
 		if !strings.Contains(body, want) {
-			if want == "Set up Fuel Stop" { // the heading is the business's name
-				continue
-			}
 			t.Errorf("page lacks %q", want)
 		}
 	}
 	if n := strings.Count(body, `class="commerce-card ask-card`); n != 12 {
 		t.Errorf("%d questions, want 12", n)
 	}
-	if strings.Contains(body, e.key) || page.Header().Get("Referrer-Policy") != "no-referrer" || page.Header().Get("Cache-Control") != "no-store" {
+	if strings.Contains(body, e.key) || page.Header().Get("Referrer-Policy") != "same-origin" || w.Header().Get("Referrer-Policy") != "no-referrer" || page.Header().Get("Cache-Control") != "no-store" {
 		t.Error("the page repeats its key, or may be cached or sent on")
 	}
 
@@ -244,9 +243,6 @@ func TestQuestionnaireFromLinkToStore(t *testing.T) {
 			t.Fatalf("send: %d", w.Code)
 		}
 	}
-	if e.notify != 1 {
-		t.Errorf("team told %d times, want 1", e.notify)
-	}
 	if code := e.save("phone", "save", "answer", "318 555 0199"); code != http.StatusConflict {
 		t.Errorf("changed after sending: %d", code)
 	}
@@ -258,7 +254,10 @@ func TestQuestionnaireFromLinkToStore(t *testing.T) {
 	if b := e.ownerDo(e.owner, "GET", "/online-store/answers", nil).Body.String(); !strings.Contains(b, "On your store now: 1 Main RdAnytown") || !strings.Contains(b, "Every day, 5:00 AM to 8:00 PM") {
 		t.Error("owner page must show the new answer beside what is on the store")
 	}
-	use := url.Values{"use": {"address", "hours", "prep"}, "value-address": {"1 Main Rd\r\nAnytown"}, "value-hours": {"stale"}, "value-prep": {"20"}}
+	use := e.shownNow()
+	use["use"] = []string{"address", "hours", "prep"}
+	use.Set("value-address", "1 Main Rd\r\nAnytown") // as a browser sends it
+	use.Set("value-hours", "stale")
 	if w := e.ownerDo(e.owner, "POST", "/online-store/answers", use); w.Code != http.StatusConflict || e.store() != before {
 		t.Fatalf("an answer the owner didn't see: %d, or half was saved", w.Code)
 	}
@@ -273,8 +272,11 @@ func TestQuestionnaireFromLinkToStore(t *testing.T) {
 	if err != nil || s.PickupAddress != "1 Main Rd\nAnytown" || s.PublicPhone != "" || !s.HasLogo {
 		t.Fatalf("store = %+v, %v", s, err)
 	}
-	if text, prep, _ := repository.StoreHoursText(e.ctx, e.pool, e.ws); text != "Every day, 5:00 AM to 8:00 PM" || prep != 20 {
-		t.Errorf("hours %q, prep %d", text, prep)
+	if facts, err := repository.StoreFacts(e.ctx, e.pool, e.ws); err != nil || facts["hours"] != hours || facts["prep"] != "20" {
+		t.Errorf("store = %v, %v", facts, err)
+	}
+	if w := e.ownerDo(e.owner, "POST", "/online-store/answers", use); w.Code != http.StatusConflict {
+		t.Errorf("the same form again: %d", w.Code)
 	}
 	for _, never := range []string{"tax", "delivery", "brand", "open24", "products"} {
 		if w := e.ownerDo(e.owner, "POST", "/online-store/answers", url.Values{"use": {never}, "value-" + never: {"no"}}); w.Code != http.StatusNotFound {
@@ -283,6 +285,178 @@ func TestQuestionnaireFromLinkToStore(t *testing.T) {
 	}
 	if w := e.as(e.key, "POST", "/answers/reopen", url.Values{"id": {id}}); w.Code != http.StatusConflict {
 		t.Errorf("reopened after the store used it: %d", w.Code)
+	}
+}
+
+var askHiddenRE = regexp.MustCompile(`<input type="hidden" name="((?:value|now)-\w+)" value="([^"]*)">`)
+
+// shownNow is what the owner's page would post: every answer, and what the
+// store had when the page was made.
+func (e *askEnv) shownNow() url.Values {
+	f := url.Values{}
+	for _, m := range askHiddenRE.FindAllStringSubmatch(e.ownerDo(e.owner, "GET", "/online-store/answers", nil).Body.String(), -1) {
+		f.Set(m[1], html.UnescapeString(m[2]))
+	}
+	return f
+}
+
+func (e *askEnv) send() int {
+	return e.as(e.key, "POST", "/answers/send", url.Values{"id": {fmt.Sprint(e.id)}, "name": {"Sam"}, "consent": {"yes"}}).Code
+}
+
+// Nothing the owner changed on the store after opening the page is
+// overwritten unseen.
+func TestQuestionnaireKeepsLaterStoreChanges(t *testing.T) {
+	e := newAskEnv(t)
+	e.save("address", "save", "answer", "1 Main Rd, Anytown")
+	e.upload("logo", "logo", sidewaysPhoto(t))
+	e.send()
+	form := e.shownNow()
+	form.Set("use", "address")
+	if _, err := e.pool.Exec(e.ctx, `UPDATE storefronts SET pickup_address='99 New Address' WHERE workspace_id=$1`, e.ws); err != nil {
+		t.Fatal(err)
+	}
+	before := e.store()
+	w := e.ownerDo(e.owner, "POST", "/online-store/answers", form)
+	if w.Code != http.StatusConflict || e.store() != before || !strings.Contains(w.Body.String(), "On your store now: 99 New Address") {
+		t.Fatalf("overwrote a newer address: %d", w.Code)
+	}
+	form = e.shownNow()
+	form.Set("use", "address")
+	if w := e.ownerDo(e.owner, "POST", "/online-store/answers", form); w.Code != http.StatusSeeOther {
+		t.Fatalf("after looking again: %d", w.Code)
+	}
+
+	// The logo too.
+	var logo int64
+	if err := e.pool.QueryRow(e.ctx, `SELECT id FROM owner_questionnaire_files WHERE workspace_id=$1`, e.ws).Scan(&logo); err != nil {
+		t.Fatal(err)
+	}
+	form = e.shownNow()
+	form.Set("logo", fmt.Sprint(logo))
+	if err := repository.SaveStorefrontBrand(e.ctx, e.pool, e.ws, "logo", domain.ProductImage{Data: []byte("newer"), ContentType: "image/png"}); err != nil {
+		t.Fatal(err)
+	}
+	if w := e.ownerDo(e.owner, "POST", "/online-store/answers", form); w.Code != http.StatusConflict {
+		t.Errorf("overwrote a newer logo: %d", w.Code)
+	}
+}
+
+// A logo sent before "I don't have any" isn't offered.
+func TestQuestionnaireWithdrawnLogo(t *testing.T) {
+	e := newAskEnv(t)
+	e.upload("logo", "logo", sidewaysPhoto(t))
+	e.save("logo", "none")
+	e.send()
+	if b := e.ownerDo(e.owner, "GET", "/online-store/answers", nil).Body.String(); strings.Contains(b, "Use this logo") {
+		t.Error("offers a logo the owner took back")
+	}
+}
+
+type askMail struct {
+	down bool
+	sent []mail.Message
+}
+
+func (m *askMail) Send(_ context.Context, msg mail.Message) error {
+	if m.down {
+		return errors.New("mail is down")
+	}
+	m.sent = append(m.sent, msg)
+	return nil
+}
+
+// The team hears once, a failed email is tried again, and sending over and
+// over doesn't fill their inbox.
+func TestQuestionnaireTellsTheTeam(t *testing.T) {
+	e := newAskEnv(t)
+	e.save("phone", "save", "answer", "(318) 555-0100")
+	box := &askMail{down: true}
+	m := &QuestionnaireMailer{Pool: e.pool, Mail: box, To: "team@x.test", BaseURL: "https://x.test"}
+	mine := func(now time.Time) (n int) {
+		t.Helper()
+		box.sent = nil
+		if _, err := m.RunOnce(e.ctx, now); err != nil {
+			t.Fatal(err)
+		}
+		for _, s := range box.sent {
+			if strings.Contains(s.Body, fmt.Sprintf("/admin/questionnaires/%d\n", e.id)) {
+				n++
+				if strings.Contains(s.Body, "555-0100") {
+					t.Error("the email holds an answer")
+				}
+			}
+		}
+		return n
+	}
+	now := time.Now()
+	e.send()
+	now = now.Add(time.Minute)
+	mine(now) // fails
+	box.down = false
+	if n := mine(now.Add(time.Minute)); n != 0 {
+		t.Errorf("sent %d while another machine may still be sending it", n)
+	}
+	now = now.Add(6 * time.Minute)
+	if n := mine(now); n != 1 {
+		t.Fatalf("after mail came back: %d emails, want 1", n)
+	}
+	if n := mine(now.Add(24 * time.Hour)); n != 0 {
+		t.Errorf("told again: %d", n)
+	}
+	for range 5 {
+		if w := e.as(e.key, "POST", "/answers/reopen", url.Values{"id": {fmt.Sprint(e.id)}}); w.Code != http.StatusSeeOther {
+			t.Fatalf("reopen: %d", w.Code)
+		}
+		e.send()
+	}
+	if n := mine(now.Add(30 * time.Minute)); n != 0 {
+		t.Errorf("a second email within the hour: %d", n)
+	}
+	if n := mine(now.Add(2 * time.Hour)); n != 1 {
+		t.Errorf("the new answers: %d emails, want 1", n)
+	}
+}
+
+type askCounter struct{ n int }
+
+func (c *askCounter) Read(p []byte) (int, error) { c.n += len(p); return len(p), nil }
+
+// Without a working link nothing of an upload is read.
+func TestQuestionnaireUploadNeedsLink(t *testing.T) {
+	e := newAskEnv(t)
+	body := &askCounter{}
+	req := httptest.NewRequest("POST", "/answers/file", body)
+	req.Header.Set("Content-Type", "multipart/form-data; boundary=x")
+	w := httptest.NewRecorder()
+	e.mux.ServeHTTP(w, req)
+	if w.Code != http.StatusNotFound || body.n != 0 {
+		t.Errorf("no link: %d after reading %d bytes", w.Code, body.n)
+	}
+}
+
+// A day open twice keeps both times when one is changed.
+func TestQuestionnaireSplitHours(t *testing.T) {
+	e := newAskEnv(t)
+	if _, err := e.pool.Exec(e.ctx, `UPDATE owner_questionnaire_answers SET known='1=660-840;1=1020-1260;2=660-1260' WHERE questionnaire_id=$1 AND question='hours'`, e.id); err != nil {
+		t.Fatal(err)
+	}
+	b := e.as(e.key, "GET", "/answers", nil).Body.String()
+	for _, want := range []string{`name="opens-1" value="11:00"`, `name="opens-1-2" value="17:00"`, `name="closes-1-2" value="21:00"`} {
+		if !strings.Contains(b, want) {
+			t.Errorf("page lacks %s", want)
+		}
+	}
+	day := []string{"opens-1", "11:00", "closes-1", "14:00", "opens-1-2", "17:00", "closes-1-2", "22:00", "opens-2", "11:00", "closes-2", "21:00"}
+	if code := e.save("hours", "save", day...); code != http.StatusSeeOther {
+		t.Fatalf("save: %d", code)
+	}
+	if _, got := e.answer("hours"); got != "1=660-840;1=1020-1320;2=660-1260" {
+		t.Errorf("hours = %q", got)
+	}
+	day[5] = "13:00" // the evening now begins during lunch
+	if code := e.save("hours", "save", day...); code != http.StatusUnprocessableEntity {
+		t.Errorf("overlapping times: %d", code)
 	}
 }
 

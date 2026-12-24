@@ -29,6 +29,8 @@ var (
 	ErrQuestionnaireExists = errors.New("business already has a questionnaire")
 	// ErrQuestionnaireChanged means an answer is not the one the owner saw.
 	ErrQuestionnaireChanged = errors.New("answer changed since it was shown")
+	// ErrStoreChanged means the store is not as the owner saw it.
+	ErrStoreChanged = errors.New("store changed since it was shown")
 	// ErrQuestionnaireFull means no more files fit.
 	ErrQuestionnaireFull = errors.New("too many files")
 )
@@ -65,6 +67,7 @@ type QuestionnaireFile struct {
 type Questionnaire struct {
 	ID, WorkspaceID                 int64
 	Business, Template              string
+	Title                           string // what customers call the business, for its own link
 	CreatedAt, ExpiresAt            time.Time
 	RevokedAt, StartedAt, Submitted *time.Time
 	SubmittedName, ConsentText      string
@@ -197,11 +200,12 @@ func storeHours(ctx context.Context, db CommerceDB, ws int) ([]domain.PickupInte
 	})
 }
 
-const questionnaireColumns = `q.id, q.workspace_id, w.name, q.template, q.created_at, q.expires_at, q.revoked_at, q.started_at, q.submitted_at, q.submitted_name, q.consent_text`
+const questionnaireColumns = `q.id, q.workspace_id, w.name, q.template, q.created_at, q.expires_at, q.revoked_at, q.started_at, q.submitted_at, q.submitted_name, q.consent_text,
+	COALESCE((SELECT NULLIF(s.display_name, '') FROM storefronts s WHERE s.workspace_id=w.id AND s.enabled), w.name)`
 
 func scanQuestionnaire(row pgx.Row) (Questionnaire, error) {
 	var q Questionnaire
-	err := row.Scan(&q.ID, &q.WorkspaceID, &q.Business, &q.Template, &q.CreatedAt, &q.ExpiresAt, &q.RevokedAt, &q.StartedAt, &q.Submitted, &q.SubmittedName, &q.ConsentText)
+	err := row.Scan(&q.ID, &q.WorkspaceID, &q.Business, &q.Template, &q.CreatedAt, &q.ExpiresAt, &q.RevokedAt, &q.StartedAt, &q.Submitted, &q.SubmittedName, &q.ConsentText, &q.Title)
 	return q, err
 }
 
@@ -454,12 +458,57 @@ func RemoveQuestionnaireFile(ctx context.Context, pool *pgxpool.Pool, key string
 	})
 }
 
-// SubmitQuestionnaire records who sent the answers and what they agreed to.
+// questionnaireNoticeGap keeps sending and reopening from filling the team's
+// inbox: a second email waits this long after the first.
+const questionnaireNoticeGap = time.Hour
+
+// SubmitQuestionnaire records who sent the answers and what they agreed to,
+// and that the team is to be told.
 func SubmitQuestionnaire(ctx context.Context, pool *pgxpool.Pool, key string, seen int64, name, consent string, now time.Time) error {
 	return byKey(ctx, pool, key, seen, now, func(tx pgx.Tx, _ int) error {
-		_, err := tx.Exec(ctx, `UPDATE owner_questionnaires SET submitted_at=$2, submitted_name=$3, consent_text=$4 WHERE id=$1`, seen, now, name, consent)
+		_, err := tx.Exec(ctx, `UPDATE owner_questionnaires SET submitted_at=$2, submitted_name=$3, consent_text=$4,
+			notice_due_at=GREATEST($2::timestamptz, notice_sent_at + $5::interval) WHERE id=$1`, seen, now, name, consent, questionnaireNoticeGap)
 		return err
 	})
+}
+
+// QuestionnaireNotice is one email the team is owed.
+type QuestionnaireNotice struct {
+	Questionnaire
+	lease time.Time
+}
+
+// ClaimQuestionnaireNotices takes the emails that are due. Each comes back in
+// five minutes unless SentQuestionnaireNotice says it went out, so a failed
+// send or a restart loses nothing and two machines don't send the same one.
+func ClaimQuestionnaireNotices(ctx context.Context, pool *pgxpool.Pool, now time.Time) ([]QuestionnaireNotice, error) {
+	rows, err := pool.Query(ctx, `UPDATE owner_questionnaires SET notice_due_at=$2 WHERE id IN (
+		SELECT id FROM owner_questionnaires WHERE notice_due_at<=$1 ORDER BY notice_due_at LIMIT 20 FOR UPDATE SKIP LOCKED)
+		RETURNING id, notice_due_at`, now, now.Add(5*time.Minute))
+	if err != nil {
+		return nil, err
+	}
+	due, err := pgx.CollectRows(rows, func(r pgx.CollectableRow) (QuestionnaireNotice, error) {
+		var n QuestionnaireNotice
+		return n, r.Scan(&n.ID, &n.lease)
+	})
+	if err != nil {
+		return nil, err
+	}
+	for i := range due {
+		if due[i].Questionnaire, err = QuestionnaireByID(ctx, pool, due[i].ID); err != nil {
+			return nil, err
+		}
+	}
+	return due, nil
+}
+
+// SentQuestionnaireNotice records that n went out. If the answers were sent
+// again meanwhile, that later email stays due.
+func SentQuestionnaireNotice(ctx context.Context, pool *pgxpool.Pool, n QuestionnaireNotice, now time.Time) error {
+	_, err := pool.Exec(ctx, `UPDATE owner_questionnaires SET notice_sent_at=$3,
+		notice_due_at=CASE WHEN notice_due_at=$2 THEN NULL ELSE notice_due_at END WHERE id=$1`, n.ID, n.lease, now)
+	return err
 }
 
 // ReopenQuestionnaire lets the link's holder change sent answers. Once any
@@ -473,7 +522,7 @@ func ReopenQuestionnaire(ctx context.Context, pool *pgxpool.Pool, key string, se
 	if _, _, err := lockByKey(ctx, tx, key, seen, now); err != nil {
 		return err
 	}
-	tag, err := tx.Exec(ctx, `UPDATE owner_questionnaires SET submitted_at=NULL WHERE id=$1
+	tag, err := tx.Exec(ctx, `UPDATE owner_questionnaires SET submitted_at=NULL, notice_due_at=NULL WHERE id=$1
 		AND NOT EXISTS (SELECT 1 FROM owner_questionnaire_answers WHERE questionnaire_id=$1 AND applied_at IS NOT NULL)`, seen)
 	if err != nil {
 		return err
@@ -494,10 +543,33 @@ func QuestionnaireFileData(ctx context.Context, pool *pgxpool.Pool, ws int, ques
 	return data, contentType, err
 }
 
+// StoreFacts is what the store has now for each question that can be put on
+// it, in the form answers are stored; "logo" is the logo's fingerprint. A
+// business without a store gets pgx.ErrNoRows.
+func StoreFacts(ctx context.Context, db CommerceDB, ws int) (map[string]string, error) {
+	var name, address, phone, logo string
+	var prep int
+	if err := db.QueryRow(ctx, `SELECT s.display_name, s.pickup_address, s.public_phone, s.pickup_prep_minutes,
+		COALESCE((SELECT md5(i.image_data) FROM storefront_brand_images i WHERE i.workspace_id=s.workspace_id AND i.kind='logo'), '')
+		FROM storefronts s WHERE s.workspace_id=$1`, ws).Scan(&name, &address, &phone, &prep, &logo); err != nil {
+		return nil, err
+	}
+	hours, err := storeHours(ctx, db, ws)
+	if err != nil {
+		return nil, err
+	}
+	out := map[string]string{"name": name, "address": strings.ReplaceAll(address, "\r\n", "\n"), "phone": phone, "hours": domain.EncodeHours(hours), "logo": logo}
+	if prep > 0 {
+		out["prep"] = strconv.Itoa(prep)
+	}
+	return out, nil
+}
+
 // ApplyQuestionnaire puts the answers the signed-in owner ticked on their
-// store, all or none. shown holds each answer as they saw it; one that has
-// changed since is refused. logo is the file they chose, or 0.
-func ApplyQuestionnaire(ctx context.Context, pool *pgxpool.Pool, userID, ws int, shown map[string]string, logo int64, now time.Time) error {
+// store, all or none. shown holds each answer as they saw it and live what
+// the page said the store had (StoreFacts): if either has changed since,
+// nothing is saved. logo is the file they chose, or 0.
+func ApplyQuestionnaire(ctx context.Context, pool *pgxpool.Pool, userID, ws int, shown, live map[string]string, logo int64, now time.Time) error {
 	tx, err := pool.Begin(ctx)
 	if err != nil {
 		return err
@@ -520,6 +592,10 @@ func ApplyQuestionnaire(ctx context.Context, pool *pgxpool.Pool, userID, ws int,
 	if err := fillQuestionnaire(ctx, tx, &q); err != nil {
 		return err
 	}
+	current, err := StoreFacts(ctx, tx, ws)
+	if err != nil {
+		return err
+	}
 	// column is one of the three names below, never input.
 	set := func(column, value string) error {
 		_, err := tx.Exec(ctx, `UPDATE storefronts SET `+column+`=$2, updated_at=now() WHERE workspace_id=$1`, ws, value)
@@ -533,6 +609,9 @@ func ApplyQuestionnaire(ctx context.Context, pool *pgxpool.Pool, userID, ws int,
 		value := q.Answers[key].Value()
 		if value == "" || value != want {
 			return ErrQuestionnaireChanged
+		}
+		if current[key] != live[key] {
+			return ErrStoreChanged
 		}
 		switch key {
 		case "name":
@@ -582,17 +661,4 @@ func useQuestionnaireLogo(ctx context.Context, tx pgx.Tx, ws int, id, file int64
 		return err
 	}
 	return SaveStorefrontBrand(ctx, tx, ws, "logo", img)
-}
-
-// StoreHoursText is the store's pickup hours for people, "" when none are
-// set, and the minutes an order needs.
-func StoreHoursText(ctx context.Context, db CommerceDB, ws int) (text string, prep int, err error) {
-	if err := db.QueryRow(ctx, `SELECT pickup_prep_minutes FROM storefronts WHERE workspace_id=$1`, ws).Scan(&prep); err != nil {
-		return "", 0, err
-	}
-	hours, err := storeHours(ctx, db, ws)
-	if err != nil || len(hours) == 0 {
-		return "", prep, err
-	}
-	return domain.HoursText(hours), prep, nil
 }

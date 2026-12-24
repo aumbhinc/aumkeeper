@@ -2,7 +2,6 @@ package handlers
 
 import (
 	"bytes"
-	"context"
 	"crypto/rand"
 	"encoding/base64"
 	"encoding/json"
@@ -18,7 +17,7 @@ import (
 	"unicode/utf8"
 
 	"aumkeeper/internal/domain"
-	mailer "aumkeeper/internal/mail"
+	"aumkeeper/internal/httpsec"
 	"aumkeeper/internal/repository"
 	"aumkeeper/internal/services"
 
@@ -48,13 +47,11 @@ const (
 type QuestionnaireHandler struct {
 	Pool   *pgxpool.Pool
 	Secure bool
-	// Notify tells AumKeeper's team that a business sent its answers.
-	Notify func(ctx context.Context, q repository.Questionnaire)
 	limit  *RateLimiter
 }
 
-func NewQuestionnaireHandler(pool *pgxpool.Pool, secure bool, notify func(context.Context, repository.Questionnaire)) *QuestionnaireHandler {
-	return &QuestionnaireHandler{Pool: pool, Secure: secure, Notify: notify, limit: NewRateLimiter(90, time.Minute)}
+func NewQuestionnaireHandler(pool *pgxpool.Pool, secure bool) *QuestionnaireHandler {
+	return &QuestionnaireHandler{Pool: pool, Secure: secure, limit: NewRateLimiter(90, time.Minute)}
 }
 
 // questionCard is one question as a page shows it.
@@ -93,6 +90,12 @@ type questionUpload struct {
 type hoursRow struct {
 	Day           int
 	Name          string
+	Opens, Closes string
+	More          []hoursTime // a day's second and later times
+}
+
+type hoursTime struct {
+	N             int
 	Opens, Closes string
 }
 
@@ -141,7 +144,12 @@ func (c *questionCard) fillHours() {
 	}
 	for _, h := range hours {
 		row := &c.Days[(int(h.Weekday)+6)%7]
-		row.Opens, row.Closes = clockInput(h.Opens), clockInput(h.Closes%1440)
+		opens, closes := clockInput(h.Opens), clockInput(h.Closes%1440)
+		if row.Opens == "" {
+			row.Opens, row.Closes = opens, closes
+		} else {
+			row.More = append(row.More, hoursTime{len(row.More) + 2, opens, closes})
+		}
 		same = same && h.Opens == hours[0].Opens && h.Closes == hours[0].Closes
 	}
 	if same {
@@ -154,7 +162,9 @@ func (c *questionCard) fillHours() {
 
 func (h *QuestionnaireHandler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("Cache-Control", "no-store")
-	w.Header().Set("Referrer-Policy", "no-referrer")
+	// The page's own address holds no key. With no-referrer, a browser that
+	// sends no Sec-Fetch-Site posts "Origin: null", which is refused.
+	w.Header().Set("Referrer-Policy", "same-origin")
 	w.Header().Set("X-Robots-Tag", "noindex, nofollow")
 	if h.Pool == nil {
 		http.NotFound(w, r)
@@ -166,6 +176,7 @@ func (h *QuestionnaireHandler) ServeHTTP(w http.ResponseWriter, r *http.Request)
 	}
 	if r.Method == http.MethodGet {
 		if key := r.URL.Query().Get("k"); key != "" {
+			w.Header().Set("Referrer-Policy", "no-referrer")
 			h.open(w, r, key)
 			return
 		}
@@ -173,7 +184,7 @@ func (h *QuestionnaireHandler) ServeHTTP(w http.ResponseWriter, r *http.Request)
 		return
 	}
 	// The cookie is SameSite; this also stops a sibling site on the domain.
-	if s := r.Header.Get("Sec-Fetch-Site"); s != "" && s != "same-origin" {
+	if !httpsec.IsSameOrigin(r) {
 		http.Error(w, "Invalid request origin", http.StatusForbidden)
 		return
 	}
@@ -344,6 +355,23 @@ func typedAnswer(ask domain.Question, form url.Values) string {
 			any = any || v != ""
 		}
 	}
+	// A day's second and later times, on a store that has them.
+	var more []domain.PickupInterval
+	for n := 2; n <= 4; n++ {
+		times := url.Values{}
+		for d := range 7 {
+			for _, k := range []string{"opens-", "closes-"} {
+				v := form.Get(k + strconv.Itoa(d) + "-" + strconv.Itoa(n))
+				times.Set(k+strconv.Itoa(d), v)
+				any = any || v != ""
+			}
+		}
+		hours, _, _, ok := parsePickupHours(times)
+		if !ok {
+			return "invalid"
+		}
+		more = append(more, hours...)
+	}
 	if !any && (form.Get("all-opens") != "" || form.Get("all-closes") != "") {
 		for d := range 7 {
 			days.Set("opens-"+strconv.Itoa(d), form.Get("all-opens"))
@@ -351,6 +379,7 @@ func typedAnswer(ask domain.Question, form url.Values) string {
 		}
 	}
 	hours, _, _, ok := parsePickupHours(days)
+	hours = append(hours, more...)
 	if !ok || len(hours) == 0 {
 		return "invalid"
 	}
@@ -358,6 +387,15 @@ func typedAnswer(ask domain.Question, form url.Values) string {
 }
 
 func (h *QuestionnaireHandler) upload(w http.ResponseWriter, r *http.Request) {
+	// Nothing is read from someone without a working link.
+	if q, err := repository.QuestionnaireByKey(r.Context(), h.Pool, h.key(r), time.Now()); err != nil || q.Submitted != nil {
+		if err == nil {
+			err = repository.ErrQuestionnaireSent
+		}
+		w.Header().Set("Connection", "close")
+		h.failed(w, r, "", err)
+		return
+	}
 	r.Body = http.MaxBytesReader(w, r.Body, 2*services.MaxQuestionnaireUpload)
 	if err := r.ParseMultipartForm(1 << 20); err != nil {
 		h.problem(w, r, http.StatusRequestEntityTooLarge, "Those photos are too large together. Send them one at a time.")
@@ -417,18 +455,11 @@ func (h *QuestionnaireHandler) send(w http.ResponseWriter, r *http.Request) {
 		h.page(w, r, http.StatusBadRequest, "", "Type your name and tick the box, then send.")
 		return
 	}
-	key, now := h.key(r), time.Now()
-	if err := repository.SubmitQuestionnaire(r.Context(), h.Pool, key, seenQuestionnaire(r), name, questionnaireConsent, now); err != nil {
-		if errors.Is(err, repository.ErrQuestionnaireSent) { // a second tap
-			err = nil
-		}
-		h.done(w, r, "", err)
-		return
+	err := repository.SubmitQuestionnaire(r.Context(), h.Pool, h.key(r), seenQuestionnaire(r), name, questionnaireConsent, time.Now())
+	if errors.Is(err, repository.ErrQuestionnaireSent) { // a second tap
+		err = nil
 	}
-	if q, err := repository.QuestionnaireByKey(r.Context(), h.Pool, key, now); err == nil && h.Notify != nil {
-		h.Notify(r.Context(), q)
-	}
-	h.done(w, r, "", nil)
+	h.done(w, r, "", err)
 }
 
 // done answers a script with the question's new state, and a plain form by
@@ -488,24 +519,4 @@ func (h *QuestionnaireHandler) failed(w http.ResponseWriter, r *http.Request, qu
 		return
 	}
 	h.page(w, r, status, question, text)
-}
-
-// QuestionnaireNotifier emails AumKeeper's team when answers arrive. The
-// email holds no answers, only where to read them.
-func QuestionnaireNotifier(m mailer.Mailer, to, baseURL string) func(context.Context, repository.Questionnaire) {
-	return func(ctx context.Context, q repository.Questionnaire) {
-		log.Printf("📋 questionnaire %d sent by workspace %d", q.ID, q.WorkspaceID)
-		if m == nil || to == "" {
-			return
-		}
-		cards, done := questionCards(q)
-		ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 15*time.Second)
-		defer cancel()
-		err := m.Send(ctx, mailer.Message{To: to, Subject: oneLine(q.Business) + " sent their answers",
-			Body: fmt.Sprintf("%s answered %d of %d questions and sent %d files.\n\nNext: %s\n\nRead them: %s/admin/questionnaires/%d\n",
-				oneLine(q.Business), done, len(cards), len(q.Files), questionnaireNext(q, time.Now()), strings.TrimRight(baseURL, "/"), q.ID)})
-		if err != nil {
-			log.Printf("❌ questionnaire %d email: %v", q.ID, err)
-		}
-	}
 }

@@ -10,6 +10,7 @@ import (
 	"unicode/utf8"
 
 	"aumkeeper/internal/domain"
+	"aumkeeper/internal/httpsec"
 	"aumkeeper/internal/repository"
 
 	"github.com/jackc/pgx/v5/pgxpool"
@@ -67,7 +68,7 @@ func NewQuestionnaireAdminHandler(pool *pgxpool.Pool, isAdmin func(email string)
 	base := strings.TrimRight(baseURL, "/")
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Cache-Control", "no-store")
-		w.Header().Set("Referrer-Policy", "no-referrer")
+		w.Header().Set("Referrer-Policy", "same-origin")
 		w.Header().Set("X-Robots-Tag", "noindex, nofollow")
 		acct, ok := AccountFrom(r.Context())
 		if !ok || isAdmin == nil || pool == nil || !isAdmin(acct.User.Email) {
@@ -89,7 +90,7 @@ func NewQuestionnaireAdminHandler(pool *pgxpool.Pool, isAdmin func(email string)
 			}
 			return
 		}
-		if s := r.Header.Get("Sec-Fetch-Site"); s != "" && s != "same-origin" {
+		if !httpsec.IsSameOrigin(r) {
 			http.Error(w, "Invalid request origin", http.StatusForbidden)
 			return
 		}
