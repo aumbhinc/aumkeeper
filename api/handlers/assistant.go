@@ -79,6 +79,7 @@ func (h *AssistantHandler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
+	allowSlowModel(w, h.Router.Timeout)
 	actor := assistant.Actor{WorkspaceID: acct.Workspace.ID, UserID: acct.User.ID, Role: acct.Role}
 	route := h.Router.Route
 	if h.Exec != nil {

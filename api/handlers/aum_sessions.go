@@ -370,7 +370,10 @@ func (h *AumSessionsHandler) ServeStart(w http.ResponseWriter, r *http.Request) 
 	r.Body = http.MaxBytesReader(w, r.Body, 16<<10)
 	job, key := r.PostFormValue("job"), r.PostFormValue("key")
 	actor := aum.Actor{WorkspaceID: acct.Workspace.ID, UserID: acct.User.ID, Role: acct.Role}
-	obj, err := h.Start(r.Context(), actor, key, job)
+	allowSlowModel(w, planWait)
+	ctx, cancel := context.WithTimeout(r.Context(), planWait)
+	defer cancel()
+	obj, err := h.Start(ctx, actor, key, job)
 	var pe *aum.PlanError
 	switch {
 	case err == nil:
