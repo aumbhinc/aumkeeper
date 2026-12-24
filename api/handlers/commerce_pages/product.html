@@ -39,7 +39,7 @@
             {{ if .CanOrder }}
             <form method="post" action="/shop/{{ .Store.Slug }}/cart" class="commerce-stack">
                 <label class="commerce-field">Quantity
-                    <input type="number" inputmode="numeric" name="qty_{{ .Product.ID }}" min="1" max="100" value="1" data-stepper="{{ .Product.Name }}">
+                    <input type="number" inputmode="numeric" name="qty_{{ .Product.ID }}" min="1" max="100" required value="1" data-stepper="{{ .Product.Name }}">
                 </label>
                 <div class="commerce-actions"><button class="commerce-button">Add to cart</button></div>
                 <p class="commerce-muted">You pay at the store when you pick up. Nothing is charged online.</p>

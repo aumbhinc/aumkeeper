@@ -5,7 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"strconv"
-	"strings"
+	"time"
 
 	"aumkeeper/internal/config"
 	"aumkeeper/internal/export"
@@ -13,140 +13,93 @@ import (
 	"github.com/jackc/pgx/v5"
 )
 
-// ExportTable is one CSV file in a business's data export (#62).
-type ExportTable = export.Table
+// ErrExportRunning: this business already has an export running, on this
+// machine or another.
+var ErrExportRunning = errors.New("an export of this business is already running")
 
-// exportQuery reads one table for one workspace ($1). Every column is
-// cast to text so the CSV shows exactly what's stored. Staff SSNs are
-// never exported, not even the last four digits.
-type exportQuery struct {
-	name    string
-	columns []string
-	from    string // FROM ... WHERE ..., using $1 for the workspace
-	order   string
-}
+// ExportTimeLimit is the longest one export may take, reader included. The
+// snapshot holds a database connection until the last row is sent.
+const ExportTimeLimit = 5 * time.Minute
 
-var exportQueries = []exportQuery{
-	{"customers", []string{"id", "first_name", "last_name", "company", "email", "phone_number", "street_address", "city", "state", "zip_code", "price_level", "status", "notes", "created_at"},
-		"FROM customers WHERE workspace_id = $1", "id"},
-	{"products", []string{"id", "sku", "name", "brand", "category", "description", "unit", "price", "wholesale_price", "cost", "stock_quantity", "reorder_level", "status", "created_at"},
-		"FROM products WHERE workspace_id = $1", "id"},
-	{"orders", []string{"id", "number", "customer_id", "order_date", "status", "subtotal", "discount", "tax_rate", "tax", "total", "notes", "created_at"},
-		"FROM orders WHERE workspace_id = $1", "id"},
-	{"order_items", []string{"i.id", "i.order_id", "i.product_id", "i.sku", "i.name", "i.quantity", "i.unit_price", "i.discount", "i.line_total", "i.price_note", "i.unit_cost_snapshot", "i.cogs_cents", "i.pack_units", "i.pack_id"},
-		"FROM order_items i JOIN orders o ON o.id = i.order_id WHERE o.workspace_id = $1", "i.id"},
-	{"sale_reversals", []string{"r.id", "r.order_id", "r.kind", "r.reversal_date", "r.reason", "r.actor_email", "r.net_cents", "r.tax_cents", "r.created_at"},
-		"FROM sale_reversals r JOIN orders o ON o.id = r.order_id WHERE o.workspace_id = $1", "r.id"},
-	{"sale_reversal_items", []string{"i.reversal_id", "i.item_id", "i.quantity", "i.restocked", "i.cost_cents"},
-		"FROM sale_reversal_items i JOIN sale_reversals r ON r.id = i.reversal_id JOIN orders o ON o.id = r.order_id WHERE o.workspace_id = $1", "i.reversal_id, i.item_id"},
-	{"sale_reversal_tenders", []string{"t.reversal_id", "t.payment_id", "t.method", "t.amount_cents"},
-		"FROM sale_reversal_tenders t JOIN sale_reversals r ON r.id = t.reversal_id JOIN orders o ON o.id = r.order_id WHERE o.workspace_id = $1", "t.reversal_id, t.payment_id"},
-	{"cash_drawer_days", []string{"business_date", "opening_cents", "opened_at", "opened_by", "closed_at", "closed_by", "close_record"},
-		"FROM cash_drawer_days WHERE workspace_id = $1", "business_date"},
-	{"cash_drawer_movements", []string{"id", "business_date", "kind", "cents", "reason", "recorded_at", "recorded_by"},
-		"FROM cash_drawer_movements WHERE workspace_id = $1", "id"},
-	{"invoices", []string{"id", "number", "order_id", "issue_date", "due_date", "amount", "amount_paid", "status", "paid_on", "created_at"},
-		"FROM invoices WHERE workspace_id = $1", "id"},
-	{"invoice_payments", []string{"id", "invoice_id", "paid_on", "amount", "method", "reference", "note", "recorded_by_email", "created_at"},
-		"FROM invoice_payments WHERE workspace_id = $1", "id"},
-	// Quote requests from the online store. The form token stays out.
-	{"quote_requests", []string{"id", "product_id", "product_name", "name", "email", "phone", "message", "status", "created_at", "updated_at"},
-		"FROM service_inquiries WHERE workspace_id = $1", "id"},
-	{"income_and_expenses", []string{"id", "entry_date", "kind", "category", "description", "amount", "created_at"},
-		"FROM ledger_entries WHERE workspace_id = $1", "id"},
-	{"suppliers", []string{"id", "name", "contact_name", "email", "phone", "terms", "lead_time_days", "notes", "archived_at", "created_at"},
-		"FROM suppliers WHERE workspace_id = $1", "id"},
-	{"purchase_orders", []string{"id", "number", "supplier_id", "status", "expected_on", "note", "approved_at", "sent_at", "cancelled_at", "created_at", "updated_at"},
-		"FROM purchase_orders WHERE workspace_id = $1", "id"},
-	{"purchase_order_items", []string{"id", "po_id", "product_id", "ordered_units", "unit_cost_cents", "received_units", "cancelled_units"},
-		"FROM purchase_order_lines WHERE workspace_id = $1", "po_id, id"},
-	{"staff", []string{"id", "employee_code", "first_name", "middle_name", "last_name", "job_role", "email", "phone_number", "street_address", "city", "state", "zip_code", "wage", "payment_frequency", "status", "notes", "created_at"},
-		"FROM staff WHERE workspace_id = $1", "id"},
-	{"time_entries", []string{"t.id", "t.staff_id", "t.clock_in", "t.clock_out"},
-		"FROM time_entries t JOIN staff s ON s.id = t.staff_id WHERE s.workspace_id = $1", "t.id"},
-	{"tasks", []string{"id", "staff_id", "title", "notes", "kind", "priority", "status", "due_date", "created_at", "completed_at", "cancelled_at", "cancel_reason"},
-		"FROM tasks WHERE workspace_id = $1", "id"},
-	{"task_issues", []string{"i.id", "i.task_id", "i.title", "i.resolved"},
-		"FROM task_issues i JOIN tasks t ON t.id = i.task_id WHERE t.workspace_id = $1", "i.task_id, i.id"},
-	{"task_comments", []string{"c.id", "c.task_id", "c.author", "c.body", "c.created_at"},
-		"FROM task_comments c JOIN tasks t ON t.id = c.task_id WHERE t.workspace_id = $1", "c.task_id, c.id"},
-	{"customer_documents", []string{"d.id", "d.customer_id", "d.kind", "d.title", "d.number", "d.issuing_state", "d.expires_on", "d.file_name", "d.source", "d.verified_at", "d.created_at"},
-		"FROM customer_documents d WHERE d.workspace_id = $1", "d.customer_id, d.id"},
-	{"checklists", []string{"id", "name", "position", "archived", "created_at"},
-		"FROM checklists WHERE workspace_id = $1", "id"},
-	{"checklist_items", []string{"i.id", "i.checklist_id", "i.title", "i.position", "i.archived"},
-		"FROM checklist_items i JOIN checklists c ON c.id = i.checklist_id WHERE c.workspace_id = $1", "i.checklist_id, i.id"},
-	{"checklist_ticks", []string{"t.item_id", "t.day", "t.done_by_name", "t.done_at"},
-		"FROM checklist_ticks t JOIN checklist_items i ON i.id = t.item_id JOIN checklists c ON c.id = i.checklist_id WHERE c.workspace_id = $1", "t.day, t.item_id"},
-	{"launch_guides", []string{"id", "start_date", "outcome", "decision", "decision_note", "reviewed_at", "review_task_id", "created_at"},
-		"FROM launch_guides WHERE workspace_id = $1", "id"},
-	{"launch_guide_steps", []string{"guide_id", "day", "task_id"},
-		"FROM launch_guide_steps WHERE workspace_id = $1", "guide_id, day"},
-	{"pricing_checks", []string{"id", "created_email", "created_at", "label", "price_cents", "unit_cost_cents", "fixed_cents", "units", "costs_verified_at", "costs_note", "test_price_cents", "compared_at", "decision", "decision_note", "decided_at", "plan_price_cents", "plan_updated_at"},
-		"FROM pricing_checks WHERE workspace_id = $1", "id"},
-	{"support_cases", []string{"id", "customer_id", "customer_name", "order_id", "kind", "subject", "details", "status", "assigned_to", "due_date", "resolution", "resolved_at", "reopened_count", "reopened_at", "opened_by", "created_at", "updated_at"},
-		"FROM support_cases WHERE workspace_id = $1", "id"},
-	{"support_case_events", []string{"id", "case_id", "kind", "body", "actor_id", "actor_name", "created_at"},
-		"FROM support_case_events WHERE workspace_id = $1", "id"},
-	{"workspace_targets", []string{"id", "measure", "baseline_cents", "target_cents", "budget_cents", "period_start", "period_end", "owner_user_id", "status", "approved_by", "approved_at", "created_by", "created_at", "updated_at"},
-		"FROM workspace_targets WHERE workspace_id = $1", "id"},
-	{"workspace_target_changes", []string{"id", "target_id", "action", "changed_by", "old_target_cents", "new_target_cents", "old_budget_cents", "new_budget_cents", "reason", "created_at"},
-		"FROM workspace_target_changes WHERE workspace_id = $1", "id"},
-	{"ratings", []string{"id", "kind", "task_id", "staff_id", "staff_name", "task_title", "completion", "quality", "timeliness", "consistency", "training", "overall", "on_time", "comment", "reviewer_name", "rated_on", "reviewed_at"},
-		"FROM task_reviews WHERE workspace_id = $1", "id"},
-}
-
-// ExportWorkspace reads every table in exportQueries for one workspace.
-func ExportWorkspace(ctx context.Context, r *Repositories, workspaceID int) ([]ExportTable, error) {
+// ExportWorkspace sends, for one workspace, every file in exportQueries that
+// access allows to sink, row by row as they come from the database, so
+// memory use doesn't grow with the business. After an error the sink has
+// only part of the records.
+func ExportWorkspace(ctx context.Context, r *Repositories, workspaceID int, access export.Access, sink export.Sink) error {
+	ctx, cancel := context.WithTimeout(ctx, ExportTimeLimit)
+	defer cancel()
 	// Read parent and child records from the same snapshot while staff keep working.
 	tx, err := r.DB.BeginTx(ctx, pgx.TxOptions{IsoLevel: pgx.RepeatableRead, AccessMode: pgx.ReadOnly})
 	if err != nil {
-		return nil, fmt.Errorf("start workspace export: %w", err)
+		return fmt.Errorf("start workspace export: %w", err)
 	}
 	defer tx.Rollback(ctx)
 
-	var out []ExportTable
+	// Rows are read only as fast as the person's connection takes them, so
+	// the pool's ordinary limits (db.PoolConfig) would cut a slow download
+	// off. ExportTimeLimit replaces them, for this transaction only.
+	limit := strconv.FormatInt(ExportTimeLimit.Milliseconds(), 10)
+	if _, err := tx.Exec(ctx, `SELECT set_config('statement_timeout', $1, true), set_config('idle_in_transaction_session_timeout', $1, true)`, limit); err != nil {
+		return fmt.Errorf("start workspace export: %w", err)
+	}
+	// One export per business at a time, across machines. The lock ends with
+	// the transaction.
+	var free bool
+	if err := tx.QueryRow(ctx, `SELECT pg_try_advisory_xact_lock(hashtextextended('workspace_export:' || $1::bigint::text, 0))`,
+		workspaceID).Scan(&free); err != nil {
+		return fmt.Errorf("start workspace export: %w", err)
+	}
+	if !free {
+		return ErrExportRunning
+	}
+
 	for _, q := range exportQueries {
-		cols := make([]string, len(q.columns))
-		header := make([]string, len(q.columns))
-		for i, c := range q.columns {
-			cols[i] = c + "::text"
-			header[i] = c[strings.LastIndex(c, ".")+1:]
+		sql, header, ok := q.statement(access)
+		if !ok {
+			continue
 		}
-		sql := "SELECT " + strings.Join(cols, ", ") + " " + q.from + " ORDER BY " + q.order
+		if err := sink.File(q.name, header); err != nil {
+			return fmt.Errorf("export %s: %w", q.name, err)
+		}
 		rows, err := tx.Query(ctx, sql, workspaceID)
 		if err != nil {
-			return nil, fmt.Errorf("export %s: %w", q.name, err)
+			return fmt.Errorf("export %s: %w", q.name, err)
 		}
-		t := ExportTable{Name: q.name, Header: header}
-		for rows.Next() {
-			vals := make([]*string, len(cols))
-			ptrs := make([]any, len(cols))
-			for i := range vals {
-				ptrs[i] = &vals[i]
-			}
-			if err := rows.Scan(ptrs...); err != nil {
-				rows.Close()
-				return nil, fmt.Errorf("export %s: %w", q.name, err)
-			}
-			row := make([]string, len(vals))
-			for i, v := range vals {
-				if v != nil {
-					row[i] = *v
-				}
-			}
-			t.Rows = append(t.Rows, row)
+		if err := sendRows(rows, len(header), sink); err != nil {
+			cancel() // or closing would first read every row that's left
+			rows.Close()
+			return fmt.Errorf("export %s: %w", q.name, err)
 		}
-		rows.Close()
-		if err := rows.Err(); err != nil {
-			return nil, fmt.Errorf("export %s: %w", q.name, err)
-		}
-		out = append(out, t)
 	}
 	if err := tx.Commit(ctx); err != nil {
-		return nil, fmt.Errorf("finish workspace export: %w", err)
+		return fmt.Errorf("finish workspace export: %w", err)
 	}
-	return out, nil
+	return nil
+}
+
+// sendRows passes each row to sink as text, with NULL as an empty cell.
+func sendRows(rows pgx.Rows, columns int, sink export.Sink) error {
+	vals := make([]*string, columns)
+	ptrs := make([]any, columns)
+	for i := range vals {
+		ptrs[i] = &vals[i]
+	}
+	cells := make([]string, columns)
+	for rows.Next() {
+		if err := rows.Scan(ptrs...); err != nil {
+			return err
+		}
+		for i, v := range vals {
+			cells[i] = ""
+			if v != nil {
+				cells[i] = *v
+			}
+		}
+		if err := sink.Row(cells); err != nil {
+			return err
+		}
+	}
+	return rows.Err()
 }
 
 // ErrPlanActive: a business with a running paid plan can't be deleted
@@ -224,8 +177,8 @@ type WorkspaceDataStore struct{ repos *Repositories }
 
 func NewWorkspaceDataStore(r *Repositories) *WorkspaceDataStore { return &WorkspaceDataStore{repos: r} }
 
-func (s *WorkspaceDataStore) Export(ctx context.Context, workspaceID int) ([]ExportTable, error) {
-	return ExportWorkspace(ctx, s.repos, workspaceID)
+func (s *WorkspaceDataStore) Export(ctx context.Context, workspaceID int, access export.Access, sink export.Sink) error {
+	return ExportWorkspace(ctx, s.repos, workspaceID, access, sink)
 }
 
 func (s *WorkspaceDataStore) Delete(ctx context.Context, workspaceID int, deletedBy string) error {
