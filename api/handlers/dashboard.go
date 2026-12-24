@@ -106,6 +106,11 @@ func (h *DashboardHandler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 				log.Println("❌ Dashboard tour:", err)
 			} else {
 				data.Dashboard.Tour = firstSaleTourView(t)
+				if href, ok := stockFirstHref(t); ok && data.Dashboard.FirstSaleShow {
+					// The first-sale card would open New sale, where the
+					// only product is out of stock (#1328).
+					data.Dashboard.FirstSaleHref, data.Dashboard.FirstSaleLabel, data.Dashboard.FirstSaleHint = href, stockFirstLabel, stockFirstHint
+				}
 				if data.Dashboard.Tour != nil && !t.Started {
 					// Keep the owner's place from the first time it is shown.
 					if err := h.Tours.Begin(r.Context(), acct.Workspace.ID, acct.User.ID); err != nil {
