@@ -12,6 +12,7 @@ import (
 	"strings"
 	"time"
 
+	"aumkeeper/internal/httpsec"
 	"aumkeeper/internal/prospectimport"
 	"aumkeeper/internal/repository"
 	"aumkeeper/internal/services"
@@ -51,7 +52,8 @@ func NewAdminProspectsHandlerWithClaims(pool *pgxpool.Pool, isAdmin func(email s
 			return
 		}
 		admin := acct.User.Email
-		if r.Method == http.MethodPost && r.Header.Get("Sec-Fetch-Site") != "same-origin" {
+		// Also accepts browsers that send only Origin (Safari before 16.4, #1357).
+		if r.Method == http.MethodPost && !httpsec.IsSameOrigin(r) {
 			http.Error(w, "Invalid request origin", http.StatusForbidden)
 			return
 		}
