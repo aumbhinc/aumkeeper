@@ -64,10 +64,25 @@ func CountableProducts(ctx context.Context, db StockCountDB, workspaceID int) ([
 	return out, rows.Err()
 }
 
+// LatestStockMovement is the workspace's newest stock movement, 0 with
+// none. The count form carries it so that a count knows what moved while
+// the person was counting.
+func LatestStockMovement(ctx context.Context, db StockCountDB, workspaceID int) (int64, error) {
+	var id int64
+	err := db.QueryRow(ctx, `SELECT COALESCE(max(id), 0) FROM stock_movements WHERE workspace_id = $1`, workspaceID).Scan(&id)
+	if err != nil {
+		return 0, fmt.Errorf("latest stock movement: %w", err)
+	}
+	return id, nil
+}
+
 // CreateStockCount saves a draft count of the given products (product ID
-// → counted quantity), snapshotting each product's stock and latest
-// movement now. A repeated form (same token) returns the first count.
-func CreateStockCount(ctx context.Context, db StockCountDB, workspaceID int, counted map[int]int, note, token string, by domain.User) (int, error) {
+// → counted quantity). since is LatestStockMovement from when the count
+// form was opened: each product's expected stock is what it was then, so a
+// sale or delivery made while counting shows up as a change to decide on.
+// A negative since snapshots stock as it is now. A repeated form (same
+// token) returns the first count.
+func CreateStockCount(ctx context.Context, db StockCountDB, workspaceID int, counted map[int]int, note, token string, since int64, by domain.User) (int, error) {
 	if len(counted) == 0 {
 		return 0, errors.New("no products counted")
 	}
@@ -98,10 +113,13 @@ func CreateStockCount(ctx context.Context, db StockCountDB, workspaceID int, cou
 	for _, pid := range ids {
 		tag, err := tx.Exec(ctx, `
 			INSERT INTO stock_count_lines (count_id, product_id, expected, counted, last_movement_id)
-			SELECT $1, p.id, p.stock_quantity, $4,
-			       COALESCE((SELECT max(m.id) FROM stock_movements m WHERE m.product_id = p.id), 0)
+			SELECT $1, p.id,
+			       p.stock_quantity - COALESCE((SELECT sum(m.change) FROM stock_movements m
+			           WHERE m.product_id = p.id AND $5::bigint >= 0 AND m.id > $5::bigint), 0), $4,
+			       COALESCE((SELECT max(m.id) FROM stock_movements m
+			           WHERE m.product_id = p.id AND ($5::bigint < 0 OR m.id <= $5::bigint)), 0)
 			FROM products p WHERE p.id = $2 AND p.workspace_id = $3 AND p.status = 'active'`,
-			id, pid, workspaceID, counted[pid])
+			id, pid, workspaceID, counted[pid], since)
 		if err != nil {
 			return 0, fmt.Errorf("add count line: %w", err)
 		}
