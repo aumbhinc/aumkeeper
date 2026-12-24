@@ -1,6 +1,7 @@
 package handlers
 
 import (
+	"fmt"
 	"html/template"
 	"log"
 	"net/http"
@@ -103,6 +104,12 @@ func (h *StaffsHandler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			if row.Status == "active" {
 				data.StaffSummary.Active++
 				data.StaffSummary.OpenTasks += row.OpenTasks
+				row.ToDo = staffToDo(s, payAllowed(r))
+				// Someone who never signs in needs no email, so a missing
+				// one alone doesn't keep them on the count.
+				if n := len(row.ToDo); n > 1 || n == 1 && s.Email != "" {
+					data.StaffSummary.ToDo++
+				}
 			} else {
 				data.StaffSummary.Inactive++
 			}
@@ -136,6 +143,22 @@ func (h *StaffsHandler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		data.Account = accountBar(acct)
 	}
 	h.Renderer.OK(w, "staffs", data)
+}
+
+// staffToDo lists what is missing from a staff record. Pay is mentioned
+// only to people who may see it.
+func staffToDo(s domain.Staff, canPay bool) []render.StaffToDo {
+	var out []render.StaffToDo
+	add := func(missing bool, label, field string) {
+		if missing {
+			out = append(out, render.StaffToDo{Label: label, Href: fmt.Sprintf("/staffs/%d/edit#%s", s.ID, field)})
+		}
+	}
+	add(s.PhoneNumber == "", "Add a phone number", "phoneNumber")
+	add(s.Role == "", "Add a job role", "role")
+	add(canPay && s.PayMissing, "Set their wage before running payroll", "wage")
+	add(s.Email == "", "Add an email, if they will sign in", "email")
+	return out
 }
 
 // openShifts loads who is clocked in; nil when unknown.
