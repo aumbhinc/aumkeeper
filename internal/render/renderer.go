@@ -121,6 +121,12 @@ type RenderData struct {
 	TwoFactor TwoFactorView
 	// BusinessSettings is the financial settings page and its summary (#1535).
 	BusinessSettings BusinessSettingsView
+	// TaxCategories is the page of products taxed differently, TaxReport the
+	// tax collected at each rate, and ProductTaxes the choices on the add
+	// product form, nil for a business with no categories (#1536).
+	TaxCategories TaxCategoriesView
+	TaxReport     TaxReportView
+	ProductTaxes  []TaxChoice
 	// YourData is the export and delete page.
 	YourData   DataView
 	Audit      AuditView
@@ -369,6 +375,9 @@ type ExecutiveView struct {
 	Error       string
 	// AccountantExport offers the sales, tax and payments CSV downloads.
 	AccountantExport bool
+	// TaxByRate links to the tax at each rate, for a business with tax
+	// categories (#1536).
+	TaxByRate bool
 
 	// Range: From / To as YYYY-MM-DD for the form, Label for display.
 	From, To string
@@ -541,7 +550,10 @@ type InvoiceRow struct {
 	Tax           float64
 	TaxName       string // "Sales tax", "VAT"
 	TaxInclusive  bool   // Tax is inside Total, not added to it
-	Breakdown     bool
+	// TaxAdded is printed above the total and TaxNotes below it, rate by
+	// rate when products have tax categories (domain.TaxLines).
+	TaxAdded, TaxNotes []domain.TaxLine
+	Breakdown          bool
 
 	// CustomerEmail is where "Email invoice" sends it ("" if none);
 	// LastEmailed describes the newest send, e.g. "Reminder emailed Dec 8".
@@ -1054,7 +1066,10 @@ type OrderRow struct {
 	Tax           float64
 	TaxName       string // "Sales tax", "VAT"
 	TaxInclusive  bool   // Tax is inside Total, not added to it
-	Breakdown     bool
+	// TaxAdded is printed above the total and TaxNotes below it, rate by
+	// rate when products have tax categories (domain.TaxLines).
+	TaxAdded, TaxNotes []domain.TaxLine
+	Breakdown          bool
 	// Open orders can be marked fulfilled or cancelled.
 	Open bool
 	// InvoiceID / InvoiceCode are set when the order has an invoice.
@@ -1138,6 +1153,7 @@ type ProductFormData struct {
 	StockQuantity                                             string
 	ReorderLevel                                              string
 	Status                                                    string
+	TaxCategory                                               string // a category's id, "0" for the standard rate
 }
 
 // ProductRow is the view model for one catalog entry.
@@ -1398,6 +1414,60 @@ type SettingChoice struct {
 // ExampleRow is one example sale. Was is what the customer pays now, when
 // that would change.
 type ExampleRow struct{ Label, Pays, Was, Tax, Keep string }
+
+// TaxCategoriesView is /settings/business/tax-categories (#1536).
+type TaxCategoriesView struct {
+	Notice, Problem string
+	Standard        string // the standard rate, "13%", or "" when none is set
+	Rows            []TaxCategoryRow
+	Form            TaxCategoryForm // as typed, after a problem or while asking
+	Asking          []string        // what a change does, to confirm first
+}
+
+// TaxCategoryRow is one category. Title is its saved name; the rest is as
+// saved, or as typed when Open.
+type TaxCategoryRow struct {
+	ID                   int
+	Title, Name, Kind    string
+	Rate, Treatment, Was string
+	Products             int
+	Active, Open         bool
+}
+
+// TaxCategoryForm is a category as typed. Was is what the page showed.
+type TaxCategoryForm struct {
+	ID                    int
+	Name, Kind, Rate, Was string
+}
+
+// TaxChoice is one way to tax a product. InPrice is the rate inside its
+// price, 0 when tax is added on top.
+type TaxChoice struct {
+	ID       int
+	Label    string
+	Selected bool
+	InPrice  float64
+}
+
+// TaxReportView is /executive/tax.
+type TaxReportView struct {
+	From, To, Error string
+	Presets         []ReportPreset
+	Rows            []TaxReportRow
+	NetSales, Tax   float64
+	// Ledger is what Sales tax payable gained; Other is the part that isn't
+	// from sales. Balanced: the rates and Other explain it exactly.
+	Ledger, Other float64
+	Balanced      bool
+	Unposted      int
+	UnpostedTax   float64
+}
+
+// TaxReportRow is one rate, net of refunds; Returned is the tax given back.
+type TaxReportRow struct {
+	Label                           string
+	Net, Tax, Returned, ReturnedNet float64
+}
 
 // FinanceHistoryRow is one change to the settings.
 type FinanceHistoryRow struct{ At, Who, What, Old, New string }
@@ -1929,6 +1999,8 @@ type ProductDetailView struct {
 	CanPrice bool
 	Statuses []Choice
 	Unit     string
+	// Taxes are the ways to tax it, nil for a business with no categories.
+	Taxes []TaxChoice
 
 	Price, Cost       float64
 	WholesalePrice    float64

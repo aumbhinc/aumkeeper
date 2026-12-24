@@ -38,8 +38,11 @@ type guestCheckoutView struct {
 	Total   int64
 	// TaxIncluded means Tax is inside the prices and the total.
 	TaxIncluded bool
-	Quote       string
-	CanSubmit   bool
+	// TaxAdded and TaxNotes replace the one tax line when an item has a tax
+	// category (domain.TaxLines).
+	TaxAdded, TaxNotes []domain.TaxLine
+	Quote              string
+	CanSubmit          bool
 	// PickupNotice explains why orders are off now (paused, closed).
 	PickupNotice string
 	PickupReady  string
@@ -154,20 +157,40 @@ func checkoutPage(w http.ResponseWriter, r *http.Request, db repository.Commerce
 		return view, false
 	}
 	unitPrices := make([]int64, 0, len(view.Lines))
+	taxes, err := repository.ProductTaxes(r.Context(), db, store.WorkspaceID, cartIDs(items))
+	if err != nil {
+		http.Error(w, "Checkout unavailable", http.StatusServiceUnavailable)
+		return view, false
+	}
 	prices := make([]domain.PriceLine, 0, len(view.Lines))
 	for _, line := range view.Lines {
 		unitPrices = append(unitPrices, line.Price)
-		prices = append(prices, domain.PriceLine{UnitCents: line.Price, Quantity: line.Quantity})
+		prices = append(prices, domain.PriceLine{UnitCents: line.Price, Quantity: line.Quantity, Tax: taxes[line.ID]})
 	}
-	_, totals, err := domain.PriceSale(prices, domain.Discount{}, tax)
+	priced, totals, err := domain.PriceSale(prices, domain.Discount{}, tax)
 	if err != nil {
 		http.Error(w, "Checkout unavailable", http.StatusServiceUnavailable)
 		return view, false
 	}
 	view.Tax, view.Total, view.ShowTax = totals.Tax, totals.Total, !store.Tax.Quiet(tax.Rate)
 	view.TaxIncluded = tax.Inclusive
+	var codes []string
+	if len(taxes) > 0 {
+		var amounts []domain.TaxAmount
+		for i, line := range view.Lines {
+			code := ""
+			if t := taxes[line.ID]; t != nil {
+				code = t.Code()
+			}
+			codes = append(codes, code)
+			sold := priced[i].Sold
+			amounts = append(amounts, domain.TaxAmount{LineTax: sold.LineTax, Net: sold.Net, TaxCents: sold.TaxCents})
+		}
+		view.TaxAdded, view.TaxNotes = domain.TaxLines(domain.SumTax(amounts), tax.Inclusive, true, store.Tax.Label())
+		view.ShowTax = view.ShowTax || view.Tax > 0
+	}
 	if len(key) >= 32 {
-		view.Quote, err = signCheckoutQuote(key, checkoutQuote{WorkspaceID: store.WorkspaceID, Slug: slug, Items: items, Total: view.Total, UnitPrices: unitPrices, Tax: view.Tax, TaxIncluded: view.TaxIncluded}, time.Now())
+		view.Quote, err = signCheckoutQuote(key, checkoutQuote{WorkspaceID: store.WorkspaceID, Slug: slug, Items: items, Total: view.Total, UnitPrices: unitPrices, Tax: view.Tax, TaxIncluded: view.TaxIncluded, TaxCodes: codes}, time.Now())
 		if err != nil {
 			http.Error(w, "Checkout unavailable", http.StatusServiceUnavailable)
 			return view, false

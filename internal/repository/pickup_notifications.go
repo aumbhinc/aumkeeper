@@ -253,7 +253,7 @@ func loadPickupMail(ctx context.Context, db pickupStatusDB, id int) (PickupMail,
 	if err != nil {
 		return m, fmt.Errorf("load pickup email %d: %w", id, err)
 	}
-	if tax := currency.TaxFor(country, taxName, ""); !tax.Quiet(taxRate) {
+	if tax := currency.TaxFor(country, taxName, ""); !tax.Quiet(taxRate) || m.TaxCents > 0 {
 		m.TaxName = tax.Label()
 	}
 	if m.OrderID == 0 {

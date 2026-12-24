@@ -224,6 +224,15 @@ func NewCartHandler(db repository.CommerceDB, ordering bool) http.Handler {
 			http.Error(w, "Cart unavailable", http.StatusServiceUnavailable)
 			return
 		}
+		// A category can carry tax where the business's own rate is none.
+		taxes, err := repository.ProductTaxes(r.Context(), db, store.WorkspaceID, cartIDs(check.Items))
+		if err != nil {
+			http.Error(w, "Cart unavailable", http.StatusServiceUnavailable)
+			return
+		}
+		for _, t := range taxes {
+			tax.Rate = max(tax.Rate, t.Rate)
+		}
 		switch {
 		case store.Tax.Quiet(tax.Rate) || (tax.Inclusive && tax.Rate == 0):
 		case tax.Inclusive:
@@ -306,6 +315,14 @@ func cartSummary(ctx context.Context, db repository.CommerceDB, store repository
 		cents += price * int64(qty[id])
 	}
 	return count, cents, rows.Err()
+}
+
+func cartIDs(items []cartQuantity) []int {
+	ids := make([]int, len(items))
+	for i, it := range items {
+		ids[i] = it.ID
+	}
+	return ids
 }
 
 type cartQuantity struct {

@@ -108,6 +108,8 @@ details.days .num{text-align:right}
   <div class="banner warn">Review the original sales and returns for this date range. Set missing product costs before the next sale. A catalog cost change applies to future sales and leaves historical costs unchanged.</div>
   {{ end }}
 
+  {{ if $v.TaxByRate }}<p><a href="/executive/tax?from={{ $v.From }}&amp;to={{ $v.To }}">{{ $.Account.Tax.Label }} collected at each rate</a></p>{{ end }}
+
   {{ if $v.AccountantExport }}
   <section id="accountant">
     <div class="sec"><div><h2>For your accountant</h2><p>Spreadsheet files for {{ $v.From }} to {{ $v.To }}. Totals match this page.</p></div></div>

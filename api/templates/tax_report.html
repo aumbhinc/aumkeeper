@@ -1,0 +1,56 @@
+{{ define "tax_report" }}
+<!DOCTYPE html>
+<html lang="en" class="dark-ready">
+<head>
+{{ template "auth_head" . }}
+<style>
+.tr-range{display:flex;flex-wrap:wrap;gap:10px;align-items:end;margin-bottom:14px}
+.tr-range label{display:block;font-size:var(--text-small);color:var(--text-muted)}
+.tr-range input{min-height:44px}
+.tr-presets{display:flex;flex-wrap:wrap;gap:6px 16px;margin-bottom:6px}
+.tr-presets a{min-height:44px;display:inline-flex;align-items:center}
+.tr{width:100%;border-collapse:collapse;font-variant-numeric:tabular-nums}
+.tr th,.tr td{padding:10px 0 10px 10px;text-align:right;border-bottom:1px solid var(--line);vertical-align:top}
+.tr th:first-child,.tr td:first-child{text-align:left;padding-left:0}
+.tr thead th{color:var(--text-muted);font-size:var(--text-small);font-weight:600}
+.tr td small{display:block;color:var(--text-muted);font-size:var(--text-small)}
+.tr tfoot td{font-weight:700;border-bottom:0}
+main p{margin-bottom:10px}
+</style>
+</head>
+<body>
+{{ template "app_nav" (dict "Active" "executive" "Account" $.Account "Tabs" false) }}
+{{ template "auth_nav" . }}
+{{ $v := .TaxReport }}{{ $tax := $.Account.Tax }}
+<main class="page wide">
+    <a class="back-link" href="/executive?from={{ $v.From }}&amp;to={{ $v.To }}">{{ icon "back" }}Reports</a>
+    <section class="card">
+        <h1>{{ $tax.Label }} by rate</h1>
+        <p class="lead">What you sold and the {{ $tax.Inline }} you collected at each rate, less refunds.</p>
+        <nav class="tr-presets" aria-label="Date range">{{ range $v.Presets }}<a href="{{ .URL }}"{{ if .Active }} aria-current="true"{{ end }}>{{ .Label }}</a>{{ end }}</nav>
+        <form class="tr-range" method="GET" action="/executive/tax">
+            <div><label for="from">From</label><input id="from" type="date" name="from" value="{{ $v.From }}"></div>
+            <div><label for="to">To</label><input id="to" type="date" name="to" value="{{ $v.To }}"></div>
+            <button class="btn" type="submit">Show</button>
+        </form>
+        {{ with $v.Error }}<div class="alert alert-error" role="alert">{{ . }}</div>{{ else }}
+        {{ if $v.Rows }}
+        <div class="table-scroll" role="region" aria-label="{{ $tax.Label }} by rate" tabindex="0"><table class="tr">
+            <thead><tr><th scope="col">Rate</th><th scope="col">Net sales</th><th scope="col">{{ $tax.Label }}</th></tr></thead>
+            <tbody>{{ range $v.Rows }}<tr><td>{{ .Label }}</td><td>{{ currency .Net }}{{ if .ReturnedNet }}<small>after {{ currency .ReturnedNet }} returned</small>{{ end }}</td><td>{{ currency .Tax }}{{ if .Returned }}<small>after {{ currency .Returned }} returned</small>{{ end }}</td></tr>
+            {{ end }}</tbody>
+            <tfoot><tr><td>Total</td><td>{{ currency $v.NetSales }}</td><td>{{ currency $v.Tax }}</td></tr></tfoot>
+        </table></div>
+        {{ else }}<p>No sales in the books for these dates.</p>{{ end }}
+        <h2 style="margin-top:22px">In your books</h2>
+        {{ if $v.Other }}<p>Sales tax payable (2130) changed by {{ currency $v.Ledger }}: {{ currency $v.Tax }} from sales, and {{ currency $v.Other }} from other entries.</p>
+        {{ else }}<p>Sales tax payable (2130) changed by {{ currency $v.Ledger }}{{ if $v.Balanced }}, the same as the total above{{ end }}.</p>{{ end }}
+        {{ if not $v.Balanced }}<div class="alert alert-error" role="alert">The rates don't add up to the account. Don't file from this page; tell AumKeeper support.</div>{{ end }}
+        {{ if $v.Unposted }}<p>{{ $v.Unposted }} sale{{ if ne $v.Unposted 1 }}s{{ end }} with {{ currency $v.UnpostedTax }} {{ $tax.Inline }} {{ if eq $v.Unposted 1 }}is{{ else }}are{{ end }} not in the books, so not counted here: they were never invoiced, or were made before AumKeeper kept books.</p>{{ end }}
+        <p class="micro">An invoice counts on the day it was issued, a refund on the day it was given. This is not a tax return: check it with your accountant.</p>
+        {{ end }}
+    </section>
+</main>
+</body>
+</html>
+{{ end }}

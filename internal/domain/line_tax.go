@@ -6,6 +6,8 @@ import (
 	"math/big"
 	"slices"
 	"strconv"
+
+	"aumkeeper/internal/currency"
 )
 
 // This file is how a sale is taxed when its products are taxed differently
@@ -287,4 +289,50 @@ func (c TaxCategory) String() string {
 		s += ", retired"
 	}
 	return s
+}
+
+// TaxLine is one line about tax on a receipt, invoice or checkout. Base is
+// what a rate was charged on, 0 when the document needn't say.
+type TaxLine struct {
+	Label        string
+	Base, Amount float64
+}
+
+// BaseCents and AmountCents are for pages that print cents.
+func (l TaxLine) BaseCents() int64   { return Cents(l.Base) }
+func (l TaxLine) AmountCents() int64 { return Cents(l.Amount) }
+
+// TaxLines is what a document says about a sale's tax, name being what the
+// business calls it. added goes above the total, because it is part of the
+// sum; notes go below it: tax already inside the prices, and what was sold
+// with none. Unless detailed, a sale has at most the one line it always had.
+func TaxLines(amounts []TaxAmount, inclusive, detailed bool, name string) (added, notes []TaxLine) {
+	inline := currency.InlineTaxName(name)
+	for _, a := range amounts {
+		if a.Kind == TaxTaxable && a.TaxCents > 0 {
+			l := TaxLine{Label: name + " (" + a.Treatment() + ")", Amount: Dollars(a.TaxCents)}
+			if detailed {
+				l.Base = Dollars(a.Net)
+			}
+			if inclusive {
+				l.Label = "Includes " + inline + " (" + a.Treatment() + ")"
+				notes = append(notes, l)
+			} else {
+				added = append(added, l)
+			}
+		} else if detailed && a.Net > 0 {
+			l := TaxLine{Label: "Sold with no " + inline, Amount: Dollars(a.Net)}
+			if a.Kind != TaxTaxable {
+				l.Label = a.Treatment()
+			}
+			notes = append(notes, l)
+		}
+	}
+	return added, notes
+}
+
+// TaxLines is TaxLines for the order: rate by rate when any product was sold
+// in a tax category.
+func (o Order) TaxLines() (added, notes []TaxLine) {
+	return TaxLines(o.TaxByRate(), o.TaxInclusive, o.HasTaxCategories(), o.TaxName)
 }

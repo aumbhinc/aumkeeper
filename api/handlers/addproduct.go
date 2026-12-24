@@ -18,6 +18,8 @@ type AddProductHandler struct {
 	PhotoAI        bool
 	Renderer       *render.Renderer
 	ProductService *services.ProductService
+	// TaxCategories lists the business's tax categories; nil offers none.
+	TaxCategories TaxCategoryLister
 }
 
 func NewAddProductHandler(r *render.Renderer, svc *services.ProductService) *AddProductHandler {
@@ -89,6 +91,7 @@ func (h *AddProductHandler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			StockQuantity:  strings.TrimSpace(r.FormValue("stockQuantity")),
 			ReorderLevel:   strings.TrimSpace(r.FormValue("reorderLevel")),
 			Status:         r.FormValue("status"),
+			TaxCategory:    r.FormValue("taxCategory"),
 		}
 
 		readMaster(r, &form)
@@ -111,7 +114,13 @@ func (h *AddProductHandler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		if imageTooLarge {
 			fieldErrs["image"] = tooLargeImageMsg
 		}
-		if belowCost(keptPrice(r, product.Price), product.Cost) && r.FormValue("confirmBelowCost") != "1" {
+		tax, known := taxFromForm(r, h.TaxCategories)
+		if !known {
+			fieldErrs["tax"] = "That tax category is no longer offered. Choose another."
+		} else if tax != nil {
+			product.TaxCategoryID = tax.ID
+		}
+		if belowCost(keptPrice(r, product.Price, lineTax(tax)), product.Cost) && r.FormValue("confirmBelowCost") != "1" {
 			fieldErrs["confirmBelowCost"] = belowCostMsg
 		}
 		if len(fieldErrs) > 0 {
@@ -212,7 +221,10 @@ func productFromForm(f render.ProductFormData) (domain.Product, map[string]strin
 }
 
 func (h *AddProductHandler) render(w http.ResponseWriter, r *http.Request, status int, form render.ProductFormData, errs map[string]string) {
+	chosen, _ := strconv.Atoi(form.TaxCategory)
+	taxes, _ := taxChoices(r, h.TaxCategories, chosen)
 	h.Renderer.RenderStatus(w, status, "addproduct", &render.RenderData{
+		ProductTaxes:    taxes,
 		Account:         accountFor(r),
 		Title:           "Add Product",
 		Description:     "Create a catalog item",

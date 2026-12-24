@@ -45,13 +45,13 @@ func taxCategories(ctx context.Context, q db, workspaceID int) ([]domain.TaxCate
 }
 
 // SaveTaxCategory adds a category (next.ID 0) or changes one, and records it
-// in the settings' history. was is the category as the page showed it: if it
-// has changed since, nothing is saved and ErrFinanceStale comes back, unless
+// in the settings' history. was is String of the category as the page showed
+// it: if it has changed since, nothing is saved and ErrFinanceStale comes back, unless
 // it is already next. ErrNotFound for someone who may not change financial
 // settings, or a category of another business; ErrDuplicate for a name in
 // use; *ErrTaxCategoryInUse when retiring one products use. Sales already
 // made keep their own copy, so they never change.
-func (r *FinanceRepository) SaveTaxCategory(ctx context.Context, workspaceID, userID int, was, next domain.TaxCategory) error {
+func (r *FinanceRepository) SaveTaxCategory(ctx context.Context, workspaceID, userID int, was string, next domain.TaxCategory) error {
 	tx, err := r.repos.DB.Begin(ctx)
 	if err != nil {
 		return fmt.Errorf("begin: %w", err)
@@ -88,7 +88,7 @@ func (r *FinanceRepository) SaveTaxCategory(ctx context.Context, workspaceID, us
 		if now.String() == next.String() {
 			return nil
 		}
-		if now.String() != was.String() {
+		if now.String() != was {
 			return ErrFinanceStale
 		}
 		if now.Active && !next.Active && now.Products > 0 {
@@ -138,6 +138,25 @@ func loadProductTax(ctx context.Context, q db, workspaceID int, ids []int, produ
 		products[index[id]].Tax = &t
 	}
 	return rows.Err()
+}
+
+// ProductTaxes is how the given products are taxed, for those that have a
+// category; the rest follow the business's rate.
+func ProductTaxes(ctx context.Context, q db, workspaceID int, ids []int) (map[int]*domain.LineTax, error) {
+	products, index := make([]domain.Product, len(ids)), make(map[int]int, len(ids))
+	for i, id := range ids {
+		index[id] = i
+	}
+	if err := loadProductTax(ctx, q, workspaceID, ids, products, index); err != nil {
+		return nil, err
+	}
+	out := map[int]*domain.LineTax{}
+	for id, i := range index {
+		if products[i].Tax != nil {
+			out[id] = products[i].Tax
+		}
+	}
+	return out, nil
 }
 
 // productTaxCategory checks a category being given to product p (ID 0 when

@@ -27,6 +27,8 @@ type FinanceStore interface {
 	Admins(ctx context.Context, workspaceID int) ([]domain.Member, error)
 	SetAccess(ctx context.Context, workspaceID, ownerID, adminID int, allow bool) error
 	History(ctx context.Context, workspaceID, limit int) ([]domain.FinanceChange, error)
+	TaxCategories(ctx context.Context, workspaceID int) ([]domain.TaxCategory, error)
+	SaveTaxCategory(ctx context.Context, workspaceID, userID int, was string, next domain.TaxCategory) error
 }
 
 var _ FinanceStore = (*repository.FinanceRepository)(nil)

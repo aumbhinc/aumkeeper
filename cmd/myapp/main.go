@@ -957,6 +957,7 @@ func buildRoutesWithMailer(renderer *render.Renderer, pool *pgxpool.Pool, mailer
 	if pool != nil {
 		products.Online = pool
 		products.Locations = pool
+		products.TaxCategories = repository.NewFinanceRepository(repository.New(pool)).TaxCategories
 	}
 	productsHandler := protect(products)
 	mux.Handle("/products", productsHandler)
@@ -989,6 +990,9 @@ func buildRoutesWithMailer(renderer *render.Renderer, pool *pgxpool.Pool, mailer
 	mux.Handle("/products/catalog.pdf", catalogHandler)
 	mux.Handle("/products/catalog/send", catalogHandler)
 	addProduct := handlers.NewAddProductHandler(renderer, productService)
+	if pool != nil {
+		addProduct.TaxCategories = repository.NewFinanceRepository(repository.New(pool)).TaxCategories
+	}
 	mux.Handle("/addproduct", protect(addProduct))
 	if productService != nil {
 		importProducts := protect(handlers.NewImportProductsHandler(renderer, productService))
@@ -1019,7 +1023,7 @@ func buildRoutesWithMailer(renderer *render.Renderer, pool *pgxpool.Pool, mailer
 		finance := protect(handlers.NewBusinessSettingsHandler(renderer,
 			services.NewFinanceService(repository.NewFinanceRepository(repository.New(pool))), config.Location()))
 		for _, p := range []string{"GET /settings/business", "POST /settings/business", "POST /settings/business/preview",
-			"POST /settings/business/access", "GET /settings/business/summary", "GET /settings/business/summary.csv"} {
+			"POST /settings/business/access", "GET /settings/business/tax-categories", "POST /settings/business/tax-categories", "GET /settings/business/summary", "GET /settings/business/summary.csv"} {
 			mux.Handle(p, finance)
 		}
 	}
@@ -1184,7 +1188,8 @@ func buildRoutesWithMailer(renderer *render.Renderer, pool *pgxpool.Pool, mailer
 		// Targets against the real figures, for owners and admins (#465).
 		targetRepos := repository.New(pool)
 		targetService := services.NewTargetService(repository.NewTargetRepository(targetRepos), reportService, repository.NewTeamRepository(targetRepos))
-		execHandler.WithTargets(targetService)
+		execHandler.WithTargets(targetService).WithTaxCategories(repository.NewFinanceRepository(targetRepos).TaxCategories)
+		mux.Handle("GET /executive/tax", protect(&handlers.TaxReportHandler{Renderer: renderer, Reports: reportService, DB: pool}))
 		targetsHandler := protect(handlers.NewTargetsHandler(renderer, targetService))
 		mux.Handle("GET /targets", targetsHandler)
 		mux.Handle("POST /targets", targetsHandler)
