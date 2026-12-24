@@ -1379,7 +1379,18 @@ kbd{font:600 12px/1 ui-monospace,SFMono-Regular,Menlo,monospace;padding:3px 6px;
     }
     form.submit();
   };
-  $("complete").addEventListener("click", () => { if ($("complete").getAttribute("aria-disabled") !== "true") send("charge"); });
+  // A sale that comes to nothing because an item has no price is usually a
+  // forgotten price (#1608). Ask once for these items; a gift can still go through.
+  let freeSale = "";
+  const askFree = () => {
+    const unpriced = P.total === 0 ? P.lines.filter(x => !x.unit).map(x => x.p.name) : [];
+    const key = unpriced.join("\n");
+    if (!key || key === freeSale) return false;
+    freeSale = key;
+    payErr((unpriced.length === 1 ? unpriced[0] + " has no price" : unpriced.length + " items have no price") + ", so this sale is " + fmt(0) + ". To charge for it, go back and set the price on the product's page. To give it away, press Complete sale again.");
+    return true;
+  };
+  $("complete").addEventListener("click", () => { if ($("complete").getAttribute("aria-disabled") !== "true" && !askFree()) send("charge"); });
   const saveForLater = () => {
     const need = blocker();
     if (need) { toast(need, true); return; }

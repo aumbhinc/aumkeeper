@@ -136,7 +136,7 @@ func pickupQueueRow(row repository.PickupWorkflow, loc *time.Location, mailEnabl
 		EstimateAt: date(row.EstimateAt),
 		ID:         row.OrderID, InvoiceID: row.InvoiceID, TaskID: row.TaskID, Code: domain.Order{Number: row.Number}.Code(),
 		Customer: row.Customer, Stage: row.Stage, Details: row.Details, CheckoutEmail: row.CheckoutEmail, Due: money.Format(row.Due), Outstanding: row.Due > 0,
-		DueCents:    int64(math.Round(row.Due * 100)),
+		DueCents: int64(math.Round(row.Due * 100)), Items: row.Items, Note: row.Note,
 		PreparingAt: date(row.PreparingAt), ReadyAt: date(row.ReadyAt), CollectedAt: date(row.CollectedAt),
 		CanNotify: row.Stage == "ready" && row.CanNotify && mailEnabled,
 		CanResend: row.FailedMail > 0 && mailEnabled,
