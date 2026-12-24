@@ -459,3 +459,37 @@ html[data-type="compact"] .commerce-page { gap: 12px; }
 .domain-records { width: 100%; border-collapse: collapse; font-size: .9375rem; }
 .domain-records th, .domain-records td { text-align: left; padding: 8px; border-bottom: 1px solid var(--commerce-border); vertical-align: top; }
 .domain-records code { overflow-wrap: anywhere; user-select: all; }
+
+/* The owner questionnaire (issue 1570). */
+.ask-page { max-width: 640px; }
+.ask-page h2 { font-size: 1.1875rem; line-height: 1.3; }
+.ask-card { display: grid; gap: 10px; scroll-margin-top: 84px; }
+.ask-card.is-done { box-shadow: inset 4px 0 0 var(--commerce-live); }
+.ask-card .commerce-button { width: 100%; }
+/* Once answered, a question shows only the answer and how to change it. */
+.ask-card.is-done .ask-known, .ask-card.is-done .ask-confirm { display: none; }
+.ask-card summary { min-height: 44px; display: flex; align-items: center; cursor: pointer; color: var(--commerce-accent); font-weight: 600; }
+.ask-card button.commerce-link, .ask-file button { min-height: 44px; padding: 0 12px; border: 0; background: none; font: inherit; color: var(--commerce-accent); cursor: pointer; }
+.ask-progress { position: sticky; top: 0; z-index: 4; padding: 10px 0; background: var(--commerce-bg); font-weight: 600; }
+.ask-page progress { width: 100%; height: 8px; accent-color: var(--commerce-live); }
+.ask-value { font-size: 1.125rem; font-weight: 650; white-space: pre-line; overflow-wrap: anywhere; }
+.ask-state:empty, .ask-problem:empty { display: none; }
+.ask-state { color: var(--commerce-live); font-weight: 600; white-space: pre-line; overflow-wrap: anywhere; }
+.ask-problem { color: var(--commerce-error); font-weight: 600; }
+.ask-buttons { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; }
+.ask-buttons .commerce-link { grid-column: 1 / -1; }
+.ask-buttons [aria-pressed="true"] { background: var(--commerce-accent); color: var(--commerce-on-accent); }
+.ask-input { width: 100%; min-height: 48px; padding: 10px 14px; border: 1px solid var(--commerce-control-border); border-radius: 12px; background: var(--commerce-card); color: var(--commerce-text); font: inherit; font-size: 1rem; }
+.ask-hours { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; margin: 0 0 12px; padding: 0; border: 0; }
+.ask-hours legend { margin-bottom: 6px; font-weight: 600; }
+.ask-pick { position: relative; display: flex; align-items: center; justify-content: center; }
+.ask-pick input { position: absolute; inset: 0; width: 100%; opacity: 0; cursor: pointer; }
+.ask-pick:focus-within { outline: 3px solid var(--commerce-accent); outline-offset: 2px; }
+.js [data-nojs] { display: none; }
+.ask-file { display: flex; align-items: center; justify-content: space-between; }
+.ask-consent { align-items: flex-start; padding: 8px 0; }
+.ask-consent input { flex: none; margin-top: 3px; }
+.ask-thumb { width: 64px; height: 64px; object-fit: contain; }
+.ask-files { display: grid; grid-template-columns: repeat(auto-fill, minmax(120px, 1fr)); gap: 10px; padding: 0; list-style: none; }
+.ask-files img { display: block; width: 100%; aspect-ratio: 1; object-fit: cover; border-radius: 12px; }
+.ask-list dt { font-weight: 600; } .ask-list dd { margin: 0 0 12px; white-space: pre-line; }

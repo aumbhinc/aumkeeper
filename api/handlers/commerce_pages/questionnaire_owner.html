@@ -1,0 +1,43 @@
+<!DOCTYPE html>
+<html lang="en" class="dark-ready">
+<head>{{ template "commerce_head" . }}<title>Your answers</title></head>
+<body>
+{{ template "merchant_nav" . }}
+<main class="commerce-page ask-page">
+    <header class="commerce-stack"><h1>Use your answers</h1>
+    {{ if .Q.Submitted }}<p>{{ .Q.SubmittedName }} sent these on {{ .Q.Submitted.Format "January 2, 2006" }}. Tick what is right and put it on your store.</p>
+    {{ else }}<p>Your answers aren’t sent yet. Open the link you were given, finish, and press Send.</p>{{ end }}</header>
+    {{ if .Saved }}<p class="commerce-notice" role="status">Saved. Your store now uses those answers.</p>{{ end }}
+    {{ with .Problem }}<p class="commerce-notice" role="alert">{{ . }}</p>{{ end }}
+    {{ if and .Q.Submitted (not .HasStore) }}<p class="commerce-notice"><a class="commerce-link" href="/online-store">Set up your online store</a> first. Then come back here.</p>{{ end }}
+    {{ if and .Q.Submitted .HasStore }}
+    <form class="commerce-stack" method="post" action="/online-store/answers">
+        {{ range .Use }}
+        <section class="commerce-card commerce-stack">
+            <h2>{{ .Ask }}</h2>
+            <p class="ask-value">{{ .Text }}</p>
+            {{ if .Same }}<p class="commerce-muted">Already on your store.</p>
+            {{ else }}<p class="commerce-muted">On your store now: {{ with .Now }}{{ . }}{{ else }}nothing yet{{ end }}</p>
+            <input type="hidden" name="value-{{ .Key }}" value="{{ .Raw }}">
+            <label class="commerce-check"><input type="checkbox" name="use" value="{{ .Key }}">Use this</label>{{ end }}
+        </section>
+        {{ end }}
+        {{ if .Logos }}
+        <fieldset class="commerce-card commerce-stack"><legend>Logo</legend>
+            <label class="commerce-check"><input type="radio" name="logo" value="0" checked>Keep my store as it is</label>
+            {{ range $i, $f := .Logos }}<label class="commerce-check"><input type="radio" name="logo" value="{{ $f.ID }}"><img class="ask-thumb" src="/online-store/answers/file/{{ $f.ID }}" alt="Uploaded logo" loading="lazy">Use this logo</label>{{ end }}
+        </fieldset>
+        {{ end }}
+        <p class="commerce-muted">If your store is live, customers see these changes at once.</p>
+        <button class="commerce-button">Put on my store</button>
+    </form>
+    <section class="commerce-card commerce-stack"><h2>Your other answers</h2><p class="commerce-muted">These never change your store by themselves.</p>
+        <dl class="ask-list">{{ range .Read }}<dt>{{ .Ask }}</dt><dd>{{ if .Text }}{{ .Text }}{{ else if eq .State "unsure" }}Not sure{{ else }}Not answered{{ end }}</dd>{{ end }}</dl>
+    </section>
+    {{ end }}
+    {{ if .Q.Files }}<section class="commerce-card commerce-stack"><h2>Photos and menus</h2><p class="commerce-muted">Only you and AumKeeper’s team can open these.</p>
+        <ul class="ask-files">{{ range .Q.Files }}<li><a href="/online-store/answers/file/{{ .ID }}">{{ if eq .ContentType "application/pdf" }}Menu (PDF){{ else }}<img src="/online-store/answers/file/{{ .ID }}" alt="Uploaded {{ .Kind }}" loading="lazy">{{ end }}</a></li>{{ end }}</ul></section>{{ end }}
+    {{ with .Advice }}<section class="commerce-card commerce-stack"><h2>Suggestions</h2><ul>{{ range . }}<li>{{ . }}</li>{{ end }}</ul></section>{{ end }}
+</main>
+</body>
+</html>

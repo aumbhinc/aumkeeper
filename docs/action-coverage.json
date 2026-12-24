@@ -3267,6 +3267,148 @@
       "tool": "",
       "autonomy": "none",
       "note": "Staff record how an Aum Influencer credential was checked; append-only (#1209)."
+    },
+    {
+      "key": "POST /answers/save",
+      "surface": "form",
+      "route": "POST /answers/save",
+      "job": "signup-to-first-sale",
+      "service": "repository.Questionnaire",
+      "permission": "public",
+      "status": "exception:auth",
+      "tool": "",
+      "autonomy": "none",
+      "note": "Owner questionnaire link (#1570): only the holder of the private link; changes no store."
+    },
+    {
+      "key": "POST /answers/file",
+      "surface": "form",
+      "route": "POST /answers/file",
+      "job": "signup-to-first-sale",
+      "service": "repository.Questionnaire",
+      "permission": "public",
+      "status": "exception:auth",
+      "tool": "",
+      "autonomy": "none",
+      "note": "Owner questionnaire link (#1570): only the holder of the private link; changes no store."
+    },
+    {
+      "key": "POST /answers/file/remove",
+      "surface": "form",
+      "route": "POST /answers/file/remove",
+      "job": "signup-to-first-sale",
+      "service": "repository.Questionnaire",
+      "permission": "public",
+      "status": "exception:auth",
+      "tool": "",
+      "autonomy": "none",
+      "note": "Owner questionnaire link (#1570): only the holder of the private link; changes no store."
+    },
+    {
+      "key": "POST /answers/send",
+      "surface": "form",
+      "route": "POST /answers/send",
+      "job": "signup-to-first-sale",
+      "service": "repository.Questionnaire",
+      "permission": "public",
+      "status": "exception:auth",
+      "tool": "",
+      "autonomy": "none",
+      "note": "Owner questionnaire link (#1570): only the holder of the private link; changes no store."
+    },
+    {
+      "key": "POST /answers/reopen",
+      "surface": "form",
+      "route": "POST /answers/reopen",
+      "job": "signup-to-first-sale",
+      "service": "repository.Questionnaire",
+      "permission": "public",
+      "status": "exception:auth",
+      "tool": "",
+      "autonomy": "none",
+      "note": "Owner questionnaire link (#1570): only the holder of the private link; changes no store."
+    },
+    {
+      "key": "POST <dynamic> api/handlers/commerce_pages/questionnaire.html#fetch(form.action)",
+      "surface": "script",
+      "route": "POST /answers/save",
+      "job": "signup-to-first-sale",
+      "service": "repository.Questionnaire",
+      "permission": "public",
+      "status": "exception:auth",
+      "tool": "",
+      "autonomy": "none",
+      "paths": [
+        "/answers/save",
+        "/answers/file"
+      ]
+    },
+    {
+      "key": "GET /admin/questionnaires",
+      "surface": "form",
+      "route": "GET /admin/questionnaires",
+      "job": "platform-admin",
+      "service": "services.AdminService",
+      "permission": "platform-admin",
+      "status": "exception:platform-admin",
+      "tool": "",
+      "autonomy": "none"
+    },
+    {
+      "key": "POST /admin/questionnaires",
+      "surface": "form",
+      "route": "POST /admin/questionnaires",
+      "job": "platform-admin",
+      "service": "services.AdminService",
+      "permission": "platform-admin",
+      "status": "exception:platform-admin",
+      "tool": "",
+      "autonomy": "none"
+    },
+    {
+      "key": "POST /admin/questionnaires/{}/link",
+      "surface": "form",
+      "route": "POST /admin/questionnaires/{id}/link",
+      "job": "platform-admin",
+      "service": "services.AdminService",
+      "permission": "platform-admin",
+      "status": "exception:platform-admin",
+      "tool": "",
+      "autonomy": "none"
+    },
+    {
+      "key": "POST /admin/questionnaires/{}/stop",
+      "surface": "form",
+      "route": "POST /admin/questionnaires/{id}/stop",
+      "job": "platform-admin",
+      "service": "services.AdminService",
+      "permission": "platform-admin",
+      "status": "exception:platform-admin",
+      "tool": "",
+      "autonomy": "none"
+    },
+    {
+      "key": "POST /admin/questionnaires/{}/prepare",
+      "surface": "form",
+      "route": "POST /admin/questionnaires/{id}/prepare",
+      "job": "platform-admin",
+      "service": "services.AdminService",
+      "permission": "platform-admin",
+      "status": "exception:platform-admin",
+      "tool": "",
+      "autonomy": "none"
+    },
+    {
+      "key": "POST /online-store/answers",
+      "surface": "form",
+      "route": "POST /online-store/answers",
+      "job": "storefront",
+      "service": "repository.Questionnaire",
+      "permission": "owner",
+      "status": "blocked:no-typed-tool",
+      "tool": "",
+      "autonomy": "none",
+      "note": "Owner puts chosen questionnaire answers on the store."
     }
   ]
 }

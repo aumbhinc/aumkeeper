@@ -1308,6 +1308,30 @@ func buildRoutesWithMailer(renderer *render.Renderer, pool *pgxpool.Pool, mailer
 		mux.Handle("POST /admin/prospects/{id}/items/{item}/edit", prospects)
 		mux.Handle("POST /admin/prospects/{id}/items/{item}/remove", prospects)
 	}
+	// The owner questionnaire (#1570): the owner's private link, the signed-in
+	// owner's approval, and staff's progress page.
+	if pool != nil {
+		team := os.Getenv("SALES_EMAIL")
+		if team == "" {
+			team, _, _ = strings.Cut(os.Getenv("ADMIN_EMAILS"), ",")
+		}
+		answers := handlers.NewQuestionnaireHandler(pool, strings.HasPrefix(baseURL, "https://"), handlers.QuestionnaireNotifier(mailer, strings.TrimSpace(team), baseURL))
+		for _, route := range []string{"GET /answers", "POST /answers/save", "POST /answers/file", "POST /answers/file/remove", "POST /answers/send", "POST /answers/reopen"} {
+			mux.Handle(route, answers)
+		}
+		ownerAnswers := protect(handlers.NewQuestionnaireOwnerHandler(pool))
+		mux.Handle("GET /online-store/answers", ownerAnswers)
+		mux.Handle("POST /online-store/answers", ownerAnswers)
+		mux.Handle("GET /online-store/answers/file/{id}", ownerAnswers)
+		staffAnswers := staffPages(handlers.NewQuestionnaireAdminHandler(pool, billingService.IsAdmin, baseURL))
+		mux.Handle("GET /admin/questionnaires", staffAnswers)
+		mux.Handle("POST /admin/questionnaires", staffAnswers)
+		mux.Handle("GET /admin/questionnaires/{id}", staffAnswers)
+		mux.Handle("GET /admin/questionnaires/{id}/file/{file}", staffAnswers)
+		mux.Handle("POST /admin/questionnaires/{id}/link", staffAnswers)
+		mux.Handle("POST /admin/questionnaires/{id}/stop", staffAnswers)
+		mux.Handle("POST /admin/questionnaires/{id}/prepare", staffAnswers)
+	}
 	// Aum Influencer registration (#1209, AI01-1): the person's own page for
 	// anyone signed in, business or not, and staff verification of
 	// credentials (ADMIN_EMAILS only).
