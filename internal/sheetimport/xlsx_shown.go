@@ -67,6 +67,12 @@ func (f numberFormat) show(v string, mac1904 bool) string {
 	return v
 }
 
+// Excel's own limits are 65,490 styles and 255 characters for a format.
+const (
+	maxStyles     = 65_536
+	maxFormatCode = 255
+)
+
 // numberFormats reads how each cell style shows numbers.
 func (w *workbookFile) numberFormats() ([]numberFormat, error) {
 	const name = "xl/styles.xml"
@@ -80,27 +86,40 @@ func (w *workbookFile) numberFormats() ([]numberFormat, error) {
 	defer done()
 	var out []numberFormat
 	codes := map[int]string{}
+	formats := map[int]numberFormat{} // each is worked out once
 	cells, depth := false, 0
 	for {
 		tok, err := d.Token()
 		if errors.Is(err, io.EOF) {
 			return out, nil
 		}
-		if depth = nesting(depth, tok); err != nil || depth > maxXLSXDepth {
+		if err != nil {
 			return nil, partError(err, "the Excel file's styles could not be read. Open it in Excel, save it again and upload the new file")
+		}
+		if depth = nesting(depth, tok); depth > maxXLSXDepth || len(out) >= maxStyles || len(codes) >= maxStyles {
+			return nil, unreadable("the Excel file has more styles than Excel allows. Copy the list into a new workbook and upload that")
 		}
 		switch t := tok.(type) {
 		case xml.StartElement:
-			id, _ := strconv.Atoi(attr(t, "numFmtId"))
 			switch t.Name.Local {
 			case "numFmt":
-				codes[id] = attr(t, "formatCode")
+				if code := attr(t, "formatCode"); len(code) <= maxFormatCode {
+					id, _ := strconv.Atoi(attr(t, "numFmtId"))
+					codes[id] = code
+				}
 			case "cellXfs":
 				cells = true
 			case "xf":
-				if cells {
-					out = append(out, formatOf(id, codes[id]))
+				if !cells {
+					continue
 				}
+				id, _ := strconv.Atoi(attr(t, "numFmtId"))
+				f, known := formats[id]
+				if !known {
+					f = formatOf(id, codes[id])
+					formats[id] = f
+				}
+				out = append(out, f)
 			}
 		case xml.EndElement:
 			if t.Name.Local == "cellXfs" {
@@ -113,27 +132,33 @@ func (w *workbookFile) numberFormats() ([]numberFormat, error) {
 // maxMerged is how many merged cells of a sheet are looked at.
 const maxMerged = 10_000
 
+// beforeMerged are the parts of a worksheet between its rows and its merged
+// cells. Nothing after them is read.
+var beforeMerged = map[string]bool{"sheetCalcPr": true, "sheetProtection": true, "protectedRanges": true, "scenarios": true, "autoFilter": true, "sortState": true, "dataConsolidate": true, "customSheetViews": true, "mergeCells": true}
+
 // fillMerged repeats the words of a cell merged down a column in each of its
 // rows, such as a category beside its products. Numbers are not repeated:
 // one stock figure for three rows is not three times that stock. d stands
-// after the rows.
+// after the rows. They are complete, so whatever is wrong with the rest of
+// the sheet only ends the filling.
 func (w *workbookFile) fillMerged(d *xml.Decoder, rows []Row, size *int) ([]Row, error) {
+	depth := 1 // inside the worksheet
 	for n := 0; n < maxMerged; {
 		tok, err := d.Token()
-		if errors.Is(err, io.EOF) {
-			break
+		if w.ctx.Err() != nil {
+			return nil, w.ctx.Err()
 		}
 		if err != nil {
-			return nil, partError(err, "the Excel worksheet could not be read")
+			return rows, nil
 		}
-		if end, ok := tok.(xml.EndElement); ok && (end.Name.Local == "mergeCells" || end.Name.Local == "worksheet") {
-			break
+		t, start := tok.(xml.StartElement)
+		if depth = nesting(depth, tok); depth < 1 || depth > maxXLSXDepth || start && depth == 2 && !beforeMerged[t.Name.Local] {
+			return rows, nil
 		}
-		t, ok := tok.(xml.StartElement)
-		if !ok || t.Name.Local != "mergeCell" {
-			if ok && (t.Name.Local == "conditionalFormatting" || t.Name.Local == "dataValidations" || t.Name.Local == "pageMargins") {
-				break // these come after the merged cells
-			}
+		if end, ok := tok.(xml.EndElement); ok && end.Name.Local == "mergeCells" {
+			return rows, nil
+		}
+		if !start || t.Name.Local != "mergeCell" {
 			continue
 		}
 		n++

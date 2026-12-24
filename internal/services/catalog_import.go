@@ -183,26 +183,40 @@ func (s *ProductService) planTable(ctx context.Context, workspaceID int, t impor
 	variantKey := func(p domain.Product) [2]string {
 		return [2]string{strings.ToLower(p.Family), strings.ToLower(p.Variant)}
 	}
-	named := map[string]bool{} // names in the catalog and earlier in the file
+	named := map[string]bool{}   // names in the catalog and earlier in the file
+	unsized := map[string]bool{} // those without a variant
 	skuOwner := map[string]string{}
+	// Numbers without the zeros in front, which spreadsheets drop.
+	type numbered struct{ sku, name string }
+	skuNumber := map[string]numbered{}
+	label := func(p domain.Product) string { return strings.ToLower(p.Name + "\n" + p.Variant) }
 	codeOwner := map[string]string{}
 	for _, p := range existing {
 		if p.Family != "" {
 			variants[variantKey(p)] = true
+		} else {
+			unsized[strings.ToLower(p.Name)] = true
 		}
 		named[strings.ToLower(p.Name)] = true
 		skuOwner[strings.ToLower(p.SKU)] = p.Name
+		if allDigits(p.SKU) {
+			skuNumber[strings.TrimLeft(p.SKU, "0")] = numbered{p.SKU, label(p)}
+		}
 		for _, b := range p.Barcodes {
-			codeOwner[strings.ToLower(b)] = p.Name
+			codeOwner[barcodeKey(b)] = p.Name
 		}
 	}
 	seenSKU := map[string]bool{}
 	seenCode := map[string]bool{}
 
 	out := ImportPreview{Source: t.source, Ignored: t.ignored, Notes: t.notes}
-	cutDescriptions, dearer, dearest := 0, 0, ""
+	cutDescriptions, dearer, dearest, zeros, zerosAt := 0, 0, "", 0, ""
+	unsold := map[string]int{}       // products added as a draft or archived
 	shortened := map[string]string{} // over-long cells, by what the file said
 	for i, rec := range body {
+		if err := ctx.Err(); err != nil {
+			return ImportPreview{}, err
+		}
 		row := ImportRow{Line: t.lines[i]}
 		cell := func(field string) string {
 			if c, ok := cols[field]; ok && c < len(rec) {
@@ -295,7 +309,7 @@ func (s *ProductService) planTable(ctx context.Context, workspaceID int, t impor
 			sku := strings.ToLower(row.product.SKU)
 			var lower []string
 			for _, c := range codes {
-				lower = append(lower, strings.ToLower(c))
+				lower = append(lower, barcodeKey(c))
 			}
 			seenInFile, owner := false, ""
 			for _, c := range lower {
@@ -304,9 +318,13 @@ func (s *ProductService) planTable(ctx context.Context, workspaceID int, t impor
 					owner = codeOwner[c]
 				}
 			}
+			var alike numbered
+			if t.byName && allDigits(sku) {
+				alike = skuNumber[strings.TrimLeft(sku, "0")]
+			}
 			switch {
 			case row.product.Family != "" && variants[variantKey(row.product)]:
-				row.Outcome, row.Reason = ImportSkip, "This family already has that variant."
+				row.Outcome, row.Reason = ImportSkip, "“"+row.product.Family+"” in “"+row.product.Variant+"” is already in your catalog or earlier in this file. If this is a different product, give it another name in the file."
 			case sku != "" && seenSKU[sku]:
 				row.Outcome, row.Reason = ImportSkip, "Repeats an earlier row in this file."
 			case seenInFile:
@@ -315,6 +333,10 @@ func (s *ProductService) planTable(ctx context.Context, workspaceID int, t impor
 				row.Outcome, row.Reason = ImportSkip, "SKU is already used by "+skuOwner[sku]+". Existing products are not changed."
 			case owner != "":
 				row.Outcome, row.Reason = ImportSkip, "Barcode is already used by "+owner+". Existing products are not changed."
+			case alike.sku != "" && !strings.EqualFold(alike.sku, sku) && alike.name == label(row.product):
+				row.Outcome, row.Reason = ImportSkip, "This looks like the product you already have with SKU "+alike.sku+": only the zeros in front differ. If it is a different product, give it another name or SKU."
+			case t.byName && t.source == "" && sku == "" && len(codes) == 0 && row.product.Family == row.product.Name && unsized[strings.ToLower(row.product.Name)]:
+				row.Outcome, row.Reason = ImportSkip, "You already have “"+row.product.Name+"” without “"+row.product.Variant+"”, in your catalog or earlier in this file. Add a SKU or barcode if this is a different product."
 			case t.byName && sku == "" && len(codes) == 0 && row.product.Family == "" && named[strings.ToLower(row.product.Name)]:
 				// With no SKU or barcode the name is all there is to go by.
 				// Without this, uploading the same file again adds every
@@ -327,9 +349,20 @@ func (s *ProductService) planTable(ctx context.Context, workspaceID int, t impor
 						dearest = fmt.Sprintf("%s (row %d)", row.Name, row.Line)
 					}
 				}
+				if alike.sku != "" && !strings.EqualFold(alike.sku, sku) {
+					if zeros++; zerosAt == "" {
+						zerosAt = fmt.Sprintf("%s in row %d and %s", row.product.SKU, row.Line, alike.sku)
+					}
+				}
+				unsold[row.product.Status]++
 				named[strings.ToLower(row.product.Name)] = true
 				if row.product.Family != "" {
 					variants[variantKey(row.product)] = true
+				} else {
+					unsized[strings.ToLower(row.product.Name)] = true
+				}
+				if allDigits(sku) {
+					skuNumber[strings.TrimLeft(sku, "0")] = numbered{row.product.SKU, label(row.product)}
 				}
 			}
 			if sku != "" {
@@ -348,6 +381,16 @@ func (s *ProductService) planTable(ctx context.Context, workspaceID int, t impor
 			out.Errors++
 		}
 		out.Rows = append(out.Rows, row)
+	}
+	if t.byName {
+		for _, k := range []struct{ status, as string }{{domain.ProductStatusDraft, "as a draft"}, {domain.ProductStatusArchived, "as archived"}} {
+			if n := unsold[k.status]; n > 0 {
+				out.Notes = append(out.Notes, fmt.Sprintf("%d %s in %s, as your file says, so %s not for sale yet.", n, plural(n, "product comes", "products come"), k.as, plural(n, "it is", "they are")))
+			}
+		}
+	}
+	if zeros > 0 {
+		out.Notes = append(out.Notes, fmt.Sprintf("%d %s from another product's only by zeros in front, such as %s. Check that they are different products.", zeros, plural(zeros, "SKU differs", "SKUs differ"), zerosAt))
 	}
 	if dearer > 0 {
 		out.Notes = append(out.Notes, fmt.Sprintf("%d %s more than %s for, such as %s. Check that the cost is for one unit, not a whole case.",
@@ -414,6 +457,29 @@ func (s *ProductService) CommitImportOnce(ctx context.Context, workspaceID int, 
 		}
 	}
 	return res, nil
+}
+
+// barcodeKey is a barcode for comparing. The zeros in front of a number as
+// long as a barcode carry nothing: 012000001291 and 0012000001291 are one
+// product, and a spreadsheet drops them. Shorter codes are a shop's own.
+func barcodeKey(b string) string {
+	if len(b) >= 8 && len(b) <= 14 && allDigits(b) {
+		return "number " + strings.TrimLeft(b, "0")
+	}
+	return strings.ToLower(b)
+}
+
+// sameBarcodes are the ways to write the numbers among codes, with more or
+// fewer zeros in front.
+func sameBarcodes(codes []string) (out []string) {
+	for _, b := range codes {
+		if number, is := strings.CutPrefix(barcodeKey(b), "number "); is {
+			for n := max(8, len(number)); n <= 14; n++ {
+				out = append(out, strings.Repeat("0", n-len(number))+number)
+			}
+		}
+	}
+	return out
 }
 
 // grouped is a number with commas between its thousands. "0,125" is not.

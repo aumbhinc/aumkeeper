@@ -10,6 +10,7 @@ import (
 	"fmt"
 	"io"
 	"log"
+	"maps"
 	"runtime/debug"
 	"slices"
 	"strconv"
@@ -107,7 +108,7 @@ func readUploaded(ctx context.Context, file io.Reader) ([]byte, error) {
 	if len(src) > MaxUploadBytes {
 		return nil, fmt.Errorf("%w: the file is larger than 10 MB", ErrImportFile)
 	}
-	sheets, err := sheetimport.Read(src)
+	sheets, err := sheetimport.ReadContext(ctx, src)
 	if errors.Is(err, sheetimport.ErrUnreadable) {
 		return nil, fmt.Errorf("%w: %s", ErrImportFile, strings.TrimPrefix(err.Error(), sheetimport.ErrUnreadable.Error()+": "))
 	}
@@ -226,13 +227,46 @@ func otherCurrencies(marks []string, code string) []string {
 	return slices.DeleteFunc(slices.Clone(marks), func(m string) bool { return slices.Contains(own, m) })
 }
 
-// SetColumns saves the owner's choice of columns for a draft.
+// SetColumns saves the owner's choice of columns for a draft. A choice that
+// is what the page showed changes nothing: AumKeeper may read more into a
+// file than the choices can say.
 func (s *ProductImports) SetColumns(ctx context.Context, workspaceID int, id int64, m ImportMapping) error {
+	i, err := s.repo.Get(ctx, workspaceID, id)
+	if errors.Is(err, repository.ErrNotFound) {
+		return repository.ErrImportChanged
+	}
+	if err != nil {
+		return err
+	}
+	if i.Status == domain.ImportDraft {
+		same, err := s.sameColumns(ctx, i, m)
+		if err != nil || same {
+			return err
+		}
+	}
 	b, err := json.Marshal(m)
 	if err != nil {
 		return err
 	}
 	return s.repo.SetMapping(ctx, workspaceID, id, b)
+}
+
+func (s *ProductImports) sameColumns(ctx context.Context, i domain.ProductImport, m ImportMapping) (bool, error) {
+	done, err := readSlot(ctx)
+	if err != nil {
+		return false, err
+	}
+	defer done()
+	file, err := unpackFile(i.File)
+	if err != nil {
+		return false, err
+	}
+	var now ImportMapping
+	if err := json.Unmarshal(i.Mapping, &now); err != nil {
+		return false, fmt.Errorf("read import columns: %w", err)
+	}
+	read, _ := readImport(file.Sheet.Rows, now)
+	return read.mapping.NoHeader == m.NoHeader && maps.Equal(read.mapping.Columns, m.Columns), nil
 }
 
 // Start has the products of a draft, as shown at revision, added in the
@@ -417,6 +451,13 @@ func (s *ProductImports) addRow(ctx context.Context, i domain.ProductImport, pos
 	}
 	p := r.product
 	p.RequestKey = key
+	// Added since the check, by hand or on another page.
+	if owner, err := s.repo.BarcodeOwner(ctx, i.WorkspaceID, sameBarcodes(p.Barcodes)); err != nil {
+		return out, err
+	} else if owner != "" {
+		out.Outcome, out.Reason = domain.ImportRowSkipped, "Barcode is already used by "+owner+". Existing products are not changed."
+		return out, nil
+	}
 	created, err := s.products.CreateProductAs(ctx, p, i.User)
 	var taken *CodeTakenError
 	var invalid ProductErrors

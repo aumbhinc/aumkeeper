@@ -41,12 +41,12 @@ func TestImportVendorLayouts(t *testing.T) {
 		"sizes in their own column": {
 			"Dept,UPC,Description,Size,Case Pack,Case Cost,Unit Cost,Retail\nSODA,041259001912,Cola,20 oz,24,26.4,1.10,2.29\nSODA,041111001395,Cola,2 L,8,16,2,3.29\n",
 			[]string{"Cola|20 oz||041259001912|2.29|1.1|0|SODA", "Cola|2 L||041111001395|3.29|2|0|SODA"}, ""},
-		"a supplier's unit price is the cost": {
+		"a supplier's unit price may be the cost": {
 			"Item #,Description,Units/Case,Case Price,Unit Price,SRP\nR1,Sauce,12,30,2.50,4.99\n",
-			[]string{"Sauce||R1||4.99|2.5|0|"}, "Selling price is read from SRP and Cost from Unit Price"},
+			[]string{"Your list has both Unit Price and SRP"}, "choose the one your customers pay"},
 		"a supplier's price may be for a case": {
 			"Item #,Description,Pack Size,Price,Suggested Retail\nR1,Sauce,12/16 oz,30,4.99\n",
-			[]string{"Sauce||R1||4.99|0|0|"}, "Price is not used"},
+			[]string{"Your list has both Price and Suggested Retail"}, "choose the one your customers pay"},
 		"a price beside a suggested one": {
 			"Name,Price,MSRP\nSauce,3,4.99\n", []string{"Sauce||||3|0|0|"}, "both Price and MSRP"},
 		"a case's cost": {
@@ -56,7 +56,7 @@ func TestImportVendorLayouts(t *testing.T) {
 			"Dish,Size,Price,Section,Description\nPizza,Small,11,Mains,\"Tomato, basil\"\nPizza,Large,16,Mains,\"Tomato, basil\"\nBread,,5,Sides,\n",
 			[]string{"Pizza|Small|||11|0|0|Mains", "Pizza|Large|||16|0|0|Mains", "Bread||||5|0|0|Sides"}, ""},
 		"a menu with a column for each size": {
-			"Menu Item,Small,Large\nPizza,11,16\n", []string{"Your list has the prices in a column for each size (Small, Large)"}, ""},
+			"Menu Item,Small,Large\nPizza,11,16\n", []string{"Your list has a column for each size (Small, Large)"}, ""},
 		"variants without a family": {
 			"Product,Variant,SKU,Price\nCandle,Rose,C1,12\nMatches,,M,2\n",
 			[]string{"Candle|Rose|C1||12|0|0|", "Matches||M||2|0|0|"}, ""},
@@ -75,9 +75,9 @@ func TestImportVendorLayouts(t *testing.T) {
 		"Clover's hidden items": {
 			"Name,Price,Price Type,Hidden\nTea,2,Fixed,No\nOld tea,1,Fixed,Yes\n",
 			[]string{"Tea||||2|0|0|", "Your file marks this as not for sale (Hidden: Yes)"}, "1 row is marked as not for sale"},
-		"Lightspeed's inactive items, blank is active": {
+		"Lightspeed's inactive items, and a blank": {
 			"name,supply_price,retail_price,active\nTea,1,2,1\nMug,1,3,0\nPan,1,4,\n",
-			[]string{"Tea||||2|1|0|", "Your file marks this as not for sale (active: 0)", "Pan||||4|1|0|"}, "1 row is marked"},
+			[]string{"Tea||||2|1|0|", "Your file marks this as not for sale (active: 0)", "Pan||||4|1|0|"}, "We can't tell whether you still sell 1 product: active says empty"},
 		"Petrosoft's inactive items": {
 			"Name,Current Retail,Inactive,Is Not For Sale\nTea,2,0,0\nMug,3,1,0\nIce,3,0,1\n",
 			[]string{"Tea||||2|0|0|", "Your file marks this as not for sale (Inactive: 1)", "Your file marks this as not for sale (Is Not For Sale: 1)"}, "2 rows are marked"},
@@ -85,18 +85,20 @@ func TestImportVendorLayouts(t *testing.T) {
 			"Handle,Title,Option1 Name,Option1 Value,Variant SKU,Variant Price,Status,Hidden (product.metafields.custom.hidden)\n" +
 				"tee,Tee,Size,S,1,9,draft,\ntee,,,M,2,9,,\nmug,Mug,,,3,5,active,true\ncup,Cup,,,4,5,unlisted,\nold,Old,,,5,5,archived,\n",
 			[]string{"Tee|S|1||9|0|0|", "Tee|M|2||9|0|0|", "Mug||3||5|0|0|", "Cup||4||5|0|0|", "Old||5||5|0|0|"},
-			"2 rows will come in as a draft, as your file says, so they are not for sale yet.|1 row will come in as archived, as your file says, so it is not for sale yet.|We can't tell whether you still sell 1 product: Status says unlisted"},
+			"2 products come in as a draft, as your file says, so they are not for sale yet.|1 product comes in as archived"},
 		"Square's archived and unsellable items": {
 			"Token,Item Name,Variation Name,SKU,Price,Archived,Sellable\n1,Tea,Regular,T,2,N,Y\n2,Mug,Regular,M,3,Y,Y\n3,Flour,Regular,F,1,N,N\n",
-			[]string{"Tea||T||2|0|0|", "Mug||M||3|0|0|", "Your file marks this as not for sale (Sellable: N)"}, "1 row will come in as archived"},
+			[]string{"Tea||T||2|0|0|", "Mug||M||3|0|0|", "Your file marks this as not for sale (Sellable: N)"}, "1 product comes in as archived"},
 		"marks that aren't clear are said": {
 			"Name,Price,Active,Status\nTea,2,x,In stock\nMug,3,,Seasonal\n",
 			[]string{"Tea||||2|0|0|", "Mug||||3|0|0|"}, "Active says empty. It is read like the others. Delete it from the file if you don't sell it.|We can't tell whether you still sell 1 product: Status says Seasonal"},
 		"a supplier's count is not stock": {
-			"Item #,Description,Count,Cost,SRP\nC1,Belts,17,0.80,1.79\n",
+			"Item #,Description,Count,Cost,SRP\nC1,Belts,24,0.80,1.79\n",
 			[]string{"Belts||C1||1.79|0.8|0|"}, "Count is not used"},
-		"counts that are all pack sizes are in doubt": {
-			"Name,Count,Price\nBelts,24,2\nMints,12,1\n", []string{"Belts||||2|0|0|", "Mints||||1|0|0|"}, "choose it for Stock on hand"},
+		"a count without a supplier's columns is stock": {
+			"Name,Case Pack,Count,Retail\nBelts,24,24,2\nMints,12,12,1\n", []string{"Belts||||2|0|24|", "Mints||||1|0|12|"}, ""},
+		"a count no pack has is stock": {
+			"Name,Count,Cost,MSRP\nBelts,24,1,2\nMints,7,1,2\nGum,12,1,2\n", []string{"Belts||||2|1|24|", "Mints||||2|1|7|", "Gum||||2|1|12|"}, "read from MSRP"},
 		"a count of what is there": {
 			"Name,Count,Price\nBelts,24,2\nMints,17,1\n", []string{"Belts||||2|0|24|", "Mints||||1|0|17|"}, ""},
 		"no pack holds nothing": {

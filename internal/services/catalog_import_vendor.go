@@ -347,14 +347,15 @@ func squareTable(h *vendorHeader, records [][]string) importTable {
 			cat = strings.TrimSpace(cat)
 		}
 		p := cell(price)
-		prices := map[string]bool{}
+		prices, only := map[string]bool{}, ""
 		for _, c := range priceCols {
 			if v := cell(c); v != "" {
 				prices[bareAmount(v)] = true
-				if p == "" && len(prices) == 1 {
-					p = v
-				}
+				only = v
 			}
+		}
+		if p == "" && len(prices) == 1 {
+			p = only
 		}
 		if len(prices) > 1 || len(prices) == 1 && !prices[bareAmount(p)] {
 			otherPrice++
@@ -382,7 +383,7 @@ func squareTable(h *vendorHeader, records [][]string) importTable {
 	}
 	t.ignored = h.ignored()
 	if otherPrice > 0 {
-		t.notes = append(t.notes, fmt.Sprintf("%d %s a different price at one of your locations. The main Price is used, or else the first location's.", otherPrice, plural(otherPrice, "item has", "items have")))
+		t.notes = append(t.notes, fmt.Sprintf("%d %s a different price at one of your locations. Only the main Price is used.", otherPrice, plural(otherPrice, "item has", "items have")))
 	}
 	switch len(locations) {
 	case 0:

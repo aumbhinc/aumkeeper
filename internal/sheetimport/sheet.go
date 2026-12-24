@@ -6,6 +6,7 @@ package sheetimport
 
 import (
 	"bytes"
+	"context"
 	"errors"
 	"fmt"
 	"strings"
@@ -63,11 +64,16 @@ type Sheet struct {
 // order with hidden ones last, or a CSV file as one sheet. Cells are trimmed
 // and blank rows are dropped.
 func Read(src []byte) ([]Sheet, error) {
+	return ReadContext(context.Background(), src)
+}
+
+// ReadContext is Read that stops when ctx ends.
+func ReadContext(ctx context.Context, src []byte) ([]Sheet, error) {
 	switch {
 	case len(bytes.TrimSpace(src)) == 0:
 		return nil, unreadable("the file is empty")
 	case bytes.HasPrefix(src, []byte("PK\x03\x04")):
-		return readXLSX(src)
+		return readXLSX(ctx, src)
 	case bytes.HasPrefix(src, []byte{0xD0, 0xCF, 0x11, 0xE0}):
 		return nil, unreadable("this is an older Excel file (.xls). In Excel choose File, Save As, and pick Excel Workbook (.xlsx) or CSV")
 	case bytes.HasPrefix(src, []byte("%PDF")):
@@ -77,7 +83,7 @@ func Read(src []byte) ([]Sheet, error) {
 	if err != nil {
 		return nil, err
 	}
-	rows, err := readCSV(text)
+	rows, err := readCSV(ctx, text)
 	if err != nil {
 		return nil, err
 	}
@@ -123,6 +129,12 @@ func codePage(src []byte) *charmap.Charmap {
 		return charmap.Macintosh
 	}
 	lower := func(c byte) bool { return c >= 'a' && c <= 'z' }
+	// Windows has its accents from 0xC0 up, where the others have none.
+	for i := 1; i < len(src); i++ {
+		if src[i] >= 0xC0 && lower(src[i-1]) {
+			return charmap.Windows1252
+		}
+	}
 	for i := 1; i < len(src); i++ {
 		switch c := src[i]; {
 		case !lower(src[i-1]):
@@ -143,13 +155,16 @@ func codePage(src []byte) *charmap.Charmap {
 // before a separator or the end of the line, with any mark inside it
 // doubled. Anything else is refused: whatever is read from there on would be
 // a guess. A mark later in an unquoted value, as in 12" plate, is text.
-func readCSV(text string) ([]Row, error) {
+func readCSV(ctx context.Context, text string) ([]Row, error) {
 	// Old Mac files end lines with a carriage return alone.
 	text = strings.NewReplacer("\r\n", "\n", "\r", "\n").Replace(text)
 	comma := byte(sniffDelimiter(text))
 	var out []Row
 	size, line := 0, 1
 	for i := 0; i < len(text); {
+		if err := ctx.Err(); err != nil {
+			return nil, err
+		}
 		start, width := line, 0
 		var cells []string
 		var inner []innerLines

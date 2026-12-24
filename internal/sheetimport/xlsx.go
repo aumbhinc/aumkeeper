@@ -3,6 +3,7 @@ package sheetimport
 import (
 	"archive/zip"
 	"bytes"
+	"context"
 	"encoding/xml"
 	"errors"
 	"io"
@@ -30,16 +31,19 @@ var errTooLarge = unreadable("the Excel file is too large. Remove columns you do
 // saved value; numbers are written without Excel's floating-point noise, so
 // 12.5 stays 12.5 and a 13-digit barcode keeps every digit. Each part is
 // read as a stream, so a large sheet is never held in memory as XML.
-func readXLSX(src []byte) ([]Sheet, error) {
+func readXLSX(ctx context.Context, src []byte) ([]Sheet, error) {
 	zr, err := zip.NewReader(bytes.NewReader(src), int64(len(src)))
 	if err != nil {
 		return nil, unreadable("the Excel file could not be opened. If it has a password, remove it and save again")
 	}
-	book := &workbookFile{files: map[string]*zip.File{}, left: maxXLSX}
+	book := &workbookFile{ctx: ctx, files: map[string]*zip.File{}, left: maxXLSX}
 	for _, f := range zr.File {
 		book.files[strings.TrimPrefix(f.Name, "/")] = f
 	}
 	sheets, err := book.sheetPaths()
+	if ctx.Err() != nil {
+		return nil, ctx.Err()
+	}
 	if err != nil {
 		return nil, err
 	}
@@ -83,6 +87,7 @@ func readXLSX(src []byte) ([]Sheet, error) {
 // workbookFile is an open workbook. left is what may still be read from it,
 // all parts together, whatever sizes the file claims.
 type workbookFile struct {
+	ctx     context.Context
 	files   map[string]*zip.File
 	left    int64
 	formats []numberFormat // by a cell's style
@@ -346,6 +351,7 @@ func nesting(depth int, tok xml.Token) int {
 // at the workbook's total, and at comments, CDATA and document types, which
 // Excel files don't have and which can be of any length.
 type guard struct {
+	ctx         context.Context
 	r           io.Reader
 	left        *int64
 	piece       int
@@ -354,6 +360,9 @@ type guard struct {
 }
 
 func (g *guard) Read(p []byte) (int, error) {
+	if err := g.ctx.Err(); err != nil {
+		return 0, err
+	}
 	if *g.left <= 0 {
 		return 0, errTooLarge
 	}
@@ -393,7 +402,7 @@ func (w *workbookFile) open(name string) (*xml.Decoder, func(), error) {
 	if err != nil {
 		return nil, nil, unreadable("the Excel file could not be opened")
 	}
-	return xml.NewDecoder(&guard{r: rc, left: &w.left}), func() { rc.Close() }, nil
+	return xml.NewDecoder(&guard{ctx: w.ctx, r: rc, left: &w.left}), func() { rc.Close() }, nil
 }
 
 // decode reads a small part whole.
@@ -411,7 +420,7 @@ func (w *workbookFile) decode(name string, v any) error {
 }
 
 func partError(err error, message string) error {
-	if errors.Is(err, ErrUnreadable) {
+	if errors.Is(err, ErrUnreadable) || errors.Is(err, context.Canceled) || errors.Is(err, context.DeadlineExceeded) {
 		return err
 	}
 	return unreadable("%s", message)
