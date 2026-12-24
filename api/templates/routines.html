@@ -135,7 +135,7 @@
   {{ if .Running }}
   <section class="card rd-sec">
     <h2>{{ .ActiveCount }} running</h2>
-    {{ if not .Drafts }}<p class="rt-lead">About {{ .PerDay }} rounds a day.</p>{{ end }}
+    {{ if not .Drafts }}{{ with .OpenRoles }}<p class="rt-confirm">Nobody on your staff list has these jobs yet: {{ range $i, $r := . }}{{ if $i }}, {{ end }}{{ $r }}{{ end }}. Until someone does, those rounds go to everyone on shift.</p>{{ end }}<p class="rt-lead">About {{ .PerDay }} rounds a day.</p>{{ end }}
     {{ range .Running }}{{ template "routine_group" . }}{{ end }}
   </section>
   {{ end }}

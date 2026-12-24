@@ -29,7 +29,7 @@ func (h *RoutinesHandler) week(w http.ResponseWriter, r *http.Request, acct doma
 	span := func(p domain.ResultPeriod) string { return p.From.Format(day) + " to " + p.To.Format(day+", 2006") }
 	v.Started, v.Compare, v.Period = !res.Started.IsZero(), res.Compare, span(res.Week)
 	if v.Compare {
-		v.Before = span(res.Before)
+		v.Before, v.NewSales = span(res.Before), newToSales(res.Before)
 		for _, row := range resultRows(res.Before, &res.Week) {
 			switch {
 			case row.Name == "Hours worked": // a cost, below
@@ -63,9 +63,9 @@ func (h *RoutinesHandler) week(w http.ResponseWriter, r *http.Request, acct doma
 // weekCosts says what the week took: more hours, and what they cost.
 func weekCosts(b, a domain.ResultPeriod, before, now domain.LaborCost) []render.ResultRow {
 	hours, pay := render.ResultRow{Name: "Hours worked", About: "in a week, everyone together"}, render.ResultRow{Name: "Pay for those hours", About: "in a week, before overtime and payroll taxes"}
-	if !enoughDays(b.ClockDays, b.Days) || !enoughDays(a.ClockDays, a.Days) {
-		why := "Too few days with clock-ins to compare"
-		hours.WhyBefore, hours.WhyAfter, pay.WhyBefore, pay.WhyAfter = why, why, why, why
+	if x, y := hoursWhy(b), hoursWhy(a); x != "" || y != "" {
+		x, y = yesNo(x == "", "On record", x), yesNo(y == "", "On record", y)
+		hours.WhyBefore, hours.WhyAfter, pay.WhyBefore, pay.WhyAfter = x, y, x, y
 		return []render.ResultRow{hours, pay}
 	}
 	change := func(d float64, text string) string { return text + yesNo(d > 0, " more", " less") + " a week" }

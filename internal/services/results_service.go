@@ -37,13 +37,9 @@ func (s *ResultsService) WithClock(now func() time.Time) *ResultsService {
 
 // Results is the comparison. After is nil until a full week has passed.
 type Results struct {
-	Started time.Time // business date the first routine was turned on; zero: not yet
+	Started time.Time // business date most of what runs now was turned on; zero: nothing runs
 	Before  domain.ResultPeriod
 	After   *domain.ResultPeriod
-	// BooksBefore is the last calendar month that ended before the start (or
-	// before today). BooksAfter is the latest one that began after it.
-	BooksBefore domain.BooksMonth
-	BooksAfter  *domain.BooksMonth
 	// Ready is the day After can first be shown.
 	Ready time.Time
 }
@@ -68,16 +64,6 @@ func (s *ResultsService) Compare(ctx context.Context, acct domain.Account) (Resu
 		last = out.Started.AddDate(0, 0, -1)
 		out.Ready = out.Started.AddDate(0, 0, 8)
 	}
-	if out.BooksBefore, err = s.routines.BooksMonth(ctx, acct.Workspace.ID, monthStart(last.AddDate(0, 0, 1)).AddDate(0, -1, 0)); err != nil {
-		return out, err
-	}
-	if m := monthStart(today).AddDate(0, -1, 0); !at.IsZero() && m.After(out.Started) {
-		books, err := s.routines.BooksMonth(ctx, acct.Workspace.ID, m)
-		if err != nil {
-			return out, err
-		}
-		out.BooksAfter = &books
-	}
 	if out.Before, err = s.period(ctx, acct.Workspace.ID, last.AddDate(0, 0, 1-ResultDays), last, loc); err != nil || at.IsZero() {
 		return out, err
 	}
@@ -94,11 +80,6 @@ func (s *ResultsService) Compare(ctx context.Context, acct domain.Account) (Resu
 	}
 	out.After = &after
 	return out, nil
-}
-
-// monthStart is the first day of the month that holds day.
-func monthStart(day time.Time) time.Time {
-	return time.Date(day.Year(), day.Month(), 1, 0, 0, 0, 0, time.UTC)
 }
 
 func (s *ResultsService) period(ctx context.Context, ws int, from, to time.Time, loc *time.Location) (domain.ResultPeriod, error) {

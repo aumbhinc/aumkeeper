@@ -23,6 +23,7 @@ func TestRoutineWeek(t *testing.T) {
 	for i := range 28 {
 		s.day(ws, s.cookID, product, date(first.AddDate(0, 0, i)), 100, 8, 2)
 	}
+	s.day(ws, s.cookID, product, "2026-09-01", 100, 8, 0) // not new to ringing up sales
 	s.open()
 	for i := range 7 {
 		s.day(ws, s.cookID, product, date(time.Date(2026, 12, 24+i, 0, 0, 0, 0, time.UTC)), 90, 10, 2)

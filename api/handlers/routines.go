@@ -281,7 +281,9 @@ func (h *RoutinesHandler) show(w http.ResponseWriter, r *http.Request, acct doma
 		}
 		v.Packages = append(v.Packages, render.RoutinePackage{Key: p.Key, Name: p.Name, About: p.About, Count: len(list)})
 	}
-	v.Todo = routineSteps(setup, v)
+	if v.ActiveCount == 0 {
+		v.Todo = routineSteps(setup, v)
+	}
 	for _, t := range v.Todo {
 		if !t.Done && v.Next == nil && (!t.Look || v.DraftCount > 0 && v.ActiveCount == 0) {
 			next := t

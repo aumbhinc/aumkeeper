@@ -6,7 +6,6 @@ import (
 	"testing"
 	"time"
 
-	"aumkeeper/internal/accounting"
 	"aumkeeper/internal/domain"
 )
 
@@ -90,7 +89,7 @@ func TestRoutineResults(t *testing.T) {
 	}
 	s.at("2026-12-31 00:01")
 	p = words(s.get(s.owner, "/routines/results"))
-	for _, want := range []string{"Now is Dec 24, 2026 to Dec 30, 2026", "covers 7 days so far", "$120.00", "$20.00 more Better", "$15.00", "$5.00 more Better", "$2.00 more", "2.0 less"} {
+	for _, want := range []string{"Now is Dec 24, 2026 to Dec 30, 2026", "covers 7 days so far", "$120.00", "$20.00 more", "$15.00", "$5.00 more", "$2.00 more", "2.0 less"} {
 		if !strings.Contains(p, want) {
 			t.Errorf("comparison lacks %q: %s", want, p)
 		}
@@ -103,38 +102,36 @@ func TestRoutineResults(t *testing.T) {
 		t.Errorf("the page names a person: %s", p)
 	}
 
-	// Books: sales alone are not a profit; with a bill they are.
-	account := func(code, name string, group int, side string) int64 {
-		return int64(s.count(`INSERT INTO accounting_accounts (workspace_id, code, name, account_group, normal_side) VALUES ($1, $2, $3, $4, $5)
-			ON CONFLICT (workspace_id, code) DO UPDATE SET name = EXCLUDED.name RETURNING id`, ws, code, name, group, side))
+	// A bill in the books must not turn into a profit figure (#1428 review).
+	if !strings.Contains(p, "Net profit is not here") {
+		t.Errorf("no word on net profit: %s", p)
 	}
-	cash, revenue, rent := account("T100", "Cash", 1, "debit"), account("T400", "Sales", 4, "credit"), account("T600", "Rent", 6, "debit")
-	post := func(key, date string, debit, credit, cents int64) {
-		t.Helper()
-		d, _ := time.Parse(time.DateOnly, date)
-		if _, err := accounting.Post(s.ctx, s.pool, accounting.Journal{WorkspaceID: int64(ws), Date: d, SourceKey: key,
-			Lines: []accounting.Line{{AccountID: debit, DebitCents: cents}, {AccountID: credit, CreditCents: cents}}}); err != nil {
-			t.Fatal(err)
+	// The first sale came with the baseline: growth is not called better.
+	if strings.Contains(p, "more Better") || !strings.Contains(p, "not called better or worse") {
+		t.Errorf("starting to ring up sales looks like growth: %s", p)
+	}
+	s.day(ws, s.cookID, product, "2026-09-01", 100, 8, 0)
+	p = words(s.get(s.owner, "/routines/results"))
+	for _, want := range []string{"$20.00 more Better", "$5.00 more Better"} {
+		if !strings.Contains(p, want) {
+			t.Errorf("comparison lacks %q: %s", want, p)
 		}
 	}
-	// A month at a time: rent on the 1st must not depend on the weeks shown.
-	post("nov", "2026-11-20", cash, revenue, 280000)
-	post("dec", "2026-12-25", cash, revenue, 84000)
-	if p = words(s.get(s.owner, "/routines/results")); !strings.Contains(p, "November 2026: sales or bills are missing") || !strings.Contains(p, "Needs a whole calendar month since the start") {
-		t.Errorf("sales alone shown as profit: %s", p)
+
+	// 996 of 1,000 is not 100%.
+	s.exec(`INSERT INTO routine_rounds (workspace_id, routine_id, title, category, department, role, priority, steps, proof, approval, basis, occurs_at, due_at, status, done_at, done_by_name)
+		SELECT $1, (SELECT min(id) FROM routines WHERE workspace_id = $1), 'Law', 'store', 'store', 'Cashier', 'medium', '[]', '[]', false, 'law', t, t, CASE WHEN n <= 996 THEN 'done' ELSE 'missed' END, CASE WHEN n <= 996 THEN t END, 'x'
+		FROM (SELECT n, '2026-12-25 12:00Z'::timestamptz + n * interval '1 minute' AS t FROM generate_series(1, 1000) n) x`, ws)
+	if q := words(s.get(s.owner, "/routines/results")); !strings.Contains(q, "99%") || strings.Contains(q, "100%") {
+		t.Errorf("missed checks are rounded away: %s", q)
 	}
-	post("nov-rent", "2026-11-01", rent, cash, 140000)
-	s.at("2027-02-01 08:00")
-	post("jan", "2027-01-31", cash, revenue, 300000)
-	post("jan-rent", "2027-01-01", rent, cash, 150000)
-	post("feb", "2027-02-01", rent, cash, 999900)
-	if p = words(s.get(s.owner, "/routines/results")); !strings.Contains(p, "Before $1,400.00 in November 2026 Now $1,500.00 in January 2027 $100.00 more Better") {
-		t.Errorf("profit in the books: %s", p)
+	// One forgotten clock-out takes the hours out, on that side only.
+	s.exec(`INSERT INTO time_entries (staff_id, clock_in) VALUES ($1, '2026-12-28 12:00Z')`, s.cashierID)
+	if q := words(s.get(s.owner, "/routines/results")); strings.Count(q, "A shift runs over 16 hours") != 2 || strings.Contains(q, "$15.00") {
+		t.Errorf("a forgotten clock-out counts as work: %s", q)
 	}
-	// Four weeks with hardly any records: no figure, not a fall to nothing.
-	if !strings.Contains(p, "Sales on only 0 of 28 days") {
-		t.Errorf("thin weeks: %s", p)
-	}
+	s.exec(`UPDATE time_entries SET clock_out = clock_in + interval '8 hours' WHERE clock_out IS NULL`)
+	p = words(s.get(s.owner, "/routines/results"))
 
 	// Another business's records change nothing here, and staff see none of it.
 	other := s.stranger.Workspace.ID
@@ -145,6 +142,11 @@ func TestRoutineResults(t *testing.T) {
 	}
 	if q := words(s.get(s.owner, "/routines/results")); q != p {
 		t.Errorf("another business's records changed the page:\n%s\n%s", p, q)
+	}
+	// Everything removed: nothing runs, so nothing is compared.
+	s.exec(`UPDATE routines SET status = 'removed' WHERE workspace_id = $1`, ws)
+	if q := words(s.get(s.owner, "/routines/results")); !strings.Contains(q, "No routines are running yet") {
+		t.Errorf("removed routines still count: %s", q)
 	}
 	if q := s.get(s.cook, "/routines/results"); strings.Contains(q, "Before and after") {
 		t.Error("staff can open it")

@@ -35,13 +35,13 @@
     {{ else }}<p>Nothing on record. That covers rounds only.</p>{{ end }}
   </section>
   {{ if .Compare }}
-  <section class="card rd-sec"><h2>Better</h2>{{ if .Better }}{{ range .Better }}{{ template "week_row" . }}{{ end }}{{ else }}<p>No measured improvement this week.</p>{{ end }}</section>
+  <section class="card rd-sec"><h2>Better</h2>{{ if .Better }}{{ range .Better }}{{ template "week_row" . }}{{ end }}{{ else }}<p>No measured improvement this week.</p>{{ end }}{{ if .NewSales }}<p class="rd-hint">Your first sale in AumKeeper was around the start of the weeks before, so sales are not called better or worse.</p>{{ end }}</section>
   {{ if .Worse }}<section class="card rd-sec"><h2>Worse</h2>{{ range .Worse }}{{ template "week_row" . }}{{ end }}</section>{{ end }}
-  <section class="card rd-sec"><h2>What it took</h2>{{ range .Costs }}{{ template "week_row" . }}{{ end }}<p class="rd-hint">Repairs, supplies and what AumKeeper costs you are not here. Enter them as bills, and the monthly profit in <a href="/routines/results">Before and after</a> includes them.</p></section>
+  <section class="card rd-sec"><h2>What it took</h2>{{ range .Costs }}{{ template "week_row" . }}{{ end }}<p class="rd-hint">Repairs, supplies and what AumKeeper costs you are not here. Neither is net profit: your bills and pay are kept in separate places in AumKeeper. Use your accountant's monthly statement.</p></section>
   {{ end }}
   {{ if .Other }}<section class="card rd-sec"><h2>{{ if .Compare }}Other figures{{ else }}This week{{ end }}</h2>
     {{ $compare := .Compare }}{{ range .Other }}{{ if $compare }}{{ template "week_row" . }}{{ else }}<div class="wk-row"><h3>{{ .Name }}</h3><p class="rd-hint">{{ .About }}</p><p>{{ if .WhyBefore }}{{ .WhyBefore }}{{ else }}<b>{{ .Before }}</b>{{ end }}</p></div>{{ end }}{{ end }}</section>{{ end }}
-  {{ if .Compare }}<p class="rd-hint">One week is noisy. A holiday, the weather or a payday can move every figure here, so this shows what changed, not why.</p>{{ end }}
+  {{ if .Compare }}<p class="rd-hint">One week is noisy, and starting to ring up more of your sales looks like growth. A holiday, the weather or a payday can move every figure here, so this shows what changed, not why.</p>{{ end }}
   {{ end }}
   {{ end }}
 </main>

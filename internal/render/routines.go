@@ -42,6 +42,8 @@ type ResultsView struct {
 	Started, Before, After string
 	Ready                  string // when the second side can first be shown
 	AfterDays              int
+	NewSales               bool // sales were first rung up around the baseline
+	Old                    bool // the baseline is over a year back
 	Rows                   []ResultRow
 	Records                []ResultRecord
 }
@@ -49,6 +51,7 @@ type ResultsView struct {
 // WeekView is the owner's weekly report (/routines/week).
 type WeekView struct {
 	Unavailable, Started, Compare bool
+	NewSales                      bool // sales were first rung up around the baseline
 	Period, Before                string
 	Better, Worse, Other          []ResultRow
 	Costs                         []ResultRow
