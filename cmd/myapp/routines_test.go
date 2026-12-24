@@ -312,12 +312,13 @@ func TestRoundsAreMadeOnce(t *testing.T) {
 	s.at("2026-12-23 00:00")
 	s.open()
 	s.only("store-round", "store-round-night", "chicken-cook", "cooler-temps", "door-lock-check")
+	machines := []rounds.Worker{*s.worker, *s.worker, *s.worker} // each has its own
 	end := s.now.Add(25 * time.Hour)
 	for s.now = s.now.Add(time.Minute); s.now.Before(end); s.now = s.now.Add(10 * time.Minute) {
 		var wg sync.WaitGroup
-		for range 3 {
+		for i := range machines {
 			wg.Add(1)
-			go func() { defer wg.Done(); _, _ = s.worker.RunOnce(s.ctx) }()
+			go func() { defer wg.Done(); _, _ = machines[i].RunOnce(s.ctx) }()
 		}
 		wg.Wait()
 	}

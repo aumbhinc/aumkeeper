@@ -34,7 +34,8 @@ type Recipients interface {
 	Recipients(ctx context.Context, workspaceID int) ([]digest.Recipient, error)
 }
 
-// Worker makes rounds and sends alerts.
+// Worker makes rounds and sends alerts. Each machine has its own, and calls
+// it from one goroutine.
 type Worker struct {
 	Repo    *repository.RoutineRepository
 	People  Recipients
@@ -288,12 +289,15 @@ const SameReport = "You may already have this. It is the same report, not a seco
 // one more time: losing a fire is worse than one copy too many. Nothing else
 // does, nor a second time (#1514).
 func (w *Worker) keepAlert(ws int, r retry, unsure []mail.Message, now time.Time) {
-	if w.resend == nil {
-		w.resend = map[int][]retry{}
-	}
-	if len(r.mail) > 0 && r.tries < ResendMax {
+	keep := func(r retry) {
+		if w.resend == nil {
+			w.resend = map[int][]retry{}
+		}
 		r.at = now.Add(backoff(r.tries))
 		w.resend[ws] = append(w.resend[ws], r)
+	}
+	if len(r.mail) > 0 && r.tries < ResendMax {
+		keep(r)
 	}
 	if len(unsure) == 0 || !r.emergency || r.second {
 		return
@@ -301,7 +305,7 @@ func (w *Worker) keepAlert(ws int, r retry, unsure []mail.Message, now time.Time
 	for i := range unsure { // the subject stays, so mail apps group them
 		unsure[i].Body = strings.Replace(unsure[i].Body, NotHelp, NotHelp+"\n\n"+SameReport, 1)
 	}
-	w.resend[ws] = append(w.resend[ws], retry{mail: unsure, at: now.Add(backoff(1)), tries: 1, emergency: true, second: true})
+	keep(retry{mail: unsure, tries: 1, emergency: true, second: true})
 }
 
 // sendAgain sends what keepAlert kept, to people who still want it.
