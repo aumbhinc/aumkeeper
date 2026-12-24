@@ -72,7 +72,7 @@ func TestGuideGroundingScopedToSessionPerson(t *testing.T) {
 	g := &GuideGrounder{Memory: mem, Products: services.NewProductService(repository.NewProductRepository(repos)), Profits: profits, Now: func() time.Time { return now }}
 	render := func(acct domain.Account) string {
 		var lines []string
-		for _, f := range g.Facts(ctx, acct) {
+		for _, f := range g.Facts(ctx, acct, "how are sales?") {
 			lines = append(lines, "["+f.Source+"] "+f.Text)
 		}
 		return strings.Join(lines, "\n")
@@ -102,7 +102,7 @@ func TestGuideGroundingScopedToSessionPerson(t *testing.T) {
 	if got := render(domain.Account{User: b.owner, Workspace: &wsA, Role: domain.RoleMember}); strings.Contains(got, "Memory #") {
 		t.Errorf("outsider got memory:\n%s", got)
 	}
-	if got := g.Facts(ctx, domain.Account{StoreStaffID: 3, User: a.owner, Workspace: &wsA, Role: domain.RoleMember}); got != nil {
+	if got := g.Facts(ctx, domain.Account{StoreStaffID: 3, User: a.owner, Workspace: &wsA, Role: domain.RoleMember}, "my tax settings"); got != nil {
 		t.Errorf("store device got facts: %v", got)
 	}
 }
@@ -128,9 +128,71 @@ func (f fakeProducts) ListProducts(_ context.Context, _ int) ([]domain.Product, 
 func TestGuideGrounderUsesTheBusinessCurrency(t *testing.T) {
 	g := &GuideGrounder{Products: fakeProducts{{WorkspaceID: 1, Name: "Tea", Price: 1500, Status: domain.ProductStatusActive}}}
 	for code, want := range map[string]string{"NPR": "Price Rs 1,500.00;", "USD": "Price $1,500.00;"} {
-		facts := g.Facts(context.Background(), domain.Account{Workspace: &domain.Workspace{ID: 1, Currency: code}})
+		facts := g.Facts(context.Background(), domain.Account{Workspace: &domain.Workspace{ID: 1, Currency: code}}, "price of tea")
 		if len(facts) != 1 || !strings.HasPrefix(facts[0].Text, want) {
 			t.Errorf("%s: %+v", code, facts)
 		}
+	}
+}
+
+type fakeSettings struct {
+	s     domain.FinanceSettings
+	asked *int
+}
+
+func (f fakeSettings) Get(context.Context, int) (domain.FinanceSettings, error) {
+	*f.asked++
+	return f.s, nil
+}
+
+// Aum explains the financial settings with the page's own numbers and
+// findings (#1539), only to people who may change them, and only when asked.
+func TestGuideExplainsBusinessSettings(t *testing.T) {
+	s := domain.DefaultFinanceSettings()
+	s.Country, s.Currency, s.Rate, s.Inclusive, s.NoTaxReduces, s.Registration = "NP", "NPR", 13, true, true, domain.NotRegistered
+	asked := 0
+	g := &GuideGrounder{Settings: fakeSettings{s, &asked}}
+	ws := &domain.Workspace{ID: 1, Country: "NP", Currency: "NPR"}
+	owner := domain.Account{Workspace: ws, Role: domain.RoleOwner}
+	ask := func(acct domain.Account, q string) string {
+		var b strings.Builder
+		for _, f := range g.Facts(context.Background(), acct, q) {
+			if len([]rune(f.Text)) > 300 { // where the prompt cuts a record
+				t.Errorf("too long to reach Aum whole: %q", f.Text)
+			}
+			b.WriteString(f.Source + ": " + f.Text + "\n")
+		}
+		return b.String()
+	}
+	got := ask(owner, "Is my VAT right?")
+	for _, want := range []string{"VAT: 13%, already inside prices", "Registered for it: no",
+		"An item priced Rs 100.00: the customer pays Rs 100.00, of which Rs 11.50 is VAT, and the business keeps Rs 88.50",
+		"on a sale marked as having no VAT: the customer pays Rs 88.50"} {
+		if !strings.Contains(got, want) {
+			t.Errorf("missing %q in\n%s", want, got)
+		}
+	}
+	for _, f := range s.Findings() {
+		if !strings.Contains(got, f.Text) {
+			t.Errorf("the page says %q and Aum isn't told", f.Text)
+		}
+	}
+	if strings.Contains(got, "$") {
+		t.Errorf("dollars in a rupee business:\n%s", got)
+	}
+	asked = 0
+	for name, acct := range map[string]domain.Account{
+		"admin not allowed": {Workspace: ws, Role: domain.RoleAdmin},
+		"member":            {Workspace: ws, Role: domain.RoleMember, FinanceAllowed: true},
+	} {
+		if got := ask(acct, "What is my tax rate?"); got != "" || asked != 0 {
+			t.Errorf("%s is told: %q", name, got)
+		}
+	}
+	if ask(owner, "How many teas are left?"); asked != 0 {
+		t.Error("settings read for a question that isn't about them")
+	}
+	if got := ask(domain.Account{Workspace: ws, Role: domain.RoleAdmin, FinanceAllowed: true}, "When does my financial year start?"); !strings.Contains(got, "financial year starts on January 1") {
+		t.Errorf("an allowed admin isn't told: %q", got)
 	}
 }

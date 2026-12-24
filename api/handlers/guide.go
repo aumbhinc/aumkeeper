@@ -72,7 +72,7 @@ func GuideHandlerWithGrounding(model GuideModel, budget, perBusiness *RateLimite
 				WorkspaceID: acct.Workspace.ID, Name: acct.Workspace.Name, Industry: acct.Workspace.Industry,
 				TeamSize: acct.Workspace.TeamSize, State: acct.Workspace.State, TimeZone: acct.Workspace.TimeZone, Role: acct.Role,
 				Business: businessOf(acct),
-				Facts:    groundFacts(ctx, grounder, acct, input.Draft),
+				Facts:    groundFacts(ctx, grounder, acct, input.Question, input.Draft),
 			})
 		}
 		answer, err := model.Guide(ctx, input.Question, input.Draft)
@@ -85,9 +85,9 @@ func GuideHandlerWithGrounding(model GuideModel, budget, perBusiness *RateLimite
 	}
 }
 
-func groundFacts(ctx context.Context, g *GuideGrounder, acct domain.Account, draft bool) []assistant.ContextFact {
+func groundFacts(ctx context.Context, g *GuideGrounder, acct domain.Account, question string, draft bool) []assistant.ContextFact {
 	if g == nil || draft {
 		return nil
 	}
-	return g.Facts(ctx, acct)
+	return g.Facts(ctx, acct, question)
 }
