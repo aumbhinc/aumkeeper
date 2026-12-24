@@ -250,7 +250,8 @@ func (r *storeRepository) AccountBySession(ctx context.Context, sessionHash []by
 			RETURNING ss.staff_id, d.workspace_id
 		)
 		SELECT st.id, st.first_name, COALESCE(st.last_name, ''), COALESCE(st.email, ''),
-		       w.id, w.name, w.industry, w.team_size, w.state, w.time_zone, w.country, w.currency, w.tax_name, w.tax_number, w.created_by, w.created_at,
+		       w.id, w.name, w.industry, w.team_size, w.state, w.time_zone, w.country, w.currency, w.tax_name, w.tax_number,
+		       w.sales_tax_rate::float8, w.prices_include_tax, w.created_by, w.created_at,
 		       `+effectiveStatus("sub", "$2")+`, sub.plan,
 		       COALESCE(sub.trial_ends_at, w.created_at + $4::interval)
 		FROM live
@@ -259,7 +260,7 @@ func (r *storeRepository) AccountBySession(ctx context.Context, sessionHash []by
 		LEFT JOIN subscriptions sub ON sub.workspace_id = w.id
 	`, sessionHash, now, idle, domain.TrialLength).Scan(
 		&a.StoreStaffID, &first, &last, &email,
-		&ws.ID, &ws.Name, &ws.Industry, &ws.TeamSize, &ws.State, &ws.TimeZone, &ws.Country, &ws.Currency, &ws.TaxName, &ws.TaxNumber, &wsBy, &ws.CreatedAt,
+		&ws.ID, &ws.Name, &ws.Industry, &ws.TeamSize, &ws.State, &ws.TimeZone, &ws.Country, &ws.Currency, &ws.TaxName, &ws.TaxNumber, &ws.SaleTax.Rate, &ws.SaleTax.Inclusive, &wsBy, &ws.CreatedAt,
 		&subStatus, &subPlan, &subTrialEnds,
 	)
 	if errors.Is(err, pgx.ErrNoRows) {

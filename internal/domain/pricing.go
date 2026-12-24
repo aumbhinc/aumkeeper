@@ -24,7 +24,39 @@ const MaxSalesTaxRate = 30
 // number, "" when it has none to print. Rate is in percent, 0 for no tax.
 type TaxSettings struct {
 	Name, Number string
-	Rate         float64
+	SaleTax
+}
+
+// SaleTax is the tax a sale is priced with: a rate in percent, and whether
+// the prices already include it (#1339). The zero value is no tax.
+type SaleTax struct {
+	Rate      float64
+	Inclusive bool
+}
+
+// On works out the tax on amount cents (a sale after its discounts), rounded
+// half up. Added tax is amount × rate/100. Tax already in the amount is
+// amount × rate/(100 + rate), the part that leaves a net the rate was
+// charged on.
+func (t SaleTax) On(amount int64) int64 {
+	if t.Rate <= 0 || amount <= 0 {
+		return 0
+	}
+	rate := int64(math.Round(t.Rate * 1000)) // thousandths of a percent
+	if t.Inclusive {
+		return (amount*rate*2 + 100000 + rate) / (2 * (100000 + rate))
+	}
+	return (amount*rate + 50000) / 100000
+}
+
+// Net is what the business keeps of a catalog price: the price itself, or
+// the price less the tax inside it. Compare costs with this, not the price.
+func (t SaleTax) Net(price float64) float64 {
+	if !t.Inclusive {
+		return price
+	}
+	c := Cents(price)
+	return Dollars(c - t.On(c))
 }
 
 // Discount is money off a line or a whole order: a percentage or a fixed
@@ -136,8 +168,11 @@ type PricedLine struct {
 //	ItemDiscounts sum of line discounts
 //	Subtotal      ItemsGross − ItemDiscounts
 //	OrderDiscount money off the subtotal
-//	Tax           TaxRate% of (Subtotal − OrderDiscount), half-up; 0 when exempt
-//	Total         Subtotal − OrderDiscount + Tax
+//	Tax           SaleTax.On(Subtotal − OrderDiscount)
+//	Total         Subtotal − OrderDiscount + Tax, or without adding Tax when
+//	              the prices include it
+//
+// Net sales are Total − Tax in both cases.
 type SaleTotals struct {
 	ItemsGross, ItemDiscounts, Subtotal, OrderDiscount, Tax, Total int64
 }
@@ -151,10 +186,9 @@ type PriceError struct {
 
 func (e *PriceError) Error() string { return e.Msg }
 
-// PriceSale applies line discounts, then the order discount, then sales
-// tax at taxRate percent (unless exempt). A discount larger than what it
-// applies to is a *PriceError.
-func PriceSale(lines []PriceLine, orderDiscount Discount, taxRate float64, exempt bool) ([]PricedLine, SaleTotals, error) {
+// PriceSale applies line discounts, then the order discount, then the tax.
+// A discount larger than what it applies to is a *PriceError.
+func PriceSale(lines []PriceLine, orderDiscount Discount, tax SaleTax) ([]PricedLine, SaleTotals, error) {
 	var t SaleTotals
 	out := make([]PricedLine, len(lines))
 	for i, l := range lines {
@@ -172,9 +206,10 @@ func PriceSale(lines []PriceLine, orderDiscount Discount, taxRate float64, exemp
 	if t.OrderDiscount > t.Subtotal {
 		return nil, SaleTotals{}, &PriceError{Line: -1, Msg: "The order discount can't be more than the subtotal."}
 	}
-	if !exempt && taxRate > 0 {
-		t.Tax = ((t.Subtotal-t.OrderDiscount)*int64(math.Round(taxRate*1000)) + 50000) / 100000
+	t.Total = t.Subtotal - t.OrderDiscount
+	t.Tax = tax.On(t.Total)
+	if !tax.Inclusive {
+		t.Total += t.Tax
 	}
-	t.Total = t.Subtotal - t.OrderDiscount + t.Tax
 	return out, t, nil
 }

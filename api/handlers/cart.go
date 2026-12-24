@@ -11,6 +11,7 @@ import (
 	"strconv"
 
 	"aumkeeper/internal/currency"
+	"aumkeeper/internal/domain"
 	"aumkeeper/internal/httpsec"
 	"aumkeeper/internal/repository"
 
@@ -103,11 +104,11 @@ func cartLabel(l cartLine) string {
 	return l.Name
 }
 
-// storeTaxRate is the tax rate the store charges now, in percent.
-func storeTaxRate(ctx context.Context, db repository.CommerceDB, store repository.Storefront) (float64, error) {
-	var rate float64
-	err := db.QueryRow(ctx, `SELECT sales_tax_rate::float8 FROM workspaces WHERE id=$1`, store.WorkspaceID).Scan(&rate)
-	return rate, err
+// storeTax is how the store's sales are taxed now.
+func storeTax(ctx context.Context, db repository.CommerceDB, store repository.Storefront) (domain.SaleTax, error) {
+	var t domain.SaleTax
+	err := db.QueryRow(ctx, `SELECT sales_tax_rate::float8, prices_include_tax FROM workspaces WHERE id=$1`, store.WorkspaceID).Scan(&t.Rate, &t.Inclusive)
+	return t, err
 }
 
 // Cart quantities persist in a store-path cookie; all values remain untrusted.
@@ -218,12 +219,16 @@ func NewCartHandler(db repository.CommerceDB, ordering bool) http.Handler {
 				}
 			}
 		}
-		rate, err := storeTaxRate(r.Context(), db, store)
+		tax, err := storeTax(r.Context(), db, store)
 		if err != nil {
 			http.Error(w, "Cart unavailable", http.StatusServiceUnavailable)
 			return
 		}
-		if !store.Tax.Quiet(rate) {
+		switch {
+		case store.Tax.Quiet(tax.Rate) || (tax.Inclusive && tax.Rate == 0):
+		case tax.Inclusive:
+			view.TaxNote = "Prices include " + store.Tax.Inline() + "."
+		default:
 			view.TaxNote = store.Tax.Label() + " is added at checkout."
 		}
 		view.Lines, view.Subtotal, view.Notes = check.Lines, check.Subtotal, check.Notes

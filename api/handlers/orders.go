@@ -411,7 +411,7 @@ func (h *OrdersHandler) receiptWithReversal(w http.ResponseWriter, r *http.Reque
 	rc.Order = orderRow(o)
 	rc.Placed = o.CreatedAt.In(config.BusinessLocation(r.Context(), h.Location)).Format("Jan 2, 2006, 3:04 PM")
 	if acct, ok := AccountFrom(r.Context()); ok && acct.Workspace != nil {
-		rc.Business, rc.SellerTax = acct.Workspace.Name, acct.Workspace.Tax()
+		rc.Business, rc.SellerTax = acct.Workspace.Name, currency.TaxFor(acct.Workspace.Country, o.TaxName, o.SellerTaxNumber)
 	}
 	rc.Paid = o.Paid()
 	rc.PaymentState, rc.Balance = paymentState(o.Total, rc.Paid)
@@ -764,12 +764,12 @@ func (h *OrdersHandler) renderFormWithNotes(w http.ResponseWriter, r *http.Reque
 		view.Unavailable = true
 	} else {
 		if h.Orders != nil {
-			rate, err := h.Orders.TaxRate(r.Context(), ws)
+			tax, err := h.Orders.SaleTax(r.Context(), ws)
 			if err != nil && !errors.Is(err, repository.ErrNotFound) {
 				log.Println("❌ TaxRate error:", err)
 				view.Unavailable = true
 			}
-			view.TaxRate = rate
+			view.TaxRate, view.TaxInclusive = tax.Rate, tax.Inclusive
 		}
 		customers, err := h.Customers.ListCustomers(r.Context(), ws)
 		if err != nil {
@@ -870,8 +870,9 @@ func orderRow(o domain.Order) render.OrderRow {
 		TaxRate:       o.TaxRate,
 		Tax:           o.Tax,
 		TaxName:       o.TaxName,
+		TaxInclusive:  o.TaxInclusive,
 	}
-	row.Breakdown = row.ItemDiscounts > 0 || row.Discount > 0 || row.Tax > 0
+	row.Breakdown = row.ItemDiscounts > 0 || row.Discount > 0 || (row.Tax > 0 && !row.TaxInclusive)
 	if o.InvoiceID != 0 {
 		row.InvoiceID = o.InvoiceID
 		row.InvoiceCode = domain.Invoice{Number: o.InvoiceNumber}.Code()

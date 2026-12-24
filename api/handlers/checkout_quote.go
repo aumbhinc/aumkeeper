@@ -21,6 +21,8 @@ type checkoutQuote struct {
 	Total       int64
 	UnitPrices  []int64
 	Tax         int64
+	// TaxIncluded means Tax is inside the prices, not added to them.
+	TaxIncluded bool `json:",omitempty"`
 	Expires     int64
 	Token       string
 }
@@ -44,7 +46,10 @@ func signCheckoutQuote(key []byte, q checkoutQuote, now time.Time) (string, erro
 		seen[item.ID] = true
 		subtotal += price * int64(item.Quantity)
 	}
-	if subtotal != q.Total-q.Tax || q.Total > 999999999999 {
+	if !q.TaxIncluded {
+		subtotal += q.Tax
+	}
+	if subtotal != q.Total || q.Total > 999999999999 {
 		return "", errCheckoutQuote
 	}
 	var nonce [24]byte

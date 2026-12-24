@@ -100,6 +100,9 @@ func FuncMap() template.FuncMap {
 		// currencyWhole writes a whole amount: {{ currencyWhole 0 }} → $0.
 		"currencyWhole": usd.whole,
 
+		// inlineTax writes a tax name inside a sentence: "sales tax", "VAT".
+		"inlineTax": currency.InlineTaxName,
+
 		// icon helper: an inline SVG icon from internal/render/icons.go
 		// Usage: {{ icon "clock" }}
 		"icon": render.Icon,
