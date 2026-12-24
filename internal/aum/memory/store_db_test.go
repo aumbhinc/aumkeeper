@@ -526,3 +526,45 @@ func TestObjectiveBasisAndRevision(t *testing.T) {
 		t.Fatalf("already corrected: %v", err)
 	}
 }
+
+// The hourly job deletes a memory a day after its last day, not on that
+// day's evening in the Americas, and leaves the rest (#1517).
+func TestMemoryRunRetention(t *testing.T) {
+	f := newMemFixture(t, "aum_memory_run_retention")
+	long, just := time.Now().Add(-retentionGrace-time.Hour), time.Now().Add(-time.Hour)
+	// Remembered while each date was still ahead.
+	add := func(content string, expires *time.Time) {
+		t.Helper()
+		if _, err := f.store.Remember(context.Background(), f.a.owner, New{Content: content, ExpiresAt: expires}, time.Now().Add(-72*time.Hour)); err != nil {
+			t.Fatal(err)
+		}
+	}
+	add("long past", &long)
+	add("just past", &just)
+	add("no end", nil)
+
+	ctx, cancel := context.WithCancel(context.Background())
+	done := make(chan struct{})
+	go func() {
+		f.store.RunRetention(ctx, time.Hour)
+		close(done)
+	}()
+	count := func(content string) int {
+		t.Helper()
+		var n int
+		if err := f.pool.QueryRow(context.Background(), `SELECT count(*) FROM aum_memories WHERE content = $1`, content).Scan(&n); err != nil {
+			t.Fatal(err)
+		}
+		return n
+	}
+	for deadline := time.Now().Add(10 * time.Second); count("long past") != 0; time.Sleep(20 * time.Millisecond) {
+		if time.Now().After(deadline) {
+			t.Fatal("the retention job did not purge an expired memory")
+		}
+	}
+	cancel()
+	<-done
+	if count("just past") != 1 || count("no end") != 1 {
+		t.Fatal("the retention job purged a memory it should keep")
+	}
+}

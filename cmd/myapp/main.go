@@ -190,6 +190,8 @@ func main() {
 			// Saved Ask Aum conversations idle past their retention are
 			// purged hourly (#903).
 			go conversation.NewStore(pool).RunRetention(ctx, time.Hour, conversation.DefaultRetention)
+			// So are memories past the last day their owner gave them (#1517).
+			go aummemory.NewStore(pool).RunRetention(ctx, time.Hour)
 
 			// Automatic overdue invoice reminders for businesses that turn
 			// them on (#64), checked hourly; each goes out once.
