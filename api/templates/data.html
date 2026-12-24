@@ -7,7 +7,7 @@
 .danger-zone{border:1px solid color-mix(in srgb,var(--problem) 30%,transparent)}
 .danger-zone h2{color:var(--problem)}
 .confirm-row{display:grid;gap:8px;margin:12px 0}
-.confirm-row input{font:inherit;font-size:16px;min-height:44px;padding:0 12px;border:1px solid var(--field-border);border-radius:10px}
+.confirm-row input,.confirm-row select{font:inherit;font-size:16px;min-height:44px;padding:0 12px;border:1px solid var(--field-border);border-radius:10px}
 .btn-danger{background:var(--problem);color:var(--on-status);border:0}
 .facts{margin:8px 0 14px;padding-left:20px;color:var(--text-muted)}
 </style>
@@ -28,17 +28,45 @@
         <p>Your data can't be reached right now. Please try again in a moment.</p>
         {{ else if $v.CanExport }}
         <ul class="facts">
-            <li>Customers, products, orders and their items, invoices and payments</li>
-            <li>Quote requests from your online store, income and expenses, suppliers and purchase orders</li>
-            <li>Staff, hours clocked, tasks, task issues and ratings</li>
-            <li>One CSV file each, in a ZIP, ready for Excel, Google Sheets or another system. Staff Social Security numbers are left out.</li>
-            <li>Not included yet: payroll runs, accounting journals, stock counts and movements, work schedules, photos, store settings and Aum conversations.</li>
+            <li>Customers and their consent, products, packs, price tiers and codes, orders, sales, parked sales, invoices and payments</li>
+            <li>Suppliers, purchase orders, supplier bills, and stock receipts, movements and counts</li>
+            <li>Staff, schedules, hours and corrections, tasks, checklists, ratings, notes and improvement plans</li>
+            {{ if $v.CanExportPayroll }}<li>Pay rates and payroll runs</li>{{ end }}
+            <li>Accounts, journals and lines, income and expenses, cash drawer, card settlements and bank deposits</li>
+            <li>Online store settings and design history, pickup orders, pickup steps and quote requests</li>
+            <li>Your team, business details, plan, business plans, support cases and targets</li>
+            {{ if $v.CanDelete }}<li>Audit history, books closing history, decisions and support access</li>{{ else }}<li>Audit history, books closing history, decisions and support access are only in the owner's download.</li>{{ end }}
+            <li>One CSV file for each kind of record, in a ZIP, ready for Excel, Google Sheets or another system.</li>
+            <li>Not included: photos, pictures and uploaded files (customer documents and task attachments are listed, without the files), Aum conversations, memory and activity, messages sent to AumKeeper, each person's notification and sign-in settings, passwords, keys and Social Security numbers.</li>
         </ul>
         <a class="btn btn-primary" href="/data/export.zip" download>Download your records (ZIP)</a>
         {{ else }}
         <p>Ask an owner or admin of {{ $v.Business }} for a copy of the business's data.</p>
         {{ end }}
     </section>
+
+    {{ if $v.ShowCountry }}
+    <section class="card" id="country">
+        <h2>Country and currency</h2>
+        <p>{{ $v.CountryName }}. Prices and records use the {{ $v.Money }}.</p>
+        {{ if $v.CurrencyFixed }}
+        <p>The currency is fixed because {{ $v.Business }} already has prices or records in it. AumKeeper never converts an amount, so changing it would show every price and total wrong.</p>
+        {{ else if $v.Countries }}
+        <form method="post" action="/data/country">
+            <div class="confirm-row">
+                <label for="business-country">Country</label>
+                <select id="business-country" name="country" aria-describedby="country-help">
+                    {{ range $v.Countries }}<option value="{{ .Code }}"{{ if eq .Code $v.Country }} selected{{ end }}>{{ .Name }}: {{ .Money }}</option>
+                    {{ end }}
+                </select>
+                <small id="country-help">You can change this until the business has its first amount, such as a price, sale, expense, wage or target. Changing it clears your state and tax rate.</small>
+            </div>
+            <button class="btn btn-primary" type="submit">Save country and currency</button>
+        </form>
+        {{ end }}
+        <p><small>Your AumKeeper plan is always priced in US dollars.</small></p>
+    </section>
+    {{ end }}
 
     <section class="card">
         <h2>Business time zone</h2>
@@ -66,7 +94,7 @@
     {{ if and $v.CanDelete (not $v.Unavailable) }}
     <section class="card danger-zone">
         <h2>Delete {{ $v.Business }}</h2>
-        <p class="lead">This permanently deletes the business and everything in it for everyone on your team. It can't be undone, so download your data first.</p>
+        <p class="lead">This permanently deletes the business and everything in it for everyone on your team. Messages you sent to AumKeeper support are kept. It can't be undone, so download your data first.</p>
         {{ if $v.PlanActive }}
         <p>You have a paid plan. <a href="/billing">Cancel it on the Billing page</a> first, so you aren't charged for a deleted business.</p>
         {{ else }}

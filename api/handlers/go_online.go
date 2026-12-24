@@ -286,6 +286,11 @@ func (h *GoOnlineHandler) showReview(w http.ResponseWriter, r *http.Request, vie
 	view.ProductID, view.Name, view.Description, view.Category = p.ID, p.Name, p.Description, p.Category
 	view.PhotoVersion, view.Version = photoVersion(p), version
 	view.Drafted = r.URL.Query().Get("aum") == "1"
+	// A draft opened again later may have a price: show it, so that going
+	// online doesn't clear it (#1329).
+	if p.Price > 0 {
+		view.Price = strconv.FormatFloat(p.Price, 'f', 2, 64)
+	}
 	if price := r.URL.Query().Get("price"); price != "" {
 		if _, ok := parseMoney(price); ok {
 			view.Price = price
@@ -424,6 +429,12 @@ func (h *GoOnlineHandler) goOnline(w http.ResponseWriter, r *http.Request, acct 
 		return
 	case errors.Is(err, repository.ErrReviewOutdated):
 		h.outdated(w, r, view)
+		return
+	case errors.Is(err, repository.ErrAgeRestrictedOnline),
+		errors.As(err, &pgErr) && pgErr.ConstraintName == "products_age_restricted_offline":
+		// Tapping again can never work, so say why and what does.
+		view.Error = "This product has an age limit, so it can be sold in your store only, not online. To sell it at the counter, open it under Products and make it active."
+		h.render(w, http.StatusUnprocessableEntity, "go_online_review.html", view)
 		return
 	case errors.As(err, &pgErr) && pgErr.Code == "23514":
 		log.Printf("go online refused workspace=%d constraint=%s", ws, pgErr.ConstraintName)

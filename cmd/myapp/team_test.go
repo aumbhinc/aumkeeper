@@ -147,7 +147,7 @@ func TestTeamInvitations(t *testing.T) {
 	// Opening the link shows a Join button and does not use it.
 	rec := do(nil, http.MethodGet, "/invite?token="+carolToken, nil)
 	if rec.Code != http.StatusOK || !strings.Contains(rec.Body.String(), "Join Alice Bakery") ||
-		rec.Header().Get("Referrer-Policy") != "no-referrer" {
+		rec.Header().Get("Referrer-Policy") != "strict-origin" {
 		t.Fatalf("invite page: %d\n%s", rec.Code, rec.Body.String())
 	}
 
