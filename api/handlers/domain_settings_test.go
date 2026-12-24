@@ -168,14 +168,27 @@ func TestDomainSettingsFreePlanRefused(t *testing.T) {
 	}
 }
 
+// A post from another site is refused. A missing Sec-Fetch-Site alone no
+// longer counts as one: Safari before 16.4 never sends it, so Origin decides
+// (#1357). TestFormsFollowTheSharedOriginRule has the accepted cases.
 func TestDomainSettingsCrossOrigin(t *testing.T) {
 	store := &fakeDomains{}
 	h := NewDomainSettingsHandler(domainTestConfig(store, domain.TierIntelligent))
-	for _, site := range []string{"", "cross-site", "same-site"} {
+	for _, tc := range []struct{ site, origin string }{
+		{"cross-site", ""},
+		{"same-site", ""},
+		{"", "https://evil.test"},
+		{"", "https://shop.example.com"},
+		{"", "null"},
+	} {
+		req := domainReq(domainOwner, http.MethodPost, url.Values{"action": {"add"}, "hostname": {"shop.com"}}, tc.site)
+		if tc.origin != "" {
+			req.Header.Set("Origin", tc.origin)
+		}
 		rec := httptest.NewRecorder()
-		h.ServeHTTP(rec, domainReq(domainOwner, http.MethodPost, url.Values{"action": {"add"}, "hostname": {"shop.com"}}, site))
+		h.ServeHTTP(rec, req)
 		if rec.Code != http.StatusForbidden {
-			t.Errorf("Sec-Fetch-Site %q: status %d, want 403", site, rec.Code)
+			t.Errorf("Sec-Fetch-Site %q, Origin %q: status %d, want 403", tc.site, tc.origin, rec.Code)
 		}
 	}
 	if len(store.all) != 0 {

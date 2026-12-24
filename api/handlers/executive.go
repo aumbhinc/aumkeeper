@@ -9,6 +9,7 @@ import (
 	"strconv"
 	"time"
 
+	"aumkeeper/internal/currency"
 	"aumkeeper/internal/domain"
 	"aumkeeper/internal/render"
 	"aumkeeper/internal/services"
@@ -87,7 +88,11 @@ func (h *ExecutiveHandler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			log.Println("❌ Executive report error:", err)
 			view.Unavailable = true
 		default:
-			fillExecutive(view, summary)
+			money := currency.For("")
+			if acct, ok := AccountFrom(r.Context()); ok && acct.Workspace != nil {
+				money = currency.For(acct.Workspace.Currency)
+			}
+			fillExecutive(view, summary, money.Format)
 			if waste, err := h.Reports.Waste(r.Context(), workspaceID(r), from, to); err != nil {
 				log.Println("❌ Executive waste:", err)
 			} else {
@@ -140,13 +145,13 @@ func rangePresets(path string, today, from, to time.Time) []render.ReportPreset 
 	return out
 }
 
-func fillExecutive(v *render.ExecutiveView, s domain.ExecutiveSummary) {
+func fillExecutive(v *render.ExecutiveView, s domain.ExecutiveSummary, money func(float64) string) {
 	v.Label = s.From.Format("Jan 2, 2006") + " – " + s.To.Format("Jan 2, 2006")
 	v.Orders, v.Sales = s.Orders, s.Sales
 	v.SalesTax, v.GrossProfit, v.GrossProfitKnown = s.SalesTax, s.GrossProfit, s.GrossProfitKnown
 	v.EstimatedFoodCost, v.FoodBought = s.EstimatedFoodCost, s.FoodBought
 	v.Food = s.EstimatedFoodCost != 0 || s.Food.Any()
-	v.FoodInBooks, v.BooksGap = domain.Dollars(s.Food.Posted), s.Food.BooksGap()
+	v.FoodInBooks, v.BooksGap = domain.Dollars(s.Food.Posted), s.Food.BooksGap(money)
 	v.MissingSalesCosts, v.MissingReturnCosts = s.MissingSalesCosts, s.MissingReturnCosts
 	if !s.GrossProfitKnown {
 		for _, m := range s.MissingCostProducts {

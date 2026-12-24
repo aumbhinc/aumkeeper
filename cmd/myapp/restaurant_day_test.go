@@ -331,7 +331,7 @@ func TestRestaurantDay(t *testing.T) {
 	if got := balance("5110"); got != 0 {
 		t.Errorf("choosing posted %d", got)
 	}
-	says("after choosing", owner.page(page), "R. Lama, CPA", "1 food purchase ($85.40) isn't in them, because it is from before")
+	says("after choosing", owner.page(page), "R. Lama, CPA", "1 food purchase ($85.40) isn't in them, because you hadn't chosen")
 
 	buy := func(key, amount, from string, want int) *httptest.ResponseRecorder {
 		t.Helper()
@@ -342,10 +342,13 @@ func TestRestaurantDay(t *testing.T) {
 		}
 		return rec
 	}
-	says("the food form", owner.page("/ledger?add=food"), "Paid from", "Register drawer")
+	says("the food form", owner.page("/ledger?add=food"), "Paid from", "Register drawer", "or later goes into your books")
 	keyFor := func(n int) string { return strings.Repeat("k", len(key[1])-1) + strconv.Itoa(n) }
 	for range 2 { // a double tap posts it once
 		buy(keyFor(1), "40.10", "", http.StatusSeeOther)
+	}
+	if to := buy(keyFor(1), "40.10", "", http.StatusSeeOther).Header().Get("Location"); !strings.Contains(to, "done=food-in-books") {
+		t.Errorf("a posted purchase says %q", to)
 	}
 	buy(keyFor(2), "12.05", "2110", http.StatusSeeOther)
 	buy(keyFor(2), "12.05", "1110", http.StatusConflict) // the same form, another account
@@ -379,9 +382,9 @@ func TestRestaurantDay(t *testing.T) {
 	// Closed books refuse both, and nothing is half saved.
 	post("close", "/ledger/close-books", url.Values{"through": {date[1]}}, "/ledger")
 	entries := number(`SELECT count(*) FROM ledger_entries WHERE workspace_id = $1`)
-	says("closed", buy(keyFor(5), "9.99", "1110", http.StatusUnprocessableEntity).Body.String(), "books are closed")
+	says("closed", buy(keyFor(5), "9.99", "1110", http.StatusUnprocessableEntity).Body.String(), "closed")
 	entry = number(`SELECT id FROM ledger_entries WHERE workspace_id = $1 AND amount = 40.10`)
-	if rec := owner.do(http.MethodPost, "/ledger/"+strconv.FormatInt(entry, 10)+"/delete", url.Values{}); rec.Code != http.StatusConflict {
+	if rec := owner.do(http.MethodPost, "/ledger/"+strconv.FormatInt(entry, 10)+"/delete", url.Values{}); rec.Code != http.StatusUnprocessableEntity {
 		t.Errorf("deleted from closed books: %d", rec.Code)
 	}
 	if n := number(`SELECT count(*) FROM ledger_entries WHERE workspace_id = $1`); n != entries {
@@ -394,8 +397,17 @@ func TestRestaurantDay(t *testing.T) {
 
 	// Another choice leaves what is posted alone.
 	post("choose again", page+"/method", url.Values{"method": {domain.FoodOutside}}, page)
-	says("outside", owner.page(page), "outside AumKeeper", "Your books here are incomplete", "R. Lama, CPA")
+	says("outside", owner.page(page), "outside AumKeeper", "Your books here are incomplete", "R. Lama, CPA", "$45.10 of food cost is already in your books")
 	check("outside", map[string]int64{"5110": 4510})
+	if to := buy(keyFor(6), "7.77", "", http.StatusSeeOther).Header().Get("Location"); !strings.Contains(to, "done=food-not-in-books") {
+		t.Errorf("a purchase left to the accountant says %q", to)
+	}
+	check("left to the accountant", map[string]int64{"5110": 4510})
+	says("left to the accountant", owner.page(page), "1 food purchase ($7.77) isn't in them, because your accountant records that food outside", "Don't add it here too")
+	// Back to posting: the accountant already has that one, so nobody is
+	// asked to add it.
+	post("post again", page+"/method", yes, page)
+	says("posting again", owner.page(page), "($7.77) isn't in them, because your accountant records that food outside", "Don't add it here too", "($85.40)")
 
 	// Estimates, for every dish on one page.
 	shown := strconv.FormatInt(int64(meal), 10)

@@ -24,6 +24,9 @@ type LedgerEntry struct {
 	// PaidFrom is the account code food was paid from (#1540), or "" for the
 	// owner's usual one. It is kept in the journal, not on the entry.
 	PaidFrom string
+	// InBooks is set on a food purchase just saved: it is in the double-entry
+	// books as well (#1540).
+	InBooks bool
 
 	// Set for paid invoices.
 	InvoiceID     int

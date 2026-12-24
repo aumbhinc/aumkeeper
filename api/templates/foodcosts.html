@@ -52,7 +52,7 @@
 
   <section class="card" id="method">
     <h2>How food cost reaches your books</h2>
-    <p class="lead">{{ if $v.Current }}In force now: {{ $v.Current }}{{ else }}You haven't chosen yet. Ask your accountant which one fits your business.{{ end }}</p>
+    <p class="lead">{{ if $v.Current }}In force now: {{ $v.Current }}{{ else }}You haven't chosen yet. Ask your accountant which one fits your business.{{ end }}{{ with $v.PostsWhen }} {{ . }}{{ end }}</p>
     <h3 style="margin:16px 0 0;font-size:16px">What each one would show</h3>
     <p class="hint">{{ if $v.PreviewExample }}An example, not your figures: {{ else }}Your figures this month, as if the choice had been in force all month: {{ end }}{{ currency $v.PreviewSales }} of dishes sold and {{ currency $v.PreviewIn }} of food bought. Your estimate of {{ currency $v.PreviewEst }} is never posted to the books.</p>
     <table><thead><tr><th scope="col">Choice</th><th scope="col" class="num">Food cost</th><th scope="col" class="num">Dish sales less it</th></tr></thead><tbody>
@@ -63,7 +63,7 @@
     <form class="fc-choice" method="POST" action="/food-costs/method">
       <fieldset>
         <label class="pick"><input type="radio" name="method" value="when_bought"{{ if eq $v.Method "when_bought" }} checked{{ end }}><span>When I buy it</span></label>
-        <p class="hint" style="margin:0">Each food purchase you record becomes a cost once, on its date. Simple, but a big purchase makes one month look worse and the next look better.</p>
+        <p class="hint" style="margin:0">Each food purchase dated from then on becomes a cost once, on its date. Simple, but a big purchase makes one month look worse and the next look better.</p>
         <label class="box">Cost account<select name="cost"><option value="">Choose</option>{{ range $v.CostAccounts }}<option value="{{ .Code }}"{{ if eq .Code $v.CostCode }} selected{{ end }}>{{ .Name }} ({{ .Code }})</option>{{ end }}</select></label>
         <label class="box">Usually paid from<select name="pay"><option value="">Choose</option>{{ range $v.PayAccounts }}<option value="{{ .Code }}"{{ if eq .Code $v.PayCode }} selected{{ end }}>{{ .Name }}</option>{{ end }}</select></label>
         <p class="hint" style="margin:0">You can change this for one purchase. If you pay from the register drawer, also record the pay-out in <a href="/cash-drawer">Cash drawer</a>: the two are matched, so the money is counted once.</p>
@@ -73,14 +73,14 @@
       </fieldset>
       <fieldset>
         <label class="pick"><input type="radio" name="method" value="outside"{{ if eq $v.Method "outside" }} checked{{ end }}><span>My accountant records it outside AumKeeper</span></label>
-        <p class="hint" style="margin:0">Nothing about food is posted here. AumKeeper keeps saying that its books are incomplete.</p>
+        <p class="hint" style="margin:0">Food dated from then on isn’t added to these books. AumKeeper keeps saying that its books are incomplete.</p>
       </fieldset>
       <fieldset disabled>
         <label class="pick"><input type="radio" name="method" value="ingredients"><span>From tracked ingredients and recipes</span></label>
         <p class="hint" style="margin:0">Not available yet.</p>
       </fieldset>
       <div><button class="btn btn-primary" type="submit">Save choice</button></div>
-      <p class="hint" style="margin:0">It starts today. What is already in your books stays as it is.</p>
+      <p class="hint" style="margin:0">It starts with food dated today. What is already in your books stays as it is.</p>
     </form>
     {{ else }}<p class="hint">Only the owner can change this.</p>{{ end }}
 

@@ -10,6 +10,7 @@ import (
 	"time"
 	"unicode/utf8"
 
+	"aumkeeper/internal/currency"
 	"aumkeeper/internal/domain"
 	"aumkeeper/internal/render"
 	"aumkeeper/internal/repository"
@@ -43,7 +44,7 @@ type FoodCostsHandler struct {
 const maxDishes = 200
 
 var foodNotices = map[string]string{
-	"method":    "Saved. It applies to food you record from today on. Nothing already recorded has changed.",
+	"method":    "Saved. It applies to food dated today or later. Nothing already recorded has changed.",
 	"estimates": "Estimates saved.",
 }
 
@@ -186,7 +187,7 @@ func (h *FoodCostsHandler) show(w http.ResponseWriter, r *http.Request, acct dom
 		Period: from.Format("Jan 2") + " – " + to.Format("Jan 2, 2006"),
 		Any:    costs.Any(), Sales: domain.Dollars(costs.Sales), Estimate: domain.Dollars(costs.Estimate),
 		Bought: domain.Dollars(costs.Bought), Posted: domain.Dollars(costs.Posted),
-		EstimatedProfit: domain.Dollars(costs.Sales - costs.Estimate), NoEstimate: costs.NoEstimate, BooksGap: costs.BooksGap(),
+		EstimatedProfit: domain.Dollars(costs.Sales - costs.Estimate), NoEstimate: costs.NoEstimate, BooksGap: costs.BooksGap(currency.For(acct.Workspace.Currency).Format),
 	}
 	sales, estimate, bought := costs.Sales, costs.Estimate, costs.Bought
 	if v.PreviewExample = sales <= 0 || bought <= 0; v.PreviewExample {
@@ -202,7 +203,7 @@ func (h *FoodCostsHandler) show(w http.ResponseWriter, r *http.Request, acct dom
 	if len(methods) > 0 {
 		now = methods[0]
 	}
-	v.Current = methodWords(now)
+	v.Current, v.PostsWhen = methodWords(now), domain.FoodSpanWords(domain.FoodSpans(methods))
 	if typed != nil {
 		now = *typed
 	}

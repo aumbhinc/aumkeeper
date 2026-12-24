@@ -51,19 +51,64 @@ func (e LedgerEntry) IsFoodPurchase() bool {
 	return e.Kind == LedgerExpense && strings.EqualFold(strings.TrimSpace(e.Category), FoodCategory)
 }
 
+// FoodSpan is when food purchases go into the books, by their own date.
+type FoodSpan struct {
+	From, Through time.Time // Through is zero while it goes on
+	PayCode       string    // usually paid from
+}
+
+// FoodSpans works out from a business's choices, newest first, the dates on
+// which a food purchase goes into the books, newest first. As for a purchase
+// itself, the latest choice that had begun by a date counts.
+func FoodSpans(newestFirst []FoodCostMethod) (out []FoodSpan) {
+	var end time.Time // the last day not taken by a later choice
+	for _, m := range newestFirst {
+		if end.IsZero() || !m.StartsOn.After(end) {
+			if m.Method == FoodWhenBought {
+				out = append(out, FoodSpan{From: m.StartsOn, Through: end, PayCode: m.PayCode})
+			}
+			end = m.StartsOn.AddDate(0, 0, -1)
+		}
+	}
+	return out
+}
+
+// FoodSpanWords says which purchases go into the books, or "" when none do.
+func FoodSpanWords(spans []FoodSpan) string {
+	const day = "Jan 2, 2006"
+	var parts []string
+	for _, s := range spans {
+		switch {
+		case s.Through.IsZero():
+			parts = append(parts, s.From.Format(day)+" or later")
+		case s.From.Equal(s.Through):
+			parts = append(parts, s.From.Format(day))
+		default:
+			parts = append(parts, s.From.Format(day)+" to "+s.Through.Format(day))
+		}
+	}
+	if len(parts) == 0 {
+		return ""
+	}
+	return "Food dated " + strings.Join(parts, ", or ") + " goes into your books. Food with another date doesn't."
+}
+
 // FoodCosts are a period's three views of made-to-order food, in cents. They
 // are never added together: the estimate, the money paid and the cost in the
 // books are three answers about the same food.
 type FoodCosts struct {
-	Method FoodCostMethod
-	Sales  int64 // dishes sold, less discounts and returns, before tax
+	Method FoodCostMethod // in force at the period's end
+	Sales  int64          // dishes sold, less discounts and returns, before tax
 	// Estimate is the owner's own cost of those dishes. NoEstimate counts
 	// sale lines without one, which make it too low.
 	Estimate   int64
 	NoEstimate int
 	Bought     int64 // recorded as paid for food
 	Posted     int64 // of it, in the double-entry books
-	Unposted   int   // purchases that aren't
+	// Purchases that aren't in the books, by what was in force when each was
+	// recorded: left to the accountant, or nothing that posts it.
+	Outside, Unchosen           int
+	OutsideCents, UnchosenCents int64
 }
 
 // Any reports whether there is food to talk about.
@@ -72,22 +117,43 @@ func (f FoodCosts) Any() bool {
 }
 
 // BooksGap says in plain words what the books are missing about food in this
-// period, or "" when nothing is known to be missing.
-func (f FoodCosts) BooksGap() string {
-	money := func(c int64) string { return fmt.Sprintf("$%.2f", float64(c)/100) }
-	switch {
-	case !f.Any():
+// period, or "" when nothing is known to be missing. money writes an amount
+// in the business's currency. It never asks for food to be added that the
+// accountant already records elsewhere, which would count it twice.
+func (f FoodCosts) BooksGap(money func(float64) string) string {
+	if !f.Any() {
 		return ""
-	case f.Method.Method == "":
-		return "Your books are incomplete: they hold no food cost, because you haven't chosen how to record it. Profit in the books is too high until you do."
-	case f.Method.Method == FoodOutside:
-		return "Your books here are incomplete: your accountant records food cost outside AumKeeper. Profit here is before food cost."
-	case f.Unposted == 1:
-		return "Your books are incomplete: 1 food purchase (" + money(f.Bought-f.Posted) + ") isn't in them, because it is from before you chose how to record food. Ask your accountant to add it."
-	case f.Unposted > 1:
-		return fmt.Sprintf("Your books are incomplete: %d food purchases (%s) aren't in them, because they are from before you chose how to record food. Ask your accountant to add them.", f.Unposted, money(f.Bought-f.Posted))
-	case f.Bought == 0 && f.Sales > 0:
+	}
+	purchases := func(n int, cents int64) string {
+		if n == 1 {
+			return "1 food purchase (" + money(Dollars(cents)) + ") isn't in them"
+		}
+		return fmt.Sprintf("%d food purchases (%s) aren't in them", n, money(Dollars(cents)))
+	}
+	var out []string
+	if f.Unchosen > 0 {
+		out = append(out, "Your books are incomplete: "+purchases(f.Unchosen, f.UnchosenCents)+", because you hadn't chosen how to record food when you entered "+
+			map[bool]string{true: "it", false: "them"}[f.Unchosen == 1]+". Ask your accountant how to add "+map[bool]string{true: "it", false: "them"}[f.Unchosen == 1]+".")
+	}
+	switch {
+	case f.Outside > 0:
+		out = append(out, "Your books here leave food to your accountant: "+purchases(f.Outside, f.OutsideCents)+", because your accountant records that food outside AumKeeper. Don't add it here too.")
+	case f.Method.Method == FoodOutside && f.Sales > 0:
+		out = append(out, "Your books here are incomplete: from "+f.Method.StartsOn.Format("Jan 2, 2006")+" your accountant records food cost outside AumKeeper.")
+	}
+	if len(out) == 0 && f.Bought == 0 && f.Sales > 0 {
+		if f.Method.Method == "" {
+			return "Your books are incomplete: dishes were sold, but the books hold no food cost, and you haven't chosen how to record it. Profit in the books is too high."
+		}
 		return "Your books may be incomplete: dishes were sold, but no food purchase is recorded for these dates. Profit in the books is too high if you bought any."
 	}
-	return ""
+	if len(out) > 0 {
+		if f.Posted > 0 {
+			out = append(out, money(Dollars(f.Posted))+" of food cost is already in your books.")
+		}
+		if f.Method.Method == "" {
+			out = append(out, "You haven't chosen how to record food yet.")
+		}
+	}
+	return strings.Join(out, " ")
 }

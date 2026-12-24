@@ -17,6 +17,7 @@ type FoodCostsView struct {
 
 	Method, CostCode, PayCode, Accountant string
 	Current                               string // what is in force, in words
+	PostsWhen                             string // which dates go into the books
 	CostAccounts, PayAccounts             []FoodAccountOption
 	History                               []FoodMethodRow
 

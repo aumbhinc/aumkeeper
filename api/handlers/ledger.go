@@ -124,6 +124,10 @@ func (h *LedgerHandler) page(w http.ResponseWriter, r *http.Request, status int,
 	switch r.URL.Query().Get("done") {
 	case "added":
 		v.Notice = "Entry added."
+	case "food-in-books":
+		v.Notice = "Food purchase added. It is in your accounting books too."
+	case "food-not-in-books":
+		v.Notice = "Food purchase added to the Ledger. It isn't in your accounting books: see Food cost & accounting."
 	case "deleted":
 		v.Notice = "Entry deleted."
 	case "closed":
@@ -141,9 +145,11 @@ func (h *LedgerHandler) page(w http.ResponseWriter, r *http.Request, status int,
 	if v.AddFood && h.FoodCosts != nil {
 		if methods, err := h.FoodCosts.Methods(r.Context(), ws); err != nil {
 			log.Println("❌ Ledger food method:", err)
-		} else if len(methods) > 0 && methods[0].Method == domain.FoodWhenBought {
+		} else if spans := domain.FoodSpans(methods); len(spans) > 0 {
+			// Whether it posts depends on its date, so the form says which.
+			v.FoodPostsWhen = domain.FoodSpanWords(spans)
 			if v.Form.PaidFrom == "" {
-				v.Form.PaidFrom = methods[0].PayCode
+				v.Form.PaidFrom = spans[0].PayCode
 			}
 			for _, a := range domain.FoodPayAccounts {
 				v.PayAccounts = append(v.PayAccounts, render.FoodAccountOption(a))
@@ -235,11 +241,13 @@ func (h *LedgerHandler) add(w http.ResponseWriter, r *http.Request) {
 		if acct, ok := AccountFrom(r.Context()); ok {
 			userID = acct.User.ID
 		}
-		_, err := h.Ledger.AddEntry(r.Context(), entry, userID)
+		saved, err := h.Ledger.AddEntry(r.Context(), entry, userID)
 		var fe *services.FieldError
 		switch {
 		case errors.As(err, &fe):
 			errs[fe.Field] = fe.Msg
+		case errors.Is(err, accounting.ErrPeriodClosed):
+			errs["date"] = err.Error()
 		case errors.Is(err, repository.ErrFormKeyUsed):
 			// A fresh key, so the owner can add this one after checking.
 			status, form.RequestKey = http.StatusConflict, ""
@@ -247,13 +255,19 @@ func (h *LedgerHandler) add(w http.ResponseWriter, r *http.Request) {
 		case errors.Is(err, repository.ErrFormKey):
 			status, form.RequestKey = http.StatusBadRequest, ""
 			errs["form"] = "The page was out of date, so nothing was saved. Check your ledger, then try again."
-		case errors.Is(err, accounting.ErrPeriodClosed):
-			errs["date"] = "Your books are closed for this date, so nothing was saved. Use a later date, or reopen the books first."
+		case errors.Is(err, repository.ErrFoodAccount):
+			errs["form"] = "An account you chose for food is archived in your books, so nothing was saved. Make it active again, or choose another on the Food cost & accounting page."
 		case err != nil:
 			log.Println("❌ AddEntry error:", err)
 			errs["form"] = "The entry could not be saved. Please try again."
 		default:
-			http.Redirect(w, r, "/ledger?"+url.Values{"from": {from.Format(time.DateOnly)}, "to": {to.Format(time.DateOnly)}, "done": {"added"}}.Encode(), http.StatusSeeOther)
+			done := "added"
+			if saved.IsFoodPurchase() && h.FoodCosts != nil {
+				if done = "food-not-in-books"; saved.InBooks {
+					done = "food-in-books"
+				}
+			}
+			http.Redirect(w, r, "/ledger?"+url.Values{"from": {from.Format(time.DateOnly)}, "to": {to.Format(time.DateOnly)}, "done": {done}}.Encode(), http.StatusSeeOther)
 			return
 		}
 	}
@@ -276,10 +290,16 @@ func (h *LedgerHandler) delete(w http.ResponseWriter, r *http.Request) {
 	}
 	err = h.Ledger.DeleteEntry(r.Context(), workspaceID(r), id, by)
 	switch {
-	case errors.Is(err, accounting.ErrPeriodClosed):
-		http.Error(w, "Your books are closed for this entry's date, so it was not deleted. Reopen the books first.", http.StatusConflict)
 	case errors.Is(err, repository.ErrNotFound):
 		http.NotFound(w, r)
+	case errors.Is(err, accounting.ErrPeriodClosed):
+		msg := "This entry was not deleted, because its date is closed."
+		var pc *accounting.PeriodClosedError
+		if errors.As(err, &pc) {
+			msg = fmt.Sprintf("This entry was not deleted, because the books are closed through %s. The owner can reopen them first.", pc.ClosedThrough.Format("2 Jan 2006"))
+		}
+		from, to, _ := h.dateRange(r.Context(), url.Values{"from": {r.PostFormValue("from")}, "to": {r.PostFormValue("to")}})
+		h.page(w, r, http.StatusUnprocessableEntity, from, to, msg, render.LedgerForm{Kind: domain.LedgerExpense, Date: h.Ledger.Today(r.Context()).Format(time.DateOnly)}, nil)
 	case err != nil:
 		log.Println("❌ DeleteEntry error:", err)
 		http.Error(w, "The entry could not be deleted. Please try again.", http.StatusInternalServerError)

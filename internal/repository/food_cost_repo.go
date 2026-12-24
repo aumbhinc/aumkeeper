@@ -22,6 +22,9 @@ type FoodCostRepository struct{ repos *Repositories }
 
 func NewFoodCostRepository(r *Repositories) *FoodCostRepository { return &FoodCostRepository{repos: r} }
 
+// ErrFoodAccount means an account the owner chose for food was archived since.
+var ErrFoodAccount = errors.New("an account chosen for food is archived")
+
 // ErrEstimateChanged means someone else changed a dish's estimate meanwhile.
 var ErrEstimateChanged = errors.New("a food cost estimate was changed by someone else")
 
@@ -46,7 +49,7 @@ func foodMethodOn(ctx context.Context, q db, ws int, day time.Time) (domain.Food
 
 // Methods lists the business's choices, newest first.
 func (r *FoodCostRepository) Methods(ctx context.Context, ws int) (out []domain.FoodCostMethod, err error) {
-	rows, err := r.repos.DB.Query(ctx, foodMethodColumns+` ORDER BY m.id DESC LIMIT 20`, ws)
+	rows, err := r.repos.DB.Query(ctx, foodMethodColumns+` ORDER BY m.id DESC LIMIT 200`, ws)
 	if err != nil {
 		return nil, fmt.Errorf("food cost methods: %w", err)
 	}
@@ -93,15 +96,16 @@ func foodSource(id int) string         { return fmt.Sprintf("food-purchase:%d", 
 func foodReversalSource(id int) string { return fmt.Sprintf("food-purchase-reversal:%d", id) }
 
 // postFoodPurchase posts e, a purchase just saved in tx, by the method in
-// force on its date. Without one that posts, it does nothing. A closed period
-// is refused, and the caller rolls the purchase back with it.
-func postFoodPurchase(ctx context.Context, tx pgx.Tx, e domain.LedgerEntry, by int) error {
+// force on its date, and reports whether it did. Without one that posts, it
+// does nothing. A closed period is refused, and the caller rolls the purchase
+// back with it.
+func postFoodPurchase(ctx context.Context, tx pgx.Tx, e domain.LedgerEntry, by int) (bool, error) {
 	if _, err := tx.Exec(ctx, foodMethodLock, e.WorkspaceID); err != nil {
-		return fmt.Errorf("lock food cost method: %w", err)
+		return false, fmt.Errorf("lock food cost method: %w", err)
 	}
 	m, err := foodMethodOn(ctx, tx, e.WorkspaceID, e.Date)
 	if err != nil || m.Method != domain.FoodWhenBought {
-		return err
+		return false, err
 	}
 	pay := e.PaidFrom
 	if pay == "" {
@@ -116,15 +120,18 @@ func postFoodPurchase(ctx context.Context, tx pgx.Tx, e domain.LedgerEntry, by i
 		}
 	}
 	ids, err := resolveLedgerAccounts(ctx, tx, e.WorkspaceID, templates)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return false, ErrFoodAccount
+	}
 	if err != nil {
-		return err
+		return false, err
 	}
 	cents := int64(math.Round(e.Amount * 100))
 	_, err = accounting.PostEntry(ctx, tx, accounting.Journal{
 		WorkspaceID: int64(e.WorkspaceID), Date: e.Date, SourceKey: foodSource(e.ID), Description: "Food bought", PostedBy: int64(by),
 		Lines: []accounting.Line{{AccountID: ids[m.CostCode], DebitCents: cents}, {AccountID: ids[pay], CreditCents: cents}},
 	})
-	return err
+	return err == nil, err
 }
 
 // unpostFoodPurchase reverses what ledger entry id posted, on the same date,
@@ -168,7 +175,7 @@ func (r *FoodCostRepository) Costs(ctx context.Context, ws int, from, to time.Ti
 
 func readFoodCosts(ctx context.Context, q db, ws int, from, to time.Time, profit ProfitSnapshot) (f domain.FoodCosts, err error) {
 	f.Estimate = profit.EstimatedCostCents
-	if f.Method, err = scanFoodMethod(q.QueryRow(ctx, foodMethodColumns+` ORDER BY m.id DESC LIMIT 1`, ws)); err != nil {
+	if f.Method, err = foodMethodOn(ctx, q, ws, to); err != nil {
 		return f, err
 	}
 	if err = q.QueryRow(ctx, saleEventsSQL+` SELECT COALESCE(SUM(net_cents), 0)::bigint FROM events WHERE NOT stock_tracked`, ws, from, to).Scan(&f.Sales); err != nil {
@@ -181,12 +188,21 @@ func readFoodCosts(ctx context.Context, q db, ws int, from, to time.Time, profit
 		ws, from, to).Scan(&f.NoEstimate); err != nil {
 		return f, fmt.Errorf("dishes without an estimate: %w", err)
 	}
+	// What was in force is judged as it was when the purchase was recorded: the
+	// latest choice made by then that had begun by the purchase's date.
 	if err = q.QueryRow(ctx, `
-		SELECT COALESCE(SUM(e.amount * 100), 0)::bigint, COUNT(*) FILTER (WHERE j.id IS NULL)
+		SELECT COALESCE(SUM(e.amount * 100), 0)::bigint,
+		       COUNT(*) FILTER (WHERE j.id IS NULL AND m.method = 'outside'),
+		       COALESCE(SUM(e.amount * 100) FILTER (WHERE j.id IS NULL AND m.method = 'outside'), 0)::bigint,
+		       COUNT(*) FILTER (WHERE j.id IS NULL AND m.method IS DISTINCT FROM 'outside'),
+		       COALESCE(SUM(e.amount * 100) FILTER (WHERE j.id IS NULL AND m.method IS DISTINCT FROM 'outside'), 0)::bigint
 		FROM ledger_entries e
+		LEFT JOIN LATERAL (SELECT c.method FROM food_cost_methods c
+			WHERE c.workspace_id = e.workspace_id AND c.starts_on <= e.entry_date AND c.created_at <= e.created_at
+			ORDER BY c.id DESC LIMIT 1) m ON TRUE
 		LEFT JOIN accounting_journals j ON j.workspace_id = e.workspace_id AND j.source_key = 'food-purchase:' || e.id AND j.posted
 		WHERE e.workspace_id = $1 AND e.kind = 'expense' AND lower(trim(e.category)) = lower($4) AND e.entry_date BETWEEN $2 AND $3`,
-		ws, from, to, domain.FoodCategory).Scan(&f.Bought, &f.Unposted); err != nil {
+		ws, from, to, domain.FoodCategory).Scan(&f.Bought, &f.Outside, &f.OutsideCents, &f.Unchosen, &f.UnchosenCents); err != nil {
 		return f, fmt.Errorf("food bought: %w", err)
 	}
 	if err = q.QueryRow(ctx, `

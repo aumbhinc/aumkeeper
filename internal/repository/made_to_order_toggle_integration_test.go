@@ -157,7 +157,7 @@ func TestStockCountSkipsProductSwitchedToMadeToOrder(t *testing.T) {
 	f := newPOSFixture(t, "mto-count")
 	ctx := context.Background()
 	dish, can := f.product(t, f.ws, "MTO-DISH", 10, 3), f.product(t, f.ws, "MTO-CAN", 2, 1)
-	id, err := CreateStockCount(ctx, f.pool, f.ws.ID, map[int]int{dish.ID: 40, can.ID: 90}, "", fmt.Sprintf("mto-count-%d", time.Now().UnixNano()), f.actor)
+	id, err := CreateStockCount(ctx, f.pool, f.ws.ID, map[int]int{dish.ID: 40, can.ID: 90}, "", fmt.Sprintf("mto-count-%d", time.Now().UnixNano()), -1, f.actor)
 	if err != nil {
 		t.Fatal(err)
 	}
