@@ -73,11 +73,14 @@ func lockOwnedClaimed(ctx context.Context, tx pgx.Tx, userID, ws int) error {
 	return nil
 }
 
+// MaxOwnerPriceCents is the highest selling price SetOwnerPrices takes.
+const MaxOwnerPriceCents = 100000000
+
 // SetOwnerPrices saves the owner's own selling prices (cents, > 0) for
 // imported items. Items not in the map are untouched.
 func SetOwnerPrices(ctx context.Context, pool *pgxpool.Pool, userID int, email string, ws int, prices map[int]int64) (int, error) {
 	for _, c := range prices {
-		if c <= 0 || c > 100000000 {
+		if c <= 0 || c > MaxOwnerPriceCents {
 			return 0, ErrProspectInvalid
 		}
 	}
