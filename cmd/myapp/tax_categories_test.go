@@ -449,11 +449,11 @@ func TestNewSaleMixedRatesInBrowser(t *testing.T) {
 			chromedp.Evaluate(`[...document.scripts].map(s => s.text).find(s => s.includes("const taxByRate"))`, &script)); err != nil {
 			t.Fatal(err)
 		}
-		from, to := strings.Index(script, "const fmt = c =>"), strings.Index(script, "const saveDraft = ")
+		from, to := strings.Index(script, "const CUR = "), strings.Index(script, "const saveDraft = ")
 		if from < 0 || to < from {
 			t.Fatal("the page's pricing code moved")
 		}
-		if err := chromedp.Run(bctx, chromedp.Evaluate(`(() => { const form = document.getElementById("orderForm");
+		if err := chromedp.Run(bctx, chromedp.Evaluate(`(() => { const $ = id => document.getElementById(id), form = $("orderForm");
 			`+script[from:to]+`
 			return `+string(input)+`.map(c => { Object.assign(S, c); const P = price(); return [P.sub, P.disc, P.tax, P.removed, P.total]; }); })()`, &got)); err != nil {
 			t.Fatal(err)

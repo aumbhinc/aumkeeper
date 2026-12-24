@@ -22,6 +22,14 @@ type ProductRepository interface {
 	// packs and price tiers.
 	List(ctx context.Context, workspaceID int) ([]domain.Product, error)
 
+	// Search returns the page of products q asks for, and how many match in
+	// all (0 when the page itself is empty).
+	Search(ctx context.Context, workspaceID int, q ProductQuery) ([]domain.Product, int, error)
+	// Totals counts and values the whole catalog.
+	Totals(ctx context.Context, workspaceID int) (ProductTotals, error)
+	// Categories lists the catalog's categories (forSale: of active products).
+	Categories(ctx context.Context, workspaceID int, forSale bool) ([]string, error)
+
 	// Get returns one product with its barcodes, packs and tiers.
 	Get(ctx context.Context, workspaceID, id int) (domain.Product, error)
 

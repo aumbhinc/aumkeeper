@@ -306,6 +306,19 @@ func TestTaxCategoryRules(t *testing.T) {
 	p := f.product("BOOK", 100, 40)
 	reduced := f.category("Reduced", domain.TaxTaxable, 5)
 
+	// A large catalog arrives a page at a time (#1391): each product still
+	// brings its own tax.
+	f.assign(p, reduced)
+	if page, _, err := f.products.Search(f.ctx, f.ws.ID, ProductQuery{IDs: []int{p.ID}, Limit: 1}); err != nil || len(page) != 1 || page[0].Tax == nil || page[0].Tax.Rate != 5 {
+		t.Errorf("searched product: %+v, %v", page, err)
+	}
+	p, _ = f.products.Get(f.ctx, f.ws.ID, p.ID)
+	p.TaxCategoryID = 0
+	if _, err := f.products.Update(f.ctx, p, p.UpdatedAt, f.actor, []string{"tax"}); err != nil {
+		t.Fatal(err)
+	}
+	p, _ = f.products.Get(f.ctx, f.ws.ID, p.ID)
+
 	// Another business can neither use nor change it, even by writing the row.
 	other := newWorkspace(t, f.ctx, f.pool, "other@example.test")
 	theirs, err := f.products.Create(f.ctx, domain.Product{WorkspaceID: other.ID, SKU: "X", Name: "X", Unit: "each", Price: 1, Status: "active"}, domain.User{ID: other.CreatedBy})
