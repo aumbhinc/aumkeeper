@@ -40,7 +40,7 @@
             {{ end }}
             {{ if .Options }}
             <nav aria-label="Options">
-                <ul class="shop-options">{{ range .Options }}<li><a href="/shop/{{ $.Store.Slug }}/p/{{ .ID }}"{{ if eq .ID $.Product.ID }} aria-current="true"{{ end }}>{{ .Variant }}{{ if and (not .InStock) (or .Pickup (not .Inquiry)) }} · sold out{{ end }}</a></li>{{ end }}</ul>
+                <ul class="shop-options">{{ range .Options }}<li><a href="/shop/{{ $.Store.Slug }}/p/{{ .ID }}"{{ if eq .ID $.Product.ID }} aria-current="true"{{ end }}>{{ .Variant }}{{ if and (not .InStock) .Pickup }} · sold out{{ end }}</a></li>{{ end }}</ul>
             </nav>
             {{ end }}
             {{ if not .Bag }}{{ with .Product.Description }}<p class="commerce-description">{{ . }}</p>{{ end }}{{ end }}

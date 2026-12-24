@@ -61,6 +61,11 @@
             <h2 id="how-heading">How to buy</h2>
             <p>Tap “Request a quote” on a piece you like and the store will get back to you. Nothing is ordered or charged.</p>
         </section>
+        {{ else if and .Products (not .Filtered) }}
+        <section aria-labelledby="how-heading">
+            <h2 id="how-heading">How to buy</h2>
+            <p>These pieces aren’t sold online.{{ if or .Store.PublicPhone .Store.ContactEmail }} Contact the store to buy one.{{ end }}</p>
+        </section>
         {{ end }}
         {{ with .KitchenAbout }}<section aria-labelledby="about-heading"><h2 id="about-heading">About</h2><p>{{ . }}</p></section>{{ end }}
         {{ if or .Ordering .Store.PickupAddress .Store.PublicPhone .Store.ArrivalInstructions }}{{ template "pickup_location" .Store.PickupDetails }}{{ end }}
@@ -77,13 +82,13 @@
     <div class="fashion-buy">
     {{ if $.Preview }}
         <span class="commerce-button commerce-secondary" aria-disabled="true" title="Preview only">{{ if gt $it.Options 1 }}Choose options{{ else if $it.Available }}Add to bag{{ else if .Inquiry }}Request a quote{{ else }}View{{ end }}</span>
-    {{ else if gt $it.Options 1 }}
+    {{ else if and (gt $it.Options 1) (not $it.SoldOut) }}
         <a class="commerce-button commerce-secondary" href="/shop/{{ $.Store.Slug }}/p/{{ .ID }}">Choose options<span class="commerce-sr-only"> for {{ .Name }}</span></a>
     {{ else if and $.Ordering $it.Available }}
         <form method="post" action="/shop/{{ $.Store.Slug }}/cart"><button class="commerce-button" name="qty_{{ .ID }}" value="1">Add to bag<span class="commerce-sr-only">: {{ .Name }}</span></button></form>
     {{ else if and .Inquiry $.Asking }}
         <a class="commerce-button commerce-secondary" href="/shop/{{ $.Store.Slug }}/ask?product={{ .ID }}">Request a quote<span class="commerce-sr-only"> for {{ .Name }}</span></a>
-    {{ else if and (or .Pickup .Delivery .Shipping) (not .InStock) }}
+    {{ else if $it.SoldOut }}
         <span class="fashion-soldout">Sold out</span>
     {{ else }}
         <a class="commerce-button commerce-secondary" href="/shop/{{ $.Store.Slug }}/p/{{ .ID }}">View<span class="commerce-sr-only"> {{ .Name }}</span></a>

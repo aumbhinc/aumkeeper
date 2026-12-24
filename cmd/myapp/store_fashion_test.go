@@ -49,6 +49,11 @@ func TestFashionStoreSizeToCheckout(t *testing.T) {
 	other := newAccount(t, ctx, pool, "fashion-other@example.test").Workspace.ID
 	small, medium := family(ws)
 	foreign, _ := family(other)
+	var scarf int
+	if err := pool.QueryRow(ctx, `INSERT INTO products (workspace_id, sku, name, price, stock_quantity, status, online_published, online_pickup, online_price)
+		VALUES ($1, 'SCARF', 'Scarf', 9, 5, 'active', true, true, 9) RETURNING id`, ws).Scan(&scarf); err != nil {
+		t.Fatal(err)
+	}
 	if err := repository.SaveStorefront(ctx, pool, ws, repository.Storefront{WorkspaceID: ws, Slug: "test-boutique", DisplayName: "Test Boutique", PickupAddress: "1 Main St", Enabled: true}); err != nil {
 		t.Fatal(err)
 	}
@@ -59,7 +64,7 @@ func TestFashionStoreSizeToCheckout(t *testing.T) {
 	shopper := &browser{t: t, app: app, cookies: map[string]string{}}
 
 	shop := shopper.page("/shop/test-boutique")
-	if strings.Count(shop, `class="fashion-card"`) != 1 || !strings.Contains(shop, "/p/"+strconv.Itoa(medium)+`">Choose options`) {
+	if strings.Count(shop, `class="fashion-card"`) != 2 || !strings.Contains(shop, "/p/"+strconv.Itoa(medium)+`">Choose options`) {
 		t.Error("the shirt should be one card that opens the size in stock")
 	}
 	product := shopper.page("/shop/test-boutique/p/" + strconv.Itoa(medium))
@@ -72,5 +77,13 @@ func TestFashionStoreSizeToCheckout(t *testing.T) {
 	}
 	if checkout := shopper.page("/shop/test-boutique/cart/checkout"); !strings.Contains(checkout, "Wrap shirt") || !strings.Contains(checkout, "× 1") {
 		t.Error("two taps on Buy now should leave one shirt at checkout")
+	}
+	// A price that changed since is shown before checkout, not skipped.
+	if _, err := pool.Exec(ctx, `UPDATE products SET online_price = 25 WHERE id = $1`, medium); err != nil {
+		t.Fatal(err)
+	}
+	another := url.Values{"qty_" + strconv.Itoa(scarf): {"1"}}
+	if rec := shopper.do(http.MethodPost, "/shop/test-boutique/cart?buy=1", another); rec.Code != http.StatusOK || !strings.Contains(rec.Body.String(), "changed from $20.00 to $25.00") {
+		t.Errorf("Buy now with a changed price in the bag: %d", rec.Code)
 	}
 }

@@ -230,7 +230,8 @@ func NewCartHandler(db repository.CommerceDB, ordering bool) http.Handler {
 				setCartCookie(w, r, store.Slug, encodeCart(store.WorkspaceID, check.Items, check.Prices), cartLifetime)
 			}
 		}
-		if buyNow && view.Ordering && len(added) > 0 {
+		// When something in the bag changed, the shopper reads that first.
+		if buyNow && view.Ordering && len(added) > 0 && len(check.Notes) == 0 {
 			http.Redirect(w, r, "/shop/"+store.Slug+"/cart/checkout", http.StatusSeeOther)
 			return
 		}

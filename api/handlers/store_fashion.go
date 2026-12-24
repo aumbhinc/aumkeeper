@@ -25,6 +25,12 @@ type fashionItem struct {
 	Available bool
 }
 
+// SoldOut reports whether the item is sold online but none of it can be
+// ordered or asked about now.
+func (i fashionItem) SoldOut() bool {
+	return !i.Available && !i.Product.InStock && orderable(i.Product) && !i.Product.Inquiry
+}
+
 // fashionCard is what the fashion_card template renders.
 type fashionCard struct {
 	Page storefrontView
