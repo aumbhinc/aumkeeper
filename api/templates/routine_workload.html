@@ -23,7 +23,7 @@
     <h1>Can your crew do it?</h1>
     <p class="rd-hint">Say who works each shift. This compares it with your routines on the busiest day of the next four weeks. It changes nothing.</p>
     {{ if .FromSchedule }}<p>These are the people on your published schedule for the coming week, on the day each shift has the fewest. Change the numbers to try something else.</p>{{ end }}
-    {{ if .AloneOn }}<div class="alert alert-error" role="alert">You said two or more people work at night, but the schedule has one on {{ .AloneOn }}. Add someone, or say that one person works alone under <a href="/routines#site">Your store</a> and prepare the set again. Work outside and in the kitchen is not safe for one person at night.</div>{{ end }}
+    {{ template "night_check" .Nights }}
     {{ if .Crews }}
     <form class="rd-form" method="GET" action="/routines/workload">
       <input type="hidden" name="plan" value="1">
@@ -58,3 +58,8 @@
 </body>
 </html>
 {{ end }}
+
+{{ define "night_check" }}{{ if .Failed }}<div class="alert alert-error" role="alert">We couldn't check who works at night. Look at the schedule yourself.</div>
+{{ else if .None }}<p class="rd-hint">There is no published schedule, so we can't check that enough people work at night.</p>
+{{ else if .Gaps }}<div class="alert alert-error" role="alert"><b>Too few people at night on the published schedule:</b><ul>{{ range .Gaps }}<li>{{ . }}</li>{{ end }}</ul>Add someone, or change who works at night under <a href="/routines#site">Your store</a> and prepare the set again. Work outside, in the kitchen or away from the counter is not safe for one person at night.</div>
+{{ else if .Until }}<p class="rd-hint">Enough people are scheduled every night up to {{ .Until }}.</p>{{ end }}{{ end }}

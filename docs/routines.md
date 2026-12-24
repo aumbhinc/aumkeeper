@@ -60,7 +60,7 @@ The times in the one-person plan suit a night from 22:00 to 06:00. Change them f
 
 `/routines/own.csv` downloads the routines a business wrote itself, to import at another store. Library routines stay out: each store prepares its own set, so that its own place and crew decide the rules.
 
-`/routines/workload` starts from the published schedule for the coming week: for each shift, the day with the fewest people. It warns when one person is scheduled alone on a night the owner said two would work. It takes a crew for each shift and the share of a shift that is free, then plays four weeks, earliest deadline first. It shows the busiest day, what does not fit and why, and quieter times for recommended work. It never moves what a rule or safety asks for, and it changes nothing. The minutes in the library are estimates, not measurements.
+`/routines/workload` starts from the published schedule for the coming week: for each shift, the day with the fewest people. Separately, it checks each night from now to the last published shift, minute by minute, and names every night with fewer people than the owner said, also on the Routines page. When it can't check, it says so. It takes a crew for each shift and the share of a shift that is free, then plays four weeks, earliest deadline first. It shows the busiest day, what does not fit and why, and quieter times for recommended work. It never moves what a rule or safety asks for, and it changes nothing. The minutes in the library are estimates, not measurements.
 
 ## Adding to the library
 

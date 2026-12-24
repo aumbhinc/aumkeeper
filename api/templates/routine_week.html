@@ -22,14 +22,16 @@
     <p><a class="back-link" href="/routines">&larr; Routines</a></p>
     <h1>Your week</h1>
     {{ if .Unavailable }}<p class="empty">This can't be loaded right now. Please refresh in a few seconds.</p>
-    {{ else }}<p>{{ .Period }}{{ if .Compare }}, next to {{ .Before }}, before your routines started{{ end }}.</p>
+    {{ else }}<p>{{ .Period }}{{ if .Compare }}, next to {{ .Before }}, before most of your routines started{{ end }}.</p>{{ if .RanBefore }}<p><b>Routines already ran in the weeks before</b>, because a set was turned on again. So nothing is called better or worse.</p>{{ end }}
     {{ if not .Started }}<p class="rd-hint">No routines are running yet, so there is nothing to compare. These are the plain figures.</p>
     {{ else if not .Compare }}<p class="rd-hint">The comparison starts once seven full days have passed since your routines started.</p>{{ end }}{{ end }}
   </section>
   {{ if not .Unavailable }}
   <section class="card rd-sec"><h2>Not solved yet</h2>
-    {{ if or .Repairs .Missed .OutOfRange }}
-    {{ if .Repairs }}<h3>Repairs still open ({{ .RepairCount }})</h3><ul class="rd-list">{{ range .Repairs }}<li class="rd-row"><span class="rd-main"><b>{{ .Title }}</b><span class="rd-meta">{{ .Detail }}</span></span></li>{{ end }}</ul>{{ end }}
+    {{ if or .Reports .Overdue .Repairs .Missed .OutOfRange }}
+    {{ if .Reports }}<h3>Reported and still open</h3><ul class="rd-list">{{ range .Reports }}<li class="rd-row"><span class="rd-main"><b>{{ .Title }}</b><span class="rd-meta">{{ .Detail }}</span></span></li>{{ end }}</ul>{{ end }}
+    {{ if .Overdue }}<h3>Overdue, and needed for a rule or for safety</h3><ul class="rd-list">{{ range .Overdue }}<li class="rd-row"><span class="rd-main"><b>{{ .Title }}</b><span class="rd-meta">{{ .Detail }}</span></span></li>{{ end }}</ul>{{ end }}
+    {{ if .Repairs }}<h3>Repairs still open ({{ .RepairCount }})</h3><ul class="rd-list">{{ range .Repairs }}<li class="rd-row"><span class="rd-main"><b>{{ .Title }}</b><span class="rd-meta">{{ .Detail }}</span></span>{{ if .Critical }}<span class="rd-tag bad">Critical</span>{{ end }}</li>{{ end }}{{ if gt .RepairCount (len .Repairs) }}<li class="rd-meta">The most urgent {{ len .Repairs }} are shown. The rest are under Tasks.</li>{{ end }}</ul>{{ end }}
     {{ if .Missed }}<h3>Missed, and needed for a rule or for safety</h3><ul class="rd-list">{{ range .Missed }}<li class="rd-row"><span class="rd-main"><b>{{ .Title }}</b><span class="rd-meta">{{ .Detail }}</span></span></li>{{ end }}</ul>{{ end }}
     {{ if .OutOfRange }}<h3>Outside a limit</h3><ul class="rd-list">{{ range .OutOfRange }}<li class="rd-row"><span class="rd-main"><b>{{ .Title }}</b><span class="rd-meta">{{ .Detail }}</span></span></li>{{ end }}</ul>{{ end }}
     {{ else }}<p>Nothing on record. That covers rounds only.</p>{{ end }}

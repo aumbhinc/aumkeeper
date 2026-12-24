@@ -30,6 +30,7 @@ func (h *RoutinesHandler) week(w http.ResponseWriter, r *http.Request, acct doma
 	v.Started, v.Compare, v.Period = !res.Started.IsZero(), res.Compare, span(res.Week)
 	if v.Compare {
 		v.Before, v.NewSales = span(res.Before), newToSales(res.Before)
+		v.RanBefore = ranBefore(res.Before)
 		for _, row := range resultRows(res.Before, &res.Week) {
 			switch {
 			case row.Name == "Hours worked": // a cost, below
@@ -47,7 +48,7 @@ func (h *RoutinesHandler) week(w http.ResponseWriter, r *http.Request, acct doma
 		v.Other = resultRows(res.Week, nil)
 	}
 	for _, x := range res.Problems.Repairs {
-		v.Repairs = append(v.Repairs, render.WeekProblem{Title: x.Title, Detail: "Asked for on " + h.Service.InZone(r.Context(), x.Since).Format(day)})
+		v.Repairs = append(v.Repairs, render.WeekProblem{Title: x.Title, Critical: x.Critical, Detail: "Asked for on " + h.Service.InZone(r.Context(), x.Since).Format(day)})
 	}
 	v.RepairCount = res.Problems.RepairCount
 	times := func(list []domain.TitleCount) (out []render.WeekProblem) {
@@ -57,12 +58,13 @@ func (h *RoutinesHandler) week(w http.ResponseWriter, r *http.Request, acct doma
 		return out
 	}
 	v.Missed, v.OutOfRange = times(res.Problems.Missed), times(res.Problems.OutOfRange)
+	v.Overdue, v.Reports = times(res.Problems.Overdue), times(res.Problems.Reports)
 	h.Renderer.OK(w, "routine_week", data)
 }
 
 // weekCosts says what the week took: more hours, and what they cost.
 func weekCosts(b, a domain.ResultPeriod, before, now domain.LaborCost) []render.ResultRow {
-	hours, pay := render.ResultRow{Name: "Hours worked", About: "in a week, everyone together"}, render.ResultRow{Name: "Pay for those hours", About: "in a week, before overtime and payroll taxes"}
+	hours, pay := render.ResultRow{Name: "Hours worked", About: "in a week, everyone together"}, render.ResultRow{Name: "Pay for those hours", About: "in a week, at today's wages, before overtime and payroll taxes"}
 	if x, y := hoursWhy(b), hoursWhy(a); x != "" || y != "" {
 		x, y = yesNo(x == "", "On record", x), yesNo(y == "", "On record", y)
 		hours.WhyBefore, hours.WhyAfter, pay.WhyBefore, pay.WhyAfter = x, y, x, y

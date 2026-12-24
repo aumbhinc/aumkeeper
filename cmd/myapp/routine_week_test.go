@@ -1,6 +1,7 @@
 package main
 
 import (
+	"net/url"
 	"strings"
 	"testing"
 	"time"
@@ -34,6 +35,7 @@ func TestRoutineWeek(t *testing.T) {
 		SELECT $1, (SELECT min(id) FROM routines WHERE workspace_id = $1), $2, 'store', 'store', 'Cashier', 'medium', '[]', '[]', false, 'Kitchen staff Test', $3, $4::timestamptz, $4::timestamptz, $5, $6::timestamptz, $7, (SELECT id FROM tasks WHERE title = $8)`
 	s.exec(round, ws, "Tank alarm check", "law", "2026-12-25 18:00Z", "missed", nil, false, "")
 	s.exec(round, ws, "Tank alarm check", "law", "2026-12-26 18:00Z", "missed", nil, false, "")
+	s.exec(round, ws, "Tank walkthrough", "law", "2026-12-24 18:00Z", "open", nil, false, "")
 	s.exec(round, ws, "Tidy the shelf", "advice", "2026-12-26 18:01Z", "missed", nil, false, "")
 	s.exec(round, ws, "Walk-in temperature", "law", "2026-12-26 18:02Z", "done", "2026-12-26 18:00Z", true, "Fix: walk-in door")
 
@@ -47,7 +49,7 @@ func TestRoutineWeek(t *testing.T) {
 		"Dec 24 to Dec 30, 2026", "Nov 25 to Dec 22, 2026",
 		"No measured improvement this week", "Worse Sales a day, without tax $10.00 less",
 		"14.0 hours more a week Before: 56.0. This week: 70.0", "no hourly wage on the staff list",
-		"Repairs still open (1) Fix: walk-in door Asked for on Dec 26", "Tank alarm check 2 times", "Outside a limit Walk-in temperature 1 time",
+		"Repairs still open (1) Fix: walk-in door Asked for on Dec 26", "Overdue, and needed for a rule or for safety Tank walkthrough 1 time", "Tank alarm check 2 times", "Outside a limit Walk-in temperature 1 time",
 	} {
 		if !strings.Contains(p, want) {
 			t.Errorf("the week lacks %q: %s", want, p)
@@ -89,17 +91,17 @@ func TestCrewFromSchedule(t *testing.T) {
 		shift(s.cookID, d, 6, 3, true)     // under half the shift: not on it
 	}
 	p := words(s.get(s.owner, "/routines/workload"))
-	for _, want := range []string{"published schedule for the coming week", "the schedule has one on Friday, December 25", "22:00 to 06:00, as on Fri, Dec 25", "Nobody works this shift in your numbers"} {
+	for _, want := range []string{"published schedule for the coming week", "Friday, December 25, 10:00 PM to 6:00 AM: one person", "22:00 to 06:00, as on Fri, Dec 25", "Nobody works this shift in your numbers"} {
 		if !strings.Contains(p, want) {
 			t.Errorf("crew lacks %q: %s", want, p)
 		}
 	}
 	// Typed numbers win, and the warning stays.
 	p = words(s.get(s.owner, "/routines/workload?plan=1&c0=3&c1=3&c2=3"))
-	if strings.Contains(p, "as on Fri") || !strings.Contains(p, "has one on Friday") {
+	if strings.Contains(p, "as on Fri") || !strings.Contains(p, "Friday, December 25, 10:00 PM to 6:00 AM: one person") {
 		t.Errorf("typed crew: %s", p)
 	}
-	if q := words(s.get(s.stranger, "/routines/workload")); strings.Contains(q, "schedule has one") {
+	if q := words(s.get(s.stranger, "/routines/workload")); strings.Contains(q, "one person") {
 		t.Errorf("another business: %s", q)
 	}
 }
@@ -108,7 +110,7 @@ func TestOwnRoutinesTravel(t *testing.T) {
 	s := newStation(t, "aumkeeper_routine_own")
 	s.open()
 	sheet := "title,category,role,location,how_often,due_minutes,steps,proof,approval\n" +
-		"Check the ice machine,store,Cashier,Back room,daily at 09:00,60,\"Look, then wipe | Write it down\",temperature:Bin:-:32 | photo:Clean bin,yes\n"
+		"Check the ice machine,store,Cashier,Back room,daily at 09:00,60,\"- Look, then wipe | Write it down\",temperature:Bin:-:32 | photo:Clean bin,yes\n"
 	if rec := s.upload(s.owner, "/routines/import", "file", []byte(sheet), nil); rec.Header().Get("Location") == "" {
 		t.Fatalf("import: %d %s", rec.Code, rec.Body)
 	}
@@ -129,5 +131,53 @@ func TestOwnRoutinesTravel(t *testing.T) {
 	}
 	if strings.Contains(s.get(s.cook, "/routines/own.csv"), "ice machine") {
 		t.Error("staff can download it")
+	}
+}
+
+// Two people who are never there together are each alone (#1460 review).
+func TestNightCover(t *testing.T) {
+	s := newStation(t, "aumkeeper_routine_nights")
+	s.owner.Workspace.TimeZone = "America/Chicago"
+	ws := s.owner.Workspace.ID
+	s.open()
+	third := s.count(`INSERT INTO staff (workspace_id, first_name, last_name, email, job_role, status) VALUES ($1, 'T', 'T', 't@example.com', 'Cashier', 'active') RETURNING id`, ws)
+	loc, _ := time.LoadLocation("America/Chicago")
+	type sh struct {
+		who, day     int
+		from, length float64
+	}
+	a, b := s.cashierID, s.cookID
+	for _, c := range []struct {
+		name  string
+		times string // shift starts
+		list  []sh
+		want  []string
+	}{
+		{"together", "06:00, 14:00, 22:00", []sh{{a, 23, 22, 8}, {b, 23, 22, 8}, {a, 24, 22, 8}, {b, 24, 22, 8}}, []string{"Enough people are scheduled every night up to Friday, December 25"}},
+		{"half each", "06:00, 14:00, 22:00", []sh{{a, 24, 22, 4}, {b, 24, 26, 4}}, []string{"Thursday, December 24, 10:00 PM to 6:00 AM: one person"}},
+		{"alone after 2", "06:00, 14:00, 22:00", []sh{{a, 24, 22, 8}, {b, 24, 22, 4}}, []string{"Friday, December 25, 2:00 AM to 6:00 AM: one person"}},
+		{"long nights", "06:00, 18:00", []sh{{a, 24, 18, 12}, {b, 24, 18, 6}}, []string{"Friday, December 25, 12:00 AM to 6:00 AM: one person"}},
+		{"relay", "06:00, 14:00, 22:00", []sh{{a, 24, 22, 3}, {b, 24, 25, 3}, {third, 24, 28, 2}}, []string{"10:00 PM to 6:00 AM: one person"}},
+		{"nobody at the edges", "06:00, 14:00, 22:00", []sh{{a, 24, 23.5, 3.5}}, []string{"10:00 PM to 11:30 PM: nobody"}},
+		{"tonight", "06:00, 14:00, 22:00", []sh{{a, 23, 22, 8}}, []string{"Wednesday, December 23, 10:00 PM to 6:00 AM: one person"}},
+		{"one long shift", "06:00", []sh{{a, 24, 22, 8}}, []string{"Thursday, December 24, 10:00 PM to 6:00 AM: one person"}},
+		{"a night left out", "06:00, 14:00, 22:00", []sh{{a, 24, 22, 8}, {b, 24, 22, 8}, {a, 26, 22, 8}}, []string{"Friday, December 25, 10:00 PM to 6:00 AM: nobody", "Saturday, December 26, 10:00 PM to 6:00 AM: one person"}},
+		{"nothing published", "06:00, 14:00, 22:00", nil, []string{"There is no published schedule"}},
+	} {
+		s.exec(`DELETE FROM shifts`)
+		s.post(s.owner, "/routines/settings", url.Values{"shifts": {c.times}, "open": {"10:00"}, "close": {"22:00"}})
+		for _, x := range c.list {
+			start := time.Date(2026, 12, x.day, 0, 0, 0, 0, loc).Add(time.Duration(x.from * float64(time.Hour)))
+			s.exec(`INSERT INTO shifts (workspace_id, staff_id, starts_at, ends_at, published_at) VALUES ($1, $2, $3, $4, now())`, ws, x.who, start, start.Add(time.Duration(x.length*float64(time.Hour))))
+		}
+		p := words(s.get(s.owner, "/routines/workload"))
+		for _, w := range c.want {
+			if !strings.Contains(p, w) {
+				t.Errorf("%s: lacks %q: %.900s", c.name, w, p)
+			}
+			if gap := strings.Contains(w, "M: "); gap && !strings.Contains(words(s.get(s.owner, "/routines")), w) {
+				t.Errorf("%s: the Routines page is silent", c.name)
+			}
+		}
 	}
 }

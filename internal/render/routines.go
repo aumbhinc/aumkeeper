@@ -24,7 +24,8 @@ type RoutinesView struct {
 	Todo                    []RoutineStep // from setting up to the first results
 	TodoLeft                int
 	Next                    *RoutineStep // what to do now
-	OwnCount                int          // routines of their own, to take along
+	Cover                   NightCheck
+	OwnCount                int // routines of their own, to take along
 }
 
 // RoutineStep is one step of getting started. Done comes from what is
@@ -52,17 +53,22 @@ type ResultsView struct {
 // WeekView is the owner's weekly report (/routines/week).
 type WeekView struct {
 	Unavailable, Started, Compare bool
+	RanBefore                     bool // routines already ran in the baseline
 	NewSales                      bool // sales were first rung up around the baseline
 	Period, Before                string
 	Better, Worse, Other          []ResultRow
 	Costs                         []ResultRow
 	Repairs                       []WeekProblem
 	RepairCount                   int
-	Missed, OutOfRange            []WeekProblem
+	Missed, Overdue, Reports      []WeekProblem
+	OutOfRange                    []WeekProblem
 }
 
 // WeekProblem is one thing to solve.
-type WeekProblem struct{ Title, Detail string }
+type WeekProblem struct {
+	Title, Detail string
+	Critical      bool
+}
 
 // ResultRow is one measure. A side with no figure says why.
 type ResultRow struct {
@@ -84,16 +90,22 @@ type RoutineChoice struct {
 
 // WorkloadView says whether a crew can do the work (/routines/workload).
 type WorkloadView struct {
-	Error string
-	Free  int // percent of a shift
-	// FromSchedule: the crew came from the published schedule. AloneOn is a
-	// night with one person although the owner said two work then.
-	FromSchedule bool
-	AloneOn      string
+	Error        string
+	Free         int  // percent of a shift
+	FromSchedule bool // the crew came from the published schedule
+	Nights       NightCheck
 	Crews        []CrewRow
 	Loads        []LoadRow
 	Moves        []LoadMove
 	Cut          bool // time ran out before every time was tried
+}
+
+// NightCheck is what the published schedule says about the nights ahead. All
+// empty: the owner hasn't said how many work at night, or nobody does.
+type NightCheck struct {
+	Failed, None bool     // it could not be read; nothing is published
+	Until        string   // the last day it could check
+	Gaps         []string // too few people, one line a night
 }
 
 // CrewRow is one shift's crew, as typed.

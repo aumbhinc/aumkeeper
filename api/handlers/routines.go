@@ -206,6 +206,9 @@ func (h *RoutinesHandler) show(w http.ResponseWriter, r *http.Request, acct doma
 			v.Open, v.Close = hhmm(k.From), hhmm(k.To)
 		}
 	}
+	if len(setup.Routines) > 0 {
+		v.Cover = h.nights(r, acct, setup)
+	}
 	v.PerDay, v.OpenRoles, v.Columns = int(math.Round(setup.PerDay)), setup.OpenRoles, services.CSVColumns
 	for _, m := range setup.Missing {
 		v.Missing = append(v.Missing, sentence(m.Error()))
@@ -792,6 +795,30 @@ func attachRounds(r *http.Request, s *services.RoutineService, acct domain.Accou
 // crewJobs are the jobs the workload page asks about, and their fields.
 var crewJobs = []struct{ Field, Job string }{{"c", "Cashier"}, {"k", "Kitchen"}, {"l", "Shift lead"}, {"m", "Manager"}}
 
+// nights says what the published schedule means for safety at night. It
+// never stays silent: not checked is not the same as fine.
+func (h *RoutinesHandler) nights(r *http.Request, acct domain.Account, setup services.Setup) render.NightCheck {
+	c, err := h.Service.NightCover(r.Context(), acct, setup.Settings, setup.Site)
+	switch {
+	case err != nil:
+		log.Println("❌ night cover:", err)
+		return render.NightCheck{Failed: true}
+	case !c.Asked:
+		return render.NightCheck{}
+	case !c.Found:
+		return render.NightCheck{None: true}
+	}
+	out := render.NightCheck{Until: c.Until.Format("Monday, January 2")}
+	for _, g := range c.Gaps {
+		who := "one person"
+		if g.People == 0 {
+			who = "nobody"
+		}
+		out.Gaps = append(out.Gaps, fmt.Sprintf("%s, %s to %s: %s", g.From.Format("Monday, January 2"), g.From.Format("3:04 PM"), g.To.Format("3:04 PM"), who))
+	}
+	return out
+}
+
 // workload shows whether a crew can do the work. It changes nothing.
 func (h *RoutinesHandler) workload(w http.ResponseWriter, r *http.Request, acct domain.Account) {
 	q := r.URL.Query()
@@ -813,14 +840,12 @@ func (h *RoutinesHandler) workload(w http.ResponseWriter, r *http.Request, acct 
 		for _, j := range crewJobs {
 			titles = append(titles, j.Job)
 		}
-		if planned, err = h.Service.PlannedCrew(r.Context(), acct, setup.Settings, setup.Site, titles); err != nil {
+		if planned, err = h.Service.PlannedCrew(r.Context(), acct, setup.Settings, titles); err != nil {
 			log.Println("❌ planned crew:", err)
 			planned = services.PlannedCrew{}
 		}
 		v.FromSchedule = planned.Found && !typed
-		if !planned.AloneAt.IsZero() {
-			v.AloneOn = planned.AloneAt.Format("Monday, January 2")
-		}
+		v.Nights = h.nights(r, acct, setup)
 	}
 	var crews []routines.Crew
 	for i, m := range starts {

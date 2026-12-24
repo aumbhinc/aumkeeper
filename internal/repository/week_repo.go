@@ -24,7 +24,7 @@ func (r *RoutineRepository) WeekProblems(ctx context.Context, ws int, start, end
 	if err := r.repos.DB.QueryRow(ctx, `SELECT count(*)`+repairs, ws).Scan(&out.RepairCount); err != nil {
 		return fail(err)
 	}
-	rows, err := r.repos.DB.Query(ctx, `SELECT t.title, t.created_at`+repairs+` ORDER BY t.created_at, t.id LIMIT $2`, ws, weekRows)
+	rows, err := r.repos.DB.Query(ctx, `SELECT t.title, t.created_at, t.priority = 'critical'`+repairs+` ORDER BY (t.priority = 'critical') DESC, t.created_at, t.id LIMIT $2`, ws, weekRows)
 	if err != nil {
 		return fail(err)
 	}
@@ -40,6 +40,12 @@ func (r *RoutineRepository) WeekProblems(ctx context.Context, ws int, start, end
 		return pgx.CollectRows(rows, pgx.RowToStructByPos[domain.TitleCount])
 	}
 	if out.Missed, err = count(`due_at >= $2 AND due_at < $3 AND status = 'missed' AND report = '' AND basis <> $4`, routines.BasisAdvice); err != nil {
+		return fail(err)
+	}
+	if out.Overdue, err = count(`due_at < $3 AND $2::timestamptz IS NOT NULL AND status = 'open' AND report = '' AND basis <> $4`, routines.BasisAdvice); err != nil {
+		return fail(err)
+	}
+	if out.Reports, err = count(`occurs_at < $3 AND $2::timestamptz IS NOT NULL AND status = 'open' AND report <> ''`); err != nil {
 		return fail(err)
 	}
 	if out.OutOfRange, err = count(`done_at >= $2 AND done_at < $3 AND out_of_range`); err != nil {
