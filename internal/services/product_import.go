@@ -452,7 +452,7 @@ func (s *ProductImports) addRow(ctx context.Context, i domain.ProductImport, pos
 	p := r.product
 	p.RequestKey = key
 	// Added since the check, by hand or on another page.
-	if owner, err := s.repo.BarcodeOwner(ctx, i.WorkspaceID, sameBarcodes(p.Barcodes)); err != nil {
+	if owner, err := s.repo.BarcodeOwner(ctx, i.WorkspaceID, sameBarcodes(p.Barcodes), key); err != nil {
 		return out, err
 	} else if owner != "" {
 		out.Outcome, out.Reason = domain.ImportRowSkipped, "Barcode is already used by "+owner+". Existing products are not changed."

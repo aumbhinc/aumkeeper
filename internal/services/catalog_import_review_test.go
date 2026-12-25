@@ -263,4 +263,18 @@ func TestProductImportUpdateAndWorkerChecks(t *testing.T) {
 	if r, err = s.Review(ctx, i); err != nil || r.Create != 0 {
 		t.Errorf("checked again: %d to add, %v", r.Create, err)
 	}
+
+	// Two workers overlap on one import: the second finds the product the
+	// first just saved, and says it was added, not that its barcode is taken.
+	i = upload("Name,UPC,Price\nTonic,012000001307,2\n")
+	if r, err = s.Review(ctx, i); err != nil || r.Create != 1 {
+		t.Fatalf("%d to add, %v", r.Create, err)
+	}
+	first, err := s.addRow(ctx, i, 0, r.Rows[0], nil)
+	if err != nil || first.Outcome != domain.ImportRowCreated {
+		t.Fatalf("%+v %v", first, err)
+	}
+	if again, err := s.addRow(ctx, i, 0, r.Rows[0], nil); err != nil || again.Outcome != domain.ImportRowCreated || again.ProductID != first.ProductID {
+		t.Errorf("the same row again: %+v %v, want product %d", again, err, first.ProductID)
+	}
 }
