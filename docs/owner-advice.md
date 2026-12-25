@@ -49,7 +49,7 @@ Order quantity: sales a day × (delivery days + 14), less stock and orders alrea
 
 **Goods only.** `sold-out`, `reorder`, `too-much-stock`, `not-selling`, `over-ordered` and `counted-short` need a stock number that means things on a shelf. A product counts as goods when a delivery with a cost was ever recorded for it. In a retail or wholesale business it also counts with any delivery, or with stock under 1,000. Products sold by quote never do. When made-to-order dishes land (#1161), exclude them here by their own flag.
 
-**Per unit** figures come from the sales alone. A damaged return gives the money back but not the goods, so after returns neither the price nor the cost is a unit's. A voided sale counts as neither a sale nor a return, and a line refunded in full with the goods back on the shelf is left out of price and cost. Units on open orders are part of the pace, because they have left the stock count.
+**Per unit** figures come from the sales alone. A damaged return gives the money back but not the goods, so after returns neither the price nor the cost is a unit's. A voided sale counts as neither a sale nor a return, and units refunded with the goods back on the shelf are taken off the line before price and cost are worked out. The pace takes off only the returns of the period's own sales. Units on open orders are part of the pace, because they have left the stock count.
 
 **Break-even** needs 5 days with sales in the four weeks before the month and 10 in it. Income tax is left out.
 

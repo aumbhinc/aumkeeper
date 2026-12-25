@@ -72,16 +72,19 @@ const saleLines = `
 		       SUM(ri.quantity) OVER (PARTITION BY l.id ORDER BY r.id) AS returned
 		FROM line l JOIN sale_reversal_items ri ON ri.item_id = l.id
 		JOIN sale_reversals r ON r.id = ri.reversal_id
+	), shelved AS (
+		SELECT id, SUM(qty) AS qty FROM back WHERE restocked GROUP BY id
 	), ev AS (
 		SELECT order_id, product_id, order_date AS d, order_date AS sold_on, created_at AS at, quantity::bigint * pack_units AS units, 0::bigint AS back_units, NOT voided AS sold,
-		       NOT voided AND NOT EXISTS (SELECT 1 FROM back WHERE back.id = line.id GROUP BY back.id
-		         HAVING SUM(back.qty) >= line.quantity AND BOOL_AND(back.restocked)) AS kept,
-		       net_cents, unit_cost_snapshot * quantity * pack_units * 100 AS cost_cents
-		FROM line WHERE order_date BETWEEN $2::date AND $3::date
+		       net_cents, unit_cost_snapshot * quantity * pack_units * 100 AS cost_cents,
+		       CASE WHEN voided THEN 0 ELSE (quantity - COALESCE(shelved.qty, 0))::bigint * pack_units END AS kept_units,
+		       CASE WHEN voided THEN 0 ELSE net_cents - FLOOR(net_cents * COALESCE(shelved.qty, 0) / quantity) END AS kept_net,
+		       CASE WHEN voided THEN 0 ELSE unit_cost_snapshot * (quantity - COALESCE(shelved.qty, 0)) * pack_units * 100 END AS kept_cost
+		FROM line LEFT JOIN shelved USING (id) WHERE order_date BETWEEN $2::date AND $3::date
 		UNION ALL
-		SELECT order_id, product_id, reversal_date, order_date, returned_at, -(qty::bigint * pack_units), CASE WHEN voided THEN 0 ELSE qty::bigint * pack_units END, false, false,
+		SELECT order_id, product_id, reversal_date, order_date, returned_at, -(qty::bigint * pack_units), CASE WHEN voided THEN 0 ELSE qty::bigint * pack_units END, false,
 		       FLOOR(net_cents * (returned - qty) / quantity) - FLOOR(net_cents * returned / quantity),
-		       -back_cost
+		       -back_cost, 0, 0, 0
 		FROM back WHERE reversal_date BETWEEN $2::date AND $3::date
 	)`
 
@@ -178,18 +181,18 @@ func (q adviceQuery) products(ctx context.Context) error {
 		       COUNT(*) FILTER (WHERE d >= $4::date AND cost_cents IS NULL) = 0 AS k1,
 		       COALESCE(SUM(units) FILTER (WHERE d >= $4::date AND sold), 0)::bigint AS su1,
 		       COALESCE(SUM(back_units) FILTER (WHERE d >= $4::date AND sold_on >= $4::date), 0)::bigint AS ob1,
-		       COALESCE(SUM(units) FILTER (WHERE d >= $4::date AND kept), 0)::bigint AS ku1,
-		       COALESCE(SUM(net_cents) FILTER (WHERE d >= $4::date AND kept), 0)::bigint AS sn1,
-		       COALESCE(ROUND(SUM(cost_cents) FILTER (WHERE d >= $4::date AND kept)), 0)::bigint AS sc1,
+		       COALESCE(SUM(kept_units) FILTER (WHERE d >= $4::date), 0)::bigint AS ku1,
+		       COALESCE(SUM(kept_net) FILTER (WHERE d >= $4::date), 0)::bigint AS sn1,
+		       COALESCE(ROUND(SUM(kept_cost) FILTER (WHERE d >= $4::date)), 0)::bigint AS sc1,
 		       COALESCE(SUM(units) FILTER (WHERE d < $4::date), 0)::bigint AS u0,
 		       COALESCE(SUM(back_units) FILTER (WHERE d < $4::date), 0)::bigint AS b0,
 		       COALESCE(SUM(net_cents) FILTER (WHERE d < $4::date), 0)::bigint AS n0,
 		       COALESCE(ROUND(SUM(cost_cents) FILTER (WHERE d < $4::date)), 0)::bigint AS c0,
 		       COUNT(*) FILTER (WHERE d < $4::date AND cost_cents IS NULL) = 0 AS k0,
 		       COALESCE(SUM(units) FILTER (WHERE d < $4::date AND sold), 0)::bigint AS su0,
-		       COALESCE(SUM(units) FILTER (WHERE d < $4::date AND kept), 0)::bigint AS ku0,
-		       COALESCE(SUM(net_cents) FILTER (WHERE d < $4::date AND kept), 0)::bigint AS sn0,
-		       COALESCE(ROUND(SUM(cost_cents) FILTER (WHERE d < $4::date AND kept)), 0)::bigint AS sc0
+		       COALESCE(SUM(kept_units) FILTER (WHERE d < $4::date), 0)::bigint AS ku0,
+		       COALESCE(SUM(kept_net) FILTER (WHERE d < $4::date), 0)::bigint AS sn0,
+		       COALESCE(ROUND(SUM(kept_cost) FILTER (WHERE d < $4::date)), 0)::bigint AS sc0
 		FROM ev GROUP BY product_id
 	), coming AS (
 		SELECT l.product_id,

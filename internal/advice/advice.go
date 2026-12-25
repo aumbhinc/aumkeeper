@@ -86,11 +86,11 @@ type Sales struct {
 	// OpenUnits are on orders placed in the period and not handed over yet.
 	// They have left the stock count already.
 	OpenUnits int64
-	// Kept are the sales that stand: a line refunded in full with the goods
-	// back on the shelf was undone, so it says nothing about price or cost.
-	// What a unit sold for and cost comes from these. A damaged return gives
-	// the money back but not the goods, so after returns neither figure is a
-	// unit's.
+	// Kept are the sales that stand: units refunded with the goods back on
+	// the shelf were undone, so they say nothing about price or cost. What a
+	// unit sold for and cost comes from these. A damaged return gives the
+	// money back but not the goods, so after returns neither figure is a
+	// unit's, and those units stay.
 	KeptUnits, KeptNetCents, KeptCostCents int64
 }
 

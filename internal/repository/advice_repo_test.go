@@ -118,7 +118,8 @@ func TestAdviceFactsAreExact(t *testing.T) {
 	// Outside it: today, and the day before it began.
 	s.sale("2026-12-23 09:00", cola, 50, 1, "2.00", "0", "1.20")
 	s.sale("2026-11-24 23:50", cola, 4, 1, "2.00", "0", "1.20")
-	// One pack back: a third of $27, and its captured cost.
+	// One pack back: a third of $27, and its captured cost. That pack and
+	// today's are on the shelf again, so one of the three stayed sold.
 	s.refund("2026-12-01 12:00", o, i, 1, 900, 720)
 	// A refund today is not in the period.
 	s.refund("2026-12-23 10:00", o, i, 1, 900, 720)
@@ -129,7 +130,7 @@ func TestAdviceFactsAreExact(t *testing.T) {
 	}
 	p := f.Products[0]
 	want := advice.Sales{Units: 14, ReturnedUnits: 6, NetCents: 2700 + 400 - 900, CostCents: 2160 + 240 - 720, CostKnown: true,
-		SoldUnits: 20, OwnReturnedUnits: 6, KeptUnits: 20, KeptNetCents: 3100, KeptCostCents: 2400}
+		SoldUnits: 20, OwnReturnedUnits: 6, KeptUnits: 8, KeptNetCents: 1300, KeptCostCents: 960}
 	if p.Recent != want {
 		t.Errorf("recent %+v, want %+v", p.Recent, want)
 	}
@@ -564,5 +565,34 @@ func TestAdvicePaceKeepsOlderReturnsOut(t *testing.T) {
 	figures := fmt.Sprint(it.Figures)
 	if !strings.Contains(it.Why, "7.5 a week") || !strings.Contains(figures, "32 units, 2 units came back") {
 		t.Errorf("own returns: %q %s", it.Why, figures)
+	}
+}
+
+// Records from the re-review of #1561: ten TVs rung up at $5.00 and nine
+// refunded back onto the shelf. One stayed sold, so $295.00 was lost.
+func TestAdvicePartRefundTakesRestockedUnitsOff(t *testing.T) {
+	pool := advicePool(t)
+	s := newAdviceShop(t, pool, "part@example.test")
+	tv := s.product("TV", "500.00", "300.00", 5, "2026-01-05 09:00")
+	o, i := s.sale("2026-12-15 10:00", tv, 10, 1, "5.00", "0", "300.00")
+	s.refund("2026-12-16 10:00", o, i, 9, 4500, 270000)
+	loss := func() (advice.Item, advice.Sales) {
+		f := s.facts(adviceNow)
+		for _, it := range advice.Recommend(f) {
+			if it.Kind == "sold-below-cost" {
+				return it, f.Products[0].Recent
+			}
+		}
+		return advice.Item{}, f.Products[0].Recent
+	}
+	it, got := loss()
+	if it.BenefitCents != 29500 || got.KeptUnits != 1 || got.KeptNetCents != 500 || got.KeptCostCents != 30000 {
+		t.Errorf("lost %d on %+v", it.BenefitCents, got)
+	}
+	// A damaged return gives the money back but not the goods: that unit
+	// stays on the line.
+	s.exec(`UPDATE sale_reversal_items SET restocked = false, cost_cents = 0 WHERE item_id = $1`, i)
+	if it, got = loss(); it.BenefitCents != 295000 || got.KeptUnits != 10 {
+		t.Errorf("damaged: lost %d on %+v", it.BenefitCents, got)
 	}
 }
