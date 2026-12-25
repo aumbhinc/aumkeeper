@@ -278,7 +278,7 @@ func TestRoutineRepositoryKeepsBusinessesApart(t *testing.T) {
 	if set.ShiftStarts[0] != 1 || len(site.Jurisdictions) != 0 || key != "gas-station-24h" {
 		t.Errorf("A reads another business's settings: %v %v %s", set, site, key)
 	}
-	ids, err := repo.Report(s.ctx, a, 0, 0, "low_stock", "milk", b.token, s.now, nil)
+	ids, _, err := repo.Report(s.ctx, a, 0, 0, "low_stock", "milk", b.token, true, s.now, nil)
 	ok("Report with their token", err)
 	if len(ids) == 0 || slices.Contains(ids, b.done) {
 		t.Errorf("their token led to %v", ids)

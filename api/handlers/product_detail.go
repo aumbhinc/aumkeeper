@@ -14,6 +14,7 @@ import (
 
 	"github.com/jackc/pgx/v5"
 
+	"aumkeeper/internal/currency"
 	"aumkeeper/internal/domain"
 	"aumkeeper/internal/render"
 	"aumkeeper/internal/repository"
@@ -38,7 +39,17 @@ import (
 // costNotePart matches the cost part of a delivery's stock note, as
 // receiptMovementNote writes it ("$26.88 per Case"). The optional tail
 // also matches a part cut off by the note's trailing "…".
-var costNotePart = regexp.MustCompile(`^\$[0-9][0-9,]*(\.[0-9]{0,2})?( (p(e(r( .*)?)?)?)?)?$`)
+var costNotePart = regexp.MustCompile(`^(` + currencySymbols() + `)[0-9][0-9,]*(\.[0-9]{0,2})?( (p(e(r( .*)?)?)?)?)?$`)
+
+// currencySymbols matches any registered currency's symbol, so a delivery's
+// cost is hidden whatever currency the business uses.
+func currencySymbols() string {
+	var out []string
+	for _, cur := range currency.All() {
+		out = append(out, regexp.QuoteMeta(cur.Symbol))
+	}
+	return strings.Join(out, "|")
+}
 
 // noteWithoutCost drops the cost part of a stock movement note and keeps
 // the rest, so staff who may not see cost still see packs, the reference
@@ -112,9 +123,14 @@ func (h *ProductsHandler) productRoute(w http.ResponseWriter, r *http.Request, i
 }
 
 // lookup answers GET /products/lookup?code=: {"found":false} or
-// {"found":true,"id":3,"name":"Cola","pack":"Case of 24","url":"/products/3"}.
+// {"found":true,"id":3,"name":"Cola","pack":"Case of 24","units":24,"url":"/products/3"}.
+// With scan=1 the code came from a scanner (see ScanCode).
 func (h *ProductsHandler) lookup(w http.ResponseWriter, r *http.Request) {
-	o, found, err := h.ProductService.LookupCode(r.Context(), workspaceID(r), r.URL.Query().Get("code"))
+	find := h.ProductService.LookupCode
+	if r.URL.Query().Get("scan") == "1" {
+		find = h.ProductService.ScanCode
+	}
+	o, found, err := find(r.Context(), workspaceID(r), r.URL.Query().Get("code"))
 	if err != nil {
 		log.Println("❌ LookupCode error:", err)
 		http.Error(w, "Please try again.", http.StatusInternalServerError)
@@ -127,7 +143,7 @@ func (h *ProductsHandler) lookup(w http.ResponseWriter, r *http.Request) {
 			if p, err := h.ProductService.GetProduct(r.Context(), workspaceID(r), o.ProductID); err == nil {
 				for _, pk := range p.Packs {
 					if pk.ID == o.PackID {
-						out["pack"] = pk.Name
+						out["pack"], out["units"] = pk.Name, pk.Units
 					}
 				}
 			}
@@ -235,7 +251,8 @@ func (h *ProductsHandler) detail(w http.ResponseWriter, r *http.Request, id, sta
 		v.Packs = append(v.Packs, row)
 	}
 	v.Stock, v.Reorder = p.StockQuantity, p.ReorderLevel
-	v.LowStock, v.OutOfStock = p.NeedsReorder(), p.StockQuantity <= 0
+	v.LowStock, v.OutOfStock = p.NeedsReorder(), p.OutOfStock()
+	v.NotCounted = p.NotCounted
 	// "Receive a delivery" from the reorder list opens the stock form on
 	// the received reason, so staff only enter the quantity.
 	preselect := ""
@@ -296,6 +313,16 @@ func (h *ProductsHandler) detail(w http.ResponseWriter, r *http.Request, id, sta
 			v.Age = ageView(age)
 			if v.Online != nil && v.Age.MinAge > 0 {
 				v.Online.MinAge = v.Age.MinAge
+			}
+			if v.Online != nil && v.Age.MinAge == 0 && !v.Online.Published {
+				v.Online.Look = string(domain.LooksAgeRestricted(p.Name, p.Category, p.Brand))
+				if v.Online.Look != "" && section == "online" && r.Method == http.MethodPost {
+					// Asked after Save: keep what the owner chose.
+					v.Online.Price = r.PostFormValue("onlinePrice")
+					v.Online.Published = r.PostFormValue("published") == "1"
+					v.Online.AnyAge = r.PostFormValue("anyAge") == "1"
+					v.Online.Pickup, v.Online.Inquiry = r.PostFormValue("pickup") == "1", r.PostFormValue("inquiry") == "1"
+				}
 			}
 		}
 	}
@@ -598,6 +625,19 @@ func (h *ProductsHandler) saveOnline(w http.ResponseWriter, r *http.Request, id 
 		h.detail(w, r, id, http.StatusUnprocessableEntity, nil, "online", "Enter a price above zero to sell this online, or turn off pickup to take quote requests only.")
 		return
 	}
+	// Asked once, when the product first goes online (#1594).
+	if p.Published && r.PostFormValue("anyAge") != "1" {
+		look, err := repository.AgeQuestion(r.Context(), h.Online, ws, id)
+		if err != nil {
+			log.Println("❌ AgeQuestion error:", err)
+			h.detail(w, r, id, http.StatusInternalServerError, nil, "online", "That could not be saved. Please try again.")
+			return
+		}
+		if look != "" {
+			h.detail(w, r, id, http.StatusUnprocessableEntity, nil, "online", "Not online yet. Can customers of any age buy this? If so, tick the box below and save again. If not, set the age limit above.")
+			return
+		}
+	}
 	if err := repository.SaveOnlinePublishing(r.Context(), h.Online, ws, id, p); errors.Is(err, repository.ErrAgeRestrictedOnline) {
 		h.detail(w, r, id, http.StatusUnprocessableEntity, nil, "online", "This product is age-restricted, so it's sold in your store only and can't be shown online.")
 		return
@@ -684,8 +724,14 @@ func (h *ProductsHandler) adjustStock(w http.ResponseWriter, r *http.Request, id
 	}
 	// The stock form's one-time key (named for receiving, which shares it).
 	c := services.StockChange{Reason: r.PostFormValue("reason"), Quantity: q, Note: r.PostFormValue("note"), Key: r.PostFormValue("receiptKey")}
+	// Blank or unreadable means an older form: no version to compare.
+	c.Version, _ = time.Parse(time.RFC3339Nano, r.PostFormValue("version"))
 	_, err = h.ProductService.AdjustStock(r.Context(), workspaceID(r), id, c, actor(r))
+	var moved *repository.ErrStockMoved
 	switch {
+	case errors.As(err, &moved):
+		h.detail(w, r, id, http.StatusConflict, nil, "stock", fmt.Sprintf("This product changed after the page was opened, so nothing was saved. Stock is %d now. Check the shelf, then enter the total again.", moved.Now))
+		return
 	case errors.Is(err, repository.ErrFormKeyUsed):
 		h.detail(w, r, id, http.StatusConflict, nil, "stock", "This form was already used for a different stock change, so nothing new was saved. Check the stock history, then try again.")
 		return

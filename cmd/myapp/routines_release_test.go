@@ -6,6 +6,7 @@ import (
 	"html"
 	"net/http"
 	"net/url"
+	"regexp"
 	"slices"
 	"strings"
 	"sync"
@@ -26,14 +27,17 @@ type picky struct {
 	mu         sync.Mutex
 	sent       []mail.Message
 	fail, hang map[string]bool
+	unsure     map[string]bool // taken by the server, which never said so
 	tries      map[string]int
+	tried      []mail.Message
 	during     func() // runs once, while an email is being sent
 }
 
 func (p *picky) Send(ctx context.Context, m mail.Message) error {
 	p.mu.Lock()
-	fail, hang := p.fail[m.To], p.hang[m.To]
+	fail, hang, unsure := p.fail[m.To], p.hang[m.To], p.unsure[m.To]
 	p.tries[m.To]++
+	p.tried = append(p.tried, m)
 	if p.during != nil {
 		p.during()
 		p.during = nil
@@ -42,6 +46,9 @@ func (p *picky) Send(ctx context.Context, m mail.Message) error {
 	if hang {
 		<-ctx.Done()
 		return ctx.Err()
+	}
+	if unsure {
+		return fmt.Errorf("smtp send: %w", mail.ErrUnconfirmed)
 	}
 	if fail {
 		return fmt.Errorf("refused")
@@ -364,7 +371,7 @@ func TestReloadedEmergencyJoinsTheFirst(t *testing.T) {
 	first := s.report(s.cashier, "fire", "")
 	s.tick()
 	s.now = s.now.Add(5 * time.Minute)
-	if again := s.report(s.cashier, "fire", "Fryer 2 is burning"); again != first {
+	if again := s.report(s.cashier, "fire", "Fryer 2 is burning"); again != first+"?joined=1" {
 		t.Errorf("the same fire led to %s and %s", first, again)
 	}
 	if !strings.Contains(s.get(s.cashier, first), "Fryer 2 is burning") {
@@ -422,5 +429,317 @@ func TestImportRefusesUnevenRows(t *testing.T) {
 	}
 	if s.count(`SELECT count(*) FROM routines`) != 0 {
 		t.Error("an uneven file left routines behind")
+	}
+}
+
+// Back brings the same form, and its token, back for something else.
+func TestSameFormOtherWordsIsAnotherReport(t *testing.T) {
+	s := newStation(t, "e2e_routines_same_form")
+	s.open()
+	s.exec(`INSERT INTO time_entries (staff_id, clock_in) VALUES ($1, $2)`, s.cashierID, s.now.Add(-time.Hour))
+	send := func(event, what string) string {
+		return s.post(s.cashier, "/rounds/report", url.Values{"event": {event}, "what": {what}, "token": {strings.Repeat("k", 32)}}).Header().Get("Location")
+	}
+	floor := send("hazard", "wet floor")
+	s.tick()
+	s.mail.sent = nil
+	knife := send("hazard", "man with a knife outside") // in the same instant, too
+	if knife == floor || strings.Contains(knife, "joined") || !strings.Contains(s.get(s.cashier, knife), "man with a knife outside") {
+		t.Fatalf("the second report led to %s, the first to %s", knife, floor)
+	}
+	s.tick()
+	if len(s.mail.sent) != 2 || !strings.Contains(s.mail.sent[0].Body, knife+"\n") {
+		t.Fatalf("%d emails about the knife, want one for each manager", len(s.mail.sent))
+	}
+	// A double tap on the changed form, and the first form sent once more.
+	s.now = s.now.Add(30 * time.Second)
+	if again := send("hazard", "man with a knife outside"); again != knife+"?joined=1" {
+		t.Errorf("a double tap led to %s", again)
+	}
+	if again := send("hazard", "wet floor"); again != floor+"?joined=1" {
+		t.Errorf("the first form again led to %s", again)
+	}
+	s.tick()
+	if n := s.count(`SELECT count(*) FROM routine_rounds`); n != 2 || len(s.mail.sent) != 2 {
+		t.Errorf("%d reports and %d emails, want 2 and 2", n, len(s.mail.sent))
+	}
+	page := s.get(s.cashier, knife+"?joined=1")
+	if !regexp.MustCompile(`Added to your report from 1:05 PM\. Something else\? <a href="/myday\?new=[0-9a-f]{32}#report">Write what happened</a>\.`).MatchString(page) {
+		t.Error("the page does not say that it joined the earlier report")
+	}
+	if strings.Contains(s.get(s.cashier, knife), "Added to your report") {
+		t.Error("a new report is called an old one")
+	}
+
+	// Broken equipment: one repair for each thing, however often it is sent.
+	pump, cooler := send("equipment_failure", "Pump 4 is dark"), send("equipment_failure", "Cooler is warm")
+	if pump == cooler || send("equipment_failure", "Cooler is warm") != cooler+"?joined=1" || send("equipment_failure", "Pump 4 is dark") != pump+"?joined=1" {
+		t.Error("breakdowns were mixed up")
+	}
+	if n := s.count(`SELECT count(*) FROM tasks WHERE title LIKE 'Repair:%'`); n != 2 {
+		t.Errorf("%d repairs for two breakdowns", n)
+	}
+
+	// Taps at the same moment, on both kinds.
+	for i, ev := range []string{"hazard", "equipment_failure"} {
+		var wg sync.WaitGroup
+		for range 6 {
+			wg.Go(func() { send(ev, "at once") })
+		}
+		wg.Wait()
+		if n := s.count(`SELECT count(*) FROM routine_rounds WHERE report = 'at once'`); n != i+1 {
+			t.Errorf("%s: %d reports after six taps at once, want %d", ev, n, i+1)
+		}
+	}
+	if n := s.count(`SELECT count(*) FROM tasks WHERE title = 'Repair: at once'`); n != 1 {
+		t.Errorf("%d repairs after six taps at once", n)
+	}
+}
+
+func TestHourlyEmailWithAnEmergencySaysCall911(t *testing.T) {
+	s := newStation(t, "e2e_routines_hourly_911")
+	s.open()
+	s.only("chicken-cook", "medical")
+	starts := func() bool {
+		s.t.Helper()
+		if len(s.mail.sent) == 0 || !strings.Contains(s.mail.sent[0].Subject, "attention") {
+			t.Fatalf("no hourly email: %+v", s.mail.sent)
+		}
+		return strings.HasPrefix(s.mail.sent[0].Body, "This is not a call for help. If anyone may be in danger, call 911 first, then the store.\n\n")
+	}
+	s.at("2026-12-23 14:01")
+	s.tick()
+	s.at("2026-12-23 15:01")
+	s.tick()
+	if starts() {
+		t.Error("a late chicken check is no emergency")
+	}
+	s.report(s.cashier, "medical", "")
+	s.tick()
+	s.mail.sent = nil
+	s.at("2026-12-23 16:10")
+	s.tick()
+	if !starts() {
+		t.Errorf("the email starts with %q", s.mail.sent[0].Body[:60])
+	}
+}
+
+// When the mail server never answers, an emergency goes to that person one
+// more time. Every other email that may have arrived is left at one.
+func TestUnansweredEmergencyIsSentOnceMore(t *testing.T) {
+	s := newStation(t, "e2e_routines_unanswered")
+	s.open()
+	s.only("fire", "medical", "gas-smell")
+	p := s.picky()
+	owner := map[string]bool{"owner@example.com": true}
+	got := func() (out []mail.Message) {
+		for _, m := range p.tried {
+			if m.To == "owner@example.com" {
+				out = append(out, m)
+			}
+		}
+		return out
+	}
+	hours := func() { // minute by minute, past every retry
+		for range 50 {
+			s.now = s.now.Add(time.Minute)
+			s.exec(`UPDATE routine_rounds SET alerted_at = $1 WHERE report <> ''`, s.now) // not the hourly email
+			s.tick()
+		}
+	}
+
+	// Unanswered twice: two, and no third.
+	p.unsure = owner
+	s.report(s.owner, "fire", "")
+	s.tick()
+	s.tick()
+	if n := len(got()); n != 1 {
+		t.Fatalf("%d emails before the pause, want 1", n)
+	}
+	s.now = s.now.Add(time.Minute)
+	s.tick()
+	if n := len(got()); n != 2 {
+		t.Fatalf("%d emails after the pause, want 2", n)
+	}
+	hours()
+	list := got()
+	if len(list) != 2 {
+		t.Fatalf("%d emails the server never answered for, want 2", len(list))
+	}
+	const first = "This is not a call for help. If anyone may be in danger, call 911 first, then the store.\n\n"
+	const same = "You may already have this. It is the same report, not a second one.\n\n"
+	a, b := list[0], list[1]
+	if a.Subject != b.Subject || strings.Contains(a.Body, same) || b.Body != first+same+strings.TrimPrefix(a.Body, first) {
+		t.Errorf("the second copy: %q\n%s", b.Subject, b.Body)
+	}
+	if n := p.tries["admin@example.com"]; n != 1 {
+		t.Errorf("%d emails to the manager whose copy was confirmed, want 1", n)
+	}
+
+	// Confirmed: one. The second copy confirmed: two in all.
+	p.unsure, p.tried = nil, nil
+	s.report(s.owner, "medical", "")
+	s.tick()
+	hours()
+	if n := len(got()); n != 1 {
+		t.Errorf("%d emails after a confirmed one, want 1", n)
+	}
+
+	// Refused, then unanswered, then refused, then unanswered again: a
+	// refusal is tried again as ever, an open answer only once.
+	p.tried = nil
+	step := func(refuse, unsure bool) {
+		p.fail, p.unsure = map[string]bool{"owner@example.com": refuse}, map[string]bool{"owner@example.com": unsure}
+		n := len(got())
+		if n == 0 {
+			s.report(s.owner, "gas_smell", "")
+		}
+		for range 6 {
+			if s.tick(); len(got()) > n {
+				return
+			}
+			s.now = s.now.Add(time.Minute)
+		}
+		t.Fatalf("no try number %d", n+1)
+	}
+	step(true, false)
+	step(false, true)
+	step(true, false)
+	step(false, true)
+	hours()
+	if list := got(); len(list) != 4 || strings.Contains(list[1].Body, same) || !strings.Contains(list[2].Body, same) || strings.Count(list[3].Body, same) != 1 {
+		t.Errorf("%d tries, want 4", len(list))
+	}
+
+	// Ordinary email: one.
+	p.fail, p.unsure, p.tried = nil, owner, nil
+	s.exec(`UPDATE routines SET status = 'active', made_until = $1 WHERE key = 'chicken-cook'`, s.now)
+	s.exec(`UPDATE routine_settings SET last_alert_at = NULL`)
+	s.exec(`UPDATE routine_rounds SET alerted_at = $1`, s.now)
+	s.exec(`INSERT INTO routine_rounds (workspace_id, routine_id, occurs_at, due_at, title, category, department, role, priority, steps, proof, approval, basis)
+		SELECT workspace_id, id, $1::timestamptz - interval '7 minutes', $1::timestamptz - interval '1 minute', title, category, department, role, priority, steps, proof, approval, basis FROM routines WHERE key = 'chicken-cook'`, s.now)
+	for range 20 {
+		s.tick()
+		s.now = s.now.Add(time.Minute)
+	}
+	if list := got(); len(list) != 1 || !strings.Contains(list[0].Subject, "attention") {
+		t.Errorf("%d ordinary emails the server never answered for, want 1", len(list))
+	}
+	// Nor is yesterday's summary.
+	p.tried = nil
+	s.at("2026-12-24 07:00")
+	for range 40 {
+		s.tick()
+		s.now = s.now.Add(time.Minute)
+	}
+	n := 0
+	for _, m := range got() {
+		if strings.Contains(m.Subject, "rounds done on") {
+			n++
+		}
+	}
+	if n != 1 {
+		t.Errorf("%d summaries the server never answered for, want 1", n)
+	}
+}
+
+// "Something else? Write what happened" is always another report.
+func TestSomethingElseIsANewReport(t *testing.T) {
+	s := newStation(t, "e2e_routines_something_else")
+	s.open()
+	s.exec(`INSERT INTO time_entries (staff_id, clock_in) VALUES ($1, $2)`, s.cashierID, s.now.Add(-time.Hour))
+	first := s.report(s.cashier, "incident", "")
+	s.tick()
+	s.now = s.now.Add(2 * time.Minute)
+	again := s.report(s.cashier, "incident", "")
+	if again != first+"?joined=1" {
+		t.Fatalf("the second tap led to %s", again)
+	}
+	link := regexp.MustCompile(`href="(/myday\?new=[0-9a-f]{32})#report"`).FindStringSubmatch(s.get(s.cashier, again))
+	if link == nil {
+		t.Fatal("no way to report something else")
+	}
+	// The form as the page shows it: opened, reloaded or reached with Back.
+	form := func(path string) url.Values {
+		t.Helper()
+		page := s.get(s.cashier, path)
+		m := regexp.MustCompile(`(?s)<details class="rd-more" id="report"[^>]*>.*?</details>`).FindString(page)
+		out := url.Values{}
+		for _, f := range regexp.MustCompile(`type="hidden" name="(\w+)" value="([^"]*)"`).FindAllStringSubmatch(m, -1) {
+			out.Set(f[1], f[2])
+		}
+		return out
+	}
+	send := func(f url.Values, event, what string) string {
+		f.Set("event", event)
+		f.Set("what", what)
+		return s.post(s.cashier, "/rounds/report", f).Header().Get("Location")
+	}
+	if !strings.Contains(s.get(s.cashier, link[1]), `id="report" open`) || form("/myday").Get("new") != "" {
+		t.Error("the form is closed after the link, or every form is marked new")
+	}
+
+	s.tick()
+	s.mail.sent = nil
+	const gun = "a second man, with a gun"
+	second := send(form(link[1]), "incident", gun)
+	if second == first || strings.Contains(second, "joined") || strings.Contains(s.get(s.cashier, first), gun) || !strings.Contains(s.get(s.cashier, second), gun) {
+		t.Fatalf("the second man led to %s, the first report is %s", second, first)
+	}
+	s.tick()
+	if len(s.mail.sent) != 2 || !strings.Contains(s.mail.sent[0].Body, second+"\n") {
+		t.Fatalf("%d emails about the second man, want one for each manager", len(s.mail.sent))
+	}
+
+	// A double tap, or Back, which fetches the page again: the same report.
+	s.now = s.now.Add(20 * time.Second)
+	if x := send(form(link[1]), "incident", gun); x != second+"?joined=1" {
+		t.Errorf("a double tap led to %s", x)
+	}
+	s.tick()
+	if n := s.count(`SELECT count(*) FROM routine_rounds`); n != 2 || len(s.mail.sent) != 2 {
+		t.Errorf("%d reports and %d emails after a double tap, want 2 and 2", n, len(s.mail.sent))
+	}
+	// Back and other words, or an earlier report's own words: another one.
+	third := send(form(link[1]), "incident", "they took the till")
+	fourth := send(form(link[1]), "incident", "")
+	if third == second || strings.Contains(third, "joined") || fourth == first || strings.Contains(fourth, "joined") {
+		t.Errorf("after Back: %s and %s joined an earlier report", third, fourth)
+	}
+	// Many taps at once on a new form.
+	other := regexp.MustCompile(`href="(/myday\?new=[0-9a-f]{32})#report"`).FindStringSubmatch(s.get(s.cashier, first+"?joined=1"))
+	f, before := form(other[1]), s.count(`SELECT count(*) FROM routine_rounds`)
+	var wg sync.WaitGroup
+	for range 6 {
+		g := url.Values{"token": f["token"], "new": f["new"]}
+		wg.Go(func() { send(g, "incident", "at once") })
+	}
+	wg.Wait()
+	if n := s.count(`SELECT count(*) FROM routine_rounds`); n != before+1 {
+		t.Errorf("six taps at once made %d reports", n-before)
+	}
+
+	// The mark opens nothing else.
+	marked := func(who domain.Account, event, what, token string) string {
+		return s.post(who, "/rounds/report", url.Values{"event": {event}, "what": {what}, "token": {token}, "new": {"1"}}).Header().Get("Location")
+	}
+	tok := strings.Repeat("e", 32)
+	before = s.count(`SELECT count(*) FROM routine_rounds`)
+	for name, loc := range map[string]string{
+		"no words":         marked(s.cashier, "customer_complaint", "", tok),
+		"too many words":   marked(s.cashier, "incident", strings.Repeat("x", 1001), tok),
+		"no such event":    marked(s.cashier, "party", "x", tok),
+		"no token":         marked(s.cashier, "incident", "x", ""),
+		"another business": marked(s.stranger, "incident", "x", f.Get("token")),
+	} {
+		if !strings.HasPrefix(loc, "/myday?err=") {
+			t.Errorf("%s: %s", name, loc)
+		}
+	}
+	if n := s.count(`SELECT count(*) FROM routine_rounds`); n != before {
+		t.Errorf("the mark let %d reports through", n-before)
+	}
+	if form("/myday?new=%22%3E%3Cb%3E").Get("new") != "" {
+		t.Error("a made-up token was taken into the page")
 	}
 }

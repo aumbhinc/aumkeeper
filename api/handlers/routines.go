@@ -49,7 +49,7 @@ func (h *RoutinesHandler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			h.page(w, r, http.StatusOK, render.RoutinesView{Unavailable: true})
 			return
 		}
-		serviceUnavailable(w)
+		serviceUnavailable(w, r)
 		return
 	}
 	acct, _ := AccountFrom(r.Context())
@@ -546,8 +546,11 @@ func (h *RoutinesHandler) round(w http.ResponseWriter, r *http.Request, acct dom
 		return
 	}
 	now := h.Service.Now(r.Context())
-	v := render.RoundView{Card: roundCard(x, now), Report: x.Report, Emergency: x.Report != "" && slices.Contains(routines.Emergencies, x.Event), Qualified: x.Qualified, Basis: basisLabel(x.Basis), Steps: x.Steps, Approval: x.Approval, Error: problem,
+	v := render.RoundView{Card: roundCard(x, now), Report: x.Report, Emergency: x.Emergency(), Qualified: x.Qualified, Basis: basisLabel(x.Basis), Steps: x.Steps, Approval: x.Approval, Error: problem,
 		Open: h.Service.CanRecord(x), Missed: x.Status == domain.RoundMissed}
+	if x.Report != "" && r.URL.Query().Get("joined") == "1" {
+		v.Joined, v.NewToken = x.OccursAt.In(now.Location()).Format("3:04 PM"), newReportToken()
+	}
 	if v.Open {
 		repairs, err := h.Service.OpenRepairs(r.Context(), x)
 		if err != nil {
@@ -683,13 +686,17 @@ func (h *RoutinesHandler) check(w http.ResponseWriter, r *http.Request, acct dom
 }
 
 func (h *RoutinesHandler) reportEvent(w http.ResponseWriter, r *http.Request, acct domain.Account) {
-	id, err := h.Service.Report(r.Context(), acct, r.PostFormValue("event"), r.PostFormValue("what"), r.PostFormValue("token"))
+	id, joined, err := h.Service.Report(r.Context(), acct, r.PostFormValue("event"), r.PostFormValue("what"), r.PostFormValue("token"), r.PostFormValue("new") == "1")
 	if err != nil {
 		h.toMyDay(w, r, err)
 		return
 	}
 	if id != 0 { // straight to the steps
-		http.Redirect(w, r, "/rounds/"+strconv.Itoa(id), http.StatusSeeOther)
+		to := "/rounds/" + strconv.Itoa(id)
+		if joined {
+			to += "?joined=1"
+		}
+		http.Redirect(w, r, to, http.StatusSeeOther)
 		return
 	}
 	http.Redirect(w, r, "/myday?msg=reported#rounds", http.StatusSeeOther)
@@ -759,10 +766,28 @@ func attachRounds(r *http.Request, s *services.RoutineService, acct domain.Accou
 		}
 		v.Events = append(v.Events, render.Option{Value: e, Label: capital(eventName(e))})
 	}
-	b := make([]byte, 16)
-	if _, err := rand.Read(b); err == nil {
-		v.ReportToken = hex.EncodeToString(b)
+	// The link "Something else?" brings its own token, so the form is the
+	// same one after a reload or Back, when this page is fetched again.
+	if t := r.URL.Query().Get("new"); isReportToken(t) {
+		v.ReportToken, v.ReportNew = t, true
+	} else {
+		v.ReportToken = newReportToken()
 	}
+}
+
+// newReportToken marks one form, so sending it twice makes one report. It is
+// "" when there is no randomness to be had, and then the form is refused.
+func newReportToken() string {
+	b := make([]byte, 16)
+	if _, err := rand.Read(b); err != nil {
+		return ""
+	}
+	return hex.EncodeToString(b)
+}
+
+func isReportToken(t string) bool {
+	b, err := hex.DecodeString(t)
+	return err == nil && len(b) == 16
 }
 
 // crewJobs are the jobs the workload page asks about, and their fields.

@@ -1236,19 +1236,21 @@ var Emergencies = []string{"fire", "gas_smell", "medical", "incident", "fuel_spi
 
 // Report starts the routines for something that just happened. A broken
 // piece of equipment also opens its repair at once, so it waits for nobody.
-func (s *RoutineService) Report(ctx context.Context, acct domain.Account, event, what, token string) (int, error) {
+// joined says that this only repeated a report they made minutes ago.
+// fresh says that they mean another one, so it never joins an earlier report.
+func (s *RoutineService) Report(ctx context.Context, acct domain.Account, event, what, token string, fresh bool) (id int, joined bool, err error) {
 	if acct.Workspace == nil {
-		return 0, ErrNoWorkspace
+		return 0, false, ErrNoWorkspace
 	}
 	what = tidy(what)
 	if what == "" && slices.Contains(Emergencies, event) {
 		what = repository.OneTap // steps first, typing later
 	}
 	if what == "" || utf8.RuneCountInString(what) > 1000 {
-		return 0, ErrReportText
+		return 0, false, ErrReportText
 	}
 	if !slices.Contains(routines.Events, event) || len(token) < 16 || len(token) > 64 {
-		return 0, ErrInvalidInput
+		return 0, false, ErrInvalidInput
 	}
 	var fix *repository.Finish
 	if event == "equipment_failure" {
@@ -1258,18 +1260,16 @@ func (s *RoutineService) Report(ctx context.Context, acct domain.Account, event,
 	}
 	staffID, err := s.tasks.MyStaffID(ctx, acct)
 	if err != nil {
-		return 0, err
+		return 0, false, err
 	}
-	ids, err := s.repo.Report(ctx, acct.Workspace.ID, acct.User.ID, staffID, event, what, token, s.now(), fix)
+	ids, joined, err := s.repo.Report(ctx, acct.Workspace.ID, acct.User.ID, staffID, event, what, token, fresh, s.now(), fix)
 	switch {
-	case errors.Is(err, repository.ErrAlreadyDone):
-		return ids[0], nil // the same tap twice leads to the same steps
 	case errors.Is(err, repository.ErrNotFound):
-		return 0, ErrNoEventRoutine
+		return 0, false, ErrNoEventRoutine
 	case err != nil:
-		return 0, err
+		return 0, false, err
 	}
-	return ids[0], nil
+	return ids[0], joined, nil
 }
 
 // Check approves a submitted round, or sends it back saying what to fix.

@@ -205,6 +205,9 @@ func shopifyTable(h *vendorHeader, records [][]string) importTable {
 		t.addRow(line, row)
 	}
 	t.ignored = h.ignored()
+	if stock < 0 {
+		t.notes = append(t.notes, "This file has no stock figures, so every product starts at 0. Shopify leaves them out for a store with several locations.")
+	}
 	if imageRows == 1 {
 		t.notes = append(t.notes, "1 row that only adds a product image was left out. Images are not imported.")
 	} else if imageRows > 1 {
@@ -312,6 +315,15 @@ func squareTable(h *vendorHeader, records [][]string) importTable {
 			locations = append(locations, loc)
 		}
 	}
+	// One "Price <location>" column per location, for items that have another
+	// price there.
+	var priceCols []int
+	for i, name := range h.names {
+		if strings.HasPrefix(strings.ToLower(name), "price ") {
+			priceCols = append(priceCols, i)
+		}
+	}
+	otherPrice := 0
 	t := newVendorTable(SourceSquare)
 
 	// An item has one row per variation, each with the item's name.
@@ -335,6 +347,19 @@ func squareTable(h *vendorHeader, records [][]string) importTable {
 			cat = strings.TrimSpace(cat)
 		}
 		p := cell(price)
+		prices, only := map[string]bool{}, ""
+		for _, c := range priceCols {
+			if v := cell(c); v != "" {
+				prices[bareAmount(v)] = true
+				only = v
+			}
+		}
+		if p == "" && len(prices) == 1 {
+			p = only
+		}
+		if len(prices) > 1 || len(prices) == 1 && !prices[bareAmount(p)] {
+			otherPrice++
+		}
 		if strings.EqualFold(p, "Variable") {
 			p = "" // priced at the till; left at zero, as a blank price is
 		}
@@ -357,6 +382,9 @@ func squareTable(h *vendorHeader, records [][]string) importTable {
 		t.addRow(n+2, row)
 	}
 	t.ignored = h.ignored()
+	if otherPrice > 0 {
+		t.notes = append(t.notes, fmt.Sprintf("%d %s a different price at one of your locations. Only the main Price is used.", otherPrice, plural(otherPrice, "item has", "items have")))
+	}
 	switch len(locations) {
 	case 0:
 	case 1:
@@ -381,6 +409,12 @@ func squareStock(rec []string, cols []int) string {
 		v := vendorCell(rec, c)
 		if v == "" {
 			continue
+		}
+		if dotGrouped.MatchString(v) {
+			if len(cols) == 1 {
+				return v
+			}
+			return v + " (unclear)" // can't be added up
 		}
 		n, ok := wholeQuantity(v)
 		if !ok {
@@ -407,6 +441,9 @@ func squareStock(rec []string, cols []int) string {
 
 // vendorStock turns "12.00" into "12"; anything else is passed on.
 func vendorStock(v string) string {
+	if dotGrouped.MatchString(v) {
+		return v // 1 or 1000: decided later over the whole file, or refused
+	}
 	if n, ok := wholeQuantity(v); ok {
 		return strconv.Itoa(n)
 	}
@@ -418,7 +455,7 @@ func vendorStock(v string) string {
 // add up numbers large enough to overflow (#1285); the caller passes the
 // original text on and the row shows the usual opening stock error.
 func wholeQuantity(v string) (int, bool) {
-	v = strings.ReplaceAll(strings.TrimSpace(v), ",", "")
+	v = ungroup(strings.TrimSpace(v))
 	if n, err := strconv.Atoi(v); err == nil {
 		if n > MaxImportStock || n < -MaxImportStock {
 			return 0, false
@@ -426,7 +463,7 @@ func wholeQuantity(v string) (int, bool) {
 		return n, true
 	}
 	f, err := strconv.ParseFloat(v, 64)
-	if err != nil || f != math.Trunc(f) || math.Abs(f) > MaxImportStock {
+	if err != nil || strings.ContainsAny(v, "eExX") || f != math.Trunc(f) || math.Abs(f) > MaxImportStock {
 		return 0, false
 	}
 	return int(f), true

@@ -495,3 +495,22 @@ func TestEmergenciesAreReal(t *testing.T) {
 		}
 	}
 }
+
+// The kitchen may close just as the clerk who is alone takes over.
+func TestHandoverSaysTheFryersAreOff(t *testing.T) {
+	setup := func(has ...string) []string {
+		p, err := ForSite("gas-station-kitchen-24h", Site{Has: append(has, NightOne)})
+		if err != nil {
+			t.Fatal(err)
+		}
+		return find(t, p.Routines, "night-setup").Steps
+	}
+	for _, has := range []string{"kitchen", "fryer"} {
+		if s := setup(has); !slices.Contains(s, "Fryers and gas are off, or a cook stays") || s[0] != "Nobody leaves until the night clerk is here and ready" {
+			t.Errorf("%s: %q", has, s)
+		}
+	}
+	if s := setup("fuel"); slices.Contains(s, KitchenOff) {
+		t.Error("a store that does not cook hears about fryers")
+	}
+}

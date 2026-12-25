@@ -1,6 +1,7 @@
 package render
 
 import (
+	"aumkeeper/internal/currency"
 	"aumkeeper/internal/domain"
 	"bytes"
 	"fmt"
@@ -27,7 +28,16 @@ type FormData struct {
 	PaymentFrequency string
 	Comments         string
 	Status           string
+	// Version is when the staff member was last saved, as the form was
+	// opened, so a stale save is refused (#1545). Empty when adding.
+	Version string
+	// Typed is what a refused stale save had that differs from the latest
+	// version shown in the form.
+	Typed []TypedValue
 }
+
+// TypedValue is one form field's label and value.
+type TypedValue struct{ Label, Value string }
 
 // StaffFormView is the add / edit staff page's extra state.
 type StaffFormView struct {
@@ -100,6 +110,8 @@ type RenderData struct {
 	StaffBulk StaffBulkView
 	// ImportProducts is the spreadsheet product import (/products/import).
 	ImportProducts ImportProductsView
+	// ImportFile is one uploaded product file (/products/import/{id}).
+	ImportFile ImportFileView
 	// Margin is the free profit margin calculator.
 	Margin *MarginView
 	// PlanProfit is the free plan profitability calculator (#625).
@@ -132,6 +144,8 @@ type RenderData struct {
 	CashDrawer CashDrawerView
 	// CashOpening is the opening cash adjustment page (#831).
 	CashOpening CashOpeningView
+	// TrialBalance is the trial balance page (#585).
+	TrialBalance TrialBalanceView
 	// OrderFind is the order lookup (/orders/find); OrderTimeline is one
 	// order's history (/orders/{id}/timeline).
 	OrderFind     OrderFindView
@@ -236,6 +250,8 @@ type RenderData struct {
 	Invoices InvoicesView
 	// Executive is the view model for the executive report.
 	Executive ExecutiveView
+	// ProductReport is the view model for the products report.
+	ProductReport ProductReportView
 	// Ledger is the view model for the ledger page.
 	Ledger LedgerView
 	// Payroll is the view model for the payroll page.
@@ -416,6 +432,7 @@ type ExecutiveView struct {
 	TopProducts  []RankRow
 	TopCustomers []RankRow
 	LowStock     []LowStockRow
+	NotCounted   int // active products not counted yet, so not judged
 
 	// Targets are the owner's targets against their actuals (#465).
 	Targets []TargetRow
@@ -447,6 +464,43 @@ type ReportPreset struct {
 	Label  string
 	URL    string
 	Active bool
+}
+
+// ProductReportView is everything the products report renders (#1653).
+type ProductReportView struct {
+	Unavailable bool
+	Error       string
+	From, To    string // yyyy-mm-dd
+	Label       string // e.g. "Dec 1, 2026 – Dec 6, 2026"
+	Sort        string
+	Channel     string // "" for counter and online together
+	Presets     []ReportPreset
+	Sorts       []ReportPreset
+	Channels    []ReportPreset
+	CSVURL      string
+
+	Rows             []ProductReportRow // this page only
+	Total            ProductReportRow   // the whole range
+	Count            int                // products in the whole range
+	Page, Pages      int
+	PrevURL, NextURL string
+
+	MissingProducts int
+	MissingSales    int
+	MissingAmount   float64
+}
+
+// ProductReportRow is one product, or the totals. Cost, Profit and Margin
+// mean nothing unless CostKnown (and HasMargin).
+type ProductReportRow struct {
+	Name, SKU, URL string
+	Units          int
+	Sales          float64
+	Cost           float64
+	Profit         float64
+	Margin         int
+	CostKnown      bool
+	HasMargin      bool
 }
 
 // DayBar is one day in the sales chart; Pct is its height (0-100).
@@ -930,6 +984,10 @@ type OrdersView struct {
 	Error  string
 	// Counts by status, for the list's filters.
 	Open, Fulfilled, Cancelled int
+	// Older is where the next page of older orders starts (?before=), or 0
+	// for none. OlderPage is set on every page but the newest.
+	Older     int
+	OlderPage bool
 
 	// Add order form.
 	Form      OrderForm
@@ -1142,6 +1200,7 @@ type ProductFormData struct {
 	StockQuantity                                             string
 	ReorderLevel                                              string
 	Status                                                    string
+	RequestKey                                                string // the add form's one-time key
 }
 
 // ProductRow is the view model for one catalog entry.
@@ -1167,6 +1226,8 @@ type ProductRow struct {
 	HasMargin bool
 	// OutOfStock is set at zero stock (LowStock is set too when tracked).
 	OutOfStock bool
+	// NotCounted is set when nobody has counted it yet: the stock is unknown.
+	NotCounted bool
 	// MinAge is the product's age restriction, 0 when none (#1166).
 	MinAge int
 	// StockPercent fills the stock meter: 100 at three times the reorder
@@ -1214,6 +1275,9 @@ type CustomersView struct {
 	HasOrders bool
 	// States lists the choices for the state field.
 	States []string
+	// Local is how addresses and phone numbers read in the business's
+	// country (#1341).
+	Local currency.Local
 }
 
 // CustomerRow is one customer in the list and detail panel.
@@ -1308,6 +1372,12 @@ type CustomerForm struct {
 	// admins, who choose it.
 	PriceLevel  string
 	CanSetLevel bool
+	// Version is when the customer was last saved, as the form was opened,
+	// so a stale save is refused (#1545). Empty when adding.
+	Version string
+	// Typed is what a refused stale save had that differs from the latest
+	// version shown in the form.
+	Typed []TypedValue
 }
 
 // TeamView is everything the team and invitation pages render.
@@ -1441,6 +1511,22 @@ type AuthView struct {
 	TeamSizes  []string
 	States     []string
 	TimeZones  []TimeZoneChoice
+	// Countries is empty while only the default one is offered: then
+	// nothing about countries is shown.
+	Countries []CountryChoice
+}
+
+// CountryChoice is one country an owner can choose, at setup or on the
+// Data page (#1341).
+type CountryChoice struct {
+	Code, Name string
+	// Money is the currency that comes with it: "Nepalese rupee (Rs)".
+	Money string
+	// Zones holds the names a device there may give its time zone, the one
+	// to save first, separated by spaces. Empty when it has several zones.
+	Zones      string
+	RegionName string
+	Regions    []string
 }
 
 // TimeZoneChoice is one option of the setup form's time zone select.
@@ -1457,6 +1543,7 @@ type WorkspaceForm struct {
 	State        string
 	SalesTaxRate string // optional, percent as typed; blank means not set yet
 	TimeZone     string // optional IANA name; blank keeps the deployment default
+	Country      string // ISO code; blank means the default country (#1341)
 	// Quick is the one-question setup (#1204): only the business name is
 	// asked, and the owner's name may stay blank.
 	Quick bool
@@ -1782,7 +1869,9 @@ type ProductsSummary struct {
 	LowStock, OutOfStock    int
 	// NoReorderLevel counts active products with no reorder level set;
 	// they can run out without ever appearing in the restock list.
-	NoReorderLevel         int
+	NoReorderLevel int
+	// Uncounted counts active products nobody has counted yet.
+	Uncounted              int
 	CostValue, RetailValue float64 // stock on hand at cost / at price
 	Categories             []string
 	// LowNames lists a few low-stock products for the alert.
@@ -1895,6 +1984,7 @@ type ProductDetailView struct {
 	Reorder    int
 	LowStock   bool
 	OutOfStock bool
+	NotCounted bool // nobody has counted it yet; Stock is 0 but unknown
 	Reasons    []Choice
 	// ReceiptKey is the receive form's one-time key; ReceivePacks are the
 	// pack sizes a delivery can be counted in. Receipt explains the
@@ -1952,7 +2042,11 @@ type ProductAgeView struct {
 type ProductOnlineView struct {
 	// MinAge is set when the product is age-restricted: it can't be put
 	// online (#1164), so the section says so instead of offering it.
-	MinAge            int
+	MinAge int
+	// Look is what an unmarked product that isn't online looks like when it
+	// may need an age limit ("alcohol"), so the section asks (#1594).
+	Look              string
+	AnyAge            bool // the owner just said customers of any age can buy it
 	Published, Pickup bool
 	Inquiry           bool // customers can ask for a quote (#1192 WP06)
 	Price             string
@@ -2056,6 +2150,8 @@ type MyDayView struct {
 	Rounds      []RoundCard
 	Events      []Option
 	ReportToken string
+	// ReportNew marks the next report as another one than the earlier ones.
+	ReportNew bool
 	// Emergencies are the events reported with one tap.
 	Emergencies []Option
 	// NextTask is the one task to do first: sent-back work, then the

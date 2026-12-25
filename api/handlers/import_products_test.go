@@ -161,6 +161,34 @@ func importServe(h http.Handler, req *http.Request, ws int) *httptest.ResponseRe
 	return rec
 }
 
+// importResult follows a commit's redirect to its result page (#1356).
+func importResult(t *testing.T, h http.Handler, rec *httptest.ResponseRecorder, ws int) string {
+	t.Helper()
+	to := rec.Header().Get("Location")
+	if rec.Code != http.StatusSeeOther || !strings.HasPrefix(to, "/products/import?added=") {
+		t.Fatalf("commit: status %d to %q %s", rec.Code, to, rec.Body.String())
+	}
+	page := importServe(h, httptest.NewRequest(http.MethodGet, to, nil), ws)
+	if page.Code != http.StatusOK {
+		t.Fatalf("result page: status %d", page.Code)
+	}
+	return page.Body.String()
+}
+
+// The result page shows only counts that an import could produce.
+func TestImportResultIgnoresOddCounts(t *testing.T) {
+	h := NewImportProductsHandler(featureRenderer(t), nil)
+	for query, done := range map[string]bool{
+		"added=3&skipped=1&failed=0": true, "added=3": false, "added=-1&skipped=0&failed=0": false,
+		"added=501&skipped=0&failed=0": false, "added=x&skipped=0&failed=0": false,
+	} {
+		body := importServe(h, httptest.NewRequest(http.MethodGet, "/products/import?"+query, nil), 1).Body.String()
+		if strings.Contains(body, "Import finished") != done || strings.Contains(body, `type="file"`) == done {
+			t.Errorf("%s: result shown = %t, want %t", query, !done, done)
+		}
+	}
+}
+
 // Uploading a vendor export file previews it, and adding it twice adds
 // nothing the second time, in one workspace only (#1104).
 func TestImportVendorExportFilesTwice(t *testing.T) {
@@ -221,11 +249,7 @@ func TestImportVendorExportFilesTwice(t *testing.T) {
 			commit := func() string {
 				req := httptest.NewRequest(http.MethodPost, "/products/import/commit", strings.NewReader(url.Values{"csv": {string(data)}}.Encode()))
 				req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
-				rec := importServe(h, req, ws)
-				if rec.Code != http.StatusOK {
-					t.Fatalf("commit: status %d %s", rec.Code, rec.Body.String())
-				}
-				return rec.Body.String()
+				return importResult(t, h, importServe(h, req, ws), ws)
 			}
 			if body := commit(); !strings.Contains(body, fmt.Sprintf("%d added", c.added)) {
 				t.Fatalf("first commit: %s", importMain(t, body))
@@ -318,9 +342,8 @@ func TestImportCommitTakesALargeFileAsMultipart(t *testing.T) {
 	mw.Close()
 	req := httptest.NewRequest(http.MethodPost, "/products/import/commit", &body)
 	req.Header.Set("Content-Type", mw.FormDataContentType())
-	rec := importServe(h, req, ws)
-	if rec.Code != http.StatusOK || !strings.Contains(rec.Body.String(), "450 added") {
-		t.Fatalf("commit: status %d %s", rec.Code, importMain(t, rec.Body.String()))
+	if body := importResult(t, h, importServe(h, req, ws), ws); !strings.Contains(body, "450 added") {
+		t.Fatalf("commit: %s", importMain(t, body))
 	}
 	var n int
 	if err := pool.QueryRow(ctx, `SELECT count(*) FROM products WHERE workspace_id = $1`, ws).Scan(&n); err != nil || n != 450 {

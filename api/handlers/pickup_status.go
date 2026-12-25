@@ -7,11 +7,13 @@ import (
 	"log"
 	"net/http"
 	"net/url"
+	"os"
 	"strings"
 	"time"
 
 	"aumkeeper/internal/domain"
 	"aumkeeper/internal/mail"
+	"aumkeeper/internal/pickupexpiry"
 	"aumkeeper/internal/repository"
 
 	"github.com/jackc/pgx/v5"
@@ -46,6 +48,8 @@ type pickupStatusView struct {
 	// Delayed is true when the store's own estimate has passed and the order
 	// is still not ready.
 	Delayed bool
+	// PickupTime is what the customer booked, while the order is open (#531).
+	PickupTime string
 }
 
 type pickupRecoverView struct {
@@ -99,6 +103,10 @@ func NewPickupStatusHandler(db repository.CommerceDB, loc *time.Location) http.H
 }
 
 func pickupStatusFor(store repository.Storefront, s repository.PickupStatus, token string, loc *time.Location, now time.Time) pickupStatusView {
+	// The store's own time zone, as at checkout; loc is for a store with none.
+	if store.TimeZone != "" {
+		loc = repository.StoreLocation(store)
+	}
 	when := func(t time.Time) string { return t.In(loc).Format("Mon, Jan 2 at 3:04 PM MST") }
 	v := pickupStatusView{
 		Store: store, Code: domain.Order{Number: s.Number}.Code(), Stage: s.Stage,
@@ -166,7 +174,15 @@ func pickupStatusFor(store repository.Storefront, s repository.PickupStatus, tok
 		v.Message = store.DisplayName + " is taking longer than expected to get your order ready. It was due about " + estimate + "."
 		v.Next = "Wait for the store to mark it ready before you go, or contact the store. " + pay
 	}
+	// A deadline from the store's own rules (#1556) is kept as it is.
+	if by := s.Times.AcceptBy; by != nil && s.Stage == "new" && pickupexpiry.Enabled(os.Getenv) && !strings.Contains(v.Next, "accepted it by") {
+		v.Next += " If the store hasn't accepted it by " + when(*by) + ", it is cancelled and you pay nothing."
+	}
 	if !v.Terminal {
+		v.PickupTime = pickupTimeLabel(s.Times.Slot, loc)
+		if s.Times.Slot != nil {
+			v.PickupTime += " (store time)"
+		}
 		v.Refresh = pickupStatusRefresh
 	}
 	return v
