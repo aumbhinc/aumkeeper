@@ -12,6 +12,7 @@ var moneyTables = map[string]bool{
 	"order_items": true, "orders": true, "parked_sales": true, "payroll_lines": true,
 	"payroll_runs": true, "pickup_orders": true, "pickup_steps": true, "price_tiers": true,
 	"pricing_checks": true, "product_packs": true, "products": true, "purchase_order_items": true,
+	"register_report_sales": true, "register_reports": true,
 	"returned_payments": true, "sale_reversal_items": true, "sale_reversal_tenders": true, "sale_reversals": true,
 	"staff": true, "stock_receipts": true, "supplier_bills": true,
 	"workspace_target_changes": true, "workspace_targets": true,

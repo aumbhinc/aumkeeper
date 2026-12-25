@@ -18,6 +18,7 @@ import (
 	"aumkeeper/internal/domain"
 	"aumkeeper/internal/posreport"
 	"aumkeeper/internal/render"
+	"aumkeeper/internal/repository"
 	"aumkeeper/internal/services"
 	"aumkeeper/internal/sheetimport"
 )
@@ -34,26 +35,43 @@ const (
 // RegisterReportHandler reads the sales report of another company's register
 // and shows what it means (#1677):
 //
-//	GET  /register-report             the upload form
-//	POST /register-report             the result, on the same response
-//	GET  /register-report/sample.csv  a report with made-up products
+//	GET  /register-report                   the upload form
+//	POST /register-report                   the result, on the same response
+//	GET  /register-report/sample.csv        a report with made-up products
+//	POST /register-report/keep              keeps a report the owner has seen
+//	GET  /register-report/kept              the kept reports
+//	GET  /register-report/kept/{id}         one of them
+//	POST /register-report/kept/{id}/remove  undoes keeping it
+//	GET  /register-report/summary           what the kept reports say of 7 or 30 days
 //
-// Owners and admins only: it shows costs and profit. Nothing is saved: not
-// the file, not its rows, and nothing of either goes to the log. When the
-// columns must be chosen by hand the owner picks the file again, so that
-// the page never carries it either.
+// Owners and admins only: it shows costs and profit. Reading a file saves
+// nothing: not the file, not its rows, and nothing of either goes to the
+// log. When the columns must be chosen by hand, or the report is to be kept,
+// the owner picks the file again, so that the page never carries it either.
 type RegisterReportHandler struct {
 	Renderer *render.Renderer
 	Products *services.ProductService // nil when no database is configured
 	Ledger   *services.LedgerService
 	Location *time.Location
 
-	// read is posreport.Read; tests replace it.
+	// Kept stores reports and Reports has AumKeeper's own sales. Without
+	// them the page only reads.
+	Kept    *repository.PosImports
+	Reports *services.ReportService
+
+	// read is posreport.Read; tests replace it, and now.
 	read func([]byte, posreport.Options) (posreport.Report, error)
+	now  func() time.Time
 }
 
 func NewRegisterReportHandler(r *render.Renderer, products *services.ProductService, ledger *services.LedgerService, loc *time.Location) *RegisterReportHandler {
-	return &RegisterReportHandler{Renderer: r, Products: products, Ledger: ledger, Location: loc, read: posreport.Read}
+	return &RegisterReportHandler{Renderer: r, Products: products, Ledger: ledger, Location: loc, read: posreport.Read, now: time.Now}
+}
+
+// WithKeeping lets owners keep reports.
+func (h *RegisterReportHandler) WithKeeping(kept *repository.PosImports, reports *services.ReportService) *RegisterReportHandler {
+	h.Kept, h.Reports = kept, reports
+	return h
 }
 
 // registerSampleCSV is a week from a made-up shop. The third product loses
@@ -83,7 +101,8 @@ func (h *RegisterReportHandler) ServeHTTP(w http.ResponseWriter, r *http.Request
 	case r.URL.Path == registerReportPath && read:
 		h.show(w, r, http.StatusOK, render.RegisterReportView{Unavailable: h.Products == nil})
 	case r.URL.Path == registerReportPath && r.Method == http.MethodPost:
-		h.analyze(w, r)
+		h.analyze(w, r, false)
+	case h.Kept != nil && strings.HasPrefix(r.URL.Path, registerReportPath+"/") && h.kept(w, r, read):
 	case r.URL.Path != registerReportPath && read:
 		http.NotFound(w, r)
 	default:
@@ -94,13 +113,16 @@ func (h *RegisterReportHandler) ServeHTTP(w http.ResponseWriter, r *http.Request
 
 func (h *RegisterReportHandler) show(w http.ResponseWriter, r *http.Request, status int, v render.RegisterReportView) {
 	v.MaxSize = fmt.Sprintf("%d MB", MaxRegisterReportBytes>>20)
+	v.CanKeep = h.Kept != nil
 	h.Renderer.RenderStatus(w, status, "register_report", &render.RenderData{
 		Title: "Register report", Description: "What another register's sales report means",
 		Page: "executive", Account: accountFor(r), RegisterReport: v,
 	})
 }
 
-func (h *RegisterReportHandler) analyze(w http.ResponseWriter, r *http.Request) {
+// analyze shows what an uploaded report means. With keep it also saves it,
+// when it is the report the owner was shown.
+func (h *RegisterReportHandler) analyze(w http.ResponseWriter, r *http.Request, keep bool) {
 	if h.Products == nil || h.Ledger == nil {
 		h.show(w, r, http.StatusServiceUnavailable, render.RegisterReportView{Unavailable: true})
 		return
@@ -125,7 +147,7 @@ func (h *RegisterReportHandler) analyze(w http.ResponseWriter, r *http.Request) 
 		return
 	}
 	view := render.RegisterReportView{Dates: r.PostFormValue("dates"), Sheet: strings.TrimSpace(r.PostFormValue("sheet"))}
-	f, _, err := r.FormFile("file")
+	f, head, err := r.FormFile("file")
 	if err != nil {
 		view.Problem = "Choose a file to read."
 		h.show(w, r, http.StatusBadRequest, view)
@@ -167,21 +189,40 @@ func (h *RegisterReportHandler) analyze(w http.ResponseWriter, r *http.Request) 
 		return
 	}
 
-	in := posreport.Input{Report: report}
-	if in.Items, err = h.items(r.Context(), workspaceID(r), cur.Decimals); err != nil {
-		log.Println("❌ Register report, products:", err)
+	result, err := h.workOut(r.Context(), workspaceID(r), report, cur)
+	if err != nil {
 		view.Problem = "Your products could not be read right now, so nothing was worked out. Please try again."
 		h.show(w, r, http.StatusInternalServerError, view)
 		return
 	}
+	view.Result = registerResult(result, report, cur)
+	status := http.StatusOK
+	if h.Kept != nil && !view.Result.Empty {
+		var id int64
+		if view.Keep, id, status = h.keep(r, report, head.Filename, cur, keep); id > 0 {
+			http.Redirect(w, r, fmt.Sprintf("%s/%d?done=kept", registerKeptPath, id), http.StatusSeeOther)
+			return
+		}
+	}
+	h.show(w, r, status, view)
+}
+
+// workOut compares a report with the business's catalog and expenses as they
+// are now.
+func (h *RegisterReportHandler) workOut(ctx context.Context, ws int, report posreport.Report, cur currency.Currency) (posreport.Result, error) {
+	in := posreport.Input{Report: report}
+	var err error
+	if in.Items, err = h.items(ctx, ws, cur.Decimals); err != nil {
+		log.Println("❌ Register report, products:", err)
+		return posreport.Result{}, err
+	}
 	if !report.From.IsZero() && !report.To.Before(report.From) {
-		in.Expenses, err = h.expenses(r.Context(), workspaceID(r), report.From, report.To, cur.Decimals)
+		in.Expenses, err = h.expenses(ctx, ws, report.From, report.To, cur.Decimals)
 		if err != nil && !errors.Is(err, services.ErrReportRange) {
 			log.Println("❌ Register report, expenses:", err)
 		}
 	}
-	view.Result = registerResult(posreport.Analyze(in), report, cur)
-	h.show(w, r, http.StatusOK, view)
+	return posreport.Analyze(in), nil
 }
 
 // items is the business's catalog as the analysis needs it. As everywhere in
@@ -416,17 +457,19 @@ func registerProductURL(p posreport.Product, anchor string) string {
 	return "/products/" + strconv.Itoa(p.ItemID) + anchor
 }
 
-func registerResult(a posreport.Result, rep posreport.Report, cur currency.Currency) *render.RegisterResult {
+func newRegisterWords(cur currency.Currency) registerWords {
 	t := registerWords{cur: cur, scale: 1}
 	for i := cur.Decimals; i < 2; i++ {
 		t.scale *= 10
 	}
+	return t
+}
+
+func registerResult(a posreport.Result, rep posreport.Report, cur currency.Currency) *render.RegisterResult {
+	t := newRegisterWords(cur)
 	v := &render.RegisterResult{Empty: a.Rows == 0, Period: "The file doesn't say which days it covers"}
 	if !a.From.IsZero() {
-		v.Period = a.From.Format("Jan 2, 2006")
-		if !a.To.IsZero() && a.To.Format(time.DateOnly) != a.From.Format(time.DateOnly) {
-			v.Period += " – " + a.To.Format("Jan 2, 2006")
-		}
+		v.Period = registerPeriod(a.From, a.To)
 		if !a.PeriodKnown {
 			v.Period += ", with days missing"
 		}
@@ -587,7 +630,7 @@ func (t registerWords) suggestion(s posreport.Suggestion) render.RegisterSuggest
 		out.LinkText = open()
 	case posreport.ActCost:
 		out.Title = "Add the cost of " + many
-		out.Why = "Without a cost, nobody can say whether these sales made money. Add what you pay, then read the report again."
+		out.Why = "Without a cost, nobody can say whether these sales made money. Add what you pay, then look at these figures again."
 		out.LinkText = "Add a cost"
 	case posreport.ActAdd:
 		out.Title = "Add " + many + " to AumKeeper"

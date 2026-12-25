@@ -1,0 +1,78 @@
+{{ define "register_kept" }}
+<!DOCTYPE html>
+<html lang="en" class="dark-ready">
+<head>
+<meta charset="UTF-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
+<title>{{ .Title }} · AumKeeper</title>
+{{ template "report_page_styles" }}
+{{ template "register_styles" }}
+{{ template "app_meta" . }}
+</head>
+<body>
+{{ template "app_nav" (dict "Active" "reports" "Account" $.Account) }}
+{{ $v := .RegisterKept }}
+
+<header class="nav" id="nav">
+  <a class="nav-back" href="{{ if $v.Report }}/register-report/kept{{ else }}/executive{{ end }}">{{ icon "back" }}{{ if $v.Report }}Kept reports{{ else }}Reports{{ end }}</a>
+  <div class="nav-title" aria-hidden="true">{{ $v.Title }}</div>
+  <span></span>
+</header>
+
+<main class="page">
+  <div class="head">
+    <div>
+      <h1 id="title">{{ $v.Title }}</h1>
+      {{ with $v.Subtitle }}<div class="subtitle">{{ . }}</div>{{ end }}
+    </div>
+    <div class="head-actions no-print"><a class="btn" href="/executive">Business summary</a></div>
+  </div>
+  {{ template "register_nav" $v.Active }}
+
+  {{ with $v.Message }}<div class="banner" role="status">{{ . }}</div>{{ end }}
+
+{{ if $v.Unavailable }}
+  <div class="card"><div class="empty">Kept register reports are unavailable right now. Go back to <a href="/executive">Reports</a>.</div></div>
+{{ else }}
+
+  {{ with $v.List }}
+  <div class="card" id="kept">
+    {{ if .Rows }}
+    <ul class="list plain">{{ range .Rows }}{{ template "register_row" . }}{{ end }}</ul>
+    {{ else }}<div class="empty">There are no kept reports here. <a href="/register-report">Read a report</a> from your register, look at what it means, then keep it.</div>{{ end }}
+  </div>
+  {{ with .Next }}<p><a class="btn" href="{{ . }}">Older reports</a></p>{{ end }}
+  {{ end }}
+
+  {{ with $v.Summary }}
+  {{ if .Empty }}
+  <div class="card"><div class="empty">{{ .Empty }} <a href="/register-report">Read a report</a> from your register, then keep it. This page then shows your last 7 and 30 days.</div></div>
+  {{ else }}
+  <div class="saved">These figures are from the register reports you kept, up to yesterday. They are not in your books, stock or orders.</div>
+  {{ template "register_result" .Result }}
+  {{ end }}
+  {{ end }}
+
+  {{ with $v.Report }}
+  <div class="saved" id="counts">{{ .Counts }} It is your register's record, and not in your books, stock or orders.</div>
+  {{ template "register_result" .Result }}
+  <section id="about" aria-labelledby="h-about">
+    <div class="sec"><div><h2 id="h-about">About this report</h2></div></div>
+    <div class="card pad">{{ range .Facts }}<p>{{ . }}</p>{{ end }}</div>
+  </section>
+  <section id="remove" class="no-print" aria-labelledby="h-remove">
+    <div class="sec"><div><h2 id="h-remove">Remove this report</h2></div></div>
+    <div class="card pad">
+      <p>Its sales are deleted from AumKeeper and are no longer in the summary. Days it took over from an earlier report count from that one again. Your audit history shows who removed it.</p>
+      <form method="post" action="/register-report/kept/{{ .ID }}/remove" onsubmit="return confirm('Remove this report?')"><button class="btn remove wide" type="submit">Remove this report</button></form>
+    </div>
+  </section>
+  {{ end }}
+{{ end }}
+</main>
+
+{{ template "report_page_script" }}
+{{ template "register_script" }}
+</body>
+</html>
+{{ end }}

@@ -61,6 +61,10 @@ type Task struct {
 	// Repeat is how often the task comes back (TaskRepeat*); "" for once.
 	// Finishing or cancelling it creates the next one.
 	Repeat string
+	// RepeatDay is the day of the month a monthly task repeats on, kept when
+	// a short month moved its due date (31 on a task due Feb 28). 0 means the
+	// day of its due date.
+	RepeatDay int
 }
 
 // Waiting reports whether the task is done but waiting to be checked.

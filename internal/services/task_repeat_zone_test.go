@@ -17,7 +17,7 @@ type spawnRepo struct {
 }
 
 func (r *spawnRepo) Get(context.Context, int, int) (domain.Task, error) { return r.task, nil }
-func (r *spawnRepo) SpawnNext(_ context.Context, _, _ int, due time.Time) (int, error) {
+func (r *spawnRepo) SpawnNext(_ context.Context, _, _ int, due time.Time, _ int) (int, error) {
 	r.due = due
 	return 2, nil
 }

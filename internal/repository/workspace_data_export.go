@@ -194,7 +194,7 @@ var exportQueries = []exportQuery{
 		"FROM staff WHERE workspace_id = $1", "id", anyone, []string{"wage", "payment_frequency", "tax_file_status", "dependents_claimed"}},
 	{"time_entries", []string{"t.id", "t.staff_id", "t.clock_in", "t.clock_out", "t.reviewed_at"},
 		"FROM time_entries t JOIN staff s ON s.id = t.staff_id WHERE s.workspace_id = $1", "t.id", anyone, nil},
-	{"tasks", []string{"id", "staff_id", "title", "notes", "kind", "priority", "status", "due_date", "created_at", "completed_at", "cancelled_at", "cancel_reason", "plan_id", "repeat", "needs_check", "submitted_at", "checked_at", "check_note", "pickup_order_id"},
+	{"tasks", []string{"id", "staff_id", "title", "notes", "kind", "priority", "status", "due_date", "created_at", "completed_at", "cancelled_at", "cancel_reason", "plan_id", "repeat", "needs_check", "submitted_at", "checked_at", "check_note", "pickup_order_id", "repeat_day"},
 		"FROM tasks WHERE workspace_id = $1", "id", anyone, nil},
 	{"task_issues", []string{"i.id", "i.task_id", "i.title", "i.resolved"},
 		"FROM task_issues i JOIN tasks t ON t.id = i.task_id WHERE t.workspace_id = $1", "i.task_id, i.id", anyone, nil},
@@ -281,6 +281,14 @@ var exportQueries = []exportQuery{
 		"FROM stock_count_lines l JOIN stock_counts c ON c.id = l.count_id WHERE c.workspace_id = $1", "l.count_id, l.product_id", anyone, nil},
 	{"supplier_bills", []string{"b.id", "b.po_id", "b.supplier_id", "b.invoice_ref", "b.cents", "b.billed_on", "b.ahead_cents", "b.ahead_reason", "b.created_at", "(SELECT j.id FROM accounting_journals j WHERE j.workspace_id = b.workspace_id AND j.source_key = 'receipt:' || b.bill_key) AS journal_id"},
 		"FROM purchase_order_bills b WHERE b.workspace_id = $1", "b.id", anyone, nil},
+
+	// Reports of another register that the owner kept (#1677).
+	{"register_reports", []string{"id", "register", "kind", "file_name", "first_day", "last_day", "through_day", "by_day", "row_count", "skipped_count", "net_cents", "tax_cents", "stated_cents", "includes_tax", "unsure", "before_discounts", "tax_unclear", "array_to_string(cautions, ' ') AS warnings", "created_email", "created_at"},
+		"FROM pos_imports WHERE workspace_id = $1", "pos_imports.id", anyone, nil},
+	{"register_report_sales", []string{"import_id AS report_id", "position", "day", "code", "name", "category", "row_count", "quantity_milli", "net_cents", "tax_cents", "cost_cents"},
+		"FROM pos_import_facts WHERE workspace_id = $1", "import_id, pos_import_facts.position", anyone, nil},
+	{"register_report_days", []string{"register_key AS register", "day", "import_id AS report_id"},
+		"FROM pos_import_days WHERE workspace_id = $1", "register_key, pos_import_days.day", anyone, nil},
 
 	// Customers, sales and service.
 	{"customer_consent", []string{"customer_id", "channel", "status", "source", "granted_at", "withdrawn_at", "updated_at"},

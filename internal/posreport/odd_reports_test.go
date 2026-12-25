@@ -366,6 +366,7 @@ func TestReadOddReports(t *testing.T) {
 			if r.Unsure != c.unsure || r.NetIncludesTax != c.taxed {
 				t.Errorf("unsure %v, tax included %v", r.Unsure, r.NetIncludesTax)
 			}
+			keptAsRead(t, r)
 		})
 	}
 }

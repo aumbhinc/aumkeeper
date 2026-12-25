@@ -1031,7 +1031,31 @@
       "status": "exception:read-only",
       "tool": "",
       "autonomy": "none",
-      "note": "Reads another register's sales report and shows what it means; nothing from the file is saved (#1677)."
+      "note": "Reads another register's sales report and shows what it means; nothing from the file is saved here (#1677)."
+    },
+    {
+      "key": "POST /register-report/keep",
+      "surface": "form",
+      "route": "/register-report/",
+      "job": "daily-reconciliation",
+      "service": "handlers.RegisterReportHandler",
+      "permission": "owner-admin",
+      "status": "blocked:no-typed-tool",
+      "tool": "",
+      "autonomy": "none",
+      "note": "Keeps a register report the owner has looked at, apart from orders, stock and the books (#1677)."
+    },
+    {
+      "key": "POST /register-report/kept/{}/remove",
+      "surface": "form",
+      "route": "/register-report/",
+      "job": "daily-reconciliation",
+      "service": "handlers.RegisterReportHandler",
+      "permission": "owner-admin",
+      "status": "blocked:destructive",
+      "tool": "",
+      "autonomy": "none",
+      "note": "Removes a kept register report; the audit history records it (#1677)."
     },
     {
       "key": "ANY /register-report/",
@@ -1043,7 +1067,7 @@
       "status": "exception:read-only",
       "tool": "",
       "autonomy": "none",
-      "note": "Downloads the sample report (#1677)."
+      "note": "The sample report, the kept reports and their summary (#1677)."
     },
     {
       "key": "ANY /executive",
