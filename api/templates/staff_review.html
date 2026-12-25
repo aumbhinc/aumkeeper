@@ -104,6 +104,7 @@
     <div class="sr-day">
       <b>{{ .Label }}</b>
       {{ if eq .State "future" }}<span class="sr-quiet">Not yet</span>
+      {{ else if eq .State "none" }}<span class="sr-quiet">No checklists yet</span>
       {{ else if eq .State "done" }}<span class="sr-ok"><span aria-hidden="true">✓</span> All done</span>
       {{ else if eq .State "today" }}<span>Today · {{ .Done }} of {{ .Total }}</span>
       {{ else if eq .State "untouched" }}<span class="sr-warn"><span aria-hidden="true">!</span> Not started</span>

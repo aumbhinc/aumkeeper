@@ -14,6 +14,7 @@ import (
 
 	"aumkeeper/api/handlers"
 	"aumkeeper/db"
+	"aumkeeper/internal/config"
 	"aumkeeper/internal/render"
 	"aumkeeper/internal/repository"
 
@@ -65,5 +66,23 @@ func TestStaffReviewOpensWorkToCheck(t *testing.T) {
 	body := rec.Body.String()
 	if !strings.Contains(body, `id="`+id+`"`) || !strings.Contains(body, `value="approve"`) {
 		t.Errorf("%s has no task to approve", m[1])
+	}
+}
+
+// A checklist made today was not missed on the days before it existed.
+func TestStaffReviewNewChecklistWasNotMissed(t *testing.T) {
+	owner, pool, _ := reviewOwner(t, "e2e_review_new_list")
+	owner.expect(http.MethodPost, "/checklists", url.Values{"name": {"Opening"}, "items": {"Lights on"}}, "/checklists", "msg", "saved")
+	lastWeek := "/staff/review?week=" + time.Now().In(config.Location()).AddDate(0, 0, -7).Format(time.DateOnly)
+	if page := owner.page(lastWeek); strings.Contains(page, "Opening checklist: 0 of 1") || !strings.Contains(page, "Nothing to fix this week") || strings.Count(page, "No checklists yet") != 7 {
+		t.Error("last week's review says a checklist made today was missed")
+	}
+
+	// Made long ago, it was missed on every one of those days.
+	if _, err := pool.Exec(context.Background(), `UPDATE checklists SET created_at = NOW() - interval '30 days'`); err != nil {
+		t.Fatal(err)
+	}
+	if n := strings.Count(owner.page(lastWeek), "Opening checklist: 0 of 1 done on"); n != 7 {
+		t.Errorf("an old checklist nobody ticked shows as missed on %d days, want 7", n)
 	}
 }

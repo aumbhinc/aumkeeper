@@ -101,7 +101,7 @@ type ReviewException struct {
 const (
 	ChecklistDayFuture    = "future"
 	ChecklistDayToday     = "today"
-	ChecklistDayNone      = "none" // no checklists set up
+	ChecklistDayNone      = "none" // no checklists yet that day
 	ChecklistDayDone      = "done"
 	ChecklistDayPartial   = "partial"
 	ChecklistDayUntouched = "untouched"
@@ -243,6 +243,11 @@ func BuildStaffReview(in StaffReviewInput) StaffReview {
 			day.State = ChecklistDayNone
 		default:
 			for _, c := range in.Checklists[d] {
+				// Nobody could tick a list before it was made. The day it was
+				// made counts only if someone started it.
+				if date.Before(today) && !c.AddedAt.IsZero() && c.DoneCount() == 0 && !config.BusinessDate(c.AddedAt, loc).Before(date) {
+					continue
+				}
 				day.Total += len(c.Items)
 				day.Done += c.DoneCount()
 				if !c.Complete() && len(c.Items) > 0 {
@@ -259,7 +264,9 @@ func BuildStaffReview(in StaffReviewInput) StaffReview {
 			switch {
 			case date.Equal(today):
 				day.State = ChecklistDayToday
-			case day.Total > 0 && day.Done == day.Total:
+			case day.Total == 0:
+				day.State = ChecklistDayNone
+			case day.Done == day.Total:
 				day.State = ChecklistDayDone
 			case day.Done == 0:
 				day.State = ChecklistDayUntouched
