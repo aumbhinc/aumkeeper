@@ -962,6 +962,18 @@
       "note": "Changes a supplier's details, restores it, and adds, changes or removes its contacts (#1731)."
     },
     {
+      "key": "POST /purchasing/buy",
+      "surface": "form",
+      "route": "POST /purchasing/buy",
+      "job": "purchasing",
+      "service": "handlers.PurchaseBuyHandler",
+      "permission": "owner-admin",
+      "status": "blocked:owner-decision",
+      "tool": "",
+      "autonomy": "none",
+      "note": "Records a delivery with its bill and payment after a check screen (#1733). A read invoice can fill the form in; confirming stays a person's decision."
+    },
+    {
       "key": "POST /purchasing/orders",
       "surface": "form",
       "route": "POST /purchasing/orders",

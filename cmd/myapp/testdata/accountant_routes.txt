@@ -199,6 +199,8 @@ closed  GET /products/counts/sheet.csv
 closed  GET /products/counts/{id}/{list}
 closed  /products/import
 closed  /products/import/
+closed  GET /purchasing/buy
+closed  POST /purchasing/buy
 closed  POST /purchasing/orders
 closed  POST /purchasing/orders/{id}
 closed  POST /purchasing/payables/credit
