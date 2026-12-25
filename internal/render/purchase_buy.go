@@ -1,0 +1,72 @@
+package render
+
+// PurchaseBuyView is the page that records a delivery and its invoice in one
+// step (#1733): the form when Check is nil, otherwise the check screen.
+type PurchaseBuyView struct {
+	Error string
+	Token string // one-time key, kept from the form through the check screen
+
+	Suppliers    []SupplierRow // ID and Name only
+	SupplierID   int64
+	SupplierName string // a new supplier's name, as typed
+	Products     []string
+	Lines        []PurchaseBuyLine
+	Invoice      string
+	Total        string
+	Tax          string
+	TaxForm      *BillTaxForm // nil while the business hasn't said how tax on purchases is treated
+	Ahead        bool
+	AheadReason  string
+	Pay          string // "", "owed" or a pay account's id
+	PayAccounts  []PayAccountOption
+
+	// FromInvoice is set when Aum filled the form in from an invoice.
+	FromInvoice bool
+	// LeftOut are the invoice's lines that are not in the form.
+	LeftOut []string
+	// Notes say what was changed while filling the form in.
+	Notes []string
+	// SumTotal lets the page fill the total in from the lines until it is typed.
+	SumTotal bool
+
+	Check *PurchaseBuyCheck
+}
+
+// PurchaseBuyLine is one row of the form, as typed.
+type PurchaseBuyLine struct {
+	Item, Units, Cost string
+}
+
+// PurchaseBuyCheck is what confirming will record.
+type PurchaseBuyCheck struct {
+	Supplier    string
+	NewSupplier bool
+	// Order is the order this form already recorded, "" on a first try.
+	Order string
+	Lines []PurchaseBuyCheckLine
+	// Sum is what the lines cost; Bill the bill's total and Tax its tax.
+	Sum, Bill, Tax string
+	// Over is how much the bill is above the lines, and Under how much below.
+	Over, Under string
+	PaidFrom    string // "" when it is owed
+	// UsedOn is the order this invoice number is already on, "" if none.
+	UsedOn   string
+	UsedOnID int64
+}
+
+// PurchaseBuyCheckLine is one line on the check screen.
+type PurchaseBuyCheckLine struct {
+	ProductID         int
+	Name, SKU         string
+	Units             int
+	CostValue         string // "2.50", sent back with the form
+	Cost, Total       string
+	StockBefore       int
+	StockAfter        int
+	NotCounted        bool
+	OldCost           string // "" when the cost is unchanged
+	NoCost            bool   // the product had no cost
+	Price             string // "" when the product has none
+	OldMargin, Margin string // "40%", "" when it can't be stated
+	MarginDrop        bool
+}

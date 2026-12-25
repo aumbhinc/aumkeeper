@@ -84,3 +84,12 @@ Owners and admins move an online pickup order from the pickup queue. `PickupWork
 - **Pickup order check (#527).** `/orders/pickups/review` (owners and admins) lists online pickup orders from the last 90 days whose records disagree: no stock taken, stock not returned or returned twice on a cancelled order, a handoff with no invoice, payment or unpaid-handoff record, an unpaid handoff with no invoice, an invoice still owing after handoff, a cancelled order with money paid, or an order status and pickup stage that don't match. It only reads: it never marks an order paid, moves stock or posts to the books, so a person decides each fix. `TestPickupDiscrepancies` covers each kind, a consistent order, tenant isolation, the limit and that no data changes.
 - **Payment** stays separate from stock. A pickup handed over with money owed is recorded as an unpaid handoff (#524) with an unpaid invoice (#1108), never as paid.
 - **Not implemented, decision needed:** automatic expiry of pickup orders nobody collects, and products whose stock isn't tracked. Every product is stock-tracked today.
+
+## A purchase recorded in one step (#1733)
+
+`/purchasing/buy` records a delivery that came with its invoice. `RecordPurchase` (`internal/repository/purchase_direct.go`) runs the existing purchase order steps: create, approve, receive in full, bill, and pay if it was paid. It has no stock or journal posting of its own.
+
+- **Checked first:** the lines, products, supplier, pay account, tax treatment and a bill above the goods. A slip there records nothing.
+- **Each step commits on its own**, under a key made from the form's. A refused bill or payment leaves the goods received, as an ordinary order that is not billed or not paid yet. The same form sent again finishes what is missing and repeats nothing. If the form now says something else, or someone billed the order by hand, it is refused.
+- **A bill that differs from the lines** follows the order page's rule: less leaves the rest as not billed; more needs a reason and is recorded as billed ahead. A delivery charge has no line of its own.
+- **A product nobody has counted** then reads exactly what arrived, and no longer "not counted yet". The check screen says so (`TestPurchaseOfAProductNobodyCounted`).

@@ -68,7 +68,8 @@ An `invoice_draft` matches every line to this workspace's catalog and shows what
 - **Cases.** The model reports the line as printed: `quantity`, `unit_cost` of one counted item, and `units_per_case` (0 for single units). The server does the arithmetic in cents: `match.units` = quantity × units per case, and `match.new_unit_cost` = case cost ÷ units, kept to four decimals as stock receipts do. `match.pack` names the product's own pack of that size, if it has one.
 - **Cost and margin.** `match` carries `price` (retail, per unit), `old_unit_cost` and `new_unit_cost`, and `old_margin` and `new_margin` in percent, (price − cost) ÷ price. At $10 retail a cost going from $6 to $7 shows 40% → 30% with the `margin_drop` flag, and `margin_drops` counts such lines. Other flags: `below_cost` (the new cost is at or above the retail price) and `no_price`. Both unit costs keep four decimals, and `margin_drop` is set only when the new unit cost is higher than the old one at that precision. A product with no cost on file has no old margin. `check` is the sentence shown for a line that needs a look. The new margin is at the invoice's cost; receiving averages cost with the stock on hand (#434), so the saved cost can be lower.
 - **Access.** Owners and admins only, checked before the catalog is read; products, prices and costs come from the session's workspace only.
-- **Not yet (#572).** Choosing the product for an ambiguous or unmatched line in the card, a warning for an invoice number already received, and the confirm-once step that receives the stock and updates the costs together.
+- **Receiving them (#1733).** "Receive these and record the bill" posts the matched lines, the supplier and, from a photo, the invoice number and clearly read total to `/purchasing/buy`, which opens filled in. The server looks every product up again. Nothing is recorded until the owner has seen the check screen, which also warns about an invoice number already recorded, and confirms.
+- **Not yet (#572).** Choosing the product for an ambiguous or unmatched line in the card: those are listed on the form to add by hand.
 
 ## Rules
 
@@ -93,7 +94,7 @@ An `invoice_draft` matches every line to this workspace's catalog and shows what
 ## Not yet
 
 - Per-business usage metering and limits for billing.
-- Restock posting from a matched supplier invoice (#572); customer matching and split payments (#571).
+- Choosing the product for an unmatched invoice line in the card (#572); customer matching and split payments (#571).
 
 ## Aum: one assistant on every page (#604)
 
