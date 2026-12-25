@@ -133,6 +133,17 @@ func TestListImportShiftsSuppliersExpenses(t *testing.T) {
 		t.Errorf("lead time = %d", n)
 	}
 
+	// The profile's columns (#1731).
+	list = check("purchasing", "", "Vendor,Kind,Address,Website,Account number\nCity Power,Running costs,1 Main St,www.citypower.test,CP-9\nOdd Kind,services,,,\n",
+		"2 to add", "Running costs", "1 Main St", "Account CP-9", "Kind left out")
+	commit("purchasing", list)
+	if n := count("SELECT count(*) FROM suppliers WHERE workspace_id = $1 AND name = 'City Power' AND kind = 'non_inventory' AND address = '1 Main St' AND website = 'www.citypower.test' AND account_number = 'CP-9'", ws); n != 1 {
+		t.Error("the profile columns were not saved")
+	}
+	if n := count("SELECT count(*) FROM suppliers WHERE workspace_id = $1 AND name = 'Odd Kind' AND kind = 'inventory'", ws); n != 1 {
+		t.Error("an unreadable kind is not stock for sale")
+	}
+
 	// Expenses.
 	list = check("ledger", "", "Date,Category,Payee,Amount,Type\n12/1/2026,rent,Oak Properties,\"1,500.00\",Expense\n12/3/2026,Parking,City,5,\n12/3/2026,Parking,City,5,\n12/4/2026,Sales,,900,Income\n12/5/2026,Supplies,,\"3,00\",\n12/30/2026,Supplies,,4,\n12/6,Supplies,,4,\n",
 		"3 to add", "4 to fix", "Oak Properties", "Total $1,500.00", "Parking is a new category", "The same as an earlier line", "marked Income", "amount can't be read", "has not come yet", "Write the year")

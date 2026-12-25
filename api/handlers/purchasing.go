@@ -27,7 +27,10 @@ import (
 // cost, receipts and the books in step:
 //
 //	GET  /purchasing                         reorder list, orders, suppliers
+//	GET  /purchasing/suppliers               every supplier: search, filter, sort (#1731)
 //	POST /purchasing/suppliers               add a supplier
+//	GET  /purchasing/suppliers/{id}          one supplier (#1731)
+//	POST /purchasing/suppliers/{id}          action=save|restore|contact-add|contact-save|contact-remove
 //	POST /purchasing/suppliers/{id}/archive  archive a supplier
 //	POST /purchasing/orders                  new draft order (lines, or from the reorder list)
 //	GET  /purchasing/orders/{id}             one order
@@ -55,7 +58,10 @@ type Router interface {
 func (h *PurchasingHandler) Register(mux Router, wrap func(http.Handler) http.Handler) {
 	for _, p := range []string{
 		"GET " + PurchasingPath,
+		"GET " + PurchasingPath + "/suppliers",
 		"POST " + PurchasingPath + "/suppliers",
+		"GET " + PurchasingPath + "/suppliers/{id}",
+		"POST " + PurchasingPath + "/suppliers/{id}",
 		"POST " + PurchasingPath + "/suppliers/{id}/archive",
 		"POST " + PurchasingPath + "/orders",
 		"GET " + PurchasingPath + "/orders/{id}",
@@ -66,7 +72,6 @@ func (h *PurchasingHandler) Register(mux Router, wrap func(http.Handler) http.Ha
 }
 
 var purchasingNotices = map[string]string{
-	"supplier":    "Supplier added.",
 	"archived":    "Supplier archived. Its orders and bills are kept.",
 	"created":     "Draft order saved. Nothing is on order until you approve it, and stock changes only when you receive a delivery.",
 	"approved":    "Order approved. Its units now count as on order, so the reorder list won't suggest them again.",
@@ -111,10 +116,16 @@ func (h *PurchasingHandler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	switch {
 	case path == PurchasingPath && r.Method == http.MethodGet:
 		h.overview(w, r, http.StatusOK, "")
+	case path == PurchasingPath+"/suppliers" && r.Method != http.MethodPost:
+		h.supplierList(w, r)
 	case path == PurchasingPath+"/suppliers" && r.Method == http.MethodPost:
 		h.createSupplier(w, r, acct)
 	case strings.HasSuffix(path, "/archive") && r.Method == http.MethodPost && id > 0:
 		h.archiveSupplier(w, r, acct, id)
+	case strings.HasPrefix(path, PurchasingPath+"/suppliers/") && id > 0 && r.Method == http.MethodPost:
+		h.changeSupplier(w, r, acct, id)
+	case strings.HasPrefix(path, PurchasingPath+"/suppliers/") && id > 0:
+		h.supplierPage(w, r, id, http.StatusOK, supplierProblem{})
 	case path == PurchasingPath+"/orders" && r.Method == http.MethodPost:
 		h.createOrder(w, r, acct)
 	case id > 0 && r.Method == http.MethodGet:
@@ -184,15 +195,21 @@ func (h *PurchasingHandler) overview(w http.ResponseWriter, r *http.Request, sta
 	if err != nil {
 		fail("suppliers", err)
 	}
+	// Every supplier can be ordered from; the Suppliers section shows the
+	// first few, so only theirs need a balance.
+	var shown []int64
+	for _, s := range suppliers[:min(len(suppliers), overviewSuppliers)] {
+		shown = append(shown, s.ID)
+	}
+	balances, err := repository.SupplierBalancesFor(ctx, h.Pool, ws, shown)
+	if err != nil {
+		fail("supplier balances", err)
+	}
 	for _, s := range suppliers {
-		row := render.SupplierRow{ID: s.ID, Name: s.Name, Terms: s.Terms}
-		if b, err := repository.SupplierBalanceFor(ctx, h.Pool, ws, s.ID); err != nil {
-			fail("supplier balance", err)
-		} else {
-			row.OnOrder, row.Unbilled, row.Owed = signedAmount(cur, b.OnOrderCents), signedAmount(cur, b.UnbilledReceivedCents), signedAmount(cur, b.OwedCents)
-			row.OwesSomething = b.OwedCents > 0
-		}
-		v.Suppliers = append(v.Suppliers, row)
+		b := balances[s.ID]
+		v.Suppliers = append(v.Suppliers, render.SupplierRow{ID: s.ID, Name: s.Name, Terms: s.Terms,
+			OnOrder: signedAmount(cur, b.OnOrderCents), Unbilled: signedAmount(cur, b.UnbilledReceivedCents),
+			Owed: signedAmount(cur, b.OwedCents), OwesSomething: b.OwedCents > 0})
 	}
 	products, err := repository.PurchasableProducts(ctx, h.Pool, ws)
 	if err != nil {
@@ -206,32 +223,26 @@ func (h *PurchasingHandler) overview(w http.ResponseWriter, r *http.Request, sta
 }
 
 func (h *PurchasingHandler) createSupplier(w http.ResponseWriter, r *http.Request, acct domain.Account) {
-	lead, err := strconv.Atoi(strings.TrimSpace(r.PostFormValue("leadDays")))
-	if strings.TrimSpace(r.PostFormValue("leadDays")) == "" {
-		lead, err = 0, nil
-	}
-	if err != nil {
+	in, ok := supplierInput(r)
+	if !ok {
 		h.overview(w, r, http.StatusBadRequest, "Enter the supplier's lead time as a whole number of days, or leave it blank.")
 		return
 	}
-	_, err = repository.CreateSupplier(r.Context(), h.Pool, workspaceID(r), repository.SupplierInput{
-		Name: r.PostFormValue("name"), ContactName: r.PostFormValue("contact"), Email: r.PostFormValue("email"),
-		Phone: r.PostFormValue("phone"), Terms: r.PostFormValue("terms"), LeadTimeDays: lead, Notes: r.PostFormValue("notes"),
-	}, acct.User)
+	s, err := repository.CreateSupplier(r.Context(), h.Pool, workspaceID(r), in, acct.User)
 	switch {
-	case errors.Is(err, repository.ErrSupplierName):
-		h.overview(w, r, http.StatusBadRequest, "Give the supplier a name.")
-	case errors.Is(err, repository.ErrSupplierExists):
-		h.overview(w, r, http.StatusConflict, "You already have a supplier with that name.")
-	case errors.Is(err, repository.ErrSupplierText):
-		h.overview(w, r, http.StatusBadRequest, "One of the supplier's details is too long, or the lead time is over 365 days.")
 	case errors.Is(err, repository.ErrNotManager):
 		http.Error(w, "Only the workspace owner or an admin can manage purchasing.", http.StatusForbidden)
+	case supplierMessage(err) != "":
+		status := http.StatusBadRequest
+		if errors.Is(err, repository.ErrSupplierExists) {
+			status = http.StatusConflict
+		}
+		h.overview(w, r, status, supplierMessage(err))
 	case err != nil:
 		log.Println("❌ Purchasing supplier:", err)
 		h.overview(w, r, http.StatusInternalServerError, "The supplier could not be saved. Please try again.")
 	default:
-		http.Redirect(w, r, PurchasingPath+"?done=supplier", http.StatusSeeOther)
+		supplierRedirect(w, r, s.ID, "added")
 	}
 }
 
@@ -245,6 +256,8 @@ func (h *PurchasingHandler) archiveSupplier(w http.ResponseWriter, r *http.Reque
 	case err != nil:
 		log.Println("❌ Purchasing archive supplier:", err)
 		h.overview(w, r, http.StatusInternalServerError, "The supplier could not be archived. Please try again.")
+	case r.PostFormValue("back") == "page":
+		supplierRedirect(w, r, id, "archived")
 	default:
 		http.Redirect(w, r, PurchasingPath+"?done=archived", http.StatusSeeOther)
 	}

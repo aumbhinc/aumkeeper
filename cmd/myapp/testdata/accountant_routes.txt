@@ -23,6 +23,8 @@ open    /orders
 open    /orders/
 open    GET /purchasing
 open    GET /purchasing/orders/{id}
+open    GET /purchasing/suppliers
+open    GET /purchasing/suppliers/{id}
 open    GET /settings/business
 open    POST /settings/business
 open    POST /settings/business/preview
@@ -194,6 +196,7 @@ closed  POST /purchasing/orders
 closed  POST /purchasing/orders/{id}
 closed  POST /purchasing/suppliers
 closed  POST /purchasing/suppliers/{id}/archive
+closed  POST /purchasing/suppliers/{id}
 closed  GET /review-business
 closed  POST /review-business/activate
 closed  POST /review-business/prices
