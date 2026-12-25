@@ -80,7 +80,9 @@ func TestParseList(t *testing.T) {
 
 func TestOrderListKey(t *testing.T) {
 	o := domain.Order{CustomerID: 1, Items: []domain.OrderItem{{ProductID: 2, Quantity: 3}}}
-	if orderListKey(o, "101") == orderListKey(o, "102") || orderListKey(o, "101") != orderListKey(o, "101") {
-		t.Error("the order number must tell two orders apart")
+	same := o
+	first, again, second := orderListKey(o, "101"), orderListKey(same, "101"), orderListKey(o, "102")
+	if first == second || first != again {
+		t.Error("the order number, and nothing else, must tell two alike orders apart")
 	}
 }
