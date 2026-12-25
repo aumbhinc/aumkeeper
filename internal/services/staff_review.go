@@ -330,7 +330,9 @@ func BuildStaffReview(in StaffReviewInput) StaffReview {
 			addExc(ReviewException{
 				Kind: ExceptionTaskWaiting, StaffID: t.StaffID, Who: who,
 				What: "“" + t.Title + "” is marked done and waiting for you to check it.",
-				When: at, Link: link,
+				// Work waiting for a check can't be edited; this list has the
+				// Approve and Send back buttons.
+				When: at, Link: fmt.Sprintf("/tasks?focus=check#task-%d", t.ID),
 			})
 		}
 	}
