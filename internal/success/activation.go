@@ -97,7 +97,10 @@ func Weekly(ctx context.Context, db DB, now time.Time) ([]Week, error) {
 	rows, err := db.Query(ctx, `
 		WITH a AS (
 			SELECT date_trunc('week', w.created_at AT TIME ZONE 'UTC')::date AS wk,
-			       EXTRACT(EPOCH FROM f.product_at - w.created_at)::float8 AS product_s,
+			       -- A time before registration (imported or prepared data)
+			       -- is no duration: the step counts, untimed.
+			       f.product_at IS NOT NULL AS product,
+			       CASE WHEN f.product_at >= w.created_at THEN EXTRACT(EPOCH FROM f.product_at - w.created_at)::float8 END AS product_s,
 			       -- Online now, or an online order, shows it went online
 			       -- even where the time was never recorded.
 			       f.online_at IS NOT NULL
@@ -105,15 +108,15 @@ func Weekly(ctx context.Context, db DB, now time.Time) ([]Week, error) {
 			         OR EXISTS (SELECT 1 FROM storefronts s JOIN products p ON p.workspace_id = s.workspace_id
 			             WHERE s.workspace_id = w.id AND s.enabled AND p.online_published AND p.status = 'active'
 			               AND p.online_price IS NOT NULL AND p.min_age IS NULL) AS online,
-			       EXTRACT(EPOCH FROM f.online_at - w.created_at)::float8 AS online_s,
+			       CASE WHEN f.online_at >= w.created_at THEN EXTRACT(EPOCH FROM f.online_at - w.created_at)::float8 END AS online_s,
 			       ps.has AS sold,
-			       EXTRACT(EPOCH FROM ps.first_at - w.created_at)::float8 AS sale_s
+			       CASE WHEN ps.first_at >= w.created_at THEN EXTRACT(EPOCH FROM ps.first_at - w.created_at)::float8 END AS sale_s
 			FROM workspaces w
 			CROSS JOIN LATERAL (SELECT `+firstProductSQL+` AS product_at, `+wentOnlineSQL+` AS online_at) f
 			`+paidSaleJoin+`
 			WHERE w.created_at >= $1 AND w.created_at <= $2 AND NOT w.unclaimed AND NOT `+preparedByStaffSQL+`)
 		SELECT wk, count(*),
-		       count(product_s), COALESCE(percentile_cont(0.5) WITHIN GROUP (ORDER BY product_s), 0),
+		       count(*) FILTER (WHERE product), count(product_s), COALESCE(percentile_cont(0.5) WITHIN GROUP (ORDER BY product_s), 0),
 		       count(*) FILTER (WHERE online), count(online_s), COALESCE(percentile_cont(0.5) WITHIN GROUP (ORDER BY online_s), 0),
 		       count(*) FILTER (WHERE sold), count(sale_s), COALESCE(percentile_cont(0.5) WITHIN GROUP (ORDER BY sale_s), 0),
 		       count(*) FILTER (WHERE sale_s <= $3)
@@ -126,12 +129,11 @@ func Weekly(ctx context.Context, db DB, now time.Time) ([]Week, error) {
 	for rows.Next() {
 		var w Week
 		var product, online, sale float64
-		if err := rows.Scan(&w.Start, &w.Registered, &w.Product.Timed, &product,
+		if err := rows.Scan(&w.Start, &w.Registered, &w.Product.Reached, &w.Product.Timed, &product,
 			&w.Online.Reached, &w.Online.Timed, &online,
 			&w.PaidSale.Reached, &w.PaidSale.Timed, &sale, &w.WithinTarget); err != nil {
 			return nil, fmt.Errorf("success: weekly: %w", err)
 		}
-		w.Product.Reached = w.Product.Timed
 		seconds := func(s float64) time.Duration { return time.Duration(s * float64(time.Second)) }
 		w.Product.Median, w.Online.Median, w.PaidSale.Median = seconds(product), seconds(online), seconds(sale)
 		out = append(out, w)
@@ -164,9 +166,11 @@ func Took(d time.Duration) string {
 func (s Signals) Times() (product, online, sale string) {
 	took := func(at *time.Time, reached bool) string {
 		switch {
-		case at != nil:
+		// A time before registration (imported or prepared data) is no
+		// duration.
+		case at != nil && !at.Before(s.CreatedAt):
 			return Took(at.Sub(s.CreatedAt))
-		case reached:
+		case reached || at != nil:
 			return "not recorded"
 		}
 		return "not yet"
