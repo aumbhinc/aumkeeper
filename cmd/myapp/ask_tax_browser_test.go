@@ -235,18 +235,79 @@ func TestCompleteSaleWaitsForTaxRateBeingSaved(t *testing.T) {
 	case <-time.After(10 * time.Second):
 		t.Fatal("the rate was never sent")
 	}
-	var said, due string
+	var said, due, typed string
 	if err := chromedp.Run(bctx,
+		chromedp.SendKeys("#taxAskRate", "9", chromedp.ByQuery), // the box is locked (#1672)
+		chromedp.Value("#taxAskRate", &typed, chromedp.ByQuery),
 		chromedp.Click("#complete", chromedp.ByQuery),
 		chromedp.Text("#toast", &said, chromedp.ByQuery),
 	); err != nil {
 		t.Fatal(err)
 	}
-	if taxes := saleTaxes(t, pool, ws); !strings.Contains(said, "Still saving the sales tax rate") || taxes != "" {
-		t.Fatalf("the page says %q and recorded sales with tax %q", said, taxes)
+	if taxes := saleTaxes(t, pool, ws); !strings.Contains(said, "Still saving the sales tax rate") || taxes != "" || typed != "8.25" {
+		t.Fatalf("the page says %q, holds %q and recorded sales with tax %q", said, typed, taxes)
 	}
 	close(release)
 	if err := chromedp.Run(bctx,
+		chromedp.Poll(`document.getElementById("taxAsk").hidden`, nil, chromedp.WithPollingTimeout(10*time.Second)),
+		chromedp.Text("#dueAmt", &due, chromedp.ByQuery),
+		chromedp.Click("#quick button", chromedp.ByQuery),
+		chromedp.Poll(`document.getElementById("complete").getAttribute("aria-disabled") === "false"`, nil, chromedp.WithPollingTimeout(10*time.Second)),
+		chromedp.Click("#complete", chromedp.ByQuery),
+		chromedp.WaitVisible(".paper", chromedp.ByQuery),
+	); err != nil {
+		t.Fatal(err)
+	}
+	if taxes := saleTaxes(t, pool, ws); due != "$8.25" || taxes != "8.25" {
+		t.Errorf("still to pay %q, recorded sales with tax %q; want $8.25 and 8.25", due, taxes)
+	}
+}
+
+// When the answer was saved but the reply was cut off, the page can't know the
+// rate the sale would get: Complete sale waits until an answer is confirmed,
+// also with an empty box (#1672).
+func TestCompleteSaleWaitsWhenTheTaxReplyIsLost(t *testing.T) {
+	lose := make(chan struct{}, 1)
+	lose <- struct{}{}
+	bctx, pool, ws, base := askTaxPhone(t, "e2e_ask_tax_lost", func(h http.Handler) http.Handler {
+		return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			if r.URL.Path == "/addorder/tax" {
+				select {
+				case <-lose:
+					h.ServeHTTP(httptest.NewRecorder(), r) // saved
+					w.Header().Set("Content-Type", "application/json")
+					w.Header().Set("Content-Length", "99")
+					w.Write([]byte(`{"ra`))
+					w.(http.Flusher).Flush()
+					panic(http.ErrAbortHandler)
+				default:
+				}
+			}
+			h.ServeHTTP(w, r)
+		})
+	})
+	var said, due string
+	if err := chromedp.Run(bctx,
+		chromedp.Navigate(base+"/addorder"),
+		chromedp.Click(`.tile[data-name="Pie"]`, chromedp.ByQuery),
+		chromedp.Click("#barCharge", chromedp.ByQuery),
+		chromedp.WaitVisible("#taxAsk", chromedp.ByQuery),
+		chromedp.Click("#quick button", chromedp.ByQuery),
+		chromedp.SendKeys("#taxAskRate", "8.25", chromedp.ByQuery),
+		chromedp.Click("#taxAskSave", chromedp.ByQuery),
+		chromedp.Poll(`document.getElementById("taxAskMsg").textContent.includes("press Save rate again")`, nil, chromedp.WithPollingTimeout(10*time.Second)),
+		chromedp.Evaluate(`document.getElementById("taxAskRate").value = ""; true`, nil),
+		chromedp.Click("#complete", chromedp.ByQuery),
+		chromedp.Text("#taxAskMsg", &said, chromedp.ByQuery),
+	); err != nil {
+		t.Fatal(err)
+	}
+	if taxes := saleTaxes(t, pool, ws); !strings.Contains(said, "couldn't confirm") || taxes != "" {
+		t.Fatalf("the page says %q and recorded sales with tax %q", said, taxes)
+	}
+	if err := chromedp.Run(bctx,
+		chromedp.SendKeys("#taxAskRate", "8.25", chromedp.ByQuery),
+		chromedp.Click("#taxAskSave", chromedp.ByQuery),
 		chromedp.Poll(`document.getElementById("taxAsk").hidden`, nil, chromedp.WithPollingTimeout(10*time.Second)),
 		chromedp.Text("#dueAmt", &due, chromedp.ByQuery),
 		chromedp.Click("#quick button", chromedp.ByQuery),
