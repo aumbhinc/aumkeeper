@@ -135,7 +135,10 @@ func TestProductReportAgreesWithExecutive(t *testing.T) {
 		if known != want.GrossProfitKnown || (known && profit != cents(want.GrossProfit)) {
 			t.Fatalf("%s: gross profit %d (known %v), executive %d (known %v)", label, profit, known, cents(want.GrossProfit), want.GrossProfitKnown)
 		}
-		if got.MissingCostSales != int(want.MissingSalesCosts+want.MissingReturnCosts) {
+		// A sale and its own return in one range are one sale here; the
+		// executive report counts both.
+		missing := int(want.MissingSalesCosts + want.MissingReturnCosts)
+		if got.MissingCostSales > missing || (missing > 0) != (got.MissingCostSales > 0) {
 			t.Fatalf("%s: missing sales %d, executive %d + %d", label, got.MissingCostSales, want.MissingSalesCosts, want.MissingReturnCosts)
 		}
 		return got, rows
@@ -198,6 +201,59 @@ func TestProductReportAgreesWithExecutive(t *testing.T) {
 	_, rows = agree("order without lines", d(4), d(4))
 	if r := rows[0]; r.SalesCents != 1234 || r.CostKnown {
 		t.Fatalf("order without lines: %+v", r)
+	}
+	// It is not a product, but its cost is still missing.
+	lineless, _ := agree("order without lines again", d(4), d(4))
+	if lineless.Products() != 0 || lineless.MissingCostProducts != 0 || !lineless.MissingCostUnlisted ||
+		lineless.MissingCostSalesCents != 1234 || lineless.Total.CostKnown {
+		t.Fatalf("order without lines summary: %+v", lineless)
+	}
+
+	// Sales value without a cost is net of returns, restocked or not: a sale
+	// voided the same day, and one of two damaged units refunded.
+	paid := func(day, qty int, amount float64) domain.Order {
+		t.Helper()
+		o, err := orders.CreateSale(ctx, domain.Order{
+			WorkspaceID: ws.ID, WalkIn: true, OrderDate: d(day), Status: domain.OrderStatusOpen, CreatedBy: actor,
+			Items: []domain.OrderItem{{ProductID: c.ID, Quantity: qty}},
+		}, []domain.InvoicePayment{{Amount: amount, Method: domain.PayCash}}, actor.ID, d(day))
+		if err != nil {
+			t.Fatal(err)
+		}
+		if o, err = orders.Get(ctx, ws.ID, o.ID); err != nil {
+			t.Fatal(err)
+		}
+		return o
+	}
+	reverse := func(o domain.Order, r domain.SaleReversal) {
+		t.Helper()
+		r.Quote = true
+		q, err := orders.ReverseSale(ctx, ws.ID, o.ID, actor, r)
+		if err != nil {
+			t.Fatal(err)
+		}
+		r.Quote, r.Confirmation = false, q.Confirmation
+		if _, err := orders.ReverseSale(ctx, ws.ID, o.ID, actor, r); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if _, err := pool.Exec(ctx, "UPDATE products SET cost = 0 WHERE id = $1", c.ID); err != nil {
+		t.Fatal(err)
+	}
+	voided := paid(5, 1, 4.28)
+	reverse(voided, domain.SaleReversal{Token: "void", Date: d(5), Kind: domain.SaleVoid, Reason: "Mistake"})
+	got, _ = agree("voided the same day", d(5), d(5))
+	if got.MissingCostSalesCents != 0 || got.Total.SalesCents != 0 || got.MissingCostProducts != 1 {
+		t.Fatalf("voided sale without a cost: %+v", got)
+	}
+	damaged := paid(6, 2, 8.56)
+	reverse(damaged, domain.SaleReversal{
+		Token: "damaged", Date: d(6), Kind: domain.SaleRefund, Reason: "Broken",
+		Items: map[int]domain.ReturnItem{damaged.Items[0].ID: {Quantity: 1}},
+	})
+	got, _ = agree("damaged return", d(6), d(6))
+	if got.MissingCostSalesCents != 400 || got.Total.SalesCents != 400 {
+		t.Fatalf("damaged return without a cost: %+v", got)
 	}
 
 	neighbor, err := reports.ProductReport(ctx, other.ID, d(1), d(4), "")
