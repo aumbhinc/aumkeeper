@@ -6,6 +6,7 @@ package sheetimport
 
 import (
 	"bytes"
+	"context"
 	"errors"
 	"fmt"
 	"strings"
@@ -49,6 +50,8 @@ type Row struct {
 	// Those have a dot for decimals, whatever the owner's country. nil when
 	// there are none.
 	Numbers []bool `json:",omitempty"`
+	// Hidden is a row the owner hid or filtered out in Excel.
+	Hidden bool `json:",omitempty"`
 }
 
 // Sheet is one worksheet, or a whole CSV file.
@@ -61,11 +64,16 @@ type Sheet struct {
 // order with hidden ones last, or a CSV file as one sheet. Cells are trimmed
 // and blank rows are dropped.
 func Read(src []byte) ([]Sheet, error) {
+	return ReadContext(context.Background(), src)
+}
+
+// ReadContext is Read that stops when ctx ends.
+func ReadContext(ctx context.Context, src []byte) ([]Sheet, error) {
 	switch {
 	case len(bytes.TrimSpace(src)) == 0:
 		return nil, unreadable("the file is empty")
 	case bytes.HasPrefix(src, []byte("PK\x03\x04")):
-		return readXLSX(src)
+		return readXLSX(ctx, src)
 	case bytes.HasPrefix(src, []byte{0xD0, 0xCF, 0x11, 0xE0}):
 		return nil, unreadable("this is an older Excel file (.xls). In Excel choose File, Save As, and pick Excel Workbook (.xlsx) or CSV")
 	case bytes.HasPrefix(src, []byte("%PDF")):
@@ -75,7 +83,7 @@ func Read(src []byte) ([]Sheet, error) {
 	if err != nil {
 		return nil, err
 	}
-	rows, err := readCSV(text)
+	rows, err := readCSV(ctx, text)
 	if err != nil {
 		return nil, err
 	}
@@ -103,11 +111,41 @@ func decodeText(src []byte) (string, error) {
 	if utf8.Valid(src) {
 		return string(src), nil
 	}
-	out, _, err := transform.Bytes(charmap.Windows1252.NewDecoder(), src)
+	out, _, err := transform.Bytes(codePage(src).NewDecoder(), src)
 	if err != nil {
 		return "", unreadable("the text could not be read")
 	}
 	return string(out), nil
+}
+
+// codePage picks the character set of text that isn't Unicode. Excel's "CSV
+// (Macintosh)" and "CSV (MS-DOS)" have accents of their own: read as Windows
+// text, "Café" becomes "CafŽ" or "Caf‚". Only Mac files end lines with a
+// carriage return alone. Otherwise a letter is followed by a mark that no
+// Windows text has there.
+func codePage(src []byte) *charmap.Charmap {
+	lone := bytes.Count(src, []byte("\r")) - bytes.Count(src, []byte("\r\n"))
+	if lone > 0 && !bytes.Contains(src, []byte("\n")) {
+		return charmap.Macintosh
+	}
+	lower := func(c byte) bool { return c >= 'a' && c <= 'z' }
+	// Windows has its accents from 0xC0 up, where the others have none.
+	for i := 1; i < len(src); i++ {
+		if src[i] >= 0xC0 && lower(src[i-1]) {
+			return charmap.Windows1252
+		}
+	}
+	for i := 1; i < len(src); i++ {
+		switch c := src[i]; {
+		case !lower(src[i-1]):
+		case c == 0x8E: // é on a Mac, Ž in Windows
+			return charmap.Macintosh
+		case c == 0x82, // é in MS-DOS, a low quotation mark in Windows
+			i+1 < len(src) && lower(src[i+1]) && (c >= 0x83 && c <= 0x84 || c >= 0x87 && c <= 0x8B || c == 0xA4):
+			return charmap.CodePage437
+		}
+	}
+	return charmap.Windows1252
 }
 
 // readCSV splits text into rows, choosing comma, semicolon or tab from what
@@ -117,13 +155,16 @@ func decodeText(src []byte) (string, error) {
 // before a separator or the end of the line, with any mark inside it
 // doubled. Anything else is refused: whatever is read from there on would be
 // a guess. A mark later in an unquoted value, as in 12" plate, is text.
-func readCSV(text string) ([]Row, error) {
+func readCSV(ctx context.Context, text string) ([]Row, error) {
 	// Old Mac files end lines with a carriage return alone.
 	text = strings.NewReplacer("\r\n", "\n", "\r", "\n").Replace(text)
 	comma := byte(sniffDelimiter(text))
 	var out []Row
 	size, line := 0, 1
 	for i := 0; i < len(text); {
+		if err := ctx.Err(); err != nil {
+			return nil, err
+		}
 		start, width := line, 0
 		var cells []string
 		var inner []innerLines
@@ -275,6 +316,10 @@ func tidy(rec []string) ([]string, bool) {
 		// ="0123" is how some systems make a spreadsheet keep the zeros.
 		if v, ok := strings.CutPrefix(c, `="`); ok && strings.HasSuffix(v, `"`) {
 			c = strings.TrimSuffix(v, `"`)
+		}
+		// So is '0123, as Shopify writes its SKUs and barcodes.
+		if v, ok := strings.CutPrefix(c, "'"); ok && v != "" && strings.Trim(v, "0123456789") == "" {
+			c = v
 		}
 		out[i] = c
 		if c != "" {

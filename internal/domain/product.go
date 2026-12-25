@@ -89,6 +89,10 @@ type Product struct {
 	// it has none. It also versions the image URL so browsers can cache it.
 	ImageUpdatedAt *time.Time
 
+	// RequestKey is the one-time key of the form or import row that adds
+	// the product; "" means none (no repeat check). Only used when creating.
+	RequestKey string
+
 	// System timestamps
 	CreatedAt time.Time
 	UpdatedAt time.Time

@@ -2,6 +2,7 @@ package services
 
 import (
 	"bytes"
+	"slices"
 	"strings"
 
 	"aumkeeper/internal/sheetimport"
@@ -35,7 +36,7 @@ find:
 	for _, sh := range sheets {
 		for i, r := range sh.Rows[:min(len(sh.Rows), staffTitleRows)] {
 			if c, _ := staffColumns(r.Cells); c != nil {
-				rows, cols = sh.Rows[i:], c
+				rows, cols = lastHeadings(sh.Rows[i:], c)
 				break find
 			}
 		}
@@ -46,6 +47,9 @@ find:
 		for j, v := range r.Cells {
 			if i == 0 || cols == nil || j < len(cols) && cols[j] != "" {
 				rec[j] = strings.TrimSpace(cellBreaks.Replace(v))
+				if j < len(r.Numbers) && r.Numbers[j] {
+					rec[j] = withoutZeros(rec[j])
+				}
 			}
 		}
 		if len(rec) > 0 && !allBlank(rec) {
@@ -56,6 +60,41 @@ find:
 		}
 	}
 	return []byte(out.String()), nil
+}
+
+// lastHeadings moves past headings that take more than one row, such as Name
+// merged over two rows beside Phone and Email under Contact: the reader
+// repeats a merged cell in each row, and the repeat is not a person. A
+// column keeps an earlier heading when its last one is not one we know.
+func lastHeadings(rows []sheetimport.Row, cols []string) ([]sheetimport.Row, []string) {
+	for len(rows) > 1 {
+		next, _ := staffColumns(rows[1].Cells)
+		if next == nil {
+			break
+		}
+		cells := slices.Clone(rows[1].Cells)
+		for j, c := range cols {
+			if j >= len(cells) {
+				cells = append(cells, rows[0].Cells[j])
+			} else if c != "" && next[j] == "" {
+				cells[j] = rows[0].Cells[j]
+			}
+		}
+		rows = slices.Clone(rows[1:])
+		rows[0].Cells = cells
+		cols, _ = staffColumns(cells)
+	}
+	return rows, cols
+}
+
+// withoutZeros is a number cell without the zeros its format puts in front,
+// when eight or nine digits are left. 123456789 shown as 0123456789 looks
+// like a phone number, and dropSSN has to see it as it is stored.
+func withoutZeros(v string) string {
+	if d := strings.TrimLeft(digits(v), "0"); strings.HasPrefix(v, "0") && (len(d) == 8 || len(d) == 9) && strings.Trim(v, "0123456789- ") == "" {
+		return d
+	}
+	return v
 }
 
 // NamesOnly reports whether the plan adds everyone on the list and nothing
