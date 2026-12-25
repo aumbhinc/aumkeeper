@@ -30,7 +30,7 @@ var listLabels = map[string]map[string]string{
 	ListOrders: {"customer": "Customer", "product": "Product", "sku": "SKU", "quantity": "Quantity", "date": "Date", "order": "Order number", "notes": "Notes"},
 	ListShifts: {"staff": "Staff", "date": "Date", "start": "Start", "end": "End", "times": "Hours", "position": "Position", "notes": "Notes"},
 	ListSuppliers: {"name": "Supplier", "contact": "Contact", "email": "Email", "phone": "Phone", "terms": "Payment terms",
-		"lead": "Lead time days", "notes": "Notes"},
+		"lead": "Lead time days", "address": "Address", "website": "Website", "notes": "Notes"},
 	ListExpenses: {"date": "Date", "amount": "Amount", "category": "Category", "vendor": "Paid to", "about": "Description", "notes": "Notes"},
 }
 
@@ -42,7 +42,7 @@ var extraColumns = map[string][]string{
 	ListCustomers: {"email", "phone", "street", "city", "state", "zip", "notes"},
 	ListOrders:    {"notes"},
 	ListShifts:    {"position", "notes"},
-	ListSuppliers: {"contact", "email", "phone", "terms", "lead", "notes"},
+	ListSuppliers: {"contact", "email", "phone", "terms", "lead", "address", "website", "notes"},
 	ListExpenses:  {"category", "vendor", "about", "notes"},
 }
 
@@ -126,7 +126,9 @@ func columnFits(col string, values []string) bool {
 			return ok || notWorking[nameKey(v)]
 		case "sku", "order", "product", "title", "company":
 			return !strings.Contains(v, "@")
-		case "street", "terms", "about", "notes":
+		case "website":
+			return strings.Contains(v, ".") && !strings.ContainsAny(v, "@ ")
+		case "street", "address", "terms", "about", "notes":
 			return !isDay(v) && !strings.Contains(v, "@")
 		}
 		return !isDay(v) && digits(v) == "" && !strings.Contains(v, "@") // a name of someone or something

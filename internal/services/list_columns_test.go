@@ -21,6 +21,10 @@ func TestNearColumn(t *testing.T) {
 		{ListExpenses, "Catagory", "Rent", "category"},
 		{ListExpenses, "Amout", "84.20", "amount"},
 		{ListSuppliers, "Supplier contact person", "Ana Diaz", "contact"},
+		{ListSuppliers, "Adress", "1 Main St", "address"},
+		{ListSuppliers, "Vendor website", "www.example.com", "website"},
+		{ListSuppliers, "Email adress", "a@example.com", "email"},
+		{ListSuppliers, "Acount number", "8812", ""},
 		// What is in the column doesn't fit.
 		{ListSuppliers, "Last contact", "12/01/2026", ""},
 		{ListCustomers, "Mobile carrier", "Acme Mobile", ""},
