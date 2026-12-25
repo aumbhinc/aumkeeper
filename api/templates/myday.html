@@ -72,7 +72,7 @@
       <input type="hidden" name="action" value="in"><button class="btn btn-primary" type="submit">Clock in</button>
       {{ end }}
     </form>
-    {{ with .StaleSince }}<div class="alert alert-error" role="alert">You're still clocked in from {{ . }}. Clock out when you finish.</div>{{ end }}
+    {{ with .StaleSince }}<div class="alert alert-error" role="alert">You're still clocked in from {{ . }}. Clocking out now saves the current time. If you finished earlier, {{ if $.MyDay.CanManage }}enter the real time in <a href="/timesheet/review">Review hours</a>{{ else }}ask an owner or admin to enter the real time{{ end }}.</div>{{ end }}
     {{ with .NextTask }}
     <section class="md-next" aria-labelledby="h-next">
       <div class="eyebrow">Next up</div>
