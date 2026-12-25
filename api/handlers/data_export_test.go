@@ -30,10 +30,14 @@ type exportFunc func(ctx context.Context, sink export.Sink) error
 func (f exportFunc) Export(ctx context.Context, _ int, _ export.Access, sink export.Sink) error {
 	return f(ctx, sink)
 }
-func (exportFunc) Delete(context.Context, int, string) error           { return nil }
-func (exportFunc) SetTimeZone(context.Context, int, int, string) error { return nil }
-func (exportFunc) SetCountry(context.Context, int, int, string) error  { return nil }
-func (exportFunc) HasAmounts(context.Context, int) (bool, error)       { return false, nil }
+func (f exportFunc) ExportList(ctx context.Context, _ int, _ string, _ export.Access, sink export.Sink) error {
+	return f(ctx, sink)
+}
+func (exportFunc) ListCounts(context.Context, int) (map[string]int, error) { return nil, nil }
+func (exportFunc) Delete(context.Context, int, string) error               { return nil }
+func (exportFunc) SetTimeZone(context.Context, int, int, string) error     { return nil }
+func (exportFunc) SetCountry(context.Context, int, int, string) error      { return nil }
+func (exportFunc) HasAmounts(context.Context, int) (bool, error)           { return false, nil }
 
 const exportTestWriteTimeout = 300 * time.Millisecond
 

@@ -292,6 +292,7 @@ func screenshotScreens(base string, publicRoutes []string) []screen {
 		{Name: "owner-products", Group: "owner", As: "owner", Path: "/products", Heading: "products"},
 		{Name: "owner-orders", Group: "owner", As: "owner", Path: "/orders", Heading: "orders"},
 		{Name: "owner-pickup-queue", Group: "owner", As: "owner", Path: "/orders/pickups", Heading: "Pickup queue"},
+		{Name: "owner-import-business", Group: "owner", As: "owner", Path: "/data/import", Heading: "Import my business"},
 		{Name: "owner-customers", Group: "owner", As: "owner", Path: "/customers", Heading: "customers"},
 		{Name: "owner-staff", Group: "owner", As: "owner", Path: "/staffs", Heading: "Staff"},
 		{Name: "owner-tasks", Group: "owner", As: "owner", Path: "/tasks", Heading: "Tasks"},
