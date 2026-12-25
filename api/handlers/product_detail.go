@@ -163,11 +163,17 @@ func optMoneyText(v *float64) string {
 	return moneyText(*v)
 }
 
-func margin(price, cost float64) (int, bool) {
+// margin is the profit as a percent of the price, and markup the same profit
+// as a percent of the cost. Neither is known without both a price and a cost.
+func margin(price, cost float64) (int, bool) { return profitPercent(price, cost, price) }
+
+func markup(price, cost float64) (int, bool) { return profitPercent(price, cost, cost) }
+
+func profitPercent(price, cost, of float64) (int, bool) {
 	if price <= 0 || cost <= 0 {
 		return 0, false
 	}
-	return int(math.Round((price - cost) / price * 100)), true
+	return int(math.Round((price - cost) / of * 100)), true
 }
 
 func tierRows(ts []domain.PriceTier) []render.TierRow {
