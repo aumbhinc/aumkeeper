@@ -282,6 +282,14 @@ var exportQueries = []exportQuery{
 	{"supplier_bills", []string{"b.id", "b.po_id", "b.supplier_id", "b.invoice_ref", "b.cents", "b.billed_on", "b.ahead_cents", "b.ahead_reason", "b.created_at", "(SELECT j.id FROM accounting_journals j WHERE j.workspace_id = b.workspace_id AND j.source_key = 'receipt:' || b.bill_key) AS journal_id"},
 		"FROM purchase_order_bills b WHERE b.workspace_id = $1", "b.id", anyone, nil},
 
+	// Reports of another register that the owner kept (#1677).
+	{"register_reports", []string{"id", "register", "kind", "file_name", "first_day", "last_day", "by_day", "row_count", "skipped_count", "net_cents", "tax_cents", "stated_cents", "includes_tax", "created_email", "created_at"},
+		"FROM pos_imports WHERE workspace_id = $1", "pos_imports.id", anyone, nil},
+	{"register_report_sales", []string{"import_id AS report_id", "position", "day", "code", "name", "category", "row_count", "quantity_milli", "net_cents", "tax_cents", "cost_cents"},
+		"FROM pos_import_facts WHERE workspace_id = $1", "import_id, pos_import_facts.position", anyone, nil},
+	{"register_report_days", []string{"register_key AS register", "day", "import_id AS report_id"},
+		"FROM pos_import_days WHERE workspace_id = $1", "register_key, pos_import_days.day", anyone, nil},
+
 	// Customers, sales and service.
 	{"customer_consent", []string{"customer_id", "channel", "status", "source", "granted_at", "withdrawn_at", "updated_at"},
 		"FROM customer_contact_consent WHERE workspace_id = $1", "customer_id, channel", anyone, nil},

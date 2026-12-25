@@ -1,0 +1,608 @@
+package repository
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"slices"
+	"time"
+
+	"aumkeeper/internal/domain"
+	"aumkeeper/internal/posreport"
+
+	"github.com/jackc/pgx/v5"
+)
+
+// Kept reports of another company's register (#1677, slice 2). They are that
+// register's record: nothing here reads or writes orders, stock or the books.
+
+// PosImport is one kept report.
+type PosImport struct {
+	ID          int64
+	Register    string
+	Kind        posreport.Kind
+	FileName    string
+	First, Last time.Time // midnight UTC
+	ByDay       bool
+	Rows        int
+	Skipped     int
+	NetCents    int64
+	TaxCents    int64
+	StatedCents *int64
+	IncludesTax bool
+	By          string // email of who kept it
+	At          time.Time
+	// Days is how many days the report speaks for, and Counted for how many
+	// of them it still counts: a newer report can have taken the others.
+	Days, Counted int
+
+	key string // the register's name in lower case, as Postgres writes it
+}
+
+// PosOverlap is a kept report that already counts for days of a new one.
+type PosOverlap struct {
+	Import PosImport
+	Days   []time.Time // the shared days
+	// NetCents is what the kept report says for the shared days, or for its
+	// whole period when it can't be split.
+	NetCents int64
+	// Products: the kept report names products, so replacing it by totals
+	// alone loses them.
+	Products bool
+}
+
+// PosAnswer is what the owner chose to do about days that are already kept.
+type PosAnswer string
+
+const (
+	PosAsk     PosAnswer = ""
+	PosReplace PosAnswer = "replace" // take the days over, in the same register
+	PosBoth    PosAnswer = "both"    // it is another register: count both
+)
+
+// PosKeep asks to keep one report.
+type PosKeep struct {
+	WorkspaceID int
+	Actor       domain.User
+	Register    string
+	FileName    string
+	Report      posreport.Snapshot // with First and Last set
+	Answer      PosAnswer
+	// Known are the imports the owner was shown when they answered. The
+	// answer says nothing about any other.
+	Known []int64
+}
+
+// PosKept: these same sales are kept already.
+type PosKept struct{ Import PosImport }
+
+func (e *PosKept) Error() string { return "this register report is kept already" }
+
+// PosOverlapping: days are kept already and the owner hasn't said, for all of
+// these reports, what to do. SameRegister are the ones that would be
+// replaced; without any, OtherRegisters are what a new register's name would
+// be counted beside.
+type PosOverlapping struct{ SameRegister, OtherRegisters []PosOverlap }
+
+func (e *PosOverlapping) Error() string { return "days of this register report are kept already" }
+
+// PosWhole: a kept total for several days can only be replaced whole.
+type PosWhole struct{ Import PosImport }
+
+func (e *PosWhole) Error() string { return "a kept total covers more days than this register report" }
+
+type PosImports struct{ repos *Repositories }
+
+func NewPosImports(r *Repositories) *PosImports { return &PosImports{repos: r} }
+
+const posImportColumns = `i.id, i.register, lower(i.register), i.kind, i.file_name, i.first_day, i.last_day, i.by_day, i.row_count, i.skipped_count,
+	i.net_cents, i.tax_cents, i.stated_cents, i.includes_tax, i.created_email, i.created_at,
+	CASE WHEN i.by_day THEN (SELECT count(DISTINCT f.day) FROM pos_import_facts f WHERE f.import_id = i.id AND f.workspace_id = i.workspace_id)
+	     ELSE i.last_day - i.first_day + 1 END,
+	(SELECT count(*) FROM pos_import_days d WHERE d.import_id = i.id AND d.workspace_id = i.workspace_id)`
+
+func scanPosImport(row pgx.CollectableRow) (PosImport, error) {
+	var i PosImport
+	err := row.Scan(&i.ID, &i.Register, &i.key, &i.Kind, &i.FileName, &i.First, &i.Last, &i.ByDay, &i.Rows, &i.Skipped,
+		&i.NetCents, &i.TaxCents, &i.StatedCents, &i.IncludesTax, &i.By, &i.At, &i.Days, &i.Counted)
+	return i, err
+}
+
+// posDB is a pool or a transaction.
+type posDB interface {
+	Query(ctx context.Context, sql string, args ...any) (pgx.Rows, error)
+}
+
+func posImports(ctx context.Context, db posDB, where string, args ...any) ([]PosImport, error) {
+	rows, err := db.Query(ctx, `SELECT `+posImportColumns+` FROM pos_imports i `+where, args...)
+	if err != nil {
+		return nil, err
+	}
+	return pgx.CollectRows(rows, scanPosImport)
+}
+
+// Registers are the names the business has used, the latest first.
+func (s *PosImports) Registers(ctx context.Context, ws int) ([]string, error) {
+	rows, err := s.repos.DB.Query(ctx, `SELECT min(register) FROM pos_imports WHERE workspace_id = $1 GROUP BY lower(register) ORDER BY max(id) DESC`, ws)
+	if err != nil {
+		return nil, fmt.Errorf("register names: %w", err)
+	}
+	return pgx.CollectRows(rows, pgx.RowTo[string])
+}
+
+// Same is the kept report with the same sales, nil when there is none.
+func (s *PosImports) Same(ctx context.Context, ws int, fingerprint string) (*PosImport, error) {
+	found, err := posImports(ctx, s.repos.DB, `WHERE i.workspace_id = $1 AND i.fingerprint = $2`, ws, fingerprint)
+	if err != nil || len(found) == 0 {
+		return nil, err
+	}
+	return &found[0], nil
+}
+
+// Overlaps are the kept reports of any register that count for these days,
+// the oldest day first.
+func (s *PosImports) Overlaps(ctx context.Context, ws int, days []time.Time) ([]PosOverlap, error) {
+	return posOverlaps(ctx, s.repos.DB, ws, days)
+}
+
+func posOverlaps(ctx context.Context, db posDB, ws int, days []time.Time) ([]PosOverlap, error) {
+	if len(days) == 0 {
+		return nil, nil
+	}
+	rows, err := db.Query(ctx, `SELECT import_id, day FROM pos_import_days WHERE workspace_id = $1 AND day = ANY($2::date[]) ORDER BY day, import_id`, ws, days)
+	if err != nil {
+		return nil, fmt.Errorf("kept register days: %w", err)
+	}
+	shared := map[int64][]time.Time{}
+	var ids []int64
+	var id int64
+	var day time.Time
+	if _, err := pgx.ForEachRow(rows, []any{&id, &day}, func() error {
+		if shared[id] == nil {
+			ids = append(ids, id)
+		}
+		shared[id] = append(shared[id], day)
+		return nil
+	}); err != nil {
+		return nil, fmt.Errorf("kept register days: %w", err)
+	}
+	if len(ids) == 0 {
+		return nil, nil
+	}
+	imports, err := posImports(ctx, db, `WHERE i.workspace_id = $1 AND i.id = ANY($2)`, ws, ids)
+	if err != nil {
+		return nil, fmt.Errorf("kept register reports: %w", err)
+	}
+	named, net := map[int64]bool{}, map[int64]int64{}
+	rows, err = db.Query(ctx, `SELECT f.import_id, bool_or(f.name <> '' OR f.code <> ''), COALESCE(sum(f.net_cents) FILTER (WHERE d.day IS NOT NULL OR f.day IS NULL), 0)::bigint
+		FROM pos_import_facts f LEFT JOIN pos_import_days d ON d.workspace_id = $1 AND d.import_id = f.import_id AND d.day = f.day AND d.day = ANY($3::date[])
+		WHERE f.workspace_id = $1 AND f.import_id = ANY($2) GROUP BY f.import_id`, ws, ids, days)
+	if err != nil {
+		return nil, fmt.Errorf("kept register sales: %w", err)
+	}
+	var products bool
+	var cents int64
+	if _, err := pgx.ForEachRow(rows, []any{&id, &products, &cents}, func() error {
+		named[id], net[id] = products, cents
+		return nil
+	}); err != nil {
+		return nil, fmt.Errorf("kept register sales: %w", err)
+	}
+	var out []PosOverlap
+	for _, id := range ids {
+		if at := slices.IndexFunc(imports, func(i PosImport) bool { return i.ID == id }); at >= 0 {
+			out = append(out, PosOverlap{Import: imports[at], Days: shared[id], NetCents: net[id], Products: named[id]})
+		}
+	}
+	return out, nil
+}
+
+// lockPosImports lets one person at a time change a business's kept reports.
+func lockPosImports(ctx context.Context, tx pgx.Tx, ws int) error {
+	_, err := tx.Exec(ctx, `SELECT pg_advisory_xact_lock(hashtextextended('pos_imports:' || $1::bigint::text, 0))`, ws)
+	return err
+}
+
+func auditPosImport(ctx context.Context, tx pgx.Tx, ws int, actor domain.User, id int64, action, what string) error {
+	_, err := tx.Exec(ctx, `INSERT INTO audit_events (workspace_id, actor_user_id, actor_label, subject, subject_id, action, fields)
+		VALUES ($1, $2, $3, 'register report', $4, $5, ARRAY[$6::text])`, ws, actor.ID, actor.Email, id, action, what)
+	return err
+}
+
+func posPeriod(first, last time.Time) string {
+	if first.Equal(last) {
+		return first.Format(time.DateOnly)
+	}
+	return first.Format(time.DateOnly) + " to " + last.Format(time.DateOnly)
+}
+
+func dayCount(n int) string {
+	if n == 1 {
+		return "1 day"
+	}
+	return fmt.Sprintf("%d days", n)
+}
+
+// Keep saves a report. It is a *PosKept, *PosOverlapping or *PosWhole error,
+// with nothing saved, when the owner has to decide something first.
+func (s *PosImports) Keep(ctx context.Context, k PosKeep) (int64, error) {
+	days := k.Report.Days()
+	if k.WorkspaceID <= 0 || k.Register == "" || len(k.Report.Facts) == 0 || len(days) == 0 {
+		return 0, errors.New("keep register report: no business, register, sales or days")
+	}
+	tx, err := s.repos.DB.Begin(ctx)
+	if err != nil {
+		return 0, fmt.Errorf("keep register report: %w", err)
+	}
+	defer tx.Rollback(ctx)
+	id, err := keepPosImport(ctx, tx, k, days)
+	var kept *PosKept
+	var overlapping *PosOverlapping
+	var whole *PosWhole
+	if errors.As(err, &kept) || errors.As(err, &overlapping) || errors.As(err, &whole) {
+		return 0, err
+	}
+	if err == nil {
+		err = tx.Commit(ctx)
+	}
+	if err != nil {
+		return 0, fmt.Errorf("keep register report: %w", err)
+	}
+	return id, nil
+}
+
+func keepPosImport(ctx context.Context, tx pgx.Tx, k PosKeep, days []time.Time) (int64, error) {
+	ws, rep := k.WorkspaceID, k.Report
+	if err := lockPosImports(ctx, tx, ws); err != nil {
+		return 0, err
+	}
+	same, err := posImports(ctx, tx, `WHERE i.workspace_id = $1 AND i.fingerprint = $2`, ws, rep.Fingerprint)
+	if err != nil {
+		return 0, err
+	}
+	if len(same) > 0 {
+		return 0, &PosKept{same[0]}
+	}
+
+	// A name in other capitals is the same register, spelled as before.
+	var key string
+	var known bool
+	if err := tx.QueryRow(ctx, `SELECT lower($2::text), COALESCE((SELECT register FROM pos_imports WHERE workspace_id = $1 AND lower(register) = lower($2::text) ORDER BY id LIMIT 1), $2::text),
+		EXISTS (SELECT 1 FROM pos_imports WHERE workspace_id = $1 AND lower(register) = lower($2::text))`, ws, k.Register).Scan(&key, &k.Register, &known); err != nil {
+		return 0, err
+	}
+	overlaps, err := posOverlaps(ctx, tx, ws, days)
+	if err != nil {
+		return 0, err
+	}
+	var ask PosOverlapping
+	shown := true
+	for _, o := range overlaps {
+		if o.Import.key == key {
+			ask.SameRegister = append(ask.SameRegister, o)
+		} else {
+			ask.OtherRegisters = append(ask.OtherRegisters, o)
+		}
+	}
+	must, answer := ask.SameRegister, PosReplace
+	if len(must) == 0 && !known {
+		// The same register under a new name would be counted twice.
+		must, answer = ask.OtherRegisters, PosBoth
+	}
+	for _, o := range must {
+		shown = shown && slices.Contains(k.Known, o.Import.ID)
+		if answer == PosReplace && !o.Import.ByDay && len(o.Days) < o.Import.Counted {
+			return 0, &PosWhole{o.Import}
+		}
+	}
+	if len(must) > 0 && (k.Answer != answer || !shown) {
+		return 0, &ask
+	}
+	if len(ask.SameRegister) == 0 && len(ask.OtherRegisters) > 0 && k.Answer == PosReplace {
+		return 0, &ask // they meant to replace, and this name has nothing to replace
+	}
+
+	var id int64
+	if err := tx.QueryRow(ctx, `INSERT INTO pos_imports (workspace_id, register, kind, file_name, first_day, last_day, by_day, fingerprint,
+			row_count, skipped_count, net_cents, tax_cents, stated_cents, includes_tax, created_email)
+		VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15) RETURNING id`,
+		ws, k.Register, string(rep.Kind), k.FileName, rep.First, rep.Last, rep.ByDay, rep.Fingerprint,
+		rep.Rows, rep.Skipped, rep.NetCents, rep.TaxCents, rep.StatedCents, rep.IncludesTax, k.Actor.Email).Scan(&id); err != nil {
+		return 0, err
+	}
+	if _, err := tx.CopyFrom(ctx, pgx.Identifier{"pos_import_facts"},
+		[]string{"import_id", "position", "workspace_id", "day", "code", "name", "category", "row_count", "quantity_milli", "net_cents", "tax_cents", "cost_cents"},
+		pgx.CopyFromSlice(len(rep.Facts), func(n int) ([]any, error) {
+			f := rep.Facts[n]
+			var day *time.Time
+			if rep.ByDay {
+				day = &f.Day
+			}
+			return []any{id, n + 1, ws, day, f.Code, f.Name, f.Category, f.Rows, f.QtyMilli, f.NetCents, f.TaxCents, f.CostCents}, nil
+		})); err != nil {
+		return 0, err
+	}
+	// The earlier reports keep their rows, so that removing this one can
+	// give the days back.
+	replaced, err := tx.Exec(ctx, `DELETE FROM pos_import_days WHERE workspace_id = $1 AND register_key = $2 AND day = ANY($3::date[])`, ws, key, days)
+	if err != nil {
+		return 0, err
+	}
+	if err := claimPosDays(ctx, tx, ws, key, id, days); err != nil {
+		return 0, err
+	}
+	what := "kept " + k.Register + ", " + posPeriod(rep.First, rep.Last)
+	if n := replaced.RowsAffected(); n > 0 {
+		what += ", replacing " + dayCount(int(n))
+	}
+	return id, auditPosImport(ctx, tx, ws, k.Actor, id, "insert", what)
+}
+
+func claimPosDays(ctx context.Context, tx pgx.Tx, ws int, key string, id int64, days []time.Time) error {
+	_, err := tx.Exec(ctx, `INSERT INTO pos_import_days (workspace_id, register_key, day, import_id) SELECT $1, $2, day, $4 FROM unnest($3::date[]) AS day`, ws, key, days, id)
+	return err
+}
+
+// List returns a page of kept reports, the latest kept first, and whether
+// there are older ones. before is the last id of the page above, or 0.
+func (s *PosImports) List(ctx context.Context, ws int, before int64, limit int) (list []PosImport, more bool, err error) {
+	list, err = posImports(ctx, s.repos.DB, `WHERE i.workspace_id = $1 AND ($2::bigint = 0 OR i.id < $2) ORDER BY i.id DESC LIMIT $3`, ws, before, limit+1)
+	if err != nil {
+		return nil, false, fmt.Errorf("kept register reports: %w", err)
+	}
+	if len(list) > limit {
+		return list[:limit], true, nil
+	}
+	return list, false, nil
+}
+
+// Get returns one kept report with its facts and the days it still counts
+// for. ErrNotFound when the business has none with that id.
+func (s *PosImports) Get(ctx context.Context, ws int, id int64) (PosImport, []posreport.Fact, []time.Time, error) {
+	fail := func(err error) (PosImport, []posreport.Fact, []time.Time, error) {
+		return PosImport{}, nil, nil, fmt.Errorf("kept register report: %w", err)
+	}
+	found, err := posImports(ctx, s.repos.DB, `WHERE i.workspace_id = $1 AND i.id = $2`, ws, id)
+	if err != nil {
+		return fail(err)
+	}
+	if len(found) == 0 {
+		return PosImport{}, nil, nil, ErrNotFound
+	}
+	rows, err := s.repos.DB.Query(ctx, `SELECT day, code, name, category, row_count, quantity_milli, net_cents, tax_cents, cost_cents
+		FROM pos_import_facts WHERE workspace_id = $1 AND import_id = $2 ORDER BY position`, ws, id)
+	if err != nil {
+		return fail(err)
+	}
+	facts, err := pgx.CollectRows(rows, scanPosFact)
+	if err != nil {
+		return fail(err)
+	}
+	rows, err = s.repos.DB.Query(ctx, `SELECT day FROM pos_import_days WHERE workspace_id = $1 AND import_id = $2 ORDER BY day`, ws, id)
+	if err != nil {
+		return fail(err)
+	}
+	days, err := pgx.CollectRows(rows, pgx.RowTo[time.Time])
+	if err != nil {
+		return fail(err)
+	}
+	return found[0], facts, days, nil
+}
+
+func scanPosFact(row pgx.CollectableRow) (posreport.Fact, error) {
+	var f posreport.Fact
+	var day *time.Time
+	err := row.Scan(&day, &f.Code, &f.Name, &f.Category, &f.Rows, &f.QtyMilli, &f.NetCents, &f.TaxCents, &f.CostCents)
+	if day != nil {
+		f.Day = *day
+	}
+	return f, err
+}
+
+// Remove deletes one kept report. Each day it counted for goes back to the
+// latest other report of that register that has it, so removing a report
+// undoes keeping it. ErrNotFound when the business has none with that id.
+func (s *PosImports) Remove(ctx context.Context, ws int, actor domain.User, id int64) error {
+	tx, err := s.repos.DB.Begin(ctx)
+	if err != nil {
+		return fmt.Errorf("remove register report: %w", err)
+	}
+	defer tx.Rollback(ctx)
+	if err := removePosImport(ctx, tx, ws, actor, id); err != nil {
+		if errors.Is(err, ErrNotFound) {
+			return err
+		}
+		return fmt.Errorf("remove register report: %w", err)
+	}
+	if err := tx.Commit(ctx); err != nil {
+		return fmt.Errorf("remove register report: %w", err)
+	}
+	return nil
+}
+
+func removePosImport(ctx context.Context, tx pgx.Tx, ws int, actor domain.User, id int64) error {
+	if err := lockPosImports(ctx, tx, ws); err != nil {
+		return err
+	}
+	var register, key string
+	var first, last time.Time
+	err := tx.QueryRow(ctx, `SELECT register, lower(register), first_day, last_day FROM pos_imports WHERE workspace_id = $1 AND id = $2`, ws, id).Scan(&register, &key, &first, &last)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return ErrNotFound
+	}
+	if err != nil {
+		return err
+	}
+	rows, err := tx.Query(ctx, `DELETE FROM pos_import_days WHERE workspace_id = $1 AND import_id = $2 RETURNING day`, ws, id)
+	if err != nil {
+		return err
+	}
+	free, err := pgx.CollectRows(rows, pgx.RowTo[time.Time])
+	if err != nil {
+		return err
+	}
+	if _, err := tx.Exec(ctx, `DELETE FROM pos_imports WHERE workspace_id = $1 AND id = $2`, ws, id); err != nil {
+		return err
+	}
+	back := 0
+	if len(free) > 0 {
+		older, err := posImports(ctx, tx, `WHERE i.workspace_id = $1 AND lower(i.register) = $2 AND i.first_day <= $4 AND i.last_day >= $3 ORDER BY i.id DESC`, ws, key, first, last)
+		if err != nil {
+			return err
+		}
+		for _, o := range older {
+			// A total for several days counts for all of them or none.
+			tag, err := tx.Exec(ctx, `
+				WITH own AS (
+					SELECT DISTINCT day FROM pos_import_facts WHERE workspace_id = $1 AND import_id = $3 AND day IS NOT NULL
+					UNION
+					SELECT $4::date + n FROM generate_series(0, $5::date - $4::date) AS n WHERE NOT $6::boolean
+				), free AS (
+					SELECT day FROM own WHERE NOT EXISTS (SELECT 1 FROM pos_import_days d WHERE d.workspace_id = $1 AND d.register_key = $2 AND d.day = own.day)
+				)
+				INSERT INTO pos_import_days (workspace_id, register_key, day, import_id)
+				SELECT $1, $2, day, $3 FROM free WHERE $6::boolean OR (SELECT count(*) FROM free) = (SELECT count(*) FROM own)`,
+				ws, key, o.ID, o.First, o.Last, o.ByDay)
+			if err != nil {
+				return err
+			}
+			back += int(tag.RowsAffected())
+		}
+	}
+	what := "removed " + register + ", " + posPeriod(first, last)
+	if back > 0 {
+		what += ", giving " + dayCount(back) + " back to earlier reports"
+	}
+	return auditPosImport(ctx, tx, ws, actor, id, "delete", what)
+}
+
+// PosPeriodSales are the kept sales of a stretch of days.
+type PosPeriodSales struct {
+	// Facts are summed over the days and have none. Taxed are those of
+	// reports that only have sales with tax in them, so never add the two.
+	Facts, Taxed []posreport.Fact
+	Registers    []PosRegisterDays
+	// Partial are totals for a period that is only partly in these days.
+	// They can't be split, so they are in none of the figures.
+	Partial []PosImport
+}
+
+// PosRegisterDays is what one register has for each day.
+type PosRegisterDays struct {
+	Name string
+	// Sales by day, for reports that go by day.
+	Sales []PosDay
+	// Periods are the totals for several days that are counted.
+	Periods []PosImport
+	// Missing are the days that no kept report speaks for.
+	Missing []time.Time
+}
+
+type PosDay struct {
+	Day         time.Time
+	NetCents    int64
+	IncludesTax bool
+}
+
+// Period sums what counts for from to to, both days included.
+func (s *PosImports) Period(ctx context.Context, ws int, from, to time.Time) (PosPeriodSales, error) {
+	var out PosPeriodSales
+	fail := func(err error) (PosPeriodSales, error) {
+		return PosPeriodSales{}, fmt.Errorf("kept register sales: %w", err)
+	}
+	// One snapshot, or a report kept between two queries would be in half of
+	// the figures.
+	tx, err := s.repos.DB.BeginTx(ctx, pgx.TxOptions{IsoLevel: pgx.RepeatableRead, AccessMode: pgx.ReadOnly})
+	if err != nil {
+		return fail(err)
+	}
+	defer tx.Rollback(ctx)
+
+	// A day of a report that goes by day, or a period that lies wholly in
+	// the days asked for and still counts.
+	const counted = `
+		FROM pos_import_facts f JOIN pos_imports i ON i.workspace_id = f.workspace_id AND i.id = f.import_id
+		WHERE f.workspace_id = $1 AND i.first_day <= $3 AND i.last_day >= $2 AND (
+			i.by_day AND f.day BETWEEN $2 AND $3 AND EXISTS (SELECT 1 FROM pos_import_days d
+				WHERE d.workspace_id = $1 AND d.import_id = i.id AND d.day = f.day)
+			OR NOT i.by_day AND i.first_day >= $2 AND i.last_day <= $3 AND EXISTS (SELECT 1 FROM pos_import_days d
+				WHERE d.workspace_id = $1 AND d.import_id = i.id))`
+	rows, err := tx.Query(ctx, `SELECT i.includes_tax, f.code, f.name, f.category, sum(f.row_count)::bigint, sum(f.quantity_milli)::bigint, sum(f.net_cents)::bigint, sum(f.tax_cents)::bigint, sum(f.cost_cents)::bigint `+counted+`
+		GROUP BY i.includes_tax, f.code, f.name, f.category, sign(f.quantity_milli), sign(f.net_cents), f.cost_cents IS NULL
+		ORDER BY f.code, f.name, f.category, sign(f.net_cents) DESC, sign(f.quantity_milli) DESC, f.cost_cents IS NULL`, ws, from, to)
+	if err != nil {
+		return fail(err)
+	}
+	var f posreport.Fact
+	var taxed bool
+	if _, err := pgx.ForEachRow(rows, []any{&taxed, &f.Code, &f.Name, &f.Category, &f.Rows, &f.QtyMilli, &f.NetCents, &f.TaxCents, &f.CostCents}, func() error {
+		fact := f
+		if f.CostCents != nil {
+			cost := *f.CostCents
+			fact.CostCents = &cost
+		}
+		if taxed {
+			out.Taxed = append(out.Taxed, fact)
+		} else {
+			out.Facts = append(out.Facts, fact)
+		}
+		return nil
+	}); err != nil {
+		return fail(err)
+	}
+
+	at := map[string]int{}
+	rows, err = tx.Query(ctx, `SELECT lower(register), min(register) FROM pos_imports WHERE workspace_id = $1 GROUP BY 1 ORDER BY 1`, ws)
+	if err != nil {
+		return fail(err)
+	}
+	var key, name string
+	if _, err := pgx.ForEachRow(rows, []any{&key, &name}, func() error {
+		at[key] = len(out.Registers)
+		out.Registers = append(out.Registers, PosRegisterDays{Name: name})
+		return nil
+	}); err != nil {
+		return fail(err)
+	}
+	rows, err = tx.Query(ctx, `SELECT lower(i.register), f.day, sum(f.net_cents)::bigint, i.includes_tax `+counted+` AND i.by_day
+		GROUP BY 1, 2, 4 ORDER BY 1, 2`, ws, from, to)
+	if err != nil {
+		return fail(err)
+	}
+	var day PosDay
+	if _, err := pgx.ForEachRow(rows, []any{&key, &day.Day, &day.NetCents, &day.IncludesTax}, func() error {
+		r := &out.Registers[at[key]]
+		r.Sales = append(r.Sales, day)
+		return nil
+	}); err != nil {
+		return fail(err)
+	}
+	periods, err := posImports(ctx, tx, `WHERE i.workspace_id = $1 AND NOT i.by_day AND i.first_day <= $3 AND i.last_day >= $2
+		AND EXISTS (SELECT 1 FROM pos_import_days d WHERE d.workspace_id = $1 AND d.import_id = i.id) ORDER BY i.first_day, i.id`, ws, from, to)
+	if err != nil {
+		return fail(err)
+	}
+	for _, p := range periods {
+		if p.First.Before(from) || p.Last.After(to) {
+			out.Partial = append(out.Partial, p)
+			continue
+		}
+		r := &out.Registers[at[p.key]]
+		r.Periods = append(r.Periods, p)
+	}
+	rows, err = tx.Query(ctx, `SELECT r.key, asked.on_day FROM (SELECT DISTINCT lower(register) AS key FROM pos_imports WHERE workspace_id = $1) r
+		CROSS JOIN (SELECT $2::date + n AS on_day FROM generate_series(0, $3::date - $2::date) AS n) asked
+		WHERE NOT EXISTS (SELECT 1 FROM pos_import_days d WHERE d.workspace_id = $1 AND d.register_key = r.key AND d.day = asked.on_day) ORDER BY 1, 2`, ws, from, to)
+	if err != nil {
+		return fail(err)
+	}
+	var missing time.Time
+	if _, err := pgx.ForEachRow(rows, []any{&key, &missing}, func() error {
+		r := &out.Registers[at[key]]
+		r.Missing = append(r.Missing, missing)
+		return nil
+	}); err != nil {
+		return fail(err)
+	}
+	return out, nil
+}
