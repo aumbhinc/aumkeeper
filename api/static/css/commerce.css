@@ -556,16 +556,23 @@ html:has(.kitchen-bar) { scroll-padding-bottom: calc(84px + env(safe-area-inset-
 .shop-shelf { max-width: 88rem; }
 .shop-shelf > * { min-width: 0; }
 .shop-tiles h2 { margin: 0 4px 10px; }
-.shop-tiles ul {
-    display: grid; grid-auto-flow: column; grid-auto-columns: 104px; gap: 10px;
-    margin: 0 calc(-1 * var(--commerce-gap)); padding: 2px var(--commerce-gap) 6px;
-    list-style: none; overflow-x: auto; scrollbar-width: none;
-}
+.shop-tiles ul { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 8px; margin: 0; padding: 0; list-style: none; }
 .shop-tiles a, .shop-tiles li > span {
     display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 4px;
-    height: 100%; min-height: 100px; padding: 10px 8px; border-radius: var(--commerce-radius);
+    height: 100%; min-height: 96px; padding: 10px 6px; border-radius: var(--commerce-radius);
     background: var(--commerce-card); color: var(--commerce-text);
-    font-size: .9375rem; font-weight: 600; line-height: 1.2; text-align: center; text-decoration: none;
+    font-size: .875rem; font-weight: 600; line-height: 1.2; text-align: center; text-decoration: none;
+}
+/* A phone shows two rows of tiles and the one being looked at; the button
+   under them opens the rest. The category list in the search form has
+   them all either way. */
+.shop-tiles-all { position: relative; width: 100%; margin-top: 8px; }
+.shop-tiles-all input { position: absolute; inset: 0; width: 100%; height: 100%; margin: 0; opacity: 0; cursor: pointer; }
+.shop-tiles-all:focus-within { outline: 2px solid var(--commerce-focus); outline-offset: 3px; }
+@media (max-width: 767.98px) {
+    .shop-tiles li:nth-child(n+7):not(:has([aria-current])) { display: none; }
+    .shop-tiles:has(.shop-tiles-all input:checked) li:nth-child(n+7) { display: block; }
+    .shop-tiles:has(.shop-tiles-all input:checked) .shop-tiles-all { display: none; }
 }
 .shop-tiles .food-icon { width: 34px; height: 34px; color: var(--commerce-accent); stroke-width: 2; }
 .shop-tile-name { max-width: 100%; overflow-wrap: break-word; hyphens: auto; }
@@ -600,10 +607,9 @@ html:has(.kitchen-bar) { scroll-padding-bottom: calc(84px + env(safe-area-inset-
 .shop-pager > :last-child { justify-self: end; }
 .shop-pager > :first-child { justify-self: start; }
 @media (min-width: 768px) {
-    .shop-tiles ul {
-        grid-auto-flow: row; grid-template-columns: repeat(auto-fill, minmax(124px, 1fr));
-        margin: 0; padding: 0; overflow: visible;
-    }
+    .shop-tiles ul { grid-template-columns: repeat(auto-fill, minmax(124px, 1fr)); gap: 10px; }
+    .shop-tiles a, .shop-tiles li > span { min-height: 100px; padding: 10px 8px; font-size: .9375rem; }
+    .shop-tiles-all { display: none; }
     .shop-shelf .commerce-catalog { grid-template-columns: repeat(auto-fill, minmax(200px, 1fr)); gap: 14px; }
     .shop-shelf .commerce-product { padding: 0 12px 12px; gap: 10px; }
     .shop-shelf .commerce-photo {

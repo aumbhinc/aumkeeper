@@ -218,6 +218,8 @@ addEventListener("pageshow", function () {
         <ul>{{ range . }}
             <li>{{ if .Href }}<a href="{{ .Href }}"{{ if .Current }} aria-current="true"{{ end }}>{{ template "food_icon" .Icon }}<span class="shop-tile-name">{{ .Name }}</span>{{ if .Count }}<span class="shop-tile-count">{{ .Count }}</span>{{ end }}</a>{{ else }}<span>{{ template "food_icon" .Icon }}<span class="shop-tile-name">{{ .Name }}</span></span>{{ end }}</li>{{ end }}
         </ul>
+        {{/* A phone shows the first six; this opens the rest, without script. */}}
+        {{ if and (gt (len .) 6) (index . 0).Href }}<label class="commerce-button commerce-secondary shop-tiles-all"><input type="checkbox"><span>All {{ len $.Categories }} categories</span></label>{{ end }}
     </nav>
     {{ end }}
 {{ end }}

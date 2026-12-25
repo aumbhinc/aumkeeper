@@ -125,10 +125,18 @@ func (v *storefrontView) applyShelf(f repository.CatalogFilter, total int, count
 	slug := v.Store.Slug
 	page := max(f.Page, 1)
 	if len(v.Categories) > 1 {
+		// A tile counts what tapping it lists, and lands on the products.
+		count := func(c repository.CategoryCount) int {
+			if f.ReadyOnly {
+				return c.Ready
+			}
+			return c.All
+		}
+		const at = "#products-heading"
 		tiles := make([]shopTile, 0, len(v.Categories)+1)
-		tiles = append(tiles, shopTile{Name: "All", Icon: "bag", Href: shelfQuery(slug, "", "", f.ReadyOnly, 1), Count: all.All, Current: f.Category == ""})
+		tiles = append(tiles, shopTile{Name: "All", Icon: "bag", Href: shelfQuery(slug, "", "", f.ReadyOnly, 1) + at, Count: count(all), Current: f.Category == ""})
 		for _, c := range v.Categories {
-			tiles = append(tiles, shopTile{Name: c, Icon: shopIcon(c, ""), Href: shelfQuery(slug, "", c, f.ReadyOnly, 1), Count: counts[c].All, Current: c == f.Category})
+			tiles = append(tiles, shopTile{Name: c, Icon: shopIcon(c, ""), Href: shelfQuery(slug, "", c, f.ReadyOnly, 1) + at, Count: count(counts[c]), Current: c == f.Category})
 		}
 		v.Tiles = tiles
 	}

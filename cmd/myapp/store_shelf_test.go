@@ -90,8 +90,8 @@ func TestStoreShelf(t *testing.T) {
 	}
 	for _, want := range []string{
 		`>Shop by category</h2>`,
-		`href="/shop/corner-shop?category=Soda"`,
-		`href="/shop/corner-shop?category=Ice&#43;Cream"`,
+		`href="/shop/corner-shop?category=Soda#products-heading"`,
+		`href="/shop/corner-shop?category=Ice&#43;Cream#products-heading"`,
 		`#food-icon-bottle`, `#food-icon-icecream`, `#food-icon-ice"`, `#food-icon-candy`, `#food-icon-basket`, `#food-icon-tag`,
 		`href="/shop/corner-shop?show=ready"`,
 		`>1–36 of 2003<`,
@@ -131,7 +131,7 @@ func TestStoreShelf(t *testing.T) {
 	ice := page("?category=Ice+Cream")
 	if articles(ice) != 36 || boxes(ice) != 2 || !strings.Contains(ice, `>1–36 of 334<`) ||
 		!strings.Contains(ice, `href="/shop/corner-shop?category=Ice&#43;Cream&amp;page=2#products-heading" rel="next"`) ||
-		!strings.Contains(ice, `href="/shop/corner-shop?category=Ice&#43;Cream" aria-current="true"`) {
+		!strings.Contains(ice, `href="/shop/corner-shop?category=Ice&#43;Cream#products-heading" aria-current="true"`) {
 		t.Errorf("Ice Cream: %d products, %d to order", articles(ice), boxes(ice))
 	}
 	// A search keeps its words on the next page.
@@ -142,8 +142,18 @@ func TestStoreShelf(t *testing.T) {
 	// Ready to order: only what a cart takes, with the choice kept.
 	ready := page("?show=ready")
 	if articles(ready) != 8 || boxes(ready) != 8 || strings.Contains(ready, "Not available online yet") || strings.Contains(ready, "shop-pager") ||
-		!strings.Contains(ready, `content="noindex"`) || !strings.Contains(ready, `href="/shop/corner-shop?category=Soda&amp;show=ready"`) {
+		!strings.Contains(ready, `content="noindex"`) || !strings.Contains(ready, `href="/shop/corner-shop?category=Soda&amp;show=ready#products-heading"`) {
 		t.Errorf("ready to order: %d products, %d to order; want 8 and 8", articles(ready), boxes(ready))
+	}
+	// A tile counts what tapping it lists: every product, or those ready.
+	if !strings.Contains(first, `<span class="shop-tile-name">Ice Cream</span><span class="shop-tile-count">334</span>`) ||
+		!strings.Contains(ready, `<span class="shop-tile-name">Ice Cream</span><span class="shop-tile-count">2</span>`) ||
+		strings.Contains(ready, `<span class="shop-tile-name">Merchandise</span><span class="shop-tile-count">`) {
+		t.Error("a tile must count what it lists, and show no number for none")
+	}
+	// More than six tiles: a phone gets a button for the rest.
+	if !strings.Contains(first, `>All 9 categories</span>`) {
+		t.Error("the button that opens every category is missing")
 	}
 	if none := page("?category=Merchandise&show=ready"); articles(none) != 0 || !strings.Contains(none, "can be ordered online right now") {
 		t.Error("a category with nothing to order must say so and offer everything")
