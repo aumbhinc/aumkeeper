@@ -147,6 +147,25 @@ func TestRepeatDayInBrowser(t *testing.T) {
 		t.Fatal(err)
 	}
 
+	// A shift's own sheet stays open (it used to leave for the week by
+	// itself), and offers to repeat that shift.
+	var editing, sheetOpen, oneShift string
+	if err := chromedp.Run(bctx,
+		chromedp.Navigate(base+"/schedule/shifts/"+anaMonday+"/edit"),
+		chromedp.WaitVisible("#shift-sheet a.sc-rep", chromedp.ByQuery),
+		chromedp.Sleep(1500*time.Millisecond),
+		chromedp.Location(&editing),
+		chromedp.Evaluate(`String(document.getElementById("shift-sheet").matches(":modal"))`, &sheetOpen),
+		chromedp.Click("#shift-sheet a.sc-rep", chromedp.ByQuery),
+		chromedp.WaitVisible("#repeat-title", chromedp.ByQuery),
+		chromedp.TextContent("#repeat-title", &oneShift, chromedp.ByQuery),
+	); err != nil {
+		t.Fatalf("editing a shift, then repeating it: %v", err)
+	}
+	if !strings.HasSuffix(editing, "/schedule/shifts/"+anaMonday+"/edit") || sheetOpen != "true" || oneShift != "Repeat this shift" {
+		t.Fatalf("the edit sheet should stay open on %q (modal %s) and lead to %q", editing, sheetOpen, oneShift)
+	}
+
 	// Weekdays, then Weekend, pick the right days and replace each other.
 	var weekdays, weekend []string
 	read := `Array.from(document.querySelectorAll('#repeat-form input[name="to"]:checked')).map(b => b.value)`

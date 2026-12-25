@@ -515,7 +515,9 @@ a.sc-x{display:inline-flex;align-items:center;justify-content:center;text-decora
   if (!sheet || typeof sheet.showModal !== "function") return;
   var form = document.getElementById("shift-form");
   // The server opens the sheet for an edit or an error; make it modal.
-  if (sheet.hasAttribute("data-open")) { sheet.close(); sheet.showModal(); }
+  // Taking the attribute off, not close(): close() announces a close, and
+  // the handler below would then leave an edit for the week by itself.
+  if (sheet.hasAttribute("data-open")) { sheet.removeAttribute("open"); sheet.showModal(); }
   // "+" buttons and the floating button open a fresh sheet for that day.
   document.addEventListener("click", function (e) {
     var add = e.target.closest("[data-add]");
