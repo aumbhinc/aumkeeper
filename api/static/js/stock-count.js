@@ -213,6 +213,12 @@
     }
   });
 
+  // Enter in a count box never sends the form, even when the cursor moved
+  // into the box between the key going down and its character arriving.
+  list.addEventListener('keypress', e => {
+    if (e.key === 'Enter' && countInput(e.target)) e.preventDefault();
+  });
+
   adds.checked = storage.get(MODE_KEY) === '1';
   adds.onchange = () => {
     storage.set(MODE_KEY, adds.checked ? '1' : '0');
