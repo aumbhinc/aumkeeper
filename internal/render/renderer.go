@@ -1844,7 +1844,7 @@ func (r *Renderer) RenderStatus(w http.ResponseWriter, status int, page string, 
 		if data.Account.Store {
 			aumScope = ""
 		}
-		fmt.Fprintf(w, `<script defer src="/static/js/ask-aum.js?v=a5f89746" data-mode="%s" data-ai="%t" data-endpoint="%s" data-scope="%s"></script>`,
+		fmt.Fprintf(w, `<script defer src="/static/js/ask-aum.js?v=5c17cd10" data-mode="%s" data-ai="%t" data-endpoint="%s" data-scope="%s"></script>`,
 			mode, aumDrafts(data.Account), endpoint, template.HTMLEscapeString(aumScope))
 		body = body[i:]
 	}
