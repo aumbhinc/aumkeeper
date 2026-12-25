@@ -221,6 +221,16 @@ var exportQueries = []exportQuery{
 	{"plan_payments", []string{"id", "order_id", "kind", "amount_cents", "method", "reference", "recorded_at"},
 		"FROM plan_payments WHERE workspace_id = $1", "plan_payments.id", anyone, nil},
 
+	// Work given to Aum Influencers (#1212, #1213). The one-time form key
+	// and the access grant's number stay out.
+	{"influencer_assignments", []string{"id", "invited_email", "title", "scope", "deliverables", "tools", "ends_on", "status", "terms_version", "created_at", "accepted_at", "declined_at", "ended_at",
+		// The business is not told that someone withdrew their registration;
+		// the page says the influencer ended it.
+		"CASE ended_by WHEN 'withdrawal' THEN 'influencer' ELSE ended_by END AS ended_by"},
+		"FROM influencer_assignments WHERE workspace_id = $1", "influencer_assignments.id", anyone, nil},
+	{"influencer_contributions", []string{"assignment_id", "seq", "kind", "deliverable", "note", "rating", "side", "recorded_at", "prev_hash", "hash"},
+		"FROM influencer_contributions WHERE workspace_id = $1", "influencer_contributions.assignment_id, influencer_contributions.seq", anyone, nil},
+
 	// Catalog, stock and purchasing.
 	{"product_families", []string{"id", "name"},
 		"FROM product_families WHERE workspace_id = $1", "product_families.id", anyone, nil},

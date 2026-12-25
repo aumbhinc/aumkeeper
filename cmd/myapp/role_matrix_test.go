@@ -186,6 +186,7 @@ func TestRoleMatrix(t *testing.T) {
 		{"/executive/export.csv?kind=sales&" + period, ok, ok, forbidden},
 		{"/products/catalog.pdf", ok, ok, ok},
 		{"/team", ok, ok, ok},
+		{"/assignments", ok, ok, notFound},
 		{"/billing", ok, ok, ok},
 		{"/invoices", ok, ok, ok},
 		{"/invoices/" + invoiceID + ".pdf", ok, ok, ok},

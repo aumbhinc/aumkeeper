@@ -36,7 +36,9 @@ The account type has six permission methods: `CanManageTeam` (`account.go:88`), 
 | Make owner decisions (approve or reject recommendations) | yes | no | no | no | `api/handlers/owner_decision.go:24` |
 | Open the support access page | yes | no | no | no | `api/handlers/support_access.go:29` |
 | Turn the two-factor requirement on or off | yes | no | no | no | `internal/services/two_factor_service.go:275` |
-| Grant or revoke an Aum Influencer's Aum access | yes | no | no | no | `internal/aum/grants.go:52,94,106` |
+| Grant or revoke an Aum Influencer's Aum access | yes | no | no | no | `internal/aum/grants.go` (`GrantAccess`, `RevokeAccess`, `Grants`) |
+| Create, end or rate an Aum Influencer assignment | yes | no | no | no | `internal/aum/assignments.go` (`manager`), `api/handlers/assignments.go` (#1212) |
+| See assignments; confirm or dispute delivered work | yes | yes | no | no | the same (#1213) |
 | Set Aum's standing delegation policy | yes | no | no | no | `internal/services/delegation_service.go:41-42` |
 | Online store settings, publishing and Store Studio | yes | yes | no | no | `api/handlers/merchant_publishing.go:22`, `store_studio.go:107`, `store_studio_hero.go:40` |
 | Set or remove a product's age limit (18 or 21 and over; restricted products are sold in store only, #1166) | yes | yes | no | no | `api/handlers/product_detail.go` (`saveAge`, `canPrice`) |
@@ -110,7 +112,7 @@ Every Aum tool run goes through `Executor.dispatch` (`internal/aum/executor.go:3
 
 Other Aum rules:
 
-- An Aum Influencer's grant names 1 to 32 tools, lasts at most 30 days (`MaxGrant`, `internal/aum/grants.go:19`), cannot be given to the owner who grants it, and can only name tools that accept them (`Specialists: true`, `grants.go:55-69`).
+- An Aum Influencer's grant names 1 to 32 tools, lasts at most 30 days (`MaxGrant`, `internal/aum/grants.go:19`), cannot be given to the owner who grants it, and can only name tools that accept them (`Specialists: true`, `checkGrant` in `grants.go`). An accepted assignment issues such a grant and ending it revokes it (#1212).
 - An Aum Influencer sees only their own requests; a member sees their own; an owner or admin sees any in the workspace (`executor.go:296-305`).
 - `ActionPolicy.Authorize` (`internal/assistant/delegation.go:37`) decides whether Aum may act without asking. High-authority kinds always go to the owner for approval. Otherwise the owner's standing policy must cover the action. Aum cannot create or widen that policy: only an owner account can (`delegation_service.go:41-42`).
 
