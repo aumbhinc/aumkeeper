@@ -124,6 +124,7 @@ func shelfQuery(slug, search, category string, readyOnly bool, page int) string 
 func (v *storefrontView) applyShelf(f repository.CatalogFilter, total int, counts map[string]repository.CategoryCount, all repository.CategoryCount) {
 	slug := v.Store.Slug
 	page := max(f.Page, 1)
+	v.offered, v.offeredKnown = all.Offered, counts != nil
 	if len(v.Categories) > 1 {
 		// A tile counts what tapping it lists, and lands on the products.
 		count := func(c repository.CategoryCount) int {
@@ -149,7 +150,8 @@ func (v *storefrontView) applyShelf(f repository.CatalogFilter, total int, count
 	if f.Search != "" {
 		scope = repository.CategoryCount{}
 	}
-	if f.ReadyOnly || (scope.Ready > 0 && scope.Ready < scope.All) {
+	// A store that takes no orders now has nothing "ready to order".
+	if f.ReadyOnly || (v.Ordering && scope.Ready > 0 && scope.Ready < scope.All) {
 		v.Choice = &shopChoice{AllHref: shelfQuery(slug, f.Search, f.Category, false, 1), ReadyHref: shelfQuery(slug, f.Search, f.Category, true, 1),
 			All: scope.All, Ready: scope.Ready, ReadyOnly: f.ReadyOnly}
 	}
