@@ -245,7 +245,7 @@ type Result struct {
 func Analyze(in Input) Result {
 	rep := in.Report
 	r := Result{
-		Kind: rep.Kind, From: rep.From, To: rep.To, Rows: len(rep.Lines),
+		Kind: rep.Kind, From: rep.From, To: rep.To,
 		SalesIncludeTax: rep.NetIncludesTax, CatalogEmpty: len(in.Items) == 0,
 		BeforeDiscounts: rep.BeforeDiscounts, TaxUnclear: rep.TaxUnclear,
 		Matched: map[Match]int{},
@@ -258,10 +258,12 @@ func Analyze(in Input) Result {
 	var covered, all big.Int
 
 	for _, l := range rep.Lines {
+		rows := max(1, l.Rows)
+		r.Rows += rows
 		r.SalesCents += l.NetCents
 		if l.NetCents < 0 {
 			r.RefundCents -= l.NetCents
-			r.RefundRows++
+			r.RefundRows += rows
 		}
 		if l.Date.IsZero() {
 			undated++
@@ -288,15 +290,15 @@ func Analyze(in Input) Result {
 		case known:
 			r.CoveredCents += l.NetCents
 			r.CostCents += cost
-			r.CostRows++
+			r.CostRows += rows
 			covered.Add(&covered, big.NewInt(magnitude(l.NetCents)))
 			if today {
-				r.TodaysCostRows++
+				r.TodaysCostRows += rows
 			}
 		case !empty:
 			missing++
 			if item != nil && item.CostCents != nil && qty == 0 {
-				r.NoQuantityRows++
+				r.NoQuantityRows += rows
 			}
 		}
 
@@ -529,17 +531,8 @@ func (r *Result) suggest() {
 // without costs, not free goods, so it is unknown, as everywhere else in
 // AumKeeper.
 func lineCost(l Line, item *Item, units int64) (cents int64, known, today bool) {
-	if l.CostCents != nil && *l.CostCents != 0 {
-		sign := l.QtyMilli
-		if sign == 0 {
-			sign = l.NetCents
-		}
-		switch c := *l.CostCents; {
-		case sign < 0:
-			return -magnitude(c), true, false // some registers print a refund's cost without its minus sign
-		case c > 0:
-			return c, true, false
-		}
+	if c, ok := ownCost(l); ok {
+		return c, true, false
 	}
 	if item == nil || item.CostCents == nil || *item.CostCents <= 0 || units == 0 {
 		return 0, false, false
@@ -547,6 +540,25 @@ func lineCost(l Line, item *Item, units int64) (cents int64, known, today bool) 
 	// Rounded up, so that many small rows never add up to too little.
 	c, ok := mulDiv(-*item.CostCents, units, 1000)
 	return -c, ok, ok
+}
+
+// ownCost is the cost the report itself gives a row: above zero for a sale
+// and below for a refund, never 0.
+func ownCost(l Line) (cents int64, known bool) {
+	if l.CostCents == nil || *l.CostCents == 0 {
+		return 0, false
+	}
+	sign := l.QtyMilli
+	if sign == 0 {
+		sign = l.NetCents
+	}
+	switch c := *l.CostCents; {
+	case sign < 0:
+		return -magnitude(c), true // some registers print a refund's cost without its minus sign
+	case c > 0:
+		return c, true
+	}
+	return 0, false
 }
 
 // catalog finds products by what a report prints.

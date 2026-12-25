@@ -56,6 +56,8 @@ type Line struct {
 	TaxCents int64
 	// CostCents is the cost of the whole line when the report gives one.
 	CostCents *int64
+	// Rows is how many of the file's rows a kept line sums up; 0 is one.
+	Rows int
 }
 
 // Skipped is a row that was left out, with the reason in the owner's words.
