@@ -422,11 +422,12 @@ func insertRound(ctx context.Context, tx pgx.Tx, ws, routineID int, at time.Time
 // it repeats an earlier report, whose first round is returned instead. The
 // token finds a form sent twice, but Back brings the same form back for
 // something else, so only the same kind in the same words is a repeat.
-// ErrNotFound when no running routine waits for it. fix, if set, opens a
-// repair with it.
-func (r *RoutineRepository) Report(ctx context.Context, ws int, userID, staffID int, event, report, token string, at time.Time, fix *Finish) (ids []int, joined bool, err error) {
+// fresh says that they meant another report than their earlier ones, so only
+// the same form sent again joins one. ErrNotFound when no running routine
+// waits for it. fix, if set, opens a repair with it.
+func (r *RoutineRepository) Report(ctx context.Context, ws int, userID, staffID int, event, report, token string, fresh bool, at time.Time, fix *Finish) (ids []int, joined bool, err error) {
 	err = pgx.BeginFunc(ctx, r.repos.DB, func(tx pgx.Tx) error {
-		tag, err := tx.Exec(ctx, `INSERT INTO routine_reports (workspace_id, token) VALUES ($1, $2) ON CONFLICT DO NOTHING`, ws, token)
+		tag, err := tx.Exec(ctx, `INSERT INTO routine_reports (workspace_id, token, created_at) VALUES ($1, $2, $3) ON CONFLICT DO NOTHING`, ws, token, at)
 		if err != nil {
 			return err
 		}
@@ -442,7 +443,8 @@ func (r *RoutineRepository) Report(ctx context.Context, ws int, userID, staffID 
 				SELECT d.id FROM routine_rounds d JOIN routines e ON e.id = d.routine_id
 				WHERE d.workspace_id = $1 AND e.cadence = 'on ' || $2::text AND d.report = $3 AND d.status = 'open'
 				  AND d.occurs_at > $4::timestamptz - interval '10 minutes' AND (d.reported_by = $5 OR d.reported_by_staff = $6)
-				ORDER BY d.occurs_at DESC, d.id LIMIT 1`, ws, event, report, at, nullIfZero(userID), nullIfZero(staffID)).Scan(&id)
+				  AND (NOT $7 OR d.occurs_at >= (SELECT created_at FROM routine_reports WHERE workspace_id = $1 AND token = $8))
+				ORDER BY d.occurs_at DESC, d.id LIMIT 1`, ws, event, report, at, nullIfZero(userID), nullIfZero(staffID), fresh, token).Scan(&id)
 			if err == nil {
 				ids, joined = []int{id}, true
 				return nil
@@ -462,7 +464,7 @@ func (r *RoutineRepository) Report(ctx context.Context, ws int, userID, staffID 
 		if len(routineIDs) == 0 {
 			return ErrNotFound
 		}
-		if slices.Contains(routines.Emergencies, event) {
+		if !fresh && slices.Contains(routines.Emergencies, event) {
 			first, err := join(ctx, tx, ws, userID, staffID, routineIDs, report, at)
 			if err != nil {
 				return fmt.Errorf("join report: %w", err)

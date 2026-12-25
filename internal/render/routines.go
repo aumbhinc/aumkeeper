@@ -133,6 +133,7 @@ type RoundView struct {
 	Qualified    string
 	Report       string
 	Joined       string // the time of the report this one was added to
+	NewToken     string // for the form that reports something else
 	Emergency    bool   // somebody may be in danger: say to call 911 first
 	Steps        []string
 	Proof        []RoundProof

@@ -1224,7 +1224,8 @@ var Emergencies = []string{"fire", "gas_smell", "medical", "incident", "fuel_spi
 // Report starts the routines for something that just happened. A broken
 // piece of equipment also opens its repair at once, so it waits for nobody.
 // joined says that this only repeated a report they made minutes ago.
-func (s *RoutineService) Report(ctx context.Context, acct domain.Account, event, what, token string) (id int, joined bool, err error) {
+// fresh says that they mean another one, so it never joins an earlier report.
+func (s *RoutineService) Report(ctx context.Context, acct domain.Account, event, what, token string, fresh bool) (id int, joined bool, err error) {
 	if acct.Workspace == nil {
 		return 0, false, ErrNoWorkspace
 	}
@@ -1248,7 +1249,7 @@ func (s *RoutineService) Report(ctx context.Context, acct domain.Account, event,
 	if err != nil {
 		return 0, false, err
 	}
-	ids, joined, err := s.repo.Report(ctx, acct.Workspace.ID, acct.User.ID, staffID, event, what, token, s.now(), fix)
+	ids, joined, err := s.repo.Report(ctx, acct.Workspace.ID, acct.User.ID, staffID, event, what, token, fresh, s.now(), fix)
 	switch {
 	case errors.Is(err, repository.ErrNotFound):
 		return 0, false, ErrNoEventRoutine

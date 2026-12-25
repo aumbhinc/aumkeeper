@@ -2087,6 +2087,8 @@ type MyDayView struct {
 	Rounds      []RoundCard
 	Events      []Option
 	ReportToken string
+	// ReportNew marks the next report as another one than the earlier ones.
+	ReportNew bool
 	// Emergencies are the events reported with one tap.
 	Emergencies []Option
 	// NextTask is the one task to do first: sent-back work, then the

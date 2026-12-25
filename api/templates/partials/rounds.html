@@ -44,17 +44,18 @@
   <h2 class="rd-em-h">Emergency? Tap once for what to do</h2>
   <p class="rd-911"><b>{{ template "not_help" }}</b></p>
   <p class="rd-hint">Fire or smell of gas: leave the building first.</p>
-  <div class="rd-em">{{ $tok := .ReportToken }}{{ range $i, $e := .Emergencies }}
-    <form method="POST" action="/rounds/report"><input type="hidden" name="token" value="{{ $tok }}{{ $i }}"><input type="hidden" name="event" value="{{ $e.Value }}"><button class="btn rd-em-b" type="submit">{{ $e.Label }}</button></form>{{ end }}
+  <div class="rd-em">{{ $tok := .ReportToken }}{{ $new := .ReportNew }}{{ range $i, $e := .Emergencies }}
+    <form method="POST" action="/rounds/report"><input type="hidden" name="token" value="{{ $tok }}{{ $i }}">{{ if $new }}<input type="hidden" name="new" value="1">{{ end }}<input type="hidden" name="event" value="{{ $e.Value }}"><button class="btn rd-em-b" type="submit">{{ $e.Label }}</button></form>{{ end }}
   </div>
   {{ end }}
   <h2 id="h-rounds">Due now{{ with .Rounds }} ({{ len . }}){{ end }}</h2>
   {{ if .Rounds }}{{ template "round_rows" .Rounds }}{{ else }}<p class="empty">Nothing due right now.</p>{{ end }}
   {{ if .Events }}
-  <details class="rd-more"{{ if not .Rounds }} open{{ end }}>
+  <details class="rd-more" id="report"{{ if or .ReportNew (not .Rounds) }} open{{ end }}>
     <summary>Report something that just happened</summary>
     <form class="rd-form" method="POST" action="/rounds/report">
-      <input type="hidden" name="token" value="{{ .ReportToken }}">
+      <input type="hidden" name="token" value="{{ .ReportToken }}">{{ if .ReportNew }}<input type="hidden" name="new" value="1">
+      <p class="rd-hint">This makes a new report. It is not added to an earlier one.</p>{{ end }}
       <p class="rd-911"><b>{{ template "not_help" }}</b></p>
       <p class="rd-hint">Leave out the name of anyone sick, hurt or suspected.</p>
       <label>What is it?
