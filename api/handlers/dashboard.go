@@ -108,6 +108,7 @@ func (h *DashboardHandler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 				log.Println("❌ Dashboard tour:", err)
 			} else {
 				data.Dashboard.Tour = firstSaleTourView(t)
+				firstSaleCard(&data.Dashboard, t)
 				if data.Dashboard.Tour != nil && !t.Started {
 					// Keep the owner's place from the first time it is shown.
 					if err := h.Tours.Begin(r.Context(), acct.Workspace.ID, acct.User.ID); err != nil {
@@ -190,6 +191,26 @@ func (h *DashboardHandler) dismissFirstRun(w http.ResponseWriter, r *http.Reques
 	http.Redirect(w, r, "/dashboard", http.StatusSeeOther)
 }
 
+// firstSaleCard keeps the first-sale card off New sale while there is
+// nothing to sell there: the only product is a draft or out of stock (#1328,
+// #1329). It asks for the same thing as step 1 of the tour.
+func firstSaleCard(v *render.DashboardView, t repository.FirstSaleTour) {
+	if !v.FirstSaleShow {
+		return
+	}
+	if todo, ok := firstStepTodo(t); ok {
+		v.FirstSaleHref, v.FirstSaleLabel, v.FirstSaleHint = todo.Href, todo.Label, todo.Hint
+	} else if !t.HasProduct && !t.HasSale && !t.HasOrder {
+		addProductCard(v)
+	}
+}
+
+// addProductCard sends the first-sale card to the add-product page.
+func addProductCard(v *render.DashboardView) {
+	v.FirstSaleHref, v.FirstSaleLabel = "/addproduct?next=order", "Add your first product"
+	v.FirstSaleHint = "Add one thing you sell, with its price and how many you have. Then you go straight to your first sale."
+}
+
 // firstSaleLabel is the primary action for a business with no sale yet, on
 // the dashboard and right after going online (#1328).
 const firstSaleLabel = "Record your first sale"
@@ -203,6 +224,10 @@ func menuFirstSteps(v *render.DashboardView) {
 		addLabel = "Add your first menu item"
 		addHint  = "Add one dish you serve, with its price and how many you can make today."
 		sellHint = "Pick the dish and place the order, just like at the counter."
+
+		stockLabel  = "Add stock for your menu item"
+		stockHint   = "It shows as out of stock at the counter until you enter how many you can make today."
+		reviewLabel = "Check your menu item and go online"
 	)
 	switch v.FirstSaleLabel {
 	case "Add your first product":
@@ -211,11 +236,22 @@ func menuFirstSteps(v *render.DashboardView) {
 	case firstSaleLabel:
 		v.FirstSaleLabel = "Ring up your first order"
 		v.FirstSaleHint = "Ring up an order. Your receipt appears once it's placed."
+	case stockFirstLabel:
+		v.FirstSaleLabel, v.FirstSaleHint = stockLabel, stockHint
+	case reviewDraftLabel:
+		v.FirstSaleLabel = reviewLabel
 	}
 	if v.Tour == nil {
 		return
 	}
 	for i := range v.Tour.Steps {
+		// These two link to one product, so they are known by their words.
+		switch v.Tour.Steps[i].Label {
+		case stockFirstLabel:
+			v.Tour.Steps[i].Label, v.Tour.Steps[i].Hint = stockLabel, stockHint
+		case reviewDraftLabel:
+			v.Tour.Steps[i].Label = reviewLabel
+		}
 		switch v.Tour.Steps[i].Href {
 		case "/addproduct?next=order":
 			v.Tour.Steps[i].Label, v.Tour.Steps[i].Hint = addLabel, addHint
@@ -310,6 +346,13 @@ func fillDashboard(v *render.DashboardView, o services.Overview) {
 				Detail: "Review stock and approve replenishment if needed.",
 			})
 		}
+		if b.Uncounted > 0 {
+			v.Attention = append(v.Attention, render.AttentionItem{
+				Icon: "box", Tone: "blue", Href: "/products?show=uncounted",
+				Title:  plural(b.Uncounted, "product") + " not counted yet",
+				Detail: "Count what is on the shelf so AumKeeper knows what you have.",
+			})
+		}
 	}
 	if o.Money && !o.MoneyFailed && o.Profit != nil && (o.Profit.MissingOrders > 0 || o.Profit.MissingReversals > 0) {
 		v.Attention = append(v.Attention, render.AttentionItem{
@@ -351,8 +394,7 @@ func fillDashboard(v *render.DashboardView, o services.Overview) {
 	if v.CanManage && c.Orders == 0 {
 		v.FirstSaleShow = true
 		if c.Products == 0 {
-			v.FirstSaleHref, v.FirstSaleLabel = "/addproduct?next=order", "Add your first product"
-			v.FirstSaleHint = "Add one thing you sell, with its price and how many you have. Then you go straight to your first sale."
+			addProductCard(v)
 		} else {
 			v.FirstSaleHref, v.FirstSaleLabel = "/addorder", firstSaleLabel
 			v.FirstSaleHint = "Ring up a sale. Your receipt appears once it's placed."

@@ -23,6 +23,8 @@ import (
 // ProductsHandler serves the catalog (/products) and product pictures:
 // GET /products/{id}/image shows one, POST /products/{id}/image uploads or
 // replaces it, and POST /products/{id}/image/delete removes it.
+// GET /products/rows is a page of a large catalog, and /products/photos adds
+// many pictures at once (product_photos.go).
 type ProductsHandler struct {
 	Locations      *pgxpool.Pool
 	Renderer       *render.Renderer
@@ -51,6 +53,14 @@ func (h *ProductsHandler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	}
 	if r.URL.Path == "/products/lookup" && r.Method == http.MethodGet {
 		h.lookup(w, r)
+		return
+	}
+	if r.URL.Path == "/products/rows" && r.Method == http.MethodGet {
+		h.rows(w, r)
+		return
+	}
+	if r.URL.Path == "/products/photos" || strings.HasPrefix(r.URL.Path, "/products/photos/") {
+		h.photos(w, r)
 		return
 	}
 
@@ -89,21 +99,11 @@ func (h *ProductsHandler) list(w http.ResponseWriter, r *http.Request) {
 
 	if h.ProductService == nil {
 		data.ProductsUnavailable = true
-	} else if products, err := h.ProductService.ListProducts(r.Context(), workspaceID(r)); err != nil {
+	} else if err := h.loadCatalog(r, data); err != nil {
 		log.Println("❌ ListProducts error:", err)
 		data.ProductsUnavailable = true
 	} else {
-		data.Products, data.ProductsSummary = productRows(products)
-		// Age-restricted products carry an 18+ or 21+ badge (#1166).
-		if h.Online != nil {
-			if ages, err := repository.RestrictedProductAges(r.Context(), h.Online, workspaceID(r)); err != nil {
-				log.Println("❌ RestrictedProductAges error:", err)
-			} else {
-				for i := range data.Products {
-					data.Products[i].MinAge = ages[data.Products[i].ID]
-				}
-			}
-		}
+		h.addAges(r, data.Products)
 	}
 	data.ProductsCanSeeCost = canPrice(r)
 
@@ -132,6 +132,95 @@ func (h *ProductsHandler) list(w http.ResponseWriter, r *http.Request) {
 		data.Account = accountBar(acct)
 	}
 	h.Renderer.OK(w, "products", data)
+}
+
+// loadCatalog fills in the catalog and its totals: every product of a small
+// catalog, or the first page of a large one (#1391).
+func (h *ProductsHandler) loadCatalog(r *http.Request, data *render.RenderData) error {
+	ctx, ws := r.Context(), workspaceID(r)
+	totals, err := h.ProductService.ProductTotals(ctx, ws)
+	if err != nil {
+		return err
+	}
+	if totals.Total <= services.SmallCatalog {
+		products, err := h.ProductService.ListProducts(ctx, ws)
+		if err != nil {
+			return err
+		}
+		data.Products, data.ProductsSummary = productRows(products)
+		return nil
+	}
+	categories, err := h.ProductService.ProductCategories(ctx, ws, false)
+	if err != nil {
+		return err
+	}
+	products, found, err := h.ProductService.SearchProducts(ctx, ws, repository.ProductQuery{Show: repository.ShowActive})
+	if err != nil {
+		return err
+	}
+	data.Products, _ = productRows(products)
+	data.ProductsPaged = true
+	data.ProductsFound, data.ProductsNext = found, nextOffset(0, len(products), found)
+	data.ProductsSummary = render.ProductsSummary{
+		Total: totals.Total, Active: totals.Active, Inactive: totals.Total - totals.Active,
+		LowStock: totals.Restock, OutOfStock: totals.OutOfStock, NoReorderLevel: totals.NoReorderLevel, Uncounted: totals.Uncounted,
+		CostValue: totals.CostValue, RetailValue: totals.RetailValue, Categories: categories,
+	}
+	return nil
+}
+
+// nextOffset is where the page after one of n products starting at offset
+// starts, or 0 when that was the last.
+func nextOffset(offset, n, found int) int {
+	if n == 0 || offset+n >= found {
+		return 0
+	}
+	return offset + n
+}
+
+// addAges marks age-restricted products with their 18+ or 21+ badge (#1166).
+func (h *ProductsHandler) addAges(r *http.Request, rows []render.ProductRow) {
+	if h.Online == nil || len(rows) == 0 {
+		return
+	}
+	ages, err := repository.RestrictedProductAges(r.Context(), h.Online, workspaceID(r))
+	if err != nil {
+		log.Println("❌ RestrictedProductAges error:", err)
+		return
+	}
+	for i := range rows {
+		rows[i].MinAge = ages[rows[i].ID]
+	}
+}
+
+// rows answers GET /products/rows with a page of the product list as HTML,
+// for a catalog too large to send whole (#1391): ?q= searches, ?show= is
+// active, inactive, restock or uncounted, ?category=, ?family=, ?sort= and ?offset= are
+// the page's own controls, and ?product= asks for that one product.
+func (h *ProductsHandler) rows(w http.ResponseWriter, r *http.Request) {
+	q := r.URL.Query()
+	query := repository.ProductQuery{
+		Text: q.Get("q"), Category: q.Get("category"), Family: q.Get("family"), Show: q.Get("show"), Sort: q.Get("sort"),
+	}
+	query.Offset, _ = strconv.Atoi(q.Get("offset"))
+	query.Offset = max(query.Offset, 0)
+	if q.Has("product") {
+		id, _ := strconv.Atoi(q.Get("product"))
+		query = repository.ProductQuery{IDs: []int{id}}
+	}
+	products, found, err := h.ProductService.SearchProducts(r.Context(), workspaceID(r), query)
+	if err != nil {
+		log.Println("❌ SearchProducts error:", err)
+		http.Error(w, "The products could not be loaded. Please try again.", http.StatusInternalServerError)
+		return
+	}
+	// The account picks the business's currency (#1581).
+	data := &render.RenderData{Account: accountFor(r), ProductsCanSeeCost: canPrice(r), ProductsFound: found}
+	data.Products, _ = productRows(products)
+	data.ProductsNext = nextOffset(query.Offset, len(products), found)
+	h.addAges(r, data.Products)
+	w.Header().Set("Cache-Control", "private, no-store")
+	h.Renderer.OK(w, "product_rows", data)
 }
 
 // productThumbURL is the small version of the picture, for lists.
@@ -253,7 +342,7 @@ func (h *ProductsHandler) uploadImage(w http.ResponseWriter, r *http.Request, id
 		http.NotFound(w, r)
 	case err != nil:
 		log.Println("❌ SetProductImage error:", err)
-		http.Error(w, "The picture could not be saved. Please try again.", http.StatusInternalServerError)
+		formProblem(w, r, http.StatusInternalServerError, "The picture wasn't saved", "The picture could not be saved. Your product is unchanged. Please try again in a minute.")
 	default:
 		log.Printf("✅ Product image saved: product=%d bytes=%d", id, len(data))
 		http.Redirect(w, r, fmt.Sprintf("/products?msg=image&product=%d", id), http.StatusSeeOther)
@@ -306,7 +395,7 @@ func productRows(products []domain.Product) ([]render.ProductRow, render.Product
 			ID:          p.ID, SKU: p.SKU, Name: p.Name, Description: p.Description,
 			Category: p.Category, Unit: p.Unit, Price: p.Price, Cost: p.Cost,
 			StockQuantity: p.StockQuantity, ReorderLevel: p.ReorderLevel,
-			Status: p.Status, LowStock: p.NeedsReorder(), OutOfStock: p.StockQuantity <= 0,
+			Status: p.Status, LowStock: p.NeedsReorder(), OutOfStock: p.OutOfStock(), NotCounted: p.NotCounted,
 			ImageURL: productImageURL(p), ThumbURL: productThumbURL(p), Initial: initial(p.Name),
 		}
 		if p.Price > 0 && p.Cost > 0 {
@@ -338,6 +427,9 @@ func productRows(products []domain.Product) ([]render.ProductRow, render.Product
 		}
 		if p.Status == domain.ProductStatusActive && p.ReorderLevel <= 0 {
 			sum.NoReorderLevel++
+		}
+		if p.Status == domain.ProductStatusActive && p.NotCounted {
+			sum.Uncounted++
 		}
 		if row.OutOfStock {
 			sum.OutOfStock++

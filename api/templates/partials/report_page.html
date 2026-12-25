@@ -168,6 +168,7 @@ a.tag{color:var(--action);min-height:28px}
   <button type="button" id="custom-toggle" aria-controls="custom" aria-expanded="{{ if $custom }}true{{ else }}false{{ end }}">Custom</button>
 </nav>
 <form class="custom" id="custom" method="GET" action="{{ .Action }}"{{ if not $custom }} hidden{{ end }}>
+  {{ range $name, $value := .Hidden }}<input type="hidden" name="{{ $name }}" value="{{ $value }}">{{ end }}
   <div><label for="from">From</label><input type="date" id="from" name="from" value="{{ .From }}"></div>
   <div><label for="to">To</label><input type="date" id="to" name="to" value="{{ .To }}"></div>
   <button class="btn" type="submit">Apply</button>

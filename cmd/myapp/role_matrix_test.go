@@ -170,6 +170,7 @@ func TestRoleMatrix(t *testing.T) {
 	reads := []struct{ path, owner, admin, member string }{
 		{"/ledger", ok, ok, forbidden},
 		{"/ledger?format=csv&" + period, ok, ok, forbidden},
+		{"/ledger/trial-balance", ok, ok, forbidden},
 		{"/payroll", ok, ok, forbidden},
 		{"/timesheet", ok, ok, ok}, // hours only, no pay
 		{"/timesheet?format=csv", ok, ok, ok},
@@ -182,6 +183,8 @@ func TestRoleMatrix(t *testing.T) {
 		{"/executive", ok, ok, forbidden},
 		{"/advice", ok, forbidden, forbidden},
 		{"/brief", ok, forbidden, forbidden},
+		{"/executive/products?" + period, ok, ok, forbidden},
+		{"/executive/products?format=csv&" + period, ok, ok, forbidden},
 		{"/executive/export.csv?kind=sales&" + period, ok, ok, forbidden},
 		{"/products/catalog.pdf", ok, ok, ok},
 		{"/team", ok, ok, ok},
@@ -227,7 +230,7 @@ func TestRoleMatrix(t *testing.T) {
 	} {
 		check("other business", otherB, http.MethodGet, path, nil, notFound)
 	}
-	for _, path := range []string{"/executive?" + period, "/ledger", "/invoices", "/customers", "/products"} {
+	for _, path := range []string{"/executive?" + period, "/executive/products?" + period, "/executive/products?format=csv&" + period, "/ledger", "/invoices", "/customers", "/products"} {
 		if body := otherB.page(path); strings.Contains(body, "Saffron Matrix") || strings.Contains(body, "Matrixson") || strings.Contains(body, "Matrix rent") {
 			t.Errorf("other business GET %s shows business A's records", path)
 		}

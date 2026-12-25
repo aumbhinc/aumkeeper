@@ -23,6 +23,11 @@ func TestStoreTemplatesAreValidThemes(t *testing.T) {
 		if !oneOf(got.Accent, StoreAccents) || !got.Shows("products") || got.Equal(StoreTheme{}) {
 			t.Fatalf("%s: %+v", tpl.Name, got)
 		}
+		// A look that hid a section could hide the place an owner's own
+		// button goes to.
+		if len(got.Resolved().Sections.List()) != len(StoreSections) {
+			t.Fatalf("%s hides a section: %s", tpl.Name, got.Sections)
+		}
 		if got.Hero.Headline != "" || got.Hero.Subline != "" {
 			t.Fatalf("%s writes a headline for the owner", tpl.Name)
 		}
