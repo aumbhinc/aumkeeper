@@ -63,8 +63,8 @@ SELECT s.id, d + time '09:00', d + time '17:00'
 FROM staff s CROSS JOIN generate_series(CURRENT_DATE - 60, CURRENT_DATE - 1, interval '1 day') d
 WHERE s.workspace_id = $1 AND extract(isodow FROM d) < 6;
 
-INSERT INTO pos_imports (workspace_id, register, kind, file_name, first_day, last_day, by_day, sales_hash, fingerprint, row_count, skipped_count, net_cents, tax_cents, includes_tax, unsure, before_discounts, tax_unclear, cautions, created_email)
-SELECT $1, 'Main register', 'items', 'day-' || g || '.csv', CURRENT_DATE - g, CURRENT_DATE - g, true, lpad(to_hex(g), 64, '0'), lpad(to_hex(g), 64, '0'), 500, 0, 249500, 0, false, true, true, false,
+INSERT INTO pos_imports (workspace_id, register, kind, file_name, first_day, last_day, through_day, by_day, sales_hash, fingerprint, row_count, skipped_count, net_cents, tax_cents, includes_tax, unsure, before_discounts, tax_unclear, cautions, created_email)
+SELECT $1, 'Main register', 'items', 'day-' || g || '.csv', CURRENT_DATE - g, CURRENT_DATE - g, CURRENT_DATE - g, true, lpad(to_hex(g), 64, '0'), lpad(to_hex(g), 64, '0'), 500, 0, 249500, 0, false, true, true, false,
        ARRAY['The file has no discounts column, so sales are "Gross", before any discounts.'], 'busy@example.com'
 FROM generate_series(0, 119) g;
 

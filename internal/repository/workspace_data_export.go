@@ -283,7 +283,7 @@ var exportQueries = []exportQuery{
 		"FROM purchase_order_bills b WHERE b.workspace_id = $1", "b.id", anyone, nil},
 
 	// Reports of another register that the owner kept (#1677).
-	{"register_reports", []string{"id", "register", "kind", "file_name", "first_day", "last_day", "by_day", "row_count", "skipped_count", "net_cents", "tax_cents", "stated_cents", "includes_tax", "unsure", "before_discounts", "tax_unclear", "array_to_string(cautions, ' ') AS warnings", "created_email", "created_at"},
+	{"register_reports", []string{"id", "register", "kind", "file_name", "first_day", "last_day", "through_day", "by_day", "row_count", "skipped_count", "net_cents", "tax_cents", "stated_cents", "includes_tax", "unsure", "before_discounts", "tax_unclear", "array_to_string(cautions, ' ') AS warnings", "created_email", "created_at"},
 		"FROM pos_imports WHERE workspace_id = $1", "pos_imports.id", anyone, nil},
 	{"register_report_sales", []string{"import_id AS report_id", "position", "day", "code", "name", "category", "row_count", "quantity_milli", "net_cents", "tax_cents", "cost_cents"},
 		"FROM pos_import_facts WHERE workspace_id = $1", "import_id, pos_import_facts.position", anyone, nil},

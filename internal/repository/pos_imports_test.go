@@ -326,8 +326,8 @@ func TestPosImportRace(t *testing.T) {
 
 	// Without the lock.
 	var pg *pgconn.PgError
-	_, err = f.pool.Exec(ctx, `INSERT INTO pos_imports (workspace_id, register, kind, file_name, first_day, last_day, by_day, sales_hash, fingerprint, row_count, skipped_count, net_cents, tax_cents, includes_tax, unsure, before_discounts, tax_unclear, created_email)
-		SELECT workspace_id, 'Elsewhere', kind, file_name, first_day, last_day, by_day, sales_hash, fingerprint, 1, 0, 0, 0, false, false, false, false, '' FROM pos_imports WHERE id = $1`, list[1].ID)
+	_, err = f.pool.Exec(ctx, `INSERT INTO pos_imports (workspace_id, register, kind, file_name, first_day, last_day, through_day, by_day, sales_hash, fingerprint, row_count, skipped_count, net_cents, tax_cents, includes_tax, unsure, before_discounts, tax_unclear, created_email)
+		SELECT workspace_id, 'Elsewhere', kind, file_name, first_day, last_day, through_day, by_day, sales_hash, fingerprint, 1, 0, 0, 0, false, false, false, false, '' FROM pos_imports WHERE id = $1`, list[1].ID)
 	if !errors.As(err, &pg) || pg.ConstraintName != "pos_imports_fingerprint" {
 		t.Errorf("the same sales twice: %v", err)
 	}
@@ -420,13 +420,41 @@ func TestPosImportUndoIsExact(t *testing.T) {
 			AND (SELECT count(*) FROM pos_import_days d WHERE d.import_id = i.id) NOT IN (0, last_day - first_day + 1)`, ws).Scan(&parts); err != nil || parts != 0 {
 			t.Fatalf("%d totals count for some of their days only: %v", parts, err)
 		}
+		// The rule itself, worked out from every report that is left.
+		list, _, err := f.store.List(ctx, ws, 0, 100)
+		if err != nil {
+			t.Fatal(err)
+		}
+		holds := map[string]int64{}
+		for _, i := range list { // the newest first
+			days := i.Report(nil)
+			var free []string
+			for d := days.From; !d.After(days.To); d = d.AddDate(0, 0, 1) {
+				if holds[d.Format(time.DateOnly)] == 0 {
+					free = append(free, d.Format(time.DateOnly))
+				}
+			}
+			if i.ByDay || len(free) == i.Days {
+				for _, d := range free {
+					holds[d] = i.ID
+				}
+			}
+		}
+		var want []string
+		for d, id := range holds {
+			want = append(want, fmt.Sprintf("main %s %d", d, id))
+		}
+		slices.Sort(want)
+		if got := state(); got != strings.Join(want, "\n") {
+			t.Fatalf("the days are\n%s\nwant\n%s", got, strings.Join(want, "\n"))
+		}
 	}
 	r := rand.New(rand.NewPCG(1677, 5))
 	var kept []int64
 	whole := 0
 	for step := range 250 {
-		first := 1 + r.IntN(8)
-		last := min(9, first+r.IntN(6))
+		first := 1 + r.IntN(14)
+		last := min(16, first+r.IntN(6))
 		snap := periodSnap(int64(10_000+step), first, last)
 		if r.IntN(3) > 0 {
 			var days []int
@@ -485,8 +513,8 @@ func TestPosImportCautions(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	// The heading's period is kept, and only the day with sales is claimed.
-	if !i.First.Equal(posDay(1)) || !i.Last.Equal(posDay(7)) || len(days) != 1 || i.Days != 1 {
+	// The report speaks for the whole week in its heading.
+	if !i.First.Equal(posDay(1)) || !i.Last.Equal(posDay(7)) || len(days) != 7 || i.Days != 7 {
 		t.Errorf("days %v of %+v", days, i)
 	}
 	if got := i.Report(facts); !got.Unsure || !got.TaxUnclear || got.BeforeDiscounts || len(got.Cautions) != 2 || got.Cautions[1] != "Tax may be in it." || *got.StatedNetCents != 900 {
@@ -586,6 +614,60 @@ func TestPosImportLargest(t *testing.T) {
 	}
 }
 
+// A corrected report takes a sale off a day: the earlier report's sales for
+// that day don't count beside it. The owner sees those days first.
+func TestPosImportCorrectedDay(t *testing.T) {
+	f := newPosImportFixture(t, "pos-corrected")
+	ws := f.ws.ID
+	first := f.mustKeep(ws, "Main", dailySnap(1000, 1, 2, 3, 4, 5), PosAsk)
+	corrected := posreport.Report{Kind: posreport.ItemSales, From: posDay(1), To: posDay(7)}
+	for day, net := range map[int]int64{1: 1000, 2: 1000, 4: 3000} { // the 3rd and the 5th belong to the 4th
+		corrected.Lines = append(corrected.Lines, posreport.Line{Date: posDay(day), Name: "Mug", NetCents: net})
+	}
+	snap := posreport.Snap(corrected)
+	snap.Until(posDay(6)) // the 7th isn't over
+	var ask *PosOverlapping
+	if _, err := f.keep(ws, "Main", snap, PosAsk); !errors.As(err, &ask) || len(ask.SameRegister) != 1 || len(ask.SameRegister[0].Days) != 5 || ask.SameRegister[0].NetCents != 5000 {
+		t.Fatalf("days without sales aren't shown: %v %+v", err, ask)
+	}
+	second := f.mustKeep(ws, "Main", snap, PosReplace, first)
+	net, p := f.sales(ws)
+	r := p.Registers[0]
+	if net != 5000 || len(r.Sales) != 3 || len(r.Quiet) != 3 || len(r.Missing) != 24 || !r.Missing[0].Equal(posDay(7)) || len(p.Counted()) != 1 {
+		t.Errorf("after the correction: %d, %+v", net, r)
+	}
+	// Its last day with sales moved, and only the heading says so.
+	if i, _, days, err := f.store.Get(context.Background(), ws, second); err != nil || i.Days != 6 || len(days) != 6 || !i.Last.Equal(posDay(7)) || !i.Through.Equal(posDay(6)) {
+		t.Errorf("the correction: %+v %v %v", i, days, err)
+	}
+
+	// A day without sales can be filled in without a question, also by a
+	// register that is new, and is given back.
+	third := f.mustKeep(ws, "Main", dailySnap(70, 3), PosAsk)
+	f.want(ws, 5070, "the 3rd again")
+	f.mustKeep(ws, "Till", dailySnap(8, 5), PosAsk)
+	f.want(ws, 5078, "another register on a day without sales")
+	if err := f.store.Remove(context.Background(), ws, f.actor, third); err != nil {
+		t.Fatal(err)
+	}
+	f.want(ws, 5008, "without the 3rd")
+	if err := f.store.Remove(context.Background(), ws, f.actor, second); err != nil {
+		t.Fatal(err)
+	}
+	f.want(ws, 5008, "the first report again")
+	if _, p := f.sales(ws); len(p.Registers[0].Quiet) != 0 || len(p.Registers[0].Sales) != 5 {
+		t.Errorf("the first report's days: %+v", p.Registers[0])
+	}
+	// A new register whose file is empty on the only shared days may be the
+	// same one: ask.
+	around := dailySnap(9, 1, 6)
+	around.Facts[0].Day = posDay(0)
+	around.First = posDay(0)
+	if _, err := f.keep(ws, "Shop", around, PosAsk); !errors.As(err, &ask) || len(ask.OtherRegisters) != 2 {
+		t.Errorf("a new name around kept days: %v", err)
+	}
+}
+
 // Deleting the business while its reports are removed: both finish.
 func TestPosImportRemoveDuringDelete(t *testing.T) {
 	ctx := context.Background()
@@ -611,5 +693,29 @@ func TestPosImportRemoveDuringDelete(t *testing.T) {
 			t.Errorf("round %d, deleting: %v", round, err)
 		}
 		wg.Wait()
+	}
+}
+
+// Every report shares a day with the next one, as an export of yesterday and
+// today does. Removing one looks at its own days, not at the whole year.
+func TestPosImportRemoveFromChain(t *testing.T) {
+	f := newPosImportFixture(t, "pos-chain")
+	ctx, ws := context.Background(), f.ws.ID
+	if _, err := f.pool.Exec(ctx, `WITH i AS (INSERT INTO pos_imports (workspace_id, register, kind, file_name, first_day, last_day, through_day, by_day, sales_hash, fingerprint, row_count, skipped_count, net_cents, tax_cents, includes_tax, unsure, before_discounts, tax_unclear, created_email)
+			SELECT $1, 'Main', 'items', '', '2025-01-01'::date + n, '2025-01-02'::date + n, '2025-01-02'::date + n, true, lpad(to_hex(n), 64, '0'), lpad(to_hex(n), 64, '0'), 1, 0, 0, 0, false, false, false, false, '' FROM generate_series(0, 2000) n RETURNING id, first_day),
+		f AS (INSERT INTO pos_import_facts (workspace_id, import_id, position, day, code, name, category, row_count, quantity_milli, net_cents, tax_cents) SELECT $1, id, 1, first_day, '', 'Mug', '', 1, 0, 1, 0 FROM i)
+		INSERT INTO pos_import_days (workspace_id, register_key, day, import_id) SELECT $1, 'main', first_day, id FROM i`, ws); err != nil {
+		t.Fatal(err)
+	}
+	var middle int64
+	if err := f.pool.QueryRow(ctx, `SELECT id FROM pos_imports WHERE workspace_id = $1 AND first_day = '2027-06-01'`, ws).Scan(&middle); err != nil {
+		t.Fatal(err)
+	}
+	start := time.Now()
+	if err := f.store.Remove(ctx, ws, f.actor, middle); err != nil {
+		t.Fatal(err)
+	}
+	if took := time.Since(start); took > time.Second {
+		t.Errorf("removing one of 2,001 reports took %v", took)
 	}
 }

@@ -108,8 +108,8 @@ func TestExportAndDeleteBusiness(t *testing.T) {
 		// What was brought in from files (#627, #1677).
 		exec(`WITH i AS (INSERT INTO product_imports (workspace_id, file_name, status) VALUES ($1, $2, 'done') RETURNING id)
 			INSERT INTO product_import_rows (workspace_id, import_id, position, line, outcome) SELECT $1, id, 1, 2, 'created' FROM i`, ws, "Products "+tag+".csv")
-		exec(`WITH i AS (INSERT INTO pos_imports (workspace_id, register, kind, file_name, first_day, last_day, by_day, sales_hash, fingerprint, row_count, skipped_count, net_cents, tax_cents, includes_tax, unsure, before_discounts, tax_unclear, cautions, created_email)
-				VALUES ($1, 'Main', 'items', $2, '2026-12-01', '2026-12-01', true, repeat('a', 64), repeat('b', 64), 1, 0, 900, 0, false, false, false, true, ARRAY['Tax is unclear.'], '') RETURNING id),
+		exec(`WITH i AS (INSERT INTO pos_imports (workspace_id, register, kind, file_name, first_day, last_day, through_day, by_day, sales_hash, fingerprint, row_count, skipped_count, net_cents, tax_cents, includes_tax, unsure, before_discounts, tax_unclear, cautions, created_email)
+				VALUES ($1, 'Main', 'items', $2, '2026-12-01', '2026-12-01', '2026-12-01', true, repeat('a', 64), repeat('b', 64), 1, 0, 900, 0, false, false, false, true, ARRAY['Tax is unclear.'], '') RETURNING id),
 			f AS (INSERT INTO pos_import_facts (workspace_id, import_id, position, day, code, name, category, row_count, quantity_milli, net_cents, tax_cents) SELECT $1, id, 1, '2026-12-01', '', 'Mug', '', 1, 1000, 900, 0 FROM i)
 			INSERT INTO pos_import_days (workspace_id, register_key, day, import_id) SELECT $1, 'main', '2026-12-01', id FROM i`, ws, "Register "+tag+".csv")
 		// A receipt and a bill hang off the order; together they used to block

@@ -47,6 +47,9 @@ type Snapshot struct {
 	// longer period in the report's heading. They are zero when only the
 	// owner can say which days the report covers; see Cover.
 	First, Last time.Time
+	// Through is the last day the report speaks for, Last when it is zero;
+	// see Until.
+	Through     time.Time
 	IncludesTax bool
 	// Unsure, BeforeDiscounts, TaxUnclear and Cautions are the report's own:
 	// what the owner was told may make the figures wrong stays with them.
@@ -167,7 +170,7 @@ func Snap(rep Report) Snapshot {
 // Cover sets the days of a report whose rows have none. Totals for one
 // single day are that day's.
 func (s *Snapshot) Cover(first, last time.Time) {
-	s.First, s.Last = Day(first), Day(last)
+	s.First, s.Last, s.Through = Day(first), Day(last), time.Time{}
 	if !s.First.Equal(s.Last) {
 		return
 	}
@@ -177,22 +180,51 @@ func (s *Snapshot) Cover(first, last time.Time) {
 	}
 }
 
-// Days are the days the report speaks for: those with sales when it goes by
-// day, else every day of its period.
+// Until says which day was the last to be over when the report was kept. A
+// report by day whose heading names later days doesn't speak for those, as
+// "no sales" isn't known of them yet. It always speaks for days with sales.
+func (s *Snapshot) Until(over time.Time) {
+	if !s.ByDay {
+		return
+	}
+	s.Through = Day(over)
+	if _, sold := s.Sold(); s.Through.Before(sold) {
+		s.Through = sold
+	}
+	if s.Through.After(s.Last) {
+		s.Through = s.Last
+	}
+}
+
+// Sold are the first and the last day with sales, of a report by day.
+func (s Snapshot) Sold() (first, last time.Time) {
+	return s.Facts[0].Day, s.Facts[len(s.Facts)-1].Day // sorted by day
+}
+
+// SellsOn says whether a report by day has sales on a day.
+func (s Snapshot) SellsOn(day time.Time) bool {
+	_, ok := slices.BinarySearchFunc(s.Facts, day, func(f Fact, d time.Time) int { return f.Day.Compare(d) })
+	return ok
+}
+
+// End is Through, or Last.
+func (s Snapshot) End() time.Time {
+	if s.Through.IsZero() {
+		return s.Last
+	}
+	return s.Through
+}
+
+// Days are the days the report speaks for: every day of its period, up to
+// End. A day without sales is one of them: when a corrected report moves a
+// sale to another day, an earlier report's sales for the first day must not
+// count beside it.
 func (s Snapshot) Days() []time.Time {
 	var out []time.Time
-	if s.ByDay {
-		for _, f := range s.Facts { // sorted by day
-			if n := len(out); n == 0 || !out[n-1].Equal(f.Day) {
-				out = append(out, f.Day)
-			}
-		}
-		return out
-	}
 	if s.First.IsZero() {
 		return nil
 	}
-	for d := s.First; !d.After(s.Last); d = d.AddDate(0, 0, 1) {
+	for d := s.First; !d.After(s.End()); d = d.AddDate(0, 0, 1) {
 		out = append(out, d)
 	}
 	return out

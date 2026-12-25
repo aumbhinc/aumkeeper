@@ -23,6 +23,7 @@ type PosImport struct {
 	Kind        posreport.Kind
 	FileName    string
 	First, Last time.Time // midnight UTC
+	Through     time.Time // the last day it speaks for; see posreport.Snapshot
 	ByDay       bool
 	Rows        int
 	Skipped     int
@@ -44,7 +45,7 @@ type PosImport struct {
 
 // Report is the kept report as it was read, for Analyze.
 func (i PosImport) Report(facts []posreport.Fact) posreport.Report {
-	return posreport.Snapshot{Kind: i.Kind, First: i.First, Last: i.Last, Facts: facts, IncludesTax: i.IncludesTax, StatedCents: i.StatedCents,
+	return posreport.Snapshot{Kind: i.Kind, First: i.First, Last: i.Last, Through: i.Through, Facts: facts, IncludesTax: i.IncludesTax, StatedCents: i.StatedCents,
 		Unsure: i.Unsure, BeforeDiscounts: i.BeforeDiscounts, TaxUnclear: i.TaxUnclear, Cautions: i.Cautions}.Report()
 }
 
@@ -55,6 +56,8 @@ type PosOverlap struct {
 	// NetCents is what the kept report says for the shared days, or for its
 	// whole period when it can't be split.
 	NetCents int64
+	// Quiet: it has no sales on any of them, so nothing would count twice.
+	Quiet bool
 	// Products: the kept report names products, so replacing it by totals
 	// alone loses them.
 	Products bool
@@ -110,15 +113,14 @@ type PosImports struct{ repos *Repositories }
 
 func NewPosImports(r *Repositories) *PosImports { return &PosImports{repos: r} }
 
-const posImportColumns = `i.id, i.register, lower(i.register), i.kind, i.file_name, i.first_day, i.last_day, i.by_day, i.row_count, i.skipped_count,
+const posImportColumns = `i.id, i.register, lower(i.register), i.kind, i.file_name, i.first_day, i.last_day, i.through_day, i.by_day, i.row_count, i.skipped_count,
 	i.net_cents, i.tax_cents, i.stated_cents, i.includes_tax, i.unsure, i.before_discounts, i.tax_unclear, i.cautions, i.created_email, i.created_at,
-	CASE WHEN i.by_day THEN (SELECT count(DISTINCT f.day) FROM pos_import_facts f WHERE f.import_id = i.id AND f.workspace_id = i.workspace_id)
-	     ELSE i.last_day - i.first_day + 1 END,
+	i.through_day - i.first_day + 1,
 	(SELECT count(*) FROM pos_import_days d WHERE d.import_id = i.id AND d.workspace_id = i.workspace_id)`
 
 func scanPosImport(row pgx.CollectableRow) (PosImport, error) {
 	var i PosImport
-	err := row.Scan(&i.ID, &i.Register, &i.key, &i.Kind, &i.FileName, &i.First, &i.Last, &i.ByDay, &i.Rows, &i.Skipped,
+	err := row.Scan(&i.ID, &i.Register, &i.key, &i.Kind, &i.FileName, &i.First, &i.Last, &i.Through, &i.ByDay, &i.Rows, &i.Skipped,
 		&i.NetCents, &i.TaxCents, &i.StatedCents, &i.IncludesTax, &i.Unsure, &i.BeforeDiscounts, &i.TaxUnclear, &i.Cautions, &i.By, &i.At, &i.Days, &i.Counted)
 	return i, err
 }
@@ -188,17 +190,17 @@ func posOverlaps(ctx context.Context, db posDB, ws int, days []time.Time) ([]Pos
 	if err != nil {
 		return nil, fmt.Errorf("kept register reports: %w", err)
 	}
-	named, net := map[int64]bool{}, map[int64]int64{}
-	rows, err = db.Query(ctx, `SELECT f.import_id, bool_or(f.name <> '' OR f.code <> ''), COALESCE(sum(f.net_cents) FILTER (WHERE d.day IS NOT NULL OR f.day IS NULL), 0)::bigint
+	named, net, sold := map[int64]bool{}, map[int64]int64{}, map[int64]bool{}
+	rows, err = db.Query(ctx, `SELECT f.import_id, bool_or(f.name <> '' OR f.code <> ''), COALESCE(sum(f.net_cents) FILTER (WHERE d.day IS NOT NULL OR f.day IS NULL), 0)::bigint, bool_or(d.day IS NOT NULL OR f.day IS NULL)
 		FROM pos_import_facts f LEFT JOIN pos_import_days d ON d.workspace_id = $1 AND d.import_id = f.import_id AND d.day = f.day AND d.day = ANY($3::date[])
 		WHERE f.workspace_id = $1 AND f.import_id = ANY($2) GROUP BY f.import_id`, ws, ids, days)
 	if err != nil {
 		return nil, fmt.Errorf("kept register sales: %w", err)
 	}
-	var products bool
+	var products, sells bool
 	var cents int64
-	if _, err := pgx.ForEachRow(rows, []any{&id, &products, &cents}, func() error {
-		named[id], net[id] = products, cents
+	if _, err := pgx.ForEachRow(rows, []any{&id, &products, &cents, &sells}, func() error {
+		named[id], net[id], sold[id] = products, cents, sells
 		return nil
 	}); err != nil {
 		return nil, fmt.Errorf("kept register sales: %w", err)
@@ -206,7 +208,7 @@ func posOverlaps(ctx context.Context, db posDB, ws int, days []time.Time) ([]Pos
 	var out []PosOverlap
 	for _, id := range ids {
 		if at := slices.IndexFunc(imports, func(i PosImport) bool { return i.ID == id }); at >= 0 {
-			out = append(out, PosOverlap{Import: imports[at], Days: shared[id], NetCents: net[id], Products: named[id]})
+			out = append(out, PosOverlap{Import: imports[at], Days: shared[id], NetCents: net[id], Quiet: !sold[id], Products: named[id]})
 		}
 	}
 	return out, nil
@@ -310,6 +312,9 @@ func keepPosImport(ctx context.Context, tx pgx.Tx, k PosKeep, days []time.Time) 
 	var ask PosOverlapping
 	shown := true
 	for _, o := range overlaps {
+		if o.Quiet {
+			continue // the days change hands, and no sale is lost or doubled
+		}
 		if o.Import.key == key {
 			ask.SameRegister = append(ask.SameRegister, o)
 		} else {
@@ -337,11 +342,11 @@ func keepPosImport(ctx context.Context, tx pgx.Tx, k PosKeep, days []time.Time) 
 	var id int64
 	if err := tx.QueryRow(ctx, `INSERT INTO pos_imports (workspace_id, register, kind, file_name, first_day, last_day, by_day, fingerprint,
 			row_count, skipped_count, net_cents, tax_cents, stated_cents, includes_tax, created_email,
-			sales_hash, unsure, before_discounts, tax_unclear, cautions)
-		VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17, $18, $19, COALESCE($20::text[], '{}')) RETURNING id`,
+			sales_hash, unsure, before_discounts, tax_unclear, cautions, through_day)
+		VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17, $18, $19, COALESCE($20::text[], '{}'), $21) RETURNING id`,
 		ws, k.Register, string(rep.Kind), k.FileName, rep.First, rep.Last, rep.ByDay, rep.Fingerprint,
 		rep.Rows, rep.Skipped, rep.NetCents, rep.TaxCents, rep.StatedCents, rep.IncludesTax, k.Actor.Email,
-		rep.Sales, rep.Unsure, rep.BeforeDiscounts, rep.TaxUnclear, rep.Cautions).Scan(&id); err != nil {
+		rep.Sales, rep.Unsure, rep.BeforeDiscounts, rep.TaxUnclear, rep.Cautions, rep.End()).Scan(&id); err != nil {
 		return 0, err
 	}
 	if _, err := tx.CopyFrom(ctx, pgx.Identifier{"pos_import_facts"},
@@ -362,7 +367,7 @@ func keepPosImport(ctx context.Context, tx pgx.Tx, k PosKeep, days []time.Time) 
 	if err != nil {
 		return 0, err
 	}
-	if err := claimPosDays(ctx, tx, ws, key, id, days); err != nil {
+	if _, err := tx.Exec(ctx, `INSERT INTO pos_import_days (workspace_id, register_key, day, import_id) SELECT $1, $2, day, $4 FROM unnest($3::date[]) AS day`, ws, key, days, id); err != nil {
 		return 0, err
 	}
 	what := "kept " + k.Register + ", " + posPeriod(rep.First, rep.Last)
@@ -370,11 +375,6 @@ func keepPosImport(ctx context.Context, tx pgx.Tx, k PosKeep, days []time.Time) 
 		what += ", replacing " + dayCount(int(n))
 	}
 	return id, auditPosImport(ctx, tx, ws, k.Actor, id, "insert", what)
-}
-
-func claimPosDays(ctx context.Context, tx pgx.Tx, ws int, key string, id int64, days []time.Time) error {
-	_, err := tx.Exec(ctx, `INSERT INTO pos_import_days (workspace_id, register_key, day, import_id) SELECT $1, $2, day, $4 FROM unnest($3::date[]) AS day`, ws, key, days, id)
-	return err
 }
 
 // List returns a page of kept reports, the latest kept first, and whether
@@ -458,8 +458,8 @@ func removePosImport(ctx context.Context, tx pgx.Tx, ws int, actor domain.User, 
 		return err
 	}
 	var register, key string
-	var first, last time.Time
-	err := tx.QueryRow(ctx, `SELECT register, lower(register), first_day, last_day FROM pos_imports WHERE workspace_id = $1 AND id = $2`, ws, id).Scan(&register, &key, &first, &last)
+	var first, last, through time.Time
+	err := tx.QueryRow(ctx, `SELECT register, lower(register), first_day, last_day, through_day FROM pos_imports WHERE workspace_id = $1 AND id = $2`, ws, id).Scan(&register, &key, &first, &last, &through)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return ErrNotFound
 	}
@@ -469,7 +469,7 @@ func removePosImport(ctx context.Context, tx pgx.Tx, ws int, actor domain.User, 
 	if _, err := tx.Exec(ctx, `DELETE FROM pos_imports WHERE workspace_id = $1 AND id = $2`, ws, id); err != nil {
 		return err
 	}
-	back, err := settlePosDays(ctx, tx, ws, key, first, last)
+	back, err := settlePosDays(ctx, tx, ws, key, first, through)
 	if err != nil {
 		return err
 	}
@@ -481,76 +481,83 @@ func removePosImport(ctx context.Context, tx pgx.Tx, ws int, actor domain.User, 
 }
 
 // settlePosDays works out again which report counts for each day of a
-// register, from first to last and as far as reports overlap from there: the
-// newest one that has the day, but a total for several days for all of them
-// or none. It depends only on the reports that are left, so removing one is
-// exactly as if it had never been kept. It returns how many days went to
-// another report.
+// register, from first to last: the newest one that speaks for the day, but a
+// total for several days for all of them or none. So days hang together only
+// through totals, and the stretch grows to hold each total that touches it
+// whole. The answer depends only on the reports that are left, so removing
+// one is exactly as if it had never been kept. It returns how many days went
+// to another report.
 func settlePosDays(ctx context.Context, tx pgx.Tx, ws int, key string, first, last time.Time) (moved int, err error) {
-	var reports []PosImport
-	for n := -1; n != len(reports); {
-		n = len(reports)
-		if reports, err = posImports(ctx, tx, `WHERE i.workspace_id = $1 AND lower(i.register) = $2 AND i.first_day <= $4 AND i.last_day >= $3 ORDER BY i.id DESC`, ws, key, first, last); err != nil {
+	for {
+		from, to := first, last
+		if err := tx.QueryRow(ctx, `SELECT LEAST($3::date, min(first_day)), GREATEST($4::date, max(last_day)) FROM pos_imports
+			WHERE workspace_id = $1 AND lower(register) = $2 AND NOT by_day AND first_day <= $4 AND last_day >= $3`, ws, key, from, to).Scan(&first, &last); err != nil {
 			return 0, err
 		}
-		for _, i := range reports {
-			if i.First.Before(first) {
-				first = i.First
-			}
-			if i.Last.After(last) {
-				last = i.Last
-			}
+		if first.Equal(from) && last.Equal(to) {
+			break
 		}
 	}
-	pairs := func(sql string, args ...any) (map[int64][]time.Time, error) {
-		rows, err := tx.Query(ctx, sql, args...)
-		if err != nil {
-			return nil, err
-		}
-		out := map[int64][]time.Time{}
-		var id int64
-		var day time.Time
-		_, err = pgx.ForEachRow(rows, []any{&id, &day}, func() error { out[id] = append(out[id], day); return nil })
-		return out, err
+	rows, err := tx.Query(ctx, `DELETE FROM pos_import_days WHERE workspace_id = $1 AND register_key = $2 AND day BETWEEN $3 AND $4 RETURNING day, import_id`, ws, key, first, last)
+	if err != nil {
+		return 0, err
 	}
+	before := map[time.Time]int64{}
+	var id int64
+	var day time.Time
+	if _, err := pgx.ForEachRow(rows, []any{&day, &id}, func() error { before[day] = id; return nil }); err != nil {
+		return 0, err
+	}
+	type report struct {
+		id          int64
+		byDay       bool
+		first, last time.Time
+	}
+	rows, err = tx.Query(ctx, `SELECT id, by_day, first_day, through_day FROM pos_imports
+		WHERE workspace_id = $1 AND lower(register) = $2 AND first_day <= $4 AND through_day >= $3 ORDER BY id DESC`, ws, key, first, last)
+	if err != nil {
+		return 0, err
+	}
+	reports, err := pgx.CollectRows(rows, func(row pgx.CollectableRow) (report, error) {
+		var r report
+		err := row.Scan(&r.id, &r.byDay, &r.first, &r.last)
+		return r, err
+	})
+	if err != nil {
+		return 0, err
+	}
+	taken := map[time.Time]bool{}
+	var days []time.Time
 	var ids []int64
-	for _, i := range reports {
-		ids = append(ids, i.ID)
-	}
-	sold, err := pairs(`SELECT DISTINCT import_id, day FROM pos_import_facts WHERE workspace_id = $1 AND import_id = ANY($2) AND day IS NOT NULL`, ws, ids)
-	if err != nil {
-		return 0, err
-	}
-	held, err := pairs(`DELETE FROM pos_import_days WHERE workspace_id = $1 AND register_key = $2 AND day BETWEEN $3 AND $4 RETURNING import_id, day`, ws, key, first, last)
-	if err != nil {
-		return 0, err
-	}
-	before, taken := map[time.Time]int64{}, map[time.Time]bool{}
-	for id, days := range held {
-		for _, d := range days {
-			before[d] = id
+	for _, r := range reports {
+		if r.first.Before(first) {
+			r.first = first
 		}
-	}
-	for _, i := range reports {
-		days := sold[i.ID]
-		if !i.ByDay {
-			days = posreport.Snapshot{First: i.First, Last: i.Last}.Days()
+		if r.last.After(last) {
+			r.last = last
 		}
-		free := slices.DeleteFunc(slices.Clone(days), func(d time.Time) bool { return taken[d] })
-		if len(free) == 0 || !i.ByDay && len(free) < len(days) {
+		var free []time.Time
+		all := true
+		for d := r.first; !d.After(r.last); d = d.AddDate(0, 0, 1) {
+			if taken[d] {
+				all = false
+			} else {
+				free = append(free, d)
+			}
+		}
+		if !r.byDay && !all {
 			continue
 		}
 		for _, d := range free {
 			taken[d] = true
-			if before[d] != i.ID {
+			if before[d] != r.id {
 				moved++
 			}
-		}
-		if err := claimPosDays(ctx, tx, ws, key, i.ID, free); err != nil {
-			return 0, err
+			days, ids = append(days, d), append(ids, r.id)
 		}
 	}
-	return moved, nil
+	_, err = tx.Exec(ctx, `INSERT INTO pos_import_days (workspace_id, register_key, day, import_id) SELECT $1, $2, * FROM unnest($3::date[], $4::bigint[])`, ws, key, days, ids)
+	return moved, err
 }
 
 // PosPeriodSales are the kept sales of a stretch of days.
@@ -568,12 +575,7 @@ type PosPeriodSales struct {
 func (p PosPeriodSales) Counted() []PosImport {
 	var out []PosImport
 	for _, r := range p.Registers {
-		for _, i := range r.ByDay {
-			if i.Counted {
-				out = append(out, i.PosImport)
-			}
-		}
-		out = append(out, r.Periods...)
+		out = append(append(out, r.ByDay...), r.Periods...)
 	}
 	return out
 }
@@ -585,24 +587,18 @@ type PosRegisterDays struct {
 	Sales []PosDay
 	// Periods are the totals for several days that are counted.
 	Periods []PosImport
-	// ByDay are the reports that go by day and speak for some of the days,
-	// also those that were replaced.
-	ByDay []PosDays
-	// Missing are the days that no kept report speaks for.
-	Missing []time.Time
-}
-
-// PosDays is a report that goes by day. Counted: it counts for some of the
-// days asked for.
-type PosDays struct {
-	PosImport
-	Counted bool
+	// ByDay are the reports that Sales are from.
+	ByDay []PosImport
+	// Missing are the days that no kept report speaks for, and Quiet those
+	// on which the report that counts has no sales.
+	Missing, Quiet []time.Time
 }
 
 type PosDay struct {
 	Day         time.Time
 	NetCents    int64
 	IncludesTax bool
+	KeptAt      time.Time // when the report it is from was kept
 }
 
 // Period sums what counts for from to to, both days included.
@@ -619,41 +615,8 @@ func (s *PosImports) Period(ctx context.Context, ws int, from, to time.Time) (Po
 	}
 	defer tx.Rollback(ctx)
 
-	// A day of a report that goes by day, or a period that lies wholly in
-	// the days asked for and still counts.
-	const counted = `
-		FROM pos_import_facts f JOIN pos_imports i ON i.workspace_id = f.workspace_id AND i.id = f.import_id
-		WHERE f.workspace_id = $1 AND i.first_day <= $3 AND i.last_day >= $2 AND (
-			i.by_day AND f.day BETWEEN $2 AND $3 AND EXISTS (SELECT 1 FROM pos_import_days d
-				WHERE d.workspace_id = $1 AND d.import_id = i.id AND d.day = f.day)
-			OR NOT i.by_day AND i.first_day >= $2 AND i.last_day <= $3 AND EXISTS (SELECT 1 FROM pos_import_days d
-				WHERE d.workspace_id = $1 AND d.import_id = i.id))`
-	rows, err := tx.Query(ctx, `SELECT i.includes_tax, f.code, f.name, f.category, sum(f.row_count)::bigint, sum(f.quantity_milli)::bigint, sum(f.net_cents)::bigint, sum(f.tax_cents)::bigint, sum(f.cost_cents)::bigint `+counted+`
-		GROUP BY i.includes_tax, f.code, f.name, f.category, sign(f.quantity_milli), sign(f.net_cents), f.cost_cents IS NULL
-		ORDER BY f.code, f.name, f.category, sign(f.net_cents) DESC, sign(f.quantity_milli) DESC, f.cost_cents IS NULL`, ws, from, to)
-	if err != nil {
-		return fail(err)
-	}
-	var f posreport.Fact
-	var taxed bool
-	if _, err := pgx.ForEachRow(rows, []any{&taxed, &f.Code, &f.Name, &f.Category, &f.Rows, &f.QtyMilli, &f.NetCents, &f.TaxCents, &f.CostCents}, func() error {
-		fact := f
-		if f.CostCents != nil {
-			cost := *f.CostCents
-			fact.CostCents = &cost
-		}
-		if taxed {
-			out.Taxed = append(out.Taxed, fact)
-		} else {
-			out.Facts = append(out.Facts, fact)
-		}
-		return nil
-	}); err != nil {
-		return fail(err)
-	}
-
 	at := map[string]int{}
-	rows, err = tx.Query(ctx, `SELECT lower(register), min(register) FROM pos_imports WHERE workspace_id = $1 GROUP BY 1 ORDER BY 1`, ws)
+	rows, err := tx.Query(ctx, `SELECT lower(register), min(register) FROM pos_imports WHERE workspace_id = $1 GROUP BY 1 ORDER BY 1`, ws)
 	if err != nil {
 		return fail(err)
 	}
@@ -665,46 +628,93 @@ func (s *PosImports) Period(ctx context.Context, ws int, from, to time.Time) (Po
 	}); err != nil {
 		return fail(err)
 	}
-	rows, err = tx.Query(ctx, `SELECT lower(i.register), f.day, sum(f.net_cents)::bigint, i.includes_tax `+counted+` AND i.by_day
-		GROUP BY 1, 2, 4 ORDER BY 1, 2`, ws, from, to)
-	if err != nil {
-		return fail(err)
-	}
-	var day PosDay
-	if _, err := pgx.ForEachRow(rows, []any{&key, &day.Day, &day.NetCents, &day.IncludesTax}, func() error {
-		r := &out.Registers[at[key]]
-		r.Sales = append(r.Sales, day)
-		return nil
-	}); err != nil {
-		return fail(err)
-	}
 	reports, err := posImports(ctx, tx, `WHERE i.workspace_id = $1 AND i.first_day <= $3 AND i.last_day >= $2 ORDER BY i.first_day, i.id`, ws, from, to)
 	if err != nil {
 		return fail(err)
 	}
-	rows, err = tx.Query(ctx, `SELECT DISTINCT import_id FROM pos_import_days WHERE workspace_id = $1 AND day BETWEEN $2 AND $3`, ws, from, to)
+	rows, err = tx.Query(ctx, `SELECT import_id, day FROM pos_import_days WHERE workspace_id = $1 AND day BETWEEN $2 AND $3 ORDER BY day`, ws, from, to)
 	if err != nil {
 		return fail(err)
 	}
-	counting, err := pgx.CollectRows(rows, pgx.RowTo[int64])
+	counts := map[int64][]time.Time{}
+	var id int64
+	var on time.Time
+	if _, err := pgx.ForEachRow(rows, []any{&id, &on}, func() error { counts[id] = append(counts[id], on); return nil }); err != nil {
+		return fail(err)
+	}
+	// The reports whose rows are needed, by id, so that a summary never
+	// reads the rows of a whole year.
+	byDay := map[int64]PosImport{}
+	ids, taxed := []int64{}, []int64{} // nil would be NULL
+	for _, p := range reports {
+		if len(counts[p.ID]) == 0 {
+			continue
+		}
+		if !p.ByDay && (p.First.Before(from) || p.Last.After(to)) {
+			out.Partial = append(out.Partial, p)
+			continue
+		}
+		ids = append(ids, p.ID)
+		if p.IncludesTax {
+			taxed = append(taxed, p.ID)
+		}
+		if p.ByDay {
+			byDay[p.ID] = p
+		} else {
+			r := &out.Registers[at[p.key]]
+			r.Periods = append(r.Periods, p)
+		}
+	}
+
+	// Totals have no day, and a report by day counts for its own days only.
+	const counted = `
+		FROM pos_import_facts f WHERE f.workspace_id = $1 AND f.import_id = ANY($2) AND (f.day IS NULL
+			OR (f.import_id, f.day) IN (SELECT import_id, day FROM pos_import_days WHERE workspace_id = $1 AND day BETWEEN $3 AND $4))`
+	rows, err = tx.Query(ctx, `SELECT f.import_id = ANY($5::bigint[]) AS with_tax, f.code, f.name, f.category, sum(f.row_count)::bigint, sum(f.quantity_milli)::bigint, sum(f.net_cents)::bigint, sum(f.tax_cents)::bigint, sum(f.cost_cents)::bigint `+counted+`
+		GROUP BY with_tax, f.code, f.name, f.category, sign(f.quantity_milli), sign(f.net_cents), f.cost_cents IS NULL
+		ORDER BY f.code, f.name, f.category, sign(f.net_cents) DESC, sign(f.quantity_milli) DESC, f.cost_cents IS NULL`, ws, ids, from, to, taxed)
 	if err != nil {
+		return fail(err)
+	}
+	var f posreport.Fact
+	var withTax bool
+	if _, err := pgx.ForEachRow(rows, []any{&withTax, &f.Code, &f.Name, &f.Category, &f.Rows, &f.QtyMilli, &f.NetCents, &f.TaxCents, &f.CostCents}, func() error {
+		fact := f
+		if f.CostCents != nil {
+			cost := *f.CostCents
+			fact.CostCents = &cost
+		}
+		if withTax {
+			out.Taxed = append(out.Taxed, fact)
+		} else {
+			out.Facts = append(out.Facts, fact)
+		}
+		return nil
+	}); err != nil {
+		return fail(err)
+	}
+	rows, err = tx.Query(ctx, `SELECT f.import_id, f.day, sum(f.net_cents)::bigint `+counted+` AND f.day IS NOT NULL GROUP BY 1, 2 ORDER BY 2`, ws, ids, from, to)
+	if err != nil {
+		return fail(err)
+	}
+	var cents int64
+	if _, err := pgx.ForEachRow(rows, []any{&id, &on, &cents}, func() error {
+		p := byDay[id]
+		r := &out.Registers[at[p.key]]
+		r.Sales = append(r.Sales, PosDay{Day: on, NetCents: cents, IncludesTax: p.IncludesTax, KeptAt: p.At})
+		if !slices.ContainsFunc(r.ByDay, func(i PosImport) bool { return i.ID == id }) {
+			r.ByDay = append(r.ByDay, p)
+		}
+		counts[id] = slices.DeleteFunc(counts[id], on.Equal)
+		return nil
+	}); err != nil {
 		return fail(err)
 	}
 	for _, p := range reports {
 		if p.ByDay {
 			r := &out.Registers[at[p.key]]
-			r.ByDay = append(r.ByDay, PosDays{p, slices.Contains(counting, p.ID)})
-			continue
+			r.Quiet = append(r.Quiet, counts[p.ID]...)
 		}
-		if p.Counted == 0 {
-			continue
-		}
-		if p.First.Before(from) || p.Last.After(to) {
-			out.Partial = append(out.Partial, p)
-			continue
-		}
-		r := &out.Registers[at[p.key]]
-		r.Periods = append(r.Periods, p)
 	}
 	rows, err = tx.Query(ctx, `SELECT r.key, asked.on_day FROM (SELECT DISTINCT lower(register) AS key FROM pos_imports WHERE workspace_id = $1) r
 		CROSS JOIN (SELECT $2::date + n AS on_day FROM generate_series(0, $3::date - $2::date) AS n) asked

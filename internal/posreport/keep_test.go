@@ -82,7 +82,7 @@ func TestSnapshotDays(t *testing.T) {
 		{Date: time.Date(2026, 11, 4, 0, 0, 0, 0, hawaii), NetCents: 100},
 		{Date: time.Date(2026, 11, 2, 0, 0, 0, 0, east), NetCents: 100},
 	}})
-	if !s.ByDay || !reflect.DeepEqual(s.Days(), []time.Time{nov(2), nov(4)}) || s.HasProducts() {
+	if !s.ByDay || !reflect.DeepEqual(s.Days(), []time.Time{nov(2), nov(3), nov(4)}) || s.HasProducts() {
 		t.Errorf("days %v, by day %v", s.Days(), s.ByDay)
 	}
 
@@ -148,8 +148,18 @@ func keptAsRead(t *testing.T, r Report) {
 func TestSnapshotReading(t *testing.T) {
 	rep := Report{Kind: ItemSales, From: nov(2), To: nov(8), Lines: []Line{{Date: nov(3), Name: "Mug", NetCents: 700}}}
 	first := Snap(rep)
-	if !first.First.Equal(nov(2)) || !first.Last.Equal(nov(8)) || len(first.Days()) != 1 {
+	if !first.First.Equal(nov(2)) || !first.Last.Equal(nov(8)) || len(first.Days()) != 7 {
 		t.Errorf("the heading's days: %+v", first)
+	}
+	// It speaks for the days that were over, and for those with sales.
+	for over, days := range map[int]int{1: 2, 3: 2, 5: 4, 8: 7, 20: 7} {
+		s := first
+		if s.Until(nov(over)); len(s.Days()) != days || s.Fingerprint != first.Fingerprint {
+			t.Errorf("%d November was over: %d days, want %d", over, len(s.Days()), days)
+		}
+	}
+	if !first.SellsOn(nov(3)) || first.SellsOn(nov(2)) || first.SellsOn(nov(4)) {
+		t.Error("the wrong day has sales")
 	}
 	for name, change := range map[string]func(*Report){
 		"kind":        func(r *Report) { r.Kind = Transactions },

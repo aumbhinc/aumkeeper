@@ -394,7 +394,7 @@ func TestKeptReportIsWhatWasShown(t *testing.T) {
 		},
 		"a week in the heading, closed on its last days": {
 			file:    "From " + day(5) + " To " + day(1) + "\nDate,Item,Qty,Net sales\n" + day(5) + ",Mug,2,20.00\n" + day(3) + ",Tea,1,5.00\n",
-			kept:    []string{"It counts in the summary for 2 days."},
+			kept:    []string{"It counts in the summary for 5 days."},
 			summary: []string{"No report for 2 of these 7 days", "Your report has no sales for " + said(4) + ", " + said(2) + " – " + said(1)},
 		},
 		"this month, not over yet": {

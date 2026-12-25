@@ -11,6 +11,9 @@ CREATE TABLE pos_imports (
     file_name TEXT NOT NULL CHECK (char_length(file_name) <= 200),
     first_day DATE NOT NULL,
     last_day DATE NOT NULL,
+    -- The last day it speaks for. A heading can name days that weren't over
+    -- when the report was kept.
+    through_day DATE NOT NULL,
     -- false: the rows are totals for first_day to last_day, which can't be split.
     by_day BOOLEAN NOT NULL,
     -- SHA-256 of the kept rows, and of them with how they were read; see
@@ -32,7 +35,8 @@ CREATE TABLE pos_imports (
     cautions TEXT[] NOT NULL DEFAULT '{}',
     created_email TEXT NOT NULL,
     created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
-    CHECK (first_day <= last_day),
+    CHECK (first_day <= through_day AND through_day <= last_day),
+    CHECK (by_day OR through_day = last_day),
     CHECK (by_day OR last_day - first_day < 366),
     UNIQUE (workspace_id, id),
     -- The same sales are kept once in a business, under any register's name.
@@ -58,7 +62,8 @@ CREATE TABLE pos_import_facts (
     FOREIGN KEY (workspace_id, import_id) REFERENCES pos_imports(workspace_id, id) ON DELETE CASCADE
 );
 
--- Which import counts for a day of a register. The key is the guard: two
+-- Which import counts for a day of a register, also for a day on which it has
+-- no sales. The key is the guard: two
 -- imports can never both count for the same register and day, even when they
 -- are saved at the same moment.
 CREATE TABLE pos_import_days (

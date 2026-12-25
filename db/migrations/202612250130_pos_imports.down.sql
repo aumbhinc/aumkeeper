@@ -1,6 +1,9 @@
 -- Kept register reports are deleted. Owners can add them again from their
 -- register's files. The app before this migration never reads these tables,
 -- so rolling back only the code does not need this file.
+-- Dropping the tables locks workspaces against everyone, sales included, and
+-- waits for open transactions first: run SET lock_timeout = '2s' before it,
+-- and try again if it gives up.
 CREATE OR REPLACE FUNCTION workspace_has_amounts(ws BIGINT) RETURNS boolean
 LANGUAGE sql VOLATILE AS $$
     SELECT EXISTS (SELECT 1 FROM products WHERE workspace_id = ws)

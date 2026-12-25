@@ -119,6 +119,7 @@ Each kept report belongs to one **register**: a name that the owner types, the s
 | Case | Rule |
 |---|---|
 | Same sales again | Two SHA-256 sums. `sales_hash` is of the kept sums, sorted. `fingerprint` adds how they were read: the kind, the period, with tax or not, sure or not. File name, row order, receipt numbers and unused columns are in neither. The same fingerprint is kept once in the **whole business**; the page names the kept report and saves nothing. The same sales under another register's name are refused too, however they were read. In the same register, a better reading replaces the first like any other overlap |
+| A day without sales in the report's period | The report speaks for it too, if that day was over when it was kept. So when a corrected export moves a sale to another day, the earlier report's sales for the first day don't count beside it. The page says which days have no sales in the file before the owner chooses. A kept report without sales on a day is replaced for that day without a question |
 | Corrected export, or overlapping days | The page lists each kept report for those days with its sales and this file's. The owner says to use this file for those days, or doesn't keep it. Days only in the kept report stay. The answer counts only for the reports that were on the page |
 | Same days under a name not used before | Could be the same register with another name, so the owner must say that it is another register |
 | One total for a period | It counts for each of its days, is never spread over them, and can only be replaced whole. It goes into a summary only when all of it lies in the summary's days; otherwise the page names it and leaves it out |
@@ -133,7 +134,7 @@ Not handled yet: two shifts of one day in two files (keep them as two registers,
 ## Checking the figures
 
 - **Stated total against lines.** Show both and the difference, and correct neither. Say what often causes one: rows left out, voids included, tax included, rounding. The summary uses the lines.
-- **Days.** List the days between the first and last report that have none, as "No report for 4 July", never as zero sales. A day inside a kept report's own period without a row is "None in the report", if that day was over when it was kept. The report doesn't claim such a day, so an earlier report's sales for it still count. An average uses only days with a report.
+- **Days.** List the days between the first and last report that have none, as "No report for 4 July", never as zero sales. A day inside a kept report's own period without a row is "None in the report", if that day was over when it was kept (`through_day`).
 - **Business day.** Use the day the register gives. Don't move it by time zone: a register can close its day after midnight (Toast's default is 4 a.m. [21]).
 - **Register day against the drawer.** Don't compare yet. The drawer holds cash and a sales report also has cards, so the difference would mean nothing. It needs a cash column, which `Report` doesn't have, and the owner to say that this register's cash goes in that drawer.
 - **Coverage.** Every profit figure says how much of the sales had a cost. A product without a cost is left out, not counted as free.
@@ -144,9 +145,9 @@ Migration `202612250130_pos_imports`:
 
 | Table | Holds | Keys |
 |---|---|---|
-| `pos_imports` | Register, kind, file name, first and last day, by day or one total, sales hash and fingerprint, rows read and left out, sales, tax, the report's own total, tax-included flag, what the reader was unsure of and its warnings, who and when | `UNIQUE (workspace_id, id)`, `UNIQUE (workspace_id, fingerprint)` |
+| `pos_imports` | Register, kind, file name, first and last day, the last day it speaks for (`through_day`), by day or one total, sales hash and fingerprint, rows read and left out, sales, tax, the report's own total, tax-included flag, what the reader was unsure of and its warnings, who and when | `UNIQUE (workspace_id, id)`, `UNIQUE (workspace_id, fingerprint)` |
 | `pos_import_facts` | Day (empty for a period's total), code, name, category, rows, quantity in thousandths, sales, tax and cost | `PRIMARY KEY (import_id, position)` |
-| `pos_import_days` | Which import counts for a register's day | `PRIMARY KEY (workspace_id, register_key, day)` |
+| `pos_import_days` | Which import counts for a register's day, with sales or without | `PRIMARY KEY (workspace_id, register_key, day)` |
 
 The first proposal had five tables. Left out until something needs them: `pos_sources` (a name on the import is enough while nothing else is remembered about a register) and `pos_product_links` (products are matched when a page is shown, so a product or cost added later counts at once).
 
