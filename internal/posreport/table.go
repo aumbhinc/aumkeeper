@@ -1,0 +1,883 @@
+package posreport
+
+import (
+	"cmp"
+	"fmt"
+	"maps"
+	"slices"
+	"strings"
+	"time"
+
+	"aumkeeper/internal/sheetimport"
+)
+
+const (
+	headingRows = 60  // how far down the headings are looked for
+	sampleRows  = 500 // how many rows settle what a column holds
+	cent        = 1   // how far an amount may be off by rounding
+)
+
+// saleBy is how the sales before tax are worked out from the columns.
+type saleBy int
+
+const (
+	byNothing      saleBy = iota
+	byNet                 // a column has it
+	byGross               // gross minus discount
+	byPrice               // quantity x price, minus discount
+	byTotalLessTax        // total minus tax
+	byTotal               // total, tax included or not known
+)
+
+// table is one worksheet on its way to becoming a Report.
+type table struct {
+	opt      Options
+	sheet    string
+	all      []sheetimport.Row
+	head     int // index of the (last) heading row in all, -1 for none
+	headTop  int // index of the first heading row, when there are two
+	found    bool
+	headers  []string
+	info     []heading
+	body     []sheetimport.Row
+	col      map[Field]int
+	score    map[Field]int
+	chosen   map[Field]bool // by the owner
+	taxes    []int          // the tax columns, more than one for "Tax 1", "Tax 2"
+	comma    bool           // decimals come after a comma
+	negative bool           // discounts are written as negative amounts
+	dayFirst bool
+	by       saleBy
+	notes    []string
+}
+
+func (t *table) note(format string, a ...any) {
+	if s := fmt.Sprintf(format, a...); !slices.Contains(t.notes, s) {
+		t.notes = append(t.notes, s)
+	}
+}
+
+func (t *table) has(f Field) bool { _, ok := t.col[f]; return ok }
+
+// text is the cell of a field in a row, "" when there is none.
+func (t *table) text(r *sheetimport.Row, f Field) string {
+	if i, ok := t.col[f]; ok {
+		return at(r, i)
+	}
+	return ""
+}
+
+func at(r *sheetimport.Row, i int) string {
+	if i >= 0 && i < len(r.Cells) {
+		return r.Cells[i]
+	}
+	return ""
+}
+
+func stored(r *sheetimport.Row, i int) bool { return i >= 0 && i < len(r.Numbers) && r.Numbers[i] }
+
+func (t *table) numberAt(r *sheetimport.Row, i int, quantity bool) (number, reading) {
+	return readNumber(at(r, i), t.comma && !stored(r, i), quantity)
+}
+
+func (t *table) number(r *sheetimport.Row, f Field) (number, reading) {
+	if i, ok := t.col[f]; ok {
+		return t.numberAt(r, i, f == FieldQty)
+	}
+	return number{}, blank
+}
+
+// money is the amount of a field in cents.
+func (t *table) money(r *sheetimport.Row, f Field) (int64, reading) {
+	n, how := t.number(r, f)
+	return t.cents(n, how)
+}
+
+func (t *table) cents(n number, how reading) (int64, reading) {
+	if how != good {
+		return 0, how
+	}
+	c, ok := n.to(t.opt.Exponent)
+	if !ok {
+		return 0, broken
+	}
+	return c, good
+}
+
+func (t *table) quantity(r *sheetimport.Row) (int64, reading) {
+	n, how := t.number(r, FieldQty)
+	if how != good {
+		return 0, how
+	}
+	q, ok := n.to(3)
+	if !ok {
+		return 0, broken
+	}
+	return q, good
+}
+
+// findHeadings looks for the row that names the columns by what the words
+// mean, on one row or over two.
+func (t *table) findHeadings() {
+	t.head, t.headTop = -1, -1
+	best, guess := 0, -1
+	var before []string // the row above, when it could be half a heading
+	above := 0
+	for i := range t.all[:min(len(t.all), headingRows)] {
+		cells := t.all[i].Cells
+		info, score := headingRow(cells)
+		if score > best {
+			best, t.head, t.headTop, t.headers, t.info = score, i, i, cells, info
+		}
+		if info == nil { // numbers or a title
+			if guess < 0 && i > 0 && before != nil {
+				guess = i - 1
+			}
+			before, above = nil, 0
+			continue
+		}
+		if before != nil {
+			both := make([]string, max(len(before), len(cells)))
+			for j := range both {
+				a, b := "", ""
+				if j < len(before) {
+					a = before[j]
+				}
+				if j < len(cells) {
+					b = cells[j]
+				}
+				both[j] = strings.TrimSpace(a + " " + b)
+			}
+			if info, joined := headingRow(both); joined > max(best, score, above) {
+				best, t.head, t.headTop, t.headers, t.info = joined, i, i-1, both, info
+			}
+		}
+		before, above = cells, score
+	}
+	t.found = best >= 3
+	if !t.found {
+		// Not headings we know, but the row above the first numbers may
+		// still name the columns for the owner.
+		t.head, t.headTop, t.headers, t.info = guess, guess, nil, nil
+		if guess >= 0 {
+			t.headers = t.all[guess].Cells
+			t.info = classifyRow(t.headers)
+		}
+	}
+	t.body = t.all[t.head+1:]
+	wide := len(t.headers)
+	for i := range t.body {
+		wide = max(wide, len(t.body[i].Cells))
+	}
+	t.headers = append(slices.Clone(t.headers), make([]string, wide-len(t.headers))...)
+	t.info = append(slices.Clone(t.info), make([]heading, wide-len(t.info))...)
+}
+
+// facts are what the first rows of a column hold.
+type facts struct {
+	filled, numbers, digits, codes, dates, people, types, flags int
+}
+
+func (t *table) facts(i int) (f facts) {
+	for j := range t.body[:min(len(t.body), sampleRows)] {
+		r := &t.body[j]
+		s := at(r, i)
+		if s == "" || len(r.Cells) < 2 {
+			continue
+		}
+		f.filled++
+		if _, how := t.numberAt(r, i, false); how != broken {
+			f.numbers++
+		} else if _, how := t.numberAt(r, i, true); how == good {
+			f.numbers++
+		}
+		if all(s) {
+			f.digits++
+		}
+		if len(s) <= 40 && !strings.Contains(s, " ") && strings.ContainsAny(s, "0123456789") {
+			f.codes++
+		}
+		if _, ok := readDate(s, nil); ok {
+			f.dates++
+		}
+		if personal(s) {
+			f.people++
+		}
+		if saleType(s) != unknownType {
+			f.types++
+		}
+		switch strings.ToLower(s) {
+		case "y", "n", "yes", "no", "true", "false", "x", "void", "voided", "refund", "return":
+			f.flags++
+		}
+	}
+	return f
+}
+
+// decimals decides whether the file writes 12,50 or 12.50: a comma only
+// when values show it and next to none show a dot.
+func (t *table) decimals() {
+	commas, dots := 0, 0
+	for i, h := range t.info {
+		counts, quantity := false, false
+		for _, m := range h.may {
+			switch m.field {
+			case FieldQty:
+				counts, quantity = true, true
+			case FieldPrice, FieldNet, FieldGross, FieldDiscount, FieldTax, FieldTotal, FieldCost, FieldUnitCost:
+				counts = true
+			}
+		}
+		for f, c := range t.opt.Columns {
+			if c == i && f != FieldDate && f != FieldReceipt && f != FieldCode && f != FieldName && f != FieldCategory && f != FieldType {
+				counts, quantity = true, f == FieldQty
+			}
+		}
+		if !counts {
+			continue
+		}
+		for j := range t.body[:min(len(t.body), 2000)] {
+			if r := &t.body[j]; !stored(r, i) {
+				switch decimalSign(at(r, i), quantity) {
+				case ',':
+					commas++
+				case '.':
+					dots++
+				}
+			}
+		}
+	}
+	if t.comma = commas > 20*dots; t.comma {
+		t.note("Amounts were read with a comma before the cents, as in 12,50.")
+	}
+}
+
+// pick gives each field its column: the owner's answers first, then the
+// headings by how sure they are, checked against what the rows hold.
+func (t *table) pick() {
+	t.col, t.score, t.chosen = map[Field]int{}, map[Field]int{}, map[Field]bool{}
+	taken := map[int]bool{}
+	known := make([]facts, len(t.info))
+	for i := range t.info {
+		if t.headers[i] != "" || t.owned(i) {
+			known[i] = t.facts(i)
+			if known[i].people*2 > known[i].filled {
+				t.info[i].private, t.info[i].may = true, nil
+			}
+		}
+	}
+	for _, f := range slices.Sorted(maps.Keys(t.opt.Columns)) {
+		i := t.opt.Columns[f]
+		switch {
+		case i < 0:
+			t.chosen[f] = true // the owner says there is none
+		case i >= len(t.info):
+			t.note("The file has no column %d, so your choice for %s was not used.", i+1, f)
+		case t.info[i].private:
+			t.note("The column %q holds details of people or cards, so it is not read.", t.header(i))
+		default:
+			t.chosen[f], t.col[f], t.score[f], taken[i] = true, i, 1000, true
+		}
+	}
+
+	// Seen from all the headings together.
+	product, qty, contact, customer := false, false, false, false
+	receipt := t.has(FieldReceipt)
+	for i, h := range t.info {
+		contact = contact || h.contact
+		customer = customer || h.private && !h.contact
+		for _, m := range h.may {
+			switch m.field {
+			case FieldName, FieldCode:
+				product = product || !h.bare && known[i].filled > 0
+			case FieldQty:
+				qty = qty || known[i].numbers > 0
+			case FieldReceipt:
+				receipt = true
+			}
+		}
+	}
+
+	type option struct {
+		candidate
+		at int
+	}
+	var options []option
+	for i, h := range t.info {
+		k := known[i]
+		item := len(h.may) == 2 && h.may[0].field == FieldName && h.may[1].field == FieldCode
+		coded := k.codes*5 > k.filled*4
+		for _, m := range h.may {
+			ok := true
+			switch m.field {
+			case FieldDate:
+				ok = k.dates*2 >= k.filled
+			case FieldType:
+				switch {
+				case h.flag == "void" || h.flag == "refund":
+					ok = k.flags*2 > k.filled
+				case m.score < 100:
+					ok = k.types*2 > k.filled
+				}
+			case FieldName:
+				ok = !(item && coded) && !(m.score == 50 && k.digits*2 > k.filled)
+				if h.bare && (receipt && !qty || contact && !customer) {
+					ok = false // whose name is it?
+				}
+			case FieldCode:
+				if item {
+					ok = coded
+				}
+			case FieldReceipt, FieldCategory:
+			default:
+				ok = k.numbers*2 >= k.filled && !(h.receipt && product)
+			}
+			if !ok || t.chosen[m.field] || taken[i] {
+				continue
+			}
+			if k.filled == 0 {
+				m.score -= 40
+			}
+			if m.score > 0 {
+				options = append(options, option{m, i})
+			}
+		}
+	}
+	slices.SortStableFunc(options, func(a, b option) int { return cmp.Compare(b.score, a.score) })
+	for _, o := range options {
+		if !t.has(o.field) && !taken[o.at] {
+			t.col[o.field], t.score[o.field], taken[o.at] = o.at, o.score, true
+		}
+	}
+
+	if i, ok := t.col[FieldTax]; ok {
+		t.taxes = []int{i}
+		for _, o := range options {
+			if o.field == FieldTax && !taken[o.at] && t.part(i) && t.part(o.at) && !strings.EqualFold(t.headers[o.at], t.headers[i]) {
+				t.taxes, taken[o.at] = append(t.taxes, o.at), true
+			}
+		}
+	}
+}
+
+func (t *table) owned(i int) bool {
+	for _, c := range t.opt.Columns {
+		if c == i {
+			return true
+		}
+	}
+	return false
+}
+
+// part says that a tax column is one of several, as Tax 1 or State Tax.
+func (t *table) part(i int) bool {
+	h := strings.ToLower(t.headers[i])
+	for _, w := range []string{"state", "city", "county", "local"} {
+		if strings.Contains(h, w) {
+			return true
+		}
+	}
+	return strings.ContainsAny(h, "123456789")
+}
+
+func (t *table) header(i int) string {
+	if i < len(t.headers) && t.headers[i] != "" {
+		return short(t.headers[i])
+	}
+	return fmt.Sprintf("Column %d", i+1)
+}
+
+func (t *table) name(f Field) string { return t.header(t.col[f]) }
+
+func (t *table) move(from, to Field) {
+	t.col[to], t.score[to] = t.col[from], t.score[from]
+	delete(t.col, from)
+}
+
+func (t *table) columns() (used []Column, ignored []string) {
+	in := map[int]bool{}
+	for f, i := range t.col {
+		if f == FieldTax {
+			continue
+		}
+		used, in[i] = append(used, Column{f, t.header(i), i}), true
+	}
+	if t.has(FieldTax) {
+		for _, i := range t.taxes {
+			used, in[i] = append(used, Column{FieldTax, t.header(i), i}), true
+		}
+	}
+	slices.SortFunc(used, func(a, b Column) int {
+		return cmp.Or(cmp.Compare(a.Index, b.Index), cmp.Compare(a.Field, b.Field))
+	})
+	for i, h := range t.headers {
+		if h != "" && !in[i] {
+			ignored = append(ignored, short(h))
+		}
+	}
+	return used, ignored
+}
+
+func abs(n int64) int64 { return max(n, -n) }
+
+func near(a, b int64) bool { return abs(a-b) <= cent }
+
+// tax adds up the tax columns of a row.
+func (t *table) tax(r *sheetimport.Row) (sum int64, how reading) {
+	if !t.has(FieldTax) {
+		return 0, blank
+	}
+	for _, i := range t.taxes {
+		c, h := t.cents(t.numberAt(r, i, false))
+		if h == broken {
+			return 0, broken
+		}
+		if h == good {
+			sum, how = sum+c, good
+		}
+	}
+	return sum, how
+}
+
+// priced is quantity x price.
+func (t *table) priced(r *sheetimport.Row) (int64, reading) {
+	q, how := t.quantity(r)
+	p, how2 := t.number(r, FieldPrice)
+	if how := worse(how, how2); how != good {
+		return 0, how
+	}
+	c, ok := times(p, q, 3, t.opt.Exponent)
+	if !ok {
+		return 0, broken
+	}
+	return c, good
+}
+
+// worse is what two values together come to.
+func worse(a, b reading) reading {
+	switch {
+	case a == broken || b == broken:
+		return broken
+	case a == blank || b == blank:
+		return blank
+	}
+	return good
+}
+
+func btoi(b bool) int {
+	if b {
+		return 1
+	}
+	return 0
+}
+
+// less takes a discount off an amount, whichever sign the file gives it.
+func (t *table) less(amount, discount int64) int64 {
+	if t.negative {
+		discount = -discount
+	}
+	if amount < 0 && discount > 0 {
+		discount = -discount // a refund gives the discount back
+	}
+	return amount - discount
+}
+
+// settleSales decides how the sales before tax are worked out.
+func (t *table) settleSales() {
+	sample := t.body[:min(len(t.body), sampleRows)]
+	below, above := 0, 0
+	for i := range sample {
+		if d, how := t.money(&sample[i], FieldDiscount); how == good && d < 0 {
+			below++
+		} else if d > 0 {
+			above++
+		}
+	}
+	t.negative = below > above
+
+	perItem := t.has(FieldQty) && t.has(FieldPrice)
+	_, netChosen := t.opt.Columns[FieldNet]
+	if t.has(FieldNet) && t.score[FieldNet] < 90 && !netChosen {
+		// "Total Sales" or "Amount": with the tax in it, or not?
+		with, without, more, same, empty, rows := 0, 0, 0, 0, 0, 0
+		for i := range sample {
+			r := &sample[i]
+			base, how := t.money(r, FieldGross)
+			if how != good && perItem {
+				base, how = t.priced(r)
+			}
+			if how != good {
+				continue
+			}
+			rows++
+			v, how := t.money(r, FieldNet)
+			if how != good {
+				empty++
+				continue
+			}
+			d, _ := t.money(r, FieldDiscount)
+			after := t.less(base, d)
+			tax, _ := t.tax(r)
+			switch {
+			case near(v, after):
+				same++
+				if abs(tax) > cent {
+					without++
+				}
+			case tax != 0 && near(abs(v), abs(after)+abs(tax)):
+				with++
+			case abs(v) > abs(base)+cent:
+				more++
+			}
+		}
+		switch {
+		case with > without && !t.has(FieldTotal):
+			t.move(FieldNet, FieldTotal)
+		case t.has(FieldReceipt) && perItem && (more*4 > rows || empty*2 > rows):
+			delete(t.col, FieldNet) // the whole receipt's, repeated on its lines
+		case with+without == 0 && t.has(FieldTax) && t.score[FieldNet] <= 80:
+			t.note("The file doesn't say whether %q includes the tax. It was read as sales before tax.", t.name(FieldNet))
+		}
+	}
+
+	lessTax := false
+	if _, mine := t.opt.Columns[FieldTotal]; !t.has(FieldNet) && t.has(FieldTotal) && perItem && !mine {
+		// A total that never passes quantity x price has no tax in it, and
+		// one that is lower has a discount taken off.
+		same, lower, higher, lowerNet, higherNet := 0, 0, 0, 0, 0
+		for i := range sample {
+			r := &sample[i]
+			p, how := t.priced(r)
+			v, how2 := t.money(r, FieldTotal)
+			if how != good || how2 != good || p == 0 {
+				continue
+			}
+			d, _ := t.money(r, FieldDiscount)
+			p = t.less(p, d)
+			tax, _ := t.tax(r)
+			compare := func(v int64, lower, higher *int) {
+				if near(v, p) {
+					return
+				}
+				if abs(v) < abs(p) {
+					*lower++
+				} else {
+					*higher++
+				}
+			}
+			compare(v, &lower, &higher)
+			compare(abs(v)-abs(tax), &lowerNet, &higherNet)
+			if near(v, p) && (tax != 0 || !t.has(FieldTax)) {
+				same++
+			}
+		}
+		switch {
+		case higher == 0 && (same > 0 || !t.has(FieldTax) && lower > 0):
+			t.move(FieldTotal, FieldNet)
+			t.note("%q was read as sales before tax, because it is never more than quantity times price.", t.name(FieldNet))
+		case t.has(FieldTax) && higherNet == 0 && lowerNet > 0:
+			lessTax = true
+		}
+	}
+
+	totalLessTax := t.has(FieldTotal) && t.has(FieldTax)
+	switch {
+	case t.has(FieldNet):
+		t.by = byNet
+	case t.has(FieldGross) && t.has(FieldDiscount):
+		t.by = byGross
+		t.note("Sales were worked out as %q minus %q.", t.name(FieldGross), t.name(FieldDiscount))
+	case t.has(FieldGross) && !totalLessTax:
+		t.by = byGross
+		t.note("The file has no discounts column, so sales are %q, before any discounts.", t.name(FieldGross))
+	case perItem && !lessTax && !(t.has(FieldGross) && totalLessTax):
+		t.by = byPrice
+		if t.has(FieldDiscount) {
+			t.note("Sales were worked out as %q times %q, minus %q.", t.name(FieldQty), t.name(FieldPrice), t.name(FieldDiscount))
+		} else {
+			t.note("Sales were worked out as %q times %q.", t.name(FieldQty), t.name(FieldPrice))
+		}
+	case totalLessTax:
+		t.by = byTotalLessTax
+		t.note("Sales were worked out as %q minus the tax.", t.name(FieldTotal))
+	case t.has(FieldTotal):
+		t.by = byTotal
+		t.note("The file has only %q and no tax column, so the sales include any tax.", t.name(FieldTotal))
+	}
+	if t.by == byGross {
+		kind, typed := t.col[FieldType]
+		for i, h := range t.info {
+			if h.returns && !(typed && kind == i) {
+				t.note("The column %q was not taken off the sales.", t.header(i))
+			}
+		}
+	}
+}
+
+// sales works out a row's sales before tax.
+func (t *table) sales(r *sheetimport.Row) (int64, reading) {
+	switch t.by {
+	case byNet:
+		return t.money(r, FieldNet)
+	case byTotal:
+		return t.money(r, FieldTotal)
+	case byTotalLessTax:
+		v, how := t.money(r, FieldTotal)
+		tax, how2 := t.tax(r)
+		if how2 == broken {
+			how = broken
+		}
+		if how != good {
+			return 0, how
+		}
+		if v < 0 && tax > 0 {
+			tax = -tax
+		}
+		return v - tax, good
+	case byGross, byPrice:
+		v, how := t.money(r, FieldGross)
+		if t.by == byPrice {
+			v, how = t.priced(r)
+		}
+		d, how2 := t.money(r, FieldDiscount)
+		if how2 == broken {
+			how = broken
+		}
+		if how != good {
+			return 0, how
+		}
+		return t.less(v, d), good
+	}
+	return 0, blank
+}
+
+// settleCost decides whether a column named just "Cost" is for one unit or
+// for the whole line: by the profit column if there is one, otherwise by
+// which gives a believable share of the sales.
+func (t *table) settleCost() {
+	i, ok := t.col[FieldCost]
+	if !ok || !t.info[i].bare || t.chosen[FieldCost] || t.has(FieldUnitCost) || !t.has(FieldQty) {
+		return
+	}
+	profit := slices.IndexFunc(t.info, func(h heading) bool { return h.profit })
+	proofLine, proofUnit, line, unit, rows := 0, 0, 0, 0, 0
+	for j := range t.body[:min(len(t.body), sampleRows)] {
+		r := &t.body[j]
+		q, how := t.quantity(r)
+		n, how2 := t.number(r, FieldCost)
+		net, how3 := t.sales(r)
+		if how != good || how2 != good || how3 != good || q == 0 || q == 1000 || net == 0 || n.mant == 0 {
+			continue
+		}
+		whole, ok1 := n.to(t.opt.Exponent)
+		each, ok2 := times(n, q, 3, t.opt.Exponent)
+		if !ok1 || !ok2 {
+			continue
+		}
+		rows++
+		if p, how := t.cents(t.numberAt(r, profit, false)); profit >= 0 && how == good {
+			proofLine += btoi(near(abs(net)-abs(whole), abs(p)))
+			proofUnit += btoi(near(abs(net)-abs(each), abs(p)))
+		}
+		believable := func(c int64) int { return btoi(abs(c)*4 >= abs(net) && abs(c) <= abs(net)) }
+		line += believable(whole)
+		unit += believable(each)
+	}
+	perUnit := unit > line
+	if proofLine != proofUnit {
+		perUnit = proofUnit > proofLine
+	} else if rows > 0 {
+		what := "the whole line"
+		if perUnit {
+			what = "one unit"
+		}
+		t.note("The file doesn't say what %q is the cost of. It was read as the cost of %s.", t.header(i), what)
+	}
+	if perUnit {
+		t.move(FieldCost, FieldUnitCost)
+	}
+}
+
+// cost is the cost of the whole line, nil when the row doesn't give one.
+// Registers write 0 for a cost nobody entered.
+func (t *table) cost(r *sheetimport.Row, qty int64, back bool) *int64 {
+	c, how := t.money(r, FieldCost)
+	if how != good || c == 0 {
+		n, how := t.number(r, FieldUnitCost)
+		if how != good || qty == 0 {
+			return nil
+		}
+		var ok bool
+		if c, ok = times(n, qty, 3, t.opt.Exponent); !ok || c == 0 {
+			return nil
+		}
+	}
+	if c = abs(c); back {
+		c = -c
+	}
+	return &c
+}
+
+// settleDates decides whether 03/04 is March or April, and returns the
+// dates written above the headings.
+func (t *table) settleDates() (from, to time.Time) {
+	heading := t.headingDates()
+	monthFirst, dayFirst, example, dated := 0, 0, "", false
+	see := func(d day, s string) {
+		switch {
+		case d.a > 12:
+			dayFirst++
+		case d.a > 0 && d.b > 12:
+			monthFirst++
+		case d.unsettled() && example == "":
+			example = s
+		}
+	}
+	if c, ok := t.col[FieldDate]; ok {
+		for i := range t.body {
+			s := at(&t.body[i], c)
+			if d, ok := readDate(s, t.opt.Location); ok {
+				see(d, s)
+				dated = true
+			}
+		}
+	}
+	for _, h := range heading {
+		if !dated || !h.day.unsettled() { // the rows' own dates are used first
+			see(h.day, h.text)
+		}
+	}
+	switch {
+	case t.opt.DayFirst != nil:
+		t.dayFirst = *t.opt.DayFirst
+	case dayFirst > 0 && monthFirst > 0:
+		t.note("The file writes some dates month first and some day first. A date that could be either was read month first.")
+	case dayFirst > 0:
+		t.dayFirst = true
+	case monthFirst == 0 && example != "":
+		if d, ok := readDate(example, nil); ok {
+			if v, ok := d.at(false, time.UTC); ok {
+				t.note("The dates could be month first or day first. They were read month first, so %s is %s.", short(example), v.Format("January 2, 2006"))
+			}
+		}
+	}
+	for _, h := range heading {
+		if v, ok := h.day.at(t.dayFirst, t.place()); ok {
+			from, to = widen(from, to, v)
+		}
+	}
+	return from, to
+}
+
+func (t *table) place() *time.Location {
+	if t.opt.Location == nil {
+		return time.UTC
+	}
+	return t.opt.Location
+}
+
+func widen(from, to, v time.Time) (time.Time, time.Time) {
+	if from.IsZero() || v.Before(from) {
+		from = v
+	}
+	if to.IsZero() || v.After(to) {
+		to = v
+	}
+	return from, to
+}
+
+type written struct {
+	day  day
+	text string
+}
+
+// headingDates finds the report's dates in the rows above the headings:
+// two on one row, or else those after From, To and the like, or else one on
+// its own. When the report was printed is not one of them.
+func (t *table) headingDates() []written {
+	top := t.headTop
+	if t.head < 0 {
+		return nil
+	}
+	var ranges, labelled, plain []written
+	for i := range t.all[:top] {
+		label := byte(0) // 'r' for range, 'p' for printed, 'd' for report date
+		var row, named []written
+		last := ""
+		for j, c := range t.all[i].Cells {
+			if len(c) > 300 {
+				continue
+			}
+			if d, ok := serial(c); ok {
+				if stored(&t.all[i], j) && label == 'r' {
+					named = append(named, written{d, c})
+				}
+				continue
+			}
+			for k := 0; k < len(c); {
+				if !digit(c[k]) && !letter(c[k]) {
+					k++
+					continue
+				}
+				if d, n, ok := dateAt(c[k:]); ok {
+					w := written{d, c[k : k+n]}
+					if rest := strings.TrimLeft(c[k+n:], " ,T"); len(rest) > 2 && digit(rest[0]) && (rest[1] == ':' || rest[2] == ':') {
+						w.day.clock = true
+					}
+					switch label {
+					case 'r':
+						named = append(named, w)
+					case 'd':
+						w.day.clock = false
+						row = append(row, w)
+					case 0:
+						row = append(row, w)
+					}
+					k += n
+					continue
+				}
+				end := k + 1
+				if digit(c[k]) {
+					for end < len(c) && digit(c[end]) {
+						end++
+					}
+				} else {
+					for end < len(c) && letter(c[end]) {
+						end++
+					}
+					word := strings.ToLower(c[k:end])
+					switch word {
+					case "date":
+						if last == "report" && label != 'p' {
+							label = 'd' // the day it covers, or was made
+						} else if label != 'p' {
+							label = 'r'
+						}
+					case "from", "to", "through", "thru", "between", "period", "range", "for", "start", "end", "starting", "ending", "since", "dates", "business", "day", "week":
+						if label != 'p' || word == "from" {
+							label = 'r'
+						}
+					case "printed", "print", "run", "generated", "created", "exported", "produced", "downloaded":
+						label = 'p'
+					}
+					last = word
+				}
+				k = end
+			}
+		}
+		if len(named) >= 2 {
+			ranges = append(ranges, named...)
+		} else if len(row) >= 2 {
+			ranges = append(ranges, row...)
+		} else {
+			labelled, plain = append(labelled, named...), append(plain, row...)
+		}
+	}
+	if len(ranges) > 0 {
+		return ranges
+	}
+	if len(labelled) > 0 {
+		return labelled
+	}
+	return slices.DeleteFunc(plain, func(w written) bool { return w.day.clock })
+}
