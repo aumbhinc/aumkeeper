@@ -66,7 +66,8 @@ func (f *Facts) period() Figure {
 // rate is units sold a day, from the days the product has been on file.
 // ok is false when it is too new or sold too little to say.
 func (f *Facts) rate(p *Product) (perDay float64, ok bool) {
-	sold := p.Recent.Units + p.Recent.OpenUnits // less what came back
+	// What was sold in the period, less what came back of it.
+	sold := p.Recent.SoldUnits - p.Recent.OwnReturnedUnits + p.Recent.OpenUnits
 	if p.DaysOnFile < minDaysOnFile || sold < minUnits {
 		return 0, false
 	}
@@ -318,8 +319,8 @@ func orderQuantity(p *Product, rate float64) int64 {
 
 func (f *Facts) buyFigures(p *Product, rate float64) []Figure {
 	sold := units(p.Recent.SoldUnits)
-	if p.Recent.ReturnedUnits > 0 {
-		sold += ", " + units(p.Recent.ReturnedUnits) + " came back"
+	if p.Recent.OwnReturnedUnits > 0 {
+		sold += ", " + units(p.Recent.OwnReturnedUnits) + " came back"
 	}
 	fig := []Figure{f.period(), {"Sold", sold}}
 	if p.Recent.OpenUnits > 0 {

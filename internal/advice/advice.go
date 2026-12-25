@@ -79,6 +79,10 @@ type Sales struct {
 	CostKnown     bool  // every line had a captured cost
 	// SoldUnits are the period's sales alone, before any return.
 	SoldUnits int64
+	// OwnReturnedUnits came back from the period's own sales. Only these
+	// come off the pace: a return of an older sale says nothing about how
+	// fast it sells now.
+	OwnReturnedUnits int64
 	// OpenUnits are on orders placed in the period and not handed over yet.
 	// They have left the stock count already.
 	OpenUnits int64

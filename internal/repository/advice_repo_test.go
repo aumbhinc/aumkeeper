@@ -129,7 +129,7 @@ func TestAdviceFactsAreExact(t *testing.T) {
 	}
 	p := f.Products[0]
 	want := advice.Sales{Units: 14, ReturnedUnits: 6, NetCents: 2700 + 400 - 900, CostCents: 2160 + 240 - 720, CostKnown: true,
-		SoldUnits: 20, KeptUnits: 20, KeptNetCents: 3100, KeptCostCents: 2400}
+		SoldUnits: 20, OwnReturnedUnits: 6, KeptUnits: 20, KeptNetCents: 3100, KeptCostCents: 2400}
 	if p.Recent != want {
 		t.Errorf("recent %+v, want %+v", p.Recent, want)
 	}
@@ -530,4 +530,39 @@ func TestAdviceSecondReviewRecords(t *testing.T) {
 			t.Errorf("%+v", c)
 		}
 	})
+}
+
+// Records from the re-review of #1561: 30 sold this period while 24 sold
+// before it came back. The pace is 30 in four weeks, not 6.
+func TestAdvicePaceKeepsOlderReturnsOut(t *testing.T) {
+	pool := advicePool(t)
+	s := newAdviceShop(t, pool, "pace@example.test")
+	lamp := s.product("Lamp", "20.00", "12.00", 8, "2026-01-05 09:00")
+	o, i := s.sale("2026-11-10 10:00", lamp, 24, 1, "20.00", "0", "12.00")
+	s.sale("2026-12-10 10:00", lamp, 30, 1, "20.00", "0", "12.00")
+	s.refund("2026-12-11 10:00", o, i, 24, 48000, 28800)
+	kinds := func() map[string]advice.Item {
+		out := map[string]advice.Item{}
+		for _, it := range advice.Recommend(s.facts(adviceNow)) {
+			out[it.Kind] = it
+		}
+		return out
+	}
+	it := kinds()["reorder"]
+	if !strings.Contains(it.Why, "7.5 a week") {
+		t.Errorf("8 left, about a week's worth: %+v", it)
+	}
+	s.exec(`UPDATE products SET stock_quantity = 40 WHERE id = $1`, lamp)
+	if it := kinds()["too-much-stock"]; it.Kind != "" {
+		t.Errorf("five weeks of stock: %q %q", it.Title, it.Why)
+	}
+	// Two of this period's own sales come back: those are not demand.
+	o, i = s.sale("2026-12-12 10:00", lamp, 2, 1, "20.00", "0", "12.00")
+	s.refund("2026-12-13 10:00", o, i, 2, 4000, 2400)
+	s.exec(`UPDATE products SET stock_quantity = 8 WHERE id = $1`, lamp)
+	it = kinds()["reorder"]
+	figures := fmt.Sprint(it.Figures)
+	if !strings.Contains(it.Why, "7.5 a week") || !strings.Contains(figures, "32 units, 2 units came back") {
+		t.Errorf("own returns: %q %s", it.Why, figures)
+	}
 }

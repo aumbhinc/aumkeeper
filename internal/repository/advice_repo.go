@@ -73,13 +73,13 @@ const saleLines = `
 		FROM line l JOIN sale_reversal_items ri ON ri.item_id = l.id
 		JOIN sale_reversals r ON r.id = ri.reversal_id
 	), ev AS (
-		SELECT order_id, product_id, order_date AS d, created_at AS at, quantity::bigint * pack_units AS units, 0::bigint AS back_units, NOT voided AS sold,
+		SELECT order_id, product_id, order_date AS d, order_date AS sold_on, created_at AS at, quantity::bigint * pack_units AS units, 0::bigint AS back_units, NOT voided AS sold,
 		       NOT voided AND NOT EXISTS (SELECT 1 FROM back WHERE back.id = line.id GROUP BY back.id
 		         HAVING SUM(back.qty) >= line.quantity AND BOOL_AND(back.restocked)) AS kept,
 		       net_cents, unit_cost_snapshot * quantity * pack_units * 100 AS cost_cents
 		FROM line WHERE order_date BETWEEN $2::date AND $3::date
 		UNION ALL
-		SELECT order_id, product_id, reversal_date, returned_at, -(qty::bigint * pack_units), CASE WHEN voided THEN 0 ELSE qty::bigint * pack_units END, false, false,
+		SELECT order_id, product_id, reversal_date, order_date, returned_at, -(qty::bigint * pack_units), CASE WHEN voided THEN 0 ELSE qty::bigint * pack_units END, false, false,
 		       FLOOR(net_cents * (returned - qty) / quantity) - FLOOR(net_cents * returned / quantity),
 		       -back_cost
 		FROM back WHERE reversal_date BETWEEN $2::date AND $3::date
@@ -177,6 +177,7 @@ func (q adviceQuery) products(ctx context.Context) error {
 		       COALESCE(ROUND(SUM(cost_cents) FILTER (WHERE d >= $4::date)), 0)::bigint AS c1,
 		       COUNT(*) FILTER (WHERE d >= $4::date AND cost_cents IS NULL) = 0 AS k1,
 		       COALESCE(SUM(units) FILTER (WHERE d >= $4::date AND sold), 0)::bigint AS su1,
+		       COALESCE(SUM(back_units) FILTER (WHERE d >= $4::date AND sold_on >= $4::date), 0)::bigint AS ob1,
 		       COALESCE(SUM(units) FILTER (WHERE d >= $4::date AND kept), 0)::bigint AS ku1,
 		       COALESCE(SUM(net_cents) FILTER (WHERE d >= $4::date AND kept), 0)::bigint AS sn1,
 		       COALESCE(ROUND(SUM(cost_cents) FILTER (WHERE d >= $4::date AND kept)), 0)::bigint AS sc1,
@@ -215,7 +216,7 @@ func (q adviceQuery) products(ctx context.Context) error {
 		WHERE workspace_id = $1 AND reason = 'received' GROUP BY product_id
 	)
 	SELECT p.id, p.name, (p.price * 100)::bigint, (p.cost * 100)::bigint, p.stock_quantity, p.reorder_level,
-	       p.created_at, COALESCE(s.u1, 0), COALESCE(s.b1, 0), COALESCE(s.n1, 0), COALESCE(s.c1, 0), COALESCE(s.k1, true), COALESCE(s.su1, 0), COALESCE(s.ku1, 0), COALESCE(s.sn1, 0), COALESCE(s.sc1, 0),
+	       p.created_at, COALESCE(s.u1, 0), COALESCE(s.b1, 0), COALESCE(s.n1, 0), COALESCE(s.c1, 0), COALESCE(s.k1, true), COALESCE(s.su1, 0), COALESCE(s.ob1, 0), COALESCE(s.ku1, 0), COALESCE(s.sn1, 0), COALESCE(s.sc1, 0),
 	       COALESCE(s.u0, 0), COALESCE(s.b0, 0), COALESCE(s.n0, 0), COALESCE(s.c0, 0), COALESCE(s.k0, true), COALESCE(s.su0, 0), COALESCE(s.ku0, 0), COALESCE(s.sn0, 0), COALESCE(s.sc0, 0),
 	       COALESCE(c.ordered, 0)::bigint, COALESCE(c.draft, 0)::bigint, COALESCE(l.lead_time_days, 0),
 	       sold.on_day, COALESCE(sold.open_units, 0), a.at,
@@ -239,7 +240,7 @@ func (q adviceQuery) products(ctx context.Context) error {
 			var sold, arrived *time.Time
 			a, b := &p.Recent, &p.Prior
 			if err := rows.Scan(&p.ID, &p.Name, &p.PriceCents, &p.CostCents, &p.Stock, &p.ReorderLevel, &added,
-				&a.Units, &a.ReturnedUnits, &a.NetCents, &a.CostCents, &a.CostKnown, &a.SoldUnits, &a.KeptUnits, &a.KeptNetCents, &a.KeptCostCents,
+				&a.Units, &a.ReturnedUnits, &a.NetCents, &a.CostCents, &a.CostKnown, &a.SoldUnits, &a.OwnReturnedUnits, &a.KeptUnits, &a.KeptNetCents, &a.KeptCostCents,
 				&b.Units, &b.ReturnedUnits, &b.NetCents, &b.CostCents, &b.CostKnown, &b.SoldUnits, &b.KeptUnits, &b.KeptNetCents, &b.KeptCostCents,
 				&p.OnOrder, &p.Unsent, &p.LeadDays, &sold, &a.OpenUnits, &arrived, &p.Goods); err != nil {
 				return err
