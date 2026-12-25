@@ -28,6 +28,10 @@ const (
 	monthDays     = 365.0 / 12
 )
 
+// onShelf is set when the stock number is known and means things on a shelf.
+// The rules that read stock as a quantity on hand need both.
+func (p *Product) onShelf() bool { return p.Goods && !p.NotCounted }
+
 func productURL(id int) string { return fmt.Sprintf("/products/%d", id) }
 
 func units(n int64) string {
@@ -65,7 +69,8 @@ func (f *Facts) period() Figure {
 // rate is units sold a day, from the days the product has been on file.
 // ok is false when it is too new or sold too little to say.
 func (f *Facts) rate(p *Product) (perDay float64, ok bool) {
-	sold := p.Recent.Units + p.Recent.OpenUnits // less what came back
+	// What was sold in the period, less what came back of it.
+	sold := p.Recent.SoldUnits - p.Recent.OwnReturnedUnits + p.Recent.OpenUnits
 	if p.DaysOnFile < minDaysOnFile || sold < minUnits {
 		return 0, false
 	}
@@ -317,8 +322,8 @@ func orderQuantity(p *Product, rate float64) int64 {
 
 func (f *Facts) buyFigures(p *Product, rate float64) []Figure {
 	sold := units(p.Recent.SoldUnits)
-	if p.Recent.ReturnedUnits > 0 {
-		sold += ", " + units(p.Recent.ReturnedUnits) + " came back"
+	if p.Recent.OwnReturnedUnits > 0 {
+		sold += ", " + units(p.Recent.OwnReturnedUnits) + " came back"
 	}
 	fig := []Figure{f.period(), {"Sold", sold}}
 	if p.Recent.OpenUnits > 0 {
@@ -355,7 +360,7 @@ const rateLimits = " Days when it was out of stock make the pace look slower tha
 
 // soldOut: it sells, there is none.
 func soldOut(f *Facts, p *Product) *Item {
-	if !p.Goods {
+	if !p.onShelf() {
 		return nil
 	}
 	if p.Stock > 0 {
@@ -391,7 +396,7 @@ func soldOut(f *Facts, p *Product) *Item {
 
 // reorder: it will run out before a delivery could arrive.
 func reorder(f *Facts, p *Product) *Item {
-	if !p.Goods {
+	if !p.onShelf() {
 		return nil
 	}
 	if p.Stock <= 0 {
@@ -434,7 +439,7 @@ func reorder(f *Facts, p *Product) *Item {
 
 // tooMuchStock: it sells, but there is far more than needed.
 func tooMuchStock(f *Facts, p *Product) *Item {
-	if !p.Goods {
+	if !p.onShelf() {
 		return nil
 	}
 	rate, ok := f.rate(p)
@@ -464,7 +469,7 @@ func tooMuchStock(f *Facts, p *Product) *Item {
 
 // notSelling: money in stock that nobody has bought for a while.
 func notSelling(f *Facts, p *Product) *Item {
-	if !p.Goods {
+	if !p.onShelf() {
 		return nil
 	}
 	if p.Stock <= 0 || p.CostCents <= 0 || p.DaysOnFile < notSoldDays {
@@ -499,7 +504,7 @@ func notSelling(f *Facts, p *Product) *Item {
 
 // overOrdered: what is still to come would make it too much.
 func overOrdered(f *Facts, p *Product) *Item {
-	if !p.Goods {
+	if !p.onShelf() {
 		return nil
 	}
 	coming := p.OnOrder + p.Unsent
@@ -578,7 +583,7 @@ func cheaperSupplier(f *Facts, p *Product) *Item {
 // countedShort: a shelf count found less than the records say, and nobody
 // recorded why.
 func countedShort(f *Facts, p *Product) *Item {
-	if !p.Goods {
+	if !p.onShelf() {
 		return nil
 	}
 	if p.CountedShort < 1 || p.CostCents <= 0 {

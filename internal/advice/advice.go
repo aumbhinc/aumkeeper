@@ -85,14 +85,18 @@ type Sales struct {
 	CostKnown     bool  // every line had a captured cost
 	// SoldUnits are the period's sales alone, before any return.
 	SoldUnits int64
+	// OwnReturnedUnits came back from the period's own sales. Only these
+	// come off the pace: a return of an older sale says nothing about how
+	// fast it sells now.
+	OwnReturnedUnits int64
 	// OpenUnits are on orders placed in the period and not handed over yet.
 	// They have left the stock count already.
 	OpenUnits int64
-	// Kept are the sales that stand: a line refunded in full with the goods
-	// back on the shelf was undone, so it says nothing about price or cost.
-	// What a unit sold for and cost comes from these. A damaged return gives
-	// the money back but not the goods, so after returns neither figure is a
-	// unit's.
+	// Kept are the sales that stand: units refunded with the goods back on
+	// the shelf were undone, so they say nothing about price or cost. What a
+	// unit sold for and cost comes from these. A damaged return gives the
+	// money back but not the goods, so after returns neither figure is a
+	// unit's, and those units stay.
 	KeptUnits, KeptNetCents, KeptCostCents int64
 }
 
@@ -111,7 +115,10 @@ type Product struct {
 	// Goods is set when the stock count means things on a shelf. A dish
 	// made to order or an hour of work also has a stock number, but it
 	// says nothing about buying, waste or money tied up.
-	Goods              bool
+	Goods bool
+	// NotCounted is set when Stock is 0 only because nobody has counted it
+	// (#1650): it is unknown, not an empty shelf.
+	NotCounted         bool
 	PriceCents         int64
 	CostCents          int64 // 0: no cost on file
 	Stock              int64
@@ -213,6 +220,8 @@ type Facts struct {
 	Debtors       []Debtor
 	LateOrders    []Order
 	Waste         []Waste
+	// NotCounted is how many active products nobody has counted yet.
+	NotCounted int
 	// Money formats cents in the business's own currency.
 	Money func(cents int64) string
 	// Scale makes the smallest amounts worth showing fit the currency (see

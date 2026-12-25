@@ -148,7 +148,7 @@ func decidedRows(f *advice.Facts, ds []advice.Decision) []render.AdviceDecided {
 }
 
 func adviceView(f *advice.Facts, items []advice.Item, canDecide bool) render.AdviceView {
-	v := render.AdviceView{Count: len(items), CanDecide: canDecide, Period: dateRange(f.From, f.To), Gaps: advice.Gaps(f), Forecast: f.Forecast.Text()}
+	v := render.AdviceView{Count: len(items), CanDecide: canDecide, Period: dateRange(f.From, f.To), Gaps: advice.Gaps(f), Forecast: f.Forecast.Text(), NotCounted: f.NotCounted}
 	when := map[advice.Urgency]string{advice.Now: "Do this now", advice.Soon: "This week", advice.Plan: "When you have time"}
 	for _, g := range []struct{ key, title string }{
 		{advice.GroupProfit, "Earn more on what you sell"},

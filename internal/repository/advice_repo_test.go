@@ -118,7 +118,8 @@ func TestAdviceFactsAreExact(t *testing.T) {
 	// Outside it: today, and the day before it began.
 	s.sale("2026-12-23 09:00", cola, 50, 1, "2.00", "0", "1.20")
 	s.sale("2026-11-24 23:50", cola, 4, 1, "2.00", "0", "1.20")
-	// One pack back: a third of $27, and its captured cost.
+	// One pack back: a third of $27, and its captured cost. That pack and
+	// today's are on the shelf again, so one of the three stayed sold.
 	s.refund("2026-12-01 12:00", o, i, 1, 900, 720)
 	// A refund today is not in the period.
 	s.refund("2026-12-23 10:00", o, i, 1, 900, 720)
@@ -129,7 +130,7 @@ func TestAdviceFactsAreExact(t *testing.T) {
 	}
 	p := f.Products[0]
 	want := advice.Sales{Units: 14, ReturnedUnits: 6, NetCents: 2700 + 400 - 900, CostCents: 2160 + 240 - 720, CostKnown: true,
-		SoldUnits: 20, KeptUnits: 20, KeptNetCents: 3100, KeptCostCents: 2400}
+		SoldUnits: 20, OwnReturnedUnits: 6, KeptUnits: 8, KeptNetCents: 1300, KeptCostCents: 960}
 	if p.Recent != want {
 		t.Errorf("recent %+v, want %+v", p.Recent, want)
 	}
@@ -735,4 +736,139 @@ func TestAdviceSecondReviewRecords(t *testing.T) {
 			t.Errorf("%+v", c)
 		}
 	})
+}
+
+// Records from the re-review of #1561: 30 sold this period while 24 sold
+// before it came back. The pace is 30 in four weeks, not 6.
+func TestAdvicePaceKeepsOlderReturnsOut(t *testing.T) {
+	pool := advicePool(t)
+	s := newAdviceShop(t, pool, "pace@example.test")
+	lamp := s.product("Lamp", "20.00", "12.00", 8, "2026-01-05 09:00")
+	o, i := s.sale("2026-11-10 10:00", lamp, 24, 1, "20.00", "0", "12.00")
+	s.sale("2026-12-10 10:00", lamp, 30, 1, "20.00", "0", "12.00")
+	s.refund("2026-12-11 10:00", o, i, 24, 48000, 28800)
+	kinds := func() map[string]advice.Item {
+		out := map[string]advice.Item{}
+		for _, it := range advice.Recommend(s.facts(adviceNow)) {
+			out[it.Kind] = it
+		}
+		return out
+	}
+	it := kinds()["reorder"]
+	if !strings.Contains(it.Why, "7.5 a week") {
+		t.Errorf("8 left, about a week's worth: %+v", it)
+	}
+	s.exec(`UPDATE products SET stock_quantity = 40 WHERE id = $1`, lamp)
+	if it := kinds()["too-much-stock"]; it.Kind != "" {
+		t.Errorf("five weeks of stock: %q %q", it.Title, it.Why)
+	}
+	// Two of this period's own sales come back: those are not demand.
+	o, i = s.sale("2026-12-12 10:00", lamp, 2, 1, "20.00", "0", "12.00")
+	s.refund("2026-12-13 10:00", o, i, 2, 4000, 2400)
+	s.exec(`UPDATE products SET stock_quantity = 8 WHERE id = $1`, lamp)
+	it = kinds()["reorder"]
+	figures := fmt.Sprint(it.Figures)
+	if !strings.Contains(it.Why, "7.5 a week") || !strings.Contains(figures, "32 units, 2 units came back") {
+		t.Errorf("own returns: %q %s", it.Why, figures)
+	}
+}
+
+// Records from the re-review of #1561: ten TVs rung up at $5.00 and nine
+// refunded back onto the shelf. One stayed sold, so $295.00 was lost.
+func TestAdvicePartRefundTakesRestockedUnitsOff(t *testing.T) {
+	pool := advicePool(t)
+	s := newAdviceShop(t, pool, "part@example.test")
+	tv := s.product("TV", "500.00", "300.00", 5, "2026-01-05 09:00")
+	o, i := s.sale("2026-12-15 10:00", tv, 10, 1, "5.00", "0", "300.00")
+	s.refund("2026-12-16 10:00", o, i, 9, 4500, 270000)
+	loss := func() (advice.Item, advice.Sales) {
+		f := s.facts(adviceNow)
+		for _, it := range advice.Recommend(f) {
+			if it.Kind == "sold-below-cost" {
+				return it, f.Products[0].Recent
+			}
+		}
+		return advice.Item{}, f.Products[0].Recent
+	}
+	it, got := loss()
+	if it.BenefitCents != 29500 || got.KeptUnits != 1 || got.KeptNetCents != 500 || got.KeptCostCents != 30000 {
+		t.Errorf("lost %d on %+v", it.BenefitCents, got)
+	}
+	// A damaged return gives the money back but not the goods: that unit
+	// stays on the line.
+	s.exec(`UPDATE sale_reversal_items SET restocked = false, cost_cents = 0 WHERE item_id = $1`, i)
+	if it, got = loss(); it.BenefitCents != 295000 || got.KeptUnits != 10 {
+		t.Errorf("damaged: lost %d on %+v", it.BenefitCents, got)
+	}
+}
+
+// Records from the re-review of #1561: one $500 order every day, each handed
+// over five days later. Nothing is worse than it was, over 7 days or 4 weeks.
+func TestBriefWeeksCountOrdersNotHandedOver(t *testing.T) {
+	pool := advicePool(t)
+	s := newAdviceShop(t, pool, "weeks@example.test")
+	sofa := s.product("Sofa", "500.00", "300.00", 500, "2026-01-05 09:00")
+	for d := 1; d <= 60; d++ {
+		o, _ := s.sale(time.Date(2026, 12, 23-d, 10, 0, 0, 0, time.UTC).Format("2006-01-02 15:04"), sofa, 1, 1, "500.00", "0", "300.00")
+		if d <= 5 {
+			s.exec(`UPDATE orders SET status = 'open' WHERE id = $1`, o)
+		}
+	}
+	repo := NewAdviceRepository(pool)
+	for span, total := range map[advice.Span]string{advice.Week: "$3,500.00", advice.Month: "$14,000.00"} {
+		b, err := repo.Brief(context.Background(), s.ws, s.owner, adviceNow, span)
+		if err != nil {
+			t.Fatal(err)
+		}
+		c := b.Changes[0]
+		if c.Now != total || c.Usual != total || c.State != "steady" || c.Note != "Includes $2,500.00 ordered and not handed over yet." {
+			t.Errorf("%s: %+v", span, c)
+		}
+		for _, c := range b.Changes {
+			if c.State == "worse" || c.State == "better" {
+				t.Errorf("%s: %+v", span, c)
+			}
+		}
+	}
+	// The recommendations still judge the business on sales handed over.
+	if got := s.facts(adviceNow).Recent; got.NetCents != 23*50000 || got.Orders != 23 {
+		t.Errorf("advice facts: %+v", got)
+	}
+}
+
+// A product nobody has counted (#1650) shows 0, which is a blank and not an
+// empty shelf: no advice may rest on it.
+func TestAdviceLeavesOutProductsNobodyCounted(t *testing.T) {
+	pool := advicePool(t)
+	s := newAdviceShop(t, pool, "uncounted@example.test")
+	blank := s.product("Blank", "20.00", "12.00", 0, "2026-01-05 09:00")
+	s.exec(`UPDATE products SET reorder_level = 5 WHERE id = $1`, blank)
+	// Sales with no stock movement, as sales from before movements were kept.
+	old := s.product("Old", "20.00", "12.00", 0, "2026-01-05 09:00")
+	s.sale("2026-12-10 10:00", old, 30, 1, "20.00", "0", "12.00")
+	// Someone counted this one and found none.
+	empty := s.product("Empty", "20.00", "12.00", 0, "2026-01-05 09:00")
+	s.sale("2026-12-10 11:00", empty, 30, 1, "20.00", "0", "12.00")
+	count := s.id(`INSERT INTO stock_counts (workspace_id, status, note, created_email, posted_email, posted_at)
+		VALUES ($1, 'posted', 'x', 'x', 'x', NOW()) RETURNING id`, s.ws)
+	s.exec(`INSERT INTO stock_count_lines (count_id, product_id, expected, counted, applied_change) VALUES ($1, $2, 0, 0, 0)`, count, empty)
+	other := newAdviceShop(t, pool, "uncounted-b@example.test")
+	for i := 0; i < 3; i++ {
+		other.product("Theirs", "2.00", "1.20", 0, "2026-01-05 09:00")
+	}
+
+	f := s.facts(adviceNow)
+	if f.NotCounted != 2 {
+		t.Errorf("%d not counted, want 2", f.NotCounted)
+	}
+	soldOut := false
+	for _, it := range advice.Recommend(f) {
+		if it.Ref == blank || it.Ref == old {
+			t.Errorf("advice on stock nobody counted: %s: %q %q", it.Kind, it.Title, it.Why)
+		}
+		soldOut = soldOut || (it.Ref == empty && it.Kind == "sold-out")
+	}
+	if !soldOut {
+		t.Error("a counted, empty shelf isn't reported")
+	}
 }

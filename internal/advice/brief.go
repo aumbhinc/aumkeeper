@@ -25,8 +25,8 @@ type Totals struct {
 	// of day a running day is cut off at.
 	Traded bool
 	// OpenCents are orders placed and not handed over yet. They are part of
-	// a running day's sales, on every day it is set against, because an
-	// earlier day's orders have since been handed over.
+	// the brief's sales, for the period and for what it is set against,
+	// because an earlier period's orders have since been handed over.
 	OpenCents int64
 	// LongShifts were left out of StaffMinutes: over 16 hours is a
 	// forgotten clock-out.
@@ -78,9 +78,7 @@ func CompareDay(now Totals, before []Totals, money func(int64) string, scale int
 		}
 	}
 	out := compare(now, usable, len(usable) >= minUsualDays, money, scale)
-	if now.OpenCents != 0 {
-		out[0].Note = "Includes " + money(now.OpenCents) + " ordered and not handed over yet."
-	}
+	noteOpen(out, now, money)
 	for i := range out {
 		if out[i].Label == paymentsLabel && out[i].Usual != "" {
 			// Payments carry a date but no time, so a day still running
@@ -93,7 +91,16 @@ func CompareDay(now Totals, before []Totals, money func(int64) string, scale int
 
 // ComparePeriods sets a whole period against the one before it.
 func ComparePeriods(now, before Totals, money func(int64) string, scale int64) []Change {
-	return compare(now, []Totals{before}, before.Traded && before.Whole, money, scale)
+	out := compare(now, []Totals{before}, before.Traded && before.Whole, money, scale)
+	noteOpen(out, now, money)
+	return out
+}
+
+// noteOpen says on the sales line how much of it isn't handed over yet.
+func noteOpen(cs []Change, now Totals, money func(int64) string) {
+	if now.OpenCents != 0 {
+		cs[0].Note = "Includes " + money(now.OpenCents) + " ordered and not handed over yet."
+	}
 }
 
 // NoComparison is why nothing in cs has an earlier figure, or "" when
