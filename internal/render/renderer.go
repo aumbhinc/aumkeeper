@@ -110,6 +110,8 @@ type RenderData struct {
 	StaffBulk StaffBulkView
 	// ListImport adds many tasks, customers or orders at once.
 	ListImport ListImportView
+	// BulkEdit changes many existing records at once (/bulk-edit/{kind}).
+	BulkEdit BulkEditView
 	// ImportProducts is the spreadsheet product import (/products/import).
 	ImportProducts ImportProductsView
 	// ImportFile is one uploaded product file (/products/import/{id}).
