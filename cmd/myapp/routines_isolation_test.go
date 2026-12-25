@@ -115,6 +115,7 @@ func TestRoutineRoutesKeepBusinessesApart(t *testing.T) {
 		{"POST", "/routines/site", url.Values{"place": {"us-la"}, "night": {"night_one"}, "has": {"fuel", "tanks", "kitchen"}}},
 		{"POST", "/routines/stage", url.Values{"package": {"restaurant"}}},
 		{"POST", "/routines/approve", url.Values{"up_to": {"999999999"}}}, {"POST", "/routines/discard", nil},
+		{"POST", "/routines/estimates", url.Values{"seen": {"x"}}},
 		{"POST", "/rounds/report", url.Values{"event": {"low_stock"}, "what": {"milk"}, "token": {b.token}}},
 	}
 	for _, p := range people {

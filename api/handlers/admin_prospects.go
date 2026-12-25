@@ -35,6 +35,8 @@ import (
 //	POST /admin/prospects/{id}/items/{item}/remove  archive an item
 //	GET  /admin/prospects/{id}/design         website design draft (support_design.go)
 //	POST /admin/prospects/{id}/design         save the draft; only the owner publishes
+//	GET  /admin/prospects/{id}/routines       routine setup as estimates and drafts (support_routines.go, its own handler)
+//	POST /admin/prospects/{id}/routines       save an estimate or prepare a set; only the owner turns routines on
 //	POST /admin/prospects/{id}/claim          email an owner claim link (sends email now)
 //	POST /admin/prospects/{id}/claim/revoke   revoke the open owner claim
 func NewAdminProspectsHandler(pool *pgxpool.Pool, isAdmin func(email string) bool) http.Handler {
@@ -156,7 +158,7 @@ func NewAdminProspectsHandlerWithClaims(pool *pgxpool.Pool, isAdmin func(email s
 			cl, _ := repository.OwnerClaimStatuses(r.Context(), pool, id, time.Now())
 			canInfo, canCatalog := unclaimed || slices.Contains(scopes, "info"), unclaimed || slices.Contains(scopes, "catalog")
 			prospectPage(w, prospectEditTmpl, map[string]any{"Claims": cl, "CanClaim": claims != nil && unclaimed, "Delegated": !unclaimed,
-				"CanDesign": unclaimed || slices.Contains(scopes, "design"), "CanInfo": canInfo, "CanCatalog": canCatalog, "P": p, "Days": days, "Items": rows, "Msg": r.URL.Query().Get("msg")})
+				"CanDesign": unclaimed || slices.Contains(scopes, "design"), "CanRoutines": unclaimed || slices.Contains(scopes, "routines"), "CanInfo": canInfo, "CanCatalog": canCatalog, "P": p, "Days": days, "Items": rows, "Msg": r.URL.Query().Get("msg")})
 		case (r.Method == http.MethodGet || r.Method == http.MethodPost) && id > 0 && r.URL.Path == "/admin/prospects/"+r.PathValue("id")+"/design":
 			supportDesign(w, r, pool, admin, id)
 		case r.Method == http.MethodPost && id > 0 && r.URL.Path == "/admin/prospects/"+r.PathValue("id")+"/info":
@@ -312,6 +314,7 @@ var prospectEditTmpl = template.Must(template.New("e").Parse(`<!doctype html><ht
 <h1>Edit {{.P.Name}}</h1>{{if .Msg}}<p role="status">{{.Msg}}</p>{{end}}
 {{if .Delegated}}<p class="note">Owner-granted support access. Publishing, selling prices, the store switch and orders are not available here.</p>{{end}}
 {{if .CanDesign}}<p><a href="/admin/prospects/{{.P.ID}}/design">Prepare the website design (draft)</a></p>{{end}}
+{{if .CanRoutines}}<p><a href="/admin/prospects/{{.P.ID}}/routines">Prepare the routines (estimates and drafts)</a></p>{{end}}
 {{if .CanInfo}}<form method="post" action="/admin/prospects/{{.P.ID}}/info">
 <label>Name<input name="name" required maxlength="120" value="{{.P.Name}}"></label>
 <label>Address<input name="address" required maxlength="320" value="{{.P.Address}}"></label>

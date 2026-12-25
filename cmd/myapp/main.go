@@ -1314,6 +1314,11 @@ func buildRoutesWithMailer(renderer *render.Renderer, pool *pgxpool.Pool, mailer
 		mux.Handle("GET /admin/prospects/{id}/edit", prospects)
 		mux.Handle("GET /admin/prospects/{id}/design", prospects)
 		mux.Handle("POST /admin/prospects/{id}/design", prospects)
+		// Routines for a store, as estimates and drafts (#1683). Its own
+		// handler: it needs the routines service.
+		supportRoutines := staffPages(handlers.NewSupportRoutinesHandler(pool, billingService.IsAdmin, routineService))
+		mux.Handle("GET /admin/prospects/{id}/routines", supportRoutines)
+		mux.Handle("POST /admin/prospects/{id}/routines", supportRoutines)
 		mux.Handle("POST /admin/prospects/{id}/info", prospects)
 		mux.Handle("POST /admin/prospects/{id}/items/{item}/edit", prospects)
 		mux.Handle("POST /admin/prospects/{id}/items/{item}/remove", prospects)
@@ -1570,7 +1575,7 @@ func registerRoutines(mux *http.ServeMux, h http.Handler) {
 	for _, p := range []string{
 		"GET /routines", "GET /routines/report", "GET /routines/workload", "GET /routines/{id}/edit", "POST /routines/site",
 		"POST /routines/settings", "POST /routines/stage", "POST /routines/import",
-		"POST /routines/approve", "POST /routines/discard",
+		"POST /routines/approve", "POST /routines/discard", "POST /routines/estimates",
 		"POST /routines/{id}/edit", "POST /routines/{id}/status",
 		"GET /rounds/{id}", "GET /rounds/{id}/photo",
 		"POST /rounds/{id}/done", "POST /rounds/{id}/check", "POST /rounds/report",

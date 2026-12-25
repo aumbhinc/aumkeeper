@@ -63,6 +63,16 @@
     <div class="rt-acts"><a class="btn" href="/routines/report">Shift handover and summaries</a><a class="btn" href="/routines/workload">Can your crew do it?</a></div>
   </section>
 
+  {{ with .Estimate }}
+  <section class="card rd-sec" id="estimates">
+    <h2>Check what AumKeeper filled in for you</h2>
+    <p>On {{ .When }}, AumKeeper support entered these answers about your store to get you started. They are estimates. Nothing can be turned on until the owner has read them and confirmed them.</p>
+    <ul>{{ range .Lines }}<li>{{ . }}</li>{{ end }}</ul>
+    <p class="rd-hint">Is one wrong? Change it under Your times or Your store below and save. If the page then asks, prepare the set again. Then confirm here.</p>
+    {{ if .CanConfirm }}<form method="POST" action="/routines/estimates"><input type="hidden" name="seen" value="{{ .Seen }}"><button class="btn btn-primary" type="submit">These answers are right</button></form>
+    {{ else }}<p class="rd-hint">Only the owner can confirm them.</p>{{ end }}
+  </section>
+  {{ end }}
   {{ if .NoEmails }}<div class="alert alert-error" role="alert"><b>Nobody will get an email about an emergency.</b> Every owner and admin has task emails off, and emergency emails go out with those. The same goes for a missed night check-in and late critical work. <a href="/notifications">Turn task emails on</a></div>{{ end }}
   <section class="card rd-sec" id="times">
     <h2>Your times</h2>

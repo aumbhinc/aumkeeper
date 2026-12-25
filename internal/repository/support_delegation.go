@@ -14,11 +14,13 @@ import (
 // Delegated support access (#870). A claimed business's owner lets AumKeeper
 // staff edit business info/hours ('info') and/or menu items ('catalog'), and
 // prepare a website design draft ('design', #1403), for a limited time. Staff can never publish, change selling prices, switch the
-// store on or create orders through it.
+// store on or create orders through it. 'routines' (#1683) lets staff enter
+// the store's answers and times as estimates and prepare a set as drafts;
+// only the owner confirms them and turns routines on (support_routines.go).
 
 var ErrDelegationInvalid = errors.New("invalid delegation")
 
-var delegationScopes = []string{"info", "catalog", "design"}
+var delegationScopes = []string{"info", "catalog", "design", "routines"}
 
 type Delegation struct {
 	ID        int

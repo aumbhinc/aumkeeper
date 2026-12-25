@@ -285,6 +285,20 @@ var ErrDraftsChanged = errors.New("the drafts changed")
 func (r *RoutineRepository) Approve(ctx context.Context, ws, userID, upTo int, seen string, now time.Time) (int, error) {
 	n := 0
 	err := pgx.BeginFunc(ctx, r.repos.DB, func(tx pgx.Tx) error {
+		// AumKeeper staff may be preparing this business under support
+		// access (#1683). Wait until they are done (WithSupportRoutines
+		// holds this row), then refuse if answers they estimated are still
+		// unconfirmed: the owner was shown the page before they changed.
+		if _, err := tx.Exec(ctx, `SELECT 1 FROM workspaces WHERE id = $1 FOR NO KEY UPDATE`, ws); err != nil {
+			return err
+		}
+		var estimated bool
+		if err := tx.QueryRow(ctx, `SELECT EXISTS (SELECT 1 FROM routine_settings WHERE workspace_id = $1 AND estimated_at IS NOT NULL)`, ws).Scan(&estimated); err != nil {
+			return err
+		}
+		if estimated {
+			return ErrEstimatesUnconfirmed
+		}
 		if _, err := tx.Exec(ctx, `SELECT 1 FROM routines WHERE workspace_id = $1 AND status = 'draft' FOR UPDATE`, ws); err != nil {
 			return err
 		}
@@ -302,7 +316,7 @@ func (r *RoutineRepository) Approve(ctx context.Context, ws, userID, upTo int, s
 		n = int(tag.RowsAffected())
 		return err
 	})
-	if errors.Is(err, ErrDraftsChanged) {
+	if errors.Is(err, ErrDraftsChanged) || errors.Is(err, ErrEstimatesUnconfirmed) {
 		return 0, err
 	}
 	if err != nil {
