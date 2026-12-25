@@ -211,14 +211,14 @@ func (s *ProductService) planTable(ctx context.Context, workspaceID int, t impor
 	label := func(p domain.Product) string { return strings.ToLower(p.Name + "\n" + p.Variant) }
 	codeOwner := map[string]string{}
 	byID, idsOf := map[int]domain.Product{}, map[string][]int{} // by SKU or barcode
+	nearSKU := map[string][]int{}                               // by a long number as SKU, whatever its zeros
 	packOf := map[string]string{}                               // codes of a case or other pack
 	for _, p := range existing {
 		byID[p.ID] = p
 		sku := strings.ToLower(p.SKU)
 		idsOf[sku] = append(idsOf[sku], p.ID)
-		// A long number can be one product's SKU and another's barcode.
 		if k := barcodeKey(p.SKU); k != sku {
-			idsOf[k] = append(idsOf[k], p.ID)
+			nearSKU[k] = append(nearSKU[k], p.ID)
 		}
 		if p.Family != "" {
 			variants[variantKey(p)] = true
@@ -352,6 +352,23 @@ func (s *ProductService) planTable(ctx context.Context, workspaceID int, t impor
 					if !slices.Contains(owners, id) {
 						owners = append(owners, id)
 					}
+				}
+			}
+		}
+		// A SKU that is the same but for the zeros in front is too little to
+		// change its product by, and enough to doubt another match.
+		var near []int
+		for _, c := range append([]string{row.SKU}, codes...) {
+			for _, id := range nearSKU[barcodeKey(c)] {
+				if !slices.Contains(near, id) {
+					near = append(near, id)
+				}
+			}
+		}
+		if len(owners) > 0 || len(near) > 1 {
+			for _, id := range near {
+				if !slices.Contains(owners, id) {
+					owners = append(owners, id)
 				}
 			}
 		}

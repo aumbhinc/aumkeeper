@@ -81,6 +81,35 @@ func TestImportUpdatesWhateverTheZeros(t *testing.T) {
 			}
 		}
 	}
+	// A new product whose SKU differs from another's only by zeros in front
+	// is added, and never changes the other, in either order.
+	if _, err := products.CreateProductAs(ctx, domain.Product{WorkspaceID: ws, SKU: "22334455", Name: "Gin Soda", Price: 2, StockQuantity: 10}, by); err != nil {
+		t.Fatal(err)
+	}
+	const hop, gin = "Hop Soda,0022334455,9,77\n", "Gin Soda,22334455,3,5\n"
+	for order, src := range []string{hop + gin, gin + hop} {
+		r := review("Name,SKU,Price,Stock\n"+src, "price", "stock")
+		h, g := r.Rows[order], r.Rows[1-order]
+		if h.Outcome != ImportCreate || g.Outcome != ImportUpdate || *g.Change.Price != [2]int64{200, 300} || *g.Change.Stock != [2]int64{10, 5} {
+			t.Errorf("order %d: %+v", order, r.Rows)
+		}
+	}
+	for _, column := range []string{"SKU", "UPC"} {
+		if r := review("Name,"+column+",Price\nHop Soda,0022334455,9\n", "price"); r.Update != 0 {
+			t.Errorf("Hop Soda by %s changes another product: %+v", column, r.Rows)
+		}
+	}
+	// Two such SKUs in the catalog: no spelling is certain, or a third product.
+	for _, sku := range []string{"00123456789", "123456789"} {
+		if _, err := products.CreateProductAs(ctx, domain.Product{WorkspaceID: ws, SKU: sku, Name: "Soda " + sku, Price: 2}, by); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for _, sku := range []string{"123456789", "0123456789", "00123456789"} {
+		if r := review("Name,SKU,Price\nSoda,"+sku+",9\n", "price"); r.Update != 0 || r.Create != 0 {
+			t.Errorf("%s of two products: %+v", sku, r.Rows)
+		}
+	}
 	// The case's code is not one can's, with or without its zeros.
 	for _, updates := range [][]string{nil, {"price"}} {
 		if r := review("Name,UPC,Price\nCola case,012000009990,20\n", updates...); r.Create != 0 || r.Update != 0 {
