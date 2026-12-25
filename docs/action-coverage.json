@@ -25,6 +25,18 @@
       "note": "Aum drafts the sale; a person confirms it at /assistant/drafts/{id}/confirm."
     },
     {
+      "key": "POST /addorder/startover",
+      "surface": "script",
+      "route": "/addorder/",
+      "job": "signup-to-first-sale",
+      "service": "services.OrderService",
+      "permission": "member",
+      "status": "blocked:no-typed-tool",
+      "tool": "",
+      "autonomy": "none",
+      "note": "Throws a kept sale away after making sure it can't still be recorded."
+    },
+    {
       "key": "POST /addorder/tax",
       "surface": "script",
       "route": "/addorder/",
@@ -753,6 +765,18 @@
       "tool": "",
       "autonomy": "none",
       "note": "Approves an uploaded product file; its products are added in the background."
+    },
+    {
+      "key": "POST /products/import/{}/updates",
+      "surface": "form",
+      "route": "/products/import/",
+      "job": "purchasing",
+      "service": "services.ProductImports",
+      "permission": "owner-admin",
+      "status": "blocked:no-typed-tool",
+      "tool": "",
+      "autonomy": "none",
+      "note": "Chooses which figures of existing products an import updates; nothing changes until it is approved."
     },
     {
       "key": "POST /products/import/{}/undo",

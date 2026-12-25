@@ -75,10 +75,21 @@ type ImportFileView struct {
 	Adding, NotAdding      []ImportProductsRow
 	MoreAdding, MoreNotAdd int
 
+	// Products already in the catalog (#1414).
+	Matched     int
+	Updatable   []ImportUpdateChoice
+	Update      int
+	Changes     []ImportChangeRow // the largest first
+	MoreChanges int
+	BigChanges  int // figures that are ImportFigure.Big
+	Unlike      int // updated products whose name in the file is quite different
+	Digest      string
+
 	// Progress and result.
 	Total, Processed, Percent         int
 	Created, Skipped, Failed, Removed int
 	Kept                              int // left in place by an undo
+	Updated, Restored                 int
 }
 
 // ImportFieldChoice is one product detail and the columns it can be read
@@ -93,4 +104,27 @@ type ImportFieldChoice struct {
 type ImportColumnChoice struct {
 	Index int
 	Name  string
+}
+
+// ImportUpdateChoice is a figure the import may change on existing products.
+type ImportUpdateChoice struct {
+	Key, Label string
+	Checked    bool
+}
+
+// ImportChangeRow is a product already in the catalog and what changes.
+type ImportChangeRow struct {
+	Name, SKU string // as in the catalog
+	Theirs    string // the file's name for it, if that differs
+	Unlike    bool   // the two names have no word in common
+	Archived  bool
+	Figures   []ImportFigure
+}
+
+// ImportFigure is an old and a new value. Amount is false for stock.
+type ImportFigure struct {
+	Label    string
+	Old, New float64
+	Amount   bool
+	Big      bool // a price or cost by more than half; stock to 0 or at least threefold
 }

@@ -3,6 +3,7 @@ package handlers
 import (
 	"encoding/json"
 	"errors"
+	"io"
 	"log"
 	"mime"
 	"net/http"
@@ -19,7 +20,8 @@ import (
 //
 //	GET  /addorder/parked                 open parked sales
 //	POST /addorder/parked                 park {label, cart}
-//	POST /addorder/parked/{id}/resume     take it back to the till
+//	POST /addorder/parked/{id}/open       take it back to the till
+//	POST /addorder/parked/{id}/resume     the same, from older pages
 //	POST /addorder/parked/{id}/discard    throw it away
 //
 // The workspace comes from the session; a parked sale of another business
@@ -34,6 +36,9 @@ type parkedReply struct {
 	Sale    *services.ParkedSummary  `json:"sale,omitempty"`
 	Resumed *services.ResumedSale    `json:"resumed,omitempty"`
 	Gone    bool                     `json:"gone,omitempty"`
+	// Used: the sale was not parked, because its one-time key was already
+	// used up. The till keeps it until the cashier says what it is.
+	Used bool `json:"used,omitempty"`
 	// Today is the business's calendar day, sent with a resumed sale: the
 	// till's page may have been open since an earlier day.
 	Today string `json:"today,omitempty"`
@@ -96,8 +101,19 @@ func (h *ParkedSalesHandler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	switch action {
-	case "resume":
-		res, err := h.Sales.Resume(ctx, ws, id, acct.User)
+	case "resume", "open":
+		// open is resume from a page that sends a token. A server too old to
+		// keep it doesn't know open, so the sale stays parked.
+		// token names the till's request, so it can be sent again when the
+		// answer was lost.
+		var body struct {
+			Token string `json:"token"`
+		}
+		if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, 1<<10)).Decode(&body); err != nil && !errors.Is(err, io.EOF) {
+			writeJSON(w, http.StatusBadRequest, parkedReply{Message: "That request was not readable. Try again."})
+			return
+		}
+		res, err := h.Sales.Resume(ctx, ws, id, acct.User, body.Token)
 		if err != nil {
 			h.fail(w, ws, err)
 			return
@@ -123,10 +139,10 @@ func (h *ParkedSalesHandler) fail(w http.ResponseWriter, ws int, err error) {
 	var pe *services.ParkError
 	if errors.As(err, &pe) {
 		status := http.StatusUnprocessableEntity
-		if pe.Gone {
+		if pe.Gone || pe.Used {
 			status = http.StatusConflict
 		}
-		writeJSON(w, status, parkedReply{Message: pe.Message, Gone: pe.Gone})
+		writeJSON(w, status, parkedReply{Message: pe.Message, Gone: pe.Gone, Used: pe.Used})
 		return
 	}
 	log.Printf("⚠️ parked sales (workspace %d): %v", ws, err)
