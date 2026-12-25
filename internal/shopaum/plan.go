@@ -115,6 +115,7 @@ var (
 	reCount  = regexp.MustCompile(`^(?:add|order|get|give me|i'll take|i want) ([a-z0-9]+)(?: of (?:them|those|it))?$`)
 	reAll    = regexp.MustCompile(`^(?:all|every|both)(?: of)?(?: the| my)? +`)
 	reFrom   = regexp.MustCompile(`\b(?:from|out of|off|off of) (?:my |the |our )?(?:shopping )?(?:cart|basket|bag|order|list)\b`)
+	reOff    = regexp.MustCompile(`\b(?:out of|off|off of) (?:my |the |our )?(?:shopping )?(?:cart|basket|bag|order|list)\b`)
 	reNot    = regexp.MustCompile(`\b(?:don'?t|do not|doesn'?t|never|can'?t|cannot|won'?t|shouldn'?t|isn'?t|allergic|except)\b`)
 	reLeadNo = regexp.MustCompile(`^(?:no|nope|nah)(?:(?: thanks| thank you| rush| worries| problem)?, *| (that'?s (?:all|it)))`)
 	reNotQ   = regexp.MustCompile(`^(?:(do|ca|wo|does|could|would)n'?t (you|i|we|they|it)|(is|are)n'?t (it|they|there|the|you))\b`)
@@ -325,7 +326,7 @@ func Read(text string, c *Catalog, talk Talk, inCart map[int]int) Plan {
 		if rest, ok := strings.CutPrefix(bare, "take "); ok {
 			return Plan{Kind: Items, Items: c.list(Remove, rest, inCart)}
 		}
-		if m := reAdd.FindStringSubmatch(bare); m != nil {
+		if m := reAdd.FindStringSubmatch(bare); m != nil && reOff.MatchString(t) {
 			return Plan{Kind: Items, Items: c.list(Remove, m[1], inCart)}
 		}
 	}
