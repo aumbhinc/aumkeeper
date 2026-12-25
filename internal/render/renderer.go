@@ -2067,7 +2067,8 @@ type ProductOnlineView struct {
 	Look              string
 	AnyAge            bool // the owner just said customers of any age can buy it
 	Published, Pickup bool
-	Inquiry           bool // customers can ask for a quote (#1192 WP06)
+	Inquiry           bool   // customers can ask for a quote (#1192 WP06)
+	Mode              string // how customers buy it: repository.SellOrder and so on (#1499)
 	Price             string
 	Slug              string // empty until the store is set up
 	StoreEnabled      bool
