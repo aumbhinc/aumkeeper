@@ -368,6 +368,7 @@ func parseList(ctx context.Context, kind string, src []byte) ([]listRec, ListPla
 
 	// The column names are on the first line, or under a title or two.
 	var cols, used []string
+	unnamed := map[int]bool{} // columns without a name, until one is reported
 	rows0 := 1
 	for i := range min(len(rows), 5) {
 		c, ignored := headingRow(kind, rows[i].Cells)
@@ -386,6 +387,9 @@ func parseList(ctx context.Context, kind string, src []byte) ([]listRec, ListPla
 			plan.Unread = append(plan.Unread, fmt.Sprintf("line %d (%s)", above.Line, strings.Join(above.Cells, " ")))
 		}
 		cols, plan.Ignored = c, ignored
+		for j, h := range rows[i].Cells {
+			unnamed[j] = h == ""
+		}
 		plan.Headings, plan.heading, used = true, usedCells(cols, rows[i].Cells), usedCells(cols, cols)
 		rows0, rows = rows[i].Line, rows[i+1:]
 		break
@@ -402,6 +406,21 @@ func parseList(ctx context.Context, kind string, src []byte) ([]listRec, ListPla
 			// A stray quotation mark can join two whole lines into one.
 			if len(cols) > 1 && row.Joined >= len(cols)-1 {
 				return nil, plan, listError(fmt.Sprintf("Line %d has a quotation mark that joins it to the next line. Remove it and check again.", row.Line))
+			}
+			// Values past the last column name would be lost, and a comma too
+			// many moves the ones before them into the wrong column.
+			if len(rec) > len(cols) {
+				extra := strings.Join(rec[len(cols):], ", ")
+				if row.Width > 0 {
+					return nil, plan, listError(fmt.Sprintf("Line %d has more values than there are columns (%s). If a value has a comma in it, put quotation marks around it, or choose the Excel file instead.", row.Line, extra))
+				}
+				plan.Unread = append(plan.Unread, fmt.Sprintf("line %d, after the last column (%s)", row.Line, extra))
+			}
+			for i, c := range cols {
+				if c == "" && i < len(rec) && rec[i] != "" && unnamed[i] {
+					plan.Ignored = append(plan.Ignored, fmt.Sprintf("column %d, which has no name", i+1))
+					unnamed[i] = false
+				}
 			}
 			rec = usedCells(cols, rec)
 		}

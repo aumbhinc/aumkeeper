@@ -72,6 +72,13 @@ func TestParseList(t *testing.T) {
 	if err != nil || len(recs) != 1 || recs[0].line != 4 || len(plan.Unread) != 1 {
 		t.Errorf("title: %v %+v %+v", err, recs, plan.Unread)
 	}
+	// Nothing past the last column name, or under a missing one, is lost in silence.
+	if _, _, err := parseList(context.Background(), ListTasks, []byte("Task,Due\nClean, dry and mop,today\n")); err == nil || !strings.Contains(err.Error(), "Line 2 has more values") {
+		t.Errorf("a value past the last column: %v", err)
+	}
+	if _, plan, err := parseList(context.Background(), ListTasks, []byte("Task,,Due\nMop,wet floor,today\nSweep,,today\nDust,shelf 2,today\n")); err != nil || len(plan.Ignored) != 1 {
+		t.Errorf("a column without a name: %v %v", err, plan.Ignored)
+	}
 	// Two stray quotation marks can't hide a line inside another.
 	if _, _, err := parseList(context.Background(), ListOrders, []byte("Customer,Product,Qty,Notes\nMaria,Juice,1,\"rush\nBob,Juice,5,x\"\n")); err == nil {
 		t.Error("a line hidden by quotation marks was accepted")
