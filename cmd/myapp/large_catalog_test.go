@@ -70,12 +70,16 @@ func newLargeCatalog(t *testing.T, ctx context.Context, dbURL, schema string, n 
 	exec(`INSERT INTO workspace_members (workspace_id, user_id, role) VALUES ($1, $2, 'member')`, s.ws, clerk.ID)
 	s.member = signIn(clerk.ID, strings.Repeat("m", 43))
 
-	// Every 7th is out of stock or low, every 50th is not for sale.
+	// Every 7th is out of stock or low, every 50th is not for sale. Half of
+	// those at 0 were counted; the rest never were (#1650).
 	exec(`INSERT INTO products (workspace_id, sku, name, category, unit, price, cost, stock_quantity, reorder_level, status)
 		SELECT $1, 'S-' || g, 'Convenience product number ' || lpad(g::text, 5, '0'), 'Cat ' || (g % 40), 'each',
 		       9.99, 7.77, CASE WHEN g % 14 = 0 THEN 0 WHEN g % 7 = 0 THEN 2 ELSE 12 END, CASE WHEN g % 3 = 0 THEN 0 ELSE 5 END,
 		       CASE WHEN g % 50 = 0 THEN 'inactive' ELSE 'active' END
 		FROM generate_series(1, $2) g`, s.ws, n)
+	exec(`WITH c AS (INSERT INTO stock_counts (workspace_id, status, created_email, posted_at) VALUES ($1, 'posted', 'owner@large.example', NOW()) RETURNING id)
+		INSERT INTO stock_count_lines (count_id, product_id, expected, counted, applied_change)
+		SELECT c.id, p.id, 0, 0, 0 FROM c, products p WHERE p.workspace_id = $1 AND p.stock_quantity = 0 AND substr(p.sku, 3)::int % 28 = 0`, s.ws)
 	exec(`INSERT INTO product_codes (workspace_id, product_id, kind, code)
 		SELECT workspace_id, id, 'barcode', (100000000000 + id)::text FROM products`)
 	add := func(ws int, sku, name, category, status, code string, price float64) int {
@@ -240,10 +244,15 @@ func TestLargeCatalogPages(t *testing.T) {
 		}
 		active := count(func(p domain.Product) bool { return p.Status == domain.ProductStatusActive })
 		restock := count(domain.Product.OnReorderList)
+		uncounted := count(func(p domain.Product) bool { return p.Status == domain.ProductStatusActive && p.NotCounted })
+		if uncounted == 0 || restock == 0 {
+			t.Fatalf("%d not counted and %d to restock, so this test checks nothing", uncounted, restock)
+		}
 		page := s.owner.page("/products")
 		for _, want := range []string{
 			fmt.Sprintf(`Active<span class="n">%d</span>`, active),
 			fmt.Sprintf(`Restock<span class="n">%d</span>`, restock),
+			fmt.Sprintf(`Not counted<span class="n">%d</span>`, uncounted),
 			fmt.Sprintf(`Not for sale<span class="n">%d</span>`, len(all)-active),
 			`data-cat="Garden"`, `data-cat="Cat 39"`,
 		} {
@@ -255,7 +264,7 @@ func TestLargeCatalogPages(t *testing.T) {
 			t.Error("the sale page lacks a category that isn't on its first page")
 		}
 		for q, want := range map[string]int{
-			"show=active": active, "show=restock": restock, "show=inactive": len(all) - active,
+			"show=active": active, "show=restock": restock, "show=uncounted": uncounted, "show=inactive": len(all) - active,
 			"show=active&category=cat+3": count(func(p domain.Product) bool { return p.Status == "active" && p.Category == "Cat 3" }),
 		} {
 			if body := s.owner.page("/products/rows?" + q); !strings.Contains(body, fmt.Sprintf(`data-found="%d"`, want)) {
@@ -534,6 +543,10 @@ func TestLargeCatalogInBrowser(t *testing.T) {
 		t.Errorf("the sale has %d lines and leaves %d zebra; want 4 and 26", lines, zebraStock)
 	}
 
+	run("the products not counted yet", chromedp.Navigate(base+"/products?show=uncounted"))
+	wait("only they are listed, and where to count them", `document.querySelectorAll(".item").length === 100 &&
+		[...document.querySelectorAll(".item")].every(function (el) { return el.innerText.includes("Not counted yet"); }) &&
+		document.querySelector('#uncounted-note a[href="/products/counts"]').offsetHeight > 0`)
 	run("open the products page", chromedp.Navigate(base+"/products"), chromedp.WaitVisible(".item", chromedp.ByQuery))
 	run("show more", chromedp.Evaluate(`document.getElementById("rows-more").click()`, nil))
 	wait("two pages", `document.querySelectorAll(".item").length === 200`)

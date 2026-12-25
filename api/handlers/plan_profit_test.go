@@ -70,6 +70,37 @@ func TestPlanProfitPage(t *testing.T) {
 			t.Errorf("POST page lacks %q", want)
 		}
 	}
+	if strings.Contains(page, "with a paid plan</h2>") || strings.Contains(page, "Leaves out the gains") {
+		t.Error("nothing was marked as needing a paid plan")
+	}
+
+	// Gains marked as needing a paid plan are left out of Free's row only
+	// (the founder's choice, 22 Dec).
+	rec = post(url.Values{"sales": {"20000"}, "product_cost": {"60"}, "hours": {"320"}, "wage": {"15.50"}, "other": {"3500"},
+		"locations": {"2"}, "waste": {"5"}, "paid_hours_cut": {"10"}, "added_sales": {"800"}, "hours_paid": {"1"}, "sales_paid": {"1"}})
+	if rec.Code != http.StatusOK {
+		t.Fatalf("POST with paid-only gains: %d", rec.Code)
+	}
+	page = rec.Body.String()
+	for _, want := range []string{
+		// Only help from Aum is gated by plan among these gains; online
+		// sales work on Free.
+		"for a gain you only expect with a paid plan, such as help from Aum.",
+		"Your expected improvement: $1,075.00 a month with a paid plan",
+		"Without a paid plan: $600.00 a month, leaving out the gains you marked.",
+		"Leaves out the gains you marked as needing a paid plan.",
+		"<td>$0.00</td><td>$600.00</td><td>$140.00</td><td>—</td><td>—</td>",
+		"<td>$69.00</td><td>$1,006.00</td><td>$546.00</td><td>4.5 hours</td><td>$172.50</td>",
+		`name="hours_paid" value="1" checked`,
+		`name="sales_paid" value="1" checked`,
+	} {
+		if !strings.Contains(page, want) {
+			t.Errorf("paid-only POST page lacks %q", want)
+		}
+	}
+	if strings.Contains(page, `name="waste_paid" value="1" checked`) {
+		t.Error("waste was not marked as needing a paid plan")
+	}
 
 	for name, form := range map[string]url.Values{
 		"negative sales":        {"sales": {"-1"}, "product_cost": {"60"}},
@@ -127,5 +158,72 @@ func TestPlanProfitPageGates(t *testing.T) {
 	page = w.Body.String()
 	if !strings.Contains(page, "<td>$69.00</td>") || strings.Contains(page, "$690.00") || strings.Contains(page, "free during early access") {
 		t.Error("with paid plans on sale, Intelligent should be priced and Specialist unpriced")
+	}
+}
+
+// The page describes today truthfully: while early access is on, Aum's help
+// is included and the Free comparison is Free after early access. The
+// numbers are the same either way (#1353 review).
+func TestPlanProfitPagePaidOnlyWording(t *testing.T) {
+	ea, cs := domain.EarlyAccess, domain.SpecialistComingSoon
+	domain.SpecialistComingSoon = true
+	t.Cleanup(func() { domain.EarlyAccess, domain.SpecialistComingSoon = ea, cs })
+	h := NewPlanProfitHandler(featureRenderer(t))
+	form := url.Values{"sales": {"20000"}, "product_cost": {"60"}, "hours": {"320"}, "wage": {"15.50"}, "other": {"3500"},
+		"locations": {"1"}, "waste": {"5"}, "paid_hours_cut": {"10"}, "added_sales": {"800"}, "hours_paid": {"1"}, "sales_paid": {"1"}}
+	post := func() string {
+		t.Helper()
+		req := httptest.NewRequest(http.MethodPost, "/tools/plan-profit-calculator", strings.NewReader(form.Encode()))
+		req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
+		rec := httptest.NewRecorder()
+		h.ServeHTTP(rec, req)
+		if rec.Code != http.StatusOK {
+			t.Fatalf("POST status = %d: %s", rec.Code, rec.Body.String())
+		}
+		return rec.Body.String()
+	}
+
+	domain.EarlyAccess = true
+	page := post()
+	for _, want := range []string{
+		"Aum's help is included during early access. Tick",
+		"Your expected improvement: $1,075.00 a month</h2>",
+		"On Free after early access: $600.00 a month, leaving out the gains you marked. Aum's help is included during early access.",
+		"Free forever. On Free after early access: no AI assistant. Leaves out the gains you marked as needing a paid plan.",
+		"On Free after early access, you get every gain",
+		`<dt>Net profit</dt><dd class="loss">-$460.00</dd>`,
+		"<td>$0.00</td><td>$600.00</td><td>$140.00</td>",
+		"<td>$0.00</td><td>$1,075.00</td><td>$615.00</td>",
+		`Needs a paid plan<span class="sr-only"> for product cost saved</span>`,
+		`Needs a paid plan<span class="sr-only"> for paid hours cut</span>`,
+		`Needs a paid plan<span class="sr-only"> for added sales</span>`,
+	} {
+		if !strings.Contains(page, want) {
+			t.Errorf("early access page lacks %q", want)
+		}
+	}
+	for _, never := range []string{"Without a paid plan", "with a paid plan</h2>", "count only for paid plans", "or automation"} {
+		if strings.Contains(page, never) {
+			t.Errorf("early access page shows %q", never)
+		}
+	}
+
+	domain.EarlyAccess = false
+	page = post()
+	for _, want := range []string{
+		"Your expected improvement: $1,075.00 a month with a paid plan</h2>",
+		"Without a paid plan: $600.00 a month, leaving out the gains you marked.</p>",
+		"Free forever. No AI assistant. Leaves out the gains you marked as needing a paid plan.",
+		"<td>$0.00</td><td>$600.00</td><td>$140.00</td>",
+		"<td>$69.00</td><td>$1,006.00</td><td>$546.00</td>",
+	} {
+		if !strings.Contains(page, want) {
+			t.Errorf("page after early access lacks %q", want)
+		}
+	}
+	for _, never := range []string{"during early access", "after early access"} {
+		if strings.Contains(page, never) {
+			t.Errorf("page after early access shows %q", never)
+		}
 	}
 }

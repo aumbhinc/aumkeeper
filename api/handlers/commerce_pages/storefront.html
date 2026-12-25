@@ -219,7 +219,7 @@ addEventListener("pageshow", function () {
                     {{ if and .Inquiry (not .Pickup) (not .Delivery) (not .Shipping) }}
                     <p class="commerce-small">Ask for a quote</p>
                     {{ else }}
-                    <p class="commerce-small{{ if not .InStock }} commerce-muted{{ end }}">{{ if .InStock }}Available{{ else }}Sold out{{ end }}</p>
+                    <p class="commerce-small{{ if not .InStock }} commerce-muted{{ end }}">{{ if .InStock }}Available{{ else if .NotCounted }}Not available online yet{{ else }}Sold out{{ end }}</p>
                     {{ end }}
                     {{ if and .Inquiry $.Asking }}{{ if $.Preview }}<span class="commerce-button commerce-secondary" aria-disabled="true" title="Preview only">Request a quote</span>{{ else }}<a class="commerce-button commerce-secondary" href="/shop/{{ $.Store.Slug }}/ask?product={{ .ID }}">Request a quote<span class="commerce-sr-only"> for {{ .Name }}</span></a>{{ end }}{{ end }}
                 </div>

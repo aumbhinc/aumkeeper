@@ -128,7 +128,7 @@ func GoOnline(ctx context.Context, db txBeginner, workspaceID int) (GoOnlineResu
 		return res, err
 	}
 	if shown == 0 {
-		bulk, err := publishBulk(ctx, tx, workspaceID, nil, true)
+		bulk, err := publishBulk(ctx, tx, workspaceID, nil, nil, true)
 		if err != nil {
 			return res, err
 		}
@@ -189,14 +189,14 @@ func PublicProductByID(ctx context.Context, db CommerceDB, store Storefront, pro
 	err := db.QueryRow(ctx, `
 		SELECT p.id,p.name,p.description,p.category,(p.online_price*100)::bigint,
 		p.online_pickup,p.online_delivery,p.online_shipping,p.online_inquiry,
-		COALESCE(EXTRACT(EPOCH FROM i.updated_at)::bigint,0),p.variant,p.stock_quantity>0
+		COALESCE(EXTRACT(EPOCH FROM i.updated_at)::bigint,0),p.variant,p.stock_quantity>0,`+neverCounted("$2")+`
 		FROM products p JOIN storefronts s ON s.workspace_id=p.workspace_id
 		LEFT JOIN product_images i ON i.product_id=p.id AND i.workspace_id=p.workspace_id
 		WHERE s.slug=$1 AND s.workspace_id=$2 AND s.enabled AND p.id=$3
 		AND p.online_published AND p.status='active' AND p.online_price IS NOT NULL
 		AND p.min_age IS NULL
 	`, store.Slug, store.WorkspaceID, productID).Scan(&p.ID, &p.Name, &p.Description, &p.Category, &p.PriceCents,
-		&p.Pickup, &p.Delivery, &p.Shipping, &p.Inquiry, &p.PhotoVersion, &p.Variant, &p.InStock)
+		&p.Pickup, &p.Delivery, &p.Shipping, &p.Inquiry, &p.PhotoVersion, &p.Variant, &p.InStock, &p.NotCounted)
 	return p, err
 }
 

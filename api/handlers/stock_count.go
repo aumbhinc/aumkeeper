@@ -79,6 +79,13 @@ var countStatus = map[string]string{domain.CountDraft: "Draft", domain.CountPost
 
 func (h *StockCountHandler) render(w http.ResponseWriter, r *http.Request, status int, title string, v render.StockCountView) {
 	w.Header().Set("Cache-Control", "private, no-store")
+	v.Business = workspaceID(r)
+	// Without these the device only keeps its typed numbers longer.
+	closed, err := repository.ClosedCountTokens(r.Context(), h.DB, v.Business, 50)
+	if err != nil {
+		log.Println("❌ Stock count tokens:", err)
+	}
+	v.Closed = closed
 	h.Renderer.RenderStatus(w, status, "stock_count", &render.RenderData{
 		Account: accountFor(r), Title: title, Description: "Count your shelves and fix stock differences",
 		Page: "products", StockCount: v,

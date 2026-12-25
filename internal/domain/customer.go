@@ -32,6 +32,10 @@ type Customer struct {
 
 	CreatedAt time.Time
 	UpdatedAt time.Time
+
+	// OpenedVersion is the UpdatedAt an edit form was opened with. When it
+	// is set, a save made since then is kept and this one refused (#1545).
+	OpenedVersion time.Time
 }
 
 // Customer statuses. Inactive customers stay on record with their orders

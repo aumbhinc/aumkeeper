@@ -28,6 +28,11 @@ func (m slowModel) Interpret(context.Context, assistant.Input) (json.RawMessage,
 	return json.RawMessage(`{"intent":"unclear"}`), nil
 }
 
+func (m slowModel) Guide(context.Context, string, bool) (string, error) {
+	time.Sleep(m.d)
+	return "A draft.", nil
+}
+
 // A model answer slower than the server's WriteTimeout still arrives,
 // through the wrappers the site puts around every page (#1582).
 func TestSlowModelAnswersAreNotCutOff(t *testing.T) {
@@ -43,6 +48,7 @@ func TestSlowModelAnswersAreNotCutOff(t *testing.T) {
 		time.Sleep(slow)
 		return aum.Objective{ID: 7}, nil
 	}}).ServeStart)
+	mux.Handle("/assistant/guide", GuideHandlerWithGrounding(slowModel{slow}, NewRateLimiter(10, time.Hour), nil, nil)) // #1636
 	mux.HandleFunc("/plain", func(w http.ResponseWriter, _ *http.Request) { time.Sleep(slow); w.WriteHeader(http.StatusOK) })
 	signedIn := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		mux.ServeHTTP(w, r.WithContext(WithAccount(r.Context(), acct)))
@@ -57,6 +63,7 @@ func TestSlowModelAnswersAreNotCutOff(t *testing.T) {
 	for _, c := range []struct{ path, ct, body string }{
 		{"/assistant/ask", "application/json", `{"text":"does it work on a phone?"}`},
 		{"/assistant/command", "application/json", `{"text":"hello there"}`},
+		{"/assistant/guide", "application/json", `{"question":"describe my shop","draft":true}`},
 		{"/aum/sessions", "application/x-www-form-urlencoded", "job=count&key=0123456789abcdef"},
 	} {
 		res, err := client.Post(srv.URL+c.path, c.ct, strings.NewReader(c.body))

@@ -63,4 +63,12 @@ func TestProductOnReorderList(t *testing.T) {
 			t.Errorf("%s: %v, want %v", c.name, got, c.want)
 		}
 	}
+	// Nobody has counted it, so its 0 says nothing (#1650).
+	blank := Product{Status: ProductStatusActive, ReorderLevel: 5, NotCounted: true}
+	if blank.OutOfStock() || blank.NeedsReorder() || blank.OnReorderList() {
+		t.Error("a product nobody has counted yet is called out of stock")
+	}
+	if !(Product{}).OutOfStock() {
+		t.Error("a counted 0 is out of stock")
+	}
 }

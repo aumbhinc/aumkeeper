@@ -291,6 +291,36 @@ func (s *ProductService) LookupCode(ctx context.Context, workspaceID int, code s
 	return s.repo.Lookup(ctx, workspaceID, code)
 }
 
+// ScanCode is LookupCode for a code read by a scanner or camera, which may
+// send a 12-digit UPC-A as the 13-digit EAN-13 with a leading 0, or the
+// reverse. The code as read wins. Only the Count stock scan uses this: the
+// checks for a code already in use stay exact, as saving does.
+func (s *ProductService) ScanCode(ctx context.Context, workspaceID int, code string) (repository.CodeOwner, bool, error) {
+	o, found, err := s.LookupCode(ctx, workspaceID, code)
+	if err != nil || found {
+		return o, found, err
+	}
+	if other := otherBarcodeForm(strings.TrimSpace(code)); other != "" {
+		return s.LookupCode(ctx, workspaceID, other)
+	}
+	return o, false, nil
+}
+
+// otherBarcodeForm is the UPC-A or EAN-13 spelling of the same barcode, or
+// "" when code is neither.
+func otherBarcodeForm(code string) string {
+	if strings.Trim(code, "0123456789") != "" {
+		return ""
+	}
+	switch {
+	case len(code) == 12:
+		return "0" + code
+	case len(code) == 13 && code[0] == '0':
+		return code[1:]
+	}
+	return ""
+}
+
 func optMoney(cur currency.Currency, v *float64) string {
 	if v == nil {
 		return "same as retail"
@@ -436,7 +466,7 @@ func (s *ProductService) UpdateProduct(ctx context.Context, workspaceID, id int,
 
 // ErrEditConflict means someone else saved the product after it was
 // opened; reload and make the change again.
-var ErrEditConflict = errors.New("someone else changed this product while you were editing it")
+var ErrEditConflict = errors.New("someone else changed this record while you were editing it")
 
 // PackInput is a pack size as entered.
 type PackInput struct {
