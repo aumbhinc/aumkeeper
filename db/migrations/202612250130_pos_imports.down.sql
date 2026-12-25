@@ -13,6 +13,7 @@ LANGUAGE sql VOLATILE AS $$
         OR EXISTS (SELECT 1 FROM parked_sales WHERE workspace_id = ws)
         OR EXISTS (SELECT 1 FROM invoices WHERE workspace_id = ws)
         OR EXISTS (SELECT 1 FROM invoice_payments WHERE workspace_id = ws)
+        OR EXISTS (SELECT 1 FROM invoice_payment_returns WHERE workspace_id = ws)
         OR EXISTS (SELECT 1 FROM ledger_entries WHERE workspace_id = ws)
         OR EXISTS (SELECT 1 FROM accounting_journals WHERE workspace_id = ws)
         OR EXISTS (SELECT 1 FROM accounting_opening_drafts WHERE workspace_id = ws)
