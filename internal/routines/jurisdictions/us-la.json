@@ -3,10 +3,11 @@
   "name": "Louisiana",
   "checked": "2026-12-23",
   "unknown": [
-    "Whether each fuel pump needs a yearly state registration or fee was not found. Ask Weights and Measures, 225-925-3780.",
+    "No Louisiana lawyer or compliance professional has checked these rules yet. Before you rely on one, ask yours or the agency named next to it.",
+    "Fuel pumps may need yearly registration. State law counts fuel meters as commercial measuring devices (R.S. 3:4602), and each device is registered to its owner (LAC 7:XXXV.127). The state's 2024 change to that rule's definitions no longer lists motor fuel among the exceptions (Louisiana Register, March 2024). Its fee list (LAC 7:XXXV.125) shows no fee for pumps. Ask Weights and Measures, 225-925-3780.",
+    "Food-allergen training: a 2025 bill (SB 177) did not pass and we found no later law. Ask the Department of Health if that has changed.",
     "The fire marshal's list of adopted codes (LAC 55:V.103) names the 2015 Fire Code. Ask your fire inspector how often your hood and ducts must be cleaned.",
-    "Rules were read from published copies dated March 2024 to June 2025. Ask each agency whether anything has changed.",
-    "Whether food-allergen training is now required in Louisiana was not confirmed. Ask the Department of Health."
+    "Most rules were read from published copies dated March 2024 to June 2025, and one act of 2026 was added. Ask each agency whether anything has changed."
   ],
   "change": [
     {
@@ -102,14 +103,30 @@
     {
       "key": "licenses",
       "add_steps": [
-        "If you sell lottery: the lottery certificate is on show where tickets are sold"
+        "If you sell lottery: the lottery certificate is on show where tickets are sold",
+        "If your register scans prices: renew the scanners' registration with the state's Weights and Measures office each year. It expires on December 31 (LAC 7:XXXV.125 and 127)"
       ]
     },
     {
       "key": "pump-maintenance",
       "confirm": "The state tests pumps and fuel about once a year. When a pump meter is installed or repaired, the registered service company sends the state its report within 10 days (R.S. 3:4621). Questions: Weights and Measures, 225-925-3780.",
       "add_steps": [
-        "Octane and ethanol labels are on every pump and easy to read"
+        "Octane and ethanol labels are on every pump and easy to read",
+        "One sign on every pump says the price includes all taxes (Louisiana law, R.S. 47:818.62)"
+      ]
+    },
+    {
+      "key": "fuel-price-check",
+      "source": "R.S. 47:818.62 and LAC 7:XXXV.321",
+      "confirm": "The law sets what the signs must say. Checking them every day is our advice.",
+      "add_steps": [
+        "The street sign says which price is cash and which is credit, and shows the highest price for each grade on it"
+      ]
+    },
+    {
+      "key": "labor-posters",
+      "add_steps": [
+        "If you want it: the state's sign that hurting or threatening counter staff is a crime (Act 342 of 2026, R.S. 23:271 to 274). Ask Louisiana Works for it"
       ]
     }
   ],
@@ -138,13 +155,13 @@
           "label": "Who is due next, and by when"
         }
       ],
-      "basis": "law",
+      "basis": "advice",
       "minutes": 15,
       "needs": [
         "alcohol|tobacco"
       ],
       "source": "R.S. 26:934; Louisiana Alcohol and Tobacco Control: permit within 45 days, valid 4 years",
-      "confirm": "Your city or parish may also want its own employee card before the first day."
+      "confirm": "We could not confirm that this is required of every store. The law we read (R.S. 26:933 and 934) asks it of stores that want to be certified as responsible vendors. Ask Alcohol and Tobacco Control before you drop it. Your city or parish may also want its own employee card before the first day."
     }
   ]
 }
