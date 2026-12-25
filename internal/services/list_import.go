@@ -66,6 +66,7 @@ type ListRow struct {
 	customer domain.Customer
 	order    domain.Order
 	ref      string     // an order's number in the list
+	dated    bool       // the list says the order's day
 	cells    [][]string // the row's lines again, to correct and send back
 }
 
@@ -400,7 +401,12 @@ func parseList(ctx context.Context, kind string, src []byte) ([]listRec, ListPla
 	if cols != nil {
 		kept.write(rows0, plan.heading)
 	}
+	hidden := 0
 	for _, row := range rows {
+		if row.Hidden {
+			hidden++
+			continue
+		}
 		rec := row.Cells
 		if cols != nil {
 			// A stray quotation mark can join two whole lines into one.
@@ -462,6 +468,12 @@ func parseList(ctx context.Context, kind string, src []byte) ([]listRec, ListPla
 			return nil, plan, listError(fmt.Sprintf("Add up to %d lines at a time. Split the list and add one part at a time.", ListMax[kind]))
 		}
 		recs = append(recs, listRec{line: row.Line, cols: used, cells: rec})
+	}
+	if hidden > 0 {
+		plan.Unread = append(plan.Unread, fmt.Sprintf("%d hidden or filtered out in Excel (show them there to add them)", hidden))
+	}
+	if len(recs) == 0 && hidden > 0 {
+		return nil, plan, listError("Every line of that sheet is hidden or filtered out in Excel. Show them there, save the file and choose it again.")
 	}
 	if len(recs) == 0 {
 		return nil, plan, listError("The list is empty. Put one on each line.")

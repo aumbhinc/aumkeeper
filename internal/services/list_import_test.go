@@ -86,10 +86,26 @@ func TestParseList(t *testing.T) {
 }
 
 func TestOrderListKey(t *testing.T) {
-	o := domain.Order{CustomerID: 1, Items: []domain.OrderItem{{ProductID: 2, Quantity: 3}}}
-	same := o
-	first, again, second := orderListKey(o, "101"), orderListKey(same, "101"), orderListKey(o, "102")
-	if first == second || first != again {
-		t.Error("the order number, and nothing else, must tell two alike orders apart")
+	friday := time.Date(2026, 12, 25, 0, 0, 0, 0, time.UTC)
+	o := domain.Order{CustomerID: 1, OrderDate: friday, Items: []domain.OrderItem{{ProductID: 2, Quantity: 3}}}
+	next, grown := o, o
+	next.OrderDate = friday.AddDate(0, 0, 1)
+	grown.Items = append([]domain.OrderItem{{ProductID: 9, Quantity: 1}}, o.Items...)
+	base := orderListKey(o, "101", false)
+	for name, c := range map[string]struct {
+		key  string
+		same bool
+	}{
+		"another number":              {orderListKey(o, "102", false), false},
+		"sent again the next day":     {orderListKey(next, "101", false), true},
+		"sent again with a line more": {orderListKey(grown, "101", false), true},
+		"the list gives another day":  {orderListKey(next, "101", true), false},
+	} {
+		if (c.key == base) != c.same {
+			t.Errorf("%s: same order = %v, want %v", name, !c.same, c.same)
+		}
+	}
+	if orderListKey(o, "", false) == orderListKey(next, "", false) || orderListKey(o, "", false) == orderListKey(grown, "", false) {
+		t.Error("without a number, another day or other items are another order")
 	}
 }
