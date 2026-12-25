@@ -302,17 +302,19 @@ const publishedIn = `products p JOIN storefronts s ON s.workspace_id=p.workspace
 	WHERE s.slug=$1 AND s.workspace_id=$2 AND s.enabled AND p.online_published AND p.status='active'
 	AND p.online_price IS NOT NULL`
 
-// CategoryCount is how many published products a category has, and how
-// many of them can be ordered now.
-type CategoryCount struct{ All, Ready int }
+// CategoryCount is how many published products a category has, how many of
+// them can be ordered now, and how many are offered online in any way (to
+// order or to ask about), in stock or not.
+type CategoryCount struct{ All, Ready, Offered int }
 
 // PublicCategoryCounts counts a store's published products by category
 // ("" is the products without one) and in all, for the category tiles and
 // the "Ready to order" choice (#1729). Stock counts stay private: only how
 // many products have any.
 func PublicCategoryCounts(ctx context.Context, db CommerceDB, store Storefront) (by map[string]CategoryCount, all CategoryCount, err error) {
-	rows, err := db.Query(ctx, `SELECT p.category, count(*), count(*) FILTER (WHERE `+orderableNow+`) FROM `+publishedIn+` GROUP BY p.category`,
-		store.Slug, store.WorkspaceID)
+	rows, err := db.Query(ctx, `SELECT p.category, count(*), count(*) FILTER (WHERE `+orderableNow+`),
+		count(*) FILTER (WHERE p.online_pickup OR p.online_delivery OR p.online_shipping OR p.online_inquiry)
+		FROM `+publishedIn+` GROUP BY p.category`, store.Slug, store.WorkspaceID)
 	if err != nil {
 		return nil, all, err
 	}
@@ -321,14 +323,19 @@ func PublicCategoryCounts(ctx context.Context, db CommerceDB, store Storefront) 
 	for rows.Next() {
 		var name string
 		var c CategoryCount
-		if err := rows.Scan(&name, &c.All, &c.Ready); err != nil {
+		if err := rows.Scan(&name, &c.All, &c.Ready, &c.Offered); err != nil {
 			return nil, CategoryCount{}, err
 		}
 		by[name] = c
 		all.All += c.All
 		all.Ready += c.Ready
+		all.Offered += c.Offered
 	}
-	return by, all, rows.Err()
+	// Part of the counts would read as all of them: none, with the error.
+	if err := rows.Err(); err != nil {
+		return nil, CategoryCount{}, err
+	}
+	return by, all, nil
 }
 
 // PublicCatalogPage is one page of a store's published products with the
