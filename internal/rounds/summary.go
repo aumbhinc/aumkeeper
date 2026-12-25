@@ -148,6 +148,9 @@ func ComposeSummary(business, to, baseURL string, list []domain.Round, day, end 
 	part("Not done, and needed for a rule or for safety", needed)
 	part("Outside a limit, or could not be checked", bad)
 	part("Repairs asked for", repairs)
+	if end.In(day.Location()).Weekday() == time.Monday { // the week that ended on Sunday
+		fmt.Fprintf(&b, "\nYour last seven days are ready, with what got better, what it took and what is not solved: %s/routines/week\n", baseURL)
+	}
 	fmt.Fprintf(&b, "\nSee the last 24 hours: %s/routines/report?range=day\n\nYou get this email because you're an owner or admin at %s. Turn task emails off: %s/notifications\n", baseURL, business, baseURL)
 	if total == 0 {
 		return mail.Message{To: to, Subject: fmt.Sprintf("%s: rounds on %s", business, day.Format("Jan 2")), Body: b.String()}

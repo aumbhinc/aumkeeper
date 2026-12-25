@@ -3316,6 +3316,30 @@
       "tool": "",
       "autonomy": "none",
       "note": "Routines (#1428): compares the business with itself. It changes nothing."
+    },
+    {
+      "key": "GET /routines/week",
+      "surface": "route",
+      "route": "GET /routines/week",
+      "job": "team-operations",
+      "service": "services.ResultsService",
+      "permission": "owner-admin",
+      "status": "exception:read-only",
+      "tool": "",
+      "autonomy": "none",
+      "note": "Routines (#1428): the owner's weekly report. It changes nothing."
+    },
+    {
+      "key": "GET /routines/own.csv",
+      "surface": "route",
+      "route": "GET /routines/own.csv",
+      "job": "team-operations",
+      "service": "services.RoutineService",
+      "permission": "owner-admin",
+      "status": "exception:read-only",
+      "tool": "",
+      "autonomy": "none",
+      "note": "Routines (#1428): downloads the routines the business wrote itself, for another store."
     }
   ]
 }

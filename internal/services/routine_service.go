@@ -569,6 +569,11 @@ func parseRoutineCSV(in io.Reader) ([]routines.Template, error) {
 		if err != nil {
 			return nil, RoutineError(fmt.Sprintf("Row %d could not be read. Check its quotation marks.", row))
 		}
+		for i, c := range rec { // the mark a download puts before a cell that looks like a formula
+			if len(c) > 1 && c[0] == '\'' && strings.ContainsRune("=+-@", rune(c[1])) {
+				rec[i] = c[1:]
+			}
+		}
 		if row > MaxRoutines+1 {
 			return nil, RoutineError(fmt.Sprintf("Import up to %d rows at a time.", MaxRoutines))
 		}

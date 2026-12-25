@@ -57,6 +57,17 @@ func (s Site) Night() string {
 	return ""
 }
 
+// NightWindow is the shift that covers 3 in the morning, or 22:00 to 06:00
+// for a store with one long shift or no shift times.
+func NightWindow(set Settings) Window {
+	starts := set.ShiftStarts
+	if len(starts) < 2 {
+		return Window{From: 22 * 60, To: 6 * 60}
+	}
+	i := shiftAt(starts, 3*60)
+	return Window{From: starts[i], To: starts[(i+1)%len(starts)]}
+}
+
 // CheckIn is the key of the round in which a clerk who is alone says they
 // are fine. Managers hear at once when it is late.
 const CheckIn = "night-check-in"
@@ -69,12 +80,7 @@ func Alone(list []Template, set Settings, loc *time.Location) []string {
 	if len(set.ShiftStarts) == 0 {
 		return nil
 	}
-	starts := set.ShiftStarts
-	i := shiftAt(starts, 3*60)
-	night := Window{From: starts[i], To: starts[(i+1)%len(starts)]}
-	if len(starts) == 1 { // one long shift: only the night is the problem
-		night = Window{From: 22 * 60, To: 6 * 60}
-	}
+	night := NightWindow(set)
 	var out []string
 	if k := set.Kitchen; k != nil {
 		// A cook may close up in the first two hours.

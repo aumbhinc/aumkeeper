@@ -36,3 +36,33 @@ func (p ResultPeriod) PerDay(v float64) float64 {
 	}
 	return v / float64(p.Days)
 }
+
+// WeekProblems is what a week left unsolved. It names no person.
+type WeekProblems struct {
+	Repairs     []OpenRepair // asked for on a round and not finished, oldest first
+	RepairCount int
+	Missed      []TitleCount // checks a rule or safety asks for
+	Overdue     []TitleCount // the same kind, still open past their time
+	Reports     []TitleCount // incidents people reported and nobody finished
+	OutOfRange  []TitleCount // readings outside a limit
+}
+
+// OpenRepair is a repair nobody has finished.
+type OpenRepair struct {
+	Title    string
+	Since    time.Time
+	Critical bool
+}
+
+// TitleCount is how often something happened to one routine.
+type TitleCount struct {
+	Title string
+	Count int
+}
+
+// LaborCost is what the clocked hours of a period cost before overtime and
+// payroll taxes. Known is false when someone who worked has no hourly wage.
+type LaborCost struct {
+	Cents int64
+	Known bool
+}
