@@ -2867,6 +2867,17 @@
       "autonomy": "none"
     },
     {
+      "key": "POST /admin/prospects/{}/design",
+      "surface": "route",
+      "route": "POST /admin/prospects/{id}/design",
+      "job": "platform-admin",
+      "service": "services.AdminService",
+      "permission": "platform-admin",
+      "status": "exception:platform-admin",
+      "tool": "",
+      "autonomy": "none"
+    },
+    {
       "key": "POST /admin/prospects/{}/items/{}/edit",
       "surface": "route",
       "route": "POST /admin/prospects/{id}/items/{item}/edit",
