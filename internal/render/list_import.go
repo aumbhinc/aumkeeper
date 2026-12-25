@@ -42,12 +42,6 @@ type ListImportView struct {
 	Already int
 }
 
-// ListImportNear is a column whose name was not known exactly.
-type ListImportNear struct {
-	Heading, As string
-	CanLeave    bool
-}
-
 // ListImportRow is one row of the check.
 type ListImportRow struct {
 	Line    int
@@ -57,4 +51,10 @@ type ListImportRow struct {
 	Reason  string
 	Notes   []string
 	Total   string // an order's total
+}
+
+// ListImportNear is a column whose name was not known exactly.
+type ListImportNear struct {
+	Heading, As string
+	CanLeave    bool
 }
