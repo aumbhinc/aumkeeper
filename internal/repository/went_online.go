@@ -3,6 +3,9 @@ package repository
 import (
 	"context"
 	"log"
+	"time"
+
+	"github.com/jackc/pgx/v5"
 )
 
 // A business is online when its store is switched on and shows at least
@@ -19,10 +22,12 @@ const onlineNowSQL = `EXISTS (SELECT 1 FROM storefronts s JOIN products p ON p.w
 // Only the change that takes a business from offline to online records it.
 // One that was online before this was recorded keeps no time, because
 // "now" would be a false one; an online order is proof of that too.
-// Recording never fails the change.
+// Recording never fails the change (see aside).
 func trackWentOnline(ctx context.Context, db CommerceDB, workspaceID int, write func() error) error {
 	var was bool
-	readErr := db.QueryRow(ctx, `SELECT `+onlineNowSQL, workspaceID).Scan(&was)
+	readErr := aside(ctx, db, func(ctx context.Context, db CommerceDB) error {
+		return db.QueryRow(ctx, `SELECT `+onlineNowSQL, workspaceID).Scan(&was)
+	})
 	if readErr != nil {
 		log.Printf("went online: read workspace=%d: %v", workspaceID, readErr)
 	}
@@ -32,14 +37,48 @@ func trackWentOnline(ctx context.Context, db CommerceDB, workspaceID int, write 
 	if readErr != nil || was {
 		return nil
 	}
-	if _, err := db.Exec(ctx, `
-		INSERT INTO growth_conversion_events (workspace_id, event_type)
-		SELECT $1, 'went_online' WHERE `+onlineNowSQL+`
-		  AND NOT EXISTS (SELECT 1 FROM orders o WHERE o.workspace_id = $1 AND o.channel <> 'counter')
-		ON CONFLICT (workspace_id, event_type) DO NOTHING`, workspaceID); err != nil {
+	if err := aside(ctx, db, func(ctx context.Context, db CommerceDB) error {
+		_, err := db.Exec(ctx, `
+			INSERT INTO growth_conversion_events (workspace_id, event_type)
+			SELECT $1, 'went_online' WHERE `+onlineNowSQL+`
+			  AND NOT EXISTS (SELECT 1 FROM orders o WHERE o.workspace_id = $1 AND o.channel <> 'counter')
+			ON CONFLICT (workspace_id, event_type) DO NOTHING`, workspaceID)
+		return err
+	}); err != nil {
 		log.Printf("went online: record workspace=%d: %v", workspaceID, err)
 	}
 	return nil
+}
+
+// aside runs one tracking statement so that it cannot harm the change it
+// rides on. A cancelled request doesn't reach it: cancelling a query
+// closes its connection, and with it the caller's transaction. Inside a
+// transaction it runs in a savepoint, so a failure undoes only itself, and
+// gives up quickly rather than wait for a lock, so it can't take part in a
+// deadlock.
+func aside(ctx context.Context, db CommerceDB, run func(context.Context, CommerceDB) error) error {
+	ctx = context.WithoutCancel(ctx)
+	tx, ok := db.(pgx.Tx)
+	if !ok {
+		ctx, cancel := context.WithTimeout(ctx, 2*time.Second)
+		defer cancel()
+		return run(ctx, db)
+	}
+	return pgx.BeginFunc(ctx, tx, func(sp pgx.Tx) error {
+		var lock, statement string
+		if err := sp.QueryRow(ctx, `SELECT current_setting('lock_timeout'), current_setting('statement_timeout')`).Scan(&lock, &statement); err != nil {
+			return err
+		}
+		const set = `SELECT set_config('lock_timeout', $1, true), set_config('statement_timeout', $2, true)`
+		if _, err := sp.Exec(ctx, set, "100ms", "2s"); err != nil {
+			return err
+		}
+		if err := run(ctx, sp); err != nil {
+			return err // rolling back the savepoint restores the settings
+		}
+		_, err := sp.Exec(ctx, set, lock, statement)
+		return err
+	})
 }
 
 // TimeWentOnline adds the seconds since the owner last used a sign-in link
