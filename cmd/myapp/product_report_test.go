@@ -72,6 +72,7 @@ func TestProductReportPage(t *testing.T) {
 	for _, want := range []string{
 		"=Mystery", "cost missing", `id="missing-costs"`, "1 product has no recorded cost on 1 sale",
 		"Sales value without a cost: $500.00", "Page 1 of 2", "Total, all 102 products", "$803.00",
+		"its cost still counts against that product here",
 		"format=csv", "sort=margin",
 	} {
 		if !strings.Contains(body, want) {
@@ -115,14 +116,34 @@ func TestProductReportPage(t *testing.T) {
 		t.Fatalf("csv rows: %d", len(rows))
 	}
 	join := func(r []string) string { return strings.Join(r, "|") }
-	if got := join(rows[1]); got != "'=Mystery|NC|1|500.00||||cost missing" {
+	if got := join(rows[1]); got != "'=Mystery|NC|1|500.00||||cost missing|USD" {
 		t.Errorf("unknown cost row: %s", got)
 	}
-	if got := join(rows[2]); got != "Plain 1|P1|1|3.00|1.00|2.00|67|" {
+	if got := join(rows[2]); got != "Plain 1|P1|1|3.00|1.00|2.00|67||USD" {
 		t.Errorf("known cost row: %s", got)
 	}
-	if got := join(rows[103]); got != "Total||102|803.00||||cost missing" {
+	if got := join(rows[103]); got != "Total||102|803.00||||cost missing|USD" {
 		t.Errorf("total row: %s", got)
+	}
+
+	if rows[0][8] != "Currency" || strings.HasPrefix(rows[0][0], "\ufeff") {
+		t.Errorf("csv header: %q", rows[0])
+	}
+
+	// An old sale with no lines is not counted as a product.
+	if _, err := pool.Exec(ctx, `INSERT INTO orders (workspace_id, customer_id, number, order_date, subtotal, total, status)
+		SELECT $1, id, 2, '2026-10-05', 7, 7, 'fulfilled' FROM customers WHERE workspace_id = $1`, ws); err != nil {
+		t.Fatal(err)
+	}
+	_, body = get(owner, "from=2026-10-01&to=2026-10-31")
+	for _, want := range []string{"Sales with no products listed", "1 sale with no products listed has no recorded cost", `<th scope="row">Total</th>`} {
+		if !strings.Contains(body, want) {
+			t.Errorf("sale with no lines: missing %q", want)
+		}
+	}
+	if _, body = get(owner, "from=2026-10-01&to=2026-11-30"); !strings.Contains(body, "Total, all 102 products") ||
+		!strings.Contains(body, "1 product, plus sales with no products listed, have no recorded cost on 2 sales") {
+		t.Error("the row with no products is counted as a product")
 	}
 
 	// Another business sees none of it, whatever it asks for.

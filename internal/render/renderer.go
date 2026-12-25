@@ -474,11 +474,13 @@ type ProductReportView struct {
 
 	Rows             []ProductReportRow // this page only
 	Total            ProductReportRow   // the whole range
-	Count            int                // products in the whole range
+	Count            int                // rows in the whole range
+	Products         int                // products among them
 	Page, Pages      int
 	PrevURL, NextURL string
 
 	MissingProducts int
+	MissingUnlisted bool // sales with no products listed have no cost
 	MissingSales    int
 	MissingAmount   float64
 }
@@ -491,7 +493,7 @@ type ProductReportRow struct {
 	Sales          float64
 	Cost           float64
 	Profit         float64
-	Margin         int
+	Margin         string
 	CostKnown      bool
 	HasMargin      bool
 }
