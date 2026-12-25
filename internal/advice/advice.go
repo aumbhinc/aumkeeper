@@ -109,7 +109,10 @@ type Product struct {
 	// Goods is set when the stock count means things on a shelf. A dish
 	// made to order or an hour of work also has a stock number, but it
 	// says nothing about buying, waste or money tied up.
-	Goods              bool
+	Goods bool
+	// NotCounted is set when Stock is 0 only because nobody has counted it
+	// (#1650): it is unknown, not an empty shelf.
+	NotCounted         bool
 	PriceCents         int64
 	CostCents          int64 // 0: no cost on file
 	Stock              int64
@@ -210,6 +213,8 @@ type Facts struct {
 	Debtors       []Debtor
 	LateOrders    []Order
 	Waste         []Waste
+	// NotCounted is how many active products nobody has counted yet.
+	NotCounted int
 	// Money formats cents in the business's own currency.
 	Money func(cents int64) string
 }

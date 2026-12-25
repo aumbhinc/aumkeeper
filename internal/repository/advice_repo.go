@@ -105,7 +105,9 @@ func (r *AdviceRepository) Facts(ctx context.Context, ws, userID int, now time.T
 				return err
 			}
 		}
-		return nil
+		var err error
+		f.NotCounted, err = NotCountedProducts(ctx, tx, ws)
+		return err
 	})
 	if err != nil {
 		return nil, err
@@ -227,7 +229,8 @@ func (q adviceQuery) products(ctx context.Context) error {
 	       -- goods and it was delivered or its number is one a shelf could hold.
 	       NOT p.online_inquiry AND (
 	         EXISTS (SELECT 1 FROM stock_receipts b WHERE b.workspace_id = p.workspace_id AND b.product_id = p.id AND b.unit_cost > 0) OR
-	         (w.industry IN ('', 'Retail', 'Wholesale & distribution') AND (a.at IS NOT NULL OR p.stock_quantity < 1000)))
+	         (w.industry IN ('', 'Retail', 'Wholesale & distribution') AND (a.at IS NOT NULL OR p.stock_quantity < 1000))),
+	       `+neverCounted("$1")+`
 	FROM products p
 	JOIN workspaces w ON w.id = p.workspace_id
 	LEFT JOIN sums s ON s.product_id = p.id
@@ -245,7 +248,7 @@ func (q adviceQuery) products(ctx context.Context) error {
 			if err := rows.Scan(&p.ID, &p.Name, &p.PriceCents, &p.CostCents, &p.Stock, &p.ReorderLevel, &added,
 				&a.Units, &a.ReturnedUnits, &a.NetCents, &a.CostCents, &a.CostKnown, &a.SoldUnits, &a.OwnReturnedUnits, &a.KeptUnits, &a.KeptNetCents, &a.KeptCostCents,
 				&b.Units, &b.ReturnedUnits, &b.NetCents, &b.CostCents, &b.CostKnown, &b.SoldUnits, &b.KeptUnits, &b.KeptNetCents, &b.KeptCostCents,
-				&p.OnOrder, &p.Unsent, &p.LeadDays, &sold, &a.OpenUnits, &arrived, &p.Goods); err != nil {
+				&p.OnOrder, &p.Unsent, &p.LeadDays, &sold, &a.OpenUnits, &arrived, &p.Goods, &p.NotCounted); err != nil {
 				return err
 			}
 			p.DaysOnFile = max(int(q.f.Today.Sub(config.BusinessDate(added, q.loc)).Hours()/24), 0)

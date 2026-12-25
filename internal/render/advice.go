@@ -7,6 +7,8 @@ type AdviceView struct {
 	Unavailable bool
 	Groups      []AdviceGroup
 	Count       int
+	// NotCounted products have no stock advice until somebody counts them.
+	NotCounted int
 	// Period is the four weeks the figures cover.
 	Period string
 }

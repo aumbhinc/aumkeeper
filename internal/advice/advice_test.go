@@ -461,3 +461,20 @@ func TestSecondReviewedCases(t *testing.T) {
 		t.Error("a new shop's first days were compared with a whole week")
 	}
 }
+
+// Stock nobody has counted says nothing about buying, waste or money tied up
+// (#1650).
+func TestNotCountedStockGivesNoStockAdvice(t *testing.T) {
+	for name, p := range map[string]Product{
+		"none left, and it sells": with(func(p *Product) { p.Stock = 0 }),
+		"a reorder level and no sales": with(func(p *Product) {
+			p.Stock, p.ReorderLevel, p.Recent, p.Prior = 0, 5, Sales{CostKnown: true}, Sales{CostKnown: true}
+		}),
+		"an order coming": with(func(p *Product) { p.Stock, p.OnOrder = 0, 600 }),
+	} {
+		p.NotCounted = true
+		if got := Recommend(facts(p)); len(got) != 0 {
+			t.Errorf("%s: %+v", name, got)
+		}
+	}
+}

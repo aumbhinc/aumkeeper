@@ -59,6 +59,8 @@ main .card+.card{margin-top:16px}
     <h1>What to do next</h1>
     <p class="ad-lead">Worked out from your own sales, costs, stock and bills. Nothing here changes a price, places an order or contacts anyone. You decide.</p>
     {{ if not .Unavailable }}<p class="ad-lead">Sales figures cover {{ .Period }} unless it says otherwise.</p>{{ end }}
+    {{ if .NotCounted }}<p class="ad-lead">{{ .NotCounted }} product{{ if eq .NotCounted 1 }} has{{ else }}s have{{ end }} not been counted yet, so there is no stock advice for {{ if eq .NotCounted 1 }}it{{ else }}them{{ end }}.</p>
+    <p><a class="ad-go" href="/products/counts">Count stock</a></p>{{ end }}
     <p><a class="ad-go" href="/brief">Your brief for today</a></p>
   </section>
   {{ if .Unavailable }}

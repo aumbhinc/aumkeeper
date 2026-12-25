@@ -630,3 +630,40 @@ func TestBriefWeeksCountOrdersNotHandedOver(t *testing.T) {
 		t.Errorf("advice facts: %+v", got)
 	}
 }
+
+// A product nobody has counted (#1650) shows 0, which is a blank and not an
+// empty shelf: no advice may rest on it.
+func TestAdviceLeavesOutProductsNobodyCounted(t *testing.T) {
+	pool := advicePool(t)
+	s := newAdviceShop(t, pool, "uncounted@example.test")
+	blank := s.product("Blank", "20.00", "12.00", 0, "2026-01-05 09:00")
+	s.exec(`UPDATE products SET reorder_level = 5 WHERE id = $1`, blank)
+	// Sales with no stock movement, as sales from before movements were kept.
+	old := s.product("Old", "20.00", "12.00", 0, "2026-01-05 09:00")
+	s.sale("2026-12-10 10:00", old, 30, 1, "20.00", "0", "12.00")
+	// Someone counted this one and found none.
+	empty := s.product("Empty", "20.00", "12.00", 0, "2026-01-05 09:00")
+	s.sale("2026-12-10 11:00", empty, 30, 1, "20.00", "0", "12.00")
+	count := s.id(`INSERT INTO stock_counts (workspace_id, status, note, created_email, posted_email, posted_at)
+		VALUES ($1, 'posted', 'x', 'x', 'x', NOW()) RETURNING id`, s.ws)
+	s.exec(`INSERT INTO stock_count_lines (count_id, product_id, expected, counted, applied_change) VALUES ($1, $2, 0, 0, 0)`, count, empty)
+	other := newAdviceShop(t, pool, "uncounted-b@example.test")
+	for i := 0; i < 3; i++ {
+		other.product("Theirs", "2.00", "1.20", 0, "2026-01-05 09:00")
+	}
+
+	f := s.facts(adviceNow)
+	if f.NotCounted != 2 {
+		t.Errorf("%d not counted, want 2", f.NotCounted)
+	}
+	soldOut := false
+	for _, it := range advice.Recommend(f) {
+		if it.Ref == blank || it.Ref == old {
+			t.Errorf("advice on stock nobody counted: %s: %q %q", it.Kind, it.Title, it.Why)
+		}
+		soldOut = soldOut || (it.Ref == empty && it.Kind == "sold-out")
+	}
+	if !soldOut {
+		t.Error("a counted, empty shelf isn't reported")
+	}
+}

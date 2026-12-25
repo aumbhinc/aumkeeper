@@ -68,7 +68,7 @@ func (h *AdviceHandler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 }
 
 func adviceView(f *advice.Facts, items []advice.Item) render.AdviceView {
-	v := render.AdviceView{Count: len(items), Period: dateRange(f.From, f.To)}
+	v := render.AdviceView{Count: len(items), Period: dateRange(f.From, f.To), NotCounted: f.NotCounted}
 	when := map[advice.Urgency]string{advice.Now: "Do this now", advice.Soon: "This week", advice.Plan: "When you have time"}
 	for _, g := range []struct{ key, title string }{
 		{advice.GroupProfit, "Earn more on what you sell"},
