@@ -818,6 +818,54 @@
       "note": "A person counts the shelf; recording the count has no tool yet."
     },
     {
+      "key": "GET /bulk-edit/{}",
+      "surface": "form",
+      "route": "GET /bulk-edit/{kind}",
+      "job": "account-and-data",
+      "service": "handlers.BulkEditHandler",
+      "permission": "owner-admin",
+      "status": "exception:read-only",
+      "tool": "",
+      "autonomy": "none",
+      "note": "Searches the records to change (#1708)."
+    },
+    {
+      "key": "POST /bulk-edit/{}/check",
+      "surface": "form",
+      "route": "POST /bulk-edit/{kind}/check",
+      "job": "account-and-data",
+      "service": "handlers.BulkEditHandler",
+      "permission": "owner-admin",
+      "status": "blocked:no-typed-tool",
+      "tool": "",
+      "autonomy": "none",
+      "note": "Prepares a change to many staff, customers or suppliers and shows every value before and after. Changes no record (#1708)."
+    },
+    {
+      "key": "POST /bulk-edit/{}/{}/apply",
+      "surface": "form",
+      "route": "POST /bulk-edit/{kind}/{id}/apply",
+      "job": "account-and-data",
+      "service": "handlers.BulkEditHandler",
+      "permission": "owner-admin",
+      "status": "blocked:no-typed-tool",
+      "tool": "",
+      "autonomy": "none",
+      "note": "Makes a prepared change, only where the record still has the value shown (#1708)."
+    },
+    {
+      "key": "POST /bulk-edit/{}/{}/undo",
+      "surface": "form",
+      "route": "POST /bulk-edit/{kind}/{id}/undo",
+      "job": "account-and-data",
+      "service": "handlers.BulkEditHandler",
+      "permission": "owner-admin",
+      "status": "blocked:no-typed-tool",
+      "tool": "",
+      "autonomy": "none",
+      "note": "Puts the old values back, except in records changed since (#1708)."
+    },
+    {
       "key": "POST /purchasing/suppliers",
       "surface": "form",
       "route": "POST /purchasing/suppliers",
