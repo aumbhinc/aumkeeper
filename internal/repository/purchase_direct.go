@@ -11,6 +11,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"slices"
 	"strings"
 	"time"
 	"unicode/utf8"
@@ -18,6 +19,7 @@ import (
 	"aumkeeper/internal/domain"
 
 	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/pgconn"
 	"github.com/jackc/pgx/v5/pgxpool"
 )
 
@@ -29,6 +31,9 @@ var (
 	// ErrPurchaseBilled: someone billed the order by hand since the first
 	// attempt, so billing it from the form would owe the supplier twice.
 	ErrPurchaseBilled = errors.New("the order already has a bill that this form did not record")
+	// ErrPurchaseBusy: another form is recording this supplier's invoice
+	// right now. Nothing was recorded by this one.
+	ErrPurchaseBusy = errors.New("that supplier invoice is being recorded from another form")
 )
 
 // The steps of a purchase that can be refused after the order exists.
@@ -96,6 +101,9 @@ type DirectPurchase struct {
 	Paid     bool
 	// Repeated is set when an earlier call had recorded all of it.
 	Repeated bool
+	// SupplierAdded is set when this call added the supplier, also when it
+	// then failed before there was an order.
+	SupplierAdded bool
 	// Failed is the step that was refused, with RecordPurchase's error
 	// saying why; "" when none was. The steps before it stand.
 	Failed string
@@ -109,7 +117,12 @@ type DirectPurchase struct {
 // (Failed) and the ones before it stand: a delivery whose bill is refused is
 // an order that was received and not billed yet. Calling again with the same
 // key finishes what is missing and repeats nothing. An error with an empty
-// Failed means there is no order: nothing was bought.
+// Failed means this call made no order: nothing was bought, though a new
+// supplier may have been added (SupplierAdded).
+//
+// A delivery whose invoice number this supplier already used is refused with
+// ErrSupplierInvoiceUsed before anything is received. Two forms with the same
+// supplier and number wait for each other, so only one of them receives.
 func RecordPurchase(ctx context.Context, pool *pgxpool.Pool, ws int, in DirectPurchaseInput, by domain.User) (DirectPurchase, error) {
 	in.InvoiceRef = strings.Join(strings.Fields(in.InvoiceRef), " ")
 	in.AheadReason = strings.Join(strings.Fields(in.AheadReason), " ")
@@ -119,13 +132,17 @@ func RecordPurchase(ctx context.Context, pool *pgxpool.Pool, ws int, in DirectPu
 	if err := requireManager(ctx, pool, ws, by.ID); err != nil {
 		return DirectPurchase{}, err
 	}
-	res := DirectPurchase{}
-	var err error
-	if res.Order, err = PurchaseByKey(ctx, pool, ws, in.Key); errors.Is(err, ErrNotFound) {
-		res.Order, err = orderPurchase(ctx, pool, ws, in, by)
-	}
+	release, err := claimInvoice(ctx, pool, ws, in)
 	if err != nil {
 		return DirectPurchase{}, err
+	}
+	defer release()
+	res := DirectPurchase{}
+	if res.Order, err = PurchaseByKey(ctx, pool, ws, in.Key); errors.Is(err, ErrNotFound) {
+		res.Order, res.SupplierAdded, err = orderPurchase(ctx, pool, ws, in, by)
+	}
+	if err != nil {
+		return DirectPurchase{SupplierAdded: res.SupplierAdded}, err
 	}
 	o := res.Order
 	refused := func(step string, err error) (DirectPurchase, error) {
@@ -139,17 +156,19 @@ func RecordPurchase(ctx context.Context, pool *pgxpool.Pool, ws int, in DirectPu
 
 	repeated := res.Received
 	if !res.Received {
-		if o, err = ApprovePurchaseOrder(ctx, pool, ws, o.ID, by); err != nil {
+		approved, err := onceMore(func() (PurchaseOrder, error) { return ApprovePurchaseOrder(ctx, pool, ws, o.ID, by) })
+		if err != nil {
 			return refused(PurchaseStepReceive, err)
 		}
+		res.Order = approved
 		delivery := POReceiveInput{Key: purchaseKey("rcv", in.Key)}
 		if utf8.RuneCountInString(in.InvoiceRef) <= 60 {
 			delivery.VendorRef = in.InvoiceRef
 		}
-		for _, l := range o.Lines {
+		for _, l := range approved.Lines {
 			delivery.Lines = append(delivery.Lines, POReceiveLine{LineID: l.ID, Units: l.OrderedUnits})
 		}
-		got, err := ReceivePurchaseOrder(ctx, pool, ws, o.ID, delivery, by)
+		got, err := onceMore(func() (POReceiveResult, error) { return ReceivePurchaseOrder(ctx, pool, ws, o.ID, delivery, by) })
 		if err != nil {
 			return refused(PurchaseStepReceive, err)
 		}
@@ -164,9 +183,11 @@ func RecordPurchase(ctx context.Context, pool *pgxpool.Pool, ws int, in DirectPu
 	repeated = repeated && bill.Duplicate
 
 	if in.PayAccountID != 0 {
-		paid, err := PaySupplierBill(ctx, pool, ws, o.ID, SupplierPayInput{
-			BillID: bill.ID, Cents: bill.Cents, AccountID: in.PayAccountID, Key: purchaseKey("pay", in.Key), Now: in.Now,
-		}, by)
+		paid, err := onceMore(func() (SupplierPayResult, error) {
+			return PaySupplierBill(ctx, pool, ws, o.ID, SupplierPayInput{
+				BillID: bill.ID, Cents: bill.Cents, AccountID: in.PayAccountID, Key: purchaseKey("pay", in.Key), Now: in.Now,
+			}, by)
+		})
 		if err != nil {
 			return refused(PurchaseStepPay, err)
 		}
@@ -175,6 +196,101 @@ func RecordPurchase(ctx context.Context, pool *pgxpool.Pool, ws int, in DirectPu
 	}
 	res.Repeated = repeated
 	return res, nil
+}
+
+// onceMore runs a step again when Postgres stopped it to break a deadlock:
+// it was rolled back whole, and its key keeps it from being done twice.
+func onceMore[T any](step func() (T, error)) (T, error) {
+	v, err := step()
+	var pgErr *pgconn.PgError
+	if errors.As(err, &pgErr) && pgErr.Code == "40P01" {
+		return step()
+	}
+	return v, err
+}
+
+const (
+	claimWait  = 10 * time.Second
+	claimRetry = 50 * time.Millisecond
+)
+
+// claimSlots limits how many claims this machine holds. A claim keeps a
+// connection while its purchase needs another, so claims must never take the
+// whole pool (10 by default); with two, a pool of three is enough.
+var claimSlots = make(chan struct{}, 2)
+
+// claimInvoice keeps any other form, on either machine, from recording the
+// same supplier's invoice number until release is called. The claim is on the
+// supplier's name, which a supplier that is still to be added has too. A
+// purchase without a number has nothing to claim.
+func claimInvoice(ctx context.Context, pool *pgxpool.Pool, ws int, in DirectPurchaseInput) (release func(), err error) {
+	none := func() {}
+	name := cleanSupplier(SupplierInput{Name: in.SupplierName}).Name
+	if in.InvoiceRef == "" {
+		return none, nil
+	}
+	if in.SupplierID != 0 {
+		err := pool.QueryRow(ctx, `SELECT btrim(name) FROM suppliers WHERE workspace_id = $1 AND id = $2`, ws, in.SupplierID).Scan(&name)
+		if errors.Is(err, pgx.ErrNoRows) {
+			return none, nil // refused when the order is made
+		}
+		if err != nil {
+			return nil, fmt.Errorf("read supplier: %w", err)
+		}
+	}
+	const key = `hashtextextended('purchase_invoice:' || $1::bigint::text || ':' || lower($2::text) || ':' || lower($3::text), 0)`
+	// try takes the claim if it is free. While it is not, no connection is
+	// held.
+	try := func() (func(), error) {
+		select {
+		case claimSlots <- struct{}{}:
+		case <-ctx.Done():
+			return nil, ctx.Err()
+		}
+		leave := func() { <-claimSlots }
+		conn, err := pool.Acquire(ctx)
+		if err != nil {
+			leave()
+			return nil, fmt.Errorf("claim invoice: %w", err)
+		}
+		var got bool
+		if err := conn.QueryRow(ctx, `SELECT pg_try_advisory_lock(`+key+`)`, ws, name, in.InvoiceRef).Scan(&got); err != nil {
+			// The lock may have been taken all the same: it ends with the session.
+			_ = conn.Conn().Close(context.WithoutCancel(ctx))
+			conn.Release()
+			leave()
+			return nil, fmt.Errorf("claim invoice: %w", err)
+		}
+		if !got {
+			conn.Release()
+			leave()
+			return nil, nil
+		}
+		return func() {
+			end, cancel := context.WithTimeout(context.WithoutCancel(ctx), 5*time.Second)
+			defer cancel()
+			var freed bool
+			if err := conn.QueryRow(end, `SELECT pg_advisory_unlock(`+key+`)`, ws, name, in.InvoiceRef).Scan(&freed); err != nil || !freed {
+				_ = conn.Conn().Close(end)
+			}
+			conn.Release()
+			leave()
+		}, nil
+	}
+	for deadline := time.Now().Add(claimWait); ; {
+		release, err := try()
+		if release != nil || err != nil {
+			return release, err
+		}
+		if time.Now().After(deadline) {
+			return nil, ErrPurchaseBusy
+		}
+		select {
+		case <-time.After(claimRetry):
+		case <-ctx.Done():
+			return nil, ctx.Err()
+		}
+	}
 }
 
 // PurchaseByKey is the order a purchase form recorded, or ErrNotFound.
@@ -192,18 +308,19 @@ func PurchaseByKey(ctx context.Context, pool *pgxpool.Pool, ws int, key string) 
 }
 
 // orderPurchase checks everything that can be checked beforehand, so that a
-// slip in the form records nothing, and then creates the order.
-func orderPurchase(ctx context.Context, pool *pgxpool.Pool, ws int, in DirectPurchaseInput, by domain.User) (PurchaseOrder, error) {
+// slip in the form records nothing, and then creates the order. added says
+// it added the supplier.
+func orderPurchase(ctx context.Context, pool *pgxpool.Pool, ws int, in DirectPurchaseInput, by domain.User) (o PurchaseOrder, added bool, err error) {
 	sum, ok := linesCents(in.Lines)
 	switch {
 	case !ok || len(in.Lines) == 0 || len(in.Lines) > maxPOLines:
-		return PurchaseOrder{}, ErrPOLines
+		return PurchaseOrder{}, false, ErrPOLines
 	case in.BillCents <= 0 || in.BillCents > maxCents:
-		return PurchaseOrder{}, ErrBillAmount
+		return PurchaseOrder{}, false, ErrBillAmount
 	case in.TaxCents != nil && (*in.TaxCents < 0 || *in.TaxCents > in.BillCents):
-		return PurchaseOrder{}, ErrBillTax
+		return PurchaseOrder{}, false, ErrBillTax
 	case utf8.RuneCountInString(in.InvoiceRef) > 80 || utf8.RuneCountInString(in.AheadReason) > 200:
-		return PurchaseOrder{}, ErrPOText
+		return PurchaseOrder{}, false, ErrPOText
 	}
 	// The rule RecordSupplierBill applies once the goods are in.
 	goods := in.BillCents
@@ -212,90 +329,103 @@ func orderPurchase(ctx context.Context, pool *pgxpool.Pool, ws int, in DirectPur
 	}
 	if goods > sum {
 		if !in.AcceptAhead {
-			return PurchaseOrder{}, ErrBillExceedsReceived
+			return PurchaseOrder{}, false, ErrBillExceedsReceived
 		}
 		if in.AheadReason == "" {
-			return PurchaseOrder{}, ErrBillAheadReason
+			return PurchaseOrder{}, false, ErrBillAheadReason
 		}
 	}
 	var treatment string
 	if err := pool.QueryRow(ctx, `
 		SELECT COALESCE((SELECT purchase_tax FROM business_finance_settings WHERE workspace_id = $1), 'unset')`, ws).Scan(&treatment); err != nil {
-		return PurchaseOrder{}, fmt.Errorf("read tax setting: %w", err)
+		return PurchaseOrder{}, false, fmt.Errorf("read tax setting: %w", err)
 	}
 	if treatment != cmp.Or(in.TaxTreatment, domain.PurchaseTaxUnset) || treatment == domain.PurchaseTaxUnset && in.TaxCents != nil {
-		return PurchaseOrder{}, ErrBillTaxChanged
+		return PurchaseOrder{}, false, ErrBillTaxChanged
 	}
 	ids := map[int]bool{}
 	for _, l := range in.Lines {
 		if ids[l.ProductID] {
-			return PurchaseOrder{}, ErrPOLines
+			return PurchaseOrder{}, false, ErrPOLines
 		}
 		ids[l.ProductID] = true
 		var one int
 		err := pool.QueryRow(ctx, `SELECT 1 FROM products WHERE workspace_id = $1 AND id = $2 AND status = 'active'`, ws, l.ProductID).Scan(&one)
 		if errors.Is(err, pgx.ErrNoRows) {
-			return PurchaseOrder{}, ErrPOProduct
+			return PurchaseOrder{}, false, ErrPOProduct
 		}
 		if err != nil {
-			return PurchaseOrder{}, fmt.Errorf("read product: %w", err)
+			return PurchaseOrder{}, false, fmt.Errorf("read product: %w", err)
 		}
 	}
 	if in.PayAccountID != 0 {
 		accounts, err := PayAccounts(ctx, pool, ws)
 		if err != nil {
-			return PurchaseOrder{}, err
+			return PurchaseOrder{}, false, err
 		}
 		found := false
 		for _, a := range accounts {
 			found = found || a.ID == in.PayAccountID
 		}
 		if !found {
-			return PurchaseOrder{}, ErrPayAccount
+			return PurchaseOrder{}, false, ErrPayAccount
 		}
 	}
 	supplier := in.SupplierID
 	if supplier == 0 {
-		s, err := supplierNamed(ctx, pool, ws, in.SupplierName, by)
-		if err != nil {
-			return PurchaseOrder{}, err
+		var archived bool
+		if supplier, archived, err = SupplierByName(ctx, pool, ws, in.SupplierName); err != nil {
+			return PurchaseOrder{}, false, err
 		}
-		supplier = s
+		if archived {
+			return PurchaseOrder{}, false, ErrSupplierArchived
+		}
 	}
-	return CreatePurchaseOrder(ctx, pool, ws, PurchaseOrderInput{
-		SupplierID: supplier, Lines: in.Lines, Note: PurchaseNote, Key: purchaseKey("ord", in.Key),
-	}, by)
+	// A received order can't be taken back, so a number this supplier already
+	// used stops the purchase here and not at its bill.
+	used, err := InvoiceUsed(ctx, pool, ws, supplier, in.InvoiceRef, 0)
+	if err != nil {
+		return PurchaseOrder{}, false, err
+	}
+	if used.OrderID != 0 {
+		return PurchaseOrder{}, false, ErrSupplierInvoiceUsed
+	}
+	if supplier == 0 {
+		s, err := CreateSupplier(ctx, pool, ws, SupplierInput{Name: in.SupplierName}, by)
+		if errors.Is(err, ErrSupplierExists) { // added in the meantime
+			supplier, _, err = SupplierByName(ctx, pool, ws, in.SupplierName)
+		} else {
+			supplier, added = s.ID, err == nil
+		}
+		if err != nil {
+			return PurchaseOrder{}, false, err
+		}
+	}
+	// Lines go in by product, the order in which sales lock products: two
+	// purchases of the same products then never wait on each other in a
+	// circle, neither here nor when the order is received line by line.
+	lines := slices.SortedFunc(slices.Values(in.Lines), func(a, b POLineInput) int { return cmp.Compare(a.ProductID, b.ProductID) })
+	o, err = onceMore(func() (PurchaseOrder, error) {
+		return CreatePurchaseOrder(ctx, pool, ws, PurchaseOrderInput{
+			SupplierID: supplier, Lines: lines, Note: PurchaseNote, Key: purchaseKey("ord", in.Key),
+		}, by)
+	})
+	return o, added, err
 }
 
-// SupplierByName finds the business's live supplier of that name, whatever
-// its capitals and spaces, or 0.
-func SupplierByName(ctx context.Context, q poReader, ws int, name string) (int64, error) {
-	var id int64
-	err := q.QueryRow(ctx, `SELECT id FROM suppliers WHERE workspace_id = $1 AND archived_at IS NULL AND lower(btrim(name)) = lower($2)`,
-		ws, strings.Join(strings.Fields(name), " ")).Scan(&id)
+// SupplierByName finds the business's supplier of that name, whatever its
+// capitals and spaces: the live one, or else an archived one, or 0.
+func SupplierByName(ctx context.Context, q poReader, ws int, name string) (id int64, archived bool, err error) {
+	err = q.QueryRow(ctx, `SELECT id, archived_at IS NOT NULL FROM suppliers WHERE workspace_id = $1 AND lower(btrim(name)) = lower($2)
+		ORDER BY archived_at IS NOT NULL, id DESC LIMIT 1`,
+		ws, strings.Join(strings.Fields(name), " ")).Scan(&id, &archived)
 	if errors.Is(err, pgx.ErrNoRows) {
-		return 0, nil
+		return 0, false, nil
 	}
 	if err != nil {
-		return 0, fmt.Errorf("find supplier: %w", err)
+		return 0, false, fmt.Errorf("find supplier: %w", err)
 	}
-	return id, nil
-}
-
-// supplierNamed is the live supplier of that name, added if there is none.
-func supplierNamed(ctx context.Context, pool *pgxpool.Pool, ws int, name string, by domain.User) (int64, error) {
-	id, err := SupplierByName(ctx, pool, ws, name)
-	if err != nil || id != 0 {
-		return id, err
-	}
-	s, err := CreateSupplier(ctx, pool, ws, SupplierInput{Name: name}, by)
-	if errors.Is(err, ErrSupplierExists) { // added in the meantime
-		if id, err = SupplierByName(ctx, pool, ws, name); err == nil && id == 0 {
-			err = ErrSupplierExists
-		}
-		return id, err
-	}
-	return s.ID, err
+	return id, archived, nil
 }
 
 // samePurchase reports whether the order is what the form says was bought:
@@ -318,22 +448,15 @@ func samePurchase(o PurchaseOrder, in DirectPurchaseInput) bool {
 	return true
 }
 
-// billPurchase records the purchase's bill once.
+// billPurchase records the purchase's bill once, and only while the order has
+// no other.
 func billPurchase(ctx context.Context, pool *pgxpool.Pool, ws int, poID int64, in DirectPurchaseInput, by domain.User) (POBill, error) {
-	key := purchaseKey("bill", in.Key)
-	var ours, others bool
-	if err := pool.QueryRow(ctx, `
-		SELECT COALESCE(bool_or(request_key = $3), false), COALESCE(bool_or(request_key <> $3), false)
-		FROM purchase_order_bills WHERE workspace_id = $1 AND po_id = $2`, ws, poID, key).Scan(&ours, &others); err != nil {
-		return POBill{}, fmt.Errorf("read bills: %w", err)
-	}
-	if others && !ours {
-		return POBill{}, ErrPurchaseBilled
-	}
-	b, err := RecordSupplierBill(ctx, pool, ws, poID, POBillInput{
-		Cents: in.BillCents, InvoiceRef: in.InvoiceRef, Key: key, AcceptAhead: in.AcceptAhead, AheadReason: in.AheadReason,
-		TaxCents: in.TaxCents, TaxTreatment: in.TaxTreatment, Now: in.Now,
-	}, by)
+	b, err := onceMore(func() (POBill, error) {
+		return RecordSupplierBill(ctx, pool, ws, poID, POBillInput{
+			Cents: in.BillCents, InvoiceRef: in.InvoiceRef, Key: purchaseKey("bill", in.Key), AcceptAhead: in.AcceptAhead, AheadReason: in.AheadReason,
+			TaxCents: in.TaxCents, TaxTreatment: in.TaxTreatment, Now: in.Now, OnlyBill: true,
+		}, by)
+	})
 	if err != nil {
 		return POBill{}, err
 	}
@@ -345,26 +468,52 @@ func billPurchase(ctx context.Context, pool *pgxpool.Pool, ws int, poID int64, i
 	return b, nil
 }
 
-// OrderWithInvoice is the order on which this supplier's invoice number is
-// already recorded, or 0.
-func OrderWithInvoice(ctx context.Context, q poReader, ws int, supplierID int64, ref string) (id int64, label string, err error) {
+// InvoiceUse is the order that already has a supplier's invoice number.
+type InvoiceUse struct {
+	OrderID int64 // 0 when no order has it
+	Label   string
+	// Unbilled is set when the order was received with that number and no
+	// bill was ever recorded on it.
+	Unbilled bool
+}
+
+// InvoiceUsed finds the order, other than except, that already has this
+// supplier's invoice number: on its bill, or as the reference of a delivery
+// that was never billed.
+func InvoiceUsed(ctx context.Context, q poReader, ws int, supplierID int64, ref string, except int64) (InvoiceUse, error) {
 	ref = strings.Join(strings.Fields(ref), " ")
 	if ref == "" || supplierID == 0 {
-		return 0, "", nil
+		return InvoiceUse{}, nil
 	}
+	// A receipt's reference is the order's label, a space and what was typed.
+	var u InvoiceUse
 	var o PurchaseOrder
-	err = q.QueryRow(ctx, `
-		SELECT o.id, o.number FROM purchase_order_bills b
-		JOIN purchase_orders o ON o.workspace_id = b.workspace_id AND o.id = b.po_id
-		WHERE b.workspace_id = $1 AND b.supplier_id = $2 AND lower(btrim(b.invoice_ref)) = lower($3)`, ws, supplierID, ref).Scan(&o.ID, &o.Number)
+	err := q.QueryRow(ctx, `
+		SELECT o.id, o.number, x.unbilled FROM (
+			SELECT b.po_id, false AS unbilled FROM purchase_order_bills b
+			WHERE b.workspace_id = $1 AND b.supplier_id = $2 AND lower(btrim(b.invoice_ref)) = lower($3)
+			UNION ALL
+			SELECT l.po_id, true FROM stock_receipts r
+			JOIN purchase_order_lines l ON l.workspace_id = r.workspace_id AND l.id = r.po_line_id
+			WHERE r.workspace_id = $1 AND strpos(r.vendor_ref, ' ') > 0
+			  AND lower(substr(r.vendor_ref, strpos(r.vendor_ref, ' ') + 1)) = lower($3)
+			  AND NOT EXISTS (SELECT 1 FROM purchase_order_bills b WHERE b.workspace_id = $1 AND b.po_id = l.po_id)) x
+		JOIN purchase_orders o ON o.workspace_id = $1 AND o.id = x.po_id
+		WHERE o.supplier_id = $2 AND o.id <> $4
+		ORDER BY x.unbilled, o.id LIMIT 1`, ws, supplierID, ref, except).Scan(&u.OrderID, &o.Number, &u.Unbilled)
 	if errors.Is(err, pgx.ErrNoRows) {
-		return 0, "", nil
+		return InvoiceUse{}, nil
 	}
 	if err != nil {
-		return 0, "", fmt.Errorf("find invoice: %w", err)
+		return InvoiceUse{}, fmt.Errorf("find invoice: %w", err)
 	}
-	return o.ID, o.Label(), nil
+	u.Label = o.Label()
+	return u, nil
 }
+
+// anySpace matches the spaces strings.Fields does, which Postgres's \s alone
+// does not: names pasted from a spreadsheet hold no-break spaces.
+const anySpace = `[\s\u0085\u00a0\u1680\u2000-\u200a\u2028\u2029\u202f\u205f\u3000]+`
 
 // PurchaseProductsNamed finds the business's active products that typed text
 // names: "Name (SKU)" as the purchase form lists them, a SKU, a barcode on
@@ -378,11 +527,11 @@ func PurchaseProductsNamed(ctx context.Context, q poReader, ws int, text string)
 	rows, err := q.Query(ctx, `
 		SELECT id, rank FROM (
 			SELECT p.id, CASE
-				WHEN lower(regexp_replace(btrim(p.name || ' (' || p.sku || ')'), '\s+', ' ', 'g')) = lower($2) THEN 1
+				WHEN lower(btrim(regexp_replace(p.name || ' (' || p.sku || ')', '`+anySpace+`', ' ', 'g'))) = lower($2) THEN 1
 				WHEN lower(p.sku) = lower($2) THEN 2
 				WHEN EXISTS (SELECT 1 FROM product_codes c WHERE c.workspace_id = $1 AND c.product_id = p.id
 					AND c.pack_id IS NULL AND c.kind = 'barcode' AND c.code = $2) THEN 3
-				WHEN lower(regexp_replace(btrim(p.name), '\s+', ' ', 'g')) = lower($2) THEN 4 END AS rank
+				WHEN lower(btrim(regexp_replace(p.name, '`+anySpace+`', ' ', 'g'))) = lower($2) THEN 4 END AS rank
 			FROM products p WHERE p.workspace_id = $1 AND p.status = 'active') x
 		WHERE rank IS NOT NULL ORDER BY rank, id LIMIT 20`, ws, text)
 	if err != nil {

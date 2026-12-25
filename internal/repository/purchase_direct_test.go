@@ -8,12 +8,16 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"slices"
 	"sync"
 	"testing"
 	"time"
 
 	"aumkeeper/internal/accounting"
 	"aumkeeper/internal/domain"
+
+	"github.com/jackc/pgx/v5/pgconn"
+	"github.com/jackc/pgx/v5/pgxpool"
 )
 
 type buyFixture struct {
@@ -170,66 +174,274 @@ func TestPurchaseInOneStepOwed(t *testing.T) {
 	f.checkBooksBalance(t, f.ws, "after paying")
 }
 
-func TestPurchaseInOneStepBillRefused(t *testing.T) {
-	f := newBuyFixture(t, "buyrefused")
+// closeBooks closes the books through 30 days ago and returns a clock before
+// that, on which a delivery can be received but not billed.
+func (f buyFixture) closeBooks(t *testing.T) time.Time {
+	t.Helper()
 	ctx := context.Background()
-	if _, err := f.buy(f.purchase(poKey("first"), "INV-7")); err != nil {
-		t.Fatal(err)
-	}
-	in := f.purchase(poKey("second"), " inv-7 ")
-	in.PayAccountID = f.cash(t)
-	res, err := f.buy(in)
-	if !errors.Is(err, ErrSupplierInvoiceUsed) || res.Failed != PurchaseStepBill || !res.Received || res.Bill != nil || res.Paid {
-		t.Fatalf("a repeated invoice number = %+v, %v", res, err)
-	}
-	f.has(t, f.buns, 45, 100) // the goods are in
-	if rec, err := ReconcilePurchaseOrder(ctx, f.pool, f.ws.ID, res.Order.ID); err != nil || rec.UnbilledCents != 10000 || rec.BilledCents != 0 {
-		t.Fatalf("the order = %+v, %v", rec, err)
-	}
-	// The same form with the right number finishes it and receives nothing.
-	in.InvoiceRef = "INV-8"
-	if res, err = f.buy(in); err != nil || !res.Paid || res.Repeated {
-		t.Fatalf("with the right number = %+v, %v", res, err)
-	}
-	f.has(t, f.buns, 45, 100)
-
-	// Billed by hand instead: the form never adds a second bill, not even
-	// one said to be ahead of the delivery.
-	in = f.purchase(poKey("third"), "INV-7")
-	if res, err = f.buy(in); !errors.Is(err, ErrSupplierInvoiceUsed) {
-		t.Fatalf("third = %+v, %v", res, err)
-	}
-	if _, err := RecordSupplierBill(ctx, f.pool, f.ws.ID, res.Order.ID, POBillInput{Cents: 10000, InvoiceRef: "INV-9", Key: poKey("by-hand-bill")}, f.actor); err != nil {
-		t.Fatal(err)
-	}
-	in.InvoiceRef, in.AcceptAhead, in.AheadReason = "INV-10", true, "delivery"
-	if res, err = f.buy(in); !errors.Is(err, ErrPurchaseBilled) || res.Failed != PurchaseStepBill {
-		t.Errorf("after a bill by hand = %+v, %v", res, err)
-	}
-	if n := f.count(t, `SELECT count(*) FROM purchase_order_bills WHERE workspace_id = $1`, f.ws.ID); n != 3 {
-		t.Errorf("%d bills, want 3", n)
-	}
-
-	// Closed books: received, not billed; billed from the same form later.
-	lock := NewBooksLock(f.repos)
 	today, err := businessDay(ctx, f.pool, f.ws.ID, time.Time{})
 	if err != nil {
 		t.Fatal(err)
 	}
-	in = f.purchase(poKey("closed"), "INV-11")
-	in.Now = today.AddDate(0, 0, -40).Add(12 * time.Hour)
-	if err := lock.Close(ctx, f.ws.ID, f.actor.ID, today.AddDate(0, 0, -30)); err != nil {
+	if err := NewBooksLock(f.repos).Close(ctx, f.ws.ID, f.actor.ID, today.AddDate(0, 0, -30)); err != nil {
 		t.Fatal(err)
 	}
-	if res, err = f.buy(in); !errors.Is(err, ErrBillPeriodClosed) || res.Failed != PurchaseStepBill || !res.Received {
+	return today.AddDate(0, 0, -40).Add(12 * time.Hour)
+}
+
+func TestPurchaseInOneStepBillRefused(t *testing.T) {
+	f := newBuyFixture(t, "buyrefused")
+	ctx := context.Background()
+	closed := f.closeBooks(t)
+
+	// Closed books: received, neither billed nor paid.
+	in := f.purchase(poKey("closed"), "INV-1")
+	in.PayAccountID, in.Now = f.cash(t), closed
+	res, err := f.buy(in)
+	if !errors.Is(err, ErrBillPeriodClosed) || res.Failed != PurchaseStepBill || !res.Received || res.Bill != nil || res.Paid {
 		t.Fatalf("closed books = %+v, %v", res, err)
 	}
+	f.has(t, f.buns, 25, 100)
+	if rec, err := ReconcilePurchaseOrder(ctx, f.pool, f.ws.ID, res.Order.ID); err != nil || rec.UnbilledCents != 10000 || rec.BilledCents != 0 {
+		t.Fatalf("the order = %+v, %v", rec, err)
+	}
+	// The same form on an open day finishes it and receives nothing.
 	in.Now = time.Time{}
-	if res, err = f.buy(in); err != nil || res.Bill == nil {
+	if res, err = f.buy(in); err != nil || !res.Paid || res.Repeated {
 		t.Fatalf("on an open day = %+v, %v", res, err)
 	}
-	f.has(t, f.buns, 85, 100)
+	f.has(t, f.buns, 25, 100)
+
+	// Billed by hand instead: the form never adds a second bill, not even
+	// one said to be ahead of the delivery.
+	in = f.purchase(poKey("by-hand"), "INV-2")
+	in.Now = closed
+	if res, err = f.buy(in); !errors.Is(err, ErrBillPeriodClosed) {
+		t.Fatalf("closed books again = %+v, %v", res, err)
+	}
+	if _, err := RecordSupplierBill(ctx, f.pool, f.ws.ID, res.Order.ID, POBillInput{Cents: 5000, InvoiceRef: "INV-2", Key: poKey("by-hand-bill")}, f.actor); err != nil {
+		t.Fatal(err)
+	}
+	in.Now, in.InvoiceRef, in.AcceptAhead, in.AheadReason = time.Time{}, "INV-3", true, "delivery"
+	if res, err = f.buy(in); !errors.Is(err, ErrPurchaseBilled) || res.Failed != PurchaseStepBill {
+		t.Errorf("after a bill by hand = %+v, %v", res, err)
+	}
+	if n := f.count(t, `SELECT count(*) FROM purchase_order_bills WHERE workspace_id = $1`, f.ws.ID); n != 2 {
+		t.Errorf("%d bills, want 2", n)
+	}
 	f.checkBooksBalance(t, f.ws, "after the refusals")
+}
+
+// The order page's own bill form and the purchase form sent again, at the
+// same moment: one bill, whichever comes first.
+func TestPurchaseBilledByHandAtOnce(t *testing.T) {
+	f := newBuyFixture(t, "buyhandrace")
+	ctx := context.Background()
+	closed := f.closeBooks(t)
+	cash := f.cash(t)
+	byHand := 0
+	for i := range 40 {
+		in := f.purchase(poKey("race"), fmt.Sprintf("INV-%d", i))
+		in.Now = closed
+		first, err := f.buy(in)
+		if !errors.Is(err, ErrBillPeriodClosed) {
+			t.Fatalf("round %d: %v", i, err)
+		}
+		in.Now, in.BillCents, in.AcceptAhead, in.AheadReason, in.PayAccountID = time.Time{}, 10500, true, "delivery", cash
+		var handErr, formErr error
+		var wg sync.WaitGroup
+		start := make(chan struct{})
+		wg.Go(func() {
+			<-start
+			_, handErr = RecordSupplierBill(ctx, f.pool, f.ws.ID, first.Order.ID, POBillInput{Cents: 10000, InvoiceRef: fmt.Sprintf("HAND-%d", i), Key: poKey("hand-bill")}, f.actor)
+		})
+		wg.Go(func() {
+			<-start
+			_, formErr = f.buy(in)
+		})
+		close(start)
+		wg.Wait()
+		var bills int
+		var billed int64
+		if err := f.pool.QueryRow(ctx, `SELECT count(*), COALESCE(SUM(cents), 0)::bigint FROM purchase_order_bills WHERE workspace_id = $1 AND po_id = $2`, f.ws.ID, first.Order.ID).Scan(&bills, &billed); err != nil {
+			t.Fatal(err)
+		}
+		switch {
+		case bills != 1:
+			t.Fatalf("round %d: %d bills for %d cents (by hand %v, form %v)", i, bills, billed, handErr, formErr)
+		case handErr == nil && billed == 10000 && errors.Is(formErr, ErrPurchaseBilled):
+			byHand++
+		case formErr == nil && billed == 10500 && errors.Is(handErr, ErrBillExceedsReceived):
+		default:
+			t.Fatalf("round %d: billed %d, by hand %v, form %v", i, billed, handErr, formErr)
+		}
+	}
+	// Owed is one bill for each order billed by hand; the form's were paid.
+	if b := f.owed(t); b.OwedCents != int64(byHand)*10000 {
+		t.Errorf("owed %d after %d bills by hand", b.OwedCents, byHand)
+	}
+	t.Logf("%d of 40 went to the bill by hand", byHand)
+	f.checkBooksBalance(t, f.ws, "after the rounds")
+}
+
+// A number this supplier already used is refused before anything arrives:
+// nothing can take a received delivery back out.
+func TestPurchaseWithAUsedInvoiceNumber(t *testing.T) {
+	f := newBuyFixture(t, "buyused")
+	ctx := context.Background()
+	first := f.purchase(poKey("first"), "INV-7")
+	bought, err := f.buy(first)
+	if err != nil {
+		t.Fatal(err)
+	}
+	refused := func(what string, in DirectPurchaseInput) {
+		t.Helper()
+		before := f.records(t, f.ws.ID)
+		if res, err := f.buy(in); !errors.Is(err, ErrSupplierInvoiceUsed) || res.Failed != "" || res.Order.ID != 0 {
+			t.Errorf("%s = %+v, %v", what, res, err)
+		}
+		if got := f.records(t, f.ws.ID); got != before {
+			t.Errorf("%s recorded %s, was %s", what, got, before)
+		}
+	}
+	refused("the same number", f.purchase(poKey("second"), " inv-7 "))
+	byName := f.purchase(poKey("by-name"), "INV-7")
+	byName.SupplierID, byName.SupplierName = 0, "acme  wholesale"
+	refused("the same number, the supplier typed", byName)
+	f.has(t, f.buns, 25, 100)
+	// The first form again, its answer lost, still finishes.
+	first.PayAccountID = f.cash(t)
+	if res, err := f.buy(first); err != nil || !res.Paid || res.Order.ID != bought.Order.ID {
+		t.Fatalf("the first form again = %+v, %v", res, err)
+	}
+
+	// An earlier delivery with the number that was never billed counts too,
+	// until it is billed under another number.
+	unbilled := f.purchase(poKey("unbilled"), "INV-8")
+	unbilled.Now = f.closeBooks(t)
+	res, err := f.buy(unbilled)
+	if !errors.Is(err, ErrBillPeriodClosed) {
+		t.Fatalf("unbilled = %+v, %v", res, err)
+	}
+	refused("a number whose delivery is not billed", f.purchase(poKey("third"), "inv-8"))
+	if u, err := InvoiceUsed(ctx, f.pool, f.ws.ID, f.supplier.ID, "inv-8", 0); err != nil || u.OrderID != res.Order.ID || !u.Unbilled || u.Label != res.Order.Label() {
+		t.Errorf("inv-8 is used by %+v, %v", u, err)
+	}
+	if u, err := InvoiceUsed(ctx, f.pool, f.ws.ID, f.supplier.ID, "inv-8", res.Order.ID); err != nil || u.OrderID != 0 {
+		t.Errorf("its own form sees %+v, %v", u, err)
+	}
+	unbilled.Now = time.Time{}
+	if _, err := f.buy(unbilled); err != nil {
+		t.Errorf("the unbilled form again: %v", err)
+	}
+	// Another supplier's number is another number.
+	other := f.purchase(poKey("other"), "INV-7")
+	other.SupplierID, other.SupplierName = 0, "Hill Bakery"
+	if res, err := f.buy(other); err != nil || !res.SupplierAdded {
+		t.Errorf("another supplier = %+v, %v", res, err)
+	}
+	f.has(t, f.buns, 65, 100)
+}
+
+// Two different forms with one invoice, confirmed at the same moment.
+func TestPurchaseSameInvoiceFromTwoForms(t *testing.T) {
+	f := newBuyFixture(t, "buytwoforms")
+	const rounds = 15
+	for i := range rounds {
+		var errs [2]error
+		var wg sync.WaitGroup
+		for n := range errs {
+			in := f.purchase(poKey(fmt.Sprintf("form%d", n)), fmt.Sprintf("INV-%d", i))
+			if i%3 != 0 { // the supplier typed in one of them, or new in both
+				name := f.supplier.Name
+				if i%3 == 2 {
+					name = fmt.Sprintf("New Dairy %d", i)
+				}
+				if n == 1 || i%3 == 2 {
+					in.SupplierID, in.SupplierName = 0, name
+				}
+			}
+			wg.Go(func() { _, errs[n] = f.buy(in) })
+		}
+		wg.Wait()
+		if (errs[0] == nil) == (errs[1] == nil) || !errors.Is(errors.Join(errs[0], errs[1]), ErrSupplierInvoiceUsed) {
+			t.Fatalf("round %d: %v and %v, want one of them refused", i, errs[0], errs[1])
+		}
+	}
+	f.has(t, f.buns, 5+20*rounds, 100)
+	if n := f.count(t, `SELECT count(*) FROM purchase_orders WHERE workspace_id = $1`, f.ws.ID); n != rounds {
+		t.Errorf("%d orders, want %d", n, rounds)
+	}
+	if n := f.count(t, `SELECT count(*) FROM pg_locks WHERE locktype = 'advisory' AND database = (SELECT oid FROM pg_database WHERE datname = current_database())`); n != 0 {
+		t.Errorf("%d claims left behind", n)
+	}
+}
+
+// Many purchases at once must not starve each other of connections.
+func TestPurchasesAtOnceOnASmallPool(t *testing.T) {
+	f := newBuyFixture(t, "buysmallpool")
+	cfg := f.pool.Config()
+	cfg.MaxConns = 3
+	small, err := pgxpool.NewWithConfig(context.Background(), cfg)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer small.Close()
+	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+	defer cancel()
+	var wg sync.WaitGroup
+	for i := range 12 {
+		in := f.purchase(poKey(fmt.Sprintf("small%d", i)), fmt.Sprintf("INV-%d", i))
+		wg.Go(func() {
+			if res, err := RecordPurchase(ctx, small, f.ws.ID, in, f.actor); err != nil {
+				t.Errorf("%s: %v", res.Failed, err)
+			}
+		})
+	}
+	wg.Wait()
+	f.has(t, f.buns, 5+12*20, 100)
+}
+
+// Two purchases of the same products in opposite order.
+func TestPurchasesInOppositeOrder(t *testing.T) {
+	f := newBuyFixture(t, "buyopposite")
+	const rounds = 30
+	for i := range rounds {
+		var wg sync.WaitGroup
+		for n := range 2 {
+			in := f.purchase(poKey(fmt.Sprintf("way%d", n)), "")
+			if n == 1 {
+				slices.Reverse(in.Lines)
+			}
+			wg.Go(func() {
+				if res, err := f.buy(in); err != nil {
+					t.Errorf("round %d: %s: %v", i, res.Failed, err)
+				}
+			})
+		}
+		wg.Wait()
+	}
+	f.has(t, f.buns, 5+2*20*rounds, 100)
+	f.checkBooksBalance(t, f.ws, "after the rounds")
+}
+
+func TestOnceMore(t *testing.T) {
+	deadlock := fmt.Errorf("lock product: %w", &pgconn.PgError{Code: "40P01"})
+	other := errors.New("refused")
+	for name, tc := range map[string]struct {
+		errs  []error
+		calls int
+		want  error
+	}{
+		"fine": {[]error{nil}, 1, nil}, "refused": {[]error{other}, 1, other},
+		"deadlock, then fine": {[]error{deadlock, nil}, 2, nil}, "deadlock twice": {[]error{deadlock, deadlock}, 2, deadlock},
+	} {
+		calls := 0
+		_, err := onceMore(func() (int, error) { calls++; return calls, tc.errs[calls-1] })
+		if calls != tc.calls || !errors.Is(err, tc.want) {
+			t.Errorf("%s: %d calls, %v", name, calls, err)
+		}
+	}
 }
 
 func TestPurchaseInOneStepPaymentRefused(t *testing.T) {
@@ -421,11 +633,21 @@ func TestPurchaseSupplierByName(t *testing.T) {
 	if again, err := f.buy(in); err != nil || again.Order.SupplierID != res.Order.SupplierID {
 		t.Fatalf("the same name = %+v, %v", again, err)
 	}
-	if id, _, err := OrderWithInvoice(ctx, f.pool, f.ws.ID, res.Order.SupplierID, "n-1"); err != nil || id != res.Order.ID {
-		t.Errorf("order with invoice N-1 = %d, %v", id, err)
+	if u, err := InvoiceUsed(ctx, f.pool, f.ws.ID, res.Order.SupplierID, "n-1", 0); err != nil || u.OrderID != res.Order.ID || u.Unbilled {
+		t.Errorf("order with invoice N-1 = %+v, %v", u, err)
 	}
-	if id, _, err := OrderWithInvoice(ctx, f.pool, f.other.ID, res.Order.SupplierID, "n-1"); err != nil || id != 0 {
-		t.Errorf("another business finds the invoice: %d, %v", id, err)
+	if u, err := InvoiceUsed(ctx, f.pool, f.other.ID, res.Order.SupplierID, "n-1", 0); err != nil || u.OrderID != 0 {
+		t.Errorf("another business finds the invoice: %+v, %v", u, err)
+	}
+	// Archived, the name is not taken for a new supplier's.
+	if err := ArchiveSupplier(ctx, f.pool, f.ws.ID, res.Order.SupplierID, f.actor); err != nil {
+		t.Fatal(err)
+	}
+	before := f.records(t, f.ws.ID)
+	in = f.purchase(poKey("archived"), "N-1")
+	in.SupplierID, in.SupplierName = 0, "Hill Bakery"
+	if _, err := f.buy(in); !errors.Is(err, ErrSupplierArchived) || f.records(t, f.ws.ID) != before {
+		t.Errorf("an archived supplier's name: %v, %s, was %s", err, f.records(t, f.ws.ID), before)
 	}
 }
 
@@ -442,6 +664,8 @@ func TestPurchaseProductsNamed(t *testing.T) {
 	exec(`UPDATE products SET name = 'Buns' WHERE id = $1`, f.buns.ID)
 	twin := f.poProduct(t, "TWIN", 1, 0, 1)
 	exec(`UPDATE products SET name = 'House  Coffee' WHERE id = $1`, twin.ID)
+	pasted := f.poProduct(t, "NB-1", 1, 0, 1)
+	exec(`UPDATE products SET name = $2 WHERE id = $1`, pasted.ID, "\u00a0Night\u00a0 Snack")
 	exec(`INSERT INTO product_codes (workspace_id, product_id, kind, code) VALUES ($1, $2, 'barcode', '0012345')`, f.ws.ID, f.oil.ID)
 	var pack int
 	if err := f.pool.QueryRow(ctx, `INSERT INTO product_packs (workspace_id, product_id, name, units, price) VALUES ($1, $2, 'Case', 12, 20) RETURNING id`, f.ws.ID, f.oil.ID).Scan(&pack); err != nil {
@@ -450,7 +674,7 @@ func TestPurchaseProductsNamed(t *testing.T) {
 	exec(`INSERT INTO product_codes (workspace_id, product_id, pack_id, kind, code) VALUES ($1, $2, $3, 'barcode', '9912345')`, f.ws.ID, f.oil.ID, pack)
 	for text, want := range map[string][]int{
 		"house coffee (COFFEE)": {f.coffee.ID}, "coffee": {f.coffee.ID}, " buns ": {f.buns.ID}, "0012345": {f.oil.ID},
-		"HOUSE COFFEE": {f.coffee.ID, twin.ID}, "9912345": nil, "house": nil, "": nil,
+		"HOUSE COFFEE": {f.coffee.ID, twin.ID}, "night snack": {pasted.ID}, "Night\u00a0 Snack (NB-1)": {pasted.ID}, "9912345": nil, "house": nil, "": nil,
 	} {
 		if got, err := PurchaseProductsNamed(ctx, f.pool, f.ws.ID, text); err != nil || fmt.Sprint(got) != fmt.Sprint(want) {
 			t.Errorf("%q = %v, %v, want %v", text, got, err, want)

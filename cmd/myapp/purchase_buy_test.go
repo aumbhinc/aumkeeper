@@ -14,6 +14,7 @@ import (
 
 	"aumkeeper/api/handlers"
 	"aumkeeper/db"
+	"aumkeeper/internal/config"
 	"aumkeeper/internal/domain"
 	"aumkeeper/internal/render"
 	"aumkeeper/internal/repository"
@@ -163,6 +164,8 @@ func TestPurchaseInOneStepEndToEnd(t *testing.T) {
 		"no product":         {[]string{"item", "jerky||oil"}, "which product line 2 is"},
 		"a product twice":    {[]string{"item", "jerky|JERKY|oil"}, "Beef jerky is on more than one line"},
 		"nothing arrived":    {[]string{"item", "", "units", "", "cost", ""}, "Add at least one product"},
+		"a broken token":     {[]string{"token", strings.Repeat("é", 10)}, "This form expired"},
+		"another alphabet":   {[]string{"token", strings.Repeat("z", 32)}, "This form expired"},
 		"no total":           {[]string{"total", ""}, "The lines add up to $100.00"},
 		"paid or owed":       {[]string{"pay", ""}, "Say whether the bill is paid now"},
 		"an unknown account": {[]string{"pay", "999999999"}, "Choose the account you paid from"},
@@ -185,7 +188,8 @@ func TestPurchaseInOneStepEndToEnd(t *testing.T) {
 	cash := count(`SELECT id FROM accounting_accounts WHERE workspace_id = $1 AND code = '1100'`, ws)
 	page = post(owner, form("pay", fmt.Sprint(cash)), http.StatusOK)
 	expect("check screen", page, "Night Owl Foods (new supplier", "10 at $3.00 each", "Stock 10 → 20", "Cost was $2.00, this delivery $3.00", "60% before, 40% at this cost",
-		"Nobody has counted this product yet. After this its stock will read 2: only what arrives now", "A bill of $100.00 from Night Owl Foods, invoice NO-1", "A payment of $100.00 from Cash on hand")
+		"Nobody has counted this product yet. After this its stock will read 2: only what arrives now", "A bill of $100.00 from Night Owl Foods, invoice NO-1", "The bill and the payment are dated today, "+config.BusinessDate(time.Now(), config.Location()).Format("Jan 2, 2006"), "A payment of $100.00 from Cash on hand")
+	hasNot("the form", owner.page(handlers.PurchaseBuyPath), "data-sum")
 	hasNot("check screen", page, "more than the products", "less than the products", "already recorded")
 	if got := records(); got != before {
 		t.Fatalf("checking recorded something: %s, was %s", got, before)
@@ -211,14 +215,34 @@ func TestPurchaseInOneStepEndToEnd(t *testing.T) {
 	}
 	expect("the supplier", owner.page("/purchasing"), "Night Owl Foods", "Nothing owed")
 
-	// A repeated invoice number is warned about; confirmed all the same, the
-	// goods are in, the bill is not, and the order page takes it from there.
+	// A repeated invoice number can't be confirmed, not even by a page that
+	// still offers it: nothing would take the goods out again.
+	was := records()
 	page = post(owner, form(), http.StatusOK)
-	expect("a repeated invoice", page, "is already recorded on", "PO-0001")
+	expect("a repeated invoice", page, "is already recorded on", "PO-0001", "This can't be confirmed", "Go back and change it")
+	hasNot("a repeated invoice", page, `value="confirm"`)
+	expect("confirmed anyway", post(owner, confirm(page), http.StatusConflict), "so this purchase wasn't recorded", "PO-0001")
+	if records() != was || stock(jerky) != 20 {
+		t.Errorf("a repeated invoice recorded %s, was %s; stock %d", records(), was, stock(jerky))
+	}
+
+	// Closed books: the goods are in, neither bill nor payment is, and the
+	// order page takes it from there.
+	lock := repository.NewBooksLock(repos)
+	today := config.BusinessDate(time.Now(), config.Location())
+	if err := lock.Close(ctx, ws, a.User.ID, today); err != nil {
+		t.Fatal(err)
+	}
+	page = post(owner, form("invoice", "NO-2", "pay", fmt.Sprint(cash)), http.StatusOK)
 	page = post(owner, confirm(page), http.StatusConflict)
-	expect("the bill refused", page, "The products are in stock, but the bill wasn't recorded: that invoice number is already recorded", "Record a supplier bill", `name="amount" inputmode="decimal" value="100.00"`)
+	expect("the bill refused", page, "The products are in stock, but the bill wasn't recorded: your books are closed", "The payment wasn't recorded either.",
+		"Record a supplier bill", `name="amount" inputmode="decimal" value="100.00"`)
 	if stock(jerky) != 30 {
 		t.Errorf("stock %d, want 30", stock(jerky))
+	}
+	expect("its number again", post(owner, form("invoice", "no-2"), http.StatusOK), "came with", "PO-0002", "has no bill yet", "This can't be confirmed")
+	if err := lock.Reopen(ctx, ws, a.User.ID, time.Time{}, "Closed too early"); err != nil {
+		t.Fatal(err)
 	}
 	order := fmt.Sprintf("/purchasing/orders/%d", count(`SELECT max(id) FROM purchase_orders WHERE workspace_id = $1`, ws))
 	if rec := owner.do(http.MethodPost, order, url.Values{"action": {"bill"}, "token": {formTokenRE.FindStringSubmatch(page)[1]}, "amount": {"100.00"}, "invoice": {"NO-2"}}); rec.Code != http.StatusSeeOther {
@@ -229,7 +253,8 @@ func TestPurchaseInOneStepEndToEnd(t *testing.T) {
 	// A bill above the products has to be explained.
 	page = post(owner, form("total", "105.00", "invoice", "NO-3"), http.StatusOK)
 	expect("a delivery charge", page, "The bill is $5.00 more than the products", `name="ahead"`)
-	form3, was := confirm(page), records()
+	form3 := confirm(page)
+	was = records()
 	expect("not explained", post(owner, form3, http.StatusConflict), "so nothing was recorded")
 	form3.Set("ahead", "yes")
 	expect("no reason", post(owner, form3, http.StatusBadRequest), "Say why")
@@ -276,6 +301,34 @@ func TestPurchaseInOneStepEndToEnd(t *testing.T) {
 	hasNot("an invoice without a total", page, "data-sum=")
 	if records() != was {
 		t.Error("opening an invoice recorded something")
+	}
+
+	// A name pasted with a no-break space survives the form Aum filled in,
+	// and going back from the check screen. Retyped, the row is what it says.
+	if _, err := pool.Exec(ctx, `UPDATE products SET name = $2 WHERE id = $1`, buns, "Burger\u00a0Buns"); err != nil {
+		t.Fatal(err)
+	}
+	page = post(owner, url.Values{"action": {"open"}, "supplierName": {"Night Owl Foods"}, "product": {itoa(buns)}, "units": {"3"}, "cost": {"1.0000"}, "total": {"3.00"}}, http.StatusOK)
+	expect("a pasted name", page, fmt.Sprintf(`name="product" value="%d"`, buns))
+	row := form("supplierName", "", "supplier", fmt.Sprint(supplier), "product", itoa(buns), "item", "Burger\u00a0Buns (BUNS)", "units", "3", "cost", "1.00", "total", "3.00", "invoice", "NO-9")
+	expect("a pasted name checked", post(owner, row, http.StatusOK), "Check this purchase", "3 at $1.00 each")
+	row.Set("item", "jerky")
+	page = post(owner, row, http.StatusOK)
+	expect("a retyped row", page, "Beef jerky")
+	hasNot("a retyped row", page, "Burger")
+	row.Set("product", itoa(theirs))
+	row.Set("item", "Their book (BOOK)")
+	expect("another business's id in a row", post(owner, row, http.StatusBadRequest), "is not an active product")
+
+	// An archived supplier's name doesn't make a second one.
+	if rec := owner.do(http.MethodPost, fmt.Sprintf("/purchasing/suppliers/%d/archive", supplier), nil); rec.Code != http.StatusSeeOther {
+		t.Fatalf("archive: %d", rec.Code)
+	}
+	for _, action := range []string{"check", "confirm"} {
+		expect("an archived supplier, "+action, post(owner, form("action", action, "supplierName", "night owl  foods"), http.StatusBadRequest), "You archived a supplier called night owl foods. Restore it from Suppliers")
+	}
+	if records() != was {
+		t.Errorf("checking recorded something: %s, was %s", records(), was)
 	}
 
 	// The books balance and every product's stock is the sum of its movements.

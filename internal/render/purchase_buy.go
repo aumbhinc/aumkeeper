@@ -26,14 +26,14 @@ type PurchaseBuyView struct {
 	LeftOut []string
 	// Notes say what was changed while filling the form in.
 	Notes []string
-	// SumTotal lets the page fill the total in from the lines until it is typed.
-	SumTotal bool
-
 	Check *PurchaseBuyCheck
 }
 
 // PurchaseBuyLine is one row of the form, as typed.
 type PurchaseBuyLine struct {
+	// ProductID is the product Item was filled in from, 0 when it was typed.
+	// It counts only while Item still names that product.
+	ProductID         int
 	Item, Units, Cost string
 }
 
@@ -49,9 +49,13 @@ type PurchaseBuyCheck struct {
 	// Over is how much the bill is above the lines, and Under how much below.
 	Over, Under string
 	PaidFrom    string // "" when it is owed
-	// UsedOn is the order this invoice number is already on, "" if none.
-	UsedOn   string
-	UsedOnID int64
+	Today       string // the date the bill and payment get
+	// UsedOn is the other order this invoice number is already on, "" if
+	// none; then nothing can be confirmed. UsedUnbilled says that order was
+	// received with the number but never billed.
+	UsedOn       string
+	UsedOnID     int64
+	UsedUnbilled bool
 }
 
 // PurchaseBuyCheckLine is one line on the check screen.

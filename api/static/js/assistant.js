@@ -600,10 +600,12 @@
 
     // buy offers the matched lines to the purchase form (#1733), which opens
     // filled in for the owner to check and confirm. Lines without one product
-    // go along by name only, so the form can list them. Only the real command
+    // go along by name only, so the form can list them, and so do lines whose
+    // cost is not below the price: often a case read as one unit. Only the real command
     // bar has it, not the practice shop.
     function buy(inv) {
-      if (endpoint !== "/assistant/command" || !inv.lines.some(function (l) { return l.match; })) return;
+      function fits(l) { return l.match && (l.match.flags || []).indexOf("below_cost") < 0; }
+      if (endpoint !== "/assistant/command" || !inv.lines.some(fits)) return;
       var form = el("form", "ak-actions");
       form.method = "post";
       form.action = "/purchasing/buy";
@@ -624,7 +626,7 @@
       add("invoice", read ? read.number : "");
       add("total", read ? read.total : "");
       inv.lines.forEach(function (l) {
-        if (!l.match) { add("left", l.description); return; }
+        if (!fits(l)) { add("left", l.description); return; }
         add("product", l.match.product_id);
         add("units", l.match.units);
         add("cost", l.match.new_unit_cost.toFixed(4));

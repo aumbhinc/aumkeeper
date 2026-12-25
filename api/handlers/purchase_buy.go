@@ -13,6 +13,7 @@ import (
 	"time"
 	"unicode/utf8"
 
+	"aumkeeper/internal/config"
 	"aumkeeper/internal/domain"
 	"aumkeeper/internal/render"
 	"aumkeeper/internal/repository"
@@ -118,42 +119,43 @@ func formAt(r *http.Request, name string, i int) string {
 }
 
 // typed reads the form back as it was sent, from either screen: the form
-// names products in words (item), the check screen by id (product).
+// names products in words (item), with the id beside those the server filled
+// in (product); the check screen and Aum send ids only.
 func (h *PurchaseBuyHandler) typed(r *http.Request) (render.PurchaseBuyView, error) {
 	v := render.PurchaseBuyView{Token: cmp.Or(buyKey(r), newFormToken()), SupplierName: strings.TrimSpace(r.PostFormValue("supplierName")),
 		Invoice: strings.TrimSpace(r.PostFormValue("invoice")), Total: strings.TrimSpace(r.PostFormValue("total")), Tax: strings.TrimSpace(r.PostFormValue("tax")),
 		Ahead: r.PostFormValue("ahead") == "yes", AheadReason: strings.TrimSpace(r.PostFormValue("aheadReason")),
 		Pay: r.PostFormValue("pay"), FromInvoice: r.PostFormValue("from") == "invoice", LeftOut: leftOut(r)}
 	v.SupplierID, _ = strconv.ParseInt(r.PostFormValue("supplier"), 10, 64)
-	items := r.PostForm["item"]
-	if ids := r.PostForm["product"]; len(ids) > 0 {
-		items = nil
-		for _, s := range ids {
-			label := ""
-			if id, err := strconv.Atoi(s); err == nil {
-				p, ok, err := h.product(r, id)
-				if err != nil {
-					return v, err
-				}
-				if ok {
-					label = buyLabel(p)
-				}
-			}
-			items = append(items, label)
+	_, named := r.PostForm["item"]
+	for i := range min(max(len(r.PostForm["item"]), len(r.PostForm["product"])), maxBuyRows) {
+		l := render.PurchaseBuyLine{Item: formAt(r, "item", i), Units: formAt(r, "units", i), Cost: formAt(r, "cost", i)}
+		if id, err := strconv.Atoi(formAt(r, "product", i)); err == nil && id > 0 {
+			l.ProductID = id
 		}
-	}
-	for i, item := range items[:min(len(items), maxBuyRows)] {
-		v.Lines = append(v.Lines, render.PurchaseBuyLine{Item: strings.TrimSpace(item), Units: formAt(r, "units", i), Cost: formAt(r, "cost", i)})
+		if !named && l.ProductID != 0 {
+			p, ok, err := h.product(r, l.ProductID)
+			if err != nil {
+				return v, err
+			}
+			if ok {
+				l.Item = buyLabel(p)
+			} else {
+				l.ProductID = 0
+			}
+		}
+		v.Lines = append(v.Lines, l)
 	}
 	return v, nil
 }
 
 // buyKey is the form's one-time key, or "" when it is not one.
 func buyKey(r *http.Request) string {
-	if k := poFormKey(r); len(k) <= 32 {
-		return k
+	k := poFormKey(r)
+	if len(k) > 32 || strings.Trim(k, "0123456789abcdef") != "" {
+		return ""
 	}
-	return ""
+	return k
 }
 
 // leftOut lists the invoice lines Aum could not match, by their printed name.
@@ -173,6 +175,9 @@ func clip(s string, n int) string {
 	}
 	return s
 }
+
+// sameWords compares text whatever its spaces, no-break ones included.
+func sameWords(a, b string) bool { return slices.Equal(strings.Fields(a), strings.Fields(b)) }
 
 func buyLabel(p domain.Product) string { return fmt.Sprintf("%s (%s)", p.Name, p.SKU) }
 
@@ -197,12 +202,13 @@ func (h *PurchaseBuyHandler) open(w http.ResponseWriter, r *http.Request) {
 	v.Token, v.FromInvoice, v.SupplierID, v.Ahead, v.AheadReason, v.Pay = newFormToken(), true, 0, false, "", ""
 	v.SupplierName = clip(strings.Join(strings.Fields(v.SupplierName), " "), 120)
 	v.Invoice = clip(v.Invoice, 80)
-	if v.SupplierID, err = repository.SupplierByName(r.Context(), h.Pool, workspaceID(r), v.SupplierName); err != nil {
+	supplier, archived, err := repository.SupplierByName(r.Context(), h.Pool, workspaceID(r), v.SupplierName)
+	if err != nil {
 		h.unavailable(w, "open", err)
 		return
 	}
-	if v.SupplierID != 0 {
-		v.SupplierName = ""
+	if supplier != 0 && !archived {
+		v.SupplierID, v.SupplierName = supplier, ""
 	}
 	if _, ok := poParseCents(v.Total); !ok {
 		v.Total = ""
@@ -281,9 +287,6 @@ func (h *PurchaseBuyHandler) form(w http.ResponseWriter, r *http.Request, status
 	}
 	v.Lines = v.Lines[:min(len(v.Lines), maxBuyRows)]
 	v.TaxForm = buyTax(r)
-	// With tax claimed back the lines are not the bill's total, and an
-	// invoice whose total Aum couldn't read is asked for, not worked out.
-	v.SumTotal = v.Total == "" && !v.FromInvoice && purchaseTreatment(r) != domain.PurchaseTaxRecoverable
 	h.render(w, r, status, v)
 }
 
@@ -363,9 +366,12 @@ func (h *PurchaseBuyHandler) parse(r *http.Request) (q buyRequest, msg string, e
 		q.supplier = suppliers[i].Name
 	} else {
 		q.supplier, q.isNew = in.SupplierName, true
-		id, err := repository.SupplierByName(ctx, h.Pool, ws, in.SupplierName)
+		id, archived, err := repository.SupplierByName(ctx, h.Pool, ws, in.SupplierName)
 		if err != nil {
 			return q, "", err
+		}
+		if archived {
+			return q, fmt.Sprintf("You archived a supplier called %s. Restore it from Suppliers, or use another name.", in.SupplierName), nil
 		}
 		if i := slices.IndexFunc(suppliers, func(s repository.Supplier) bool { return s.ID == id }); i >= 0 {
 			q.supplier, q.isNew = suppliers[i].Name, false
@@ -373,8 +379,8 @@ func (h *PurchaseBuyHandler) parse(r *http.Request) (q buyRequest, msg string, e
 	}
 
 	// The lines.
-	byID := len(r.PostForm["product"]) > 0
 	names := r.PostForm["item"]
+	byID := len(names) == 0
 	if byID {
 		names = r.PostForm["product"]
 	}
@@ -390,22 +396,28 @@ func (h *PurchaseBuyHandler) parse(r *http.Request) (q buyRequest, msg string, e
 		if name == "" {
 			return q, fmt.Sprintf("Say which product line %d is, or clear the line.", i+1), nil
 		}
-		var ids []int
-		if byID {
-			if id, err := strconv.Atoi(name); err == nil {
-				ids = []int{id}
-			}
-		} else if ids, err = repository.PurchaseProductsNamed(ctx, h.Pool, ws, name); err != nil {
-			return q, "", err
-		}
-		if len(ids) > 1 {
-			return q, fmt.Sprintf("More than one of your products is called “%s”. Pick it from the list, or type its SKU.", clip(name, 80)), nil
-		}
+		// The id beside a row the server filled in counts while the row still
+		// names that product; anything typed is looked up.
 		var p domain.Product
 		ok := false
-		if len(ids) == 1 {
-			if p, ok, err = h.product(r, ids[0]); err != nil {
+		if id, err := strconv.Atoi(formAt(r, "product", i)); err == nil && id > 0 {
+			if p, ok, err = h.product(r, id); err != nil {
 				return q, "", err
+			}
+			ok = ok && (byID || sameWords(name, buyLabel(p)))
+		}
+		if !ok && !byID {
+			ids, err := repository.PurchaseProductsNamed(ctx, h.Pool, ws, name)
+			if err != nil {
+				return q, "", err
+			}
+			if len(ids) > 1 {
+				return q, fmt.Sprintf("More than one of your products is called “%s”. Pick it from the list, or type its SKU.", clip(name, 80)), nil
+			}
+			if len(ids) == 1 {
+				if p, ok, err = h.product(r, ids[0]); err != nil {
+					return q, "", err
+				}
 			}
 		}
 		if !ok {
@@ -532,7 +544,8 @@ func (h *PurchaseBuyHandler) checkScreen(w http.ResponseWriter, r *http.Request,
 		return
 	}
 	v.Error, v.TaxForm = errMsg, buyTax(r)
-	c := &render.PurchaseBuyCheck{Supplier: q.supplier, NewSupplier: q.isNew, Sum: signedAmount(cur, q.sum), Bill: signedAmount(cur, q.in.BillCents), PaidFrom: q.paidFrom}
+	c := &render.PurchaseBuyCheck{Supplier: q.supplier, NewSupplier: q.isNew, Sum: signedAmount(cur, q.sum), Bill: signedAmount(cur, q.in.BillCents), PaidFrom: q.paidFrom,
+		Today: config.BusinessDate(time.Now(), config.BusinessLocation(ctx, h.Location)).Format("Jan 2, 2006")}
 	if q.in.TaxCents != nil {
 		c.Tax = signedAmount(cur, *q.in.TaxCents)
 	}
@@ -554,19 +567,17 @@ func (h *PurchaseBuyHandler) checkScreen(w http.ResponseWriter, r *http.Request,
 	}
 	supplier := q.in.SupplierID
 	if supplier == 0 && !q.isNew {
-		if supplier, err = repository.SupplierByName(ctx, h.Pool, ws, q.in.SupplierName); err != nil {
+		if supplier, _, err = repository.SupplierByName(ctx, h.Pool, ws, q.in.SupplierName); err != nil {
 			h.unavailable(w, "check", err)
 			return
 		}
 	}
-	id, label, err := repository.OrderWithInvoice(ctx, h.Pool, ws, supplier, q.in.InvoiceRef)
+	used, err := repository.InvoiceUsed(ctx, h.Pool, ws, supplier, q.in.InvoiceRef, prior.ID)
 	if err != nil {
 		h.unavailable(w, "check", err)
 		return
 	}
-	if id != prior.ID {
-		c.UsedOnID, c.UsedOn = id, label
-	}
+	c.UsedOnID, c.UsedOn, c.UsedUnbilled = used.OrderID, used.Label, used.Unbilled
 	v.Check = c
 	h.render(w, r, status, v)
 }
@@ -635,19 +646,33 @@ func (h *PurchaseBuyHandler) confirm(w http.ResponseWriter, r *http.Request, acc
 	case errors.Is(err, repository.ErrNotManager):
 		http.Error(w, "Only the workspace owner or an admin can record a purchase.", http.StatusForbidden)
 	case res.Failed != "":
-		status, msg := buyRefused(r, res, err)
+		status, msg := buyRefused(r, res, err, q.in.PayAccountID != 0)
 		h.order(w, r, res.Order.ID, status, msg)
+	case errors.Is(err, repository.ErrSupplierInvoiceUsed):
+		h.checkScreen(w, r, http.StatusConflict, "That invoice number is already recorded for this supplier, so this purchase wasn't recorded.", q)
+	case errors.Is(err, repository.ErrPurchaseBusy):
+		h.checkScreen(w, r, http.StatusConflict, "This supplier's invoice is being recorded from another form right now, so this one wasn't. Wait a moment, then press Confirm again.", q)
+	case errors.Is(err, repository.ErrPOKey):
+		h.again(w, r, "This form expired. Check it and send it again.")
 	case errors.Is(err, repository.ErrBillExceedsReceived):
 		h.checkScreen(w, r, http.StatusConflict, "The bill is for more than the products that arrived, so nothing was recorded. Go back and correct it, or tick that the whole bill is right and say why."+billTooHighHint(acct.Workspace), q)
 	case errors.Is(err, repository.ErrBillAheadReason):
 		h.checkScreen(w, r, http.StatusBadRequest, "Say why the bill is for more than the products.", q)
 	case errors.Is(err, repository.ErrPOProduct), errors.Is(err, repository.ErrSupplierArchived), errors.Is(err, repository.ErrSupplierName),
 		errors.Is(err, repository.ErrNotFound), errors.Is(err, repository.ErrPayAccount), errors.Is(err, repository.ErrBillTaxChanged):
-		h.again(w, r, "A product, the supplier, the account or a business setting changed while you were checking, so nothing was recorded. Check the form and send it again.")
+		h.again(w, r, "A product, the supplier, the account or a business setting changed while you were checking, so the purchase wasn't recorded."+buyAdded(res, q)+" Check the form and send it again.")
 	default:
 		log.Println("❌ Purchase record:", err)
-		h.checkScreen(w, r, http.StatusInternalServerError, "The purchase could not be saved. Press Confirm again: nothing is recorded twice.", q)
+		h.checkScreen(w, r, http.StatusInternalServerError, "The purchase could not be saved."+buyAdded(res, q)+" Press Confirm again: nothing is recorded twice.", q)
 	}
+}
+
+// buyAdded says that the new supplier stays when the purchase then failed.
+func buyAdded(res repository.DirectPurchase, q buyRequest) string {
+	if !res.SupplierAdded {
+		return ""
+	}
+	return fmt.Sprintf(" %s was added to your suppliers.", q.supplier)
 }
 
 // order hands over to the order's own page, which offers what is left to do.
@@ -655,8 +680,9 @@ func (h *PurchaseBuyHandler) order(w http.ResponseWriter, r *http.Request, id in
 	NewPurchasingHandler(h.Renderer, h.Pool, h.Location).order(w, r, id, status, msg, nil)
 }
 
-// buyRefused says which step was refused, why, and what already stands.
-func buyRefused(r *http.Request, res repository.DirectPurchase, err error) (int, string) {
+// buyRefused says which step was refused, why, and what already stands. paying
+// is set when the form said the bill is paid.
+func buyRefused(r *http.Request, res repository.DirectPurchase, err error, paying bool) (int, string) {
 	inline := businessTax(r).Inline()
 	if errors.Is(err, repository.ErrPurchaseFormUsed) {
 		return http.StatusConflict, "This form already recorded the purchase below, with other details, so nothing new was recorded. To record another delivery, start a new purchase."
@@ -664,7 +690,7 @@ func buyRefused(r *http.Request, res repository.DirectPurchase, err error) (int,
 	status, why := http.StatusConflict, ""
 	switch {
 	case errors.Is(err, repository.ErrSupplierInvoiceUsed):
-		why = "that invoice number is already recorded for this supplier. If it is the same delivery, it is now in stock twice; if not, use the right number."
+		why = "that invoice number is already recorded for this supplier. Use this delivery's own number."
 	case errors.Is(err, repository.ErrBillPeriodClosed), errors.Is(err, repository.ErrPayPeriodClosed):
 		why = "your books are closed for today's date. Reopen the period first."
 	case errors.Is(err, repository.ErrPurchaseBilled):
@@ -693,9 +719,20 @@ func buyRefused(r *http.Request, res repository.DirectPurchase, err error) (int,
 	}
 	switch res.Failed {
 	case repository.PurchaseStepBill:
-		return status, "The products are in stock, but the bill wasn't recorded: " + why + " The bill form is below."
+		msg := "The products are in stock, but the bill wasn't recorded: " + why
+		if paying {
+			msg += " The payment wasn't recorded either."
+		}
+		if errors.Is(err, repository.ErrPurchaseBilled) {
+			return status, msg + " Look at what is still owed below."
+		}
+		return status, msg + " Record what is missing below."
 	case repository.PurchaseStepPay:
 		return status, "The products are in stock and the bill is recorded, but the payment wasn't: " + why + " Look at what is still owed below."
 	}
-	return status, "The order is saved, but the delivery wasn't received, so stock hasn't changed: " + why + " Receive it below."
+	next := " Receive it below, then record its bill."
+	if res.Order.Status == repository.POStatusDraft {
+		next = " Approve it and receive it below, then record its bill."
+	}
+	return status, "The order is saved, but the delivery wasn't received, so stock hasn't changed: " + why + next
 }

@@ -60,7 +60,8 @@ func TestPurchaseInOneStepInBrowser(t *testing.T) {
 	// Aum's answer to a command, as the router gives it for an invoice.
 	answer := fmt.Sprintf(`{"kind":"invoice_draft","message":"Check these invoice lines.","invoice":{"supplier":"Night Owl Foods","unresolved":1,"lines":[
 		{"description":"JERKY CS12","quantity":2,"unit_cost":25,"units_per_case":12,"status":"matched","match":{"product_id":%d,"name":"Beef jerky","units":24,"price":5,"new_unit_cost":2.0833}},
-		{"description":"MYSTERY BOX","quantity":1,"unit_cost":4,"status":"unmatched"}]}}`, first)
+		{"description":"9912345 JERKY CASE","quantity":2,"unit_cost":25,"status":"matched","match":{"product_id":%d,"name":"Beef jerky","units":2,"price":5,"new_unit_cost":25,"flags":["margin_drop","below_cost"]}},
+		{"description":"MYSTERY BOX","quantity":1,"unit_cost":4,"status":"unmatched"}]}}`, first, first)
 	photo := `{"message":"Check these lines.","draft":{"supplier":"Night Owl Foods","invoice_number":"NO-77","subtotal":5400,"total":5400,"uncertain":[],"problems":[],"lines":[
 		{"description":"JERKY CS12","quantity":2,"pack_size":12,"unit_cost":2500,"uncertain":[]}]}}`
 	srv := httptest.NewUnstartedServer(secureHandler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -118,35 +119,31 @@ func TestPurchaseInOneStepInBrowser(t *testing.T) {
 		run(name, chromedp.SendKeys(row+`[name="item"]`, name, chromedp.ByQuery), chromedp.SendKeys(row+`[name="units"]`, "12", chromedp.ByQuery),
 			chromedp.SendKeys(row+`[name="cost"]`, "1.10", chromedp.ByQuery))
 	}
-	var total, focused string
-	run("total", chromedp.Value(`input[name="total"]`, &total, chromedp.ByQuery), chromedp.SendKeys(`input[name="invoice"]`, "NO-1\r", chromedp.ByQuery),
+	var total, sum, focused string
+	run("total", chromedp.Value(`input[name="total"]`, &total, chromedp.ByQuery), chromedp.Text("#pb-sum", &sum, chromedp.ByQuery), chromedp.SendKeys(`input[name="invoice"]`, "NO-1\r", chromedp.ByQuery),
 		chromedp.Evaluate(`document.activeElement.name`, &focused))
-	if total != "66.00" || focused != "total" {
-		t.Errorf("total %q, focus on %q after Enter; want 66.00 and total", total, focused)
+	if total != "" || !strings.Contains(sum, "The lines add up to $66.00.") || focused != "total" {
+		t.Errorf("total %q beside %q, focus on %q after Enter; want it empty beside $66.00, and total", total, sum, focused)
 	}
 	look("buy-form")
-	run("check", chromedp.SetValue(`select[name="pay"]`, "owed", chromedp.ByQuery), chromedp.Click("#pb-check", chromedp.ByQuery), chromedp.WaitVisible("#pb-record", chromedp.ByQuery))
+	run("check", chromedp.SendKeys(`input[name="total"]`, "66", chromedp.ByQuery), chromedp.SetValue(`select[name="pay"]`, "owed", chromedp.ByQuery), chromedp.Click("#pb-check", chromedp.ByQuery), chromedp.WaitVisible("#pb-record", chromedp.ByQuery))
 	look("buy-check")
 	run("confirm", chromedp.Click(`button[value="confirm"]`, chromedp.ByQuery), chromedp.WaitVisible(".pu-banner.ok", chromedp.ByQuery))
 	t.Logf("five lines, entered, checked and confirmed by script in %s", time.Since(start).Round(time.Millisecond))
 	look("buy-recorded")
 
-	// A typed total is never changed by the lines.
-	run("typed total", chromedp.Navigate(base+"/purchasing/buy"), chromedp.WaitVisible("#pb-form", chromedp.ByQuery),
-		chromedp.SendKeys(`input[name="total"]`, "70", chromedp.ByQuery), chromedp.SendKeys(`.pb-row [name="units"]`, "2", chromedp.ByQuery),
-		chromedp.SendKeys(`.pb-row [name="cost"]`, "3", chromedp.ByQuery), chromedp.Value(`input[name="total"]`, &total, chromedp.ByQuery))
-	if total != "70" {
-		t.Errorf("a typed total became %q", total)
-	}
-
 	// From an invoice in Ask Aum.
-	var item, cost, left string
+	var item, cost, left, second string
 	run("Aum", chromedp.Navigate(base+"/dashboard"), chromedp.WaitVisible("#ak-ask-text", chromedp.ByQuery),
 		chromedp.SetValue("#ak-ask-text", "the invoice", chromedp.ByQuery), chromedp.Click(".ak-ask-form .ak-send", chromedp.ByQuery),
 		chromedp.WaitVisible(`form[action$="/purchasing/buy"] button`, chromedp.ByQuery))
 	look("buy-aum-card")
 	run("Aum's form", chromedp.Click(`form[action$="/purchasing/buy"] button`, chromedp.ByQuery), chromedp.WaitVisible("#pb-form", chromedp.ByQuery),
-		chromedp.Value(`.pb-row [name="item"]`, &item, chromedp.ByQuery), chromedp.Value(`.pb-row [name="cost"]`, &cost, chromedp.ByQuery), chromedp.Text(".pb-banner", &left, chromedp.ByQuery))
+		chromedp.Value(`.pb-row [name="item"]`, &item, chromedp.ByQuery), chromedp.Value(`.pb-row [name="cost"]`, &cost, chromedp.ByQuery), chromedp.Text(".pb-banner", &left, chromedp.ByQuery),
+		chromedp.Value(`.pb-row:nth-child(2) [name="item"]`, &second, chromedp.ByQuery))
+	if second != "" || !strings.Contains(left, "9912345 JERKY CASE") {
+		t.Errorf("a case read as units: row 2 %q, left out %q", second, left)
+	}
 	if item != "Beef jerky (GAS-0)" || cost != "2.08" || !strings.Contains(left, "MYSTERY BOX") {
 		t.Errorf("from Aum: %q at %q, left out: %q", item, cost, left)
 	}
