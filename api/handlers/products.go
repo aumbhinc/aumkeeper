@@ -6,7 +6,6 @@ import (
 	"fmt"
 	"io"
 	"log"
-	"math"
 	"net/http"
 	"sort"
 	"strconv"
@@ -23,8 +22,9 @@ import (
 // ProductsHandler serves the catalog (/products) and product pictures:
 // GET /products/{id}/image shows one, POST /products/{id}/image uploads or
 // replaces it, and POST /products/{id}/image/delete removes it.
-// GET /products/rows is a page of a large catalog, and /products/photos adds
-// many pictures at once (product_photos.go).
+// GET /products/rows is a page of a large catalog, /products/photos adds
+// many pictures at once (product_photos.go), and /products/photograph takes
+// them one product after another (product_photograph.go).
 type ProductsHandler struct {
 	Locations      *pgxpool.Pool
 	Renderer       *render.Renderer
@@ -57,6 +57,10 @@ func (h *ProductsHandler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	}
 	if r.URL.Path == "/products/rows" && r.Method == http.MethodGet {
 		h.rows(w, r)
+		return
+	}
+	if r.URL.Path == "/products/photograph" && r.Method == http.MethodGet {
+		h.photograph(w, r)
 		return
 	}
 	if r.URL.Path == "/products/photos" || strings.HasPrefix(r.URL.Path, "/products/photos/") {
@@ -164,6 +168,7 @@ func (h *ProductsHandler) loadCatalog(r *http.Request, data *render.RenderData) 
 	data.ProductsSummary = render.ProductsSummary{
 		Total: totals.Total, Active: totals.Active, Inactive: totals.Total - totals.Active,
 		LowStock: totals.Restock, OutOfStock: totals.OutOfStock, NoReorderLevel: totals.NoReorderLevel, Uncounted: totals.Uncounted,
+		NoPhoto: totals.NoPhoto, NoPrice: totals.NoPrice, BelowCost: totals.BelowCost,
 		CostValue: totals.CostValue, RetailValue: totals.RetailValue, Categories: categories,
 	}
 	return nil
@@ -195,7 +200,7 @@ func (h *ProductsHandler) addAges(r *http.Request, rows []render.ProductRow) {
 
 // rows answers GET /products/rows with a page of the product list as HTML,
 // for a catalog too large to send whole (#1391): ?q= searches, ?show= is
-// active, inactive, restock or uncounted, ?category=, ?family=, ?sort= and ?offset= are
+// active, inactive, restock, uncounted, nophoto, noprice or belowcost, ?category=, ?family=, ?sort= and ?offset= are
 // the page's own controls, and ?product= asks for that one product.
 func (h *ProductsHandler) rows(w http.ResponseWriter, r *http.Request) {
 	q := r.URL.Query()
@@ -207,6 +212,11 @@ func (h *ProductsHandler) rows(w http.ResponseWriter, r *http.Request) {
 	if q.Has("product") {
 		id, _ := strconv.Atoi(q.Get("product"))
 		query = repository.ProductQuery{IDs: []int{id}}
+	}
+	if query.Show == repository.ShowBelowCost && !canPrice(r) {
+		// Which products are below cost tells a member about cost.
+		http.Error(w, "Only an owner or admin can see this list.", http.StatusForbidden)
+		return
 	}
 	products, found, err := h.ProductService.SearchProducts(r.Context(), workspaceID(r), query)
 	if err != nil {
@@ -328,24 +338,41 @@ func readUploadedImage(w http.ResponseWriter, r *http.Request) (data []byte, rea
 }
 
 func (h *ProductsHandler) uploadImage(w http.ResponseWriter, r *http.Request, id int) {
+	// Where to go back to: the product's sheet, or the photo walk (#1670).
+	walk := r.URL.Query().Get("from") == "photograph"
+	failed := func(reason string) {
+		to := fmt.Sprintf("/products?error=%s&product=%d", reason, id)
+		if walk {
+			to = walkURL(r.URL.Query(), "error", reason)
+		}
+		http.Redirect(w, r, to, http.StatusSeeOther)
+	}
 	data, reason := readUploadedImage(w, r)
 	if reason != "" {
-		http.Redirect(w, r, fmt.Sprintf("/products?error=%s&product=%d", reason, id), http.StatusSeeOther)
+		failed(reason)
 		return
 	}
 	_, err := h.ProductService.SetProductImage(r.Context(), workspaceID(r), id, data)
 	var ie *services.ImageError
 	switch {
 	case errors.As(err, &ie):
-		http.Redirect(w, r, fmt.Sprintf("/products?error=image-type&product=%d", id), http.StatusSeeOther)
+		failed("image-type")
 	case errors.Is(err, services.ErrProductNotFound):
 		http.NotFound(w, r)
 	case err != nil:
 		log.Println("❌ SetProductImage error:", err)
+		if walk {
+			failed("image-save")
+			return
+		}
 		formProblem(w, r, http.StatusInternalServerError, "The picture wasn't saved", "The picture could not be saved. Your product is unchanged. Please try again in a minute.")
 	default:
 		log.Printf("✅ Product image saved: product=%d bytes=%d", id, len(data))
-		http.Redirect(w, r, fmt.Sprintf("/products?msg=image&product=%d", id), http.StatusSeeOther)
+		to := fmt.Sprintf("/products?msg=image&product=%d", id)
+		if walk {
+			to = walkURL(r.URL.Query(), "saved", "1")
+		}
+		http.Redirect(w, r, to, http.StatusSeeOther)
 	}
 }
 
@@ -398,10 +425,10 @@ func productRows(products []domain.Product) ([]render.ProductRow, render.Product
 			Status: p.Status, LowStock: p.NeedsReorder(), OutOfStock: p.OutOfStock(), NotCounted: p.NotCounted,
 			ImageURL: productImageURL(p), ThumbURL: productThumbURL(p), Initial: initial(p.Name),
 		}
-		if p.Price > 0 && p.Cost > 0 {
-			row.HasMargin = true
-			row.Margin = int(math.Round((p.Price - p.Cost) / p.Price * 100))
-		}
+		// The template shows these three only to those who may see cost.
+		row.Margin, row.HasMargin = margin(p.Price, p.Cost)
+		row.Markup, _ = markup(p.Price, p.Cost)
+		row.BelowCost = belowCost(p.Price, p.Cost)
 		switch {
 		case p.StockQuantity <= 0:
 			row.StockPercent = 0
@@ -430,6 +457,17 @@ func productRows(products []domain.Product) ([]render.ProductRow, render.Product
 		}
 		if p.Status == domain.ProductStatusActive && p.NotCounted {
 			sum.Uncounted++
+		}
+		if p.Status == domain.ProductStatusActive {
+			if p.ImageUpdatedAt == nil {
+				sum.NoPhoto++
+			}
+			if domain.Cents(p.Price) == 0 {
+				sum.NoPrice++
+			}
+			if row.BelowCost {
+				sum.BelowCost++
+			}
 		}
 		if row.OutOfStock {
 			sum.OutOfStock++

@@ -228,6 +228,7 @@ a.fact span{color:var(--action)}
     <a href="/timeclock">{{ icon "clock" }}Time clock</a>
     <a href="/timesheet">{{ icon "receipt" }}Timesheet</a>
     <a href="/payroll">{{ icon "payroll" }}Payroll prep</a>
+    {{ if .StaffCanManage }}<a href="/bulk-edit/staff">{{ icon "edit" }}Change several</a>{{ end }}
   </nav>
 
   {{ $s := .StaffSummary }}

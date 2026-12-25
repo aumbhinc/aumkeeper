@@ -138,6 +138,8 @@ func (h *AddProductHandler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		// The same form sent again finds the product it added (#1356).
 		// Going back and typing another product is a new one.
 		product.RequestKey = onceKey(form.RequestKey, fmt.Sprintf("%q", form), string(imageData))
+		// A 0 somebody typed is a count; an empty box is not (#1650).
+		product.CountedZero = form.StockQuantity != "" && product.StockQuantity == 0
 		created, err := h.ProductService.CreateProductAs(r.Context(), product, actor(r))
 		if err != nil {
 			var invalid services.ProductErrors

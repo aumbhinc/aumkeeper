@@ -163,11 +163,17 @@ func optMoneyText(v *float64) string {
 	return moneyText(*v)
 }
 
-func margin(price, cost float64) (int, bool) {
+// margin is the profit as a percent of the price, and markup the same profit
+// as a percent of the cost. Neither is known without both a price and a cost.
+func margin(price, cost float64) (int, bool) { return profitPercent(price, cost, price) }
+
+func markup(price, cost float64) (int, bool) { return profitPercent(price, cost, cost) }
+
+func profitPercent(price, cost, of float64) (int, bool) {
 	if price <= 0 || cost <= 0 {
 		return 0, false
 	}
-	return int(math.Round((price - cost) / price * 100)), true
+	return int(math.Round((price - cost) / of * 100)), true
 }
 
 func tierRows(ts []domain.PriceTier) []render.TierRow {
@@ -302,7 +308,12 @@ func (h *ProductsHandler) detail(w http.ResponseWriter, r *http.Request, id, sta
 			if o.PriceCents == 0 && !o.Published {
 				price = p.Price // not set yet: start from the register price
 			}
+			mode := o.Mode()
+			if !o.Published && mode == repository.SellShow {
+				mode = repository.SellOrder // nothing chosen yet
+			}
 			v.Online = &render.ProductOnlineView{
+				Mode:      mode,
 				Published: o.Published, Pickup: o.Pickup || (!o.Published && !o.Inquiry), Inquiry: o.Inquiry, Price: moneyText(price),
 				Slug: o.Slug, StoreEnabled: o.StoreEnabled, Active: p.Status == "active",
 			}
@@ -322,6 +333,11 @@ func (h *ProductsHandler) detail(w http.ResponseWriter, r *http.Request, id, sta
 					v.Online.Published = r.PostFormValue("published") == "1"
 					v.Online.AnyAge = r.PostFormValue("anyAge") == "1"
 					v.Online.Pickup, v.Online.Inquiry = r.PostFormValue("pickup") == "1", r.PostFormValue("inquiry") == "1"
+					if raw, sent := r.PostForm["mode"]; sent {
+						if chosen, known := (repository.OnlinePublishing{}).WithMode(strings.Join(raw, "")); known {
+							v.Online.Mode = chosen.Mode()
+						}
+					}
 				}
 			}
 		}
@@ -616,13 +632,21 @@ func (h *ProductsHandler) saveOnline(w http.ResponseWriter, r *http.Request, id 
 	p.Pickup = r.PostFormValue("pickup") == "1"
 	// A service takes quote requests instead of pickup orders (#1192 WP06).
 	p.Inquiry = r.PostFormValue("inquiry") == "1"
-	if p.Published && !p.Orderable() {
-		h.detail(w, r, id, http.StatusUnprocessableEntity, nil, "online", "Turn on pickup or quote requests to show this online.")
+	if raw, sent := r.PostForm["mode"]; sent {
+		// The boxes above are what pages opened before the choice send (#1499).
+		var known bool
+		if p, known = p.WithMode(strings.Join(raw, "")); !known {
+			h.detail(w, r, id, http.StatusUnprocessableEntity, nil, "online", "Choose how customers buy this.")
+			return
+		}
+	}
+	if p.Published && !p.Orderable() && !p.ShowOnly {
+		h.detail(w, r, id, http.StatusUnprocessableEntity, nil, "online", "Choose how customers buy this to show it online.")
 		return
 	}
 	// With quote requests only, no price means "price on request".
-	if p.Published && p.PriceCents == 0 && (p.Pickup || p.Delivery || p.Shipping) {
-		h.detail(w, r, id, http.StatusUnprocessableEntity, nil, "online", "Enter a price above zero to sell this online, or turn off pickup to take quote requests only.")
+	if p.Published && p.PriceCents == 0 && p.Mode() != repository.SellQuote {
+		h.detail(w, r, id, http.StatusUnprocessableEntity, nil, "online", "Enter a price above zero, or choose “Ask for a quote” to show “Price on request”.")
 		return
 	}
 	// Asked once, when the product first goes online (#1594).

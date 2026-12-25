@@ -1,0 +1,192 @@
+package domain
+
+import (
+	"errors"
+	"slices"
+	"strconv"
+	"strings"
+	"time"
+	"unicode"
+	"unicode/utf8"
+)
+
+// Bulk edits (#1708): one change to many existing records. This file has the
+// rules of a change; which records can be changed is in
+// repository.BulkKinds.
+
+const (
+	// BulkEditMax is how many records one bulk edit can change.
+	BulkEditMax = 10000
+	// BulkEditFor is how long a prepared change can still be applied.
+	BulkEditFor = 24 * time.Hour
+	// bulkTextMax fits bulk_edits.find_text and new_value.
+	bulkTextMax = 200
+)
+
+// What a bulk edit does to a field.
+const (
+	BulkSet     = "set"     // the same value for every record
+	BulkClear   = "clear"   // empty the field
+	BulkReplace = "replace" // replace some text inside the field
+)
+
+// How far a bulk edit has come.
+const (
+	BulkPrepared = "prepared" // checked by nobody yet; nothing has changed
+	BulkApplied  = "applied"
+	BulkUndone   = "undone"
+)
+
+// What happened to one record of a bulk edit.
+const (
+	BulkChangePrepared = "prepared"
+	BulkChangeApplied  = "applied"
+	BulkChangeLeft     = "left" // had changed, or was gone, when applying
+	BulkChangeUndone   = "undone"
+	BulkChangeUndoLeft = "undo_left" // had changed, or was gone, when undoing
+)
+
+// BulkInputError is a problem with what was typed or ticked, in words for
+// the page.
+type BulkInputError string
+
+func (e BulkInputError) Error() string { return string(e) }
+
+var (
+	ErrBulkExpired  = errors.New("this change was prepared too long ago")
+	ErrBulkNotReady = errors.New("this change can't be undone")
+)
+
+// BulkOption is one value of a field with fixed values.
+type BulkOption struct{ Value, Label string }
+
+// BulkField is one field that can be changed in bulk. With Options it takes
+// one of those, with Number a whole number up to Max, otherwise text of up
+// to Max characters.
+type BulkField struct {
+	Key, Label string
+	Options    []BulkOption
+	Number     bool
+	Max        int
+}
+
+// Text reports whether the field is free text, which can also be cleared
+// and searched.
+func (f BulkField) Text() bool { return len(f.Options) == 0 && !f.Number }
+
+// Shown is a stored value in words for the page.
+func (f BulkField) Shown(v string) string {
+	for _, o := range f.Options {
+		if o.Value == v {
+			return o.Label
+		}
+	}
+	return v
+}
+
+// BulkChange is what to do to the field of every chosen record.
+type BulkChange struct{ Action, Find, Value string }
+
+func tidyBulk(s string) string { return strings.Join(strings.Fields(s), " ") }
+
+// Check tidies the change and refuses one that can't be used on f.
+func (c BulkChange) Check(f BulkField) (BulkChange, error) {
+	for _, s := range []string{c.Find, c.Value} {
+		if !utf8.ValidString(s) || strings.ContainsFunc(s, func(r rune) bool { return unicode.IsControl(r) && !unicode.IsSpace(r) }) {
+			return c, BulkInputError("That text has characters that can't be saved. Type it again.")
+		}
+	}
+	switch c.Action {
+	case BulkSet:
+		c.Find, c.Value = "", tidyBulk(c.Value)
+		if c.Value == "" {
+			if f.Text() {
+				return c, BulkInputError("Enter the new value. To empty the field, choose Clear.")
+			}
+			return c, BulkInputError("Choose the new value.")
+		}
+		if len(f.Options) > 0 && !slices.ContainsFunc(f.Options, func(o BulkOption) bool { return o.Value == c.Value }) {
+			return c, BulkInputError("Choose one of the listed values.")
+		}
+		if f.Number {
+			n, err := strconv.Atoi(c.Value)
+			if err != nil || n < 0 || n > f.Max {
+				return c, BulkInputError("Enter a whole number from 0 to " + strconv.Itoa(f.Max) + ".")
+			}
+			c.Value = strconv.Itoa(n)
+		}
+	case BulkClear:
+		if !f.Text() {
+			return c, BulkInputError("This field always needs a value.")
+		}
+		c.Find, c.Value = "", ""
+	case BulkReplace:
+		if !f.Text() {
+			return c, BulkInputError("Find and replace works on text only.")
+		}
+		// Spaces at either end can be meant, so neither text is trimmed.
+		if strings.TrimSpace(c.Find) == "" {
+			return c, BulkInputError("Enter the text to find.")
+		}
+	default:
+		return c, BulkInputError("Choose what to do.")
+	}
+	limit := bulkTextMax
+	if f.Text() {
+		limit = min(limit, f.Max)
+	}
+	if utf8.RuneCountInString(c.Value) > limit || utf8.RuneCountInString(c.Find) > bulkTextMax {
+		return c, BulkInputError("Keep this under " + strconv.Itoa(limit) + " characters.")
+	}
+	return c, nil
+}
+
+// After returns what a checked change makes of a value. ok is false when the
+// result is too long for the field, and the record must be left as it is.
+func (c BulkChange) After(f BulkField, before string) (after string, ok bool) {
+	switch c.Action {
+	case BulkSet, BulkClear:
+		return c.Value, true
+	}
+	if !strings.Contains(before, c.Find) {
+		return before, true // untouched, stray spaces included
+	}
+	after = tidyBulk(strings.ReplaceAll(before, c.Find, c.Value))
+	return after, utf8.RuneCountInString(after) <= f.Max
+}
+
+// BulkEdit is one bulk edit on file, with its counts.
+type BulkEdit struct {
+	ID                  int64
+	Kind, Field         string
+	Change              BulkChange
+	Status              string
+	Selected            int // records chosen
+	Planned             int // records whose value would change
+	TooLong             int // left out: the new text doesn't fit
+	Applied, Left       int
+	Undone, UndoLeft    int
+	By, UndoneBy        string
+	CreatedAt           time.Time
+	AppliedAt, UndoneAt *time.Time
+}
+
+// Same is how many chosen records already had the value.
+func (e BulkEdit) Same() int { return max(0, e.Selected-e.Planned-e.TooLong) }
+
+// Expired reports whether it is too late to apply a prepared change.
+func (e BulkEdit) Expired(now time.Time) bool {
+	return e.Status == BulkPrepared && now.Sub(e.CreatedAt) > BulkEditFor
+}
+
+// BulkEditLine is one record of a bulk edit. Name is "" once it is deleted.
+type BulkEditLine struct {
+	RecordID                   int64
+	Name, Before, After, State string
+}
+
+// BulkRecord is one record that can be chosen, with the field's value now.
+type BulkRecord struct {
+	ID          int64
+	Name, Value string
+}

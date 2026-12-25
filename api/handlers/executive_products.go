@@ -120,7 +120,7 @@ func (h *ExecutiveHandler) Products(w http.ResponseWriter, r *http.Request) {
 			w.Header().Set("Content-Type", "text/csv; charset=utf-8")
 			w.Header().Set("Cache-Control", "no-store")
 			w.Header().Set("Content-Disposition", fmt.Sprintf(`attachment; filename="products-%s-to-%s.csv"`, view.From, view.To))
-			if err := writeProductReport(csv.NewWriter(w), report); err != nil {
+			if err := writeProductReport(csv.NewWriter(w), report, businessCurrency(r).Code); err != nil {
 				log.Println("❌ Products report write error:", err)
 			}
 		}
@@ -136,6 +136,7 @@ func (h *ExecutiveHandler) Products(w http.ResponseWriter, r *http.Request) {
 			view.Rows = append(view.Rows, productReportRow(p))
 		}
 		view.Count, view.Page, view.Pages = len(report.Rows), page, pages
+		view.Products, view.MissingUnlisted = report.Products(), report.MissingCostUnlisted
 		if page > 1 {
 			view.PrevURL = link(order, channel, page-1)
 		}
@@ -175,18 +176,20 @@ func productReportRow(p domain.ProductReportRow) render.ProductReportRow {
 
 // writeProductReport writes one row per product in the order given, then the
 // totals. Cost, profit and margin are left empty when the cost isn't known.
-func writeProductReport(cw *csv.Writer, report domain.ProductReport) error {
+// The last column names the currency of the row's amounts. There is no
+// byte-order mark, as in the other CSV downloads.
+func writeProductReport(cw *csv.Writer, report domain.ProductReport, code string) error {
 	row := func(name, sku string, p domain.ProductReportRow) []string {
 		cost, profit, margin, note := "", "", "", "cost missing"
 		if v, ok := p.Profit(); ok {
 			cost, profit, note = csvMoney(p.CostCents), csvMoney(v), ""
 		}
 		if m, ok := p.Margin(); ok {
-			margin = strconv.Itoa(m)
+			margin = m
 		}
-		return []string{name, sku, strconv.Itoa(p.Units), csvMoney(p.SalesCents), cost, profit, margin, note}
+		return []string{name, sku, strconv.Itoa(p.Units), csvMoney(p.SalesCents), cost, profit, margin, note, code}
 	}
-	cw.Write([]string{"Product", "SKU", "Units sold", "Sales", "Cost", "Gross profit", "Margin (%)", "Note"})
+	cw.Write([]string{"Product", "SKU", "Units sold", "Sales", "Cost", "Gross profit", "Margin (%)", "Note", "Currency"})
 	for _, p := range report.Rows {
 		cw.Write(row(csvSafe(productReportRow(p).Name), csvSafe(p.SKU), p))
 	}

@@ -216,7 +216,12 @@ func (r *productRepository) create(ctx context.Context, p domain.Product, by dom
 	if _, err := moveStock(ctx, tx, p.WorkspaceID, p.ID, p.StockQuantity, domain.StockOpening, "", 0, by); err != nil {
 		return domain.Product{}, err
 	}
-	p.NotCounted = p.StockQuantity == 0
+	p.NotCounted = p.StockQuantity == 0 && !p.CountedZero
+	if p.StockQuantity == 0 && p.CountedZero {
+		if err := countZero(ctx, tx, p.WorkspaceID, p.ID, "Added with 0 in stock", by); err != nil {
+			return domain.Product{}, err
+		}
+	}
 	if err := logEvents(ctx, tx, p.WorkspaceID, p.ID, by, "Added the product"); err != nil {
 		return domain.Product{}, err
 	}
