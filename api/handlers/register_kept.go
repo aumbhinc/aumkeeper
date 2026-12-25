@@ -472,7 +472,7 @@ func (h *RegisterReportHandler) keptReport(w http.ResponseWriter, r *http.Reques
 	}
 	k.Facts = append(k.Facts, "Products, costs and expenses are compared as they are in AumKeeper today.")
 	if unfinished := !i.At.IsZero() && !config.BusinessDate(i.At, config.BusinessLocation(r.Context(), h.Location)).After(i.Through); unfinished {
-		k.Facts = append(k.Facts, registerDate(i.Through)+" wasn't over when it was kept, so later sales that day are not in it.")
+		k.Facts = append(k.Facts, registerDate(i.Through)+" wasn't over when it was kept, so any later sales that day are not in it.")
 	}
 	switch {
 	case len(counted) == 0:
@@ -662,7 +662,7 @@ func (t registerWords) summaryWarnings(res *render.RegisterResult, a posreport.R
 			res.Warnings = append(res.Warnings, fmt.Sprintf("%sYour report has no sales for %s. If you were open then, export those days again.", name, registerDays(reg.Quiet)))
 		}
 		if len(unfinished[k]) > 0 {
-			res.Warnings = append(res.Warnings, fmt.Sprintf("%sYour report for %s was kept before the day was over, so later sales are not in it. Export that day again and keep the new report.", name, registerDays(unfinished[k])))
+			res.Warnings = append(res.Warnings, fmt.Sprintf("%sYour report for %s was kept before the day was over. If you sold anything after that, export that day again and keep the new report.", name, registerDays(unfinished[k])))
 		}
 	}
 	for _, p := range sales.Partial {

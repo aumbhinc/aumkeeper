@@ -550,7 +550,9 @@ func TestKeptReportDaysWithoutSales(t *testing.T) {
 		d AS (UPDATE pos_import_days SET day = day - 1 WHERE import_id = (SELECT id FROM i)) UPDATE pos_import_facts SET day = day - 1 WHERE import_id = (SELECT id FROM i)`, acct.Workspace.ID, day(0)); err != nil {
 		t.Fatal(err)
 	}
-	has("the summary a day later", b.page("/register-report/summary"), "$52.00", "Your report for "+said(1)+" was kept before the day was over")
+	has("the summary a day later", b.page("/register-report/summary"), "$52.00",
+		// Many shops export after closing. Then nothing is missing, and the same report can't be kept again.
+		"Your report for "+said(1)+" was kept before the day was over. If you sold anything after that, export that day again")
 }
 
 // The largest file, through the whole app.
