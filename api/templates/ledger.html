@@ -155,7 +155,7 @@
       <button class="sheet-close" type="button" aria-label="Close">{{ icon "close" }}</button>
       <div class="sheet-scroll">
         <h2 id="sheet-title">New entry</h2>
-        <p class="hint">Record income or an expense that didn't come from an invoice or pay run.</p>
+        <p class="hint">Record income or an expense that didn't come from an invoice or pay run. <a href="/ledger/import">Add several at once</a>.</p>
         {{ with index $errs "form" }}<div class="form-error" role="alert">{{ . }}</div>{{ end }}
         <form method="POST" action="/ledger" novalidate>
           <input type="hidden" name="requestKey" value="{{ $v.Form.RequestKey }}">
