@@ -15,6 +15,7 @@ import (
 	"aumkeeper/internal/repository"
 	"aumkeeper/internal/routines"
 
+	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
 )
 
@@ -57,11 +58,19 @@ func (s *RoutineService) ConfirmEstimates(ctx context.Context, acct domain.Accou
 	if seen != setup.EstimatePrint() {
 		return changed
 	}
-	ok, err := s.repo.ConfirmEstimates(ctx, acct.Workspace.ID, setup.Estimated)
+	ok, err := s.repo.ConfirmEstimates(ctx, acct.Workspace.ID, setup.Estimated, acct.User.Email)
 	if err == nil && !ok {
 		return changed
 	}
 	return err
+}
+
+// OnTx returns the service working inside tx: what it reads and saves is
+// part of that transaction and is kept only if the caller commits it.
+func (s *RoutineService) OnTx(tx pgx.Tx) *RoutineService {
+	c := *s
+	c.repo = s.repo.OnTx(tx)
+	return &c
 }
 
 // SupportRoutines is what AumKeeper staff may do with a store's routines
@@ -69,7 +78,7 @@ func (s *RoutineService) ConfirmEstimates(ctx context.Context, acct domain.Accou
 // who works at night, enter its times, and prepare a set. All of it is a
 // draft or an estimate. There is no way from here to turn a routine on, to
 // change or remove one, or to confirm anything for the owner, and nothing
-// is touched once the business has turned routines on.
+// is saved while the business has a routine that is on or paused.
 type SupportRoutines struct {
 	Pool     *pgxpool.Pool
 	Routines *RoutineService
@@ -86,7 +95,7 @@ func (s SupportRoutines) account(ctx context.Context, w repository.SupportWorksp
 type SupportRoutinesPage struct {
 	Workspace repository.SupportWorkspace
 	Setup     Setup
-	// Started means routines run here, so staff can change nothing.
+	// Started means a routine is on or paused here, so staff can change nothing.
 	Started bool
 }
 
@@ -107,50 +116,92 @@ func (s SupportRoutines) Page(ctx context.Context, ws int) (SupportRoutinesPage,
 	return out, err
 }
 
-// refused reports whether err is about what was typed, so nothing was saved.
-func refused(err error) bool {
-	var re RoutineError
-	return errors.As(err, &re) || errors.Is(err, routines.ErrNoPackage) || errors.Is(err, ErrInvalidInput) || errors.Is(err, ErrForbidden)
+// storeWords and timesWords put answers in the record as people read them.
+func storeWords(site routines.Site) map[string]any {
+	place, night := "", site.Night()
+	if n := len(site.Jurisdictions); n > 0 {
+		place = site.Jurisdictions[n-1]
+	}
+	has := slices.DeleteFunc(slices.Clone(site.Has), func(f string) bool { return f == night })
+	slices.Sort(has)
+	return map[string]any{"place": place, "night": night, "has": strings.Join(has, " ")}
+}
+
+func timesWords(set routines.Settings) map[string]any {
+	clock := func(m int) string { return fmt.Sprintf("%02d:%02d", m/60, m%60) }
+	var shifts []string
+	for _, m := range set.ShiftStarts {
+		shifts = append(shifts, clock(m))
+	}
+	kitchen := ""
+	if k := set.Kitchen; k != nil {
+		kitchen = clock(k.From) + "-" + clock(k.To)
+	}
+	return map[string]any{"shifts": strings.Join(shifts, " "), "kitchen": kitchen}
 }
 
 // SaveStore keeps where the store is, what it has and who works at night,
-// as an estimate for the owner to confirm.
+// as an estimate for the owner to confirm. The record keeps the answers
+// that were there before, so they can be put back.
 func (s SupportRoutines) SaveStore(ctx context.Context, admin string, ws int, place, night string, has []string) error {
-	return repository.WithSupportRoutines(ctx, s.Pool, admin, ws, "routines_store_estimated", true, func(w repository.SupportWorkspace) (map[string]any, bool, error) {
+	return repository.WithSupportRoutines(ctx, s.Pool, admin, ws, "routines_store_estimated", true, func(tx pgx.Tx, w repository.SupportWorkspace) (map[string]any, error) {
 		ctx, acct := s.account(ctx, w)
-		err := s.Routines.SaveSite(ctx, acct, place, night, has)
-		// Record what was kept: SaveSite drops what the library doesn't know.
-		var kept []string
-		for _, f := range has {
-			if _, ok := routines.Features[f]; ok && !slices.Contains(kept, f) {
-				kept = append(kept, f)
-			}
+		svc := s.Routines.OnTx(tx)
+		was, err := svc.repo.Site(ctx, ws)
+		if err != nil {
+			return nil, err
 		}
-		slices.Sort(kept)
-		return map[string]any{"place": place, "night": night, "has": strings.Join(kept, " ")}, false, err
+		if err := svc.SaveSite(ctx, acct, place, night, has); err != nil {
+			return nil, err
+		}
+		now, err := svc.repo.Site(ctx, ws)
+		detail := storeWords(now)
+		detail["was"] = storeWords(was)
+		return detail, err
 	})
 }
 
 // SaveTimes keeps the shift start times and kitchen hours, as an estimate
 // for the owner to confirm. Staff never confirm that a cook stays.
 func (s SupportRoutines) SaveTimes(ctx context.Context, admin string, ws int, shifts, open, close string) error {
-	return repository.WithSupportRoutines(ctx, s.Pool, admin, ws, "routines_times_estimated", true, func(w repository.SupportWorkspace) (map[string]any, bool, error) {
+	return repository.WithSupportRoutines(ctx, s.Pool, admin, ws, "routines_times_estimated", true, func(tx pgx.Tx, w repository.SupportWorkspace) (map[string]any, error) {
 		ctx, acct := s.account(ctx, w)
-		err := s.Routines.SaveSettings(ctx, acct, shifts, open, close, false)
-		return map[string]any{"shifts": tidy(shifts), "kitchen": tidy(open) + "-" + tidy(close)}, false, err
+		svc := s.Routines.OnTx(tx)
+		was, err := svc.repo.Settings(ctx, ws)
+		if err != nil {
+			return nil, err
+		}
+		if err := svc.SaveSettings(ctx, acct, shifts, open, close, false); err != nil {
+			return nil, err
+		}
+		now, err := svc.repo.Settings(ctx, ws)
+		detail := timesWords(now)
+		detail["was"] = timesWords(was)
+		return detail, err
 	})
 }
 
-// Prepare stages a library set as drafts and says how many were new.
+// Prepare stages a library set as drafts and says how many were new. It is
+// several saves, kept together or not at all.
 func (s SupportRoutines) Prepare(ctx context.Context, admin string, ws int, key string) (int, error) {
 	added := 0
-	err := repository.WithSupportRoutines(ctx, s.Pool, admin, ws, "routines_prepared", false, func(w repository.SupportWorkspace) (map[string]any, bool, error) {
+	err := repository.WithSupportRoutines(ctx, s.Pool, admin, ws, "routines_prepared", false, func(tx pgx.Tx, w repository.SupportWorkspace) (map[string]any, error) {
 		ctx, acct := s.account(ctx, w)
-		n, err := s.Routines.StagePackage(ctx, acct, key)
+		svc := s.Routines.OnTx(tx)
+		before, err := svc.repo.List(ctx, ws)
+		if err != nil {
+			return nil, err
+		}
+		n, err := svc.StagePackage(ctx, acct, key)
+		if err != nil {
+			return nil, err
+		}
+		after, err := svc.repo.List(ctx, ws)
 		added = n
-		// Preparing is several saves. One that fails on our side may leave
-		// some drafts behind, and the record says so.
-		return map[string]any{"set": key, "added": n}, err != nil && !refused(err), err
+		return map[string]any{"set": key, "added": n, "drafts_before": len(before), "drafts_after": len(after)}, err
 	})
+	if err != nil {
+		added = 0
+	}
 	return added, err
 }

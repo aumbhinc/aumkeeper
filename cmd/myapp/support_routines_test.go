@@ -1,6 +1,7 @@
 package main
 
 import (
+	"context"
 	"errors"
 	"fmt"
 	"math"
@@ -226,6 +227,18 @@ func TestSupportRoutinesAreEstimatesTheOwnerConfirms(t *testing.T) {
 	if strings.Contains(d.get(d.owner, "/routines"), "Check what AumKeeper filled in for you") {
 		t.Error("the estimate notice stays after the owner confirmed")
 	}
+	// Who confirmed, and whose estimate it was, stays on record, and the
+	// record of a change keeps what was there before it.
+	if n := d.count(`SELECT count(*) FROM prospect_audit WHERE workspace_id = $1 AND action = 'routines_estimates_confirmed' AND admin_email = $2 AND detail->>'estimated_by' = $3`,
+		ws, d.owner.User.Email, supportStaff); n != 1 {
+		t.Errorf("the owner's confirmation is recorded %d times, want 1", n)
+	}
+	if page := d.get(d.owner, "/support-access"); !strings.Contains(page, "routines_estimates_confirmed") {
+		t.Error("the owner's support page does not show their confirmation")
+	}
+	if n := d.count(`SELECT count(*) FROM prospect_audit WHERE workspace_id = $1 AND action = 'routines_times_estimated' AND detail->>'kitchen' = '06:00-18:00' AND detail->'was'->>'kitchen' = '05:00-17:00'`, ws); n != 1 {
+		t.Errorf("the record of the changed times does not keep the old ones (%d)", n)
+	}
 
 	// Staff touch them again: the owner is asked again.
 	if rec := d.send(d.staff, d.path, d.store(routines.NightOne)); rec.Code != http.StatusSeeOther || !d.estimated() {
@@ -256,7 +269,7 @@ func TestSupportRoutinesAreEstimatesTheOwnerConfirms(t *testing.T) {
 		d.count(`SELECT kitchen_to FROM routine_settings WHERE workspace_id = $1`, ws) != 17*60 {
 		t.Fatal("staff changed a business whose routines run")
 	}
-	if page := d.get(d.staff, d.path); !strings.Contains(page, "Routines are running at this business") || strings.Contains(page, `name="do"`) {
+	if page := d.get(d.staff, d.path); !strings.Contains(page, "This business has routines that are on or paused") || strings.Contains(page, `name="do"`) {
 		t.Error("the staff page must say routines run and offer no form")
 	}
 
@@ -321,5 +334,128 @@ func TestSupportRoutinesRevokeWinsAndUnclaimed(t *testing.T) {
 	}
 	if at, err := d.repo.Estimated(d.ctx, theirs); err != nil || at.IsZero() {
 		t.Errorf("the future owner would not be asked to confirm: %v %v", at, err)
+	}
+}
+
+// A staff save that is cut off keeps nothing: an answer can never be in the
+// business without its estimate mark and its record. Here the record cannot
+// be written, and the person closes the page while the save waits.
+func TestSupportRoutinesCutOffSaveKeepsNothing(t *testing.T) {
+	d := newHelpdesk(t, "e2e_support_routines_cut")
+	ws := d.owner.Workspace.ID
+	d.grant("routines")
+	saved := func() int {
+		return d.count(`SELECT count(*) FROM routine_settings WHERE workspace_id = $1 AND (features <> '{}' OR shift_starts <> '{}' OR package <> '')`, ws) +
+			d.count(`SELECT count(*) FROM routines WHERE workspace_id = $1`, ws)
+	}
+	cut := func(form url.Values) {
+		t.Helper()
+		tx, err := d.pool.Begin(d.ctx)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer tx.Rollback(d.ctx)
+		if _, err := tx.Exec(d.ctx, `LOCK TABLE prospect_audit IN ACCESS EXCLUSIVE MODE`); err != nil {
+			t.Fatal(err)
+		}
+		ctx, hangUp := context.WithCancel(d.ctx)
+		defer hangUp()
+		done := make(chan int, 1)
+		go func() {
+			req := httptest.NewRequest(http.MethodPost, d.path, strings.NewReader(form.Encode())).WithContext(ctx)
+			req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
+			req.Header.Set("Sec-Fetch-Site", "same-origin")
+			done <- d.serve(d.staff, req).Code
+		}()
+		select {
+		case code := <-done:
+			t.Fatalf("%s finished without its record: %d", form.Get("do"), code)
+		case <-time.After(400 * time.Millisecond): // the answers are written, the record waits
+		}
+		hangUp()
+		select {
+		case code := <-done:
+			if code < 500 {
+				t.Errorf("%s cut off: %d, want a failure", form.Get("do"), code)
+			}
+		case <-time.After(10 * time.Second):
+			t.Fatalf("%s never came back after the hang-up", form.Get("do"))
+		}
+	}
+	for _, f := range []url.Values{d.store(routines.NightOne), d.times("06:00", "17:00")} {
+		cut(f)
+		if saved() != 0 || d.estimated() || d.count(`SELECT count(*) FROM prospect_audit WHERE workspace_id = $1 AND action LIKE 'routines%'`, ws) != 0 {
+			t.Fatalf("a %s save that was cut off left something behind", f.Get("do"))
+		}
+	}
+	// The same saves, not cut off, then a set that is.
+	for _, f := range []url.Values{d.store(routines.NightOne), d.times("06:00", "17:00")} {
+		if rec := d.send(d.staff, d.path, f); rec.Code != http.StatusSeeOther {
+			t.Fatalf("staff %s: %d %s", f.Get("do"), rec.Code, rec.Body)
+		}
+	}
+	cut(url.Values{"do": {"prepare"}, "package": {"gas-station-kitchen-24h"}})
+	if n := d.count(`SELECT count(*) FROM routines WHERE workspace_id = $1`, ws); n != 0 {
+		t.Fatalf("a set that was cut off left %d drafts", n)
+	}
+	if !d.estimated() {
+		t.Fatal("the answers that were saved lost their estimate mark")
+	}
+}
+
+// The owner's "Turn them on" waits for a staff save in progress and then
+// sees its estimate, instead of turning routines on beside it.
+func TestRoutineApprovalWaitsForSupportSave(t *testing.T) {
+	d := newHelpdesk(t, "e2e_support_routines_approve")
+	ws := d.owner.Workspace.ID
+	// The owner sets the store up alone and has the approval page open.
+	d.post(d.owner, "/routines/settings", url.Values{"shifts": {"06:00, 14:00, 22:00"}, "open": {"10:00"}, "close": {"21:00"}})
+	d.site()
+	d.post(d.owner, "/routines/stage", url.Values{"package": {"gas-station-kitchen-24h"}})
+	shown := d.reviewed()
+	if shown.Get("seen") == "" {
+		t.Fatal("no drafts to approve")
+	}
+	upTo := d.count(`SELECT max(id) FROM routines WHERE workspace_id = $1`, ws)
+
+	// What a staff save does: hold the business, then mark its estimate.
+	tx, err := d.pool.Begin(d.ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer tx.Rollback(d.ctx)
+	if _, err := tx.Exec(d.ctx, `SELECT 1 FROM workspaces WHERE id = $1 FOR UPDATE`, ws); err != nil {
+		t.Fatal(err)
+	}
+	type result struct {
+		n   int
+		err error
+	}
+	done := make(chan result, 1)
+	go func() {
+		n, err := d.repo.Approve(d.ctx, ws, d.owner.User.ID, upTo, shown.Get("seen"), d.now)
+		done <- result{n, err}
+	}()
+	select {
+	case r := <-done:
+		t.Fatalf("approval did not wait for the staff save: %d %v", r.n, r.err)
+	case <-time.After(400 * time.Millisecond):
+	}
+	if _, err := tx.Exec(d.ctx, `UPDATE routine_settings SET estimated_at = now(), estimated_by = $2 WHERE workspace_id = $1`, ws, supportStaff); err != nil {
+		t.Fatal(err)
+	}
+	if err := tx.Commit(d.ctx); err != nil {
+		t.Fatal(err)
+	}
+	select {
+	case r := <-done:
+		if !errors.Is(r.err, repository.ErrEstimatesUnconfirmed) || r.n != 0 {
+			t.Fatalf("approval after the staff save: %d %v, want the estimates refusal", r.n, r.err)
+		}
+	case <-time.After(10 * time.Second):
+		t.Fatal("approval never finished")
+	}
+	if n := d.count(`SELECT count(*) FROM routines WHERE workspace_id = $1 AND status <> 'draft'`, ws); n != 0 {
+		t.Fatalf("%d routines were turned on over an unconfirmed estimate", n)
 	}
 }

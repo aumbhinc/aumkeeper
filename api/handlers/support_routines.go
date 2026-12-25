@@ -24,8 +24,10 @@ import (
 // includes routines; everything else is 404. Staff enter the answers about
 // the store and its times as estimates and prepare a set as drafts. The
 // page has no way to turn a routine on, to change or remove one, or to
-// confirm anything for the owner, and it saves nothing once the business
-// has turned routines on. The grant is checked again on every save.
+// confirm anything for the owner, and it saves nothing while the business
+// has a routine that is on or paused. Each save is one transaction: the
+// grant is read again, and the answers, their estimate mark and the record
+// are kept together or not at all.
 //
 //	GET  /admin/prospects/{id}/routines   answers, times, sets, and what the owner still has to do
 //	POST /admin/prospects/{id}/routines   do=store, do=times or do=prepare
@@ -88,7 +90,7 @@ func supportRoutinesError(w http.ResponseWriter, r *http.Request, err error) {
 	case errors.Is(err, repository.ErrNotProspect):
 		http.NotFound(w, r)
 	case errors.Is(err, repository.ErrRoutinesStarted):
-		http.Error(w, "Routines are running at this business, so its owner and admins change them now. Nothing was saved.", http.StatusConflict)
+		http.Error(w, "This business has routines that are on or paused, so its owner and admins change them now. Nothing was saved.", http.StatusConflict)
 	case problem != "":
 		http.Error(w, problem, http.StatusBadRequest)
 	default:
@@ -226,7 +228,7 @@ var supportRoutinesTmpl = mustProspectTemplate(`<p class="note"><a href="/admin/
 <h1>Routines for {{.Name}}</h1>
 {{if .Msg}}<p role="status">{{.Msg}}</p>{{end}}
 <p>Everything you save here is an estimate or a draft. Nothing runs until the owner has confirmed the answers and turned the routines on. You cannot turn a routine on, change or remove one, or confirm anything for the owner.</p>
-{{if .Started}}<p role="status"><strong>Routines are running at this business.</strong> Its owner and admins change them now, so nothing can be saved here.</p>
+{{if .Started}}<p role="status"><strong>This business has routines that are on or paused.</strong> Its owner and admins change them now, so nothing can be saved here.</p>
 {{else}}<h2>Where things stand</h2>
 <ul><li>{{.Drafts}} routines are waiting for the owner.</li>
 {{if .Estimated}}<li>The owner has not confirmed the answers below (last entered {{.Estimated}} UTC).</li>{{end}}

@@ -163,7 +163,7 @@ func ActiveDelegation(ctx context.Context, pool *pgxpool.Pool, ws int, now time.
 // DelegatedActions lists what staff did under delegation, newest first.
 func DelegatedActions(ctx context.Context, pool *pgxpool.Pool, ws, limit int) ([]DelegatedAction, error) {
 	rows, err := pool.Query(ctx, `SELECT recorded_at, admin_email, action, detail::text FROM prospect_audit
-		WHERE workspace_id=$1 AND (detail->>'delegated'='true' OR action IN ('delegation_granted','delegation_revoked'))
+		WHERE workspace_id=$1 AND (detail->>'delegated'='true' OR action IN ('delegation_granted','delegation_revoked','routines_estimates_confirmed'))
 		ORDER BY id DESC LIMIT $2`, ws, limit)
 	if err != nil {
 		return nil, err
