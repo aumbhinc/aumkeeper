@@ -108,6 +108,8 @@ type RenderData struct {
 	BusinessPlan *BusinessPlanView
 	// StaffBulk is the page that adds many staff at once (/staffs/import).
 	StaffBulk StaffBulkView
+	// BulkEdit changes many existing records at once (/bulk-edit/{kind}).
+	BulkEdit BulkEditView
 	// ImportProducts is the spreadsheet product import (/products/import).
 	ImportProducts ImportProductsView
 	// ImportFile is one uploaded product file (/products/import/{id}).

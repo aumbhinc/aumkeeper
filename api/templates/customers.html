@@ -216,7 +216,7 @@ a.fact span{color:var(--action)}
   <div class="head">
     <div>
       <h1 id="title">Customers</h1>
-      {{ if $v.Rows }}<div class="subtitle">{{ len $v.Rows }} {{ if eq (len $v.Rows) 1 }}customer{{ else }}customers{{ end }}{{ if $v.Inactive }} · {{ $v.Inactive }} inactive{{ end }}{{ if and $.Account.CanManageCash (gt (len $v.Rows) 1) }} · <a class="dup-link" href="/customers/duplicates">Find duplicates</a>{{ end }}</div>{{ end }}
+      {{ if $v.Rows }}<div class="subtitle">{{ len $v.Rows }} {{ if eq (len $v.Rows) 1 }}customer{{ else }}customers{{ end }}{{ if $v.Inactive }} · {{ $v.Inactive }} inactive{{ end }}{{ if and $.Account.CanManageCash (gt (len $v.Rows) 1) }} · <a class="dup-link" href="/customers/duplicates">Find duplicates</a> · <a class="dup-link" href="/bulk-edit/customers">Change several</a>{{ end }}</div>{{ end }}
     </div>
     <div class="head-actions">
       <a class="btn primary" href="/addcustomer">Add customer</a>

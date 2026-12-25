@@ -210,6 +210,7 @@ details.pu-card summary{cursor:pointer;font-weight:600;min-height:44px;display:f
   <section class="pu-card" aria-labelledby="pu-suppliers">
     <h2 id="pu-suppliers">Suppliers</h2>
     {{ if $v.Suppliers }}
+    <p class="pu-sub"><a href="/bulk-edit/suppliers">Change several suppliers at once</a></p>
     <ul class="pu-list">
       {{ range $v.Suppliers }}
       <li><div class="pu-name">{{ .Name }}<small>{{ with .Terms }}{{ . }} · {{ end }}on order {{ .OnOrder }} · not billed yet {{ .Unbilled }}</small></div>
