@@ -46,6 +46,7 @@ Roles: **Owner**, **Admin** and **Member** of business A; **PIN**, a staff membe
 | `/register-report`, `/register-report/sample.csv` (reads another register's report, saves nothing unless the owner keeps it, #1677) | 200 | 200 | 403 | → My day | own costs and expenses only |
 | `/register-report/summary`, `/register-report/kept` (kept register reports, #1677) | 200 | 200 | 403 | → My day | own reports only; `/register-report/kept/{id}` is 404 (`TestKeepRegisterReport`) |
 | `/executive/export.csv` | 200 | 200 | 403 | → My day | — |
+| `/products/import`, `/products/import/{id}` (product files and what each did, #627) | 200 | 200 | 403 | → My day | own files only; another business's is 404 (`TestRecordRoutesStayInTheirBusiness`) |
 | `/products/catalog.pdf` (no costs) | 200 | 200 | 200 | → My day | — |
 | `/team`, `/billing`, `/invoices` | 200 | 200 | 200 | → My day | own records only |
 | `/invoices/{id}.pdf`, `/orders/{id}/receipt` | 200 | 200 | 200 | → My day | 404 |

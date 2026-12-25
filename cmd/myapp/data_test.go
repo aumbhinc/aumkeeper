@@ -105,6 +105,13 @@ func TestExportAndDeleteBusiness(t *testing.T) {
 			po AS (INSERT INTO purchase_orders (workspace_id, supplier_id, number, note, request_key) SELECT $1, id, 1, $3, $4 FROM s RETURNING id)
 			INSERT INTO purchase_order_lines (workspace_id, po_id, product_id, ordered_units, unit_cost_cents) SELECT $1, id, $5, 12, 345 FROM po`,
 			ws, "Supply house "+tag, "Weekly order "+tag, "secret-request-key-"+tag, p.ID)
+		// What was brought in from files (#627, #1677).
+		exec(`WITH i AS (INSERT INTO product_imports (workspace_id, file_name, status) VALUES ($1, $2, 'done') RETURNING id)
+			INSERT INTO product_import_rows (workspace_id, import_id, position, line, outcome) SELECT $1, id, 1, 2, 'created' FROM i`, ws, "Products "+tag+".csv")
+		exec(`WITH i AS (INSERT INTO pos_imports (workspace_id, register, kind, file_name, first_day, last_day, by_day, sales_hash, fingerprint, row_count, skipped_count, net_cents, tax_cents, includes_tax, unsure, before_discounts, tax_unclear, cautions, created_email)
+				VALUES ($1, 'Main', 'items', $2, '2026-12-01', '2026-12-01', true, repeat('a', 64), repeat('b', 64), 1, 0, 900, 0, false, false, false, true, ARRAY['Tax is unclear.'], '') RETURNING id),
+			f AS (INSERT INTO pos_import_facts (workspace_id, import_id, position, day, code, name, category, row_count, quantity_milli, net_cents, tax_cents) SELECT $1, id, 1, '2026-12-01', '', 'Mug', '', 1, 1000, 900, 0 FROM i)
+			INSERT INTO pos_import_days (workspace_id, register_key, day, import_id) SELECT $1, 'main', '2026-12-01', id FROM i`, ws, "Register "+tag+".csv")
 		// A receipt and a bill hang off the order; together they used to block
 		// the delete below (#1275).
 		exec(`INSERT INTO stock_receipts (workspace_id, product_id, packs, units, cost_before, cost_after, stock_before, request_key, po_line_id)
@@ -305,12 +312,14 @@ func TestExportAndDeleteBusiness(t *testing.T) {
 	for _, table := range []string{"customers", "products", "orders", "invoices", "invoice_payments", "staff", "tasks",
 		"service_inquiries", "ledger_entries", "suppliers", "purchase_orders", "purchase_order_lines",
 		"purchase_order_bills", "stock_receipts",
+		"product_imports", "product_import_rows", "pos_imports", "pos_import_facts", "pos_import_days",
 		"accounting_journals", "accounting_lines", "accounting_accounts", "subscriptions", "workspace_members"} {
 		if n := count(`SELECT count(*) FROM `+table+` WHERE workspace_id = $1`, ws); n != 0 {
 			t.Errorf("%s: %d rows left", table, n)
 		}
 	}
-	for _, table := range []string{"service_inquiries", "purchase_orders", "purchase_order_lines", "purchase_order_bills", "stock_receipts"} {
+	for _, table := range []string{"service_inquiries", "purchase_orders", "purchase_order_lines", "purchase_order_bills", "stock_receipts",
+		"product_imports", "product_import_rows", "pos_imports", "pos_import_facts", "pos_import_days"} {
 		if n := count(`SELECT count(*) FROM `+table+` WHERE workspace_id = $1`, other.Workspace.ID); n != 1 {
 			t.Errorf("%s: the other business has %d rows, want 1", table, n)
 		}

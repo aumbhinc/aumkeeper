@@ -99,6 +99,11 @@ func TestRecordRoutesStayInTheirBusiness(t *testing.T) {
 	resource := add(`INSERT INTO plan_resources (workspace_id, plan_id, kind, title, image) VALUES ($1, $2, 'photo', 'Routed photo', 'x')`, ws, plan)
 	target := add(`INSERT INTO workspace_targets (workspace_id, measure, target_cents, period_start, period_end, created_by) VALUES ($1, 'sales', 100000, CURRENT_DATE, CURRENT_DATE + 20, $2)`, ws, owner.User.ID)
 	device := add(`INSERT INTO store_devices (workspace_id, token_hash, name) VALUES ($1, 'routes', 'Routed till')`, ws)
+	importFile := add(`INSERT INTO product_imports (workspace_id, file_name, status) VALUES ($1, 'Routed products.csv', 'done')`, ws)
+	register := add(`INSERT INTO pos_imports (workspace_id, register, kind, file_name, first_day, last_day, by_day, sales_hash, fingerprint, row_count, skipped_count, net_cents, tax_cents, includes_tax, unsure, before_discounts, tax_unclear, created_email)
+		VALUES ($1, 'Routed register', 'items', 'week.csv', CURRENT_DATE - 1, CURRENT_DATE - 1, true, repeat('a', 64), repeat('b', 64), 1, 0, 9000, 0, false, false, false, false, 'owner@routes.test')`, ws)
+	run(`INSERT INTO pos_import_facts (workspace_id, import_id, position, day, code, name, category, row_count, quantity_milli, net_cents, tax_cents) VALUES ($1, $2, 1, CURRENT_DATE - 1, 'RT1', 'Routed Rice', '', 1, 1000, 9000, 0)`, ws, register)
+	run(`INSERT INTO pos_import_days (workspace_id, register_key, day, import_id) VALUES ($1, 'routed register', CURRENT_DATE - 1, $2)`, ws, register)
 	invite := add(`INSERT INTO invitations (workspace_id, email, role, token_hash, expires_at) VALUES ($1, 'new@routes.test', 'member', 'routes', NOW() + INTERVAL '1 day')`, ws)
 
 	app := secureHandler(buildRoutesWithMailer(render.NewRenderer(loadTemplates(t), false), pool, &captureMailer{}), false)
@@ -181,6 +186,8 @@ func TestRecordRoutesStayInTheirBusiness(t *testing.T) {
 		{"/tasks/" + task + "/media/" + media, false},
 		{"/tasks/" + task + "/edit", true},
 		{"/products/counts/" + count, true},
+		{"/products/import/" + importFile, true},
+		{"/register-report/kept/" + register, true},
 		{"/pricing-checks/" + check, true},
 		{handlers.PurchasingPath + "/orders/" + po, true},
 		{"/support/" + supportCase, false},
@@ -254,6 +261,7 @@ func TestRecordRoutesStayInTheirBusiness(t *testing.T) {
 		{handlers.PurchasingPath + "/suppliers/" + supplier + "/archive", nil},
 		{"/store/pins/" + staff, url.Values{"pin": {"4831"}}},
 		{"/store/devices/" + device + "/remove", nil},
+		{"/register-report/kept/" + register + "/remove", nil},
 		{"/team/revoke", url.Values{"id": {invite}}},
 	}
 	before := snapshot()
