@@ -2687,6 +2687,36 @@ type ScheduleView struct {
 	// warnings acknowledged then.
 	LastPublished         string
 	PublishedAcknowledged []string
+	// UndoRepeat is the repeat the notice is about, when its shifts can
+	// still be taken back (#1738).
+	UndoRepeat int
+	// Repeat is the form for repeating a day or a shift on other days.
+	Repeat *ScheduleRepeatView
+}
+
+// ScheduleRepeatView is the "repeat on other days" form (#1738).
+type ScheduleRepeatView struct {
+	Title   string // "Repeat Monday, Dec 21"
+	Day     string // the day repeated, 2026-12-21; empty for one shift
+	ShiftID int    // the one shift repeated, or 0
+	Summary string // "4 shifts, 33 hours"
+	Shifts  []ShiftChip
+	Days    []ScheduleRepeatDay
+	Error   string
+}
+
+// ScheduleRepeatDay is a day the shifts can be repeated on.
+type ScheduleRepeatDay struct {
+	Date, Long string // "2026-12-22", "Tuesday, Dec 22"
+	Weekend    bool
+	Adds       int    // copies that would be added
+	Hours      string // their hours, as a plain number for the running total
+	Note       string // "Empty now", "2 shifts already; 1 left out"
+	// Prev is the day before, when it is in the list too. With that day
+	// also chosen this one gets AfterAdds copies and AfterHours hours.
+	Prev       string
+	AfterAdds  int
+	AfterHours string
 }
 
 // ScheduleDayHead is a day column heading.
