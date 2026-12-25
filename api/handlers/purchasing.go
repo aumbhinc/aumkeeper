@@ -166,6 +166,11 @@ func (h *PurchasingHandler) overview(w http.ResponseWriter, r *http.Request, sta
 	loc := config.BusinessLocation(ctx, h.Location)
 	v := render.PurchasingView{Error: errMsg, Notice: cmp.Or(listNotice(r, services.ListSuppliers), purchasingNotices[r.URL.Query().Get("done")]), Token: newFormToken(),
 		LineSlots: []int{1, 2, 3, 4, 5}}
+	if r.Method == http.MethodPost && r.URL.Path == PurchasingPath+"/suppliers" {
+		in, _ := supplierInput(r)
+		v.NewSupplier = &render.SupplierForm{Name: in.Name, Kind: in.Kind, Contact: in.ContactName, Email: in.Email,
+			Phone: in.Phone, Terms: in.Terms, LeadDays: r.PostFormValue("leadDays")}
+	}
 	fail := func(what string, err error) {
 		log.Printf("❌ Purchasing %s: %v", what, err)
 		v.Error = "Purchasing is unavailable right now. Please try again."

@@ -12,8 +12,12 @@ import (
 	"regexp"
 	"strings"
 	"testing"
+	"time"
 
+	"aumkeeper/internal/accounting"
+	"aumkeeper/internal/config"
 	"aumkeeper/internal/domain"
+	"aumkeeper/internal/repository"
 )
 
 func TestSupplierPagesEndToEnd(t *testing.T) {
@@ -96,6 +100,24 @@ func TestSupplierPagesEndToEnd(t *testing.T) {
 	lacks(page, "Kim Accounts", "Lee Driver")
 	has(post(b.owner, path, url.Values{"action": {"contact-add"}, "token": {strings.Repeat("a", 32)}, "name": {" "}, "role": {"Driver"}}, http.StatusBadRequest), "Give the contact a name.")
 
+	// A used form with other details is not reported as added, and keeps
+	// what was typed.
+	used := strings.Repeat("d", 32)
+	first := url.Values{"action": {"contact-add"}, "token": {used}, "name": {"Noor Night"}}
+	post(b.owner, path, first, http.StatusSeeOther)
+	post(b.owner, path, first, http.StatusSeeOther)
+	refused := post(b.owner, path, url.Values{"action": {"contact-add"}, "token": {used}, "name": {"Ola Other"}}, http.StatusBadRequest)
+	has(refused, "This form expired. Please add the contact again.", `value="Ola Other"`)
+	lacks(refused, "Contact added.")
+	if n := b.id(`SELECT count(*) FROM supplier_contacts WHERE name IN ('Noor Night', 'Ola Other')`); n != 1 {
+		t.Fatalf("%d contacts from one key, want 1", n)
+	}
+	// A refused change keeps what was typed, with its form open.
+	has(post(b.owner, path, url.Values{"action": {"contact-save"}, "contactId": {kim}, "name": {""}, "role": {"Typed role"}}, http.StatusBadRequest),
+		"Give the contact a name.", `value="Typed role"`, "<details open>")
+	has(post(b.owner, "/purchasing/suppliers", url.Values{"name": {"Hill Leaf"}, "phone": {"555-999-8888"}}, http.StatusConflict),
+		"You already have a supplier with that name.", `value="Hill Leaf"`, `value="555-999-8888"`)
+
 	// A look-alike says so on both, and nothing is merged.
 	twin := post(b.owner, "/purchasing/suppliers", url.Values{"name": {"valley foods, llc"}}, http.StatusSeeOther)
 	has(b.owner.page(twin), "This may be the same supplier", "Valley Foods Inc", "Same or very close name")
@@ -150,6 +172,9 @@ func TestSupplierPagesEndToEnd(t *testing.T) {
 		post(theirs, path, form, http.StatusNotFound)
 	}
 	post(theirs, path+"/archive", nil, http.StatusNotFound)
+	if snapshot() != before {
+		t.Error("another business's refused requests changed something")
+	}
 	// Naming their contact under one's own supplier changes nothing either.
 	own := strings.TrimSuffix(post(theirs, "/purchasing/suppliers", url.Values{"name": {"Own"}}, http.StatusSeeOther), "?done=added")
 	before = snapshot()
@@ -206,10 +231,83 @@ func TestSupplierPagesEndToEnd(t *testing.T) {
 	if n := strings.Count(section, `class="pu-item" href="/purchasing/suppliers/`); n != 10 {
 		t.Errorf("purchasing lists %d suppliers, want 10", n)
 	}
+	has(section, "Showing 10 of 300")
 	list := b.owner.page("/purchasing/suppliers")
 	has(list, "300 suppliers", "page 1 of 12", `href="/purchasing/suppliers?page=2"`)
 	if n := strings.Count(list, `class="pu-item"`); n != 25 {
 		t.Errorf("%d on a page, want 25", n)
 	}
 	has(b.owner.page("/purchasing/suppliers?q=vendor+2&page=2"), "Vendor 225", `href="/purchasing/suppliers?page=1&amp;q=vendor&#43;2"`)
+}
+
+// A bill settled by the supplier's credit left no money behind, so the page
+// doesn't call it paid; and what an archived supplier is owed is still shown.
+func TestSupplierPageCreditsAndArchivedOwed(t *testing.T) {
+	b := newBooks(t, "e2e_supplier_credits") // Hill Leaf: 6 of 10 received, billed $18.00
+	supplier := b.id(`SELECT id FROM suppliers WHERE workspace_id = $1`, b.ws)
+	page := fmt.Sprintf("/purchasing/suppliers/%d", supplier)
+	day := time.Now().In(config.Location())
+	day = time.Date(day.Year(), day.Month(), day.Day(), 0, 0, 0, 0, time.UTC)
+	key := func() (k string) {
+		t.Helper()
+		b.must(b.pool.QueryRow(b.ctx, `SELECT bill_key FROM purchase_order_bills WHERE workspace_id = $1 ORDER BY id DESC LIMIT 1`, b.ws).Scan(&k))
+		return k
+	}
+	inventory := int64(b.id(`SELECT id FROM accounting_accounts WHERE workspace_id = $1 AND code = '1160'`, b.ws))
+	credit := func(ref string, cents int64) {
+		t.Helper()
+		_, err := accounting.ApplyVendorCredit(b.ctx, b.pool, accounting.VendorCredit{WorkspaceID: int64(b.ws), Ref: ref, Date: day,
+			BillKey: key(), Cents: cents, AccountID: inventory}, int64(b.acct.User.ID))
+		b.must(err)
+	}
+	// shows checks the Bills section.
+	shows := func(want ...string) {
+		t.Helper()
+		body := b.owner.page(page)
+		body = body[strings.Index(body, `id="su-bills"`):strings.Index(body, "All suppliers")]
+		for _, w := range want {
+			if !strings.Contains(body, w) {
+				t.Fatalf("bills lack %q:\n%s", w, body)
+			}
+		}
+		if strings.Contains(body, "Paid") {
+			t.Fatalf("a bill is called paid:\n%s", body)
+		}
+	}
+
+	// $5.00 paid, then the other $13.00 credited.
+	from, err := repository.PayAccounts(b.ctx, b.pool, b.ws)
+	b.must(err)
+	_, err = accounting.PayBills(b.ctx, b.pool, accounting.VendorPayment{WorkspaceID: int64(b.ws), Ref: "part-pay-1", Date: day,
+		PaymentAccountID: from[0].ID,
+		Bills:            []accounting.BillAmount{{BillKey: key(), Cents: 500}}}, int64(b.acct.User.ID))
+	b.must(err)
+	shows("$13.00 owed")
+
+	// An archived supplier that is owed stays among those owed money.
+	b.must(repository.ArchiveSupplier(b.ctx, b.pool, b.ws, int64(supplier), b.acct.User))
+	owed := b.owner.page("/purchasing/suppliers?owed=1")
+	for _, w := range []string{"Hill Leaf", "$13.00 owed", ">Archived</span>"} {
+		if !strings.Contains(owed, w) {
+			t.Fatalf("owed list lacks %q:\n%s", w, snippet(owed))
+		}
+	}
+	credit("cm-1", 1300)
+	shows("Invoice HL-77", "Nothing owed")
+	if strings.Contains(b.owner.page("/purchasing/suppliers?owed=1"), "Hill Leaf") {
+		t.Error("nothing is owed any more, yet still listed as owed")
+	}
+	b.must(repository.RestoreSupplier(b.ctx, b.pool, b.ws, int64(supplier), b.acct.User))
+
+	// The rest arrives, is billed, and is credited in full.
+	po, err := repository.GetPurchaseOrder(b.ctx, b.pool, b.ws, int64(b.purchase))
+	b.must(err)
+	_, err = repository.ReceivePurchaseOrder(b.ctx, b.pool, b.ws, po.ID, repository.POReceiveInput{Key: "credit-receive-key-01",
+		Lines: []repository.POReceiveLine{{LineID: po.Lines[0].ID, Units: 4}}}, b.acct.User)
+	b.must(err)
+	_, err = repository.RecordSupplierBill(b.ctx, b.pool, b.ws, po.ID, repository.POBillInput{Cents: 1200, InvoiceRef: "HL-78", Key: "credit-bill-key-00001", On: day}, b.acct.User)
+	b.must(err)
+	shows("$12.00 owed")
+	credit("cm-2", 1200)
+	shows("Invoice HL-78", "Nothing owed")
 }

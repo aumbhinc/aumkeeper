@@ -155,7 +155,8 @@ func SupplierContacts(ctx context.Context, q poReader, ws int, supplierID int64)
 }
 
 // AddSupplierContact adds a contact. key is the form's one-time key: the
-// same form sent twice adds one. Owners and admins only.
+// same form sent twice adds one, and a used key with other details is
+// refused with ErrPOKey. Owners and admins only.
 func AddSupplierContact(ctx context.Context, pool *pgxpool.Pool, ws int, supplierID int64, in SupplierContactInput, key string, by domain.User) error {
 	in, err := cleanContact(in)
 	if err != nil {
@@ -170,11 +171,27 @@ func AddSupplierContact(ctx context.Context, pool *pgxpool.Pool, ws int, supplie
 	if _, err := GetSupplier(ctx, pool, ws, supplierID); err != nil {
 		return err
 	}
-	if _, err := pool.Exec(ctx, `
+	tag, err := pool.Exec(ctx, `
 		INSERT INTO supplier_contacts (workspace_id, supplier_id, name, role, phone, email, notes, request_key)
 		VALUES ($1, $2, $3, $4, $5, $6, $7, $8) ON CONFLICT (workspace_id, request_key) DO NOTHING`,
-		ws, supplierID, in.Name, in.Role, in.Phone, in.Email, in.Notes, key); err != nil {
+		ws, supplierID, in.Name, in.Role, in.Phone, in.Email, in.Notes, key)
+	if err != nil {
 		return fmt.Errorf("add contact: %w", err)
+	}
+	if tag.RowsAffected() > 0 {
+		return nil
+	}
+	// The key was used: the same form sent again, or one brought back and
+	// filled in differently, which must not be reported as added.
+	var same bool
+	if err := pool.QueryRow(ctx, `
+		SELECT supplier_id = $3 AND name = $4 AND role = $5 AND phone = $6 AND email = $7 AND notes = $8
+		FROM supplier_contacts WHERE workspace_id = $1 AND request_key = $2`,
+		ws, key, supplierID, in.Name, in.Role, in.Phone, in.Email, in.Notes).Scan(&same); err != nil {
+		return fmt.Errorf("read prior contact: %w", err)
+	}
+	if !same {
+		return ErrPOKey
 	}
 	return nil
 }
@@ -331,8 +348,10 @@ type SupplierFilter struct {
 	Search string
 	// Kind keeps suppliers of that kind; stock for sale and running costs
 	// each include suppliers that are both.
-	Kind     string
-	Owed     bool // only those something is owed to
+	Kind string
+	// Owed keeps only those something is owed to, archived ones included:
+	// money owed is never left out.
+	Owed     bool
 	Archived bool // the archived ones instead of the current ones
 	ByOwed   bool // most owed first, rather than by name
 	Page     int  // from 1
@@ -354,8 +373,12 @@ type SupplierList struct {
 // their balances, in a fixed number of queries. A page past the end is the
 // last page.
 func SearchSuppliers(ctx context.Context, q poReader, ws int, f SupplierFilter) (SupplierList, error) {
-	sql := `SELECT ` + supplierColumns + ` FROM suppliers s WHERE s.workspace_id = $1 AND (s.archived_at IS NOT NULL) = $2`
-	args := []any{ws, f.Archived}
+	sql := `SELECT ` + supplierColumns + ` FROM suppliers s WHERE s.workspace_id = $1`
+	args := []any{ws}
+	if f.Archived || !f.Owed {
+		args = append(args, f.Archived)
+		sql += fmt.Sprintf(" AND (s.archived_at IS NOT NULL) = $%[1]d", len(args))
+	}
 	if ValidSupplierKind(f.Kind) {
 		args = append(args, f.Kind)
 		sql += fmt.Sprintf(" AND (s.kind = $%d OR s.kind = 'both')", len(args))
@@ -367,7 +390,7 @@ func SearchSuppliers(ctx context.Context, q poReader, ws int, f SupplierFilter) 
 		// A phone number is found however it was punctuated.
 		if digits := phoneDigits(term); len(digits) >= 4 && strings.Trim(term, "0123456789 +-().") == "" {
 			args = append(args, "%"+digits+"%")
-			sql += fmt.Sprintf(` OR regexp_replace(s.phone, '[^0-9]', '', 'g') LIKE $%d`, len(args))
+			sql += fmt.Sprintf(` OR regexp_replace(s.phone, '[^0-9]', '', 'g') LIKE $%[1]d`, len(args))
 		}
 		sql += ")"
 	}

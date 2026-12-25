@@ -106,7 +106,7 @@ func (h *PurchasingHandler) supplierList(w http.ResponseWriter, r *http.Request)
 		v.Rows = append(v.Rows, render.SupplierListRow{ID: s.ID, Name: s.Name, Contact: s.ContactName, Phone: s.Phone,
 			Kind: supplierKindLabel[s.Kind], OnOrder: signedAmount(cur, s.Balance.OnOrderCents),
 			Unbilled: signedAmount(cur, s.Balance.UnbilledReceivedCents), Owed: signedAmount(cur, s.Balance.OwedCents),
-			OwesSomething: s.Balance.OwedCents > 0})
+			OwesSomething: s.Balance.OwedCents > 0, Archived: s.Archived})
 	}
 	to := func(page int) string {
 		u := url.Values{"page": {strconv.Itoa(page)}}
@@ -135,6 +135,8 @@ type supplierProblem struct {
 	form    *repository.SupplierInput
 	lead    string // the lead time as typed
 	contact *repository.SupplierContactInput
+	// contactID is the contact being changed, 0 when adding.
+	contactID int64
 }
 
 func (h *PurchasingHandler) supplierPage(w http.ResponseWriter, r *http.Request, id int64, status int, problem supplierProblem) {
@@ -186,11 +188,19 @@ func (h *PurchasingHandler) supplierPage(w http.ResponseWriter, r *http.Request,
 		v.Form = render.SupplierForm{Name: in.Name, Kind: in.Kind, Contact: in.ContactName, Phone: in.Phone, Email: in.Email,
 			Address: in.Address, Website: in.Website, AccountNumber: in.AccountNumber, Terms: in.Terms, Notes: in.Notes, LeadDays: problem.lead}
 	}
+	var typed render.SupplierContactRow
 	if c := problem.contact; c != nil {
-		v.NewContact = render.SupplierContactRow{Name: c.Name, Role: c.Role, Phone: c.Phone, Email: c.Email, Notes: c.Notes}
+		typed = render.SupplierContactRow{ID: problem.contactID, Name: c.Name, Role: c.Role, Phone: c.Phone, Email: c.Email, Notes: c.Notes, Open: true}
+		if typed.ID == 0 {
+			v.NewContact = typed
+		}
 	}
 	for _, c := range contacts {
-		v.Contacts = append(v.Contacts, render.SupplierContactRow{ID: c.ID, Name: c.Name, Role: c.Role, Phone: c.Phone, Email: c.Email, Notes: c.Notes})
+		row := render.SupplierContactRow{ID: c.ID, Name: c.Name, Role: c.Role, Phone: c.Phone, Email: c.Email, Notes: c.Notes}
+		if typed.Open && typed.ID == c.ID {
+			row = typed
+		}
+		v.Contacts = append(v.Contacts, row)
 	}
 	if len(orders) > supplierOrderLimit {
 		orders, v.MoreOrders = orders[:supplierOrderLimit], true
@@ -297,6 +307,7 @@ func (h *PurchasingHandler) changeSupplier(w http.ResponseWriter, r *http.Reques
 		problem.contact = &contact
 		done, err = "contact-added", repository.AddSupplierContact(ctx, h.Pool, ws, id, contact, poFormKey(r), acct.User)
 	case "contact-save":
+		problem.contact, problem.contactID = &contact, contactID
 		done, err = "contact-saved", repository.UpdateSupplierContact(ctx, h.Pool, ws, id, contactID, contact, acct.User)
 	case "contact-remove":
 		done, err = "contact-removed", repository.RemoveSupplierContact(ctx, h.Pool, ws, id, contactID, acct.User)

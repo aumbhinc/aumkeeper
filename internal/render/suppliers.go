@@ -19,6 +19,7 @@ type SupplierListRow struct {
 	Kind                    string // "Stock for sale", ...
 	OnOrder, Unbilled, Owed string
 	OwesSomething           bool
+	Archived                bool
 }
 
 // SupplierPageView is one supplier's page (#1731).
@@ -65,6 +66,8 @@ type SupplierForm struct {
 type SupplierContactRow struct {
 	ID                              int64
 	Name, Role, Phone, Email, Notes string
+	// Open shows the form after it was refused, holding what was typed.
+	Open bool
 }
 
 // SupplierBillRow is one of a supplier's bills.

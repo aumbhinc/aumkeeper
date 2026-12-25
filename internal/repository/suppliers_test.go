@@ -12,6 +12,7 @@ import (
 	"testing"
 	"time"
 
+	"aumkeeper/internal/accounting"
 	"aumkeeper/internal/domain"
 
 	"github.com/jackc/pgx/v5"
@@ -177,6 +178,28 @@ func TestSupplierContacts(t *testing.T) {
 	if len(got) != 3 || got[0].Name != "Ana" || got[2].Name != "Cam" {
 		t.Fatalf("contacts = %+v", got)
 	}
+	// An identical resend is quiet; the same key with anything else is
+	// refused, on this supplier or another.
+	used := poKey("used")
+	dee := SupplierContactInput{Name: "Dee", Role: "Driver"}
+	other := f.addSupplier(t, SupplierInput{Name: "Beta Foods"})
+	for range 2 {
+		if err := AddSupplierContact(ctx, f.pool, ws, id, dee, used, f.actor); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := AddSupplierContact(ctx, f.pool, ws, id, SupplierContactInput{Name: "Eve", Role: "Driver"}, used, f.actor); !errors.Is(err, ErrPOKey) {
+		t.Errorf("other details with a used key: %v", err)
+	}
+	if err := AddSupplierContact(ctx, f.pool, ws, other.ID, dee, used, f.actor); !errors.Is(err, ErrPOKey) {
+		t.Errorf("another supplier with a used key: %v", err)
+	}
+	if got = list(); len(got) != 4 || got[3].Name != "Dee" {
+		t.Fatalf("after the used key = %+v", got)
+	}
+	if err := RemoveSupplierContact(ctx, f.pool, ws, id, got[3].ID, f.actor); err != nil {
+		t.Fatal(err)
+	}
 	if err := UpdateSupplierContact(ctx, f.pool, ws, id, got[1].ID, SupplierContactInput{Name: "Benedict", Role: "Accounts", Phone: "555-000-1111", Notes: "Mornings"}, f.actor); err != nil {
 		t.Fatal(err)
 	}
@@ -208,14 +231,15 @@ func TestSupplierContacts(t *testing.T) {
 
 // The set-based balances are the ones SupplierBalanceFor gives one at a
 // time: orders in every state, part receipts at a changed cost, bills, part
-// payments, a bill ahead of its delivery and tax claimed back.
+// payments and a reversed one, vendor credits, a bill ahead of its delivery,
+// tax claimed back and an archived supplier.
 func TestSupplierBalancesForEqualsOneAtATime(t *testing.T) {
 	f := newPOFixture(t, "supbalances")
 	ctx := context.Background()
 	ws := f.ws.ID
 	p := f.poProduct(t, "BAL", 0, 0, 2.00)
 	suppliers := []Supplier{f.supplier}
-	for i := range 4 {
+	for i := range 5 {
 		suppliers = append(suppliers, f.addSupplier(t, SupplierInput{Name: fmt.Sprintf("Balance %d", i)}))
 	}
 	on := func(s Supplier) poFixture { g := f; g.supplier = s; return g }
@@ -235,9 +259,18 @@ func TestSupplierBalancesForEqualsOneAtATime(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	pay := func(o PurchaseOrder, b POBill, cents int64) {
+	pay := func(o PurchaseOrder, b POBill, cents int64) (ref string) {
 		t.Helper()
-		if _, err := PaySupplierBill(ctx, f.pool, ws, o.ID, SupplierPayInput{BillID: b.ID, Cents: cents, AccountID: accounts[0].ID, Key: poKey("pay")}, f.actor); err != nil {
+		key := poKey("pay")
+		if _, err := PaySupplierBill(ctx, f.pool, ws, o.ID, SupplierPayInput{BillID: b.ID, Cents: cents, AccountID: accounts[0].ID, Key: key}, f.actor); err != nil {
+			t.Fatal(err)
+		}
+		return "po-pay-" + key
+	}
+	credit := func(b POBill, cents int64) {
+		t.Helper()
+		if _, err := accounting.ApplyVendorCredit(ctx, f.pool, accounting.VendorCredit{WorkspaceID: int64(ws), Ref: poKey("credit"), Date: b.BilledOn,
+			BillKey: b.BillKey, Cents: cents, AccountID: f.accountID(t, ws, accounting.CodeInventory)}, int64(f.actor.ID)); err != nil {
 			t.Fatal(err)
 		}
 	}
@@ -276,7 +309,37 @@ func TestSupplierBalancesForEqualsOneAtATime(t *testing.T) {
 	if _, err := RecordSupplierBill(ctx, f.pool, ws, o.ID, POBillInput{Cents: 1130, TaxCents: &tax, TaxTreatment: domain.PurchaseTaxRecoverable, Key: poKey("bill")}, f.actor); err != nil {
 		t.Fatal(err)
 	}
-	// 4: nothing at all.
+	if _, err := f.pool.Exec(ctx, `DELETE FROM business_finance_settings WHERE workspace_id = $1`, ws); err != nil {
+		t.Fatal(err)
+	}
+	// 4: a payment reversed, then partly credited.
+	o = on(suppliers[4]).order(t, p, 6, 100)
+	receive(o, 6)
+	b4 := bill(o, 600, false)
+	ref := pay(o, b4, 400)
+	paidOn, found, err := accounting.PaymentDate(ctx, f.pool, int64(ws), ref)
+	if err != nil || !found {
+		t.Fatalf("payment date: %v %v", found, err)
+	}
+	if _, err := accounting.ReverseVendorPayment(ctx, f.pool, int64(ws), ref, paidOn, int64(f.actor.ID)); err != nil {
+		t.Fatal(err)
+	}
+	credit(b4, 150)
+	// 0 is credited as well, and 2 is archived while owed.
+	first, err := SupplierBills(ctx, f.pool, ws, suppliers[0].ID)
+	if err != nil || len(first) != 1 {
+		t.Fatalf("bills = %+v, %v", first, err)
+	}
+	var b0 POBill
+	if err := f.pool.QueryRow(ctx, `SELECT bill_key, billed_on FROM purchase_order_bills WHERE workspace_id = $1 AND supplier_id = $2`,
+		ws, suppliers[0].ID).Scan(&b0.BillKey, &b0.BilledOn); err != nil {
+		t.Fatal(err)
+	}
+	credit(b0, 200)
+	if err := ArchiveSupplier(ctx, f.pool, ws, suppliers[2].ID, f.actor); err != nil {
+		t.Fatal(err)
+	}
+	// 5: nothing at all.
 
 	var ids []int64
 	for _, s := range suppliers {
@@ -300,16 +363,17 @@ func TestSupplierBalancesForEqualsOneAtATime(t *testing.T) {
 		if want.OwedCents > 0 {
 			owed++
 		}
-		if i < 4 && want == (SupplierBalance{}) {
+		if i < 5 && want == (SupplierBalance{}) {
 			t.Errorf("supplier %d has no balance to compare", i)
 		}
 	}
-	if owed != 3 {
-		t.Errorf("%d suppliers are owed, want 3", owed)
+	// 1800 - 500 paid - 200 credited, and 600 with its payment reversed less 150.
+	if owed != 4 || got[suppliers[0].ID].OwedCents != 1100 || got[suppliers[4].ID].OwedCents != 450 {
+		t.Errorf("%d suppliers are owed, %d and %d; want 4, 1100 and 450", owed, got[suppliers[0].ID].OwedCents, got[suppliers[4].ID].OwedCents)
 	}
 	q.n = 0
 	if _, err := SupplierBalancesFor(ctx, q, ws, ids[:1]); err != nil || q.n != many {
-		t.Errorf("one supplier took %d queries, five took %d (%v)", q.n, many, err)
+		t.Errorf("one supplier took %d queries, six took %d (%v)", q.n, many, err)
 	}
 
 	// The bills of a supplier add up to what is owed, and its orders to what
@@ -325,13 +389,24 @@ func TestSupplierBalancesForEqualsOneAtATime(t *testing.T) {
 
 	// Sorted and filtered by what is owed.
 	list, err := SearchSuppliers(ctx, f.pool, ws, SupplierFilter{Owed: true, ByOwed: true})
-	if err != nil || list.Total != 3 {
+	if err != nil || list.Total != 4 {
 		t.Fatalf("owed = %+v, %v", list, err)
 	}
 	for i := 1; i < len(list.Rows); i++ {
 		if list.Rows[i-1].Balance.OwedCents < list.Rows[i].Balance.OwedCents {
 			t.Errorf("not most owed first: %+v", list.Rows)
 		}
+	}
+	// The archived one is listed, marked as archived; asking for archived
+	// ones alone gives only it.
+	archived := 0
+	for _, r := range list.Rows {
+		if r.Archived {
+			archived++
+		}
+	}
+	if only, err := SearchSuppliers(ctx, f.pool, ws, SupplierFilter{Owed: true, Archived: true}); err != nil || archived != 1 || only.Total != 1 || only.Rows[0].ID != suppliers[2].ID {
+		t.Errorf("archived and owed: %d among all, alone %+v, %v", archived, only, err)
 	}
 }
 

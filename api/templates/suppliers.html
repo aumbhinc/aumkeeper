@@ -108,7 +108,7 @@ details.pu-card summary,summary.pu-link{cursor:pointer;font-weight:600;min-heigh
     <ul class="pu-list">
       {{ range $v.Rows }}
       <li><a class="pu-item" href="/purchasing/suppliers/{{ .ID }}">
-        <span class="pu-name">{{ .Name }}<small>{{ .Kind }}{{ with .Contact }} · {{ . }}{{ end }}{{ with .Phone }} · {{ . }}{{ end }} · on order {{ .OnOrder }} · not billed yet {{ .Unbilled }}</small></span>
+        <span class="pu-name">{{ .Name }}{{ if .Archived }} <span class="pu-tag cancelled">Archived</span>{{ end }}<small>{{ .Kind }}{{ with .Contact }} · {{ . }}{{ end }}{{ with .Phone }} · {{ . }}{{ end }} · on order {{ .OnOrder }} · not billed yet {{ .Unbilled }}</small></span>
         <span class="pu-num">{{ if .OwesSomething }}<span class="pu-owed">{{ .Owed }} owed</span>{{ else }}Nothing owed{{ end }}</span></a></li>
       {{ end }}
     </ul>
@@ -218,7 +218,7 @@ details.pu-card summary,summary.pu-link{cursor:pointer;font-weight:600;min-heigh
       <li><div class="pu-name">{{ .Name }}{{ with .Role }} · {{ . }}{{ end }}<small>{{ with .Notes }}{{ . }}{{ end }}</small>
         {{ with .Phone }}<a class="pu-link" href="tel:{{ . }}">{{ . }}</a> {{ end }}{{ with .Email }}<a class="pu-link" href="mailto:{{ . }}">{{ . }}</a>{{ end }}
         {{ if not $reader }}
-        <details>
+        <details{{ if .Open }} open{{ end }}>
           <summary class="pu-link">Change {{ .Name }}</summary>
           <form method="post" action="/purchasing/suppliers/{{ $v.ID }}" class="pu-grid">
             <input type="hidden" name="action" value="contact-save">
@@ -238,7 +238,7 @@ details.pu-card summary,summary.pu-link{cursor:pointer;font-weight:600;min-heigh
     </ul>
     {{ else }}<p class="pu-sub">No other contacts.{{ if not $reader }} Add a sales rep, accounts person or driver.{{ end }}</p>{{ end }}
     {{ if not $reader }}
-    <details class="pu-card"{{ if $v.NewContact.Name }} open{{ end }}>
+    <details class="pu-card"{{ if $v.NewContact.Open }} open{{ end }}>
       <summary>Add a contact</summary>
       <form method="post" action="/purchasing/suppliers/{{ $v.ID }}" class="pu-grid">
         <input type="hidden" name="action" value="contact-add">
@@ -271,7 +271,7 @@ details.pu-card summary,summary.pu-link{cursor:pointer;font-weight:600;min-heigh
       {{ range $v.Bills }}
       <li><a class="pu-item" href="/purchasing/orders/{{ .OrderID }}">
         <span class="pu-name">{{ if .Invoice }}Invoice {{ .Invoice }}{{ else }}Bill{{ end }}<small>{{ .BilledOn }} · {{ .Order }} · {{ .Amount }}</small></span>
-        <span class="pu-num">{{ if .Open }}<span class="pu-owed">{{ .Owed }} owed</span>{{ else }}Paid{{ end }}</span></a></li>
+        <span class="pu-num">{{ if .Open }}<span class="pu-owed">{{ .Owed }} owed</span>{{ else }}Nothing owed{{ end }}</span></a></li>
       {{ end }}
     </ul>
     {{ else }}<p class="pu-sub">No bills from this supplier yet. Record one on its purchase order.</p>{{ end }}
