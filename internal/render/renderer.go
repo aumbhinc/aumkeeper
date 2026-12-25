@@ -110,6 +110,8 @@ type RenderData struct {
 	StaffBulk StaffBulkView
 	// ImportProducts is the spreadsheet product import (/products/import).
 	ImportProducts ImportProductsView
+	// RegisterReport reads another register's report (/register-report).
+	RegisterReport RegisterReportView
 	// Margin is the free profit margin calculator.
 	Margin *MarginView
 	// PlanProfit is the free plan profitability calculator (#625).

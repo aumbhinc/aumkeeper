@@ -908,6 +908,30 @@
       "note": "Products report and its CSV download (#1653)."
     },
     {
+      "key": "POST /register-report",
+      "surface": "form",
+      "route": "/register-report",
+      "job": "daily-reconciliation",
+      "service": "handlers.RegisterReportHandler",
+      "permission": "owner-admin",
+      "status": "exception:read-only",
+      "tool": "",
+      "autonomy": "none",
+      "note": "Reads another register's sales report and shows what it means; nothing from the file is saved (#1677)."
+    },
+    {
+      "key": "ANY /register-report/",
+      "surface": "route",
+      "route": "/register-report/",
+      "job": "daily-reconciliation",
+      "service": "handlers.RegisterReportHandler",
+      "permission": "owner-admin",
+      "status": "exception:read-only",
+      "tool": "",
+      "autonomy": "none",
+      "note": "Downloads the sample report (#1677)."
+    },
+    {
       "key": "ANY /executive",
       "surface": "route",
       "route": "/executive",

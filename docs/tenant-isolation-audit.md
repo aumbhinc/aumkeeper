@@ -43,6 +43,7 @@ Roles: **Owner**, **Admin** and **Member** of business A; **PIN**, a staff membe
 | `/data/export.zip` | 200 | 200 | 403 | → My day | own data only (`TestExportAndDeleteBusiness`) |
 | `/data/audit` | 200 | 403 | 403 | → My day | — |
 | `/executive` | 200 | 200 | **403** (was 200) | → My day | own figures only |
+| `/register-report`, `/register-report/sample.csv` (reads another register's report, saves nothing, #1677) | 200 | 200 | 403 | → My day | own costs and expenses only |
 | `/executive/export.csv` | 200 | 200 | 403 | → My day | — |
 | `/products/catalog.pdf` (no costs) | 200 | 200 | 200 | → My day | — |
 | `/team`, `/billing`, `/invoices` | 200 | 200 | 200 | → My day | own records only |
