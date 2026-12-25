@@ -548,3 +548,76 @@ html:has(.kitchen-bar) { scroll-padding-bottom: calc(84px + env(safe-area-inset-
 .ask-files { display: grid; grid-template-columns: repeat(auto-fill, minmax(120px, 1fr)); gap: 10px; padding: 0; list-style: none; }
 .ask-files img { display: block; width: 100%; aspect-ratio: 1; object-fit: cover; border-radius: 12px; }
 .ask-list dt { font-weight: 600; } .ask-list dd { margin: 0 0 12px; white-space: pre-line; }
+
+/* The store shelf (issue 1729): the standard store page. Wider on a desk,
+   one tap to a department, a drawing by category where a product has no
+   photo, and cards a shopper can read at a glance. The kitchen layout has
+   its own rules above; this never touches it. */
+.shop-shelf { max-width: 88rem; }
+.shop-shelf > * { min-width: 0; }
+.shop-tiles h2 { margin: 0 4px 10px; }
+.shop-tiles ul { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 8px; margin: 0; padding: 0; list-style: none; }
+.shop-tiles a, .shop-tiles li > span {
+    display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 4px;
+    height: 100%; min-height: 96px; padding: 10px 6px; border-radius: var(--commerce-radius);
+    background: var(--commerce-card); color: var(--commerce-text);
+    font-size: .875rem; font-weight: 600; line-height: 1.2; text-align: center; text-decoration: none;
+}
+/* A phone shows two rows of tiles and the one being looked at; the button
+   under them opens the rest. The category list in the search form has
+   them all either way. */
+.shop-tiles-all { position: relative; width: 100%; margin-top: 8px; }
+.shop-tiles-all input { position: absolute; inset: 0; width: 100%; height: 100%; margin: 0; opacity: 0; cursor: pointer; }
+.shop-tiles-all:focus-within { outline: 2px solid var(--commerce-focus); outline-offset: 3px; }
+@media (max-width: 767.98px) {
+    .shop-tiles li:nth-child(n+7):not(:has([aria-current])) { display: none; }
+    .shop-tiles:has(.shop-tiles-all input:checked) li:nth-child(n+7) { display: block; }
+    .shop-tiles:has(.shop-tiles-all input:checked) .shop-tiles-all { display: none; }
+}
+.shop-tiles .food-icon { width: 34px; height: 34px; color: var(--commerce-accent); stroke-width: 2; }
+.shop-tile-name { max-width: 100%; overflow-wrap: break-word; hyphens: auto; }
+.shop-tile-count { color: var(--commerce-muted); font-size: .8125rem; font-weight: 400; font-variant-numeric: tabular-nums; }
+.shop-tiles a:hover { background: var(--commerce-tint); }
+.shop-tiles a[aria-current] { background: var(--commerce-tint); box-shadow: inset 0 0 0 2px var(--commerce-accent); }
+.shop-choice { display: flex; flex-wrap: wrap; gap: 8px; }
+.shop-choice a {
+    display: inline-flex; align-items: center; gap: 8px; min-height: 44px; padding: 0 16px; border-radius: 999px;
+    background: var(--commerce-card); color: var(--commerce-text); font-weight: 600; text-decoration: none;
+}
+.shop-choice a[aria-current] { background: var(--commerce-accent); color: var(--commerce-on-accent); }
+.shop-choice span { font-weight: 400; font-variant-numeric: tabular-nums; opacity: .85; }
+/* A product without a photo: a quiet drawing of its department, not a letter. */
+.commerce-art { background: var(--fill); color: var(--commerce-muted); }
+.commerce-art .food-icon { width: 58%; height: 58%; stroke-width: 1.8; }
+.shop-shelf .commerce-product { grid-template-columns: 64px minmax(0, 1fr) auto; padding: 12px 14px; }
+.shop-shelf .commerce-product + .commerce-product::before { inset: 0 0 auto 90px; }
+.shop-shelf .commerce-photo { width: 64px; height: 64px; }
+.shop-shelf .commerce-product h3 {
+    display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; overflow: hidden;
+    font-size: 1rem; line-height: 1.3;
+}
+.shop-shelf .shop-product-link { display: inline; min-height: 0; color: var(--commerce-text); }
+.shop-shelf .commerce-product .commerce-description {
+    display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; overflow: hidden; white-space: normal;
+}
+.shop-shelf .commerce-product .commerce-price { font-size: 1.125rem; font-weight: 700; }
+.shop-stock.is-in { color: var(--commerce-live); font-weight: 600; }
+.shop-pager { display: grid; grid-template-columns: 1fr auto 1fr; align-items: center; gap: 12px; }
+.shop-pager p { color: var(--commerce-muted); font-variant-numeric: tabular-nums; text-align: center; }
+.shop-pager > :last-child { justify-self: end; }
+.shop-pager > :first-child { justify-self: start; }
+@media (min-width: 768px) {
+    .shop-tiles ul { grid-template-columns: repeat(auto-fill, minmax(124px, 1fr)); gap: 10px; }
+    .shop-tiles a, .shop-tiles li > span { min-height: 100px; padding: 10px 8px; font-size: .9375rem; }
+    .shop-tiles-all { display: none; }
+    .shop-shelf .commerce-catalog { grid-template-columns: repeat(auto-fill, minmax(200px, 1fr)); gap: 14px; }
+    .shop-shelf .commerce-product { padding: 0 12px 12px; gap: 10px; }
+    .shop-shelf .commerce-photo {
+        width: calc(100% + 24px); height: auto; margin-inline: -12px; aspect-ratio: 3 / 2;
+        border-radius: var(--commerce-radius) var(--commerce-radius) 0 0; background: var(--fill); object-fit: contain;
+    }
+    /* The drawing is sized by the card's width: a height in per cent has
+       nothing to measure against, and would stretch the card square. */
+    .shop-shelf .commerce-art { min-height: 0; overflow: hidden; }
+    .shop-shelf .commerce-art .food-icon { width: 34%; height: auto; aspect-ratio: 1; }
+}
