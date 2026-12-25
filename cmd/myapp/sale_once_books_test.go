@@ -82,7 +82,7 @@ func (s bookSale) price(t *testing.T) (net, tax int64) {
 	if s.exempt {
 		rate = 0
 	}
-	_, totals, err := domain.PriceSale(lines, parse(s.orderDisc), rate, false)
+	_, totals, err := domain.PriceSale(lines, parse(s.orderDisc), domain.SaleTax{Rate: rate})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -116,7 +116,7 @@ func newBookShop(t *testing.T, ctx context.Context, pool *pgxpool.Pool, app http
 	if err := repository.NewAccountRepository(repos).CreateSession(ctx, acct.User.ID, scheduleTokenHash(s.token), time.Now().Add(time.Hour)); err != nil {
 		t.Fatal(err)
 	}
-	if err := repository.NewOrderRepository(repos).SetTaxRate(ctx, s.ws, bookTaxRate); err != nil {
+	if err := repository.NewOrderRepository(repos).SetTaxRate(ctx, s.ws, acct.User.ID, bookTaxRate); err != nil {
 		t.Fatal(err)
 	}
 	for _, p := range bookProducts {

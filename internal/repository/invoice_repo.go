@@ -7,6 +7,7 @@ import (
 	"math"
 	"time"
 
+	"aumkeeper/internal/currency"
 	"aumkeeper/internal/domain"
 
 	"github.com/jackc/pgx/v5"
@@ -129,9 +130,9 @@ func (r *invoiceRepository) Create(ctx context.Context, workspaceID, orderID int
 func issueInvoiceTx(ctx context.Context, tx pgx.Tx, workspaceID, orderID int, issue, due time.Time, actorID int) (domain.Invoice, error) {
 	inv := domain.Invoice{WorkspaceID: workspaceID, OrderID: orderID, IssueDate: issue, DueDate: due, Status: domain.InvoiceStatusUnpaid}
 	err := tx.QueryRow(ctx, `
-		INSERT INTO invoices (workspace_id, number, order_id, issue_date, due_date, amount, status)
+		INSERT INTO invoices (workspace_id, number, order_id, issue_date, due_date, amount, status, seller_tax_number)
 		SELECT $1, (SELECT COALESCE(MAX(number), 0) + 1 FROM invoices WHERE workspace_id = $1),
-		       o.id, $3, $4, o.total, 'unpaid'
+		       o.id, $3, $4, o.total, 'unpaid', (SELECT tax_number FROM workspaces WHERE id = $1)
 		FROM orders o WHERE o.id = $2
 		RETURNING id, number, amount::float8, created_at, updated_at`,
 		workspaceID, orderID, issue, due,
@@ -155,7 +156,8 @@ func (r *invoiceRepository) List(ctx context.Context, workspaceID, limit int, in
 		       i.amount::float8, i.status, i.paid_on, i.created_at, i.updated_at, i.amount_paid::float8,
 		       o.number, o.order_date, o.notes, o.subtotal::float8, o.discount::float8, o.tax_rate::float8, o.tax::float8, o.total::float8,
 		       c.id, c.first_name, c.last_name, c.company, c.email, c.phone_number,
-		       c.street_address, c.city, c.state, c.zip_code, w.currency
+		       c.street_address, c.city, c.state, c.zip_code, w.currency, w.country,
+		       COALESCE(o.tax_name, w.tax_name), COALESCE(i.seller_tax_number, w.tax_number), o.tax_inclusive, o.tax_removed::float8
 		FROM invoices i
 		JOIN workspaces w ON w.id = i.workspace_id
 		JOIN orders o ON o.id = i.order_id
@@ -173,12 +175,13 @@ func (r *invoiceRepository) List(ctx context.Context, workspaceID, limit int, in
 	for rows.Next() {
 		var inv domain.Invoice
 		var paidOn *time.Time
+		var country, taxName, taxNumber string
 		c := &inv.Customer
 		if err := rows.Scan(&inv.ID, &inv.WorkspaceID, &inv.Number, &inv.OrderID, &inv.IssueDate, &inv.DueDate,
 			&inv.Amount, &inv.Status, &paidOn, &inv.CreatedAt, &inv.UpdatedAt, &inv.AmountPaid,
 			&inv.Order.Number, &inv.Order.OrderDate, &inv.Order.Notes, &inv.Order.Subtotal, &inv.Order.Discount, &inv.Order.TaxRate, &inv.Order.Tax, &inv.Order.Total,
 			&c.ID, &c.FirstName, &c.LastName, &c.Company, &c.Email, &c.PhoneNumber,
-			&c.Street, &c.City, &c.State, &c.ZipCode, &inv.Currency); err != nil {
+			&c.Street, &c.City, &c.State, &c.ZipCode, &inv.Currency, &country, &taxName, &taxNumber, &inv.Order.TaxInclusive, &inv.Order.TaxRemoved); err != nil {
 			rows.Close()
 			return nil, fmt.Errorf("scan invoice: %w", err)
 		}
@@ -186,6 +189,8 @@ func (r *invoiceRepository) List(ctx context.Context, workspaceID, limit int, in
 			inv.PaidOn = *paidOn
 		}
 		inv.Order.ID = inv.OrderID
+		inv.Tax = currency.TaxFor(country, taxName, taxNumber)
+		inv.Order.TaxName = inv.Tax.Label()
 		byOrder[inv.OrderID] = len(out)
 		orderIDs = append(orderIDs, inv.OrderID)
 		out = append(out, inv)

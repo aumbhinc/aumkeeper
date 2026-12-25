@@ -180,35 +180,49 @@ func (r *reportRepository) Executive(ctx context.Context, ws int, from, to, toda
 // units (a case of 24 is 24). cost_cents is the cost recorded on the sale, or
 // given back by the return, and NULL when it isn't known. uncosted marks a sold
 // line with no recorded cost, and every return of one.
+//
+// For prices that include tax the whole total is shared out and the tax inside
+// each part taken off, as saleShares does. DIV drops the fraction exactly, as
+// Go's big.Int does; "tax" is 0 for added tax, whose base is the net alone.
+// The columns of events keep their order: the products report reads them.
 const saleEventsCTE = `
 	WITH orders_in_scope AS (
-		SELECT o.id, o.order_date, o.channel, (o.total - o.tax) * 100 AS net, o.subtotal
+		SELECT o.id, o.order_date, o.channel, o.subtotal,
+		       (CASE WHEN o.tax_inclusive THEN o.total ELSE o.total - o.tax END) * 100 AS base,
+		       (CASE WHEN o.tax_inclusive THEN o.tax ELSE 0 END) * 100 AS tax
 		FROM orders o WHERE o.workspace_id = $1 AND o.status = 'fulfilled'
 		  AND (o.order_date BETWEEN $2 AND $3 OR EXISTS (
 		    SELECT 1 FROM sale_reversals r WHERE r.order_id = o.id AND r.reversal_date BETWEEN $2 AND $3
 		  ))
 	), lines AS (
-		SELECT i.id, i.order_id, o.channel, i.product_id, i.name, i.quantity, i.pack_units, o.order_date,
+		SELECT i.id, i.order_id, o.channel, i.product_id, i.name, i.quantity, i.pack_units, o.order_date, o.base, o.tax,
 		       i.unit_cost_snapshot * i.quantity * i.pack_units * 100 AS cost_cents,
-		       COALESCE(FLOOR(o.net * SUM(i.line_total) OVER (PARTITION BY o.id ORDER BY i.id) / NULLIF(o.subtotal, 0))
-		              - FLOOR(o.net * (SUM(i.line_total) OVER (PARTITION BY o.id ORDER BY i.id) - i.line_total)
-		                               / NULLIF(o.subtotal, 0)), 0) AS net_cents
+		       COALESCE(DIV(o.base * SUM(i.line_total) OVER (PARTITION BY o.id ORDER BY i.id), NULLIF(o.subtotal, 0)), 0) AS hi,
+		       COALESCE(DIV(o.base * (SUM(i.line_total) OVER (PARTITION BY o.id ORDER BY i.id) - i.line_total),
+		                    NULLIF(o.subtotal, 0)), 0) AS lo
 		FROM orders_in_scope o JOIN order_items i ON i.order_id = o.id
 	), returns AS (
 		SELECT i.order_id, i.channel, i.product_id, i.name, r.reversal_date, -ri.quantity AS packs,
-		       -ri.quantity * i.pack_units AS units, i.cost_cents IS NULL AS uncosted, i.quantity, i.net_cents, -ri.cost_cents AS cost_cents,
+		       -ri.quantity * i.pack_units AS units, i.cost_cents IS NULL AS uncosted, i.quantity,
+		       i.base, i.tax, i.lo, i.hi - i.lo AS share, -ri.cost_cents AS cost_cents,
 		       SUM(ri.quantity) OVER (PARTITION BY i.id ORDER BY r.id) AS returned
 		FROM lines i JOIN sale_reversal_items ri ON ri.item_id = i.id
 		JOIN sale_reversals r ON r.id = ri.reversal_id
-	), events AS (
-		SELECT order_id, channel, product_id, name, quantity * pack_units AS units, net_cents,
+	), parts AS (
+		SELECT order_id, channel, product_id, name, quantity * pack_units AS units, base, tax, lo, hi,
 		       cost_cents, TRUE AS sold, cost_cents IS NULL AS uncosted
 		FROM lines WHERE order_date BETWEEN $2 AND $3
-		UNION ALL
-		SELECT order_id, channel, product_id, name, units,
-		       FLOOR(net_cents * (returned + packs) / quantity) - FLOOR(net_cents * returned / quantity),
+		UNION ALL -- packs is negative, so hi is below lo and the part is taken off
+		SELECT order_id, channel, product_id, name, units, base, tax,
+		       lo + DIV(share * returned, quantity), lo + DIV(share * (returned + packs), quantity),
 		       cost_cents, FALSE, uncosted
 		FROM returns WHERE reversal_date BETWEEN $2 AND $3
+	), events AS (
+		SELECT order_id, channel, product_id, name, units,
+		       (hi - COALESCE(DIV(tax * hi, NULLIF(base, 0)), 0))
+		     - (lo - COALESCE(DIV(tax * lo, NULLIF(base, 0)), 0)) AS net_cents,
+		       cost_cents, sold, uncosted
+		FROM parts
 	)`
 
 const topProductsSQL = saleEventsCTE + `

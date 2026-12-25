@@ -301,19 +301,37 @@ func (s *OrderService) TaxRate(ctx context.Context, workspaceID int) (float64, e
 	return s.repo.TaxRate(ctx, workspaceID)
 }
 
+// SaleTax is how the workspace's next sale is taxed: the rate, and whether
+// its prices already include the tax.
+func (s *OrderService) SaleTax(ctx context.Context, workspaceID int) (domain.SaleTax, error) {
+	if workspaceID <= 0 {
+		return domain.SaleTax{}, ErrNoWorkspace
+	}
+	return s.repo.SaleTax(ctx, workspaceID)
+}
+
+// TaxAsked reports whether the business still has to say what tax it charges.
+func (s *OrderService) TaxAsked(ctx context.Context, workspaceID int) (bool, error) {
+	if workspaceID == 0 {
+		return false, ErrNoWorkspace
+	}
+	return s.repo.TaxAsked(ctx, workspaceID)
+}
+
 // ErrTaxRate is returned by SetTaxRate for a rate out of range.
 var ErrTaxRate = fmt.Errorf("enter a sales tax rate from 0 to %d%%, such as 8.25", domain.MaxSalesTaxRate)
 
 // SetTaxRate sets the workspace's sales tax rate in percent (up to three
-// decimals). It applies to orders placed from now on.
-func (s *OrderService) SetTaxRate(ctx context.Context, workspaceID int, rate float64) error {
+// decimals). It applies to orders placed from now on. Only someone who may
+// change the financial settings can: anyone else gets repository.ErrNotFound.
+func (s *OrderService) SetTaxRate(ctx context.Context, workspaceID, userID int, rate float64) error {
 	if workspaceID <= 0 {
 		return ErrNoWorkspace
 	}
 	if math.IsNaN(rate) || rate < 0 || rate > domain.MaxSalesTaxRate {
 		return ErrTaxRate
 	}
-	return s.repo.SetTaxRate(ctx, workspaceID, math.Round(rate*1000)/1000)
+	return s.repo.SetTaxRate(ctx, workspaceID, userID, math.Round(rate*1000)/1000)
 }
 
 // ListOrders returns a workspace's most recent orders, newest first.

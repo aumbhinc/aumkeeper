@@ -584,14 +584,17 @@ func initials(name string) string {
 }
 
 func accountBar(acct domain.Account) render.AccountBar {
-	bar := render.AccountBar{Email: acct.User.Email, CanManageCash: acct.CanManageTeam(), Store: acct.IsStore(),
+	bar := render.AccountBar{Email: acct.User.Email, CanManageCash: acct.CanManageTeam(), CanFinance: acct.CanChangeFinance(), Store: acct.IsStore(),
 		PlatformAdmin: acct.PlatformAdmin && !acct.IsStore()}
 	if f := strings.Fields(acct.User.FullName); len(f) > 0 {
 		bar.FirstName = f[0]
 	}
 	if acct.Workspace != nil {
 		bar.WorkspaceName = acct.Workspace.Name
-		bar.Currency = acct.Workspace.Currency
+		bar.Currency, bar.Tax = acct.Workspace.Currency, acct.Workspace.Tax()
+		if t := acct.Workspace.SaleTax; t.Inclusive {
+			bar.PriceTaxRate = t.Rate
+		}
 		bar.Business = strconv.Itoa(acct.Workspace.ID)
 		bar.Scope = "w" + bar.Business + "u" + strconv.Itoa(acct.User.ID)
 		if acct.IsStore() {

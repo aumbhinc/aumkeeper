@@ -197,7 +197,7 @@ details.pack .body h3{font-size:15px;margin:14px 0 8px}
       <div><label class="f" for="wholesalePrice">Wholesale price ({{ currencySign }}) <span class="hint">(blank = retail)</span></label><input class="in num" id="wholesalePrice" name="wholesalePrice" form="detailsForm" inputmode="decimal" value="{{ $f.WholesalePrice }}"></div>
       <div><label class="f" for="cost">Cost ({{ currencySign }}) <span class="hint">(what you pay)</span></label><input class="in num" id="cost" name="cost" form="detailsForm" inputmode="decimal" value="{{ $f.Cost }}"></div>
       <div><label class="f"><input type="checkbox" name="confirmBelowCost" value="1" form="detailsForm"> Allow a selling price below cost</label></div>
-      <div><label class="f">Margin</label><div class="in num margin-out" id="marginOut">{{ if $v.HasMargin }}{{ $v.Margin }}% retail{{ if $v.HasWMg }} · {{ $v.WMargin }}% wholesale{{ end }}{{ else }}—{{ end }}</div></div>
+      <div><label class="f">Margin</label><div class="in num margin-out" id="marginOut"{{ if $.Account.PriceTaxRate }} title="After taking {{ $.Account.Tax.Inline }} out of the price"{{ end }}>{{ if $v.HasMargin }}{{ $v.Margin }}% retail{{ if $v.HasWMg }} · {{ $v.WMargin }}% wholesale{{ end }}{{ else }}—{{ end }}</div></div>
     </div>
     <div class="actions"><button class="btn primary" type="submit" form="detailsForm">Save prices</button></div>
     <details class="more" id="more-tiers"{{ if or $v.Tiers (eq $v.Section "tiers") }} open{{ end }}>

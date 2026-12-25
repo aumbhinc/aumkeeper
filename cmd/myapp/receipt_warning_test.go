@@ -60,7 +60,7 @@ func newWarnShop(t *testing.T, ctx context.Context, pool *pgxpool.Pool, app http
 			s.member = c
 		}
 	}
-	if err := repository.NewOrderRepository(repos).SetTaxRate(ctx, s.ws, 10); err != nil {
+	if err := repository.NewOrderRepository(repos).SetTaxRate(ctx, s.ws, acct.User.ID, 10); err != nil {
 		t.Fatal(err)
 	}
 	for sku, price := range warnPrices {

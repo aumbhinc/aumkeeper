@@ -144,6 +144,8 @@ type RenderData struct {
 	AumSessions AumSessionsView
 	// TwoFactor is the two-factor sign-in settings and code pages (#468).
 	TwoFactor TwoFactorView
+	// BusinessSettings is the financial settings page and its summary (#1535).
+	BusinessSettings BusinessSettingsView
 	// YourData is the export and delete page.
 	YourData DataView
 	// BusinessImport is the page that brings every list in (#1707).
@@ -603,11 +605,14 @@ type InvoiceRow struct {
 	OrderCode string
 	Customer  string
 	// BillTo is the customer's company, address and contact lines.
-	BillTo    []string
-	IssueDate string
-	DueDate   string
-	PaidOn    string
-	Amount    float64
+	BillTo []string
+	// SellerNumber is the seller's tax registration number and its label,
+	// both "" when none is printed.
+	SellerNumber, SellerNumberLabel string
+	IssueDate                       string
+	DueDate                         string
+	PaidOn                          string
+	Amount                          float64
 	// Status is unpaid, overdue, paid or void.
 	Status      string
 	StatusLabel string // "Unpaid", "Overdue", "Paid", "Void"
@@ -621,8 +626,11 @@ type InvoiceRow struct {
 	Subtotal      float64
 	ItemDiscounts float64
 	Discount      float64
+	TaxRemoved    float64 // tax taken out of the price of a sale with no tax
 	TaxRate       float64
 	Tax           float64
+	TaxName       string // "Sales tax", "VAT"
+	TaxInclusive  bool   // Tax is inside Total, not added to it
 	Breakdown     bool
 
 	// CustomerEmail is where "Email invoice" sends it ("" if none);
@@ -1107,11 +1115,22 @@ type OrdersView struct {
 	LineProducts                map[int]*OrderOption
 
 	// Point of sale. TaxRate is the workspace's sales tax rate in percent.
-	// CanDiscount is set for owners and admins: they may give discounts,
-	// remove tax and change the tax rate. Cashier names who is selling.
+	// CanDiscount is set for owners and admins: they may give discounts
+	// and remove tax. CanSetTax is set for those who may change the tax
+	// rate and the other financial settings (#1535). Cashier names who is selling.
 	TaxRate     float64
 	CanDiscount bool
+	CanSetTax   bool
 	Cashier     string
+	// AskTax puts the tax question on the payment screen: nobody has said
+	// what the business charges, and this person may (#1618).
+	AskTax bool
+	// TaxInclusive means the prices already include the tax.
+	TaxInclusive bool
+	// NoTaxReduces means a sale with no tax loses the tax inside its price.
+	NoTaxReduces bool
+	// ExampleRate is the rate shown as an example, never one that is set.
+	ExampleRate string
 	// Today is the business's calendar day (YYYY-MM-DD) in its own time
 	// zone, so the sale screen doesn't treat today as another date when
 	// the device's clock is in a different zone.
@@ -1140,8 +1159,11 @@ type OrderReceipt struct {
 	JustSold bool
 	Order    OrderRow
 	Business string
-	Placed   string // e.g. "Dec 8, 2026, 1:42 PM"
-	Paid     float64
+	// SellerTax is the business's registration number as issued on the
+	// invoice, when it had one.
+	SellerTax currency.Tax
+	Placed    string // e.g. "Dec 8, 2026, 1:42 PM"
+	Paid      float64
 	// PaymentState is "paid", "partial" or "unpaid" (#401). The receipt
 	// never says a sale is complete or collected unless it is paid.
 	PaymentState string
@@ -1228,8 +1250,11 @@ type OrderRow struct {
 	Subtotal      float64
 	ItemDiscounts float64
 	Discount      float64
+	TaxRemoved    float64 // tax taken out of the price of a sale with no tax
 	TaxRate       float64
 	Tax           float64
+	TaxName       string // "Sales tax", "VAT"
+	TaxInclusive  bool   // Tax is inside Total, not added to it
 	Breakdown     bool
 	// Open orders can be marked fulfilled or cancelled.
 	Open bool
@@ -1543,6 +1568,60 @@ type TeamInvite struct {
 	ExpiresOn string // e.g. "Dec 13"
 }
 
+// BusinessSettingsView is Business settings (/settings/business, #1535), its
+// live example and the summary for an accountant.
+type BusinessSettingsView struct {
+	Notice, Problem string // what just happened; Problem when nothing was saved
+	Business        string
+	Facts           []Fact // the settings as saved, in words
+	Findings        []domain.Finding
+	Confirmed       string // "Dec 24, 2026, 9:15 AM by owner@example.com", "" if not
+	Open            bool   // show the form unfolded
+
+	// The form, as typed or as saved, and what the country suggests.
+	Registration, Name, Number, Rate string
+	Inclusive, NoTaxReduces          bool
+	YearMonth, YearDay, Version      string
+	Months                           []SettingChoice
+	Usual                            currency.Tax
+	Suggested, RateNote              string
+	SuggestedMonth, SuggestedDay     int // 0 when it is the calendar year
+	SuggestedYear, YearNote          string
+	Country                          string
+
+	// Examples are sales under the values in the form; ExampleError stands
+	// in when they can't be read. Asking lists what a money change does
+	// and is set when the page is asking the owner to confirm one.
+	Examples     []ExampleRow
+	ExamplePrice string
+	ExampleTax   string // the tax column's heading
+	ExampleError string
+	Asking       []string
+
+	TimeZoneURL string // where the time zone is changed, "" if not by this person
+	YearURL     string // the report for this financial year
+	Owner       bool   // may choose which admins change these settings
+	Admins      []SettingChoice
+	History     []FinanceHistoryRow
+	MadeOn      string // on the summary
+}
+
+// Fact is one setting in words.
+type Fact struct{ Label, Value string }
+
+// SettingChoice is an option; On is whether it is chosen.
+type SettingChoice struct {
+	Value, Label string
+	On           bool
+}
+
+// ExampleRow is one example sale. Was is what the customer pays now, when
+// that would change.
+type ExampleRow struct{ Label, Pays, Was, Tax, Keep string }
+
+// FinanceHistoryRow is one change to the settings.
+type FinanceHistoryRow struct{ At, Who, What, Old, New string }
+
 // AccountBar identifies the signed-in user on app pages.
 type AccountBar struct {
 	// Store is set for a staff member signed in with their PIN on a store
@@ -1550,6 +1629,9 @@ type AccountBar struct {
 	Store bool
 
 	CanManageCash bool
+	// CanFinance links to Business settings: an owner, or an admin an owner
+	// allowed (#1535).
+	CanFinance bool
 	// PlatformAdmin is set for AumKeeper staff (ADMIN_EMAILS): the menu
 	// links to the staff pages. The pages check the address themselves.
 	PlatformAdmin bool
@@ -1563,6 +1645,13 @@ type AccountBar struct {
 	// Currency is the business's ISO currency code ("USD", "NPR"; #1334).
 	// Pages print the business's amounts in it; empty means US dollars.
 	Currency string
+	// Tax is what the business calls its tax, and its registration number
+	// (#1339).
+	Tax currency.Tax
+	// PriceTaxRate is the tax rate inside the business's prices, in
+	// percent; 0 when tax is added or none is charged. Pages that compare
+	// a price with a cost take it off first.
+	PriceTaxRate float64
 	// Scope names this workspace and person ("w12u34"). Browser storage that
 	// holds work in progress is keyed by it, so a shared device never shows
 	// one account's draft to another (#547).

@@ -53,6 +53,8 @@ type SalePreview struct {
 	Subtotal int64         `json:"subtotal"` // cents
 	Tax      int64         `json:"tax"`
 	Total    int64         `json:"total"`
+	// TaxIncluded means Tax is inside Subtotal and Total, not added (#1339).
+	TaxIncluded bool `json:"tax_included,omitempty"`
 	// Missing lists what must be fixed before confirming.
 	Missing    []string `json:"missing,omitempty"`
 	CanConfirm bool     `json:"can_confirm"`
@@ -268,6 +270,7 @@ type approvalRecord struct {
 	Lines       []approvedLine `json:"lines"`
 	Subtotal    int64          `json:"subtotal"` // cents
 	Tax         int64          `json:"tax"`
+	TaxIncluded bool           `json:"tax_included,omitempty"` // inside Total, not added
 	Total       int64          `json:"total"`
 	OrderID     int            `json:"order_id"`
 }
@@ -449,7 +452,7 @@ var (
 func recordFor(o domain.Order, row repository.AssistantDraft, by domain.User, quote string) approvalRecord {
 	rec := approvalRecord{ApprovedBy: by.ID, WorkspaceID: row.WorkspaceID, DraftID: row.ID, DraftHash: repository.DraftHash(row.Payload),
 		Version: row.Version, Quote: quote, Payments: []string{}, Lines: []approvedLine{},
-		Subtotal: domain.Cents(o.Subtotal), Tax: domain.Cents(o.Tax), Total: domain.Cents(o.Total), OrderID: o.ID}
+		Subtotal: domain.Cents(o.Subtotal), Tax: domain.Cents(o.Tax), TaxIncluded: o.TaxInclusive, Total: domain.Cents(o.Total), OrderID: o.ID}
 	for _, it := range o.Items {
 		rec.Lines = append(rec.Lines, approvedLine{ProductID: it.ProductID, Name: it.Name, Quantity: it.Quantity,
 			Unit: domain.Cents(it.UnitPrice), Net: domain.Cents(it.LineTotal)})
@@ -584,16 +587,16 @@ func (s *SaleDrafts) preview(ctx context.Context, row repository.AssistantDraft)
 	if d.Payment == "" {
 		pv.Missing = append(pv.Missing, "Choose how they paid.")
 	}
-	rate, err := s.Orders.TaxRate(ctx, row.WorkspaceID)
+	tax, err := s.Orders.SaleTax(ctx, row.WorkspaceID)
 	if err != nil {
 		return SalePreview{}, err
 	}
 	if len(lines) > 0 {
-		_, totals, err := domain.PriceSale(lines, domain.Discount{}, rate, false)
+		_, totals, err := domain.PriceSale(lines, domain.Discount{}, tax)
 		if err != nil {
 			pv.Missing = append(pv.Missing, err.Error())
 		} else {
-			pv.Subtotal, pv.Tax, pv.Total = totals.Subtotal, totals.Tax, totals.Total
+			pv.Subtotal, pv.Tax, pv.Total, pv.TaxIncluded = totals.Subtotal, totals.Tax, totals.Total, tax.Inclusive
 		}
 	}
 	pv.CanConfirm = row.Status == repository.DraftPending && len(pv.Missing) == 0

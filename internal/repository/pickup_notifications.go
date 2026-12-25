@@ -7,6 +7,7 @@ import (
 	"log"
 	"time"
 
+	"aumkeeper/internal/currency"
 	"aumkeeper/internal/domain"
 
 	"github.com/jackc/pgx/v5"
@@ -80,6 +81,8 @@ type PickupMail struct {
 	PolicyNote           string
 	Pickup               *domain.PickupDetails // snapshot taken at checkout
 	TaxCents, TotalCents int64
+	TaxName              string // "Sales tax"; "" when there is no tax to mention
+	TaxIncluded          bool   // TaxCents is inside the total and the lines
 	Lines                []PickupStatusLine
 }
 
@@ -231,7 +234,8 @@ func ClaimDuePickupMail(ctx context.Context, db pickupStatusDB, now time.Time, l
 // dropped). A quote request alert has no order: its order fields are empty.
 func loadPickupMail(ctx context.Context, db pickupStatusDB, id int) (PickupMail, error) {
 	var m PickupMail
-	var zone string
+	var zone, country, taxName string
+	var taxRate float64
 	err := db.QueryRow(ctx, `
 		SELECT n.id, n.workspace_id, COALESCE(n.order_id, 0), COALESCE(n.inquiry_id, 0), n.attempts, n.event,
 		       CASE WHEN n.event IN ('store_received', 'quote_received') THEN `+verifiedOwnerEmailSQL("n.workspace_id")+`
@@ -243,7 +247,8 @@ func loadPickupMail(ctx context.Context, db pickupStatusDB, id int) (PickupMail,
 		       COALESCE(c.phone_number, ''), COALESCE(o.notes, ''), COALESCE(p.checkout_email, ''),
 		       COALESCE(ROUND(o.tax * 100)::bigint, 0), COALESCE(ROUND(o.total * 100)::bigint, 0), p.pickup_details,
 		       COALESCE(p.expired_by_system_at IS NOT NULL, false),
-		       COALESCE(p.expired_by_system_at IS NOT NULL AND p.ready_at IS NOT NULL, false), COALESCE(w.time_zone, ''), w.currency
+		       COALESCE(p.expired_by_system_at IS NOT NULL AND p.ready_at IS NOT NULL, false), COALESCE(w.time_zone, ''), w.currency,
+		       w.country, COALESCE(o.tax_name, w.tax_name), COALESCE(o.tax_rate, 0)::float8, COALESCE(o.tax_inclusive, false)
 		FROM pickup_notifications n
 		JOIN workspaces w ON w.id = n.workspace_id
 		LEFT JOIN orders o ON o.id = n.order_id AND o.workspace_id = n.workspace_id
@@ -253,9 +258,13 @@ func loadPickupMail(ctx context.Context, db pickupStatusDB, id int) (PickupMail,
 		WHERE n.id = $1 AND (n.order_id IS NULL OR o.id IS NOT NULL)
 	`, id).Scan(&m.ID, &m.WorkspaceID, &m.OrderID, &m.InquiryID, &m.Attempts, &m.Event, &m.Recipient,
 		&m.Number, &m.OrderStatus, &m.Stage, &m.StoreName, &m.StoreReplyTo, &m.Slug,
-		&m.CustomerName, &m.CustomerPhone, &m.Notes, &m.CheckoutEmail, &m.TaxCents, &m.TotalCents, &m.Pickup, &m.Expired, &m.Uncollected, &zone, &m.Currency)
+		&m.CustomerName, &m.CustomerPhone, &m.Notes, &m.CheckoutEmail, &m.TaxCents, &m.TotalCents, &m.Pickup, &m.Expired, &m.Uncollected, &zone, &m.Currency,
+		&country, &taxName, &taxRate, &m.TaxIncluded)
 	if err != nil {
 		return m, fmt.Errorf("load pickup email %d: %w", id, err)
+	}
+	if tax := currency.TaxFor(country, taxName, ""); !tax.Quiet(taxRate) {
+		m.TaxName = tax.Label()
 	}
 	if m.OrderID == 0 {
 		return m, nil
