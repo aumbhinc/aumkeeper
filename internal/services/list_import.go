@@ -3,27 +3,25 @@ package services
 import (
 	"bytes"
 	"context"
-	"encoding/csv"
 	"errors"
 	"fmt"
-	"io"
 	"regexp"
 	"slices"
 	"strings"
 	"time"
-	"unicode/utf8"
 
 	"aumkeeper/internal/config"
 	"aumkeeper/internal/domain"
 	"aumkeeper/internal/repository"
+	"aumkeeper/internal/sheetimport"
 )
 
 // Adding many tasks, customers or orders at once from a pasted list or a
 // CSV (#1678). Staff lists came first and have their own rules
 // (staff_bulk.go); these three share this file.
 
-// MaxListBytes limits one pasted or uploaded list.
-const MaxListBytes = 512 << 10
+// MaxListBytes limits one pasted or uploaded list, spreadsheets included.
+const MaxListBytes = 2 << 20
 
 // What a list holds.
 const (
@@ -33,7 +31,7 @@ const (
 )
 
 // ListMax is how many lines one list may have.
-var ListMax = map[string]int{ListTasks: 300, ListCustomers: 1000, ListOrders: 300}
+var ListMax = map[string]int{ListTasks: 1000, ListCustomers: 2000, ListOrders: 500}
 
 // ErrList is a problem with the whole list; its text is for the owner.
 var ErrList = errors.New("the list could not be read")
@@ -60,10 +58,14 @@ type ListRow struct {
 	// Notes are details that were left out or changed. They never stop
 	// the row being added.
 	Notes []string
+	// Total is an order's total in cents, tax included.
+	Total    int64
+	HasTotal bool
 
 	task     domain.Task
 	customer domain.Customer
 	order    domain.Order
+	ref      string     // an order's number in the list
 	cells    [][]string // the row's lines again, to correct and send back
 }
 
@@ -73,6 +75,8 @@ type ListPlan struct {
 	Add, Skip, Fix int
 	Headings       bool
 	Ignored        []string // columns not used
+	// Unread names other parts that were not read, such as a second sheet.
+	Unread []string
 	// Text is the list to send back. It has only the columns that are used,
 	// without numbers that look like a Social Security or card number;
 	// Removed is set when one was taken out.
@@ -89,10 +93,35 @@ type ListPlan struct {
 // ListResult is what adding a list did.
 type ListResult struct {
 	Added int
+	// Already is how many the check meant to add but found there: the same
+	// list sent twice, or a task finished since.
+	Already int
 	// Left holds the rows that still need a fix, and Text their lines.
 	Left    []ListRow
 	Text    string
 	Removed bool
+}
+
+// ClosedBooks says through which day the books are closed.
+type ClosedBooks interface {
+	ClosedThrough(ctx context.Context, workspaceID int) (time.Time, bool, error)
+}
+
+// closedNote is why a row dated on d can't be saved, or "".
+func (s *ListImportService) closedNote(ctx context.Context, workspaceID int) (func(d time.Time) string, error) {
+	if s.Books == nil {
+		return func(time.Time) string { return "" }, nil
+	}
+	through, closed, err := s.Books.ClosedThrough(ctx, workspaceID)
+	if err != nil {
+		return nil, err
+	}
+	return func(d time.Time) string {
+		if !closed || d.Format(time.DateOnly) > through.Format(time.DateOnly) {
+			return ""
+		}
+		return "The books are closed through " + through.Format("Jan 2, 2006") + ". The owner can reopen them first."
+	}, nil
 }
 
 // ListImportService reads the lists and saves them.
@@ -103,6 +132,7 @@ type ListImportService struct {
 	Customers *CustomerService
 	Products  *ProductService
 	Orders    *OrderService
+	Books     ClosedBooks
 	Location  *time.Location
 	Now       func() time.Time
 }
@@ -118,7 +148,7 @@ func (s *ListImportService) Plan(ctx context.Context, workspaceID int, kind stri
 	if d := today.Sub(day); d < -24*time.Hour || d > 24*time.Hour {
 		day = today
 	}
-	recs, plan, err := parseList(kind, src)
+	recs, plan, err := parseList(ctx, kind, src)
 	if err != nil {
 		return ListPlan{}, err
 	}
@@ -178,6 +208,7 @@ func (s *ListImportService) Add(ctx context.Context, workspaceID int, kind strin
 			case err == nil:
 				res.Added++
 			case errors.As(err, &placed):
+				res.Already++
 			case errors.As(err, &field):
 				// Someone sold the last one since the check.
 				r.Outcome, r.Reason = ListFix, field.Msg
@@ -195,6 +226,10 @@ func (s *ListImportService) Add(ctx context.Context, workspaceID int, kind strin
 	}
 	if err != nil {
 		return res, err
+	}
+	res.Already += len(tasks) + len(customers)
+	if kind != ListOrders {
+		res.Already -= res.Added
 	}
 	var left listWriter
 	if len(res.Left) > 0 && plan.heading != nil {
@@ -240,6 +275,14 @@ var listHeadings = map[string]map[string]string{
 	},
 }
 
+func init() {
+	for _, names := range listHeadings {
+		for n, col := range names {
+			names[sheetimport.NormalizeHeader(n)] = col
+		}
+	}
+}
+
 // headingRow reads a heading row, or returns nil when rec isn't one.
 func headingRow(kind string, rec []string) (cols, ignored []string) {
 	cols = make([]string, len(rec))
@@ -247,7 +290,7 @@ func headingRow(kind string, rec []string) (cols, ignored []string) {
 		if strings.Contains(h, "@") || len(digits(h)) >= 7 {
 			return nil, nil
 		}
-		cols[i] = listHeadings[kind][strings.ToLower(strings.Join(strings.Fields(strings.ReplaceAll(h, "_", " ")), " "))]
+		cols[i] = listHeadings[kind][sheetimport.NormalizeHeader(h)]
 		if cols[i] == "" && h != "" {
 			ignored = append(ignored, h)
 		}
@@ -297,57 +340,89 @@ func (r listRec) get(col string) string {
 	return ""
 }
 
-func parseList(kind string, src []byte) ([]listRec, ListPlan, error) {
+// listTemplateRow starts the example row of a downloaded template. It is
+// never added.
+const listTemplateRow = "EXAMPLE (delete this row)"
+
+// parseList reads a typed or pasted list, a CSV file or an Excel workbook.
+func parseList(ctx context.Context, kind string, src []byte) ([]listRec, ListPlan, error) {
 	var plan ListPlan
-	text, err := listText(src)
+	if len(bytes.TrimSpace(src)) == 0 {
+		return nil, plan, listError("The list is empty. Put one on each line.")
+	}
+	if len(src) > MaxListBytes {
+		return nil, plan, listError("The list is too large. Split it and add one part at a time.")
+	}
+	sheets, err := sheetimport.ReadContext(ctx, src)
+	if errors.Is(err, sheetimport.ErrUnreadable) {
+		return nil, plan, listError("The list could not be read: " + strings.TrimPrefix(err.Error(), sheetimport.ErrUnreadable.Error()+": ") + ".")
+	}
 	if err != nil {
 		return nil, plan, err
 	}
-	comma, text := staffListComma(text)
-	r := csv.NewReader(strings.NewReader(text))
-	r.Comma, r.FieldsPerRecord, r.LazyQuotes, r.TrimLeadingSpace = comma, -1, true, comma != '\t'
+	sheet := sheets[0]
+	for _, other := range sheets[1:] {
+		plan.Unread = append(plan.Unread, "sheet "+other.Name)
+	}
+	rows := sheet.Rows
 
-	var (
-		recs   []listRec
-		kept   listWriter
-		cols   []string
-		used   []string
-		start  = true
-		broken = strings.Count(text, `"`)%2 == 1
-	)
-	for {
-		rec, err := r.Read()
-		if errors.Is(err, io.EOF) {
-			break
-		}
-		if err != nil {
-			return nil, plan, listError("The list could not be read. Check its commas and quotation marks.")
-		}
-		line, _ := r.FieldPos(0)
-		for i := range rec {
-			if broken && strings.Contains(rec[i], "\n") {
-				return nil, plan, listError(fmt.Sprintf("A quotation mark on line %d is never closed. Remove it and check again.", line))
-			}
-			rec[i] = strings.TrimSpace(cellBreaks.Replace(rec[i]))
-		}
-		if allBlank(rec) {
+	// The column names are on the first line, or under a title or two.
+	var cols, used []string
+	rows0 := 1
+	for i := range min(len(rows), 5) {
+		c, ignored := headingRow(kind, rows[i].Cells)
+		if c == nil {
 			continue
 		}
-		if start {
-			start = false
-			if cols, plan.Ignored = headingRow(kind, rec); cols != nil {
-				plan.Headings, plan.heading, used = true, usedCells(cols, rec), usedCells(cols, cols)
-				kept.write(line, plan.heading)
-				continue
+		for _, above := range rows[:i] {
+			if len(above.Cells) > 1 && i > 0 && filled(above.Cells) > 1 {
+				c = nil // more than a title: it is a line of the list
 			}
 		}
+		if c == nil {
+			break
+		}
+		for _, above := range rows[:i] {
+			plan.Unread = append(plan.Unread, fmt.Sprintf("line %d (%s)", above.Line, strings.Join(above.Cells, " ")))
+		}
+		cols, plan.Ignored = c, ignored
+		plan.Headings, plan.heading, used = true, usedCells(cols, rows[i].Cells), usedCells(cols, cols)
+		rows0, rows = rows[i].Line, rows[i+1:]
+		break
+	}
+
+	var recs []listRec
+	var kept listWriter
+	if cols != nil {
+		kept.write(rows0, plan.heading)
+	}
+	for _, row := range rows {
+		rec := row.Cells
 		if cols != nil {
+			// A stray quotation mark can join two whole lines into one.
+			if len(cols) > 1 && row.Joined >= len(cols)-1 {
+				return nil, plan, listError(fmt.Sprintf("Line %d has a quotation mark that joins it to the next line. Remove it and check again.", row.Line))
+			}
 			rec = usedCells(cols, rec)
 		}
+		if filled(rec) == 0 {
+			if filled(row.Cells) > 0 {
+				plan.Unread = append(plan.Unread, fmt.Sprintf("line %d (nothing in the columns used)", row.Line))
+			}
+			continue
+		}
+		if strings.EqualFold(rec[0], listTemplateRow) {
+			continue
+		}
 		for i := range rec {
+			if rec[i] == sheetimport.NoFormulaValue {
+				return nil, plan, listError(fmt.Sprintf("Line %d has a formula without a saved result. Open the file in Excel, save it and choose it again.", row.Line))
+			}
+			rec[i] = strings.TrimSpace(cellBreaks.Replace(rec[i]))
 			// Phone numbers, ZIP codes and product codes stay as they are.
-			if c := ""; cols != nil {
-				if c = used[i]; c == "phone" || c == "zip" || c == "sku" || c == "product" || c == "order" {
+			if cols != nil {
+				switch used[i] {
+				case "phone", "zip", "sku", "product", "order", "amount":
 					continue
 				}
 			} else if kind == ListOrders {
@@ -358,14 +433,16 @@ func parseList(kind string, src []byte) ([]listRec, ListPlan, error) {
 				plan.Removed = true
 			}
 		}
-		if allBlank(rec) {
+		if filled(rec) == 0 {
 			continue
 		}
-		kept.write(line, rec)
+		// Each stays on its own line, so a line number means the same in the
+		// owner's list and in the one shown back.
+		kept.write(row.Line, rec)
 		if len(recs) == ListMax[kind] {
-			return nil, plan, listError(fmt.Sprintf("Add up to %d lines at a time.", ListMax[kind]))
+			return nil, plan, listError(fmt.Sprintf("Add up to %d lines at a time. Split the list and add one part at a time.", ListMax[kind]))
 		}
-		recs = append(recs, listRec{line: line, cols: used, cells: rec})
+		recs = append(recs, listRec{line: row.Line, cols: used, cells: rec})
 	}
 	if len(recs) == 0 {
 		return nil, plan, listError("The list is empty. Put one on each line.")
@@ -374,32 +451,13 @@ func parseList(kind string, src []byte) ([]listRec, ListPlan, error) {
 	return recs, plan, nil
 }
 
-// listText returns the list as UTF-8 with plain line ends (see StaffListText).
-func listText(src []byte) (string, error) {
-	if len(src) > MaxListBytes {
-		return "", listError("The list is too large. Split it and add one part at a time.")
-	}
-	if bytes.IndexByte(src, 0) >= 0 {
-		return "", listError("That file is not a text list. Save the spreadsheet as CSV, or copy its cells and paste them here.")
-	}
-	text := string(bytes.TrimPrefix(src, []byte{0xEF, 0xBB, 0xBF}))
-	if !utf8.ValidString(text) {
-		var b strings.Builder
-		for _, c := range []byte(text) {
-			switch {
-			case c == 0x91 || c == 0x92:
-				b.WriteByte('\'')
-			case c == 0x96 || c == 0x97:
-				b.WriteByte('-')
-			case c >= 0x80 && c < 0xA0:
-				return "", listError("Some letters in that file could not be read. Save it as CSV UTF-8, or copy its cells and paste them here.")
-			default:
-				b.WriteRune(rune(c))
-			}
+func filled(rec []string) (n int) {
+	for _, c := range rec {
+		if c != "" {
+			n++
 		}
-		text = b.String()
 	}
-	return strings.ReplaceAll(strings.ReplaceAll(text, "\r\n", "\n"), "\r", "\n"), nil
+	return n
 }
 
 // listWriter writes lines again, each where it was, so a line number means
@@ -449,7 +507,7 @@ func luhn(d string) bool {
 
 var (
 	listClock   = regexp.MustCompile(`[T ]+[0-9]{1,2}:[0-9]{2}.*$`)
-	listNumeric = regexp.MustCompile(`^([0-9]{1,2})[/.-]([0-9]{1,2})(?:[/.-]([0-9]{4}|[0-9]{2}))?$`)
+	listNumeric = regexp.MustCompile(`^([0-9]{1,2})(?:[/-]([0-9]{1,2})|[/.-]([0-9]{1,2})[/.-]([0-9]{4}|[0-9]{2}))$`)
 )
 
 // listDate reads a day as people write it. ok is false when s isn't a day;
@@ -478,9 +536,10 @@ func listDate(s string, today time.Time, country string) (d time.Time, ok bool, 
 		}
 	}
 	if m := listNumeric.FindStringSubmatch(s); m != nil {
-		a, b, year := atoi(m[1]), atoi(m[2]), 2000 // a leap year
-		if m[3] != "" {
-			if year = atoi(m[3]); year < 100 {
+		// 3.25 is a price, not March 25; 25.3.2027 is a day.
+		a, b, year := atoi(m[1]), atoi(m[2]+m[3]), 2000 // a leap year
+		if m[4] != "" {
+			if year = atoi(m[4]); year < 100 {
 				year += 2000
 			}
 		}
@@ -497,7 +556,7 @@ func listDate(s string, today time.Time, country string) (d time.Time, ok bool, 
 		if month < 1 || month > 12 || d.Day() != day || d.Year() < 2000 || d.Year() > 2100 {
 			return d, true, "This is not a date. Write it such as 2026-12-31."
 		}
-		if m[3] == "" {
+		if m[4] == "" {
 			d = next(d)
 		}
 		return d, true, ""
@@ -527,3 +586,11 @@ func atoi(s string) (n int) {
 }
 
 func nameKey(s string) string { return strings.ToLower(strings.Join(strings.Fields(s), " ")) }
+
+// dayHasYear is false for a day written without its year ("12/24"): read a
+// year earlier, it is another day. "Tomorrow" counts as without one too.
+func dayHasYear(s string, today time.Time, country string) bool {
+	now, _, _ := listDate(s, today, country)
+	before, _, _ := listDate(s, today.AddDate(-1, 0, 0), country)
+	return now.Equal(before)
+}

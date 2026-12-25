@@ -3,6 +3,7 @@ package repository
 import (
 	"context"
 	"fmt"
+	"time"
 
 	"aumkeeper/internal/domain"
 
@@ -101,4 +102,25 @@ func (r *ListImportRepository) AddCustomers(ctx context.Context, workspaceID int
 		return 0, fmt.Errorf("commit: %w", err)
 	}
 	return added, nil
+}
+
+// CustomersWithListOrders are the named customers who already have an order
+// from a list on that day, so a list that grew by a line can be noticed.
+func (r *ListImportRepository) CustomersWithListOrders(ctx context.Context, workspaceID int, day time.Time) (map[int]bool, error) {
+	rows, err := r.repos.DB.Query(ctx, `
+		SELECT DISTINCT o.customer_id FROM orders o JOIN customers c ON c.id = o.customer_id
+		WHERE o.workspace_id = $1 AND o.order_date = $2::date AND o.client_token LIKE 'list-%'
+		  AND o.status <> 'cancelled' AND NOT c.is_walk_in`, workspaceID, day)
+	if err != nil {
+		return nil, fmt.Errorf("orders from lists: %w", err)
+	}
+	ids, err := pgx.CollectRows(rows, pgx.RowTo[int])
+	if err != nil {
+		return nil, fmt.Errorf("orders from lists: %w", err)
+	}
+	out := map[int]bool{}
+	for _, id := range ids {
+		out[id] = true
+	}
+	return out, nil
 }

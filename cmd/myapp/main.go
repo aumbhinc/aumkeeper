@@ -975,6 +975,7 @@ func buildRoutesWithMailer(renderer *render.Renderer, pool *pgxpool.Pool, mailer
 		listService = &services.ListImportService{
 			Repo: repository.NewListImportRepository(repository.New(pool)), Tasks: taskService, Staff: staffService,
 			Customers: customerService, Products: productService, Orders: orderService, Location: config.Location(), Now: time.Now,
+			Books: repository.NewBooksLock(repository.New(pool)),
 		}
 	}
 	listImport := protect(handlers.NewListImportHandler(renderer, listService))

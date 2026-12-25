@@ -24,11 +24,16 @@ type ListImportView struct {
 	Fix      int
 	Headings bool
 	Ignored  []string
+	Unread   []string // parts of the file that were not read
 	// Money says how orders are priced and taxed.
 	Money string
+	// Warn is something the owner should know before adding.
+	Warn string
 	// Done is set after adding, when some rows were not saved.
 	Done  bool
 	Added int
+	// Already is how many were there already when adding.
+	Already int
 }
 
 // ListImportRow is one row of the check.
@@ -39,4 +44,5 @@ type ListImportRow struct {
 	Label   string // "Will add", "Skipped", "Needs a fix"
 	Reason  string
 	Notes   []string
+	Total   string // an order's total
 }

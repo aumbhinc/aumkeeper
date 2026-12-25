@@ -1,6 +1,7 @@
 package handlers
 
 import (
+	"cmp"
 	"errors"
 	"log"
 	"net/http"
@@ -47,7 +48,6 @@ func NewTasksHandler(r *render.Renderer, tasks *services.TaskService, staff *ser
 // parameter (shared with the staff page).
 var TaskNotices = map[string]string{
 	"task_added":          "Task added.",
-	"task_list_added":     "Your list was added.",
 	"task_start":          "Task started.",
 	"task_done":           "Task marked done. If it needs checking, it's now waiting for an owner or admin.",
 	"task_approve":        "Checked and approved. The task is done.",
@@ -129,7 +129,7 @@ func (h *TasksHandler) list(w http.ResponseWriter, r *http.Request) {
 	q := r.URL.Query()
 	view := render.TasksView{
 		Filter: q.Get("status"),
-		Notice: TaskNotices[q.Get("msg")],
+		Notice: cmp.Or(listNotice(r, services.ListTasks), TaskNotices[q.Get("msg")]),
 		Error:  TaskErrors[q.Get("err")],
 		Staff:  h.staffOptions(r),
 		Next:   r.URL.RequestURI(),

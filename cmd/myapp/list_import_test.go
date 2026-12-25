@@ -41,7 +41,7 @@ func TestListImport(t *testing.T) {
 	h := handlers.NewListImportHandler(render.NewRenderer(loadTemplates(t), false), &services.ListImportService{
 		Repo: repository.NewListImportRepository(repos), Tasks: services.NewTaskService(repository.NewTaskRepository(repos)), Staff: staff,
 		Customers: customers, Products: products, Orders: services.NewOrderService(repository.NewOrderRepository(repos), time.UTC),
-		Location: time.UTC, Now: time.Now,
+		Location: time.UTC, Now: time.Now, Books: repository.NewBooksLock(repos),
 	})
 	owner := newAccount(t, ctx, pool, "owner@example.com")
 	owner.Role = domain.RoleOwner
@@ -143,7 +143,7 @@ func TestListImport(t *testing.T) {
 		}
 	}
 	list = check("orders", "", "Customer,Product,Qty,Price\nMaria Lopez,Orange juice,3,0.01\nmaria@example.com,BG-1,2,0.01\nWalk-in,orange juice,1,0.01\n",
-		"2 to add", "Not used: Price", "3 × Orange juice · 2 × Bagel", "Walk-in customer", "No sales tax is added")
+		"2 to add", "Not used: Price", "Total $12.00", "3 × Orange juice · 2 × Bagel", "Walk-in customer", "No sales tax is added")
 	commit("orders", list)
 	stock := func(sku string) int {
 		return count("SELECT stock_quantity FROM products WHERE workspace_id = $1 AND sku = $2", ws, sku)
@@ -171,6 +171,27 @@ func TestListImport(t *testing.T) {
 	}
 	if n := count("SELECT count(*) FROM orders WHERE workspace_id = $1", ws); n != 3 {
 		t.Errorf("orders = %d, want 3", n)
+	}
+
+	// From the review of #1679: two order numbers are two orders even with the
+	// same items, a day without its year can't become next year's, and a comma
+	// in a quantity is never dropped.
+	if _, err := pool.Exec(ctx, "UPDATE products SET stock_quantity = 100 WHERE workspace_id = $1", ws); err != nil {
+		t.Fatal(err)
+	}
+	list = check("orders", "Order #,Customer,Product,Qty\n101,Walk-in,OJ-1,2\n102,Walk-in,OJ-1,2\n103,Maria Lopez,Bagel,1\n104,Maria Lopez,Bagel,1", "", "4 to add", "already has an order from a list today")
+	commit("orders", list)
+	if n := count("SELECT count(*) FROM orders WHERE workspace_id = $1", ws); n != 7 {
+		t.Errorf("orders = %d, want 7", n)
+	}
+	if a, b := stock("OJ-1"), stock("BG-1"); a != 96 || b != 98 {
+		t.Errorf("stock = %d and %d, want 96 and 98", a, b)
+	}
+	yesterday := time.Now().UTC().AddDate(0, 0, -1)
+	check("orders", "Walk-in, Bagel, 1, "+yesterday.Format("1/2"), "", "0 to add", "Write the year")
+	check("orders", "", "Customer;Product;Qty\nWalk-in;Bagel;3,00\n", "0 to add", "without a comma")
+	if rec := send(owner, "/orders/import/commit", "Walk-in, Bagel, 7", ""); rec.Header().Get("Location") != "/orders?list=1-0" {
+		t.Errorf("after adding one order: %q", rec.Header().Get("Location"))
 	}
 
 	// Another business compares with its own records and can't sell ours;

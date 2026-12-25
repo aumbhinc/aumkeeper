@@ -22,7 +22,7 @@
   <header class="form-header">
     <div class="banner-title">
       <h1>{{ if $v.Done }}Some lines need a fix{{ else if $v.Checking }}Check your list{{ else }}{{ $v.Title }}{{ end }}</h1>
-      <p>{{ if $v.Done }}{{ $v.Added }} added now. {{ $v.Fix }} not saved.{{ else if $v.Checking }}Nothing has been saved yet.{{ else }}{{ $v.Intro }}{{ end }}</p>
+      <p>{{ if $v.Done }}{{ $v.Added }} added now. {{ $v.Fix }} not saved.{{ if $v.Already }} {{ $v.Already }} already there.{{ end }}{{ else if $v.Checking }}Nothing has been saved yet.{{ else }}{{ $v.Intro }}{{ end }}</p>
     </div>
     <a href="/{{ $v.Kind }}" class="btn">Back</a>
   </header>
@@ -35,10 +35,13 @@
     {{ if not $v.Done }}<p>{{ $v.Add }} to add · {{ $v.Skip }} skipped · {{ $v.Fix }} to fix</p>{{ end }}
     {{ with $v.Money }}<p class="field-hint">{{ . }}</p>{{ end }}
     {{ if $v.Headings }}<p class="field-hint">The first line was read as column names.{{ with $v.Ignored }} Not used: {{ range $i, $c := . }}{{ if $i }}, {{ end }}{{ $c }}{{ end }}.{{ end }}</p>{{ end }}
+    {{ with $v.Unread }}<p class="field-hint" role="status">Not read: {{ range $i, $c := . }}{{ if $i }}, {{ end }}{{ $c }}{{ end }}.</p>{{ end }}
+    {{ with $v.Warn }}<p class="field-hint" role="status">{{ . }}</p>{{ end }}
     <ul>
       {{ range $v.Rows }}
       <li><strong>{{ with .Name }}{{ . }}{{ else }}No name{{ end }}</strong> · {{ .Label }}{{ if .Reason }} (line {{ .Line }}){{ end }}
         {{ with .Details }}<small>{{ . }}</small>{{ end }}
+        {{ with .Total }}<small>Total {{ . }}</small>{{ end }}
         {{ with .Reason }}<small>{{ . }}</small>{{ end }}
         {{ range .Notes }}<small>{{ . }}</small>{{ end }}
       </li>
@@ -54,6 +57,7 @@
   {{ end }}
   {{ if $v.List }}
   <form method="POST" action="{{ if eq $v.Kind "tasks" }}/tasks/import{{ else if eq $v.Kind "customers" }}/customers/import{{ else }}/orders/import{{ end }}" enctype="multipart/form-data" class="card" style="margin-top:16px">
+    <input type="hidden" name="day" value="{{ $v.Day }}">
     <label for="list">Change the list</label>
     <textarea id="list" name="list" autocomplete="off" spellcheck="false">{{ "\n" }}{{ $v.List }}</textarea>
     <div class="form-actions" style="margin-top:12px"><button class="btn" type="submit">Check again</button></div>
@@ -61,14 +65,15 @@
   {{ end }}
   {{ else }}
   <form method="POST" action="{{ if eq $v.Kind "tasks" }}/tasks/import{{ else if eq $v.Kind "customers" }}/customers/import{{ else }}/orders/import{{ end }}" enctype="multipart/form-data">
+    {{ with $v.Day }}<input type="hidden" name="day" value="{{ . }}">{{ end }}
     <div class="card">
       <label for="list">{{ $v.Label }}</label>
       <p class="field-hint" id="list-help">{{ $v.Help }}</p>
       <textarea id="list" name="list" aria-describedby="list-help" autocomplete="off" spellcheck="false" placeholder="{{ $v.Placeholder }}">{{ "\n" }}{{ $v.List }}</textarea>
       <div class="form-group">
-        <label for="file">Or choose a spreadsheet saved as CSV</label>
+        <label for="file">Or choose an Excel or CSV file</label>
         <p class="field-hint" id="file-help">Its first row can name the columns: {{ $v.Columns }}. You can also copy cells from a spreadsheet and paste them above.</p>
-        <input id="file" name="file" type="file" accept=".csv,.txt,text/csv,text/plain" aria-describedby="file-help">
+        <input id="file" name="file" type="file" accept=".xlsx,.csv,.txt,text/csv,text/plain,application/vnd.openxmlformats-officedocument.spreadsheetml.sheet" aria-describedby="file-help">
       </div>
     </div>
     <div class="form-actions"><button class="btn btn-primary" type="submit">Check the list</button></div>

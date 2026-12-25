@@ -147,8 +147,8 @@ func (h *OrdersHandler) list(w http.ResponseWriter, r *http.Request) {
 			}
 		}
 	}
-	if q.Get("done") == "list_added" {
-		view.Notice = "Your orders were added."
+	if n := listNotice(r, services.ListOrders); n != "" {
+		view.Notice = n
 	}
 	view.CanImport = h.Orders != nil && canManage(r)
 	switch q.Get("error") {

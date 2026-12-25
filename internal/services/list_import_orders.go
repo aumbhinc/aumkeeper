@@ -44,12 +44,20 @@ func (s *ListImportService) planOrders(ctx context.Context, workspaceID int, pla
 	if err != nil {
 		return err
 	}
-	who, whoName := lookup{}, map[int]string{}
+	closed, err := s.closedNote(ctx, workspaceID)
+	if err != nil {
+		return err
+	}
+	today, err := s.Repo.CustomersWithListOrders(ctx, workspaceID, plan.Day)
+	if err != nil {
+		return err
+	}
+	who, whoName, level := lookup{}, map[int]string{}, map[int]string{}
 	for _, c := range customers {
 		if c.Status != domain.CustomerActive || c.WalkIn {
 			continue
 		}
-		whoName[c.ID] = CustomerName(c)
+		whoName[c.ID], level[c.ID] = CustomerName(c), c.PriceLevel
 		for _, n := range []string{CustomerName(c), c.Company, c.Email, c.PhoneNumber} {
 			who.add(n, c.ID)
 		}
@@ -120,6 +128,9 @@ func (s *ListImportService) planOrders(ctx context.Context, workspaceID int, pla
 				fail("The date can't be read. Write it such as 2026-12-31.")
 			case d.Before(plan.Day):
 				fail("This date has passed. This page adds new orders and takes their items out of stock, so past sales can't go in here.")
+			case d.After(plan.Day.AddDate(0, 0, 7)) && !dayHasYear(date, plan.Day, country):
+				// "12/24" on the 25th is a sale from yesterday, not next year's.
+				fail("Write the year of this date too, such as 2026-12-31.")
 			case d.After(plan.Day.AddDate(1, 0, 0)):
 				fail("This date is more than a year away. Check it.")
 			}
@@ -148,24 +159,29 @@ func (s *ListImportService) planOrders(ctx context.Context, workspaceID int, pla
 		default:
 			what = items[id].Name
 		}
-		q, err := strconv.Atoi(strings.TrimSuffix(strings.ReplaceAll(quantity, ",", ""), ".0"))
+		// A comma may mean thousands or decimals, so it is asked about and
+		// never dropped: 3,00 is not 300.
+		q, err := strconv.Atoi(strings.TrimSuffix(strings.TrimSuffix(quantity, ".00"), ".0"))
 		if quantity == "" {
 			fail("Enter the quantity.")
 		} else if err != nil || q < 1 || q > MaxOrderQuantity {
-			fail(fmt.Sprintf("Quantities must be whole numbers between 1 and %d.", MaxOrderQuantity))
+			fail(fmt.Sprintf("Quantities must be whole numbers between 1 and %d, without a comma.", MaxOrderQuantity))
 		}
 
 		// Lines with the same order number, or else the same customer and
 		// day, are one order.
 		group := "r:" + nameKey(ref)
 		if ref == "" {
-			group = fmt.Sprintf("c:%s\n%s", nameKey(shown), o.OrderDate.Format(time.DateOnly))
+			group = fmt.Sprintf("c:%d\n%t\n%s", o.CustomerID, o.WalkIn, o.OrderDate.Format(time.DateOnly))
+			if o.CustomerID == 0 && !o.WalkIn {
+				group += "\n" + nameKey(shown)
+			}
 		}
 		i, ok := rowOf[group]
 		if !ok {
 			i = len(plan.Rows)
 			rowOf[group] = i
-			row := ListRow{Line: rec.line, Name: shown, Outcome: ListAdd, order: o}
+			row := ListRow{Line: rec.line, Name: shown, Outcome: ListAdd, order: o, ref: nameKey(ref)}
 			if ref != "" {
 				row.Details = append(row.Details, "Order "+ref)
 			}
@@ -174,6 +190,9 @@ func (s *ListImportService) planOrders(ctx context.Context, workspaceID int, pla
 		}
 		row := &plan.Rows[i]
 		row.cells = append(row.cells, rec.cells)
+		if q > 0 && err == nil {
+			quantity = strconv.Itoa(q) // what will be sold, not what was typed
+		}
 		row.Details = append(row.Details, fmt.Sprintf("%s × %s", quantity, what))
 		if ok {
 			if row.order.CustomerID != o.CustomerID || row.order.WalkIn != o.WalkIn || !row.order.OrderDate.Equal(o.OrderDate) {
@@ -201,7 +220,7 @@ func (s *ListImportService) planOrders(ctx context.Context, workspaceID int, pla
 		}
 		// The key is made from the order itself, so the same list sent again
 		// that day, from this page or a new one, places nothing twice.
-		row.order.ClientToken = orderListKey(row.order)
+		row.order.ClientToken = orderListKey(row.order, row.ref)
 		placed, err := s.Orders.PlacedWith(ctx, workspaceID, row.order.ClientToken)
 		if err != nil {
 			return err
@@ -222,10 +241,29 @@ func (s *ListImportService) planOrders(ctx context.Context, workspaceID int, pla
 				row.Outcome, row.Reason = ListFix, fmt.Sprintf("Not enough stock: only %d of %s left for this order.", max(left[id], 0), items[id].Name)
 			}
 		}
-		if row.Outcome == ListAdd {
-			for id, n := range need {
-				left[id] -= n
+		if msg := closed(row.order.OrderDate); msg != "" && row.Outcome == ListAdd {
+			row.Outcome, row.Reason = ListFix, msg
+		}
+		if row.Outcome != ListAdd {
+			continue
+		}
+		lines := make([]domain.PriceLine, 0, len(row.order.Items))
+		for _, it := range row.order.Items {
+			p := items[it.ProductID]
+			cents, _ := domain.SellPrice(p.Price, p.WholesalePrice, p.Tiers, level[row.order.CustomerID], it.Quantity)
+			if cents == 0 {
+				row.Notes = append(row.Notes, p.Name+" has a price of 0, so it is free in this order.")
 			}
+			lines = append(lines, domain.PriceLine{UnitCents: cents, Quantity: it.Quantity})
+		}
+		if _, t, err := domain.PriceSale(lines, domain.Discount{}, plan.TaxRate, false); err == nil {
+			row.Total, row.HasTotal = t.Total, true
+		}
+		if today[row.order.CustomerID] {
+			row.Notes = append(row.Notes, row.Name+" already has an order from a list today. Check that this isn't the same one with a line added.")
+		}
+		for id, n := range need {
+			left[id] -= n
 		}
 	}
 	return nil
@@ -236,11 +274,15 @@ func (s *ListImportService) phone(ctx context.Context, v string) (string, bool) 
 	return c.PhoneNumber, phoneLike(v)
 }
 
-func orderListKey(o domain.Order) string {
+func orderListKey(o domain.Order, ref string) string {
 	h := sha256.New()
 	fmt.Fprintf(h, "%d|%t|%s|%q", o.CustomerID, o.WalkIn, o.OrderDate.Format(time.DateOnly), o.Notes)
 	for _, it := range o.Items {
 		fmt.Fprintf(h, "|%d:%d", it.ProductID, it.Quantity)
+	}
+	if ref != "" {
+		// Two order numbers are two orders, even with the same items.
+		fmt.Fprintf(h, "|ref:%q", ref)
 	}
 	return "list-" + hex.EncodeToString(h.Sum(nil))[:40]
 }

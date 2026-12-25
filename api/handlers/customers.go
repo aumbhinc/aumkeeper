@@ -248,11 +248,8 @@ func (h *CustomersHandler) list(w http.ResponseWriter, r *http.Request) {
 			}
 		}
 	}
-	switch q.Get("msg") {
-	case "deleted":
+	if view.Notice = listNotice(r, services.ListCustomers); q.Get("msg") == "deleted" {
 		view.Notice = "The customer was deleted."
-	case "list_added":
-		view.Notice = "Your list was added."
 	}
 	view.CanImport = h.Service != nil && canManage(r)
 	// No customer is opened unless asked for: on a phone the card is a

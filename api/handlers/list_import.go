@@ -97,8 +97,8 @@ func (h *ListImportHandler) show(w http.ResponseWriter, r *http.Request, status 
 func (h *ListImportHandler) post(w http.ResponseWriter, r *http.Request, kind string, commit bool) {
 	const limit = services.MaxListBytes
 	v := listPage(kind)
-	r.Body = http.MaxBytesReader(w, r.Body, 4*limit)
-	if err := r.ParseMultipartForm(4 * limit); err != nil {
+	r.Body = http.MaxBytesReader(w, r.Body, 3*limit)
+	if err := r.ParseMultipartForm(3 * limit); err != nil {
 		v.Problem = "The list could not be read, or it is too large. Split it and add one part at a time."
 		h.show(w, r, http.StatusBadRequest, v)
 		return
@@ -131,14 +131,14 @@ func (h *ListImportHandler) post(w http.ResponseWriter, r *http.Request, kind st
 		return
 	}
 
-	plan, err := h.Service.Plan(r.Context(), workspaceID(r), kind, list, time.Time{})
+	plan, err := h.Service.Plan(r.Context(), workspaceID(r), kind, list, day)
 	if err != nil {
 		h.fail(w, r, v, typed, err, "Something went wrong, and nothing was saved. Please check the list again.")
 		return
 	}
 	v.Checking, v.List, v.Removed, v.Day = true, plan.Text, plan.Removed, plan.Day.Format(time.DateOnly)
-	v.Add, v.Skip, v.Fix, v.Rows = plan.Add, plan.Skip, plan.Fix, listImportRows(plan.Rows)
-	v.Headings, v.Ignored = plan.Headings, plan.Ignored
+	v.Add, v.Skip, v.Fix, v.Rows = plan.Add, plan.Skip, plan.Fix, listImportRows(r, plan.Rows)
+	v.Headings, v.Ignored, v.Unread = plan.Headings, plan.Ignored, plan.Unread
 	if kind == services.ListOrders {
 		v.Money = "Prices come from your products, and items are taken out of stock. "
 		if plan.TaxRate > 0 {
@@ -159,13 +159,36 @@ func (h *ListImportHandler) commit(w http.ResponseWriter, r *http.Request, v ren
 	log.Printf("✅ %s list: %d added, %d to fix", v.Kind, res.Added, len(res.Left))
 	if len(res.Left) > 0 {
 		v.Checking, v.Done, v.Problem = true, true, "These lines were not saved. Correct them below."
-		v.Added, v.Fix, v.Rows, v.List, v.Removed = res.Added, len(res.Left), listImportRows(res.Left), res.Text, res.Removed
+		v.Already = res.Already
+		v.Added, v.Fix, v.Rows, v.List, v.Removed = res.Added, len(res.Left), listImportRows(r, res.Left), res.Text, res.Removed
 		h.show(w, r, http.StatusOK, v)
 		return
 	}
-	http.Redirect(w, r, map[string]string{
-		services.ListTasks: "/tasks?msg=task_list_added", services.ListCustomers: "/customers?msg=list_added", services.ListOrders: "/orders?done=list_added",
-	}[v.Kind], http.StatusSeeOther)
+	http.Redirect(w, r, fmt.Sprintf("/%s?list=%d-%d", v.Kind, res.Added, res.Already), http.StatusSeeOther)
+}
+
+// listNotice says how many were saved, after adding a list, or "".
+func listNotice(r *http.Request, kind string) string {
+	a, b, ok := strings.Cut(r.URL.Query().Get("list"), "-")
+	added, err1 := strconv.Atoi(a)
+	already, err2 := strconv.Atoi(b)
+	if !ok || err1 != nil || err2 != nil || added < 0 || already < 0 || added > 10000 || already > 10000 {
+		return ""
+	}
+	v, were := listPages[kind], func(n int) string {
+		if n == 1 {
+			return "1 " + listPages[kind].One + " was"
+		}
+		return fmt.Sprintf("%d %s were", n, listPages[kind].Many)
+	}
+	out := were(added) + " added."
+	if added == 0 {
+		out = "No new " + v.Many + " were added."
+	}
+	if already > 0 {
+		out += " " + were(already) + " already there, and not added again."
+	}
+	return out
 }
 
 func (h *ListImportHandler) fail(w http.ResponseWriter, r *http.Request, v render.ListImportView, typed string, err error, otherwise string) {
@@ -180,13 +203,19 @@ func (h *ListImportHandler) fail(w http.ResponseWriter, r *http.Request, v rende
 	h.show(w, r, http.StatusInternalServerError, v)
 }
 
-func listImportRows(rows []services.ListRow) []render.ListImportRow {
+func listImportRows(r *http.Request, rows []services.ListRow) []render.ListImportRow {
 	label := map[string]string{services.ListAdd: "Will add", services.ListSkip: "Skipped", services.ListFix: "Needs a fix"}
+	cur := businessCurrency(r)
 	out := make([]render.ListImportRow, 0, len(rows))
 	for _, l := range rows {
 		details := slices.DeleteFunc(slices.Clone(l.Details), func(d string) bool { return d == "" })
+		total := ""
+		if l.HasTotal {
+			total = cur.Cents(l.Total)
+		}
 		out = append(out, render.ListImportRow{
-			Line: l.Line, Name: l.Name, Details: strings.Join(details, " · "), Label: label[l.Outcome], Reason: l.Reason, Notes: l.Notes,
+			Total: total,
+			Line:  l.Line, Name: l.Name, Details: strings.Join(details, " · "), Label: label[l.Outcome], Reason: l.Reason, Notes: l.Notes,
 		})
 	}
 	return out

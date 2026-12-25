@@ -1,9 +1,12 @@
 package services
 
 import (
+	"context"
 	"strings"
 	"testing"
 	"time"
+
+	"aumkeeper/internal/domain"
 )
 
 func TestListDate(t *testing.T) {
@@ -14,7 +17,7 @@ func TestListDate(t *testing.T) {
 		{"1/5", "US", "2027-01-05"}, {"12/24", "US", "2026-12-24"}, {"2/29", "US", "2028-02-29"}, {"3/4/27", "US", "2027-03-04"},
 		{"Jan 5", "US", "2027-01-05"}, {"January 5, 2027", "US", "2027-01-05"}, {"31 Dec", "US", "2026-12-31"},
 		{"31/12/2026", "NP", "2026-12-31"}, {"5/6/2027", "NP", "bad"}, {"13/13/2026", "US", "bad"}, {"2/30/2027", "US", "bad"},
-		{"grill", "US", ""}, {"", "US", ""}, {"555-1234", "US", ""},
+		{"3.25", "US", ""}, {"25.3.2027", "NP", "2027-03-25"}, {"grill", "US", ""}, {"", "US", ""}, {"555-1234", "US", ""},
 	} {
 		d, ok, bad := listDate(c.in, today, c.country)
 		got := ""
@@ -30,7 +33,7 @@ func TestListDate(t *testing.T) {
 }
 
 func TestParseList(t *testing.T) {
-	recs, plan, err := parseList(ListCustomers, []byte("Name,SSN,Phone,Zip,Notes\r\nMaria Lopez,000-12-3456,555-123-4567,75040-1234,card 4242 4242 4242 4242 ok\r\n"))
+	recs, plan, err := parseList(context.Background(), ListCustomers, []byte("Name,SSN,Phone,Zip,Notes\r\nMaria Lopez,000-12-3456,555-123-4567,75040-1234,card 4242 4242 4242 4242 ok\r\n"))
 	if err != nil || len(recs) != 1 || !plan.Headings || strings.Join(plan.Ignored, ",") != "SSN" {
 		t.Fatalf("%v %+v %+v", err, recs, plan)
 	}
@@ -41,27 +44,43 @@ func TestParseList(t *testing.T) {
 		t.Errorf("cells: %+v", r)
 	}
 	// What is sent back reads the same again.
-	again, plan2, err := parseList(ListCustomers, []byte(plan.Text))
+	again, plan2, err := parseList(context.Background(), ListCustomers, []byte(plan.Text))
 	if err != nil || len(again) != 1 || plan2.Text != plan.Text || again[0].line != recs[0].line {
 		t.Errorf("second read: %v %q, want %q", err, plan2.Text, plan.Text)
 	}
 	// Cells copied from a spreadsheet are separated by tabs.
-	if recs, _, err := parseList(ListOrders, []byte("Customer\tItem\tQty\nMaria\tJuice, orange\t3")); err != nil || recs[0].get("product") != "Juice, orange" {
+	if recs, _, err := parseList(context.Background(), ListOrders, []byte("Customer\tItem\tQty\nMaria\tJuice, orange\t3")); err != nil || recs[0].get("product") != "Juice, orange" {
 		t.Errorf("tabs: %v %+v", err, recs)
 	}
 	// Barcodes aren't card numbers.
-	if recs, _, _ := parseList(ListOrders, []byte("Maria,4242424242424242,1")); recs[0].cells[1] == "" {
+	if recs, _, _ := parseList(context.Background(), ListOrders, []byte("Maria,4242424242424242,1")); recs[0].cells[1] == "" {
 		t.Error("a product code was removed")
 	}
-	if recs, _, err := parseList(ListTasks, []byte(`Fix 6" pipe`)); err != nil || recs[0].cells[0] != `Fix 6" pipe` {
+	if recs, _, err := parseList(context.Background(), ListTasks, []byte(`Fix 6" pipe`)); err != nil || recs[0].cells[0] != `Fix 6" pipe` {
 		t.Errorf("an inch mark: %v %+v", err, recs)
 	}
 	for name, src := range map[string]string{
-		"empty": " \n", "only headings": "Task,Due\n", "never closed": "\"Clean\nMop\nSweep", "a workbook": "PK\x00\x01",
+		"empty": " \n", "only headings": "Task,Due\n", "never closed": "\"Clean\nMop\nSweep", "not a list": "PK\x00\x01",
 		"too many": strings.Repeat("Mop\n", ListMax[ListTasks]+1), "too large": strings.Repeat("x", MaxListBytes+1),
 	} {
-		if _, _, err := parseList(ListTasks, []byte(src)); err == nil {
+		if _, _, err := parseList(context.Background(), ListTasks, []byte(src)); err == nil {
 			t.Errorf("%s was accepted", name)
 		}
+	}
+	// A title above the column names is not a line of the list, and is named.
+	recs, plan, err = parseList(context.Background(), ListTasks, []byte("Week 52\n\nTask,Due\nMop,today\nEXAMPLE (delete this row),today\n"))
+	if err != nil || len(recs) != 1 || recs[0].line != 4 || len(plan.Unread) != 1 {
+		t.Errorf("title: %v %+v %+v", err, recs, plan.Unread)
+	}
+	// Two stray quotation marks can't hide a line inside another.
+	if _, _, err := parseList(context.Background(), ListOrders, []byte("Customer,Product,Qty,Notes\nMaria,Juice,1,\"rush\nBob,Juice,5,x\"\n")); err == nil {
+		t.Error("a line hidden by quotation marks was accepted")
+	}
+}
+
+func TestOrderListKey(t *testing.T) {
+	o := domain.Order{CustomerID: 1, Items: []domain.OrderItem{{ProductID: 2, Quantity: 3}}}
+	if orderListKey(o, "101") == orderListKey(o, "102") || orderListKey(o, "101") != orderListKey(o, "101") {
+		t.Error("the order number must tell two orders apart")
 	}
 }
