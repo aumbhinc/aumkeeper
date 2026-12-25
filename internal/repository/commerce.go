@@ -77,11 +77,15 @@ func SaveOnlinePublishing(ctx context.Context, db CommerceDB, workspaceID, produ
 	if workspaceID <= 0 || productID <= 0 || p.PriceCents < 0 || p.PriceCents > 999999999999 || (p.Published && !p.Orderable()) {
 		return errors.New("invalid publishing settings")
 	}
-	tag, err := db.Exec(ctx, `
+	var tag pgconn.CommandTag
+	err := trackWentOnline(ctx, db, workspaceID, func() (err error) {
+		tag, err = db.Exec(ctx, `
 		UPDATE products SET online_published=$3, online_price=$4::numeric/100,
 		online_pickup=$5, online_delivery=$6, online_shipping=$7, online_inquiry=$8, updated_at=now()
 		WHERE workspace_id=$1 AND id=$2
 	`, workspaceID, productID, p.Published, p.PriceCents, p.Pickup, p.Delivery, p.Shipping, p.Inquiry)
+		return err
+	})
 	if err != nil {
 		// An age-restricted product cannot be published (#1164).
 		return ageRestrictedViolation(err)
