@@ -36,9 +36,7 @@ const (
 // allowLongAnswer gives a page that changes thousands of products more time
 // than the server's usual limit, so that the owner sees what happened.
 func allowLongAnswer(w http.ResponseWriter) {
-	c := http.NewResponseController(w)
-	_ = c.SetReadDeadline(time.Now().Add(time.Minute))
-	_ = c.SetWriteDeadline(time.Now().Add(time.Minute))
+	_ = http.NewResponseController(w).SetWriteDeadline(time.Now().Add(time.Minute))
 }
 
 // file shows the page for a counted file and reads one into a draft count.
@@ -54,7 +52,7 @@ func (h *StockCountHandler) file(w http.ResponseWriter, r *http.Request, acct do
 		show(http.StatusOK, "")
 		return
 	}
-	allowLongAnswer(w)
+	// httpsec.BodyLimit already gives an upload the time it needs.
 	r.Body = http.MaxBytesReader(w, r.Body, 2*services.MaxCountFileBytes)
 	if err := r.ParseMultipartForm(1 << 20); err != nil {
 		show(http.StatusBadRequest, "The file could not be read, or it is larger than 10 MB. Split it and count one part at a time.")
@@ -63,7 +61,7 @@ func (h *StockCountHandler) file(w http.ResponseWriter, r *http.Request, acct do
 	defer r.MultipartForm.RemoveAll()
 	form.Adjust = r.PostFormValue("kind") == domain.CountAdjustment
 	form.AddRepeats = r.PostFormValue("repeats") == "add"
-	form.Pasted, form.When = r.PostFormValue("list"), r.PostFormValue("when")
+	form.Pasted, form.When, form.Now = r.PostFormValue("list"), r.PostFormValue("when"), r.PostFormValue("counted")
 	form.Note, _ = cutText(strings.TrimSpace(r.PostFormValue("note")), 300)
 	if t := r.PostFormValue("token"); t != "" && len(t) <= 64 {
 		form.Token = t
@@ -86,6 +84,8 @@ func (h *StockCountHandler) file(w http.ResponseWriter, r *http.Request, acct do
 	} else if strings.TrimSpace(form.Pasted) == "" {
 		show(http.StatusUnprocessableEntity, "Choose a file, or paste your list.")
 		return
+	} else {
+		draft.Source = "a pasted list"
 	}
 
 	// Read before the products are: a sale in between is then asked about.
@@ -95,22 +95,25 @@ func (h *StockCountHandler) file(w http.ResponseWriter, r *http.Request, acct do
 		show(http.StatusInternalServerError, "The count could not be saved. Nothing was changed. Please try again.")
 	}
 	if !form.Adjust {
-		now := time.Now()
-		at := now
-		if form.When != "" {
-			if at, err = time.ParseInLocation(countWhen, form.When, loc); err != nil {
-				show(http.StatusUnprocessableEntity, "Enter the date and time you counted, or leave it blank.")
+		// Never assumed: a sale since the count would be lost without a word.
+		switch form.Now {
+		case "now":
+			draft.Since, err = repository.LatestStockMovement(ctx, h.DB, ws)
+		case "earlier":
+			at, bad := time.ParseInLocation(countWhen, form.When, loc)
+			if bad != nil {
+				show(http.StatusUnprocessableEntity, "Enter the date and time you counted.")
 				return
 			}
-			if at.After(now) {
+			if at.After(time.Now()) {
 				show(http.StatusUnprocessableEntity, "The time you counted is in the future. Check the date and time.")
 				return
 			}
-		}
-		if form.When == "" {
-			draft.Since, err = repository.LatestStockMovement(ctx, h.DB, ws)
-		} else {
+			draft.CountedAt = at
 			draft.Since, err = repository.StockMovementAt(ctx, h.DB, ws, at)
+		default:
+			show(http.StatusUnprocessableEntity, "Say when you counted, so that sales and deliveries since then are kept.")
+			return
 		}
 		if err != nil {
 			unavailable(err)
@@ -217,13 +220,24 @@ func (h *StockCountHandler) summarize(r *http.Request, cv *render.CountReview, c
 		cv.More = len(cv.Lines) - countLinesShown
 		cv.Lines = cv.Lines[:countLinesShown]
 	}
-	cv.CanUndo = c.Status == domain.CountPosted && !cv.Undo && c.UndoneBy == 0 && moved
+	if cv.Source != "" && c.Kind == domain.CountShelf && len(c.Lines) > 0 {
+		cv.AsOf = c.Lines[0].CountedAt.In(config.BusinessLocation(r.Context(), h.Location)).Format("Mon, Jan 2, 3:04 PM")
+	}
+	zeros := 0
+	if c.Kind == domain.CountShelf {
+		for _, l := range c.Lines {
+			if l.AppliedChange != nil && *l.AppliedChange == 0 && l.Counted == 0 {
+				zeros++
+			}
+		}
+	}
+	cv.CanUndo = c.Status == domain.CountPosted && !cv.Undo && c.UndoneBy == 0 && (moved || zeros > 0)
 	if cv.CanUndo && r.URL.Query().Get("undo") != "" {
 		plan, err := repository.PlanUndo(r.Context(), h.DB, workspaceID(r), c.ID)
 		if err != nil {
 			return err
 		}
-		cv.UndoPlan = &render.CountUndoPlan{}
+		cv.UndoPlan = &render.CountUndoPlan{Zeros: zeros}
 		for _, l := range plan {
 			switch {
 			case l.Left == "":

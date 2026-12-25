@@ -12,7 +12,8 @@ import (
 // neverCounted is the one rule for stock nobody has ever told us (#1650), as
 // SQL on a product p: its stock is 0, nothing ever moved it, and no posted
 // stock count found it at 0. An import without a stock column leaves
-// products this way, and that 0 is a blank, not an empty shelf. Readers in
+// products this way, and that 0 is a blank, not an empty shelf. A count that was undone
+// says nothing (#1747). Readers in
 // Go use domain.Product.NotCounted, which is this expression.
 //
 // ws is the workspace's placeholder, such as "$1". It is not p.workspace_id
@@ -27,10 +28,11 @@ import (
 // small, the counts were many or the statistics were old.
 func neverCounted(ws string) string {
 	return `(p.stock_quantity = 0
-		AND NOT EXISTS (SELECT 1 FROM stock_movements nm WHERE nm.product_id = p.id)
+		AND NOT EXISTS (SELECT 1 FROM stock_movements nm WHERE nm.product_id = p.id AND NOT nm.undone)
 		AND NOT COALESCE((SELECT jsonb_object_agg(z.product_id, 0) FROM (
 			SELECT DISTINCT nl.product_id FROM stock_counts nc JOIN stock_count_lines nl ON nl.count_id = nc.id
-			WHERE nc.workspace_id = ` + ws + ` AND nc.status = 'posted' AND nl.counted = 0) z) ? p.id::text, false))`
+			WHERE nc.workspace_id = ` + ws + ` AND nc.status = 'posted' AND nc.kind = 'count' AND nl.counted = 0
+				AND NOT EXISTS (SELECT 1 FROM stock_counts nu WHERE nu.undoes = nc.id)) z) ? p.id::text, false))`
 }
 
 // setToZeroNote is the note of a count made by setting stock to 0.

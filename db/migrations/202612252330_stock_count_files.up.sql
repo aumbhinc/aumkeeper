@@ -8,5 +8,8 @@ ALTER TABLE stock_counts ADD COLUMN IF NOT EXISTS kind TEXT NOT NULL DEFAULT 'co
 ALTER TABLE stock_counts ADD COLUMN IF NOT EXISTS source TEXT NOT NULL DEFAULT '' CHECK (char_length(source) <= 200);
 ALTER TABLE stock_counts ADD COLUMN IF NOT EXISTS left_out JSONB;
 ALTER TABLE stock_counts ADD COLUMN IF NOT EXISTS undoes BIGINT REFERENCES stock_counts(id) ON DELETE CASCADE;
+-- Marks both halves of a change that was undone, so a product that only an
+-- undone count knew about says "not counted yet" again. Amounts never change.
+ALTER TABLE stock_movements ADD COLUMN IF NOT EXISTS undone BOOLEAN NOT NULL DEFAULT false;
 -- One count is undone once, however often the button is pressed.
 CREATE UNIQUE INDEX IF NOT EXISTS idx_stock_counts_undoes ON stock_counts(undoes) WHERE undoes IS NOT NULL;

@@ -60,6 +60,7 @@ label.sc-label{display:flex;flex-direction:column;gap:6px;font-weight:600;font-s
 .sc-totals div{display:flex;flex-direction:column;font-size:1.125rem;font-weight:600}
 .sc-totals span{color:var(--text-muted);font-size:.8125rem;font-weight:400}
 .sc-left{padding-left:18px;display:flex;flex-direction:column;gap:6px;font-size:.9375rem;line-height:1.45;overflow-wrap:anywhere}
+.sc-set[hidden],.sc-label[hidden]{display:none!important}
 .sc-set{border:0;display:flex;flex-direction:column;gap:4px}
 .sc-set legend{font-weight:600;font-size:.9375rem;padding:0}
 .sc-toggle small{display:block;color:var(--text-muted);font-size:.8125rem;font-weight:400}
@@ -87,6 +88,7 @@ textarea.sc-note{min-height:112px;resize:vertical}
   {{ if or .Source .More .Adjust .Undo .Left.Rows .Left.Blank .Left.Notes }}
   <section class="sc-card" aria-labelledby="totals-title">
     <h2 id="totals-title">{{ if .Draft }}Check before you post{{ else }}Totals{{ end }}</h2>
+    {{ with .AsOf }}<p class="sc-lead">Compared with your stock on {{ . }}. Anything sold or received after that is kept.</p>{{ end }}
     <div class="sc-totals">
       <div><span>Products</span>{{ .Total }}</div>
       {{ if not (or .Adjust .Undo) }}<div><span>Different from stock</span>{{ .Differ }}</div>{{ end }}
@@ -114,6 +116,7 @@ textarea.sc-note{min-height:112px;resize:vertical}
   </section>
   {{ end }}
   <form method="post" action="/products/counts/{{ .ID }}" class="sc-card">
+    <input type="hidden" name="seen" value="{{ .Seen }}">
     <input type="hidden" name="kind" value="{{ if .Adjust }}adjustment{{ else }}count{{ end }}">
     {{ if and .Draft .Stale }}
     <div class="sc-stale">{{ .Stale }} product{{ if ne .Stale 1 }}s were{{ else }} was{{ end }} counted again after this count. Leave {{ if ne .Stale 1 }}them{{ else }}it{{ end }} out to post the rest.</div>
@@ -139,6 +142,7 @@ textarea.sc-note{min-height:112px;resize:vertical}
           <div><span>{{ if or $v.Count.Adjust $v.Count.Undo }}Change{{ else }}Difference{{ end }}</span><b class="sc-diff{{ if .Negative }} neg{{ else if .Positive }} pos{{ end }}">{{ .Difference }}</b></div>
         </div>
         {{ if not $v.Count.Adjust }}{{ with .Held }}<span class="sc-sub">{{ . }} in open orders {{ if eq . 1 }}is{{ else }}are{{ end }} not part of Expected. If your count included {{ if eq . 1 }}it{{ else }}them{{ end }}, discard this count and count again without {{ if eq . 1 }}it{{ else }}them{{ end }}.</span>{{ end }}{{ end }}
+        {{ if $v.Count.Adjust }}{{ with .ChangeNote }}<span class="sc-sub">{{ . }}</span>{{ end }}{{ end }}
         {{ with .Applied }}<span class="sc-sub">Stock changed by {{ . }} when posted.</span>{{ end }}
         {{ if .Stale }}<div class="sc-stale">{{ .ChangeNote }}</div>{{ end }}
         {{ if .Changed }}
@@ -167,9 +171,10 @@ textarea.sc-note{min-height:112px;resize:vertical}
   <form method="post" action="/products/counts/{{ $v.Count.ID }}" class="sc-card" id="undo">
     <h2>Undo #{{ $v.Count.ID }}?</h2>
     {{ if .Back }}<p class="sc-lead">Stock is put back for {{ .Back }} product{{ if ne .Back 1 }}s{{ end }}, with a new entry in each one's history. Sales and deliveries since then still count.</p>{{ end }}
+    {{ with .Zeros }}<p class="sc-lead">{{ . }} product{{ if ne . 1 }}s{{ end }} counted as 0 without a change {{ if ne . 1 }}are{{ else }}is{{ end }} no longer counted by this. One that nobody else counted says "Not counted yet" again.</p>{{ end }}
     {{ if .Left }}<p class="sc-lead">These stay as they are:</p>
     <ul class="sc-left">{{ range .Left }}<li><b>{{ .Name }}</b>. {{ .Left }}</li>{{ end }}{{ with .More }}<li>And {{ . }} more.</li>{{ end }}</ul>{{ end }}
-    <div class="sc-actions">{{ if .Back }}<button class="sc-btn primary" type="submit" name="action" value="undo">Undo</button>{{ end }}<a class="sc-btn" href="/products/counts/{{ $v.Count.ID }}">Keep it</a></div>
+    <div class="sc-actions">{{ if or .Back .Zeros }}<button class="sc-btn primary" type="submit" name="action" value="undo">Undo</button>{{ end }}<a class="sc-btn" href="/products/counts/{{ $v.Count.ID }}">Keep it</a></div>
   </form>
   {{ end }}
 {{ else }}{{ if $v.File }}{{ with $v.File }}
@@ -185,6 +190,12 @@ textarea.sc-note{min-height:112px;resize:vertical}
       <label class="sc-toggle"><input type="radio" name="kind" value="count"{{ if not .Adjust }} checked{{ end }}><span>What I counted<small>Stock becomes this number</small></span></label>
       <label class="sc-toggle"><input type="radio" name="kind" value="adjustment"{{ if .Adjust }} checked{{ end }}><span>Changes to add or take away<small>For example 5 or -3, added to the stock you have</small></span></label>
     </fieldset>
+    <fieldset class="sc-set" id="count-when">
+      <legend>When did you count?</legend>
+      <label class="sc-toggle"><input type="radio" name="counted" value="now"{{ if eq .Now "now" }} checked{{ end }}><span>Just now<small>Nothing was sold or received since</small></span></label>
+      <label class="sc-toggle"><input type="radio" name="counted" value="earlier"{{ if eq .Now "earlier" }} checked{{ end }}><span>Earlier<small>Sales and deliveries since then are kept</small></span></label>
+      <label class="sc-label" id="count-at">Date and time ({{ .Zone }}) <input class="sc-note" type="datetime-local" name="when" value="{{ .When }}"></label>
+    </fieldset>
     <div>
       <label class="sc-label" for="count-file">Excel or CSV file</label>
       <p class="sc-sub" id="file-help" style="margin:4px 0 8px">The first row names the columns: Barcode, SKU or Product, and Counted (or Change). Leave the number blank for a product you didn't count. Write 0 when there are none.</p>
@@ -193,17 +204,31 @@ textarea.sc-note{min-height:112px;resize:vertical}
     </div>
     <label class="sc-label">Or paste from a spreadsheet, with its first row
       <textarea class="sc-note" name="list" autocomplete="off" spellcheck="false">{{ "\n" }}{{ .Pasted }}</textarea></label>
-    <details{{ if or .AddRepeats .When .Note }} open{{ end }}>
+    <details{{ if or .AddRepeats .Note }} open{{ end }}>
       <summary style="min-height:44px;display:flex;align-items:center;cursor:pointer;font-weight:600;color:var(--action)">More choices</summary>
       <div style="display:flex;flex-direction:column;gap:14px;padding-top:6px">
         <label class="sc-toggle"><input type="checkbox" name="repeats" value="add"{{ if .AddRepeats }} checked{{ end }}><span>Add repeated products together<small>For the same product counted in two places. Otherwise they are left out for you to check.</small></span></label>
-        <label class="sc-label">When did you count? <input class="sc-note" type="datetime-local" name="when" value="{{ .When }}" aria-describedby="when-help"></label>
-        <p class="sc-sub" id="when-help">Fill this in if you sold or received anything since ({{ .Zone }} time). Those changes are then asked about and not lost.</p>
         <label class="sc-label">Note <input class="sc-note" type="text" name="note" maxlength="300" value="{{ .Note }}" placeholder="For example: Back room, Friday close"></label>
       </div>
     </details>
     <div class="sc-actions"><button class="sc-btn primary" type="submit">Check the file</button><a class="sc-btn" href="/products/counts">Back</a></div>
   </form>
+<script>
+// Ask when it was counted only for a count, and for the time only if earlier.
+(function () {
+  var box = document.getElementById("count-when"), at = document.getElementById("count-at");
+  var form = box.form;
+  function show() {
+    var count = form.elements.kind.value !== "adjustment", earlier = form.elements.counted.value === "earlier";
+    box.hidden = box.disabled = !count;
+    form.elements.counted[0].required = count;
+    at.hidden = !earlier;
+    form.elements.when.required = count && earlier;
+  }
+  form.addEventListener("change", show);
+  show();
+})();
+</script>
 {{ end }}{{ else }}
   <div>
     <h1>Count stock</h1>

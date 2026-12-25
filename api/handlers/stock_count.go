@@ -208,6 +208,13 @@ func (h *StockCountHandler) create(w http.ResponseWriter, r *http.Request, acct 
 
 func (h *StockCountHandler) review(w http.ResponseWriter, r *http.Request, id, status int, errMsg string) {
 	loc := config.BusinessLocation(r.Context(), h.Location)
+	// Read before the lines are: what moves in between is asked about.
+	seen, err := repository.LatestStockMovement(r.Context(), h.DB, workspaceID(r))
+	if err != nil {
+		log.Println("❌ Stock count review:", err)
+		http.Error(w, "This count is unavailable right now. Please try again.", http.StatusInternalServerError)
+		return
+	}
 	c, err := repository.GetStockCount(r.Context(), h.DB, workspaceID(r), id)
 	if errors.Is(err, repository.ErrNotFound) {
 		http.NotFound(w, r)
@@ -218,7 +225,7 @@ func (h *StockCountHandler) review(w http.ResponseWriter, r *http.Request, id, s
 		http.Error(w, "This count is unavailable right now. Please try again.", http.StatusInternalServerError)
 		return
 	}
-	cv := &render.CountReview{ID: c.ID, Status: countStatus[c.Status], Draft: c.Status == domain.CountDraft, Note: c.Note,
+	cv := &render.CountReview{Seen: seen, ID: c.ID, Status: countStatus[c.Status], Draft: c.Status == domain.CountDraft, Note: c.Note,
 		CreatedBy: c.CreatedEmail, CreatedAt: c.CreatedAt.In(loc).Format("Mon, Jan 2, 3:04 PM"), PostedBy: c.PostedEmail}
 	if c.PostedAt != nil {
 		cv.PostedAt = c.PostedAt.In(loc).Format("Mon, Jan 2, 3:04 PM")
@@ -235,7 +242,13 @@ func (h *StockCountHandler) review(w http.ResponseWriter, r *http.Request, id, s
 		row := render.CountLineRow{ProductID: l.ProductID, Name: l.Name, SKU: l.SKU, Unit: l.Unit, Expected: l.Expected,
 			Counted: l.Counted, Difference: signed(l.Variance()), Negative: l.Variance() < 0, Positive: l.Variance() > 0,
 			Current: l.Current, KeepResult: l.Current + l.Variance(), Held: held[l.ProductID]}
-		if cv.Draft {
+		if cv.Draft && c.Kind == domain.CountAdjustment {
+			// What posting will do now, not when the file was read.
+			row.Expected, row.Counted = l.Current, l.Current+l.Variance()
+			if l.Changed() {
+				row.ChangeNote = "Stock changed after the file was read. The change is added to the stock there is now."
+			}
+		} else if cv.Draft {
 			row.Stale = l.CountedSince
 			row.Changed = l.Changed() && !l.CountedSince && c.Kind == domain.CountShelf
 			moves := "movements"
@@ -299,8 +312,9 @@ func (h *StockCountHandler) act(w http.ResponseWriter, r *http.Request, acct dom
 	}
 	allowLongAnswer(w)
 	decisions := map[int]string{}
-	if all := r.PostFormValue("apply-all"); all != "" {
-		decisions[domain.CountEvery] = all
+	seen, err := strconv.ParseInt(r.PostFormValue("seen"), 10, 64)
+	if err != nil {
+		seen = -1 // a page from before it carried this
 	}
 	for key, vals := range r.PostForm {
 		if pid, ok := strings.CutPrefix(key, "apply-"); ok && len(vals) > 0 {
@@ -309,7 +323,8 @@ func (h *StockCountHandler) act(w http.ResponseWriter, r *http.Request, acct dom
 			}
 		}
 	}
-	err := repository.PostStockCount(r.Context(), h.DB, workspaceID(r), id, decisions, acct.User)
+	err = repository.PostStockCountSeen(r.Context(), h.DB, workspaceID(r), id,
+		repository.CountDecisions{Each: decisions, All: r.PostFormValue("apply-all"), Seen: seen}, acct.User)
 	var stale *repository.ErrCountStale
 	var below *repository.ErrStockBelowZero
 	switch {

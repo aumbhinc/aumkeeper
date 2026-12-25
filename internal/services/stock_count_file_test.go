@@ -19,6 +19,9 @@ func countTestProducts() []domain.CountProduct {
 		{ID: 2, Name: "Chips", SKU: "00123", Unit: "each", Active: true, Stock: 5},
 		{ID: 3, Name: "Juice", SKU: "J-1", Active: true, Stock: 3},
 		{ID: 4, Name: "Juice", SKU: "J-2", Active: true, Stock: 4},
+		{ID: 8, Name: "Soda", SKU: "777", Active: true},
+		{ID: 9, Name: "Mints", SKU: "00777", Active: true},
+		{ID: 10, Name: "Dash", SKU: "-D1", Active: true},
 		{ID: 5, Name: "Old gum", SKU: "GUM", Stock: 2},
 		{ID: 6, Name: "New soap", SKU: "SOAP", Active: true, NotCounted: true},
 		{ID: 7, Name: "Water", SKU: "W", Active: true, Stock: 1, Packs: []domain.CountPack{{ID: 11, Name: "Case of 12", Units: 12}, {ID: 12, Name: "Case of 24", Units: 24}}},
@@ -57,6 +60,9 @@ func TestPlanCountFile(t *testing.T) {
 		{"cases and loose units", count, "SKU,Cases,Loose units\nCOLA,2,3\nJ-1,0,4\nJ-2,,5\nW,,", map[int]int{1: 51, 3: 4}, 1, []string{"Write 0"}},
 		{"counted wins over on hand", count, "SKU,On hand,Counted\nCOLA,50,48", map[int]int{1: 48}, 0, nil},
 		{"title rows above", count, "Friday count\n\nSKU,Counted\nCOLA,48", map[int]int{1: 48}, 0, nil},
+		{"SKUs that differ by zeros need the name", together, "SKU,Product,Counted\n777,Mints,7\n777,Soda,2\n777,,9\n00777,,9", map[int]int{9: 7, 8: 2}, 0, []string{"differ only by zeros", "differ only by zeros"}},
+		{"a SKU our own sheet protects", count, "SKU,Counted\n'-D1,3", map[int]int{10: 3}, 0, nil},
+		{"two minuses", adjust, "SKU,Change\nCOLA,(-5)\nJ-2,(5", map[int]int{}, 0, []string{"whole number", "whole number"}},
 		{"add and take away", adjust, "SKU,Change\nCOLA,+5\nJ-1,-3\nJ-2,(2)\nCHIPS,1\n00123,−1", map[int]int{1: 5, 3: -3, 4: -2, 2: -1}, 0, []string{"Not in your products"}},
 		{"take away too much, or add to the unknown", adjust, "SKU,Change\nJ-1,-4\nSOAP,5\nCOLA,0", map[int]int{}, 0, []string{"Only 3 in stock", "Nobody has counted"}},
 	} {
@@ -128,5 +134,17 @@ func TestPlanCountFileLarge(t *testing.T) {
 	}
 	if took := time.Since(start); took > 5*time.Second {
 		t.Errorf("took %v", took)
+	}
+}
+
+// A name that isn't the code's product is pointed out, not passed over.
+func TestCountFileOtherName(t *testing.T) {
+	sheets, err := sheetimport.Read([]byte("SKU,Product,Counted\nCOLA,Pepsi,7"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	got, err := PlanCountFile(sheets, countTestProducts(), CountFileOptions{Kind: domain.CountShelf})
+	if err != nil || got.Numbers[1] != 7 || len(got.LeftOut.Notes) != 1 || !strings.Contains(got.LeftOut.Notes[0], "line 2, Pepsi, counted as Cola 12oz") {
+		t.Errorf("%+v %v", got, err)
 	}
 }

@@ -16,10 +16,6 @@ const (
 	CountUndo       = "undo"       // puts back what a posted one changed
 )
 
-// CountEvery is the key of a choice made for every product that moved and
-// has no choice of its own.
-const CountEvery = 0
-
 // Choices for a product whose stock moved after it was counted.
 const (
 	// CountKeepChanges applies only the counting difference, so sales and

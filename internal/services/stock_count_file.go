@@ -226,6 +226,15 @@ func (x countIndex) find(barcode, sku, code, name string) (m countMatch, byName 
 			continue
 		}
 		if hit, ok := x.exact[strings.ToLower(c)]; ok {
+			// A spreadsheet turns 00123 into 123, which may be another
+			// product's SKU: then only the name can tell them apart.
+			if near := x.zeros[numberKey(c)]; allDigits(c) && len(near) > 1 && slices.Contains(near, hit.product) {
+				named := slices.DeleteFunc(slices.Clone(near), func(i int) bool { return nameKey(x.products[i].Name) != nameKey(name) })
+				if len(named) != 1 {
+					return m, false, fmt.Sprintf("SKUs %s and %s differ only by zeros in front. Add the product's name as it is in AumKeeper.", x.products[near[0]].SKU, x.products[near[1]].SKU), false
+				}
+				hit = countMatch{named[0], 0}
+			}
 			found = append(found, hit)
 			continue
 		}
@@ -337,6 +346,9 @@ func countNumber(v string, signed bool) (n int, why string) {
 	negative := false
 	if len(t) > 2 && t[0] == '(' && t[len(t)-1] == ')' { // how accountants write a minus
 		negative, t = true, t[1:len(t)-1]
+		if strings.HasPrefix(t, "-") || strings.HasPrefix(t, "+") {
+			return 0, "The number has to be a whole number."
+		}
 	}
 	t = ungroup(strings.TrimPrefix(t, "+"))
 	if whole, zeros, ok := strings.Cut(t, "."); ok && whole != "" && strings.Trim(zeros, "0") == "" {
@@ -395,6 +407,7 @@ func PlanCountFile(sheets []sheetimport.Sheet, products []domain.CountProduct, o
 	lines := map[int][]counted{} // by product index
 	var order []int
 	byName, firstByName := 0, ""
+	renamed, firstRenamed := 0, ""
 	rows := sheet.Rows[cols.row+1:]
 	if len(rows) > MaxCountRows {
 		return out, countFileError("The file has more than 10,000 lines. Split it and count one part at a time.")
@@ -415,7 +428,12 @@ func PlanCountFile(sheets []sheetimport.Sheet, products []domain.CountProduct, o
 			if i < 0 || i >= len(row.Cells) {
 				return ""
 			}
-			return strings.TrimSpace(row.Cells[i])
+			v := strings.TrimSpace(row.Cells[i])
+			// Our own downloads put ' before a value Excel would run.
+			if len(v) > 1 && v[0] == '\'' && strings.ContainsRune("=+-@", rune(v[1])) {
+				v = v[1:]
+			}
+			return v
 		}
 		barcode, sku, code, name := get(cols.at("barcode")), get(cols.at("sku")), get(cols.at("code")), get(cols.at("name"))
 		number, cases, loose := get(cols.number), "", ""
@@ -510,6 +528,11 @@ func PlanCountFile(sheets []sheetimport.Sheet, products []domain.CountProduct, o
 			leave("The number is too large.")
 			continue
 		}
+		if name != "" && !named && nameKey(name) != nameKey(p.Name) {
+			if renamed++; firstRenamed == "" {
+				firstRenamed = fmt.Sprintf("line %d, %s, counted as %s", row.Line, cutTo(name), p.Name)
+			}
+		}
 		if named {
 			if byName++; firstByName == "" {
 				firstByName = p.Name
@@ -568,6 +591,9 @@ func PlanCountFile(sheets []sheetimport.Sheet, products []domain.CountProduct, o
 	slices.SortStableFunc(out.LeftOut.Rows, func(a, b domain.CountProblem) int { return a.Line - b.Line })
 	if byName > 0 {
 		out.LeftOut.Notes = append(out.LeftOut.Notes, fmt.Sprintf("%d %s matched by name, because the code in the file isn't in AumKeeper, such as %s.", byName, plural(byName, "product was", "products were"), firstByName))
+	}
+	if renamed > 0 {
+		out.LeftOut.Notes = append(out.LeftOut.Notes, fmt.Sprintf("%d %s a different name in the file than in AumKeeper. The code was used. Check %s.", renamed, plural(renamed, "product has", "products have"), firstRenamed))
 	}
 	if added > 0 {
 		out.LeftOut.Notes = append(out.LeftOut.Notes, fmt.Sprintf("%d %s on several lines, which were added together.", added, plural(added, "product was", "products were")))

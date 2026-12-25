@@ -90,6 +90,9 @@ func TestStockCountFile(t *testing.T) {
 	const page = "/products/counts/file"
 	send := func(fields map[string]string, file string) (string, string) {
 		t.Helper()
+		if fields["counted"] == "" && fields["kind"] == "" {
+			fields["counted"] = "now"
+		}
 		var data []byte
 		if file != "" {
 			data = []byte(file)
@@ -188,6 +191,9 @@ func TestStockCountFile(t *testing.T) {
 	if _, err := products.AdjustStock(ctx, ws, cola, -4, nil, "damaged", "test", owner.User); err != nil {
 		t.Fatal(err)
 	}
+	// The first count can't be taken back over the newer one.
+	post(first, url.Values{"action": {"undo"}}, http.StatusConflict, "")
+	want("an older count", cola, 45)
 	if plan := office.page(second + "?undo=1"); !strings.Contains(plan, "Stock is put back for 2 products") {
 		t.Error("the undo isn't explained before it is done")
 	}
@@ -205,10 +211,6 @@ func TestStockCountFile(t *testing.T) {
 	if strings.Contains(office.page(strings.Split(undone, "?")[0]), ">Undo</a>") {
 		t.Error("an undo can be undone")
 	}
-	// The first count can't be taken back over the newer one.
-	post(first, url.Values{"action": {"undo"}}, http.StatusConflict, "")
-	want("an older count", cola, 44)
-
 	// Counted yesterday, one damaged since: the owner is asked, and the
 	// difference keeps the damage.
 	when := time.Now().Add(-24 * time.Hour)
@@ -226,14 +228,53 @@ func TestStockCountFile(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	third, problem := send(map[string]string{"token": "count-file-3", "when": when.In(loc).Format("2006-01-02T15:04"), "list": "SKU\tCounted\n00123\t7"}, "")
+	third, problem := send(map[string]string{"token": "count-file-3", "counted": "earlier", "when": when.In(loc).Format("2006-01-02T15:04"), "list": "SKU\tCounted\n00123\t7"}, "")
 	if third == "" {
 		t.Fatalf("refused: %.300s", problem)
 	}
 	post(third, url.Values{"action": {"post"}}, http.StatusConflict, "")
 	want("not chosen yet", chips, 4)
-	post(third, url.Values{"action": {"post"}, "apply-all": {"keep"}}, http.StatusSeeOther, "done=posted")
-	want("7 found of 5, then one damaged", chips, 6)
+	// A choice for all covers only what the page showed: one damaged after
+	// that is asked about again, not overwritten.
+	shown := func(path string) string {
+		_, rest, _ := strings.Cut(office.page(path), `name="seen" value="`)
+		n, _, _ := strings.Cut(rest, `"`)
+		return n
+	}
+	seen := shown(third)
+	if _, err := products.AdjustStock(ctx, ws, chips, -1, nil, "damaged", "test", owner.User); err != nil {
+		t.Fatal(err)
+	}
+	post(third, url.Values{"action": {"post"}, "apply-all": {"exact"}, "seen": {seen}}, http.StatusConflict, "")
+	want("one more damaged while choosing", chips, 3)
+	post(third, url.Values{"action": {"post"}, "apply-all": {"keep"}, "seen": {shown(third)}}, http.StatusSeeOther, "done=posted")
+	want("7 found of 5, then two damaged", chips, 5)
+
+	// A paper count from before a newer one that matched is out of date.
+	matched, _ := send(map[string]string{"token": "count-file-3b"}, "SKU,Counted\n00123,5")
+	post(matched, url.Values{"action": {"post"}}, http.StatusSeeOther, "done=posted")
+	// Nothing moved since, so only the time of counting tells them apart.
+	if _, err := pool.Exec(ctx, `UPDATE stock_movements SET created_at = NOW() - interval '1 hour' WHERE workspace_id = $1`, ws); err != nil {
+		t.Fatal(err)
+	}
+	paper, _ := send(map[string]string{"token": "count-file-3c", "counted": "earlier", "when": time.Now().Add(-time.Minute).In(loc).Format("2006-01-02T15:04")}, "SKU,Counted\n00123,2")
+	post(paper, url.Values{"action": {"post"}, "apply-all": {"exact"}, "seen": {shown(paper)}}, http.StatusConflict, "")
+	want("the newer count", chips, 5)
+
+	// Undoing the only count of a product makes it unknown again, whether
+	// the count found some or none.
+	for i, n := range []string{"4", "0"} {
+		only, _ := send(map[string]string{"token": "count-soap-" + n}, "SKU,Counted\nSOAP,"+n)
+		post(only, url.Values{"action": {"post"}}, http.StatusSeeOther, "done=posted")
+		if c, err := repository.NotCountedProducts(ctx, pool, ws); err != nil || c != 0 {
+			t.Errorf("round %d: %d not counted after counting: %v", i, c, err)
+		}
+		post(only, url.Values{"action": {"undo"}}, http.StatusSeeOther, "done=undone")
+		want("undone", soap, 0)
+		if c, err := repository.NotCountedProducts(ctx, pool, ws); err != nil || c != 1 {
+			t.Errorf("round %d: %d not counted after the undo, want 1: %v", i, c, err)
+		}
+	}
 
 	// A draft made before a newer count: leave that product out, post the rest.
 	older, _ := send(map[string]string{"token": "count-file-4"}, "SKU,Counted\nCOLA,40\nJUICE,9")
@@ -257,7 +298,7 @@ func TestStockCountFile(t *testing.T) {
 		t.Fatalf("refused: %.300s", problem)
 	}
 	body = office.page(changes)
-	if !strings.Contains(body, "Nobody has counted this product yet") || !strings.Contains(body, "Only 6 in stock") {
+	if !strings.Contains(body, "Nobody has counted this product yet") || !strings.Contains(body, "Only 5 in stock") {
 		t.Error("the check page doesn't say why two lines are left out")
 	}
 	if _, err := products.AdjustStock(ctx, ws, cola, -1, nil, "damaged", "test", owner.User); err != nil {
@@ -269,7 +310,7 @@ func TestStockCountFile(t *testing.T) {
 	want("never counted", soap, 0)
 	// Selling what an adjustment would take away stops all of it.
 	adjust["token"] = "count-file-7"
-	low, _ := send(adjust, "SKU,Change\nCOLA,1\n00123,-6")
+	low, _ := send(adjust, "SKU,Change\nCOLA,1\n00123,-5")
 	if _, err := products.AdjustStock(ctx, ws, chips, -1, nil, "damaged", "test", owner.User); err != nil {
 		t.Fatal(err)
 	}
@@ -280,6 +321,9 @@ func TestStockCountFile(t *testing.T) {
 	var before, after int
 	if err := pool.QueryRow(ctx, `SELECT count(*) FROM stock_counts`).Scan(&before); err != nil {
 		t.Fatal(err)
+	}
+	if to, body := send(map[string]string{"list": "SKU,Counted\nCOLA,4", "counted": "?"}, ""); to != "" || !strings.Contains(body, "Say when you counted") {
+		t.Errorf("a count without its time went to %q", to)
 	}
 	for list, why := range map[string]string{
 		"":                    "Choose a file, or paste",
@@ -341,7 +385,7 @@ func TestStockCountFileLarge(t *testing.T) {
 	}
 	var to string
 	step("read", func() {
-		rec := postFile(t, b, "/products/counts/file", map[string]string{"token": "large"}, "all.csv", []byte(file.String()))
+		rec := postFile(t, b, "/products/counts/file", map[string]string{"token": "large", "counted": "now"}, "all.csv", []byte(file.String()))
 		if to = rec.Header().Get("Location"); rec.Code != http.StatusSeeOther {
 			t.Fatalf("read: %d %.300s", rec.Code, rec.Body.String())
 		}

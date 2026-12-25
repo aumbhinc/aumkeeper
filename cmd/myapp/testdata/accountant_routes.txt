@@ -193,6 +193,10 @@ closed  GET /products/counts
 closed  POST /products/counts
 closed  GET /products/counts/{id}
 closed  POST /products/counts/{id}
+closed  GET /products/counts/file
+closed  POST /products/counts/file
+closed  GET /products/counts/sheet.csv
+closed  GET /products/counts/{id}/{list}
 closed  /products/import
 closed  /products/import/
 closed  POST /purchasing/orders

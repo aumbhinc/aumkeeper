@@ -20,6 +20,7 @@ type StockCountView struct {
 type CountFileForm struct {
 	Adjust, AddRepeats bool
 	Pasted, Note, When string
+	Now                string // "now", "earlier" or not answered yet
 	Zone               string // the business's time zone, beside When
 	Token              string
 }
@@ -60,8 +61,10 @@ type CountReview struct {
 
 	Adjust, Undo bool // adds or takes away, or puts back; otherwise a count
 	Source       string
-	Total        int // all lines; Lines holds the first, those that differ before the rest
-	More         int // lines not shown
+	AsOf         string // the moment a file's count is compared with
+	Seen         int64  // newest stock movement when the page was made
+	Total        int    // all lines; Lines holds the first, those that differ before the rest
+	More         int    // lines not shown
 	Differ       int
 	Up, Down     int    // units found and missing
 	Value        string // of the difference at recorded cost, or ""
@@ -76,9 +79,10 @@ type CountReview struct {
 
 // CountUndoPlan is what undoing would do, before it is done.
 type CountUndoPlan struct {
-	Back int               // products put back
-	Left []domain.UndoLine // the first that stay as they are
-	More int               // others that stay
+	Back  int               // products put back
+	Zeros int               // found at 0 without a change: that is taken back too
+	Left  []domain.UndoLine // the first that stay as they are
+	More  int               // others that stay
 }
 
 // CountLineRow is one product's count on the review.

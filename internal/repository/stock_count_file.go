@@ -144,10 +144,11 @@ func LeaveOutRecounted(ctx context.Context, db StockCountDB, workspaceID, id int
 const undoSQL = `
 	SELECT l.product_id, p.name, COALESCE(p.sku, ''), p.stock_quantity, -l.applied_change,
 	       CASE WHEN EXISTS (SELECT 1 FROM stock_movements m WHERE m.product_id = l.product_id
-	                         AND m.id > l.movement_id AND m.reason = 'counted')
+	                         AND m.id > l.movement_id AND m.reason = 'counted' AND NOT m.undone)
 	              OR EXISTS (SELECT 1 FROM stock_count_lines nl JOIN stock_counts nc ON nc.id = nl.count_id
 	                         WHERE nl.product_id = l.product_id AND nl.count_id <> l.count_id
-	                           AND nc.kind = 'count' AND nc.status = 'posted' AND nc.posted_at > c.posted_at)
+	                           AND nc.kind = 'count' AND nc.status = 'posted' AND nc.posted_at > c.posted_at
+	                           AND NOT EXISTS (SELECT 1 FROM stock_counts nu WHERE nu.undoes = nc.id))
 	            THEN 'Counted again since, so the newer count stays.'
 	            WHEN p.stock_quantity - l.applied_change < 0
 	            THEN 'Only ' || p.stock_quantity || ' left, fewer than this count added.'
@@ -174,6 +175,22 @@ func PlanUndo(ctx context.Context, q interface {
 		return nil, fmt.Errorf("plan undo: %w", err)
 	}
 	return out, nil
+}
+
+// UndoneZeros is how many products a posted count found at 0 without a
+// change. Undoing it takes that back too: one that nobody else counted says
+// "not counted yet" again.
+func UndoneZeros(ctx context.Context, q interface {
+	QueryRow(context.Context, string, ...any) pgx.Row
+}, workspaceID, id int) (int, error) {
+	var n int
+	err := q.QueryRow(ctx, `
+		SELECT count(*) FROM stock_count_lines l JOIN stock_counts c ON c.id = l.count_id
+		WHERE c.id = $1 AND c.workspace_id = $2 AND c.kind = 'count' AND l.counted = 0 AND l.applied_change = 0`, id, workspaceID).Scan(&n)
+	if err != nil {
+		return 0, fmt.Errorf("zeros to undo: %w", err)
+	}
+	return n, nil
 }
 
 // UndoStockCount puts back what a posted count changed, with opposite stock
@@ -226,7 +243,11 @@ func UndoStockCount(ctx context.Context, db StockCountDB, workspaceID, id int, b
 		changes = append(changes, stockChange{ProductID: l.ProductID, Change: l.Change, Note: fmt.Sprintf("Undo of stock count #%d", id)})
 		ids, expected, applied = append(ids, int64(l.ProductID)), append(expected, int32(l.Current)), append(applied, int32(l.Change))
 	}
-	if len(changes) == 0 {
+	zeros, err := UndoneZeros(ctx, tx, workspaceID, id)
+	if err != nil {
+		return 0, err
+	}
+	if len(changes) == 0 && zeros == 0 {
 		return 0, ErrNothingToUndo
 	}
 	movements, err := moveStockMany(ctx, tx, workspaceID, changes, domain.StockCorrection, by)
@@ -253,6 +274,14 @@ func UndoStockCount(ctx context.Context, db StockCountDB, workspaceID, id int, b
 		FROM unnest($2::bigint[], $3::int[], $4::int[], $5::bigint[]) AS c(id, expected, change, movement)`,
 		undo, ids, expected, applied, moved); err != nil {
 		return 0, fmt.Errorf("record undo lines: %w", err)
+	}
+	if _, err := tx.Exec(ctx, `
+		UPDATE stock_movements m SET undone = true FROM stock_count_lines l
+		WHERE l.count_id = $1 AND l.product_id = ANY($2) AND m.id = l.movement_id`, id, ids); err != nil {
+		return 0, fmt.Errorf("mark undone: %w", err)
+	}
+	if _, err := tx.Exec(ctx, `UPDATE stock_movements SET undone = true WHERE id = ANY($1)`, moved); err != nil {
+		return 0, fmt.Errorf("mark undone: %w", err)
 	}
 	return undo, tx.Commit(ctx)
 }

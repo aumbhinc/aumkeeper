@@ -95,8 +95,10 @@ type StockCountDraft struct {
 	Numbers     map[int]int
 	Note, Token string
 	Since       int64
-	Source      string
-	LeftOut     domain.CountLeftOut
+	// CountedAt is when the shelf was counted; zero means now.
+	CountedAt time.Time
+	Source    string
+	LeftOut   domain.CountLeftOut
 }
 
 // SaveStockCount saves a draft in one go, however many products it has.
@@ -137,20 +139,27 @@ func SaveStockCount(ctx context.Context, db StockCountDB, workspaceID int, d Sto
 	for _, pid := range ids {
 		numbers = append(numbers, int32(d.Numbers[int(pid)]))
 	}
+	var countedAt *time.Time
+	if !d.CountedAt.IsZero() {
+		countedAt = &d.CountedAt
+	}
+	// Stock a product was added with is not a change since the count: the
+	// product was on the shelf, only not yet in AumKeeper.
 	tag, err := tx.Exec(ctx, `
-		INSERT INTO stock_count_lines (count_id, product_id, expected, counted, last_movement_id)
-		SELECT $1, x.id, x.expected, CASE WHEN $6 THEN x.expected + x.number ELSE x.number END, x.last
+		INSERT INTO stock_count_lines (count_id, product_id, expected, counted, last_movement_id, counted_at)
+		SELECT $1, x.id, x.expected, CASE WHEN $6 THEN x.expected + x.number ELSE x.number END, x.last, COALESCE($7::timestamptz, NOW())
 		FROM (
 			SELECT p.id, c.number,
 			       (p.stock_quantity - COALESCE((SELECT sum(m.change) FROM stock_movements m
-			           WHERE m.product_id = p.id AND $5::bigint >= 0 AND m.id > $5::bigint), 0))::int AS expected,
+			           WHERE m.product_id = p.id AND $5::bigint >= 0 AND m.id > $5::bigint AND m.reason <> 'opening'), 0))::int AS expected,
 			       COALESCE((SELECT max(m.id) FROM stock_movements m
-			           WHERE m.product_id = p.id AND ($5::bigint < 0 OR m.id <= $5::bigint)), 0) AS last
+			           WHERE m.product_id = p.id AND ($5::bigint < 0 OR m.id <= $5::bigint OR m.reason = 'opening')), 0) AS last
 			FROM unnest($2::bigint[], $4::int[]) AS c(id, number)
 			JOIN products p ON p.id = c.id
 			WHERE p.workspace_id = $3 AND p.status = 'active') x
-		WHERE NOT $6 OR x.expected + x.number >= 0`,
-		id, ids, workspaceID, numbers, d.Since, d.Kind == domain.CountAdjustment)
+		WHERE NOT $6 OR x.expected + x.number >= 0
+		ORDER BY x.id`, // the order in which everyone locks products
+		id, ids, workspaceID, numbers, d.Since, d.Kind == domain.CountAdjustment, countedAt)
 	if err != nil {
 		return 0, fmt.Errorf("add count lines: %w", err)
 	}
@@ -171,10 +180,11 @@ const linesSQL = `
 	       -- that found the same number agrees with it (#1650), if nothing
 	       -- moved since this line was counted and the stock is that
 	       -- number: then posting this line changes nothing.
-	       COALESCE(bool_or(m.reason = 'counted'), false) OR EXISTS (
+	       COALESCE(bool_or(m.reason = 'counted' AND NOT m.undone), false) OR EXISTS (
 	           SELECT 1 FROM stock_count_lines nl JOIN stock_counts nc ON nc.id = nl.count_id
 	           WHERE nl.product_id = l.product_id AND nl.count_id <> l.count_id
 	             AND nc.status = 'posted' AND nc.kind = 'count' AND nl.counted_at > l.counted_at
+	             AND NOT EXISTS (SELECT 1 FROM stock_counts nu WHERE nu.undoes = nc.id)
 	             AND (nl.counted <> l.counted OR COUNT(m.id) > 0 OR p.stock_quantity <> l.counted)),
 	       l.applied_change, p.cost::float8
 	FROM stock_count_lines l
@@ -249,6 +259,22 @@ func GetStockCount(ctx context.Context, db StockCountDB, workspaceID, id int) (d
 // the count (CountExact). A count that is already posted gets
 // ErrCountClosed and moves nothing.
 func PostStockCount(ctx context.Context, db StockCountDB, workspaceID, id int, decisions map[int]string, by domain.User) error {
+	return PostStockCountSeen(ctx, db, workspaceID, id, CountDecisions{Each: decisions, Seen: -1}, by)
+}
+
+// CountDecisions are the choices for products that moved after they were
+// counted: one for a product, or All for those without their own. Seen is
+// LatestStockMovement from when the choices were shown. A product that moved
+// after that is asked about again, so nobody decides about a sale they have
+// not seen. A negative Seen checks nothing, and then All is not used.
+type CountDecisions struct {
+	Each map[int]string
+	All  string
+	Seen int64
+}
+
+// PostStockCountSeen is PostStockCount for choices made on a page.
+func PostStockCountSeen(ctx context.Context, db StockCountDB, workspaceID, id int, d CountDecisions, by domain.User) error {
 	tx, err := db.Begin(ctx)
 	if err != nil {
 		return err
@@ -276,6 +302,22 @@ func PostStockCount(ctx context.Context, db StockCountDB, workspaceID, id int, d
 	if err != nil {
 		return err
 	}
+	unseen := map[int]bool{}
+	if d.Seen >= 0 {
+		rows, err := tx.Query(ctx, `
+			SELECT l.product_id FROM stock_count_lines l WHERE l.count_id = $1
+			AND EXISTS (SELECT 1 FROM stock_movements m WHERE m.product_id = l.product_id AND m.id > $2)`, id, d.Seen)
+		if err != nil {
+			return fmt.Errorf("moved since shown: %w", err)
+		}
+		var product int
+		if _, err := pgx.ForEachRow(rows, []any{&product}, func() error {
+			unseen[product] = true
+			return nil
+		}); err != nil {
+			return fmt.Errorf("moved since shown: %w", err)
+		}
+	}
 	adjust := kind == domain.CountAdjustment
 	reason := domain.StockCounted
 	if adjust {
@@ -291,9 +333,12 @@ func PostStockCount(ctx context.Context, db StockCountDB, workspaceID, id int, d
 		change := l.Variance()
 		// An adjustment is always the difference, whatever happened since.
 		if l.Changed() && !adjust {
-			choice, ok := decisions[l.ProductID]
-			if !ok {
-				choice = decisions[domain.CountEvery]
+			choice := d.Each[l.ProductID]
+			if choice == "" && d.Seen >= 0 {
+				choice = d.All
+			}
+			if unseen[l.ProductID] {
+				choice = ""
 			}
 			switch choice {
 			case domain.CountKeepChanges:
@@ -378,7 +423,7 @@ type StockCountSummary struct {
 func RecentStockCounts(ctx context.Context, db StockCountDB, workspaceID, limit int) ([]StockCountSummary, error) {
 	rows, err := db.Query(ctx, `
 		SELECT c.id, c.status, c.created_at, c.created_email, COUNT(l.product_id)::int,
-		       COALESCE(SUM(l.counted - l.expected), 0)::int, c.kind
+		       COALESCE(SUM(l.counted - l.expected), 0)::bigint, c.kind
 		FROM stock_counts c LEFT JOIN stock_count_lines l ON l.count_id = c.id
 		WHERE c.workspace_id = $1
 		GROUP BY c.id ORDER BY (c.status = 'draft') DESC, c.id DESC LIMIT $2`, workspaceID, limit)
