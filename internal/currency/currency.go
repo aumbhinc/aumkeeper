@@ -34,6 +34,29 @@ type Country struct {
 	// Offered is whether owners can choose it. A country stays off until
 	// every page, message and record handles its currency.
 	Offered bool
+
+	// How the tax on sales reads there (#1339); see Tax. SuggestedTaxRate
+	// is a published standard rate, offered to the owner and never saved
+	// without them.
+	TaxName           string
+	TaxNumberLabel    string
+	SuggestedTaxRate  float64
+	TaxByRegistration bool
+	// RateNote is said beside the rate where one rate doesn't fit every
+	// product; "" says nothing.
+	RateNote string
+	// PurchaseTaxNote is what an owner should know before saying whether the
+	// tax suppliers charge can be claimed back (#1538); "" says nothing.
+	PurchaseTaxNote string
+
+	// YearMonth and YearDay start the financial year that is usual there
+	// (#1535): a suggestion, never saved without the owner. YearNote says
+	// what an owner should know before using it.
+	YearMonth, YearDay int
+	YearNote           string
+	// AccountantNote is what a local accountant should confirm, shown while
+	// AumKeeper's own knowledge of the country's rules is limited.
+	AccountantNote string
 }
 
 // What a business has when none was chosen: every business before #1333.
@@ -49,9 +72,21 @@ var currencies = map[string]Currency{
 }
 
 var countries = map[string]Country{
-	"US": {Code: "US", Name: "United States", Currency: "USD", Offered: true},
+	"US": {Code: "US", Name: "United States", Currency: "USD", Offered: true,
+		TaxName: "Sales tax", TaxNumberLabel: "Tax registration no.",
+		PurchaseTaxNote: "In the United States, sales tax you pay is usually not claimed back. Stock bought to resell is usually bought without it.",
+		YearMonth:       1, YearDay: 1},
 	// Off until the rest of Operation Aum Global is live (#1341 turns it on).
-	"NP": {Code: "NP", Name: "Nepal", Currency: "NPR"},
+	"NP": {Code: "NP", Name: "Nepal", Currency: "NPR",
+		TaxName: "VAT", TaxNumberLabel: "PAN/VAT no.", SuggestedTaxRate: 13, TaxByRegistration: true,
+		RateNote:        "13% is the standard rate, not the only one: some supplies have a lower rate, a zero rate or are exempt. Ask your accountant which apply to you.",
+		PurchaseTaxNote: "A business registered for VAT can usually set the VAT on its purchases against the VAT it collects. Some purchases are limited or not allowed.",
+		// Shrawan 1 was 17 July in 2026. It can fall a day earlier or later
+		// in another year, so this is a starting point and not a rule.
+		YearMonth: 7, YearDay: 17,
+		YearNote:       "The fiscal year starts on Shrawan 1, which was July 17 in 2026. The date can move by a day from year to year, so confirm it each year with your accountant.",
+		AccountantNote: "Confirm your VAT registration, rates, invoice wording and how VAT on purchases is treated with an accountant in Nepal. AumKeeper is not certified by Nepal's Inland Revenue Department.",
+	},
 }
 
 // Lookup returns a registered currency.

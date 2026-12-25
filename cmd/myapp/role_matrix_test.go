@@ -180,6 +180,9 @@ func TestRoleMatrix(t *testing.T) {
 		{"/data", ok, ok, ok},
 		{"/data/export.zip", ok, ok, forbidden},
 		{"/data/audit", ok, forbidden, forbidden},
+		{"/settings/business", ok, forbidden, forbidden}, // an admin only once an owner allows them
+		{"/settings/business/summary", ok, forbidden, forbidden},
+		{"/settings/business/summary.csv", ok, forbidden, forbidden},
 		{"/executive", ok, ok, forbidden},
 		{"/executive/products?" + period, ok, ok, forbidden},
 		{"/executive/products?format=csv&" + period, ok, ok, forbidden},

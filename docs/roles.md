@@ -9,13 +9,14 @@ What the code enforces on 18 Dec 2026, read from `internal/domain/account.go`, t
 | Owner | `domain.RoleOwner` (`internal/domain/account.go:35`), stored per workspace in `workspace_members` | The person who created the business. Cannot be removed or changed from the team page (`api/handlers/team.go:123`) |
 | Admin | `domain.RoleAdmin` (`account.go:36`) | Invited by an owner |
 | Member | `domain.RoleMember` (`account.go:37`) | Invited by an owner or admin. A store-device PIN session also runs as a member (`internal/repository/store_repo.go:283`) |
+| Accountant | `domain.RoleAccountant` | An outside accountant an owner invited (#1537). Reads the books; see [Accountant](#accountant) |
 | Store PIN session | `Account.StoreStaffID` is set; `IsStore()` is true (`account.go:81`) | A staff member signed in with a PIN on a shared store device. It has a name but no user ID |
 | Platform admin | An email listed in `ADMIN_EMAILS` (`internal/services/billing_service.go:140`, `feedback_service.go:59`) | AumKeeper staff. Not a workspace role: it is checked by email, apart from any role, and the account needs no business (see [Platform admin](#platform-admin)) |
 | Aum Influencer (Aum grant) | `aum.RoleSpecialist` (`internal/aum/registry.go:73`); the stored value stays `specialist` | A professional outside the business (an accountant, developer, consultant and so on) who runs named Aum tools under an owner's grant (see below). Not a member. Called "specialist" in code and in records before 20 Dec 2026 ([aum-influencer.md](aum-influencer.md)) |
 
 `Specialist` remains the name of a paid plan tier (`domain.TierSpecialist`, $690/week per location); the Aum Influencer rename (#1196) does not change it. The plan tier decides which features a business has (`internal/domain/entitlement.go:37-39`); it grants no role.
 
-The account type has six permission methods: `CanManageTeam` (`account.go:88`), `CanManagePay` (`:94`) and `CanGiveDiscounts` (`:85`) are all true for an owner or admin with a workspace and false for everyone else; `NeedsTwoFactorSetup` (`:69`) applies to owners and admins; `AllowsAum` (`:76`) is true only when the business's plan includes Aum, and fails closed; `IsStore` (`:81`) marks a PIN sign-in on a store device. Most "manager" checks in handlers are `CanManageTeam`.
+`CanChangeFinance` is described in the table below. The account type has six other permission methods: `CanManageTeam` (`account.go:88`), `CanManagePay` (`:94`) and `CanGiveDiscounts` (`:85`) are all true for an owner or admin with a workspace and false for everyone else; `NeedsTwoFactorSetup` (`:69`) applies to owners, admins and accountants; `AllowsAum` (`:76`) is true only when the business's plan includes Aum, and fails closed; `IsStore` (`:81`) marks a PIN sign-in on a store device. Most "manager" checks in handlers are `CanManageTeam`.
 
 ## Role by capability
 
@@ -23,11 +24,13 @@ The account type has six permission methods: `CanManageTeam` (`account.go:88`), 
 
 | Capability | Owner | Admin | Member | Store PIN | Enforced in |
 |---|---|---|---|---|---|
-| Invite people | admins and members | members only | no | no | `InviteRolesFor`, `internal/services/team_service.go:38-47` |
-| Remove people | admins and members | members only | no | no | `team_service.go:165`; `internal/repository/team_repo.go:46-48`; `api/handlers/team.go:126` |
+| Invite people | admins, members and accountants | members only | no | no | `InviteRolesFor`, `internal/services/team_service.go:38-47` |
+| Remove people | admins, members and accountants | members only | no | no | `team_service.go:165`; `internal/repository/team_repo.go:46-48`; `api/handlers/team.go:126` |
 | Change someone's role | yes | no | no | no | `team.go:127`; `team_repo.go:46-48` |
 | See wages, dependents and payroll | yes | yes | no | no | `CanManagePay`, `account.go:94`; `api/handlers/staff_form.go:30`, `timesheet.go:161`, `staff_review.go:44` |
-| Give discounts, sell without sales tax, set the tax rate at the till | yes | yes | no | no | `CanGiveDiscounts`, `account.go:85` |
+| Give discounts, sell without sales tax | yes | yes | no | no | `CanGiveDiscounts` in `account.go` |
+| See and change Business settings, the tax rate on New sale included (#1535). An accountant: [below](#accountant) | yes | only if an owner allowed them | no | no | `CanChangeFinance` in `account.go`; again at every save in `financeActor`, `internal/repository/finance_repo.go` |
+| Choose which admins and accountants may change Business settings | yes | no | no | no | `FinanceRepository.SetAccess` |
 | Export the business's data (payroll follows the payroll page; audit history, books closing, decisions, support access and menu price sources are in the owner's ZIP only) | yes | yes | no | no | `api/handlers/data.go`, `internal/repository/workspace_data_export.go` |
 | Download the accountant export | yes | yes | no | no | `api/handlers/accountant_export.go:40` |
 | Delete the business | yes | no | no | no | `data.go:128,160` |
@@ -53,6 +56,26 @@ The account type has six permission methods: `CanManageTeam` (`account.go:88`), 
 | My Day, own clock-in, checklist ticks, own tasks and comments | yes | yes | yes | yes | PIN sessions are limited to the routes in `api/handlers/store_session.go:28-38`; everything else is refused |
 
 A block on saving applies to every role: `RequireWritable` redirects writes when the workspace subscription is read-only (`api/handlers/session.go:152`), but the current code never reaches that state (`internal/domain/subscription.go`, `Access`).
+
+## Accountant
+
+Only an owner can invite an accountant, cancel the invitation or remove them, on Team. An accountant is refused everywhere except the routes in `accountantRoutes` (`api/handlers/accountant_access.go`). `requireWorkspace` checks that list before any handler runs, so **a new route is closed to accountants until someone adds it there**. A role the running release doesn't know is refused everywhere.
+
+| An accountant can | An accountant can't |
+|---|---|
+| Read Reports and download its sales and payments files | See payroll, wages, staff, the timesheet or hours worked. The ledger shows a pay run as one total |
+| Read the ledger, its CSV, the cash drawer and the opening cash page | Export all the data (it holds staff and customer records) |
+| Read orders, receipts, invoices and invoice PDFs, with the customer details on them | Open customers, products, tasks, support, Team, Billing, the online store or a customer statement |
+| Read purchase orders, supplier bills and what is owed | Sell, refund, record a payment, or change any record |
+| Read Business settings, try its example and download the summary | Use Aum, or a store PIN (that is a staff member's) |
+| Change Business settings, only while an owner allows it there | Allow anyone else |
+| Set up two-factor sign-in. It is required of them when the business requires it | Require it of others |
+
+- **One business per email address.** An address can belong to one business for now ([#468](https://github.com/aumbhinc/aumkeeper/issues/468)). An accountant who has their own business here, or serves two clients here, needs another address for each. The invitation is refused and nothing about their own business changes.
+- **Ending access.** The role is read from the database on every request, and removing someone ends their sessions. Giving them another role takes away the permission to change settings.
+- **History.** The audit history says "accountant invitation" and "accountant role". Business settings' own history gives the role `accountant` for each change they make.
+- **Test.** `TestAccountantRoutes` tries every registered route and method. It fails when a route is missing from `cmd/myapp/testdata/accountant_routes.txt`.
+- **Releases.** A release from before `roleMayOpen` treats an accountant as a member, who can sell and see customers and staff. So `roleMayOpen` must be live before the first accountant is invited, and such a release must not be brought back while a business has one. The migration's down file refuses then.
 
 ## Platform admin
 

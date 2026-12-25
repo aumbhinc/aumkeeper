@@ -9,6 +9,8 @@ app_nav: the app's navigation, the same on every signed-in page.
 - Phones and tablets: a bottom tab bar with the five main places. Pass
   "Tabs" false on forms and other focused screens to leave it out.
 
+An accountant (issue 1537) gets a menu of only what they can open.
+
 Active is one of: dashboard, products, customers, staffs, orders, invoices,
 ledger, reports, team, billing. Class names start with "appnav-" so they
 never clash with a page's own styles.
@@ -93,6 +95,20 @@ body:has(.workspace-auth-nav) .appnav-account{display:none}
 {{ end }}
 <aside class="appnav-side" aria-label="Menu">
   <a class="appnav-brand" href="/dashboard"><span class="appnav-logo" aria-hidden="true">A</span>{{ with .Account.WorkspaceName }}{{ . }}{{ else }}AumKeeper{{ end }}</a>
+  {{ if .Account.Accountant }}
+  <nav aria-label="Main">
+    <a href="/executive"{{ if eq $a "reports" }} aria-current="page"{{ end }}>{{ icon "chart" }}Reports</a>
+    <a href="/ledger"{{ if eq $a "ledger" }} aria-current="page"{{ end }}>{{ icon "bank" }}Ledger</a>
+    <a href="/cash-drawer">{{ icon "card" }}Cash drawer</a>
+    <a href="/orders"{{ if eq $a "orders" }} aria-current="page"{{ end }}>{{ icon "cart" }}Orders</a>
+    <a href="/invoices"{{ if eq $a "invoices" }} aria-current="page"{{ end }}>{{ icon "receipt" }}Invoices</a>
+    <a href="/purchasing"{{ if eq $a "purchasing" }} aria-current="page"{{ end }}>{{ icon "box" }}Purchases</a>
+    <div class="appnav-h">Settings</div>
+    <a href="/settings/business"{{ if eq $a "business-settings" }} aria-current="page"{{ end }}>{{ icon "bank" }}Business settings</a>
+    <a href="/account/two-factor"{{ if eq $a "two-factor" }} aria-current="page"{{ end }}>{{ icon "unlock" }}Two-factor sign-in</a>
+    <a href="/help">{{ icon "help" }}Help</a>
+  </nav>
+  {{ else }}
   <nav aria-label="Main">
     <a href="/dashboard"{{ if eq $a "dashboard" }} aria-current="page"{{ end }}>{{ icon "home" }}Dashboard</a>
     <a href="/myday"{{ if eq $a "myday" }} aria-current="page"{{ end }}>{{ icon "clock" }}My day</a>
@@ -106,6 +122,7 @@ body:has(.workspace-auth-nav) .appnav-account{display:none}
     {{ if or .Account.CanManageCash (not .Account.Email) }}<a href="/ledger"{{ if eq $a "ledger" }} aria-current="page"{{ end }}>{{ icon "bank" }}Ledger</a>{{ end }}
     {{ if or .Account.CanManageCash (not .Account.Email) }}<a href="/executive"{{ if eq $a "reports" }} aria-current="page"{{ end }}>{{ icon "chart" }}Reports</a>{{ end }}
     <div class="appnav-h">Settings</div>
+    {{ if .Account.CanFinance }}<a href="/settings/business"{{ if eq $a "business-settings" }} aria-current="page"{{ end }}>{{ icon "bank" }}Business settings</a>{{ end }}
     <a href="/team"{{ if eq $a "team" }} aria-current="page"{{ end }}>{{ icon "team" }}Team</a>
     <a href="/billing"{{ if eq $a "billing" }} aria-current="page"{{ end }}>{{ icon "card" }}Billing</a>
     <a href="/notifications"{{ if eq $a "notifications" }} aria-current="page"{{ end }}>{{ icon "mail" }}Daily email</a>
@@ -120,16 +137,25 @@ body:has(.workspace-auth-nav) .appnav-account{display:none}
     <a href="/admin/questionnaires">{{ icon "box" }}Owner questionnaires</a>
     {{ end }}
   </nav>
+  {{ end }}
   <div class="appnav-foot">
-    <button class="appnav-out" type="button" data-feedback-open>{{ icon "message" }}Send feedback</button>
+    {{ if not .Account.Accountant }}<button class="appnav-out" type="button" data-feedback-open>{{ icon "message" }}Send feedback</button>{{ end }}
     {{ with .Account.Email }}<div class="appnav-who">{{ . }}</div>{{ end }}
     <form method="POST" action="/auth/logout"><button class="appnav-out" type="submit">{{ icon "logout" }}Sign out</button></form>
   </div>
 </aside>
 
-{{ template "feedback_widget" }}
+{{ if not .Account.Accountant }}{{ template "feedback_widget" }}{{ end }}
 {{ if taskTiming }}<script src="/static/js/task-timing.js" defer></script>{{ end }}{{/* TASK_TIMING=on only; the bar shows only during a consented /measure session (#1224) */}}
-{{ if $tabs }}
+{{ if and $tabs .Account.Accountant }}
+<nav class="appnav-tabs" aria-label="Tabs">
+  <a href="/executive"{{ if eq $a "reports" }} aria-current="page"{{ end }}>{{ icon "chart" }}Reports</a>
+  <a href="/ledger"{{ if eq $a "ledger" }} aria-current="page"{{ end }}>{{ icon "bank" }}Ledger</a>
+  <a href="/orders"{{ if or (eq $a "orders") (eq $a "invoices") }} aria-current="page"{{ end }}>{{ icon "cart" }}Orders</a>
+  <a href="/purchasing"{{ if eq $a "purchasing" }} aria-current="page"{{ end }}>{{ icon "box" }}Purchases</a>
+  <a href="/settings/business"{{ if eq $a "business-settings" }} aria-current="page"{{ end }}>{{ icon "card" }}Settings</a>
+</nav>
+{{ else if $tabs }}
 <nav class="appnav-tabs" aria-label="Tabs">
   <a href="/dashboard"{{ if eq $a "dashboard" }} aria-current="page"{{ end }}>{{ icon "home" }}Dashboard</a>
   <a href="/products"{{ if eq $a "products" }} aria-current="page"{{ end }}>{{ icon "box" }}Products</a>

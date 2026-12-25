@@ -175,7 +175,7 @@
       <p class="field-hint" id="summary-meta">Review before saving</p>
       <dl>
         <div><dt>Retail</dt><dd id="summary-price">—</dd></div>
-        <div><dt>Gross margin</dt><dd id="summary-margin">—</dd></div>
+        <div><dt>Gross margin</dt><dd id="summary-margin"{{ if $.Account.PriceTaxRate }} data-tax-rate="{{ $.Account.PriceTaxRate }}"{{ end }}>—</dd></div>
         <div><dt>On hand</dt><dd id="summary-stock">—</dd></div>
         <div><dt>Stock cost</dt><dd id="summary-value">—</dd></div>
       </dl>
@@ -335,7 +335,8 @@
         <div class="form-group">
           <label for="cost">Cost ({{ currencySign }})</label>
           <input id="cost" name="cost" inputmode="decimal" placeholder="0.00" value="{{ .ProductForm.Cost }}"{{ if index .Errors "cost" }} aria-invalid="true" aria-describedby="cost-error"{{ end }}>
-          {{ with index .Errors "cost" }}<div class="error-msg" id="cost-error">{{ . }}</div>{{ end }}
+          {{ with index .Errors "cost" }}<div class="error-msg" id="cost-error">{{ . }}</div>{{ end }}{{ with .Account.CostTaxHint }}
+          <div class="hint">{{ . }}</div>{{ end }}
         </div>
 {{ end }}
 {{ define "addproduct_below_cost" }}

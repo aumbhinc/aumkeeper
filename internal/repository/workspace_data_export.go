@@ -119,6 +119,24 @@ var exportOmitted = map[string]string{
 	"workspace_deletions":      "AumKeeper's record that a business was deleted",
 }
 
+type extraColumn struct{ column, usual string }
+
+// exportExtras are more last columns for a file, each left out while every
+// row holds its usual value, so the file of a business that doesn't use them
+// stays as it was. orders.tax_inclusive: the tax is inside the total, not
+// added. orders.tax_removed: how much of the discount is tax taken out of
+// the price of a sale with no tax.
+var exportExtras = map[string][]extraColumn{
+	"orders":   {{"tax_inclusive", "false"}, {"tax_removed", "0.00"}},
+	"invoices": {{"seller_tax_number", ""}},
+}
+
+// withExtra returns q with its extra column.
+func (q exportQuery) withExtra(column string) exportQuery {
+	q.columns = append(q.columns[:len(q.columns):len(q.columns)], column)
+	return q
+}
+
 // ExportFile is one file of the export: the table it covers and the columns
 // someone with every permission gets.
 type ExportFile struct {
@@ -130,6 +148,9 @@ type ExportFile struct {
 func ExportFiles() []ExportFile {
 	out := make([]ExportFile, len(exportQueries))
 	for i, q := range exportQueries {
+		for _, extra := range exportExtras[q.name] {
+			q = q.withExtra(extra.column)
+		}
 		_, header, _ := q.statement(export.Access{Payroll: true, Owner: true})
 		out[i] = ExportFile{Name: q.name, Table: strings.Fields(q.from)[1], Columns: header}
 	}
@@ -238,6 +259,11 @@ var exportQueries = []exportQuery{
 	// The business itself and who is on its team.
 	{"business", []string{"name", "industry", "team_size", "state", "sales_tax_rate", "invoice_reminders", "require_two_factor", "time_zone", "created_at", "country", "currency"},
 		"FROM workspaces WHERE id = $1", "name", anyone, nil},
+	{"business_settings", []string{"w.country", "w.time_zone", "w.tax_name", "w.tax_number", "w.sales_tax_rate", "w.prices_include_tax",
+		"f.tax_registration", "f.no_tax_price", "f.purchase_tax", "f.year_start_month", "f.year_start_day", "f.confirmed_at", "f.confirmed_label", "w.currency"},
+		"FROM business_finance_settings f JOIN workspaces w ON w.id = f.workspace_id WHERE f.workspace_id = $1", "w.id", anyone, nil},
+	{"business_settings_changes", []string{"id", "changed_at", "actor_label", "actor_role", "field", "old_value", "new_value"},
+		"FROM business_finance_changes WHERE workspace_id = $1", "id", anyone, nil},
 	{"team_members", []string{"u.email", "u.full_name", "m.role", "m.created_at"},
 		"FROM workspace_members m JOIN users u ON u.id = m.user_id WHERE m.workspace_id = $1", "u.email", anyone, nil},
 	{"invitations", []string{"id", "email", "role", "created_at", "expires_at", "accepted_at"},
@@ -283,7 +309,7 @@ var exportQueries = []exportQuery{
 		"FROM stock_counts WHERE workspace_id = $1", "stock_counts.id", anyone, nil},
 	{"stock_count_lines", []string{"l.count_id", "l.product_id", "l.expected", "l.counted", "l.counted_at", "l.applied_change", "l.movement_id"},
 		"FROM stock_count_lines l JOIN stock_counts c ON c.id = l.count_id WHERE c.workspace_id = $1", "l.count_id, l.product_id", anyone, nil},
-	{"supplier_bills", []string{"b.id", "b.po_id", "b.supplier_id", "b.invoice_ref", "b.cents", "b.billed_on", "b.ahead_cents", "b.ahead_reason", "b.created_at", "(SELECT j.id FROM accounting_journals j WHERE j.workspace_id = b.workspace_id AND j.source_key = 'receipt:' || b.bill_key) AS journal_id"},
+	{"supplier_bills", []string{"b.id", "b.po_id", "b.supplier_id", "b.invoice_ref", "b.cents", "b.billed_on", "b.ahead_cents", "b.ahead_reason", "b.created_at", "(SELECT j.id FROM accounting_journals j WHERE j.workspace_id = b.workspace_id AND j.source_key = 'receipt:' || b.bill_key) AS journal_id", "b.tax_cents", "b.tax_treatment"},
 		"FROM purchase_order_bills b WHERE b.workspace_id = $1", "b.id", anyone, nil},
 
 	// Customers, sales and service.

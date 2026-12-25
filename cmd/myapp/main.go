@@ -396,6 +396,28 @@ func buildRoutes(renderer *render.Renderer, pool *pgxpool.Pool) http.Handler {
 // its worker; tests that build routes never do.
 var aumEngine atomic.Pointer[aumtools.Engine]
 
+// routeMux is a ServeMux that remembers what was registered, so a test can
+// try every route as every role (#1537).
+type routeMux struct {
+	*http.ServeMux
+	patterns []string
+}
+
+func newRouteMux() *routeMux { return &routeMux{ServeMux: http.NewServeMux()} }
+
+func (m *routeMux) Handle(pattern string, h http.Handler) {
+	m.patterns = append(m.patterns, pattern)
+	m.ServeMux.Handle(pattern, h)
+}
+
+func (m *routeMux) HandleFunc(pattern string, h func(http.ResponseWriter, *http.Request)) {
+	m.Handle(pattern, http.HandlerFunc(h))
+}
+
+// appRoutes is the app's and the store pages' routes as built last. Only
+// tests read it.
+var appRoutes atomic.Pointer[[]*routeMux]
+
 func buildRoutesWithMailer(renderer *render.Renderer, pool *pgxpool.Pool, mailer mail.Mailer) http.Handler {
 	var staffService *services.StaffService
 	var timeClockService *services.TimeClockService
@@ -500,8 +522,8 @@ func buildRoutesWithMailer(renderer *render.Renderer, pool *pgxpool.Pool, mailer
 	}
 	teamHandler := handlers.NewTeamHandler(renderer, teamService, baseURL, devMode)
 
-	mux := http.NewServeMux()
-	shopMux := http.NewServeMux()
+	mux, shopMux := newRouteMux(), newRouteMux()
+	appRoutes.Store(&[]*routeMux{mux, shopMux})
 
 	// Static files
 	static := http.StripPrefix(
@@ -1086,6 +1108,15 @@ func buildRoutesWithMailer(renderer *render.Renderer, pool *pgxpool.Pool, mailer
 	mux.Handle("GET "+handlers.PickupQueuePath, pickupQueue)
 	mux.Handle("POST "+handlers.PickupQueuePath+"/{id}", pickupQueue)
 	mux.Handle("GET "+handlers.PickupReviewPath, protect(handlers.NewPickupReviewHandler(renderer, pickupRepo, config.Location())))
+	if pool != nil {
+		// Business settings: tax, pricing and the financial year (#1535).
+		finance := protect(handlers.NewBusinessSettingsHandler(renderer,
+			services.NewFinanceService(repository.NewFinanceRepository(repository.New(pool))), config.Location()))
+		for _, p := range []string{"GET /settings/business", "POST /settings/business", "POST /settings/business/preview",
+			"POST /settings/business/access", "GET /settings/business/summary", "GET /settings/business/summary.csv"} {
+			mux.Handle(p, finance)
+		}
+	}
 	mux.Handle("/addorder", ordersHandler)
 	mux.Handle("/addorder/", ordersHandler) // /addorder/tax
 	// Park and resume a counter sale (#443). More specific than /addorder/.
@@ -1698,7 +1729,7 @@ func stripeClient() services.StripeAPI {
 
 // registerRoutines adds the routine pages (#1405): setup and reports for
 // owners and admins, rounds for whoever is on shift.
-func registerRoutines(mux *http.ServeMux, h http.Handler) {
+func registerRoutines(mux handlers.Router, h http.Handler) {
 	for _, p := range []string{
 		"GET /routines", "GET /routines/report", "GET /routines/workload", "GET /routines/{id}/edit", "POST /routines/site",
 		"POST /routines/settings", "POST /routines/stage", "POST /routines/import",

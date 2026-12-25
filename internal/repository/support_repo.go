@@ -314,9 +314,11 @@ func (r *supportRepository) List(ctx context.Context, workspaceID int, f Support
 	return out, rows.Err()
 }
 
+// People are who a case can be assigned to. Not an accountant, who can't
+// open one (#1537).
 func (r *supportRepository) People(ctx context.Context, workspaceID int) ([]domain.SupportPerson, error) {
 	rows, err := r.repos.DB.Query(ctx, `SELECT m.user_id, `+userNameSQL("u")+` FROM workspace_members m
-		JOIN users u ON u.id = m.user_id WHERE m.workspace_id = $1 ORDER BY 2, 1`, workspaceID)
+		JOIN users u ON u.id = m.user_id WHERE m.workspace_id = $1 AND m.role <> 'accountant' ORDER BY 2, 1`, workspaceID)
 	if err != nil {
 		return nil, fmt.Errorf("list support people: %w", err)
 	}
@@ -389,7 +391,7 @@ func (r *supportRepository) Assign(ctx context.Context, workspaceID, userID, id,
 			var to *int
 			if assigneeID > 0 {
 				err := tx.QueryRow(ctx, `SELECT `+userNameSQL("u")+` FROM workspace_members m
-					JOIN users u ON u.id = m.user_id WHERE m.workspace_id = $1 AND m.user_id = $2`,
+					JOIN users u ON u.id = m.user_id WHERE m.workspace_id = $1 AND m.user_id = $2 AND m.role <> 'accountant'`,
 					workspaceID, assigneeID).Scan(&label)
 				if errors.Is(err, pgx.ErrNoRows) {
 					return ErrSupportInvalid

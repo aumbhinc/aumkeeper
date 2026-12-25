@@ -17,6 +17,53 @@ import (
 // percent.
 const MaxSalesTaxRate = 30
 
+// TaxSettings is what a business charges and prints as its tax (#1339).
+// Name is "" for the usual name in its country; Number is its registration
+// number, "" when it has none to print. Rate is in percent, 0 for no tax.
+type TaxSettings struct {
+	Name, Number string
+	SaleTax
+}
+
+// SaleTax is the tax a sale is priced with: a rate in percent, and whether
+// the prices already include it (#1339). The zero value is no tax.
+type SaleTax struct {
+	Rate      float64
+	Inclusive bool
+	// NoTaxReduces is the owner's choice for a sale with no tax when prices
+	// include it (#1535): true takes the tax that was inside off the price,
+	// false keeps the shelf price. It means nothing when tax is added.
+	NoTaxReduces bool
+	// Exempt marks one sale as having no tax. PriceSale applies it, so every
+	// sale without tax follows the same rule. It is never a saved setting.
+	Exempt bool
+}
+
+// On works out the tax on amount cents (a sale after its discounts), rounded
+// half up. Added tax is amount × rate/100. Tax already in the amount is
+// amount × rate/(100 + rate), the part that leaves a net the rate was
+// charged on.
+func (t SaleTax) On(amount int64) int64 {
+	if t.Rate <= 0 || amount <= 0 {
+		return 0
+	}
+	rate := int64(math.Round(t.Rate * 1000)) // thousandths of a percent
+	if t.Inclusive {
+		return (amount*rate*2 + 100000 + rate) / (2 * (100000 + rate))
+	}
+	return (amount*rate + 50000) / 100000
+}
+
+// Net is what the business keeps of a catalog price: the price itself, or
+// the price less the tax inside it. Compare costs with this, not the price.
+func (t SaleTax) Net(price float64) float64 {
+	if !t.Inclusive {
+		return price
+	}
+	c := Cents(price)
+	return Dollars(c - t.On(c))
+}
+
 // Discount is money off a line or a whole order: a percentage or a fixed
 // amount. The zero value is no discount.
 type Discount struct {
@@ -109,10 +156,15 @@ type PricedLine struct {
 //	ItemDiscounts sum of line discounts
 //	Subtotal      ItemsGross − ItemDiscounts
 //	OrderDiscount money off the subtotal
-//	Tax           TaxRate% of (Subtotal − OrderDiscount), half-up; 0 when exempt
-//	Total         Subtotal − OrderDiscount + Tax
+//	Tax           SaleTax.On(Subtotal − OrderDiscount), 0 when exempt
+//	TaxRemoved    the tax taken out of the price of an exempt sale, when the
+//	              owner chose that; an order stores it as part of its discount
+//	Total         Subtotal − OrderDiscount − TaxRemoved + Tax, or without
+//	              adding Tax when the prices include it
+//
+// Net sales are Total − Tax in every case.
 type SaleTotals struct {
-	ItemsGross, ItemDiscounts, Subtotal, OrderDiscount, Tax, Total int64
+	ItemsGross, ItemDiscounts, Subtotal, OrderDiscount, TaxRemoved, Tax, Total int64
 }
 
 // PriceError says which part of a sale cannot be priced. Line is the
@@ -124,10 +176,9 @@ type PriceError struct {
 
 func (e *PriceError) Error() string { return e.Msg }
 
-// PriceSale applies line discounts, then the order discount, then sales
-// tax at taxRate percent (unless exempt). A discount larger than what it
-// applies to is a *PriceError.
-func PriceSale(lines []PriceLine, orderDiscount Discount, taxRate float64, exempt bool) ([]PricedLine, SaleTotals, error) {
+// PriceSale applies line discounts, then the order discount, then the tax.
+// A discount larger than what it applies to is a *PriceError.
+func PriceSale(lines []PriceLine, orderDiscount Discount, tax SaleTax) ([]PricedLine, SaleTotals, error) {
 	var t SaleTotals
 	out := make([]PricedLine, len(lines))
 	for i, l := range lines {
@@ -145,9 +196,17 @@ func PriceSale(lines []PriceLine, orderDiscount Discount, taxRate float64, exemp
 	if t.OrderDiscount > t.Subtotal {
 		return nil, SaleTotals{}, &PriceError{Line: -1, Msg: "The order discount can't be more than the subtotal."}
 	}
-	if !exempt && taxRate > 0 {
-		t.Tax = ((t.Subtotal-t.OrderDiscount)*int64(math.Round(taxRate*1000)) + 50000) / 100000
+	t.Total = t.Subtotal - t.OrderDiscount
+	if tax.Exempt {
+		if tax.Inclusive && tax.NoTaxReduces {
+			t.TaxRemoved = tax.On(t.Total)
+			t.Total -= t.TaxRemoved
+		}
+		return out, t, nil
 	}
-	t.Total = t.Subtotal - t.OrderDiscount + t.Tax
+	t.Tax = tax.On(t.Total)
+	if !tax.Inclusive {
+		t.Total += t.Tax
+	}
 	return out, t, nil
 }

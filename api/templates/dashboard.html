@@ -317,6 +317,7 @@ a.row:active{background:var(--fill)}
 
     <div class="nav-h" id="nav-settings">Settings</div>
     <div role="group" aria-labelledby="nav-settings">
+      {{ if .Account.CanFinance }}<a href="/settings/business">{{ icon "bank" }}Business settings</a>{{ end }}
       <a href="/team">{{ icon "team" }}Team</a>
       <a href="/billing">{{ icon "card" }}Billing</a>
       <a href="/notifications">{{ icon "mail" }}Daily email</a>
@@ -568,7 +569,7 @@ a.row:active{background:var(--fill)}
       {{/* Before the first sale there is nothing to count: the first-sale card above is the one action (issue 609). */}}
       <section class="card hero" aria-labelledby="sales-today">
         <div class="label" id="sales-today">Sales today</div>
-        <p class="note">Fulfilled sales less refunds, excluding sales tax.</p>
+        <p class="note">Fulfilled sales less refunds, excluding {{ $.Account.Tax.Inline }}.</p>
         <div class="amount num">{{ $d.SalesToday }}</div>
         <div class="meta">
           <span class="num">{{ $d.OrdersToday }} order{{ if ne $d.OrdersToday 1 }}s{{ end }}</span>

@@ -6,6 +6,7 @@ import (
 	"os"
 	"time"
 
+	"aumkeeper/internal/currency"
 	"aumkeeper/internal/domain"
 	"aumkeeper/internal/pickupexpiry"
 	"aumkeeper/internal/repository"
@@ -32,9 +33,15 @@ type guestCheckoutView struct {
 	Pickup          domain.PickupDetails
 	Lines           []cartLine
 	Subtotal, Tax   int64
-	Total           int64
-	Quote           string
-	CanSubmit       bool
+	// TaxName is what the business calls the tax; ShowTax is off for a
+	// business that charges none where only registered ones do (#1339).
+	TaxName currency.Tax
+	ShowTax bool
+	Total   int64
+	// TaxIncluded means Tax is inside the prices and the total.
+	TaxIncluded bool
+	Quote       string
+	CanSubmit   bool
 	// PickupNotice explains why orders are off now (paused, closed).
 	PickupNotice string
 	PickupReady  string
@@ -123,7 +130,7 @@ func checkoutPage(w http.ResponseWriter, r *http.Request, db repository.Commerce
 		return guestCheckoutView{}, false
 	}
 	view := guestCheckoutView{
-		Slug: slug, StoreName: store.DisplayName, Currency: store.Currency, Pickup: store.PickupDetails(),
+		Slug: slug, StoreName: store.DisplayName, Currency: store.Currency, Pickup: store.PickupDetails(), TaxName: store.Tax,
 		CanSubmit: submit && len(key) >= 32 && store.PickupLocationReady(),
 	}
 	for _, item := range items {
@@ -142,8 +149,8 @@ func checkoutPage(w http.ResponseWriter, r *http.Request, db repository.Commerce
 		view.Subtotal += line.Total
 		view.Lines = append(view.Lines, line)
 	}
-	var rate float64
-	if err := db.QueryRow(r.Context(), `SELECT sales_tax_rate::float8 FROM workspaces WHERE id=$1`, store.WorkspaceID).Scan(&rate); err != nil {
+	tax, err := storeTax(r.Context(), db, store)
+	if err != nil {
 		http.Error(w, "Checkout unavailable", http.StatusServiceUnavailable)
 		return view, false
 	}
@@ -157,14 +164,15 @@ func checkoutPage(w http.ResponseWriter, r *http.Request, db repository.Commerce
 		unitPrices = append(unitPrices, line.Price)
 		prices = append(prices, domain.PriceLine{UnitCents: line.Price, Quantity: line.Quantity})
 	}
-	_, totals, err := domain.PriceSale(prices, domain.Discount{}, rate, false)
+	_, totals, err := domain.PriceSale(prices, domain.Discount{}, tax)
 	if err != nil {
 		http.Error(w, "Checkout unavailable", http.StatusServiceUnavailable)
 		return view, false
 	}
-	view.Tax, view.Total = totals.Tax, totals.Total
+	view.Tax, view.Total, view.ShowTax = totals.Tax, totals.Total, !store.Tax.Quiet(tax.Rate)
+	view.TaxIncluded = tax.Inclusive
 	if len(key) >= 32 {
-		view.Quote, err = signCheckoutQuote(key, checkoutQuote{WorkspaceID: store.WorkspaceID, Slug: slug, Items: items, Total: view.Total, UnitPrices: unitPrices, Tax: view.Tax}, time.Now())
+		view.Quote, err = signCheckoutQuote(key, checkoutQuote{WorkspaceID: store.WorkspaceID, Slug: slug, Items: items, Total: view.Total, UnitPrices: unitPrices, Tax: view.Tax, TaxIncluded: view.TaxIncluded}, time.Now())
 		if err != nil {
 			http.Error(w, "Checkout unavailable", http.StatusServiceUnavailable)
 			return view, false

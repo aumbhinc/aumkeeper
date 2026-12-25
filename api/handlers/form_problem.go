@@ -16,12 +16,17 @@ import (
 // answer to a form makes the browser offer to send it again. A script gets
 // the text alone.
 func formProblem(w http.ResponseWriter, r *http.Request, status int, title, text string) {
-	if r.Header.Get(render.BusinessHeader) != "" || !strings.Contains(r.Header.Get("Accept"), "text/html") {
+	if !acceptsHTML(r) {
 		http.Error(w, text, status)
 		return
 	}
 	w.Header().Set("Cache-Control", "private, no-store")
 	renderShopMessage(w, status, title, text, formPage(r), "Open the page again")
+}
+
+// acceptsHTML reports whether a person's browser is asking, not a script.
+func acceptsHTML(r *http.Request) bool {
+	return r.Header.Get(render.BusinessHeader) == "" && strings.Contains(r.Header.Get("Accept"), "text/html")
 }
 
 // formPage is the path of the page that sent the form, from Referer, or the

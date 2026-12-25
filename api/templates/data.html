@@ -34,6 +34,7 @@
             {{ if $v.CanExportPayroll }}<li>Pay rates and payroll runs</li>{{ end }}
             <li>Accounts, journals and lines, income and expenses, cash drawer, card settlements and bank deposits</li>
             <li>Online store settings and design history, pickup orders, pickup steps and quote requests</li>
+            <li>Your business settings and every change to them</li>
             <li>Your team, business details, plan, business plans, support cases and targets</li>
             {{ if $v.CanDelete }}<li>Audit history, books closing history, decisions and support access</li>{{ else }}<li>Audit history, books closing history, decisions and support access are only in the owner's download.</li>{{ end }}
             <li>One CSV file for each kind of record, in a ZIP, ready for Excel, Google Sheets or another system.</li>
@@ -60,7 +61,7 @@
                     {{ range $v.Countries }}<option value="{{ .Code }}"{{ if eq .Code $v.Country }} selected{{ end }}>{{ .Name }}: {{ .Money }}</option>
                     {{ end }}
                 </select>
-                <small id="country-help">You can change this until the business has its first amount, such as a price, sale, expense, wage or target. Changing it clears your state and tax rate.</small>
+                <small id="country-help">You can change this until the business has its first amount, such as a price, sale, expense, wage or target. Changing it clears your state, your tax rate and whether you are registered for tax.</small>
             </div>
             <button class="btn btn-primary" type="submit">Save country and currency</button>
         </form>
