@@ -1,0 +1,38 @@
+Baseline Goods
+INVOICE
+PARTLY PAID - $1,000.00 received
+BILL TO
+Carl Client
+Client Cafe
+1 Elm St
+Austin, Texas 78701
+carl@client.example
+Invoice | INV-0003
+Issued | <date>
+Due | <date>
+Order | ORD-0003
+Balance due | $1,454.14
+ITEM | SKU | QTY | UNIT PRICE | AMOUNT
+Espresso machine (-$246.90 off) | MACHINE | 2 | $1,234.50 | $2,222.10
+Breakfast tea | TEA | 5 | $10.00 | $50.00
+Subtotal | $2,272.10
+Discount | -$5.00
+Sales tax (8.25%) | $187.04
+Total | $2,454.14
+Paid <date> - Check 1042 | -$1,000.00
+Balance due | $1,454.14
+INV-0003 - order ORD-0003 | Page 1 of 2
+Customer account statement
+Carl Client
+Current recorded balances as of <date>
+Invoice | Due date | Balance due
+INV-0002 | <date> | $32.48
+Other outstanding invoices | $32.48
+This invoice balance | $1,454.14
+Total account balance due | $1,486.62
+A
+Powered by AumKeeper
+Manage products, orders, customers, and staff in one place.
+Start free
+aumkeeper.com
+INV-0003 - order ORD-0003 | Page 2 of 2

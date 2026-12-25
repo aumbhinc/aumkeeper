@@ -1,0 +1,12 @@
+Net sales | $20.99
+Net collections | $1,022.72
+Gross profit | $12.89
+Net sales tax recorded | $1.73
+Invoices issued | $2,509.34
+Outstanding today | $1,486.62
+Overdue today | $0.00
+@title: <date> · $20.99
+<date> | $20.99
+Breakfast tea × 2 $20.00
+Mint × 1 $0.99
+Walk-in customer 1 order $20.99

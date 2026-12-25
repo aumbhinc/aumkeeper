@@ -202,6 +202,8 @@ func main() {
 			// Saved Ask Aum conversations idle past their retention are
 			// purged hourly (#903).
 			go conversation.NewStore(pool).RunRetention(ctx, time.Hour, conversation.DefaultRetention)
+			// So are memories past the last day their owner gave them (#1517).
+			go aummemory.NewStore(pool).RunRetention(ctx, time.Hour)
 
 			// Approved product files are added in the background (#627), one
 			// machine per file.
@@ -1326,11 +1328,14 @@ func buildRoutesWithMailer(renderer *render.Renderer, pool *pgxpool.Pool, mailer
 		mux.Handle("GET /admin/prospects", prospects)
 		mux.Handle("POST /admin/prospects", prospects)
 		mux.Handle("POST /admin/prospects/{id}/import-delfina", prospects)
+		mux.Handle("POST /admin/prospects/prepare", prospects)
+		mux.Handle("POST /admin/prospects/{id}/import-draft", prospects)
 		mux.Handle("GET /admin/prospects/{id}/preview", prospects)
 		mux.Handle("GET /admin/prospects/{id}/edit", prospects)
 		mux.Handle("POST /admin/prospects/{id}/info", prospects)
 		mux.Handle("POST /admin/prospects/{id}/items/{item}/edit", prospects)
 		mux.Handle("POST /admin/prospects/{id}/items/{item}/remove", prospects)
+		mux.Handle("GET /admin/prospects/{id}/package", pages(handlers.NewAdminProspectPackageHandler(pool, billingService.IsAdmin)))
 	}
 	// Aum Influencer registration (#1209, AI01-1): the person's own page for
 	// anyone signed in, business or not, and staff verification of

@@ -1,0 +1,17 @@
+To: owner@baseline.example
+From name:
+Reply to: ana@shopper.example
+Subject: New pickup order ORD-0004
+
+New online pickup order ORD-0004, payment due when the order is ready.
+
+Customer: Ana Lee
+Email: ana@shopper.example
+Phone: 555-0100
+
+2 × Breakfast tea: $20.00
+1 × Espresso machine: $1234.50
+Sales tax: $103.50
+Total due: $1358.00
+
+See it: https://app.test/orders?id=4
