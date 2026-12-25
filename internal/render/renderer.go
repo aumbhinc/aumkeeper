@@ -108,6 +108,8 @@ type RenderData struct {
 	BusinessPlan *BusinessPlanView
 	// StaffBulk is the page that adds many staff at once (/staffs/import).
 	StaffBulk StaffBulkView
+	// ListImport adds many tasks, customers or orders at once.
+	ListImport ListImportView
 	// BulkEdit changes many existing records at once (/bulk-edit/{kind}).
 	BulkEdit BulkEditView
 	// ImportProducts is the spreadsheet product import (/products/import).
@@ -971,6 +973,8 @@ type PricingNoticeRow struct {
 
 // OrdersView is everything the orders list and add order pages render.
 type OrdersView struct {
+	// CanImport shows "Add several" to owners and admins.
+	CanImport bool
 	// RepeatNotes explain a sale filled from an earlier order.
 	RepeatNotes     []string
 	Rows            []OrderRow
@@ -1253,7 +1257,9 @@ type ProductRow struct {
 
 // CustomersView is everything the customer list and add customer pages render.
 type CustomersView struct {
-	Rows []CustomerRow
+	// CanImport shows "Add several" to owners and admins.
+	CanImport bool
+	Rows      []CustomerRow
 	// Unavailable is set when there is no database or loading failed.
 	Unavailable bool
 	// SelectedID is the customer shown in the detail panel.
