@@ -43,7 +43,7 @@ func TestImportMyBusiness(t *testing.T) {
 	ws := owner.Workspace.ID
 	for id, tag := range map[int]string{ws: "ours", other.Workspace.ID: "theirs"} {
 		exec(`INSERT INTO customers (workspace_id, first_name, last_name) VALUES ($1, 'Café', $2), ($1, '=1+1', $2)`, id, tag)
-		exec(`INSERT INTO staff (workspace_id, first_name, last_name, job_role, ssn, ssn_last4, wage) VALUES ($1, 'Jane', $2, 'Cashier', '123-45-6789', '6789', 16.75)`, id, tag)
+		exec(`INSERT INTO staff (workspace_id, first_name, last_name, job_role, email, phone_number, ssn, ssn_last4, wage) VALUES ($1, 'Jane', $2, 'Cashier', '', '', '123-45-6789', '6789', 16.75)`, id, tag)
 		exec(`INSERT INTO suppliers (workspace_id, name) VALUES ($1, $2)`, id, "Supply "+tag)
 		exec(`INSERT INTO ledger_entries (workspace_id, entry_date, kind, category, description, amount) VALUES ($1, '2026-12-01', 'expense', 'Rent', $2, 850.25)`, id, "Rent "+tag)
 	}
