@@ -275,6 +275,10 @@ details.pu-card summary,summary.pu-link{cursor:pointer;font-weight:600;min-heigh
       {{ end }}
     </ul>
     {{ else }}<p class="pu-sub">No bills from this supplier yet. Record one on its purchase order.</p>{{ end }}
+    <div class="pu-actions">
+      <a class="pu-btn" href="/purchasing/suppliers/{{ $v.ID }}/statement">Statement</a>
+      <a class="pu-btn" href="/purchasing/payables">{{ if $reader }}What is owed{{ else }}Pay suppliers{{ end }}</a>
+    </div>
   </section>
 
   <div class="pu-actions">

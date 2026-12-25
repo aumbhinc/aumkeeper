@@ -111,7 +111,7 @@ details.pu-card summary{cursor:pointer;font-weight:600;min-height:44px;display:f
       {{ range .Bills }}
       <li>
         <div class="pu-name">{{ if .InvoiceRef }}Invoice {{ .InvoiceRef }}{{ else }}Bill{{ end }}<small>{{ .BilledOn }}{{ with .Ahead }} · {{ . }} billed before it arrived{{ end }}{{ with .Tax }} · {{ . }}{{ end }}</small></div>
-        <div class="pu-num">{{ .Amount }}<small class="pu-sub"> · paid {{ .Paid }}</small><br>{{ if .Open }}<span class="pu-owed">{{ .Owed }} owed</span>{{ else }}Paid{{ end }}</div>
+        <div class="pu-num">{{ .Amount }}<small class="pu-sub"> · paid or credited {{ .Paid }}</small><br>{{ if .Open }}<span class="pu-owed">{{ .Owed }} owed</span>{{ else }}Nothing owed{{ end }}</div>
       </li>
       {{ end }}
     </ul>
@@ -154,6 +154,11 @@ details.pu-card summary{cursor:pointer;font-weight:600;min-height:44px;display:f
   </div>
   {{ with $v.Notice }}<div class="pu-banner ok" role="status">{{ . }}</div>{{ end }}
   {{ with $v.Error }}<div class="pu-banner problem" role="alert">{{ . }}</div>{{ end }}
+
+  <nav class="pu-actions" aria-label="Quick actions">
+    <a class="pu-btn{{ if not $reader }} primary{{ end }}" href="/purchasing/payables">{{ if $reader }}What is owed{{ else }}Pay suppliers{{ end }}</a>
+    <a class="pu-btn" href="/purchasing/suppliers">Suppliers</a>
+  </nav>
 
   {{ if not $reader }}
   <section class="pu-card" aria-labelledby="pu-reorder">
