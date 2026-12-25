@@ -28,6 +28,7 @@
     <div class="head-actions">
       {{ if .Account.CanManageCash }}<a class="btn" href="/cash-drawer">Cash drawer</a>{{ end }}
       <a class="btn" href="/invoices">Invoices</a>
+      {{ if not $v.Unavailable }}<a class="btn" href="/ledger/import">Add several expenses</a>{{ end }}
       {{ with $v.CSVURL }}<a class="btn" href="{{ . }}">Export CSV</a>{{ end }}
     </div>
   </div>

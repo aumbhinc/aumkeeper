@@ -124,3 +124,92 @@ func (r *ListImportRepository) CustomersWithListOrders(ctx context.Context, work
 	}
 	return out, nil
 }
+
+// AddShifts adds draft shifts for current staff, all or none. A shift that
+// would overlap one the person has already is left out, so a schedule sent
+// twice is there once.
+func (r *ListImportRepository) AddShifts(ctx context.Context, workspaceID int, shifts []domain.Shift, userID int) (int, error) {
+	if len(shifts) == 0 {
+		return 0, nil
+	}
+	tx, err := r.begin(ctx, workspaceID)
+	if err != nil {
+		return 0, err
+	}
+	defer tx.Rollback(ctx)
+	added := 0
+	for _, s := range shifts {
+		tag, err := tx.Exec(ctx, `
+			INSERT INTO shifts (workspace_id, staff_id, starts_at, ends_at, position, notes, created_by)
+			SELECT $1::bigint, st.id, $3::timestamptz, $4::timestamptz, $5, $6, $7 FROM staff st
+			WHERE st.workspace_id = $1::bigint AND st.id = $2 AND COALESCE(NULLIF(st.status, ''), 'active') = 'active'
+			  AND NOT EXISTS (
+				SELECT 1 FROM shifts o WHERE o.workspace_id = $1::bigint AND o.staff_id = st.id
+				  AND o.starts_at < $4::timestamptz AND o.ends_at > $3::timestamptz)`,
+			workspaceID, s.StaffID, s.Start, s.End, s.Position, s.Notes, nullIfZero(userID))
+		if err != nil {
+			return 0, fmt.Errorf("add shift list: %w", err)
+		}
+		added += int(tag.RowsAffected())
+	}
+	if err := tx.Commit(ctx); err != nil {
+		return 0, fmt.Errorf("commit: %w", err)
+	}
+	return added, nil
+}
+
+// Suppliers are the business's current suppliers.
+func (r *ListImportRepository) Suppliers(ctx context.Context, workspaceID int) ([]Supplier, error) {
+	return ListSuppliers(ctx, r.repos.DB, workspaceID, false)
+}
+
+// AddSupplier adds one supplier, with the same rules as the supplier form.
+func (r *ListImportRepository) AddSupplier(ctx context.Context, workspaceID int, in SupplierInput, by domain.User) error {
+	_, err := CreateSupplier(ctx, r.repos.DB, workspaceID, in, by)
+	return err
+}
+
+// ExpenseDay names an expense's day and amount.
+func ExpenseDay(e domain.LedgerEntry) string {
+	return fmt.Sprintf("%s %d", e.Date.Format(time.DateOnly), domain.Cents(e.Amount))
+}
+
+// SavedExpenses is what the ledger has of a list of expenses: the keys that
+// were used, and the days and amounts (ExpenseDay) of other expenses.
+type SavedExpenses struct {
+	Keys, Alike map[string]bool
+}
+
+func (r *ListImportRepository) SavedExpenses(ctx context.Context, workspaceID int, keys []string, entries []domain.LedgerEntry) (SavedExpenses, error) {
+	out := SavedExpenses{Keys: map[string]bool{}, Alike: map[string]bool{}}
+	var days []time.Time
+	for _, e := range entries {
+		if !e.Date.IsZero() {
+			days = append(days, e.Date)
+		}
+	}
+	ours := map[string]bool{}
+	for _, k := range keys {
+		ours[k] = k != ""
+	}
+	rows, err := r.repos.DB.Query(ctx, `
+		SELECT COALESCE(request_key, ''), entry_date, amount::float8 FROM ledger_entries
+		WHERE workspace_id = $1 AND kind = 'expense' AND (request_key = ANY($2::text[]) OR entry_date = ANY($3::date[]))`, workspaceID, keys, days)
+	if err != nil {
+		return out, fmt.Errorf("read expenses: %w", err)
+	}
+	defer rows.Close()
+	for rows.Next() {
+		var key string
+		var e domain.LedgerEntry
+		if err := rows.Scan(&key, &e.Date, &e.Amount); err != nil {
+			return out, fmt.Errorf("scan expense: %w", err)
+		}
+		if ours[key] {
+			out.Keys[key] = true
+		} else {
+			out.Alike[ExpenseDay(e)] = true
+		}
+	}
+	return out, rows.Err()
+}

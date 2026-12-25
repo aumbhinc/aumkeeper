@@ -1488,6 +1488,78 @@
       "autonomy": "none"
     },
     {
+      "key": "POST /schedule/import",
+      "surface": "form",
+      "route": "/schedule/import",
+      "job": "team-operations",
+      "service": "services.ListImportService",
+      "permission": "owner-admin",
+      "status": "blocked:no-typed-tool",
+      "tool": "",
+      "autonomy": "none",
+      "note": "Adds draft shifts from a list."
+    },
+    {
+      "key": "POST /schedule/import/commit",
+      "surface": "form",
+      "route": "POST /schedule/import/commit",
+      "job": "team-operations",
+      "service": "services.ListImportService",
+      "permission": "owner-admin",
+      "status": "blocked:no-typed-tool",
+      "tool": "",
+      "autonomy": "none",
+      "note": "Adds draft shifts from a list."
+    },
+    {
+      "key": "POST /ledger/import",
+      "surface": "form",
+      "route": "/ledger/import",
+      "job": "daily-reconciliation",
+      "service": "services.ListImportService",
+      "permission": "owner-admin",
+      "status": "blocked:no-typed-tool",
+      "tool": "",
+      "autonomy": "none",
+      "note": "Records many expenses from a list."
+    },
+    {
+      "key": "POST /ledger/import/commit",
+      "surface": "form",
+      "route": "POST /ledger/import/commit",
+      "job": "daily-reconciliation",
+      "service": "services.ListImportService",
+      "permission": "owner-admin",
+      "status": "blocked:no-typed-tool",
+      "tool": "",
+      "autonomy": "none",
+      "note": "Records many expenses from a list."
+    },
+    {
+      "key": "POST /purchasing/import",
+      "surface": "form",
+      "route": "/purchasing/import",
+      "job": "purchasing",
+      "service": "services.ListImportService",
+      "permission": "owner-admin",
+      "status": "blocked:no-typed-tool",
+      "tool": "",
+      "autonomy": "none",
+      "note": "Adds many suppliers from a list."
+    },
+    {
+      "key": "POST /purchasing/import/commit",
+      "surface": "form",
+      "route": "POST /purchasing/import/commit",
+      "job": "purchasing",
+      "service": "services.ListImportService",
+      "permission": "owner-admin",
+      "status": "blocked:no-typed-tool",
+      "tool": "",
+      "autonomy": "none",
+      "note": "Adds many suppliers from a list."
+    },
+    {
       "key": "POST /tasks/import",
       "surface": "form",
       "route": "/tasks/import",

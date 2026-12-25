@@ -158,6 +158,9 @@ func (h *ScheduleHandler) show(w http.ResponseWriter, r *http.Request, start tim
 	v := &render.ScheduleView{CanEdit: canManage(r), Errors: errs}
 	q := r.URL.Query()
 	v.Notice, v.Error = scheduleNotices[q.Get("msg")], scheduleErrors[q.Get("err")]
+	if n := listNotice(r, services.ListShifts); n != "" {
+		v.Notice = n + " They are drafts until you publish the week."
+	}
 	if len(errs) > 0 {
 		v.Error = "Please fix the highlighted fields."
 	}

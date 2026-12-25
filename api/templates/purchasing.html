@@ -218,6 +218,7 @@ details.pu-card summary{cursor:pointer;font-weight:600;min-height:44px;display:f
       {{ end }}
     </ul>
     {{ else }}<p class="pu-sub">No suppliers yet.</p>{{ end }}
+    <div class="pu-actions"><a class="pu-btn" href="/purchasing/import">Add several suppliers</a></div>
     <details class="pu-card"{{ if not $v.Suppliers }} open{{ end }}>
       <summary>Add a supplier</summary>
       <form method="post" action="/purchasing/suppliers" class="pu-grid">
