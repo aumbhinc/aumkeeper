@@ -175,7 +175,7 @@ func ExpenseDay(e domain.LedgerEntry) string {
 }
 
 // SavedExpenses is what the ledger has of a list of expenses: the keys that
-// were used, and the days and amounts (ExpenseDay) of other expenses.
+// were used, and the days and amounts (ExpenseDay) of its expenses.
 type SavedExpenses struct {
 	Keys, Alike map[string]bool
 }
@@ -207,9 +207,8 @@ func (r *ListImportRepository) SavedExpenses(ctx context.Context, workspaceID in
 		}
 		if ours[key] {
 			out.Keys[key] = true
-		} else {
-			out.Alike[ExpenseDay(e)] = true
 		}
+		out.Alike[ExpenseDay(e)] = true
 	}
 	return out, rows.Err()
 }

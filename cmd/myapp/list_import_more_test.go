@@ -159,6 +159,13 @@ func TestListImportShiftsSuppliersExpenses(t *testing.T) {
 		if page := send(owner, "/"+kind+"/import", "", get.Body.String()).Body.String(); !strings.Contains(page, "The list is empty") {
 			t.Errorf("%s: the sample's example row was read", kind)
 		}
+		// Every column of the sample is one the page reads.
+		if kind != "customers" && kind != "orders" {
+			filled := strings.Replace(get.Body.String(), services.ListTemplateRow, "Maria Lopez", 1)
+			if page := send(owner, "/"+kind+"/import", "", filled).Body.String(); !strings.Contains(page, "read as column names") || strings.Contains(page, "Not used:") {
+				t.Errorf("%s: the sample has a column that is not read", kind)
+			}
+		}
 	}
 
 	// Another business sees none of it, and members can't use the pages.

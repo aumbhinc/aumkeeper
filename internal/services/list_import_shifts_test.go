@@ -98,3 +98,16 @@ func TestListExpenseKey(t *testing.T) {
 		t.Error("two alike lines need two short keys")
 	}
 }
+
+// The customer and order samples (api/handlers/list_import.go) name columns
+// the lists know.
+func TestSampleHeadings(t *testing.T) {
+	for kind, names := range map[string][]string{
+		ListCustomers: {"Name", "Company", "Phone", "Email", "Address", "City", "State", "ZIP", "Notes"},
+		ListOrders:    {"Customer", "Product or SKU", "Quantity", "Date", "Order number", "Notes"},
+	} {
+		if cols, ignored := headingRow(kind, names); cols == nil || len(ignored) > 0 {
+			t.Errorf("%s: not read: %v", kind, ignored)
+		}
+	}
+}
