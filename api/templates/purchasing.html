@@ -220,23 +220,30 @@ details.pu-card summary{cursor:pointer;font-weight:600;min-height:44px;display:f
     {{ if $v.Suppliers }}
     {{ if not $reader }}<p class="pu-sub"><a href="/bulk-edit/suppliers">Change several suppliers at once</a></p>{{ end }}
     <ul class="pu-list">
-      {{ range $v.Suppliers }}
-      <li><div class="pu-name">{{ .Name }}<small>{{ with .Terms }}{{ . }} · {{ end }}on order {{ .OnOrder }} · not billed yet {{ .Unbilled }}</small></div>
-        <span class="pu-num">{{ if .OwesSomething }}<span class="pu-owed">{{ .Owed }} owed</span>{{ else }}Nothing owed{{ end }}</span>
+      {{ range $i, $s := $v.Suppliers }}{{ if lt $i 10 }}
+      <li><a class="pu-item" href="/purchasing/suppliers/{{ .ID }}">
+          <span class="pu-name">{{ .Name }}<small>{{ with .Terms }}{{ . }} · {{ end }}on order {{ .OnOrder }} · not billed yet {{ .Unbilled }}</small></span>
+          <span class="pu-num">{{ if .OwesSomething }}<span class="pu-owed">{{ .Owed }} owed</span>{{ else }}Nothing owed{{ end }}</span></a>
         {{ if not $reader }}<form method="post" action="/purchasing/suppliers/{{ .ID }}/archive"><button class="pu-btn" type="submit" aria-label="Archive {{ .Name }}">Archive</button></form>{{ end }}</li>
-      {{ end }}
+      {{ end }}{{ end }}
     </ul>
     {{ else }}<p class="pu-sub">No suppliers yet.</p>{{ end }}
-    {{ if not $reader }}<div class="pu-actions"><a class="pu-btn" href="/purchasing/import">Add several suppliers</a></div>
-    <details class="pu-card"{{ if not $v.Suppliers }} open{{ end }}>
+    <div class="pu-actions"><a class="pu-btn" href="/purchasing/suppliers">All suppliers</a>{{ if gt (len $v.Suppliers) 10 }}<span class="pu-sub">Showing 10 of {{ len $v.Suppliers }}</span>{{ end }}{{ if not $reader }}<a class="pu-btn" href="/purchasing/import">Add several suppliers</a>{{ end }}</div>
+    {{ if not $reader }}{{ $typed := $v.NewSupplier }}<details class="pu-card"{{ if or $typed (not $v.Suppliers) }} open{{ end }}>
       <summary>Add a supplier</summary>
-      <form method="post" action="/purchasing/suppliers" class="pu-grid">
-        <label class="pu-field">Name<input name="name" maxlength="120" required></label>
-        <label class="pu-field">Contact<input name="contact" maxlength="120"></label>
-        <label class="pu-field">Email<input name="email" type="email" maxlength="254"></label>
-        <label class="pu-field">Phone<input name="phone" type="tel" maxlength="40"></label>
-        <label class="pu-field">Payment terms<input name="terms" maxlength="120" placeholder="Net 30"></label>
-        <label class="pu-field">Lead time in days<input name="leadDays" inputmode="numeric"></label>
+      <form method="post" action="/purchasing/suppliers" class="pu-line">
+        <label class="pu-field">Name<input name="name" maxlength="120"{{ with $typed }} value="{{ .Name }}"{{ end }} required></label>
+        <details{{ if $typed }} open{{ end }}>
+          <summary>More details</summary>
+          <div class="pu-grid">
+            <label class="pu-field">What you buy from them<select name="kind"><option value="inventory">Stock for sale</option><option value="non_inventory"{{ with $typed }}{{ if eq .Kind "non_inventory" }} selected{{ end }}{{ end }}>Running costs</option><option value="both"{{ with $typed }}{{ if eq .Kind "both" }} selected{{ end }}{{ end }}>Both</option></select></label>
+            <label class="pu-field">Contact<input name="contact"{{ with $typed }} value="{{ .Contact }}"{{ end }} maxlength="120"></label>
+            <label class="pu-field">Email<input name="email"{{ with $typed }} value="{{ .Email }}"{{ end }} type="email" maxlength="254"></label>
+            <label class="pu-field">Phone<input name="phone"{{ with $typed }} value="{{ .Phone }}"{{ end }} type="tel" maxlength="40"></label>
+            <label class="pu-field">Payment terms<input name="terms"{{ with $typed }} value="{{ .Terms }}"{{ end }} maxlength="120" placeholder="Net 30"></label>
+            <label class="pu-field">Lead time in days<input name="leadDays"{{ with $typed }} value="{{ .LeadDays }}"{{ end }} inputmode="numeric"></label>
+          </div>
+        </details>
         <div class="pu-actions"><button class="pu-btn primary" type="submit">Add supplier</button></div>
       </form>
     </details>{{ end }}

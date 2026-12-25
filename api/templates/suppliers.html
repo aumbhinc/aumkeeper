@@ -1,0 +1,291 @@
+{{ define "supplier_style" }}
+<style>
+*{box-sizing:border-box;margin:0;padding:0}
+body{font-family:var(--font);background:var(--bg-2);color:var(--text)}
+a{color:var(--action)}
+.pu-wrap{max-width:860px;margin:0 auto;padding:16px 16px 96px;display:flex;flex-direction:column;gap:14px}
+.pu-wrap h1{font-size:1.5rem;font-weight:600}
+.pu-wrap h2{font-size:1.0625rem;font-weight:600}
+.pu-lead,.pu-sub{color:var(--text-muted);font-size:.9375rem;line-height:1.45}
+.pu-sub{font-size:.8125rem}
+.pu-card{background:var(--bg);border:1px solid var(--line);border-radius:12px;padding:14px;display:flex;flex-direction:column;gap:10px}
+.pu-banner{padding:12px 14px;border-radius:10px;font-size:.9375rem;line-height:1.45}
+.pu-banner.ok{background:var(--done-soft);color:var(--done)}
+.pu-banner.problem{background:var(--problem-soft);color:var(--problem)}
+.pu-btn{display:inline-flex;align-items:center;justify-content:center;min-height:44px;padding:0 16px;border-radius:10px;
+  border:1px solid var(--field-border);background:var(--bg);color:var(--text);font:inherit;font-size:.9375rem;font-weight:600;cursor:pointer;text-decoration:none}
+.pu-btn.primary{background:var(--action);border-color:var(--action);color:var(--on-action)}
+.pu-actions{display:flex;flex-wrap:wrap;gap:8px;align-items:center}
+.pu-field{display:flex;flex-direction:column;gap:6px;font-weight:600;font-size:.9375rem}
+.pu-field input,.pu-field select,.pu-field textarea{font:inherit;font-size:16px;min-height:44px;padding:8px 12px;
+  border:1px solid var(--field-border);border-radius:10px;background:var(--bg);color:var(--text);width:100%;font-weight:400}
+.pu-grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(180px,1fr));gap:10px}
+.pu-list{list-style:none;display:flex;flex-direction:column}
+.pu-list li{display:flex;align-items:center;gap:12px;padding:10px 0;border-top:1px solid var(--line)}
+.pu-list li:first-child{border-top:0}
+.pu-list a.pu-item{display:flex;flex:1;justify-content:space-between;gap:10px;min-height:44px;align-items:center;color:var(--text);text-decoration:none}
+.pu-name{flex:1;min-width:0;overflow-wrap:anywhere}
+.pu-name small{display:block;color:var(--text-muted);font-size:.8125rem}
+.pu-num{font-variant-numeric:tabular-nums;text-align:right;white-space:nowrap}
+.pu-tag{font-size:.8125rem;font-weight:600;padding:2px 8px;border-radius:999px;background:var(--review-soft);color:var(--review);white-space:nowrap}
+.pu-tag.received{background:var(--done-soft);color:var(--done)}
+.pu-tag.cancelled{background:var(--bg-2);color:var(--text-muted)}
+.pu-tag.draft{background:var(--soon-soft);color:var(--text)}
+.pu-owed{color:var(--problem);font-weight:600}
+.pu-line{display:flex;flex-direction:column;gap:8px;padding:12px 0;border-top:1px solid var(--line)}
+.pu-line:first-child{border-top:0}
+.pu-nums{display:grid;grid-template-columns:repeat(4,1fr);gap:8px;font-variant-numeric:tabular-nums}
+.pu-nums div{display:flex;flex-direction:column;font-size:.9375rem}
+.pu-nums span{color:var(--text-muted);font-size:.8125rem}
+details.pu-card summary,summary.pu-link{cursor:pointer;font-weight:600;min-height:44px;display:flex;align-items:center}
+.pu-facts{display:grid;grid-template-columns:repeat(auto-fit,minmax(200px,1fr));gap:10px}
+.pu-facts dt{color:var(--text-muted);font-size:.8125rem}
+.pu-facts dd{font-size:.9375rem;overflow-wrap:anywhere;white-space:pre-line}
+.pu-nums.three{grid-template-columns:repeat(3,1fr)}
+.pu-form{display:flex;flex-direction:column;gap:10px}
+.pu-wrap a.pu-link{display:inline-flex;align-items:center;min-height:44px}
+</style>
+{{ end }}
+
+{{ define "supplier_list" }}
+<!DOCTYPE html>
+<html lang="en" class="dark-ready">
+<head>
+<meta charset="UTF-8">
+<title>{{ .Title }} · AumKeeper</title>
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+{{ template "app_meta" . }}
+{{ template "supplier_style" }}
+</head>
+<body>
+{{ $reader := .Account.Accountant }}
+{{ template "app_nav" (dict "Active" (or (and $reader "purchasing") "products") "Account" $.Account) }}
+{{ if not $reader }}{{ template "products_tabs" "purchasing" }}{{ end }}
+{{ $v := .SupplierList }}
+<main class="pu-wrap">
+  <div>
+    <h1>Suppliers</h1>
+    <p class="pu-lead">Find a supplier, see what is on order and what is owed.</p>
+  </div>
+  {{ with $v.Notice }}<div class="pu-banner ok" role="status">{{ . }}</div>{{ end }}
+  {{ if not $reader }}
+  <section class="pu-card" aria-label="Add a supplier">
+    <form method="post" action="/purchasing/suppliers" class="pu-form">
+      <label class="pu-field">New supplier's name<input name="name" maxlength="120" required></label>
+      <div class="pu-actions"><button class="pu-btn primary" type="submit">Add supplier</button><a class="pu-btn" href="/purchasing/import">Add several suppliers</a></div>
+    </form>
+  </section>
+  {{ end }}
+
+  <form method="get" action="/purchasing/suppliers" class="pu-card" role="search">
+    <div class="pu-grid">
+      <label class="pu-field">Search<input type="search" name="q" value="{{ $v.Search }}" placeholder="Name, contact, phone or email"></label>
+      <label class="pu-field">Kind<select name="kind">
+        <option value="">Every kind</option>
+        <option value="inventory"{{ if eq $v.Kind "inventory" }} selected{{ end }}>Stock for sale</option>
+        <option value="non_inventory"{{ if eq $v.Kind "non_inventory" }} selected{{ end }}>Running costs</option>
+        <option value="both"{{ if eq $v.Kind "both" }} selected{{ end }}>Both</option>
+      </select></label>
+      <label class="pu-field">Show<select name="owed">
+        <option value="">Owed or not</option>
+        <option value="1"{{ if $v.Owed }} selected{{ end }}>Only those owed money</option>
+      </select></label>
+      <label class="pu-field">Current or archived<select name="archived">
+        <option value="">Current</option>
+        <option value="1"{{ if $v.Archived }} selected{{ end }}>Archived</option>
+      </select></label>
+      <label class="pu-field">Sort by<select name="sort">
+        <option value="">Name</option>
+        <option value="owed"{{ if eq $v.Sort "owed" }} selected{{ end }}>Amount owed</option>
+      </select></label>
+    </div>
+    <div class="pu-actions"><button class="pu-btn" type="submit">Show</button>{{ if $v.Filtered }}<a class="pu-link" href="/purchasing/suppliers">Clear</a>{{ end }}</div>
+  </form>
+
+  <section class="pu-card" aria-label="Suppliers">
+    {{ if $v.Rows }}
+    <p class="pu-sub">{{ $v.Total }} {{ if eq $v.Total 1 }}supplier{{ else }}suppliers{{ end }}{{ if gt $v.Pages 1 }} · page {{ $v.Page }} of {{ $v.Pages }}{{ end }}</p>
+    <ul class="pu-list">
+      {{ range $v.Rows }}
+      <li><a class="pu-item" href="/purchasing/suppliers/{{ .ID }}">
+        <span class="pu-name">{{ .Name }}{{ if .Archived }} <span class="pu-tag cancelled">Archived</span>{{ end }}<small>{{ .Kind }}{{ with .Contact }} · {{ . }}{{ end }}{{ with .Phone }} · {{ . }}{{ end }} · on order {{ .OnOrder }} · not billed yet {{ .Unbilled }}</small></span>
+        <span class="pu-num">{{ if .OwesSomething }}<span class="pu-owed">{{ .Owed }} owed</span>{{ else }}Nothing owed{{ end }}</span></a></li>
+      {{ end }}
+    </ul>
+    {{ if gt $v.Pages 1 }}<div class="pu-actions">{{ with $v.Prev }}<a class="pu-btn" href="{{ . }}" rel="prev">Previous page</a>{{ end }}{{ with $v.Next }}<a class="pu-btn" href="{{ . }}" rel="next">Next page</a>{{ end }}</div>{{ end }}
+    {{ else if $v.Filtered }}<p class="pu-sub">No supplier matches. <a href="/purchasing/suppliers">Show all current suppliers</a></p>
+    {{ else }}<p class="pu-sub">No current suppliers yet.{{ if not $reader }} Add the first one by name above.{{ end }}</p>{{ end }}
+  </section>
+  <div class="pu-actions"><a class="pu-btn" href="/purchasing">All purchasing</a></div>
+</main>
+</body>
+</html>
+{{ end }}
+
+{{ define "supplier_fields" }}
+        <label class="pu-field">Name<input name="name" maxlength="120" value="{{ .Name }}" required></label>
+        <label class="pu-field">What you buy from them<select name="kind">
+          <option value="inventory"{{ if eq .Kind "inventory" }} selected{{ end }}>Stock for sale</option>
+          <option value="non_inventory"{{ if eq .Kind "non_inventory" }} selected{{ end }}>Running costs</option>
+          <option value="both"{{ if eq .Kind "both" }} selected{{ end }}>Both</option>
+        </select></label>
+        <label class="pu-field">Main contact<input name="contact" maxlength="120" value="{{ .Contact }}"></label>
+        <label class="pu-field">Phone<input name="phone" type="tel" maxlength="40" value="{{ .Phone }}"></label>
+        <label class="pu-field">Email<input name="email" type="email" maxlength="254" value="{{ .Email }}"></label>
+        <label class="pu-field">Address<input name="address" maxlength="300" value="{{ .Address }}"></label>
+        <label class="pu-field">Website<input name="website" maxlength="200" inputmode="url" value="{{ .Website }}"></label>
+        <label class="pu-field">Your account number with them<input name="accountNumber" maxlength="80" value="{{ .AccountNumber }}" autocomplete="off"></label>
+        <label class="pu-field">Payment terms<input name="terms" maxlength="120" value="{{ .Terms }}" placeholder="Net 30"></label>
+        <label class="pu-field">Lead time in days<input name="leadDays" inputmode="numeric" value="{{ .LeadDays }}"></label>
+        <label class="pu-field">Notes<textarea name="notes" maxlength="1000" rows="3">{{ .Notes }}</textarea></label>
+{{ end }}
+
+{{ define "supplier_contact_fields" }}
+          <label class="pu-field">Name<input name="name" maxlength="120" value="{{ .Name }}" required></label>
+          <label class="pu-field">Role<input name="role" maxlength="60" value="{{ .Role }}" placeholder="Sales rep, Accounts, Driver"></label>
+          <label class="pu-field">Phone<input name="phone" type="tel" maxlength="40" value="{{ .Phone }}"></label>
+          <label class="pu-field">Email<input name="email" type="email" maxlength="254" value="{{ .Email }}"></label>
+          <label class="pu-field">Note<input name="notes" maxlength="500" value="{{ .Notes }}"></label>
+{{ end }}
+
+{{ define "supplier_page" }}
+<!DOCTYPE html>
+<html lang="en" class="dark-ready">
+<head>
+<meta charset="UTF-8">
+<title>{{ .Title }} · AumKeeper</title>
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+{{ template "app_meta" . }}
+{{ template "supplier_style" }}
+</head>
+<body>
+{{ $reader := .Account.Accountant }}
+{{ template "app_nav" (dict "Active" (or (and $reader "purchasing") "products") "Account" $.Account) }}
+{{ if not $reader }}{{ template "products_tabs" "purchasing" }}{{ end }}
+{{ $v := .Supplier }}
+<main class="pu-wrap">
+  <div>
+    <h1>{{ $v.Name }}</h1>
+    <p class="pu-lead">{{ $v.Kind }}{{ if $v.Archived }} · <span class="pu-tag cancelled">Archived</span>{{ end }}</p>
+  </div>
+  {{ with $v.Notice }}<div class="pu-banner ok" role="status">{{ . }}</div>{{ end }}
+  {{ with $v.Error }}<div class="pu-banner problem" role="alert">{{ . }}</div>{{ end }}
+
+  {{ if $v.Duplicates }}
+  <section class="pu-card" aria-labelledby="su-duplicates">
+    <h2 id="su-duplicates">This may be the same supplier</h2>
+    <ul class="pu-list">
+      {{ range $v.Duplicates }}<li><a class="pu-item" href="/purchasing/suppliers/{{ .ID }}"><span class="pu-name">{{ .Name }}<small>Same or very close {{ .Same }}</small></span></a></li>{{ end }}
+    </ul>
+    <p class="pu-sub">Nothing is merged. If they are one supplier, keep using one of them.{{ if not $reader }} You can archive the other.{{ end }}</p>
+  </section>
+  {{ end }}
+
+  <section class="pu-card" aria-labelledby="su-money">
+    <h2 id="su-money">Where things stand</h2>
+    <div class="pu-nums three">
+      <div><span>On order</span>{{ $v.OnOrder }}</div>
+      <div><span>Not billed yet</span>{{ $v.Unbilled }}</div>
+      <div><span>Owed</span>{{ if $v.OwesSomething }}<span class="pu-owed">{{ $v.Owed }}</span>{{ else }}{{ $v.Owed }}{{ end }}</div>
+    </div>
+  </section>
+
+  <section class="pu-card" aria-labelledby="su-details">
+    <h2 id="su-details">Details</h2>
+    {{ if $v.Facts }}
+    <dl class="pu-facts">
+      {{ range $v.Facts }}<div><dt>{{ .Label }}</dt><dd>{{ if .Tel }}<a class="pu-link" href="tel:{{ .Value }}">{{ .Value }}</a>{{ else if .Mail }}<a class="pu-link" href="mailto:{{ .Value }}">{{ .Value }}</a>{{ else if .Web }}<a class="pu-link" href="{{ .Web }}" rel="noreferrer">{{ .Value }}</a>{{ else }}{{ .Value }}{{ end }}</dd></div>{{ end }}
+    </dl>
+    {{ end }}
+    {{ with $v.Missing }}<p class="pu-sub">Not added yet: {{ . }}.{{ if not $reader }} Add them when you have them.{{ end }}</p>{{ end }}
+    {{ if not $reader }}
+    <details class="pu-card"{{ if $v.FormOpen }} open{{ end }}>
+      <summary>Change details</summary>
+      <form method="post" action="/purchasing/suppliers/{{ $v.ID }}" class="pu-grid">
+        <input type="hidden" name="action" value="save">
+        {{ template "supplier_fields" $v.Form }}
+        <div class="pu-actions"><button class="pu-btn primary" type="submit">Save changes</button></div>
+      </form>
+    </details>
+    {{ end }}
+  </section>
+
+  <section class="pu-card" aria-labelledby="su-contacts">
+    <h2 id="su-contacts">Other contacts</h2>
+    {{ if $v.Contacts }}
+    <ul class="pu-list">
+      {{ range $v.Contacts }}
+      <li><div class="pu-name">{{ .Name }}{{ with .Role }} · {{ . }}{{ end }}<small>{{ with .Notes }}{{ . }}{{ end }}</small>
+        {{ with .Phone }}<a class="pu-link" href="tel:{{ . }}">{{ . }}</a> {{ end }}{{ with .Email }}<a class="pu-link" href="mailto:{{ . }}">{{ . }}</a>{{ end }}
+        {{ if not $reader }}
+        <details{{ if .Open }} open{{ end }}>
+          <summary class="pu-link">Change {{ .Name }}</summary>
+          <form method="post" action="/purchasing/suppliers/{{ $v.ID }}" class="pu-grid">
+            <input type="hidden" name="action" value="contact-save">
+            <input type="hidden" name="contactId" value="{{ .ID }}">
+            {{ template "supplier_contact_fields" . }}
+            <div class="pu-actions"><button class="pu-btn primary" type="submit">Save contact</button></div>
+          </form>
+          <form method="post" action="/purchasing/suppliers/{{ $v.ID }}" class="pu-actions">
+            <input type="hidden" name="action" value="contact-remove">
+            <input type="hidden" name="contactId" value="{{ .ID }}">
+            <button class="pu-btn" type="submit" aria-label="Remove {{ .Name }}">Remove contact</button>
+          </form>
+        </details>
+        {{ end }}
+      </div></li>
+      {{ end }}
+    </ul>
+    {{ else }}<p class="pu-sub">No other contacts.{{ if not $reader }} Add a sales rep, accounts person or driver.{{ end }}</p>{{ end }}
+    {{ if not $reader }}
+    <details class="pu-card"{{ if $v.NewContact.Open }} open{{ end }}>
+      <summary>Add a contact</summary>
+      <form method="post" action="/purchasing/suppliers/{{ $v.ID }}" class="pu-grid">
+        <input type="hidden" name="action" value="contact-add">
+        <input type="hidden" name="token" value="{{ $v.Token }}">
+        {{ template "supplier_contact_fields" $v.NewContact }}
+        <div class="pu-actions"><button class="pu-btn primary" type="submit">Add contact</button></div>
+      </form>
+    </details>
+    {{ end }}
+  </section>
+
+  <section class="pu-card" aria-labelledby="su-orders">
+    <h2 id="su-orders">Purchase orders</h2>
+    {{ if $v.Orders }}
+    <ul class="pu-list">
+      {{ range $v.Orders }}
+      <li><a class="pu-item" href="/purchasing/orders/{{ .ID }}">
+        <span class="pu-name">{{ .Label }}<small>{{ .Created }}{{ if .Outstanding }} · {{ .Outstanding }} still expected{{ end }}</small></span>
+        <span class="pu-num">{{ .Total }} <span class="pu-tag {{ .StatusClass }}">{{ .Status }}</span></span></a></li>
+      {{ end }}
+    </ul>
+    {{ if $v.MoreOrders }}<p class="pu-sub">Showing the newest 50 orders.</p>{{ end }}
+    {{ else }}<p class="pu-sub">No purchase orders from this supplier yet.</p>{{ end }}
+  </section>
+
+  <section class="pu-card" aria-labelledby="su-bills">
+    <h2 id="su-bills">Bills</h2>
+    {{ if $v.Bills }}
+    <ul class="pu-list">
+      {{ range $v.Bills }}
+      <li><a class="pu-item" href="/purchasing/orders/{{ .OrderID }}">
+        <span class="pu-name">{{ if .Invoice }}Invoice {{ .Invoice }}{{ else }}Bill{{ end }}<small>{{ .BilledOn }} · {{ .Order }} · {{ .Amount }}</small></span>
+        <span class="pu-num">{{ if .Open }}<span class="pu-owed">{{ .Owed }} owed</span>{{ else }}Nothing owed{{ end }}</span></a></li>
+      {{ end }}
+    </ul>
+    {{ else }}<p class="pu-sub">No bills from this supplier yet. Record one on its purchase order.</p>{{ end }}
+  </section>
+
+  <div class="pu-actions">
+    <a class="pu-btn" href="/purchasing/suppliers">All suppliers</a>
+    {{ if not $reader }}{{ if $v.Archived }}
+    <form method="post" action="/purchasing/suppliers/{{ $v.ID }}"><input type="hidden" name="action" value="restore"><button class="pu-btn" type="submit">Restore supplier</button></form>
+    {{ else }}
+    <form method="post" action="/purchasing/suppliers/{{ $v.ID }}/archive"><input type="hidden" name="back" value="page"><button class="pu-btn" type="submit">Archive supplier</button></form>
+    {{ end }}{{ end }}
+  </div>
+</main>
+</body>
+</html>
+{{ end }}

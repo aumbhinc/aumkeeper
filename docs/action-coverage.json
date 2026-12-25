@@ -902,6 +902,18 @@
       "note": "Puts the old values back, except in records changed since (#1708)."
     },
     {
+      "key": "GET /purchasing/suppliers",
+      "surface": "form",
+      "route": "GET /purchasing/suppliers",
+      "job": "purchasing",
+      "service": "handlers.PurchasingHandler",
+      "permission": "owner-admin",
+      "status": "exception:read-only",
+      "tool": "",
+      "autonomy": "none",
+      "note": "Searches, filters and sorts the suppliers (#1731)."
+    },
+    {
       "key": "POST /purchasing/suppliers",
       "surface": "form",
       "route": "POST /purchasing/suppliers",
@@ -924,6 +936,18 @@
       "tool": "",
       "autonomy": "none",
       "note": "Archives a supplier; open orders and bills stay (#538)."
+    },
+    {
+      "key": "POST /purchasing/suppliers/{}",
+      "surface": "form",
+      "route": "POST /purchasing/suppliers/{id}",
+      "job": "purchasing",
+      "service": "handlers.PurchasingHandler",
+      "permission": "owner-admin",
+      "status": "blocked:no-typed-tool",
+      "tool": "",
+      "autonomy": "none",
+      "note": "Changes a supplier's details, restores it, and adds, changes or removes its contacts (#1731)."
     },
     {
       "key": "POST /purchasing/orders",

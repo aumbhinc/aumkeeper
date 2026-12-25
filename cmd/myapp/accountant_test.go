@@ -180,6 +180,7 @@ func TestAccountantRoutes(t *testing.T) {
 		kind, pattern, _ := strings.Cut(line, " ")
 		class[strings.TrimSpace(pattern)] = kind
 	}
+	supplier := b.id(`SELECT id FROM suppliers WHERE workspace_id = $1`, b.ws)
 	// What an accountant may do on the open routes. Everything else on them
 	// is refused.
 	allowed := map[string]bool{
@@ -188,6 +189,7 @@ func TestAccountantRoutes(t *testing.T) {
 		"GET /orders": true, "GET " + fmt.Sprintf("/orders/%d/receipt", b.order): true,
 		"GET /invoices": true, "GET " + fmt.Sprintf("/invoices/%d.pdf", b.invoice): true,
 		"GET /purchasing": true, "GET " + fmt.Sprintf("/purchasing/orders/%d", b.purchase): true,
+		"GET /purchasing/suppliers": true, "GET " + fmt.Sprintf("/purchasing/suppliers/%d", supplier): true,
 		"GET /settings/business": true, "GET /settings/business/summary": true, "GET /settings/business/summary.csv": true,
 		"POST /settings/business/preview": true,
 		"GET /account/two-factor":         true, "POST /account/two-factor/setup": true, "POST /account/two-factor/confirm": true,
@@ -206,13 +208,15 @@ func TestAccountantRoutes(t *testing.T) {
 		"/myday/":         {"/myday/clock"},
 		"/addorder/":      {"/addorder/tax", "/addorder/placed"},
 		"/admin/billing/": {"/admin/billing/activate"}, "/admin/feedback/": {"/admin/feedback/1"},
-		"/account/two-factor/":           {"/account/two-factor/setup", "/account/two-factor/confirm", "/account/two-factor/recovery-codes", "/account/two-factor/disable", "/account/two-factor/require"},
-		"GET /purchasing/orders/{id}":    {fmt.Sprintf("/purchasing/orders/%d", b.purchase)},
-		"POST /purchasing/orders/{id}":   {fmt.Sprintf("/purchasing/orders/%d", b.purchase)},
-		"/auth/":                         {"/auth/verify"},
-		"/static/":                       {"/static/css/tokens.css"},
-		"GET /assistant/practice/":       {"/assistant/practice/"},
-		"POST /admin/success/incidents/": {"/admin/success/incidents/1/done"},
+		"/account/two-factor/":            {"/account/two-factor/setup", "/account/two-factor/confirm", "/account/two-factor/recovery-codes", "/account/two-factor/disable", "/account/two-factor/require"},
+		"GET /purchasing/suppliers/{id}":  {fmt.Sprintf("/purchasing/suppliers/%d", supplier)},
+		"POST /purchasing/suppliers/{id}": {fmt.Sprintf("/purchasing/suppliers/%d", supplier)},
+		"GET /purchasing/orders/{id}":     {fmt.Sprintf("/purchasing/orders/%d", b.purchase)},
+		"POST /purchasing/orders/{id}":    {fmt.Sprintf("/purchasing/orders/%d", b.purchase)},
+		"/auth/":                          {"/auth/verify"},
+		"/static/":                        {"/static/css/tokens.css"},
+		"GET /assistant/practice/":        {"/assistant/practice/"},
+		"POST /admin/success/incidents/":  {"/admin/success/incidents/1/done"},
 	}
 	placeholder := regexp.MustCompile(`\{[^}]+\}`)
 	before := b.snapshot()
