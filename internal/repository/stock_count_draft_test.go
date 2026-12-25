@@ -119,3 +119,73 @@ func TestRecentCountsKeepOpenDrafts(t *testing.T) {
 		}
 	}
 }
+
+// Two counts can say the same number and leave different stock: one counted
+// before a sale, posted keeping the sale, leaves 8 where it found 10. A
+// draft that would put the 10 back is blocked (#1650).
+func TestDraftBlockedWhenSameNumberLeftOtherStock(t *testing.T) {
+	f, ctx := newDraftFixture(t), context.Background()
+	id := f.product(t, "A")
+	move := func(change int, reason string) {
+		t.Helper()
+		if _, err := f.repo.AdjustStock(ctx, f.ws, id, change, nil, reason, "", f.by); err != nil {
+			t.Fatal(err)
+		}
+	}
+	stock := func() int {
+		t.Helper()
+		p, err := f.repo.Get(ctx, f.ws, id)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return p.StockQuantity
+	}
+	open := func() int64 {
+		t.Helper()
+		since, err := LatestStockMovement(ctx, f.pool, f.ws)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return since
+	}
+	save := func(n int, since int64) int {
+		t.Helper()
+		c, err := CreateStockCount(ctx, f.pool, f.ws, map[int]int{id: n}, "", "", since, f.by)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return c
+	}
+
+	move(10, domain.StockReceived)
+	form1 := open()
+	move(-2, domain.StockDamaged) // two leave the shelf while form 1 is open
+	colleague := save(10, open()) // counted before they left, saved after
+	first := save(10, form1)
+	if err := PostStockCount(ctx, f.pool, f.ws, first, map[int]string{id: domain.CountKeepChanges}, f.by); err != nil {
+		t.Fatal(err)
+	}
+	if got := stock(); got != 8 {
+		t.Fatalf("keeping the change leaves %d, want 8", got)
+	}
+	var stale *ErrCountStale
+	if err := PostStockCount(ctx, f.pool, f.ws, colleague, nil, f.by); !errors.As(err, &stale) {
+		t.Errorf("the colleague's draft: %v, want stale", err)
+	}
+	if got := stock(); got != 8 {
+		t.Errorf("stock is %d, want 8", got)
+	}
+
+	// Two drafts that both match the stock can both be posted, and neither
+	// changes anything.
+	one, two := save(8, open()), save(8, open())
+	before := open()
+	for _, c := range []int{two, one} {
+		if err := PostStockCount(ctx, f.pool, f.ws, c, nil, f.by); err != nil {
+			t.Errorf("posting a count that matches: %v", err)
+		}
+	}
+	if got := stock(); got != 8 || open() != before {
+		t.Errorf("matching counts changed the stock to %d", got)
+	}
+}

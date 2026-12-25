@@ -138,13 +138,14 @@ const linesSQL = `
 	       COALESCE(SUM(m.change), 0)::int, COUNT(m.id)::int,
 	       -- A newer count that matched wrote no movement, so also look for
 	       -- a later count of this product that was posted (#1480). One
-	       -- that found the same number, with nothing moved since this
-	       -- line was counted, agrees with it (#1650).
+	       -- that found the same number agrees with it (#1650), if nothing
+	       -- moved since this line was counted and the stock is that
+	       -- number: then posting this line changes nothing.
 	       COALESCE(bool_or(m.reason = 'counted'), false) OR EXISTS (
 	           SELECT 1 FROM stock_count_lines nl JOIN stock_counts nc ON nc.id = nl.count_id
 	           WHERE nl.product_id = l.product_id AND nl.count_id <> l.count_id
 	             AND nc.status = 'posted' AND nl.counted_at > l.counted_at
-	             AND (nl.counted <> l.counted OR COUNT(m.id) > 0)),
+	             AND (nl.counted <> l.counted OR COUNT(m.id) > 0 OR p.stock_quantity <> l.counted)),
 	       l.applied_change
 	FROM stock_count_lines l
 	JOIN products p ON p.id = l.product_id
