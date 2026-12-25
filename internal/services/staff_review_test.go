@@ -327,6 +327,18 @@ func TestStaffReviewSecondShiftOfTheDay(t *testing.T) {
 	if k := kinds(BuildStaffReview(in)); len(k) != 1 || k[ExceptionNotInYet] != 1 {
 		t.Errorf("an hour into the evening shift: %v, want Ana not in yet", k)
 	}
+	// It must not turn into all clear once the evening is over.
+	in.Now = at(loc, 11, 9)
+	if k := kinds(BuildStaffReview(in)); len(k) != 1 || k[ExceptionNoClockIn] != 1 {
+		t.Errorf("the next morning: %v, want the evening Ana missed", k)
+	}
+	// A punch that was for no other shift still counts, up to two hours early.
+	evening := in
+	evening.Shifts = in.Shifts[1:]
+	if k := kinds(BuildStaffReview(evening)); len(k) != 0 {
+		t.Errorf("came early and left before the shift: %v", k)
+	}
+	in.Now = at(loc, 10, 17)
 	// Clocked in early and still there, or here for part of it, is not late.
 	in.Entries[0].ClockOut = nil
 	if k := kinds(BuildStaffReview(in)); len(k) != 0 {

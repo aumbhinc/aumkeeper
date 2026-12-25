@@ -54,7 +54,8 @@ type StaffReviewInput struct {
 	// at Now, drafts included. They belong to the week before, so they count
 	// only toward who is missing right now.
 	Overnight []domain.Shift
-	// Entries are the time-clock shifts overlapping the week and Overnight.
+	// Entries are the time-clock shifts overlapping the week, Overnight and
+	// a last shift that runs past the week. Hours outside it aren't counted.
 	Entries []domain.TimeEntry
 	// Checklists holds each day's checklists with that day's ticks. Days
 	// after today are not read and stay nil.
@@ -217,6 +218,15 @@ func BuildStaffReview(in StaffReviewInput) StaffReview {
 		}
 	}
 
+	forAnother := func(sh domain.Shift, from, to time.Time) bool {
+		for _, o := range in.Shifts {
+			if o.Published && o.StaffID == sh.StaffID && !o.Start.Equal(sh.Start) && from.Before(o.End) && to.After(o.Start) {
+				return true
+			}
+		}
+		return false
+	}
+
 	// A published shift with no punch near it is a missed clock-in or a
 	// no-show; either way the manager should ask, and while the shift is
 	// running they can still do something about it. So can they about
@@ -258,6 +268,11 @@ func BuildStaffReview(in StaffReviewInput) StaffReview {
 				stop = *e.ClockOut
 			}
 			if e.StaffID == sh.StaffID && e.ClockIn.Before(sh.End) && stop.After(from) {
+				// Time that ended before this shift began and was for another
+				// one, like lunch before the evening, isn't this shift's.
+				if !stop.After(sh.Start) && forAnother(sh, e.ClockIn, stop) {
+					continue
+				}
 				worked = true
 				break
 			}
