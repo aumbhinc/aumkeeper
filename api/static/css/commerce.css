@@ -601,6 +601,9 @@ html:has(.kitchen-bar) { scroll-padding-bottom: calc(84px + env(safe-area-inset-
    target: the link is stretched over the card, under its controls. */
 .shop-shelf .shop-product-link::after { content: ""; position: absolute; inset: 0; border-radius: var(--commerce-radius); }
 .shop-shelf .commerce-product .commerce-quantity, .shop-shelf .commerce-product .commerce-button { position: relative; z-index: 1; }
+/* The bar that sends the picks to the cart stays above every card's
+   controls: it slides over them as the page scrolls, and must get the tap. */
+.shop-shelf .commerce-cartbar { z-index: 2; }
 .shop-shelf .commerce-product:has(.shop-product-link:hover) h3 { text-decoration: underline; }
 .shop-shelf .shop-product-link:focus-visible { outline: none; }
 .shop-shelf .shop-product-link:focus-visible::after { outline: 2px solid var(--commerce-focus); outline-offset: -2px; }
