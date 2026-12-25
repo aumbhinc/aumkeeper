@@ -160,6 +160,7 @@ a.banner:active{transform:scale(.99)}
 .decision-history summary{min-height:44px;align-content:center;cursor:pointer;font-weight:600}
 .history-entry p{overflow-wrap:anywhere}
 .first-run .card-head .count{white-space:nowrap}
+.owner-links{display:flex;flex-wrap:wrap;gap:8px;margin:0 0 16px}
 .decision{border-top:1px solid var(--line);padding:12px 0}
 .decision input{max-width:100%}
 .decision-actions{display:flex;gap:8px;flex-wrap:wrap;margin-top:8px}
@@ -316,6 +317,7 @@ a.row:active{background:var(--fill)}
 
     <div class="nav-h" id="nav-settings">Settings</div>
     <div role="group" aria-labelledby="nav-settings">
+      {{ if .Account.CanFinance }}<a href="/settings/business">{{ icon "bank" }}Business settings</a>{{ end }}
       <a href="/team">{{ icon "team" }}Team</a>
       <a href="/billing">{{ icon "card" }}Billing</a>
       <a href="/notifications">{{ icon "mail" }}Daily email</a>
@@ -340,6 +342,7 @@ a.row:active{background:var(--fill)}
     <div role="group" aria-labelledby="nav-staff">
       <a href="/admin">{{ icon "team" }}Platform admin</a>
       <a href="/admin/prospects">{{ icon "box" }}Customer stores</a>
+      <a href="/admin/questionnaires">{{ icon "box" }}Owner questionnaires</a>
     </div>
     {{ end }}
   </nav>
@@ -414,6 +417,10 @@ a.row:active{background:var(--fill)}
     <span class="badge-ic">{{ icon "check" }}</span>
     <div class="txt"><strong>Welcome! {{ .Account.WorkspaceName }} is ready.</strong></div>
   </div>
+  {{ end }}
+
+  {{ if and $d.Lifecycle (not $d.FirstSaleLabel) }}
+  <p class="owner-links"><a class="btn" href="/brief">Your brief</a> <a class="btn" href="/advice">What to do next</a></p>
   {{ end }}
 
   {{ if or $d.Attention $d.MoneyFailed $d.ClockFailed }}
@@ -562,7 +569,7 @@ a.row:active{background:var(--fill)}
       {{/* Before the first sale there is nothing to count: the first-sale card above is the one action (issue 609). */}}
       <section class="card hero" aria-labelledby="sales-today">
         <div class="label" id="sales-today">Sales today</div>
-        <p class="note">Fulfilled sales less refunds, excluding sales tax.</p>
+        <p class="note">Fulfilled sales less refunds, excluding {{ $.Account.Tax.Inline }}.</p>
         <div class="amount num">{{ $d.SalesToday }}</div>
         <div class="meta">
           <span class="num">{{ $d.OrdersToday }} order{{ if ne $d.OrdersToday 1 }}s{{ end }}</span>

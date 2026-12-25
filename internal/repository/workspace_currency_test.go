@@ -129,6 +129,7 @@ func TestCurrencyLockCoversMoneyTables(t *testing.T) {
 	exempt := map[string]string{
 		"accounting_bill_allocations": "needs a purchase_order_bills row",
 		"accounting_lines":            "needs an accounting_journals row",
+		"advice_decisions":            "needs a recommendation, which comes from a products, orders, invoices or purchase_orders row",
 		"bank_deposit_matches":        "needs a bank_deposits row",
 		"pickup_events":               "needs an orders row",
 		"product_packs":               "needs a products row",

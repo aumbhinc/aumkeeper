@@ -585,10 +585,13 @@ func (r *productRepository) Events(ctx context.Context, workspaceID, productID, 
 	return out, rows.Err()
 }
 
+// Sales leaves out tax: a line's total holds it when the price did.
 func (r *productRepository) Sales(ctx context.Context, workspaceID, productID int, since time.Time) (domain.ProductSales, error) {
 	var s domain.ProductSales
 	err := r.repos.DB.QueryRow(ctx, `
-		SELECT COALESCE(SUM(i.quantity * i.pack_units), 0)::int, COALESCE(SUM(i.line_total), 0)::float8,
+		SELECT COALESCE(SUM(i.quantity * i.pack_units), 0)::int, 
+		       COALESCE(SUM(i.line_total - CASE WHEN o.tax_inclusive AND o.total > 0
+		                                        THEN round(i.line_total * o.tax / o.total, 2) ELSE 0 END), 0)::float8,
 		       COUNT(DISTINCT o.id)::int
 		FROM order_items i JOIN orders o ON o.id = i.order_id
 		WHERE o.workspace_id = $1 AND i.product_id = $2 AND o.status <> 'cancelled' AND o.order_date >= $3`,
@@ -620,12 +623,12 @@ func (r *productRepository) salesProfit(ctx context.Context, workspaceID, produc
 	// The window runs over every line of the order, so the product's share
 	// of the order-level discount is the same whichever product is asked for.
 	lineRows, err := r.repos.DB.Query(ctx, `
-		SELECT id, quantity, pack_units, cum, line, net, subtotal, unit_cost, sold
+		SELECT id, quantity, pack_units, cum, line, net, tax, inclusive, subtotal, unit_cost, sold
 		FROM (
 			SELECT i.id, i.product_id, i.quantity, i.pack_units,
 			       SUM((i.line_total*100)::bigint) OVER (PARTITION BY o.id ORDER BY i.id)::bigint AS cum,
 			       (i.line_total*100)::bigint AS line,
-			       ((o.total-o.tax)*100)::bigint AS net, (o.subtotal*100)::bigint AS subtotal,
+			       ((o.total-o.tax)*100)::bigint AS net, (o.tax*100)::bigint AS tax, o.tax_inclusive AS inclusive, (o.subtotal*100)::bigint AS subtotal,
 			       (i.unit_cost_snapshot*100)::bigint AS unit_cost, o.order_date >= $3 AS sold
 			FROM orders o JOIN order_items i ON i.order_id = o.id
 			WHERE o.workspace_id = $1 AND o.status = 'fulfilled'
@@ -636,22 +639,29 @@ func (r *productRepository) salesProfit(ctx context.Context, workspaceID, produc
 		return fmt.Errorf("product sold profit: %w", err)
 	}
 	defer lineRows.Close()
-	netShare := map[int]int64{} // net revenue cents of each line, discounts included
+	// Each line's stretch of its order's money, as refunds divide it.
+	type stretch struct {
+		saleShares
+		from, to int64
+	}
+	shares := map[int]stretch{}
 	lineQty := map[int]int64{}
 	for lineRows.Next() {
 		var id, qty, pack int
-		var cum, line, net, subtotal int64
+		var cum, line, net, tax, subtotal int64
+		var inclusive bool
 		var unitCost *int64
 		var sold bool
-		if err := lineRows.Scan(&id, &qty, &pack, &cum, &line, &net, &subtotal, &unitCost, &sold); err != nil {
+		if err := lineRows.Scan(&id, &qty, &pack, &cum, &line, &net, &tax, &inclusive, &subtotal, &unitCost, &sold); err != nil {
 			return fmt.Errorf("scan product line: %w", err)
 		}
-		share := allocatedCents(net, cum, subtotal) - allocatedCents(net, cum-line, subtotal)
-		netShare[id], lineQty[id] = share, int64(qty)
+		sh := stretch{saleShares: newSaleShares(net, tax, inclusive)}
+		sh.from, sh.to = sh.line(cum-line, cum, subtotal)
+		shares[id], lineQty[id] = sh, int64(qty)
 		if !sold {
 			continue
 		}
-		revenue += share
+		revenue += sh.to - sh.from - sh.taxIn(sh.from, sh.to)
 		if unitCost == nil {
 			missing++
 		} else {
@@ -692,7 +702,9 @@ func (r *productRepository) salesProfit(ctx context.Context, workspaceID, produc
 		}
 		after := before + int64(qty)
 		if inPeriod {
-			returnedRevenue += allocatedCents(netShare[item], after, lineQty[item]) - allocatedCents(netShare[item], before, lineQty[item])
+			sh := shares[item]
+			from, to := units(sh.from, sh.to, before, after, lineQty[item])
+			returnedRevenue += to - from - sh.taxIn(from, to)
 			if returnCost == nil {
 				missing++
 			} else {

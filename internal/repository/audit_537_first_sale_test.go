@@ -38,7 +38,7 @@ func TestAudit537FirstSaleTotalsAreOwnAndDatedInBusinessZone(t *testing.T) {
 	utcDay := config.BusinessDate(instant, time.UTC)
 
 	// The other business is busy on both days; none of it may reach ws.
-	if err := f.orders.SetTaxRate(ctx, f.other.ID, 10); err != nil {
+	if err := setTestRate(ctx, f.orders, f.other.ID, 10); err != nil {
 		t.Fatal(err)
 	}
 	big := f.product(t, f.other, "BIG", 100, 40)
@@ -51,7 +51,7 @@ func TestAudit537FirstSaleTotalsAreOwnAndDatedInBusinessZone(t *testing.T) {
 		}
 	}
 
-	if err := f.orders.SetTaxRate(ctx, f.ws.ID, 5); err != nil {
+	if err := setTestRate(ctx, f.orders, f.ws.ID, 5); err != nil {
 		t.Fatal(err)
 	}
 	soap := f.product(t, f.ws, "SOAP", 9, 3.75)

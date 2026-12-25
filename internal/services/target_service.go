@@ -3,6 +3,7 @@ package services
 import (
 	"context"
 	"math"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -35,12 +36,14 @@ func NewTargetService(repo repository.TargetRepository, reports *ReportService, 
 // Today is the business date, for the form's default dates.
 func (s *TargetService) Today(ctx context.Context) time.Time { return s.reports.Today(ctx) }
 
-// Owners are the people in the workspace who can own a target.
+// Owners are the people in the workspace who can own a target: not an
+// accountant, who can't open targets.
 func (s *TargetService) Owners(ctx context.Context, workspaceID int) ([]domain.Member, error) {
 	if s.team == nil {
 		return nil, nil
 	}
-	return s.team.Members(ctx, workspaceID)
+	members, err := s.team.Members(ctx, workspaceID)
+	return slices.DeleteFunc(members, func(m domain.Member) bool { return m.Role == domain.RoleAccountant }), err
 }
 
 // optionalCents reads an amount that may be left blank.

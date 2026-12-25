@@ -282,7 +282,7 @@ a.fact span{color:var(--action)}
 </head>
 <body>
 {{ template "app_nav" (dict "Active" "invoices" "Account" $.Account) }}
-{{ template "orders_tabs" "invoices" }}
+{{ template "orders_tabs" (dict "Active" "invoices" "Account" $.Account) }}
 
 <header class="nav" id="nav">
   <a class="nav-back" href="/orders">{{ icon "back" }}Orders</a>
@@ -290,16 +290,16 @@ a.fact span{color:var(--action)}
   <span></span>
 </header>
 
-{{ $v := .Invoices }}{{ $business := $v.Business }}
+{{ $v := .Invoices }}{{ $business := $v.Business }}{{ $reader := .Account.Accountant }}
 <main class="page">
   <div class="head">
     <div>
       <h1 id="title">Invoices</h1>
-      {{ if $v.Rows }}<div class="subtitle">{{ len $v.Rows }} {{ if eq (len $v.Rows) 1 }}invoice{{ else }}invoices{{ end }} · create one from an order</div>{{ end }}
+      {{ if $v.Rows }}<div class="subtitle">{{ len $v.Rows }} {{ if eq (len $v.Rows) 1 }}invoice{{ else }}invoices{{ end }}{{ if not $reader }} · create one from an order{{ end }}</div>{{ end }}
     </div>
     <div class="head-actions">
       <a class="btn" href="/orders">Orders</a>
-      <a class="btn primary" href="/addorder">New order</a>
+      {{ if not $reader }}<a class="btn primary" href="/addorder">New order</a>{{ end }}
     </div>
   </div>
 
@@ -354,7 +354,8 @@ a.fact span{color:var(--action)}
         {{ range $v.Rows }}
         <section class="person invoice" data-id="{{ .ID }}"{{ if .Selected }} data-selected="1"{{ end }} hidden aria-label="{{ .Code }}">
           <div class="top">
-            {{ with $business }}<div class="business">{{ . }}</div>{{ end }}
+            {{ with $business }}<div class="business">{{ . }}</div>{{ end }}{{ if .SellerNumber }}
+            <div class="role">{{ .SellerNumberLabel }} {{ .SellerNumber }}</div>{{ end }}
             <h2>Invoice {{ .Code }}</h2>
             <div class="big-amt num">{{ if eq .Status "paid" "void" }}{{ currency 0.0 }}{{ else }}{{ currency .Balance }}{{ end }}</div>
             <div class="role">{{ if eq .Status "paid" }}Paid in full{{ else if eq .Status "void" }}Voided{{ else if .PartlyPaid }}{{ currency .AmountPaid }} of {{ currency .Amount }} paid · Due {{ .DueDate }}{{ else }}Due {{ .DueDate }}{{ end }}</div>
@@ -387,11 +388,12 @@ a.fact span{color:var(--action)}
             {{ if .Breakdown }}
             <li class="line"><div class="lbody"><div class="lname">Subtotal</div></div><div class="lamt num">{{ currency .Subtotal }}</div></li>
             {{ if gt .Discount 0.0 }}<li class="line"><div class="lbody"><div class="lname">Order discount</div></div><div class="lamt num">−{{ currency .Discount }}</div></li>{{ end }}
-            {{ if gt .Tax 0.0 }}<li class="line"><div class="lbody"><div class="lname">Sales tax ({{ .TaxRate }}%)</div></div><div class="lamt num">{{ currency .Tax }}</div></li>{{ end }}
-            {{ if not .Payments }}<li class="line"><div class="lbody"><div class="lname">Invoice total</div></div><div class="lamt num">{{ currency .Amount }}</div></li>{{ end }}
+            {{ if gt .TaxRemoved 0.0 }}<li class="line"><div class="lbody"><div class="lname">{{ .TaxName }} removed</div></div><div class="lamt num">−{{ currency .TaxRemoved }}</div></li>{{ end }}
+            {{ if and (gt .Tax 0.0) (not .TaxInclusive) }}<li class="line"><div class="lbody"><div class="lname">{{ .TaxName }} ({{ .TaxRate }}%)</div></div><div class="lamt num">{{ currency .Tax }}</div></li>{{ end }}
+            {{ if not .Payments }}<li class="line"><div class="lbody"><div class="lname">Invoice total</div></div><div class="lamt num">{{ currency .Amount }}</div></li>{{ if and (gt .Tax 0.0) .TaxInclusive }}<li class="line"><div class="lbody"><div class="lname">Includes {{ inlineTax .TaxName }} ({{ .TaxRate }}%)</div></div><div class="lamt num">{{ currency .Tax }}</div></li>{{ end }}{{ end }}
             {{ end }}
             {{ if .Payments }}
-            <li class="line"><div class="lbody"><div class="lname">Invoice total</div></div><div class="lamt num">{{ currency .Amount }}</div></li>
+            <li class="line"><div class="lbody"><div class="lname">Invoice total</div></div><div class="lamt num">{{ currency .Amount }}</div></li>{{ if and (gt .Tax 0.0) .TaxInclusive }}<li class="line"><div class="lbody"><div class="lname">Includes {{ inlineTax .TaxName }} ({{ .TaxRate }}%)</div></div><div class="lamt num">{{ currency .Tax }}</div></li>{{ end }}
             {{ $inv := . }}
             {{ range .Payments }}
             <li class="line pay">
@@ -406,7 +408,7 @@ a.fact span{color:var(--action)}
             <li class="line total"><div class="lbody"><div class="lname">{{ if .Payments }}Balance due{{ else }}Amount due{{ end }}</div></div><div class="lamt num">{{ if eq .Status "paid" "void" }}{{ currency 0.0 }}{{ else }}{{ currency .Balance }}{{ end }}</div></li>
           </ul>
 
-          {{ if .Open }}
+          {{ if and .Open (not $reader) }}
           <form class="payform" method="POST" action="/invoices/{{ .ID }}/payments" data-payform>
             <input type="hidden" name="requestKey" value="{{ $v.PaymentKey }}">
             <h3>Record a payment</h3>
@@ -432,7 +434,7 @@ a.fact span{color:var(--action)}
 
           {{ with .Notes }}<div class="facts"><div class="fact"><small>Notes</small><span class="pre">{{ . }}</span></div></div>{{ end }}
 
-          {{ if and $v.MailOn (ne .Status "void") }}
+          {{ if and $v.MailOn (ne .Status "void") (not $reader) }}
           <div class="payform mailform">
             <h3>Email to customer</h3>
             {{ if .CustomerEmail }}
@@ -449,7 +451,7 @@ a.fact span{color:var(--action)}
           {{ end }}
 
           <div class="acts">
-            {{ if .Open }}
+            {{ if and .Open (not $reader) }}
             <form method="POST" action="/invoices/{{ .ID }}/status" data-review="Mark {{ .Code }} paid in full? This records the {{ currency .Balance }} balance as one payment received today." data-review-confirm="Record {{ currency .Balance }} payment"><input type="hidden" name="status" value="paid"><button class="btn" type="submit">{{ icon "check" }}Mark paid</button></form>
             {{ end }}
             <a class="btn" href="/invoices/{{ .ID }}.pdf" download>{{ icon "receipt" }}Download PDF</a>
@@ -470,8 +472,8 @@ a.fact span{color:var(--action)}
     <p>Please try again in a moment.</p>
     {{ else }}
     <h2>No invoices yet</h2>
-    <p>Create an invoice from an order to track what your customer owes and record payments.</p>
-    <a class="btn primary" href="/orders">Go to orders</a>
+    {{ if not $reader }}<p>Create an invoice from an order to track what your customer owes and record payments.</p>
+    <a class="btn primary" href="/orders">Go to orders</a>{{ end }}
     {{ end }}
   </div>
   {{ end }}
@@ -479,7 +481,7 @@ a.fact span{color:var(--action)}
 
 <nav class="toolbar" data-fab-bar aria-label="Actions">
   <a class="btn" href="/orders">Orders</a>
-  <a class="btn primary" href="/addorder">New order</a>
+  {{ if not $reader }}<a class="btn primary" href="/addorder">New order</a>{{ end }}
 </nav>
 
 <div class="toast" id="toast" role="status" aria-live="polite"></div>

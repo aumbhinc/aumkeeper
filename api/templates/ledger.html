@@ -10,13 +10,13 @@
 </head>
 <body>
 {{ template "app_nav" (dict "Active" "ledger" "Account" $.Account) }}
-{{ $v := .Ledger }}
+{{ $v := .Ledger }}{{ $reader := .Account.Accountant }}
 {{ $errs := .Errors }}
 
 <header class="nav" id="nav">
-  <a class="nav-back" href="/dashboard">{{ icon "back" }}Dashboard</a>
+  <a class="nav-back" href="/dashboard">{{ icon "back" }}{{ if .Account.Accountant }}Reports{{ else }}Dashboard{{ end }}</a>
   <div class="nav-title" aria-hidden="true">Ledger</div>
-  {{ if .Account.CanManageCash }}<a class="nav-link" href="/cash-drawer">Cash drawer</a>{{ else }}<span></span>{{ end }}
+  {{ if or .Account.CanManageCash $reader }}<a class="nav-link" href="/cash-drawer">Cash drawer</a>{{ else }}<span></span>{{ end }}
 </header>
 
 <main class="page">
@@ -26,9 +26,9 @@
       <div class="subtitle">{{ with $v.Label }}{{ . }}{{ else }}Recorded cash activity{{ end }}</div>
     </div>
     <div class="head-actions">
-      {{ if .Account.CanManageCash }}<a class="btn" href="/cash-drawer">Cash drawer</a>{{ end }}
+      {{ if or .Account.CanManageCash $reader }}<a class="btn" href="/cash-drawer">Cash drawer</a>{{ end }}
       <a class="btn" href="/invoices">Invoices</a>
-      {{ if not $v.Unavailable }}<a class="btn" href="/ledger/import">Add several expenses</a>{{ end }}
+      {{ if and (not $v.Unavailable) (not $reader) }}<a class="btn" href="/ledger/import">Add several expenses</a>{{ end }}
       {{ with $v.CSVURL }}<a class="btn" href="{{ . }}">Export CSV</a>{{ end }}
     </div>
   </div>
@@ -109,11 +109,11 @@
   </div>
   {{ end }}
 
-  <a class="card row-i" href="/ledger/trial-balance">
+  {{ if not $reader }}<a class="card row-i" href="/ledger/trial-balance">
     <span class="av" aria-hidden="true">{{ icon "check" }}</span>
     <span class="body"><span class="name">Trial balance</span><span class="sub">Check that your books balance, and download the figures</span></span>
     {{ icon "chevron" }}
-  </a>
+  </a>{{ end }}
 
   <div class="split">
     <section>
@@ -131,10 +131,10 @@
             <span class="end">
               <span class="amt {{ if eq .Kind "income" }}amt-in{{ else }}amt-out{{ end }}">{{ if eq .Kind "expense" }}−{{ end }}{{ currency .Amount }}</span>
               {{ if .InvoiceID }}<a class="tag" href="/invoices?id={{ .InvoiceID }}">from invoice {{ .InvoiceCode }}</a>
-              {{ else if .PayrollRunID }}<a class="tag" href="/payroll?id={{ .PayrollRunID }}">from payroll</a>
-              {{ else if not .ID }}<span class="tag">from invoice</span>{{ end }}
+              {{ else if and .PayrollRunID (not $reader) }}<a class="tag" href="/payroll?id={{ .PayrollRunID }}">from payroll</a>
+              {{ else if not .ID }}<span class="tag">from {{ if .PayrollRunID }}payroll{{ else }}invoice{{ end }}</span>{{ end }}
             </span>
-            {{ if .ID }}
+            {{ if and .ID (not $reader) }}
             <form method="POST" action="/ledger/{{ .ID }}/delete" onsubmit="return confirm('Delete this entry?')">
               <input type="hidden" name="from" value="{{ $v.From }}"><input type="hidden" name="to" value="{{ $v.To }}">
               <button class="del" type="submit" aria-label="Delete {{ .Category }} entry" title="Delete">{{ icon "trash" }}</button>
@@ -144,11 +144,12 @@
           {{ end }}
         </ul>
       {{ else if not $v.Error }}
-        <div class="empty">No entries in this period. Payments on invoices and paid pay runs show up here on their own. Add any other income or expense, or pick a longer period.</div>
+        <div class="empty">No entries in this period. Payments on invoices and paid pay runs show up here on their own.{{ if not $reader }} Add any other income or expense, or pick a longer period.{{ end }}</div>
       {{ end }}
       </div>
     </section>
 
+    {{ if not $reader }}
     <div class="scrim" id="scrim" hidden></div>
     <aside class="sheet" id="sheet" aria-labelledby="sheet-title"{{ if $errs }} data-open{{ end }}>
       <div class="grab" id="grab" aria-hidden="true"><span></span></div>
@@ -196,6 +197,7 @@
         <datalist id="cat-expense">{{ range $v.ExpenseCategories }}<option value="{{ . }}">{{ end }}</datalist>
       </div>
     </aside>
+    {{ end }}
   </div>
 {{ end }}
 </main>
@@ -203,7 +205,7 @@
 {{ if not $v.Unavailable }}
 <nav class="toolbar" data-fab-bar aria-label="Actions">
   {{ with $v.CSVURL }}<a class="btn" href="{{ . }}">Export CSV</a>{{ end }}
-  <button class="btn primary" type="button" data-open-sheet>Add entry</button>
+  {{ if not $reader }}<button class="btn primary" type="button" data-open-sheet>Add entry</button>{{ end }}
 </nav>
 {{ end }}
 

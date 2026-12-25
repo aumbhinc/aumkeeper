@@ -39,10 +39,11 @@
         </ul>
         <dl class="commerce-totals">
             <div><dt>Subtotal</dt><dd>{{ money $.Currency .Subtotal }}</dd></div>
-            <div><dt>Sales tax</dt><dd>{{ money $.Currency .Tax }}</dd></div>
-            <div class="commerce-total"><dt>Total due at pickup</dt><dd>{{ money $.Currency .Total }}</dd></div>
-        </dl>
-        <p class="commerce-muted commerce-small">This is the total for your order at today's prices, including sales tax. Pay at the store when you pick up. If anything changes before you place the order, we'll show you the new total first.</p>
+{{ if and .ShowTax (not .TaxIncluded) }}            <div><dt>{{ .TaxName.Label }}</dt><dd>{{ money $.Currency .Tax }}</dd></div>
+{{ end }}            <div class="commerce-total"><dt>Total due at pickup</dt><dd>{{ money $.Currency .Total }}</dd></div>
+{{ if and .ShowTax .TaxIncluded }}            <div><dt>Includes {{ .TaxName.Inline }}</dt><dd>{{ money $.Currency .Tax }}</dd></div>
+{{ end }}        </dl>
+        <p class="commerce-muted commerce-small">This is the total for your order at today's prices{{ if .ShowTax }}, including {{ .TaxName.Inline }}{{ end }}. Pay at the store when you pick up. If anything changes before you place the order, we'll show you the new total first.</p>
     </section>
 
     {{ if .CanSubmit }}

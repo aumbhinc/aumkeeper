@@ -244,6 +244,11 @@ kbd{font:600 12px/1 ui-monospace,SFMono-Regular,Menlo,monospace;padding:3px 6px;
 .due small{display:block;font-size:14px;color:var(--text-muted)}
 .due .big{font-size:40px;font-weight:800;letter-spacing:-.02em;line-height:1.1}
 .due .of{font-size:14px;color:var(--text-muted);margin-top:2px}
+.tax-ask{margin:4px 14px 12px;padding:12px;border:1px solid var(--line);border-radius:12px;font-size:14px}
+.tax-ask p{margin:2px 0 8px;color:var(--text-muted)}
+.tax-ask .field{width:90px}
+.tax-ask .inline-edit{flex-wrap:wrap;padding-bottom:0}
+.tax-ask .msg:empty{display:none}
 .methods{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:8px;padding:8px 14px}
 .methods button,.methods select{min-height:52px;border:0;border-radius:12px;background:var(--fill);font-size:16px;font-weight:600;display:flex;align-items:center;justify-content:center;gap:8px}
 .methods select{padding:0 10px;-webkit-appearance:none;appearance:none;text-align:center;text-align-last:center}
@@ -354,7 +359,7 @@ kbd{font:600 12px/1 ui-monospace,SFMono-Regular,Menlo,monospace;padding:3px 6px;
     <ul class="parked-list" id="parkedList" hidden></ul>
   </div>
   <form method="POST" action="/addorder" id="orderForm" novalidate data-scope="{{ $.Account.Scope }}"
-        data-rate="{{ $v.TaxRate }}" data-can-discount="{{ if $v.CanDiscount }}1{{ end }}" data-today="{{ $v.Today }}"
+        data-rate="{{ $v.TaxRate }}" data-tax-name="{{ $.Account.Tax.Label }}" data-tax-inline="{{ $.Account.Tax.Inline }}"{{ if $v.TaxInclusive }} data-tax-included="Includes {{ $.Account.Tax.Inline }}"{{ end }}{{ if $v.NoTaxReduces }} data-no-tax-reduces="1"{{ end }} data-can-discount="{{ if $v.CanDiscount }}1{{ end }}" data-can-tax="{{ if $v.CanSetTax }}1{{ end }}" data-today="{{ $v.Today }}"
         data-order-discount="{{ $form.OrderDiscount }}" data-tax-exempt="{{ if $form.TaxExempt }}1{{ end }}"
         data-pay-error="{{ index $errs "payment" }}"{{ if index $errs "key" }} data-key-used="1"{{ end }}>
     <input type="hidden" name="token" id="token" value="{{ $form.Token }}">
@@ -468,15 +473,18 @@ kbd{font:600 12px/1 ui-monospace,SFMono-Regular,Menlo,monospace;padding:3px 6px;
               </div>
               <div class="sum-err" id="orderDiscErr" role="alert" hidden></div>
               <p class="opt-hint" id="lineDiscHint" hidden>To take money off one item, use Discount on its line.</p>
-              <div class="srow" id="rTax"><span id="lTax">Sales tax</span><span class="v num" id="sTax"></span>
+              <div class="srow" id="rTax"><span id="lTax">{{ $.Account.Tax.Label }}</span><span class="v num" id="sTax"></span>
                 <button type="button" class="btn-quiet act" id="editTax" hidden>Edit</button></div>
               <div class="inline-edit" id="taxEdit" hidden>
-                <label class="sr-only" for="taxRateInput">Sales tax rate (percent)</label>
-                <input class="field num" id="taxRateInput" placeholder="8.25" inputmode="decimal" autocomplete="off" style="width:90px"><span>%</span>
+                <label class="sr-only" for="taxRateInput">{{ $.Account.Tax.Label }} rate (percent)</label>
+                <input class="field num" id="taxRateInput" placeholder="{{ $v.ExampleRate }}" inputmode="decimal" autocomplete="off" style="width:90px"><span>%</span>
                 <button type="button" class="secondary" id="taxSave" style="padding:0 14px">Save rate</button>
                 <span class="msg" id="taxMsg" role="alert"></span>
+                {{ if $.Account.Tax.SuggestedRate }}<p class="opt-hint">The standard {{ $.Account.Tax.Inline }} rate is {{ $.Account.Tax.SuggestedRate }}%. Save it only if your business is registered for {{ $.Account.Tax.Inline }}. If it is not, charge none.</p>{{ end }}
+                {{ if $v.CanSetTax }}<a href="/settings/business">All tax settings</a>{{ end }}
               </div>
-              <label class="srow" id="rExempt" hidden><span>No sales tax on this sale</span><input type="checkbox" id="exempt" style="width:22px;height:22px"></label>
+              {{ if and $v.CanDiscount (not $v.CanSetTax) }}<p class="opt-hint">Only an owner can change the {{ $.Account.Tax.Inline }} rate, or allow you to in Business settings.</p>{{ end }}
+              <label class="srow" id="rExempt" hidden><span>No {{ $.Account.Tax.Inline }} on this sale{{ if $v.TaxInclusive }}<br><small>{{ if $v.NoTaxReduces }}The {{ $.Account.Tax.Inline }} inside the price comes off.{{ else }}The price stays the same.{{ end }}</small>{{ end }}</span><input type="checkbox" id="exempt" style="width:22px;height:22px"></label>
               <div class="mrow"><label for="dateInput">Date</label><input type="date" class="field" id="dateInput"></div>
               <div class="mrow"><label for="serviceInput">Service</label><select class="field" id="serviceInput"><option value="">Not stated</option><option value="dine_in">Dine-in</option><option value="takeaway">Takeaway</option></select></div>
               <div class="mrow"><label for="noteInput">Note</label><textarea class="field" id="noteInput" maxlength="2000" placeholder="Delivery instructions, PO number…"></textarea></div>
@@ -487,7 +495,7 @@ kbd{font:600 12px/1 ui-monospace,SFMono-Regular,Menlo,monospace;padding:3px 6px;
             <div class="srow" id="rSub"><span>Subtotal</span><span class="v num" id="sSub"></span></div>
             <div class="srow" id="rItemDisc" hidden><span>Item discounts</span><span class="v off num" id="sItemDisc"></span></div>
             <div class="srow" id="rOrderDiscSum" hidden><span id="lOrderDiscSum">Order discount</span><span class="v off num" id="sOrderDisc"></span></div>
-            <div class="srow" id="rTaxSum" hidden><span id="lTaxSum">Sales tax</span><span class="v num" id="sTaxSum"></span><button type="button" class="btn-quiet act" id="setTaxNow" hidden>Set rate</button></div>
+            <div class="srow" id="rTaxSum" hidden><span id="lTaxSum">{{ $.Account.Tax.Label }}</span><span class="v num" id="sTaxSum"></span><button type="button" class="btn-quiet act" id="setTaxNow" hidden>Set rate</button></div>
             <div class="srow grand"><span>Total</span><span class="num" id="sTotal"></span></div>
           </div>
             <span class="need" id="need" aria-live="polite"></span>
@@ -508,6 +516,19 @@ kbd{font:600 12px/1 ui-monospace,SFMono-Regular,Menlo,monospace;padding:3px 6px;
               <div class="big num" id="dueAmt"></div>
               <div class="of num" id="dueOf"></div>
             </div>
+            {{ if $v.AskTax }}
+            <div class="tax-ask" id="taxAsk" role="group" aria-labelledby="taxAskTitle">
+              <strong id="taxAskTitle">Do you charge {{ $.Account.Tax.Inline }}?</strong>
+              <p>None is added to this sale. Answer once; you can change it later.</p>
+              <div class="inline-edit">
+                <label class="sr-only" for="taxAskRate">{{ $.Account.Tax.Label }} rate (percent)</label>
+                <input class="field num" id="taxAskRate" placeholder="{{ $v.ExampleRate }}" inputmode="decimal" autocomplete="off"><span>%</span>
+                <button type="button" class="secondary" id="taxAskSave" style="padding:0 14px">Save rate</button>
+                <button type="button" class="btn-quiet" id="taxAskNone">I don't charge it</button>
+                <span class="msg" id="taxAskMsg" role="alert"></span>
+              </div>
+            </div>
+            {{ end }}
             <div class="methods" role="group" aria-label="How they're paying">
               <button type="button" data-method="cash" aria-pressed="true">{{ icon "bank" }}Cash</button>
               <button type="button" data-method="card" aria-pressed="false">{{ icon "card" }}Card</button>
@@ -596,6 +617,7 @@ kbd{font:600 12px/1 ui-monospace,SFMono-Regular,Menlo,monospace;padding:3px 6px;
   try { localStorage.removeItem("aumkeeper.pos.draft"); } catch (e) {}
   const MAX = 100000;
   const canDiscount = form.dataset.canDiscount === "1";
+  const canSetTax = form.dataset.canTax === "1"; // owners, and admins an owner allowed
   const phone = matchMedia("(max-width: 699px)");
 
   // ---------- Money: the same rules as internal/domain/pricing.go ----------
@@ -622,6 +644,14 @@ kbd{font:600 12px/1 ui-monospace,SFMono-Regular,Menlo,monospace;padding:3px 6px;
   const parseMoney = s => { const v = parseFloat(unSym(s).replace(/[$, ]/g, "")); return isFinite(v) && v > 0 ? cents(v) : 0; };
 
   // ---------- State ----------
+  const taxName = form.dataset.taxName; // "Sales tax", "VAT"
+  let askTax = !!$("taxAsk"); // nobody has said yet what tax is charged (#1618)
+  let savingTax = false; // an answer is on its way: the total may still change
+  // The box ("taxRateInput" or "taxAskRate") whose last save got no clear
+  // answer: the server may have the new rate or the old one (#1672).
+  let taxUnsure = "";
+  const noTaxReduces = form.dataset.noTaxReduces === "1";
+  const taxIncluded = form.dataset.taxIncluded || ""; // "Includes VAT" when prices already hold it
   // A large catalog is not all on the page (issue 1391): the grid holds what
   // the server found, and byId every product seen, on the grid or not.
   const grid = $("tiles"), paged = grid.dataset.found !== undefined;
@@ -697,9 +727,13 @@ kbd{font:600 12px/1 ui-monospace,SFMono-Regular,Menlo,monospace;padding:3px 6px;
     const orderOff = od ? off(od, sub) : 0;
     const odErr = !od ? "Enter the discount as 10% or 5.00." : orderOff > sub ? "The order discount can't be more than the subtotal." : "";
     const disc = odErr ? 0 : orderOff;
-    const rate = S.exempt ? 0 : S.rate;
-    const tax = rate > 0 ? Math.floor(((sub - disc) * Math.round(rate * 1000) + 50000) / 100000) : 0;
-    return { lines, gross, itemDisc, sub, disc, odErr, tax, total: sub - disc + tax, lineErr, count: S.lines.reduce((n, l) => n + l.qty, 0) };
+    // The same rule as domain.PriceSale: added on top, or found inside the
+    // price. A sale with no tax keeps the price, or loses the tax inside it.
+    const milli = Math.round(S.rate * 1000), net = sub - disc;
+    const full = !(S.rate > 0) ? 0 : taxIncluded ? Math.floor((net * milli * 2 + 100000 + milli) / (2 * (100000 + milli)))
+      : Math.floor((net * milli + 50000) / 100000);
+    const tax = S.exempt ? 0 : full, removed = S.exempt && taxIncluded && noTaxReduces ? full : 0;
+    return { lines, gross, itemDisc, sub, disc, odErr, tax, removed, total: taxIncluded ? net - removed : net + tax, lineErr, count: S.lines.reduce((n, l) => n + l.qty, 0) };
   };
 
   // ---------- Draft: a sale survives a reload or a lost connection ----------
@@ -1110,23 +1144,23 @@ kbd{font:600 12px/1 ui-monospace,SFMono-Regular,Menlo,monospace;padding:3px 6px;
     // reads as one Total.
     const od = parseDiscount(S.orderDisc);
     const odLabel = "Order discount" + (od && od.pct ? " (" + od.pct + "%)" : "");
-    $("rSub").hidden = !(P.itemDisc || P.disc || S.rate); $("sSub").textContent = fmt(P.sub);
+    $("rSub").hidden = !(P.itemDisc || P.disc || P.removed || (S.rate && !taxIncluded)); $("sSub").textContent = fmt(P.sub);
     $("rItemDisc").hidden = !P.itemDisc; $("sItemDisc").textContent = "−" + fmt(P.itemDisc);
     $("rOrderDiscSum").hidden = !P.disc; $("sOrderDisc").textContent = "−" + fmt(P.disc); $("lOrderDiscSum").textContent = odLabel;
     // An owner who hasn't set a sales tax rate still sees that here, so
     // a first sale isn't rung up without tax by accident.
-    $("rTaxSum").hidden = !S.rate && !canDiscount; $("sTaxSum").textContent = S.rate ? fmt(P.tax) : "Not set";
-    $("lTaxSum").textContent = !S.rate ? "Sales tax" : S.exempt ? "Sales tax (removed)" : "Sales tax (" + S.rate + "%)";
-    $("setTaxNow").hidden = !canDiscount || !!S.rate;
+    $("rTaxSum").hidden = !S.rate && !(canSetTax && askTax); $("sTaxSum").textContent = P.removed ? "−" + fmt(P.removed) : S.rate ? fmt(P.tax) : "Not set";
+    $("lTaxSum").textContent = !S.rate ? taxName : S.exempt ? taxName + " (removed)" : (taxIncluded || taxName) + " (" + S.rate + "%)";
+    $("setTaxNow").hidden = !canSetTax || !!S.rate;
     // The choices behind "Discount, tax, date, service or note" (owners and admins).
     $("rOrderDisc").hidden = !canDiscount;
     $("lOrderDisc").textContent = odLabel; $("sOrderDiscSet").textContent = P.disc ? "−" + fmt(P.disc) : "";
     $("editOrderDisc").hidden = !canDiscount; $("editOrderDisc").textContent = S.orderDisc ? "Change" : "Add discount";
     $("orderDiscErr").hidden = !P.odErr; $("orderDiscErr").textContent = P.odErr;
     $("lineDiscHint").hidden = !canDiscount;
-    $("rTax").hidden = !canDiscount;
-    $("sTax").textContent = S.rate ? S.rate + "%" : "Not set";
-    $("editTax").hidden = !canDiscount; $("editTax").textContent = S.rate ? "Edit" : "Set rate";
+    $("rTax").hidden = !(canSetTax || (canDiscount && S.rate));
+    $("sTax").textContent = S.rate ? S.rate + "%" : askTax ? "Not set" : "None";
+    $("editTax").hidden = !canSetTax; $("editTax").textContent = S.rate ? "Edit" : "Set rate";
     $("rExempt").hidden = !canDiscount || !S.rate; $("exempt").checked = S.exempt;
     // A discount that needs fixing is never folded away.
     if ((P.odErr || P.lineErr) && has && !$("more").open) $("more").open = true;
@@ -1167,54 +1201,82 @@ kbd{font:600 12px/1 ui-monospace,SFMono-Regular,Menlo,monospace;padding:3px 6px;
   });
   $("exempt").addEventListener("change", e => { S.exempt = e.target.checked; render(); });
 
-  // Sales tax rate (owners and admins): saved for the workspace right away.
-  // A rate typed but not saved is not in the total: it is never dropped in
-  // silence, and the sale waits for it (#1672). An empty box can be skipped.
-  // While a rate is being saved its box is locked. When no clear answer came
-  // back the server may have the new rate or the old one (taxUnsure): what was
-  // typed stays, and the sale waits until a save is confirmed.
-  let savingTax = false, taxUnsure = false;
+  // Sales tax rate (owners, and admins an owner allowed): saved for the workspace right away.
+  // While a rate is being saved its box is locked. What was typed is never
+  // dropped in silence, also when a save fails (#1672).
   const taxEdit = open => {
     if (savingTax) return;
+    const unsure = taxUnsure === "taxRateInput";
     $("taxEdit").hidden = !open;
-    if (!taxUnsure) $("taxMsg").textContent = "";
-    if (open) { if (!taxUnsure) $("taxRateInput").value = S.rate || ""; $("taxRateInput").focus(); }
+    if (!unsure) $("taxMsg").textContent = "";
+    if (open) { if (!unsure) $("taxRateInput").value = S.rate || ""; $("taxRateInput").focus(); }
   };
-  const taxTyped = () => { const v = $("taxEdit").hidden ? "" : $("taxRateInput").value.trim(); return v !== "" && v !== String(S.rate || ""); };
-  $("editTax").addEventListener("click", () => { if (taxTyped() || (taxUnsure && !$("taxEdit").hidden)) saveTax(); else taxEdit($("taxEdit").hidden); });
+  const taxTyped = () => { const v = $("taxEdit").hidden ? "" : $("taxRateInput").value.trim(); return v !== "" && (askTax || v !== String(S.rate)); };
+  $("editTax").addEventListener("click", () => { if (taxTyped() || (taxUnsure === "taxRateInput" && !$("taxEdit").hidden)) saveTax(); else taxEdit($("taxEdit").hidden); });
   $("setTaxNow").addEventListener("click", () => { $("more").open = true; if (taxTyped()) $("taxRateInput").focus(); else taxEdit(true); });
-  const taxWaits = () => {
-    if (savingTax) { toast("Still saving the sales tax rate. Try again in a moment.", true); return true; }
-    if (!taxTyped() && !taxUnsure) return false;
-    if (S.view === "pay") closePay();
-    if (phone.matches) sheet(true);
-    $("more").open = true;
-    if (taxUnsure) taxEdit(true);
-    $("taxMsg").textContent = taxUnsure ? "We couldn't confirm the rate was saved. Press Save rate again before charging." : "Save this rate first, or clear the box.";
-    $("taxRateInput").focus();
-    return true;
-  };
-  const saveTax = async () => {
+  // Asked on the payment screen until someone answers (#1618). The sale can
+  // be completed without an answer; it is then asked on the next one.
+  const taxAnswered = () => { askTax = false; if ($("taxAsk")) $("taxAsk").hidden = true; };
+  const postTax = async (rate, box, msg, buttons) => {
     if (savingTax) return;
-    savingTax = true;
-    const btn = $("taxSave"), box = $("taxRateInput"); btn.disabled = true; box.readOnly = true; $("taxMsg").textContent = "";
-    // The sale waits for the answer, but not forever.
+    savingTax = true; buttons.forEach(b => { b.disabled = true; }); $(box).readOnly = true; msg.textContent = "";
+    // The sale waits for the answer (taxWaits), but not forever.
     const ctl = new AbortController(), limit = setTimeout(() => ctl.abort(), 15000);
     let saved = false;
     try {
-      const res = await fetch("/addorder/tax", { method: "POST", signal: ctl.signal, headers: { "Accept": "application/json", "Content-Type": "application/x-www-form-urlencoded" }, body: new URLSearchParams({ rate: box.value }), credentials: "same-origin" });
+      const res = await fetch("/addorder/tax", { method: "POST", signal: ctl.signal, headers: { "Accept": "application/json", "Content-Type": "application/x-www-form-urlencoded" }, body: new URLSearchParams({ rate }), credentials: "same-origin" });
       const body = await res.json().catch(e => { if (res.ok) throw e; return {}; });
       if (res.ok && typeof body.rate !== "number") throw new Error("no rate in the answer");
-      if (res.ok) { S.rate = body.rate; saved = true; taxUnsure = false; }
+      if (res.ok) { S.rate = body.rate; saved = true; taxUnsure = ""; }
       else {
-        if (res.status >= 500) taxUnsure = true;
-        $("taxMsg").textContent = body.error || "Couldn't save the rate. Try again.";
+        if (res.status >= 500) taxUnsure = box;
+        msg.textContent = body.error || "Couldn't save the rate. Try again.";
       }
-    } catch (e) { taxUnsure = true; $("taxMsg").textContent = "Couldn't reach AumKeeper. Check the connection, then press Save rate again."; }
-    finally { clearTimeout(limit); savingTax = false; btn.disabled = false; box.readOnly = false; }
+    } catch (e) { taxUnsure = box; msg.textContent = "Couldn't reach AumKeeper. Check the connection, then press Save rate again."; }
+    finally { clearTimeout(limit); savingTax = false; $(box).readOnly = false; buttons.forEach(b => { b.disabled = false; }); }
     if (!saved) return;
-    taxEdit(false); render();
-    toast(S.rate ? "Sales tax set to " + S.rate + "%" : "Sales tax turned off");
+    const asked = askTax;
+    taxAnswered(); taxEdit(false); render();
+    if (S.view === "pay") $("backToSale").focus({ preventScroll: true });
+    toast(S.rate ? taxName + " set to " + S.rate + "%" : asked ? taxName + ": none charged" : taxName + " turned off");
+  };
+  const saveTax = () => {
+    // While nobody has answered, an empty box is no answer either.
+    if (askTax && !$("taxRateInput").value.trim()) { $("taxMsg").textContent = "Enter your rate, or 0 if you charge none."; return; }
+    postTax($("taxRateInput").value, "taxRateInput", $("taxMsg"), [$("taxSave")]);
+  };
+  if (askTax) {
+    const buttons = [$("taxAskSave"), $("taxAskNone")];
+    const saveAsked = () => {
+      // An empty box is no answer.
+      if (!$("taxAskRate").value.trim()) { $("taxAskMsg").textContent = "Enter your rate, or choose I don't charge it."; $("taxAskRate").focus(); return; }
+      postTax($("taxAskRate").value, "taxAskRate", $("taxAskMsg"), buttons);
+    };
+    $("taxAskSave").addEventListener("click", saveAsked);
+    $("taxAskNone").addEventListener("click", () => postTax("0", "taxAskRate", $("taxAskMsg"), buttons));
+    $("taxAskRate").addEventListener("keydown", e => { if (e.key === "Enter" && !e.metaKey && !e.ctrlKey) { e.preventDefault(); e.stopPropagation(); if (!$("taxAskSave").disabled) saveAsked(); } });
+  }
+  // A rate typed but not saved, or still being saved, is not in the total:
+  // the sale waits and says why. An empty box can be skipped, unless its last
+  // save was never confirmed. Opening the payment screen doesn't wait for the
+  // box that is on it.
+  const taxWaits = opening => {
+    if (savingTax) { toast("Still saving the " + form.dataset.taxInline + " rate. Try again in a moment.", true); return true; }
+    const asking = askTax && (taxUnsure === "taxAskRate" || $("taxAskRate").value.trim() !== "");
+    let box = "taxAskRate", msg = "taxAskMsg";
+    if (taxTyped() || taxUnsure === "taxRateInput") {
+      box = "taxRateInput"; msg = "taxMsg";
+      if (S.view === "pay") closePay();
+      if (phone.matches) sheet(true);
+      $("more").open = true;
+      if (taxUnsure === box) taxEdit(true);
+    } else if (!asking || opening) return false;
+    else if (S.view !== "pay") openPay();
+    $(msg).textContent = taxUnsure !== box ? "Save this rate first, or clear the box."
+      : box === "taxAskRate" ? "We couldn't confirm your answer was saved. Please answer again before charging."
+      : "We couldn't confirm the rate was saved. Press Save rate again before charging.";
+    $(box).focus();
+    return true;
   };
   $("taxSave").addEventListener("click", saveTax);
   $("taxRateInput").addEventListener("keydown", e => {
@@ -1306,7 +1368,7 @@ kbd{font:600 12px/1 ui-monospace,SFMono-Regular,Menlo,monospace;padding:3px 6px;
       else if (phone.matches) sheet(true);
       return;
     }
-    if (taxWaits()) return;
+    if (taxWaits(true)) return;
     S.view = "pay"; ticket.dataset.view = "pay";
     freeSale = ""; // each sale is asked about again (#1635)
     if (phone.matches) sheet(true);

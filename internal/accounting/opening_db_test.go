@@ -31,8 +31,8 @@ func TestOpeningBalancesPostOnce(t *testing.T) {
 	if err := accounting.SeedCatalog(ctx, pool, a.ws); err != nil {
 		t.Fatal(err)
 	}
-	if n := count(t, pool, `SELECT COUNT(*) FROM accounting_accounts WHERE workspace_id = $1`, a.ws); n != 113 {
-		t.Errorf("%d accounts after seeding twice, want 113", n)
+	if n := count(t, pool, `SELECT COUNT(*) FROM accounting_accounts WHERE workspace_id = $1`, a.ws); n != 114 {
+		t.Errorf("%d accounts after seeding twice, want 114", n)
 	}
 	if n := count(t, pool, `SELECT COUNT(*) FROM accounting_accounts WHERE id = $1 AND name = 'Main Street Bank checking'`, a.id("1110")); n != 1 {
 		t.Error("seeding again overwrote a renamed account")

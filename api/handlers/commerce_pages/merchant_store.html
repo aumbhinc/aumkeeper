@@ -68,7 +68,7 @@
         </ul>
     </section>
     {{ end }}
-    {{ with .Readiness }}{{ if not .Ready }}{{ template "later_todo" . }}{{ end }}{{ end }}
+    {{ with .Readiness }}{{ if or (not .Ready) .TaxAsked }}{{ template "later_todo" . }}{{ end }}{{ end }}
     {{ end }}
     {{ else }}
     {{ template "go_online" . }}
@@ -371,9 +371,9 @@ if (slug && preview) {
      needed only to take orders, so it is a to-do list, not a gate. */}}
 <section class="commerce-card commerce-stack" id="later-todo" aria-labelledby="later-heading">
     <h2 id="later-heading">Later to-do</h2>
-    <p class="commerce-muted">Your store is online. Finish these when you're ready to take orders online.</p>
+    <p class="commerce-muted">{{ if .Ready }}Your store is online and taking orders. One thing is still open.{{ else }}Your store is online. Finish these when you're ready to take orders online.{{ end }}</p>
     <ul class="commerce-stack launch-list">
-        {{ range .Checks }}{{ if and (not .Done) (ne .Key "live") }}
+        {{ range .Checks }}{{ if and (not .Done) (ne .Key "live") (or (not $.Ready) (eq .Key "tax")) }}
         <li data-check="{{ .Key }}">{{ .Label }}<br><span class="commerce-muted">{{ .Hint }}</span> <a class="commerce-link" href="{{ .Href }}">Do it</a></li>
         {{ end }}{{ end }}
     </ul>

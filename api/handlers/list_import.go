@@ -13,6 +13,7 @@ import (
 	"strings"
 	"time"
 
+	"aumkeeper/internal/currency"
 	"aumkeeper/internal/render"
 	"aumkeeper/internal/repository"
 	"aumkeeper/internal/services"
@@ -265,10 +266,19 @@ func (h *ListImportHandler) post(w http.ResponseWriter, r *http.Request, kind st
 	v.Headings, v.Ignored, v.Unread = plan.Headings, plan.Ignored, plan.Unread
 	if kind == services.ListOrders {
 		v.Money = "Prices come from your products, and items are taken out of stock. "
-		if plan.TaxRate > 0 {
-			v.Money += fmt.Sprintf("Sales tax of %s%% is added.", strconv.FormatFloat(plan.TaxRate, 'f', -1, 64))
-		} else {
-			v.Money += "No sales tax is added, because no tax rate is set."
+		// Named as the business names it: "Sales tax", "VAT" (#1339).
+		tax := currency.TaxFor("", "", "")
+		if acct, ok := AccountFrom(r.Context()); ok && acct.Workspace != nil {
+			tax = acct.Workspace.Tax()
+		}
+		rate := strconv.FormatFloat(plan.TaxRate, 'f', -1, 64)
+		switch {
+		case plan.TaxRate > 0 && plan.TaxInclusive:
+			v.Money += fmt.Sprintf("Prices include %s of %s%%.", tax.Inline(), rate)
+		case plan.TaxRate > 0:
+			v.Money += fmt.Sprintf("%s of %s%% is added.", tax.Label(), rate)
+		default:
+			v.Money += "No " + tax.Inline() + " is added, because no tax rate is set."
 		}
 	}
 	h.show(w, r, http.StatusOK, v)

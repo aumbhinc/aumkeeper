@@ -100,8 +100,10 @@ type ListPlan struct {
 	Currency currency.Currency
 	// Warn is what the owner should look at before adding.
 	Warn []string
-	// TaxRate is the sales tax added to orders, in percent.
-	TaxRate float64
+	// TaxRate is the tax on orders, in percent. TaxInclusive says the prices
+	// already include it; otherwise it is added.
+	TaxRate      float64
+	TaxInclusive bool
 
 	heading []string
 }

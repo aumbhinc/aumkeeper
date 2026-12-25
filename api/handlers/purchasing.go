@@ -21,7 +21,8 @@ import (
 )
 
 // PurchasingHandler serves suppliers, purchase orders, receiving, supplier
-// bills and supplier payments for owners and admins (#538). It is a thin
+// bills and supplier payments for owners and admins (#538), and shows them
+// to an accountant (#1537). It is a thin
 // layer over internal/repository/purchase_orders.go, which keeps stock,
 // cost, receipts and the books in step:
 //
@@ -44,8 +45,14 @@ func NewPurchasingHandler(r *render.Renderer, pool *pgxpool.Pool, loc *time.Loca
 	return &PurchasingHandler{Renderer: r, Pool: pool, Location: loc}
 }
 
+// Router is where handlers register their routes: http.ServeMux, or the app's
+// own around it.
+type Router interface {
+	Handle(pattern string, h http.Handler)
+}
+
 // Register adds the purchasing routes, each wrapped (sign-in) by wrap.
-func (h *PurchasingHandler) Register(mux *http.ServeMux, wrap func(http.Handler) http.Handler) {
+func (h *PurchasingHandler) Register(mux Router, wrap func(http.Handler) http.Handler) {
 	for _, p := range []string{
 		"GET " + PurchasingPath,
 		"POST " + PurchasingPath + "/suppliers",
@@ -84,7 +91,7 @@ var poStatusLabel = map[string]string{
 
 func (h *PurchasingHandler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	acct, ok := AccountFrom(r.Context())
-	if !ok || acct.Workspace == nil || !acct.CanManageTeam() {
+	if !ok || acct.Workspace == nil || !mayUseBooks(r, acct) {
 		http.Error(w, "Only the workspace owner or an admin can manage purchasing.", http.StatusForbidden)
 		return
 	}
@@ -342,7 +349,9 @@ func (h *PurchasingHandler) order(w http.ResponseWriter, r *http.Request, id int
 	if err == nil {
 		bills, err = repository.OrderBills(ctx, h.Pool, ws, id)
 	}
-	if err == nil && len(bills) > 0 {
+	acct, _ := AccountFrom(ctx)
+	manage := acct.CanManageTeam() // an accountant is offered no step
+	if err == nil && len(bills) > 0 && manage {
 		accounts, err = repository.PayAccounts(ctx, h.Pool, ws)
 	}
 	if err != nil {
@@ -355,16 +364,17 @@ func (h *PurchasingHandler) order(w http.ResponseWriter, r *http.Request, id int
 		Total: signedAmount(cur, o.OrderedCents()), Outstanding: o.OutstandingUnits(),
 		Received: signedAmount(cur, rec.ReceivedCents), Billed: signedAmount(cur, rec.BilledCents), Unbilled: signedAmount(cur, rec.UnbilledCents),
 		BilledAhead: rec.UnbilledCents < 0}
-	switch o.Status {
-	case repository.POStatusDraft:
+	switch {
+	case !manage:
+	case o.Status == repository.POStatusDraft:
 		d.CanApprove, d.CanCancel = true, true
-	case repository.POStatusApproved:
+	case o.Status == repository.POStatusApproved:
 		d.CanSend, d.CanCancel, d.CanReceive = true, true, true
-	case repository.POStatusSent, repository.POStatusPartlyReceived:
+	case o.Status == repository.POStatusSent, o.Status == repository.POStatusPartlyReceived:
 		d.CanCancel, d.CanReceive = true, true
 	}
 	d.CanReceive = d.CanReceive && o.OutstandingUnits() > 0
-	d.CanBill = o.Status != repository.POStatusDraft && !(o.Status == repository.POStatusCancelled && rec.ReceivedCents == 0)
+	d.CanBill = manage && o.Status != repository.POStatusDraft && !(o.Status == repository.POStatusCancelled && rec.ReceivedCents == 0)
 	if rec.UnbilledCents > 0 {
 		d.SuggestedBill = plainCents(rec.UnbilledCents)
 	}
@@ -377,6 +387,10 @@ func (h *PurchasingHandler) order(w http.ResponseWriter, r *http.Request, id int
 		row := render.PurchaseBillRow{ID: b.ID, InvoiceRef: b.InvoiceRef, BilledOn: b.BilledOn.Format("Jan 2, 2006"),
 			Amount: signedAmount(cur, b.Cents), Paid: signedAmount(cur, b.PaidCents+b.CreditCents), Owed: signedAmount(cur, b.OwedCents),
 			OwedValue: plainCents(b.OwedCents), Open: b.OwedCents > 0}
+		if b.TaxCents != nil {
+			row.Tax = businessTax(r).Label() + " " + signedAmount(cur, *b.TaxCents) + map[string]string{
+				domain.PurchaseTaxRecoverable: ", claimed back", domain.PurchaseTaxInCost: ", part of the cost"}[b.TaxTreatment]
+		}
 		if b.AheadCents > 0 {
 			row.Ahead = signedAmount(cur, b.AheadCents)
 		}
@@ -385,6 +399,7 @@ func (h *PurchasingHandler) order(w http.ResponseWriter, r *http.Request, id int
 	for _, a := range accounts {
 		d.PayAccounts = append(d.PayAccounts, render.PayAccountOption{ID: a.ID, Name: a.Name})
 	}
+	h.billTax(r, d, rec)
 	v := render.PurchasingView{Order: d, Error: errMsg, Notice: purchasingNotices[r.URL.Query().Get("done")], Token: newFormToken()}
 	h.render(w, r, status, o.Label(), v)
 }
@@ -508,16 +523,31 @@ func (h *PurchasingHandler) bill(w http.ResponseWriter, r *http.Request, acct do
 		h.order(w, r, id, http.StatusBadRequest, "Enter the bill's total, such as 30.00.", nil)
 		return
 	}
+	var tax *int64
+	if typed := strings.TrimSpace(r.PostFormValue("tax")); typed != "" {
+		c, ok := poParseCents(typed)
+		if !ok {
+			h.order(w, r, id, http.StatusBadRequest, fmt.Sprintf("Enter the %s on the bill, such as 3.00, or leave it blank.", businessTax(r).Inline()), nil)
+			return
+		}
+		tax = &c
+	}
 	b, err := repository.RecordSupplierBill(r.Context(), h.Pool, workspaceID(r), id, repository.POBillInput{
 		Cents: cents, InvoiceRef: r.PostFormValue("invoice"), Key: poFormKey(r),
 		AcceptAhead: r.PostFormValue("ahead") == "yes", AheadReason: r.PostFormValue("aheadReason"),
-		On: h.today(r),
+		On: h.today(r), TaxCents: tax, TaxTreatment: r.PostFormValue("treatment"),
 	}, acct.User)
 	switch {
 	case errors.Is(err, repository.ErrNotFound):
 		http.NotFound(w, r)
 	case errors.Is(err, repository.ErrBillExceedsReceived):
-		h.order(w, r, id, http.StatusConflict, "This bill is for more than has arrived on the order, so it wasn't recorded. Check the amount, or tick that the supplier billed before delivering and say why.", nil)
+		h.order(w, r, id, http.StatusConflict, "This bill is for more than has arrived on the order, so it wasn't recorded. Check the amount, or tick that the supplier billed before delivering and say why."+billTooHighHint(acct.Workspace), nil)
+	case errors.Is(err, repository.ErrBillTax):
+		h.order(w, r, id, http.StatusBadRequest, fmt.Sprintf("The %s can't be more than the bill's total.", businessTax(r).Inline()), nil)
+	case errors.Is(err, repository.ErrBillTaxChanged):
+		h.order(w, r, id, http.StatusConflict, fmt.Sprintf("How %s on purchases is treated changed in Business settings after this page opened, so the bill wasn't recorded. Check the form below and record it again.", businessTax(r).Inline()), nil)
+	case errors.Is(err, repository.ErrBillTaxAccount):
+		h.order(w, r, id, http.StatusConflict, "Your books can't take this tax: account 1205, Tax recoverable on purchases, is archived or used for something else. Ask your accountant, then record the bill again.", nil)
 	case errors.Is(err, repository.ErrBillAheadReason):
 		h.order(w, r, id, http.StatusBadRequest, "Say why the bill is ahead of the delivery.", nil)
 	case errors.Is(err, repository.ErrSupplierInvoiceUsed):

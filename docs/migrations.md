@@ -37,6 +37,13 @@ After every production deploy a smoke check runs, and a failed deploy is rolled 
 
 **The migration succeeded but the release is bad.** Prefer rolling back only the code: the previous release must work with the new schema (step 2 above). Then fix forward with a new migration.
 
+**The release added a role (accountants, #1537).** A release from before accountants reads the role as a member, who can sell and see customers and the staff list. So:
+
+- Invite no accountant until every machine runs the release that added them. The deploy log shows each machine in a good state.
+- Once an accountant has been invited, do not roll back to a release from before #1537. Remove the accountants first (Team), or fix forward.
+
+From that release on, a role the code doesn't know opens nothing (`roleMayOpen`), so the next new role has neither problem.
+
 **The schema change itself must be undone.**
 
 1. Scale to the old release first so no machine runs code that needs the new schema.

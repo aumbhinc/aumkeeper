@@ -376,6 +376,9 @@ func Compose(inv domain.Invoice, kind, business, note, replyTo string, today tim
 		default:
 			fmt.Fprintf(&b, "Attached is invoice %s for %s, due by %s.\n", code, money(inv.Amount), due)
 		}
+		if inv.Order.TaxInclusive && inv.Order.Tax > 0 {
+			fmt.Fprintf(&b, "The total includes %s of %s.\n", currency.InlineTaxName(inv.Order.TaxName), money(inv.Order.Tax))
+		}
 	default: // reminders
 		if inv.Overdue(today) {
 			days := int(today.Sub(inv.DueDate).Hours() / 24)

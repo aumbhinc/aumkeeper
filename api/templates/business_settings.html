@@ -1,0 +1,337 @@
+{{ define "finance_examples" }}
+{{ $v := .BusinessSettings }}
+{{ if $v.ExampleError }}<p class="hint">{{ $v.ExampleError }}</p>{{ else }}
+<div class="table-scroll" role="region" aria-label="Example sales" tabindex="0">
+<table class="bs-ex">
+    <caption>An item priced {{ $v.ExamplePrice }}</caption>
+    <thead><tr><th><span class="sr-only">Sale</span></th><th>Customer pays</th><th>{{ $v.ExampleTax }}</th><th>You keep</th></tr></thead>
+    <tbody>
+    {{ range $v.Examples }}<tr><td>{{ .Label }}</td><td><strong>{{ .Pays }}</strong>{{ with .Was }}<br><small>now <span>{{ . }}</span></small>{{ end }}</td><td>{{ .Tax }}</td><td>{{ .Keep }}</td></tr>
+    {{ end }}
+    </tbody>
+</table>
+</div>
+{{ end }}
+{{ end }}
+
+{{ define "finance_finding" }}<li class="bs-find {{ .Severity }}">{{ if eq (print .Severity) "warn" }}{{ icon "alert" }}<div><strong>Check this.</strong> {{ else if eq (print .Severity) "accountant" }}{{ icon "message" }}<div><strong>Ask your accountant.</strong> {{ else }}{{ icon "help" }}<div>{{ end }}{{ .Text }}</div></li>{{ end }}
+
+{{ define "finance_hidden" }}
+<input type="hidden" name="version" value="{{ .Version }}">
+<input type="hidden" name="registration" value="{{ .Registration }}">
+<input type="hidden" name="rate" value="{{ .Rate }}">
+<input type="hidden" name="name" value="{{ .Name }}">
+<input type="hidden" name="number" value="{{ .Number }}">
+<input type="hidden" name="inclusive" value="{{ if .Inclusive }}1{{ else }}0{{ end }}">
+<input type="hidden" name="no_tax" value="{{ if .NoTaxReduces }}reduce{{ else }}keep{{ end }}">
+<input type="hidden" name="purchase_tax" value="{{ .PurchaseTax }}">
+<input type="hidden" name="year_month" value="{{ .YearMonth }}">
+<input type="hidden" name="year_day" value="{{ .YearDay }}">
+{{ end }}
+
+{{ define "business_settings" }}
+<!DOCTYPE html>
+<html lang="en" class="dark-ready">
+<head>
+{{ template "auth_head" . }}
+<style>
+.bs-facts{margin:0 0 18px}
+.bs-facts>div{display:flex;justify-content:space-between;gap:16px;padding:10px 0;border-bottom:1px solid var(--line)}
+.bs-facts dt{color:var(--text-muted);min-width:0}
+.bs-facts dd{margin:0;text-align:right;font-weight:600;min-width:0;overflow-wrap:anywhere}
+.bs-finds{list-style:none;margin:0 0 18px;padding:0;display:grid;gap:10px}
+.bs-find{display:flex;gap:10px;padding:12px;border-radius:10px;background:var(--fill);font-size:var(--text-small);line-height:1.45}
+.bs-find .ic{width:20px;height:20px;flex:none}
+.bs-find.warn{background:var(--soon-soft)}.bs-find.warn .ic,.bs-find.warn strong{color:var(--soon)}
+.bs-find.accountant .ic,.bs-find.accountant strong{color:var(--review)}.bs-find.accountant{background:var(--review-soft)}
+.bs-actions{display:flex;flex-wrap:wrap;gap:10px;align-items:center;margin-top:18px}
+.bs-form fieldset{border:0;padding:0;margin:0 0 24px;min-width:0}
+.bs-form legend{font-weight:700;font-size:var(--text-body);margin-bottom:12px;padding:0}
+.bs-form .field{margin-bottom:18px}
+.bs-form .hint{display:block;margin-top:6px;color:var(--text-muted);font-size:var(--text-small)}
+.bs-form .choice{display:flex;gap:12px;align-items:flex-start;min-height:44px;padding:8px 0;cursor:pointer;font-weight:400;font-size:var(--text-body)}
+.bs-form .choice input{width:22px;height:22px;min-height:0;flex:none;margin:1px 0 0;accent-color:var(--action)}
+.bs-form .choice small{display:block;color:var(--text-muted);font-size:var(--text-small)}
+.bs-form [data-suggest]:not([hidden]){display:inline-flex;width:auto;align-self:flex-start;margin-top:10px}
+main [hidden]{display:none!important}
+main a:not(.btn):not(.back-link){color:var(--action)}
+.bs-actions a.btn{background:var(--fill);color:var(--text)}
+.bs-year{display:grid;grid-template-columns:minmax(0,1fr) 96px;gap:10px}
+.bs-more{padding-top:12px;padding-bottom:12px}
+.bs-more[open]{padding-bottom:24px}
+.bs-more>summary{cursor:pointer;min-height:44px;display:flex;align-items:center;gap:8px;font-weight:700;font-size:17px;list-style:none}
+.bs-more>summary::-webkit-details-marker{display:none}
+.bs-more>summary .ic{width:20px;height:20px;flex:none;color:var(--text-muted);transition:transform .15s}
+.bs-more[open]>summary .ic{transform:rotate(90deg)}
+.bs-more[open]>summary{margin-bottom:12px}
+.bs-more p{margin-bottom:12px}
+.bs-ex{width:100%;border-collapse:collapse;font-size:var(--text-small);font-variant-numeric:tabular-nums}
+.bs-ex caption{text-align:left;color:var(--text-muted);margin-bottom:4px}
+.bs-ex td{white-space:nowrap}.bs-ex td:first-child,.bs-ex small{white-space:normal}.bs-ex small span{white-space:nowrap}
+.bs-ex th,.bs-ex td{padding:8px 0 8px 8px;text-align:right;border-bottom:1px solid var(--line);vertical-align:top}
+.bs-ex th{font-weight:600;color:var(--text-muted);font-size:13px}
+.bs-ex th:first-child,.bs-ex td:first-child{text-align:left;padding-left:0}
+.bs-ex small{color:var(--soon)}
+@media (max-width:480px){.bs-ex{font-size:14px}.bs-box{padding:12px 10px}}
+.bs-box{background:var(--fill);border-radius:12px;padding:14px;margin-bottom:18px}
+.bs-box h3{font-size:var(--text-body);margin-bottom:6px}
+.bs-people,.bs-history{list-style:none;margin:0;padding:0}
+.bs-people li{display:flex;flex-wrap:wrap;gap:8px 16px;justify-content:space-between;align-items:center;padding:10px 0;border-bottom:1px solid var(--line);overflow-wrap:anywhere}
+.bs-people li>span{min-width:0}
+.bs-history li{padding:12px 0;border-bottom:1px solid var(--line);overflow-wrap:anywhere}
+.bs-history small{display:block;color:var(--text-muted);font-size:var(--text-small)}
+.sr-only{position:absolute;width:1px;height:1px;overflow:hidden;clip-path:inset(50%);white-space:nowrap}
+.bs-ask p{margin-bottom:10px}
+</style>
+</head>
+<body>
+{{ template "app_nav" (dict "Active" "business-settings" "Account" $.Account "Tabs" $.Account.Accountant) }}
+{{ template "auth_nav" . }}
+{{ $v := .BusinessSettings }}
+{{ $errs := .Errors }}
+{{ $tax := $.Account.Tax }}
+<main class="page wide">
+    <a class="back-link" href="/dashboard">{{ icon "back" }}{{ if .Account.Accountant }}Reports{{ else }}Dashboard{{ end }}</a>
+    {{ with $v.Notice }}<div class="alert alert-notice" role="status">{{ . }}</div>{{ end }}
+    {{ with $v.Problem }}<div class="alert alert-error" role="alert">{{ . }}</div>{{ end }}
+
+    {{ if $v.Asking }}
+    <section class="card bs-ask" aria-labelledby="ask-title">
+        <h1 id="ask-title">Check this change</h1>
+        <p class="lead">{{ if $v.AskingSales }}This changes what customers pay or what is recorded, from the next sale on.{{ else }}This changes what goes into your books, from the next supplier bill on.{{ end }}</p>
+        {{ range $v.Asking }}<p>{{ . }}</p>{{ end }}
+        {{ if $v.AskingSales }}<div class="bs-box">{{ template "finance_examples" $ }}</div>
+        <p>Sales, invoices and refunds you already made stay as they are.</p>{{ else }}<p>Confirm this choice with your accountant.</p>{{ end }}
+        <form method="POST" action="/settings/business">
+            {{ template "finance_hidden" $v }}
+            <div class="bs-actions">
+                <button class="btn btn-primary" type="submit" name="step" value="confirm">Yes, change it</button>
+                <button class="btn" type="submit" name="step" value="edit">Go back</button>
+            </div>
+        </form>
+    </section>
+    {{ else }}
+
+    <section class="card">
+        <h1>Business settings</h1>
+        <p class="lead">How {{ $v.Business }} charges tax and keeps its year. Changes apply to new sales only.</p>
+        {{ with $v.Findings }}<ul class="bs-finds">{{ range . }}{{ template "finance_finding" . }}{{ end }}</ul>{{ end }}
+        <dl class="bs-facts">
+            {{ range $v.Facts }}<div><dt>{{ .Label }}</dt><dd>{{ .Value }}{{ if and (eq .Label "Time zone") $v.TimeZoneURL }}<br><a href="{{ $v.TimeZoneURL }}">Change</a>{{ end }}</dd></div>
+            {{ end }}
+        </dl>
+        {{ if $v.Confirmed }}<p class="micro">Confirmed {{ $v.Confirmed }}.</p>
+        {{ else if not (or $v.Open $v.ReadOnly) }}
+        <form method="POST" action="/settings/business">
+            {{ template "finance_hidden" $v }}
+            <button class="btn btn-primary" type="submit" name="step" value="save">This is right</button>
+        </form>
+        {{ end }}
+        <p class="micro">AumKeeper records what {{ if $v.ReadOnly }}the business chooses{{ else }}you choose{{ end }}. It can't tell you which taxes apply{{ if not $.Account.Accountant }} to you: ask your accountant or tax office{{ end }}.</p>
+    </section>
+
+    {{ if $v.ReadOnly }}
+    <section class="card">
+        <h2>What a sale looks like</h2>
+        {{ template "finance_examples" $ }}
+        <p class="micro">You can read these settings. To change them, ask an owner to allow you under "Who can change these settings".</p>
+    </section>
+    {{ else }}
+    <details class="card bs-more" id="change"{{ if $v.Open }} open{{ end }}>
+        <summary>{{ icon "chevron" }}Change these settings</summary>
+        <form class="bs-form" id="bsForm" method="POST" action="/settings/business" novalidate>
+            <input type="hidden" name="version" value="{{ $v.Version }}">
+            <fieldset>
+                <legend>Tax</legend>
+                <div class="field{{ if index $errs "registration" }} has-error{{ end }}" role="radiogroup" aria-label="Is the business registered for {{ $v.Usual.Inline }}?">
+                    <span>Is the business registered for {{ $v.Usual.Inline }}?</span>
+                    <label class="choice"><input type="radio" name="registration" value="registered"{{ if eq $v.Registration "registered" }} checked{{ end }}><span>Yes</span></label>
+                    <label class="choice"><input type="radio" name="registration" value="not_registered"{{ if eq $v.Registration "not_registered" }} checked{{ end }}><span>No</span></label>
+                    <label class="choice"><input type="radio" name="registration" value="unset"{{ if eq $v.Registration "unset" }} checked{{ end }}><span>Not sure yet</span></label>
+                    {{ with index $errs "registration" }}<span class="field-error">{{ . }}</span>{{ end }}
+                </div>
+                <div class="field{{ if index $errs "rate" }} has-error{{ end }}">
+                    <label for="taxRate">Rate (%)</label>
+                    <input id="taxRate" name="rate" type="text" inputmode="decimal" autocomplete="off" maxlength="8" value="{{ $v.Rate }}"
+                           aria-describedby="taxRate-hint{{ if index $errs "rate" }} taxRate-error{{ end }}"{{ if index $errs "rate" }} aria-invalid="true"{{ end }}>
+                    {{ with index $errs "rate" }}<span class="field-error" id="taxRate-error">{{ . }}</span>{{ end }}
+                    <span class="hint" id="taxRate-hint">{{ if $v.Suggested }}The standard {{ $v.Usual.Inline }} rate in {{ $v.Country }} is {{ $v.Suggested }}%. Enter it only if your business is registered for {{ $v.Usual.Inline }}. A business that is not registered charges none: leave this blank.{{ else }}The total rate you charge at the counter, such as 8.25. Leave it blank to charge none.{{ end }} {{ $v.RateNote }} AumKeeper never sets a rate for you.</span>
+                    {{ if $v.Suggested }}<button class="btn" type="button" data-suggest="{{ $v.Suggested }}" id="useSuggested" hidden>Use {{ $v.Suggested }}%</button>{{ end }}
+                </div>
+                <div class="field{{ if index $errs "number" }} has-error{{ end }}">
+                    <label for="taxNumber">{{ $v.Usual.NumberLabel }} <span class="opt">(optional)</span></label>
+                    <input id="taxNumber" name="number" type="text" autocomplete="off" maxlength="40" value="{{ $v.Number }}"
+                           aria-describedby="taxNumber-hint{{ if index $errs "number" }} taxNumber-error{{ end }}"{{ if index $errs "number" }} aria-invalid="true"{{ end }}>
+                    {{ with index $errs "number" }}<span class="field-error" id="taxNumber-error">{{ . }}</span>{{ end }}
+                    <span class="hint" id="taxNumber-hint">Printed on your invoices and receipts. Leave it blank to print none.</span>
+                </div>
+                <div class="field{{ if index $errs "name" }} has-error{{ end }}">
+                    <label for="taxName">Name on sales and invoices</label>
+                    <input id="taxName" name="name" type="text" autocomplete="off" maxlength="30" value="{{ $v.Name }}" placeholder="{{ $v.Usual.Label }}"
+                           {{ if index $errs "name" }}aria-invalid="true" aria-describedby="taxName-error"{{ end }}>
+                    {{ with index $errs "name" }}<span class="field-error" id="taxName-error">{{ . }}</span>{{ end }}
+                </div>
+            </fieldset>
+
+            <fieldset>
+                <legend>Your prices</legend>
+                <div role="radiogroup" aria-label="Your prices">
+                    <label class="choice"><input type="radio" name="inclusive" value="0"{{ if not $v.Inclusive }} checked{{ end }}><span>{{ $tax.Label }} is added to my prices<small>The customer pays the price plus {{ $tax.Inline }}.</small></span></label>
+                    <label class="choice"><input type="radio" name="inclusive" value="1"{{ if $v.Inclusive }} checked{{ end }}><span>My prices already include {{ $tax.Inline }}<small>The customer pays the price you set, and the {{ $tax.Inline }} is worked out inside it.</small></span></label>
+                </div>
+                <div id="noTax" role="radiogroup" aria-label="A sale with no {{ $tax.Inline }}" style="margin-top:12px">
+                    <span>If prices include {{ $tax.Inline }}, a sale you mark as having no {{ $tax.Inline }}:</span>
+                    <label class="choice"><input type="radio" name="no_tax" value="keep"{{ if not $v.NoTaxReduces }} checked{{ end }}><span>keeps the same price</span></label>
+                    <label class="choice"><input type="radio" name="no_tax" value="reduce"{{ if $v.NoTaxReduces }} checked{{ end }}><span>costs less, by the {{ $tax.Inline }} inside the price<small>Use this only where the law allows it. Ask your accountant.</small></span></label>
+                </div>
+            </fieldset>
+
+            <div class="bs-box">
+                <h3>What a sale would look like</h3>
+                <div id="bsExamples" aria-live="polite">{{ template "finance_examples" $ }}</div>
+                <button class="btn" type="submit" name="step" value="preview" id="bsPreview">Update the example</button>
+            </div>
+
+            <fieldset>
+                <legend>{{ $tax.Label }} on what you buy <span class="opt">(optional)</span></legend>
+                <div class="field{{ if index $errs "purchase_tax" }} has-error{{ end }}" role="radiogroup" aria-label="{{ $tax.Label }} on what you buy">
+                    <label class="choice"><input type="radio" name="purchase_tax" value="unset"{{ if eq $v.PurchaseTax "unset" }} checked{{ end }}><span>Don't record it separately<small>Supplier bills have one total, and all of it is what your stock cost.</small></span></label>
+                    <label class="choice"><input type="radio" name="purchase_tax" value="recoverable"{{ if eq $v.PurchaseTax "recoverable" }} checked{{ end }}><span>I can claim the {{ $tax.Inline }} on purchases back<small>It is kept apart from what your stock cost. You enter costs without {{ $tax.Inline }}.</small></span></label>
+                    <label class="choice"><input type="radio" name="purchase_tax" value="in_cost"{{ if eq $v.PurchaseTax "in_cost" }} checked{{ end }}><span>I can't claim it back<small>It is part of what your stock cost. You enter costs with {{ $tax.Inline }} included.</small></span></label>
+                    {{ with index $errs "purchase_tax" }}<span class="field-error">{{ . }}</span>{{ end }}
+                    <span class="hint">{{ with $v.PurchaseTaxNote }}{{ . }} {{ end }}Confirm your choice with your accountant, also if only part can be claimed or some of your sales are exempt. AumKeeper doesn't work that out.</span>
+                </div>
+            </fieldset>
+
+            <fieldset>
+                <legend>Financial year</legend>
+                <div class="field{{ if index $errs "year" }} has-error{{ end }}">
+                    <span id="year-label">First day of the year</span>
+                    <div class="bs-year" role="group" aria-labelledby="year-label">
+                        <select name="year_month" id="yearMonth" aria-label="Month">{{ range $v.Months }}<option value="{{ .Value }}"{{ if .On }} selected{{ end }}>{{ .Label }}</option>{{ end }}</select>
+                        <input name="year_day" id="yearDay" type="text" inputmode="numeric" maxlength="2" autocomplete="off" aria-label="Day" value="{{ $v.YearDay }}"{{ if index $errs "year" }} aria-invalid="true" aria-describedby="year-error"{{ end }}>
+                    </div>
+                    {{ with index $errs "year" }}<span class="field-error" id="year-error">{{ . }}</span>{{ end }}
+                    <span class="hint">Used for <a href="{{ $v.YearURL }}">this year's report</a> and your accountant's summary. {{ $v.YearNote }}</span>
+                    {{ if $v.SuggestedYear }}<button class="btn" type="button" id="useYear" data-suggest="{{ $v.SuggestedDay }}" data-month="{{ $v.SuggestedMonth }}" hidden>Use {{ $v.SuggestedYear }}</button>{{ end }}
+                </div>
+            </fieldset>
+            <div class="bs-actions">
+                <button class="btn btn-primary" type="submit" name="step" value="save">Save</button>
+                <a href="/settings/business">Cancel</a>
+            </div>
+        </form>
+    </details>
+    {{ end }}
+
+    <details class="card bs-more">
+        <summary>{{ icon "chevron" }}Costs and purchases</summary>
+        <p><strong>Cost of your stock: moving average.</strong> Each delivery you receive with a cost is averaged with the stock you have, and a sale keeps the cost the item had when it was sold. AumKeeper works only this way, so there is nothing to choose.</p>
+        <p><strong>{{ $tax.Label }} on what you buy.</strong> Choose above how it is treated. Until you do, supplier bills don't record it, and the cost you enter is the cost AumKeeper uses. Your accountant can tell you whether you can claim that {{ $tax.Inline }} back.</p>
+    </details>
+
+    <details class="card bs-more" id="people">
+        <summary>{{ icon "chevron" }}Who can change these settings</summary>
+        <p>Owners always can. {{ if $v.Owner }}Let an admin or your accountant change them too, including the {{ $tax.Inline }} rate on New sale.{{ else if $v.ReadOnly }}An owner can allow you.{{ else }}An owner has allowed you. Only an owner can allow someone else.{{ end }}</p>
+        {{ if $v.Owner }}{{ if $v.Admins }}
+        <ul class="bs-people">
+            {{ range $v.Admins }}<li><span>{{ .Label }}<br><small>{{ if .On }}Can change these settings{{ else }}Can't change these settings{{ end }}</small></span>
+                <form method="POST" action="/settings/business/access"><input type="hidden" name="user" value="{{ .Value }}"><input type="hidden" name="allow" value="{{ if .On }}0{{ else }}1{{ end }}"><button class="btn" type="submit">{{ if .On }}Stop{{ else }}Allow{{ end }}<span class="sr-only"> {{ .Label }}</span></button></form></li>
+            {{ end }}
+        </ul>
+        {{ else }}<p>There are no admins or accountants. <a href="/team">Invite one on Team</a>.</p>{{ end }}{{ end }}
+    </details>
+
+    <details class="card bs-more" id="history">
+        <summary>{{ icon "chevron" }}History</summary>
+        {{ if $v.History }}
+        <ol class="bs-history">
+            {{ range $v.History }}<li><strong>{{ .What }}</strong>{{ if .Old }}: {{ .Old }} → {{ .New }}{{ end }}<small>{{ .At }} · {{ .Who }}</small></li>
+            {{ end }}
+        </ol>
+        {{ else }}<p>No changes yet. Changes are recorded here from now on and can't be edited.</p>{{ end }}
+    </details>
+
+    <section class="card">
+        <h2>{{ if .Account.Accountant }}Summary{{ else }}For your accountant{{ end }}</h2>
+        <p>These settings, what to check and recent changes, with nothing else about {{ if .Account.Accountant }}the{{ else }}your{{ end }} business.</p>
+        <div class="bs-actions">
+            <a class="btn" href="/settings/business/summary?download=1" download>Download summary</a>
+            <a href="/settings/business/summary" target="_blank" rel="noopener">Open to print</a>
+            <a href="/settings/business/summary.csv" download>Spreadsheet (CSV)</a>
+        </div>
+    </section>
+    {{ end }}
+</main>
+<script>
+(() => {
+  const form = document.getElementById("bsForm");
+  if (!form) return;
+  const $ = id => document.getElementById(id);
+  if (location.hash && $(location.hash.slice(1)) instanceof HTMLDetailsElement) $(location.hash.slice(1)).open = true;
+  // The example is worked out by the server, with the code that prices real
+  // sales. Without this script the button does the same.
+  let timer, asked = 0;
+  const refresh = () => {
+    clearTimeout(timer);
+    timer = setTimeout(async () => {
+      const n = ++asked;
+      try {
+        const res = await fetch("/settings/business/preview", { method: "POST", body: new URLSearchParams(new FormData(form)), credentials: "same-origin" });
+        if (res.ok && n === asked) $("bsExamples").innerHTML = await res.text();
+        $("bsPreview").hidden = res.ok;
+      } catch (e) { $("bsPreview").hidden = false; }
+    }, 250);
+  };
+  const noTax = () => { $("noTax").hidden = form.elements.inclusive.value !== "1"; };
+  $("bsPreview").hidden = true;
+  noTax();
+  form.addEventListener("input", () => { noTax(); refresh(); });
+  // These fill the boxes; nothing is saved until the owner presses Save.
+  const rate = $("useSuggested"), year = $("useYear");
+  if (rate) { rate.hidden = false; rate.addEventListener("click", () => { $("taxRate").value = rate.dataset.suggest; refresh(); }); }
+  if (year) { year.hidden = false; year.addEventListener("click", () => { $("yearMonth").value = year.dataset.month; $("yearDay").value = year.dataset.suggest; }); }
+})();
+</script>
+</body>
+</html>
+{{ end }}
+
+{{ define "business_settings_summary" }}
+{{ $v := .BusinessSettings }}
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<meta name="robots" content="noindex">
+<title>Business settings · {{ $v.Business }}</title>
+<style>
+:root{--sans:-apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,"Helvetica Neue",Arial,sans-serif}
+body{font:16px/1.5 var(--sans);color:black;background:white;max-width:760px;margin:0 auto;padding:24px 18px}
+h1{font-size:26px;line-height:1.2;margin:0 0 4px}h2{font-size:19px;margin:28px 0 8px}
+p{margin:0 0 8px}.muted{color:dimgray;font-size:15px}
+.wrap{overflow-x:auto}.wrap table{min-width:600px}
+table{width:100%;border-collapse:collapse;font-size:15px}th,td{text-align:left;vertical-align:top;padding:8px 12px 8px 0;border-bottom:1px solid lightgray;overflow-wrap:anywhere}
+.facts th{font-weight:400;color:dimgray;width:45%}.facts td{font-weight:600}
+li{margin-bottom:8px}
+@media print{.wrap table{min-width:0}body{padding:0;max-width:none}h2{break-after:avoid}tr,li{break-inside:avoid}}
+</style>
+</head>
+<body>
+<h1>{{ $v.Business }}</h1>
+<p>Business settings from AumKeeper, made {{ $v.MadeOn }}.</p>
+<p>{{ if $v.Confirmed }}Confirmed {{ $v.Confirmed }}.{{ else }}Not confirmed by the business as they are now.{{ end }}</p>
+<h2>Settings</h2>
+<table class="facts"><tbody>{{ range $v.Facts }}<tr><th scope="row">{{ .Label }}</th><td>{{ .Value }}</td></tr>
+{{ end }}<tr><th scope="row">Cost of stock</th><td>Moving average</td></tr>{{ if eq $v.PurchaseTax "unset" }}
+<tr><th scope="row">Tax on purchases</th><td>Not recorded separately</td></tr>{{ end }}</tbody></table>
+<h2>To check</h2>
+{{ if $v.Findings }}<ul>{{ range $v.Findings }}<li>{{ if eq (print .Severity) "accountant" }}<strong>For the accountant.</strong> {{ else if eq (print .Severity) "warn" }}<strong>Check this.</strong> {{ end }}{{ .Text }}</li>{{ end }}</ul>{{ else }}<p>AumKeeper's own checks found nothing to ask about. That is not a tax review.</p>{{ end }}
+<h2>Recent changes</h2>
+{{ if $v.History }}<div class="wrap"><table><thead><tr><th>When</th><th>Setting</th><th>Before</th><th>After</th><th>Who</th></tr></thead><tbody>
+{{ range $v.History }}<tr><td>{{ .At }}</td><td>{{ .What }}</td><td>{{ .Old }}</td><td>{{ .New }}</td><td>{{ .Who }}</td></tr>
+{{ end }}</tbody></table></div>{{ else }}<p>None recorded.</p>{{ end }}
+<p class="muted" style="margin-top:28px">This lists what the business entered in AumKeeper. It is not tax or legal advice, and AumKeeper has not checked it against the law.</p>
+{{/* No closing body tag, which HTML allows: the renderer puts the app's scripts before one, and a saved copy must stand alone. */}}
+{{ end }}
