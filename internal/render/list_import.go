@@ -29,7 +29,8 @@ type ListImportView struct {
 	Fix      int
 	Headings bool
 	Ignored  []string
-	Unread   []string // parts of the file that were not read
+	Near     []ListImportNear // columns read under another name
+	Unread   []string         // parts of the file that were not read
 	// Money says how orders are priced and taxed.
 	Money string
 	// Warn is something the owner should know before adding.
@@ -39,6 +40,12 @@ type ListImportView struct {
 	Added int
 	// Already is how many were there already when adding.
 	Already int
+}
+
+// ListImportNear is a column whose name was not known exactly.
+type ListImportNear struct {
+	Heading, As string
+	CanLeave    bool
 }
 
 // ListImportRow is one row of the check.

@@ -1,0 +1,118 @@
+package services
+
+import (
+	"context"
+	"slices"
+	"strings"
+	"testing"
+
+	"aumkeeper/internal/sheetimport"
+)
+
+func TestNearColumn(t *testing.T) {
+	for _, c := range []struct{ kind, heading, value, want string }{
+		{ListCustomers, "Phone daytime", "555-123-4567", "phone"},
+		{ListCustomers, "Adress", "1 Main St", "street"},
+		{ListCustomers, "Customer email", "a@example.com", "email"},
+		{ListTasks, "Asigned to", "Maria", "staff"},
+		{ListTasks, "Staff member assigned to", "Maria", "staff"},
+		{ListTasks, "Task due date", "12/31/2026", "due"},
+		{ListOrders, "Qunatity", "3", "quantity"},
+		{ListExpenses, "Catagory", "Rent", "category"},
+		{ListExpenses, "Amout", "84.20", "amount"},
+		{ListSuppliers, "Supplier contact person", "Ana Diaz", "contact"},
+		// What is in the column doesn't fit.
+		{ListSuppliers, "Last contact", "12/01/2026", ""},
+		{ListCustomers, "Mobile carrier", "Acme Mobile", ""},
+		{ListCustomers, "Customer email", "", ""},
+		{ListTasks, "Priority", "blue", ""},
+		// Something else, or private.
+		{ListCustomers, "Emergency phone", "555-123-4567", ""},
+		{ListCustomers, "Phone id", "5551234567", ""},
+		{ListCustomers, "State tax", "Texas", ""},
+		{ListTasks, "Date of birth", "1/1/1990", ""},
+		{ListTasks, "Date created", "1/1/2026", ""},
+		{ListSuppliers, "Bank contact", "Ana", ""},
+		// Money and quantities are never read from part of a name.
+		{ListOrders, "Qty in stock", "40", ""},
+		{ListOrders, "Quantity shipped", "2", ""},
+		{ListExpenses, "Amount before tip", "10", ""},
+		{ListExpenses, "Monthly amount", "10", ""},
+		{ListCustomers, "Last visit", "Garland", ""},
+		{ListCustomers, "Favorite color", "Blue", ""},
+	} {
+		if got := nearColumn(c.kind, c.heading, headingNames()[c.kind], []string{c.value}); got != c.want {
+			t.Errorf("%s %q with %q = %q, want %q", c.kind, c.heading, c.value, got, c.want)
+		}
+	}
+}
+
+// Every name a near column gets is one the list knows, for the same column.
+func TestListLabels(t *testing.T) {
+	for kind, labels := range listLabels {
+		for col, label := range labels {
+			if got := headingNames()[kind][sheetimport.NormalizeHeader(label)]; got != col {
+				t.Errorf("%s: %q is read as %q, want %q", kind, label, got, col)
+			}
+		}
+		for _, col := range extraColumns[kind] {
+			if labels[col] == "" {
+				t.Errorf("%s: %s has no label", kind, col)
+			}
+		}
+	}
+}
+
+func TestNearColumnsInAList(t *testing.T) {
+	ctx := context.Background()
+	src := "Name,Phone daytime,Customer ID,Customer notes\nMaria Lopez,555-123-4567,8812,Call first\n"
+	recs, plan, err := parseList(ctx, ListCustomers, []byte(src))
+	if err != nil || len(recs) != 1 || recs[0].get("phone") != "555-123-4567" || recs[0].get("notes") != "Call first" {
+		t.Fatalf("%v %+v", err, recs)
+	}
+	if len(plan.Near) != 2 || plan.Near[0] != (ListNear{Heading: "Phone daytime", As: "Phone", CanLeave: true, at: 1}) || !slices.Equal(plan.Ignored, []string{"Customer ID"}) {
+		t.Errorf("near %+v, not used %v", plan.Near, plan.Ignored)
+	}
+	if strings.Contains(plan.Text, "8812") || !strings.HasPrefix(plan.Text, "Name,Phone,Notes\n") {
+		t.Errorf("sent back: %q", plan.Text)
+	}
+	// Sent back it reads the same, and a column can be left out.
+	again, p2, err := parseList(ctx, ListCustomers, []byte(plan.Text))
+	if err != nil || len(p2.Near) != 0 || p2.Text != plan.Text || again[0].get("phone") != "555-123-4567" {
+		t.Errorf("second read: %v %+v", err, p2)
+	}
+	left, p3, err := parseList(ctx, ListCustomers, []byte(plan.Text), "Phone")
+	if err != nil || left[0].get("phone") != "" || left[0].get("notes") != "Call first" || strings.Contains(p3.Text, "555") {
+		t.Errorf("left out: %v %+v %q", err, left, p3.Text)
+	}
+	// What the list can't do without is not left out.
+	if recs, _, err := parseList(ctx, ListCustomers, []byte("Name,Phone\nMaria Lopez,555-123-4567\n"), "Name"); err != nil || len(recs) != 1 {
+		t.Errorf("the name was left out: %v %+v", err, recs)
+	}
+	// A customer called Clint is not a misspelt "Client".
+	if recs, plan, err := parseList(ctx, ListCustomers, []byte("Clint,555-123-4567\nMaria,555-123-4568\n")); err != nil || len(recs) != 2 || plan.Headings {
+		t.Errorf("a line was read as column names: %v %+v", err, recs)
+	}
+	// Of two columns with one name, the one that fits is read and renamed.
+	src = "Name,Phone daytime,Phone daytime\nMaria Lopez,ask her,555-123-4567\n"
+	if recs, plan, err := parseList(ctx, ListCustomers, []byte(src)); err != nil || recs[0].get("phone") != "555-123-4567" || !strings.HasPrefix(plan.Text, "Name,Phone\nMaria Lopez,555") {
+		t.Errorf("two of one name: %v %q", err, plan.Text)
+	}
+	// The exact name wins over a near one.
+	if recs, plan, err := parseList(ctx, ListCustomers, []byte("Name,Work phone,Phone\nMaria Lopez,555-000-0000,555-123-4567\n")); err != nil || recs[0].get("phone") != "555-123-4567" || len(plan.Ignored) != 1 {
+		t.Errorf("exact name: %v %+v", err, recs)
+	}
+}
+
+// The notice stays when another column is left out, and only for a column
+// that is still in the list.
+func TestStillNear(t *testing.T) {
+	was := []ListNear{{Heading: "Phone daytime", As: "Phone"}, {Heading: "Customer notes", As: "Notes"}, {Heading: "x", As: "Password"}}
+	_, plan, err := parseList(context.Background(), ListCustomers, []byte("Name,Phone,Notes\nMaria Lopez,555-123-4567,Call first\n"), "Phone")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := stillNear(ListCustomers, ListContext{Near: was}, plan); len(got) != 1 || got[0] != (ListNear{Heading: "Customer notes", As: "Notes", CanLeave: true}) {
+		t.Errorf("still near: %+v", got)
+	}
+}
