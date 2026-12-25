@@ -1,0 +1,181 @@
+{{ define "routines" }}
+<!DOCTYPE html>
+<html lang="en" class="dark-ready">
+<head>
+{{ template "auth_head" . }}
+{{ template "round_styles" }}
+<style>
+.rt-lead{color:var(--text-muted);margin:6px 0 0;max-width:60ch}
+.rt-acts{display:flex;gap:10px;flex-wrap:wrap;align-items:center;margin-top:12px}
+.rt-acts form{margin:0}
+.rt-group{margin-top:16px}
+.rt-group>summary{min-height:48px;display:flex;justify-content:space-between;align-items:center;gap:12px;font-weight:600;font-size:17px;cursor:pointer}
+.rt-item{border-top:1px solid var(--line);padding:10px 0}
+.rt-item summary{cursor:pointer;min-height:44px}
+.rt-item summary b{overflow-wrap:anywhere}
+.rt-two{display:grid;gap:12px}
+@media(min-width:600px){.rt-two{grid-template-columns:repeat(2,minmax(0,1fr))}}
+.rt-confirm{background:var(--soon-soft);color:var(--soon);padding:10px 12px;border-radius:10px;font-size:14px}
+</style>
+</head>
+<body>
+{{ template "app_nav" (dict "Active" "staffs" "Account" $.Account) }}
+{{ template "auth_nav" . }}
+{{ template "staff_tabs" "routines" }}
+<main class="page wide">
+  {{ with .Routines }}
+  {{ with .Notice }}<div class="alert alert-notice" role="status">{{ . }}</div>{{ end }}
+  {{ with .Error }}<div class="alert alert-error" role="alert">{{ . }}</div>{{ end }}
+
+  {{ if .Unavailable }}
+  <section class="card"><h1>Routines</h1><p class="empty">Routines can't be loaded right now. Please refresh in a few seconds.</p></section>
+  {{ else if .Edit }}
+  {{ $v := . }}
+  {{ with .Edit }}
+  <section class="card">
+    <p><a class="back-link" href="/routines">&larr; Routines</a></p>
+    <h1>Edit routine</h1>
+    {{ with .Error }}<div class="alert alert-error" role="alert">{{ . }}</div>{{ end }}
+    <form class="rd-form" method="POST" action="/routines/{{ .ID }}/edit">
+      <label>What to do<input type="text" name="title" value="{{ .Title }}" maxlength="120" required></label>
+      <label>How often<input type="text" name="how_often" value="{{ .HowOften }}" maxlength="120" required autocapitalize="none">
+        <span class="rd-hint">For example: every 30 minutes 06:00-22:00, every 2 hours kitchen, every 2 hours night, shift start, shift end, daily at 05:30, daily at 30 minutes before night, weekly on mon,thu at 10:00, monthly on day 1, quarterly on day 1, on delivery</span></label>
+      <div class="rt-two">
+        <label>Minutes allowed to finish<input type="number" name="due_minutes" value="{{ .DueMinutes }}" min="1" max="86400" required></label>
+        <label>Priority<select name="priority">{{ $p := .Priority }}{{ range $v.Priorities }}<option value="{{ . }}"{{ if eq . $p }} selected{{ end }}>{{ . }}</option>{{ end }}</select></label>
+        <label>Job<input type="text" name="role" value="{{ .Role }}" maxlength="60" required><span class="rd-hint">Matches job titles on your staff list. Write "anyone on shift" for everyone.</span></label>
+        <label>Or one person<select name="staff"><option value="">Nobody in particular</option>{{ $s := .StaffID }}{{ range $v.Staff }}<option value="{{ .Value }}"{{ if eq .Value $s }} selected{{ end }}>{{ .Label }}</option>{{ end }}</select></label>
+        <label>Where<input type="text" name="location" value="{{ .Location }}" maxlength="60"></label>
+      </div>
+      <label>Steps, one per line<textarea name="steps" rows="7" required>{{ .Steps }}</textarea></label>
+      <label class="rd-check"><input type="checkbox" name="approval" value="1"{{ if .Approval }} checked{{ end }}> A manager checks it when it's done</label>
+      {{ if .Required }}<p class="rd-hint">A rule or people's safety asks for this one. You can make it stricter freely. To make it weaker, the owner must tick this.</p>
+      <label class="rd-check"><input type="checkbox" name="sure" value="1"> I'm sure this can be weaker at my store</label>{{ end }}
+      <button class="btn btn-primary" type="submit">Save</button>
+    </form>
+  </section>
+  {{ end }}
+  {{ else }}
+
+  <section class="card">
+    <h1>Routines</h1>
+    <p class="rt-lead">Work that comes back by the clock, the shift or an event. People see what is due in My Day, and you see what was done.</p>
+    <div class="rt-acts"><a class="btn" href="/routines/report">Shift handover and summaries</a><a class="btn" href="/routines/workload">Can your crew do it?</a></div>
+  </section>
+
+  {{ if .NoEmails }}<div class="alert alert-error" role="alert"><b>Nobody will get an email about an emergency.</b> Every owner and admin has task emails off, and emergency emails go out with those. The same goes for a missed night check-in and late critical work. <a href="/notifications">Turn task emails on</a></div>{{ end }}
+  <section class="card rd-sec" id="times">
+    <h2>Your times</h2>
+    <form class="rd-form" method="POST" action="/routines/settings">
+      <label>When does each shift start?<input type="text" name="shifts" value="{{ .Shifts }}" placeholder="06:00, 14:00, 22:00" autocomplete="off"><span class="rd-hint">24-hour times with commas between them. The last shift runs until the first one starts.</span></label>
+      <div class="rt-two">
+        <label>Kitchen opens<input type="text" name="open" value="{{ .Open }}" placeholder="10:00" autocomplete="off"></label>
+        <label>Kitchen closes<input type="text" name="close" value="{{ .Close }}" placeholder="22:00" autocomplete="off"></label>
+      </div>
+      <p class="rd-hint">Leave both empty if you have no kitchen. The same time in both means it never closes.</p>
+      {{ if .Cook }}{{ if .IsOwner }}<label class="rd-check"><input type="checkbox" name="cook" value="1"{{ if .CookConfirmed }} checked{{ end }}> A cook stays until the kitchen is closed and clean</label>
+      <p class="rd-hint">One person works alone at night and the kitchen closes after the night shift starts. The clerk never gets kitchen work, so a cook has to finish it. If nobody does, managers are emailed about what is critical.</p>
+      {{ else }}<p class="rd-hint">The kitchen closes after the night shift starts, and one person works alone at night. {{ if .CookConfirmed }}The owner confirmed that a cook stays until it is closed.{{ else }}The owner has to confirm here that a cook stays until it is closed.{{ end }}</p>{{ end }}{{ end }}
+      <button class="btn btn-primary" type="submit">Save times</button>
+    </form>
+  </section>
+
+  <section class="card rd-sec" id="site">
+    <details class="rd-more"{{ if not .HasSite }} open{{ end }}>
+      <summary><h2 style="margin:0">Your store</h2></summary>
+      <form class="rd-form" method="POST" action="/routines/site">
+        <label>Where is it?<select name="place"><option value="">My state is not listed yet</option>{{ range .Places }}<option value="{{ .Value }}"{{ if .On }} selected{{ end }}>{{ .Label }}</option>{{ end }}</select><span class="rd-hint">Inside or outside city limits matters: alcohol rules differ. If yours is not listed you get the federal rules only, so ask your state and city what else applies.</span></label>
+        <label>Who works at night?<select name="night" required><option value="">Choose one</option>{{ range .Nights }}<option value="{{ .Value }}"{{ if .On }} selected{{ end }}>{{ .Label }}</option>{{ end }}</select><span class="rd-hint">One person alone gets no work outside, in the kitchen or away from the counter at night, and checks in every 2 hours. Kitchen work at night shows only to people whose job title has Kitchen, Cook or Chef in it.</span></label>
+        <fieldset style="border:0;padding:0;margin:0"><legend style="font-weight:600">What does it have?</legend>
+          <div class="rt-two" style="gap:0 12px">{{ range .Features }}<label class="rd-check"><input type="checkbox" name="has" value="{{ .Value }}"{{ if .On }} checked{{ end }}> {{ .Label }}</label>{{ end }}</div></fieldset>
+        <button class="btn btn-primary" type="submit">Save store</button>
+      </form>
+    </details>
+    {{ if and .HasSite .Ask }}<details class="rd-more"><summary>Rules to confirm for your place ({{ len .Ask }})</summary><ul>{{ range .Ask }}<li>{{ . }}</li>{{ end }}</ul></details>{{ end }}
+  </section>
+
+  {{ if .Alone }}
+  <section class="card rd-sec"><h2>Not safe for one person at night ({{ len .Alone }})</h2><p>You said one person works alone at night. These would take them away from the counter, or leave them with an open kitchen.</p>
+    <ul>{{ range .Alone }}<li>{{ . }}</li>{{ end }}</ul><p class="rd-hint">Prepare the set again to move what you have not changed yourself. Change the times of the rest. We can't tell this for routines you imported, so check those yourself.</p></section>
+  {{ end }}
+  {{ if .Gaps }}
+  <section class="card rd-sec"><h2>Check these ({{ len .Gaps }})</h2><p>A rule or people's safety asks for them at a store like yours.</p>
+    <ul>{{ range .Gaps }}<li>{{ . }}</li>{{ end }}</ul><p class="rd-hint">Missing ones come back when you prepare the set again. Change the others yourself.</p></section>
+  {{ end }}
+  {{ if .Drafts }}
+  <section class="card rd-sec" id="review">
+    <h2>Waiting for the owner: {{ .DraftCount }} routines</h2>
+    <p>Nothing here is running. Read them, change what doesn't fit, and remove what you don't need.</p>
+    <p>With everything on, your team will have about <b>{{ .PerDay }} rounds a day</b> between them. <a href="/routines/workload">Check that against your crew</a></p>
+    <p>{{ .RequiredCount }} are required by a rule, a safety standard or to protect people. The rest are recommended.</p>
+    {{ range .Missing }}<p class="rt-confirm">{{ . }} <a href="#times">See your answers above</a></p>{{ end }}
+    {{ with .OpenRoles }}<p class="rt-confirm">Nobody on your staff list has these jobs yet: {{ range $i, $r := . }}{{ if $i }}, {{ end }}{{ $r }}{{ end }}. Until someone does, those rounds go to everyone on shift.</p>{{ end }}
+    <div class="rt-acts">
+      {{ if .IsOwner }}
+      <form method="POST" action="/routines/approve" onsubmit="return confirm('Turn these routines on? Your team starts seeing them today.')"><input type="hidden" name="up_to" value="{{ .UpTo }}"><input type="hidden" name="seen" value="{{ .Seen }}"><button class="btn btn-primary" type="submit"{{ if .Missing }} disabled{{ end }}>Turn them on</button></form>
+      {{ else }}<p class="rd-hint">Only the owner can turn these on.</p>{{ end }}
+      <form method="POST" action="/routines/discard" onsubmit="return confirm('Remove every routine that is waiting?')"><button class="btn" type="submit">Remove all of these</button></form>
+    </div>
+    {{ range .Drafts }}{{ template "routine_group" . }}{{ end }}
+  </section>
+  {{ end }}
+
+  {{ if .Running }}
+  <section class="card rd-sec">
+    <h2>{{ .ActiveCount }} running</h2>
+    {{ if not .Drafts }}<p class="rt-lead">About {{ .PerDay }} rounds a day.</p>{{ end }}
+    {{ range .Running }}{{ template "routine_group" . }}{{ end }}
+  </section>
+  {{ end }}
+
+  <section class="card rd-sec">
+    <h2>{{ if or .Drafts .Running }}Add more{{ else }}Start with a full set{{ end }}</h2>
+    <p class="rt-lead">Adding a set only prepares it. Nothing runs until the owner turns it on, and one you already have is not added twice.</p>
+    {{ range .Packages }}
+    <form class="rt-item" method="POST" action="/routines/stage">
+      <input type="hidden" name="package" value="{{ .Key }}">
+      <b>{{ .Name }}</b><p class="rd-hint">{{ .About }} {{ .Count }} routines.</p>
+      <div class="rt-acts"><button class="btn" type="submit" aria-label="Prepare: {{ .Name }}">Prepare this set</button></div>
+    </form>
+    {{ end }}
+    <details class="rd-more">
+      <summary>Import your own from a spreadsheet</summary>
+      <form class="rd-form" method="POST" action="/routines/import" enctype="multipart/form-data">
+        <label>CSV file<input type="file" name="file" accept=".csv,text/csv" required></label>
+        <p class="rd-hint">Columns: {{ range $i, $c := .Columns }}{{ if $i }}, {{ end }}{{ $c }}{{ end }}. Only title, how_often and steps are needed. Put | between steps.</p>
+        <button class="btn" type="submit">Prepare from file</button>
+      </form>
+    </details>
+  </section>
+  {{ end }}
+  {{ end }}
+</main>
+</body>
+</html>
+{{ end }}
+
+{{ define "routine_group" }}
+<details class="rt-group">
+  <summary><span>{{ .Name }}</span><span class="rd-meta">{{ len .Rows }}</span></summary>
+  {{ range .Rows }}
+  <details class="rt-item" id="routine-{{ .ID }}">
+    <summary><b>{{ .Title }}</b>{{ if eq .Status "paused" }} <span class="rd-tag">Paused</span>{{ end }}{{ if and (eq .Status "draft") .StartsPaused }} <span class="rd-tag">Starts off</span>{{ end }}{{ if eq .Priority "critical" }} <span class="rd-tag bad">Critical</span>{{ end }}
+      <span class="rd-tag{{ if .Required }} need{{ end }}">{{ .Basis }}</span>
+      <span class="rd-meta">{{ .HowOften }} · {{ .Who }}{{ with .Location }} · {{ . }}{{ end }}</span></summary>
+    <ol class="rd-steps">{{ range .Steps }}<li>{{ . }}</li>{{ end }}</ol>
+    {{ with .Proof }}<p class="rd-meta">They record: {{ range $i, $p := . }}{{ if $i }}; {{ end }}{{ $p }}{{ end }}</p>{{ end }}
+    {{ if .Approval }}<p class="rd-meta">A manager checks it when it's done.</p>{{ end }}
+    {{ with .Source }}<p class="rd-meta">Based on: {{ . }}</p>{{ end }}
+    {{ with .Qualified }}<p class="rd-meta">Who may do it: {{ . }}</p>{{ end }}
+    {{ with .Confirm }}<p class="rt-confirm">Check first: {{ . }}</p>{{ end }}
+    {{ with .Next }}<p class="rd-meta">Next: {{ . }}</p>{{ end }}
+    <div class="rt-acts">
+      <a class="btn" href="/routines/{{ .ID }}/edit" aria-label="Edit {{ .Title }}">Edit</a>
+      {{ if .CanStop }}<form method="POST" action="/routines/{{ .ID }}/status"><input type="hidden" name="status" value="paused">{{ if .Required }}<label class="rd-check"><input type="checkbox" name="sure" value="1" required> I'm sure, even though a rule or safety asks for it</label>{{ end }}<button class="btn" type="submit" aria-label="Pause {{ .Title }}">Pause</button></form>{{ end }}
+      {{ if .CanResume }}<form method="POST" action="/routines/{{ .ID }}/status"><input type="hidden" name="status" value="active"><button class="btn" type="submit" aria-label="Turn on {{ .Title }}">Turn on</button></form>{{ end }}
+      <form method="POST" action="/routines/{{ .ID }}/status" onsubmit="return confirm('Remove this routine? Its past rounds are kept.')"><input type="hidden" name="status" value="removed">{{ if .Required }}<label class="rd-check"><input type="checkbox" name="sure" value="1" required> I'm sure, even though a rule or safety asks for it</label>{{ end }}<button class="btn" type="submit" aria-label="Remove {{ .Title }}">Remove</button></form>
+    </div>
+  </details>
+  {{ end }}
+</details>
+{{ end }}

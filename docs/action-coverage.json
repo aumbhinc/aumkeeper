@@ -3644,6 +3644,139 @@
       "tool": "",
       "autonomy": "none",
       "note": "deliver: the influencer records their own delivered work (#1213)."
+    },
+    {
+      "key": "POST /routines/settings",
+      "surface": "form",
+      "route": "POST /routines/settings",
+      "job": "team-operations",
+      "service": "services.RoutineService",
+      "permission": "owner-admin",
+      "status": "blocked:no-typed-tool",
+      "tool": "",
+      "autonomy": "none"
+    },
+    {
+      "key": "POST /routines/stage",
+      "surface": "form",
+      "route": "POST /routines/stage",
+      "job": "team-operations",
+      "service": "services.RoutineService",
+      "permission": "owner-admin",
+      "status": "blocked:no-typed-tool",
+      "tool": "",
+      "autonomy": "none"
+    },
+    {
+      "key": "POST /routines/import",
+      "surface": "form",
+      "route": "POST /routines/import",
+      "job": "team-operations",
+      "service": "services.RoutineService",
+      "permission": "owner-admin",
+      "status": "blocked:no-typed-tool",
+      "tool": "",
+      "autonomy": "none"
+    },
+    {
+      "key": "POST /routines/approve",
+      "surface": "form",
+      "route": "POST /routines/approve",
+      "job": "team-operations",
+      "service": "services.RoutineService",
+      "permission": "owner",
+      "status": "blocked:no-typed-tool",
+      "tool": "",
+      "autonomy": "none"
+    },
+    {
+      "key": "POST /routines/discard",
+      "surface": "form",
+      "route": "POST /routines/discard",
+      "job": "team-operations",
+      "service": "services.RoutineService",
+      "permission": "owner-admin",
+      "status": "blocked:no-typed-tool",
+      "tool": "",
+      "autonomy": "none"
+    },
+    {
+      "key": "POST /routines/{}/edit",
+      "surface": "form",
+      "route": "POST /routines/{id}/edit",
+      "job": "team-operations",
+      "service": "services.RoutineService",
+      "permission": "owner-admin",
+      "status": "blocked:no-typed-tool",
+      "tool": "",
+      "autonomy": "none"
+    },
+    {
+      "key": "POST /routines/{}/status",
+      "surface": "form",
+      "route": "POST /routines/{id}/status",
+      "job": "team-operations",
+      "service": "services.RoutineService",
+      "permission": "owner-admin",
+      "status": "blocked:no-typed-tool",
+      "tool": "",
+      "autonomy": "none"
+    },
+    {
+      "key": "POST /rounds/{}/done",
+      "surface": "form",
+      "route": "POST /rounds/{id}/done",
+      "job": "team-operations",
+      "service": "services.RoutineService",
+      "permission": "member",
+      "status": "blocked:no-typed-tool",
+      "tool": "",
+      "autonomy": "none"
+    },
+    {
+      "key": "POST /rounds/{}/check",
+      "surface": "form",
+      "route": "POST /rounds/{id}/check",
+      "job": "team-operations",
+      "service": "services.RoutineService",
+      "permission": "owner-admin",
+      "status": "blocked:no-typed-tool",
+      "tool": "",
+      "autonomy": "none"
+    },
+    {
+      "key": "POST /rounds/report",
+      "surface": "form",
+      "route": "POST /rounds/report",
+      "job": "team-operations",
+      "service": "services.RoutineService",
+      "permission": "member",
+      "status": "blocked:no-typed-tool",
+      "tool": "",
+      "autonomy": "none"
+    },
+    {
+      "key": "POST /routines/site",
+      "surface": "form",
+      "route": "POST /routines/site",
+      "job": "team-operations",
+      "service": "services.RoutineService",
+      "permission": "owner-admin",
+      "status": "blocked:no-typed-tool",
+      "tool": "",
+      "autonomy": "none"
+    },
+    {
+      "key": "GET /routines/workload",
+      "surface": "form",
+      "route": "GET /routines/workload",
+      "job": "team-operations",
+      "service": "services.RoutineService",
+      "permission": "owner-admin",
+      "status": "blocked:no-typed-tool",
+      "tool": "",
+      "autonomy": "none",
+      "note": "Routines (#1405): compares planned work with a crew the owner types. It changes nothing."
     }
   ]
 }

@@ -246,6 +246,11 @@ type RenderData struct {
 	MyDay MyDayView
 	// Checklists is the daily checklist progress and management page (/checklists).
 	Checklists ChecklistsView
+	// Routines is the routines setup page, and Round one round or a report.
+	Routines RoutinesView
+	Round    RoundView
+	Report   RoutineReportView
+	Workload WorkloadView
 	// Catalog is the view model for the catalog page.
 	Catalog CatalogView
 
@@ -2210,6 +2215,15 @@ type MyDayView struct {
 	Checklists []ChecklistCard
 	// Handoffs are unfinished checklist steps waiting for the next shift.
 	Handoffs []HandoffCard
+	// Rounds are routine rounds due now (#1405); Events is what a person
+	// can report, shown only when the business has routines for it.
+	Rounds      []RoundCard
+	Events      []Option
+	ReportToken string
+	// ReportNew marks the next report as another one than the earlier ones.
+	ReportNew bool
+	// Emergencies are the events reported with one tap.
+	Emergencies []Option
 	// NextTask is the one task to do first: sent-back work, then the
 	// first open task. Nil when nothing is assigned.
 	NextTask *TaskRow

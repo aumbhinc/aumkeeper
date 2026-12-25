@@ -38,6 +38,7 @@ import (
 	"aumkeeper/internal/pickupmail"
 	"aumkeeper/internal/render"
 	"aumkeeper/internal/repository"
+	"aumkeeper/internal/rounds"
 	"aumkeeper/internal/services"
 	"aumkeeper/internal/success"
 
@@ -223,6 +224,16 @@ func main() {
 				Loc:     config.Location(),
 			}
 			emails.run(func() { digests.Run(ctx, 3*time.Minute, time.Hour) })
+
+			// Routines (#1405): every minute, make the rounds that came due
+			// and email managers about late critical ones. Safe on every
+			// machine. ROUTINES_DISABLED=true turns it off.
+			if os.Getenv("ROUTINES_DISABLED") != "true" {
+				go (&rounds.Worker{
+					Repo:   repository.NewRoutineRepository(repository.New(pool)),
+					People: digests.Store, Mail: mail.FromEnv(), BaseURL: os.Getenv("BASE_URL"), Loc: config.Location(),
+				}).Run(ctx, time.Minute)
+			}
 
 			// Trial reminder and follow-up emails (#205), checked hourly.
 			// Every machine runs this; each email still goes out once.
@@ -885,7 +896,13 @@ func buildRoutesWithMailer(renderer *render.Renderer, pool *pgxpool.Pool, mailer
 		mux.Handle("POST /schedule/publish", scheduleHandler)
 		mux.Handle("POST /schedule/copy", scheduleHandler)
 	}
-	myDayHandler := protect(handlers.NewMyDayHandler(renderer, myDayService, taskService, config.Location()).WithChecklists(checklistService).WithSchedule(scheduleService))
+	// Routines: work that comes back by time, shift or event (#1405).
+	var routineService *services.RoutineService
+	if pool != nil {
+		routineService = services.NewRoutineService(repository.NewRoutineRepository(repository.New(pool)), taskService, config.Location())
+	}
+	registerRoutines(mux, protect(handlers.NewRoutinesHandler(renderer, routineService, staffService, config.Location())))
+	myDayHandler := protect(handlers.NewMyDayHandler(renderer, myDayService, taskService, config.Location()).WithChecklists(checklistService).WithSchedule(scheduleService).WithRoutines(routineService))
 	mux.Handle("/myday", myDayHandler)
 	mux.Handle("/myday/", myDayHandler)
 	mux.Handle("/timesheet", protect(handlers.NewTimesheetHandler(renderer, timeClockService, config.Location())))
@@ -1606,6 +1623,21 @@ func stripeClient() services.StripeAPI {
 		return nil
 	}
 	return billing.NewClient(key)
+}
+
+// registerRoutines adds the routine pages (#1405): setup and reports for
+// owners and admins, rounds for whoever is on shift.
+func registerRoutines(mux *http.ServeMux, h http.Handler) {
+	for _, p := range []string{
+		"GET /routines", "GET /routines/report", "GET /routines/workload", "GET /routines/{id}/edit", "POST /routines/site",
+		"POST /routines/settings", "POST /routines/stage", "POST /routines/import",
+		"POST /routines/approve", "POST /routines/discard",
+		"POST /routines/{id}/edit", "POST /routines/{id}/status",
+		"GET /rounds/{id}", "GET /rounds/{id}/photo",
+		"POST /rounds/{id}/done", "POST /rounds/{id}/check", "POST /rounds/report",
+	} {
+		mux.Handle(p, h)
+	}
 }
 
 func newProductImports(pool *pgxpool.Pool) *services.ProductImports {

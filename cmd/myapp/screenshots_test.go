@@ -26,6 +26,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"html/template"
+	"math"
 	"net"
 	"net/http/httptest"
 	"net/url"
@@ -39,6 +40,8 @@ import (
 	"aumkeeper/internal/domain"
 	"aumkeeper/internal/render"
 	"aumkeeper/internal/repository"
+	"aumkeeper/internal/rounds"
+	"aumkeeper/internal/services"
 
 	"github.com/chromedp/cdproto/emulation"
 	"github.com/chromedp/cdproto/network"
@@ -288,6 +291,10 @@ func screenshotScreens(base string, publicRoutes []string) []screen {
 		{Name: "onboarding-details", Group: "onboarding", As: "fresh", Path: "/onboarding?details=1", Heading: "Set up your business"},
 
 		// Owner, with data.
+		{Name: "owner-routines", Group: "owner", As: "owner", Path: "/routines", Heading: "Routines", Note: "A new set waiting for the owner, above the ones running."},
+		{Name: "owner-routine-workload", Group: "owner", As: "owner", Path: "/routines/workload?plan=1&c0=1&k0=1&c1=1&k1=1&c2=1", Heading: "Can your crew"},
+		{Name: "owner-routine-report", Group: "owner", As: "owner", Path: "/routines/report?range=day", Heading: "Daily summary"},
+		{Name: "owner-round", Group: "owner", As: "owner", Path: "/rounds/9001", Heading: "Hourly chicken"},
 		{Name: "owner-dashboard", Group: "owner", As: "owner", Path: "/dashboard", Heading: "Good"},
 		{Name: "owner-products", Group: "owner", As: "owner", Path: "/products", Heading: "products"},
 		{Name: "owner-orders", Group: "owner", As: "owner", Path: "/orders", Heading: "orders"},
@@ -439,6 +446,7 @@ func seedScreenshotData(t *testing.T, ctx context.Context, pool *pgxpool.Pool) m
 		t.Fatal(err)
 	}
 	exec(`INSERT INTO workspace_members (workspace_id, user_id, role) VALUES ($1, $2, 'member')`, ws, member.ID)
+	seedRoutines(t, ctx, pool, owner)
 	signIn("owner", owner.User)
 	signIn("member", member)
 
@@ -452,6 +460,50 @@ func seedScreenshotData(t *testing.T, ctx context.Context, pool *pgxpool.Pool) m
 	}
 	signIn("fresh", fresh)
 	return sessions
+}
+
+// seedRoutines runs a kitchen store for a few hours: one round done with a
+// low reading, some missed, the rest due now, and one new set to review.
+func seedRoutines(t *testing.T, ctx context.Context, pool *pgxpool.Pool, owner domain.Account) {
+	t.Helper()
+	must := func(err error) {
+		t.Helper()
+		if err != nil {
+			t.Fatal(err)
+		}
+	}
+	owner.Role = domain.RoleOwner
+	now := time.Now().Truncate(time.Hour).Add(-3 * time.Hour)
+	clock := func() time.Time { return now }
+	repos := repository.New(pool)
+	repo := repository.NewRoutineRepository(repos)
+	svc := services.NewRoutineService(repo, services.NewTaskService(repository.NewTaskRepository(repos)), nil).WithClock(clock)
+	must(svc.SaveSettings(ctx, owner, "06:00, 14:00, 22:00", "00:00", "00:00", false))
+	must(svc.SaveSite(ctx, owner, "us-la", "night_two", []string{"kitchen", "fryer", "hood", "cold_food", "fuel", "tanks", "tobacco"}))
+	_, err := svc.StagePackage(ctx, owner, "restaurant")
+	must(err)
+	setup, err := svc.Setup(ctx, owner)
+	must(err)
+	_, err = svc.Approve(ctx, owner, math.MaxInt32, setup.DraftPrint)
+	must(err)
+	w := &rounds.Worker{Repo: repo, Loc: time.UTC, Now: clock}
+	for i := range 3 {
+		now = now.Add(time.Hour)
+		_, err = w.RunOnce(ctx)
+		must(err)
+		if i != 1 {
+			continue
+		}
+		var id int
+		must(pool.QueryRow(ctx, `SELECT id FROM routine_rounds WHERE title LIKE 'Hourly chicken%' AND status = 'open'`).Scan(&id))
+		_, err = svc.Finish(ctx, owner, id, services.RoundInput{Values: []string{"158.5"}, Broken: "Left fryer is slow to heat"})
+		must(err)
+	}
+	// A fixed address for the picture of one round.
+	_, err = pool.Exec(ctx, `UPDATE routine_rounds SET id = 9001 WHERE title LIKE 'Hourly chicken%' AND status = 'open'`)
+	must(err)
+	_, err = svc.StagePackage(ctx, owner, "gas-station-24h")
+	must(err)
 }
 
 func randomHex(t *testing.T, n int) string {

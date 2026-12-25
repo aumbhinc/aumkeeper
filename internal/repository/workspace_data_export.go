@@ -95,12 +95,14 @@ var exportOmitted = map[string]string{
 	// Photos and files.
 	"customer_photos":               "photos",
 	"product_images":                "photos",
+	"routine_photos":                "photos",
 	"staff_photos":                  "photos",
 	"storefront_brand_images":       "pictures",
 	"storefront_studio_hero_images": "pictures",
 
 	// AumKeeper's own bookkeeping and each person's own settings.
 	"admin_removal_audit":      "log of AumKeeper staff's removal reviews (#1120)",
+	"routine_reports":          "a marker that stops one report from being sent twice",
 	"cash_drawer_ledger_days":  "a marker of which drawer days are already in the journals",
 	"digest_prefs":             "each person's own email choices",
 	"digest_sends":             "log of AumKeeper's summary emails",
@@ -198,6 +200,12 @@ var exportQueries = []exportQuery{
 		"FROM task_issues i JOIN tasks t ON t.id = i.task_id WHERE t.workspace_id = $1", "i.task_id, i.id", anyone, nil},
 	{"task_comments", []string{"c.id", "c.task_id", "c.author", "c.body", "c.created_at"},
 		"FROM task_comments c JOIN tasks t ON t.id = c.task_id WHERE t.workspace_id = $1", "c.task_id, c.id", anyone, nil},
+	{"routines", []string{"id", "title", "category", "department", "role", "staff_id", "location", "priority", "cadence", "due_minutes", "steps", "proof", "approval", "basis", "source", "status", "approved_at", "created_at"},
+		"FROM routines WHERE workspace_id = $1", "id", anyone, nil},
+	{"routine_rounds", []string{"id", "routine_id", "occurs_at", "due_at", "title", "location", "priority", "report", "status", "readings", "out_of_range", "note", "done_by_staff", "done_by_name", "done_at", "checked_by_name", "checked_at", "check_note", "task_id"},
+		"FROM routine_rounds WHERE workspace_id = $1", "id", anyone, nil},
+	{"routine_settings", []string{"shift_starts", "kitchen_from", "kitchen_to", "cook_until", "jurisdictions", "features", "package"},
+		"FROM routine_settings WHERE workspace_id = $1", "workspace_id", anyone, nil},
 	{"customer_documents", []string{"d.id", "d.customer_id", "d.kind", "d.title", "d.number", "d.issuing_state", "d.expires_on", "d.file_name", "d.source", "d.verified_at", "d.created_at"},
 		"FROM customer_documents d WHERE d.workspace_id = $1", "d.customer_id, d.id", anyone, nil},
 	{"checklists", []string{"id", "name", "position", "archived", "created_at"},
