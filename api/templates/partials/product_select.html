@@ -27,22 +27,29 @@
 .select-row:last-child{margin-bottom:0}
 .select-row strong{margin-right:auto}
 .select-row .btn{min-height:44px}
-.select-row:last-child .btn{flex:1 1 140px}
+.select-row:last-child .btn{flex:1 1 140px;padding:0 8px;white-space:nowrap}
 .select-bar .btn:disabled{opacity:.45;cursor:default}
-body.selecting{padding-bottom:calc(150px + var(--safe-b))}
+body.selecting{padding-bottom:calc(150px + var(--safe-b));--fab-lift:130px !important}
 body.selecting .toolbar{display:none}
-.selecting .item[aria-pressed]{padding-right:44px}
-.selecting .item[aria-pressed]::after{content:"";position:absolute;right:12px;top:12px;width:24px;height:24px;border-radius:50%;border:2px solid var(--text-muted);background:var(--surface);box-sizing:border-box}
+/* Above the tab bar, as a page toolbar is (app_nav.html). */
+@media (max-width:1023px){
+  body:has(.appnav-tabs) .select-bar{bottom:calc(55px + env(safe-area-inset-bottom,0px));padding-bottom:10px}
+  body.selecting:has(.appnav-tabs){--fab-lift:185px !important}
+}
+.selecting .item[aria-pressed]::after{content:"";position:absolute;left:52px;top:6px;width:24px;height:24px;border-radius:50%;border:2px solid var(--text-muted);background:var(--surface);box-sizing:border-box}
 .selecting .item[aria-pressed="true"]::after{content:"✓";border-color:var(--action);background:var(--action);color:var(--on-action);font:700 16px/20px var(--font);text-align:center}
 .selecting .item .chev{visibility:hidden}
+@media (min-width:768px){ .selecting .item[aria-pressed]::after{left:10px;top:10px} }
 </style>
 <script>
+(function () {
+"use strict";
+// Read now: the page's own script takes a message out of the address.
+var params = new URLSearchParams(location.search);
 document.addEventListener("DOMContentLoaded", function () {
-  "use strict";
   var $ = function (id) { return document.getElementById(id); };
   var list = $("list"), q = $("q");
   if (!list || !q) return;
-  var params = new URLSearchParams(location.search);
   var chosen = new Set(), all = false, on = false, found = 0, filters = "", asked = 0;
   $("select-start").hidden = false;
 
@@ -115,10 +122,11 @@ document.addEventListener("DOMContentLoaded", function () {
       var form = $("select-form"), fields = current();
       fields.action = b.dataset.bulk;
       if (all) fields.all = "1"; else fields.ids = Array.from(chosen).join(",");
-      form.textContent = "";
+      // Only our own fields: the form also carries the business it was made for.
+      form.querySelectorAll("[data-chosen]").forEach(function (old) { old.remove(); });
       Object.keys(fields).forEach(function (name) {
         var input = document.createElement("input");
-        input.type = "hidden"; input.name = name; input.value = fields[name];
+        input.type = "hidden"; input.name = name; input.value = fields[name]; input.dataset.chosen = "";
         form.appendChild(input);
       });
       form.submit();
@@ -132,5 +140,6 @@ document.addEventListener("DOMContentLoaded", function () {
     if (b.dataset.cat.toLowerCase() === category) b.click();
   });
 });
+})();
 </script>
 {{ end }}
