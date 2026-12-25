@@ -4,6 +4,7 @@ import (
 	"math/rand/v2"
 	"reflect"
 	"slices"
+	"strings"
 	"testing"
 	"time"
 )
@@ -18,20 +19,23 @@ func TestKeptFactsMeanTheSame(t *testing.T) {
 	}
 	codes := []string{"4000000000022", "4000000000039", "", "77"}
 	names := []string{"Cola", "Mug", "mug", "Lamp", ""}
-	for round := range 200 {
+	for round := range 400 {
 		var rep Report
+		rep.Unsure, rep.BeforeDiscounts, rep.TaxUnclear, rep.NetIncludesTax = r.IntN(2) == 0, r.IntN(2) == 0, r.IntN(2) == 0, r.IntN(4) == 0
+		if r.IntN(2) == 0 {
+			rep.StatedNetCents = cents(int64(r.IntN(9000)))
+		}
 		rep.Kind, rep.From, rep.To = Transactions, nov(2), nov(8)
 		for i := range 1 + r.IntN(60) {
 			l := Line{Row: i + 2, Date: nov(2 + r.IntN(7)), Receipt: "R", Code: codes[r.IntN(4)], Name: names[r.IntN(5)], Category: []string{"", "Drinks"}[r.IntN(2)],
-				QtyMilli: int64(r.IntN(5)-1) * 1000, NetCents: int64(r.IntN(900) - 100), TaxCents: int64(r.IntN(9))}
+				QtyMilli: int64(r.IntN(5)-1) * []int64{1000, 1000, 333, 1}[r.IntN(4)], NetCents: int64(r.IntN(900) - 100), TaxCents: int64(r.IntN(9))}
 			if r.IntN(2) == 0 {
 				l.CostCents = cents(int64(r.IntN(500) - 60))
 			}
 			rep.Lines = append(rep.Lines, l)
 		}
 		snap := Snap(rep)
-		back := rep
-		back.Lines = Lines(snap.Facts)
+		back := snap.Report()
 		want, got := Analyze(Input{Report: rep, Items: items, Expenses: rent}), Analyze(Input{Report: back, Items: items, Expenses: rent})
 		// The order of equal products and the spelling that came first may
 		// differ, the figures may not.
@@ -114,5 +118,65 @@ func TestSnapshotDays(t *testing.T) {
 	}
 	if got := Snap(Report{Lines: []Line{{Name: "a\x00b\xff", NetCents: 1}}}).Facts[0].Name; got != "a b" {
 		t.Errorf("name %q", got)
+	}
+}
+
+// keptAsRead says that a file means the same once it is kept: the figures,
+// the days and what makes them unsure.
+func keptAsRead(t *testing.T, r Report) {
+	t.Helper()
+	snap := Snap(r)
+	back := snap.Report()
+	if snap.First.IsZero() && !r.From.IsZero() {
+		back.From, back.To = r.From, r.To // the owner has to give these
+	}
+	figures := func(rep Report) []any {
+		a := Analyze(Input{Report: rep, Expenses: rent})
+		return []any{a.Rows, a.SalesCents, a.RefundCents, a.CostCents, a.CoverageBP, a.NetCents, a.Held, date(a.From), date(a.To), a.SalesIncludeTax,
+			a.BeforeDiscounts, a.TaxUnclear, a.DifferenceCents, a.Categories, len(a.Products), len(rep.Cautions)}
+	}
+	if want, got := figures(r), figures(back); !reflect.DeepEqual(want, got) {
+		t.Errorf("read %v\nkept %v", want, got)
+	}
+	if said := strings.Join(snap.Cautions, " "); strings.Contains(said, "below") {
+		t.Errorf("a kept report has nothing below: %q", said)
+	}
+}
+
+// Everything the page said about a report tells it from another reading of
+// the same sales, and none of it hides that they are the same sales.
+func TestSnapshotReading(t *testing.T) {
+	rep := Report{Kind: ItemSales, From: nov(2), To: nov(8), Lines: []Line{{Date: nov(3), Name: "Mug", NetCents: 700}}}
+	first := Snap(rep)
+	if !first.First.Equal(nov(2)) || !first.Last.Equal(nov(8)) || len(first.Days()) != 1 {
+		t.Errorf("the heading's days: %+v", first)
+	}
+	for name, change := range map[string]func(*Report){
+		"kind":        func(r *Report) { r.Kind = Transactions },
+		"tax in it":   func(r *Report) { r.NetIncludesTax = true },
+		"tax unclear": func(r *Report) { r.TaxUnclear = true },
+		"discounts":   func(r *Report) { r.BeforeDiscounts = true },
+		"unsure":      func(r *Report) { r.Unsure = true },
+		"last day":    func(r *Report) { r.To = nov(9) },
+		"cautions":    func(r *Report) { r.Cautions = []string{"x"} },
+		"notes":       func(r *Report) { r.Notes = []string{"x"} },
+		"rows left":   func(r *Report) { r.Skipped = []Skipped{{4, whyBroken}} },
+	} {
+		other := rep
+		change(&other)
+		s := Snap(other)
+		if s.Sales != first.Sales || s.Seen == first.Seen {
+			t.Errorf("%s: same sales %v, same page %v", name, s.Sales == first.Sales, s.Seen == first.Seen)
+		}
+		if told := name == "cautions" || name == "notes" || name == "rows left"; (s.Fingerprint == first.Fingerprint) != told {
+			t.Errorf("%s: same reading %v", name, !told)
+		}
+	}
+	// Half of the rows without a day: the days that are known still count.
+	half := func(day int) Snapshot {
+		return Snap(Report{From: nov(day), To: nov(day), Lines: []Line{{Date: nov(day), Name: "Mug", NetCents: 700}, {Name: "Cup", NetCents: 5}}})
+	}
+	if half(2).Sales == half(9).Sales {
+		t.Error("two weeks with the same totals are one report")
 	}
 }

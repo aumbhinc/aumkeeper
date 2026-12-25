@@ -5,7 +5,6 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"fmt"
-	"io"
 	"slices"
 	"strings"
 	"time"
@@ -14,6 +13,13 @@ import (
 
 // MaxPeriodDays is the longest stretch of days one total may stand for.
 const MaxPeriodDays = 366
+
+// Parts of cautions that point at the page where the file was read. A kept
+// report has neither the rows left out nor a file to choose.
+const (
+	seeRowsBelow   = " See the rows left out below."
+	nameSheetBelow = " To read it, give its name below and choose the file again."
+)
 
 // Fact is what a kept report says about one product or category on one day.
 // Rows that differ only by receipt are one fact, and the receipt number is
@@ -37,18 +43,27 @@ type Snapshot struct {
 	// ByDay: every fact has its day. Without it the facts are totals for
 	// First to Last, which can't be split.
 	ByDay bool
-	// First and Last are zero when only the owner can say which days the
-	// report covers; see Cover.
+	// First and Last are the days the page names: those of the rows, or the
+	// longer period in the report's heading. They are zero when only the
+	// owner can say which days the report covers; see Cover.
 	First, Last time.Time
 	IncludesTax bool
-	Rows        int
-	Skipped     int
-	NetCents    int64
-	TaxCents    int64
-	StatedCents *int64
-	Facts       []Fact
-	// Fingerprint is the same for two files with the same sales, whatever
-	// their name, row order, receipts and unused columns.
+	// Unsure, BeforeDiscounts, TaxUnclear and Cautions are the report's own:
+	// what the owner was told may make the figures wrong stays with them.
+	Unsure, BeforeDiscounts, TaxUnclear bool
+	Cautions                            []string
+	Rows                                int
+	Skipped                             int
+	NetCents                            int64
+	TaxCents                            int64
+	StatedCents                         *int64
+	Facts                               []Fact
+	// Sales is the same for two files with the same sales, whatever their
+	// name, row order, receipts and unused columns, and however they were
+	// read.
+	Sales string
+	// Fingerprint is Sales and how they were read: with tax or not, sure or
+	// not, for which days.
 	Fingerprint string
 	// Seen is Fingerprint and everything else the owner was shown of the
 	// file. It tells whether a file is the one they looked at.
@@ -60,6 +75,10 @@ func Snap(rep Report) Snapshot {
 	s := Snapshot{
 		Kind: rep.Kind, IncludesTax: rep.NetIncludesTax, Rows: len(rep.Lines), Skipped: len(rep.Skipped),
 		StatedCents: rep.StatedNetCents,
+		Unsure:      rep.Unsure, BeforeDiscounts: rep.BeforeDiscounts, TaxUnclear: rep.TaxUnclear,
+	}
+	for _, c := range rep.Cautions {
+		s.Cautions = append(s.Cautions, storable(withoutPeople(strings.NewReplacer(seeRowsBelow, "", nameSheetBelow, "").Replace(c))))
 	}
 	undated := 0
 	for _, l := range rep.Lines {
@@ -115,22 +134,32 @@ func Snap(rep Report) Snapshot {
 	switch {
 	case s.ByDay:
 		s.First, s.Last = s.Facts[0].Day, s.Facts[len(s.Facts)-1].Day
+		if !from.IsZero() && !to.IsZero() && !Day(from).After(s.First) && !Day(to).Before(s.Last) {
+			s.First, s.Last = Day(from), Day(to)
+		}
 	case undated == s.Rows && !from.IsZero() && !to.Before(from):
 		s.First, s.Last = Day(from), Day(to)
 	}
 
 	h := sha256.New()
-	fmt.Fprintf(h, "1|%s|%t|%t|%s|%s\n", s.Kind, s.ByDay, s.IncludesTax, date(s.First), date(s.Last))
+	fmt.Fprintf(h, "1|%t\n", s.ByDay)
+	if !s.ByDay {
+		// Totals alone are the same sales only for the same days.
+		fmt.Fprintf(h, "%s|%s\n", date(from), date(to))
+	}
 	for _, f := range s.Facts {
 		fmt.Fprintf(h, "%s|%q|%q|%q|%d|%d|%d|%d\n", date(f.Day), f.Code, f.Name, f.Category, f.QtyMilli, f.NetCents, f.TaxCents, costOr(f.CostCents))
 	}
+	s.Sales = hex.EncodeToString(h.Sum(nil))
+	h.Reset()
+	fmt.Fprintf(h, "%s|%s|%s|%s|%t|%t|%t|%t", s.Sales, s.Kind, date(s.First), date(s.Last), s.IncludesTax, s.Unsure, s.BeforeDiscounts, s.TaxUnclear)
 	s.Fingerprint = hex.EncodeToString(h.Sum(nil))
 	h.Reset()
-	io.WriteString(h, s.Fingerprint)
-	fmt.Fprintf(h, "|%d|%d|%s|%s", s.Rows, s.Skipped, date(rep.From), date(rep.To))
+	fmt.Fprintf(h, "%s|%d|%d|%s|%s", s.Fingerprint, s.Rows, s.Skipped, date(rep.From), date(rep.To))
 	if s.StatedCents != nil {
 		fmt.Fprintf(h, "|%d", *s.StatedCents)
 	}
+	fmt.Fprintf(h, "|%q|%q", rep.Cautions, rep.Notes)
 	s.Seen = hex.EncodeToString(h.Sum(nil))
 	return s
 }
@@ -172,6 +201,12 @@ func (s Snapshot) Days() []time.Time {
 // HasProducts says whether the report names what was sold, not only totals.
 func (s Snapshot) HasProducts() bool {
 	return slices.ContainsFunc(s.Facts, func(f Fact) bool { return f.Code != "" || f.Name != "" })
+}
+
+// Report gives a kept report back to Analyze, with what makes it unsure.
+func (s Snapshot) Report() Report {
+	return Report{Kind: s.Kind, From: s.First, To: s.Last, Lines: Lines(s.Facts), NetIncludesTax: s.IncludesTax, StatedNetCents: s.StatedCents,
+		Cautions: s.Cautions, Unsure: s.Unsure, BeforeDiscounts: s.BeforeDiscounts, TaxUnclear: s.TaxUnclear}
 }
 
 // Lines gives kept facts back to Analyze.
