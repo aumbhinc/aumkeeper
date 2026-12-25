@@ -73,11 +73,11 @@ func (s *TaskService) spawnRepeat(ctx context.Context, workspaceID, id int) {
 	// The business's today, not the server's: in the evening west of UTC the
 	// server is already on tomorrow.
 	today := config.BusinessDate(s.now(), config.BusinessLocation(ctx, config.Location()))
-	due, ok := domain.NextTaskDue(t.DueDate, t.Repeat, today)
+	due, day, ok := domain.NextTaskDue(t.DueDate, t.Repeat, t.RepeatDay, today)
 	if !ok {
 		return
 	}
-	if _, err := s.repo.SpawnNext(ctx, workspaceID, id, due); err != nil {
+	if _, err := s.repo.SpawnNext(ctx, workspaceID, id, due, day); err != nil {
 		log.Printf("❌ repeating task %d: %v", id, err)
 	}
 }
