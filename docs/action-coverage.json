@@ -683,6 +683,30 @@
       "note": "Saves the picture just taken in the walk through products without one (#1670)."
     },
     {
+      "key": "POST /products/bulk/apply",
+      "surface": "form",
+      "route": "/products/",
+      "job": "purchasing",
+      "service": "services.ProductService",
+      "permission": "owner-admin",
+      "status": "blocked:no-typed-tool",
+      "tool": "",
+      "autonomy": "none",
+      "note": "Puts the checked products in a category or takes them offline; never puts any online (#1699)."
+    },
+    {
+      "key": "POST /products/bulk/check",
+      "surface": "form",
+      "route": "/products/",
+      "job": "purchasing",
+      "service": "services.ProductService",
+      "permission": "owner-admin",
+      "status": "exception:read-only",
+      "tool": "",
+      "autonomy": "none",
+      "note": "Shows what a change to many products would do; nothing is saved (#1699)."
+    },
+    {
       "key": "POST /products/photos/match",
       "surface": "script",
       "route": "/products/",
