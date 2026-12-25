@@ -1212,6 +1212,8 @@ func buildRoutesWithMailer(renderer *render.Renderer, pool *pgxpool.Pool, mailer
 		mux.Handle("POST /targets/{id}/revise", targetsHandler)
 	}
 	mux.Handle("/executive", protect(execHandler))
+	// Every product sold in a date range, with its profit (#1653).
+	mux.Handle("GET /executive/products", protect(http.HandlerFunc(execHandler.Products)))
 	if accountantExport {
 		mux.Handle("GET /executive/export.csv", protect(handlers.NewAccountantExportHandler(pool)))
 	}

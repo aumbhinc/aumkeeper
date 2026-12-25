@@ -653,6 +653,30 @@
       "note": "Route family; page actions are listed separately."
     },
     {
+      "key": "POST /products/photos/match",
+      "surface": "script",
+      "route": "/products/",
+      "job": "purchasing",
+      "service": "services.ProductService",
+      "permission": "member",
+      "status": "exception:read-only",
+      "tool": "",
+      "autonomy": "none",
+      "note": "Says which product each picture file name stands for; nothing is saved (#1652)."
+    },
+    {
+      "key": "POST /products/photos/{}",
+      "surface": "script",
+      "route": "/products/",
+      "job": "purchasing",
+      "service": "services.ProductService",
+      "permission": "member",
+      "status": "blocked:no-typed-tool",
+      "tool": "",
+      "autonomy": "none",
+      "note": "Saves one of the owner's own pictures after they confirm it on the check page (#1652)."
+    },
+    {
       "key": "POST /products/import",
       "surface": "form",
       "route": "/products/import",
@@ -872,6 +896,18 @@
       "note": "The owner reviews the cash history before the first drawer day and confirms clearing it to opening balance equity, once (#831)."
     },
     {
+      "key": "GET /executive/products",
+      "surface": "route",
+      "route": "GET /executive/products",
+      "job": "daily-reconciliation",
+      "service": "services.ReportService",
+      "permission": "owner-admin",
+      "status": "exception:read-only",
+      "tool": "",
+      "autonomy": "none",
+      "note": "Products report and its CSV download (#1653)."
+    },
+    {
       "key": "ANY /executive",
       "surface": "route",
       "route": "/executive",
@@ -888,6 +924,7 @@
       "surface": "form",
       "paths": [
         "/executive",
+        "/executive/products",
         "/ledger"
       ],
       "route": "/executive",

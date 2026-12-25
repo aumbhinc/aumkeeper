@@ -373,6 +373,7 @@ var invoiceErrors = map[string]string{
 	"not_open":         "Only unpaid invoices can get a payment reminder.",
 	"void_email":       "Void invoices can't be emailed.",
 	"mail_off":         "Email isn't set up on this server yet, so invoices can't be emailed. Download the PDF instead.",
+	"mail_repeat":      "That email was just sent, or is being sent now, so it wasn't sent twice. To send it again, wait a minute.",
 	"mail_limit":       "Too many invoice emails in the last hour. Please try again later.",
 	"mail_note":        "Keep the note under 1,000 characters.",
 	"mail_failed":      "The email could not be sent. Please try again in a moment.",
@@ -524,6 +525,8 @@ func (h *InvoicesHandler) email(w http.ResponseWriter, r *http.Request) {
 		back("error=void_email")
 	case errors.Is(err, invoicemail.ErrMailOff):
 		back("error=mail_off")
+	case errors.Is(err, invoicemail.ErrJustSent):
+		back("error=mail_repeat")
 	case errors.Is(err, invoicemail.ErrRateLimit):
 		back("error=mail_limit")
 	case errors.Is(err, invoicemail.ErrMessageTooLong):
