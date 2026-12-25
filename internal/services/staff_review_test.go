@@ -226,3 +226,42 @@ func TestStaffReviewKeepsWorkNobodyIsDoing(t *testing.T) {
 		t.Errorf("last week's review: %+v, want only the task due then", rv.Exceptions)
 	}
 }
+
+// While a shift is running the owner can still call someone, so the review
+// says who isn't there, not only who never came once the day is over.
+func TestStaffReviewShiftsRunningNow(t *testing.T) {
+	start, loc := reviewWeek(t)
+	shift := func(id, staff int, name string, day, from, to int, published bool) domain.Shift {
+		return domain.Shift{ID: id, StaffID: staff, StaffName: name, Start: at(loc, day, from), End: at(loc, day, to), Published: published}
+	}
+	in := StaffReviewInput{
+		Start: start, Loc: loc,
+		Staff: []StaffPay{{ID: 1, Name: "Ana", Active: true}, {ID: 2, Name: "Ben", Active: true}, {ID: 3, Name: "Cy", Active: true}, {ID: 4, Name: "Dee"}},
+		Shifts: []domain.Shift{
+			shift(1, 1, "Ana", 10, 9, 17, true),
+			shift(2, 2, "Ben", 10, 9, 17, true),
+			shift(3, 3, "Cy", 10, 13, 21, false),
+			shift(4, 4, "Dee", 12, 9, 17, true),
+			shift(5, 1, "Ana", 11, 9, 17, false), // tomorrow's draft can wait
+		},
+		Entries: []domain.TimeEntry{{ID: 9, StaffID: 2, StaffName: "Ben", ClockIn: at(loc, 10, 8)}},
+	}
+	fix := func(now time.Time) string {
+		in.Now = now
+		var out []string
+		for _, e := range BuildStaffReview(in).Exceptions {
+			out = append(out, e.Kind+" "+e.Who+" "+e.Link)
+		}
+		return strings.Join(out, "\n")
+	}
+	later := "\nshift-hidden Cy /schedule?week=2026-12-07\nshift-nobody Dee /schedule/shifts/4/edit"
+	if got := fix(at(loc, 10, 9).Add(14 * time.Minute)); got != later[1:] {
+		t.Errorf("14 minutes in:\n%s", got)
+	}
+	if got := fix(at(loc, 10, 9).Add(15 * time.Minute)); got != "not-in-yet Ana /timeclock?staff=1"+later {
+		t.Errorf("15 minutes in:\n%s", got)
+	}
+	if got := fix(at(loc, 10, 17)); !strings.HasPrefix(got, "no-clock-in Ana /timesheet/shifts/new") {
+		t.Errorf("once the shift is over:\n%s", got)
+	}
+}

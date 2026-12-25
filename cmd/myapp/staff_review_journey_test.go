@@ -86,3 +86,21 @@ func TestStaffReviewNewChecklistWasNotMissed(t *testing.T) {
 		t.Errorf("an old checklist nobody ticked shows as missed on %d days, want 7", n)
 	}
 }
+
+// From the dashboard an owner reaches one list that says who isn't at work.
+func TestDashboardLeadsToWhoIsLate(t *testing.T) {
+	owner, pool, _ := reviewOwner(t, "e2e_review_late")
+	owner.expect(http.MethodPost, "/addstaff", url.Values{"firstName": {"Ana"}}, "/staffs", "msg", "added")
+	if _, err := pool.Exec(context.Background(), `INSERT INTO shifts (workspace_id, staff_id, starts_at, ends_at, published_at)
+		SELECT workspace_id, id, NOW() - interval '1 hour', NOW() + interval '4 hours', NOW() FROM staff`); err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(owner.page("/dashboard"), `href="/staff/review#fix"`) {
+		t.Error("the dashboard doesn't lead to what needs fixing")
+	}
+	week := time.Now().Add(-time.Hour).In(config.Location()).Format(time.DateOnly)
+	page := owner.page("/staff/review?week=" + week)
+	if !strings.Contains(page, "hasn&#39;t clocked in yet") || !strings.Contains(page, `href="/timeclock?staff=1"`) {
+		t.Error("the review doesn't say Ana is an hour late")
+	}
+}

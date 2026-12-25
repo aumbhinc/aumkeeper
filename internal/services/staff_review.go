@@ -19,6 +19,9 @@ import (
 const (
 	ExceptionStillClockedIn = "still-clocked-in"
 	ExceptionNoClockIn      = "no-clock-in"
+	ExceptionNotInYet       = "not-in-yet"   // the shift is running
+	ExceptionShiftHidden    = "shift-hidden" // today's, never published
+	ExceptionShiftNobody    = "shift-nobody" // the person has left
 	ExceptionShiftProblem   = "shift-problem"
 	ExceptionChecklist      = "checklist"
 	ExceptionTaskLate       = "task-late"
@@ -29,6 +32,10 @@ const (
 // noShowGrace is how far a punch may start before a scheduled shift and
 // still count as working it.
 const noShowGrace = 2 * time.Hour
+
+// lateGrace is how long after a shift starts someone who hasn't clocked in
+// counts as late.
+const lateGrace = 15 * time.Minute
 
 // StaffReviewInput is everything the review reads.
 type StaffReviewInput struct {
@@ -201,10 +208,32 @@ func BuildStaffReview(in StaffReviewInput) StaffReview {
 		}
 	}
 
-	// A finished, published shift with no punch near it is a missed
-	// clock-in or a no-show; either way the manager should ask.
+	// A published shift with no punch near it is a missed clock-in or a
+	// no-show; either way the manager should ask, and while the shift is
+	// running they can still do something about it. So can they about
+	// today's shift its person was never shown, or one whose person left.
 	for _, sh := range in.Shifts {
-		if !sh.Published || sh.End.After(in.Now) {
+		running := sh.End.After(in.Now)
+		hours := when(sh.Start) + " – " + sh.End.In(loc).Format("3:04 PM")
+		if p, known := pay[sh.StaffID]; known && !p.Active && running {
+			addExc(ReviewException{
+				Kind: ExceptionShiftNobody, StaffID: sh.StaffID, Who: p.Name, When: sh.Start,
+				What: "Scheduled " + hours + " but no longer active. Give the shift to someone else.",
+				Link: fmt.Sprintf("/schedule/shifts/%d/edit", sh.ID),
+			})
+			continue
+		}
+		if !sh.Published {
+			if running && !config.BusinessDate(sh.Start, loc).After(today) {
+				addExc(ReviewException{
+					Kind: ExceptionShiftHidden, StaffID: sh.StaffID, Who: sh.StaffName, When: sh.Start,
+					What: "Scheduled " + hours + ", but the shift isn't published, so they can't see it.",
+					Link: "/schedule?week=" + week,
+				})
+			}
+			continue
+		}
+		if running && in.Now.Before(sh.Start.Add(lateGrace)) {
 			continue
 		}
 		worked := false
@@ -218,10 +247,16 @@ func BuildStaffReview(in StaffReviewInput) StaffReview {
 				break
 			}
 		}
-		if !worked {
+		if !worked && running {
+			addExc(ReviewException{
+				Kind: ExceptionNotInYet, StaffID: sh.StaffID, Who: rows[sh.StaffID].Name, When: sh.Start,
+				What: "Scheduled " + hours + " and hasn't clocked in yet.",
+				Link: fmt.Sprintf("/timeclock?staff=%d", sh.StaffID),
+			})
+		} else if !worked {
 			addExc(ReviewException{
 				Kind: ExceptionNoClockIn, StaffID: sh.StaffID, Who: rows[sh.StaffID].Name,
-				What: "Scheduled " + when(sh.Start) + " – " + sh.End.In(loc).Format("3:04 PM") + " but never clocked in. Add the shift if they worked it.",
+				What: "Scheduled " + hours + " but never clocked in. Add the shift if they worked it.",
 				When: sh.Start, Link: "/timesheet/shifts/new?week=" + week,
 			})
 		}
