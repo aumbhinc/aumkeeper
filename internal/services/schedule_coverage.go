@@ -4,6 +4,8 @@ import (
 	"context"
 	"errors"
 	"sort"
+	"strconv"
+	"strings"
 	"time"
 
 	"aumkeeper/internal/domain"
@@ -19,6 +21,9 @@ const (
 	// WarnEmptyDay: nobody is scheduled that day. Fine if the business is
 	// closed, so the manager may acknowledge it.
 	WarnEmptyDay = "empty-day"
+	// WarnOvertime: someone is scheduled for more than OvertimeThreshold
+	// hours in the week (#1738). The owner's call, so it is acknowledged.
+	WarnOvertime = "overtime"
 )
 
 // ScheduleWarning is a staffing problem in a week. Blocking warnings must
@@ -69,9 +74,9 @@ func (s *ScheduleService) CoverageWarnings(ctx context.Context, workspaceID int,
 
 func coverageWarnings(shifts []domain.Shift, staff []StaffPay, start time.Time, loc *time.Location) []ScheduleWarning {
 	var out []ScheduleWarning
-	active := map[int]bool{}
+	active, hourly := map[int]bool{}, map[int]bool{}
 	for _, p := range staff {
-		active[p.ID] = p.Active
+		active[p.ID], hourly[p.ID] = p.Active, p.Hourly
 	}
 	inWeek := func(sh domain.Shift) bool { return !sh.Start.Before(start) }
 
@@ -128,6 +133,30 @@ func coverageWarnings(shifts []domain.Shift, staff []StaffPay, start time.Time, 
 		}
 	}
 
+	// People scheduled past the weekly overtime line. The week's hours are
+	// those of the shifts that start in it, as on the week view.
+	for _, id := range ids {
+		if !active[id] {
+			continue // already told to give these shifts to someone else
+		}
+		var total time.Duration
+		var name string
+		for _, sh := range byStaff[id] {
+			if inWeek(sh) {
+				total, name = total+sh.End.Sub(sh.Start), sh.StaffName
+			}
+		}
+		if total <= OvertimeThreshold {
+			continue
+		}
+		msg := name + " is scheduled " + hoursNumber(total) + " hours this week, " + hoursNumber(total-OvertimeThreshold) +
+			" over " + hoursNumber(OvertimeThreshold) + "."
+		if hourly[id] {
+			msg += " Overtime pay may apply."
+		}
+		out = append(out, ScheduleWarning{Key: WarnOvertime + ":" + itoa(id), Kind: WarnOvertime, Message: msg})
+	}
+
 	// Days with nobody on, once the week has any shifts at all.
 	var covered [7]bool
 	scheduled := false
@@ -154,6 +183,15 @@ func coverageWarnings(shifts []domain.Shift, staff []StaffPay, start time.Time, 
 		}
 	}
 	return out
+}
+
+// hoursNumber is a length of time in hours: "40", "57.75", "0.5".
+func hoursNumber(d time.Duration) string {
+	h := strconv.FormatFloat(d.Hours(), 'f', 2, 64)
+	if strings.Contains(h, ".") {
+		h = strings.TrimRight(strings.TrimRight(h, "0"), ".")
+	}
+	return h
 }
 
 // dateOnly is t's calendar date at midnight UTC, so day differences

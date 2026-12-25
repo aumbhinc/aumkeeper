@@ -148,6 +148,41 @@ dialog.sc-sheet[open]{animation:sc-up .22s ease-out}
 .cell-add{display:flex;align-items:center;justify-content:center;min-height:32px;border-radius:10px;color:var(--muted);text-decoration:none;font-size:20px;opacity:0}
 .sc-grid td:hover .cell-add,.cell-add:focus-visible{opacity:1;background:var(--tint-soft)}
 .sc-empty{text-align:center;padding:28px 16px;color:var(--muted)}
+
+/* Repeat a day or a shift on other days (#1738). */
+.sc-day-head .rpt{margin-left:auto;display:inline-flex;align-items:center;min-height:44px;padding:0 14px;border-radius:12px;border:1px solid var(--line);background:var(--card);color:var(--tint);font-size:14px;font-weight:650;text-decoration:none}
+.sc-day-head .rpt + .add{margin-left:0}
+.th-rpt{display:inline-flex;align-items:center;min-height:36px;margin-top:4px;padding:0 12px;border-radius:999px;border:1px solid var(--line);background:var(--card);color:var(--tint);font-size:13px;font-weight:650;text-decoration:none}
+.th-rpt:hover,.sc-day-head .rpt:active{background:var(--tint-soft)}
+.sc-rep{display:flex;align-items:center;justify-content:center;min-height:48px;margin-top:8px;border-radius:14px;border:1px solid var(--line);color:var(--tint);font-size:16px;font-weight:600;text-decoration:none}
+.sc-undo{display:inline;margin:0}
+.sc-undo button{min-height:44px;margin-left:8px;padding:0 16px;border-radius:10px;border:1.5px solid currentColor;background:none;color:inherit;font:inherit;font-weight:700;cursor:pointer}
+.sc-start{display:flex;flex-wrap:wrap;align-items:center;gap:10px 14px;margin:0 0 16px;padding:14px 16px}
+.sc-start p{margin:0 auto 0 0;color:var(--muted)}
+.sc-start form{margin:0}
+.sc-start button{min-height:44px;padding:0 18px;border:0;border-radius:12px;background:var(--action);color:var(--on-action);font:inherit;font-size:15px;font-weight:700;cursor:pointer}
+a.sc-x{display:inline-flex;align-items:center;justify-content:center;text-decoration:none;line-height:1}
+.rp-src{list-style:none;margin:0 0 4px;padding:0;font-size:15px;color:var(--text)}
+.rp-src li{padding:3px 0}
+.rp-total{margin:0;font-size:14px;color:var(--muted)}
+.rp-days{border:0;padding:0;margin:14px 0 0;min-width:0}
+.rp-days legend{padding:0;font-size:14px;font-weight:600;color:var(--text)}
+.sc-form .rp-day{display:flex;align-items:center;gap:12px;min-height:52px;margin:6px 0;padding:6px 12px;border:1px solid var(--line);border-radius:12px;font-weight:400;cursor:pointer}
+.sc-form .rp-day input{width:22px;height:22px;min-height:0;flex:none;margin:0}
+.rp-day span{display:flex;flex-direction:column;min-width:0}
+.rp-day b{font-size:16px;font-weight:650}
+.rp-day small{font-size:13px;color:var(--muted)}
+.rp-day.off{opacity:.6;cursor:default}
+.sc-form .rp-day:has(input:checked){border-color:var(--tint);background:var(--tint-soft)}
+#rp-others input{margin-bottom:8px}
+/* The total and the button stay in reach while the days scroll. */
+.rp-foot{position:sticky;bottom:0;margin:12px -18px calc(-18px - env(safe-area-inset-bottom));padding:10px 18px calc(18px + env(safe-area-inset-bottom));background:var(--card);border-top:1px solid var(--line)}
+.rp-foot .hint{margin-top:0}
+.rp-foot .err{margin:0 0 6px;font-size:14px}
+.rp-foot .sc-save{margin-top:10px}
+/* A long warning gets the full width on a phone, with its tick-box label under it. */
+@media(max-width:480px){.sc-cov label{display:grid;grid-template-columns:auto minmax(0,1fr);column-gap:10px}.sc-cov label span{grid-column:2}}
+.rp-more{min-height:44px;padding:0 14px;border-radius:12px;border:1px solid var(--line);background:var(--card);color:var(--tint);font:inherit;font-size:14px;font-weight:650;cursor:pointer}
 @media(min-width:900px) and (max-width:1023px){
   .sc-fab,.sc-pub ~ .sc-fab{bottom:72px}
   .sc-pub{bottom:144px}
@@ -187,7 +222,7 @@ dialog.sc-sheet[open]{animation:sc-up .22s ease-out}
     </nav>
   </header>
 
-  {{ with .Notice }}<div class="alert alert-notice" role="status">{{ . }}</div>{{ end }}
+  {{ with .Notice }}<div class="alert alert-notice" role="status">{{ . }}{{ if $v.UndoRepeat }}<form method="POST" action="/schedule/repeat/{{ $v.UndoRepeat }}/undo" class="sc-undo"><input type="hidden" name="week" value="{{ $v.Week }}"><button type="submit">Undo</button></form>{{ end }}</div>{{ end }}
   {{ with .Error }}<div class="alert alert-error" role="alert">{{ . }}</div>{{ end }}
 
   <p class="sc-sum">
@@ -227,6 +262,12 @@ dialog.sc-sheet[open]{animation:sc-up .22s ease-out}
     <a class="sc-save" style="display:inline-flex;align-items:center;justify-content:center;width:auto;padding:0 22px;text-decoration:none" href="/addstaff">Add staff</a>
   </div>
   {{ else }}
+  {{ if and .CanEdit (not .Shifts) }}
+  <div class="card sc-start">
+    <p>Nothing is planned for this week yet.</p>
+    <form method="POST" action="/schedule/copy"><input type="hidden" name="week" value="{{ .Week }}"><button type="submit">Copy last week</button></form>
+  </div>
+  {{ end }}
   <ul class="sc-days">
     {{ range .DayList }}{{ $d := .Head }}
     <li class="sc-day" id="day-{{ $d.Date }}">
@@ -234,6 +275,7 @@ dialog.sc-sheet[open]{animation:sc-up .22s ease-out}
         <h2>{{ $d.Long }}</h2>
         {{ if $d.IsToday }}<span class="pill">Today</span>{{ end }}
         {{ with $d.Hours }}<span class="hrs">{{ . }}</span>{{ end }}
+        {{ if and $v.CanEdit .Shifts }}<a class="rpt" href="/schedule?week={{ $v.Week }}&repeat={{ $d.Date }}" aria-label="Repeat {{ $d.Long }} on other days">Repeat</a>{{ end }}
         {{ if $v.CanEdit }}<a class="add" href="/schedule?week={{ $v.Week }}&date={{ $d.Date }}" data-add="{{ $d.Date }}" aria-label="Add a shift on {{ $d.Long }}">+</a>{{ end }}
       </div>
       {{ range .Shifts }}
@@ -254,7 +296,7 @@ dialog.sc-sheet[open]{animation:sc-up .22s ease-out}
       <thead>
         <tr>
           <th class="who" scope="col">Team</th>
-          {{ range .Days }}<th scope="col"{{ if .IsToday }} class="today"{{ end }}>{{ .Name }}<span class="num">{{ .Num }}</span><span class="dh">{{ .Hours }}</span></th>{{ end }}
+          {{ range .Days }}<th scope="col"{{ if .IsToday }} class="today"{{ end }}>{{ .Name }}<span class="num">{{ .Num }}</span><span class="dh">{{ .Hours }}</span>{{ if and $v.CanEdit .Hours }}<a class="th-rpt" href="/schedule?week={{ $v.Week }}&repeat={{ .Date }}" aria-label="Repeat {{ .Long }} on other days">Repeat</a>{{ end }}</th>{{ end }}
         </tr>
       </thead>
       <tbody>
@@ -336,6 +378,7 @@ dialog.sc-sheet[open]{animation:sc-up .22s ease-out}
         <button class="sc-save" type="submit">{{ if .Form.EditID }}Save shift{{ else }}Add shift{{ end }}</button>
       </form>
       {{ if .Form.EditID }}
+      <a class="sc-rep" href="/schedule?week={{ .Week }}&repeat_shift={{ .Form.EditID }}">Repeat this shift on other days</a>
       <form method="POST" action="/schedule/shifts/{{ .Form.EditID }}/delete" onsubmit="return confirm('Delete this shift?')">
         <input type="hidden" name="week" value="{{ .Week }}">
         <button class="sc-del" type="submit">Delete shift</button>
@@ -343,6 +386,46 @@ dialog.sc-sheet[open]{animation:sc-up .22s ease-out}
       {{ end }}
     </div>
   </dialog>
+
+  {{ with .Repeat }}
+  <dialog class="sc-sheet" id="repeat-sheet" aria-labelledby="repeat-title" open>
+    <div class="sc-sheet-in">
+      <div class="sc-grab" aria-hidden="true"></div>
+      <div class="sc-sheet-head">
+        <h2 id="repeat-title">{{ .Title }}</h2>
+        <a class="sc-x" href="/schedule?week={{ $v.Week }}" aria-label="Close">&times;</a>
+      </div>
+      <ul class="rp-src">
+        {{ range .Shifts }}<li><b>{{ .StaffName }}</b> {{ .Time }}{{ with .Position }} · {{ . }}{{ end }}</li>{{ end }}
+      </ul>
+      <p class="rp-total">{{ .Summary }}</p>
+      <form method="POST" action="/schedule/repeat" class="sc-form" id="repeat-form">
+        <input type="hidden" name="week" value="{{ $v.Week }}">
+        {{ if .ShiftID }}<input type="hidden" name="shift" value="{{ .ShiftID }}">{{ else }}<input type="hidden" name="day" value="{{ .Day }}">{{ end }}
+        <fieldset class="rp-days">
+          <legend>Repeat on</legend>
+          <div class="sc-chips">
+            <button type="button" data-pick="week">Whole week</button>
+            <button type="button" data-pick="weekdays">Weekdays</button>
+            <button type="button" data-pick="weekend">Weekend</button>
+            <button type="button" data-pick="none">Clear</button>
+          </div>
+          {{ range .Days }}
+          <label class="rp-day{{ if not .Adds }} off{{ end }}"><input type="checkbox" name="to" value="{{ .Date }}" data-adds="{{ .Adds }}" data-hours="{{ .Hours }}"{{ if .Weekend }} data-weekend{{ end }}{{ if not .Adds }} disabled{{ end }}><span><b>{{ .Long }}</b><small>{{ .Note }}</small></span></label>
+          {{ end }}
+        </fieldset>
+        <label for="rp-other">Another date (optional)</label>
+        <div id="rp-others"><input id="rp-other" name="to" type="date"></div>
+        <button type="button" class="rp-more" id="rp-more">Add another date</button>
+        <div class="rp-foot">
+          {{ with .Error }}<div class="err" role="alert">{{ . }}</div>{{ end }}
+          <p class="hint" id="rp-sum" role="status">Copies are added as drafts. Shifts already on the schedule are not changed, and your team sees nothing until you publish.</p>
+          <button class="sc-save" type="submit" id="rp-go">Repeat</button>
+        </div>
+      </form>
+    </div>
+  </dialog>
+  {{ end }}
   {{ end }}
 {{ end }}
 </main>
@@ -367,6 +450,52 @@ dialog.sc-sheet[open]{animation:sc-up .22s ease-out}
       });
     }, { rootMargin: "-160px 0px -60% 0px" });
     document.querySelectorAll(".sc-day").forEach(function (d) { io.observe(d); });
+  }
+
+  // Repeat on other days (#1738): quick picks and a running total.
+  var rp = document.getElementById("repeat-sheet");
+  if (rp) {
+    var rf = document.getElementById("repeat-form"), go = document.getElementById("rp-go"), sum = document.getElementById("rp-sum");
+    var boxes = rf.querySelectorAll('input[type="checkbox"][name="to"]'), base = sum.textContent;
+    var plural = function (n, word) { return n + " " + word + (n === 1 ? "" : "s"); };
+    var tally = function () {
+      var days = 0, adds = 0, hours = 0, dates = 0;
+      boxes.forEach(function (b) { if (b.checked) { days++; adds += +b.dataset.adds; hours += +b.dataset.hours; } });
+      rf.querySelectorAll('input[type="date"]').forEach(function (d) { if (d.value) dates++; });
+      go.textContent = days + dates ? "Repeat on " + plural(days + dates, "day") : "Repeat";
+      if (!days) { sum.textContent = base; return; }
+      sum.textContent = "Adds " + plural(adds, "draft shift") + " (" + plural(Math.round(hours * 100) / 100, "hour") + ") on " + plural(days, "day") +
+        (dates ? ", plus " + (dates === 1 ? "the other date" : "the other dates") : "") +
+        ". Shifts already on the schedule are not changed, and your team sees nothing until you publish.";
+    };
+    rf.addEventListener("change", tally);
+    rf.addEventListener("click", function (e) {
+      var pick = e.target.closest("[data-pick]");
+      if (pick) {
+        boxes.forEach(function (b) {
+          var weekend = b.hasAttribute("data-weekend"), p = pick.dataset.pick;
+          b.checked = !b.disabled && (p === "week" || (p === "weekdays" && !weekend) || (p === "weekend" && weekend));
+        });
+        tally();
+      }
+      if (e.target.id === "rp-more") {
+        var d = document.createElement("input");
+        d.type = "date"; d.name = "to"; d.setAttribute("aria-label", "Another date");
+        document.getElementById("rp-others").appendChild(d);
+        d.focus();
+      }
+    });
+    // One tap is one repeat: a second tap while it is saving does nothing.
+    rf.addEventListener("submit", function () { go.disabled = true; });
+    if (typeof rp.showModal === "function") {
+      // The server sends it open, so it works without scripts. Taking the
+      // attribute off (not close(), which would announce a close) lets it
+      // open again as a proper modal.
+      rp.removeAttribute("open"); rp.showModal();
+      rp.addEventListener("click", function (e) { if (e.target === rp) rp.close(); });
+      rp.addEventListener("close", function () { location.href = "/schedule?week={{ with .Schedule }}{{ .Week }}{{ end }}"; });
+    }
+    tally();
   }
 
   var sheet = document.getElementById("shift-sheet");

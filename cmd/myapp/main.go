@@ -934,6 +934,8 @@ func buildRoutesWithMailer(renderer *render.Renderer, pool *pgxpool.Pool, mailer
 		mux.Handle("POST /schedule/shifts/{id}/delete", scheduleHandler)
 		mux.Handle("POST /schedule/publish", scheduleHandler)
 		mux.Handle("POST /schedule/copy", scheduleHandler)
+		mux.Handle("POST /schedule/repeat", scheduleHandler)
+		mux.Handle("POST /schedule/repeat/{batch}/undo", scheduleHandler)
 	}
 	// Routines: work that comes back by time, shift or event (#1405).
 	var routineService *services.RoutineService

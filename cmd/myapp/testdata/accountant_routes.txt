@@ -200,6 +200,8 @@ closed  POST /review-business/prices
 closed  GET /schedule
 closed  POST /schedule/copy
 closed  POST /schedule/publish
+closed  POST /schedule/repeat
+closed  POST /schedule/repeat/{batch}/undo
 closed  POST /schedule/shifts
 closed  POST /schedule/shifts/{id}/delete
 closed  GET /schedule/shifts/{id}/edit

@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"log"
 	"net/http"
+	"net/url"
 	"strconv"
 	"strings"
 	"time"
@@ -42,12 +43,20 @@ var scheduleNotices = map[string]string{
 	"nocopy":    "There was nothing new to copy from last week.",
 }
 
+// repeatErrors are shown inside the repeat form.
+var repeatErrors = map[string]string{
+	"days":  "Choose at least one other day.",
+	"date":  "One of those dates isn't a date. Choose it again.",
+	"limit": "Choose up to 62 days at a time.",
+}
+
 var scheduleErrors = map[string]string{
 	"missing":        "That shift was not found.",
 	"failed":         "That didn't work. Please try again.",
 	"forbidden":      "Only owners and admins can change the schedule.",
 	"blocked":        "Fix the problems below before publishing. Nothing was published.",
 	"unacknowledged": "Confirm each warning below, or fix it, before publishing. Nothing was published.",
+	"norepeat":       "There are no shifts on that day to repeat.",
 }
 
 // shiftClock is "9am" or "5:30pm".
@@ -133,6 +142,16 @@ func (h *ScheduleHandler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		acct, _ := AccountFrom(r.Context())
 		n, err := h.Schedule.CopyPrevious(r.Context(), workspaceID(r), start, h.loc(r), acct.User.ID)
 		h.after(w, r, back, err, map[bool]string{true: "copied", false: "nocopy"}[n > 0])
+	case "POST /schedule/repeat":
+		h.repeat(w, r, back)
+	case "POST /schedule/repeat/{batch}/undo":
+		batch, _ := strconv.Atoi(r.PathValue("batch"))
+		removed, kept, err := h.Schedule.UndoRepeat(r.Context(), workspaceID(r), batch)
+		if err != nil {
+			h.after(w, r, back, err, "")
+			return
+		}
+		http.Redirect(w, r, fmt.Sprintf("%s&undone=%d-%d", back, removed, kept), http.StatusSeeOther)
 	default:
 		http.NotFound(w, r)
 	}
@@ -161,6 +180,9 @@ func (h *ScheduleHandler) show(w http.ResponseWriter, r *http.Request, start tim
 	v.Notice, v.Error = scheduleNotices[q.Get("msg")], scheduleErrors[q.Get("err")]
 	if n := listNotice(r, services.ListShifts); n != "" {
 		v.Notice = n + " They are drafts until you publish the week."
+	}
+	if v.CanEdit {
+		h.repeatNotice(r, v, loc)
 	}
 	if len(errs) > 0 {
 		v.Error = "Please fix the highlighted fields."
@@ -223,7 +245,10 @@ func (h *ScheduleHandler) show(w http.ResponseWriter, r *http.Request, start tim
 	if v.CanEdit && !v.Unavailable {
 		h.coverage(r, v, start, loc)
 	}
-	v.OpenSheet = v.CanEdit && (form != nil || q.Get("date") != "" || q.Get("staff") != "")
+	if v.CanEdit && !v.Unavailable && form == nil && (q.Get("repeat") != "" || q.Get("repeat_shift") != "") {
+		h.repeatForm(r, v, start, loc)
+	}
+	v.OpenSheet = v.CanEdit && v.Repeat == nil && (form != nil || q.Get("date") != "" || q.Get("staff") != "")
 	if form != nil {
 		v.Form = *form
 	} else {
@@ -326,4 +351,167 @@ func (h *ScheduleHandler) coverage(r *http.Request, v *render.ScheduleView, star
 			strings.ToLower(p.Format("3:04pm")), last.ActorEmail, last.Shifts, map[bool]string{true: "", false: "s"}[last.Shifts == 1])
 		v.PublishedAcknowledged = last.Acknowledged
 	}
+}
+
+// repeat copies a day's shifts, or one shift, onto the chosen days as
+// drafts (#1738), then shows the week with what was added and an undo.
+func (h *ScheduleHandler) repeat(w http.ResponseWriter, r *http.Request, back string) {
+	f := r.PostForm
+	shiftID, _ := strconv.Atoi(f.Get("shift"))
+	in := services.RepeatInput{WorkspaceID: workspaceID(r), Day: f.Get("day"), ShiftID: shiftID, To: f["to"]}
+	acct, _ := AccountFrom(r.Context())
+	res, err := h.Schedule.Repeat(r.Context(), in, h.loc(r), acct.User.ID)
+	// A problem with the chosen days goes back to the form, which says
+	// what to fix.
+	again := back + "&repeat=" + url.QueryEscape(in.Day)
+	if shiftID > 0 {
+		again = back + "&repeat_shift=" + strconv.Itoa(shiftID)
+	}
+	switch {
+	case err == nil:
+		http.Redirect(w, r, fmt.Sprintf("%s&repeated=%d-%d", back, res.Batch, res.Skipped), http.StatusSeeOther)
+	case errors.Is(err, services.ErrRepeatNoDays):
+		http.Redirect(w, r, again+"&rerr=days", http.StatusSeeOther)
+	case errors.Is(err, services.ErrRepeatBadDate):
+		http.Redirect(w, r, again+"&rerr=date", http.StatusSeeOther)
+	case errors.Is(err, services.ErrRepeatTooManyDays):
+		http.Redirect(w, r, again+"&rerr=limit", http.StatusSeeOther)
+	case errors.Is(err, services.ErrNothingToRepeat):
+		http.Redirect(w, r, back+"&err=norepeat", http.StatusSeeOther)
+	default:
+		h.after(w, r, back, err, "")
+	}
+}
+
+// counts reads "3-24-1" style numbers from a redirect, or nil if they are
+// not n whole numbers in a sensible range.
+func counts(v string, n int) []int {
+	parts := strings.Split(v, "-")
+	if len(parts) != n {
+		return nil
+	}
+	out := make([]int, n)
+	for i, p := range parts {
+		x, err := strconv.Atoi(p)
+		if err != nil || x < 0 || x > 1_000_000_000 {
+			return nil
+		}
+		out[i] = x
+	}
+	return out
+}
+
+func shiftsLabel(n int) string {
+	if n == 1 {
+		return "1 shift"
+	}
+	return strconv.Itoa(n) + " shifts"
+}
+
+// repeatNotice says what a repeat or its undo did. What was added is read
+// from the schedule itself, so the notice never claims more than is there.
+func (h *ScheduleHandler) repeatNotice(r *http.Request, v *render.ScheduleView, loc *time.Location) {
+	q := r.URL.Query()
+	if c := counts(q.Get("undone"), 2); c != nil {
+		removed, kept := c[0], c[1]
+		switch {
+		case removed == 0 && kept == 0:
+			v.Notice = "There was nothing left to undo."
+		case removed == 0:
+			v.Notice = "Nothing was removed: " + shiftsLabel(kept) + " from that repeat " +
+				map[bool]string{true: "was", false: "were"}[kept == 1] + " changed or published since, so " +
+				map[bool]string{true: "it stays", false: "they stay"}[kept == 1] + "."
+		default:
+			v.Notice = "Undone: " + shiftsLabel(removed) + " removed."
+			if kept > 0 {
+				v.Notice += " " + shiftsLabel(kept) + " stayed, because " +
+					map[bool]string{true: "it was", false: "they were"}[kept == 1] + " changed or published since."
+			}
+		}
+		return
+	}
+	c := counts(q.Get("repeated"), 2)
+	if c == nil {
+		return
+	}
+	batch, skipped := c[0], c[1]
+	added, err := h.Schedule.Repeated(r.Context(), workspaceID(r), batch)
+	if err != nil {
+		log.Println("❌ schedule repeat notice:", err)
+		return
+	}
+	if len(added) == 0 {
+		if batch == 0 && skipped > 0 {
+			v.Notice = "Nothing was added. On the days you chose, each person already works at that time or is no longer on the team."
+		}
+		return
+	}
+	var hours float64
+	days := map[string]bool{}
+	drafts := 0
+	for _, sh := range added {
+		hours += sh.Hours()
+		days[sh.Start.In(loc).Format(time.DateOnly)] = true
+		if !sh.Published {
+			drafts++
+		}
+	}
+	v.Notice = fmt.Sprintf("Added %s as drafts on %d day%s: %s hours. Your team sees nothing until you publish.",
+		shiftsLabel(len(added)), len(days), map[bool]string{true: "", false: "s"}[len(days) == 1], shiftHours(hours))
+	if skipped > 0 {
+		v.Notice += " " + shiftsLabel(skipped) + map[bool]string{true: " was", false: " were"}[skipped == 1] +
+			" left out, because the person already works then or is no longer on the team."
+	}
+	if drafts > 0 {
+		v.UndoRepeat = batch
+	}
+}
+
+// repeatForm fills the form for repeating a day (?repeat=2026-12-21) or
+// one shift (?repeat_shift=12) on other days of the week on screen.
+func (h *ScheduleHandler) repeatForm(r *http.Request, v *render.ScheduleView, start time.Time, loc *time.Location) {
+	q := r.URL.Query()
+	shiftID, _ := strconv.Atoi(q.Get("repeat_shift"))
+	plan, err := h.Schedule.PlanRepeat(r.Context(), workspaceID(r), q.Get("repeat"), shiftID, start, loc)
+	switch {
+	case errors.Is(err, services.ErrShiftNotFound):
+		v.Error = scheduleErrors["missing"]
+		return
+	case errors.Is(err, services.ErrNothingToRepeat):
+		v.Error = scheduleErrors["norepeat"]
+		return
+	case err != nil:
+		log.Println("❌ schedule repeat form:", err)
+		v.Error = scheduleErrors["failed"]
+		return
+	}
+	rv := &render.ScheduleRepeatView{ShiftID: shiftID, Error: repeatErrors[q.Get("rerr")],
+		Summary: shiftsLabel(len(plan.Source)) + ", " + shiftHours(plan.Hours) + " hours"}
+	if shiftID == 0 {
+		rv.Day = plan.From.Format(time.DateOnly)
+		rv.Title = "Repeat " + plan.From.Format("Monday, Jan 2")
+	} else {
+		rv.Title = "Repeat this shift"
+	}
+	for _, sh := range plan.Source {
+		rv.Shifts = append(rv.Shifts, shiftChip(sh, loc))
+	}
+	for _, d := range plan.Days {
+		day := render.ScheduleRepeatDay{Date: d.Date.Format(time.DateOnly), Long: d.Date.Format("Monday, Jan 2"),
+			Weekend: d.Date.Weekday() == time.Saturday || d.Date.Weekday() == time.Sunday,
+			Adds:    d.Adds, Hours: strconv.FormatFloat(d.Hours, 'f', 2, 64)}
+		switch {
+		case d.Adds == 0:
+			day.Note = "Nothing to add: already scheduled then"
+		case d.Already == 0:
+			day.Note = "Empty now"
+		default:
+			day.Note = shiftsLabel(d.Already) + " already"
+			if d.Skips > 0 {
+				day.Note += "; " + strconv.Itoa(d.Skips) + " left out, already working then"
+			}
+		}
+		rv.Days = append(rv.Days, day)
+	}
+	v.Repeat = rv
 }

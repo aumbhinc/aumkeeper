@@ -2030,6 +2030,28 @@
       "autonomy": "none"
     },
     {
+      "key": "POST /schedule/repeat",
+      "surface": "form",
+      "route": "POST /schedule/repeat",
+      "job": "team-operations",
+      "service": "services.ScheduleService",
+      "permission": "owner-admin",
+      "status": "blocked:no-typed-tool",
+      "tool": "",
+      "autonomy": "none"
+    },
+    {
+      "key": "POST /schedule/repeat/{}/undo",
+      "surface": "form",
+      "route": "POST /schedule/repeat/{batch}/undo",
+      "job": "team-operations",
+      "service": "services.ScheduleService",
+      "permission": "owner-admin",
+      "status": "blocked:no-typed-tool",
+      "tool": "",
+      "autonomy": "none"
+    },
+    {
       "key": "POST /schedule/shifts",
       "surface": "form",
       "route": "POST /schedule/shifts",
