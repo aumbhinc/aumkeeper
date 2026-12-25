@@ -203,6 +203,8 @@ func main() {
 			// Saved Ask Aum conversations idle past their retention are
 			// purged hourly (#903).
 			go conversation.NewStore(pool).RunRetention(ctx, time.Hour, conversation.DefaultRetention)
+			// So are memories past the last day their owner gave them (#1517).
+			go aummemory.NewStore(pool).RunRetention(ctx, time.Hour)
 
 			// Approved product files are added in the background (#627), one
 			// machine per file.
