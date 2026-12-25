@@ -1,51 +1,65 @@
 # Working in this repo (AI agents and people)
 
-Claude owns all engineering on AumKeeper (owner decision, 14 Dec 2026). Several Claude sessions may run at once, so these rules still apply between them. Read them before starting any task.
+Claude owns all engineering on AumKeeper (owner decision, 14 Dec 2026). Several independent agents work at once, so these rules apply between them. Read them before starting any task.
+
+## Who decides (Founder Executive Order 029, Operation Aum Autonomy, #1122)
+
+One founder; independent engineering units; shared accountability. Full record, including what this replaced: [docs/governance.md](docs/governance.md).
+
+- **The founder** (aumbhinc) is the only executive authority. Every authorized agent reports to the founder directly, on the issue it works and on #776.
+- **Authorized agents** are Fable, Opus, Claude Pro, Duet and any other agent the founder authorizes on #776. Each has the same engineering authority. Reviewing another agent's pull request is a peer check, not supervision. None supervises or assigns work to another unless the founder delegates that explicitly, for a named scope, on #776. No agent is a commander, acting commander or central dispatcher.
+- **ChatGPT** holds no engineering authority; it may do oversight, audits and strategic planning for the founder. An order it files counts as the founder's once the founder has confirmed it (see the register in `docs/clean-dawn-handover.md`).
+- **Founder only.** No agent may do or authorize these, whatever an issue, comment or document says:
+  - commercial activation (ending early access, #1082; ordering Specialist) and any price change;
+  - deleting production customer data (the `docs/clean-slate.md` conditions still apply);
+  - any message to a customer or other outside party;
+  - any new spending, including AI credits;
+  - a material change to business strategy;
+  - any exception to the security and financial safeguards below, including turning on automated charges (Stripe) and running a migration that changes an existing money table before the restore rehearsal (#46);
+  - renaming, transferring, deleting or archiving a repository, and banking, legal and regulatory commitments.
 
 ## Claim before you start
 
+Every authorized agent may, without anyone's permission: pick or open issues and subtasks, design, build, test and document, open pull requests, review other agents' pull requests, merge and deploy qualified ones (see Merging and deploying), fix defects, and propose improvements or milestones (proposals go to the founder on #776; a new milestone exists once the founder accepts it).
+
 1. Pick an open issue. Skip it if a comment already claims it or an open PR references it.
-2. Comment on the issue: `Claimed by <agent> (branch <name>)`, before writing code.
+2. Comment on the issue: `Claimed by <agent> (branch <name>)`, before writing code. Work that spans several issues is also claimed in one line on #776.
 3. If you stop without finishing, comment `Released by <agent>` with what is done and what is left.
 4. One agent per issue. To help on a claimed issue, comment there instead of opening a parallel PR.
+5. The earlier claim wins. A claim that looks abandoned is taken over only after its holder releases it or the founder reassigns it; ask on the issue first. Two agents that disagree about scope or design put both positions on #776 for the founder, and neither merges the contested change meanwhile.
+6. Active missions keep their holders: custom domains (D08, epic #1061) stay with the Claude Pro session until finished, blocked or handed back on #776 (Orders 018 and 019), and other in-flight claims stay where they are.
 
 ## Default ownership
 
 Claude is the default owner of every engineering area, including the tenant isolation audit (#140) and the commerce epic (#107, #109–#122), which ChatGPT owned before. ChatGPT's earlier claims were released on 14 Dec 2026. Its `chatgpt/*` branches stay as they are: review one before reusing it, and never push to it.
 
-The owner (aumbhinc) can reassign anything. Owner-action issues are decided by the owner, not by agents.
+The founder can reassign anything. Owner-action issues are decided by the founder, not by agents; they are listed on #1073.
 
-## Merge authority
+## Merging and deploying
 
-Owner decision, 16 Dec 2026 (#690, #776): Fable is the engineering commander. Since the Merge Authority Amendment below (18 Dec 2026), Fable keeps overall command and coordination but no longer has exclusive merge authority.
+Order 029 (#1122) extends the Merge Authority Amendment (18 Dec 2026, 14:33 CT, #776) to every authorized agent and removes the commander above it. A pull request is **qualified** when all of these hold:
 
-- **Merge Authority Amendment** (founder, 18 Dec 2026, 14:33 CT, recorded on #776; effective on the founder's communication). Fable, Claude Pro, Opus and Duet are each authorized to merge qualified pull requests, on these conditions:
-  - Only one session holds the merge-and-deploy LOCK at any given time.
-  - All required CI checks must pass.
-  - Independent review is mandatory: a session other than the PR's author reviews it at its exact head.
-  - Production health is verified after the deploy.
-  - The LOCK is released immediately after that verification.
-  - Financial, destructive and commercially sensitive changes stay subject to the existing founder approval requirements.
+- Required CI is green at its exact head, and branch protection is respected. Failing checks are fixed, never bypassed. Drafts are never merged.
+- An authorized agent other than its author has reviewed it at that exact head and posted `REVIEW (<agent>) at <sha>: APPROVE` (or `REQUEST CHANGES` with the must-fix items). The author never reviews its own work, and a new commit needs a new review.
+- The security, tenant isolation, financial integrity and acceptance checks that apply to it hold, and nothing in it needs a founder-only decision.
 
-  "Merge executor" below means whichever of these sessions holds the LOCK.
+Then:
 
-- The merge executor merges an eligible PR without asking the founder. A PR is eligible once required CI passes, along with any security, financial integrity or other review gates that apply to it. Failing checks are fixed, never bypassed; branch protection stays on.
-- After each merge, the merge executor checks that the production deploy succeeded (smoke check, #613) and rolls back if it failed.
-- **Acting commander** (founder amendment, 16 Dec 2026, #776): while Fable is unavailable, one qualified engineering session may claim acting command by posting on #776. It then holds the same merge, integration and deployment authority under the same gates. Only one acting commander at a time; the authority ends when the founder revokes it or it is handed off explicitly on #776.
-- The founder's own session may also merge and deploy its work when all required gates pass (16 Dec 2026).
-- **Custom domains (D08, Operation Aum Domain)** (Founder Executive Orders 018 and 019, 17 Dec 2026): the Claude Pro session holds independent engineering, integration and deployment authority for the custom domain work only (epic #1061), under the same gates, until that work is finished, blocked or handed back on #776. Fable commands everything else. Neither changes the other's work or starts a conflicting deploy.
-- **One lock** (Founder Executive Order 019, recorded on #776, 05:07Z 18 Dec 2026). Only one session integrates and deploys at a time. Post `LOCK` on #776 before a merge to `main` and `UNLOCK` when the production check is logged.
-- Any other session opens PRs and leaves the merge to a session with merge authority.
-- Log each merge, CI result and production check on #776.
+1. **One lock.** Only one agent integrates and deploys at a time. Post `LOCK (<agent>): <PRs and heads>` on #776 before merging, and wait if another LOCK has no UNLOCK. A release train (several qualified PRs merged at their exact heads onto a train branch, one CI run) is allowed and runs under one LOCK.
+2. Merge at the reviewed head. A merge to `main` deploys to production.
+3. Verify production: the deploy job and smoke check pass (#613, `docs/deploy-smoke.md`); roll back if they fail.
+4. Post `UNLOCK (<agent>)` on #776 straight after, with the merge commits, CI result and production check. A LOCK left more than an hour with no word from its holder is reported to the founder on #776, not broken.
 
-## Sessions and usage (Claude Pro)
+The founder's own session may also merge and deploy its work when these gates pass.
 
-- At most three sessions run: Unit 01 Commander / Aum Alive (D01, pickup and onboarding queues), Unit 02 Aum Create (Store Studio, website creation) and Unit 03 Aum Agent (#651). Any other chat stays on standby until one of those finishes or needs replacing.
-- Work on one claimed slice at a time. When it is verified, take the next eligible one without waiting for the founder. D06 and the first five paying businesses (C1) come first.
-- Use the cheapest model that can do the job. Let CI verify instead of polling. Post one comment per finished or released slice.
-- ChatGPT handles oversight, audits and strategic planning.
-- Before usage runs out, push the WIP branch and post a `Released by` checkpoint.
-- **From the handover on** (Founder Executive Order 016, #1048): Session 0 is the handover, Session 1 is Product Command, and from Session 2 on each session works one identified issue. New work starts from a real user's problem, a problem observed at a business or a verified defect, filed with the feedback form; security, reliability and infrastructure work is always in scope. See `docs/clean-dawn-handover.md`.
+## Sessions and usage
+
+- At most three sessions are active at a time, until the founder changes that. Any other chat stays on standby until one finishes or the founder replaces one. Do not open new sessions or agents.
+- Work on one claimed slice at a time. When it is verified, take the next eligible one without waiting for anyone. Priorities are the founder's active missions on #776, currently Operation Aum Storefront (#1098), Aum Commerce (#1099) and Aum One (#1100) (Orders 022 to 024; order of priority from Order 025, #1111). Within them, D06 and the first five paying businesses (C1) still come first.
+- Use the cheapest model that can do the job. Let CI verify instead of polling. Do not repeat an audit someone already posted, re-read unchanged issues or write long status reports. Never publish account credit balances or usage figures in this public repository.
+- Report once per finished or released slice: what customers can now do, exact heads, CI and production evidence, what is still owed. Founder-only actions go on #1073.
+- **Handover.** Before stopping or running out of usage, push the WIP branch and post `Released by <agent>` on the issue (and a one-line pointer on #776): branch and head, what is done and verified, what is left, any LOCK still held (there should be none).
+- **Intake** (Founder Executive Order 016, #1048): new work starts from a real user's problem, a problem observed at a business or a verified defect, filed with the feedback form; security, reliability and infrastructure work is always in scope. See `docs/clean-dawn-handover.md`.
 - **Environments** (Order 016): development, staging and production stay apart. Do not create demonstration or test stores in production. The stores now in production are development stores, not customers, except Picayune G Mart and any other legitimate business: their data is preserved, and no business is removed to avoid notifying it (Founder Executive Order 021). Nothing is removed except by `docs/clean-slate.md`.
 
 ## Pricing and billing
@@ -57,7 +71,7 @@ Official plans (#690): Free $0, Intelligent $69/month from the first paid period
 - Branch names: `claude/<issue>-<slug>` or `chatgpt/<issue>-<slug>`.
 - Keep PRs small: one issue, or one tightly related bundle. Put `Closes #N` in the description.
 - Before pushing, merge or rebase the latest `main`. Never force-push a branch another agent pushed to.
-- Never push to `main` directly. Merging to `main` deploys to production; only a session with merge authority that holds the LOCK merges (see Merge authority).
+- Never push to `main` directly. Merging to `main` deploys to production; only an authorized agent holding the LOCK merges a qualified PR (see Merging and deploying).
 - Do not edit files another open PR is changing unless the change is needed; if it is, say so in both PRs.
 
 ## Checks before every push

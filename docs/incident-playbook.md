@@ -17,7 +17,7 @@ Production: web app `aumkeeper-icy-smoke-5765` (two machines, `dfw`) at https://
 ## 2. Who is told
 
 - **The owner** decides. Every SEV1 or SEV2 goes to the owner at once, by phone or text if email may be missed.
-- **Engineering** (Claude, through a GitHub issue labelled `incident`) investigates and prepares the fix or rollback. Merges and deploys follow [AGENTS.md](../AGENTS.md) (Merge authority).
+- **Engineering** (Claude, through a GitHub issue labelled `incident`) investigates and prepares the fix or rollback. Merges and deploys follow [AGENTS.md](../AGENTS.md) (Merging and deploying).
 - **Shops** are told by the owner using the templates below: SEV1 within 1 hour, SEV2 the same day if they noticed.
 
 | Severity | Examples | First response |
@@ -48,7 +48,7 @@ Follow [deploy-smoke.md](deploy-smoke.md), "Rolling back by hand" (find the last
 
 - If the bad release **added a migration**, the older code must still work with the new schema. It should (rule 2 in [migrations.md](migrations.md)). Undo a schema change only by the steps in [migrations.md](migrations.md), "Rolling back".
 - Do not merge to `main` until the fix is ready: a merge deploys.
-- Then fix forward with a normal PR and CI green; the merge executor merges it (see [AGENTS.md](../AGENTS.md)).
+- Then fix forward with a normal PR and CI green; an authorized agent holding the LOCK merges it after independent review (see [AGENTS.md](../AGENTS.md)).
 
 ## 5. Restore data
 
