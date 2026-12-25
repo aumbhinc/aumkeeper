@@ -115,6 +115,23 @@ var exportOmitted = map[string]string{
 	"workspace_deletions":      "AumKeeper's record that a business was deleted",
 }
 
+// ExportFile is one file of the export: the table it covers and the columns
+// someone with every permission gets.
+type ExportFile struct {
+	Name, Table string
+	Columns     []string
+}
+
+// ExportFiles lists the export's files, for the currency guard test.
+func ExportFiles() []ExportFile {
+	out := make([]ExportFile, len(exportQueries))
+	for i, q := range exportQueries {
+		_, header, _ := q.statement(export.Access{Payroll: true, Owner: true})
+		out[i] = ExportFile{Name: q.name, Table: strings.Fields(q.from)[1], Columns: header}
+	}
+	return out
+}
+
 // ExportCoverage returns the tables the export reads and the ones it leaves
 // out with reasons, for the schema guard test.
 func ExportCoverage() (exported map[string]bool, omitted map[string]string) {
@@ -207,7 +224,7 @@ var exportQueries = []exportQuery{
 		"FROM task_reviews WHERE workspace_id = $1", "id", anyone, nil},
 
 	// The business itself and who is on its team.
-	{"business", []string{"name", "industry", "team_size", "state", "sales_tax_rate", "invoice_reminders", "require_two_factor", "time_zone", "created_at"},
+	{"business", []string{"name", "industry", "team_size", "state", "sales_tax_rate", "invoice_reminders", "require_two_factor", "time_zone", "created_at", "country", "currency"},
 		"FROM workspaces WHERE id = $1", "name", anyone, nil},
 	{"team_members", []string{"u.email", "u.full_name", "m.role", "m.created_at"},
 		"FROM workspace_members m JOIN users u ON u.id = m.user_id WHERE m.workspace_id = $1", "u.email", anyone, nil},

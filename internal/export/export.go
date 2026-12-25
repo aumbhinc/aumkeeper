@@ -11,6 +11,8 @@ import (
 	"strconv"
 	"strings"
 	"time"
+
+	"aumkeeper/internal/currency"
 )
 
 // Sink receives a business's records one row at a time, so an export never
@@ -37,17 +39,24 @@ type Writer struct {
 	now    time.Time
 	readme strings.Builder
 
-	csv   *csv.Writer // the open file, or nil
-	name  string
-	rows  int
-	cells []string
+	code     string      // the business's currency
+	csv      *csv.Writer // the open file, or nil
+	name     string
+	currency string // what the open file's currency column says, or ""
+	rows     int
+	cells    []string
 }
 
-// NewWriter starts a ZIP of business's records on w.
-func NewWriter(w io.Writer, business string, now time.Time) *Writer {
-	e := &Writer{zw: zip.NewWriter(w), now: now}
-	fmt.Fprintf(&e.readme, "AumKeeper export for %s\nMade %s\n\nOne CSV file per kind of record. Columns ending in _id link records across files (for example orders.customer_id is customers.id). Money is in dollars, or in cents where a column name ends in cents; times are UTC. Staff Social Security numbers are not included.\n\n",
-		strings.Join(strings.Fields(business), " "), now.Format("January 2, 2006 3:04 PM MST"))
+// NewWriter starts a ZIP of business's records on w. Its amounts are in
+// in's currency: files that hold them end with a currency column (#1336).
+func NewWriter(w io.Writer, business string, now time.Time, in currency.Locale) *Writer {
+	e := &Writer{zw: zip.NewWriter(w), now: now, code: currency.For(in.Currency).Code}
+	money := "Money is in dollars, or in cents where a column name ends in cents"
+	if e.code != currency.DefaultCode {
+		money = "Money is in " + e.code + ", or in hundredths of " + e.code + " where a column name ends in cents (AumKeeper plan charges, in subscription.csv and plan_orders.csv, are in USD)"
+	}
+	fmt.Fprintf(&e.readme, "AumKeeper export for %s\nMade %s\n\nOne CSV file per kind of record. Columns ending in _id link records across files (for example orders.customer_id is customers.id). %s; times are UTC. Staff Social Security numbers are not included.\n\n",
+		strings.Join(strings.Fields(business), " "), now.Format("January 2, 2006 3:04 PM MST"), money)
 	return e
 }
 
@@ -61,6 +70,10 @@ func (e *Writer) File(name string, header []string) error {
 		return err
 	}
 	e.csv, e.name, e.rows = csv.NewWriter(f), name, 0
+	e.currency = e.currencyOf(name)
+	if e.currency != "" {
+		header = append(header[:len(header):len(header)], "currency")
+	}
 	return e.csv.Write(header)
 }
 
@@ -72,6 +85,9 @@ func (e *Writer) Row(cells []string) error {
 	e.cells = e.cells[:0]
 	for _, c := range cells {
 		e.cells = append(e.cells, Cell(c))
+	}
+	if e.currency != "" {
+		e.cells = append(e.cells, e.currency)
 	}
 	e.rows++
 	return e.csv.Write(e.cells)

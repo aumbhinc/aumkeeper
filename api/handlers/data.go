@@ -12,6 +12,7 @@ import (
 	"time"
 
 	"aumkeeper/internal/config"
+	"aumkeeper/internal/currency"
 	"aumkeeper/internal/domain"
 	"aumkeeper/internal/export"
 	"aumkeeper/internal/render"
@@ -124,7 +125,8 @@ func (h *DataHandler) page(w http.ResponseWriter, r *http.Request, acct domain.A
 // they are read, so a large business doesn't fill the machine's memory.
 func (h *DataHandler) export(w http.ResponseWriter, r *http.Request, acct domain.Account) {
 	h.download(w, r, acct, "", "zip", func(out io.Writer, access export.Access, now time.Time) error {
-		zw := export.NewWriter(out, acct.Workspace.Name, now)
+		zw := export.NewWriter(out, acct.Workspace.Name, now,
+			currency.Locale{Country: acct.Workspace.Country, Currency: acct.Workspace.Currency})
 		if err := h.Data.Export(r.Context(), acct.Workspace.ID, access, zw); err != nil {
 			return err
 		}
