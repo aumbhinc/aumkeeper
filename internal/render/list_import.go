@@ -13,6 +13,9 @@ type ListImportView struct {
 	Placeholder string
 	One, Many   string     // "task", "tasks"
 	Example     [][]string // the downloadable sample: column names and a row
+	// Recent are the lists added lately, and Notice what an undo did.
+	Recent []ListImportPast
+	Notice string
 	// AskWeek shows the week a schedule is for (Week, 2026-12-28).
 	AskWeek   bool
 	Week      string
@@ -39,6 +42,16 @@ type ListImportView struct {
 	Added int
 	// Already is how many were there already when adding.
 	Already int
+}
+
+// ListImportPast is one list that was added.
+type ListImportPast struct {
+	ID      int64
+	When    string
+	By      string
+	Count   string // "12 tasks"
+	Undone  string // what undoing did, once undone
+	Warning string // what undoing would do
 }
 
 // ListImportRow is one row of the check.

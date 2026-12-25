@@ -12,6 +12,9 @@
 .bulk-page li{padding:12px 0;border-top:1px solid var(--line);overflow-wrap:anywhere}
 .bulk-page small{display:block;color:var(--muted);font-size:.875rem;margin-top:2px}
 .bulk-page textarea{min-height:200px}
+.bulk-page h2{margin:0;font-size:1.05rem}
+.bulk-page summary{min-height:44px;display:inline-flex;align-items:center;cursor:pointer;color:var(--action);font-weight:600}
+.bulk-page details p{margin:0 0 12px}
 .bulk-page .form-group{margin-top:16px}
 .bulk-page .form-group.first{margin:0 0 16px}
 </style>
@@ -29,6 +32,7 @@
   </header>
 
   {{ with $v.Problem }}<div class="error-msg form-error" role="alert">{{ . }}</div>{{ end }}
+  {{ with $v.Notice }}<p class="card" role="status" style="margin-bottom:16px">{{ . }}</p>{{ end }}
   {{ if $v.Removed }}<p class="field-hint" role="status">We removed a number that looked like a Social Security or card number. It was not saved. Please keep those out of this list.</p>{{ end }}
 
   {{ if $v.Checking }}
@@ -87,6 +91,25 @@
     </div>
     <div class="form-actions"><button class="btn btn-primary" type="submit">Check the list</button></div>
   </form>
+  {{ if $v.Recent }}
+  <section class="card" aria-labelledby="recent-lists" style="margin-top:24px">
+    <h2 id="recent-lists">Added lately</h2>
+    <ul>
+      {{ range $v.Recent }}
+      <li><strong>{{ .Count }}</strong> · {{ .When }}{{ with .By }}<small>{{ . }}</small>{{ end }}
+        {{ if .Undone }}<small>{{ .Undone }}</small>{{ else }}
+        <details><summary>Undo</summary>
+          <p>{{ .Warning }}</p>
+          <form method="POST" action="{{ if eq $v.Kind "tasks" }}/tasks/import/undo{{ else if eq $v.Kind "customers" }}/customers/import/undo{{ else if eq $v.Kind "schedule" }}/schedule/import/undo{{ else if eq $v.Kind "ledger" }}/ledger/import/undo{{ else if eq $v.Kind "purchasing" }}/purchasing/import/undo{{ else }}/orders/import/undo{{ end }}">
+            <input type="hidden" name="id" value="{{ .ID }}">
+            <button class="btn" type="submit">Undo this list</button>
+          </form>
+        </details>{{ end }}
+      </li>
+      {{ end }}
+    </ul>
+  </section>
+  {{ end }}
   {{ end }}
 </main>
 </body>

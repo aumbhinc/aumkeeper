@@ -2,6 +2,7 @@ package repository
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"time"
 
@@ -35,7 +36,7 @@ func (r *ListImportRepository) begin(ctx context.Context, workspaceID int) (pgx.
 // AddTasks adds the tasks that are not on the task list already, and says
 // how many. A task finished in the last day still counts as there, so a
 // list sent again late doesn't bring it back.
-func (r *ListImportRepository) AddTasks(ctx context.Context, workspaceID int, tasks []domain.Task) (int, error) {
+func (r *ListImportRepository) AddTasks(ctx context.Context, workspaceID int, tasks []domain.Task, by domain.User) (int, error) {
 	if len(tasks) == 0 {
 		return 0, nil
 	}
@@ -44,31 +45,39 @@ func (r *ListImportRepository) AddTasks(ctx context.Context, workspaceID int, ta
 		return 0, err
 	}
 	defer tx.Rollback(ctx)
-	added := 0
+	var ids []int64
 	for _, t := range tasks {
-		tag, err := tx.Exec(ctx, `
+		var id int64
+		err := tx.QueryRow(ctx, `
 			INSERT INTO tasks (workspace_id, staff_id, title, notes, priority, status, due_date, created_by, kind, repeat)
 			SELECT $1::bigint, (SELECT id FROM staff WHERE id = $2::bigint AND workspace_id = $1::bigint), $3::text, $4, $5, $6, $7::date, $8, $9, $10
 			WHERE NOT EXISTS (
 				SELECT 1 FROM tasks
 				WHERE workspace_id = $1::bigint AND lower(title) = lower($3::text)
 				  AND staff_id IS NOT DISTINCT FROM $2::bigint AND due_date IS NOT DISTINCT FROM $7::date
-				  AND (status IN ('todo', 'in_progress', 'submitted') OR created_at > NOW() - INTERVAL '1 day'))`,
-			workspaceID, nullIfZero(t.StaffID), t.Title, t.Notes, t.Priority, t.Status, t.DueDate, nullIfZero(t.CreatedBy), t.Kind, t.Repeat)
+				  AND (status IN ('todo', 'in_progress', 'submitted') OR created_at > NOW() - INTERVAL '1 day'))
+			RETURNING id`,
+			workspaceID, nullIfZero(t.StaffID), t.Title, t.Notes, t.Priority, t.Status, t.DueDate, nullIfZero(t.CreatedBy), t.Kind, t.Repeat).Scan(&id)
+		if errors.Is(err, pgx.ErrNoRows) {
+			continue // there already
+		}
 		if err != nil {
 			return 0, fmt.Errorf("add task list: %w", err)
 		}
-		added += int(tag.RowsAffected())
+		ids = append(ids, id)
+	}
+	if err := recordList(ctx, tx, workspaceID, "tasks", ids, by); err != nil {
+		return 0, err
 	}
 	if err := tx.Commit(ctx); err != nil {
 		return 0, fmt.Errorf("commit: %w", err)
 	}
-	return added, nil
+	return len(ids), nil
 }
 
 // AddCustomers adds the customers that are not there already, and says how
 // many. The rule is services.sameCustomer.
-func (r *ListImportRepository) AddCustomers(ctx context.Context, workspaceID int, customers []domain.Customer) (int, error) {
+func (r *ListImportRepository) AddCustomers(ctx context.Context, workspaceID int, customers []domain.Customer, by domain.User) (int, error) {
 	if len(customers) == 0 {
 		return 0, nil
 	}
@@ -77,9 +86,10 @@ func (r *ListImportRepository) AddCustomers(ctx context.Context, workspaceID int
 		return 0, err
 	}
 	defer tx.Rollback(ctx)
-	added := 0
+	var ids []int64
 	for _, c := range customers {
-		tag, err := tx.Exec(ctx, `
+		var id int64
+		err := tx.QueryRow(ctx, `
 			INSERT INTO customers (workspace_id, first_name, last_name, company, email, phone_number,
 			                       street_address, city, state, zip_code, notes, status, price_level)
 			SELECT $1::bigint, $2::text, $3::text, $4::text, $5::text, $6::text, $7, $8, $9, $10, $11, $12, $13
@@ -90,18 +100,24 @@ func (r *ListImportRepository) AddCustomers(ctx context.Context, workspaceID int
 				      lower(COALESCE(NULLIF(TRIM($2::text || ' ' || $3::text), ''), $4::text))
 				  AND (phone_number = '' OR $6::text = '' OR phone_number = $6::text)
 				  AND (email = '' OR $5::text = '' OR lower(email) = lower($5::text)))
-			ON CONFLICT DO NOTHING`,
+			ON CONFLICT DO NOTHING RETURNING id`,
 			workspaceID, c.FirstName, c.LastName, c.Company, c.Email, c.PhoneNumber,
-			c.Street, c.City, c.State, c.ZipCode, c.Notes, c.Status, domain.PriceLevelRetail)
+			c.Street, c.City, c.State, c.ZipCode, c.Notes, c.Status, domain.PriceLevelRetail).Scan(&id)
+		if errors.Is(err, pgx.ErrNoRows) {
+			continue // there already
+		}
 		if err != nil {
 			return 0, fmt.Errorf("add customer list: %w", err)
 		}
-		added += int(tag.RowsAffected())
+		ids = append(ids, id)
+	}
+	if err := recordList(ctx, tx, workspaceID, "customers", ids, by); err != nil {
+		return 0, err
 	}
 	if err := tx.Commit(ctx); err != nil {
 		return 0, fmt.Errorf("commit: %w", err)
 	}
-	return added, nil
+	return len(ids), nil
 }
 
 // CustomersWithListOrders are the named customers who already have an order
@@ -128,7 +144,7 @@ func (r *ListImportRepository) CustomersWithListOrders(ctx context.Context, work
 // AddShifts adds draft shifts for current staff, all or none. A shift that
 // would overlap one the person has already is left out, so a schedule sent
 // twice is there once.
-func (r *ListImportRepository) AddShifts(ctx context.Context, workspaceID int, shifts []domain.Shift, userID int) (int, error) {
+func (r *ListImportRepository) AddShifts(ctx context.Context, workspaceID int, shifts []domain.Shift, by domain.User) (int, error) {
 	if len(shifts) == 0 {
 		return 0, nil
 	}
@@ -137,25 +153,33 @@ func (r *ListImportRepository) AddShifts(ctx context.Context, workspaceID int, s
 		return 0, err
 	}
 	defer tx.Rollback(ctx)
-	added := 0
+	var ids []int64
 	for _, s := range shifts {
-		tag, err := tx.Exec(ctx, `
+		var id int64
+		err := tx.QueryRow(ctx, `
 			INSERT INTO shifts (workspace_id, staff_id, starts_at, ends_at, position, notes, created_by)
 			SELECT $1::bigint, st.id, $3::timestamptz, $4::timestamptz, $5, $6, $7 FROM staff st
 			WHERE st.workspace_id = $1::bigint AND st.id = $2 AND COALESCE(NULLIF(st.status, ''), 'active') = 'active'
 			  AND NOT EXISTS (
 				SELECT 1 FROM shifts o WHERE o.workspace_id = $1::bigint AND o.staff_id = st.id
-				  AND o.starts_at < $4::timestamptz AND o.ends_at > $3::timestamptz)`,
-			workspaceID, s.StaffID, s.Start, s.End, s.Position, s.Notes, nullIfZero(userID))
+				  AND o.starts_at < $4::timestamptz AND o.ends_at > $3::timestamptz)
+			RETURNING id`,
+			workspaceID, s.StaffID, s.Start, s.End, s.Position, s.Notes, nullIfZero(by.ID)).Scan(&id)
+		if errors.Is(err, pgx.ErrNoRows) {
+			continue // there already
+		}
 		if err != nil {
 			return 0, fmt.Errorf("add shift list: %w", err)
 		}
-		added += int(tag.RowsAffected())
+		ids = append(ids, id)
+	}
+	if err := recordList(ctx, tx, workspaceID, "schedule", ids, by); err != nil {
+		return 0, err
 	}
 	if err := tx.Commit(ctx); err != nil {
 		return 0, fmt.Errorf("commit: %w", err)
 	}
-	return added, nil
+	return len(ids), nil
 }
 
 // Suppliers are the business's current suppliers.
@@ -164,9 +188,9 @@ func (r *ListImportRepository) Suppliers(ctx context.Context, workspaceID int) (
 }
 
 // AddSupplier adds one supplier, with the same rules as the supplier form.
-func (r *ListImportRepository) AddSupplier(ctx context.Context, workspaceID int, in SupplierInput, by domain.User) error {
-	_, err := CreateSupplier(ctx, r.repos.DB, workspaceID, in, by)
-	return err
+func (r *ListImportRepository) AddSupplier(ctx context.Context, workspaceID int, in SupplierInput, by domain.User) (int64, error) {
+	s, err := CreateSupplier(ctx, r.repos.DB, workspaceID, in, by)
+	return int64(s.ID), err
 }
 
 // ExpenseDay names an expense's day and amount.

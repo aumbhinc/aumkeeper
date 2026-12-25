@@ -985,6 +985,7 @@ func buildRoutesWithMailer(renderer *render.Renderer, pool *pgxpool.Pool, mailer
 		mux.Handle(page+"/import", listImport)
 		mux.Handle("GET "+page+"/import/template", listImport)
 		mux.Handle("POST "+page+"/import/commit", listImport)
+		mux.Handle("POST "+page+"/import/undo", listImport)
 	}
 	products := handlers.NewProductsHandler(renderer, productService)
 	if pool != nil {
