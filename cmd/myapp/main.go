@@ -204,6 +204,10 @@ func main() {
 			// purged hourly (#903).
 			go conversation.NewStore(pool).RunRetention(ctx, time.Hour, conversation.DefaultRetention)
 
+			// Approved product files are added in the background (#627), one
+			// machine per file.
+			go newProductImports(pool).Run(ctx, 2*time.Second)
+
 			// Automatic overdue invoice reminders for businesses that turn
 			// them on (#64), checked hourly; each goes out once.
 			reminders := newInvoiceMailer(pool, services.NewInvoiceService(
@@ -1020,7 +1024,11 @@ func buildRoutesWithMailer(renderer *render.Renderer, pool *pgxpool.Pool, mailer
 	addProduct := handlers.NewAddProductHandler(renderer, productService)
 	mux.Handle("/addproduct", protect(addProduct))
 	if productService != nil {
-		importProducts := protect(handlers.NewImportProductsHandler(renderer, productService))
+		importPages := handlers.NewImportProductsHandler(renderer, productService)
+		if pool != nil {
+			importPages.WithImports(newProductImports(pool))
+		}
+		importProducts := protect(importPages)
 		mux.Handle("/products/import", importProducts)
 		mux.Handle("/products/import/", importProducts)
 	}
@@ -1584,4 +1592,9 @@ func registerRoutines(mux *http.ServeMux, h http.Handler) {
 	} {
 		mux.Handle(p, h)
 	}
+}
+
+func newProductImports(pool *pgxpool.Pool) *services.ProductImports {
+	repos := repository.New(pool)
+	return services.NewProductImports(repository.NewProductImportRepository(repos), services.NewProductService(repository.NewProductRepository(repos)))
 }

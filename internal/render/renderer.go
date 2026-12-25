@@ -110,6 +110,8 @@ type RenderData struct {
 	StaffBulk StaffBulkView
 	// ImportProducts is the spreadsheet product import (/products/import).
 	ImportProducts ImportProductsView
+	// ImportFile is one uploaded product file (/products/import/{id}).
+	ImportFile ImportFileView
 	// Margin is the free profit margin calculator.
 	Margin *MarginView
 	// PlanProfit is the free plan profitability calculator (#625).
@@ -1198,6 +1200,7 @@ type ProductFormData struct {
 	StockQuantity                                             string
 	ReorderLevel                                              string
 	Status                                                    string
+	RequestKey                                                string // the add form's one-time key
 }
 
 // ProductRow is the view model for one catalog entry.
