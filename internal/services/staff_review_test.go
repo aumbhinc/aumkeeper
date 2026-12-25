@@ -311,3 +311,29 @@ func TestStaffReviewOldTaskSaysItsYear(t *testing.T) {
 		t.Errorf("to fix: %+v", rv.Exceptions)
 	}
 }
+
+// Someone who worked lunch and went home isn't at work for the evening.
+func TestStaffReviewSecondShiftOfTheDay(t *testing.T) {
+	start, loc := reviewWeek(t)
+	in := StaffReviewInput{
+		Start: start, Loc: loc, Now: at(loc, 10, 17),
+		Staff: []StaffPay{{ID: 1, Name: "Ana", Active: true}},
+		Shifts: []domain.Shift{
+			{ID: 1, StaffID: 1, StaffName: "Ana", Start: at(loc, 10, 11), End: at(loc, 10, 15), Published: true},
+			{ID: 2, StaffID: 1, StaffName: "Ana", Start: at(loc, 10, 16), End: at(loc, 10, 21), Published: true},
+		},
+		Entries: []domain.TimeEntry{{ID: 1, StaffID: 1, StaffName: "Ana", ClockIn: at(loc, 10, 11), ClockOut: tptr(at(loc, 10, 15))}},
+	}
+	if k := kinds(BuildStaffReview(in)); len(k) != 1 || k[ExceptionNotInYet] != 1 {
+		t.Errorf("an hour into the evening shift: %v, want Ana not in yet", k)
+	}
+	// Clocked in early and still there, or here for part of it, is not late.
+	in.Entries[0].ClockOut = nil
+	if k := kinds(BuildStaffReview(in)); len(k) != 0 {
+		t.Errorf("still at work since lunch: %v", k)
+	}
+	in.Entries[0].ClockOut = tptr(at(loc, 10, 16).Add(5 * time.Minute))
+	if k := kinds(BuildStaffReview(in)); len(k) != 0 {
+		t.Errorf("came in and left: %v", k)
+	}
+}

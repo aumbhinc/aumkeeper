@@ -241,13 +241,19 @@ func BuildStaffReview(in StaffReviewInput) StaffReview {
 		if running && in.Now.Before(sh.Start.Add(lateGrace)) {
 			continue
 		}
+		// While the shift is running, someone who clocked out before it
+		// started isn't there, even if they worked just before it.
+		from := sh.Start
+		if !running {
+			from = from.Add(-noShowGrace)
+		}
 		worked := false
 		for _, e := range in.Entries {
 			stop := in.Now
 			if e.ClockOut != nil {
 				stop = *e.ClockOut
 			}
-			if e.StaffID == sh.StaffID && e.ClockIn.Before(sh.End) && stop.After(sh.Start.Add(-noShowGrace)) {
+			if e.StaffID == sh.StaffID && e.ClockIn.Before(sh.End) && stop.After(from) {
 				worked = true
 				break
 			}
