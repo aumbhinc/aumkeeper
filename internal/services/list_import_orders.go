@@ -181,7 +181,7 @@ func (s *ListImportService) planOrders(ctx context.Context, workspaceID int, pla
 		if !ok {
 			i = len(plan.Rows)
 			rowOf[group] = i
-			row := ListRow{Line: rec.line, Name: shown, Outcome: ListAdd, order: o, ref: nameKey(ref)}
+			row := ListRow{Line: rec.line, Name: shown, Outcome: ListAdd, order: o, ref: nameKey(ref), dated: date != ""}
 			if ref != "" {
 				row.Details = append(row.Details, "Order "+ref)
 			}
@@ -220,13 +220,16 @@ func (s *ListImportService) planOrders(ctx context.Context, workspaceID int, pla
 		}
 		// The key is made from the order itself, so the same list sent again
 		// that day, from this page or a new one, places nothing twice.
-		row.order.ClientToken = orderListKey(row.order, row.ref)
+		row.order.ClientToken = orderListKey(row.order, row.ref, row.dated)
 		placed, err := s.Orders.PlacedWith(ctx, workspaceID, row.order.ClientToken)
 		if err != nil {
 			return err
 		}
 		if placed != 0 {
 			row.Outcome, row.Reason = ListSkip, "The same order was already added from a list. To repeat it, use New order."
+			if row.ref != "" {
+				row.Reason = "This customer's order with this number was already added from a list. If this is another order, or it has changed, use New order or give it a new number."
+			}
 			continue
 		}
 		need := map[int]int{}
@@ -274,15 +277,24 @@ func (s *ListImportService) phone(ctx context.Context, v string) (string, bool) 
 	return c.PhoneNumber, phoneLike(v)
 }
 
-func orderListKey(o domain.Order, ref string) string {
+// orderListKey is the order's one-time key. An order number says which order
+// it is, so a numbered list sent again on another day, or with a line more,
+// is still the same order; its day counts only when the list gives one.
+// Without a number, the order is its customer, day and items.
+func orderListKey(o domain.Order, ref string, dated bool) string {
 	h := sha256.New()
-	fmt.Fprintf(h, "%d|%t|%s|%q", o.CustomerID, o.WalkIn, o.OrderDate.Format(time.DateOnly), o.Notes)
-	for _, it := range o.Items {
-		fmt.Fprintf(h, "|%d:%d", it.ProductID, it.Quantity)
-	}
+	fmt.Fprintf(h, "%d|%t", o.CustomerID, o.WalkIn)
 	if ref != "" {
-		// Two order numbers are two orders, even with the same items.
 		fmt.Fprintf(h, "|ref:%q", ref)
+	}
+	if ref == "" || dated {
+		fmt.Fprintf(h, "|%s", o.OrderDate.Format(time.DateOnly))
+	}
+	if ref == "" {
+		fmt.Fprintf(h, "|%q", o.Notes)
+		for _, it := range o.Items {
+			fmt.Fprintf(h, "|%d:%d", it.ProductID, it.Quantity)
+		}
 	}
 	return "list-" + hex.EncodeToString(h.Sum(nil))[:40]
 }
