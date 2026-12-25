@@ -41,6 +41,15 @@ func TestFinanceFindings(t *testing.T) {
 		{"Nepal, standard rate, registered", make("NP", func(s *FinanceSettings) { s.Rate, s.Registration, s.Number = 13, Registered, "3" }), nepal},
 		{"Nepal, rate but not said", make("NP", func(s *FinanceSettings) { s.Rate = 13 }), append([]string{"registration_unknown"}, nepal...)},
 		{"Nepal, another rate", make("NP", func(s *FinanceSettings) { s.Rate, s.Registration, s.Number = 5, Registered, "3" }), append([]string{"rate_unusual"}, nepal...)},
+		{"claims back, registered", make("US", func(s *FinanceSettings) {
+			s.Rate, s.Number, s.Registration, s.PurchaseTax = 8, "1", Registered, PurchaseTaxRecoverable
+		}), []string{"purchase_tax_mixed"}},
+		{"claims back, not registered", make("US", func(s *FinanceSettings) { s.Registration, s.PurchaseTax = NotRegistered, PurchaseTaxRecoverable }), []string{"recoverable_not_registered", "purchase_tax_mixed"}},
+		{"claims back, not said", make("NP", func(s *FinanceSettings) { s.PurchaseTax = PurchaseTaxRecoverable }), append([]string{"recoverable_registration_unknown", "purchase_tax_mixed"}, nepal...)},
+		{"can't claim, not registered", make("NP", func(s *FinanceSettings) { s.Registration, s.PurchaseTax = NotRegistered, PurchaseTaxInCost }), nepal},
+		{"can't claim, registered", make("US", func(s *FinanceSettings) {
+			s.Rate, s.Number, s.Registration, s.PurchaseTax = 8, "1", Registered, PurchaseTaxInCost
+		}), []string{"purchase_tax_registered"}},
 		{"a country not registered here", make("FR", func(s *FinanceSettings) { s.Rate = 20 }), nil},
 	} {
 		if got := codes(tc.s.Findings()); !slices.Equal(got, tc.want) {
@@ -73,6 +82,14 @@ func TestFinanceChangeFindings(t *testing.T) {
 	was.SellsOnline, now.SellsOnline = false, false
 	if got := now.ChangeFindings(was); got != nil {
 		t.Errorf("no store: %v", got)
+	}
+	was = now
+	for treatment, want := range map[string]string{PurchaseTaxRecoverable: "without tax", PurchaseTaxInCost: "with tax included", PurchaseTaxUnset: "won't ask for tax"} {
+		was.PurchaseTax, now.PurchaseTax = "before", treatment
+		was.Name, now.Name = "Tax", "Tax"
+		if got := now.ChangeFindings(was); !slices.Equal(codes(got), []string{"purchase_tax_new", "purchase_tax_old"}) || !strings.Contains(got[0].Text, want) {
+			t.Errorf("%s: %v", treatment, got)
+		}
 	}
 }
 

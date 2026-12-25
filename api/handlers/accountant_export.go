@@ -18,7 +18,8 @@ import (
 
 // AccountantExportHandler serves GET /executive/export.csv, which downloads
 // a date range's sales and tax (kind=sales) or payments received
-// (kind=payments) for the business's accountant. Owners and admins only.
+// (kind=payments) for the business's accountant. Owners, admins and
+// accountants only.
 // Customer names are included only with names=1. The export reads the same
 // records as the executive report and never writes.
 type AccountantExportHandler struct {
@@ -39,7 +40,7 @@ func (h *AccountantExportHandler) ServeHTTP(w http.ResponseWriter, r *http.Reque
 		http.Redirect(w, r, "/", http.StatusSeeOther)
 		return
 	}
-	if !acct.CanManageTeam() {
+	if !acct.CanSeeBooks() {
 		http.Error(w, "Only owners and admins can download reports for the accountant.", http.StatusForbidden)
 		return
 	}

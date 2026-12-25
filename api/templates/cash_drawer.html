@@ -61,7 +61,7 @@
 <body>
 {{ template "app_nav" (dict "Active" "orders" "Account" $.Account) }}
 {{ template "auth_nav" . }}
-{{ $v := .CashDrawer }}
+{{ $v := .CashDrawer }}{{ $reader := .Account.Accountant }}
 <main class="page wide drawer-grid">
     <section class="card" aria-labelledby="drawer-title">
         <div class="drawer-heading">
@@ -87,6 +87,7 @@
     {{ if not $v.Opened }}
     <section class="card" aria-labelledby="drawer-open">
         <h2 id="drawer-open">Opening cash</h2>
+        {{ if $reader }}<p>No opening cash is recorded for this business day.</p>{{ else }}
         <p>Enter the cash already in the drawer at the start of this business day.</p>
         <form class="drawer-fields" method="post" action="/cash-drawer">
             <input type="hidden" name="date" value="{{ $v.Date }}">
@@ -94,6 +95,7 @@
             <label>Cash at opening ({{ currencySign }}) <input name="amount" type="number" min="0" step="0.01" inputmode="decimal" value="{{ $v.OpeningInput }}" required></label>
             <button name="action" value="open" class="btn btn-primary" type="submit">Record opening cash</button>
         </form>
+        {{ end }}
     </section>
     {{ else }}
     <section class="card" aria-labelledby="drawer-summary">
@@ -107,7 +109,7 @@
         <p class="drawer-meta">Opened by {{ $v.Day.OpenedBy }} on {{ $v.OpeningTime }}.</p>
     </section>
 
-    {{ if and (not $v.Closed) (not $v.Reviewing) }}
+    {{ if and (not $v.Closed) (not $v.Reviewing) (not $reader) }}
     <section class="card" aria-labelledby="drawer-move">
         <h2 id="drawer-move">Cash paid in or out</h2>
         <p>Use this for cash added or removed outside a sale or refund.</p>
@@ -123,7 +125,7 @@
     {{ end }}
 
     <section class="card" aria-labelledby="drawer-count"{{ if $v.Reviewing }} id="closeout-review" tabindex="-1"{{ end }}>
-        <h2 id="drawer-count">{{ if $v.Closed }}Closeout record{{ else if $v.Reviewing }}Review closeout{{ else }}Count tenders{{ end }}</h2>
+        <h2 id="drawer-count">{{ if $v.Closed }}Closeout record{{ else if $v.Reviewing }}Review closeout{{ else if $reader }}Closeout{{ else }}Count tenders{{ end }}</h2>
         {{ if $v.Closed }}
         <p>Closed by {{ $v.Day.ClosedBy }} on {{ $v.ClosedTime }}. This business date is locked.</p>
         {{ with $v.Day.Note }}<p><strong>Closeout note</strong> · {{ . }}</p>{{ end }}
@@ -145,7 +147,7 @@
             {{ end }}
         </ul>
         {{ end }}
-        {{ if not $v.Closed }}
+        {{ if and $reader (not $v.Closed) }}<p>This day hasn't been counted and closed yet.</p>{{ else if not $v.Closed }}
         <form method="post" action="/cash-drawer">
             <input type="hidden" name="date" value="{{ $v.Date }}">
             <input type="hidden" name="token" value="{{ $v.Token }}">

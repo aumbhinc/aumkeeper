@@ -57,6 +57,9 @@ var (
 	ErrSupplierInvoiceUsed = errors.New("that supplier invoice was already recorded")
 	ErrNoInventoryAccount  = errors.New("the books have no active inventory or accounts payable account")
 	ErrNoReorder           = errors.New("no product needs reordering")
+	ErrBillTax             = errors.New("the tax on a bill is from zero to the bill's total")
+	ErrBillTaxChanged      = errors.New("how tax on purchases is treated changed since the bill was entered")
+	ErrBillTaxAccount      = errors.New("the books' recoverable tax account is archived, or its code is used for something else")
 	ErrBillPeriodClosed    = errors.New("the books are closed for that date: record the bill on a later date")
 )
 
@@ -804,7 +807,8 @@ func ReceivePurchaseOrder(ctx context.Context, pool *pgxpool.Pool, ws int, poID 
 // A bill above the value received on the order, counting earlier bills, is
 // refused with ErrBillExceedsReceived: the business does not owe for goods
 // that have not arrived. A manager can accept a bill-first delivery with
-// AcceptAhead and a reason; the excess is recorded on the bill.
+// AcceptAhead and a reason; the excess is recorded on the bill. Tax the
+// business claims back is not value received, so it is left out of this.
 type POBillInput struct {
 	Cents       int64
 	InvoiceRef  string
@@ -812,6 +816,12 @@ type POBillInput struct {
 	Key         string
 	AcceptAhead bool
 	AheadReason string
+	// TaxCents is the tax inside Cents as printed on the bill (#1538), nil
+	// when none was entered. TaxTreatment is the setting the person entering
+	// the bill was shown, "" for unset; if the business has another by now,
+	// the bill is refused with ErrBillTaxChanged.
+	TaxCents     *int64
+	TaxTreatment string
 	// Now is the clock used when On is zero; zero means time.Now().
 	Now time.Time
 }
@@ -827,12 +837,30 @@ type POBill struct {
 	// AheadCents is the part of the bill beyond what had been received when
 	// it was accepted; zero for an ordinary bill.
 	AheadCents int64
-	Duplicate  bool
+	// TaxCents is the tax inside Cents, nil when none was entered, and
+	// TaxTreatment how it was posted: a domain.PurchaseTax constant.
+	TaxCents     *int64
+	TaxTreatment string
+	Duplicate    bool
 }
+
+// RecoverableCents is the part of the bill that is tax claimed back.
+func (b POBill) RecoverableCents() int64 {
+	if b.TaxCents == nil {
+		return 0
+	}
+	return domain.RecoverableTax(b.TaxTreatment, *b.TaxCents)
+}
+
+// billCostSQL is what a purchase_order_bills row b cost the business: its
+// total less the tax claimed back.
+const billCostSQL = `(b.cents - CASE WHEN b.tax_treatment = 'recoverable' THEN COALESCE(b.tax_cents, 0) ELSE 0 END)`
 
 // RecordSupplierBill records what a supplier charged for an order: it posts
 // one unpaid bill to accounts payable (debit inventory, credit payables)
-// through the books' receipt path, and links it to the order. Drafts cannot
+// through the books' receipt path, and links it to the order. Tax the
+// business claims back goes to its own account instead of inventory; any
+// other tax is part of the inventory debit, once. Drafts cannot
 // be billed. Owners and admins only. Reusing the key, or the supplier's
 // invoice number, never posts a second time.
 func RecordSupplierBill(ctx context.Context, pool *pgxpool.Pool, ws int, poID int64, in POBillInput, by domain.User) (POBill, error) {
@@ -843,6 +871,8 @@ func RecordSupplierBill(ctx context.Context, pool *pgxpool.Pool, ws int, poID in
 		return POBill{}, ErrPOKey
 	case in.Cents <= 0 || in.Cents > maxCents:
 		return POBill{}, ErrBillAmount
+	case in.TaxCents != nil && (*in.TaxCents < 0 || *in.TaxCents > in.Cents):
+		return POBill{}, ErrBillTax
 	case utf8.RuneCountInString(in.InvoiceRef) > 80 || utf8.RuneCountInString(in.AheadReason) > 200:
 		return POBill{}, ErrPOText
 	}
@@ -902,6 +932,20 @@ func RecordSupplierBill(ctx context.Context, pool *pgxpool.Pool, ws int, poID in
 			return POBill{}, fmt.Errorf("check invoice: %w", err)
 		}
 	}
+	if in.TaxTreatment == "" {
+		in.TaxTreatment = domain.PurchaseTaxUnset
+	}
+	var treatment string
+	if err := tx.QueryRow(ctx, `
+		SELECT COALESCE((SELECT purchase_tax FROM business_finance_settings WHERE workspace_id = $1), 'unset')`, ws).Scan(&treatment); err != nil {
+		return POBill{}, fmt.Errorf("read tax setting: %w", err)
+	}
+	if treatment != in.TaxTreatment || treatment == domain.PurchaseTaxUnset && in.TaxCents != nil {
+		return POBill{}, ErrBillTaxChanged
+	}
+	b := POBill{POID: poID, InvoiceRef: in.InvoiceRef, Cents: in.Cents, BilledOn: day, TaxCents: in.TaxCents, TaxTreatment: treatment}
+	recoverable := b.RecoverableCents()
+	goods := in.Cents - recoverable
 	// A business that has not posted to these accounts yet has no row for
 	// them: create what a bill needs, as POS journals do, never overwriting
 	// an account the business already has.
@@ -924,7 +968,7 @@ func RecordSupplierBill(ctx context.Context, pool *pgxpool.Pool, ws int, poID in
 		return POBill{}, err
 	}
 	var ahead int64
-	if excess := rec.BilledCents + in.Cents - rec.ReceivedCents; excess > 0 {
+	if excess := rec.BilledCostCents + goods - rec.ReceivedCents; excess > 0 && goods > 0 {
 		if !in.AcceptAhead {
 			var code string
 			if err := tx.QueryRow(ctx, `SELECT currency FROM workspaces WHERE id = $1`, ws).Scan(&code); err != nil {
@@ -932,12 +976,12 @@ func RecordSupplierBill(ctx context.Context, pool *pgxpool.Pool, ws int, poID in
 			}
 			money := currency.For(code).Plain
 			return POBill{}, fmt.Errorf("%w: %s received, %s already billed, this bill is %s",
-				ErrBillExceedsReceived, money(rec.ReceivedCents), money(rec.BilledCents), money(in.Cents))
+				ErrBillExceedsReceived, money(rec.ReceivedCents), money(rec.BilledCostCents), money(goods))
 		}
 		if in.AheadReason == "" {
 			return POBill{}, ErrBillAheadReason
 		}
-		ahead = min(excess, in.Cents)
+		ahead = min(excess, goods)
 	}
 	var inventory int64
 	err = tx.QueryRow(ctx, `SELECT id FROM accounting_accounts WHERE workspace_id = $1 AND code = $2 AND active`, ws, accounting.CodeInventory).Scan(&inventory)
@@ -953,13 +997,27 @@ func RecordSupplierBill(ctx context.Context, pool *pgxpool.Pool, ws int, poID in
 	if in.InvoiceRef != "" {
 		memo += " invoice " + in.InvoiceRef
 	}
+	var splits []accounting.Split
+	if goods > 0 {
+		splits = append(splits, accounting.Split{AccountID: inventory, Cents: goods, Memo: memo})
+	}
+	if recoverable > 0 {
+		ids, err := resolveLedgerAccounts(ctx, tx, ws, starterAccounts(accounting.CodeRecoverableTax))
+		if errors.Is(err, pgx.ErrNoRows) {
+			return POBill{}, ErrBillTaxAccount
+		}
+		if err != nil {
+			return POBill{}, err
+		}
+		splits = append(splits, accounting.Split{AccountID: ids[accounting.CodeRecoverableTax], Cents: recoverable, Memo: memo + " tax"})
+	}
 	// The journal posts inside this transaction (the books take it as their
 	// db), so it and its link to the order commit or roll back together and
 	// no second connection is held while this one waits. Posting is also
 	// idempotent on its key.
 	if _, err := accounting.PostReceipt(ctx, tx, accounting.Receipt{
 		WorkspaceID: int64(ws), Key: billKey, Date: day, Vendor: vendor, TotalCents: in.Cents,
-		Splits: []accounting.Split{{AccountID: inventory, Cents: in.Cents, Memo: memo}},
+		Splits: splits,
 	}, int64(by.ID)); err != nil {
 		if errors.Is(err, accounting.ErrNotApprover) {
 			return POBill{}, ErrNotManager
@@ -972,15 +1030,15 @@ func RecordSupplierBill(ctx context.Context, pool *pgxpool.Pool, ws int, poID in
 		}
 		return POBill{}, fmt.Errorf("post bill: %w", err)
 	}
-	b := POBill{POID: poID, BillKey: billKey, InvoiceRef: in.InvoiceRef, Cents: in.Cents, BilledOn: day, AheadCents: ahead}
+	b.BillKey, b.AheadCents = billKey, ahead
 	reason := ""
 	if ahead > 0 {
 		reason = in.AheadReason
 	}
 	err = tx.QueryRow(ctx, `
-		INSERT INTO purchase_order_bills (workspace_id, po_id, supplier_id, bill_key, invoice_ref, cents, billed_on, ahead_cents, ahead_reason, request_key, created_by)
-		VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11) RETURNING id`,
-		ws, poID, supplierID, billKey, in.InvoiceRef, in.Cents, day, ahead, reason, in.Key, nullIfZero(by.ID)).Scan(&b.ID)
+		INSERT INTO purchase_order_bills (workspace_id, po_id, supplier_id, bill_key, invoice_ref, cents, billed_on, ahead_cents, ahead_reason, request_key, created_by, tax_cents, tax_treatment)
+		VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13) RETURNING id`,
+		ws, poID, supplierID, billKey, in.InvoiceRef, in.Cents, day, ahead, reason, in.Key, nullIfZero(by.ID), in.TaxCents, treatment).Scan(&b.ID)
 	if poUnique(err) {
 		return POBill{}, ErrSupplierInvoiceUsed
 	}
@@ -996,8 +1054,8 @@ func RecordSupplierBill(ctx context.Context, pool *pgxpool.Pool, ws int, poID in
 func billByKey(ctx context.Context, q querier, ws int, key string) (POBill, error) {
 	var b POBill
 	err := q.QueryRow(ctx, `
-		SELECT id, po_id, bill_key, invoice_ref, cents, billed_on, ahead_cents FROM purchase_order_bills
-		WHERE workspace_id = $1 AND request_key = $2`, ws, key).Scan(&b.ID, &b.POID, &b.BillKey, &b.InvoiceRef, &b.Cents, &b.BilledOn, &b.AheadCents)
+		SELECT id, po_id, bill_key, invoice_ref, cents, billed_on, ahead_cents, tax_cents, tax_treatment FROM purchase_order_bills
+		WHERE workspace_id = $1 AND request_key = $2`, ws, key).Scan(&b.ID, &b.POID, &b.BillKey, &b.InvoiceRef, &b.Cents, &b.BilledOn, &b.AheadCents, &b.TaxCents, &b.TaxTreatment)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return POBill{}, ErrNotFound
 	}
@@ -1017,7 +1075,11 @@ type POReconciliation struct {
 	OrderedCents     int64
 	ReceivedCents    int64
 	BilledCents      int64
-	// UnbilledCents is received less billed: positive when goods have
+	// BilledCostCents is BilledCents less the tax claimed back.
+	BilledCostCents int64
+	// BilledTaxCents is the tax entered on the bills, claimed back or not.
+	BilledTaxCents int64
+	// UnbilledCents is received less the billed cost: positive when goods have
 	// arrived that the supplier has not billed; negative when billed ahead.
 	UnbilledCents int64
 }
@@ -1048,11 +1110,13 @@ func ReconcilePurchaseOrder(ctx context.Context, q poReader, ws int, poID int64)
 	if err != nil {
 		return r, fmt.Errorf("sum receipts: %w", err)
 	}
-	err = q.QueryRow(ctx, `SELECT COALESCE(SUM(cents), 0)::bigint FROM purchase_order_bills WHERE workspace_id = $1 AND po_id = $2`, ws, poID).Scan(&r.BilledCents)
+	err = q.QueryRow(ctx, `
+		SELECT COALESCE(SUM(b.cents), 0)::bigint, COALESCE(SUM(`+billCostSQL+`), 0)::bigint, COALESCE(SUM(b.tax_cents), 0)::bigint
+		FROM purchase_order_bills b WHERE b.workspace_id = $1 AND b.po_id = $2`, ws, poID).Scan(&r.BilledCents, &r.BilledCostCents, &r.BilledTaxCents)
 	if err != nil {
 		return r, fmt.Errorf("sum bills: %w", err)
 	}
-	r.UnbilledCents = r.ReceivedCents - r.BilledCents
+	r.UnbilledCents = r.ReceivedCents - r.BilledCostCents
 	return r, nil
 }
 
@@ -1065,7 +1129,8 @@ type SupplierBalance struct {
 	// supplier has billed, recorded through RecordSupplierBill.
 	ReceivedCents int64
 	BilledCents   int64
-	// UnbilledReceivedCents is received less billed.
+	// UnbilledReceivedCents is received less billed, leaving out billed tax
+	// that is claimed back.
 	UnbilledReceivedCents int64
 	// OwedCents is what is still unpaid on the billed amounts, from the
 	// books' open bills; SettledCents is billed less owed (paid or credited).
@@ -1101,20 +1166,22 @@ func SupplierBalanceFor(ctx context.Context, pool *pgxpool.Pool, ws int, supplie
 	if err != nil {
 		return b, fmt.Errorf("sum receipts: %w", err)
 	}
-	rows, err := pool.Query(ctx, `SELECT bill_key, cents FROM purchase_order_bills WHERE workspace_id = $1 AND supplier_id = $2`, ws, supplierID)
+	rows, err := pool.Query(ctx, `SELECT b.bill_key, b.cents, `+billCostSQL+` FROM purchase_order_bills b WHERE b.workspace_id = $1 AND b.supplier_id = $2`, ws, supplierID)
 	if err != nil {
 		return b, fmt.Errorf("read bills: %w", err)
 	}
 	bills := map[string]int64{}
+	var billedCost int64
 	for rows.Next() {
 		var k string
-		var c int64
-		if err := rows.Scan(&k, &c); err != nil {
+		var c, cost int64
+		if err := rows.Scan(&k, &c, &cost); err != nil {
 			rows.Close()
 			return b, fmt.Errorf("read bill: %w", err)
 		}
 		bills[k] = c
 		b.BilledCents += c
+		billedCost += cost
 	}
 	if err := rows.Err(); err != nil {
 		return b, fmt.Errorf("read bills: %w", err)
@@ -1132,7 +1199,7 @@ func SupplierBalanceFor(ctx context.Context, pool *pgxpool.Pool, ws int, supplie
 			b.OwedCents += ob.OpenCents
 		}
 	}
-	b.UnbilledReceivedCents = b.ReceivedCents - b.BilledCents
+	b.UnbilledReceivedCents = b.ReceivedCents - billedCost
 	b.SettledCents = b.BilledCents - b.OwedCents
 	return b, nil
 }

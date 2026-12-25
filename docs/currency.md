@@ -36,7 +36,17 @@ Founder decision, 22 Dec 2026 (Operation Aum Global, #1332): AumKeeper works in 
 - **Nothing silent.** A change to what customers pay is shown and needs a second press. A page older than the last change can't save (`version`). A rate saved from New sale, or a change of country, clears the confirmation.
 - **A sale with no tax when prices include it** (`no_tax_price`). `keep` leaves the shelf price; `reduce` takes off the tax inside it. `SaleTax.Exempt` and `NoTaxReduces` carry it into `PriceSale`. The order keeps the amount in `tax_removed`, which is part of `discount`, so `total = subtotal − discount` still holds.
 - **Financial year.** A month and a day. Nepal's Shrawan 1 moves in the Gregorian calendar, so July 17 is offered as 2026's date with a note to confirm it each year. It sets the "this year's report" link and appears in the summary; no report closes on it.
-- **Not offered yet.** How tax on purchases is treated (`purchase_tax`): the column exists, and the page says bills don't record it, until #1538.
+
+## Tax on purchases (#1538)
+
+The owner chooses on Business settings (`purchase_tax`): `unset` (bills have one total, all of it cost: how every business starts), `recoverable` (claimed back) or `in_cost` (not claimed back). AumKeeper doesn't decide which applies, and doesn't split a partly claimable tax or handle exempt sales: an accountant does.
+
+- **Two separate events.** Receiving a delivery sets stock and the averaged product cost from the typed cost, and posts nothing. The supplier's bill posts the ledger. They agree only when costs are typed on the same basis as the bill's cost, so every cost box says "without" or "with" tax once a treatment is chosen.
+- **A bill** stores `tax_cents` (typed from the paper bill, `NULL` if not entered, never filled in) and `tax_treatment`, the setting when it was recorded. Recoverable: Dr 1160 total less tax, Dr 1205 Tax recoverable on purchases, Cr 2100 total. In cost: Dr 1160 total, Cr 2100 total. The form sends back the treatment it showed; if the setting has changed, the bill is refused.
+- **Received against billed** compares the bill without its claimable tax. A gap of exactly the tax means costs were probably typed the other way: the order page says so, and nothing is corrected for the owner.
+- **Vendor credits** (`VendorCredit.TaxCents`) give tax back to 1205, never more than the bill still holds. There is no page for credits yet.
+- **The report** (`accounting.TaxOnBooks`, on Reports) is 2130 beside 1205 from posted journals, by posting date. Anything else on those accounts is shown on its own line, so it always equals the ledger. It is not a tax return.
+- **Not covered:** income and expense entries (`ledger_entries`) post no journals, so they record no tax.
 
 ## Choosing a country (#1341)
 

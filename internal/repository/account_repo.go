@@ -276,6 +276,7 @@ func (r *accountRepository) AccountBySession(ctx context.Context, hash []byte, n
 		wsTaxName, wsTaxNumber              *string
 		wsTaxRate                           *float64
 		wsTaxIncl                           *bool
+		wsPurchaseTax                       string
 		wsAt                                *time.Time
 		subStatus, subPlan                  *string
 		subTrialEnds                        *time.Time
@@ -289,6 +290,7 @@ func (r *accountRepository) AccountBySession(ctx context.Context, hash []byte, n
 		SELECT u.id, u.email, u.full_name, u.email_verified_at, u.created_at,
 		       w.id, w.name, w.industry, w.team_size, w.state, w.time_zone, w.country, w.currency, w.tax_name, w.tax_number,
 		       w.sales_tax_rate::float8, w.prices_include_tax, w.created_by, w.created_at,
+		       COALESCE((SELECT f.purchase_tax FROM business_finance_settings f WHERE f.workspace_id = w.id), 'unset'),
 		       COALESCE(w.role, ''), COALESCE(w.finance_settings, FALSE),
 		       `+effectiveStatus("sub", "$2")+`, sub.plan,
 		       -- A workspace with no subscription row (should not happen)
@@ -311,7 +313,7 @@ func (r *accountRepository) AccountBySession(ctx context.Context, hash []byte, n
 	`, hash, now, domain.TrialLength).Scan(
 		&a.User.ID, &a.User.Email, &a.User.FullName, &a.User.EmailVerifiedAt, &a.User.CreatedAt,
 		&wsID, &wsName, &wsInd, &wsSize, &wsSt, &wsZone, &wsCountry, &wsCurrency, &wsTaxName, &wsTaxNumber, &wsTaxRate, &wsTaxIncl, &wsBy, &wsAt,
-		&a.Role, &a.FinanceAllowed,
+		&wsPurchaseTax, &a.Role, &a.FinanceAllowed,
 		&subStatus, &subPlan, &subTrialEnds,
 		&pinned, &wsRequire2FA,
 		&a.SecondFactorPending, &a.TwoFactorOn,
@@ -327,7 +329,8 @@ func (r *accountRepository) AccountBySession(ctx context.Context, hash []byte, n
 			ID: *wsID, Name: *wsName, Industry: *wsInd, TeamSize: *wsSize,
 			State: *wsSt, TimeZone: *wsZone, CreatedAt: *wsAt,
 			Country: *wsCountry, Currency: *wsCurrency, TaxName: *wsTaxName, TaxNumber: *wsTaxNumber,
-			SaleTax: domain.SaleTax{Rate: *wsTaxRate, Inclusive: *wsTaxIncl},
+			SaleTax:     domain.SaleTax{Rate: *wsTaxRate, Inclusive: *wsTaxIncl},
+			PurchaseTax: wsPurchaseTax,
 		}
 		if wsRequire2FA != nil {
 			ws.RequireTwoFactor = *wsRequire2FA

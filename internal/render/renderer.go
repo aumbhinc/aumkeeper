@@ -414,6 +414,15 @@ type MissingCostRow struct {
 	CostNow bool
 }
 
+// TaxOnBooksView is the report's tax section, as printed amounts. Other is
+// "" when nothing else touched the tax accounts.
+type TaxOnBooksView struct {
+	Collected, Recoverable, Net, Other string
+	// Claimable is set when more was paid on purchases than collected; Net
+	// is then printed without its sign.
+	Claimable bool
+}
+
 type ExecutiveView struct {
 	Unavailable bool
 	Error       string
@@ -425,9 +434,12 @@ type ExecutiveView struct {
 	Label    string
 	Presets  []ReportPreset
 
-	Orders             int
-	Sales              float64
-	SalesTax           float64
+	Orders   int
+	Sales    float64
+	SalesTax float64
+	// TaxOnBooks is tax on sales beside tax claimed back on purchases, from
+	// the ledger (#1538); nil for a business that claims none back.
+	TaxOnBooks         *TaxOnBooksView
 	GrossProfit        float64
 	GrossProfitKnown   bool
 	MissingSalesCosts  int64
@@ -1540,6 +1552,9 @@ type TeamView struct {
 	// Values to keep in the invite form after an error.
 	InviteEmail string
 	InviteRole  string
+	// AccountantSees says what an accountant can open, on the form and on
+	// their invitation.
+	AccountantSees string
 
 	// Accept page.
 	Token         string
@@ -1597,10 +1612,16 @@ type BusinessSettingsView struct {
 	ExampleTax   string // the tax column's heading
 	ExampleError string
 	Asking       []string
+	AskingSales  bool // the change is to what sales charge
+
+	// PurchaseTax is the choice for tax on purchases (#1538), and
+	// PurchaseTaxNote what the country's profile says about it.
+	PurchaseTax, PurchaseTaxNote string
 
 	TimeZoneURL string // where the time zone is changed, "" if not by this person
 	YearURL     string // the report for this financial year
-	Owner       bool   // may choose which admins change these settings
+	Owner       bool   // may choose who changes these settings
+	ReadOnly    bool   // an accountant who may look but not change
 	Admins      []SettingChoice
 	History     []FinanceHistoryRow
 	MadeOn      string // on the summary
@@ -1629,9 +1650,13 @@ type AccountBar struct {
 	Store bool
 
 	CanManageCash bool
-	// CanFinance links to Business settings: an owner, or an admin an owner
-	// allowed (#1535).
+	// CanFinance links to Business settings: an owner, an admin an owner
+	// allowed (#1535), or an accountant.
 	CanFinance bool
+	// Accountant is set for a business's outside accountant (#1537): the
+	// menu lists only what they can open, pages leave out what they can't
+	// use, and Aum isn't there.
+	Accountant bool
 	// PlatformAdmin is set for AumKeeper staff (ADMIN_EMAILS): the menu
 	// links to the staff pages. The pages check the address themselves.
 	PlatformAdmin bool
@@ -1648,6 +1673,10 @@ type AccountBar struct {
 	// Tax is what the business calls its tax, and its registration number
 	// (#1339).
 	Tax currency.Tax
+	// CostTaxHint says whether to type costs with or without tax (#1538);
+	// "" while the business hasn't said how tax on purchases is treated.
+	CostTaxHint string
+	PurchaseTax string // the setting itself, a domain.PurchaseTax constant
 	// PriceTaxRate is the tax rate inside the business's prices, in
 	// percent; 0 when tax is added or none is charged. Pages that compare
 	// a price with a cost take it off first.
@@ -2057,17 +2086,20 @@ func (r *Renderer) RenderStatus(w http.ResponseWriter, status int, page string, 
 		if b := data.Account.Business; b != "" {
 			fmt.Fprintf(w, `<script src="/static/js/business-binding.js?v=1" data-business="%s"></script>`, template.HTMLEscapeString(b))
 		}
-		// Aum, the one assistant on every page (#604).
-		mode, endpoint := aumSetup(data.Account)
-		// data-scope keys the conversation Aum keeps in the tab (#904), as
-		// drafts are keyed (#547): one person in one business. A store
-		// device (staff PIN sessions) gets none, so Aum keeps nothing there.
-		aumScope := data.Account.Scope
-		if data.Account.Store {
-			aumScope = ""
+		// Aum, the one assistant on every page (#604), except an
+		// accountant's (#1537).
+		if !data.Account.Accountant {
+			mode, endpoint := aumSetup(data.Account)
+			// data-scope keys the conversation Aum keeps in the tab (#904), as
+			// drafts are keyed (#547): one person in one business. A store
+			// device (staff PIN sessions) gets none, so Aum keeps nothing there.
+			aumScope := data.Account.Scope
+			if data.Account.Store {
+				aumScope = ""
+			}
+			fmt.Fprintf(w, `<script defer src="/static/js/ask-aum.js?v=5c17cd10" data-mode="%s" data-ai="%t" data-endpoint="%s" data-scope="%s"></script>`,
+				mode, aumDrafts(data.Account), endpoint, template.HTMLEscapeString(aumScope))
 		}
-		fmt.Fprintf(w, `<script defer src="/static/js/ask-aum.js?v=5c17cd10" data-mode="%s" data-ai="%t" data-endpoint="%s" data-scope="%s"></script>`,
-			mode, aumDrafts(data.Account), endpoint, template.HTMLEscapeString(aumScope))
 		body = body[i:]
 	}
 	w.Write(body)

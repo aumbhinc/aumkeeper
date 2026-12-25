@@ -43,7 +43,7 @@ func NewBulkEditHandler(r *render.Renderer, repo *repository.BulkEditRepository,
 }
 
 // Register adds the routes, each wrapped (sign-in) by wrap.
-func (h *BulkEditHandler) Register(mux *http.ServeMux, wrap func(http.Handler) http.Handler) {
+func (h *BulkEditHandler) Register(mux Router, wrap func(http.Handler) http.Handler) {
 	mux.Handle("GET /bulk-edit/{kind}", wrap(h))
 	mux.Handle("POST /bulk-edit/{kind}/check", wrap(h))
 	mux.Handle("GET /bulk-edit/{kind}/{id}", wrap(h))

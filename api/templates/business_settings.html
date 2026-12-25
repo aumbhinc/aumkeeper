@@ -24,6 +24,7 @@
 <input type="hidden" name="number" value="{{ .Number }}">
 <input type="hidden" name="inclusive" value="{{ if .Inclusive }}1{{ else }}0{{ end }}">
 <input type="hidden" name="no_tax" value="{{ if .NoTaxReduces }}reduce{{ else }}keep{{ end }}">
+<input type="hidden" name="purchase_tax" value="{{ .PurchaseTax }}">
 <input type="hidden" name="year_month" value="{{ .YearMonth }}">
 <input type="hidden" name="year_day" value="{{ .YearDay }}">
 {{ end }}
@@ -84,23 +85,23 @@ main a:not(.btn):not(.back-link){color:var(--action)}
 </style>
 </head>
 <body>
-{{ template "app_nav" (dict "Active" "business-settings" "Account" $.Account "Tabs" false) }}
+{{ template "app_nav" (dict "Active" "business-settings" "Account" $.Account "Tabs" $.Account.Accountant) }}
 {{ template "auth_nav" . }}
 {{ $v := .BusinessSettings }}
 {{ $errs := .Errors }}
 {{ $tax := $.Account.Tax }}
 <main class="page wide">
-    <a class="back-link" href="/dashboard">{{ icon "back" }}Dashboard</a>
+    <a class="back-link" href="/dashboard">{{ icon "back" }}{{ if .Account.Accountant }}Reports{{ else }}Dashboard{{ end }}</a>
     {{ with $v.Notice }}<div class="alert alert-notice" role="status">{{ . }}</div>{{ end }}
     {{ with $v.Problem }}<div class="alert alert-error" role="alert">{{ . }}</div>{{ end }}
 
     {{ if $v.Asking }}
     <section class="card bs-ask" aria-labelledby="ask-title">
         <h1 id="ask-title">Check this change</h1>
-        <p class="lead">This changes what customers pay or what is recorded, from the next sale on.</p>
+        <p class="lead">{{ if $v.AskingSales }}This changes what customers pay or what is recorded, from the next sale on.{{ else }}This changes what goes into your books, from the next supplier bill on.{{ end }}</p>
         {{ range $v.Asking }}<p>{{ . }}</p>{{ end }}
-        <div class="bs-box">{{ template "finance_examples" $ }}</div>
-        <p>Sales, invoices and refunds you already made stay as they are.</p>
+        {{ if $v.AskingSales }}<div class="bs-box">{{ template "finance_examples" $ }}</div>
+        <p>Sales, invoices and refunds you already made stay as they are.</p>{{ else }}<p>Confirm this choice with your accountant.</p>{{ end }}
         <form method="POST" action="/settings/business">
             {{ template "finance_hidden" $v }}
             <div class="bs-actions">
@@ -120,15 +121,22 @@ main a:not(.btn):not(.back-link){color:var(--action)}
             {{ end }}
         </dl>
         {{ if $v.Confirmed }}<p class="micro">Confirmed {{ $v.Confirmed }}.</p>
-        {{ else if not $v.Open }}
+        {{ else if not (or $v.Open $v.ReadOnly) }}
         <form method="POST" action="/settings/business">
             {{ template "finance_hidden" $v }}
             <button class="btn btn-primary" type="submit" name="step" value="save">This is right</button>
         </form>
         {{ end }}
-        <p class="micro">AumKeeper records what you choose. It can't tell you which taxes apply to you: ask your accountant or tax office.</p>
+        <p class="micro">AumKeeper records what {{ if $v.ReadOnly }}the business chooses{{ else }}you choose{{ end }}. It can't tell you which taxes apply{{ if not $.Account.Accountant }} to you: ask your accountant or tax office{{ end }}.</p>
     </section>
 
+    {{ if $v.ReadOnly }}
+    <section class="card">
+        <h2>What a sale looks like</h2>
+        {{ template "finance_examples" $ }}
+        <p class="micro">You can read these settings. To change them, ask an owner to allow you under "Who can change these settings".</p>
+    </section>
+    {{ else }}
     <details class="card bs-more" id="change"{{ if $v.Open }} open{{ end }}>
         <summary>{{ icon "chevron" }}Change these settings</summary>
         <form class="bs-form" id="bsForm" method="POST" action="/settings/business" novalidate>
@@ -185,6 +193,17 @@ main a:not(.btn):not(.back-link){color:var(--action)}
             </div>
 
             <fieldset>
+                <legend>{{ $tax.Label }} on what you buy <span class="opt">(optional)</span></legend>
+                <div class="field{{ if index $errs "purchase_tax" }} has-error{{ end }}" role="radiogroup" aria-label="{{ $tax.Label }} on what you buy">
+                    <label class="choice"><input type="radio" name="purchase_tax" value="unset"{{ if eq $v.PurchaseTax "unset" }} checked{{ end }}><span>Don't record it separately<small>Supplier bills have one total, and all of it is what your stock cost.</small></span></label>
+                    <label class="choice"><input type="radio" name="purchase_tax" value="recoverable"{{ if eq $v.PurchaseTax "recoverable" }} checked{{ end }}><span>I can claim the {{ $tax.Inline }} on purchases back<small>It is kept apart from what your stock cost. You enter costs without {{ $tax.Inline }}.</small></span></label>
+                    <label class="choice"><input type="radio" name="purchase_tax" value="in_cost"{{ if eq $v.PurchaseTax "in_cost" }} checked{{ end }}><span>I can't claim it back<small>It is part of what your stock cost. You enter costs with {{ $tax.Inline }} included.</small></span></label>
+                    {{ with index $errs "purchase_tax" }}<span class="field-error">{{ . }}</span>{{ end }}
+                    <span class="hint">{{ with $v.PurchaseTaxNote }}{{ . }} {{ end }}Confirm your choice with your accountant, also if only part can be claimed or some of your sales are exempt. AumKeeper doesn't work that out.</span>
+                </div>
+            </fieldset>
+
+            <fieldset>
                 <legend>Financial year</legend>
                 <div class="field{{ if index $errs "year" }} has-error{{ end }}">
                     <span id="year-label">First day of the year</span>
@@ -203,23 +222,24 @@ main a:not(.btn):not(.back-link){color:var(--action)}
             </div>
         </form>
     </details>
+    {{ end }}
 
     <details class="card bs-more">
         <summary>{{ icon "chevron" }}Costs and purchases</summary>
         <p><strong>Cost of your stock: moving average.</strong> Each delivery you receive with a cost is averaged with the stock you have, and a sale keeps the cost the item had when it was sold. AumKeeper works only this way, so there is nothing to choose.</p>
-        <p><strong>{{ $tax.Label }} on what you buy.</strong> AumKeeper doesn't record it separately on supplier bills yet. The cost you enter is the cost it uses. Your accountant can tell you whether you can claim that {{ $tax.Inline }} back, and so whether to leave it out of the cost.</p>
+        <p><strong>{{ $tax.Label }} on what you buy.</strong> Choose above how it is treated. Until you do, supplier bills don't record it, and the cost you enter is the cost AumKeeper uses. Your accountant can tell you whether you can claim that {{ $tax.Inline }} back.</p>
     </details>
 
     <details class="card bs-more" id="people">
         <summary>{{ icon "chevron" }}Who can change these settings</summary>
-        <p>Owners always can. {{ if $v.Owner }}Let an admin change them too, including the {{ $tax.Inline }} rate on New sale.{{ else }}An owner has allowed you. Only an owner can allow someone else.{{ end }}</p>
+        <p>Owners always can. {{ if $v.Owner }}Let an admin or your accountant change them too, including the {{ $tax.Inline }} rate on New sale.{{ else if $v.ReadOnly }}An owner can allow you.{{ else }}An owner has allowed you. Only an owner can allow someone else.{{ end }}</p>
         {{ if $v.Owner }}{{ if $v.Admins }}
         <ul class="bs-people">
             {{ range $v.Admins }}<li><span>{{ .Label }}<br><small>{{ if .On }}Can change these settings{{ else }}Can't change these settings{{ end }}</small></span>
                 <form method="POST" action="/settings/business/access"><input type="hidden" name="user" value="{{ .Value }}"><input type="hidden" name="allow" value="{{ if .On }}0{{ else }}1{{ end }}"><button class="btn" type="submit">{{ if .On }}Stop{{ else }}Allow{{ end }}<span class="sr-only"> {{ .Label }}</span></button></form></li>
             {{ end }}
         </ul>
-        {{ else }}<p>There are no admins. <a href="/team">Invite one on Team</a>.</p>{{ end }}{{ end }}
+        {{ else }}<p>There are no admins or accountants. <a href="/team">Invite one on Team</a>.</p>{{ end }}{{ end }}
     </details>
 
     <details class="card bs-more" id="history">
@@ -233,8 +253,8 @@ main a:not(.btn):not(.back-link){color:var(--action)}
     </details>
 
     <section class="card">
-        <h2>For your accountant</h2>
-        <p>These settings, what to check and recent changes, with nothing else about your business.</p>
+        <h2>{{ if .Account.Accountant }}Summary{{ else }}For your accountant{{ end }}</h2>
+        <p>These settings, what to check and recent changes, with nothing else about {{ if .Account.Accountant }}the{{ else }}your{{ end }} business.</p>
         <div class="bs-actions">
             <a class="btn" href="/settings/business/summary?download=1" download>Download summary</a>
             <a href="/settings/business/summary" target="_blank" rel="noopener">Open to print</a>
@@ -304,8 +324,8 @@ li{margin-bottom:8px}
 <p>{{ if $v.Confirmed }}Confirmed {{ $v.Confirmed }}.{{ else }}Not confirmed by the business as they are now.{{ end }}</p>
 <h2>Settings</h2>
 <table class="facts"><tbody>{{ range $v.Facts }}<tr><th scope="row">{{ .Label }}</th><td>{{ .Value }}</td></tr>
-{{ end }}<tr><th scope="row">Cost of stock</th><td>Moving average</td></tr>
-<tr><th scope="row">Tax on purchases</th><td>Not recorded separately</td></tr></tbody></table>
+{{ end }}<tr><th scope="row">Cost of stock</th><td>Moving average</td></tr>{{ if eq $v.PurchaseTax "unset" }}
+<tr><th scope="row">Tax on purchases</th><td>Not recorded separately</td></tr>{{ end }}</tbody></table>
 <h2>To check</h2>
 {{ if $v.Findings }}<ul>{{ range $v.Findings }}<li>{{ if eq (print .Severity) "accountant" }}<strong>For the accountant.</strong> {{ else if eq (print .Severity) "warn" }}<strong>Check this.</strong> {{ end }}{{ .Text }}</li>{{ end }}</ul>{{ else }}<p>AumKeeper's own checks found nothing to ask about. That is not a tax review.</p>{{ end }}
 <h2>Recent changes</h2>
