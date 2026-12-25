@@ -35,6 +35,7 @@
         {{ if .Enabled }}<p><button type="button" class="commerce-button" data-share-url="{{ .StoreURL }}" hidden>Share your store</button></p>{{ end }}
         <p class="commerce-muted"><a class="commerce-link" href="/online-store/domain">Use your own domain</a></p>
         <p class="commerce-muted">{{ if .Products }}{{ .Products }} product{{ if ne .Products 1 }}s{{ end }} for sale online.{{ else }}No products are for sale online yet, so customers would see an empty store. <a class="commerce-link" href="/online-store/products">Choose products</a>{{ end }}</p>
+        {{ template "quote_only" .QuoteOnly }}
         {{ if and .Ordering (not .PickupAddress) }}
         <p class="commerce-notice">{{ if and .Enabled .LegacyPickup }}Existing pickup stays on while you add a public address.{{ else }}Add a public pickup address before accepting pickup orders.{{ end }}</p>
         {{ end }}

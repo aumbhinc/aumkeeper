@@ -262,17 +262,22 @@
     chosen.sort(function (a, b) { return stem(a).localeCompare(stem(b), undefined, { numeric: true }); });
     $("status").textContent = "Checking " + chosen.length + " file names…";
     var matches = [];
+    // Few names at a time: each is looked up on its own, and a catalog of
+    // thousands must still answer well within the server's time limit.
+    var BATCH = 25;
     function ask(from) {
       if (from >= chosen.length) return Promise.resolve();
-      var names = chosen.slice(from, from + 100).map(function (f) { return f.name; });
+      var names = chosen.slice(from, from + BATCH).map(function (f) { return f.name; });
       return fetch("/products/photos/match", {
         method: "POST", credentials: "same-origin",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ names: names })
       }).then(answer).then(function (a) {
+        if (mine !== run) return; // other files were chosen meanwhile
         if (a.status !== 200) throw new Error(a.body.error);
         matches = matches.concat(a.body.matches);
-        return ask(from + 100);
+        $("status").textContent = "Checked " + matches.length + " of " + chosen.length + " file names…";
+        return ask(from + BATCH);
       });
     }
     ask(0).then(function () {
@@ -321,7 +326,8 @@
         r.state = "";
         r.message = a.body.error;
       } else {
-        r.state = a.status >= 500 ? "failed" : "refused";
+        // 400 (nothing arrived, or the box isn't ticked) can be tried again.
+        r.state = a.status >= 500 || a.status === 400 ? "failed" : "refused";
         r.message = "Not saved. " + a.body.error;
       }
     }).catch(function () {
