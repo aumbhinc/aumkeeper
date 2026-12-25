@@ -15,7 +15,7 @@ const productReportSQL = saleEventsCTE + `,
 		SELECT e.* FROM (
 			SELECT * FROM events
 			UNION ALL
-			SELECT o.id, o.channel, 0, '', 0, (o.total - o.tax) * 100, NULL, TRUE
+			SELECT o.id, o.channel, 0, '', 0, (o.total - o.tax) * 100, NULL, TRUE, TRUE
 			FROM orders o
 			WHERE o.workspace_id = $1 AND o.status = 'fulfilled' AND o.order_date BETWEEN $2 AND $3
 			  AND NOT EXISTS (SELECT 1 FROM order_items i WHERE i.order_id = o.id)
@@ -24,7 +24,7 @@ const productReportSQL = saleEventsCTE + `,
 		SELECT product_id, MAX(name) AS line_name, SUM(units)::int AS units, SUM(net_cents)::bigint AS sales,
 		       (COALESCE(SUM(cost_cents), 0) * 100)::bigint AS cost_hundredths,
 		       BOOL_OR(cost_cents IS NULL) AS missing,
-		       COALESCE(SUM(net_cents) FILTER (WHERE sold AND cost_cents IS NULL), 0)::bigint AS missing_sales
+		       COALESCE(SUM(net_cents) FILTER (WHERE uncosted), 0)::bigint AS missing_sales
 		FROM picked GROUP BY product_id
 	)
 	SELECT s.product_id, COALESCE(p.sku, ''), COALESCE(p.name, s.line_name), s.units, s.sales,
@@ -55,7 +55,11 @@ func (r *reportRepository) ProductReport(ctx context.Context, ws int, from, to t
 		if p.CostKnown {
 			p.CostCents = (cost + 50*sign(cost)) / 100
 		} else {
-			out.MissingCostProducts++
+			if p.ProductID == 0 {
+				out.MissingCostUnlisted = true
+			} else {
+				out.MissingCostProducts++
+			}
 			out.MissingCostSalesCents += missingSales
 		}
 		totalCost += cost
@@ -66,7 +70,7 @@ func (r *reportRepository) ProductReport(ctx context.Context, ws int, from, to t
 	if err := rows.Err(); err != nil {
 		return out, fmt.Errorf("product report: %w", err)
 	}
-	if out.Total.CostKnown = out.MissingCostProducts == 0; out.Total.CostKnown {
+	if out.Total.CostKnown = out.MissingCostProducts == 0 && !out.MissingCostUnlisted; out.Total.CostKnown {
 		out.Total.CostCents = (totalCost + 50*sign(totalCost)) / 100
 	}
 	return out, nil

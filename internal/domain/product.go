@@ -82,6 +82,9 @@ type Product struct {
 	// counted the product or moved its stock yet: how many there are is
 	// unknown. It is read from the records and never saved.
 	NotCounted bool
+	// CountedZero is set on a new product whose stock was entered as 0, so
+	// that 0 is saved as counted. It is only read when adding a product.
+	CountedZero bool
 
 	Status string
 

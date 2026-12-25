@@ -5,6 +5,7 @@ import (
 	"errors"
 
 	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/pgconn"
 )
 
 // The functions in this file serve the owner's own store pages. They take a
@@ -47,9 +48,13 @@ func setStorefrontLive(ctx context.Context, db CommerceDB, workspaceID int, live
 	if workspaceID <= 0 {
 		return errors.New("invalid storefront workspace")
 	}
-	tag, err := db.Exec(ctx, `UPDATE storefronts
+	var tag pgconn.CommandTag
+	err := trackWentOnline(ctx, db, workspaceID, func() (err error) {
+		tag, err = db.Exec(ctx, `UPDATE storefronts
 		SET enabled=$2, legacy_pickup=legacy_pickup AND $2, updated_at=now()
 		WHERE workspace_id=$1 AND (NOT $3 OR pickup_address <> '')`, workspaceID, live, requireAddress)
+		return err
+	})
 	if err != nil || tag.RowsAffected() > 0 {
 		return err
 	}

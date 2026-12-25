@@ -20,7 +20,8 @@ import (
 // ?problem= (#1347).
 var publishProblems = map[string]string{
 	"price": "Enter the online price as an amount, such as 6.99. Nothing was saved.",
-	"offer": "Turn on pickup or quote requests on the product's own page before you sell it online. Nothing was saved.",
+	"offer": "Choose how customers buy it before you sell it online. Nothing was saved.",
+	"free":  "Enter a price above zero, or choose “Ask for a quote” to show “Price on request”. Nothing was saved.",
 	"age":   "This product is age-restricted, so it's sold in your store only and can't be shown online. Nothing was saved.",
 	"check": "This looks like something customers may need to be old enough to buy. Open it to set its age limit, or to put it online if anyone can buy it. Nothing was saved.",
 	"retry": "That couldn't be saved just now. Please try again.",
@@ -116,7 +117,7 @@ func NewPublishingHandler(db repository.CommerceDB) http.Handler {
 				formProblem(w, r, http.StatusBadRequest, "That didn't go through", "The form couldn't be read. Nothing was saved. Open the page again and try once more.")
 				return
 			}
-			if r.PostForm.Get("action") == "picked" {
+			if a := r.PostForm.Get("action"); a == "picked" || a == "take-orders" {
 				var ids []int
 				for _, raw := range r.PostForm["pick"] {
 					id, err := strconv.Atoi(raw)
@@ -125,6 +126,18 @@ func NewPublishingHandler(db repository.CommerceDB) http.Handler {
 						return
 					}
 					ids = append(ids, id)
+				}
+				if a == "take-orders" {
+					// Priced items sold by quote only, that the owner ticked
+					// (#1499). The page listed each one with its price.
+					n, err := repository.TakeOrdersFor(r.Context(), db, ws, ids)
+					if err != nil {
+						log.Printf("❌ take orders for quote items workspace=%d: %v", ws, err)
+						publishProblem(w, r, "retry", 0)
+						return
+					}
+					http.Redirect(w, r, "/online-store/products?ordering="+strconv.FormatInt(n, 10), http.StatusSeeOther)
+					return
 				}
 				if len(ids) == 0 {
 					http.Redirect(w, r, "/online-store/products?show=waiting&none=1", http.StatusSeeOther)
@@ -206,7 +219,20 @@ func NewPublishingHandler(db repository.CommerceDB) http.Handler {
 				return
 			}
 			p := repository.OnlinePublishing{Published: r.PostForm.Get("published") == "on", PriceCents: domain.Cents(dollars), Pickup: r.PostForm.Get("pickup") == "on", Delivery: r.PostForm.Get("delivery") == "on", Shipping: r.PostForm.Get("shipping") == "on", Inquiry: r.PostForm.Get("inquiry") == "on"}
-			if p.Published && !p.Orderable() {
+			if raw, sent := r.PostForm["mode"]; sent {
+				// The choice on the page; the boxes above are what pages
+				// opened before it existed send (#1499).
+				var known bool
+				if p, known = p.WithMode(strings.Join(raw, "")); !known {
+					publishProblem(w, r, "offer", id)
+					return
+				}
+				if p.Published && p.PriceCents == 0 && p.Mode() != repository.SellQuote {
+					publishProblem(w, r, "free", id)
+					return
+				}
+			}
+			if p.Published && !p.Orderable() && !p.ShowOnly {
 				publishProblem(w, r, "offer", id)
 				return
 			}
@@ -307,6 +333,15 @@ func NewPublishingHandler(db repository.CommerceDB) http.Handler {
 			// CheckAge: Problem is about the product's missing age limit.
 			CheckAge bool
 			LeftOut  *leftOutView // after a bulk step that left some out
+			// QuoteItems have a price but only take quote requests (#1499).
+			QuoteItems []repository.PricedQuoteItem
+			// QuoteLeftOut counts those not listed because they look like
+			// tobacco, vapor or alcohol (#1594).
+			QuoteLeftOut int
+			// NowOrdering is how many the owner just switched to ordering;
+			// PickupReady whether the store can take those orders.
+			NowOrdering string
+			PickupReady bool
 		}
 		view.WaitingOnly = waitingOnly
 		view.Problem = publishProblems[r.URL.Query().Get("problem")]
@@ -319,6 +354,9 @@ func NewPublishingHandler(db repository.CommerceDB) http.Handler {
 			view.Added = strconv.Itoa(n)
 		}
 		view.CheckAge = r.URL.Query().Get("problem") == "check"
+		if n, err := strconv.Atoi(r.URL.Query().Get("ordering")); err == nil && n >= 0 {
+			view.NowOrdering = strconv.Itoa(n)
+		}
 		for rows.Next() {
 			var p row
 			var category, brand string
@@ -357,16 +395,18 @@ func NewPublishingHandler(db repository.CommerceDB) http.Handler {
 			return
 		}
 		view.Open = err == nil && sf.Enabled
+		view.PickupReady = err == nil && sf.PickupLocationReady()
 		view.StoreIssues = storeIssues(storeCheck{Exists: err == nil, LegacyPickup: sf.LegacyPickup, PickupPaused: sf.PickupPaused,
 			Address: sf.PickupAddress, Phone: sf.PublicPhone, Email: sf.ContactEmail})
 		// The same rules as catalogIssues, over the whole list: blocked when
-		// there is no price or a published product is not offered for
-		// pickup; otherwise warned for a shared name, no stock or no photo.
+		// there is no price; otherwise warned for a shared name, no stock,
+		// no photo or a product customers can only look at.
 		// An item that takes quote requests (#1192 WP06) needs neither a
 		// price nor pickup, and its stock is not counted.
 		if err := db.QueryRow(r.Context(), `WITH c AS (
-			SELECT (NOT p.online_inquiry AND (COALESCE(NULLIF(p.online_price,0),p.price) <= 0 OR (p.online_published AND NOT p.online_pickup))) AS blocked,
-				((p.stock_quantity <= 0 AND NOT (p.online_inquiry AND NOT p.online_pickup))
+			SELECT (NOT p.online_inquiry AND COALESCE(NULLIF(p.online_price,0),p.price) <= 0) AS blocked,
+				((p.online_published AND NOT p.online_pickup AND NOT p.online_inquiry)
+				 OR (p.stock_quantity <= 0 AND NOT (p.online_inquiry AND NOT p.online_pickup))
 				 OR NOT EXISTS (SELECT 1 FROM product_images i WHERE i.product_id=p.id)
 				 OR p.others > 0) AS doubtful
 			FROM `+catalogWithSameNames+`
@@ -395,6 +435,11 @@ func NewPublishingHandler(db repository.CommerceDB) http.Handler {
 		view.NewInquiries, _ = repository.CountNewServiceInquiries(r.Context(), db, ws)
 		if r.URL.Query().Get("left") == "1" {
 			view.LeftOut = loadLeftOut(r, db, ws, false)
+		}
+		if view.QuoteItems, view.QuoteLeftOut, err = repository.PricedQuoteItems(r.Context(), db, ws); err != nil {
+			// The rest of the page works without the offer.
+			log.Printf("❌ priced quote items workspace=%d: %v", ws, err)
+			view.QuoteItems, view.QuoteLeftOut = nil, 0
 		}
 		w.Header().Set("Content-Type", "text/html; charset=utf-8")
 		_ = commercePages.ExecuteTemplate(w, "publishing.html", view)

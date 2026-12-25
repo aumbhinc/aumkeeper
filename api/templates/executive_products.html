@@ -20,6 +20,7 @@
 .hint a{color:var(--action);text-decoration:underline}
 .products tfoot td,.products tfoot th{font-weight:700}
 .products .sku{display:block;font-size:13px;font-weight:400;color:var(--text-muted)}
+.returns-note{font-size:13px;color:var(--text-muted);margin:-14px 4px 22px}
 .pager{display:flex;align-items:center;justify-content:space-between;gap:8px;margin-bottom:22px;font-size:15px}
 @media (max-width:720px){
   .head{flex-wrap:wrap}
@@ -72,10 +73,15 @@
   <div class="card"><div class="empty">No sales in this period. Try other dates, or ring up a sale in <a href="/addorder">orders</a>.</div></div>
   {{ else }}
 
-  {{ if $v.MissingProducts }}
+  {{ if or $v.MissingProducts $v.MissingUnlisted }}
   <div class="banner warn" id="missing-costs">
-    {{ $v.MissingProducts }} product{{ if ne $v.MissingProducts 1 }}s have{{ else }} has{{ end }} no recorded cost on {{ $v.MissingSales }} sale{{ if ne $v.MissingSales 1 }}s{{ end }}, so {{ if ne $v.MissingProducts 1 }}their{{ else }}its{{ end }} profit isn't shown. Sales value without a cost: {{ currency $v.MissingAmount }}.
-    <p class="hint">Tap "cost missing" beside a product to set its cost, or find it in <a href="/products">Products</a>. A cost you add now counts toward new sales. Sales already made keep the cost they had when they were rung up.</p>
+    {{ if $v.MissingProducts }}
+    {{ $v.MissingProducts }} product{{ if ne $v.MissingProducts 1 }}s{{ end }}{{ if $v.MissingUnlisted }}, plus sales with no products listed, have{{ else if ne $v.MissingProducts 1 }} have{{ else }} has{{ end }} no recorded cost on {{ $v.MissingSales }} sale{{ if ne $v.MissingSales 1 }}s{{ end }}, so {{ if or $v.MissingUnlisted (ne $v.MissingProducts 1) }}their{{ else }}its{{ end }} profit isn't shown.
+    {{ else }}
+    {{ $v.MissingSales }} sale{{ if ne $v.MissingSales 1 }}s{{ end }} with no products listed {{ if ne $v.MissingSales 1 }}have{{ else }}has{{ end }} no recorded cost, so profit isn't shown.
+    {{ end }}
+    Sales value without a cost: {{ currency $v.MissingAmount }}.
+    {{ if $v.MissingProducts }}<p class="hint">Tap "cost missing" beside a product to set its cost, or find it in <a href="/products">Products</a>. A cost you add now counts toward new sales. Sales already made keep the cost they had when they were rung up.</p>{{ end }}
   </div>
   {{ end }}
 
@@ -103,7 +109,7 @@
       <tfoot>
         {{ with $v.Total }}
         <tr class="total">
-          <th scope="row">Total, all {{ $v.Count }} product{{ if ne $v.Count 1 }}s{{ end }}</th>
+          <th scope="row">Total{{ if $v.Products }}, all {{ $v.Products }} product{{ if ne $v.Products 1 }}s{{ end }}{{ end }}</th>
           <td class="num" data-label="Units">{{ .Units }}</td>
           <td class="num" data-label="Sales">{{ currency .Sales }}</td>
           <td class="num" data-label="Cost">{{ if .CostKnown }}{{ currency .Cost }}{{ else }}cost missing{{ end }}</td>
@@ -114,6 +120,7 @@
       </tfoot>
     </table>
   </div>
+  <p class="returns-note">If a returned item can't be sold again, its cost still counts against that product here.</p>
 
   {{ if gt $v.Pages 1 }}
   <nav class="pager" aria-label="Pages">

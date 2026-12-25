@@ -787,7 +787,7 @@ func buildRoutesWithMailer(renderer *render.Renderer, pool *pgxpool.Pool, mailer
 		mux.Handle("POST "+handlers.BusinessSetupPath, businessSetup)
 		// Go Online (#1204): photo, review, live. Aum drafts the details when
 		// it is on (goOnline.Draft is set with the executor below).
-		goOnline = &handlers.GoOnlineHandler{DB: pool, Products: productService,
+		goOnline = &handlers.GoOnlineHandler{DB: pool, Products: productService, Ordering: ordersEnabled,
 			ShopLink: handlers.StorefrontLink(pool, shopHosts.shopDomain, baseURL)}
 		goOnlinePage := protect(goOnline)
 		goOnlinePhotos := handlers.NewRateLimiter(10, time.Minute).WithStore(rateStore, "go-online")
@@ -1003,6 +1003,7 @@ func buildRoutesWithMailer(renderer *render.Renderer, pool *pgxpool.Pool, mailer
 		// Suppliers, purchase orders, deliveries, supplier bills and payments
 		// for owners and admins (#538).
 		handlers.NewPurchasingHandler(renderer, pool, config.Location()).Register(mux, protect)
+		handlers.NewBulkEditHandler(renderer, repository.NewBulkEditRepository(repository.New(pool)), config.Location()).Register(mux, protect)
 	}
 	if pool != nil {
 		// Review and confirm the tasks from a saved business plan (#413).
@@ -1370,6 +1371,9 @@ func buildRoutesWithMailer(renderer *render.Renderer, pool *pgxpool.Pool, mailer
 		}
 		adminHandler.Success = func(ctx context.Context) ([]success.Customer, bool, error) {
 			return success.Load(ctx, pool, time.Now())
+		}
+		adminHandler.SuccessWeeks = func(ctx context.Context) ([]success.Week, error) {
+			return success.Weekly(ctx, pool, time.Now())
 		}
 		adminHandler.Incidents = func(ctx context.Context) (aumai.Inbox, error) {
 			return aumai.LoadInbox(ctx, pool, time.Now())

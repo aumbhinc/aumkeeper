@@ -515,7 +515,7 @@ func (r *productRepository) adjustStock(ctx context.Context, workspaceID, produc
 	}
 	if change == 0 {
 		if setTo != nil && *setTo == 0 {
-			if err := countZero(ctx, tx, workspaceID, productID, note, by); err != nil {
+			if err := countZero(ctx, tx, workspaceID, productID, setToZeroNote(note), by); err != nil {
 				return domain.StockMovement{}, err
 			}
 			if err := tx.Commit(ctx); err != nil {

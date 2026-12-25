@@ -134,7 +134,10 @@ func GoOnline(ctx context.Context, db txBeginner, workspaceID int) (GoOnlineResu
 		}
 		res.ProductsShown, res.LeftOut = bulk.Added, bulk.LeftOut
 	}
-	if _, err := tx.Exec(ctx, `UPDATE storefronts SET enabled=TRUE, updated_at=now() WHERE workspace_id=$1`, workspaceID); err != nil {
+	if err := trackWentOnline(ctx, tx, workspaceID, func() error {
+		_, err := tx.Exec(ctx, `UPDATE storefronts SET enabled=TRUE, updated_at=now() WHERE workspace_id=$1`, workspaceID)
+		return err
+	}); err != nil {
 		return res, err
 	}
 	return res, tx.Commit(ctx)
