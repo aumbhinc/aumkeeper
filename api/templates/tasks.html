@@ -21,10 +21,12 @@
     <section class="card task-toolbar">
         <div class="task-head">
             <h1>Tasks</h1>
+            <div class="task-head-actions">
             {{ if and .CanDelete (not .Unavailable) }}<a class="btn" href="/tasks/import">Add several</a>{{ end }}
             <a class="btn btn-primary" href="/addtask{{ with .StaffFilter }}?staff={{ . }}{{ end }}">
                 {{ icon "plus" }}Add task
             </a>
+            </div>
         </div>
 
         <form class="task-filters" method="GET" action="/tasks">
@@ -333,6 +335,8 @@
 .tm-file input{font-size:16px;width:100%;border:1px dashed var(--field-border);border-radius:10px;padding:10px;background:var(--bg-2)}
 .task-head{display:flex;justify-content:space-between;align-items:center;gap:12px;margin-bottom:14px}
 .task-head h1{margin:0}
+.task-head-actions{display:flex;gap:8px;align-items:center}
+.task-head-actions .btn:not(.btn-primary){min-height:44px;padding:0 16px;border-radius:12px;background:var(--bg-2);color:var(--action);font-weight:600}
 .task-head .btn{display:inline-flex;align-items:center;gap:6px;text-decoration:none}
 .task-filters{display:flex;gap:12px;align-items:center;flex-wrap:wrap;margin-bottom:12px}
 .task-filters select{width:auto;min-width:180px}
