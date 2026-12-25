@@ -1046,6 +1046,30 @@
       "note": "Products report and its CSV download (#1653)."
     },
     {
+      "key": "POST /register-report",
+      "surface": "form",
+      "route": "/register-report",
+      "job": "daily-reconciliation",
+      "service": "handlers.RegisterReportHandler",
+      "permission": "owner-admin",
+      "status": "exception:read-only",
+      "tool": "",
+      "autonomy": "none",
+      "note": "Reads another register's sales report and shows what it means; nothing from the file is saved (#1677)."
+    },
+    {
+      "key": "ANY /register-report/",
+      "surface": "route",
+      "route": "/register-report/",
+      "job": "daily-reconciliation",
+      "service": "handlers.RegisterReportHandler",
+      "permission": "owner-admin",
+      "status": "exception:read-only",
+      "tool": "",
+      "autonomy": "none",
+      "note": "Downloads the sample report (#1677)."
+    },
+    {
       "key": "ANY /executive",
       "surface": "route",
       "route": "/executive",
@@ -1588,6 +1612,78 @@
       "status": "blocked:no-typed-tool",
       "tool": "",
       "autonomy": "none"
+    },
+    {
+      "key": "POST /schedule/import",
+      "surface": "form",
+      "route": "/schedule/import",
+      "job": "team-operations",
+      "service": "services.ListImportService",
+      "permission": "owner-admin",
+      "status": "blocked:no-typed-tool",
+      "tool": "",
+      "autonomy": "none",
+      "note": "Adds draft shifts from a list."
+    },
+    {
+      "key": "POST /schedule/import/commit",
+      "surface": "form",
+      "route": "POST /schedule/import/commit",
+      "job": "team-operations",
+      "service": "services.ListImportService",
+      "permission": "owner-admin",
+      "status": "blocked:no-typed-tool",
+      "tool": "",
+      "autonomy": "none",
+      "note": "Adds draft shifts from a list."
+    },
+    {
+      "key": "POST /ledger/import",
+      "surface": "form",
+      "route": "/ledger/import",
+      "job": "daily-reconciliation",
+      "service": "services.ListImportService",
+      "permission": "owner-admin",
+      "status": "blocked:no-typed-tool",
+      "tool": "",
+      "autonomy": "none",
+      "note": "Records many expenses from a list."
+    },
+    {
+      "key": "POST /ledger/import/commit",
+      "surface": "form",
+      "route": "POST /ledger/import/commit",
+      "job": "daily-reconciliation",
+      "service": "services.ListImportService",
+      "permission": "owner-admin",
+      "status": "blocked:no-typed-tool",
+      "tool": "",
+      "autonomy": "none",
+      "note": "Records many expenses from a list."
+    },
+    {
+      "key": "POST /purchasing/import",
+      "surface": "form",
+      "route": "/purchasing/import",
+      "job": "purchasing",
+      "service": "services.ListImportService",
+      "permission": "owner-admin",
+      "status": "blocked:no-typed-tool",
+      "tool": "",
+      "autonomy": "none",
+      "note": "Adds many suppliers from a list."
+    },
+    {
+      "key": "POST /purchasing/import/commit",
+      "surface": "form",
+      "route": "POST /purchasing/import/commit",
+      "job": "purchasing",
+      "service": "services.ListImportService",
+      "permission": "owner-admin",
+      "status": "blocked:no-typed-tool",
+      "tool": "",
+      "autonomy": "none",
+      "note": "Adds many suppliers from a list."
     },
     {
       "key": "POST /tasks/import",
@@ -2260,6 +2356,21 @@
       "note": "Turns the store's 18+ or 21+ age check on or off (#1166). An owner's decision, never Aum's."
     },
     {
+      "key": "POST <self> api/handlers/commerce_pages/merchant_store.html#pickup-rules",
+      "surface": "form",
+      "paths": [
+        "/online-store"
+      ],
+      "route": "POST /online-store",
+      "job": "storefront",
+      "service": "repository.CommerceDB",
+      "permission": "owner-admin",
+      "status": "blocked:owner-decision",
+      "tool": "",
+      "autonomy": "none",
+      "note": "How long orders wait to be accepted and collected, and the store's cancellation note (#1556). An owner's decision, never Aum's."
+    },
+    {
       "key": "POST <self> api/handlers/commerce_pages/merchant_store.html#4",
       "surface": "form",
       "paths": [
@@ -2724,6 +2835,29 @@
       "autonomy": "none"
     },
     {
+      "key": "POST /admin/billing/orders/{}/payments",
+      "surface": "form",
+      "route": "/admin/billing/",
+      "job": "platform-admin",
+      "service": "services.BillingService",
+      "permission": "platform-admin",
+      "status": "exception:platform-admin",
+      "tool": "",
+      "autonomy": "none"
+    },
+    {
+      "key": "POST /admin/clean-slate/remove",
+      "surface": "form",
+      "route": "POST /admin/clean-slate/remove",
+      "job": "platform-admin",
+      "service": "handlers.CleanSlateHandler",
+      "permission": "platform-admin",
+      "status": "exception:platform-admin",
+      "tool": "",
+      "autonomy": "none",
+      "note": "Removes one founder-approved business with no money records; needs its name and REMOVE typed (#1116)."
+    },
+    {
       "key": "POST /admin/pricing-notice/send",
       "surface": "form",
       "route": "POST /admin/pricing-notice/send",
@@ -2809,6 +2943,28 @@
       "route": "POST /admin/prospects/{id}/info",
       "job": "platform-admin",
       "service": "services.AdminService",
+      "permission": "platform-admin",
+      "status": "exception:platform-admin",
+      "tool": "",
+      "autonomy": "none"
+    },
+    {
+      "key": "POST /admin/prospects/{}/design",
+      "surface": "route",
+      "route": "POST /admin/prospects/{id}/design",
+      "job": "platform-admin",
+      "service": "services.AdminService",
+      "permission": "platform-admin",
+      "status": "exception:platform-admin",
+      "tool": "",
+      "autonomy": "none"
+    },
+    {
+      "key": "POST /admin/prospects/{}/routines",
+      "surface": "route",
+      "route": "POST /admin/prospects/{id}/routines",
+      "job": "platform-admin",
+      "service": "services.SupportRoutines",
       "permission": "platform-admin",
       "status": "exception:platform-admin",
       "tool": "",
@@ -3497,6 +3653,211 @@
       "tool": "",
       "autonomy": "none",
       "note": "Staff record how an Aum Influencer credential was checked; append-only (#1209)."
+    },
+    {
+      "key": "POST /assignments",
+      "surface": "route",
+      "route": "POST /assignments",
+      "job": "account-and-data",
+      "service": "handlers.AssignmentsHandler",
+      "permission": "owner",
+      "status": "blocked:access-change",
+      "tool": "",
+      "autonomy": "none",
+      "note": "The owner asks an Aum Influencer to do named work and agrees to the access it gives (#1212). Aum never gives access."
+    },
+    {
+      "key": "POST /assignments/{}/{}",
+      "surface": "route",
+      "route": "POST /assignments/{id}/{action}",
+      "job": "account-and-data",
+      "service": "handlers.AssignmentsHandler",
+      "permission": "owner",
+      "status": "blocked:access-change",
+      "tool": "",
+      "autonomy": "none",
+      "note": "end: the owner ends an assignment and its access at once. rate: the owner's satisfaction, once (#1213)."
+    },
+    {
+      "key": "POST /assignments/{}/deliverables/{}/{}",
+      "surface": "route",
+      "route": "POST /assignments/{id}/deliverables/{n}/{action}",
+      "job": "account-and-data",
+      "service": "handlers.AssignmentsHandler",
+      "permission": "owner-admin",
+      "status": "blocked:owner-decision",
+      "tool": "",
+      "autonomy": "none",
+      "note": "confirm or dispute delivered work; append-only (#1213)."
+    },
+    {
+      "key": "POST /influencer/assignments/{}/{}",
+      "surface": "route",
+      "route": "POST /influencer/assignments/{id}/{action}",
+      "job": "account-and-data",
+      "service": "handlers.InfluencerAssignmentsHandler",
+      "permission": "signed-in",
+      "status": "blocked:person-only",
+      "tool": "",
+      "autonomy": "none",
+      "note": "accept (with the confidentiality terms), decline or leave; only the person the assignment names (#1212)."
+    },
+    {
+      "key": "POST /influencer/assignments/{}/deliverables/{}/{}",
+      "surface": "route",
+      "route": "POST /influencer/assignments/{id}/deliverables/{n}/{action}",
+      "job": "account-and-data",
+      "service": "handlers.InfluencerAssignmentsHandler",
+      "permission": "signed-in",
+      "status": "blocked:person-only",
+      "tool": "",
+      "autonomy": "none",
+      "note": "deliver: the influencer records their own delivered work (#1213)."
+    },
+    {
+      "key": "POST /routines/settings",
+      "surface": "form",
+      "route": "POST /routines/settings",
+      "job": "team-operations",
+      "service": "services.RoutineService",
+      "permission": "owner-admin",
+      "status": "blocked:no-typed-tool",
+      "tool": "",
+      "autonomy": "none"
+    },
+    {
+      "key": "POST /routines/stage",
+      "surface": "form",
+      "route": "POST /routines/stage",
+      "job": "team-operations",
+      "service": "services.RoutineService",
+      "permission": "owner-admin",
+      "status": "blocked:no-typed-tool",
+      "tool": "",
+      "autonomy": "none"
+    },
+    {
+      "key": "POST /routines/import",
+      "surface": "form",
+      "route": "POST /routines/import",
+      "job": "team-operations",
+      "service": "services.RoutineService",
+      "permission": "owner-admin",
+      "status": "blocked:no-typed-tool",
+      "tool": "",
+      "autonomy": "none"
+    },
+    {
+      "key": "POST /routines/approve",
+      "surface": "form",
+      "route": "POST /routines/approve",
+      "job": "team-operations",
+      "service": "services.RoutineService",
+      "permission": "owner",
+      "status": "blocked:no-typed-tool",
+      "tool": "",
+      "autonomy": "none"
+    },
+    {
+      "key": "POST /routines/discard",
+      "surface": "form",
+      "route": "POST /routines/discard",
+      "job": "team-operations",
+      "service": "services.RoutineService",
+      "permission": "owner-admin",
+      "status": "blocked:no-typed-tool",
+      "tool": "",
+      "autonomy": "none"
+    },
+    {
+      "key": "POST /routines/estimates",
+      "surface": "form",
+      "route": "POST /routines/estimates",
+      "job": "team-operations",
+      "service": "services.RoutineService",
+      "permission": "owner",
+      "status": "blocked:owner-decision",
+      "tool": "",
+      "autonomy": "none",
+      "note": "The owner confirms answers that AumKeeper staff estimated under support access (#1683). Deliberately no tool: only the owner knows their own store."
+    },
+    {
+      "key": "POST /routines/{}/edit",
+      "surface": "form",
+      "route": "POST /routines/{id}/edit",
+      "job": "team-operations",
+      "service": "services.RoutineService",
+      "permission": "owner-admin",
+      "status": "blocked:no-typed-tool",
+      "tool": "",
+      "autonomy": "none"
+    },
+    {
+      "key": "POST /routines/{}/status",
+      "surface": "form",
+      "route": "POST /routines/{id}/status",
+      "job": "team-operations",
+      "service": "services.RoutineService",
+      "permission": "owner-admin",
+      "status": "blocked:no-typed-tool",
+      "tool": "",
+      "autonomy": "none"
+    },
+    {
+      "key": "POST /rounds/{}/done",
+      "surface": "form",
+      "route": "POST /rounds/{id}/done",
+      "job": "team-operations",
+      "service": "services.RoutineService",
+      "permission": "member",
+      "status": "blocked:no-typed-tool",
+      "tool": "",
+      "autonomy": "none"
+    },
+    {
+      "key": "POST /rounds/{}/check",
+      "surface": "form",
+      "route": "POST /rounds/{id}/check",
+      "job": "team-operations",
+      "service": "services.RoutineService",
+      "permission": "owner-admin",
+      "status": "blocked:no-typed-tool",
+      "tool": "",
+      "autonomy": "none"
+    },
+    {
+      "key": "POST /rounds/report",
+      "surface": "form",
+      "route": "POST /rounds/report",
+      "job": "team-operations",
+      "service": "services.RoutineService",
+      "permission": "member",
+      "status": "blocked:no-typed-tool",
+      "tool": "",
+      "autonomy": "none"
+    },
+    {
+      "key": "POST /routines/site",
+      "surface": "form",
+      "route": "POST /routines/site",
+      "job": "team-operations",
+      "service": "services.RoutineService",
+      "permission": "owner-admin",
+      "status": "blocked:no-typed-tool",
+      "tool": "",
+      "autonomy": "none"
+    },
+    {
+      "key": "GET /routines/workload",
+      "surface": "form",
+      "route": "GET /routines/workload",
+      "job": "team-operations",
+      "service": "services.RoutineService",
+      "permission": "owner-admin",
+      "status": "blocked:no-typed-tool",
+      "tool": "",
+      "autonomy": "none",
+      "note": "Routines (#1405): compares planned work with a crew the owner types. It changes nothing."
     }
   ]
 }

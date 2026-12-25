@@ -526,7 +526,20 @@
     held = setInterval(tick, 1000);
   }
 
-  async function post(url, body) {
+  // Each question has its own key. Repeating one that got no answer sends
+  // the same key, so the model isn't asked, or paid, twice (#1583). Only for two
+  // minutes: later, the same question deserves a new answer.
+  const KEY_LIFE = 120000;
+  let unanswered = { text: "", key: "", at: 0 };
+  function keyFor(text) {
+    if (unanswered.text !== text || Date.now() - unanswered.at > KEY_LIFE) {
+      const random = window.crypto && crypto.randomUUID ? crypto.randomUUID() : Date.now().toString(36) + Math.random().toString(36).slice(2);
+      unanswered = { text, key: random, at: Date.now() };
+    }
+    return unanswered.key;
+  }
+
+  async function post(url, body, key) {
     busy?.abort();
     const call = (busy = new AbortController());
     const timer = setTimeout(() => call.abort(), 30000);
@@ -536,7 +549,7 @@
       const res = await fetch(url, {
         method: "POST",
         credentials: "same-origin",
-        headers: { "Content-Type": "application/json", Accept: "application/json, text/plain" },
+        headers: { "Content-Type": "application/json", Accept: "application/json, text/plain", ...(key && { "Idempotency-Key": key }) },
         body: JSON.stringify(body),
         signal: call.signal,
       });
@@ -564,6 +577,7 @@
       }
       // A session that ended is redirected to a page; never offer that as a draft.
       if (res.redirected) return say("Sign in again to draft with Aum. You can still type or dictate.", "bad");
+      if (res.status === 504) throw Error(); // too slow: more words would not help (#1659)
       const text = res.ok ? (await res.text()).trim() : "";
       if (!text) return say("I need a little more to go on. Say what it's for, or type it yourself.");
       propose(text);
@@ -581,13 +595,14 @@
     if (field) return draft(text);
     if (!endpoint) return local(text);
     try {
-      const res = await post(endpoint, { text });
+      const res = await post(endpoint, { text }, keyFor(text));
       // A sign-in that ended is redirected to a page (#906).
       if (res.redirected) return say("Your sign-in has ended. Reload the page and sign in again.", "bad");
       const fault = { kind: "error", message: "Something went wrong on our side. Try again." };
       // Never show a raw error, or nothing at all (#906).
       let r = await res.json().catch(() => fault);
       if (!r || !r.kind || (r.kind === "error" && !r.message)) r = fault;
+      if (r.kind !== "error") unanswered = { text: "", key: "", at: 0 };
       const p = say(r.message || "", r.kind === "error" || r.kind === "denied" ? "bad" : "");
       if (r.retry_after > 0) hold(r.retry_after); // provider busy (#959)
       if (!r.message) p.remove();

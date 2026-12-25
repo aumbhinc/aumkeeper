@@ -154,6 +154,30 @@
             </label>
             <div class="commerce-actions"><button class="commerce-button">Save pickup times</button></div>
         </form>
+        <form method="post" class="commerce-stack" id="pickup-rules" aria-describedby="pickup-rules-hint">
+            <input type="hidden" name="action" value="pickup-rules">
+            <h3>Order rules</h3>
+            <p class="commerce-muted" id="pickup-rules-hint" role="status">{{ .RulesSummary }}</p>
+            <label class="commerce-field">
+                <span>Hours you have to accept an order <span class="commerce-optional">(1 to 168)</span></span>
+                <input type="number" name="accept-hours" min="1" max="168" required inputmode="numeric" value="{{ .PickupRules.AcceptHours }}">
+            </label>
+            <label class="commerce-check">
+                <input type="checkbox" name="hold-booked"{{ if .PickupRules.HoldBooked }} checked{{ end }}>
+                <span>Keep an order booked for a later time until that time has ended</span>
+            </label>
+            <label class="commerce-field">
+                <span>Days you keep a ready order <span class="commerce-optional">(0 to 60)</span></span>
+                <input type="number" name="collect-days" min="0" max="60" required inputmode="numeric" value="{{ .PickupRules.CollectDays }}">
+                <span class="commerce-muted">{{ if .AutoCancel }}Then it is cancelled and its items go back into stock. {{ end }}Enter 0 to keep it until you cancel it yourself. For food that won't keep, cancel it yourself and correct the stock.</span>
+            </label>
+            <label class="commerce-field">
+                <span>Changes and cancellations <span class="commerce-optional">(optional)</span></span>
+                <textarea name="policy-note" maxlength="300" rows="3" placeholder="Call us at least an hour before your pickup time to change an order.">{{ .PickupRules.Note }}</textarea>
+                <span class="commerce-muted">Shown at checkout and on the customer's order page.</span>
+            </label>
+            <div class="commerce-actions"><button class="commerce-button">Save order rules</button></div>
+        </form>
         <h3>Closed days</h3>
         {{ if .Closures }}
         <ul class="commerce-stack">
@@ -299,7 +323,7 @@ if (slug && preview) {
     });
 }
 </script>
-<script defer src="/static/js/ask-aum.js?v=020bd6fc" data-mode="shop"></script></body>
+<script defer src="/static/js/ask-aum.js?v=5c17cd10" data-mode="shop"></script></body>
 </html>
 
 {{ define "launch_checklist" }}

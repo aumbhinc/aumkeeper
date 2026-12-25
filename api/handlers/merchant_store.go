@@ -7,6 +7,7 @@ import (
 	"log"
 	"net/http"
 	"net/mail"
+	"os"
 	"regexp"
 	"strconv"
 	"strings"
@@ -15,6 +16,7 @@ import (
 
 	"aumkeeper/internal/domain"
 	"aumkeeper/internal/httpsec"
+	"aumkeeper/internal/pickupexpiry"
 	"aumkeeper/internal/render"
 	"aumkeeper/internal/repository"
 
@@ -49,6 +51,13 @@ type merchantStoreView struct {
 	// Scheduled pickup times (#531).
 	SlotMinutes, SlotCapacity int
 	SlotSummary               string
+	// PickupRules are the owner's deadlines for pickup orders, and
+	// RulesSummary says what they mean (#1556).
+	PickupRules  domain.PickupRules
+	RulesSummary string
+	// AutoCancel is true while orders past their deadline are cancelled
+	// automatically (pickupexpiry.Enabled).
+	AutoCancel bool
 	// ProductLinks are the products customers see, for share links (#1192).
 	ProductLinks []repository.PublicProduct
 	// BusinessName names the business on the Go Online button before a
@@ -73,6 +82,7 @@ type pickupDayRow struct {
 var pickupErrors = map[string]string{
 	"hours":   "Check the pickup hours: enter both an opening and a closing time for each day you take orders, and prep and last-order times of 0 to 720 minutes.",
 	"closure": "Choose a date for the closed day, and keep its note to 120 characters.",
+	"rules":   "Check the order rules: 1 to 168 hours to accept, 0 to 60 days to collect, and a cancellation note of up to 300 characters. Nothing was changed.",
 	"slots":   "Check the pickup times: a time length of 5 to 240 minutes and 1 to 100 orders per time, or leave the length blank to let customers order without choosing a time.",
 }
 
@@ -145,6 +155,7 @@ var onlineStoreNotices = map[string]string{
 	"pickup":   "Pickup hours saved.",
 	"closure":  "Closed days saved.",
 	"slots":    "Pickup times saved. Orders already placed keep their times.",
+	"rules":    "Order rules saved. They apply to new orders. Orders already placed keep the rules they were placed under.",
 	"paused":   "Pickup orders are paused. Customers can still browse, and orders already placed are not affected.",
 	"resumed":  "Pickup orders are on again.",
 	"age-gate": "Age check saved.",
@@ -517,6 +528,10 @@ func fillPickupSettings(ctx context.Context, db repository.CommerceDB, view *mer
 	default:
 		view.SlotSummary = fmt.Sprintf("Customers can choose from %d open pickup times in the next %d days (at most %d orders each).", len(open), domain.PickupSlotHorizonDays, cfg.Capacity)
 	}
+	if view.PickupRules, err = repository.PickupRulesFor(ctx, db, view.WorkspaceID); err != nil {
+		return err
+	}
+	view.RulesSummary, view.AutoCancel = pickupRulesSummary(view.PickupRules), pickupexpiry.Enabled(os.Getenv)
 	switch a := sched.At(now); {
 	case a.Open && a.HoursSet:
 		view.PickupStatus = "Customers can place pickup orders now."
@@ -561,6 +576,14 @@ func handlePickupSettings(w http.ResponseWriter, r *http.Request, db repository.
 			err = repository.SavePickupSlots(r.Context(), beginner, ws, minutes, capacity)
 		}
 		saved, problem = "slots", "slots"
+	case "pickup-rules":
+		rules, valid := parsePickupRules(r.PostForm)
+		if !valid {
+			err = domain.ErrPickupRules
+		} else {
+			err = repository.SavePickupRules(r.Context(), beginner, ws, actor, rules)
+		}
+		saved, problem = "rules", "rules"
 	case "pickup-closure-add", "pickup-closure-remove":
 		err = repository.SetPickupClosure(r.Context(), beginner, ws, r.PostForm.Get("day"), r.PostForm.Get("note"), action == "pickup-closure-remove")
 		saved, problem = "closure", "closure"
@@ -569,7 +592,7 @@ func handlePickupSettings(w http.ResponseWriter, r *http.Request, db repository.
 		return
 	}
 	switch {
-	case errors.Is(err, repository.ErrPickupSchedule):
+	case errors.Is(err, repository.ErrPickupSchedule), errors.Is(err, domain.ErrPickupRules):
 		http.Redirect(w, r, "/online-store?pickup-error="+problem+"#pickup", http.StatusSeeOther)
 	case errors.Is(err, pgx.ErrNoRows):
 		http.Redirect(w, r, "/online-store#store-details", http.StatusSeeOther)
@@ -580,6 +603,41 @@ func handlePickupSettings(w http.ResponseWriter, r *http.Request, db repository.
 		log.Printf("pickup settings workspace=%d action=%s by user=%d", ws, action, actor.ID)
 		http.Redirect(w, r, "/online-store?saved="+saved+"#pickup", http.StatusSeeOther)
 	}
+}
+
+// pickupRulesSummary says what the rules do, for the owner.
+func pickupRulesSummary(p domain.PickupRules) string {
+	if !pickupexpiry.Enabled(os.Getenv) {
+		return "Orders are not cancelled automatically right now. Each one stays on your list, and its items stay out of stock, until you complete or cancel it."
+	}
+	s := "A new order you don't accept within " + p.Hours() + " is cancelled, its items go back into stock and the customer is emailed."
+	if p.HoldBooked {
+		s += " An order booked for a later time waits until that time has ended."
+	}
+	if p.CollectDays == 0 {
+		s += " A ready order is kept until you cancel it, so its items stay out of stock."
+	} else {
+		s += " A ready order that isn't collected within " + p.Days() + " is cancelled the same way, at least a day after we email the customer a reminder. If that email can't be sent, the order stays on your list."
+	}
+	return s + " An order with an invoice is never cancelled automatically."
+}
+
+// parsePickupRules reads the order rules form. A blank number is refused,
+// so a rule is never switched off by accident.
+func parsePickupRules(form map[string][]string) (domain.PickupRules, bool) {
+	get := func(k string) string {
+		if v := form[k]; len(v) > 0 {
+			return strings.TrimSpace(v[0])
+		}
+		return ""
+	}
+	hours, err1 := strconv.Atoi(get("accept-hours"))
+	days, err2 := strconv.Atoi(get("collect-days"))
+	if err1 != nil || err2 != nil {
+		return domain.PickupRules{}, false
+	}
+	p, err := domain.PickupRules{AcceptHours: hours, HoldBooked: get("hold-booked") == "on", CollectDays: days, Note: get("policy-note")}.Clean()
+	return p, err == nil
 }
 
 // parsePickupSlots reads the pickup times form. A blank length turns

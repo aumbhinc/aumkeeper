@@ -16,6 +16,7 @@ import (
 	"aumkeeper/db"
 	"aumkeeper/internal/render"
 
+	cdpinput "github.com/chromedp/cdproto/input"
 	"github.com/chromedp/cdproto/network"
 	cdpruntime "github.com/chromedp/cdproto/runtime"
 	"github.com/chromedp/chromedp"
@@ -144,6 +145,13 @@ func TestStockCountScanInBrowser(t *testing.T) {
 	enter(code(1))
 	focused(input(1))
 	value(0, "1")
+	value(1, "2")
+	// The end of a scan's Enter can reach a count box after the cursor moved
+	// there. It must not send the half-done count for review.
+	run(cdpinput.DispatchKeyEvent(cdpinput.KeyChar).WithKey("Enter").WithCode("Enter").
+		WithText("\r").WithUnmodifiedText("\r").WithNativeVirtualKeyCode(13).WithWindowsVirtualKeyCode(13),
+		chromedp.Sleep(500*time.Millisecond))
+	focused(input(1))
 	value(1, "2")
 	run(chromedp.Focus("#scan-box", chromedp.ByQuery))
 

@@ -1,0 +1,75 @@
+{{ define "data_import" }}
+<!DOCTYPE html>
+<html lang="en" class="dark-ready">
+<head>
+{{ template "auth_head" . }}
+<style>
+.lists{list-style:none;margin:12px 0 0;padding:0}
+.lists li{display:flex;flex-wrap:wrap;align-items:center;gap:8px 16px;padding:16px 0;border-top:1px solid var(--line)}
+.lists .what{flex:1 1 260px;min-width:0;overflow-wrap:anywhere}
+.lists h3{margin:0;font-size:17px}
+.lists p{margin:4px 0 0;color:var(--text-muted)}
+.lists .do{display:flex;flex-wrap:wrap;gap:8px}
+.lists .btn{min-height:44px}
+.lists .btn:not(.btn-primary){color:var(--action);border:1px solid var(--field-border)}
+</style>
+</head>
+<body>
+{{ template "app_nav" (dict "Active" "data" "Account" $.Account) }}
+{{ template "auth_nav" . }}
+{{ $v := .BusinessImport }}
+<main class="page wide">
+    <a class="back-link" href="/data">{{ icon "back" }}Your data</a>
+
+    <section class="card">
+        <h1>Import my business</h1>
+        <p class="lead">Bring in the lists you already have. Choose a file or paste from a spreadsheet, check what was read, then add it. Nothing is saved before you confirm.</p>
+        <ul class="lists">
+            {{ range $v.Ready }}
+            <li>
+                <div class="what">
+                    <h3>{{ .Title }}</h3>
+                    <p>{{ if not .Counted }}{{ else if .Count }}{{ .Count }} in AumKeeper. {{ else }}None yet. {{ end }}{{ .Help }}</p>
+                </div>
+                <div class="do">
+                    <a class="btn btn-primary" href="{{ .Import }}" aria-label="Add several: {{ .Title }}">Add several</a>
+                    {{ if .Count }}<a class="btn" href="/data/lists/{{ .Name }}.csv" download aria-label="Download {{ .Title }}">Download</a>{{ end }}
+                </div>
+            </li>
+            {{ end }}
+        </ul>
+    </section>
+
+    <section class="card">
+        <h2>Past sales</h2>
+        <p>Sales you already made somewhere else can't be brought in yet. Please don't add them as new orders: that would take the items out of stock again.</p>
+    </section>
+
+    {{ if $v.OneByOne }}
+    <section class="card">
+        <h2>One at a time for now</h2>
+        <ul class="lists">
+            {{ range $v.OneByOne }}
+            <li>
+                <div class="what">
+                    <h3>{{ .Title }}</h3>
+                    {{ if .Counted }}<p>{{ if .Count }}{{ .Count }} in AumKeeper.{{ else }}None yet.{{ end }}</p>{{ end }}
+                </div>
+                <div class="do">
+                    <a class="btn" href="{{ .Page }}" aria-label="Open {{ .Title }}">Open</a>
+                    {{ if .Count }}<a class="btn" href="/data/lists/{{ .Name }}.csv" download aria-label="Download {{ .Title }}">Download</a>{{ end }}
+                </div>
+            </li>
+            {{ end }}
+        </ul>
+    </section>
+    {{ end }}
+
+    <section class="card">
+        <h2>Everything at once</h2>
+        <p>Downloads are CSV files that open in Excel and Google Sheets. <a href="/data">Your data</a> has every record in one ZIP.</p>
+    </section>
+</main>
+</body>
+</html>
+{{ end }}

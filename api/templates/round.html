@@ -1,0 +1,66 @@
+{{ define "round" }}
+<!DOCTYPE html>
+<html lang="en" class="dark-ready">
+<head>
+{{ template "auth_head" . }}
+{{ template "round_styles" }}
+</head>
+<body>
+{{ template "app_nav" (dict "Active" "myday" "Account" $.Account) }}
+{{ template "auth_nav" . }}
+<main class="page">
+  {{ with .Round }}
+  <p><a class="back-link" href="/myday">&larr; My day</a></p>
+  {{ with .Error }}<div class="alert alert-error" role="alert">{{ . }}</div>{{ end }}
+  {{ with .Joined }}<div class="alert alert-notice" role="status">Added to your report from {{ . }}. Something else? <a href="/myday?new={{ $.Round.NewToken }}#report">Write what happened</a>.</div>{{ end }}
+  <section class="card">
+    <h1>{{ .Card.Title }}</h1>
+    <p class="rd-meta"><span{{ if .Card.Late }} class="rd-late"{{ end }}>{{ .Card.Due }}</span>{{ with .Card.Location }} · {{ . }}{{ end }} · {{ .Card.Who }}{{ if .Card.Critical }} · <span class="rd-tag bad">Critical</span>{{ end }}</p>
+    {{ if .Emergency }}<p class="rd-911"><b>In danger? Get safe and call 911 first. This page only shows the steps. It does not call for help.</b></p>{{ end }}
+    {{ with .Report }}<p><b>Reported:</b> {{ . }}</p>{{ end }}
+    {{ with .Card.CheckNote }}<div class="alert alert-error">Sent back: {{ . }}</div>{{ end }}
+    <p class="rd-meta"><span class="rd-tag need">{{ .Basis }}</span>{{ with .Qualified }} Who may do it: {{ . }}{{ end }}</p>
+    <ol class="rd-steps">{{ range .Steps }}<li>{{ . }}</li>{{ end }}</ol>
+
+    {{ if .Open }}
+    {{ if .Missed }}<p class="rd-hint">The next round has started. You can still record this one for an hour after it was due, and it will show as late.</p>{{ end }}
+    <form class="rd-form" method="POST" action="/rounds/{{ .Card.ID }}/done" enctype="multipart/form-data">
+      {{ range .Proof }}
+      {{ if eq .Kind "photo" }}
+      <label>Photo: {{ .Label }}{{ if $.Round.Card.HasPhoto }}<span class="rd-hint">Leave empty to keep the photo already added.</span>{{ end }}
+        <input type="file" name="photo" accept="image/*"></label>
+      {{ template "proof_why" . }}
+      {{ else if eq .Kind "note" }}
+      <label>{{ .Label }}<textarea name="proof{{ .Index }}" rows="2" maxlength="1000" required>{{ .Value }}</textarea></label>
+      {{ else }}
+      <label>{{ .Label }}{{ if eq .Kind "temperature" }}, °F{{ end }}{{ with .Limit }}<span class="rd-hint">Limit: {{ . }}</span>{{ end }}
+        <input type="number" step="any" inputmode="decimal" name="proof{{ .Index }}" value="{{ .Value }}" autocomplete="off"></label>
+      {{ template "proof_why" . }}
+      {{ end }}
+      {{ end }}
+      {{ if .Proof }}<p class="rd-hint">Write what you really see, even if it is outside the limit. Never guess a number.</p>{{ end }}
+      <label>Anything to add? (optional)<textarea name="note" rows="2" maxlength="1000">{{ .Note }}</textarea></label>
+      <details class="rd-more"{{ if .Broken }} open{{ end }}>
+        <summary>Something needs repair</summary>
+        <label>What is broken?<textarea name="broken" rows="2" maxlength="1000" placeholder="e.g. Pump 4 screen is blank">{{ .Broken }}</textarea></label>
+        {{ if .Repairs }}<label>Is it one of these?<select name="same_as"><option value="">No, it's a new problem</option>{{ range .Repairs }}<option value="{{ .Value }}">{{ .Label }}</option>{{ end }}</select></label>{{ end }}
+        <p class="rd-hint">This opens a repair in Tasks for your manager.</p>
+      </details>
+      <button class="btn btn-primary" type="submit">Done{{ if .Approval }}, send to a manager to check{{ end }}</button>
+    </form>
+    {{ else }}
+    {{ range .Card.Readings }}<p{{ if .Out }} class="rd-late"{{ end }}><b>{{ .Label }}:</b> {{ .Value }}{{ if .Out }}, outside its limit{{ end }}</p>{{ end }}
+    {{ with .Card.Note }}<p><b>Note:</b> {{ . }}</p>{{ end }}
+    {{ if .Card.HasPhoto }}<img src="/rounds/{{ .Card.ID }}/photo" alt="Photo recorded with this round" style="max-width:100%;border-radius:12px">{{ end }}
+    {{ end }}
+  </section>
+  {{ end }}
+</main>
+</body>
+</html>
+{{ end }}
+
+{{ define "proof_why" }}
+<details class="rd-why"{{ if .Why }} open{{ end }}><summary>Not possible right now<span class="sr-only">: {{ .Label }}</span></summary>
+  <label>Why?<span class="sr-only"> {{ .Label }}</span><input type="text" name="why{{ .Index }}" value="{{ .Why }}" maxlength="300" placeholder="e.g. Nothing cooked yet"></label></details>
+{{ end }}

@@ -1,0 +1,80 @@
+{{ define "routine_report" }}
+<!DOCTYPE html>
+<html lang="en" class="dark-ready">
+<head>
+{{ template "auth_head" . }}
+{{ template "round_styles" }}
+<style>
+.rr-tabs{display:flex;gap:6px;flex-wrap:wrap;margin:12px 0 0}
+.rr-tabs a{display:inline-flex;align-items:center;min-height:44px;padding:0 14px;border-radius:999px;background:var(--fill);text-decoration:none;color:inherit}
+.rr-tabs a[aria-current]{background:var(--action-soft);color:var(--action);font-weight:600}
+.rr-nums{display:grid;grid-template-columns:repeat(auto-fit,minmax(96px,1fr));gap:10px;margin:16px 0 0}
+.rr-nums div{background:var(--fill);border-radius:12px;padding:12px}
+.rr-nums dt{font-size:14px;color:var(--text-muted)}
+.rr-nums dd{margin:0;font-size:24px;font-weight:700}
+.rr-table{width:100%;border-collapse:collapse}
+.rr-table td:first-child{overflow-wrap:anywhere}
+.rr-table th,.rr-table td{text-align:left;padding:10px 4px;font-size:15px;border-top:1px solid var(--line)}
+.rr-table td+td,.rr-table th+th{text-align:right}
+@media print{.rr-tabs,.rr-check{display:none}}
+</style>
+</head>
+<body>
+{{ template "app_nav" (dict "Active" "staffs" "Account" $.Account) }}
+{{ template "auth_nav" . }}
+{{ template "staff_tabs" "routines" }}
+<main class="page wide">
+  {{ with .Report }}
+  {{ with .Notice }}<div class="alert alert-notice" role="status">{{ . }}</div>{{ end }}
+  {{ with .Error }}<div class="alert alert-error" role="alert">{{ . }}</div>{{ end }}
+  {{ $range := .Range }}
+  <section class="card">
+    <p><a class="back-link" href="/routines">&larr; Routines</a></p>
+    <h1>{{ with .Heading }}{{ . }}{{ else }}Routine report{{ end }}</h1>
+    {{ if .Unavailable }}<p class="empty">The report can't be loaded right now. Please refresh in a few seconds.</p>{{ else }}
+    <p class="rd-meta">{{ .Period }}</p>
+    <nav class="rr-tabs" aria-label="Period">{{ range .Ranges }}<a href="/routines/report?range={{ .Value }}"{{ if eq .Value $range }} aria-current="page"{{ end }}>{{ .Label }}</a>{{ end }}</nav>
+    {{ if .Total }}
+    <dl class="rr-nums">
+      <div><dt>On time</dt><dd>{{ .Done }}</dd></div>
+      <div><dt>Late</dt><dd>{{ .Late }}</dd></div>
+      <div><dt>To check</dt><dd>{{ .Waiting }}</dd></div>
+      <div><dt>Missed</dt><dd>{{ .Missed }}</dd></div>
+      <div><dt>Still open</dt><dd>{{ .Open }}</dd></div>
+    </dl>
+    <p>Of the rounds finished or missed, {{ .Percent }}% were done.</p>
+    {{ else }}<p class="empty">No rounds came due in this period.</p>{{ end }}
+    {{ end }}
+  </section>
+
+  {{ if .ToCheck }}
+  <section class="card rd-sec"><h2>Waiting for your check ({{ len .ToCheck }})</h2>
+    {{ range .ToCheck }}
+    <article class="rr-check-item">
+      <ul class="rd-list">{{ template "round_row" . }}</ul>
+      <div class="rr-check">
+        <form method="POST" action="/rounds/{{ .ID }}/check"><input type="hidden" name="range" value="{{ $range }}"><input type="hidden" name="ok" value="1"><button class="btn btn-primary" type="submit" aria-label="Approve {{ .Title }}">Approve</button></form>
+        <details class="rd-more"><summary>Send back</summary>
+          <form class="rd-form" method="POST" action="/rounds/{{ .ID }}/check"><input type="hidden" name="range" value="{{ $range }}"><label>What needs fixing?<textarea name="note" rows="2" maxlength="500" required></textarea></label><button class="btn" type="submit">Send back</button></form>
+        </details>
+      </div>
+    </article>
+    {{ end }}
+  </section>
+  {{ end }}
+
+  {{ if .Attention }}<section class="card rd-sec"><h2>Needs attention ({{ len .Attention }})</h2><p class="rd-hint">Readings outside a limit, critical rounds missed, and repairs.</p>{{ template "round_rows" .Attention }}</section>{{ end }}
+  {{ if .StillOpen }}<section class="card rd-sec"><h2>Carried to the next shift ({{ len .StillOpen }})</h2>{{ template "round_rows" .StillOpen }}</section>{{ end }}
+
+  {{ if .People }}
+  <section class="card rd-sec"><h2>Who did the work</h2>
+    <p class="rd-hint">Count next to hours worked, not a ranking. Missed rounds belong to the shift, so they are not held against anyone here. Jobs differ in size, so talk before you judge.</p>
+    <table class="rr-table"><thead><tr><th scope="col">Name</th><th scope="col">Rounds</th><th scope="col">Late</th><th scope="col">Hours</th><th scope="col">Per hour</th></tr></thead>
+    <tbody>{{ range .People }}<tr><td>{{ .Name }}</td><td>{{ .Done }}</td><td>{{ .Late }}</td><td>{{ with .Hours }}{{ . }}{{ else }}–{{ end }}</td><td>{{ with .PerHour }}{{ . }}{{ else }}–{{ end }}</td></tr>{{ end }}</tbody></table>
+  </section>
+  {{ end }}
+  {{ end }}
+</main>
+</body>
+</html>
+{{ end }}

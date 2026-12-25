@@ -6,7 +6,6 @@ import (
 	"encoding/csv"
 	"errors"
 	"fmt"
-	"io"
 	"regexp"
 	"slices"
 	"strings"
@@ -14,6 +13,7 @@ import (
 	"unicode/utf8"
 
 	"aumkeeper/internal/domain"
+	"aumkeeper/internal/sheetimport"
 )
 
 // Limits on one pasted or uploaded staff list.
@@ -48,6 +48,8 @@ type StaffLine struct {
 	Notes []string
 	// Text is the line again, to correct and send back.
 	Text string
+	// HasDetails is set when the line had more than a name.
+	HasDetails bool
 }
 
 // StaffListPlan is what adding the list would do. Nothing is saved yet.
@@ -147,35 +149,33 @@ func staffListComma(text string) (comma rune, out string) {
 // Plan.Text is set with an error too.
 func parseStaffList(src []byte) (StaffListPlan, error) {
 	var plan StaffListPlan
+	if isWorkbook(src) {
+		var err error
+		if src, err = staffWorkbookText(src); err != nil {
+			return plan, err
+		}
+	}
 	text, err := StaffListText(src)
 	if err != nil {
 		return plan, err
 	}
 	comma, text := staffListComma(text)
-	for i, l := range strings.Split(text, "\n") {
-		if strings.Count(text, `"`)%2 == 1 && strings.Count(l, `"`)%2 == 1 {
-			return brokenStaffList(text, comma, fmt.Sprintf("A quotation mark on line %d is never closed. Remove it and check again.", i+1))
-		}
-	}
-	r := csv.NewReader(strings.NewReader(text))
-	r.Comma, r.FieldsPerRecord, r.LazyQuotes, r.TrimLeadingSpace = comma, -1, true, comma != '\t'
 
 	var (
 		cols    []string // what each column holds, when there is a heading row
 		kept    staffListWriter
 		tooMany bool
 	)
-	for start := true; ; {
-		rec, err := r.Read()
-		if errors.Is(err, io.EOF) {
-			break
+	start := true
+	for i, raw := range strings.Split(text, "\n") {
+		// One person on each line, so a quoted value ends on its own line.
+		// Read on past one that doesn't, people run together or vanish.
+		line := i + 1
+		rec, ok := sheetimport.SplitLine(raw, byte(comma))
+		if !ok {
+			return brokenStaffList(text, comma, fmt.Sprintf("Line %d has a quotation mark (\") that is never closed properly. Each person goes on one line. Nothing was added. Remove the mark, or save your original list as an Excel file (.xlsx).", line))
 		}
-		if err != nil {
-			return brokenStaffList(text, comma, "The list could not be read. Put one person on each line.")
-		}
-		line, _ := r.FieldPos(0)
 		for i := range rec {
-			// A spreadsheet cell can hold a line break.
 			rec[i] = strings.TrimSpace(cellBreaks.Replace(rec[i]))
 		}
 		if allBlank(rec) {
@@ -212,7 +212,7 @@ func parseStaffList(src []byte) (StaffListPlan, error) {
 			tooMany = true // read on, so the whole list can be sent back
 			continue
 		}
-		l := StaffLine{Line: line}
+		l := StaffLine{Line: line, HasDetails: len(rec) > 1 && !allBlank(rec[1:])}
 		if rec, l.Notes = withoutPay(cols, rec); cols != nil {
 			l.Staff = staffFromColumns(usedCells(cols, cols), rec)
 			name := strings.Join(strings.Fields(l.Staff.FirstName+" "+l.Staff.MiddleName+" "+l.Staff.LastName), " ")
@@ -240,6 +240,16 @@ func parseStaffList(src []byte) (StaffListPlan, error) {
 // use: then there is no telling which cells to leave out.
 func brokenStaffList(text string, comma rune, problem string) (StaffListPlan, error) {
 	var plan StaffListPlan
+	// A number split over two lines of one quoted value can't be taken out
+	// line by line.
+	for _, v := range strings.Split(text, string(comma)) {
+		if strings.Contains(v, `"`) && strings.Contains(v, "\n") {
+			if _, found := dropSSN(cellBreaks.Replace(strings.ReplaceAll(v, `"`, ""))); found {
+				plan.Removed = true
+				return plan, staffListError(problem + " The list is not shown again because it has a number that looks like a Social Security number. Paste it or choose the file again.")
+			}
+		}
+	}
 	lines, first := strings.Split(text, "\n"), true
 	for i, l := range lines {
 		cells := strings.Split(l, string(comma))
@@ -300,7 +310,8 @@ func (w *staffListWriter) write(line int, rec []string) {
 	w.line++
 }
 
-var cellBreaks = strings.NewReplacer("\n", " ", "\t", " ")
+// A spreadsheet cell can hold a line break.
+var cellBreaks = strings.NewReplacer("\r\n", " ", "\r", " ", "\n", " ", "\t", " ")
 
 func allBlank(rec []string) bool {
 	return !slices.ContainsFunc(rec, func(v string) bool { return v != "" })
@@ -462,11 +473,19 @@ func withoutPay(cols, rec []string) ([]string, []string) {
 	rec = slices.Clone(rec)
 	for i, v := range rec {
 		role := cols == nil && i > 0 || cols != nil && i < len(used) && used[i] == "role"
-		if role && !strings.Contains(v, "@") && payShape.MatchString(v) {
+		// A bare number is pay too: Excel stores $18.50 as 18.5. Without
+		// headings, one that looks like a phone number is read as one.
+		bare := numberOnly(v) && (cols != nil || !phoneLike(v))
+		if role && !strings.Contains(v, "@") && (bare || payShape.MatchString(v)) {
 			rec[i], notes = "", []string{"Pay left out, because job roles are seen by the whole team. Add it on their page."}
 		}
 	}
 	return rec, notes
+}
+
+// numberOnly reports a value with digits and no letters.
+func numberOnly(v string) bool {
+	return strings.ContainsFunc(v, unicode.IsDigit) && !strings.ContainsFunc(v, unicode.IsLetter)
 }
 
 // staffColumns reads a heading row and the headings not used, or returns

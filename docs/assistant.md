@@ -27,7 +27,7 @@ The response is always JSON with a `kind`:
 
 ## On the dashboard
 
-The "Ask or tell AumKeeper" bar (`partials/assistant_bar.html`, `static/js/assistant.js`) sits under the greeting when the assistant is on. Typing works everywhere; **Speak** appears only where the browser offers dictation. Dictated words go into the text box and are never sent until Send (or Enter) is pressed, so they can be corrected first. If the microphone is blocked or missing, the bar says so and typing keeps working. Errors keep the words in the box and offer **Try again**. Example buttons fill the box without sending. Staff see only the sale example.
+The "Ask or tell AumKeeper" bar (`partials/assistant_bar.html`, `static/js/assistant.js`) sits under the greeting when the assistant is on. Typing works everywhere; **Speak** appears only where the browser offers dictation. Dictated words go into the text box and are never sent until Send (or Enter) is pressed, so they can be corrected first. If the microphone is blocked or missing, the bar says so and typing keeps working. Errors keep the words in the box and offer **Try again**, which repeats the same submission under the same `Idempotency-Key`; every Send is a new one. Example buttons fill the box without sending. Staff see only the sale example.
 
 A command that is only a gross profit question for a named period, such as "What was my gross profit today?", is answered without a model call (#1473).
 
@@ -125,7 +125,7 @@ Aum's typed tools (`internal/aum`) are reachable over HTTP, signed-in members on
 - `POST /assistant/tools/{tool}` with an `Idempotency-Key` header (8 to 128 characters) and the tool's JSON input. Today: `record_sale` (saves a draft; nothing is recorded until a person confirms) and `sale_draft_status` (read).
 - `GET /assistant/executions/{key}` returns the stored state. `POST /assistant/executions/{key}/cancel` stops a running request.
 
-Every run is one row in `aum_executions`: the same key returns the stored result (`replayed: true`) and never runs the tool again; the same key with different input is a 409; a draft counts as done only after `Verify` re-reads it (`verified: true`). `POST /assistant/command` saves its sale drafts through `record_sale`, and its reply carries the `execution`. Send an `Idempotency-Key` with a command to make a retry return the same draft; without one each command is its own request.
+Every run is one row in `aum_executions`: the same key returns the stored result (`replayed: true`) and never runs the tool again; the same key with different input is a 409; a draft counts as done only after `Verify` re-reads it (`verified: true`). `POST /assistant/command` saves its sale drafts through `record_sale`, and its reply carries the `execution`. Send an `Idempotency-Key` with a command to make a retry return the same answer (the same draft) without a second model call (#1577); while the first request is still working, a second gets `error` with `retry` and `retry_after`. An error or refusal is not kept, so the same key asks again. A key used for other words is refused. Without a key each command is its own request.
 
 ## Objectives: multi-step work on the same executor (#641)
 

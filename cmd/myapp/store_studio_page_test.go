@@ -140,7 +140,7 @@ func TestStoreStudioOwnerWorkflow(t *testing.T) {
 	if _, loc := post(owner, second, "same-origin"); loc != "/online-store/design?done=saved" {
 		t.Fatalf("second save: %s", loc)
 	}
-	if _, loc := post(owner, url.Values{"action": {"publish"}, "revision": {"1"}}, "same-origin"); loc != "/online-store/design?done=published" {
+	if _, loc := post(owner, url.Values{"action": {"publish"}, "revision": {"2"}}, "same-origin"); loc != "/online-store/design?done=published" {
 		t.Fatalf("second publish: %s", loc)
 	}
 	if s := shop(); !strings.Contains(s, "Holiday hours") || strings.Contains(s, "data-type") {

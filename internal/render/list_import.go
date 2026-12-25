@@ -3,7 +3,7 @@ package render
 // ListImportView is the page that adds many tasks, customers or orders at
 // once: the list, or the check of what adding it would do.
 type ListImportView struct {
-	Kind        string // the page's path: "tasks", "customers" or "orders"
+	Kind        string // the page's path: "tasks", "schedule", "ledger" ...
 	Nav         string // the navigation item to mark
 	Title       string
 	Intro       string
@@ -11,7 +11,12 @@ type ListImportView struct {
 	Help        string
 	Columns     string // the column names a spreadsheet may use
 	Placeholder string
-	One, Many   string // "task", "tasks"
+	One, Many   string     // "task", "tasks"
+	Example     [][]string // the downloadable sample: column names and a row
+	// AskWeek shows the week a schedule is for (Week, 2026-12-28).
+	AskWeek   bool
+	Week      string
+	WeekLabel string
 
 	Checking bool
 	Problem  string

@@ -38,6 +38,7 @@ import (
 	"aumkeeper/internal/pickupmail"
 	"aumkeeper/internal/render"
 	"aumkeeper/internal/repository"
+	"aumkeeper/internal/rounds"
 	"aumkeeper/internal/services"
 	"aumkeeper/internal/success"
 
@@ -226,6 +227,16 @@ func main() {
 			}
 			emails.run(func() { digests.Run(ctx, 3*time.Minute, time.Hour) })
 
+			// Routines (#1405): every minute, make the rounds that came due
+			// and email managers about late critical ones. Safe on every
+			// machine. ROUTINES_DISABLED=true turns it off.
+			if os.Getenv("ROUTINES_DISABLED") != "true" {
+				go (&rounds.Worker{
+					Repo:   repository.NewRoutineRepository(repository.New(pool)),
+					People: digests.Store, Mail: mail.FromEnv(), BaseURL: os.Getenv("BASE_URL"), Loc: config.Location(),
+				}).Run(ctx, time.Minute)
+			}
+
 			// Trial reminder and follow-up emails (#205), checked hourly.
 			// Every machine runs this; each email still goes out once.
 			trials := &lifecycle.TrialMailer{
@@ -246,8 +257,10 @@ func main() {
 			pickupMail := &pickupmail.Sender{DB: pool, Mail: mail.FromEnv(), BaseURL: os.Getenv("BASE_URL")}
 			emails.run(func() { pickupMail.Run(ctx, 30*time.Second, time.Minute) })
 
-			// Online pickup orders staff never accepted within 48 hours are
-			// cancelled and their stock returns (#527). Only orders placed
+			// Online pickup orders past the deadline in their store's rules
+			// are cancelled and their stock returns (#527, #1556): not
+			// accepted in time (48 hours unless the owner chose otherwise),
+			// or not collected, if the owner chose that. Only orders placed
 			// after the recorded go-live moment, capped per run, one machine
 			// at a time. PICKUP_EXPIRY_DISABLED=true turns it off.
 			if expiry := pickupexpiry.FromEnv(pool); expiry != nil {
@@ -885,7 +898,13 @@ func buildRoutesWithMailer(renderer *render.Renderer, pool *pgxpool.Pool, mailer
 		mux.Handle("POST /schedule/publish", scheduleHandler)
 		mux.Handle("POST /schedule/copy", scheduleHandler)
 	}
-	myDayHandler := protect(handlers.NewMyDayHandler(renderer, myDayService, taskService, config.Location()).WithChecklists(checklistService).WithSchedule(scheduleService))
+	// Routines: work that comes back by time, shift or event (#1405).
+	var routineService *services.RoutineService
+	if pool != nil {
+		routineService = services.NewRoutineService(repository.NewRoutineRepository(repository.New(pool)), taskService, config.Location())
+	}
+	registerRoutines(mux, protect(handlers.NewRoutinesHandler(renderer, routineService, staffService, config.Location())))
+	myDayHandler := protect(handlers.NewMyDayHandler(renderer, myDayService, taskService, config.Location()).WithChecklists(checklistService).WithSchedule(scheduleService).WithRoutines(routineService))
 	mux.Handle("/myday", myDayHandler)
 	mux.Handle("/myday/", myDayHandler)
 	mux.Handle("/timesheet", protect(handlers.NewTimesheetHandler(renderer, timeClockService, config.Location())))
@@ -971,22 +990,21 @@ func buildRoutesWithMailer(renderer *render.Renderer, pool *pgxpool.Pool, mailer
 	mux.Handle("/customers", protect(customersHandler))
 	mux.Handle("/addcustomer", protect(customersHandler))
 	mux.Handle("/customers/", protect(customersHandler))
-	// Add many tasks, customers or orders at once from a list (#1678).
+	// Add many records at once from a list or a spreadsheet (#1678, #1705).
 	var listService *services.ListImportService
 	if pool != nil {
 		listService = &services.ListImportService{
 			Repo: repository.NewListImportRepository(repository.New(pool)), Tasks: taskService, Staff: staffService,
 			Customers: customerService, Products: productService, Orders: orderService, Location: config.Location(), Now: time.Now,
-			Books: repository.NewBooksLock(repository.New(pool)),
+			Books: repository.NewBooksLock(repository.New(pool)), Schedule: scheduleService, Ledger: ledgerService,
 		}
 	}
 	listImport := protect(handlers.NewListImportHandler(renderer, listService))
-	mux.Handle("/tasks/import", listImport)
-	mux.Handle("POST /tasks/import/commit", listImport)
-	mux.Handle("/customers/import", listImport)
-	mux.Handle("POST /customers/import/commit", listImport)
-	mux.Handle("/orders/import", listImport)
-	mux.Handle("POST /orders/import/commit", listImport)
+	for _, page := range []string{"/tasks", "/customers", "/orders", "/schedule", "/purchasing", "/ledger"} {
+		mux.Handle(page+"/import", listImport)
+		mux.Handle("GET "+page+"/import/template", listImport)
+		mux.Handle("POST "+page+"/import/commit", listImport)
+	}
 	products := handlers.NewProductsHandler(renderer, productService)
 	if pool != nil {
 		products.Online = pool
@@ -1132,7 +1150,7 @@ func buildRoutesWithMailer(renderer *render.Renderer, pool *pgxpool.Pool, mailer
 		// includes Aum.
 		engine := &aumtools.Engine{
 			Runner: executor, Tools: tools, Store: aumtools.NewPGObjectives(pool), Roles: execStore,
-			Plans: aumPlans,
+			Plans: aumPlans, Claims: executor,
 		}
 		aumEngine.Store(engine)
 		objectives := &handlers.AumObjectivesHandler{Engine: engine}
@@ -1224,6 +1242,10 @@ func buildRoutesWithMailer(renderer *render.Renderer, pool *pgxpool.Pool, mailer
 	mux.Handle("/executive", protect(execHandler))
 	// Every product sold in a date range, with its profit (#1653).
 	mux.Handle("GET /executive/products", protect(http.HandlerFunc(execHandler.Products)))
+	// Another register's sales report, read and never saved (#1677).
+	registerReport := protect(handlers.NewRegisterReportHandler(renderer, productService, ledgerService, config.Location()))
+	mux.Handle("/register-report", registerReport)
+	mux.Handle("/register-report/", registerReport)
 	if accountantExport {
 		mux.Handle("GET /executive/export.csv", protect(handlers.NewAccountantExportHandler(pool)))
 	}
@@ -1318,6 +1340,25 @@ func buildRoutesWithMailer(renderer *render.Renderer, pool *pgxpool.Pool, mailer
 		mux.Handle("POST /admin/pricing-notice/test", noticePage)
 		mux.Handle("POST /admin/pricing-notice/sales-test", noticePage)
 	}
+	// Operation Clean Slate (#1048, #1116), platform admins only: the
+	// read-only inventory and dry run are always there; removal stays off
+	// until the founder's approved list (CLEAN_SLATE_APPROVED_IDS) is set.
+	if pool != nil {
+		approved, badApproved := handlers.ParseApprovals(os.Getenv("CLEAN_SLATE_APPROVED_IDS"))
+		protected, badProtected := handlers.ParseIDList(os.Getenv("CLEAN_SLATE_PROTECTED_IDS"))
+		if len(badApproved) > 0 || len(badProtected) > 0 {
+			// A list that can't be read in full is not the founder's list.
+			log.Printf("⚠️ clean slate: unreadable entries (approved %v, protected %v); removal stays off", badApproved, badProtected)
+			approved = nil
+		}
+		cleanSlate := handlers.NewCleanSlateHandler(renderer, repository.NewCleanSlateStore(repository.New(pool)), billingService.IsAdmin,
+			repository.RemovalPolicy{Approved: approved, Protected: protected})
+		cleanSlate.Loc = config.Location()
+		cleanSlatePage := staffPages(cleanSlate)
+		mux.Handle("GET /admin/clean-slate", cleanSlatePage)
+		mux.Handle("GET /admin/clean-slate/preview", cleanSlatePage)
+		mux.Handle("POST /admin/clean-slate/remove", cleanSlatePage)
+	}
 	// Private unclaimed business workspaces, staff only (#868).
 	if pool != nil {
 		prospects := staffPages(handlers.NewAdminProspectsHandlerWithClaims(pool, billingService.IsAdmin, ownerClaims, baseURL))
@@ -1333,6 +1374,13 @@ func buildRoutesWithMailer(renderer *render.Renderer, pool *pgxpool.Pool, mailer
 		mux.Handle("POST /admin/prospects/{id}/import-draft", prospects)
 		mux.Handle("GET /admin/prospects/{id}/preview", prospects)
 		mux.Handle("GET /admin/prospects/{id}/edit", prospects)
+		mux.Handle("GET /admin/prospects/{id}/design", prospects)
+		mux.Handle("POST /admin/prospects/{id}/design", prospects)
+		// Routines for a store, as estimates and drafts (#1683). Its own
+		// handler: it needs the routines service.
+		supportRoutines := staffPages(handlers.NewSupportRoutinesHandler(pool, billingService.IsAdmin, routineService))
+		mux.Handle("GET /admin/prospects/{id}/routines", supportRoutines)
+		mux.Handle("POST /admin/prospects/{id}/routines", supportRoutines)
 		mux.Handle("POST /admin/prospects/{id}/info", prospects)
 		mux.Handle("POST /admin/prospects/{id}/items/{item}/edit", prospects)
 		mux.Handle("POST /admin/prospects/{id}/items/{item}/remove", prospects)
@@ -1342,12 +1390,30 @@ func buildRoutesWithMailer(renderer *render.Renderer, pool *pgxpool.Pool, mailer
 	// anyone signed in, business or not, and staff verification of
 	// credentials (ADMIN_EMAILS only).
 	if pool != nil {
-		influencer := handlers.RequireSignedIn(onboardingService, handlers.NewInfluencerHandler(pool))
+		// Assignments (#1212, #1213) issue and revoke ordinary access
+		// grants. The registry here only says which tools an owner may name;
+		// it runs nothing, so it needs no AI key and no plan check.
+		grantTools, err := newAumRegistry(&services.SaleDrafts{}, productService, nil, nil)
+		if err != nil {
+			log.Fatalf("aum tool registry: %v", err)
+		}
+		grantStore := aumtools.NewPGStore(pool)
+		assignments := &aumtools.Assignments{Exec: &aumtools.Executor{Tools: grantTools, Store: grantStore}, Store: grantStore}
+		influencer := handlers.RequireSignedIn(onboardingService, handlers.NewInfluencerHandler(pool, assignments))
 		mux.Handle("GET /influencer", influencer)
 		mux.Handle("POST /influencer", influencer)
 		mux.Handle("POST /influencer/withdraw", influencer)
 		mux.Handle("POST /influencer/credentials", influencer)
 		mux.Handle("POST /influencer/credentials/{id}/remove", influencer)
+		myAssignments := handlers.RequireSignedIn(onboardingService, &handlers.InfluencerAssignmentsHandler{Assignments: assignments})
+		mux.Handle("GET /influencer/assignments", myAssignments)
+		mux.Handle("POST /influencer/assignments/{id}/{action}", myAssignments)
+		mux.Handle("POST /influencer/assignments/{id}/deliverables/{n}/{action}", myAssignments)
+		businessAssignments := protect(handlers.NewAssignmentsHandler(assignments, config.Location()))
+		mux.Handle("GET /assignments", businessAssignments)
+		mux.Handle("POST /assignments", businessAssignments)
+		mux.Handle("POST /assignments/{id}/{action}", businessAssignments)
+		mux.Handle("POST /assignments/{id}/deliverables/{n}/{action}", businessAssignments)
 		adminInfluencers := staffPages(handlers.NewAdminInfluencersHandler(pool, billingService.IsAdmin))
 		mux.Handle("GET /admin/influencers", adminInfluencers)
 		mux.Handle("POST /admin/influencers/credentials/{id}/verify", adminInfluencers)
@@ -1453,7 +1519,8 @@ func cardCheckoutConfigured() bool {
 func newBillingService(repos *repository.Repositories) *services.BillingService {
 	cfg := stripeConfig()
 	api := stripeClient()
-	svc := services.NewBillingService(repository.NewSubscriptionRepository(repos), api, cfg)
+	svc := services.NewBillingService(repository.NewSubscriptionRepository(repos), api, cfg).
+		WithPlanPayments(repository.NewPlanPaymentRepository(repos))
 	switch {
 	case api == nil:
 		log.Println("⚠️ STRIPE_SECRET_KEY not set: checkout is disabled")
@@ -1585,6 +1652,21 @@ func stripeClient() services.StripeAPI {
 		return nil
 	}
 	return billing.NewClient(key)
+}
+
+// registerRoutines adds the routine pages (#1405): setup and reports for
+// owners and admins, rounds for whoever is on shift.
+func registerRoutines(mux *http.ServeMux, h http.Handler) {
+	for _, p := range []string{
+		"GET /routines", "GET /routines/report", "GET /routines/workload", "GET /routines/{id}/edit", "POST /routines/site",
+		"POST /routines/settings", "POST /routines/stage", "POST /routines/import",
+		"POST /routines/approve", "POST /routines/discard", "POST /routines/estimates",
+		"POST /routines/{id}/edit", "POST /routines/{id}/status",
+		"GET /rounds/{id}", "GET /rounds/{id}/photo",
+		"POST /rounds/{id}/done", "POST /rounds/{id}/check", "POST /rounds/report",
+	} {
+		mux.Handle(p, h)
+	}
 }
 
 func newProductImports(pool *pgxpool.Pool) *services.ProductImports {

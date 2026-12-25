@@ -114,6 +114,8 @@ type RenderData struct {
 	BulkEdit BulkEditView
 	// ImportProducts is the spreadsheet product import (/products/import).
 	ImportProducts ImportProductsView
+	// RegisterReport reads another register's report (/register-report).
+	RegisterReport RegisterReportView
 	// ImportFile is one uploaded product file (/products/import/{id}).
 	ImportFile ImportFileView
 	// Margin is the free profit margin calculator.
@@ -143,9 +145,11 @@ type RenderData struct {
 	// TwoFactor is the two-factor sign-in settings and code pages (#468).
 	TwoFactor TwoFactorView
 	// YourData is the export and delete page.
-	YourData   DataView
-	Audit      AuditView
-	CashDrawer CashDrawerView
+	YourData DataView
+	// BusinessImport is the page that brings every list in (#1707).
+	BusinessImport BusinessImportView
+	Audit          AuditView
+	CashDrawer     CashDrawerView
 	// CashOpening is the opening cash adjustment page (#831).
 	CashOpening CashOpeningView
 	// TrialBalance is the trial balance page (#585).
@@ -197,6 +201,8 @@ type RenderData struct {
 
 	// PricingNotice is the view model for AumKeeper staff's pricing notice page.
 	PricingNotice PricingNoticeView
+	// CleanSlate is AumKeeper staff's inventory and removal page (#1116).
+	CleanSlate CleanSlateView
 	// Dashboard is the view model for the dashboard.
 	Dashboard DashboardView
 	// Tasks is the view model for the task pages.
@@ -242,6 +248,11 @@ type RenderData struct {
 	MyDay MyDayView
 	// Checklists is the daily checklist progress and management page (/checklists).
 	Checklists ChecklistsView
+	// Routines is the routines setup page, and Round one round or a report.
+	Routines RoutinesView
+	Round    RoundView
+	Report   RoutineReportView
+	Workload WorkloadView
 	// Catalog is the view model for the catalog page.
 	Catalog CatalogView
 
@@ -911,6 +922,30 @@ type BillingOrder struct {
 	// LaunchOffer: a one-time start fee (Total) for LaunchMonths.
 	LaunchOffer  bool
 	LaunchMonths int
+
+	// Manual payments (#938). Due is empty until the first payment sets
+	// the number of periods (PeriodsDue); Key makes the forms idempotent.
+	PeriodsDue   int
+	DueCents     int
+	PaidCents    int
+	Due          string
+	Paid         string
+	Balance      string
+	BalanceInput string // balance as "34.50", to prefill the amount
+	Key          string
+	RefundKey    string
+	RefundHint   string // what a full refund of an active order does
+	Payments     []BillingPayment
+}
+
+// BillingPayment is one recorded payment or refund of a plan order.
+type BillingPayment struct {
+	When      string
+	Refund    bool
+	Amount    string
+	Method    string
+	Reference string
+	By        string
 }
 
 // BillingOrderForm keeps the order form's values.
@@ -927,6 +962,11 @@ type BillingAdminView struct {
 	Notice string
 	Error  string
 	Orders []BillingOrder
+	// Payments: staff record payments and refunds per order (#938).
+	Payments bool
+	// LedgerDown: recorded payments can't be read, so no order can be
+	// paid, refunded or activated from the page.
+	LedgerDown bool
 }
 
 // PricingNoticeView is AumKeeper staff's pricing notice page (#145): the
@@ -955,6 +995,57 @@ type PricingNoticeView struct {
 	OrdersWaiting, OrdersActivated                                  int
 
 	Businesses []PricingNoticeRow
+}
+
+// CleanSlateView is AumKeeper staff's Operation Clean Slate page (#1048,
+// #1116): the read-only inventory, and the dry run for one business with
+// its removal form. Counts only; no customer, staff or financial detail.
+type CleanSlateView struct {
+	Notice string
+	Error  string
+
+	// RemovalEnabled is false until the founder's approved list is set.
+	RemovalEnabled bool
+	ApprovedCount  int
+
+	Users, Businesses, ExtraLocations, Storefronts, StorefrontsPublished int
+
+	Rows []CleanSlateRow
+
+	// Preview is set on the dry-run page for one business.
+	Preview *CleanSlateRow
+}
+
+// CleanSlateRow is one business with its counts.
+type CleanSlateRow struct {
+	ID        int
+	Name      string
+	Created   string
+	Class     string
+	Unclaimed bool
+
+	Members, StoreStaff, Locations, Products, Customers, Orders, OnlineOrders int
+	Invoices, InvoicePayments, PlanOrders, PlanOrdersActivated                int
+	InvoicePaymentsTotal, Plan                                                string
+	CardSubscription                                                          bool
+	Journals, JournalsPosted, PayrollRuns, PayrollRunsPaid, TimeEntries       int
+	Storefront                                                                string
+	StorefrontPublished, Approved, PricingNoticeSent                          bool
+	ServiceInquiries, CustomDomains                                           int
+
+	// ReviewCode and Tables are set on the dry run.
+	ReviewCode string
+	Tables     []CleanSlateTable
+
+	// Blockers are every reason it can't be removed now; none means the
+	// removal form is shown.
+	Blockers []string
+}
+
+// CleanSlateTable is how many rows one table would lose.
+type CleanSlateTable struct {
+	Name string
+	Rows int
 }
 
 // PricingNoticeRow is one business on the pricing notice page.
@@ -1665,6 +1756,10 @@ type StaffRow struct {
 	// ToDo is what is still missing from an active person's record. It is
 	// a reminder and blocks nothing.
 	ToDo []StaffToDo
+	// CanInvite offers an invitation to sign in, as a Member. Invited is
+	// set while one is waiting. Both are for owners and admins only.
+	CanInvite bool
+	Invited   bool
 }
 
 // StaffToDo is one detail to add later, linked to its field.
@@ -1878,7 +1973,7 @@ func (r *Renderer) RenderStatus(w http.ResponseWriter, status int, page string, 
 		if data.Account.Store {
 			aumScope = ""
 		}
-		fmt.Fprintf(w, `<script defer src="/static/js/ask-aum.js?v=020bd6fc" data-mode="%s" data-ai="%t" data-endpoint="%s" data-scope="%s"></script>`,
+		fmt.Fprintf(w, `<script defer src="/static/js/ask-aum.js?v=5c17cd10" data-mode="%s" data-ai="%t" data-endpoint="%s" data-scope="%s"></script>`,
 			mode, aumDrafts(data.Account), endpoint, template.HTMLEscapeString(aumScope))
 		body = body[i:]
 	}
@@ -2187,6 +2282,15 @@ type MyDayView struct {
 	Checklists []ChecklistCard
 	// Handoffs are unfinished checklist steps waiting for the next shift.
 	Handoffs []HandoffCard
+	// Rounds are routine rounds due now (#1405); Events is what a person
+	// can report, shown only when the business has routines for it.
+	Rounds      []RoundCard
+	Events      []Option
+	ReportToken string
+	// ReportNew marks the next report as another one than the earlier ones.
+	ReportNew bool
+	// Emergencies are the events reported with one tap.
+	Emergencies []Option
 	// NextTask is the one task to do first: sent-back work, then the
 	// first open task. Nil when nothing is assigned.
 	NextTask *TaskRow
