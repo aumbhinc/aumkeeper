@@ -3,7 +3,10 @@ package repository
 import (
 	"context"
 	"fmt"
+	"slices"
 	"time"
+
+	"aumkeeper/internal/domain"
 
 	"github.com/jackc/pgx/v5"
 )
@@ -35,6 +38,13 @@ type AccountantSale struct {
 	// the price of a sale with no tax (#1535).
 	TaxRemovedCents int64
 	Methods         []string // payment method keys used for the sale or refund
+	// ByRate splits NetCents and TaxCents by how the lines were taxed. It is
+	// nil for a business that never made a tax category (#1536): then
+	// TaxRate covers the whole row.
+	ByRate []domain.TaxAmount
+	// HasTaxCategories reports whether any line was in a tax category. ByRate
+	// can't say: it has no name where categories share a rate.
+	HasTaxCategories bool
 }
 
 // AccountantPayment is one row of the "payments received" export: a
@@ -77,7 +87,12 @@ func AccountantSales(ctx context.Context, db AccountantQueryer, workspaceID int,
 		       CASE WHEN $4 THEN `+customerNameSQL+` ELSE '' END,
 		       e.subtotal, e.discount, e.net, o.tax_rate::text, e.tax, o.tax_inclusive,
 		       CASE WHEN e.kind = 'sale' THEN (o.tax_removed * 100)::bigint ELSE 0 END,
-		       COALESCE(tm.methods, '{}')
+		       COALESCE(tm.methods, '{}'),
+		       CASE WHEN EXISTS (SELECT 1 FROM tax_categories WHERE workspace_id = $1) THEN (
+		         SELECT jsonb_agg(jsonb_build_object('Kind', t.tax_kind, 'Rate', t.tax_rate, 'Category', t.tax_category,
+		                                             'Net', t.net_cents, 'TaxCents', t.tax_cents))
+		         FROM sale_tax_lines t WHERE t.workspace_id = $1 AND t.order_id = e.order_id
+		           AND (t.reversal_id = e.reversal_id OR (t.reversal_id IS NULL AND e.reversal_id IS NULL))) END
 		FROM events e
 		JOIN orders o ON o.id = e.order_id AND o.workspace_id = $1
 		LEFT JOIN customers c ON c.id = o.customer_id AND c.workspace_id = o.workspace_id
@@ -106,9 +121,16 @@ func AccountantSales(ctx context.Context, db AccountantQueryer, workspaceID int,
 	for rows.Next() {
 		var s AccountantSale
 		if err := rows.Scan(&s.Date, &s.Kind, &s.OrderNumber, &s.InvoiceNumber, &s.Customer,
-			&s.SubtotalCents, &s.DiscountCents, &s.NetCents, &s.TaxRate, &s.TaxCents, &s.TaxInclusive, &s.TaxRemovedCents, &s.Methods); err != nil {
+			&s.SubtotalCents, &s.DiscountCents, &s.NetCents, &s.TaxRate, &s.TaxCents, &s.TaxInclusive, &s.TaxRemovedCents, &s.Methods, &s.ByRate); err != nil {
 			return nil, fmt.Errorf("scan accountant sale: %w", err)
 		}
+		if s.Kind != "sale" {
+			for i := range s.ByRate {
+				s.ByRate[i].Net, s.ByRate[i].TaxCents = -s.ByRate[i].Net, -s.ByRate[i].TaxCents
+			}
+		}
+		s.HasTaxCategories = slices.ContainsFunc(s.ByRate, func(a domain.TaxAmount) bool { return a.Category != "" })
+		s.ByRate = domain.SumTax(s.ByRate)
 		out = append(out, s)
 	}
 	return out, rows.Err()

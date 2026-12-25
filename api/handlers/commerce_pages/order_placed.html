@@ -34,9 +34,11 @@
             {{ end }}
         </ul>
         <dl class="commerce-totals">
-{{ if and .ShowTax (not .TaxIncluded) }}            <div><dt>{{ .Store.Tax.Label }}</dt><dd>{{ money $.Store.Currency .Tax }}</dd></div>
+{{ range .TaxAdded }}            <div><dt>{{ .Label }}{{ if .Base }} on {{ money $.Store.Currency .BaseCents }}{{ end }}</dt><dd>{{ money $.Store.Currency .AmountCents }}</dd></div>
+{{ end }}{{ if and .ShowTax (not .TaxIncluded) (not .TaxAdded) (not .TaxNotes) }}            <div><dt>{{ .Store.Tax.Label }}</dt><dd>{{ money $.Store.Currency .Tax }}</dd></div>
 {{ end }}            <div class="commerce-total"><dt>Total due at pickup</dt><dd>{{ money $.Store.Currency .Total }}</dd></div>
-{{ if and .ShowTax .TaxIncluded }}            <div><dt>Includes {{ .Store.Tax.Inline }}</dt><dd>{{ money $.Store.Currency .Tax }}</dd></div>
+{{ range .TaxNotes }}            <div><dt>{{ .Label }}{{ if .Base }} on {{ money $.Store.Currency .BaseCents }}{{ end }}</dt><dd>{{ money $.Store.Currency .AmountCents }}</dd></div>
+{{ end }}{{ if and .ShowTax .TaxIncluded (not .TaxAdded) (not .TaxNotes) }}            <div><dt>Includes {{ .Store.Tax.Inline }}</dt><dd>{{ money $.Store.Currency .Tax }}</dd></div>
 {{ end }}        </dl>
     </section>
     <p>Pay at the store when you pick up.

@@ -26,8 +26,13 @@
   }
   // What is left of a price once the tax inside it is taken off, by the same
   // rule as domain.SaleTax. No rate means the price is all yours.
-  const milli = Math.round((Number(document.getElementById('summary-margin').dataset.taxRate) || 0) * 1000);
-  const kept = price => milli ? price - Math.floor((price*milli*2 + 100000 + milli) / (2*(100000 + milli))) : price;
+  // A product's own tax (its category) replaces the business's rate.
+  const own = document.getElementById('taxCategory');
+  const kept = price => {
+    const rate = own ? own.selectedOptions[0].dataset.rate : document.getElementById('summary-margin').dataset.taxRate;
+    const milli = Math.round((Number(rate) || 0) * 1000);
+    return milli ? price - Math.floor((price*milli*2 + 100000 + milli) / (2*(100000 + milli))) : price;
+  };
   function refresh() {
     const price = cents('price'), cost = cents('cost');
     const stock = /^\d+$/.test(value('stockQuantity')) ? Number(value('stockQuantity')) : NaN;

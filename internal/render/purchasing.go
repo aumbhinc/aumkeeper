@@ -13,6 +13,8 @@ type PurchasingView struct {
 	Products      []PurchaseProductOption
 	LineSlots     []int // empty line rows on the new order form
 	Order         *PurchaseOrderDetail
+	// NewSupplier is what was typed when adding a supplier was refused.
+	NewSupplier *SupplierForm
 }
 
 // ReorderRow is a product at or under its reorder level.

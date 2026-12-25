@@ -42,7 +42,7 @@ func TestPriceSale(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if priced[1] != (PricedLine{Gross: 900, Discount: 100, Net: 800}) || priced[2].Discount != 150 {
+	if l := priced[1]; l.Gross != 900 || l.Discount != 100 || l.Net != 800 || priced[2].Discount != 150 {
 		t.Fatalf("lines: %+v", priced)
 	}
 	want := SaleTotals{ItemsGross: 5796, ItemDiscounts: 250, Subtotal: 5546, OrderDiscount: 555, Tax: 412, Total: 5403}

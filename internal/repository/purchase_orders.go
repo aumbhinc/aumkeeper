@@ -79,8 +79,15 @@ type Supplier struct {
 	Terms        string
 	LeadTimeDays int
 	Notes        string
-	Archived     bool
-	CreatedAt    time.Time
+	// Kind is one of the SupplierKind constants.
+	Kind    string
+	Address string
+	Website string
+	// AccountNumber is the business's own number with the supplier, not a
+	// bank account.
+	AccountNumber string
+	Archived      bool
+	CreatedAt     time.Time
 }
 
 // SupplierInput is the supplier form.
@@ -92,6 +99,11 @@ type SupplierInput struct {
 	Terms        string
 	LeadTimeDays int
 	Notes        string
+	// Kind "" is stock for sale, as every supplier was before kinds.
+	Kind          string
+	Address       string
+	Website       string
+	AccountNumber string
 }
 
 // POLine is one product on an order, in single units.
@@ -202,7 +214,13 @@ func cleanSupplier(in SupplierInput) SupplierInput {
 	in.Email = strings.TrimSpace(in.Email)
 	in.Phone = strings.TrimSpace(in.Phone)
 	in.Terms = strings.Join(strings.Fields(in.Terms), " ")
-	in.Notes = strings.TrimSpace(in.Notes)
+	in.Notes = strings.TrimSpace(strings.ReplaceAll(in.Notes, "\r\n", "\n"))
+	in.Address = strings.Join(strings.Fields(in.Address), " ")
+	in.Website = strings.TrimSpace(in.Website)
+	in.AccountNumber = strings.Join(strings.Fields(in.AccountNumber), " ")
+	if in.Kind == "" {
+		in.Kind = SupplierKindInventory
+	}
 	return in
 }
 
@@ -212,8 +230,12 @@ func validSupplier(in SupplierInput) error {
 		return ErrSupplierName
 	case utf8.RuneCountInString(in.ContactName) > 120, utf8.RuneCountInString(in.Email) > 254,
 		utf8.RuneCountInString(in.Phone) > 40, utf8.RuneCountInString(in.Terms) > 120,
-		utf8.RuneCountInString(in.Notes) > 1000, in.LeadTimeDays < 0, in.LeadTimeDays > 365:
+		utf8.RuneCountInString(in.Notes) > 1000, in.LeadTimeDays < 0, in.LeadTimeDays > 365,
+		utf8.RuneCountInString(in.Address) > 300, utf8.RuneCountInString(in.Website) > 200,
+		utf8.RuneCountInString(in.AccountNumber) > 80:
 		return ErrSupplierText
+	case !ValidSupplierKind(in.Kind):
+		return ErrSupplierKind
 	}
 	return nil
 }
@@ -228,11 +250,13 @@ func CreateSupplier(ctx context.Context, pool *pgxpool.Pool, ws int, in Supplier
 		return Supplier{}, err
 	}
 	s := Supplier{Name: in.Name, ContactName: in.ContactName, Email: in.Email, Phone: in.Phone,
-		Terms: in.Terms, LeadTimeDays: in.LeadTimeDays, Notes: in.Notes}
+		Terms: in.Terms, LeadTimeDays: in.LeadTimeDays, Notes: in.Notes,
+		Kind: in.Kind, Address: in.Address, Website: in.Website, AccountNumber: in.AccountNumber}
 	err := pool.QueryRow(ctx, `
-		INSERT INTO suppliers (workspace_id, name, contact_name, email, phone, terms, lead_time_days, notes)
-		VALUES ($1, $2, $3, $4, $5, $6, $7, $8) RETURNING id, created_at`,
-		ws, in.Name, in.ContactName, in.Email, in.Phone, in.Terms, in.LeadTimeDays, in.Notes).Scan(&s.ID, &s.CreatedAt)
+		INSERT INTO suppliers (workspace_id, name, contact_name, email, phone, terms, lead_time_days, notes, kind, address, website, account_number)
+		VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12) RETURNING id, created_at`,
+		ws, in.Name, in.ContactName, in.Email, in.Phone, in.Terms, in.LeadTimeDays, in.Notes,
+		in.Kind, in.Address, in.Website, in.AccountNumber).Scan(&s.ID, &s.CreatedAt)
 	if poUnique(err) {
 		return Supplier{}, ErrSupplierExists
 	}
@@ -261,16 +285,23 @@ func ArchiveSupplier(ctx context.Context, pool *pgxpool.Pool, ws int, id int64, 
 // ListSuppliers returns the business's suppliers by name.
 func ListSuppliers(ctx context.Context, q poReader, ws int, includeArchived bool) ([]Supplier, error) {
 	rows, err := q.Query(ctx, `
-		SELECT id, name, contact_name, email, phone, terms, lead_time_days, notes, archived_at IS NOT NULL, created_at
-		FROM suppliers WHERE workspace_id = $1 AND ($2 OR archived_at IS NULL) ORDER BY lower(name), id`, ws, includeArchived)
+		SELECT `+supplierColumns+`
+		FROM suppliers s WHERE s.workspace_id = $1 AND ($2 OR s.archived_at IS NULL) ORDER BY lower(s.name), s.id`, ws, includeArchived)
 	if err != nil {
 		return nil, fmt.Errorf("list suppliers: %w", err)
 	}
-	return pgx.CollectRows(rows, func(r pgx.CollectableRow) (Supplier, error) {
-		var s Supplier
-		err := r.Scan(&s.ID, &s.Name, &s.ContactName, &s.Email, &s.Phone, &s.Terms, &s.LeadTimeDays, &s.Notes, &s.Archived, &s.CreatedAt)
-		return s, err
-	})
+	return pgx.CollectRows(rows, scanSupplier)
+}
+
+// supplierColumns are a suppliers row s, as scanSupplier reads it.
+const supplierColumns = `s.id, s.name, s.contact_name, s.email, s.phone, s.terms, s.lead_time_days, s.notes,
+	s.kind, s.address, s.website, s.account_number, s.archived_at IS NOT NULL, s.created_at`
+
+func scanSupplier(r pgx.CollectableRow) (Supplier, error) {
+	var s Supplier
+	err := r.Scan(&s.ID, &s.Name, &s.ContactName, &s.Email, &s.Phone, &s.Terms, &s.LeadTimeDays, &s.Notes,
+		&s.Kind, &s.Address, &s.Website, &s.AccountNumber, &s.Archived, &s.CreatedAt)
+	return s, err
 }
 
 // ---- Purchase orders ----
