@@ -1064,6 +1064,8 @@ func buildRoutesWithMailer(renderer *render.Renderer, pool *pgxpool.Pool, mailer
 		handlers.NewPurchasingHandler(renderer, pool, config.Location()).Register(mux, protect)
 		// What is owed to suppliers, statements, payments and credits (#1732).
 		handlers.NewPayablesHandler(renderer, pool, config.Location()).Register(mux, protect)
+		// A delivery with its bill and payment in one step (#1733).
+		handlers.NewPurchaseBuyHandler(renderer, pool, config.Location()).Register(mux, protect)
 		handlers.NewBulkEditHandler(renderer, repository.NewBulkEditRepository(repository.New(pool)), config.Location()).Register(mux, protect)
 	}
 	if pool != nil {

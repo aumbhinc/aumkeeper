@@ -1,0 +1,217 @@
+{{ define "purchase_buy" }}
+<!DOCTYPE html>
+<html lang="en" class="dark-ready">
+<head>
+<meta charset="UTF-8">
+<title>{{ .Title }} · AumKeeper</title>
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+{{ template "app_meta" . }}
+<style>
+*{box-sizing:border-box;margin:0;padding:0}
+body{font-family:var(--font);background:var(--bg-2);color:var(--text)}
+a{color:var(--action)}
+.pb-wrap{max-width:760px;margin:0 auto;padding:16px 16px 96px;display:flex;flex-direction:column;gap:14px}
+.pb-wrap h1{font-size:1.5rem;font-weight:600}
+.pb-wrap h2{font-size:1.0625rem;font-weight:600}
+.pb-wrap form{display:flex;flex-direction:column;gap:14px}
+.pb-lead,.pb-sub{color:var(--text-muted);font-size:.9375rem;line-height:1.45}
+.pb-card{background:var(--bg);border:1px solid var(--line);border-radius:12px;padding:14px;display:flex;flex-direction:column;gap:12px;min-width:0}
+.pb-banner{padding:12px 14px;border-radius:10px;font-size:.9375rem;line-height:1.45}
+.pb-banner.problem{background:var(--problem-soft);color:var(--problem)}
+.pb-banner.review{background:var(--review-soft);color:var(--review)}
+.pb-banner ul,.pb-record{padding-left:20px}
+.pb-record li{padding:4px 0;line-height:1.45}
+.pb-btn{display:inline-flex;align-items:center;justify-content:center;min-height:44px;padding:0 16px;border-radius:10px;
+  border:1px solid var(--field-border);background:var(--bg);color:var(--text);font:inherit;font-size:.9375rem;font-weight:600;cursor:pointer;text-decoration:none}
+.pb-btn.primary{background:var(--action);border-color:var(--action);color:var(--on-action)}
+.pb-actions{display:flex;flex-wrap:wrap;gap:8px;align-items:center}
+.pb-field{display:flex;flex-direction:column;gap:6px;font-weight:600;font-size:.9375rem;min-width:0}
+.pb-field input,.pb-field select,.pb-row input:not([type=hidden]){font:inherit;font-size:16px;min-height:44px;padding:8px 12px;
+  border:1px solid var(--field-border);border-radius:10px;background:var(--bg);color:var(--text);width:100%;min-width:0;font-weight:400}
+.pb-grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(200px,1fr));gap:12px}
+.pb-row{display:grid;grid-template-columns:1fr 1fr;gap:8px;padding:12px 0;border-top:1px solid var(--line)}
+.pb-row:first-child{border-top:0;padding-top:0}
+.pb-row .pb-item{grid-column:1 / -1}
+@media (min-width:600px){.pb-row{grid-template-columns:3fr 1fr 1fr}.pb-row .pb-item{grid-column:auto}}
+.pb-line{padding:12px 0;border-top:1px solid var(--line);display:flex;flex-direction:column;gap:4px}
+.pb-line:first-child{border-top:0}
+.pb-top{display:flex;justify-content:space-between;gap:12px}
+.pb-name{min-width:0;overflow-wrap:anywhere;font-weight:600}
+.pb-num{font-variant-numeric:tabular-nums;text-align:right;white-space:nowrap}
+.pb-warn{color:var(--review);font-size:.9375rem;line-height:1.45}
+.pb-sum{font-weight:400}
+.pb-check{display:flex;gap:12px;align-items:center;min-height:44px;cursor:pointer;font-weight:600}
+.pb-check input{width:22px;height:22px;flex:none}
+</style>
+</head>
+<body>
+{{ template "app_nav" (dict "Active" "products" "Account" $.Account) }}
+{{ template "products_tabs" "purchasing" }}
+{{ $v := .PurchaseBuy }}
+<main class="pb-wrap">
+{{ with $v.Check }}
+  <div>
+    <h1>Check this purchase</h1>
+    <p class="pb-lead">Nothing is recorded until you confirm.</p>
+  </div>
+  {{ with $v.Error }}<div class="pb-banner problem" role="alert">{{ . }}</div>{{ end }}
+  {{ if and .Order (not .UsedOn) }}<div class="pb-banner review">This form already made {{ .Order }}. Confirming adds only what is still missing on it; the products are not received twice.</div>{{ end }}
+  {{ if .UsedOn }}<div class="pb-banner problem" role="alert">Invoice {{ $v.Invoice }} from {{ .Supplier }} {{ if .UsedUnbilled }}came with <a href="/purchasing/orders/{{ .UsedOnID }}">{{ .UsedOn }}</a>, which is received but has no bill yet. If this is the same delivery, record its bill there.{{ else }}is already recorded on <a href="/purchasing/orders/{{ .UsedOnID }}">{{ .UsedOn }}</a>. If this is the same delivery, there is nothing left to do.{{ end }} If it is another one, go back and correct the invoice number.{{ if .Order }} This form also made <a href="/purchasing/orders/{{ .OrderID }}">{{ .Order }}</a>, {{ if .OrderReceived }}and its products are in stock. If it is the same delivery, it is in stock twice: don't record its bill again.{{ else }}on which nothing was received. If it is the same delivery, open it and cancel it.{{ end }}{{ end }}</div>{{ end }}
+  {{ if $v.LeftOut }}<div class="pb-banner review">On the invoice, but left out when Aum filled in the form:<ul>{{ range $v.LeftOut }}<li>{{ . }}</li>{{ end }}</ul></div>{{ end }}
+  <form method="post" action="/purchasing/buy">
+    <input type="hidden" name="token" value="{{ $v.Token }}">
+    <input type="hidden" name="supplier" value="{{ if $v.SupplierID }}{{ $v.SupplierID }}{{ end }}">
+    <input type="hidden" name="supplierName" value="{{ $v.SupplierName }}">
+    <input type="hidden" name="invoice" value="{{ $v.Invoice }}">
+    <input type="hidden" name="total" value="{{ $v.Total }}">
+    <input type="hidden" name="tax" value="{{ $v.Tax }}">
+    {{ with $v.TaxForm }}<input type="hidden" name="treatment" value="{{ .Treatment }}">{{ end }}
+    <input type="hidden" name="pay" value="{{ $v.Pay }}">
+    {{ if $v.FromInvoice }}<input type="hidden" name="from" value="invoice">{{ end }}
+    {{ range $v.LeftOut }}<input type="hidden" name="left" value="{{ . }}">{{ end }}
+    <section class="pb-card" aria-labelledby="pb-what">
+      <h2 id="pb-what">{{ .Supplier }}{{ if .NewSupplier }} (new supplier, added when you confirm){{ end }}</h2>
+      <div>
+      {{ range .Lines }}
+        <div class="pb-line">
+          <input type="hidden" name="product" value="{{ .ProductID }}">
+          <input type="hidden" name="units" value="{{ .Units }}">
+          <input type="hidden" name="cost" value="{{ .CostValue }}">
+          <div class="pb-top"><span class="pb-name">{{ .Name }}</span><b class="pb-num">{{ .Total }}</b></div>
+          <p class="pb-sub">{{ .SKU }} · {{ .Units }} at {{ .Cost }} each</p>
+          {{ if .NotCounted }}<p class="pb-warn">Nobody has counted this product yet. After this its stock will read {{ .StockAfter }}: only what arrives now. If you already had some, <a href="/products/counts">count it</a> afterwards.</p>
+          {{ else }}<p class="pb-sub">Stock {{ .StockBefore }} → {{ .StockAfter }}</p>{{ end }}
+          {{ if .NoCost }}<p class="pb-sub">No cost on file yet.{{ if .Margin }} At the {{ .Price }} price this one leaves {{ .Margin }}.{{ end }}</p>
+          {{ else if .OldCost }}<p class="{{ if .MarginDrop }}pb-warn{{ else }}pb-sub{{ end }}">Cost was {{ .OldCost }}, this delivery {{ .Cost }}.{{ if and .OldMargin .Margin }} Margin at the {{ .Price }} price: {{ .OldMargin }} before, {{ .Margin }} at this cost.{{ else if not .Price }} It has no selling price, so there is no margin to show.{{ end }}</p>{{ end }}
+        </div>
+      {{ end }}
+      </div>
+    </section>
+    <section class="pb-card" aria-labelledby="pb-bill">
+      <h2 id="pb-bill">The bill</h2>
+      <div>
+        <div class="pb-top"><span>Products</span><span class="pb-num">{{ .Sum }}</span></div>
+        {{ with .Tax }}<div class="pb-top"><span>{{ $.Account.Tax.Label }} in the bill</span><span class="pb-num">{{ . }}</span></div>{{ end }}
+        <div class="pb-top"><b>Bill total</b><b class="pb-num">{{ .Bill }}</b></div>
+      </div>
+      {{ if .Over }}
+      <div class="pb-banner review">The bill is {{ .Over }} more than the products{{ if and $v.TaxForm (eq $v.TaxForm.Treatment "recoverable") }}, leaving out {{ $.Account.Tax.Inline }} you claim back{{ end }}. A product may be missing, a cost may be off, or it may be a delivery charge{{ if ne $.Account.PurchaseTax "recoverable" }}, tax{{ end }} or rounding.</div>
+      <label class="pb-check"><input type="checkbox" name="ahead" value="yes"{{ if $v.Ahead }} checked{{ end }}> Record the whole bill anyway</label>
+      <label class="pb-field">Why it is more<input name="aheadReason" maxlength="200" value="{{ $v.AheadReason }}"></label>
+      <p class="pb-sub">The extra {{ .Over }} goes into your books with the stock, and the order shows it as billed before it arrived.</p>
+      {{ else if .Under }}
+      <div class="pb-banner review">The bill is {{ .Under }} less than the products. The order will show that much as not billed yet. If a cost is off, go back and correct it.</div>
+      {{ end }}
+    </section>
+    <section class="pb-card" aria-labelledby="pb-record">
+      {{ if .UsedOn }}<h2 id="pb-record">This can't be confirmed</h2>
+      <p class="pb-sub">The invoice number is already used, so nothing will be recorded.</p>
+      <div class="pb-actions">
+        <button class="pb-btn primary" type="submit" name="action" value="edit">Go back and change it</button>
+        <a class="pb-btn" href="/purchasing/orders/{{ .UsedOnID }}">Open {{ .UsedOn }}</a>
+      </div>
+      {{ else }}<h2 id="pb-record">Confirming records</h2>
+      <ul class="pb-record">
+        <li>These products as received. A product with stock on hand gets the average of its old cost and this one.</li>
+        <li>A bill of {{ .Bill }} from {{ .Supplier }}{{ if $v.Invoice }}, invoice {{ $v.Invoice }}{{ end }}.</li>
+        <li>{{ if .PaidFrom }}A payment of {{ .Bill }} from {{ .PaidFrom }}, so nothing is owed.{{ else }}No payment: {{ .Bill }} is owed to {{ .Supplier }}.{{ end }}</li>
+        <li>{{ if .PaidFrom }}The bill and the payment are{{ else }}The bill is{{ end }} dated today, {{ .Today }}.</li>
+      </ul>
+      {{ if not $v.Invoice }}<p class="pb-sub">There is no invoice number. With one, AumKeeper can tell you if the same invoice is entered again.</p>{{ end }}
+      <div class="pb-actions">
+        <button class="pb-btn primary" type="submit" name="action" value="confirm">Confirm purchase</button>
+        <button class="pb-btn" type="submit" name="action" value="edit">Go back and change it</button>
+      </div>{{ end }}
+    </section>
+  </form>
+{{ else }}
+  <div>
+    <h1>Record a purchase</h1>
+    <p class="pb-lead">For a delivery that came with its invoice. The next screen shows everything before it is recorded.</p>
+  </div>
+  {{ with $v.Error }}<div class="pb-banner problem" role="alert">{{ . }}</div>{{ end }}
+  {{ if $v.FromInvoice }}<div class="pb-banner review">Aum filled this in from the invoice. Check every line against the paper.{{ if $v.LeftOut }} These lines are left out, because Aum couldn't tell which product they are, or their cost is not below the selling price, as when a case is read as one unit. Add them by hand:<ul>{{ range $v.LeftOut }}<li>{{ . }}</li>{{ end }}</ul>{{ end }}</div>{{ end }}
+  {{ range $v.Notes }}<div class="pb-banner review">{{ . }}</div>{{ end }}
+  <form method="post" action="/purchasing/buy" id="pb-form">
+    <input type="hidden" name="token" value="{{ $v.Token }}">
+    {{ if $v.FromInvoice }}<input type="hidden" name="from" value="invoice">{{ end }}
+    {{ range $v.LeftOut }}<input type="hidden" name="left" value="{{ . }}">{{ end }}
+    <section class="pb-card" aria-labelledby="pb-who">
+      <h2 id="pb-who">Supplier</h2>
+      <div class="pb-grid">
+        {{ if $v.Suppliers }}<label class="pb-field">Choose one<select name="supplier"><option value="">Supplier</option>{{ range $v.Suppliers }}<option value="{{ .ID }}"{{ if eq .ID $v.SupplierID }} selected{{ end }}>{{ .Name }}</option>{{ end }}</select></label>{{ end }}
+        <label class="pb-field">{{ if $v.Suppliers }}Or a new supplier's name{{ else }}Supplier's name{{ end }}<input name="supplierName" maxlength="120" autocomplete="off" value="{{ $v.SupplierName }}"></label>
+      </div>
+    </section>
+    <section class="pb-card" aria-labelledby="pb-lines">
+      <h2 id="pb-lines">What arrived</h2>
+      <p class="pb-sub">Count single units, not cases, and give the cost of one.{{ with $.Account.CostTaxHint }} {{ . }}{{ end }}</p>
+      <datalist id="pb-products">{{ range $v.Products }}<option value="{{ . }}"></option>{{ end }}</datalist>
+      <div>
+      {{ range $v.Lines }}
+        <div class="pb-row">
+          <input type="hidden" name="product" value="{{ if .ProductID }}{{ .ProductID }}{{ end }}">
+          <input class="pb-item" name="item" list="pb-products" value="{{ .Item }}" placeholder="Product name, SKU or barcode" aria-label="Product" autocomplete="off">
+          <input name="units" inputmode="numeric" value="{{ .Units }}" placeholder="Units" aria-label="Units that arrived" autocomplete="off">
+          <input name="cost" inputmode="decimal" value="{{ .Cost }}" placeholder="Unit cost" aria-label="Cost of one unit" autocomplete="off">
+        </div>
+      {{ end }}
+      </div>
+      <div class="pb-actions"><button class="pb-btn" type="submit" name="action" value="rows" id="pb-more">Add more rows</button></div>
+    </section>
+    <section class="pb-card" aria-labelledby="pb-inv">
+      <h2 id="pb-inv">The bill</h2>
+      <div class="pb-grid">
+        <label class="pb-field">Supplier invoice number<input name="invoice" maxlength="60" autocomplete="off" value="{{ $v.Invoice }}"></label>
+        <label class="pb-field">Bill total<input name="total" inputmode="decimal" autocomplete="off" value="{{ $v.Total }}" aria-describedby="pb-sum"><span class="pb-sub pb-sum" id="pb-sum">Copy it from the invoice.</span></label>
+        {{ with $v.TaxForm }}<input type="hidden" name="treatment" value="{{ .Treatment }}">
+        <label class="pb-field">{{ $.Account.Tax.Label }} in that total (optional)<input name="tax" inputmode="decimal" autocomplete="off" value="{{ $v.Tax }}" aria-describedby="pb-tax-hint"></label>{{ end }}
+        <label class="pb-field">Paid or owed<select name="pay"><option value="">Choose</option><option value="owed"{{ if eq $v.Pay "owed" }} selected{{ end }}>Not paid yet, we owe it</option>{{ range $v.PayAccounts }}{{ $id := printf "%d" .ID }}<option value="{{ $id }}"{{ if eq $id $v.Pay }} selected{{ end }}>Paid now from {{ .Name }}</option>{{ end }}</select></label>
+      </div>
+      {{ with $v.TaxForm }}<p class="pb-sub" id="pb-tax-hint">Copy it from the bill. {{ .Effect }} Leave it blank if the bill shows none.</p>{{ end }}
+      <div class="pb-actions">
+        <button class="pb-btn primary" type="submit" name="action" value="check" id="pb-check">Check purchase</button>
+        <a class="pb-btn" href="/purchasing">Cancel</a>
+      </div>
+    </section>
+  </form>
+  <script>
+  (function () {
+    var form = document.getElementById("pb-form"), shown = document.getElementById("pb-sum"), symbol = {{ currencySymbol }};
+    // Enter, which barcode scanners send too, goes to the next field. The
+    // browser would press the first button instead.
+    form.addEventListener("keydown", function (e) {
+      if (e.key !== "Enter" || e.target.tagName !== "INPUT") return;
+      e.preventDefault();
+      var fields = Array.prototype.slice.call(form.querySelectorAll("input:not([type=hidden]), select, #pb-check"));
+      var next = fields[fields.indexOf(e.target) + 1];
+      if (next) next.focus();
+    });
+    // Some keyboards still deliver the line break to the field just reached.
+    form.addEventListener("keypress", function (e) {
+      if (e.key === "Enter" && e.target.tagName === "INPUT") e.preventDefault();
+    });
+    // What the lines add up to, in whole cents, beside the total. The total
+    // itself is only ever typed.
+    function add() {
+      var sum = 0, any = false, whole = true;
+      form.querySelectorAll(".pb-row").forEach(function (row) {
+        var u = row.querySelector('[name="units"]').value.trim(), c = row.querySelector('[name="cost"]').value.trim().replace(/[$,]/g, "");
+        if (!u && !c) return;
+        if (!/^\d{1,8}$/.test(u) || !/^\d{1,9}(\.\d{1,2})?$/.test(c)) { whole = false; return; }
+        var p = c.split(".");
+        sum += Number(u) * (Number(p[0]) * 100 + Number(((p[1] || "") + "00").slice(0, 2)));
+        any = true;
+      });
+      shown.textContent = "Copy it from the invoice." + (any && whole && Number.isSafeInteger(sum) ?
+        " The lines add up to " + symbol + Math.floor(sum / 100) + "." + String(sum % 100).padStart(2, "0") + "." : "");
+    }
+    form.addEventListener("input", function (e) { if (e.target.name === "units" || e.target.name === "cost") add(); });
+    add();
+  })();
+  </script>
+{{ end }}
+</main>
+</body>
+</html>
+{{ end }}
