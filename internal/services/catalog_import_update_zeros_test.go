@@ -1,0 +1,85 @@
+package services
+
+import (
+	"context"
+	"strings"
+	"testing"
+
+	"aumkeeper/internal/domain"
+	"aumkeeper/internal/repository"
+)
+
+// A list changes the product its code stands for, whatever zeros either
+// side puts in front, never another one or a second copy.
+func TestImportUpdatesWhateverTheZeros(t *testing.T) {
+	ctx, pool, ws, _ := importTestDB(t)
+	q := repository.New(pool)
+	products := NewProductService(repository.NewProductRepository(q))
+	s := NewProductImports(repository.NewProductImportRepository(q), products)
+	by := domain.User{Email: "o@example.com"}
+	cola, err := products.CreateProductAs(ctx, domain.Product{WorkspaceID: ws, SKU: "COLA", Name: "Cola", Price: 2, Cost: 1, Barcodes: []string{"0012000001291"}}, by)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := products.SavePack(ctx, ws, cola.ID, PackInput{Name: "Case", Units: 12, Price: 20, SKU: "COLA-12", Barcodes: []string{"0012000009990"}, Active: true}, by, true); err != nil {
+		t.Fatal(err)
+	}
+	review := func(src string, updates ...string) ImportReview {
+		t.Helper()
+		id, err := s.Upload(ctx, ws, by, "list.csv", strings.NewReader(src))
+		if err != nil {
+			t.Fatal(err)
+		}
+		if len(updates) > 0 {
+			on := map[string]bool{}
+			for _, f := range updates {
+				on[f] = true
+			}
+			if err := s.SetUpdates(ctx, getImport(t, ctx, s, ws, id), on); err != nil {
+				t.Fatal(err)
+			}
+		}
+		r, err := s.Review(ctx, getImport(t, ctx, s, ws, id))
+		if err != nil {
+			t.Fatal(err)
+		}
+		return r
+	}
+
+	r := review("Name,UPC,Price\nCola,012000001291,2.50\n", "price")
+	if r.Update != 1 || r.Create != 0 || r.Rows[0].Change.ProductID != cola.ID || *r.Rows[0].Change.Price != [2]int64{200, 250} {
+		t.Errorf("fewer zeros: %+v", r.Rows)
+	}
+	// The case's code is not one can's, with or without its zeros.
+	for _, updates := range [][]string{nil, {"price"}} {
+		if r := review("Name,UPC,Price\nCola case,012000009990,20\n", updates...); r.Create != 0 || r.Update != 0 {
+			t.Errorf("the code of a case, updating %v: %+v", updates, r.Rows)
+		}
+	}
+	// A price list without names, of a supplier or of the shop: no price is
+	// taken from it before the owner says which one it is.
+	const unclear = "UPC,Case Pack,Price,MSRP\n012000001291,12,1.10,2.79\n"
+	r = review(unclear, "price")
+	if r.Update != 0 || r.Create != 0 || r.NeedsName || !strings.Contains(r.Rows[0].Reason, "choose the one your customers pay") {
+		t.Errorf("unclear price: %+v needs name %v", r.Rows, r.NeedsName)
+	}
+	id, err := s.Upload(context.Background(), ws, by, "list.csv", strings.NewReader(unclear))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := s.SetColumns(ctx, ws, id, ImportMapping{Custom: true, Update: map[string]bool{"price": true}, Columns: map[string]int{"barcode": 0, "price": 3}}); err != nil {
+		t.Fatal(err)
+	}
+	if r, err = s.Review(ctx, getImport(t, ctx, s, ws, id)); err != nil || r.Update != 1 || *r.Rows[0].Change.Price != [2]int64{200, 279} {
+		t.Errorf("chosen price: %+v %v", r.Rows, err)
+	}
+	// Turning an update on or off with the same columns is a change.
+	for _, on := range []bool{false, true} {
+		if err := s.SetUpdates(ctx, getImport(t, ctx, s, ws, id), map[string]bool{"price": on}); err != nil {
+			t.Fatal(err)
+		}
+		if r, err = s.Review(ctx, getImport(t, ctx, s, ws, id)); err != nil || (r.Update == 1) != on {
+			t.Errorf("updates %v: %+v %v", on, r.Rows, err)
+		}
+	}
+}

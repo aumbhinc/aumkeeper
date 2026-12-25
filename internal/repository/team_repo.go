@@ -9,6 +9,7 @@ import (
 	"aumkeeper/internal/domain"
 
 	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/pgconn"
 )
 
 // ErrAlreadyMember is returned when the invited email already belongs to a
@@ -137,6 +138,10 @@ func (r *teamRepository) EmailHasWorkspace(ctx context.Context, email string) (b
 	return ok, nil
 }
 
+// InviteRepeatWindow is how long the same invitation, sent again, counts as
+// a double tap or a retry (#1519).
+const InviteRepeatWindow = time.Minute
+
 func (r *teamRepository) CreateInvite(ctx context.Context, inv domain.Invitation, invitedBy int, hash []byte) (domain.Invitation, error) {
 	tx, err := r.repos.beginAudited(ctx)
 	if err != nil {
@@ -147,7 +152,8 @@ func (r *teamRepository) CreateInvite(ctx context.Context, inv domain.Invitation
 	if _, err := tx.Exec(ctx, `
 		DELETE FROM invitations
 		WHERE workspace_id = $1 AND email = $2 AND accepted_at IS NULL
-	`, inv.WorkspaceID, inv.Email); err != nil {
+		  AND NOT (role = $3 AND created_at > NOW() - $4::interval)
+	`, inv.WorkspaceID, inv.Email, inv.Role, InviteRepeatWindow); err != nil {
 		return domain.Invitation{}, fmt.Errorf("replace invite: %w", err)
 	}
 	err = tx.QueryRow(ctx, `
@@ -155,6 +161,12 @@ func (r *teamRepository) CreateInvite(ctx context.Context, inv domain.Invitation
 		VALUES ($1, $2, $3, $4, $5, $6)
 		RETURNING id, created_at
 	`, inv.WorkspaceID, inv.Email, inv.Role, invitedBy, hash, inv.ExpiresAt).Scan(&inv.ID, &inv.CreatedAt)
+	// The open invitation that is left is this one, sent moments ago, or
+	// being sent by a second tap at the same time.
+	var pgErr *pgconn.PgError
+	if errors.As(err, &pgErr) && pgErr.Code == "23505" {
+		return domain.Invitation{}, ErrDuplicate
+	}
 	if err != nil {
 		return domain.Invitation{}, fmt.Errorf("insert invite: %w", err)
 	}

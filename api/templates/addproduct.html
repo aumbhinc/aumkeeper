@@ -320,7 +320,7 @@
 {{ define "addproduct_price" }}
         <div class="form-group">
           <label for="price">Selling price ({{ currencySign }})</label>
-          <input id="price" name="price"{{ if .ProductFromSale }} required="required"{{ end }} inputmode="decimal" placeholder="0.00" value="{{ .ProductForm.Price }}"{{ if index .Errors "price" }} aria-invalid="true" aria-describedby="price-error"{{ end }}>
+          <input id="price" name="price" required="required" inputmode="decimal" placeholder="0.00" value="{{ .ProductForm.Price }}"{{ if index .Errors "price" }} aria-invalid="true" aria-describedby="price-error"{{ end }}>
           {{ with index .Errors "price" }}<div class="error-msg" id="price-error">{{ . }}</div>{{ end }}
         </div>
 {{ end }}

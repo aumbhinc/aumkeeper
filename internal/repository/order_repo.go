@@ -62,8 +62,11 @@ const maxClosedKeys = 60
 
 // ErrPaymentTotal is returned by CreateSale when the payments do not add up
 // to the order's total (for example because a price changed). Total is the
-// order's total as priced now.
-type ErrPaymentTotal struct{ Total float64 }
+// order's total as priced now, in the business's Currency.
+type ErrPaymentTotal struct {
+	Total    float64
+	Currency string
+}
 
 func (e *ErrPaymentTotal) Error() string { return fmt.Sprintf("payments must add up to %.2f", e.Total) }
 
@@ -144,6 +147,8 @@ type OrderRepository interface {
 	// returns that order's id (0 when there is none).
 	CloseKey(ctx context.Context, workspaceID, by int, token string) (int, error)
 
+	// Currency is the workspace's ISO currency code.
+	Currency(ctx context.Context, workspaceID int) (string, error)
 	// TaxRate is the workspace's sales tax rate in percent (0 for none).
 	TaxRate(ctx context.Context, workspaceID int) (float64, error)
 	// SetTaxRate changes it (0 to domain.MaxSalesTaxRate).
@@ -210,7 +215,7 @@ func (r *orderRepository) CreateSale(ctx context.Context, o domain.Order, paymen
 		paid += domain.Cents(p.Amount)
 	}
 	if paid != domain.Cents(o.Total) {
-		return domain.Order{}, &ErrPaymentTotal{Total: o.Total}
+		return domain.Order{}, &ErrPaymentTotal{Total: o.Total, Currency: o.Currency}
 	}
 
 	// The workspace row is locked by createOrder, which also serialises
@@ -312,7 +317,7 @@ func createOrderWithChannel(ctx context.Context, tx pgx.Tx, o domain.Order, pick
 	// Serialise order numbering within the workspace, and read its tax rate.
 	var taxRate float64
 	if err := tx.QueryRow(ctx,
-		`SELECT sales_tax_rate::float8 FROM workspaces WHERE id = $1 FOR UPDATE`, o.WorkspaceID).Scan(&taxRate); err != nil {
+		`SELECT sales_tax_rate::float8, currency FROM workspaces WHERE id = $1 FOR UPDATE`, o.WorkspaceID).Scan(&taxRate, &o.Currency); err != nil {
 		return domain.Order{}, fmt.Errorf("lock workspace: %w", err)
 	}
 
@@ -688,6 +693,18 @@ func (r *orderRepository) CloseKey(ctx context.Context, workspaceID, by int, tok
 		return 0, fmt.Errorf("commit: %w", err)
 	}
 	return 0, nil
+}
+
+func (r *orderRepository) Currency(ctx context.Context, workspaceID int) (string, error) {
+	var code string
+	err := r.repos.DB.QueryRow(ctx, `SELECT currency FROM workspaces WHERE id = $1`, workspaceID).Scan(&code)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return "", ErrNotFound
+	}
+	if err != nil {
+		return "", fmt.Errorf("currency: %w", err)
+	}
+	return code, nil
 }
 
 func (r *orderRepository) TaxRate(ctx context.Context, workspaceID int) (float64, error) {

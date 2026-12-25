@@ -56,6 +56,8 @@ type Order struct {
 	ID          int
 	WorkspaceID int
 	Number      int // per workspace, shown as ORD-0001
+	// Currency is the business's ISO code, set when the order is priced.
+	Currency string
 
 	CustomerID   int
 	CustomerName string // filled in by List

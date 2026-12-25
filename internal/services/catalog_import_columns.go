@@ -49,13 +49,13 @@ var ImportFields = []ImportField{
 var importHeadings = func() map[string]importHeading {
 	out := map[string]importHeading{}
 	for field, names := range map[string]string{
-		"name":           "name|product name|product|item name|item|product title|title|item title|product description|item description|menu item|article",
+		"name":           "name|product name|product|item name|item|product title|title|item title|product description|item description|menu item|article|dish|dish name|menu item name",
 		"barcode":        "barcode|bar code|barcodes|upc|upc code|upc number|upc ean|ean|ean code|ean13|gtin|scan code|scancode|plu upc|upc plu|upc barcode|barcode number|product barcode|item barcode|primary barcode|primary upc",
-		"sku":            "sku|sku number|item number|item no|item code|item id|product code|product number|product id|stock code|plu|plu code|plu number|code|style number|internal id",
-		"price":          "price|selling price|retail price|sell price|regular price|unit price|retail|unit retail|price 1|reg price|current price|store price|default price|price each|list price|msrp|online price|sale price",
-		"cost":           "cost|unit cost|cost price|purchase price|buy price|buying price|average cost|avg cost|average unit cost|last cost|cost per item|cost each|cost per unit|wholesale cost|default unit cost|supply price|item cost",
+		"sku":            "sku|sku number|item number|item no|item code|item id|product code|product number|product id|stock code|plu|plu code|plu number|code|style number|internal id|custom sku",
+		"price":          "price|selling price|retail price|sell price|regular price|unit price|retail|unit retail|price 1|reg price|current price|store price|default price|price each|list price|msrp|online price|sale price|current retail|suggested retail|suggested retail price|srp",
+		"cost":           "cost|unit cost|cost price|purchase price|buy price|buying price|average cost|avg cost|average unit cost|last cost|cost per item|cost each|cost per unit|wholesale cost|default unit cost|supply price|item cost|default cost",
 		"stock":          "stock|opening stock|quantity|qty|on hand|qty on hand|quantity on hand|in stock|current stock|stock on hand|stock quantity|stock qty|stock level|inventory|inventory quantity|qoh|oh|qty in stock|quantity in stock|units on hand|current quantity|available|count",
-		"category":       "category|category name|product category|categories|department|department name|dept|dept name|product group|group|product type|class|type",
+		"category":       "category|category name|product category|categories|department|department name|dept|dept name|product group|group|product type|class|type|menu group|section|menu section",
 		"supplier":       "supplier|supplier name|vendor|vendor name|primary vendor|primary supplier|default vendor|distributor|preferred vendor",
 		"brand":          "brand|brand name",
 		"description":    "description|long description|details|notes",
@@ -63,7 +63,7 @@ var importHeadings = func() map[string]importHeading {
 		"family":         "family|product family",
 		"variant":        "variant|variation|variation name|variant name",
 		"manufacturer":   "manufacturer|mfr|maker",
-		"part":           "part number|part no|mpn|manufacturer part number|mfr part number",
+		"part":           "part number|part no|mpn|manufacturer part number|mfr part number|manufacturer sku",
 		"specifications": "specifications|specs|attributes",
 	} {
 		for rank, n := range strings.Split(names, "|") {
@@ -106,6 +106,7 @@ func aboutMany(h string, counts bool) bool {
 // headingOf is what a heading names, or "" when it isn't recognised. "In
 // stock?" is a yes or no, not a count.
 func headingOf(h string) importHeading {
+	h = cutHeading(h)
 	x := importHeadings[sheetimport.NormalizeHeader(h)]
 	switch x.field {
 	case "price", "cost", "stock", "barcode":
@@ -114,6 +115,13 @@ func headingOf(h string) importHeading {
 		}
 	}
 	return x
+}
+
+// cutHeading keeps the start of a heading. Nobody writes a longer one, and
+// what a file calls its columns is looked at with every pattern there is.
+func cutHeading(h string) string {
+	h, _ = cutRunes(h, 200)
+	return h
 }
 
 // ImportMapping is how an owner's file is read. The zero value recognises
@@ -164,7 +172,9 @@ func readImport(rows []sheetimport.Row, m ImportMapping) (out importReading, ok 
 	body := rows[header+1:]
 	var names []string
 	if header >= 0 {
-		names = rows[header].Cells
+		for _, n := range rows[header].Cells {
+			names = append(names, cutHeading(n))
+		}
 	}
 	out.columns = importColumnsOf(names, body)
 	if out.broken = brokenLines(rows, header); out.broken != "" {
@@ -172,11 +182,18 @@ func readImport(rows []sheetimport.Row, m ImportMapping) (out importReading, ok 
 	}
 
 	if !m.Custom && header >= 0 {
-		records := make([][]string, 0, len(body)+1)
-		for _, r := range rows[header:] {
+		records := make([][]string, 1, len(body)+1)
+		records[0] = names
+		var figures []int
+		for c, n := range names {
+			if vendorFigure.MatchString(n) {
+				figures = append(figures, c)
+			}
+		}
+		for _, r := range body {
 			rec := slices.Clone(r.Cells)
-			for c := range rec {
-				if c < len(names) && vendorFigure.MatchString(names[c]) {
+			for _, c := range figures {
+				if c < len(rec) {
 					rec[c] = exactNumber(r, c)
 				}
 			}
@@ -190,17 +207,32 @@ func readImport(rows []sheetimport.Row, m ImportMapping) (out importReading, ok 
 				}
 			}
 			t.notes = append(t.notes, splitAmounts(amounts, body)...)
+			hiddenNote(&t, body)
+			sold := newSaleMarks(names, body)
+			t.skipped = map[int]string{}
+			coded := vendorCodes(names)
 			for i, l := range t.lines {
+				t.skipped[i] = sold.vendorReason(&t, i, rows[header+l-1])
+				if t.skipped[i] == "" {
+					t.skipped[i] = madeADate(rows[header+l-1], coded, nil)
+				}
 				t.lines[i] = rows[header+l-1].Line
 			}
 			t.update = m.Update
+			t.notes = append(t.notes, sold.notes()...)
 			t.tidyValues()
 			out.table, out.mapping = t, m
 			return out, true
 		}
 	}
-	if !m.Custom {
-		m.Columns = guessColumns(names, body)
+	// What makes the price unsure stays unsure until the owner chooses it,
+	// whatever else they change.
+	guess := guessColumns(names, body)
+	doubts, unsure := settleColumns(guess, names, body)
+	if m.Custom {
+		doubts = nil
+	} else {
+		m.Columns = guess
 	}
 	cols := map[string]int{}
 	used := map[int]bool{}
@@ -210,10 +242,30 @@ func readImport(rows []sheetimport.Row, m ImportMapping) (out importReading, ok 
 			used[c] = true
 		}
 	}
+	var options []int
+	if c, named := cols["name"]; named {
+		var alike string
+		if options, alike = optionsOf(names, body, c); alike != "" && !m.Custom {
+			doubts = append(doubts, alike)
+		}
+		_, own := cols["variant"]
+		if _, family := cols["family"]; len(options) > 0 && !m.Custom && !own && !family {
+			cols["variant"] = options[0]
+		}
+		if c, has := cols["variant"]; !has || len(options) == 0 || c != options[0] {
+			options = nil
+		}
+		for _, c := range options {
+			used[c] = true
+		}
+	}
 	m.Columns = cols
 	out.mapping = m
-	if _, named := cols["name"]; !named && !priceList(cols) {
+	if _, named := cols["name"]; !named && !priceList(cols) && (unsure == "" || !hasCode(cols)) {
 		return out, false
+	}
+	if _, named := cols["name"]; named && !m.Custom && importHeadings[sheetimport.NormalizeHeader(out.columns[cols["name"]].Name)].field == "description" {
+		doubts = append(doubts, "The product name is read from "+out.columns[cols["name"]].Name+". Choose another column below if that is wrong.")
 	}
 	t := importTable{update: m.Update, cols: map[string]int{"barcodes": len(ImportFields)}}
 	for i, f := range ImportFields {
@@ -231,17 +283,48 @@ func readImport(rows []sheetimport.Row, m ImportMapping) (out importReading, ok 
 				}
 			}
 		}
+		if len(options) > 0 {
+			rec[t.cols["variant"]] = optionText(r, options)
+		}
+		// A variant is one of something: of the product it names.
+		if rec[t.cols["variant"]] != "" && rec[t.cols["family"]] == "" {
+			rec[t.cols["family"]] = rec[t.cols["name"]]
+		}
 		if rec[t.cols["price"]] != "" {
 			priced++
 		}
 		t.body = append(t.body, rec)
 		t.lines = append(t.lines, r.Line)
 	}
+	at := func(f string) int {
+		if c, mapped := cols[f]; mapped {
+			return c
+		}
+		return -1
+	}
+	if _, priced := cols["price"]; priced {
+		unsure = ""
+	} else if unsure == "" && at("stock") < 0 && at("cost") < 0 {
+		unsure = sizeColumns(names, body)
+	}
+	codes, texts := []int{at("sku"), at("variant")}, []int{at("name"), at("barcode")}
+	codes = append(codes, options...)
+	sold := newSaleMarks(names, body)
+	kind := slices.IndexFunc(names, func(n string) bool { return sheetimport.NormalizeHeader(n) == "entity type" })
 	// Registers print section names and totals between the products.
 	for n, rec := range t.body {
 		name := rec[t.cols["name"]]
+		inactive, dated := sold.reason(body[n]), madeADate(body[n], codes, texts)
 		switch {
-		case rec[t.cols["sku"]] == "" && rec[t.cols["barcode"]] == "" && (isTotal(body[n].Cells) || totalRow.MatchString(name)):
+		case kind >= 0 && kind < len(body[n].Cells) && strings.HasPrefix(strings.ToUpper(body[n].Cells[kind]), "MODIFIER"):
+			t.skipped[n] = "This is a modifier, such as an extra or a choice, not a product."
+		case inactive != "":
+			t.skipped[n] = inactive
+		case unsure != "" && filledCells(body[n]) > 1:
+			t.skipped[n], t.unsure = unsure, unsure
+		case dated != "":
+			t.skipped[n] = dated
+		case rec[t.cols["sku"]] == "" && rec[t.cols["barcode"]] == "" && (isTotal(body[n].Cells) || len(name) <= 200 && totalRow.MatchString(name)):
 			t.skipped[n] = "This looks like a total, not a product. If it is a product, give it a SKU or barcode."
 		case (priced*2 >= len(t.body) || shortLine(body[n], header, rows)) && filledCells(body[n]) == 1:
 			t.skipped[n] = "This row has only a name, like the title of a section. Give it a price if it is a product."
@@ -251,6 +334,10 @@ func readImport(rows []sheetimport.Row, m ImportMapping) (out importReading, ok 
 		t.nameless = true
 		t.notes = append(t.notes, "No column has the product's name, so this list can only update products you already have.")
 	}
+	t.notes = append(t.notes, sold.notes()...)
+	if kind >= 0 && !t.nameless {
+		t.preferPriced()
+	}
 	var amounts []int
 	for _, f := range []string{"price", "cost"} {
 		if c, mapped := cols[f]; mapped {
@@ -258,6 +345,8 @@ func readImport(rows []sheetimport.Row, m ImportMapping) (out importReading, ok 
 		}
 	}
 	t.notes = append(t.notes, splitAmounts(amounts, body)...)
+	t.notes = append(t.notes, doubts...)
+	hiddenNote(&t, body)
 	if header > 0 {
 		t.notes = append(t.notes, fmt.Sprintf("The headings are read from row %d. Rows above it are not imported.", rows[header].Line))
 	}
@@ -276,12 +365,24 @@ var (
 	vendorFigure = regexp.MustCompile(`(?i)price|cost|quantity|\bqty\b`)
 	// totalRow is "Total", "Grand Total:", "Total for Drinks" or "Drinks
 	// Total".
-	totalRow                 = regexp.MustCompile(`(?i)^(?:(?:sub[ -]?)?totals?(?: (?:for|of|items?|units?|qty|quantity|products?)\b.*|\s*[:(].*)?|.+[\s:-]totals?\s*(?:\(.*\))?:?)$`)
-	leadingTotal             = regexp.MustCompile(`(?i)^(?:(?:grand|sub|report|store|department|dept|category|page)[ -]?)*totals?(?: (?:for|of|items?|units?|qty|quantity|products?)\b.*|\s*[:(].*)?$`)
-	vendorAmount             = regexp.MustCompile(`(?i)price|cost`)
-	withCents                = regexp.MustCompile(`[.,]\d{2}$`)
-	wholeAmount, threeDigits = regexp.MustCompile(`^\d{1,3}$`), regexp.MustCompile(`^\d{3}(?:\.\d+)?$`)
+	totalRow     = regexp.MustCompile(`(?i)^(?:(?:sub[ -]?)?totals?(?: (?:for|of|items?|units?|qty|quantity|products?)\b.*|\s*[:(].*)?|.+[\s:-]totals?\s*(?:\(.*\))?:?)$`)
+	leadingTotal = regexp.MustCompile(`(?i)^(?:(?:grand|sub|report|store|department|dept|category|page)[ -]?)*totals?(?: (?:for|of|items?|units?|qty|quantity|products?)\b.*|\s*[:(].*)?$`)
+	vendorAmount = regexp.MustCompile(`(?i)price|cost`)
 )
+
+// withCents reports an amount that ends in two decimals, wholeAmount one of
+// up to three digits, and threeDigits one that starts with exactly three.
+func withCents(v string) bool {
+	n := len(v)
+	return n >= 3 && (v[n-3] == '.' || v[n-3] == ',') && allDigits(v[n-2:])
+}
+
+func wholeAmount(v string) bool { return len(v) <= 3 && allDigits(v) }
+
+func threeDigits(v string) bool {
+	whole, cents, dot := strings.Cut(v, ".")
+	return len(whole) == 3 && allDigits(whole) && (!dot || allDigits(cents))
+}
 
 func filledCells(r sheetimport.Row) (n int) {
 	for _, c := range r.Cells {
@@ -370,7 +471,7 @@ func lineList(lines []string) string {
 func isTotal(cells []string) bool {
 	for _, c := range cells {
 		if c != "" {
-			return leadingTotal.MatchString(c)
+			return len(c) <= 200 && leadingTotal.MatchString(c)
 		}
 	}
 	return false
@@ -391,7 +492,7 @@ func splitAmounts(columns []int, body []sheetimport.Row) []string {
 		for _, r := range body {
 			if c < len(r.Cells) && r.Cells[c] != "" {
 				filled++
-				if withCents.MatchString(bareAmount(r.Cells[c])) {
+				if withCents(bareAmount(r.Cells[c])) {
 					cents++
 				}
 			}
@@ -399,15 +500,17 @@ func splitAmounts(columns []int, body []sheetimport.Row) []string {
 		return cents*2 > filled
 	}
 	var lines []string
+	seen := map[int]bool{}
 	slices.Sort(columns)
 	for _, c := range slices.Compact(columns) {
 		cents, next := mostlyCents(c), mostlyCents(c+1)
 		for _, r := range body {
-			if r.Width == 0 || c+1 >= len(r.Cells) || !wholeAmount.MatchString(bareAmount(r.Cells[c])) || !threeDigits.MatchString(bareAmount(r.Cells[c+1])) {
+			if r.Width == 0 || seen[r.Line] || c+1 >= len(r.Cells) || !wholeAmount(bareAmount(r.Cells[c])) || !threeDigits(bareAmount(r.Cells[c+1])) {
 				continue
 			}
-			if line := strconv.Itoa(r.Line); (cents || !next && withCents.MatchString(bareAmount(r.Cells[c+1]))) && !slices.Contains(lines, line) {
-				lines = append(lines, line)
+			if cents || !next && withCents(bareAmount(r.Cells[c+1])) {
+				seen[r.Line] = true
+				lines = append(lines, strconv.Itoa(r.Line))
 			}
 		}
 	}
@@ -419,7 +522,10 @@ func splitAmounts(columns []int, body []sheetimport.Row) []string {
 
 // bareAmount is an amount without its currency.
 func bareAmount(v string) string {
-	return strings.TrimRight(currencyMark.ReplaceAllString(strings.TrimSpace(v), "$1"), " $€£₹")
+	if v = strings.TrimSpace(v); v != "" && (v[0] < '0' || v[0] > '9') { // most have no currency, and a wide list has millions
+		v = currencyMark.ReplaceAllString(v, "$1")
+	}
+	return strings.TrimRight(v, " $€£₹")
 }
 
 // exactNumber is a cell for reading as a figure. A fraction that Excel stores
@@ -442,7 +548,13 @@ func priceList(cols map[string]int) bool {
 	has := func(fields ...string) bool {
 		return slices.ContainsFunc(fields, func(f string) bool { _, ok := cols[f]; return ok })
 	}
-	return has("sku", "barcode") && has(ImportUpdatable...)
+	return hasCode(cols) && has(ImportUpdatable...)
+}
+
+func hasCode(cols map[string]int) bool {
+	_, sku := cols["sku"]
+	_, barcode := cols["barcode"]
+	return sku || barcode
 }
 
 // headerRow finds the row of headings: the one of the first ten with the
@@ -561,7 +673,7 @@ func guessColumns(names []string, body []sheetimport.Row) map[string]int {
 	// an "Item" column that holds a number.
 	desc, hasDesc := cols["description"]
 	name, hasName := cols["name"]
-	if hasDesc && (!hasName || mostlyDigits(body, name)) {
+	if hasDesc && (!hasName && mostlyFilled(body, desc) || hasName && mostlyDigits(body, name)) {
 		if _, hasSKU := cols["sku"]; hasName && !hasSKU {
 			cols["sku"] = name
 		}
@@ -569,6 +681,21 @@ func guessColumns(names []string, body []sheetimport.Row) map[string]int {
 		delete(cols, "description")
 	}
 	return cols
+}
+
+// mostlyFilled reports a column that nearly every row with several values
+// has something in, as products' names do and remarks about them don't.
+func mostlyFilled(body []sheetimport.Row, col int) bool {
+	rows, filled := 0, 0
+	for _, r := range body {
+		if filledCells(r) > 1 {
+			rows++
+			if col < len(r.Cells) && r.Cells[col] != "" {
+				filled++
+			}
+		}
+	}
+	return filled*10 >= rows*8
 }
 
 func mostlyDigits(body []sheetimport.Row, col int) bool {
@@ -677,7 +804,7 @@ func (t *importTable) tidyValues() {
 		edit(f, func(v string) string {
 			plain := strings.Replace(strings.ReplaceAll(v, ".", ""), ",", ".", 1)
 			switch {
-			case blankCell[strings.ToLower(v)]:
+			case blankCell[strings.ToLower(v)], f != "stock" && blankCell[strings.Trim(v, "$€£₹ ")]: // Excel's accounting format shows 0 as "$ -"
 				return ""
 			case decimalComma.MatchString(v), dotGrouped.MatchString(v) && (strings.Contains(v, ",") || commas > 1 && dots == 0):
 				return plain
@@ -762,6 +889,7 @@ func (t *importTable) tidyValues() {
 		}
 		return code(v)
 	})
+	t.trimPadding(note)
 	t.restoreZeros(note)
 
 	// A barcode that is also the SKU scans already.
@@ -786,38 +914,84 @@ func (t *importTable) tidyValues() {
 	}
 }
 
+// eachBarcode calls f with every barcode of low to high digits, and puts its
+// answer in its place. added is false in a row that isn't imported.
+func (t *importTable) eachBarcode(low, high int, f func(v string, added bool) string) {
+	for _, field := range []string{"barcode", "barcodes"} {
+		c, ok := t.cols[field]
+		if !ok {
+			continue
+		}
+		for n, rec := range t.body {
+			if rec[c] == "" {
+				continue
+			}
+			codes := strings.Split(rec[c], "\n")
+			for i, v := range codes {
+				if len(v) >= low && len(v) <= high && allDigits(v) {
+					codes[i] = f(v, t.skipped[n] == "")
+				}
+			}
+			rec[c] = strings.Join(codes, "\n")
+		}
+	}
+}
+
+// trimPadding takes away the zeros that some registers put before a 12-digit
+// barcode to make it 13 or 14 digits long. It is the same number, but a
+// scanner gives the 12 that are printed, and a scan finds only what is saved.
+func (t *importTable) trimPadding(note func(int, string, string)) {
+	padded := 0
+	t.eachBarcode(13, 14, func(v string, added bool) string {
+		if short := v[len(v)-12:]; strings.Trim(v[:len(v)-12], "0") == "" && validUPC(short) && strings.Trim(short, "0") != "" {
+			if added {
+				padded++
+			}
+			return short
+		}
+		return v
+	})
+	note(padded, "barcode had extra zeros in front of its 12 digits. They are left out, so that a scan finds it.", "barcodes had extra zeros in front of their 12 digits. They are left out, so that a scan finds them.")
+}
+
 // restoreZeros puts back the zeros a spreadsheet drops from the front of a
 // barcode: most US barcodes start with one, and without it a scan doesn't
 // find the product. It is done only when the check digit then works for
-// nearly all of several 10 and 11 digit codes in the column, so that codes which are
-// really that long are left alone.
+// nearly all of several codes of 9 to 11 digits in the file, so that codes
+// which are really that long are left alone.
 func (t *importTable) restoreZeros(note func(int, string, string)) {
-	c, ok := t.cols["barcode"]
-	if !ok {
-		return
-	}
-	short, valid := 0, 0
-	for _, rec := range t.body {
-		if n := len(rec[c]); (n == 10 || n == 11) && allDigits(rec[c]) {
-			short++
-			if validUPC(strings.Repeat("0", 12-n) + rec[c]) {
-				valid++
+	// Rows that aren't imported are evidence too, but the notes count only
+	// the others.
+	each := func(f func(string, bool) string) { t.eachBarcode(9, 11, f) }
+	short, valid, shortAdded, validAdded := 0, 0, 0, 0
+	full := func(v string) string { return strings.Repeat("0", 12-len(v)) + v }
+	each(func(v string, added bool) string {
+		short++
+		if added {
+			shortAdded++
+		}
+		if validUPC(full(v)) {
+			valid++
+			if added {
+				validAdded++
 			}
 		}
-	}
+		return v
+	})
 	// One code in ten passes by chance, so a few codes prove nothing.
 	if short < 3 || short < 5 && valid < short || valid*10 < short*8 {
-		note(short, "barcode has 10 or 11 digits. If yours have 12, the spreadsheet dropped the zeros at the start: check it before you add it.", "barcodes have 10 or 11 digits. If yours have 12, the spreadsheet dropped the zeros at the start: check them before you add them.")
+		const why = " A UPC has 12 digits: a spreadsheet may have dropped the zeros at the start, or the list leaves out the last digit. Compare one with the package, because a scan finds only the full number."
+		note(shortAdded, "barcode has 9 to 11 digits."+why, "barcodes have 9 to 11 digits."+why)
 		return
 	}
-	for _, rec := range t.body {
-		if n := len(rec[c]); (n == 10 || n == 11) && allDigits(rec[c]) {
-			if full := strings.Repeat("0", 12-n) + rec[c]; validUPC(full) {
-				rec[c] = full
-			}
+	each(func(v string, _ bool) string {
+		if f := full(v); validUPC(f) {
+			return f
 		}
-	}
-	note(valid, "barcode had lost the zeros at its start. They are put back.", "barcodes had lost the zeros at their start. They are put back.")
+		return v
+	})
+	note(validAdded, "barcode had lost the zeros at its start. They are put back.", "barcodes had lost the zeros at their start. They are put back.")
+	note(shortAdded-validAdded, "other barcode has 9 to 11 digits and is left as it is. Check it.", "other barcodes have 9 to 11 digits and are left as they are. Check them.")
 }
 
 // validUPC checks a 12-digit barcode's last digit against the others.

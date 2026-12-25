@@ -173,6 +173,7 @@ details.pu-card summary{cursor:pointer;font-weight:600;min-height:44px;display:f
     {{ else }}
     <p class="pu-sub">Nothing is at or under its reorder level, counting what's already on order.</p>
     {{ end }}
+    {{ if $v.NotCounted }}<p class="pu-sub">{{ $v.NotCounted }} not counted yet, so not listed here. <a href="/products/counts">Count stock</a></p>{{ end }}
   </section>
 
   <section class="pu-card" aria-labelledby="pu-orders">

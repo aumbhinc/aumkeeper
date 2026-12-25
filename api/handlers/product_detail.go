@@ -14,6 +14,7 @@ import (
 
 	"github.com/jackc/pgx/v5"
 
+	"aumkeeper/internal/currency"
 	"aumkeeper/internal/domain"
 	"aumkeeper/internal/render"
 	"aumkeeper/internal/repository"
@@ -38,7 +39,17 @@ import (
 // costNotePart matches the cost part of a delivery's stock note, as
 // receiptMovementNote writes it ("$26.88 per Case"). The optional tail
 // also matches a part cut off by the note's trailing "…".
-var costNotePart = regexp.MustCompile(`^\$[0-9][0-9,]*(\.[0-9]{0,2})?( (p(e(r( .*)?)?)?)?)?$`)
+var costNotePart = regexp.MustCompile(`^(` + currencySymbols() + `)[0-9][0-9,]*(\.[0-9]{0,2})?( (p(e(r( .*)?)?)?)?)?$`)
+
+// currencySymbols matches any registered currency's symbol, so a delivery's
+// cost is hidden whatever currency the business uses.
+func currencySymbols() string {
+	var out []string
+	for _, cur := range currency.All() {
+		out = append(out, regexp.QuoteMeta(cur.Symbol))
+	}
+	return strings.Join(out, "|")
+}
 
 // noteWithoutCost drops the cost part of a stock movement note and keeps
 // the rest, so staff who may not see cost still see packs, the reference
@@ -112,9 +123,14 @@ func (h *ProductsHandler) productRoute(w http.ResponseWriter, r *http.Request, i
 }
 
 // lookup answers GET /products/lookup?code=: {"found":false} or
-// {"found":true,"id":3,"name":"Cola","pack":"Case of 24","url":"/products/3"}.
+// {"found":true,"id":3,"name":"Cola","pack":"Case of 24","units":24,"url":"/products/3"}.
+// With scan=1 the code came from a scanner (see ScanCode).
 func (h *ProductsHandler) lookup(w http.ResponseWriter, r *http.Request) {
-	o, found, err := h.ProductService.LookupCode(r.Context(), workspaceID(r), r.URL.Query().Get("code"))
+	find := h.ProductService.LookupCode
+	if r.URL.Query().Get("scan") == "1" {
+		find = h.ProductService.ScanCode
+	}
+	o, found, err := find(r.Context(), workspaceID(r), r.URL.Query().Get("code"))
 	if err != nil {
 		log.Println("❌ LookupCode error:", err)
 		http.Error(w, "Please try again.", http.StatusInternalServerError)
@@ -127,7 +143,7 @@ func (h *ProductsHandler) lookup(w http.ResponseWriter, r *http.Request) {
 			if p, err := h.ProductService.GetProduct(r.Context(), workspaceID(r), o.ProductID); err == nil {
 				for _, pk := range p.Packs {
 					if pk.ID == o.PackID {
-						out["pack"] = pk.Name
+						out["pack"], out["units"] = pk.Name, pk.Units
 					}
 				}
 			}
@@ -235,7 +251,8 @@ func (h *ProductsHandler) detail(w http.ResponseWriter, r *http.Request, id, sta
 		v.Packs = append(v.Packs, row)
 	}
 	v.Stock, v.Reorder = p.StockQuantity, p.ReorderLevel
-	v.LowStock, v.OutOfStock = p.NeedsReorder(), p.StockQuantity <= 0
+	v.LowStock, v.OutOfStock = p.NeedsReorder(), p.OutOfStock()
+	v.NotCounted = p.NotCounted
 	// "Receive a delivery" from the reorder list opens the stock form on
 	// the received reason, so staff only enter the quantity.
 	preselect := ""

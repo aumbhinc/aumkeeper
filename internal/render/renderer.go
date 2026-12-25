@@ -28,7 +28,16 @@ type FormData struct {
 	PaymentFrequency string
 	Comments         string
 	Status           string
+	// Version is when the staff member was last saved, as the form was
+	// opened, so a stale save is refused (#1545). Empty when adding.
+	Version string
+	// Typed is what a refused stale save had that differs from the latest
+	// version shown in the form.
+	Typed []TypedValue
 }
+
+// TypedValue is one form field's label and value.
+type TypedValue struct{ Label, Value string }
 
 // StaffFormView is the add / edit staff page's extra state.
 type StaffFormView struct {
@@ -236,6 +245,8 @@ type RenderData struct {
 	Invoices InvoicesView
 	// Executive is the view model for the executive report.
 	Executive ExecutiveView
+	// ProductReport is the view model for the products report.
+	ProductReport ProductReportView
 	// Ledger is the view model for the ledger page.
 	Ledger LedgerView
 	// Payroll is the view model for the payroll page.
@@ -416,6 +427,7 @@ type ExecutiveView struct {
 	TopProducts  []RankRow
 	TopCustomers []RankRow
 	LowStock     []LowStockRow
+	NotCounted   int // active products not counted yet, so not judged
 
 	// Targets are the owner's targets against their actuals (#465).
 	Targets []TargetRow
@@ -447,6 +459,43 @@ type ReportPreset struct {
 	Label  string
 	URL    string
 	Active bool
+}
+
+// ProductReportView is everything the products report renders (#1653).
+type ProductReportView struct {
+	Unavailable bool
+	Error       string
+	From, To    string // yyyy-mm-dd
+	Label       string // e.g. "Dec 1, 2026 – Dec 6, 2026"
+	Sort        string
+	Channel     string // "" for counter and online together
+	Presets     []ReportPreset
+	Sorts       []ReportPreset
+	Channels    []ReportPreset
+	CSVURL      string
+
+	Rows             []ProductReportRow // this page only
+	Total            ProductReportRow   // the whole range
+	Count            int                // products in the whole range
+	Page, Pages      int
+	PrevURL, NextURL string
+
+	MissingProducts int
+	MissingSales    int
+	MissingAmount   float64
+}
+
+// ProductReportRow is one product, or the totals. Cost, Profit and Margin
+// mean nothing unless CostKnown (and HasMargin).
+type ProductReportRow struct {
+	Name, SKU, URL string
+	Units          int
+	Sales          float64
+	Cost           float64
+	Profit         float64
+	Margin         int
+	CostKnown      bool
+	HasMargin      bool
 }
 
 // DayBar is one day in the sales chart; Pct is its height (0-100).
@@ -1186,6 +1235,8 @@ type ProductRow struct {
 	HasMargin bool
 	// OutOfStock is set at zero stock (LowStock is set too when tracked).
 	OutOfStock bool
+	// NotCounted is set when nobody has counted it yet: the stock is unknown.
+	NotCounted bool
 	// MinAge is the product's age restriction, 0 when none (#1166).
 	MinAge int
 	// StockPercent fills the stock meter: 100 at three times the reorder
@@ -1330,6 +1381,12 @@ type CustomerForm struct {
 	// admins, who choose it.
 	PriceLevel  string
 	CanSetLevel bool
+	// Version is when the customer was last saved, as the form was opened,
+	// so a stale save is refused (#1545). Empty when adding.
+	Version string
+	// Typed is what a refused stale save had that differs from the latest
+	// version shown in the form.
+	Typed []TypedValue
 }
 
 // TeamView is everything the team and invitation pages render.
@@ -1821,7 +1878,9 @@ type ProductsSummary struct {
 	LowStock, OutOfStock    int
 	// NoReorderLevel counts active products with no reorder level set;
 	// they can run out without ever appearing in the restock list.
-	NoReorderLevel         int
+	NoReorderLevel int
+	// Uncounted counts active products nobody has counted yet.
+	Uncounted              int
 	CostValue, RetailValue float64 // stock on hand at cost / at price
 	Categories             []string
 	// LowNames lists a few low-stock products for the alert.
@@ -1934,6 +1993,7 @@ type ProductDetailView struct {
 	Reorder    int
 	LowStock   bool
 	OutOfStock bool
+	NotCounted bool // nobody has counted it yet; Stock is 0 but unknown
 	Reasons    []Choice
 	// ReceiptKey is the receive form's one-time key; ReceivePacks are the
 	// pack sizes a delivery can be counted in. Receipt explains the

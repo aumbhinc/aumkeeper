@@ -120,6 +120,25 @@ func (r *ProductImportRepository) SetMapping(ctx context.Context, workspaceID in
 	return changedOne(tag, err)
 }
 
+// BarcodeOwner names a product that has one of the barcodes, or is "". The
+// product added under key is left out: another worker saved this very row.
+func (r *ProductImportRepository) BarcodeOwner(ctx context.Context, workspaceID int, barcodes []string, key string) (name string, err error) {
+	if len(barcodes) == 0 {
+		return "", nil
+	}
+	err = r.repos.DB.QueryRow(ctx, `
+		SELECT p.name FROM product_codes c JOIN products p ON p.id = c.product_id
+		WHERE c.workspace_id = $1 AND upper(c.code) = ANY($2) AND c.kind = 'barcode'
+		  AND p.request_key IS DISTINCT FROM $3 LIMIT 1`, workspaceID, barcodes, key).Scan(&name)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return "", nil
+	}
+	if err != nil {
+		return "", fmt.Errorf("look up barcodes: %w", err)
+	}
+	return name, nil
+}
+
 // Start approves a draft for adding, as it was shown at revision, or lets a
 // stopped import continue.
 // basis is the changes to existing products that were approved with a draft.

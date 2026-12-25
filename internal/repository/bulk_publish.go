@@ -14,6 +14,9 @@ import (
 // none can forget what it leaves out: products with an age limit (#1164),
 // and products with none that look like tobacco, vapor or alcohol (#1594).
 // The owner decides about those one at a time, on the product's own page.
+// A step for the whole catalog also leaves out the rest of a category that
+// is largely such products (#1639): the look goes by names and misses
+// brands it doesn't know. The owner publishes that category by name.
 
 // BulkPublish is what a bulk step did.
 type BulkPublish struct {
@@ -21,6 +24,9 @@ type BulkPublish struct {
 	// LeftOut counts products left out only because they look like
 	// tobacco, vapor or alcohol and have no age limit.
 	LeftOut int
+	// Held counts products a whole-catalog step left out only because
+	// their category is held back (domain.CategoryAgeTally).
+	Held int
 }
 
 // LeftOutProduct is one product a bulk step left out, and why.
@@ -35,7 +41,13 @@ type LeftOutProduct struct {
 // except those publishBulk leaves out. It requires prior owner
 // authorization.
 func PublishCatalog(ctx context.Context, db CommerceDB, workspaceID int) (BulkPublish, error) {
-	return publishBulk(ctx, db, workspaceID, nil, false)
+	return publishBulk(ctx, db, workspaceID, nil, nil, false)
+}
+
+// PublishCategory is PublishCatalog for one category, spelled exactly as
+// on the products; "" is the products without one (#1639).
+func PublishCategory(ctx context.Context, db CommerceDB, workspaceID int, category string) (BulkPublish, error) {
+	return publishBulk(ctx, db, workspaceID, nil, &category, false)
 }
 
 // PublishProducts is PublishCatalog for the products an owner chose after
@@ -53,7 +65,7 @@ func PublishProducts(ctx context.Context, db CommerceDB, workspaceID int, ids []
 	for i, id := range ids {
 		want[i] = int64(id)
 	}
-	return publishBulk(ctx, db, workspaceID, want, false)
+	return publishBulk(ctx, db, workspaceID, want, nil, false)
 }
 
 // bulkCandidate is a product a bulk step may publish, as it was read.
@@ -63,15 +75,17 @@ type bulkCandidate struct {
 }
 
 // bulkCandidates are the active, unmarked products not online yet: those
-// with a price, or with quotes also those without. nil ids means all.
-func bulkCandidates(ctx context.Context, db CommerceDB, workspaceID int, ids []int64, quotes bool) ([]bulkCandidate, error) {
+// with a price, or with quotes also those without. nil ids means all, and a
+// nil category every category.
+func bulkCandidates(ctx context.Context, db CommerceDB, workspaceID int, ids []int64, category *string, quotes bool) ([]bulkCandidate, error) {
 	rows, err := db.Query(ctx, `
 		SELECT id, name, category, brand FROM products
 		WHERE workspace_id=$1 AND status='active' AND NOT online_published AND min_age IS NULL
 		AND ($2::boolean OR COALESCE(NULLIF(online_price,0), price) > 0)
 		AND ($3::boolean OR id = ANY($4::bigint[]))
+		AND ($5::text IS NULL OR category = $5::text)
 		ORDER BY id
-	`, workspaceID, quotes, ids == nil, ids)
+	`, workspaceID, quotes, ids == nil, ids, category)
 	if err != nil {
 		return nil, err
 	}
@@ -82,28 +96,67 @@ func bulkCandidates(ctx context.Context, db CommerceDB, workspaceID int, ids []i
 	})
 }
 
+// categoryAgeTally counts the workspace's active products by category:
+// those with an age limit or that look age-restricted, and all of them.
+func categoryAgeTally(ctx context.Context, db CommerceDB, workspaceID int) (domain.CategoryAgeTally, error) {
+	var tally domain.CategoryAgeTally
+	rows, err := db.Query(ctx, `
+		SELECT name, category, brand, min_age IS NOT NULL FROM products
+		WHERE workspace_id=$1 AND status='active' AND category <> ''
+	`, workspaceID)
+	if err != nil {
+		return tally, err
+	}
+	defer rows.Close()
+	for rows.Next() {
+		var name, category, brand string
+		var aged bool
+		if err := rows.Scan(&name, &category, &brand, &aged); err != nil {
+			return domain.CategoryAgeTally{}, err
+		}
+		tally.Add(category, aged || domain.LooksAgeRestricted(name, category, brand) != "")
+	}
+	if err := rows.Err(); err != nil {
+		return domain.CategoryAgeTally{}, err
+	}
+	return tally, nil
+}
+
 // publishBulk publishes the candidates that don't look age-restricted, for
 // pickup at their price. With quotes, a product without a price is shown as
-// a quote item instead of skipped.
+// a quote item instead of skipped. With neither ids nor a category it is a
+// step for the whole catalog, which also leaves out the held categories.
 //
 // The update repeats every condition and compares the name, category and
 // brand with what was read, in one statement. A product that is renamed,
 // marked or archived in between is therefore skipped, never published on
 // an old reading.
-func publishBulk(ctx context.Context, db CommerceDB, workspaceID int, ids []int64, quotes bool) (BulkPublish, error) {
+func publishBulk(ctx context.Context, db CommerceDB, workspaceID int, ids []int64, category *string, quotes bool) (BulkPublish, error) {
 	var res BulkPublish
 	if workspaceID <= 0 {
 		return res, errors.New("invalid storefront workspace")
 	}
-	all, err := bulkCandidates(ctx, db, workspaceID, ids, quotes)
+	all, err := bulkCandidates(ctx, db, workspaceID, ids, category, quotes)
 	if err != nil {
 		return res, err
+	}
+	// Products the owner chose, and a category the owner named, are theirs
+	// to decide. Only a step for everything holds categories back.
+	var tally domain.CategoryAgeTally
+	if ids == nil && category == nil && len(all) > 0 {
+		if tally, err = categoryAgeTally(ctx, db, workspaceID); err != nil {
+			return res, err
+		}
 	}
 	var okIDs []int64
 	var names, categories, brands []string
 	for _, c := range all {
 		if domain.LooksAgeRestricted(c.name, c.category, c.brand) != "" {
 			res.LeftOut++
+			continue
+		}
+		if tally.Held(c.category) {
+			res.Held++
 			continue
 		}
 		okIDs = append(okIDs, c.id)
@@ -135,7 +188,7 @@ func publishBulk(ctx context.Context, db CommerceDB, workspaceID int, ids []int6
 // sets its age limit or puts it online. It reads the whole catalog, so
 // call it only right after a bulk step that left something out.
 func LeftOutOfBulk(ctx context.Context, db CommerceDB, workspaceID int, quotes bool, limit int) (int, []LeftOutProduct, error) {
-	all, err := bulkCandidates(ctx, db, workspaceID, nil, quotes)
+	all, err := bulkCandidates(ctx, db, workspaceID, nil, nil, quotes)
 	if err != nil {
 		return 0, nil, err
 	}

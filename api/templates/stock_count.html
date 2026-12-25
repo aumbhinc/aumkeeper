@@ -24,6 +24,14 @@ a{color:var(--action)}
 .sc-btn.primary{background:var(--action);border-color:var(--action);color:var(--on-action)}
 .sc-actions{display:flex;flex-wrap:wrap;gap:8px;align-items:center}
 .sc-search{font:inherit;font-size:16px;min-height:44px;padding:8px 12px;border:1px solid var(--field-border);border-radius:10px;background:var(--bg);color:var(--text);width:100%}
+.sc-scan{position:sticky;top:0;z-index:5}
+.sc-scan[hidden]{display:none}
+.sc-scan-row{display:flex;gap:8px}
+.sc-toggle{display:flex;gap:10px;align-items:center;min-height:44px;font-size:.9375rem;cursor:pointer}
+.sc-toggle input{width:22px;height:22px;flex:none}
+.sc-camera{width:min(92vw,420px);margin:auto;border:1px solid var(--line);border-radius:14px;padding:20px;background:var(--bg);color:var(--text)}
+.sc-camera::backdrop{background:var(--scrim)}
+.sc-camera video{width:100%;max-height:50vh;margin:10px 0}
 .sc-list{list-style:none;display:flex;flex-direction:column}
 .sc-item{display:flex;align-items:center;gap:12px;padding:10px 0;border-top:1px solid var(--line)}
 .sc-item:first-child{border-top:0}
@@ -57,7 +65,7 @@ label.sc-label{display:flex;flex-direction:column;gap:6px;font-weight:600;font-s
 {{ template "app_nav" (dict "Active" "products" "Account" $.Account) }}
 {{ template "products_tabs" "products" }}
 {{ $v := .StockCount }}
-<main class="sc-wrap">
+<main class="sc-wrap" id="stock-count" data-business="{{ $v.Business }}" data-closed="{{ range $v.Closed }}{{ . }} {{ end }}">
 {{ with $v.Count }}
   <div>
     <h1>Stock count #{{ .ID }}</h1>
@@ -109,6 +117,23 @@ label.sc-label{display:flex;flex-direction:column;gap:6px;font-weight:600;font-s
   {{ with $v.Notice }}<div class="sc-banner ok" role="status">{{ . }}</div>{{ end }}
   {{ with $v.Error }}<div class="sc-banner problem" role="alert">{{ . }}</div>{{ end }}
   {{ if $v.Products }}
+  <section class="sc-card sc-scan" id="scan-card" aria-label="Scan products" hidden>
+    <div class="sc-scan-row">
+      <input class="sc-search" type="text" id="scan-box" placeholder="Scan a code" aria-label="Scan or type a barcode or SKU" autocomplete="off" autocapitalize="off" spellcheck="false" enterkeyhint="search">
+      <button class="sc-btn" type="button" id="scan-camera" hidden>Camera</button>
+    </div>
+    <label class="sc-toggle"><input type="checkbox" id="scan-adds"><span>Count by scanning<span class="sc-sub">Each scan adds 1, or all the units for a pack barcode</span></span></label>
+    <p role="status" id="scan-status"></p>
+  </section>
+  <div class="sc-actions" id="scan-draft" hidden>
+    <p class="sc-sub" id="scan-restored"></p>
+    <button class="sc-btn" type="button" id="scan-clear">Clear typed numbers</button>
+  </div>
+  <dialog class="sc-camera" id="scanner" aria-label="Scan barcode">
+    <p>Center the barcode in the camera view.</p>
+    <video id="camera-feed" muted playsinline></video>
+    <button class="sc-btn" type="button" id="stop-scan">Cancel</button>
+  </dialog>
   <form method="post" action="/products/counts" class="sc-card">
     <input type="hidden" name="token" value="{{ $v.Token }}">
     <input type="hidden" name="since" value="{{ $v.Since }}">
@@ -150,6 +175,7 @@ label.sc-label{display:flex;flex-direction:column;gap:6px;font-weight:600;font-s
 </script>
 {{ end }}
 </main>
+<script defer src="/static/js/stock-count.js?v=1"></script>
 </body>
 </html>
 {{ end }}

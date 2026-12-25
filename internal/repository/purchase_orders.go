@@ -18,6 +18,7 @@ import (
 	"unicode/utf8"
 
 	"aumkeeper/internal/accounting"
+	"aumkeeper/internal/currency"
 	"aumkeeper/internal/domain"
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgconn"
@@ -143,9 +144,6 @@ func (o PurchaseOrder) OutstandingUnits() int {
 	}
 	return n
 }
-
-// centsText formats cents as dollars for messages.
-func centsText(c int64) string { return fmt.Sprintf("$%d.%02d", c/100, c%100) }
 
 func poUnique(err error) bool {
 	var pgErr *pgconn.PgError
@@ -928,8 +926,13 @@ func RecordSupplierBill(ctx context.Context, pool *pgxpool.Pool, ws int, poID in
 	var ahead int64
 	if excess := rec.BilledCents + in.Cents - rec.ReceivedCents; excess > 0 {
 		if !in.AcceptAhead {
+			var code string
+			if err := tx.QueryRow(ctx, `SELECT currency FROM workspaces WHERE id = $1`, ws).Scan(&code); err != nil {
+				return POBill{}, fmt.Errorf("read currency: %w", err)
+			}
+			money := currency.For(code).Plain
 			return POBill{}, fmt.Errorf("%w: %s received, %s already billed, this bill is %s",
-				ErrBillExceedsReceived, centsText(rec.ReceivedCents), centsText(rec.BilledCents), centsText(in.Cents))
+				ErrBillExceedsReceived, money(rec.ReceivedCents), money(rec.BilledCents), money(in.Cents))
 		}
 		if in.AheadReason == "" {
 			return POBill{}, ErrBillAheadReason
@@ -1155,7 +1158,8 @@ type ReorderSuggestion struct {
 // ReorderSuggestions lists active products whose stock plus units on order is
 // at or under their reorder level, most urgent first. It is the dashboard's
 // low-stock rule (a level above zero, stock at or under it) with open orders
-// counted, so a product already ordered is not suggested twice.
+// counted, so a product already ordered is not suggested twice. A product
+// nobody has counted yet is not suggested: how many to buy is unknown.
 func ReorderSuggestions(ctx context.Context, q poReader, ws int) ([]ReorderSuggestion, error) {
 	rows, err := q.Query(ctx, `
 		SELECT p.id, p.sku, p.name, p.stock_quantity, p.reorder_level, COALESCE(o.units, 0)::int, round(p.cost * 100)::bigint
@@ -1168,6 +1172,7 @@ func ReorderSuggestions(ctx context.Context, q poReader, ws int) ([]ReorderSugge
 			  AND po.status IN ('approved', 'sent', 'partly_received')) o ON true
 		WHERE p.workspace_id = $1 AND p.status = 'active' AND p.reorder_level > 0
 		  AND p.stock_quantity + COALESCE(o.units, 0) <= p.reorder_level
+		  AND NOT `+neverCounted("$1")+`
 		ORDER BY p.stock_quantity::float8 / p.reorder_level, lower(p.name), p.id`, ws)
 	if err != nil {
 		return nil, fmt.Errorf("reorder suggestions: %w", err)

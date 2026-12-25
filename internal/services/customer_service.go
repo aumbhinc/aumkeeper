@@ -89,6 +89,12 @@ func normalizeCustomer(c *domain.Customer, local currency.Local) {
 	}
 }
 
+// NormalizedCustomer returns c tidied the way saving it would.
+func NormalizedCustomer(ctx context.Context, c domain.Customer) domain.Customer {
+	normalizeCustomer(&c, currency.LocalFor(config.BusinessCountry(ctx)))
+	return c
+}
+
 // validateCustomer checks every field of a normalized customer.
 func validateCustomer(c domain.Customer, local currency.Local) CustomerErrors {
 	errs := CustomerErrors{}
@@ -192,6 +198,8 @@ func (s *CustomerService) UpdateCustomer(ctx context.Context, c domain.Customer)
 		return domain.Customer{}, CustomerErrors{"email": "Another customer already has this email."}
 	case errors.Is(err, repository.ErrNotFound):
 		return domain.Customer{}, ErrCustomerNotFound
+	case errors.Is(err, repository.ErrEditConflict):
+		return domain.Customer{}, ErrEditConflict
 	}
 	return out, err
 }

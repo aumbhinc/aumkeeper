@@ -138,7 +138,7 @@ func seedCatalogSources(t *testing.T, ctx context.Context, pool *pgxpool.Pool, a
 	}
 
 	addManual(s.owner, "Manual tea", "MAN-1", "8.00", "5")
-	addManual(s.owner, "Manual gift card", "MAN-2", "", "3")
+	addManual(s.owner, "Manual gift card", "MAN-2", "0.00", "3")
 	// The last row repeats a manual product's SKU, so the import skips it.
 	importCSV(s.owner, s.ownerWS, "Imported mug,IMP-1,6.50,4,each\r\nImported poster,IMP-2,,2,each\r\nImported sticker,IMP-3,1.25,0,each\r\nTea again,MAN-1,3.00,1,each\r\n", 3)
 	live(owner, "Live jam", "LIVE-1", 5, repository.OnlinePublishing{Published: true, PriceCents: 999, Pickup: true, Delivery: true})
@@ -364,7 +364,8 @@ func TestCatalogReviewByProductSource(t *testing.T) {
 	if rec.Code != http.StatusBadRequest {
 		t.Errorf("another business saving our product: status %d, want 400", rec.Code)
 	}
-	rec = s.other.do(http.MethodPost, "/online-store/products", url.Values{"action": {"all"}})
+	rec = s.other.do(http.MethodPost, "/online-store/products", url.Values{"action": {"all"}, "confirm": {"yes"},
+		"seen": {seenOn(t, s.other.page("/online-store/products?confirm=all"))}, "checked": {"yes"}})
 	if loc := rec.Header().Get("Location"); rec.Code != http.StatusSeeOther || loc != "/online-store/products?added=2" {
 		t.Errorf("another business selling all: %d %q, want 303 to ?added=2 (its own two)", rec.Code, loc)
 	}
@@ -393,7 +394,8 @@ func TestCatalogReviewByProductSource(t *testing.T) {
 	// unpriced ones and the two already online stay exactly as they were.
 	teaNow := snap(id["Manual tea"])
 	keep = snap(id["Live jam"], id["Live card"], id["Manual gift card"], id["Imported poster"])
-	rec = s.owner.do(http.MethodPost, "/online-store/products", url.Values{"action": {"all"}})
+	rec = s.owner.do(http.MethodPost, "/online-store/products", url.Values{"action": {"all"}, "confirm": {"yes"},
+		"seen": {seenOn(t, s.owner.page("/online-store/products?confirm=all"))}, "checked": {"yes"}})
 	if loc := rec.Header().Get("Location"); rec.Code != http.StatusSeeOther || loc != "/online-store/products?added=2" {
 		t.Fatalf("sell all online: %d %q, want 303 to ?added=2", rec.Code, loc)
 	}

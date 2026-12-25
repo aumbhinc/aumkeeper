@@ -12,6 +12,7 @@ import (
 	"unicode/utf8"
 
 	"aumkeeper/internal/config"
+	"aumkeeper/internal/currency"
 	"aumkeeper/internal/domain"
 	"aumkeeper/internal/repository"
 )
@@ -149,7 +150,7 @@ func orderError(err error) error {
 	case errors.As(err, &price):
 		return &FieldError{"discount", price.Msg}
 	case errors.As(err, &total):
-		return &FieldError{"payment", fmt.Sprintf("The total is now $%.2f, so the payment no longer matches. Nothing was charged. Check the sale and take the payment again.", total.Total)}
+		return &FieldError{"payment", fmt.Sprintf("The total is now %s, so the payment no longer matches. Nothing was charged. Check the sale and take the payment again.", currency.For(total.Currency).PlainAmount(total.Total))}
 	}
 	return err
 }
@@ -220,7 +221,12 @@ func (s *OrderService) CreateSale(ctx context.Context, o domain.Order, in SaleIn
 			return domain.Order{}, &FieldError{"payment", "The cash handed over is less than the cash payment."}
 		}
 		if tendered > cash {
-			pays[cashAt].Note = fmt.Sprintf("Cash handed over $%.2f, change $%.2f", domain.Dollars(tendered), domain.Dollars(tendered-cash))
+			code, err := s.repo.Currency(ctx, o.WorkspaceID)
+			if err != nil {
+				return domain.Order{}, orderError(err)
+			}
+			money := currency.For(code).Plain
+			pays[cashAt].Note = fmt.Sprintf("Cash handed over %s, change %s", money(tendered), money(tendered-cash))
 		}
 	}
 
