@@ -260,6 +260,13 @@ func TestReadNeverGuesses(t *testing.T) {
 		"no thanks, checkout":                   "checkout",
 		"no that's all":                         "checkout",
 		"no, thanks":                            "dismiss",
+		"get snickers out of my cart":           "remove 0 Snickers",
+		"can you get snickers off my order":     "remove 0 Snickers",
+		"i want snickers out of my cart":        "remove 0 Snickers",
+		"remove all snickers":                   "remove 0 Snickers",
+		"remove all of the snickers":            "remove 0 Snickers",
+		"add 2 skittles and empty my cart":      "onebyone",
+		"add skittles and make it 3":            "add 1 Skittles; set 3 Skittles",
 		"why isn't my order ready":              "status",
 		"i never got my order":                  "status",
 		"can't i pay with a card":               "pay",
@@ -276,6 +283,16 @@ func TestReadNeverGuesses(t *testing.T) {
 		if len(p.Items) != 1 || p.Items[0].Verb != Find && !p.Items[0].NoCount {
 			t.Errorf("%q would add: %+v", text, p)
 		}
+	}
+	// Turning a suggestion down is not taking it.
+	zero := NewCatalog([]Product{{ID: 1, Name: "Coke Zero 12 Oz", Ready: true}}, nil)
+	for _, text := range []string{"no, the classic one", "the classic one", "no, regular", "the original"} {
+		if p := Read(text, zero, Talk{Shown: []int{1}, Verb: Add, Quantity: 1}, nil); len(p.Items) > 0 && p.Items[0].Product != 0 {
+			t.Errorf("%q took Coke Zero", text)
+		}
+	}
+	if got := describe(zero, Read("the 12oz", zero, Talk{Shown: []int{1}, Verb: Add, Quantity: 1}, nil)); got != "add 1 Coke Zero 12 Oz" {
+		t.Errorf("a size among the choices: %s", got)
 	}
 	// A size and nothing else names no product.
 	drinks := NewCatalog([]Product{{ID: 1, Name: "Coffee", Variant: "Large", Category: "Coffee", Ready: true}, {ID: 2, Name: "Fries", Variant: "Large", Category: "Sides", Ready: true}}, nil)

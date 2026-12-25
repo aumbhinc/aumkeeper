@@ -113,13 +113,14 @@ var (
 	reNo     = regexp.MustCompile(`^(?:no|nope|nah|no,? thanks|no,? thank you|never ?mind|forget it|none|none of (?:them|those|these)|neither|stop)$`)
 	reNth    = regexp.MustCompile(`^(?:(?:add|order|get|give me|i'll take|i want) the |the )?(?:(?:number|option|#) ?)?([a-z]+|[0-9]{1,2}(?:st|nd|rd|th)?)(?: one| option)?$`)
 	reCount  = regexp.MustCompile(`^(?:add|order|get|give me|i'll take|i want) ([a-z0-9]+)(?: of (?:them|those|it))?$`)
+	reAll    = regexp.MustCompile(`^(?:all|every|both)(?: of)?(?: the| my)? +`)
 	reFrom   = regexp.MustCompile(`\b(?:from|out of|off|off of) (?:my |the |our )?(?:shopping )?(?:cart|basket|bag|order|list)\b`)
 	reNot    = regexp.MustCompile(`\b(?:don'?t|do not|doesn'?t|never|can'?t|cannot|won'?t|shouldn'?t|isn'?t|allergic|except)\b`)
 	reLeadNo = regexp.MustCompile(`^(?:no|nope|nah)(?:(?: thanks| thank you| rush| worries| problem)?, *| (that'?s (?:all|it)))`)
 	reNotQ   = regexp.MustCompile(`^(?:(do|ca|wo|does|could|would)n'?t (you|i|we|they|it)|(is|are)n'?t (it|they|there|the|you))\b`)
 	reNoWord = regexp.MustCompile(`\b(?:no|not|without)\b`)
 	reMinus  = regexp.MustCompile(`(?:^|\s)[-−][0-9]`)
-	reVerbs  = regexp.MustCompile(`(?:,|;|\n| and| then)+ *(?:then )?((?:add|order|buy|remove|delete|cancel|change|check ?out)\b)`)
+	reVerbs  = regexp.MustCompile(`(?:,|;|\n| and| then)+ *(?:then )?((?:add|order|buy|remove|delete|cancel|change|make|empty|clear|check ?out)\b)`)
 	reTimes  = regexp.MustCompile(`^(.+?)[ ,]+(?:x ?|qty:? ?|quantity:? ?)([0-9]{1,3})$|^(?:qty:? ?|quantity:? ?)?([0-9]{1,3}) ?x (.+)$`)
 	reParts  = regexp.MustCompile(`\n+|;|, (?:and |& )?|,$| *• *`)
 	reAnd    = regexp.MustCompile(` (?:and|plus|&|along with|as well as) `)
@@ -319,8 +320,14 @@ func Read(text string, c *Catalog, talk Talk, inCart map[int]int) Plan {
 		return Plan{Kind: Items, Items: c.list(Remove, m[1], inCart)}
 	}
 	// "Take the coke out of my cart"; "take 2 cokes" alone could mean either.
-	if rest, ok := strings.CutPrefix(bare, "take "); ok && reFrom.MatchString(t) {
-		return Plan{Kind: Items, Items: c.list(Remove, rest, inCart)}
+	// So could "get the coke out of my cart" with a verb that adds.
+	if reFrom.MatchString(t) {
+		if rest, ok := strings.CutPrefix(bare, "take "); ok {
+			return Plan{Kind: Items, Items: c.list(Remove, rest, inCart)}
+		}
+		if m := reAdd.FindStringSubmatch(bare); m != nil {
+			return Plan{Kind: Items, Items: c.list(Remove, m[1], inCart)}
+		}
 	}
 	if m := reRemove.FindStringSubmatch(bare); m != nil {
 		return Plan{Kind: Items, Items: c.list(Remove, m[1], inCart)}
@@ -416,7 +423,7 @@ func (c *Catalog) among(want []string, ids []int) int {
 	}
 	hit := 0
 	for _, id := range ids {
-		if m := c.match(want, &c.items[c.byID[id]], nil); m.missing == 0 && m.typos == 0 {
+		if m := c.match(want, &c.items[c.byID[id]], nil); m.missing == 0 && m.typos == 0 && (m.full || !hasWord(want)) {
 			if hit != 0 {
 				// Two fit: the one with nothing left over, if there is one.
 				return c.find(want, ids).pick
@@ -478,6 +485,9 @@ func (c *Catalog) saysAnd(a, b string) bool {
 
 // item reads one product and how many of it.
 func (c *Catalog) item(v Verb, text string, inCart map[int]int) Item {
+	if v == Remove {
+		text = reAll.ReplaceAllString(text, "")
+	}
 	want, qty, said := quantity(text)
 	it := Item{Verb: v, Asked: strings.TrimSpace(text), Quantity: max(qty, 1),
 		Search: strings.Join(slices.DeleteFunc(slices.Clone(want), isMeasure), " ")}
