@@ -219,11 +219,19 @@ func TestProductImportUpdatesDetailsOf2000Products(t *testing.T) {
 		t.Fatalf("the export's columns are now %s", got)
 	}
 	col := func(name string) int { return slices.Index(rows[0], name) }
-	for n, r := range rows[1:] {
-		r[col("name")] = fmt.Sprintf("Register product number %d, 12 oz", n+1)
-		r[col("description")] = fmt.Sprintf("Product %d.\nSold by the can.", n+1)
+	number := func(sku string) int {
+		n, err := strconv.Atoi(strings.TrimPrefix(sku, "SKU-"))
+		if err != nil {
+			t.Fatal(err)
+		}
+		return n
+	}
+	for _, r := range rows[1:] {
+		n := number(r[col("sku")])
+		r[col("name")] = fmt.Sprintf("Register product number %d, 12 oz", n)
+		r[col("description")] = fmt.Sprintf("Product %d.\nSold by the can.", n)
 		r[col("category")] = fmt.Sprintf("Aisle %d", n%9)
-		if n > 0 { // the first one's brand is left blank in the file
+		if n > 1 { // the first one's brand is left blank in the file
 			r[col("brand")] = fmt.Sprintf("Brand %d", n%40)
 		} else {
 			r[col("brand")] = ""
@@ -281,12 +289,12 @@ func TestProductImportUpdatesDetailsOf2000Products(t *testing.T) {
 		t.Fatalf("%d products, %v", len(catalog), err)
 	}
 	for _, p := range catalog {
-		n, _ := strconv.Atoi(strings.TrimPrefix(p.SKU, "SKU-"))
-		brand := fmt.Sprintf("Brand %d", (n-1)%40)
+		n := number(p.SKU)
+		brand := fmt.Sprintf("Brand %d", n%40)
 		if n == 1 {
 			brand = "Kept"
 		}
-		if p.Name != fmt.Sprintf("Register product number %d, 12 oz", n) || p.Brand != brand || p.Category != fmt.Sprintf("Aisle %d", (n-1)%9) || p.Description != fmt.Sprintf("Product %d.\nSold by the can.", n) {
+		if p.Name != fmt.Sprintf("Register product number %d, 12 oz", n) || p.Brand != brand || p.Category != fmt.Sprintf("Aisle %d", n%9) || p.Description != fmt.Sprintf("Product %d.\nSold by the can.", n) {
 			t.Fatalf("%s is %q, %q, %q, %q", p.SKU, p.Name, p.Brand, p.Category, p.Description)
 		}
 	}
