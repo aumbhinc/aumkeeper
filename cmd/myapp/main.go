@@ -763,7 +763,7 @@ func buildRoutesWithMailer(renderer *render.Renderer, pool *pgxpool.Pool, mailer
 		perBusiness := handlers.NewRateLimiter(handlers.GuideBusinessDailyLimit, 24*time.Hour).WithStore(rateStore, "guide-day-ws")
 		// Signed-in questions are answered from the business's own memory,
 		// products and (owners and admins) recent sales, with sources (#902).
-		grounder := &handlers.GuideGrounder{Memory: aummemory.NewStore(pool)}
+		grounder := &handlers.GuideGrounder{Memory: aummemory.NewStore(pool), Settings: repository.NewFinanceRepository(repository.New(pool))}
 		if productService != nil {
 			grounder.Products = productService
 		}

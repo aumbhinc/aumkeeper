@@ -5,18 +5,21 @@ import (
 	"fmt"
 	"log"
 	"math"
+	"regexp"
 	"strconv"
+	"strings"
 	"time"
 
 	"aumkeeper/internal/assistant"
 	aummemory "aumkeeper/internal/aum/memory"
+	"aumkeeper/internal/currency"
 	"aumkeeper/internal/domain"
-	moneyfmt "aumkeeper/internal/money"
 )
 
 // GuideGrounder reads the records Ask Aum may use for one signed-in
 // question (#902): the business memory the person may see, products with
-// price and stock, and for owners and admins the last seven days of sales.
+// price and stock, for owners and admins the last seven days of sales, and for
+// those who may change them the Business settings when the question is about them.
 // Every query is scoped to the session's workspace (and, for memory, the
 // person); nothing comes from the request body. A source that fails is
 // left out, so the answer is never blocked by it.
@@ -25,15 +28,20 @@ type GuideGrounder struct {
 	Products interface {
 		ListProducts(ctx context.Context, workspaceID int) ([]domain.Product, error)
 	}
-	Profits assistant.ProfitReader
-	Now     func() time.Time
+	Profits  assistant.ProfitReader
+	Settings interface {
+		Get(ctx context.Context, workspaceID int) (domain.FinanceSettings, error)
+		TaxCategories(ctx context.Context, workspaceID int) ([]domain.TaxCategory, error)
+	}
+	Now func() time.Time
 }
 
 // Limits on what one question carries, so the prompt stays small.
 const (
-	groundMemories = 15
-	groundProducts = 40
-	groundSalesDay = 7
+	groundMemories   = 15
+	groundCategories = 10
+	groundProducts   = 40
+	groundSalesDay   = 7
 )
 
 func (g *GuideGrounder) now() time.Time {
@@ -43,13 +51,79 @@ func (g *GuideGrounder) now() time.Time {
 	return time.Now()
 }
 
-// Facts returns the records for acct's workspace, each with its source.
-func (g *GuideGrounder) Facts(ctx context.Context, acct domain.Account) []assistant.ContextFact {
+// aboutSettings matches questions the Business settings can help answer. The
+// rest go without them, to keep the prompt small.
+var aboutSettings = regexp.MustCompile(`(?i)\b(tax\w*|vat|gst|pan|exempt\w*|inclusive|registered|registration|accountants?|fiscal|financial year|year[- ]end|settings?|cost(ing)? method|moving average)\b`)
+
+// settingsFacts puts the financial settings in words (#1539): what is saved,
+// what a sale then costs, and the same findings the page shows, from the same
+// code, so Aum can't say something else. It only reads.
+func settingsFacts(s domain.FinanceSettings, categories []domain.TaxCategory, money currency.Currency) []assistant.ContextFact {
+	const source = "Business settings"
+	tax := s.Tax()
+	inline, rate := tax.Inline(), "none is charged"
+	if s.Rate > 0 {
+		how := "added on top of prices"
+		if s.Inclusive {
+			how = "already inside prices"
+		}
+		rate = domain.FormatRate(s.Rate) + "%, " + how
+	}
+	registered := map[string]string{domain.Registered: "yes", domain.NotRegistered: "no"}[s.Registration]
+	if registered == "" {
+		registered = "not stated"
+	}
+	text := fmt.Sprintf("%s: %s. Registered for it: %s. The financial year starts on %s.",
+		tax.Label(), rate, registered, s.YearStart())
+	if s.ConfirmedAt != nil {
+		text += " Last confirmed on " + s.ConfirmedAt.Format(time.DateOnly) + "."
+	}
+	facts := []assistant.ContextFact{{Source: source, Text: text},
+		{Source: source, Text: "Stock is costed at its moving average. It is the only method AumKeeper has, so there is nothing to choose."},
+		{Source: source, Text: fmt.Sprintf("%s on supplier bills: %s.", tax.Label(), strings.ToLower(settingWords(domain.FieldPurchaseTax, s.PurchaseTax)))}}
+	before := len(facts)
+	for _, c := range categories {
+		if c.Active && len(facts) < before+groundCategories {
+			facts = append(facts, assistant.ContextFact{Source: "Tax category: " + c.Name, Text: c.Tax().Treatment() + ", " + countOf(c.Products, "product")})
+		}
+	}
+	if len(facts) == before {
+		facts = append(facts, assistant.ContextFact{Source: source, Text: "Every product is taxed the same. Products with a reduced rate or none are set up on /settings/business/tax-categories."})
+	}
+	what := map[string]string{"discount": " with 10% off", "no_tax": " on a sale marked as having no " + inline}
+	for _, e := range domain.SaleExamples(s.SaleTax) {
+		facts = append(facts, assistant.ContextFact{Source: source + ", worked example", Text: fmt.Sprintf(
+			"An item priced %s%s: the customer pays %s, of which %s is %s, and the business keeps %s", money.Cents(domain.ExampleCents), what[e.Kind],
+			money.Cents(e.Totals.Total), money.Cents(e.Totals.Tax), inline, money.Cents(e.Totals.Total-e.Totals.Tax))})
+	}
+	for _, f := range s.Findings() {
+		label := map[domain.Severity]string{domain.SeverityWarn: ", to check", domain.SeverityAccountant: ", ask an accountant"}[f.Severity]
+		facts = append(facts, assistant.ContextFact{Source: source + label, Text: f.Text})
+	}
+	return facts
+}
+
+// Facts returns the records for acct's workspace that may help with question,
+// each with its source.
+func (g *GuideGrounder) Facts(ctx context.Context, acct domain.Account, question string) []assistant.ContextFact {
 	if g == nil || acct.Workspace == nil || acct.Workspace.ID == 0 || acct.IsStore() {
 		return nil
 	}
 	ws, now := acct.Workspace.ID, g.now()
+	money := currency.For(acct.Workspace.Currency)
 	var facts []assistant.ContextFact
+	if g.Settings != nil && acct.CanChangeFinance() && aboutSettings.MatchString(question) {
+		if s, err := g.Settings.Get(ctx, ws); err != nil {
+			log.Printf("⚠️ guide grounding: business settings (workspace %d): %v", ws, err)
+		} else {
+			categories, err := g.Settings.TaxCategories(ctx, ws)
+			if err != nil { // say nothing about the settings rather than half
+				log.Printf("⚠️ guide grounding: tax categories (workspace %d): %v", ws, err)
+			} else {
+				facts = append(facts, settingsFacts(s, categories, money)...)
+			}
+		}
+	}
 	if g.Memory != nil && acct.User.ID != 0 {
 		ms, err := g.Memory.Retrieve(ctx, aummemory.Actor{WorkspaceID: ws, UserID: acct.User.ID}, groundMemories, now)
 		if err != nil {
@@ -82,7 +156,7 @@ func (g *GuideGrounder) Facts(ctx context.Context, acct domain.Account) []assist
 				break
 			}
 			n++
-			text := fmt.Sprintf("Price %s; %d in stock", moneyfmt.Cents(int64(math.Round(p.Price*100))), p.StockQuantity)
+			text := fmt.Sprintf("Price %s; %d in stock", money.Cents(int64(math.Round(p.Price*100))), p.StockQuantity)
 			if p.OnReorderList() {
 				text += "; on the reorder list"
 			}
@@ -103,7 +177,7 @@ func (g *GuideGrounder) Facts(ctx context.Context, acct domain.Account) []assist
 		} else {
 			span := first.Format(time.DateOnly) + " to " + last.Format(time.DateOnly)
 			facts = append(facts, assistant.ContextFact{Source: "Sales report, " + span,
-				Text: fmt.Sprintf("Net sales %s from %d completed orders", moneyfmt.Cents(snap.RevenueCents), snap.TotalOrders)})
+				Text: fmt.Sprintf("Net sales %s from %d completed orders", money.Cents(snap.RevenueCents), snap.TotalOrders)})
 		}
 	}
 	return facts

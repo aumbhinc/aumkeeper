@@ -130,7 +130,7 @@ func (h *AumSessionsHandler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 // form after a job could not be started.
 func (h *AumSessionsHandler) page(w http.ResponseWriter, r *http.Request, acct domain.Account, status int, job, jobErr string) {
 	w.Header().Set("Cache-Control", "private, no-store")
-	actor := aum.Actor{WorkspaceID: acct.Workspace.ID, UserID: acct.User.ID, Role: acct.Role}
+	actor := aum.Actor{WorkspaceID: acct.Workspace.ID, UserID: acct.User.ID, Role: acct.Role, Business: businessOf(acct)}
 	data := &render.RenderData{Title: "Aum sessions", Description: "Your Aum sessions and how each is going",
 		Page: "aum_sessions", Account: accountBar(acct)}
 	v := &data.AumSessions
@@ -317,7 +317,7 @@ func (h *AumSessionsHandler) ServeAction(w http.ResponseWriter, r *http.Request)
 		http.Error(w, "Your account cannot do that here.", http.StatusForbidden)
 		return
 	}
-	actor := aum.Actor{WorkspaceID: acct.Workspace.ID, UserID: acct.User.ID, Role: acct.Role}
+	actor := aum.Actor{WorkspaceID: acct.Workspace.ID, UserID: acct.User.ID, Role: acct.Role, Business: businessOf(acct)}
 	id, err := strconv.ParseInt(r.PathValue("id"), 10, 64)
 	if err != nil || id <= 0 {
 		http.NotFound(w, r)
@@ -367,7 +367,7 @@ func (h *AumSessionsHandler) ServeStart(w http.ResponseWriter, r *http.Request) 
 	}
 	r.Body = http.MaxBytesReader(w, r.Body, 16<<10)
 	job, key := r.PostFormValue("job"), r.PostFormValue("key")
-	actor := aum.Actor{WorkspaceID: acct.Workspace.ID, UserID: acct.User.ID, Role: acct.Role}
+	actor := aum.Actor{WorkspaceID: acct.Workspace.ID, UserID: acct.User.ID, Role: acct.Role, Business: businessOf(acct)}
 	obj, err := h.Start(r.Context(), actor, key, job)
 	var pe *aum.PlanError
 	switch {

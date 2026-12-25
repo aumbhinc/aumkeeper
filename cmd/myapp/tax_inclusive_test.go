@@ -94,7 +94,7 @@ func TestPricesThatIncludeVAT(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if pv.Subtotal != 22600 || pv.Tax != 2600 || pv.Total != 22600 || !pv.TaxIncluded {
+	if pv.Subtotal != 22600 || pv.Tax != 2600 || pv.Total != 22600 || !pv.TaxIncluded || pv.TaxName != "VAT" {
 		t.Errorf("draft preview: %+v", pv)
 	}
 	done, err := drafts.Confirm(ctx, ws, pv.ID, services.Approval{Version: pv.Version, Quote: pv.Quote, By: acct.User})

@@ -49,7 +49,7 @@ func (c *ClaudePlanner) DraftPlan(ctx context.Context, req PlanRequest) (json.Ra
 		MaxTokens: 4096,
 		Betas:     []anthropic.AnthropicBeta{anthropic.AnthropicBetaServerSideFallback2026_07_01},
 		Fallbacks: anthropic.BetaFallbacksParamOfDefault(),
-		System:    []anthropic.BetaTextBlockParam{{Text: plannerSystemPrompt}},
+		System:    []anthropic.BetaTextBlockParam{{Text: plannerSystemPrompt + "\n\n" + req.Business.Prompt()}},
 		OutputConfig: anthropic.BetaOutputConfigParam{
 			Effort: anthropic.BetaOutputConfigEffortLow,
 			Format: anthropic.BetaJSONOutputFormatParam{Schema: PlanSchema()},

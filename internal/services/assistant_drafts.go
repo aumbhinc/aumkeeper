@@ -11,6 +11,7 @@ import (
 	"strings"
 
 	"aumkeeper/internal/assistant"
+	"aumkeeper/internal/currency"
 	"aumkeeper/internal/domain"
 	"aumkeeper/internal/repository"
 )
@@ -50,11 +51,14 @@ type SalePreview struct {
 	Lines    []PreviewLine `json:"lines"`
 	Customer string        `json:"customer,omitempty"`
 	Payment  string        `json:"payment"`
+	Currency string        `json:"currency"` // of every amount here
 	Subtotal int64         `json:"subtotal"` // cents
 	Tax      int64         `json:"tax"`
 	Total    int64         `json:"total"`
 	// TaxIncluded means Tax is inside Subtotal and Total, not added (#1339).
 	TaxIncluded bool `json:"tax_included,omitempty"`
+	// TaxName is what the business calls it: "Sales tax" or "VAT".
+	TaxName string `json:"tax_name"`
 	// Missing lists what must be fixed before confirming.
 	Missing    []string `json:"missing,omitempty"`
 	CanConfirm bool     `json:"can_confirm"`
@@ -356,7 +360,7 @@ func (s *SaleDrafts) Confirm(ctx context.Context, ws, id int, a Approval) (SaleP
 		refuse = &DraftError{Message: strings.Join(pv.Missing, " ")}
 	case a.Quote != pv.Quote:
 		refuse = &DraftError{Stale: true, Message: fmt.Sprintf(
-			"Prices changed since you checked. The total is now $%.2f. Check the sale again, then confirm.", domain.Dollars(pv.Total))}
+			"Prices changed since you checked. The total is now %s. Check the sale again, then confirm.", currency.For(pv.Currency).Cents(pv.Total))}
 	}
 	if refuse != nil {
 		if row.Status == repository.DraftPosting {
@@ -560,7 +564,7 @@ func (s *SaleDrafts) preview(ctx context.Context, row repository.AssistantDraft)
 		return SalePreview{}, err
 	}
 	pv := SalePreview{ID: row.ID, Version: row.Version, Status: row.Status, Customer: d.Customer, Payment: d.Payment,
-		OrderID: row.OrderID, Payments: paymentMethodKeys()}
+		Currency: currency.For(row.Currency).Code, TaxName: currency.TaxFor(row.Country, row.TaxName, "").Label(), OrderID: row.OrderID, Payments: paymentMethodKeys()}
 	if row.OrderID != 0 {
 		pv.OrderHref = fmt.Sprintf("/orders?id=%d", row.OrderID)
 	}

@@ -27,6 +27,8 @@
       const draft = await response.json();
       if (controller.signal.aborted || file !== photo.files[0]) return;
       const filled = [];
+      // A price tag in another currency comes back as a question (#1342).
+      const ask = draft.question ? ' ' + draft.question : '';
       for (const id of ['name','brand','category','description','unit','barcode','sku','price']) {
         const field = document.getElementById(id);
         if (!draft[id] || (field.value.trim() && !(field === unit && defaultUnit))) continue;
@@ -35,9 +37,9 @@
         field.dispatchEvent(new Event('change', {bubbles:true}));
         filled.push(id === 'sku' ? 'SKU' : id);
       }
-      status.textContent = filled.length
+      status.textContent = (filled.length
         ? 'Review before saving: ' + filled.join(', ') + '. Existing entries were kept.'
-        : 'No new details found. Try a clearer photo or fill in the fields manually.';
+        : 'No new details found. Try a clearer photo or fill in the fields manually.') + ask;
     } catch {
       if (!controller.signal.aborted) status.textContent = 'Could not read this photo. Try again or enter details manually.';
     } finally {

@@ -27,6 +27,7 @@
     <form method="post" action="/start/review" class="commerce-card commerce-stack">
         <input type="hidden" name="id" value="{{ .ProductID }}">
         <input type="hidden" name="version" value="{{ .Version }}">
+        {{ with .Shown }}<input type="hidden" name="shown" value="{{ . }}">{{ end }}
         {{ if .PhotoVersion }}<img class="go-photo" src="/products/{{ .ProductID }}/image?v={{ .PhotoVersion }}" alt="Your product photo">{{ end }}
         <label class="commerce-field">
             <span>Product name</span>
@@ -43,9 +44,10 @@
             <input name="category" maxlength="100" value="{{ .Category }}"{{ with index .Errors "category" }} aria-invalid="true"{{ end }}>
             {{ with index .Errors "category" }}<span class="commerce-error">{{ . }}</span>{{ end }}
         </label>
+        {{ with .PriceQuestion }}<p class="commerce-notice" id="priceQuestion" role="status">{{ . }}</p>{{ end }}
         <label class="commerce-field">
             <span>Price <span class="commerce-optional">(optional)</span></span>
-            <input name="price" inputmode="decimal" maxlength="12" placeholder="Price on request" value="{{ .Price }}"{{ with index .Errors "price" }} aria-invalid="true"{{ end }}>
+            <input name="price" inputmode="decimal" maxlength="12" placeholder="Price on request" value="{{ .Price }}"{{ if .PriceQuestion }} aria-describedby="priceQuestion"{{ end }}{{ with index .Errors "price" }} aria-invalid="true"{{ end }}>
             {{ with index .Errors "price" }}<span class="commerce-error">{{ . }}</span>{{ end }}
         </label>
         <p class="commerce-muted">Customers can see this item and ask you about it. Online buying turns on later, once you add pickup details and stock.</p>
