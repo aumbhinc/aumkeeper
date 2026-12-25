@@ -570,7 +570,7 @@ html:has(.kitchen-bar) { scroll-padding-bottom: calc(84px + env(safe-area-inset-
 .shop-tiles-all input { position: absolute; inset: 0; width: 100%; height: 100%; margin: 0; opacity: 0; cursor: pointer; }
 .shop-tiles-all:focus-within { outline: 2px solid var(--commerce-focus); outline-offset: 3px; }
 @media (max-width: 767.98px) {
-    .shop-tiles li:nth-child(n+7):not(:has([aria-current])) { display: none; }
+    .shop-tiles:has(.shop-tiles-all) li:nth-child(n+7):not(:has([aria-current])) { display: none; }
     .shop-tiles:has(.shop-tiles-all input:checked) li:nth-child(n+7) { display: block; }
     .shop-tiles:has(.shop-tiles-all input:checked) .shop-tiles-all { display: none; }
 }
@@ -597,6 +597,16 @@ html:has(.kitchen-bar) { scroll-padding-bottom: calc(84px + env(safe-area-inset-
     font-size: 1rem; line-height: 1.3;
 }
 .shop-shelf .shop-product-link { display: inline; min-height: 0; color: var(--commerce-text); }
+/* The whole card opens the product, so the name need not be a 44px
+   target: the link is stretched over the card, under its controls. */
+.shop-shelf .shop-product-link::after { content: ""; position: absolute; inset: 0; border-radius: var(--commerce-radius); }
+.shop-shelf .commerce-product .commerce-quantity, .shop-shelf .commerce-product .commerce-button { position: relative; z-index: 1; }
+/* The bar that sends the picks to the cart stays above every card's
+   controls: it slides over them as the page scrolls, and must get the tap. */
+.shop-shelf .commerce-cartbar { z-index: 2; }
+.shop-shelf .commerce-product:has(.shop-product-link:hover) h3 { text-decoration: underline; }
+.shop-shelf .shop-product-link:focus-visible { outline: none; }
+.shop-shelf .shop-product-link:focus-visible::after { outline: 2px solid var(--commerce-focus); outline-offset: -2px; }
 .shop-shelf .commerce-product .commerce-description {
     display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; overflow: hidden; white-space: normal;
 }

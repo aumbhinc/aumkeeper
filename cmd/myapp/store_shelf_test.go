@@ -121,10 +121,6 @@ func TestStoreShelf(t *testing.T) {
 			t.Errorf("%s: status %d, want 400", bad, code)
 		}
 	}
-	// An old "More products" link still opens the store.
-	if old := page("?after=121"); articles(old) != 36 || boxes(old) != 8 {
-		t.Error("an old ?after= link must open page one")
-	}
 
 	// A category: its own count, what can be ordered first, the category
 	// kept on the next page.
@@ -155,6 +151,58 @@ func TestStoreShelf(t *testing.T) {
 	if !strings.Contains(first, `>All 9 categories</span>`) {
 		t.Error("the button that opens every category is missing")
 	}
+	// An old link's page one is page one, word for word.
+	if page("?after=121") != first {
+		t.Error("an old ?after= link shows a different page one")
+	}
+
+	// Another business's store, a product taken offline and one no longer
+	// sold never reach this store's pages, tiles or counts (the totals
+	// above already could not include them).
+	rival := newAccount(t, ctx, pool, "owner@rival-shop.example")
+	exec(`INSERT INTO storefronts (workspace_id, slug, display_name, enabled, pickup_address) VALUES ($1, 'rival-shop', 'Rival Shop', true, '9 Other St')`, rival.Workspace.ID)
+	exec(`INSERT INTO products (workspace_id, sku, name, price, stock_quantity, status, online_published, online_price, category)
+		SELECT $1, 'RIV-' || g, 'Rival item ' || lpad(g::text, 2, '0'), 3, 0, 'active', TRUE, 3, 'Soda' FROM generate_series(1, 40) g`, rival.Workspace.ID)
+	exec(`INSERT INTO products (workspace_id, sku, name, price, stock_quantity, status, online_published, online_pickup, online_price, category)
+		SELECT p.workspace_id, v.sku, v.name, 2, 9, v.status, v.published, TRUE, 2, 'Soda'
+		FROM products p, (VALUES ('HID-1', 'Hidden offline item', 'active', FALSE), ('HID-2', 'Hidden retired item', 'inactive', TRUE)) v(sku, name, status, published)
+		WHERE p.name = 'Cold brew coffee'`)
+	for _, q := range []string{"", "?category=Soda", "?q=rival", "?q=hidden", "?show=ready", "?category=Soda&show=ready", "?page=56"} {
+		if body := page(q); strings.Contains(body, "Rival item") || strings.Contains(body, "Hidden ") {
+			t.Errorf("%q shows another store's product, or one that is not online", q)
+		}
+	}
+	if again := page(""); !strings.Contains(again, `>1–36 of 2003<`) || !strings.Contains(again, `<span class="shop-tile-name">Soda</span><span class="shop-tile-count">333</span>`) {
+		t.Error("the counts took in another store's products, or ones that are not online")
+	}
+
+	// The rival is a catalogue: 40 products to look at, none sold online.
+	// Its first page says so although it is one page of two, and stops
+	// saying so when a product on the other page can be ordered for pickup.
+	shop := func(path string) string {
+		t.Helper()
+		rec := httptest.NewRecorder()
+		app.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "https://app.test"+path, nil))
+		if rec.Code != http.StatusOK {
+			t.Fatalf("%s: status %d", path, rec.Code)
+		}
+		return rec.Body.String()
+	}
+	if cat := shop("/shop/rival-shop"); articles(cat) != 36 || !strings.Contains(cat, "These items aren’t sold online") || strings.Contains(cat, "Imported item") || strings.Contains(cat, "Ready to order") {
+		t.Error("a catalogue of two pages must say its items aren't sold online, and show only its own")
+	}
+	exec(`UPDATE products SET online_pickup = TRUE WHERE sku = 'RIV-40'`)
+	if cat := shop("/shop/rival-shop"); strings.Contains(cat, "These items aren’t sold online") || strings.Contains(cat, "Rival item 40") {
+		t.Error("page one of two must not speak for a product on page two")
+	}
+
+	// A store that takes no orders now offers no "Ready to order".
+	exec(`UPDATE storefronts SET pickup_address = '' WHERE slug = 'corner-shop'`)
+	if closed := page(""); strings.Contains(closed, "Ready to order") || boxes(closed) != 0 {
+		t.Error("a store that takes no orders offers Ready to order, or a quantity box")
+	}
+	exec(`UPDATE storefronts SET pickup_address = '12 Main St' WHERE slug = 'corner-shop'`)
+
 	if none := page("?category=Merchandise&show=ready"); articles(none) != 0 || !strings.Contains(none, "can be ordered online right now") {
 		t.Error("a category with nothing to order must say so and offer everything")
 	}

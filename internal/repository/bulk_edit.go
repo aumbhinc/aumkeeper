@@ -70,6 +70,12 @@ var BulkKinds = []BulkKind{
 		Fields: []BulkField{
 			{BulkField: domain.BulkField{Key: "terms", Label: "Payment terms", Max: 120}, column: "terms"},
 			{BulkField: domain.BulkField{Key: "lead-time", Label: "Days to deliver", Number: true, Max: 365}, column: "lead_time_days", cast: "::int"},
+			{BulkField: domain.BulkField{Key: "kind", Label: "What you buy from them", Options: []domain.BulkOption{
+				{Value: SupplierKindInventory, Label: "Stock for sale"}, {Value: SupplierKindNonInventory, Label: "Running costs"},
+				{Value: SupplierKindBoth, Label: "Both"}}}, column: "kind"},
+			{BulkField: domain.BulkField{Key: "address", Label: "Address", Max: 300}, column: "address"},
+			{BulkField: domain.BulkField{Key: "website", Label: "Website", Max: 200}, column: "website"},
+			{BulkField: domain.BulkField{Key: "account-number", Label: "Your account number with them", Max: 80}, column: "account_number"},
 		},
 	},
 }

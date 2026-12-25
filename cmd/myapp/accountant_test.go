@@ -37,7 +37,7 @@ type books struct {
 	accountant *browser
 	accID      int
 	// Records of the business.
-	order, openOrder, invoice, product, customer, staff, purchase, ledger int
+	order, openOrder, invoice, product, customer, staff, purchase, supplier, ledger int
 }
 
 const accountantEmail = "books@ledger.test"
@@ -104,7 +104,7 @@ func newBooks(t *testing.T, schema string) *books {
 	b.must(err)
 	_, err = repository.RecordSupplierBill(ctx, pool, b.ws, po.ID, repository.POBillInput{Cents: 1800, InvoiceRef: "HL-77", Key: "books-bill-key-000001", On: time.Now()}, b.acct.User)
 	b.must(err)
-	b.purchase = int(po.ID)
+	b.purchase, b.supplier = int(po.ID), int(sup.ID)
 
 	b.app = secureHandler(buildRoutesWithMailer(nprRenderer(t), pool, b.mail), false)
 	b.owner = b.signIn(b.acct.User)
@@ -180,6 +180,7 @@ func TestAccountantRoutes(t *testing.T) {
 		kind, pattern, _ := strings.Cut(line, " ")
 		class[strings.TrimSpace(pattern)] = kind
 	}
+	supplier := b.id(`SELECT id FROM suppliers WHERE workspace_id = $1`, b.ws)
 	// What an accountant may do on the open routes. Everything else on them
 	// is refused.
 	allowed := map[string]bool{
@@ -188,6 +189,8 @@ func TestAccountantRoutes(t *testing.T) {
 		"GET /orders": true, "GET " + fmt.Sprintf("/orders/%d/receipt", b.order): true,
 		"GET /invoices": true, "GET " + fmt.Sprintf("/invoices/%d.pdf", b.invoice): true,
 		"GET /purchasing": true, "GET " + fmt.Sprintf("/purchasing/orders/%d", b.purchase): true,
+		"GET /purchasing/suppliers": true, "GET " + fmt.Sprintf("/purchasing/suppliers/%d", supplier): true,
+		"GET /purchasing/payables": true, "GET /purchasing/payables.csv": true, "GET " + fmt.Sprintf("/purchasing/suppliers/%d/statement", b.supplier): true,
 		"GET /settings/business": true, "GET /settings/business/summary": true, "GET /settings/business/summary.csv": true,
 		"POST /settings/business/preview": true,
 		"GET /account/two-factor":         true, "POST /account/two-factor/setup": true, "POST /account/two-factor/confirm": true,
@@ -206,9 +209,12 @@ func TestAccountantRoutes(t *testing.T) {
 		"/myday/":         {"/myday/clock"},
 		"/addorder/":      {"/addorder/tax", "/addorder/placed"},
 		"/admin/billing/": {"/admin/billing/activate"}, "/admin/feedback/": {"/admin/feedback/1"},
-		"/account/two-factor/":           {"/account/two-factor/setup", "/account/two-factor/confirm", "/account/two-factor/recovery-codes", "/account/two-factor/disable", "/account/two-factor/require"},
-		"GET /purchasing/orders/{id}":    {fmt.Sprintf("/purchasing/orders/%d", b.purchase)},
-		"POST /purchasing/orders/{id}":   {fmt.Sprintf("/purchasing/orders/%d", b.purchase)},
+		"/account/two-factor/":                     {"/account/two-factor/setup", "/account/two-factor/confirm", "/account/two-factor/recovery-codes", "/account/two-factor/disable", "/account/two-factor/require"},
+		"GET /purchasing/suppliers/{id}":           {fmt.Sprintf("/purchasing/suppliers/%d", supplier)},
+		"POST /purchasing/suppliers/{id}":          {fmt.Sprintf("/purchasing/suppliers/%d", supplier)},
+		"GET /purchasing/orders/{id}":              {fmt.Sprintf("/purchasing/orders/%d", b.purchase)},
+		"POST /purchasing/orders/{id}":             {fmt.Sprintf("/purchasing/orders/%d", b.purchase)},
+		"GET /purchasing/suppliers/{id}/statement": {fmt.Sprintf("/purchasing/suppliers/%d/statement", b.supplier)},
 		"/auth/":                         {"/auth/verify"},
 		"/static/":                       {"/static/css/tokens.css"},
 		"GET /assistant/practice/":       {"/assistant/practice/"},
@@ -314,6 +320,7 @@ func (b *books) snapshot() (s string) {
 		(SELECT string_agg(user_id || role || finance_settings, ',' ORDER BY user_id) FROM workspace_members WHERE workspace_id = $1),
 		(SELECT count(*) FROM invitations WHERE workspace_id = $1), (SELECT count(*) FROM storefronts WHERE workspace_id = $1),
 		(SELECT string_agg(id || status, ',' ORDER BY id) FROM purchase_orders WHERE workspace_id = $1),
+		(SELECT count(*) FROM accounting_journals WHERE workspace_id = $1),
 		(SELECT count(*) FROM payroll_runs WHERE workspace_id = $1), (SELECT count(*) FROM cash_drawer_days WHERE workspace_id = $1),
 		(SELECT count(*) FROM business_finance_changes WHERE workspace_id = $1),
 		(SELECT name || sales_tax_rate || prices_include_tax || tax_number || require_two_factor FROM workspaces WHERE id = $1),
@@ -332,7 +339,9 @@ func TestAccountantPages(t *testing.T) {
 		fmt.Sprintf("/orders/%d/receipt", b.order): "Green tea",
 		"/invoices":   "Carl Buyer",
 		"/purchasing": "Hill Leaf",
-		fmt.Sprintf("/purchasing/orders/%d", b.purchase): "HL-77",
+		fmt.Sprintf("/purchasing/orders/%d", b.purchase):              "HL-77",
+		"/purchasing/payables":                                        "What you owe",
+		fmt.Sprintf("/purchasing/suppliers/%d/statement", b.supplier): "Hill Leaf",
 		"/cash-drawer":        "No opening cash is recorded",
 		"/cash-opening":       "Opening cash adjustment",
 		"/settings/business":  "Business settings",
