@@ -34,6 +34,7 @@ func NewScheduleHandler(r *render.Renderer, s *services.ScheduleService, staff *
 var scheduleNotices = map[string]string{
 	"added":     "Shift added. It's a draft until you publish the week.",
 	"updated":   "Shift updated. Publish the week so your team sees the change.",
+	"saved":     "Shift updated. Your team can see it now.",
 	"deleted":   "Shift deleted.",
 	"published": "Schedule published. Your team can see it now.",
 	"nothing":   "Everything this week is already published.",
@@ -273,8 +274,9 @@ func (h *ScheduleHandler) save(w http.ResponseWriter, r *http.Request, start tim
 		acct, _ := AccountFrom(r.Context())
 		_, err = h.Schedule.Add(r.Context(), in, loc, acct.User.ID)
 	} else {
-		msg = "updated"
-		err = h.Schedule.Update(r.Context(), id, in, loc)
+		var published bool
+		published, err = h.Schedule.Update(r.Context(), id, in, loc)
+		msg = map[bool]string{true: "saved", false: "updated"}[published]
 	}
 	var fe services.TaskErrors
 	switch {

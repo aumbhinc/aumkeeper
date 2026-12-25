@@ -738,6 +738,7 @@ func TestEveryBusinessTableIsExportedOrOmitted(t *testing.T) {
 			t.Errorf("exportQueries reads %s, which holds no business data", table)
 		}
 	}
+	checkExportCurrencies(t, ctx, pool)
 	for table, reason := range omitted {
 		if reason == "" {
 			t.Errorf("exportOmitted entry %s has no reason", table)
@@ -746,6 +747,42 @@ func TestEveryBusinessTableIsExportedOrOmitted(t *testing.T) {
 		// table (admin_removal_audit, #1120), and leaves nothing out.
 		if !found[table] {
 			t.Logf("exportOmitted lists %s, which is not in the schema", table)
+		}
+	}
+}
+
+// Every export file that holds amounts says their currency (#1336). Amounts
+// are the numeric and _cents columns, and the JSON records that hold them, so
+// a new one forces the decision: add the file to the export's moneyTables,
+// or the column here if it is not money.
+func checkExportCurrencies(t *testing.T, ctx context.Context, pool *pgxpool.Pool) {
+	t.Helper()
+	notMoney := map[string]bool{
+		"orders.tax_rate": true, "workspaces.sales_tax_rate": true,
+		"payroll_lines.regular_hours": true, "payroll_lines.overtime_hours": true,
+		"task_reviews.overall": true, "improvement_plans.baseline_rating": true,
+	}
+	amountJSON := map[string]bool{"payload": true, "close_record": true, "balances": true}
+	rows, err := pool.Query(ctx, `SELECT table_name || '.' || column_name FROM information_schema.columns
+		WHERE table_schema = current_schema() AND data_type = 'numeric'`)
+	if err != nil {
+		t.Fatal(err)
+	}
+	numeric, err := pgx.CollectRows(rows, pgx.RowTo[string])
+	if err != nil {
+		t.Fatal(err)
+	}
+	isNumeric := map[string]bool{}
+	for _, c := range numeric {
+		isNumeric[c] = true
+	}
+	for _, f := range repository.ExportFiles() {
+		for _, c := range f.Columns {
+			key := f.Table + "." + c
+			money := isNumeric[key] || strings.HasSuffix(c, "_cents") || c == "cents" || amountJSON[c]
+			if money && !notMoney[key] && !export.HasCurrencyColumn(f.Name) {
+				t.Errorf("%s.csv holds amounts (%s) but has no currency column", f.Name, c)
+			}
 		}
 	}
 }

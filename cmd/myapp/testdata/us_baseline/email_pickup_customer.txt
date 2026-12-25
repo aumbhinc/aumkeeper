@@ -11,6 +11,7 @@ Sales tax: $103.50
 Total due: $1358.00
 
 Pay when your order is ready. The store will let you know.
+If the store has not accepted it by <day>, <date> at <time> CST, it is cancelled and you pay nothing.
 
 Pickup address: 12 Main St, Austin, TX 78701
 

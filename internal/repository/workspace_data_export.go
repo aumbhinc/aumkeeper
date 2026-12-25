@@ -95,12 +95,14 @@ var exportOmitted = map[string]string{
 	// Photos and files.
 	"customer_photos":               "photos",
 	"product_images":                "photos",
+	"routine_photos":                "photos",
 	"staff_photos":                  "photos",
 	"storefront_brand_images":       "pictures",
 	"storefront_studio_hero_images": "pictures",
 
 	// AumKeeper's own bookkeeping and each person's own settings.
 	"admin_removal_audit":      "log of AumKeeper staff's removal reviews (#1120)",
+	"routine_reports":          "a marker that stops one report from being sent twice",
 	"cash_drawer_ledger_days":  "a marker of which drawer days are already in the journals",
 	"digest_prefs":             "each person's own email choices",
 	"digest_sends":             "log of AumKeeper's summary emails",
@@ -113,6 +115,23 @@ var exportOmitted = map[string]string{
 	"storefront_slug_claims":   "reservation of web addresses; the current one is in online_store",
 	"trial_emails":             "log of AumKeeper's trial emails",
 	"workspace_deletions":      "AumKeeper's record that a business was deleted",
+}
+
+// ExportFile is one file of the export: the table it covers and the columns
+// someone with every permission gets.
+type ExportFile struct {
+	Name, Table string
+	Columns     []string
+}
+
+// ExportFiles lists the export's files, for the currency guard test.
+func ExportFiles() []ExportFile {
+	out := make([]ExportFile, len(exportQueries))
+	for i, q := range exportQueries {
+		_, header, _ := q.statement(export.Access{Payroll: true, Owner: true})
+		out[i] = ExportFile{Name: q.name, Table: strings.Fields(q.from)[1], Columns: header}
+	}
+	return out
 }
 
 // ExportCoverage returns the tables the export reads and the ones it leaves
@@ -140,9 +159,9 @@ var exportQueries = []exportQuery{
 	{"bulk_edit_changes", []string{"bulk_edit_id", "record_id", "before_value", "after_value", "state"},
 		"FROM bulk_edit_changes WHERE workspace_id = $1", "bulk_edit_id, record_id", anyone, nil},
 	// What each product import did. The uploaded file itself isn't kept.
-	{"product_imports", []string{"id", "file_name", "status", "total_rows", "created", "skipped", "failed", "removed", "user_email", "created_at", "started_at", "finished_at"},
+	{"product_imports", []string{"id", "file_name", "status", "total_rows", "created", "updated", "skipped", "failed", "removed", "restored", "user_email", "created_at", "started_at", "finished_at"},
 		"FROM product_imports WHERE workspace_id = $1", "id", anyone, nil},
-	{"product_import_rows", []string{"import_id", "line", "name", "sku", "outcome", "reason", "product_id"},
+	{"product_import_rows", []string{"import_id", "line", "name", "sku", "outcome", "reason", "product_id", "change"},
 		"FROM product_import_rows WHERE workspace_id = $1", "import_id, position", anyone, nil},
 	{"orders", []string{"id", "number", "customer_id", "order_date", "status", "subtotal", "discount", "tax_rate", "tax", "total", "notes", "channel", "service", "created_at"},
 		"FROM orders WHERE workspace_id = $1", "id", anyone, nil},
@@ -162,6 +181,8 @@ var exportQueries = []exportQuery{
 		"FROM invoices WHERE workspace_id = $1", "id", anyone, nil},
 	{"invoice_payments", []string{"id", "invoice_id", "paid_on", "amount", "method", "reference", "note", "recorded_by_email", "created_at"},
 		"FROM invoice_payments WHERE workspace_id = $1", "id", anyone, nil},
+	{"returned_payments", []string{"id", "invoice_id", "payment_id", "method", "cents", "paid_on", "returned_on", "created_at"},
+		"FROM invoice_payment_returns WHERE workspace_id = $1", "id", anyone, nil},
 	// Quote requests from the online store. The form token stays out.
 	{"quote_requests", []string{"id", "product_id", "product_name", "name", "email", "phone", "message", "status", "created_at", "updated_at"},
 		"FROM service_inquiries WHERE workspace_id = $1", "id", anyone, nil},
@@ -183,6 +204,12 @@ var exportQueries = []exportQuery{
 		"FROM task_issues i JOIN tasks t ON t.id = i.task_id WHERE t.workspace_id = $1", "i.task_id, i.id", anyone, nil},
 	{"task_comments", []string{"c.id", "c.task_id", "c.author", "c.body", "c.created_at"},
 		"FROM task_comments c JOIN tasks t ON t.id = c.task_id WHERE t.workspace_id = $1", "c.task_id, c.id", anyone, nil},
+	{"routines", []string{"id", "title", "category", "department", "role", "staff_id", "location", "priority", "cadence", "due_minutes", "steps", "proof", "approval", "basis", "source", "status", "approved_at", "created_at"},
+		"FROM routines WHERE workspace_id = $1", "id", anyone, nil},
+	{"routine_rounds", []string{"id", "routine_id", "occurs_at", "due_at", "title", "location", "priority", "report", "status", "readings", "out_of_range", "note", "done_by_staff", "done_by_name", "done_at", "checked_by_name", "checked_at", "check_note", "task_id"},
+		"FROM routine_rounds WHERE workspace_id = $1", "id", anyone, nil},
+	{"routine_settings", []string{"shift_starts", "kitchen_from", "kitchen_to", "cook_until", "jurisdictions", "features", "package"},
+		"FROM routine_settings WHERE workspace_id = $1", "workspace_id", anyone, nil},
 	{"customer_documents", []string{"d.id", "d.customer_id", "d.kind", "d.title", "d.number", "d.issuing_state", "d.expires_on", "d.file_name", "d.source", "d.verified_at", "d.created_at"},
 		"FROM customer_documents d WHERE d.workspace_id = $1", "d.customer_id, d.id", anyone, nil},
 	{"checklists", []string{"id", "name", "position", "archived", "created_at"},
@@ -209,7 +236,7 @@ var exportQueries = []exportQuery{
 		"FROM task_reviews WHERE workspace_id = $1", "id", anyone, nil},
 
 	// The business itself and who is on its team.
-	{"business", []string{"name", "industry", "team_size", "state", "sales_tax_rate", "invoice_reminders", "require_two_factor", "time_zone", "created_at"},
+	{"business", []string{"name", "industry", "team_size", "state", "sales_tax_rate", "invoice_reminders", "require_two_factor", "time_zone", "created_at", "country", "currency"},
 		"FROM workspaces WHERE id = $1", "name", anyone, nil},
 	{"team_members", []string{"u.email", "u.full_name", "m.role", "m.created_at"},
 		"FROM workspace_members m JOIN users u ON u.id = m.user_id WHERE m.workspace_id = $1", "u.email", anyone, nil},
@@ -219,6 +246,19 @@ var exportQueries = []exportQuery{
 		"FROM subscriptions WHERE workspace_id = $1", "created_at", anyone, nil},
 	{"plan_orders", []string{"id", "plan", "locations", "billing_interval", "unit_price_cents", "start_fee_cents", "months_paid", "weeks_paid", "launch_offer", "status", "contact_name", "contact_phone", "notes", "created_by_email", "created_at", "activated_at"},
 		"FROM plan_orders WHERE workspace_id = $1", "plan_orders.id", anyone, nil},
+	// The form key stays out.
+	{"plan_payments", []string{"id", "order_id", "kind", "amount_cents", "method", "reference", "recorded_at"},
+		"FROM plan_payments WHERE workspace_id = $1", "plan_payments.id", anyone, nil},
+
+	// Work given to Aum Influencers (#1212, #1213). The one-time form key
+	// and the access grant's number stay out.
+	{"influencer_assignments", []string{"id", "invited_email", "title", "scope", "deliverables", "tools", "ends_on", "status", "terms_version", "created_at", "accepted_at", "declined_at", "ended_at",
+		// The business is not told that someone withdrew their registration;
+		// the page says the influencer ended it.
+		"CASE ended_by WHEN 'withdrawal' THEN 'influencer' ELSE ended_by END AS ended_by"},
+		"FROM influencer_assignments WHERE workspace_id = $1", "influencer_assignments.id", anyone, nil},
+	{"influencer_contributions", []string{"assignment_id", "seq", "kind", "deliverable", "note", "rating", "side", "recorded_at", "prev_hash", "hash"},
+		"FROM influencer_contributions WHERE workspace_id = $1", "influencer_contributions.assignment_id, influencer_contributions.seq", anyone, nil},
 
 	// Catalog, stock and purchasing.
 	{"product_families", []string{"id", "name"},
@@ -261,6 +301,8 @@ var exportQueries = []exportQuery{
 		"FROM pickup_workflows p JOIN orders o ON o.id = p.order_id WHERE o.workspace_id = $1", "p.order_id", anyone, nil},
 	{"pickup_times_chosen", []string{"order_id", "slot_start", "slot_end"},
 		"FROM pickup_order_slots WHERE workspace_id = $1", "order_id", anyone, nil},
+	{"pickup_order_rules", []string{"order_id", "accept_hours", "hold_booked", "collect_days", "policy_note"},
+		"FROM pickup_order_rules WHERE workspace_id = $1", "order_id", anyone, nil},
 	{"pickup_steps", []string{"id", "order_id", "action", "from_stage", "to_stage", "reason", "estimate_at", "unpaid_cents", "actor_label", "recorded_at"},
 		"FROM pickup_events WHERE workspace_id = $1", "pickup_events.id", anyone, nil},
 	// A message is about an order or, for a quote alert, a quote request
@@ -277,6 +319,8 @@ var exportQueries = []exportQuery{
 		"FROM storefront_pickup_closures WHERE workspace_id = $1", "day", anyone, nil},
 	{"online_store_pickup_slots", []string{"slot_minutes", "capacity"},
 		"FROM storefront_pickup_slots WHERE workspace_id = $1", "slot_minutes", anyone, nil},
+	{"online_store_pickup_rules", []string{"accept_hours", "hold_booked", "collect_days", "policy_note"},
+		"FROM storefront_pickup_rules WHERE workspace_id = $1", "accept_hours", anyone, nil},
 	{"online_store_design_draft", []string{"theme", "updated_at"},
 		"FROM storefront_studio_drafts WHERE workspace_id = $1", "updated_at", anyone, nil},
 	{"online_store_design_versions", []string{"version", "theme", "source", "restored_from", "published_at"},

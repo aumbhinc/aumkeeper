@@ -28,6 +28,25 @@ const ExportTimeLimit = 5 * time.Minute
 // memory use doesn't grow with the business. After an error the sink has
 // only part of the records.
 func ExportWorkspace(ctx context.Context, r *Repositories, workspaceID int, access export.Access, sink export.Sink) error {
+	return exportFiles(ctx, r, workspaceID, "", access, sink)
+}
+
+// ExportWorkspaceList is ExportWorkspace for the one file called name. It
+// returns ErrNotFound, with nothing sent, when there is no such file or
+// access doesn't allow it.
+func ExportWorkspaceList(ctx context.Context, r *Repositories, workspaceID int, name string, access export.Access, sink export.Sink) error {
+	for _, q := range exportQueries {
+		if q.name == name {
+			if _, _, ok := q.statement(access); ok {
+				return exportFiles(ctx, r, workspaceID, name, access, sink)
+			}
+		}
+	}
+	return ErrNotFound
+}
+
+// exportFiles sends every file, or only the one called only.
+func exportFiles(ctx context.Context, r *Repositories, workspaceID int, only string, access export.Access, sink export.Sink) error {
 	ctx, cancel := context.WithTimeout(ctx, ExportTimeLimit)
 	defer cancel()
 	// Read parent and child records from the same snapshot while staff keep working.
@@ -57,7 +76,7 @@ func ExportWorkspace(ctx context.Context, r *Repositories, workspaceID int, acce
 
 	for _, q := range exportQueries {
 		sql, header, ok := q.statement(access)
-		if !ok {
+		if !ok || only != "" && q.name != only {
 			continue
 		}
 		if err := sink.File(q.name, header); err != nil {
@@ -137,7 +156,17 @@ func DeleteWorkspace(ctx context.Context, r *Repositories, workspaceID int, dele
 	if status == "active" || status == "past_due" {
 		return ErrPlanActive
 	}
+	if err := deleteWorkspaceTx(ctx, tx, workspaceID, deletedBy); err != nil {
+		return err
+	}
+	return tx.Commit(ctx)
+}
 
+// deleteWorkspaceTx removes a business inside tx, which must already hold
+// the business row's lock and have done its own checks. It is shared by the
+// owner's delete and the platform-admin removal (#1116) so both remove
+// exactly the same things.
+func deleteWorkspaceTx(ctx context.Context, tx pgx.Tx, workspaceID int, deletedBy string) error {
 	// Posted journals are immutable except while their own business is
 	// being deleted (migration 000042). SET LOCAL ends with the transaction.
 	if _, err := tx.Exec(ctx, `SELECT set_config('aumkeeper.delete_workspace', $1, true)`, strconv.Itoa(workspaceID)); err != nil {
@@ -171,7 +200,7 @@ func DeleteWorkspace(ctx context.Context, r *Repositories, workspaceID int, dele
 		workspaceID, deletedBy); err != nil {
 		return fmt.Errorf("delete workspace: %w", err)
 	}
-	return tx.Commit(ctx)
+	return nil
 }
 
 // WorkspaceDataStore exports and deletes whole businesses.
@@ -181,6 +210,39 @@ func NewWorkspaceDataStore(r *Repositories) *WorkspaceDataStore { return &Worksp
 
 func (s *WorkspaceDataStore) Export(ctx context.Context, workspaceID int, access export.Access, sink export.Sink) error {
 	return ExportWorkspace(ctx, s.repos, workspaceID, access, sink)
+}
+
+// ExportList sends one of the business's lists (see ExportWorkspaceList).
+func (s *WorkspaceDataStore) ExportList(ctx context.Context, workspaceID int, name string, access export.Access, sink export.Sink) error {
+	return ExportWorkspaceList(ctx, s.repos, workspaceID, name, access, sink)
+}
+
+// ListCounts is how many of each kind of record the business has, by the
+// name its file has in the export. The built-in walk-in customer isn't
+// someone the owner entered, so it isn't counted.
+func (s *WorkspaceDataStore) ListCounts(ctx context.Context, workspaceID int) (map[string]int, error) {
+	rows, err := s.repos.DB.Query(ctx, `
+		SELECT 'products', count(*) FROM products WHERE workspace_id = $1
+		UNION ALL SELECT 'customers', count(*) FROM customers WHERE workspace_id = $1 AND NOT is_walk_in
+		UNION ALL SELECT 'staff', count(*) FROM staff WHERE workspace_id = $1
+		UNION ALL SELECT 'tasks', count(*) FROM tasks WHERE workspace_id = $1
+		UNION ALL SELECT 'orders', count(*) FROM orders WHERE workspace_id = $1
+		UNION ALL SELECT 'shifts', count(*) FROM shifts WHERE workspace_id = $1
+		UNION ALL SELECT 'suppliers', count(*) FROM suppliers WHERE workspace_id = $1
+		UNION ALL SELECT 'income_and_expenses', count(*) FROM ledger_entries WHERE workspace_id = $1`, workspaceID)
+	if err != nil {
+		return nil, fmt.Errorf("count lists: %w", err)
+	}
+	counts := map[string]int{}
+	var name string
+	var n int
+	if _, err := pgx.ForEachRow(rows, []any{&name, &n}, func() error {
+		counts[name] = n
+		return nil
+	}); err != nil {
+		return nil, fmt.Errorf("count lists: %w", err)
+	}
+	return counts, nil
 }
 
 func (s *WorkspaceDataStore) Delete(ctx context.Context, workspaceID int, deletedBy string) error {

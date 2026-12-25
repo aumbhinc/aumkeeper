@@ -43,10 +43,12 @@ Roles: **Owner**, **Admin** and **Member** of business A; **PIN**, a staff membe
 | `/data/export.zip` | 200 | 200 | 403 | → My day | own data only (`TestExportAndDeleteBusiness`) |
 | `/data/audit` | 200 | 403 | 403 | → My day | — |
 | `/executive` | 200 | 200 | **403** (was 200) | → My day | own figures only |
+| `/register-report`, `/register-report/sample.csv` (reads another register's report, saves nothing, #1677) | 200 | 200 | 403 | → My day | own costs and expenses only |
 | `/executive/export.csv` | 200 | 200 | 403 | → My day | — |
 | `/products/catalog.pdf` (no costs) | 200 | 200 | 200 | → My day | — |
 | `/team`, `/billing`, `/invoices` | 200 | 200 | 200 | → My day | own records only |
 | `/invoices/{id}.pdf`, `/orders/{id}/receipt` | 200 | 200 | 200 | → My day | 404 |
+| `/assignments` (Aum Influencer assignments, #1212) | 200 | 200 | 404 | → My day | own only (`TestAssignmentRoutesAreClosedToEveryoneElse`) |
 | `/customers/{id}/statement` | 200 | 200 | 403 | → My day | 404 |
 | `/customers/{id}`, `/products/{id}` | 200 | 200 | 200 | → My day | 404 |
 | `/admin`, `/admin/users`, `/admin/growth`, `/admin/ai-economics`, `/admin/hq`, `/admin/businesses.csv`, `/admin/billing`, `/admin/pricing-notice`, `/admin/feedback` | 404 | 404 | 404 | → My day | 404 (Staff: 200) |

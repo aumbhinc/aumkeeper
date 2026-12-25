@@ -41,6 +41,10 @@ type InvoiceRepository interface {
 	// has an invoice.
 	Create(ctx context.Context, workspaceID, orderID int, issue, due time.Time) (domain.Invoice, error)
 
+	// Locale returns the workspace's country and currency codes, for
+	// printing its invoices.
+	Locale(ctx context.Context, workspaceID int) (country, currency string, err error)
+
 	// List returns a workspace's most recent invoices (newest first) with
 	// their order, items and customer. Every unpaid invoice is listed
 	// whatever its age, on top of the newest limit, so money owed never
@@ -71,6 +75,17 @@ type invoiceRepository struct {
 
 func NewInvoiceRepository(r *Repositories) InvoiceRepository {
 	return &invoiceRepository{repos: r}
+}
+
+func (r *invoiceRepository) Locale(ctx context.Context, workspaceID int) (country, currency string, err error) {
+	err = r.repos.DB.QueryRow(ctx, `SELECT country, currency FROM workspaces WHERE id = $1`, workspaceID).Scan(&country, &currency)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return "", "", ErrNotFound
+	}
+	if err != nil {
+		return "", "", fmt.Errorf("workspace currency: %w", err)
+	}
+	return country, currency, nil
 }
 
 func (r *invoiceRepository) Create(ctx context.Context, workspaceID, orderID int, issue, due time.Time) (domain.Invoice, error) {

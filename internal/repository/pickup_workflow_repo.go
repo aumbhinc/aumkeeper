@@ -29,6 +29,9 @@ type PickupWorkflow struct {
 	EstimateAt    *time.Time
 	DeclineReason string
 	UnpaidCents   *int64 // set when handed over with money owed
+	// CancelsAt is when the order is cancelled by itself if nobody acts;
+	// nil when it isn't (#1556).
+	CancelsAt *time.Time
 	// Items is what to make or pack, such as "2 × Chicken meal (3 pc)".
 	Items []string
 	// Note is what the customer asked for, such as "No onions".
@@ -73,6 +76,7 @@ func (r *PickupWorkflowRepository) Queue(ctx context.Context, workspaceID int) (
 			       p.preparing_at, p.ready_at, p.collected_at, COALESCE(p.checkout_email, '') AS checkout_email, p.pickup_details,
 			       COALESCE(p.version, 0) AS version, p.estimate_at, COALESCE(p.decline_reason, '') AS decline_reason, p.unpaid_handoff_cents,
 			       o.created_at, COALESCE(o.notes, '') AS notes,
+			       r.accept_hours, r.hold_booked, r.collect_days, s.slot_end, rem.status AS reminder, rem.accepted_at AS reminded_at,
 			       o.status = 'open' AS active,
 			       row_number() OVER (PARTITION BY (o.status = 'open')
 			         ORDER BY CASE WHEN o.status <> 'open' THEN o.updated_at END DESC, o.id ASC) AS position
@@ -81,6 +85,9 @@ func (r *PickupWorkflowRepository) Queue(ctx context.Context, workspaceID int) (
 			LEFT JOIN invoices i ON i.order_id = o.id AND i.workspace_id = o.workspace_id AND i.status <> 'void'
 			LEFT JOIN pickup_workflows p ON p.order_id = o.id
 			LEFT JOIN tasks t ON t.pickup_order_id = o.id AND t.workspace_id = o.workspace_id
+			LEFT JOIN pickup_order_rules r ON r.order_id = o.id
+			LEFT JOIN pickup_order_slots s ON s.order_id = o.id
+			`+collectReminderJoin+`
 			WHERE o.workspace_id = $1 AND o.channel = $2
 		)
 		SELECT id, number, invoice_id, task_id, customer, stage, due, can_notify, notice, failed_mail, preparing_at, ready_at, collected_at, checkout_email, pickup_details,
@@ -88,7 +95,8 @@ func (r *PickupWorkflowRepository) Queue(ctx context.Context, workspaceID int) (
 		       -- The size, unless the line's own name already ends with it.
 		       ARRAY(SELECT i.quantity || ' × ' || i.name || CASE WHEN p.variant <> '' AND right(lower(i.name), length(p.variant) + 1) <> ' ' || lower(p.variant)
 		                    AND right(i.name, length(p.variant) + 2) <> '(' || p.variant || ')' THEN ' (' || p.variant || ')' ELSE '' END
-		             FROM order_items i JOIN products p ON p.id = i.product_id WHERE i.order_id = pickups.id ORDER BY i.id) AS items, notes
+		             FROM order_items i JOIN products p ON p.id = i.product_id WHERE i.order_id = pickups.id ORDER BY i.id) AS items, notes,
+		       accept_hours, hold_booked, collect_days, slot_end, reminder, reminded_at
 		FROM pickups WHERE position <= CASE WHEN active THEN 200 ELSE 20 END
 		ORDER BY active DESC, position
 	`, workspaceID, domain.OrderChannelOnlinePickup)
@@ -100,12 +108,27 @@ func (r *PickupWorkflowRepository) Queue(ctx context.Context, workspaceID int) (
 	for rows.Next() {
 		var row PickupWorkflow
 		var notes string
+		var hours, days *int
+		var hold *bool
+		var slotEnd, reminded *time.Time
+		var reminder *string
 		if err := rows.Scan(&row.OrderID, &row.Number, &row.InvoiceID, &row.TaskID, &row.Customer, &row.Stage,
 			&row.Due, &row.CanNotify, &row.Notice, &row.FailedMail, &row.PreparingAt, &row.ReadyAt, &row.CollectedAt, &row.CheckoutEmail, &row.Details,
-			&row.Version, &row.EstimateAt, &row.DeclineReason, &row.UnpaidCents, &row.PlacedAt, &row.Items, &notes); err != nil {
+			&row.Version, &row.EstimateAt, &row.DeclineReason, &row.UnpaidCents, &row.PlacedAt, &row.Items, &notes,
+			&hours, &hold, &days, &slotEnd, &reminder, &reminded); err != nil {
 			return nil, err
 		}
 		row.Note = domain.CustomerNote(notes)
+		if hours != nil && hold != nil && days != nil && row.InvoiceID == 0 {
+			rules := domain.PickupRules{AcceptHours: *hours, HoldBooked: *hold, CollectDays: *days}
+			switch row.Stage {
+			case "new":
+				at := rules.AcceptBy(row.PlacedAt, timeOrZero(slotEnd))
+				row.CancelsAt = &at
+			case "ready":
+				row.CancelsAt = collectDeadline(rules, row.ReadyAt, slotEnd, row.CheckoutEmail, reminder, reminded)
+			}
+		}
 		queue = append(queue, row)
 	}
 	if err := rows.Err(); err != nil {

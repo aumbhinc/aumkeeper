@@ -11,6 +11,7 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"unicode"
 
 	"aumkeeper/internal/domain"
 )
@@ -38,6 +39,7 @@ const (
 	ImportCreate = "create" // will be added
 	ImportSkip   = "skip"   // already in the catalog, or repeats an earlier row
 	ImportError  = "error"  // not valid; fix the row and preview again
+	ImportUpdate = "update" // changes a product that is already in the catalog
 	ImportFailed = "failed" // refused when saving (for example, a code taken in the meantime)
 )
 
@@ -49,6 +51,13 @@ type ImportRow struct {
 	Outcome string
 	Reason  string
 	product domain.Product
+	// Change is what an ImportUpdate row changes. Name and SKU are then the
+	// product's own, and Theirs is the file's name for it if that differs.
+	Change *domain.ImportChange
+	Theirs string
+	// Unlike: the two names have no word in common.
+	Unlike   bool
+	Archived bool
 }
 
 // Product is the product the row would add.
@@ -66,6 +75,8 @@ type ImportPreview struct {
 	Create  int
 	Skip    int
 	Errors  int
+	Update  int // products already in the catalog that change
+	Matched int // rows that are one product already in the catalog
 }
 
 // ImportResult counts what a commit did.
@@ -101,9 +112,17 @@ type importTable struct {
 	notes   []string // how the file was read, in plain words
 	// byName: a row with no SKU, barcode or family is taken to be the
 	// product that already has its name.
-	byName  bool
+	byName bool
+	// nameless: no column has a name, so the file can only change products
+	// that are already in the catalog.
+	nameless bool
+	// update names the figures to change on products that are already in the
+	// catalog: "price", "cost" and "stock". Empty leaves them alone.
+	update  map[string]bool
 	skipped map[int]string // body rows that aren't products, with the reason
-	marks   []string       // currencies named beside amounts, upper case
+	// unsure is why no row is read until the owner chooses the price column.
+	unsure string
+	marks  []string // currencies named beside amounts, upper case
 }
 
 var utf8BOM = []byte{0xEF, 0xBB, 0xBF}
@@ -191,11 +210,29 @@ func (s *ProductService) planTable(ctx context.Context, workspaceID int, t impor
 	skuNumber := map[string]numbered{}
 	label := func(p domain.Product) string { return strings.ToLower(p.Name + "\n" + p.Variant) }
 	codeOwner := map[string]string{}
+	byID, idsOf := map[int]domain.Product{}, map[string][]int{} // by SKU or barcode
+	near, nearPack := map[string][]int{}, map[string]string{}   // by numberKey, only to doubt a match
+	packOf := map[string]string{}                               // codes of a case or other pack
 	for _, p := range existing {
+		byID[p.ID] = p
+		sku := strings.ToLower(p.SKU)
+		idsOf[sku] = append(idsOf[sku], p.ID)
+		for _, c := range append([]string{p.SKU}, p.Barcodes...) {
+			near[numberKey(c)] = append(near[numberKey(c)], p.ID)
+		}
 		if p.Family != "" {
 			variants[variantKey(p)] = true
 		} else {
 			unsized[strings.ToLower(p.Name)] = true
+		}
+		for _, pk := range p.Packs {
+			for _, c := range append([]string{pk.SKU}, pk.Barcodes...) {
+				if c != "" {
+					nearPack[numberKey(c)] = pk.Name + " of " + p.Name
+					packOf[strings.ToLower(c)], packOf[barcodeKey(c)] = pk.Name+" of "+p.Name, pk.Name+" of "+p.Name
+					skuOwner[strings.ToLower(c)], codeOwner[barcodeKey(c)] = p.Name, p.Name
+				}
+			}
 		}
 		named[strings.ToLower(p.Name)] = true
 		skuOwner[strings.ToLower(p.SKU)] = p.Name
@@ -204,10 +241,18 @@ func (s *ProductService) planTable(ctx context.Context, workspaceID int, t impor
 		}
 		for _, b := range p.Barcodes {
 			codeOwner[barcodeKey(b)] = p.Name
+			// Two products can have one number with more and fewer zeros in
+			// front: a row with it means neither for certain.
+			for _, k := range []string{strings.ToLower(b), barcodeKey(b)} {
+				idsOf[k] = append(idsOf[k], p.ID)
+			}
 		}
 	}
 	seenSKU := map[string]bool{}
 	seenCode := map[string]bool{}
+	seenAny := map[string]bool{} // SKUs and barcodes as written
+	changed := map[int]bool{}    // products an earlier row changes
+	free := 0                    // figures of 0 for products that have one
 
 	out := ImportPreview{Source: t.source, Ignored: t.ignored, Notes: t.notes}
 	cutDescriptions, dearer, dearest, zeros, zerosAt := 0, 0, "", 0, ""
@@ -293,6 +338,58 @@ func (s *ProductService) planTable(ctx context.Context, workspaceID int, t impor
 			parseErr = "The spreadsheet shortened this barcode, so its last digits are lost. Format the column as a number with no decimals, save the file and upload it again."
 		}
 
+		// The products that the row's codes belong to: one is a match.
+		var owners []int
+		pack := ""
+		for _, c := range append([]string{row.SKU}, codes...) {
+			if c == "" {
+				continue
+			}
+			// As written, and without the zeros in front of a barcode.
+			for _, k := range []string{strings.ToLower(c), barcodeKey(c)} {
+				if pack == "" {
+					pack = packOf[k]
+				}
+				for _, id := range idsOf[k] {
+					if !slices.Contains(owners, id) {
+						owners = append(owners, id)
+					}
+				}
+			}
+		}
+		taken := slices.Clone(owners)
+		// Another product or pack whose number is the same but for zeros in
+		// front, in any column and of any length, is too little to change
+		// that one by, and enough to doubt the match.
+		var doubt []int
+		nearby := ""
+		for _, c := range append([]string{row.SKU}, codes...) {
+			if c == "" {
+				continue
+			}
+			if nearby == "" {
+				nearby = nearPack[numberKey(c)]
+			}
+			for _, id := range near[numberKey(c)] {
+				if !slices.Contains(doubt, id) {
+					doubt = append(doubt, id)
+				}
+			}
+		}
+		if len(owners) > 0 || len(doubt) > 1 {
+			for _, id := range doubt {
+				if !slices.Contains(owners, id) {
+					owners = append(owners, id)
+				}
+			}
+			if pack == "" {
+				pack = nearby
+			}
+		}
+		if len(owners) == 1 && pack == "" && t.skipped[i] == t.unsure {
+			out.Matched++
+		}
+
 		switch {
 		case t.skipped[i] != "":
 			row.Outcome, row.Reason = ImportSkip, t.skipped[i]
@@ -300,6 +397,54 @@ func (s *ProductService) planTable(ctx context.Context, workspaceID int, t impor
 			row.Outcome, row.Reason = ImportError, attrErr.Error()
 		case parseErr != "":
 			row.Outcome, row.Reason = ImportError, parseErr
+		case pack != "" && (len(t.update) > 0 || t.nameless):
+			// Its price and count are those of the whole pack.
+			row.Outcome, row.Reason = ImportError, "This is the code of "+pack+", not of a single one. Nothing is changed."
+		case t.nameless && len(owners) == 0:
+			row.Outcome, row.Reason = ImportError, "No product in your catalog has this code."
+		case t.nameless && len(t.update) == 0 && len(owners) == 1:
+			row.Name = byID[owners[0]].Name
+			row.Outcome, row.Reason = ImportSkip, "Choose above what to update."
+		case len(t.update) > 0 && len(owners) > 1:
+			row.Outcome, row.Reason = ImportError, "Its codes belong to different products: "+byID[owners[0]].Name+" and "+byID[owners[1]].Name+". Neither is changed."
+		case len(t.update) > 0 && len(owners) == 1:
+			old := byID[owners[0]]
+			// What changes is named as in the catalog: a list from someone
+			// else may use the same item number for something different.
+			theirs := row.Name
+			row.Name, row.SKU, row.Archived = old.Name, old.SKU, old.Status == domain.ProductStatusArchived
+			if old.Variant != "" {
+				row.Name += " · " + old.Variant
+			}
+			if a, b := nameWords(theirs), nameWords(row.Name); theirs != "" && !slices.Equal(a, b) {
+				row.Theirs = theirs
+				row.Unlike = !slices.ContainsFunc(a, func(w string) bool { return !sizeWord.MatchString(w) && slices.Contains(b, w) })
+			}
+			change := domain.ImportChange{ProductID: old.ID}
+			money := func(field string, was, now float64) *[2]int64 {
+				a, b := domain.Cents(was), domain.Cents(now)
+				if !t.update[field] || cell(field) == "" || a == b {
+					return nil
+				}
+				if b == 0 { // far more often a missing figure than a free product
+					free++
+					return nil
+				}
+				return &[2]int64{a, b}
+			}
+			change.Price, change.Cost = money("price", old.Price, p.Price), money("cost", old.Cost, p.Cost)
+			if t.update["stock"] && cell("stock") != "" && old.StockQuantity != p.StockQuantity {
+				change.Stock = &[2]int64{int64(old.StockQuantity), int64(p.StockQuantity)}
+			}
+			switch {
+			case changed[old.ID]:
+				row.Outcome, row.Reason = ImportSkip, "Repeats an earlier row in this file."
+			case change.Price == nil && change.Cost == nil && change.Stock == nil:
+				row.Outcome, row.Reason = ImportSkip, "Already up to date."
+			default:
+				row.Outcome, row.Change = ImportUpdate, &change
+			}
+			changed[old.ID] = true
 		default:
 			normalizeProduct(&row.product)
 			if errs := validateProduct(row.product); errs != nil {
@@ -333,6 +478,13 @@ func (s *ProductService) planTable(ctx context.Context, workspaceID int, t impor
 				row.Outcome, row.Reason = ImportSkip, "SKU is already used by "+skuOwner[sku]+". Existing products are not changed."
 			case owner != "":
 				row.Outcome, row.Reason = ImportSkip, "Barcode is already used by "+owner+". Existing products are not changed."
+			// One code is one product's, whichever column it stands in.
+			case len(taken) > 0:
+				row.Outcome, row.Reason = ImportSkip, "Its code is already used by "+byID[taken[0]].Name+". Existing products are not changed."
+			case sku != "" && packOf[barcodeKey(sku)] != "":
+				row.Outcome, row.Reason = ImportSkip, "Its code is already used by "+packOf[barcodeKey(sku)]+". Existing products are not changed."
+			case slices.ContainsFunc(append([]string{sku}, codes...), func(c string) bool { return c != "" && seenAny[strings.ToLower(c)] }):
+				row.Outcome, row.Reason = ImportSkip, "Its code repeats an earlier row in this file."
 			case alike.sku != "" && !strings.EqualFold(alike.sku, sku) && alike.name == label(row.product):
 				row.Outcome, row.Reason = ImportSkip, "This looks like the product you already have with SKU "+alike.sku+": only the zeros in front differ. If it is a different product, give it another name or SKU."
 			case t.byName && t.source == "" && sku == "" && len(codes) == 0 && row.product.Family == row.product.Name && unsized[strings.ToLower(row.product.Name)]:
@@ -366,15 +518,20 @@ func (s *ProductService) planTable(ctx context.Context, workspaceID int, t impor
 				}
 			}
 			if sku != "" {
-				seenSKU[sku] = true
+				seenSKU[sku], seenAny[sku] = true, true
 			}
 			for _, c := range lower {
 				seenCode[c] = true
+			}
+			for _, c := range codes {
+				seenAny[strings.ToLower(c)] = true
 			}
 		}
 		switch row.Outcome {
 		case ImportCreate:
 			out.Create++
+		case ImportUpdate:
+			out.Update++
 		case ImportSkip:
 			out.Skip++
 		case ImportError:
@@ -400,7 +557,20 @@ func (s *ProductService) planTable(ctx context.Context, workspaceID int, t impor
 		out.Notes = append(out.Notes, fmt.Sprintf("%d %s longer than 2,000 characters, so only the first 2,000 are kept.",
 			cutDescriptions, plural(cutDescriptions, "description was", "descriptions were")))
 	}
+	if free > 0 {
+		out.Notes = append(out.Notes, fmt.Sprintf("%d %s 0 in your file for a product that has one now. %s left as %s.", free,
+			plural(free, "price or cost is", "prices or costs are"), plural(free, "It is", "They are"), plural(free, "it is", "they are")))
+	}
 	return out, nil
+}
+
+// sizeWord is a number, size or unit: two products that share only these are
+// not alike.
+var sizeWord = regexp.MustCompile(`^(?:\d+\pL{0,3}|oz|fl|ml|cl|l|lt|g|gr|kg|mg|lb|lbs|ct|pk|pack|pc|pcs|ea|each|gal|qt|pt|in|ft|cm|mm|m|x|s|xs|xl|xxl|of|the|and|with|size|small|medium|large)$`)
+
+// nameWords are the words and numbers of a name, in lower case.
+func nameWords(s string) []string {
+	return strings.FieldsFunc(strings.ToLower(s), func(r rune) bool { return !unicode.IsLetter(r) && !unicode.IsDigit(r) && !unicode.IsMark(r) })
 }
 
 // CommitImport adds the rows the plan marks as creatable. It runs the same
@@ -467,6 +637,15 @@ func barcodeKey(b string) string {
 		return "number " + strings.TrimLeft(b, "0")
 	}
 	return strings.ToLower(b)
+}
+
+// numberKey is a code for doubting a match: a number of any length without
+// the zeros in front, since a spreadsheet drops them from short ones too.
+func numberKey(c string) string {
+	if allDigits(c) {
+		return "number " + strings.TrimLeft(c, "0")
+	}
+	return strings.ToLower(c)
 }
 
 // sameBarcodes are the ways to write the numbers among codes, with more or

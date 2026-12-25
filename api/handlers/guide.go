@@ -3,6 +3,7 @@ package handlers
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"io"
 	"net/http"
 	"strconv"
@@ -78,6 +79,12 @@ func GuideHandlerWithGrounding(model GuideModel, budget, perBusiness *RateLimite
 		}
 		answer, err := model.Guide(ctx, input.Question, input.Draft)
 		if err != nil {
+			// Out of time, not out of detail: the page must not ask for more
+			// words, which would be another paid request (#1659).
+			if errors.Is(ctx.Err(), context.DeadlineExceeded) {
+				http.Error(w, "Guide took too long", http.StatusGatewayTimeout)
+				return
+			}
 			http.Error(w, "Guide unavailable", http.StatusServiceUnavailable)
 			return
 		}

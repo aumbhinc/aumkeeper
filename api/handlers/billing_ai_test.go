@@ -38,7 +38,7 @@ func TestParseDollars(t *testing.T) {
 			t.Errorf("%q: %d %v", in, got, ok)
 		}
 	}
-	for _, bad := range []string{"", "abc", "-1", "1.234", "12,50", ".5", "99999999"} {
+	for _, bad := range []string{"", "abc", "-1", "1.234", "12,50", ".5", "99999999", "-0.50", "1.+5", "1.-5", "+1", "-0"} {
 		if _, ok := parseDollars(bad); ok {
 			t.Errorf("%q accepted", bad)
 		}

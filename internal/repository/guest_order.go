@@ -296,6 +296,9 @@ func CreateGuestPickup(ctx context.Context, db interface {
 			return domain.Order{}, fmt.Errorf("note pickup time: %w", err)
 		}
 	}
+	if _, err := keepPickupRules(ctx, tx, g.WorkspaceID, o.ID); err != nil {
+		return domain.Order{}, err
+	}
 	details := store.PickupDetails()
 	o.PickupDetails = &details
 	if _, err := tx.Exec(ctx, `INSERT INTO pickup_workflows (order_id, checkout_email, pickup_details) VALUES ($1, $2, $3)`, o.ID, g.Email, details); err != nil {

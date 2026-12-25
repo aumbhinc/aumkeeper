@@ -23,6 +23,14 @@ type MyDayHandler struct {
 	Checklists *services.ChecklistService
 	// Schedule, when set, shows the person's next published shifts.
 	Schedule *services.ScheduleService
+	// Routines, when set, shows the rounds due now.
+	Routines *services.RoutineService
+}
+
+// WithRoutines shows the rounds due now on My Day.
+func (h *MyDayHandler) WithRoutines(s *services.RoutineService) *MyDayHandler {
+	h.Routines = s
+	return h
 }
 
 // WithSchedule shows the person's upcoming shifts on My Day.
@@ -53,17 +61,27 @@ var myDayNotices = map[string]string{
 	"handed_off":       "Handed off. It stays on My Day until someone resolves it.",
 	"handoff_dup":      "That step is already handed off and waiting for the next shift.",
 	"handoff_resolved": "Handoff resolved.",
+	"round_done":       "Round recorded.",
+	"round_flagged":    "Round recorded. A reading is outside its limit: follow the steps and tell your lead now.",
+	"round_check":      "Round recorded. A manager will check it.",
+	"reported":         "Reported. Follow the steps in the new round below.",
 }
 
 var myDayErrors = map[string]string{
 	"norecord":        "Your login isn't linked to a staff record yet. Ask an owner to add you on the Staff page with this email address.",
 	"already":         "You were already clocked in.",
 	"notin":           "You weren't clocked in.",
+	"inactive":        "You're marked inactive, so you can't clock in. Ask an owner to change you back to Active on the Staff page.",
 	"failed":          "That didn't work. Please try again.",
 	"checklist":       "That checklist item was changed or removed. Here is the current list.",
 	"handoff_note":    "Write a note of 1 to 280 characters so the next shift knows what to do.",
 	"handoff_done":    "That step is already ticked for today, so there is nothing to hand off.",
 	"handoff_missing": "That handoff was already resolved.",
+	"round_closed":    "Someone already finished that round, or the next one has started.",
+	"round_not_yours": "That round belongs to another role or shift. Clock in first if your shift has started.",
+	"round_missing":   "That round no longer exists.",
+	"report_text":     "Say what happened, in up to 1,000 characters.",
+	"report_none":     "Nothing is set up for that yet. Tell a manager.",
 }
 
 func (h *MyDayHandler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
@@ -113,6 +131,7 @@ func (h *MyDayHandler) show(w http.ResponseWriter, r *http.Request) {
 			v.Handoffs = HandoffCards(handoffs, config.BusinessLocation(r.Context(), h.Location))
 		}
 	}
+	attachRounds(r, h.Routines, acct, v)
 	d, err := h.Service.Day(r.Context(), acct)
 	if err != nil {
 		log.Println("❌ MyDay error:", err)
@@ -189,6 +208,8 @@ func (h *MyDayHandler) clock(w http.ResponseWriter, r *http.Request) {
 		http.Redirect(w, r, "/myday?err=norecord", http.StatusSeeOther)
 	case errors.Is(err, services.ErrAlreadyClockedIn):
 		http.Redirect(w, r, "/myday?err=already", http.StatusSeeOther)
+	case errors.Is(err, services.ErrStaffInactive):
+		http.Redirect(w, r, "/myday?err=inactive", http.StatusSeeOther)
 	case errors.Is(err, services.ErrNotClockedIn):
 		http.Redirect(w, r, "/myday?err=notin", http.StatusSeeOther)
 	case err != nil:

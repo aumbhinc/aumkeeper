@@ -19,9 +19,16 @@ type fakeStore struct {
 	gotToday time.Time
 }
 
-func (f *fakeStore) Due(_ context.Context, today time.Time) ([]Workspace, error) {
-	f.gotToday = today
-	return f.due, nil
+func (f *fakeStore) Due(_ context.Context, clock Clock) ([]Workspace, error) {
+	var out []Workspace
+	for _, w := range f.due {
+		var send bool
+		if w.Today, send = clock(""); send {
+			f.gotToday = w.Today
+			out = append(out, w)
+		}
+	}
+	return out, nil
 }
 func (f *fakeStore) Recipients(_ context.Context, ws int) ([]Recipient, error) {
 	return f.people[ws], nil
