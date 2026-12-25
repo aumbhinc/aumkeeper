@@ -15,6 +15,60 @@ type RegisterReportView struct {
 	Dates, Sheet string
 	// Result is what the report means; nil before one is read.
 	Result *RegisterResult
+	// CanKeep: reports can be kept. Keep is the form for this one.
+	CanKeep bool
+	Keep    *RegisterKeep
+}
+
+// RegisterKeep is the form that keeps the report on the page. The file is
+// chosen again, and Seen tells whether it is the same one.
+type RegisterKeep struct {
+	Problem   string
+	Link      string // where to go about the problem
+	LinkText  string
+	Already   *RegisterRow // the same sales are kept already
+	Seen      string
+	Hidden    []RegisterHidden // how the file was read
+	Register  string
+	Registers []string // the names used before
+	// Period names the report's days; empty when the owner must give First
+	// and Last, which can't be later than Today.
+	Period, First, Last, Today string
+	// Overlaps are kept reports for the same days, and Known their ids.
+	Overlaps []RegisterRow
+	Known    string
+}
+
+type RegisterHidden struct{ Name, Value string }
+
+// RegisterKeptView is the pages about kept reports: the list, one report, or
+// the summary of 7 or 30 days.
+type RegisterKeptView struct {
+	Title, Subtitle string
+	Message         string // what was just done
+	Unavailable     bool
+	Active          string // "7", "30", "kept" or ""
+	List            *RegisterKeptList
+	Report          *RegisterKeptReport
+	Summary         *RegisterSummary
+}
+
+type RegisterKeptList struct {
+	Rows []RegisterRow
+	Next string // the page with older ones
+}
+
+type RegisterKeptReport struct {
+	ID     int64
+	Result *RegisterResult
+	// Counts says for which days it counts; Facts who kept it and from what.
+	Counts string
+	Facts  []string
+}
+
+type RegisterSummary struct {
+	Empty  string // why there is nothing to show
+	Result *RegisterResult
 }
 
 // RegisterColumns is the form to say what each column holds.

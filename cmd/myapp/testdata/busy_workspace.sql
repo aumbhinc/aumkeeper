@@ -1,6 +1,7 @@
 -- Busy workspace for the performance gate (#67): 50 staff, 500 products,
 -- 1,000 customers, 5,000 orders (15,000 lines), 2,500 invoices with 1,000
--- payments, 10,000 tasks, 2,000 ratings and 60 days of clock-ins.
+-- payments, 10,000 tasks, 2,000 ratings, 60 days of clock-ins and 120 kept
+-- register reports of 500 products each.
 INSERT INTO staff (workspace_id, first_name, last_name, job_role, email, wage, status)
 SELECT $1, 'Staff' || g, 'Member' || g, (ARRAY['Cashier','Stocker','Manager','Driver'])[1 + g % 4],
        'staff' || g || '@load.test', 15 + g % 10, 'active'
@@ -61,5 +62,16 @@ INSERT INTO time_entries (staff_id, clock_in, clock_out)
 SELECT s.id, d + time '09:00', d + time '17:00'
 FROM staff s CROSS JOIN generate_series(CURRENT_DATE - 60, CURRENT_DATE - 1, interval '1 day') d
 WHERE s.workspace_id = $1 AND extract(isodow FROM d) < 6;
+
+INSERT INTO pos_imports (workspace_id, register, kind, file_name, first_day, last_day, by_day, fingerprint, row_count, skipped_count, net_cents, tax_cents, includes_tax, created_email)
+SELECT $1, 'Main register', 'items', 'day-' || g || '.csv', CURRENT_DATE - g, CURRENT_DATE - g, true, lpad(to_hex(g), 64, '0'), 500, 0, 249500, 0, false, 'busy@example.com'
+FROM generate_series(0, 119) g;
+
+INSERT INTO pos_import_facts (import_id, position, workspace_id, day, code, name, category, row_count, quantity_milli, net_cents, tax_cents, cost_cents)
+SELECT i.id, g, $1, i.first_day, 'SKU-' || lpad(g::text, 5, '0'), 'Product ' || g, 'Grocery', 1, 1000 * (1 + g % 4), 499, 0, CASE WHEN g % 3 = 0 THEN NULL ELSE 300 END
+FROM pos_imports i CROSS JOIN generate_series(1, 500) g WHERE i.workspace_id = $1;
+
+INSERT INTO pos_import_days (workspace_id, register_key, day, import_id)
+SELECT $1, 'main register', first_day, id FROM pos_imports WHERE workspace_id = $1;
 
 ANALYZE;

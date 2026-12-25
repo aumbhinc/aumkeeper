@@ -2,7 +2,7 @@
 
 Issue #1677, slice 5. A shop that already has a register keeps it. AumKeeper reads the reports that register makes and says what they mean. It never controls the register, sends it prices or asks for its password.
 
-Status on 25 Dec 2026: slice 1 exists. `/register-report` reads one CSV or Excel report (`internal/posreport`, on top of `internal/sheetimport`), shows what it means and saves nothing. The rest of part B, from keeping reports on, is a proposal.
+Status on 25 Dec 2026: reading a report (slice 1), keeping it (slice 2) and the summary of 7 and 30 days from kept reports (the core of slice 3) are built. Part B says where the build differs from the first proposal. Slice 4 is a proposal.
 
 # A. What registers publicly document
 
@@ -91,7 +91,7 @@ A reader's only output is `posreport.Report`. Nothing after it may ask which ven
 
 ## Kept apart from AumKeeper's own books
 
-An imported sale is another system's record. It never becomes a row in `orders`, `stock_movements`, `ledger_entries`, `accounting_*` or `cash_drawer_*`, and it never feeds the views over them. Reasons: the shop's accountant may already post those sales; a report can be re-exported with other figures; and an estimate must never look like a posted entry. Pages show the two sources side by side, each with its name. They aren't added together, because the same sale may be in both.
+An imported sale is another system's record. It never becomes a row in `orders`, `stock_movements`, `ledger_entries`, `accounting_*` or `cash_drawer_*`, and it never feeds the views over them. Reasons: the shop's accountant may already post those sales; a report can be re-exported with other figures; and an estimate must never look like a posted entry. The summary (`/register-report/summary`) shows the two sources side by side, each with its name. They aren't added together, because the same sale may be in both.
 
 Each of these needs a founder decision first:
 
@@ -100,50 +100,60 @@ Each of these needs a founder decision first:
 3. Changing a product's cost or price, or adding products, from a sales report.
 4. One combined sales total, or using reported sales in a tax figure or a target.
 
+## Keeping a report
+
+1. The owner reads a file. Nothing is saved, and the page shows what the file means.
+2. *Keep this report* on that page asks for the register's name, the days when the file doesn't say them, and **the same file again**. The page holds a fingerprint of what was shown (`posreport.Snapshot.Seen`), and how the file was read.
+3. The server reads the file again the same way. If the fingerprint differs, nothing is saved and the page shows what the new file says. So the owner can't keep figures they haven't seen.
+
+This was chosen over a draft on the server: reading keeps its promise to save nothing, there are no drafts to protect or delete, and the page never carries the rows. The cost is one more choice of a file.
+
+What is kept is a sum for each product or category on each day (`posreport.Fact`). Refunds and rows without a cost are sums of their own, so the analysis of what is kept equals the analysis of the file (`TestKeptFactsMeanTheSame`). Receipt numbers, customers, cashiers and the file are not stored.
+
 ## Never counting twice
 
-First, name the register. Each kept report belongs to one **source**: one register, or one store if its report covers all registers. The owner names it once. AumKeeper remembers its columns and date order.
+Each kept report belongs to one **register**: a name that the owner types, the same in capitals or not. A register's day has at most one report that counts, of any kind.
 
 | Case | Rule |
 |---|---|
-| Same file again | The fingerprint is a SHA-256 of the normalized rows, sorted, with a version number, kind and days. File name, sheet, row order and unused columns are left out. Same source and fingerprint, and that import still holds all its days: say "You already added this on 3 July", and save nothing |
-| Corrected re-export | Other rows for days that are already kept **replace** those days. They are never added. Before saving, show both totals for each day and ask. Toast says its nightly files don't change after a correction, and that a new export by hand does [21], so this is normal use |
-| Overlapping days, rows have dates | Go day by day: new days are added, days in both are replaced, the rest stay |
-| Overlapping days, one total for a period | An item report for 1 to 7 July without dates can't be split. It holds all seven days. A new report may replace it only if it covers all of them. Otherwise refuse, and ask for a report with the same days, or one report a day |
-| Same receipt number | Normal inside one file, one line for each product: keep all lines, also identical ones, as two colas can be scanned apart. Between files the day rule already covers it. Numbers start over, so a receipt is only the same with the same source, day and number |
-| Two shifts, one day | If the receipt numbers differ from those kept, offer "another part of the same day". The owner chooses; the default is replace, which can't double sales |
-| Half a day, then the full day | Replaced. If the new one has fewer receipts or lower sales than the one kept, say so first |
-| Several stores or registers in one file | If a store or register column has more than one value, ask which source each one is, and save one import for each. `Report` has no field for this yet: add `FieldStore` and `FieldRegister` in slice 2. Slice 1 should say that the file covers several |
-| Item report and daily totals for the same days | Two views of the same sales, never summed. Daily totals give the sales figure, item rows give the products, and the difference is shown |
+| Same sales again | The fingerprint is a SHA-256 of the kept sums, sorted, with a version number, the kind and the days the file itself gives. File name, row order, receipt numbers and unused columns are left out. It is unique in the **whole business**, not only in one register: the page names the kept report and saves nothing |
+| Corrected export, or overlapping days | The page lists each kept report for those days with its sales and this file's. The owner says to use this file for those days, or doesn't keep it. Days only in the kept report stay. The answer counts only for the reports that were on the page |
+| Same days under a name not used before | Could be the same register with another name, so the owner must say that it is another register |
+| One total for a period | It counts for each of its days, is never spread over them, and can only be replaced whole. It goes into a summary only when all of it lies in the summary's days; otherwise the page names it and leaves it out |
+| No days in the file | Kept only with the first and last day from the owner: at most a year, not in the future |
+| Days that haven't come yet | Refused. It nearly always means that day and month were read the wrong way round |
+| Two people at the same moment | One lock for each business, and two unique keys that hold without it |
+| Item report and daily totals for the same days | One of them. The page warns when totals would replace a report that names products |
+| Sales that only exist with tax | Never summed with sales before tax. The summary names them apart |
+
+Not handled yet: two shifts of one day in two files (keep them as two registers, or export the whole day), and one file with several stores or registers.
 
 ## Checking the figures
 
-- **Stated total against lines.** Show both and the difference, and correct neither. Say what often causes one: rows left out, voids included, tax included, rounding. The dashboard uses the lines, except for the headline when there are daily totals.
+- **Stated total against lines.** Show both and the difference, and correct neither. Say what often causes one: rows left out, voids included, tax included, rounding. The summary uses the lines.
 - **Days.** List the days between the first and last report that have none, as "No report for 4 July", never as zero sales. An average uses only days with a report.
 - **Business day.** Use the day the register gives. Don't move it by time zone: a register can close its day after midnight (Toast's default is 4 a.m. [21]).
 - **Register day against the drawer.** Don't compare yet. The drawer holds cash and a sales report also has cards, so the difference would mean nothing. It needs a cash column, which `Report` doesn't have, and the owner to say that this register's cash goes in that drawer.
 - **Coverage.** Every profit figure says how much of the sales had a cost. A product without a cost is left out, not counted as free.
 
-## Schema for slice 2 (proposal, no migration here)
+## Schema
+
+Migration `202612250130_pos_imports`:
 
 | Table | Holds | Keys |
 |---|---|---|
-| `pos_sources` | Name, store and register label, remembered columns, date order, archived date | `UNIQUE (workspace_id, id)`, unique `(workspace_id, lower(name))` |
-| `pos_imports` | Source, kind, file name (200 characters), first and last day, status (`draft`, `kept`, `replaced` once it has lost any day, `undone`), fingerprint and its version, stated total, line total, rows read and skipped, tax-included flag, user, times | `UNIQUE (workspace_id, id)`; unique `(workspace_id, source_id, fingerprint) WHERE status = 'kept'` |
-| `pos_import_rows` | Position, first and last day, receipt, code, name, category, quantity in thousandths, net, tax and cost in cents (cost may be NULL), product, how it was matched | `PRIMARY KEY (import_id, position)` |
-| `pos_import_days` | Which import counts for a day. A period report claims each of its days | `PRIMARY KEY (workspace_id, source_id, kind, day, part)` |
-| `pos_product_links` | The owner's own match of a register code to a product | `UNIQUE (workspace_id, source_id, code)` |
+| `pos_imports` | Register, kind, file name, first and last day, by day or one total, fingerprint, rows read and left out, sales, tax, the report's own total, tax-included flag, who and when | `UNIQUE (workspace_id, id)`, `UNIQUE (workspace_id, fingerprint)` |
+| `pos_import_facts` | Day (empty for a period's total), code, name, category, rows, quantity in thousandths, sales, tax and cost | `PRIMARY KEY (import_id, position)` |
+| `pos_import_days` | Which import counts for a register's day | `PRIMARY KEY (workspace_id, register_key, day)` |
 
-- **The guard is a key, not a query.** Two imports can't both hold a day, even when saved at the same moment. Lock the source row (`FOR UPDATE`), claim the days and insert the rows in one transaction. `sheetimport.MaxRows` (10,050) should make a background worker unnecessary; measure it before deciding. A busy shop's month of receipts can pass that limit, so the message should ask for fewer days.
-- **Daily facts** are a query over the rows whose import holds the day. A second stored copy could drift. Store sums only if measurement shows a need.
-- **Undo** marks the import `undone` and gives each day back to the newest import that covers it and isn't undone. A period report only gets its days back if all of them are free. Replaced rows stay until retention removes them, or undo could not work.
-- **Workspace scoping.** Every table has `workspace_id NOT NULL REFERENCES workspaces ON DELETE CASCADE`. Children use a composite key `(workspace_id, import_id)`, as `product_import_rows` does on the Import 1 branch, so a row can't point at another business. `product_id` is `ON DELETE SET NULL`, and the insert must look the product up inside the same workspace.
-- **Deleting a business.** `DeleteWorkspace` needs no new line as long as every reference cascades or sets NULL. A `RESTRICT` would block the delete, as purchase orders once did (#1275). Test it with rows in every table.
-- **Data export.** Add all five to `exportQueries`; it's the owner's data. `TestEveryBusinessTableIsExportedOrOmitted` fails until then.
-- **Currency.** Rows hold cents, so `pos_import_rows` and `pos_imports` must be added to `workspace_has_amounts` in the same migration. `TestCurrencyLockCoversMoneyTables` looks for columns ending in `cents`.
-- **Migration.** New tables only, a 12-digit UTC name and a down file that drops them ([migrations.md](migrations.md)). The previous release doesn't notice them, so code can be rolled back alone.
-- **Compared with Import 1** (`202612231645_product_imports`): keep its history page, undo and "what was shown is what is saved" (`revision`). Leave out its lease and worker columns, and its stored `file`: here a draft holds normalized rows, so no personal column is ever stored.
-- **Retention** (proposed; the founder decides): unapproved drafts 7 days; receipt lines 13 months, enough for the same month last year, then summed to one row for each product and day; those sums and the import history until the business is deleted. The uploaded file is never kept.
+The first proposal had five tables. Left out until something needs them: `pos_sources` (a name on the import is enough while nothing else is remembered about a register) and `pos_product_links` (products are matched when a page is shown, so a product or cost added later counts at once).
+
+- **The guard is a key, not a query.** Two imports can't both hold a day, even when saved at the same moment.
+- **Undo** deletes the import. Each of its days goes back to the newest other import of that register that has it; a period's total comes back only when all of its days are free. The audit history keeps who removed what, without amounts.
+- **Workspace scoping.** The children point at `pos_imports (workspace_id, id)`, so a row can't belong to another business's import.
+- **Deleting a business** cascades. **Data export** has all three tables. **Currency:** a kept report fixes it (`workspace_has_amounts`).
+- **Old code** never reads the tables, so code can be rolled back alone.
+- **Retention** (open; the founder decides): for now kept until the owner removes the report or deletes the business. A shop with 500 products a day stores about 31 MB a year (measured with made-up rows). Proposed: 25 months of daily sums, enough for the same month last year, then one sum for each product and month.
 
 ## Reports that arrive by themselves (slice 4)
 

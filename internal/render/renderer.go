@@ -118,6 +118,8 @@ type RenderData struct {
 	RegisterReport RegisterReportView
 	// ImportFile is one uploaded product file (/products/import/{id}).
 	ImportFile ImportFileView
+	// RegisterKept is the kept register reports (/register-report/kept).
+	RegisterKept RegisterKeptView
 	// Margin is the free profit margin calculator.
 	Margin *MarginView
 	// PlanProfit is the free plan profitability calculator (#625).

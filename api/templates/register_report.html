@@ -6,48 +6,7 @@
 <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
 <title>{{ .Title }} · AumKeeper</title>
 {{ template "report_page_styles" }}
-<style>
-.figures{display:grid;grid-template-columns:minmax(0,1fr);gap:8px;margin-bottom:22px}
-.figures .kpi .value{white-space:normal;overflow-wrap:anywhere}
-.pad{padding:14px}
-.pad p{margin:0 0 10px;font-size:15px;overflow-wrap:anywhere}
-.banner{overflow-wrap:anywhere}
-.pad p:last-child{margin-bottom:0}
-.pad ul,.pad ol{margin:0 0 10px;padding-left:20px;font-size:15px}
-.pad li{margin-bottom:6px;overflow-wrap:anywhere}
-.pad a{color:var(--action);text-decoration:underline}
-.pad .btn{color:var(--on-action);text-decoration:none}
-.field input[type=file]{height:auto;min-height:46px;padding:10px 12px}
-.columns{display:grid;grid-template-columns:minmax(0,1fr);gap:0 14px}
-.need{color:var(--problem);font-weight:600}
-.todo{list-style:none;margin:0;padding:0;counter-reset:todo}
-.todo li{counter-increment:todo;padding:14px;border-top:.5px solid var(--line);overflow-wrap:anywhere}
-.todo li:first-child{border-top:0}
-.todo h3{font-size:17px;margin:0 0 4px}
-.todo h3::before{content:counter(todo) ". "}
-.todo p{margin:0 0 4px;font-size:15px}
-.todo a{color:var(--action);display:inline-flex;align-items:center;min-height:44px;font-size:15px;font-weight:600}
-.row-i .name{white-space:normal;overflow-wrap:anywhere}
-.row-i .name a{color:var(--action);display:inline-flex;align-items:center;min-height:44px}
-.row-i .end{max-width:45%;overflow-wrap:anywhere}
-.row-i .amt.red{color:var(--problem)}
-details.more{border-top:.5px solid var(--line)}
-details.more summary{display:flex;align-items:center;min-height:48px;padding:0 14px;color:var(--action);font-size:15px;cursor:pointer}
-.field details.more summary,.pad details.more summary{padding:0 2px}
-.pad details.more{border-top:0}
-.saved{background:var(--surface);border:1px solid var(--line);border-radius:12px;padding:12px 14px;font-size:15px;margin-bottom:16px}
-.wide{width:100%}
-@media (min-width:600px){.figures,.columns{grid-template-columns:repeat(2,minmax(0,1fr))}.wide{width:auto}}
-@media (min-width:1024px){.figures{grid-template-columns:repeat(4,minmax(0,1fr))}}
-@media print{
-  .nav,.no-print{display:none !important}
-  body{background:none;padding:0 !important}
-  .page{max-width:none;padding:0}
-  .card,.kpi,.saved{border:1px solid var(--line)}
-  .todo li,.row-i,.kpi{break-inside:avoid}
-  .cards{display:block}
-}
-</style>
+{{ template "register_styles" }}
 {{ template "app_meta" . }}
 </head>
 <body>
@@ -72,13 +31,14 @@ details.more summary{display:flex;align-items:center;min-height:48px;padding:0 1
 {{ if $v.Unavailable }}
   <div class="card"><div class="empty">Register reports are unavailable right now. Go back to <a href="/executive">Reports</a>.</div></div>
 {{ else }}
+  {{ if $v.CanKeep }}{{ template "register_nav" "read" }}{{ end }}
 
   {{ with $v.Problem }}<div class="banner error" role="alert">{{ . }} Nothing was saved.</div>{{ end }}
 
   {{ with $v.Result }}
   <div class="saved" id="not-saved" role="status">
     <strong>Nothing from this file was saved, and your books, stock and orders didn't change.</strong>
-    This page is gone when you close it. Print it or save it as a PDF to keep it. Only the sales in the file are counted here, not sales made in AumKeeper.
+    {{ if $v.Keep }}To see it again later, <a href="#keep" style="color:var(--action);text-decoration:underline">keep this report</a> or print it.{{ else }}This page is gone when you close it. Print it or save it as a PDF to keep it.{{ end }} Only the sales in the file are counted here, not sales made in AumKeeper.
   </div>
   <p class="no-print"><button class="btn wide" type="button" id="print">Print or save as PDF</button></p>
 
@@ -86,46 +46,7 @@ details.more summary{display:flex;align-items:center;min-height:48px;padding:0 1
   <div class="card"><div class="empty">There are no sales in this file. Export the report for other days and <a href="#upload">read it again</a>.</div></div>
   {{ else }}
 
-  <div class="figures">
-    {{ range .Figures }}
-    <div class="kpi" id="figure-{{ .Key }}"><div class="label">{{ .Label }}</div><div class="value{{ with .Tone }} {{ . }}{{ end }}">{{ .Value }}</div><div class="sub">{{ .Sub }}.</div></div>
-    {{ end }}
-  </div>
-
-  {{ range .Warnings }}<div class="banner warn">{{ . }}</div>{{ end }}
-
-  <section id="what-first" aria-labelledby="h-first">
-    <div class="sec"><div><h2 id="h-first">What to do first</h2><p>Suggestions from this report, the most money first. You decide.</p></div></div>
-    <div class="card">
-      {{ if .Suggestions }}
-      <ol class="todo">
-        {{ range .Suggestions }}
-        <li>
-          <h3>{{ .Title }}</h3>
-          <p>{{ .Why }}</p>
-          {{ with .Money }}<p class="muted">Money involved: {{ . }}</p>{{ end }}
-          <a class="no-print" href="{{ .Link }}">{{ .LinkText }}</a>
-        </li>
-        {{ end }}
-      </ol>
-      {{ else }}<div class="empty">Nothing stands out in this report. Your <a href="/products">products</a> hold the prices and costs it was compared with.</div>{{ end }}
-    </div>
-  </section>
-
-  <div class="cards">
-    {{ range .Sections }}
-    <section id="{{ .ID }}" aria-labelledby="h-{{ .ID }}">
-      <div class="sec"><div><h2 id="h-{{ .ID }}">{{ .Title }}</h2>{{ with .Intro }}<p>{{ . }}</p>{{ end }}</div></div>
-      <div class="card">
-        <ul class="list plain">{{ range .Rows }}{{ template "register_row" . }}{{ end }}</ul>
-        {{ if .Rest }}
-        <details class="more"><summary>Show {{ len .Rest }} more</summary><ul class="list plain">{{ range .Rest }}{{ template "register_row" . }}{{ end }}</ul></details>
-        {{ end }}
-        {{ if .Hidden }}<div class="pad"><p class="muted">And {{ .Hidden }} more that are not listed here.</p></div>{{ end }}
-      </div>
-    </section>
-    {{ end }}
-  </div>
+  {{ template "register_result" . }}
   {{ end }}
 
   <section id="how-read" aria-labelledby="h-read">
@@ -135,6 +56,56 @@ details.more summary{display:flex;align-items:center;min-height:48px;padding:0 1
       {{ range .Notes }}<p>{{ . }}</p>{{ end }}
       {{ with .Ignored }}<p>Columns not used: {{ range $i, $c := . }}{{ if $i }}, {{ end }}{{ $c }}{{ end }}.</p>{{ end }}
       {{ if .Skipped }}<p>Rows left out:</p><ul>{{ range .Skipped }}<li>{{ . }}</li>{{ end }}{{ if .SkippedMore }}<li>And {{ .SkippedMore }} more.</li>{{ end }}</ul>{{ end }}
+    </div>
+  </section>
+  {{ end }}
+
+  {{ with $v.Keep }}
+  <section id="keep" class="no-print" aria-labelledby="h-keep">
+    <div class="sec"><div><h2 id="h-keep">Keep this report</h2><p>Kept reports add up to a summary of your last 7 and 30 days.</p></div></div>
+    <div class="card pad">
+      {{ with .Problem }}<div class="banner error" role="alert">{{ . }} Nothing was saved.{{ with $v.Keep.Link }} <a href="{{ . }}">{{ $v.Keep.LinkText }}</a>{{ end }}</div>{{ end }}
+      {{ if .Already }}
+      <p role="status">You have already kept a report with exactly these sales, so it can't be kept again. Counting it twice would double your sales.</p>
+      <ul class="list plain">{{ template "register_row" .Already }}</ul>
+      {{ else }}
+      <p>What is kept: sales, quantities, tax and cost for each product and day. The file, receipt numbers and names of people are not kept. Your books, stock and orders don't change, and you can remove the report at any time.</p>
+      <form method="post" action="/register-report/keep#keep" enctype="multipart/form-data">
+        <input type="hidden" name="seen" value="{{ .Seen }}">
+        <input type="hidden" name="known" value="{{ .Known }}">
+        {{ range .Hidden }}<input type="hidden" name="{{ .Name }}" value="{{ .Value }}">{{ end }}
+        <div class="field">
+          <label for="register">Which register or store is it from?</label>
+          <input id="register" name="register" maxlength="60" value="{{ .Register }}" list="registers" autocomplete="off" required>
+          <datalist id="registers">{{ range .Registers }}<option value="{{ . }}"></option>{{ end }}</datalist>
+        </div>
+        {{ if .Period }}
+        <p>Days: {{ .Period }}</p>
+        {{ else }}
+        <p>The file doesn't say which days it covers. Enter them, so that no day is counted twice.</p>
+        <div class="columns">
+          <div class="field"><label for="first">First day</label><input id="first" name="first" type="date" max="{{ .Today }}" value="{{ .First }}" required></div>
+          <div class="field"><label for="last">Last day</label><input id="last" name="last" type="date" max="{{ .Today }}" value="{{ .Last }}" required></div>
+        </div>
+        {{ end }}
+        {{ if .Overlaps }}
+        <p class="need">Some of these days are already kept.</p>
+        <ul class="list plain">{{ range .Overlaps }}{{ template "register_row" . }}{{ end }}</ul>
+        <fieldset style="border:0;margin:0 0 12px;padding:0">
+          <legend class="muted">What should happen with those days?</legend>
+          <label class="choice"><input type="radio" name="answer" value="replace" required> Use this file for those days instead</label>
+          <label class="choice"><input type="radio" name="answer" value="both" required> It is from another register. Count both</label>
+        </fieldset>
+        <p class="muted">To leave everything as it is, just don't keep this report.</p>
+        {{ end }}
+        <div class="field">
+          <label for="keep-file">The same file again</label>
+          <input id="keep-file" name="file" type="file" accept=".csv,.xlsx,text/csv,application/vnd.openxmlformats-officedocument.spreadsheetml.sheet" required>
+        </div>
+        <p class="muted">AumKeeper asks for the file again because it saved nothing from it. If it isn't the same report, it isn't kept.</p>
+        <p><button class="btn primary wide" type="submit">Keep this report</button></p>
+      </form>
+      {{ end }}
     </div>
   </section>
   {{ end }}
@@ -150,7 +121,7 @@ details.more summary{display:flex;align-items:center;min-height:48px;padding:0 1
       <ul>
         <li>A report with one row for each product tells the most. A list of receipts or daily totals works too.</li>
         <li>It is compared with your AumKeeper products, their costs and your recorded expenses.</li>
-        <li>Nothing from the file is saved, and your books, stock and orders don't change.</li>
+        <li>Nothing from the file is saved{{ if $v.CanKeep }} unless you choose to keep the report after you have seen it{{ end }}, and your books, stock and orders don't change.</li>
       </ul>
       <p>Want to see how it works? Download the <a href="/register-report/sample.csv">sample report</a> with made-up products and choose it below.</p>
       {{ end }}
@@ -195,26 +166,7 @@ details.more summary{display:flex;align-items:center;min-height:48px;padding:0 1
 </main>
 
 {{ template "report_page_script" }}
-<script>
-(function () {
-  var print = document.getElementById("print");
-  if (print) print.addEventListener("click", function () { window.print(); });
-  // Folded rows belong on paper too.
-  var folded = [];
-  window.addEventListener("beforeprint", function () {
-    folded = Array.prototype.slice.call(document.querySelectorAll("section:not(.no-print) details:not([open])"));
-    folded.forEach(function (d) { d.open = true; });
-  });
-  window.addEventListener("afterprint", function () { folded.forEach(function (d) { d.open = false; }); });
-})();
-</script>
+{{ template "register_script" }}
 </body>
 </html>
-{{ end }}
-
-{{ define "register_row" }}
-<li class="row-i">
-  <span class="body"><span class="name">{{ if .URL }}<a href="{{ .URL }}">{{ .Name }}</a>{{ else }}{{ .Name }}{{ end }}</span>{{ with .Sub }}<span class="sub">{{ . }}</span>{{ end }}</span>
-  <span class="end"><span class="amt num{{ with .Tone }} {{ . }}{{ end }}">{{ .Amount }}</span>{{ with .Tag }}<span class="tag">{{ . }}</span>{{ end }}</span>
-</li>
 {{ end }}
