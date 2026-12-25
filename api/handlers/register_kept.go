@@ -190,6 +190,9 @@ func (h *RegisterReportHandler) keep(r *http.Request, rep posreport.Report, file
 	}
 
 	if days == "" {
+		if snap.End().Equal(today) {
+			form.Unfinished = "Today isn't over yet, so later sales today won't be in this report. Keep a new one tomorrow to replace it."
+		}
 		overlaps, err := h.Kept.Overlaps(ctx, ws, snap.Days())
 		if err != nil {
 			return fail(err)
@@ -249,7 +252,7 @@ func (h *RegisterReportHandler) keep(r *http.Request, rep posreport.Report, file
 
 func (h *RegisterReportHandler) already(r *http.Request, form *render.RegisterKeep, t registerWords, i repository.PosImport, save bool) (*render.RegisterKeep, int64, int) {
 	row := h.keptRow(r, t, i)
-	form.Already = &row
+	form.Already, form.Replaced = &row, i.Counted == 0
 	if save {
 		return form, 0, http.StatusConflict
 	}
@@ -468,6 +471,9 @@ func (h *RegisterReportHandler) keptReport(w http.ResponseWriter, r *http.Reques
 		k.Facts = append(k.Facts, "The report has one total for all of its days, so it can't be split by day.")
 	}
 	k.Facts = append(k.Facts, "Products, costs and expenses are compared as they are in AumKeeper today.")
+	if unfinished := !i.At.IsZero() && !config.BusinessDate(i.At, config.BusinessLocation(r.Context(), h.Location)).After(i.Through); unfinished {
+		k.Facts = append(k.Facts, registerDate(i.Through)+" wasn't over when it was kept, so later sales that day are not in it.")
+	}
 	switch {
 	case len(counted) == 0:
 		k.Counts = "A newer report replaced this one, so it isn't counted in the summary."
@@ -543,6 +549,13 @@ func (h *RegisterReportHandler) summary(w http.ResponseWriter, r *http.Request) 
 	}
 	if !res.Empty {
 		res.Figures = t.figures(a)[:3] // without net profit: days can be missing
+		// These pages are read as the business's results, and they are only
+		// what one register's reports say.
+		res.Figures[1].Label += " on your register"
+		if gross := &res.Figures[2]; a.GrossKnown && !a.SalesIncludeTax {
+			gross.Label = strings.Replace(gross.Label, "Gross profit", "Gross profit from your register", 1)
+			gross.Sub += ". Rent, wages and other costs are not taken off, and sales made in AumKeeper are not in it"
+		}
 		res.Figures[0].Label = "Sales on your register"
 		if a.SalesIncludeTax {
 			res.Figures[0].Label += ", with tax"
@@ -565,10 +578,31 @@ func (h *RegisterReportHandler) summary(w http.ResponseWriter, r *http.Request) 
 		res.Sections = t.sections(a)
 	}
 	res.Figures = append(res.Figures, own)
-	t.summaryWarnings(res, a, sales, n)
+	t.summaryWarnings(res, a, sales, h.unfinishedDays(r, sales), n)
 	res.Warnings = append(res.Warnings, t.keptCautions(counted, len(sales.Registers) > 1)...)
 	res.Sections = append(res.Sections, t.summaryDays(sales, from, to)...)
 	h.showKept(w, r, http.StatusOK, v)
+}
+
+// unfinishedDays are, by register as in sales.Registers, the days that
+// weren't over when the report that counts for them was kept.
+func (h *RegisterReportHandler) unfinishedDays(r *http.Request, sales repository.PosPeriodSales) [][]time.Time {
+	loc := config.BusinessLocation(r.Context(), h.Location)
+	out := make([][]time.Time, len(sales.Registers))
+	for n, reg := range sales.Registers {
+		add := func(day, kept time.Time) {
+			if !config.BusinessDate(kept, loc).After(day) {
+				out[n] = append(out[n], day)
+			}
+		}
+		for _, s := range reg.Sales {
+			add(s.Day, s.KeptAt)
+		}
+		for _, p := range reg.Periods {
+			add(p.Last, p.At)
+		}
+	}
+	return out
 }
 
 // summaryCautions is how many different warnings of its reports a summary
@@ -612,8 +646,8 @@ func (t registerWords) keptCautions(counted []repository.PosImport, many bool) [
 	return out
 }
 
-func (t registerWords) summaryWarnings(res *render.RegisterResult, a posreport.Result, sales repository.PosPeriodSales, n int) {
-	for _, reg := range sales.Registers {
+func (t registerWords) summaryWarnings(res *render.RegisterResult, a posreport.Result, sales repository.PosPeriodSales, unfinished [][]time.Time, n int) {
+	for k, reg := range sales.Registers {
 		name := ""
 		if len(sales.Registers) > 1 {
 			name = reg.Name + ": "
@@ -626,6 +660,9 @@ func (t registerWords) summaryWarnings(res *render.RegisterResult, a posreport.R
 		}
 		if len(reg.Quiet) > 0 {
 			res.Warnings = append(res.Warnings, fmt.Sprintf("%sYour report has no sales for %s. If you were open then, export those days again.", name, registerDays(reg.Quiet)))
+		}
+		if len(unfinished[k]) > 0 {
+			res.Warnings = append(res.Warnings, fmt.Sprintf("%sYour report for %s was kept before the day was over, so later sales are not in it. Export that day again and keep the new report.", name, registerDays(unfinished[k])))
 		}
 	}
 	for _, p := range sales.Partial {

@@ -27,6 +27,7 @@ type RegisterKeep struct {
 	Link      string // where to go about the problem
 	LinkText  string
 	Already   *RegisterRow // the same sales are kept already
+	Replaced  bool         // and another report counts instead
 	Seen      string
 	Cautions  bool             // some of the page's warnings are kept with the report
 	Hidden    []RegisterHidden // how the file was read
@@ -38,6 +39,8 @@ type RegisterKeep struct {
 	// Overlaps are kept reports for the same days, and Known their ids.
 	Overlaps []RegisterRow
 	Known    string
+	// Unfinished says that the last day isn't over.
+	Unfinished string
 }
 
 type RegisterHidden struct{ Name, Value string }

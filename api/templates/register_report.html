@@ -66,7 +66,7 @@
     <div class="card pad">
       {{ with .Problem }}<div class="banner error" role="alert">{{ . }} Nothing was saved.{{ with $v.Keep.Link }} <a href="{{ . }}">{{ $v.Keep.LinkText }}</a>{{ end }}</div>{{ end }}
       {{ if .Already }}
-      <p role="status">You have already kept a report with exactly these sales, so it can't be kept again. Counting it twice would double your sales.</p>
+      <p role="status">You have already kept a report with exactly these sales, so it can't be kept again. {{ if .Replaced }}It isn't counted, because a newer report took its place. To count it again, open <a href="/register-report/kept">Kept reports</a> and remove the newer one.{{ else }}Counting it twice would double your sales.{{ end }}</p>
       <ul class="list plain">{{ template "register_row" .Already }}</ul>
       {{ else }}
       <p>What is kept: sales, quantities, tax and cost for each product and day. The file, receipt numbers and names of people are not kept. Your books, stock and orders don't change, and you can remove the report at any time.</p>
@@ -88,6 +88,7 @@
           <div class="field"><label for="last">Last day</label><input id="last" name="last" type="date" max="{{ .Today }}" value="{{ .Last }}" required></div>
         </div>
         {{ end }}
+        {{ with .Unfinished }}<p id="unfinished">{{ . }}</p>{{ end }}
         {{ if .Overlaps }}
         <p class="need">Some of these days are already kept.</p>
         <ul class="list plain">{{ range .Overlaps }}{{ template "register_row" . }}{{ end }}</ul>

@@ -135,6 +135,7 @@ Not handled yet: two shifts of one day in two files (keep them as two registers,
 
 - **Stated total against lines.** Show both and the difference, and correct neither. Say what often causes one: rows left out, voids included, tax included, rounding. The summary uses the lines.
 - **Days.** List the days between the first and last report that have none, as "No report for 4 July", never as zero sales. A day inside a kept report's own period without a row is "None in the report", if that day was over when it was kept (`through_day`).
+- **A day that wasn't over.** A report kept today lacks today's later sales. The page says so, and from tomorrow the summary asks for that day's report again.
 - **Business day.** Use the day the register gives. Don't move it by time zone: a register can close its day after midnight (Toast's default is 4 a.m. [21]).
 - **Register day against the drawer.** Don't compare yet. The drawer holds cash and a sales report also has cards, so the difference would mean nothing. It needs a cash column, which `Report` doesn't have, and the owner to say that this register's cash goes in that drawer.
 - **Coverage.** Every profit figure says how much of the sales had a cost. A product without a cost is left out, not counted as free.

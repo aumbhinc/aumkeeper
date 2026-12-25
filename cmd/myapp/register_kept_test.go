@@ -464,6 +464,95 @@ func TestKeptReportIsWhatWasShown(t *testing.T) {
 	}
 }
 
+// Three ways a kept report could mislead (#1677): a corrected report that
+// takes a sale off a day, a day that wasn't over yet, and a summary read as
+// the whole business's profit.
+func TestKeptReportDaysWithoutSales(t *testing.T) {
+	ctx := context.Background()
+	pool, signIn := keptApp(t, ctx, "e2e_register_kept_quiet")
+	const site = "https://app.test"
+	today := config.BusinessDate(time.Now(), config.Location())
+	day := func(back int) string { return today.AddDate(0, 0, -back).Format(time.DateOnly) }
+	said := func(back int) string { return today.AddDate(0, 0, -back).Format("Jan 2") }
+	acct := newAccount(t, ctx, pool, "quiet@kept.test")
+	b := signIn(acct.User.ID)
+	const head = "Date,Item,Quantity,Net sales,Total cost\n"
+	read := func(file string) string {
+		return postReport(b, "/register-report", site, file, nil).Body.String()
+	}
+	keep := func(file string, more ...string) *httptest.ResponseRecorder {
+		t.Helper()
+		return postReport(b, "/register-report/keep", site, file, with(keepFields(t, read(file)), append([]string{"register", "Main register"}, more...)...))
+	}
+	has := func(what, page string, want ...string) {
+		t.Helper()
+		for _, w := range want {
+			if !strings.Contains(page, w) {
+				t.Errorf("%s lacks %q", what, w)
+			}
+		}
+	}
+
+	wrong := head + day(4) + ",Tea,1,10.00,4.00\n" + day(3) + ",Tea,2,20.00,8.00\n" + day(2) + ",Tea,1,10.00,4.00\n"
+	if rec := keep(wrong); rec.Code != http.StatusSeeOther {
+		t.Fatalf("not kept: %d", rec.Code)
+	}
+	// The middle day's sale belongs to the day after it.
+	corrected := head + day(4) + ",Tea,1,10.00,4.00\n" + day(2) + ",Tea,3,30.00,12.00\n"
+	has("the page of the correction", read(corrected), "$40.00", "This file covers "+said(3)+" and has no sales then. If you use it, no sales are counted for that day")
+	if rec := keep(corrected); rec.Code != http.StatusConflict {
+		t.Errorf("kept without an answer: %d", rec.Code)
+	}
+	rec := keep(corrected, "answer", "replace")
+	if rec.Code != http.StatusSeeOther {
+		t.Fatalf("the correction isn't kept: %d", rec.Code)
+	}
+	newer := strings.TrimSuffix(rec.Header().Get("Location"), "?done=kept")
+	sum := b.page("/register-report/summary")
+	has("the summary", sum, "$40.00", "Your report has no sales for "+said(3), "No report for 4 of these 7 days",
+		"Cost of what was sold on your register", "Gross profit from your register", "Rent, wages and other costs are not taken off, and sales made in AumKeeper are not in it")
+	if strings.Contains(sum, "$60.00") || strings.Contains(sum, "before the day was over") {
+		t.Error("the moved sale counts twice, or a finished day is called unfinished")
+	}
+
+	// The first report again: nothing would double, and the page says why it
+	// doesn't count and how it could.
+	page := read(wrong)
+	has("the page of a replaced report", page, "already kept a report with exactly these sales", "a newer report took its place")
+	if strings.Contains(page, "would double your sales") {
+		t.Error("a report that isn't counted is said to double sales")
+	}
+
+	// The day without sales is filled in without a question.
+	missed := head + day(3) + ",Tea,1,5.00,2.00\n"
+	if strings.Contains(read(missed), "Some of these days are already kept") {
+		t.Error("a day without sales asks what to do with it")
+	}
+	if rec := keep(missed); rec.Code != http.StatusSeeOther {
+		t.Errorf("a missed day: %d", rec.Code)
+	}
+	has("the summary", b.page("/register-report/summary"), "$45.00")
+	has("the replaced day", b.page(newer), "counts in the summary for "+said(4)+", "+said(2))
+
+	// Today's report is kept before today is over.
+	noon := head + day(0) + ",Tea,1,7.00,2.00\n"
+	has("today's report", read(noon), "Today isn&#39;t over yet")
+	if strings.Contains(read(head+day(1)+",Tea,1,7.00,2.00\n"), "over yet") {
+		t.Error("yesterday isn't over")
+	}
+	rec = keep(noon)
+	if rec.Code != http.StatusSeeOther {
+		t.Fatalf("today's report: %d", rec.Code)
+	}
+	has("the kept report", b.page(rec.Header().Get("Location")), "wasn&#39;t over when it was kept")
+	// As if that was yesterday.
+	if _, err := pool.Exec(ctx, `WITH i AS (UPDATE pos_imports SET first_day = first_day - 1, through_day = through_day - 1, last_day = last_day - 1, created_at = created_at - INTERVAL '24 hours' WHERE workspace_id = $1 AND first_day = $2::date RETURNING id),
+		d AS (UPDATE pos_import_days SET day = day - 1 WHERE import_id = (SELECT id FROM i)) UPDATE pos_import_facts SET day = day - 1 WHERE import_id = (SELECT id FROM i)`, acct.Workspace.ID, day(0)); err != nil {
+		t.Fatal(err)
+	}
+	has("the summary a day later", b.page("/register-report/summary"), "$52.00", "Your report for "+said(1)+" was kept before the day was over")
+}
+
 // The largest file, through the whole app.
 func TestKeepLargestRegisterReport(t *testing.T) {
 	ctx := context.Background()
