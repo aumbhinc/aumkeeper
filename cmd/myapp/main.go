@@ -969,22 +969,21 @@ func buildRoutesWithMailer(renderer *render.Renderer, pool *pgxpool.Pool, mailer
 	mux.Handle("/customers", protect(customersHandler))
 	mux.Handle("/addcustomer", protect(customersHandler))
 	mux.Handle("/customers/", protect(customersHandler))
-	// Add many tasks, customers or orders at once from a list (#1678).
+	// Add many records at once from a list or a spreadsheet (#1678, #1705).
 	var listService *services.ListImportService
 	if pool != nil {
 		listService = &services.ListImportService{
 			Repo: repository.NewListImportRepository(repository.New(pool)), Tasks: taskService, Staff: staffService,
 			Customers: customerService, Products: productService, Orders: orderService, Location: config.Location(), Now: time.Now,
-			Books: repository.NewBooksLock(repository.New(pool)),
+			Books: repository.NewBooksLock(repository.New(pool)), Schedule: scheduleService, Ledger: ledgerService,
 		}
 	}
 	listImport := protect(handlers.NewListImportHandler(renderer, listService))
-	mux.Handle("/tasks/import", listImport)
-	mux.Handle("POST /tasks/import/commit", listImport)
-	mux.Handle("/customers/import", listImport)
-	mux.Handle("POST /customers/import/commit", listImport)
-	mux.Handle("/orders/import", listImport)
-	mux.Handle("POST /orders/import/commit", listImport)
+	for _, page := range []string{"/tasks", "/customers", "/orders", "/schedule", "/purchasing", "/ledger"} {
+		mux.Handle(page+"/import", listImport)
+		mux.Handle("GET "+page+"/import/template", listImport)
+		mux.Handle("POST "+page+"/import/commit", listImport)
+	}
 	products := handlers.NewProductsHandler(renderer, productService)
 	if pool != nil {
 		products.Online = pool
