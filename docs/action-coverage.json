@@ -1216,6 +1216,18 @@
       "note": "Read-only filter or download."
     },
     {
+      "key": "GET /executive/tax",
+      "surface": "form",
+      "route": "GET /executive/tax",
+      "job": "daily-reconciliation",
+      "service": "handlers.TaxReportHandler",
+      "permission": "owner-admin",
+      "status": "exception:read-only",
+      "tool": "",
+      "autonomy": "none",
+      "note": "Read-only filter or download."
+    },
+    {
       "key": "GET /orders/find",
       "surface": "form",
       "route": "GET /orders/find",
@@ -2753,6 +2765,18 @@
       "tool": "",
       "autonomy": "none",
       "note": "Works out example sales for what is typed; saves nothing."
+    },
+    {
+      "key": "POST /settings/business/tax-categories",
+      "surface": "form",
+      "route": "POST /settings/business/tax-categories",
+      "job": "account-and-data",
+      "service": "services.FinanceService",
+      "permission": "owner-admin",
+      "status": "blocked:owner-decision",
+      "tool": "",
+      "autonomy": "none",
+      "note": "Which products are taxed differently, and at what rate (#1536). Aum may explain it, never change it."
     },
     {
       "key": "ANY /data/audit",

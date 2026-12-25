@@ -30,6 +30,8 @@ What the code enforces on 18 Dec 2026, read from `internal/domain/account.go`, t
 | See wages, dependents and payroll | yes | yes | no | no | `CanManagePay`, `account.go:94`; `api/handlers/staff_form.go:30`, `timesheet.go:161`, `staff_review.go:44` |
 | Give discounts, sell without sales tax | yes | yes | no | no | `CanGiveDiscounts` in `account.go` |
 | See and change Business settings, the tax rate on New sale included (#1535). An accountant: [below](#accountant) | yes | only if an owner allowed them | no | no | `CanChangeFinance` in `account.go`; again at every save in `financeActor`, `internal/repository/finance_repo.go` |
+| Add, change and retire tax categories (#1536) | yes | only if an owner allowed them | no | no | as above; `FinanceRepository.SaveTaxCategory` |
+| Choose a product's tax category | yes | yes | no | no | like its price: `ErrPricesLocked` in `product_service.go` |
 | Choose which admins and accountants may change Business settings | yes | no | no | no | `FinanceRepository.SetAccess` |
 | Export the business's data (payroll follows the payroll page; audit history, books closing, decisions, support access and menu price sources are in the owner's ZIP only) | yes | yes | no | no | `api/handlers/data.go`, `internal/repository/workspace_data_export.go` |
 | Download the accountant export | yes | yes | no | no | `api/handlers/accountant_export.go:40` |
@@ -63,11 +65,11 @@ Only an owner can invite an accountant, cancel the invitation or remove them, on
 
 | An accountant can | An accountant can't |
 |---|---|
-| Read Reports and download its sales and payments files | See payroll, wages, staff, the timesheet or hours worked. The ledger shows a pay run as one total |
+| Read Reports, tax by rate included, and download its sales and payments files | See payroll, wages, staff, the timesheet or hours worked. The ledger shows a pay run as one total |
 | Read the ledger, its CSV, the cash drawer and the opening cash page | Export all the data (it holds staff and customer records) |
 | Read orders, receipts, invoices and invoice PDFs, with the customer details on them | Open customers, products, tasks, support, Team, Billing, the online store or a customer statement |
 | Read purchase orders, supplier bills and what is owed | Sell, refund, record a payment, or change any record |
-| Read Business settings, try its example and download the summary | Use Aum, or a store PIN (that is a staff member's) |
+| Read Business settings and the tax categories, try the example and download the summary | Use Aum, or a store PIN (that is a staff member's) |
 | Change Business settings, only while an owner allows it there | Allow anyone else |
 | Set up two-factor sign-in. It is required of them when the business requires it | Require it of others |
 

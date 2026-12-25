@@ -468,7 +468,7 @@ func createOrderWithChannel(ctx context.Context, tx pgx.Tx, o domain.Order, pick
 		}
 		o.Items[i].UnitPrice, o.Items[i].PriceNote = domain.Dollars(unit), note
 		need[it.ProductID] += o.Items[i].StockUnits()
-		lines[i] = domain.PriceLine{UnitCents: unit, Quantity: it.Quantity, Discount: it.LineDiscount}
+		lines[i] = domain.PriceLine{UnitCents: unit, Quantity: it.Quantity, Discount: it.LineDiscount, Tax: p.Tax}
 	}
 	for id, n := range need {
 		if p := products[id]; p.StockQuantity < n {
@@ -500,17 +500,21 @@ func createOrderWithChannel(ctx context.Context, tx pgx.Tx, o domain.Order, pick
 	}
 
 	for i, it := range o.Items {
+		o.Items[i].Sold = priced[i].Sold
 		// The unit price was worked out above from the locked catalog rows;
 		// the line total must match what was priced.
 		if err := tx.QueryRow(ctx, `
 			INSERT INTO order_items (order_id, product_id, sku, name, quantity, unit_price, discount, line_total,
-			                         pack_id, pack_units, price_note, unit_cost_snapshot)
+			                         pack_id, pack_units, price_note, unit_cost_snapshot,
+			                         tax_category, tax_kind, tax_rate, net_cents, tax_cents)
 			VALUES ($1, $2, $3, $4, $5::int, $6::numeric, $7::numeric, $6::numeric * $5::int - $7::numeric,
-			        NULLIF($8, 0), $9, $10, (SELECT NULLIF(cost, 0) FROM products WHERE id = $2 AND workspace_id = $11))
+			        NULLIF($8, 0), $9, $10, (SELECT NULLIF(cost, 0) FROM products WHERE id = $2 AND workspace_id = $11),
+			        NULLIF($12, ''), $13, $14, $15, $16)
 			RETURNING unit_price::float8, discount::float8, line_total::float8`,
 			o.ID, it.ProductID, o.Items[i].SKU, o.Items[i].Name, it.Quantity,
 			domain.DecimalString(lines[i].UnitCents), domain.DecimalString(priced[i].Discount),
 			it.PackID, o.Items[i].PackUnits, o.Items[i].PriceNote, o.WorkspaceID,
+			o.Items[i].Sold.Category, o.Items[i].Sold.Kind, o.Items[i].Sold.Rate, o.Items[i].Sold.Net, o.Items[i].Sold.TaxCents,
 		).Scan(&o.Items[i].UnitPrice, &o.Items[i].Discount, &o.Items[i].LineTotal); err != nil {
 			return domain.Order{}, fmt.Errorf("insert item: %w", err)
 		}
@@ -533,6 +537,8 @@ func createOrderWithChannel(ctx context.Context, tx pgx.Tx, o domain.Order, pick
 	o.TaxRate, o.TaxInclusive = tax.Rate, tax.Inclusive
 	if tax.Exempt {
 		o.TaxRate = 0
+	} else if rates := o.TaxByRate(); len(rates) == 1 {
+		o.TaxRate = rates[0].Rate
 	}
 	if err := tx.QueryRow(ctx, `
 		UPDATE orders SET subtotal = $2::numeric, discount = $3::numeric, tax_rate = $4, tax = $5::numeric, total = $6::numeric,
@@ -545,6 +551,14 @@ func createOrderWithChannel(ctx context.Context, tx pgx.Tx, o domain.Order, pick
 		return domain.Order{}, fmt.Errorf("total: %w", err)
 	}
 	return o, nil
+}
+
+// soldColumns and soldDest read how order item oi was taxed when it was sold.
+const soldColumns = `COALESCE(oi.tax_category, ''), COALESCE(oi.tax_kind, ''), COALESCE(oi.tax_rate, 0)::float8,
+	COALESCE(oi.net_cents, 0), COALESCE(oi.tax_cents, 0), oi.net_cents IS NOT NULL`
+
+func soldDest(s *domain.TaxedLine) []any {
+	return []any{&s.Category, &s.Kind, &s.Rate, &s.Net, &s.TaxCents, &s.Taxed}
 }
 
 func (r *orderRepository) Get(ctx context.Context, workspaceID, orderID int) (domain.Order, error) {
@@ -583,15 +597,15 @@ func (r *orderRepository) Get(ctx context.Context, workspaceID, orderID int) (do
 	items, err := r.repos.DB.Query(ctx, `
 		SELECT id, product_id, sku, name, quantity, unit_price::float8, discount::float8, line_total::float8,
 		       COALESCE(pack_id, 0), pack_units, price_note,
-		       COALESCE((SELECT SUM(ri.quantity) FROM sale_reversal_items ri WHERE ri.item_id = oi.id), 0)::int
+		       COALESCE((SELECT SUM(ri.quantity) FROM sale_reversal_items ri WHERE ri.item_id = oi.id), 0)::int, `+soldColumns+`
 		FROM order_items oi WHERE order_id = $1 ORDER BY id`, o.ID)
 	if err != nil {
 		return domain.Order{}, fmt.Errorf("get items: %w", err)
 	}
 	for items.Next() {
 		var it domain.OrderItem
-		if err := items.Scan(&it.ID, &it.ProductID, &it.SKU, &it.Name, &it.Quantity, &it.UnitPrice, &it.Discount, &it.LineTotal,
-			&it.PackID, &it.PackUnits, &it.PriceNote, &it.Reversed); err != nil {
+		if err := items.Scan(append([]any{&it.ID, &it.ProductID, &it.SKU, &it.Name, &it.Quantity, &it.UnitPrice, &it.Discount, &it.LineTotal,
+			&it.PackID, &it.PackUnits, &it.PriceNote, &it.Reversed}, soldDest(&it.Sold)...)...); err != nil {
 			items.Close()
 			return domain.Order{}, fmt.Errorf("scan item: %w", err)
 		}
@@ -865,8 +879,8 @@ func (r *orderRepository) listIDs(ctx context.Context, workspaceID int, want []i
 
 	items, err := r.repos.DB.Query(ctx, `
 		SELECT order_id, product_id, sku, name, quantity, unit_price::float8, discount::float8, line_total::float8,
-		       COALESCE(pack_id, 0), pack_units, price_note
-		FROM order_items WHERE order_id = ANY($1) ORDER BY id`, ids)
+		       COALESCE(pack_id, 0), pack_units, price_note, `+soldColumns+`
+		FROM order_items oi WHERE order_id = ANY($1) ORDER BY id`, ids)
 	if err != nil {
 		return nil, fmt.Errorf("list items: %w", err)
 	}
@@ -874,8 +888,8 @@ func (r *orderRepository) listIDs(ctx context.Context, workspaceID int, want []i
 	for items.Next() {
 		var orderID int
 		var it domain.OrderItem
-		if err := items.Scan(&orderID, &it.ProductID, &it.SKU, &it.Name, &it.Quantity, &it.UnitPrice, &it.Discount, &it.LineTotal,
-			&it.PackID, &it.PackUnits, &it.PriceNote); err != nil {
+		if err := items.Scan(append([]any{&orderID, &it.ProductID, &it.SKU, &it.Name, &it.Quantity, &it.UnitPrice, &it.Discount, &it.LineTotal,
+			&it.PackID, &it.PackUnits, &it.PriceNote}, soldDest(&it.Sold)...)...); err != nil {
 			return nil, fmt.Errorf("scan item: %w", err)
 		}
 		o := &out[index[orderID]]

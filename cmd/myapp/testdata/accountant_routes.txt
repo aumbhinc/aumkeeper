@@ -13,6 +13,9 @@ open    /cash-opening
 open    /dashboard
 open    /executive
 open    GET /executive/export.csv
+open    GET /executive/tax
+open    GET /settings/business/tax-categories
+open    POST /settings/business/tax-categories
 open    /invoices
 open    /invoices/
 open    /ledger

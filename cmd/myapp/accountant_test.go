@@ -183,7 +183,7 @@ func TestAccountantRoutes(t *testing.T) {
 	// What an accountant may do on the open routes. Everything else on them
 	// is refused.
 	allowed := map[string]bool{
-		"GET /executive": true, "GET /executive/export.csv": true, "GET /ledger": true,
+		"GET /executive": true, "GET /executive/export.csv": true, "GET /executive/tax": true, "GET /settings/business/tax-categories": true, "GET /ledger": true,
 		"GET /cash-drawer": true, "GET /cash-opening": true,
 		"GET /orders": true, "GET " + fmt.Sprintf("/orders/%d/receipt", b.order): true,
 		"GET /invoices": true, "GET " + fmt.Sprintf("/invoices/%d.pdf", b.invoice): true,

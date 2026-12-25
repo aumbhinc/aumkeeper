@@ -71,6 +71,11 @@ type Product struct {
 	Cost           float64 // purchase cost
 	Tiers          []PriceTier
 
+	// TaxCategoryID is 0 for the business's standard rate, and Tax is then
+	// nil; otherwise Tax is how the category taxes it now (#1536).
+	TaxCategoryID int
+	Tax           *LineTax
+
 	// Packs are other ways to sell it: a 6-pack, a case of 24. They share
 	// StockQuantity, which is always counted in single units.
 	Packs []Pack
