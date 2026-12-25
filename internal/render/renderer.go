@@ -223,6 +223,8 @@ type RenderData struct {
 	// products page, e.g. after uploading a picture.
 	ProductsNotice string
 	ProductsError  string
+	// Photograph is the walk through products without a picture (#1670).
+	Photograph PhotographView
 	// ProductsSummary totals the catalog for the products page.
 	ProductsSummary ProductsSummary
 	// ProductsPaged is set for a large catalog: Products is only its first
@@ -480,11 +482,13 @@ type ProductReportView struct {
 
 	Rows             []ProductReportRow // this page only
 	Total            ProductReportRow   // the whole range
-	Count            int                // products in the whole range
+	Count            int                // rows in the whole range
+	Products         int                // products among them
 	Page, Pages      int
 	PrevURL, NextURL string
 
 	MissingProducts int
+	MissingUnlisted bool // sales with no products listed have no cost
 	MissingSales    int
 	MissingAmount   float64
 }
@@ -497,7 +501,7 @@ type ProductReportRow struct {
 	Sales          float64
 	Cost           float64
 	Profit         float64
-	Margin         int
+	Margin         string
 	CostKnown      bool
 	HasMargin      bool
 }
@@ -1225,6 +1229,11 @@ type ProductRow struct {
 	// there is no price or cost to compare.
 	Margin    int
 	HasMargin bool
+	// Markup is the same profit as a percent of the cost. BelowCost is a
+	// recorded cost above the price. Both are cost figures: show them only
+	// to those who may see cost.
+	Markup    int
+	BelowCost bool
 	// OutOfStock is set at zero stock (LowStock is set too when tracked).
 	OutOfStock bool
 	// NotCounted is set when nobody has counted it yet: the stock is unknown.
@@ -1866,10 +1875,25 @@ func (r *Renderer) OK(w http.ResponseWriter, page string, data *RenderData) {
 	r.Render(w, page, data)
 }
 
+// PhotographView is one step of GET /products/photograph.
+type PhotographView struct {
+	ID            int // 0 when there is no product to show
+	Name, Variant string
+	Barcodes, SKU string
+	Left          int    // products without a photo, this one included
+	Filter        string // what the walk is narrowed to, "" for everything
+	Upload        string // where the picture is posted
+	Skip, Restart string
+	Done          string
+	Saved         bool
+	Error         string
+}
+
 // ProductsSummary totals a workspace's catalog.
 type ProductsSummary struct {
-	Total, Active, Inactive int
-	LowStock, OutOfStock    int
+	NoPhoto, NoPrice, BelowCost int // active products (#1670)
+	Total, Active, Inactive     int
+	LowStock, OutOfStock        int
 	// NoReorderLevel counts active products with no reorder level set;
 	// they can run out without ever appearing in the restock list.
 	NoReorderLevel int

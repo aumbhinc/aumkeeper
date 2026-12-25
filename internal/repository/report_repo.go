@@ -178,7 +178,8 @@ func (r *reportRepository) Executive(ctx context.Context, ws int, from, to, toda
 // before and after the return. Earlier refunds still count toward rounding
 // when only a later reversal is in the report range. units counts single
 // units (a case of 24 is 24). cost_cents is the cost recorded on the sale, or
-// given back by the return, and NULL when it isn't known.
+// given back by the return, and NULL when it isn't known. uncosted marks a sold
+// line with no recorded cost, and every return of one.
 const saleEventsCTE = `
 	WITH orders_in_scope AS (
 		SELECT o.id, o.order_date, o.channel, (o.total - o.tax) * 100 AS net, o.subtotal
@@ -195,18 +196,18 @@ const saleEventsCTE = `
 		FROM orders_in_scope o JOIN order_items i ON i.order_id = o.id
 	), returns AS (
 		SELECT i.order_id, i.channel, i.product_id, i.name, r.reversal_date, -ri.quantity AS packs,
-		       -ri.quantity * i.pack_units AS units, i.quantity, i.net_cents, -ri.cost_cents AS cost_cents,
+		       -ri.quantity * i.pack_units AS units, i.cost_cents IS NULL AS uncosted, i.quantity, i.net_cents, -ri.cost_cents AS cost_cents,
 		       SUM(ri.quantity) OVER (PARTITION BY i.id ORDER BY r.id) AS returned
 		FROM lines i JOIN sale_reversal_items ri ON ri.item_id = i.id
 		JOIN sale_reversals r ON r.id = ri.reversal_id
 	), events AS (
 		SELECT order_id, channel, product_id, name, quantity * pack_units AS units, net_cents,
-		       cost_cents, TRUE AS sold
+		       cost_cents, TRUE AS sold, cost_cents IS NULL AS uncosted
 		FROM lines WHERE order_date BETWEEN $2 AND $3
 		UNION ALL
 		SELECT order_id, channel, product_id, name, units,
 		       FLOOR(net_cents * (returned + packs) / quantity) - FLOOR(net_cents * returned / quantity),
-		       cost_cents, FALSE
+		       cost_cents, FALSE, uncosted
 		FROM returns WHERE reversal_date BETWEEN $2 AND $3
 	)`
 

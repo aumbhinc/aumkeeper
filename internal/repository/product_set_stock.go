@@ -67,7 +67,7 @@ func (r *productRepository) SetStockOnce(ctx context.Context, workspaceID, produ
 	change := total - have
 	if change == 0 {
 		if total == 0 {
-			if err := countZero(ctx, tx, workspaceID, productID, note, by); err != nil {
+			if err := countZero(ctx, tx, workspaceID, productID, setToZeroNote(note), by); err != nil {
 				return none, err
 			}
 			if err := tx.Commit(ctx); err != nil {
