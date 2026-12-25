@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"strings"
 
+	"aumkeeper/internal/currency"
 	"aumkeeper/internal/domain"
 	"aumkeeper/internal/render"
 )
@@ -123,7 +124,8 @@ func undoSale(o domain.Order, state saleState, v receiptViewer) (steps string, m
 // what to do about it, or nil when there is nothing to say. Followed to the
 // letter, it leaves the books, stock and money as one sale of what the
 // customer is taking: TestReceiptWarningActions does so in every state.
-func receiptWarning(o domain.Order, sent string, v receiptViewer) *render.ReceiptWarning {
+// Amounts are written in cur, the business's currency.
+func receiptWarning(o domain.Order, sent string, v receiptViewer, cur currency.Currency) *render.ReceiptWarning {
 	switch sent {
 	case sentMore, sentFewer, sentMixed, sentUnpaid, sentTender, sentAmount, sentGone, sentCheck:
 	default:
@@ -201,7 +203,7 @@ func receiptWarning(o domain.Order, sent string, v receiptViewer) *render.Receip
 	if paid {
 		var ways []string
 		for _, p := range o.Payments {
-			ways = append(ways, domain.PaymentMethodLabel(p.Method)+", "+render.USD(p.Amount))
+			ways = append(ways, domain.PaymentMethodLabel(p.Method)+", "+cur.Format(p.Amount))
 		}
 		if len(ways) == 0 {
 			ways = []string{"nothing to pay"}
@@ -212,7 +214,7 @@ func receiptWarning(o domain.Order, sent string, v receiptViewer) *render.Receip
 		}
 		say(line)
 	} else {
-		say(fmt.Sprintf("%s of %s is recorded as paid.", render.USD(o.Paid()), render.USD(o.Total)))
+		say(fmt.Sprintf("%s of %s is recorded as paid.", cur.Format(o.Paid()), cur.Format(o.Total)))
 	}
 	if state == saleVoidInvoice {
 		say("Its invoice was voided and its items have left stock, so AumKeeper can’t take a payment or put it right here. Send us its number with Send feedback.")
