@@ -81,6 +81,66 @@ func TestReadOddReports(t *testing.T) {
 				Chips,3,9.00
 				Tea,1,2.00
 				Sum,6,15.00`},
+		{name: "a total under another name, without a quantity or in the code column", days: "-", net: 900, qty: 5000, cost: none,
+			file: `UPC,Item,Qty,Net Sales
+				810000000001,Cola,2,4.00
+				810000000002,Chips,3,5.00
+				Sum,,,9.00`},
+		{name: "one product and its sum", days: "-", net: 600, qty: 3000, cost: none,
+			file: `Item,Qty,Net Sales
+				Cola,3,6.00
+				Sum,3,6.00`},
+		{name: "few rows and one that comes to the others", days: "-", net: 500, qty: 3000, cost: 250, unsure: true, caution: `Row 4, "Lunch box", comes to as much as all the other rows`,
+			file: `Item,Qty,Net Sales,Total Cost
+				Cola,1,2.00,1.00
+				Chips,2,3.00,1.50
+				Lunch box,3,5.00,2.50`},
+		{name: "total in a product's name, without the code the others have", days: "-", net: 1050, qty: 6000, cost: none, unsure: true, caution: `Row 4, "Total Protein Bar", was read as a total`,
+			file: `UPC,Item,Qty,Net Sales
+				810000000001,Cola,3,6.00
+				810000000002,Chips,2,3.00
+				,Total Protein Bar,4,11.96
+				810000000004,Tea,1,1.50`},
+		{name: "total in the name of what a receipt sold", days: "261213 261214", net: 1196, qty: 5000, cost: none,
+			file: `Date,Receipt,Item,Qty,Net Sales
+				12/13/2026,1,Mug,2,3.98
+				12/13/2026,2,Pen,1,1.00
+				12/14/2026,2,Total Wipes,1,4.98
+				12/14/2026,3,Ham,1,2.00`},
+		{name: "subtotals with an average price", days: "-", net: 1900, qty: 8000, cost: none,
+			file: `Item,Qty,Avg Price,Net Sales
+				Drinks,,,
+				Cola,3,2.00,6.00
+				Tea,2,1.50,3.00
+				Drinks Total,5,1.80,9.00
+				Snacks,,,
+				Chips,2,3.00,6.00
+				Nuts,1,4.00,4.00
+				Snacks Total,3,3.33,10.00`},
+		{name: "months dated the first", days: "261001 261201", net: 60_000, cost: 30_000, unsure: true, caution: "stand for a whole month",
+			file: `Date,Net Sales,Total Cost
+				10/1/2026,100.00,50.00
+				11/1/2026,200.00,100.00
+				12/1/2026,300.00,150.00`},
+		{name: "months dated the first, in days that the heading gives", days: "261101 261231", net: 50_000, cost: 25_000,
+			file: `11/01/2026 - 12/31/2026
+				Date,Net Sales,Total Cost
+				11/1/2026,200.00,100.00
+				12/1/2026,300.00,150.00`},
+		{name: "weeks", days: "261107 261121", net: 60_000, cost: 30_000, unsure: true, caution: "stand for a whole week",
+			file: `Date,Net Sales,Total Cost
+				11/7/2026,100.00,50.00
+				11/14/2026,200.00,100.00
+				11/21/2026,300.00,150.00`},
+		{name: "a week by its last day", days: "261107 261107", net: 10_000, cost: 5000, unsure: true, caution: "stand for a whole week",
+			file: `Week Ending Date,Net Sales,Total Cost
+				11/7/2026,100.00,50.00`},
+		{name: "the same sale again with its day left out", days: "261201 261202", net: 500, qty: 2000, cost: none, unsure: true, caution: "2 rows without a date repeat the row above",
+			file: `Date,Item,Qty,Net Sales
+				12/01/2026,Cola,1,2.00
+				,Cola,1,2.00
+				12/02/2026,Tea,1,3.00
+				,Tea,1,3.00`},
 		{name: "all products first", days: "-", net: 90_000, qty: 30_000, cost: none,
 			file: `Item,Qty,Net Sales
 				All items,30,900.00

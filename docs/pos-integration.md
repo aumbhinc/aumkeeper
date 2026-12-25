@@ -73,7 +73,7 @@ Traps:
 - A CSV from Lightspeed can lose zeros at the start of a code and change codes over 14 characters; it recommends XLSX [29].
 - `sheetimport` gives an Excel date as it is shown when the cell has a date format, and as its stored number (`46380`) when it has none. The reader takes both in a date column.
 - `Fuel Sales` beside `Inside Sales` are parts of the sales, and `Total Gallons` is not money. The reader asks, or uses the total, instead of taking the first of them.
-- Where a file leaves something open that could make profit look too high (is the tax in it, are refunds off, is a cost for one or for the row), the page says so beside the figures and gives no net profit.
+- Where a file leaves something open that could make profit look too high (is the tax in it, are refunds off, is a cost for one or for the row, does a date stand for a whole week or month, is a row a product or a total), the page says so beside the figures and gives no net profit.
 
 # B. How it works
 

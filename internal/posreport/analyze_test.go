@@ -355,6 +355,7 @@ func TestAnalyzeFalseMatches(t *testing.T) {
 		{ID: 2, Name: "Cola", CostCents: cents(80), Codes: []ItemCode{{Value: "049000000443", Units: 1}}},
 		{ID: 3, Name: "Sea salt", CostCents: cents(100), Codes: []ItemCode{{Value: "12345670", Units: 1}}},
 		{ID: 4, Name: "Tea", CostCents: cents(100), Codes: []ItemCode{{Value: "TEA", Units: 1, SKU: true}}},
+		{ID: 5, Name: "Red mug", CostCents: cents(900), Codes: []ItemCode{{Value: "6", Units: 1, SKU: true}}},
 	}
 	for _, tc := range []struct {
 		code, name string
@@ -363,6 +364,7 @@ func TestAnalyzeFalseMatches(t *testing.T) {
 		{"5", "Potato chips 12 pack", 0}, // both only happen to be number 5
 		{"5", "MUG BLUE 12OZ", 1},
 		{"5", "", 1},
+		{"5", "Red Mug", 5},         // the name says it better than the number
 		{"012345678905", "Cola", 0}, // a case, say: not the bottle's cost
 		{"49000000443", "CCE 20 OZ", 2},
 		{"", "Cola", 2},

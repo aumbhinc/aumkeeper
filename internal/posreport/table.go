@@ -47,6 +47,7 @@ type table struct {
 	comma    bool           // decimals come after a comma
 	negative bool           // discounts are written as negative amounts
 	dayFirst bool
+	example  string // a date that could be month first or day first
 	by       saleBy
 	back     int // the refunds column taken off the gross sales, -1 for none
 	notes    []string
@@ -1027,6 +1028,7 @@ func (t *table) settleDates() (from, to time.Time) {
 	case dayFirst > 0:
 		t.dayFirst = true
 	case monthFirst == 0 && example != "":
+		t.example = short(example)
 		if d, ok := readDate(example, nil); ok {
 			if v, ok := d.at(false, time.UTC); ok {
 				t.note("The dates could be month first or day first. They were read month first, so %s is %s.", short(example), v.Format("January 2, 2006"))
@@ -1045,6 +1047,47 @@ func (t *table) settleDates() (from, to time.Time) {
 		return time.Time{}, time.Time{}
 	}
 	return from, to
+}
+
+// settleBuckets looks for dates that stand for more than their own day, as in
+// a report by month that dates each row the first. The expenses of the first
+// to the last of those dates would be too few.
+func (t *table) settleBuckets(lines []Line) {
+	if !t.has(FieldDate) || t.has(FieldReceipt) {
+		return
+	}
+	seen := map[time.Time]bool{}
+	for _, l := range lines {
+		if !l.Date.IsZero() {
+			seen[l.Date] = true
+		}
+	}
+	days := slices.SortedFunc(maps.Keys(seen), time.Time.Compare)
+	every := func(ok func(time.Time) bool) bool {
+		return !slices.ContainsFunc(days, func(d time.Time) bool { return !ok(d) })
+	}
+	heading := words(t.name(FieldDate))
+	what, other := "", ""
+	switch {
+	case len(days) == 0:
+		return
+	case slices.Contains(heading, "week"):
+		what = "week"
+	case slices.Contains(heading, "month"):
+		what = "month"
+	case len(days) > 1 && (every(func(d time.Time) bool { return d.Day() == 1 }) || every(func(d time.Time) bool { return d.AddDate(0, 0, 1).Day() == 1 })):
+		what = "month"
+		if t.example != "" {
+			other = fmt.Sprintf(" If %s has the day first, choose that under \"If the file was read wrong\" and read the file again.", t.example)
+		}
+	case len(days) > 2 && every(func(d time.Time) bool {
+		return int(d.Sub(days[0]).Round(24*time.Hour).Hours())%(7*24) == 0
+	}):
+		what = "week"
+	default:
+		return
+	}
+	t.doubt("Each date may stand for a whole %s. Then the report covers more days than it seems to, and has more expenses.%s", what, other)
 }
 
 func (t *table) place() *time.Location {

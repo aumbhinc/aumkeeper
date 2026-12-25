@@ -591,10 +591,10 @@ func (t registerWords) suggestion(s posreport.Suggestion) render.RegisterSuggest
 		out.LinkText = "Add a cost"
 	case posreport.ActAdd:
 		out.Title = "Add " + many + " to AumKeeper"
-		out.Why = "Your register sold this, but it isn't in your products and the file has no cost for it, so its profit isn't known."
+		out.Why = "Your register sold this, but it wasn't found in your products and the file has no cost for it, so its profit isn't known."
 		out.LinkText = "Add the product"
 		if s.Count > 1 {
-			out.Why = "Your register sold these, but they aren't in your products and the file has no cost for them, so their profit isn't known."
+			out.Why = "Your register sold these, but they weren't found in your products and the file has no cost for them, so their profit isn't known."
 			out.LinkText = "Add products from a spreadsheet"
 		}
 	case posreport.ActStock:
@@ -664,7 +664,7 @@ func (t registerWords) sections(a posreport.Result) []render.RegisterSection {
 	products("no-cost", "Products with no cost", "In your products, but without what you pay for them. A cost of 0 counts as not entered.", a.NoCost, func(p posreport.Product) render.RegisterRow {
 		return render.RegisterRow{URL: registerProductURL(p, "#cost"), Sub: "Add its cost", Amount: t.money(p.NetCents)}
 	})
-	missing := "Your register sold these and AumKeeper has no product with the same barcode, SKU or name."
+	missing := "Your register sold these, and none of your products is surely the same by barcode, SKU or name."
 	if a.CatalogEmpty {
 		missing = "You have no products in AumKeeper yet."
 	}

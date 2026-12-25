@@ -1,11 +1,13 @@
 package posreport
 
 import (
+	"cmp"
 	"errors"
 	"fmt"
 	"slices"
 	"strings"
 	"time"
+	"unicode"
 
 	"aumkeeper/internal/sheetimport"
 )
@@ -160,6 +162,8 @@ func readSheet(s sheetimport.Sheet, opt Options) (Report, *NeedColumns) {
 	// Days without a sale are on no row, but the heading has them.
 	if rep.From.IsZero() || !from.IsZero() && !from.After(rep.From) && !to.Before(rep.To) {
 		rep.From, rep.To = from, to
+	} else {
+		t.settleBuckets(rep.Lines)
 	}
 	rep.Notes, rep.Cautions = t.notes, t.cautions
 	rep.Unsure, rep.BeforeDiscounts, rep.TaxUnclear = t.unsure, t.noDiscounts, t.taxUnclear
@@ -200,6 +204,7 @@ type walk struct {
 	sections  bool            // some lines have theirs from there
 	groups    map[string]bool // departments seen, in lower case
 	all, part int64           // sales so far, and since the last subtotal
+	partQty   int64
 	partLines int
 	coded     int // lines with a code
 	stated    *int64
@@ -218,6 +223,7 @@ type walk struct {
 	first     time.Time // the one day named above the headings
 	day       time.Time // the day named on a row of its own
 	dayRows   bool      // there are such rows
+	guessed   []string  // rows that are likely totals, but could be products
 }
 
 func (w *walk) skip(r *sheetimport.Row, why string) {
@@ -316,7 +322,7 @@ func (w *walk) row(r *sheetimport.Row) {
 		if receipt := t.text(r, FieldReceipt); how == good && kind != 's' && (receipt == "" || totalWord(receipt)) {
 			w.state(net, kind == 'g')
 		}
-		w.part, w.partLines = 0, 0
+		w.part, w.partQty, w.partLines = 0, 0, 0
 		w.skip(r, whyTotal)
 		return
 	}
@@ -462,7 +468,7 @@ func (w *walk) row(r *sheetimport.Row) {
 	if code != "" {
 		w.coded++
 	}
-	w.all, w.part, w.partLines = w.all+net, w.part+net, w.partLines+1
+	w.all, w.part, w.partQty, w.partLines = w.all+net, w.part+net, w.partQty+qty, w.partLines+1
 	w.rep.Lines = append(w.rep.Lines, line)
 }
 
@@ -537,7 +543,7 @@ func (w *walk) group(r *sheetimport.Row) bool {
 		return false
 	}
 	w.section = withoutPeople(oneLine(strings.TrimSpace(rest)))
-	w.part, w.partLines = 0, 0
+	w.part, w.partQty, w.partLines = 0, 0, 0
 	return true
 }
 
@@ -579,7 +585,7 @@ func (w *walk) dated(r *sheetimport.Row) bool {
 			w.rep.Lines[i].Date = w.first
 		}
 	}
-	w.day, w.part, w.partLines = day, 0, 0
+	w.day, w.part, w.partQty, w.partLines = day, 0, 0, 0
 	return true
 }
 
@@ -676,7 +682,10 @@ func (w *walk) dropTotals() {
 	}
 
 	if w.t.has(FieldDate) && w.noDate > 0 {
-		if sums := w.productTotals(); len(sums) == w.noDate {
+		if sums, sure := w.productTotals(); len(sums) == w.noDate {
+			if !sure {
+				w.t.doubt("%d rows without a date repeat the row above, so they were read as totals and not counted. If they are sales, the sales here are too low.", w.noDate)
+			}
 			drop(sums)
 			w.noDate = 0
 		}
@@ -691,23 +700,49 @@ func (w *walk) dropTotals() {
 	}
 	for _, i := range []int{len(rep.Lines) - 1, 0} {
 		l := rep.Lines[i]
-		others := len(rep.Lines) - 1
-		if l.Code != "" || l.Receipt != "" || !l.Date.IsZero() || l.NetCents == 0 || !near(l.NetCents*2, net) || l.QtyMilli*2 != qty ||
-			others < 2 || others == 2 && qty == 0 ||
-			slices.ContainsFunc(rep.Lines, func(o Line) bool { return o.Row != l.Row && o.Name == l.Name && o.Category == l.Category }) {
+		others, label := len(rep.Lines)-1, cmp.Or(l.Name, l.Code, l.Category)
+		named := sumLabel(label)
+		coded := l.Code != "" && (l.Name != "" || strings.ContainsAny(l.Code, "0123456789"))
+		if coded || l.Receipt != "" || !l.Date.IsZero() || l.NetCents == 0 || !near(l.NetCents*2, net) ||
+			l.QtyMilli*2 != qty && !(named && l.QtyMilli == 0) ||
+			!named && (others < 2 || others == 2 && qty == 0) || others < 1 ||
+			slices.ContainsFunc(rep.Lines, func(o Line) bool {
+				return o.Row != l.Row && o.Name == l.Name && o.Code == l.Code && o.Category == l.Category
+			}) {
 			continue
 		}
 		drop(map[int]bool{i: true})
-		if rep.StatedNetCents == nil {
+		switch {
+		case !named && others < 10: // so few can come to the same by chance
+			w.t.doubt("Row %d, %q, comes to as much as all the other rows together, so it was read as their total and not counted. If it was sold like the others, the sales here are too low.", l.Row, short(label))
+		case rep.StatedNetCents == nil:
 			rep.StatedNetCents = &l.NetCents
 		}
 		return
 	}
 }
 
+var (
+	sumWords  = set("sum sums overall all everything tot")
+	sumBeside = set("sales net gross amount item items product products department departments category categories rows report store the of for")
+)
+
+// sumLabel says that a name is a total's, though without the word.
+func sumLabel(s string) bool {
+	found := false
+	for _, p := range strings.FieldsFunc(strings.ToLower(s), func(r rune) bool { return !unicode.IsLetter(r) }) {
+		if !sumWords[p] && !sumBeside[p] {
+			return false
+		}
+		found = found || sumWords[p]
+	}
+	return found
+}
+
 // productTotals finds the rows without a date that add up the rows of the
-// same product right above them.
-func (w *walk) productTotals() map[int]bool {
+// same product right above them. sure is false when none adds up more than
+// one row: then they may be the same sale again, with the date left out.
+func (w *walk) productTotals() (rows map[int]bool, sure bool) {
 	lines, sums := w.rep.Lines, map[int]bool{}
 	proof := 0
 	for i := 0; i < len(lines); {
@@ -719,21 +754,22 @@ func (w *walk) productTotals() map[int]bool {
 			var net, qty int64
 			for _, l := range lines[i:last] {
 				if l.Date.IsZero() {
-					return nil
+					return nil, false
 				}
 				net, qty = net+l.NetCents, qty+l.QtyMilli
 			}
 			if near(net, lines[last].NetCents) && qty == lines[last].QtyMilli {
 				sums[last] = true
 				proof += last - i
+				sure = sure || last-i > 1
 			}
 		}
 		i = end
 	}
 	if proof < 2 {
-		return nil
+		return nil, false
 	}
-	return sums
+	return sums, sure
 }
 
 // total says whether a row is a total: 'g' of the whole report, 't' of what
@@ -759,6 +795,15 @@ func (w *walk) total(r *sheetimport.Row, code, name string, net int64, known boo
 			return kind
 		}
 	}
+	group := w.groups[strings.ToLower(rest)] || w.section != "" && strings.EqualFold(rest, w.section)
+	adds := known && near(net, w.part) && w.partLines > 0
+	guess := func() byte {
+		if known && net != 0 {
+			w.guessed = append(w.guessed, fmt.Sprintf("Row %d, %q,", r.Line, short(withoutPeople(name))))
+		}
+		return 's'
+	}
+	qty, counted := t.quantity(r)
 	switch _, how := t.number(r, FieldPrice); {
 	case !maybe && known && w.unnamed(code, name, r):
 		return 't' // only amounts
@@ -769,12 +814,23 @@ func (w *walk) total(r *sheetimport.Row, code, name string, net int64, known boo
 	case name == "" && w.product:
 		return 's'
 	case how == good:
-		return 0 // a product has a price, a total doesn't
-	case w.groups[strings.ToLower(rest)], w.section != "" && strings.EqualFold(rest, w.section),
-		hasCode && w.coded*2 > len(w.rep.Lines),
-		known && w.partLines > 1 && near(net, w.part),
-		w.rep.Kind == DailyTotals:
+		// A product has a price. A subtotal may have the average price, which
+		// times the quantity is seldom exact.
+		if p, how := t.priced(r); adds && (group || w.partLines > 1 && qty == w.partQty && how == good && !near(p, net)) {
+			return 's'
+		}
+		return 0
+	case group, w.rep.Kind == DailyTotals:
 		return 's'
+	case t.text(r, FieldReceipt) != "":
+		return 0 // sold on that receipt
+	case adds && w.partLines > 1:
+		if counted == good && qty != w.partQty {
+			return guess()
+		}
+		return 's'
+	case hasCode && w.coded*2 > len(w.rep.Lines):
+		return guess()
 	}
 	return 0
 }
@@ -977,6 +1033,13 @@ func (w *walk) finish() {
 		rep.StatedNetCents = w.stated
 	}
 	w.dropTotals()
+	if len(w.guessed) > 0 && (rep.StatedNetCents == nil || !near(*rep.StatedNetCents, w.all)) {
+		more := ""
+		if n := len(w.guessed) - 1; n > 0 {
+			more = fmt.Sprintf(" So %s.", many(n, "was one more row", "were %d more rows"))
+		}
+		t.doubt("%s was read as a total and not counted. If it is a product, the sales here are too low.%s", w.guessed[0], more)
+	}
 	if w.unread > 0 {
 		t.doubt("%s not be read and %s not in these figures. See the rows left out below.", many(w.unread, "row could", "rows could"), oneOr(w.unread, "is", "are"))
 	}

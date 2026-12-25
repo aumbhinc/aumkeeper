@@ -617,8 +617,10 @@ func (c catalog) match(l Line) (*Item, int64, Match) {
 	code := strings.TrimSpace(l.Code)
 	// A short number is often the register's own count of its products: its
 	// 12 and AumKeeper's 12 may be two things, so the names have to agree.
+	// A product of exactly that name comes first.
 	short := code != "" && len(code) < 8 && strings.Trim(code, "0123456789") == ""
 	d := digits(code)
+	named, units, byName := found(c.names[strings.ToLower(clean(l.Name))], ByName)
 	for _, try := range []struct {
 		refs    []codeRef
 		how     Match
@@ -631,15 +633,14 @@ func (c catalog) match(l Line) (*Item, int64, Match) {
 		if code == "" {
 			break
 		}
-		if it, n, how := found(try.refs, try.how); it != nil && (try.certain || alike(l.Name, it.Name)) {
+		if it, n, how := found(try.refs, try.how); it != nil && (try.certain || alike(l.Name, it.Name) && (named == nil || named == it)) {
 			return it, n, how
 		}
 	}
-	it, n, how := found(c.names[strings.ToLower(clean(l.Name))], ByName)
-	if it != nil && len(d) >= 10 && slices.ContainsFunc(it.Codes, func(c ItemCode) bool { return !c.SKU && len(digits(c.Value)) >= 10 }) {
+	if named != nil && len(d) >= 10 && slices.ContainsFunc(named.Codes, func(c ItemCode) bool { return !c.SKU && len(digits(c.Value)) >= 10 }) {
 		return nil, 1, Unmatched // the same name in another size
 	}
-	return it, n, how
+	return named, units, byName
 }
 
 // sizeWords are on too many products to say that two are the same.
