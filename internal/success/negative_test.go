@@ -11,6 +11,7 @@ import (
 // Imported or prepared records can be older than the business. A time before
 // registration is not a duration: it is not recorded (#1671). Rolled back.
 func TestTimesBeforeRegistrationAreNotRecorded(t *testing.T) {
+	trackFrom(t, time.Date(2000, 1, 1, 0, 0, 0, 0, time.UTC))
 	pool := testPool(t)
 	ctx := context.Background()
 	tx, err := pool.Begin(ctx)

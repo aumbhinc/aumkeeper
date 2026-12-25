@@ -14,13 +14,13 @@ const onlineNowSQL = `EXISTS (SELECT 1 FROM storefronts s JOIN products p ON p.w
 	WHERE s.workspace_id = $1 AND s.enabled AND p.online_published AND p.status = 'active'
 	  AND p.online_price IS NOT NULL AND p.min_age IS NULL)`
 
-// wentOnlineTrackedFrom is set safely after any likely deploy of this
+// WentOnlineTrackedFrom is set safely after any likely deploy of this
 // tracking, not at it: a business that was already online when the code
 // arrived would otherwise be given a later "first" time. One created before
 // it shows "not recorded" for going online unless it used the Go online
 // steps, which record for every business. Unknown is acceptable; a wrong
 // time shown as fact is not. A variable only so tests can set it (#1671).
-var wentOnlineTrackedFrom = time.Date(2026, 12, 29, 0, 0, 0, 0, time.UTC)
+var WentOnlineTrackedFrom = time.Date(2026, 12, 29, 0, 0, 0, 0, time.UTC)
 
 // trackWentOnline runs write, a change that can put a product in front of
 // customers, and records the first time the business went online (#1671).
@@ -28,7 +28,7 @@ var wentOnlineTrackedFrom = time.Date(2026, 12, 29, 0, 0, 0, 0, time.UTC)
 // change itself.
 //
 // Only the change that takes a business from offline to online records it,
-// only for businesses created since wentOnlineTrackedFrom, and never for one
+// only for businesses created since WentOnlineTrackedFrom, and never for one
 // with an online order, which shows it was online before.
 // Recording never fails the change (see aside).
 func trackWentOnline(ctx context.Context, db CommerceDB, workspaceID int, write func() error) error {
@@ -51,7 +51,7 @@ func trackWentOnline(ctx context.Context, db CommerceDB, workspaceID int, write 
 			SELECT $1, 'went_online' WHERE `+onlineNowSQL+`
 			  AND EXISTS (SELECT 1 FROM workspaces w WHERE w.id = $1 AND w.created_at >= $2)
 			  AND NOT EXISTS (SELECT 1 FROM orders o WHERE o.workspace_id = $1 AND o.channel <> 'counter')
-			ON CONFLICT (workspace_id, event_type) DO NOTHING`, workspaceID, wentOnlineTrackedFrom)
+			ON CONFLICT (workspace_id, event_type) DO NOTHING`, workspaceID, WentOnlineTrackedFrom)
 		return err
 	}); err != nil {
 		log.Printf("went online: record workspace=%d: %v", workspaceID, err)

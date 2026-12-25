@@ -128,7 +128,7 @@ func TestEveryWayOnlineRecordsTheFirstTimeOnce(t *testing.T) {
 // depends on today's date.
 func trackFrom(t *testing.T, at time.Time) {
 	t.Helper()
-	was := wentOnlineTrackedFrom
-	wentOnlineTrackedFrom = at
-	t.Cleanup(func() { wentOnlineTrackedFrom = was })
+	was := WentOnlineTrackedFrom
+	WentOnlineTrackedFrom = at
+	t.Cleanup(func() { WentOnlineTrackedFrom = was })
 }

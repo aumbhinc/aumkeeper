@@ -387,7 +387,7 @@ func loadPage(ctx context.Context, db DB, now time.Time, after *Customer) (list 
 		       (SELECT min(o.created_at) FROM orders o WHERE o.workspace_id = w.id AND o.channel <> 'counter'
 		           AND o.status <> 'cancelled'),
 		       ps.first_at, COALESCE(ps.has AND ps.first_at IS NULL, false),
-		       `+wentOnlineSQL+`,
+		       `+wentOnlineSQL("$6")+`,
 		       `+preparedByStaffSQL+`,
 		       LEAST((SELECT min(po.activated_at) FROM plan_orders po WHERE po.workspace_id = w.id),
 		             CASE WHEN s.stripe_subscription_id IS NOT NULL THEN s.updated_at END),
@@ -414,7 +414,7 @@ func loadPage(ctx context.Context, db DB, now time.Time, after *Customer) (list 
 		LEFT JOIN subscriptions s ON s.workspace_id = w.id`+paidSaleJoin+`
 		WHERE $4::timestamptz IS NULL OR (w.created_at, w.id) < ($4::timestamptz, $5::bigint)
 		ORDER BY w.created_at DESC, w.id DESC
-		LIMIT $1`, Limit+1, now, fmt.Sprintf("%d seconds", int(OrderWaitLimit.Seconds())), afterCreated, afterID)
+		LIMIT $1`, Limit+1, now, fmt.Sprintf("%d seconds", int(OrderWaitLimit.Seconds())), afterCreated, afterID, repository.WentOnlineTrackedFrom)
 	if err != nil {
 		return nil, false, fmt.Errorf("success: load: %w", err)
 	}

@@ -8,12 +8,14 @@ import (
 	"regexp"
 	"strings"
 	"testing"
+	"time"
 
 	"aumkeeper/api/handlers"
 	"aumkeeper/db"
 	"aumkeeper/internal/domain"
 	"aumkeeper/internal/render"
 	"aumkeeper/internal/repository"
+	"aumkeeper/internal/success"
 )
 
 // The Go online steps record a business going online whatever its age, as
@@ -85,5 +87,13 @@ func TestGoOnlineRecordsAnOlderBusiness(t *testing.T) {
 	funnel, err := repository.OnboardingFunnelSince(ctx, pool, 30)
 	if err != nil || funnel.WentOnline != 1 || funnel.Timed != 1 {
 		t.Fatalf("growth figure %+v (%v), want 1 online, timed", funnel, err)
+	}
+	// The event is not when this shop first went online.
+	list, _, err := success.Load(ctx, pool, time.Now())
+	if err != nil || len(list) != 1 {
+		t.Fatalf("customer success: %d businesses, %v", len(list), err)
+	}
+	if _, online, _ := list[0].Times(); online != "not recorded" {
+		t.Errorf("older shop went online %q, want not recorded", online)
 	}
 }

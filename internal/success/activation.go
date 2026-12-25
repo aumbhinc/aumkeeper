@@ -8,6 +8,8 @@ import (
 	"context"
 	"fmt"
 	"time"
+
+	"aumkeeper/internal/repository"
 )
 
 // Target is the founder's time from registration to a first paid sale.
@@ -23,8 +25,15 @@ const preparedByStaffSQL = `EXISTS (SELECT 1 FROM ownership_claims oc WHERE oc.w
 
 const firstProductSQL = `(SELECT min(p.created_at) FROM products p WHERE p.workspace_id = w.id)`
 
-const wentOnlineSQL = `(SELECT g.occurred_at FROM growth_conversion_events g
-	WHERE g.workspace_id = w.id AND g.event_type = 'went_online')`
+// wentOnlineSQL is when the business (workspaces w) first went online, given
+// the parameter holding repository.WentOnlineTrackedFrom. An older business
+// may have been online long before its event was written (the Go online steps
+// still write one, for /admin/growth), so its event is not that time.
+func wentOnlineSQL(trackedFrom string) string {
+	return `(SELECT g.occurred_at FROM growth_conversion_events g
+		WHERE g.workspace_id = w.id AND g.event_type = 'went_online'
+		  AND w.created_at >= ` + trackedFrom + `::timestamptz)`
+}
 
 // paidSaleJoin adds ps for workspaces w: whether it has a paid sale
 // (ps.has), and the time of the first one (ps.first_at, NULL when that was
@@ -112,7 +121,7 @@ func Weekly(ctx context.Context, db DB, now time.Time) ([]Week, error) {
 			       ps.has AS sold,
 			       CASE WHEN ps.first_at >= w.created_at THEN EXTRACT(EPOCH FROM ps.first_at - w.created_at)::float8 END AS sale_s
 			FROM workspaces w
-			CROSS JOIN LATERAL (SELECT `+firstProductSQL+` AS product_at, `+wentOnlineSQL+` AS online_at) f
+			CROSS JOIN LATERAL (SELECT `+firstProductSQL+` AS product_at, `+wentOnlineSQL("$4")+` AS online_at) f
 			`+paidSaleJoin+`
 			WHERE w.created_at >= $1 AND w.created_at <= $2 AND NOT w.unclaimed AND NOT `+preparedByStaffSQL+`)
 		SELECT wk, count(*),
@@ -120,7 +129,7 @@ func Weekly(ctx context.Context, db DB, now time.Time) ([]Week, error) {
 		       count(*) FILTER (WHERE online), count(online_s), COALESCE(percentile_cont(0.5) WITHIN GROUP (ORDER BY online_s), 0),
 		       count(*) FILTER (WHERE sold), count(sale_s), COALESCE(percentile_cont(0.5) WITHIN GROUP (ORDER BY sale_s), 0),
 		       count(*) FILTER (WHERE sale_s <= $3)
-		FROM a GROUP BY wk ORDER BY wk DESC`, since, now, Target.Seconds())
+		FROM a GROUP BY wk ORDER BY wk DESC`, since, now, Target.Seconds(), repository.WentOnlineTrackedFrom)
 	if err != nil {
 		return nil, fmt.Errorf("success: weekly: %w", err)
 	}

@@ -186,6 +186,7 @@ func TestPaidSaleIsReadFromOrders(t *testing.T) {
 // fixtures in 2001 so no other test's businesses fall in the weeks. The
 // transaction is rolled back.
 func TestActivationTimesAndWeeks(t *testing.T) {
+	trackFrom(t, time.Date(2000, 1, 1, 0, 0, 0, 0, time.UTC))
 	pool := testPool(t)
 	ctx := context.Background()
 	tx, err := pool.Begin(ctx)
