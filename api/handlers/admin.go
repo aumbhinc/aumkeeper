@@ -536,7 +536,7 @@ func goOnlineTable(f repository.OnboardingFunnel) string {
 		median = fmt.Sprintf("%d s", f.MedianSecondsOnline)
 	}
 	return fmt.Sprintf(`<h2>Go Online</h2>
-  <p>Businesses set up in the last %d days. Times run from the sign-in link to the Go online tap.</p>
+  <p>Businesses set up in the last %d days. Went online counts every way of publishing; times run from the sign-in link to the Go online tap.</p>
   <div class="scroll"><table>
   <thead><tr><th scope="col">Step</th><th scope="col">Businesses</th></tr></thead><tbody>
   <tr><td>Named the business</td><td>%d</td></tr>
