@@ -73,6 +73,20 @@ type PurchaseOrderDetail struct {
 	PayAccounts                []PayAccountOption
 	// SuggestedBill is received less billed, prefilled on the bill form.
 	SuggestedBill string
+	// BillTax is the bill form's tax part (#1538), nil while the business
+	// hasn't said how tax on purchases is treated.
+	BillTax *BillTaxForm
+	// CostsLookWrong warns that the order's costs seem to have been typed
+	// with tax where they should have none, or the other way round.
+	CostsLookWrong string
+}
+
+// BillTaxForm asks for the tax on a supplier's bill. Treatment goes back
+// with the form, so a bill is only posted the way the page said. The other
+// fields hold what was typed when the bill was refused.
+type BillTaxForm struct {
+	Treatment, Effect, Hint string
+	Tax, Invoice            string
 }
 
 // PurchaseLineRow is one line of an order.
@@ -94,6 +108,7 @@ type PurchaseBillRow struct {
 	OwedValue  string // "20.00", prefilled on the payment form
 	Open       bool
 	Ahead      string // part billed before it arrived, "" if none
+	Tax        string // "VAT Rs 13.00, claimed back", "" if none was entered
 }
 
 // PayAccountOption is an account a supplier can be paid from.

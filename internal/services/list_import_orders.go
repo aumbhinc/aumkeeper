@@ -32,10 +32,12 @@ func (l lookup) add(name string, id int) {
 // the list, and past sales are refused: another register's sales don't
 // belong among AumKeeper's own orders, stock and books (#1677).
 func (s *ListImportService) planOrders(ctx context.Context, workspaceID int, plan *ListPlan, recs []listRec) error {
-	var err error
-	if plan.TaxRate, err = s.Orders.TaxRate(ctx, workspaceID); err != nil {
+	// The same tax New sale would use, so the totals shown are the totals made.
+	tax, err := s.Orders.SaleTax(ctx, workspaceID)
+	if err != nil {
 		return err
 	}
+	plan.TaxRate, plan.TaxInclusive = tax.Rate, tax.Inclusive
 	customers, err := s.Customers.ListCustomers(ctx, workspaceID)
 	if err != nil {
 		return err
@@ -259,7 +261,7 @@ func (s *ListImportService) planOrders(ctx context.Context, workspaceID int, pla
 			}
 			lines = append(lines, domain.PriceLine{UnitCents: cents, Quantity: it.Quantity})
 		}
-		if _, t, err := domain.PriceSale(lines, domain.Discount{}, plan.TaxRate, false); err == nil {
+		if _, t, err := domain.PriceSale(lines, domain.Discount{}, tax); err == nil {
 			row.Total, row.HasTotal = t.Total, true
 		}
 		if today[row.order.CustomerID] {

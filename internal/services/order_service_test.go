@@ -69,7 +69,13 @@ func (f *fakeOrderRepo) Currency(context.Context, int) (string, error) { return 
 
 func (f *fakeOrderRepo) TaxRate(context.Context, int) (float64, error) { return f.taxRate, f.err }
 
-func (f *fakeOrderRepo) SetTaxRate(_ context.Context, _ int, rate float64) error {
+func (f *fakeOrderRepo) TaxAsked(context.Context, int) (bool, error) { return false, f.err }
+
+func (f *fakeOrderRepo) SaleTax(context.Context, int) (domain.SaleTax, error) {
+	return domain.SaleTax{Rate: f.taxRate}, f.err
+}
+
+func (f *fakeOrderRepo) SetTaxRate(_ context.Context, _, _ int, rate float64) error {
 	f.setRates = append(f.setRates, rate)
 	return f.err
 }
@@ -291,11 +297,11 @@ func TestSetTaxRate(t *testing.T) {
 	repo := &fakeOrderRepo{}
 	svc := NewOrderService(repo, nil)
 	for _, bad := range []float64{-1, 30.5, math.NaN()} {
-		if err := svc.SetTaxRate(context.Background(), 1, bad); !errors.Is(err, ErrTaxRate) {
+		if err := svc.SetTaxRate(context.Background(), 1, 2, bad); !errors.Is(err, ErrTaxRate) {
 			t.Errorf("%v: want ErrTaxRate, got %v", bad, err)
 		}
 	}
-	if err := svc.SetTaxRate(context.Background(), 1, 8.87549); err != nil || repo.setRates[0] != 8.875 {
+	if err := svc.SetTaxRate(context.Background(), 1, 2, 8.87549); err != nil || repo.setRates[0] != 8.875 {
 		t.Fatalf("set: %v %v", err, repo.setRates)
 	}
 }

@@ -242,7 +242,7 @@ func (s *TwoFactorService) confirm(ctx context.Context, userID int, session, cod
 // Disable turns two-factor off after a current code. An owner can't turn
 // it off while their business requires it.
 func (s *TwoFactorService) Disable(ctx context.Context, acct domain.Account, session, code string, signOut func() error) (int, error) {
-	if acct.Workspace != nil && acct.Workspace.RequireTwoFactor && (acct.Role == domain.RoleOwner || acct.Role == domain.RoleAdmin) {
+	if acct.TwoFactorRequired() {
 		return 0, ErrRequiredByBusiness
 	}
 	if left, err := s.confirm(ctx, acct.User.ID, session, code, signOut); err != nil {

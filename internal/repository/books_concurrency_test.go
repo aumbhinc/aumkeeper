@@ -63,7 +63,7 @@ func TestBooksConcurrentPostingsAndInterruptions(t *testing.T) {
 	monthStart := time.Date(today.Year(), today.Month(), 1, 0, 0, 0, 0, time.UTC)
 	suffix := strconv.FormatInt(time.Now().UnixNano(), 36)
 
-	if err := f.orders.SetTaxRate(ctx, f.ws.ID, 0); err != nil {
+	if err := setTestRate(ctx, f.orders, f.ws.ID, 0); err != nil {
 		t.Fatal(err)
 	}
 	if err := accounting.SeedCatalog(ctx, pool, ws); err != nil {

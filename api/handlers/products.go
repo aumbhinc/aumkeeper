@@ -151,7 +151,7 @@ func (h *ProductsHandler) loadCatalog(r *http.Request, data *render.RenderData) 
 		if err != nil {
 			return err
 		}
-		data.Products, data.ProductsSummary = productRows(products)
+		data.Products, data.ProductsSummary = productRows(r, products)
 		return nil
 	}
 	categories, err := h.ProductService.ProductCategories(ctx, ws, false)
@@ -162,7 +162,7 @@ func (h *ProductsHandler) loadCatalog(r *http.Request, data *render.RenderData) 
 	if err != nil {
 		return err
 	}
-	data.Products, _ = productRows(products)
+	data.Products, _ = productRows(r, products)
 	data.ProductsPaged = true
 	data.ProductsFound, data.ProductsNext = found, nextOffset(0, len(products), found)
 	data.ProductsSummary = render.ProductsSummary{
@@ -226,7 +226,7 @@ func (h *ProductsHandler) rows(w http.ResponseWriter, r *http.Request) {
 	}
 	// The account picks the business's currency (#1581).
 	data := &render.RenderData{Account: accountFor(r), ProductsCanSeeCost: canPrice(r), ProductsFound: found}
-	data.Products, _ = productRows(products)
+	data.Products, _ = productRows(r, products)
 	data.ProductsNext = nextOffset(query.Offset, len(products), found)
 	h.addAges(r, data.Products)
 	w.Header().Set("Cache-Control", "private, no-store")
@@ -398,7 +398,7 @@ func initial(name string) string {
 }
 
 // productRows builds the catalog rows and their totals.
-func productRows(products []domain.Product) ([]render.ProductRow, render.ProductsSummary) {
+func productRows(r *http.Request, products []domain.Product) ([]render.ProductRow, render.ProductsSummary) {
 	var (
 		rows []render.ProductRow
 		sum  render.ProductsSummary
@@ -425,10 +425,12 @@ func productRows(products []domain.Product) ([]render.ProductRow, render.Product
 			Status: p.Status, LowStock: p.NeedsReorder(), OutOfStock: p.OutOfStock(), NotCounted: p.NotCounted,
 			ImageURL: productImageURL(p), ThumbURL: productThumbURL(p), Initial: initial(p.Name),
 		}
-		// The template shows these three only to those who may see cost.
-		row.Margin, row.HasMargin = margin(p.Price, p.Cost)
-		row.Markup, _ = markup(p.Price, p.Cost)
-		row.BelowCost = belowCost(p.Price, p.Cost)
+		// The template shows these three only to those who may see cost. With
+		// prices that include tax, the business keeps the price less the tax.
+		kept := keptPrice(r, p.Price)
+		row.Margin, row.HasMargin = margin(kept, p.Cost)
+		row.Markup, _ = markup(kept, p.Cost)
+		row.BelowCost = belowCost(kept, p.Cost)
 		switch {
 		case p.StockQuantity <= 0:
 			row.StockPercent = 0

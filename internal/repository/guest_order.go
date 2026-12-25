@@ -27,8 +27,11 @@ type GuestPickup struct {
 	Token         string
 	ExpectedCents int64
 	ExpectedTax   int64
-	UnitPrices    []int64
-	Items         []domain.OrderItem
+	// TaxIncluded is set when the quote's tax was inside its prices. An
+	// order priced the other way has a different total and is refused.
+	TaxIncluded bool
+	UnitPrices  []int64
+	Items       []domain.OrderItem
 	// Caps limits how many online orders are placed per hour. The zero
 	// value places no limit.
 	Caps GuestOrderCaps
@@ -152,7 +155,10 @@ func (g GuestPickup) validate() error {
 		seen[item.ProductID] = true
 		subtotal += g.UnitPrices[i] * int64(item.Quantity)
 	}
-	if subtotal != g.ExpectedCents-g.ExpectedTax {
+	if !g.TaxIncluded {
+		subtotal += g.ExpectedTax
+	}
+	if subtotal != g.ExpectedCents {
 		return ErrGuestPickup
 	}
 	return nil

@@ -5,6 +5,7 @@ import (
 	"errors"
 	"time"
 
+	"aumkeeper/internal/currency"
 	"aumkeeper/internal/domain"
 
 	"github.com/jackc/pgx/v5"
@@ -26,6 +27,9 @@ type Storefront struct {
 	// Currency is the business's ISO 4217 code; every price in the store is
 	// in it.
 	Currency string
+	// Tax is what the business calls its tax (#1339). Its registration
+	// number is on invoices, not on the public store, so it stays out.
+	Tax currency.Tax
 	// Restaurant is set when the business picked restaurant at setup
 	// (services.IndustryRestaurant, spelled out in the projection), so the
 	// store says "Menu" (#1304).
@@ -62,19 +66,23 @@ const storefrontProjection = `
 		COALESCE((SELECT w.time_zone FROM workspaces w WHERE w.id = s.workspace_id), ''),
 		COALESCE((SELECT w.industry = 'Restaurant & food service' FROM workspaces w WHERE w.id = s.workspace_id), false),
 		s.theme, COALESCE(s.age_gate, 0),
-		(SELECT w.currency FROM workspaces w WHERE w.id = s.workspace_id)
+		(SELECT w.currency FROM workspaces w WHERE w.id = s.workspace_id),
+		COALESCE((SELECT w.country FROM workspaces w WHERE w.id = s.workspace_id), ''),
+		COALESCE((SELECT w.tax_name FROM workspaces w WHERE w.id = s.workspace_id), '')
 	FROM storefronts s
 `
 
 func scanStorefront(row pgx.Row) (Storefront, error) {
 	var s Storefront
 	var theme []byte
+	var country, taxName string
 	err := row.Scan(&s.WorkspaceID, &s.Slug, &s.DisplayName, &s.Description, &s.ContactEmail, &s.Enabled,
 		&s.PickupAddress, &s.PublicPhone, &s.ArrivalInstructions, &s.LegacyPickup, &s.HasLogo, &s.HasBanner,
-		&s.PickupPaused, &s.PrepMinutes, &s.CutoffMinutes, &s.TimeZone, &s.Restaurant, &theme, &s.AgeGate, &s.Currency)
+		&s.PickupPaused, &s.PrepMinutes, &s.CutoffMinutes, &s.TimeZone, &s.Restaurant, &theme, &s.AgeGate, &s.Currency, &country, &taxName)
 	if err != nil {
 		return s, err
 	}
+	s.Tax = currency.TaxFor(country, taxName, "")
 	// Every theme is validated before it is stored. One that no longer
 	// validates (an approved choice was retired) falls back to the default
 	// look rather than taking the store down.

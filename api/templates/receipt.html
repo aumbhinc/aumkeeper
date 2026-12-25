@@ -94,7 +94,7 @@ kbd{font:600 12px/1 ui-monospace,Menlo,monospace;padding:3px 6px;border-radius:6
 </head>
 <body>
 {{ template "app_nav" (dict "Active" "orders" "Account" $.Account "Tabs" false) }}
-{{ $rc := .Orders.Receipt }}{{ $o := $rc.Order }}
+{{ $rc := .Orders.Receipt }}{{ $o := $rc.Order }}{{ $reader := .Account.Accountant }}
 <main class="wrap">
   {{ with $rc.Warn }}
   <div class="again warn" id="not-recorded" role="alert" tabindex="-1">
@@ -123,7 +123,7 @@ kbd{font:600 12px/1 ui-monospace,Menlo,monospace;padding:3px 6px;border-radius:6
     <button class="sale-bell-btn" id="sale-bell-mute" type="button">Turn sale sound off</button>
   </div>
   {{ end }}
-  {{ if $rc.FirstSale }}
+  {{ if and $rc.FirstSale (not $reader) }}
   <section class="first-sale" aria-labelledby="first-sale-title">
     <h2 id="first-sale-title">Your first sale is recorded</h2>
     <p>{{ if eq $rc.PaymentState "paid" }}It counts in today's sales{{ else }}It is on your orders list until it's paid{{ end }}, and stock went down for each tracked item below.</p>
@@ -139,30 +139,31 @@ kbd{font:600 12px/1 ui-monospace,Menlo,monospace;padding:3px 6px;border-radius:6
   {{ end }}
 
   <div class="actions">
-    <a class="primary" href="/addorder" id="next"{{ if not $rc.Warn }} autofocus{{ end }}>{{ icon "plus" }}New sale{{ if not $rc.Warn }} <kbd aria-hidden="true">Enter</kbd>{{ end }}</a>
+    {{ if not $reader }}<a class="primary" href="/addorder" id="next"{{ if not $rc.Warn }} autofocus{{ end }}>{{ icon "plus" }}New sale{{ if not $rc.Warn }} <kbd aria-hidden="true">Enter</kbd>{{ end }}</a>{{ end }}
     <div class="row2">
       <button type="button" class="secondary" id="print">{{ icon "receipt" }}Print receipt</button>
       {{ with $rc.PDFURL }}<a class="secondary" href="{{ . }}">{{ icon "mail" }}Invoice PDF</a>{{ else }}<a class="secondary" href="/orders?id={{ $o.ID }}">View order</a>{{ end }}
-      <a class="secondary" href="/addorder?repeat={{ $o.ID }}">Repeat order</a>
+      {{ if not $reader }}<a class="secondary" href="/addorder?repeat={{ $o.ID }}">Repeat order</a>{{ end }}
     </div>
     {{/* Where the owner sees what is left: the product's own page for one
          product, the products list (stock per product) for several (#398). */}}
     {{ $one := 0 }}{{ $oneName := "" }}{{ $many := false }}
     {{ range $o.Items }}{{ if .ProductID }}{{ if and $one (ne $one .ProductID) }}{{ $many = true }}{{ else }}{{ $one = .ProductID }}{{ $oneName = .Name }}{{ end }}{{ end }}{{ end }}
-    {{ if $many }}<a class="secondary stock-go" href="/products">See updated stock</a>
+    {{ if $reader }}{{ else if $many }}<a class="secondary stock-go" href="/products">See updated stock</a>
     {{ else if $one }}<a class="secondary stock-go" href="/products/{{ $one }}#stock">See updated stock for {{ $oneName }}</a>{{ end }}
   </div>
 
   <article class="paper" aria-label="Receipt">
     <header>
-      {{ with $rc.Business }}<b>{{ . }}</b>{{ end }}
+      {{ with $rc.Business }}<b>{{ . }}</b>{{ end }}{{ with $rc.SellerTax }}{{ if .Number }}
+      <span>{{ .NumberLabel }} {{ .Number }}</span>{{ end }}{{ end }}
       <span>{{ $o.Code }} · {{ $rc.Placed }}</span>
       <span>{{ $o.Customer }}</span>
       {{ with $o.ServiceLabel }}<span>{{ . }}</span>{{ end }}
     </header>
     {{ range $o.Items }}
     <div class="it">
-      <span>{{ .Name }}<span class="d"><br>{{ .Quantity }} × {{ currency .UnitPrice }}{{ with .Note }} · {{ . }}{{ end }}{{ if gt .Discount 0.0 }} · −{{ currency .Discount }} off{{ end }}</span>{{ if .ProductID }}<br><a class="stock-link" href="/products/{{ .ProductID }}#stock">Check stock</a>{{ end }}</span>
+      <span>{{ .Name }}<span class="d"><br>{{ .Quantity }} × {{ currency .UnitPrice }}{{ with .Note }} · {{ . }}{{ end }}{{ if gt .Discount 0.0 }} · −{{ currency .Discount }} off{{ end }}</span>{{ if and .ProductID (not $reader) }}<br><a class="stock-link" href="/products/{{ .ProductID }}#stock">Check stock</a>{{ end }}</span>
       <span class="num">{{ currency .LineTotal }}</span>
     </div>
     {{ end }}
@@ -170,9 +171,11 @@ kbd{font:600 12px/1 ui-monospace,Menlo,monospace;padding:3px 6px;border-radius:6
       {{ if $o.Breakdown }}
       <div class="r"><span>Subtotal</span><span class="num">{{ currency $o.Subtotal }}</span></div>
       {{ if gt $o.Discount 0.0 }}<div class="r"><span>Discount</span><span class="num off">−{{ currency $o.Discount }}</span></div>{{ end }}
-      {{ if gt $o.Tax 0.0 }}<div class="r"><span>Sales tax ({{ $o.TaxRate }}%)</span><span class="num">{{ currency $o.Tax }}</span></div>{{ end }}
+      {{ if gt $o.TaxRemoved 0.0 }}<div class="r"><span>{{ $o.TaxName }} removed</span><span class="num off">−{{ currency $o.TaxRemoved }}</span></div>{{ end }}
+      {{ if and (gt $o.Tax 0.0) (not $o.TaxInclusive) }}<div class="r"><span>{{ $o.TaxName }} ({{ $o.TaxRate }}%)</span><span class="num">{{ currency $o.Tax }}</span></div>{{ end }}
       {{ end }}
-      <div class="r g"><span>Total</span><span class="num">{{ currency $o.Total }}</span></div>
+      <div class="r g"><span>Total</span><span class="num">{{ currency $o.Total }}</span></div>{{ if and (gt $o.Tax 0.0) $o.TaxInclusive }}
+      <div class="r"><span>Includes {{ inlineTax $o.TaxName }} ({{ $o.TaxRate }}%)</span><span class="num">{{ currency $o.Tax }}</span></div>{{ end }}
       {{ range $rc.Payments }}
       <div class="r"><span>{{ .Method }}{{ with .Reference }} · {{ . }}{{ end }}</span><span class="num">{{ currency .Amount }}</span></div>
       {{ end }}
@@ -182,7 +185,7 @@ kbd{font:600 12px/1 ui-monospace,Menlo,monospace;padding:3px 6px;border-radius:6
     {{ range $rc.Reversals }}
     <div class="r"><span>{{ .Method }} · {{ .Date }}</span><span class="num">−{{ currency .Amount }}</span></div>
     {{ with .Lines }}<ul class="return-lines">
-      {{ range . }}<li>{{ .Quantity }} × {{ if .Href }}<a href="{{ .Href }}">{{ .Name }}</a>{{ else }}{{ .Name }}{{ end }}: {{ if .Restock }}back in stock{{ else }}not put back in stock{{ end }}</li>
+      {{ range . }}<li>{{ .Quantity }} × {{ if and .Href (not $reader) }}<a href="{{ .Href }}">{{ .Name }}</a>{{ else }}{{ .Name }}{{ end }}: {{ if .Restock }}back in stock{{ else }}not put back in stock{{ end }}</li>
       {{ end }}
     </ul>{{ end }}
     {{ end }}
@@ -258,12 +261,13 @@ kbd{font:600 12px/1 ui-monospace,Menlo,monospace;padding:3px 6px;border-radius:6
   document.getElementById("print").addEventListener("click", () => window.print());
   const next = document.getElementById("next");
   // A warning is read before the next sale: Enter, which a scanner also
-  // sends, must not skip it.
+  // sends, must not skip it. An accountant has no next sale (#1537).
   const warning = document.getElementById("not-recorded");
-  (warning || next).focus();
+  const first = warning || next;
+  if (first) first.focus();
   document.addEventListener("keydown", e => {
     if (e.target.matches("input, textarea, select")) return;
-    if (e.key === "Enter" && !warning && e.target !== next && !e.target.matches("a, button")) { e.preventDefault(); next.click(); }
+    if (next && e.key === "Enter" && !warning && e.target !== next && !e.target.matches("a, button")) { e.preventDefault(); next.click(); }
     if (e.key.toLowerCase() === "p" && !e.metaKey && !e.ctrlKey) { e.preventDefault(); window.print(); }
   });
 })();

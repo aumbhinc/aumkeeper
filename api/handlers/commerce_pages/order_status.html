@@ -46,7 +46,8 @@
         </ul>
         <dl class="commerce-totals">
             <div><dt>Total</dt><dd>{{ money $.Store.Currency .Total }}</dd></div>
-            {{ if ne .Stage "cancelled" }}<div class="commerce-total"><dt>Amount due at pickup</dt><dd>{{ money $.Store.Currency .Due }}</dd></div>{{ end }}
+{{ if .TaxIncluded }}            <div><dt>Includes {{ .TaxName }}</dt><dd>{{ money $.Store.Currency .TaxIncluded }}</dd></div>
+{{ end }}            {{ if ne .Stage "cancelled" }}<div class="commerce-total"><dt>Amount due at pickup</dt><dd>{{ money $.Store.Currency .Due }}</dd></div>{{ end }}
         </dl>
     </section>
 

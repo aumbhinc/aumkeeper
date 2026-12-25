@@ -13,13 +13,13 @@
 {{ template "auth_nav" . }}
 {{ $v := .TwoFactor }}
 <main class="page wide">
-    {{ if $v.NoBusiness }}<a class="back-link" href="/admin">{{ icon "back" }}Platform admin</a>{{ else }}<a class="back-link" href="/dashboard">{{ icon "back" }}Dashboard</a>{{ end }}
+    {{ if $v.NoBusiness }}<a class="back-link" href="/admin">{{ icon "back" }}Platform admin</a>{{ else }}<a class="back-link" href="/dashboard">{{ icon "back" }}{{ if .Account.Accountant }}Reports{{ else }}Dashboard{{ end }}</a>{{ end }}
     {{ with $v.Notice }}<div class="alert alert-notice" role="status">{{ . }}</div>{{ end }}
     {{ with $v.Error }}<div class="alert alert-error" role="alert">{{ . }}</div>{{ end }}
 
     <section class="card">
         <h1>Two-factor sign-in</h1>
-        {{ if $v.Required }}<p class="lead"><strong>{{ $v.BusinessName }} requires two-factor sign-in for its owner and admins.</strong> Set it up to keep using AumKeeper.</p>{{ end }}
+        {{ if $v.Required }}<p class="lead"><strong>{{ $v.BusinessName }} requires two-factor sign-in for its owner, admins and accountants.</strong> Set it up to keep using AumKeeper.</p>{{ end }}
 
         {{ if $v.RecoveryCodes }}
         <h2>Your recovery codes</h2>
@@ -61,10 +61,10 @@
     <section class="card">
         <h2>Require it for {{ $v.BusinessName }}</h2>
         {{ if $v.BusinessRequires }}
-        <p class="lead">Required. You and every admin must use two-factor sign-in. Members and store PIN sign-ins are not affected.</p>
+        <p class="lead">Required. You, every admin and any accountant must use two-factor sign-in. Members and store PIN sign-ins are not affected.</p>
         <form method="POST" action="/account/two-factor/require"><input type="hidden" name="on" value="0"><button class="btn" type="submit">Stop requiring it</button></form>
         {{ else }}
-        <p class="lead">When required, you and every admin must use two-factor sign-in. Admins without it are asked to set it up before they can do anything else.{{ if not $v.Enabled }} Turn it on for yourself first.{{ end }}</p>
+        <p class="lead">When required, you, every admin and any accountant must use two-factor sign-in. Anyone of them without it is asked to set it up before they can do anything else.{{ if not $v.Enabled }} Turn it on for yourself first.{{ end }}</p>
         {{ if $v.Enabled }}<form method="POST" action="/account/two-factor/require"><input type="hidden" name="on" value="1"><button class="btn" type="submit">Require two-factor sign-in</button></form>{{ end }}
         {{ end }}
     </section>

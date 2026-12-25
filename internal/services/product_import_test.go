@@ -686,7 +686,7 @@ func TestProductImportUpdatesExistingProducts(t *testing.T) {
 	}
 	set := func(fields ...string) {
 		t.Helper()
-		m := map[string]bool{"name": true} // never a choice
+		m := map[string]bool{"barcode": true} // never a choice
 		for _, f := range fields {
 			m[f] = true
 		}

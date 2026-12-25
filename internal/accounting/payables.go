@@ -27,6 +27,9 @@ var (
 	// ErrNothingDue means the bill is already paid in full.
 	ErrNothingDue = errors.New("accounting: nothing is left to pay on the bill")
 	ErrNoPayment  = errors.New("accounting: no vendor payment with that reference")
+	// ErrCreditTax means a credit gives back more tax than its bill still
+	// holds as recoverable. Nothing is posted.
+	ErrCreditTax = errors.New("accounting: more tax than the bill has to give back")
 )
 
 // Starter account code early-payment discounts are credited to.
@@ -77,6 +80,11 @@ type VendorPayment struct {
 // back, an allowance, or an early-payment discount. AccountID is what the
 // credit gives back: the inventory or expense account the bill was split
 // to, or purchase discounts (CodePurchaseDiscounts).
+//
+// TaxCents is the part of Cents that is tax on the credit note, given back
+// to the recoverable tax account instead of AccountID. It is for a bill
+// that posted its tax there, and never more than that bill still holds; a
+// bill whose tax was cost is credited whole to AccountID.
 type VendorCredit struct {
 	WorkspaceID int64
 	Ref         string
@@ -84,6 +92,7 @@ type VendorCredit struct {
 	BillKey     string
 	Cents       int64
 	AccountID   int64
+	TaxCents    int64
 }
 
 // bill is an unpaid bill's journal, locked for this transaction. open is
@@ -363,7 +372,7 @@ func recordAllocations(ctx context.Context, tx pgx.Tx, workspaceID int64, posted
 // receipt can be split to, or to purchase discounts; never to income or
 // to payables. The same Ref again returns the original journal.
 func ApplyVendorCredit(ctx context.Context, db DB, c VendorCredit, userID int64) (Posted, error) {
-	if !validRef(c.Ref) || c.Date.IsZero() || c.BillKey == "" || c.Cents <= 0 {
+	if !validRef(c.Ref) || c.Date.IsZero() || c.BillKey == "" || c.Cents <= 0 || c.TaxCents < 0 || c.TaxCents > c.Cents {
 		return Posted{}, fmt.Errorf("%w: credit reference, date, bill and a positive amount", ErrInvalidJournal)
 	}
 	tx, err := db.Begin(ctx)
@@ -386,7 +395,7 @@ func ApplyVendorCredit(ctx context.Context, db DB, c VendorCredit, userID int64)
 	if err != nil {
 		return Posted{}, err
 	}
-	if a.group == GroupRevenue || a.group == GroupOtherIncome || c.AccountID == payable {
+	if a.group == GroupRevenue || a.group == GroupOtherIncome || c.AccountID == payable || a.code == CodeRecoverableTax {
 		return Posted{}, fmt.Errorf("%w: a vendor credit cannot go to %s", ErrReceiptAccount, a.code)
 	}
 	existing, err := postedJournal(ctx, tx, c.WorkspaceID, creditSource(c.Ref))
@@ -397,9 +406,23 @@ func ApplyVendorCredit(ctx context.Context, db DB, c VendorCredit, userID int64)
 	if existing == 0 && c.Cents > owed.room {
 		return Posted{}, fmt.Errorf("%w: %d cents credit to bill %q, %d owed from %s on", ErrOverpayment, c.Cents, c.BillKey, owed.room, c.Date.Format(time.DateOnly))
 	}
+	lines := []Line{{AccountID: payable, DebitCents: c.Cents}}
+	if goods := c.Cents - c.TaxCents; goods > 0 {
+		lines = append(lines, Line{AccountID: c.AccountID, CreditCents: goods})
+	}
+	if c.TaxCents > 0 {
+		tax, held, err := billTax(ctx, tx, c.WorkspaceID, owed.id)
+		if err != nil {
+			return Posted{}, err
+		}
+		if tax == 0 || existing == 0 && c.TaxCents > held {
+			return Posted{}, fmt.Errorf("%w: %d cents on bill %q, %d held", ErrCreditTax, c.TaxCents, c.BillKey, held)
+		}
+		lines = append(lines, Line{AccountID: tax, CreditCents: c.TaxCents})
+	}
 	posted, err := PostEntry(ctx, tx, Journal{
 		WorkspaceID: c.WorkspaceID, Date: c.Date, SourceKey: creditSource(c.Ref), Description: "Vendor credit " + c.Ref,
-		Lines:    []Line{{AccountID: payable, DebitCents: c.Cents}, {AccountID: c.AccountID, CreditCents: c.Cents}},
+		Lines:    lines,
 		PostedBy: userID,
 	})
 	if err != nil {
@@ -409,6 +432,23 @@ func ApplyVendorCredit(ctx context.Context, db DB, c VendorCredit, userID int64)
 		return Posted{}, err
 	}
 	return posted, tx.Commit(ctx)
+}
+
+// billTax is the account a bill's recoverable tax went to (0 when it posted
+// none) and how much of it no vendor credit has given back.
+func billTax(ctx context.Context, tx pgx.Tx, workspaceID, billID int64) (account, held int64, err error) {
+	err = tx.QueryRow(ctx, `
+		SELECT a.id, COALESCE(SUM(l.debit_cents - l.credit_cents), 0)::bigint
+		FROM accounting_lines l
+		JOIN accounting_accounts a ON a.workspace_id = l.workspace_id AND a.id = l.account_id AND a.code = $3
+		WHERE l.workspace_id = $1 AND (l.journal_id = $2 OR l.journal_id IN (
+			SELECT journal_id FROM accounting_bill_allocations
+			WHERE workspace_id = $1 AND bill_journal_id = $2 AND kind = 'credit'))
+		GROUP BY a.id`, workspaceID, billID, CodeRecoverableTax).Scan(&account, &held)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return 0, 0, nil
+	}
+	return account, held, err
 }
 
 // ReverseVendorPayment undoes the payment posted under ref (a bounced

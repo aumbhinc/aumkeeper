@@ -26,13 +26,41 @@ const (
 )
 
 // ImportChange is what an import does to a product that is already in the
-// catalog: old and new value of each figure it changes, nil for the others.
+// catalog: old and new value of each detail it changes, nil for the others.
 // Prices and costs are in cents.
 type ImportChange struct {
-	ProductID int       `json:"product"`
-	Price     *[2]int64 `json:"price,omitempty"`
-	Cost      *[2]int64 `json:"cost,omitempty"`
-	Stock     *[2]int64 `json:"stock,omitempty"`
+	ProductID   int        `json:"product"`
+	Price       *[2]int64  `json:"price,omitempty"`
+	Cost        *[2]int64  `json:"cost,omitempty"`
+	Stock       *[2]int64  `json:"stock,omitempty"`
+	Name        *[2]string `json:"name,omitempty"`
+	Brand       *[2]string `json:"brand,omitempty"`
+	Description *[2]string `json:"description,omitempty"`
+	Category    *[2]string `json:"category,omitempty"`
+}
+
+// ImportText is an old and a new text. Key is its column in products.
+type ImportText struct {
+	Key, Label string
+	Value      [2]string
+}
+
+// Texts are the texts that c changes.
+func (c ImportChange) Texts() (out []ImportText) {
+	for _, f := range []struct {
+		key, label string
+		v          *[2]string
+	}{{"name", "Name", c.Name}, {"brand", "Brand", c.Brand}, {"description", "Description", c.Description}, {"category", "Category", c.Category}} {
+		if f.v != nil {
+			out = append(out, ImportText{f.key, f.label, *f.v})
+		}
+	}
+	return out
+}
+
+// Empty reports that nothing changes.
+func (c ImportChange) Empty() bool {
+	return c.Price == nil && c.Cost == nil && c.Stock == nil && len(c.Texts()) == 0
 }
 
 // ProductImport is one uploaded product file and what became of it.
