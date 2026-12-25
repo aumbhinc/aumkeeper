@@ -53,6 +53,7 @@ func TestAdviceAnswersHideNothingNew(t *testing.T) {
 	t.Run("sold out again after a delivery", func(t *testing.T) {
 		s := newAdviceShop(t, pool, "again@example.test")
 		p := s.product("Cola", "2.00", "1.20", 0, "2026-01-05 09:00")
+		s.countedEmpty(p)
 		for d := -30; d <= 15; d++ {
 			s.sale(day(adviceNow, d), p, 5, 1, "2.00", "0", "1.20")
 		}
@@ -114,6 +115,7 @@ func TestAdviceAnswersHideNothingNew(t *testing.T) {
 	t.Run("a product two weeks old has no before", func(t *testing.T) {
 		s := newAdviceShop(t, pool, "young@example.test")
 		p := s.product("Mug", "3.00", "1.00", 0, day(adviceNow, -14))
+		s.countedEmpty(p)
 		for d := -14; d <= 29; d++ {
 			s.sale(day(adviceNow, d), p, 5, 1, "3.00", "0", "1.00")
 		}
@@ -131,6 +133,7 @@ func TestAdviceAnswersHideNothingNew(t *testing.T) {
 	t.Run("orders handed over after the answer count before it", func(t *testing.T) {
 		s := newAdviceShop(t, pool, "cakes@example.test")
 		p := s.product("Cake", "30.00", "10.00", 0, "2026-01-05 09:00")
+		s.countedEmpty(p)
 		var open []int
 		for d := -28; d <= 28; d++ {
 			o, _ := s.sale(day(adviceNow, d), p, 1, 1, "30.00", "0", "10.00")

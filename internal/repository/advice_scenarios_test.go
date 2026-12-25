@@ -69,6 +69,7 @@ func TestAdviceScenarios(t *testing.T) {
 			bought(s, loss, 6, 20)
 			daily(s, loss, 2, 5, 6)
 			gone := add(s, "Gone", 10, 6, 0)
+			s.countedEmpty(gone)
 			daily(s, gone, 2, 10, 6)
 			still := add(s, "Still", 30, 20, 40)
 			s.exec(`INSERT INTO stock_movements (workspace_id, product_id, change, balance, reason, created_at) VALUES ($1, $2, 40, 40, 'received', '2026-06-01')`, s.ws, still)

@@ -56,6 +56,14 @@ func (s *adviceShop) product(name, price, cost string, stock int, added string) 
 		s.ws, fmt.Sprintf("A%d", s.seq), name, price, cost, stock, added)
 }
 
+// countedEmpty records that someone counted product and found none. Without
+// it a 0 is a blank, and no stock advice rests on it (#1650).
+func (s *adviceShop) countedEmpty(product int) {
+	count := s.id(`INSERT INTO stock_counts (workspace_id, status, note, created_email, posted_email, posted_at)
+		VALUES ($1, 'posted', 'x', 'x', 'x', NOW()) RETURNING id`, s.ws)
+	s.exec(`INSERT INTO stock_count_lines (count_id, product_id, expected, counted, applied_change) VALUES ($1, $2, 0, 0, 0)`, count, product)
+}
+
 // sale records one fulfilled counter sale of qty packs of units each, with
 // a whole-order discount. cost "" captures none.
 func (s *adviceShop) sale(at string, product, qty, units int, price, off, cost string) (order, item int) {
