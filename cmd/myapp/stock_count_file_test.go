@@ -306,6 +306,9 @@ func TestStockCountFile(t *testing.T) {
 	}
 	post(changes, url.Values{"action": {"post"}, "kind": {"adjustment"}}, http.StatusSeeOther, "done=adjusted")
 	want("41 less 1 plus 5", cola, 45)
+	if lines := office.do(http.MethodGet, changes+"/changes.csv", nil).Body.String(); !strings.Contains(lines, "COLA,Cola,40,45,5,") {
+		t.Errorf("the posted changes don't say what the stock was: %s", lines)
+	}
 	want("9 less 9", juice, 0)
 	want("never counted", soap, 0)
 	// Selling what an adjustment would take away stops all of it.
@@ -316,6 +319,15 @@ func TestStockCountFile(t *testing.T) {
 	}
 	post(low, url.Values{"action": {"post"}}, http.StatusConflict, "")
 	want("all or nothing", cola, 45)
+
+	// A change waiting for a product whose only count is then undone.
+	soapCount, _ := send(map[string]string{"token": "count-soap-last"}, "SKU,Counted\nSOAP,5")
+	post(soapCount, url.Values{"action": {"post"}}, http.StatusSeeOther, "done=posted")
+	adjust["token"] = "count-file-8"
+	waiting, _ := send(adjust, "SKU,Change\nSOAP,3")
+	post(soapCount, url.Values{"action": {"undo"}}, http.StatusSeeOther, "done=undone")
+	post(waiting, url.Values{"action": {"post"}}, http.StatusConflict, "")
+	want("not counted", soap, 0)
 
 	// Files that can't be used say why, keep what was typed and save nothing.
 	var before, after int

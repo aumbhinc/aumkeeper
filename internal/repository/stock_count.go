@@ -29,6 +29,12 @@ type ErrCountStale struct{ Product string }
 
 func (e *ErrCountStale) Error() string { return e.Product + " was counted again since; recount it" }
 
+// ErrCountUnknown is returned when an adjustment would add to a product that
+// nobody has counted: its only count was undone since the file was read.
+type ErrCountUnknown struct{ Product string }
+
+func (e *ErrCountUnknown) Error() string { return e.Product + " is not counted yet" }
+
 // StockCountDB is the database access stock counts need.
 type StockCountDB interface {
 	Begin(context.Context) (pgx.Tx, error)
@@ -249,6 +255,12 @@ func GetStockCount(ctx context.Context, db StockCountDB, workspaceID, id int) (d
 	if c.Kind != domain.CountShelf {
 		notCounted(c.Lines)
 	}
+	if c.Kind == domain.CountAdjustment && c.Status == domain.CountDraft {
+		// What posting would do now, not when the file was read.
+		for i, l := range c.Lines {
+			c.Lines[i].Expected, c.Lines[i].Counted = l.Current, l.Current+l.Variance()
+		}
+	}
 	return c, err
 }
 
@@ -323,6 +335,16 @@ func PostStockCountSeen(ctx context.Context, db StockCountDB, workspaceID, id in
 	if adjust {
 		notCounted(lines)
 		reason = domain.StockCorrection
+		var name string
+		err := tx.QueryRow(ctx, `
+			SELECT p.name FROM products p JOIN stock_count_lines l ON l.product_id = p.id
+			WHERE l.count_id = $2 AND p.workspace_id = $1 AND `+neverCounted("$1")+` ORDER BY lower(p.name) LIMIT 1`, workspaceID, id).Scan(&name)
+		if err == nil {
+			return &ErrCountUnknown{Product: name}
+		}
+		if !errors.Is(err, pgx.ErrNoRows) {
+			return fmt.Errorf("check counted: %w", err)
+		}
 	}
 	var changes []stockChange
 	applied := make([]int32, len(lines))
@@ -370,6 +392,13 @@ func PostStockCountSeen(ctx context.Context, db StockCountDB, workspaceID, id in
 		FROM unnest($2::bigint[], $3::int[], $4::bigint[]) AS c(id, change, movement)
 		WHERE l.count_id = $1 AND l.product_id = c.id`, id, ids, applied, moved); err != nil {
 		return fmt.Errorf("record applied count: %w", err)
+	}
+	if adjust { // keep the stock it was really added to
+		if _, err := tx.Exec(ctx, `
+			UPDATE stock_count_lines l SET counted = p.stock_quantity, expected = p.stock_quantity - l.applied_change
+			FROM products p WHERE l.count_id = $1 AND p.id = l.product_id`, id); err != nil {
+			return fmt.Errorf("record adjusted stock: %w", err)
+		}
 	}
 	if _, err := tx.Exec(ctx, `
 		UPDATE stock_counts SET status = 'posted', posted_by = $2, posted_email = $3, posted_at = NOW() WHERE id = $1`,

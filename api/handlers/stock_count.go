@@ -243,8 +243,6 @@ func (h *StockCountHandler) review(w http.ResponseWriter, r *http.Request, id, s
 			Counted: l.Counted, Difference: signed(l.Variance()), Negative: l.Variance() < 0, Positive: l.Variance() > 0,
 			Current: l.Current, KeepResult: l.Current + l.Variance(), Held: held[l.ProductID]}
 		if cv.Draft && c.Kind == domain.CountAdjustment {
-			// What posting will do now, not when the file was read.
-			row.Expected, row.Counted = l.Current, l.Current+l.Variance()
 			if l.Changed() {
 				row.ChangeNote = "Stock changed after the file was read. The change is added to the stock there is now."
 			}
@@ -327,6 +325,7 @@ func (h *StockCountHandler) act(w http.ResponseWriter, r *http.Request, acct dom
 		repository.CountDecisions{Each: decisions, All: r.PostFormValue("apply-all"), Seen: seen}, acct.User)
 	var stale *repository.ErrCountStale
 	var below *repository.ErrStockBelowZero
+	var unknown *repository.ErrCountUnknown
 	switch {
 	case errors.Is(err, repository.ErrNotFound):
 		http.NotFound(w, r)
@@ -336,6 +335,8 @@ func (h *StockCountHandler) act(w http.ResponseWriter, r *http.Request, acct dom
 		h.review(w, r, id, http.StatusConflict, "Stock changed for some products after you counted them. Choose how to apply each one, then post again.")
 	case errors.As(err, &stale):
 		h.review(w, r, id, http.StatusConflict, stale.Product+" was counted again since. Leave out the products counted again, then post the rest.")
+	case errors.As(err, &unknown):
+		h.review(w, r, id, http.StatusConflict, "Nobody has counted "+unknown.Product+", so there is nothing to add to. Nothing was changed. Discard this, count that product, and send the file again.")
 	case errors.As(err, &below):
 		h.review(w, r, id, http.StatusConflict, fmt.Sprintf("%s has only %d in stock, so this would make it go below zero. Nothing was changed. For a count, set it to exactly what you counted instead.", cmp.Or(below.Product, "A product"), below.Available))
 	case err != nil:

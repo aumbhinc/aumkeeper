@@ -274,7 +274,7 @@ func (q adviceQuery) counts(ctx context.Context) error {
 	moves := map[int][]advice.CountMove{}
 	if err := q.each(ctx, "counts", `
 		SELECT product_id, change, reason = 'counted', created_at FROM stock_movements
-		WHERE workspace_id = $1 AND reason IN ('counted', 'correction') AND created_at >= $2 AND created_at < $3
+		WHERE workspace_id = $1 AND reason IN ('counted', 'correction') AND NOT undone AND created_at >= $2 AND created_at < $3
 		ORDER BY product_id, created_at, id`,
 		func(rows pgx.Rows) error {
 			var id int
