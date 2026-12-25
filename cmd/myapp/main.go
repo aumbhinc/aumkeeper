@@ -257,6 +257,15 @@ func main() {
 			pickupMail := &pickupmail.Sender{DB: pool, Mail: mail.FromEnv(), BaseURL: os.Getenv("BASE_URL")}
 			emails.run(func() { pickupMail.Run(ctx, 30*time.Second, time.Minute) })
 
+			// AumKeeper's team hears that an owner sent their answers
+			// (#1570); a failed email is tried again.
+			team := os.Getenv("SALES_EMAIL")
+			if team == "" {
+				team, _, _ = strings.Cut(os.Getenv("ADMIN_EMAILS"), ",")
+			}
+			questionnaireMail := &handlers.QuestionnaireMailer{Pool: pool, Mail: mail.FromEnv(), To: strings.TrimSpace(team), BaseURL: os.Getenv("BASE_URL")}
+			emails.run(func() { questionnaireMail.Run(ctx, 30*time.Second) })
+
 			// Online pickup orders past the deadline in their store's rules
 			// are cancelled and their stock returns (#527, #1556): not
 			// accepted in time (48 hours unless the owner chose otherwise),
@@ -785,6 +794,12 @@ func buildRoutesWithMailer(renderer *render.Renderer, pool *pgxpool.Pool, mailer
 	mux.Handle("POST "+handlers.DashboardLifecyclePath, dashboardHandler)
 	if pool != nil {
 		mux.Handle("POST /owner-decisions/{id}", protect(handlers.NewOwnerDecisionHandler(repository.NewOwnerDecisionRepository(repository.New(pool)))))
+		// The owner's recommendations and brief (#1467). pages, not
+		// protect: a read-only business can still read them.
+		ownerAdvice := pages(handlers.NewAdviceHandler(renderer, repository.NewAdviceRepository(pool)))
+		mux.Handle("GET "+handlers.AdvicePath, ownerAdvice)
+		mux.Handle("GET "+handlers.BriefPath, ownerAdvice)
+		mux.Handle("POST "+handlers.AdvicePath, protect(handlers.NewAdviceHandler(renderer, repository.NewAdviceRepository(pool))))
 		reviewBusiness := protect(handlers.NewOwnerActivationHandler(pool))
 		mux.Handle("GET /review-business", reviewBusiness)
 		mux.Handle("POST /review-business/prices", reviewBusiness)
@@ -1386,6 +1401,26 @@ func buildRoutesWithMailer(renderer *render.Renderer, pool *pgxpool.Pool, mailer
 		mux.Handle("POST /admin/prospects/{id}/items/{item}/remove", prospects)
 		mux.Handle("GET /admin/prospects/{id}/package", pages(handlers.NewAdminProspectPackageHandler(pool, billingService.IsAdmin)))
 	}
+	// The owner questionnaire (#1570): the owner's private link, the signed-in
+	// owner's approval, and staff's progress page.
+	if pool != nil {
+		answers := handlers.NewQuestionnaireHandler(pool, strings.HasPrefix(baseURL, "https://"))
+		for _, route := range []string{"GET /answers", "POST /answers/save", "POST /answers/file", "POST /answers/file/remove", "POST /answers/send", "POST /answers/reopen"} {
+			mux.Handle(route, answers)
+		}
+		ownerAnswers := protect(handlers.NewQuestionnaireOwnerHandler(pool))
+		mux.Handle("GET /online-store/answers", ownerAnswers)
+		mux.Handle("POST /online-store/answers", ownerAnswers)
+		mux.Handle("GET /online-store/answers/file/{id}", ownerAnswers)
+		staffAnswers := staffPages(handlers.NewQuestionnaireAdminHandler(pool, billingService.IsAdmin, baseURL))
+		mux.Handle("GET /admin/questionnaires", staffAnswers)
+		mux.Handle("POST /admin/questionnaires", staffAnswers)
+		mux.Handle("GET /admin/questionnaires/{id}", staffAnswers)
+		mux.Handle("GET /admin/questionnaires/{id}/file/{file}", staffAnswers)
+		mux.Handle("POST /admin/questionnaires/{id}/link", staffAnswers)
+		mux.Handle("POST /admin/questionnaires/{id}/stop", staffAnswers)
+		mux.Handle("POST /admin/questionnaires/{id}/prepare", staffAnswers)
+	}
 	// Aum Influencer registration (#1209, AI01-1): the person's own page for
 	// anyone signed in, business or not, and staff verification of
 	// credentials (ADMIN_EMAILS only).
@@ -1416,6 +1451,13 @@ func buildRoutesWithMailer(renderer *render.Renderer, pool *pgxpool.Pool, mailer
 		mux.Handle("POST /assignments/{id}/deliverables/{n}/{action}", businessAssignments)
 		adminInfluencers := staffPages(handlers.NewAdminInfluencersHandler(pool, billingService.IsAdmin))
 		mux.Handle("GET /admin/influencers", adminInfluencers)
+		adminRepo := repository.NewAdminRepository(repository.New(pool))
+		mux.Handle("GET "+handlers.AdminAdvicePath, staffPages(handlers.NewAdminAdviceHandler(handlers.AdminAdvice{
+			IsAdmin: billingService.IsAdmin,
+			Score:   repository.NewAdviceRepository(pool).Score,
+			Timing:  func(ctx context.Context) ([]growth.TaskRow, error) { return growth.TaskReport(ctx, pool) },
+			AICost:  func(ctx context.Context) (domain.AIEconomics, error) { return adminRepo.AIEconomics(ctx, time.Now()) },
+		})))
 		mux.Handle("POST /admin/influencers/credentials/{id}/verify", adminInfluencers)
 	}
 	// AumKeeper staff's overview of every business (ADMIN_EMAILS).

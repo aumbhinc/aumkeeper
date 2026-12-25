@@ -6,7 +6,7 @@ import "aumkeeper/internal/currency"
 // gets a currency column.
 var moneyTables = map[string]bool{
 	"accounting_bill_allocations": true, "accounting_lines": true, "accounting_opening_balances": true,
-	"bank_deposit_matches": true, "bank_deposits": true, "card_settlements": true,
+	"advice_decisions": true, "bank_deposit_matches": true, "bank_deposits": true, "card_settlements": true,
 	"cash_drawer_days": true, "cash_drawer_movements": true, "income_and_expenses": true,
 	"invoice_payments": true, "invoices": true, "menu_price_sources": true,
 	"order_items": true, "orders": true, "parked_sales": true, "payroll_lines": true,

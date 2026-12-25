@@ -15,7 +15,11 @@
     ["hide-sold-out", "Hide a sold-out item"],
     ["add-with-camera", "Add a product with the camera"],
     ["change-headline", "Change the store headline"],
-    ["undo-change", "Undo a mistaken change"]
+    ["undo-change", "Undo a mistaken change"],
+    ["find-reorder", "Find what to reorder, and how many"],
+    ["find-loss", "Find a product that loses money"],
+    ["review-week", "Say how last week went against the week before"],
+    ["plan-tomorrow", "List what needs doing tomorrow"]
   ];
   function label(key) {
     for (var i = 0; i < TASKS.length; i++) if (TASKS[i][0] === key) return TASKS[i][1];
@@ -69,12 +73,20 @@
       var attempt = el("select", { "aria-label": "Attempt" });
       attempt.appendChild(el("option", { value: "1" }, "1st try"));
       attempt.appendChild(el("option", { value: "2" }, "2nd try"));
+      // Only these tasks have a new way to do them: What to do next and Your brief.
+      var way = el("select", { "aria-label": "Way" });
+      way.appendChild(el("option", { value: "dashboard" }, "Usual way"));
+      way.appendChild(el("option", { value: "direct" }, "New pages"));
+      function twoWays() { return ["find-reorder", "find-loss", "review-week", "plan-tomorrow"].indexOf(task.value) >= 0; }
+      function showWay() { way.hidden = !twoWays(); }
+      task.addEventListener("change", showWay);
+      showWay();
       var start = el("button", { type: "button" }, "Start");
       start.addEventListener("click", function () {
-        save({ task: task.value, attempt: Number(attempt.value), method: "dashboard", start: Date.now(), taps: 0, errors: 0 });
+        save({ task: task.value, attempt: Number(attempt.value), method: twoWays() ? way.value : "dashboard", start: Date.now(), taps: 0, errors: 0 });
         render();
       });
-      bar.append(task, attempt, start);
+      bar.append(task, way, attempt, start);
       return;
     }
     var now = el("span", { "class": "tt-now", role: "status" }, "Timing: " + label(run.task));

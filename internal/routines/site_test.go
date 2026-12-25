@@ -514,3 +514,28 @@ func TestHandoverSaysTheFryersAreOff(t *testing.T) {
 		t.Error("a store that does not cook hears about fryers")
 	}
 }
+
+// Louisiana's steps show there and nowhere else (#1435 review).
+func TestLouisianaStepsStayInLouisiana(t *testing.T) {
+	has := []string{"fuel", "tanks", "kitchen", "tobacco"}
+	find := func(site Site) bool {
+		plan, err := ForSite("gas-station-kitchen-24h", site)
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, x := range plan.Routines {
+			for _, s := range x.Steps {
+				if strings.Contains(s, "R.S. 47:818.62") {
+					return true
+				}
+			}
+		}
+		return false
+	}
+	if !find(Site{Jurisdictions: []string{"us-la"}, Has: has}) {
+		t.Error("a Louisiana store lacks the fuel tax sign")
+	}
+	if find(Site{Has: has}) {
+		t.Error("a store elsewhere gets Louisiana's law")
+	}
+}
