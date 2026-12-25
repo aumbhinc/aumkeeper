@@ -216,6 +216,10 @@ func (s *ProductService) planTable(ctx context.Context, workspaceID int, t impor
 		byID[p.ID] = p
 		sku := strings.ToLower(p.SKU)
 		idsOf[sku] = append(idsOf[sku], p.ID)
+		// A long number can be one product's SKU and another's barcode.
+		if k := barcodeKey(p.SKU); k != sku {
+			idsOf[k] = append(idsOf[k], p.ID)
+		}
 		if p.Family != "" {
 			variants[variantKey(p)] = true
 		} else {

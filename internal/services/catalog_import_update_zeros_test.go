@@ -52,7 +52,7 @@ func TestImportUpdatesWhateverTheZeros(t *testing.T) {
 	}
 	// One number, two products: neither is changed, whichever way it is written.
 	for name, code := range map[string]string{"Blue Soda": "055500001111", "Red Soda": "0055500001111"} {
-		if _, err := products.CreateProductAs(ctx, domain.Product{WorkspaceID: ws, SKU: name, Name: name, Price: 2, Barcodes: []string{code}}, by); err != nil {
+		if _, err := products.CreateProductAs(ctx, domain.Product{WorkspaceID: ws, SKU: strings.ReplaceAll(name, " ", "-"), Name: name, Price: 2, Barcodes: []string{code}}, by); err != nil {
 			t.Fatal(err)
 		}
 	}
@@ -60,6 +60,25 @@ func TestImportUpdatesWhateverTheZeros(t *testing.T) {
 		r := review("Name,UPC,Price,Stock\nBlue Soda,"+code+",9.00,77\n", "price", "stock")
 		if r.Update != 0 || r.Create != 0 || !strings.Contains(r.Rows[0].Reason, "belong to different products") {
 			t.Errorf("%s of two products: %+v", code, r.Rows)
+		}
+	}
+	// The same when the number is one's SKU and the other's barcode, in
+	// either column of the file.
+	for _, p := range []domain.Product{
+		{SKU: "0087654321", Name: "Cedar Soda"}, {SKU: "DATE", Name: "Date Soda", Barcodes: []string{"087654321"}},
+		{SKU: "12345678", Name: "Anvil Soda"}, {SKU: "BRICK", Name: "Brick Soda", Barcodes: []string{"0012345678"}},
+	} {
+		p.WorkspaceID, p.Price = ws, 2
+		if _, err := products.CreateProductAs(ctx, p, by); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for _, column := range []string{"SKU", "UPC"} {
+		for _, code := range []string{"87654321", "087654321", "0087654321", "12345678", "012345678", "0012345678", "000012345678"} {
+			r := review("Name,"+column+",Price,Stock\nAnvil Soda,"+code+",9.00,77\n", "price", "stock")
+			if r.Update != 0 || r.Create != 0 || !strings.Contains(r.Rows[0].Reason, "belong to different products") {
+				t.Errorf("%s %s of two products: %+v", column, code, r.Rows)
+			}
 		}
 	}
 	// The case's code is not one can's, with or without its zeros.
