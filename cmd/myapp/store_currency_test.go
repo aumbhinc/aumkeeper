@@ -174,7 +174,7 @@ func testStoreCurrency(t *testing.T, dbURL, code, price, raised, sale, total, co
 	}
 	check("pickup task", notes, total+" due")
 
-	resumed, err := parked.Resume(ctx, ws, parkedSale.ID, owner.User)
+	resumed, err := parked.Resume(ctx, ws, parkedSale.ID, owner.User, "")
 	if err != nil {
 		t.Fatal(err)
 	}

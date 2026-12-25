@@ -99,6 +99,11 @@ type Order struct {
 	// invoice (0 otherwise).
 	InvoiceID     int
 	InvoiceNumber int
+	// InvoiceVoid: that invoice was voided. SalePosted: the order was charged
+	// at the till, so its payments are in the sale's journal and can only be
+	// refunded or voided with it. Both are filled in by Get.
+	InvoiceVoid bool
+	SalePosted  bool
 
 	CreatedAt time.Time
 	UpdatedAt time.Time

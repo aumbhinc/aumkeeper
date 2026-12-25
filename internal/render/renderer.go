@@ -1119,6 +1119,15 @@ type OrdersView struct {
 	Receipt OrderReceipt
 }
 
+// ReceiptWarning says how the sale just sent differs from the one recorded,
+// and what to do about it: a title, a sentence or two at a time, and a link to
+// where it is done when that isn't the receipt itself.
+type ReceiptWarning struct {
+	Title      string
+	Text       []string
+	Href, Link string
+}
+
 // OrderReceipt is a placed order shown as a receipt.
 type OrderReceipt struct {
 	// JustSold: this receipt is the landing page of a counter sale that was
@@ -1141,7 +1150,12 @@ type OrderReceipt struct {
 	// PDFURL is the invoice PDF, when there is an invoice.
 	PDFURL string
 	// Again is set when the same sale was sent twice: it was charged once.
-	Again         bool
+	Again bool
+	// Warn is set with Again when what was sent again is not what was
+	// recorded, for example because another tab recorded the sale first.
+	Warn *ReceiptWarning
+	// Differs is the ?again= that Warn is about, "" without one.
+	Differs       string
 	ReturnToken   string
 	CanVoid       bool
 	ReturnItems   []ReceiptReturnItem

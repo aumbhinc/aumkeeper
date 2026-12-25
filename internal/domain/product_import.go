@@ -18,7 +18,22 @@ const (
 	ImportRowCreated = "created"
 	ImportRowSkipped = "skipped"
 	ImportRowFailed  = "failed"
+	// An existing product was changed (#1414), and after an undo it was
+	// changed back, or kept because someone has changed it since.
+	ImportRowUpdated  = "updated"
+	ImportRowRestored = "restored"
+	ImportRowKept     = "kept"
 )
+
+// ImportChange is what an import does to a product that is already in the
+// catalog: old and new value of each figure it changes, nil for the others.
+// Prices and costs are in cents.
+type ImportChange struct {
+	ProductID int       `json:"product"`
+	Price     *[2]int64 `json:"price,omitempty"`
+	Cost      *[2]int64 `json:"cost,omitempty"`
+	Stock     *[2]int64 `json:"stock,omitempty"`
+}
 
 // ProductImport is one uploaded product file and what became of it.
 type ProductImport struct {
@@ -32,7 +47,10 @@ type ProductImport struct {
 	Revision    int
 
 	Total, Created, Skipped, Failed int
-	Removed                         int // products taken out again by an undo
+	Removed                         int    // products taken out again by an undo
+	Updated                         int    // existing products changed
+	Restored                        int    // changed back by an undo
+	Basis                           []byte // approved changes; only loaded for the worker
 	Attempts                        int
 	LeaseToken                      string
 
@@ -41,7 +59,7 @@ type ProductImport struct {
 }
 
 // Processed counts the rows dealt with so far.
-func (i ProductImport) Processed() int { return i.Created + i.Skipped + i.Failed }
+func (i ProductImport) Processed() int { return i.Created + i.Updated + i.Skipped + i.Failed }
 
 // Active reports whether the worker has something to do.
 func (i ProductImport) Active() bool {

@@ -5,6 +5,7 @@ import (
 	"testing"
 
 	"aumkeeper/internal/currency"
+	"aumkeeper/internal/domain"
 	"aumkeeper/internal/repository"
 )
 
@@ -39,6 +40,28 @@ func TestPickupDiscrepancyUsesTheBusinessCurrency(t *testing.T) {
 	for code, want := range map[string]string{"USD": "(order total $1,234.50)", "NPR": "(order total Rs 1,234.50)"} {
 		if problem, _ := describePickupDiscrepancy(d, currency.For(code)); !strings.Contains(problem, want) {
 			t.Errorf("%s: %q missing %q", code, problem, want)
+		}
+	}
+}
+
+// A sale sent again with a difference is told what is recorded in the
+// business's currency, paid or not (#1627 review).
+func TestReceiptWarningUsesTheBusinessCurrency(t *testing.T) {
+	paid := domain.Order{Status: domain.OrderStatusFulfilled, Total: 123456, SalePosted: true,
+		Items: []domain.OrderItem{{Quantity: 1}}, Payments: []domain.InvoicePayment{{Method: "cash", Amount: 123456}}}
+	unpaid := domain.Order{Status: domain.OrderStatusOpen, Total: 1234.5, Items: []domain.OrderItem{{Quantity: 1}}}
+	for code, want := range map[string][2]string{
+		"USD": {"Recorded as Cash, $123,456.00.", "$0.00 of $1,234.50 is recorded as paid."},
+		"NPR": {"Recorded as Cash, Rs 1,23,456.00.", "Rs 0.00 of Rs 1,234.50 is recorded as paid."},
+	} {
+		for i, o := range []domain.Order{paid, unpaid} {
+			w := receiptWarning(o, sentMore, receiptViewer{Manager: true}, currency.For(code))
+			if w == nil {
+				t.Fatalf("%s: no warning", code)
+			}
+			if text := strings.Join(w.Text, " "); !strings.Contains(text, want[i]) || code != "USD" && strings.Contains(text, "$") {
+				t.Errorf("%s: %q, want %q and no other currency", code, text, want[i])
+			}
 		}
 	}
 }
