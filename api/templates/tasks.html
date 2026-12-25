@@ -49,6 +49,7 @@
             <input id="taskSearch" class="task-search" type="search" name="q" value="{{ .Query }}" maxlength="100" placeholder="Search tasks" enterkeyhint="search">
             <noscript><button class="btn" type="submit">Filter</button></noscript>
         </form>
+        {{ if and .CanDelete (gt (len .Rows) 1) (ne .Filter "done") (ne .Filter "cancelled") }}<p class="task-search-note"><a href="/bulk-edit/tasks">Change several at once</a>: who, priority or due date</p>{{ end }}
         {{ with .Query }}<p class="task-search-note">Showing tasks matching “{{ . }}”. <a href="/tasks?status={{ $.Tasks.Filter }}{{ with $.Tasks.StaffFilter }}&staff={{ . }}{{ end }}">Clear</a></p>{{ end }}
         {{ if and (eq .Filter "open") (not .Unavailable) }}
         {{ $a := .Attention }}{{ $base := printf "/tasks?status=open%s%s" (or (and .StaffFilter (printf "&staff=%d" .StaffFilter)) "") "" }}{{ $q := .Query }}{{ $focus := .Focus }}

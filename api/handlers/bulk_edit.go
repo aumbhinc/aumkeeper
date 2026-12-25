@@ -72,6 +72,11 @@ func (h *BulkEditHandler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 	}
+	k, err := h.Repo.WithPeople(r.Context(), acct.Workspace.ID, k)
+	if err != nil {
+		h.broken(w, "staff", err)
+		return
+	}
 	if r.PathValue("id") == "" {
 		if r.Method == http.MethodPost {
 			h.check(w, r, k, acct)
@@ -97,7 +102,7 @@ func (h *BulkEditHandler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 
 func (h *BulkEditHandler) render(w http.ResponseWriter, r *http.Request, status int, k repository.BulkKind, v render.BulkEditView) {
 	v.Path, v.Kind, v.Back, v.Title, v.One, v.Many = bulkEditPath+k.Key, k.Key, k.Back, k.Title, k.One, k.Many
-	page := map[string]string{"staff": "staffs", "customers": "customers", "suppliers": "purchasing"}[k.Key]
+	page := map[string]string{"staff": "staffs", "customers": "customers", "suppliers": "purchasing", "tasks": "staffs"}[k.Key]
 	h.Renderer.RenderStatus(w, status, "bulkedit", &render.RenderData{
 		Title: "Change several " + k.Many, Page: page, Account: accountFor(r), BulkEdit: v,
 	})
@@ -150,7 +155,7 @@ func (h *BulkEditHandler) choose(w http.ResponseWriter, r *http.Request, k repos
 		return
 	}
 	v := render.BulkEditView{
-		Problem: problem, Field: field.Key, FieldLabel: field.Label, Number: field.Number, Text: field.Text(), Max: field.Max,
+		Problem: problem, Field: field.Key, FieldLabel: field.Label, Number: field.Number, Text: field.Text(), Max: field.Max, People: field.People, Date: field.Date, Days: q.Get("days"), Way: q.Get("way"),
 		Action: q.Get("action"), Find: q.Get("find"), Value: q.Get("value"), All: q.Get("scope") == "all",
 		Search: by.Search, Status: by.Status, HasStatus: k.HasStatus(),
 		Total: total, CountText: k.Count(total),
@@ -211,12 +216,19 @@ func (h *BulkEditHandler) check(w http.ResponseWriter, r *http.Request, k reposi
 		ids = nil // everything that matches, worked out on the server
 	}
 	action := r.PostFormValue("action")
-	if !field.Text() {
+	if !field.Text() && !field.Date {
 		action = domain.BulkSet
 	}
 	change := domain.BulkChange{Action: action, Find: r.PostFormValue("find"), Value: r.PostFormValue("value")}
 	if action == domain.BulkReplace {
 		change.Value = r.PostFormValue("with")
+	}
+	if field.Date && action == "move" {
+		days := strings.TrimLeft(strings.TrimSpace(r.PostFormValue("days")), "+-")
+		change.Action, change.Value = domain.BulkSet, "+"+days
+		if r.PostFormValue("way") == "earlier" {
+			change.Value = "-" + days
+		}
 	}
 	id, err := h.Repo.Prepare(r.Context(), acct.Workspace.ID, k, field, change, ids, bulkFilter(k, r.PostForm), acct.User)
 	var input domain.BulkInputError
@@ -259,6 +271,16 @@ func (h *BulkEditHandler) broken(w http.ResponseWriter, what string, err error) 
 // bulkEditSentence says what a change does: "Job role set to “Cook”".
 func bulkEditSentence(k repository.BulkKind, e domain.BulkEdit) string {
 	f, _ := k.Field(e.Field)
+	if days, ok := e.Change.Moves(f.BulkField); ok {
+		way := "later"
+		if days < 0 {
+			days, way = -days, "earlier"
+		}
+		if days == 1 {
+			return f.Label + " moved 1 day " + way
+		}
+		return fmt.Sprintf("%s moved %d days %s", f.Label, days, way)
+	}
 	switch e.Change.Action {
 	case domain.BulkClear:
 		return f.Label + " cleared"
@@ -297,7 +319,9 @@ func (h *BulkEditHandler) show(w http.ResponseWriter, r *http.Request, k reposit
 	case domain.BulkPrepared:
 		v.Heading = "Check the change"
 		fact(e.Planned, "will change")
-		if e.Change.Action == domain.BulkReplace {
+		if _, moves := e.Change.Moves(f.BulkField); moves {
+			fact(e.Same(), "with no "+strings.ToLower(f.Label)+", not changed")
+		} else if e.Change.Action == domain.BulkReplace {
 			fact(e.Same(), "without that text, not changed")
 		} else {
 			fact(e.Same(), "already like this, not changed")
