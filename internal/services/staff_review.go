@@ -27,7 +27,12 @@ const (
 	ExceptionTaskLate       = "task-late"
 	ExceptionTaskLeft       = "task-left" // open, with someone no longer active
 	ExceptionTaskWaiting    = "task-waiting"
+	ExceptionMoreTasks      = "more-tasks" // late and left tasks past maxReviewTasks
 )
+
+// maxReviewTasks is how many late and left tasks the review lists one by
+// one. A business can have thousands; the rest are counted in one line.
+const maxReviewTasks = 50
 
 // noShowGrace is how far a punch may start before a scheduled shift and
 // still count as working it.
@@ -400,7 +405,33 @@ func BuildStaffReview(in StaffReviewInput) StaffReview {
 		}
 		return strings.ToLower(a.Name) < strings.ToLower(b.Name)
 	})
-	sort.SliceStable(rv.Exceptions, func(i, j int) bool { return rv.Exceptions[i].When.Before(rv.Exceptions[j].When) })
+	// Whoever is missing from work right now comes first, and work left undone
+	// comes last: it can go back years and would bury them.
+	place := func(e ReviewException) int {
+		switch e.Kind {
+		case ExceptionNotInYet:
+			return 0
+		case ExceptionTaskLate, ExceptionTaskLeft:
+			return 2
+		}
+		return 1
+	}
+	sort.SliceStable(rv.Exceptions, func(i, j int) bool {
+		a, b := rv.Exceptions[i], rv.Exceptions[j]
+		if pa, pb := place(a), place(b); pa != pb {
+			return pa < pb
+		}
+		return a.When.Before(b.When)
+	})
+	first := sort.Search(len(rv.Exceptions), func(i int) bool { return place(rv.Exceptions[i]) == 2 })
+	if more := len(rv.Exceptions) - first - maxReviewTasks; more > 0 {
+		what := fmt.Sprintf("%d more tasks are late or need someone new.", more)
+		if more == 1 {
+			what = "1 more task is late or needs someone new."
+		}
+		rv.Exceptions = append(rv.Exceptions[:first+maxReviewTasks:first+maxReviewTasks],
+			ReviewException{Kind: ExceptionMoreTasks, What: what, When: in.Now, Link: "/tasks"})
+	}
 	return rv
 }
 

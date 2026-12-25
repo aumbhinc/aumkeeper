@@ -265,3 +265,37 @@ func TestStaffReviewShiftsRunningNow(t *testing.T) {
 		t.Errorf("once the shift is over:\n%s", got)
 	}
 }
+
+// A business can have thousands of old open tasks. They must not bury who is
+// missing from work right now, nor make the page endless.
+func TestStaffReviewOldTasksDoNotBuryWhoIsMissing(t *testing.T) {
+	start, loc := reviewWeek(t)
+	in := StaffReviewInput{
+		Start: start, Loc: loc, Now: at(loc, 10, 12),
+		Staff:  []StaffPay{{ID: 1, Name: "Ana", Active: true}},
+		Shifts: []domain.Shift{{ID: 1, StaffID: 1, StaffName: "Ana", Start: at(loc, 10, 9), End: at(loc, 10, 17), Published: true}},
+	}
+	old := time.Date(2026, 6, 1, 0, 0, 0, 0, time.UTC)
+	add := func(n int) {
+		for range n {
+			id := len(in.Tasks) + 1
+			due := old.AddDate(0, 0, id%100)
+			in.Tasks = append(in.Tasks, domain.Task{ID: id, StaffID: 1, StaffName: "Ana", Title: "Old", Status: domain.TaskTodo, DueDate: &due})
+		}
+	}
+	add(maxReviewTasks)
+	rv := BuildStaffReview(in)
+	if len(rv.Exceptions) != maxReviewTasks+1 || rv.Exceptions[0].Kind != ExceptionNotInYet || kinds(rv)[ExceptionMoreTasks] != 0 {
+		t.Fatalf("%d to fix, the first is %q; want Ana's shift, then every late task", len(rv.Exceptions), rv.Exceptions[0].What)
+	}
+	add(5000)
+	rv = BuildStaffReview(in)
+	last := rv.Exceptions[len(rv.Exceptions)-1]
+	if len(rv.Exceptions) != maxReviewTasks+2 || rv.Exceptions[0].Kind != ExceptionNotInYet ||
+		last.What != "5000 more tasks are late or need someone new." || last.Link != "/tasks" {
+		t.Errorf("%d to fix, the first is %q, the last is %q", len(rv.Exceptions), rv.Exceptions[0].What, last.What)
+	}
+	if n := findRow(t, rv, 1).Exceptions; n != maxReviewTasks+5001 {
+		t.Errorf("Ana has %d to fix, want every one counted", n)
+	}
+}
