@@ -22,6 +22,7 @@ const (
 	ExceptionShiftProblem   = "shift-problem"
 	ExceptionChecklist      = "checklist"
 	ExceptionTaskLate       = "task-late"
+	ExceptionTaskLeft       = "task-left" // open, with someone no longer active
 	ExceptionTaskWaiting    = "task-waiting"
 )
 
@@ -269,36 +270,57 @@ func BuildStaffReview(in StaffReviewInput) StaffReview {
 		rv.Days[d] = day
 	}
 
-	// Tasks assigned to someone, due this week or finished this week.
+	// Tasks due this week or finished this week. This week's review also
+	// carries open work from outside the week that would otherwise be out of
+	// sight: what is still late, and what is left with someone who has gone.
 	lastDate := firstDate.AddDate(0, 0, 6)
+	thisWeek := !today.Before(firstDate) && !today.After(lastDate)
 	for _, t := range in.Tasks {
-		if t.StaffID == 0 || t.Status == domain.TaskCancelled {
+		if t.Status == domain.TaskCancelled {
 			continue
 		}
 		dueThisWeek := t.DueDate != nil && !t.DueDate.Before(firstDate) && !t.DueDate.After(lastDate)
 		doneThisWeek := t.Status == domain.TaskDone && t.CompletedAt != nil &&
 			!t.CompletedAt.Before(in.Start) && t.CompletedAt.Before(end)
 		waiting := t.Waiting()
-		if !dueThisWeek && !doneThisWeek && !waiting {
+		late := t.Overdue(today) && (dueThisWeek || thisWeek)
+		p, known := pay[t.StaffID]
+		left := known && !p.Active && t.Open() && thisWeek
+		if !dueThisWeek && !doneThisWeek && !waiting && !late && !left {
 			continue
 		}
-		r := row(t.StaffID, t.StaffName)
 		link := fmt.Sprintf("/tasks/%d/edit", t.ID)
-		switch {
-		case dueThisWeek:
-			r.TasksDue++
-			if t.Status == domain.TaskDone {
-				r.TasksDone++
-			} else if t.DueDate.Before(today) && !waiting {
-				r.TasksLate++
-				addExc(ReviewException{
-					Kind: ExceptionTaskLate, StaffID: t.StaffID, Who: r.Name,
-					What: "“" + t.Title + "” was due " + t.DueDate.Format("Mon Jan 2") + " and isn't done.",
-					When: config.BusinessDayStart(*t.DueDate, loc), Link: link,
-				})
+		who := t.StaffName
+		if t.StaffID != 0 {
+			r := row(t.StaffID, t.StaffName)
+			who = r.Name
+			switch {
+			case dueThisWeek:
+				r.TasksDue++
+				if t.Status == domain.TaskDone {
+					r.TasksDone++
+				} else if late {
+					r.TasksLate++
+				}
+			case doneThisWeek:
+				r.DoneOther++
 			}
-		case doneThisWeek:
-			r.DoneOther++
+		}
+		if late || left {
+			e := ReviewException{Kind: ExceptionTaskLate, StaffID: t.StaffID, Who: who, When: in.Now, Link: link}
+			if late {
+				e.What = "“" + t.Title + "” was due " + t.DueDate.Format("Mon Jan 2") + " and isn't done."
+				e.When = config.BusinessDayStart(*t.DueDate, loc)
+			} else {
+				e.Kind, e.What = ExceptionTaskLeft, "“"+t.Title+"” still needs doing."
+			}
+			switch {
+			case t.StaffID == 0:
+				e.What += " Nobody has it. Give it to someone."
+			case left:
+				e.What += " They are no longer active, so give it to someone else."
+			}
+			addExc(e)
 		}
 		if waiting {
 			at := in.Now
@@ -306,7 +328,7 @@ func BuildStaffReview(in StaffReviewInput) StaffReview {
 				at = *t.SubmittedAt
 			}
 			addExc(ReviewException{
-				Kind: ExceptionTaskWaiting, StaffID: t.StaffID, Who: r.Name,
+				Kind: ExceptionTaskWaiting, StaffID: t.StaffID, Who: who,
 				What: "“" + t.Title + "” is marked done and waiting for you to check it.",
 				When: at, Link: link,
 			})

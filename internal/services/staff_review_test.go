@@ -176,12 +176,53 @@ func TestStaffReviewTasks(t *testing.T) {
 		t.Errorf("Ana due=%d done=%d late=%d other=%d", ana.TasksDue, ana.TasksDone, ana.TasksLate, ana.DoneOther)
 	}
 	k := kinds(rv)
-	if k[ExceptionTaskLate] != 1 || k[ExceptionTaskWaiting] != 1 {
+	if k[ExceptionTaskLate] != 2 || k[ExceptionTaskWaiting] != 1 {
 		t.Errorf("task exceptions = %v", k)
 	}
 	for _, e := range rv.Exceptions {
-		if e.Kind == ExceptionTaskLate && e.Link != "/tasks/2/edit" {
+		if e.Kind == ExceptionTaskLate && e.Link != "/tasks/2/edit" && e.Link != "/tasks/7/edit" {
 			t.Errorf("late task links to %q", e.Link)
 		}
+	}
+}
+
+// Work that is late, or that nobody is there to do, must stay on this week's
+// review until it is done. It used to drop off on Monday, or never show.
+func TestStaffReviewKeepsWorkNobodyIsDoing(t *testing.T) {
+	start, loc := reviewWeek(t)
+	day := func(m time.Month, d int) *time.Time { v := time.Date(2026, m, d, 0, 0, 0, 0, time.UTC); return &v }
+	in := StaffReviewInput{
+		Start: start, Loc: loc, Now: at(loc, 10, 12), // Thursday noon
+		Staff: []StaffPay{{ID: 1, Name: "Ana", Active: true}, {ID: 2, Name: "Ben"}},
+		Tasks: []domain.Task{
+			{ID: 1, StaffID: 1, StaffName: "Ana", Title: "Fix the door", Status: domain.TaskTodo, DueDate: day(12, 4)},
+			{ID: 2, Title: "Call the plumber", Status: domain.TaskTodo, DueDate: day(12, 9)},
+			{ID: 3, StaffID: 2, StaffName: "Ben", Title: "Order cups", Status: domain.TaskTodo, DueDate: day(12, 20)},
+			{ID: 4, StaffID: 1, StaffName: "Ana", Title: "Not due yet", Status: domain.TaskTodo, DueDate: day(12, 20)},
+			{ID: 5, Title: "Anyone, later", Status: domain.TaskTodo, DueDate: day(12, 11)},
+			{ID: 6, StaffID: 2, StaffName: "Ben", Title: "Done before leaving", Status: domain.TaskDone, DueDate: day(12, 4), CompletedAt: tptr(at(loc, 4, 9))},
+		},
+	}
+	rv := BuildStaffReview(in)
+	var got []string
+	for _, e := range rv.Exceptions {
+		got = append(got, e.Link+" "+e.Who+": "+e.What)
+	}
+	want := []string{
+		"/tasks/1/edit Ana: “Fix the door” was due Fri Dec 4 and isn't done.",
+		"/tasks/2/edit : “Call the plumber” was due Wed Dec 9 and isn't done. Nobody has it. Give it to someone.",
+		"/tasks/3/edit Ben: “Order cups” still needs doing. They are no longer active, so give it to someone else.",
+	}
+	if strings.Join(got, "\n") != strings.Join(want, "\n") {
+		t.Errorf("to fix:\n%s\nwant:\n%s", strings.Join(got, "\n"), strings.Join(want, "\n"))
+	}
+	if ana := findRow(t, rv, 1); ana.Exceptions != 1 || ana.TasksDue != 0 {
+		t.Errorf("Ana: %+v; an older late task needs a look but was not due this week", ana)
+	}
+
+	// An earlier week's review keeps to its own week.
+	in.Start = start.AddDate(0, 0, -7)
+	if rv := BuildStaffReview(in); len(rv.Exceptions) != 1 || rv.Exceptions[0].Link != "/tasks/1/edit" {
+		t.Errorf("last week's review: %+v, want only the task due then", rv.Exceptions)
 	}
 }
