@@ -161,4 +161,13 @@ func TestStaffReviewSundayNightShift(t *testing.T) {
 	if got := page(sunday.Add(9*time.Hour), "?week=2026-12-07"); !strings.Contains(got, "but never clocked in") {
 		t.Error("last week's review forgot Sunday night")
 	}
+
+	// Ana came after all, but clocked in after midnight: last week's review
+	// must not say otherwise, nor count Monday's hours as last week's.
+	exec(`INSERT INTO time_entries (staff_id, clock_in, clock_out) SELECT id, $1::timestamptz, $1::timestamptz + interval '5 hours' FROM staff WHERE first_name = 'Ana'`, sunday.Add(150*time.Minute))
+	exec(`UPDATE time_entries SET clock_out = $1 WHERE clock_out IS NULL`, sunday.Add(8*time.Hour))
+	if got := page(sunday.Add(9*time.Hour), "?week=2026-12-07"); strings.Contains(got, "never clocked in") ||
+		!strings.Contains(got, "<b>2.00 h</b><span>Clocked</span>") {
+		t.Error("last week's review, want Ana's late start seen and only Ben's 2 hours before midnight")
+	}
 }

@@ -152,7 +152,14 @@ func (h *StaffReviewHandler) load(r *http.Request, ws int, start, end, now time.
 			}
 		}
 	}
-	in.Entries, err = h.Clock.Shifts(r.Context(), ws, from, end)
+	// Someone due at 11:30 on Sunday night may clock in after midnight.
+	to := end
+	for _, sh := range in.Shifts {
+		if sh.End.After(to) {
+			to = sh.End
+		}
+	}
+	in.Entries, err = h.Clock.Shifts(r.Context(), ws, from, to)
 	return err
 }
 
