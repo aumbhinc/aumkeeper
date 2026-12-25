@@ -211,14 +211,14 @@ func (s *ProductService) planTable(ctx context.Context, workspaceID int, t impor
 	label := func(p domain.Product) string { return strings.ToLower(p.Name + "\n" + p.Variant) }
 	codeOwner := map[string]string{}
 	byID, idsOf := map[int]domain.Product{}, map[string][]int{} // by SKU or barcode
-	nearSKU := map[string][]int{}                               // by a long number as SKU, whatever its zeros
+	near, nearPack := map[string][]int{}, map[string]string{}   // by numberKey, only to doubt a match
 	packOf := map[string]string{}                               // codes of a case or other pack
 	for _, p := range existing {
 		byID[p.ID] = p
 		sku := strings.ToLower(p.SKU)
 		idsOf[sku] = append(idsOf[sku], p.ID)
-		if k := barcodeKey(p.SKU); k != sku {
-			nearSKU[k] = append(nearSKU[k], p.ID)
+		for _, c := range append([]string{p.SKU}, p.Barcodes...) {
+			near[numberKey(c)] = append(near[numberKey(c)], p.ID)
 		}
 		if p.Family != "" {
 			variants[variantKey(p)] = true
@@ -228,6 +228,7 @@ func (s *ProductService) planTable(ctx context.Context, workspaceID int, t impor
 		for _, pk := range p.Packs {
 			for _, c := range append([]string{pk.SKU}, pk.Barcodes...) {
 				if c != "" {
+					nearPack[numberKey(c)] = pk.Name + " of " + p.Name
 					packOf[strings.ToLower(c)], packOf[barcodeKey(c)] = pk.Name+" of "+p.Name, pk.Name+" of "+p.Name
 					skuOwner[strings.ToLower(c)], codeOwner[barcodeKey(c)] = p.Name, p.Name
 				}
@@ -249,8 +250,9 @@ func (s *ProductService) planTable(ctx context.Context, workspaceID int, t impor
 	}
 	seenSKU := map[string]bool{}
 	seenCode := map[string]bool{}
-	changed := map[int]bool{} // products an earlier row changes
-	free := 0                 // figures of 0 for products that have one
+	seenAny := map[string]bool{} // SKUs and barcodes as written
+	changed := map[int]bool{}    // products an earlier row changes
+	free := 0                    // figures of 0 for products that have one
 
 	out := ImportPreview{Source: t.source, Ignored: t.ignored, Notes: t.notes}
 	cutDescriptions, dearer, dearest, zeros, zerosAt := 0, 0, "", 0, ""
@@ -355,21 +357,33 @@ func (s *ProductService) planTable(ctx context.Context, workspaceID int, t impor
 				}
 			}
 		}
-		// A SKU that is the same but for the zeros in front is too little to
-		// change its product by, and enough to doubt another match.
-		var near []int
+		taken := slices.Clone(owners)
+		// Another product or pack whose number is the same but for zeros in
+		// front, in any column and of any length, is too little to change
+		// that one by, and enough to doubt the match.
+		var doubt []int
+		nearby := ""
 		for _, c := range append([]string{row.SKU}, codes...) {
-			for _, id := range nearSKU[barcodeKey(c)] {
-				if !slices.Contains(near, id) {
-					near = append(near, id)
+			if c == "" {
+				continue
+			}
+			if nearby == "" {
+				nearby = nearPack[numberKey(c)]
+			}
+			for _, id := range near[numberKey(c)] {
+				if !slices.Contains(doubt, id) {
+					doubt = append(doubt, id)
 				}
 			}
 		}
-		if len(owners) > 0 || len(near) > 1 {
-			for _, id := range near {
+		if len(owners) > 0 || len(doubt) > 1 {
+			for _, id := range doubt {
 				if !slices.Contains(owners, id) {
 					owners = append(owners, id)
 				}
+			}
+			if pack == "" {
+				pack = nearby
 			}
 		}
 		if len(owners) == 1 && pack == "" && t.skipped[i] == t.unsure {
@@ -464,6 +478,13 @@ func (s *ProductService) planTable(ctx context.Context, workspaceID int, t impor
 				row.Outcome, row.Reason = ImportSkip, "SKU is already used by "+skuOwner[sku]+". Existing products are not changed."
 			case owner != "":
 				row.Outcome, row.Reason = ImportSkip, "Barcode is already used by "+owner+". Existing products are not changed."
+			// One code is one product's, whichever column it stands in.
+			case len(taken) > 0:
+				row.Outcome, row.Reason = ImportSkip, "Its code is already used by "+byID[taken[0]].Name+". Existing products are not changed."
+			case sku != "" && packOf[barcodeKey(sku)] != "":
+				row.Outcome, row.Reason = ImportSkip, "Its code is already used by "+packOf[barcodeKey(sku)]+". Existing products are not changed."
+			case slices.ContainsFunc(append([]string{sku}, codes...), func(c string) bool { return c != "" && seenAny[strings.ToLower(c)] }):
+				row.Outcome, row.Reason = ImportSkip, "Its code repeats an earlier row in this file."
 			case alike.sku != "" && !strings.EqualFold(alike.sku, sku) && alike.name == label(row.product):
 				row.Outcome, row.Reason = ImportSkip, "This looks like the product you already have with SKU "+alike.sku+": only the zeros in front differ. If it is a different product, give it another name or SKU."
 			case t.byName && t.source == "" && sku == "" && len(codes) == 0 && row.product.Family == row.product.Name && unsized[strings.ToLower(row.product.Name)]:
@@ -497,10 +518,13 @@ func (s *ProductService) planTable(ctx context.Context, workspaceID int, t impor
 				}
 			}
 			if sku != "" {
-				seenSKU[sku] = true
+				seenSKU[sku], seenAny[sku] = true, true
 			}
 			for _, c := range lower {
 				seenCode[c] = true
+			}
+			for _, c := range codes {
+				seenAny[strings.ToLower(c)] = true
 			}
 		}
 		switch row.Outcome {
@@ -613,6 +637,15 @@ func barcodeKey(b string) string {
 		return "number " + strings.TrimLeft(b, "0")
 	}
 	return strings.ToLower(b)
+}
+
+// numberKey is a code for doubting a match: a number of any length without
+// the zeros in front, since a spreadsheet drops them from short ones too.
+func numberKey(c string) string {
+	if allDigits(c) {
+		return "number " + strings.TrimLeft(c, "0")
+	}
+	return strings.ToLower(c)
 }
 
 // sameBarcodes are the ways to write the numbers among codes, with more or
