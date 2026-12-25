@@ -3,6 +3,7 @@ package api
 import (
 	"os"
 	"regexp"
+	"strconv"
 	"strings"
 	"testing"
 )
@@ -36,5 +37,33 @@ func TestPhoneProductCard(t *testing.T) {
 	info := regexp.MustCompile(`\.commerce-product-info\s*\{[^}]*\}`).FindString(string(css))
 	if !strings.Contains(info, "min-width: 0") {
 		t.Errorf("product text column must be allowed to shrink (min-width: 0); got %q", info)
+	}
+}
+
+// TestCartBarAboveCardControls: a card's Add and quote buttons are lifted
+// above the link stretched over the card (#1729), and the sticky bar that
+// sends the picks to the cart slides over them as the page scrolls. The bar
+// must be the higher of the two, or a card's Add button under it takes the
+// tap meant for "Add to cart".
+func TestCartBarAboveCardControls(t *testing.T) {
+	css, err := os.ReadFile("static/css/commerce.css")
+	if err != nil {
+		t.Fatal(err)
+	}
+	z := func(selector string) int {
+		t.Helper()
+		m := regexp.MustCompile(regexp.QuoteMeta(selector) + `\s*\{[^}]*z-index:\s*(\d+)`).FindSubmatch(css)
+		if m == nil {
+			t.Fatalf("%s has no z-index", selector)
+		}
+		n, err := strconv.Atoi(string(m[1]))
+		if err != nil {
+			t.Fatal(err)
+		}
+		return n
+	}
+	controls, bar := z(".shop-shelf .commerce-product .commerce-button"), z(".shop-shelf .commerce-cartbar")
+	if bar <= controls {
+		t.Errorf("the cart bar (z-index %d) must be above a card's controls (z-index %d)", bar, controls)
 	}
 }
