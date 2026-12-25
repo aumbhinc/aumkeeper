@@ -536,7 +536,7 @@ func (h *OrdersHandler) receiptWithReversal(w http.ResponseWriter, r *http.Reque
 	account, signedIn := AccountFrom(r.Context())
 	if rc.Warn = receiptWarning(o, r.URL.Query().Get("again"), receiptViewer{
 		Manager: !signedIn || account.CanManageTeam(), RefundForm: rc.ReturnToken != "", SameDay: sameDay,
-	}); rc.Warn != nil {
+	}, businessCurrency(r)); rc.Warn != nil {
 		rc.Differs = r.URL.Query().Get("again") // stays through the refund's review
 	}
 	signalled := false
