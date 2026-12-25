@@ -51,6 +51,10 @@ func Read(data []byte, opt Options) (Report, error) {
 	}
 	sheets, err := sheetimport.Read(data)
 	if err != nil {
+		// sheetimport speaks of products; these rows are sales.
+		if strings.Contains(err.Error(), "10,000 products") {
+			return Report{}, fmt.Errorf("%w: this report has more than 10,000 rows. Export fewer days at a time, or sales by product instead of by receipt", sheetimport.ErrUnreadable)
+		}
 		return Report{}, err
 	}
 	var need *NeedColumns
