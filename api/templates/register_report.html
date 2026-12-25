@@ -103,6 +103,7 @@
           <input id="keep-file" name="file" type="file" accept=".csv,.xlsx,text/csv,application/vnd.openxmlformats-officedocument.spreadsheetml.sheet" required>
         </div>
         <p class="muted">AumKeeper asks for the file again because it saved nothing from it. If it isn't the same report, it isn't kept.</p>
+        {{ if .Cautions }}<p class="muted">The warnings on this page are kept with the report, and shown again wherever its sales are.</p>{{ end }}
         <p><button class="btn primary wide" type="submit">Keep this report</button></p>
       </form>
       {{ end }}

@@ -28,6 +28,7 @@ type RegisterKeep struct {
 	LinkText  string
 	Already   *RegisterRow // the same sales are kept already
 	Seen      string
+	Cautions  bool             // some of the page's warnings are kept with the report
 	Hidden    []RegisterHidden // how the file was read
 	Register  string
 	Registers []string // the names used before

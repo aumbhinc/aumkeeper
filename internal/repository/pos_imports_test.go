@@ -4,6 +4,8 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"math/rand/v2"
+	"slices"
 	"strings"
 	"sync"
 	"testing"
@@ -47,7 +49,7 @@ func newPosImportFixture(t *testing.T, tag string) posImportFixture {
 
 func (f posImportFixture) keep(ws int, register string, s posreport.Snapshot, answer PosAnswer, known ...int64) (int64, error) {
 	return f.store.Keep(context.Background(), PosKeep{WorkspaceID: ws, Actor: domain.User{ID: f.actor.ID, Email: "owner@example.test"},
-		Register: register, FileName: "week.csv", Report: s, Answer: answer, Known: known})
+		Register: register, FileName: "week.csv", Report: s, Answer: answer, Known: known, Currency: "USD"})
 }
 
 func (f posImportFixture) mustKeep(ws int, register string, s posreport.Snapshot, answer PosAnswer, known ...int64) int64 {
@@ -190,6 +192,27 @@ func TestPosImportUndoWholePeriod(t *testing.T) {
 	f.want(ws, 7000, "all seven days are free")
 }
 
+// A total comes back over an older report that stood in for it meanwhile.
+func TestPosImportUndoOrder(t *testing.T) {
+	f := newPosImportFixture(t, "pos-undo-order")
+	ctx, ws := context.Background(), f.ws.ID
+	remove := func(id int64) {
+		t.Helper()
+		if err := f.store.Remove(ctx, ws, domain.User{ID: f.actor.ID}, id); err != nil {
+			t.Fatal(err)
+		}
+	}
+	oldest := f.mustKeep(ws, "Main", dailySnap(100, 1, 2, 3, 4, 5, 6, 7), PosAsk)
+	week := f.mustKeep(ws, "Main", periodSnap(7000, 1, 7), PosReplace, oldest)
+	f.want(ws, 7000, "the week's total")
+	days := f.mustKeep(ws, "Main", dailySnap(900, 1, 2, 3, 4, 5, 6, 7), PosReplace, week)
+	day3 := f.mustKeep(ws, "Main", dailySnap(500, 3), PosReplace, days)
+	remove(days)
+	f.want(ws, 6*100+500, "the week can't come back, the oldest can")
+	remove(day3)
+	f.want(ws, 7000, "as after the week's total was kept")
+}
+
 func TestPosImportRegistersAndBusinesses(t *testing.T) {
 	f := newPosImportFixture(t, "pos-registers")
 	ctx, ws, other := context.Background(), f.ws.ID, f.other.ID
@@ -303,8 +326,8 @@ func TestPosImportRace(t *testing.T) {
 
 	// Without the lock.
 	var pg *pgconn.PgError
-	_, err = f.pool.Exec(ctx, `INSERT INTO pos_imports (workspace_id, register, kind, file_name, first_day, last_day, by_day, fingerprint, row_count, skipped_count, net_cents, tax_cents, includes_tax, created_email)
-		SELECT workspace_id, 'Elsewhere', kind, file_name, first_day, last_day, by_day, fingerprint, 1, 0, 0, 0, false, '' FROM pos_imports WHERE id = $1`, list[1].ID)
+	_, err = f.pool.Exec(ctx, `INSERT INTO pos_imports (workspace_id, register, kind, file_name, first_day, last_day, by_day, sales_hash, fingerprint, row_count, skipped_count, net_cents, tax_cents, includes_tax, unsure, before_discounts, tax_unclear, created_email)
+		SELECT workspace_id, 'Elsewhere', kind, file_name, first_day, last_day, by_day, sales_hash, fingerprint, 1, 0, 0, 0, false, false, false, false, '' FROM pos_imports WHERE id = $1`, list[1].ID)
 	if !errors.As(err, &pg) || pg.ConstraintName != "pos_imports_fingerprint" {
 		t.Errorf("the same sales twice: %v", err)
 	}
@@ -346,19 +369,219 @@ func TestPosImportDeletedWithBusiness(t *testing.T) {
 		a := f.mustKeep(ws, "Main", dailySnap(1000, 1, 2), PosAsk)
 		f.mustKeep(ws, "Main", periodSnap(1000, 1, 5), PosReplace, a)
 	}
+	// Beside product files, which have tables of their own.
+	if _, err := f.pool.Exec(ctx, `WITH i AS (INSERT INTO product_imports (workspace_id, status) SELECT unnest($1::bigint[]), 'done' RETURNING id, workspace_id)
+		INSERT INTO product_import_rows (workspace_id, import_id, position, line, outcome) SELECT workspace_id, id, 1, 2, 'created' FROM i`, []int{f.ws.ID, f.other.ID}); err != nil {
+		t.Fatal(err)
+	}
 	var fixed bool
 	if err := f.pool.QueryRow(ctx, `SELECT workspace_has_amounts($1)`, f.ws.ID).Scan(&fixed); err != nil || !fixed {
 		t.Errorf("a kept report doesn't fix the currency: %v", err)
 	}
+	// A report is being kept at that moment: it goes too, or isn't kept.
+	var wg sync.WaitGroup
+	for n := range 4 {
+		wg.Add(1)
+		go func() { defer wg.Done(); f.keep(f.ws.ID, "Main", dailySnap(int64(3000+n), 20+n), PosAsk) }()
+	}
 	if err := DeleteWorkspace(ctx, f.repos, f.ws.ID, "owner@example.test"); err != nil {
 		t.Fatal(err)
 	}
-	for table, want := range map[string]int{"pos_imports": 2, "pos_import_facts": 3, "pos_import_days": 5} {
+	wg.Wait()
+	for table, want := range map[string]int{"pos_imports": 2, "pos_import_facts": 3, "pos_import_days": 5, "product_imports": 1, "product_import_rows": 1} {
 		for ws, want := range map[int]int{f.ws.ID: 0, f.other.ID: want} {
 			var n int
 			if err := f.pool.QueryRow(ctx, fmt.Sprintf(`SELECT count(*) FROM %s WHERE workspace_id = $1`, table), ws).Scan(&n); err != nil || n != want {
 				t.Errorf("%s of business %d: %d rows, want %d (%v)", table, ws, n, want, err)
 			}
 		}
+	}
+}
+
+// Whatever was kept, replaced and removed before: removing a report leaves
+// every day as it was before that report, no day counts twice, and a total
+// for several days counts whole or not at all.
+func TestPosImportUndoIsExact(t *testing.T) {
+	f := newPosImportFixture(t, "pos-undo-exact")
+	ctx, ws := context.Background(), f.ws.ID
+	actor := domain.User{ID: f.actor.ID}
+	state := func() string {
+		t.Helper()
+		var s string
+		if err := f.pool.QueryRow(ctx, `SELECT COALESCE(string_agg(register_key || ' ' || day || ' ' || import_id, E'\n' ORDER BY register_key, day), '') FROM pos_import_days WHERE workspace_id = $1`, ws).Scan(&s); err != nil {
+			t.Fatal(err)
+		}
+		return s
+	}
+	check := func() {
+		t.Helper()
+		var parts int
+		if err := f.pool.QueryRow(ctx, `SELECT count(*) FROM pos_imports i WHERE workspace_id = $1 AND NOT by_day
+			AND (SELECT count(*) FROM pos_import_days d WHERE d.import_id = i.id) NOT IN (0, last_day - first_day + 1)`, ws).Scan(&parts); err != nil || parts != 0 {
+			t.Fatalf("%d totals count for some of their days only: %v", parts, err)
+		}
+	}
+	r := rand.New(rand.NewPCG(1677, 5))
+	var kept []int64
+	whole := 0
+	for step := range 250 {
+		first := 1 + r.IntN(8)
+		last := min(9, first+r.IntN(6))
+		snap := periodSnap(int64(10_000+step), first, last)
+		if r.IntN(3) > 0 {
+			var days []int
+			for d := first; d <= last; d++ {
+				if r.IntN(4) > 0 || len(days) == 0 {
+					days = append(days, d)
+				}
+			}
+			snap = dailySnap(int64(10_000+step), days...)
+		}
+		before := state()
+		id, err := f.keep(ws, "Main", snap, PosReplace, kept...)
+		if errors.As(err, new(*PosWhole)) {
+			if whole++; state() != before {
+				t.Fatal("a refused report changed the days")
+			}
+			continue
+		}
+		if err != nil {
+			t.Fatal(err)
+		}
+		check()
+		if err := f.store.Remove(ctx, ws, actor, id); err != nil {
+			t.Fatal(err)
+		}
+		if after := state(); after != before {
+			t.Fatalf("step %d: before\n%s\nafter keeping and removing one\n%s", step, before, after)
+		}
+		if id, err = f.keep(ws, "Main", snap, PosReplace, kept...); err != nil {
+			t.Fatal(err)
+		}
+		kept = append(kept, id)
+		if len(kept) > 8 { // any of them, not only the newest
+			n := r.IntN(len(kept))
+			if err := f.store.Remove(ctx, ws, actor, kept[n]); err != nil {
+				t.Fatal(err)
+			}
+			kept = slices.Delete(kept, n, n+1)
+			check()
+		}
+	}
+	if whole == 0 || whole > 200 {
+		t.Errorf("%d of 250 reports would have cut a total up; the test needs some of each", whole)
+	}
+}
+
+// What the owner was told about a report stays with it, for this business.
+func TestPosImportCautions(t *testing.T) {
+	f := newPosImportFixture(t, "pos-cautions")
+	ctx, ws := context.Background(), f.ws.ID
+	stated := int64(900)
+	rep := posreport.Report{Kind: posreport.ItemSales, From: posDay(1), To: posDay(7), Lines: []posreport.Line{{Date: posDay(3), Name: "Mug", NetCents: 1000}},
+		StatedNetCents: &stated, Unsure: true, TaxUnclear: true, Cautions: []string{"Rows are missing.", "Tax\x00 may be in it."}}
+	id := f.mustKeep(ws, "Main", posreport.Snap(rep), PosAsk)
+	i, facts, days, err := f.store.Get(ctx, ws, id)
+	if err != nil {
+		t.Fatal(err)
+	}
+	// The heading's period is kept, and only the day with sales is claimed.
+	if !i.First.Equal(posDay(1)) || !i.Last.Equal(posDay(7)) || len(days) != 1 || i.Days != 1 {
+		t.Errorf("days %v of %+v", days, i)
+	}
+	if got := i.Report(facts); !got.Unsure || !got.TaxUnclear || got.BeforeDiscounts || len(got.Cautions) != 2 || got.Cautions[1] != "Tax may be in it." || *got.StatedNetCents != 900 {
+		t.Errorf("the kept report: %+v", got)
+	}
+	_, p := f.sales(ws)
+	if c := p.Counted(); len(c) != 1 || len(c[0].Cautions) != 2 || !c[0].Unsure {
+		t.Errorf("the summary's reports: %+v", c)
+	}
+	if _, p := f.sales(f.other.ID); len(p.Counted()) != 0 || len(p.Registers) != 0 {
+		t.Error("another business sees the report")
+	}
+
+	// Read again without a doubt: it takes the first one's place, and under
+	// another register's name it is still the same sales.
+	sure := rep
+	sure.Unsure, sure.TaxUnclear, sure.Cautions = false, false, nil
+	var kept *PosKept
+	f.mustKeep(ws, "Second", dailySnap(5, 20), PosAsk)
+	if _, err := f.keep(ws, "Second", posreport.Snap(sure), PosAsk); !errors.As(err, &kept) || kept.Import.ID != id {
+		t.Errorf("the same sales, read in another way, in another register: %v", err)
+	}
+	var ask *PosOverlapping
+	if _, err := f.keep(ws, "main", posreport.Snap(sure), PosAsk); !errors.As(err, &ask) {
+		t.Errorf("read in another way: %v", err)
+	}
+	f.mustKeep(ws, "main", posreport.Snap(sure), PosReplace, id)
+	f.want(ws, 1005, "after reading it again")
+	if _, p := f.sales(ws); len(p.Counted()) != 2 || p.Counted()[0].Unsure {
+		t.Errorf("the replaced report's warnings are still in the summary: %+v", p.Counted())
+	}
+}
+
+// The currency can't change under a kept report, nor between reading a
+// report and keeping it, even at the same moment.
+func TestPosImportCurrency(t *testing.T) {
+	f := newPosImportFixture(t, "pos-currency")
+	ctx, ws := context.Background(), f.ws.ID
+	data := NewWorkspaceDataStore(f.repos)
+	id := f.mustKeep(ws, "Main", dailySnap(1000, 1), PosAsk)
+	if err := data.SetCountry(ctx, ws, f.actor.ID, "NP"); !errors.Is(err, ErrCurrencyFixed) {
+		t.Fatalf("changing the currency under a kept report: %v", err)
+	}
+	if err := f.store.Remove(ctx, ws, f.actor, id); err != nil {
+		t.Fatal(err)
+	}
+	if err := data.SetCountry(ctx, ws, f.actor.ID, "NP"); err != nil {
+		t.Fatalf("nothing is kept any more: %v", err)
+	}
+	if _, err := f.keep(ws, "Main", dailySnap(1000, 1), PosAsk); !errors.Is(err, ErrPosCurrency) {
+		t.Fatalf("a report read in dollars: %v", err)
+	}
+	for round := range 20 {
+		if err := data.SetCountry(ctx, ws, f.actor.ID, "US"); err != nil {
+			t.Fatal(err)
+		}
+		var wg sync.WaitGroup
+		var saved int64
+		var keepErr, moveErr error
+		wg.Add(2)
+		go func() {
+			defer wg.Done()
+			saved, keepErr = f.keep(ws, "Main", dailySnap(int64(2000+round), 1), PosAsk)
+		}()
+		go func() { defer wg.Done(); moveErr = data.SetCountry(ctx, ws, f.actor.ID, "NP") }()
+		wg.Wait()
+		switch {
+		case keepErr == nil && errors.Is(moveErr, ErrCurrencyFixed):
+			if err := f.store.Remove(ctx, ws, f.actor, saved); err != nil {
+				t.Fatal(err)
+			}
+		case errors.Is(keepErr, ErrPosCurrency) && moveErr == nil:
+		default:
+			t.Fatalf("round %d: keeping %v, moving %v", round, keepErr, moveErr)
+		}
+	}
+}
+
+// The largest report there is: 10,000 rows, each a product of its own.
+func TestPosImportLargest(t *testing.T) {
+	f := newPosImportFixture(t, "pos-largest")
+	rep := posreport.Report{Kind: posreport.ItemSales}
+	for n := range 10_000 {
+		rep.Lines = append(rep.Lines, posreport.Line{Date: posDay(1 + n%28), Code: fmt.Sprintf("4%011d", n), Name: fmt.Sprintf("Product %d", n), Category: "Grocery", QtyMilli: 1000, NetCents: 199})
+	}
+	start := time.Now()
+	id := f.mustKeep(f.ws.ID, "Main", posreport.Snap(rep), PosAsk)
+	saved := time.Since(start)
+	f.want(f.ws.ID, 1_990_000, "10,000 rows")
+	start = time.Now()
+	if err := f.store.Remove(context.Background(), f.ws.ID, f.actor, id); err != nil {
+		t.Fatal(err)
+	}
+	t.Logf("saved in %v, removed in %v", saved, time.Since(start))
+	if saved > 10*time.Second {
+		t.Errorf("saving took %v", saved)
 	}
 }

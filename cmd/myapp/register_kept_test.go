@@ -338,3 +338,153 @@ func TestKeepRegisterReportBusinessDay(t *testing.T) {
 		}
 	}
 }
+
+// What is kept is what the page showed (#1677): the same figures, warnings
+// and lists, also where the file leaves something open, and the summary
+// repeats the warnings.
+func TestKeptReportIsWhatWasShown(t *testing.T) {
+	ctx := context.Background()
+	pool, signIn := keptApp(t, ctx, "e2e_register_kept_same")
+	const site = "https://app.test"
+	today := config.BusinessDate(time.Now(), config.Location())
+	day := func(back int) string { return today.AddDate(0, 0, -back).Format(time.DateOnly) }
+	said := func(back int) string { return today.AddDate(0, 0, -back).Format("Jan 2") }
+	// result is the part of a page that says what the report means.
+	result := func(t *testing.T, body, end string) string {
+		t.Helper()
+		_, body, ok := strings.Cut(body, `<div class="figures">`)
+		body, _, ok2 := strings.Cut(body, end)
+		if !ok || !ok2 {
+			t.Fatal("the page shows no result")
+		}
+		body = strings.ReplaceAll(body, " See the rows left out below.", "")
+		return body[:strings.LastIndex(body, "</section>")]
+	}
+	for name, c := range map[string]struct {
+		file    string
+		kept    []string // on the kept report
+		summary []string
+		without string // not in the summary
+	}{
+		"no discounts, tax unclear": {
+			file:    "Date,Item,Qty,Gross,Tax,Total cost\n" + day(2) + ",Mug,2,20.00,1.60,8.00\n" + day(1) + ",Tea,1,5.00,0.40,2.00\n",
+			kept:    []string{"The file has no discounts column", "The file leaves something open"},
+			summary: []string{"The file has no discounts column", "whether &#34;Gross&#34; includes the tax", "Some reports don&#39;t take off discounts, and some don&#39;t say if tax is in them"},
+			without: "After discounts, before tax",
+		},
+		"rows that can't be read": {
+			file:    "Date,Item,Qty,Net sales,Total cost\n" + day(2) + ",Mug,2,20.00,9.00\n" + day(2) + ",Tea,1,5.oo,2.00\n" + day(2) + ",Cup,1,5.00,2.00\n",
+			kept:    []string{"1 row could not be read and is not in these figures.", "The file leaves something open", "1 row of the file left out"},
+			summary: []string{"1 row could not be read and is not in these figures."},
+			without: "below.</div>",
+		},
+		"two shops": {
+			file:    "Date,Location,Item,Qty,Net sales\n" + day(2) + ",North,Mug,2,20.00\n" + day(2) + ",South,Tea,1,5.00\n",
+			kept:    []string{"&#34;Location&#34; has 2 different values"},
+			summary: []string{"&#34;Location&#34; has 2 different values"},
+		},
+		"its own total differs": {
+			file:    "Date,Item,Qty,Net sales\n" + day(2) + ",Mug,2,20.00\n" + day(2) + ",Tea,1,5.00\nTotal,,3,24.00\n",
+			kept:    []string{"The report&#39;s own total is $24.00, but its rows add up to $25.00"},
+			summary: []string{"The report&#39;s own total is $24.00, but its rows add up to $25.00"},
+		},
+		"weighed goods at today's cost": {
+			file: "Date,Receipt,Item,Qty,Net sales\n" + day(2) + ",1,Ham,0.333,2.00\n" + day(2) + ",2,Ham,0.333,2.00\n" + day(2) + ",3,Ham,0.333,2.00\n" + day(2) + ",4,Ham,0.333,2.00\n",
+			kept: []string{"$1.34"},
+		},
+		"a week in the heading, closed on its last days": {
+			file:    "From " + day(5) + " To " + day(1) + "\nDate,Item,Qty,Net sales\n" + day(5) + ",Mug,2,20.00\n" + day(3) + ",Tea,1,5.00\n",
+			kept:    []string{"It counts in the summary for 2 days."},
+			summary: []string{"No report for 2 of these 7 days", "Your report has no sales for " + said(4) + ", " + said(2) + " – " + said(1)},
+		},
+		"this month, not over yet": {
+			file:    "From " + day(3) + " To " + day(-9) + "\nDate,Item,Qty,Net sales\n" + day(3) + ",Mug,2,20.00\n" + day(1) + ",Tea,1,5.00\n",
+			summary: []string{"No report for 4 of these 7 days", "Your report has no sales for " + said(2)},
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			acct := newAccount(t, ctx, pool, fmt.Sprintf("same%d@kept.test", len(name)))
+			if _, err := pool.Exec(ctx, `INSERT INTO products (workspace_id, sku, name, price, cost) VALUES ($1, 'HAM', 'Ham', 6, 1.00)`, acct.Workspace.ID); err != nil {
+				t.Fatal(err)
+			}
+			b := signIn(acct.User.ID)
+			read := postReport(b, "/register-report", site, c.file, nil).Body.String()
+			rec := postReport(b, "/register-report/keep", site, c.file, with(keepFields(t, read), "register", "Main register"))
+			if rec.Code != http.StatusSeeOther {
+				t.Fatalf("not kept: %d", rec.Code)
+			}
+			kept := b.page(rec.Header().Get("Location"))
+			if want, got := result(t, read, `<div class="sec"><div><h2 id="h-read"`), result(t, kept, `<section id="about"`); want != got {
+				t.Errorf("shown:\n%s\n\nkept:\n%s", want, got)
+			}
+			_, period, _ := strings.Cut(read, `<div class="subtitle">`)
+			if period, _, _ = strings.Cut(period, "</div>"); !strings.Contains(kept, period) {
+				t.Errorf("the kept report isn't for %s", period)
+			}
+			if strings.Contains(read, "banner warn") != strings.Contains(read, "The warnings on this page are kept with the report") && !strings.Contains(name, "own total") {
+				t.Error("the form doesn't say what happens with the warnings")
+			}
+			summary := b.page("/register-report/summary")
+			for page, want := range map[string][]string{kept: c.kept, summary: c.summary} {
+				for _, w := range want {
+					if !strings.Contains(page, w) {
+						t.Errorf("the page %.30q lacks %q", page[strings.Index(page, "<h1"):], w)
+					}
+				}
+			}
+			if c.without != "" && strings.Contains(summary, c.without) {
+				t.Errorf("the summary says %q", c.without)
+			}
+		})
+	}
+
+	// The days that only the owner knows are kept as theirs, and a file
+	// read in one currency isn't kept in another.
+	acct := newAccount(t, ctx, pool, "days@kept.test")
+	b := signIn(acct.User.ID)
+	const undated = "Item,Quantity,Net sales\nTea,9,45.00\n"
+	seen := keepFields(t, postReport(b, "/register-report", site, undated, nil).Body.String())
+	days := with(seen, "register", "Main register", "first", day(3), "last", day(2))
+	if _, err := pool.Exec(ctx, `UPDATE workspaces SET country = 'NP', currency = 'NPR' WHERE id = $1`, acct.Workspace.ID); err != nil {
+		t.Fatal(err)
+	}
+	if rec := postReport(b, "/register-report/keep", site, undated, days); rec.Code != http.StatusConflict {
+		t.Errorf("another currency: %d", rec.Code)
+	}
+	if _, err := pool.Exec(ctx, `UPDATE workspaces SET country = 'US', currency = 'USD' WHERE id = $1`, acct.Workspace.ID); err != nil {
+		t.Fatal(err)
+	}
+	rec := postReport(b, "/register-report/keep", site, undated, days)
+	if rec.Code != http.StatusSeeOther {
+		t.Fatalf("days from the owner: %d", rec.Code)
+	}
+	const entered = "The days here are the ones you entered."
+	if !strings.Contains(b.page(rec.Header().Get("Location")), entered) || !strings.Contains(b.page("/register-report/summary"), entered) {
+		t.Error("nothing says that the days are the owner's")
+	}
+}
+
+// The largest file, through the whole app.
+func TestKeepLargestRegisterReport(t *testing.T) {
+	ctx := context.Background()
+	pool, signIn := keptApp(t, ctx, "e2e_register_kept_large")
+	b := signIn(newAccount(t, ctx, pool, "large@kept.test").User.ID)
+	yesterday := config.BusinessDate(time.Now(), config.Location()).AddDate(0, 0, -1).Format(time.DateOnly)
+	var file strings.Builder
+	file.WriteString("Date,UPC,Item,Quantity,Net sales\n")
+	for n := range 9_990 {
+		fmt.Fprintf(&file, "%s,4%011d,Product %d,1,1.99\n", yesterday, n, n)
+	}
+	seen := keepFields(t, postReport(b, "/register-report", "https://app.test", file.String(), nil).Body.String())
+	start := time.Now()
+	rec := postReport(b, "/register-report/keep", "https://app.test", file.String(), with(seen, "register", "Main register"))
+	kept := time.Since(start)
+	if rec.Code != http.StatusSeeOther {
+		t.Fatalf("not kept: %d", rec.Code)
+	}
+	start = time.Now()
+	if page := b.page("/register-report/summary"); !strings.Contains(page, "$19,880.10") {
+		t.Error("the summary lacks the sales")
+	}
+	t.Logf("kept in %v, summary in %v", kept, time.Since(start))
+}

@@ -30,13 +30,22 @@ type PosImport struct {
 	TaxCents    int64
 	StatedCents *int64
 	IncludesTax bool
-	By          string // email of who kept it
-	At          time.Time
+	// What the owner was told when they looked; see posreport.Report.
+	Unsure, BeforeDiscounts, TaxUnclear bool
+	Cautions                            []string
+	By                                  string // email of who kept it
+	At                                  time.Time
 	// Days is how many days the report speaks for, and Counted for how many
 	// of them it still counts: a newer report can have taken the others.
 	Days, Counted int
 
 	key string // the register's name in lower case, as Postgres writes it
+}
+
+// Report is the kept report as it was read, for Analyze.
+func (i PosImport) Report(facts []posreport.Fact) posreport.Report {
+	return posreport.Snapshot{Kind: i.Kind, First: i.First, Last: i.Last, Facts: facts, IncludesTax: i.IncludesTax, StatedCents: i.StatedCents,
+		Unsure: i.Unsure, BeforeDiscounts: i.BeforeDiscounts, TaxUnclear: i.TaxUnclear, Cautions: i.Cautions}.Report()
 }
 
 // PosOverlap is a kept report that already counts for days of a new one.
@@ -71,7 +80,13 @@ type PosKeep struct {
 	// Known are the imports the owner was shown when they answered. The
 	// answer says nothing about any other.
 	Known []int64
+	// Currency is the one the amounts were read in.
+	Currency string
 }
+
+// ErrPosCurrency means that the business changed its currency while the
+// report was on the page, so its amounts were read in another one.
+var ErrPosCurrency = errors.New("the business has another currency now")
 
 // PosKept: these same sales are kept already.
 type PosKept struct{ Import PosImport }
@@ -96,7 +111,7 @@ type PosImports struct{ repos *Repositories }
 func NewPosImports(r *Repositories) *PosImports { return &PosImports{repos: r} }
 
 const posImportColumns = `i.id, i.register, lower(i.register), i.kind, i.file_name, i.first_day, i.last_day, i.by_day, i.row_count, i.skipped_count,
-	i.net_cents, i.tax_cents, i.stated_cents, i.includes_tax, i.created_email, i.created_at,
+	i.net_cents, i.tax_cents, i.stated_cents, i.includes_tax, i.unsure, i.before_discounts, i.tax_unclear, i.cautions, i.created_email, i.created_at,
 	CASE WHEN i.by_day THEN (SELECT count(DISTINCT f.day) FROM pos_import_facts f WHERE f.import_id = i.id AND f.workspace_id = i.workspace_id)
 	     ELSE i.last_day - i.first_day + 1 END,
 	(SELECT count(*) FROM pos_import_days d WHERE d.import_id = i.id AND d.workspace_id = i.workspace_id)`
@@ -104,7 +119,7 @@ const posImportColumns = `i.id, i.register, lower(i.register), i.kind, i.file_na
 func scanPosImport(row pgx.CollectableRow) (PosImport, error) {
 	var i PosImport
 	err := row.Scan(&i.ID, &i.Register, &i.key, &i.Kind, &i.FileName, &i.First, &i.Last, &i.ByDay, &i.Rows, &i.Skipped,
-		&i.NetCents, &i.TaxCents, &i.StatedCents, &i.IncludesTax, &i.By, &i.At, &i.Days, &i.Counted)
+		&i.NetCents, &i.TaxCents, &i.StatedCents, &i.IncludesTax, &i.Unsure, &i.BeforeDiscounts, &i.TaxUnclear, &i.Cautions, &i.By, &i.At, &i.Days, &i.Counted)
 	return i, err
 }
 
@@ -239,7 +254,7 @@ func (s *PosImports) Keep(ctx context.Context, k PosKeep) (int64, error) {
 	var kept *PosKept
 	var overlapping *PosOverlapping
 	var whole *PosWhole
-	if errors.As(err, &kept) || errors.As(err, &overlapping) || errors.As(err, &whole) {
+	if errors.Is(err, ErrPosCurrency) || errors.As(err, &kept) || errors.As(err, &overlapping) || errors.As(err, &whole) {
 		return 0, err
 	}
 	if err == nil {
@@ -256,7 +271,18 @@ func keepPosImport(ctx context.Context, tx pgx.Tx, k PosKeep, days []time.Time) 
 	if err := lockPosImports(ctx, tx, ws); err != nil {
 		return 0, err
 	}
-	same, err := posImports(ctx, tx, `WHERE i.workspace_id = $1 AND i.fingerprint = $2`, ws, rep.Fingerprint)
+	// The key share holds back a change of currency until this is saved.
+	var currency string
+	if err := tx.QueryRow(ctx, `SELECT currency FROM workspaces WHERE id = $1 FOR KEY SHARE`, ws).Scan(&currency); err != nil {
+		return 0, err
+	}
+	if currency != k.Currency {
+		return 0, ErrPosCurrency
+	}
+	// The same sales under another register's name would be counted twice,
+	// however they were read. In the same register they replace the days.
+	same, err := posImports(ctx, tx, `WHERE i.workspace_id = $1 AND (i.fingerprint = $2 OR i.sales_hash = $3 AND lower(i.register) <> lower($4::text))
+		ORDER BY i.fingerprint = $2 DESC, i.id LIMIT 1`, ws, rep.Fingerprint, rep.Sales, k.Register)
 	if err != nil {
 		return 0, err
 	}
@@ -304,10 +330,12 @@ func keepPosImport(ctx context.Context, tx pgx.Tx, k PosKeep, days []time.Time) 
 
 	var id int64
 	if err := tx.QueryRow(ctx, `INSERT INTO pos_imports (workspace_id, register, kind, file_name, first_day, last_day, by_day, fingerprint,
-			row_count, skipped_count, net_cents, tax_cents, stated_cents, includes_tax, created_email)
-		VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15) RETURNING id`,
+			row_count, skipped_count, net_cents, tax_cents, stated_cents, includes_tax, created_email,
+			sales_hash, unsure, before_discounts, tax_unclear, cautions)
+		VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17, $18, $19, COALESCE($20::text[], '{}')) RETURNING id`,
 		ws, k.Register, string(rep.Kind), k.FileName, rep.First, rep.Last, rep.ByDay, rep.Fingerprint,
-		rep.Rows, rep.Skipped, rep.NetCents, rep.TaxCents, rep.StatedCents, rep.IncludesTax, k.Actor.Email).Scan(&id); err != nil {
+		rep.Rows, rep.Skipped, rep.NetCents, rep.TaxCents, rep.StatedCents, rep.IncludesTax, k.Actor.Email,
+		rep.Sales, rep.Unsure, rep.BeforeDiscounts, rep.TaxUnclear, rep.Cautions).Scan(&id); err != nil {
 		return 0, err
 	}
 	if _, err := tx.CopyFrom(ctx, pgx.Identifier{"pos_import_facts"},
@@ -399,9 +427,8 @@ func scanPosFact(row pgx.CollectableRow) (posreport.Fact, error) {
 	return f, err
 }
 
-// Remove deletes one kept report. Each day it counted for goes back to the
-// latest other report of that register that has it, so removing a report
-// undoes keeping it. ErrNotFound when the business has none with that id.
+// Remove deletes one kept report. The days go back to what the other reports
+// of that register say, so removing a report undoes keeping it. ErrNotFound when the business has none with that id.
 func (s *PosImports) Remove(ctx context.Context, ws int, actor domain.User, id int64) error {
 	tx, err := s.repos.DB.Begin(ctx)
 	if err != nil {
@@ -433,47 +460,91 @@ func removePosImport(ctx context.Context, tx pgx.Tx, ws int, actor domain.User, 
 	if err != nil {
 		return err
 	}
-	rows, err := tx.Query(ctx, `DELETE FROM pos_import_days WHERE workspace_id = $1 AND import_id = $2 RETURNING day`, ws, id)
-	if err != nil {
-		return err
-	}
-	free, err := pgx.CollectRows(rows, pgx.RowTo[time.Time])
-	if err != nil {
-		return err
-	}
 	if _, err := tx.Exec(ctx, `DELETE FROM pos_imports WHERE workspace_id = $1 AND id = $2`, ws, id); err != nil {
 		return err
 	}
-	back := 0
-	if len(free) > 0 {
-		older, err := posImports(ctx, tx, `WHERE i.workspace_id = $1 AND lower(i.register) = $2 AND i.first_day <= $4 AND i.last_day >= $3 ORDER BY i.id DESC`, ws, key, first, last)
-		if err != nil {
-			return err
-		}
-		for _, o := range older {
-			// A total for several days counts for all of them or none.
-			tag, err := tx.Exec(ctx, `
-				WITH own AS (
-					SELECT DISTINCT day FROM pos_import_facts WHERE workspace_id = $1 AND import_id = $3 AND day IS NOT NULL
-					UNION
-					SELECT $4::date + n FROM generate_series(0, $5::date - $4::date) AS n WHERE NOT $6::boolean
-				), free AS (
-					SELECT day FROM own WHERE NOT EXISTS (SELECT 1 FROM pos_import_days d WHERE d.workspace_id = $1 AND d.register_key = $2 AND d.day = own.day)
-				)
-				INSERT INTO pos_import_days (workspace_id, register_key, day, import_id)
-				SELECT $1, $2, day, $3 FROM free WHERE $6::boolean OR (SELECT count(*) FROM free) = (SELECT count(*) FROM own)`,
-				ws, key, o.ID, o.First, o.Last, o.ByDay)
-			if err != nil {
-				return err
-			}
-			back += int(tag.RowsAffected())
-		}
+	back, err := settlePosDays(ctx, tx, ws, key, first, last)
+	if err != nil {
+		return err
 	}
 	what := "removed " + register + ", " + posPeriod(first, last)
 	if back > 0 {
 		what += ", giving " + dayCount(back) + " back to earlier reports"
 	}
 	return auditPosImport(ctx, tx, ws, actor, id, "delete", what)
+}
+
+// settlePosDays works out again which report counts for each day of a
+// register, from first to last and as far as reports overlap from there: the
+// newest one that has the day, but a total for several days for all of them
+// or none. It depends only on the reports that are left, so removing one is
+// exactly as if it had never been kept. It returns how many days went to
+// another report.
+func settlePosDays(ctx context.Context, tx pgx.Tx, ws int, key string, first, last time.Time) (moved int, err error) {
+	var reports []PosImport
+	for n := -1; n != len(reports); {
+		n = len(reports)
+		if reports, err = posImports(ctx, tx, `WHERE i.workspace_id = $1 AND lower(i.register) = $2 AND i.first_day <= $4 AND i.last_day >= $3 ORDER BY i.id DESC`, ws, key, first, last); err != nil {
+			return 0, err
+		}
+		for _, i := range reports {
+			if i.First.Before(first) {
+				first = i.First
+			}
+			if i.Last.After(last) {
+				last = i.Last
+			}
+		}
+	}
+	pairs := func(sql string, args ...any) (map[int64][]time.Time, error) {
+		rows, err := tx.Query(ctx, sql, args...)
+		if err != nil {
+			return nil, err
+		}
+		out := map[int64][]time.Time{}
+		var id int64
+		var day time.Time
+		_, err = pgx.ForEachRow(rows, []any{&id, &day}, func() error { out[id] = append(out[id], day); return nil })
+		return out, err
+	}
+	var ids []int64
+	for _, i := range reports {
+		ids = append(ids, i.ID)
+	}
+	sold, err := pairs(`SELECT DISTINCT import_id, day FROM pos_import_facts WHERE workspace_id = $1 AND import_id = ANY($2) AND day IS NOT NULL`, ws, ids)
+	if err != nil {
+		return 0, err
+	}
+	held, err := pairs(`DELETE FROM pos_import_days WHERE workspace_id = $1 AND register_key = $2 AND day BETWEEN $3 AND $4 RETURNING import_id, day`, ws, key, first, last)
+	if err != nil {
+		return 0, err
+	}
+	before, taken := map[time.Time]int64{}, map[time.Time]bool{}
+	for id, days := range held {
+		for _, d := range days {
+			before[d] = id
+		}
+	}
+	for _, i := range reports {
+		days := sold[i.ID]
+		if !i.ByDay {
+			days = posreport.Snapshot{First: i.First, Last: i.Last}.Days()
+		}
+		free := slices.DeleteFunc(slices.Clone(days), func(d time.Time) bool { return taken[d] })
+		if len(free) == 0 || !i.ByDay && len(free) < len(days) {
+			continue
+		}
+		for _, d := range free {
+			taken[d] = true
+			if before[d] != i.ID {
+				moved++
+			}
+		}
+		if err := claimPosDays(ctx, tx, ws, key, i.ID, free); err != nil {
+			return 0, err
+		}
+	}
+	return moved, nil
 }
 
 // PosPeriodSales are the kept sales of a stretch of days.
@@ -487,6 +558,20 @@ type PosPeriodSales struct {
 	Partial []PosImport
 }
 
+// Counted are the reports whose sales are in Facts or Taxed.
+func (p PosPeriodSales) Counted() []PosImport {
+	var out []PosImport
+	for _, r := range p.Registers {
+		for _, i := range r.ByDay {
+			if i.Counted {
+				out = append(out, i.PosImport)
+			}
+		}
+		out = append(out, r.Periods...)
+	}
+	return out
+}
+
 // PosRegisterDays is what one register has for each day.
 type PosRegisterDays struct {
 	Name string
@@ -494,8 +579,18 @@ type PosRegisterDays struct {
 	Sales []PosDay
 	// Periods are the totals for several days that are counted.
 	Periods []PosImport
+	// ByDay are the reports that go by day and speak for some of the days,
+	// also those that were replaced.
+	ByDay []PosDays
 	// Missing are the days that no kept report speaks for.
 	Missing []time.Time
+}
+
+// PosDays is a report that goes by day. Counted: it counts for some of the
+// days asked for.
+type PosDays struct {
+	PosImport
+	Counted bool
 }
 
 type PosDay struct {
@@ -577,12 +672,27 @@ func (s *PosImports) Period(ctx context.Context, ws int, from, to time.Time) (Po
 	}); err != nil {
 		return fail(err)
 	}
-	periods, err := posImports(ctx, tx, `WHERE i.workspace_id = $1 AND NOT i.by_day AND i.first_day <= $3 AND i.last_day >= $2
-		AND EXISTS (SELECT 1 FROM pos_import_days d WHERE d.workspace_id = $1 AND d.import_id = i.id) ORDER BY i.first_day, i.id`, ws, from, to)
+	reports, err := posImports(ctx, tx, `WHERE i.workspace_id = $1 AND i.first_day <= $3 AND i.last_day >= $2 ORDER BY i.first_day, i.id`, ws, from, to)
 	if err != nil {
 		return fail(err)
 	}
-	for _, p := range periods {
+	rows, err = tx.Query(ctx, `SELECT DISTINCT import_id FROM pos_import_days WHERE workspace_id = $1 AND day BETWEEN $2 AND $3`, ws, from, to)
+	if err != nil {
+		return fail(err)
+	}
+	counting, err := pgx.CollectRows(rows, pgx.RowTo[int64])
+	if err != nil {
+		return fail(err)
+	}
+	for _, p := range reports {
+		if p.ByDay {
+			r := &out.Registers[at[p.key]]
+			r.ByDay = append(r.ByDay, PosDays{p, slices.Contains(counting, p.ID)})
+			continue
+		}
+		if p.Counted == 0 {
+			continue
+		}
 		if p.First.Before(from) || p.Last.After(to) {
 			out.Partial = append(out.Partial, p)
 			continue

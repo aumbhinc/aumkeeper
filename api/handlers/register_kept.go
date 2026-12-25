@@ -1,6 +1,7 @@
 package handlers
 
 import (
+	"crypto/sha256"
 	"errors"
 	"fmt"
 	"log"
@@ -96,7 +97,9 @@ func (h *RegisterReportHandler) keep(r *http.Request, rep posreport.Report, file
 	ctx, ws := r.Context(), workspaceID(r)
 	t, today := newRegisterWords(cur), h.today(r)
 	snap := posreport.Snap(rep)
-	form := &render.RegisterKeep{Seen: snap.Seen, Today: today.Format(time.DateOnly), Hidden: readingAnswers(r)}
+	// The same file under another currency isn't what the owner looked at.
+	seen := fmt.Sprintf("%x", sha256.Sum256([]byte(cur.Code+" "+snap.Seen)))
+	form := &render.RegisterKeep{Seen: seen, Cautions: len(snap.Cautions) > 0, Today: today.Format(time.DateOnly), Hidden: readingAnswers(r)}
 	fail := func(err error) (*render.RegisterKeep, int64, int) {
 		log.Println("❌ Keep register report:", err)
 		if !save {
@@ -135,12 +138,16 @@ func (h *RegisterReportHandler) keep(r *http.Request, rep posreport.Report, file
 
 	// Which days is it about?
 	var days string
+	var sold []time.Time // the heading can name later days than these
+	if snap.ByDay {
+		sold = snap.Days()
+	}
 	switch {
-	case snap.ByDay && snap.Last.After(today):
-		days = "The file has sales on " + registerDate(snap.Last) + ", a day that hasn't come yet, so it can't be kept. Dates such as 03/04 may have been read the wrong way round. Read the file again and choose the day or the month first under “If the file was read wrong”."
+	case snap.ByDay && sold[len(sold)-1].After(today):
+		days = "The file has sales on " + registerDate(sold[len(sold)-1]) + ", a day that hasn't come yet, so it can't be kept. Dates such as 03/04 may have been read the wrong way round. Read the file again and choose the day or the month first under “If the file was read wrong”."
 		form.Period = registerPeriod(snap.First, snap.Last)
-	case snap.ByDay && snap.First.Year() < 2000:
-		days = "The file has sales on " + registerDate(snap.First) + ", which can't be right, so it can't be kept. Check the dates in the file."
+	case snap.ByDay && sold[0].Year() < 2000:
+		days = "The file has sales on " + registerDate(sold[0]) + ", which can't be right, so it can't be kept. Check the dates in the file."
 		form.Period = registerPeriod(snap.First, snap.Last)
 	case snap.ByDay:
 		form.Period = registerPeriod(snap.First, snap.Last)
@@ -165,6 +172,14 @@ func (h *RegisterReportHandler) keep(r *http.Request, rep posreport.Report, file
 			case periodDays(first, last) > posreport.MaxPeriodDays:
 				days = "One total can cover at most a year. Export a report for fewer days."
 			default:
+				said := "The file doesn't say which days it covers."
+				switch {
+				case !snap.First.IsZero():
+					said = "The file says that it covers " + registerPeriod(snap.First, snap.Last) + "."
+				case !rep.From.IsZero():
+					said = "The file doesn't give the day of every sale."
+				}
+				snap.Cautions = append(snap.Cautions, said+" The days here are the ones you entered.")
 				snap.Cover(first, last)
 			}
 		}
@@ -180,7 +195,7 @@ func (h *RegisterReportHandler) keep(r *http.Request, rep posreport.Report, file
 	switch {
 	case !save:
 		return form, 0, http.StatusOK
-	case r.PostFormValue("seen") != snap.Seen:
+	case r.PostFormValue("seen") != seen:
 		return refuse("This file is not the one you looked at, or it was read in another way. This page now shows what it says. Check it, then keep it.")
 	case days != "":
 		return refuse(days)
@@ -191,7 +206,7 @@ func (h *RegisterReportHandler) keep(r *http.Request, rep posreport.Report, file
 	acct, _ := AccountFrom(ctx)
 	id, err := h.Kept.Keep(ctx, repository.PosKeep{
 		WorkspaceID: ws, Actor: acct.User, Register: form.Register, FileName: registerFileName(file), Report: snap,
-		Answer: repository.PosAnswer(r.PostFormValue("answer")), Known: knownImports(r.PostFormValue("known")),
+		Answer: repository.PosAnswer(r.PostFormValue("answer")), Known: knownImports(r.PostFormValue("known")), Currency: cur.Code,
 	})
 	var kept *repository.PosKept
 	var overlapping *repository.PosOverlapping
@@ -199,6 +214,8 @@ func (h *RegisterReportHandler) keep(r *http.Request, rep posreport.Report, file
 	switch {
 	case err == nil:
 		return nil, id, http.StatusSeeOther
+	case errors.Is(err, repository.ErrPosCurrency):
+		return refuse("Your business has another currency now. Read the file again, so that its amounts are shown in it.")
 	case errors.As(err, &kept):
 		return h.already(r, form, t, kept.Import, true)
 	case errors.As(err, &whole):
@@ -369,6 +386,9 @@ func (h *RegisterReportHandler) keptRow(r *http.Request, t registerWords, i repo
 	case i.IncludesTax:
 		row.Tag = "with tax"
 	}
+	if n := len(i.Cautions); n > 0 {
+		row.Sub += " · " + plural(n, "warning")
+	}
 	return row
 }
 
@@ -409,7 +429,7 @@ func (h *RegisterReportHandler) keptReport(w http.ResponseWriter, r *http.Reques
 		return
 	}
 	cur := businessCurrency(r)
-	rep := posreport.Report{Kind: i.Kind, From: i.First, To: i.Last, Lines: posreport.Lines(facts), NetIncludesTax: i.IncludesTax, StatedNetCents: i.StatedCents}
+	rep := i.Report(facts)
 	result, err := h.workOut(r.Context(), workspaceID(r), rep, cur)
 	if err != nil {
 		h.keptFailed(w, r, v, err)
@@ -489,9 +509,14 @@ func (h *RegisterReportHandler) summary(w http.ResponseWriter, r *http.Request) 
 	if len(sales.Facts) == 0 && len(sales.Taxed) > 0 {
 		rep.Lines, rep.NetIncludesTax, sales.Taxed = posreport.Lines(sales.Taxed), true, nil
 	}
+	counted := sales.Counted()
+	for _, i := range counted {
+		rep.BeforeDiscounts, rep.TaxUnclear = rep.BeforeDiscounts || i.BeforeDiscounts, rep.TaxUnclear || i.TaxUnclear
+	}
 	a := posreport.Analyze(posreport.Input{Report: rep, Items: items})
 
 	t := newRegisterWords(cur)
+	quiet := h.quietDays(r, sales)
 	res := &render.RegisterResult{Period: v.Subtitle, Empty: a.Rows == 0}
 	v.Summary.Result = res
 	own := render.RegisterFigure{Key: "own", Label: "Sales made in AumKeeper", Value: "Not available", Sub: "They could not be read right now"}
@@ -507,19 +532,96 @@ func (h *RegisterReportHandler) summary(w http.ResponseWriter, r *http.Request) 
 		if a.SalesIncludeTax {
 			res.Figures[0].Label += ", with tax"
 		}
+		if s := &res.Figures[0]; a.BeforeDiscounts || a.TaxUnclear {
+			s.Sub = "Before tax. Some reports don't take off discounts"
+			switch {
+			case a.BeforeDiscounts && a.TaxUnclear:
+				s.Sub = "Some reports don't take off discounts, and some don't say if tax is in them"
+			case a.TaxUnclear:
+				s.Sub = "After discounts. Some reports don't say if tax is in them"
+			}
+			if a.RefundCents > 0 {
+				s.Sub += ". Refunds of " + t.money(a.RefundCents) + " are taken off"
+			}
+		}
 		for _, s := range a.Suggestions {
 			res.Suggestions = append(res.Suggestions, t.suggestion(s))
 		}
 		res.Sections = t.sections(a)
 	}
 	res.Figures = append(res.Figures, own)
-	t.summaryWarnings(res, a, sales, n)
-	res.Sections = append(res.Sections, t.summaryDays(sales, from, to)...)
+	t.summaryWarnings(res, a, sales, quiet, n)
+	res.Warnings = append(res.Warnings, t.keptCautions(counted, len(sales.Registers) > 1)...)
+	res.Sections = append(res.Sections, t.summaryDays(sales, quiet, from, to)...)
 	h.showKept(w, r, http.StatusOK, v)
 }
 
-func (t registerWords) summaryWarnings(res *render.RegisterResult, a posreport.Result, sales repository.PosPeriodSales, n int) {
-	for _, reg := range sales.Registers {
+// quietDays takes the days out of each register's missing ones that a report
+// did cover, without a sale. A day that wasn't over when the report was kept
+// stays missing. The result is by register, as sales.Registers.
+func (h *RegisterReportHandler) quietDays(r *http.Request, sales repository.PosPeriodSales) [][]time.Time {
+	loc := config.BusinessLocation(r.Context(), h.Location)
+	out := make([][]time.Time, len(sales.Registers))
+	for n := range sales.Registers {
+		reg := &sales.Registers[n]
+		var missing []time.Time
+		for _, d := range reg.Missing {
+			if slices.ContainsFunc(reg.ByDay, func(i repository.PosDays) bool {
+				return !d.Before(i.First) && !d.After(i.Last) && d.Before(config.BusinessDate(i.At, loc))
+			}) {
+				out[n] = append(out[n], d)
+			} else {
+				missing = append(missing, d)
+			}
+		}
+		reg.Missing = missing
+	}
+	return out
+}
+
+// summaryCautions is how many different warnings of its reports a summary
+// repeats.
+const summaryCautions = 6
+
+// keptCautions repeats what the owner was told about the reports behind a
+// summary, once for all the reports it is about.
+func (t registerWords) keptCautions(counted []repository.PosImport, many bool) []string {
+	about := map[string][]repository.PosImport{}
+	var order []string
+	add := func(s string, i repository.PosImport) {
+		if about[s] == nil {
+			order = append(order, s)
+		}
+		about[s] = append(about[s], i)
+	}
+	for _, i := range counted {
+		if i.StatedCents != nil && *i.StatedCents != i.NetCents {
+			add(fmt.Sprintf("The report's own total is %s, but its rows add up to %s. The figures here use the rows.", t.money(*i.StatedCents), t.money(i.NetCents)), i)
+		}
+		for _, c := range i.Cautions {
+			add(c, i)
+		}
+	}
+	slices.SortStableFunc(order, func(a, b string) int { return len(about[b]) - len(about[a]) })
+	var out []string
+	for _, s := range order[:min(len(order), summaryCautions)] {
+		who := plural(len(about[s]), "report")
+		if i := about[s][0]; len(about[s]) == 1 {
+			who = registerPeriod(i.First, i.Last)
+			if many {
+				who = i.Register + ", " + who
+			}
+		}
+		out = append(out, who+": "+s)
+	}
+	if more := len(order) - len(out); more > 0 {
+		out = append(out, fmt.Sprintf("There %s %s about these reports. Open them under “Kept reports” to see all.", pluralWord(more, "is", "are"), pluralWord(more, "1 more warning", fmt.Sprintf("%d more warnings", more))))
+	}
+	return out
+}
+
+func (t registerWords) summaryWarnings(res *render.RegisterResult, a posreport.Result, sales repository.PosPeriodSales, quiet [][]time.Time, n int) {
+	for k, reg := range sales.Registers {
 		name := ""
 		if len(sales.Registers) > 1 {
 			name = reg.Name + ": "
@@ -529,6 +631,9 @@ func (t registerWords) summaryWarnings(res *render.RegisterResult, a posreport.R
 			res.Warnings = append(res.Warnings, name+"No report for any of these "+strconv.Itoa(n)+" days.")
 		case len(reg.Missing) > 0:
 			res.Warnings = append(res.Warnings, fmt.Sprintf("%sNo report for %d of these %d days: %s. The figures leave them out.", name, len(reg.Missing), n, registerDays(reg.Missing)))
+		}
+		if len(quiet[k]) > 0 {
+			res.Warnings = append(res.Warnings, fmt.Sprintf("%sYour report has no sales for %s. If you were open then, export those days again.", name, registerDays(quiet[k])))
 		}
 	}
 	for _, p := range sales.Partial {
@@ -549,11 +654,11 @@ func (t registerWords) summaryWarnings(res *render.RegisterResult, a posreport.R
 
 // summaryDays lists every day with what the registers sold or that nobody
 // gave a report, and the totals that cover several days.
-func (t registerWords) summaryDays(sales repository.PosPeriodSales, from, to time.Time) []render.RegisterSection {
+func (t registerWords) summaryDays(sales repository.PosPeriodSales, quiet [][]time.Time, from, to time.Time) []render.RegisterSection {
 	many := len(sales.Registers) > 1
 	var rows []render.RegisterRow
 	for d := from; !d.After(to); d = d.AddDate(0, 0, 1) {
-		for _, reg := range sales.Registers {
+		for k, reg := range sales.Registers {
 			row := render.RegisterRow{Name: d.Format("Mon, Jan 2, 2006"), Amount: "In a total", Tag: "below"}
 			if many {
 				row.Sub = reg.Name
@@ -568,6 +673,9 @@ func (t registerWords) summaryDays(sales repository.PosPeriodSales, from, to tim
 			}
 			if slices.ContainsFunc(reg.Missing, d.Equal) {
 				row.Amount, row.Tag = "No report", ""
+			}
+			if slices.ContainsFunc(quiet[k], d.Equal) {
+				row.Amount, row.Tag = "None", "in the report"
 			}
 			rows = append(rows, row)
 		}

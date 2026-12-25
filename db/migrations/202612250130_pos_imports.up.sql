@@ -13,7 +13,9 @@ CREATE TABLE pos_imports (
     last_day DATE NOT NULL,
     -- false: the rows are totals for first_day to last_day, which can't be split.
     by_day BOOLEAN NOT NULL,
-    -- SHA-256 of the kept rows; see posreport.Snapshot.
+    -- SHA-256 of the kept rows, and of them with how they were read; see
+    -- posreport.Snapshot.
+    sales_hash TEXT NOT NULL CHECK (sales_hash ~ '^[0-9a-f]{64}$'),
     fingerprint TEXT NOT NULL CHECK (fingerprint ~ '^[0-9a-f]{64}$'),
     row_count INTEGER NOT NULL CHECK (row_count > 0),
     skipped_count INTEGER NOT NULL CHECK (skipped_count >= 0),
@@ -22,6 +24,12 @@ CREATE TABLE pos_imports (
     tax_cents BIGINT NOT NULL,
     stated_cents BIGINT, -- the report's own total, when it has one
     includes_tax BOOLEAN NOT NULL,
+    -- What the owner was told may make the figures wrong. It is shown again
+    -- wherever they are. unsure: no net profit may be given.
+    unsure BOOLEAN NOT NULL,
+    before_discounts BOOLEAN NOT NULL,
+    tax_unclear BOOLEAN NOT NULL,
+    cautions TEXT[] NOT NULL DEFAULT '{}',
     created_email TEXT NOT NULL,
     created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
     CHECK (first_day <= last_day),
