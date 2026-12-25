@@ -8,7 +8,7 @@
     <meta property="og:site_name" content="{{ .Store.DisplayName }}">
     <meta property="og:title" content="{{ .SEOTitle }}">
     <meta property="og:description" content="{{ .SEODescription }}">
-    {{ if or .Preview .Filtered .EditMode }}<meta name="robots" content="noindex">{{ end }}
+    {{ if or .Preview .Filtered .EditMode (and .Choice .Choice.ReadyOnly) }}<meta name="robots" content="noindex">{{ end }}
     <style>
     /* Search this store (issue 522). Colours come from the store tokens. */
     .shop-search{display:flex;flex-wrap:wrap;align-items:flex-end;gap:12px;margin:0 0 16px}
@@ -49,7 +49,8 @@
 {{ end }}
 {{/* data-aum-store marks a store's own page, whatever sections its owner
      hides in Store Studio: the deploy smoke check looks for it (#1198). */}}
-<main class="commerce-page{{ if .Kitchen }} shop-kitchen{{ end }}" data-aum-store="{{ .Store.Slug }}">
+<main class="commerce-page{{ if .Kitchen }} shop-kitchen{{ else }} shop-shelf{{ end }}" data-aum-store="{{ .Store.Slug }}">
+    {{ if not .Kitchen }}{{ template "food_icons" }}{{ template "shop_icons" }}{{ end }}
     <header class="commerce-shop-head">
         <div style="min-width:0;overflow-wrap:anywhere;display:flex;align-items:center;gap:12px">
             {{ if .Store.HasLogo }}<img src="{{ .BrandBase }}logo" alt="" width="56" height="56" style="object-fit:contain">{{ end }}
@@ -194,26 +195,48 @@ addEventListener("pageshow", function () {
             </select>
         </div>
         {{ end }}
+        {{ if and .Choice .Choice.ReadyOnly }}<input type="hidden" name="show" value="ready">{{ end }}
         <button class="commerce-button commerce-secondary" type="submit">Search</button>
         {{ if .Filtered }}<a class="commerce-link shop-search-clear" href="/shop/{{ .Store.Slug }}">Clear search</a>{{ end }}
     </form>
+    {{ else if .Tiles }}
+    <p class="commerce-muted shop-category-preview">Categories customers can choose, in order:</p>
     {{ else if gt (len .Categories) 1 }}
     <nav class="shop-category-preview" aria-label="Categories">
         <p class="commerce-muted">Categories customers can choose, in order:</p>
         <ol>{{ range .Categories }}<li>{{ . }}</li>{{ end }}</ol>
     </nav>
     {{ end }}
+    {{ template "shop_tiles" . }}
+{{ end }}
+{{/* Shop by category (issue 1729): one tap to a department, with a drawing
+     for each. In the owner's preview the tiles are shown, not linked. */}}
+{{ define "shop_tiles" }}
+    {{ with .Tiles }}
+    <nav class="shop-tiles" aria-labelledby="shop-tiles-heading">
+        <h2 id="shop-tiles-heading">Shop by category</h2>
+        <ul>{{ range . }}
+            <li>{{ if .Href }}<a href="{{ .Href }}"{{ if .Current }} aria-current="true"{{ end }}>{{ template "food_icon" .Icon }}<span class="shop-tile-name">{{ .Name }}</span>{{ if .Count }}<span class="shop-tile-count">{{ .Count }}</span>{{ end }}</a>{{ else }}<span>{{ template "food_icon" .Icon }}<span class="shop-tile-name">{{ .Name }}</span></span>{{ end }}</li>{{ end }}
+        </ul>
+    </nav>
+    {{ end }}
 {{ end }}
 {{ define "shop_products" }}
     <form class="commerce-stack" {{ if and .Ordering (not .Preview) }}method="post" action="/shop/{{ .Store.Slug }}/cart"{{ end }} aria-labelledby="products-heading">
         <h2 id="products-heading">{{ if .Filtered }}{{ if .Query }}Results for “{{ .Query }}”{{ else }}{{ .Category }}{{ end }}{{ if and .Query .Category }} in {{ .Category }}{{ end }}{{ else if .Store.Restaurant }}Menu{{ else if and .Ordering (not .ShowOnly) }}Choose what you need{{ else }}Products{{ end }}</h2>
+        {{ with .Choice }}
+        <p class="shop-choice">
+            <a href="{{ .AllHref }}"{{ if not .ReadyOnly }} aria-current="true"{{ end }}>Everything{{ if .All }} <span>{{ .All }}</span>{{ end }}</a>
+            <a href="{{ .ReadyHref }}"{{ if .ReadyOnly }} aria-current="true"{{ end }}>Ready to order{{ if .Ready }} <span>{{ .Ready }}</span>{{ end }}</a>
+        </p>
+        {{ end }}
         <div class="commerce-grid commerce-catalog">
             {{ range .Products }}
             <article class="commerce-product">
                 {{ if .PhotoVersion }}
                 <img class="commerce-photo" src="{{ $.PhotoBase }}{{ .ID }}?v={{ .PhotoVersion }}" alt="" width="56" height="56" loading="lazy" decoding="async">
                 {{ else }}
-                <div class="commerce-photo" aria-hidden="true">{{ printf "%.1s" .Name }}</div>
+                <div class="commerce-photo commerce-art" aria-hidden="true">{{ template "food_icon" (shopicon .Category .Name) }}</div>
                 {{ end }}
                 <div class="commerce-product-info">
                     <h3 id="product-{{ .ID }}">{{ if $.Preview }}{{ .Name }}{{ else }}<a class="commerce-link shop-product-link" href="/shop/{{ $.Store.Slug }}/p/{{ .ID }}">{{ .Name }}</a>{{ end }}</h3>
@@ -223,7 +246,7 @@ addEventListener("pageshow", function () {
                     {{ if and .Inquiry (not .Pickup) (not .Delivery) (not .Shipping) }}
                     <p class="commerce-small">Ask for a quote</p>
                     {{ else if or .Pickup .Delivery .Shipping }}
-                    <p class="commerce-small{{ if not .InStock }} commerce-muted{{ end }}">{{ if .InStock }}Available{{ else if .NotCounted }}Not available online yet{{ else }}Sold out{{ end }}</p>
+                    <p class="commerce-small shop-stock{{ if not .InStock }} commerce-muted{{ else }} is-in{{ end }}">{{ if .InStock }}Available{{ else if .NotCounted }}Not available online yet{{ else }}Sold out{{ end }}</p>
                     {{ end }}
                     {{ if and .Inquiry $.Asking }}{{ if $.Preview }}<span class="commerce-button commerce-secondary" aria-disabled="true" title="Preview only">Request a quote</span>{{ else }}<a class="commerce-button commerce-secondary" href="/shop/{{ $.Store.Slug }}/ask?product={{ .ID }}">Request a quote<span class="commerce-sr-only"> for {{ .Name }}</span></a>{{ end }}{{ end }}
                 </div>
@@ -235,7 +258,11 @@ addEventListener("pageshow", function () {
                 {{ end }}
             </article>
             {{ else }}
-            {{ if $.Filtered }}
+            {{ if and $.Pager (gt $.Pager.Page 1) }}
+            <p class="commerce-card" role="status">There are no more products on this page. <a class="commerce-link" href="{{ $.Pager.Prev }}">Go back</a></p>
+            {{ else if and $.Choice $.Choice.ReadyOnly }}
+            <p class="commerce-card" role="status">Nothing here can be ordered online right now. <a class="commerce-link" href="{{ $.Choice.AllHref }}">See everything the store sells</a></p>
+            {{ else if $.Filtered }}
             <p class="commerce-card" role="status">Nothing in this store matches{{ with $.Query }} “{{ . }}”{{ end }}{{ with $.Category }} in {{ . }}{{ end }}. Try fewer or different words, or <a class="commerce-link" href="/shop/{{ $.Store.Slug }}">see everything</a>.</p>
             {{ else }}
             <p class="commerce-card">Nothing is for sale online yet. Please check back soon.{{ if $.Preview }} <a class="commerce-link" href="/online-store/products">Choose products to sell</a>{{ end }}</p>
@@ -247,6 +274,27 @@ addEventListener("pageshow", function () {
         {{ end }}
     </form>
     {{ if .NextHref }}<a class="commerce-link" href="{{ .NextHref }}">More products</a>{{ else if .Next }}<a class="commerce-link" href="?after={{ .Next }}{{ if .Draft }}&amp;draft=1{{ end }}">More products</a>{{ end }}
+    {{ with .Pager }}
+    <nav class="shop-pager" aria-label="Pages of products">
+        {{ if .Prev }}<a class="commerce-button commerce-secondary" href="{{ .Prev }}#products-heading" rel="prev">Previous</a>{{ else }}<span></span>{{ end }}
+        <p>{{ if .Through }}{{ .First }}–{{ .Through }} of {{ .Total }}{{ else }}Page {{ .Page }}{{ end }}</p>
+        {{ if .Next }}<a class="commerce-button" href="{{ .Next }}#products-heading" rel="next">Next</a>{{ else }}<span></span>{{ end }}
+    </nav>
+    {{ end }}
+{{ end }}
+{{/* Drawings for a shop's departments (issue 1729), made for AumKeeper; no
+     brand's artwork. They share the kitchen's "food_icon" template. */}}
+{{ define "shop_icons" }}
+<svg width="0" height="0" style="position:absolute" aria-hidden="true">
+    <symbol id="food-icon-bottle" viewBox="0 0 48 48"><path d="M20 5h8v6l3 6c2 4 2 6 2 9v13c0 2-2 4-4 4H19c-2 0-4-2-4-4V26c0-3 0-5 2-9l3-6Z"/><path d="M20 11h8M15 27h18M15 35h18"/></symbol>
+    <symbol id="food-icon-cup" viewBox="0 0 48 48"><path d="M12 15h24l-3 26H15Z"/><path d="M10 15c0-3 2-6 5-6h18c3 0 5 3 5 6Z"/><path d="M14 24h20M15 32h18"/></symbol>
+    <symbol id="food-icon-candy" viewBox="0 0 48 48"><circle cx="24" cy="24" r="9"/><path d="M15 24 6 16v16Zm18 0 9-8v16Z"/><path d="M20 21c2-2 6-2 8 0" fill="none"/></symbol>
+    <symbol id="food-icon-icecream" viewBox="0 0 48 48"><path d="M14 21c0-8 4-13 10-13s10 5 10 13Z"/><path d="M13 21h22L24 43Z"/><path d="m19 31 6-10m1 15 5-10" fill="none"/></symbol>
+    <symbol id="food-icon-ice" viewBox="0 0 48 48"><path d="M24 5v38M7 15l34 18M41 15 7 33" fill="none"/><path d="m19 9 5 5 5-5M19 39l5-5 5 5M8 23l7 1 1-7M40 25l-7-1-1 7M8 25l7-1 1 7M40 23l-7 1-1-7" fill="none"/></symbol>
+    <symbol id="food-icon-dairy" viewBox="0 0 48 48"><path d="M16 17l4-10h8l4 10v22c0 2-1 3-3 3H19c-2 0-3-1-3-3Z"/><path d="M16 17h16M20 7v10M21 29h6"/></symbol>
+    <symbol id="food-icon-basket" viewBox="0 0 48 48"><path d="M7 20h34l-3 18c0 2-2 3-4 3H14c-2 0-4-1-4-3Z"/><path d="m16 20 6-12m10 12L26 8" fill="none"/><path d="M18 27v8m6-8v8m6-8v8"/></symbol>
+    <symbol id="food-icon-tag" viewBox="0 0 48 48"><path d="M8 8h16l17 17-16 16L8 24Z"/><circle cx="17" cy="17" r="3"/></symbol>
+</svg>
 {{ end }}
 {{ define "shop_promo" }}
     {{ with .Promo }}
