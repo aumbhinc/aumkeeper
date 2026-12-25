@@ -950,6 +950,54 @@
       "note": "Approve, send, cancel, receive, record the supplier bill or pay it (#538). Approving and paying stay a person's decision."
     },
     {
+      "key": "GET /purchasing/payables",
+      "surface": "form",
+      "route": "GET /purchasing/payables",
+      "job": "purchasing",
+      "service": "handlers.PayablesHandler",
+      "permission": "owner-admin",
+      "status": "exception:read-only",
+      "tool": "",
+      "autonomy": "none",
+      "note": "Picks the date to see what is owed on (#1732). An accountant reads it too."
+    },
+    {
+      "key": "GET /purchasing/suppliers/{}/statement",
+      "surface": "form",
+      "route": "GET /purchasing/suppliers/{id}/statement",
+      "job": "purchasing",
+      "service": "handlers.PayablesHandler",
+      "permission": "owner-admin",
+      "status": "exception:read-only",
+      "tool": "",
+      "autonomy": "none",
+      "note": "Picks the dates of a supplier's statement (#1732). An accountant reads it too."
+    },
+    {
+      "key": "POST /purchasing/payables/pay",
+      "surface": "form",
+      "route": "POST /purchasing/payables/pay",
+      "job": "purchasing",
+      "service": "handlers.PayablesHandler",
+      "permission": "owner-admin",
+      "status": "blocked:owner-decision",
+      "tool": "",
+      "autonomy": "none",
+      "note": "Records one payment across several of a supplier's bills (#1732). Paying stays a person's decision."
+    },
+    {
+      "key": "POST /purchasing/payables/credit",
+      "surface": "form",
+      "route": "POST /purchasing/payables/credit",
+      "job": "purchasing",
+      "service": "handlers.PayablesHandler",
+      "permission": "owner-admin",
+      "status": "blocked:owner-decision",
+      "tool": "",
+      "autonomy": "none",
+      "note": "Records a supplier's credit against one bill (#1732). No stock moves."
+    },
+    {
       "key": "POST /pricing-checks",
       "surface": "form",
       "route": "POST /pricing-checks",

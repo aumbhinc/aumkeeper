@@ -31,6 +31,8 @@ var accountantRoutes = []struct {
 	{method: http.MethodGet, path: regexp.MustCompile(`^/orders(/\d+/receipt)?$`)},
 	{method: http.MethodGet, path: regexp.MustCompile(`^/invoices(/\d+\.pdf)?$`)},
 	{method: http.MethodGet, path: regexp.MustCompile(`^/purchasing(/orders/\d+)?$`)},
+	{method: http.MethodGet, path: regexp.MustCompile(`^/purchasing/payables(\.csv)?$`)},
+	{method: http.MethodGet, path: regexp.MustCompile(`^/purchasing/suppliers/\d+/statement$`)},
 	{method: http.MethodGet, path: regexp.MustCompile(`^/settings/business(/summary(\.csv)?|/tax-categories)?$`)},
 	{method: http.MethodPost, path: regexp.MustCompile(`^/settings/business/preview$`)}, // works out an example, saves nothing
 	{method: http.MethodPost, path: regexp.MustCompile(`^/settings/business(/tax-categories)?$`), finance: true},

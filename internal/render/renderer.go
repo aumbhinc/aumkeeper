@@ -175,6 +175,9 @@ type RenderData struct {
 	// Purchasing is suppliers, purchase orders, receiving, bills and
 	// supplier payments (#538).
 	Purchasing PurchasingView
+	// Payables is what is owed to suppliers, and one supplier's statement
+	// (#1732).
+	Payables PayablesView
 	// PricingCheck is the three pricing checks (#386).
 	PricingCheck PricingCheckView
 	// PlanTasks is the confirmation page for a saved business plan (#413).
