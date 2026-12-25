@@ -25,7 +25,6 @@ func TestParseStaffList(t *testing.T) {
 		// From review: each of these saved the wrong person or lost one.
 		"a role that is also a heading": {"Maria Lopez, Staff\nJose Diaz, Cook", []person{{"Maria", "Lopez", "Staff", "", ""}, {"Jose", "Diaz", "Cook", "", ""}}},
 		"employee as a heading":         {"Employee,Role,Phone,Mobile\nMaria Lopez,Cook,555-123-4567,555-123-4568", []person{{"Maria", "Lopez", "Cook", "555-123-4567", ""}}},
-		"a line break in a cell":        {"Maria Lopez,\"Cook,\nnights\"\nJose", []person{{"Maria", "Lopez", "Cook, nights", "", ""}, {"Jose", "", "", "", ""}}},
 		"a nickname":                    {"Maria \"Mia\" Lopez", []person{{"Maria \"Mia\"", "Lopez", "", "", ""}}},
 		"an employee":                   {"Maria Lopez, Employee", []person{{"Maria", "Lopez", "Employee", "", ""}}},
 		"quoted last name first":        {"\"Lopez, Maria\", Cook", []person{{"Maria", "Lopez", "Cook", "", ""}}},
@@ -126,7 +125,7 @@ func TestStaffListKeepsPrivateNumbersOut(t *testing.T) {
 		"only a number on a line":        {src: "000-12-3456\nAna\n", text: "\nAna\n", removed: true},
 		"tabs":                           {src: "Name\tSSN\nAna\t000123456\n", text: "Name\nAna\n"},
 		"a semicolon in the name":        {src: "Ana;B\t000123456\nBo\t1\n", text: "Ana;B,\nBo,1\n", removed: true},
-		"split over two lines":           {src: "Ana,\"000-12-\n3456\"\nBo", text: "Ana\n\nBo\n", removed: true},
+		"split over two lines":           {src: "Ana,\"000-12-\n3456\"\nBo", removed: true, bad: true},
 		"nothing private":                {src: "Ana,  Cook\r\n\r\nBo", text: "Ana,  Cook\n\nBo"},
 		"error: too many":                {src: "Name,SSN,Other,Pay\n" + tooMany, text: "Name\n" + strings.Repeat("Ana\n", MaxStaffList+1), bad: true},
 		"error: nobody":                  {src: "Name,SSN\n,000-12-3456\n", text: "Name\n", bad: true},
@@ -274,5 +273,89 @@ func TestStaffListLeavesOutBadDetails(t *testing.T) {
 	}
 	if a, b := repo.created[0], repo.created[1]; a.FirstName != "Ana" || a.PhoneNumber != "" || a.Email != "" || b.Role != "" || b.PhoneNumber != "555-123-4567" {
 		t.Errorf("saved %+v and %+v", a, b)
+	}
+}
+
+// A quotation mark that isn't closed on its own line refuses the list and
+// names the line. Read on from there, people run together or vanish (review
+// of #1610).
+func TestStaffListRefusesBadlyClosedQuotes(t *testing.T) {
+	for name, c := range map[string]struct {
+		src  string
+		line int
+	}{
+		"review, a file":            {"Name,Job\nAna,Cook\n\"Bo,Cook\nCy,Cook\n\"Dee,Cashier\nEd,Cook", 3},
+		"review, typed":             {"Ana\n\"Bo\nCy\n\"Dee\nEd", 2},
+		"a value on two lines":      {"Ana\n\"Bo\nCy\"\nDee", 2},
+		"a cell on two lines":       {"Maria Lopez,\"Cook,\nnights\"\nJose", 1},
+		"after a comma":             {"Ana\nBo, \"Cook\nCy, Cook\"", 2},
+		"after a no-break space":    {"Ana\n\u00a0\"Bo\nCy\n\u00a0\"Dee\nEd", 2},
+		"tabs":                      {"Ana\tCook\n\"Bo\tCook\nCy\t\"Cook\n", 2},
+		"a nickname first":          {"Jose\n\"Annie\" Lopez, Cook", 2},
+		"text after the close":      {"\"Ana\" Lee\nBo", 1},
+		"never closed, one of many": {"Ana\nBo\n\"Cy", 3},
+	} {
+		repo := &fakeRepo{}
+		res, err := NewStaffService(repo).AddStaffList(context.Background(), 1, []byte(c.src), "0123456789abcdef")
+		if !errors.Is(err, ErrStaffList) || !strings.Contains(fmt.Sprint(err), fmt.Sprintf("Line %d ", c.line)) {
+			t.Errorf("%s: %v, want line %d refused", name, err, c.line)
+		}
+		if res.Added != 0 || len(repo.created) != 0 {
+			t.Errorf("%s: %d saved", name, len(repo.created))
+		}
+		if res.Text == "" {
+			t.Errorf("%s: the list was not sent back to correct", name)
+		}
+	}
+	// A mark inside a name is part of it, and a properly closed value is read.
+	for src, want := range map[string]string{
+		"O\"Brien":                                     "O\"Brien",
+		"Pat O\"Brien, Cook\nBo":                       "Pat O\"Brien|Bo",
+		"Ana \"Annie\" Lopez":                          "Ana \"Annie\" Lopez",
+		"Ana \"Annie\" Lopez\nBo":                      "Ana \"Annie\" Lopez|Bo",
+		"\"Lopez, Ana\", Cook\nBo":                     "Ana Lopez|Bo",
+		"\"Ana \"\"A\"\" Lee\"\nBo":                    "Ana \"A\" Lee|Bo",
+		"Name,Job\n\"Ana Lee\" ,\"Cook, nights\"\nBo,": "Ana Lee|Bo",
+	} {
+		plan, err := NewStaffService(&fakeRepo{}).PlanStaffList(context.Background(), 1, []byte(src))
+		var got []string
+		for _, l := range plan.Lines {
+			got = append(got, strings.TrimSpace(l.Staff.FirstName+" "+l.Staff.LastName))
+		}
+		if err != nil || strings.Join(got, "|") != want {
+			t.Errorf("%q: %q %v, want %q", src, strings.Join(got, "|"), err, want)
+		}
+	}
+}
+
+// Excel stores $18.50 as the number 18.5. A job role that is only a number
+// is left out, since every member sees roles (review of #1610).
+func TestStaffListLeavesOutNumberOnlyRoles(t *testing.T) {
+	for _, role := range []string{"18.5", "18.50", "$18.50", "18,50", "18", "$ 18", "1,500", "18-20", "18/19", "#18.5", "१८.५"} {
+		for _, src := range []string{"Name,Title\nAna,\"" + role + "\"", "Name,Job,Phone\nAna,\"" + role + "\",555-123-4567"} {
+			plan, err := NewStaffService(&fakeRepo{}).PlanStaffList(context.Background(), 1, []byte(src))
+			if err != nil || len(plan.Lines) != 1 || plan.Add != 1 {
+				t.Errorf("%q: %+v %v", src, plan, err)
+				continue
+			}
+			if l := plan.Lines[0]; l.Staff.Role != "" || len(l.Notes) == 0 || strings.Contains(l.Text, role) {
+				t.Errorf("%q: role %q, notes %q, line %q", src, l.Staff.Role, l.Notes, l.Text)
+			}
+		}
+	}
+	for _, role := range []string{"Shift 2 lead", "Cook 2", "2nd cook", "Level 3 cook", "24/7 security"} {
+		for _, src := range []string{"Name,Title\nAna," + role, "Ana, " + role} {
+			plan, err := NewStaffService(&fakeRepo{}).PlanStaffList(context.Background(), 1, []byte(src))
+			if err != nil || len(plan.Lines) != 1 || plan.Lines[0].Staff.Role != role {
+				t.Errorf("%q: %+v %v", src, plan, err)
+			}
+		}
+	}
+	// Without headings a plain number is still a phone number, and 18/19 is not a role.
+	for src, phone := range map[string]string{"Ana, 555-123-4567": "555-123-4567", "Ana, 18/19": ""} {
+		plan, err := NewStaffService(&fakeRepo{}).PlanStaffList(context.Background(), 1, []byte(src))
+		if err != nil || plan.Lines[0].Staff.PhoneNumber != phone || plan.Lines[0].Staff.Role != "" {
+			t.Errorf("%q: %+v %v", src, plan, err)
+		}
 	}
 }
