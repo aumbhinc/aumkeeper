@@ -27,15 +27,15 @@ func TestCalculatePlanProfit(t *testing.T) {
 	want := PlanProfit{
 		Baseline: PlanProfitBaseline{ProductCostCents: 1_200_000, GrossProfitCents: 800_000, GrossMarginBP: 4000,
 			LaborCents: 496_000, ExpensesCents: 846_000, NetProfitCents: -46_000},
-		Improvement: PlanProfitImprovement{WasteCents: 60_000, LaborCents: 15_500, AddedGrossCents: 32_000, TotalCents: 107_500},
+		Improvement: PlanProfitImprovement{WasteCents: 60_000, LaborCents: 15_500, AddedGrossCents: 32_000, TotalCents: 107_500, FreeCents: 107_500},
 		Plans: []PlanProfitRow{
-			{Key: PlanFree, Name: "Free", Interval: BillingMonth, CostCents: 0, NetChangeCents: 107_500, NetProfitCents: 61_500},
-			{Key: PlanStandard, Name: "Intelligent", PriceCents: 6900, Interval: BillingMonth, CostCents: 6900, NetChangeCents: 100_600, NetProfitCents: 54_600,
+			{Key: PlanFree, Name: "Free", Interval: BillingMonth, ImprovementCents: 107_500, CostCents: 0, NetChangeCents: 107_500, NetProfitCents: 61_500},
+			{Key: PlanStandard, Name: "Intelligent", PriceCents: 6900, Interval: BillingMonth, ImprovementCents: 107_500, CostCents: 6900, NetChangeCents: 100_600, NetProfitCents: 54_600,
 				BreakEvenHoursTenths: 45, HasBreakEvenHours: true, // 4.45 hours rounds up to 4.5
 				BreakEvenSalesCents: 17_250, HasBreakEvenSales: true},
 			// $690 × 2 locations × 52 / 12 = $5,980 a month.
 			{Key: PlanSpecialist, Name: "Specialist", PriceCents: 69000, Interval: BillingWeek, PerLocation: true,
-				CostCents: 598_000, NetChangeCents: -490_500, NetProfitCents: -536_500,
+				ImprovementCents: 107_500, CostCents: 598_000, NetChangeCents: -490_500, NetProfitCents: -536_500,
 				BreakEvenHoursTenths: 3859, HasBreakEvenHours: true, // 385.81 hours rounds up to 385.9
 				BreakEvenHoursOverStaff: true, // more than the 320 paid hours
 				BreakEvenSalesCents:     1_495_000, HasBreakEvenSales: true},
@@ -105,5 +105,49 @@ func TestCalculatePlanProfitGates(t *testing.T) {
 	}
 	if r.Plans[0].FreeInEarlyAccess || r.Plans[0].ComingSoon {
 		t.Errorf("Free: %+v", r.Plans[0])
+	}
+}
+
+// Gains the owner marks as needing a paid plan are left out of the Free
+// row and kept for paid plans, so Free is not credited with them (the
+// founder's choice on #1095, 22 Dec).
+func TestCalculatePlanProfitPaidOnlyGains(t *testing.T) {
+	plansOn(t)
+	in := PlanProfitInput{
+		SalesCents: 2_000_000, ProductCostBP: 6000, LaborTenths: 3200, WageCents: 1550, OtherCents: 350_000, Locations: 2,
+		WasteBP: 500, PaidHoursCutTenths: 100, AddedSalesCents: 80_000,
+		HoursPaidOnly: true, SalesPaidOnly: true, // waste: 60_000; hours: 15_500; sales: 32_000
+	}
+	r := CalculatePlanProfit(in)
+	if r.Improvement.TotalCents != 107_500 || r.Improvement.FreeCents != 60_000 {
+		t.Fatalf("improvement %+v", r.Improvement)
+	}
+	free, intelligent := r.Plans[0], r.Plans[1]
+	if free.ImprovementCents != 60_000 || free.NetChangeCents != 60_000 || free.NetProfitCents != 14_000 {
+		t.Errorf("Free %+v", free)
+	}
+	if intelligent.ImprovementCents != 107_500 || intelligent.NetChangeCents != 100_600 || intelligent.NetProfitCents != 54_600 {
+		t.Errorf("Intelligent %+v", intelligent)
+	}
+	if intelligent.NetProfitCents <= free.NetProfitCents {
+		t.Error("with the gains marked, Intelligent should come out ahead of Free here")
+	}
+
+	// Every gain marked: Free keeps today's profit exactly.
+	in.WastePaidOnly = true
+	r = CalculatePlanProfit(in)
+	if r.Improvement.FreeCents != 0 || r.Plans[0].NetProfitCents != r.Baseline.NetProfitCents {
+		t.Errorf("all marked: %+v / %+v", r.Improvement, r.Plans[0])
+	}
+
+	// During early access a paid plan costs nothing today but still keeps
+	// the marked gains, and Specialist stays Coming soon.
+	EarlyAccess, SpecialistComingSoon = true, true
+	r = CalculatePlanProfit(in)
+	if p := r.Plans[1]; !p.FreeInEarlyAccess || p.ImprovementCents != 107_500 || p.NetChangeCents != 107_500 {
+		t.Errorf("Intelligent in early access %+v", p)
+	}
+	if !r.Plans[2].ComingSoon || r.Plans[2].ImprovementCents != 0 {
+		t.Errorf("Specialist %+v", r.Plans[2])
 	}
 }

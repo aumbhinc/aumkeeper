@@ -101,6 +101,8 @@ func (s *StaffService) UpdateStaff(ctx context.Context, staff domain.Staff) (dom
 		return domain.Staff{}, ErrStaffNotFound
 	case errors.Is(err, repository.ErrDuplicate):
 		return domain.Staff{}, StaffErrors{"email": "A staff member with this email already exists."}
+	case errors.Is(err, repository.ErrEditConflict):
+		return domain.Staff{}, ErrEditConflict
 	}
 	return updated, err
 }

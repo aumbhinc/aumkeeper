@@ -1158,7 +1158,8 @@ type ReorderSuggestion struct {
 // ReorderSuggestions lists active products whose stock plus units on order is
 // at or under their reorder level, most urgent first. It is the dashboard's
 // low-stock rule (a level above zero, stock at or under it) with open orders
-// counted, so a product already ordered is not suggested twice.
+// counted, so a product already ordered is not suggested twice. A product
+// nobody has counted yet is not suggested: how many to buy is unknown.
 func ReorderSuggestions(ctx context.Context, q poReader, ws int) ([]ReorderSuggestion, error) {
 	rows, err := q.Query(ctx, `
 		SELECT p.id, p.sku, p.name, p.stock_quantity, p.reorder_level, COALESCE(o.units, 0)::int, round(p.cost * 100)::bigint
@@ -1171,6 +1172,7 @@ func ReorderSuggestions(ctx context.Context, q poReader, ws int) ([]ReorderSugge
 			  AND po.status IN ('approved', 'sent', 'partly_received')) o ON true
 		WHERE p.workspace_id = $1 AND p.status = 'active' AND p.reorder_level > 0
 		  AND p.stock_quantity + COALESCE(o.units, 0) <= p.reorder_level
+		  AND NOT `+neverCounted("$1")+`
 		ORDER BY p.stock_quantity::float8 / p.reorder_level, lower(p.name), p.id`, ws)
 	if err != nil {
 		return nil, fmt.Errorf("reorder suggestions: %w", err)
