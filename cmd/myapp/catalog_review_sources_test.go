@@ -260,7 +260,7 @@ func TestCatalogReviewByProductSource(t *testing.T) {
 		"Manual gift card": {fix: []string{"No online price"}, check: []string{"No photo"}, links: []string{`href="#price-` + idStr("Manual gift card") + `"`, `href="/products/` + idStr("Manual gift card") + `"`}},
 		"Imported mug":     {check: []string{"No photo"}, links: []string{`href="/products/` + idStr("Imported mug") + `"`}},
 		"Imported poster":  {fix: []string{"No online price"}, check: []string{"No photo"}, links: []string{`href="#price-` + idStr("Imported poster") + `"`}},
-		"Imported sticker": {check: []string{"Out of stock", "No photo"}, links: []string{`href="/products/` + idStr("Imported sticker") + `"`}},
+		"Imported sticker": {check: []string{"AumKeeper has no stock for it", "No photo"}, links: []string{`href="/products/` + idStr("Imported sticker") + `"`}},
 		"Live jam":         {check: []string{"No photo"}, links: []string{`href="/products/` + idStr("Live jam") + `"`}},
 		"Live card":        {check: []string{"Show only.", "No photo"}, links: []string{`href="#mode-` + idStr("Live card") + `"`}},
 	}
