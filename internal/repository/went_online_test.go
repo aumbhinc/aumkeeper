@@ -12,6 +12,7 @@ import (
 // Every path that puts a product in front of customers records, once, when
 // the business first went online (#1671).
 func TestEveryWayOnlineRecordsTheFirstTimeOnce(t *testing.T) {
+	trackFrom(t, time.Date(2000, 1, 1, 0, 0, 0, 0, time.UTC))
 	f := newPOSFixture(t, "went-online")
 	ctx := context.Background()
 	run := time.Now().UnixNano()
@@ -121,4 +122,13 @@ func TestEveryWayOnlineRecordsTheFirstTimeOnce(t *testing.T) {
 	if recorded(untouched) != nil {
 		t.Error("another business's publishing recorded this one")
 	}
+}
+
+// trackFrom sets when went-online tracking starts for one test, so it never
+// depends on today's date.
+func trackFrom(t *testing.T, at time.Time) {
+	t.Helper()
+	was := wentOnlineTrackedFrom
+	wentOnlineTrackedFrom = at
+	t.Cleanup(func() { wentOnlineTrackedFrom = was })
 }

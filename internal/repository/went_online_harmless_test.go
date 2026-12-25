@@ -12,6 +12,7 @@ import (
 // Recording that a business went online is a statistic: whatever goes wrong
 // with it, the publish it rides on must happen (#1671).
 func TestTrackingNeverCancelsAPublish(t *testing.T) {
+	trackFrom(t, time.Date(2000, 1, 1, 0, 0, 0, 0, time.UTC))
 	f := newPOSFixture(t, "went-harmless")
 	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
 	defer cancel()

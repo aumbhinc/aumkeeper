@@ -10,6 +10,7 @@ import (
 // A shop from before tracking started may have been online before, so
 // nothing it does now is its first time (#1671).
 func TestOnlyBusinessesFromTheTrackingStartGetATime(t *testing.T) {
+	trackFrom(t, time.Date(2030, 1, 1, 0, 0, 0, 0, time.UTC))
 	f := newPOSFixture(t, "went-start")
 	ctx := context.Background()
 	run := time.Now().UnixNano()
@@ -56,7 +57,7 @@ func TestOnlyBusinessesFromTheTrackingStartGetATime(t *testing.T) {
 		}
 	}
 
-	switched, _ := shop("switched", "2026-12-24T23:59:59Z")
+	switched, _ := shop("switched", "2029-12-31T23:59:59Z")
 	offOn(switched)
 	if got := times(switched); len(got) != 0 {
 		t.Errorf("older store switched off and on got a time: %v", got)
@@ -68,7 +69,7 @@ func TestOnlyBusinessesFromTheTrackingStartGetATime(t *testing.T) {
 	}
 
 	// From the start on: recorded once, and the first time is kept.
-	fresh, _ := shop("new", "2026-12-25T00:00:00Z")
+	fresh, _ := shop("new", "2030-01-01T00:00:00Z")
 	exec(`UPDATE storefronts SET enabled = false WHERE workspace_id = $1`, fresh)
 	if err := SetStorefrontLive(ctx, f.pool, fresh, true); err != nil {
 		t.Fatal(err)
