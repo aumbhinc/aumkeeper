@@ -158,6 +158,8 @@ var exportQueries = []exportQuery{
 		"FROM invoices WHERE workspace_id = $1", "id", anyone, nil},
 	{"invoice_payments", []string{"id", "invoice_id", "paid_on", "amount", "method", "reference", "note", "recorded_by_email", "created_at"},
 		"FROM invoice_payments WHERE workspace_id = $1", "id", anyone, nil},
+	{"returned_payments", []string{"id", "invoice_id", "payment_id", "method", "cents", "paid_on", "returned_on", "created_at"},
+		"FROM invoice_payment_returns WHERE workspace_id = $1", "id", anyone, nil},
 	// Quote requests from the online store. The form token stays out.
 	{"quote_requests", []string{"id", "product_id", "product_name", "name", "email", "phone", "message", "status", "created_at", "updated_at"},
 		"FROM service_inquiries WHERE workspace_id = $1", "id", anyone, nil},
