@@ -39,6 +39,9 @@ type PurchasingHandler struct {
 	Renderer *render.Renderer
 	Pool     *pgxpool.Pool
 	Location *time.Location
+	// Assistant is true when Aum is running, so the overview may offer
+	// "Scan an invoice" (the Invoice photo button lives on the dashboard).
+	Assistant bool
 }
 
 // PurchasingPath is the purchasing overview.
@@ -166,6 +169,11 @@ func (h *PurchasingHandler) overview(w http.ResponseWriter, r *http.Request, sta
 	loc := config.BusinessLocation(ctx, h.Location)
 	v := render.PurchasingView{Error: errMsg, Notice: cmp.Or(listNotice(r, services.ListSuppliers), purchasingNotices[r.URL.Query().Get("done")]), Token: newFormToken(),
 		LineSlots: []int{1, 2, 3, 4, 5}}
+	if acct, ok := AccountFrom(ctx); ok {
+		// The rule the dashboard uses to show Aum's bar (#570), with the plan
+		// and role checks the invoice photo route makes.
+		v.ScanInvoice = h.Assistant && !acct.IsStore() && acct.AllowsAum() && acct.CanManageTeam()
+	}
 	if r.Method == http.MethodPost && r.URL.Path == PurchasingPath+"/suppliers" {
 		in, _ := supplierInput(r)
 		v.NewSupplier = &render.SupplierForm{Name: in.Name, Kind: in.Kind, Contact: in.ContactName, Email: in.Email,

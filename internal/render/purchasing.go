@@ -13,6 +13,9 @@ type PurchasingView struct {
 	Products      []PurchaseProductOption
 	LineSlots     []int // empty line rows on the new order form
 	Order         *PurchaseOrderDetail
+	// ScanInvoice offers the link to Aum's Invoice photo: only when Aum is
+	// running and this person may use it (#1730).
+	ScanInvoice bool
 	// NewSupplier is what was typed when adding a supplier was refused.
 	NewSupplier *SupplierForm
 }
