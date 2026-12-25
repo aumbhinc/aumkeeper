@@ -202,6 +202,8 @@ func main() {
 			// Saved Ask Aum conversations idle past their retention are
 			// purged hourly (#903).
 			go conversation.NewStore(pool).RunRetention(ctx, time.Hour, conversation.DefaultRetention)
+			// So are memories past the last day their owner gave them (#1517).
+			go aummemory.NewStore(pool).RunRetention(ctx, time.Hour)
 
 			// Approved product files are added in the background (#627), one
 			// machine per file.
@@ -787,7 +789,7 @@ func buildRoutesWithMailer(renderer *render.Renderer, pool *pgxpool.Pool, mailer
 		mux.Handle("POST "+handlers.BusinessSetupPath, businessSetup)
 		// Go Online (#1204): photo, review, live. Aum drafts the details when
 		// it is on (goOnline.Draft is set with the executor below).
-		goOnline = &handlers.GoOnlineHandler{DB: pool, Products: productService,
+		goOnline = &handlers.GoOnlineHandler{DB: pool, Products: productService, Ordering: ordersEnabled,
 			ShopLink: handlers.StorefrontLink(pool, shopHosts.shopDomain, baseURL)}
 		goOnlinePage := protect(goOnline)
 		goOnlinePhotos := handlers.NewRateLimiter(10, time.Minute).WithStore(rateStore, "go-online")
@@ -969,6 +971,22 @@ func buildRoutesWithMailer(renderer *render.Renderer, pool *pgxpool.Pool, mailer
 	mux.Handle("/customers", protect(customersHandler))
 	mux.Handle("/addcustomer", protect(customersHandler))
 	mux.Handle("/customers/", protect(customersHandler))
+	// Add many tasks, customers or orders at once from a list (#1678).
+	var listService *services.ListImportService
+	if pool != nil {
+		listService = &services.ListImportService{
+			Repo: repository.NewListImportRepository(repository.New(pool)), Tasks: taskService, Staff: staffService,
+			Customers: customerService, Products: productService, Orders: orderService, Location: config.Location(), Now: time.Now,
+			Books: repository.NewBooksLock(repository.New(pool)),
+		}
+	}
+	listImport := protect(handlers.NewListImportHandler(renderer, listService))
+	mux.Handle("/tasks/import", listImport)
+	mux.Handle("POST /tasks/import/commit", listImport)
+	mux.Handle("/customers/import", listImport)
+	mux.Handle("POST /customers/import/commit", listImport)
+	mux.Handle("/orders/import", listImport)
+	mux.Handle("POST /orders/import/commit", listImport)
 	products := handlers.NewProductsHandler(renderer, productService)
 	if pool != nil {
 		products.Online = pool
@@ -988,6 +1006,7 @@ func buildRoutesWithMailer(renderer *render.Renderer, pool *pgxpool.Pool, mailer
 		// Suppliers, purchase orders, deliveries, supplier bills and payments
 		// for owners and admins (#538).
 		handlers.NewPurchasingHandler(renderer, pool, config.Location()).Register(mux, protect)
+		handlers.NewBulkEditHandler(renderer, repository.NewBulkEditRepository(repository.New(pool)), config.Location()).Register(mux, protect)
 	}
 	if pool != nil {
 		// Review and confirm the tasks from a saved business plan (#413).
@@ -1310,11 +1329,14 @@ func buildRoutesWithMailer(renderer *render.Renderer, pool *pgxpool.Pool, mailer
 		mux.Handle("GET /admin/prospects", prospects)
 		mux.Handle("POST /admin/prospects", prospects)
 		mux.Handle("POST /admin/prospects/{id}/import-delfina", prospects)
+		mux.Handle("POST /admin/prospects/prepare", prospects)
+		mux.Handle("POST /admin/prospects/{id}/import-draft", prospects)
 		mux.Handle("GET /admin/prospects/{id}/preview", prospects)
 		mux.Handle("GET /admin/prospects/{id}/edit", prospects)
 		mux.Handle("POST /admin/prospects/{id}/info", prospects)
 		mux.Handle("POST /admin/prospects/{id}/items/{item}/edit", prospects)
 		mux.Handle("POST /admin/prospects/{id}/items/{item}/remove", prospects)
+		mux.Handle("GET /admin/prospects/{id}/package", pages(handlers.NewAdminProspectPackageHandler(pool, billingService.IsAdmin)))
 	}
 	// Aum Influencer registration (#1209, AI01-1): the person's own page for
 	// anyone signed in, business or not, and staff verification of
@@ -1355,6 +1377,9 @@ func buildRoutesWithMailer(renderer *render.Renderer, pool *pgxpool.Pool, mailer
 		}
 		adminHandler.Success = func(ctx context.Context) ([]success.Customer, bool, error) {
 			return success.Load(ctx, pool, time.Now())
+		}
+		adminHandler.SuccessWeeks = func(ctx context.Context) ([]success.Week, error) {
+			return success.Weekly(ctx, pool, time.Now())
 		}
 		adminHandler.Incidents = func(ctx context.Context) (aumai.Inbox, error) {
 			return aumai.LoadInbox(ctx, pool, time.Now())

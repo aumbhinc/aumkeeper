@@ -7,6 +7,7 @@ import (
 	"aumkeeper/internal/domain"
 
 	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/pgconn"
 )
 
 // Publishing many products at once. Every such step goes through
@@ -165,7 +166,9 @@ func publishBulk(ctx context.Context, db CommerceDB, workspaceID int, ids []int6
 	if len(okIDs) == 0 {
 		return res, nil
 	}
-	tag, err := db.Exec(ctx, `
+	var tag pgconn.CommandTag
+	err = trackWentOnline(ctx, db, workspaceID, func() (err error) {
+		tag, err = db.Exec(ctx, `
 		UPDATE products p SET online_published=TRUE,
 		online_price=COALESCE(NULLIF(p.online_price,0), NULLIF(p.price,0), 0),
 		online_pickup=(COALESCE(NULLIF(p.online_price,0), NULLIF(p.price,0)) IS NOT NULL),
@@ -176,6 +179,8 @@ func publishBulk(ctx context.Context, db CommerceDB, workspaceID int, ids []int6
 		AND ($2::boolean OR COALESCE(NULLIF(p.online_price,0), p.price) > 0)
 		AND p.name=seen.name AND p.category=seen.category AND p.brand=seen.brand
 	`, workspaceID, quotes, okIDs, names, categories, brands)
+		return err
+	})
 	if err != nil {
 		return BulkPublish{}, err
 	}

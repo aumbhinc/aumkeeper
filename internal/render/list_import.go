@@ -1,0 +1,48 @@
+package render
+
+// ListImportView is the page that adds many tasks, customers or orders at
+// once: the list, or the check of what adding it would do.
+type ListImportView struct {
+	Kind        string // the page's path: "tasks", "customers" or "orders"
+	Nav         string // the navigation item to mark
+	Title       string
+	Intro       string
+	Label       string
+	Help        string
+	Columns     string // the column names a spreadsheet may use
+	Placeholder string
+	One, Many   string // "task", "tasks"
+
+	Checking bool
+	Problem  string
+	List     string // see services.ListPlan.Text
+	Day      string // see services.ListPlan.Day
+	Removed  bool
+	Rows     []ListImportRow
+	Add      int
+	Skip     int
+	Fix      int
+	Headings bool
+	Ignored  []string
+	Unread   []string // parts of the file that were not read
+	// Money says how orders are priced and taxed.
+	Money string
+	// Warn is something the owner should know before adding.
+	Warn string
+	// Done is set after adding, when some rows were not saved.
+	Done  bool
+	Added int
+	// Already is how many were there already when adding.
+	Already int
+}
+
+// ListImportRow is one row of the check.
+type ListImportRow struct {
+	Line    int
+	Name    string
+	Details string
+	Label   string // "Will add", "Skipped", "Needs a fix"
+	Reason  string
+	Notes   []string
+	Total   string // an order's total
+}

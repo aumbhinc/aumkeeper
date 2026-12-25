@@ -44,6 +44,7 @@
       URL.revokeObjectURL(r.url);
       return new Promise(function (resolve) {
         c.toBlob(function (blob) {
+          c.width = c.height = 0; // phones run out of canvas memory over many pictures
           if (!blob) return resolve(file);
           var name = (file.name || "photo").replace(/\.[^.]*$/, "") + ".jpg";
           resolve(new File([blob], name, { type: "image/jpeg" }));

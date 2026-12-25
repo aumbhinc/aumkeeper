@@ -20,6 +20,7 @@
     {{ with .NewInquiries }}<p class="commerce-notice" role="status"><strong>{{ . }} new quote request{{ if ne . 1 }}s{{ end }}.</strong> <a class="commerce-link" href="/online-store/inquiries">Reply to customers</a></p>{{ end }}
     {{ with .Added }}<p class="commerce-notice" role="status">Products added to your online store: {{ . }}.</p>{{ end }}
     {{ with .LeftOut }}{{ template "left_out" . }}{{ end }}
+    {{ with .NowOrdering }}<p class="commerce-notice" role="status">{{ if eq . "0" }}Nothing changed. Tick at least one item to let customers order it.{{ else }}Items now set to order instead of a quote: {{ . }}.{{ if not $.PickupReady }} Orders open once you <a class="commerce-link" href="/online-store#store-details">add a pickup address</a>. Until then customers can see these items but can't order them.{{ end }}{{ end }}</p>{{ end }}
     {{ if not .Open }}<p class="commerce-notice">Customers can't see these yet. <a href="/online-store">Turn on your store</a>.</p>{{ end }}
     {{ with .Counts }}
     <section class="commerce-card commerce-stack" id="publish-counts" aria-labelledby="counts-h">
@@ -51,6 +52,21 @@
         {{ if or .Ready .HeldCategory }}<p class="commerce-muted">You see the numbers and confirm before anything goes online.</p>{{ end }}
     </section>
     {{ end }}
+
+    {{ if .QuoteItems }}
+    <form class="commerce-card commerce-stack" method="post" action="/online-store/products" aria-labelledby="quote-items-h">
+        <h2 id="quote-items-h">These have a price, but customers can only ask for a quote</h2>
+        <p>Tick the ones customers should be able to order. They pay you at pickup, at the price shown. “Request a quote” goes away for those items.</p>
+        <input type="hidden" name="action" value="take-orders">
+        {{ range .QuoteItems }}
+        <label class="commerce-check"><input type="checkbox" name="pick" value="{{ .ID }}"> <span>{{ .Name }} · {{ money $.Currency .PriceCents }}{{ if not .InStock }} <span class="commerce-muted">(out of stock: will show as sold out)</span>{{ end }}</span></label>
+        {{ end }}
+        {{ if not .PickupReady }}<p class="commerce-notice">Your store has no public pickup address, so it can't take orders yet. <a class="commerce-link" href="/online-store#store-details">Add the address first</a>, or customers will see these items with no way to order or ask.</p>{{ end }}
+        <div class="commerce-actions"><button class="commerce-button">Let customers order the ticked items</button></div>
+    </form>
+    {{ end }}
+
+    {{ with .QuoteLeftOut }}<p class="commerce-notice" id="quote-left-out">{{ if eq . 1 }}1 item that takes quotes looks like tobacco, vapor or alcohol, so it isn't in a list to tick. Change it on the product's own page.{{ else }}{{ . }} items that take quotes look like tobacco, vapor or alcohol, so they aren't in a list to tick. Change those one at a time on each product's own page.{{ end }}</p>{{ end }}
 
     {{ if or .Blocked .Warned .StoreIssues }}
     <section class="commerce-card commerce-stack" aria-labelledby="review-h">
@@ -93,8 +109,17 @@
                 Online price ({{ symbol $.Currency }})
                 <input id="price-{{ .ID }}" name="price" type="number" inputmode="decimal" min="0" max="9999999999" step="0.01" required value="{{ price .PriceCents }}">
             </label>
-            {{ if or .Pickup (not .Inquiry) }}<input type="hidden" name="pickup" value="on">{{ end }}
-            {{ if .Inquiry }}<input type="hidden" name="inquiry" value="on">{{ end }}
+            {{/* Not in the store yet: start from ordering, or asking when it has no price. */}}
+            {{ $mode := .Mode }}{{ if and (not .Published) (eq $mode "show") }}{{ $mode = "order" }}{{ end }}
+            <label class="commerce-field">
+                How customers buy it
+                <select id="mode-{{ .ID }}" name="mode">
+                    <option value="order"{{ if eq $mode "order" }} selected{{ end }}>Order online, pay at pickup</option>
+                    <option value="quote"{{ if eq $mode "quote" }} selected{{ end }}>Ask for a quote</option>
+                    {{ if eq $mode "order_or_quote" }}<option value="order_or_quote" selected>Order online or ask for a quote</option>{{ end }}
+                    <option value="show"{{ if eq $mode "show" }} selected{{ end }}>Show only</option>
+                </select>
+            </label>
             {{ if .Delivery }}<input type="hidden" name="delivery" value="on">{{ end }}
             {{ if .Shipping }}<input type="hidden" name="shipping" value="on">{{ end }}
             <label class="commerce-check">

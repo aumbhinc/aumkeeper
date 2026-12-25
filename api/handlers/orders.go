@@ -150,6 +150,10 @@ func (h *OrdersHandler) list(w http.ResponseWriter, r *http.Request) {
 			}
 		}
 	}
+	if n := listNotice(r, services.ListOrders); n != "" {
+		view.Notice = n
+	}
+	view.CanImport = h.Orders != nil && canManage(r)
 	switch q.Get("error") {
 	case "status":
 		view.Error = "Only open orders can be fulfilled or cancelled."

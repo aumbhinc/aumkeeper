@@ -665,6 +665,36 @@
       "note": "Route family; page actions are listed separately."
     },
     {
+      "key": "POST <dynamic> api/templates/productphotograph.html#walk-form",
+      "surface": "form",
+      "paths": [
+        "/products/{}/image"
+      ],
+      "route": "/products/",
+      "job": "signup-to-first-sale",
+      "service": "services.ProductService",
+      "permission": "member",
+      "status": "blocked:no-typed-tool",
+      "tool": "",
+      "autonomy": "none",
+      "note": "Saves the picture just taken in the walk through products without one (#1670)."
+    },
+    {
+      "key": "POST <dynamic> api/templates/productphotograph.html#fetch(form.action)",
+      "surface": "script",
+      "paths": [
+        "/products/{}/image"
+      ],
+      "route": "/products/",
+      "job": "signup-to-first-sale",
+      "service": "services.ProductService",
+      "permission": "member",
+      "status": "blocked:no-typed-tool",
+      "tool": "",
+      "autonomy": "none",
+      "note": "Saves the picture just taken in the walk through products without one (#1670)."
+    },
+    {
       "key": "POST /products/photos/match",
       "surface": "script",
       "route": "/products/",
@@ -810,6 +840,54 @@
       "tool": "",
       "autonomy": "none",
       "note": "A person counts the shelf; recording the count has no tool yet."
+    },
+    {
+      "key": "GET /bulk-edit/{}",
+      "surface": "form",
+      "route": "GET /bulk-edit/{kind}",
+      "job": "account-and-data",
+      "service": "handlers.BulkEditHandler",
+      "permission": "owner-admin",
+      "status": "exception:read-only",
+      "tool": "",
+      "autonomy": "none",
+      "note": "Searches the records to change (#1708)."
+    },
+    {
+      "key": "POST /bulk-edit/{}/check",
+      "surface": "form",
+      "route": "POST /bulk-edit/{kind}/check",
+      "job": "account-and-data",
+      "service": "handlers.BulkEditHandler",
+      "permission": "owner-admin",
+      "status": "blocked:no-typed-tool",
+      "tool": "",
+      "autonomy": "none",
+      "note": "Prepares a change to many staff, customers or suppliers and shows every value before and after. Changes no record (#1708)."
+    },
+    {
+      "key": "POST /bulk-edit/{}/{}/apply",
+      "surface": "form",
+      "route": "POST /bulk-edit/{kind}/{id}/apply",
+      "job": "account-and-data",
+      "service": "handlers.BulkEditHandler",
+      "permission": "owner-admin",
+      "status": "blocked:no-typed-tool",
+      "tool": "",
+      "autonomy": "none",
+      "note": "Makes a prepared change, only where the record still has the value shown (#1708)."
+    },
+    {
+      "key": "POST /bulk-edit/{}/{}/undo",
+      "surface": "form",
+      "route": "POST /bulk-edit/{kind}/{id}/undo",
+      "job": "account-and-data",
+      "service": "handlers.BulkEditHandler",
+      "permission": "owner-admin",
+      "status": "blocked:no-typed-tool",
+      "tool": "",
+      "autonomy": "none",
+      "note": "Puts the old values back, except in records changed since (#1708)."
     },
     {
       "key": "POST /purchasing/suppliers",
@@ -1510,6 +1588,78 @@
       "status": "blocked:no-typed-tool",
       "tool": "",
       "autonomy": "none"
+    },
+    {
+      "key": "POST /tasks/import",
+      "surface": "form",
+      "route": "/tasks/import",
+      "job": "team-operations",
+      "service": "services.ListImportService",
+      "permission": "owner-admin",
+      "status": "blocked:no-typed-tool",
+      "tool": "",
+      "autonomy": "none",
+      "note": "Adds many tasks from a list."
+    },
+    {
+      "key": "POST /tasks/import/commit",
+      "surface": "form",
+      "route": "POST /tasks/import/commit",
+      "job": "team-operations",
+      "service": "services.ListImportService",
+      "permission": "owner-admin",
+      "status": "blocked:no-typed-tool",
+      "tool": "",
+      "autonomy": "none",
+      "note": "Adds many tasks from a list."
+    },
+    {
+      "key": "POST /customers/import",
+      "surface": "form",
+      "route": "/customers/import",
+      "job": "signup-to-first-sale",
+      "service": "services.ListImportService",
+      "permission": "owner-admin",
+      "status": "blocked:no-typed-tool",
+      "tool": "",
+      "autonomy": "none",
+      "note": "Adds many customers from a list."
+    },
+    {
+      "key": "POST /customers/import/commit",
+      "surface": "form",
+      "route": "POST /customers/import/commit",
+      "job": "signup-to-first-sale",
+      "service": "services.ListImportService",
+      "permission": "owner-admin",
+      "status": "blocked:no-typed-tool",
+      "tool": "",
+      "autonomy": "none",
+      "note": "Adds many customers from a list."
+    },
+    {
+      "key": "POST /orders/import",
+      "surface": "form",
+      "route": "/orders/import",
+      "job": "signup-to-first-sale",
+      "service": "services.ListImportService",
+      "permission": "owner-admin",
+      "status": "blocked:no-typed-tool",
+      "tool": "",
+      "autonomy": "none",
+      "note": "Places many open orders from a list. Takes no payment."
+    },
+    {
+      "key": "POST /orders/import/commit",
+      "surface": "form",
+      "route": "POST /orders/import/commit",
+      "job": "signup-to-first-sale",
+      "service": "services.ListImportService",
+      "permission": "owner-admin",
+      "status": "blocked:no-typed-tool",
+      "tool": "",
+      "autonomy": "none",
+      "note": "Places many open orders from a list. Takes no payment."
     },
     {
       "key": "POST /staffs/import",
@@ -2624,6 +2774,28 @@
       "key": "POST /admin/prospects/{}/import-delfina",
       "surface": "route",
       "route": "POST /admin/prospects/{id}/import-delfina",
+      "job": "platform-admin",
+      "service": "services.AdminService",
+      "permission": "platform-admin",
+      "status": "exception:platform-admin",
+      "tool": "",
+      "autonomy": "none"
+    },
+    {
+      "key": "POST /admin/prospects/prepare",
+      "surface": "route",
+      "route": "POST /admin/prospects/prepare",
+      "job": "platform-admin",
+      "service": "services.AdminService",
+      "permission": "platform-admin",
+      "status": "exception:platform-admin",
+      "tool": "",
+      "autonomy": "none"
+    },
+    {
+      "key": "POST /admin/prospects/{}/import-draft",
+      "surface": "route",
+      "route": "POST /admin/prospects/{id}/import-draft",
       "job": "platform-admin",
       "service": "services.AdminService",
       "permission": "platform-admin",
