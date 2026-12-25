@@ -356,7 +356,11 @@ func BuildStaffReview(in StaffReviewInput) StaffReview {
 		if late || left {
 			e := ReviewException{Kind: ExceptionTaskLate, StaffID: t.StaffID, Who: who, When: in.Now, Link: link}
 			if late {
-				e.What = "“" + t.Title + "” was due " + t.DueDate.Format("Mon Jan 2") + " and isn't done."
+				due := "Mon Jan 2"
+				if t.DueDate.Year() != today.Year() {
+					due = "Mon Jan 2, 2006"
+				}
+				e.What = "“" + t.Title + "” was due " + t.DueDate.Format(due) + " and isn't done."
 				e.When = config.BusinessDayStart(*t.DueDate, loc)
 			} else {
 				e.Kind, e.What = ExceptionTaskLeft, "“"+t.Title+"” still needs doing."

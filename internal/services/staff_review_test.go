@@ -299,3 +299,15 @@ func TestStaffReviewOldTasksDoNotBuryWhoIsMissing(t *testing.T) {
 		t.Errorf("Ana has %d to fix, want every one counted", n)
 	}
 }
+
+// Late work stays on the list for as long as it takes, so a date from another
+// year says which year.
+func TestStaffReviewOldTaskSaysItsYear(t *testing.T) {
+	start, loc := reviewWeek(t)
+	due := time.Date(2025, 12, 9, 0, 0, 0, 0, time.UTC)
+	rv := BuildStaffReview(StaffReviewInput{Start: start, Loc: loc, Now: at(loc, 10, 12),
+		Tasks: []domain.Task{{ID: 1, Title: "Fix the door", Status: domain.TaskTodo, DueDate: &due}}})
+	if len(rv.Exceptions) != 1 || !strings.Contains(rv.Exceptions[0].What, "was due Tue Dec 9, 2025 and") {
+		t.Errorf("to fix: %+v", rv.Exceptions)
+	}
+}
