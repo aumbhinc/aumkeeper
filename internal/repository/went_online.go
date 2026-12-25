@@ -14,14 +14,19 @@ const onlineNowSQL = `EXISTS (SELECT 1 FROM storefronts s JOIN products p ON p.w
 	WHERE s.workspace_id = $1 AND s.enabled AND p.online_published AND p.status = 'active'
 	  AND p.online_price IS NOT NULL AND p.min_age IS NULL)`
 
+// wentOnlineTrackedFrom is just before this tracking shipped. A business
+// created earlier may have been online already with nothing to show it, so
+// no later moment can be called its first: it keeps no time (#1671).
+var wentOnlineTrackedFrom = time.Date(2026, 12, 25, 0, 0, 0, 0, time.UTC)
+
 // trackWentOnline runs write, a change that can put a product in front of
 // customers, and records the first time the business went online (#1671).
 // Every such change goes through it, on the same db or transaction as the
 // change itself.
 //
-// Only the change that takes a business from offline to online records it.
-// One that was online before this was recorded keeps no time, because
-// "now" would be a false one; an online order is proof of that too.
+// Only the change that takes a business from offline to online records it,
+// only for businesses created since wentOnlineTrackedFrom, and never for one
+// with an online order, which shows it was online before.
 // Recording never fails the change (see aside).
 func trackWentOnline(ctx context.Context, db CommerceDB, workspaceID int, write func() error) error {
 	var was bool
@@ -41,8 +46,9 @@ func trackWentOnline(ctx context.Context, db CommerceDB, workspaceID int, write 
 		_, err := db.Exec(ctx, `
 			INSERT INTO growth_conversion_events (workspace_id, event_type)
 			SELECT $1, 'went_online' WHERE `+onlineNowSQL+`
+			  AND EXISTS (SELECT 1 FROM workspaces w WHERE w.id = $1 AND w.created_at >= $2)
 			  AND NOT EXISTS (SELECT 1 FROM orders o WHERE o.workspace_id = $1 AND o.channel <> 'counter')
-			ON CONFLICT (workspace_id, event_type) DO NOTHING`, workspaceID)
+			ON CONFLICT (workspace_id, event_type) DO NOTHING`, workspaceID, wentOnlineTrackedFrom)
 		return err
 	}); err != nil {
 		log.Printf("went online: record workspace=%d: %v", workspaceID, err)
