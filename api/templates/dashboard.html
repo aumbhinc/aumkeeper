@@ -646,6 +646,7 @@ a.row:active{background:var(--fill)}
         {{ else }}
         <p class="note">Nobody is clocked in.</p>
         {{ end }}
+        {{ if $manage }}<p class="note"><a class="link" href="/staff/review#fix">See who is late and what needs fixing</a></p>{{ end }}
       </section>
 
       {{ if and (lt $d.SetupDone (len $d.Setup)) (not $d.ShowFirstRun) }}

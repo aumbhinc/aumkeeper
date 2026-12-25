@@ -19,15 +19,28 @@ import (
 const (
 	ExceptionStillClockedIn = "still-clocked-in"
 	ExceptionNoClockIn      = "no-clock-in"
+	ExceptionNotInYet       = "not-in-yet"   // the shift is running
+	ExceptionShiftHidden    = "shift-hidden" // today's, never published
+	ExceptionShiftNobody    = "shift-nobody" // the person has left
 	ExceptionShiftProblem   = "shift-problem"
 	ExceptionChecklist      = "checklist"
 	ExceptionTaskLate       = "task-late"
+	ExceptionTaskLeft       = "task-left" // open, with someone no longer active
 	ExceptionTaskWaiting    = "task-waiting"
+	ExceptionMoreTasks      = "more-tasks" // late and left tasks past maxReviewTasks
 )
+
+// maxReviewTasks is how many late and left tasks the review lists one by
+// one. A business can have thousands; the rest are counted in one line.
+const maxReviewTasks = 50
 
 // noShowGrace is how far a punch may start before a scheduled shift and
 // still count as working it.
 const noShowGrace = 2 * time.Hour
+
+// lateGrace is how long after a shift starts someone who hasn't clocked in
+// counts as late.
+const lateGrace = 15 * time.Minute
 
 // StaffReviewInput is everything the review reads.
 type StaffReviewInput struct {
@@ -37,7 +50,12 @@ type StaffReviewInput struct {
 	Staff []StaffPay
 	// Shifts are the week's scheduled shifts, drafts included.
 	Shifts []domain.Shift
-	// Entries are the time-clock shifts overlapping the week.
+	// Overnight are the shifts that began before Start and are still running
+	// at Now, drafts included. They belong to the week before, so they count
+	// only toward who is missing right now.
+	Overnight []domain.Shift
+	// Entries are the time-clock shifts overlapping the week, Overnight and
+	// a last shift that runs past the week. Hours outside it aren't counted.
 	Entries []domain.TimeEntry
 	// Checklists holds each day's checklists with that day's ticks. Days
 	// after today are not read and stay nil.
@@ -100,7 +118,7 @@ type ReviewException struct {
 const (
 	ChecklistDayFuture    = "future"
 	ChecklistDayToday     = "today"
-	ChecklistDayNone      = "none" // no checklists set up
+	ChecklistDayNone      = "none" // no checklists yet that day
 	ChecklistDayDone      = "done"
 	ChecklistDayPartial   = "partial"
 	ChecklistDayUntouched = "untouched"
@@ -173,7 +191,6 @@ func BuildStaffReview(in StaffReviewInput) StaffReview {
 	// Punches: hours inside the week, approved once reviewed.
 	issues := ShiftIssues(in.Entries, in.Now)
 	for _, e := range in.Entries {
-		r := row(e.StaffID, e.StaffName)
 		stop := in.Now
 		if e.ClockOut != nil {
 			stop = *e.ClockOut
@@ -182,6 +199,7 @@ func BuildStaffReview(in StaffReviewInput) StaffReview {
 		if !to.After(from) {
 			continue
 		}
+		r := row(e.StaffID, e.StaffName)
 		r.HasPunches = true
 		r.Worked += to.Sub(from)
 		if e.Reviewed && !e.Open() {
@@ -200,11 +218,48 @@ func BuildStaffReview(in StaffReviewInput) StaffReview {
 		}
 	}
 
-	// A finished, published shift with no punch near it is a missed
-	// clock-in or a no-show; either way the manager should ask.
-	for _, sh := range in.Shifts {
-		if !sh.Published || sh.End.After(in.Now) {
+	forAnother := func(sh domain.Shift, from, to time.Time) bool {
+		for _, o := range in.Shifts {
+			if o.Published && o.StaffID == sh.StaffID && !o.Start.Equal(sh.Start) && from.Before(o.End) && to.After(o.Start) {
+				return true
+			}
+		}
+		return false
+	}
+
+	// A published shift with no punch near it is a missed clock-in or a
+	// no-show; either way the manager should ask, and while the shift is
+	// running they can still do something about it. So can they about
+	// today's shift its person was never shown, or one whose person left.
+	for _, sh := range append(in.Overnight[:len(in.Overnight):len(in.Overnight)], in.Shifts...) {
+		running := sh.End.After(in.Now)
+		hours := when(sh.Start) + " – " + sh.End.In(loc).Format("3:04 PM")
+		if p, known := pay[sh.StaffID]; known && !p.Active && running {
+			addExc(ReviewException{
+				Kind: ExceptionShiftNobody, StaffID: sh.StaffID, Who: p.Name, When: sh.Start,
+				What: "Scheduled " + hours + " but no longer active. Give the shift to someone else.",
+				Link: fmt.Sprintf("/schedule/shifts/%d/edit", sh.ID),
+			})
 			continue
+		}
+		if !sh.Published {
+			if running && !config.BusinessDate(sh.Start, loc).After(today) {
+				addExc(ReviewException{
+					Kind: ExceptionShiftHidden, StaffID: sh.StaffID, Who: sh.StaffName, When: sh.Start,
+					What: "Scheduled " + hours + ", but the shift isn't published, so they can't see it.",
+					Link: "/schedule?week=" + WeekStart(sh.Start, loc).Format(time.DateOnly),
+				})
+			}
+			continue
+		}
+		if running && in.Now.Before(sh.Start.Add(lateGrace)) {
+			continue
+		}
+		// While the shift is running, someone who clocked out before it
+		// started isn't there, even if they worked just before it.
+		from := sh.Start
+		if !running {
+			from = from.Add(-noShowGrace)
 		}
 		worked := false
 		for _, e := range in.Entries {
@@ -212,15 +267,26 @@ func BuildStaffReview(in StaffReviewInput) StaffReview {
 			if e.ClockOut != nil {
 				stop = *e.ClockOut
 			}
-			if e.StaffID == sh.StaffID && e.ClockIn.Before(sh.End) && stop.After(sh.Start.Add(-noShowGrace)) {
+			if e.StaffID == sh.StaffID && e.ClockIn.Before(sh.End) && stop.After(from) {
+				// Time that ended before this shift began and was for another
+				// one, like lunch before the evening, isn't this shift's.
+				if !stop.After(sh.Start) && forAnother(sh, e.ClockIn, stop) {
+					continue
+				}
 				worked = true
 				break
 			}
 		}
-		if !worked {
+		if !worked && running {
+			addExc(ReviewException{
+				Kind: ExceptionNotInYet, StaffID: sh.StaffID, Who: row(sh.StaffID, sh.StaffName).Name, When: sh.Start,
+				What: "Scheduled " + hours + " and hasn't clocked in yet.",
+				Link: fmt.Sprintf("/timeclock?staff=%d", sh.StaffID),
+			})
+		} else if !worked {
 			addExc(ReviewException{
 				Kind: ExceptionNoClockIn, StaffID: sh.StaffID, Who: rows[sh.StaffID].Name,
-				What: "Scheduled " + when(sh.Start) + " – " + sh.End.In(loc).Format("3:04 PM") + " but never clocked in. Add the shift if they worked it.",
+				What: "Scheduled " + hours + " but never clocked in. Add the shift if they worked it.",
 				When: sh.Start, Link: "/timesheet/shifts/new?week=" + week,
 			})
 		}
@@ -242,6 +308,11 @@ func BuildStaffReview(in StaffReviewInput) StaffReview {
 			day.State = ChecklistDayNone
 		default:
 			for _, c := range in.Checklists[d] {
+				// Nobody could tick a list before it was made. The day it was
+				// made counts only if someone started it.
+				if date.Before(today) && !c.AddedAt.IsZero() && c.DoneCount() == 0 && !config.BusinessDate(c.AddedAt, loc).Before(date) {
+					continue
+				}
 				day.Total += len(c.Items)
 				day.Done += c.DoneCount()
 				if !c.Complete() && len(c.Items) > 0 {
@@ -258,7 +329,9 @@ func BuildStaffReview(in StaffReviewInput) StaffReview {
 			switch {
 			case date.Equal(today):
 				day.State = ChecklistDayToday
-			case day.Total > 0 && day.Done == day.Total:
+			case day.Total == 0:
+				day.State = ChecklistDayNone
+			case day.Done == day.Total:
 				day.State = ChecklistDayDone
 			case day.Done == 0:
 				day.State = ChecklistDayUntouched
@@ -269,36 +342,61 @@ func BuildStaffReview(in StaffReviewInput) StaffReview {
 		rv.Days[d] = day
 	}
 
-	// Tasks assigned to someone, due this week or finished this week.
+	// Tasks due this week or finished this week. This week's review also
+	// carries open work from outside the week that would otherwise be out of
+	// sight: what is still late, and what is left with someone who has gone.
 	lastDate := firstDate.AddDate(0, 0, 6)
+	thisWeek := !today.Before(firstDate) && !today.After(lastDate)
 	for _, t := range in.Tasks {
-		if t.StaffID == 0 || t.Status == domain.TaskCancelled {
+		if t.Status == domain.TaskCancelled {
 			continue
 		}
 		dueThisWeek := t.DueDate != nil && !t.DueDate.Before(firstDate) && !t.DueDate.After(lastDate)
 		doneThisWeek := t.Status == domain.TaskDone && t.CompletedAt != nil &&
 			!t.CompletedAt.Before(in.Start) && t.CompletedAt.Before(end)
 		waiting := t.Waiting()
-		if !dueThisWeek && !doneThisWeek && !waiting {
+		late := t.Overdue(today) && (dueThisWeek || thisWeek)
+		p, known := pay[t.StaffID]
+		left := known && !p.Active && t.Open() && thisWeek
+		if !dueThisWeek && !doneThisWeek && !waiting && !late && !left {
 			continue
 		}
-		r := row(t.StaffID, t.StaffName)
 		link := fmt.Sprintf("/tasks/%d/edit", t.ID)
-		switch {
-		case dueThisWeek:
-			r.TasksDue++
-			if t.Status == domain.TaskDone {
-				r.TasksDone++
-			} else if t.DueDate.Before(today) && !waiting {
-				r.TasksLate++
-				addExc(ReviewException{
-					Kind: ExceptionTaskLate, StaffID: t.StaffID, Who: r.Name,
-					What: "“" + t.Title + "” was due " + t.DueDate.Format("Mon Jan 2") + " and isn't done.",
-					When: config.BusinessDayStart(*t.DueDate, loc), Link: link,
-				})
+		who := t.StaffName
+		if t.StaffID != 0 {
+			r := row(t.StaffID, t.StaffName)
+			who = r.Name
+			switch {
+			case dueThisWeek:
+				r.TasksDue++
+				if t.Status == domain.TaskDone {
+					r.TasksDone++
+				} else if late {
+					r.TasksLate++
+				}
+			case doneThisWeek:
+				r.DoneOther++
 			}
-		case doneThisWeek:
-			r.DoneOther++
+		}
+		if late || left {
+			e := ReviewException{Kind: ExceptionTaskLate, StaffID: t.StaffID, Who: who, When: in.Now, Link: link}
+			if late {
+				due := "Mon Jan 2"
+				if t.DueDate.Year() != today.Year() {
+					due = "Mon Jan 2, 2006"
+				}
+				e.What = "“" + t.Title + "” was due " + t.DueDate.Format(due) + " and isn't done."
+				e.When = config.BusinessDayStart(*t.DueDate, loc)
+			} else {
+				e.Kind, e.What = ExceptionTaskLeft, "“"+t.Title+"” still needs doing."
+			}
+			switch {
+			case t.StaffID == 0:
+				e.What += " Nobody has it. Give it to someone."
+			case left:
+				e.What += " They are no longer active, so give it to someone else."
+			}
+			addExc(e)
 		}
 		if waiting {
 			at := in.Now
@@ -306,9 +404,11 @@ func BuildStaffReview(in StaffReviewInput) StaffReview {
 				at = *t.SubmittedAt
 			}
 			addExc(ReviewException{
-				Kind: ExceptionTaskWaiting, StaffID: t.StaffID, Who: r.Name,
+				Kind: ExceptionTaskWaiting, StaffID: t.StaffID, Who: who,
 				What: "“" + t.Title + "” is marked done and waiting for you to check it.",
-				When: at, Link: link,
+				// Work waiting for a check can't be edited; this list has the
+				// Approve and Send back buttons.
+				When: at, Link: fmt.Sprintf("/tasks?focus=check#task-%d", t.ID),
 			})
 		}
 	}
@@ -334,7 +434,33 @@ func BuildStaffReview(in StaffReviewInput) StaffReview {
 		}
 		return strings.ToLower(a.Name) < strings.ToLower(b.Name)
 	})
-	sort.SliceStable(rv.Exceptions, func(i, j int) bool { return rv.Exceptions[i].When.Before(rv.Exceptions[j].When) })
+	// Whoever is missing from work right now comes first, and work left undone
+	// comes last: it can go back years and would bury them.
+	place := func(e ReviewException) int {
+		switch e.Kind {
+		case ExceptionNotInYet:
+			return 0
+		case ExceptionTaskLate, ExceptionTaskLeft:
+			return 2
+		}
+		return 1
+	}
+	sort.SliceStable(rv.Exceptions, func(i, j int) bool {
+		a, b := rv.Exceptions[i], rv.Exceptions[j]
+		if pa, pb := place(a), place(b); pa != pb {
+			return pa < pb
+		}
+		return a.When.Before(b.When)
+	})
+	first := sort.Search(len(rv.Exceptions), func(i int) bool { return place(rv.Exceptions[i]) == 2 })
+	if more := len(rv.Exceptions) - first - maxReviewTasks; more > 0 {
+		what := fmt.Sprintf("%d more tasks are late or need someone new.", more)
+		if more == 1 {
+			what = "1 more task is late or needs someone new."
+		}
+		rv.Exceptions = append(rv.Exceptions[:first+maxReviewTasks:first+maxReviewTasks],
+			ReviewException{Kind: ExceptionMoreTasks, What: what, When: in.Now, Link: "/tasks"})
+	}
 	return rv
 }
 

@@ -1223,6 +1223,10 @@ func buildRoutesWithMailer(renderer *render.Renderer, pool *pgxpool.Pool, mailer
 	mux.Handle("/executive", protect(execHandler))
 	// Every product sold in a date range, with its profit (#1653).
 	mux.Handle("GET /executive/products", protect(http.HandlerFunc(execHandler.Products)))
+	// Another register's sales report, read and never saved (#1677).
+	registerReport := protect(handlers.NewRegisterReportHandler(renderer, productService, ledgerService, config.Location()))
+	mux.Handle("/register-report", registerReport)
+	mux.Handle("/register-report/", registerReport)
 	if accountantExport {
 		mux.Handle("GET /executive/export.csv", protect(handlers.NewAccountantExportHandler(pool)))
 	}

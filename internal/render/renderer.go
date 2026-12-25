@@ -114,6 +114,8 @@ type RenderData struct {
 	BulkEdit BulkEditView
 	// ImportProducts is the spreadsheet product import (/products/import).
 	ImportProducts ImportProductsView
+	// RegisterReport reads another register's report (/register-report).
+	RegisterReport RegisterReportView
 	// ImportFile is one uploaded product file (/products/import/{id}).
 	ImportFile ImportFileView
 	// Margin is the free profit margin calculator.
