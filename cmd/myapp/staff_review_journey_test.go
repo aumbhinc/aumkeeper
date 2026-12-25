@@ -5,6 +5,7 @@ import (
 	"crypto/sha256"
 	"encoding/base64"
 	"net/http"
+	"net/http/httptest"
 	"net/url"
 	"os"
 	"regexp"
@@ -15,8 +16,10 @@ import (
 	"aumkeeper/api/handlers"
 	"aumkeeper/db"
 	"aumkeeper/internal/config"
+	"aumkeeper/internal/domain"
 	"aumkeeper/internal/render"
 	"aumkeeper/internal/repository"
+	"aumkeeper/internal/services"
 
 	"github.com/jackc/pgx/v5/pgxpool"
 )
@@ -102,5 +105,60 @@ func TestDashboardLeadsToWhoIsLate(t *testing.T) {
 	page := owner.page("/staff/review?week=" + week)
 	if !strings.Contains(page, "hasn&#39;t clocked in yet") || !strings.Contains(page, `href="/timeclock?staff=1"`) {
 		t.Error("the review doesn't say Ana is an hour late")
+	}
+}
+
+// At 12:30 AM on Monday the people at work are on Sunday's shifts, so the
+// review that opens from the dashboard must still say who isn't there.
+func TestStaffReviewSundayNightShift(t *testing.T) {
+	owner, pool, ws := reviewOwner(t, "e2e_review_sunday_night")
+	for _, name := range []string{"Ana", "Ben", "Cy"} {
+		owner.expect(http.MethodPost, "/addstaff", url.Values{"firstName": {name}}, "/staffs", "msg", "added")
+	}
+	loc := config.Location()
+	sunday := time.Date(2026, 12, 13, 22, 0, 0, 0, loc)
+	exec := func(sql string, args ...any) {
+		t.Helper()
+		if _, err := pool.Exec(context.Background(), sql, args...); err != nil {
+			t.Fatal(err)
+		}
+	}
+	// Ana never came, Ben is at work, and Cy's shift was never published.
+	exec(`INSERT INTO shifts (workspace_id, staff_id, starts_at, ends_at, published_at)
+		SELECT workspace_id, id, $1::timestamptz, $1::timestamptz + interval '8 hours', CASE WHEN first_name <> 'Cy' THEN NOW() END FROM staff`, sunday)
+	exec(`INSERT INTO time_entries (staff_id, clock_in) SELECT id, $1 FROM staff WHERE first_name = 'Ben'`, sunday)
+
+	repos := repository.New(pool)
+	h := handlers.NewStaffReviewHandler(render.NewRenderer(loadTemplates(t), false),
+		services.NewScheduleService(repository.NewShiftRepository(repos), repository.NewPayrollRepository(repos)),
+		services.NewTimeClockService(repository.NewStaffRepository(repos), repository.NewTimeEntryRepository(repos)), nil, nil, loc)
+	page := func(now time.Time, week string) string {
+		t.Helper()
+		h.Now = func() time.Time { return now }
+		r := httptest.NewRequest(http.MethodGet, "/staff/review"+week, nil)
+		r = r.WithContext(handlers.WithAccount(r.Context(), domain.Account{Workspace: &domain.Workspace{ID: ws}, Role: domain.RoleOwner}))
+		w := httptest.NewRecorder()
+		h.ServeHTTP(w, r)
+		if w.Code != http.StatusOK {
+			t.Fatalf("review answers %d", w.Code)
+		}
+		return w.Body.String()
+	}
+
+	got := page(sunday.Add(150*time.Minute), "")
+	if !strings.Contains(got, "<strong>Ana:</strong> Scheduled Sun Dec 13, 10:00 PM – 6:00 AM and hasn&#39;t clocked in yet") ||
+		!strings.Contains(got, "<strong>Cy:</strong>") || !strings.Contains(got, `href="/schedule?week=2026-12-07"`) ||
+		strings.Contains(got, "<strong>Ben:</strong>") {
+		t.Errorf("12:30 AM on Monday, want Ana missing and Cy's shift not published")
+	}
+	if !strings.Contains(got, "No schedule") {
+		t.Error("Sunday's shift was counted in the new week's hours")
+	}
+	// Once the shift is over it belongs to last week's review alone.
+	if got := page(sunday.Add(9*time.Hour), ""); strings.Contains(got, "<strong>Ana:</strong>") {
+		t.Error("7 AM on Monday still lists Sunday night")
+	}
+	if got := page(sunday.Add(9*time.Hour), "?week=2026-12-07"); !strings.Contains(got, "but never clocked in") {
+		t.Error("last week's review forgot Sunday night")
 	}
 }

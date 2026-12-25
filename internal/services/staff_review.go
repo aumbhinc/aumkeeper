@@ -50,7 +50,11 @@ type StaffReviewInput struct {
 	Staff []StaffPay
 	// Shifts are the week's scheduled shifts, drafts included.
 	Shifts []domain.Shift
-	// Entries are the time-clock shifts overlapping the week.
+	// Overnight are the shifts that began before Start and are still running
+	// at Now, drafts included. They belong to the week before, so they count
+	// only toward who is missing right now.
+	Overnight []domain.Shift
+	// Entries are the time-clock shifts overlapping the week and Overnight.
 	Entries []domain.TimeEntry
 	// Checklists holds each day's checklists with that day's ticks. Days
 	// after today are not read and stay nil.
@@ -186,7 +190,6 @@ func BuildStaffReview(in StaffReviewInput) StaffReview {
 	// Punches: hours inside the week, approved once reviewed.
 	issues := ShiftIssues(in.Entries, in.Now)
 	for _, e := range in.Entries {
-		r := row(e.StaffID, e.StaffName)
 		stop := in.Now
 		if e.ClockOut != nil {
 			stop = *e.ClockOut
@@ -195,6 +198,7 @@ func BuildStaffReview(in StaffReviewInput) StaffReview {
 		if !to.After(from) {
 			continue
 		}
+		r := row(e.StaffID, e.StaffName)
 		r.HasPunches = true
 		r.Worked += to.Sub(from)
 		if e.Reviewed && !e.Open() {
@@ -217,7 +221,7 @@ func BuildStaffReview(in StaffReviewInput) StaffReview {
 	// no-show; either way the manager should ask, and while the shift is
 	// running they can still do something about it. So can they about
 	// today's shift its person was never shown, or one whose person left.
-	for _, sh := range in.Shifts {
+	for _, sh := range append(in.Overnight[:len(in.Overnight):len(in.Overnight)], in.Shifts...) {
 		running := sh.End.After(in.Now)
 		hours := when(sh.Start) + " – " + sh.End.In(loc).Format("3:04 PM")
 		if p, known := pay[sh.StaffID]; known && !p.Active && running {
@@ -233,7 +237,7 @@ func BuildStaffReview(in StaffReviewInput) StaffReview {
 				addExc(ReviewException{
 					Kind: ExceptionShiftHidden, StaffID: sh.StaffID, Who: sh.StaffName, When: sh.Start,
 					What: "Scheduled " + hours + ", but the shift isn't published, so they can't see it.",
-					Link: "/schedule?week=" + week,
+					Link: "/schedule?week=" + WeekStart(sh.Start, loc).Format(time.DateOnly),
 				})
 			}
 			continue
@@ -260,7 +264,7 @@ func BuildStaffReview(in StaffReviewInput) StaffReview {
 		}
 		if !worked && running {
 			addExc(ReviewException{
-				Kind: ExceptionNotInYet, StaffID: sh.StaffID, Who: rows[sh.StaffID].Name, When: sh.Start,
+				Kind: ExceptionNotInYet, StaffID: sh.StaffID, Who: row(sh.StaffID, sh.StaffName).Name, When: sh.Start,
 				What: "Scheduled " + hours + " and hasn't clocked in yet.",
 				Link: fmt.Sprintf("/timeclock?staff=%d", sh.StaffID),
 			})

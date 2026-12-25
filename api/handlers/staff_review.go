@@ -73,7 +73,7 @@ func (h *StaffReviewHandler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	}
 
 	in := services.StaffReviewInput{Start: start, Loc: loc, Now: now}
-	if err := h.load(r, ws, start, end, loc, &in); err != nil {
+	if err := h.load(r, ws, start, end, now, loc, &in); err != nil {
 		log.Println("❌ Staff review error:", err)
 		v.Unavailable = true
 	}
@@ -118,7 +118,7 @@ func (h *StaffReviewHandler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 
 // load reads the team, the schedule and the punches; without them there is
 // no review.
-func (h *StaffReviewHandler) load(r *http.Request, ws int, start, end time.Time, loc *time.Location, in *services.StaffReviewInput) error {
+func (h *StaffReviewHandler) load(r *http.Request, ws int, start, end, now time.Time, loc *time.Location, in *services.StaffReviewInput) error {
 	if h.Schedule == nil || h.Clock == nil {
 		return errNoReviewData
 	}
@@ -134,7 +134,25 @@ func (h *StaffReviewHandler) load(r *http.Request, ws int, start, end time.Time,
 	for _, d := range wk.Days {
 		in.Shifts = append(in.Shifts, d.Shifts...)
 	}
-	in.Entries, err = h.Clock.Shifts(r.Context(), ws, start, end)
+	// Just after midnight on Monday the people at work are on Sunday's shifts.
+	from := start
+	if !now.Before(start) && now.Before(end) {
+		last, err := h.Schedule.Week(r.Context(), ws, services.WeekStart(start.Add(-time.Hour), loc), loc, team, false)
+		if err != nil {
+			return err
+		}
+		for _, d := range last.Days {
+			for _, sh := range d.Shifts {
+				if sh.End.After(now) {
+					in.Overnight = append(in.Overnight, sh)
+					if sh.Start.Before(from) {
+						from = sh.Start
+					}
+				}
+			}
+		}
+	}
+	in.Entries, err = h.Clock.Shifts(r.Context(), ws, from, end)
 	return err
 }
 
