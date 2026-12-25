@@ -14,6 +14,11 @@ kill_timeout = "30s"
 
 [env]
   BASE_URL = "https://aumkeeper.com"
+  # Go's soft memory limit (#1425): about 80% of the machine's memory
+  # ([[vm]] below, 1gb = 1024 MiB), so the collector works harder before the
+  # machine runs out. The rest is for what Go does not count, such as the
+  # tesseract process. Change both together: db/fly_memory_test.go checks.
+  GOMEMLIMIT = "800MiB"
 
 [http_service]
   internal_port = 8080
