@@ -281,21 +281,27 @@ closed  POST /rounds/report
 closed  /tasks/import
 closed  GET /tasks/import/template
 closed  POST /tasks/import/commit
+closed  POST /tasks/import/undo
 closed  /customers/import
 closed  GET /customers/import/template
 closed  POST /customers/import/commit
+closed  POST /customers/import/undo
 closed  /orders/import
 closed  GET /orders/import/template
 closed  POST /orders/import/commit
+closed  POST /orders/import/undo
 closed  /schedule/import
 closed  GET /schedule/import/template
 closed  POST /schedule/import/commit
+closed  POST /schedule/import/undo
 closed  /purchasing/import
 closed  GET /purchasing/import/template
 closed  POST /purchasing/import/commit
+closed  POST /purchasing/import/undo
 closed  /ledger/import
 closed  GET /ledger/import/template
 closed  POST /ledger/import/commit
+closed  POST /ledger/import/undo
 closed  GET /bulk-edit/{kind}
 closed  POST /bulk-edit/{kind}/check
 closed  GET /bulk-edit/{kind}/{id}
