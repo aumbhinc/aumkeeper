@@ -127,6 +127,20 @@ func TestRepeatDayInBrowser(t *testing.T) {
 		t.Fatalf("after the repeat: %d drafts, %v hours, notice %q", n, h, notice)
 	}
 
+	// Back, after the repeat: the sheet must not come back as it was left,
+	// with its button switched off and the days still called empty.
+	var back string
+	if err := chromedp.Run(bctx,
+		chromedp.NavigateBack(),
+		chromedp.Poll(`(() => { const go = document.querySelector("#rp-go"), day = document.querySelector('#repeat-form input[name="to"]');
+			return go && !go.disabled && day && day.disabled ? go.textContent : false })()`, &back, chromedp.WithPollingTimeout(20*time.Second)),
+	); err != nil {
+		t.Fatalf("after Back the sheet should be loaded afresh: %v", err)
+	}
+	if back != "Repeat" {
+		t.Fatalf("after Back the button reads %q, want Repeat with no day chosen", back)
+	}
+
 	var batch, anaMonday string
 	if err := pool.QueryRow(ctx, `SELECT max(copy_batch)::text, (SELECT min(id)::text FROM shifts WHERE workspace_id = $1 AND position = 'Cashier')
 		FROM shifts WHERE workspace_id = $1`, ws).Scan(&batch, &anaMonday); err != nil {

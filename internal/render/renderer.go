@@ -2704,6 +2704,11 @@ type ScheduleRepeatDay struct {
 	Adds       int    // copies that would be added
 	Hours      string // their hours, as a plain number for the running total
 	Note       string // "Empty now", "2 shifts already; 1 left out"
+	// Prev is the day before, when it is in the list too. With that day
+	// also chosen this one gets AfterAdds copies and AfterHours hours.
+	Prev       string
+	AfterAdds  int
+	AfterHours string
 }
 
 // ScheduleDayHead is a day column heading.

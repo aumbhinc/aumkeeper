@@ -47,10 +47,16 @@ type RepeatResult struct {
 // RepeatDay is one day the shifts could be repeated on.
 type RepeatDay struct {
 	Date    time.Time
-	Adds    int     // copies that fit
+	Adds    int     // copies that fit when this day is chosen
 	Hours   float64 // their hours
-	Skips   int     // copies left out
+	Busy    int     // left out: the person already works then
+	Gone    int     // left out: the person is no longer on the team
 	Already int     // shifts on the day now
+	// AfterAdds and AfterHours are what the day gets when the day before
+	// it is chosen too. They are lower only when one of that day's copies
+	// runs past midnight into one of this day's.
+	AfterAdds  int
+	AfterHours float64
 }
 
 // RepeatPlan is what the repeat form shows before anything is added.
@@ -61,7 +67,19 @@ type RepeatPlan struct {
 	Days   []RepeatDay // the other days of the week on screen
 }
 
-// repeatSource finds the day and the shifts to repeat.
+// calendarDay is a date with no clock or zone attached (midnight UTC), so
+// counting days between two of them never meets a clock change, and a zone
+// whose clocks skip midnight loses no day.
+func calendarDay(y int, m time.Month, d int) time.Time {
+	return time.Date(y, m, d, 0, 0, 0, 0, time.UTC)
+}
+
+func parseCalendarDay(v string) (time.Time, bool) {
+	d, err := time.Parse(time.DateOnly, strings.TrimSpace(v))
+	return d, err == nil && d.Year() >= 2000 && d.Year() <= 2100
+}
+
+// repeatSource finds the day (a calendarDay) and the shifts to repeat.
 func (s *ScheduleService) repeatSource(ctx context.Context, workspaceID int, day string, shiftID int, loc *time.Location) (time.Time, []domain.Shift, error) {
 	if shiftID > 0 {
 		sh, err := s.Get(ctx, workspaceID, shiftID)
@@ -69,13 +87,14 @@ func (s *ScheduleService) repeatSource(ctx context.Context, workspaceID int, day
 			return time.Time{}, nil, err
 		}
 		l := sh.Start.In(loc)
-		return time.Date(l.Year(), l.Month(), l.Day(), 0, 0, 0, 0, loc), []domain.Shift{sh}, nil
+		return calendarDay(l.Year(), l.Month(), l.Day()), []domain.Shift{sh}, nil
 	}
-	from, err := time.ParseInLocation(time.DateOnly, strings.TrimSpace(day), loc)
-	if err != nil || from.Year() < 2000 || from.Year() > 2100 {
+	from, ok := parseCalendarDay(day)
+	if !ok {
 		return time.Time{}, nil, ErrNothingToRepeat
 	}
-	shifts, err := s.repo.List(ctx, workspaceID, 0, from, from.AddDate(0, 0, 1), false)
+	shifts, err := s.repo.List(ctx, workspaceID, 0, time.Date(from.Year(), from.Month(), from.Day(), 0, 0, 0, 0, loc),
+		time.Date(from.Year(), from.Month(), from.Day()+1, 0, 0, 0, 0, loc), false)
 	if err != nil {
 		return time.Time{}, nil, err
 	}
@@ -85,18 +104,18 @@ func (s *ScheduleService) repeatSource(ctx context.Context, workspaceID int, day
 	return from, shifts, nil
 }
 
-// repeatTargets reads the chosen days: valid dates other than the source
-// day, each once, in order. ok is false when something isn't a date.
-func repeatTargets(to []string, from time.Time, loc *time.Location) (days []time.Time, ok bool) {
+// repeatTargets reads the chosen days as calendarDays: valid dates other
+// than the source day, each once, in order. ok is false when something
+// isn't a date.
+func repeatTargets(to []string, from time.Time) (days []time.Time, ok bool) {
 	seen := map[string]bool{from.Format(time.DateOnly): true}
 	ok = true
 	for _, v := range to {
-		v = strings.TrimSpace(v)
-		if v == "" {
+		if strings.TrimSpace(v) == "" {
 			continue // an empty "another date" box
 		}
-		d, err := time.ParseInLocation(time.DateOnly, v, loc)
-		if err != nil || d.Year() < 2000 || d.Year() > 2100 {
+		d, valid := parseCalendarDay(v)
+		if !valid {
 			ok = false
 			continue
 		}
@@ -130,7 +149,7 @@ func (s *ScheduleService) Repeat(ctx context.Context, in RepeatInput, loc *time.
 	if err != nil {
 		return RepeatResult{}, err
 	}
-	targets, ok := repeatTargets(in.To, from, loc)
+	targets, ok := repeatTargets(in.To, from)
 	switch {
 	case !ok:
 		return RepeatResult{}, ErrRepeatBadDate
@@ -139,6 +158,8 @@ func (s *ScheduleService) Repeat(ctx context.Context, in RepeatInput, loc *time.
 	case len(targets) > maxRepeatDays:
 		return RepeatResult{}, ErrRepeatTooManyDays
 	}
+	// Day by day, earliest first: the order CopyDrafts adds them in, so a
+	// copy that would run into an earlier one of the same step is left out.
 	var copies []domain.Shift
 	total := 0
 	for _, day := range targets {
@@ -187,9 +208,19 @@ func (s *ScheduleService) PlanRepeat(ctx context.Context, workspaceID int, day s
 	if err != nil {
 		return plan, err
 	}
+	clash := func(cp domain.Shift, with []domain.Shift) bool {
+		for _, o := range with {
+			if o.StaffID == cp.StaffID && o.Overlaps(cp) {
+				return true
+			}
+		}
+		return false
+	}
+	var dayBefore []domain.Shift // the copies the day before would get
 	for i := 0; i < 7; i++ {
 		d := weekStart.AddDate(0, 0, i)
 		if d.Format(time.DateOnly) == from.Format(time.DateOnly) {
+			dayBefore = nil // the source day's shifts are on the schedule already
 			continue
 		}
 		rd := RepeatDay{Date: d}
@@ -199,21 +230,31 @@ func (s *ScheduleService) PlanRepeat(ctx context.Context, workspaceID int, day s
 				rd.Already++
 			}
 		}
+		var alone, after []domain.Shift
 		for _, sh := range source {
 			cp, ok := repeatCopy(sh, from, d, loc)
-			fits := ok && active[sh.StaffID]
-			for _, e := range existing {
-				if fits && e.StaffID == cp.StaffID && e.Overlaps(cp) {
-					fits = false
-				}
+			if !active[sh.StaffID] {
+				rd.Gone++
+				continue
 			}
-			if fits {
+			if !ok || clash(cp, existing) {
+				rd.Busy++
+				continue
+			}
+			if clash(cp, alone) {
+				rd.Busy++
+			} else {
+				alone = append(alone, cp)
 				rd.Adds++
 				rd.Hours += cp.Hours()
-			} else {
-				rd.Skips++
+			}
+			if !clash(cp, dayBefore) && !clash(cp, after) {
+				after = append(after, cp)
+				rd.AfterAdds++
+				rd.AfterHours += cp.Hours()
 			}
 		}
+		dayBefore = alone
 		plan.Days = append(plan.Days, rd)
 	}
 	return plan, nil

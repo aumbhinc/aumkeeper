@@ -154,7 +154,9 @@ func coverageWarnings(shifts []domain.Shift, staff []StaffPay, start time.Time, 
 		if hourly[id] {
 			msg += " Overtime pay may apply."
 		}
-		out = append(out, ScheduleWarning{Key: WarnOvertime + ":" + itoa(id), Kind: WarnOvertime, Message: msg})
+		// The hours are part of the key: accepting 41 hours is not accepting
+		// 61, if more shifts arrive before the owner presses Publish.
+		out = append(out, ScheduleWarning{Key: WarnOvertime + ":" + itoa(id) + ":" + itoa(int(total.Minutes())), Kind: WarnOvertime, Message: msg})
 	}
 
 	// Days with nobody on, once the week has any shifts at all.

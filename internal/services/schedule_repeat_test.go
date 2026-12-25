@@ -15,7 +15,7 @@ func TestRepeatCopyKeepsLocalTimes(t *testing.T) {
 	if err != nil {
 		t.Skip("no tzdata:", err)
 	}
-	day := func(m time.Month, d int) time.Time { return time.Date(2030, m, d, 0, 0, 0, 0, chicago) }
+	day := func(m time.Month, d int) time.Time { return calendarDay(2030, m, d) }
 	at := func(m time.Month, d, h, min int) time.Time { return time.Date(2030, m, d, h, min, 0, 0, chicago) }
 
 	// Clocks go forward on Sunday March 10, 2030, and back on November 3.
@@ -45,9 +45,8 @@ func TestRepeatCopyKeepsLocalTimes(t *testing.T) {
 }
 
 func TestRepeatTargets(t *testing.T) {
-	loc := time.UTC
-	from := time.Date(2030, 1, 7, 0, 0, 0, 0, loc)
-	days, ok := repeatTargets([]string{"2030-01-09", " 2030-01-08 ", "", "2030-01-07", "2030-01-09", "2030-02-01"}, from, loc)
+	from := calendarDay(2030, 1, 7)
+	days, ok := repeatTargets([]string{"2030-01-09", " 2030-01-08 ", "", "2030-01-07", "2030-01-09", "2030-02-01"}, from)
 	var got []string
 	for _, d := range days {
 		got = append(got, d.Format(time.DateOnly))
@@ -55,11 +54,30 @@ func TestRepeatTargets(t *testing.T) {
 	if want := "2030-01-08,2030-01-09,2030-02-01"; !ok || strings.Join(got, ",") != want {
 		t.Errorf("targets %v (ok %v), want %s: in order, each once, without the day itself or empty boxes", got, ok, want)
 	}
-	if _, ok := repeatTargets([]string{"2030-01-08", "next friday"}, from, loc); ok {
+	if _, ok := repeatTargets([]string{"2030-01-08", "next friday"}, from); ok {
 		t.Error("something that isn't a date should be reported, not ignored")
 	}
-	if _, ok := repeatTargets([]string{"1800-01-01"}, from, loc); ok {
+	if _, ok := repeatTargets([]string{"1800-01-01"}, from); ok {
 		t.Error("a date centuries away is a mistake")
+	}
+}
+
+// Where clocks skip midnight (Chile, September 8, 2030, goes from 23:59
+// straight to 01:00) the day still exists and can be repeated onto.
+func TestRepeatOntoADayWithoutMidnight(t *testing.T) {
+	santiago, err := time.LoadLocation("America/Santiago")
+	if err != nil {
+		t.Skip("no tzdata:", err)
+	}
+	from := calendarDay(2030, 9, 2)
+	days, ok := repeatTargets([]string{"2030-09-08"}, from)
+	if !ok || len(days) != 1 || days[0].Format(time.DateOnly) != "2030-09-08" {
+		t.Fatalf("targets %v (ok %v), want September 8", days, ok)
+	}
+	sh := domain.Shift{StaffID: 1, Start: time.Date(2030, 9, 2, 9, 0, 0, 0, santiago), End: time.Date(2030, 9, 2, 17, 0, 0, 0, santiago)}
+	cp, ok := repeatCopy(sh, from, days[0], santiago)
+	if want := time.Date(2030, 9, 8, 9, 0, 0, 0, santiago); !ok || !cp.Start.Equal(want) || cp.Hours() != 8 {
+		t.Errorf("copy onto the day without midnight: %v, %v hours, ok %v; want %v", cp.Start, cp.Hours(), ok, want)
 	}
 }
 
@@ -97,10 +115,10 @@ func TestCoverageWarnsAboutOvertime(t *testing.T) {
 	if len(over) != 2 {
 		t.Fatalf("overtime warnings %+v, want Ana and Cy only", over)
 	}
-	if w := over[0]; w.Key != "overtime:1" || w.Blocking || w.Message != "Ana is scheduled 57.75 hours this week, 17.75 over 40. Overtime pay may apply." {
+	if w := over[0]; w.Key != "overtime:1:3465" || w.Blocking || w.Message != "Ana is scheduled 57.75 hours this week, 17.75 over 40. Overtime pay may apply." {
 		t.Errorf("Ana's warning: %+v", w)
 	}
-	if w := over[1]; w.Key != "overtime:3" || w.Blocking || w.Message != "Cy is scheduled 56 hours this week, 16 over 40." {
+	if w := over[1]; w.Key != "overtime:3:3360" || w.Blocking || w.Message != "Cy is scheduled 56 hours this week, 16 over 40." {
 		t.Errorf("Cy is salaried, so no word about overtime pay: %+v", w)
 	}
 }

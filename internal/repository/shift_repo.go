@@ -33,11 +33,13 @@ type ShiftRepository interface {
 	// LastPublication returns the latest publication of the week starting
 	// weekStart, or nil if it was never published.
 	LastPublication(ctx context.Context, workspaceID int, weekStart time.Time) (*domain.SchedulePublication, error)
-	// CopyDrafts adds the shifts as drafts in one step and returns the
-	// step's number with the shifts it added. A shift is left out when its
-	// person is no longer active or already has a shift at any of the same
-	// time, so nothing existing is replaced and a copy sent twice is there
-	// once. Two copies running together wait for each other.
+	// CopyDrafts adds the shifts as drafts in one step, in the order given,
+	// and returns the step's number with the shifts it added. A shift is
+	// left out when its person is no longer active or already has a shift at
+	// any of the same time, including one added earlier in the same step.
+	// So nothing existing is replaced, nobody is booked twice, and a copy
+	// sent twice is there once. Two copies running together wait for each
+	// other.
 	CopyDrafts(ctx context.Context, workspaceID int, shifts []domain.Shift, userID int) (batch int, added []domain.Shift, err error)
 	// CopyBatch returns the shifts still carrying a copy step's number.
 	CopyBatch(ctx context.Context, workspaceID, batch int) ([]domain.Shift, error)
@@ -196,11 +198,6 @@ func (r *shiftRepository) CopyDrafts(ctx context.Context, workspaceID int, shift
 	if len(shifts) == 0 {
 		return 0, nil, nil
 	}
-	staff, starts, ends := make([]int64, len(shifts)), make([]time.Time, len(shifts)), make([]time.Time, len(shifts))
-	positions, notes := make([]string, len(shifts)), make([]string, len(shifts))
-	for i, s := range shifts {
-		staff[i], starts[i], ends[i], positions[i], notes[i] = int64(s.StaffID), s.Start, s.End, s.Position, s.Notes
-	}
 	tx, err := r.repos.beginAudited(ctx)
 	if err != nil {
 		return 0, nil, fmt.Errorf("begin: %w", err)
@@ -215,32 +212,35 @@ func (r *shiftRepository) CopyDrafts(ctx context.Context, workspaceID int, shift
 	if err := tx.QueryRow(ctx, `SELECT nextval('shift_copy_batches')`).Scan(&batch); err != nil {
 		return 0, nil, fmt.Errorf("shift copy number: %w", err)
 	}
-	rows, err := tx.Query(ctx, `
-		INSERT INTO shifts (workspace_id, staff_id, starts_at, ends_at, position, notes, created_by, copy_batch)
-		SELECT $1::bigint, st.id, c.starts_at, c.ends_at, c.position, c.notes, $7, $8
-		FROM unnest($2::bigint[], $3::timestamptz[], $4::timestamptz[], $5::text[], $6::text[])
-		     WITH ORDINALITY AS c(staff_id, starts_at, ends_at, position, notes, n)
-		JOIN staff st ON st.workspace_id = $1::bigint AND st.id = c.staff_id
-		 AND COALESCE(NULLIF(st.status, ''), 'active') = 'active'
-		WHERE NOT EXISTS (
-			SELECT 1 FROM shifts o WHERE o.workspace_id = $1::bigint AND o.staff_id = st.id
-			  AND o.starts_at < c.ends_at AND o.ends_at > c.starts_at)
-		ORDER BY c.n
-		RETURNING id, staff_id, starts_at, ends_at`,
-		workspaceID, staff, starts, ends, positions, notes, nullIfZero(userID), batch)
-	if err != nil {
-		return 0, nil, fmt.Errorf("copy shifts: %w", err)
+	// One statement per shift, sent together: each sees the copies before
+	// it, so two copies in one step can't book a person twice either.
+	queue := &pgx.Batch{}
+	for _, s := range shifts {
+		queue.Queue(`
+			INSERT INTO shifts (workspace_id, staff_id, starts_at, ends_at, position, notes, created_by, copy_batch)
+			SELECT $1::bigint, st.id, $3::timestamptz, $4::timestamptz, $5, $6, $7, $8 FROM staff st
+			WHERE st.workspace_id = $1::bigint AND st.id = $2 AND COALESCE(NULLIF(st.status, ''), 'active') = 'active'
+			  AND NOT EXISTS (
+				SELECT 1 FROM shifts o WHERE o.workspace_id = $1::bigint AND o.staff_id = st.id
+				  AND o.starts_at < $4::timestamptz AND o.ends_at > $3::timestamptz)
+			RETURNING id, staff_id, starts_at, ends_at`,
+			workspaceID, s.StaffID, s.Start, s.End, s.Position, s.Notes, nullIfZero(userID), batch)
 	}
+	results := tx.SendBatch(ctx, queue)
 	var added []domain.Shift
-	for rows.Next() {
+	for range shifts {
 		s := domain.Shift{WorkspaceID: workspaceID}
-		if err := rows.Scan(&s.ID, &s.StaffID, &s.Start, &s.End); err != nil {
-			rows.Close()
-			return 0, nil, fmt.Errorf("scan copied shift: %w", err)
+		err := results.QueryRow().Scan(&s.ID, &s.StaffID, &s.Start, &s.End)
+		if errors.Is(err, pgx.ErrNoRows) {
+			continue // left out
+		}
+		if err != nil {
+			results.Close()
+			return 0, nil, fmt.Errorf("copy shift: %w", err)
 		}
 		added = append(added, s)
 	}
-	if err := rows.Err(); err != nil {
+	if err := results.Close(); err != nil {
 		return 0, nil, fmt.Errorf("copy shifts: %w", err)
 	}
 	if err := tx.Commit(ctx); err != nil {

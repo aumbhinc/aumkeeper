@@ -96,7 +96,7 @@ a.sh:active{transform:scale(.99)}
 body:has(.sc-pub){--fab-lift:76px}
 
 /* Shift form: a bottom sheet on phones, a centred dialog on wide screens. */
-dialog.sc-sheet{border:0;padding:0;margin:0;width:100%;max-width:100%;max-height:92vh;position:fixed;inset:auto 0 0 0;border-radius:22px 22px 0 0;background:var(--card);color:var(--text);box-shadow:0 -10px 40px rgba(15,23,42,.25)}
+dialog.sc-sheet{z-index:60;border:0;padding:0;margin:0;width:100%;max-width:100%;max-height:92vh;position:fixed;inset:auto 0 0 0;border-radius:22px 22px 0 0;background:var(--card);color:var(--text);box-shadow:0 -10px 40px rgba(15,23,42,.25)}
 dialog.sc-sheet::backdrop{background:var(--scrim)}
 dialog.sc-sheet[open]{animation:sc-up .22s ease-out}
 @keyframes sc-up{from{transform:translateY(40px);opacity:.4}}
@@ -411,7 +411,7 @@ a.sc-x{display:inline-flex;align-items:center;justify-content:center;text-decora
             <button type="button" data-pick="none">Clear</button>
           </div>
           {{ range .Days }}
-          <label class="rp-day{{ if not .Adds }} off{{ end }}"><input type="checkbox" name="to" value="{{ .Date }}" data-adds="{{ .Adds }}" data-hours="{{ .Hours }}"{{ if .Weekend }} data-weekend{{ end }}{{ if not .Adds }} disabled{{ end }}><span><b>{{ .Long }}</b><small>{{ .Note }}</small></span></label>
+          <label class="rp-day{{ if not .Adds }} off{{ end }}"><input type="checkbox" name="to" value="{{ .Date }}" data-adds="{{ .Adds }}" data-hours="{{ .Hours }}"{{ if .Prev }} data-prev="{{ .Prev }}" data-after-adds="{{ .AfterAdds }}" data-after-hours="{{ .AfterHours }}"{{ end }}{{ if .Weekend }} data-weekend{{ end }}{{ if not .Adds }} disabled{{ end }}><span><b>{{ .Long }}</b><small>{{ .Note }}</small></span></label>
           {{ end }}
         </fieldset>
         <label for="rp-other">Another date (optional)</label>
@@ -460,7 +460,14 @@ a.sc-x{display:inline-flex;align-items:center;justify-content:center;text-decora
     var plural = function (n, word) { return n + " " + word + (n === 1 ? "" : "s"); };
     var tally = function () {
       var days = 0, adds = 0, hours = 0, dates = 0;
-      boxes.forEach(function (b) { if (b.checked) { days++; adds += +b.dataset.adds; hours += +b.dataset.hours; } });
+      boxes.forEach(function (b) {
+        if (!b.checked || b.disabled) return;
+        // With the day before chosen too, one of its copies may run past
+        // midnight into one of this day's, which is then left out.
+        var before = b.dataset.prev && rf.querySelector('input[name="to"][value="' + b.dataset.prev + '"]');
+        var chained = before && before.checked;
+        days++; adds += +(chained ? b.dataset.afterAdds : b.dataset.adds); hours += +(chained ? b.dataset.afterHours : b.dataset.hours);
+      });
       rf.querySelectorAll('input[type="date"]').forEach(function (d) { if (d.value) dates++; });
       go.textContent = days + dates ? "Repeat on " + plural(days + dates, "day") : "Repeat";
       if (!days) { sum.textContent = base; return; }
@@ -487,6 +494,12 @@ a.sc-x{display:inline-flex;align-items:center;justify-content:center;text-decora
     });
     // One tap is one repeat: a second tap while it is saving does nothing.
     rf.addEventListener("submit", function () { go.disabled = true; });
+    // Back after a repeat can bring this page back exactly as it was left,
+    // button off and days still "empty". Load it again so it tells the truth.
+    window.addEventListener("pageshow", function (e) { if (e.persisted) location.reload(); });
+    // A browser may tick boxes again from an earlier visit: not the days
+    // that have nothing to add any more.
+    boxes.forEach(function (b) { if (b.disabled) b.checked = false; });
     if (typeof rp.showModal === "function") {
       // The server sends it open, so it works without scripts. Taking the
       // attribute off (not close(), which would announce a close) lets it

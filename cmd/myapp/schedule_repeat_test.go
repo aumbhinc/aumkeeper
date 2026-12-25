@@ -5,6 +5,7 @@ import (
 	"net/http"
 	"net/url"
 	"os"
+	"regexp"
 	"strconv"
 	"strings"
 	"sync"
@@ -125,7 +126,7 @@ func TestScheduleRepeat(t *testing.T) {
 	}
 	form := office.page("/schedule?week=" + week + "&repeat=" + monday)
 	for _, want := range []string{"Repeat Monday, Jan 7", "4 shifts, 33 hours", "Whole week", "Weekdays", "Weekend",
-		`value="2030-01-08" data-adds="4" data-hours="33.00"`, `value="2030-01-13" data-adds="4" data-hours="33.00" data-weekend`, "Empty now", "10pm – 6am"} {
+		`value="2030-01-08" data-adds="4" data-hours="33.00"`, `value="2030-01-13" data-adds="4" data-hours="33.00" data-prev="2030-01-12" data-after-adds="4" data-after-hours="33.00" data-weekend`, "Empty now", "10pm – 6am"} {
 		if !strings.Contains(form, want) {
 			t.Fatalf("the repeat form should show %q", want)
 		}
@@ -161,13 +162,13 @@ func TestScheduleRepeat(t *testing.T) {
 	for _, want := range []string{"Added 24 shifts as drafts on 6 days: 198 hours.", "Your team sees nothing until you publish.",
 		`action="/schedule/repeat/` + strconv.Itoa(batch) + `/undo"`, "<b>28</b> shifts", "<b>231</b> hours", "28 not published",
 		"Ana Lake is scheduled 56 hours this week, 16 over 40. Overtime pay may apply.",
-		"Dee Lake is scheduled 63 hours this week, 23 over 40.", `name="ack" value="overtime:` + strconv.Itoa(cy) + `"`} {
+		"Dee Lake is scheduled 63 hours this week, 23 over 40.", `name="ack" value="overtime:` + strconv.Itoa(cy) + `:3360"`} {
 		if !strings.Contains(page, want) {
 			t.Fatalf("after the repeat the week should show %q", want)
 		}
 	}
-	if strings.Contains(team.page("/schedule?week="+week), "Cashier") {
-		t.Fatal("a repeat must not publish anything")
+	if body := team.page(done.RequestURI()); strings.Contains(body, "Cashier") || strings.Contains(body, "Added 24") || strings.Contains(body, "/undo") {
+		t.Fatal("a repeat must not publish anything, and its notice and Undo are the owner's")
 	}
 
 	// Again, by a second tap or a reload: nothing more.
@@ -201,6 +202,72 @@ func TestScheduleRepeat(t *testing.T) {
 		t.Fatalf("six repeats at once onto three days should leave 12 shifts, got %d", n)
 	}
 	if _, err := pool.Exec(ctx, `DELETE FROM shifts WHERE workspace_id = $1 AND starts_at >= '2030-01-14 06:00+00'`, ws); err != nil {
+		t.Fatal(err)
+	}
+
+	// A list being saved at the same moment holds the same lock: the repeat
+	// waits for it, then leaves out the shift the list added.
+	saving, err := pool.Begin(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := saving.Exec(ctx, `SELECT pg_advisory_xact_lock(hashtextextended('list_import:' || $1::bigint::text, 0))`, ws); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := saving.Exec(ctx, `INSERT INTO shifts (workspace_id, staff_id, starts_at, ends_at)
+		VALUES ($1, $2, '2030-01-14 07:00 America/Chicago', '2030-01-14 09:00 America/Chicago')`, ws, ana); err != nil {
+		t.Fatal(err)
+	}
+	waited := make(chan services.RepeatResult, 1)
+	go func() {
+		res, err := schedule.Repeat(ctx, services.RepeatInput{WorkspaceID: ws, Day: monday, To: nextWeek[:1]}, chicago, owner.User.ID)
+		if err != nil {
+			t.Error(err)
+		}
+		waited <- res
+	}()
+	select {
+	case res := <-waited:
+		saving.Rollback(ctx)
+		t.Fatalf("a repeat should wait while a list is being saved, got %+v", res)
+	case <-time.After(500 * time.Millisecond):
+	}
+	if err := saving.Commit(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if res := <-waited; res.Added != 3 || res.Skipped != 1 {
+		t.Fatalf("after the list, the repeat should add 3 and leave Ana out: %+v", res)
+	}
+	if _, err := pool.Exec(ctx, `DELETE FROM shifts WHERE workspace_id = $1 AND starts_at >= '2030-01-14 06:00+00'`, ws); err != nil {
+		t.Fatal(err)
+	}
+
+	// One step never books a person twice. Eve works midnight to 8am and
+	// again 8pm to 4am. On Tuesday her early copy meets Monday's late shift.
+	// On Wednesday and Thursday it would meet the late copy of the day
+	// before, added in this same step, so it is left out too.
+	eve := staff(ws, "Eve")
+	for _, hours := range [][2]string{{"00:00", "08:00"}, {"20:00", "04:00"}} {
+		office.expect(http.MethodPost, "/schedule/shifts", url.Values{"staff": {strconv.Itoa(eve)}, "date": {"2030-02-04"},
+			"start": {hours[0]}, "end": {hours[1]}}, "/schedule", "msg", "added")
+	}
+	form = office.page("/schedule?week=2030-02-04&repeat=2030-02-04")
+	for _, want := range []string{`value="2030-02-05" data-adds="1" data-hours="8.00"`, "1 left out, already working then",
+		`value="2030-02-06" data-adds="2" data-hours="16.00" data-prev="2030-02-05" data-after-adds="1" data-after-hours="8.00"`} {
+		if !strings.Contains(form, want) {
+			t.Fatalf("the form for Eve's day should show %q", want)
+		}
+	}
+	office.expect(http.MethodPost, "/schedule/repeat", url.Values{"week": {"2030-02-04"}, "day": {"2030-02-04"}, "to": {"2030-02-05", "2030-02-06", "2030-02-07"}}, "/schedule", "", "")
+	var eveShifts, booked int
+	if err := pool.QueryRow(ctx, `SELECT (SELECT count(*) FROM shifts WHERE staff_id = $1),
+		(SELECT count(*) FROM shifts a JOIN shifts b ON b.staff_id = a.staff_id AND b.id > a.id AND a.starts_at < b.ends_at AND b.starts_at < a.ends_at WHERE a.staff_id = $1)`, eve).Scan(&eveShifts, &booked); err != nil {
+		t.Fatal(err)
+	}
+	if eveShifts != 5 || booked != 0 {
+		t.Fatalf("Eve should have her two shifts and three late copies, never two at once: %d shifts, %d booked twice", eveShifts, booked)
+	}
+	if _, err := pool.Exec(ctx, `DELETE FROM shifts WHERE staff_id = $1`, eve); err != nil {
 		t.Fatal(err)
 	}
 
@@ -301,9 +368,19 @@ func TestScheduleRepeat(t *testing.T) {
 	}
 	office.expect(http.MethodPost, "/schedule/repeat", rest, "/schedule", "", "")
 	office.expect(http.MethodPost, "/schedule/publish", url.Values{"week": {week}}, "/schedule", "err", "unacknowledged")
-	ack := url.Values{"week": {week}}
+	// A tick is for the hours the owner saw. One from before more shifts
+	// arrived is not accepted for the new total.
+	stale := url.Values{"week": {week}}
 	for _, id := range []int{ana, ben, cy, dee} {
-		ack.Add("ack", "overtime:"+strconv.Itoa(id))
+		stale.Add("ack", "overtime:"+strconv.Itoa(id)+":2460") // 41 hours
+	}
+	office.expect(http.MethodPost, "/schedule/publish", stale, "/schedule", "err", "unacknowledged")
+	ack := url.Values{"week": {week}}
+	for _, m := range regexp.MustCompile(`name="ack" value="(overtime:\d+:\d+)"`).FindAllStringSubmatch(office.page("/schedule?week="+week), -1) {
+		ack.Add("ack", m[1])
+	}
+	if len(ack["ack"]) != 4 {
+		t.Fatalf("the page should ask about four people's overtime, got %v", ack["ack"])
 	}
 	office.expect(http.MethodPost, "/schedule/publish", ack, "/schedule", "msg", "published")
 	if body := team.page("/schedule?week=" + week); !strings.Contains(body, "10pm – 6am") {
@@ -320,4 +397,9 @@ func TestScheduleRepeat(t *testing.T) {
 	}
 	published := count("workspace_id = $1 AND copy_batch = $2", ws, lastBatch)
 	office.expect(http.MethodPost, "/schedule/repeat/"+strconv.Itoa(lastBatch)+"/undo", url.Values{"week": {week}}, "/schedule", "undone", "0-"+strconv.Itoa(published))
+	// Its notice, opened again, no longer calls them drafts or offers Undo.
+	if body := office.page("/schedule?week=" + week + "&repeated=" + strconv.Itoa(lastBatch) + "-0"); !strings.Contains(body, "They have been published since.") ||
+		strings.Contains(body, "as drafts") || strings.Contains(body, "/undo") {
+		t.Fatal("after publishing, a repeat's notice should say so and offer no undo")
+	}
 }

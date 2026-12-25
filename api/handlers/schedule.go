@@ -456,8 +456,15 @@ func (h *ScheduleHandler) repeatNotice(r *http.Request, v *render.ScheduleView, 
 			drafts++
 		}
 	}
-	v.Notice = fmt.Sprintf("Added %s as drafts on %d day%s: %s hours. Your team sees nothing until you publish.",
-		shiftsLabel(len(added)), len(days), map[bool]string{true: "", false: "s"}[len(days) == 1], shiftHours(hours))
+	on := fmt.Sprintf("on %d day%s: %s hours.", len(days), map[bool]string{true: "", false: "s"}[len(days) == 1], shiftHours(hours))
+	switch {
+	case drafts == len(added):
+		v.Notice = "Added " + shiftsLabel(len(added)) + " as drafts " + on + " Your team sees nothing until you publish."
+	case drafts == 0: // opened again later: say what is true now
+		v.Notice = "Added " + shiftsLabel(len(added)) + " " + on + " They have been published since."
+	default:
+		v.Notice = fmt.Sprintf("Added %s %s %d still not published.", shiftsLabel(len(added)), on, drafts)
+	}
 	if skipped > 0 {
 		v.Notice += " " + shiftsLabel(skipped) + map[bool]string{true: " was", false: " were"}[skipped == 1] +
 			" left out, because the person already works then or is no longer on the team."
@@ -496,21 +503,34 @@ func (h *ScheduleHandler) repeatForm(r *http.Request, v *render.ScheduleView, st
 	for _, sh := range plan.Source {
 		rv.Shifts = append(rv.Shifts, shiftChip(sh, loc))
 	}
+	prev := ""
 	for _, d := range plan.Days {
-		day := render.ScheduleRepeatDay{Date: d.Date.Format(time.DateOnly), Long: d.Date.Format("Monday, Jan 2"),
+		date := d.Date.Format(time.DateOnly)
+		day := render.ScheduleRepeatDay{Date: date, Long: d.Date.Format("Monday, Jan 2"),
 			Weekend: d.Date.Weekday() == time.Saturday || d.Date.Weekday() == time.Sunday,
-			Adds:    d.Adds, Hours: strconv.FormatFloat(d.Hours, 'f', 2, 64)}
+			Adds:    d.Adds, Hours: strconv.FormatFloat(d.Hours, 'f', 2, 64),
+			AfterAdds: d.AfterAdds, AfterHours: strconv.FormatFloat(d.AfterHours, 'f', 2, 64)}
+		if prev == d.Date.AddDate(0, 0, -1).Format(time.DateOnly) {
+			day.Prev = prev
+		}
+		prev = date
+		// What is there now, then what would be left out and why.
+		var notes []string
 		switch {
 		case d.Adds == 0:
-			day.Note = "Nothing to add: already scheduled then"
-		case d.Already == 0:
-			day.Note = "Empty now"
-		default:
-			day.Note = shiftsLabel(d.Already) + " already"
-			if d.Skips > 0 {
-				day.Note += "; " + strconv.Itoa(d.Skips) + " left out, already working then"
-			}
+			notes = append(notes, "Nothing to add")
+		case d.Already > 0:
+			notes = append(notes, shiftsLabel(d.Already)+" already")
+		case d.Busy+d.Gone == 0:
+			notes = append(notes, "Empty now")
 		}
+		if d.Busy > 0 {
+			notes = append(notes, strconv.Itoa(d.Busy)+" left out, already working then")
+		}
+		if d.Gone > 0 {
+			notes = append(notes, strconv.Itoa(d.Gone)+" left out, no longer on the team")
+		}
+		day.Note = strings.Join(notes, "; ")
 		rv.Days = append(rv.Days, day)
 	}
 	v.Repeat = rv
