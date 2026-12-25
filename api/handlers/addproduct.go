@@ -127,6 +127,8 @@ func (h *AddProductHandler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		product.WorkspaceID = workspaceID(r)
+		// A 0 somebody typed is a count; an empty box is not (#1650).
+		product.CountedZero = form.StockQuantity != "" && product.StockQuantity == 0
 		created, err := h.ProductService.CreateProductAs(r.Context(), product, actor(r))
 		if err != nil {
 			var invalid services.ProductErrors
