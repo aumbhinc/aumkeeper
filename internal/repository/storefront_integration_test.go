@@ -71,6 +71,7 @@ func TestStorefrontSettingsIntegration(t *testing.T) {
 		t.Fatal("cross-workspace write accepted")
 	}
 	got, err := PublicStorefront(ctx, pool, s.Slug)
+	s.Currency = "USD" // read from the business, never saved with the store
 	if err != nil || got != s {
 		t.Fatalf("storefront changed or failed to reload: %+v, %v", got, err)
 	}

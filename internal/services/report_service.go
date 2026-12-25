@@ -68,3 +68,21 @@ func (s *ReportService) Waste(ctx context.Context, workspaceID int, from, to tim
 	loc := config.BusinessLocation(ctx, s.loc)
 	return s.repo.Waste(ctx, workspaceID, config.BusinessDayStart(from, loc), config.BusinessDayStart(to.AddDate(0, 0, 1), loc))
 }
+
+// ProductReport returns every product sold in [from, to] (inclusive dates),
+// sorted by order (a domain.ProductSort value; anything else means sales),
+// largest first. Read-only (#1653).
+func (s *ReportService) ProductReport(ctx context.Context, workspaceID int, from, to time.Time, channel, order string) (domain.ProductReport, error) {
+	if workspaceID <= 0 {
+		return domain.ProductReport{}, ErrNoWorkspace
+	}
+	if to.Before(from) || to.Sub(from) > (MaxReportDays-1)*24*time.Hour {
+		return domain.ProductReport{}, ErrReportRange
+	}
+	report, err := s.repo.ProductReport(ctx, workspaceID, from, to, channel)
+	if err != nil {
+		return domain.ProductReport{}, err
+	}
+	report.Sort(order)
+	return report, nil
+}

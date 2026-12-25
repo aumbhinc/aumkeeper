@@ -16,6 +16,7 @@ import (
 	"golang.org/x/image/draw"
 
 	"aumkeeper/internal/brand"
+	"aumkeeper/internal/currency"
 	"aumkeeper/internal/domain"
 	"aumkeeper/internal/mail"
 	"aumkeeper/internal/repository"
@@ -239,25 +240,24 @@ func (s *CatalogService) allow(workspaceID int) bool {
 // on its longest edge (for PDFs and thumbnails). GIF, PNG and WebP become
 // JPEG on a white background.
 func shrinkJPEG(data []byte, side int) ([]byte, error) {
-	src, _, err := image.Decode(bytes.NewReader(data))
-	if err != nil {
-		return nil, err
-	}
-	b := src.Bounds()
-	w, h := b.Dx(), b.Dy()
-	if w <= 0 || h <= 0 {
-		return nil, errors.New("empty image")
-	}
-	scale := float64(side) / float64(max(w, h))
-	if scale > 1 {
-		scale = 1
-	}
-	dw, dh := max(1, int(float64(w)*scale)), max(1, int(float64(h)*scale))
-	dst := image.NewRGBA(image.Rect(0, 0, dw, dh))
-	draw.Draw(dst, dst.Bounds(), image.White, image.Point{}, draw.Src) // flatten transparency
-	draw.CatmullRom.Scale(dst, dst.Bounds(), src, b, draw.Over, nil)
 	var out bytes.Buffer
-	if err := jpeg.Encode(&out, dst, &jpeg.Options{Quality: 80}); err != nil {
+	err := withPicture(data, side, func(src image.Image) error {
+		b := src.Bounds()
+		w, h := b.Dx(), b.Dy()
+		if w <= 0 || h <= 0 {
+			return errors.New("empty image")
+		}
+		scale := float64(side) / float64(max(w, h))
+		if scale > 1 {
+			scale = 1
+		}
+		dw, dh := max(1, int(float64(w)*scale)), max(1, int(float64(h)*scale))
+		dst := image.NewRGBA(image.Rect(0, 0, dw, dh))
+		draw.Draw(dst, dst.Bounds(), image.White, image.Point{}, draw.Src) // flatten transparency
+		draw.CatmullRom.Scale(dst, dst.Bounds(), src, b, draw.Over, nil)
+		return jpeg.Encode(&out, dst, &jpeg.Options{Quality: 80})
+	})
+	if err != nil {
 		return nil, err
 	}
 	return out.Bytes(), nil
@@ -383,12 +383,12 @@ func renderCatalog(business string, opts CatalogOptions, items []domain.Product,
 		pdf.SetXY(tx, by)
 		pdf.SetFont("Helvetica", "B", 14)
 		setTextColor(pdf, brand.Text)
-		price := money(p.Price)
+		price := currency.For(p.Currency).Format(p.Price)
 		if u := oneLine(p.Unit, 20); u != "" {
 			price += " / " + u
 		}
 		pdf.CellFormat(tw*0.6, 7, tr(price), "", 0, "L", false, 0, "")
-		if opts.ShowStock {
+		if opts.ShowStock && !p.NotCounted {
 			pdf.SetFont("Helvetica", "", 8.5)
 			stock := fmt.Sprintf("%d in stock", p.StockQuantity)
 			if p.StockQuantity <= 0 {
@@ -420,6 +420,8 @@ func fit(pdf *fpdf.Fpdf, s string, w float64) string {
 	return string(r) + "..."
 }
 
+// money is the invoice PDF's dollar formatter, to be replaced with the
+// business's currency by #1336.
 func money(v float64) string {
 	neg := v < 0
 	if neg {

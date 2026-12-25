@@ -22,6 +22,11 @@ func (f *fakeReportRepo) Waste(_ context.Context, _ int, start, end time.Time) (
 	return domain.WasteReport{}, nil
 }
 
+func (f *fakeReportRepo) ProductReport(_ context.Context, _ int, from, to time.Time, _ string) (domain.ProductReport, error) {
+	f.from, f.to = from, to
+	return domain.ProductReport{}, nil
+}
+
 // The waste report (#1117) covers the business's own days, like staff hours.
 func TestWasteUsesBusinessDays(t *testing.T) {
 	loc, _ := time.LoadLocation("America/Chicago")

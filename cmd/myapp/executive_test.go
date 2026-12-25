@@ -32,7 +32,7 @@ func TestExecutiveTemplateRendersData(t *testing.T) {
 		StaffHours:  "10.0", ActiveStaff: 1,
 	}})
 	body := rec.Body.String()
-	for _, want := range []string{"Dec 1, 2026 – Dec 6, 2026", `class="on"`, "$40.00", "Net collections", "1 invoice<", "height:100%", "Rice", "× 3", "14 bag", "10.0", `value="2026-12-01"`} {
+	for _, want := range []string{"Dec 1, 2026 – Dec 6, 2026", `class="on"`, "$40.00", "Net collections", "1 invoice<", "height:100%", "Rice", "3 units", "14 bag", "10.0", `value="2026-12-01"`} {
 		if !strings.Contains(body, want) {
 			t.Errorf("executive page missing %q", want)
 		}

@@ -186,7 +186,8 @@ a.fact span{color:var(--action)}
 
 /* Bottom toolbar (phones) */
 .toolbar{position:fixed;left:0;right:0;bottom:0;z-index:20;display:flex;gap:10px;padding:10px 16px calc(10px + var(--safe-b));background:var(--bar);-webkit-backdrop-filter:saturate(180%) blur(20px);backdrop-filter:saturate(180%) blur(20px);border-top:.5px solid var(--line)}
-.toolbar .btn{flex:1;height:50px;border-radius:14px;font-size:17px}
+.toolbar .btn{flex:1 1 auto;min-width:0;height:50px;padding:0 8px;border-radius:14px;font-size:16px;white-space:nowrap}
+@media (max-width:360px){ .toolbar{gap:8px;padding-inline:12px} .toolbar .btn{font-size:15px} .toolbar .btn .ic{display:none} }
 @media (min-width:1024px){ .toolbar{display:none} }
 
 /* Toast */
@@ -374,6 +375,7 @@ a.fact span{color:var(--action)}
 </main>
 
 <nav class="toolbar" data-fab-bar aria-label="Actions">
+  {{ if .StaffCanManage }}<a class="btn" href="/staffs/import">Add several</a>{{ end }}
   <a class="btn" href="/addstaff">Add staff</a>
   <a class="btn primary" href="/addtask?next=%2Fstaffs">{{ icon "plus" }}Add task</a>
 </nav>

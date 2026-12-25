@@ -1,0 +1,378 @@
+{{ define "productphotos" }}
+<!DOCTYPE html>
+<html lang="en" class="dark-ready">
+<head>
+<meta charset="UTF-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1.0" />
+<title>{{ .Title }} • AumKeeper ERP</title>
+{{ template "record_form_styles" }}
+<style>
+.photos-page{max-width:860px}
+.photos-page [hidden]{display:none !important}
+.photos-page section{margin-top:22px}
+.photos-page section p{margin:0 0 10px}
+.photos-page .current{display:flex;gap:10px;align-items:center}
+.photos-page h2{font-size:1.05rem;margin:0 0 8px}
+.photos-page ul{list-style:none;margin:0;padding:0}
+.photos-page .row{display:flex;gap:12px;align-items:flex-start;padding:12px 0;border-bottom:1px solid var(--line)}
+.photos-page .row img{width:72px;height:72px;object-fit:cover;border-radius:10px;background:var(--fill);flex:none}
+.photos-page .row .body{min-width:0;flex:1;display:flex;flex-direction:column;gap:6px;overflow-wrap:anywhere}
+.photos-page .muted{color:var(--muted);font-size:.875rem}
+.photos-page .result{font-weight:600}
+.photos-page .result.bad{color:var(--problem)}
+.photos-page .controls{display:flex;gap:8px;flex-wrap:wrap;align-items:center}
+.photos-page .btn{display:inline-flex;align-items:center;justify-content:center;min-height:44px}
+.photos-page label.check{display:flex;gap:10px;align-items:center;min-height:44px}
+.photos-page label.check input{width:22px;height:22px;flex:none}
+.photos-page input[type=file],.photos-page input[type=search]{min-height:44px;width:100%;font-size:16px}
+.photos-page .found button{display:block;width:100%;text-align:left;min-height:44px;margin-top:6px}
+.photos-page .actions{display:flex;gap:12px;flex-wrap:wrap;align-items:center;margin-top:16px}
+.photos-page .empty a{display:inline-flex;align-items:center;min-height:44px}
+</style>
+{{ template "app_meta" . }}
+</head>
+<body>
+{{ template "app_nav" (dict "Active" "products" "Account" $.Account "Tabs" false) }}
+<main class="record-form photos-page">
+  <header class="form-header">
+    <a href="/products" style="display:inline-flex;align-items:center;min-height:44px">&larr; Products</a>
+    <h1>Add photos</h1>
+  </header>
+
+  {{ if .ProductsUnavailable }}
+  <div class="error-msg" role="alert">Your products could not be loaded. Please try again in a minute.</div>
+  {{ else if not .ProductsSummary.Total }}
+  <div class="empty">
+    <p>Add your products first. Then you can add their photos here.</p>
+    <a href="/addproduct">Add a product</a>
+  </div>
+  {{ else }}
+  <section>
+    <p>Name each picture file with the product’s barcode or SKU, such as 012345678905.jpg. Choose many at once, check the matches, then save. Nothing is saved until you press Save.</p>
+    <p class="muted">Files without a matching name can be given a product by searching. Each product has one picture.</p>
+    <label for="files">Choose pictures (up to 500)</label>
+    <input id="files" type="file" accept="image/*" multiple>
+    <p id="status" role="status" aria-live="polite"></p>
+  </section>
+
+  <div id="check" hidden>
+    <section id="group-matched" hidden><h2>Matched <span class="count"></span></h2><ul></ul></section>
+    <section id="group-none" hidden><h2>No match <span class="count"></span></h2><ul></ul></section>
+    <section id="group-have" hidden><h2>Already has a picture <span class="count"></span></h2>
+      <p class="muted">The current picture is kept unless you tick to replace it.</p><ul></ul></section>
+    <section id="group-dup" hidden><h2>Duplicates <span class="count"></span></h2><ul></ul></section>
+
+    <section>
+      <label class="check"><input type="checkbox" id="rights"> <span>These are my own pictures, or I have permission to use them.</span></label>
+      <div class="actions">
+        <button class="btn btn-primary" type="button" id="save" disabled>Save pictures</button>
+        <a href="/products" style="display:inline-flex;align-items:center;min-height:44px">Back to products</a>
+      </div>
+      <div id="summary" role="status" aria-live="polite"></div>
+    </section>
+  </div>
+  {{ end }}
+</main>
+{{ template "image_upload_script" }}
+<script>
+(function () {
+  "use strict";
+  var $ = function (id) { return document.getElementById(id); };
+  var files = $("files");
+  if (!files) return;
+  var MAX_FILES = 500, MAX_BYTES = 5 * 1024 * 1024, AT_ONCE = 2;
+  var rows = [], saving = false, run = 0;
+
+  function el(tag, cls, text) {
+    var e = document.createElement(tag);
+    if (cls) e.className = cls;
+    if (text) e.textContent = text;
+    return e;
+  }
+  function button(text, onClick) {
+    var b = el("button", "btn", text);
+    b.type = "button";
+    b.addEventListener("click", onClick);
+    return b;
+  }
+  // answer reads a JSON reply. Anything else (signed out, saving turned
+  // off, a server page) is a failure, never a success.
+  function answer(res) {
+    if ((res.headers.get("Content-Type") || "").indexOf("application/json") !== 0) {
+      throw new Error("not json");
+    }
+    return res.json().then(function (body) { return { status: res.status, body: body }; });
+  }
+
+  function newRow(file) {
+    var r = { file: file, match: null, skip: false, replace: false, state: "", message: "" };
+    r.li = el("li", "row");
+    r.li.dataset.file = file.name;
+    var img = el("img");
+    img.alt = "";
+    img.loading = "lazy";
+    img.decoding = "async";
+    img.src = URL.createObjectURL(file);
+    r.url = img.src;
+    var body = el("div", "body");
+    r.title = el("strong");
+    r.sub = el("span", "muted", file.name);
+    r.note = el("span", "muted");
+    r.current = el("div", "current");
+    var old = el("img");
+    old.alt = "";
+    old.loading = "lazy";
+    r.current.append(old, el("span", "muted", "Current picture"));
+    r.result = el("span", "result");
+    r.controls = el("div", "controls");
+    var label = el("label", "check");
+    r.replaceBox = el("input");
+    r.replaceBox.type = "checkbox";
+    r.replaceBox.addEventListener("change", function () { r.replace = r.replaceBox.checked; refresh(); });
+    label.append(r.replaceBox, el("span", "", "Replace the current picture"));
+    r.replaceLabel = label;
+    r.skipButton = button("Skip", function () { r.skip = !r.skip; refresh(); });
+    r.pickButton = button("Choose product", function () { r.picker.hidden = !r.picker.hidden; if (!r.picker.hidden) r.search.focus(); });
+    r.controls.append(label, r.pickButton, r.skipButton);
+    r.picker = el("div");
+    r.picker.hidden = true;
+    r.search = el("input");
+    r.search.type = "search";
+    r.search.placeholder = "Search by name, SKU or barcode";
+    r.search.setAttribute("aria-label", "Search for the product for " + file.name);
+    r.found = el("div", "found");
+    r.picker.append(r.search, r.found);
+    var timer, asked = 0;
+    r.search.addEventListener("input", function () {
+      clearTimeout(timer);
+      timer = setTimeout(function () { search(r, ++asked, function () { return asked; }); }, 250);
+    });
+    body.append(r.title, r.sub, r.note, r.current, r.controls, r.picker, r.result);
+    r.li.append(img, body);
+    return r;
+  }
+
+  // search offers products from the same list the Products page searches.
+  function search(r, mine, latest) {
+    var q = r.search.value.trim();
+    if (!q) { r.found.textContent = ""; return; }
+    fetch("/products/rows?" + new URLSearchParams({ q: q }), { credentials: "same-origin" })
+      .then(function (res) { if (!res.ok) throw new Error("HTTP " + res.status); return res.text(); })
+      .then(function (html) {
+        if (mine !== latest()) return;
+        var t = document.createElement("template");
+        t.innerHTML = html;
+        if (!t.content.querySelector("[data-rows]")) throw new Error("not a product list");
+        r.found.textContent = "";
+        var items = Array.prototype.slice.call(t.content.querySelectorAll(".item"), 0, 8);
+        if (!items.length) r.found.append(el("p", "muted", "No products found."));
+        items.forEach(function (item) {
+          var d = item.dataset, sub = item.querySelector(".sub");
+          var more = [sub ? sub.textContent.trim() : "", d.sku].filter(Boolean).join(" · ");
+          r.found.append(button(d.name + (more ? " (" + more + ")" : ""), function () {
+            r.match = { id: Number(d.id), product: d.name, sku: d.sku, hasPicture: !!d.img };
+            r.skip = r.replace = false;
+            r.state = r.message = "";
+            r.picker.hidden = true;
+            r.found.textContent = "";
+            r.search.value = "";
+            refresh();
+          }));
+        });
+      })
+      .catch(function () {
+        if (mine !== latest()) return;
+        r.found.textContent = "";
+        r.found.append(el("p", "muted", "Search didn’t work. Reload the page and try again."));
+      });
+  }
+
+  function willSave(r) {
+    return !!r.match && !r.skip && r.group !== "dup" && (r.group !== "have" || r.replace) &&
+      r.state !== "saved" && r.state !== "refused";
+  }
+
+  // refresh sorts every file into its group. Of two files for one product
+  // only the first that isn't skipped is used.
+  function refresh() {
+    var claimed = {};
+    rows.forEach(function (r) { if (r.state === "saved") claimed[r.match.id] = r; });
+    var counts = { matched: 0, none: 0, have: 0, dup: 0 };
+    rows.forEach(function (r) {
+      var m = r.match, first = m && claimed[m.id];
+      if (!m) r.group = "none";
+      else if (first && first !== r) r.group = "dup";
+      else {
+        r.group = m.hasPicture ? "have" : "matched";
+        // A refused file leaves the product free for another file.
+        if (!r.skip && r.state !== "refused") claimed[m.id] = r;
+      }
+      counts[r.group]++;
+
+      r.title.textContent = m ? m.product : "No product yet";
+      r.sub.textContent = r.file.name + (m && m.sku ? " · SKU " + m.sku : "");
+      r.note.textContent = r.skip ? "Skipped. This file will not be saved." :
+        r.group === "dup" ? "Not used: " + first.file.name + " is for the same product." : "";
+      r.current.hidden = r.group !== "have" || r.state === "saved";
+      var current = m ? "/products/" + m.id + "/image?size=thumb" : "";
+      var old = r.current.firstChild;
+      if (!r.current.hidden && old.getAttribute("src") !== current) old.setAttribute("src", current);
+      r.replaceLabel.hidden = r.group !== "have";
+      r.replaceBox.checked = r.replace;
+      r.skipButton.textContent = r.skip ? "Use this file" : "Skip";
+      r.controls.hidden = r.state === "saved";
+      if (r.state === "saved") r.picker.hidden = true;
+      [r.replaceBox, r.skipButton, r.pickButton].forEach(function (c) { c.disabled = saving; });
+      r.result.textContent = r.message;
+      r.result.className = "result" + (r.state === "refused" || r.state === "failed" ? " bad" : "");
+
+      var list = $("group-" + r.group).querySelector("ul");
+      if (r.li.parentNode !== list) {
+        var next = Array.prototype.filter.call(list.children, function (li) { return Number(li.dataset.order) > Number(r.li.dataset.order); })[0];
+        list.insertBefore(r.li, next || null);
+      }
+    });
+    Object.keys(counts).forEach(function (g) {
+      var s = $("group-" + g);
+      s.hidden = !counts[g];
+      s.querySelector(".count").textContent = "(" + counts[g] + ")";
+    });
+    var n = rows.filter(willSave).length;
+    $("save").textContent = saving ? "Saving…" : n === 1 ? "Save 1 picture" : n ? "Save " + n + " pictures" : "Save pictures";
+    $("save").disabled = saving || !n || !$("rights").checked;
+    $("rights").disabled = files.disabled = saving;
+  }
+
+  function stem(file) { return file.name.replace(/\.[^.]*$/, ""); }
+
+  files.addEventListener("change", function () {
+    var chosen = Array.prototype.slice.call(files.files || []);
+    if (!chosen.length) return;
+    var mine = ++run;
+    rows.forEach(function (r) { URL.revokeObjectURL(r.url); r.li.remove(); });
+    rows = [];
+    $("check").hidden = true;
+    $("summary").textContent = "";
+    $("rights").checked = false;
+    if (chosen.length > MAX_FILES) {
+      $("status").textContent = "Choose up to " + MAX_FILES + " pictures at a time.";
+      return;
+    }
+    // "123" comes before "123 (2)" and "123-1", so the plain name wins.
+    chosen.sort(function (a, b) { return stem(a).localeCompare(stem(b), undefined, { numeric: true }); });
+    $("status").textContent = "Checking " + chosen.length + " file names…";
+    var matches = [];
+    function ask(from) {
+      if (from >= chosen.length) return Promise.resolve();
+      var names = chosen.slice(from, from + 100).map(function (f) { return f.name; });
+      return fetch("/products/photos/match", {
+        method: "POST", credentials: "same-origin",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ names: names })
+      }).then(answer).then(function (a) {
+        if (a.status !== 200) throw new Error(a.body.error);
+        matches = matches.concat(a.body.matches);
+        return ask(from + 100);
+      });
+    }
+    ask(0).then(function () {
+      if (mine !== run) return;
+      rows = chosen.map(function (f, i) {
+        var r = newRow(f);
+        r.li.dataset.order = i;
+        if (matches[i].id) r.match = matches[i];
+        return r;
+      });
+      $("status").textContent = "Check the matches below. Nothing has been saved yet.";
+      $("check").hidden = false;
+      refresh();
+    }).catch(function () {
+      if (mine !== run) return;
+      $("status").textContent = "The files could not be checked. Reload the page and try again.";
+      files.value = "";
+    });
+  });
+
+  $("rights").addEventListener("change", refresh);
+
+  function send(r) {
+    r.state = "";
+    r.message = "Saving…";
+    refresh();
+    var replace = r.group === "have" && r.replace;
+    var shrink = window.aumShrinkImage;
+    return shrink(r.file).catch(function () { return r.file; }).then(function (file) {
+      if (file.size > MAX_BYTES) {
+        return { status: 413, body: { error: "Pictures can be up to 5 MB. Choose a smaller one." } };
+      }
+      var form = new FormData();
+      form.append("rights", $("rights").checked ? "yes" : "");
+      if (replace) form.append("replace", "yes");
+      form.append("image", file, file.name);
+      return fetch("/products/photos/" + r.match.id, { method: "POST", credentials: "same-origin", body: form }).then(answer);
+    }).then(function (a) {
+      if (a.status === 200 && a.body.saved) {
+        r.state = "saved";
+        r.message = "Saved";
+      } else if (a.status === 409) {
+        // A picture was added since the check: ask before replacing it.
+        r.match.hasPicture = true;
+        r.replace = false;
+        r.state = "";
+        r.message = a.body.error;
+      } else {
+        r.state = a.status >= 500 ? "failed" : "refused";
+        r.message = "Not saved. " + a.body.error;
+      }
+    }).catch(function () {
+      r.state = "failed";
+      r.message = "Not saved. Check your connection, reload the page if needed and try again.";
+    }).then(refresh);
+  }
+
+  function summarise() {
+    var saved = 0, skipped = 0, problems = [];
+    rows.forEach(function (r) {
+      if (r.state === "saved") saved++;
+      else if (r.state === "refused" || r.state === "failed") problems.push(r.file.name + ": " + r.message.replace(/^Not saved\. /, ""));
+      else skipped++;
+    });
+    var box = $("summary");
+    box.textContent = "";
+    box.append(el("p", "result", saved + " saved, " + skipped + " skipped, " + problems.length + " refused."));
+    if (skipped) box.append(el("p", "muted", "Skipped files had no product, were skipped by you, were duplicates, or the current picture was kept."));
+    if (problems.length) {
+      var list = el("ul");
+      problems.forEach(function (p) { list.append(el("li", "", p)); });
+      box.append(list);
+    }
+  }
+
+  $("save").addEventListener("click", function () {
+    if (saving || !$("rights").checked) return;
+    var queue = rows.filter(willSave);
+    if (!queue.length) return;
+    saving = true;
+    $("summary").textContent = "";
+    refresh();
+    function worker() {
+      var r = queue.shift();
+      return r ? send(r).then(worker) : Promise.resolve();
+    }
+    var workers = [];
+    for (var i = 0; i < AT_ONCE; i++) workers.push(worker());
+    Promise.all(workers).then(function () {
+      saving = false;
+      refresh();
+      summarise();
+    });
+  });
+
+  window.addEventListener("beforeunload", function (e) {
+    if (saving) { e.preventDefault(); e.returnValue = ""; }
+  });
+})();
+</script>
+</body>
+</html>
+{{ end }}

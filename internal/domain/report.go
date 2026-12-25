@@ -33,6 +33,7 @@ type ExecutiveSummary struct {
 	TopProducts  []RankedAmount // by sales in the range
 	TopCustomers []RankedAmount
 	LowStock     []Product
+	NotCounted   int // active products nobody has counted yet, not in LowStock
 
 	// Staff hours worked in the range (open shifts count up to now).
 	StaffHours  float64

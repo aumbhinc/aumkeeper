@@ -92,43 +92,6 @@ func SaveOnlinePublishing(ctx context.Context, db CommerceDB, workspaceID, produ
 	return nil
 }
 
-// PublishCatalog puts every active, priced product that isn't online yet
-// into the store for pickup, at its online price or else its shop price. It
-// returns how many it added. Age-restricted products are skipped (#1164). It requires prior owner authorization.
-func PublishCatalog(ctx context.Context, db CommerceDB, workspaceID int) (int64, error) {
-	tag, err := db.Exec(ctx, `
-		UPDATE products SET online_published=TRUE, online_price=COALESCE(NULLIF(online_price,0), price),
-		online_pickup=TRUE, updated_at=now()
-		WHERE workspace_id=$1 AND status='active' AND NOT online_published
-		AND COALESCE(NULLIF(online_price,0), price) > 0 AND min_age IS NULL
-	`, workspaceID)
-	return tag.RowsAffected(), err
-}
-
-// PublishProducts is PublishCatalog for the products an owner chose after
-// reviewing them (issue 436): the same rules, only those IDs, at most 100.
-// IDs from another workspace, or of products already online, without a
-// price or age-restricted, are skipped.
-func PublishProducts(ctx context.Context, db CommerceDB, workspaceID int, ids []int) (int64, error) {
-	if len(ids) == 0 {
-		return 0, nil
-	}
-	if len(ids) > 100 {
-		return 0, errors.New("too many products")
-	}
-	want := make([]int64, len(ids))
-	for i, id := range ids {
-		want[i] = int64(id)
-	}
-	tag, err := db.Exec(ctx, `
-		UPDATE products SET online_published=TRUE, online_price=COALESCE(NULLIF(online_price,0), price),
-		online_pickup=TRUE, updated_at=now()
-		WHERE workspace_id=$1 AND status='active' AND NOT online_published
-		AND COALESCE(NULLIF(online_price,0), price) > 0 AND min_age IS NULL AND id = ANY($2::bigint[])
-	`, workspaceID, want)
-	return tag.RowsAffected(), err
-}
-
 // PublicProduct deliberately excludes costs, stock counts and internal notes.
 type PublicProduct struct {
 	ID          int
@@ -147,6 +110,9 @@ type PublicProduct struct {
 	Variant string
 	// InStock is whether any can be ordered now. The count stays private.
 	InStock bool
+	// NotCounted is set instead of InStock when the store has not said how
+	// many it has yet: it can't be ordered, but it isn't sold out.
+	NotCounted bool
 }
 
 // PublicCatalog returns a bounded page of published products for an enabled slug.
@@ -191,7 +157,7 @@ func PublicCatalogFiltered(ctx context.Context, db CommerceDB, store Storefront,
 	rows, err := db.Query(ctx, `
 		SELECT p.id,p.name,p.description,p.category,(p.online_price*100)::bigint,
 		p.online_pickup,p.online_delivery,p.online_shipping,p.online_inquiry,
-		COALESCE(EXTRACT(EPOCH FROM i.updated_at)::bigint,0),p.variant,p.stock_quantity>0
+		COALESCE(EXTRACT(EPOCH FROM i.updated_at)::bigint,0),p.variant,p.stock_quantity>0,`+neverCounted("$3")+`
 		FROM products p JOIN storefronts s ON s.workspace_id=p.workspace_id
 		LEFT JOIN product_images i ON i.product_id=p.id AND i.workspace_id=p.workspace_id
 		WHERE s.slug=$1 AND s.workspace_id=$3 AND s.enabled AND p.online_published AND p.status='active'
@@ -208,7 +174,7 @@ func PublicCatalogFiltered(ctx context.Context, db CommerceDB, store Storefront,
 	out := make([]PublicProduct, 0)
 	for rows.Next() {
 		var p PublicProduct
-		if err := rows.Scan(&p.ID, &p.Name, &p.Description, &p.Category, &p.PriceCents, &p.Pickup, &p.Delivery, &p.Shipping, &p.Inquiry, &p.PhotoVersion, &p.Variant, &p.InStock); err != nil {
+		if err := rows.Scan(&p.ID, &p.Name, &p.Description, &p.Category, &p.PriceCents, &p.Pickup, &p.Delivery, &p.Shipping, &p.Inquiry, &p.PhotoVersion, &p.Variant, &p.InStock, &p.NotCounted); err != nil {
 			return nil, err
 		}
 		out = append(out, p)

@@ -33,16 +33,33 @@ const manifest = `{
 
 // serviceWorker never caches pages: every page holds one business's
 // private data, so it always comes from the network. It only answers when
-// the phone is offline, with a short page saying so instead of the
-// browser's error.
+// a page can't be loaded, with a short page instead of the browser's error.
+//
+// A page that came from a form is different (#1607). Going Back to one
+// fails here even with internet, because the browser won't send the form
+// again by itself; and when the connection drops while saving, nobody knows
+// whether it was saved. So that page never offers to reload, which would
+// send the form again: it asks to check first and links to the page the
+// form was on.
 const serviceWorker = `"use strict";
-const OFFLINE = '<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Offline · AumKeeper</title><style>body{font:17px -apple-system,BlinkMacSystemFont,"Segoe UI",sans-serif;display:grid;place-items:center;min-height:90vh;margin:0;padding:24px;text-align:center;color:#0b0c0e}@media(prefers-color-scheme:dark){body{background:#000;color:#f2f2f7}}button{font:inherit;font-weight:600;margin-top:16px;min-height:44px;padding:0 20px;border:0;border-radius:12px;background:#1e3a8a;color:#fff}</style></head><body><div><h1>You\'re offline</h1><p>AumKeeper needs an internet connection. Your data is safe.</p><button onclick="location.reload()">Try again</button></div></body></html>';
+const page = (title, body) => '<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>' + title + ' · AumKeeper</title><style>body{font:17px -apple-system,BlinkMacSystemFont,"Segoe UI",sans-serif;display:grid;place-items:center;min-height:90vh;margin:0;padding:24px;text-align:center;color:#0b0c0e}@media(prefers-color-scheme:dark){body{background:#000;color:#f2f2f7}}button,.b{font:inherit;font-weight:600;display:inline-block;box-sizing:border-box;margin-top:16px;min-height:44px;padding:10px 20px;border:0;border-radius:12px;background:#1e3a8a;color:#fff;text-decoration:none}</style></head><body><div><h1>' + title + '</h1>' + body + '</div></body></html>';
+const OFFLINE = page("You\'re offline", '<p>AumKeeper needs an internet connection. Your data is safe.</p><button onclick="location.reload()">Try again</button>');
+const formPage = (referrer) => {
+  try {
+    const u = new URL(referrer);
+    if (u.origin === self.location.origin && !u.pathname.startsWith("//"))
+      return (u.pathname + u.search).replace(/[&<>"']/g, (c) => "&#" + c.charCodeAt(0) + ";");
+  } catch (e) {}
+  return "/dashboard";
+};
+const SENT = (referrer) => page("This page can\'t be shown again", '<p>It was the answer to a form. If you were saving something, check whether it is there before you save it again.</p><a class="b" href="' + formPage(referrer) + '">Continue</a>');
 self.addEventListener("install", () => self.skipWaiting());
 self.addEventListener("activate", (e) => e.waitUntil(self.clients.claim()));
 self.addEventListener("fetch", (e) => {
   if (e.request.mode !== "navigate") return;
+  const get = e.request.method === "GET";
   e.respondWith(fetch(e.request).catch(() =>
-    new Response(OFFLINE, { status: 503, headers: { "Content-Type": "text/html; charset=utf-8", "Cache-Control": "no-store" } })));
+    new Response(get ? OFFLINE : SENT(e.request.referrer), { status: 503, headers: { "Content-Type": "text/html; charset=utf-8", "Cache-Control": "no-store" } })));
 });
 `
 
