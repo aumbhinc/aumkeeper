@@ -201,6 +201,8 @@ type RenderData struct {
 
 	// PricingNotice is the view model for AumKeeper staff's pricing notice page.
 	PricingNotice PricingNoticeView
+	// CleanSlate is AumKeeper staff's inventory and removal page (#1116).
+	CleanSlate CleanSlateView
 	// Dashboard is the view model for the dashboard.
 	Dashboard DashboardView
 	// Tasks is the view model for the task pages.
@@ -993,6 +995,57 @@ type PricingNoticeView struct {
 	OrdersWaiting, OrdersActivated                                  int
 
 	Businesses []PricingNoticeRow
+}
+
+// CleanSlateView is AumKeeper staff's Operation Clean Slate page (#1048,
+// #1116): the read-only inventory, and the dry run for one business with
+// its removal form. Counts only; no customer, staff or financial detail.
+type CleanSlateView struct {
+	Notice string
+	Error  string
+
+	// RemovalEnabled is false until the founder's approved list is set.
+	RemovalEnabled bool
+	ApprovedCount  int
+
+	Users, Businesses, ExtraLocations, Storefronts, StorefrontsPublished int
+
+	Rows []CleanSlateRow
+
+	// Preview is set on the dry-run page for one business.
+	Preview *CleanSlateRow
+}
+
+// CleanSlateRow is one business with its counts.
+type CleanSlateRow struct {
+	ID        int
+	Name      string
+	Created   string
+	Class     string
+	Unclaimed bool
+
+	Members, StoreStaff, Locations, Products, Customers, Orders, OnlineOrders int
+	Invoices, InvoicePayments, PlanOrders, PlanOrdersActivated                int
+	InvoicePaymentsTotal, Plan                                                string
+	CardSubscription                                                          bool
+	Journals, JournalsPosted, PayrollRuns, PayrollRunsPaid, TimeEntries       int
+	Storefront                                                                string
+	StorefrontPublished, Approved, PricingNoticeSent                          bool
+	ServiceInquiries, CustomDomains                                           int
+
+	// ReviewCode and Tables are set on the dry run.
+	ReviewCode string
+	Tables     []CleanSlateTable
+
+	// Blockers are every reason it can't be removed now; none means the
+	// removal form is shown.
+	Blockers []string
+}
+
+// CleanSlateTable is how many rows one table would lose.
+type CleanSlateTable struct {
+	Name string
+	Rows int
 }
 
 // PricingNoticeRow is one business on the pricing notice page.

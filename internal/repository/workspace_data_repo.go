@@ -156,7 +156,17 @@ func DeleteWorkspace(ctx context.Context, r *Repositories, workspaceID int, dele
 	if status == "active" || status == "past_due" {
 		return ErrPlanActive
 	}
+	if err := deleteWorkspaceTx(ctx, tx, workspaceID, deletedBy); err != nil {
+		return err
+	}
+	return tx.Commit(ctx)
+}
 
+// deleteWorkspaceTx removes a business inside tx, which must already hold
+// the business row's lock and have done its own checks. It is shared by the
+// owner's delete and the platform-admin removal (#1116) so both remove
+// exactly the same things.
+func deleteWorkspaceTx(ctx context.Context, tx pgx.Tx, workspaceID int, deletedBy string) error {
 	// Posted journals are immutable except while their own business is
 	// being deleted (migration 000042). SET LOCAL ends with the transaction.
 	if _, err := tx.Exec(ctx, `SELECT set_config('aumkeeper.delete_workspace', $1, true)`, strconv.Itoa(workspaceID)); err != nil {
@@ -190,7 +200,7 @@ func DeleteWorkspace(ctx context.Context, r *Repositories, workspaceID int, dele
 		workspaceID, deletedBy); err != nil {
 		return fmt.Errorf("delete workspace: %w", err)
 	}
-	return tx.Commit(ctx)
+	return nil
 }
 
 // WorkspaceDataStore exports and deletes whole businesses.
