@@ -2902,6 +2902,17 @@
       "autonomy": "none"
     },
     {
+      "key": "POST /admin/prospects/{}/routines",
+      "surface": "route",
+      "route": "POST /admin/prospects/{id}/routines",
+      "job": "platform-admin",
+      "service": "services.SupportRoutines",
+      "permission": "platform-admin",
+      "status": "exception:platform-admin",
+      "tool": "",
+      "autonomy": "none"
+    },
+    {
       "key": "POST /admin/prospects/{}/items/{}/edit",
       "surface": "route",
       "route": "POST /admin/prospects/{id}/items/{item}/edit",
@@ -3699,6 +3710,18 @@
       "status": "blocked:no-typed-tool",
       "tool": "",
       "autonomy": "none"
+    },
+    {
+      "key": "POST /routines/estimates",
+      "surface": "form",
+      "route": "POST /routines/estimates",
+      "job": "team-operations",
+      "service": "services.RoutineService",
+      "permission": "owner",
+      "status": "blocked:owner-decision",
+      "tool": "",
+      "autonomy": "none",
+      "note": "The owner confirms answers that AumKeeper staff estimated under support access (#1683). Deliberately no tool: only the owner knows their own store."
     },
     {
       "key": "POST /routines/{}/edit",

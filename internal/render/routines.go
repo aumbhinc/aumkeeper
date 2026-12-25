@@ -23,6 +23,17 @@ type RoutinesView struct {
 	Edit                    *RoutineForm
 	Staff                   []Option
 	Priorities, Columns     []string
+	// Estimate is set while answers that AumKeeper staff entered under
+	// support access wait for the owner to confirm them (#1683).
+	Estimate *RoutineEstimate
+}
+
+// RoutineEstimate is the answers an owner is asked to confirm.
+type RoutineEstimate struct {
+	When       string   // the day staff entered them, business time
+	Lines      []string // every answer, in words
+	Seen       string   // fingerprint of what is shown
+	CanConfirm bool     // the owner can; an admin is told to ask them
 }
 
 // RoutineChoice is one thing to tick or pick.

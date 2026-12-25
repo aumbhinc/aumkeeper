@@ -102,6 +102,10 @@ type Setup struct {
 	NoEmails bool
 	// DraftPrint is the fingerprint of the drafts, to approve just these.
 	DraftPrint string
+	// Estimated is when AumKeeper staff entered the answers about the store
+	// or its times under support access (#1683), if the owner has not
+	// confirmed them since. Zero otherwise.
+	Estimated time.Time
 	// Missing are the facts the owner must give before approving.
 	Missing []error
 }
@@ -118,6 +122,12 @@ func (s *RoutineService) Setup(ctx context.Context, acct domain.Account) (Setup,
 	}
 	if out.Site, err = s.repo.Site(ctx, acct.Workspace.ID); err != nil {
 		return out, err
+	}
+	if out.Estimated, err = s.repo.Estimated(ctx, acct.Workspace.ID); err != nil {
+		return out, err
+	}
+	if !out.Estimated.IsZero() {
+		out.Missing = append(out.Missing, ErrEstimates)
 	}
 	pkg, prepared, err := s.repo.Package(ctx, acct.Workspace.ID)
 	if err != nil {
@@ -771,6 +781,9 @@ func (s *RoutineService) Approve(ctx context.Context, acct domain.Account, upTo 
 	n, err := s.repo.Approve(ctx, acct.Workspace.ID, acct.User.ID, upTo, seen, s.now())
 	if errors.Is(err, repository.ErrDraftsChanged) {
 		return 0, RoutineError("Someone changed these routines after you opened the page. Read them again, then turn them on.")
+	}
+	if errors.Is(err, repository.ErrEstimatesUnconfirmed) {
+		return 0, RoutineError("AumKeeper support changed the answers about your store after you opened the page. Read them at the top of this page and confirm them, then turn the routines on.")
 	}
 	if err == nil && n == 0 {
 		err = ErrNothingToApprove

@@ -101,6 +101,8 @@ func (h *RoutinesHandler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		h.after(w, r, acct, err, "approved")
 	case "POST /routines/discard":
 		h.after(w, r, acct, h.Service.DiscardDrafts(r.Context(), acct), "discarded")
+	case "POST /routines/estimates":
+		h.after(w, r, acct, h.Service.ConfirmEstimates(r.Context(), acct, r.PostFormValue("seen")), "confirmed")
 	case "POST /routines/{id}/status":
 		id, _ := strconv.Atoi(r.PathValue("id"))
 		status := r.PostFormValue("status")
@@ -126,6 +128,7 @@ var routineNotices = map[string]string{
 	"staged":    "Ready to review. Nothing runs until the owner turns it on.",
 	"approved":  "Your routines are on. The first rounds appear in My Day when they come due.",
 	"discarded": "The routines waiting for approval were removed.",
+	"confirmed": "Confirmed. These answers are yours now.",
 	"active":    "Routine turned on. It starts with its next time.",
 	"paused":    "Routine paused. Its past rounds are kept.",
 	"removed":   "Routine removed. Its past rounds are kept.",
@@ -189,6 +192,12 @@ func (h *RoutinesHandler) show(w http.ResponseWriter, r *http.Request, acct doma
 		v.Notice = ""
 	}
 	v.IsOwner = acct.Role == domain.RoleOwner
+	if !setup.Estimated.IsZero() {
+		v.Estimate = &render.RoutineEstimate{
+			When:  setup.Estimated.In(config.BusinessLocation(r.Context(), h.Location)).Format("January 2"),
+			Lines: estimateLines(setup), Seen: setup.EstimatePrint(), CanConfirm: v.IsOwner && !acct.IsStore(),
+		}
+	}
 	if v.Shifts+v.Open+v.Close == "" {
 		var starts []string
 		for _, m := range setup.Settings.ShiftStarts {
