@@ -2,9 +2,10 @@ package repository
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
-	"sort"
+	"slices"
 	"time"
 
 	"aumkeeper/internal/domain"
@@ -83,8 +84,31 @@ func LatestStockMovement(ctx context.Context, db StockCountDB, workspaceID int) 
 // A negative since snapshots stock as it is now. A repeated form (same
 // token) returns the first count.
 func CreateStockCount(ctx context.Context, db StockCountDB, workspaceID int, counted map[int]int, note, token string, since int64, by domain.User) (int, error) {
-	if len(counted) == 0 {
+	return SaveStockCount(ctx, db, workspaceID, StockCountDraft{Kind: domain.CountShelf, Numbers: counted, Note: note, Token: token, Since: since}, by)
+}
+
+// StockCountDraft is a count to save. Numbers are product ID → what was
+// counted, or for an adjustment what to add or take away. Since is as for
+// CreateStockCount; an adjustment has none.
+type StockCountDraft struct {
+	Kind        string
+	Numbers     map[int]int
+	Note, Token string
+	Since       int64
+	Source      string
+	LeftOut     domain.CountLeftOut
+}
+
+// SaveStockCount saves a draft in one go, however many products it has.
+// ErrNotFound when one is no longer an active product of the business, or an
+// adjustment would now take more than there is.
+func SaveStockCount(ctx context.Context, db StockCountDB, workspaceID int, d StockCountDraft, by domain.User) (int, error) {
+	if len(d.Numbers) == 0 {
 		return 0, errors.New("no products counted")
+	}
+	leftOut, err := json.Marshal(d.LeftOut)
+	if err != nil {
+		return 0, fmt.Errorf("stock count left out: %w", err)
 	}
 	tx, err := db.Begin(ctx)
 	if err != nil {
@@ -93,39 +117,45 @@ func CreateStockCount(ctx context.Context, db StockCountDB, workspaceID int, cou
 	defer tx.Rollback(ctx)
 	var id int
 	err = tx.QueryRow(ctx, `
-		INSERT INTO stock_counts (workspace_id, note, created_by, created_email, client_token)
-		VALUES ($1, $2, $3, $4, $5) RETURNING id`,
-		workspaceID, note, nullIfZero(by.ID), by.Email, token).Scan(&id)
+		INSERT INTO stock_counts (workspace_id, note, created_by, created_email, client_token, kind, source, left_out)
+		VALUES ($1, $2, $3, $4, $5, $6, $7, NULLIF($8::jsonb, '{}'::jsonb)) RETURNING id`,
+		workspaceID, d.Note, nullIfZero(by.ID), by.Email, d.Token, d.Kind, d.Source, string(leftOut)).Scan(&id)
 	var pgErr *pgconn.PgError
 	if errors.As(err, &pgErr) && pgErr.Code == "23505" {
 		tx.Rollback(ctx)
-		err := db.QueryRow(ctx, `SELECT id FROM stock_counts WHERE workspace_id = $1 AND client_token = $2`, workspaceID, token).Scan(&id)
+		err := db.QueryRow(ctx, `SELECT id FROM stock_counts WHERE workspace_id = $1 AND client_token = $2`, workspaceID, d.Token).Scan(&id)
 		return id, err
 	}
 	if err != nil {
 		return 0, fmt.Errorf("create stock count: %w", err)
 	}
-	ids := make([]int, 0, len(counted))
-	for pid := range counted {
-		ids = append(ids, pid)
+	ids, numbers := make([]int64, 0, len(d.Numbers)), make([]int32, 0, len(d.Numbers))
+	for pid := range d.Numbers {
+		ids = append(ids, int64(pid))
 	}
-	sort.Ints(ids)
+	slices.Sort(ids)
 	for _, pid := range ids {
-		tag, err := tx.Exec(ctx, `
-			INSERT INTO stock_count_lines (count_id, product_id, expected, counted, last_movement_id)
-			SELECT $1, p.id,
-			       p.stock_quantity - COALESCE((SELECT sum(m.change) FROM stock_movements m
-			           WHERE m.product_id = p.id AND $5::bigint >= 0 AND m.id > $5::bigint), 0), $4,
+		numbers = append(numbers, int32(d.Numbers[int(pid)]))
+	}
+	tag, err := tx.Exec(ctx, `
+		INSERT INTO stock_count_lines (count_id, product_id, expected, counted, last_movement_id)
+		SELECT $1, x.id, x.expected, CASE WHEN $6 THEN x.expected + x.number ELSE x.number END, x.last
+		FROM (
+			SELECT p.id, c.number,
+			       (p.stock_quantity - COALESCE((SELECT sum(m.change) FROM stock_movements m
+			           WHERE m.product_id = p.id AND $5::bigint >= 0 AND m.id > $5::bigint), 0))::int AS expected,
 			       COALESCE((SELECT max(m.id) FROM stock_movements m
-			           WHERE m.product_id = p.id AND ($5::bigint < 0 OR m.id <= $5::bigint)), 0)
-			FROM products p WHERE p.id = $2 AND p.workspace_id = $3 AND p.status = 'active'`,
-			id, pid, workspaceID, counted[pid], since)
-		if err != nil {
-			return 0, fmt.Errorf("add count line: %w", err)
-		}
-		if tag.RowsAffected() == 0 {
-			return 0, ErrNotFound
-		}
+			           WHERE m.product_id = p.id AND ($5::bigint < 0 OR m.id <= $5::bigint)), 0) AS last
+			FROM unnest($2::bigint[], $4::int[]) AS c(id, number)
+			JOIN products p ON p.id = c.id
+			WHERE p.workspace_id = $3 AND p.status = 'active') x
+		WHERE NOT $6 OR x.expected + x.number >= 0`,
+		id, ids, workspaceID, numbers, d.Since, d.Kind == domain.CountAdjustment)
+	if err != nil {
+		return 0, fmt.Errorf("add count lines: %w", err)
+	}
+	if int(tag.RowsAffected()) != len(ids) {
+		return 0, ErrNotFound
 	}
 	return id, tx.Commit(ctx)
 }
@@ -144,15 +174,15 @@ const linesSQL = `
 	       COALESCE(bool_or(m.reason = 'counted'), false) OR EXISTS (
 	           SELECT 1 FROM stock_count_lines nl JOIN stock_counts nc ON nc.id = nl.count_id
 	           WHERE nl.product_id = l.product_id AND nl.count_id <> l.count_id
-	             AND nc.status = 'posted' AND nl.counted_at > l.counted_at
+	             AND nc.status = 'posted' AND nc.kind = 'count' AND nl.counted_at > l.counted_at
 	             AND (nl.counted <> l.counted OR COUNT(m.id) > 0 OR p.stock_quantity <> l.counted)),
-	       l.applied_change
+	       l.applied_change, p.cost::float8
 	FROM stock_count_lines l
 	JOIN products p ON p.id = l.product_id
 	LEFT JOIN stock_movements m ON m.product_id = l.product_id AND m.id > l.last_movement_id
 	     AND (l.movement_id IS NULL OR m.id < l.movement_id)
 	WHERE l.count_id = $1
-	GROUP BY l.count_id, l.product_id, p.name, p.sku, p.unit, l.expected, l.counted, l.counted_at, p.stock_quantity, l.applied_change
+	GROUP BY l.count_id, l.product_id, p.name, p.sku, p.unit, l.expected, l.counted, l.counted_at, p.stock_quantity, p.cost, l.applied_change
 	ORDER BY lower(p.name), l.product_id`
 
 func readLines(ctx context.Context, q interface {
@@ -167,7 +197,7 @@ func readLines(ctx context.Context, q interface {
 	for rows.Next() {
 		var l domain.StockCountLine
 		if err := rows.Scan(&l.ProductID, &l.Name, &l.SKU, &l.Unit, &l.Expected, &l.Counted, &l.CountedAt,
-			&l.Current, &l.MovedSince, &l.MovesSince, &l.CountedSince, &l.AppliedChange); err != nil {
+			&l.Current, &l.MovedSince, &l.MovesSince, &l.CountedSince, &l.AppliedChange, &l.Cost); err != nil {
 			return nil, fmt.Errorf("scan count line: %w", err)
 		}
 		out = append(out, l)
@@ -175,20 +205,40 @@ func readLines(ctx context.Context, q interface {
 	return out, rows.Err()
 }
 
+// notCounted is for lines that add or take away: a shelf count made since
+// doesn't make them out of date.
+func notCounted(lines []domain.StockCountLine) {
+	for i := range lines {
+		lines[i].CountedSince = false
+	}
+}
+
 // GetStockCount returns one of workspaceID's counts with its lines.
 func GetStockCount(ctx context.Context, db StockCountDB, workspaceID, id int) (domain.StockCount, error) {
 	var c domain.StockCount
+	var leftOut []byte
 	err := db.QueryRow(ctx, `
-		SELECT id, status, note, created_email, created_at, posted_email, posted_at
-		FROM stock_counts WHERE id = $1 AND workspace_id = $2`, id, workspaceID).
-		Scan(&c.ID, &c.Status, &c.Note, &c.CreatedEmail, &c.CreatedAt, &c.PostedEmail, &c.PostedAt)
+		SELECT c.id, c.status, c.note, c.created_email, c.created_at, c.posted_email, c.posted_at,
+		       c.kind, c.source, c.left_out, COALESCE(c.undoes, 0), COALESCE(u.id, 0)
+		FROM stock_counts c LEFT JOIN stock_counts u ON u.undoes = c.id
+		WHERE c.id = $1 AND c.workspace_id = $2`, id, workspaceID).
+		Scan(&c.ID, &c.Status, &c.Note, &c.CreatedEmail, &c.CreatedAt, &c.PostedEmail, &c.PostedAt,
+			&c.Kind, &c.Source, &leftOut, &c.Undoes, &c.UndoneBy)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return c, ErrNotFound
 	}
 	if err != nil {
 		return c, fmt.Errorf("stock count: %w", err)
 	}
+	if len(leftOut) > 0 {
+		if err := json.Unmarshal(leftOut, &c.LeftOut); err != nil {
+			return c, fmt.Errorf("stock count left out: %w", err)
+		}
+	}
 	c.Lines, err = readLines(ctx, db, id)
+	if c.Kind != domain.CountShelf {
+		notCounted(c.Lines)
+	}
 	return c, err
 }
 
@@ -207,8 +257,8 @@ func PostStockCount(ctx context.Context, db StockCountDB, workspaceID, id int, d
 	if err := shareWorkspace(ctx, tx, workspaceID); err != nil {
 		return err
 	}
-	var status string
-	err = tx.QueryRow(ctx, `SELECT status FROM stock_counts WHERE id = $1 AND workspace_id = $2 FOR UPDATE`, id, workspaceID).Scan(&status)
+	var status, kind string
+	err = tx.QueryRow(ctx, `SELECT status, kind FROM stock_counts WHERE id = $1 AND workspace_id = $2 FOR UPDATE`, id, workspaceID).Scan(&status, &kind)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return ErrNotFound
 	}
@@ -219,22 +269,33 @@ func PostStockCount(ctx context.Context, db StockCountDB, workspaceID, id int, d
 		return ErrCountClosed
 	}
 	// Lock the products (in ID order) before reading what moved since.
-	if _, err := tx.Exec(ctx, `
-		SELECT p.id FROM products p JOIN stock_count_lines l ON l.product_id = p.id
-		WHERE l.count_id = $1 ORDER BY p.id FOR UPDATE OF p`, id); err != nil {
-		return fmt.Errorf("lock products: %w", err)
+	if err := lockCounted(ctx, tx, id); err != nil {
+		return err
 	}
 	lines, err := readLines(ctx, tx, id)
 	if err != nil {
 		return err
 	}
-	for _, l := range lines {
+	adjust := kind == domain.CountAdjustment
+	reason := domain.StockCounted
+	if adjust {
+		notCounted(lines)
+		reason = domain.StockCorrection
+	}
+	var changes []stockChange
+	applied := make([]int32, len(lines))
+	for i, l := range lines {
 		if l.CountedSince {
 			return &ErrCountStale{Product: l.Name}
 		}
 		change := l.Variance()
-		if l.Changed() {
-			switch decisions[l.ProductID] {
+		// An adjustment is always the difference, whatever happened since.
+		if l.Changed() && !adjust {
+			choice, ok := decisions[l.ProductID]
+			if !ok {
+				choice = decisions[domain.CountEvery]
+			}
+			switch choice {
 			case domain.CountKeepChanges:
 			case domain.CountExact:
 				change = l.Counted - l.Current
@@ -242,22 +303,28 @@ func PostStockCount(ctx context.Context, db StockCountDB, workspaceID, id int, d
 				return ErrCountNeedsDecision
 			}
 		}
-		var movement *int64
+		applied[i] = int32(change)
 		if change != 0 {
 			note := fmt.Sprintf("Stock count #%d: counted %d, expected %d", id, l.Counted, l.Expected)
-			if _, err := moveStock(ctx, tx, workspaceID, l.ProductID, change, domain.StockCounted, note, 0, by); err != nil {
-				return err
+			if adjust {
+				note = fmt.Sprintf("Stock adjustment #%d", id)
 			}
-			var mid int64
-			if err := tx.QueryRow(ctx, `SELECT max(id) FROM stock_movements WHERE product_id = $1`, l.ProductID).Scan(&mid); err != nil {
-				return fmt.Errorf("find movement: %w", err)
-			}
-			movement = &mid
+			changes = append(changes, stockChange{ProductID: l.ProductID, Change: change, Note: note})
 		}
-		if _, err := tx.Exec(ctx, `UPDATE stock_count_lines SET applied_change = $3, movement_id = $4 WHERE count_id = $1 AND product_id = $2`,
-			id, l.ProductID, change, movement); err != nil {
-			return fmt.Errorf("record applied count: %w", err)
-		}
+	}
+	movements, err := moveStockMany(ctx, tx, workspaceID, changes, reason, by)
+	if err != nil {
+		return err
+	}
+	ids, moved := make([]int64, len(lines)), make([]int64, len(lines))
+	for i, l := range lines {
+		ids[i], moved[i] = int64(l.ProductID), movements[l.ProductID]
+	}
+	if _, err := tx.Exec(ctx, `
+		UPDATE stock_count_lines l SET applied_change = c.change, movement_id = NULLIF(c.movement, 0)
+		FROM unnest($2::bigint[], $3::int[], $4::bigint[]) AS c(id, change, movement)
+		WHERE l.count_id = $1 AND l.product_id = c.id`, id, ids, applied, moved); err != nil {
+		return fmt.Errorf("record applied count: %w", err)
 	}
 	if _, err := tx.Exec(ctx, `
 		UPDATE stock_counts SET status = 'posted', posted_by = $2, posted_email = $3, posted_at = NOW() WHERE id = $1`,
@@ -265,6 +332,16 @@ func PostStockCount(ctx context.Context, db StockCountDB, workspaceID, id int, d
 		return fmt.Errorf("post stock count: %w", err)
 	}
 	return tx.Commit(ctx)
+}
+
+// lockCounted locks a count's products, in ID order.
+func lockCounted(ctx context.Context, tx pgx.Tx, id int) error {
+	if _, err := tx.Exec(ctx, `
+		SELECT p.id FROM products p JOIN stock_count_lines l ON l.product_id = p.id
+		WHERE l.count_id = $1 ORDER BY p.id FOR UPDATE OF p`, id); err != nil {
+		return fmt.Errorf("lock products: %w", err)
+	}
+	return nil
 }
 
 // DiscardStockCount closes a draft without changing stock.
@@ -293,6 +370,7 @@ type StockCountSummary struct {
 	By         string
 	Products   int
 	Difference int // sum of counted − expected
+	Kind       string
 }
 
 // RecentStockCounts lists workspaceID's latest counts, open drafts first so
@@ -300,7 +378,7 @@ type StockCountSummary struct {
 func RecentStockCounts(ctx context.Context, db StockCountDB, workspaceID, limit int) ([]StockCountSummary, error) {
 	rows, err := db.Query(ctx, `
 		SELECT c.id, c.status, c.created_at, c.created_email, COUNT(l.product_id)::int,
-		       COALESCE(SUM(l.counted - l.expected), 0)::int
+		       COALESCE(SUM(l.counted - l.expected), 0)::int, c.kind
 		FROM stock_counts c LEFT JOIN stock_count_lines l ON l.count_id = c.id
 		WHERE c.workspace_id = $1
 		GROUP BY c.id ORDER BY (c.status = 'draft') DESC, c.id DESC LIMIT $2`, workspaceID, limit)
@@ -311,7 +389,7 @@ func RecentStockCounts(ctx context.Context, db StockCountDB, workspaceID, limit 
 	var out []StockCountSummary
 	for rows.Next() {
 		var s StockCountSummary
-		if err := rows.Scan(&s.ID, &s.Status, &s.CreatedAt, &s.By, &s.Products, &s.Difference); err != nil {
+		if err := rows.Scan(&s.ID, &s.Status, &s.CreatedAt, &s.By, &s.Products, &s.Difference, &s.Kind); err != nil {
 			return nil, fmt.Errorf("scan stock count: %w", err)
 		}
 		out = append(out, s)

@@ -253,6 +253,7 @@ func (s *WorkspaceDataStore) ListCounts(ctx context.Context, workspaceID int) (m
 		UNION ALL SELECT 'staff', count(*) FROM staff WHERE workspace_id = $1
 		UNION ALL SELECT 'tasks', count(*) FROM tasks WHERE workspace_id = $1
 		UNION ALL SELECT 'orders', count(*) FROM orders WHERE workspace_id = $1
+		UNION ALL SELECT 'stock_counts', count(*) FROM stock_counts WHERE workspace_id = $1
 		UNION ALL SELECT 'shifts', count(*) FROM shifts WHERE workspace_id = $1
 		UNION ALL SELECT 'suppliers', count(*) FROM suppliers WHERE workspace_id = $1
 		UNION ALL SELECT 'income_and_expenses', count(*) FROM ledger_entries WHERE workspace_id = $1`, workspaceID)

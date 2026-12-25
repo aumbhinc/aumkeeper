@@ -9,6 +9,17 @@ const (
 	CountDiscarded = "discarded"
 )
 
+// What a count does to stock (#1747).
+const (
+	CountShelf      = "count"      // stock becomes what was counted
+	CountAdjustment = "adjustment" // each line adds or takes away
+	CountUndo       = "undo"       // puts back what a posted one changed
+)
+
+// CountEvery is the key of a choice made for every product that moved and
+// has no choice of its own.
+const CountEvery = 0
+
 // Choices for a product whose stock moved after it was counted.
 const (
 	// CountKeepChanges applies only the counting difference, so sales and
@@ -28,6 +39,58 @@ type StockCount struct {
 	PostedEmail  string
 	PostedAt     *time.Time
 	Lines        []StockCountLine
+
+	Kind     string // CountShelf, CountAdjustment or CountUndo
+	Source   string // the file's name, or ""
+	LeftOut  CountLeftOut
+	Undoes   int // the count this one undid, or 0
+	UndoneBy int // the count that undid this one, or 0
+}
+
+// CountLeftOut is what a file held that is not in the count.
+type CountLeftOut struct {
+	Blank   int            `json:"blank,omitempty"`  // products without a number: not counted, never 0
+	Hidden  int            `json:"hidden,omitempty"` // rows hidden or filtered out in Excel
+	Unused  []string       `json:"unused,omitempty"` // columns and sheets that were not read
+	Notes   []string       `json:"notes,omitempty"`  // what was read in a way worth checking
+	Rows    []CountProblem `json:"rows,omitempty"`   // lines to look at
+	Unknown int            `json:"unknown,omitempty"`
+}
+
+// CountProblem is one line of a file that was not counted, and why. Line is
+// 0 for a product left out later.
+type CountProblem struct {
+	Line   int    `json:"line,omitempty"`
+	Code   string `json:"code,omitempty"`
+	Name   string `json:"name,omitempty"`
+	Number string `json:"number,omitempty"` // as written
+	Why    string `json:"why"`
+}
+
+// CountProduct is a product as a counted file is matched to it.
+type CountProduct struct {
+	ID         int
+	Name, SKU  string
+	Unit       string
+	Category   string
+	Active     bool
+	Stock      int
+	NotCounted bool
+	Codes      []CountCode
+	Packs      []CountPack
+}
+
+// CountCode is a barcode, or a pack's own SKU. PackID is 0 for one unit.
+type CountCode struct {
+	Code   string
+	PackID int
+}
+
+// CountPack is a pack in use, such as a case of 24.
+type CountPack struct {
+	ID    int
+	Name  string
+	Units int
 }
 
 // StockCountLine is one product's count. Expected is the stock when it was
@@ -47,6 +110,7 @@ type StockCountLine struct {
 	MovesSince    int
 	CountedSince  bool
 	AppliedChange *int
+	Cost          float64 // recorded cost of one unit now, 0 when unknown
 }
 
 // Variance is counted minus expected: + found, − missing.
@@ -54,3 +118,13 @@ func (l StockCountLine) Variance() int { return l.Counted - l.Expected }
 
 // Changed reports whether stock moved after the product was counted.
 func (l StockCountLine) Changed() bool { return l.MovesSince > 0 }
+
+// UndoLine is what undoing a count does to one product. Left says why it is
+// left alone, and is "" when Change is put back.
+type UndoLine struct {
+	ProductID int
+	Name, SKU string
+	Current   int
+	Change    int
+	Left      string
+}
