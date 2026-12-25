@@ -459,7 +459,7 @@ func (h *GoOnlineHandler) goOnline(w http.ResponseWriter, r *http.Request, acct 
 	}
 	// The store is live now: record the step even if a second tap has
 	// already cancelled this request.
-	if err := repository.RecordOnboardingStep(context.WithoutCancel(r.Context()), h.DB, ws, acct.User.ID, repository.OnboardingWentOnline); err != nil {
+	if err := repository.RecordWentOnline(context.WithoutCancel(r.Context()), h.DB, ws, acct.User.ID); err != nil {
 		log.Printf("go online: funnel online step workspace=%d: %v", ws, err)
 	}
 	log.Printf("growth_event=went_online workspace_id=%d", ws)
