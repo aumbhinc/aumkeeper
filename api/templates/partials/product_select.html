@@ -3,10 +3,7 @@
      sends the ticked ids, or the list's filters for everything in it, to the
      check page. The server chooses the products: see product_bulk.go. */}}
 {{ define "product_select" }}
-<div class="select-start" id="select-start" hidden>
-  <button type="button" class="btn plain" id="select-on">Select products</button>
-  <a href="/products/bulk/suggest">Suggest categories</a>
-</div>
+<button type="button" class="select-on" id="select-on" hidden>Select</button>
 <div class="select-bar" id="select-bar" data-fab-bar role="region" aria-label="Change selected products" hidden>
   <div class="select-row">
     <strong id="select-count" role="status">0 chosen</strong>
@@ -17,24 +14,27 @@
     <button type="button" class="btn primary" data-bulk="category" disabled>Put in a category</button>
     <button type="button" class="btn plain" data-bulk="offline" disabled>Take offline</button>
   </div>
+  <div class="select-row"><a href="/products/bulk/suggest">Suggest categories</a></div>
 </div>
 <form method="POST" action="/products/bulk/check" id="select-form" hidden></form>
 <style>
-.select-start{display:flex;gap:16px;align-items:center;margin-bottom:10px}
-.select-start a{display:inline-flex;align-items:center;min-height:44px;color:var(--action);font-weight:600}
+/* In the heading's line, so the list starts no lower than before. */
+.select-on{min-width:44px;min-height:44px;margin:-6px 0;padding:0;border:0;background:none;color:var(--action);font-weight:600;cursor:pointer}
+@media (max-width:767px){ .head{gap:10px;flex-wrap:wrap} .head a{white-space:nowrap} }
+.select-row a{display:inline-flex;align-items:center;min-height:44px;color:var(--action);font-weight:600}
 .select-bar{position:fixed;left:0;right:0;bottom:0;z-index:25;padding:10px 16px calc(10px + var(--safe-b));background:var(--surface);border-top:.5px solid var(--line)}
 .select-row{display:flex;flex-wrap:wrap;gap:8px;align-items:center;justify-content:center;max-width:640px;margin:0 auto 8px}
 .select-row:last-child{margin-bottom:0}
 .select-row strong{margin-right:auto}
 .select-row .btn{min-height:44px}
-.select-row:last-child .btn{flex:1 1 140px;padding:0 8px;white-space:nowrap}
+.select-row .btn[data-bulk]{flex:1 1 140px;padding:0 8px;white-space:nowrap}
 .select-bar .btn:disabled{opacity:.45;cursor:default}
-body.selecting{padding-bottom:calc(150px + var(--safe-b));--fab-lift:130px !important}
+body.selecting{padding-bottom:calc(200px + var(--safe-b));--fab-lift:175px !important}
 body.selecting .toolbar{display:none}
 /* Above the tab bar, as a page toolbar is (app_nav.html). */
 @media (max-width:1023px){
   body:has(.appnav-tabs) .select-bar{bottom:calc(55px + env(safe-area-inset-bottom,0px));padding-bottom:10px}
-  body.selecting:has(.appnav-tabs){--fab-lift:185px !important}
+  body.selecting:has(.appnav-tabs){--fab-lift:230px !important}
 }
 .selecting .item[aria-pressed]::after{content:"";position:absolute;left:52px;top:6px;width:24px;height:24px;border-radius:50%;border:2px solid var(--text-muted);background:var(--surface);box-sizing:border-box}
 .selecting .item[aria-pressed="true"]::after{content:"✓";border-color:var(--action);background:var(--action);color:var(--on-action);font:700 16px/20px var(--font);text-align:center}
@@ -51,7 +51,9 @@ document.addEventListener("DOMContentLoaded", function () {
   var list = $("list"), q = $("q");
   if (!list || !q) return;
   var chosen = new Set(), all = false, on = false, found = 0, filters = "", asked = 0;
-  $("select-start").hidden = false;
+  var start = $("select-on"), head = document.querySelector(".head");
+  head.insertBefore(start, head.querySelector(".head-actions"));
+  start.hidden = false;
 
   function pressed(sel, key) {
     var b = document.querySelector(sel + ' [aria-pressed="true"]');
@@ -94,7 +96,7 @@ document.addEventListener("DOMContentLoaded", function () {
     document.body.classList.toggle("selecting", on);
     list.classList.toggle("selecting", on);
     $("select-bar").hidden = !on;
-    $("select-start").hidden = on;
+    start.hidden = on;
     paint(); refresh();
   }
   $("select-on").addEventListener("click", function () { mode(true); });

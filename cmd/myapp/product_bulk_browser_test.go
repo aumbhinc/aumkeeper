@@ -85,6 +85,12 @@ func TestBulkProductsInBrowser(t *testing.T) {
 				network.SetCookie("aumkeeper_session", s.owner.token).WithDomain("127.0.0.1").WithPath("/").WithHTTPOnly(true))
 			run("products", chromedp.Navigate(base+"/products"), chromedp.WaitVisible(`#select-on`, chromedp.ByQuery))
 
+			if dir := os.Getenv("SHOTS"); dir != "" {
+				var page []byte
+				run("shot", chromedp.CaptureScreenshot(&page))
+				_ = os.WriteFile(dir+"/"+size.schema+"-first.png", page, 0o600)
+			}
+
 			// A row still opens its sheet until choosing starts.
 			click(`#list .item`)
 			wait("the sheet", `document.getElementById("sheet").open`)
@@ -127,7 +133,7 @@ func TestBulkProductsInBrowser(t *testing.T) {
 			}
 			click(`#bulk-apply button`)
 			wait("done", `document.getElementById("toast").textContent.includes("1 product was put")`)
-			wait("the search is kept", `document.getElementById("q").value === "zinnia" && !document.getElementById("select-start").hidden`)
+			wait("the search is kept", `document.getElementById("q").value === "zinnia" && !document.getElementById("select-on").hidden`)
 			var category string
 			if err := s.pool.QueryRow(ctx, `SELECT category FROM products WHERE id = $1`, s.zinnia).Scan(&category); err != nil || category != "Seed packets" {
 				t.Fatalf("category %q (%v)", category, err)
