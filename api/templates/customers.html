@@ -219,6 +219,7 @@ a.fact span{color:var(--action)}
       {{ if $v.Rows }}<div class="subtitle">{{ len $v.Rows }} {{ if eq (len $v.Rows) 1 }}customer{{ else }}customers{{ end }}{{ if $v.Inactive }} · {{ $v.Inactive }} inactive{{ end }}{{ if and $.Account.CanManageCash (gt (len $v.Rows) 1) }} · <a class="dup-link" href="/customers/duplicates">Find duplicates</a>{{ end }}</div>{{ end }}
     </div>
     <div class="head-actions">
+      {{ if $v.CanImport }}<a class="btn" href="/customers/import">Add several</a>{{ end }}
       <a class="btn primary" href="/addcustomer">Add customer</a>
     </div>
   </div>
@@ -353,7 +354,7 @@ a.fact span{color:var(--action)}
 </main>
 
 <nav class="toolbar" data-fab-bar aria-label="Actions">
-  <a class="btn" href="/orders">Orders</a>
+  {{ if $v.CanImport }}<a class="btn" href="/customers/import">Add several</a>{{ else }}<a class="btn" href="/orders">Orders</a>{{ end }}
   <a class="btn primary" href="/addcustomer">Add customer</a>
 </nav>
 

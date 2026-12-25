@@ -272,7 +272,7 @@ a.fact span{color:var(--action)}
     </div>
     <div class="head-actions">
       {{ if $v.CanManagePickup }}<a class="btn" href="/orders/pickups">Pickup queue</a>{{ end }}
-      {{ if $v.PickupOnly }}<a class="btn" href="/orders">All orders</a>{{ else }}<a class="btn primary" href="/addorder">New order</a>{{ end }}
+      {{ if $v.PickupOnly }}<a class="btn" href="/orders">All orders</a>{{ else }}{{ if $v.CanImport }}<a class="btn" href="/orders/import">Add several</a>{{ end }}<a class="btn primary" href="/addorder">New order</a>{{ end }}
     </div>
   </div>
 
@@ -383,7 +383,7 @@ a.fact span{color:var(--action)}
 </main>
 
 <nav class="toolbar" data-fab-bar aria-label="Actions">
-  <a class="btn" href="/invoices">Invoices</a>
+  {{ if $v.CanImport }}<a class="btn" href="/orders/import">Add several</a>{{ else }}<a class="btn" href="/invoices">Invoices</a>{{ end }}
   <a class="btn primary" href="/addorder">New order</a>
 </nav>
 

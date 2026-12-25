@@ -147,6 +147,10 @@ func (h *OrdersHandler) list(w http.ResponseWriter, r *http.Request) {
 			}
 		}
 	}
+	if q.Get("done") == "list_added" {
+		view.Notice = "Your orders were added."
+	}
+	view.CanImport = h.Orders != nil && canManage(r)
 	switch q.Get("error") {
 	case "status":
 		view.Error = "Only open orders can be fulfilled or cancelled."

@@ -248,9 +248,13 @@ func (h *CustomersHandler) list(w http.ResponseWriter, r *http.Request) {
 			}
 		}
 	}
-	if q.Get("msg") == "deleted" {
+	switch q.Get("msg") {
+	case "deleted":
 		view.Notice = "The customer was deleted."
+	case "list_added":
+		view.Notice = "Your list was added."
 	}
+	view.CanImport = h.Service != nil && canManage(r)
 	// No customer is opened unless asked for: on a phone the card is a
 	// sheet over the list. Wide screens show the first one from script.
 

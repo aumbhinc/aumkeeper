@@ -1452,6 +1452,78 @@
       "autonomy": "none"
     },
     {
+      "key": "POST /tasks/import",
+      "surface": "form",
+      "route": "/tasks/import",
+      "job": "team-operations",
+      "service": "services.ListImportService",
+      "permission": "owner-admin",
+      "status": "blocked:no-typed-tool",
+      "tool": "",
+      "autonomy": "none",
+      "note": "Adds many tasks from a list."
+    },
+    {
+      "key": "POST /tasks/import/commit",
+      "surface": "form",
+      "route": "POST /tasks/import/commit",
+      "job": "team-operations",
+      "service": "services.ListImportService",
+      "permission": "owner-admin",
+      "status": "blocked:no-typed-tool",
+      "tool": "",
+      "autonomy": "none",
+      "note": "Adds many tasks from a list."
+    },
+    {
+      "key": "POST /customers/import",
+      "surface": "form",
+      "route": "/customers/import",
+      "job": "signup-to-first-sale",
+      "service": "services.ListImportService",
+      "permission": "owner-admin",
+      "status": "blocked:no-typed-tool",
+      "tool": "",
+      "autonomy": "none",
+      "note": "Adds many customers from a list."
+    },
+    {
+      "key": "POST /customers/import/commit",
+      "surface": "form",
+      "route": "POST /customers/import/commit",
+      "job": "signup-to-first-sale",
+      "service": "services.ListImportService",
+      "permission": "owner-admin",
+      "status": "blocked:no-typed-tool",
+      "tool": "",
+      "autonomy": "none",
+      "note": "Adds many customers from a list."
+    },
+    {
+      "key": "POST /orders/import",
+      "surface": "form",
+      "route": "/orders/import",
+      "job": "signup-to-first-sale",
+      "service": "services.ListImportService",
+      "permission": "owner-admin",
+      "status": "blocked:no-typed-tool",
+      "tool": "",
+      "autonomy": "none",
+      "note": "Places many open orders from a list. Takes no payment."
+    },
+    {
+      "key": "POST /orders/import/commit",
+      "surface": "form",
+      "route": "POST /orders/import/commit",
+      "job": "signup-to-first-sale",
+      "service": "services.ListImportService",
+      "permission": "owner-admin",
+      "status": "blocked:no-typed-tool",
+      "tool": "",
+      "autonomy": "none",
+      "note": "Places many open orders from a list. Takes no payment."
+    },
+    {
       "key": "POST /staffs/import",
       "surface": "form",
       "route": "/staffs/import",

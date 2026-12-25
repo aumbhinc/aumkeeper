@@ -21,6 +21,7 @@
     <section class="card task-toolbar">
         <div class="task-head">
             <h1>Tasks</h1>
+            {{ if and .CanDelete (not .Unavailable) }}<a class="btn" href="/tasks/import">Add several</a>{{ end }}
             <a class="btn btn-primary" href="/addtask{{ with .StaffFilter }}?staff={{ . }}{{ end }}">
                 {{ icon "plus" }}Add task
             </a>

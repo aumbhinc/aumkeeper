@@ -47,6 +47,7 @@ func NewTasksHandler(r *render.Renderer, tasks *services.TaskService, staff *ser
 // parameter (shared with the staff page).
 var TaskNotices = map[string]string{
 	"task_added":          "Task added.",
+	"task_list_added":     "Your list was added.",
 	"task_start":          "Task started.",
 	"task_done":           "Task marked done. If it needs checking, it's now waiting for an owner or admin.",
 	"task_approve":        "Checked and approved. The task is done.",
