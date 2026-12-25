@@ -107,6 +107,16 @@ func TestReadOddReports(t *testing.T) {
 				12/13/2026,2,Pen,1,1.00
 				12/14/2026,2,Total Wipes,1,4.98
 				12/14/2026,3,Ham,1,2.00`},
+		{name: "a check's own total on its rows", days: "261213 261214", net: 1400, qty: 7000, cost: none,
+			file: `Date,Check,Item,Qty,Net Sales
+				12/13/2026,1,Soup,2,4.00
+				12/13/2026,1,Bread,1,3.00
+				12/13/2026,1,Check Total,3,7.00
+				12/14/2026,2,Tea,1,2.00
+				12/14/2026,2,Check Total,1,2.00
+				12/14/2026,3,Pie,2,4.00
+				12/14/2026,3,Milk,1,1.00
+				12/14/2026,3,Patio Total,,5.00`},
 		{name: "subtotals with an average price", days: "-", net: 1900, qty: 8000, cost: none,
 			file: `Item,Qty,Avg Price,Net Sales
 				Drinks,,,

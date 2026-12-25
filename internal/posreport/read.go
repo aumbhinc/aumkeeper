@@ -823,6 +823,9 @@ func (w *walk) total(r *sheetimport.Row, code, name string, net int64, known boo
 	case group, w.rep.Kind == DailyTotals:
 		return 's'
 	case t.text(r, FieldReceipt) != "":
+		if adds && w.partLines > 1 && (counted == blank || qty == w.partQty) && w.sameReceipt(oneLine(t.text(r, FieldReceipt))) {
+			return 's' // all that the receipt has so far
+		}
 		return 0 // sold on that receipt
 	case adds && w.partLines > 1:
 		if counted == good && qty != w.partQty {
@@ -833,6 +836,12 @@ func (w *walk) total(r *sheetimport.Row, code, name string, net int64, known boo
 		return guess()
 	}
 	return 0
+}
+
+// sameReceipt says that the lines since the last subtotal are all on it.
+func (w *walk) sameReceipt(receipt string) bool {
+	lines := w.rep.Lines
+	return !slices.ContainsFunc(lines[len(lines)-w.partLines:], func(l Line) bool { return l.Receipt != receipt })
 }
 
 // state keeps the report's own total: the last row that says so, but not
@@ -861,7 +870,7 @@ func totalWord(s string) bool {
 var (
 	grandWords = set("grand report overall final company")
 	wholeWords = set("grand report overall final company all net sales gross amount for the of")
-	partWords  = set("sub store week month subtotal page department dept category group class section day daily date shift receipt transaction order ticket invoice register item by")
+	partWords  = set("sub store week month subtotal page department dept category group class section day daily date shift receipt transaction order ticket check bill tab table invoice register item by")
 	countWords = set("item items row rows record records product products line lines count qty")
 )
 
