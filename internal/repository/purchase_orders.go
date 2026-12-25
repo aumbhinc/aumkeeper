@@ -855,6 +855,9 @@ type POBillInput struct {
 	TaxTreatment string
 	// Now is the clock used when On is zero; zero means time.Now().
 	Now time.Time
+	// OnlyBill refuses the bill with ErrPurchaseBilled when the order already
+	// has another one: a purchase form's bill is the whole delivery's (#1733).
+	OnlyBill bool
 }
 
 // POBill is a recorded supplier bill.
@@ -950,6 +953,17 @@ func RecordSupplierBill(ctx context.Context, pool *pgxpool.Pool, ws int, poID in
 		return prior, nil
 	} else if !errors.Is(err, ErrNotFound) {
 		return POBill{}, err
+	}
+	if in.OnlyBill {
+		// Every bill on the order waits for the supplier's row above, so none
+		// can be added between this look and the insert below.
+		var billed bool
+		if err := tx.QueryRow(ctx, `SELECT EXISTS (SELECT 1 FROM purchase_order_bills WHERE workspace_id = $1 AND po_id = $2)`, ws, poID).Scan(&billed); err != nil {
+			return POBill{}, fmt.Errorf("read bills: %w", err)
+		}
+		if billed {
+			return POBill{}, ErrPurchaseBilled
+		}
 	}
 	if in.InvoiceRef != "" {
 		var one int

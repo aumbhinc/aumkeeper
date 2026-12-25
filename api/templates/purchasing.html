@@ -156,9 +156,12 @@ details.pu-card summary{cursor:pointer;font-weight:600;min-height:44px;display:f
   {{ with $v.Error }}<div class="pu-banner problem" role="alert">{{ . }}</div>{{ end }}
 
   <nav class="pu-actions" aria-label="Quick actions">
-    <a class="pu-btn{{ if not $reader }} primary{{ end }}" href="/purchasing/payables">{{ if $reader }}What is owed{{ else }}Pay suppliers{{ end }}</a>
+    {{ if not $reader }}<a class="pu-btn primary" href="/purchasing/buy">Record a purchase</a>
+    {{ if $v.ScanInvoice }}<a class="pu-btn" href="/dashboard#aum">Scan an invoice</a>{{ end }}{{ end }}
+    <a class="pu-btn" href="/purchasing/payables">{{ if $reader }}What is owed{{ else }}Pay suppliers{{ end }}</a>
     <a class="pu-btn" href="/purchasing/suppliers">Suppliers</a>
   </nav>
+  {{ if not $reader }}<p class="pu-sub">A delivery with its invoice: Record a purchase receives the stock and records the bill and the payment after one check.{{ if $v.ScanInvoice }} Scan an invoice opens Aum: tap Invoice photo there, and Aum reads it and fills the purchase in for you to check.{{ end }} Nothing is recorded until you confirm.</p>{{ end }}
 
   {{ if not $reader }}
   <section class="pu-card" aria-labelledby="pu-reorder">
