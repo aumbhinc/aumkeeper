@@ -56,6 +56,8 @@ type AdminHandler struct {
 	// Success loads every business's lifecycle stage for the customer
 	// success command center (#1192). Optional.
 	Success func(context.Context) ([]success.Customer, bool, error)
+	// SuccessWeeks summarizes activation by registration week (#1671).
+	SuccessWeeks func(context.Context) ([]success.Week, error)
 	// Incidents loads Aum AI's Action Required inbox (#1201). Optional.
 	Incidents func(context.Context) (aumai.Inbox, error)
 	// IncidentAct acknowledges or closes an incident (#1201). Optional.

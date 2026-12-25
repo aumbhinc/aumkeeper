@@ -194,6 +194,7 @@ func TestRoleMatrix(t *testing.T) {
 		{"/admin", notFound, notFound, notFound},
 		{"/admin/users", notFound, notFound, notFound},
 		{"/admin/growth", notFound, notFound, notFound},
+		{"/admin/success", notFound, notFound, notFound},
 		{"/admin/ai-economics", notFound, notFound, notFound},
 		{"/admin/hq", notFound, notFound, notFound},
 		{"/admin/businesses.csv", notFound, notFound, notFound},

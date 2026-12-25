@@ -80,15 +80,20 @@ type Signals struct {
 	Unclaimed   bool
 	CreatedAt   time.Time
 
-	FirstProductAt   *time.Time
-	FirstPublishedAt *time.Time // earliest product customers can see now (its creation time)
-	PublishedCount   int        // products customers can see in the store now, quote items included
-	OrderableCount   int        // of those, priced ones with pickup, delivery or shipping
-	InquiryCount     int        // of those, ones customers can ask a quote for
+	FirstProductAt *time.Time
+	// FirstPublishedAt is when the earliest product customers can see now
+	// was created. It is not when the business went online.
+	FirstPublishedAt *time.Time
+	PublishedCount   int // products customers can see in the store now, quote items included
+	OrderableCount   int // of those, priced ones with pickup, delivery or shipping
+	InquiryCount     int // of those, ones customers can ask a quote for
 	StoreEnabled     bool
 	StoreUpdatedAt   *time.Time
 	FirstOnlineAt    *time.Time
-	FirstPaidSaleAt  *time.Time
+	FirstPaidSaleAt  *time.Time // read from the orders, counter and online
+	PaidSaleUntimed  bool       // has a paid sale whose time wasn't recorded
+	WentOnlineAt     *time.Time // the recorded went_online event
+	StaffPrepared    bool       // prepared by our team, claimed by the owner later
 	PlanPaidAt       *time.Time // first activated plan order, or card subscription start
 	PlanPastDue      bool
 	PlanActive       bool
@@ -128,8 +133,8 @@ func Classify(s Signals, now time.Time) Customer {
 		c.Stage, c.StageSince = Growing, at(s.PlanPaidAt)
 	case s.PlanActive || s.PlanPastDue:
 		c.Stage, c.StageSince = Paying, at(s.PlanPaidAt)
-	case s.FirstPaidSaleAt != nil:
-		c.Stage, c.StageSince = FirstSale, *s.FirstPaidSaleAt
+	case s.HasPaidSale():
+		c.Stage, c.StageSince = FirstSale, at(s.FirstPaidSaleAt)
 	case s.FirstOnlineAt != nil:
 		c.Stage, c.StageSince = FirstOrder, *s.FirstOnlineAt
 	case s.StoreEnabled && s.PublishedCount > 0:
@@ -372,7 +377,7 @@ func loadPage(ctx context.Context, db DB, now time.Time, after *Customer) (list 
 	const visible = `p.online_published AND p.status = 'active' AND p.online_price IS NOT NULL AND p.min_age IS NULL`
 	rows, err := db.Query(ctx, `
 		SELECT w.id, w.name, COALESCE(w.industry, ''), COALESCE(u.email, ''), COALESCE(w.unclaimed, false), w.created_at,
-		       (SELECT min(p.created_at) FROM products p WHERE p.workspace_id = w.id),
+		       `+firstProductSQL+`,
 		       (SELECT min(p.created_at) FROM products p WHERE p.workspace_id = w.id AND `+visible+`),
 		       (SELECT count(*) FROM products p WHERE p.workspace_id = w.id AND `+visible+`),
 		       (SELECT count(*) FROM products p WHERE p.workspace_id = w.id AND `+visible+`
@@ -381,8 +386,9 @@ func loadPage(ctx context.Context, db DB, now time.Time, after *Customer) (list 
 		       COALESCE(sf.enabled, false), sf.updated_at,
 		       (SELECT min(o.created_at) FROM orders o WHERE o.workspace_id = w.id AND o.channel <> 'counter'
 		           AND o.status <> 'cancelled'),
-		       (SELECT min(g.occurred_at) FROM growth_conversion_events g
-		           WHERE g.workspace_id = w.id AND g.event_type = 'first_paid_sale'),
+		       ps.first_at, COALESCE(ps.has AND ps.first_at IS NULL, false),
+		       `+wentOnlineSQL+`,
+		       `+preparedByStaffSQL+`,
 		       LEAST((SELECT min(po.activated_at) FROM plan_orders po WHERE po.workspace_id = w.id),
 		             CASE WHEN s.stripe_subscription_id IS NOT NULL THEN s.updated_at END),
 		       COALESCE(`+status+` = 'past_due', false),
@@ -405,7 +411,7 @@ func loadPage(ctx context.Context, db DB, now time.Time, after *Customer) (list 
 		FROM workspaces w
 		LEFT JOIN users u ON u.id = w.created_by
 		LEFT JOIN storefronts sf ON sf.workspace_id = w.id
-		LEFT JOIN subscriptions s ON s.workspace_id = w.id
+		LEFT JOIN subscriptions s ON s.workspace_id = w.id`+paidSaleJoin+`
 		WHERE $4::timestamptz IS NULL OR (w.created_at, w.id) < ($4::timestamptz, $5::bigint)
 		ORDER BY w.created_at DESC, w.id DESC
 		LIMIT $1`, Limit+1, now, fmt.Sprintf("%d seconds", int(OrderWaitLimit.Seconds())), afterCreated, afterID)
@@ -417,7 +423,7 @@ func loadPage(ctx context.Context, db DB, now time.Time, after *Customer) (list 
 		var s Signals
 		if err := rows.Scan(&s.WorkspaceID, &s.Name, &s.Industry, &s.OwnerEmail, &s.Unclaimed, &s.CreatedAt,
 			&s.FirstProductAt, &s.FirstPublishedAt, &s.PublishedCount, &s.OrderableCount, &s.InquiryCount,
-			&s.StoreEnabled, &s.StoreUpdatedAt, &s.FirstOnlineAt, &s.FirstPaidSaleAt, &s.PlanPaidAt,
+			&s.StoreEnabled, &s.StoreUpdatedAt, &s.FirstOnlineAt, &s.FirstPaidSaleAt, &s.PaidSaleUntimed, &s.WentOnlineAt, &s.StaffPrepared, &s.PlanPaidAt,
 			&s.PlanPastDue, &s.PlanActive, &s.OrdersWaiting, &s.OpenPickups, &s.SalesLast30, &s.LastActivityAt); err != nil {
 			return nil, false, fmt.Errorf("success: load: %w", err)
 		}

@@ -1348,6 +1348,9 @@ func buildRoutesWithMailer(renderer *render.Renderer, pool *pgxpool.Pool, mailer
 		adminHandler.Success = func(ctx context.Context) ([]success.Customer, bool, error) {
 			return success.Load(ctx, pool, time.Now())
 		}
+		adminHandler.SuccessWeeks = func(ctx context.Context) ([]success.Week, error) {
+			return success.Weekly(ctx, pool, time.Now())
+		}
 		adminHandler.Incidents = func(ctx context.Context) (aumai.Inbox, error) {
 			return aumai.LoadInbox(ctx, pool, time.Now())
 		}
