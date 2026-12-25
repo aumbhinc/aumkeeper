@@ -346,6 +346,13 @@ func fillDashboard(v *render.DashboardView, o services.Overview) {
 				Detail: "Review stock and approve replenishment if needed.",
 			})
 		}
+		if b.Uncounted > 0 {
+			v.Attention = append(v.Attention, render.AttentionItem{
+				Icon: "box", Tone: "blue", Href: "/products?show=uncounted",
+				Title:  plural(b.Uncounted, "product") + " not counted yet",
+				Detail: "Count what is on the shelf so AumKeeper knows what you have.",
+			})
+		}
 	}
 	if o.Money && !o.MoneyFailed && o.Profit != nil && (o.Profit.MissingOrders > 0 || o.Profit.MissingReversals > 0) {
 		v.Attention = append(v.Attention, render.AttentionItem{

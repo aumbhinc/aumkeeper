@@ -388,7 +388,7 @@ func renderCatalog(business string, opts CatalogOptions, items []domain.Product,
 			price += " / " + u
 		}
 		pdf.CellFormat(tw*0.6, 7, tr(price), "", 0, "L", false, 0, "")
-		if opts.ShowStock {
+		if opts.ShowStock && !p.NotCounted {
 			pdf.SetFont("Helvetica", "", 8.5)
 			stock := fmt.Sprintf("%d in stock", p.StockQuantity)
 			if p.StockQuantity <= 0 {

@@ -173,6 +173,7 @@ func fillExecutive(v *render.ExecutiveView, s domain.ExecutiveSummary) {
 	}
 	v.TopProducts = rankRows(s.TopProducts)
 	v.TopCustomers = rankRows(s.TopCustomers)
+	v.NotCounted = s.NotCounted
 	for _, p := range s.LowStock {
 		v.LowStock = append(v.LowStock, render.LowStockRow{Name: p.Name, SKU: p.SKU, Unit: p.Unit, Stock: p.StockQuantity, Reorder: p.ReorderLevel})
 	}

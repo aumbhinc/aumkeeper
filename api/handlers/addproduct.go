@@ -101,11 +101,13 @@ func (h *AddProductHandler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 
 		readMaster(r, &form)
 		product, fieldErrs := productFromForm(form)
+		// An empty price would be saved as 0 and the item would sell for
+		// free (#1619).
+		if form.Price == "" {
+			fieldErrs["price"] = "Enter the selling price, including 0.00 for a free item."
+		}
 		fromSale := r.URL.Query().Get("next") == "order"
 		if fromSale {
-			if form.Price == "" {
-				fieldErrs["price"] = "Enter the selling price, including 0.00 for a free item."
-			}
 			if product.StockQuantity == 0 && fieldErrs["stockQuantity"] == "" {
 				fieldErrs["stockQuantity"] = "Enter at least 1 in stock to sell this product."
 			}

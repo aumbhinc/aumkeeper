@@ -181,6 +181,8 @@ func TestRoleMatrix(t *testing.T) {
 		{"/data/export.zip", ok, ok, forbidden},
 		{"/data/audit", ok, forbidden, forbidden},
 		{"/executive", ok, ok, forbidden},
+		{"/executive/products?" + period, ok, ok, forbidden},
+		{"/executive/products?format=csv&" + period, ok, ok, forbidden},
 		{"/executive/export.csv?kind=sales&" + period, ok, ok, forbidden},
 		{"/products/catalog.pdf", ok, ok, ok},
 		{"/team", ok, ok, ok},
@@ -226,7 +228,7 @@ func TestRoleMatrix(t *testing.T) {
 	} {
 		check("other business", otherB, http.MethodGet, path, nil, notFound)
 	}
-	for _, path := range []string{"/executive?" + period, "/ledger", "/invoices", "/customers", "/products"} {
+	for _, path := range []string{"/executive?" + period, "/executive/products?" + period, "/executive/products?format=csv&" + period, "/ledger", "/invoices", "/customers", "/products"} {
 		if body := otherB.page(path); strings.Contains(body, "Saffron Matrix") || strings.Contains(body, "Matrixson") || strings.Contains(body, "Matrix rent") {
 			t.Errorf("other business GET %s shows business A's records", path)
 		}

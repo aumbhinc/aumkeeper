@@ -344,15 +344,17 @@ func postSaleReversal(ctx context.Context, tx pgx.Tx, workspaceID, orderID int, 
 	// page) has no counter sale journal: its sale is in the invoice's issue
 	// journal and its money in the payment journals. The reversal reverses
 	// those. Posting a backdated sale here would book the sale twice and
-	// leave the original in the books after a full refund.
+	// leave the original in the books after a full refund. A free order's
+	// invoice has only a cost journal, so that is what is reversed (#1656).
 	if saleJournal == 0 {
 		var invoiceID int
 		var issueJournal int64
 		err := tx.QueryRow(ctx, `
 			SELECT i.id, j.id FROM invoices i
-			JOIN accounting_journals j ON j.workspace_id = i.workspace_id AND j.posted AND j.source_key = 'invoice-issue:' || i.id::text
+			JOIN accounting_journals j ON j.workspace_id = i.workspace_id AND j.posted
+				AND j.source_key IN ('invoice-issue:' || i.id::text, 'invoice-cost:' || i.id::text)
 			WHERE i.workspace_id = $1 AND i.order_id = $2 AND i.status <> 'void'
-			ORDER BY i.id DESC LIMIT 1`, workspaceID, orderID).Scan(&invoiceID, &issueJournal)
+			ORDER BY i.id DESC, (j.source_key = 'invoice-issue:' || i.id::text) DESC LIMIT 1`, workspaceID, orderID).Scan(&invoiceID, &issueJournal)
 		switch {
 		case err == nil:
 			// Invoices issued before cost posted with them get their cost

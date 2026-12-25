@@ -30,7 +30,7 @@ func (e *ErrCodeTaken) Error() string {
 
 // ErrEditConflict is returned when a product changed since it was loaded
 // for editing.
-var ErrEditConflict = errors.New("the product was changed by someone else")
+var ErrEditConflict = errors.New("the record was changed by someone else")
 
 // ErrStockBelowZero is returned when a stock change would leave less than
 // none. Available is what's on hand.
@@ -514,6 +514,14 @@ func (r *productRepository) adjustStock(ctx context.Context, workspaceID, produc
 		change = *setTo - have
 	}
 	if change == 0 {
+		if setTo != nil && *setTo == 0 {
+			if err := countZero(ctx, tx, workspaceID, productID, note, by); err != nil {
+				return domain.StockMovement{}, err
+			}
+			if err := tx.Commit(ctx); err != nil {
+				return domain.StockMovement{}, fmt.Errorf("commit: %w", err)
+			}
+		}
 		return domain.StockMovement{ProductID: productID, Balance: have, Reason: reason}, nil
 	}
 	bal, err := moveStockKeyed(ctx, tx, workspaceID, productID, change, reason, note, 0, by, key)

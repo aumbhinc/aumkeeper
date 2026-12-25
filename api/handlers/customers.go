@@ -284,6 +284,7 @@ func (h *CustomersHandler) save(w http.ResponseWriter, r *http.Request, saved *d
 		Notes:       r.PostFormValue("notes"),
 		Status:      r.PostFormValue("status"),
 		PriceLevel:  r.PostFormValue("priceLevel"),
+		Version:     r.PostFormValue("version"),
 	}
 	// Only owners and admins choose who pays wholesale prices.
 	if !canPrice(r) {
@@ -318,6 +319,7 @@ func (h *CustomersHandler) save(w http.ResponseWriter, r *http.Request, saved *d
 		out, err = h.Service.CreateCustomer(r.Context(), c)
 	} else {
 		c.ID, c.WorkspaceID, msg = saved.ID, saved.WorkspaceID, "updated"
+		c.OpenedVersion = openedVersion(form.Version)
 		out, err = h.Service.UpdateCustomer(r.Context(), c)
 	}
 
@@ -328,6 +330,22 @@ func (h *CustomersHandler) save(w http.ResponseWriter, r *http.Request, saved *d
 		return
 	case errors.Is(err, services.ErrCustomerNotFound):
 		http.NotFound(w, r)
+		return
+	case errors.Is(err, services.ErrEditConflict):
+		latest, err := h.Service.GetCustomer(r.Context(), saved.WorkspaceID, saved.ID)
+		if err != nil {
+			log.Println("❌ GetCustomer after a stale save:", err)
+			h.renderForm(w, r, http.StatusConflict, saved, form, map[string]string{"form": "Someone else saved this customer while you were editing, so nothing was saved. Open the customer again and make your change."})
+			return
+		}
+		typed := customerDifferences(services.NormalizedCustomer(r.Context(), c), latest, currency.LocalFor(config.BusinessCountry(r.Context())), canPrice(r))
+		if len(typed) == 0 {
+			out = latest // already saved, as after a double tap on Save
+			break
+		}
+		shown := customerForm(latest)
+		shown.Typed = typed
+		h.renderForm(w, r, http.StatusConflict, &latest, shown, map[string]string{"form": fmt.Sprintf(staleSaveMsg, "customer")})
 		return
 	case err != nil:
 		log.Printf("❌ Save customer (%s) error: %v", msg, err)
@@ -362,6 +380,29 @@ func (h *CustomersHandler) delete(w http.ResponseWriter, r *http.Request, saved 
 		log.Printf("✅ Customer deleted: id=%d", saved.ID)
 		http.Redirect(w, r, "/customers?msg=deleted", http.StatusSeeOther)
 	}
+}
+
+// staleSaveMsg tells someone their save was refused because the record
+// changed after they opened it. The page then shows the latest version.
+const staleSaveMsg = "Someone else saved this %s while you were editing it, so your change wasn't saved. Here is the latest version: make your change again."
+
+// formVersion is a record's last save, for the form's hidden version field.
+func formVersion(saved time.Time) string {
+	if saved.IsZero() {
+		return ""
+	}
+	return saved.UTC().Format(time.RFC3339Nano)
+}
+
+// openedVersion reads the version field. A form without a readable one,
+// such as a page opened before the field existed, gives the zero time,
+// which saves without the check.
+func openedVersion(raw string) time.Time {
+	t, err := time.Parse(time.RFC3339Nano, raw)
+	if err != nil {
+		return time.Time{}
+	}
+	return t
 }
 
 // canManage reports whether the signed-in user is the workspace owner or
@@ -427,7 +468,7 @@ func customerForm(c domain.Customer) render.CustomerForm {
 		FirstName: c.FirstName, LastName: c.LastName, Company: c.Company,
 		Email: c.Email, PhoneNumber: c.PhoneNumber,
 		Street: c.Street, City: c.City, State: c.State, ZipCode: c.ZipCode,
-		Notes: c.Notes, Status: c.Status, PriceLevel: c.PriceLevel,
+		Notes: c.Notes, Status: c.Status, PriceLevel: c.PriceLevel, Version: formVersion(c.UpdatedAt),
 	}
 }
 
