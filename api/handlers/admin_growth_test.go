@@ -88,7 +88,7 @@ func TestGrowthView(t *testing.T) {
 // timed, and the caption says so (#1671).
 func TestGoOnlineCaptionMatchesWhatIsCounted(t *testing.T) {
 	body := goOnlineTable(repository.OnboardingFunnel{})
-	if !strings.Contains(body, "Went online counts every way of publishing; times run from the sign-in link to the Go online tap.") {
+	if !strings.Contains(body, "Went online counts every way of publishing (only the Go online tap for businesses set up before Dec 29, 2026); times run from the sign-in link to the Go online tap.") {
 		t.Errorf("caption: %s", body)
 	}
 }

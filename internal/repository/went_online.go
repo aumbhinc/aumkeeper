@@ -90,10 +90,14 @@ func aside(ctx context.Context, db CommerceDB, run func(context.Context, Commerc
 	})
 }
 
-// TimeWentOnline adds the seconds since the owner last used a sign-in link
-// to a went_online event recorded in the last minute, for the Go online
-// funnel (#1204). Without a used link the time stays unknown.
-func TimeWentOnline(ctx context.Context, db CommerceDB, workspaceID, userID int) error {
+// RecordWentOnline is the Go online steps' own record, for a business of any
+// age, with the seconds since the owner last used a sign-in link (#1204).
+// Publishing may have recorded the event moments before, without that time,
+// so it is added to an event from the last minute.
+func RecordWentOnline(ctx context.Context, db CommerceDB, workspaceID, userID int) error {
+	if err := RecordOnboardingStep(ctx, db, workspaceID, userID, OnboardingWentOnline); err != nil {
+		return err
+	}
 	_, err := db.Exec(ctx, `
 		UPDATE growth_conversion_events SET seconds_from_signin = (
 			SELECT CASE WHEN max(t.used_at) IS NOT NULL
