@@ -389,11 +389,11 @@ a.fact span{color:var(--action)}
             <li class="line"><div class="lbody"><div class="lname">Subtotal</div></div><div class="lamt num">{{ currency .Subtotal }}</div></li>
             {{ if gt .Discount 0.0 }}<li class="line"><div class="lbody"><div class="lname">Order discount</div></div><div class="lamt num">−{{ currency .Discount }}</div></li>{{ end }}
             {{ if gt .TaxRemoved 0.0 }}<li class="line"><div class="lbody"><div class="lname">{{ .TaxName }} removed</div></div><div class="lamt num">−{{ currency .TaxRemoved }}</div></li>{{ end }}
-            {{ if and (gt .Tax 0.0) (not .TaxInclusive) }}<li class="line"><div class="lbody"><div class="lname">{{ .TaxName }} ({{ .TaxRate }}%)</div></div><div class="lamt num">{{ currency .Tax }}</div></li>{{ end }}
-            {{ if not .Payments }}<li class="line"><div class="lbody"><div class="lname">Invoice total</div></div><div class="lamt num">{{ currency .Amount }}</div></li>{{ if and (gt .Tax 0.0) .TaxInclusive }}<li class="line"><div class="lbody"><div class="lname">Includes {{ inlineTax .TaxName }} ({{ .TaxRate }}%)</div></div><div class="lamt num">{{ currency .Tax }}</div></li>{{ end }}{{ end }}
+            {{ range .TaxAdded }}<li class="line"><div class="lbody"><div class="lname">{{ .Label }}{{ if .Base }} on {{ currency .Base }}{{ end }}</div></div><div class="lamt num">{{ currency .Amount }}</div></li>{{ end }}
+            {{ if not .Payments }}<li class="line"><div class="lbody"><div class="lname">Invoice total</div></div><div class="lamt num">{{ currency .Amount }}</div></li>{{ range .TaxNotes }}<li class="line"><div class="lbody"><div class="lname">{{ .Label }}{{ if .Base }} on {{ currency .Base }}{{ end }}</div></div><div class="lamt num">{{ currency .Amount }}</div></li>{{ end }}{{ end }}
             {{ end }}
             {{ if .Payments }}
-            <li class="line"><div class="lbody"><div class="lname">Invoice total</div></div><div class="lamt num">{{ currency .Amount }}</div></li>{{ if and (gt .Tax 0.0) .TaxInclusive }}<li class="line"><div class="lbody"><div class="lname">Includes {{ inlineTax .TaxName }} ({{ .TaxRate }}%)</div></div><div class="lamt num">{{ currency .Tax }}</div></li>{{ end }}
+            <li class="line"><div class="lbody"><div class="lname">Invoice total</div></div><div class="lamt num">{{ currency .Amount }}</div></li>{{ range .TaxNotes }}<li class="line"><div class="lbody"><div class="lname">{{ .Label }}{{ if .Base }} on {{ currency .Base }}{{ end }}</div></div><div class="lamt num">{{ currency .Amount }}</div></li>{{ end }}
             {{ $inv := . }}
             {{ range .Payments }}
             <li class="line pay">

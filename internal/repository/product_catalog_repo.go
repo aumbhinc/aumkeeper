@@ -182,6 +182,9 @@ func loadCatalogExtras(ctx context.Context, q db, workspaceID int, products []do
 		index[p.ID] = i
 		ids[i] = p.ID
 	}
+	if err := loadProductTax(ctx, q, workspaceID, ids, products, index); err != nil {
+		return err
+	}
 
 	packs := map[int]*domain.Pack{} // by pack id
 	rows, err := q.Query(ctx, `
@@ -311,17 +314,20 @@ func updateProductTx(ctx context.Context, tx pgx.Tx, p domain.Product, version t
 	if err := checkCodesFree(ctx, tx, p.WorkspaceID, p.ID, 0, append([]string{p.SKU}, p.Barcodes...)); err != nil {
 		return domain.Product{}, err
 	}
+	if err := productTaxCategory(ctx, tx, p); err != nil {
+		return domain.Product{}, err
+	}
 	familyID, err := resolveFamily(ctx, tx, &p)
 	if err != nil {
 		return domain.Product{}, err
 	}
 	err = tx.QueryRow(ctx, `
 		UPDATE products SET sku = $3, name = $4, brand = $5, description = $6, category = $7, unit = $8,
-		       price = $9, wholesale_price = $10, cost = $11, reorder_level = $12, status = $13, family_id=NULLIF($15::bigint,0),variant=$16,manufacturer=$17,part_number=$18,attributes=$19, updated_at = NOW()
+		       price = $9, wholesale_price = $10, cost = $11, reorder_level = $12, status = $13, family_id=NULLIF($15::bigint,0),variant=$16,manufacturer=$17,part_number=$18,attributes=$19,tax_category_id=NULLIF($20::bigint,0), updated_at = NOW()
 		WHERE workspace_id = $1 AND id = $2 AND updated_at = $14
 		RETURNING updated_at`,
 		p.WorkspaceID, p.ID, p.SKU, p.Name, p.Brand, p.Description, p.Category, p.Unit,
-		p.Price, p.WholesalePrice, p.Cost, p.ReorderLevel, p.Status, version, familyID, p.Variant, p.Manufacturer, p.PartNumber, p.Attributes,
+		p.Price, p.WholesalePrice, p.Cost, p.ReorderLevel, p.Status, version, familyID, p.Variant, p.Manufacturer, p.PartNumber, p.Attributes, p.TaxCategoryID,
 	).Scan(&p.UpdatedAt)
 	if errors.Is(err, pgx.ErrNoRows) {
 		var exists bool
@@ -590,10 +596,14 @@ func (r *productRepository) Sales(ctx context.Context, workspaceID, productID in
 	var s domain.ProductSales
 	err := r.repos.DB.QueryRow(ctx, `
 		SELECT COALESCE(SUM(i.quantity * i.pack_units), 0)::int, 
-		       COALESCE(SUM(i.line_total - CASE WHEN o.tax_inclusive AND o.total > 0
-		                                        THEN round(i.line_total * o.tax / o.total, 2) ELSE 0 END), 0)::float8,
+		       COALESCE(SUM(i.line_total - CASE WHEN o.tax_inclusive AND COALESCE(g.base, o.total) > 0
+		                                        THEN round(i.line_total * COALESCE(g.tax, o.tax) / COALESCE(g.base, o.total), 2) ELSE 0 END), 0)::float8,
 		       COUNT(DISTINCT o.id)::int
 		FROM order_items i JOIN orders o ON o.id = i.order_id
+		LEFT JOIN LATERAL ( -- the lines taxed as this one was; none say for an old order
+			SELECT SUM(a.tax_cents) / 100.0 AS tax, SUM(a.net_cents + a.tax_cents) / 100.0 AS base
+			FROM order_items a WHERE o.tax_inclusive AND a.order_id = o.id AND a.tax_kind = i.tax_kind AND a.tax_rate = i.tax_rate
+		) g ON TRUE
 		WHERE o.workspace_id = $1 AND i.product_id = $2 AND o.status <> 'cancelled' AND o.order_date >= $3`,
 		workspaceID, productID, since).Scan(&s.Units, &s.Revenue, &s.Orders)
 	if err != nil {
@@ -620,52 +630,41 @@ func (r *productRepository) Sales(ctx context.Context, workspaceID, productID in
 func (r *productRepository) salesProfit(ctx context.Context, workspaceID, productID int, since time.Time, s *domain.ProductSales) error {
 	var revenue, cost int64
 	var missing int
-	// The window runs over every line of the order, so the product's share
-	// of the order-level discount is the same whichever product is asked for.
+	// Shares are worked out over every line of the order, so the product's
+	// part is the same whichever product is asked for.
 	lineRows, err := r.repos.DB.Query(ctx, `
-		SELECT id, quantity, pack_units, cum, line, net, tax, inclusive, subtotal, unit_cost, sold
-		FROM (
-			SELECT i.id, i.product_id, i.quantity, i.pack_units,
-			       SUM((i.line_total*100)::bigint) OVER (PARTITION BY o.id ORDER BY i.id)::bigint AS cum,
-			       (i.line_total*100)::bigint AS line,
-			       ((o.total-o.tax)*100)::bigint AS net, (o.tax*100)::bigint AS tax, o.tax_inclusive AS inclusive, (o.subtotal*100)::bigint AS subtotal,
-			       (i.unit_cost_snapshot*100)::bigint AS unit_cost, o.order_date >= $3 AS sold
-			FROM orders o JOIN order_items i ON i.order_id = o.id
-			WHERE o.workspace_id = $1 AND o.status = 'fulfilled'
-			  AND (o.order_date >= $3 OR EXISTS (
-			    SELECT 1 FROM sale_reversals v WHERE v.order_id = o.id AND v.reversal_date >= $3))
-		) l WHERE product_id = $2 ORDER BY id`, workspaceID, productID, since)
+		WITH `+lineSharesSQL+`
+		SELECT id, quantity, pack_units, lo::bigint, hi::bigint, base::bigint, tax::bigint,
+		       (unit_cost_snapshot*100)::bigint, order_date >= $2::date
+		FROM lines WHERE product_id = $4 ORDER BY id`, workspaceID, since, "infinity", productID)
 	if err != nil {
 		return fmt.Errorf("product sold profit: %w", err)
 	}
 	defer lineRows.Close()
 	// Each line's stretch of its order's money, as refunds divide it.
-	type stretch struct {
-		saleShares
-		from, to int64
+	type stretch struct{ from, to, base, tax, qty int64 }
+	net := func(s stretch, from, to int64) int64 {
+		return to - from - domain.AllocateCents(s.tax, to, s.base) + domain.AllocateCents(s.tax, from, s.base)
 	}
 	shares := map[int]stretch{}
-	lineQty := map[int]int64{}
 	for lineRows.Next() {
-		var id, qty, pack int
-		var cum, line, net, tax, subtotal int64
-		var inclusive bool
+		var id int
+		var sh stretch
+		var pack int64
 		var unitCost *int64
 		var sold bool
-		if err := lineRows.Scan(&id, &qty, &pack, &cum, &line, &net, &tax, &inclusive, &subtotal, &unitCost, &sold); err != nil {
+		if err := lineRows.Scan(&id, &sh.qty, &pack, &sh.from, &sh.to, &sh.base, &sh.tax, &unitCost, &sold); err != nil {
 			return fmt.Errorf("scan product line: %w", err)
 		}
-		sh := stretch{saleShares: newSaleShares(net, tax, inclusive)}
-		sh.from, sh.to = sh.line(cum-line, cum, subtotal)
-		shares[id], lineQty[id] = sh, int64(qty)
+		shares[id] = sh
 		if !sold {
 			continue
 		}
-		revenue += sh.to - sh.from - sh.taxIn(sh.from, sh.to)
+		revenue += net(sh, sh.from, sh.to)
 		if unitCost == nil {
 			missing++
 		} else {
-			cost += *unitCost * int64(qty) * int64(pack)
+			cost += *unitCost * sh.qty * pack
 		}
 	}
 	if err := lineRows.Err(); err != nil {
@@ -703,8 +702,7 @@ func (r *productRepository) salesProfit(ctx context.Context, workspaceID, produc
 		after := before + int64(qty)
 		if inPeriod {
 			sh := shares[item]
-			from, to := units(sh.from, sh.to, before, after, lineQty[item])
-			returnedRevenue += to - from - sh.taxIn(from, to)
+			returnedRevenue += net(sh, sh.from+domain.AllocateCents(sh.to-sh.from, before, sh.qty), sh.from+domain.AllocateCents(sh.to-sh.from, after, sh.qty))
 			if returnCost == nil {
 				missing++
 			} else {

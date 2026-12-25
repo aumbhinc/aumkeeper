@@ -12,10 +12,11 @@ const belowCostMsg = "This price is below what you pay for this product, so ever
 
 // keptPrice is what the business keeps of a price it sets: all of it, or the
 // price less the tax inside it when prices include tax (#1339). Margins and
-// the below-cost check use it; the price shown stays the price.
-func keptPrice(r *http.Request, price float64) float64 {
+// the below-cost check use it; the price shown stays the price. tax is the
+// product's own (#1536), nil for the standard rate.
+func keptPrice(r *http.Request, price float64, tax *domain.LineTax) float64 {
 	if acct, ok := AccountFrom(r.Context()); ok && acct.Workspace != nil {
-		return acct.Workspace.SaleTax.Net(price)
+		return acct.Workspace.SaleTax.At(tax).Net(price)
 	}
 	return price
 }

@@ -31,6 +31,8 @@ type ProductsHandler struct {
 	ProductService *services.ProductService // nil when no database is configured
 	// Online is the online store's database; nil hides it on product pages.
 	Online repository.CommerceDB
+	// TaxCategories lists the business's tax categories; nil offers none.
+	TaxCategories TaxCategoryLister
 }
 
 func NewProductsHandler(r *render.Renderer, svc *services.ProductService) *ProductsHandler {
@@ -427,7 +429,7 @@ func productRows(r *http.Request, products []domain.Product) ([]render.ProductRo
 		}
 		// The template shows these three only to those who may see cost. With
 		// prices that include tax, the business keeps the price less the tax.
-		kept := keptPrice(r, p.Price)
+		kept := keptPrice(r, p.Price, p.Tax)
 		row.Margin, row.HasMargin = margin(kept, p.Cost)
 		row.Markup, _ = markup(kept, p.Cost)
 		row.BelowCost = belowCost(kept, p.Cost)

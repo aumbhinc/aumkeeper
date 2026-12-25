@@ -161,24 +161,22 @@ func LoadStorefrontReadiness(ctx context.Context, db CommerceDB, workspaceID int
 		return r, nil
 	}
 	// Cost is compared with what the business keeps of the price (#1339). The
-	// query narrows to prices that could be under it; tax.Net decides.
-	included := 0.0
-	if tax.Inclusive {
-		included = tax.Rate
-	}
+	// query narrows to prices that could be under it; tax.Net decides, at the
+	// rate of the product's own tax category if it has one (#1536).
 	rows, err := db.Query(ctx, `
-		SELECT id, name, (online_price*100)::bigint, (cost*100)::bigint FROM products
-		WHERE workspace_id=$1 AND online_published AND status='active' AND online_price IS NOT NULL
-		AND (online_price*100 < $2 OR (cost > 0 AND online_price*100 < cost*(100+$3::numeric)+1))
-		ORDER BY id
-	`, workspaceID, minPlausiblePriceCents, included)
+		SELECT p.id, p.name, (p.online_price*100)::bigint, (p.cost*100)::bigint, COALESCE(c.rate, $3::numeric)::float8
+		FROM products p LEFT JOIN tax_categories c ON c.workspace_id=p.workspace_id AND c.id=p.tax_category_id
+		WHERE p.workspace_id=$1 AND p.online_published AND p.status='active' AND p.online_price IS NOT NULL
+		AND (p.online_price*100 < $2 OR (p.cost > 0 AND p.online_price*100 < p.cost*(100+CASE WHEN $4 THEN COALESCE(c.rate, $3::numeric) ELSE 0 END)+1))
+		ORDER BY p.id
+	`, workspaceID, minPlausiblePriceCents, tax.Rate, tax.Inclusive)
 	if err != nil {
 		return StorefrontReadiness{}, err
 	}
 	defer rows.Close()
 	for len(r.Warnings) < 20 && rows.Next() {
 		var w PriceWarning
-		if err := rows.Scan(&w.ProductID, &w.Name, &w.PriceCents, &w.CostCents); err != nil {
+		if err := rows.Scan(&w.ProductID, &w.Name, &w.PriceCents, &w.CostCents, &tax.Rate); err != nil {
 			return StorefrontReadiness{}, err
 		}
 		switch {
