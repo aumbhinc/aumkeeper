@@ -11,8 +11,10 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"log"
 	"slices"
 	"strings"
+	"sync"
 	"time"
 	"unicode/utf8"
 
@@ -34,6 +36,9 @@ var (
 	// ErrPurchaseBusy: another form is recording this supplier's invoice
 	// right now. Nothing was recorded by this one.
 	ErrPurchaseBusy = errors.New("that supplier invoice is being recorded from another form")
+	// ErrPurchasePool: the database pool is too small to claim an invoice
+	// number while the purchase is recorded. Nothing was recorded.
+	ErrPurchasePool = errors.New("recording a purchase with an invoice number needs a pool of 3 database connections")
 )
 
 // The steps of a purchase that can be refused after the order exists.
@@ -49,6 +54,11 @@ const PurchaseNote = "Bought without an order"
 // maxPurchaseKey leaves room for the step's own prefix, within the 40
 // characters a delivery's key may have.
 const maxPurchaseKey = 32
+
+// MaxPurchaseInvoice is the longest invoice number a purchase takes: what a
+// receipt's reference holds beside the order's label, so that a delivery
+// that was never billed is found by its number.
+const MaxPurchaseInvoice = 60
 
 // Each step's key is the form's with the step's prefix, so sending the form
 // again meets what the first attempt did at every step.
@@ -121,13 +131,18 @@ type DirectPurchase struct {
 // supplier may have been added (SupplierAdded).
 //
 // A delivery whose invoice number this supplier already used is refused with
-// ErrSupplierInvoiceUsed before anything is received. Two forms with the same
+// ErrSupplierInvoiceUsed before anything is received, also when an earlier
+// attempt with this key already made the order (Failed is then the receive
+// step). Two forms with the same
 // supplier and number wait for each other, so only one of them receives.
 func RecordPurchase(ctx context.Context, pool *pgxpool.Pool, ws int, in DirectPurchaseInput, by domain.User) (DirectPurchase, error) {
 	in.InvoiceRef = strings.Join(strings.Fields(in.InvoiceRef), " ")
 	in.AheadReason = strings.Join(strings.Fields(in.AheadReason), " ")
 	if !validReceiptKey(in.Key) || len(in.Key) > maxPurchaseKey {
 		return DirectPurchase{}, ErrPOKey
+	}
+	if utf8.RuneCountInString(in.InvoiceRef) > MaxPurchaseInvoice {
+		return DirectPurchase{}, ErrPOText
 	}
 	if err := requireManager(ctx, pool, ws, by.ID); err != nil {
 		return DirectPurchase{}, err
@@ -156,15 +171,21 @@ func RecordPurchase(ctx context.Context, pool *pgxpool.Pool, ws int, in DirectPu
 
 	repeated := res.Received
 	if !res.Received {
+		// The order may be left from an attempt that was cut off, and the
+		// delivery entered on another form since.
+		used, err := InvoiceUsed(ctx, pool, ws, o.SupplierID, in.InvoiceRef, o.ID)
+		if err != nil {
+			return refused(PurchaseStepReceive, err)
+		}
+		if used.OrderID != 0 {
+			return refused(PurchaseStepReceive, ErrSupplierInvoiceUsed)
+		}
 		approved, err := onceMore(func() (PurchaseOrder, error) { return ApprovePurchaseOrder(ctx, pool, ws, o.ID, by) })
 		if err != nil {
 			return refused(PurchaseStepReceive, err)
 		}
 		res.Order = approved
-		delivery := POReceiveInput{Key: purchaseKey("rcv", in.Key)}
-		if utf8.RuneCountInString(in.InvoiceRef) <= 60 {
-			delivery.VendorRef = in.InvoiceRef
-		}
+		delivery := POReceiveInput{Key: purchaseKey("rcv", in.Key), VendorRef: in.InvoiceRef}
 		for _, l := range approved.Lines {
 			delivery.Lines = append(delivery.Lines, POReceiveLine{LineID: l.ID, Units: l.OrderedUnits})
 		}
@@ -219,6 +240,10 @@ const (
 // whole pool (10 by default); with two, a pool of three is enough.
 var claimSlots = make(chan struct{}, 2)
 
+const minPurchaseConns = 3
+
+var smallPoolLogged sync.Once
+
 // claimInvoice keeps any other form, on either machine, from recording the
 // same supplier's invoice number until release is called. The claim is on the
 // supplier's name, which a supplier that is still to be added has too. A
@@ -228,6 +253,12 @@ func claimInvoice(ctx context.Context, pool *pgxpool.Pool, ws int, in DirectPurc
 	name := cleanSupplier(SupplierInput{Name: in.SupplierName}).Name
 	if in.InvoiceRef == "" {
 		return none, nil
+	}
+	if n := pool.Stat().MaxConns(); n < minPurchaseConns {
+		smallPoolLogged.Do(func() {
+			log.Printf("❌ Purchases with an invoice number are refused: the database pool allows %d connections and they need %d (DB_MAX_CONNS)", n, minPurchaseConns)
+		})
+		return nil, ErrPurchasePool
 	}
 	if in.SupplierID != 0 {
 		err := pool.QueryRow(ctx, `SELECT btrim(name) FROM suppliers WHERE workspace_id = $1 AND id = $2`, ws, in.SupplierID).Scan(&name)
@@ -319,7 +350,7 @@ func orderPurchase(ctx context.Context, pool *pgxpool.Pool, ws int, in DirectPur
 		return PurchaseOrder{}, false, ErrBillAmount
 	case in.TaxCents != nil && (*in.TaxCents < 0 || *in.TaxCents > in.BillCents):
 		return PurchaseOrder{}, false, ErrBillTax
-	case utf8.RuneCountInString(in.InvoiceRef) > 80 || utf8.RuneCountInString(in.AheadReason) > 200:
+	case utf8.RuneCountInString(in.AheadReason) > 200:
 		return PurchaseOrder{}, false, ErrPOText
 	}
 	// The rule RecordSupplierBill applies once the goods are in.
@@ -405,9 +436,14 @@ func orderPurchase(ctx context.Context, pool *pgxpool.Pool, ws int, in DirectPur
 	// purchases of the same products then never wait on each other in a
 	// circle, neither here nor when the order is received line by line.
 	lines := slices.SortedFunc(slices.Values(in.Lines), func(a, b POLineInput) int { return cmp.Compare(a.ProductID, b.ProductID) })
+	// An order left behind by an attempt that was cut off says whose it is.
+	note := PurchaseNote
+	if in.InvoiceRef != "" {
+		note += ", invoice " + in.InvoiceRef
+	}
 	o, err = onceMore(func() (PurchaseOrder, error) {
 		return CreatePurchaseOrder(ctx, pool, ws, PurchaseOrderInput{
-			SupplierID: supplier, Lines: lines, Note: PurchaseNote, Key: purchaseKey("ord", in.Key),
+			SupplierID: supplier, Lines: lines, Note: note, Key: purchaseKey("ord", in.Key),
 		}, by)
 	})
 	return o, added, err

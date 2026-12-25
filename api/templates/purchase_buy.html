@@ -55,8 +55,8 @@ a{color:var(--action)}
     <p class="pb-lead">Nothing is recorded until you confirm.</p>
   </div>
   {{ with $v.Error }}<div class="pb-banner problem" role="alert">{{ . }}</div>{{ end }}
-  {{ with .Order }}<div class="pb-banner review">This form already recorded {{ . }}. Confirming adds only what is still missing on it; the products are not received twice.</div>{{ end }}
-  {{ if .UsedOn }}<div class="pb-banner problem" role="alert">Invoice {{ $v.Invoice }} from {{ .Supplier }} {{ if .UsedUnbilled }}came with <a href="/purchasing/orders/{{ .UsedOnID }}">{{ .UsedOn }}</a>, which is received but has no bill yet. If this is the same delivery, record its bill there.{{ else }}is already recorded on <a href="/purchasing/orders/{{ .UsedOnID }}">{{ .UsedOn }}</a>. If this is the same delivery, there is nothing left to do.{{ end }} If it is another one, go back and correct the invoice number.</div>{{ end }}
+  {{ if and .Order (not .UsedOn) }}<div class="pb-banner review">This form already made {{ .Order }}. Confirming adds only what is still missing on it; the products are not received twice.</div>{{ end }}
+  {{ if .UsedOn }}<div class="pb-banner problem" role="alert">Invoice {{ $v.Invoice }} from {{ .Supplier }} {{ if .UsedUnbilled }}came with <a href="/purchasing/orders/{{ .UsedOnID }}">{{ .UsedOn }}</a>, which is received but has no bill yet. If this is the same delivery, record its bill there.{{ else }}is already recorded on <a href="/purchasing/orders/{{ .UsedOnID }}">{{ .UsedOn }}</a>. If this is the same delivery, there is nothing left to do.{{ end }} If it is another one, go back and correct the invoice number.{{ if .Order }} This form also made <a href="/purchasing/orders/{{ .OrderID }}">{{ .Order }}</a>, {{ if .OrderReceived }}and its products are in stock. If it is the same delivery, it is in stock twice: don't record its bill again.{{ else }}on which nothing was received. If it is the same delivery, open it and cancel it.{{ end }}{{ end }}</div>{{ end }}
   {{ if $v.LeftOut }}<div class="pb-banner review">On the invoice, but left out when Aum filled in the form:<ul>{{ range $v.LeftOut }}<li>{{ . }}</li>{{ end }}</ul></div>{{ end }}
   <form method="post" action="/purchasing/buy">
     <input type="hidden" name="token" value="{{ $v.Token }}">
@@ -162,7 +162,7 @@ a{color:var(--action)}
     <section class="pb-card" aria-labelledby="pb-inv">
       <h2 id="pb-inv">The bill</h2>
       <div class="pb-grid">
-        <label class="pb-field">Supplier invoice number<input name="invoice" maxlength="80" autocomplete="off" value="{{ $v.Invoice }}"></label>
+        <label class="pb-field">Supplier invoice number<input name="invoice" maxlength="60" autocomplete="off" value="{{ $v.Invoice }}"></label>
         <label class="pb-field">Bill total<input name="total" inputmode="decimal" autocomplete="off" value="{{ $v.Total }}" aria-describedby="pb-sum"><span class="pb-sub pb-sum" id="pb-sum">Copy it from the invoice.</span></label>
         {{ with $v.TaxForm }}<input type="hidden" name="treatment" value="{{ .Treatment }}">
         <label class="pb-field">{{ $.Account.Tax.Label }} in that total (optional)<input name="tax" inputmode="decimal" autocomplete="off" value="{{ $v.Tax }}" aria-describedby="pb-tax-hint"></label>{{ end }}

@@ -452,8 +452,8 @@ func (h *PurchaseBuyHandler) parse(r *http.Request) (q buyRequest, msg string, e
 
 	// The bill.
 	in.InvoiceRef = strings.Join(strings.Fields(r.PostFormValue("invoice")), " ")
-	if utf8.RuneCountInString(in.InvoiceRef) > 80 {
-		return q, "The invoice number is too long. Keep it under 80 characters.", nil
+	if utf8.RuneCountInString(in.InvoiceRef) > repository.MaxPurchaseInvoice {
+		return q, fmt.Sprintf("The invoice number is too long. It can have at most %d characters.", repository.MaxPurchaseInvoice), nil
 	}
 	total, ok := poParseCents(strings.TrimSpace(r.PostFormValue("total")))
 	if !ok || total <= 0 || total > maxBuyCents {
@@ -560,7 +560,7 @@ func (h *PurchaseBuyHandler) checkScreen(w http.ResponseWriter, r *http.Request,
 	prior, err := repository.PurchaseByKey(ctx, h.Pool, ws, q.in.Key)
 	switch {
 	case err == nil:
-		c.Order = prior.Label()
+		c.Order, c.OrderID, c.OrderReceived = prior.Label(), prior.ID, prior.Status == repository.POStatusReceived
 	case !errors.Is(err, repository.ErrNotFound):
 		h.unavailable(w, "check", err)
 		return
@@ -645,6 +645,8 @@ func (h *PurchaseBuyHandler) confirm(w http.ResponseWriter, r *http.Request, acc
 		http.Redirect(w, r, fmt.Sprintf("%s/orders/%d?done=%s", PurchasingPath, res.Order.ID, done), http.StatusSeeOther)
 	case errors.Is(err, repository.ErrNotManager):
 		http.Error(w, "Only the workspace owner or an admin can record a purchase.", http.StatusForbidden)
+	case errors.Is(err, repository.ErrSupplierInvoiceUsed) && res.Failed == repository.PurchaseStepReceive:
+		h.checkScreen(w, r, http.StatusConflict, "This invoice is already recorded on another order, so nothing was received.", q)
 	case res.Failed != "":
 		status, msg := buyRefused(r, res, err, q.in.PayAccountID != 0)
 		h.order(w, r, res.Order.ID, status, msg)
@@ -652,6 +654,8 @@ func (h *PurchaseBuyHandler) confirm(w http.ResponseWriter, r *http.Request, acc
 		h.checkScreen(w, r, http.StatusConflict, "That invoice number is already recorded for this supplier, so this purchase wasn't recorded.", q)
 	case errors.Is(err, repository.ErrPurchaseBusy):
 		h.checkScreen(w, r, http.StatusConflict, "This supplier's invoice is being recorded from another form right now, so this one wasn't. Wait a moment, then press Confirm again.", q)
+	case errors.Is(err, repository.ErrPurchasePool):
+		h.checkScreen(w, r, http.StatusServiceUnavailable, "We can't record this purchase right now, so nothing was recorded. Please try again later.", q)
 	case errors.Is(err, repository.ErrPOKey):
 		h.again(w, r, "This form expired. Check it and send it again.")
 	case errors.Is(err, repository.ErrBillExceedsReceived):
@@ -690,7 +694,7 @@ func buyRefused(r *http.Request, res repository.DirectPurchase, err error, payin
 	status, why := http.StatusConflict, ""
 	switch {
 	case errors.Is(err, repository.ErrSupplierInvoiceUsed):
-		why = "that invoice number is already recorded for this supplier. Use this delivery's own number."
+		why = "that invoice number is already recorded for this supplier. If it is the same delivery, it is now in stock twice, and its bill must not be recorded again. If it is another delivery, record its bill below with its own number."
 	case errors.Is(err, repository.ErrBillPeriodClosed), errors.Is(err, repository.ErrPayPeriodClosed):
 		why = "your books are closed for today's date. Reopen the period first."
 	case errors.Is(err, repository.ErrPurchaseBilled):
@@ -722,6 +726,9 @@ func buyRefused(r *http.Request, res repository.DirectPurchase, err error, payin
 		msg := "The products are in stock, but the bill wasn't recorded: " + why
 		if paying {
 			msg += " The payment wasn't recorded either."
+		}
+		if errors.Is(err, repository.ErrSupplierInvoiceUsed) {
+			return status, msg
 		}
 		if errors.Is(err, repository.ErrPurchaseBilled) {
 			return status, msg + " Look at what is still owed below."

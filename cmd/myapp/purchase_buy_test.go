@@ -174,6 +174,8 @@ func TestPurchaseInOneStepEndToEnd(t *testing.T) {
 		page := post(owner, form(tc.form...), http.StatusBadRequest)
 		expect(name, page, tc.want, `value="NO-1"`)
 	}
+	expect("61 characters", post(owner, form("invoice", strings.Repeat("9", 61)), http.StatusBadRequest), "at most 60 characters")
+	expect("60 characters", post(owner, form("invoice", strings.Repeat("9", 60)), http.StatusOK), "Check this purchase")
 	// More rows, without a script.
 	page := post(owner, form("action", "rows"), http.StatusOK)
 	if n := strings.Count(page, `name="item"`); n != 10 {
@@ -226,6 +228,27 @@ func TestPurchaseInOneStepEndToEnd(t *testing.T) {
 		t.Errorf("a repeated invoice recorded %s, was %s; stock %d", records(), was, stock(jerky))
 	}
 
+	// An order left behind by a purchase that was cut off before anything was
+	// received, entered again on a new form: the first form receives nothing.
+	left := confirm(post(owner, form("invoice", "NO-L"), http.StatusOK))
+	leftOrder, err := repository.CreatePurchaseOrder(ctx, pool, ws, repository.PurchaseOrderInput{SupplierID: int64(count(`SELECT id FROM suppliers WHERE workspace_id = $1`, ws)),
+		Key: "buy-ord-" + left.Get("token"), Lines: []repository.POLineInput{{ProductID: jerky, Units: 10, UnitCostCents: 300}, {ProductID: buns, Units: 20, UnitCostCents: 100}, {ProductID: oil, Units: 2, UnitCostCents: 2500}}}, a.User)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if loc := post(owner, confirm(post(owner, form("invoice", "NO-L"), http.StatusOK)), http.StatusSeeOther); !strings.HasSuffix(loc, "?done=boughtOwed") {
+		t.Fatalf("entered again: %s", loc)
+	}
+	entered := count(`SELECT max(id) FROM purchase_orders WHERE workspace_id = $1`, ws)
+	was = records()
+	page = post(owner, left, http.StatusConflict)
+	expect("the first form again", page, "already recorded on another order, so nothing was received", fmt.Sprintf(`href="/purchasing/orders/%d"`, entered),
+		fmt.Sprintf(`href="/purchasing/orders/%d"`, leftOrder.ID), "on which nothing was received", "open it and cancel it")
+	hasNot("the first form again", page, `value="confirm"`, "Record a supplier bill", "Confirming adds")
+	if records() != was || stock(jerky) != 30 {
+		t.Errorf("the first form again recorded %s, was %s; stock %d", records(), was, stock(jerky))
+	}
+
 	// Closed books: the goods are in, neither bill nor payment is, and the
 	// order page takes it from there.
 	lock := repository.NewBooksLock(repos)
@@ -234,21 +257,34 @@ func TestPurchaseInOneStepEndToEnd(t *testing.T) {
 		t.Fatal(err)
 	}
 	page = post(owner, form("invoice", "NO-2", "pay", fmt.Sprint(cash)), http.StatusOK)
-	page = post(owner, confirm(page), http.StatusConflict)
+	second := confirm(page)
+	page = post(owner, second, http.StatusConflict)
 	expect("the bill refused", page, "The products are in stock, but the bill wasn't recorded: your books are closed", "The payment wasn't recorded either.",
 		"Record a supplier bill", `name="amount" inputmode="decimal" value="100.00"`)
-	if stock(jerky) != 30 {
-		t.Errorf("stock %d, want 30", stock(jerky))
+	if stock(jerky) != 40 {
+		t.Errorf("stock %d, want 40", stock(jerky))
 	}
-	expect("its number again", post(owner, form("invoice", "no-2"), http.StatusOK), "came with", "PO-0002", "has no bill yet", "This can't be confirmed")
+	expect("its number again", post(owner, form("invoice", "no-2"), http.StatusOK), "came with", "PO-0004", "has no bill yet", "This can't be confirmed")
+	unbilled := count(`SELECT max(id) FROM purchase_orders WHERE workspace_id = $1`, ws)
 	if err := lock.Reopen(ctx, ws, a.User.ID, time.Time{}, "Closed too early"); err != nil {
 		t.Fatal(err)
 	}
-	order := fmt.Sprintf("/purchasing/orders/%d", count(`SELECT max(id) FROM purchase_orders WHERE workspace_id = $1`, ws))
+	// Received, and its number billed on another order meanwhile: the page
+	// warns of stock counted twice and doesn't ask for the bill again.
+	if _, err := pool.Exec(ctx, `UPDATE purchase_order_bills SET invoice_ref = 'NO-2' WHERE workspace_id = $1 AND po_id = $2`, ws, entered); err != nil {
+		t.Fatal(err)
+	}
+	twice := post(owner, second, http.StatusConflict)
+	expect("in stock twice", twice, "it is now in stock twice, and its bill must not be recorded again")
+	hasNot("in stock twice", twice, "Record what is missing below")
+	if _, err := pool.Exec(ctx, `UPDATE purchase_order_bills SET invoice_ref = 'NO-L' WHERE workspace_id = $1 AND po_id = $2`, ws, entered); err != nil {
+		t.Fatal(err)
+	}
+	order := fmt.Sprintf("/purchasing/orders/%d", unbilled)
 	if rec := owner.do(http.MethodPost, order, url.Values{"action": {"bill"}, "token": {formTokenRE.FindStringSubmatch(page)[1]}, "amount": {"100.00"}, "invoice": {"NO-2"}}); rec.Code != http.StatusSeeOther {
 		t.Fatalf("billing it on the order page: %d", rec.Code)
 	}
-	expect("owed", owner.page("/purchasing"), "$100.00 owed")
+	expect("owed", owner.page("/purchasing"), "$200.00 owed")
 
 	// A bill above the products has to be explained.
 	page = post(owner, form("total", "105.00", "invoice", "NO-3"), http.StatusOK)

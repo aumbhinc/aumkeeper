@@ -9,6 +9,7 @@ import (
 	"errors"
 	"fmt"
 	"slices"
+	"strings"
 	"sync"
 	"testing"
 	"time"
@@ -341,6 +342,101 @@ func TestPurchaseWithAUsedInvoiceNumber(t *testing.T) {
 		t.Errorf("another supplier = %+v, %v", res, err)
 	}
 	f.has(t, f.buns, 65, 100)
+}
+
+// A purchase cut off after its order was made, entered again on a new form,
+// and then the first form sent again: the delivery is received once.
+func TestPurchaseLeftBehindThenEnteredAgain(t *testing.T) {
+	f := newBuyFixture(t, "buyleft")
+	ctx := context.Background()
+	for i, approve := range []bool{false, true} {
+		first := f.purchase(poKey("left"), fmt.Sprintf("INV-%d", i))
+		left, _, err := orderPurchase(ctx, f.pool, f.ws.ID, first, f.actor)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if want := fmt.Sprintf("Bought without an order, invoice INV-%d", i); left.Note != want {
+			t.Errorf("note %q, want %q", left.Note, want)
+		}
+		if approve {
+			if _, err := ApprovePurchaseOrder(ctx, f.pool, f.ws.ID, left.ID, f.actor); err != nil {
+				t.Fatal(err)
+			}
+		}
+		again := f.purchase(poKey("again"), first.InvoiceRef)
+		again.PayAccountID = f.cash(t)
+		if res, err := f.buy(again); err != nil || !res.Paid {
+			t.Fatalf("entered again = %+v, %v", res, err)
+		}
+		before := f.records(t, f.ws.ID)
+		res, err := f.buy(first)
+		if !errors.Is(err, ErrSupplierInvoiceUsed) || res.Failed != PurchaseStepReceive || res.Received || res.Order.ID != left.ID {
+			t.Fatalf("the first form again = %+v, %v", res, err)
+		}
+		if got := f.records(t, f.ws.ID); got != before {
+			t.Errorf("recorded %s, was %s", got, before)
+		}
+		f.has(t, f.buns, 5+20*(i+1), 100)
+	}
+	// Left behind and not entered anywhere else, the form finishes it.
+	in := f.purchase(poKey("alone"), "INV-9")
+	if _, _, err := orderPurchase(ctx, f.pool, f.ws.ID, in, f.actor); err != nil {
+		t.Fatal(err)
+	}
+	if res, err := f.buy(in); err != nil || !res.Received || res.Bill == nil {
+		t.Errorf("finishing it = %+v, %v", res, err)
+	}
+	f.has(t, f.buns, 65, 100)
+}
+
+// The longest number is kept on the receipt whole, so it is found again.
+func TestPurchaseInvoiceNumberLength(t *testing.T) {
+	f := newBuyFixture(t, "buylong")
+	closed := f.closeBooks(t)
+	before := f.records(t, f.ws.ID)
+	if _, err := f.buy(f.purchase(poKey("sixty-one"), strings.Repeat("9", 61))); !errors.Is(err, ErrPOText) || f.records(t, f.ws.ID) != before {
+		t.Errorf("61 characters: %v", err)
+	}
+	in := f.purchase(poKey("sixty"), strings.Repeat("9", 60))
+	in.Now = closed
+	if res, err := f.buy(in); !errors.Is(err, ErrBillPeriodClosed) || !res.Received {
+		t.Fatalf("60 characters = %+v, %v", res, err)
+	}
+	if _, err := f.buy(f.purchase(poKey("sixty-again"), in.InvoiceRef)); !errors.Is(err, ErrSupplierInvoiceUsed) {
+		t.Errorf("60 characters again: %v", err)
+	}
+}
+
+// Too few connections for a claim: refused at once, never left waiting.
+func TestPurchaseOnATinyPool(t *testing.T) {
+	f := newBuyFixture(t, "buytiny")
+	for _, conns := range []int32{1, 2} {
+		cfg := f.pool.Config()
+		cfg.MinConns, cfg.MaxConns = 0, conns
+		tiny, err := pgxpool.NewWithConfig(context.Background(), cfg)
+		if err != nil {
+			t.Fatal(err)
+		}
+		before, start := f.records(t, f.ws.ID), time.Now()
+		var wg sync.WaitGroup
+		for n := range 4 {
+			in := f.purchase(poKey(fmt.Sprintf("tiny%d", n)), fmt.Sprintf("INV-%d", n))
+			wg.Go(func() {
+				if _, err := RecordPurchase(context.Background(), tiny, f.ws.ID, in, f.actor); !errors.Is(err, ErrPurchasePool) {
+					t.Errorf("%d connections: %v", conns, err)
+				}
+			})
+		}
+		wg.Wait()
+		if took := time.Since(start); took > 5*time.Second || f.records(t, f.ws.ID) != before {
+			t.Errorf("%d connections: %s, %s, was %s", conns, took, f.records(t, f.ws.ID), before)
+		}
+		// Without a number there is nothing to claim.
+		if _, err := RecordPurchase(context.Background(), tiny, f.ws.ID, f.purchase(poKey("no-number"), ""), f.actor); err != nil {
+			t.Errorf("%d connections, no number: %v", conns, err)
+		}
+		tiny.Close()
+	}
 }
 
 // Two different forms with one invoice, confirmed at the same moment.
