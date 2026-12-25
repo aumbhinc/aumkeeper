@@ -3,6 +3,7 @@ package repository
 import (
 	"context"
 	"errors"
+	"fmt"
 	"os"
 	"testing"
 
@@ -94,5 +95,27 @@ func TestDraftSurvivesAnAgreeingZero(t *testing.T) {
 	}
 	if err := PostStockCount(ctx, f.pool, f.ws, id, map[int]string{d: domain.CountExact}, f.by); !errors.As(err, &stale) {
 		t.Errorf("a draft of 0 after a later count and a return: %v, want stale", err)
+	}
+}
+
+// An open draft stays on the list of recent counts however many counts were
+// posted after it (#1650); the rest follow newest first, as before.
+func TestRecentCountsKeepOpenDrafts(t *testing.T) {
+	f := newDraftFixture(t)
+	draft := f.draft(t, map[int]int{f.product(t, "DRAFT"): 4})
+	for i := range 20 {
+		f.setZero(t, f.product(t, fmt.Sprintf("P%d", i)))
+	}
+	recent, err := RecentStockCounts(context.Background(), f.pool, f.ws, 20)
+	if err != nil || len(recent) != 20 {
+		t.Fatalf("%d counts, %v", len(recent), err)
+	}
+	if recent[0].ID != draft || recent[0].Status != domain.CountDraft {
+		t.Errorf("the first is #%d (%s), want the open draft #%d", recent[0].ID, recent[0].Status, draft)
+	}
+	for i := 2; i < len(recent); i++ {
+		if recent[i].ID >= recent[i-1].ID {
+			t.Errorf("#%d is listed after #%d", recent[i].ID, recent[i-1].ID)
+		}
 	}
 }

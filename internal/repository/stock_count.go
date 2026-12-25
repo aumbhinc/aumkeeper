@@ -294,14 +294,15 @@ type StockCountSummary struct {
 	Difference int // sum of counted − expected
 }
 
-// RecentStockCounts lists workspaceID's latest counts.
+// RecentStockCounts lists workspaceID's latest counts, open drafts first so
+// that counts posted since never push unfinished work off the list.
 func RecentStockCounts(ctx context.Context, db StockCountDB, workspaceID, limit int) ([]StockCountSummary, error) {
 	rows, err := db.Query(ctx, `
 		SELECT c.id, c.status, c.created_at, c.created_email, COUNT(l.product_id)::int,
 		       COALESCE(SUM(l.counted - l.expected), 0)::int
 		FROM stock_counts c LEFT JOIN stock_count_lines l ON l.count_id = c.id
 		WHERE c.workspace_id = $1
-		GROUP BY c.id ORDER BY c.id DESC LIMIT $2`, workspaceID, limit)
+		GROUP BY c.id ORDER BY (c.status = 'draft') DESC, c.id DESC LIMIT $2`, workspaceID, limit)
 	if err != nil {
 		return nil, fmt.Errorf("recent stock counts: %w", err)
 	}
