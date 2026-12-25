@@ -41,11 +41,14 @@ type PurchaseBuyLine struct {
 type PurchaseBuyCheck struct {
 	Supplier    string
 	NewSupplier bool
-	// Order is the order this form already made, "" on a first try, and
-	// OrderReceived whether its products are in stock.
-	Order         string
-	OrderID       int64
-	OrderReceived bool
+	// Order is the order this form already made, "" on a first try.
+	// OrderReceived says all of its products are in stock, OrderPartReceived
+	// that some are (a delivery received by hand on the order's own page);
+	// with neither, nothing was received on it.
+	Order             string
+	OrderID           int64
+	OrderReceived     bool
+	OrderPartReceived bool
 	Lines         []PurchaseBuyCheckLine
 	// Sum is what the lines cost; Bill the bill's total and Tax its tax.
 	Sum, Bill, Tax string

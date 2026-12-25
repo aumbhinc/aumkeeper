@@ -561,6 +561,11 @@ func (h *PurchaseBuyHandler) checkScreen(w http.ResponseWriter, r *http.Request,
 	switch {
 	case err == nil:
 		c.Order, c.OrderID, c.OrderReceived = prior.Label(), prior.ID, prior.Status == repository.POStatusReceived
+		for _, l := range prior.Lines {
+			// Some units arrived on it without all of them: say so, never
+			// "nothing was received" (review of #1736).
+			c.OrderPartReceived = c.OrderPartReceived || (!c.OrderReceived && l.ReceivedUnits > 0)
+		}
 	case !errors.Is(err, repository.ErrNotFound):
 		h.unavailable(w, "check", err)
 		return

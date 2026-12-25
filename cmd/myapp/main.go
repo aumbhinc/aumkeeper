@@ -1061,7 +1061,9 @@ func buildRoutesWithMailer(renderer *render.Renderer, pool *pgxpool.Pool, mailer
 	if pool != nil {
 		// Suppliers, purchase orders, deliveries, supplier bills and payments
 		// for owners and admins (#538).
-		handlers.NewPurchasingHandler(renderer, pool, config.Location()).Register(mux, protect)
+		purchasing := handlers.NewPurchasingHandler(renderer, pool, config.Location())
+		purchasing.Assistant = assistantOn // offers "Scan an invoice" only where Aum can read one
+		purchasing.Register(mux, protect)
 		// What is owed to suppliers, statements, payments and credits (#1732).
 		handlers.NewPayablesHandler(renderer, pool, config.Location()).Register(mux, protect)
 		// A delivery with its bill and payment in one step (#1733).
