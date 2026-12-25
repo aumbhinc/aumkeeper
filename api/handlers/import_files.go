@@ -301,8 +301,14 @@ func fillChanges(v *render.ImportFileView, review services.ImportReview) {
 	v.Matched, v.Update, v.Digest = review.Matched, review.Update, review.Digest()
 	labels := map[string]string{"price": "Selling price", "cost": "Cost", "stock": "Stock on hand"}
 	for _, f := range services.ImportUpdatable {
-		if _, mapped := review.Mapping.Columns[f]; mapped || review.Source != "" {
-			v.Updatable = append(v.Updatable, render.ImportUpdateChoice{Key: f, Label: labels[f], Checked: review.Mapping.Update[f]})
+		if c, mapped := review.Mapping.Columns[f]; mapped || review.Source != "" {
+			label := labels[f]
+			for _, from := range review.Columns {
+				if mapped && from.Index == c && from.Name != "" {
+					label += ", from “" + from.Name + "”"
+				}
+			}
+			v.Updatable = append(v.Updatable, render.ImportUpdateChoice{Key: f, Label: label, Checked: review.Mapping.Update[f]})
 		}
 	}
 	type sized struct {

@@ -50,6 +50,18 @@ func TestImportUpdatesWhateverTheZeros(t *testing.T) {
 	if r.Update != 1 || r.Create != 0 || r.Rows[0].Change.ProductID != cola.ID || *r.Rows[0].Change.Price != [2]int64{200, 250} {
 		t.Errorf("fewer zeros: %+v", r.Rows)
 	}
+	// One number, two products: neither is changed, whichever way it is written.
+	for name, code := range map[string]string{"Blue Soda": "055500001111", "Red Soda": "0055500001111"} {
+		if _, err := products.CreateProductAs(ctx, domain.Product{WorkspaceID: ws, SKU: name, Name: name, Price: 2, Barcodes: []string{code}}, by); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for _, code := range []string{"55500001111", "055500001111", "0055500001111", "00055500001111"} {
+		r := review("Name,UPC,Price,Stock\nBlue Soda,"+code+",9.00,77\n", "price", "stock")
+		if r.Update != 0 || r.Create != 0 || !strings.Contains(r.Rows[0].Reason, "belong to different products") {
+			t.Errorf("%s of two products: %+v", code, r.Rows)
+		}
+	}
 	// The case's code is not one can's, with or without its zeros.
 	for _, updates := range [][]string{nil, {"price"}} {
 		if r := review("Name,UPC,Price\nCola case,012000009990,20\n", updates...); r.Create != 0 || r.Update != 0 {

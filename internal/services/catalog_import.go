@@ -210,11 +210,12 @@ func (s *ProductService) planTable(ctx context.Context, workspaceID int, t impor
 	skuNumber := map[string]numbered{}
 	label := func(p domain.Product) string { return strings.ToLower(p.Name + "\n" + p.Variant) }
 	codeOwner := map[string]string{}
-	byID, idOf := map[int]domain.Product{}, map[string]int{} // by SKU or barcode
-	packOf := map[string]string{}                            // codes of a case or other pack
+	byID, idsOf := map[int]domain.Product{}, map[string][]int{} // by SKU or barcode
+	packOf := map[string]string{}                               // codes of a case or other pack
 	for _, p := range existing {
 		byID[p.ID] = p
-		idOf[strings.ToLower(p.SKU)] = p.ID
+		sku := strings.ToLower(p.SKU)
+		idsOf[sku] = append(idsOf[sku], p.ID)
 		if p.Family != "" {
 			variants[variantKey(p)] = true
 		} else {
@@ -235,7 +236,11 @@ func (s *ProductService) planTable(ctx context.Context, workspaceID int, t impor
 		}
 		for _, b := range p.Barcodes {
 			codeOwner[barcodeKey(b)] = p.Name
-			idOf[strings.ToLower(b)], idOf[barcodeKey(b)] = p.ID, p.ID
+			// Two products can have one number with more and fewer zeros in
+			// front: a row with it means neither for certain.
+			for _, k := range []string{strings.ToLower(b), barcodeKey(b)} {
+				idsOf[k] = append(idsOf[k], p.ID)
+			}
 		}
 	}
 	seenSKU := map[string]bool{}
@@ -339,8 +344,10 @@ func (s *ProductService) planTable(ctx context.Context, workspaceID int, t impor
 				if pack == "" {
 					pack = packOf[k]
 				}
-				if id := idOf[k]; id != 0 && !slices.Contains(owners, id) {
-					owners = append(owners, id)
+				for _, id := range idsOf[k] {
+					if !slices.Contains(owners, id) {
+						owners = append(owners, id)
+					}
 				}
 			}
 		}
