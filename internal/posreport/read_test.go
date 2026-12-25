@@ -375,7 +375,7 @@ func TestReadLayouts(t *testing.T) {
 			want: `transactions - -
 				2|-|1||Tea||1000|100|0|?
 				6|-|5||Tea||1000|500|0|?
-				out 3,4,5; stated none`, quiet: true},
+				out 3,4,5; stated none`, notes: []string{"1 row could not be read"}},
 	} {
 		t.Run(c.name, func(t *testing.T) {
 			opt := usd
@@ -389,7 +389,7 @@ func TestReadLayouts(t *testing.T) {
 			if got, want := show(r), dedent(c.want); got != want {
 				t.Errorf("got\n%s\nwant\n%s\ncolumns %v", got, want, r.Columns)
 			}
-			notes := strings.Join(r.Notes, "\n")
+			notes := strings.Join(append(r.Notes, r.Cautions...), "\n")
 			for _, n := range c.notes {
 				if !strings.Contains(notes, n) {
 					t.Errorf("no note %q in\n%s", n, notes)
@@ -595,7 +595,8 @@ func TestReadWorkbook(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	want := dedent(`items 261201 261202
+	// The heading covers a week, the rows two days of it.
+	want := dedent(`items 261201 261207
 		4|261201||12345678905|Ham roll||3000|1500|0|630
 		5|261202||00123|Soup||1500|713|0|?
 		6|261202|||Tea||1000|200|0|?
@@ -603,7 +604,7 @@ func TestReadWorkbook(t *testing.T) {
 	if got := show(r); got != want || r.Sheet != "Items" {
 		t.Errorf("%s: got\n%s\nwant\n%s", r.Sheet, got, want)
 	}
-	if notes := strings.Join(r.Notes, "\n"); !strings.Contains(notes, `Only "Items" was read`) || !strings.Contains(notes, "1 barcode was cut short") {
+	if notes := strings.Join(append(r.Notes, r.Cautions...), "\n"); !strings.Contains(notes, `Only "Items" was read`) || !strings.Contains(notes, "1 barcode was cut short") {
 		t.Error(notes)
 	}
 	var need *NeedColumns

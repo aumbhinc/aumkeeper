@@ -141,3 +141,22 @@ func TestRegisterWordsPercent(t *testing.T) {
 		}
 	}
 }
+
+// What may make the figures wrong stands beside them, and the sales card
+// doesn't claim more than the file says.
+func TestRegisterReportCautions(t *testing.T) {
+	_, body := registerReportPage(t, func(_ []byte, opt posreport.Options) (posreport.Report, error) {
+		return posreport.Read([]byte("Item,Qty,Gross,Tax,Total Cost\nMug,2,20.00,1.60,8.00\n"), opt)
+	})(nil)
+	for _, want := range []string{
+		`<div class="banner warn">The file has no discounts column, so sales are &#34;Gross&#34;, before any discounts.</div>`,
+		"Before any discounts. The file doesn&#39;t say if tax is in it.", "The file leaves something open",
+	} {
+		if !strings.Contains(body, want) {
+			t.Errorf("page lacks %q", want)
+		}
+	}
+	if strings.Contains(body, "After discounts, before tax") {
+		t.Error("the sales card says what the file doesn't")
+	}
+}

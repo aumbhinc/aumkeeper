@@ -2,7 +2,7 @@
 
 Issue #1677, slice 5. A shop that already has a register keeps it. AumKeeper reads the reports that register makes and says what they mean. It never controls the register, sends it prices or asks for its password.
 
-Status on 25 Dec 2026: the shape of a report exists (`internal/posreport/report.go`) and so does the spreadsheet reader (`internal/sheetimport`). Everything else in part B is a proposal.
+Status on 25 Dec 2026: slice 1 exists. `/register-report` reads one CSV or Excel report (`internal/posreport`, on top of `internal/sheetimport`), shows what it means and saves nothing. The rest of part B, from keeping reports on, is a proposal.
 
 # A. What registers publicly document
 
@@ -71,7 +71,9 @@ Traps:
 - `Item Qty (incl voids)` and `Item Qty` stand side by side in Toast's file, as `Revenue (including tax)` and `Revenue` do in Lightspeed's. `NormalizeHeader` drops the brackets, so each pair becomes one key. Compare the full heading first.
 - Toast's `Gross Price` and `Net Price` read like unit prices. Its page doesn't say whether they are for one unit or the whole quantity. Compare them with a known total, or ask.
 - A CSV from Lightspeed can lose zeros at the start of a code and change codes over 14 characters; it recommends XLSX [29].
-- `sheetimport` gives an Excel date as its stored number (`46380`), because it doesn't read cell formats. In a date column the reader must turn that into a day.
+- `sheetimport` gives an Excel date as it is shown when the cell has a date format, and as its stored number (`46380`) when it has none. The reader takes both in a date column.
+- `Fuel Sales` beside `Inside Sales` are parts of the sales, and `Total Gallons` is not money. The reader asks, or uses the total, instead of taking the first of them.
+- Where a file leaves something open that could make profit look too high (is the tax in it, are refunds off, is a cost for one or for the row), the page says so beside the figures and gives no net profit.
 
 # B. How it works
 
@@ -174,7 +176,7 @@ Threats, and what each design must do:
 Personal data is dropped **at reading**, before the owner's check, the fingerprint, a draft or a log:
 
 - Columns for customer, cashier, server, tab name, phone, email, address, loyalty or card are never read into `Line`. `Report.Ignored` may name the heading, never a value.
-- A run of 13 to 19 digits that passes the Luhn check, as card numbers do, is removed from names and categories. The code column is exempt: barcodes are long numbers too, a Verifone PLU has 15 digits, and some pass by chance.
+- A run of 15 or 16 digits that passes the Luhn check, as card numbers do, and email addresses are removed from names and categories. The code column is exempt: barcodes are long numbers too, a Verifone PLU has 15 digits, and some pass by chance.
 - Skipped rows are reported by row number and reason, without their contents. Errors and logs hold counts only.
 - Sales by cashier are out of scope. A report about staff needs its own decision.
 

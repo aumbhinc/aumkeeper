@@ -48,7 +48,26 @@ type table struct {
 	negative bool           // discounts are written as negative amounts
 	dayFirst bool
 	by       saleBy
+	back     int // the refunds column taken off the gross sales, -1 for none
 	notes    []string
+	cautions []string
+	// unsure, noDiscounts and taxUnclear end up in the Report.
+	unsure, noDiscounts, taxUnclear bool
+	missing                         string // why no column is the sales, when that is known
+}
+
+// caution is a note that belongs beside the figures.
+func (t *table) caution(format string, a ...any) {
+	if s := fmt.Sprintf(format, a...); !slices.Contains(t.cautions, s) {
+		t.cautions = append(t.cautions, s)
+	}
+}
+
+// doubt is a caution about something that could make a profit look better
+// than it was.
+func (t *table) doubt(format string, a ...any) {
+	t.caution(format, a...)
+	t.unsure = true
 }
 
 func (t *table) note(format string, a ...any) {
@@ -381,7 +400,7 @@ func (t *table) part(i int) bool {
 }
 
 func (t *table) header(i int) string {
-	if i < len(t.headers) && t.headers[i] != "" {
+	if i < len(t.headers) && t.headers[i] != "" && !personal(t.headers[i]) {
 		return short(t.headers[i])
 	}
 	return fmt.Sprintf("Column %d", i+1)
@@ -412,7 +431,7 @@ func (t *table) columns() (used []Column, ignored []string) {
 	})
 	for i, h := range t.headers {
 		if h != "" && !in[i] {
-			ignored = append(ignored, short(h))
+			ignored = append(ignored, t.header(i))
 		}
 	}
 	return used, ignored
@@ -485,6 +504,9 @@ func (t *table) less(amount, discount int64) int64 {
 // settleSales decides how the sales before tax are worked out.
 func (t *table) settleSales() {
 	sample := t.body[:min(len(t.body), sampleRows)]
+	t.back = -1
+	t.dropReceiptTotals()
+	t.settleParts(sample)
 	below, above := 0, 0
 	for i := range sample {
 		if d, how := t.money(&sample[i], FieldDiscount); how == good && d < 0 {
@@ -495,6 +517,15 @@ func (t *table) settleSales() {
 	}
 	t.negative = below > above
 
+	if i, ok := t.col[FieldNet]; ok && !t.chosen[FieldNet] {
+		for j := i + 1; j < len(t.headers); j++ {
+			if strings.EqualFold(t.headers[j], t.headers[i]) && t.filled(sample, j) {
+				t.doubt("The file has more than one column named %q, perhaps for two periods. The first was read.", t.header(i))
+				break
+			}
+		}
+	}
+
 	perItem := t.has(FieldQty) && t.has(FieldPrice)
 	_, netChosen := t.opt.Columns[FieldNet]
 	if t.has(FieldNet) && t.score[FieldNet] < 90 && !netChosen {
@@ -502,6 +533,18 @@ func (t *table) settleSales() {
 		with, without, more, same, empty, rows := 0, 0, 0, 0, 0, 0
 		for i := range sample {
 			r := &sample[i]
+			if tax, how := t.tax(r); how == good && abs(tax) > cent && t.has(FieldTotal) {
+				// Another column has the tax in it for certain.
+				v, how := t.money(r, FieldNet)
+				total, how2 := t.money(r, FieldTotal)
+				switch {
+				case how != good || how2 != good:
+				case near(abs(v), abs(total)-abs(tax)):
+					without++
+				case near(v, total):
+					with++
+				}
+			}
 			base, how := t.money(r, FieldGross)
 			if how != good && perItem {
 				base, how = t.priced(r)
@@ -533,10 +576,13 @@ func (t *table) settleSales() {
 		switch {
 		case with > without && !t.has(FieldTotal):
 			t.move(FieldNet, FieldTotal)
-		case t.has(FieldReceipt) && perItem && (more*4 > rows || empty*2 > rows):
+		case with > without:
+			delete(t.col, FieldNet) // the total less the tax is before tax
+		case t.has(FieldReceipt) && perItem && (more*4 > rows || empty*2 > rows), perItem && more > 0 && empty > 0:
 			delete(t.col, FieldNet) // the whole receipt's, repeated on its lines
-		case with+without == 0 && t.has(FieldTax) && t.score[FieldNet] <= 80:
-			t.note("The file doesn't say whether %q includes the tax. It was read as sales before tax.", t.name(FieldNet))
+		case with+without+same == 0 && t.score[FieldNet] <= 80 && (t.has(FieldTax) || slices.Contains(words(t.name(FieldNet)), "total")):
+			t.taxUnclear = true
+			t.doubt("The file doesn't say whether %q includes the tax. It was read as sales before tax. If the tax is in it, sales and profit are too high.", t.name(FieldNet))
 		}
 	}
 
@@ -580,22 +626,44 @@ func (t *table) settleSales() {
 		}
 	}
 
+	if t.has(FieldNet) && !netChosen && !t.has(FieldQty) && t.stockList() {
+		t.missing = fmt.Sprintf("This looks like a list of what is on the shelf, not of what was sold. Export a sales report, or choose the column with the sales if %q is not it.", t.name(FieldNet))
+		delete(t.col, FieldNet)
+		return
+	}
+
 	totalLessTax := t.has(FieldTotal) && t.has(FieldTax)
 	switch {
 	case t.has(FieldNet):
 		t.by = byNet
 	case t.has(FieldGross) && t.has(FieldDiscount):
 		t.by = byGross
-		t.note("Sales were worked out as %q minus %q.", t.name(FieldGross), t.name(FieldDiscount))
+		if t.settleRefunds(sample); t.back >= 0 {
+			t.note("Sales were worked out as %q minus %q and %q.", t.name(FieldGross), t.name(FieldDiscount), t.header(t.back))
+		} else {
+			t.note("Sales were worked out as %q minus %q.", t.name(FieldGross), t.name(FieldDiscount))
+		}
 	case t.has(FieldGross) && !totalLessTax:
-		t.by = byGross
-		t.note("The file has no discounts column, so sales are %q, before any discounts.", t.name(FieldGross))
+		t.by, t.noDiscounts = byGross, true
+		t.settleRefunds(sample)
+		t.doubt("The file has no discounts column, so sales are %q, before any discounts.", t.name(FieldGross))
+		if t.has(FieldTax) && !slices.Contains(words(t.name(FieldGross)), "sales") {
+			t.taxUnclear = true
+			t.doubt("The file doesn't say whether %q includes the tax. It was read as sales before tax. If the tax is in it, sales and profit are too high.", t.name(FieldGross))
+		}
 	case perItem && !lessTax && !(t.has(FieldGross) && totalLessTax):
 		t.by = byPrice
 		if t.has(FieldDiscount) {
 			t.note("Sales were worked out as %q times %q, minus %q.", t.name(FieldQty), t.name(FieldPrice), t.name(FieldDiscount))
 		} else {
 			t.note("Sales were worked out as %q times %q.", t.name(FieldQty), t.name(FieldPrice))
+		}
+		if !t.has(FieldDate) && !t.has(FieldReceipt) && !t.has(FieldDiscount) && !t.has(FieldTax) && !t.has(FieldTotal) &&
+			!slices.ContainsFunc(t.headers, func(h string) bool {
+				w := words(h)
+				return slices.Contains(w, "sold") || slices.Contains(w, "sales")
+			}) {
+			t.doubt("Nothing in the file says that %q is what was sold. If this is a list of products or of stock, these are not sales.", t.name(FieldQty))
 		}
 	case totalLessTax:
 		t.by = byTotalLessTax
@@ -604,13 +672,204 @@ func (t *table) settleSales() {
 		t.by = byTotal
 		t.note("The file has only %q and no tax column, so the sales include any tax.", t.name(FieldTotal))
 	}
-	if t.by == byGross {
-		kind, typed := t.col[FieldType]
-		for i, h := range t.info {
-			if h.returns && !(typed && kind == i) {
-				t.note("The column %q was not taken off the sales.", t.header(i))
+	if t.by == byGross || t.by == byPrice || t.by == byNet && t.score[FieldNet] < 90 {
+		if t.by == byGross && slices.Contains(words(t.name(FieldGross)), "price") && t.has(FieldQty) {
+			t.doubt("The file doesn't say whether %q is the price of one or of the whole row. It was read as the whole row.", t.name(FieldGross))
+		}
+		if t.by == byPrice && slices.Contains(words(t.name(FieldPrice)), "net") {
+			t.doubt("The file doesn't say whether %q is the price of one or of the whole row. It was read as the price of one.", t.name(FieldPrice))
+		}
+		if !t.has(FieldDiscount) && t.by != byNet {
+			for i, h := range t.info {
+				if off := slices.ContainsFunc(h.may, func(m candidate) bool { return m.field == FieldDiscount }); off && !t.chosen[FieldDiscount] && t.filled(sample, i) {
+					t.doubt("%q was not taken off the sales, because it is for the whole receipt. So sales and profit are too high.", t.header(i))
+				} else if h.rate && t.filled(sample, i) {
+					t.doubt("%q was not taken off the sales, so sales and profit are too high. Export the report with the discount as an amount, or with net sales.", t.header(i))
+				}
 			}
 		}
+		for _, i := range t.returned(sample, false) {
+			if i != t.back {
+				t.doubt("The column %q was not taken off the sales. Unless the sales leave it out already, sales and profit are too high.", t.header(i))
+			}
+		}
+	}
+	if t.has(FieldQty) && !slices.Contains(words(t.name(FieldQty)), "net") {
+		for _, i := range t.returned(sample, true) {
+			t.caution("The column %q was not taken off the quantity sold.", t.header(i))
+		}
+	}
+}
+
+// returned lists the columns of refunds that have an amount in them, or
+// those of returned units.
+func (t *table) returned(sample []sheetimport.Row, units bool) (out []int) {
+	kind, typed := t.col[FieldType]
+	for i, h := range t.info {
+		if h.returns && h.units == units && !(typed && kind == i) && t.filled(sample, i) {
+			out = append(out, i)
+		}
+	}
+	return out
+}
+
+// filled says that a column has a number other than 0, or a percentage.
+func (t *table) filled(sample []sheetimport.Row, i int) bool {
+	return slices.ContainsFunc(sample, func(r sheetimport.Row) bool {
+		n, how := readNumber(strings.TrimSuffix(at(&r, i), "%"), t.comma && !stored(&r, i), false)
+		return how == good && n.mant != 0
+	})
+}
+
+// stockList says that the headings are about stock and none about selling.
+func (t *table) stockList() bool {
+	return slices.ContainsFunc(t.info, func(h heading) bool { return h.stock }) &&
+		!slices.ContainsFunc(t.headers, func(h string) bool {
+			w := words(h)
+			return slices.Contains(w, "sold") || slices.Contains(w, "sales") || slices.Contains(w, "net")
+		})
+}
+
+// settleRefunds takes a column of refunds off the gross sales, unless the
+// total less the tax shows that they are off already, or it may be a number
+// of refunds rather than an amount.
+func (t *table) settleRefunds(sample []sheetimport.Row) {
+	back := t.returned(sample, false)
+	if len(back) != 1 {
+		return // one of two may hold the other
+	}
+	off, left, money, decimals := 0, 0, t.opt.Exponent == 0, false
+	for i := range sample {
+		r := &sample[i]
+		if n, how := t.number(r, FieldGross); how == good && n.scale > 0 {
+			decimals = true
+		}
+		n, how := t.numberAt(r, back[0], false)
+		if how != good || n.mant == 0 {
+			continue
+		}
+		money = money || n.scale > 0 || strings.ContainsFunc(at(r, back[0]), isSymbol)
+		gross, how := t.money(r, FieldGross)
+		total, how2 := t.money(r, FieldTotal)
+		tax, how3 := t.tax(r)
+		c, how4 := t.cents(n, good)
+		if how != good || how2 != good || how3 != good || how4 != good {
+			continue
+		}
+		d, _ := t.money(r, FieldDiscount)
+		if net := t.less(gross, d); near(net-abs(c), total-tax) {
+			off++
+		} else if near(net, total-tax) {
+			left++
+		}
+	}
+	w := words(t.header(back[0]))
+	named := slices.Contains(w, "amount") || slices.Contains(w, "sales") || slices.Contains(w, "dollar")
+	if left > off || off == 0 && decimals && !money && !named {
+		return
+	}
+	t.back = back[0]
+}
+
+// dropReceiptTotals leaves out an amount that belongs to the whole receipt
+// but stands on each of its lines: adding it up would count it again for
+// every product.
+func (t *table) dropReceiptTotals() {
+	if !t.has(FieldReceipt) || !t.has(FieldName) && !t.has(FieldCode) {
+		return
+	}
+	for _, f := range []Field{FieldNet, FieldTotal, FieldGross, FieldDiscount} {
+		if !t.has(f) || t.chosen[f] || !t.repeated(f) {
+			continue
+		}
+		if f != FieldDiscount { // settleSales speaks of that one
+			t.missing = fmt.Sprintf("%q is the same on every row of a receipt, so it looks like the total of the whole receipt. Choose the column that shows what each row sold for, or export sales by product.", t.name(f))
+		}
+		delete(t.col, f)
+	}
+}
+
+// repeated says that each receipt with several products has one amount on
+// all of its rows, and that it isn't the price of what is on them. Where
+// most receipts have the same amount, as in a shop with one price, it proves
+// nothing.
+func (t *table) repeated(f Field) bool {
+	receipts, same, own, priced := 0, 0, 0, 0
+	amounts := map[int64]bool{}
+	for i := 0; i < len(t.body); {
+		first := &t.body[i]
+		id, end := t.text(first, FieldReceipt), i+1
+		v, how := t.money(first, f)
+		alike, others, some := how == good, false, v != 0
+		for ; end < len(t.body) && id != "" && t.text(&t.body[end], FieldReceipt) == id; end++ {
+			r := &t.body[end]
+			next, how := t.money(r, f)
+			alike, some = alike && how == good && next == v, some || next != 0
+			others = others || t.text(r, FieldName) != t.text(first, FieldName) || t.text(r, FieldCode) != t.text(first, FieldCode)
+		}
+		if others && some {
+			receipts++
+			same += btoi(alike)
+			amounts[v] = true
+			for j := i; j < end; j++ {
+				if p, how := t.priced(&t.body[j]); how == good {
+					v, _ := t.money(&t.body[j], f)
+					d, _ := t.money(&t.body[j], FieldDiscount)
+					tax, _ := t.tax(&t.body[j])
+					after := abs(p) - abs(d)
+					priced++
+					own += btoi(near(abs(v), abs(p)) || near(abs(v), after) || near(abs(v), after+abs(tax)))
+				}
+			}
+		}
+		i = end
+	}
+	return receipts > 1 && same == receipts && len(amounts) > 1 && len(amounts)*3 >= min(receipts, 60) && own*2 <= priced
+}
+
+// settleParts looks at sales of one kind, as in "Fuel Sales" beside "Inside
+// Sales": one of several is not all the sales.
+func (t *table) settleParts(sample []sheetimport.Row) {
+	c, ok := t.col[FieldNet]
+	if !ok || t.chosen[FieldNet] || !t.info[c].part {
+		return
+	}
+	var parts []int
+	for i, h := range t.info {
+		if h.part && t.facts(i).numbers > 0 {
+			parts = append(parts, i)
+		}
+	}
+	if len(parts) < 2 && (!t.has(FieldTotal) || t.score[FieldNet] > 75) {
+		return
+	}
+	delete(t.col, FieldNet)
+	if !t.has(FieldTotal) {
+		var names []string
+		for _, i := range parts[:min(len(parts), 4)] {
+			names = append(names, fmt.Sprintf("%q", t.header(i)))
+		}
+		t.missing = fmt.Sprintf("The sales are split over several columns, such as %s, and no column has them together. Export the report with a column for total or net sales.", strings.Join(names, ", "))
+		return
+	}
+	// A total that is only the parts together has no tax in it.
+	rows, equal := 0, 0
+	for i := range sample {
+		total, how := t.money(&sample[i], FieldTotal)
+		if how != good || total == 0 {
+			continue
+		}
+		rows++
+		sum := int64(0)
+		for _, p := range parts {
+			v, _ := t.cents(t.numberAt(&sample[i], p, false))
+			sum += v
+		}
+		equal += btoi(near(sum, total))
+	}
+	if tax, taxed := t.col[FieldTax]; taxed && rows > 0 && equal == rows && t.facts(tax).numbers > 0 {
+		t.move(FieldTotal, FieldNet)
+		t.score[FieldNet] = 90
 	}
 }
 
@@ -646,7 +905,15 @@ func (t *table) sales(r *sheetimport.Row) (int64, reading) {
 		if how != good {
 			return 0, how
 		}
-		return t.less(v, d), good
+		v = t.less(v, d)
+		if t.by == byGross && t.back >= 0 {
+			back, how := t.cents(t.numberAt(r, t.back, false))
+			if how == broken {
+				return 0, broken
+			}
+			v -= abs(back)
+		}
+		return v, good
 	}
 	return 0, blank
 }
@@ -691,7 +958,11 @@ func (t *table) settleCost() {
 		if perUnit {
 			what = "one unit"
 		}
-		t.note("The file doesn't say what %q is the cost of. It was read as the cost of %s.", t.header(i), what)
+		if both := min(line, unit); both*2 > max(line, unit) {
+			t.doubt("The file doesn't say what %q is the cost of. It was read as the cost of %s, but the other could be true as well. Check it against a product you know.", t.header(i), what)
+		} else {
+			t.note("The file doesn't say what %q is the cost of. It was read as the cost of %s.", t.header(i), what)
+		}
 	}
 	if perUnit {
 		t.move(FieldCost, FieldUnitCost)
@@ -718,10 +989,11 @@ func (t *table) cost(r *sheetimport.Row, qty int64, back bool) *int64 {
 	return &c
 }
 
-// settleDates decides whether 03/04 is March or April, and returns the
-// dates written above the headings.
+// settleDates decides whether 03/04 is March or April, and returns the first
+// and last day written above the headings. Both are zero when those rows
+// don't say for certain which days the report covers.
 func (t *table) settleDates() (from, to time.Time) {
-	heading := t.headingDates()
+	heading, certain := t.headingDates()
 	monthFirst, dayFirst, example, dated := 0, 0, "", false
 	see := func(d day, s string) {
 		switch {
@@ -766,6 +1038,12 @@ func (t *table) settleDates() (from, to time.Time) {
 			from, to = widen(from, to, v)
 		}
 	}
+	if !certain && !from.IsZero() && from.Equal(to) {
+		if !dated {
+			t.note("The file has the date %s above its columns, but doesn't say that this is the only day it covers.", from.Format("January 2, 2006"))
+		}
+		return time.Time{}, time.Time{}
+	}
 	return from, to
 }
 
@@ -789,28 +1067,30 @@ func widen(from, to, v time.Time) (time.Time, time.Time) {
 type written struct {
 	day  day
 	text string
+	open bool // one end of a period: "Week ending"
 }
 
 // headingDates finds the report's dates in the rows above the headings:
 // two on one row, or else those after From, To and the like, or else one on
-// its own. When the report was printed is not one of them.
-func (t *table) headingDates() []written {
+// its own. When the report was printed is not one of them. certain is false
+// when the only date may be one end of a period, or the day of printing.
+func (t *table) headingDates() (dates []written, certain bool) {
 	top := t.headTop
 	if t.head < 0 {
-		return nil
+		return nil, false
 	}
 	var ranges, labelled, plain []written
 	for i := range t.all[:top] {
 		label := byte(0) // 'r' for range, 'p' for printed, 'd' for report date
 		var row, named []written
-		last := ""
+		last, open := "", false
 		for j, c := range t.all[i].Cells {
 			if len(c) > 300 {
 				continue
 			}
 			if d, ok := serial(c); ok {
 				if stored(&t.all[i], j) && label == 'r' {
-					named = append(named, written{d, c})
+					named = append(named, written{d, c, open})
 				}
 				continue
 			}
@@ -820,7 +1100,7 @@ func (t *table) headingDates() []written {
 					continue
 				}
 				if d, n, ok := dateAt(c[k:]); ok {
-					w := written{d, c[k : k+n]}
+					w := written{d, c[k : k+n], open}
 					if rest := strings.TrimLeft(c[k+n:], " ,T"); len(rest) > 2 && digit(rest[0]) && (rest[1] == ':' || rest[2] == ':') {
 						w.day.clock = true
 					}
@@ -847,13 +1127,17 @@ func (t *table) headingDates() []written {
 					}
 					word := strings.ToLower(c[k:end])
 					switch word {
+					case "from", "to", "through", "thru", "between", "period", "range", "start", "end", "starting", "ending", "since", "dates", "week", "month", "year":
+						open = true
+					}
+					switch word {
 					case "date":
 						if last == "report" && label != 'p' {
 							label = 'd' // the day it covers, or was made
 						} else if label != 'p' {
 							label = 'r'
 						}
-					case "from", "to", "through", "thru", "between", "period", "range", "for", "start", "end", "starting", "ending", "since", "dates", "business", "day", "week":
+					case "from", "to", "through", "thru", "between", "period", "range", "for", "start", "end", "starting", "ending", "since", "dates", "business", "day", "daily", "week":
 						if label != 'p' || word == "from" {
 							label = 'r'
 						}
@@ -874,10 +1158,10 @@ func (t *table) headingDates() []written {
 		}
 	}
 	if len(ranges) > 0 {
-		return ranges
+		return ranges, true
 	}
 	if len(labelled) > 0 {
-		return labelled
+		return labelled, !slices.ContainsFunc(labelled, func(w written) bool { return w.open })
 	}
-	return slices.DeleteFunc(plain, func(w written) bool { return w.day.clock })
+	return slices.DeleteFunc(plain, func(w written) bool { return w.day.clock }), false
 }

@@ -346,3 +346,50 @@ func TestAnalyzeHugeNumbers(t *testing.T) {
 		t.Errorf("cost %d on %d rows", r.CostCents, r.CostRows)
 	}
 }
+
+// A register's own short numbers are not AumKeeper's, and the same name on
+// another barcode is another size.
+func TestAnalyzeFalseMatches(t *testing.T) {
+	items := []Item{
+		{ID: 1, Name: "Blue mug", CostCents: cents(300), Codes: []ItemCode{{Value: "5", Units: 1, SKU: true}}},
+		{ID: 2, Name: "Cola", CostCents: cents(80), Codes: []ItemCode{{Value: "049000000443", Units: 1}}},
+		{ID: 3, Name: "Sea salt", CostCents: cents(100), Codes: []ItemCode{{Value: "12345670", Units: 1}}},
+		{ID: 4, Name: "Tea", CostCents: cents(100), Codes: []ItemCode{{Value: "TEA", Units: 1, SKU: true}}},
+	}
+	for _, tc := range []struct {
+		code, name string
+		id         int
+	}{
+		{"5", "Potato chips 12 pack", 0}, // both only happen to be number 5
+		{"5", "MUG BLUE 12OZ", 1},
+		{"5", "", 1},
+		{"012345678905", "Cola", 0}, // a case, say: not the bottle's cost
+		{"49000000443", "CCE 20 OZ", 2},
+		{"", "Cola", 2},
+		{"77", "Cola", 2},
+		{"1234567", "Printer paper", 0}, // seven digits, or eight without the last
+		{"1234567", "SALT SEA 1KG", 3},
+		{"012345678905", "Tea", 4}, // AumKeeper has no barcode to say otherwise
+	} {
+		r := Analyze(Input{Items: items, Report: week(Line{Code: tc.code, Name: tc.name, QtyMilli: 1000, NetCents: 500})})
+		if p := r.Products[0]; p.ItemID != tc.id {
+			t.Errorf("%q %q: item %d, want %d", tc.code, tc.name, p.ItemID, tc.id)
+		}
+	}
+}
+
+// Where the file leaves something open, no net profit is given.
+func TestAnalyzeUnsureHoldsNetProfit(t *testing.T) {
+	rep := week(Line{Name: "A", QtyMilli: 1000, NetCents: 10_000, CostCents: cents(4000)})
+	rep.Unsure = true
+	if r := Analyze(Input{Report: rep, Expenses: rent}); r.Held != HeldUnsure || r.NetCents != 0 || !r.GrossKnown {
+		t.Errorf("held %q, net %d", r.Held, r.NetCents)
+	}
+	// So does a total of the report's own that is lower than its rows.
+	for stated, want := range map[int64]NetHeld{9_999: HeldUnsure, 10_000: NetShown, 10_001: NetShown} {
+		rep.Unsure, rep.StatedNetCents = false, &stated
+		if r := Analyze(Input{Report: rep, Expenses: rent}); r.Held != want {
+			t.Errorf("stated %d: held %q, want %q", stated, r.Held, want)
+		}
+	}
+}

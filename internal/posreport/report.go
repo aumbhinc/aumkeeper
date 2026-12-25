@@ -89,6 +89,16 @@ type Report struct {
 	// compare with the lines.
 	StatedNetCents *int64
 	Notes          []string // what the owner should know about how it was read
+	// Cautions are for what may make the figures wrong. They belong beside
+	// the figures, not under them.
+	Cautions []string
+	// Unsure: one of the cautions could make a profit look better than it
+	// was, so no net profit may be given.
+	Unsure bool
+	// BeforeDiscounts: the file has no discounts, so none are taken off.
+	BeforeDiscounts bool
+	// TaxUnclear: the file doesn't say whether the sales hold the tax.
+	TaxUnclear bool
 }
 
 // Options are the owner's answers when the file alone doesn't settle it.

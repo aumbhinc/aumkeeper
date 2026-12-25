@@ -446,7 +446,7 @@ func registerResult(a posreport.Result, rep posreport.Report, cur currency.Curre
 		return v
 	}
 	v.Figures = t.figures(a)
-	v.Warnings = t.warnings(a)
+	v.Warnings = append(t.warnings(a), rep.Cautions...)
 	for _, s := range a.Suggestions {
 		v.Suggestions = append(v.Suggestions, t.suggestion(s))
 	}
@@ -458,6 +458,14 @@ func (t registerWords) figures(a posreport.Result) []render.RegisterFigure {
 	sales := render.RegisterFigure{Key: "sales", Label: "Sales", Value: t.money(a.SalesCents), Sub: "After discounts, before tax"}
 	if a.SalesIncludeTax {
 		sales.Label, sales.Sub = "Sales with tax", "The file has no sales without tax"
+	}
+	switch {
+	case a.BeforeDiscounts && a.TaxUnclear:
+		sales.Sub = "Before any discounts. The file doesn't say if tax is in it"
+	case a.BeforeDiscounts:
+		sales.Sub = "Before any discounts and tax"
+	case a.TaxUnclear:
+		sales.Sub = "After discounts. The file doesn't say if tax is in it"
 	}
 	if a.RefundCents > 0 {
 		sales.Sub += ". Refunds of " + t.money(a.RefundCents) + " are taken off"
@@ -503,6 +511,8 @@ func (t registerWords) figures(a posreport.Result) []render.RegisterFigure {
 		net.Sub = "Sales include tax, so it would look too high"
 	case posreport.HeldCosts:
 		net.Sub = "Some costs are missing, so it would be wrong"
+	case posreport.HeldUnsure:
+		net.Sub = "The file leaves something open, as said below, so it could look too high"
 	case posreport.HeldPeriod:
 		net.Sub = "The days of some sales aren't known, so expenses can't be matched to them"
 	case posreport.HeldNotRead:

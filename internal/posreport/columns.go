@@ -70,7 +70,8 @@ min max minimum maximum par
 budget goal target forecast plan expected
 variance var change diff difference rank growth
 ytd mtd wtd qtd
-tender tenders payment payments pay paid cash credit debit visa mastercard amex ebt snap
+tender tenders tendered payment payments pay paid cash credit debit visa mastercard amex ebt snap
+non
 tip tips gratuity commission
 rate taxable exempt nontaxable
 due balance points rounding shipping freight fee fees surcharge deposit
@@ -124,7 +125,7 @@ var (
 	notSales = set(`margin profit markup gp gm earnings percent last previous prior ly lw first
 		hand onhand qoh oh stock inventory reorder instock min max minimum maximum par
 		budget goal target forecast plan expected variance var change diff difference rank growth ytd mtd wtd qtd
-		tender tenders payment payments pay paid cash credit debit visa mastercard amex ebt snap
+		tender tenders tendered payment payments pay paid cash credit debit visa mastercard amex ebt snap non
 		tip tips gratuity commission rate taxable exempt nontaxable due balance points rounding shipping freight fee fees surcharge deposit
 		received ordered msrp list suggested map expiration expiry exp start end
 		orders receipts tickets invoices checks bills transactions
@@ -243,6 +244,11 @@ type heading struct {
 	contact  bool // private, and a way to reach someone
 	familiar bool // a heading registers use, though not one read here
 	returns  bool // an amount or quantity given back
+	units    bool // with returns: it counts units, not money
+	stock    bool // what is on the shelf
+	store    bool // which shop a row is from
+	part     bool // sales of one kind, as in "Fuel Sales"
+	rate     bool // a discount as a percentage
 	profit   bool
 	receipt  bool   // a figure for the whole receipt, not for one line
 	bare     bool   // "Cost" or "Name" alone, which can mean two things
@@ -310,7 +316,7 @@ func classify(h string) heading {
 		out.flag = "void"
 		return out
 	case has("refund"):
-		out.returns = true
+		out.returns, out.units = !has("percent", "avg", "date", "reason", "number", "id", "tax"), has("qty", "units", "items", "count", "sold")
 		if only("refund", "is", "was", "a", "item", "line", "trans") {
 			may(FieldType, 45)
 			out.flag = "refund"
@@ -325,13 +331,22 @@ func classify(h string) heading {
 	noTax := has("tax") && has("excl", "before", "without", "less", "pre", "minus")
 	noTax = noTax || has("tax") && has("w") && has("o")
 	if hasOf(notSales) || has("per") && !perUnit {
+		out.rate = has("discount") && has("percent")
 		out.profit = has("profit", "gp", "earnings", "margin") && !has("percent")
+		out.stock = has("onhand", "qoh", "oh", "stock", "inventory", "instock") || has("on") && has("hand")
+		out.store = has("store", "location", "branch", "site") && only("store", "location", "branch", "site", "name", "number", "id", "code")
 		return out
 	}
 	whole := has("receipt", "trans") // the whole receipt, when a line has products
 	money := has(moneyWords...)
 
 	switch {
+	case has("gallons", "volume", "weight") && !has("sales", "amount", "price", "cost", "cogs", "tax", "discount", "dollar", "ext"):
+		if !has("avg", "per") { // "Total Gallons" and "Net Weight" are no money
+			may(FieldQty, 40)
+		}
+	case has("net") && has("sold") && only("net", "sold"):
+		may(FieldQty, 70)
 	case has("date"):
 		score := 90
 		if only("date", "sales", "trans", "receipt", "business", "time") {
@@ -390,8 +405,10 @@ func classify(h string) heading {
 		may(FieldGross, 100)
 	case has("price"):
 		switch {
+		case has("sales", "amount") && strings.Contains(strings.ToLower(h), "retail"): // sales at retail, not one price
+			may(FieldNet, 75)
 		case has("qty", "code", "level", "number", "name"):
-		case has("ext", "total", "line"):
+		case has("ext", "total"), has("line") && !has("item"): // a "line item" is one product
 			may(FieldNet, 80)
 		case has("regular"):
 			may(FieldPrice, 30)
@@ -412,6 +429,9 @@ func classify(h string) heading {
 		if has("sold", "sales") || !has("units") {
 			score = 100
 		}
+		if has("net") {
+			score = 110 // what came back is off already
+		}
 		may(FieldQty, score)
 	case has("sold") && !money:
 		switch {
@@ -420,8 +440,6 @@ func classify(h string) heading {
 		case only("sold"):
 			may(FieldQty, 70)
 		}
-	case has("gallons", "volume", "weight") && !money:
-		may(FieldQty, 40)
 	case has("count"):
 		if !has("trans", "receipt", "day", "avg") && !money {
 			may(FieldQty, 50)
@@ -429,7 +447,7 @@ func classify(h string) heading {
 	case has("items") && has("total") && !has("sales", "amount", "price"):
 		may(FieldQty, 50)
 	case has("receipt", "trans") && !money && !has("sales", "desc", "name", "time", "item", "items", "line", "avg"),
-		has("sales") && has("number", "id") && !money && !has("item"):
+		has("sales") && has("number", "id") && !money && !has("item", "of"):
 		// "Check" alone is a way to pay.
 		if has("number", "id") {
 			may(FieldReceipt, 100)
@@ -463,7 +481,7 @@ func classify(h string) heading {
 		may(FieldCode, 60)
 	case has("line") && has("number", "id"):
 	case money || has("sales"):
-		out.receipt = whole
+		out.receipt, out.part = whole, unknown > 0 && has("sales", "amount")
 		switch {
 		case has("name", "desc", "number", "id", "time", "avg", "period"):
 		case has("subtotal"):

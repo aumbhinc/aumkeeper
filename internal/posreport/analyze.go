@@ -8,6 +8,7 @@ import (
 	"strconv"
 	"strings"
 	"time"
+	"unicode"
 )
 
 // ThinMarginBP is the gross margin, in hundredths of a percent, under which
@@ -140,6 +141,7 @@ const (
 	HeldTax          NetHeld = "sales include tax"
 	HeldCosts        NetHeld = "costs missing"
 	HeldPeriod       NetHeld = "days unknown"
+	HeldUnsure       NetHeld = "file unclear"
 	HeldNotRead      NetHeld = "expenses not read"
 	HeldNoneRecorded NetHeld = "no expenses recorded"
 )
@@ -185,6 +187,8 @@ type Result struct {
 	RefundRows  int
 	// SalesIncludeTax: the sales hold tax, so no profit is given from them.
 	SalesIncludeTax bool
+	// BeforeDiscounts and TaxUnclear are the report's own.
+	BeforeDiscounts, TaxUnclear bool
 
 	// Costs. CoveredCents is the sales of the rows whose cost is known.
 	CoveredCents int64
@@ -243,6 +247,7 @@ func Analyze(in Input) Result {
 	r := Result{
 		Kind: rep.Kind, From: rep.From, To: rep.To, Rows: len(rep.Lines),
 		SalesIncludeTax: rep.NetIncludesTax, CatalogEmpty: len(in.Items) == 0,
+		BeforeDiscounts: rep.BeforeDiscounts, TaxUnclear: rep.TaxUnclear,
 		Matched: map[Match]int{},
 	}
 	cat := newCatalog(in.Items)
@@ -348,7 +353,9 @@ func Analyze(in Input) Result {
 	// With days on some rows only, the others may be from any day, and the
 	// expenses of the known days would be too few.
 	r.PeriodKnown = !rep.From.IsZero() && !rep.To.IsZero() && !rep.To.Before(rep.From) && (dated == 0 || undated == 0)
-	r.expenses(in.Expenses)
+	// Rows that come to more than the report's own total may hold sales that
+	// weren't, or discounts that weren't taken off.
+	r.expenses(in.Expenses, rep.Unsure || rep.StatedNetCents != nil && *rep.StatedNetCents < r.SalesCents)
 
 	for _, p := range order {
 		r.place(*p, cat.items[p.ItemID])
@@ -402,7 +409,7 @@ func (r *Result) place(p Product, item *Item) {
 // expenses fills in the recorded expenses and, only when nothing it needs is
 // missing, the estimated net profit. Each reason to hold it back is a case
 // where the figure would look better than the business did.
-func (r *Result) expenses(recorded []Expense) {
+func (r *Result) expenses(recorded []Expense, unsure bool) {
 	if r.PeriodKnown {
 		for _, e := range recorded {
 			if isStockPurchase(e.Category) {
@@ -420,6 +427,8 @@ func (r *Result) expenses(recorded []Expense) {
 		r.Held = HeldTax
 	case !r.CostComplete:
 		r.Held = HeldCosts
+	case unsure:
+		r.Held = HeldUnsure
 	case !r.PeriodKnown:
 		r.Held = HeldPeriod
 	case recorded == nil:
@@ -606,18 +615,54 @@ func (c catalog) match(l Line) (*Item, int64, Match) {
 		return c.items[refs[0].item], refs[0].units, how
 	}
 	code := strings.TrimSpace(l.Code)
-	if code != "" {
-		if it, n, how := found(c.barcodes[code], ByBarcode); it != nil {
-			return it, n, how
+	// A short number is often the register's own count of its products: its
+	// 12 and AumKeeper's 12 may be two things, so the names have to agree.
+	short := code != "" && len(code) < 8 && strings.Trim(code, "0123456789") == ""
+	d := digits(code)
+	for _, try := range []struct {
+		refs    []codeRef
+		how     Match
+		certain bool
+	}{
+		{c.barcodes[code], ByBarcode, !short},
+		{c.nearBarcodes(d), ByBarcode, len(d) >= 10},
+		{c.skus[strings.ToUpper(code)], BySKU, !short},
+	} {
+		if code == "" {
+			break
 		}
-		if it, n, how := found(c.nearBarcodes(digits(code)), ByBarcode); it != nil {
-			return it, n, how
-		}
-		if it, n, how := found(c.skus[strings.ToUpper(code)], BySKU); it != nil {
+		if it, n, how := found(try.refs, try.how); it != nil && (try.certain || alike(l.Name, it.Name)) {
 			return it, n, how
 		}
 	}
-	return found(c.names[strings.ToLower(clean(l.Name))], ByName)
+	it, n, how := found(c.names[strings.ToLower(clean(l.Name))], ByName)
+	if it != nil && len(d) >= 10 && slices.ContainsFunc(it.Codes, func(c ItemCode) bool { return !c.SKU && len(digits(c.Value)) >= 10 }) {
+		return nil, 1, Unmatched // the same name in another size
+	}
+	return it, n, how
+}
+
+// sizeWords are on too many products to say that two are the same.
+var sizeWords = set("pack packs can cans bottle bottles case box bag the and with for size small medium large regular each single")
+
+// alike says that two names have a word in common, or that one has none.
+func alike(a, b string) bool {
+	split := func(s string) []string {
+		words := strings.FieldsFunc(strings.ToLower(s), func(r rune) bool { return !unicode.IsLetter(r) })
+		return slices.DeleteFunc(words, func(w string) bool { return len(w) < 3 || sizeWords[w] })
+	}
+	first, second := split(a), split(b)
+	if len(first) == 0 || len(second) == 0 {
+		return true
+	}
+	for _, x := range first {
+		for _, y := range second {
+			if strings.HasPrefix(x, y) || strings.HasPrefix(y, x) {
+				return true
+			}
+		}
+	}
+	return false
 }
 
 // nearBarcodes are the products whose barcode is d but for leading zeros,

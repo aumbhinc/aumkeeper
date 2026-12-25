@@ -2,6 +2,7 @@ package posreport
 
 import (
 	"math/bits"
+	"slices"
 	"strings"
 	"time"
 	"unicode"
@@ -34,6 +35,9 @@ const (
 var currencyWords = set(`usd cad aud nzd eur gbp npr inr jpy cny krw mxn brl chf sek nok dkk pln czk huf ron
 	zar aed sar qar kwd bhd omr jod sgd hkd twd thb php idr myr vnd pkr bdt lkr try ils egp ngn ghs kes cop clp pen
 	us ca au nz hk c a s r rs re kr zl ft lei rp rm tk sr`)
+
+// nepali writes the rupee sign as a currency word: its vowel is no letter.
+var nepali = strings.NewReplacer("रू", "Rs", "रु", "Rs")
 
 // unitWords are the letters that may stand after a quantity.
 var unitWords = set(`ea each pc pcs lb lbs oz kg g gal gals l ltr ct cs unit units un pk`)
@@ -143,7 +147,7 @@ func readNumber(s string, comma, quantity bool) (number, reading) {
 	if len(s) > 48 {
 		return number{}, broken
 	}
-	s, neg, dash, ok := core(s, quantity)
+	s, neg, dash, ok := core(nepali.Replace(s), quantity)
 	if !ok {
 		return number{}, broken
 	}
@@ -212,7 +216,7 @@ func decimalSign(s string, quantity bool) byte {
 	if isBlank(s) || len(s) > 48 {
 		return 0
 	}
-	s, _, _, ok := core(s, quantity)
+	s, _, _, ok := core(nepali.Replace(s), quantity)
 	if !ok {
 		return 0
 	}
@@ -570,6 +574,18 @@ func card(d string) bool {
 		sum += n
 	}
 	return sum%10 == 0
+}
+
+// withoutPeople takes payment card numbers and email addresses out of a
+// product's or category's text.
+func withoutPeople(s string) string {
+	if strings.Contains(s, "@") {
+		s = strings.Join(slices.DeleteFunc(strings.Fields(s), func(w string) bool {
+			at := strings.IndexByte(w, '@')
+			return at > 0 && strings.Contains(w[at:], ".")
+		}), " ")
+	}
+	return strings.TrimSpace(withoutCards(s))
 }
 
 // withoutCards takes payment card numbers out of a product's text.

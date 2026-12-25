@@ -65,7 +65,12 @@ func Read(data []byte, opt Options) (Report, error) {
 		rep, problem := readSheet(s, opt)
 		if problem == nil {
 			if len(sheets) > 1 && opt.Sheet == "" {
-				rep.Notes = append(rep.Notes, fmt.Sprintf("The file has %d sheets. Only %q was read.", len(sheets), short(sheets[i].Name)))
+				said := fmt.Sprintf("The file has %d sheets. Only %q was read.", len(sheets), short(sheets[i].Name))
+				if other := salesSheet(sheets[i+1:], opt); other != "" {
+					rep.Cautions = append(rep.Cautions, said+fmt.Sprintf(" %q looks like it has sales too. To read it, give its name below and choose the file again.", short(other)))
+				} else {
+					rep.Notes = append(rep.Notes, said)
+				}
 			}
 			return rep, nil
 		}
@@ -77,6 +82,18 @@ func Read(data []byte, opt Options) (Report, error) {
 		return Report{}, ErrNoSheet
 	}
 	return Report{}, need
+}
+
+// salesSheet names the first of the sheets that can be read as sales too.
+func salesSheet(sheets []sheetimport.Sheet, opt Options) string {
+	for _, s := range sheets {
+		if s.Rows != nil {
+			if _, problem := readSheet(s, opt); problem == nil {
+				return s.Name
+			}
+		}
+	}
+	return ""
 }
 
 func readSheet(s sheetimport.Sheet, opt Options) (Report, *NeedColumns) {
@@ -99,6 +116,9 @@ func readSheet(s sheetimport.Sheet, opt Options) (Report, *NeedColumns) {
 		return Report{}, problem(NoHeadings, "No row with column names such as Item, Quantity and Net Sales was found. Choose what each column holds, or export the report again with its headings.")
 	}
 	t.settleSales()
+	if t.by == byNothing && t.missing != "" {
+		return Report{}, problem(NoSales, t.missing)
+	}
 	if t.by == byNothing {
 		return Report{}, problem(NoSales, "No column with the sales amount was found. Choose the column that shows what each row sold for.")
 	}
@@ -122,6 +142,9 @@ func readSheet(s sheetimport.Sheet, opt Options) (Report, *NeedColumns) {
 		}
 	}
 	w := walk{t: t, rep: &rep, product: product, groups: map[string]bool{}}
+	if from.Equal(to) {
+		w.first = from
+	}
 	w.run()
 	if len(rep.Lines) == 0 {
 		return Report{}, problem(NoRows, "The columns were found, but no row under them is a sale. Check that the report covers days with sales, or choose the columns yourself.")
@@ -134,10 +157,12 @@ func readSheet(s sheetimport.Sheet, opt Options) (Report, *NeedColumns) {
 			rep.From, rep.To = widen(rep.From, rep.To, l.Date)
 		}
 	}
-	if rep.From.IsZero() {
+	// Days without a sale are on no row, but the heading has them.
+	if rep.From.IsZero() || !from.IsZero() && !from.After(rep.From) && !to.Before(rep.To) {
 		rep.From, rep.To = from, to
 	}
-	rep.Notes = t.notes
+	rep.Notes, rep.Cautions = t.notes, t.cautions
+	rep.Unsure, rep.BeforeDiscounts, rep.TaxUnclear = t.unsure, t.noDiscounts, t.taxUnclear
 	return rep, nil
 }
 
@@ -187,9 +212,21 @@ type walk struct {
 	odd       []string // unknown sale types
 	backward  int      // lines with a negative quantity and a positive amount
 	forward   int
+	unread    int       // rows whose amount or columns can't be read
+	hidden    int       // lines on rows hidden in Excel
+	summary   bool      // among rows such as Gross Sales, Discounts, Net Sales
+	first     time.Time // the one day named above the headings
+	day       time.Time // the day named on a row of its own
+	dayRows   bool      // there are such rows
 }
 
 func (w *walk) skip(r *sheetimport.Row, why string) {
+	switch why {
+	case whyBroken, whyFormula, whyShifted, whyJoined:
+		if w.filled(r) > 2 { // not a page's heading or footer
+			w.unread++
+		}
+	}
 	w.rep.Skipped = append(w.rep.Skipped, Skipped{r.Line, why})
 }
 
@@ -214,11 +251,13 @@ func (w *walk) row(r *sheetimport.Row) {
 	t := w.t
 	switch same, other := w.heading(r); {
 	case same:
-		w.other = false
+		w.other, w.summary = false, false
 		w.skip(r, whyHeading)
 		return
 	case other:
-		if !w.other {
+		if info, _ := headingRow(r.Cells); !w.other && holdsSales(info) {
+			t.caution(otherTable, r.Line)
+		} else if !w.other {
 			t.note("Another table starts on row %d. It was not read.", r.Line)
 		}
 		w.other = true
@@ -252,7 +291,7 @@ func (w *walk) row(r *sheetimport.Row) {
 	}
 
 	if how == blank {
-		if w.group(r) {
+		if w.group(r) || w.dated(r) {
 			w.skip(r, whyNote)
 			return
 		}
@@ -291,6 +330,16 @@ func (w *walk) row(r *sheetimport.Row) {
 		return
 	}
 
+	if label := name; id == "" {
+		if !w.product {
+			label = category
+		}
+		if w.summed(label, net) {
+			w.skip(r, whyTotal)
+			return
+		}
+	}
+
 	qty, how := t.quantity(r)
 	if how == broken {
 		w.noQty++
@@ -298,7 +347,7 @@ func (w *walk) row(r *sheetimport.Row) {
 	tax, _ := t.tax(r)
 
 	// What kind of row is it?
-	back := false
+	back, odd := false, ""
 	if i, ok := t.col[FieldType]; ok {
 		s := at(r, i)
 		kind := saleType(s)
@@ -322,13 +371,17 @@ func (w *walk) row(r *sheetimport.Row) {
 		case refunded:
 			back = true
 		case unknownType:
-			if s != "" && len(w.odd) < 3 && !slices.Contains(w.odd, short(s)) && !personal(s) {
-				w.odd = append(w.odd, short(s))
+			if !personal(s) {
+				odd = short(s)
 			}
 		}
 	}
 	if id == "" {
-		if why := lineWords(name); why != "" {
+		label := name
+		if !w.product {
+			label = category
+		}
+		if why := lineWords(label); why != "" {
 			w.skip(r, why)
 			return
 		}
@@ -360,8 +413,16 @@ func (w *walk) row(r *sheetimport.Row) {
 		w.skip(r, whyNothing)
 		return
 	}
-	if t.has(FieldDate) && date.IsZero() {
+	if odd != "" && len(w.odd) < 3 && !slices.Contains(w.odd, odd) {
+		w.odd = append(w.odd, odd)
+	}
+	if !t.has(FieldDate) {
+		date = w.day
+	} else if date.IsZero() {
 		w.noDate++
+	}
+	if r.Hidden {
+		w.hidden++
 	}
 
 	if back && net > 0 {
@@ -382,7 +443,7 @@ func (w *walk) row(r *sheetimport.Row) {
 		tax = -tax
 	}
 	line := Line{
-		Row: r.Line, Date: date, Code: code, Name: withoutCards(name), Category: category,
+		Row: r.Line, Date: date, Code: code, Name: withoutPeople(name), Category: withoutPeople(category),
 		Receipt: oneLine(t.text(r, FieldReceipt)), QtyMilli: qty, NetCents: net, TaxCents: tax,
 		CostCents: t.cost(r, qty, net < 0 || net == 0 && (back || qty < 0)),
 	}
@@ -475,9 +536,204 @@ func (w *walk) group(r *sheetimport.Row) bool {
 	if words := words(label); len(words) != 1 || words[0] != "dept" && words[0] != "category" {
 		return false
 	}
-	w.section = oneLine(strings.TrimSpace(rest))
+	w.section = withoutPeople(oneLine(strings.TrimSpace(rest)))
 	w.part, w.partLines = 0, 0
 	return true
+}
+
+// dated reads a row such as "Date: 12/01/2026" that names the day of what
+// follows, in a report without a date column.
+func (w *walk) dated(r *sheetimport.Row) bool {
+	t := w.t
+	if t.has(FieldDate) || w.filled(r) > 2 {
+		return false
+	}
+	s := strings.TrimSpace(strings.Join(r.Cells, " "))
+	i := strings.IndexFunc(s, func(r rune) bool { return r >= '0' && r <= '9' })
+	if i < 1 || len(s) > 80 {
+		return false
+	}
+	label, named := strings.Fields(strings.ToLower(strings.NewReplacer(":", " ", ",", " ", ".", " ").Replace(s[:i]))), false
+	for n, word := range label {
+		switch {
+		case word == "date" || word == "day" || weekdays[word]:
+			named = true
+		case word == "business" || word == "sales" || word == "for":
+		case n == len(label)-1 && months[word] > 0:
+			i = strings.LastIndex(strings.ToLower(s[:i]), word)
+		default:
+			return false // printed on
+		}
+	}
+	d, ok := readDate(s[i:], nil)
+	if !ok || !named {
+		return false
+	}
+	day, ok := d.at(t.dayFirst, t.place())
+	if !ok {
+		return false
+	}
+	if !w.dayRows {
+		w.dayRows = true
+		for i := range w.rep.Lines {
+			w.rep.Lines[i].Date = w.first
+		}
+	}
+	w.day, w.part, w.partLines = day, 0, 0
+	return true
+}
+
+var (
+	summaryRows = set("sales gross-sales net-sales total-sales sales-total total-net-sales total-gross-sales net-total-sales taxable-sales nontaxable-sales non-taxable-sales exempt-sales tax-exempt-sales total-tax tax-total total-discount total-refund total-due total-collected total-paid total-tendered total-tender total-cost total-profit")
+	summaryMore = set("discount refund void net-refund net-tax rounding surcharge service-charge shipping")
+)
+
+// summed says that a row is a figure of the whole report, as in a summary
+// that lists Gross Sales, Discounts, Refunds and Net Sales below each other.
+// Counted as products, they would be the sales again.
+func (w *walk) summed(label string, net int64) bool {
+	key := strings.Join(words(label), "-")
+	switch {
+	case summaryRows[key]:
+		w.summary = true
+		if key == "net-sales" && len(w.rep.Lines) > 0 {
+			w.state(net, true)
+		}
+		return true
+	case w.summary:
+		return summaryMore[key] || totalWord(label)
+	}
+	return false
+}
+
+const otherTable = "Another table with sales starts on row %d. It was not read. If its sales are not in the rows that were, upload it as a file of its own."
+
+// holdsSales says that headings are those of a table of sales.
+func holdsSales(info []heading) bool {
+	amount, what := false, false
+	for _, h := range info {
+		for _, m := range h.may {
+			switch m.field {
+			case FieldNet, FieldGross:
+				amount = amount || m.score >= 60
+			case FieldName, FieldCode, FieldCategory, FieldDate:
+				what = what || m.score >= 80
+			}
+		}
+	}
+	return amount && what
+}
+
+// above looks for a table of sales over the one that is read.
+func (t *table) above() {
+	for i := 0; i+1 < t.headTop; i++ {
+		info, score := headingRow(t.all[i].Cells)
+		if score < 4 || !holdsSales(info) {
+			continue
+		}
+		if slices.ContainsFunc(t.all[i+1].Cells, func(c string) bool { _, how := readNumber(c, false, false); return how == good }) {
+			t.caution(otherTable, t.all[i].Line)
+			return
+		}
+	}
+}
+
+// stores says so when the rows are from several shops.
+func (t *table) stores() {
+	for i, h := range t.info {
+		if !h.store {
+			continue
+		}
+		names := map[string]bool{}
+		for j := range t.body {
+			if s := strings.ToLower(at(&t.body[j], i)); s != "" && !totalWord(s) && len(names) < 1000 && !strings.EqualFold(s, t.headers[i]) {
+				names[s] = true
+			}
+		}
+		if len(names) > 1 {
+			t.caution("The column %q has %d different values. Their sales are added together here.", t.header(i), len(names))
+			return
+		}
+	}
+}
+
+// dropTotals takes out totals that no word gives away: a row with a
+// product's days added up and no date, and a first or last row that is all
+// the others together.
+func (w *walk) dropTotals() {
+	rep := w.rep
+	drop := func(at map[int]bool) {
+		var kept []Line
+		for i, l := range rep.Lines {
+			if at[i] {
+				rep.Skipped = append(rep.Skipped, Skipped{l.Row, whyTotal})
+			} else {
+				kept = append(kept, l)
+			}
+		}
+		rep.Lines = kept
+		slices.SortStableFunc(rep.Skipped, func(a, b Skipped) int { return a.Row - b.Row })
+	}
+
+	if w.t.has(FieldDate) && w.noDate > 0 {
+		if sums := w.productTotals(); len(sums) == w.noDate {
+			drop(sums)
+			w.noDate = 0
+		}
+	}
+
+	var net, qty int64
+	for _, l := range rep.Lines {
+		net, qty = net+l.NetCents, qty+l.QtyMilli
+	}
+	if rep.StatedNetCents != nil && near(*rep.StatedNetCents, net) {
+		return // the report's own total has every row in it
+	}
+	for _, i := range []int{len(rep.Lines) - 1, 0} {
+		l := rep.Lines[i]
+		others := len(rep.Lines) - 1
+		if l.Code != "" || l.Receipt != "" || !l.Date.IsZero() || l.NetCents == 0 || !near(l.NetCents*2, net) || l.QtyMilli*2 != qty ||
+			others < 2 || others == 2 && qty == 0 ||
+			slices.ContainsFunc(rep.Lines, func(o Line) bool { return o.Row != l.Row && o.Name == l.Name && o.Category == l.Category }) {
+			continue
+		}
+		drop(map[int]bool{i: true})
+		if rep.StatedNetCents == nil {
+			rep.StatedNetCents = &l.NetCents
+		}
+		return
+	}
+}
+
+// productTotals finds the rows without a date that add up the rows of the
+// same product right above them.
+func (w *walk) productTotals() map[int]bool {
+	lines, sums := w.rep.Lines, map[int]bool{}
+	proof := 0
+	for i := 0; i < len(lines); {
+		end := i + 1
+		for end < len(lines) && lines[end].Name == lines[i].Name && (lines[end].Code == lines[i].Code || lines[end].Code == "") {
+			end++
+		}
+		if last := end - 1; last > i && lines[last].Date.IsZero() {
+			var net, qty int64
+			for _, l := range lines[i:last] {
+				if l.Date.IsZero() {
+					return nil
+				}
+				net, qty = net+l.NetCents, qty+l.QtyMilli
+			}
+			if near(net, lines[last].NetCents) && qty == lines[last].QtyMilli {
+				sums[last] = true
+				proof += last - i
+			}
+		}
+		i = end
+	}
+	if proof < 2 {
+		return nil
+	}
+	return sums
 }
 
 // total says whether a row is a total: 'g' of the whole report, 't' of what
@@ -719,6 +975,15 @@ func (w *walk) finish() {
 	// a part, unless it comes to all of them.
 	if w.stated != nil && (w.grand || w.statedAt == len(rep.Lines) || near(*w.stated, w.all)) {
 		rep.StatedNetCents = w.stated
+	}
+	w.dropTotals()
+	if w.unread > 0 {
+		t.doubt("%s not be read and %s not in these figures. See the rows left out below.", many(w.unread, "row could", "rows could"), oneOr(w.unread, "is", "are"))
+	}
+	t.above()
+	t.stores()
+	if w.hidden > 0 {
+		t.caution("%s hidden in the Excel file. The sales on %s are counted too.", many(w.hidden, "row is", "rows are"), oneOr(w.hidden, "it", "them"))
 	}
 
 	if rep.Kind == ItemSales && t.has(FieldDate) && w.repeats() {
