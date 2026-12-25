@@ -5,6 +5,8 @@ import (
 	"errors"
 	"strings"
 
+	"aumkeeper/internal/domain"
+
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgconn"
 )
@@ -44,6 +46,54 @@ type OnlinePublishing struct {
 	// Inquiry: customers can ask for a quote (#1192 WP06). An item sold
 	// only this way needs no pickup and may show "price on request" (0).
 	Inquiry bool
+	// ShowOnly confirms the owner chose to show the item with no way to
+	// order or ask (#1499). It is not stored: it only lets
+	// SaveOnlinePublishing tell that choice from a form that lost its boxes.
+	ShowOnly bool
+}
+
+// Selling modes (#1499): how customers buy an item in the online store.
+// SellOrderOrQuote exists because an item could already have both.
+const (
+	SellOrder        = "order"
+	SellQuote        = "quote"
+	SellShow         = "show"
+	SellOrderOrQuote = "order_or_quote"
+)
+
+// Mode is the selling mode the saved settings amount to.
+func (p OnlinePublishing) Mode() string {
+	order := p.Pickup || p.Delivery || p.Shipping
+	switch {
+	case order && p.Inquiry:
+		return SellOrderOrQuote
+	case order:
+		return SellOrder
+	case p.Inquiry:
+		return SellQuote
+	}
+	return SellShow
+}
+
+// WithMode returns p sold the way mode says; ok is false for an unknown
+// mode. Price, visibility and any delivery or shipping setting of an item
+// that stays orderable are kept.
+func (p OnlinePublishing) WithMode(mode string) (OnlinePublishing, bool) {
+	p.ShowOnly = false
+	switch mode {
+	case SellOrder:
+		p.Pickup, p.Inquiry = true, false
+	case SellOrderOrQuote:
+		p.Pickup, p.Inquiry = true, true
+	case SellQuote:
+		p.Pickup, p.Delivery, p.Shipping, p.Inquiry = false, false, false, true
+	case SellShow:
+		p.Pickup, p.Delivery, p.Shipping, p.Inquiry = false, false, false, false
+		p.ShowOnly = true
+	default:
+		return p, false
+	}
+	return p, true
 }
 
 // Orderable reports whether a published item can be ordered or asked
@@ -74,14 +124,18 @@ func GetProductOnline(ctx context.Context, db CommerceDB, workspaceID, productID
 
 // SaveOnlinePublishing requires prior owner authorization.
 func SaveOnlinePublishing(ctx context.Context, db CommerceDB, workspaceID, productID int, p OnlinePublishing) error {
-	if workspaceID <= 0 || productID <= 0 || p.PriceCents < 0 || p.PriceCents > 999999999999 || (p.Published && !p.Orderable()) {
+	if workspaceID <= 0 || productID <= 0 || p.PriceCents < 0 || p.PriceCents > 999999999999 || (p.Published && !p.Orderable() && !p.ShowOnly) {
 		return errors.New("invalid publishing settings")
 	}
-	tag, err := db.Exec(ctx, `
+	var tag pgconn.CommandTag
+	err := trackWentOnline(ctx, db, workspaceID, func() (err error) {
+		tag, err = db.Exec(ctx, `
 		UPDATE products SET online_published=$3, online_price=$4::numeric/100,
 		online_pickup=$5, online_delivery=$6, online_shipping=$7, online_inquiry=$8, updated_at=now()
 		WHERE workspace_id=$1 AND id=$2
 	`, workspaceID, productID, p.Published, p.PriceCents, p.Pickup, p.Delivery, p.Shipping, p.Inquiry)
+		return err
+	})
 	if err != nil {
 		// An age-restricted product cannot be published (#1164).
 		return ageRestrictedViolation(err)
@@ -90,6 +144,103 @@ func SaveOnlinePublishing(ctx context.Context, db CommerceDB, workspaceID, produ
 		return pgx.ErrNoRows
 	}
 	return nil
+}
+
+// PricedQuoteItem is a product customers can only ask about although it has
+// an online price (#1499).
+type PricedQuoteItem struct {
+	ID         int
+	Name       string
+	PriceCents int64
+	InStock    bool
+
+	category, brand string
+}
+
+const pricedQuoteItems = `workspace_id=$1 AND status='active' AND online_published AND online_inquiry
+	AND NOT online_pickup AND NOT online_delivery AND NOT online_shipping
+	AND online_price > 0 AND min_age IS NULL`
+
+// PricedQuoteItems lists up to 100 of them, for the owner to choose from,
+// and counts those left out because they look like tobacco, vapor or alcohol.
+func PricedQuoteItems(ctx context.Context, db CommerceDB, workspaceID int) (items []PricedQuoteItem, leftOut int, err error) {
+	return pricedQuotes(ctx, db, workspaceID, nil)
+}
+
+// CountPricedQuoteItems counts every item PricedQuoteItems would offer,
+// without its limit of 100, for the notice that leads there (#1664).
+func CountPricedQuoteItems(ctx context.Context, db CommerceDB, workspaceID int) (n int, err error) {
+	rows, err := db.Query(ctx, `SELECT name, category, brand FROM products WHERE `+pricedQuoteItems, workspaceID)
+	if err != nil {
+		return 0, err
+	}
+	defer rows.Close()
+	for rows.Next() {
+		var name, category, brand string
+		if err := rows.Scan(&name, &category, &brand); err != nil {
+			return 0, err
+		}
+		if domain.LooksAgeRestricted(name, category, brand) == "" {
+			n++
+		}
+	}
+	return n, rows.Err()
+}
+
+// pricedQuotes reads them, all or only ids, and counts instead of returning
+// those that look like tobacco, vapor or alcohol: a bulk step leaves those
+// out (#1594), and the owner changes them one at a time.
+func pricedQuotes(ctx context.Context, db CommerceDB, workspaceID int, ids []int64) (items []PricedQuoteItem, leftOut int, err error) {
+	rows, err := db.Query(ctx, `SELECT id, name, category, brand, (online_price*100)::bigint, stock_quantity > 0
+		FROM products WHERE `+pricedQuoteItems+` AND ($2::bigint[] IS NULL OR id = ANY($2::bigint[])) ORDER BY id`, workspaceID, ids)
+	if err != nil {
+		return nil, 0, err
+	}
+	defer rows.Close()
+	for rows.Next() {
+		var p PricedQuoteItem
+		if err := rows.Scan(&p.ID, &p.Name, &p.category, &p.brand, &p.PriceCents, &p.InStock); err != nil {
+			return nil, 0, err
+		}
+		if domain.LooksAgeRestricted(p.Name, p.category, p.brand) != "" {
+			leftOut++
+		} else if len(items) < 100 {
+			items = append(items, p)
+		}
+	}
+	return items, leftOut, rows.Err()
+}
+
+// TakeOrdersFor lets customers order the priced quote items the owner chose,
+// for pickup at the online price they already show. Prices never change. An
+// ID that is another business's, no longer a priced quote item, or looks like
+// tobacco, vapor or alcohol is skipped. It requires prior owner authorization.
+func TakeOrdersFor(ctx context.Context, db CommerceDB, workspaceID int, ids []int) (int64, error) {
+	if len(ids) == 0 {
+		return 0, nil
+	}
+	if len(ids) > 100 {
+		return 0, errors.New("too many products")
+	}
+	want := make([]int64, len(ids))
+	for i, id := range ids {
+		want[i] = int64(id)
+	}
+	items, _, err := pricedQuotes(ctx, db, workspaceID, want)
+	if err != nil {
+		return 0, err
+	}
+	var okIDs []int64
+	var names, categories, brands []string
+	for _, p := range items {
+		okIDs = append(okIDs, int64(p.ID))
+		names, categories, brands = append(names, p.Name), append(categories, p.category), append(brands, p.brand)
+	}
+	// The same item as was read: one renamed in between is skipped.
+	tag, err := db.Exec(ctx, `UPDATE products SET online_pickup=TRUE, online_inquiry=FALSE, updated_at=now()
+		WHERE `+pricedQuoteItems+` AND (id, name, category, brand) IN
+			(SELECT * FROM unnest($2::bigint[], $3::text[], $4::text[], $5::text[]))`, workspaceID, okIDs, names, categories, brands)
+	return tag.RowsAffected(), err
 }
 
 // PublicProduct deliberately excludes costs, stock counts and internal notes.

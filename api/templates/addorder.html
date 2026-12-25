@@ -1138,19 +1138,53 @@ kbd{font:600 12px/1 ui-monospace,SFMono-Regular,Menlo,monospace;padding:3px 6px;
   $("exempt").addEventListener("change", e => { S.exempt = e.target.checked; render(); });
 
   // Sales tax rate (owners and admins): saved for the workspace right away.
-  const taxEdit = open => { $("taxEdit").hidden = !open; $("taxMsg").textContent = ""; if (open) { $("taxRateInput").value = S.rate || ""; $("taxRateInput").focus(); } };
-  $("editTax").addEventListener("click", () => taxEdit($("taxEdit").hidden));
-  $("setTaxNow").addEventListener("click", () => { $("more").open = true; taxEdit(true); });
+  // A rate typed but not saved is not in the total: it is never dropped in
+  // silence, and the sale waits for it (#1672). An empty box can be skipped.
+  // While a rate is being saved its box is locked. When no clear answer came
+  // back the server may have the new rate or the old one (taxUnsure): what was
+  // typed stays, and the sale waits until a save is confirmed.
+  let savingTax = false, taxUnsure = false;
+  const taxEdit = open => {
+    if (savingTax) return;
+    $("taxEdit").hidden = !open;
+    if (!taxUnsure) $("taxMsg").textContent = "";
+    if (open) { if (!taxUnsure) $("taxRateInput").value = S.rate || ""; $("taxRateInput").focus(); }
+  };
+  const taxTyped = () => { const v = $("taxEdit").hidden ? "" : $("taxRateInput").value.trim(); return v !== "" && v !== String(S.rate || ""); };
+  $("editTax").addEventListener("click", () => { if (taxTyped() || (taxUnsure && !$("taxEdit").hidden)) saveTax(); else taxEdit($("taxEdit").hidden); });
+  $("setTaxNow").addEventListener("click", () => { $("more").open = true; if (taxTyped()) $("taxRateInput").focus(); else taxEdit(true); });
+  const taxWaits = () => {
+    if (savingTax) { toast("Still saving the sales tax rate. Try again in a moment.", true); return true; }
+    if (!taxTyped() && !taxUnsure) return false;
+    if (S.view === "pay") closePay();
+    if (phone.matches) sheet(true);
+    $("more").open = true;
+    if (taxUnsure) taxEdit(true);
+    $("taxMsg").textContent = taxUnsure ? "We couldn't confirm the rate was saved. Press Save rate again before charging." : "Save this rate first, or clear the box.";
+    $("taxRateInput").focus();
+    return true;
+  };
   const saveTax = async () => {
-    const btn = $("taxSave"); btn.disabled = true; $("taxMsg").textContent = "";
+    if (savingTax) return;
+    savingTax = true;
+    const btn = $("taxSave"), box = $("taxRateInput"); btn.disabled = true; box.readOnly = true; $("taxMsg").textContent = "";
+    // The sale waits for the answer, but not forever.
+    const ctl = new AbortController(), limit = setTimeout(() => ctl.abort(), 15000);
+    let saved = false;
     try {
-      const res = await fetch("/addorder/tax", { method: "POST", headers: { "Accept": "application/json", "Content-Type": "application/x-www-form-urlencoded" }, body: new URLSearchParams({ rate: $("taxRateInput").value }), credentials: "same-origin" });
-      const body = await res.json().catch(() => ({}));
-      if (!res.ok) { $("taxMsg").textContent = body.error || "Couldn't save the rate. Try again."; return; }
-      S.rate = body.rate || 0; taxEdit(false); render();
-      toast(S.rate ? "Sales tax set to " + S.rate + "%" : "Sales tax turned off");
-    } catch (e) { $("taxMsg").textContent = "Couldn't reach AumKeeper. Check the connection."; }
-    finally { btn.disabled = false; }
+      const res = await fetch("/addorder/tax", { method: "POST", signal: ctl.signal, headers: { "Accept": "application/json", "Content-Type": "application/x-www-form-urlencoded" }, body: new URLSearchParams({ rate: box.value }), credentials: "same-origin" });
+      const body = await res.json().catch(e => { if (res.ok) throw e; return {}; });
+      if (res.ok && typeof body.rate !== "number") throw new Error("no rate in the answer");
+      if (res.ok) { S.rate = body.rate; saved = true; taxUnsure = false; }
+      else {
+        if (res.status >= 500) taxUnsure = true;
+        $("taxMsg").textContent = body.error || "Couldn't save the rate. Try again.";
+      }
+    } catch (e) { taxUnsure = true; $("taxMsg").textContent = "Couldn't reach AumKeeper. Check the connection, then press Save rate again."; }
+    finally { clearTimeout(limit); savingTax = false; btn.disabled = false; box.readOnly = false; }
+    if (!saved) return;
+    taxEdit(false); render();
+    toast(S.rate ? "Sales tax set to " + S.rate + "%" : "Sales tax turned off");
   };
   $("taxSave").addEventListener("click", saveTax);
   $("taxRateInput").addEventListener("keydown", e => {
@@ -1237,6 +1271,7 @@ kbd{font:600 12px/1 ui-monospace,SFMono-Regular,Menlo,monospace;padding:3px 6px;
       else if (phone.matches) sheet(true);
       return;
     }
+    if (taxWaits()) return;
     S.view = "pay"; ticket.dataset.view = "pay";
     freeSale = ""; // each sale is asked about again (#1635)
     if (phone.matches) sheet(true);
@@ -1369,6 +1404,7 @@ kbd{font:600 12px/1 ui-monospace,SFMono-Regular,Menlo,monospace;padding:3px 6px;
   const send = action => {
     if (S.sending || form.inert) return;
     if (moving || pending.length) { toast(blocker(), true); return; }
+    if (taxWaits()) return;
     S.sending = true; saveDraft(); fill(action);
     if (action === "charge") {
       renderPay();
