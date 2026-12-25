@@ -253,6 +253,12 @@ main a:not(.btn):not(.back-link){color:var(--action)}
     </details>
 
     <section class="card">
+        <h2>Products taxed differently</h2>
+        <p>{{ if $v.ReadOnly }}The products with a reduced rate, or with no {{ $tax.Inline }}.{{ else }}Do some of your products have a reduced rate, or no {{ $tax.Inline }}? Set that up here, then choose it on each product.{{ end }}</p>
+        <div class="bs-actions"><a class="btn" href="/settings/business/tax-categories">Tax categories</a></div>
+    </section>
+
+    <section class="card">
         <h2>{{ if .Account.Accountant }}Summary{{ else }}For your accountant{{ end }}</h2>
         <p>These settings, what to check and recent changes, with nothing else about {{ if .Account.Accountant }}the{{ else }}your{{ end }} business.</p>
         <div class="bs-actions">

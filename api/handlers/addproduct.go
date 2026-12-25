@@ -23,6 +23,8 @@ type AddProductHandler struct {
 	PhotoAI        bool
 	Renderer       *render.Renderer
 	ProductService *services.ProductService
+	// TaxCategories lists the business's tax categories; nil offers none.
+	TaxCategories TaxCategoryLister
 }
 
 func NewAddProductHandler(r *render.Renderer, svc *services.ProductService) *AddProductHandler {
@@ -96,7 +98,8 @@ func (h *AddProductHandler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			Status:         r.FormValue("status"),
 			// Kept on a re-rendered form. Empty from a page opened before
 			// #1356: no repeat check.
-			RequestKey: r.PostFormValue("requestKey"),
+			RequestKey:  r.PostFormValue("requestKey"),
+			TaxCategory: r.FormValue("taxCategory"),
 		}
 
 		readMaster(r, &form)
@@ -121,7 +124,13 @@ func (h *AddProductHandler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		if imageTooLarge {
 			fieldErrs["image"] = tooLargeImageMsg
 		}
-		if belowCost(keptPrice(r, product.Price), product.Cost) && r.FormValue("confirmBelowCost") != "1" {
+		tax, known := taxFromForm(r, h.TaxCategories)
+		if !known {
+			fieldErrs["tax"] = "That tax category is no longer offered. Choose another."
+		} else if tax != nil {
+			product.TaxCategoryID = tax.ID
+		}
+		if belowCost(keptPrice(r, product.Price, lineTax(tax)), product.Cost) && r.FormValue("confirmBelowCost") != "1" {
 			fieldErrs["confirmBelowCost"] = belowCostMsg
 		}
 		if len(fieldErrs) > 0 {
@@ -247,7 +256,10 @@ func (h *AddProductHandler) render(w http.ResponseWriter, r *http.Request, statu
 	if form.RequestKey == "" {
 		form.RequestKey = newFormToken()
 	}
+	chosen, _ := strconv.Atoi(form.TaxCategory)
+	taxes, _ := taxChoices(r, h.TaxCategories, chosen)
 	h.Renderer.RenderStatus(w, status, "addproduct", &render.RenderData{
+		ProductTaxes:    taxes,
 		Account:         accountFor(r),
 		Title:           "Add Product",
 		Description:     "Create a catalog item",

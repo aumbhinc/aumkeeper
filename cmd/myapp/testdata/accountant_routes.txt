@@ -13,6 +13,9 @@ open    /cash-opening
 open    /dashboard
 open    /executive
 open    GET /executive/export.csv
+open    GET /executive/tax
+open    GET /settings/business/tax-categories
+open    POST /settings/business/tax-categories
 open    /invoices
 open    /invoices/
 open    /ledger
@@ -20,6 +23,11 @@ open    /orders
 open    /orders/
 open    GET /purchasing
 open    GET /purchasing/orders/{id}
+open    GET /purchasing/payables
+open    GET /purchasing/payables.csv
+open    GET /purchasing/suppliers
+open    GET /purchasing/suppliers/{id}
+open    GET /purchasing/suppliers/{id}/statement
 open    GET /settings/business
 open    POST /settings/business
 open    POST /settings/business/preview
@@ -189,8 +197,11 @@ closed  /products/import
 closed  /products/import/
 closed  POST /purchasing/orders
 closed  POST /purchasing/orders/{id}
+closed  POST /purchasing/payables/credit
+closed  POST /purchasing/payables/pay
 closed  POST /purchasing/suppliers
 closed  POST /purchasing/suppliers/{id}/archive
+closed  POST /purchasing/suppliers/{id}
 closed  GET /review-business
 closed  POST /review-business/activate
 closed  POST /review-business/prices

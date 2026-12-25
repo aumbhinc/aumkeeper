@@ -6,7 +6,6 @@ import (
 	"errors"
 	"fmt"
 	"math"
-	"strconv"
 	"strings"
 
 	"aumkeeper/internal/brand"
@@ -242,6 +241,14 @@ func renderInvoice(locale currency.Locale, business string, inv domain.Invoice, 
 		pdf.AddPage()
 	}
 	// Subtotal, discount and sales tax, when the order had any.
+	detailed := inv.Order.HasTaxCategories()
+	added, notes := domain.TaxLines(inv.Order.TaxByRate(), inv.Order.TaxInclusive, detailed, inv.Tax.Label())
+	taxLabel := func(l domain.TaxLine) string {
+		if l.Base > 0 {
+			return l.Label + " on " + money(l.Base)
+		}
+		return l.Label
+	}
 	if o := inv.Order; o.ItemDiscounts() > 0 || o.Discount > 0 || (o.Tax > 0 && !o.TaxInclusive) {
 		pdf.SetFont("Helvetica", "", 10)
 		setTextColor(pdf, brand.Text)
@@ -257,8 +264,8 @@ func renderInvoice(locale currency.Locale, business string, inv domain.Invoice, 
 		if o.TaxRemoved > 0 {
 			row(inv.Tax.Label()+" removed", "-"+money(o.TaxRemoved))
 		}
-		if o.Tax > 0 && !o.TaxInclusive {
-			row(fmt.Sprintf("%s (%s%%)", inv.Tax.Label(), strconv.FormatFloat(o.TaxRate, 'f', -1, 64)), money(o.Tax))
+		for _, l := range added {
+			row(taxLabel(l), money(l.Amount))
 		}
 	}
 	pdf.SetX(pageW - margin - 70)
@@ -267,16 +274,22 @@ func renderInvoice(locale currency.Locale, business string, inv domain.Invoice, 
 	pdf.CellFormat(30, 9, "Total", "", 0, "L", false, 0, "")
 	amountCell(pdf, cur, 40, 9, money(inv.Amount), "", 1, "R", false)
 	// Tax inside the prices comes after the total it is part of (#1339).
-	if o := inv.Order; o.Tax > 0 && o.TaxInclusive {
+	// What was sold with none follows (#1536).
+	if o := inv.Order; len(notes) > 0 {
+		if o.Tax > 0 && o.TaxInclusive {
+			notes = append(notes, domain.TaxLine{Label: "Amount before " + inv.Tax.Inline(), Amount: domain.Dollars(domain.Cents(o.Total) - domain.Cents(o.Tax))})
+		}
 		pdf.SetFont("Helvetica", "", 10)
 		setTextColor(pdf, brand.Text)
-		for _, l := range [][2]string{
-			{fmt.Sprintf("Includes %s (%s%%)", inv.Tax.Inline(), strconv.FormatFloat(o.TaxRate, 'f', -1, 64)), money(o.Tax)},
-			{"Amount before " + inv.Tax.Inline(), money(domain.Dollars(domain.Cents(o.Total) - domain.Cents(o.Tax)))},
-		} {
+		for _, l := range notes {
+			if detailed && pdf.GetY()+7 > contentBottom {
+				pdf.AddPage()
+				pdf.SetFont("Helvetica", "", 10)
+				setTextColor(pdf, brand.Text)
+			}
 			pdf.SetX(pageW - margin - 110)
-			pdf.CellFormat(70, 7, tr(l[0]), "", 0, "L", false, 0, "")
-			amountCell(pdf, cur, 40, 7, l[1], "", 1, "R", false)
+			pdf.CellFormat(70, 7, tr(fit(pdf, taxLabel(l), 70)), "", 0, "L", false, 0, "")
+			amountCell(pdf, cur, 40, 7, money(l.Amount), "", 1, "R", false)
 		}
 	}
 

@@ -23,8 +23,11 @@ type checkoutQuote struct {
 	Tax         int64
 	// TaxIncluded means Tax is inside the prices, not added to them.
 	TaxIncluded bool `json:",omitempty"`
-	Expires     int64
-	Token       string
+	// TaxCodes says how each item is taxed (domain.LineTax.Code), "" for
+	// the standard rate. Left out when no item has a tax category (#1536).
+	TaxCodes []string `json:",omitempty"`
+	Expires  int64
+	Token    string
 }
 
 var errCheckoutQuote = errors.New("invalid or expired checkout quote")
@@ -37,7 +40,7 @@ func signCheckoutQuote(key []byte, q checkoutQuote, now time.Time) (string, erro
 	if len(key) < 32 || q.WorkspaceID <= 0 || q.Slug == "" || len(q.Items) == 0 || len(q.Items) > 50 || q.Total < 0 {
 		return "", errCheckoutQuote
 	}
-	if len(q.UnitPrices) != len(q.Items) || q.Tax < 0 || q.Tax > q.Total {
+	if len(q.UnitPrices) != len(q.Items) || (q.TaxCodes != nil && len(q.TaxCodes) != len(q.Items)) || q.Tax < 0 || q.Tax > q.Total {
 		return "", errCheckoutQuote
 	}
 	seen := make(map[int]bool)

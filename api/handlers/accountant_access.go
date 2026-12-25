@@ -25,15 +25,17 @@ var accountantRoutes = []struct {
 	// change the financial settings.
 	finance bool
 }{
-	{method: http.MethodGet, path: regexp.MustCompile(`^/executive(/export\.csv)?$`)},
+	{method: http.MethodGet, path: regexp.MustCompile(`^/executive(/export\.csv|/tax)?$`)},
 	{method: http.MethodGet, path: regexp.MustCompile(`^/ledger$`)}, // and its CSV
 	{method: http.MethodGet, path: regexp.MustCompile(`^/cash-(drawer|opening)$`)},
 	{method: http.MethodGet, path: regexp.MustCompile(`^/orders(/\d+/receipt)?$`)},
 	{method: http.MethodGet, path: regexp.MustCompile(`^/invoices(/\d+\.pdf)?$`)},
-	{method: http.MethodGet, path: regexp.MustCompile(`^/purchasing(/orders/\d+)?$`)},
-	{method: http.MethodGet, path: regexp.MustCompile(`^/settings/business(/summary(\.csv)?)?$`)},
+	{method: http.MethodGet, path: regexp.MustCompile(`^/purchasing(/orders/\d+|/suppliers(/\d+)?)?$`)},
+	{method: http.MethodGet, path: regexp.MustCompile(`^/purchasing/payables(\.csv)?$`)},
+	{method: http.MethodGet, path: regexp.MustCompile(`^/purchasing/suppliers/\d+/statement$`)},
+	{method: http.MethodGet, path: regexp.MustCompile(`^/settings/business(/summary(\.csv)?|/tax-categories)?$`)},
 	{method: http.MethodPost, path: regexp.MustCompile(`^/settings/business/preview$`)}, // works out an example, saves nothing
-	{method: http.MethodPost, path: regexp.MustCompile(`^/settings/business$`), finance: true},
+	{method: http.MethodPost, path: regexp.MustCompile(`^/settings/business(/tax-categories)?$`), finance: true},
 	// Their own sign-in. Requiring two-factor of others stays the owner's.
 	{method: http.MethodGet, path: regexp.MustCompile(`^/account/two-factor$`)},
 	{method: http.MethodPost, path: regexp.MustCompile(`^/account/two-factor/(setup|confirm|recovery-codes|disable)$`)},

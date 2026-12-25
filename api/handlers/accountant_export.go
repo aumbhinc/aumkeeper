@@ -123,12 +123,21 @@ func methodLabels(keys []string) string {
 // totals equal the executive report's net sales and net sales tax. When any
 // sale's prices included tax, a last column says which: their subtotal less
 // discount is the total, not the net. When any sale had its tax taken out of
-// the price, another says how much of its discount that was. Without either
-// the file is as it always was.
+// the price, another says how much of its discount that was. When any sale
+// had products in a tax category (#1536), columns split its net and tax by
+// rate. Without these the file is as it always was.
 func writeAccountantSales(cw *csv.Writer, sales []repository.AccountantSale, withNames bool, code string) error {
 	mixed := slices.ContainsFunc(sales, func(s repository.AccountantSale) bool { return s.TaxInclusive })
 	removed := slices.ContainsFunc(sales, func(s repository.AccountantSale) bool { return s.TaxRemovedCents != 0 })
 	inside, taken := "", "" // the row's answers in those columns
+	var rates []domain.TaxAmount
+	if slices.ContainsFunc(sales, func(s repository.AccountantSale) bool { return s.HasTaxCategories }) {
+		for _, s := range sales {
+			rates = append(rates, s.ByRate...)
+		}
+		rates = domain.SumTax(rates)
+	}
+	var split []string // the row's net and tax at each of rates
 	row := func(cells ...string) []string {
 		if !withNames {
 			cells = append(cells[:4:4], cells[5:]...) // drop Customer
@@ -139,9 +148,13 @@ func writeAccountantSales(cw *csv.Writer, sales []repository.AccountantSale, wit
 		if removed {
 			cells = append(cells, taken)
 		}
+		if len(rates) > 0 {
+			cells = append(cells, split...)
+		}
 		return append(cells, code) // the currency of the row's amounts
 	}
 	inside, taken = "Prices include tax", "Tax removed (in discount)"
+	split = rateColumns(rates)
 	header := row("Date", "Type", "Order", "Invoice", "Customer", "Subtotal", "Discount", "Net sales", "Tax rate (%)", "Tax", "Total", "Paid by")
 	header[len(header)-1] = "Currency"
 	cw.Write(header)
@@ -167,9 +180,16 @@ func writeAccountantSales(cw *csv.Writer, sales []repository.AccountantSale, wit
 		if s.TaxRemovedCents != 0 {
 			taken = csvMoney(s.TaxRemovedCents)
 		}
+		rate := s.TaxRate
+		if len(rates) > 0 {
+			split = rateCells(rates, s.ByRate)
+			if len(s.ByRate) > 1 {
+				rate = "Mixed"
+			}
+		}
 		cw.Write(row(s.Date.Format(time.DateOnly), accountantKind(s.Kind),
 			domain.Order{Number: s.OrderNumber}.Code(), invoice, csvSafe(s.Customer),
-			sub, disc, csvMoney(s.NetCents), s.TaxRate, csvMoney(s.TaxCents),
+			sub, disc, csvMoney(s.NetCents), rate, csvMoney(s.TaxCents),
 			csvMoney(s.NetCents+s.TaxCents), methodLabels(s.Methods)))
 		subtotal += s.SubtotalCents
 		discount += s.DiscountCents
@@ -184,20 +204,66 @@ func writeAccountantSales(cw *csv.Writer, sales []repository.AccountantSale, wit
 		t.tax += s.TaxCents
 	}
 
-	inside, taken = "", ""
+	inside, taken, split = "", "", rateCells(rates, rates)
 	cw.Write(nil)
 	cw.Write(row("", "Total", "", "", "", csvMoney(subtotal), csvMoney(discount), csvMoney(net), "", csvMoney(tax), csvMoney(net+tax), ""))
-	rates := make([]string, 0, len(byRate))
-	for r := range byRate {
-		rates = append(rates, r)
+	split = make([]string, len(split))
+	if len(rates) > 0 {
+		for _, a := range rates {
+			label, rate := "Tax at rate", fmt.Sprintf("%.3f", a.Rate)
+			if a.Kind != domain.TaxTaxable {
+				label, rate = a.Treatment()+" sales", ""
+			}
+			cw.Write(row("", label, "", "", "", "", "", csvMoney(a.Net), rate, csvMoney(a.TaxCents), csvMoney(a.Net+a.TaxCents), ""))
+		}
+		cw.Flush()
+		return cw.Error()
 	}
-	sort.Strings(rates)
-	for _, r := range rates {
+	byName := make([]string, 0, len(byRate))
+	for r := range byRate {
+		byName = append(byName, r)
+	}
+	sort.Strings(byName)
+	for _, r := range byName {
 		t := byRate[r]
 		cw.Write(row("", "Tax at rate", "", "", "", "", "", csvMoney(t.net), r, csvMoney(t.tax), csvMoney(t.net+t.tax), ""))
 	}
 	cw.Flush()
 	return cw.Error()
+}
+
+// rateColumns heads the columns that split a sale by rate: net and tax at
+// each rate, and the net alone where no tax is charged.
+func rateColumns(rates []domain.TaxAmount) []string {
+	var out []string
+	for _, a := range rates {
+		switch {
+		case a.Kind != domain.TaxTaxable:
+			out = append(out, a.Treatment()+" sales")
+		case a.Rate == 0:
+			out = append(out, "Sales with no tax")
+		default:
+			out = append(out, "Net at "+a.Treatment(), "Tax at "+a.Treatment())
+		}
+	}
+	return out
+}
+
+// rateCells is a row's amounts under rateColumns, blank where it has none.
+func rateCells(rates, amounts []domain.TaxAmount) []string {
+	var out []string
+	for _, r := range rates {
+		net, tax := "", ""
+		for _, a := range amounts {
+			if a.Code() == r.Code() {
+				net, tax = csvMoney(a.Net), csvMoney(a.TaxCents)
+			}
+		}
+		if out = append(out, net); r.Rate > 0 {
+			out = append(out, tax)
+		}
+	}
+	return out
 }
 
 // writeAccountantPayments writes one row per payment received and per

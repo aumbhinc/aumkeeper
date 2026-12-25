@@ -902,6 +902,18 @@
       "note": "Puts the old values back, except in records changed since (#1708)."
     },
     {
+      "key": "GET /purchasing/suppliers",
+      "surface": "form",
+      "route": "GET /purchasing/suppliers",
+      "job": "purchasing",
+      "service": "handlers.PurchasingHandler",
+      "permission": "owner-admin",
+      "status": "exception:read-only",
+      "tool": "",
+      "autonomy": "none",
+      "note": "Searches, filters and sorts the suppliers (#1731)."
+    },
+    {
       "key": "POST /purchasing/suppliers",
       "surface": "form",
       "route": "POST /purchasing/suppliers",
@@ -926,6 +938,18 @@
       "note": "Archives a supplier; open orders and bills stay (#538)."
     },
     {
+      "key": "POST /purchasing/suppliers/{}",
+      "surface": "form",
+      "route": "POST /purchasing/suppliers/{id}",
+      "job": "purchasing",
+      "service": "handlers.PurchasingHandler",
+      "permission": "owner-admin",
+      "status": "blocked:no-typed-tool",
+      "tool": "",
+      "autonomy": "none",
+      "note": "Changes a supplier's details, restores it, and adds, changes or removes its contacts (#1731)."
+    },
+    {
       "key": "POST /purchasing/orders",
       "surface": "form",
       "route": "POST /purchasing/orders",
@@ -948,6 +972,54 @@
       "tool": "",
       "autonomy": "none",
       "note": "Approve, send, cancel, receive, record the supplier bill or pay it (#538). Approving and paying stay a person's decision."
+    },
+    {
+      "key": "GET /purchasing/payables",
+      "surface": "form",
+      "route": "GET /purchasing/payables",
+      "job": "purchasing",
+      "service": "handlers.PayablesHandler",
+      "permission": "owner-admin",
+      "status": "exception:read-only",
+      "tool": "",
+      "autonomy": "none",
+      "note": "Picks the date to see what is owed on (#1732). An accountant reads it too."
+    },
+    {
+      "key": "GET /purchasing/suppliers/{}/statement",
+      "surface": "form",
+      "route": "GET /purchasing/suppliers/{id}/statement",
+      "job": "purchasing",
+      "service": "handlers.PayablesHandler",
+      "permission": "owner-admin",
+      "status": "exception:read-only",
+      "tool": "",
+      "autonomy": "none",
+      "note": "Picks the dates of a supplier's statement (#1732). An accountant reads it too."
+    },
+    {
+      "key": "POST /purchasing/payables/pay",
+      "surface": "form",
+      "route": "POST /purchasing/payables/pay",
+      "job": "purchasing",
+      "service": "handlers.PayablesHandler",
+      "permission": "owner-admin",
+      "status": "blocked:owner-decision",
+      "tool": "",
+      "autonomy": "none",
+      "note": "Records one payment across several of a supplier's bills (#1732). Paying stays a person's decision."
+    },
+    {
+      "key": "POST /purchasing/payables/credit",
+      "surface": "form",
+      "route": "POST /purchasing/payables/credit",
+      "job": "purchasing",
+      "service": "handlers.PayablesHandler",
+      "permission": "owner-admin",
+      "status": "blocked:owner-decision",
+      "tool": "",
+      "autonomy": "none",
+      "note": "Records a supplier's credit against one bill (#1732). No stock moves."
     },
     {
       "key": "POST /pricing-checks",
@@ -1209,6 +1281,18 @@
       "route": "GET /executive/export.csv",
       "job": "daily-reconciliation",
       "service": "handlers.AccountantExportHandler",
+      "permission": "owner-admin",
+      "status": "exception:read-only",
+      "tool": "",
+      "autonomy": "none",
+      "note": "Read-only filter or download."
+    },
+    {
+      "key": "GET /executive/tax",
+      "surface": "form",
+      "route": "GET /executive/tax",
+      "job": "daily-reconciliation",
+      "service": "handlers.TaxReportHandler",
       "permission": "owner-admin",
       "status": "exception:read-only",
       "tool": "",
@@ -2825,6 +2909,18 @@
       "tool": "",
       "autonomy": "none",
       "note": "Works out example sales for what is typed; saves nothing."
+    },
+    {
+      "key": "POST /settings/business/tax-categories",
+      "surface": "form",
+      "route": "POST /settings/business/tax-categories",
+      "job": "account-and-data",
+      "service": "services.FinanceService",
+      "permission": "owner-admin",
+      "status": "blocked:owner-decision",
+      "tool": "",
+      "autonomy": "none",
+      "note": "Which products are taxed differently, and at what rate (#1536). Aum may explain it, never change it."
     },
     {
       "key": "ANY /data/audit",
