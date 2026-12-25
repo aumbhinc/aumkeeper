@@ -53,7 +53,7 @@ func NewWriter(w io.Writer, business string, now time.Time, in currency.Locale) 
 	e := &Writer{zw: zip.NewWriter(w), now: now, code: currency.For(in.Currency).Code}
 	money := "Money is in dollars, or in cents where a column name ends in cents"
 	if e.code != currency.DefaultCode {
-		money = "Money is in " + e.code + ", or in hundredths of " + e.code + " where a column name ends in cents (AumKeeper plan charges, in subscription.csv and plan_orders.csv, are in USD)"
+		money = "Money is in " + e.code + ", or in hundredths of " + e.code + " where a column name ends in cents (AumKeeper plan charges, in subscription.csv, plan_orders.csv and plan_payments.csv, are in USD)"
 	}
 	fmt.Fprintf(&e.readme, "AumKeeper export for %s\nMade %s\n\nOne CSV file per kind of record. Columns ending in _id link records across files (for example orders.customer_id is customers.id). %s; times are UTC. Staff Social Security numbers are not included.\n\n",
 		strings.Join(strings.Fields(business), " "), now.Format("January 2, 2006 3:04 PM MST"), money)

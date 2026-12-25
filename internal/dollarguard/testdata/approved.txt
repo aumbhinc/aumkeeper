@@ -3,8 +3,10 @@
 # and for the shared formatter. A file that also shows a business's own
 # amounts doesn't belong here.
 api/handlers/admin_ai_economics.go	AumKeeper's own AI spend, on a staff page
+api/handlers/admin_prospect_package.go	AumKeeper plan prices, and the break-even estimate against them, on a staff page
 api/handlers/billing.go	AumKeeper plan orders, invoices and payments
 internal/domain/plan_copy.go	AumKeeper plan prices
 internal/lifecycle/pricing_notice.go	Email about AumKeeper plan prices
 internal/lifecycle/trial.go	Emails about AumKeeper plan prices
 internal/render/money.go	The shared formatter behind render.USD
+internal/services/plan_payments.go	AumKeeper plan payments and refunds
