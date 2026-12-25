@@ -69,6 +69,7 @@ First audit: `audits/1046-documentation-audit.md`. "Last changed" is the date of
 | [business-advice-research.md](business-advice-research.md) | assistant.md | current | 2026-12-14 | Evidence labels for business recommendations |
 | [project-workspaces-audit.md](project-workspaces-audit.md) | assistant.md | historical | 2026-12-17 | Read-only audit against an older main (`bec8906`); memory section updated 18 Dec 2026 against main |
 | [customer-first-value.md](customer-first-value.md) | private-beta.md | current | 2026-12-14 | Onboarding and weekly follow-up playbook |
+| [restaurant-golden-path.md](restaurant-golden-path.md) | customer-first-value.md | current | 2026-12-19 | Restaurant path from sign-up to profit report, with gaps (#1159) and the jurisdiction-specific tax rule |
 | [register-audit.md](register-audit.md) | transaction-contracts.md | historical | 2026-12-14 | Pinned to a named revision (`bd88b50`) |
 | [us-regional-retail-verification.md](us-regional-retail-verification.md) | commercial-release-gate.md | historical | 2026-12-14 | Evidence from 12 Dec 2026 on Go 1.27.5; `go.mod` now says 1.26.12 (noted in the file) |
 | [aum-ai.md](aum-ai.md) | This index | current | 2026-12-20 | Aum AI incident loop and Action Required inbox (#1201, #1199): what is built, privacy, founder actions |
