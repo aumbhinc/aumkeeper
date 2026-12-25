@@ -1,0 +1,29 @@
+@data-rate: 8.25
+@aria-label: Add Breakfast tea, $10.00
+TEA | $10.00
+@aria-label: Add Espresso machine, $1,234.50
+MACHINE | $1,234.50
+@aria-label: Add Honey, $7.50
+HONEY | $7.50
+@data-price: 0.99
+@aria-label: Add Mint, $0.99
+MINT | $0.99
+@placeholder: 10% or 5.00
+@placeholder: 8.25
+@placeholder: 0.00
+Breakfast tea (TEA) · $10.00
+Espresso machine (MACHINE) · $1,234.50
+Honey (HONEY) · $7.50
+@data-price: 0.99
+Mint (MINT) · $0.99
+Breakfast tea (TEA) · $10.00
+Espresso machine (MACHINE) · $1,234.50
+Honey (HONEY) · $7.50
+@data-price: 0.99
+Mint (MINT) · $0.99
+Breakfast tea (TEA) · $10.00
+Espresso machine (MACHINE) · $1,234.50
+Honey (HONEY) · $7.50
+@data-price: 0.99
+Mint (MINT) · $0.99
+Cart is empty $0.00

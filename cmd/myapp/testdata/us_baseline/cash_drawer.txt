@@ -1,0 +1,27 @@
+Opening cash | $100.00
+Paid in | $0.00
+Paid out | $0.00
+Expected cash | $122.72
+Amount ($)
+Expected $122.72
+Receipts $22.72 · Refunds $0.00
+Counted Cash ($)
+Expected $1,000.00
+Receipts $1,000.00 · Refunds $0.00
+Counted Check ($)
+Expected $0.00
+Counted Card ($)
+Expected $0.00
+Counted Bank transfer (ACH or wire) ($)
+Expected $0.00
+Counted Zelle ($)
+Expected $0.00
+Counted Venmo ($)
+Expected $0.00
+Counted Cash App ($)
+Expected $0.00
+Counted PayPal ($)
+Expected $0.00
+Counted Other ($)
+INV-0001 | Payment #1 | Cash | $22.72
+INV-0003 | Payment #2 | Check | $1,000.00
