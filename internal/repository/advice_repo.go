@@ -326,11 +326,11 @@ func (q adviceQuery) purchases(ctx context.Context) error {
 func (q adviceQuery) periods(ctx context.Context) error {
 	var err error
 	var t advice.Totals
-	if t, err = q.totals(ctx, q.f.From, q.f.To, nil); err != nil {
+	if t, err = q.totals(ctx, q.f.From, q.f.To, nil, false); err != nil {
 		return err
 	}
 	q.f.Recent = t.Period
-	if t, err = q.totals(ctx, q.f.From.AddDate(0, 0, -advice.WindowDays), q.f.From.AddDate(0, 0, -1), nil); err != nil {
+	if t, err = q.totals(ctx, q.f.From.AddDate(0, 0, -advice.WindowDays), q.f.From.AddDate(0, 0, -1), nil, false); err != nil {
 		return err
 	}
 	q.f.Prior = t.Period
@@ -339,11 +339,11 @@ func (q adviceQuery) periods(ctx context.Context) error {
 
 // totals reads one inclusive range of dates. With until, sales and refunds
 // entered later in the day than that are left out, so that a day still
-// running can be set against the same hours of an earlier one, and orders
-// not handed over yet are counted on every day: an earlier day's have been
-// handed over since. A voided sale never happened. An entry
-// dated to another day than it was typed counts for its whole date.
-func (q adviceQuery) totals(ctx context.Context, from, to time.Time, until *time.Time) (advice.Totals, error) {
+// running can be set against the same hours of an earlier one. With open,
+// orders not handed over yet are counted too, as the brief needs: an earlier
+// period's have been handed over since. A voided sale never happened. An
+// entry dated to another day than it was typed counts for its whole date.
+func (q adviceQuery) totals(ctx context.Context, from, to time.Time, until *time.Time, open bool) (advice.Totals, error) {
 	var t advice.Totals
 	var cut *string
 	if until != nil {
@@ -354,7 +354,7 @@ func (q adviceQuery) totals(ctx context.Context, from, to time.Time, until *time
 	err := q.tx.QueryRow(ctx, `
 		WITH sale AS (
 			SELECT o.id, o.order_date, (o.total - o.tax) * 100 AS net, o.discount, o.subtotal, o.status
-			FROM orders o WHERE o.workspace_id = $1 AND (o.status = 'fulfilled' OR ($4::time IS NOT NULL AND o.status = 'open')) AND o.order_date BETWEEN $2::date AND $3::date
+			FROM orders o WHERE o.workspace_id = $1 AND (o.status = 'fulfilled' OR ($6::boolean AND o.status = 'open')) AND o.order_date BETWEEN $2::date AND $3::date
 			  AND NOT EXISTS (SELECT 1 FROM sale_reversals v WHERE v.order_id = o.id AND v.kind = 'void')
 			  AND ($4::time IS NULL OR (o.created_at AT TIME ZONE $5)::date <> o.order_date OR (o.created_at AT TIME ZONE $5)::time <= $4::time)
 		), item AS (
@@ -383,7 +383,7 @@ func (q adviceQuery) totals(ctx context.Context, from, to time.Time, until *time
 		       EXISTS (SELECT 1 FROM orders WHERE workspace_id = $1 AND status = 'fulfilled' AND order_date BETWEEN $2::date AND $3::date),
 		       COALESCE((SELECT SUM(net) FROM sale WHERE status = 'open'), 0)::bigint,
 		       EXISTS (SELECT 1 FROM orders WHERE workspace_id = $1 AND status = 'fulfilled' AND order_date <= $2::date)`,
-		q.ws, isoDay(from), isoDay(to), cut, q.loc.String()).Scan(
+		q.ws, isoDay(from), isoDay(to), cut, q.loc.String(), open).Scan(
 		&t.NetCents, &t.CostCents, &missing, &t.Orders, &t.DiscountCents, &t.ListCents, &t.DaysWithSales, &t.RefundCents, &t.CollectedCents, &t.Traded, &t.OpenCents, &t.Whole)
 	if err != nil {
 		return t, fmt.Errorf("advice totals: %w", err)
@@ -617,14 +617,14 @@ func (r *AdviceRepository) Brief(ctx context.Context, ws, userID int, now time.T
 		q := adviceQuery{tx: tx, ws: ws, loc: loc}
 		if span == advice.Day {
 			b.From, b.To = today, today
-			t, err := q.totals(ctx, today, today, &now)
+			t, err := q.totals(ctx, today, today, &now, true)
 			if err != nil {
 				return err
 			}
 			var before []advice.Totals
 			for w := 1; w <= 4; w++ {
 				d := today.AddDate(0, 0, -7*w)
-				was, err := q.totals(ctx, d, d, &now)
+				was, err := q.totals(ctx, d, d, &now, true)
 				if err != nil {
 					return err
 				}
@@ -637,11 +637,11 @@ func (r *AdviceRepository) Brief(ctx context.Context, ws, userID int, now time.T
 				n = advice.WindowDays
 			}
 			b.From, b.To = today.AddDate(0, 0, -n), today.AddDate(0, 0, -1)
-			t, err := q.totals(ctx, b.From, b.To, nil)
+			t, err := q.totals(ctx, b.From, b.To, nil, true)
 			if err != nil {
 				return err
 			}
-			was, err := q.totals(ctx, b.From.AddDate(0, 0, -n), b.From.AddDate(0, 0, -1), nil)
+			was, err := q.totals(ctx, b.From.AddDate(0, 0, -n), b.From.AddDate(0, 0, -1), nil, true)
 			if err != nil {
 				return err
 			}

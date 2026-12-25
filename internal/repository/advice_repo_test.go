@@ -596,3 +596,37 @@ func TestAdvicePartRefundTakesRestockedUnitsOff(t *testing.T) {
 		t.Errorf("damaged: lost %d on %+v", it.BenefitCents, got)
 	}
 }
+
+// Records from the re-review of #1561: one $500 order every day, each handed
+// over five days later. Nothing is worse than it was, over 7 days or 4 weeks.
+func TestBriefWeeksCountOrdersNotHandedOver(t *testing.T) {
+	pool := advicePool(t)
+	s := newAdviceShop(t, pool, "weeks@example.test")
+	sofa := s.product("Sofa", "500.00", "300.00", 500, "2026-01-05 09:00")
+	for d := 1; d <= 60; d++ {
+		o, _ := s.sale(time.Date(2026, 12, 23-d, 10, 0, 0, 0, time.UTC).Format("2006-01-02 15:04"), sofa, 1, 1, "500.00", "0", "300.00")
+		if d <= 5 {
+			s.exec(`UPDATE orders SET status = 'open' WHERE id = $1`, o)
+		}
+	}
+	repo := NewAdviceRepository(pool)
+	for span, total := range map[advice.Span]string{advice.Week: "$3,500.00", advice.Month: "$14,000.00"} {
+		b, err := repo.Brief(context.Background(), s.ws, s.owner, adviceNow, span)
+		if err != nil {
+			t.Fatal(err)
+		}
+		c := b.Changes[0]
+		if c.Now != total || c.Usual != total || c.State != "steady" || c.Note != "Includes $2,500.00 ordered and not handed over yet." {
+			t.Errorf("%s: %+v", span, c)
+		}
+		for _, c := range b.Changes {
+			if c.State == "worse" || c.State == "better" {
+				t.Errorf("%s: %+v", span, c)
+			}
+		}
+	}
+	// The recommendations still judge the business on sales handed over.
+	if got := s.facts(adviceNow).Recent; got.NetCents != 23*50000 || got.Orders != 23 {
+		t.Errorf("advice facts: %+v", got)
+	}
+}

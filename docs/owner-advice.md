@@ -16,7 +16,7 @@
 
 ## Periods
 
-The recent period is the last 28 whole days in the business's time zone, ending yesterday; the earlier one is the 28 before. Both hold the same weekdays. The brief for today is set against the same weekday in the last four weeks, each cut off at the same time of day. Orders not handed over yet count on all of those days, and the page says how much they are. A week or four weeks are compared only when the business was already selling when the earlier period began.
+The recent period is the last 28 whole days in the business's time zone, ending yesterday; the earlier one is the 28 before. Both hold the same weekdays. The brief for today is set against the same weekday in the last four weeks, each cut off at the same time of day. Orders not handed over yet count in every brief, in the period and in what it is set against, and the page says how much they are. The recommendations about the whole business use sales handed over. A week or four weeks are compared only when the business was already selling when the earlier period began.
 
 ## Recommendations
 
