@@ -59,6 +59,7 @@
     </section>
     {{ end }}
 
+    {{ with .PolicyNote }}<p style="white-space:pre-line"><strong>Changes and cancellations:</strong> {{ . }}</p>{{ end }}
     <p class="commerce-muted">Placed {{ .PlacedAt }}. Last update {{ .UpdatedAt }}.{{ if .Refresh }} This page checks for updates every minute.{{ end }}</p>
     {{ if not .Terminal }}<a class="commerce-button commerce-wide" href="{{ .RefreshLink }}" data-check>Check for updates</a>{{ end }}
 

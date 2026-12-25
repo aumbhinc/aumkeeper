@@ -257,6 +257,8 @@ var exportQueries = []exportQuery{
 		"FROM pickup_workflows p JOIN orders o ON o.id = p.order_id WHERE o.workspace_id = $1", "p.order_id", anyone, nil},
 	{"pickup_times_chosen", []string{"order_id", "slot_start", "slot_end"},
 		"FROM pickup_order_slots WHERE workspace_id = $1", "order_id", anyone, nil},
+	{"pickup_order_rules", []string{"order_id", "accept_hours", "hold_booked", "collect_days", "policy_note"},
+		"FROM pickup_order_rules WHERE workspace_id = $1", "order_id", anyone, nil},
 	{"pickup_steps", []string{"id", "order_id", "action", "from_stage", "to_stage", "reason", "estimate_at", "unpaid_cents", "actor_label", "recorded_at"},
 		"FROM pickup_events WHERE workspace_id = $1", "pickup_events.id", anyone, nil},
 	// A message is about an order or, for a quote alert, a quote request
@@ -273,6 +275,8 @@ var exportQueries = []exportQuery{
 		"FROM storefront_pickup_closures WHERE workspace_id = $1", "day", anyone, nil},
 	{"online_store_pickup_slots", []string{"slot_minutes", "capacity"},
 		"FROM storefront_pickup_slots WHERE workspace_id = $1", "slot_minutes", anyone, nil},
+	{"online_store_pickup_rules", []string{"accept_hours", "hold_booked", "collect_days", "policy_note"},
+		"FROM storefront_pickup_rules WHERE workspace_id = $1", "accept_hours", anyone, nil},
 	{"online_store_design_draft", []string{"theme", "updated_at"},
 		"FROM storefront_studio_drafts WHERE workspace_id = $1", "updated_at", anyone, nil},
 	{"online_store_design_versions", []string{"version", "theme", "source", "restored_from", "published_at"},

@@ -63,6 +63,8 @@
         <label class="commerce-field">Phone <input name="phone" type="tel" required maxlength="40" autocomplete="tel" id="checkout-phone" value="{{ .Form.Phone }}" aria-describedby="contact-use"{{ if .HasError "phone" }} aria-invalid="true"{{ end }}></label>
         <label class="commerce-field">Note for the store <span class="commerce-muted">(optional)</span> <input name="note" maxlength="200" autocomplete="off" id="checkout-note" value="{{ .Form.Note }}" placeholder="Like no onions, or extra napkins" aria-describedby="note-use"{{ if .HasError "note" }} aria-invalid="true"{{ end }}></label>
         <p class="commerce-muted commerce-small" id="note-use">The store sees this with your order. For a food allergy, please also tell the store when you pick up.</p>
+        {{ with .RulesLine }}<p class="commerce-muted commerce-small" id="order-rules">{{ . }}</p>{{ end }}
+        {{ with .PolicyNote }}<p class="commerce-small" style="white-space:pre-line"><strong>Changes and cancellations:</strong> {{ . }}</p>{{ end }}
         <button class="commerce-button" type="submit">Place pickup order · {{ money $.Currency .Total }}</button>
         <p class="commerce-muted commerce-small commerce-center">Pay at the store when you pick up. Nothing is charged online.{{ with .PickupReady }} {{ . }}{{ end }}</p>
     </form>

@@ -244,8 +244,10 @@ func main() {
 			pickupMail := &pickupmail.Sender{DB: pool, Mail: mail.FromEnv(), BaseURL: os.Getenv("BASE_URL")}
 			emails.run(func() { pickupMail.Run(ctx, 30*time.Second, time.Minute) })
 
-			// Online pickup orders staff never accepted within 48 hours are
-			// cancelled and their stock returns (#527). Only orders placed
+			// Online pickup orders past the deadline in their store's rules
+			// are cancelled and their stock returns (#527, #1556): not
+			// accepted in time (48 hours unless the owner chose otherwise),
+			// or not collected, if the owner chose that. Only orders placed
 			// after the recorded go-live moment, capped per run, one machine
 			// at a time. PICKUP_EXPIRY_DISABLED=true turns it off.
 			if expiry := pickupexpiry.FromEnv(pool); expiry != nil {
