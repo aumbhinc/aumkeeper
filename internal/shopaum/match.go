@@ -170,7 +170,7 @@ func (c *Catalog) match(want []string, it *item, alike map[string]map[string]boo
 	}
 	sized := slices.ContainsFunc(want, isMeasure)
 	for i, w := range it.name {
-		if used[i] || it.about[w] {
+		if used[i] {
 			continue
 		}
 		if n, u := cutMeasure(w); n != "" {

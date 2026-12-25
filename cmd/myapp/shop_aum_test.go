@@ -198,6 +198,9 @@ func TestShopAum(t *testing.T) {
 	expect("add an everything bagel and honey", 4, "$11.72", "Added 1 Everything bagel", "Is this what you mean by “honey”?")
 	expect("yes", 5, "$22.72", "Added 1 Local honey 12 oz")
 	expect("what's in my cart?", 5, "$22.72", "3 × Coke Classic 20 Oz, $8.97")
+	expect("empty my cart and add 2 coke classic 20oz", 2, "$5.98", "emptied your cart", "Added 2 Coke Classic 20 Oz")
+	expect("add an everything bagel then remove it", 2, "$5.98", "Added 1 Everything bagel", "took Everything bagel out")
+	expect("remove 0 coke", 2, "$5.98", "Nothing was changed")
 	expect("empty my cart", 0, "$0.00")
 	if shopper.cookies["aum_cart"] != "" {
 		t.Error("an emptied cart keeps its cookie")

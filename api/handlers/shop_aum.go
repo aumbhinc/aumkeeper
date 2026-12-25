@@ -101,11 +101,12 @@ func shopAumError(w http.ResponseWriter, status int, message string) {
 // published are read again for every product shown or put in a cart.
 type shopAumCatalogs struct {
 	mu   sync.Mutex
-	byID map[int]shopAumCatalog
+	byID map[int]*shopAumCatalog
 }
 
 type shopAumCatalog struct {
-	*shopaum.Catalog
+	mu    sync.Mutex // held while reading, so a busy store is read once
+	names *shopaum.Catalog
 	until time.Time
 }
 
@@ -115,27 +116,30 @@ const (
 )
 
 func (s *shopAumCatalogs) get(ctx context.Context, db repository.CommerceDB, store repository.Storefront) (*shopaum.Catalog, error) {
-	now := time.Now()
 	s.mu.Lock()
-	kept, ok := s.byID[store.WorkspaceID]
+	kept := s.byID[store.WorkspaceID]
+	if kept == nil {
+		if s.byID == nil || len(s.byID) >= shopAumStores {
+			s.byID = map[int]*shopAumCatalog{}
+		}
+		kept = &shopAumCatalog{}
+		s.byID[store.WorkspaceID] = kept
+	}
 	s.mu.Unlock()
-	if ok && now.Before(kept.until) {
-		return kept.Catalog, nil
+	kept.mu.Lock()
+	defer kept.mu.Unlock()
+	if kept.names != nil && time.Now().Before(kept.until) {
+		return kept.names, nil
 	}
 	products, err := repository.PublicCatalogIndex(ctx, db, store)
 	if err != nil {
 		return nil, err
 	}
-	c := shopaum.NewCatalog(products, func(p shopaum.Product) bool {
+	kept.names = shopaum.NewCatalog(products, func(p shopaum.Product) bool {
 		return domain.LooksAgeRestricted(p.Name, p.Category, p.Brand) != ""
 	})
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	if s.byID == nil || len(s.byID) >= shopAumStores {
-		s.byID = map[int]shopAumCatalog{}
-	}
-	s.byID[store.WorkspaceID] = shopAumCatalog{c, now.Add(shopAumFresh)}
-	return c, nil
+	kept.until = time.Now().Add(shopAumFresh)
+	return kept.names, nil
 }
 
 // NewShopAumHandler serves Aum in the stores of db.
@@ -268,6 +272,10 @@ func (c *shopAumTurn) run(plan shopaum.Plan) error {
 	c.stale = c.check.Notes
 	switch plan.Kind {
 	case shopaum.Items:
+		if plan.Empty && len(c.saved) > 0 {
+			c.check, c.changed = cartCheck{}, true
+			c.say("I emptied your cart.")
+		}
 		if err := c.items(plan.Items); err != nil {
 			return err
 		}
@@ -280,6 +288,11 @@ func (c *shopAumTurn) run(plan shopaum.Plan) error {
 				c.link("Review cart", "/cart")
 				c.link("Checkout", "/cart/checkout")
 			}
+		} else if plan.Checkout && len(c.check.Items) > 0 {
+			c.link("Checkout", "/cart/checkout")
+		}
+		if plan.Checkout && len(c.check.Items) > 0 {
+			c.say("Nothing is ordered until you confirm it at checkout.")
 		}
 	case shopaum.Cart:
 		c.cart()
@@ -309,6 +322,8 @@ func (c *shopAumTurn) run(plan shopaum.Plan) error {
 		c.say("Your cart is empty now.")
 	case shopaum.Dismiss:
 		c.say("Okay. Tell me what else you'd like.")
+	case shopaum.OneByOne:
+		c.say("That's more than I can do in one go, so I haven't changed anything. Tell me one thing at a time.")
 	case shopaum.Refusal:
 		c.say("Okay, I haven't changed your cart. To take something out, say “remove” and its name.")
 	case shopaum.Pay:
@@ -522,6 +537,10 @@ func (c *shopAumTurn) items(items []shopaum.Item) error {
 	for _, it := range items {
 		var err error
 		switch {
+		case it.Verb == shopaum.Add && it.Quantity > 100:
+			c.say("One cart holds up to 100 of each item, so I didn't add “%s”.", it.Asked)
+		case it.NoCount && it.Verb == shopaum.Remove:
+			c.say("How many should I take out? Tell me a number from 1 to 100, or “remove” and the name for all of it. Nothing was changed.")
 		case it.NoCount && it.Verb == shopaum.Add:
 			c.say("How many “%s” would you like? Tell me a number from 1 to 100. Nothing was added.", strings.TrimLeft(it.Asked, "-−0123456789 "))
 		case it.Product != 0 && it.Verb != shopaum.Find:
@@ -570,6 +589,8 @@ func (c *shopAumTurn) tell(it shopaum.Item) error {
 
 func (c *shopAumTurn) choose(it shopaum.Item) error {
 	switch {
+	case it.Asked == "":
+		c.say("Which one would you like?")
 	case it.Verb == shopaum.Remove || it.Verb == shopaum.Set:
 		c.say("More than one item in your cart fits “%s”. Which one?", it.Asked)
 	case it.Verb == shopaum.Add && len(it.Choices) == 1:

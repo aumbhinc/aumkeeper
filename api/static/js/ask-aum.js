@@ -468,6 +468,7 @@
   }
   function closeAum() {
     stopListening();
+    if (shopping) cartChanged = true; // the answer is still on its way
     busy?.abort();
     if (modal.open) modal.close();
     // These pages show the cart itself, so open it as it is now. Never

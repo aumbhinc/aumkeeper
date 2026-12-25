@@ -1,6 +1,7 @@
 package shopaum
 
 import (
+	"maps"
 	"regexp"
 	"slices"
 	"strconv"
@@ -31,6 +32,7 @@ const (
 	Empty    Kind = "empty"    // take everything out of the cart
 	Dismiss  Kind = "dismiss"  // "no thanks"
 	Refusal  Kind = "refusal"  // "don't add coke": nothing is changed
+	OneByOne Kind = "onebyone" // several things that don't go together
 	Items    Kind = "items"    // find or change products: see Plan.Items
 )
 
@@ -65,6 +67,9 @@ type Item struct {
 type Plan struct {
 	Kind  Kind
 	Items []Item
+	// With Items: take everything out of the cart first, or go to checkout
+	// after.
+	Empty, Checkout bool
 }
 
 // Talk is what the page remembers of the conversation: the choices Aum last
@@ -85,7 +90,7 @@ var (
 	toCart   = regexp.MustCompile(`[ ,.]*\b(?:to|in|into|from|out of|off|off of|on) (?:my |the |our )?(?:shopping )?(?:cart|basket|bag|order|list)[ .]*$`)
 	reHello  = regexp.MustCompile(`^(?:help|help me|start|good (?:morning|afternoon|evening)|what can you do|who are you)?$`)
 	reEmpty  = regexp.MustCompile(`^(?:(?:empty|clear|reset|delete|remove)(?: out)? (?:my |the )?(?:whole |entire )?(?:shopping )?(?:cart|basket)|(?:remove|delete|clear|cancel) (?:everything|all|it all|all of it|all items)|start over)$`)
-	reStatus = regexp.MustCompile(`\b(?:where(?:'s| is)|track|status|when(?:'s| is| will)|find|look ?up|check(?: on)?|cancel|change|edit)\b.*\b(?:my|the|an|our) orders?\b|^orders? (?:status|number)|^track\b|\bis my order\b`)
+	reStatus = regexp.MustCompile(`\b(?:where(?:'s| is)|track|status|when(?:'s| is| will)|find|look ?up|check(?: on)?|cancel|change|edit)\b.*\b(?:my|the|an|our) orders?\b|^orders? (?:status|number)|^track\b|\bis my order\b|\b(?:why|never|late|missing|received?)\b.*\bmy orders?\b`)
 	reOut    = regexp.MustCompile(`^(?:(?:go to |proceed to |start |ready to )?check ?out|(?:place|submit|complete|finish|send|confirm|finali[sz]e) (?:my |the |this |an )?order|pay now|order now|(?:i'm |i am |we're )?(?:done|finished|all set|ready)(?: shopping| ordering)?(?: to (?:pay|order|check ?out))?|that'?s (?:all|it|everything)(?: for now)?|that is (?:all|it))$`)
 	reCart   = regexp.MustCompile(`^(?:(?:what'?s|what is|what do i have|show|see|view|review|open|check|go to)(?: me)?(?: in| on)? (?:my |the )?(?:shopping )?(?:cart|basket|total|subtotal)|(?:my |the )?(?:cart|basket|total|subtotal)|how much (?:is|are) (?:it all|everything|my (?:cart|total|basket|order))|how much do i owe)$`)
 	reAsk    = regexp.MustCompile(`^(?:how|when|where|what|which|do|does|can|could|is|are|will|must|should|till|until|why)\b`)
@@ -105,10 +110,13 @@ var (
 	reFind   = regexp.MustCompile(`(?s)^(?:(?:do|does|have|has|did) (?:you|they|the store|y'all)(?: guys)? (?:have|sell|carry|got|stock)|(?:have )?you got|got|is there|are there|how much (?:is|are|for|does|do|would)|how many|what(?:'s| is| are)(?: the)? (?:price|prices|cost)(?: of| for| on)?|what(?:'s| is)|what (?:kinds?|types?|sorts?|flavors?) of|price(?: of| for| check(?: on)?)?|show(?: me)?|find(?: me)?|search(?: for)?|look(?:ing)? for|i'm looking for|i am looking for|see|browse|take|what|which|is|are|where(?:'s| is| are)) +(.+)$`)
 	findEnd  = regexp.MustCompile(` +(?:cost|costs|in stock|available|for sale|do you (?:have|sell|carry)|are there|have you got|sell for|out of stock|sold out)$`)
 	reYes    = regexp.MustCompile(`^(?:yes|yeah|yep|yup|sure|ok|okay|correct|right|perfect|sounds good|yes please|(?:yes )?(?:add|order|get|take|i'll take|i want|do)?(?: ?(?:it|that|this|that one|this one|them)))$`)
-	reNo     = regexp.MustCompile(`^(?:no|nope|nah|no thanks|no thank you|never ?mind|forget it|none|none of (?:them|those|these)|neither|stop)$`)
+	reNo     = regexp.MustCompile(`^(?:no|nope|nah|no,? thanks|no,? thank you|never ?mind|forget it|none|none of (?:them|those|these)|neither|stop)$`)
 	reNth    = regexp.MustCompile(`^(?:(?:add|order|get|give me|i'll take|i want) the |the )?(?:(?:number|option|#) ?)?([a-z]+|[0-9]{1,2}(?:st|nd|rd|th)?)(?: one| option)?$`)
 	reCount  = regexp.MustCompile(`^(?:add|order|get|give me|i'll take|i want) ([a-z0-9]+)(?: of (?:them|those|it))?$`)
+	reFrom   = regexp.MustCompile(`\b(?:from|out of|off|off of) (?:my |the |our )?(?:shopping )?(?:cart|basket|bag|order|list)\b`)
 	reNot    = regexp.MustCompile(`\b(?:don'?t|do not|doesn'?t|never|can'?t|cannot|won'?t|shouldn'?t|isn'?t|allergic|except)\b`)
+	reLeadNo = regexp.MustCompile(`^(?:no|nope|nah)(?:(?: thanks| thank you| rush| worries| problem)?, *| (that'?s (?:all|it)))`)
+	reNotQ   = regexp.MustCompile(`^(?:(do|ca|wo|does|could|would)n'?t (you|i|we|they|it)|(is|are)n'?t (it|they|there|the|you))\b`)
 	reNoWord = regexp.MustCompile(`\b(?:no|not|without)\b`)
 	reMinus  = regexp.MustCompile(`(?:^|\s)[-−][0-9]`)
 	reVerbs  = regexp.MustCompile(`(?:,|;|\n| and| then)+ *(?:then )?((?:add|order|buy|remove|delete|cancel|change|check ?out)\b)`)
@@ -150,7 +158,18 @@ func Read(text string, c *Catalog, talk Talk, inCart map[int]int) Plan {
 		text = string(rs[:MaxText])
 	}
 	t := reLabel.ReplaceAllString(clean(text), "$1 ") // "I need:" above a list
-	full := t                                         // questions are read before "can I" is taken off
+	if !reNo.MatchString(t) {
+		t = reLeadNo.ReplaceAllString(t, "$1") // "no, add skittles"
+	}
+	// "Don't you have coke" asks the same as "do you have coke".
+	if m := reNotQ.FindStringSubmatch(t); m != nil {
+		word := map[string]string{"ca": "can", "wo": "will"}[m[1]]
+		if word == "" {
+			word = m[1] + m[3]
+		}
+		t = word + " " + m[2] + m[4] + t[len(m[0]):]
+	}
+	full := t // questions are read before "can I" is taken off
 	for {
 		s := strings.TrimSpace(tail.ReplaceAllString(lead.ReplaceAllString(t, ""), ""))
 		if s == t {
@@ -193,8 +212,11 @@ func Read(text string, c *Catalog, talk Talk, inCart map[int]int) Plan {
 				return choose(shown[n-1])
 			}
 		}
-		if m := reCount.FindStringSubmatch(t); m != nil && len(shown) == 1 {
+		if m := reCount.FindStringSubmatch(t); m != nil {
 			if n, ok := number(m[1]); ok && n > 0 {
+				if len(shown) > 1 { // how many, but not which
+					return Plan{Kind: Items, Items: []Item{{Verb: verb, Quantity: n, Choices: shown}}}
+				}
 				return Plan{Kind: Items, Items: []Item{c.settle(verb, n, shown[0])}}
 			}
 		}
@@ -210,11 +232,6 @@ func Read(text string, c *Catalog, talk Talk, inCart map[int]int) Plan {
 		return Plan{Kind: Dismiss}
 	}
 
-	// "Don't add coke", "I'm allergic to nuts", "no onions": never a reason
-	// to change the cart or to suggest the thing. "No" may be in a name.
-	if reNot.MatchString(full) || reNoWord.MatchString(t) && !c.saysNo(t) {
-		return Plan{Kind: Refusal}
-	}
 	// "Add chips and remove the coke": each verb with its own words.
 	if cuts := reVerbs.FindAllStringSubmatchIndex(t, maxItems); len(cuts) > 0 {
 		var parts []string
@@ -223,18 +240,7 @@ func Read(text string, c *Catalog, talk Talk, inCart map[int]int) Plan {
 			parts, from = append(parts, t[from:m[0]]), m[2]
 		}
 		parts = append(parts, t[from:])
-		var all []Item
-		for _, p := range parts {
-			if strings.Trim(p, " .,;\n") == "" {
-				continue
-			}
-			if one := Read(p, c, Talk{Last: talk.Last}, inCart); one.Kind == Items {
-				all = append(all, one.Items...)
-			}
-		}
-		if len(all) > 0 {
-			return Plan{Kind: Items, Items: all[:min(maxItems, len(all))]}
-		}
+		return c.clauses(parts, talk, inCart)
 	}
 
 	switch {
@@ -267,6 +273,11 @@ func Read(text string, c *Catalog, talk Talk, inCart map[int]int) Plan {
 		return Plan{Kind: Where}
 	}
 
+	// "Don't add coke", "I'm allergic to nuts", "no onions": never a reason
+	// to change the cart or to suggest the thing. "No" may be in a name.
+	if reNot.MatchString(full) || reNoWord.MatchString(t) && !c.saysNo(t) {
+		return Plan{Kind: Refusal}
+	}
 	last := 0
 	if _, ok := c.Product(talk.Last); ok {
 		last = talk.Last
@@ -308,19 +319,59 @@ func Read(text string, c *Catalog, talk Talk, inCart map[int]int) Plan {
 		return Plan{Kind: Items, Items: c.list(Remove, m[1], inCart)}
 	}
 	// "Take the coke out of my cart"; "take 2 cokes" alone could mean either.
-	if rest, ok := strings.CutPrefix(bare, "take "); ok && bare != t {
+	if rest, ok := strings.CutPrefix(bare, "take "); ok && reFrom.MatchString(t) {
 		return Plan{Kind: Items, Items: c.list(Remove, rest, inCart)}
 	}
 	if m := reRemove.FindStringSubmatch(bare); m != nil {
 		return Plan{Kind: Items, Items: c.list(Remove, m[1], inCart)}
 	}
-	if m := reFind.FindStringSubmatch(t); m != nil {
+	if m := reFind.FindStringSubmatch(bare); m != nil {
 		return Plan{Kind: Items, Items: c.list(Find, findEnd.ReplaceAllString(m[1], ""), inCart)}
 	}
 	if m := reAdd.FindStringSubmatch(bare); m != nil {
 		return Plan{Kind: Items, Items: c.list(Add, m[1], inCart)}
 	}
 	return Plan{Kind: Items, Items: c.list(Find, findEnd.ReplaceAllString(bare, ""), inCart)}
+}
+
+// clauses reads a message of several commands in order: "it" is the product
+// of the one before. A part that can't be done along with the others stops
+// all of them, so nothing is dropped without a word.
+func (c *Catalog) clauses(parts []string, talk Talk, inCart map[int]int) Plan {
+	out := Plan{Kind: Items}
+	cart := maps.Clone(inCart)
+	if cart == nil {
+		cart = map[int]int{}
+	}
+	talk = Talk{Last: talk.Last}
+	for _, p := range parts {
+		if strings.Trim(p, " .,;\n") == "" {
+			continue
+		}
+		one := Read(p, c, talk, cart)
+		switch {
+		case out.Checkout:
+			return Plan{Kind: OneByOne} // something after "check out"
+		case one.Kind == Items:
+			out.Items = append(out.Items, one.Items...)
+			for _, it := range one.Items {
+				talk.Last = it.Product
+				if it.Product != 0 && it.Verb == Add {
+					cart[it.Product] += it.Quantity
+				}
+			}
+		case one.Kind == Empty && len(out.Items) == 0:
+			out.Empty, cart = true, map[int]int{}
+		case one.Kind == Checkout:
+			out.Checkout = true
+		default:
+			return Plan{Kind: OneByOne}
+		}
+	}
+	if len(out.Items) == 0 || len(out.Items) > maxItems {
+		return Plan{Kind: OneByOne}
+	}
+	return out
 }
 
 func clean(s string) string {
