@@ -128,7 +128,7 @@ addEventListener("pageshow", function () {
     });
 })();
 </script>
-<script defer src="/static/js/ask-aum.js?v=a5f89746" data-mode="shop"{{ if .Kitchen }} data-launcher="page"{{ end }}></script></body>
+<script defer src="/static/js/ask-aum.js?v=5c17cd10" data-mode="shop"{{ if .Kitchen }} data-launcher="page"{{ end }}></script></body>
 </html>
 {{ define "shop_hero" }}
     {{ if not .Theme.Hero.HideBanner }}{{ if .DraftHeroImage }}<img src="/online-store/design/hero-image" alt="" style="display:block;width:100%;max-height:220px;object-fit:cover;border-radius:var(--radius-lg);margin-bottom:16px">{{ else if .Store.HasBanner }}<img src="{{ .BrandBase }}banner" alt="" style="display:block;width:100%;max-height:220px;object-fit:cover;border-radius:var(--radius-lg);margin-bottom:16px">{{ end }}{{ end }}

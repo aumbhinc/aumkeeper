@@ -577,6 +577,7 @@
       }
       // A session that ended is redirected to a page; never offer that as a draft.
       if (res.redirected) return say("Sign in again to draft with Aum. You can still type or dictate.", "bad");
+      if (res.status === 504) throw Error(); // too slow: more words would not help (#1659)
       const text = res.ok ? (await res.text()).trim() : "";
       if (!text) return say("I need a little more to go on. Say what it's for, or type it yourself.");
       propose(text);
