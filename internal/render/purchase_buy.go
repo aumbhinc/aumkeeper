@@ -49,7 +49,7 @@ type PurchaseBuyCheck struct {
 	OrderID           int64
 	OrderReceived     bool
 	OrderPartReceived bool
-	Lines         []PurchaseBuyCheckLine
+	Lines             []PurchaseBuyCheckLine
 	// Sum is what the lines cost; Bill the bill's total and Tax its tax.
 	Sum, Bill, Tax string
 	// Over is how much the bill is above the lines, and Under how much below.
