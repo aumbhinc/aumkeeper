@@ -300,6 +300,8 @@ func fillReview(v *render.ImportFileView, review services.ImportReview) {
 // largest changes.
 func fillChanges(v *render.ImportFileView, review services.ImportReview) {
 	v.Matched, v.Update, v.UpdateOnly, v.Digest = review.Matched, review.Update, review.Only, review.Digest()
+	on := review.Mapping.Update
+	v.ShowsOnline = on["name"] || on["description"] || on["category"]
 	counts := map[string]int{}
 	for _, x := range review.Rows {
 		if x.Outcome != services.ImportUpdate {

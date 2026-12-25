@@ -81,16 +81,15 @@ func TestImportDetailsFromTheExport(t *testing.T) {
 	edited := exportedColumns + "\n" +
 		row("901", "TEA-1", "Green Tea Organic 20 oz", "", "", "", "77.00,,oops,-", "active") + // blanks change nothing
 		row("902", "123", "Blue Mug", "Acme", "Kitchen", "Holds 12 oz", "4.00,,0.00,0", "archived") + // Excel dropped the zeros
-		row("903", "1.23457E+11", "Frying Pan", "", "", "", "9.00,,0.00,0", "active") + // and shortened this one
+		row("903", "1.23457E+11", "Frying Pan", "", "", "", "9.00,,0.00,0", "active") + // and shortened this one, so nothing confirms its ID
 		row("999", "NEW-1", "Bowl", "", "", "", "1.00,,0.00,0", "active") // nobody's
 	r = reviewDetails(t, edited, nil, texts...)
-	if r.Update != 3 || r.Create != 0 || r.Errors != 0 || r.Skip != 1 {
+	if r.Update != 2 || r.Create != 0 || r.Errors != 1 || r.Skip != 1 || !strings.Contains(r.Rows[2].Reason, "shortened this SKU") {
 		t.Fatalf("edited: %+v", r.ImportPreview)
 	}
 	want := []domain.ImportChange{
 		{ProductID: 901, Name: &[2]string{"GREEN TEA ORGANIC 20", "Green Tea Organic 20 oz"}},
 		{ProductID: 902, Name: &[2]string{"Mug", "Blue Mug"}, Brand: &[2]string{"", "Acme"}, Category: &[2]string{"", "Kitchen"}, Description: &[2]string{"", "Holds 12 oz"}},
-		{ProductID: 903, Name: &[2]string{"Pan", "Frying Pan"}},
 	}
 	for n, w := range want {
 		got, _ := json.Marshal(r.Rows[n].Change)
@@ -113,7 +112,7 @@ func TestImportDetailsFromTheExport(t *testing.T) {
 }
 
 func TestImportDetailsMatching(t *testing.T) {
-	on := true
+	on, off := true, false
 	for name, x := range map[string]struct {
 		src     string
 		only    *bool
@@ -121,8 +120,12 @@ func TestImportDetailsMatching(t *testing.T) {
 		outcome string
 		reason  string
 	}{
-		"the ID alone":                 {"id,name\n901,Tea\n", nil, []string{"name"}, ImportUpdate, ""},
-		"no name column":               {"id,brand\n901,Acme\n", nil, []string{"brand"}, ImportUpdate, ""},
+		"the ID alone":                 {"id,name\n901,Tea\n", nil, []string{"name"}, ImportSkip, "no SKU or barcode to confirm it"},
+		"the ID alone, with a price":   {"id,price\n901,99\n", nil, []string{"price"}, ImportSkip, "no SKU or barcode to confirm it"},
+		"the ID, a price, empty codes": {"id,sku,upc,name,price\n901,,,Lamp,99\n", &off, []string{"price"}, ImportSkip, "no SKU or barcode to confirm it"},
+		"the ID and its SKU":           {"id,sku,price\n901,TEA-1,99\n", nil, []string{"price"}, ImportUpdate, ""},
+		"the ID and its barcode":       {"id,upc,price\n903,012000001291,99\n", nil, []string{"price"}, ImportUpdate, ""},
+		"no name column":               {"id,sku,brand\n901,TEA-1,Acme\n", nil, []string{"brand"}, ImportUpdate, ""},
 		"an unknown ID, a known SKU":   {"id,sku,name\n5,TEA-1,Tea\n", nil, []string{"name"}, ImportUpdate, ""},
 		"by barcode":                   {"UPC,Name\n12000001291,Frying pan\n", nil, []string{"name"}, ImportUpdate, ""},
 		"one's ID, another's SKU":      {"id,sku,name\n901,00123,Tea\n", nil, []string{"name"}, ImportError, "belong to different products"},
@@ -136,8 +139,8 @@ func TestImportDetailsMatching(t *testing.T) {
 		"a long name that isn't used":  {"SKU,Name,Brand\nTEA-1," + strings.Repeat("a", 201) + ",Acme\n", nil, []string{"brand"}, ImportUpdate, ""},
 		"a price that isn't used":      {"SKU,Name,Price\nTEA-1,Tea,ask\n", nil, []string{"name"}, ImportUpdate, ""},
 		"a price that is used":         {"SKU,Name,Price\nTEA-1,Tea,ask\n", nil, []string{"name", "price"}, ImportError, "Price must be"},
-		"an ID, without anything on":   {"id,name\n901,Tea\n", nil, nil, ImportSkip, "Choose above"},
-		"a product that isn't for you": {"id,name\n77,Tea\n", &on, []string{"name"}, ImportSkip, "No product in your catalog"},
+		"an ID, without anything on":   {"id,sku,name\n901,TEA-1,Tea\n", nil, nil, ImportSkip, "Choose above"},
+		"a product that isn't for you": {"id,sku,name\n77,ZZZ,Tea\n", &on, []string{"name"}, ImportSkip, "No product in your catalog"},
 	} {
 		r := reviewDetails(t, x.src, x.only, x.updates...)
 		if len(r.Rows) != 1 || r.Rows[0].Outcome != x.outcome || !strings.Contains(r.Rows[0].Reason, x.reason) {

@@ -57,6 +57,7 @@
     {{ range $v.Notes }}<p class="hint">{{ . }}</p>{{ end }}
     {{ if not $v.Sheet }}<p><strong>Compare the products, units and value above, and the prices below, with your own list.</strong> In a CSV file, a missing or extra comma can move a number into the wrong column.</p>{{ end }}
     <p class="hint">Nothing has been added yet. {{ if $v.Update }}Online store prices are set separately and do not change.{{ else }}Products you already have are not changed, and nothing goes on your online store.{{ end }}</p>
+    {{ if $v.ShowsOnline }}<p>New names, descriptions and categories show in your online store as soon as you approve.</p>{{ end }}
     {{ if $v.Unlike }}<p role="alert"><strong>{{ $v.Unlike }} product{{ if ne $v.Unlike 1 }}s have{{ else }} has{{ end }} a completely different name in your file.</strong> The file may use the same item number for something else. Check {{ if eq $v.Unlike 1 }}it{{ else }}them{{ end }} below before you continue.</p>{{ end }}
     {{ if $v.BigChanges }}<p role="alert"><strong>{{ $v.BigChanges }} large change{{ if ne $v.BigChanges 1 }}s{{ end }}, in bold below.</strong> That is a price or cost by more than half, or stock that goes to 0 or changes at least threefold.</p>{{ end }}
     <form method="post" action="/products/import/{{ $v.ID }}/start" class="actions">

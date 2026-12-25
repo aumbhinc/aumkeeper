@@ -84,6 +84,7 @@ type ImportFileView struct {
 	BigChanges  int  // figures that are ImportFigure.Big
 	Unlike      int  // updated products whose name in the file is quite different
 	UpdateOnly  bool // rows that match no product are skipped, not added
+	ShowsOnline bool // a name, description or category is to be updated
 	Digest      string
 
 	// Progress and result.

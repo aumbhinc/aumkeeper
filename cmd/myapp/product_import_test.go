@@ -194,16 +194,21 @@ func TestImportWorkbookThroughThePages(t *testing.T) {
 	list = []byte("SKU,Name,Brand,Retail\n1001,Cola Classic 20 oz,Cola Co,9.99\nNEW-1,Lamp,,5.00\n")
 	next = upload(owner, "names.csv", list).Header().Get("Location")
 	wants(owner.page(next), "1 product to add", "Update only: never add new products", "Name, from “Name”")
+	const online = "New names, descriptions and categories show in your online store as soon as you approve."
+	owner.do(http.MethodPost, next+"/updates", url.Values{"update-brand": {"1"}, "update-price": {"1"}})
+	if strings.Contains(owner.page(next), online) {
+		t.Error("a brand and a price don't show in the online store")
+	}
 	owner.do(http.MethodPost, next+"/updates", url.Values{"update-name": {"1"}, "update-brand": {"1"}, "update-only": {"1"}})
 	page = owner.page(next)
-	wants(page, "0 products to add", "Update 1 product<", "Cola 20 oz &rarr; Cola Classic 20 oz", "(blank) &rarr; Cola Co", "changes on 1 product<", `name="update-only" value="1" checked`, "No product in your catalog matches this row")
+	wants(page, online, "0 products to add", "Update 1 product<", "Cola 20 oz &rarr; Cola Classic 20 oz", "(blank) &rarr; Cola Co", "changes on 1 product<", `name="update-only" value="1" checked`, "No product in your catalog matches this row")
 	if strings.Contains(page, "$9.99") {
 		t.Error("a price that isn't ticked is shown as a change")
 	}
 	if seen = regexp.MustCompile(`name="seen" value="([0-9a-f]+)"`).FindStringSubmatch(page); seen == nil {
 		t.Fatal("the page doesn't say what was shown")
 	}
-	if rec := owner.do(http.MethodPost, next+"/start", url.Values{"revision": {"2"}, "seen": {seen[1]}}); rec.Code != http.StatusSeeOther {
+	if rec := owner.do(http.MethodPost, next+"/start", url.Values{"revision": {"3"}, "seen": {seen[1]}}); rec.Code != http.StatusSeeOther {
 		t.Fatalf("start the new names: %d", rec.Code)
 	}
 	if _, err := newProductImports(pool).Work(ctx); err != nil {

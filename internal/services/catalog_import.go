@@ -279,7 +279,7 @@ func (s *ProductService) planTable(ctx context.Context, workspaceID int, t impor
 	} else {
 		only = slices.ContainsFunc(body, func(rec []string) bool {
 			p, ok := withID(rec)
-			return ok && (at(rec, "sku") == "" || strings.EqualFold(at(rec, "sku"), p.SKU))
+			return ok && (strings.EqualFold(at(rec, "sku"), p.SKU) || slices.Contains(idsOf[barcodeKey(at(rec, "barcode"))], p.ID))
 		})
 	}
 
@@ -379,9 +379,11 @@ func (s *ProductService) planTable(ctx context.Context, workspaceID int, t impor
 			}
 		}
 		taken := slices.Clone(owners)
-		// An ID of this catalog comes before the codes, but not against them:
-		// rows get mixed up in a spreadsheet, and other lists have IDs too.
+		// An ID of this catalog comes before the codes, but only with one that
+		// agrees: rows get mixed up in a spreadsheet, and other lists have IDs
+		// too.
 		byItsID, foreign := false, ""
+		unconfirmed := cell("id") != "" && row.SKU == "" && len(codes) == 0
 		if p, ok := withID(rec); ok {
 			coded, agrees, others := false, false, false
 			for _, c := range append([]string{row.SKU}, codes...) {
@@ -402,10 +404,10 @@ func (s *ProductService) planTable(ctx context.Context, workspaceID int, t impor
 				if !slices.Contains(owners, p.ID) {
 					owners = append([]int{p.ID}, owners...)
 				}
-			case coded && !agrees:
-				foreign = p.Name
-			default:
+			case agrees:
 				owners, byItsID = []int{p.ID}, true
+			case coded:
+				foreign = p.Name
 			}
 		}
 		// Another product or pack whose number is the same but for zeros in
@@ -463,6 +465,8 @@ func (s *ProductService) planTable(ctx context.Context, workspaceID int, t impor
 		switch {
 		case skipped != "":
 			row.Outcome, row.Reason = ImportSkip, skipped
+		case unconfirmed:
+			row.Outcome, row.Reason = ImportSkip, "This row has an ID but no SKU or barcode to confirm it. If it is a new product, set AumKeeper product ID to “Don't import” under More details."
 		case attrErr != nil:
 			row.Outcome, row.Reason = ImportError, attrErr.Error()
 		case parseErr != "":
