@@ -783,6 +783,12 @@ func buildRoutesWithMailer(renderer *render.Renderer, pool *pgxpool.Pool, mailer
 	mux.Handle("POST "+handlers.DashboardLifecyclePath, dashboardHandler)
 	if pool != nil {
 		mux.Handle("POST /owner-decisions/{id}", protect(handlers.NewOwnerDecisionHandler(repository.NewOwnerDecisionRepository(repository.New(pool)))))
+		// The owner's recommendations and brief (#1467). pages, not
+		// protect: a read-only business can still read them.
+		ownerAdvice := pages(handlers.NewAdviceHandler(renderer, repository.NewAdviceRepository(pool)))
+		mux.Handle("GET "+handlers.AdvicePath, ownerAdvice)
+		mux.Handle("GET "+handlers.BriefPath, ownerAdvice)
+		mux.Handle("POST "+handlers.AdvicePath, protect(handlers.NewAdviceHandler(renderer, repository.NewAdviceRepository(pool))))
 		reviewBusiness := protect(handlers.NewOwnerActivationHandler(pool))
 		mux.Handle("GET /review-business", reviewBusiness)
 		mux.Handle("POST /review-business/prices", reviewBusiness)
@@ -1414,6 +1420,13 @@ func buildRoutesWithMailer(renderer *render.Renderer, pool *pgxpool.Pool, mailer
 		mux.Handle("POST /assignments/{id}/deliverables/{n}/{action}", businessAssignments)
 		adminInfluencers := staffPages(handlers.NewAdminInfluencersHandler(pool, billingService.IsAdmin))
 		mux.Handle("GET /admin/influencers", adminInfluencers)
+		adminRepo := repository.NewAdminRepository(repository.New(pool))
+		mux.Handle("GET "+handlers.AdminAdvicePath, staffPages(handlers.NewAdminAdviceHandler(handlers.AdminAdvice{
+			IsAdmin: billingService.IsAdmin,
+			Score:   repository.NewAdviceRepository(pool).Score,
+			Timing:  func(ctx context.Context) ([]growth.TaskRow, error) { return growth.TaskReport(ctx, pool) },
+			AICost:  func(ctx context.Context) (domain.AIEconomics, error) { return adminRepo.AIEconomics(ctx, time.Now()) },
+		})))
 		mux.Handle("POST /admin/influencers/credentials/{id}/verify", adminInfluencers)
 	}
 	// AumKeeper staff's overview of every business (ADMIN_EMAILS).

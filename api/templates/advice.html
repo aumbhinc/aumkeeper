@@ -1,0 +1,118 @@
+{{ define "advice_item" }}
+<li class="card ad-item" id="{{ .Kind }}-{{ .Ref }}">
+  <p class="ad-when u{{ .Urgency }}">{{ .When }}</p>
+  <h3>{{ .Title }}</h3>
+  <p>{{ .Do }}</p>
+  {{ with .Benefit }}<p class="ad-worth">Estimate: {{ . }}</p>{{ end }}
+  <details class="ad-more">
+    <summary>Why, and how sure is this?</summary>
+    <p>{{ .Why }}</p>
+    <dl class="ad-figs">{{ range .Figures }}<dt>{{ .Label }}</dt><dd>{{ .Value }}</dd>{{ end }}</dl>
+    {{ with .Basis }}<p><strong>How the estimate is worked out:</strong> {{ . }}</p>{{ end }}
+    <p><strong>What this can't tell you:</strong> {{ .Limits }}</p>
+  </details>
+  <a class="ad-go" href="{{ .URL }}">{{ .Link }}</a>
+  {{ if .CanDecide }}
+  <form class="ad-answer" method="POST" action="/advice">
+    <input type="hidden" name="kind" value="{{ .Kind }}"><input type="hidden" name="ref" value="{{ .Ref }}"><input type="hidden" name="period" value="{{ .Period }}"><input type="hidden" name="urgency" value="{{ printf "%d" .Urgency }}"><input type="hidden" name="worth" value="{{ .BenefitCents }}"><input type="hidden" name="size" value="{{ .Size }}">
+    <button class="btn btn-primary" type="submit" name="answer" value="approved">I'll do this</button>
+    <button class="btn" type="submit" name="answer" value="postponed">Ask me in 7 days</button>
+    <button class="btn" type="submit" name="answer" value="rejected">No thanks</button>
+  </form>
+  {{ end }}
+</li>
+{{ end }}
+
+{{ define "advice_style" }}
+<style>
+.ad-lead{color:var(--text-muted);margin:6px 0 0;max-width:62ch}
+.ad-list{list-style:none;padding:0;margin:12px 0 0;display:grid;gap:12px}
+.ad-item h3{margin:4px 0 0;font-size:1.0625rem;line-height:1.35;overflow-wrap:anywhere}
+.ad-item p{margin:8px 0 0;max-width:66ch;overflow-wrap:anywhere}
+.ad-when{font-size:.8125rem;font-weight:600;color:var(--text-muted);margin:0}
+.ad-when.u1{color:var(--problem)}
+.ad-worth{font-weight:600}
+.ad-more summary{min-height:44px;display:flex;align-items:center;color:var(--action);cursor:pointer;margin-top:4px}
+.ad-figs{margin:8px 0 0;display:grid;grid-template-columns:auto 1fr;gap:6px 16px;font-size:.9375rem;font-variant-numeric:tabular-nums}
+.ad-figs dt{color:var(--text-muted)}.ad-figs dd{margin:0;overflow-wrap:anywhere}
+.ad-steps{margin:8px 0 0;padding-left:24px}
+.ad-go,.ad-spans a{color:var(--action)}
+.ad-go{display:inline-flex;align-items:center;min-height:44px;margin-top:4px}
+.ad-spans{display:flex;flex-wrap:wrap;gap:8px;margin-top:12px}
+.ad-spans a{min-height:44px;display:inline-flex;align-items:center;padding:0 16px;border:1px solid var(--field-border);border-radius:12px;text-decoration:none}
+.ad-spans a[aria-current]{border-color:var(--action);font-weight:600}
+.ad-table{width:100%;border-collapse:collapse;font-size:1rem;font-variant-numeric:tabular-nums;margin-top:8px}
+.ad-table th,.ad-table td{text-align:right;padding:10px 0 10px 12px;border-top:1px solid var(--line);vertical-align:top}
+.ad-table thead th{border-top:0;font-size:.9375rem;color:var(--text-muted);font-weight:600}
+.ad-table th:first-child{text-align:left;padding-left:0;font-weight:400}
+.ad-state{font-size:.9375rem}.ad-state.better{color:var(--done);font-weight:600}.ad-state.worse{color:var(--problem);font-weight:600}
+.ad-note{display:block;font-size:.9375rem;color:var(--text-muted);text-align:left}
+.ad-answer{display:flex;flex-wrap:wrap;gap:8px;margin-top:8px}.ad-answer .btn{min-height:44px}
+.ad-gap{margin-top:16px}.ad-gap h3{margin:0;font-size:1.0625rem}.ad-gap p{margin:4px 0 0;max-width:66ch}
+main .card+.card{margin-top:16px}
+</style>
+{{ end }}
+
+{{ define "advice" }}
+<!DOCTYPE html>
+<html lang="en" class="dark-ready">
+<head>
+{{ template "auth_head" . }}
+{{ template "advice_style" . }}
+</head>
+<body>
+{{ template "app_nav" (dict "Active" "reports" "Account" $.Account) }}
+{{ template "auth_nav" . }}
+<main class="page wide">
+{{ with .Advice }}
+  {{ with .Notice }}<div class="alert alert-notice" role="status">{{ . }}</div>{{ end }}
+  {{ with .Error }}<div class="alert alert-error" role="alert">{{ . }}</div>{{ end }}
+  <section class="card">
+    <h1>What to do next</h1>
+    <p class="ad-lead">Worked out from your own sales, costs, stock and bills. Nothing here changes a price, places an order or contacts anyone. You decide.</p>
+    {{ if not .Unavailable }}<p class="ad-lead">Sales figures cover {{ .Period }} unless it says otherwise.</p>{{ end }}
+    <p><a class="ad-go" href="/brief">Your brief for today</a></p>
+  </section>
+  {{ if .Unavailable }}
+  <section class="card"><p class="empty">Your records can't be read right now. Please refresh in a few seconds.</p></section>
+  {{ else if not .Count }}
+  <section class="card"><h2>{{ if .Decided }}Nothing new{{ else if .Gaps }}Not enough to go on yet{{ else }}Nothing stands out{{ end }}</h2><p class="ad-lead">{{ if .Decided }}You have answered everything your records support. What you decided is below.{{ else if .Gaps }}Your records don't support a fair recommendation yet, so none is made. Here is what would help.{{ else }}Your records are complete enough to judge, and nothing in them needs you.{{ end }}</p></section>
+  {{ else }}
+  {{ range .Groups }}
+  <section aria-labelledby="g-{{ .Key }}" style="margin-top:24px">
+    <h2 id="g-{{ .Key }}">{{ .Title }}</h2>
+    <ul class="ad-list">{{ range .Items }}{{ template "advice_item" . }}{{ end }}</ul>
+    {{ if .More }}
+    <details class="ad-more"><summary>Show {{ len .More }} more</summary>
+      <ul class="ad-list">{{ range .More }}{{ template "advice_item" . }}{{ end }}</ul>
+    </details>
+    {{ end }}
+  </section>
+  {{ end }}
+  {{ end }}
+  {{ if not .Unavailable }}
+  {{ if .Gaps }}
+  <section class="card" aria-labelledby="g-gaps" style="margin-top:24px">
+    <h2 id="g-gaps">Get more from this page</h2>
+    {{ range .Gaps }}<div class="ad-gap"><h3>{{ .Title }}{{ with .Progress }} <span class="ad-when">{{ . }}</span>{{ end }}</h3><p>{{ .Unlocks }}</p><a class="ad-go" href="{{ .URL }}">{{ .Link }}</a></div>{{ end }}
+  </section>
+  {{ end }}
+  {{ with .Forecast }}
+  <section class="card" aria-labelledby="g-forecast" style="margin-top:16px">
+    <h2 id="g-forecast">How good are these forecasts?</h2>
+    <p class="ad-lead">{{ . }}</p>
+  </section>
+  {{ end }}
+  {{ end }}
+  {{ if .Decided }}
+  <section class="card" id="decided" style="margin-top:24px">
+    <h2>What you decided</h2>
+    <p class="ad-lead">Figures are what your records show since. Other things change too, so they don't prove that your decision caused it.</p>
+    {{ range .Decided }}<p><strong>{{ .Title }}</strong><br>{{ .Answer }}.{{ with .Outcome }} {{ . }}{{ end }}</p>{{ end }}
+  </section>
+  {{ end }}
+{{ end }}
+</main>
+</body>
+</html>
+{{ end }}

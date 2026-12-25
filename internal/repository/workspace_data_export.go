@@ -378,6 +378,8 @@ var exportQueries = []exportQuery{
 		"FROM accounting_period_lock_events WHERE workspace_id = $1", "accounting_period_lock_events.id", ownerOnly, nil},
 	{"audit_history", []string{"id", "recorded_at", "actor_label", "subject", "subject_id", "action", "fields"},
 		"FROM audit_events WHERE workspace_id = $1", "audit_events.id", ownerOnly, nil},
+	{"advice_decisions", []string{"id", "kind", "ref", "period", "title", "status", "decided_on", "ask_again_on", "worth_cents", "urgency", "measure", "baseline_cents", "decided_at"},
+		"FROM advice_decisions WHERE workspace_id = $1", "id", ownerOnly, nil},
 	{"owner_decisions", []string{"id", "kind", "summary", "status", "expires_at"},
 		"FROM owner_decisions WHERE workspace_id = $1", "owner_decisions.id", ownerOnly, nil},
 	{"owner_decision_history", []string{"decision_id", "from_status", "to_status", "reason", "decided_at"},

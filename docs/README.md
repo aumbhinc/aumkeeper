@@ -68,6 +68,7 @@ First audit: `audits/1046-documentation-audit.md`. "Last changed" is the date of
 |---|---|---|---|---|
 | [action-coverage.json](action-coverage.json) | action-coverage.md | current | 2026-12-17 | Generated manifest, enforced by test. Edit with the test's regenerate flags, not by hand |
 | [aum-intelligence-design.md](aum-intelligence-design.md) | assistant.md | incomplete | 2026-12-14 | Proposed design; its own status line says it is not implemented |
+| [owner-advice.md](owner-advice.md) | | current | 2026-12-23 | What /advice and /brief say, from which records, their thresholds and limits |
 | [business-advice-research.md](business-advice-research.md) | assistant.md | current | 2026-12-14 | Evidence labels for business recommendations |
 | [project-workspaces-audit.md](project-workspaces-audit.md) | assistant.md | historical | 2026-12-17 | Read-only audit against an older main (`bec8906`); memory section updated 18 Dec 2026 against main |
 | [customer-first-value.md](customer-first-value.md) | private-beta.md | current | 2026-12-14 | Onboarding and weekly follow-up playbook |
