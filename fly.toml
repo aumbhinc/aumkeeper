@@ -14,6 +14,11 @@ kill_timeout = "30s"
 
 [env]
   BASE_URL = "https://aumkeeper.com"
+  # Shop addresses (#893): <slug>.aumkeeper.com serves that shop. Needs the
+  # *.aumkeeper.com DNS record and the Fly wildcard certificate first
+  # (docs/commerce-release-scope.md). www, api, admin and the other reserved
+  # names stay with the app.
+  STOREFRONT_BASE_DOMAIN = "aumkeeper.com"
 
 [http_service]
   internal_port = 8080
