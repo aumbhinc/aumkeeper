@@ -65,7 +65,7 @@ internal/domain/pricing_check.go	return fmt.Errorf("%w: unit cost must be from $
 internal/money/money.go	b.WriteByte('$')
 internal/repository/bulk_edit.go	sql += fmt.Sprintf(" AND (%s ILIKE $%d OR %s ILIKE $%d)", k.name, len(args), f.value(), len(args))
 internal/repository/pricing_check.go	return fmt.Errorf("%w: test price must be above $0 and at most $1,000,000", domain.ErrInvalidPricingScenario)
-internal/repository/product_repo.go	COALESCE(f.name,''), p.variant, p.manufacturer, p.part_number, p.attributes, w.currency, ` + neverCounted("$1")
+internal/repository/product_repo.go	COALESCE(f.name,''), p.variant, p.manufacturer, p.part_number, p.attributes, w.currency, COALESCE(p.tax_category_id, 0), ` + neverCounted("$1")
 internal/repository/product_search.go	var onReorderList = `(p.status = 'active' AND (p.stock_quantity <= 0 OR (p.reorder_level > 0 AND p.stock_quantity <= p.reorder_level)) AND NOT ` + neverCounted("$1") + `)`
 internal/repository/product_search.go	where = append(where, "p.status = 'active'", neverCounted("$1"))
 internal/repository/prospect_workspace.go	return fmt.Sprintf("historical $%d.%02d, unconfirmed", c/100, c%100)
