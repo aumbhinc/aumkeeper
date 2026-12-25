@@ -72,11 +72,12 @@ var listPages = map[string]render.ListImportView{
 	services.ListSuppliers: {
 		Nav: "products", Title: "Add several suppliers", Intro: "A name is enough. Nobody is contacted.",
 		Label:       "One supplier on each line",
-		Help:        "A contact, phone number, email or payment terms can follow the name, with commas between them.",
-		Columns:     "Supplier, Contact, Phone, Email, Payment terms, Lead time days, Notes",
+		Help:        "A contact, phone number, email, website or payment terms can follow the name, with commas between them.",
+		Columns:     "Supplier, Contact, Phone, Email, Payment terms, Lead time days, Notes, Kind, Address, Website, Account number",
 		Placeholder: "Garland Beverage, 555-123-4567, Net 30\nFresh Bakery, orders@example.com",
 		One:         "supplier", Many: "suppliers",
-		Example: [][]string{{"Supplier", "Contact", "Phone", "Email", "Payment terms", "Lead time days", "Notes"}, {"", "Ana Diaz", "555-123-4567", "orders@example.com", "Net 30", "7", ""}},
+		Example: [][]string{{"Supplier", "Contact", "Phone", "Email", "Payment terms", "Lead time days", "Notes", "Kind", "Address", "Website", "Account number"},
+			{"", "Ana Diaz", "555-123-4567", "orders@example.com", "Net 30", "7", "", "Stock", "12 Market St", "www.example.com", "A-1001"}},
 	},
 	services.ListExpenses: {
 		Nav: "ledger", Title: "Add several expenses", Intro: "What you paid goes into your ledger as expenses. Sales and income can't be added here.",

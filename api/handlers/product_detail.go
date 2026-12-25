@@ -236,14 +236,21 @@ func (h *ProductsHandler) detail(w http.ResponseWriter, r *http.Request, id, sta
 		v.LocationError = err != nil
 	}
 	data.ProductsCanSeeCost = v.CanPrice
+	if v.CanPrice {
+		chosen := p.TaxCategoryID
+		if form != nil && form.TaxCategory != "" {
+			chosen, _ = strconv.Atoi(form.TaxCategory)
+		}
+		v.Taxes, _ = taxChoices(r, h.TaxCategories, chosen)
+	}
 	for _, s := range domain.ProductStatuses {
 		v.Statuses = append(v.Statuses, render.Choice{Key: s.Key, Label: s.Label, Selected: s.Key == v.Form.Status})
 	}
 	v.Price, v.Cost = p.Price, p.Cost
-	v.Margin, v.HasMargin = margin(keptPrice(r, p.Price), p.Cost)
+	v.Margin, v.HasMargin = margin(keptPrice(r, p.Price, p.Tax), p.Cost)
 	if p.WholesalePrice != nil {
 		v.WholesalePrice, v.HasWholesale = *p.WholesalePrice, true
-		v.WMargin, v.HasWMg = margin(keptPrice(r, *p.WholesalePrice), p.Cost)
+		v.WMargin, v.HasWMg = margin(keptPrice(r, *p.WholesalePrice, p.Tax), p.Cost)
 	}
 	v.Tiers, v.TiersText = tierRows(p.Tiers), services.FormatTiers(p.Tiers)
 	for _, pk := range p.Packs {
@@ -253,7 +260,7 @@ func (h *ProductsHandler) detail(w http.ResponseWriter, r *http.Request, id, sta
 			SKU: pk.SKU, Barcodes: strings.Join(pk.Barcodes, "\n"), Active: pk.Active,
 			TiersText: services.FormatTiers(pk.Tiers), Tiers: tierRows(pk.Tiers), InStock: p.StockQuantity / pk.Units,
 		}
-		row.Margin, row.HasMargin = margin(keptPrice(r, pk.Price), p.Cost*float64(pk.Units))
+		row.Margin, row.HasMargin = margin(keptPrice(r, pk.Price, p.Tax), p.Cost*float64(pk.Units))
 		v.Packs = append(v.Packs, row)
 	}
 	v.Stock, v.Reorder = p.StockQuantity, p.ReorderLevel
@@ -467,7 +474,7 @@ func (h *ProductsHandler) saveDetails(w http.ResponseWriter, r *http.Request, id
 		Barcodes: r.PostFormValue("barcodes"), Description: r.PostFormValue("description"),
 		Category: r.PostFormValue("category"), Unit: r.PostFormValue("unit"), Status: r.PostFormValue("status"),
 		Price: r.PostFormValue("price"), WholesalePrice: r.PostFormValue("wholesalePrice"), Cost: r.PostFormValue("cost"),
-		ReorderLevel: r.PostFormValue("reorderLevel"),
+		ReorderLevel: r.PostFormValue("reorderLevel"), TaxCategory: r.PostFormValue("taxCategory"),
 	}
 	readMaster(r, &f)
 	version, err := time.Parse(time.RFC3339Nano, r.PostFormValue("version"))
@@ -500,15 +507,29 @@ func (h *ProductsHandler) saveDetails(w http.ResponseWriter, r *http.Request, id
 		h.detail(w, r, id, http.StatusUnprocessableEntity, &f, "details", "Enter prices as amounts such as 12.50, and the reorder level as a whole number.")
 		return
 	}
-	if canPrice(r) && belowCost(keptPrice(r, e.Price), e.Cost) && r.PostFormValue("confirmBelowCost") != "1" {
+	tax, known := taxFromForm(r, h.TaxCategories)
+	if !known {
+		h.detail(w, r, id, http.StatusUnprocessableEntity, &f, "details", "That tax category is no longer offered. Choose another.")
+		return
+	}
+	if e.Tax = tax; !canPrice(r) {
+		e.Tax = nil // like the price, not a member's to change
+	}
+	if canPrice(r) && e.Cost > 0 && r.PostFormValue("confirmBelowCost") != "1" {
 		// Only a change to the price or cost needs confirming; saving
 		// other details of a product already priced below cost does not.
+		// Its tax counts as the price: it may be inside it.
 		cur, err := h.ProductService.GetProduct(r.Context(), workspaceID(r), id)
 		if err != nil {
 			h.productError(w, r, id, &f, "details", err)
 			return
 		}
-		if domain.Cents(cur.Price) != domain.Cents(e.Price) || domain.Cents(cur.Cost) != domain.Cents(e.Cost) {
+		taxes := cur.Tax
+		if e.Tax != nil {
+			taxes = lineTax(e.Tax)
+		}
+		if belowCost(keptPrice(r, e.Price, taxes), e.Cost) &&
+			(domain.Cents(cur.Price) != domain.Cents(e.Price) || domain.Cents(cur.Cost) != domain.Cents(e.Cost) || (e.Tax != nil && e.Tax.ID != cur.TaxCategoryID)) {
 			h.detail(w, r, id, http.StatusUnprocessableEntity, &f, "details", belowCostMsg)
 			return
 		}

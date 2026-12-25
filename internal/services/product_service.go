@@ -203,6 +203,9 @@ func (s *ProductService) CreateProductAs(ctx context.Context, p domain.Product, 
 		return domain.Product{}, fmt.Errorf("%w: %w", ErrInvalidInput, errs)
 	}
 	created, err := s.repo.Create(ctx, p, by)
+	if errors.Is(err, repository.ErrTaxCategory) {
+		return domain.Product{}, fmt.Errorf("%w: %w", ErrInvalidInput, ProductErrors{"tax": taxCategoryGone})
+	}
 	if err != nil {
 		err = codeError(err, p.SKU)
 		var taken *CodeTakenError
@@ -378,6 +381,9 @@ func productChanges(old, p domain.Product) []string {
 	if domain.Cents(old.Cost) != domain.Cents(p.Cost) {
 		out = append(out, fmt.Sprintf("Cost %s → %s", cur.Format(old.Cost), cur.Format(p.Cost)))
 	}
+	if old.TaxCategoryID != p.TaxCategoryID {
+		out = append(out, fmt.Sprintf("Tax %s → %s", taxWords(old.Tax), taxWords(p.Tax)))
+	}
 	if old.ReorderLevel != p.ReorderLevel {
 		out = append(out, fmt.Sprintf("Reorder level %d → %d", old.ReorderLevel, p.ReorderLevel))
 	}
@@ -390,12 +396,21 @@ func productChanges(old, p domain.Product) []string {
 	return out
 }
 
+func taxWords(t *domain.LineTax) string {
+	if t == nil {
+		return "standard rate"
+	}
+	return fmt.Sprintf("“%s” (%s)", t.Category, t.Treatment())
+}
+
 func orNone(s string) string {
 	if s == "" {
 		return "none"
 	}
 	return s
 }
+
+const taxCategoryGone = "That tax category is no longer offered. Choose another."
 
 // ProductEdit is the editable part of a product.
 type ProductEdit struct {
@@ -404,7 +419,10 @@ type ProductEdit struct {
 	Barcodes                                              []string
 	Price, Cost                                           float64
 	WholesalePrice                                        *float64
-	ReorderLevel                                          int
+	// Tax is the tax category chosen, with ID 0 for the business's standard
+	// rate; nil leaves the product as it is (#1536).
+	Tax          *domain.TaxCategory
+	ReorderLevel int
 }
 
 // PrepareEdit applies e to old: the normalized, validated product and the
@@ -418,6 +436,13 @@ func PrepareEdit(old domain.Product, e ProductEdit) (domain.Product, []string, e
 	}
 	p.SKU, p.Name, p.Brand, p.Description, p.Category, p.Unit = e.SKU, e.Name, e.Brand, e.Description, e.Category, e.Unit
 	p.Status, p.Barcodes, p.Price, p.Cost, p.WholesalePrice, p.ReorderLevel = e.Status, e.Barcodes, e.Price, e.Cost, e.WholesalePrice, e.ReorderLevel
+	if e.Tax != nil && e.Tax.ID != old.TaxCategoryID {
+		p.TaxCategoryID, p.Tax = e.Tax.ID, nil
+		if e.Tax.ID != 0 {
+			tax := e.Tax.Tax()
+			p.Tax = &tax
+		}
+	}
 	normalizeProduct(&p)
 	if p.SKU == "" {
 		p.SKU = old.SKU
@@ -444,7 +469,7 @@ func (s *ProductService) UpdateProduct(ctx context.Context, workspaceID, id int,
 	if !canPrice {
 		cur := currency.For(old.Currency)
 		changed := domain.Cents(p.Price) != domain.Cents(old.Price) || domain.Cents(p.Cost) != domain.Cents(old.Cost) ||
-			optMoney(cur, p.WholesalePrice) != optMoney(cur, old.WholesalePrice) || p.Status != old.Status
+			optMoney(cur, p.WholesalePrice) != optMoney(cur, old.WholesalePrice) || p.Status != old.Status || p.TaxCategoryID != old.TaxCategoryID
 		if changed {
 			return domain.Product{}, ErrPricesLocked
 		}
@@ -458,6 +483,8 @@ func (s *ProductService) UpdateProduct(ctx context.Context, workspaceID, id int,
 		return domain.Product{}, ErrEditConflict
 	case errors.Is(err, repository.ErrNotFound):
 		return domain.Product{}, ErrProductNotFound
+	case errors.Is(err, repository.ErrTaxCategory):
+		return domain.Product{}, ProductErrors{"tax": taxCategoryGone}
 	case err != nil:
 		return domain.Product{}, codeError(err, p.SKU)
 	}

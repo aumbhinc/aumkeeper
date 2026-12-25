@@ -131,6 +131,15 @@ var exportExtras = map[string][]extraColumn{
 	"invoices": {{"seller_tax_number", ""}},
 }
 
+// categoryColumns are more last columns for a business that has made a tax
+// category (#1536): the category of each product, and how each line and
+// return was taxed.
+var categoryColumns = map[string][]string{
+	"products":            {"(SELECT c.name FROM tax_categories c WHERE c.workspace_id = products.workspace_id AND c.id = tax_category_id) AS tax_category"},
+	"order_items":         {"i.tax_category", "i.tax_kind", "i.tax_rate", "i.net_cents", "i.tax_cents"},
+	"sale_reversal_items": {"i.net_cents", "i.tax_cents"},
+}
+
 // withExtra returns q with its extra column.
 func (q exportQuery) withExtra(column string) exportQuery {
 	q.columns = append(q.columns[:len(q.columns):len(q.columns)], column)
@@ -150,6 +159,9 @@ func ExportFiles() []ExportFile {
 	for i, q := range exportQueries {
 		for _, extra := range exportExtras[q.name] {
 			q = q.withExtra(extra.column)
+		}
+		for _, column := range categoryColumns[q.name] {
+			q = q.withExtra(column)
 		}
 		_, header, _ := q.statement(export.Access{Payroll: true, Owner: true})
 		out[i] = ExportFile{Name: q.name, Table: strings.Fields(q.from)[1], Columns: header}
@@ -184,6 +196,9 @@ var exportQueries = []exportQuery{
 		"FROM product_imports WHERE workspace_id = $1", "id", anyone, nil},
 	{"product_import_rows", []string{"import_id", "line", "name", "sku", "outcome", "reason", "product_id", "change"},
 		"FROM product_import_rows WHERE workspace_id = $1", "import_id, position", anyone, nil},
+	// Left out while the business has none: see ExportWorkspace.
+	{"tax_categories", []string{"id", "name", "kind", "rate", "active", "created_at", "updated_at"},
+		"FROM tax_categories WHERE workspace_id = $1", "id", anyone, nil},
 	{"orders", []string{"id", "number", "customer_id", "order_date", "status", "subtotal", "discount", "tax_rate", "tax", "total", "notes", "channel", "service", "created_at"},
 		"FROM orders WHERE workspace_id = $1", "id", anyone, nil},
 	{"order_items", []string{"i.id", "i.order_id", "i.product_id", "i.sku", "i.name", "i.quantity", "i.unit_price", "i.discount", "i.line_total", "i.price_note", "i.unit_cost_snapshot", "i.pack_units", "i.pack_id"},
@@ -209,8 +224,11 @@ var exportQueries = []exportQuery{
 		"FROM service_inquiries WHERE workspace_id = $1", "id", anyone, nil},
 	{"income_and_expenses", []string{"id", "entry_date", "kind", "category", "description", "amount", "created_at"},
 		"FROM ledger_entries WHERE workspace_id = $1", "id", anyone, nil},
-	{"suppliers", []string{"id", "name", "contact_name", "email", "phone", "terms", "lead_time_days", "notes", "archived_at", "created_at"},
+	{"suppliers", []string{"id", "name", "kind", "contact_name", "email", "phone", "address", "website", "account_number", "terms", "lead_time_days", "notes", "archived_at", "created_at"},
 		"FROM suppliers WHERE workspace_id = $1", "id", anyone, nil},
+	// The form key stays out.
+	{"supplier_contacts", []string{"id", "supplier_id", "name", "role", "phone", "email", "notes", "created_at"},
+		"FROM supplier_contacts WHERE workspace_id = $1", "supplier_contacts.id", anyone, nil},
 	{"purchase_orders", []string{"id", "number", "supplier_id", "status", "expected_on", "note", "approved_at", "sent_at", "cancelled_at", "created_at", "updated_at"},
 		"FROM purchase_orders WHERE workspace_id = $1", "id", anyone, nil},
 	{"purchase_order_items", []string{"id", "po_id", "product_id", "ordered_units", "unit_cost_cents", "received_units", "cancelled_units"},

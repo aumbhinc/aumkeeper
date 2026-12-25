@@ -279,6 +279,103 @@ type CatalogFilter struct {
 	AfterID  int
 	Search   string
 	Category string
+	// Page and ReadyOnly are for PublicCatalogPage (#1729): the page to
+	// list, from 1, and whether to leave out what can't be ordered now.
+	Page      int
+	ReadyOnly bool
+}
+
+// CatalogPageSize is how many products one page of a store lists (#1729).
+// It divides by 2, 3, 4 and 6, so the last row of a full page is whole at
+// every width.
+const CatalogPageSize = 36
+
+// orderableNow is the one rule, as SQL on a product p, for "a customer can
+// put this in a cart now": it is sold online in some way and the store has
+// said it has some. The storefront lists these first and counts them. The
+// cart and checkout make the same test on stock_quantity themselves.
+const orderableNow = `((p.online_pickup OR p.online_delivery OR p.online_shipping) AND p.stock_quantity>0)`
+
+// publishedIn is the products customers may see in the enabled store with
+// slug $1 and workspace $2, as SQL after "FROM".
+const publishedIn = `products p JOIN storefronts s ON s.workspace_id=p.workspace_id
+	WHERE s.slug=$1 AND s.workspace_id=$2 AND s.enabled AND p.online_published AND p.status='active'
+	AND p.online_price IS NOT NULL`
+
+// CategoryCount is how many published products a category has, how many of
+// them can be ordered now, and how many are offered online in any way (to
+// order or to ask about), in stock or not.
+type CategoryCount struct{ All, Ready, Offered int }
+
+// PublicCategoryCounts counts a store's published products by category
+// ("" is the products without one) and in all, for the category tiles and
+// the "Ready to order" choice (#1729). Stock counts stay private: only how
+// many products have any.
+func PublicCategoryCounts(ctx context.Context, db CommerceDB, store Storefront) (by map[string]CategoryCount, all CategoryCount, err error) {
+	rows, err := db.Query(ctx, `SELECT p.category, count(*), count(*) FILTER (WHERE `+orderableNow+`),
+		count(*) FILTER (WHERE p.online_pickup OR p.online_delivery OR p.online_shipping OR p.online_inquiry)
+		FROM `+publishedIn+` GROUP BY p.category`, store.Slug, store.WorkspaceID)
+	if err != nil {
+		return nil, all, err
+	}
+	defer rows.Close()
+	by = map[string]CategoryCount{}
+	for rows.Next() {
+		var name string
+		var c CategoryCount
+		if err := rows.Scan(&name, &c.All, &c.Ready, &c.Offered); err != nil {
+			return nil, CategoryCount{}, err
+		}
+		by[name] = c
+		all.All += c.All
+		all.Ready += c.Ready
+		all.Offered += c.Offered
+	}
+	// Part of the counts would read as all of them: none, with the error.
+	if err := rows.Err(); err != nil {
+		return nil, CategoryCount{}, err
+	}
+	return by, all, nil
+}
+
+// PublicCatalogPage is one page of a store's published products with the
+// same search and category filter as PublicCatalogFiltered, in the order a
+// shopper needs (#1729): what can be ordered now first, then what the store
+// takes questions about, then the rest; with a photo before without; then
+// by name. total is how many products match on every page together. A page
+// past the last is empty, with total 0.
+func PublicCatalogPage(ctx context.Context, db CommerceDB, store Storefront, f CatalogFilter) (products []PublicProduct, total int, err error) {
+	page := max(f.Page, 1)
+	rows, err := db.Query(ctx, `
+		SELECT p.id,p.name,p.description,p.category,(p.online_price*100)::bigint,
+		p.online_pickup,p.online_delivery,p.online_shipping,p.online_inquiry,
+		COALESCE(EXTRACT(EPOCH FROM i.updated_at)::bigint,0),p.variant,p.stock_quantity>0,`+neverCounted("$3")+`,
+		count(*) OVER ()
+		FROM products p JOIN storefronts s ON s.workspace_id=p.workspace_id
+		LEFT JOIN product_images i ON i.product_id=p.id AND i.workspace_id=p.workspace_id
+		WHERE s.slug=$1 AND s.workspace_id=$3 AND s.enabled AND p.online_published AND p.status='active'
+		AND p.online_price IS NOT NULL
+		AND NOT EXISTS (SELECT 1 FROM unnest($4::text[]) AS w(pattern)
+			WHERE NOT (p.name ILIKE w.pattern OR p.description ILIKE w.pattern OR p.category ILIKE w.pattern))
+		AND ($5::text = '' OR p.category = $5::text)
+		AND (NOT $6::boolean OR `+orderableNow+`)
+		ORDER BY CASE WHEN `+orderableNow+` THEN 0 WHEN p.online_inquiry THEN 1 ELSE 2 END,
+			i.product_id IS NULL, lower(p.name), p.id
+		LIMIT $7 OFFSET $2
+	`, store.Slug, (page-1)*CatalogPageSize, store.WorkspaceID, searchPatterns(f.Search), strings.TrimSpace(f.Category), f.ReadyOnly, CatalogPageSize)
+	if err != nil {
+		return nil, 0, err
+	}
+	defer rows.Close()
+	products = make([]PublicProduct, 0, CatalogPageSize)
+	for rows.Next() {
+		var p PublicProduct
+		if err := rows.Scan(&p.ID, &p.Name, &p.Description, &p.Category, &p.PriceCents, &p.Pickup, &p.Delivery, &p.Shipping, &p.Inquiry, &p.PhotoVersion, &p.Variant, &p.InStock, &p.NotCounted, &total); err != nil {
+			return nil, 0, err
+		}
+		products = append(products, p)
+	}
+	return products, total, rows.Err()
 }
 
 // likeEscaper makes typed text literal inside an ILIKE pattern.

@@ -204,15 +204,16 @@ func (r *invoiceRepository) List(ctx context.Context, workspaceID, limit int, in
 	}
 
 	items, err := r.repos.DB.Query(ctx, `
-		SELECT order_id, product_id, sku, name, quantity, unit_price::float8, discount::float8, line_total::float8
-		FROM order_items WHERE order_id = ANY($1) ORDER BY id`, orderIDs)
+		SELECT order_id, product_id, sku, name, quantity, unit_price::float8, discount::float8, line_total::float8, `+soldColumns+`
+		FROM order_items oi WHERE order_id = ANY($1) ORDER BY id`, orderIDs)
 	if err != nil {
 		return nil, fmt.Errorf("list items: %w", err)
 	}
 	for items.Next() {
 		var orderID int
 		var it domain.OrderItem
-		if err := items.Scan(&orderID, &it.ProductID, &it.SKU, &it.Name, &it.Quantity, &it.UnitPrice, &it.Discount, &it.LineTotal); err != nil {
+		if err := items.Scan(append([]any{&orderID, &it.ProductID, &it.SKU, &it.Name, &it.Quantity, &it.UnitPrice, &it.Discount, &it.LineTotal},
+			soldDest(&it.Sold)...)...); err != nil {
 			items.Close()
 			return nil, fmt.Errorf("scan item: %w", err)
 		}

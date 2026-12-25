@@ -1,0 +1,138 @@
+{{ define "payables" }}
+<!DOCTYPE html>
+<html lang="en" class="dark-ready">
+<head>
+<meta charset="UTF-8">
+<title>{{ .Title }} · AumKeeper</title>
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+{{ template "app_meta" . }}
+<style>
+*{box-sizing:border-box;margin:0;padding:0}
+body{font-family:var(--font);background:var(--bg-2);color:var(--text)}
+a{color:var(--action)}
+.py-wrap{max-width:860px;margin:0 auto;padding:16px 16px 96px;display:flex;flex-direction:column;gap:14px}
+.py-wrap h1{font-size:1.5rem;font-weight:600;overflow-wrap:anywhere}
+.py-wrap h2{font-size:1.0625rem;font-weight:600;overflow-wrap:anywhere}
+.py-lead,.py-sub{color:var(--text-muted);font-size:.9375rem;line-height:1.45}
+.py-card{background:var(--bg);border:1px solid var(--line);border-radius:12px;padding:14px;display:flex;flex-direction:column;gap:12px}
+.py-banner{padding:12px 14px;border-radius:10px;font-size:.9375rem;line-height:1.45}
+.py-banner.ok{background:var(--done-soft);color:var(--done)}
+.py-banner.problem{background:var(--problem-soft);color:var(--problem)}
+.py-btn{display:inline-flex;align-items:center;justify-content:center;min-height:44px;padding:0 16px;border-radius:10px;
+  border:1px solid var(--field-border);background:var(--bg);color:var(--text);font:inherit;font-size:.9375rem;font-weight:600;cursor:pointer;text-decoration:none}
+.py-btn.primary{background:var(--action);border-color:var(--action);color:var(--on-action)}
+.py-actions{display:flex;flex-wrap:wrap;gap:8px;align-items:center}
+.py-dates{align-items:flex-end}
+.py-field{display:flex;flex-direction:column;gap:6px;font-weight:600;font-size:.9375rem}
+.py-field input,.py-field select{font:inherit;font-size:16px;min-height:44px;padding:8px 12px;
+  border:1px solid var(--field-border);border-radius:10px;background:var(--bg);color:var(--text);width:100%;font-weight:400}
+.py-grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(180px,1fr));gap:10px;align-items:end}
+.py-head{display:flex;justify-content:space-between;gap:12px;align-items:baseline}
+.py-num{font-variant-numeric:tabular-nums;text-align:right;white-space:nowrap}
+.py-total{font-size:1.5rem;font-weight:700;font-variant-numeric:tabular-nums}
+.py-ages{display:grid;grid-template-columns:repeat(auto-fit,minmax(120px,1fr));gap:8px}
+.py-ages div{display:flex;flex-direction:column;font-size:.9375rem;font-variant-numeric:tabular-nums}
+.py-ages dt{color:var(--text-muted);font-size:.8125rem}
+.py-ages dd{font-weight:600}
+.py-bills{list-style:none;display:flex;flex-direction:column}
+.py-bills>li{display:flex;flex-direction:column;gap:8px;padding:12px 0;border-top:1px solid var(--line)}
+.py-bill{display:flex;gap:12px;justify-content:space-between;align-items:center;min-height:44px}
+.py-check{display:flex;gap:12px;align-items:center;flex:1;min-width:0;min-height:44px;cursor:pointer}
+.py-check input{width:22px;height:22px;flex:none}
+.py-name{flex:1;min-width:0;overflow-wrap:anywhere}
+.py-name small,.py-num small{display:block;color:var(--text-muted);font-size:.8125rem}
+.py-old{color:var(--soon);font-weight:600}
+.py-credit summary{cursor:pointer;min-height:44px;display:flex;align-items:center;color:var(--action);font-weight:600;font-size:.9375rem}
+.py-credit form{display:flex;flex-direction:column;gap:10px;padding-bottom:8px}
+.py-pay{border-top:1px solid var(--line);padding-top:12px}
+@media print{.py-pay,.py-credit,.py-noprint{display:none}body{background:none}.py-card{break-inside:avoid}}
+</style>
+</head>
+<body>
+{{ $reader := .Account.Accountant }}
+{{ template "app_nav" (dict "Active" (or (and $reader "purchasing") "products") "Account" $.Account) }}
+{{ if not $reader }}{{ template "products_tabs" "purchasing" }}{{ end }}
+{{ $v := .Payables }}
+{{ $record := and (not $reader) (not $v.Past) }}
+<main class="py-wrap">
+  <div>
+    <h1>What you owe</h1>
+    <p class="py-lead">Every supplier bill with something still owed, and how old it is from the bill's date.</p>
+  </div>
+  {{ with $v.Notice }}<div class="py-banner ok" role="status">{{ . }}</div>{{ end }}
+  {{ with $v.Error }}<div class="py-banner problem" role="alert">{{ . }}</div>{{ end }}
+
+  <form method="get" action="/purchasing/payables" class="py-actions py-dates py-noprint">
+    <label class="py-field">As of<input type="date" name="asOf" value="{{ $v.AsOf }}" max="{{ $v.Today }}"></label>
+    <button class="py-btn" type="submit">Show</button>
+    <a class="py-btn" href="/purchasing/payables.csv?asOf={{ $v.AsOf }}">Download CSV</a>
+  </form>
+
+  <section class="py-card" aria-labelledby="py-total">
+    <div class="py-head"><h2 id="py-total">Owed as of {{ $v.AsOfLabel }}</h2><span class="py-total">{{ $v.Total }}</span></div>
+    <dl class="py-ages">{{ range $v.Buckets }}<div><dt>{{ .Label }}</dt><dd>{{ .Amount }}</dd></div>{{ end }}</dl>
+    {{ if $v.Differs }}
+    <p class="py-banner problem">Accounts payable in your books is {{ $v.Books }} on the same date, {{ $v.Difference }} {{ if $v.BooksMore }}more{{ else }}less{{ end }} than these bills add up to. Something changed accounts payable without a bill, for example an opening balance or an entry made straight into that account. Ask your accountant to look at account 2100.</p>
+    {{ else }}
+    <p class="py-sub">This agrees with accounts payable in your books on the same date: {{ $v.Books }}.</p>
+    {{ end }}
+    {{ if and $v.Past (not $reader) }}<p class="py-sub">You are looking at an earlier date. <a href="/purchasing/payables">Go to today</a> to record a payment or a credit.</p>{{ end }}
+  </section>
+
+  {{ range $s := $v.Suppliers }}
+  <section class="py-card" aria-label="{{ $s.Name }}">
+    <div class="py-head"><h2>{{ $s.Name }}{{ if $s.Archived }} (archived){{ end }}</h2><strong class="py-num">{{ $s.Total }}</strong></div>
+    <dl class="py-ages">{{ range $s.Buckets }}{{ if .Any }}<div><dt>{{ .Label }}</dt><dd>{{ .Amount }}</dd></div>{{ end }}{{ end }}</dl>
+    {{ $payable := and $record $s.ID }}
+    <ul class="py-bills">
+      {{ range $b := $s.Bills }}
+      <li>
+        <div class="py-bill">
+          {{ if $payable }}<label class="py-check"><input type="checkbox" name="bill" value="{{ $b.ID }}" form="pay-{{ $s.ID }}"{{ if $b.Ticked }} checked{{ end }}>{{ end }}
+          <span class="py-name">{{ $b.Label }}<small>{{ $b.Date }} · <span{{ if $b.Old }} class="py-old"{{ end }}>{{ $b.Age }}</span></small></span>
+          {{ if $payable }}</label>{{ end }}
+          <span class="py-num"><strong>{{ $b.Owed }}</strong><small>of {{ $b.Billed }}</small>{{ with $b.Settled }}<small>{{ . }} settled</small>{{ end }}</span>
+        </div>
+        {{ if $b.POID }}<p class="py-sub"><a href="/purchasing/orders/{{ $b.POID }}">Order {{ $b.Order }}</a></p>{{ end }}
+        {{ if $payable }}
+        <label class="py-field">Pay on this bill<input name="amount-{{ $b.ID }}" inputmode="decimal" autocomplete="off" value="{{ $b.Amount }}" form="pay-{{ $s.ID }}"></label>
+        <details class="py-credit"{{ if $b.Credit.Open }} open{{ end }}>
+          <summary>Record a credit</summary>
+          <form method="post" action="/purchasing/payables/credit">
+            <input type="hidden" name="token" value="{{ $b.Credit.Token }}">
+            <input type="hidden" name="bill" value="{{ $b.ID }}">
+            <div class="py-grid">
+              <label class="py-field">Credit total<input name="amount" inputmode="decimal" autocomplete="off" value="{{ $b.Credit.Amount }}" required></label>
+              {{ if $b.TaxHeld }}<label class="py-field">{{ $.Account.Tax.Label }} in that credit<input name="tax" inputmode="decimal" autocomplete="off" value="{{ $b.Credit.Tax }}" aria-describedby="tax-{{ $b.ID }}" required></label>{{ end }}
+              <label class="py-field">Reason<select name="reason" required><option value="">Choose a reason</option>{{ range $v.CreditReasons }}<option value="{{ .Code }}"{{ if eq .Code $b.Credit.Reason }} selected{{ end }}>{{ .Label }}</option>{{ end }}</select></label>
+              <label class="py-field">Credit note number<input name="number" maxlength="80" value="{{ $b.Credit.Number }}" required></label>
+              <label class="py-field">Note (optional)<input name="note" maxlength="200" value="{{ $b.Credit.Note }}"></label>
+            </div>
+            {{ with $b.TaxHeld }}<p class="py-sub" id="tax-{{ $b.ID }}">Copy it from the credit note, or enter 0 if it shows none. You claimed {{ . }} back on this bill, and that part of the credit is given back.</p>{{ end }}
+            <p class="py-sub">A credit lowers what you owe on this bill. No money moves. A credit for returned or damaged goods can't be recorded here yet, because it also has to take the goods out of stock.</p>
+            <div class="py-actions"><button class="py-btn" type="submit">Record credit</button></div>
+          </form>
+        </details>
+        {{ end }}
+      </li>
+      {{ end }}
+    </ul>
+    {{ if $payable }}
+    <form method="post" action="/purchasing/payables/pay" id="pay-{{ $s.ID }}" class="py-pay py-grid">
+      <input type="hidden" name="token" value="{{ $s.Token }}">
+      <input type="hidden" name="supplier" value="{{ $s.ID }}">
+      <label class="py-field">Paid from<select name="account" required><option value="">Choose the account</option>{{ range $v.PayAccounts }}<option value="{{ .ID }}"{{ if eq .ID $s.Account }} selected{{ end }}>{{ .Name }}</option>{{ end }}</select></label>
+      <div class="py-actions"><button class="py-btn primary" type="submit">Record payment for ticked bills</button></div>
+    </form>
+    {{ end }}
+    {{ if $s.ID }}<div class="py-actions py-noprint"><a class="py-btn" href="/purchasing/suppliers/{{ $s.ID }}/statement">Statement</a></div>
+    {{ else }}<p class="py-sub">Your books show these as owed, but not to whom, so a payment or credit can't be recorded here.</p>{{ end }}
+  </section>
+  {{ else }}
+  <section class="py-card"><p class="py-sub">Nothing was owed on supplier bills on {{ $v.AsOfLabel }}.{{ if not $reader }} A bill you record on a purchase order is listed here until it is paid.{{ end }}</p></section>
+  {{ end }}
+  <div class="py-actions py-noprint"><a class="py-btn" href="/purchasing">All purchasing</a></div>
+</main>
+</body>
+</html>
+{{ end }}
