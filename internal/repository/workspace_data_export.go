@@ -215,6 +215,9 @@ var exportQueries = []exportQuery{
 		"FROM subscriptions WHERE workspace_id = $1", "created_at", anyone, nil},
 	{"plan_orders", []string{"id", "plan", "locations", "billing_interval", "unit_price_cents", "start_fee_cents", "months_paid", "weeks_paid", "launch_offer", "status", "contact_name", "contact_phone", "notes", "created_by_email", "created_at", "activated_at"},
 		"FROM plan_orders WHERE workspace_id = $1", "plan_orders.id", anyone, nil},
+	// The form key stays out.
+	{"plan_payments", []string{"id", "order_id", "kind", "amount_cents", "method", "reference", "recorded_at"},
+		"FROM plan_payments WHERE workspace_id = $1", "plan_payments.id", anyone, nil},
 
 	// Catalog, stock and purchasing.
 	{"product_families", []string{"id", "name"},

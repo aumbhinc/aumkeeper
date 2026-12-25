@@ -136,6 +136,7 @@ func TestCurrencyLockCoversMoneyTables(t *testing.T) {
 		"ai_spend_events":             "AumKeeper's own US dollar billing or AI cost, not the business's money",
 		"ai_spend_limits":             "AumKeeper's own US dollar billing or AI cost, not the business's money",
 		"plan_orders":                 "AumKeeper's own US dollar billing or AI cost, not the business's money",
+		"plan_payments":               "AumKeeper's own US dollar billing or AI cost, not the business's money",
 		"subscriptions":               "AumKeeper's own US dollar billing or AI cost, not the business's money",
 	}
 	rows, err := pool.Query(ctx, `

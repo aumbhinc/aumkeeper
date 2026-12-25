@@ -913,6 +913,30 @@ type BillingOrder struct {
 	// LaunchOffer: a one-time start fee (Total) for LaunchMonths.
 	LaunchOffer  bool
 	LaunchMonths int
+
+	// Manual payments (#938). Due is empty until the first payment sets
+	// the number of periods (PeriodsDue); Key makes the forms idempotent.
+	PeriodsDue   int
+	DueCents     int
+	PaidCents    int
+	Due          string
+	Paid         string
+	Balance      string
+	BalanceInput string // balance as "34.50", to prefill the amount
+	Key          string
+	RefundKey    string
+	RefundHint   string // what a full refund of an active order does
+	Payments     []BillingPayment
+}
+
+// BillingPayment is one recorded payment or refund of a plan order.
+type BillingPayment struct {
+	When      string
+	Refund    bool
+	Amount    string
+	Method    string
+	Reference string
+	By        string
 }
 
 // BillingOrderForm keeps the order form's values.
@@ -929,6 +953,11 @@ type BillingAdminView struct {
 	Notice string
 	Error  string
 	Orders []BillingOrder
+	// Payments: staff record payments and refunds per order (#938).
+	Payments bool
+	// LedgerDown: recorded payments can't be read, so no order can be
+	// paid, refunded or activated from the page.
+	LedgerDown bool
 }
 
 // PricingNoticeView is AumKeeper staff's pricing notice page (#145): the
