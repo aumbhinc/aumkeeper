@@ -166,6 +166,8 @@ func (h *AumSessionsHandler) page(w http.ResponseWriter, r *http.Request, acct d
 		v.Notice = "Session started. Aum works on it in the background, so you can leave this page and come back."
 	case "again":
 		v.Notice = "That job was already sent, so no second session was started."
+	case "planning":
+		v.Notice = "Aum is still planning that job. Refresh in a moment to see it; if it isn't listed, send it again."
 	}
 
 	var unseen map[int64]bool
@@ -380,6 +382,8 @@ func (h *AumSessionsHandler) ServeStart(w http.ResponseWriter, r *http.Request) 
 		h.page(w, r, acct, http.StatusUnprocessableEntity, job, pe.Message)
 	case errors.Is(err, aum.ErrKeyReused):
 		http.Redirect(w, r, "/aum/sessions?done=again", http.StatusSeeOther)
+	case errors.Is(err, aum.ErrInProgress):
+		http.Redirect(w, r, "/aum/sessions?done=planning", http.StatusSeeOther)
 	case errors.Is(err, aum.ErrBadKey):
 		h.page(w, r, acct, http.StatusBadRequest, job, "The form expired. Send the job again.")
 	case errors.Is(err, aum.ErrDenied):
