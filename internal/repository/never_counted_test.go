@@ -4,6 +4,8 @@ import (
 	"context"
 	"fmt"
 	"os"
+	"regexp"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -11,6 +13,7 @@ import (
 	"aumkeeper/internal/digest"
 	"aumkeeper/internal/domain"
 
+	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
 )
 
@@ -228,6 +231,73 @@ func TestNeverCountedProducts(t *testing.T) {
 		}
 		if one, err := PublicProductByID(ctx, pool, store, p.ID); err != nil || one != p {
 			t.Errorf("%s's own page: %+v %v", p.Name, one, err)
+		}
+	}
+}
+
+// The rule reads the business's posted counts once for a query, however
+// little memory Postgres has to plan with and however many products are
+// asked about, in WHERE and as a selected column alike (#1650).
+func TestNeverCountedReadsCountsOnce(t *testing.T) {
+	url := os.Getenv("TEST_DATABASE_URL")
+	if url == "" {
+		t.Skip("TEST_DATABASE_URL not set")
+	}
+	ctx := context.Background()
+	conn, err := pgx.Connect(ctx, url)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer conn.Close(ctx)
+	const empty = "TRUNCATE products, users, workspaces RESTART IDENTITY CASCADE"
+	defer conn.Exec(ctx, empty)
+	for _, sql := range []string{
+		empty,
+		`INSERT INTO workspaces (id, name) VALUES (9001, 'Large')`,
+		`INSERT INTO products (workspace_id, sku, name, stock_quantity) SELECT 9001, 'P' || g, 'P' || g, 0 FROM generate_series(1, 3000) g`,
+		// 1,500 products set to 0 one by one.
+		`INSERT INTO stock_counts (id, workspace_id, status, created_email, posted_at)
+			SELECT 900000 + id, 9001, 'posted', 'x', NOW() FROM products WHERE id % 2 = 0`,
+		`INSERT INTO stock_count_lines (count_id, product_id, expected, counted, applied_change)
+			SELECT 900000 + id, id, 0, 0, 0 FROM products WHERE id % 2 = 0`,
+		// And all of them again in ten whole counts.
+		`INSERT INTO stock_counts (id, workspace_id, status, created_email, posted_at) SELECT 990000 + g, 9001, 'posted', 'x', NOW() FROM generate_series(1, 10) g`,
+		`INSERT INTO stock_count_lines (count_id, product_id, expected, counted, applied_change)
+			SELECT 990000 + g, id, 0, 0, 0 FROM products, generate_series(1, 10) g WHERE id % 2 = 0`,
+		`ANALYZE products, stock_counts, stock_count_lines, stock_movements`,
+		`SET work_mem = '64kB'`,
+	} {
+		if _, err := conn.Exec(ctx, sql); err != nil {
+			t.Fatalf("%v\n%s", err, sql)
+		}
+	}
+	node := regexp.MustCompile(`(\S.*) \(actual rows=\d+ loops=(\d+)\)`)
+	for what, sql := range map[string]string{
+		"a condition":       `SELECT count(*) FROM products p WHERE p.workspace_id = $1 AND ` + neverCounted("$1"),
+		"a selected column": `SELECT count(*) FILTER (WHERE ` + neverCounted("$1") + `) FROM products p WHERE p.workspace_id = $1`,
+	} {
+		var n int
+		if err := conn.QueryRow(ctx, sql, 9001).Scan(&n); err != nil || n != 1500 {
+			t.Errorf("%s: %d not counted, want 1500 (%v)", what, n, err)
+		}
+		rows, err := conn.Query(ctx, `EXPLAIN (ANALYZE, COSTS OFF, TIMING OFF) `+sql, 9001)
+		if err != nil {
+			t.Fatal(err)
+		}
+		plan, err := pgx.CollectRows(rows, pgx.RowTo[string])
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, line := range plan {
+			// One index probe a product is what the movements cost.
+			m := node.FindStringSubmatch(line)
+			if m == nil || strings.Contains(line, "stock_movements") {
+				continue
+			}
+			if loops, _ := strconv.Atoi(m[2]); loops > 100 {
+				t.Errorf("%s: %s ran %d times\n%s", what, m[1], loops, strings.Join(plan, "\n"))
+				break
+			}
 		}
 	}
 }

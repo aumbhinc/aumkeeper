@@ -133,3 +133,49 @@ func TestNeverCountedProductPages(t *testing.T) {
 		check(path+" after", public(path), []string{"Sold out"}, []string{"Not available online yet"})
 	}
 }
+
+// A 0 typed on Add product is a count; a box left empty is not (#1650).
+func TestAddProductZeroTypedOrLeftEmpty(t *testing.T) {
+	dbURL := os.Getenv("TEST_DATABASE_URL")
+	if dbURL == "" {
+		t.Skip("TEST_DATABASE_URL not set")
+	}
+	ctx := context.Background()
+	pool := isolatedPool(t, ctx, dbURL, "add_product_zero")
+	if err := db.Migrate(ctx, pool); err != nil {
+		t.Fatal(err)
+	}
+	owner := newAccount(t, ctx, pool, "owner@zero.example")
+	if err := repository.NewAccountRepository(repository.New(pool)).CreateSession(ctx, owner.User.ID, scheduleTokenHash(strings.Repeat("o", 43)), time.Now().Add(time.Hour)); err != nil {
+		t.Fatal(err)
+	}
+	shop := shopClient{t: t, app: secureHandler(buildRoutes(render.NewRenderer(loadTemplates(t), false), pool), true), token: strings.Repeat("o", 43)}
+	for _, c := range []struct {
+		sku, typed string
+		notCounted bool
+	}{{"EMPTY", "", true}, {"BLANKS", "  ", true}, {"ZERO", "0", false}, {"FIVE", "5", false}} {
+		if rec := shop.do(http.MethodPost, "/addproduct", url.Values{"name": {c.sku}, "sku": {c.sku}, "price": {"5"}, "status": {"active"}, "stockQuantity": {c.typed}}); rec.Code != http.StatusSeeOther {
+			t.Fatalf("add %s: %d", c.sku, rec.Code)
+		}
+		products, err := repository.NewProductRepository(repository.New(pool)).List(ctx, owner.Workspace.ID)
+		if err != nil {
+			t.Fatal(err)
+		}
+		found := false
+		for _, p := range products {
+			if p.SKU == c.sku {
+				found = true
+				if p.NotCounted != c.notCounted {
+					t.Errorf("%s, typed %q: not counted = %v, want %v", c.sku, c.typed, p.NotCounted, c.notCounted)
+				}
+			}
+		}
+		if !found {
+			t.Errorf("%s was not added", c.sku)
+		}
+	}
+	var note, by string
+	if err := pool.QueryRow(ctx, `SELECT note, posted_email FROM stock_counts WHERE workspace_id = $1`, owner.Workspace.ID).Scan(&note, &by); err != nil || note != "Added with 0 in stock" || by != "owner@zero.example" {
+		t.Errorf("the count says %q by %q (%v)", note, by, err)
+	}
+}
