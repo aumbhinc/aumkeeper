@@ -553,6 +553,7 @@ type InvoiceRow struct {
 	TaxRate       float64
 	Tax           float64
 	TaxName       string // "Sales tax", "VAT"
+	TaxInclusive  bool   // Tax is inside Total, not added to it
 	Breakdown     bool
 
 	// CustomerEmail is where "Email invoice" sends it ("" if none);
@@ -956,6 +957,8 @@ type OrdersView struct {
 	TaxRate     float64
 	CanDiscount bool
 	Cashier     string
+	// TaxInclusive means the prices already include the tax.
+	TaxInclusive bool
 	// CanTaxSettings links the owner to the tax page (#1339); ExampleRate
 	// is the rate shown as an example, never one that is set.
 	CanTaxSettings bool
@@ -979,7 +982,8 @@ type OrderReceipt struct {
 	JustSold bool
 	Order    OrderRow
 	Business string
-	// SellerTax is the business's registration number, when it has one.
+	// SellerTax is the business's registration number as issued on the
+	// invoice, when it had one.
 	SellerTax currency.Tax
 	Placed    string // e.g. "Dec 8, 2026, 1:42 PM"
 	Paid      float64
@@ -1067,6 +1071,7 @@ type OrderRow struct {
 	TaxRate       float64
 	Tax           float64
 	TaxName       string // "Sales tax", "VAT"
+	TaxInclusive  bool   // Tax is inside Total, not added to it
 	Breakdown     bool
 	// Open orders can be marked fulfilled or cancelled.
 	Open bool
@@ -1365,6 +1370,7 @@ type TeamInvite struct {
 type TaxSettingsView struct {
 	Saved              bool
 	Name, Number, Rate string // as typed, or as saved
+	Inclusive          bool
 	// Usual is the tax as named in the business's country; Suggested is
 	// its standard rate there, "" when none is offered.
 	Usual     currency.Tax
@@ -1395,6 +1401,10 @@ type AccountBar struct {
 	// Tax is what the business calls its tax, and its registration number
 	// (#1339).
 	Tax currency.Tax
+	// PriceTaxRate is the tax rate inside the business's prices, in
+	// percent; 0 when tax is added or none is charged. Pages that compare
+	// a price with a cost take it off first.
+	PriceTaxRate float64
 	// Scope names this workspace and person ("w12u34"). Browser storage that
 	// holds work in progress is keyed by it, so a shared device never shows
 	// one account's draft to another (#547).

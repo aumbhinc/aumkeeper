@@ -120,7 +120,7 @@ func NewGuestSubmitHandler(db guestSubmitDB, key []byte, enabled bool, mailer ma
 			again(http.StatusBadRequest, problems, "")
 			return
 		}
-		g := repository.GuestPickup{WorkspaceID: store.WorkspaceID, Slug: slug, Name: form.Name, Email: form.Email, Phone: form.Phone, Token: q.Token, ExpectedCents: q.Total, ExpectedTax: q.Tax, UnitPrices: q.UnitPrices, Caps: GuestOrderCaps, Note: form.Note}
+		g := repository.GuestPickup{WorkspaceID: store.WorkspaceID, Slug: slug, Name: form.Name, Email: form.Email, Phone: form.Phone, Token: q.Token, ExpectedCents: q.Total, ExpectedTax: q.Tax, TaxIncluded: q.TaxIncluded, UnitPrices: q.UnitPrices, Caps: GuestOrderCaps, Note: form.Note}
 		for _, item := range q.Items {
 			g.Items = append(g.Items, domain.OrderItem{ProductID: item.ID, Quantity: item.Quantity})
 		}
@@ -135,7 +135,7 @@ func NewGuestSubmitHandler(db guestSubmitDB, key []byte, enabled bool, mailer ma
 		var unavailable *repository.ErrPickupUnavailable
 		switch {
 		case err == nil:
-			view := orderPlacedView{Store: store, Pickup: o.PickupDetails, Code: o.Code(), Tax: domain.Cents(o.Tax), ShowTax: !store.Tax.Quiet(o.TaxRate), Total: domain.Cents(o.Total), Email: form.Email}
+			view := orderPlacedView{Store: store, Pickup: o.PickupDetails, Code: o.Code(), Tax: domain.Cents(o.Tax), ShowTax: !store.Tax.Quiet(o.TaxRate), TaxIncluded: o.TaxInclusive, Total: domain.Cents(o.Total), Email: form.Email}
 			if o.PickupDetails != nil {
 				view.Store.DisplayName = o.PickupDetails.StoreName
 				view.Store.ContactEmail = o.PickupDetails.ContactEmail
@@ -209,11 +209,12 @@ type orderPlacedView struct {
 	Code       string // the order reference
 	Lines      []cartLine
 	Tax, Total int64
-	ShowTax    bool   // see guestCheckoutView
-	Emailed    bool   // the mail server accepted the confirmation
-	Email      string // where the confirmation went
-	StatusLink string // relative link to the private status page
-	SlotLabel  string // the chosen pickup time, when the store schedules pickup
+	// ShowTax and TaxIncluded are as in guestCheckoutView.
+	ShowTax, TaxIncluded bool
+	Emailed              bool   // the mail server accepted the confirmation
+	Email                string // where the confirmation went
+	StatusLink           string // relative link to the private status page
+	SlotLabel            string // the chosen pickup time, when the store schedules pickup
 	// Repeat is a submit of an order that was already placed.
 	Repeat bool
 }

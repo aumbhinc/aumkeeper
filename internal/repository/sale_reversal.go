@@ -41,6 +41,41 @@ func allocatedCents(amount, numerator, denominator int64) int64 {
 	return result.Quo(&result, big.NewInt(denominator)).Int64()
 }
 
+// saleShares divides a sale's money among its lines and units, for refunds
+// and for the reports that must agree with them. Added tax is refunded
+// beside the net, each share on its own. When prices include the tax the
+// customer gets back exactly their share of the price, and the tax is found
+// inside it, so a Rs 100 item is refunded as Rs 100.00 and not a paisa less.
+type saleShares struct {
+	base int64 // what is shared out: the net, or the whole total when tax is inside
+	tax  int64 // the tax inside base; 0 when tax was added
+}
+
+func newSaleShares(net, tax int64, inclusive bool) saleShares {
+	if inclusive {
+		return saleShares{base: net + tax, tax: tax}
+	}
+	return saleShares{base: net}
+}
+
+// line is where a line starts and ends in base, from the running total of
+// line amounts before and after it.
+func (s saleShares) line(before, after, subtotal int64) (from, to int64) {
+	return allocatedCents(s.base, before, subtotal), allocatedCents(s.base, after, subtotal)
+}
+
+// units is the part of base that units before..after of a line's qty take.
+func units(from, to, before, after, qty int64) (int64, int64) {
+	return from + allocatedCents(to-from, before, qty), from + allocatedCents(to-from, after, qty)
+}
+
+// taxIn is the tax inside the stretch from..to of base. It is a difference
+// of running totals, so the parts always add up to the whole tax, and it is
+// never more than the stretch.
+func (s saleShares) taxIn(from, to int64) int64 {
+	return allocatedCents(s.tax, to, s.base) - allocatedCents(s.tax, from, s.base)
+}
+
 func (r *orderRepository) ReverseSale(ctx context.Context, workspaceID, orderID int, actor domain.User, request domain.SaleReversal) (domain.SaleReversal, error) {
 	if (request.Kind != domain.SaleRefund && request.Kind != domain.SaleVoid) ||
 		request.Date.IsZero() || len(request.Token) == 0 || len(request.Token) > 64 ||
@@ -72,11 +107,12 @@ func (r *orderRepository) ReverseSale(ctx context.Context, workspaceID, orderID 
 	var status string
 	var orderDate string
 	var net, tax, subtotal int64
+	var inclusive bool
 	err = tx.QueryRow(ctx, `
 		SELECT status, order_date::text, ((total-tax)*100)::bigint,
-		       (tax*100)::bigint, (subtotal*100)::bigint
+		       (tax*100)::bigint, (subtotal*100)::bigint, tax_inclusive
 		FROM orders WHERE workspace_id = $1 AND id = $2 FOR UPDATE`, workspaceID, orderID).
-		Scan(&status, &orderDate, &net, &tax, &subtotal)
+		Scan(&status, &orderDate, &net, &tax, &subtotal, &inclusive)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return domain.SaleReversal{}, ErrNotFound
 	}
@@ -148,6 +184,7 @@ func (r *orderRepository) ReverseSale(ctx context.Context, workspaceID, orderID 
 		}
 	}
 	request.NetCents, request.TaxCents = 0, 0
+	shares := newSaleShares(net, tax, inclusive)
 	var totalLineNet, knownCost int64
 	selected := 0
 	for _, item := range items {
@@ -164,11 +201,16 @@ func (r *orderRepository) ReverseSale(ctx context.Context, workspaceID, orderID 
 			return domain.SaleReversal{}, ErrInvalidReversal
 		}
 		selected++
-		netShare := allocatedCents(net, totalLineNet, subtotal) - allocatedCents(net, previous, subtotal)
-		taxShare := allocatedCents(tax, totalLineNet, subtotal) - allocatedCents(tax, previous, subtotal)
 		before, after, qty := int64(item.reversed), int64(item.reversed+selection.Quantity), int64(item.quantity)
-		request.NetCents += allocatedCents(netShare, after, qty) - allocatedCents(netShare, before, qty)
-		request.TaxCents += allocatedCents(taxShare, after, qty) - allocatedCents(taxShare, before, qty)
+		from, to := shares.line(previous, totalLineNet, subtotal)
+		from, to = units(from, to, before, after, qty)
+		inside := shares.taxIn(from, to)
+		request.NetCents += to - from - inside
+		request.TaxCents += inside
+		if !inclusive {
+			taxShare := allocatedCents(tax, totalLineNet, subtotal) - allocatedCents(tax, previous, subtotal)
+			request.TaxCents += allocatedCents(taxShare, after, qty) - allocatedCents(taxShare, before, qty)
+		}
 	}
 	if selected == 0 || selected != len(request.Items) || totalLineNet != subtotal ||
 		(subtotal == 0 && net+tax != 0) {

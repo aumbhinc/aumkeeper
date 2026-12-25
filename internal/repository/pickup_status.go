@@ -34,7 +34,11 @@ type PickupStatus struct {
 	UpdatedAt  time.Time
 	DueCents   int64
 	TotalCents int64
-	Lines      []PickupStatusLine
+	// TaxIncludedCents is the tax inside the total, called TaxName; 0 when
+	// the prices did not include it.
+	TaxIncludedCents int64
+	TaxName          string
+	Lines            []PickupStatusLine
 	// EstimateAt is when the store said an accepted order is ready.
 	EstimateAt *time.Time
 	// DeclineReason is why the store declined, if it did.
@@ -125,6 +129,7 @@ func PickupStatusByToken(ctx context.Context, db pickupStatusDB, workspaceID int
 		       GREATEST(o.created_at, o.updated_at, p.accepted_at, p.preparing_at, p.ready_at, p.collected_at),
 		       ROUND(GREATEST(0, COALESCE(i.amount, o.total) - COALESCE(i.amount_paid, 0)) * 100)::bigint,
 		       ROUND(o.total * 100)::bigint,
+		       CASE WHEN o.tax_inclusive THEN ROUND(o.tax * 100)::bigint ELSE 0 END, COALESCE(o.tax_name, ''),
 		       p.estimate_at, COALESCE(p.decline_reason, '')
 		FROM pickup_status_links l
 		JOIN orders o ON o.id = l.order_id AND o.workspace_id = l.workspace_id
@@ -133,7 +138,7 @@ func PickupStatusByToken(ctx context.Context, db pickupStatusDB, workspaceID int
 		WHERE l.token_digest = $1 AND l.workspace_id = $2 AND o.channel = $3
 		  AND l.revoked_at IS NULL AND l.expires_at > $4
 	`, statusLinkDigest(token), workspaceID, domain.OrderChannelOnlinePickup, now.UTC()).Scan(
-		&s.OrderID, &s.Number, &s.Stage, &s.PlacedAt, &s.UpdatedAt, &s.DueCents, &s.TotalCents, &s.EstimateAt, &s.DeclineReason)
+		&s.OrderID, &s.Number, &s.Stage, &s.PlacedAt, &s.UpdatedAt, &s.DueCents, &s.TotalCents, &s.TaxIncludedCents, &s.TaxName, &s.EstimateAt, &s.DeclineReason)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return s, ErrStatusLink
 	}

@@ -33,6 +33,9 @@ type Workspace struct {
 	// through Tax, which knows the country's usual name.
 	TaxName   string
 	TaxNumber string
+	// SaleTax is the rate and whether prices include it, now. An order
+	// keeps its own.
+	SaleTax   SaleTax
 	CreatedBy int
 	// RequireTwoFactor means the owner and admins must use two-factor
 	// sign-in to open this business (#468).

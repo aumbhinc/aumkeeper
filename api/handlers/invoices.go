@@ -339,11 +339,11 @@ func invoiceRow(inv domain.Invoice, today time.Time) render.InvoiceRow {
 		})
 	}
 	o := inv.Order
-	row.Subtotal, row.ItemDiscounts, row.Discount, row.TaxRate, row.Tax, row.TaxName = o.Subtotal, o.ItemDiscounts(), o.Discount, o.TaxRate, o.Tax, o.TaxName
+	row.Subtotal, row.ItemDiscounts, row.Discount, row.TaxRate, row.Tax, row.TaxName, row.TaxInclusive = o.Subtotal, o.ItemDiscounts(), o.Discount, o.TaxRate, o.Tax, o.TaxName, o.TaxInclusive
 	if inv.Tax.Number != "" {
 		row.SellerNumber, row.SellerNumberLabel = inv.Tax.Number, inv.Tax.NumberLabel
 	}
-	row.Breakdown = row.ItemDiscounts > 0 || row.Discount > 0 || row.Tax > 0
+	row.Breakdown = row.ItemDiscounts > 0 || row.Discount > 0 || (row.Tax > 0 && !row.TaxInclusive)
 	return row
 }
 

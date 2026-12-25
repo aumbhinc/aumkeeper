@@ -268,6 +268,15 @@ func (s *OrderService) TaxRate(ctx context.Context, workspaceID int) (float64, e
 	return s.repo.TaxRate(ctx, workspaceID)
 }
 
+// SaleTax is how the workspace's next sale is taxed: the rate, and whether
+// its prices already include the tax.
+func (s *OrderService) SaleTax(ctx context.Context, workspaceID int) (domain.SaleTax, error) {
+	if workspaceID <= 0 {
+		return domain.SaleTax{}, ErrNoWorkspace
+	}
+	return s.repo.SaleTax(ctx, workspaceID)
+}
+
 // ErrTaxRate is returned by SetTaxRate for a rate out of range.
 var ErrTaxRate = fmt.Errorf("enter a sales tax rate from 0 to %d%%, such as 8.25", domain.MaxSalesTaxRate)
 

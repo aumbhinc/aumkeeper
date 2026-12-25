@@ -115,6 +115,20 @@ var exportOmitted = map[string]string{
 	"workspace_deletions":      "AumKeeper's record that a business was deleted",
 }
 
+// exportExtras is one more last column for a file, left out while every row
+// holds its usual value, so the file of a business that doesn't use it stays
+// as it was. orders.tax_inclusive: the tax is inside the total, not added.
+var exportExtras = map[string]struct{ column, usual string }{
+	"orders":   {"tax_inclusive", "false"},
+	"invoices": {"seller_tax_number", ""},
+}
+
+// withExtra returns q with its extra column.
+func (q exportQuery) withExtra(column string) exportQuery {
+	q.columns = append(q.columns[:len(q.columns):len(q.columns)], column)
+	return q
+}
+
 // ExportFile is one file of the export: the table it covers and the columns
 // someone with every permission gets.
 type ExportFile struct {
@@ -126,6 +140,9 @@ type ExportFile struct {
 func ExportFiles() []ExportFile {
 	out := make([]ExportFile, len(exportQueries))
 	for i, q := range exportQueries {
+		if extra, ok := exportExtras[q.name]; ok {
+			q = q.withExtra(extra.column)
+		}
 		_, header, _ := q.statement(export.Access{Payroll: true, Owner: true})
 		out[i] = ExportFile{Name: q.name, Table: strings.Fields(q.from)[1], Columns: header}
 	}

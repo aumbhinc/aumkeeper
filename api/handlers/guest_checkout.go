@@ -33,11 +33,13 @@ type guestCheckoutView struct {
 	Subtotal, Tax   int64
 	// TaxName is what the business calls the tax; ShowTax is off for a
 	// business that charges none where only registered ones do (#1339).
-	TaxName   currency.Tax
-	ShowTax   bool
-	Total     int64
-	Quote     string
-	CanSubmit bool
+	TaxName currency.Tax
+	ShowTax bool
+	Total   int64
+	// TaxIncluded means Tax is inside the prices and the total.
+	TaxIncluded bool
+	Quote       string
+	CanSubmit   bool
 	// PickupNotice explains why orders are off now (paused, closed).
 	PickupNotice string
 	PickupReady  string
@@ -142,7 +144,7 @@ func checkoutPage(w http.ResponseWriter, r *http.Request, db repository.Commerce
 		view.Subtotal += line.Total
 		view.Lines = append(view.Lines, line)
 	}
-	rate, err := storeTaxRate(r.Context(), db, store)
+	tax, err := storeTax(r.Context(), db, store)
 	if err != nil {
 		http.Error(w, "Checkout unavailable", http.StatusServiceUnavailable)
 		return view, false
@@ -157,14 +159,15 @@ func checkoutPage(w http.ResponseWriter, r *http.Request, db repository.Commerce
 		unitPrices = append(unitPrices, line.Price)
 		prices = append(prices, domain.PriceLine{UnitCents: line.Price, Quantity: line.Quantity})
 	}
-	_, totals, err := domain.PriceSale(prices, domain.Discount{}, rate, false)
+	_, totals, err := domain.PriceSale(prices, domain.Discount{}, tax)
 	if err != nil {
 		http.Error(w, "Checkout unavailable", http.StatusServiceUnavailable)
 		return view, false
 	}
-	view.Tax, view.Total, view.ShowTax = totals.Tax, totals.Total, !store.Tax.Quiet(rate)
+	view.Tax, view.Total, view.ShowTax = totals.Tax, totals.Total, !store.Tax.Quiet(tax.Rate)
+	view.TaxIncluded = tax.Inclusive
 	if len(key) >= 32 {
-		view.Quote, err = signCheckoutQuote(key, checkoutQuote{WorkspaceID: store.WorkspaceID, Slug: slug, Items: items, Total: view.Total, UnitPrices: unitPrices, Tax: view.Tax}, time.Now())
+		view.Quote, err = signCheckoutQuote(key, checkoutQuote{WorkspaceID: store.WorkspaceID, Slug: slug, Items: items, Total: view.Total, UnitPrices: unitPrices, Tax: view.Tax, TaxIncluded: view.TaxIncluded}, time.Now())
 		if err != nil {
 			http.Error(w, "Checkout unavailable", http.StatusServiceUnavailable)
 			return view, false

@@ -86,6 +86,14 @@ func TestInvoicePDFTax(t *testing.T) {
 	if got := text("NP", "NPR", "301234567"); !strings.Contains(got, "PAN/VAT no. 301234567") || !strings.Contains(got, "VAT (13%)") || strings.Contains(got, "Sales tax") {
 		t.Errorf("Nepal invoice:\n%s", got)
 	}
+	// Tax inside the price follows the total it is part of, with what is
+	// left before it, and is not listed as if it were added.
+	added := inv
+	inv.Order.Subtotal, inv.Order.Total, inv.Order.TaxInclusive = 113, 113, true
+	if got := text("NP", "NPR", "301234567"); !strings.Contains(got, "Includes VAT (13%)\nRs 13.00\nAmount before VAT\nRs 100.00") || strings.Contains(got, "Subtotal") {
+		t.Errorf("inclusive invoice:\n%s", got)
+	}
+	inv = added
 	if got := text("US", "USD", ""); !strings.Contains(got, "Sales tax (13%)") || strings.Contains(got, "registration") || strings.Contains(got, "VAT") {
 		t.Errorf("US invoice:\n%s", got)
 	}

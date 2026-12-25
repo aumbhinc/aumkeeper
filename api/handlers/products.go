@@ -6,7 +6,6 @@ import (
 	"fmt"
 	"io"
 	"log"
-	"math"
 	"net/http"
 	"sort"
 	"strconv"
@@ -142,7 +141,7 @@ func (h *ProductsHandler) loadCatalog(r *http.Request, data *render.RenderData) 
 		if err != nil {
 			return err
 		}
-		data.Products, data.ProductsSummary = productRows(products)
+		data.Products, data.ProductsSummary = productRows(r, products)
 		return nil
 	}
 	categories, err := h.ProductService.ProductCategories(ctx, ws, false)
@@ -153,7 +152,7 @@ func (h *ProductsHandler) loadCatalog(r *http.Request, data *render.RenderData) 
 	if err != nil {
 		return err
 	}
-	data.Products, _ = productRows(products)
+	data.Products, _ = productRows(r, products)
 	data.ProductsPaged = true
 	data.ProductsFound, data.ProductsNext = found, nextOffset(0, len(products), found)
 	data.ProductsSummary = render.ProductsSummary{
@@ -210,7 +209,7 @@ func (h *ProductsHandler) rows(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	data := &render.RenderData{ProductsCanSeeCost: canPrice(r), ProductsFound: found}
-	data.Products, _ = productRows(products)
+	data.Products, _ = productRows(r, products)
 	data.ProductsNext = nextOffset(query.Offset, len(products), found)
 	h.addAges(r, data.Products)
 	w.Header().Set("Cache-Control", "private, no-store")
@@ -365,7 +364,7 @@ func initial(name string) string {
 }
 
 // productRows builds the catalog rows and their totals.
-func productRows(products []domain.Product) ([]render.ProductRow, render.ProductsSummary) {
+func productRows(r *http.Request, products []domain.Product) ([]render.ProductRow, render.ProductsSummary) {
 	var (
 		rows []render.ProductRow
 		sum  render.ProductsSummary
@@ -393,8 +392,7 @@ func productRows(products []domain.Product) ([]render.ProductRow, render.Product
 			ImageURL: productImageURL(p), ThumbURL: productThumbURL(p), Initial: initial(p.Name),
 		}
 		if p.Price > 0 && p.Cost > 0 {
-			row.HasMargin = true
-			row.Margin = int(math.Round((p.Price - p.Cost) / p.Price * 100))
+			row.Margin, row.HasMargin = margin(keptPrice(r, p.Price), p.Cost)
 		}
 		switch {
 		case p.StockQuantity <= 0:

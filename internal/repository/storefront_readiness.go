@@ -10,6 +10,8 @@ import (
 	"errors"
 	"time"
 
+	"aumkeeper/internal/domain"
+
 	"github.com/jackc/pgx/v5"
 )
 
@@ -95,11 +97,14 @@ func LoadStorefrontReadiness(ctx context.Context, db CommerceDB, workspaceID int
 	}
 	var forSale, inStock int
 	var code string
+	var tax domain.SaleTax
 	if err := db.QueryRow(ctx, `
 		SELECT count(*), count(*) FILTER (WHERE stock_quantity > 0),
-			(SELECT currency FROM workspaces WHERE id=$1) FROM products
+			(SELECT currency FROM workspaces WHERE id=$1),
+			(SELECT sales_tax_rate::float8 FROM workspaces WHERE id=$1),
+			(SELECT prices_include_tax FROM workspaces WHERE id=$1) FROM products
 		WHERE workspace_id=$1 AND online_published AND status='active' AND online_price IS NOT NULL
-	`, workspaceID).Scan(&forSale, &inStock, &code); err != nil {
+	`, workspaceID).Scan(&forSale, &inStock, &code, &tax.Rate, &tax.Inclusive); err != nil {
 		return StorefrontReadiness{}, err
 	}
 	hours := false
@@ -132,25 +137,34 @@ func LoadStorefrontReadiness(ctx context.Context, db CommerceDB, workspaceID int
 	if forSale == 0 {
 		return r, nil
 	}
+	// Cost is compared with what the business keeps of the price (#1339). The
+	// query narrows to prices that could be under it; tax.Net decides.
+	included := 0.0
+	if tax.Inclusive {
+		included = tax.Rate
+	}
 	rows, err := db.Query(ctx, `
 		SELECT id, name, (online_price*100)::bigint, (cost*100)::bigint FROM products
 		WHERE workspace_id=$1 AND online_published AND status='active' AND online_price IS NOT NULL
-		AND (online_price*100 < $2 OR (cost > 0 AND online_price < cost))
-		ORDER BY id LIMIT 20
-	`, workspaceID, minPlausiblePriceCents)
+		AND (online_price*100 < $2 OR (cost > 0 AND online_price*100 < cost*(100+$3::numeric)+1))
+		ORDER BY id
+	`, workspaceID, minPlausiblePriceCents, included)
 	if err != nil {
 		return StorefrontReadiness{}, err
 	}
 	defer rows.Close()
-	for rows.Next() {
+	for len(r.Warnings) < 20 && rows.Next() {
 		var w PriceWarning
 		if err := rows.Scan(&w.ProductID, &w.Name, &w.PriceCents, &w.CostCents); err != nil {
 			return StorefrontReadiness{}, err
 		}
-		if w.CostCents > 0 && w.PriceCents < w.CostCents {
+		switch {
+		case w.CostCents > 0 && domain.Cents(tax.Net(domain.Dollars(w.PriceCents))) < w.CostCents:
 			w.Reason = "below what it costs you"
-		} else {
+		case w.PriceCents < minPlausiblePriceCents:
 			w.Reason = "unusually low"
+		default:
+			continue
 		}
 		r.Warnings = append(r.Warnings, w)
 	}

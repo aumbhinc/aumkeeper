@@ -81,10 +81,13 @@ func Compose(m repository.PickupMail, baseURL, statusURL string) (mail.Message, 
 	for _, it := range m.Lines {
 		fmt.Fprintf(&lines, "%d × %s: %s\n", it.Quantity, it.Name, money(it.TotalCents))
 	}
-	if m.TaxName != "" {
+	if m.TaxName != "" && !m.TaxIncluded {
 		fmt.Fprintf(&lines, "%s: %s\n", m.TaxName, money(m.TaxCents))
 	}
 	fmt.Fprintf(&lines, "Total due: %s\n", money(m.TotalCents))
+	if m.TaxIncluded && m.TaxCents > 0 {
+		fmt.Fprintf(&lines, "Includes %s: %s\n", currency.InlineTaxName(m.TaxName), money(m.TaxCents))
+	}
 	from := m.StoreName + " via AumKeeper"
 	track := ""
 	switch {

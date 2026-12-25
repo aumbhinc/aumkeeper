@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"log"
 	"net/http"
+	"slices"
 	"sort"
 	"strings"
 	"time"
@@ -118,17 +119,26 @@ func methodLabels(keys []string) string {
 
 // writeAccountantSales writes one row per sale, refund and void, oldest
 // first, then the totals and the tax collected at each rate. Net and tax
-// totals equal the executive report's net sales and net sales tax.
+// totals equal the executive report's net sales and net sales tax. When any
+// sale's prices included tax, a last column says which: their subtotal less
+// discount is the total, not the net. Without one the file is as it always was.
 func writeAccountantSales(cw *csv.Writer, sales []repository.AccountantSale, withNames bool, code string) error {
+	mixed := slices.ContainsFunc(sales, func(s repository.AccountantSale) bool { return s.TaxInclusive })
+	inside := "" // the row's answer in that column
 	row := func(cells ...string) []string {
 		if !withNames {
 			cells = append(cells[:4:4], cells[5:]...) // drop Customer
 		}
+		if mixed {
+			cells = append(cells, inside)
+		}
 		return append(cells, code) // the currency of the row's amounts
 	}
+	inside = "Prices include tax"
 	header := row("Date", "Type", "Order", "Invoice", "Customer", "Subtotal", "Discount", "Net sales", "Tax rate (%)", "Tax", "Total", "Paid by")
 	header[len(header)-1] = "Currency"
 	cw.Write(header)
+	inside = ""
 
 	type rateTotal struct{ net, tax int64 }
 	byRate := map[string]*rateTotal{}
@@ -141,6 +151,10 @@ func writeAccountantSales(cw *csv.Writer, sales []repository.AccountantSale, wit
 		sub, disc := "", ""
 		if s.Kind == "sale" {
 			sub, disc = csvMoney(s.SubtotalCents), csvMoney(s.DiscountCents)
+		}
+		inside = "No"
+		if s.TaxInclusive {
+			inside = "Yes"
 		}
 		cw.Write(row(s.Date.Format(time.DateOnly), accountantKind(s.Kind),
 			domain.Order{Number: s.OrderNumber}.Code(), invoice, csvSafe(s.Customer),
@@ -159,6 +173,7 @@ func writeAccountantSales(cw *csv.Writer, sales []repository.AccountantSale, wit
 		t.tax += s.TaxCents
 	}
 
+	inside = ""
 	cw.Write(nil)
 	cw.Write(row("", "Total", "", "", "", csvMoney(subtotal), csvMoney(discount), csvMoney(net), "", csvMoney(tax), csvMoney(net+tax), ""))
 	rates := make([]string, 0, len(byRate))

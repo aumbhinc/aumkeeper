@@ -54,6 +54,18 @@ func ExportWorkspace(ctx context.Context, r *Repositories, workspaceID int, acce
 	}
 
 	for _, q := range exportQueries {
+		// Asked before the file starts, since the header can't change once
+		// rows are sent. The snapshot makes the answer hold for the rows.
+		if extra, ok := exportExtras[q.name]; ok {
+			var used bool
+			if err := tx.QueryRow(ctx, "SELECT EXISTS (SELECT 1 "+q.from+" AND "+extra.column+"::text <> $2)",
+				workspaceID, extra.usual).Scan(&used); err != nil {
+				return fmt.Errorf("export %s: %w", q.name, err)
+			}
+			if used {
+				q = q.withExtra(extra.column)
+			}
+		}
 		sql, header, ok := q.statement(access)
 		if !ok {
 			continue

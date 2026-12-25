@@ -164,31 +164,40 @@ func (r *reportRepository) Executive(ctx context.Context, ws int, from, to, toda
 // Allocate the same whole-order discount across lines that the refund path
 // uses. A partial refund takes the difference between cumulative quantities
 // before and after the return. Earlier refunds still count toward rounding
-// when only a later reversal is in the report range.
+// when only a later reversal is in the report range. For prices that include
+// tax the whole total is shared out and the tax inside each part taken off,
+// as saleShares does. DIV drops the fraction exactly, as Go's big.Int does; "tax" is 0 for added tax, whose base is the net alone.
 const topProductsSQL = `
 	WITH orders_in_scope AS (
-		SELECT o.id, o.order_date, (o.total - o.tax) * 100 AS net, o.subtotal
+		SELECT o.id, o.order_date, o.subtotal,
+		       (CASE WHEN o.tax_inclusive THEN o.total ELSE o.total - o.tax END) * 100 AS base,
+		       (CASE WHEN o.tax_inclusive THEN o.tax ELSE 0 END) * 100 AS tax
 		FROM orders o WHERE o.workspace_id = $1 AND o.status = 'fulfilled'
 		  AND (o.order_date BETWEEN $2 AND $3 OR EXISTS (
 		    SELECT 1 FROM sale_reversals r WHERE r.order_id = o.id AND r.reversal_date BETWEEN $2 AND $3
 		  ))
 	), lines AS (
-		SELECT i.id, i.product_id, i.name, i.quantity, o.order_date,
-		       COALESCE(FLOOR(o.net * SUM(i.line_total) OVER (PARTITION BY o.id ORDER BY i.id) / NULLIF(o.subtotal, 0))
-		              - FLOOR(o.net * (SUM(i.line_total) OVER (PARTITION BY o.id ORDER BY i.id) - i.line_total)
-		                               / NULLIF(o.subtotal, 0)), 0) AS net_cents
+		SELECT i.id, i.product_id, i.name, i.quantity, o.order_date, o.base, o.tax,
+		       COALESCE(DIV(o.base * SUM(i.line_total) OVER (PARTITION BY o.id ORDER BY i.id), NULLIF(o.subtotal, 0)), 0) AS hi,
+		       COALESCE(DIV(o.base * (SUM(i.line_total) OVER (PARTITION BY o.id ORDER BY i.id) - i.line_total),
+		                    NULLIF(o.subtotal, 0)), 0) AS lo
 		FROM orders_in_scope o JOIN order_items i ON i.order_id = o.id
 	), returns AS (
 		SELECT i.product_id, i.name, r.reversal_date, -ri.quantity AS units, i.quantity,
-		       i.net_cents, SUM(ri.quantity) OVER (PARTITION BY i.id ORDER BY r.id) AS returned
+		       i.base, i.tax, i.lo, i.hi - i.lo AS share, SUM(ri.quantity) OVER (PARTITION BY i.id ORDER BY r.id) AS returned
 		FROM lines i JOIN sale_reversal_items ri ON ri.item_id = i.id
 		JOIN sale_reversals r ON r.id = ri.reversal_id
-	), events AS (
-		SELECT product_id, name, quantity AS units, net_cents FROM lines WHERE order_date BETWEEN $2 AND $3
-		UNION ALL
-		SELECT product_id, name, units,
-		       FLOOR(net_cents * (returned + units) / quantity) - FLOOR(net_cents * returned / quantity)
+	), parts AS (
+		SELECT product_id, name, quantity AS units, base, tax, lo, hi FROM lines WHERE order_date BETWEEN $2 AND $3
+		UNION ALL -- units is negative, so hi is below lo and the part is taken off
+		SELECT product_id, name, units, base, tax,
+		       lo + DIV(share * returned, quantity), lo + DIV(share * (returned + units), quantity)
 		FROM returns WHERE reversal_date BETWEEN $2 AND $3
+	), events AS (
+		SELECT product_id, name, units,
+		       (hi - COALESCE(DIV(tax * hi, NULLIF(base, 0)), 0))
+		     - (lo - COALESCE(DIV(tax * lo, NULLIF(base, 0)), 0)) AS net_cents
+		FROM parts
 	)
 	SELECT name, SUM(units)::int, (SUM(net_cents) / 100.0)::float8 FROM events
 	GROUP BY product_id, name
