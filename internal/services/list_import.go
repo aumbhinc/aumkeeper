@@ -267,7 +267,7 @@ var listHeadings = map[string]map[string]string{
 	},
 	ListOrders: {
 		"customer": "customer", "customer name": "customer", "client": "customer", "customer email": "customer", "name": "customer",
-		"product": "product", "product name": "product", "item": "product", "item name": "product", "sku": "sku", "product code": "sku", "barcode": "sku", "upc": "sku",
+		"product": "product", "product name": "product", "product or sku": "product", "item": "product", "item name": "product", "sku": "sku", "product code": "sku", "barcode": "sku", "upc": "sku",
 		"quantity": "quantity", "qty": "quantity", "count": "quantity",
 		"date": "date", "order date": "date",
 		"order": "order", "order number": "order", "order #": "order", "order no": "order", "order id": "order",
