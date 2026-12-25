@@ -146,3 +146,47 @@ func safe(s string) string {
 	}
 	return s
 }
+
+// ListWriter is a Sink that writes one record kind as a plain CSV, for an
+// owner who wants one list and not the whole ZIP. It takes one file only.
+type ListWriter struct {
+	w     io.Writer
+	csv   *csv.Writer
+	cells []string
+}
+
+func NewListWriter(w io.Writer) *ListWriter { return &ListWriter{w: w} }
+
+// File writes the column names. The byte order mark is what makes Excel read
+// the accents in "Café" right.
+func (l *ListWriter) File(name string, header []string) error {
+	if l.csv != nil {
+		return fmt.Errorf("export: %s is a second file in a single list", name)
+	}
+	if _, err := io.WriteString(l.w, "\uFEFF"); err != nil {
+		return err
+	}
+	l.csv = csv.NewWriter(l.w)
+	return l.csv.Write(header)
+}
+
+// Row adds one row, with the same formula protection as the ZIP.
+func (l *ListWriter) Row(cells []string) error {
+	if l.csv == nil {
+		return errors.New("export: row before the first file")
+	}
+	l.cells = l.cells[:0]
+	for _, c := range cells {
+		l.cells = append(l.cells, Cell(c))
+	}
+	return l.csv.Write(l.cells)
+}
+
+// Close sends what is still held back. It does not close the writer below.
+func (l *ListWriter) Close() error {
+	if l.csv == nil {
+		return errors.New("export: the list was never started")
+	}
+	l.csv.Flush()
+	return l.csv.Error()
+}

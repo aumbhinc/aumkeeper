@@ -143,9 +143,11 @@ type RenderData struct {
 	// TwoFactor is the two-factor sign-in settings and code pages (#468).
 	TwoFactor TwoFactorView
 	// YourData is the export and delete page.
-	YourData   DataView
-	Audit      AuditView
-	CashDrawer CashDrawerView
+	YourData DataView
+	// BusinessImport is the page that brings every list in (#1707).
+	BusinessImport BusinessImportView
+	Audit          AuditView
+	CashDrawer     CashDrawerView
 	// CashOpening is the opening cash adjustment page (#831).
 	CashOpening CashOpeningView
 	// TrialBalance is the trial balance page (#585).

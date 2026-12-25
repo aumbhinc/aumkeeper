@@ -1,9 +1,11 @@
 package handlers
 
 import (
+	"cmp"
 	"context"
 	"errors"
 	"fmt"
+	"io"
 	"log"
 	"net/http"
 	"strings"
@@ -20,6 +22,10 @@ import (
 // (repository.WorkspaceDataStore).
 type WorkspaceData interface {
 	Export(ctx context.Context, workspaceID int, access export.Access, sink export.Sink) error
+	// ExportList sends one list, and ErrNotFound when there is none by that
+	// name; ListCounts is how many records each list has.
+	ExportList(ctx context.Context, workspaceID int, name string, access export.Access, sink export.Sink) error
+	ListCounts(ctx context.Context, workspaceID int) (map[string]int, error)
 	Delete(ctx context.Context, workspaceID int, deletedBy string) error
 	SetTimeZone(ctx context.Context, workspaceID, userID int, name string) error
 	// HasAmounts reports whether the business holds any price or financial
@@ -32,6 +38,8 @@ type WorkspaceData interface {
 //
 //	GET  /data             export and delete options
 //	GET  /data/export.zip  business records as CSV files (owners and admins)
+//	GET  /data/import      every list in one place (owners and admins, #1707)
+//	GET  /data/lists/{name}.csv  one list as CSV (owners and admins)
 //	POST /data/country     change the country and currency (owner)
 //	POST /data/delete      delete the business (owner, typing its name)
 type DataHandler struct {
@@ -69,6 +77,10 @@ func (h *DataHandler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		h.page(w, r, acct, "")
 	case r.URL.Path == "/data/export.zip" && r.Method == http.MethodGet:
 		h.export(w, r, acct)
+	case r.URL.Path == "/data/import" && (r.Method == http.MethodGet || r.Method == http.MethodHead):
+		h.importPage(w, r, acct)
+	case strings.HasPrefix(r.URL.Path, listDownloads) && r.Method == http.MethodGet:
+		h.exportList(w, r, acct)
 	case r.URL.Path == "/data/time-zone" && r.Method == http.MethodPost:
 		h.setTimeZone(w, r, acct)
 	case r.URL.Path == "/data/country" && r.Method == http.MethodPost:
@@ -111,6 +123,18 @@ func (h *DataHandler) page(w http.ResponseWriter, r *http.Request, acct domain.A
 // export sends the business's records as CSV files in one ZIP, streamed as
 // they are read, so a large business doesn't fill the machine's memory.
 func (h *DataHandler) export(w http.ResponseWriter, r *http.Request, acct domain.Account) {
+	h.download(w, r, acct, "", "zip", func(out io.Writer, access export.Access, now time.Time) error {
+		zw := export.NewWriter(out, acct.Workspace.Name, now)
+		if err := h.Data.Export(r.Context(), acct.Workspace.ID, access, zw); err != nil {
+			return err
+		}
+		return zw.Close()
+	})
+}
+
+// download checks who is asking and streams what send writes, under a name
+// made from the business, what (which list, or "" for everything) and today.
+func (h *DataHandler) download(w http.ResponseWriter, r *http.Request, acct domain.Account, what, ext string, send func(out io.Writer, access export.Access, now time.Time) error) {
 	if !acct.CanManageTeam() {
 		http.Error(w, "Only owners and admins can export the business's data.", http.StatusForbidden)
 		return
@@ -130,29 +154,29 @@ func (h *DataHandler) export(w http.ResponseWriter, r *http.Request, acct domain
 	access := export.Access{Payroll: acct.CanManagePay(), Owner: acct.Role == domain.RoleOwner}
 	now := time.Now().In(config.BusinessLocation(r.Context(), h.Loc))
 	name := "aumkeeper"
-	if slug := export.Slug(acct.Workspace.Name); slug != "" {
-		name += "-" + slug
+	for _, part := range []string{export.Slug(acct.Workspace.Name), export.Slug(what)} {
+		if part != "" {
+			name += "-" + part
+		}
 	}
-	name += "-" + now.Format("2006-01-02") + ".zip"
+	name += "-" + now.Format("2006-01-02") + "." + ext
 
-	out := &exportStream{w: w, name: name}
-	zw := export.NewWriter(out, acct.Workspace.Name, now)
-	err := h.Data.Export(r.Context(), acct.Workspace.ID, access, zw)
-	if err == nil {
-		err = zw.Close()
-	}
+	out := &exportStream{w: w, name: name, kind: map[string]string{"zip": "application/zip", "csv": "text/csv; charset=utf-8"}[ext]}
+	err := send(out, access, now)
 	switch {
 	case err == nil:
-		log.Printf("📦 workspace %d exported by %s", acct.Workspace.ID, acct.User.Email)
+		log.Printf("📦 workspace %d exported by %s: %s", acct.Workspace.ID, acct.User.Email, cmp.Or(what, "everything"))
 	case out.started:
-		// Part of the ZIP is already sent, so no error page can follow.
-		// Drop the connection: the browser reports a failed download, and
-		// what arrived has no ZIP directory, so it can't pass as complete.
+		// Part of the file is already sent, so no error page can follow.
+		// Drop the connection: the browser reports a failed download, and a
+		// ZIP cut off here has no directory, so it can't pass as complete.
 		log.Printf("❌ export: workspace %d stopped partway, download incomplete: %v", acct.Workspace.ID, err)
 		panic(http.ErrAbortHandler)
 	case errors.Is(err, repository.ErrExportRunning):
 		out.extend()
 		http.Error(w, "A download of this business's records is already running. Wait for it to finish, then try again.", http.StatusConflict)
+	case errors.Is(err, repository.ErrNotFound):
+		http.NotFound(w, r)
 	default:
 		log.Printf("❌ export: workspace %d: %v", acct.Workspace.ID, err)
 		out.extend()
@@ -166,6 +190,7 @@ func (h *DataHandler) export(w http.ResponseWriter, r *http.Request, acct domain
 type exportStream struct {
 	w       http.ResponseWriter
 	name    string
+	kind    string // content type
 	started bool
 }
 
@@ -173,7 +198,7 @@ func (s *exportStream) Write(p []byte) (int, error) {
 	if !s.started {
 		s.started = true
 		hdr := s.w.Header()
-		hdr.Set("Content-Type", "application/zip")
+		hdr.Set("Content-Type", s.kind)
 		hdr.Set("Content-Disposition", fmt.Sprintf("attachment; filename=%q", s.name))
 		hdr.Set("Cache-Control", "private, no-store")
 	}
