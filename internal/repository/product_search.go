@@ -65,7 +65,11 @@ type ProductTotals struct {
 // workspace in $1.
 var onReorderList = `(p.status = 'active' AND (p.stock_quantity <= 0 OR (p.reorder_level > 0 AND p.stock_quantity <= p.reorder_level)) AND NOT ` + neverCounted("$1") + `)`
 
-func (r *productRepository) Search(ctx context.Context, workspaceID int, q ProductQuery) ([]domain.Product, int, error) {
+// productWhere is the products q asks for, as SQL conditions on a product p
+// joined to its workspace w, picture i and family f, with the arguments they
+// use and what to order by before the name. $1 is the workspace. The list and
+// the changes made to "everything in the list" (#1699) both use it.
+func productWhere(workspaceID int, q ProductQuery) ([]string, []any, string) {
 	args := []any{workspaceID}
 	arg := func(v any) string {
 		args = append(args, v)
@@ -135,7 +139,15 @@ func (r *productRepository) Search(ctx context.Context, workspaceID int, q Produ
 	case "stock-asc":
 		order += "p.stock_quantity, "
 	}
+	return where, args, order
+}
 
+func (r *productRepository) Search(ctx context.Context, workspaceID int, q ProductQuery) ([]domain.Product, int, error) {
+	where, args, order := productWhere(workspaceID, q)
+	arg := func(v any) string {
+		args = append(args, v)
+		return fmt.Sprintf("$%d", len(args))
+	}
 	rows, err := r.repos.DB.Query(ctx, `
 		SELECT `+productColumns+`, count(*) OVER ()
 		FROM products p

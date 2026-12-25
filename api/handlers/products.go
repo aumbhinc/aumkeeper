@@ -24,7 +24,8 @@ import (
 // replaces it, and POST /products/{id}/image/delete removes it.
 // GET /products/rows is a page of a large catalog, /products/photos adds
 // many pictures at once (product_photos.go), and /products/photograph takes
-// them one product after another (product_photograph.go).
+// them one product after another (product_photograph.go). /products/bulk/
+// changes many products at once (product_bulk.go).
 type ProductsHandler struct {
 	Locations      *pgxpool.Pool
 	Renderer       *render.Renderer
@@ -65,6 +66,10 @@ func (h *ProductsHandler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	}
 	if r.URL.Path == "/products/photos" || strings.HasPrefix(r.URL.Path, "/products/photos/") {
 		h.photos(w, r)
+		return
+	}
+	if strings.HasPrefix(r.URL.Path, "/products/bulk/") {
+		h.bulk(w, r)
 		return
 	}
 
@@ -119,6 +124,8 @@ func (h *ProductsHandler) list(w http.ResponseWriter, r *http.Request) {
 		data.ProductsNotice = "The picture was saved."
 	case "image-removed":
 		data.ProductsNotice = "The picture was removed."
+	case "categorized", "offline", "unchanged":
+		data.ProductsNotice = bulkNotice(q.Get("msg"), q.Get("n"))
 	}
 	if e := q.Get("error"); e != "" {
 		// Only messages this handler wrote itself are shown.

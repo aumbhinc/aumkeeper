@@ -1,0 +1,136 @@
+{{/* Choosing many products on the Products list, for owners and admins
+     (#1699). "Select products" turns a tap on a row into a tick; the bar then
+     sends the ticked ids, or the list's filters for everything in it, to the
+     check page. The server chooses the products: see product_bulk.go. */}}
+{{ define "product_select" }}
+<div class="select-start" id="select-start" hidden>
+  <button type="button" class="btn plain" id="select-on">Select products</button>
+  <a href="/products/bulk/suggest">Suggest categories</a>
+</div>
+<div class="select-bar" id="select-bar" data-fab-bar role="region" aria-label="Change selected products" hidden>
+  <div class="select-row">
+    <strong id="select-count" role="status">0 chosen</strong>
+    <button type="button" class="btn plain" id="select-all" disabled>Select all in this list</button>
+    <button type="button" class="btn plain" id="select-done">Done</button>
+  </div>
+  <div class="select-row">
+    <button type="button" class="btn primary" data-bulk="category" disabled>Put in a category</button>
+    <button type="button" class="btn plain" data-bulk="offline" disabled>Take offline</button>
+  </div>
+</div>
+<form method="POST" action="/products/bulk/check" id="select-form" hidden></form>
+<style>
+.select-start{display:flex;gap:16px;align-items:center;margin-bottom:10px}
+.select-start a{display:inline-flex;align-items:center;min-height:44px;color:var(--action);font-weight:600}
+.select-bar{position:fixed;left:0;right:0;bottom:0;z-index:25;padding:10px 16px calc(10px + var(--safe-b));background:var(--surface);border-top:.5px solid var(--line)}
+.select-row{display:flex;flex-wrap:wrap;gap:8px;align-items:center;justify-content:center;max-width:640px;margin:0 auto 8px}
+.select-row:last-child{margin-bottom:0}
+.select-row strong{margin-right:auto}
+.select-row .btn{min-height:44px}
+.select-row:last-child .btn{flex:1 1 140px}
+.select-bar .btn:disabled{opacity:.45;cursor:default}
+body.selecting{padding-bottom:calc(150px + var(--safe-b))}
+body.selecting .toolbar{display:none}
+.selecting .item[aria-pressed]{padding-right:44px}
+.selecting .item[aria-pressed]::after{content:"";position:absolute;right:12px;top:12px;width:24px;height:24px;border-radius:50%;border:2px solid var(--text-muted);background:var(--surface);box-sizing:border-box}
+.selecting .item[aria-pressed="true"]::after{content:"✓";border-color:var(--action);background:var(--action);color:var(--on-action);font:700 16px/20px var(--font);text-align:center}
+.selecting .item .chev{visibility:hidden}
+</style>
+<script>
+document.addEventListener("DOMContentLoaded", function () {
+  "use strict";
+  var $ = function (id) { return document.getElementById(id); };
+  var list = $("list"), q = $("q");
+  if (!list || !q) return;
+  var params = new URLSearchParams(location.search);
+  var chosen = new Set(), all = false, on = false, found = 0, filters = "", asked = 0;
+  $("select-start").hidden = false;
+
+  function pressed(sel, key) {
+    var b = document.querySelector(sel + ' [aria-pressed="true"]');
+    return b ? b.dataset[key] : "";
+  }
+  // The list's filters as GET /products/rows takes them.
+  function current() {
+    var text = q.value.trim().toLowerCase(), family = (params.get("family") || "").toLowerCase();
+    return { q: text, show: pressed(".segmented", "seg") || "active", category: pressed(".cats", "cat").toLowerCase(),
+      family: family && family === text ? family : "" };
+  }
+  function paint() {
+    list.querySelectorAll(".item").forEach(function (el) {
+      if (on) el.setAttribute("aria-pressed", all || chosen.has(el.dataset.id) ? "true" : "false");
+      else el.removeAttribute("aria-pressed");
+    });
+    var n = all ? found : chosen.size;
+    $("select-count").textContent = n + " chosen";
+    $("select-all").textContent = all ? "Clear" : found ? "Select all " + found + " in this list" : "Select all in this list";
+    $("select-all").disabled = !all && !found;
+    document.querySelectorAll("[data-bulk]").forEach(function (b) { b.disabled = !n; });
+  }
+  // How many the list holds comes from the server, which also chooses them.
+  function count() {
+    var mine = ++asked;
+    found = 0; paint();
+    fetch("/products/bulk/count?" + new URLSearchParams(current()), { credentials: "same-origin" })
+      .then(function (res) { if (!res.ok) throw new Error("HTTP " + res.status); return res.json(); })
+      .then(function (data) { if (mine === asked) { found = data.found; paint(); } })
+      .catch(function () {});
+  }
+  // A new search or filter is a new list: nothing hidden stays ticked.
+  function refresh() {
+    var now = JSON.stringify(current());
+    if (!on || now === filters) return;
+    filters = now; chosen.clear(); all = false; count();
+  }
+  function mode(want) {
+    on = want; all = false; chosen.clear(); filters = "";
+    document.body.classList.toggle("selecting", on);
+    list.classList.toggle("selecting", on);
+    $("select-bar").hidden = !on;
+    $("select-start").hidden = on;
+    paint(); refresh();
+  }
+  $("select-on").addEventListener("click", function () { mode(true); });
+  $("select-done").addEventListener("click", function () { mode(false); });
+  $("select-all").addEventListener("click", function () { all = !all; chosen.clear(); paint(); });
+  // While choosing, a tap ticks the row and does not open the product.
+  list.addEventListener("click", function (e) {
+    var el = e.target.closest(".item");
+    if (!on || !el) return;
+    e.stopPropagation();
+    if (all) {
+      all = false;
+      list.querySelectorAll(".item").forEach(function (o) { if (!o.hidden) chosen.add(o.dataset.id); });
+    }
+    if (chosen.has(el.dataset.id)) chosen.delete(el.dataset.id); else chosen.add(el.dataset.id);
+    paint();
+  }, true);
+  document.addEventListener("click", function () { setTimeout(refresh, 0); });
+  q.addEventListener("input", function () { setTimeout(refresh, 300); });
+  // Pages of a large list arrive later, without ticks.
+  new MutationObserver(function () { if (on) paint(); }).observe(list, { childList: true });
+
+  document.querySelectorAll("[data-bulk]").forEach(function (b) {
+    b.addEventListener("click", function () {
+      var form = $("select-form"), fields = current();
+      fields.action = b.dataset.bulk;
+      if (all) fields.all = "1"; else fields.ids = Array.from(chosen).join(",");
+      form.textContent = "";
+      Object.keys(fields).forEach(function (name) {
+        var input = document.createElement("input");
+        input.type = "hidden"; input.name = name; input.value = fields[name];
+        form.appendChild(input);
+      });
+      form.submit();
+    });
+  });
+
+  // Back from the check page: the search and category as they were.
+  var text = params.get("q"), category = (params.get("category") || "").toLowerCase();
+  if (text && !params.get("family")) { q.value = text; q.dispatchEvent(new Event("input")); }
+  if (category) document.querySelectorAll(".cats button").forEach(function (b) {
+    if (b.dataset.cat.toLowerCase() === category) b.click();
+  });
+});
+</script>
+{{ end }}

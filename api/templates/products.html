@@ -339,6 +339,7 @@ dialog.sheet.closing::backdrop{animation:fade .22s ease reverse forwards}
     Nobody has counted these products yet, so AumKeeper can’t say how many you have, and they can’t be sold until they are counted or a delivery is received.{{ if .ProductsCanSeeCost }} <a href="/products/counts">Count stock</a>{{ else }} Ask an owner or admin to count stock.{{ end }}
   </p>{{ end }}
   {{ if $s.NoPhoto }}<p class="restock-note above" id="nophoto-note" hidden><a class="btn primary" id="photograph" href="/products/photograph">Photograph these</a></p>{{ end }}
+  {{ if .ProductsCanSeeCost }}{{ template "product_select" . }}{{ end }}
   <section class="list" id="list" aria-label="Products"{{ if .ProductsPaged }} data-found="{{ .ProductsFound }}" data-next="{{ .ProductsNext }}"{{ end }}>
     {{ range .Products }}
     {{ template "product_item" (dict "Product" . "Cost" $.ProductsCanSeeCost) }}

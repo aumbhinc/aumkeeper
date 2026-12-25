@@ -180,9 +180,7 @@ func wholeWordMatches(products []domain.Product, words []string) []domain.Produc
 }
 
 // nameWords splits text into lower-case words of letters and digits.
-func nameWords(s string) []string {
-	return strings.FieldsFunc(strings.ToLower(s), func(r rune) bool { return !unicode.IsLetter(r) && !unicode.IsDigit(r) })
-}
+func nameWords(s string) []string { return domain.NameWords(s) }
 
 // invoiceMatch works out units, unit cost and margins for a line matched
 // to p. Prices and case costs are in whole cents; unit costs are compared

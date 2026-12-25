@@ -1,0 +1,146 @@
+{{ define "product_bulk" }}
+<!DOCTYPE html>
+<html lang="en" class="dark-ready">
+<head>
+<meta charset="UTF-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1.0" />
+<title>{{ .Title }} • AumKeeper ERP</title>
+{{ template "record_form_styles" }}
+<style>
+.bulk{max-width:560px}
+.bulk .back{display:inline-flex;align-items:center;min-height:44px}
+.bulk h2{font-size:1.05rem;margin:18px 0 8px}
+.bulk ul{margin:0;padding-left:20px;overflow-wrap:anywhere}
+.bulk li{margin:4px 0}
+.bulk .muted{color:var(--muted);font-size:.9rem}
+.bulk .field{margin:0 0 14px}
+.bulk .actions{display:flex;gap:12px;flex-wrap:wrap;margin-top:20px}
+.bulk .actions .btn{min-height:52px;flex:1 1 200px}
+.bulk .group{display:flex;gap:12px;align-items:flex-start;min-height:44px;font-weight:400;padding:10px 0;border-top:1px solid var(--border);overflow-wrap:anywhere}
+.bulk .group input{width:24px;height:24px;min-height:24px;flex:none;margin:0}
+.bulk .group span{display:block;min-width:0}
+</style>
+{{ template "app_meta" . }}
+</head>
+<body>
+{{ template "app_nav" (dict "Active" "products" "Account" $.Account "Tabs" false) }}
+{{ $v := .ProductBulk }}
+<main class="record-form bulk">
+  <header class="form-header">
+    <a class="back" href="{{ $v.Back }}">&larr; {{ if eq $v.Action "suggest" }}{{ if eq $v.Step "check" }}Suggestions{{ else }}Products{{ end }}{{ else }}Products{{ end }}</a>
+    <h1>{{ if eq $v.Step "suggest" }}Suggested categories{{ else if eq $v.Action "offline" }}Take offline{{ else }}Put in a category{{ end }}</h1>
+  </header>
+  {{ if $v.Error }}<p class="form-error" role="alert">{{ $v.Error }}</p>{{ end }}
+
+  {{ if eq $v.Step "choose" }}
+    <p>{{ $v.Total }} {{ if eq $v.Total 1 }}product{{ else }}products{{ end }} chosen.</p>
+    <form method="POST" action="/products/bulk/check">
+      {{ template "product_bulk_chosen" $v }}
+      {{ if $v.Categories }}
+      <div class="field">
+        <label for="bulk-to">One of your categories</label>
+        <select id="bulk-to" name="to">
+          <option value="">Choose a category</option>
+          {{ range $v.Categories }}<option value="{{ . }}"{{ if eq . $v.To }} selected{{ end }}>{{ . }}</option>{{ end }}
+        </select>
+      </div>
+      {{ end }}
+      <div class="field">
+        <label for="bulk-new">{{ if $v.Categories }}Or a new category{{ else }}Name the category{{ end }}</label>
+        <input id="bulk-new" name="newname" maxlength="100" autocomplete="off">
+      </div>
+      <div class="actions">
+        <button type="submit" class="btn btn-primary"{{ if not $v.Total }} disabled{{ end }}>Check the change</button>
+        <a class="btn" href="{{ $v.Back }}">Cancel</a>
+      </div>
+    </form>
+
+  {{ else if eq $v.Step "check" }}
+    {{ if $v.Changed }}<p class="form-error" role="alert">The products changed since you checked them, so nothing was changed. These are the new numbers. Check them, then confirm again.</p>{{ end }}
+    <p><strong>{{ $v.Total }} {{ if eq $v.Total 1 }}product{{ else }}products{{ end }} chosen.</strong> Nothing has changed yet.</p>
+    {{ if $v.Names }}
+    <ul>{{ range $v.Names }}<li>{{ . }}</li>{{ end }}</ul>
+    {{ if $v.More }}<p class="muted">and {{ $v.More }} more</p>{{ end }}
+    {{ end }}
+
+    <h2>What changes</h2>
+    {{ if eq $v.Action "offline" }}
+      <p>{{ if $v.Change }}{{ $v.Change }} {{ if eq $v.Change 1 }}product is{{ else }}products are{{ end }} online now and will be taken offline.{{ else }}None of these products is online, so there is nothing to take offline.{{ end }}</p>
+      {{ if and $v.Change $v.Same }}<p>{{ $v.Same }} {{ if eq $v.Same 1 }}is{{ else }}are{{ end }} already offline and will not change.</p>{{ end }}
+    {{ else }}
+      {{ if $v.Moves }}
+      <ul>{{ range $v.Moves }}<li>{{ .N }} from {{ with .From }}{{ . }}{{ else }}no category{{ end }} to {{ .To }}</li>{{ end }}</ul>
+      {{ else }}<p>Nothing to change: {{ if eq $v.Action "suggest" }}those products already have a category{{ else }}every product chosen is already in {{ $v.To }}{{ end }}.</p>{{ end }}
+      {{ if and $v.Change $v.Same }}<p>{{ $v.Same }} {{ if eq $v.Same 1 }}is{{ else }}are{{ end }} already in {{ $v.To }} and will not change.</p>{{ end }}
+    {{ end }}
+
+    <h2>What does not change</h2>
+    <p>Prices, stock and open orders stay as they are.{{ if eq $v.Action "offline" }} Orders customers have already placed are not cancelled. You can put these products online again from the online store.{{ end }}</p>
+
+    <form method="POST" action="/products/bulk/apply" id="bulk-apply">
+      {{ template "product_bulk_chosen" $v }}
+      <input type="hidden" name="to" value="{{ $v.To }}">
+      <input type="hidden" name="seen" value="{{ $v.Seen }}">
+      <input type="hidden" name="confirm" value="yes">
+      <div class="actions">
+        {{ if $v.Change }}<button type="submit" class="btn btn-primary">{{ if eq $v.Action "offline" }}Take {{ $v.Change }} offline{{ else }}Move {{ $v.Change }} {{ if eq $v.Change 1 }}product{{ else }}products{{ end }}{{ end }}</button>{{ end }}
+        <a class="btn" href="{{ $v.Back }}">Cancel</a>
+      </div>
+    </form>
+    <script>
+    // One tap is enough: the button rests while the change is made.
+    (function () {
+      var form = document.getElementById("bulk-apply"), button = form.querySelector("button");
+      form.addEventListener("submit", function (e) {
+        if (form.dataset.sent) { e.preventDefault(); return; }
+        form.dataset.sent = "1";
+        if (button) button.setAttribute("aria-disabled", "true");
+      });
+      window.addEventListener("pageshow", function () { delete form.dataset.sent; if (button) button.removeAttribute("aria-disabled"); });
+    })();
+    </script>
+
+  {{ else }}
+    {{ if not $v.Unfiled }}
+      <p>Every product has a category, so there is nothing to suggest.</p>
+    {{ else if not $v.Filed }}
+      <p>You have no categories yet. Choose some products and put them in a category first. AumKeeper can then suggest where the others belong.</p>
+    {{ else if not $v.Suggestions }}
+      <p>{{ $v.Unfiled }} {{ if eq $v.Unfiled 1 }}product has{{ else }}products have{{ end }} no category, and none clearly matches the products already in one by its name or brand.</p>
+    {{ else }}
+      <p>{{ $v.Unfiled }} {{ if eq $v.Unfiled 1 }}product has{{ else }}products have{{ end }} no category. Tick the groups that look right. You will check them before anything changes.</p>
+      <form method="POST" action="/products/bulk/check">
+        <input type="hidden" name="action" value="suggest">
+        {{ range $v.Suggestions }}
+        <label class="group">
+          <input type="checkbox" name="group" value="{{ .Key }}">
+          <span><strong>{{ .Count }} {{ if eq .Count 1 }}product looks{{ else }}products look{{ end }} like {{ .Category }}</strong>
+          <span class="muted">Why: {{ .Reason }}</span>
+          <span class="muted">{{ range $i, $n := .Examples }}{{ if $i }}, {{ end }}{{ $n }}{{ end }}{{ if gt .Count (len .Examples) }} and more{{ end }}</span></span>
+        </label>
+        {{ end }}
+        <div class="actions">
+          <button type="submit" class="btn btn-primary">Check the ticked groups</button>
+          <a class="btn" href="/products">Cancel</a>
+        </div>
+      </form>
+    {{ end }}
+  {{ end }}
+</main>
+</body>
+</html>
+{{ end }}
+
+{{/* What the next step of a change to many products needs to choose them again. */}}
+{{ define "product_bulk_chosen" }}
+<input type="hidden" name="action" value="{{ .Action }}">
+{{ if eq .Action "suggest" }}
+{{ range .Groups }}<input type="hidden" name="group" value="{{ . }}">{{ end }}
+{{ else }}
+{{ if .All }}<input type="hidden" name="all" value="1">{{ else }}<input type="hidden" name="ids" value="{{ .IDs }}">{{ end }}
+<input type="hidden" name="q" value="{{ .Q }}">
+<input type="hidden" name="show" value="{{ .Show }}">
+<input type="hidden" name="category" value="{{ .Category }}">
+<input type="hidden" name="family" value="{{ .Family }}">
+{{ end }}
+{{ end }}

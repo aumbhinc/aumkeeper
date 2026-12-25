@@ -25,6 +25,15 @@ type ProductRepository interface {
 	// Search returns the page of products q asks for, and how many match in
 	// all (0 when the page itself is empty).
 	Search(ctx context.Context, workspaceID int, q ProductQuery) ([]domain.Product, int, error)
+	// BulkList is every product q asks for (no paging), in the list's name
+	// order, with what a change to many at once looks at (#1699).
+	BulkList(ctx context.Context, workspaceID int, q ProductQuery) ([]BulkProduct, error)
+	// BulkApply locks the products q asks for, lets decide say what changes
+	// from what they are now, and makes those changes and their history lines
+	// in one transaction. It returns how many products changed.
+	BulkApply(ctx context.Context, workspaceID int, q ProductQuery, by domain.User, decide func([]BulkProduct) (BulkChange, error)) (int, error)
+	// CategoryNames is every product's name, brand and category.
+	CategoryNames(ctx context.Context, workspaceID int) (filed, unfiled []BulkProduct, err error)
 	// Totals counts and values the whole catalog.
 	Totals(ctx context.Context, workspaceID int) (ProductTotals, error)
 	// Categories lists the catalog's categories (forSale: of active products).

@@ -219,6 +219,8 @@ type RenderData struct {
 	ProductsError  string
 	// Photograph is the walk through products without a picture (#1670).
 	Photograph PhotographView
+	// ProductBulk is changing many products at once (#1699).
+	ProductBulk ProductBulkView
 	// ProductsSummary totals the catalog for the products page.
 	ProductsSummary ProductsSummary
 	// ProductsPaged is set for a large catalog: Products is only its first

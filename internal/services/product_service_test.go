@@ -195,6 +195,15 @@ func (f *fakeProductRepo) Totals(context.Context, int) (repository.ProductTotals
 }
 
 func (f *fakeProductRepo) Categories(context.Context, int, bool) ([]string, error) { return nil, nil }
+func (f *fakeProductRepo) BulkList(context.Context, int, repository.ProductQuery) ([]repository.BulkProduct, error) {
+	return nil, nil
+}
+func (f *fakeProductRepo) BulkApply(context.Context, int, repository.ProductQuery, domain.User, func([]repository.BulkProduct) (repository.BulkChange, error)) (int, error) {
+	return 0, nil
+}
+func (f *fakeProductRepo) CategoryNames(context.Context, int) ([]repository.BulkProduct, []repository.BulkProduct, error) {
+	return nil, nil, nil
+}
 
 func validProduct() domain.Product {
 	return domain.Product{WorkspaceID: 1, Name: "Basmati Rice 5kg", Price: 12.99, Cost: 8.5, StockQuantity: 40, ReorderLevel: 10}
