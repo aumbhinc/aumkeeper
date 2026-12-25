@@ -52,7 +52,7 @@ func NewChecklistRepository(r *Repositories) ChecklistRepository {
 
 func (r *checklistRepository) ForDay(ctx context.Context, workspaceID int, day time.Time) ([]domain.Checklist, error) {
 	rows, err := r.repos.DB.Query(ctx, `
-		SELECT c.id, c.name, i.id, i.title, t.item_id IS NOT NULL, COALESCE(t.done_by_name, ''), COALESCE(t.done_at, 'epoch')
+		SELECT c.id, c.name, c.created_at, i.id, i.title, t.item_id IS NOT NULL, COALESCE(t.done_by_name, ''), COALESCE(t.done_at, 'epoch')
 		FROM checklists c
 		LEFT JOIN checklist_items i ON i.checklist_id = c.id AND NOT i.archived
 		LEFT JOIN checklist_ticks t ON t.item_id = i.id AND t.day = $2::date
@@ -67,14 +67,15 @@ func (r *checklistRepository) ForDay(ctx context.Context, workspaceID int, day t
 	for rows.Next() {
 		var cid int
 		var cname string
+		var added time.Time
 		var iid *int
 		var title *string
 		var it domain.ChecklistItem
-		if err := rows.Scan(&cid, &cname, &iid, &title, &it.Done, &it.DoneBy, &it.DoneAt); err != nil {
+		if err := rows.Scan(&cid, &cname, &added, &iid, &title, &it.Done, &it.DoneBy, &it.DoneAt); err != nil {
 			return nil, fmt.Errorf("scan checklist: %w", err)
 		}
 		if len(out) == 0 || out[len(out)-1].ID != cid {
-			out = append(out, domain.Checklist{ID: cid, Name: cname})
+			out = append(out, domain.Checklist{ID: cid, Name: cname, AddedAt: added})
 		}
 		if iid != nil {
 			it.ID, it.Title = *iid, *title

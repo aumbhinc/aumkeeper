@@ -31,6 +31,7 @@ func PickupStatusPath(slug, token string) string {
 }
 
 type pickupStatusView struct {
+	PolicyNote  string // the store's own words about cancellations
 	Store       repository.Storefront
 	Code        string
 	Title       string
@@ -107,12 +108,19 @@ func pickupStatusFor(store repository.Storefront, s repository.PickupStatus, tok
 	if store.TimeZone != "" {
 		loc = repository.StoreLocation(store)
 	}
+	// With automatic cancelling off nothing keeps a deadline, so none is stated.
+	if !pickupexpiry.Enabled(os.Getenv) {
+		s.Times.AcceptBy, s.Deadlines.AcceptBy, s.Deadlines.CollectBy = nil, nil, nil
+	}
 	when := func(t time.Time) string { return t.In(loc).Format("Mon, Jan 2 at 3:04 PM MST") }
 	v := pickupStatusView{
 		Store: store, Code: domain.Order{Number: s.Number}.Code(), Stage: s.Stage,
 		PlacedAt: when(s.PlacedAt), UpdatedAt: when(s.UpdatedAt),
 		Due: s.DueCents, Total: s.TotalCents, Terminal: s.Terminal(),
 		RefreshLink: PickupStatusPath(store.Slug, token),
+	}
+	if !v.Terminal {
+		v.PolicyNote = s.Deadlines.Note
 	}
 	for _, line := range s.Lines {
 		v.Lines = append(v.Lines, cartLine{Name: line.Name, Quantity: line.Quantity, Total: line.TotalCents})
@@ -153,13 +161,18 @@ func pickupStatusFor(store repository.Storefront, s repository.PickupStatus, tok
 		v.Step, v.Title = 3, "Ready for pickup"
 		v.Message = "Your order is waiting for you at " + store.DisplayName + "."
 		v.Next = "Bring your order number " + v.Code + ". " + pay
+		if by := repository.PickupDeadlineLabel(s.Deadlines.CollectBy, loc); by != "" {
+			v.Next += " Please collect it by " + by + ". After that the order is cancelled."
+		}
 	case "collected":
 		v.Step, v.Title = 4, "Picked up"
 		v.Message = "This order was collected. Thank you!"
 	case "cancelled":
 		v.Step, v.Title = 0, "Cancelled"
 		v.Message = "This order was cancelled. You will not be charged for it."
-		if s.DeclineReason != "" {
+		if s.Uncollected {
+			v.Message = "This order was ready but was not collected in time, so it was cancelled. You will not be charged for it."
+		} else if s.DeclineReason != "" {
 			v.Message = "The store couldn't take this order: " + s.DeclineReason + ". You will not be charged for it."
 		}
 		v.Next = "Contact the store if you think this is a mistake."
@@ -167,6 +180,9 @@ func pickupStatusFor(store repository.Storefront, s repository.PickupStatus, tok
 		v.Step, v.Title = 1, "Received"
 		v.Message = store.DisplayName + " has your order and will start preparing it soon."
 		v.Next = "We'll show it here when it's ready. " + pay
+		if by := repository.PickupDeadlineLabel(s.Deadlines.AcceptBy, loc); by != "" {
+			v.Next += " If the store hasn't accepted it by " + by + ", it is cancelled and you pay nothing."
+		}
 	}
 	if late && (s.Stage == "accepted" || s.Stage == "preparing") {
 		// Past the store's own estimate and still not ready.
@@ -175,7 +191,7 @@ func pickupStatusFor(store repository.Storefront, s repository.PickupStatus, tok
 		v.Next = "Wait for the store to mark it ready before you go, or contact the store. " + pay
 	}
 	// A deadline from the store's own rules (#1556) is kept as it is.
-	if by := s.Times.AcceptBy; by != nil && s.Stage == "new" && pickupexpiry.Enabled(os.Getenv) && !strings.Contains(v.Next, "accepted it by") {
+	if by := s.Times.AcceptBy; by != nil && s.Stage == "new" && !strings.Contains(v.Next, "accepted it by") {
 		v.Next += " If the store hasn't accepted it by " + when(*by) + ", it is cancelled and you pay nothing."
 	}
 	if !v.Terminal {

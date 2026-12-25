@@ -95,7 +95,7 @@ func SaveStudioDraft(ctx context.Context, db StorefrontQueryer, workspaceID int,
 		// if no one else saved a draft in the meantime.
 		err = db.QueryRow(ctx, `
 			INSERT INTO storefront_studio_drafts (workspace_id, theme, revision, updated_by, updated_at)
-			SELECT s.workspace_id, $2, 1, $3, now() FROM storefronts s WHERE s.workspace_id = $1
+			SELECT s.workspace_id, $2, s.last_studio_revision + 1, $3, now() FROM storefronts s WHERE s.workspace_id = $1
 			ON CONFLICT (workspace_id) DO NOTHING
 			RETURNING revision`, workspaceID, raw, by).Scan(&revision)
 	} else {
@@ -126,7 +126,18 @@ func DiscardStudioDraft(ctx context.Context, db CommerceDB, workspaceID int) err
 	if _, err := db.Exec(ctx, `DELETE FROM storefront_studio_hero_images WHERE workspace_id = $1`, workspaceID); err != nil {
 		return err
 	}
-	_, err := db.Exec(ctx, `DELETE FROM storefront_studio_drafts WHERE workspace_id = $1`, workspaceID)
+	return removeStudioDraft(ctx, db, workspaceID)
+}
+
+// removeStudioDraft deletes the draft and keeps its number on the store: the
+// next draft goes on from there. Starting at 1 again would let a page opened
+// on the old draft publish or replace the new one. The store is locked before
+// the draft, as in PublishStudioDraft.
+func removeStudioDraft(ctx context.Context, db CommerceDB, workspaceID int) error {
+	_, err := db.Exec(ctx, `
+		WITH s AS MATERIALIZED (SELECT workspace_id FROM storefronts WHERE workspace_id = $1 FOR UPDATE),
+		gone AS (DELETE FROM storefront_studio_drafts d USING s WHERE d.workspace_id = s.workspace_id RETURNING d.revision)
+		UPDATE storefronts SET last_studio_revision = gone.revision FROM gone WHERE storefronts.workspace_id = $1`, workspaceID)
 	return err
 }
 

@@ -143,7 +143,7 @@ func (h *DashboardHandler) loadDecisions(r *http.Request, v *render.DashboardVie
 		item := render.DashboardDecision{ID: d.ID, Summary: d.Summary, Status: d.Status, Reason: d.Reason, ActorID: d.ActorID}
 		switch d.Kind {
 		case "workforce-shifts":
-			item.Title, item.URL = "Long shifts", "/timeclock"
+			item.Title, item.URL = "Long shifts", "/timesheet/review"
 		case "receivables":
 			item.Title, item.URL = "Overdue invoices", "/invoices"
 		case "inventory":
@@ -362,11 +362,19 @@ func fillDashboard(v *render.DashboardView, o services.Overview) {
 		})
 	}
 	if o.LongShifts > 0 {
-		v.Attention = append(v.Attention, render.AttentionItem{
-			Icon: "clock", Tone: "orange", Href: "/timeclock",
+		// Clocking someone out saves the time of the tap, so a forgotten
+		// clock-out is fixed where the real end time is entered (#1693).
+		// Members can't change hours; the time clock shows them who it is.
+		item := render.AttentionItem{
+			Icon: "clock", Tone: "orange", Href: "/timesheet/review",
 			Title:  plural(o.LongShifts, "shift") + " open over 12 hours",
-			Detail: "May have forgotten to clock out",
-		})
+			Detail: "May have forgotten to clock out. Enter the time they left.",
+		}
+		if !v.CanManage {
+			item.Href = "/timeclock"
+			item.Detail = "May have forgotten to clock out. Ask an owner or admin to enter the time they left."
+		}
+		v.Attention = append(v.Attention, item)
 	}
 
 	if v.CanManage {

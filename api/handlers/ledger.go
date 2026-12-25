@@ -130,6 +130,9 @@ func (h *LedgerHandler) page(w http.ResponseWriter, r *http.Request, status int,
 	case "reopened":
 		v.Notice = "Books reopened. The change is recorded."
 	}
+	if n := listNotice(r, services.ListExpenses); n != "" {
+		v.Notice = n
+	}
 	h.booksPanel(r, v)
 
 	var err error

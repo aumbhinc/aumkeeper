@@ -70,6 +70,10 @@ details.days .num{text-align:right}
     <div class="kpi"><div class="label">Overdue today</div><div class="value{{ if $v.OverdueCount }} red{{ end }}">{{ currency $v.Overdue }}</div><div class="sub">{{ $v.OverdueCount }} invoice{{ if ne $v.OverdueCount 1 }}s{{ end }}</div></div>
   </div>
 
+  <section id="register-report">
+    <div class="card"><ul class="list plain"><li class="row-i"><span class="body"><span class="name"><a href="/register-report" style="color:var(--action);display:inline-flex;align-items:center;min-height:44px">Read another register's report</a></span><span class="sub">Do you sell on another company's register? See what its sales report means. Nothing is saved.</span></span></li></ul></div>
+  </section>
+
   {{ if $v.MissingCost }}
   <section id="missing-costs">
     <div class="sec"><div><h2>Products missing a cost</h2><p>Sales of these products in this period have no cost recorded, so gross profit can't be worked out.</p></div></div>

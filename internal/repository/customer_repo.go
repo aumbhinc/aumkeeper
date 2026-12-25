@@ -261,6 +261,8 @@ func (r *customerRepository) Activity(ctx context.Context, workspaceID, recent i
 				       COALESCE(t.invoice_number, 0), t.method, (-t.cents)::bigint, COALESCE(t.reversal_id, t.payment_id)
 				FROM financial_tender_events t
 				WHERE t.workspace_id = $1 AND t.customer_id IS NOT NULL
+				  AND NOT EXISTS (SELECT 1 FROM invoices v
+				      WHERE v.id = t.invoice_id AND v.workspace_id = t.workspace_id AND v.status = 'void')
 			) e
 		) ranked
 		WHERE n <= $2

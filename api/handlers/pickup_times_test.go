@@ -80,6 +80,23 @@ func TestPickupStatusStatesOnlyRealDeadlines(t *testing.T) {
 	if v := view("new", &by); strings.Contains(v.Next, "cancelled") {
 		t.Errorf("automatic cancelling is off, but the page says %q", v.Next)
 	}
+	// The same for deadlines from the store's own rules (#1556).
+	for stage, says := range map[string]string{"new": "accepted it by", "ready": "collect it by"} {
+		own := func() string {
+			return pickupStatusFor(repository.Storefront{Slug: "corner", DisplayName: "Corner Shop"}, repository.PickupStatus{
+				Number: 42, Stage: stage, PlacedAt: placed, UpdatedAt: placed, Times: repository.PickupTimes{AcceptBy: &by},
+				Deadlines: repository.PickupDeadlines{AcceptBy: &by, CollectBy: &by},
+			}, "secret-token", time.UTC, placed.Add(time.Hour)).Next
+		}
+		t.Setenv("PICKUP_EXPIRY_DISABLED", "")
+		if next := own(); strings.Count(next, says) != 1 {
+			t.Errorf("%s, own rules: %q", stage, next)
+		}
+		t.Setenv("PICKUP_EXPIRY_DISABLED", "true")
+		if next := own(); strings.Contains(next, says) || strings.Contains(next, "cancelled") {
+			t.Errorf("%s, own rules: automatic cancelling is off, but the page says %q", stage, next)
+		}
+	}
 }
 
 // Staff see the same times in the pickup list.
@@ -132,5 +149,17 @@ func TestPickupQueueShowsTimes(t *testing.T) {
 	booked.Stage = "new"
 	if row := pickupQueueRow(booked, ny, false, usd); row.CancelsAt != "" {
 		t.Errorf("automatic cancelling is off, but the list says %q", row.CancelsAt)
+	}
+	// The same for deadlines from the store's own rules (#1556).
+	booked.CancelsAt, ready.CancelsAt = &by, &by
+	for _, order := range []repository.PickupWorkflow{booked, ready} {
+		t.Setenv("PICKUP_EXPIRY_DISABLED", "")
+		if row := pickupQueueRow(order, ny, false, usd); row.CancelsAt != "Mar 15, 1:00 PM EDT" {
+			t.Errorf("%s, own rules: the list says %q", order.Stage, row.CancelsAt)
+		}
+		t.Setenv("PICKUP_EXPIRY_DISABLED", "true")
+		if row := pickupQueueRow(order, ny, false, usd); row.CancelsAt != "" {
+			t.Errorf("%s, own rules: automatic cancelling is off, but the list says %q", order.Stage, row.CancelsAt)
+		}
 	}
 }

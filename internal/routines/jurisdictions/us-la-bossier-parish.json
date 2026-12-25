@@ -1,0 +1,83 @@
+{
+  "key": "us-la-bossier-parish",
+  "name": "Bossier Parish, outside city limits",
+  "within": "us-la",
+  "checked": "2026-12-23",
+  "unknown": [
+    "Parish alcohol hours come from training guides for alcohol sellers, not from the code itself. Confirm them with the Police Jury, 318-965-2329, or on your permit.",
+    "Alcohol above 3.2 percent by weight may not be sold in wards 3 (outside Plain Dealing), 4 and 5, nor in ward 6 outside Police Jury District 2 (Ordinance 4708). Ask which ward and district the store is in.",
+    "Whether wine may be sold on Sunday: guides disagree. The set keeps it locked until the Police Jury says otherwise."
+  ],
+  "add": [
+    {
+      "key": "alcohol-hours",
+      "title": "Stop alcohol sales on time",
+      "category": "compliance",
+      "department": "store",
+      "role": "Shift lead",
+      "location": "Coolers",
+      "priority": "critical",
+      "cadence": "daily at 01:45",
+      "due_minutes": 15,
+      "steps": [
+        "Lock or cover the alcohol. No sales from 2:00 to 7:00 in the morning",
+        "Set the register to refuse alcohol until 7:00",
+        "If a customer argues, say it is the law and call the manager"
+      ],
+      "basis": "law",
+      "minutes": 4,
+      "needs": [
+        "alcohol"
+      ],
+      "source": "Bossier Parish Code chapter 6, as seller training guides describe it",
+      "confirm": "Confirm with the Police Jury first."
+    },
+    {
+      "key": "alcohol-sunday",
+      "title": "Saturday midnight: lock liquor and wine for Sunday",
+      "category": "compliance",
+      "department": "store",
+      "role": "Shift lead",
+      "location": "Coolers",
+      "priority": "critical",
+      "cadence": "weekly on sat at 23:45",
+      "due_minutes": 15,
+      "steps": [
+        "By midnight, lock or cover the liquor and wine. They stay locked all of Sunday, until 7:00 on Monday",
+        "Packaged beer may be sold until 2:00 in the morning, then on Sunday from 7:00 to midnight",
+        "Set the register to refuse the rest",
+        "If a customer argues, say it is the law and call the manager"
+      ],
+      "basis": "law",
+      "minutes": 4,
+      "needs": [
+        "alcohol"
+      ],
+      "source": "Bossier Parish Code chapter 6, as seller training guides describe it",
+      "confirm": "Confirm with the Police Jury first."
+    },
+    {
+      "key": "alcohol-sunday-night",
+      "title": "Sunday night: beer stops at midnight",
+      "category": "compliance",
+      "department": "store",
+      "role": "Shift lead",
+      "location": "Coolers",
+      "priority": "critical",
+      "cadence": "weekly on sun at 23:45",
+      "due_minutes": 15,
+      "steps": [
+        "Lock or cover the beer by midnight. No sales until 7:00 on Monday",
+        "Set the register to refuse alcohol until then",
+        "If a customer argues, say it is the law and call the manager"
+      ],
+      "basis": "law",
+      "minutes": 4,
+      "needs": [
+        "alcohol"
+      ],
+      "source": "Bossier Parish Code chapter 6, as seller training guides describe it",
+      "confirm": "Confirm with the Police Jury first."
+    }
+  ]
+}

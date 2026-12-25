@@ -1,11 +1,13 @@
 package handlers
 
 import (
+	"encoding/csv"
 	"errors"
 	"fmt"
 	"io"
 	"log"
 	"net/http"
+	"net/url"
 	"slices"
 	"strconv"
 	"strings"
@@ -16,7 +18,8 @@ import (
 )
 
 // ListImportHandler adds many tasks, customers or orders at once
-// (/tasks/import, /customers/import, /orders/import): paste a list or choose
+// (/tasks/import, /customers/import, /orders/import), and shifts, expenses and
+// suppliers the same way (/schedule/import, /ledger/import, /purchasing/import): paste a list or choose
 // a CSV, check it, then add it (#1678). Owners and admins only.
 type ListImportHandler struct {
 	Renderer *render.Renderer
@@ -36,6 +39,7 @@ var listPages = map[string]render.ListImportView{
 		Columns:     "Task, Assigned to, Due date, Priority, Repeat, Notes",
 		Placeholder: "Clean the fryer, Maria, tomorrow\nCount the drawer, daily",
 		One:         "task", Many: "tasks",
+		Example: [][]string{{"Task", "Assigned to", "Due date", "Priority", "Repeat", "Notes"}, {"", "Maria Lopez", "2026-12-31", "High", "Weekly", "Use the blue cloth"}},
 	},
 	services.ListCustomers: {
 		Nav: "customers", Title: "Add several customers", Intro: "A name is enough. Nobody is contacted.",
@@ -44,6 +48,7 @@ var listPages = map[string]render.ListImportView{
 		Columns:     "Name (or First name and Last name), Company, Phone, Email, Address, City, State, ZIP, Notes",
 		Placeholder: "Maria Lopez, 555-123-4567\nJohn Smith, john@example.com, Smith Catering",
 		One:         "customer", Many: "customers",
+		Example: [][]string{{"Name", "Company", "Phone", "Email", "Address", "City", "State", "ZIP", "Notes"}, {"", "Smith Catering", "555-123-4567", "john@example.com", "1 Main St", "Garland", "Texas", "75040", ""}},
 	},
 	services.ListOrders: {
 		Nav: "orders", Title: "Add several orders", Intro: "New orders to be paid later. For past sales, don't use this page.",
@@ -52,6 +57,34 @@ var listPages = map[string]render.ListImportView{
 		Columns:     "Customer, Product or SKU, Quantity, Date, Order number, Notes",
 		Placeholder: "Maria Lopez, Orange juice, 3\nMaria Lopez, Bagel, 12\nWalk-in, Coffee, 1",
 		One:         "order", Many: "orders",
+		Example: [][]string{{"Customer", "Product or SKU", "Quantity", "Date", "Order number", "Notes"}, {"", "Orange juice", "3", "2026-12-31", "101", "Leave at the counter"}},
+	},
+	services.ListShifts: {
+		Nav: "staffs", Title: "Add a schedule", Intro: "Added as drafts. Your team sees them after you publish the week.",
+		Label:       "One shift on each line, or a week's schedule",
+		Help:        "Write who, the day and the hours, with commas between them. Or paste your week from a spreadsheet: names down the side, days across the top.",
+		Columns:     "Staff, Monday to Sunday (or dates), Position. For a line per shift: Staff, Date, Start, End, Position, Notes",
+		Placeholder: "Maria Lopez, Monday, 9am-5pm, Cashier\nSam King, Tuesday, 4pm-11pm",
+		One:         "shift", Many: "shifts", AskWeek: true,
+		Example: [][]string{{"Staff", "Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday", "Sunday", "Position"}, {"", "9am-5pm", "off", "9am-1pm, 5pm-9pm", "", "9am-5pm", "", "", "Cashier"}},
+	},
+	services.ListSuppliers: {
+		Nav: "products", Title: "Add several suppliers", Intro: "A name is enough. Nobody is contacted.",
+		Label:       "One supplier on each line",
+		Help:        "A contact, phone number, email or payment terms can follow the name, with commas between them.",
+		Columns:     "Supplier, Contact, Phone, Email, Payment terms, Lead time days, Notes",
+		Placeholder: "Garland Beverage, 555-123-4567, Net 30\nFresh Bakery, orders@example.com",
+		One:         "supplier", Many: "suppliers",
+		Example: [][]string{{"Supplier", "Contact", "Phone", "Email", "Payment terms", "Lead time days", "Notes"}, {"", "Ana Diaz", "555-123-4567", "orders@example.com", "Net 30", "7", ""}},
+	},
+	services.ListExpenses: {
+		Nav: "ledger", Title: "Add several expenses", Intro: "What you paid goes into your ledger as expenses. Sales and income can't be added here.",
+		Label:       "One expense on each line",
+		Help:        "Write the date, what it was and the amount, with commas between them.",
+		Columns:     "Date, Category, Paid to, Description, Amount",
+		Placeholder: "2026-12-01, Rent, 1500\n2026-12-03, Utilities, Water bill, 84.20",
+		One:         "expense", Many: "expenses",
+		Example: [][]string{{"Paid to", "Date", "Category", "Description", "Amount"}, {"", "2026-12-01", "Rent", "December rent", "1500.00"}},
 	},
 }
 
@@ -78,8 +111,24 @@ func (h *ListImportHandler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	switch {
+	case strings.HasSuffix(r.URL.Path, "/template"):
+		// The example row is marked, and is never added if it is left in.
+		w.Header().Set("Content-Type", "text/csv; charset=utf-8")
+		w.Header().Set("Content-Disposition", fmt.Sprintf(`attachment; filename="aumkeeper-%s.csv"`, strings.ReplaceAll(listPages[kind].Many, " ", "-")))
+		ex := listPages[kind].Example
+		row := append([]string{services.ListTemplateRow}, ex[1][1:]...)
+		cw := csv.NewWriter(w)
+		_ = cw.WriteAll([][]string{ex[0], row})
 	case r.Method == http.MethodGet || r.Method == http.MethodHead:
-		h.show(w, r, http.StatusOK, listPage(kind))
+		v := listPage(kind)
+		if v.AskWeek {
+			week, err := time.Parse(time.DateOnly, r.URL.Query().Get("week"))
+			if err != nil {
+				week = h.Service.Today(r.Context())
+			}
+			v.Week = week.Format(time.DateOnly)
+		}
+		h.show(w, r, http.StatusOK, v)
 	case r.Method == http.MethodPost:
 		h.post(w, r, kind, strings.HasSuffix(r.URL.Path, "/commit"))
 	default:
@@ -125,19 +174,31 @@ func (h *ListImportHandler) post(w http.ResponseWriter, r *http.Request, kind st
 			list = data
 		}
 	}
-	day, _ := time.Parse(time.DateOnly, r.PostFormValue("day"))
+	in := services.ListContext{Currency: businessCurrency(r)}
+	in.Day, _ = time.Parse(time.DateOnly, r.PostFormValue("day"))
+	if v.AskWeek {
+		in.Week, _ = time.Parse(time.DateOnly, r.PostFormValue("week"))
+		if v.Week = r.PostFormValue("week"); in.Week.IsZero() {
+			v.Week = ""
+		}
+	}
 	if commit {
-		h.commit(w, r, v, typed, list, day)
+		h.commit(w, r, v, typed, list, in)
 		return
 	}
 
-	plan, err := h.Service.Plan(r.Context(), workspaceID(r), kind, list, day)
+	plan, err := h.Service.Plan(r.Context(), workspaceID(r), kind, list, in)
 	if err != nil {
 		h.fail(w, r, v, typed, err, "Something went wrong, and nothing was saved. Please check the list again.")
 		return
 	}
 	v.Checking, v.List, v.Removed, v.Day = true, plan.Text, plan.Removed, plan.Day.Format(time.DateOnly)
 	v.Add, v.Skip, v.Fix, v.Rows = plan.Add, plan.Skip, plan.Fix, listImportRows(r, plan.Rows)
+	v.Warn = strings.Join(plan.Warn, " ")
+	if v.AskWeek {
+		v.Week = plan.Week.Format(time.DateOnly)
+		v.WeekLabel = plan.Week.Format("Mon, Jan 2") + " – " + plan.Week.AddDate(0, 0, 6).Format("Mon, Jan 2, 2006")
+	}
 	v.Headings, v.Ignored, v.Unread = plan.Headings, plan.Ignored, plan.Unread
 	if kind == services.ListOrders {
 		v.Money = "Prices come from your products, and items are taken out of stock. "
@@ -150,8 +211,8 @@ func (h *ListImportHandler) post(w http.ResponseWriter, r *http.Request, kind st
 	h.show(w, r, http.StatusOK, v)
 }
 
-func (h *ListImportHandler) commit(w http.ResponseWriter, r *http.Request, v render.ListImportView, typed string, list []byte, day time.Time) {
-	res, err := h.Service.Add(r.Context(), workspaceID(r), v.Kind, list, day, actor(r))
+func (h *ListImportHandler) commit(w http.ResponseWriter, r *http.Request, v render.ListImportView, typed string, list []byte, in services.ListContext) {
+	res, err := h.Service.Add(r.Context(), workspaceID(r), v.Kind, list, in, actor(r))
 	if err != nil {
 		h.fail(w, r, v, typed, err, "Something went wrong, and some of the list may not have been added. Check it again: anything already added is skipped.")
 		return
@@ -164,7 +225,11 @@ func (h *ListImportHandler) commit(w http.ResponseWriter, r *http.Request, v ren
 		h.show(w, r, http.StatusOK, v)
 		return
 	}
-	http.Redirect(w, r, fmt.Sprintf("/%s?list=%d-%d", v.Kind, res.Added, res.Already), http.StatusSeeOther)
+	to := fmt.Sprintf("/%s?list=%d-%d", v.Kind, res.Added, res.Already)
+	if v.AskWeek {
+		to += "&week=" + url.QueryEscape(v.Week)
+	}
+	http.Redirect(w, r, to, http.StatusSeeOther)
 }
 
 // listNotice says how many were saved, after adding a list, or "".

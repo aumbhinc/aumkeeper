@@ -1,0 +1,52 @@
+{
+  "key": "night_closed",
+  "name": "Nobody works at night",
+  "change": [
+    {
+      "key": "cooler-temps",
+      "cadence": "every 4 hours 06:00-22:00"
+    },
+    {
+      "key": "safe-drop",
+      "cadence": "every 4 hours 06:00-22:00"
+    },
+    {
+      "key": "forecourt-round",
+      "cadence": "every 3 hours 06:00-22:00"
+    },
+    {
+      "key": "door-lock-check",
+      "cadence": "daily at 21:30"
+    },
+    {
+      "key": "cooler-stock",
+      "cadence": "daily at 14:30"
+    },
+    {
+      "key": "restroom-deep",
+      "cadence": "daily at 15:00"
+    },
+    {
+      "key": "shelf-dates",
+      "cadence": "daily at 16:00"
+    },
+    {
+      "key": "beverage-clean",
+      "cadence": "daily at 19:00"
+    },
+    {
+      "key": "floor-care",
+      "cadence": "daily at 20:30"
+    },
+    {
+      "key": "alcohol-sunday",
+      "cadence": "weekly on sat at 21:30"
+    }
+  ],
+  "add": [],
+  "drop": [
+    "store-round-night",
+    "alcohol-hours",
+    "alcohol-sunday-night"
+  ]
+}

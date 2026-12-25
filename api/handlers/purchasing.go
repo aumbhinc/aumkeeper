@@ -1,6 +1,7 @@
 package handlers
 
 import (
+	"cmp"
 	"errors"
 	"fmt"
 	"log"
@@ -14,6 +15,7 @@ import (
 	moneyfmt "aumkeeper/internal/money"
 	"aumkeeper/internal/render"
 	"aumkeeper/internal/repository"
+	"aumkeeper/internal/services"
 
 	"github.com/jackc/pgx/v5/pgxpool"
 )
@@ -144,7 +146,7 @@ func (h *PurchasingHandler) overview(w http.ResponseWriter, r *http.Request, sta
 	cur := businessCurrency(r)
 	ctx, ws := r.Context(), workspaceID(r)
 	loc := config.BusinessLocation(ctx, h.Location)
-	v := render.PurchasingView{Error: errMsg, Notice: purchasingNotices[r.URL.Query().Get("done")], Token: newFormToken(),
+	v := render.PurchasingView{Error: errMsg, Notice: cmp.Or(listNotice(r, services.ListSuppliers), purchasingNotices[r.URL.Query().Get("done")]), Token: newFormToken(),
 		LineSlots: []int{1, 2, 3, 4, 5}}
 	fail := func(what string, err error) {
 		log.Printf("❌ Purchasing %s: %v", what, err)

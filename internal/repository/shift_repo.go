@@ -20,9 +20,11 @@ type ShiftRepository interface {
 	// Create adds a shift for a staff member of the workspace (ErrNotFound
 	// if the staff member is not theirs).
 	Create(ctx context.Context, s domain.Shift, userID int) (int, error)
-	// Update changes a shift's staff, times, position and notes. A changed
-	// shift goes back to draft so staff see it only once republished.
-	Update(ctx context.Context, s domain.Shift) error
+	// Update changes a shift's staff, times, position and notes, and says
+	// whether staff still see it. A published shift given to someone else or
+	// moved to other times goes back to draft until it is republished; one
+	// that only got a new note or position stays published (#1692).
+	Update(ctx context.Context, s domain.Shift) (published bool, err error)
 	Delete(ctx context.Context, workspaceID, id int) error
 	// Publish marks every draft starting in [from, to) as published, records
 	// the publication (rec.WeekStart, rec.ActorEmail, rec.Acknowledged) when
@@ -99,21 +101,25 @@ func (r *shiftRepository) Create(ctx context.Context, s domain.Shift, userID int
 	return id, nil
 }
 
-func (r *shiftRepository) Update(ctx context.Context, s domain.Shift) error {
-	tag, err := r.repos.DB.Exec(ctx, `
+func (r *shiftRepository) Update(ctx context.Context, s domain.Shift) (bool, error) {
+	var published bool
+	err := r.repos.DB.QueryRow(ctx, `
 		UPDATE shifts SET staff_id = st.id, starts_at = $4, ends_at = $5, position = $6, notes = $7,
-		       published_at = NULL, updated_at = NOW()
+		       published_at = CASE WHEN shifts.staff_id = st.id AND shifts.starts_at = $4 AND shifts.ends_at = $5
+		                           THEN shifts.published_at END,
+		       updated_at = NOW()
 		FROM staff st
 		WHERE shifts.workspace_id = $1 AND shifts.id = $2 AND st.workspace_id = $1 AND st.id = $3
-		  AND (st.id = shifts.staff_id OR COALESCE(NULLIF(st.status, ''), 'active') = 'active')`,
-		s.WorkspaceID, s.ID, s.StaffID, s.Start, s.End, s.Position, s.Notes)
+		  AND (st.id = shifts.staff_id OR COALESCE(NULLIF(st.status, ''), 'active') = 'active')
+		RETURNING shifts.published_at IS NOT NULL`,
+		s.WorkspaceID, s.ID, s.StaffID, s.Start, s.End, s.Position, s.Notes).Scan(&published)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return false, ErrNotFound
+	}
 	if err != nil {
-		return fmt.Errorf("update shift: %w", err)
+		return false, fmt.Errorf("update shift: %w", err)
 	}
-	if tag.RowsAffected() == 0 {
-		return ErrNotFound
-	}
-	return nil
+	return published, nil
 }
 
 func (r *shiftRepository) Delete(ctx context.Context, workspaceID, id int) error {

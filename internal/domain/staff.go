@@ -53,6 +53,11 @@ type Staff struct {
 	// UserID is the login linked to this record, set by List; 0 for none.
 	UserID int
 
+	// CanSignIn is set by List when they are a member of the business now,
+	// by login or by email; Invited when an invitation is waiting.
+	CanSignIn bool
+	Invited   bool
+
 	// System timestamps
 	CreatedAt time.Time
 	UpdatedAt time.Time

@@ -118,6 +118,10 @@ func TestParkedSaleKeepsDateInBrowser(t *testing.T) {
 		run("reload for "+label,
 			chromedp.Navigate(base+"/addorder"),
 			chromedp.WaitVisible(`.tile[data-name="Cold brew coffee"]`, chromedp.ByQuery),
+			// The sale sent before the reload is still kept in the browser. The
+			// page takes no sale until the server has said whether it was
+			// recorded.
+			chromedp.Poll(`!document.getElementById("orderForm").inert`, nil, chromedp.WithPollingTimeout(10*time.Second)),
 		)
 		var got string
 		run("save for later: "+label, chromedp.Evaluate(`(() => {

@@ -339,6 +339,15 @@ a.fact span{color:var(--action)}
           </ul>
           {{ end }}
 
+          {{ if and $.StaffCanManage (eq .Status "active") }}
+          <div class="sec"><h3>Schedule</h3><a href="/schedule?staff={{ .ID }}">{{ icon "plus" }}Add a shift</a></div>
+          {{ end }}
+          {{ if .CanInvite }}
+          <form method="POST" action="/team/invite" class="sec" data-confirm="Email {{ .Name }} an invitation at {{ .Email }}? They join as a Member."><input type="hidden" name="email" value="{{ .Email }}"><input type="hidden" name="role" value="member"><h3>No sign-in needed</h3><button class="btn" type="submit">Invite to sign in</button></form>
+          {{ else if .Invited }}
+          <div class="sec"><h3>Invited to sign in</h3><a href="/team">See invitation</a></div>
+          {{ end }}
+
           {{ if or .Email .Phone }}
           <div class="facts">
             {{ if .Phone }}{{ if .PhoneURI }}<a class="fact" href="{{ .PhoneURI }}"><small>Phone</small><span>{{ .Phone }}</span></a>{{ else }}<div class="fact"><small>Phone</small><span>{{ .Phone }}</span></div>{{ end }}{{ end }}
@@ -358,8 +367,9 @@ a.fact span{color:var(--action)}
     <p>Please try again in a moment.</p>
     {{ else }}
     <h2>No staff yet</h2>
-    <p>Add your first team member to track working hours and assign responsibilities.</p>
-    <a class="btn primary" href="/addstaff">Add staff</a>
+    <p>Type a name to start. Shifts and tasks work straight away; the rest can wait.</p>
+    <a class="btn primary" href="/addstaff">Add staff</a>{{ if .StaffCanManage }}
+    <a class="btn" href="/staffs/import">Add several</a>{{ end }}
     {{ end }}
   </div>
   {{ end }}

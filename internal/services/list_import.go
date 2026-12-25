@@ -8,9 +8,12 @@ import (
 	"regexp"
 	"slices"
 	"strings"
+	"sync"
 	"time"
 
+	"aumkeeper/internal/accounting"
 	"aumkeeper/internal/config"
+	"aumkeeper/internal/currency"
 	"aumkeeper/internal/domain"
 	"aumkeeper/internal/repository"
 	"aumkeeper/internal/sheetimport"
@@ -23,15 +26,18 @@ import (
 // MaxListBytes limits one pasted or uploaded list, spreadsheets included.
 const MaxListBytes = 2 << 20
 
-// What a list holds.
+// What a list holds, named after the page it belongs to.
 const (
 	ListTasks     = "tasks"
 	ListCustomers = "customers"
 	ListOrders    = "orders"
+	ListShifts    = "schedule"
+	ListSuppliers = "purchasing"
+	ListExpenses  = "ledger"
 )
 
 // ListMax is how many lines one list may have.
-var ListMax = map[string]int{ListTasks: 1000, ListCustomers: 2000, ListOrders: 500}
+var ListMax = map[string]int{ListTasks: 1000, ListCustomers: 2000, ListOrders: 500, ListShifts: 1000, ListSuppliers: 1000, ListExpenses: 1000}
 
 // ErrList is a problem with the whole list; its text is for the owner.
 var ErrList = errors.New("the list could not be read")
@@ -58,13 +64,16 @@ type ListRow struct {
 	// Notes are details that were left out or changed. They never stop
 	// the row being added.
 	Notes []string
-	// Total is an order's total in cents, tax included.
+	// Total is an order's total, tax included, or an expense, in cents.
 	Total    int64
 	HasTotal bool
 
 	task     domain.Task
 	customer domain.Customer
 	order    domain.Order
+	shift    domain.Shift
+	entry    domain.LedgerEntry
+	supplier repository.SupplierInput
 	ref      string     // an order's number in the list
 	dated    bool       // the list says the order's day
 	cells    [][]string // the row's lines again, to correct and send back
@@ -85,6 +94,11 @@ type ListPlan struct {
 	Removed bool
 	// Day is the business day that "today" and "Friday" were read from.
 	Day time.Time
+	// Week is the Monday that "Tue" on a schedule belongs to.
+	Week     time.Time
+	Currency currency.Currency
+	// Warn is what the owner should look at before adding.
+	Warn []string
 	// TaxRate is the sales tax added to orders, in percent.
 	TaxRate float64
 
@@ -134,18 +148,34 @@ type ListImportService struct {
 	Products  *ProductService
 	Orders    *OrderService
 	Books     ClosedBooks
+	Schedule  *ScheduleService
+	Ledger    *LedgerService
 	Location  *time.Location
 	Now       func() time.Time
 }
 
-// Plan says what adding the list would do. It saves nothing. day is the day
-// an earlier check used, so that "tomorrow" still means the same after
-// midnight; zero, or more than a day away, means today.
-func (s *ListImportService) Plan(ctx context.Context, workspaceID int, kind string, src []byte, day time.Time) (ListPlan, error) {
+// ListContext is what a list is read against.
+type ListContext struct {
+	// Day is the day an earlier check used, so that "tomorrow" still means
+	// the same after midnight; zero, or more than a day away, means today.
+	Day time.Time
+	// Week is any day of the week a schedule is for; zero means this week.
+	Week     time.Time
+	Currency currency.Currency
+}
+
+// Today is the business's own day.
+func (s *ListImportService) Today(ctx context.Context) time.Time {
+	return config.BusinessDate(s.Now(), config.BusinessLocation(ctx, s.Location))
+}
+
+// Plan says what adding the list would do. It saves nothing.
+func (s *ListImportService) Plan(ctx context.Context, workspaceID int, kind string, src []byte, in ListContext) (ListPlan, error) {
 	if workspaceID <= 0 {
 		return ListPlan{}, ErrNoWorkspace
 	}
-	today := config.BusinessDate(s.Now(), config.BusinessLocation(ctx, s.Location))
+	today := s.Today(ctx)
+	day := in.Day
 	if d := today.Sub(day); d < -24*time.Hour || d > 24*time.Hour {
 		day = today
 	}
@@ -153,12 +183,22 @@ func (s *ListImportService) Plan(ctx context.Context, workspaceID int, kind stri
 	if err != nil {
 		return ListPlan{}, err
 	}
-	plan.Day = day
+	if in.Week.IsZero() {
+		in.Week = day
+	}
+	plan.Day, plan.Currency = day, in.Currency
+	plan.Week = in.Week.AddDate(0, 0, -(int(in.Week.Weekday())+6)%7)
 	switch kind {
 	case ListTasks:
 		err = s.planTasks(ctx, workspaceID, &plan, recs)
 	case ListCustomers:
 		err = s.planCustomers(ctx, workspaceID, &plan, recs)
+	case ListShifts:
+		err = s.planShifts(ctx, workspaceID, &plan, recs)
+	case ListSuppliers:
+		err = s.planSuppliers(ctx, workspaceID, &plan, recs)
+	case ListExpenses:
+		err = s.planExpenses(ctx, workspaceID, &plan, recs)
 	default:
 		err = s.planOrders(ctx, workspaceID, &plan, recs)
 	}
@@ -182,14 +222,15 @@ func (s *ListImportService) Plan(ctx context.Context, workspaceID int, kind stri
 
 // Add saves the rows Plan would add. Sending the same list again, even at
 // the same moment, adds nothing twice.
-func (s *ListImportService) Add(ctx context.Context, workspaceID int, kind string, src []byte, day time.Time, by domain.User) (ListResult, error) {
-	plan, err := s.Plan(ctx, workspaceID, kind, src, day)
+func (s *ListImportService) Add(ctx context.Context, workspaceID int, kind string, src []byte, in ListContext, by domain.User) (ListResult, error) {
+	plan, err := s.Plan(ctx, workspaceID, kind, src, in)
 	res := ListResult{Text: plan.Text, Removed: plan.Removed}
 	if err != nil {
 		return res, err
 	}
 	var tasks []domain.Task
 	var customers []domain.Customer
+	var shifts []domain.Shift
 	for _, r := range plan.Rows {
 		switch {
 		case r.Outcome == ListFix:
@@ -200,6 +241,29 @@ func (s *ListImportService) Add(ctx context.Context, workspaceID int, kind strin
 			tasks = append(tasks, r.task)
 		case kind == ListCustomers:
 			customers = append(customers, r.customer)
+		case kind == ListShifts:
+			shifts = append(shifts, r.shift)
+		case kind == ListSuppliers:
+			err := s.Repo.AddSupplier(ctx, workspaceID, r.supplier, by)
+			switch {
+			case err == nil:
+				res.Added++
+			case errors.Is(err, repository.ErrSupplierExists):
+				res.Already++
+			default:
+				return res, fmt.Errorf("add supplier list, line %d: %w", r.Line, err)
+			}
+		case kind == ListExpenses:
+			var field *FieldError
+			switch _, err := s.Ledger.AddEntry(ctx, r.entry, by.ID); {
+			case err == nil:
+				res.Added++
+			case errors.As(err, &field), errors.Is(err, accounting.ErrPeriodClosed):
+				r.Outcome, r.Reason = ListFix, err.Error()
+				res.Left = append(res.Left, r)
+			default:
+				return res, fmt.Errorf("add expense list, line %d: %w", r.Line, err)
+			}
 		default:
 			r.order.CreatedBy = by
 			_, err := s.Orders.CreateOrder(ctx, r.order)
@@ -224,19 +288,25 @@ func (s *ListImportService) Add(ctx context.Context, workspaceID int, kind strin
 		res.Added, err = s.Repo.AddTasks(ctx, workspaceID, tasks)
 	case ListCustomers:
 		res.Added, err = s.Repo.AddCustomers(ctx, workspaceID, customers)
+	case ListShifts:
+		res.Added, err = s.Repo.AddShifts(ctx, workspaceID, shifts, by.ID)
 	}
 	if err != nil {
 		return res, err
 	}
-	res.Already += len(tasks) + len(customers)
-	if kind != ListOrders {
-		res.Already -= res.Added
+	if saved := len(tasks) + len(customers) + len(shifts); saved > 0 {
+		res.Already = saved - res.Added
 	}
 	var left listWriter
 	if len(res.Left) > 0 && plan.heading != nil {
 		left.write(0, plan.heading)
 	}
+	wrote := map[int]bool{} // a line of a schedule can hold several shifts
 	for _, r := range res.Left {
+		if wrote[r.Line] {
+			continue
+		}
+		wrote[r.Line] = true
 		for _, c := range r.cells {
 			left.write(0, c)
 		}
@@ -276,22 +346,30 @@ var listHeadings = map[string]map[string]string{
 	},
 }
 
-func init() {
-	for _, names := range listHeadings {
+// headingNames are listHeadings by the name NormalizeHeader gives them.
+var headingNames = sync.OnceValue(func() map[string]map[string]string {
+	out := map[string]map[string]string{}
+	for kind, names := range listHeadings {
+		out[kind] = map[string]string{}
 		for n, col := range names {
-			names[sheetimport.NormalizeHeader(n)] = col
+			out[kind][sheetimport.NormalizeHeader(n)] = col
 		}
 	}
-}
+	return out
+})
 
 // headingRow reads a heading row, or returns nil when rec isn't one.
 func headingRow(kind string, rec []string) (cols, ignored []string) {
 	cols = make([]string, len(rec))
 	for i, h := range rec {
+		if kind == ListShifts && h != "" && headingNames()[kind][sheetimport.NormalizeHeader(h)] == "" && dayColumn(h) {
+			cols[i] = dayPrefix + h
+			continue
+		}
 		if strings.Contains(h, "@") || len(digits(h)) >= 7 {
 			return nil, nil
 		}
-		cols[i] = listHeadings[kind][sheetimport.NormalizeHeader(h)]
+		cols[i] = headingNames()[kind][sheetimport.NormalizeHeader(h)]
 		if cols[i] == "" && h != "" {
 			ignored = append(ignored, h)
 		}
@@ -314,6 +392,23 @@ func headingRow(kind string, rec []string) (cols, ignored []string) {
 		}
 	case ListCustomers:
 		if !has("name") && !has("first") && !has("company") {
+			return nil, nil
+		}
+	case ListShifts:
+		grid := slices.ContainsFunc(cols, func(c string) bool { return strings.HasPrefix(c, dayPrefix) })
+		if !has("staff") || !grid && !has("times") && !has("start") {
+			// A grid often has nothing above the names.
+			if days := len(rec) - len(ignored); rec[0] != "" || days < 3 || !grid {
+				return nil, nil
+			}
+			cols[0] = "staff"
+		}
+	case ListSuppliers:
+		if !has("name") {
+			return nil, nil
+		}
+	case ListExpenses:
+		if !has("amount") || !has("date") {
 			return nil, nil
 		}
 	default:
@@ -341,9 +436,9 @@ func (r listRec) get(col string) string {
 	return ""
 }
 
-// listTemplateRow starts the example row of a downloaded template. It is
+// ListTemplateRow starts the example row of a downloaded template. It is
 // never added.
-const listTemplateRow = "EXAMPLE (delete this row)"
+const ListTemplateRow = "EXAMPLE (delete this row)"
 
 // parseList reads a typed or pasted list, a CSV file or an Excel workbook.
 func parseList(ctx context.Context, kind string, src []byte) ([]listRec, ListPlan, error) {
@@ -436,7 +531,7 @@ func parseList(ctx context.Context, kind string, src []byte) ([]listRec, ListPla
 			}
 			continue
 		}
-		if strings.EqualFold(rec[0], listTemplateRow) {
+		if strings.EqualFold(rec[0], ListTemplateRow) {
 			continue
 		}
 		for i := range rec {

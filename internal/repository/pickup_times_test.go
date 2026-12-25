@@ -107,6 +107,28 @@ func TestPickupTimesMatchBookingAndExpiry(t *testing.T) {
 		t.Errorf("another business reads %+v, %v", times, err)
 	}
 
+	// The deadline follows the rules the order was placed under. Without any
+	// it is 48 hours, or the end of the booked time when that is later.
+	placed := slot.Add(-72 * time.Hour)
+	bookedDeadline := func(what string, want time.Time) {
+		t.Helper()
+		times, err := PickupTimesFor(ctx, pool, ws, []int{booked})
+		if at := times[booked].AcceptBy; err != nil || at == nil || !at.Equal(want) {
+			t.Errorf("%s: deadline %v, want %v (%v)", what, at, want, err)
+		}
+	}
+	if _, err := pool.Exec(ctx, `UPDATE orders SET created_at = $2 WHERE id = $1`, booked, placed); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := pool.Exec(ctx, `UPDATE pickup_order_rules SET accept_hours = 4, hold_booked = false WHERE order_id = $1`, booked); err != nil {
+		t.Fatal(err)
+	}
+	bookedDeadline("the store's 4 hours", placed.Add(4*time.Hour))
+	if _, err := pool.Exec(ctx, `DELETE FROM pickup_order_rules WHERE order_id = $1`, booked); err != nil {
+		t.Fatal(err)
+	}
+	bookedDeadline("no rules of its own", slot.Add(30*time.Minute))
+
 	// The expiry leaves the order alone until the deadline, then cancels it.
 	goLive, ok, err := repo.PickupExpiryGoLive(ctx)
 	if err != nil || !ok {

@@ -25,12 +25,12 @@ Sizes are the whole request body with a few characters of input and an empty ima
 
 | Call | Input bound | Rate limit | Time limit | Answered without a model first |
 |---|---|---|---|---|
-| Command bar | 500 characters, invoice text 20,000 | 20 a minute per address, shared with the other Aum routes | 20 s (`ASSISTANT_TIMEOUT`) | empty or too long input, wrong role, and now a plain gross profit question |
+| Command bar | 500 characters, invoice text 20,000 | 20 a minute per address, shared with the other Aum routes | 20 s (`ASSISTANT_TIMEOUT`) | empty or too long input, wrong role, a plain gross profit question, and a repeated `Idempotency-Key` |
 | Guide | 600 characters | 5 a minute per address, 100 a day per business, 500 a day in all | 15 s | no |
 | Invoice photo | 5 MB, 8,000 × 8,000 pixels | the shared 20 a minute | 45 s | bad or large file; a repeated `Idempotency-Key` returns the stored result |
 | Product photo | the same | the shared 20 a minute; Go online 10 a minute | 35 s; Go online 30 s | the same; Go online also skips a photo already saved from that form |
 | Website helper | 300 characters | per address 6 a minute and 40 a day; 2,000 a day in all | 20 s | empty or too long question |
-| Planner | 1,000 characters | the shared 20 a minute | no limit of its own | not a member, bad job length, and now a form already sent |
+| Planner | 1,000 characters | the shared 20 a minute | 1 minute | not a member, bad job length, a form already sent, and a form still being planned |
 
 Limits are set in `cmd/myapp/main.go`. Signed-in calls also need a plan that includes Aum.
 
@@ -62,15 +62,21 @@ So at the fallback price an invoice photo never fits under a $0.50 cap. That was
 3. **An image was reserved at 1,600 tokens.** High-resolution models bill [up to 4,784](https://platform.claude.com/docs/en/build-with-claude/vision). This makes the caps refuse photos sooner, by up to 3,184 tokens each.
 4. **"What was my gross profit today?" paid for a model call.** It is the app's own suggestion. A whole command that asks for gross profit today, yesterday, this week, this month or last month is now answered from the records, with the same role check. Any other wording goes to the model.
 5. **A session form sent again asked the planner again.** Nothing could be started with a used key, so the model is no longer asked.
+6. **A command sent twice with one `Idempotency-Key` asked the model twice** (#1577), because the key was checked only by the tool that runs after the model. The command bar now claims the key before asking, on the executor's own record (`aum_executions`, `internal/aum/once.go`), and keeps the router's answer there. No migration. A second request while the first is working is told to try again shortly, without a model call; a later one gets the stored answer. An error or refusal is not kept, so the same key asks again. A run cut off by a crash can be taken over after 30 seconds (the 20 s model limit plus 10). The record is per business, person and key.
+7. **The page sent no key.** `assistant.js` now sends a new one with every Send, and the same one with **Try again**.
+8. **A session form sent twice at once asked the planner twice** (#1577). The second now sees the first's claim and is told the job is still being planned. The claim lasts at most one minute, which now also limits the planner call.
+
+To keep an answer that is paid for, neither call is cancelled when the browser goes away; the time limits above still apply.
 
 ## Checked and left alone
 
 - **`max_tokens`.** Not lowered. The limit includes any thinking the model does, which was not measured. A lower limit could cut a real answer off, and a cut-off answer is paid for and thrown away.
 - **Prompt caching.** The website helper already caches, and its prompt is far over the [512-token minimum](https://platform.claude.com/docs/en/build-with-claude/prompt-caching) for Claude Opus 5.5. It was not added elsewhere. The other system prompts are 1,554 bytes or less, likely under 512 tokens (not counted with a tokenizer). The command bar's prompt and schema together (2.8 KB) may pass it, but a cache write costs more than plain input and pays off only if another call follows within 5 minutes. Traffic is not known.
 - **Whether the website helper's cache pays.** At list price it saves money only if more than about 1 question in 5 finds the cache warm. The spend table does not record cache tokens, so this cannot be read from it today.
-- **Double taps.** The command bar, photo buttons and Go online form already block a second tap in the browser. No answer cache was added.
-- **The session form** has no such block. A second tap while the first plan is still being drawn up can still ask twice.
-- **A command sent twice with one `Idempotency-Key`** asks the model twice, because the key is checked after the model answers. The app's own page does not send a key.
+- **Double taps.** The command bar, photo buttons and Go online form block a second tap in the browser. There is no answer cache across keys: the same words with a new key get a fresh answer.
+- **The floating Aum button and the photo buttons** send no key. The floating button clears its box on send and has no retry, so a key would not be reused. A photo tried again is a new model call.
+- **A command with no key** (another client) is not claimed: each one asks the model.
+- **Slow answers may not reach the browser.** The server's write timeout is 10 seconds (`cmd/myapp/deadline.go`) and only uploads extend it, while the command bar allows the model 20. Read from the code, not observed in production. **Try again** now gets the stored answer without paying again, but the timeout itself is unchanged.
 - **Cancelled and timed-out calls** are released although they may be billed. Open pull requests #1442 and #1404 change this.
 - **Guide effort.** It is the only call with no effort setting, and its limit is 400 tokens. If the model thinks by default, thinking could use much of that. Not verified; it needs a real call to check.
 

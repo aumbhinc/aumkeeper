@@ -133,10 +133,14 @@ func pickupQueueRow(row repository.PickupWorkflow, loc *time.Location, mailEnabl
 		}
 		return value.In(loc).Format("Jan 2, 3:04 PM MST")
 	}
+	// With automatic cancelling off nothing keeps a deadline, so none is stated.
+	if !pickupexpiry.Enabled(os.Getenv) {
+		row.CancelsAt, row.Times.AcceptBy = nil, nil
+	}
 	item := render.PickupQueueRow{
 		Version: row.Version, Event: newPickupEventKey(), Declined: row.DeclineReason,
-		EstimateAt: date(row.EstimateAt),
-		ID:         row.OrderID, InvoiceID: row.InvoiceID, TaskID: row.TaskID, Code: domain.Order{Number: row.Number}.Code(),
+		EstimateAt: date(row.EstimateAt), CancelsAt: date(row.CancelsAt),
+		ID: row.OrderID, InvoiceID: row.InvoiceID, TaskID: row.TaskID, Code: domain.Order{Number: row.Number}.Code(),
 		Customer: row.Customer, Stage: row.Stage, Details: row.Details, CheckoutEmail: row.CheckoutEmail, Due: money.Format(row.Due), Outstanding: row.Due > 0,
 		DueCents: int64(math.Round(row.Due * 100)), Items: row.Items, Note: row.Note,
 		PreparingAt: date(row.PreparingAt), ReadyAt: date(row.ReadyAt), CollectedAt: date(row.CollectedAt),
@@ -150,7 +154,7 @@ func pickupQueueRow(row repository.PickupWorkflow, loc *time.Location, mailEnabl
 		item.PickupTime = pickupTimeLabel(row.Times.Slot, loc)
 	}
 	// A deadline from the store's own rules (#1556) is kept as it is.
-	if item.CancelsAt == "" && row.Stage == "new" && pickupexpiry.Enabled(os.Getenv) {
+	if item.CancelsAt == "" && row.Stage == "new" {
 		item.CancelsAt = date(row.Times.AcceptBy)
 	}
 	switch row.Stage {
@@ -399,7 +403,7 @@ func (h *PickupQueueHandler) resend(w http.ResponseWriter, r *http.Request, work
 		return
 	}
 	result := "resent"
-	for _, event := range []string{repository.PickupEventReceived, repository.PickupEventReady, repository.PickupEventCancelled, repository.PickupEventCollected} {
+	for _, event := range []string{repository.PickupEventReceived, repository.PickupEventReady, repository.PickupEventCollectReminder, repository.PickupEventCancelled, repository.PickupEventCollected} {
 		out, ok := pickupmail.DeliverNow(r.Context(), h.repo.MailDB(), h.mailer, h.baseURL, workspaceID, id, event, "")
 		if !ok {
 			continue
