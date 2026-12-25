@@ -387,7 +387,7 @@ func (h *CustomerDocsHandler) upload(w http.ResponseWriter, r *http.Request) {
 	}
 	if err != nil {
 		log.Println("❌ document request link:", err)
-		serviceUnavailable(w)
+		serviceUnavailable(w, r)
 		return
 	}
 	status := http.StatusOK

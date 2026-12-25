@@ -55,7 +55,7 @@
             {{ if .Store.HasLogo }}<img src="{{ .BrandBase }}logo" alt="" width="56" height="56" style="object-fit:contain">{{ end }}
             <h1>{{ .Store.DisplayName }}</h1>
         </div>
-        {{ if and .Ordering (not .Preview) }}<a class="commerce-button commerce-secondary commerce-cart-link" href="/shop/{{ .Store.Slug }}/cart"><svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round" aria-hidden="true"><path d="M2 4h3l3 12h11l3-9H6"/><circle cx="10" cy="20" r="1"/><circle cx="18" cy="20" r="1"/></svg>Cart{{ if and .Kitchen .CartCount }} ({{ .CartCount }}){{ end }}{{ if .CartCount }}<span class="shop-cart-sum"> · {{ .CartCount }} {{ if eq .CartCount 1 }}item{{ else }}items{{ end }} · {{ money .CartCents }}</span>{{ end }}</a>{{ end }}
+        {{ if and .Ordering (not .Preview) }}<a class="commerce-button commerce-secondary commerce-cart-link" href="/shop/{{ .Store.Slug }}/cart"><svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round" aria-hidden="true"><path d="M2 4h3l3 12h11l3-9H6"/><circle cx="10" cy="20" r="1"/><circle cx="18" cy="20" r="1"/></svg>Cart{{ if and .Kitchen .CartCount }} ({{ .CartCount }}){{ end }}{{ if .CartCount }}<span class="shop-cart-sum"> · {{ .CartCount }} {{ if eq .CartCount 1 }}item{{ else }}items{{ end }} · {{ money .Store.Currency .CartCents }}</span>{{ end }}</a>{{ end }}
     </header>
     {{ with .NavItems }}<nav class="shop-nav" aria-label="Store menu"><ul>{{ range . }}<li>{{ if .Href }}<a class="commerce-link" href="{{ .Href }}">{{ .Label }}</a>{{ else }}<span>{{ .Label }}</span>{{ end }}</li>{{ end }}</ul></nav>{{ end }}
     {{ if .Kitchen }}{{ template "shop_kitchen" . }}{{ else }}{{ template "shop_promo" . }}
@@ -92,7 +92,9 @@ addEventListener("pageshow", function () {
             cents += n * Number(i.getAttribute("data-cents"));
         });
         bar.hidden = count === 0;
-        button.textContent = "Add " + count + " to cart · $" + (cents / 100).toFixed(2);
+        var d = Number(button.getAttribute("data-decimals"));
+        button.textContent = "Add " + count + " to cart · " + button.getAttribute("data-symbol") +
+            (cents / 100).toLocaleString(button.getAttribute("data-locale"), { minimumFractionDigits: d, maximumFractionDigits: d, useGrouping: button.hasAttribute("data-grouped") });
     }
     inputs.forEach(function (i) { i.addEventListener("input", total); i.addEventListener("change", total); });
     total();
@@ -213,11 +215,11 @@ addEventListener("pageshow", function () {
                     <h3 id="product-{{ .ID }}">{{ if $.Preview }}{{ .Name }}{{ else }}<a class="commerce-link shop-product-link" href="/shop/{{ $.Store.Slug }}/p/{{ .ID }}">{{ .Name }}</a>{{ end }}</h3>
                     {{ with .Variant }}<p class="commerce-small"><span class="commerce-muted">Option:</span> {{ . }}</p>{{ end }}
                     {{ with .Description }}<p class="commerce-description commerce-muted commerce-small">{{ . }}</p>{{ end }}
-                    <strong class="commerce-price">{{ if and .Inquiry (eq .PriceCents 0) }}Price on request{{ else }}{{ money .PriceCents }}{{ end }}</strong>
+                    <strong class="commerce-price">{{ if and .Inquiry (eq .PriceCents 0) }}Price on request{{ else }}{{ money $.Store.Currency .PriceCents }}{{ end }}</strong>
                     {{ if and .Inquiry (not .Pickup) (not .Delivery) (not .Shipping) }}
                     <p class="commerce-small">Ask for a quote</p>
                     {{ else }}
-                    <p class="commerce-small{{ if not .InStock }} commerce-muted{{ end }}">{{ if .InStock }}Available{{ else }}Sold out{{ end }}</p>
+                    <p class="commerce-small{{ if not .InStock }} commerce-muted{{ end }}">{{ if .InStock }}Available{{ else if .NotCounted }}Not available online yet{{ else }}Sold out{{ end }}</p>
                     {{ end }}
                     {{ if and .Inquiry $.Asking }}{{ if $.Preview }}<span class="commerce-button commerce-secondary" aria-disabled="true" title="Preview only">Request a quote</span>{{ else }}<a class="commerce-button commerce-secondary" href="/shop/{{ $.Store.Slug }}/ask?product={{ .ID }}">Request a quote<span class="commerce-sr-only"> for {{ .Name }}</span></a>{{ end }}{{ end }}
                 </div>
@@ -237,7 +239,7 @@ addEventListener("pageshow", function () {
             {{ end }}
         </div>
         {{ if and .Products .Ordering .CartItems }}
-        <div class="commerce-actions commerce-cartbar"><button class="commerce-button" id="add-to-cart"{{ if .Preview }} disabled title="Preview only"{{ end }}>Add to cart</button></div>
+        <div class="commerce-actions commerce-cartbar"><button class="commerce-button" id="add-to-cart"{{ template "cart_money" .Money }}{{ if .Preview }} disabled title="Preview only"{{ end }}>Add to cart</button></div>
         {{ end }}
     </form>
     {{ if .NextHref }}<a class="commerce-link" href="{{ .NextHref }}">More products</a>{{ else if .Next }}<a class="commerce-link" href="?after={{ .Next }}{{ if .Draft }}&amp;draft=1{{ end }}">More products</a>{{ end }}
@@ -250,3 +252,6 @@ addEventListener("pageshow", function () {
     </section>
     {{ end }}
 {{ end }}
+{{/* How the script writes the Add to cart total, the same as the prices the
+     server writes: US dollars without separators. */}}
+{{ define "cart_money" }} data-symbol="{{ .Symbol }}" data-decimals="{{ .Decimals }}" data-locale="{{ if .Lakh }}en-IN{{ else }}en-US{{ end }}"{{ if ne .Code "USD" }} data-grouped{{ end }}{{ end }}

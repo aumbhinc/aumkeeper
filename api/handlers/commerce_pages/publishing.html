@@ -16,16 +16,40 @@
         </div>
     </header>
 
-    {{ if .Problem }}<p class="commerce-error" id="problem" role="alert">{{ .Problem }}{{ with .ProblemID }} <a class="commerce-link" href="#product-{{ . }}">Go to the product</a>{{ end }}</p>{{ end }}
+    {{ if .Problem }}<p class="commerce-error" id="problem" role="alert">{{ .Problem }}{{ with .ProblemID }} <a class="commerce-link" href="{{ if $.CheckAge }}/products/{{ . }}#age{{ else }}#product-{{ . }}{{ end }}">Go to the product</a>{{ end }}</p>{{ end }}
     {{ with .NewInquiries }}<p class="commerce-notice" role="status"><strong>{{ . }} new quote request{{ if ne . 1 }}s{{ end }}.</strong> <a class="commerce-link" href="/online-store/inquiries">Reply to customers</a></p>{{ end }}
     {{ with .Added }}<p class="commerce-notice" role="status">Products added to your online store: {{ . }}.</p>{{ end }}
+    {{ with .LeftOut }}{{ template "left_out" . }}{{ end }}
     {{ if not .Open }}<p class="commerce-notice">Customers can't see these yet. <a href="/online-store">Turn on your store</a>.</p>{{ end }}
-    {{ if .Waiting }}
-    <form class="commerce-card commerce-stack" method="post">
-        <input type="hidden" name="action" value="all">
-        <p>Products with a price that aren't online yet: {{ .Waiting }}. Add them all for pickup at your shop prices.</p>
-        <div class="commerce-actions"><button class="commerce-button">Sell all online</button></div>
-    </form>
+    {{ with .Counts }}
+    <section class="commerce-card commerce-stack" id="publish-counts" aria-labelledby="counts-h">
+        <h2 id="counts-h">Your products</h2>
+        <ul>
+            <li><strong>{{ .Online }}</strong> online</li>
+            <li><strong>{{ .Ready }}</strong> ready to publish{{ with .ReadyNoStock }} ({{ . }} with no stock){{ end }}</li>
+            {{ template "publish_left_out" . }}
+        </ul>
+        {{ if .Ready }}
+        <form method="get" action="/online-store/products">
+            <input type="hidden" name="confirm" value="all">
+            <div class="commerce-actions"><button class="commerce-button">Publish all eligible products</button></div>
+        </form>
+        {{ end }}
+        {{/* A held category is published only by name, so its form shows even when it is the only one. */}}
+        {{ if or (gt (len .Categories) 1) .HeldCategory }}
+        <form class="commerce-stack" method="get" action="/online-store/products">
+            <input type="hidden" name="confirm" value="category">
+            <div class="commerce-field">
+                <label for="publish-category">{{ if .Ready }}Or publish one category{{ else }}Publish one category{{ end }}</label>
+                <select id="publish-category" name="category">
+                    {{ range .Categories }}<option value="{{ .Name }}">{{ or .Name "No category" }} ({{ .Ready }}){{ if .Held }}, look through it first{{ end }}</option>{{ end }}
+                </select>
+            </div>
+            <div class="commerce-actions"><button class="commerce-button commerce-secondary">Publish this category</button></div>
+        </form>
+        {{ end }}
+        {{ if or .Ready .HeldCategory }}<p class="commerce-muted">You see the numbers and confirm before anything goes online.</p>{{ end }}
+    </section>
     {{ end }}
 
     {{ if or .Blocked .Warned .StoreIssues }}
@@ -59,14 +83,14 @@
         <form class="commerce-card commerce-stack" method="post" aria-labelledby="product-{{ .ID }}">
             <h2 id="product-{{ .ID }}">{{ .Name }}</h2>
             <input type="hidden" name="id" value="{{ .ID }}">
-            {{ if $.WaitingOnly }}<label class="commerce-check"><input type="checkbox" name="pick" value="{{ .ID }}" form="publish-picked" checked> Include in “Sell the chosen ones”</label>{{ end }}
+            {{ if and $.WaitingOnly (not .Look) }}<label class="commerce-check"><input type="checkbox" name="pick" value="{{ .ID }}" form="publish-picked"{{ if .PreTick }} checked{{ end }}> Include in “Sell the chosen ones”</label>{{ if .Held }}<p class="commerce-small commerce-muted">Not ticked: many products in its category have an age limit or look like tobacco, vapor or alcohol. Tick it only if anyone can buy it.</p>{{ end }}{{ end }}
             {{ $name := .Name }}{{ with .Issues }}
             <ul aria-label="Issues for {{ $name }}">
                 {{ range . }}<li>{{ if .Blocking }}<strong>Fix:</strong>{{ else }}Check:{{ end }} {{ .Message }} <a class="commerce-link" href="{{ .Link }}">{{ .LinkText }}</a></li>{{ end }}
             </ul>
             {{ end }}
             <label class="commerce-field">
-                Online price ($)
+                Online price ({{ symbol $.Currency }})
                 <input id="price-{{ .ID }}" name="price" type="number" inputmode="decimal" min="0" max="9999999999" step="0.01" required value="{{ price .PriceCents }}">
             </label>
             {{ if or .Pickup (not .Inquiry) }}<input type="hidden" name="pickup" value="on">{{ end }}
@@ -85,7 +109,7 @@
         </section>
         {{ end }}
     </div>
-    {{ if .Next }}<a class="commerce-link" href="?after={{ .Next }}">More products</a>{{ end }}
+    {{ if .Next }}<a class="commerce-link" href="?after={{ .Next }}{{ if .WaitingOnly }}&amp;show=waiting{{ end }}">More products</a>{{ end }}
 </main>
 <script defer src="/static/js/ask-aum.js?v=a5f89746" data-mode="shop"></script></body>
 </html>

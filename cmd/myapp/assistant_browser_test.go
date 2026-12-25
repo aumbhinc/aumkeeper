@@ -40,6 +40,8 @@ func (scriptedModel) Interpret(_ context.Context, in assistant.Input) (json.RawM
 		return nil, errors.New("provider down")
 	case strings.Contains(c, "profit"):
 		return json.RawMessage(`{"intent":"gross_profit","question":"",` + empty + `,"period":"today"}`), nil
+	case strings.Contains(c, "jordan"):
+		return json.RawMessage(`{"intent":"record_sale","question":"","sale":{"lines":[{"product":"cold brew","quantity":1}],"customer":"Jordan Rivera","payment":"cash"},"invoice":{"supplier":"","lines":[]},"period":""}`), nil
 	case strings.Contains(c, "sell"):
 		return json.RawMessage(`{"intent":"record_sale","question":"","sale":{"lines":[{"product":"cold brew","quantity":2}],"customer":"","payment":"cash"},"invoice":{"supplier":"","lines":[]},"period":""}`), nil
 	}
@@ -275,6 +277,31 @@ func TestAssistantBarInBrowser(t *testing.T) {
 			)
 			if value != "this will fail" {
 				t.Fatalf("input after error = %q", value)
+			}
+		})
+		// A sale recorded here has no customer (#571): the person who named
+		// one is told before confirming and again afterwards.
+		t.Run(name+"/named customer is not dropped in silence", func(t *testing.T) {
+			var href string
+			browse(t, "owner", mobile,
+				chromedp.SendKeys("#ak-ask-text", "sell one cold brew to Jordan Rivera, cash", chromedp.ByQuery),
+				chromedp.Click(".ak-send", chromedp.ByQuery),
+				resultText("It won't be on Jordan Rivera's record"),
+				chromedp.AttributeValue(".ak-walk-in a", "href", &href, nil, chromedp.ByQuery),
+				chromedp.Click(".ak-review .ak-send", chromedp.ByQuery),
+				resultText("It isn't on Jordan Rivera's record"),
+			)
+			if href != "/addorder" {
+				t.Errorf("the link to sell by name goes to %q", href)
+			}
+			// The words must match the books: a sale was saved, not on Jordan.
+			var sales, onRecord int
+			if err := pool.QueryRow(ctx, `SELECT COUNT(*), COUNT(*) FILTER (WHERE c.first_name = 'Jordan') FROM orders o
+				JOIN customers c ON c.id = o.customer_id WHERE o.notes = 'Recorded with the assistant'`).Scan(&sales, &onRecord); err != nil {
+				t.Fatal(err)
+			}
+			if sales == 0 || onRecord != 0 {
+				t.Errorf("%d sales from Aum, %d on Jordan's record; want some and none", sales, onRecord)
 			}
 		})
 		t.Run(name+"/member is told no", func(t *testing.T) {
