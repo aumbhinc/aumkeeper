@@ -47,7 +47,7 @@ func TestPurchasingQuickActions(t *testing.T) {
 	owner := &browser{t: t, app: app, cookies: map[string]string{handlers.SessionCookie: tok}}
 
 	overview := owner.page("/purchasing")
-	for _, link := range []string{"/purchasing/payables", "/purchasing/suppliers"} {
+	for _, link := range []string{"/purchasing/buy", "/purchasing/payables", "/purchasing/suppliers"} {
 		if !strings.Contains(overview, `href="`+link+`"`) {
 			t.Errorf("the purchasing page has no link to %s", link)
 		}
@@ -55,8 +55,12 @@ func TestPurchasingQuickActions(t *testing.T) {
 			t.Errorf("GET %s = %d, want 200: a quick action must lead to a page", link, rec.Code)
 		}
 	}
-	if !strings.Contains(overview, "Pay suppliers") {
-		t.Error("an owner should be offered Pay suppliers")
+	if !strings.Contains(overview, "Pay suppliers") || !strings.Contains(overview, "Record a purchase") {
+		t.Error("an owner should be offered Record a purchase and Pay suppliers")
+	}
+	// buildRoutes runs without an AI key, so Aum is off in this app.
+	if strings.Contains(overview, "Scan an invoice") || strings.Contains(overview, "/dashboard#aum") {
+		t.Error("Scan an invoice is offered although Aum is off: the link would lead to a page without the Invoice photo button")
 	}
 
 	// A made-up supplier with one received and billed order of 10 at $2.00.
@@ -149,7 +153,80 @@ func TestPurchasingQuickActionsForAnAccountant(t *testing.T) {
 	if !strings.Contains(body, "What is owed") {
 		t.Error("an accountant's link should read What is owed")
 	}
-	if strings.Contains(body, "Pay suppliers") {
-		t.Error("an accountant only reads, but the overview offers Pay suppliers")
+	for _, gone := range []string{"Pay suppliers", "/purchasing/buy", "Record a purchase", "/dashboard#aum"} {
+		if strings.Contains(body, gone) {
+			t.Errorf("an accountant only reads, but the overview shows %q", gone)
+		}
+	}
+}
+
+// TestPurchasingScanInvoiceLink: the link to Aum's Invoice photo shows only
+// when the handler says Aum can be used (#1730). Record a purchase is offered
+// either way.
+func TestPurchasingScanInvoiceLink(t *testing.T) {
+	r := render.NewRenderer(loadTemplates(t), false)
+	page := func(v render.PurchasingView) string {
+		rec := httptest.NewRecorder()
+		r.RenderStatus(rec, http.StatusOK, "purchasing", &render.RenderData{
+			Account: render.AccountBar{Email: "owner@example.test", WorkspaceName: "Lakeside Fuel & Food"},
+			Title:   "Purchasing", Page: "products", Purchasing: v,
+		})
+		return rec.Body.String()
+	}
+	on := page(render.PurchasingView{ScanInvoice: true})
+	if !strings.Contains(on, `href="/dashboard#aum"`) || !strings.Contains(on, "Scan an invoice") {
+		t.Error("with Aum available, the overview should link to the Invoice photo on the dashboard")
+	}
+	off := page(render.PurchasingView{})
+	if strings.Contains(off, "/dashboard#aum") || strings.Contains(off, "Scan an invoice") {
+		t.Error("without Aum, the overview must not mention scanning an invoice")
+	}
+	for _, body := range []string{on, off} {
+		if !strings.Contains(body, `href="/purchasing/buy"`) {
+			t.Error("Record a purchase should be offered whether or not Aum is on")
+		}
+	}
+}
+
+// TestPurchaseCheckSaysWhatWasReceivedOnALeftOverOrder (review of #1736):
+// when this form's invoice number is already on another order and the form
+// left an order of its own behind, the check screen says what is in stock
+// because of that order: nothing, part of the delivery, or all of it. It
+// never says "nothing was received" about an order with units received.
+func TestPurchaseCheckSaysWhatWasReceivedOnALeftOverOrder(t *testing.T) {
+	r := render.NewRenderer(loadTemplates(t), false)
+	page := func(c render.PurchaseBuyCheck) string {
+		c.Supplier, c.UsedOn, c.UsedOnID, c.Order, c.OrderID = "Hill Leaf Wholesale", "PO-0002", 2, "PO-0001", 1
+		rec := httptest.NewRecorder()
+		r.RenderStatus(rec, http.StatusConflict, "purchase_buy", &render.RenderData{
+			Account: render.AccountBar{Email: "owner@example.test", WorkspaceName: "Lakeside Fuel & Food"},
+			Title:   "Check this purchase", Page: "products", PurchaseBuy: render.PurchaseBuyView{Invoice: "INV-1", Check: &c},
+		})
+		return rec.Body.String()
+	}
+	none := page(render.PurchaseBuyCheck{})
+	if !strings.Contains(none, "on which nothing was received") || !strings.Contains(none, "open it and cancel it") {
+		t.Error("an order with nothing received should say so and offer to cancel it")
+	}
+	part := page(render.PurchaseBuyCheck{OrderPartReceived: true})
+	if strings.Contains(part, "nothing was received") {
+		t.Error("an order with some units received must not be described as nothing received")
+	}
+	if !strings.Contains(part, "part of the delivery was received") || !strings.Contains(part, "in stock twice") {
+		t.Error("an order with some units received should say those units are in stock, and twice if it is the same delivery")
+	}
+	all := page(render.PurchaseBuyCheck{OrderReceived: true})
+	if strings.Contains(all, "nothing was received") || !strings.Contains(all, "it is in stock twice") {
+		t.Error("a fully received order should say its products are in stock")
+	}
+	for name, body := range map[string]string{"none": none, "part": part, "all": all} {
+		if strings.Contains(body, "there is nothing left to do") {
+			t.Errorf("%s: with an order left behind there is something left to do, so the page must not say otherwise", name)
+		}
+		for _, link := range []string{`href="/purchasing/orders/1"`, `href="/purchasing/orders/2"`} {
+			if !strings.Contains(body, link) {
+				t.Errorf("%s: the banner should link both orders, missing %s", name, link)
+			}
+		}
 	}
 }
