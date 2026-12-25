@@ -585,3 +585,31 @@ func TestPosImportLargest(t *testing.T) {
 		t.Errorf("saving took %v", saved)
 	}
 }
+
+// Deleting the business while its reports are removed: both finish.
+func TestPosImportRemoveDuringDelete(t *testing.T) {
+	ctx := context.Background()
+	for round := range 6 {
+		f := newPosImportFixture(t, "pos-remove-delete")
+		ws := f.ws.ID
+		var ids []int64
+		for n := range 10 {
+			ids = append(ids, f.mustKeep(ws, "Main", dailySnap(int64(1000+n), 1, 2, 3), PosReplace, ids...))
+		}
+		var wg sync.WaitGroup
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			for _, id := range slices.Backward(ids) {
+				if err := f.store.Remove(ctx, ws, f.actor, id); err != nil && !errors.Is(err, ErrNotFound) {
+					t.Errorf("round %d, removing: %v", round, err)
+				}
+			}
+		}()
+		time.Sleep(time.Duration(round) * 2 * time.Millisecond)
+		if err := DeleteWorkspace(ctx, f.repos, ws, "owner@example.test"); err != nil {
+			t.Errorf("round %d, deleting: %v", round, err)
+		}
+		wg.Wait()
+	}
+}

@@ -212,10 +212,20 @@ func posOverlaps(ctx context.Context, db posDB, ws int, days []time.Time) ([]Pos
 	return out, nil
 }
 
-// lockPosImports lets one person at a time change a business's kept reports.
-func lockPosImports(ctx context.Context, tx pgx.Tx, ws int) error {
-	_, err := tx.Exec(ctx, `SELECT pg_advisory_xact_lock(hashtextextended('pos_imports:' || $1::bigint::text, 0))`, ws)
-	return err
+// lockPosImports lets one person at a time change a business's kept reports,
+// and returns the business's currency. The key share comes before any other
+// row: it holds back a change of currency, and a deletion of the business
+// waits for it instead of meeting this halfway in a deadlock. ErrNotFound
+// when the business was deleted.
+func lockPosImports(ctx context.Context, tx pgx.Tx, ws int) (currency string, err error) {
+	if _, err := tx.Exec(ctx, `SELECT pg_advisory_xact_lock(hashtextextended('pos_imports:' || $1::bigint::text, 0))`, ws); err != nil {
+		return "", err
+	}
+	err = tx.QueryRow(ctx, `SELECT currency FROM workspaces WHERE id = $1 FOR KEY SHARE`, ws).Scan(&currency)
+	if errors.Is(err, pgx.ErrNoRows) {
+		err = ErrNotFound
+	}
+	return currency, err
 }
 
 func auditPosImport(ctx context.Context, tx pgx.Tx, ws int, actor domain.User, id int64, action, what string) error {
@@ -268,12 +278,8 @@ func (s *PosImports) Keep(ctx context.Context, k PosKeep) (int64, error) {
 
 func keepPosImport(ctx context.Context, tx pgx.Tx, k PosKeep, days []time.Time) (int64, error) {
 	ws, rep := k.WorkspaceID, k.Report
-	if err := lockPosImports(ctx, tx, ws); err != nil {
-		return 0, err
-	}
-	// The key share holds back a change of currency until this is saved.
-	var currency string
-	if err := tx.QueryRow(ctx, `SELECT currency FROM workspaces WHERE id = $1 FOR KEY SHARE`, ws).Scan(&currency); err != nil {
+	currency, err := lockPosImports(ctx, tx, ws)
+	if err != nil {
 		return 0, err
 	}
 	if currency != k.Currency {
@@ -448,7 +454,7 @@ func (s *PosImports) Remove(ctx context.Context, ws int, actor domain.User, id i
 }
 
 func removePosImport(ctx context.Context, tx pgx.Tx, ws int, actor domain.User, id int64) error {
-	if err := lockPosImports(ctx, tx, ws); err != nil {
+	if _, err := lockPosImports(ctx, tx, ws); err != nil {
 		return err
 	}
 	var register, key string
