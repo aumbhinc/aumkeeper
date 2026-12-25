@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"strings"
 	"time"
 
 	"aumkeeper/internal/domain"
@@ -469,8 +470,12 @@ func (r *ProductImportRepository) RestoreNext(ctx context.Context, i domain.Prod
 	return true, tx.Commit(ctx)
 }
 
-// figures are a product's price and cost in cents, and its stock.
-type figures struct{ price, cost, stock int64 }
+// figures are a product's price and cost in cents, its stock, and the texts
+// an import can change, by column.
+type figures struct {
+	price, cost, stock int64
+	texts              map[string]string
+}
 
 // lockFigures reads them and locks the product. The workspace comes first,
 // as for a sale (#544), so the two can't deadlock.
@@ -478,9 +483,11 @@ func lockFigures(ctx context.Context, tx pgx.Tx, workspaceID, productID int) (f 
 	if _, err := tx.Exec(ctx, `SELECT 1 FROM workspaces WHERE id = $1 FOR KEY SHARE`, workspaceID); err != nil {
 		return f, fmt.Errorf("lock workspace: %w", err)
 	}
+	var name, brand, description, category string
 	err = tx.QueryRow(ctx, `
-		SELECT round(price * 100)::bigint, round(cost * 100)::bigint, stock_quantity FROM products
-		WHERE workspace_id = $1 AND id = $2 FOR UPDATE`, workspaceID, productID).Scan(&f.price, &f.cost, &f.stock)
+		SELECT round(price * 100)::bigint, round(cost * 100)::bigint, stock_quantity, name, brand, description, category FROM products
+		WHERE workspace_id = $1 AND id = $2 FOR UPDATE`, workspaceID, productID).Scan(&f.price, &f.cost, &f.stock, &name, &brand, &description, &category)
+	f.texts = map[string]string{"name": name, "brand": brand, "description": description, "category": category}
 	if errors.Is(err, pgx.ErrNoRows) {
 		return f, ErrNotFound
 	}
@@ -490,9 +497,14 @@ func lockFigures(ctx context.Context, tx pgx.Tx, workspaceID, productID int) (f 
 	return f, nil
 }
 
-// are reports whether every figure that c changes has its old (0) or new (1)
+// are reports whether every detail that c changes has its old (0) or new (1)
 // value.
 func (f figures) are(c domain.ImportChange, side int) bool {
+	for _, t := range c.Texts() {
+		if f.texts[t.Key] != t.Value[side] {
+			return false
+		}
+	}
 	return (c.Price == nil || c.Price[side] == f.price) && (c.Cost == nil || c.Cost[side] == f.cost) && (c.Stock == nil || c.Stock[side] == f.stock)
 }
 
@@ -513,6 +525,28 @@ func setFigures(ctx context.Context, tx pgx.Tx, i domain.ProductImport, c domain
 		}
 		amount := func(cents int64) string { return fmt.Sprintf("%d.%02d", cents/100, cents%100) }
 		events = append(events, fmt.Sprintf("%s %s → %s. %s", f.label, amount(f.v[1-side]), amount(f.v[side]), note))
+	}
+	var set []string
+	args := []any{i.WorkspaceID, c.ProductID}
+	for _, t := range c.Texts() {
+		args = append(args, t.Value[side])
+		set = append(set, fmt.Sprintf("%s = $%d", t.Key, len(args)))
+		was, now := t.Value[1-side], t.Value[side]
+		switch {
+		case t.Key == "description":
+			events = append(events, "Description changed. "+note)
+		case was == "":
+			events = append(events, fmt.Sprintf("%s set to “%s”. %s", t.Label, now, note))
+		case now == "":
+			events = append(events, fmt.Sprintf("%s cleared (was “%s”). %s", t.Label, was, note))
+		default:
+			events = append(events, fmt.Sprintf("%s “%s” → “%s”. %s", t.Label, was, now, note))
+		}
+	}
+	if len(set) > 0 {
+		if _, err := tx.Exec(ctx, `UPDATE products SET `+strings.Join(set, ", ")+`, updated_at = NOW() WHERE workspace_id = $1 AND id = $2`, args...); err != nil {
+			return fmt.Errorf("update product details: %w", err)
+		}
 	}
 	if c.Stock != nil {
 		if _, err := moveStock(ctx, tx, i.WorkspaceID, c.ProductID, int(c.Stock[side]-c.Stock[1-side]), domain.StockCounted, note, 0, i.User); err != nil {

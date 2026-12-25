@@ -249,6 +249,13 @@ func (s *ProductImports) SetColumns(ctx context.Context, workspaceID int, id int
 	if err != nil {
 		return err
 	}
+	var now ImportMapping
+	if err := json.Unmarshal(i.Mapping, &now); err != nil {
+		return fmt.Errorf("read import columns: %w", err)
+	}
+	if m.Only == nil { // choosing columns leaves this choice alone
+		m.Only = now.Only
+	}
 	if i.Status == domain.ImportDraft {
 		same, err := s.sameColumns(ctx, i, m)
 		if err != nil || same {
@@ -262,19 +269,23 @@ func (s *ProductImports) SetColumns(ctx context.Context, workspaceID int, id int
 	return s.repo.SetMapping(ctx, workspaceID, id, b)
 }
 
-// Updates are the figures of existing products that an import changes.
+// Updates are the details of existing products that an import changes.
 func (s *ProductImports) Updates(i domain.ProductImport) map[string]bool {
 	var m ImportMapping
 	_ = json.Unmarshal(i.Mapping, &m)
 	return m.Update
 }
 
-// SetUpdates saves which figures of products already in the catalog a draft
-// changes.
+// SetUpdates saves which details of products already in the catalog a draft
+// changes. ImportUpdateOnly among the fields says whether it may add new
+// ones; without it that stays as it is.
 func (s *ProductImports) SetUpdates(ctx context.Context, i domain.ProductImport, fields map[string]bool) error {
 	var m ImportMapping
 	if err := json.Unmarshal(i.Mapping, &m); err != nil {
 		return fmt.Errorf("read import columns: %w", err)
+	}
+	if only, chosen := fields[ImportUpdateOnly]; chosen {
+		m.Only = &only
 	}
 	m.Update = nil
 	for _, f := range ImportUpdatable {
@@ -293,7 +304,7 @@ func (s *ProductImports) SetUpdates(ctx context.Context, i domain.ProductImport,
 var ErrImportStale = errors.New("products changed since the import was checked")
 
 // sameColumns reports whether m reads the draft's file as it is read now, and
-// updates the same figures.
+// updates the same details.
 func (s *ProductImports) sameColumns(ctx context.Context, i domain.ProductImport, m ImportMapping) (bool, error) {
 	done, err := readSlot(ctx)
 	if err != nil {
@@ -308,7 +319,7 @@ func (s *ProductImports) sameColumns(ctx context.Context, i domain.ProductImport
 	if err := json.Unmarshal(i.Mapping, &now); err != nil {
 		return false, fmt.Errorf("read import columns: %w", err)
 	}
-	if !maps.Equal(now.Update, m.Update) {
+	if !maps.Equal(now.Update, m.Update) || (now.Only == nil) != (m.Only == nil) || now.Only != nil && *now.Only != *m.Only {
 		return false, nil
 	}
 	read, _ := readImport(file.Sheet.Rows, now)
@@ -367,6 +378,9 @@ func (r ImportReview) Digest() string {
 				} else {
 					fmt.Fprint(h, ",")
 				}
+			}
+			for _, t := range c.Texts() {
+				fmt.Fprintf(h, ",%s %q>%q", t.Key, t.Value[0], t.Value[1])
 			}
 			fmt.Fprint(h, ";")
 		}

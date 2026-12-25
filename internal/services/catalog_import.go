@@ -2,6 +2,7 @@ package services
 
 import (
 	"bytes"
+	"cmp"
 	"context"
 	"encoding/csv"
 	"errors"
@@ -77,6 +78,8 @@ type ImportPreview struct {
 	Errors  int
 	Update  int // products already in the catalog that change
 	Matched int // rows that are one product already in the catalog
+	// Only: rows that match no product are skipped, not added.
+	Only bool
 }
 
 // ImportResult counts what a commit did.
@@ -116,10 +119,14 @@ type importTable struct {
 	// nameless: no column has a name, so the file can only change products
 	// that are already in the catalog.
 	nameless bool
-	// update names the figures to change on products that are already in the
-	// catalog: "price", "cost" and "stock". Empty leaves them alone.
+	// update names the details to change on products that are already in the
+	// catalog, from ImportUpdatable. Empty leaves them alone.
 	update  map[string]bool
+	only    *bool          // ImportMapping.Only
 	skipped map[int]string // body rows that aren't products, with the reason
+	// unsold are the rows skipped as no longer for sale, with what else is
+	// wrong with them. A product found by its ID is updated all the same.
+	unsold map[int]string
 	// unsure is why no row is read until the owner chooses the price column.
 	unsure string
 	marks  []string // currencies named beside amounts, upper case
@@ -254,7 +261,29 @@ func (s *ProductService) planTable(ctx context.Context, workspaceID int, t impor
 	changed := map[int]bool{}    // products an earlier row changes
 	free := 0                    // figures of 0 for products that have one
 
-	out := ImportPreview{Source: t.source, Ignored: t.ignored, Notes: t.notes}
+	at := func(rec []string, field string) string {
+		if c, ok := cols[field]; ok && c < len(rec) {
+			return strings.TrimSpace(rec[c])
+		}
+		return ""
+	}
+	// The product a row names by its ID in this catalog.
+	withID := func(rec []string) (domain.Product, bool) {
+		id, err := strconv.Atoi(at(rec, "id"))
+		p, ok := byID[id]
+		return p, err == nil && ok
+	}
+	only := false
+	if t.only != nil {
+		only = *t.only
+	} else {
+		only = slices.ContainsFunc(body, func(rec []string) bool {
+			p, ok := withID(rec)
+			return ok && (at(rec, "sku") == "" || strings.EqualFold(at(rec, "sku"), p.SKU))
+		})
+	}
+
+	out := ImportPreview{Source: t.source, Ignored: t.ignored, Notes: t.notes, Only: only}
 	cutDescriptions, dearer, dearest, zeros, zerosAt := 0, 0, "", 0, ""
 	unsold := map[string]int{}       // products added as a draft or archived
 	shortened := map[string]string{} // over-long cells, by what the file said
@@ -263,12 +292,7 @@ func (s *ProductService) planTable(ctx context.Context, workspaceID int, t impor
 			return ImportPreview{}, err
 		}
 		row := ImportRow{Line: t.lines[i]}
-		cell := func(field string) string {
-			if c, ok := cols[field]; ok && c < len(rec) {
-				return strings.TrimSpace(rec[c])
-			}
-			return ""
-		}
+		cell := func(field string) string { return at(rec, field) }
 		// short is a cell that must fit in a short field. A longer one is
 		// refused below, so only its start is kept: every variant row of a
 		// vendor file repeats its product's title (#1388).
@@ -297,7 +321,8 @@ func (s *ProductService) planTable(ctx context.Context, workspaceID int, t impor
 		p := domain.Product{
 			WorkspaceID: workspaceID, Name: row.Name, SKU: row.SKU, Brand: short("brand"), Category: short("category"), Description: cell("description"), Unit: cell("unit"), Status: domain.ProductStatusActive,
 		}
-		if cut, ok := cutRunes(p.Description, MaxImportDescription); ok {
+		cut, long := cutRunes(p.Description, MaxImportDescription)
+		if long {
 			p.Description = strings.TrimSpace(cut)
 			cutDescriptions++
 		}
@@ -311,31 +336,27 @@ func (s *ProductService) planTable(ctx context.Context, workspaceID int, t impor
 		attrs, attrErr := domain.ParseAttributes(cell("specifications"))
 		p.Attributes = attrs
 		p.Barcodes = codes
-		var parseErr string
-		p.Price, parseErr = importMoney(cell("price"), "Price")
-		if parseErr == "" {
-			p.Cost, parseErr = importMoney(cell("cost"), "Cost")
-		}
-		if parseErr == "" {
-			if v := cell("stock"); v != "" {
-				n, err := strconv.Atoi(ungroup(v))
-				switch {
-				case err != nil || n < 0:
-					parseErr = stockProblem(v)
-				case n > MaxImportStock:
-					// Stock is a 32-bit column; a larger figure is a typo (#1285).
-					parseErr = "Opening stock is too large. Check the number."
-				}
-				p.StockQuantity = n
+		var priceErr, costErr, stockErr, codeErr string
+		p.Price, priceErr = importMoney(cell("price"), "Price")
+		p.Cost, costErr = importMoney(cell("cost"), "Cost")
+		if v := cell("stock"); v != "" {
+			n, err := strconv.Atoi(ungroup(v))
+			switch {
+			case err != nil || n < 0:
+				stockErr = stockProblem(v)
+			case n > MaxImportStock:
+				// Stock is a 32-bit column; a larger figure is a typo (#1285).
+				stockErr = "Opening stock is too large. Check the number."
 			}
+			p.StockQuantity = n
 		}
 		row.product = p
 
-		if parseErr == "" && t.byName && shortenedCode.MatchString(row.SKU) {
-			parseErr = "The spreadsheet shortened this SKU, so its last digits are lost. Format the column as a number with no decimals, save the file and upload it again."
+		if t.byName && shortenedCode.MatchString(row.SKU) {
+			codeErr = "The spreadsheet shortened this SKU, so its last digits are lost. Format the column as a number with no decimals, save the file and upload it again."
 		}
-		if parseErr == "" && slices.ContainsFunc(codes, shortenedCode.MatchString) {
-			parseErr = "The spreadsheet shortened this barcode, so its last digits are lost. Format the column as a number with no decimals, save the file and upload it again."
+		if codeErr == "" && slices.ContainsFunc(codes, shortenedCode.MatchString) {
+			codeErr = "The spreadsheet shortened this barcode, so its last digits are lost. Format the column as a number with no decimals, save the file and upload it again."
 		}
 
 		// The products that the row's codes belong to: one is a match.
@@ -358,6 +379,35 @@ func (s *ProductService) planTable(ctx context.Context, workspaceID int, t impor
 			}
 		}
 		taken := slices.Clone(owners)
+		// An ID of this catalog comes before the codes, but not against them:
+		// rows get mixed up in a spreadsheet, and other lists have IDs too.
+		byItsID, foreign := false, ""
+		if p, ok := withID(rec); ok {
+			coded, agrees, others := false, false, false
+			for _, c := range append([]string{row.SKU}, codes...) {
+				if c == "" || shortenedCode.MatchString(c) {
+					continue
+				}
+				coded = true
+				of := slices.Concat(idsOf[strings.ToLower(c)], idsOf[barcodeKey(c)])
+				switch {
+				case slices.Contains(of, p.ID), len(of) == 0 && slices.Contains(near[numberKey(c)], p.ID):
+					agrees = true
+				case len(of) > 0:
+					others = true
+				}
+			}
+			switch {
+			case others:
+				if !slices.Contains(owners, p.ID) {
+					owners = append([]int{p.ID}, owners...)
+				}
+			case coded && !agrees:
+				foreign = p.Name
+			default:
+				owners, byItsID = []int{p.ID}, true
+			}
+		}
 		// Another product or pack whose number is the same but for zeros in
 		// front, in any column and of any length, is too little to change
 		// that one by, and enough to doubt the match.
@@ -376,7 +426,7 @@ func (s *ProductService) planTable(ctx context.Context, workspaceID int, t impor
 				}
 			}
 		}
-		if len(owners) > 0 || len(doubt) > 1 {
+		if !byItsID && (len(owners) > 0 || len(doubt) > 1) {
 			for _, id := range doubt {
 				if !slices.Contains(owners, id) {
 					owners = append(owners, id)
@@ -386,13 +436,33 @@ func (s *ProductService) planTable(ctx context.Context, workspaceID int, t impor
 				pack = nearby
 			}
 		}
-		if len(owners) == 1 && pack == "" && t.skipped[i] == t.unsure {
+		skipped := t.skipped[i]
+		if other, unsold := t.unsold[i]; unsold && byItsID {
+			skipped = other
+		}
+		if len(owners) == 1 && pack == "" && skipped == t.unsure {
 			out.Matched++
 		}
+		// What isn't used can't be wrong.
+		switch {
+		case only && len(owners) == 0:
+			attrErr, priceErr, costErr, stockErr = nil, "", "", ""
+		case len(owners) == 1 && (len(t.update) > 0 || byItsID):
+			attrErr = nil
+			for f, problem := range map[string]*string{"price": &priceErr, "cost": &costErr, "stock": &stockErr} {
+				if !t.update[f] {
+					*problem = ""
+				}
+			}
+			if byItsID {
+				codeErr = ""
+			}
+		}
+		parseErr := cmp.Or(priceErr, costErr, stockErr, codeErr)
 
 		switch {
-		case t.skipped[i] != "":
-			row.Outcome, row.Reason = ImportSkip, t.skipped[i]
+		case skipped != "":
+			row.Outcome, row.Reason = ImportSkip, skipped
 		case attrErr != nil:
 			row.Outcome, row.Reason = ImportError, attrErr.Error()
 		case parseErr != "":
@@ -400,9 +470,11 @@ func (s *ProductService) planTable(ctx context.Context, workspaceID int, t impor
 		case pack != "" && (len(t.update) > 0 || t.nameless):
 			// Its price and count are those of the whole pack.
 			row.Outcome, row.Reason = ImportError, "This is the code of "+pack+", not of a single one. Nothing is changed."
-		case t.nameless && len(owners) == 0:
+		case foreign != "" && len(t.update) > 0:
+			row.Outcome, row.Reason = ImportError, "The ID in this row is that of "+foreign+", but the SKU or barcode is not. Nothing is changed."
+		case t.nameless && !only && len(owners) == 0:
 			row.Outcome, row.Reason = ImportError, "No product in your catalog has this code."
-		case t.nameless && len(t.update) == 0 && len(owners) == 1:
+		case (t.nameless || byItsID || only) && len(t.update) == 0 && len(owners) == 1:
 			row.Name = byID[owners[0]].Name
 			row.Outcome, row.Reason = ImportSkip, "Choose above what to update."
 		case len(t.update) > 0 && len(owners) > 1:
@@ -436,15 +508,26 @@ func (s *ProductService) planTable(ctx context.Context, workspaceID int, t impor
 			if t.update["stock"] && cell("stock") != "" && old.StockQuantity != p.StockQuantity {
 				change.Stock = &[2]int64{int64(old.StockQuantity), int64(p.StockQuantity)}
 			}
+			textErr := t.changeTexts(&change, old, p, cell("description"))
+			if change.Name != nil && !row.Unlike {
+				row.Theirs = "" // shown as the change
+			}
+			if long && change.Description == nil {
+				cutDescriptions--
+			}
 			switch {
 			case changed[old.ID]:
 				row.Outcome, row.Reason = ImportSkip, "Repeats an earlier row in this file."
-			case change.Price == nil && change.Cost == nil && change.Stock == nil:
+			case textErr != nil:
+				row.Outcome, row.Reason = ImportError, textErr.Error()
+			case change.Empty():
 				row.Outcome, row.Reason = ImportSkip, "Already up to date."
 			default:
 				row.Outcome, row.Change = ImportUpdate, &change
 			}
 			changed[old.ID] = true
+		case only:
+			row.Outcome, row.Reason = ImportSkip, "No product in your catalog matches this row, so it is left out."
 		default:
 			normalizeProduct(&row.product)
 			if errs := validateProduct(row.product); errs != nil {
@@ -562,6 +645,45 @@ func (s *ProductService) planTable(ctx context.Context, workspaceID int, t impor
 			plural(free, "price or cost is", "prices or costs are"), plural(free, "It is", "They are"), plural(free, "it is", "they are")))
 	}
 	return out, nil
+}
+
+// changeTexts adds to c the texts that the row p changes on old. described is
+// the file's whole description. An error says why one can't be saved.
+func (t importTable) changeTexts(c *domain.ImportChange, old, p domain.Product, described string) error {
+	normalizeProduct(&p)
+	line := func(s string) string { return strings.Join(strings.Fields(s), " ") }
+	// A spreadsheet changes how lines end, and that is no change.
+	lines := func(s string) string {
+		return strings.TrimSpace(strings.NewReplacer("\r\n", "\n", "\r", "\n", "\u00a0", " ").Replace(s))
+	}
+	if t.update["name"] && p.Name != "" && p.Name != line(old.Name) {
+		c.Name = &[2]string{old.Name, p.Name}
+	}
+	if t.update["brand"] && p.Brand != "" && p.Brand != line(old.Brand) {
+		c.Brand = &[2]string{old.Brand, p.Brand}
+	}
+	if t.update["category"] && p.Category != "" && p.Category != line(old.Category) {
+		c.Category = &[2]string{old.Category, p.Category}
+	}
+	if t.update["description"] && p.Description != "" && lines(described) != lines(old.Description) {
+		c.Description = &[2]string{old.Description, p.Description}
+	}
+	// The same limits as the product's own page.
+	check := domain.Product{Name: old.Name, Status: domain.ProductStatusActive}
+	for _, x := range c.Texts() {
+		switch x.Key {
+		case "name":
+			check.Name = x.Value[1]
+		case "brand":
+			check.Brand = x.Value[1]
+		case "category":
+			check.Category = x.Value[1]
+		}
+	}
+	if errs := validateProduct(check); errs != nil {
+		return errs
+	}
+	return nil
 }
 
 // sizeWord is a number, size or unit: two products that share only these are

@@ -161,6 +161,7 @@ func (h *ImportProductsHandler) file(w http.ResponseWriter, r *http.Request) {
 		for _, f := range services.ImportUpdatable {
 			fields[f] = r.PostFormValue("update-"+f) == "1"
 		}
+		fields[services.ImportUpdateOnly] = r.PostFormValue("update-"+services.ImportUpdateOnly) == "1"
 		h.after(w, r, i, h.Imports.SetUpdates(r.Context(), i, fields))
 	case "start":
 		revision, _ := strconv.Atoi(r.PostFormValue("revision"))
@@ -298,8 +299,22 @@ func fillReview(v *render.ImportFileView, review services.ImportReview) {
 // likely mistakes first: names that have nothing in common, then the
 // largest changes.
 func fillChanges(v *render.ImportFileView, review services.ImportReview) {
-	v.Matched, v.Update, v.Digest = review.Matched, review.Update, review.Digest()
-	labels := map[string]string{"price": "Selling price", "cost": "Cost", "stock": "Stock on hand"}
+	v.Matched, v.Update, v.UpdateOnly, v.Digest = review.Matched, review.Update, review.Only, review.Digest()
+	counts := map[string]int{}
+	for _, x := range review.Rows {
+		if x.Outcome != services.ImportUpdate {
+			continue
+		}
+		for _, t := range x.Change.Texts() {
+			counts[t.Key]++
+		}
+		for f, c := range map[string]*[2]int64{"price": x.Change.Price, "cost": x.Change.Cost, "stock": x.Change.Stock} {
+			if c != nil {
+				counts[f]++
+			}
+		}
+	}
+	labels := map[string]string{"name": "Name", "brand": "Brand", "description": "Description", "category": "Category", "price": "Selling price", "cost": "Cost", "stock": "Stock on hand"}
 	for _, f := range services.ImportUpdatable {
 		if c, mapped := review.Mapping.Columns[f]; mapped || review.Source != "" {
 			label := labels[f]
@@ -308,7 +323,7 @@ func fillChanges(v *render.ImportFileView, review services.ImportReview) {
 					label += ", from “" + from.Name + "”"
 				}
 			}
-			v.Updatable = append(v.Updatable, render.ImportUpdateChoice{Key: f, Label: label, Checked: review.Mapping.Update[f]})
+			v.Updatable = append(v.Updatable, render.ImportUpdateChoice{Key: f, Label: label, Checked: review.Mapping.Update[f], Count: counts[f]})
 		}
 	}
 	type sized struct {
@@ -324,6 +339,9 @@ func fillChanges(v *render.ImportFileView, review services.ImportReview) {
 		if x.Unlike {
 			v.Unlike++
 			one.size = math.Inf(1) // the likeliest mistake of all
+		}
+		for _, t := range x.Change.Texts() {
+			one.row.Figures = append(one.row.Figures, render.ImportFigure{Label: t.Label, Text: true, Was: short(t.Value[0], 200), Now: short(t.Value[1], 200)})
 		}
 		for _, f := range []struct {
 			label  string

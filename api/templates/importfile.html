@@ -68,19 +68,20 @@
   </section>
   {{ end }}
 
-  {{ if and $v.Matched $v.Updatable }}
+  {{ if and (or $v.Matched $v.UpdateOnly) $v.Updatable }}
   <section aria-labelledby="update-title">
     <h2 id="update-title">Products you already have</h2>
-    <p>{{ $v.Matched }} row{{ if ne $v.Matched 1 }}s match{{ else }} matches{{ end }} a product in your catalog by SKU or barcode. Choose what to update on {{ if eq $v.Matched 1 }}it{{ else }}them{{ end }}, or leave all three off to change nothing.</p>
+    <p>{{ $v.Matched }} row{{ if ne $v.Matched 1 }}s match{{ else }} matches{{ end }} a product in your catalog by product ID, SKU or barcode. Choose what to update on {{ if eq $v.Matched 1 }}it{{ else }}them{{ end }}, or leave them all off to change nothing.</p>
     <form method="post" action="/products/import/{{ $v.ID }}/updates">
-      {{ range $v.Updatable }}<label class="check"><input type="checkbox" name="update-{{ .Key }}" value="1"{{ if .Checked }} checked{{ end }}> {{ .Label }}</label>{{ end }}
-      <p class="hint">Blank cells change nothing. Stock is recorded as a count, so use a list that is up to date.</p>
+      {{ range $v.Updatable }}<label class="check"><input type="checkbox" name="update-{{ .Key }}" value="1"{{ if .Checked }} checked{{ end }}> <span>{{ .Label }}{{ if .Checked }}<span class="hint">: changes on {{ .Count }} product{{ if ne .Count 1 }}s{{ end }}</span>{{ end }}</span></label>{{ end }}
+      <label class="check"><input type="checkbox" name="update-only" value="1"{{ if $v.UpdateOnly }} checked{{ end }}> Update only: never add new products</label>
+      <p class="hint">Blank cells change nothing, and what you leave off stays as it is. Stock is recorded as a count, so use a list that is up to date.</p>
       <div class="actions"><button class="btn btn-secondary" type="submit">Show the changes</button></div>
     </form>
     {{ if $v.Changes }}
     <table>
       <thead><tr><th scope="col">Product</th><th scope="col">Change</th></tr></thead>
-      <tbody>{{ range $v.Changes }}<tr><td>{{ .Name }}{{ if .Archived }} (archived){{ end }}{{ with .SKU }}<span class="hint">SKU {{ . }}</span>{{ end }}{{ if .Theirs }}<span class="hint">{{ if .Unlike }}<strong>In your file: {{ .Theirs }}</strong>{{ else }}In your file: {{ .Theirs }}{{ end }}</span>{{ end }}</td><td>{{ range .Figures }}<div>{{ .Label }}: {{ if .Amount }}{{ currency .Old }}{{ else }}{{ .Old }}{{ end }} &rarr; {{ if .Big }}<strong>{{ end }}{{ if .Amount }}{{ currency .New }}{{ else }}{{ .New }}{{ end }}{{ if .Big }}</strong>{{ end }}</div>{{ end }}</td></tr>{{ end }}</tbody>
+      <tbody>{{ range $v.Changes }}<tr><td>{{ .Name }}{{ if .Archived }} (archived){{ end }}{{ with .SKU }}<span class="hint">SKU {{ . }}</span>{{ end }}{{ if .Theirs }}<span class="hint">{{ if .Unlike }}<strong>In your file: {{ .Theirs }}</strong>{{ else }}In your file: {{ .Theirs }}{{ end }}</span>{{ end }}</td><td>{{ range .Figures }}<div>{{ .Label }}: {{ if .Text }}{{ with .Was }}{{ . }}{{ else }}(blank){{ end }} &rarr; {{ .Now }}{{ else }}{{ if .Amount }}{{ currency .Old }}{{ else }}{{ .Old }}{{ end }} &rarr; {{ if .Big }}<strong>{{ end }}{{ if .Amount }}{{ currency .New }}{{ else }}{{ .New }}{{ end }}{{ if .Big }}</strong>{{ end }}{{ end }}</div>{{ end }}</td></tr>{{ end }}</tbody>
     </table>
     {{ if $v.MoreChanges }}<p class="hint">And {{ $v.MoreChanges }} more product{{ if ne $v.MoreChanges 1 }}s{{ end }}. The largest changes are listed first.</p>{{ end }}
     {{ end }}
@@ -168,7 +169,7 @@
     {{ if $v.Removed }}<p role="alert">An undo stopped partway: {{ $v.Removed }} of these products are already removed. Undo again to finish.</p>{{ end }}
     <h2 id="undo-title">Wrong file or wrong columns?</h2>
     <details><summary>Undo this import</summary>
-      <p>This deletes the products it added{{ if $v.Updated }} and gives the ones it updated their old figures back{{ end }}. Any that have since been sold, ordered, counted, edited or put online stay.{{ if $v.Updated }} An updated product whose figures have changed again keeps them. Stock is put back in your main location.{{ end }}</p>
+      <p>This deletes the products it added{{ if $v.Updated }} and gives the ones it updated their old details back{{ end }}. Any that have since been sold, ordered, counted, edited or put online stay.{{ if $v.Updated }} An updated product whose details have changed again keeps them. Stock is put back in your main location.{{ end }}</p>
       <form method="post" action="/products/import/{{ $v.ID }}/undo" class="actions"><button class="btn btn-secondary" type="submit">{{ if $v.Updated }}Undo this import{{ else }}Delete the products this import added{{ end }}</button></form>
     </details>
   </section>

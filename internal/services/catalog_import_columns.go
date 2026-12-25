@@ -41,6 +41,7 @@ var ImportFields = []ImportField{
 	{Key: "manufacturer", Label: "Manufacturer", More: true},
 	{Key: "part", Label: "Part number", More: true},
 	{Key: "specifications", Label: "Specifications", More: true},
+	{Key: "id", Label: "AumKeeper product ID", More: true},
 }
 
 // importHeadings are the column headings recognised for each field, as
@@ -65,6 +66,7 @@ var importHeadings = func() map[string]importHeading {
 		"manufacturer":   "manufacturer|mfr|maker",
 		"part":           "part number|part no|mpn|manufacturer part number|mfr part number|manufacturer sku",
 		"specifications": "specifications|specs|attributes",
+		"id":             "id",
 	} {
 		for rank, n := range strings.Split(names, "|") {
 			out[n] = importHeading{field, rank}
@@ -113,6 +115,12 @@ func headingOf(h string) importHeading {
 		if aboutMany(h, x.field == "price" || x.field == "cost") || x.field == "price" && strings.Contains(strings.ToLower(h), "wholesale") || strings.HasSuffix(strings.TrimSpace(h), "?") {
 			return importHeading{}
 		}
+	case "id":
+		// As AumKeeper's own export writes it. Other systems have an "ID" or
+		// "Id" of their own, which says nothing about a product here.
+		if strings.TrimSpace(h) != "id" {
+			return importHeading{}
+		}
 	}
 	return x
 }
@@ -132,14 +140,20 @@ type ImportMapping struct {
 	// NoHeader: the first row is already a product.
 	NoHeader bool           `json:"noHeader,omitempty"`
 	Columns  map[string]int `json:"columns,omitempty"`
-	// Update names the figures to change on products that are already in the
-	// catalog: "price", "cost", "stock" (#1414).
+	// Update names the details to change on products that are already in the
+	// catalog, from ImportUpdatable (#1414, #1714).
 	Update map[string]bool `json:"update,omitempty"`
+	// Only: rows that match no product are skipped, never added. nil until
+	// the owner chooses: then it is on for a file with this catalog's IDs.
+	Only *bool `json:"only,omitempty"`
 }
 
-// ImportUpdatable are the figures an import can change on a product that is
+// ImportUpdatable are the details an import can change on a product that is
 // already in the catalog.
-var ImportUpdatable = []string{"price", "cost", "stock"}
+var ImportUpdatable = []string{"name", "brand", "description", "category", "price", "cost", "stock"}
+
+// ImportUpdateOnly is the choice, beside those, to add no new products.
+const ImportUpdateOnly = "only"
 
 // ImportColumn is one column of the owner's file.
 type ImportColumn struct {
@@ -218,7 +232,7 @@ func readImport(rows []sheetimport.Row, m ImportMapping) (out importReading, ok 
 				}
 				t.lines[i] = rows[header+l-1].Line
 			}
-			t.update = m.Update
+			t.update, t.only = m.Update, m.Only
 			t.notes = append(t.notes, sold.notes()...)
 			t.tidyValues()
 			out.table, out.mapping = t, m
@@ -267,7 +281,7 @@ func readImport(rows []sheetimport.Row, m ImportMapping) (out importReading, ok 
 	if _, named := cols["name"]; named && !m.Custom && importHeadings[sheetimport.NormalizeHeader(out.columns[cols["name"]].Name)].field == "description" {
 		doubts = append(doubts, "The product name is read from "+out.columns[cols["name"]].Name+". Choose another column below if that is wrong.")
 	}
-	t := importTable{update: m.Update, cols: map[string]int{"barcodes": len(ImportFields)}}
+	t := importTable{update: m.Update, only: m.Only, unsold: map[int]string{}, cols: map[string]int{"barcodes": len(ImportFields)}}
 	for i, f := range ImportFields {
 		t.cols[f.Key] = i
 	}
@@ -319,12 +333,12 @@ func readImport(rows []sheetimport.Row, m ImportMapping) (out importReading, ok 
 		case kind >= 0 && kind < len(body[n].Cells) && strings.HasPrefix(strings.ToUpper(body[n].Cells[kind]), "MODIFIER"):
 			t.skipped[n] = "This is a modifier, such as an extra or a choice, not a product."
 		case inactive != "":
-			t.skipped[n] = inactive
+			t.skipped[n], t.unsold[n] = inactive, dated
 		case unsure != "" && filledCells(body[n]) > 1:
 			t.skipped[n], t.unsure = unsure, unsure
 		case dated != "":
 			t.skipped[n] = dated
-		case rec[t.cols["sku"]] == "" && rec[t.cols["barcode"]] == "" && (isTotal(body[n].Cells) || len(name) <= 200 && totalRow.MatchString(name)):
+		case rec[t.cols["sku"]] == "" && rec[t.cols["barcode"]] == "" && rec[t.cols["id"]] == "" && (isTotal(body[n].Cells) || len(name) <= 200 && totalRow.MatchString(name)):
 			t.skipped[n] = "This looks like a total, not a product. If it is a product, give it a SKU or barcode."
 		case (priced*2 >= len(t.body) || shortLine(body[n], header, rows)) && filledCells(body[n]) == 1:
 			t.skipped[n] = "This row has only a name, like the title of a section. Give it a price if it is a product."
@@ -334,7 +348,9 @@ func readImport(rows []sheetimport.Row, m ImportMapping) (out importReading, ok 
 		t.nameless = true
 		t.notes = append(t.notes, "No column has the product's name, so this list can only update products you already have.")
 	}
-	t.notes = append(t.notes, sold.notes()...)
+	if at("id") < 0 { // AumKeeper's own archived products are updated too
+		t.notes = append(t.notes, sold.notes()...)
+	}
 	if kind >= 0 && !t.nameless {
 		t.preferPriced()
 	}
@@ -543,7 +559,7 @@ func exactNumber(r sheetimport.Row, c int) string {
 }
 
 // priceList reports columns that can't add a product, having no name, but
-// can update the ones there are: a code and a figure.
+// can update the ones there are: a code and a detail to change.
 func priceList(cols map[string]int) bool {
 	has := func(fields ...string) bool {
 		return slices.ContainsFunc(fields, func(f string) bool { _, ok := cols[f]; return ok })
@@ -554,7 +570,8 @@ func priceList(cols map[string]int) bool {
 func hasCode(cols map[string]int) bool {
 	_, sku := cols["sku"]
 	_, barcode := cols["barcode"]
-	return sku || barcode
+	_, id := cols["id"]
+	return sku || barcode || id
 }
 
 // headerRow finds the row of headings: the one of the first ten with the
@@ -757,6 +774,18 @@ func (t *importTable) tidyValues() {
 	note := func(n int, one, many string) {
 		if n > 0 {
 			t.notes = append(t.notes, fmt.Sprintf("%d %s", n, plural(n, one, many)))
+		}
+	}
+	// The export puts ' before a text that a spreadsheet would run as a
+	// formula. It is not part of the text.
+	if c, ok := t.cols["id"]; ok && slices.ContainsFunc(t.body, func(rec []string) bool { return rec[c] != "" }) {
+		for _, f := range []string{"name", "brand", "description", "category", "sku"} {
+			edit(f, func(v string) string {
+				if len(v) > 1 && v[0] == '\'' && strings.ContainsRune("=+-@", rune(v[1])) {
+					return v[1:]
+				}
+				return v
+			})
 		}
 	}
 	blanked := 0
