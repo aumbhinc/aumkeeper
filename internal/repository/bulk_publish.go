@@ -114,12 +114,26 @@ func categoryAgeTally(ctx context.Context, db CommerceDB, workspaceID int) (doma
 		if err := rows.Scan(&name, &category, &brand, &aged); err != nil {
 			return domain.CategoryAgeTally{}, err
 		}
-		tally.Add(category, aged || domain.LooksAgeRestricted(name, category, brand) != "")
+		tallyActive(&tally, name, category, brand, aged)
 	}
 	if err := rows.Err(); err != nil {
 		return domain.CategoryAgeTally{}, err
 	}
 	return tally, nil
+}
+
+// tallyActive counts one active product as the hold on a category does.
+func tallyActive(tally *domain.CategoryAgeTally, name, category, brand string, aged bool) {
+	tally.Add(category, aged || domain.LooksAgeRestricted(name, category, brand) != "")
+}
+
+// keptBack is why a step for the whole catalog leaves out a product that has
+// no age limit: it looks age-restricted, or its category is held back.
+func keptBack(tally domain.CategoryAgeTally, name, category, brand string) (look, held bool) {
+	if domain.LooksAgeRestricted(name, category, brand) != "" {
+		return true, false
+	}
+	return false, tally.Held(category)
 }
 
 // publishBulk publishes the candidates that don't look age-restricted, for
@@ -151,11 +165,12 @@ func publishBulk(ctx context.Context, db CommerceDB, workspaceID int, ids []int6
 	var okIDs []int64
 	var names, categories, brands []string
 	for _, c := range all {
-		if domain.LooksAgeRestricted(c.name, c.category, c.brand) != "" {
+		look, held := keptBack(tally, c.name, c.category, c.brand)
+		if look {
 			res.LeftOut++
 			continue
 		}
-		if tally.Held(c.category) {
+		if held {
 			res.Held++
 			continue
 		}

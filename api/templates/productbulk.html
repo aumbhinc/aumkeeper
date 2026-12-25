@@ -12,6 +12,7 @@
 .bulk h2{font-size:1.05rem;margin:18px 0 8px}
 .bulk ul{margin:0;padding-left:20px;overflow-wrap:anywhere}
 .bulk li{margin:4px 0}
+.bulk .released a,.bulk .todo a{display:inline-flex;align-items:center;min-height:44px}
 .bulk .muted{color:var(--muted);font-size:.9rem}
 .bulk .field{margin:0 0 14px}
 .bulk .actions{display:flex;gap:12px;flex-wrap:wrap;margin-top:20px}
@@ -54,6 +55,18 @@
         <a class="btn" href="{{ $v.Back }}">Cancel</a>
       </div>
     </form>
+
+  {{ else if and (eq $v.Step "check") $v.ReleasedCount }}
+    <p class="form-error" role="alert"><strong>This change can't be made here, so nothing was changed.</strong> When you publish your whole catalog, AumKeeper keeps back products that may be tobacco, vapor or alcohol. After this change, {{ $v.ReleasedCount }} of them {{ if eq $v.ReleasedCount 1 }}would no longer be kept back and could go online without you looking at it{{ else }}would no longer be kept back and could go online without you looking at them{{ end }}.</p>
+    {{ if $v.ReleasedFrom }}<p>Kept back now because of the category: <strong>{{ $v.ReleasedFrom }}</strong></p>{{ end }}
+    <ul class="released">{{ range $v.Released }}<li><a href="/products/{{ .ID }}">{{ .Name }}</a></li>{{ end }}</ul>
+    {{ if $v.ReleasedMore }}<p class="muted">and {{ $v.ReleasedMore }} more</p>{{ end }}
+    <h2>What you can do</h2>
+    <ul class="todo">
+      <li>Set an age limit on each one that is tobacco, vapor or alcohol, on its product page. Then make this change again.</li>
+      <li>Or publish that category yourself from <a href="/online-store/products">Online products</a>, where you are asked to look at it first.</li>
+    </ul>
+    <div class="actions"><a class="btn" href="{{ $v.Back }}">Cancel</a></div>
 
   {{ else if eq $v.Step "check" }}
     {{ if $v.Changed }}<p class="form-error" role="alert">The products changed since you checked them, so nothing was changed. These are the new numbers. Check them, then confirm again.</p>{{ end }}

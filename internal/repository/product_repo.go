@@ -32,6 +32,9 @@ type ProductRepository interface {
 	// from what they are now, and makes those changes and their history lines
 	// in one transaction. It returns how many products changed.
 	BulkApply(ctx context.Context, workspaceID int, q ProductQuery, by domain.User, decide func([]BulkProduct) (BulkChange, error)) (int, error)
+	// BulkReleased is what a change of categories would stop keeping back
+	// from publishing, or nil. BulkApply refuses such a change with it.
+	BulkReleased(ctx context.Context, workspaceID int, change BulkChange) (*Released, error)
 	// CategoryNames is every product's name, brand and category.
 	CategoryNames(ctx context.Context, workspaceID int) (filed, unfiled []BulkProduct, err error)
 	// Totals counts and values the whole catalog.

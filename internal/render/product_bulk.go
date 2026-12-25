@@ -23,10 +23,22 @@ type ProductBulkView struct {
 	To     string // the category asked for
 	Seen   string
 
+	// Released refuses the change: these would no longer be kept back from
+	// publishing. ReleasedMore are not named.
+	Released                    []ProductRef
+	ReleasedCount, ReleasedMore int
+	ReleasedFrom                string // the categories they are kept back in
+
 	Categories []string
 	// Suggest
 	Suggestions    []ProductSuggestion
 	Filed, Unfiled int
+}
+
+// ProductRef names a product and its page.
+type ProductRef struct {
+	ID   int
+	Name string
 }
 
 // ProductBulkMove is how many products go from one category to another.

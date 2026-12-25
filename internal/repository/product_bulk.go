@@ -75,9 +75,11 @@ func (r *productRepository) BulkApply(ctx context.Context, workspaceID int, q Pr
 		return 0, fmt.Errorf("begin: %w", err)
 	}
 	defer tx.Rollback(ctx)
-	// The workspace before the products, as a sale does.
-	if err := shareWorkspace(ctx, tx, workspaceID); err != nil {
-		return 0, err
+	// The workspace before the products, as a sale does. Not shared with
+	// another of these changes: each is judged against the catalog the one
+	// before it left. Sales, which share the workspace, go on.
+	if _, err := tx.Exec(ctx, `SELECT 1 FROM workspaces WHERE id = $1 FOR NO KEY UPDATE`, workspaceID); err != nil {
+		return 0, fmt.Errorf("lock workspace: %w", err)
 	}
 	// Locked, so a second tap waits here and then sees the first one's work.
 	sql, args := bulkSelect(workspaceID, q)
@@ -90,6 +92,17 @@ func (r *productRepository) BulkApply(ctx context.Context, workspaceID int, q Pr
 		return 0, err
 	}
 	var changed int64
+	if !change.Offline {
+		// Read again here, with every row held, so nothing moves between this
+		// judgement and the change.
+		catalog, err := releaseCatalog(ctx, tx, workspaceID, true)
+		if err != nil {
+			return 0, err
+		}
+		if released := releasedBy(catalog, change.targets()); released != nil {
+			return 0, released
+		}
+	}
 	if change.Offline {
 		// What unticking "online" on the publishing page does: the online
 		// price and the ways to order it are kept.

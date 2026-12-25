@@ -175,7 +175,13 @@ func (h *ProductsHandler) bulkStep(w http.ResponseWriter, r *http.Request, apply
 
 	if apply && f.Get("confirm") == "yes" {
 		n, err := h.ProductService.ApplyBulk(ctx, ws, req, f.Get("seen"), actor(r), canPrice(r))
+		var released *repository.Released
 		switch {
+		case errors.As(err, &released):
+			// The plan below says so, with nothing to confirm.
+		case errors.Is(err, services.ErrBulkChanged) && req.Action == services.BulkSuggest:
+			h.suggestPage(w, r, http.StatusOK, suggestionsChanged)
+			return
 		case errors.Is(err, services.ErrBulkChanged):
 			v.Changed = true // and show the new numbers below
 		case err != nil:
@@ -199,6 +205,10 @@ func (h *ProductsHandler) bulkStep(w http.ResponseWriter, r *http.Request, apply
 	}
 
 	plan, err := h.ProductService.PlanBulk(ctx, ws, req)
+	if errors.Is(err, services.ErrBulkChanged) {
+		h.suggestPage(w, r, http.StatusOK, suggestionsChanged)
+		return
+	}
 	if err != nil {
 		h.bulkFailed(w, r, err)
 		return
@@ -207,8 +217,18 @@ func (h *ProductsHandler) bulkStep(w http.ResponseWriter, r *http.Request, apply
 	for _, m := range plan.Moves {
 		v.Moves = append(v.Moves, render.ProductBulkMove(m))
 	}
+	if x := plan.Released; x != nil {
+		v.ReleasedCount, v.ReleasedMore, v.ReleasedFrom = x.Count, x.Count-len(x.First), strings.Join(x.Categories, ", ")
+		for _, p := range x.First {
+			v.Released = append(v.Released, render.ProductRef(p))
+		}
+	}
 	h.bulkPage(w, r, http.StatusOK, v)
 }
+
+// suggestionsChanged is true after a second tap too, when the first one did
+// the work.
+const suggestionsChanged = "The products changed since you checked them, so nothing more was changed. These are the suggestions now."
 
 func (h *ProductsHandler) bulkSuggest(w http.ResponseWriter, r *http.Request) {
 	h.suggestPage(w, r, http.StatusOK, "")

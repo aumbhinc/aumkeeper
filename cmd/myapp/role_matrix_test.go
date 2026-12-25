@@ -185,6 +185,8 @@ func TestRoleMatrix(t *testing.T) {
 		{"/executive/products?format=csv&" + period, ok, ok, forbidden},
 		{"/executive/export.csv?kind=sales&" + period, ok, ok, forbidden},
 		{"/products/catalog.pdf", ok, ok, ok},
+		{"/products/bulk/suggest", ok, ok, forbidden},
+		{"/products/bulk/count?show=active", ok, ok, forbidden},
 		{"/team", ok, ok, ok},
 		{"/billing", ok, ok, ok},
 		{"/invoices", ok, ok, ok},
@@ -261,6 +263,17 @@ func TestRoleMatrix(t *testing.T) {
 	check("member", memberB, http.MethodPost, "/ledger/"+ledgerID+"/delete", nil, forbidden)
 	check("member", memberB, http.MethodPost, "/cash-drawer", url.Values{"action": {"open"}}, forbidden)
 	check("member", memberB, http.MethodPost, "/payroll", nil, forbidden)
+	// Changing many products at once (#1699): owners and admins.
+	bulkForm := url.Values{"action": {"category"}, "newname": {"Spices"}, "ids": {productID}, "confirm": {"yes"}}
+	categorized := `SELECT count(*) FROM products WHERE id = $1 AND category <> ''`
+	for _, path := range []string{"/products/bulk/check", "/products/bulk/apply"} {
+		check("member", memberB, http.MethodPost, path, bulkForm, forbidden)
+		check("store PIN", storeB, http.MethodPost, path, bulkForm, forbidden)
+		// Another business's owner: answered about its own, empty, choice.
+		otherB.do(http.MethodPost, path, bulkForm)
+	}
+	unchanged("A's product category", 0, categorized, saffron.ID)
+	check("admin", adminB, http.MethodPost, "/products/bulk/check", bulkForm, ok)
 	check("member", memberB, http.MethodPost, "/invoices/reminders", url.Values{"on": {"1"}}, forbidden)
 	check("member", memberB, http.MethodPost, "/data/delete", url.Values{"confirm": {owner.Workspace.Name}}, forbidden)
 	unchanged("invitations after member attempts", 0, invites, ws)

@@ -406,12 +406,15 @@ func TestBulkProductsSuggestions(t *testing.T) {
 	add(s.ws, "Salted crisps large", "Lay's", "Snacks")
 	add(s.ws, "Vinegar crisps", "", "Snacks")
 	add(s.ws, "Orange juice", "Acme", "Drinks")
+	add(s.ws, "Lime squash", "Coca-Cola", "Drinks")
 	add(s.ws, "Orange soap", "Acme", "Household")
 	add(s.ws, "Lemon soap", "", "Household")
 	add(s.ws, "The big one", "", "Household")
 	add(s.ws, "The other one", "", "Household")
 	brand := add(s.ws, "Sprite can", "coca-cola", "")
 	word := add(s.ws, "Vanilla COLA", "", "")
+	add(s.ws, "Bic lighter", "Bic", "Tobacco")
+	add(s.ws, "Bic ballpoint pens", "Bic", "")
 	for _, name := range []string{
 		"Orange thing",           // "orange" is in two categories
 		"Lemon drop",             // "lemon" is in only one product
@@ -459,9 +462,18 @@ func TestBulkProductsSuggestions(t *testing.T) {
 	if got := bulkApply(t, s.owner, confirm); got != "/products?msg=categorized&n=1" {
 		t.Fatalf("applied to %q", got)
 	}
-	if got := bulkApply(t, s.owner, confirm); !strings.Contains(got, "msg=unchanged") {
-		t.Errorf("a second tap: %s", got)
+	// The group is gone: a second tap, or a confirmation left open while
+	// something else filed its products, says so and shows what there is now.
+	again := s.owner.do(http.MethodPost, "/products/bulk/apply", confirm)
+	if again.Code != http.StatusOK {
+		t.Fatalf("a second tap: %d %s", again.Code, again.Header().Get("Location"))
 	}
+	wants(t, again.Body.String(), "The products changed since you checked them, so nothing more was changed.", "Why: brand coca-cola")
+	if strings.Contains(again.Body.String(), "already as you asked") {
+		t.Error("a gone group is reported as already done")
+	}
+	rec = s.owner.do(http.MethodPost, "/products/bulk/check", url.Values{"action": {"suggest"}, "group": {keys["name contains cola"]}})
+	wants(t, rec.Body.String(), "These are the suggestions now.")
 	got := column(t, ctx, s, `SELECT category FROM products WHERE id IN ($1, $2) ORDER BY id`, brand, word)
 	if !slices.Equal(got, []string{"", "Drinks"}) {
 		t.Errorf("only the ticked group moves: %q", got)
@@ -518,4 +530,207 @@ func TestBulkProductsTenThousand(t *testing.T) {
 	var confirm url.Values
 	timed("check suggestions", func() { _, confirm = bulkCheck(t, s.owner, form) })
 	timed("apply suggestions", func() { t.Log(bulkApply(t, s.owner, confirm)) })
+	// And a change the hold rule refuses, judged over the whole catalog.
+	if _, err := s.pool.Exec(ctx, `UPDATE products SET online_published = FALSE, category = 'TOB',
+		name = CASE WHEN id % 2 = 0 THEN 'Marlboro ' || id ELSE name END WHERE workspace_id = $1`, s.ws); err != nil {
+		t.Fatal(err)
+	}
+	ids = column(t, ctx, s, `SELECT id::text FROM products WHERE workspace_id = $1 AND name LIKE 'Marlboro %'`, s.ws)
+	refused := url.Values{"action": {"category"}, "newname": {"Elsewhere"}, "ids": {strings.Join(ids, ",")}}
+	timed("check a refused change", func() { body, confirm = bulkCheck(t, s.owner, refused) })
+	wants(t, body, "would no longer be kept back")
+	timed("apply a refused change", func() {
+		if rec := s.owner.do(http.MethodPost, "/products/bulk/apply", confirm); rec.Code != http.StatusOK {
+			t.Fatal(rec.Code)
+		}
+	})
+}
+
+// held is a catalog in which publishing everything keeps the category TOB
+// back: three Marlboros of the six in it look like tobacco. Pyramid and the
+// others look like nothing, so only their category keeps them back.
+type held struct {
+	largeCatalog
+	t   *testing.T
+	ctx context.Context
+}
+
+func newHeld(t *testing.T, ctx context.Context, schema string) held {
+	s := held{largeCatalog: newLargeCatalog(t, ctx, largeCatalogDB(t), schema, 0), t: t, ctx: ctx}
+	for _, name := range []string{"Marlboro Gold", "Marlboro Red", "Marlboro Silver", "Pyramid Red 100", "Plain widget", "Gizmo pack"} {
+		s.add(name, "TOB")
+	}
+	for _, name := range []string{"Local Saaz Six", "Old Harbor"} {
+		s.add(name, "Beer")
+	}
+	for i := range 20 {
+		s.add(fmt.Sprintf("Pretzel %02d", i), "Snacks")
+	}
+	for i := range 4 {
+		s.add(fmt.Sprintf("Mop %d", i), "Household")
+	}
+	return s
+}
+
+func (s held) add(name, category string) {
+	s.t.Helper()
+	if _, err := s.pool.Exec(s.ctx, `INSERT INTO products (workspace_id, sku, name, category, price)
+		VALUES ($1, 'H-' || nextval('products_id_seq'), $2, $3, 2)`, s.ws, name, category); err != nil {
+		s.t.Fatal(err)
+	}
+}
+
+func (s held) ids(like ...string) string {
+	s.t.Helper()
+	return strings.Join(column(s.t, s.ctx, s.largeCatalog, `SELECT id::text FROM products
+		WHERE workspace_id = $1 AND name LIKE ANY($2) ORDER BY id`, s.ws, like), ",")
+}
+
+func (s held) move(ids, to string) url.Values {
+	return url.Values{"action": {"category"}, "newname": {to}, "ids": {ids}}
+}
+
+// refused asks the check page for a change that would release products: it
+// says so, names them, offers no confirmation, and apply changes nothing.
+func (s held) refused(form url.Values, count int, from string, names ...string) {
+	s.t.Helper()
+	before := snapshot(s.t, s.ctx, s.largeCatalog, "true")
+	body, confirm := bulkCheck(s.t, s.owner, form)
+	s.saysRefused(body, count, from, names...)
+	if rec := s.owner.do(http.MethodPost, "/products/bulk/apply", confirm); rec.Code != http.StatusOK {
+		s.t.Fatalf("apply %v: %d %s", confirm, rec.Code, rec.Header().Get("Location"))
+	}
+	if !slices.Equal(before, snapshot(s.t, s.ctx, s.largeCatalog, "true")) {
+		s.t.Fatal("a refused change changed something")
+	}
+}
+
+func (s held) saysRefused(page string, count int, from string, names ...string) {
+	s.t.Helper()
+	wants(s.t, page, "nothing was changed", fmt.Sprintf("%d of them would no longer be kept back", count),
+		"because of the category: <strong>"+from+"</strong>", "Set an age limit", "publish that category yourself")
+	wants(s.t, page, names...)
+	if strings.Contains(page, `id="bulk-apply"`) {
+		s.t.Error("a refused change can be confirmed")
+	}
+}
+
+// refusedAtApply: the change passed the check page, then something outside
+// the choice changed. Apply judges again, with the fingerprint still right.
+func (s held) refusedAtApply(form url.Values, meanwhile string, count int, from string, names ...string) {
+	s.t.Helper()
+	body, confirm := bulkCheck(s.t, s.owner, form)
+	if !strings.Contains(body, `id="bulk-apply"`) || confirm.Get("seen") == "" {
+		s.t.Fatalf("%v is refused too early", form)
+	}
+	if _, err := s.pool.Exec(s.ctx, meanwhile); err != nil {
+		s.t.Fatal(err)
+	}
+	before := snapshot(s.t, s.ctx, s.largeCatalog, "true")
+	rec := s.owner.do(http.MethodPost, "/products/bulk/apply", confirm)
+	if rec.Code != http.StatusOK {
+		s.t.Fatalf("apply %v: %d %s", confirm, rec.Code, rec.Header().Get("Location"))
+	}
+	s.saysRefused(rec.Body.String(), count, from, names...)
+	if !slices.Equal(before, snapshot(s.t, s.ctx, s.largeCatalog, "true")) {
+		s.t.Fatal("a refused change changed something")
+	}
+}
+
+func (s held) allowed(form url.Values, changed int) {
+	s.t.Helper()
+	body, confirm := bulkCheck(s.t, s.owner, form)
+	if !strings.Contains(body, `id="bulk-apply"`) {
+		s.t.Fatalf("%v is refused:\n%s", form, body[strings.Index(body, "<main"):])
+	}
+	if got := bulkApply(s.t, s.owner, confirm); got != fmt.Sprintf("/products?msg=categorized&n=%d", changed) {
+		s.t.Errorf("%v: %s", form, got)
+	}
+}
+
+// A change of categories never lets publishing the whole catalog put online
+// what it keeps back now (#1699).
+func TestBulkProductsKeptBack(t *testing.T) {
+	ctx := context.Background()
+
+	t.Run("moved out", func(t *testing.T) {
+		s := newHeld(t, ctx, "bulk_moved_out")
+		s.refused(s.move(s.ids("Pyramid%", "Plain%"), "Snacks"), 2, "TOB", "Pyramid Red 100", "Plain widget")
+		// Kept back by the category's name alone.
+		s.refused(s.move(s.ids("Local%"), "Snacks"), 1, "Beer", "Local Saaz Six")
+		// Through "everything in the list".
+		s.refused(url.Values{"action": {"category"}, "newname": {"Snacks"}, "all": {"1"}, "show": {"active"}, "category": {"TOB"}}, 3, "TOB", "Gizmo pack")
+	})
+
+	t.Run("part moved", func(t *testing.T) {
+		s := newHeld(t, ctx, "bulk_part_moved")
+		s.refused(s.move(s.ids("Marlboro%"), "Snacks"), 3, "TOB", "Pyramid Red 100", "Plain widget", "Gizmo pack")
+		// With an age limit on each, the same change releases nothing.
+		if _, err := s.pool.Exec(ctx, `UPDATE products SET min_age = 21 WHERE name IN ('Pyramid Red 100', 'Plain widget', 'Gizmo pack')`); err != nil {
+			t.Fatal(err)
+		}
+		s.allowed(s.move(s.ids("Marlboro%"), "Snacks"), 3)
+	})
+
+	// The judgement inside apply itself.
+	t.Run("changed after the check", func(t *testing.T) {
+		s := newHeld(t, ctx, "bulk_late")
+		limit := `UPDATE products SET min_age = 21 WHERE name IN ('Pyramid Red 100', 'Plain widget', 'Gizmo pack')`
+		if _, err := s.pool.Exec(ctx, limit); err != nil {
+			t.Fatal(err)
+		}
+		s.refusedAtApply(s.move(s.ids("Marlboro%"), "Snacks"), `UPDATE products SET min_age = NULL WHERE name = 'Plain widget'`,
+			1, "TOB", "Plain widget")
+	})
+
+	t.Run("diluted", func(t *testing.T) {
+		s := newHeld(t, ctx, "bulk_diluted")
+		s.refused(s.move(s.ids("Pretzel%"), "TOB"), 3, "TOB", "Pyramid Red 100")
+	})
+
+	t.Run("diluted by suggestions", func(t *testing.T) {
+		s := newHeld(t, ctx, "bulk_suggest_diluted")
+		for i := range 8 {
+			s.add(fmt.Sprintf("Gizmo refill %d", i), "")
+		}
+		s.add("Gizmo holder", "TOB")
+		body := s.owner.page("/products/bulk/suggest")
+		form := url.Values{"action": {"suggest"}}
+		for _, m := range regexp.MustCompile(`name="group" value="([0-9a-f]+)"`).FindAllStringSubmatch(body, -1) {
+			form.Add("group", m[1])
+		}
+		wants(t, body, "8 products look like TOB")
+		s.refused(form, 4, "TOB", "Pyramid Red 100", "Gizmo holder")
+	})
+
+	t.Run("allowed", func(t *testing.T) {
+		s := newHeld(t, ctx, "bulk_kept_allowed")
+		// Between two unheld categories, and into a new one.
+		s.allowed(s.move(s.ids("Pretzel 0%"), "Household"), 10)
+		// In a catalog with held categories, a change that releases nothing.
+		s.allowed(s.move(s.ids("Mop%"), "Cleaning"), 4)
+		// From one held category to another, which holds them too.
+		for _, name := range []string{"Zyn Mint", "Zyn Citrus", "Zyn Coffee", "Counter thing"} {
+			s.add(name, "Behind counter")
+		}
+		s.allowed(s.move(s.ids("Marlboro%", "Pyramid%", "Plain%", "Gizmo%"), "Behind counter"), 6)
+		// The owner looked and published the category: nothing is left to release.
+		done, err := repository.PublishCategory(ctx, s.pool, s.ws, "Behind counter")
+		if err != nil || done.Added != 4 {
+			t.Fatalf("publish: %+v %v", done, err)
+		}
+		s.allowed(s.move(s.ids("Pyramid%", "Plain%"), "Snacks"), 2)
+	})
+
+	// Taking offline moves nothing, so the rule has nothing to say.
+	t.Run("offline", func(t *testing.T) {
+		s := newHeld(t, ctx, "bulk_kept_offline")
+		if _, err := s.pool.Exec(ctx, `UPDATE products SET online_published = TRUE, online_price = price, online_pickup = TRUE WHERE category = 'TOB'`); err != nil {
+			t.Fatal(err)
+		}
+		_, confirm := bulkCheck(t, s.owner, url.Values{"action": {"offline"}, "ids": {s.ids("Pyramid%", "Marlboro%")}})
+		if got := bulkApply(t, s.owner, confirm); got != "/products?msg=offline&n=4" {
+			t.Errorf("offline: %s", got)
+		}
+	})
 }

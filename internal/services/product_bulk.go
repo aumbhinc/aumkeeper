@@ -57,6 +57,9 @@ type BulkPlan struct {
 	// Seen fingerprints the products chosen and what the change reads of
 	// each, so a confirmation applies only to what was checked.
 	Seen string
+	// Released, when set, is why the change is refused: it would stop keeping
+	// those products back from publishing.
+	Released *repository.Released
 }
 
 // CleanCategory tidies a category name as a single edit does, and says what
@@ -156,13 +159,19 @@ func (s *ProductService) bulkSelection(ctx context.Context, workspaceID int, req
 		}
 		targets := map[int]string{}
 		ids := []int{}
+		found := 0
 		for _, g := range groups {
 			if slices.Contains(req.Groups, g.Key) {
+				found++
 				for _, id := range g.IDs {
 					targets[id] = g.Category
 					ids = append(ids, id)
 				}
 			}
+		}
+		// A group that is gone: what was ticked is no longer what there is.
+		if found < len(req.Groups) {
+			return none, nil, ErrBulkChanged
 		}
 		return repository.ProductQuery{IDs: ids}, func([]repository.BulkProduct) map[int]string { return targets }, nil
 	}
@@ -180,14 +189,18 @@ func (s *ProductService) PlanBulk(ctx context.Context, workspaceID int, req Bulk
 	if err != nil {
 		return BulkPlan{}, err
 	}
-	plan, _ := planBulk(req.Action, products, targets(products))
+	plan, change := planBulk(req.Action, products, targets(products))
+	if plan.Released, err = s.repo.BulkReleased(ctx, workspaceID, change); err != nil {
+		return BulkPlan{}, err
+	}
 	return plan, nil
 }
 
 // ApplyBulk makes the change the owner checked (seen is that plan's) and
 // returns how many products changed. When nothing is left to change, as after
 // a second tap, it returns 0. ErrBulkChanged when the products differ from
-// those checked. Owners and admins only: ErrPricesLocked.
+// those checked, and *repository.Released when the change would let publishing
+// put products online that it now keeps back. Owners and admins only: ErrPricesLocked.
 func (s *ProductService) ApplyBulk(ctx context.Context, workspaceID int, req BulkRequest, seen string, by domain.User, canPrice bool) (int, error) {
 	if !canPrice {
 		return 0, ErrPricesLocked

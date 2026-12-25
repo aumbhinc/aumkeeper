@@ -7,6 +7,7 @@ import (
 	"net/http"
 	"net/url"
 	"os"
+	"regexp"
 	"strconv"
 	"strings"
 	"testing"
@@ -213,6 +214,27 @@ func TestRecordRoutesStayInTheirBusiness(t *testing.T) {
 		}
 	}
 
+	// Changing many products at once (#1699): the other business is told of
+	// none of A's, and a member is refused.
+	bulk := url.Values{"action": {"category"}, "newname": {"Routed"}, "ids": {product}, "confirm": {"yes"}}
+	for _, path := range []string{"/products/bulk/suggest", "/products/bulk/count?show=active"} {
+		if rec := otherB.do(http.MethodGet, path, nil); rec.Code != http.StatusOK || strings.Contains(rec.Body.String(), "Route") {
+			t.Errorf("other business GET %s: %d %s", path, rec.Code, rec.Body)
+		}
+		if rec := memberB.do(http.MethodGet, path, nil); rec.Code != http.StatusForbidden {
+			t.Errorf("member GET %s: %d", path, rec.Code)
+		}
+	}
+	if rec := otherB.do(http.MethodPost, "/products/bulk/check", bulk); !strings.Contains(rec.Body.String(), "0 products chosen") {
+		t.Errorf("other business checking A's product: %d", rec.Code)
+	}
+	checked := ownerB.do(http.MethodPost, "/products/bulk/check", bulk)
+	seen := regexp.MustCompile(`name="seen" value="([0-9a-f]+)"`).FindStringSubmatch(checked.Body.String())
+	if seen == nil {
+		t.Fatalf("owner check: %d %s", checked.Code, checked.Body)
+	}
+	bulk.Set("seen", seen[1])
+
 	// Changes by ID, in an order that A's owner can carry out afterwards.
 	writes := []struct {
 		path string
@@ -227,6 +249,7 @@ func TestRecordRoutesStayInTheirBusiness(t *testing.T) {
 		{"/products/" + product + "/age", url.Values{"minAge": {"21"}}},
 		{"/products/" + product + "/packs/" + pack + "/delete", nil},
 		{"/products/counts/" + count, url.Values{"action": {"discard"}}},
+		{"/products/bulk/apply", bulk},
 		{"/pricing-checks/" + check, url.Values{"action": {"verify"}, "note": {"Checked"}}},
 		{"/orders/" + order + "/status", url.Values{"status": {"cancelled"}}},
 		{"/staffs/" + staff + "/edit", url.Values{"firstName": {"Wes"}, "lastName": {"Changed"}, "role": {"Clerk"}, "email": {"wes@routes.test"}, "phoneNumber": {"555-123-4567"}, "status": {"active"}, "wage": {"83.19"}, "paymentFrequency": {"weekly"}}},

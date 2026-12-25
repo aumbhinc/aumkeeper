@@ -201,6 +201,9 @@ func (f *fakeProductRepo) BulkList(context.Context, int, repository.ProductQuery
 func (f *fakeProductRepo) BulkApply(context.Context, int, repository.ProductQuery, domain.User, func([]repository.BulkProduct) (repository.BulkChange, error)) (int, error) {
 	return 0, nil
 }
+func (f *fakeProductRepo) BulkReleased(context.Context, int, repository.BulkChange) (*repository.Released, error) {
+	return nil, nil
+}
 func (f *fakeProductRepo) CategoryNames(context.Context, int) ([]repository.BulkProduct, []repository.BulkProduct, error) {
 	return nil, nil, nil
 }

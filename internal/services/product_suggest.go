@@ -16,8 +16,8 @@ import (
 
 // Suggested categories for products that have none (#1699), from the owner's
 // own products only: no AI and no outside service. A product is matched by
-// its brand, or by a word of its name, when that brand or word is found in
-// one category and no other. Nothing is applied without the owner's tick.
+// its brand, or by a word of its name, when that brand or word is on two or
+// more products of one category and on none of another. Nothing is applied without the owner's tick.
 
 // CategorySuggestion is the products one reason files in one category.
 type CategorySuggestion struct {
@@ -96,7 +96,7 @@ func suggestCategories(filed, unfiled []repository.BulkProduct) []CategorySugges
 	groups := map[[2]string]*CategorySuggestion{}
 	for _, p := range unfiled {
 		var category, reason string
-		if s := brands[brandKey(p.Brand)]; s != nil && !s.mixed {
+		if s := brands[brandKey(p.Brand)]; s != nil && !s.mixed && s.n >= 2 {
 			category, reason = s.category, "brand "+strings.TrimSpace(p.Brand)
 		}
 		// Every telling word of the name has to agree, with the brand too.
