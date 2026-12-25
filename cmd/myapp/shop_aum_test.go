@@ -189,6 +189,9 @@ func TestShopAum(t *testing.T) {
 	expect("yes", 3, "$8.97")
 	expect("add 50 coke classic 20oz", 3, "$8.97", "doesn't have that many")
 	expect("add 500 coke classic 20oz", 3, "$8.97", "up to 100")
+	expect("don't add coke", 3, "$8.97", "haven't changed your cart")
+	expect("add 0 coke classic 20oz", 3, "$8.97", "How many")
+	expect("add 9223372036854775807 coke classic 20oz", 3, "$8.97", "up to 100")
 	expect("order unicorn steaks", 3, "$8.97", "couldn't find")
 	expect("order a pack of marlboro", 3, "$8.97", "can't be ordered here")
 	expect("add rival coke 2 liter", 3, "$8.97", "couldn't find")
@@ -331,4 +334,23 @@ func TestShopAumInBrowser(t *testing.T) {
 		t.Fatal(err)
 	}
 	wait("the coke in the cart", `document.querySelector("#cart h2") && document.querySelector("#cart h2").textContent === "Coke Classic 20 Oz" && document.querySelector(".commerce-total dd").textContent === "$2.99"`)
+	// On a cart page that is itself the answer to a form, Aum's change must
+	// survive closing Aum: sending the form again would add another.
+	if err := chromedp.Run(bctx, chromedp.Navigate(base+"/shop/corner-shop?q=classic")); err != nil {
+		t.Fatal(err)
+	}
+	wait("the coke's box", `document.querySelector("input[name^=qty_]")`)
+	if err := chromedp.Run(bctx, chromedp.Evaluate(`(function(){var i=document.querySelector("input[name^=qty_]");i.value=1;i.dispatchEvent(new Event("change",{bubbles:true}));document.getElementById("add-to-cart").click()})()`, nil)); err != nil {
+		t.Fatal(err)
+	}
+	wait("two in the posted cart", `location.pathname.endsWith("/cart") && document.querySelector("input[name^=qty_]").value === "2" && document.querySelector("aum-guide")`)
+	if err := chromedp.Run(bctx, chromedp.Evaluate(aum+`.getElementById("open").click()`, nil),
+		chromedp.KeyEvent("change coke to 5"), chromedp.KeyEvent(kb.Enter)); err != nil {
+		t.Fatal(err)
+	}
+	wait("five", aum+`.getElementById("log").textContent.includes("now has 5 Coke Classic 20 Oz")`)
+	if err := chromedp.Run(bctx, chromedp.Evaluate(`window.old = true; `+aum+`.getElementById("close").click()`, nil)); err != nil {
+		t.Fatal(err)
+	}
+	wait("still five after closing Aum", `!window.old && document.querySelector("#cart input[name^=qty_]") && document.querySelector("#cart input[name^=qty_]").value === "5"`)
 }

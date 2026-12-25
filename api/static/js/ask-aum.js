@@ -278,6 +278,7 @@
     );
   }
   function eligible(el) {
+    if (store) return false; // in a store Aum shops; it doesn't fill in boxes
     if (!el?.matches?.("textarea,input") || el.matches(":disabled,[readonly],[hidden]") || el.closest("[data-no-assistant]"))
       return false;
     if (el.tagName === "INPUT" && !TEXT_TYPES.includes(el.type)) return false;
@@ -469,8 +470,10 @@
     stopListening();
     busy?.abort();
     if (modal.open) modal.close();
-    // These pages show the cart itself: bring them up to date.
-    if (cartChanged && /\/cart(\/checkout)?$/.test(location.pathname)) return location.reload();
+    // These pages show the cart itself, so open it as it is now. Never
+    // reload: a cart or checkout page can be the answer to a form, and
+    // reloading would send that form, an order included, a second time.
+    if (cartChanged && /\/cart(\/checkout)?$/.test(location.pathname)) return location.assign("/shop/" + store + "/cart");
     const back = field;
     field = original = null;
     open.classList.remove("field");
@@ -640,6 +643,7 @@
   async function shop(request) {
     if (shopping) return; // one at a time: a second tap never adds twice
     shopping = true;
+    const tapped = root.activeElement;
     lockCards();
     try {
       const res = await post("/shop/" + store + "/aum", { ...request, talk });
@@ -663,10 +667,15 @@
       log.scrollTop = p.offsetTop - log.offsetTop;
     } catch (e) {
       if (e.name === "AbortError" && !modal.open) return;
-      say(e.kind === "busy" ? "That's a lot at once. Wait a minute." : "No connection, or it took too long. Nothing in your cart changed. Try again.", "bad");
+      if (e.kind === "busy") return say("That's a lot at once. Wait a minute.", "bad");
+      // The change may have arrived though its answer didn't.
+      cartChanged = true;
+      say("No connection, or it took too long. Check your cart before you try again.", "bad");
+      links([{ label: "Review cart", href: "/shop/" + store + "/cart" }], false);
     } finally {
       shopping = false;
       lockCards();
+      if (tapped?.isConnected) tapped.focus({ preventScroll: true }); // a disabled button loses it
     }
   }
   function lockCards() {

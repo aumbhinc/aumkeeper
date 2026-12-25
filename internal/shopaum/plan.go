@@ -30,6 +30,7 @@ const (
 	Checkout Kind = "checkout" // go to the checkout page; never places an order
 	Empty    Kind = "empty"    // take everything out of the cart
 	Dismiss  Kind = "dismiss"  // "no thanks"
+	Refusal  Kind = "refusal"  // "don't add coke": nothing is changed
 	Items    Kind = "items"    // find or change products: see Plan.Items
 )
 
@@ -47,7 +48,8 @@ const (
 type Item struct {
 	Verb     Verb
 	Asked    string // the customer's words for it, for the reply
-	Quantity int
+	Quantity int    // never more than maxEach+1, which no cart takes
+	NoCount  bool   // zero or less was asked for: ask how many
 	Search   string // its words without sizes, for the store's own search
 	// Product is the one meant, 0 when it isn't clear or isn't here.
 	Product int
@@ -88,7 +90,7 @@ var (
 	reCart   = regexp.MustCompile(`^(?:(?:what'?s|what is|what do i have|show|see|view|review|open|check|go to)(?: me)?(?: in| on)? (?:my |the )?(?:shopping )?(?:cart|basket|total|subtotal)|(?:my |the )?(?:cart|basket|total|subtotal)|how much (?:is|are) (?:it all|everything|my (?:cart|total|basket|order))|how much do i owe)$`)
 	reAsk    = regexp.MustCompile(`^(?:how|when|where|what|which|do|does|can|could|is|are|will|must|should|till|until|why)\b`)
 	reHave   = regexp.MustCompile(`^(?:do|does|have|has|did) (?:you|they|the store|y'all)(?: guys)? (?:have|sell|carry|got|stock)\b`)
-	rePay    = regexp.MustCompile(`\b(?:pay|payment|payments|paying|credit|debit|cash|apple pay|google pay|ebt|snap|charged?)\b`)
+	rePay    = regexp.MustCompile(`\b(?:pay|payment|payments|paying|credit|debit|cash|apple pay|google pay|ebt|snap benefits|food stamps|charged?)\b`)
 	reHours  = regexp.MustCompile(`\b(?:hours|open|opens|close|closes|closed|closing|opening)\b`)
 	reWhere  = regexp.MustCompile(`^(?:where(?:'s| is| are| do i)|what(?:'s| is) (?:the|your) address)\b`)
 	rePlace  = regexp.MustCompile(`\b(?:you|store|shop|located|location|address|pick ?up|pick it up)\b`)
@@ -97,14 +99,19 @@ var (
 	reMake   = regexp.MustCompile(`^(?:make|change|set|update) (it|that|them|those|this) (?:to |at )?([a-z0-9]+)(?: instead)?$`)
 	reSet    = regexp.MustCompile(`^(?:change|set|update|make) (?:the |my )?(.+?) (?:to|at|quantity to) ([a-z0-9]+)$`)
 	reMore   = regexp.MustCompile(`^(?:add |get |give me |i want |i'll take )?(?:(another|one more|1 more)(?: one)?|([a-z0-9]+) more)$`)
-	reRemove = regexp.MustCompile(`(?s)^(?:remove|delete|drop|cancel|take (?:off|out|away)|get rid of|no more|i (?:don'?t|do not) (?:want|need)|don'?t (?:want|need|add)|take) +(.+)$`)
+	reRemove = regexp.MustCompile(`(?s)^(?:remove|delete|drop|cancel|take (?:off|out|away)|get rid of) +(.+)$`)
 	reTake   = regexp.MustCompile(`^take (.+?) (?:out|off|away)$`)
 	reAdd    = regexp.MustCompile(`(?s)^(?:add|order|reorder|buy|purchase|get(?: me)?|give me|i want|we want|i'd like|we'd like|i would like|i'd love|i'll (?:have|take|get|do)|i need|we need|put|grab(?: me)?|send me|bring me|pick me up|have|want|need|ordering|throw in) +(.+)$`)
-	reFind   = regexp.MustCompile(`(?s)^(?:(?:do|does|have|has|did) (?:you|they|the store|y'all)(?: guys)? (?:have|sell|carry|got|stock)|(?:have )?you got|got|is there|are there|how much (?:is|are|for|does|do|would)|how many|what(?:'s| is| are)(?: the)? (?:price|prices|cost)(?: of| for| on)?|what(?:'s| is)|what (?:kinds?|types?|sorts?|flavors?) of|price(?: of| for| check(?: on)?)?|show(?: me)?|find(?: me)?|search(?: for)?|look(?:ing)? for|i'm looking for|i am looking for|see|browse|what|which|is|are|where(?:'s| is| are)) +(.+)$`)
+	reFind   = regexp.MustCompile(`(?s)^(?:(?:do|does|have|has|did) (?:you|they|the store|y'all)(?: guys)? (?:have|sell|carry|got|stock)|(?:have )?you got|got|is there|are there|how much (?:is|are|for|does|do|would)|how many|what(?:'s| is| are)(?: the)? (?:price|prices|cost)(?: of| for| on)?|what(?:'s| is)|what (?:kinds?|types?|sorts?|flavors?) of|price(?: of| for| check(?: on)?)?|show(?: me)?|find(?: me)?|search(?: for)?|look(?:ing)? for|i'm looking for|i am looking for|see|browse|take|what|which|is|are|where(?:'s| is| are)) +(.+)$`)
 	findEnd  = regexp.MustCompile(` +(?:cost|costs|in stock|available|for sale|do you (?:have|sell|carry)|are there|have you got|sell for|out of stock|sold out)$`)
 	reYes    = regexp.MustCompile(`^(?:yes|yeah|yep|yup|sure|ok|okay|correct|right|perfect|sounds good|yes please|(?:yes )?(?:add|order|get|take|i'll take|i want|do)?(?: ?(?:it|that|this|that one|this one|them)))$`)
 	reNo     = regexp.MustCompile(`^(?:no|nope|nah|no thanks|no thank you|never ?mind|forget it|none|none of (?:them|those|these)|neither|stop)$`)
-	reNth    = regexp.MustCompile(`^(?:(?:add|order|get|give me|i'll take|i want) )?(?:the )?(?:(?:number|no\.?|option|#) ?)?([a-z]+|[0-9]{1,2}(?:st|nd|rd|th)?)(?: one| option)?$`)
+	reNth    = regexp.MustCompile(`^(?:(?:add|order|get|give me|i'll take|i want) the |the )?(?:(?:number|option|#) ?)?([a-z]+|[0-9]{1,2}(?:st|nd|rd|th)?)(?: one| option)?$`)
+	reCount  = regexp.MustCompile(`^(?:add|order|get|give me|i'll take|i want) ([a-z0-9]+)(?: of (?:them|those|it))?$`)
+	reNot    = regexp.MustCompile(`\b(?:don'?t|do not|doesn'?t|never|can'?t|cannot|won'?t|shouldn'?t|isn'?t|allergic|except)\b`)
+	reNoWord = regexp.MustCompile(`\b(?:no|not|without)\b`)
+	reMinus  = regexp.MustCompile(`(?:^|\s)[-−][0-9]`)
+	reVerbs  = regexp.MustCompile(`(?:,|;|\n| and| then)+ *(?:then )?((?:add|order|buy|remove|delete|cancel|change|check ?out)\b)`)
 	reTimes  = regexp.MustCompile(`^(.+?)[ ,]+(?:x ?|qty:? ?|quantity:? ?)([0-9]{1,3})$|^(?:qty:? ?|quantity:? ?)?([0-9]{1,3}) ?x (.+)$`)
 	reParts  = regexp.MustCompile(`\n+|;|, (?:and |& )?|,$| *• *`)
 	reAnd    = regexp.MustCompile(` (?:and|plus|&|along with|as well as) `)
@@ -120,8 +127,20 @@ func number(w string) (int, bool) {
 	if n, ok := numbers[w]; ok {
 		return n, true
 	}
+	return digits(w)
+}
+
+// digits reads a whole number, and any past what a cart takes as one more
+// than that.
+func digits(w string) (int, bool) {
+	if w == "" || strings.Trim(w, "0123456789") != "" {
+		return 0, false
+	}
 	n, err := strconv.Atoi(w)
-	return n, err == nil && n >= 0 && w[0] != '+'
+	if err != nil || n > maxEach {
+		n = maxEach + 1
+	}
+	return n, true
 }
 
 // Read decides what a request asks for. inCart is the saved cart, product
@@ -149,7 +168,7 @@ func Read(text string, c *Catalog, talk Talk, inCart map[int]int) Plan {
 		if verb != Set && verb != Remove {
 			verb = Add
 		}
-		if verb == Add && (qty < 1 || qty > maxEach) {
+		if qty < 0 || qty > maxEach || verb == Add && qty == 0 {
 			qty = 1
 		}
 		choose := func(id int) Plan { return Plan{Kind: Items, Items: []Item{c.settle(verb, qty, id)}} }
@@ -174,6 +193,11 @@ func Read(text string, c *Catalog, talk Talk, inCart map[int]int) Plan {
 				return choose(shown[n-1])
 			}
 		}
+		if m := reCount.FindStringSubmatch(t); m != nil && len(shown) == 1 {
+			if n, ok := number(m[1]); ok && n > 0 {
+				return Plan{Kind: Items, Items: []Item{c.settle(verb, n, shown[0])}}
+			}
+		}
 		// "the cherry one", "20oz": part of a name among the choices.
 		rest := strings.TrimSuffix(strings.TrimPrefix(t, "the "), " one")
 		if !reFind.MatchString(t) && !reRemove.MatchString(t) && !reAdd.MatchString(t) {
@@ -184,6 +208,33 @@ func Read(text string, c *Catalog, talk Talk, inCart map[int]int) Plan {
 	}
 	if reNo.MatchString(t) {
 		return Plan{Kind: Dismiss}
+	}
+
+	// "Don't add coke", "I'm allergic to nuts", "no onions": never a reason
+	// to change the cart or to suggest the thing. "No" may be in a name.
+	if reNot.MatchString(full) || reNoWord.MatchString(t) && !c.saysNo(t) {
+		return Plan{Kind: Refusal}
+	}
+	// "Add chips and remove the coke": each verb with its own words.
+	if cuts := reVerbs.FindAllStringSubmatchIndex(t, maxItems); len(cuts) > 0 {
+		var parts []string
+		from := 0
+		for _, m := range cuts {
+			parts, from = append(parts, t[from:m[0]]), m[2]
+		}
+		parts = append(parts, t[from:])
+		var all []Item
+		for _, p := range parts {
+			if strings.Trim(p, " .,;\n") == "" {
+				continue
+			}
+			if one := Read(p, c, Talk{Last: talk.Last}, inCart); one.Kind == Items {
+				all = append(all, one.Items...)
+			}
+		}
+		if len(all) > 0 {
+			return Plan{Kind: Items, Items: all[:min(maxItems, len(all))]}
+		}
 	}
 
 	switch {
@@ -256,7 +307,11 @@ func Read(text string, c *Catalog, talk Talk, inCart map[int]int) Plan {
 	if m := reTake.FindStringSubmatch(bare); m != nil {
 		return Plan{Kind: Items, Items: c.list(Remove, m[1], inCart)}
 	}
-	if m := reRemove.FindStringSubmatch(bare); m != nil && !strings.HasPrefix(bare, "take a") {
+	// "Take the coke out of my cart"; "take 2 cokes" alone could mean either.
+	if rest, ok := strings.CutPrefix(bare, "take "); ok && bare != t {
+		return Plan{Kind: Items, Items: c.list(Remove, rest, inCart)}
+	}
+	if m := reRemove.FindStringSubmatch(bare); m != nil {
 		return Plan{Kind: Items, Items: c.list(Remove, m[1], inCart)}
 	}
 	if m := reFind.FindStringSubmatch(t); m != nil {
@@ -310,7 +365,7 @@ func (c *Catalog) among(want []string, ids []int) int {
 	}
 	hit := 0
 	for _, id := range ids {
-		if m := c.match(want, &c.items[c.byID[id]]); m.missing == 0 && m.typos == 0 {
+		if m := c.match(want, &c.items[c.byID[id]], nil); m.missing == 0 && m.typos == 0 {
 			if hit != 0 {
 				// Two fit: the one with nothing left over, if there is one.
 				return c.find(want, ids).pick
@@ -333,7 +388,7 @@ func (c *Catalog) list(v Verb, rest string, inCart map[int]int) []Item {
 			continue
 		}
 		// "coke, 20oz" is one thing.
-		if w, _ := quantity(p); len(parts) > 0 && !hasWord(w) {
+		if w, _, _ := quantity(p); len(parts) > 0 && !hasWord(w) {
 			parts[len(parts)-1] += " " + p
 			continue
 		}
@@ -372,9 +427,10 @@ func (c *Catalog) saysAnd(a, b string) bool {
 
 // item reads one product and how many of it.
 func (c *Catalog) item(v Verb, text string, inCart map[int]int) Item {
-	want, qty := quantity(text)
+	want, qty, said := quantity(text)
 	it := Item{Verb: v, Asked: strings.TrimSpace(text), Quantity: max(qty, 1),
 		Search: strings.Join(slices.DeleteFunc(slices.Clone(want), isMeasure), " ")}
+	it.NoCount = v != Find && (said && qty == 0 || reMinus.MatchString(text))
 	if v == Remove {
 		it.Quantity = qty // 0: all of it
 	}
@@ -437,18 +493,29 @@ func (c *Catalog) startsName(ws []string) bool {
 	return len(ws) > 1 && c.counts[[2]string{ws[0], ws[1]}]
 }
 
+// saysNo reports whether the text names a product with "no" in its name.
+func (c *Catalog) saysNo(t string) bool {
+	if m := reAdd.FindStringSubmatch(t); m != nil {
+		t = m[1]
+	} else if m := reFind.FindStringSubmatch(t); m != nil {
+		t = m[1]
+	}
+	want, _, _ := quantity(t)
+	return len(c.find(want, nil).all) > 0
+}
+
 // quantity takes how many are wanted off the words of a product: "2 coke",
-// "two cokes", "coke x2". 0 means it wasn't said. A number with a unit is a
-// size: "20oz coke", "12 pack of coke".
-func quantity(text string) (want []string, qty int) {
+// "two cokes", "coke x2". said is whether there was a number. A number with
+// a unit is a size: "20oz coke", "12 pack of coke".
+func quantity(text string) (want []string, qty int, said bool) {
 	text = strings.TrimSpace(text)
 	if m := reTimes.FindStringSubmatch(text); m != nil {
 		if m[2] != "" {
-			qty, _ = strconv.Atoi(m[2])
-			return words(m[1]), qty
+			qty, _ = digits(m[2])
+			return words(m[1]), qty, true
 		}
-		qty, _ = strconv.Atoi(m[3])
-		return words(m[4]), qty
+		qty, _ = digits(m[3])
+		return words(m[4]), qty, true
 	}
 	raw := split(text)
 	for _, a := range same {
@@ -458,18 +525,18 @@ func quantity(text string) (want []string, qty int) {
 		raw = raw[1:]
 	}
 	if len(raw) > 2 && raw[0] == "half" && raw[1] == "dozen" {
-		return tidy(raw[2:]), 6
+		return tidy(raw[2:]), 6, true
 	}
 	if n, ok := numbers[first(raw)]; ok {
 		raw[0] = strconv.Itoa(n)
 	}
 	ws := tidy(raw)
-	if len(ws) > 1 && isNumber(ws[0]) {
-		if n, err := strconv.Atoi(ws[0]); err == nil {
-			return ws[1:], n
+	if len(ws) > 1 {
+		if n, ok := digits(ws[0]); ok {
+			return ws[1:], n, true
 		}
 	}
-	return ws, 0
+	return ws, 0, false
 }
 
 func first(ws []string) string {

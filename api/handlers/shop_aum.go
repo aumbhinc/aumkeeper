@@ -11,6 +11,8 @@ import (
 	"net/url"
 	"strconv"
 	"strings"
+	"sync"
+	"time"
 
 	"aumkeeper/internal/assistant"
 	"aumkeeper/internal/currency"
@@ -93,8 +95,52 @@ func shopAumError(w http.ResponseWriter, status int, message string) {
 	writeShopAum(w, status, shopAumReply{Kind: "error", Message: message})
 }
 
+// shopAumCatalogs keeps each store's searchable names for a few seconds, so
+// a conversation doesn't read a big catalog again for every sentence. Only
+// names come from it: price, availability and whether a product is still
+// published are read again for every product shown or put in a cart.
+type shopAumCatalogs struct {
+	mu   sync.Mutex
+	byID map[int]shopAumCatalog
+}
+
+type shopAumCatalog struct {
+	*shopaum.Catalog
+	until time.Time
+}
+
+const (
+	shopAumFresh  = 20 * time.Second
+	shopAumStores = 32
+)
+
+func (s *shopAumCatalogs) get(ctx context.Context, db repository.CommerceDB, store repository.Storefront) (*shopaum.Catalog, error) {
+	now := time.Now()
+	s.mu.Lock()
+	kept, ok := s.byID[store.WorkspaceID]
+	s.mu.Unlock()
+	if ok && now.Before(kept.until) {
+		return kept.Catalog, nil
+	}
+	products, err := repository.PublicCatalogIndex(ctx, db, store)
+	if err != nil {
+		return nil, err
+	}
+	c := shopaum.NewCatalog(products, func(p shopaum.Product) bool {
+		return domain.LooksAgeRestricted(p.Name, p.Category, p.Brand) != ""
+	})
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.byID == nil || len(s.byID) >= shopAumStores {
+		s.byID = map[int]shopAumCatalog{}
+	}
+	s.byID[store.WorkspaceID] = shopAumCatalog{c, now.Add(shopAumFresh)}
+	return c, nil
+}
+
 // NewShopAumHandler serves Aum in the stores of db.
 func NewShopAumHandler(db repository.CommerceDB, ordering bool) http.Handler {
+	var catalogs shopAumCatalogs
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Cache-Control", "no-store")
 		w.Header().Set("X-Content-Type-Options", "nosniff")
@@ -128,7 +174,7 @@ func NewShopAumHandler(db repository.CommerceDB, ordering bool) http.Handler {
 				Links:   []assistant.Link{{Label: "Go to the store", Href: "/shop/" + store.Slug}}})
 			return
 		}
-		products, err := repository.PublicCatalogIndex(r.Context(), db, store)
+		catalog, err := catalogs.get(r.Context(), db, store)
 		if err != nil {
 			log.Printf("shop aum catalog workspace=%d: %v", store.WorkspaceID, err)
 			shopAumError(w, http.StatusServiceUnavailable, down)
@@ -136,14 +182,11 @@ func NewShopAumHandler(db repository.CommerceDB, ordering bool) http.Handler {
 		}
 		saved, seen := readCart(r, store.WorkspaceID)
 		c := &shopAumTurn{
-			ctx: r.Context(), db: db, store: store, base: "/shop/" + store.Slug,
+			r: r, ctx: r.Context(), db: db, store: store, base: "/shop/" + store.Slug,
 			cur: currency.For(store.Currency), ordering: ordering && store.PickupLocationReady(), asking: ordering,
 			saved: saved, seen: seen, details: map[int]repository.PublicProduct{},
 			reply: shopAumReply{Kind: "answer"},
 		}
-		catalog := shopaum.NewCatalog(products, func(p shopaum.Product) bool {
-			return domain.LooksAgeRestricted(p.Name, p.Category, p.Brand) != ""
-		})
 		var plan shopaum.Plan
 		if req.Do != nil {
 			plan = c.button(catalog, *req.Do)
@@ -156,7 +199,7 @@ func NewShopAumHandler(db repository.CommerceDB, ordering bool) http.Handler {
 				Verb: req.Talk.Verb, Last: req.Talk.Last}, inCart)
 		}
 		c.reply.Talk.Last = req.Talk.Last
-		if err := c.run(r, plan); err != nil {
+		if err := c.run(plan); err != nil {
 			log.Printf("shop aum workspace=%d: %v", store.WorkspaceID, err)
 			shopAumError(w, http.StatusServiceUnavailable, down)
 			return
@@ -184,6 +227,8 @@ type shopAumTurn struct {
 	ordering, asking bool
 	saved            []cartQuantity
 	seen             map[int]int64
+	pickup           *pickupState
+	r                *http.Request
 	details          map[int]repository.PublicProduct
 	check            cartCheck
 	stale            []string // what the saved cart had that no longer holds
@@ -215,7 +260,7 @@ func (c *shopAumTurn) button(catalog *shopaum.Catalog, do shopAumDo) shopaum.Pla
 	return shopaum.Plan{Kind: shopaum.Items, Items: []shopaum.Item{it}}
 }
 
-func (c *shopAumTurn) run(r *http.Request, plan shopaum.Plan) error {
+func (c *shopAumTurn) run(plan shopaum.Plan) error {
 	var err error
 	if c.check, err = checkCart(c.ctx, c.db, c.store, c.saved, c.seen); err != nil {
 		return err
@@ -228,10 +273,8 @@ func (c *shopAumTurn) run(r *http.Request, plan shopaum.Plan) error {
 		}
 		if c.changed {
 			c.cartLine()
-			if c.ordering {
-				if p := pickupFor(r, c.db, c.store); !p.Open && p.Notice != "" {
-					c.say("%s", p.Notice)
-				}
+			if p := c.pickupNow(); c.ordering && !p.Open && p.Notice != "" {
+				c.say("%s", p.Notice)
 			}
 			if len(c.check.Items) > 0 {
 				c.link("Review cart", "/cart")
@@ -247,7 +290,7 @@ func (c *shopAumTurn) run(r *http.Request, plan shopaum.Plan) error {
 				c.say("This store isn't taking online orders yet.")
 				break
 			}
-			p := pickupFor(r, c.db, c.store)
+			p := c.pickupNow()
 			if !p.Open {
 				c.say("%s", p.Notice)
 				break
@@ -266,11 +309,13 @@ func (c *shopAumTurn) run(r *http.Request, plan shopaum.Plan) error {
 		c.say("Your cart is empty now.")
 	case shopaum.Dismiss:
 		c.say("Okay. Tell me what else you'd like.")
+	case shopaum.Refusal:
+		c.say("Okay, I haven't changed your cart. To take something out, say “remove” and its name.")
 	case shopaum.Pay:
 		c.say("You pay the store when you pick up your order. Nothing is charged online.")
 		c.contact("To ask which cards or benefits it takes, contact the store")
 	case shopaum.Hours:
-		c.hours(pickupFor(r, c.db, c.store))
+		c.hours(c.pickupNow())
 	case shopaum.Where:
 		if c.store.PickupAddress != "" {
 			c.say("Pick up at %s: %s", c.store.DisplayName, strings.Join(strings.Fields(c.store.PickupAddress), " "))
@@ -304,6 +349,15 @@ func (c *shopAumTurn) run(r *http.Request, plan shopaum.Plan) error {
 	}
 	c.reply.Cart = &shopAumCart{Count: count, Total: c.cur.Plain(c.check.Subtotal), Changed: c.changed}
 	return nil
+}
+
+// pickupNow is whether pickup orders are taken now, read once.
+func (c *shopAumTurn) pickupNow() pickupState {
+	if c.pickup == nil {
+		p := pickupFor(c.r, c.db, c.store)
+		c.pickup = &p
+	}
+	return *c.pickup
 }
 
 func (c *shopAumTurn) contact(lead string) {
@@ -395,8 +449,9 @@ func (c *shopAumTurn) price(p repository.PublicProduct) string {
 	return c.cur.Plain(p.PriceCents)
 }
 
+// canAdd is stricter than the cart: checkout takes pickup items only.
 func (c *shopAumTurn) canAdd(p repository.PublicProduct) bool {
-	return c.ordering && p.InStock && (p.Pickup || p.Delivery || p.Shipping)
+	return c.ordering && p.InStock && p.Pickup
 }
 
 // why says what keeps a product out of a cart, as the store page does.
@@ -404,10 +459,10 @@ func (c *shopAumTurn) why(p repository.PublicProduct) string {
 	switch {
 	case c.canAdd(p):
 		return "Available"
-	case !(p.Pickup || p.Delivery || p.Shipping) && p.Inquiry:
+	case !p.Pickup && p.Inquiry:
 		return "Ask the store for a quote"
-	case !(p.Pickup || p.Delivery || p.Shipping):
-		return "Not sold online"
+	case !p.Pickup:
+		return "Not sold for pickup"
 	case !c.ordering:
 		return "Online orders are off"
 	case p.NotCounted:
@@ -467,6 +522,8 @@ func (c *shopAumTurn) items(items []shopaum.Item) error {
 	for _, it := range items {
 		var err error
 		switch {
+		case it.NoCount && it.Verb == shopaum.Add:
+			c.say("How many “%s” would you like? Tell me a number from 1 to 100. Nothing was added.", strings.TrimLeft(it.Asked, "-−0123456789 "))
 		case it.Product != 0 && it.Verb != shopaum.Find:
 			err = c.change(it)
 		case it.Product != 0:
@@ -499,7 +556,11 @@ func (c *shopAumTurn) tell(it shopaum.Item) error {
 	if !c.canAdd(p) {
 		return c.unavailable(it, p)
 	}
-	c.say("%s is %s and can be ordered now.", shopAumName(p), c.price(p))
+	if pickup := c.pickupNow(); pickup.Open {
+		c.say("%s is %s and can be ordered now.", shopAumName(p), c.price(p))
+	} else {
+		c.say("%s is %s. %s", shopAumName(p), c.price(p), pickup.Notice)
+	}
 	if _, err := c.show(ids, shopaum.Add, it.Quantity); err != nil {
 		return err
 	}
@@ -549,8 +610,21 @@ func (c *shopAumTurn) instead(it shopaum.Item) error {
 	if len(it.Instead) == 0 || !c.ordering {
 		return nil
 	}
+	var ids []int
+	for _, id := range it.Instead {
+		p, ok, err := c.product(id)
+		if err != nil {
+			return err
+		}
+		if ok && c.canAdd(p) {
+			ids = append(ids, id)
+		}
+	}
+	if len(ids) == 0 {
+		return nil
+	}
 	c.say("You can order this instead:")
-	shown, err := c.show(it.Instead, shopaum.Add, max(it.Quantity, 1))
+	shown, err := c.show(ids, shopaum.Add, max(it.Quantity, 1))
 	if err != nil {
 		return err
 	}
@@ -561,10 +635,10 @@ func (c *shopAumTurn) instead(it shopaum.Item) error {
 func (c *shopAumTurn) unavailable(it shopaum.Item, p repository.PublicProduct) error {
 	name := shopAumName(p)
 	switch {
-	case !(p.Pickup || p.Delivery || p.Shipping) && p.Inquiry:
+	case !p.Pickup && p.Inquiry:
 		c.say("%s (%s) is by request: ask the store for a quote.", name, c.price(p))
-	case !(p.Pickup || p.Delivery || p.Shipping):
-		c.say("%s is %s. The store shows it here but doesn't sell it online.", name, c.price(p))
+	case !p.Pickup:
+		c.say("%s is %s. The store shows it here but doesn't take pickup orders for it.", name, c.price(p))
 	case !c.ordering:
 		c.say("%s is %s. This store isn't taking online orders yet.", name, c.price(p))
 	case p.NotCounted:
@@ -576,6 +650,23 @@ func (c *shopAumTurn) unavailable(it shopaum.Item, p repository.PublicProduct) e
 		return err
 	}
 	return c.instead(it)
+}
+
+// with is the cart with one product's line replaced by line's, or dropped
+// when line is empty.
+func (c cartCheck) with(id int, line cartCheck) cartCheck {
+	out := cartCheck{Prices: map[int]int64{}, Changed: true}
+	for i, l := range c.Lines {
+		if l.ID != id {
+			out.Lines, out.Items = append(out.Lines, l), append(out.Items, c.Items[i])
+		}
+	}
+	out.Lines, out.Items = append(out.Lines, line.Lines...), append(out.Items, line.Items...)
+	for _, l := range out.Lines {
+		out.Subtotal += l.Total
+		out.Prices[l.ID] = l.Price
+	}
+	return out
 }
 
 // change does what was asked to one line of the cart, or says why not. The
@@ -612,7 +703,7 @@ func (c *shopAumTurn) change(it shopaum.Item) error {
 			return c.unavailable(it, p)
 		}
 		if want > 100 {
-			c.say("One cart holds up to 100 of each item, so I didn't add %d %s.", it.Quantity, shopAumName(p))
+			c.say("One cart holds up to 100 of each item, so I didn't add any more %s.", shopAumName(p))
 			return nil
 		}
 	}
@@ -625,48 +716,41 @@ func (c *shopAumTurn) change(it shopaum.Item) error {
 		c.say("You already have %d %s in your cart.", held, name)
 		return nil
 	}
-	next := make([]cartQuantity, 0, len(c.check.Items)+1)
-	for _, l := range c.check.Items {
-		if l.ID != it.Product {
-			next = append(next, l)
-		}
-	}
-	if want > 0 {
-		next = append(next, cartQuantity{ID: it.Product, Quantity: want})
-	}
-	if len(next) > 50 {
+	if held == 0 && len(c.check.Items) >= 50 {
 		c.say("One cart holds up to 50 different items, so I didn't add %s.", name)
 		return nil
 	}
-	seen := c.seen
-	if c.changed {
-		seen = c.check.Prices
-	}
-	check, err := checkCart(c.ctx, c.db, c.store, next, seen)
-	if err != nil {
-		return err
-	}
-	if is, bad := check.Issues[it.Product]; bad && want > held {
-		if is.Over {
+	// The cart's own check, for the line that changes; the rest was checked
+	// when this turn began.
+	line := cartCheck{}
+	if want > 0 {
+		if line, err = checkCart(c.ctx, c.db, c.store, []cartQuantity{{ID: it.Product, Quantity: want}}, nil); err != nil {
+			return err
+		}
+		is, bad := line.Issues[it.Product]
+		if bad && is.Over && want > held {
 			c.say("The store doesn't have that many %s right now. Try a smaller quantity.", name)
 			return nil
 		}
-		return c.missing(it)
+		if bad && !is.Over {
+			return c.missing(it)
+		}
 	}
 	first := !c.changed
-	c.check, c.changed = check, true
+	c.changed = true
+	c.check = c.check.with(it.Product, line)
 	switch {
 	case want == 0:
 		c.say("I took %s out of your cart.", name)
 	case it.Verb == shopaum.Add:
-		c.say("Added %d %s to your cart, %s each.", it.Quantity, name, c.cur.Plain(check.Prices[it.Product]))
+		c.say("Added %d %s to your cart, %s each.", it.Quantity, name, c.cur.Plain(c.check.Prices[it.Product]))
 	default:
 		c.say("Your cart now has %d %s.", want, name)
 	}
 	// What else changed in the cart since it was saved, said once.
 	if first {
 		for _, n := range c.stale {
-			if !strings.Contains(n, name) {
+			if !strings.HasPrefix(n, name+": ") { // about the quantity just changed
 				c.say("%s", n)
 			}
 		}

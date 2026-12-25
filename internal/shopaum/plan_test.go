@@ -85,11 +85,11 @@ func TestReadSwanLake(t *testing.T) {
 		"coke classic 20oz x2":                 "find 2 Coke Classic 20 Oz",
 		"order coke classic 12oz":              "add 1 Coke Classic 12 Oz",
 		"order cherry coke 20oz":               "add 1 Coke Cherry 20 Oz",
-		"order diet cherry coke 20oz":          "add 1 Coke Diet Cherry 20",
+		"order diet cherry coke 20oz":          "add 1 of 1?",
 		"order cherry coke zero":               "add 1 Cherry Coke Zero 20",
 		"order a 12 pack of coke":              "add 1 Coke 12 Pack",
 		"order 2 12-packs of diet coke":        "add 2 Diet Coke 12 Pack",
-		"order coke":                           "add 1 Coke Classic 20 Oz", // the only plain one to be had
+		"order coke":                           "add 1 of 6?", // several sizes: ask
 		"order cake 20oz":                      "add nothing",
 		"order coke classic 2 liter":           "add nothing",
 		"do you have coke classic 20 oz?":      "find 1 Coke Classic 20 Oz",
@@ -117,7 +117,7 @@ func TestReadShop(t *testing.T) {
 		"add mountain dew 20oz":                 "add 1 MTN DEW 20 FL OZ",
 		"add mt. dew code red":                  "add 1 Mtn Dew Code Red 20oz",
 		"add dr. pepper":                        "add 1 Dr Pepper 20oz",
-		"add doctor peper 20oz":                 "add 1 Dr Pepper 20oz",
+		"add doctor peper 20oz":                 "add 1 of 1?",
 		"add a 7 up":                            "add 1 7UP 2 Liter",
 		"add 2 7up":                             "add 2 7UP 2 Liter",
 		"add 3 musketeers":                      "add 1 3 Musketeers Bar",
@@ -125,7 +125,7 @@ func TestReadShop(t *testing.T) {
 		"add m&ms peanut":                       "add 1 M&M's Peanut",
 		"add redbull":                           "add 1 Red Bull 8.4oz",
 		"add doritos":                           "add 1 of 2?",
-		"add doritos nacho":                     "add 1 Doritos Nacho Cheese 9.25 oz",
+		"add doritos nacho":                     "add 1 of 1?",
 		"add milk duds":                         "add 1 Milk Duds 5oz",
 		"add milk":                              "add 1 of 3?",
 		"add a gallon of whole milk":            "add 1 Whole Milk 1 Gal",
@@ -159,7 +159,7 @@ func TestReadShop(t *testing.T) {
 		"how do I order?":                       "howto",
 		"order":                                 "howto",
 		"order dr pepper for pickup":            "add 1 Dr Pepper 20oz",
-		"add 500 dr pepper":                     "add 500 Dr Pepper 20oz",
+		"add 500 dr pepper":                     "add 101 Dr Pepper 20oz",
 		"show me chips":                         "find 1 of 2?",
 	} {
 		if got := describe(c, Read(text, c, Talk{}, nil)); got != want {
@@ -205,6 +205,60 @@ func TestReadCart(t *testing.T) {
 		if got := describe(c, Read(text, c, talk, inCart)); got != want {
 			t.Errorf("after Dr Pepper, %q: %s; want %s", text, got, want)
 		}
+	}
+}
+
+// The independent review of #1746 found each of these doing the wrong thing.
+func TestReadNeverGuesses(t *testing.T) {
+	var ps []Product
+	for i, n := range []string{"Coke Classic 20 Oz", "Coke 12 Pack", "Snickers", "Skittles", "Hot Dog Buns", "Peanut Butter Cups",
+		"Root Beer Float", "Sugar Free Red Bull 8.4oz", "Nilla Wafers", "Pepsi 12", "Snap Peas", "Onion", "Cheeseburger", "Smartfood No Salt"} {
+		ps = append(ps, Product{ID: i + 1, Name: n, Category: "All", Ready: i != 0})
+	}
+	c := NewCatalog(ps, nil)
+	for text, want := range map[string]string{
+		"don't add coke":                     "refusal",
+		"dont add it":                        "refusal",
+		"do not add snickers":                "refusal",
+		"I don't want snickers":              "refusal",
+		"i want no snickers":                 "refusal",
+		"i am allergic to snickers":          "refusal",
+		"add cheeseburger, no onion":         "refusal",
+		"never remove skittles":              "refusal",
+		"add smartfood no salt":              "add 1 Smartfood No Salt",
+		"no thanks":                          "dismiss",
+		"add 3 coke":                         "add 3 of 2?", // only the 12 pack can be ordered
+		"order coke classic 20oz":            "add 1 Coke Classic 20 Oz",
+		"add hot dog":                        "add 1 of 1?",
+		"add peanut butter":                  "add 1 of 1?",
+		"add root beer":                      "add 1 of 1?",
+		"add red bull":                       "add 1 of 1?",
+		"add water":                          "add 1 of 1?",
+		"add a 12 pack of pepsi":             "add nothing",
+		"add skittles and remove snickers":   "add 1 Skittles; remove 0 Snickers",
+		"remove snickers and add 2 skittles": "remove 0 Snickers; add 2 Skittles",
+		"take 2 snickers":                    "find 2 Snickers",
+		"take the snickers out of my cart":   "remove 0 Snickers",
+		"add 9223372036854775807 snickers":   "add 101 Snickers",
+		"add 99999999999999999999 snickers":  "add 101 Snickers",
+		"are snap peas in stock":             "find 1 Snap Peas",
+	} {
+		if got := describe(c, Read(text, c, Talk{Last: 4}, map[int]int{1: 2, 3: 1})); got != want {
+			t.Errorf("%q: %s; want %s", text, got, want)
+		}
+	}
+	for _, text := range []string{"add 0 snickers", "add zero snickers", "add -3 snickers", "snickers x0"} {
+		p := Read(text, c, Talk{}, nil)
+		if len(p.Items) != 1 || p.Items[0].Verb == Add && !p.Items[0].NoCount {
+			t.Errorf("%q would add: %+v", text, p)
+		}
+	}
+	// "Add 2" answers one product with a quantity, never the second of a list.
+	if got := describe(c, Read("add 2", c, Talk{Shown: []int{3}, Verb: Add, Quantity: 1}, nil)); got != "add 2 Snickers" {
+		t.Errorf("add 2 of one: %s", got)
+	}
+	if got := describe(c, Read("add 2", c, Talk{Shown: []int{3, 4}, Verb: Add, Quantity: 1}, nil)); strings.HasPrefix(got, "add 1 S") {
+		t.Errorf("add 2 of two: %s", got)
 	}
 }
 
@@ -285,7 +339,7 @@ func FuzzRead(f *testing.F) {
 			t.Fatalf("%d items", len(p.Items))
 		}
 		for _, it := range p.Items {
-			if _, ok := c.Product(it.Product); it.Product != 0 && !ok || it.Quantity < 0 {
+			if _, ok := c.Product(it.Product); it.Product != 0 && !ok || it.Quantity < 0 || it.Quantity > maxEach+1 {
 				t.Fatalf("%q: %+v", s, it)
 			}
 		}

@@ -78,9 +78,30 @@ type match struct {
 	about   int // words found only in the brand or category
 	plain   int // "classic" on one side only
 	missing int
+	// guess: it fits only by reading something in: a size with no unit, a
+	// short misspelling. Enough to offer, not to act on.
+	guess bool
 }
 
-func (c *Catalog) match(want []string, it *item) match {
+// alike maps each word of want that the store never uses to the words it
+// may be a misspelling of.
+func (c *Catalog) alike(want []string) map[string]map[string]bool {
+	out := map[string]map[string]bool{}
+	for _, w := range want {
+		if n, _ := cutMeasure(w); n != "" || c.known[w] || soft[w] {
+			continue
+		}
+		out[w] = map[string]bool{}
+		for k := range c.known {
+			if near(k, w) {
+				out[w][k] = true
+			}
+		}
+	}
+	return out
+}
+
+func (c *Catalog) match(want []string, it *item, alike map[string]map[string]bool) match {
 	m := match{it: it}
 	used := make([]bool, len(it.name))
 	take := func(ok func(string) bool) bool {
@@ -96,8 +117,14 @@ func (c *Catalog) match(want []string, it *item) match {
 		w := want[i]
 		if n, u := cutMeasure(w); n != "" {
 			ok := take(func(p string) bool { return p == w }) || take(func(p string) bool {
+				// "Cherry Coke Zero 20" may be the 20oz; a 12 pack is
+				// never written as a bare 12.
 				pn, pu := cutMeasure(p)
-				return pn == n && (pu == "" || u == "")
+				if pn != n || pu == "pack" || u == "pack" || pu != "" && u != "" {
+					return false
+				}
+				m.guess = m.guess || pu == ""
+				return true
 			})
 			if !ok {
 				m.missing++
@@ -133,10 +160,10 @@ func (c *Catalog) match(want []string, it *item) match {
 			m.about++
 			continue
 		}
-		// A word the store uses is not a misspelling of another.
-		if !c.known[w] && take(func(p string) bool { return near(p, w) }) {
+		if near := alike[w]; len(near) > 0 && take(func(p string) bool { return near[p] }) {
 			m.named++
 			m.typos++
+			m.guess = m.guess || len([]rune(w)) < 6 // "water" is not "wafer"
 			continue
 		}
 		m.missing++
@@ -151,6 +178,8 @@ func (c *Catalog) match(want []string, it *item) match {
 			if sized && u != "" {
 				m.extras++
 			}
+			// Nobody said a whole pack.
+			m.guess = m.guess || u == "pack"
 			continue
 		}
 		if soft[w] {
@@ -210,11 +239,12 @@ func (c *Catalog) find(want []string, among []int) found {
 		return out
 	}
 	var full []match
+	alike := c.alike(want)
 	for i := range c.items {
 		if among != nil && !slices.Contains(among, c.items[i].ID) {
 			continue
 		}
-		if m := c.match(want, &c.items[i]); m.full {
+		if m := c.match(want, &c.items[i], alike); m.full {
 			full = append(full, m)
 		}
 	}
@@ -226,26 +256,27 @@ func (c *Catalog) find(want []string, among []int) found {
 		out.all = append(out.all, m.it.ID)
 	}
 	best := full[0]
-	tied, ready, theReady := 0, 0, 0
+	tied, ready, theReady, oneSize := 0, 0, 0, true
 	for _, m := range full {
 		if m.ties(best) {
 			tied++
+			oneSize = oneSize && slices.Equal(sizes(m.it.name), sizes(best.it.name))
 			if m.it.Ready {
 				ready++
 				theReady = m.it.ID
 			}
 		}
 	}
-	// Sure enough to act on: nothing in the name was left unsaid, or it is
-	// the only thing here that two or more of the words fit. A lone "milk"
-	// must not put Milk Duds in a cart.
-	sure := best.named > 0 && (best.extras == 0 || (len(full) == 1 && best.typos == 0 && len(want) > 1 && best.named > 1))
+	// Sure enough to act on: every word of the name was said, and nothing was
+	// guessed. "Hot dog" must not put hot dog buns in a cart, nor "milk" Milk
+	// Duds: those are offered instead.
+	sure := best.named > 0 && best.extras == 0 && !best.guess && (best.typos == 0 || best.named > 1)
 	switch {
 	case !sure:
 	case tied == 1:
 		out.pick = best.it.ID
-	case ready == 1:
-		out.pick = theReady // the only one of them a customer can have
+	case ready == 1 && oneSize:
+		out.pick = theReady // the same thing listed twice, one of them to be had
 	}
 	return out
 }
@@ -275,12 +306,13 @@ func (c *Catalog) alternatives(want []string, like int, limit int) []int {
 		want = append(slices.Clone(want), c.items[i].name...)
 	}
 	var list []scored
+	alike := c.alike(want)
 	for i := range c.items {
 		it := &c.items[i]
 		if !it.Ready || it.ID == like {
 			continue
 		}
-		m := c.match(want, it)
+		m := c.match(want, it, alike)
 		s := 4 * m.named
 		if category != "" && it.Category == category {
 			s += 3
