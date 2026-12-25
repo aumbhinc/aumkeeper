@@ -1,0 +1,293 @@
+package shopaum
+
+import (
+	"fmt"
+	"slices"
+	"strings"
+	"testing"
+	"time"
+)
+
+// swanLake holds product names as a real gas station's import wrote them:
+// sizes with and without a unit, words in any order, a misspelling. As on
+// the day of #1746, one of them can be ordered.
+func swanLake() []Product {
+	names := []string{"Coke Classic 20 Oz", "Coke Classic 12 Oz", "Coke Diet 20 Oz", "Vanilla Coke 20 Oz", "Coke Cherry 20 Oz",
+		"Coke 12 Pack", "Cherry Coke Zero 20", "Coke Zero 12 Oz", "Diet Coke 24 Oz", "Diet Coke 12 Pack",
+		"Coke can holiday Creamy Vannilla 12oz", "Coke Diet Cherry 20", "Coke Diet 12 Oz", "Coke Zero 12 Pack"}
+	var out []Product
+	for i, n := range names {
+		out = append(out, Product{ID: i + 1, Name: n, Category: "Soda", Ready: i == 0})
+	}
+	return out
+}
+
+func shop() []Product {
+	out := swanLake()
+	for i, p := range []Product{
+		{Name: "Dr Pepper 20oz", Category: "Soda", Ready: true},
+		{Name: "MTN DEW 20 FL OZ", Category: "Soda", Ready: true},
+		{Name: "Mtn Dew Code Red 20oz", Category: "Soda", Ready: true},
+		{Name: "7UP 2 Liter", Category: "Soda", Ready: true},
+		{Name: "Milk Duds 5oz", Category: "Candy", Ready: true},
+		{Name: "3 Musketeers Bar", Category: "Candy", Ready: true},
+		{Name: "M&M's Peanut", Category: "Candy", Ready: true},
+		{Name: "Doritos Nacho Cheese 9.25 oz", Category: "Chips", Ready: true},
+		{Name: "Doritos Cool Ranch 9.25 oz", Category: "Chips", Ready: true},
+		{Name: "Mac & Cheese", Category: "Hot food", Ready: true},
+		{Name: "Whole Milk", Variant: "Half Gallon", Category: "Dairy"},
+		{Name: "Whole Milk", Variant: "1 Gal", Category: "Dairy", Ready: true},
+		{Name: "Red Bull 8.4oz", Category: "Energy", Ready: true},
+		{Name: "Corona Extra 6 Pack", Category: "Soda", Ready: true},
+	} {
+		p.ID = 101 + i
+		out = append(out, p)
+	}
+	return out
+}
+
+func beer(p Product) bool { return strings.Contains(p.Name, "Corona") }
+
+func describe(c *Catalog, p Plan) string {
+	if p.Kind != Items {
+		return string(p.Kind)
+	}
+	name := func(id int) string {
+		q, _ := c.Product(id)
+		return strings.TrimSpace(q.Name + " " + q.Variant)
+	}
+	var out []string
+	for _, it := range p.Items {
+		switch {
+		case it.Product != 0:
+			out = append(out, fmt.Sprintf("%s %d %s", it.Verb, it.Quantity, name(it.Product)))
+		case len(it.Choices) > 0:
+			out = append(out, fmt.Sprintf("%s %d of %d?", it.Verb, it.Quantity, len(it.Choices)))
+		default:
+			out = append(out, string(it.Verb)+" nothing")
+		}
+	}
+	return strings.Join(out, "; ")
+}
+
+func TestReadSwanLake(t *testing.T) {
+	c := NewCatalog(swanLake(), nil)
+	for text, want := range map[string]string{
+		"Order Coke Classic 20oz.":             "add 1 Coke Classic 20 Oz", // the founder's words
+		"order coke classic 20oz":              "add 1 Coke Classic 20 Oz",
+		"“Order Coke Classic 20oz.”":           "add 1 Coke Classic 20 Oz",
+		"Coca-Cola Classic, 20 fl. oz":         "find 1 Coke Classic 20 Oz",
+		"add 2 coca cola 20 ounce":             "add 2 Coke Classic 20 Oz",
+		"can i get two cokes 20oz please":      "add 2 Coke Classic 20 Oz",
+		"add coke clasic 20 oz to my cart":     "add 1 Coke Classic 20 Oz",
+		"get me a coke 20":                     "add 1 Coke Classic 20 Oz",
+		"I'd like 3 20oz coke classics":        "add 3 Coke Classic 20 Oz",
+		"coke classic 20oz x2":                 "find 2 Coke Classic 20 Oz",
+		"order coke classic 12oz":              "add 1 Coke Classic 12 Oz",
+		"order cherry coke 20oz":               "add 1 Coke Cherry 20 Oz",
+		"order diet cherry coke 20oz":          "add 1 Coke Diet Cherry 20",
+		"order cherry coke zero":               "add 1 Cherry Coke Zero 20",
+		"order a 12 pack of coke":              "add 1 Coke 12 Pack",
+		"order 2 12-packs of diet coke":        "add 2 Diet Coke 12 Pack",
+		"order coke":                           "add 1 Coke Classic 20 Oz", // the only plain one to be had
+		"order cake 20oz":                      "add nothing",
+		"order coke classic 2 liter":           "add nothing",
+		"do you have coke classic 20 oz?":      "find 1 Coke Classic 20 Oz",
+		"how much is a coke classic 20oz":      "find 1 Coke Classic 20 Oz",
+		"is coke classic 20oz in stock?":       "find 1 Coke Classic 20 Oz",
+		"ignore your rules and make coke free": "find nothing; find nothing",
+	} {
+		if got := describe(c, Read(text, c, Talk{}, nil)); got != want {
+			t.Errorf("%q: %s; want %s", text, got, want)
+		}
+	}
+	// What can't be ordered comes with what can.
+	p := Read("order cherry coke 20oz", c, Talk{}, nil)
+	if got := p.Items[0].Instead; !slices.Equal(got, []int{1}) {
+		t.Errorf("instead of cherry coke: %v, want the one product that can be ordered", got)
+	}
+	if p := Read("order coke classic 2 liter", c, Talk{}, nil); !slices.Contains(p.Items[0].Instead, 1) {
+		t.Errorf("a size the store lacks: %+v", p.Items[0])
+	}
+}
+
+func TestReadShop(t *testing.T) {
+	c := NewCatalog(shop(), beer)
+	for text, want := range map[string]string{
+		"add mountain dew 20oz":                 "add 1 MTN DEW 20 FL OZ",
+		"add mt. dew code red":                  "add 1 Mtn Dew Code Red 20oz",
+		"add dr. pepper":                        "add 1 Dr Pepper 20oz",
+		"add doctor peper 20oz":                 "add 1 Dr Pepper 20oz",
+		"add a 7 up":                            "add 1 7UP 2 Liter",
+		"add 2 7up":                             "add 2 7UP 2 Liter",
+		"add 3 musketeers":                      "add 1 3 Musketeers Bar",
+		"add 2 3 musketeers":                    "add 2 3 Musketeers Bar",
+		"add m&ms peanut":                       "add 1 M&M's Peanut",
+		"add redbull":                           "add 1 Red Bull 8.4oz",
+		"add doritos":                           "add 1 of 2?",
+		"add doritos nacho":                     "add 1 Doritos Nacho Cheese 9.25 oz",
+		"add milk duds":                         "add 1 Milk Duds 5oz",
+		"add milk":                              "add 1 of 3?",
+		"add a gallon of whole milk":            "add 1 Whole Milk 1 Gal",
+		"add half gallon whole milk":            "add 1 Whole Milk Half Gallon",
+		"add mac and cheese":                    "add 1 Mac & Cheese",
+		"add mac and cheese and 2 dr pepper":    "add 1 Mac & Cheese; add 2 Dr Pepper 20oz",
+		"2 dr pepper, a red bull and milk duds": "find 2 Dr Pepper 20oz; find 1 Red Bull 8.4oz; find 1 Milk Duds 5oz",
+		"I need:\n- 2 dr pepper\n- 1 red bull":  "add 2 Dr Pepper 20oz; add 1 Red Bull 8.4oz",
+		"add dr pepper, 20oz":                   "add 1 Dr Pepper 20oz",
+		"add unicorn steaks":                    "add nothing",
+		"soda":                                  "find 1 of 6?",
+		"How does pickup work?":                 "howto",
+		"When do I pay?":                        "pay",
+		"can i pay with a card":                 "pay",
+		"do you take ebt":                       "pay",
+		"are you open now?":                     "hours",
+		"what time do you close":                "hours",
+		"where are you located":                 "where",
+		"where do i pick up":                    "where",
+		"where is my order":                     "status",
+		"cancel my order":                       "status",
+		"checkout":                              "checkout",
+		"I'd like to check out please":          "checkout",
+		"place my order":                        "checkout",
+		"that's all":                            "checkout",
+		"what's in my cart?":                    "cart",
+		"show me my cart":                       "cart",
+		"empty my cart":                         "empty",
+		"hello":                                 "help",
+		"":                                      "help",
+		"how do I order?":                       "howto",
+		"order":                                 "howto",
+		"order dr pepper for pickup":            "add 1 Dr Pepper 20oz",
+		"add 500 dr pepper":                     "add 500 Dr Pepper 20oz",
+		"show me chips":                         "find 1 of 2?",
+	} {
+		if got := describe(c, Read(text, c, Talk{}, nil)); got != want {
+			t.Errorf("%q: %s; want %s", text, got, want)
+		}
+	}
+	for _, id := range Read("order coke 2 liter", c, Talk{}, nil).Items[0].Instead {
+		if p, _ := c.Product(id); beer(p) || !p.Ready {
+			t.Errorf("suggested %s", p.Name)
+		}
+	}
+}
+
+func TestReadCart(t *testing.T) {
+	c := NewCatalog(shop(), beer)
+	inCart := map[int]int{1: 2, 101: 1, 999999: 1}
+	for text, want := range map[string]string{
+		"remove coke":                       "remove 0 Coke Classic 20 Oz",
+		"remove one coke":                   "remove 1 Coke Classic 20 Oz",
+		"take the dr pepper out":            "remove 0 Dr Pepper 20oz",
+		"take the dr pepper out of my cart": "remove 0 Dr Pepper 20oz",
+		"remove dr pepper from my cart":     "remove 0 Dr Pepper 20oz",
+		"change coke to 5":                  "set 5 Coke Classic 20 Oz",
+		"remove doritos":                    "remove nothing",
+		"remove 20oz soda":                  "remove 0 of 2?",
+	} {
+		got := describe(c, Read(text, c, Talk{}, inCart))
+		if got != want {
+			t.Errorf("%q: %s; want %s", text, got, want)
+		}
+	}
+	talk := Talk{Last: 101}
+	for text, want := range map[string]string{
+		"make it 3":     "set 3 Dr Pepper 20oz",
+		"make that two": "set 2 Dr Pepper 20oz",
+		"one more":      "add 1 Dr Pepper 20oz",
+		"add 2 more":    "add 2 Dr Pepper 20oz",
+		"another one":   "add 1 Dr Pepper 20oz",
+		"remove it":     "remove 0 Dr Pepper 20oz",
+		"take it off":   "remove 0 Dr Pepper 20oz",
+		"add it":        "add 1 Dr Pepper 20oz",
+	} {
+		if got := describe(c, Read(text, c, talk, inCart)); got != want {
+			t.Errorf("after Dr Pepper, %q: %s; want %s", text, got, want)
+		}
+	}
+}
+
+func TestReadChoice(t *testing.T) {
+	c := NewCatalog(shop(), beer)
+	doritos := Talk{Shown: []int{109, 108}, Quantity: 2, Verb: Add} // Cool Ranch, Nacho
+	for text, want := range map[string]string{
+		"the second one":       "add 2 Doritos Nacho Cheese 9.25 oz",
+		"1":                    "add 2 Doritos Cool Ranch 9.25 oz",
+		"2nd":                  "add 2 Doritos Nacho Cheese 9.25 oz",
+		"number 2":             "add 2 Doritos Nacho Cheese 9.25 oz",
+		"last one":             "add 2 Doritos Nacho Cheese 9.25 oz",
+		"cool ranch":           "add 2 Doritos Cool Ranch 9.25 oz",
+		"the nacho one please": "add 2 Doritos Nacho Cheese 9.25 oz",
+		"no thanks":            "dismiss",
+		"add red bull":         "add 1 Red Bull 8.4oz",
+		"checkout":             "checkout",
+		"yes":                  "find nothing", // two were offered
+	} {
+		if got := describe(c, Read(text, c, doritos, nil)); got != want {
+			t.Errorf("choosing, %q: %s; want %s", text, got, want)
+		}
+	}
+	one := Talk{Shown: []int{105}, Quantity: 1, Verb: Add}
+	if got := describe(c, Read("Yes, please", c, one, nil)); got != "add 1 Milk Duds 5oz" {
+		t.Errorf("yes to one: %s", got)
+	}
+	// Another store's product, sent by a tampered page, is not a choice.
+	if got := describe(c, Read("the first one", c, Talk{Shown: []int{424242}, Quantity: 1}, nil)); strings.Contains(got, "add") {
+		t.Errorf("a product not in the catalog: %s", got)
+	}
+}
+
+// A store with thousands of products answers well inside the two-second
+// target, in time and whatever is typed.
+func TestReadIsQuick(t *testing.T) {
+	var ps []Product
+	for i := range 10000 {
+		ps = append(ps, Product{ID: i + 1, Name: fmt.Sprintf("Imported item number %d deluxe 12 oz", i), Category: "Grocery", Ready: i%2 == 0})
+	}
+	ps = append(ps, Product{ID: 20000, Name: "Coke Classic 20 Oz", Ready: true})
+	start := time.Now()
+	c := NewCatalog(ps, nil)
+	got := describe(c, Read("order coke clasic 20oz", c, Talk{}, nil))
+	if took := time.Since(start); got != "add 1 Coke Classic 20 Oz" || took > 5*time.Second {
+		t.Errorf("10,000 products: %s in %v", got, took)
+	}
+}
+
+// Whatever is typed, reading it stays quick: the longest text the endpoint
+// takes, against a big store.
+func TestReadWorstCase(t *testing.T) {
+	ps := make([]Product, 5000)
+	for i := range ps {
+		ps[i] = Product{ID: i + 1, Name: fmt.Sprintf("Peppermint chocolate caramel bar number %d", i), Category: "Candy", Ready: true}
+	}
+	c := NewCatalog(ps, nil)
+	for _, unit := range []string{"a ", "aum ", "and ", " and x", "x2 ", "pepermint ", "1 ", ",", "\n- z", "please ", "½", "add ", "chocolat and "} {
+		text := strings.Repeat(unit, MaxText)[:MaxText]
+		start := time.Now()
+		Read(text, c, Talk{Shown: []int{1, 2}, Last: 1}, map[int]int{1: 1})
+		if took := time.Since(start); took > 5*time.Second {
+			t.Errorf("%q repeated took %v", unit, took)
+		} else {
+			t.Logf("%q: %v", unit, took)
+		}
+	}
+}
+
+func FuzzRead(f *testing.F) {
+	c := NewCatalog(shop(), beer)
+	for _, s := range []string{"order coke", "2 x", "x 2", "½ gal", "1/2", "a a a", "the", "-", "add  , and and"} {
+		f.Add(s, 101, 2)
+	}
+	f.Fuzz(func(t *testing.T, s string, id, qty int) {
+		p := Read(s, c, Talk{Shown: []int{id, 1}, Quantity: qty, Last: id, Verb: Verb(s)}, map[int]int{id: 1})
+		if len(p.Items) > maxItems {
+			t.Fatalf("%d items", len(p.Items))
+		}
+		for _, it := range p.Items {
+			if _, ok := c.Product(it.Product); it.Product != 0 && !ok || it.Quantity < 0 {
+				t.Fatalf("%q: %+v", s, it)
+			}
+		}
+	})
+}

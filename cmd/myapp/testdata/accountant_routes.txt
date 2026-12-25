@@ -377,6 +377,7 @@ public  GET /shop/{slug}
 public  POST /shop/{slug}/age
 public  GET /shop/{slug}/ask
 public  POST /shop/{slug}/ask
+public  POST /shop/{slug}/aum
 public  GET /shop/{slug}/branding/{kind}
 public  GET /shop/{slug}/cart
 public  POST /shop/{slug}/cart

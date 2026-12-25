@@ -695,6 +695,10 @@ func buildRoutesWithMailer(renderer *render.Renderer, pool *pgxpool.Pool, mailer
 		shopMux.Handle("GET /shop/{slug}/branding/{kind}", httpsec.RateLimit(shopPhotos, time.Minute, handlers.NewPublicStorefrontBrandHandler(pool)))
 		shopMux.Handle("POST /shop/{slug}/cart", write(handlers.NewCartHandler(pool, ordersEnabled)))
 		shopMux.Handle("GET /shop/{slug}/cart", browse(handlers.NewCartHandler(pool, ordersEnabled)))
+		// Aum in the store (#1746): finds products and changes the cart in
+		// the visitor's words. No AI model; its own allowance.
+		shopAum := handlers.NewRateLimiter(30, time.Minute).WithStore(rateStore, "shop-aum")
+		shopMux.Handle("POST /shop/{slug}/aum", httpsec.RateLimit(shopAum, time.Minute, handlers.NewShopAumHandler(pool, ordersEnabled)))
 		shopMux.Handle("GET /shop/{slug}/cart/checkout", write(handlers.NewGuestCheckoutHandlerWithOrders(pool, ordersEnabled, checkoutKey)))
 		// Without the flag the checkout stays read-only: POST is not registered,
 		// so the mux answers 405 as it did before orders existed.
