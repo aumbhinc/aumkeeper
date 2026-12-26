@@ -257,6 +257,7 @@ func TestBulkPrices(t *testing.T) {
 		"no number":         {form("action", "percent"), "Enter a percent such as 5 or 2.5."},
 		"a percent amount":  {form("action", "amount", "amount", "5%"), "Enter an amount such as 0.25."},
 		"an amount percent": {form("action", "percent", "percent", "$5"), "Enter a percent such as 5 or 2.5."},
+		"a sign twice":      {form("action", "amount", "amount", "$$5"), "Enter an amount such as 0.25."},
 		"a margin filter":   {form("action", "percent", "percent", "5", "under", "20,5"), "To search by margin"},
 		"a comma":           {form("action", "amount", "amount", "1,50"), "Enter an amount such as 0.25."},
 		"a third of a cent": {form("action", "amount", "amount", "0.333"), "Enter an amount such as 0.25."},
@@ -271,7 +272,7 @@ func TestBulkPrices(t *testing.T) {
 		}
 	}
 	page := call(owner, http.MethodPost, "/products/prices/check", form("action", "amount", "amount", "1,50", "way", "down", "id", str(cola))).Body.String()
-	for _, w := range []string{fmt.Sprintf(`value="%d" checked`, cola), `name="amount" value="1,50"`, `value="down" checked`} {
+	for _, w := range []string{fmt.Sprintf(`value="%d" checked`, cola), `name="amount" value="1,50"`, `value="down" checked`, `name="page" value="1"`} {
 		if !strings.Contains(page, w) {
 			t.Errorf("a refused form lost %q", w)
 		}

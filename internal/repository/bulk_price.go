@@ -32,7 +32,7 @@ func NewBulkPriceRepository(r *Repositories) *BulkPriceRepository {
 var bulkPriceKind = BulkKind{Key: "prices", One: "price", Many: "prices"}
 
 // ErrPricesBelowCost means the change was not made: Count new prices are
-// below what the product costs, and the owner has not agreed to that many.
+// below what the product costs, and the owner has not agreed to those.
 type ErrPricesBelowCost struct{ Count int }
 
 func (e *ErrPricesBelowCost) Error() string {

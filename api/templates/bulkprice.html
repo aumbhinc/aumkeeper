@@ -96,6 +96,7 @@
     <input type="hidden" name="q" value="{{ $v.Search }}">
     <input type="hidden" name="category" value="{{ $v.Category }}">
     <input type="hidden" name="under" value="{{ $v.Under }}">
+    <input type="hidden" name="page" value="{{ $v.Page }}">
     <fieldset class="card">
       <legend class="card-title">{{ $v.KindLabel }}</legend>
       <label class="pick"><input type="radio" name="action" value="percent"{{ if or (eq $v.Action "") (eq $v.Action "percent") }} checked{{ end }}><span>By a percent</span></label>

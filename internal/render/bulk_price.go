@@ -17,6 +17,7 @@ type BulkPriceView struct {
 	Narrowed, All           bool
 	Rows                    []BulkPriceRow
 	Total, First, Last      int
+	Page                    int // to come back to after a refused form
 	PrevURL, NextURL        string
 	CountText               string
 	Recent                  []BulkEditPast

@@ -125,6 +125,9 @@ func typedHundredths(s string) (int64, bool) {
 	if strings.HasPrefix(s, ".") {
 		s = "0" + s
 	}
+	if strings.Contains(s, "$") { // Parse would drop it, also for rupees
+		return 0, false
+	}
 	c, err := moneyfmt.Parse(s)
 	return int64(c), err == nil
 }
@@ -254,11 +257,11 @@ func (h *BulkPriceHandler) choose(w http.ResponseWriter, r *http.Request, acct d
 		return
 	}
 	page, _ := strconv.Atoi(q.Get("page"))
-	page = min(max(page, 1), len(products)/bulkEditPage+1)
+	page = min(max(page, 1), max(len(products)-1, 0)/bulkEditPage+1)
 	v := render.BulkPriceView{
 		Problem: problem, Kind: price, KindLabel: bulkOptionLabel(domain.PriceKinds, price),
 		Action: q.Get("action"), Way: q.Get("way"), Percent: q.Get("percent"), Amount: q.Get("amount"), Margin: q.Get("margin"), End: q.Get("end"),
-		Search: by.Search, Category: by.Category, Categories: categories, All: q.Get("scope") == "all",
+		Page: page, Search: by.Search, Category: by.Category, Categories: categories, All: q.Get("scope") == "all",
 		Narrowed: by != (repository.PriceFilter{}), Total: len(products), CountText: productCount(len(products)), Symbol: strings.TrimSpace(cur.Symbol),
 	}
 	if unread {
@@ -360,7 +363,7 @@ func (h *BulkPriceHandler) finish(w http.ResponseWriter, r *http.Request, acct d
 	case errors.As(err, &losing):
 		h.show(w, r, acct, id, http.StatusConflict, "Nothing was changed. "+belowCostCount(losing.Count)+" Tick the box to save them anyway.")
 	case errors.Is(err, repository.ErrPricesAllMoved):
-		h.show(w, r, acct, id, http.StatusConflict, "Nothing was put back: every price has changed since. If a newer change set them, undo that one first.")
+		h.show(w, r, acct, id, http.StatusConflict, "Nothing was put back: every price has changed since, or its product was archived or deleted. If a newer change set the prices, undo that one first.")
 	case errors.Is(err, repository.ErrNotFound):
 		http.NotFound(w, r)
 	case errors.Is(err, repository.ErrNotManager):
@@ -505,7 +508,7 @@ func (h *BulkPriceHandler) show(w http.ResponseWriter, r *http.Request, acct dom
 		domain.BulkChangeUndone: "Old price is back", domain.BulkChangeUndoLeft: "Left alone",
 	}
 	page, _ := strconv.Atoi(r.URL.Query().Get("page"))
-	page = min(max(page, 1), (len(e.Lines)-1)/bulkEditLines+1)
+	page = min(max(page, 1), max(len(e.Lines)-1, 0)/bulkEditLines+1)
 	first := (page - 1) * bulkEditLines
 	shown := e.Lines[first:min(first+bulkEditLines, len(e.Lines))]
 	v.First, v.Last, v.Total = first+1, first+len(shown), len(e.Lines)
