@@ -89,6 +89,7 @@ func (s *ResultsService) period(ctx context.Context, ws int, from, to time.Time,
 		return p, err
 	}
 	p.Sales, p.GrossProfit, p.GrossProfitKnown, p.StaffHours = sum.Sales, sum.GrossProfit, sum.GrossProfitKnown, sum.StaffHours
+	p.EstimatedFoodCost = sum.EstimatedFoodCost
 	for _, d := range sum.DailySales {
 		if d.Amount != 0 {
 			p.SalesDays++
