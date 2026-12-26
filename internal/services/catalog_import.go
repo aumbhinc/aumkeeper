@@ -595,7 +595,9 @@ func (s *ProductService) planTable(ctx context.Context, workspaceID int, t impor
 						zerosAt = fmt.Sprintf("%s in row %d and %s", row.product.SKU, row.Line, alike.sku)
 					}
 				}
-				unsold[row.product.Status]++
+				if !row.product.MadeToOrder { // a menu's drafts are counted on its own page (#1103)
+					unsold[row.product.Status]++
+				}
 				named[strings.ToLower(row.product.Name)] = true
 				if row.product.Family != "" {
 					variants[variantKey(row.product)] = true
