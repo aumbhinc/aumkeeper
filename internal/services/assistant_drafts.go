@@ -358,7 +358,7 @@ func (s *SaleDrafts) Confirm(ctx context.Context, ws, id int, a Approval) (SaleP
 		refuse = &DraftError{Message: strings.Join(pv.Missing, " ")}
 	case a.Quote != pv.Quote:
 		refuse = &DraftError{Stale: true, Message: fmt.Sprintf(
-			"Prices changed since you checked. The total is now %s. Check the sale again, then confirm.", currency.For(pv.Currency).Cents(pv.Total))}
+			"Prices changed since you checked. The total is now %s. Check the sale again, then confirm.", currency.For(pv.Currency).Plain(pv.Total))}
 	}
 	if refuse != nil {
 		if row.Status == repository.DraftPosting {

@@ -140,3 +140,40 @@ func TestInvoicePhotoSchemaRequiresEveryField(t *testing.T) {
 		t.Fatalf("%v", s)
 	}
 }
+
+// A US business reads the sentences it always did: dollars with no
+// thousands separators (#1342 must not change US text). Other currencies
+// are written in their own form.
+func TestInvoiceSentencesKeepTheirUSForm(t *testing.T) {
+	raw := []byte(`{"supplier":"S","invoice_number":"1","subtotal":"2400.00","total":"","currency":"","uncertain":[],
+		"lines":[{"description":"Beans","quantity":2,"pack_size":0,"unit_cost":"1234.50","line_total":"2400.00","uncertain":[]}]}`)
+	d, err := CheckInvoicePhoto(raw, Business{Country: "US", Currency: "USD"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if want := "Line 1: 2 × $1234.50 is $2469.00, but the line total reads $2400.00."; len(d.Problems) == 0 || d.Problems[0] != want {
+		t.Fatalf("US problems %q, want first %q", d.Problems, want)
+	}
+	d, err = CheckInvoicePhoto([]byte(`{"supplier":"S","invoice_number":"1","subtotal":"2400.00","total":"","currency":"","uncertain":[],
+		"lines":[{"description":"Beans","quantity":2,"pack_size":0,"unit_cost":"1234.50","line_total":"2469.00","uncertain":[]}]}`), Business{Country: "US", Currency: "USD"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if want := "The lines add up to $2469.00, but the subtotal reads $2400.00. A line may be missing or misread."; len(d.Problems) != 1 || d.Problems[0] != want {
+		t.Fatalf("US problems %q, want %q", d.Problems, want)
+	}
+	m := InvoiceMatch{Name: "Beans", Price: 1234.5, Flags: []string{FlagBelowCost}}
+	if got := matchCheck(m, Business{Currency: "USD"}.money()); got != "This cost is at or above the $1234.50 retail price of Beans." {
+		t.Fatalf("US match check %q", got)
+	}
+	if got := matchCheck(m, Business{Currency: "NPR"}.money()); !strings.Contains(got, "Rs 1,234.50") {
+		t.Fatalf("NPR match check %q", got)
+	}
+	d, err = CheckInvoicePhoto(raw, Business{Country: "NP", Currency: "NPR"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(d.Problems) == 0 || !strings.Contains(d.Problems[0], "Rs 2,469.00") {
+		t.Fatalf("NPR problems %q", d.Problems)
+	}
+}

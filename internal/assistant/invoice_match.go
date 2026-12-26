@@ -261,7 +261,7 @@ func percent(ratio float64) float64 { return math.Round(ratio*1000) / 10 }
 // matchCheck is the sentence shown for a matched line that needs a look,
 // or "" when nothing does.
 func matchCheck(m InvoiceMatch, money currency.Currency) string {
-	price := money.Format(m.Price)
+	price := money.PlainAmount(m.Price)
 	switch {
 	case slices.Contains(m.Flags, FlagNoPrice):
 		return m.Name + " has no retail price, so there is no margin to show."

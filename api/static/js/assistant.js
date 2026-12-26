@@ -771,8 +771,10 @@
   }
   // typedCost takes commas, spaces and the business's own symbol off a cost
   // (#1342). Another currency's symbol stays, so the line is refused, not
-  // relabelled.
+  // relabelled. A US dollar page (no data-currency) reads it as it always
+  // has, with every "$" taken out, so "6.50$" still counts.
   function typedCost(text) {
+    if (!money) return text.replace(/[$,\s]/g, "");
     var cost = text.replace(/[,\s]/g, "");
     var own = symbol.trim();
     if (cost.toLowerCase().indexOf(own.toLowerCase()) === 0) {

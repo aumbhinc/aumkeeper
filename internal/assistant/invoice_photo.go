@@ -243,7 +243,7 @@ func CheckInvoicePhoto(raw []byte, b Business) (InvoicePhotoDraft, error) {
 			flags.add("unit_cost")
 			flags.add("line_total")
 			d.Problems = append(d.Problems, fmt.Sprintf("Line %d: %d × %s is %s, but the line total reads %s.",
-				n, l.Quantity, money.Cents(*l.UnitCost), money.Cents(int64(l.Quantity)**l.UnitCost), money.Cents(*l.LineTotal)))
+				n, l.Quantity, money.Plain(*l.UnitCost), money.Plain(int64(l.Quantity)**l.UnitCost), money.Plain(*l.LineTotal)))
 		}
 		if l.Quantity == 0 || l.UnitCost == nil {
 			d.Problems = append(d.Problems, fmt.Sprintf("Line %d: fill in the quantity and unit cost.", n))
@@ -261,10 +261,10 @@ func CheckInvoicePhoto(raw []byte, b Business) (InvoicePhotoDraft, error) {
 		switch {
 		case d.Subtotal != nil && absDiff(sum, *d.Subtotal) > 1:
 			header.add("subtotal")
-			d.Problems = append(d.Problems, fmt.Sprintf("The lines add up to %s, but the subtotal reads %s. A line may be missing or misread.", money.Cents(sum), money.Cents(*d.Subtotal)))
+			d.Problems = append(d.Problems, fmt.Sprintf("The lines add up to %s, but the subtotal reads %s. A line may be missing or misread.", money.Plain(sum), money.Plain(*d.Subtotal)))
 		case d.Subtotal == nil && d.Total != nil && absDiff(sum, *d.Total) > 1:
 			header.add("total")
-			d.Problems = append(d.Problems, fmt.Sprintf("The lines add up to %s, but the total reads %s. Check for tax, fees or a missing line.", money.Cents(sum), money.Cents(*d.Total)))
+			d.Problems = append(d.Problems, fmt.Sprintf("The lines add up to %s, but the total reads %s. Check for tax, fees or a missing line.", money.Plain(sum), money.Plain(*d.Total)))
 		}
 	}
 	if d.Supplier == "" {
