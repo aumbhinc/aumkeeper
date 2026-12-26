@@ -178,14 +178,15 @@ func TestBulkPrices(t *testing.T) {
 	at = check("action", "amount", "amount", "$0.50", "way", "down", "id", str(cola), "id", str(water))
 	has(at, "Price down $0.50")
 	exec(`UPDATE products SET cost = 1.60 WHERE id = $1`, cola)
-	for _, agreed := range []string{"", "x"} {
+	has(at, `value="`+domain.PricesAgreed([]int64{cola})+`" required`)
+	for _, agreed := range []string{"", "1", domain.PricesAgreed([]int64{water})} {
 		if rec := call(owner, http.MethodPost, at+"/apply", form("below_cost", agreed)); rec.Code != http.StatusConflict || !strings.Contains(rec.Body.String(), "1 new price is below what you pay") {
 			t.Errorf("below cost with %q: %d", agreed, rec.Code)
 		}
 	}
 	wantPrice("refused", map[int64]string{cola: "2.09", water: "1.59"})
 	has(at, "1 product would sell below cost", "Below cost: you pay $1.60")
-	do(at, "apply", "below_cost", "1")
+	do(at, "apply", "below_cost", domain.PricesAgreed([]int64{cola}))
 	wantPrice("agreed", map[int64]string{cola: "1.59", water: "1.09"})
 
 	// The online price is its own: it stays, is pointed out, and can follow.
@@ -199,10 +200,41 @@ func TestBulkPrices(t *testing.T) {
 	has(at, "Match online prices")
 	has("/products/prices?price=online&action=shelf", "Cola", "The same as the shelf price", "All 1 product")
 	do(check("price", "online", "action", "shelf"), "apply")
-	do(check("price", "wholesale", "action", "percent", "percent", "10"), "apply", "below_cost", "1")
+	do(check("price", "wholesale", "action", "percent", "percent", "10"), "apply", "below_cost", domain.PricesAgreed([]int64{cola}))
 	if o, w, none := value("online_price", cola), value("wholesale_price", cola), value("online_price", water); o != "2.59" || w != "1.54" || none != "none" {
 		t.Errorf("online %s, wholesale %s, water online %s", o, w, none)
 	}
+
+	// An online price of 0 is "Price on request", not a price: it is never
+	// given one here, so an undo can't leave a product for sale at nothing.
+	exec(`UPDATE products SET online_published = TRUE, online_price = 0, wholesale_price = 1.30 WHERE id = $1`, water)
+	for _, action := range []string{"shelf", "margin"} {
+		if rec := call(owner, http.MethodPost, "/products/prices/check", form("price", "online", "action", action, "margin", "40", "id", str(water))); rec.Code != http.StatusUnprocessableEntity {
+			t.Errorf("an online price on request, by %s: %d", action, rec.Code)
+		}
+	}
+
+	// Two changes to one price: the older can't go back first, and still can
+	// after the newer one.
+	first := check("action", "amount", "amount", "1", "id", str(water))
+	do(first, "apply")
+	second := check("action", "amount", "amount", "1", "way", "down", "id", str(water))
+	has(second, "1 product with a wholesale price above the new price")
+	do(second, "apply", "below_cost", domain.PricesAgreed([]int64{water}))
+	third := check("action", "amount", "amount", "2", "id", str(water))
+	do(third, "apply")
+	if rec := call(owner, http.MethodPost, first+"/undo", form()); rec.Code != http.StatusConflict || !strings.Contains(rec.Body.String(), "undo that one first") || !strings.Contains(rec.Body.String(), "Undo this change") {
+		t.Errorf("undo in the wrong order: %d", rec.Code)
+	}
+	for _, at := range []string{third, second, first} {
+		do(at, "undo")
+	}
+	wantPrice("undone in order", map[int64]string{water: "1.09"})
+
+	// A price that moved since the check is said to stay, and isn't counted.
+	at = check("action", "percent", "percent", "10", "id", str(water), "id", str(chips))
+	exec(`UPDATE products SET price = 9.50 WHERE id = $1`, chips)
+	has(at, "1 product will change", "1 product left alone: the price has changed", "Change 1 price")
 
 	// Tax inside the price is not the owner's: the margin is on what is kept.
 	nepal := owner
@@ -223,6 +255,9 @@ func TestBulkPrices(t *testing.T) {
 		"nothing ticked":    {url.Values{"price": {"price"}, "action": {"percent"}, "percent": {"5"}}, "Choose at least one product."},
 		"only theirs":       {form("action", "percent", "percent", "5", "id", str(theirs)), "Choose at least one product."},
 		"no number":         {form("action", "percent"), "Enter a percent such as 5 or 2.5."},
+		"a percent amount":  {form("action", "amount", "amount", "5%"), "Enter an amount such as 0.25."},
+		"an amount percent": {form("action", "percent", "percent", "$5"), "Enter a percent such as 5 or 2.5."},
+		"a margin filter":   {form("action", "percent", "percent", "5", "under", "20,5"), "To search by margin"},
 		"a comma":           {form("action", "amount", "amount", "1,50"), "Enter an amount such as 0.25."},
 		"a third of a cent": {form("action", "amount", "amount", "0.333"), "Enter an amount such as 0.25."},
 		"too low":           {form("action", "percent", "percent", "95", "way", "down"), "up to 90 to lower prices"},
@@ -297,6 +332,7 @@ func TestBulkPricesTenThousand(t *testing.T) {
 		t.Fatal(err)
 	}
 	repo := repository.NewBulkPriceRepository(repository.New(pool))
+	h := handlers.NewBulkPriceHandler(render.NewRenderer(loadTemplates(t), false), repo, time.UTC)
 	usd := currency.For("USD")
 	timed := func(what string, do func() error) {
 		t.Helper()
@@ -330,7 +366,28 @@ func TestBulkPricesTenThousand(t *testing.T) {
 		}
 		return err
 	})
-	timed("apply", func() error { return repo.Apply(ctx, ws, id, 0, domain.SaleTax{}, usd, owner.User) })
+	// Every new price can be looked at.
+	mux := http.NewServeMux()
+	h.Register(mux, func(h http.Handler) http.Handler { return h })
+	owner.Role = domain.RoleOwner
+	listed := 0
+	for next := fmt.Sprintf("/products/prices/%d", id); next != "" && listed <= domain.BulkEditMax; {
+		rec := httptest.NewRecorder()
+		asAccount(owner, mux).ServeHTTP(rec, httptest.NewRequest(http.MethodGet, next, nil))
+		page := rec.Body.String()
+		listed += strings.Count(page, `<li class="line">`)
+		_, after, more := strings.Cut(page, "Previous</a><a class=\"btn\" href=\"")
+		if listed == 200 {
+			_, after, more = strings.Cut(page, `<div class="tabs"><a class="btn" href="`)
+		}
+		if next = ""; more {
+			next, _, _ = strings.Cut(after, `"`)
+		}
+	}
+	if listed != domain.BulkEditMax {
+		t.Errorf("%d of the new prices can be seen", listed)
+	}
+	timed("apply", func() error { return repo.Apply(ctx, ws, id, "", domain.SaleTax{}, usd, owner.User) })
 	var raised bool
 	if err := pool.QueryRow(ctx, `SELECT sum(price) = $2::numeric + $3 * 0.10 FROM products WHERE workspace_id = $1`, ws, before, domain.BulkEditMax).Scan(&raised); err != nil || !raised {
 		t.Errorf("the prices add up to %s, from %s: %v", sum(), before, err)

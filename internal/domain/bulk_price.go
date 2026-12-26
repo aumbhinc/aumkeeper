@@ -2,6 +2,8 @@ package domain
 
 import (
 	"cmp"
+	"crypto/sha256"
+	"encoding/hex"
 	"math"
 	"math/big"
 	"slices"
@@ -256,11 +258,27 @@ type PriceChangeLine struct {
 	Tax           SaleTax
 	Left          string // why there is no new price
 	State         string // BulkChangePrepared and so on
+	Moved         bool   // the price is no longer Before, so it stays as it is
 }
 
 // BelowCost reports whether the new price loses money.
 func (l PriceChangeLine) BelowCost() bool {
-	return l.Left == "" && PriceBelowCost(l.After, l.Cost, l.Tax)
+	return l.Left == "" && !l.Moved && PriceBelowCost(l.After, l.Cost, l.Tax)
+}
+
+// PricesAgreed names the products an owner accepts a price below cost for.
+// The page sends it back, so a product that wasn't shown as one is never
+// saved below its cost. It is "" for none.
+func PricesAgreed(ids []int64) string {
+	if len(ids) == 0 {
+		return ""
+	}
+	ids = slices.Sorted(slices.Values(ids))
+	h := sha256.New()
+	for _, id := range ids {
+		h.Write([]byte(strconv.FormatInt(id, 10) + ","))
+	}
+	return hex.EncodeToString(h.Sum(nil))
 }
 
 // Big reports whether the price changes by more than half.
@@ -277,7 +295,7 @@ func SortPriceChanges(lines []PriceChangeLine) {
 			return 0
 		case l.Big():
 			return 1
-		case l.Left != "":
+		case l.Left != "" || l.Moved:
 			return 2
 		}
 		return 3

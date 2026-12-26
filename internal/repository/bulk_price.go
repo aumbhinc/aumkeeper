@@ -59,15 +59,25 @@ type PriceRow struct {
 	Tax                domain.SaleTax
 }
 
-// livePrice is which products have a price of this kind to change. An online
-// or wholesale price nobody has set is never made up here.
+// ErrPricesAllMoved means nothing was undone: no price is still the one the
+// change set.
+var ErrPricesAllMoved = errors.New("every price has changed since")
+
+// livePrice is which products can have a price changed.
 const livePrice = `p.status <> 'archived'`
 
+// priceRowsSQL reads the products that have the price. An online or wholesale
+// price nobody has set is never made up here, and an online price of 0 is
+// not set either: the store shows "Price on request" for it.
 func priceRowsSQL(column string) string {
+	set := ""
+	if column != "price" {
+		set = " AND p." + column + " > 0"
+	}
 	return `SELECT p.id, p.name, p.sku, round(COALESCE(p.` + column + `, 0) * 100)::bigint, round(p.price * 100)::bigint, round(p.cost * 100)::bigint,
 		c.kind, c.rate::float8
 		FROM products p LEFT JOIN tax_categories c ON c.workspace_id = p.workspace_id AND c.id = p.tax_category_id
-		WHERE p.workspace_id = $1 AND ` + livePrice + ` AND p.` + column + ` IS NOT NULL`
+		WHERE p.workspace_id = $1 AND ` + livePrice + set
 }
 
 func scanPriceRows(rows pgx.Rows, tax domain.SaleTax) ([]PriceRow, error) {
@@ -205,7 +215,19 @@ type BulkPriceEdit struct {
 	domain.BulkEdit
 	Prices domain.PriceChange
 	Lines  []domain.PriceChangeLine
-	Online int // changed shelf prices whose product is online at another price
+	Online int // shelf prices whose product is online at another price
+	// Wholesale counts new shelf prices below the product's wholesale price.
+	Wholesale int
+}
+
+// BelowCost are the products that would be saved below their cost.
+func (e BulkPriceEdit) BelowCost() (ids []int64) {
+	for _, l := range e.Lines {
+		if l.State == domain.BulkChangePrepared && l.BelowCost() {
+			ids = append(ids, l.ProductID)
+		}
+	}
+	return ids
 }
 
 // Get reads one change, or ErrNotFound. Costs and names are those of now.
@@ -224,10 +246,16 @@ func (r *BulkPriceRepository) Get(ctx context.Context, ws int, id int64, tax dom
 	if e.Prices, ok = domain.PriceChangeOf(e.Field, e.Change.Value); !ok {
 		return e, ErrNotFound
 	}
+	column, ok := priceColumn(e.Field)
+	if !ok {
+		return e, ErrNotFound
+	}
 	rows, err := r.repos.DB.Query(ctx, `
 		SELECT x.record_id, COALESCE(p.name, ''), COALESCE(p.sku, ''), x.before_value, x.after_value, x.state,
 		       COALESCE(round(p.cost * 100), 0)::bigint, c.kind, c.rate::float8,
-		       COALESCE(p.online_published, FALSE), COALESCE(round(p.online_price * 100), 0)::bigint
+		       COALESCE(p.online_published, FALSE), COALESCE(round(p.online_price * 100), 0)::bigint,
+		       COALESCE(round(p.wholesale_price * 100), 0)::bigint,
+		       COALESCE(round(p.`+column+` * 100), -1)::bigint, COALESCE(`+livePrice+`, FALSE)
 		FROM bulk_edit_changes x
 		LEFT JOIN products p ON p.workspace_id = x.workspace_id AND p.id = x.record_id
 		LEFT JOIN tax_categories c ON c.workspace_id = p.workspace_id AND c.id = p.tax_category_id
@@ -240,9 +268,9 @@ func (r *BulkPriceRepository) Get(ctx context.Context, ws int, id int64, tax dom
 		var before, after string
 		var kind *string
 		var rate *float64
-		var published bool
-		var online int64
-		if err := row.Scan(&l.ProductID, &l.Name, &l.SKU, &before, &after, &l.State, &l.Cost, &kind, &rate, &published, &online); err != nil {
+		var published, live bool
+		var online, wholesale, now int64
+		if err := row.Scan(&l.ProductID, &l.Name, &l.SKU, &before, &after, &l.State, &l.Cost, &kind, &rate, &published, &online, &wholesale, &now, &live); err != nil {
 			return l, err
 		}
 		l.Tax = tax
@@ -250,8 +278,14 @@ func (r *BulkPriceRepository) Get(ctx context.Context, ws int, id int64, tax dom
 			l.Tax = tax.At(&domain.LineTax{Kind: *kind, Rate: *rate})
 		}
 		l.Before, l.After, l.Left = priceValues(before, after)
-		if e.Field == domain.PriceShelf && l.Left == "" && published && online > 0 && online != l.After {
-			e.Online++
+		l.Moved = l.Left == "" && l.State == domain.BulkChangePrepared && (!live || now != l.Before)
+		if e.Field == domain.PriceShelf && l.Left == "" && !l.Moved && (l.State == domain.BulkChangePrepared || l.State == domain.BulkChangeApplied) {
+			if published && online > 0 && online != l.After {
+				e.Online++
+			}
+			if wholesale > l.After {
+				e.Wholesale++
+			}
 		}
 		return l, nil
 	})
@@ -280,19 +314,21 @@ func (r *BulkPriceRepository) Recent(ctx context.Context, ws, limit int) ([]doma
 
 // Apply saves the prices of a prepared change. A product whose price is no
 // longer the one the owner was shown is left alone, and applying again
-// changes nothing. agreed is how many prices below cost the owner accepted;
-// with more than that now, nothing is saved and *ErrPricesBelowCost says how
-// many there are.
-func (r *BulkPriceRepository) Apply(ctx context.Context, ws int, id int64, agreed int, tax domain.SaleTax, cur currency.Currency, user domain.User) error {
+// changes nothing. agreed is PricesAgreed of the products the owner accepts
+// below cost; if those are not the ones now, nothing is saved and
+// *ErrPricesBelowCost says how many there are.
+func (r *BulkPriceRepository) Apply(ctx context.Context, ws int, id int64, agreed string, tax domain.SaleTax, cur currency.Currency, user domain.User) error {
 	return r.write(ctx, ws, id, agreed, tax, cur, user, false)
 }
 
-// Undo puts the old prices back, except where a price has changed since.
+// Undo puts the old prices back, except where a price has changed since. If
+// that is all of them it is ErrPricesAllMoved, and the change can still be
+// undone once a newer one has been.
 func (r *BulkPriceRepository) Undo(ctx context.Context, ws int, id int64, cur currency.Currency, user domain.User) error {
-	return r.write(ctx, ws, id, 0, domain.SaleTax{}, cur, user, true)
+	return r.write(ctx, ws, id, "", domain.SaleTax{}, cur, user, true)
 }
 
-func (r *BulkPriceRepository) write(ctx context.Context, ws int, id int64, agreed int, tax domain.SaleTax, cur currency.Currency, user domain.User, undo bool) error {
+func (r *BulkPriceRepository) write(ctx context.Context, ws int, id int64, agreed string, tax domain.SaleTax, cur currency.Currency, user domain.User, undo bool) error {
 	tx, err := r.repos.beginAudited(ctx)
 	if err != nil {
 		return fmt.Errorf("begin: %w", err)
@@ -366,27 +402,29 @@ func (r *BulkPriceRepository) write(ctx context.Context, ws int, id int64, agree
 	if err != nil {
 		return err
 	}
-	var changed, cents []int64
+	var changed, cents, losing []int64
 	var notes []string
 	label := map[string]string{domain.PriceShelf: "Price", domain.PriceOnline: "Online price", domain.PriceWholesale: "Wholesale price"}[price]
 	what := fmt.Sprintf("Change of many prices, number %d", id)
 	if undo {
 		what = fmt.Sprintf("Undo of the change of many prices, number %d", id)
 	}
-	losing := 0
 	for _, p := range products {
 		m, ok := moves[p.ID]
 		if !ok || p.Price != m.was {
 			continue
 		}
 		if !undo && domain.PriceBelowCost(m.now, p.Cost, p.Tax) {
-			losing++
+			losing = append(losing, p.ID)
 		}
 		changed, cents = append(changed, p.ID), append(cents, m.now)
 		notes = append(notes, fmt.Sprintf("%s %s → %s. %s", label, cur.Cents(m.was), cur.Cents(m.now), what))
 	}
-	if losing > agreed {
-		return &ErrPricesBelowCost{Count: losing}
+	if len(losing) > 0 && domain.PricesAgreed(losing) != agreed {
+		return &ErrPricesBelowCost{Count: len(losing)}
+	}
+	if undo && len(changed) == 0 {
+		return ErrPricesAllMoved
 	}
 	if _, err := tx.Exec(ctx, `
 		UPDATE products p SET `+column+` = x.cents::numeric / 100, updated_at = NOW()

@@ -28,10 +28,10 @@ type BulkPriceView struct {
 	Heading, Summary  string
 	Facts             []string
 	Lines             []BulkPriceLine
-	More              int // products not listed
 	ApplyLabel        string
 	CanApply, CanUndo bool
-	BelowCost         int // new prices that lose money
+	BelowCost         int    // new prices that lose money
+	Agreed            string // names those prices, to send back
 	OnlineURL         string
 }
 

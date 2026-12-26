@@ -87,8 +87,7 @@ func (h *BulkPriceHandler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	case strings.HasSuffix(r.URL.Path, "/undo"):
 		h.finish(w, r, acct, id, h.Repo.Undo(r.Context(), ws.ID, id, cur, acct.User))
 	default:
-		agreed, _ := strconv.Atoi(r.PostFormValue("below_cost"))
-		h.finish(w, r, acct, id, h.Repo.Apply(r.Context(), ws.ID, id, agreed, ws.SaleTax, cur, acct.User))
+		h.finish(w, r, acct, id, h.Repo.Apply(r.Context(), ws.ID, id, r.PostFormValue("below_cost"), ws.SaleTax, cur, acct.User))
 	}
 }
 
@@ -100,12 +99,23 @@ func (h *BulkPriceHandler) render(w http.ResponseWriter, r *http.Request, status
 
 var groupedAmount = regexp.MustCompile(`^\d{1,3}(,\d{2,3})*,\d{3}(\.\d+)?$`)
 
-// typedHundredths reads "5", "2.5%", "$1,250.00" or "Rs 40" exactly, as
-// hundredths. A comma that is not between thousands is refused, never read
-// as a decimal point or left out.
-func typedHundredths(s string, cur currency.Currency) (int64, bool) {
-	s = strings.TrimSpace(strings.TrimSuffix(strings.TrimSpace(s), "%"))
-	s = strings.TrimSpace(strings.TrimPrefix(s, strings.TrimSpace(cur.Symbol)))
+// typedPercent reads "5" or "2.5%" exactly, in hundredths of a percent.
+func typedPercent(s string) (int64, bool) {
+	s = strings.TrimSpace(s)
+	if strings.Contains(s, "$") {
+		return 0, false
+	}
+	return typedHundredths(strings.TrimSpace(strings.TrimSuffix(s, "%")))
+}
+
+// typedAmount reads "0.25", "$1,250.00" or "Rs 40" exactly, in cents.
+func typedAmount(s string, cur currency.Currency) (int64, bool) {
+	return typedHundredths(strings.TrimSpace(strings.TrimPrefix(strings.TrimSpace(s), strings.TrimSpace(cur.Symbol))))
+}
+
+// typedHundredths reads a plain number. A comma that is not between
+// thousands is refused, never read as a decimal point or left out.
+func typedHundredths(s string) (int64, bool) {
 	if strings.Contains(s, ",") {
 		if !groupedAmount.MatchString(s) {
 			return 0, false
@@ -122,21 +132,25 @@ func typedHundredths(s string, cur currency.Currency) (int64, bool) {
 // priceChangeFrom reads the change from the form.
 func priceChangeFrom(q url.Values, cur currency.Currency) (domain.PriceChange, error) {
 	c := domain.PriceChange{Price: q.Get("price"), Action: q.Get("action"), End: q.Get("end")}
-	typed, what := "", ""
+	var n int64
+	var ok bool
+	what := ""
 	switch c.Action {
 	case domain.PriceByPercent:
-		typed, what = q.Get("percent"), "Enter a percent such as 5 or 2.5."
+		n, ok = typedPercent(q.Get("percent"))
+		what = "Enter a percent such as 5 or 2.5."
 	case domain.PriceByAmount:
-		typed, what = q.Get("amount"), "Enter an amount such as 0.25."
+		n, ok = typedAmount(q.Get("amount"), cur)
+		what = "Enter an amount such as 0.25."
 	case domain.PriceToMargin:
-		typed, what = q.Get("margin"), "Enter a margin such as 30 or 32.5."
+		n, ok = typedPercent(q.Get("margin"))
+		what = "Enter a margin such as 30 or 32.5."
 	case domain.PriceToShelf:
 		c.End = domain.EndAny
 		return c, c.Check()
 	default:
 		return c, c.Check()
 	}
-	n, ok := typedHundredths(typed, cur)
 	if !ok {
 		return c, domain.BulkInputError(what)
 	}
@@ -147,8 +161,9 @@ func priceChangeFrom(q url.Values, cur currency.Currency) (domain.PriceChange, e
 	return c, c.Check()
 }
 
-// priceFilter reads the search from a page address or a form.
-func priceFilter(q url.Values) repository.PriceFilter {
+// priceFilter reads the search from a page address or a form. A margin that
+// can't be read is refused: left out, "all" would mean every product.
+func priceFilter(q url.Values) (repository.PriceFilter, error) {
 	cut := func(s string) string {
 		s = strings.ReplaceAll(strings.ToValidUTF8(strings.TrimSpace(s), ""), "\x00", "")
 		if len(s) > 200 {
@@ -157,10 +172,14 @@ func priceFilter(q url.Values) repository.PriceFilter {
 		return s
 	}
 	f := repository.PriceFilter{Search: cut(q.Get("q")), Category: cut(q.Get("category"))}
-	if n, ok := typedHundredths(q.Get("under"), currency.Currency{}); ok && n > 0 && n <= 10000 {
+	if s := strings.TrimSpace(q.Get("under")); s != "" {
+		n, ok := typedPercent(s)
+		if !ok || n <= 0 || n > 10000 {
+			return f, domain.BulkInputError("To search by margin, enter a percent up to 100, such as 20.")
+		}
 		f.Under = n
 	}
-	return f
+	return f, nil
 }
 
 // percentText is hundredths of a percent as an owner writes it: "32.5".
@@ -198,7 +217,10 @@ func (h *BulkPriceHandler) choose(w http.ResponseWriter, r *http.Request, acct d
 	if bulkOptionLabel(domain.PriceKinds, price) == "" {
 		price = domain.PriceShelf
 	}
-	by := priceFilter(q)
+	by, err := priceFilter(q)
+	if err != nil {
+		problem = err.Error()
+	}
 	link := func(price string, page int) string {
 		v := url.Values{"price": {price}}
 		for key, s := range map[string]string{"q": by.Search, "category": by.Category} {
@@ -215,6 +237,7 @@ func (h *BulkPriceHandler) choose(w http.ResponseWriter, r *http.Request, acct d
 		return bulkPricePath + "?" + v.Encode()
 	}
 	ctx, ws, cur := r.Context(), acct.Workspace, businessCurrency(r)
+	unread := err != nil
 	products, err := h.Repo.Rows(ctx, ws.ID, price, by, nil, ws.SaleTax)
 	if err != nil {
 		h.broken(w, "list", err)
@@ -238,7 +261,9 @@ func (h *BulkPriceHandler) choose(w http.ResponseWriter, r *http.Request, acct d
 		Search: by.Search, Category: by.Category, Categories: categories, All: q.Get("scope") == "all",
 		Narrowed: by != (repository.PriceFilter{}), Total: len(products), CountText: productCount(len(products)), Symbol: strings.TrimSpace(cur.Symbol),
 	}
-	if by.Under > 0 {
+	if unread {
+		v.Under = q.Get("under") // sent back with the form, and refused again
+	} else if by.Under > 0 {
 		v.Under = percentText(by.Under)
 	}
 	for _, o := range domain.PriceKinds {
@@ -305,9 +330,13 @@ func (h *BulkPriceHandler) check(w http.ResponseWriter, r *http.Request, acct do
 	}
 	ws := acct.Workspace
 	change, err := priceChangeFrom(r.PostForm, businessCurrency(r))
+	var by repository.PriceFilter
+	if err == nil {
+		by, err = priceFilter(r.PostForm)
+	}
 	var id int64
 	if err == nil {
-		id, err = h.Repo.Prepare(r.Context(), ws.ID, change, priceFilter(r.PostForm), ids, ws.SaleTax, acct.User)
+		id, err = h.Repo.Prepare(r.Context(), ws.ID, change, by, ids, ws.SaleTax, acct.User)
 	}
 	var input domain.BulkInputError
 	switch {
@@ -330,6 +359,8 @@ func (h *BulkPriceHandler) finish(w http.ResponseWriter, r *http.Request, acct d
 		http.Redirect(w, r, bulkPricePath+"/"+strconv.FormatInt(id, 10), http.StatusSeeOther)
 	case errors.As(err, &losing):
 		h.show(w, r, acct, id, http.StatusConflict, "Nothing was changed. "+belowCostCount(losing.Count)+" Tick the box to save them anyway.")
+	case errors.Is(err, repository.ErrPricesAllMoved):
+		h.show(w, r, acct, id, http.StatusConflict, "Nothing was put back: every price has changed since. If a newer change set them, undo that one first.")
 	case errors.Is(err, repository.ErrNotFound):
 		http.NotFound(w, r)
 	case errors.Is(err, repository.ErrNotManager):
@@ -395,7 +426,9 @@ func (h *BulkPriceHandler) show(w http.ResponseWriter, r *http.Request, acct dom
 	}
 	v := render.BulkPriceView{Problem: problem, Stage: e.Status, ID: e.ID, Kind: e.Field, Summary: priceSentence(e.Prices, cur)}
 	count := map[string]int{}
-	left, big, uncosted := map[string]int{}, 0, 0
+	left, big, uncosted, moved := map[string]int{}, 0, 0, 0
+	losing := e.BelowCost()
+	v.BelowCost, v.Agreed = len(losing), domain.PricesAgreed(losing)
 	for _, l := range e.Lines {
 		if l.Left != "" {
 			left[l.Left]++
@@ -405,8 +438,9 @@ func (h *BulkPriceHandler) show(w http.ResponseWriter, r *http.Request, acct dom
 		if l.State != domain.BulkChangePrepared {
 			continue
 		}
-		if l.BelowCost() {
-			v.BelowCost++
+		if l.Moved {
+			moved++
+			continue
 		}
 		if l.Big() {
 			big++
@@ -420,7 +454,7 @@ func (h *BulkPriceHandler) show(w http.ResponseWriter, r *http.Request, acct dom
 			v.Facts = append(v.Facts, productCount(n)+" "+text)
 		}
 	}
-	planned := count[domain.BulkChangePrepared]
+	planned := count[domain.BulkChangePrepared] - moved
 	switch e.Status {
 	case domain.BulkPrepared:
 		v.Heading = "Check the new prices"
@@ -431,7 +465,8 @@ func (h *BulkPriceHandler) show(w http.ResponseWriter, r *http.Request, acct dom
 		for _, why := range []string{domain.PriceLeftNoCost, domain.PriceLeftNoPrice, domain.PriceLeftRange} {
 			fact(left[why], "left out: "+strings.ToLower(priceLeftReasons[why][:1])+priceLeftReasons[why][1:])
 		}
-		fact(e.Selected-len(e.Lines), "already at that price, not changed")
+		fact(moved, "left alone: the price has changed since you started, or the product is gone")
+		fact(e.Selected-len(e.Lines), "kept at the same price")
 		expired := e.Expired(time.Now())
 		v.CanApply = planned > 0 && !expired
 		v.ApplyLabel = "Change " + strconv.Itoa(planned) + " prices"
@@ -454,7 +489,7 @@ func (h *BulkPriceHandler) show(w http.ResponseWriter, r *http.Request, acct dom
 	case domain.BulkUndone:
 		v.Heading = "Undone"
 		fact(count[domain.BulkChangeUndone], "back to the old price")
-		fact(count[domain.BulkChangeUndoLeft], "left alone, because the price had changed since or the product was gone")
+		fact(count[domain.BulkChangeUndoLeft], "left alone, because the price had changed since, or the product was archived or deleted")
 	}
 	if e.Online > 0 && e.Status != domain.BulkUndone {
 		fact(e.Online, "sold online at a separate price, which stays as it is")
@@ -462,12 +497,25 @@ func (h *BulkPriceHandler) show(w http.ResponseWriter, r *http.Request, acct dom
 			v.OnlineURL = bulkPricePath + "?price=" + domain.PriceOnline + "&action=" + domain.PriceToShelf
 		}
 	}
+	if e.Status != domain.BulkUndone {
+		fact(e.Wholesale, "with a wholesale price above the new price: check the wholesale price too")
+	}
 	word := map[string]string{
 		domain.BulkChangeApplied: "Changed", domain.BulkChangeLeft: "Left alone",
 		domain.BulkChangeUndone: "Old price is back", domain.BulkChangeUndoLeft: "Left alone",
 	}
-	shown := e.Lines[:min(len(e.Lines), bulkEditLines)]
-	v.More = len(e.Lines) - len(shown)
+	page, _ := strconv.Atoi(r.URL.Query().Get("page"))
+	page = min(max(page, 1), (len(e.Lines)-1)/bulkEditLines+1)
+	first := (page - 1) * bulkEditLines
+	shown := e.Lines[first:min(first+bulkEditLines, len(e.Lines))]
+	v.First, v.Last, v.Total = first+1, first+len(shown), len(e.Lines)
+	link := func(page int) string { return fmt.Sprintf("%s/%d?page=%d", bulkPricePath, e.ID, page) }
+	if page > 1 {
+		v.PrevURL = link(page - 1)
+	}
+	if v.Last < v.Total {
+		v.NextURL = link(page + 1)
+	}
 	for _, l := range shown {
 		line := render.BulkPriceLine{Name: l.Name, Before: cur.Cents(l.Before), State: word[l.State]}
 		if l.Left != "" {
@@ -477,10 +525,14 @@ func (h *BulkPriceHandler) show(w http.ResponseWriter, r *http.Request, acct dom
 		}
 		line.After, line.Margin = cur.Cents(l.After), marginText(l.After, l.Cost, l.Tax)
 		switch {
+		case l.Moved:
+			line.Warning = "The price has changed since, so it stays as it is"
 		case l.BelowCost():
 			line.Warning = "Below cost: you pay " + cur.Cents(l.Cost)
 		case l.Big():
 			line.Warning = "Changes by more than half"
+		case l.Before == 0:
+			line.Warning = "Had no price"
 		}
 		v.Lines = append(v.Lines, line)
 	}

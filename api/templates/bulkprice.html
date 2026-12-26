@@ -59,12 +59,15 @@
         {{ with .Warning }}<small class="warn">{{ . }}</small>{{ end }}</li>
       {{ end }}
     </ul>
-    {{ if $v.More }}<p class="field-hint">And {{ $v.More }} more. The ones to look at come first.</p>{{ end }}
+    {{ if or $v.PrevURL $v.NextURL }}
+    <p class="field-hint">{{ $v.First }} to {{ $v.Last }} of {{ $v.Total }}. The ones to look at come first.</p>
+    <div class="tabs">{{ with $v.PrevURL }}<a class="btn" href="{{ . }}">Previous</a>{{ end }}{{ with $v.NextURL }}<a class="btn" href="{{ . }}">Next</a>{{ end }}</div>
+    {{ end }}
     {{ end }}
   </section>
   <div class="form-actions">
     {{ if $v.CanApply }}<form method="POST" action="/products/prices/{{ $v.ID }}/apply">
-      {{ if $v.BelowCost }}<label class="pick agree"><input type="checkbox" name="below_cost" value="{{ $v.BelowCost }}" required><span>{{ if eq $v.BelowCost 1 }}Save the price that is below cost anyway{{ else }}Save the {{ $v.BelowCost }} prices that are below cost anyway{{ end }}</span></label>{{ end }}
+      {{ if $v.BelowCost }}<label class="pick agree"><input type="checkbox" name="below_cost" value="{{ $v.Agreed }}" required><span>{{ if eq $v.BelowCost 1 }}Save the price that is below cost anyway{{ else }}Save the {{ $v.BelowCost }} prices that are below cost anyway{{ end }}</span></label>{{ end }}
       <button class="btn btn-primary" type="submit">{{ $v.ApplyLabel }}</button></form>{{ end }}
     {{ if $v.CanUndo }}<form method="POST" action="/products/prices/{{ $v.ID }}/undo"><button class="btn" type="submit">Undo this change</button></form>{{ end }}
     {{ with $v.OnlineURL }}<a class="btn" href="{{ . }}">Match online prices</a>{{ end }}
