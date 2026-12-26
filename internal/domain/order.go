@@ -100,6 +100,9 @@ type Order struct {
 	// ClientToken is a one-time key from the order page: a second submit
 	// with the same token does not place the order again.
 	ClientToken string
+	// Fixed is set when the order's prices, discount, tax and total were
+	// agreed before it came here; nil prices it from the catalog.
+	Fixed *FixedSale
 
 	// CreatedBy is who placed it (for the stock history); not stored.
 	CreatedBy User

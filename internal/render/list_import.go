@@ -30,6 +30,7 @@ type ListImportView struct {
 	Headings bool
 	Ignored  []string
 	Near     []ListImportNear // columns read under another name
+	Unclear  []string         // columns that could each be one, so not read
 	Unread   []string         // parts of the file that were not read
 	// Money says how orders are priced and taxed.
 	Money string

@@ -143,6 +143,8 @@ func TestListImport(t *testing.T) {
 	// A column with a near name is read, said, and can be left out (#1725).
 	check("customers", "", "Name,Phone daytime,Customer notes,Emergency phone\nNora Near,555-123-9999,Call first,555-000-1111\n",
 		"1 to add", "Not used: Emergency phone", "“Phone daytime” was read as <strong>Phone</strong>", "“Customer notes” was read as <strong>Notes</strong>", "Leave it out")
+	check("customers", "", "Name,Home phone,Phone daytime\nNora Near,555-123-9999,555-000-1111\n",
+		"1 to add", "The columns “Home phone” and “Phone daytime” could each be Phone, so none of them was read.")
 	if page := near("Name,Phone,Notes\nNora Near,555-123-9999,Call first\n", "Phone"); strings.Contains(page, "555-123-9999") || strings.Contains(page, "“Phone daytime”") ||
 		!strings.Contains(page, "“Customer notes” was read as") || !strings.Contains(page, "1 to add") {
 		t.Errorf("phone was not left out, or the other notice went:\n%s", page)

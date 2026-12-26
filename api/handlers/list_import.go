@@ -52,7 +52,7 @@ var listPages = map[string]render.ListImportView{
 		Example: [][]string{{"Name", "Company", "Phone", "Email", "Address", "City", "State", "ZIP", "Notes"}, {"", "Smith Catering", "555-123-4567", "john@example.com", "1 Main St", "Garland", "Texas", "75040", ""}},
 	},
 	services.ListOrders: {
-		Nav: "orders", Title: "Add several orders", Intro: "New orders to be paid later. For past sales, don't use this page.",
+		Nav: "orders", Title: "Add several orders", Intro: "New orders to be paid later. For drafts or past orders from Shopify, use the pages below.",
 		Label:       "One product on each line",
 		Help:        "Write the customer, product and quantity, with commas between them. Lines for the same customer and day become one order.",
 		Columns:     "Customer, Product or SKU, Quantity, Date, Order number, Notes",
@@ -209,6 +209,10 @@ func (h *ListImportHandler) post(w http.ResponseWriter, r *http.Request, kind st
 	v.Headings, v.Ignored, v.Unread = plan.Headings, plan.Ignored, plan.Unread
 	for _, n := range plan.Near {
 		v.Near = append(v.Near, render.ListImportNear{Heading: n.Heading, As: n.As, CanLeave: n.CanLeave})
+	}
+	for _, u := range plan.Unclear {
+		v.Unclear = append(v.Unclear, fmt.Sprintf("The columns “%s” could each be %s, so none of them was read. To use one, name it %s in your list and check it again.",
+			strings.Join(u.Headings, "” and “"), u.As, u.As))
 	}
 	if kind == services.ListOrders {
 		v.Money = "Prices come from your products, and items are taken out of stock. "

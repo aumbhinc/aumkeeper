@@ -86,6 +86,7 @@ type ListPlan struct {
 	Headings       bool
 	Ignored        []string // columns not used
 	Near           []ListNear
+	Unclear        []ListUnclear // columns not used, because either could be the one
 	// Unread names other parts that were not read, such as a second sheet.
 	Unread []string
 	// Text is the list to send back. It has only the columns that are used,
@@ -186,6 +187,9 @@ func (s *ListImportService) Plan(ctx context.Context, workspaceID int, kind stri
 	day := in.Day
 	if d := today.Sub(day); d < -24*time.Hour || d > 24*time.Hour {
 		day = today
+	}
+	if kind == ListOrders && looksLikeShopifyOrders(src) {
+		return ListPlan{}, listError("This is an order file from Shopify. Import it under Draft orders or Past orders, which keep its dates and prices and leave your stock alone.")
 	}
 	recs, plan, err := parseList(ctx, kind, src, in.Leave...)
 	if err != nil {
@@ -369,7 +373,7 @@ var headingNames = sync.OnceValue(func() map[string]map[string]string {
 
 // headingRow reads a heading row, or returns nil when rec isn't one. below is
 // what is under it, and leave names columns the owner wants left out.
-func headingRow(kind string, rec []string, below []sheetimport.Row, leave []string) (cols, ignored []string, near []ListNear) {
+func headingRow(kind string, rec []string, below []sheetimport.Row, leave []string) (cols, ignored []string, near []ListNear, unclear []ListUnclear) {
 	cols = make([]string, len(rec))
 	for i, h := range rec {
 		if kind == ListShifts && h != "" && headingNames()[kind][sheetimport.NormalizeHeader(h)] == "" && dayColumn(h) {
@@ -377,11 +381,11 @@ func headingRow(kind string, rec []string, below []sheetimport.Row, leave []stri
 			continue
 		}
 		if strings.Contains(h, "@") || len(digits(h)) >= 7 {
-			return nil, nil, nil
+			return nil, nil, nil, nil
 		}
 		cols[i] = headingNames()[kind][sheetimport.NormalizeHeader(h)]
 	}
-	near = nearColumns(kind, rec, cols, below)
+	near, unclear = nearColumns(kind, rec, cols, below)
 	for i, h := range rec {
 		if cols[i] != "" && slices.Contains(extraColumns[kind], cols[i]) && slices.Contains(leave, h) {
 			cols[i] = ""
@@ -404,35 +408,35 @@ func headingRow(kind string, rec []string, below []sheetimport.Row, leave []stri
 			}
 		}
 		if !has("title") {
-			return nil, nil, nil
+			return nil, nil, nil, nil
 		}
 	case ListCustomers:
 		if !has("name") && !has("first") && !has("company") {
-			return nil, nil, nil
+			return nil, nil, nil, nil
 		}
 	case ListShifts:
 		grid := slices.ContainsFunc(cols, func(c string) bool { return strings.HasPrefix(c, dayPrefix) })
 		if !has("staff") || !grid && !has("times") && !has("start") {
 			// A grid often has nothing above the names.
 			if days := len(rec) - len(ignored); rec[0] != "" || days < 3 || !grid {
-				return nil, nil, nil
+				return nil, nil, nil, nil
 			}
 			cols[0] = "staff"
 		}
 	case ListSuppliers:
 		if !has("name") {
-			return nil, nil, nil
+			return nil, nil, nil, nil
 		}
 	case ListExpenses:
 		if !has("amount") || !has("date") {
-			return nil, nil, nil
+			return nil, nil, nil, nil
 		}
 	default:
 		if !has("customer") || !has("product") && !has("sku") {
-			return nil, nil, nil
+			return nil, nil, nil, nil
 		}
 	}
-	return cols, ignored, near
+	return cols, ignored, near, unclear
 }
 
 // listRec is one line of the list. cols is nil without a heading row.
@@ -483,7 +487,7 @@ func parseList(ctx context.Context, kind string, src []byte, leave ...string) ([
 	unnamed := map[int]bool{} // columns without a name, until one is reported
 	rows0 := 1
 	for i := range min(len(rows), 5) {
-		c, ignored, near := headingRow(kind, rows[i].Cells, rows[i+1:], leave)
+		c, ignored, near, unclear := headingRow(kind, rows[i].Cells, rows[i+1:], leave)
 		if c == nil {
 			continue
 		}
@@ -498,7 +502,7 @@ func parseList(ctx context.Context, kind string, src []byte, leave ...string) ([
 		for _, above := range rows[:i] {
 			plan.Unread = append(plan.Unread, fmt.Sprintf("line %d (%s)", above.Line, strings.Join(above.Cells, " ")))
 		}
-		cols, plan.Ignored, plan.Near = c, ignored, near
+		cols, plan.Ignored, plan.Near, plan.Unclear = c, ignored, near, unclear
 		for j, h := range rows[i].Cells {
 			unnamed[j] = h == ""
 		}

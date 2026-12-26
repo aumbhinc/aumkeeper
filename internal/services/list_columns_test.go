@@ -102,6 +102,20 @@ func TestNearColumnsInAList(t *testing.T) {
 	if recs, plan, err := parseList(ctx, ListCustomers, []byte(src)); err != nil || recs[0].get("phone") != "555-123-4567" || !strings.HasPrefix(plan.Text, "Name,Phone\nMaria Lopez,555") {
 		t.Errorf("two of one name: %v %q", err, plan.Text)
 	}
+	// Two that could both be the phone: neither is read, and both are named,
+	// whichever comes first.
+	for _, src := range []string{
+		"Name,Home phone,Phone daytime\nMaria Lopez,555-000-0000,555-123-4567\n",
+		"Name,Phone daytime,Home phone\nMaria Lopez,555-123-4567,555-000-0000\n",
+	} {
+		recs, plan, err := parseList(ctx, ListCustomers, []byte(src))
+		if err != nil || recs[0].get("phone") != "" || len(plan.Near) != 0 || len(plan.Ignored) != 2 || strings.Contains(plan.Text, "555") {
+			t.Errorf("two near names: %v %+v %q", err, plan, plan.Text)
+		}
+		if len(plan.Unclear) != 1 || plan.Unclear[0].As != "Phone" || len(plan.Unclear[0].Headings) != 2 {
+			t.Errorf("not reported: %+v", plan.Unclear)
+		}
+	}
 	// The exact name wins over a near one.
 	if recs, plan, err := parseList(ctx, ListCustomers, []byte("Name,Work phone,Phone\nMaria Lopez,555-000-0000,555-123-4567\n")); err != nil || recs[0].get("phone") != "555-123-4567" || len(plan.Ignored) != 1 {
 		t.Errorf("exact name: %v %+v", err, recs)

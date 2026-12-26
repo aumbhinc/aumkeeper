@@ -22,6 +22,13 @@ type ListNear struct {
 	at       int    // which column it is
 }
 
+// ListUnclear is two or more columns that could each be As. None is read:
+// the owner says which by naming it.
+type ListUnclear struct {
+	Headings []string
+	As       string
+}
+
 // listLabels are the names the pages use for the columns.
 var listLabels = map[string]map[string]string{
 	ListTasks: {"title": "Task", "staff": "Assigned to", "due": "Due date", "priority": "Priority", "repeat": "Repeat", "notes": "Notes"},
@@ -173,8 +180,9 @@ func editDistance(a, b string) int {
 }
 
 // nearColumns fills the columns of a heading row that have no known name.
-// A row without any known name is a line of the list, not a heading.
-func nearColumns(kind string, rec, cols []string, below []sheetimport.Row) (near []ListNear) {
+// Two that would both become the same column are left unread and returned in
+// unclear. A row without any known name is a line of the list, not a heading.
+func nearColumns(kind string, rec, cols []string, below []sheetimport.Row) (near []ListNear, unclear []ListUnclear) {
 	known := 0
 	for _, c := range cols {
 		if c != "" {
@@ -182,8 +190,10 @@ func nearColumns(kind string, rec, cols []string, below []sheetimport.Row) (near
 		}
 	}
 	if known == 0 {
-		return nil
+		return nil, nil
 	}
+	found := map[string][]int{} // the columns each could be read from
+	var order []string
 	for i, h := range rec {
 		if cols[i] != "" || h == "" {
 			continue
@@ -201,10 +211,25 @@ func nearColumns(kind string, rec, cols []string, below []sheetimport.Row) (near
 		if col == "" || slices.Contains(cols, col) {
 			continue
 		}
-		cols[i] = col
-		near = append(near, ListNear{Heading: h, As: listLabels[kind][col], CanLeave: slices.Contains(extraColumns[kind], col), at: i})
+		if found[col] == nil {
+			order = append(order, col)
+		}
+		found[col] = append(found[col], i)
 	}
-	return near
+	for _, col := range order {
+		at, as := found[col], listLabels[kind][col]
+		if len(at) > 1 {
+			u := ListUnclear{As: as}
+			for _, i := range at {
+				u.Headings = append(u.Headings, rec[i])
+			}
+			unclear = append(unclear, u)
+			continue
+		}
+		cols[at[0]] = col
+		near = append(near, ListNear{Heading: rec[at[0]], As: as, CanLeave: slices.Contains(extraColumns[kind], col), at: at[0]})
+	}
+	return near, unclear
 }
 
 // stillNear is the part of in.Near that the list still has.

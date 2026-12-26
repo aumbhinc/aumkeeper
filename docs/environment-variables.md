@@ -27,7 +27,7 @@ The deployment files set only `BASE_URL` (`fly.toml`) and `APP_ENV` and `BASE_UR
 | Variable | Read in | What it does | Default or behaviour when unset | Secret |
 |---|---|---|---|---|
 | `DATABASE_URL` | `cmd/myapp/main.go:114` | Postgres connection string. Migrations run on it at start-up ([development.md](development.md)). On staging it must not name the production database ([staging.md](staging.md)) | The app starts with no-database routes only (`/healthz` answers, pages say unavailable). `internal/config/database.go:12` exits instead | yes (it holds a password) |
-| `DB_MAX_CONNS` | `db/pool.go:39` | Maximum pool connections, 1 to 500; ignored when the URL sets `pool_max_conns` | `10`; an invalid value stops start-up | no |
+| `DB_MAX_CONNS` | `db/pool.go:39` | Maximum pool connections, 1 to 500; ignored when the URL sets `pool_max_conns`. Use 3 or more: with fewer, a one-step purchase that has an invoice number is refused (#1733) | `10`; an invalid value stops start-up | no |
 | `DB_STATEMENT_TIMEOUT` | `db/pool.go:70` | Per-statement timeout as a duration such as `15s`; ignored when the URL sets `statement_timeout` | `15s`; `0` is accepted; an invalid value stops start-up | no |
 
 ## Mail
