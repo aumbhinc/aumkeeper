@@ -167,6 +167,7 @@ a{color:var(--action)}
     <section class="pb-card" aria-labelledby="pb-lines">
       <h2 id="pb-lines">What arrived</h2>
       <p class="pb-sub" id="pb-case-hint">Bought by the case? Fill in how many units are in a case. Then count the cases, and give the cost of one case as the invoice says. Leave it blank for single units.{{ with $.Account.CostTaxHint }} {{ . }}{{ end }}</p>
+      {{ if gt $v.ProductsInAll (len $v.Products) }}<p class="pb-sub">You have {{ $v.AllProducts }} products. The first {{ $v.ListedProducts }} by name are suggested as you type; type the name, SKU or barcode of any other.</p>{{ end }}
       <datalist id="pb-products">{{ range $v.Products }}<option value="{{ . }}"></option>{{ end }}</datalist>
       <div class="pb-head" aria-hidden="true"><span>Product</span><span>Units, or cases</span><span>Units in a case</span><span>Cost of one unit, or one case</span></div>
       <div>
