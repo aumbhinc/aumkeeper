@@ -2,6 +2,7 @@ package main
 
 import (
 	"context"
+	"fmt"
 	"net/http"
 	"net/url"
 	"os"
@@ -11,7 +12,6 @@ import (
 	"time"
 
 	"aumkeeper/db"
-	"aumkeeper/internal/config"
 	"aumkeeper/internal/domain"
 	"aumkeeper/internal/render"
 	"aumkeeper/internal/repository"
@@ -65,8 +65,14 @@ func TestNoteKeepsShiftPublished(t *testing.T) {
 	}
 	office, samB, other := signIn(owner.User), signIn(member), signIn(neighbor.User)
 
-	// Sam works all of today, so the check holds at any hour the test runs.
-	today := time.Now().In(config.Location()).Format(time.DateOnly)
+	// Sam works all of today, and a shift that has ended isn't on My Day. So
+	// the businesses are where it is about noon now: far from midnight at any
+	// hour the test runs, and with no clock change (#1759).
+	zone := noonZone(time.Now())
+	if _, err := pool.Exec(ctx, `UPDATE workspaces SET time_zone = $1`, zone.String()); err != nil {
+		t.Fatal(err)
+	}
+	today := time.Now().In(zone).Format(time.DateOnly)
 	form := func(staffID int, start, note string) url.Values {
 		return url.Values{"staff": {strconv.Itoa(staffID)}, "date": {today}, "start": {start}, "end": {"23:59"},
 			"position": {"Cashier"}, "notes": {note}}
@@ -121,5 +127,28 @@ func TestNoteKeepsShiftPublished(t *testing.T) {
 	office.expect(http.MethodPost, edit, form(alex, "00:30", "Bring the spare key"), "/schedule", "msg", "updated")
 	if published() {
 		t.Fatal("a shift given to someone else should wait to be published again")
+	}
+}
+
+// noonZone is a fixed-offset time zone where it is between 12 and 1 PM at t.
+func noonZone(t time.Time) *time.Location {
+	name := "Etc/GMT"
+	// The sign is the other way round: Etc/GMT+5 is five hours behind UTC.
+	if behind := t.UTC().Hour() - 12; behind != 0 {
+		name += fmt.Sprintf("%+d", behind)
+	}
+	loc, err := time.LoadLocation(name)
+	if err != nil {
+		panic(err)
+	}
+	return loc
+}
+
+func TestNoonZone(t *testing.T) {
+	for h := range 24 {
+		at := time.Date(2026, 11, 1, h, 59, 59, 0, time.UTC)
+		if got := at.In(noonZone(at)).Hour(); got != 12 {
+			t.Errorf("%02d:59 UTC is hour %d in %s", h, got, noonZone(at))
+		}
 	}
 }
