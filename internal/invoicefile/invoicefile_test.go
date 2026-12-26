@@ -466,7 +466,7 @@ func TestNetAndRate(t *testing.T) {
 // was paid.
 func TestDiscountsAndDeposits(t *testing.T) {
 	const before = "and its cost may be from before that. Enter it by hand at what was paid"
-	for _, h := range []string{"Discount", "Disc %", "Deposit", "Allowance", "Promo", "Rebate"} {
+	for _, h := range []string{"Discount", "Disc %", "Deposit", "Allowance", "Promo", "Rebate", "Trade Discount", "Scheme", "Cash Disc", "Less"} {
 		got := all(t, "UPC,Units,"+h+",Price,Total\n1,12,10%,2.50,\n2,12,1.00,2.50,30.00\n3,12,1.00,2.50,27.00\n4,12,0.00,2.50,\n5,12,$0.00,2.50,\n6,12,,2.50,30.00\n", usd)
 		out := func(v string) string {
 			return "the file shows a discount or deposit on it (“" + v + "” under “" + h + "”), " + before
