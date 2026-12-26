@@ -373,6 +373,8 @@ type LedgerView struct {
 
 	// Add entry form.
 	Form              LedgerForm
+	SellsFood         bool // offer "Food bought"
+	AddFood           bool // the form is for food: it opens with only the amount to fill in
 	IncomeCategories  []string
 	ExpenseCategories []string
 
@@ -462,6 +464,8 @@ type ExecutiveView struct {
 	GrossProfit        float64
 	GrossProfitKnown   bool
 	EstimatedFoodCost  float64
+	FoodBought         float64
+	Food               bool // show the two side by side
 	MissingSalesCosts  int64
 	MissingReturnCosts int64
 	// MissingCost names the products whose sales lack a cost, when gross
@@ -784,6 +788,7 @@ type DashboardView struct {
 	// yet (#398). It sends a product-less workspace through the product form
 	// and back to the sale.
 	FirstSaleShow                 bool
+	MenuImport                    bool // Aum can read a menu into the first products (#1103)
 	FirstSaleHref, FirstSaleLabel string
 	FirstSaleHint                 string
 

@@ -207,7 +207,7 @@
     <p class="big">{{ $v.Created }} product{{ if ne $v.Created 1 }}s{{ end }} added{{ if $v.Updated }}, {{ $v.Updated }} updated{{ end }}</p>
     <p>{{ $v.Skipped }} skipped &middot; {{ $v.Failed }} not added.</p>
     {{ if and $v.IsMenu $v.Created }}<p><strong>{{ $v.ForSale }} for sale{{ if $v.Drafts }}, {{ $v.Drafts }} not yet{{ end }}.</strong>{{ if $v.Drafts }} To sell a draft, open it on the Products page, check its price and make it active.{{ end }}</p>{{ end }}
-    <div class="actions"><a class="btn btn-primary" href="/products">View products</a><a href="/products/import">Import another file</a></div>
+    <div class="actions">{{ if $v.ForSale }}<a class="btn btn-primary" href="/addorder">Start a sale</a><a href="/products">View products</a>{{ else }}<a class="btn btn-primary" href="/products">View products</a><a href="/products/import">Import another file</a>{{ end }}</div>
     {{ end }}
   </section>
   {{ if $v.NotAdding }}
