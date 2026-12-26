@@ -287,3 +287,109 @@ func TestFreePickupWithoutInvoiceIsListed(t *testing.T) {
 	f.books(t, 2800, 1200, "invoiced by hand")
 	f.checksClean(t, "invoiced by hand")
 }
+
+// A $0.00 invoice voided before the handover took its cost back out, and an
+// order can't have a second invoice, so the handover issues none. The pickup
+// check lists the order as voided instead of passing it silently (#1772
+// review). Nothing is posted twice.
+func TestFreePickupWithVoidedInvoiceIsListed(t *testing.T) {
+	f := newFreePickups(t, "free-pickup-void")
+	ctx := context.Background()
+	invoices := NewInvoiceRepository(f.repos)
+	id := f.ready(t, 3)
+	inv, err := invoices.Create(ctx, f.ws.ID, id, f.day, f.day)
+	if err != nil {
+		t.Fatal(err)
+	}
+	f.books(t, 2800, 1200, "invoiced by hand")
+	if err := invoices.SetStatus(ctx, f.ws.ID, inv.ID, domain.InvoiceStatusVoid, f.day); err != nil {
+		t.Fatal(err)
+	}
+	f.books(t, 4000, 0, "invoice voided")
+
+	collect := f.handOver(id, "collect")
+	if r, err := f.flow.Transition(ctx, f.ws.ID, id, collect); err != nil || r.Stage != "collected" {
+		t.Fatalf("handover: %+v, %v", r, err)
+	}
+	if r, err := f.flow.Transition(ctx, f.ws.ID, id, collect); err != nil || !r.Replayed {
+		t.Errorf("repeat submit: %+v, %v", r, err)
+	}
+	f.books(t, 4000, 0, "handed over after the void")
+	if s := f.stock(t); s != 7 {
+		t.Errorf("stock %d, want 7", s)
+	}
+	if n := f.count(t, `SELECT COUNT(*) FROM invoices WHERE workspace_id = $1 AND order_id = $2`, f.ws.ID, id); n != 1 {
+		t.Errorf("%d invoices, want only the voided one", n)
+	}
+	found, _, err := f.flow.PickupDiscrepancies(ctx, f.ws.ID, time.Now(), 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(found) != 1 || found[0].OrderID != id || found[0].Kind != DiscrepancyFreeNotInvoiced || found[0].Detail != "void" {
+		t.Fatalf("pickup check: %+v, want order %d given away with its invoice voided", found, id)
+	}
+	if other, _, err := f.flow.PickupDiscrepancies(ctx, f.other.ID, time.Now(), 0); err != nil || len(other) != 0 {
+		t.Errorf("another business's pickup check: %+v, %v; want nothing", other, err)
+	}
+
+	// An invoice voided after the handover was taken out on purpose: a
+	// second free pickup invoiced by the handover and then voided is not
+	// listed.
+	later := f.ready(t, 2)
+	if _, err := f.flow.Transition(ctx, f.ws.ID, later, f.handOver(later, "collect")); err != nil {
+		t.Fatal(err)
+	}
+	var laterInvoice int
+	if err := f.pool.QueryRow(ctx, `SELECT id FROM invoices WHERE workspace_id = $1 AND order_id = $2`, f.ws.ID, later).Scan(&laterInvoice); err != nil {
+		t.Fatal(err)
+	}
+	// The invoice page can't void a paid invoice, so mark it void directly,
+	// after the handover, as one taken out on purpose would be.
+	if _, err := f.pool.Exec(ctx, `UPDATE invoices SET status = 'void', paid_on = NULL, updated_at = NOW() + interval '1 second' WHERE id = $1`, laterInvoice); err != nil {
+		t.Fatal(err)
+	}
+	found, _, err = f.flow.PickupDiscrepancies(ctx, f.ws.ID, time.Now(), 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(found) != 1 || found[0].OrderID != id {
+		t.Errorf("pickup check: %+v, want only order %d", found, id)
+	}
+}
+
+// A $0.00 invoice created by hand before the handover already posted the
+// cost. The handover posts nothing more and settles it, so it never counts
+// as an overdue invoice.
+func TestFreePickupHandMadeInvoiceIsSettled(t *testing.T) {
+	f := newFreePickups(t, "free-pickup-hand")
+	ctx := context.Background()
+	id := f.ready(t, 3)
+	inv, err := NewInvoiceRepository(f.repos).Create(ctx, f.ws.ID, id, f.day, f.day)
+	if err != nil {
+		t.Fatal(err)
+	}
+	f.books(t, 2800, 1200, "invoiced by hand")
+	collect := f.handOver(id, "collect")
+	if r, err := f.flow.Transition(ctx, f.ws.ID, id, collect); err != nil || r.Stage != "collected" {
+		t.Fatalf("handover: %+v, %v", r, err)
+	}
+	if r, err := f.flow.Transition(ctx, f.ws.ID, id, collect); err != nil || !r.Replayed {
+		t.Errorf("repeat submit: %+v, %v", r, err)
+	}
+	f.books(t, 2800, 1200, "handed over")
+	if n := f.count(t, `SELECT COUNT(*) FROM accounting_journals WHERE workspace_id = $1 AND source_key = $2`, f.ws.ID, invoiceCostSource(inv.ID)); n != 1 {
+		t.Errorf("%d cost journals for the invoice, want 1", n)
+	}
+	if n := f.count(t, `SELECT COUNT(*) FROM invoices WHERE workspace_id = $1 AND order_id = $2`, f.ws.ID, id); n != 1 {
+		t.Errorf("%d invoices, want 1", n)
+	}
+	var status string
+	var paidOn *time.Time
+	if err := f.pool.QueryRow(ctx, `SELECT status, paid_on FROM invoices WHERE id = $1`, inv.ID).Scan(&status, &paidOn); err != nil {
+		t.Fatal(err)
+	}
+	if status != domain.InvoiceStatusPaid || paidOn == nil || !paidOn.Equal(f.day) {
+		t.Errorf("hand-made invoice %s, paid %v; want paid on %v", status, paidOn, f.day)
+	}
+	f.checksClean(t, "handed over")
+}

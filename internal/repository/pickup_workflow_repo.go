@@ -545,6 +545,21 @@ func (r *PickupWorkflowRepository) Transition(ctx context.Context, workspaceID, 
 			if _, err = issueHandoverInvoice(ctx, tx, workspaceID, orderID, day, a.InvoiceDueDays, a.Actor.ID); err != nil {
 				return PickupResult{}, err
 			}
+		} else if due == 0 {
+			// A $0.00 invoice created by hand before the handover is
+			// settled now, as the handover's own is, so it never counts as
+			// an overdue invoice. Nothing posts: there is nothing to pay.
+			day := a.BusinessDay
+			if day.IsZero() {
+				if day, err = businessDay(ctx, tx, workspaceID, now); err != nil {
+					return PickupResult{}, err
+				}
+			}
+			if _, err = tx.Exec(ctx, `UPDATE invoices SET status = 'paid', paid_on = $3, updated_at = NOW()
+				WHERE order_id = $1 AND workspace_id = $2 AND status = 'unpaid' AND amount = 0 AND amount_paid = 0`,
+				orderID, workspaceID, time.Date(day.Year(), day.Month(), day.Day(), 0, 0, 0, 0, time.UTC)); err != nil {
+				return PickupResult{}, fmt.Errorf("settle free invoice: %w", err)
+			}
 		}
 		if due > 0 {
 			unpaid = &due

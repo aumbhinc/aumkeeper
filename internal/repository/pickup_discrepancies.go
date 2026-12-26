@@ -90,11 +90,16 @@ func (r *PickupWorkflowRepository) PickupDiscrepancies(ctx context.Context, work
 			  FROM po WHERE status = 'fulfilled' AND invoice_id = 0 AND unpaid_handoff_cents IS NOT NULL
 			    AND NOT EXISTS (SELECT 1 FROM invoices v WHERE v.order_id = po.id AND v.workspace_id = $1 AND v.updated_at > po.collected_at)
 			UNION ALL
-			-- Handed over free before #1663 issued their free invoice: the
-			-- goods left, but their cost is still counted as stock.
-			SELECT id, number, created_at, 'free_not_invoiced', '', 0::float8, 0
-			  FROM po WHERE status = 'fulfilled' AND total <= 0 AND unpaid_handoff_cents IS NULL
-			    AND NOT EXISTS (SELECT 1 FROM invoices v WHERE v.order_id = po.id AND v.workspace_id = $1)
+			-- Handed over free with no live invoice: before #1663 issued their
+			-- free invoice, or after a $0.00 invoice was voided before the
+			-- handoff (no second one is issued). The goods left, but their
+			-- cost is still counted as stock. As for unpaid_not_invoiced, an
+			-- invoice voided after the handoff was taken out on purpose.
+			SELECT id, number, created_at, 'free_not_invoiced',
+			       CASE WHEN EXISTS (SELECT 1 FROM invoices v WHERE v.order_id = po.id AND v.workspace_id = $1) THEN 'void' ELSE '' END,
+			       0::float8, 0
+			  FROM po WHERE status = 'fulfilled' AND total <= 0 AND invoice_id = 0 AND unpaid_handoff_cents IS NULL
+			    AND NOT EXISTS (SELECT 1 FROM invoices v WHERE v.order_id = po.id AND v.workspace_id = $1 AND v.updated_at > po.collected_at)
 			    AND EXISTS (SELECT 1 FROM order_items li WHERE li.order_id = po.id AND li.unit_cost_snapshot > 0)
 			UNION ALL
 			SELECT id, number, created_at, 'balance_after_handoff', '', invoice_amount - invoice_paid, invoice_id
