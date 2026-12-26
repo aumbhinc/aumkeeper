@@ -73,15 +73,15 @@ details.pu-card summary{cursor:pointer;font-weight:600;min-height:44px;display:f
     {{ $canReceive := .CanReceive }}
     {{ range .Lines }}
       <div class="pu-line">
-        <div class="pu-name">{{ .Name }}<small>{{ .SKU }} · {{ .UnitCost }} each</small></div>
+        <div class="pu-name">{{ .Name }}<small>{{ .SKU }} · {{ if .CaseOf }}{{ .Count .Ordered }} of {{ .CaseOf }} ({{ .StockUnits }} units) at {{ .UnitCost }} a case{{ else }}{{ .UnitCost }} each{{ end }}</small></div>
         <div class="pu-nums">
-          <div><span>Ordered</span>{{ .Ordered }}</div>
-          <div><span>Received</span>{{ .Received }}</div>
-          <div><span>Cancelled</span>{{ .Cancelled }}</div>
-          <div><span>Still expected</span>{{ .Outstanding }}</div>
+          <div><span>Ordered</span>{{ .Count .Ordered }}</div>
+          <div><span>Received</span>{{ .Count .Received }}</div>
+          <div><span>Cancelled</span>{{ .Count .Cancelled }}</div>
+          <div><span>Still expected</span>{{ .Count .Outstanding }}</div>
         </div>
         {{ if and $canReceive (gt .Outstanding 0) }}
-        <label class="pu-recv">Arrived now <input type="number" inputmode="numeric" min="0" max="{{ .Outstanding }}" name="recv-{{ .LineID }}" value="{{ .Entered }}" aria-label="Units of {{ .Name }} that arrived"></label>
+        <label class="pu-recv">{{ if .CaseOf }}Cases arrived now{{ else }}Arrived now{{ end }} <input type="number" inputmode="numeric" min="0" max="{{ .Outstanding }}" name="recv-{{ .LineID }}" value="{{ .Entered }}" aria-label="{{ if .CaseOf }}Cases{{ else }}Units{{ end }} of {{ .Name }} that arrived"></label>
         {{ end }}
       </div>
     {{ end }}

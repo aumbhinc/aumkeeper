@@ -18,6 +18,10 @@ import (
 type ReceiptInput struct {
 	// PackID is the pack size it was counted in; 0 for single units.
 	PackID int
+	// PackUnits is the size of a pack that is not one of the product's: the
+	// case a supplier delivers in, which the shop need not sell (#1743). 2 to
+	// MaxPackUnits, never together with PackID; 0 when not used.
+	PackUnits int
 	// Packs is how many of that pack (or units) arrived.
 	Packs int
 	// PackCostCents is the cost of one pack (or unit); nil when not entered.
@@ -55,7 +59,7 @@ type Receipt struct {
 // Receipt errors. The handler turns them into form messages.
 var (
 	ErrReceiptQuantity = errors.New("receipt quantity must be a whole number above zero")
-	ErrReceiptPack     = errors.New("receipt pack size is not one of this product's")
+	ErrReceiptPack     = errors.New("receipt pack size is not one of this product's or is out of range")
 	ErrReceiptCost     = errors.New("receipt cost is out of range")
 	ErrReceiptText     = errors.New("receipt reference or note is too long")
 	ErrReceiptKey      = errors.New("receipt form key is missing or malformed")
@@ -67,6 +71,9 @@ var (
 
 // MaxReceiptUnits caps one delivery, in single units.
 const MaxReceiptUnits = 10_000_000
+
+// MaxPackUnits caps a pack's size, as for the packs a product is sold in.
+const MaxPackUnits = 100_000
 
 const maxStock = 2147483647
 
@@ -125,6 +132,8 @@ func ReceiveStockTx(ctx context.Context, tx pgx.Tx, ws, productID int, in Receip
 		return Receipt{}, ErrReceiptKey
 	case in.Packs <= 0 || in.Packs > MaxReceiptUnits:
 		return Receipt{}, ErrReceiptQuantity
+	case in.PackUnits != 0 && (in.PackID != 0 || in.PackUnits < 2 || in.PackUnits > MaxPackUnits):
+		return Receipt{}, ErrReceiptPack
 	case in.PackCostCents != nil && (*in.PackCostCents < 0 || *in.PackCostCents > 99_999_999_999):
 		return Receipt{}, ErrReceiptCost
 	case utf8.RuneCountInString(in.VendorRef) > 80 || utf8.RuneCountInString(in.Note) > 500:
@@ -157,6 +166,9 @@ func ReceiveStockTx(ctx context.Context, tx pgx.Tx, ws, productID int, in Receip
 	}
 	cur := currency.For(code)
 	packName, packUnits := "", 1
+	if in.PackUnits != 0 {
+		packName, packUnits = fmt.Sprintf("Case of %d", in.PackUnits), in.PackUnits
+	}
 	if in.PackID != 0 {
 		err := tx.QueryRow(ctx, `SELECT name, units FROM product_packs WHERE workspace_id = $1 AND product_id = $2 AND id = $3`,
 			ws, productID, in.PackID).Scan(&packName, &packUnits)
@@ -231,7 +243,10 @@ var errReceiptRace = errors.New("receipt key used concurrently")
 // reference and cost, then the person's note.
 func receiptMovementNote(cur currency.Currency, in ReceiptInput, packName string, packUnits int) string {
 	var parts []string
-	if packName != "" {
+	switch {
+	case in.PackUnits != 0: // the name says the size
+		parts = append(parts, fmt.Sprintf("%d × %s", in.Packs, packName))
+	case packName != "":
 		parts = append(parts, fmt.Sprintf("%d × %s (%d each)", in.Packs, packName, packUnits))
 	}
 	if in.VendorRef != "" {

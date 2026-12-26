@@ -405,9 +405,13 @@ func (h *PurchasingHandler) order(w http.ResponseWriter, r *http.Request, id int
 		d.SuggestedBill = plainCents(rec.UnbilledCents)
 	}
 	for _, l := range o.Lines {
-		d.Lines = append(d.Lines, render.PurchaseLineRow{LineID: l.ID, Name: l.Name, SKU: l.SKU, Ordered: l.OrderedUnits,
+		row := render.PurchaseLineRow{LineID: l.ID, Name: l.Name, SKU: l.SKU, Ordered: l.OrderedUnits,
 			Received: l.ReceivedUnits, Cancelled: l.CancelledUnits, Outstanding: l.Outstanding(),
-			UnitCost: signedAmount(cur, l.UnitCostCents), Entered: entered[l.ID]})
+			UnitCost: signedAmount(cur, l.UnitCostCents), Entered: entered[l.ID]}
+		if l.ByCase() {
+			row.CaseOf, row.StockUnits = l.PackUnits, l.StockOrdered()
+		}
+		d.Lines = append(d.Lines, row)
 	}
 	for _, b := range bills {
 		row := render.PurchaseBillRow{ID: b.ID, InvoiceRef: b.InvoiceRef, BilledOn: b.BilledOn.Format("Jan 2, 2006"),

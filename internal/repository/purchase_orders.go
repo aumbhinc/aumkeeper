@@ -10,6 +10,7 @@ package repository
 // A delivery form that is submitted twice receives once.
 
 import (
+	"cmp"
 	"context"
 	"errors"
 	"fmt"
@@ -45,7 +46,7 @@ var (
 	ErrSupplierArchived    = errors.New("that supplier is archived")
 	ErrPOKey               = errors.New("order form key is missing or malformed")
 	ErrPOText              = errors.New("order note or reference is too long")
-	ErrPOLines             = errors.New("an order needs 1 to 200 lines, each a different product with whole units above zero and a cost in range")
+	ErrPOLines             = errors.New("an order needs 1 to 200 lines, each a different product with whole units above zero, a case size and a cost in range")
 	ErrPOProduct           = errors.New("a product on the order is not an active product of this business")
 	ErrPOState             = errors.New("the order is not in a state that allows that")
 	ErrPOReceiveLine       = errors.New("a received line is not on this order")
@@ -106,7 +107,12 @@ type SupplierInput struct {
 	AccountNumber string
 }
 
-// POLine is one product on an order, in single units.
+// POLine is one product on an order. It counts in the unit it was ordered in:
+// OrderedUnits, ReceivedUnits and CancelledUnits are single units when
+// PackUnits is 1, and cases of PackUnits when it is more, and UnitCostCents is
+// the cost of one of those, a whole case on a case line (#1743). So a count
+// times UnitCostCents is exact money as it stands, and a count is stock units
+// only through the Stock methods.
 type POLine struct {
 	ID             int64
 	ProductID      int
@@ -116,10 +122,31 @@ type POLine struct {
 	ReceivedUnits  int
 	CancelledUnits int
 	UnitCostCents  int64
+	// PackUnits is how many stock units one of what the line counts holds: 1
+	// for single units, as is a line that leaves it 0.
+	PackUnits int
 }
 
-// Outstanding is what is still expected: ordered less received and cancelled.
+// Outstanding is what is still expected, in the line's own unit: ordered less
+// received and cancelled.
 func (l POLine) Outstanding() int { return l.OrderedUnits - l.ReceivedUnits - l.CancelledUnits }
+
+func (l POLine) pack() int { return cmp.Or(l.PackUnits, 1) }
+
+// ByCase reports whether the line counts cases.
+func (l POLine) ByCase() bool { return l.PackUnits > 1 }
+
+// StockOrdered is OrderedUnits in stock units.
+func (l POLine) StockOrdered() int { return l.OrderedUnits * l.pack() }
+
+// StockReceived is ReceivedUnits in stock units.
+func (l POLine) StockReceived() int { return l.ReceivedUnits * l.pack() }
+
+// StockOutstanding is Outstanding in stock units.
+func (l POLine) StockOutstanding() int { return l.Outstanding() * l.pack() }
+
+// poStockOutstandingSQL is StockOutstanding for a purchase_order_lines row l.
+const poStockOutstandingSQL = `((l.ordered_units - l.received_units - l.cancelled_units) * l.pack_units)`
 
 // PurchaseOrder is an order to one supplier.
 type PurchaseOrder struct {
@@ -142,7 +169,7 @@ type PurchaseOrder struct {
 // Label is the order's number as printed: PO-0007.
 func (o PurchaseOrder) Label() string { return fmt.Sprintf("PO-%04d", o.Number) }
 
-// OrderedCents is what the order was for, at the agreed unit costs.
+// OrderedCents is what the order was for, at the agreed costs.
 func (o PurchaseOrder) OrderedCents() int64 {
 	var c int64
 	for _, l := range o.Lines {
@@ -151,11 +178,12 @@ func (o PurchaseOrder) OrderedCents() int64 {
 	return c
 }
 
-// OutstandingUnits is how many units are still expected.
+// OutstandingUnits is how many stock units are still expected: the one unit
+// that lines of cases and lines of single units add up in.
 func (o PurchaseOrder) OutstandingUnits() int {
 	n := 0
 	for _, l := range o.Lines {
-		n += l.Outstanding()
+		n += l.StockOutstanding()
 	}
 	return n
 }
@@ -306,11 +334,27 @@ func scanSupplier(r pgx.CollectableRow) (Supplier, error) {
 
 // ---- Purchase orders ----
 
-// POLineInput is one line of a new order.
+// POLineInput is one line of a new order. With PackUnits above 1, Units counts
+// cases of that many and UnitCostCents is the cost of one case, as on POLine.
+//
+// No form sets PackUnits yet: the release before #1743 reads a case line as
+// single units, so none may exist until that release runs nowhere.
 type POLineInput struct {
 	ProductID     int
 	Units         int
 	UnitCostCents int64
+	// PackUnits is the case size; 0 and 1 are single units.
+	PackUnits int
+}
+
+// pack is the line's case size, 1 for single units.
+func (l POLineInput) pack() int { return cmp.Or(l.PackUnits, 1) }
+
+// validCount reports whether the line's count and case size are in range,
+// also as the stock units they come to.
+func (l POLineInput) validCount() bool {
+	return l.Units > 0 && l.Units <= MaxReceiptUnits && l.pack() >= 1 && l.pack() <= MaxPackUnits &&
+		int64(l.Units)*int64(l.pack()) <= MaxReceiptUnits
 }
 
 // PurchaseOrderInput is a new order. Key makes creating it twice make one.
@@ -337,7 +381,7 @@ func CreatePurchaseOrder(ctx context.Context, pool *pgxpool.Pool, ws int, in Pur
 	}
 	seen := map[int]bool{}
 	for _, l := range in.Lines {
-		if l.ProductID <= 0 || l.Units <= 0 || l.Units > MaxReceiptUnits || l.UnitCostCents < 0 || l.UnitCostCents > maxCents || seen[l.ProductID] {
+		if l.ProductID <= 0 || !l.validCount() || l.UnitCostCents < 0 || l.UnitCostCents > maxCents || seen[l.ProductID] {
 			return PurchaseOrder{}, ErrPOLines
 		}
 		seen[l.ProductID] = true
@@ -397,8 +441,8 @@ func CreatePurchaseOrder(ctx context.Context, pool *pgxpool.Pool, ws int, in Pur
 	}
 	for _, l := range in.Lines {
 		if _, err := tx.Exec(ctx, `
-			INSERT INTO purchase_order_lines (workspace_id, po_id, product_id, ordered_units, unit_cost_cents)
-			VALUES ($1, $2, $3, $4, $5)`, ws, id, l.ProductID, l.Units, l.UnitCostCents); err != nil {
+			INSERT INTO purchase_order_lines (workspace_id, po_id, product_id, ordered_units, unit_cost_cents, pack_units)
+			VALUES ($1, $2, $3, $4, $5, $6)`, ws, id, l.ProductID, l.Units, l.UnitCostCents, l.pack()); err != nil {
 			return PurchaseOrder{}, fmt.Errorf("add order line: %w", err)
 		}
 	}
@@ -430,7 +474,7 @@ func GetPurchaseOrder(ctx context.Context, q poReader, ws int, id int64) (Purcha
 		return PurchaseOrder{}, fmt.Errorf("read order: %w", err)
 	}
 	rows, err := q.Query(ctx, `
-		SELECT l.id, l.product_id, p.sku, p.name, l.ordered_units, l.received_units, l.cancelled_units, l.unit_cost_cents
+		SELECT l.id, l.product_id, p.sku, p.name, l.ordered_units, l.received_units, l.cancelled_units, l.unit_cost_cents, l.pack_units
 		FROM purchase_order_lines l
 		JOIN products p ON p.workspace_id = l.workspace_id AND p.id = l.product_id
 		WHERE l.workspace_id = $1 AND l.po_id = $2 ORDER BY l.id`, ws, id)
@@ -439,7 +483,7 @@ func GetPurchaseOrder(ctx context.Context, q poReader, ws int, id int64) (Purcha
 	}
 	o.Lines, err = pgx.CollectRows(rows, func(r pgx.CollectableRow) (POLine, error) {
 		var l POLine
-		err := r.Scan(&l.ID, &l.ProductID, &l.SKU, &l.Name, &l.OrderedUnits, &l.ReceivedUnits, &l.CancelledUnits, &l.UnitCostCents)
+		err := r.Scan(&l.ID, &l.ProductID, &l.SKU, &l.Name, &l.OrderedUnits, &l.ReceivedUnits, &l.CancelledUnits, &l.UnitCostCents, &l.PackUnits)
 		return l, err
 	})
 	if err != nil {
@@ -605,9 +649,10 @@ func CancelPurchaseOrder(ctx context.Context, pool *pgxpool.Pool, ws int, id int
 
 // ---- Receiving ----
 
-// POReceiveLine is one line of a delivery: how many units of an order line
-// arrived, and optionally the unit cost actually charged when it differs
-// from the order's.
+// POReceiveLine is one line of a delivery: how many of an order line arrived,
+// and optionally the cost of one actually charged when it differs from the
+// order's. Both are in the line's own unit: whole cases, and the cost of a
+// case, on a line ordered by the case.
 type POReceiveLine struct {
 	LineID        int64
 	Units         int
@@ -681,11 +726,11 @@ func ReceivePurchaseOrder(ctx context.Context, pool *pgxpool.Pool, ws int, poID 
 		return POReceiveResult{}, fmt.Errorf("read order number: %w", err)
 	}
 	type lineState struct {
-		product, ordered, received, cancelled int
-		cost                                  int64
+		product, ordered, received, cancelled, pack int
+		cost                                        int64
 	}
 	rows, err := tx.Query(ctx, `
-		SELECT id, product_id, ordered_units, received_units, cancelled_units, unit_cost_cents
+		SELECT id, product_id, ordered_units, received_units, cancelled_units, unit_cost_cents, pack_units
 		FROM purchase_order_lines WHERE workspace_id = $1 AND po_id = $2 ORDER BY id FOR NO KEY UPDATE`, ws, poID)
 	if err != nil {
 		return POReceiveResult{}, fmt.Errorf("lock order lines: %w", err)
@@ -695,7 +740,7 @@ func ReceivePurchaseOrder(ctx context.Context, pool *pgxpool.Pool, ws int, poID 
 	for rows.Next() {
 		var id int64
 		var s lineState
-		if err := rows.Scan(&id, &s.product, &s.ordered, &s.received, &s.cancelled, &s.cost); err != nil {
+		if err := rows.Scan(&id, &s.product, &s.ordered, &s.received, &s.cancelled, &s.cost, &s.pack); err != nil {
 			rows.Close()
 			return POReceiveResult{}, fmt.Errorf("read order line: %w", err)
 		}
@@ -777,9 +822,11 @@ func ReceivePurchaseOrder(ctx context.Context, pool *pgxpool.Pool, ws int, poID 
 		if l.UnitCostCents != nil {
 			cost = *l.UnitCostCents
 		}
-		rc, err := ReceiveStockTx(ctx, tx, ws, s.product, ReceiptInput{
-			Packs: l.Units, PackCostCents: &cost, VendorRef: ref, Note: in.Note, Key: key,
-		}, by)
+		delivery := ReceiptInput{Packs: l.Units, PackCostCents: &cost, VendorRef: ref, Note: in.Note, Key: key}
+		if s.pack > 1 {
+			delivery.PackUnits = s.pack
+		}
+		rc, err := ReceiveStockTx(ctx, tx, ws, s.product, delivery, by)
 		if errors.Is(err, errReceiptRace) {
 			return POReceiveResult{}, ErrReceiptKeyUsed
 		}
@@ -1110,8 +1157,9 @@ func billByKey(ctx context.Context, q querier, ws int, key string) (POBill, erro
 	return b, nil
 }
 
-// POReconciliation compares one order's units and dollars. ReceivedCents is
-// what the receipts actually cost, not what the order said.
+// POReconciliation compares one order's units and dollars. The units are
+// stock units, which lines of cases and of single units add up in.
+// ReceivedCents is what the receipts actually cost, not what the order said.
 type POReconciliation struct {
 	OrderedUnits     int
 	ReceivedUnits    int
@@ -1139,7 +1187,7 @@ func ReconcilePurchaseOrder(ctx context.Context, q poReader, ws int, poID int64)
 		return r, fmt.Errorf("read order: %w", err)
 	}
 	err := q.QueryRow(ctx, `
-		SELECT COALESCE(SUM(ordered_units), 0)::int, COALESCE(SUM(received_units), 0)::int, COALESCE(SUM(cancelled_units), 0)::int,
+		SELECT COALESCE(SUM(ordered_units * pack_units), 0)::int, COALESCE(SUM(received_units * pack_units), 0)::int, COALESCE(SUM(cancelled_units * pack_units), 0)::int,
 		       COALESCE(SUM(ordered_units::bigint * unit_cost_cents), 0)::bigint
 		FROM purchase_order_lines WHERE workspace_id = $1 AND po_id = $2`, ws, poID).Scan(
 		&r.OrderedUnits, &r.ReceivedUnits, &r.CancelledUnits, &r.OrderedCents)
@@ -1167,7 +1215,7 @@ func ReconcilePurchaseOrder(ctx context.Context, q poReader, ws int, poID int64)
 
 // SupplierBalance is what one supplier's orders add up to.
 type SupplierBalance struct {
-	// OnOrderCents is the cost of units still expected on approved or sent
+	// OnOrderCents is the cost of what is still expected on approved or sent
 	// orders. It is not owed.
 	OnOrderCents int64
 	// ReceivedCents is what delivered goods cost; BilledCents is what the
@@ -1259,7 +1307,7 @@ type ReorderSuggestion struct {
 	Name      string
 	Stock     int
 	Level     int
-	// OnOrder is units still expected on approved, sent or partly received orders.
+	// OnOrder is stock units still expected on approved, sent or partly received orders.
 	OnOrder int
 	// Units is the suggested order: enough to reach twice the reorder level
 	// (the standard default until a target is set), and at least one.
@@ -1277,7 +1325,7 @@ func ReorderSuggestions(ctx context.Context, q poReader, ws int) ([]ReorderSugge
 		SELECT p.id, p.sku, p.name, p.stock_quantity, p.reorder_level, COALESCE(o.units, 0)::int, round(p.cost * 100)::bigint
 		FROM products p
 		LEFT JOIN LATERAL (
-			SELECT SUM(l.ordered_units - l.received_units - l.cancelled_units) AS units
+			SELECT SUM(`+poStockOutstandingSQL+`) AS units
 			FROM purchase_order_lines l
 			JOIN purchase_orders po ON po.workspace_id = l.workspace_id AND po.id = l.po_id
 			WHERE l.workspace_id = p.workspace_id AND l.product_id = p.id
