@@ -4,6 +4,7 @@ import (
 	"encoding/xml"
 	"errors"
 	"io"
+	"math"
 	"regexp"
 	"sort"
 	"strconv"
@@ -18,8 +19,9 @@ import (
 
 // numberFormat is how a style shows a number. The zero value shows it as is.
 type numberFormat struct {
-	zeros string // "00000" or "000-000": digits fill it from the right
-	date  bool
+	zeros   string // "00000" or "000-000": digits fill it from the right
+	date    bool
+	percent bool // 0.5 is shown as 50%
 }
 
 var (
@@ -30,13 +32,14 @@ var (
 
 func formatOf(id int, code string) numberFormat {
 	if code == "" {
-		return numberFormat{date: id >= 14 && id <= 22 || id >= 27 && id <= 36 || id >= 45 && id <= 47 || id >= 50 && id <= 58}
+		return numberFormat{date: id >= 14 && id <= 22 || id >= 27 && id <= 36 || id >= 45 && id <= 47 || id >= 50 && id <= 58, percent: id == 9 || id == 10}
 	}
 	code, _, _ = strings.Cut(code, ";")
 	if z := strings.ReplaceAll(code, `\`, ""); zeroFormat.MatchString(z) {
 		return numberFormat{zeros: z}
 	}
-	return numberFormat{date: dateLetter.MatchString(notDigits.ReplaceAllString(code, ""))}
+	plain := notDigits.ReplaceAllString(code, "")
+	return numberFormat{date: dateLetter.MatchString(plain), percent: strings.Contains(plain, "%")}
 }
 
 // show is a stored number v as Excel shows it.
@@ -56,7 +59,9 @@ func (f numberFormat) show(v string, mac1904 bool) string {
 			return v
 		}
 		if days < 1 {
-			return time.Time{}.Add(time.Duration(days * float64(24*time.Hour))).Format("15:04")
+			// To the second: 00:30 is stored as 0.0208333333333333, a hair
+			// under half an hour.
+			return time.Time{}.Add(time.Duration(math.Round(days*86400)) * time.Second).Format("15:04")
 		}
 		from := time.Date(1899, 12, 30, 0, 0, 0, 0, time.UTC)
 		if mac1904 {

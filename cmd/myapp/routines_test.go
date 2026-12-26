@@ -184,6 +184,23 @@ func (s *station) upload(acct domain.Account, path, field string, file []byte, f
 	return s.serve(acct, req)
 }
 
+// importRoutines uploads a spreadsheet and, when the preview shows a
+// button to add it, presses it. It returns the last answer.
+func (s *station) importRoutines(acct domain.Account, file []byte) *httptest.ResponseRecorder {
+	rec := s.upload(acct, "/routines/import", "file", file, nil)
+	page := rec.Body.String()
+	if rec.Code != http.StatusOK || !strings.Contains(page, `name="save"`) {
+		return rec
+	}
+	form := url.Values{"save": {"1"}}
+	for _, name := range []string{"data", "sheet"} {
+		if m := regexp.MustCompile(`name="` + name + `" value="([^"]*)"`).FindStringSubmatch(page); m != nil {
+			form.Set(name, html.UnescapeString(m[1]))
+		}
+	}
+	return s.post(acct, "/routines/import", form)
+}
+
 // reviewed is the approval form as the owner's page shows it now.
 func (s *station) reviewed() url.Values {
 	page, form := s.get(s.owner, "/routines"), url.Values{}
@@ -571,10 +588,12 @@ func TestEditPauseAndImport(t *testing.T) {
 		t.Fatalf("a bad row should stop the import and be named: %d", rec.Code)
 	}
 	csv = strings.Replace(csv, "Bad row,store,whenever,Do it,,high\n", "", 1)
-	for range 2 {
-		if rec := s.upload(s.admin, "/routines/import", "file", []byte(csv), nil); rec.Code != http.StatusSeeOther {
-			t.Fatalf("import: %d %s", rec.Code, rec.Body)
-		}
+	if rec := s.importRoutines(s.admin, []byte(csv)); rec.Code != http.StatusSeeOther {
+		t.Fatalf("import: %d %s", rec.Code, rec.Body)
+	}
+	// The same file again has nothing to add.
+	if rec := s.importRoutines(s.admin, []byte(csv)); rec.Code != http.StatusOK || !strings.Contains(rec.Body.String(), "There is nothing new to add") {
+		t.Fatalf("import again: %d %s", rec.Code, rec.Body)
 	}
 	if n := s.count(`SELECT count(*) FROM routines WHERE status = 'draft' AND cadence IN ('every 1 days at 08:00', 'on equipment_failure')`); n != 2 {
 		t.Errorf("%d imported drafts, want 2", n)
@@ -679,14 +698,15 @@ func TestRoutineReviewFindings(t *testing.T) {
 	if rec := s.post(s.cashier, fmt.Sprintf("/rounds/%d/done", s.round("store-round")), url.Values{"note": {strings.Repeat("a\r\n", 450) + "\x00"}}); rec.Header().Get("Location") != "/myday?msg=round_done" {
 		t.Errorf("a note with many lines: %d", rec.Code)
 	}
-	if rec := s.upload(s.owner, "/routines/import", "file", []byte("title,how_often,steps\ncaf\xe9,daily,x\n"), nil); !strings.Contains(rec.Body.String(), "CSV UTF-8") {
+	// Older Excel saves CSV in the Windows character set (#1427).
+	if rec := s.upload(s.owner, "/routines/import", "file", []byte("title,how_often,steps\ncaf\xe9,daily,x\n"), nil); !strings.Contains(rec.Body.String(), "café") {
 		t.Errorf("not UTF-8: %d", rec.Code)
 	}
 
 	// Only what the owner was shown is turned on.
 	s.post(s.admin, "/routines/stage", url.Values{"package": {"restaurant"}}) // chicken-cook again
 	shown := s.reviewed()
-	s.upload(s.admin, "/routines/import", "file", []byte("title,how_often,steps\nAdded later,daily,x\n"), nil)
+	s.importRoutines(s.admin, []byte("title,how_often,steps\nAdded later,daily,x\n"))
 	s.post(s.owner, "/routines/approve", shown)
 	if n := s.count(`SELECT count(*) FROM routines WHERE title = 'Added later' AND status = 'draft'`); n != 1 {
 		t.Error("a routine the owner never saw was turned on")

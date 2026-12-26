@@ -1,0 +1,67 @@
+{{ define "routine_import" }}
+<!DOCTYPE html>
+<html lang="en" class="dark-ready">
+<head>
+{{ template "auth_head" . }}
+{{ template "round_styles" }}
+<style>
+.ri-item{border-top:1px solid var(--line);padding:10px 0}
+.ri-item summary{cursor:pointer;min-height:44px}
+.ri-item summary b{overflow-wrap:anywhere}
+.ri-sheets{border:0;padding:0;margin:0}
+.ri-sheets label{min-height:44px}
+.ri-acts{display:flex;gap:10px;flex-wrap:wrap;align-items:center;margin-top:12px}
+.ri-acts form{margin:0}
+.ri-note{background:var(--soon-soft);color:var(--soon);padding:10px 12px;border-radius:10px;font-size:14px}
+</style>
+</head>
+<body>
+{{ template "app_nav" (dict "Active" "staffs" "Account" $.Account) }}
+{{ template "auth_nav" . }}
+{{ template "staff_tabs" "routines" }}
+<main class="page wide">
+  {{ with .RoutineImport }}
+  <section class="card rd-sec">
+    <p><a class="back-link" href="/routines">&larr; Routines</a></p>
+    {{ if .Choose }}
+    <h1>Which sheet has your routines?</h1>
+    <p>This file has more than one sheet. Nothing is read until you choose.</p>
+    <form class="rd-form" method="POST" action="/routines/import">
+      <input type="hidden" name="data" value="{{ .Data }}">
+      <fieldset class="ri-sheets"><legend class="rd-hint">Sheets in the file</legend>
+      {{ range .Choose }}<label class="rd-check"><input type="radio" name="sheet" value="{{ .Name }}" required{{ if .Unread }} disabled{{ end }}> {{ .Name }}
+        <span class="rd-meta">{{ if .Unread }}can't be read: copy it into a file of its own{{ else }}{{ .Rows }} row{{ if ne .Rows 1 }}s{{ end }} under the first{{ end }}{{ if .Hidden }}, hidden in Excel{{ end }}</span></label>{{ end }}
+      </fieldset>
+      <button class="btn btn-primary" type="submit">Read this sheet</button>
+    </form>
+    {{ else }}
+    <h1>Check before you add them</h1>
+    <p>{{ if .Sheet }}From the sheet <b>{{ .Sheet }}</b>: {{ end }}{{ len .Rows }} routine{{ if ne (len .Rows) 1 }}s{{ end }}.
+      {{ if .Have }}{{ .Have }} {{ if eq .Have 1 }}has the title of a routine{{ else }}have the titles of routines{{ end }} you already keep, and {{ if eq .Have 1 }}that one stays{{ else }}those stay{{ end }} as {{ if eq .Have 1 }}it is{{ else }}they are{{ end }}.{{ end }}
+      Nothing is saved yet. Added ones wait as drafts, and nothing runs until the owner turns it on.</p>
+    {{ with .Hidden }}<p class="ri-note">Not read: {{ range $i, $s := . }}{{ if $i }}, {{ end }}{{ $s }}{{ end }}, hidden in Excel. To read a hidden sheet, unhide it in Excel and upload the file again.</p>{{ end }}
+    {{ with .Others }}<p class="rd-hint">Also in the file, not read: {{ range $i, $s := . }}{{ if $i }}, {{ end }}{{ $s }}{{ end }}.</p>{{ end }}
+    {{ with .HiddenRows }}<p class="ri-note">Rows {{ . }} are hidden or filtered out in Excel. They are included below. Delete them from the sheet if you don't want them.</p>{{ end }}
+    <div class="ri-acts">
+      {{ if .New }}<form method="POST" action="/routines/import">
+        <input type="hidden" name="data" value="{{ .Data }}"><input type="hidden" name="sheet" value="{{ .Sheet }}"><input type="hidden" name="save" value="1">
+        <button class="btn btn-primary" type="submit">Add {{ .New }} as draft{{ if ne .New 1 }}s{{ end }}</button>
+      </form>{{ else }}<p class="rd-hint">There is nothing new to add.</p>{{ end }}
+      <a class="btn" href="/routines">Cancel</a>
+    </div>
+    {{ range .Rows }}
+    <details class="ri-item">
+      <summary><span class="rd-meta">Row {{ .Line }}</span> <b>{{ .Title }}</b>{{ if .Have }} <span class="rd-tag">You have it already</span>{{ end }}
+        <span class="rd-meta">{{ .HowOften }} · {{ .Who }}{{ with .Where }} · {{ . }}{{ end }} · {{ .Priority }} · {{ .Due }} minutes to finish</span></summary>
+      <ol class="rd-steps">{{ range .Steps }}<li>{{ . }}</li>{{ end }}</ol>
+      {{ with .Proof }}<p class="rd-hint">Proof: {{ range $i, $p := . }}{{ if $i }}, {{ end }}{{ $p }}{{ end }}</p>{{ end }}
+      {{ if .Approval }}<p class="rd-hint">A manager checks it when it's done.</p>{{ end }}
+    </details>
+    {{ end }}
+    {{ end }}
+  </section>
+  {{ end }}
+</main>
+</body>
+</html>
+{{ end }}

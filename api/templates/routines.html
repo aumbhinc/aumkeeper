@@ -151,9 +151,10 @@
     <details class="rd-more">
       <summary>Import your own from a spreadsheet</summary>
       <form class="rd-form" method="POST" action="/routines/import" enctype="multipart/form-data">
-        <label>CSV file<input type="file" name="file" accept=".csv,text/csv" required></label>
-        <p class="rd-hint">Columns: {{ range $i, $c := .Columns }}{{ if $i }}, {{ end }}{{ $c }}{{ end }}. Only title, how_often and steps are needed. Put | between steps.</p>
-        <button class="btn" type="submit">Prepare from file</button>
+        <label>Excel or CSV file<input type="file" name="file" accept=".xlsx,.csv,text/csv,application/vnd.openxmlformats-officedocument.spreadsheetml.sheet" required></label>
+        <p class="rd-hint">Columns: {{ range $i, $c := .Columns }}{{ if $i }}, {{ end }}{{ $c }}{{ end }}. Only title, how_often and steps are needed. Put | between steps, or each step on its own line in the cell. You see what the file adds before anything is saved.</p>
+        <p class="rd-hint">Start from our blank sheet, with one example for each kind of timing: <a href="/routines/template" download>Excel</a> or <a href="/routines/template?as=csv" download>CSV</a>.</p>
+        <button class="btn" type="submit">Read the file</button>
       </form>
     </details>
   </section>

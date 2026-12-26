@@ -50,14 +50,18 @@ type Row struct {
 	// Those have a dot for decimals, whatever the owner's country. nil when
 	// there are none.
 	Numbers []bool `json:",omitempty"`
+	// Percent marks, by column, the numbers Excel shows as a percentage:
+	// 50% is stored, and read, as 0.5. nil when there are none.
+	Percent []bool `json:",omitempty"`
 	// Hidden is a row the owner hid or filtered out in Excel.
 	Hidden bool `json:",omitempty"`
 }
 
 // Sheet is one worksheet, or a whole CSV file.
 type Sheet struct {
-	Name string // "" for a CSV file
-	Rows []Row  // nil when there was no room left to read it
+	Name   string // "" for a CSV file
+	Rows   []Row  // nil when there was no room left to read it
+	Hidden bool   // the owner hid this worksheet in Excel
 }
 
 // Read returns the worksheets with any text of an .xlsx workbook, in tab
