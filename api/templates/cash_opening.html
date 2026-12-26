@@ -39,19 +39,26 @@
         <div class="opening-actions"><a class="btn" href="/cash-drawer">Back to the cash drawer</a></div>
 
         {{ else }}
+        {{ if eq $v.State "changed" }}
+        <div class="alert alert-notice" role="status">Cash for days before {{ $v.AnchorDay }} was recorded or removed after you confirmed the opening adjustment, so Cash on hand no longer matches the drawer.</div>
+        <p>Your books now hold <strong>{{ $v.Amount }}</strong> {{ if $v.More }}more{{ else }}less{{ end }} cash than the drawer count from {{ $v.AnchorDay }}, the first drawer day.</p>
+        <dl class="opening-amount"><dt>Difference since the last adjustment</dt><dd>{{ $v.Amount }}</dd></dl>
+        {{ else }}
         <p>Your books hold <strong>{{ $v.Amount }}</strong> {{ if $v.More }}more{{ else }}less{{ end }} cash than the drawer count from {{ $v.AnchorDay }}, the first drawer day. This is cash recorded before you used the drawer.</p>
         <dl class="opening-amount"><dt>Cash history before {{ $v.AnchorDay }}</dt><dd>{{ $v.Amount }}</dd></dl>
+        {{ end }}
         <h2>What confirming does</h2>
         <ul class="opening-effect">
             <li>{{ if $v.More }}Removes{{ else }}Adds{{ end }} {{ $v.Amount }} {{ if $v.More }}from{{ else }}to{{ end }} Cash on hand and moves it {{ if $v.More }}to{{ else }}from{{ end }} Opening balance equity.</li>
             <li>Dates the entry the day before {{ $v.AnchorDay }}.</li>
-            <li>Happens once. It cannot be repeated.</li>
+            {{ if eq $v.State "changed" }}<li>Posts a new entry. Earlier adjustments stay as they are.</li>{{ else }}<li>Posts one entry. If cash for days before {{ $v.AnchorDay }} is recorded or removed later, this page shows the difference to confirm.</li>{{ end }}
         </ul>
         {{ if $v.CanConfirm }}
         <div class="opening-actions">
             <form method="post" action="/cash-opening">
                 <input type="hidden" name="reviewed_cents" value="{{ $v.Cents }}">
-                <button class="btn btn-primary" type="submit">Confirm opening adjustment</button>
+                <input type="hidden" name="seen" value="{{ $v.Seen }}">
+                <button class="btn btn-primary" type="submit">{{ if eq $v.State "changed" }}Confirm further adjustment{{ else }}Confirm opening adjustment{{ end }}</button>
             </form>
             <a class="btn" href="/cash-drawer">Not now</a>
         </div>
@@ -59,6 +66,12 @@
         <p class="opening-meta">Only the owner can confirm this adjustment.</p>
         <div class="opening-actions"><a class="btn" href="/cash-drawer">Back to the cash drawer</a></div>
         {{ end }}
+        {{ end }}
+        {{ with $v.History }}
+        <h2>Adjustments posted</h2>
+        <ul class="opening-effect">
+            {{ range . }}<li>{{ .Day }}: {{ if .Removed }}removed {{ .Amount }} from{{ else }}added {{ .Amount }} to{{ end }} Cash on hand</li>{{ end }}
+        </ul>
         {{ end }}
     </section>
 </main>
