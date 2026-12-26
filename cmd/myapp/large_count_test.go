@@ -244,7 +244,8 @@ func TestLargeCatalogCountKeepsEveryTypedNumber(t *testing.T) {
 		&& `+stored+`.length === 600 && !`+stored+`.includes("`+strconv.Itoa(inactive)+`")`)
 
 	// The rows can't be loaded: the count sent counts only the number on
-	// the form, and discarding it keeps the other 600 on the device.
+	// the form, and discarding it keeps the other 600 on the device (601
+	// with the one typed; the inactive one was dropped above).
 	s.down.Store(true)
 	first := fmt.Sprintf("count-%d", onPage[0])
 	run("reload without a connection to the rows", chromedp.Reload())
@@ -253,7 +254,7 @@ func TestLargeCatalogCountKeepsEveryTypedNumber(t *testing.T) {
 	run("count a product on the page", chromedp.SendKeys("#"+first, "5", chromedp.ByQuery))
 	run("review", chromedp.Click(`form[method="post"][action="/products/counts"] button[type=submit]`, chromedp.ByQuery), chromedp.WaitVisible(".sc-nums", chromedp.ByQuery))
 	wait("only that number is sent", `(() => { const d = JSON.parse(localStorage.getItem(`+key+`)), sent = Object.values(d.sent);
-		return sent.length === 1 && Object.keys(sent[0]).join() === "`+strconv.Itoa(onPage[0])+`" && Object.keys(d.n).length === 602 })()`)
+		return sent.length === 1 && Object.keys(sent[0]).join() === "`+strconv.Itoa(onPage[0])+`" && Object.keys(d.n).length === 601 })()`)
 	run("discard the count", chromedp.Click(`button[value=discard]`, chromedp.ByQuery), chromedp.WaitNotPresent(`button[value=discard]`, chromedp.ByQuery))
 
 	s.down.Store(false)
