@@ -102,7 +102,7 @@ func newBooks(t *testing.T, schema string) *books {
 	b.must(err)
 	_, err = repository.ReceivePurchaseOrder(ctx, pool, b.ws, po.ID, repository.POReceiveInput{Key: "books-receive-key-0001", Lines: []repository.POReceiveLine{{LineID: po.Lines[0].ID, Units: 6}}}, b.acct.User)
 	b.must(err)
-	_, err = repository.RecordSupplierBill(ctx, pool, b.ws, po.ID, repository.POBillInput{Cents: 1800, InvoiceRef: "HL-77", Key: "books-bill-key-000001", On: time.Now()}, b.acct.User)
+	_, err = repository.RecordSupplierBill(ctx, pool, b.ws, po.ID, repository.POBillInput{Cents: 1800, InvoiceRef: "HL-77", Key: "books-bill-key-000001", On: time.Now().In(config.Location())}, b.acct.User)
 	b.must(err)
 	b.purchase, b.supplier = int(po.ID), int(sup.ID)
 

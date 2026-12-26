@@ -695,6 +695,10 @@ func buildRoutesWithMailer(renderer *render.Renderer, pool *pgxpool.Pool, mailer
 		shopMux.Handle("GET /shop/{slug}/branding/{kind}", httpsec.RateLimit(shopPhotos, time.Minute, handlers.NewPublicStorefrontBrandHandler(pool)))
 		shopMux.Handle("POST /shop/{slug}/cart", write(handlers.NewCartHandler(pool, ordersEnabled)))
 		shopMux.Handle("GET /shop/{slug}/cart", browse(handlers.NewCartHandler(pool, ordersEnabled)))
+		// Aum in the store (#1746): finds products and changes the cart in
+		// the visitor's words. No AI model; its own allowance.
+		shopAum := handlers.NewRateLimiter(30, time.Minute).WithStore(rateStore, "shop-aum")
+		shopMux.Handle("POST /shop/{slug}/aum", httpsec.RateLimit(shopAum, time.Minute, handlers.NewShopAumHandler(pool, ordersEnabled)))
 		shopMux.Handle("GET /shop/{slug}/cart/checkout", write(handlers.NewGuestCheckoutHandlerWithOrders(pool, ordersEnabled, checkoutKey)))
 		// Without the flag the checkout stays read-only: POST is not registered,
 		// so the mux answers 405 as it did before orders existed.
@@ -731,10 +735,13 @@ func buildRoutesWithMailer(renderer *render.Renderer, pool *pgxpool.Pool, mailer
 	if pool != nil {
 		pageEnts = services.NewEntitlementService(repository.NewEntitlementRepository(repository.New(pool)))
 	}
-	protect := func(h http.Handler) http.Handler {
-		return handlers.RequireWorkspace(onboardingService,
-			handlers.WithEntitlement(pageEnts, render.AumDrafting, handlers.RequireWritable(h)))
+	protectWith := func(offered func() bool) func(http.Handler) http.Handler {
+		return func(h http.Handler) http.Handler {
+			return handlers.RequireWorkspace(onboardingService,
+				handlers.WithEntitlement(pageEnts, offered, handlers.RequireWritable(h)))
+		}
 	}
+	protect := protectWith(render.AumDrafting)
 	// pages is protect without the read-only check, for pages that stay
 	// open when saving is blocked (data, billing, admin).
 	pages := func(h http.Handler) http.Handler {
@@ -934,6 +941,8 @@ func buildRoutesWithMailer(renderer *render.Renderer, pool *pgxpool.Pool, mailer
 		mux.Handle("POST /schedule/shifts/{id}/delete", scheduleHandler)
 		mux.Handle("POST /schedule/publish", scheduleHandler)
 		mux.Handle("POST /schedule/copy", scheduleHandler)
+		mux.Handle("POST /schedule/repeat", scheduleHandler)
+		mux.Handle("POST /schedule/repeat/{batch}/undo", scheduleHandler)
 	}
 	// Routines: work that comes back by time, shift or event (#1405).
 	var routineService *services.RoutineService
@@ -1043,6 +1052,20 @@ func buildRoutesWithMailer(renderer *render.Renderer, pool *pgxpool.Pool, mailer
 		mux.Handle("POST "+page+"/import/commit", listImport)
 		mux.Handle("POST "+page+"/import/undo", listImport)
 	}
+	// Drafts and past orders from Shopify, kept apart from orders until the
+	// owner confirms one (#1756).
+	var importedService *services.ImportedOrderService
+	if pool != nil {
+		importedService = &services.ImportedOrderService{Repo: repository.NewImportedOrders(repository.New(pool)),
+			Customers: customerService, Products: productService, Location: config.Location(), Now: time.Now}
+	}
+	importedOrders := protect(handlers.NewImportedOrdersHandler(renderer, importedService))
+	mux.Handle("GET "+handlers.ImportedOrdersPath, importedOrders)
+	mux.Handle(handlers.ImportedOrdersPath+"/import", importedOrders)
+	mux.Handle("POST "+handlers.ImportedOrdersPath+"/import/commit", importedOrders)
+	mux.Handle(handlers.ImportedOrdersPath+"/{id}", importedOrders)
+	mux.Handle("POST "+handlers.ImportedOrdersPath+"/{id}/confirm", importedOrders)
+	mux.Handle("POST "+handlers.ImportedOrdersPath+"/{id}/discard", importedOrders)
 	products := handlers.NewProductsHandler(renderer, productService)
 	if pool != nil {
 		products.Online = pool
@@ -1062,9 +1085,14 @@ func buildRoutesWithMailer(renderer *render.Renderer, pool *pgxpool.Pool, mailer
 	if pool != nil {
 		// Suppliers, purchase orders, deliveries, supplier bills and payments
 		// for owners and admins (#538).
-		handlers.NewPurchasingHandler(renderer, pool, config.Location()).Register(mux, protect)
+		purchasing := handlers.NewPurchasingHandler(renderer, pool, config.Location())
+		purchasing.Assistant = assistantOn // offers "Scan an invoice" only where Aum can read one
+		// Invoice photo needs the plan check even when field drafting is off (#1751).
+		purchasing.Register(mux, protectWith(func() bool { return assistantOn || render.AumDrafting() }))
 		// What is owed to suppliers, statements, payments and credits (#1732).
 		handlers.NewPayablesHandler(renderer, pool, config.Location()).Register(mux, protect)
+		// A delivery with its bill and payment in one step (#1733).
+		handlers.NewPurchaseBuyHandler(renderer, pool, config.Location()).Register(mux, protect)
 		handlers.NewBulkEditHandler(renderer, repository.NewBulkEditRepository(repository.New(pool)), config.Location()).Register(mux, protect)
 	}
 	if pool != nil {

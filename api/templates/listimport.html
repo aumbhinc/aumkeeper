@@ -35,6 +35,8 @@
   {{ with $v.Notice }}<p class="card" role="status" style="margin-bottom:16px">{{ . }}</p>{{ end }}
   {{ if $v.Removed }}<p class="field-hint" role="status">We removed a number that looked like a Social Security or card number. It was not saved. Please keep those out of this list.</p>{{ end }}
 
+  {{ if and (eq $v.Kind "orders") (not $v.Checking) }}<p style="margin-bottom:16px"><a href="/draft-orders">Draft orders from Shopify</a> · <a href="/draft-orders?kind=historical">Past orders from Shopify</a></p>{{ end }}
+
   {{ if $v.Checking }}
   <section class="card" aria-label="Your list">
     {{ if not $v.Done }}<p>{{ $v.Add }} to add · {{ $v.Skip }} skipped · {{ $v.Fix }} to fix</p>{{ end }}

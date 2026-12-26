@@ -182,6 +182,9 @@ func (s *ListImportService) Plan(ctx context.Context, workspaceID int, kind stri
 	if d := today.Sub(day); d < -24*time.Hour || d > 24*time.Hour {
 		day = today
 	}
+	if kind == ListOrders && looksLikeShopifyOrders(src) {
+		return ListPlan{}, listError("This is an order file from Shopify. Import it under Draft orders or Past orders, which keep its dates and prices and leave your stock alone.")
+	}
 	recs, plan, err := parseList(ctx, kind, src)
 	if err != nil {
 		return ListPlan{}, err

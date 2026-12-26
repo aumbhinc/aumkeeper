@@ -285,12 +285,14 @@ func sniffDelimiter(text string) rune {
 	return best
 }
 
-var errTooManyRows = unreadable("it has more than 10,000 products. Split it into smaller files")
+// ErrTooManyRows refuses a file of more than MaxRows rows. Its words are for a
+// product list; another caller may have its own.
+var ErrTooManyRows = unreadable("it has more than 10,000 products. Split it into smaller files")
 
 // add appends a row, refusing a file past the limits.
 func add(rows []Row, r Row, size *int) ([]Row, error) {
 	if len(rows) >= MaxRows {
-		return nil, errTooManyRows
+		return nil, ErrTooManyRows
 	}
 	for _, c := range r.Cells {
 		*size += len(c)

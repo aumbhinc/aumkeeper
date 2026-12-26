@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"log"
 	"net/http"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -39,6 +40,9 @@ type PurchasingHandler struct {
 	Renderer *render.Renderer
 	Pool     *pgxpool.Pool
 	Location *time.Location
+	// Assistant is true when Aum is running, so the overview may offer
+	// "Scan an invoice" (the Invoice photo button lives on the dashboard).
+	Assistant bool
 }
 
 // PurchasingPath is the purchasing overview.
@@ -166,6 +170,11 @@ func (h *PurchasingHandler) overview(w http.ResponseWriter, r *http.Request, sta
 	loc := config.BusinessLocation(ctx, h.Location)
 	v := render.PurchasingView{Error: errMsg, Notice: cmp.Or(listNotice(r, services.ListSuppliers), purchasingNotices[r.URL.Query().Get("done")]), Token: newFormToken(),
 		LineSlots: []int{1, 2, 3, 4, 5}}
+	if acct, ok := AccountFrom(ctx); ok {
+		// The rule the dashboard uses to show Aum's bar (#570), with the plan
+		// and role checks the invoice photo route makes.
+		v.ScanInvoice = h.Assistant && !acct.IsStore() && acct.AllowsAum() && acct.CanManageTeam()
+	}
 	if r.Method == http.MethodPost && r.URL.Path == PurchasingPath+"/suppliers" {
 		in, _ := supplierInput(r)
 		v.NewSupplier = &render.SupplierForm{Name: in.Name, Kind: in.Kind, Contact: in.ContactName, Email: in.Email,
@@ -269,15 +278,25 @@ func (h *PurchasingHandler) archiveSupplier(w http.ResponseWriter, r *http.Reque
 }
 
 // createOrder saves a draft: from ticked reorder rows (action=reorder) or
-// from typed lines (product, units and unit cost, in matching order).
+// from typed lines (product, units, units in a case and cost, in matching
+// order).
 func (h *PurchasingHandler) createOrder(w http.ResponseWriter, r *http.Request, acct domain.Account) {
 	ctx, ws := r.Context(), workspaceID(r)
+	key := poFormKey(r)
+	// A form that already made its order goes to it, whatever it says now.
+	if id, err := repository.PurchaseOrderByKey(ctx, h.Pool, ws, key); err == nil {
+		http.Redirect(w, r, fmt.Sprintf("%s/orders/%d?done=created", PurchasingPath, id), http.StatusSeeOther)
+		return
+	} else if !errors.Is(err, repository.ErrNotFound) {
+		log.Println("❌ Purchasing find order:", err)
+		h.overview(w, r, http.StatusInternalServerError, "The order could not be checked. Look under Purchase orders before you enter it again.")
+		return
+	}
 	supplierID, _ := strconv.ParseInt(r.PostFormValue("supplier"), 10, 64)
 	if supplierID <= 0 {
 		h.overview(w, r, http.StatusBadRequest, "Choose the supplier for this order.")
 		return
 	}
-	key := poFormKey(r)
 	var o repository.PurchaseOrder
 	var err error
 	if r.PostFormValue("action") == "reorder" {
@@ -294,6 +313,7 @@ func (h *PurchasingHandler) createOrder(w http.ResponseWriter, r *http.Request, 
 		o, err = repository.CreateDraftFromReorder(ctx, h.Pool, ws, supplierID, ids, key, acct.User)
 	} else {
 		products, units, costs := r.PostForm["product"], r.PostForm["units"], r.PostForm["cost"]
+		sizes := r.PostForm["caseUnits"]
 		var lines []repository.POLineInput
 		for i, ps := range products {
 			if strings.TrimSpace(ps) == "" {
@@ -314,7 +334,23 @@ func (h *PurchasingHandler) createOrder(w http.ResponseWriter, r *http.Request, 
 				h.overview(w, r, http.StatusBadRequest, "For each product, enter whole units above zero and a unit cost such as 3.00.")
 				return
 			}
-			lines = append(lines, repository.POLineInput{ProductID: pid, Units: n, UnitCostCents: cents})
+			size, okSize := 1, true
+			if i < len(sizes) {
+				size, okSize = parseCase(sizes[i])
+			}
+			if !okSize {
+				h.overview(w, r, http.StatusBadRequest, fmt.Sprintf(caseSizeMessage, "each product"))
+				return
+			}
+			if size > 1 && tooManyUnits(n, size) {
+				h.overview(w, r, http.StatusBadRequest, fmt.Sprintf(caseTotalMessage, "a product"))
+				return
+			}
+			if slices.ContainsFunc(lines, func(l repository.POLineInput) bool { return l.ProductID == pid && l.PackUnits != size }) {
+				h.overview(w, r, http.StatusBadRequest, fmt.Sprintf(caseTwiceMessage, "A product", "order", "order", ""))
+				return
+			}
+			lines = append(lines, repository.POLineInput{ProductID: pid, Units: n, UnitCostCents: cents, PackUnits: size})
 		}
 		if len(lines) == 0 {
 			h.overview(w, r, http.StatusBadRequest, "Add at least one product to the order.")
@@ -397,9 +433,13 @@ func (h *PurchasingHandler) order(w http.ResponseWriter, r *http.Request, id int
 		d.SuggestedBill = plainCents(rec.UnbilledCents)
 	}
 	for _, l := range o.Lines {
-		d.Lines = append(d.Lines, render.PurchaseLineRow{LineID: l.ID, Name: l.Name, SKU: l.SKU, Ordered: l.OrderedUnits,
+		row := render.PurchaseLineRow{LineID: l.ID, Name: l.Name, SKU: l.SKU, Ordered: l.OrderedUnits,
 			Received: l.ReceivedUnits, Cancelled: l.CancelledUnits, Outstanding: l.Outstanding(),
-			UnitCost: signedAmount(cur, l.UnitCostCents), Entered: entered[l.ID]})
+			UnitCost: signedAmount(cur, l.UnitCostCents), Entered: entered[l.ID]}
+		if l.ByCase() {
+			row.CaseOf, row.StockUnits = l.PackUnits, l.StockOrdered()
+		}
+		d.Lines = append(d.Lines, row)
 	}
 	for _, b := range bills {
 		row := render.PurchaseBillRow{ID: b.ID, InvoiceRef: b.InvoiceRef, BilledOn: b.BilledOn.Format("Jan 2, 2006"),
@@ -495,13 +535,13 @@ func (h *PurchasingHandler) receive(w http.ResponseWriter, r *http.Request, acct
 		}
 		n, err := strconv.Atoi(typed)
 		if err != nil || n < 0 {
-			h.order(w, r, id, http.StatusBadRequest, "Enter the units that arrived as whole numbers. Leave a line blank if none came.", entered)
+			h.order(w, r, id, http.StatusBadRequest, "Enter the "+h.lineWord(r, id, lineID)+" that arrived as whole numbers. Leave a line blank if none came.", entered)
 			return
 		}
 		lines = append(lines, repository.POReceiveLine{LineID: lineID, Units: n})
 	}
 	if len(lines) == 0 {
-		h.order(w, r, id, http.StatusBadRequest, "Enter how many units arrived for at least one line.", entered)
+		h.order(w, r, id, http.StatusBadRequest, "Enter how many "+h.lineWord(r, id, 0)+" arrived for at least one line.", entered)
 		return
 	}
 	res, err := repository.ReceivePurchaseOrder(r.Context(), h.Pool, workspaceID(r), id, repository.POReceiveInput{
