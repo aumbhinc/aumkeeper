@@ -1,6 +1,7 @@
 package handlers
 
 import (
+	"encoding/base64"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -307,7 +308,8 @@ func (h *ImportedOrdersHandler) check(w http.ResponseWriter, r *http.Request, co
 // them along, so they stay in sight until the import is done.
 func unreadOrders(s string) []render.ImportedCheckRow {
 	var out []render.ImportedCheckRow
-	if s != "" && (len(s) > 1<<20 || json.Unmarshal([]byte(s), &out) != nil || len(out) > shopifyorders.MaxOrders) {
+	b, err := base64.StdEncoding.DecodeString(s)
+	if s == "" || err != nil || json.Unmarshal(b, &out) != nil || len(out) > shopifyorders.MaxOrders {
 		return nil
 	}
 	for i, o := range out {
@@ -351,7 +353,7 @@ func fillCheck(v *render.ImportedOrdersView, plan services.ImportedPlan, cur cur
 	v.Fix, v.Check = plan.Fix+carried, append(v.Check, left[:carried]...)
 	if len(left) > 0 {
 		b, _ := json.Marshal(left)
-		v.LeftOut = string(b)
+		v.LeftOut = base64.StdEncoding.EncodeToString(b)
 	}
 	missing := func(list []services.Missing) (out []render.ImportedMissing) {
 		for _, m := range list {
