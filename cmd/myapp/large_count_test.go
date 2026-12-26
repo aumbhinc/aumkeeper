@@ -284,7 +284,7 @@ func TestLargeCatalogCountKeepsEveryTypedNumber(t *testing.T) {
 	const reviewDisabled = `document.querySelector('form[method="post"][action="/products/counts"] button[type=submit]').disabled`
 	run("count by scanning", chromedp.Evaluate(`document.getElementById("scan-adds").click()`, nil))
 	s.delay.Store(int64(3 * time.Second))
-	run("reload with slow rows", chromedp.Reload())
+	run("reload with slow rows", chromedp.Reload(), chromedp.WaitVisible("#count-list li", chromedp.ByQuery))
 	wait("the number on the page is filled in while the others load", reviewDisabled+` && `+box(onPage[1])+` === "8" && !document.getElementById("count-`+strconv.Itoa(kept[16])+`")`)
 	run("scan the product on the page", chromedp.SendKeys("#scan-box", code(onPage[1]), chromedp.ByQuery))
 	run("scan a product whose row is still loading", chromedp.SendKeys("#scan-box", code(kept[16]), chromedp.ByQuery))
@@ -294,7 +294,7 @@ func TestLargeCatalogCountKeepsEveryTypedNumber(t *testing.T) {
 		&& `+box(onPage[1])+` === "9" && `+box(kept[16])+` === "9" && `+box(kept[25])+` === "8"`)
 
 	s.down.Store(true)
-	run("reload without a connection to the rows", chromedp.Reload())
+	run("reload without a connection to the rows", chromedp.Reload(), chromedp.WaitVisible("#count-list li", chromedp.ByQuery))
 	wait("the others could not be loaded", `document.getElementById("scan-restored").textContent.includes("could not be loaded")
 		&& !document.getElementById("count-`+strconv.Itoa(kept[25])+`")`)
 	s.down.Store(false)
