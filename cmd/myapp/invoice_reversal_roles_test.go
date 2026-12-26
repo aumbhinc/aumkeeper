@@ -76,6 +76,10 @@ func TestInvoiceReversalRoles(t *testing.T) {
 		t.Fatal(err)
 	}
 
+	if _, err := pool.Exec(ctx, `UPDATE invoices SET amount_paid = 4 WHERE id = $1`, paidPart); err != nil {
+		t.Fatal(err)
+	}
+
 	h := handlers.NewInvoicesHandler(render.NewRenderer(loadTemplates(t), false), invoices)
 	do := func(acct domain.Account, method, path string, form url.Values) *httptest.ResponseRecorder {
 		t.Helper()

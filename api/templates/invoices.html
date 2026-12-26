@@ -267,7 +267,7 @@ a.fact span{color:var(--action)}
 
 @media print{
   body{background:var(--bg);padding:0}
-  .stabs,.nav,.head,.stats,.search,.segmented,.list,.toolbar,.toast,.scrim,.grab,.pane-close,.acts,.pane-empty{display:none !important}
+  .stabs,.nav,.head,.stats,.search,.segmented,.list,.toolbar,.toast,.scrim,.grab,.pane-close,.acts,.payform,.pane-empty{display:none !important}
   .page{max-width:none;padding:0}
   .split{display:block}
   .pane{position:static !important;transform:none !important;visibility:visible !important;max-height:none;border-radius:0}
@@ -458,7 +458,7 @@ a.fact span{color:var(--action)}
                   <label>Issued<input name="issue_date" type="date" required value="{{ .IssueISO }}" max="{{ $v.Today }}"></label>
                   <label>Due<input name="due_date" type="date" required value="{{ .DueISO }}"></label>
                 </div>
-                <div class="muted small" style="margin-top:8px">The order is dated {{ .OrderDate }}. Your books count this sale on the issue date.</div>
+                <div class="muted small" style="margin-top:8px">The order is dated {{ .OrderDate }}. Your books count this sale on the issue date.{{ if $v.AutoReminders }} A due date in the past can send the customer an automatic reminder.{{ end }}</div>
                 <button class="btn" type="submit">Save dates</button>
               </form>
             </details>

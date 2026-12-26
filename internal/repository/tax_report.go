@@ -45,8 +45,9 @@ func (t TaxReport) Tax() int64 {
 func (t TaxReport) Balanced() bool { return t.Tax()+t.OtherCents == t.LedgerCents }
 
 // saleJournalsSQL lists the posted journals of $1 dated $2 to $3 that record
-// a sale: which order or reversal each one is, and whether it adds or takes
-// away. The source keys are those of postSale, postInvoiceIssue,
+// a sale: which order or reversal each one is, and whether it adds (1), takes
+// back a return or a void (-1) or takes out a sale whose invoice moved to
+// another day (-2), which is not a return. The source keys are those of postSale, postInvoiceIssue,
 // reverseInvoiceIssued, moveInvoiceJournals and postSaleReversal.
 const saleJournalsSQL = `
 	SELECT j.id, 1 AS sign, substr(j.source_key, length('pos-sale:') + 1)::bigint AS order_id, NULL::bigint AS reversal_id
@@ -58,7 +59,7 @@ const saleJournalsSQL = `
 	     AND j.source_key IN ('invoice-issue:' || i.id, 'invoice-issue-reversal:' || i.id)
 	WHERE j.workspace_id = $1 AND j.posted AND j.entry_date BETWEEN $2 AND $3 AND i.order_id IS NOT NULL
 	UNION ALL
-	SELECT j.id, CASE WHEN j.source_key LIKE 'invoice-redate-in:%' THEN 1 ELSE -1 END, i.order_id, NULL
+	SELECT j.id, CASE WHEN j.source_key LIKE 'invoice-redate-in:%' THEN 1 ELSE -2 END, i.order_id, NULL
 	FROM accounting_journals j JOIN invoices i ON i.workspace_id = j.workspace_id
 	     AND j.source_key ~ '^invoice-redate-(in|out):' AND split_part(j.source_key, ':', 2) = i.id::text
 	WHERE j.workspace_id = $1 AND j.posted AND j.entry_date BETWEEN $2 AND $3 AND i.order_id IS NOT NULL
@@ -91,9 +92,13 @@ func TaxByRate(ctx context.Context, q db, workspaceID int, from, to time.Time) (
 		if category != nil {
 			a.Category = *category
 		}
-		if sign > 0 {
+		switch {
+		case sign > 0:
 			sold = append(sold, a)
-		} else {
+		case sign == -2:
+			a.Net, a.TaxCents = -a.Net, -a.TaxCents
+			sold = append(sold, a)
+		default:
 			returned = append(returned, a)
 			a.Net, a.TaxCents = -a.Net, -a.TaxCents
 		}

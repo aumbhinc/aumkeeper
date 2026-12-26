@@ -414,7 +414,7 @@ func canReverse(r *http.Request) bool {
 // invoiceErrors are messages for ?error= on the invoices page.
 var invoiceErrors = map[string]string{
 	"status":           "Only unpaid invoices can be marked paid or voided.",
-	"dates":            "Enter an issue date that isn't in the future, and a due date on or after it.",
+	"dates":            "Enter an issue date that isn't in the future, and a due date on or after it, within 5 years.",
 	"dates_order":      "An invoice can't be dated before its order.",
 	"dates_paid":       "This invoice has payments, so its dates can't be changed.",
 	"dates_sale":       "This invoice belongs to a register sale, so it keeps the sale's date.",

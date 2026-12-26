@@ -64,6 +64,19 @@ func TestSetInvoiceDatesMovesTheBooks(t *testing.T) {
 			if r.Tax() != want || !r.Balanced() || r.OtherCents != 0 {
 				t.Errorf("%s: tax on %s is %d, want %d (unexplained %d)", when, day.Format(time.DateOnly), r.Tax(), want, r.OtherCents)
 			}
+			for _, rate := range r.Rates {
+				if rate.SoldTax != want || rate.ReturnedTax != 0 || rate.ReturnedNet != 0 {
+					t.Errorf("%s: %s shows %d tax sold and %d returned, want %d and 0", when, day.Format(time.DateOnly), rate.SoldTax, rate.ReturnedTax, want)
+				}
+			}
+		}
+		// A range over every day counts the sale once, with nothing returned.
+		all, err := TaxByRate(ctx, f.pool, f.ws.ID, f.day, later)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if len(all.Rates) != 1 || all.Rates[0].SoldNet != 4000 || all.Rates[0].SoldTax != 400 || all.Rates[0].ReturnedNet != 0 {
+			t.Errorf("%s: the whole range shows %+v", when, all.Rates)
 		}
 	}
 	move(f.day, next, "moved once")
