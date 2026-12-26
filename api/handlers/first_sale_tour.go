@@ -1,8 +1,10 @@
 package handlers
 
 import (
+	"fmt"
 	"log"
 	"net/http"
+	"strconv"
 
 	"aumkeeper/internal/render"
 	"aumkeeper/internal/repository"
@@ -65,18 +67,62 @@ func (h *FirstSaleTourHandler) ServeHTTP(w http.ResponseWriter, r *http.Request)
 	http.Redirect(w, r, to, http.StatusSeeOther)
 }
 
+// The step that sends an owner to stock their product before the first sale.
+const (
+	stockFirstLabel = "Add stock for your product"
+	stockFirstHint  = "It shows as out of stock at the counter until you enter how many you have."
+)
+
+// stockFirstHref is the stock form of the product to stock before a first
+// sale: there are products for sale but none in stock, and no order yet. A
+// business whose last unit went to a sale, or to an order still to be paid or
+// picked up, has passed this step.
+func stockFirstHref(t repository.FirstSaleTour) (string, bool) {
+	if t.StockProduct <= 0 || t.HasSale || t.HasOrder {
+		return "", false
+	}
+	return fmt.Sprintf("/products/%d#stock", t.StockProduct), true
+}
+
+// The step that sends an owner to review a draft before the first sale.
+const (
+	reviewDraftLabel = "Check your product and go online"
+	reviewDraftHint  = "It's saved as a draft, so it isn't for sale yet. Check the details and tap Go online."
+)
+
+// firstStepTodo is what step 1 asks for when adding a product is not it: put
+// the draft up for sale, or stock the product. The dashboard's first-sale
+// card asks for the same (#1329). A business with a sale or an order has
+// passed step 1.
+func firstStepTodo(t repository.FirstSaleTour) (render.SetupStep, bool) {
+	if !t.HasProduct && !t.HasSale && !t.HasOrder && t.DraftProduct > 0 {
+		href := GoOnlineReviewPath + "?id=" + strconv.Itoa(t.DraftProduct)
+		return render.SetupStep{Label: reviewDraftLabel, Href: href, Hint: reviewDraftHint}, true
+	}
+	if href, ok := stockFirstHref(t); ok {
+		// The product from the onboarding photo has no stock, so the counter
+		// would show it as out of stock and refuse it (#1328).
+		return render.SetupStep{Label: stockFirstLabel, Href: href, Hint: stockFirstHint}, true
+	}
+	return render.SetupStep{}, false
+}
+
 // firstSaleTourView turns saved progress into what the owner sees. It is nil
 // when the tour should not appear: an older business that never used it.
 func firstSaleTourView(t repository.FirstSaleTour) *render.FirstSaleTourView {
-	if !t.Started && (!t.NewBusiness || (t.HasProduct && (t.HasSale || t.HasOrder))) {
+	if !t.Started && (!t.NewBusiness || t.HasSale || t.HasOrder) {
 		// Never shown, and the business already rings up sales (an open
 		// order counts here, as on the rest of the dashboard): leave it
 		// alone. Step 2 itself still needs a completed sale.
 		return nil
 	}
+	first := render.SetupStep{Label: "Add your first product", Href: "/addproduct?next=order", Done: t.HasProduct || t.HasSale || t.HasOrder,
+		Hint: "Add one thing you sell, with its price and how many you have."}
+	if todo, ok := firstStepTodo(t); ok {
+		first = todo
+	}
 	steps := []render.SetupStep{
-		{Label: "Add your first product", Href: "/addproduct?next=order", Done: t.HasProduct,
-			Hint: "Add one thing you sell, with its price and how many you have."},
+		first,
 		{Label: "Ring up a sale", Href: "/addorder", Done: t.HasSale,
 			Hint: "Pick your product and place the sale, just like at the counter."},
 		{Label: "See your sale in your sales list", Done: t.HasSale && t.ReportSeen,

@@ -5,6 +5,7 @@
 {{ template "auth_head" . }}
 {{ template "task_styles" }}
 {{ template "checklist_styles" }}
+{{ template "round_styles" }}
 <style>
 /* My day: one place for a team member to see their shift and their work.
    The clock button is the primary action; work sent back comes first. */
@@ -117,6 +118,7 @@
     </ul>
   </section>
   {{ end }}
+  {{ template "rounds_now" . }}
   {{ if .Checklists }}
   <section class="card md-section" aria-labelledby="h-checklists">
     <div class="md-head">

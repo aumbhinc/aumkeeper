@@ -1,0 +1,651 @@
+[
+  {
+    "key": "store-round",
+    "title": "Store and restroom round",
+    "category": "store",
+    "department": "store",
+    "role": "anyone on shift",
+    "location": "Store",
+    "priority": "high",
+    "cadence": "every 1 hours 06:00-22:00",
+    "steps": [
+      "Floor and entrance: dry, clear, no trip hazards",
+      "Restrooms: clean, stocked, dry floor, working lock and light",
+      "Coffee, fountain and condiments: wiped, stocked and fresh. Throw out coffee past its hold time",
+      "Bins: empty if over three quarters full",
+      "Face up the busiest shelves"
+    ],
+    "minutes": 10
+  },
+  {
+    "key": "store-round-night",
+    "title": "Night store and restroom round",
+    "category": "store",
+    "department": "store",
+    "role": "anyone on shift",
+    "location": "Store",
+    "priority": "high",
+    "cadence": "every 2 hours 22:00-06:00",
+    "steps": [
+      "Floor and entrance: dry, clear, no trip hazards",
+      "Restrooms: clean, stocked, working lock and light. If you are alone, go only when the store is empty",
+      "Coffee and condiments wiped and stocked",
+      "Bins: empty if over three quarters full, and keep the bags inside until daylight"
+    ],
+    "minutes": 10
+  },
+  {
+    "key": "coffee-fresh",
+    "title": "Fresh coffee check",
+    "category": "store",
+    "department": "store",
+    "role": "Cashier",
+    "location": "Coffee bar",
+    "priority": "medium",
+    "cadence": "every 30 minutes 05:00-10:00",
+    "steps": [
+      "Check each pot or dispenser has coffee within its hold time",
+      "Throw out old coffee and brew fresh",
+      "Refill cups, lids, sugar and cream"
+    ],
+    "off": true,
+    "confirm": "The store round already covers coffee. Turn this on for a busy coffee bar, with your supplier's hold time.",
+    "minutes": 4
+  },
+  {
+    "key": "cooler-temps",
+    "title": "Read the cooler and freezer temperatures",
+    "category": "food_safety",
+    "department": "store",
+    "role": "Shift lead",
+    "location": "Coolers",
+    "priority": "critical",
+    "cadence": "every 4 hours",
+    "due_minutes": 60,
+    "steps": [
+      "Read the thermometer in the walk-in, reach-ins and open cases",
+      "Record the warmest cooler and the warmest freezer",
+      "A cooler above 41°F: probe the food itself",
+      "Food above 41°F: do not sell it. Throw it out if it was above 41°F for 4 hours, or nobody knows how long",
+      "Move safe food to a working cooler and report broken equipment"
+    ],
+    "proof": [
+      {
+        "kind": "temperature",
+        "label": "Warmest cooler",
+        "max": 41
+      },
+      {
+        "kind": "temperature",
+        "label": "Warmest freezer",
+        "max": 10
+      }
+    ],
+    "source": "FDA Food Code 3-501.16: hold cold food at 41°F or below",
+    "confirm": "Food must stay frozen in the freezer. 10°F is a starting alarm level; use your equipment's setting. The limit is the rule. How often to check is our advice.",
+    "basis": "standard",
+    "minutes": 6,
+    "needs": [
+      "cold_food"
+    ]
+  },
+  {
+    "key": "roller-grill",
+    "title": "Hot food in the store at 135°F or above",
+    "category": "food_safety",
+    "department": "store",
+    "role": "Cashier",
+    "location": "Store",
+    "priority": "critical",
+    "cadence": "every 2 hours 06:00-22:00",
+    "due_minutes": 60,
+    "steps": [
+      "Clean and sanitize the probe before each food, always between raw chicken and ready-to-eat food",
+      "Probe one of each item on the roller grill and in the hot case",
+      "Record the coolest",
+      "Below 135°F: take it off sale. Throw it out unless it was 135°F or above at the last check, 2 hours ago or less"
+    ],
+    "proof": [
+      {
+        "kind": "temperature",
+        "label": "Coolest item",
+        "min": 135
+      }
+    ],
+    "off": true,
+    "source": "FDA Food Code 3-501.16",
+    "confirm": "Turn this on if you sell hot food outside the chicken kitchen, such as a roller grill. The limit is the rule. How often to check is our advice.",
+    "basis": "standard",
+    "minutes": 4
+  },
+  {
+    "key": "cooler-stock",
+    "title": "Stock the cooler, oldest in front",
+    "category": "store",
+    "department": "store",
+    "role": "anyone on shift",
+    "location": "Coolers",
+    "priority": "medium",
+    "cadence": "daily at 23:00",
+    "due_minutes": 300,
+    "steps": [
+      "Fill gaps in drinks, beer and dairy",
+      "Move older dates to the front",
+      "Pull damaged or out-of-date items",
+      "Close the walk-in door"
+    ],
+    "minutes": 45,
+    "away": true,
+    "needs": [
+      "cold_food"
+    ]
+  },
+  {
+    "key": "shelf-dates",
+    "title": "Check dates on fresh and packaged food",
+    "category": "store",
+    "department": "store",
+    "role": "Cashier",
+    "location": "Store",
+    "priority": "high",
+    "cadence": "daily at 22:00",
+    "due_minutes": 240,
+    "steps": [
+      "Check sandwiches, dairy, bakery and roller-grill packs",
+      "Pull anything past its date",
+      "Record it as waste, not as a sale"
+    ],
+    "proof": [
+      {
+        "kind": "number",
+        "label": "Items pulled",
+        "min": 0
+      }
+    ],
+    "minutes": 15
+  },
+  {
+    "key": "aisle-dates",
+    "title": "Check dates in one aisle",
+    "category": "store",
+    "department": "store",
+    "role": "Cashier",
+    "location": "Store",
+    "priority": "low",
+    "cadence": "weekly on wed at 14:00",
+    "steps": [
+      "Pick the next aisle on the list",
+      "Pull expired items",
+      "Mark down short-dated items if the manager agrees",
+      "Note the aisle done"
+    ],
+    "proof": [
+      {
+        "kind": "note",
+        "label": "Aisle done and items pulled"
+      }
+    ],
+    "minutes": 25
+  },
+  {
+    "key": "floor-care",
+    "title": "Sweep and mop the sales floor",
+    "category": "cleaning",
+    "department": "store",
+    "role": "anyone on shift",
+    "location": "Store",
+    "priority": "medium",
+    "cadence": "daily at 02:00",
+    "due_minutes": 180,
+    "steps": [
+      "Put out wet floor signs",
+      "Sweep, then mop in sections so customers have a dry path",
+      "Clean mats and the entrance glass",
+      "Take signs in when dry"
+    ],
+    "minutes": 40,
+    "away": true
+  },
+  {
+    "key": "restroom-deep",
+    "title": "Deep clean the restrooms",
+    "category": "cleaning",
+    "department": "store",
+    "role": "anyone on shift",
+    "location": "Restrooms",
+    "priority": "high",
+    "cadence": "daily at 03:00",
+    "due_minutes": 180,
+    "steps": [
+      "Needle or blood: stop, close the room and tell the manager",
+      "Close one restroom at a time",
+      "Wear gloves and never mix cleaning products",
+      "Scrub toilets, sinks, walls and floor",
+      "Disinfect handles, locks and switches",
+      "Restock and reopen"
+    ],
+    "proof": [
+      {
+        "kind": "photo",
+        "label": "Finished restroom"
+      }
+    ],
+    "minutes": 35,
+    "away": true
+  },
+  {
+    "key": "beverage-clean",
+    "title": "Clean the fountain, coffee and frozen drink machines",
+    "category": "cleaning",
+    "department": "store",
+    "role": "anyone on shift",
+    "location": "Coffee bar",
+    "priority": "high",
+    "cadence": "daily at 01:00",
+    "due_minutes": 240,
+    "steps": [
+      "Unplug it and let hot parts cool",
+      "Take off nozzles and diffusers",
+      "Wash, rinse, sanitize and air dry them",
+      "Wipe the machine and drip trays",
+      "Put it back together and test"
+    ],
+    "confirm": "If one person works nights, move some cleaning to a shift with two. Follow each machine's own cleaning instructions.",
+    "minutes": 35,
+    "away": true
+  },
+  {
+    "key": "ice-machine",
+    "title": "Clean and sanitize the ice machine",
+    "category": "cleaning",
+    "department": "store",
+    "role": "Shift lead",
+    "location": "Ice machine",
+    "priority": "high",
+    "cadence": "monthly on day 5 at 10:00",
+    "due_minutes": 4320,
+    "steps": [
+      "Turn it off, unplug it and throw out the ice",
+      "Wear gloves and eye protection. Never mix cleaner and sanitizer",
+      "Clean the bin, scoop and parts the manual names",
+      "Rinse as the manual says between cleaner and sanitizer",
+      "Sanitize and check the filter date",
+      "Throw out the first batch"
+    ],
+    "proof": [
+      {
+        "kind": "photo",
+        "label": "Clean bin"
+      }
+    ],
+    "confirm": "Use the schedule in the manual if it is shorter.",
+    "minutes": 75,
+    "away": true,
+    "needs": [
+      "ice_machine"
+    ]
+  },
+  {
+    "key": "trash-dumpster",
+    "title": "Empty all bins and check the dumpster area",
+    "category": "cleaning",
+    "department": "store",
+    "role": "anyone on shift",
+    "location": "Dumpster",
+    "priority": "medium",
+    "cadence": "shift end",
+    "steps": [
+      "Alone at night: leave the trash inside for the next shift",
+      "Empty store, kitchen and restroom bins",
+      "Break down boxes",
+      "Close the dumpster lid and gate",
+      "Pick up around it",
+      "Look for signs of pests"
+    ],
+    "minutes": 12,
+    "away": true
+  },
+  {
+    "key": "age-check",
+    "title": "Age-restricted sales check",
+    "category": "compliance",
+    "department": "store",
+    "role": "Shift lead",
+    "location": "Counter",
+    "priority": "critical",
+    "cadence": "shift start",
+    "due_minutes": 60,
+    "steps": [
+      "Remind every cashier: check photo ID on every tobacco or vape sale, and sell to no one under 21",
+      "Follow your state's rule for alcohol and the lottery",
+      "Check the signs are up",
+      "Check the register's age prompt works"
+    ],
+    "source": "Tobacco: FDA rules, 21 CFR 1140. Alcohol and lottery: state law",
+    "confirm": "Federal rules ask for ID from anyone under 30; some states ask for it from everyone, so this does too. Add your state's alcohol, lottery and vape rules. The limit is the rule. How often to check is our advice.",
+    "basis": "law",
+    "minutes": 3,
+    "needs": [
+      "alcohol|tobacco|lottery"
+    ]
+  },
+  {
+    "key": "weekly-store-walk",
+    "title": "Walk the store like a customer",
+    "category": "store",
+    "department": "store",
+    "role": "Manager",
+    "location": "Store",
+    "priority": "medium",
+    "cadence": "weekly on tue at 10:00",
+    "steps": [
+      "Start in the parking lot and walk in",
+      "Check signs, prices, lights, music and smell",
+      "Check five random prices at the register",
+      "Buy or taste one prepared item",
+      "List three things to fix"
+    ],
+    "proof": [
+      {
+        "kind": "note",
+        "label": "Three things to fix"
+      }
+    ],
+    "minutes": 30
+  },
+  {
+    "key": "lottery-count",
+    "title": "Count and settle lottery tickets",
+    "category": "cash",
+    "department": "store",
+    "role": "Cashier",
+    "location": "Counter",
+    "priority": "high",
+    "cadence": "shift end",
+    "steps": [
+      "Count each open book and note the ticket number",
+      "Match with the lottery terminal report",
+      "Lock up unopened books",
+      "Report a difference to the shift lead"
+    ],
+    "proof": [
+      {
+        "kind": "number",
+        "label": "Difference in dollars",
+        "min": 0,
+        "max": 0
+      }
+    ],
+    "confirm": "Turn off if you do not sell lottery.",
+    "minutes": 12,
+    "needs": [
+      "lottery"
+    ]
+  },
+  {
+    "key": "online-ready",
+    "title": "Online ordering is ready",
+    "category": "online",
+    "department": "store",
+    "role": "Shift lead",
+    "location": "Counter",
+    "priority": "medium",
+    "cadence": "shift start",
+    "steps": [
+      "Open the pickup queue",
+      "Hide items that are sold out",
+      "Check opening hours and pickup times are right",
+      "Make sure someone is named to watch for new orders"
+    ],
+    "off": true,
+    "confirm": "Turn on once your online store is live.",
+    "minutes": 3,
+    "needs": [
+      "online"
+    ]
+  },
+  {
+    "key": "online-queue",
+    "title": "Check online orders waiting",
+    "category": "online",
+    "department": "store",
+    "role": "Cashier",
+    "location": "Counter",
+    "priority": "high",
+    "cadence": "every 15 minutes 06:00-22:00",
+    "steps": [
+      "Accept or answer every new order",
+      "Tell the customer if something is missing",
+      "Move ready orders to the pickup spot"
+    ],
+    "off": true,
+    "confirm": "New orders already make their own task. Turn this on only if orders are being missed.",
+    "minutes": 2,
+    "needs": [
+      "online"
+    ]
+  },
+  {
+    "key": "online-review",
+    "title": "Review the online menu and orders",
+    "category": "online",
+    "department": "management",
+    "role": "Manager",
+    "location": "Office",
+    "priority": "low",
+    "cadence": "weekly on mon at 11:00",
+    "steps": [
+      "Look at cancelled and late orders",
+      "Fix wrong prices, photos or descriptions",
+      "Add one item that sells well in the store"
+    ],
+    "proof": [
+      {
+        "kind": "note",
+        "label": "What was changed"
+      }
+    ],
+    "off": true,
+    "confirm": "Turn on once your online store is live.",
+    "minutes": 20,
+    "needs": [
+      "online"
+    ]
+  },
+  {
+    "key": "vendor-delivery",
+    "title": "Receive a dry or drinks delivery",
+    "category": "inventory",
+    "department": "store",
+    "role": "Shift lead",
+    "location": "Receiving",
+    "priority": "high",
+    "cadence": "on delivery",
+    "due_minutes": 60,
+    "steps": [
+      "Check the driver's invoice against your order before signing",
+      "Count cases and look for damage",
+      "Write shortages on the invoice",
+      "Receive it in AumKeeper so stock and cost are right"
+    ],
+    "proof": [
+      {
+        "kind": "photo",
+        "label": "Signed invoice"
+      },
+      {
+        "kind": "note",
+        "label": "Shortages or refusals, or none"
+      }
+    ],
+    "approval": true
+  },
+  {
+    "key": "cold-delivery",
+    "title": "Receive a cold or frozen delivery",
+    "category": "inventory",
+    "department": "store",
+    "role": "Shift lead",
+    "location": "Receiving",
+    "priority": "critical",
+    "cadence": "on cold_delivery",
+    "due_minutes": 30,
+    "steps": [
+      "Probe between packs before signing. Do not pierce them",
+      "Refuse cold food above 41°F, and frozen food that has thawed",
+      "Check the invoice against your order and count cases",
+      "Put cold and frozen food away first",
+      "Write shortages and refusals on the invoice",
+      "Receive it in AumKeeper"
+    ],
+    "proof": [
+      {
+        "kind": "photo",
+        "label": "Signed invoice"
+      },
+      {
+        "kind": "temperature",
+        "label": "Warmest cold item",
+        "max": 41
+      },
+      {
+        "kind": "note",
+        "label": "Shortages or refusals, or none"
+      }
+    ],
+    "approval": true,
+    "source": "FDA Food Code 3-202.11",
+    "confirm": "Some foods, such as milk and eggs, may have a different receiving limit in your state.",
+    "basis": "standard",
+    "needs": [
+      "cold_food"
+    ]
+  },
+  {
+    "key": "low-stock",
+    "title": "Low stock: reorder or replace",
+    "category": "inventory",
+    "department": "store",
+    "role": "Shift lead",
+    "location": "Store",
+    "priority": "high",
+    "cadence": "on low_stock",
+    "due_minutes": 120,
+    "steps": [
+      "Check the back room and other displays",
+      "Count what is left",
+      "Add it to the order or tell the manager",
+      "Fill the gap with another item so the shelf is not empty"
+    ],
+    "proof": [
+      {
+        "kind": "note",
+        "label": "Item, how many are left and what was ordered"
+      }
+    ]
+  },
+  {
+    "key": "tobacco-count",
+    "title": "Count cigarettes and vapes",
+    "category": "inventory",
+    "department": "store",
+    "role": "Shift lead",
+    "location": "Counter",
+    "priority": "high",
+    "cadence": "daily at 06:30",
+    "due_minutes": 180,
+    "steps": [
+      "Count each brand on the rack and in the locked storage",
+      "Compare with the last count, deliveries and sales",
+      "Recount any difference",
+      "Report what cannot be explained"
+    ],
+    "proof": [
+      {
+        "kind": "number",
+        "label": "Difference in packs",
+        "min": 0,
+        "max": 0
+      }
+    ],
+    "minutes": 20,
+    "away": true,
+    "needs": [
+      "tobacco"
+    ]
+  },
+  {
+    "key": "weekly-order",
+    "title": "Build the weekly order",
+    "category": "inventory",
+    "department": "management",
+    "role": "Manager",
+    "location": "Office",
+    "priority": "high",
+    "cadence": "weekly on mon at 09:00",
+    "steps": [
+      "Look at what sold and what ran out",
+      "Count the top 25 items",
+      "Order to last until the next delivery",
+      "Do not reorder items that are not selling"
+    ],
+    "proof": [
+      {
+        "kind": "note",
+        "label": "Orders placed"
+      }
+    ],
+    "confirm": "Set the day to match your suppliers.",
+    "minutes": 60
+  },
+  {
+    "key": "cycle-count",
+    "title": "Count one section of stock",
+    "category": "inventory",
+    "department": "management",
+    "role": "Manager",
+    "location": "Store",
+    "priority": "medium",
+    "cadence": "weekly on thu at 10:00",
+    "steps": [
+      "Pick the next section",
+      "Count it and enter the count in AumKeeper",
+      "Look into large differences before accepting them"
+    ],
+    "proof": [
+      {
+        "kind": "note",
+        "label": "Section and value of the difference"
+      }
+    ],
+    "minutes": 45,
+    "away": true
+  },
+  {
+    "key": "inventory-full",
+    "title": "Full stock count",
+    "category": "inventory",
+    "department": "management",
+    "role": "Owner",
+    "location": "Store",
+    "priority": "high",
+    "cadence": "quarterly on day 2 at 22:00",
+    "due_minutes": 4320,
+    "steps": [
+      "Agree a time and stop deliveries during the count",
+      "Count the store, back room, coolers and kitchen",
+      "Recount large differences",
+      "Approve the count in AumKeeper"
+    ],
+    "proof": [
+      {
+        "kind": "note",
+        "label": "Total and largest differences"
+      }
+    ],
+    "approval": true,
+    "minutes": 300,
+    "away": true,
+    "people": 2
+  }
+]

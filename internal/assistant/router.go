@@ -90,6 +90,10 @@ func (rt *Router) Route(ctx context.Context, actor Actor, cmd Command) Result {
 
 	loc := config.BusinessLocation(ctx, rt.Location)
 	now := rt.now()
+	// A plain gross profit question needs no model (#1473).
+	if period, ok := plainProfitQuestion(text); ok && invoice == "" {
+		return rt.grossProfit(ctx, actor, period, now, loc)
+	}
 	timeout := rt.Timeout
 	if timeout <= 0 {
 		timeout = DefaultTimeout
@@ -143,20 +147,25 @@ func (rt *Router) Route(ctx context.Context, actor Actor, cmd Command) Result {
 		}
 		return rt.invoice(ctx, actor, a)
 	case IntentGrossProfit:
-		if !actor.seesCost() {
-			return Result{Kind: KindDenied, Message: msgDeniedCost}
-		}
-		res := profitQuery(a.Period, now, loc)
-		if res.Kind == KindProfitQuery && rt.Profits != nil {
-			if rt.propose {
-				return proposeProfit(a.Period)
-			}
-			return rt.answerProfit(ctx, actor, res.Profit)
-		}
-		return res
+		return rt.grossProfit(ctx, actor, a.Period, now, loc)
 	}
 	// decodeAnswer only lets known intents through.
 	return Result{Kind: KindError, Message: msgGarbled, Retry: true}
+}
+
+// grossProfit answers, or proposes, a gross profit question for period.
+func (rt *Router) grossProfit(ctx context.Context, actor Actor, period string, now time.Time, loc *time.Location) Result {
+	if !actor.seesCost() {
+		return Result{Kind: KindDenied, Message: msgDeniedCost}
+	}
+	res := profitQuery(period, now, loc)
+	if res.Kind == KindProfitQuery && rt.Profits != nil {
+		if rt.propose {
+			return proposeProfit(period)
+		}
+		return rt.answerProfit(ctx, actor, res.Profit)
+	}
+	return res
 }
 
 func (rt *Router) now() time.Time {
@@ -475,7 +484,7 @@ func (rt *Router) answerProfit(ctx context.Context, actor Actor, q *ProfitQuery)
 		}
 		msg += "."
 		if snap.EstimatedCostCents != 0 {
-			msg += fmt.Sprintf(" It includes %s of food cost you estimated, not what you paid.", money.Cents(snap.EstimatedCostCents))
+			msg += fmt.Sprintf(" The margin is incomplete for dishes: %s of the cost is your own estimate, not what they cost to make.", money.Cents(snap.EstimatedCostCents))
 		}
 		if snap.UncountedCostCents != 0 {
 			msg += fmt.Sprintf(" It includes %s for ingredients your sales used beyond your stock count.", money.Cents(snap.UncountedCostCents))

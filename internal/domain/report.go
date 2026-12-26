@@ -15,6 +15,7 @@ type ExecutiveSummary struct {
 	GrossProfit        float64
 	GrossProfitKnown   bool
 	FoodBought         float64 // Ledger expenses under FoodCategory
+	Food               FoodCosts
 	EstimatedFoodCost  float64 // in GrossProfit, but not in the books (#1158)
 	UncountedCost      float64 // in GrossProfit: ingredients used beyond the stock count (#1529)
 	MissingSalesCosts  int64
@@ -36,6 +37,7 @@ type ExecutiveSummary struct {
 	TopProducts  []RankedAmount // by sales in the range
 	TopCustomers []RankedAmount
 	LowStock     []Product
+	NotCounted   int // active products nobody has counted yet, not in LowStock
 
 	// Staff hours worked in the range (open shifts count up to now).
 	StaffHours  float64

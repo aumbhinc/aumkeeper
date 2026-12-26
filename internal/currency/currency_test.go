@@ -91,3 +91,23 @@ func TestNepalNotOfferedYet(t *testing.T) {
 		}
 	}
 }
+
+// Store pages, order messages and notes wrote US dollars without separators
+// before #1335 and still do. Other currencies are written as everywhere else.
+func TestPlain(t *testing.T) {
+	for _, tc := range []struct {
+		code  string
+		cents int64
+		want  string
+	}{
+		{"USD", 123450, "$1234.50"}, {"", 5, "$0.05"}, {"USD", 0, "$0.00"}, {"USD", -123405, "-$1234.05"},
+		{"NPR", 12345600, "Rs 1,23,456.00"}, {"NPR", -500, "-Rs 5.00"}, {"XYZ", 100, "XYZ 1.00"},
+	} {
+		if got := For(tc.code).Plain(tc.cents); got != tc.want {
+			t.Errorf("%s Plain(%d) = %q, want %q", tc.code, tc.cents, got, tc.want)
+		}
+		if got := For(tc.code).PlainAmount(float64(tc.cents) / 100); got != tc.want {
+			t.Errorf("%s PlainAmount(%d hundredths) = %q, want %q", tc.code, tc.cents, got, tc.want)
+		}
+	}
+}

@@ -4,19 +4,24 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
 	"io"
 	"log"
 	"net/http"
+	"net/http/httptrace"
 	"os"
 	"strings"
+	"sync/atomic"
 
 	"github.com/anthropics/anthropic-sdk-go/v2/option"
 )
 
-// imageTokens is what one image is assumed to cost before the call: the
-// provider resizes large images to about 1.15 megapixels, about 1,600
-// tokens, so this is an upper bound for one image.
-const imageTokens = 1600
+// imageTokens is what one image is assumed to cost before the call. The
+// provider downscales a large image to at most 4,784 tokens on the models
+// with high-resolution vision, and to 1,568 on the others, so this is an
+// upper bound for one image (read 23 Dec 2026):
+// https://platform.claude.com/docs/en/build-with-claude/vision
+const imageTokens = 4784
 
 // maxBody is the most of a request or response the guard reads.
 const maxBody = 32 << 20
@@ -50,10 +55,24 @@ func (g *Guard) middleware(req *http.Request, next option.MiddlewareNext) (*http
 	if err != nil {
 		return nil, err
 	}
+	// A connection for this request means it may have left for the provider;
+	// without one it certainly has not.
+	var sent atomic.Bool
+	req = req.WithContext(httptrace.WithClientTrace(ctx, &httptrace.ClientTrace{
+		GotConn: func(httptrace.GotConnInfo) { sent.Store(true) },
+	}))
 	// Settling must happen even if the caller gave up.
 	after := context.WithoutCancel(ctx)
 	resp, err := next(req)
 	if err != nil || resp == nil || resp.StatusCode >= 300 {
+		// The person left after the request was sent: the provider may still
+		// do the work and bill it, so keep the worst case (#1431).
+		if err != nil && sent.Load() && errors.Is(ctx.Err(), context.Canceled) {
+			if serr := g.settleEstimate(after, id, model, estimate); serr != nil {
+				log.Printf("⚠️ aispend settle %d: %v", id, serr)
+			}
+			return resp, err
+		}
 		if rerr := g.Release(after, id); rerr != nil {
 			log.Printf("⚠️ aispend release %d: %v", id, rerr)
 		}
@@ -71,12 +90,7 @@ func (g *Guard) middleware(req *http.Request, next option.MiddlewareNext) (*http
 	resp.Body = io.NopCloser(bytes.NewReader(raw))
 	var answer struct {
 		Model string `json:"model"`
-		Usage struct {
-			In          int64 `json:"input_tokens"`
-			Out         int64 `json:"output_tokens"`
-			CacheCreate int64 `json:"cache_creation_input_tokens"`
-			CacheRead   int64 `json:"cache_read_input_tokens"`
-		} `json:"usage"`
+		Usage usage  `json:"usage"`
 	}
 	if rerr != nil || json.Unmarshal(raw, &answer) != nil || (answer.Usage.In == 0 && answer.Usage.Out == 0) {
 		// Billed but unreadable: keep the worst case.
@@ -88,9 +102,8 @@ func (g *Guard) middleware(req *http.Request, next option.MiddlewareNext) (*http
 	if answer.Model != "" {
 		model = answer.Model
 	}
-	u := answer.Usage
-	// Cache reads and writes are priced as plain input: never cheaper.
-	if serr := g.Settle(after, id, model, u.In+u.CacheCreate+u.CacheRead, u.Out); serr != nil {
+	in, out, cost := g.Config.Prices.charge(model, answer.Usage)
+	if serr := g.settleCost(after, id, model, in, out, cost); serr != nil {
 		log.Printf("⚠️ aispend settle %d: %v", id, serr)
 	}
 	return resp, nil
@@ -129,11 +142,13 @@ func (g *Guard) estimate(body []byte) (string, int64) {
 	}
 	_ = json.Unmarshal(body, &req)
 	var tree any
-	textBytes, images := int64(len(body)), int64(0)
+	textBytes, images, percent := int64(len(body)), int64(0), int64(100)
 	if json.Unmarshal(body, &tree) == nil {
+		percent = cacheWritePercent(tree)
 		walkImages(tree, &textBytes, &images)
 	}
-	in := (textBytes+2)/3 + images*imageTokens
+	// A prompt that asks to be cached may be charged the write premium.
+	in := ceilDiv(((textBytes+2)/3+images*imageTokens)*percent, 100)
 	out := req.MaxTokens
 	if out <= 0 {
 		out = 4096

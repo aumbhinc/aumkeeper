@@ -129,14 +129,17 @@ func TestCurrencyLockCoversMoneyTables(t *testing.T) {
 	exempt := map[string]string{
 		"accounting_bill_allocations": "needs a purchase_order_bills row",
 		"accounting_lines":            "needs an accounting_journals row",
+		"advice_decisions":            "needs a recommendation, which comes from a products, orders, invoices or purchase_orders row",
 		"bank_deposit_matches":        "needs a bank_deposits row",
 		"order_item_ingredients":      "needs an orders row",
 		"pickup_events":               "needs an orders row",
+		"imported_order_lines":        "needs an imported_orders row",
 		"product_packs":               "needs a products row",
 		"purchase_order_lines":        "needs a purchase_orders row",
 		"ai_spend_events":             "AumKeeper's own US dollar billing or AI cost, not the business's money",
 		"ai_spend_limits":             "AumKeeper's own US dollar billing or AI cost, not the business's money",
 		"plan_orders":                 "AumKeeper's own US dollar billing or AI cost, not the business's money",
+		"plan_payments":               "AumKeeper's own US dollar billing or AI cost, not the business's money",
 		"subscriptions":               "AumKeeper's own US dollar billing or AI cost, not the business's money",
 	}
 	rows, err := pool.Query(ctx, `

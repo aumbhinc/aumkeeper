@@ -81,9 +81,16 @@ func UpdateInfluencer(ctx context.Context, pool *pgxpool.Pool, userID int, in do
 }
 
 // WithdrawInfluencer withdraws userID's registration. Credentials and the
-// verification record are kept.
-func WithdrawInfluencer(ctx context.Context, pool *pgxpool.Pool, userID int) error {
-	tag, err := pool.Exec(ctx, `UPDATE influencers SET withdrawn_at = NOW(), updated_at = NOW()
+// verification record are kept. end runs in the same transaction, holding
+// the registration's lock, and ends the person's open assignments (#1212):
+// either both happen or neither does.
+func WithdrawInfluencer(ctx context.Context, pool *pgxpool.Pool, userID int, end func(context.Context, pgx.Tx) error) error {
+	tx, err := pool.Begin(ctx)
+	if err != nil {
+		return err
+	}
+	defer tx.Rollback(ctx)
+	tag, err := tx.Exec(ctx, `UPDATE influencers SET withdrawn_at = NOW(), updated_at = NOW()
 		WHERE user_id = $1 AND withdrawn_at IS NULL`, userID)
 	if err != nil {
 		return err
@@ -91,7 +98,10 @@ func WithdrawInfluencer(ctx context.Context, pool *pgxpool.Pool, userID int) err
 	if tag.RowsAffected() == 0 {
 		return ErrNotFound
 	}
-	return nil
+	if err := end(ctx, tx); err != nil {
+		return err
+	}
+	return tx.Commit(ctx)
 }
 
 // AddCredential declares a credential for userID, who must be registered

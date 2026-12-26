@@ -32,6 +32,10 @@ type Customer struct {
 
 	CreatedAt time.Time
 	UpdatedAt time.Time
+
+	// OpenedVersion is the UpdatedAt an edit form was opened with. When it
+	// is set, a save made since then is kept and this one refused (#1545).
+	OpenedVersion time.Time
 }
 
 // Customer statuses. Inactive customers stay on record with their orders
@@ -45,7 +49,8 @@ const (
 type CustomerActivity struct {
 	Orders     int
 	OpenOrders int
-	// Sales is the total of orders that were not cancelled.
+	// Sales is the total of orders that were not cancelled, tax included,
+	// less what was refunded or voided on them.
 	Sales float64
 	// Unpaid is what the customer owes on unpaid invoices.
 	Unpaid      float64

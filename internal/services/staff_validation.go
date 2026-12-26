@@ -9,6 +9,7 @@ import (
 	"unicode/utf8"
 
 	"aumkeeper/internal/domain"
+	"aumkeeper/internal/repository"
 )
 
 // StaffErrors maps a form field name ("firstName", "email", ...) to what is
@@ -83,13 +84,25 @@ func normalizeStaff(s *domain.Staff) {
 	for _, f := range []*string{&s.FirstName, &s.MiddleName, &s.LastName, &s.Role, &s.City} {
 		*f = strings.Join(strings.Fields(*f), " ")
 	}
-	s.Email = strings.ToLower(s.Email)
+	// ToLower would turn bytes that aren't text into "\uFFFD" and hide them.
+	if utf8.ValidString(s.Email) {
+		s.Email = strings.ToLower(s.Email)
+	}
 	s.PaymentFrequency = strings.ToLower(s.PaymentFrequency)
 	s.Status = strings.ToLower(s.Status)
 	if p, ok := normalizePhone(s.PhoneNumber); ok {
 		s.PhoneNumber = p
 	}
 	s.Wage = math.Round(s.Wage*100) / 100
+}
+
+// NormalizedStaff returns s tidied the way updating it would.
+func NormalizedStaff(s domain.Staff) domain.Staff {
+	normalizeStaff(&s)
+	if s.Status == "" {
+		s.Status = StaffActive
+	}
+	return s
 }
 
 // validateStaff checks a normalized staff record.
@@ -107,11 +120,9 @@ func validateStaff(s domain.Staff) StaffErrors {
 		}
 	}
 
-	required("firstName", s.FirstName, "a first name")
-	required("lastName", s.LastName, "a last name")
-	required("role", s.Role, "a job role")
-	required("email", s.Email, "an email address")
-	required("phoneNumber", s.PhoneNumber, "a phone number")
+	// A name is enough to save. The rest can be filled in later; the Staff
+	// page lists what is missing.
+	required("firstName", s.FirstName, "a name")
 	for field, v := range map[string]string{
 		"firstName": s.FirstName, "middleName": s.MiddleName, "lastName": s.LastName,
 		"role": s.Role,
@@ -124,11 +135,20 @@ func validateStaff(s domain.Staff) StaffErrors {
 		maxLen(field, v, maxFieldLen)
 	}
 	maxLen("comments", s.Comments, maxCommentsLen)
+	for field, v := range map[string]string{
+		"firstName": s.FirstName, "middleName": s.MiddleName, "lastName": s.LastName,
+		"role": s.Role, "email": s.Email, "street": s.Street, "city": s.City,
+		"comments": noteLines.Replace(s.Comments),
+	} {
+		if hiddenText(v) {
+			errs[field] = "This has hidden characters that can't be saved. Clear it and type it again."
+		}
+	}
 
-	if _, set := errs["email"]; !set && !validEmail(s.Email) {
+	if _, set := errs["email"]; !set && s.Email != "" && !validEmail(s.Email) {
 		errs["email"] = "Enter an email address such as name@example.com."
 	}
-	if _, set := errs["phoneNumber"]; !set {
+	if _, set := errs["phoneNumber"]; !set && s.PhoneNumber != "" {
 		if _, ok := normalizePhone(s.PhoneNumber); !ok {
 			errs["phoneNumber"] = "Enter a 10-digit US phone number, such as 555-123-4567."
 		}
@@ -156,6 +176,16 @@ func validateStaff(s domain.Staff) StaffErrors {
 		return nil
 	}
 	return errs
+}
+
+// noteLines takes out the line breaks and tabs that notes may have.
+var noteLines = strings.NewReplacer("\r", "", "\n", "", "\t", "")
+
+// hiddenText reports characters that can't be stored or that make a name
+// read differently from what it is: control and direction characters, bytes
+// that aren't UTF-8, and U+FFFD, which a browser sends back in their place.
+func hiddenText(s string) bool {
+	return strings.ContainsRune(s, utf8.RuneError) || repository.HasUnsafeText(s)
 }
 
 func validEmail(s string) bool {

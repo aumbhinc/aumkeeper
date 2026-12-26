@@ -318,6 +318,9 @@ type OpenRef struct {
 type ObjectiveStore interface {
 	Create(ctx context.Context, workspaceID, actorID int, key string, p Plan, hash string, now time.Time) (Objective, []Task, bool, error)
 	Get(ctx context.Context, workspaceID int, id int64) (Objective, []Task, error)
+	// KeyUsed reports whether the business already has an objective made
+	// with key.
+	KeyUsed(ctx context.Context, workspaceID int, key string) (bool, error)
 	Events(ctx context.Context, workspaceID int, id int64) ([]Event, error)
 	Claim(ctx context.Context, workspaceID int, id int64, now, lease time.Time) (Claimed, error)
 	Complete(ctx context.Context, workspaceID int, taskID int64, attempt int, o Outcome, now time.Time) error
@@ -367,6 +370,10 @@ type Engine struct {
 	// Plans is checked before each step runs. Nil refuses every step, so
 	// an engine wired without it runs nothing (fail closed).
 	Plans PlanCheck
+
+	// Claims lets only one request at a time plan a given session form
+	// (#1577). Nil leaves two that arrive together to both ask the model.
+	Claims *Executor
 
 	// Workers bounds the tasks running at once in this process, across all
 	// objectives. Zero means 8.

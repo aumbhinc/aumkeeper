@@ -156,8 +156,9 @@ func TestMadeToOrderMenuItem(t *testing.T) {
 	// one more puts it back.
 	page := "/products/" + strconv.Itoa(dish)
 	if body := send(pages, http.MethodGet, page, nil).Body.String(); !strings.Contains(body, "Mark sold out") || !strings.Contains(body, "Food cost (your estimate)") ||
-		!strings.Contains(body, "Profit is an estimate") || strings.Contains(body, "cost recorded when each sold") {
-		t.Error("a dish's page should offer Mark sold out and call its cost and profit estimates")
+		!strings.Contains(body, "Profit is incomplete") || strings.Contains(body, "cost recorded when each sold") ||
+		!strings.Contains(body, "No estimate yet, so the margin is missing") {
+		t.Error("a dish's page should offer Mark sold out, call its cost an estimate and its profit and margin incomplete (founder decision, 25 Dec 2026)")
 	}
 	member := owner
 	member.Role = domain.RoleMember

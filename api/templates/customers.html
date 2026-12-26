@@ -216,9 +216,10 @@ a.fact span{color:var(--action)}
   <div class="head">
     <div>
       <h1 id="title">Customers</h1>
-      {{ if $v.Rows }}<div class="subtitle">{{ len $v.Rows }} {{ if eq (len $v.Rows) 1 }}customer{{ else }}customers{{ end }}{{ if $v.Inactive }} · {{ $v.Inactive }} inactive{{ end }}{{ if and $.Account.CanManageCash (gt (len $v.Rows) 1) }} · <a class="dup-link" href="/customers/duplicates">Find duplicates</a>{{ end }}</div>{{ end }}
+      {{ if $v.Rows }}<div class="subtitle">{{ len $v.Rows }} {{ if eq (len $v.Rows) 1 }}customer{{ else }}customers{{ end }}{{ if $v.Inactive }} · {{ $v.Inactive }} inactive{{ end }}{{ if and $.Account.CanManageCash (gt (len $v.Rows) 1) }} · <a class="dup-link" href="/customers/duplicates">Find duplicates</a> · <a class="dup-link" href="/bulk-edit/customers">Change several</a>{{ end }}</div>{{ end }}
     </div>
     <div class="head-actions">
+      {{ if $v.CanImport }}<a class="btn" href="/customers/import">Add several</a>{{ end }}
       <a class="btn primary" href="/addcustomer">Add customer</a>
     </div>
   </div>
@@ -272,7 +273,7 @@ a.fact span{color:var(--action)}
           </div>
 
           <div class="stats">
-            <div class="stat"><small>Total sales</small><b class="num">{{ currency .Sales }}</b><span>not counting cancelled</span></div>
+            <div class="stat"><small>Total sales</small><b class="num">{{ currency .Sales }}</b><span>less refunds and cancelled</span></div>
             <div class="stat{{ if gt .Unpaid 0.0 }} owe{{ end }}"><small>Unpaid</small><b class="num">{{ currency .Unpaid }}</b><span>{{ .UnpaidCount }} {{ if eq .UnpaidCount 1 }}invoice{{ else }}invoices{{ end }}</span></div>
             <div class="stat"><small>Orders</small><b class="num">{{ .Orders }}</b><span>{{ if .OpenOrders }}{{ .OpenOrders }} open{{ else }}none open{{ end }}</span></div>
             <div class="stat"><small>Last order</small><b class="date">{{ with .LastOrder }}{{ . }}{{ else }}—{{ end }}</b><span>&nbsp;</span></div>
@@ -353,7 +354,7 @@ a.fact span{color:var(--action)}
 </main>
 
 <nav class="toolbar" data-fab-bar aria-label="Actions">
-  <a class="btn" href="/orders">Orders</a>
+  {{ if $v.CanImport }}<a class="btn" href="/customers/import">Add several</a>{{ else }}<a class="btn" href="/orders">Orders</a>{{ end }}
   <a class="btn primary" href="/addcustomer">Add customer</a>
 </nav>
 

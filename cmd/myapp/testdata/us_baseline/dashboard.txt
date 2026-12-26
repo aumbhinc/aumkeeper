@@ -1,0 +1,23 @@
+@data-answer: Sales today after refunds, excluding tax: $20.99
+@data-answer: Estimated gross profit this month: $12.89. 1 of 1 fulfilled orders have captured costs; before operating expenses.
+@data-answer: Collected today: $1,022.72. Outstanding: $1,486.62.
+Fulfilled sales less refunds, excluding sales tax. | $20.99
+Net sales last <day> were $0.00
+@aria-label: Net sales in the last 7 days: <day> $0.00. <day> $0.00. <day> $0.00. <day> $0.00. <day> $0.00. <day> $0.00. <day> $20.99.
+@title: <day>: $0.00
+@title: <day>: $0.00
+@title: <day>: $0.00
+@title: <day>: $0.00
+@title: <day>: $0.00
+@title: <day>: $0.00
+@title: <day>: $20.99
+Last 7 days $20.99
+Collected today | $1,022.72
+$1,022.72 this month, after refunds
+Sales this month | $20.99
+Estimated gross profit this month | $12.89
+Owed to you | $1,486.62
+$1,358.00 Open
+$2,454.14 Open
+$32.48 Open
+$22.72 Fulfilled

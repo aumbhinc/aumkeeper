@@ -1,0 +1,153 @@
+{{ define "bulkedit" }}{{ $v := .BulkEdit }}
+<!DOCTYPE html>
+<html lang="en" class="dark-ready">
+<head>
+<meta charset="UTF-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1.0" />
+<title>{{ .Title }} · AumKeeper</title>
+{{ template "record_form_styles" }}
+<style>
+.bulk-edit{max-width:760px}
+.bulk-edit ul{list-style:none;margin:12px 0 0;padding:0}
+.bulk-edit li{border-top:1px solid var(--line);overflow-wrap:anywhere}
+.bulk-edit li.line{padding:12px 0}
+.bulk-edit li small{display:block;color:var(--muted);font-size:.875rem;margin-top:2px}
+.bulk-edit .pick{display:flex;align-items:center;gap:12px;min-height:44px;padding:8px 0;margin:0;font-weight:400;cursor:pointer}
+.bulk-edit input[type=checkbox],.bulk-edit input[type=radio]{width:20px;height:20px;min-height:0;margin:0;flex:none}
+.bulk-edit .pick span{min-width:0}
+.bulk-edit .tabs,.bulk-edit .find{display:flex;flex-wrap:wrap;gap:8px}
+.bulk-edit .tabs{margin-bottom:16px}
+.bulk-edit .tabs [aria-current]{border-color:var(--action);color:var(--action)}
+.bulk-edit .find input{flex:1 1 200px;width:auto}
+.bulk-edit .find select{flex:0 1 150px;width:auto}
+.bulk-edit fieldset{border:0;margin:0;padding:0;min-width:0}
+.bulk-edit legend{float:left;width:100%;padding:0;margin-bottom:8px;font-weight:650}
+.bulk-edit legend + *{clear:both}
+.bulk-edit fieldset.card{padding:22px;border:1px solid var(--line)}
+.bulk-edit .sub{padding:0 0 8px 32px}
+.bulk-edit .sub label{font-weight:400}
+.bulk-edit h2{margin:0;font-size:1rem}
+</style>
+{{ template "app_meta" . }}
+</head>
+<body>
+{{ template "app_nav" (dict "Active" .Page "Account" .Account "Tabs" false) }}
+<main class="record-form bulk-edit">
+  <header class="form-header">
+    <div class="banner-title">
+      <h1>{{ if $v.Stage }}{{ $v.Heading }}{{ else }}Change several {{ $v.Many }}{{ end }}</h1>
+      <p>{{ if $v.Stage }}{{ $v.Summary }}{{ else }}You check every change before it is made.{{ end }}</p>
+    </div>
+    <a href="{{ if $v.Stage }}{{ $v.Path }}?field={{ $v.Field }}{{ else }}{{ $v.Back }}{{ end }}" class="btn">Back</a>
+  </header>
+
+  {{ with $v.Problem }}<div class="error-msg form-error" role="alert">{{ . }}</div>{{ end }}
+
+  {{ if $v.Stage }}
+  <section class="card" aria-label="{{ $v.Heading }}">
+    {{ range $v.Facts }}<p>{{ . }}</p>{{ end }}
+    {{ with $v.Note }}<p class="field-hint">{{ . }}</p>{{ end }}
+    {{ if $v.Lines }}
+    <ul>
+      {{ range $v.Lines }}
+      <li class="line"><strong>{{ with .Name }}{{ . }}{{ else }}Deleted record{{ end }}</strong>{{ with .State }} · {{ . }}{{ end }}
+        <small>{{ $v.FieldLabel }}: {{ with .Before }}{{ . }}{{ else }}empty{{ end }} → {{ with .After }}{{ . }}{{ else }}empty{{ end }}</small></li>
+      {{ end }}
+    </ul>
+    {{ if $v.More }}<p class="field-hint">And {{ $v.More }} more like these.</p>{{ end }}
+    {{ end }}
+  </section>
+  <div class="form-actions">
+    {{ if $v.CanApply }}<form method="POST" action="/bulk-edit/{{ $v.Kind }}/{{ $v.ID }}/apply"><button class="btn btn-primary" type="submit">{{ $v.ApplyLabel }}</button></form>{{ end }}
+    {{ if $v.CanUndo }}<form method="POST" action="/bulk-edit/{{ $v.Kind }}/{{ $v.ID }}/undo"><button class="btn" type="submit">Undo this change</button></form>{{ end }}
+    {{ if ne $v.Stage "prepared" }}<a class="btn btn-primary" href="{{ $v.Back }}">Go to {{ $v.Title }}</a>{{ end }}
+  </div>
+  {{ else }}
+
+  <nav class="tabs" aria-label="What to change">
+    {{ range $v.Fields }}<a class="btn" href="{{ .URL }}"{{ if .Current }} aria-current="true"{{ end }}>{{ .Label }}</a>{{ end }}
+  </nav>
+
+  <form method="GET" action="/bulk-edit/{{ $v.Kind }}" class="card find" role="search">
+    <input type="hidden" name="field" value="{{ $v.Field }}">
+    <input type="search" name="q" value="{{ $v.Search }}" maxlength="200" placeholder="Name or {{ $v.FieldLabel }}" aria-label="Search by name or {{ $v.FieldLabel }}" autocomplete="off">
+    {{ if $v.HasStatus }}<select name="show" aria-label="Show">
+      <option value="">All</option>
+      <option value="active"{{ if eq $v.Status "active" }} selected{{ end }}>Active</option>
+      <option value="inactive"{{ if eq $v.Status "inactive" }} selected{{ end }}>Inactive</option>
+    </select>{{ end }}
+    <button class="btn" type="submit">Search</button>
+  </form>
+
+  {{ if $v.Records }}
+  <form method="POST" action="/bulk-edit/{{ $v.Kind }}/check">
+    <input type="hidden" name="field" value="{{ $v.Field }}">
+    <input type="hidden" name="q" value="{{ $v.Search }}">
+    <input type="hidden" name="show" value="{{ $v.Status }}">
+    <fieldset class="card">
+      <legend class="card-title">{{ $v.FieldLabel }}</legend>
+      {{ if $v.Text }}
+      <label class="pick"><input type="radio" name="action" value="set"{{ if and (ne $v.Action "replace") (ne $v.Action "clear") }} checked{{ end }}><span>The same for all of them</span></label>
+      <div class="sub"><input name="value" value="{{ if ne $v.Action "replace" }}{{ $v.Value }}{{ end }}" maxlength="{{ $v.Max }}" aria-label="New value" autocomplete="off"></div>
+      <label class="pick"><input type="radio" name="action" value="replace"{{ if eq $v.Action "replace" }} checked{{ end }}><span>Find and replace</span></label>
+      <div class="sub">
+        <label for="find">Find, with the same capital letters</label>
+        <input id="find" name="find" value="{{ $v.Find }}" maxlength="200" autocomplete="off">
+        <label for="with">Replace with</label>
+        <input id="with" name="with" value="{{ if eq $v.Action "replace" }}{{ $v.Value }}{{ end }}" maxlength="{{ $v.Max }}" autocomplete="off">
+      </div>
+      <label class="pick"><input type="radio" name="action" value="clear"{{ if eq $v.Action "clear" }} checked{{ end }}><span>Clear</span></label>
+      {{ else if $v.Number }}
+      <input name="value" type="number" inputmode="numeric" min="0" max="{{ $v.Max }}" step="1" value="{{ $v.Value }}" aria-label="New value">
+      {{ else }}
+      {{ range $v.Options }}<label class="pick"><input type="radio" name="value" value="{{ .Value }}"{{ if eq .Value $v.Value }} checked{{ end }}><span>{{ .Label }}</span></label>{{ end }}
+      {{ end }}
+    </fieldset>
+
+    <fieldset class="card">
+      <legend class="card-title">Which {{ $v.Many }}</legend>
+      <label class="pick"><input type="radio" name="scope" value="ticked"{{ if not $v.All }} checked{{ end }}><span>The ones I tick below</span></label>
+      <label class="pick"><input type="radio" name="scope" value="all"{{ if $v.All }} checked{{ end }}><span>All {{ $v.CountText }}{{ if or $v.Search $v.Status }} in this search{{ end }}</span></label>
+      <label class="pick" id="tick-all" hidden><input type="checkbox"><span>Tick all on this page</span></label>
+      <ul id="records">
+        {{ range $v.Records }}
+        <li><label class="pick"><input type="checkbox" name="id" value="{{ .ID }}"{{ if .Checked }} checked{{ end }}><span>{{ with .Name }}{{ . }}{{ else }}No name{{ end }}<small>{{ with .Value }}{{ . }}{{ else }}empty{{ end }}</small></span></label></li>
+        {{ end }}
+      </ul>
+      {{ if or $v.PrevURL $v.NextURL }}
+      <p class="field-hint">{{ $v.First }} to {{ $v.Last }} of {{ $v.Total }}. Ticks count for this page only.</p>
+      <div class="tabs">{{ with $v.PrevURL }}<a class="btn" href="{{ . }}">Previous</a>{{ end }}{{ with $v.NextURL }}<a class="btn" href="{{ . }}">Next</a>{{ end }}</div>
+      {{ end }}
+    </fieldset>
+    <div class="form-actions"><button class="btn btn-primary" type="submit">Check the change</button></div>
+  </form>
+  <script>
+  (function () {
+    var all = document.getElementById("tick-all"), list = document.getElementById("records");
+    var box = all.querySelector("input"), ticked = document.querySelector('input[name=scope][value=ticked]');
+    all.hidden = false;
+    box.addEventListener("change", function () {
+      list.querySelectorAll("input").forEach(function (i) { i.checked = box.checked; });
+      ticked.checked = true;
+    });
+    // Typing a value chooses what it is for.
+    document.querySelectorAll(".sub").forEach(function (sub) {
+      sub.addEventListener("input", function () { sub.previousElementSibling.querySelector("input").checked = true; });
+    });
+    // Ticking someone means the ticked ones, not everyone.
+    list.addEventListener("change", function () { ticked.checked = true; });
+  })();
+  </script>
+  {{ else }}<p class="card">{{ if or $v.Search $v.Status }}Nothing matches this search.{{ else }}No {{ $v.Many }} yet.{{ end }}</p>{{ end }}
+
+  {{ if $v.Recent }}
+  <section class="card" style="margin-top:16px" aria-labelledby="recent">
+    <h2 id="recent">Changes made</h2>
+    <ul>{{ range $v.Recent }}<li class="line"><a href="{{ .URL }}">{{ .Text }}</a><small>{{ .When }}</small></li>{{ end }}</ul>
+  </section>
+  {{ end }}
+  {{ end }}
+</main>
+</body>
+</html>
+{{ end }}

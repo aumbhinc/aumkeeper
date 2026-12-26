@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"log"
 	"time"
 
 	"github.com/jackc/pgx/v5"
@@ -413,4 +414,31 @@ func (s *Store) PurgeExpired(ctx context.Context, now time.Time) (int64, error) 
 		return 0, err
 	}
 	return tag.RowsAffected(), nil
+}
+
+// retentionGrace keeps an expired memory one more day before deleting it for
+// good. The last day to keep ends at midnight UTC, which is still that day's
+// afternoon or evening in the Americas.
+const retentionGrace = 24 * time.Hour
+
+// RunRetention purges expired memories now and then every interval, until
+// ctx ends (#1517).
+func (s *Store) RunRetention(ctx context.Context, every time.Duration) {
+	t := time.NewTicker(every)
+	defer t.Stop()
+	for {
+		if n, err := s.PurgeExpired(ctx, time.Now().Add(-retentionGrace)); err != nil {
+			if ctx.Err() != nil {
+				return
+			}
+			log.Printf("aum memories: retention purge: %v", err)
+		} else if n > 0 {
+			log.Printf("aum memories: purged %d past their last day", n)
+		}
+		select {
+		case <-ctx.Done():
+			return
+		case <-t.C:
+		}
+	}
 }

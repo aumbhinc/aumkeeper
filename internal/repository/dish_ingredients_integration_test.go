@@ -268,7 +268,7 @@ func TestDishIngredientsInvoicedOrder(t *testing.T) {
 	ctx := context.Background()
 	today := time.Now().UTC().Truncate(24 * time.Hour)
 	suffix := strconv.FormatInt(time.Now().UnixNano(), 36)
-	if err := f.orders.SetTaxRate(ctx, f.ws.ID, 0); err != nil {
+	if err := f.orders.SetTaxRate(ctx, f.ws.ID, f.ws.CreatedBy, 0); err != nil {
 		t.Fatal(err)
 	}
 	slug := "dish-" + suffix

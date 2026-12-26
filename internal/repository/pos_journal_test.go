@@ -115,7 +115,7 @@ func (f posFixture) count(t *testing.T, q string, args ...any) int {
 func TestPOSJournalCashWithChange(t *testing.T) {
 	f := newPOSFixture(t, "cash")
 	ctx := context.Background()
-	if err := f.orders.SetTaxRate(ctx, f.ws.ID, 5); err != nil {
+	if err := setTestRate(ctx, f.orders, f.ws.ID, 5); err != nil {
 		t.Fatal(err)
 	}
 	soap := f.product(t, f.ws, "SOAP", 9, 3.75)
@@ -177,7 +177,7 @@ func TestPOSJournalCashWithChange(t *testing.T) {
 func TestPOSJournalSplitTender(t *testing.T) {
 	f := newPOSFixture(t, "split")
 	ctx := context.Background()
-	if err := f.orders.SetTaxRate(ctx, f.ws.ID, 0); err != nil {
+	if err := setTestRate(ctx, f.orders, f.ws.ID, 0); err != nil {
 		t.Fatal(err)
 	}
 	crate := f.product(t, f.ws, "CRATE", 642, 400)
@@ -207,7 +207,7 @@ func TestPOSJournalSplitTender(t *testing.T) {
 func TestPOSJournalAmountDue(t *testing.T) {
 	f := newPOSFixture(t, "due")
 	ctx := context.Background()
-	if err := f.orders.SetTaxRate(ctx, f.ws.ID, 0); err != nil {
+	if err := setTestRate(ctx, f.orders, f.ws.ID, 0); err != nil {
 		t.Fatal(err)
 	}
 	crate := f.product(t, f.ws, "CRATE", 642, 400)

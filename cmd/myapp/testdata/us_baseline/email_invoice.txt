@@ -1,0 +1,13 @@
+To: carl@client.example
+From name: Baseline Goods via AumKeeper
+Reply to: owner@baseline.example
+Subject: Invoice INV-0003 from Baseline Goods
+Attachment: inv-0003-carl-client.pdf (application/pdf)
+
+Hi Carl,
+
+Attached is invoice INV-0003 for $2,454.14. $1,000.00 has been paid, leaving $1,454.14 due by <date>.
+
+Questions about this invoice? Just reply to this email.
+
+Baseline Goods

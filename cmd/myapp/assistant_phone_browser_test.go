@@ -352,6 +352,7 @@ func TestAssistantBarOnPhoneAndKeyboard(t *testing.T) {
 	// A short window stands in for the phone keyboard being open.
 	t.Run("short screen: box and Send stay visible and uncovered", func(t *testing.T) {
 		var input, send, sendNoScroll phoneView
+		var tabsTop, topBar float64
 		phone(t, 420, []string{phoneRecognition("none")},
 			chromedp.Focus("#ak-ask-text", chromedp.ByQuery),
 			settle,
@@ -360,6 +361,8 @@ func TestAssistantBarOnPhoneAndKeyboard(t *testing.T) {
 			chromedp.Focus(".ak-send", chromedp.ByQuery),
 			settle,
 			chromedp.Evaluate(phoneProbe(".ak-send"), &send),
+			chromedp.Evaluate(`document.querySelector(".m-tabs").getBoundingClientRect().top`, &tabsTop),
+			chromedp.Evaluate(`document.querySelector(".m-top").getBoundingClientRect().bottom`, &topBar),
 		)
 		if input.VH != 420 {
 			t.Fatalf("window is %v high, want 420", input.VH)
@@ -370,6 +373,55 @@ func TestAssistantBarOnPhoneAndKeyboard(t *testing.T) {
 		t.Logf("Send without scrolling: top %.0f bottom %.0f of %.0f", sendNoScroll.Box.Top, sendNoScroll.Box.Bottom, sendNoScroll.VH)
 		if b := send.Box; b.Top < 0 || b.Bottom > send.VH || b.Covered {
 			t.Fatalf("Send with focus: %+v in a %v high window", b, send.VH)
+		}
+		// All of Send, not only its middle: a tap on a covered edge opens
+		// another page and the typed words are gone.
+		if send.Box.Bottom > tabsTop || send.Box.Top < topBar {
+			t.Fatalf("Send with focus is %.0f to %.0f, under the menu at %.0f or the bar that ends at %.0f", send.Box.Top, send.Box.Bottom, tabsTop, topBar)
+		}
+	})
+
+	// As an owner does it: type, then tap Send where it is. The menu took the
+	// tap and opened Products, and the words were gone (#1580). Dictation shows
+	// the Speak button, which puts Send on a second row, lower down.
+	for _, dictation := range []string{"none", "says"} {
+		t.Run("short screen: type, then tap Send, dictation "+dictation, func(t *testing.T) {
+			var path string
+			phone(t, 420, []string{phoneRecognition(dictation)},
+				chromedp.SendKeys("#ak-ask-text", words, chromedp.ByQuery),
+				settle,
+				chromedp.ActionFunc(func(ctx context.Context) error {
+					var v phoneView
+					if err := chromedp.Evaluate(phoneProbe(".ak-send"), &v).Do(ctx); err != nil {
+						return err
+					}
+					if v.Box.Covered {
+						return fmt.Errorf("something covers Send: %+v in a %v high window", v.Box, v.VH)
+					}
+					return chromedp.MouseClickXY((v.Box.Left+v.Box.Right)/2, (v.Box.Top+v.Box.Bottom)/2).Do(ctx)
+				}),
+				resultText("Record sale"),
+				chromedp.Evaluate(`location.pathname`, &path),
+			)
+			if path != "/dashboard" {
+				t.Fatalf("tapping Send opened %s", path)
+			}
+		})
+	}
+
+	// The box is brought into view a moment after it gets the focus. Someone
+	// already elsewhere keeps their place, or their next tap misses.
+	t.Run("moving on at once: the page doesn't jump back", func(t *testing.T) {
+		var before, after float64
+		phone(t, 844, []string{phoneRecognition("none")},
+			chromedp.Evaluate(`document.querySelector("#ak-ask-text").focus({ preventScroll: true });
+document.querySelector(".ak-send").focus({ preventScroll: true });
+window.scrollTo(0, 300); window.scrollY`, &before),
+			settle,
+			chromedp.Evaluate(`window.scrollY`, &after),
+		)
+		if before == 0 || after != before {
+			t.Fatalf("the page moved from %.0f to %.0f", before, after)
 		}
 	})
 

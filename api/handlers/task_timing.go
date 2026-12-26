@@ -76,7 +76,7 @@ func (h *TaskTimingHandler) Page(w http.ResponseWriter, r *http.Request) {
 	body := ""
 	switch {
 	case p != "":
-		body = fmt.Sprintf(`<p class="ok" role="status">Measuring is on for <strong>%s</strong>. A small timing bar is at the bottom of every page. Pick a task there, press Start, do the task the usual way, then press Done, or Give up if you stop.</p>
+		body = fmt.Sprintf(`<p class="ok" role="status">Measuring is on for <strong>%s</strong>. A small timing bar is at the bottom of every page. Pick a task there, press Start, do the task, then press Done, or Give up if you stop.</p>
   <p><a href="/dashboard">Go to the dashboard</a></p>
   <form method="POST" action="/measure/stop"><button type="submit">Stop measuring</button></form>`, html.EscapeString(p))
 	default:

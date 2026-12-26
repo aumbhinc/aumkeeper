@@ -26,11 +26,11 @@ type ProfitSnapshot struct {
 }
 
 // lineCost is what one unit of order line i cost, for reports: the cost saved
-// when it was sold. For a made-to-order dish sold before the owner had put in
-// an estimate it is today's estimate, from product p. That is no rewriting of
-// history: it was never a recorded cost, and until it is there one dish hides
-// the whole business's gross profit (#1161 review).
-const lineCost = `COALESCE(i.unit_cost_snapshot, CASE WHEN NOT i.stock_tracked THEN NULLIF(p.cost, 0) END)`
+// when it was sold, and nothing else. A line sold without one, a dish's too,
+// is missing, never filled in from today's cost: historical sales keep their
+// original recorded cost, and an unknown cost is flagged, not guessed
+// (founder decision, 25 Dec 2026, Operation Aum Catalog section 1).
+const lineCost = `i.unit_cost_snapshot`
 
 // lineTotalCost is what the whole of order line i cost, for reports, in
 // dollars. A dish that lists ingredients (#1529) cost what they did when it

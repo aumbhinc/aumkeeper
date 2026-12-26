@@ -99,18 +99,31 @@ func (r *customerRepository) Get(ctx context.Context, workspaceID, id int) (doma
 	return c, nil
 }
 
+// Update saves c. When c.OpenedVersion is set and is no longer the
+// latest, ErrEditConflict means someone else saved the customer since,
+// and nothing changed (#1545).
 func (r *customerRepository) Update(ctx context.Context, c domain.Customer) (domain.Customer, error) {
+	var opened *time.Time
+	if !c.OpenedVersion.IsZero() {
+		opened = &c.OpenedVersion
+	}
 	out, err := scanCustomer(r.repos.DB.QueryRow(ctx, `
 		UPDATE customers SET
 			first_name = $3, last_name = $4, company = $5, email = $6,
 			phone_number = $7, street_address = $8, city = $9, state = $10,
 			zip_code = $11, notes = $12, status = $13, price_level = COALESCE(NULLIF($14, ''), price_level), updated_at = NOW()
-		WHERE id = $1 AND workspace_id = $2
+		WHERE id = $1 AND workspace_id = $2 AND ($15::timestamptz IS NULL OR updated_at = $15)
 		RETURNING `+customerColumns,
 		c.ID, c.WorkspaceID, c.FirstName, c.LastName, c.Company, c.Email,
-		c.PhoneNumber, c.Street, c.City, c.State, c.ZipCode, c.Notes, c.Status, c.PriceLevel,
+		c.PhoneNumber, c.Street, c.City, c.State, c.ZipCode, c.Notes, c.Status, c.PriceLevel, opened,
 	))
 	if errors.Is(err, pgx.ErrNoRows) {
+		if opened != nil {
+			if _, err := r.Get(ctx, c.WorkspaceID, c.ID); err != nil {
+				return domain.Customer{}, err
+			}
+			return domain.Customer{}, ErrEditConflict
+		}
 		return domain.Customer{}, ErrNotFound
 	}
 	if err != nil {
@@ -130,6 +143,7 @@ func (r *customerRepository) Delete(ctx context.Context, workspaceID, id int) er
 		DELETE FROM customers c
 		WHERE c.id = $1 AND c.workspace_id = $2
 		  AND NOT EXISTS (SELECT 1 FROM orders o WHERE o.customer_id = c.id)
+		  AND NOT EXISTS (SELECT 1 FROM imported_orders i WHERE i.customer_id = c.id AND i.state <> 'discarded')
 	`, id, workspaceID)
 	if err != nil {
 		return fmt.Errorf("delete customer: %w", err)
@@ -156,7 +170,7 @@ func (r *customerRepository) Activity(ctx context.Context, workspaceID, recent i
 		SELECT o.customer_id,
 		       count(*),
 		       count(*) FILTER (WHERE o.status = 'open'),
-		       COALESCE(sum(o.total) FILTER (WHERE o.status <> 'cancelled'), 0)::float8,
+		       COALESCE(sum(o.total - COALESCE(rv.returned, 0)) FILTER (WHERE o.status <> 'cancelled'), 0)::float8,
 		       COALESCE(sum(i.amount - i.amount_paid) FILTER (WHERE i.status = 'unpaid'), 0)::float8,
 		       count(i.id) FILTER (WHERE i.status = 'unpaid'),
 		       max(o.order_date),
@@ -165,6 +179,11 @@ func (r *customerRepository) Activity(ctx context.Context, workspaceID, recent i
 		       COALESCE((array_agg((i.amount - i.amount_paid) ORDER BY o.order_date, o.number) FILTER (WHERE i.status = 'unpaid'))[1], 0)::float8
 		FROM orders o
 		LEFT JOIN invoices i ON i.order_id = o.id
+		LEFT JOIN (
+			SELECT r.order_id, sum(r.net_cents + r.tax_cents) / 100.0 AS returned
+			FROM sale_reversals r JOIN orders ro ON ro.id = r.order_id
+			WHERE ro.workspace_id = $1 GROUP BY r.order_id
+		) rv ON rv.order_id = o.id
 		WHERE o.workspace_id = $1
 		GROUP BY o.customer_id
 	`, workspaceID)
@@ -243,6 +262,8 @@ func (r *customerRepository) Activity(ctx context.Context, workspaceID, recent i
 				       COALESCE(t.invoice_number, 0), t.method, (-t.cents)::bigint, COALESCE(t.reversal_id, t.payment_id)
 				FROM financial_tender_events t
 				WHERE t.workspace_id = $1 AND t.customer_id IS NOT NULL
+				  AND NOT EXISTS (SELECT 1 FROM invoices v
+				      WHERE v.id = t.invoice_id AND v.workspace_id = t.workspace_id AND v.status = 'void')
 			) e
 		) ranked
 		WHERE n <= $2

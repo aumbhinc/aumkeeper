@@ -1,0 +1,9 @@
+Net cash activity | −$177.78
+Cash in | $1,022.72
+Cash out | $1,200.50
+Sales $1,022.72
+Rent $1,200.50
+<date> · Shop rent | −$1,200.50
+<date> · Payment for INV-0003 · Carl Client (check) | $1,000.00
+<date> · Payment for INV-0001 · Walk-in customer (cash) | $22.72
+@placeholder: 0.00
