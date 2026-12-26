@@ -74,7 +74,8 @@ h1{font-size:34px;line-height:1.1;font-weight:700;letter-spacing:.01em;margin:0}
 
 /* Segmented control */
 .controls{display:flex;gap:8px;align-items:center;margin-bottom:10px}
-.segmented{flex:1;display:grid;grid-auto-flow:column;grid-auto-columns:1fr;background:var(--fill);border-radius:9px;padding:2px;position:relative;min-width:0}
+.segmented{flex:1;display:grid;grid-auto-flow:column;grid-auto-columns:1fr;background:var(--fill);border-radius:9px;padding:2px;position:relative;min-width:0;overflow-x:auto;scrollbar-width:none}
+.segmented::-webkit-scrollbar{display:none}
 .segmented button{position:relative;z-index:1;border:0;background:none;min-height:44px;border-radius:7px;font-size:14px;font-weight:500;color:var(--text);cursor:pointer;white-space:nowrap;padding:0 6px}
 .segmented button .n{color:var(--text-muted);font-weight:400;margin-left:3px;font-variant-numeric:tabular-nums}
 .segmented button[aria-pressed="true"]{font-weight:600}
@@ -124,7 +125,8 @@ h1{font-size:34px;line-height:1.1;font-weight:700;letter-spacing:.01em;margin:0}
   .pic:not(:has(img)) .ph{font-size:36px}
   .text{padding:12px 14px 0}
   .trail{padding:6px 14px 14px;justify-content:space-between}
-  .trail-text{flex-direction:row;align-items:baseline;justify-content:space-between;width:100%}
+  .trail-text{flex-direction:row;flex-wrap:wrap;align-items:baseline;justify-content:space-between;width:100%}
+  .stock.margin{width:100%}
   .chev{display:none}
   .summary{padding:20px 22px}
   .controls,.search{max-width:640px}
@@ -138,6 +140,10 @@ h1{font-size:34px;line-height:1.1;font-weight:700;letter-spacing:.01em;margin:0}
 .restock-only{display:none}
 body.show-restock .restock-only{display:inline}
 .restock-note{margin:8px 16px 0;font-size:13px;color:var(--text-muted)}
+.restock-note.above{margin:0 16px 8px}
+.restock-note a{display:inline-flex;align-items:center;min-height:44px;color:var(--action);font-weight:600}
+.restock-note a.btn.primary{color:var(--on-action)}
+.below{color:var(--problem);font-weight:600}
 .no-match{display:none;text-align:center;padding:48px 24px;color:var(--text-muted);font-size:15px}
 .no-match button{border:0;background:none;color:var(--action);font-weight:600;cursor:pointer;min-height:44px}
 
@@ -251,6 +257,7 @@ dialog.sheet.closing::backdrop{animation:fade .22s ease reverse forwards}
 <main class="page">
   <div class="head">
     <h1 id="title">Products</h1>
+    {{ if .Products }}<a href="/products/photos" style="display:inline-flex;align-items:center;min-height:44px;margin:-6px 0 -6px auto;color:var(--action);font-weight:600">Add photos</a>{{ end }}
     <div class="head-actions">
       {{ if .Account.CanManageCash }}<a class="btn plain" href="/products/counts">Count stock</a>{{ end }}
       {{ if .Account.CanManageCash }}<a class="btn plain" href="/pricing-checks">Pricing checks</a>{{ end }}
@@ -302,6 +309,10 @@ dialog.sheet.closing::backdrop{animation:fade .22s ease reverse forwards}
       <span class="thumb" aria-hidden="true"></span>
       <button type="button" data-seg="active" aria-pressed="true">Active<span class="n">{{ $s.Active }}</span></button>
       <button type="button" data-seg="restock" aria-pressed="false">Restock<span class="n">{{ $s.LowStock }}</span></button>
+      {{ if $s.Uncounted }}<button type="button" data-seg="uncounted" aria-pressed="false">Not counted<span class="n">{{ $s.Uncounted }}</span></button>{{ end }}
+      {{ if $s.NoPhoto }}<button type="button" data-seg="nophoto" aria-pressed="false">No photo<span class="n">{{ $s.NoPhoto }}</span></button>{{ end }}
+      {{ if $s.NoPrice }}<button type="button" data-seg="noprice" aria-pressed="false">No price<span class="n">{{ $s.NoPrice }}</span></button>{{ end }}
+      {{ if and $.ProductsCanSeeCost $s.BelowCost }}<button type="button" data-seg="belowcost" aria-pressed="false">Below cost<span class="n">{{ $s.BelowCost }}</span></button>{{ end }}
       {{ if $s.Inactive }}<button type="button" data-seg="inactive" aria-pressed="false">Not for sale<span class="n">{{ $s.Inactive }}</span></button>{{ end }}
     </div>
     <div class="sort">
@@ -324,6 +335,10 @@ dialog.sheet.closing::backdrop{animation:fade .22s ease reverse forwards}
   </div>
   {{ end }}
 
+  {{ if $s.Uncounted }}<p class="restock-note above" id="uncounted-note" hidden>
+    Nobody has counted these products yet, so AumKeeper can’t say how many you have, and they can’t be sold until they are counted or a delivery is received.{{ if .ProductsCanSeeCost }} <a href="/products/counts">Count stock</a>{{ else }} Ask an owner or admin to count stock.{{ end }}
+  </p>{{ end }}
+  {{ if $s.NoPhoto }}<p class="restock-note above" id="nophoto-note" hidden><a class="btn primary" id="photograph" href="/products/photograph">Photograph these</a></p>{{ end }}
   <section class="list" id="list" aria-label="Products"{{ if .ProductsPaged }} data-found="{{ .ProductsFound }}" data-next="{{ .ProductsNext }}"{{ end }}>
     {{ range .Products }}
     {{ template "product_item" (dict "Product" . "Cost" $.ProductsCanSeeCost) }}
@@ -339,7 +354,8 @@ dialog.sheet.closing::backdrop{animation:fade .22s ease reverse forwards}
   {{ end }}
   <p class="restock-note" id="restock-note" hidden>
     Out of stock first, then products at or below their reorder level.{{ if $s.NoReorderLevel }}
-    {{ $s.NoReorderLevel }} active product{{ if ne $s.NoReorderLevel 1 }}s have{{ else }} has{{ end }} no reorder level, so {{ if ne $s.NoReorderLevel 1 }}they{{ else }}it{{ end }} will not appear here. Open a product and set “Reorder at” to track it.{{ end }}
+    {{ $s.NoReorderLevel }} active product{{ if ne $s.NoReorderLevel 1 }}s have{{ else }} has{{ end }} no reorder level, so {{ if ne $s.NoReorderLevel 1 }}they{{ else }}it{{ end }} will not appear here. Open a product and set “Reorder at” to track it.{{ end }}{{ if $s.Uncounted }}
+    {{ $s.Uncounted }} not counted yet, so not listed here.{{ if .ProductsCanSeeCost }} <a href="/products/counts">Count stock</a>{{ end }}{{ end }}
   </p>
   <div class="no-match" id="no-match" role="status">
     <div id="no-match-text">No products</div>
@@ -393,6 +409,7 @@ dialog.sheet.closing::backdrop{animation:fade .22s ease reverse forwards}
       <div class="fact" id="s-reorder-row"><span>Reorder at</span><strong id="s-reorder"></strong></div>
       <div class="fact" id="s-cost-row"><span>Cost</span><strong id="s-cost"></strong></div>
       <div class="fact" id="s-margin-row"><span>Margin</span><strong id="s-margin"></strong></div>
+      <div class="fact" id="s-markup-row"><span>Markup</span><strong id="s-markup"></strong></div>
       <div class="fact"><span>SKU</span><strong id="s-sku"></strong></div>
     </div>
     <p class="desc" id="s-desc"></p>
@@ -456,7 +473,17 @@ dialog.sheet.closing::backdrop{animation:fade .22s ease reverse forwards}
     var state = { q: "", seg: "active", cat: "", sort: "name" };
 
     /* ---------- Filter, search, sort ---------- */
+    // "Photograph these" walks the products the search and category show.
+    function walkLink() {
+      if (!$("photograph")) return;
+      var p = new URLSearchParams();
+      if (state.q) p.set("q", state.q);
+      if (state.cat) p.set("category", state.cat);
+      if (state.family) p.set("family", state.family);
+      $("photograph").href = "/products/photograph" + (String(p) ? "?" + p : "");
+    }
     function apply() {
+      walkLink();
       if (paged) { reload(); return; }
       var shown = 0;
       items.forEach(function (el) {
@@ -464,6 +491,10 @@ dialog.sheet.closing::backdrop{animation:fade .22s ease reverse forwards}
         if (state.seg === "active" && d.status !== "active") ok = false;
         if (state.seg === "inactive" && d.status === "active") ok = false;
         if (state.seg === "restock" && !(d.status === "active" && (d.low || d.out))) ok = false;
+        if (state.seg === "uncounted" && !(d.status === "active" && d.uncounted)) ok = false;
+        if (state.seg === "nophoto" && !(d.status === "active" && !d.img)) ok = false;
+        if (state.seg === "noprice" && !(d.status === "active" && Number(d.price) === 0)) ok = false;
+        if (state.seg === "belowcost" && !(d.status === "active" && d.below)) ok = false;
         if (state.cat && d.category.toLowerCase() !== state.cat) ok = false;
         if (state.family && d.family.toLowerCase() !== state.family) ok = false;
         if (state.q && d.search.toLowerCase().indexOf(state.q) < 0) ok = false;
@@ -549,6 +580,8 @@ dialog.sheet.closing::backdrop{animation:fade .22s ease reverse forwards}
     var segBtns = Array.prototype.slice.call(seg.querySelectorAll("button"));
     function moveThumb() {
       var on = seg.querySelector('[aria-pressed="true"]');
+      // With many filters the bar scrolls: keep the chosen one in sight.
+      if (on.offsetLeft < seg.scrollLeft || on.offsetLeft + on.offsetWidth > seg.scrollLeft + seg.clientWidth) seg.scrollLeft = on.offsetLeft - 2;
       segThumb.style.width = on.offsetWidth + "px";
       segThumb.style.transform = "translateX(" + (on.offsetLeft - 2) + "px)";
     }
@@ -556,6 +589,8 @@ dialog.sheet.closing::backdrop{animation:fade .22s ease reverse forwards}
       state.seg = v;
       document.body.classList.toggle("show-restock", v === "restock");
       $("restock-note").hidden = v !== "restock";
+      if ($("uncounted-note")) $("uncounted-note").hidden = v !== "uncounted";
+      if ($("nophoto-note")) $("nophoto-note").hidden = v !== "nophoto";
       /* Most urgent first: zero stock, then lowest stock. */
       state.sort = v === "restock" ? "stock-asc" : (state.sort === "stock-asc" ? "name" : state.sort);
       $("sort").value = state.sort; sortItems();
@@ -586,6 +621,7 @@ dialog.sheet.closing::backdrop{animation:fade .22s ease reverse forwards}
     q.addEventListener("input", function () {
       state.family = ""; state.q = q.value.trim().toLowerCase();
       qWrap.classList.toggle("has-text", q.value !== "");
+      walkLink();
       if (paged) reload(250); else apply();
     });
     q.addEventListener("keydown", function (e) { if (e.key === "Enter") q.blur(); });
@@ -629,10 +665,12 @@ dialog.sheet.closing::backdrop{animation:fade .22s ease reverse forwards}
       function badge(cls, text) { var b = document.createElement("span"); b.className = "badge " + cls; b.textContent = text; badges.appendChild(b); }
       if (d.status !== "active") badge("inactive", d.statusLabel || d.status);
       if (d.out) badge("out", "Out of stock"); else if (d.low) badge("low", "Low stock");
-      setText("s-stock", d.stock);
+      if (d.below) badge("out", "Below cost");
+      setText("s-stock", d.uncounted ? "Not counted yet" : d.stock);
       row("s-reorder-row", d.reorder > 0); setText("s-reorder", d.reorder);
       row("s-cost-row", !!d.costText); setText("s-cost", d.costText);
       row("s-margin-row", d.margin !== ""); setText("s-margin", d.margin + "%");
+      row("s-markup-row", !!d.markup); setText("s-markup", d.markup + "%");
       setText("s-sku", d.sku);
       setText("s-desc", d.desc); $("s-desc").style.display = d.desc ? "" : "none";
       $("s-open").href = "/products/" + d.id;
@@ -728,21 +766,23 @@ dialog.sheet.closing::backdrop{animation:fade .22s ease reverse forwards}
       data-desc="{{ .Description }}" data-unit="{{ .Unit }}" data-status="{{ .Status }}" data-status-label="{{ .StatusLabel }}"
       data-family="{{ .Family }}" data-brand="{{ .Brand }}" data-packs="{{ .Packs }}"
       data-price="{{ .Price }}" data-price-text="{{ currency .Price }}" data-cost-text="{{ if and $cost .Cost }}{{ currency .Cost }}{{ end }}"
-      data-margin="{{ if and $cost .HasMargin }}{{ .Margin }}{{ end }}" data-stock="{{ .StockQuantity }}" data-reorder="{{ .ReorderLevel }}"
-      data-low="{{ if .LowStock }}1{{ end }}" data-out="{{ if .OutOfStock }}1{{ end }}"
+      data-margin="{{ if and $cost .HasMargin }}{{ .Margin }}{{ end }}"{{ if and $cost .HasMargin }} data-markup="{{ .Markup }}"{{ end }}{{ if and $cost .BelowCost }} data-below="1"{{ end }} data-stock="{{ .StockQuantity }}" data-reorder="{{ .ReorderLevel }}"
+      data-low="{{ if .LowStock }}1{{ end }}" data-out="{{ if .OutOfStock }}1{{ end }}" data-uncounted="{{ if .NotCounted }}1{{ end }}"
       data-img="{{ .ImageURL }}" data-initial="{{ .Initial }}"
       data-search="{{ .Name }} {{ .SKU }} {{ .Category }} {{ .Brand }} {{ .Codes }} {{ .Family }} {{ .Variant }} {{ .Specifications }}">
       <span class="pic">{{ if .ThumbURL }}<img src="{{ .ThumbURL }}" alt="" loading="lazy" decoding="async">{{ else }}<span class="ph" aria-hidden="true">{{ .Initial }}</span>{{ end }}</span>
       <span class="text">
         <span class="name">{{ .Name }}{{ if .MinAge }} <span class="age-badge" title="Sold to customers {{ .MinAge }} and over, in store only">{{ .MinAge }}+</span>{{ end }}</span>
-        <span class="sub">{{ if .Family }}{{ .Family }} · {{ .Variant }} · {{ end }}{{ with .Brand }}{{ . }} · {{ end }}{{ if .Category }}{{ .Category }}{{ else }}{{ .SKU }}{{ end }}{{ with .Packs }} · {{ . }}{{ end }}</span>
+        <span class="sub">{{ if and $cost .BelowCost }}<span class="below">Below cost</span> · {{ end }}{{ if .Family }}{{ .Family }} · {{ .Variant }} · {{ end }}{{ with .Brand }}{{ . }} · {{ end }}{{ if .Category }}{{ .Category }}{{ else }}{{ .SKU }}{{ end }}{{ with .Packs }} · {{ . }}{{ end }}</span>
       </span>
       <span class="trail">
         <span class="trail-text">
           <span class="price">{{ currency .Price }}</span>
           {{ if .OutOfStock }}<span class="stock out">Out of stock</span>
+          {{ else if .NotCounted }}<span class="stock">Not counted yet</span>
           {{ else if .LowStock }}<span class="stock low">{{ .StockQuantity }} left<span class="restock-only"> · reorder at {{ .ReorderLevel }}</span></span>
           {{ else }}<span class="stock">{{ .StockQuantity }} in stock</span>{{ end }}
+          {{ if and $cost .HasMargin }}<span class="stock margin">{{ .Margin }}% margin</span>{{ end }}
         </span>
         <svg class="chev" width="8" height="13" viewBox="0 0 8 13" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m1.5 1.5 5 5-5 5"/></svg>
       </span>

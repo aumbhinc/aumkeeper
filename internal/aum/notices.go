@@ -164,17 +164,26 @@ func (m *NoticeMailer) RunOnce(ctx context.Context) (int, error) {
 	if batch <= 0 {
 		batch = 20
 	}
-	due, err := m.Store.Claim(ctx, now(), batch)
-	if err != nil {
-		return 0, err
-	}
+	// One notice is claimed at a time. A claimed notice is never emailed
+	// again, so claiming a whole batch would lose the ones not started when
+	// the worker stops. Once ctx ends nothing more is claimed, and the email
+	// already claimed is still sent.
 	sent := 0
-	for _, d := range due {
-		sendCtx, cancel := context.WithTimeout(ctx, 15*time.Second)
-		err := m.Mail.Send(sendCtx, m.Compose(d))
+	for i := 0; i < batch && ctx.Err() == nil; i++ {
+		claimCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 15*time.Second)
+		due, err := m.Store.Claim(claimCtx, now(), 1)
 		cancel()
 		if err != nil {
-			log.Printf("⚠️ aum notice %d: email not sent: %v", d.ID, err)
+			return sent, err
+		}
+		if len(due) == 0 {
+			break
+		}
+		sendCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 15*time.Second)
+		err = m.Mail.Send(sendCtx, m.Compose(due[0]))
+		cancel()
+		if err != nil {
+			log.Printf("⚠️ aum notice %d: email not sent: %v", due[0].ID, err)
 			continue
 		}
 		sent++

@@ -16,6 +16,7 @@
     </header>
 
     {{ with .Notice }}<p class="commerce-notice commerce-saved" role="status">{{ . }}</p>{{ end }}
+    {{ with .LeftOut }}{{ template "left_out" . }}{{ end }}
 
     {{ if .PublishError }}<p class="commerce-notice commerce-error" role="alert">Add a public pickup address before putting the store live for orders.</p>{{ end }}
 
@@ -34,6 +35,7 @@
         {{ if .Enabled }}<p><button type="button" class="commerce-button" data-share-url="{{ .StoreURL }}" hidden>Share your store</button></p>{{ end }}
         <p class="commerce-muted"><a class="commerce-link" href="/online-store/domain">Use your own domain</a></p>
         <p class="commerce-muted">{{ if .Products }}{{ .Products }} product{{ if ne .Products 1 }}s{{ end }} for sale online.{{ else }}No products are for sale online yet, so customers would see an empty store. <a class="commerce-link" href="/online-store/products">Choose products</a>{{ end }}</p>
+        {{ template "quote_only" .QuoteOnly }}
         {{ if and .Ordering (not .PickupAddress) }}
         <p class="commerce-notice">{{ if and .Enabled .LegacyPickup }}Existing pickup stays on while you add a public address.{{ else }}Add a public pickup address before accepting pickup orders.{{ end }}</p>
         {{ end }}
@@ -66,7 +68,7 @@
         </ul>
     </section>
     {{ end }}
-    {{ with .Readiness }}{{ if not .Ready }}{{ template "later_todo" . }}{{ end }}{{ end }}
+    {{ with .Readiness }}{{ if or (not .Ready) .TaxAsked }}{{ template "later_todo" . }}{{ end }}{{ end }}
     {{ end }}
     {{ else }}
     {{ template "go_online" . }}
@@ -151,6 +153,30 @@
                 <input type="number" name="slot-capacity" min="1" max="100" inputmode="numeric"{{ if .SlotCapacity }} value="{{ .SlotCapacity }}"{{ end }}>
             </label>
             <div class="commerce-actions"><button class="commerce-button">Save pickup times</button></div>
+        </form>
+        <form method="post" class="commerce-stack" id="pickup-rules" aria-describedby="pickup-rules-hint">
+            <input type="hidden" name="action" value="pickup-rules">
+            <h3>Order rules</h3>
+            <p class="commerce-muted" id="pickup-rules-hint" role="status">{{ .RulesSummary }}</p>
+            <label class="commerce-field">
+                <span>Hours you have to accept an order <span class="commerce-optional">(1 to 168)</span></span>
+                <input type="number" name="accept-hours" min="1" max="168" required inputmode="numeric" value="{{ .PickupRules.AcceptHours }}">
+            </label>
+            <label class="commerce-check">
+                <input type="checkbox" name="hold-booked"{{ if .PickupRules.HoldBooked }} checked{{ end }}>
+                <span>Keep an order booked for a later time until that time has ended</span>
+            </label>
+            <label class="commerce-field">
+                <span>Days you keep a ready order <span class="commerce-optional">(0 to 60)</span></span>
+                <input type="number" name="collect-days" min="0" max="60" required inputmode="numeric" value="{{ .PickupRules.CollectDays }}">
+                <span class="commerce-muted">{{ if .AutoCancel }}Then it is cancelled and its items go back into stock. {{ end }}Enter 0 to keep it until you cancel it yourself. For food that won't keep, cancel it yourself and correct the stock.</span>
+            </label>
+            <label class="commerce-field">
+                <span>Changes and cancellations <span class="commerce-optional">(optional)</span></span>
+                <textarea name="policy-note" maxlength="300" rows="3" placeholder="Call us at least an hour before your pickup time to change an order.">{{ .PickupRules.Note }}</textarea>
+                <span class="commerce-muted">Shown at checkout and on the customer's order page.</span>
+            </label>
+            <div class="commerce-actions"><button class="commerce-button">Save order rules</button></div>
         </form>
         <h3>Closed days</h3>
         {{ if .Closures }}
@@ -297,7 +323,7 @@ if (slug && preview) {
     });
 }
 </script>
-<script defer src="/static/js/ask-aum.js?v=020bd6fc" data-mode="shop"></script></body>
+<script defer src="/static/js/ask-aum.js?v=9c0e4039" data-mode="shop"></script></body>
 </html>
 
 {{ define "launch_checklist" }}
@@ -345,9 +371,9 @@ if (slug && preview) {
      needed only to take orders, so it is a to-do list, not a gate. */}}
 <section class="commerce-card commerce-stack" id="later-todo" aria-labelledby="later-heading">
     <h2 id="later-heading">Later to-do</h2>
-    <p class="commerce-muted">Your store is online. Finish these when you're ready to take orders online.</p>
+    <p class="commerce-muted">{{ if .Ready }}Your store is online and taking orders. One thing is still open.{{ else }}Your store is online. Finish these when you're ready to take orders online.{{ end }}</p>
     <ul class="commerce-stack launch-list">
-        {{ range .Checks }}{{ if and (not .Done) (ne .Key "live") }}
+        {{ range .Checks }}{{ if and (not .Done) (ne .Key "live") (or (not $.Ready) (eq .Key "tax")) }}
         <li data-check="{{ .Key }}">{{ .Label }}<br><span class="commerce-muted">{{ .Hint }}</span> <a class="commerce-link" href="{{ .Href }}">Do it</a></li>
         {{ end }}{{ end }}
     </ul>

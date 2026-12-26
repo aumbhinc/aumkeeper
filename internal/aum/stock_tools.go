@@ -62,8 +62,11 @@ type ReorderListOutput struct {
 	Truncated bool `json:"truncated"`
 	// NoReorderLevel counts active products with no reorder level set, so
 	// an empty list is not read as "everything is fine".
-	NoReorderLevel int    `json:"no_reorder_level"`
-	Message        string `json:"message"`
+	NoReorderLevel int `json:"no_reorder_level"`
+	// NotCounted counts active products left out because nobody has counted
+	// them yet, so their stock is unknown rather than 0.
+	NotCounted int    `json:"not_counted"`
+	Message    string `json:"message"`
 }
 
 // StockTools returns reorder_list over products.
@@ -115,13 +118,16 @@ func StockTools(products ProductLister) []Tool {
 				if p.ReorderLevel <= 0 {
 					out.NoReorderLevel++
 				}
+				if p.NotCounted {
+					out.NotCounted++
+				}
 				// The Products page's rule, shared (domain.OnReorderList).
 				if !p.OnReorderList() {
 					continue
 				}
 				line := ReorderLine{
 					ProductID: p.ID, SKU: p.SKU, Name: p.Name, Unit: p.Unit,
-					OnHand: p.StockQuantity, ReorderLevel: p.ReorderLevel, OutOfStock: p.StockQuantity <= 0,
+					OnHand: p.StockQuantity, ReorderLevel: p.ReorderLevel, OutOfStock: p.OutOfStock(),
 				}
 				if p.ReorderLevel > p.StockQuantity {
 					line.BelowLevelBy = p.ReorderLevel - p.StockQuantity
@@ -153,6 +159,9 @@ func StockTools(products ProductLister) []Tool {
 			default:
 				out.Message = "These products are out of stock or at their reorder level. This is a list to check: nothing was ordered and no stock was changed."
 			}
+			if out.NotCounted > 0 {
+				out.Message += fmt.Sprintf(" Active products not counted yet, so left out: %d. Count them on the Count stock page.", out.NotCounted)
+			}
 			return json.Marshal(out)
 		},
 	}}
@@ -178,6 +187,12 @@ func reorderEvidence(out ReorderListOutput, active int) []Evidence {
 		ev = append(ev, Evidence{
 			Check:    "Active products with no reorder level set",
 			Observed: fmt.Sprintf("%d, which this check cannot judge", out.NoReorderLevel),
+		})
+	}
+	if out.NotCounted > 0 {
+		ev = append(ev, Evidence{
+			Check:    "Active products not counted yet",
+			Observed: fmt.Sprintf("%d, whose stock is unknown", out.NotCounted),
 		})
 	}
 	return ev

@@ -12,13 +12,15 @@ import (
 )
 
 // Delegated support access (#870). A claimed business's owner lets AumKeeper
-// staff edit business info/hours ('info') and/or menu items ('catalog') for
-// a limited time. Staff can never publish, change selling prices, switch the
-// store on or create orders through it.
+// staff edit business info/hours ('info') and/or menu items ('catalog'), and
+// prepare a website design draft ('design', #1403), for a limited time. Staff can never publish, change selling prices, switch the
+// store on or create orders through it. 'routines' (#1683) lets staff enter
+// the store's answers and times as estimates and prepare a set as drafts;
+// only the owner confirms them and turns routines on (support_routines.go).
 
 var ErrDelegationInvalid = errors.New("invalid delegation")
 
-var delegationScopes = []string{"info", "catalog"}
+var delegationScopes = []string{"info", "catalog", "design", "routines"}
 
 type Delegation struct {
 	ID        int
@@ -161,7 +163,7 @@ func ActiveDelegation(ctx context.Context, pool *pgxpool.Pool, ws int, now time.
 // DelegatedActions lists what staff did under delegation, newest first.
 func DelegatedActions(ctx context.Context, pool *pgxpool.Pool, ws, limit int) ([]DelegatedAction, error) {
 	rows, err := pool.Query(ctx, `SELECT recorded_at, admin_email, action, detail::text FROM prospect_audit
-		WHERE workspace_id=$1 AND (detail->>'delegated'='true' OR action IN ('delegation_granted','delegation_revoked'))
+		WHERE workspace_id=$1 AND (detail->>'delegated'='true' OR action IN ('delegation_granted','delegation_revoked','routines_estimates_confirmed'))
 		ORDER BY id DESC LIMIT $2`, ws, limit)
 	if err != nil {
 		return nil, err

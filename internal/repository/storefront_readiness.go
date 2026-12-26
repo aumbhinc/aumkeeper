@@ -10,6 +10,9 @@ import (
 	"errors"
 	"time"
 
+	"aumkeeper/internal/currency"
+	"aumkeeper/internal/domain"
+
 	"github.com/jackc/pgx/v5"
 )
 
@@ -65,6 +68,17 @@ func (r StorefrontReadiness) Ready() bool {
 	return done == total
 }
 
+// TaxAsked reports whether the owner still has to say what tax online orders
+// charge. The page keeps asking after everything required is done.
+func (r StorefrontReadiness) TaxAsked() bool {
+	for _, c := range r.Checks {
+		if c.Key == "tax" {
+			return !c.Done
+		}
+	}
+	return false
+}
+
 // Next is the first required check not done, then the first recommended
 // one, or nil when everything is done.
 func (r StorefrontReadiness) Next() *StorefrontCheck {
@@ -95,11 +109,19 @@ func LoadStorefrontReadiness(ctx context.Context, db CommerceDB, workspaceID int
 	}
 	var forSale, inStock int
 	var code string
+	var tax domain.SaleTax
+	var country, taxName string
+	var taxAnswered bool
 	if err := db.QueryRow(ctx, `
 		SELECT count(*), count(*) FILTER (WHERE stock_quantity > 0),
-			(SELECT currency FROM workspaces WHERE id=$1) FROM products
+			(SELECT currency FROM workspaces WHERE id=$1),
+			(SELECT sales_tax_rate::float8 FROM workspaces WHERE id=$1),
+			(SELECT prices_include_tax FROM workspaces WHERE id=$1),
+			(SELECT country FROM workspaces WHERE id=$1),
+			(SELECT tax_name FROM workspaces WHERE id=$1),
+			`+taxAnsweredSQL+` FROM products
 		WHERE workspace_id=$1 AND online_published AND status='active' AND online_price IS NOT NULL
-	`, workspaceID).Scan(&forSale, &inStock, &code); err != nil {
+	`, workspaceID).Scan(&forSale, &inStock, &code, &tax.Rate, &tax.Inclusive, &country, &taxName, &taxAnswered); err != nil {
 		return StorefrontReadiness{}, err
 	}
 	hours := false
@@ -111,6 +133,7 @@ func LoadStorefrontReadiness(ctx context.Context, db CommerceDB, workspaceID int
 		hours = len(sched.Hours) > 0
 	}
 	r := StorefrontReadiness{Live: s.Enabled, Currency: code}
+	taxInline := currency.TaxFor(country, taxName, "").Inline()
 	r.Checks = []StorefrontCheck{
 		{Key: "name", Label: "Store name and web address", Hint: "Name your store and pick its web address.",
 			Href: "/online-store#store-details", Done: exists && s.Slug != "" && s.DisplayName != "", Required: true},
@@ -122,6 +145,11 @@ func LoadStorefrontReadiness(ctx context.Context, db CommerceDB, workspaceID int
 			Href: "/online-store#pickup", Done: hours, Required: true},
 		{Key: "products", Label: "Products for sale online", Hint: "Choose at least one product, in stock, for customers to order.",
 			Href: "/online-store/products", Done: inStock > 0, Required: true},
+		// A rate of 0 can mean "none, on purpose" or "never asked" (#1459).
+		// taxAnsweredSQL tells them apart. Nothing here says whether tax is
+		// due.
+		{Key: "tax", Label: "Tax on online orders", Hint: "Online orders charge no " + taxInline + " until you set a rate. Set yours, or confirm that you charge none.",
+			Href: "/settings/business", Done: tax.Rate > 0 || taxAnswered},
 		{Key: "logo", Label: "Store logo", Hint: "Upload your logo so customers recognize your store.",
 			Href: "/online-store#store-branding", Done: s.HasLogo},
 		{Key: "banner", Label: "Store banner", Hint: "Add a banner photo of your shop or products.",
@@ -132,25 +160,32 @@ func LoadStorefrontReadiness(ctx context.Context, db CommerceDB, workspaceID int
 	if forSale == 0 {
 		return r, nil
 	}
+	// Cost is compared with what the business keeps of the price (#1339). The
+	// query narrows to prices that could be under it; tax.Net decides, at the
+	// rate of the product's own tax category if it has one (#1536).
 	rows, err := db.Query(ctx, `
-		SELECT id, name, (online_price*100)::bigint, (cost*100)::bigint FROM products
-		WHERE workspace_id=$1 AND online_published AND status='active' AND online_price IS NOT NULL
-		AND (online_price*100 < $2 OR (cost > 0 AND online_price < cost))
-		ORDER BY id LIMIT 20
-	`, workspaceID, minPlausiblePriceCents)
+		SELECT p.id, p.name, (p.online_price*100)::bigint, (p.cost*100)::bigint, COALESCE(c.rate, $3::numeric)::float8
+		FROM products p LEFT JOIN tax_categories c ON c.workspace_id=p.workspace_id AND c.id=p.tax_category_id
+		WHERE p.workspace_id=$1 AND p.online_published AND p.status='active' AND p.online_price IS NOT NULL
+		AND (p.online_price*100 < $2 OR (p.cost > 0 AND p.online_price*100 < p.cost*(100+CASE WHEN $4 THEN COALESCE(c.rate, $3::numeric) ELSE 0 END)+1))
+		ORDER BY p.id
+	`, workspaceID, minPlausiblePriceCents, tax.Rate, tax.Inclusive)
 	if err != nil {
 		return StorefrontReadiness{}, err
 	}
 	defer rows.Close()
-	for rows.Next() {
+	for len(r.Warnings) < 20 && rows.Next() {
 		var w PriceWarning
-		if err := rows.Scan(&w.ProductID, &w.Name, &w.PriceCents, &w.CostCents); err != nil {
+		if err := rows.Scan(&w.ProductID, &w.Name, &w.PriceCents, &w.CostCents, &tax.Rate); err != nil {
 			return StorefrontReadiness{}, err
 		}
-		if w.CostCents > 0 && w.PriceCents < w.CostCents {
+		switch {
+		case w.CostCents > 0 && domain.Cents(tax.Net(domain.Dollars(w.PriceCents))) < w.CostCents:
 			w.Reason = "below what it costs you"
-		} else {
+		case w.PriceCents < minPlausiblePriceCents:
 			w.Reason = "unusually low"
+		default:
+			continue
 		}
 		r.Warnings = append(r.Warnings, w)
 	}

@@ -16,17 +16,57 @@
         </div>
     </header>
 
-    {{ if .Problem }}<p class="commerce-error" id="problem" role="alert">{{ .Problem }}{{ with .ProblemID }} <a class="commerce-link" href="#product-{{ . }}">Go to the product</a>{{ end }}</p>{{ end }}
+    {{ if .Problem }}<p class="commerce-error" id="problem" role="alert">{{ .Problem }}{{ with .ProblemID }} <a class="commerce-link" href="{{ if $.CheckAge }}/products/{{ . }}#age{{ else }}#product-{{ . }}{{ end }}">Go to the product</a>{{ end }}</p>{{ end }}
     {{ with .NewInquiries }}<p class="commerce-notice" role="status"><strong>{{ . }} new quote request{{ if ne . 1 }}s{{ end }}.</strong> <a class="commerce-link" href="/online-store/inquiries">Reply to customers</a></p>{{ end }}
     {{ with .Added }}<p class="commerce-notice" role="status">Products added to your online store: {{ . }}.</p>{{ end }}
+    {{ with .LeftOut }}{{ template "left_out" . }}{{ end }}
+    {{ with .NowOrdering }}<p class="commerce-notice" role="status">{{ if eq . "0" }}Nothing changed. Tick at least one item to let customers order it.{{ else }}Items now set to order instead of a quote: {{ . }}.{{ if not $.PickupReady }} Orders open once you <a class="commerce-link" href="/online-store#store-details">add a pickup address</a>. Until then customers can see these items but can't order them.{{ end }}{{ end }}</p>{{ end }}
     {{ if not .Open }}<p class="commerce-notice">Customers can't see these yet. <a href="/online-store">Turn on your store</a>.</p>{{ end }}
-    {{ if .Waiting }}
-    <form class="commerce-card commerce-stack" method="post">
-        <input type="hidden" name="action" value="all">
-        <p>Products with a price that aren't online yet: {{ .Waiting }}. Add them all for pickup at your shop prices.</p>
-        <div class="commerce-actions"><button class="commerce-button">Sell all online</button></div>
+    {{ with .Counts }}
+    <section class="commerce-card commerce-stack" id="publish-counts" aria-labelledby="counts-h">
+        <h2 id="counts-h">Your products</h2>
+        <ul>
+            <li><strong>{{ .Online }}</strong> online</li>
+            <li><strong>{{ .Ready }}</strong> ready to publish{{ with .ReadyNoStock }} ({{ . }} with no stock){{ end }}</li>
+            {{ template "publish_left_out" . }}
+        </ul>
+        {{ if .Ready }}
+        <form method="get" action="/online-store/products">
+            <input type="hidden" name="confirm" value="all">
+            <div class="commerce-actions"><button class="commerce-button">Publish all eligible products</button></div>
+        </form>
+        {{ end }}
+        {{/* A held category is published only by name, so its form shows even when it is the only one. */}}
+        {{ if or (gt (len .Categories) 1) .HeldCategory }}
+        <form class="commerce-stack" method="get" action="/online-store/products">
+            <input type="hidden" name="confirm" value="category">
+            <div class="commerce-field">
+                <label for="publish-category">{{ if .Ready }}Or publish one category{{ else }}Publish one category{{ end }}</label>
+                <select id="publish-category" name="category">
+                    {{ range .Categories }}<option value="{{ .Name }}">{{ or .Name "No category" }} ({{ .Ready }}){{ if .Held }}, look through it first{{ end }}</option>{{ end }}
+                </select>
+            </div>
+            <div class="commerce-actions"><button class="commerce-button commerce-secondary">Publish this category</button></div>
+        </form>
+        {{ end }}
+        {{ if or .Ready .HeldCategory }}<p class="commerce-muted">You see the numbers and confirm before anything goes online.</p>{{ end }}
+    </section>
+    {{ end }}
+
+    {{ if .QuoteItems }}
+    <form class="commerce-card commerce-stack" method="post" action="/online-store/products" aria-labelledby="quote-items-h">
+        <h2 id="quote-items-h">These have a price, but customers can only ask for a quote</h2>
+        <p>Tick the ones customers should be able to order. They pay you at pickup, at the price shown. “Request a quote” goes away for those items.</p>
+        <input type="hidden" name="action" value="take-orders">
+        {{ range .QuoteItems }}
+        <label class="commerce-check"><input type="checkbox" name="pick" value="{{ .ID }}"> <span>{{ .Name }} · {{ money $.Currency .PriceCents }}{{ if not .InStock }} <span class="commerce-muted">(out of stock: will show as sold out)</span>{{ end }}</span></label>
+        {{ end }}
+        {{ if not .PickupReady }}<p class="commerce-notice">Your store has no public pickup address, so it can't take orders yet. <a class="commerce-link" href="/online-store#store-details">Add the address first</a>, or customers will see these items with no way to order or ask.</p>{{ end }}
+        <div class="commerce-actions"><button class="commerce-button">Let customers order the ticked items</button></div>
     </form>
     {{ end }}
+
+    {{ with .QuoteLeftOut }}<p class="commerce-notice" id="quote-left-out">{{ if eq . 1 }}1 item that takes quotes looks like tobacco, vapor or alcohol, so it isn't in a list to tick. Change it on the product's own page.{{ else }}{{ . }} items that take quotes look like tobacco, vapor or alcohol, so they aren't in a list to tick. Change those one at a time on each product's own page.{{ end }}</p>{{ end }}
 
     {{ if or .Blocked .Warned .StoreIssues }}
     <section class="commerce-card commerce-stack" aria-labelledby="review-h">
@@ -59,7 +99,7 @@
         <form class="commerce-card commerce-stack" method="post" aria-labelledby="product-{{ .ID }}">
             <h2 id="product-{{ .ID }}">{{ .Name }}</h2>
             <input type="hidden" name="id" value="{{ .ID }}">
-            {{ if $.WaitingOnly }}<label class="commerce-check"><input type="checkbox" name="pick" value="{{ .ID }}" form="publish-picked" checked> Include in “Sell the chosen ones”</label>{{ end }}
+            {{ if and $.WaitingOnly (not .Look) }}<label class="commerce-check"><input type="checkbox" name="pick" value="{{ .ID }}" form="publish-picked"{{ if .PreTick }} checked{{ end }}> Include in “Sell the chosen ones”</label>{{ if .Held }}<p class="commerce-small commerce-muted">Not ticked: many products in its category have an age limit or look like tobacco, vapor or alcohol. Tick it only if anyone can buy it.</p>{{ end }}{{ end }}
             {{ $name := .Name }}{{ with .Issues }}
             <ul aria-label="Issues for {{ $name }}">
                 {{ range . }}<li>{{ if .Blocking }}<strong>Fix:</strong>{{ else }}Check:{{ end }} {{ .Message }} <a class="commerce-link" href="{{ .Link }}">{{ .LinkText }}</a></li>{{ end }}
@@ -69,8 +109,17 @@
                 Online price ({{ symbol $.Currency }})
                 <input id="price-{{ .ID }}" name="price" type="number" inputmode="decimal" min="0" max="9999999999" step="0.01" required value="{{ price .PriceCents }}">
             </label>
-            {{ if or .Pickup (not .Inquiry) }}<input type="hidden" name="pickup" value="on">{{ end }}
-            {{ if .Inquiry }}<input type="hidden" name="inquiry" value="on">{{ end }}
+            {{/* Not in the store yet: start from ordering, or asking when it has no price. */}}
+            {{ $mode := .Mode }}{{ if and (not .Published) (eq $mode "show") }}{{ $mode = "order" }}{{ end }}
+            <label class="commerce-field">
+                How customers buy it
+                <select id="mode-{{ .ID }}" name="mode">
+                    <option value="order"{{ if eq $mode "order" }} selected{{ end }}>Order online, pay at pickup</option>
+                    <option value="quote"{{ if eq $mode "quote" }} selected{{ end }}>Ask for a quote</option>
+                    {{ if eq $mode "order_or_quote" }}<option value="order_or_quote" selected>Order online or ask for a quote</option>{{ end }}
+                    <option value="show"{{ if eq $mode "show" }} selected{{ end }}>Show only</option>
+                </select>
+            </label>
             {{ if .Delivery }}<input type="hidden" name="delivery" value="on">{{ end }}
             {{ if .Shipping }}<input type="hidden" name="shipping" value="on">{{ end }}
             <label class="commerce-check">
@@ -85,7 +134,7 @@
         </section>
         {{ end }}
     </div>
-    {{ if .Next }}<a class="commerce-link" href="?after={{ .Next }}">More products</a>{{ end }}
+    {{ if .Next }}<a class="commerce-link" href="?after={{ .Next }}{{ if .WaitingOnly }}&amp;show=waiting{{ end }}">More products</a>{{ end }}
 </main>
-<script defer src="/static/js/ask-aum.js?v=020bd6fc" data-mode="shop"></script></body>
+<script defer src="/static/js/ask-aum.js?v=9c0e4039" data-mode="shop"></script></body>
 </html>

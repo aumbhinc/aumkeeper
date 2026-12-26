@@ -4,11 +4,14 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
 	"io"
 	"log"
 	"net/http"
+	"net/http/httptrace"
 	"os"
 	"strings"
+	"sync/atomic"
 
 	"github.com/anthropics/anthropic-sdk-go/v2/option"
 )
@@ -52,10 +55,24 @@ func (g *Guard) middleware(req *http.Request, next option.MiddlewareNext) (*http
 	if err != nil {
 		return nil, err
 	}
+	// A connection for this request means it may have left for the provider;
+	// without one it certainly has not.
+	var sent atomic.Bool
+	req = req.WithContext(httptrace.WithClientTrace(ctx, &httptrace.ClientTrace{
+		GotConn: func(httptrace.GotConnInfo) { sent.Store(true) },
+	}))
 	// Settling must happen even if the caller gave up.
 	after := context.WithoutCancel(ctx)
 	resp, err := next(req)
 	if err != nil || resp == nil || resp.StatusCode >= 300 {
+		// The person left after the request was sent: the provider may still
+		// do the work and bill it, so keep the worst case (#1431).
+		if err != nil && sent.Load() && errors.Is(ctx.Err(), context.Canceled) {
+			if serr := g.settleEstimate(after, id, model, estimate); serr != nil {
+				log.Printf("⚠️ aispend settle %d: %v", id, serr)
+			}
+			return resp, err
+		}
 		if rerr := g.Release(after, id); rerr != nil {
 			log.Printf("⚠️ aispend release %d: %v", id, rerr)
 		}

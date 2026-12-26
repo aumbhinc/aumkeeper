@@ -12,7 +12,8 @@
     <style>
     .shop-product-page{display:grid;gap:20px}
     .shop-product-page img,.shop-product-page .commerce-photo{width:100%;max-width:480px;height:auto;aspect-ratio:1;object-fit:contain;border-radius:var(--radius-lg)}
-    .shop-product-page .commerce-photo{display:grid;place-items:center;font-size:3rem}
+    .shop-product-page .commerce-photo{display:grid;place-items:center;font-size:3rem;max-height:320px}
+    .shop-product-page .commerce-art .food-icon{width:auto;height:45%;aspect-ratio:1}
     @media (min-width:760px){.shop-product-page{grid-template-columns:minmax(0,1fr) minmax(0,1fr)}}
     </style>
 </head>
@@ -26,14 +27,14 @@
         {{ if .Product.PhotoVersion }}
         <img src="/shop/{{ .Store.Slug }}/photo/{{ .Product.ID }}?v={{ .Product.PhotoVersion }}" alt="" decoding="async">
         {{ else }}
-        <div class="commerce-photo" aria-hidden="true">{{ printf "%.1s" .Product.Name }}</div>
+        <div class="commerce-photo commerce-art" aria-hidden="true">{{ template "food_icons" }}{{ template "shop_icons" }}{{ template "food_icon" (shopicon .Product.Category .Product.Name) }}</div>
         {{ end }}
         <div class="commerce-stack">
             <h1 id="product-name" style="overflow-wrap:anywhere">{{ .Product.Name }}</h1>
             {{ with .Product.Variant }}<p><span class="commerce-muted">Option:</span> {{ . }}</p>{{ end }}
             <p><strong class="commerce-price">{{ if and .Product.Inquiry (eq .Product.PriceCents 0) }}Price on request{{ else }}{{ money .Store.Currency .Product.PriceCents }}{{ end }}</strong></p>
             {{ if or .Product.Pickup .Product.Delivery .Product.Shipping }}
-            <p class="{{ if not .Product.InStock }}commerce-muted{{ end }}">{{ if .Product.InStock }}Available{{ else }}Sold out{{ end }}</p>
+            <p class="{{ if not .Product.InStock }}commerce-muted{{ end }}">{{ if .Product.InStock }}Available{{ else if .Product.NotCounted }}Not available online yet{{ else }}Sold out{{ end }}</p>
             {{ end }}
             {{ with .Product.Description }}<p class="commerce-description">{{ . }}</p>{{ end }}
             {{ if .CanOrder }}
@@ -77,5 +78,5 @@
     });
 })();
 </script>
-</body>
+<script defer src="/static/js/ask-aum.js?v=9c0e4039" data-mode="shop"></script></body>
 </html>

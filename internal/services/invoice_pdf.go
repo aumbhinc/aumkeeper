@@ -6,10 +6,10 @@ import (
 	"errors"
 	"fmt"
 	"math"
-	"strconv"
 	"strings"
 
 	"aumkeeper/internal/brand"
+	"aumkeeper/internal/currency"
 	"aumkeeper/internal/domain"
 	"aumkeeper/internal/repository"
 
@@ -22,8 +22,8 @@ type InvoicePDF struct {
 	PDF      []byte
 }
 
-// InvoicePDF renders one invoice as a US Letter PDF, with business as the
-// sender's name. It returns repository.ErrNotFound for an invoice that is
+// InvoicePDF renders one invoice as a PDF, with business as the sender's
+// name, in the workspace's currency and on its country's paper. It returns repository.ErrNotFound for an invoice that is
 // not in the workspace.
 func (s *InvoiceService) InvoicePDF(ctx context.Context, workspaceID, invoiceID int, business string) (InvoicePDF, error) {
 	invoices, err := s.ListInvoices(ctx, workspaceID, invoiceID)
@@ -34,7 +34,12 @@ func (s *InvoiceService) InvoicePDF(ctx context.Context, workspaceID, invoiceID 
 		if inv.ID != invoiceID {
 			continue
 		}
-		data, err := renderInvoice(business, inv, s.Today(ctx), customerOutstanding(inv, invoices)...)
+		// Read here so downloads, emails and automatic reminders all get it.
+		country, code, err := s.repo.Locale(ctx, workspaceID)
+		if err != nil {
+			return InvoicePDF{}, fmt.Errorf("invoice currency: %w", err)
+		}
+		data, err := renderInvoice(currency.Locale{Country: country, Currency: code}, business, inv, s.Today(ctx), customerOutstanding(inv, invoices)...)
 		if err != nil {
 			return InvoicePDF{}, fmt.Errorf("render invoice: %w", err)
 		}
@@ -47,8 +52,10 @@ func (s *InvoiceService) InvoicePDF(ctx context.Context, workspaceID, invoiceID 
 	return InvoicePDF{}, repository.ErrNotFound
 }
 
-func renderInvoice(business string, inv domain.Invoice, today interface{ Format(string) string }, outstanding ...domain.Invoice) ([]byte, error) {
-	pdf := fpdf.New("P", "mm", "Letter", "")
+func renderInvoice(locale currency.Locale, business string, inv domain.Invoice, today interface{ Format(string) string }, outstanding ...domain.Invoice) ([]byte, error) {
+	pdf := fpdf.New("P", "mm", paperSize(locale.Country), "")
+	cur := currency.For(locale.Currency)
+	money := cur.Format
 	tr := pdf.UnicodeTranslatorFromDescriptor("")
 	const (
 		margin = 18.0
@@ -102,6 +109,14 @@ func renderInvoice(business string, inv domain.Invoice, today interface{ Format(
 	pdf.SetX(margin)
 	pdf.CellFormat(contentW, 6, status, "", 1, "R", false, 0, "")
 
+	// The seller's tax registration number, when it has one (#1339).
+	if inv.Tax.Number != "" {
+		pdf.SetX(margin)
+		pdf.SetFont("Helvetica", "", 9)
+		setTextColor(pdf, brand.TextMuted)
+		pdf.CellFormat(contentW, 5, tr(fit(pdf, inv.Tax.NumberLabel+" "+inv.Tax.Number, contentW)), "", 1, "L", false, 0, "")
+	}
+
 	// Bill to (left) and invoice facts (right).
 	top := pdf.GetY() + 4
 	pdf.SetXY(margin, top)
@@ -140,6 +155,9 @@ func renderInvoice(business string, inv domain.Invoice, today interface{ Format(
 		{"Due", inv.DueDate.Format(day)},
 		{"Order", inv.Order.Code()},
 	}
+	if cur.Code != currency.DefaultCode {
+		facts = append(facts, [2]string{"Currency", cur.Code})
+	}
 	y := top
 	for _, f := range facts {
 		pdf.SetXY(pageW-margin-70, y)
@@ -162,7 +180,7 @@ func renderInvoice(business string, inv domain.Invoice, today interface{ Format(
 		amountLabel = "Balance due"
 	}
 	pdf.CellFormat(30, 9, " "+amountLabel, "", 0, "L", true, 0, "")
-	pdf.CellFormat(40, 9, money(shown)+" ", "", 1, "R", true, 0, "")
+	amountCell(pdf, cur, 40, 9, money(shown)+" ", "", 1, "R", true)
 	y += 11
 
 	// Items.
@@ -209,6 +227,10 @@ func renderInvoice(business string, inv domain.Invoice, today interface{ Format(
 			money(it.LineTotal),
 		}
 		for i, col := range cols {
+			if i >= 3 { // unit price and amount
+				amountCell(pdf, cur, col.w, 8, tr(vals[i]), "B", 0, col.align, false)
+				continue
+			}
 			pdf.CellFormat(col.w, 8, tr(vals[i]), "B", 0, col.align, false, 0, "")
 		}
 		pdf.Ln(-1)
@@ -219,27 +241,57 @@ func renderInvoice(business string, inv domain.Invoice, today interface{ Format(
 		pdf.AddPage()
 	}
 	// Subtotal, discount and sales tax, when the order had any.
-	if o := inv.Order; o.ItemDiscounts() > 0 || o.Discount > 0 || o.Tax > 0 {
+	detailed := inv.Order.HasTaxCategories()
+	added, notes := domain.TaxLines(inv.Order.TaxByRate(), inv.Order.TaxInclusive, detailed, inv.Tax.Label())
+	taxLabel := func(l domain.TaxLine) string {
+		if l.Base > 0 {
+			return l.Label + " on " + money(l.Base)
+		}
+		return l.Label
+	}
+	if o := inv.Order; o.ItemDiscounts() > 0 || o.Discount > 0 || (o.Tax > 0 && !o.TaxInclusive) {
 		pdf.SetFont("Helvetica", "", 10)
 		setTextColor(pdf, brand.Text)
 		row := func(label, amount string) {
 			pdf.SetX(pageW - margin - 110)
 			pdf.CellFormat(70, 7, tr(label), "", 0, "L", false, 0, "")
-			pdf.CellFormat(40, 7, amount, "", 1, "R", false, 0, "")
+			amountCell(pdf, cur, 40, 7, amount, "", 1, "R", false)
 		}
 		row("Subtotal", money(o.Subtotal))
-		if o.Discount > 0 {
-			row("Discount", "-"+money(o.Discount))
+		if d := o.GivenDiscount(); d > 0 {
+			row("Discount", "-"+money(d))
 		}
-		if o.Tax > 0 {
-			row(fmt.Sprintf("Sales tax (%s%%)", strconv.FormatFloat(o.TaxRate, 'f', -1, 64)), money(o.Tax))
+		if o.TaxRemoved > 0 {
+			row(inv.Tax.Label()+" removed", "-"+money(o.TaxRemoved))
+		}
+		for _, l := range added {
+			row(taxLabel(l), money(l.Amount))
 		}
 	}
 	pdf.SetX(pageW - margin - 70)
 	pdf.SetFont("Helvetica", "B", 12)
 	setTextColor(pdf, brand.Text)
 	pdf.CellFormat(30, 9, "Total", "", 0, "L", false, 0, "")
-	pdf.CellFormat(40, 9, money(inv.Amount), "", 1, "R", false, 0, "")
+	amountCell(pdf, cur, 40, 9, money(inv.Amount), "", 1, "R", false)
+	// Tax inside the prices comes after the total it is part of (#1339).
+	// What was sold with none follows (#1536).
+	if o := inv.Order; len(notes) > 0 {
+		if o.Tax > 0 && o.TaxInclusive {
+			notes = append(notes, domain.TaxLine{Label: "Amount before " + inv.Tax.Inline(), Amount: domain.Dollars(domain.Cents(o.Total) - domain.Cents(o.Tax))})
+		}
+		pdf.SetFont("Helvetica", "", 10)
+		setTextColor(pdf, brand.Text)
+		for _, l := range notes {
+			if detailed && pdf.GetY()+7 > contentBottom {
+				pdf.AddPage()
+				pdf.SetFont("Helvetica", "", 10)
+				setTextColor(pdf, brand.Text)
+			}
+			pdf.SetX(pageW - margin - 110)
+			pdf.CellFormat(70, 7, tr(fit(pdf, taxLabel(l), 70)), "", 0, "L", false, 0, "")
+			amountCell(pdf, cur, 40, 7, money(l.Amount), "", 1, "R", false)
+		}
+	}
 
 	// Payments received and the balance.
 	if len(inv.Payments) > 0 && inv.Status != domain.InvoiceStatusVoid {
@@ -255,13 +307,13 @@ func renderInvoice(business string, inv domain.Invoice, today interface{ Format(
 			}
 			pdf.SetX(pageW - margin - 110)
 			pdf.CellFormat(70, 7, tr(fit(pdf, label, 70)), "", 0, "L", false, 0, "")
-			pdf.CellFormat(40, 7, "-"+money(p.Amount), "", 1, "R", false, 0, "")
+			amountCell(pdf, cur, 40, 7, "-"+money(p.Amount), "", 1, "R", false)
 		}
 		pdf.SetX(pageW - margin - 70)
 		pdf.SetFont("Helvetica", "B", 12)
 		setTextColor(pdf, brand.Text)
 		pdf.CellFormat(30, 9, "Balance due", "T", 0, "L", false, 0, "")
-		pdf.CellFormat(40, 9, money(inv.Balance()), "T", 1, "R", false, 0, "")
+		amountCell(pdf, cur, 40, 9, money(inv.Balance()), "T", 1, "R", false)
 	}
 
 	// Account balances are current recorded balances, not reconstructed history.
@@ -289,7 +341,7 @@ func renderInvoice(business string, inv domain.Invoice, today interface{ Format(
 			pdf.SetFont("Helvetica", "", 10)
 			pdf.CellFormat(contentW-90, 7, other.Code(), "", 0, "L", false, 0, "")
 			pdf.CellFormat(45, 7, other.DueDate.Format(day), "", 0, "L", false, 0, "")
-			pdf.CellFormat(45, 7, money(other.Balance()), "", 1, "R", false, 0, "")
+			amountCell(pdf, cur, 45, 7, money(other.Balance()), "", 1, "R", false)
 			previous += int64(math.Round(other.Balance() * 100))
 		}
 		if pdf.GetY()+28 > contentBottom {
@@ -297,11 +349,11 @@ func renderInvoice(business string, inv domain.Invoice, today interface{ Format(
 		}
 		pdf.SetFont("Helvetica", "B", 10)
 		pdf.CellFormat(contentW-45, 7, "Other outstanding invoices", "", 0, "L", false, 0, "")
-		pdf.CellFormat(45, 7, money(float64(previous)/100), "", 1, "R", false, 0, "")
+		amountCell(pdf, cur, 45, 7, money(float64(previous)/100), "", 1, "R", false)
 		pdf.CellFormat(contentW-45, 7, "This invoice balance", "", 0, "L", false, 0, "")
-		pdf.CellFormat(45, 7, money(inv.Balance()), "", 1, "R", false, 0, "")
+		amountCell(pdf, cur, 45, 7, money(inv.Balance()), "", 1, "R", false)
 		pdf.CellFormat(contentW-45, 9, "Total account balance due", "T", 0, "L", false, 0, "")
-		pdf.CellFormat(45, 9, money(float64(previous+int64(math.Round(inv.Balance()*100)))/100), "T", 1, "R", false, 0, "")
+		amountCell(pdf, cur, 45, 9, money(float64(previous+int64(math.Round(inv.Balance()*100)))/100), "T", 1, "R", false)
 	}
 
 	// Notes.

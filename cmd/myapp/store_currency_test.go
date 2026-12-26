@@ -165,7 +165,11 @@ func testStoreCurrency(t *testing.T, dbURL, code, price, raised, sale, total, co
 		t.Fatalf("sent %d emails, want the owner's and the customer's", len(*mails))
 	}
 	for _, m := range *mails {
-		check("email "+m.Subject, m.Body, total, "Sales tax: ")
+		check("email "+m.Subject, m.Body, total)
+		// A business in Nepal that charges no VAT doesn't mention it (#1339).
+		if got := strings.Contains(m.Body, "Sales tax: "); got != (code == "USD") || strings.Contains(m.Body, "VAT") {
+			t.Errorf("tax line in %q:\n%s", m.Subject, m.Body)
+		}
 	}
 
 	var notes string
@@ -174,7 +178,7 @@ func testStoreCurrency(t *testing.T, dbURL, code, price, raised, sale, total, co
 	}
 	check("pickup task", notes, total+" due")
 
-	resumed, err := parked.Resume(ctx, ws, parkedSale.ID, owner.User)
+	resumed, err := parked.Resume(ctx, ws, parkedSale.ID, owner.User, "")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -205,7 +209,7 @@ func testStoreCurrency(t *testing.T, dbURL, code, price, raised, sale, total, co
 	exec(`UPDATE invoices SET status = 'unpaid', amount_paid = 0, paid_on = NULL, issue_date = current_date - 10, due_date = current_date - 5 WHERE order_id = $1`, made.ID)
 	exec(`UPDATE subscriptions SET status = 'active' WHERE workspace_id = $1`, ws)
 	today := time.Now().UTC().Truncate(24 * time.Hour)
-	due, err := repository.NewDigestStore(repos).Due(ctx, today)
+	due, err := repository.NewDigestStore(repos).Due(ctx, func(string) (time.Time, bool) { return today, true })
 	if err != nil || len(due) != 1 {
 		t.Fatalf("digest due = %v, %v", due, err)
 	}

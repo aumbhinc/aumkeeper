@@ -4,6 +4,8 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"io"
+	"net"
 	"strings"
 	"testing"
 	"time"
@@ -21,7 +23,25 @@ type fakeStore struct {
 	spaces   []Workspace
 }
 
-func (f *fakeStore) Record(_ context.Context, s Sent) error { f.sent = append(f.sent, s); return nil }
+func (f *fakeStore) Claim(ctx context.Context, s Sent) (int64, bool, error) {
+	if err := ctx.Err(); err != nil {
+		return 0, false, err
+	}
+	for _, p := range f.sent {
+		if p.InvoiceID == s.InvoiceID && p.Kind == s.Kind && p.To == s.To && s.SentAt.Sub(p.SentAt) < RepeatWindow {
+			return 0, false, nil
+		}
+	}
+	f.sent = append(f.sent, s)
+	return int64(len(f.sent)), true, nil
+}
+func (f *fakeStore) Release(ctx context.Context, _ int, id int64) error {
+	if err := ctx.Err(); err != nil {
+		return err
+	}
+	f.sent = append(f.sent[:id-1], f.sent[id:]...)
+	return nil
+}
 func (f *fakeStore) ClaimAuto(_ context.Context, ws, inv int, kind, _ string) (bool, error) {
 	k := fmt.Sprint(ws, inv, kind)
 	if f.claims[k] {
@@ -101,6 +121,40 @@ func TestSendInvoice(t *testing.T) {
 	}
 	if len(store.sent) != 1 || store.sent[0].Kind != KindInvoice || store.sent[0].SentBy != "ana@rivera.test" || store.sent[0].To != "carl@client.test" {
 		t.Errorf("log %+v", store.sent)
+	}
+}
+
+// A mail server that hangs uses up the send's whole time. The invoice must
+// still not say it was emailed, and can be sent again at once (#1519).
+func TestSendToAHungMailServerLeavesNoRecord(t *testing.T) {
+	ln, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer ln.Close()
+	go func() {
+		conn, err := ln.Accept()
+		if err != nil {
+			return
+		}
+		defer conn.Close()
+		io.Copy(io.Discard, conn) // takes the connection and never says a word
+	}()
+	defer func(d time.Duration) { sendTimeout = d }(sendTimeout)
+	sendTimeout = 200 * time.Millisecond
+
+	mm, store, m := setup(date(2026, 12, 8), invoice(7, domain.InvoiceStatusUnpaid, date(2026, 12, 30), "carl@client.test"))
+	mm.Mail = &mail.SMTPMailer{Addr: ln.Addr().String(), Host: "127.0.0.1", From: "no-reply@aumkeeper.com"}
+	req := Request{WorkspaceID: 1, InvoiceID: 7, Business: "Rivera Coffee"}
+	if _, err := mm.Send(context.Background(), req); !errors.Is(err, context.DeadlineExceeded) {
+		t.Fatalf("hung mail server: %v", err)
+	}
+	if len(store.sent) != 0 {
+		t.Fatalf("the invoice still says it was emailed: %+v", store.sent)
+	}
+	mm.Mail = m
+	if _, err := mm.Send(context.Background(), req); err != nil || len(m.sent) != 1 {
+		t.Errorf("sending again: %v, %d emails", err, len(m.sent))
 	}
 }
 
@@ -232,7 +286,7 @@ func TestRunReminders(t *testing.T) {
 		t.Fatalf("second run sent %d; each reminder goes once", n)
 	}
 	if len(store.sent) != 0 {
-		t.Error("automatic sends are logged by the claim, not Record")
+		t.Error("automatic sends are logged by ClaimAuto, not Claim")
 	}
 
 	// A failed send is released and retried.
@@ -244,5 +298,17 @@ func TestRunReminders(t *testing.T) {
 	m2.err = nil
 	if n, _ := mm2.RunReminders(context.Background()); n != 1 {
 		t.Fatalf("retry sent %d", n)
+	}
+
+	// One the mail server may have taken is not: the next hourly runs would
+	// send the customer the same reminder again.
+	mm3, store3, m3 := setup(today, invoice(1, domain.InvoiceStatusUnpaid, date(2026, 12, 6), "a@x.test"))
+	m3.err = fmt.Errorf("smtp send: %w: %w", mail.ErrUnconfirmed, context.DeadlineExceeded)
+	if n, _ := mm3.RunReminders(context.Background()); n != 0 || store3.released != 0 {
+		t.Fatalf("unconfirmed: n %d released %d", n, store3.released)
+	}
+	m3.err = nil
+	if n, _ := mm3.RunReminders(context.Background()); n != 0 {
+		t.Fatalf("an unconfirmed reminder was sent again (%d)", n)
 	}
 }

@@ -31,9 +31,8 @@ var ErrStaleOwnerDecision = errors.New("recommendation is no longer current")
 // count stays the same.
 func identifyByRecords(ctx context.Context, tx db, ws int, today time.Time, ds []domain.OwnerDecision) ([]domain.OwnerDecision, error) {
 	records := map[string]string{
-		"inventory": `SELECT COALESCE(string_agg(id::text, ',' ORDER BY id), '') FROM products
-			WHERE workspace_id = $1 AND $2::date IS NOT NULL AND status = 'active'
-			  AND (stock_quantity <= 0 OR (reorder_level > 0 AND stock_quantity <= reorder_level))`,
+		"inventory": `SELECT COALESCE(string_agg(id::text, ',' ORDER BY id), '') FROM products p
+			WHERE p.workspace_id = $1 AND $2::date IS NOT NULL AND ` + onReorderList,
 		"workforce-tasks": `SELECT COALESCE(string_agg(id::text, ',' ORDER BY id), '') FROM tasks
 			WHERE workspace_id = $1 AND status IN ('todo', 'in_progress') AND due_date < $2::date`,
 		"receivables": `SELECT COALESCE(string_agg(id::text, ',' ORDER BY id), '') FROM invoices

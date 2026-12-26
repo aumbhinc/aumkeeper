@@ -1,0 +1,65 @@
+{
+  "key": "us-la-bossier-city",
+  "name": "Bossier City",
+  "within": "us-la",
+  "checked": "2026-12-23",
+  "unknown": [
+    "Bossier City changed its Sunday rule on 2 July 2024 (Ordinance 77, listed in the city's own code). Stores may now sell liquor on Sunday too. The hours, 7:00 to midnight, are from news of the vote. Check them on your permit or with the city License Division."
+  ],
+  "change": [
+    {
+      "key": "la-server-permits",
+      "add_steps": [
+        "Bossier City: each person who handles alcohol has the city's employee card before their first day"
+      ]
+    }
+  ],
+  "add": [
+    {
+      "key": "alcohol-hours",
+      "title": "Stop alcohol sales on time",
+      "category": "compliance",
+      "department": "store",
+      "role": "Shift lead",
+      "location": "Coolers",
+      "priority": "critical",
+      "cadence": "daily at 01:45",
+      "due_minutes": 15,
+      "steps": [
+        "Lock or cover the alcohol. No sales from 2:00 to 7:00 in the morning, any day",
+        "Set the register to refuse alcohol until 7:00",
+        "If a customer argues, say it is the law and call the manager"
+      ],
+      "basis": "law",
+      "minutes": 4,
+      "needs": [
+        "alcohol"
+      ],
+      "source": "Bossier City Code 6-9",
+      "confirm": "Confirm the hours with the city first."
+    },
+    {
+      "key": "alcohol-sunday-night",
+      "title": "Sunday night: alcohol stops at midnight",
+      "category": "compliance",
+      "department": "store",
+      "role": "Shift lead",
+      "location": "Coolers",
+      "priority": "critical",
+      "cadence": "weekly on sun at 23:45",
+      "due_minutes": 15,
+      "steps": [
+        "Lock or cover all alcohol by midnight. No sales until 7:00 on Monday",
+        "Set the register to refuse alcohol until then",
+        "If a customer argues, say it is the law and call the manager"
+      ],
+      "basis": "law",
+      "minutes": 4,
+      "needs": [
+        "alcohol"
+      ],
+      "source": "Bossier City Code 6-10, Ordinance 77 of 2024",
+      "confirm": "Confirm the Sunday hours with the city first."
+    }
+  ]
+}

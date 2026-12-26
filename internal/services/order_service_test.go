@@ -50,6 +50,11 @@ func (f *fakeOrderRepo) Get(_ context.Context, _, id int) (domain.Order, error) 
 	return domain.Order{}, repository.ErrNotFound
 }
 
+func (f *fakeOrderRepo) KeyClosed(context.Context, int, string) (bool, error) { return false, f.err }
+func (f *fakeOrderRepo) CloseKey(ctx context.Context, ws, _ int, token string) (int, error) {
+	return f.PlacedWith(ctx, ws, token)
+}
+
 func (f *fakeOrderRepo) PlacedWith(_ context.Context, _ int, token string) (int, error) {
 	for _, o := range f.created {
 		if token != "" && o.ClientToken == token {
@@ -64,7 +69,13 @@ func (f *fakeOrderRepo) Currency(context.Context, int) (string, error) { return 
 
 func (f *fakeOrderRepo) TaxRate(context.Context, int) (float64, error) { return f.taxRate, f.err }
 
-func (f *fakeOrderRepo) SetTaxRate(_ context.Context, _ int, rate float64) error {
+func (f *fakeOrderRepo) TaxAsked(context.Context, int) (bool, error) { return false, f.err }
+
+func (f *fakeOrderRepo) SaleTax(context.Context, int) (domain.SaleTax, error) {
+	return domain.SaleTax{Rate: f.taxRate}, f.err
+}
+
+func (f *fakeOrderRepo) SetTaxRate(_ context.Context, _, _ int, rate float64) error {
 	f.setRates = append(f.setRates, rate)
 	return f.err
 }
@@ -78,8 +89,8 @@ func (f *fakeOrderRepo) Create(_ context.Context, o domain.Order) (domain.Order,
 	return o, nil
 }
 
-func (f *fakeOrderRepo) ListOpenPickup(context.Context, int, int) ([]domain.Order, error) {
-	panic("unexpected ListOpenPickup call")
+func (f *fakeOrderRepo) Page(context.Context, int, repository.OrderPage) (repository.OrderPageResult, error) {
+	panic("unexpected Page call")
 }
 
 func (f *fakeOrderRepo) List(context.Context, int, int) ([]domain.Order, error) {
@@ -286,11 +297,11 @@ func TestSetTaxRate(t *testing.T) {
 	repo := &fakeOrderRepo{}
 	svc := NewOrderService(repo, nil)
 	for _, bad := range []float64{-1, 30.5, math.NaN()} {
-		if err := svc.SetTaxRate(context.Background(), 1, bad); !errors.Is(err, ErrTaxRate) {
+		if err := svc.SetTaxRate(context.Background(), 1, 2, bad); !errors.Is(err, ErrTaxRate) {
 			t.Errorf("%v: want ErrTaxRate, got %v", bad, err)
 		}
 	}
-	if err := svc.SetTaxRate(context.Background(), 1, 8.87549); err != nil || repo.setRates[0] != 8.875 {
+	if err := svc.SetTaxRate(context.Background(), 1, 2, 8.87549); err != nil || repo.setRates[0] != 8.875 {
 		t.Fatalf("set: %v %v", err, repo.setRates)
 	}
 }

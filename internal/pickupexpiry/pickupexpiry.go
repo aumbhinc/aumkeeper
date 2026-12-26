@@ -1,7 +1,7 @@
-// Package pickupexpiry cancels online pickup orders that staff never
-// accepted within 48 hours (#527, owner decision of 15 Dec 2026). Only
-// orders placed after the recorded go-live moment are ever touched, each
-// run is capped, and every run logs what it did.
+// Package pickupexpiry cancels online pickup orders past the deadlines in
+// their store's rules (#527, #1556): 48 hours to accept by default, and none
+// to collect. Only orders placed after the recorded go-live moment are ever
+// touched, each run is capped, and every run logs what it did.
 package pickupexpiry
 
 import (

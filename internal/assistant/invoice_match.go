@@ -118,21 +118,12 @@ func matchInvoiceProducts(products []domain.Product, desc string) []domain.Produ
 		code = normalize(code)
 		return code != "" && slices.Contains(codes, code)
 	}
-	var byCode []domain.Product
-	for _, p := range products {
-		if p.Status != domain.ProductStatusActive {
-			continue
+	if byCode := productsWithCode(products, has); len(byCode) > 0 {
+		out := make([]domain.Product, len(byCode))
+		for i, h := range byCode {
+			out[i] = h.product
 		}
-		hit := has(p.SKU) || slices.ContainsFunc(p.Barcodes, has)
-		for _, pk := range p.Packs {
-			hit = hit || has(pk.SKU) || slices.ContainsFunc(pk.Barcodes, has)
-		}
-		if hit {
-			byCode = append(byCode, p)
-		}
-	}
-	if len(byCode) > 0 {
-		return byCode
+		return out
 	}
 	words := nameWords(desc)
 	if m := wholeWordMatches(products, words); len(m) > 0 {
@@ -149,6 +140,35 @@ func matchInvoiceProducts(products []domain.Product, desc string) []domain.Produ
 		}
 	}
 	return byName
+}
+
+// codeHit is a product one of whose codes was given. pack is the pack the
+// code belongs to, nil when it is the product's own.
+type codeHit struct {
+	product domain.Product
+	pack    *domain.Pack
+}
+
+// productsWithCode finds the active products with a SKU or barcode, their own
+// or one of their packs', that has reports.
+func productsWithCode(products []domain.Product, has func(string) bool) []codeHit {
+	var out []codeHit
+	for _, p := range products {
+		if p.Status != domain.ProductStatusActive {
+			continue
+		}
+		if has(p.SKU) || slices.ContainsFunc(p.Barcodes, has) {
+			out = append(out, codeHit{product: p})
+			continue
+		}
+		for i, pk := range p.Packs {
+			if has(pk.SKU) || slices.ContainsFunc(pk.Barcodes, has) {
+				out = append(out, codeHit{p, &p.Packs[i]})
+				break
+			}
+		}
+	}
+	return out
 }
 
 // wholeWordMatches finds the active products whose name contains every

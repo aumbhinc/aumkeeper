@@ -13,6 +13,7 @@ import (
 	"log"
 	"net"
 	"net/textproto"
+	"os"
 	"strings"
 	"time"
 	"unicode"
@@ -20,6 +21,7 @@ import (
 	"aumkeeper/internal/currency"
 	"aumkeeper/internal/domain"
 	"aumkeeper/internal/mail"
+	"aumkeeper/internal/pickupexpiry"
 	"aumkeeper/internal/repository"
 
 	"github.com/jackc/pgx/v5/pgconn"
@@ -81,7 +83,13 @@ func Compose(m repository.PickupMail, baseURL, statusURL string) (mail.Message, 
 	for _, it := range m.Lines {
 		fmt.Fprintf(&lines, "%d × %s: %s\n", it.Quantity, it.Name, money(it.TotalCents))
 	}
-	fmt.Fprintf(&lines, "Sales tax: %s\nTotal due: %s\n", money(m.TaxCents), money(m.TotalCents))
+	if m.TaxName != "" && !m.TaxIncluded {
+		fmt.Fprintf(&lines, "%s: %s\n", m.TaxName, money(m.TaxCents))
+	}
+	fmt.Fprintf(&lines, "Total due: %s\n", money(m.TotalCents))
+	if m.TaxIncluded && m.TaxCents > 0 {
+		fmt.Fprintf(&lines, "Includes %s: %s\n", currency.InlineTaxName(m.TaxName), money(m.TaxCents))
+	}
 	from := m.StoreName + " via AumKeeper"
 	track := ""
 	switch {
@@ -102,6 +110,21 @@ func Compose(m repository.PickupMail, baseURL, statusURL string) (mail.Message, 
 	contact := ""
 	if m.StoreReplyTo != "" {
 		contact = "\nQuestions? Reply to this email.\n"
+	}
+	// What the store's own rules mean for this order (#1556). With automatic
+	// cancelling off nothing keeps a deadline, so none is stated.
+	if !pickupexpiry.Enabled(os.Getenv) {
+		m.AcceptBy, m.CollectBy = "", ""
+	}
+	acceptBy, collectBy := "", ""
+	if m.AcceptBy != "" {
+		acceptBy = "If the store has not accepted it by " + m.AcceptBy + ", it is cancelled and you pay nothing.\n"
+	}
+	if m.PolicyNote != "" {
+		acceptBy += "\nChanges and cancellations: " + m.PolicyNote + "\n"
+	}
+	if m.CollectBy != "" {
+		collectBy = "Please collect it by " + m.CollectBy + ". After that the order is cancelled.\n"
 	}
 
 	switch m.Event {
@@ -132,8 +155,8 @@ func Compose(m repository.PickupMail, baseURL, statusURL string) (mail.Message, 
 		return mail.Message{
 			To: m.Recipient, FromName: from, ReplyTo: m.StoreReplyTo,
 			Subject: "Your pickup order " + code,
-			Body: fmt.Sprintf("%s received your order %s.\n\n%s\nPay when your order is ready. The store will let you know.\n%s%s%s",
-				m.StoreName, code, lines.String(), pickup, track, contact),
+			Body: fmt.Sprintf("%s received your order %s.\n\n%s\nPay when your order is ready. The store will let you know.\n%s%s%s%s",
+				m.StoreName, code, lines.String(), acceptBy, pickup, track, contact),
 		}, true
 	case repository.PickupEventReady:
 		if m.OrderStatus != domain.OrderStatusOpen || m.Stage != "ready" {
@@ -142,11 +165,27 @@ func Compose(m repository.PickupMail, baseURL, statusURL string) (mail.Message, 
 		return mail.Message{
 			To: m.Recipient, FromName: from, ReplyTo: m.StoreReplyTo,
 			Subject: "Pickup ready: " + code,
-			Body:    fmt.Sprintf("Your order %s is ready to collect from %s. Bring your order number when you pick up.\n%s%s", code, m.StoreName, pickup, contact),
+			Body:    fmt.Sprintf("Your order %s is ready to collect from %s. Bring your order number when you pick up.\n%s%s%s", code, m.StoreName, collectBy, pickup, contact),
+		}, true
+	case repository.PickupEventCollectReminder:
+		if m.OrderStatus != domain.OrderStatusOpen || m.Stage != "ready" || m.CollectBy == "" {
+			return mail.Message{}, false
+		}
+		return mail.Message{
+			To: m.Recipient, FromName: from, ReplyTo: m.StoreReplyTo,
+			Subject: "Still waiting for you: pickup order " + code,
+			Body:    fmt.Sprintf("Your order %s is ready at %s and hasn't been collected yet.\n%s%s%s%s", code, m.StoreName, collectBy, pickup, track, contact),
 		}, true
 	case repository.PickupEventCancelled:
 		if !cancelled {
 			return mail.Message{}, false
+		}
+		if m.Uncollected {
+			return mail.Message{
+				To: m.Recipient, FromName: from, ReplyTo: m.StoreReplyTo,
+				Subject: "Pickup order cancelled: " + code,
+				Body:    fmt.Sprintf("Your order %s was ready at %s but was not collected in time, so it was cancelled. You have not been charged for it. You are welcome to order again.\n%s", code, m.StoreName, contact),
+			}, true
 		}
 		if m.Expired {
 			return mail.Message{
@@ -301,13 +340,21 @@ func (s *Sender) RunOnce(ctx context.Context) (int, error) {
 	if batch <= 0 {
 		batch = 25
 	}
-	due, err := repository.ClaimDuePickupMail(ctx, s.DB, s.now(), batch)
-	if err != nil {
-		return 0, err
-	}
+	// One email is claimed at a time. A claimed email whose sender stops (a
+	// deploy, a crash) is never sent again, so claiming a whole batch would
+	// lose the ones not started yet. Once ctx ends nothing more is claimed.
 	accepted := 0
-	for _, m := range due {
-		if Deliver(ctx, s.DB, s.Mail, s.BaseURL, m, "", s.now).Status == repository.PickupMailAccepted {
+	for i := 0; i < batch && ctx.Err() == nil; i++ {
+		claimCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), SendTimeout)
+		due, err := repository.ClaimDuePickupMail(claimCtx, s.DB, s.now(), 1)
+		cancel()
+		if err != nil {
+			return accepted, err
+		}
+		if len(due) == 0 {
+			break
+		}
+		if Deliver(ctx, s.DB, s.Mail, s.BaseURL, due[0], "", s.now).Status == repository.PickupMailAccepted {
 			accepted++
 		}
 	}
@@ -341,10 +388,8 @@ func (s *Sender) Run(ctx context.Context, first, interval time.Duration) {
 // email, or "" when the customer left none (#1302). Only the store's email
 // carries it: the customer's own confirmation repeats nothing a visitor typed.
 func customerNoteLine(notes string) string {
-	for _, line := range strings.Split(notes, "\n") {
-		if note, ok := strings.CutPrefix(line, "Customer note: "); ok && note != "" {
-			return "Note from the customer: " + plain(note) + "\n"
-		}
+	if note := domain.CustomerNote(notes); note != "" {
+		return "Note from the customer: " + plain(note) + "\n"
 	}
 	return ""
 }

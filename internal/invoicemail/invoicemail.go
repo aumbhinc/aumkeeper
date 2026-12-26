@@ -13,6 +13,7 @@ import (
 	"time"
 	"unicode/utf8"
 
+	"aumkeeper/internal/config"
 	"aumkeeper/internal/currency"
 	"aumkeeper/internal/domain"
 	"aumkeeper/internal/mail"
@@ -32,6 +33,13 @@ var autoSchedule = []struct {
 	Kind string
 }{{1, KindAuto1}, {7, KindAuto7}}
 
+// RepeatWindow is how long the same manual email for an invoice counts as a
+// double tap or a retry, and isn't sent again (#1519).
+const RepeatWindow = time.Minute
+
+// sendTimeout bounds claiming and sending one manual email. Tests shorten it.
+var sendTimeout = mail.DefaultSendTimeout + 10*time.Second
+
 // MaxMessage is the longest personal note allowed on a manual send.
 const MaxMessage = 1000
 
@@ -48,6 +56,8 @@ var (
 	ErrRateLimit = errors.New("too many invoice emails in the last hour; please try again later")
 	// ErrMessageTooLong: the personal note is over MaxMessage characters.
 	ErrMessageTooLong = fmt.Errorf("keep the note under %d characters", MaxMessage)
+	// ErrJustSent: the same email went out, or began to, within RepeatWindow.
+	ErrJustSent = errors.New("this email was just sent")
 	// ErrNotFound: no such invoice in the workspace.
 	ErrNotFound = errors.New("invoice not found")
 )
@@ -67,11 +77,17 @@ type Workspace struct {
 	ID      int
 	Name    string
 	ReplyTo string // the owner's email, so customers' replies reach them
+	// TimeZone is the business's own zone, "" when it hasn't set one.
+	TimeZone string
 }
 
 // Store logs sends and keeps automatic reminders to once each.
 type Store interface {
-	Record(ctx context.Context, s Sent) error
+	// Claim logs a manual email before it's sent. ok is false when the same
+	// kind was logged for the invoice and address within RepeatWindow.
+	Claim(ctx context.Context, s Sent) (id int64, ok bool, err error)
+	// Release forgets a claim whose send failed, so it can be sent again.
+	Release(ctx context.Context, workspaceID int, id int64) error
 	// ClaimAuto records an automatic reminder before it's sent; false if
 	// it was already sent (by this or another machine).
 	ClaimAuto(ctx context.Context, workspaceID, invoiceID int, kind, to string) (bool, error)
@@ -147,16 +163,30 @@ func (m *Mailer) Send(ctx context.Context, req Request) (string, error) {
 	if err != nil {
 		return "", err
 	}
+	// From here the email and its record finish together, even if the
+	// browser has gone: otherwise the page says "Not emailed yet" about an
+	// invoice the customer has, and the owner sends it twice.
+	ctx, cancel := mail.Finish(ctx, sendTimeout)
+	defer cancel()
+	id, ok, err := m.Store.Claim(ctx, Sent{WorkspaceID: req.WorkspaceID, InvoiceID: inv.ID, Kind: kind,
+		To: msg.To, SentBy: req.SentBy, SentAt: m.now()})
+	if err != nil {
+		return "", err
+	}
+	if !ok {
+		return "", ErrJustSent
+	}
 	if err := m.Mail.Send(ctx, msg); err != nil {
+		// A mail server that hangs uses up ctx, so this has its own time.
+		releaseCtx, cancel := mail.Finish(ctx, mail.ClaimTimeout)
+		defer cancel()
+		if rerr := m.Store.Release(releaseCtx, req.WorkspaceID, id); rerr != nil {
+			log.Printf("❌ release invoice email %d: %v", inv.ID, rerr)
+		}
 		if errors.Is(err, mail.ErrNotConfigured) {
 			return "", ErrMailOff
 		}
 		return "", err
-	}
-	if err := m.Store.Record(ctx, Sent{WorkspaceID: req.WorkspaceID, InvoiceID: inv.ID, Kind: kind,
-		To: msg.To, SentBy: req.SentBy, SentAt: m.now()}); err != nil {
-		// The email went out; only the log line is missing.
-		log.Printf("❌ log invoice email %d: %v", inv.ID, err)
 	}
 	return msg.To, nil
 }
@@ -171,33 +201,53 @@ func (m *Mailer) RunReminders(ctx context.Context) (int, error) {
 	if err != nil {
 		return 0, fmt.Errorf("reminder workspaces: %w", err)
 	}
-	today := m.today()
 	sent := 0
 	for _, ws := range spaces {
+		if ctx.Err() != nil {
+			break // stopping: the next run takes the rest
+		}
+		// Due dates are the business's calendar days, not the server's (#1515).
+		ctx := config.WithBusinessLocation(ctx, ws.TimeZone)
+		today := m.today(ctx)
 		invoices, err := m.Invoices.ListInvoices(ctx, ws.ID)
 		if err != nil {
 			log.Printf("❌ reminders for workspace %d: %v", ws.ID, err)
 			continue
 		}
 		for _, inv := range invoices {
+			// Once ctx ends nothing more is claimed, and the reminder
+			// already claimed is still sent or released (#1514).
+			if ctx.Err() != nil {
+				break
+			}
 			kind := AutoKindDue(inv, today)
 			if kind == "" || sendable(inv, kind) != nil {
 				continue
 			}
-			ok, err := m.Store.ClaimAuto(ctx, ws.ID, inv.ID, kind, inv.Customer.Email)
+			claimCtx, cancel := mail.Finish(ctx, mail.ClaimTimeout)
+			ok, err := m.Store.ClaimAuto(claimCtx, ws.ID, inv.ID, kind, inv.Customer.Email)
+			cancel()
 			if err != nil {
 				return sent, fmt.Errorf("claim reminder: %w", err)
 			}
 			if !ok {
 				continue
 			}
-			msg, err := m.message(ctx, inv, kind, ws.Name, "", ws.ReplyTo)
+			sendCtx, cancel := mail.Finish(ctx, mail.ScheduledSendTimeout)
+			msg, err := m.message(sendCtx, inv, kind, ws.Name, "", ws.ReplyTo)
 			if err == nil {
-				err = m.Mail.Send(ctx, msg)
+				err = m.Mail.Send(sendCtx, msg)
 			}
+			cancel()
 			if err != nil {
 				log.Printf("❌ %s for invoice %d: %v", kind, inv.ID, err)
-				if rerr := m.Store.ReleaseAuto(ctx, ws.ID, inv.ID, kind); rerr != nil {
+				if errors.Is(err, mail.ErrUnconfirmed) {
+					continue // it may have gone out: never send it twice
+				}
+				releaseCtx, cancel := mail.Finish(ctx, mail.ClaimTimeout)
+				rerr := m.Store.ReleaseAuto(releaseCtx, ws.ID, inv.ID, kind)
+				cancel()
+				if rerr != nil {
 					log.Printf("❌ release %s for invoice %d: %v", kind, inv.ID, rerr)
 				}
 				continue
@@ -287,7 +337,7 @@ func (m *Mailer) message(ctx context.Context, inv domain.Invoice, kind, business
 	if err != nil {
 		return mail.Message{}, fmt.Errorf("invoice PDF: %w", err)
 	}
-	msg := Compose(inv, kind, business, note, replyTo, m.today())
+	msg := Compose(inv, kind, business, note, replyTo, m.today(ctx))
 	msg.Category = mail.Transactional // invoices are never promotional
 	msg.Attachments = []mail.Attachment{{Name: name, ContentType: "application/pdf", Data: data}}
 	return msg, nil
@@ -326,6 +376,9 @@ func Compose(inv domain.Invoice, kind, business, note, replyTo string, today tim
 		default:
 			fmt.Fprintf(&b, "Attached is invoice %s for %s, due by %s.\n", code, money(inv.Amount), due)
 		}
+		if inv.Order.TaxInclusive && inv.Order.Tax > 0 {
+			fmt.Fprintf(&b, "The total includes %s of %s.\n", currency.InlineTaxName(inv.Order.TaxName), money(inv.Order.Tax))
+		}
 	default: // reminders
 		if inv.Overdue(today) {
 			days := int(today.Sub(inv.DueDate).Hours() / 24)
@@ -357,15 +410,10 @@ func (m *Mailer) now() time.Time {
 	return time.Now()
 }
 
-// today is the current date in the business time zone as a date-only
-// value (midnight UTC), like invoice dates.
-func (m *Mailer) today() time.Time {
-	loc := m.Loc
-	if loc == nil {
-		loc = time.UTC
-	}
-	y, mo, d := m.now().In(loc).Date()
-	return time.Date(y, mo, d, 0, 0, 0, 0, time.UTC)
+// today is the current date in the business time zone carried by ctx, or in
+// m.Loc without one, as a date-only value (midnight UTC), like invoice dates.
+func (m *Mailer) today(ctx context.Context) time.Time {
+	return config.BusinessDate(m.now(), config.BusinessLocation(ctx, m.Loc))
 }
 
 func dayCount(n int) string {

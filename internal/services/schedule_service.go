@@ -216,21 +216,22 @@ func (s *ScheduleService) Add(ctx context.Context, in ShiftInput, loc *time.Loca
 	return id, err
 }
 
-// Update changes a shift; it goes back to draft until published again.
-func (s *ScheduleService) Update(ctx context.Context, id int, in ShiftInput, loc *time.Location) error {
+// Update changes a shift and says whether staff still see it: a published
+// shift goes back to draft when its person or times change.
+func (s *ScheduleService) Update(ctx context.Context, id int, in ShiftInput, loc *time.Location) (published bool, err error) {
 	sh, errs := s.parse(in, loc)
 	if len(errs) > 0 {
-		return errs
+		return false, errs
 	}
 	sh.ID = id
-	err := s.repo.Update(ctx, sh)
+	published, err = s.repo.Update(ctx, sh)
 	if errors.Is(err, repository.ErrNotFound) {
 		if _, gerr := s.repo.Get(ctx, in.WorkspaceID, id); errors.Is(gerr, repository.ErrNotFound) {
-			return ErrShiftNotFound
+			return false, ErrShiftNotFound
 		}
-		return TaskErrors{"staff": "Choose someone on your team."}
+		return false, TaskErrors{"staff": "Choose someone on your team."}
 	}
-	return err
+	return published, err
 }
 
 // Get returns one shift.

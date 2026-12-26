@@ -19,10 +19,11 @@ func NewDigestStore(r *Repositories) *DigestStore { return &DigestStore{repos: r
 var _ digest.Store = (*DigestStore)(nil)
 
 // Due lists businesses that can still use the app (paying, payment being
-// retried, or a trial that hasn't ended) with something to act on today.
-func (s *DigestStore) Due(ctx context.Context, today time.Time) ([]digest.Workspace, error) {
+// retried, or a trial that hasn't ended) where clock says it is time to
+// send, with something to act on today.
+func (s *DigestStore) Due(ctx context.Context, clock digest.Clock) ([]digest.Workspace, error) {
 	rows, err := s.repos.DB.Query(ctx, `
-		SELECT w.id, w.name, w.currency
+		SELECT w.id, w.name, w.currency, w.time_zone
 		FROM workspaces w JOIN subscriptions sub ON sub.workspace_id = w.id
 		WHERE sub.status IN ('active', 'past_due')
 		   OR (sub.status = 'trialing' AND sub.trial_ends_at > NOW())
@@ -33,21 +34,24 @@ func (s *DigestStore) Due(ctx context.Context, today time.Time) ([]digest.Worksp
 	var spaces []digest.Workspace
 	for rows.Next() {
 		var w digest.Workspace
-		if err := rows.Scan(&w.ID, &w.Business, &w.Currency); err != nil {
+		var zone string
+		if err := rows.Scan(&w.ID, &w.Business, &w.Currency, &zone); err != nil {
 			rows.Close()
 			return nil, fmt.Errorf("digest workspaces: %w", err)
 		}
-		spaces = append(spaces, w)
+		var send bool
+		if w.Today, send = clock(zone); send {
+			spaces = append(spaces, w)
+		}
 	}
 	rows.Close()
 	if err := rows.Err(); err != nil {
 		return nil, fmt.Errorf("digest workspaces: %w", err)
 	}
 
-	day := today.Format("2006-01-02")
 	var out []digest.Workspace
 	for _, w := range spaces {
-		if err := s.fill(ctx, &w, day, today); err != nil {
+		if err := s.fill(ctx, &w, w.Today.Format("2006-01-02"), w.Today); err != nil {
 			return nil, err
 		}
 		if w.Tasks.Count+w.Stock.Count+w.Invoices.Count > 0 {
@@ -88,9 +92,8 @@ func (s *DigestStore) fill(ctx context.Context, w *digest.Workspace, day string,
 
 	rows, err = db.Query(ctx, `
 		SELECT name, stock_quantity, reorder_level, count(*) OVER ()
-		FROM products
-		WHERE workspace_id = $1 AND status = 'active'
-		  AND (stock_quantity <= 0 OR (reorder_level > 0 AND stock_quantity <= reorder_level))
+		FROM products p
+		WHERE p.workspace_id = $1 AND `+onReorderList+`
 		ORDER BY stock_quantity, name, id
 		LIMIT $2`, w.ID, digest.MaxItems)
 	if err != nil {

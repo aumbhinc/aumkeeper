@@ -13,6 +13,22 @@ const (
 	ShowActive   = "active"
 	ShowInactive = "inactive"
 	ShowRestock  = "restock"
+	// ShowUncounted is the active products nobody has counted yet.
+	ShowUncounted = "uncounted"
+	// ShowNoPhoto, ShowNoPrice and ShowBelowCost are active products with no
+	// picture, with a price of 0, and priced under their recorded cost
+	// (#1670). Only those who may see cost may ask for ShowBelowCost.
+	ShowNoPhoto   = "nophoto"
+	ShowNoPrice   = "noprice"
+	ShowBelowCost = "belowcost"
+)
+
+// Those three in SQL, on a product p joined to its picture as i. A cost of 0
+// means none is recorded, so such a product is never below cost.
+const (
+	noPhoto   = `i.product_id IS NULL`
+	noPrice   = `p.price = 0`
+	belowCost = `(p.cost > 0 AND p.price < p.cost)`
 )
 
 // ProductQuery asks for one page of a workspace's catalog, so a page never
@@ -24,7 +40,7 @@ type ProductQuery struct {
 	Text     string
 	Category string
 	Family   string
-	Show     string // ShowActive, ShowInactive, ShowRestock or "" for all
+	Show     string // one of the Show constants, or "" for all
 	IDs      []int  // only these products
 	// Sort is "price-desc", "price-asc", "stock-asc" or by name.
 	Sort string
@@ -33,16 +49,21 @@ type ProductQuery struct {
 	// an exact code, then an exact name, comes before other matches.
 	ForSale       bool
 	Limit, Offset int
+	// After, when not 0, is a product: only those that follow it by name.
+	After int
 }
 
 // ProductTotals are the whole catalog's numbers on the products page.
 type ProductTotals struct {
 	Total, Active, Restock, NoReorderLevel, OutOfStock int
+	Uncounted                                          int // active, not counted yet
+	NoPhoto, NoPrice, BelowCost                        int // active ones
 	CostValue, RetailValue                             float64
 }
 
-// onReorderList is domain.Product.OnReorderList in SQL.
-const onReorderList = `(p.status = 'active' AND (p.stock_quantity <= 0 OR (p.reorder_level > 0 AND p.stock_quantity <= p.reorder_level)))`
+// onReorderList is domain.Product.OnReorderList in SQL, on a product p of the
+// workspace in $1.
+var onReorderList = `(p.status = 'active' AND (p.stock_quantity <= 0 OR (p.reorder_level > 0 AND p.stock_quantity <= p.reorder_level)) AND NOT ` + neverCounted("$1") + `)`
 
 func (r *productRepository) Search(ctx context.Context, workspaceID int, q ProductQuery) ([]domain.Product, int, error) {
 	args := []any{workspaceID}
@@ -66,6 +87,18 @@ func (r *productRepository) Search(ctx context.Context, workspaceID int, q Produ
 		where = append(where, "p.status <> 'active'")
 	case ShowRestock:
 		where = append(where, onReorderList)
+	case ShowUncounted:
+		where = append(where, "p.status = 'active'", neverCounted("$1"))
+	case ShowNoPhoto:
+		where = append(where, "p.status = 'active'", noPhoto)
+	case ShowNoPrice:
+		where = append(where, "p.status = 'active'", noPrice)
+	case ShowBelowCost:
+		where = append(where, "p.status = 'active'", belowCost)
+	}
+	if q.After != 0 {
+		// A product that is gone leaves nothing to follow: start over.
+		where = append(where, "COALESCE((lower(p.name), p.id) > (SELECT lower(a.name), a.id FROM products a WHERE a.workspace_id = $1 AND a.id = "+arg(q.After)+"), true)")
 	}
 	if q.Category != "" {
 		if q.ForSale {
@@ -139,11 +172,17 @@ func (r *productRepository) Totals(ctx context.Context, workspaceID int) (Produc
 		       count(*) FILTER (WHERE p.status = 'active'),
 		       count(*) FILTER (WHERE `+onReorderList+`),
 		       count(*) FILTER (WHERE p.status = 'active' AND p.reorder_level <= 0),
-		       count(*) FILTER (WHERE p.stock_quantity <= 0),
+		       count(*) FILTER (WHERE p.stock_quantity <= 0 AND NOT `+neverCounted("$1")+`),
+		       count(*) FILTER (WHERE p.status = 'active' AND `+neverCounted("$1")+`),
+		       count(*) FILTER (WHERE p.status = 'active' AND `+noPhoto+`),
+		       count(*) FILTER (WHERE p.status = 'active' AND `+noPrice+`),
+		       count(*) FILTER (WHERE p.status = 'active' AND `+belowCost+`),
 		       COALESCE(sum(p.cost * p.stock_quantity) FILTER (WHERE p.stock_quantity > 0), 0)::float8,
 		       COALESCE(sum(p.price * p.stock_quantity) FILTER (WHERE p.stock_quantity > 0), 0)::float8
-		FROM products p WHERE p.workspace_id = $1`, workspaceID).
-		Scan(&t.Total, &t.Active, &t.Restock, &t.NoReorderLevel, &t.OutOfStock, &t.CostValue, &t.RetailValue)
+		FROM products p LEFT JOIN product_images i ON i.product_id = p.id
+		WHERE p.workspace_id = $1`, workspaceID).
+		Scan(&t.Total, &t.Active, &t.Restock, &t.NoReorderLevel, &t.OutOfStock, &t.Uncounted,
+			&t.NoPhoto, &t.NoPrice, &t.BelowCost, &t.CostValue, &t.RetailValue)
 	if err != nil {
 		return ProductTotals{}, fmt.Errorf("total products: %w", err)
 	}

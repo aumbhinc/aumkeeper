@@ -136,7 +136,7 @@ details.pack .body h3{font-size:15px;margin:14px 0 8px}
 
   <div class="facts">
     <div class="fact"><small>Price</small><b class="num">{{ currency $v.Price }}</b><span>per {{ $v.Unit }}{{ if $v.HasWholesale }} · wholesale {{ currency $v.WholesalePrice }}{{ end }}</span></div>
-    <div class="fact"><small>On hand</small><b class="num">{{ $v.Stock }}</b><span>{{ $v.Unit }}{{ if $v.OutOfStock }} · <span class="badge out">Out of stock</span>{{ else if $v.LowStock }} · <span class="badge low">Reorder</span>{{ end }}</span></div>
+    <div class="fact"><small>On hand</small>{{ if $v.NotCounted }}<b>Not counted yet</b><span>{{ if $v.CanPrice }}<a href="/products/counts">Count stock</a>{{ else }}<a href="#stock">Enter the count below</a>{{ end }}</span></div>{{ else }}<b class="num">{{ $v.Stock }}</b><span>{{ $v.Unit }}{{ if $v.OutOfStock }} · <span class="badge out">Out of stock</span>{{ else if $v.LowStock }} · <span class="badge low">Reorder</span>{{ end }}</span></div>{{ end }}
     {{ if $v.CanPrice }}<div class="fact"><small>Cost</small><b class="num">{{ currency $v.Cost }}</b><span>{{ if $v.HasMargin }}{{ $v.Margin }}% margin{{ else }}Set a cost to see margin{{ end }}</span></div>{{ end }}
     {{ with index $v.Sales 0 }}<div class="fact"><small>Sold, last 30 days</small><b class="num">{{ .Units }}</b><span>{{ currency .Revenue }}</span></div>{{ end }}
   </div>
@@ -195,9 +195,10 @@ details.pack .body h3{font-size:15px;margin:14px 0 8px}
     <div class="grid">
       <div><label class="f" for="price">Retail price ({{ currencySign }})</label><input class="in num" id="price" name="price" form="detailsForm" inputmode="decimal" value="{{ $f.Price }}"></div>
       <div><label class="f" for="wholesalePrice">Wholesale price ({{ currencySign }}) <span class="hint">(blank = retail)</span></label><input class="in num" id="wholesalePrice" name="wholesalePrice" form="detailsForm" inputmode="decimal" value="{{ $f.WholesalePrice }}"></div>
-      <div><label class="f" for="cost">Cost ({{ currencySign }}) <span class="hint">(what you pay)</span></label><input class="in num" id="cost" name="cost" form="detailsForm" inputmode="decimal" value="{{ $f.Cost }}"></div>
-      <div><label class="f"><input type="checkbox" name="confirmBelowCost" value="1" form="detailsForm"> Allow a selling price below cost</label></div>
-      <div><label class="f">Margin</label><div class="in num margin-out" id="marginOut">{{ if $v.HasMargin }}{{ $v.Margin }}% retail{{ if $v.HasWMg }} · {{ $v.WMargin }}% wholesale{{ end }}{{ else }}—{{ end }}</div></div>
+      <div><label class="f" for="cost">Cost ({{ currencySign }}) <span class="hint">(what you pay)</span></label><input class="in num" id="cost" name="cost" form="detailsForm" inputmode="decimal" value="{{ $f.Cost }}">{{ with $.Account.CostTaxHint }}<p class="muted">{{ . }}</p>{{ end }}</div>
+      {{ with $v.Taxes }}<div><label class="f" for="taxCategory">{{ $.Account.Tax.Label }}</label><select class="in" id="taxCategory" name="taxCategory" form="detailsForm">{{ template "product_tax_options" . }}</select></div>
+      {{ end }}<div><label class="f"><input type="checkbox" name="confirmBelowCost" value="1" form="detailsForm"> Allow a selling price below cost</label></div>
+      <div><label class="f">Margin</label><div class="in num margin-out" id="marginOut"{{ if $.Account.PriceTaxRate }} title="After taking {{ $.Account.Tax.Inline }} out of the price"{{ end }}>{{ if $v.HasMargin }}{{ $v.Margin }}% retail{{ if $v.HasWMg }} · {{ $v.WMargin }}% wholesale{{ end }}{{ else }}—{{ end }}</div></div>
     </div>
     <div class="actions"><button class="btn primary" type="submit" form="detailsForm">Save prices</button></div>
     <details class="more" id="more-tiers"{{ if or $v.Tiers (eq $v.Section "tiers") }} open{{ end }}>
@@ -223,7 +224,7 @@ details.pack .body h3{font-size:15px;margin:14px 0 8px}
   <!-- Stock -->
   <section class="card" id="stock" aria-labelledby="h-stock">
     <h2 id="h-stock">Stock</h2>
-    <p class="lead"><b class="num">{{ $v.Stock }}</b> {{ $v.Unit }} on hand{{ range $v.Packs }}{{ if .Active }} · {{ .InStock }} × {{ .Name }}{{ end }}{{ end }}{{ if $v.Reorder }} · reorder at {{ $v.Reorder }}{{ end }}. Every change is recorded below.</p>
+    <p class="lead">{{ if $v.NotCounted }}Not counted yet{{ else }}<b class="num">{{ $v.Stock }}</b> {{ $v.Unit }} on hand{{ range $v.Packs }}{{ if .Active }} · {{ .InStock }} × {{ .Name }}{{ end }}{{ end }}{{ end }}{{ if $v.Reorder }} · reorder at {{ $v.Reorder }}{{ end }}. Every change is recorded below.</p>
     {{ if and $v.Error (eq $v.Section "stock") }}<div class="alert" role="alert">{{ $v.Error }}</div>{{ end }}
     {{ if or $v.LowStock $v.OutOfStock }}<p><a class="btn" href="/products/{{ $v.ID }}?receive=1#stock">Receive a delivery</a></p>{{ end }}
     {{ with $v.Receipt }}
@@ -236,6 +237,7 @@ details.pack .body h3{font-size:15px;margin:14px 0 8px}
     {{ end }}
     <form method="POST" action="/products/{{ $v.ID }}/stock" novalidate id="stockForm" data-stock="{{ $v.Stock }}"{{ if $v.CanPrice }} data-cost="{{ printf "%.2f" $v.Cost }}"{{ end }} data-unit="{{ $v.Unit }}">
       <input type="hidden" name="receiptKey" value="{{ $v.ReceiptKey }}">
+      <input type="hidden" name="version" value="{{ $v.Version }}">
       <div class="grid">
         <div><label class="f" for="reason">What happened</label>
           <select class="in" id="reason" name="reason">{{ range $v.Reasons }}<option value="{{ .Key }}"{{ if .Selected }} selected{{ end }}>{{ .Label }}</option>{{ end }}</select></div>
@@ -244,7 +246,7 @@ details.pack .body h3{font-size:15px;margin:14px 0 8px}
         <div data-receive><label class="f" for="pack">Counted in</label>
           <select class="in" id="pack" name="pack"><option value="0" data-units="1">Single {{ $v.Unit }}</option>{{ range $v.ReceivePacks }}<option value="{{ .ID }}" data-units="{{ .Units }}" data-name="{{ .Name }}">{{ .Name }} ({{ .Units }} {{ $v.Unit }})</option>{{ end }}</select></div>
         <div data-receive><label class="f" for="vendorRef">Supplier reference <span class="hint">(optional: invoice or delivery number)</span></label><input class="in" id="vendorRef" name="vendorRef" maxlength="80"></div>
-        {{ if $v.CanPrice }}<div data-receive><label class="f" for="packCost">Cost per <span id="costPer">{{ $v.Unit }}</span> ({{ currencySign }}) <span class="hint">(optional)</span></label><input class="in num" id="packCost" name="packCost" inputmode="decimal"></div>{{ end }}
+        {{ if $v.CanPrice }}<div data-receive><label class="f" for="packCost">Cost per <span id="costPer">{{ $v.Unit }}</span> ({{ currencySign }}) <span class="hint">(optional)</span></label><input class="in num" id="packCost" name="packCost" inputmode="decimal">{{ with $.Account.CostTaxHint }}<p class="muted">{{ . }}</p>{{ end }}</div>{{ end }}
         <p class="full muted" data-receive id="receivePreview" aria-live="polite"></p>
         <div class="full"><label class="f" for="note">Note <span class="hint">(delivery number, what was damaged…)</span></label><input class="in" id="note" name="note" maxlength="500"></div>
       </div>
@@ -278,7 +280,7 @@ details.pack .body h3{font-size:15px;margin:14px 0 8px}
       <summary>
         <span class="n"><b>{{ .Name }}</b><span class="muted">{{ .Units }} {{ $v.Unit }} · {{ currency .PerUnit }} each{{ with .SKU }} · {{ . }}{{ end }}{{ if $v.CanPrice }}{{ if .HasMargin }} · {{ .Margin }}% margin{{ end }}{{ end }}</span></span>
         {{ if not .Active }}<span class="chip off">Not for sale</span>{{ end }}
-        <span class="p"><b class="num">{{ currency .Price }}</b><span class="muted">{{ .InStock }} in stock</span></span>
+        <span class="p"><b class="num">{{ currency .Price }}</b><span class="muted">{{ if $v.NotCounted }}Not counted yet{{ else }}{{ .InStock }} in stock{{ end }}</span></span>
       </summary>
       <div class="body">
         {{ if and $v.Error (eq $v.Section $sec) }}<div class="alert" role="alert" style="margin-top:12px">{{ $v.Error }}</div>{{ end }}
@@ -369,8 +371,16 @@ details.pack .body h3{font-size:15px;margin:14px 0 8px}
       <div class="grid">
         <div><label class="f" for="onlinePrice">Online price ({{ currencySign }})</label><input class="in num" id="onlinePrice" name="onlinePrice" inputmode="decimal" value="{{ .Price }}"></div>
         <label class="row full" style="min-height:44px"><input type="checkbox" name="published" value="1"{{ if .Published }} checked{{ end }}{{ if .MinAge }} disabled{{ end }} style="width:20px;height:20px"> Show in online store</label>
-        <label class="row full" style="min-height:44px"><input type="checkbox" name="pickup" value="1"{{ if .Pickup }} checked{{ end }} style="width:20px;height:20px"> Customers pick it up</label>
-        <label class="row full" style="min-height:44px"><input type="checkbox" name="inquiry" value="1"{{ if .Inquiry }} checked{{ end }} style="width:20px;height:20px"> Customers can ask for a quote <span class="hint">(for services; no pickup needed, leave the price at 0 for “price on request”)</span></label>
+        <div><label class="f" for="onlineMode">How customers buy it</label>
+          <select class="in" id="onlineMode" name="mode" aria-describedby="onlineModeHint">
+            <option value="order"{{ if eq .Mode "order" }} selected{{ end }}>Order online, pay at pickup</option>
+            <option value="quote"{{ if eq .Mode "quote" }} selected{{ end }}>Ask for a quote</option>
+            <option value="order_or_quote"{{ if eq .Mode "order_or_quote" }} selected{{ end }}>Order online or ask for a quote</option>
+            <option value="show"{{ if eq .Mode "show" }} selected{{ end }}>Show only</option>
+          </select>
+          <span class="hint" id="onlineModeHint">For quotes you can leave the price at 0 to show “Price on request”.</span></div>
+        {{ if .Look }}<div class="full"><p class="muted">This looks like {{ .Look }}. If customers must be old enough to buy it, <a href="#age">set the age limit</a> instead, and it stays in your store only.</p>
+        <label class="row" style="min-height:44px"><input type="checkbox" name="anyAge" value="1"{{ if .AnyAge }} checked{{ end }} style="width:20px;height:20px"> Customers of any age can buy this</label></div>{{ end }}
       </div>
       <div class="actions">
         {{ if and .Published .StoreEnabled .Active }}<a class="btn plain" href="/shop/{{ .Slug }}">View store</a>{{ end }}
