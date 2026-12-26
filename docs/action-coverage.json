@@ -2681,6 +2681,18 @@
       "note": "A shopper changes their own cart."
     },
     {
+      "key": "POST /shop/{}/aum",
+      "surface": "route",
+      "route": "POST /shop/{slug}/aum",
+      "job": "storefront",
+      "service": "repository.CommerceDB",
+      "permission": "public",
+      "status": "exception:external-consent",
+      "tool": "",
+      "autonomy": "none",
+      "note": "A shopper tells Aum in the store what they want: it finds published products and changes their own cart, by rules and with no model (#1746). It never places an order."
+    },
+    {
       "key": "POST /shop/{}/age",
       "surface": "form",
       "route": "POST /shop/{slug}/age",
@@ -3304,7 +3316,8 @@
       "key": "POST <dynamic> api/static/js/ask-aum.js#fetch(url)",
       "surface": "script",
       "paths": [
-        "/assistant/ask"
+        "/assistant/ask",
+        "/shop/corner/aum"
       ],
       "route": "POST /assistant/ask",
       "job": "public-site",
