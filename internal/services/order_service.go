@@ -370,6 +370,11 @@ var ErrOrderStatus = errors.New("only open orders can be fulfilled or cancelled"
 // that has an invoice that is not void.
 var ErrOrderInvoiced = errors.New("void the order's invoice before cancelling it")
 
+// ErrOrderInvoiceVoided is returned by SetOrderStatus when fulfilling an
+// order whose invoice was voided: it can't have a second one, so nothing
+// changes (#1662).
+var ErrOrderInvoiceVoided = errors.New("the order's invoice was voided; cancel it and place a new order")
+
 // SetOrderStatus marks an open order fulfilled or cancelled (cancelling
 // restocks it). repository.ErrNotFound for an unknown order.
 func (s *OrderService) SetOrderStatus(ctx context.Context, workspaceID, orderID int, status string) error {
@@ -385,6 +390,8 @@ func (s *OrderService) SetOrderStatus(ctx context.Context, workspaceID, orderID 
 		return ErrOrderStatus
 	case errors.Is(err, repository.ErrOrderInvoiced):
 		return ErrOrderInvoiced
+	case errors.Is(err, repository.ErrOrderInvoiceVoided):
+		return ErrOrderInvoiceVoided
 	}
 	return err
 }

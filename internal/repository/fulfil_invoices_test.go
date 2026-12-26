@@ -206,8 +206,8 @@ func TestFulfilledPayLaterOrderReachesTheBooks(t *testing.T) {
 }
 
 // An order invoiced before it is fulfilled keeps its invoice and posts
-// nothing more; one whose invoice was voided first gets no second one, as
-// for an unpaid pickup (#1108); one given away free gets a settled $0.00
+// nothing more; one whose invoice was voided first gets no second one and is
+// not fulfilled, so no sale is confirmed that the books lack; one given away free gets a settled $0.00
 // invoice that records only the goods' cost (#1656).
 func TestFulfilOrderInvoicesOnlyWhenNoneWasIssued(t *testing.T) {
 	f := newPayLaterOrders(t, "pay-later-kinds")
@@ -233,20 +233,32 @@ func TestFulfilOrderInvoicesOnlyWhenNoneWasIssued(t *testing.T) {
 		t.Fatal(err)
 	}
 	f.books(t, invoiced, "second order's invoice voided")
-	if err := f.orders.SetStatus(ctx, f.ws.ID, voided.ID, domain.OrderStatusFulfilled); err != nil {
-		t.Fatal(err)
+	// It can't have a second invoice, so it is not fulfilled: the goods
+	// would leave with no sale in the books. Nothing changes, however
+	// often it is tried.
+	for try := 0; try < 2; try++ {
+		if err := f.orders.SetStatus(ctx, f.ws.ID, voided.ID, domain.OrderStatusFulfilled); !errors.Is(err, ErrOrderInvoiceVoided) {
+			t.Fatalf("fulfilling after its invoice was voided (try %d): %v, want ErrOrderInvoiceVoided", try+1, err)
+		}
+		f.books(t, invoiced, "fulfil refused after its invoice was voided")
+		if got, err := f.orders.Get(ctx, f.ws.ID, voided.ID); err != nil || got.Status != domain.OrderStatusOpen {
+			t.Fatalf("voided order after a refused fulfil: %q, %v; want open", got.Status, err)
+		}
+		if n := f.count(t, `SELECT COUNT(*) FROM invoices WHERE order_id = $1`, voided.ID); n != 1 {
+			t.Errorf("%d invoices for the voided order, want 1", n)
+		}
 	}
-	f.books(t, invoiced, "fulfilled after its invoice was voided")
-	if n := f.count(t, `SELECT COUNT(*) FROM invoices WHERE order_id = $1`, voided.ID); n != 1 {
-		t.Errorf("%d invoices for the voided order, want 1", n)
+	// The way out the page gives: cancel it, and its stock comes back.
+	if err := f.orders.SetStatus(ctx, f.ws.ID, voided.ID, domain.OrderStatusCancelled); err != nil {
+		t.Fatalf("cancelling the voided order: %v", err)
 	}
+	f.books(t, invoiced, "voided order cancelled")
 
 	free := f.payLater(t, 2, 100)
 	if err := f.orders.SetStatus(ctx, f.ws.ID, free.ID, domain.OrderStatusFulfilled); err != nil {
 		t.Fatal(err)
 	}
-	// Units left: 10 - 1 - 1 - 2 = 6; the voided order's unit has no cost
-	// in the books, as before.
+	// Units left: 10 - 1 - 2 = 7, the cancelled order's unit back in stock.
 	f.books(t, sales{inventory: 2800, cost: 1200, revenue: 1000, owed: 1000}, "free order fulfilled")
 	settled := f.invoiceOf(t, free.ID)
 	if settled.Status != domain.InvoiceStatusPaid || settled.Amount != 0 || !settled.PaidOn.Equal(f.day) {
