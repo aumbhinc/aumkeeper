@@ -9,6 +9,7 @@ import (
 	"time"
 	"unicode/utf8"
 
+	"aumkeeper/internal/currency"
 	"aumkeeper/internal/domain"
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
@@ -18,6 +19,11 @@ import (
 type ReceiptInput struct {
 	// PackID is the pack size it was counted in; 0 for single units.
 	PackID int
+	// PackUnits is the size of a pack that is not one of the product's: the
+	// case a supplier delivers in, which the shop need not sell (#1743). 2 to
+	// MaxPackUnits, never together with PackID; 0 when not used. Unlike an order line's,
+	// it can't be 1: single units are a receipt without a pack.
+	PackUnits int
 	// Packs is how many of that pack (or units) arrived.
 	Packs int
 	// PackCostCents is the cost of one pack (or unit); nil when not entered.
@@ -55,7 +61,7 @@ type Receipt struct {
 // Receipt errors. The handler turns them into form messages.
 var (
 	ErrReceiptQuantity = errors.New("receipt quantity must be a whole number above zero")
-	ErrReceiptPack     = errors.New("receipt pack size is not one of this product's")
+	ErrReceiptPack     = errors.New("receipt pack size is not one of this product's or is out of range")
 	ErrReceiptCost     = errors.New("receipt cost is out of range")
 	ErrReceiptText     = errors.New("receipt reference or note is too long")
 	ErrReceiptKey      = errors.New("receipt form key is missing or malformed")
@@ -67,6 +73,9 @@ var (
 
 // MaxReceiptUnits caps one delivery, in single units.
 const MaxReceiptUnits = 10_000_000
+
+// MaxPackUnits caps a pack's size, as for the packs a product is sold in.
+const MaxPackUnits = 100_000
 
 const maxStock = 2147483647
 
@@ -125,6 +134,8 @@ func ReceiveStockTx(ctx context.Context, tx pgx.Tx, ws, productID int, in Receip
 		return Receipt{}, ErrReceiptKey
 	case in.Packs <= 0 || in.Packs > MaxReceiptUnits:
 		return Receipt{}, ErrReceiptQuantity
+	case in.PackUnits != 0 && (in.PackID != 0 || in.PackUnits < 2 || in.PackUnits > MaxPackUnits):
+		return Receipt{}, ErrReceiptPack
 	case in.PackCostCents != nil && (*in.PackCostCents < 0 || *in.PackCostCents > 99_999_999_999):
 		return Receipt{}, ErrReceiptCost
 	case utf8.RuneCountInString(in.VendorRef) > 80 || utf8.RuneCountInString(in.Note) > 500:
@@ -141,6 +152,10 @@ func ReceiveStockTx(ctx context.Context, tx pgx.Tx, ws, productID int, in Receip
 		return Receipt{}, fmt.Errorf("lock product: %w", err)
 	}
 	have, cost := int(stock.qty), float64(stock.cost)/1e4
+	var code string
+	if err := tx.QueryRow(ctx, `SELECT currency FROM workspaces WHERE id = $1`, ws).Scan(&code); err != nil {
+		return Receipt{}, fmt.Errorf("read currency: %w", err)
+	}
 	// With the product locked, an earlier receipt with this key is visible.
 	if prior, err := receiptBy(ctx, tx, ws, `r.request_key = $2`, in.Key); err == nil {
 		if prior.ProductID != productID {
@@ -151,7 +166,11 @@ func ReceiveStockTx(ctx context.Context, tx pgx.Tx, ws, productID int, in Receip
 	} else if !errors.Is(err, ErrNotFound) {
 		return Receipt{}, err
 	}
+	cur := currency.For(code)
 	packName, packUnits := "", 1
+	if in.PackUnits != 0 {
+		packName, packUnits = fmt.Sprintf("Case of %d", in.PackUnits), in.PackUnits
+	}
 	if in.PackID != 0 {
 		err := tx.QueryRow(ctx, `SELECT name, units FROM product_packs WHERE workspace_id = $1 AND product_id = $2 AND id = $3`,
 			ws, productID, in.PackID).Scan(&packName, &packUnits)
@@ -175,13 +194,13 @@ func ReceiveStockTx(ctx context.Context, tx pgx.Tx, ws, productID int, in Receip
 		}
 		after := float64(stock.cost) / 1e4
 		if costTenK(after) != costTenK(cost) {
-			summary := fmt.Sprintf("Cost %s → %s from a delivery of %d (average with %d on hand)", costText(cost), costText(after), units, have)
+			summary := fmt.Sprintf("Cost %s → %s from a delivery of %d (average with %d on hand)", costText(cur, cost), costText(cur, after), units, have)
 			if err := logEvents(ctx, tx, ws, productID, by, summary); err != nil {
 				return Receipt{}, err
 			}
 		}
 	}
-	bal, err := moveStock(ctx, tx, ws, productID, int(units), domain.StockReceived, receiptMovementNote(in, packName, packUnits), 0, by)
+	bal, err := moveStock(ctx, tx, ws, productID, int(units), domain.StockReceived, receiptMovementNote(cur, in, packName, packUnits), 0, by)
 	if err != nil {
 		return Receipt{}, err
 	}
@@ -214,29 +233,31 @@ func ReceiveStockTx(ctx context.Context, tx pgx.Tx, ws, productID int, in Receip
 
 var errReceiptRace = errors.New("receipt key used concurrently")
 
-func money2(v float64) string { return fmt.Sprintf("$%.2f", v) }
-
 // costTenK is a unit cost in ten-thousandths of a dollar, the precision
 // product cost is kept to (#578).
 func costTenK(v float64) int64 { return int64(math.Round(v * 1e4)) }
 
-// costText shows a unit cost as money: to the cent when it is a whole
-// number of cents, otherwise with the 4 decimals it is kept to, without
-// trailing zeros ("$3.00", "$1.096", "$3.3333").
-func costText(v float64) string {
+// costText shows a unit cost in the business's currency: to the cent when
+// it is a whole number of cents, otherwise with the 4 decimals it is kept
+// to, without trailing zeros ("$3.00", "$1.096", "$3.3333"). A currency
+// shown without cents shows the cost as it shows any amount.
+func costText(cur currency.Currency, v float64) string {
 	t := costTenK(v)
-	if t%100 == 0 {
-		return money2(float64(t) / 1e4)
+	if t%100 == 0 || cur.Decimals < 2 {
+		return cur.PlainAmount(v)
 	}
-	s := strings.TrimRight(fmt.Sprintf("%.4f", float64(t)/1e4), "0")
-	return "$" + s
+	extra := strings.TrimRight(fmt.Sprintf("%02d", t%100), "0")
+	return cur.Plain(t/100) + extra
 }
 
 // receiptMovementNote is the stock history line: what arrived, the
 // reference and cost, then the person's note.
-func receiptMovementNote(in ReceiptInput, packName string, packUnits int) string {
+func receiptMovementNote(cur currency.Currency, in ReceiptInput, packName string, packUnits int) string {
 	var parts []string
-	if packName != "" {
+	switch {
+	case in.PackUnits != 0: // the name says the size
+		parts = append(parts, fmt.Sprintf("%d × %s", in.Packs, packName))
+	case packName != "":
 		parts = append(parts, fmt.Sprintf("%d × %s (%d each)", in.Packs, packName, packUnits))
 	}
 	if in.VendorRef != "" {
@@ -247,7 +268,7 @@ func receiptMovementNote(in ReceiptInput, packName string, packUnits int) string
 		if packName != "" {
 			per = packName
 		}
-		parts = append(parts, fmt.Sprintf("%s per %s", money2(float64(*in.PackCostCents)/100), per))
+		parts = append(parts, fmt.Sprintf("%s per %s", cur.Plain(*in.PackCostCents), per))
 	}
 	if in.Note != "" {
 		parts = append(parts, in.Note)

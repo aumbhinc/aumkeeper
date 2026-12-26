@@ -7,7 +7,7 @@
   <p class="lead">Main receives deliveries and returns. Sales and other reductions use Main first, then the locations below in order.</p>
   <div class="facts">
     {{ range .Locations }}
-    <div class="fact"><small>{{ .Name }}</small><b class="num">{{ .Quantity }}</b><span>{{ if eq $.Unit "each" }}units{{ else }}{{ $.Unit }}{{ end }}</span></div>
+    <div class="fact"><small>{{ .Name }}</small>{{ if $.NotCounted }}<b>Not counted yet</b></div>{{ else }}<b class="num">{{ .Quantity }}</b><span>{{ if eq $.Unit "each" }}units{{ else }}{{ $.Unit }}{{ end }}</span></div>{{ end }}
     {{ end }}
   </div>
   {{ if and .Error (eq .Section "transfer") }}<div class="alert" role="alert">{{ .Error }}</div>{{ end }}

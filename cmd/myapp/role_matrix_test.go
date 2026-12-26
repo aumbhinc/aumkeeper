@@ -170,6 +170,7 @@ func TestRoleMatrix(t *testing.T) {
 	reads := []struct{ path, owner, admin, member string }{
 		{"/ledger", ok, ok, forbidden},
 		{"/ledger?format=csv&" + period, ok, ok, forbidden},
+		{"/ledger/trial-balance", ok, ok, forbidden},
 		{"/payroll", ok, ok, forbidden},
 		{"/timesheet", ok, ok, ok}, // hours only, no pay
 		{"/timesheet?format=csv", ok, ok, ok},
@@ -179,10 +180,22 @@ func TestRoleMatrix(t *testing.T) {
 		{"/data", ok, ok, ok},
 		{"/data/export.zip", ok, ok, forbidden},
 		{"/data/audit", ok, forbidden, forbidden},
+		{"/settings/business", ok, forbidden, forbidden}, // an admin only once an owner allows them
+		{"/settings/business/tax-categories", ok, forbidden, forbidden},
+		{"/settings/business/summary", ok, forbidden, forbidden},
+		{"/settings/business/summary.csv", ok, forbidden, forbidden},
 		{"/executive", ok, ok, forbidden},
+		{"/executive/products?" + period, ok, ok, forbidden},
+		{"/executive/products?format=csv&" + period, ok, ok, forbidden},
+		{"/register-report", ok, ok, forbidden},
+		{"/register-report/sample.csv", ok, ok, forbidden},
+		{"/advice", ok, forbidden, forbidden},
+		{"/brief", ok, forbidden, forbidden},
+		{"/executive/tax", ok, ok, forbidden},
 		{"/executive/export.csv?kind=sales&" + period, ok, ok, forbidden},
 		{"/products/catalog.pdf", ok, ok, ok},
 		{"/team", ok, ok, ok},
+		{"/assignments", ok, ok, notFound},
 		{"/billing", ok, ok, ok},
 		{"/invoices", ok, ok, ok},
 		{"/invoices/" + invoiceID + ".pdf", ok, ok, ok},
@@ -191,12 +204,14 @@ func TestRoleMatrix(t *testing.T) {
 		{"/admin", notFound, notFound, notFound},
 		{"/admin/users", notFound, notFound, notFound},
 		{"/admin/growth", notFound, notFound, notFound},
+		{"/admin/success", notFound, notFound, notFound},
 		{"/admin/ai-economics", notFound, notFound, notFound},
 		{"/admin/hq", notFound, notFound, notFound},
 		{"/admin/businesses.csv", notFound, notFound, notFound},
 		{"/admin/stores/live.json", notFound, notFound, notFound},
 		{"/admin/billing", notFound, notFound, notFound},
 		{"/admin/pricing-notice", notFound, notFound, notFound},
+		{"/admin/clean-slate", notFound, notFound, notFound},
 		{"/admin/feedback", notFound, notFound, notFound},
 	}
 	readAll := func(when string) {
@@ -211,7 +226,7 @@ func TestRoleMatrix(t *testing.T) {
 	readAll("trial")
 
 	// Only AumKeeper staff reach the platform pages.
-	for _, path := range []string{"/admin", "/admin/users", "/admin/growth", "/admin/ai-economics", "/admin/hq", "/admin/businesses.csv", "/admin/stores/live.json", "/admin/billing", "/admin/pricing-notice", "/admin/feedback"} {
+	for _, path := range []string{"/admin", "/admin/users", "/admin/growth", "/admin/ai-economics", "/admin/hq", "/admin/businesses.csv", "/admin/stores/live.json", "/admin/billing", "/admin/pricing-notice", "/admin/feedback", "/admin/clean-slate"} {
 		check("platform admin", platformB, http.MethodGet, path, nil, ok)
 	}
 
@@ -225,7 +240,7 @@ func TestRoleMatrix(t *testing.T) {
 	} {
 		check("other business", otherB, http.MethodGet, path, nil, notFound)
 	}
-	for _, path := range []string{"/executive?" + period, "/ledger", "/invoices", "/customers", "/products"} {
+	for _, path := range []string{"/executive?" + period, "/executive/products?" + period, "/executive/products?format=csv&" + period, "/ledger", "/invoices", "/customers", "/products"} {
 		if body := otherB.page(path); strings.Contains(body, "Saffron Matrix") || strings.Contains(body, "Matrixson") || strings.Contains(body, "Matrix rent") {
 			t.Errorf("other business GET %s shows business A's records", path)
 		}

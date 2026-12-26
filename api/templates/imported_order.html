@@ -1,0 +1,121 @@
+{{ define "imported_order" }}{{ $v := .Imported }}{{ $o := $v.Order }}{{ $p := $o.Edited.Problems }}
+<!DOCTYPE html>
+<html lang="en" class="dark-ready">
+<head>
+<meta charset="UTF-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1.0" />
+<title>{{ .Title }} · AumKeeper</title>
+{{ template "record_form_styles" }}
+{{ template "imported_order_styles" }}
+{{ template "app_meta" . }}
+</head>
+<body>
+{{ template "app_nav" (dict "Active" "orders" "Account" .Account "Tabs" false) }}
+<main class="record-form bulk-page">
+  <header class="form-header">
+    <div class="banner-title">
+      <h1>{{ .Title }}</h1>
+      <p>{{ $o.DateLabel }} · {{ $o.Items }}{{ with $o.Status }} · {{ . }}{{ end }}</p>
+    </div>
+    <a href="/draft-orders{{ if $v.Past }}?kind=historical{{ end }}" class="btn">Back</a>
+  </header>
+
+  {{ with $v.Problem }}<div class="error-msg form-error" role="alert">{{ . }}</div>{{ end }}
+  {{ with $v.Notice }}<p class="card" role="status">{{ . }}</p>{{ end }}
+
+  <section class="card" aria-label="Summary">
+    <p class="total"><span>{{ with $o.Customer }}{{ . }}{{ else }}{{ with $o.FileName }}{{ . }}{{ else }}No customer{{ end }}{{ end }}</span><strong>{{ $o.Total }}</strong></p>
+    {{ with $o.FileName }}<p class="field-hint">In Shopify: {{ . }}{{ with $o.Contact }} · {{ . }}{{ end }}</p>{{ end }}
+    {{ with $o.InvoiceSent }}<p class="field-hint">Shopify invoice sent: {{ . }}</p>{{ end }}
+    {{ with $o.Imported }}<p class="field-hint">The total in Shopify was {{ . }}. You changed this order since.</p>{{ end }}
+    {{ if $o.OrderID }}<p><a href="/orders?id={{ $o.OrderID }}">Open {{ $o.OrderCode }}</a></p>{{ end }}
+    {{ if eq $o.State "discarded" }}<p>Discarded{{ with $o.Closed }} on {{ . }}{{ end }}.</p>{{ else if and $o.Open (not $v.Past) }}<p class="field-hint">Stock, sales and your books don't include this draft.</p>{{ else if $v.Past }}<p class="field-hint">A record only. It isn't in stock, sales or your books.</p>{{ end }}
+  </section>
+
+  {{ if and $o.Open (not $v.Past) }}
+  <section class="card" aria-labelledby="confirm-title">
+    <h2 id="confirm-title">Confirm this draft</h2>
+    {{ if $o.Todo }}
+    <p class="field-hint">First, below:</p>
+    <ul>{{ range $o.Todo }}<li>{{ . }}</li>{{ end }}</ul>
+    {{ else }}
+    <p class="field-hint">It becomes an order to be paid later, at these prices. Its items are taken out of stock.</p>
+    {{ with $o.Uncounted }}<p class="field-hint">{{ . }}</p>{{ end }}
+    <form method="POST" action="/draft-orders/{{ $o.ID }}/confirm">
+      <input type="hidden" name="version" value="{{ $o.Version }}">
+      <div class="form-group" style="margin-top:12px"><label for="day">Date of the order</label>
+        {{ with index $p "day" }}<p class="problem" role="alert">{{ . }}</p>{{ end }}
+        <input id="day" name="day" type="date" value="{{ $o.Today }}" required aria-describedby="day-help">
+        <p class="field-hint" id="day-help">Sales reports count it on this day. The draft keeps its own date, {{ $o.DateLabel }}.</p></div>
+      <div class="form-actions" style="margin-top:12px"><button class="btn btn-primary" type="submit">Confirm the order</button></div>
+    </form>
+    {{ end }}
+  </section>
+  {{ end }}
+
+  {{ if $o.Open }}
+  <form method="POST" action="/draft-orders/{{ $o.ID }}">
+    <input type="hidden" name="version" value="{{ $o.Version }}">
+    <section class="card" aria-label="Customer and date">
+      <div class="form-group"><label for="customer">{{ if $o.Customer }}Change the customer{{ else }}Choose the customer{{ end }}</label>
+        {{ with index $p "customer" }}<p class="problem" role="alert">{{ . }}</p>{{ end }}
+        <input id="customer" name="customer" value="{{ $o.Edited.Customer }}" autocomplete="off" placeholder="{{ with $o.Customer }}{{ . }}{{ else }}Email, phone, business or name{{ end }}"></div>
+      {{ if and (not $o.Customer) $o.FileName }}<label class="pick"><input type="checkbox" name="add_customer" value="1"{{ if $o.Edited.AddCustomer }} checked{{ end }}> Add {{ $o.FileName }} to my customers, for every draft that names them</label>{{ end }}
+      <div class="form-group" style="margin-top:12px"><label for="date">Original date</label>
+        {{ with index $p "date" }}<p class="problem" role="alert">{{ . }}</p>{{ end }}
+        <input id="date" name="date" type="date" value="{{ $o.Date }}" required></div>
+    </section>
+
+    <section class="card" aria-labelledby="lines-title">
+      <h2 id="lines-title">Products</h2>
+      <p class="field-hint">To take a product off, set its quantity to 0.</p>
+      <ul>
+        {{ range $i, $l := $o.Lines }}
+        <li>
+          <input type="hidden" name="index" value="{{ $l.Index }}">
+          {{ if ge $l.Index 0 }}<div class="total"><strong>{{ $l.Name }}</strong><span>{{ $l.Total }}</span></div>
+          <small>{{ with $l.SKU }}SKU {{ . }} · {{ end }}{{ with $l.Product }}Your product: {{ . }}{{ else }}Not matched with a product yet{{ end }}</small>
+          {{ else }}<strong>Add a product</strong>{{ end }}
+          {{ with $l.Problem }}<small class="problem" role="alert">{{ . }}</small>{{ end }}
+          <div class="line-grid">
+            <div class="wide"><label for="product{{ $i }}">{{ if $l.Product }}Change to{{ else }}Product{{ end }}</label><input id="product{{ $i }}" name="product" value="{{ $l.Typed }}" autocomplete="off" placeholder="Name, SKU or barcode"></div>
+            <div><label for="quantity{{ $i }}">Quantity</label><input id="quantity{{ $i }}" name="quantity" value="{{ $l.Quantity }}" inputmode="numeric" autocomplete="off"></div>
+            <div><label for="price{{ $i }}">Price each</label><input id="price{{ $i }}" name="price" value="{{ $l.Price }}" inputmode="decimal" autocomplete="off"></div>
+            <div><label for="off{{ $i }}">Discount</label><input id="off{{ $i }}" name="line_discount" value="{{ $l.Discount }}" inputmode="decimal" autocomplete="off"></div>
+          </div>
+        </li>
+        {{ end }}
+      </ul>
+    </section>
+
+    <section class="card money" aria-label="Amounts and notes">
+      <p class="total"><span>Products</span><span>{{ $o.Subtotal }}</span></p>
+      <div class="pair">
+        <div><label for="discount">Discount on the order</label>{{ with index $p "discount" }}<p class="problem" role="alert">{{ . }}</p>{{ end }}<input id="discount" name="discount" value="{{ $o.Discount }}" inputmode="decimal" autocomplete="off"></div>
+        <div><label for="shipping">Shipping</label>{{ with index $p "shipping" }}<p class="problem" role="alert">{{ . }}</p>{{ end }}<input id="shipping" name="shipping" value="{{ $o.Shipping }}" inputmode="decimal" autocomplete="off"></div>
+        <div><label for="tax">Tax</label>{{ with index $p "tax" }}<p class="problem" role="alert">{{ . }}</p>{{ end }}<input id="tax" name="tax" value="{{ $o.Tax }}" inputmode="decimal" autocomplete="off">{{ with $o.TaxNote }}<p class="field-hint">{{ . }}</p>{{ end }}</div>
+      </div>
+      <p class="total" style="margin-top:12px"><strong>Total</strong><strong>{{ $o.Total }}</strong></p>
+      <div class="form-group" style="margin-top:12px"><label for="notes">Notes</label>{{ with index $p "notes" }}<p class="problem" role="alert">{{ . }}</p>{{ end }}
+        <textarea id="notes" name="notes" maxlength="2000">{{ "\n" }}{{ $o.Notes }}</textarea></div>
+    </section>
+    <div class="form-actions"><button class="btn btn-primary" type="submit">Save changes</button></div>
+  </form>
+
+  <form method="POST" action="/draft-orders/{{ $o.ID }}/discard" class="card" style="margin-top:16px">
+    <input type="hidden" name="version" value="{{ $o.Version }}">
+    <input type="hidden" name="kind" value="{{ $v.Kind }}">
+    <h2>Discard</h2>
+    <p class="field-hint">Takes it off this list. You can import it again from the file.</p>
+    <div class="form-actions" style="margin-top:12px"><button class="btn" type="submit">Discard {{ $o.Number }}</button></div>
+  </form>
+  {{ else }}
+  <section class="card" aria-label="Products">
+    <ul class="flush">{{ range $o.Lines }}<li><div class="total"><strong>{{ .Name }}</strong><span>{{ .Total }}</span></div><small>{{ .Quantity }} × {{ .Price }}{{ with .Discount }}, {{ . }} off{{ end }}</small></li>{{ end }}</ul>
+    <p class="total" style="margin-top:12px"><strong>Total</strong><strong>{{ $o.Total }}</strong></p>
+  </section>
+  {{ end }}
+</main>
+</body>
+</html>
+{{ end }}

@@ -11,6 +11,7 @@ import (
 	"strings"
 	"unicode/utf8"
 
+	"aumkeeper/internal/currency"
 	"aumkeeper/internal/domain"
 	"aumkeeper/internal/render"
 	"aumkeeper/internal/services"
@@ -64,6 +65,14 @@ func catalogOptions(v url.Values) services.CatalogOptions {
 	}
 }
 
+// locale is the signed-in workspace's country and currency.
+func locale(r *http.Request) currency.Locale {
+	if acct, ok := AccountFrom(r.Context()); ok && acct.Workspace != nil {
+		return currency.Locale{Country: acct.Workspace.Country, Currency: acct.Workspace.Currency}
+	}
+	return currency.Locale{}
+}
+
 // business is the workspace's name, for the catalog's title.
 func business(r *http.Request) (name, email string) {
 	acct, ok := AccountFrom(r.Context())
@@ -82,7 +91,9 @@ func (h *CatalogHandler) download(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	name, _ := business(r)
-	cat, err := h.Catalog.Build(r.Context(), workspaceID(r), name, catalogOptions(r.URL.Query()))
+	opts := catalogOptions(r.URL.Query())
+	opts.Locale = locale(r)
+	cat, err := h.Catalog.Build(r.Context(), workspaceID(r), name, opts)
 	if errors.Is(err, services.ErrCatalogEmpty) {
 		q := r.URL.Query()
 		q.Set("error", "empty")
@@ -121,6 +132,7 @@ func (h *CatalogHandler) send(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	opts := catalogOptions(r.PostForm)
+	opts.Locale = locale(r)
 	view := render.CatalogView{
 		Category: opts.Category, ShowStock: opts.ShowStock, IncludeOutOfStock: opts.IncludeOutOfStock,
 		Message: r.PostFormValue("message"),

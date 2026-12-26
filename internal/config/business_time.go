@@ -31,6 +31,21 @@ func WithBusinessLocation(ctx context.Context, name string) context.Context {
 	return context.WithValue(ctx, businessLocationKey{}, loc)
 }
 
+type businessCountryKey struct{}
+
+// WithBusinessCountry carries the signed-in business's country, an ISO code,
+// so forms can check addresses and phone numbers by its rules (#1341).
+func WithBusinessCountry(ctx context.Context, code string) context.Context {
+	return context.WithValue(ctx, businessCountryKey{}, code)
+}
+
+// BusinessCountry is that country, or "" when there is no signed-in
+// business; currency.LocalFor reads "" as the default country.
+func BusinessCountry(ctx context.Context) string {
+	code, _ := ctx.Value(businessCountryKey{}).(string)
+	return code
+}
+
 func BusinessLocation(ctx context.Context, fallback *time.Location) *time.Location {
 	if loc, _ := ctx.Value(businessLocationKey{}).(*time.Location); loc != nil {
 		return loc

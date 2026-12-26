@@ -46,8 +46,16 @@ func (h *AdminHandler) success(w http.ResponseWriter, r *http.Request) {
 			inbox = &in
 		}
 	}
+	var weeks []success.Week
+	weeksErr := h.SuccessWeeks == nil
+	if h.SuccessWeeks != nil {
+		if weeks, err = h.SuccessWeeks(r.Context()); err != nil {
+			log.Println("❌ admin success: weekly:", err)
+			weeksErr = true
+		}
+	}
 	w.Header().Set("Content-Type", "text/html; charset=utf-8")
-	fmt.Fprint(w, successPage(list, truncated, inbox, inboxErr, time.Now(), loc))
+	fmt.Fprint(w, successPage(list, truncated, weeks, weeksErr, inbox, inboxErr, time.Now(), loc))
 }
 
 // incidentAct handles POST /admin/success/incidents/{id}/{acknowledge|close}.
@@ -83,7 +91,7 @@ func (h *AdminHandler) incidentAct(w http.ResponseWriter, r *http.Request, acct 
 	http.Redirect(w, r, "/admin/success#incident-"+strconv.FormatInt(id, 10), http.StatusSeeOther)
 }
 
-func successPage(list []success.Customer, truncated bool, inbox *aumai.Inbox, inboxErr bool, now time.Time, loc *time.Location) string {
+func successPage(list []success.Customer, truncated bool, weeks []success.Week, weeksErr bool, inbox *aumai.Inbox, inboxErr bool, now time.Time, loc *time.Location) string {
 	sum := success.Summarize(list)
 	var b strings.Builder
 	b.WriteString(`<!doctype html>
@@ -111,6 +119,10 @@ func successPage(list []success.Customer, truncated bool, inbox *aumai.Inbox, in
     .acts{display:flex;flex-wrap:wrap;gap:.5rem;margin-top:.5rem}
     .acts button{min-height:44px;padding:0 .9rem;font:inherit}
     details{margin-top:.4rem}
+    .scroll{overflow-x:auto}
+    table{border-collapse:collapse;width:100%;font-variant-numeric:tabular-nums}
+    th,td{padding:.4rem .5rem;text-align:right;vertical-align:top;border-bottom:1px solid GrayText}
+    th:first-child,td:first-child{text-align:left}
     pre{white-space:pre-wrap;font-size:.85rem}
   </style>
 </head>
@@ -131,6 +143,7 @@ func successPage(list []success.Customer, truncated bool, inbox *aumai.Inbox, in
 	}
 
 	b.WriteString(inboxSection(inbox, inboxErr, now, loc))
+	b.WriteString(weeksSection(weeks, weeksErr))
 
 	groups := []struct {
 		title string
@@ -175,7 +188,16 @@ func successCard(c success.Customer, now time.Time, loc *time.Location) string {
 	}
 	var b strings.Builder
 	fmt.Fprintf(&b, `  <section class="%s"><h3>%s</h3>`, class, html.EscapeString(name))
-	meta := []string{c.Stage.Label() + " since " + adminWhen(c.StageSince, now, loc)}
+	// When a business went online comes from its record only: a product's
+	// creation time, which orders the list, is not shown as that.
+	stage := c.Stage.Label() + " since " + adminWhen(c.StageSince, now, loc)
+	if c.Stage == success.Online || c.Stage == success.Live {
+		stage = c.Stage.Label()
+		if c.Stage == success.Live && c.WentOnlineAt != nil {
+			stage += " since " + adminWhen(*c.WentOnlineAt, now, loc)
+		}
+	}
+	meta := []string{stage}
 	if c.Idle > 0 {
 		meta = append(meta, "last activity "+success.Ago(c.Idle)+" ago")
 	}
@@ -186,6 +208,7 @@ func successCard(c success.Customer, now time.Time, loc *time.Location) string {
 		meta = append(meta, c.OwnerEmail)
 	}
 	fmt.Fprintf(&b, `<p class="meta">%s</p>`, html.EscapeString(strings.Join(meta, " · ")))
+	b.WriteString(timesLine(c.Signals))
 	if c.Why != "" {
 		fmt.Fprintf(&b, `<p class="why">%s</p>`, html.EscapeString(c.Why))
 	}
@@ -301,5 +324,53 @@ func incidentCard(i aumai.Incident, action bool, now time.Time, loc *time.Locati
 		b.WriteString(`</div>`)
 	}
 	b.WriteString("</section>\n")
+	return b.String()
+}
+
+// timesLine is how long one business took from registration to each step.
+func timesLine(s success.Signals) string {
+	switch {
+	case s.Unclaimed:
+		return `<p class="meta">Prepared by our team and not registered yet, so there are no times.</p>`
+	case s.StaffPrepared:
+		return `<p class="meta">Prepared by our team before the owner registered, so there are no times.</p>`
+	}
+	product, online, sale := s.Times()
+	if s.WentOnlineAt == nil && s.OnlineNow() {
+		online += " (online now)"
+	}
+	return fmt.Sprintf(`<p class="meta">From registration: first product %s · went online %s · first paid sale %s</p>`,
+		html.EscapeString(product), html.EscapeString(online), html.EscapeString(sale))
+}
+
+// weeksSection is the activation summary by registration week (#1671).
+func weeksSection(weeks []success.Week, failed bool) string {
+	var b strings.Builder
+	b.WriteString("  <h2>Registration to first sale, by week</h2>\n")
+	switch {
+	case failed:
+		b.WriteString("  <p>The weekly numbers can't be loaded right now.</p>\n")
+		return b.String()
+	case len(weeks) == 0:
+		fmt.Fprintf(&b, "  <p>No businesses registered in the last %d weeks.</p>\n", success.Weeks)
+		return b.String()
+	}
+	fmt.Fprintf(&b, "  <p>The last %d weeks, each starting Monday (UTC). Each step shows how many businesses reached it and the median time from registration over those with a recorded time. Weeks with no registrations are left out, as are businesses our team prepared.</p>\n", success.Weeks)
+	fmt.Fprintf(&b, "  <div class=\"scroll\"><table><tr><th>Week of</th><th>Registered</th><th>Added a product</th><th>Went online</th><th>First paid sale</th><th>Sale within %s</th></tr>\n",
+		success.Took(success.Target))
+	step := func(s success.Step) string {
+		switch {
+		case s.Reached == 0:
+			return "0"
+		case s.Timed == 0:
+			return fmt.Sprintf("%d<br>time not recorded", s.Reached)
+		}
+		return fmt.Sprintf("%d<br>median %s (of %d)", s.Reached, html.EscapeString(success.Took(s.Median)), s.Timed)
+	}
+	for _, w := range weeks {
+		fmt.Fprintf(&b, "  <tr><td>%s</td><td>%d</td><td>%s</td><td>%s</td><td>%s</td><td>%d</td></tr>\n",
+			w.Start.Format("Jan 2"), w.Registered, step(w.Product), step(w.Online), step(w.PaidSale), w.WithinTarget)
+	}
+	b.WriteString("  </table></div>\n")
 	return b.String()
 }

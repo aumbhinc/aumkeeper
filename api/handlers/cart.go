@@ -5,12 +5,13 @@ import (
 	"encoding/base64"
 	"encoding/json"
 	"errors"
-	"fmt"
 	"net/http"
 	"net/url"
 	"sort"
 	"strconv"
 
+	"aumkeeper/internal/currency"
+	"aumkeeper/internal/domain"
 	"aumkeeper/internal/httpsec"
 	"aumkeeper/internal/repository"
 
@@ -56,6 +57,7 @@ type cartCheck struct {
 // Pricing, stock and checkout rules are not touched: it only reads.
 func checkCart(ctx context.Context, db repository.CommerceDB, store repository.Storefront, items []cartQuantity, seen map[int]int64) (cartCheck, error) {
 	out := cartCheck{Prices: map[int]int64{}, Issues: map[int]cartIssue{}}
+	cur := currency.For(store.Currency)
 	for _, item := range items {
 		line := cartLine{ID: item.ID, Quantity: item.Quantity}
 		var stock int
@@ -81,7 +83,7 @@ func checkCart(ctx context.Context, db repository.CommerceDB, store repository.S
 			out.Notes = append(out.Notes, label+": More than is available right now. Choose a smaller quantity.")
 		}
 		if was, ok := seen[item.ID]; ok && was != line.Price {
-			out.Notes = append(out.Notes, "The price of "+label+" changed from "+cartMoney(was)+" to "+cartMoney(line.Price)+".")
+			out.Notes = append(out.Notes, "The price of "+label+" changed from "+cur.Plain(was)+" to "+cur.Plain(line.Price)+".")
 			out.Changed = true
 		} else if !ok {
 			out.Changed = true // prices were not recorded yet: record them
@@ -102,7 +104,12 @@ func cartLabel(l cartLine) string {
 	return l.Name
 }
 
-func cartMoney(cents int64) string { return fmt.Sprintf("$%d.%02d", cents/100, cents%100) }
+// storeTax is how the store's sales are taxed now.
+func storeTax(ctx context.Context, db repository.CommerceDB, store repository.Storefront) (domain.SaleTax, error) {
+	var t domain.SaleTax
+	err := db.QueryRow(ctx, `SELECT sales_tax_rate::float8, prices_include_tax FROM workspaces WHERE id=$1`, store.WorkspaceID).Scan(&t.Rate, &t.Inclusive)
+	return t, err
+}
 
 // Cart quantities persist in a store-path cookie; all values remain untrusted.
 // No stock is reserved and no order is created here.
@@ -131,12 +138,14 @@ func NewCartHandler(db repository.CommerceDB, ordering bool) http.Handler {
 		}
 		view := struct {
 			Slug     string
+			Currency string
 			Lines    []cartLine
 			Subtotal int64
 			Ordering bool
 			Pickup   pickupState
 			Notes    []string
-		}{Slug: store.Slug, Ordering: ordering && store.PickupLocationReady()}
+			TaxNote  string
+		}{Slug: store.Slug, Currency: store.Currency, Ordering: ordering && store.PickupLocationReady()}
 		if view.Ordering && r.Method == http.MethodGet {
 			view.Pickup = pickupFor(r, db, store)
 		}
@@ -209,6 +218,27 @@ func NewCartHandler(db repository.CommerceDB, ordering bool) http.Handler {
 					return
 				}
 			}
+		}
+		tax, err := storeTax(r.Context(), db, store)
+		if err != nil {
+			http.Error(w, "Cart unavailable", http.StatusServiceUnavailable)
+			return
+		}
+		// A category can carry tax where the business's own rate is none.
+		taxes, err := repository.ProductTaxes(r.Context(), db, store.WorkspaceID, cartIDs(check.Items))
+		if err != nil {
+			http.Error(w, "Cart unavailable", http.StatusServiceUnavailable)
+			return
+		}
+		for _, t := range taxes {
+			tax.Rate = max(tax.Rate, t.Rate)
+		}
+		switch {
+		case store.Tax.Quiet(tax.Rate) || (tax.Inclusive && tax.Rate == 0):
+		case tax.Inclusive:
+			view.TaxNote = "Prices include " + store.Tax.Inline() + "."
+		default:
+			view.TaxNote = store.Tax.Label() + " is added at checkout."
 		}
 		view.Lines, view.Subtotal, view.Notes = check.Lines, check.Subtotal, check.Notes
 		// A page reached from another site may show the corrected cart but
@@ -285,6 +315,14 @@ func cartSummary(ctx context.Context, db repository.CommerceDB, store repository
 		cents += price * int64(qty[id])
 	}
 	return count, cents, rows.Err()
+}
+
+func cartIDs(items []cartQuantity) []int {
+	ids := make([]int, len(items))
+	for i, it := range items {
+		ids[i] = it.ID
+	}
+	return ids
 }
 
 type cartQuantity struct {

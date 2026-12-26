@@ -48,7 +48,7 @@ func TestAveragedCostClearsInventoryAtZero(t *testing.T) {
 	f := newPOFixture(t, "m07-zero")
 	ctx := context.Background()
 	ws := f.ws
-	if err := f.orders.SetTaxRate(ctx, ws.ID, 0); err != nil {
+	if err := f.orders.SetTaxRate(ctx, ws.ID, f.actor.ID, 0); err != nil {
 		t.Fatal(err)
 	}
 	inv0, cogs0 := f.ledgerNet(t, ws.ID, "1160"), f.ledgerNet(t, ws.ID, "5100")
@@ -91,6 +91,32 @@ func TestAveragedCostClearsInventoryAtZero(t *testing.T) {
 	if gp, ok := snap.GrossProfit(); !ok || gp != 7500-5000 {
 		t.Errorf("dashboard gross profit %d (known %v), want %d", gp, ok, 7500-5000)
 	}
+
+	// So do the products report and the product page, which read the
+	// lines' shares (#1653) and were added after #578 was written.
+	report, err := NewReportRepository(f.repos).ProductReport(ctx, ws.ID, novDay(1), novDay(30), "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	var found bool
+	for _, row := range report.Rows {
+		if row.ProductID == beans.ID {
+			found = true
+			if !row.CostKnown || row.CostCents != 5000 {
+				t.Errorf("products report: cost %d (known %v), want 5000", row.CostCents, row.CostKnown)
+			}
+		}
+	}
+	if !found {
+		t.Error("products report has no row for the beans")
+	}
+	sales, err := NewProductRepository(f.repos).Sales(ctx, ws.ID, beans.ID, novDay(1))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if sales.CostCents != 5000 || sales.MissingCost != 0 {
+		t.Errorf("product page: cost %d with %d missing, want 5000 and none", sales.CostCents, sales.MissingCost)
+	}
 }
 
 // Partial returns of a line give back exactly the line's cost between
@@ -101,7 +127,7 @@ func TestAveragedCostReturnsAndMultiLineSaleClearInventory(t *testing.T) {
 	f := newPOFixture(t, "m07-returns")
 	ctx := context.Background()
 	ws := f.ws
-	if err := f.orders.SetTaxRate(ctx, ws.ID, 0); err != nil {
+	if err := f.orders.SetTaxRate(ctx, ws.ID, f.actor.ID, 0); err != nil {
 		t.Fatal(err)
 	}
 	inv0, cogs0 := f.ledgerNet(t, ws.ID, "1160"), f.ledgerNet(t, ws.ID, "5100")

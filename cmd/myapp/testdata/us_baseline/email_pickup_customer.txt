@@ -1,0 +1,21 @@
+To: ana@shopper.example
+From name: Baseline Goods via AumKeeper
+Reply to: hello@baseline.example
+Subject: Your pickup order ORD-0004
+
+Baseline Goods received your order ORD-0004.
+
+2 × Breakfast tea: $20.00
+1 × Espresso machine: $1234.50
+Sales tax: $103.50
+Total due: $1358.00
+
+Pay when your order is ready. The store will let you know.
+If the store has not accepted it by <day>, <date> at <time> CST, it is cancelled and you pay nothing.
+
+Pickup address: 12 Main St, Austin, TX 78701
+
+Check your order any time (keep this link private):
+https://app.test/shop/baseline-goods/order?t=<secret>
+
+Questions? Reply to this email.

@@ -42,6 +42,9 @@ func (h *StaffBulkHandler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 }
 
 func (h *StaffBulkHandler) show(w http.ResponseWriter, r *http.Request, status int, v render.StaffBulkView) {
+	if !v.Checking {
+		v.FormKey = newFormToken()
+	}
 	h.Renderer.RenderStatus(w, status, "staffbulk", &render.RenderData{
 		Title: "Add several staff", Page: "staffs", Account: accountFor(r), StaffBulk: v,
 	})
@@ -49,11 +52,14 @@ func (h *StaffBulkHandler) show(w http.ResponseWriter, r *http.Request, status i
 
 // staffList reads the chosen file, or the pasted text when there is none.
 func staffList(w http.ResponseWriter, r *http.Request) ([]byte, error) {
-	const limit = services.MaxStaffListBytes
-	r.Body = http.MaxBytesReader(w, r.Body, 4*limit)
-	if err := r.ParseMultipartForm(4 * limit); err != nil {
+	// An Excel file may be larger than a typed list; the service holds each
+	// to its own limit.
+	const limit = services.MaxStaffFileBytes
+	r.Body = http.MaxBytesReader(w, r.Body, limit+4*services.MaxStaffListBytes)
+	if err := r.ParseMultipartForm(4 * services.MaxStaffListBytes); err != nil {
 		return nil, err
 	}
+	defer func() { _ = r.MultipartForm.RemoveAll() }()
 	if f, _, err := r.FormFile("file"); err == nil {
 		defer f.Close()
 		if data, err := io.ReadAll(io.LimitReader(f, limit+1)); err != nil || len(data) > 0 {
@@ -82,6 +88,11 @@ func (h *StaffBulkHandler) check(w http.ResponseWriter, r *http.Request) {
 		h.fail(w, r, plan.Text, plan.Removed, err)
 		return
 	}
+	// A typed list of new names has nothing to check, so it is saved now.
+	if key := staffFormKey(r); r.PostFormValue("save") == "1" && key != "" && plan.NamesOnly() && strings.TrimSpace(r.PostFormValue("list")) != "" {
+		h.add(w, r, list, key)
+		return
+	}
 	// Only plan.Text goes back to the page, never the list as sent: it can
 	// have Social Security numbers and pay in it.
 	v := render.StaffBulkView{
@@ -98,7 +109,12 @@ func (h *StaffBulkHandler) commit(w http.ResponseWriter, r *http.Request) {
 		h.show(w, r, http.StatusBadRequest, render.StaffBulkView{Problem: "The list could not be read. Check it again."})
 		return
 	}
-	res, err := h.Service.AddStaffList(r.Context(), workspaceID(r), list, staffFormKey(r))
+	h.add(w, r, list, staffFormKey(r))
+}
+
+// add saves the list and goes to the Staff page, or shows what was refused.
+func (h *StaffBulkHandler) add(w http.ResponseWriter, r *http.Request, list []byte, key string) {
+	res, err := h.Service.AddStaffList(r.Context(), workspaceID(r), list, key)
 	if err != nil {
 		h.fail(w, r, res.Text, res.Removed, err)
 		return

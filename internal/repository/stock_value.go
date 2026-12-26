@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"math/big"
 
+	"aumkeeper/internal/currency"
 	"aumkeeper/internal/domain"
 	"github.com/jackc/pgx/v5"
 )
@@ -133,8 +134,13 @@ func restoreStock(ctx context.Context, tx pgx.Tx, workspaceID, productID, units 
 			return err
 		}
 		if s.cost != was {
+			var code string
+			if err := tx.QueryRow(ctx, `SELECT currency FROM workspaces WHERE id = $1`, workspaceID).Scan(&code); err != nil {
+				return fmt.Errorf("read currency: %w", err)
+			}
+			cur := currency.For(code)
 			if err := logEvents(ctx, tx, workspaceID, productID, by, fmt.Sprintf("Cost %s → %s from %d put back (average with %d on hand)",
-				costText(float64(was)/1e4), costText(float64(s.cost)/1e4), units, had)); err != nil {
+				costText(cur, float64(was)/1e4), costText(cur, float64(s.cost)/1e4), units, had)); err != nil {
 				return err
 			}
 		}

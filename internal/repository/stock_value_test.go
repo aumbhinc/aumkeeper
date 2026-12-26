@@ -6,6 +6,7 @@ import (
 	"math/rand"
 	"testing"
 
+	"aumkeeper/internal/currency"
 	"aumkeeper/internal/domain"
 )
 
@@ -98,7 +99,7 @@ func TestSelloutsFromReviewClearInventory(t *testing.T) {
 	} {
 		t.Run(c.name, func(t *testing.T) {
 			f := newPOFixture(t, fmt.Sprintf("m07-review-%d", i))
-			if err := f.orders.SetTaxRate(context.Background(), f.ws.ID, 0); err != nil {
+			if err := f.orders.SetTaxRate(context.Background(), f.ws.ID, f.actor.ID, 0); err != nil {
 				t.Fatal(err)
 			}
 			inv0, cogs0 := f.ledgerNet(t, f.ws.ID, "1160"), f.ledgerNet(t, f.ws.ID, "5100")
@@ -116,7 +117,7 @@ func TestSelloutsFromReviewClearInventory(t *testing.T) {
 func TestPartialRestockThenSelloutClearsInventory(t *testing.T) {
 	f := newPOFixture(t, "m07-three-back")
 	ctx := context.Background()
-	if err := f.orders.SetTaxRate(ctx, f.ws.ID, 0); err != nil {
+	if err := f.orders.SetTaxRate(ctx, f.ws.ID, f.actor.ID, 0); err != nil {
 		t.Fatal(err)
 	}
 	inv0, cogs0 := f.ledgerNet(t, f.ws.ID, "1160"), f.ledgerNet(t, f.ws.ID, "5100")
@@ -144,7 +145,7 @@ func TestPartialRestockThenSelloutClearsInventory(t *testing.T) {
 func TestReturnAtAnOlderCostClearsInventory(t *testing.T) {
 	f := newPOFixture(t, "m07-old-cost")
 	ctx := context.Background()
-	if err := f.orders.SetTaxRate(ctx, f.ws.ID, 0); err != nil {
+	if err := f.orders.SetTaxRate(ctx, f.ws.ID, f.actor.ID, 0); err != nil {
 		t.Fatal(err)
 	}
 	inv0, cogs0 := f.ledgerNet(t, f.ws.ID, "1160"), f.ledgerNet(t, f.ws.ID, "5100")
@@ -179,4 +180,27 @@ func (f poFixture) wantCleared(t *testing.T, p domain.Product, inv0, cogs0, bill
 		t.Errorf("cost of goods %d cents, billed %d", cogs, billed)
 	}
 	f.checkBooksBalance(t, f.ws, "after the sellout")
+}
+
+// The history line shows an averaged cost in the business's currency, with
+// the digits past the cent it is kept to (#578), and the waste report can
+// read the cost back to the cent.
+func TestCostTextInTheBusinessCurrency(t *testing.T) {
+	usd, npr := currency.For("USD"), currency.For("NPR")
+	for _, tc := range []struct {
+		cur  currency.Currency
+		v    float64
+		want string
+	}{
+		{usd, 3, "$3.00"}, {usd, 3.3333, "$3.3333"}, {usd, 1.096, "$1.096"}, {usd, 1234.5, "$1234.50"},
+		{npr, 3.3333, "Rs 3.3333"}, {npr, 123456.789, "Rs 1,23,456.789"}, {npr, 2.5, "Rs 2.50"},
+	} {
+		if got := costText(tc.cur, tc.v); got != tc.want {
+			t.Errorf("costText(%s, %v) = %q, want %q", tc.cur.Code, tc.v, got, tc.want)
+		}
+	}
+	line := fmt.Sprintf("Cost %s → %s from a delivery of 5 (average with 10 on hand)", costText(usd, 3.3333), costText(usd, 3.5))
+	if got, ok := domain.CostBeforeChange(line); !ok || got != 333 {
+		t.Errorf("waste report reads %q as %d, %v; want 333", line, got, ok)
+	}
 }

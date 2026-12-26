@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"time"
 
 	"aumkeeper/internal/domain"
 
@@ -170,7 +171,13 @@ func (r *staffRepository) List(ctx context.Context, workspaceID int) ([]domain.S
 		SELECT id, workspace_id, COALESCE(employee_code, ''), first_name,
 		       COALESCE(middle_name, ''), last_name, job_role, email,
 		       COALESCE(phone_number, ''), status, created_at, updated_at,
-		       COALESCE(wage, 0) <= 0 OR COALESCE(payment_frequency, '') = '', COALESCE(user_id, 0)
+		       COALESCE(wage, 0) <= 0 OR COALESCE(payment_frequency, '') = '', COALESCE(user_id, 0),
+		       EXISTS (SELECT 1 FROM workspace_members m JOIN users u ON u.id = m.user_id
+		               WHERE m.workspace_id = staff.workspace_id
+		                 AND (m.user_id = staff.user_id OR staff.email <> '' AND lower(u.email) = lower(staff.email))),
+		       staff.email <> '' AND EXISTS (SELECT 1 FROM invitations i
+		               WHERE i.workspace_id = staff.workspace_id AND lower(i.email) = lower(staff.email)
+		                 AND i.accepted_at IS NULL AND i.expires_at > NOW())
 		FROM staff
 		WHERE workspace_id = $1
 		ORDER BY COALESCE(NULLIF(last_name, ''), first_name), first_name, id
@@ -187,6 +194,7 @@ func (r *staffRepository) List(ctx context.Context, workspaceID int) ([]domain.S
 			&s.ID, &s.WorkspaceID, &s.EmployeeCode, &s.FirstName, &s.MiddleName,
 			&s.LastName, &s.Role, &s.Email, &s.PhoneNumber,
 			&s.Status, &s.CreatedAt, &s.UpdatedAt, &s.PayMissing, &s.UserID,
+			&s.CanSignIn, &s.Invited,
 		); err != nil {
 			return nil, fmt.Errorf("scan staff: %w", err)
 		}
@@ -238,6 +246,11 @@ func (r *staffRepository) Update(ctx context.Context, s domain.Staff) (domain.St
 		return domain.Staff{}, err
 	}
 	defer tx.Rollback(ctx)
+	// The version the form was opened with: a save since then wins (#1545).
+	var opened *time.Time
+	if !s.OpenedVersion.IsZero() {
+		opened = &s.OpenedVersion
+	}
 	row := tx.QueryRow(ctx, `
 		UPDATE staff SET
 			first_name = $3, middle_name = $4, last_name = $5, job_role = $6,
@@ -245,16 +258,26 @@ func (r *staffRepository) Update(ctx context.Context, s domain.Staff) (domain.St
 			state = $11, zip_code = $12, dependents_claimed = $13, wage = $14,
 			payment_frequency = $15, notes = $16, status = $17,
 			updated_at = NOW()
-		WHERE workspace_id = $1 AND id = $2
+		WHERE workspace_id = $1 AND id = $2 AND ($18::timestamptz IS NULL OR updated_at = $18)
 		RETURNING `+staffColumns,
 		s.WorkspaceID, s.ID,
 		s.FirstName, nullIfEmpty(s.MiddleName), s.LastName, s.Role,
 		s.Email, nullIfEmpty(s.PhoneNumber), nullIfEmpty(s.Street), nullIfEmpty(s.City),
 		nullIfEmpty(s.State), nullIfEmpty(s.ZipCode), s.DependentClaims, s.Wage,
-		nullIfEmpty(s.PaymentFrequency), nullIfEmpty(s.Comments), s.Status,
+		nullIfEmpty(s.PaymentFrequency), nullIfEmpty(s.Comments), s.Status, opened,
 	)
 	updated, err := scanStaff(row)
 	if errors.Is(err, pgx.ErrNoRows) {
+		if opened != nil {
+			var exists bool
+			if err := tx.QueryRow(ctx, `SELECT EXISTS (SELECT 1 FROM staff WHERE workspace_id = $1 AND id = $2)`,
+				s.WorkspaceID, s.ID).Scan(&exists); err != nil {
+				return domain.Staff{}, fmt.Errorf("update staff: %w", err)
+			}
+			if exists {
+				return domain.Staff{}, ErrEditConflict
+			}
+		}
 		return domain.Staff{}, ErrNotFound
 	}
 	if err != nil {

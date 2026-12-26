@@ -2,6 +2,7 @@ package domain
 
 import (
 	"fmt"
+	"slices"
 	"time"
 )
 
@@ -56,6 +57,8 @@ type Order struct {
 	ID          int
 	WorkspaceID int
 	Number      int // per workspace, shown as ORD-0001
+	// Currency is the business's ISO code, set when the order is priced.
+	Currency string
 
 	CustomerID   int
 	CustomerName string // filled in by List
@@ -68,13 +71,27 @@ type Order struct {
 	PickupDetails *PickupDetails // public details agreed at checkout
 	PickupSlot    *PickupSlot    // the pickup time the customer chose, if the store schedules pickup (#531)
 
-	// Money. Total = Subtotal − Discount + Tax; Subtotal is the sum of the
+	// Money. Total = Subtotal − Discount + Tax, or Subtotal − Discount
+	// with Tax inside it when TaxInclusive. Net sales are Total − Tax
+	// either way; never work them out from Subtotal. Subtotal is the sum of the
 	// items' line totals (after their own discounts). See PriceSale.
 	Subtotal float64
-	Discount float64 // money off the whole order
-	TaxRate  float64 // percent, copied from the workspace when placed
-	Tax      float64
-	Total    float64
+	Discount float64 // money off the whole order, TaxRemoved included
+	// TaxRemoved is the part of Discount that is tax taken out of the price
+	// of a sale with no tax (#1535). GivenDiscount is the rest.
+	TaxRemoved float64
+	// TaxRate is in percent, copied from the workspace when placed: the one
+	// rate of every line, or the standard rate when they differ.
+	TaxRate float64
+	Tax     float64
+	Total   float64
+	TaxName string // what the tax was called when placed: "Sales tax", "VAT"
+	// SellerTaxNumber is the business's tax registration number to print
+	// (filled in by Get): as issued on the order's invoice, else the
+	// current one.
+	SellerTaxNumber string
+	// TaxInclusive is whether the prices included the tax when placed.
+	TaxInclusive bool
 
 	// Set when placing an order; not stored as such.
 	WalkIn        bool     // sell to the workspace's walk-in customer
@@ -83,6 +100,9 @@ type Order struct {
 	// ClientToken is a one-time key from the order page: a second submit
 	// with the same token does not place the order again.
 	ClientToken string
+	// Fixed is set when the order's prices, discount, tax and total were
+	// agreed before it came here; nil prices it from the catalog.
+	Fixed *FixedSale
 
 	// CreatedBy is who placed it (for the stock history); not stored.
 	CreatedBy User
@@ -97,6 +117,11 @@ type Order struct {
 	// invoice (0 otherwise).
 	InvoiceID     int
 	InvoiceNumber int
+	// InvoiceVoid: that invoice was voided. SalePosted: the order was charged
+	// at the till, so its payments are in the sale's journal and can only be
+	// refunded or voided with it. Both are filled in by Get.
+	InvoiceVoid bool
+	SalePosted  bool
 
 	CreatedAt time.Time
 	UpdatedAt time.Time
@@ -114,6 +139,11 @@ type OrderItem struct {
 	UnitPrice float64
 	Discount  float64 // money off this line
 	LineTotal float64 // UnitPrice × Quantity − Discount
+
+	// Sold is how the line was taxed and its share of the order's net sales
+	// and tax, as kept when it was sold; Taxed is false for a line from
+	// before that (#1536). See Order.TaxByRate.
+	Sold TaxedLine
 
 	// LineDiscount is the discount as typed when placing the order.
 	LineDiscount Discount
@@ -142,6 +172,37 @@ func (o Order) ItemDiscounts() float64 {
 		c += Cents(it.Discount)
 	}
 	return Dollars(c)
+}
+
+// GivenDiscount is the money the business chose to take off the whole order:
+// Discount without the tax that was removed.
+func (o Order) GivenDiscount() float64 {
+	return Dollars(Cents(o.Discount) - Cents(o.TaxRemoved))
+}
+
+// TaxByRate is the order's net sales and tax by how each line was taxed,
+// highest rate first. An order from before lines kept their own is all at
+// its single rate.
+func (o Order) TaxByRate() []TaxAmount {
+	var out []TaxAmount
+	for _, it := range o.Items {
+		if !it.Sold.Taxed {
+			out = nil
+			break
+		}
+		out = append(out, TaxAmount{LineTax: it.Sold.LineTax, Net: it.Sold.Net, TaxCents: it.Sold.TaxCents})
+	}
+	if out == nil {
+		tax := Cents(o.Tax)
+		return []TaxAmount{{LineTax: LineTax{Kind: TaxTaxable, Rate: o.TaxRate}, Net: Cents(o.Total) - tax, TaxCents: tax}}
+	}
+	return SumTax(out)
+}
+
+// HasTaxCategories reports whether any line was sold in a tax category, so
+// the tax is worth showing rate by rate.
+func (o Order) HasTaxCategories() bool {
+	return slices.ContainsFunc(o.Items, func(it OrderItem) bool { return it.Sold.Category != "" })
 }
 
 // Paid is the sum of the order's payments.

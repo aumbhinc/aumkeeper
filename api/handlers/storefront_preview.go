@@ -107,6 +107,9 @@ func NewStorefrontPreviewHandler(db repository.CommerceDB, ordering bool) http.H
 			view.Categories = d.Theme.Categories.Apply(allCategories)
 			view.applyPromo(d.Theme, store, time.Now())
 		}
+		if !view.Kitchen() {
+			view.previewTiles()
+		}
 		var buf bytes.Buffer
 		if err := commercePages.ExecuteTemplate(&buf, "storefront.html", view); err != nil {
 			http.Error(w, "Store temporarily unavailable", http.StatusServiceUnavailable)

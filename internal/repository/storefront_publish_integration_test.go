@@ -139,7 +139,11 @@ func TestStorefrontPublishAndRollback(t *testing.T) {
 	if _, err := SaveStudioDraft(ctx, pool, a, owner, second, 0); err != nil {
 		t.Fatal(err)
 	}
-	if v, err := PublishStudioDraft(ctx, pool, a, owner, 1); err != nil || v.Version != 2 {
+	next, err := LoadStudioDraft(ctx, pool, a)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if v, err := PublishStudioDraft(ctx, pool, a, owner, next.Revision); err != nil || v.Version != 2 {
 		t.Fatalf("second publish: %+v %v", v, err)
 	}
 	wip := domain.StoreTheme{Accent: "teal"}
@@ -155,7 +159,7 @@ func TestStorefrontPublishAndRollback(t *testing.T) {
 	if v3.Version != 3 || v3.Source != "rollback" || v3.RestoredFrom != 1 || live(a) != first {
 		t.Fatalf("rollback: %+v live %+v", v3, live(a))
 	}
-	if d, _ := LoadStudioDraft(ctx, pool, a); d.Revision != 1 || d.Theme != wip {
+	if d, _ := LoadStudioDraft(ctx, pool, a); d.Revision != next.Revision+1 || d.Theme != wip {
 		t.Fatalf("rollback lost the draft in progress: %+v", d)
 	}
 	if audits() != 3 {

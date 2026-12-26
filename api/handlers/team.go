@@ -5,6 +5,7 @@ import (
 	"log"
 	"net/http"
 	"net/url"
+	"slices"
 	"strconv"
 	"strings"
 
@@ -27,9 +28,12 @@ var (
 		"role":      "Choose a role.",
 		"member":    "That person already belongs to a workspace.",
 		"forbidden": "Only owners and admins can invite or remove people.",
-		"owneronly": "Only the owner can invite or cancel admins.",
+		"owneronly": "Only the owner can invite or cancel admins and accountants.",
+		"justsent":  "That invitation was just sent, or is being sent now, so it wasn't sent twice. To send it again, wait a minute.",
+		"elsewhere": "That email already belongs to a business on AumKeeper. For now an email address can belong to one business only, so ask your accountant for another address to use with yours. If they are on your team already, remove them first.",
 		"limit":     "You have too many pending invitations. Cancel some first.",
 		"mail":      "We could not send the invitation email. Please try again in a few minutes.",
+		"unsure":    "We couldn't confirm that the invitation email went out. If it doesn't arrive in a few minutes, invite them again.",
 		"notfound":  "That invitation no longer exists.",
 		"failed":    "Something went wrong. Please try again.",
 		"nomember":  "That person is no longer on your team.",
@@ -43,7 +47,7 @@ var (
 //	POST /team/invite  email, role → send an invitation (owners, admins)
 //	POST /team/revoke  id → cancel a pending invitation (owners, admins)
 //	POST /team/remove  user → remove someone (owners; admins for members)
-//	POST /team/role    user, role → make admin or member (owner)
+//	POST /team/role    user, role → give another role (owner)
 //	GET  /invite       invitation confirm page (public; does not use it)
 //	POST /invite       accept: join the workspace and sign in (public)
 //
@@ -101,11 +105,14 @@ func (h *TeamHandler) show(w http.ResponseWriter, r *http.Request) {
 		Roles:      services.InviteRolesFor(acct),
 		IsOwner:    acct.Role == domain.RoleOwner,
 		InviteRole: domain.RoleMember,
+		// Roles are what this person may invite, so only an owner reads
+		// what an accountant would see.
+		AccountantSees: services.AccountantSees,
 	}
 	if e, err := services.NormalizeEmail(q.Get("email")); err == nil && view.Error != "" {
 		view.InviteEmail = e
 	}
-	if role := q.Get("role"); role == domain.RoleAdmin {
+	if role := q.Get("role"); role != "" && slices.Contains(view.Roles, role) {
 		view.InviteRole = role
 	}
 
@@ -124,7 +131,7 @@ func (h *TeamHandler) show(w http.ResponseWriter, r *http.Request) {
 		view.Members = append(view.Members, render.TeamMember{
 			ID: m.UserID, Name: name, Email: m.Email, Role: m.Role, You: you,
 			CanRemove:     other && (view.IsOwner || (view.CanManage && m.Role == domain.RoleMember)),
-			CanChangeRole: other && view.IsOwner,
+			CanChangeRole: other && view.IsOwner && m.Role != domain.RoleAccountant, // the page swaps admin and member
 		})
 	}
 	for _, i := range invites {
@@ -180,7 +187,15 @@ func (h *TeamHandler) invite(w http.ResponseWriter, r *http.Request) {
 	case errors.Is(err, services.ErrOwnerOnly):
 		h.back(w, r, "", "owneronly", email, "")
 	case errors.Is(err, services.ErrAlreadyMember):
-		h.back(w, r, "", "member", email, role)
+		code := "member"
+		if role == domain.RoleAccountant {
+			code = "elsewhere"
+		}
+		h.back(w, r, "", code, email, role)
+	case errors.Is(err, services.ErrInviteJustSent):
+		h.back(w, r, "", "justsent", "", "")
+	case errors.Is(err, services.ErrInviteUnconfirmed):
+		h.back(w, r, "", "unsure", "", "")
 	case errors.Is(err, services.ErrTooManyInvites):
 		h.back(w, r, "", "limit", email, role)
 	case errors.Is(err, services.ErrMailUnavailable):
@@ -268,7 +283,7 @@ func (h *TeamHandler) back(w http.ResponseWriter, r *http.Request, msg, errCode,
 		if e, err := services.NormalizeEmail(email); err == nil {
 			q.Set("email", e)
 		}
-		if role == domain.RoleAdmin {
+		if role == domain.RoleAdmin || role == domain.RoleAccountant {
 			q.Set("role", role)
 		}
 	}
@@ -296,13 +311,17 @@ func (h *TeamHandler) confirm(w http.ResponseWriter, r *http.Request) {
 		})
 		return
 	}
-	h.renderAccept(w, http.StatusOK, render.TeamView{
+	view := render.TeamView{
 		Token:         token,
 		WorkspaceName: workspace,
 		InvitedEmail:  inv.Email,
 		InvitedRole:   inv.Role,
 		InvitedBy:     inv.InvitedBy,
-	})
+	}
+	if inv.Role == domain.RoleAccountant {
+		view.AccountantSees = services.AccountantSees
+	}
+	h.renderAccept(w, http.StatusOK, view)
 }
 
 func (h *TeamHandler) accept(w http.ResponseWriter, r *http.Request) {
@@ -332,7 +351,12 @@ func (h *TeamHandler) accept(w http.ResponseWriter, r *http.Request) {
 	setSessionCookie(w, session, secureCookies(h.BaseURL, h.Dev))
 	log.Printf("🤝 user id=%d joined workspace id=%d", acct.User.ID, acct.Workspace.ID)
 	// Owners and admins start on the dashboard, where the team is set up.
-	// Everyone else starts on their own day: the first thing they can act on.
+	// An accountant starts on the reports, everyone else on their own day:
+	// the first thing they can act on.
+	if acct.IsAccountant() {
+		http.Redirect(w, r, AccountantHome, http.StatusSeeOther)
+		return
+	}
 	if acct.CanManageTeam() {
 		http.Redirect(w, r, "/dashboard?joined=1", http.StatusSeeOther)
 		return

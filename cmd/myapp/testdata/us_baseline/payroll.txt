@@ -1,0 +1,8 @@
+<date> – <date> $1,406.25 draft
+Total gross pay | $1,406.25
+Ann Lee | $187.50/h
+Ann Lee | 7.50
+Ann Lee | 0.00
+Ann Lee | $1,406.25
+@data-review: Record $1,406.25 gross pay for <date> – <date> as paid? It goes into the cash ledger as one payment. Only do this after you have paid your team.
+@data-review-confirm: Record $1,406.25 as paid

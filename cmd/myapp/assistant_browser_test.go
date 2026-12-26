@@ -10,6 +10,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"net"
 	"net/http/httptest"
 	"os"
@@ -39,6 +40,8 @@ func (scriptedModel) Interpret(_ context.Context, in assistant.Input) (json.RawM
 		return nil, errors.New("provider down")
 	case strings.Contains(c, "profit"):
 		return json.RawMessage(`{"intent":"gross_profit","question":"",` + empty + `,"period":"today"}`), nil
+	case strings.Contains(c, "jordan"):
+		return json.RawMessage(`{"intent":"record_sale","question":"","sale":{"lines":[{"product":"cold brew","quantity":1}],"customer":"Jordan Rivera","payment":"cash"},"invoice":{"supplier":"","lines":[]},"period":""}`), nil
 	case strings.Contains(c, "sell"):
 		return json.RawMessage(`{"intent":"record_sale","question":"","sale":{"lines":[{"product":"cold brew","quantity":2}],"customer":"","payment":"cash"},"invoice":{"supplier":"","lines":[]},"period":""}`), nil
 	}
@@ -276,6 +279,31 @@ func TestAssistantBarInBrowser(t *testing.T) {
 				t.Fatalf("input after error = %q", value)
 			}
 		})
+		// A sale recorded here has no customer (#571): the person who named
+		// one is told before confirming and again afterwards.
+		t.Run(name+"/named customer is not dropped in silence", func(t *testing.T) {
+			var href string
+			browse(t, "owner", mobile,
+				chromedp.SendKeys("#ak-ask-text", "sell one cold brew to Jordan Rivera, cash", chromedp.ByQuery),
+				chromedp.Click(".ak-send", chromedp.ByQuery),
+				resultText("It won't be on Jordan Rivera's record"),
+				chromedp.AttributeValue(".ak-walk-in a", "href", &href, nil, chromedp.ByQuery),
+				chromedp.Click(".ak-review .ak-send", chromedp.ByQuery),
+				resultText("It isn't on Jordan Rivera's record"),
+			)
+			if href != "/addorder" {
+				t.Errorf("the link to sell by name goes to %q", href)
+			}
+			// The words must match the books: a sale was saved, not on Jordan.
+			var sales, onRecord int
+			if err := pool.QueryRow(ctx, `SELECT COUNT(*), COUNT(*) FILTER (WHERE c.first_name = 'Jordan') FROM orders o
+				JOIN customers c ON c.id = o.customer_id WHERE o.notes = 'Recorded with the assistant'`).Scan(&sales, &onRecord); err != nil {
+				t.Fatal(err)
+			}
+			if sales == 0 || onRecord != 0 {
+				t.Errorf("%d sales from Aum, %d on Jordan's record; want some and none", sales, onRecord)
+			}
+		})
 		t.Run(name+"/member is told no", func(t *testing.T) {
 			var chips int
 			browse(t, "member", mobile,
@@ -289,4 +317,27 @@ func TestAssistantBarInBrowser(t *testing.T) {
 			}
 		})
 	}
+
+	// Try again is the same submission; Send is a new one (#1577).
+	t.Run("one key per submission", func(t *testing.T) {
+		var keys []string
+		sends := func(n int) chromedp.Action {
+			return chromedp.Poll(fmt.Sprintf(`window.akKeys.length === %d && !document.querySelector(".ak-send").disabled`, n), nil)
+		}
+		browse(t, "owner", false,
+			chromedp.Evaluate(`window.akKeys = []; const f = window.fetch; window.fetch = (u, o) => {
+				if (u === "/assistant/command") window.akKeys.push(o.headers["Idempotency-Key"] || ""); return f(u, o); }`, nil),
+			chromedp.SendKeys("#ak-ask-text", "this will fail", chromedp.ByQuery),
+			chromedp.Click(".ak-send", chromedp.ByQuery),
+			sends(1),
+			chromedp.Click(".ak-again", chromedp.ByQuery),
+			sends(2),
+			chromedp.Click(".ak-send", chromedp.ByQuery),
+			sends(3),
+			chromedp.Evaluate(`window.akKeys`, &keys),
+		)
+		if len(keys) != 3 || len(keys[0]) < 8 || keys[1] != keys[0] || keys[2] == keys[0] {
+			t.Fatalf("keys = %q", keys)
+		}
+	})
 }

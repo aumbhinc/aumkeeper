@@ -16,6 +16,7 @@ import (
 	"golang.org/x/image/draw"
 
 	"aumkeeper/internal/brand"
+	"aumkeeper/internal/currency"
 	"aumkeeper/internal/domain"
 	"aumkeeper/internal/mail"
 	"aumkeeper/internal/repository"
@@ -51,6 +52,9 @@ type CatalogOptions struct {
 	ShowStock bool   // print stock on hand
 	// IncludeOutOfStock keeps products with no stock.
 	IncludeOutOfStock bool
+	// Locale is the business's, from its workspace: it sets the currency
+	// prices are printed in and the paper size.
+	Locale currency.Locale
 }
 
 // CatalogService builds product catalogs as PDFs and emails them.
@@ -239,25 +243,24 @@ func (s *CatalogService) allow(workspaceID int) bool {
 // on its longest edge (for PDFs and thumbnails). GIF, PNG and WebP become
 // JPEG on a white background.
 func shrinkJPEG(data []byte, side int) ([]byte, error) {
-	src, _, err := image.Decode(bytes.NewReader(data))
-	if err != nil {
-		return nil, err
-	}
-	b := src.Bounds()
-	w, h := b.Dx(), b.Dy()
-	if w <= 0 || h <= 0 {
-		return nil, errors.New("empty image")
-	}
-	scale := float64(side) / float64(max(w, h))
-	if scale > 1 {
-		scale = 1
-	}
-	dw, dh := max(1, int(float64(w)*scale)), max(1, int(float64(h)*scale))
-	dst := image.NewRGBA(image.Rect(0, 0, dw, dh))
-	draw.Draw(dst, dst.Bounds(), image.White, image.Point{}, draw.Src) // flatten transparency
-	draw.CatmullRom.Scale(dst, dst.Bounds(), src, b, draw.Over, nil)
 	var out bytes.Buffer
-	if err := jpeg.Encode(&out, dst, &jpeg.Options{Quality: 80}); err != nil {
+	err := withPicture(data, side, func(src image.Image) error {
+		b := src.Bounds()
+		w, h := b.Dx(), b.Dy()
+		if w <= 0 || h <= 0 {
+			return errors.New("empty image")
+		}
+		scale := float64(side) / float64(max(w, h))
+		if scale > 1 {
+			scale = 1
+		}
+		dw, dh := max(1, int(float64(w)*scale)), max(1, int(float64(h)*scale))
+		dst := image.NewRGBA(image.Rect(0, 0, dw, dh))
+		draw.Draw(dst, dst.Bounds(), image.White, image.Point{}, draw.Src) // flatten transparency
+		draw.CatmullRom.Scale(dst, dst.Bounds(), src, b, draw.Over, nil)
+		return jpeg.Encode(&out, dst, &jpeg.Options{Quality: 80})
+	})
+	if err != nil {
 		return nil, err
 	}
 	return out.Bytes(), nil
@@ -265,7 +268,8 @@ func shrinkJPEG(data []byte, side int) ([]byte, error) {
 
 // renderCatalog lays out the products two per row, three rows per page.
 func renderCatalog(business string, opts CatalogOptions, items []domain.Product, pictures map[int][]byte, today time.Time) ([]byte, error) {
-	pdf := fpdf.New("P", "mm", "Letter", "")
+	pdf := fpdf.New("P", "mm", paperSize(opts.Locale.Country), "")
+	cur := currency.For(opts.Locale.Currency)
 	tr := pdf.UnicodeTranslatorFromDescriptor("") // UTF-8 -> the core fonts' encoding
 	const (
 		margin = 14.0
@@ -310,7 +314,11 @@ func renderCatalog(business string, opts CatalogOptions, items []domain.Product,
 		pdf.SetX(margin)
 		pdf.SetFont("Helvetica", "", 10)
 		setTextColor(pdf, brand.TextMuted)
-		pdf.CellFormat(0, 6, tr(subtitle), "", 1, "L", false, 0, "")
+		line := subtitle
+		if cur.Code != currency.DefaultCode && pdf.PageNo() == 1 {
+			line += " - prices in " + cur.Code
+		}
+		pdf.CellFormat(0, 6, tr(line), "", 1, "L", false, 0, "")
 	}
 
 	for i, p := range items {
@@ -383,12 +391,12 @@ func renderCatalog(business string, opts CatalogOptions, items []domain.Product,
 		pdf.SetXY(tx, by)
 		pdf.SetFont("Helvetica", "B", 14)
 		setTextColor(pdf, brand.Text)
-		price := money(p.Price)
+		price := cur.Format(p.Price)
 		if u := oneLine(p.Unit, 20); u != "" {
 			price += " / " + u
 		}
-		pdf.CellFormat(tw*0.6, 7, tr(price), "", 0, "L", false, 0, "")
-		if opts.ShowStock {
+		amountCell(pdf, cur, tw*0.6, 7, tr(price), "", 0, "L", false)
+		if opts.ShowStock && !p.NotCounted {
 			pdf.SetFont("Helvetica", "", 8.5)
 			stock := fmt.Sprintf("%d in stock", p.StockQuantity)
 			if p.StockQuantity <= 0 {
@@ -418,24 +426,6 @@ func fit(pdf *fpdf.Fpdf, s string, w float64) string {
 		r = r[:len(r)-1]
 	}
 	return string(r) + "..."
-}
-
-func money(v float64) string {
-	neg := v < 0
-	if neg {
-		v = -v
-	}
-	cents := int64(v*100 + 0.5)
-	whole, frac := cents/100, cents%100
-	s := fmt.Sprintf("%d", whole)
-	for i := len(s) - 3; i > 0; i -= 3 {
-		s = s[:i] + "," + s[i:]
-	}
-	out := fmt.Sprintf("$%s.%02d", s, frac)
-	if neg {
-		out = "-" + out
-	}
-	return out
 }
 
 // oneLine collapses whitespace (line breaks included) and caps the length.

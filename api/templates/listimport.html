@@ -1,0 +1,96 @@
+{{ define "listimport" }}{{ $v := .ListImport }}
+<!DOCTYPE html>
+<html lang="en" class="dark-ready">
+<head>
+<meta charset="UTF-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1.0" />
+<title>{{ .Title }} · AumKeeper</title>
+{{ template "record_form_styles" }}
+<style>
+.bulk-page{max-width:720px}
+.bulk-page ul{list-style:none;margin:12px 0 0;padding:0}
+.bulk-page li{padding:12px 0;border-top:1px solid var(--line);overflow-wrap:anywhere}
+.bulk-page small{display:block;color:var(--muted);font-size:.875rem;margin-top:2px}
+.bulk-page textarea{min-height:200px}
+.bulk-page .form-group{margin-top:16px}
+.bulk-page .form-group.first{margin:0 0 16px}
+</style>
+{{ template "app_meta" . }}
+</head>
+<body>
+{{ template "app_nav" (dict "Active" $v.Nav "Account" .Account "Tabs" false) }}
+<main class="record-form bulk-page">
+  <header class="form-header">
+    <div class="banner-title">
+      <h1>{{ if $v.Done }}Some lines need a fix{{ else if $v.Checking }}Check your list{{ else }}{{ $v.Title }}{{ end }}</h1>
+      <p>{{ if $v.Done }}{{ $v.Added }} added now. {{ $v.Fix }} not saved.{{ if $v.Already }} {{ $v.Already }} already there.{{ end }}{{ else if $v.Checking }}Nothing has been saved yet.{{ else }}{{ $v.Intro }}{{ end }}</p>
+    </div>
+    <a href="/{{ $v.Kind }}" class="btn">Back</a>
+  </header>
+
+  {{ with $v.Problem }}<div class="error-msg form-error" role="alert">{{ . }}</div>{{ end }}
+  {{ if $v.Removed }}<p class="field-hint" role="status">We removed a number that looked like a Social Security or card number. It was not saved. Please keep those out of this list.</p>{{ end }}
+
+  {{ if and (eq $v.Kind "orders") (not $v.Checking) }}<p style="margin-bottom:16px"><a href="/draft-orders">Draft orders from Shopify</a> · <a href="/draft-orders?kind=historical">Past orders from Shopify</a></p>{{ end }}
+
+  {{ if $v.Checking }}
+  <section class="card" aria-label="Your list">
+    {{ if not $v.Done }}<p>{{ $v.Add }} to add · {{ $v.Skip }} skipped · {{ $v.Fix }} to fix</p>{{ end }}
+    {{ with $v.WeekLabel }}<p>Week of {{ . }}</p>{{ end }}
+    {{ with $v.Money }}<p class="field-hint">{{ . }}</p>{{ end }}
+    {{ if $v.Headings }}<p class="field-hint">The first line was read as column names.{{ with $v.Ignored }} Not used: {{ range $i, $c := . }}{{ if $i }}, {{ end }}{{ $c }}{{ end }}.{{ end }}</p>{{ end }}
+    {{ with $v.Unread }}<p class="field-hint" role="status">Not read: {{ range $i, $c := . }}{{ if $i }}, {{ end }}{{ $c }}{{ end }}.</p>{{ end }}
+    {{ with $v.Warn }}<p class="field-hint" role="status">{{ . }}</p>{{ end }}
+    <ul>
+      {{ range $v.Rows }}
+      <li><strong>{{ with .Name }}{{ . }}{{ else }}No name{{ end }}</strong> · {{ .Label }}{{ if .Reason }} (line {{ .Line }}){{ end }}
+        {{ with .Details }}<small>{{ . }}</small>{{ end }}
+        {{ with .Total }}<small>Total {{ . }}</small>{{ end }}
+        {{ with .Reason }}<small>{{ . }}</small>{{ end }}
+        {{ range .Notes }}<small>{{ . }}</small>{{ end }}
+      </li>
+      {{ end }}
+    </ul>
+  </section>
+  {{ if $v.Add }}
+  <form method="POST" action="{{ if eq $v.Kind "tasks" }}/tasks/import/commit{{ else if eq $v.Kind "customers" }}/customers/import/commit{{ else if eq $v.Kind "schedule" }}/schedule/import/commit{{ else if eq $v.Kind "ledger" }}/ledger/import/commit{{ else if eq $v.Kind "purchasing" }}/purchasing/import/commit{{ else }}/orders/import/commit{{ end }}" enctype="multipart/form-data">
+    <textarea name="list" hidden>{{ "\n" }}{{ $v.List }}</textarea>
+    <input type="hidden" name="day" value="{{ $v.Day }}">
+    {{ if $v.AskWeek }}<input type="hidden" name="week" value="{{ $v.Week }}">{{ end }}
+    <div class="form-actions"><button class="btn btn-primary" type="submit">Add {{ $v.Add }} {{ if eq $v.Add 1 }}{{ $v.One }}{{ else }}{{ $v.Many }}{{ end }}</button></div>
+  </form>
+  {{ end }}
+  {{ if $v.List }}
+  <form method="POST" action="{{ if eq $v.Kind "tasks" }}/tasks/import{{ else if eq $v.Kind "customers" }}/customers/import{{ else if eq $v.Kind "schedule" }}/schedule/import{{ else if eq $v.Kind "ledger" }}/ledger/import{{ else if eq $v.Kind "purchasing" }}/purchasing/import{{ else }}/orders/import{{ end }}" enctype="multipart/form-data" class="card" style="margin-top:16px">
+    <input type="hidden" name="day" value="{{ $v.Day }}">
+    <label for="list">Change the list</label>
+    <textarea id="list" name="list" autocomplete="off" spellcheck="false">{{ "\n" }}{{ $v.List }}</textarea>
+    {{ if $v.AskWeek }}<div class="form-group"><label for="week">Week of</label>
+      <p class="field-hint" id="week-help">Any day in the week. Used when the list says Monday or Tue instead of a date.</p>
+      <input id="week" name="week" type="date" value="{{ $v.Week }}" aria-describedby="week-help" required></div>{{ end }}
+    <div class="form-actions" style="margin-top:12px"><button class="btn" type="submit">Check again</button></div>
+  </form>
+  {{ end }}
+  {{ else }}
+  <form method="POST" action="{{ if eq $v.Kind "tasks" }}/tasks/import{{ else if eq $v.Kind "customers" }}/customers/import{{ else if eq $v.Kind "schedule" }}/schedule/import{{ else if eq $v.Kind "ledger" }}/ledger/import{{ else if eq $v.Kind "purchasing" }}/purchasing/import{{ else }}/orders/import{{ end }}" enctype="multipart/form-data">
+    {{ with $v.Day }}<input type="hidden" name="day" value="{{ . }}">{{ end }}
+    <div class="card">
+      {{ if $v.AskWeek }}<div class="form-group first"><label for="week">Week of</label>
+      <p class="field-hint" id="week-help">Any day in the week. Used when the list says Monday or Tue instead of a date.</p>
+      <input id="week" name="week" type="date" value="{{ $v.Week }}" aria-describedby="week-help" required></div>{{ end }}
+      <label for="list">{{ $v.Label }}</label>
+      <p class="field-hint" id="list-help">{{ $v.Help }}</p>
+      <textarea id="list" name="list" aria-describedby="list-help" autocomplete="off" spellcheck="false" placeholder="{{ $v.Placeholder }}">{{ "\n" }}{{ $v.List }}</textarea>
+      <div class="form-group">
+        <label for="file">Or choose an Excel or CSV file</label>
+        <p class="field-hint" id="file-help">Its first row can name the columns: {{ $v.Columns }}. You can also copy cells from a spreadsheet and paste them above. <a href="/{{ $v.Kind }}/import/template" download>Download a sample file</a>.</p>
+        <input id="file" name="file" type="file" accept=".xlsx,.csv,.txt,text/csv,text/plain,application/vnd.openxmlformats-officedocument.spreadsheetml.sheet" aria-describedby="file-help">
+      </div>
+    </div>
+    <div class="form-actions"><button class="btn btn-primary" type="submit">Check the list</button></div>
+  </form>
+  {{ end }}
+</main>
+</body>
+</html>
+{{ end }}
