@@ -252,19 +252,20 @@ func TestBulkPrices(t *testing.T) {
 		form url.Values
 		want string
 	}{
-		"nothing ticked":    {url.Values{"price": {"price"}, "action": {"percent"}, "percent": {"5"}}, "Choose at least one product."},
-		"only theirs":       {form("action", "percent", "percent", "5", "id", str(theirs)), "Choose at least one product."},
-		"no number":         {form("action", "percent"), "Enter a percent such as 5 or 2.5."},
-		"a percent amount":  {form("action", "amount", "amount", "5%"), "Enter an amount such as 0.25."},
-		"an amount percent": {form("action", "percent", "percent", "$5"), "Enter a percent such as 5 or 2.5."},
-		"a sign twice":      {form("action", "amount", "amount", "$$5"), "Enter an amount such as 0.25."},
-		"a margin filter":   {form("action", "percent", "percent", "5", "under", "20,5"), "To search by margin"},
-		"a comma":           {form("action", "amount", "amount", "1,50"), "Enter an amount such as 0.25."},
-		"a third of a cent": {form("action", "amount", "amount", "0.333"), "Enter an amount such as 0.25."},
-		"too low":           {form("action", "percent", "percent", "95", "way", "down"), "up to 90 to lower prices"},
-		"margin of 100":     {form("action", "margin", "margin", "100"), "Enter a margin from 1 to 95 percent."},
-		"no way to change":  {form("action", "set"), "Choose how to change the prices."},
-		"cost":              {form("price", "cost", "action", "percent", "percent", "5"), "Choose which price to change."},
+		"nothing ticked":     {url.Values{"price": {"price"}, "action": {"percent"}, "percent": {"5"}}, "Choose at least one product."},
+		"only theirs":        {form("action", "percent", "percent", "5", "id", str(theirs)), "Choose at least one product."},
+		"no number":          {form("action", "percent"), "Enter a percent such as 5 or 2.5."},
+		"a percent amount":   {form("action", "amount", "amount", "5%"), "Enter an amount such as 0.25."},
+		"an amount percent":  {form("action", "percent", "percent", "$5"), "Enter a percent such as 5 or 2.5."},
+		"a sign twice":       {form("action", "amount", "amount", "$$5"), "Enter an amount such as 0.25."},
+		"a comma as a point": {form("action", "amount", "amount", "0,250"), "Enter an amount such as 0.25."},
+		"a margin filter":    {form("action", "percent", "percent", "5", "under", "20,5"), "To search by margin"},
+		"a comma":            {form("action", "amount", "amount", "1,50"), "Enter an amount such as 0.25."},
+		"a third of a cent":  {form("action", "amount", "amount", "0.333"), "Enter an amount such as 0.25."},
+		"too low":            {form("action", "percent", "percent", "95", "way", "down"), "up to 90 to lower prices"},
+		"margin of 100":      {form("action", "margin", "margin", "100"), "Enter a margin from 1 to 95 percent."},
+		"no way to change":   {form("action", "set"), "Choose how to change the prices."},
+		"cost":               {form("price", "cost", "action", "percent", "percent", "5"), "Choose which price to change."},
 	} {
 		rec := call(owner, http.MethodPost, "/products/prices/check", c.form)
 		if rec.Code != http.StatusUnprocessableEntity || !strings.Contains(rec.Body.String(), c.want) {

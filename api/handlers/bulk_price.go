@@ -97,7 +97,7 @@ func (h *BulkPriceHandler) render(w http.ResponseWriter, r *http.Request, status
 	})
 }
 
-var groupedAmount = regexp.MustCompile(`^\d{1,3}(,\d{2,3})*,\d{3}(\.\d+)?$`)
+var groupedAmount = regexp.MustCompile(`^[1-9]\d{0,2}(,\d{2,3})*,\d{3}(\.\d+)?$`)
 
 // typedPercent reads "5" or "2.5%" exactly, in hundredths of a percent.
 func typedPercent(s string) (int64, bool) {
