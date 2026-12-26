@@ -80,3 +80,13 @@ type PurchaseBuyCheckLine struct {
 	OldMargin, Margin string // "40%", "" when it can't be stated
 	MarginDrop        bool
 }
+
+// PurchaseWaitView is a purchasing form that was not recorded, as it was sent,
+// to be sent again unchanged (#1743).
+type PurchaseWaitView struct {
+	Path   string
+	Fields []FormField
+}
+
+// FormField is one value of a form.
+type FormField struct{ Name, Value string }

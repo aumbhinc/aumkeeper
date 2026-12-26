@@ -1,5 +1,7 @@
 package render
 
+import "strconv"
+
 // PurchasingView is the purchasing pages (#538): the overview when Order is
 // nil (reorder list, orders, suppliers, new order and supplier forms),
 // otherwise one order with its delivery, bill and payment forms.
@@ -37,7 +39,7 @@ type PurchaseOrderRow struct {
 	Status      string // "Draft", "Sent", ...
 	StatusClass string
 	Total       string // "$30.00"
-	Outstanding int
+	Outstanding int    // stock units still expected
 	Created     string
 }
 
@@ -94,13 +96,29 @@ type BillTaxForm struct {
 	Tax, Invoice            string
 }
 
-// PurchaseLineRow is one line of an order.
+// PurchaseLineRow is one line of an order, in the unit it was ordered in:
+// cases, at the cost of a case, when CaseOf is set.
 type PurchaseLineRow struct {
 	LineID                                    int64
 	Name, SKU                                 string
 	Ordered, Received, Cancelled, Outstanding int
 	UnitCost                                  string
-	Entered                                   string // typed delivery units kept after an error
+	Entered                                   string // typed delivery count kept after an error
+	// CaseOf is the case size and StockUnits what the ordered cases hold; 0
+	// on a line of single units.
+	CaseOf, StockUnits int
+}
+
+// Count is n of the line, as the page shows it: "2 cases", or just "2" for
+// single units.
+func (l PurchaseLineRow) Count(n int) string {
+	switch {
+	case l.CaseOf == 0:
+		return strconv.Itoa(n)
+	case n == 1:
+		return "1 case"
+	}
+	return strconv.Itoa(n) + " cases"
 }
 
 // PurchaseBillRow is a supplier bill on the order.

@@ -231,7 +231,7 @@ var exportQueries = []exportQuery{
 		"FROM supplier_contacts WHERE workspace_id = $1", "supplier_contacts.id", anyone, nil},
 	{"purchase_orders", []string{"id", "number", "supplier_id", "status", "expected_on", "note", "approved_at", "sent_at", "cancelled_at", "created_at", "updated_at"},
 		"FROM purchase_orders WHERE workspace_id = $1", "id", anyone, nil},
-	{"purchase_order_items", []string{"id", "po_id", "product_id", "ordered_units", "unit_cost_cents", "received_units", "cancelled_units"},
+	{"purchase_order_items", []string{"id", "po_id", "product_id", "ordered_units", "unit_cost_cents", "received_units", "cancelled_units", "pack_units"},
 		"FROM purchase_order_lines WHERE workspace_id = $1", "po_id, id", anyone, nil},
 	{"staff", []string{"id", "employee_code", "first_name", "middle_name", "last_name", "job_role", "email", "phone_number", "street_address", "city", "state", "zip_code", "status", "notes", "created_at"},
 		"FROM staff WHERE workspace_id = $1", "id", anyone, []string{"wage", "payment_frequency", "tax_file_status", "dependents_claimed"}},
