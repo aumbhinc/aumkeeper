@@ -17,7 +17,6 @@ import (
 	"aumkeeper/internal/aispend"
 	"aumkeeper/internal/config"
 	"aumkeeper/internal/domain"
-	"aumkeeper/internal/money"
 )
 
 // Router validates commands, asks the Interpreter what they mean, checks
@@ -103,6 +102,7 @@ func (rt *Router) Route(ctx context.Context, actor Actor, cmd Command) Result {
 		Command:     text,
 		InvoiceText: invoice,
 		Today:       config.BusinessDate(now, loc).Format(time.DateOnly),
+		Business:    actor.Business,
 	})
 	timedOut := mctx.Err() != nil
 	cancel()
@@ -125,6 +125,12 @@ func (rt *Router) Route(ctx context.Context, actor Actor, cmd Command) Result {
 	if err != nil {
 		log.Printf("⚠️ assistant: rejected model answer (workspace %d): %v", actor.WorkspaceID, err)
 		return Result{Kind: KindError, Message: msgGarbled, Retry: true}
+	}
+
+	if a.Intent == IntentSale || (a.Intent == IntentSupplierInvoice && actor.seesCost()) {
+		if ask := rt.foreignWords(ctx, actor, a.Intent, cmd); ask != nil {
+			return *ask
+		}
 	}
 
 	switch a.Intent {
@@ -151,6 +157,26 @@ func (rt *Router) Route(ctx context.Context, actor Actor, cmd Command) Result {
 	}
 	// decodeAnswer only lets known intents through.
 	return Result{Kind: KindError, Message: msgGarbled, Retry: true}
+}
+
+// foreignWords is the question to ask when the command or the pasted invoice
+// shows an amount in another currency, whatever the model answered.
+func (rt *Router) foreignWords(ctx context.Context, actor Actor, intent Intent, cmd Command) *Result {
+	shown, err := actor.Business.foreignText(cmd, func() ([]domain.Product, error) {
+		return rt.Catalog.ListProducts(ctx, actor.WorkspaceID)
+	})
+	if err != nil {
+		log.Printf("⚠️ assistant: list products (workspace %d): %v", actor.WorkspaceID, err)
+		return &Result{Kind: KindError, Message: msgUnavailable, Retry: true}
+	}
+	if shown == "" {
+		return nil
+	}
+	what := "That sale"
+	if intent == IntentSupplierInvoice {
+		what = "This invoice"
+	}
+	return &Result{Kind: KindClarify, Message: actor.Business.foreignQuestion(what, shown)}
 }
 
 // grossProfit answers, or proposes, a gross profit question for period.
@@ -194,6 +220,9 @@ type answer struct {
 		Lines    []answerInvoiceLine `json:"lines"`
 	} `json:"invoice"`
 	Period string `json:"period"`
+	// Currency is the one the command or invoice shows, or "" (see
+	// currencyRule).
+	Currency string `json:"currency"`
 }
 
 // answerInvoiceLine is one invoice line as the model reads it.
@@ -239,6 +268,9 @@ func (rt *Router) sale(ctx context.Context, actor Actor, a answer) Result {
 	}
 	if len(lines) > maxSaleLines {
 		return Result{Kind: KindError, Message: fmt.Sprintf("A sale can have at most %d lines here.", maxSaleLines)}
+	}
+	if shown := actor.Business.foreignCurrency(a.Currency); shown != "" {
+		return Result{Kind: KindClarify, Message: actor.Business.foreignQuestion("That sale", shown)}
 	}
 	payment := strings.TrimSpace(a.Sale.Payment)
 	if payment != "" && !validPayment(payment) {
@@ -358,7 +390,12 @@ func (rt *Router) invoice(ctx context.Context, actor Actor, a answer) Result {
 	if len(lines) > maxInvoiceLines {
 		return Result{Kind: KindError, Message: fmt.Sprintf("An invoice can have at most %d lines here.", maxInvoiceLines)}
 	}
-	draft := &InvoiceDraft{Supplier: cleanText(a.Invoice.Supplier, 100)}
+	// Never read another currency's costs as this business's (#1342).
+	if shown := actor.Business.foreignCurrency(a.Currency); shown != "" {
+		return Result{Kind: KindClarify, Message: actor.Business.foreignQuestion("This invoice", shown)}
+	}
+	money := actor.Business.money()
+	draft := &InvoiceDraft{Supplier: cleanText(a.Invoice.Supplier, 100), Currency: money.Code}
 	for _, l := range lines {
 		desc := cleanText(l.Description, maxTextRunes)
 		if desc == "" {
@@ -389,7 +426,7 @@ func (rt *Router) invoice(ctx context.Context, actor Actor, a answer) Result {
 		log.Printf("⚠️ assistant: list products (workspace %d): %v", actor.WorkspaceID, err)
 		return Result{Kind: KindError, Message: msgUnavailable, Retry: true}
 	}
-	matchInvoiceLines(draft, products)
+	matchInvoiceLines(draft, products, money)
 	msg := "Check these invoice lines before anything is received."
 	switch {
 	case draft.Unresolved == 1:
@@ -452,7 +489,8 @@ func (rt *Router) answerProfit(ctx context.Context, actor Actor, q *ProfitQuery)
 		log.Printf("⚠️ assistant: profit (workspace %d): %v", actor.WorkspaceID, err)
 		return Result{Kind: KindError, Message: msgUnavailable, Retry: true}
 	}
-	q.Answered = true
+	c := actor.Business.money()
+	q.Answered, q.Currency = true, c.Code
 	q.NetSales, q.Cost = snap.RevenueCents, snap.KnownCostCents
 	q.Sales, q.MissingCosts, q.MissingReturn = snap.TotalOrders, snap.MissingOrders, snap.MissingReversals
 	q.Note = grossProfitNote
@@ -476,7 +514,7 @@ func (rt *Router) answerProfit(ctx context.Context, actor Actor, q *ProfitQuery)
 		msg = fmt.Sprintf("No completed sales %s, so there is no gross profit yet.", q.Label)
 	default:
 		q.GrossProfit = &gp
-		msg = fmt.Sprintf("Gross profit %s: %s on %s of net sales", q.Label, money.Cents(gp), money.Cents(snap.RevenueCents))
+		msg = fmt.Sprintf("Gross profit %s: %s on %s of net sales", q.Label, c.Cents(gp), c.Cents(snap.RevenueCents))
 		if snap.RevenueCents > 0 {
 			m := math.Round(float64(gp)/float64(snap.RevenueCents)*1000) / 10
 			q.Margin = &m
