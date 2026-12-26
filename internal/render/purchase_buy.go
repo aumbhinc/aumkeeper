@@ -22,12 +22,43 @@ type PurchaseBuyView struct {
 
 	// FromInvoice is set when Aum filled the form in from an invoice.
 	FromInvoice bool
+	// FromFile is set when it was filled in from the supplier's file (#1760),
+	// and File says how that was read, right after the upload only.
+	FromFile bool
+	File     *PurchaseBuyFile
+	// Counts is what the owner said the file's quantity counts: "file" for
+	// what the file says, "cases" or "units".
+	Counts string
+	// Settled is which of the two the owner's word settled on the lines filled
+	// in: "quantity", "cost", "both", or "" when the file said it all.
+	Settled string
+	// OfferFile shows where to choose such a file: on the empty form, and
+	// again when what the quantity counts would bring in more lines.
+	OfferFile bool
 	// LeftOut are the invoice's lines that are not in the form.
 	LeftOut []string
 	// Notes say what was changed while filling the form in.
 	Notes []string
 	Check *PurchaseBuyCheck
 }
+
+// PurchaseBuyFile is how a supplier's file was read.
+type PurchaseBuyFile struct {
+	Lines, Filled int    // in the file, and in the form
+	Sum           string // what the lines in the form add up to, "" when there are none
+	// Undecided are the lines left out only because the file doesn't say
+	// what the quantity counts; AsCases and AsUnits how many of them would be
+	// filled in if the owner did.
+	Undecided, AsCases, AsUnits int
+	Columns                     []PurchaseBuyColumn
+	Discounts                   []string // headings whose lines were left out
+	NotUsed                     []string // headings
+	Sheet                       string
+	OtherSheets                 []string // not read
+}
+
+// PurchaseBuyColumn is a column of the file, by its heading there.
+type PurchaseBuyColumn struct{ Use, Heading string }
 
 // PurchaseBuyLine is one row of the form, as typed.
 type PurchaseBuyLine struct {

@@ -38,8 +38,9 @@ func init() {
 
 // PurchaseBuyHandler is the one-step purchase for owners and admins:
 //
-//	GET  /purchasing/buy   the form
+//	GET  /purchasing/buy   the form, and /purchasing/buy/example a small file
 //	POST /purchasing/buy   action=open     the form filled in from an invoice Aum read
+//	                       action=file     the same from the supplier's CSV or Excel file
 //	                       action=rows     the form with more rows
 //	                       action=edit     back from the check screen
 //	                       action=check    the check screen; records nothing
@@ -59,7 +60,7 @@ func NewPurchaseBuyHandler(r *render.Renderer, pool *pgxpool.Pool, loc *time.Loc
 
 // Register adds the routes, each wrapped (sign-in) by wrap.
 func (h *PurchaseBuyHandler) Register(mux Router, wrap func(http.Handler) http.Handler) {
-	for _, p := range []string{"GET " + PurchaseBuyPath, "POST " + PurchaseBuyPath} {
+	for _, p := range []string{"GET " + PurchaseBuyPath, "POST " + PurchaseBuyPath, "GET " + PurchaseBuyExamplePath} {
 		mux.Handle(p, wrap(h))
 	}
 }
@@ -74,11 +75,20 @@ func (h *PurchaseBuyHandler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "Purchasing is unavailable right now. Please try again.", http.StatusServiceUnavailable)
 		return
 	}
-	if r.Method != http.MethodPost {
-		h.form(w, r, http.StatusOK, "", render.PurchaseBuyView{Token: newFormToken()})
+	if r.URL.Path == PurchaseBuyExamplePath {
+		h.example(w)
 		return
 	}
-	r.Body = http.MaxBytesReader(w, r.Body, 256<<10)
+	if r.Method != http.MethodPost {
+		h.form(w, r, http.StatusOK, "", render.PurchaseBuyView{Token: newFormToken(), OfferFile: true})
+		return
+	}
+	if isMultipart(r) {
+		h.file(w, r)
+		return
+	}
+	// 200 lines filled in, or left out with what the invoice says of them.
+	r.Body = http.MaxBytesReader(w, r.Body, 512<<10)
 	if err := r.ParseForm(); err != nil {
 		http.Error(w, "Invalid form submission.", http.StatusBadRequest)
 		return
@@ -125,7 +135,7 @@ func (h *PurchaseBuyHandler) typed(r *http.Request) (render.PurchaseBuyView, err
 	v := render.PurchaseBuyView{Token: cmp.Or(buyKey(r), newFormToken()), SupplierName: strings.TrimSpace(r.PostFormValue("supplierName")),
 		Invoice: strings.TrimSpace(r.PostFormValue("invoice")), Total: strings.TrimSpace(r.PostFormValue("total")), Tax: strings.TrimSpace(r.PostFormValue("tax")),
 		Ahead: r.PostFormValue("ahead") == "yes", AheadReason: strings.TrimSpace(r.PostFormValue("aheadReason")),
-		Pay: r.PostFormValue("pay"), FromInvoice: r.PostFormValue("from") == "invoice", LeftOut: leftOut(r)}
+		Pay: r.PostFormValue("pay"), FromInvoice: r.PostFormValue("from") == "invoice", FromFile: r.PostFormValue("from") == "file", Counts: buyCounts(r), Settled: buySettled(r), LeftOut: leftOut(r)}
 	v.SupplierID, _ = strconv.ParseInt(r.PostFormValue("supplier"), 10, 64)
 	_, named := r.PostForm["item"]
 	for i := range min(max(len(r.PostForm["item"]), len(r.PostForm["product"])), maxBuyRows) {
@@ -158,11 +168,12 @@ func buyKey(r *http.Request) string {
 	return k
 }
 
-// leftOut lists the invoice lines Aum could not match, by their printed name.
+// leftOut lists the invoice lines that were not filled in: by their printed
+// name from Aum, and from a file with what it says and why.
 func leftOut(r *http.Request) []string {
 	var out []string
 	for _, s := range r.PostForm["left"] {
-		if s = clip(strings.Join(strings.Fields(s), " "), 200); s != "" && len(out) < maxBuyRows {
+		if s = clip(strings.Join(strings.Fields(s), " "), maxLeftText); s != "" && len(out) < maxBuyRows {
 			out = append(out, s)
 		}
 	}
@@ -199,7 +210,14 @@ func (h *PurchaseBuyHandler) open(w http.ResponseWriter, r *http.Request) {
 		h.unavailable(w, "open", err)
 		return
 	}
-	v.Token, v.FromInvoice, v.SupplierID, v.Ahead, v.AheadReason, v.Pay = newFormToken(), true, 0, false, "", ""
+	v.FromInvoice, v.FromFile = true, false
+	h.fill(w, r, v)
+}
+
+// fill shows a new form with an invoice's supplier, number and lines. Lines
+// that can't go in as they are, are listed as left out.
+func (h *PurchaseBuyHandler) fill(w http.ResponseWriter, r *http.Request, v render.PurchaseBuyView) {
+	v.Token, v.SupplierID, v.Ahead, v.AheadReason, v.Pay = newFormToken(), 0, false, "", ""
 	v.SupplierName = clip(strings.Join(strings.Fields(v.SupplierName), " "), 120)
 	v.Invoice = clip(v.Invoice, 80)
 	supplier, archived, err := repository.SupplierByName(r.Context(), h.Pool, workspaceID(r), v.SupplierName)
