@@ -293,6 +293,9 @@ closed  POST /routines/discard
 closed  POST /routines/estimates
 closed  POST /routines/{id}/edit
 closed  POST /routines/{id}/status
+closed  GET /routines/fit
+closed  POST /routines/fit/apply
+closed  POST /routines/fit/undo/{batch}
 closed  GET /rounds/{id}
 closed  GET /rounds/{id}/photo
 closed  POST /rounds/{id}/done

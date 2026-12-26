@@ -105,6 +105,8 @@ var exportOmitted = map[string]string{
 	// AumKeeper's own bookkeeping and each person's own settings.
 	"admin_removal_audit":      "log of AumKeeper staff's removal reviews (#1120)",
 	"routine_reports":          "a marker that stops one report from being sent twice",
+	"routine_move_batches":     "when suggested routine times were applied, kept to undo them; the times are in routines",
+	"routine_moves":            "the routine times before and after a suggestion was applied, kept to undo it",
 	"cash_drawer_ledger_days":  "a marker of which drawer days are already in the journals",
 	"digest_prefs":             "each person's own email choices",
 	"digest_sends":             "log of AumKeeper's summary emails",
