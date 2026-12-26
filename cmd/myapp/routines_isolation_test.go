@@ -120,7 +120,7 @@ func TestRoutineRoutesKeepBusinessesApart(t *testing.T) {
 	}
 	for _, p := range people {
 		// Something to approve, so approving is tested with work to do.
-		rec := s.upload(p.acct, "/routines/import", "file", []byte("title,how_often,steps\nZeb "+p.name+",daily at 05:00,Do it\n"), nil)
+		rec := s.importRoutines(p.acct, []byte("title,how_often,steps\nZeb "+p.name+",daily at 05:00,Do it\n"))
 		if rec.Code >= 500 || s.fingerprint(b.ws) != before {
 			t.Fatalf("%s import: %d, or it changed another business", p.name, rec.Code)
 		}

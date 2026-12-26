@@ -63,7 +63,7 @@ func readXLSX(ctx context.Context, src []byte) ([]Sheet, error) {
 	size, rows := 0, 0
 	for _, s := range sheets {
 		if len(out) >= maxXLSXSheets {
-			out = append(out, Sheet{Name: s.name})
+			out = append(out, Sheet{Name: s.name, Hidden: s.hidden})
 			continue
 		}
 		got, err := book.readSheet(s.path, shared, MaxRows-rows, &size)
@@ -74,7 +74,7 @@ func readXLSX(ctx context.Context, src []byte) ([]Sheet, error) {
 			got = nil
 		}
 		if err != nil || len(got) > 0 {
-			out = append(out, Sheet{Name: s.name, Rows: got})
+			out = append(out, Sheet{Name: s.name, Rows: got, Hidden: s.hidden})
 			rows += len(got)
 		}
 	}
@@ -103,7 +103,7 @@ func (w *workbookFile) readSheet(name string, shared []string, room int, size *i
 	var (
 		out             []Row
 		cells           []string
-		numbers         []bool
+		numbers, pct    []bool
 		line, col       int
 		formula, hidden bool
 		typ, style      string
@@ -130,7 +130,7 @@ func (w *workbookFile) readSheet(name string, shared []string, room int, size *i
 				if n, err := strconv.Atoi(attr(t, "r")); err == nil && n > 0 {
 					line = n
 				}
-				cells, numbers, col = nil, nil, -1
+				cells, numbers, pct, col = nil, nil, nil, -1
 				hidden = attr(t, "hidden") == "1" || attr(t, "hidden") == "true"
 			case "c":
 				col++
@@ -175,6 +175,12 @@ func (w *workbookFile) readSheet(name string, shared []string, room int, size *i
 				if typ == "" || typ == "n" {
 					if n, err := strconv.Atoi(style); err == nil && n >= 0 && n < len(w.formats) {
 						cells[col] = w.formats[n].show(cells[col], w.mac1904)
+						if w.formats[n].percent {
+							for len(pct) <= col {
+								pct = append(pct, false)
+							}
+							pct[col] = true
+						}
 					}
 					for len(numbers) <= col {
 						numbers = append(numbers, false)
@@ -186,7 +192,7 @@ func (w *workbookFile) readSheet(name string, shared []string, room int, size *i
 					if len(out) >= room {
 						return nil, ErrTooManyRows
 					}
-					if out, err = add(out, Row{Line: line, Cells: row, Numbers: numbers, Hidden: hidden}, size); err != nil {
+					if out, err = add(out, Row{Line: line, Cells: row, Numbers: numbers, Percent: pct, Hidden: hidden}, size); err != nil {
 						return nil, err
 					}
 				}
@@ -212,7 +218,10 @@ func cellText(typ, v string, shared []string) string {
 	return plainNumber(v)
 }
 
-type sheetPath struct{ name, path string }
+type sheetPath struct {
+	name, path string
+	hidden     bool
+}
 
 // sheetPaths lists the workbook's worksheets in tab order, hidden ones
 // last. Without a list of them it is the usual name; a list that can't be
@@ -255,7 +264,7 @@ func (w *workbookFile) sheetPaths() ([]sheetPath, error) {
 	}
 	var shown, hidden []sheetPath
 	for _, s := range book.Sheets {
-		p := sheetPath{s.Name, target[s.ID]}
+		p := sheetPath{name: s.Name, path: target[s.ID], hidden: s.State != "" && s.State != "visible"}
 		switch {
 		case w.files[p.path] == nil:
 			return nil, errSheetList

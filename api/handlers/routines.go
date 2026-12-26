@@ -22,10 +22,7 @@ import (
 	"aumkeeper/internal/services"
 )
 
-const (
-	maxRoundBody = 17 << 20 // one photo and a form
-	maxCSVBody   = 1 << 20
-)
+const maxRoundBody = 17 << 20 // one photo and a form
 
 // RoutinesHandler serves setup and reports for owners and admins, and
 // rounds for whoever is on shift.
@@ -67,7 +64,7 @@ func (h *RoutinesHandler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		case "POST /rounds/{id}/done":
 			limit = maxRoundBody
 		case "POST /routines/import":
-			limit = maxCSVBody
+			limit = maxImportBody
 		}
 		r.Body = http.MaxBytesReader(w, r.Body, limit)
 	}
@@ -94,7 +91,9 @@ func (h *RoutinesHandler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		_, err := h.Service.StagePackage(r.Context(), acct, r.PostFormValue("package"))
 		h.after(w, r, acct, err, "staged")
 	case "POST /routines/import":
-		h.importCSV(w, r, acct)
+		h.importFile(w, r, acct)
+	case "GET /routines/template":
+		h.template(w, r)
 	case "POST /routines/approve":
 		upTo, _ := strconv.Atoi(r.PostFormValue("up_to"))
 		_, err := h.Service.Approve(r.Context(), acct, upTo, r.PostFormValue("seen"))
@@ -406,22 +405,6 @@ func limitText(p routines.Proof) string {
 		return n(*p.Max) + " or less"
 	}
 	return ""
-}
-
-func (h *RoutinesHandler) importCSV(w http.ResponseWriter, r *http.Request, acct domain.Account) {
-	if err := r.ParseMultipartForm(maxCSVBody); err != nil {
-		h.fail(w, r, acct, services.RoutineError("Choose a CSV file up to 1 MB."), render.RoutinesView{})
-		return
-	}
-	defer r.MultipartForm.RemoveAll()
-	f, _, err := r.FormFile("file")
-	if err != nil {
-		h.fail(w, r, acct, services.RoutineError("Choose a CSV file."), render.RoutinesView{})
-		return
-	}
-	defer f.Close()
-	_, err = h.Service.ImportCSV(r.Context(), acct, f)
-	h.after(w, r, acct, err, "staged")
 }
 
 func (h *RoutinesHandler) edit(w http.ResponseWriter, r *http.Request, acct domain.Account) {

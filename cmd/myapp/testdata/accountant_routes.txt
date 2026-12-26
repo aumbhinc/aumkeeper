@@ -284,6 +284,7 @@ closed  POST /routines/site
 closed  POST /routines/settings
 closed  POST /routines/stage
 closed  POST /routines/import
+closed  GET /routines/template
 closed  POST /routines/approve
 closed  POST /routines/discard
 closed  POST /routines/estimates

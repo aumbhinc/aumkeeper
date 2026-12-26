@@ -1,13 +1,10 @@
 package services
 
 import (
-	"bytes"
 	"cmp"
 	"context"
-	"encoding/csv"
 	"errors"
 	"fmt"
-	"io"
 	"math"
 	"slices"
 	"strconv"
@@ -580,135 +577,6 @@ func (s *RoutineService) stage(ctx context.Context, acct domain.Account, list []
 // CSVColumns are the columns an import reads, in any order. Steps are
 // separated by |. Proof is a list like "photo:Clean sink | temperature:Walk-in:-:41".
 var CSVColumns = []string{"title", "category", "department", "role", "location", "priority", "how_often", "due_minutes", "steps", "proof", "approval"}
-
-// ImportCSV stages the rows of a spreadsheet as drafts. A bad row stops
-// the whole import, and every bad row is named.
-func (s *RoutineService) ImportCSV(ctx context.Context, acct domain.Account, in io.Reader) (int, error) {
-	if err := manager(acct); err != nil {
-		return 0, err
-	}
-	data, err := io.ReadAll(in)
-	if err != nil {
-		return 0, err
-	}
-	if !utf8.Valid(data) || bytes.IndexByte(data, 0) >= 0 {
-		return 0, RoutineError("That file isn't plain CSV. In Excel, choose Save as, then CSV UTF-8.")
-	}
-	list, err := parseRoutineCSV(bytes.NewReader(data))
-	if err != nil {
-		return 0, err
-	}
-	return s.stage(ctx, acct, list)
-}
-
-func parseRoutineCSV(in io.Reader) ([]routines.Template, error) {
-	r := csv.NewReader(in)
-	r.FieldsPerRecord, r.TrimLeadingSpace = -1, true
-	head, err := r.Read()
-	if err != nil {
-		return nil, RoutineError("That file could not be read. Save the sheet as CSV with a header row.")
-	}
-	col := map[string]int{}
-	for i, h := range head {
-		h = strings.ReplaceAll(strings.ToLower(strings.TrimSpace(strings.TrimPrefix(h, "\ufeff"))), " ", "_")
-		if h == "" {
-			continue
-		}
-		if !slices.Contains(CSVColumns, h) {
-			return nil, RoutineError(fmt.Sprintf("The heading %q is not one of ours. Use: %s.", h, strings.Join(CSVColumns, ", ")))
-		}
-		if _, twice := col[h]; twice {
-			return nil, RoutineError(fmt.Sprintf("The heading %q is there twice.", h))
-		}
-		col[h] = i
-	}
-	for _, need := range []string{"title", "how_often", "steps"} {
-		if _, ok := col[need]; !ok {
-			return nil, RoutineError("The file needs the columns title, how_often and steps.")
-		}
-	}
-	var out []routines.Template
-	var bad []string
-	seen := map[string]int{}
-	for row := 2; ; row++ {
-		rec, err := r.Read()
-		if err == io.EOF {
-			break
-		}
-		if err != nil {
-			return nil, RoutineError(fmt.Sprintf("Row %d could not be read. Check its quotation marks.", row))
-		}
-		if row > MaxRoutines+1 {
-			return nil, RoutineError(fmt.Sprintf("Import up to %d rows at a time.", MaxRoutines))
-		}
-		get := func(name, def string) string {
-			if i, ok := col[name]; ok && i < len(rec) {
-				if v := strings.Join(strings.Fields(rec[i]), " "); v != "" {
-					return v
-				}
-			}
-			return def
-		}
-		if strings.TrimSpace(strings.Join(rec, "")) == "" {
-			continue
-		}
-		t := routines.Template{
-			Title: get("title", ""), Category: categoryKey(get("category", "store")), Department: strings.ToLower(get("department", "store")),
-			Role: get("role", routines.AnyoneOnShift), Location: get("location", ""), Priority: strings.ToLower(get("priority", "medium")),
-			Cadence: get("how_often", ""), Approval: yes(get("approval", "")),
-		}
-		t.Key = importKey(t.Title)
-		for _, st := range strings.Split(get("steps", ""), "|") {
-			if st = strings.TrimSpace(st); st != "" {
-				t.Steps = append(t.Steps, st)
-			}
-		}
-		var errs []error
-		// A comma inside a cell without quotation marks moves the rest over,
-		// and a lost one moves it back.
-		unnamed := false
-		for i, cell := range rec {
-			unnamed = unnamed || strings.TrimSpace(cell) != "" && i < len(head) && strings.TrimSpace(head[i]) == ""
-		}
-		switch n := len(rec) - len(head); {
-		case n > 0 || unnamed:
-			errs = append(errs, errors.New("it has more cells than headings. Put quotation marks around a cell with a comma in it"))
-		case n < 0:
-			errs = append(errs, fmt.Errorf("it has %d cells and there are %d headings. Leave a cell empty, but keep its comma", len(rec), len(head)))
-		}
-		if a := get("approval", ""); a != "" && !yes(a) && !slices.Contains([]string{"no", "n", "false", "0"}, strings.ToLower(a)) {
-			errs = append(errs, fmt.Errorf("approval should be yes or no, not %q", a))
-		}
-		if d := get("due_minutes", ""); d != "" {
-			if t.DueMinutes, err = strconv.Atoi(d); err != nil || t.DueMinutes < 1 {
-				errs = append(errs, errors.New("due_minutes must be a whole number"))
-			}
-		}
-		if t.Proof, err = parseProof(get("proof", "")); err != nil {
-			errs = append(errs, err)
-		}
-		if first, dup := seen[t.Key]; dup {
-			errs = append(errs, fmt.Errorf("same title as row %d", first))
-		}
-		seen[t.Key] = row
-		if err := errors.Join(append(errs, t.Validate())...); err != nil {
-			bad = append(bad, fmt.Sprintf("Row %d: %s.", row, strings.ReplaceAll(err.Error(), "\n", "; ")))
-		}
-		out = append(out, t)
-	}
-	if len(bad) > 0 {
-		more := ""
-		if len(bad) > 10 {
-			more = fmt.Sprintf(" And %d more rows.", len(bad)-10)
-			bad = bad[:10]
-		}
-		return nil, RoutineError("Nothing was imported. " + strings.Join(bad, " ") + more)
-	}
-	if len(out) == 0 {
-		return nil, RoutineError("The file has no rows under its header.")
-	}
-	return out, nil
-}
 
 func yes(s string) bool {
 	return slices.Contains([]string{"yes", "y", "true", "1"}, strings.ToLower(s))
