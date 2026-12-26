@@ -65,3 +65,16 @@ func TestReceiptWarningUsesTheBusinessCurrency(t *testing.T) {
 		}
 	}
 }
+
+// A free pickup whose invoice was voided before the handoff can't be fixed
+// by creating one, so the check says to ask the bookkeeper (#1772 review).
+func TestFreePickupDiscrepancyAdvice(t *testing.T) {
+	d := repository.PickupDiscrepancy{Kind: repository.DiscrepancyFreeNotInvoiced}
+	if _, next := describePickupDiscrepancy(d, currency.For("USD")); !strings.Contains(next, "create its invoice. At $0.00") {
+		t.Errorf("never invoiced: %q", next)
+	}
+	d.Detail = "void"
+	if _, next := describePickupDiscrepancy(d, currency.For("USD")); !strings.Contains(next, "voided before the handoff") {
+		t.Errorf("voided: %q", next)
+	}
+}

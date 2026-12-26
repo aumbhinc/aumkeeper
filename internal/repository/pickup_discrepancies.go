@@ -16,6 +16,7 @@ const (
 	DiscrepancyStockReturnedTwice  = "stock_returned_twice"  // cancelled order whose stock came back more than once
 	DiscrepancyNoPaymentRecord     = "no_payment_record"     // handed over: no invoice and no unpaid-handoff record
 	DiscrepancyUnpaidNotInvoiced   = "unpaid_not_invoiced"   // handed over unpaid with no invoice, so nothing is in the books (#1108)
+	DiscrepancyFreeNotInvoiced     = "free_not_invoiced"     // given away free and handed over with no invoice, so the goods' cost is not in the books (#1663)
 	DiscrepancyBalanceAfterHandoff = "balance_after_handoff" // handed over: invoice still owes money, no unpaid-handoff record
 	DiscrepancyPaidButCancelled    = "paid_but_cancelled"    // cancelled order whose invoice has money paid against it
 	DiscrepancyStageMismatch       = "stage_mismatch"        // order status and pickup stage disagree
@@ -88,6 +89,18 @@ func (r *PickupWorkflowRepository) PickupDiscrepancies(ctx context.Context, work
 			       unpaid_handoff_cents::float8 / 100, 0
 			  FROM po WHERE status = 'fulfilled' AND invoice_id = 0 AND unpaid_handoff_cents IS NOT NULL
 			    AND NOT EXISTS (SELECT 1 FROM invoices v WHERE v.order_id = po.id AND v.workspace_id = $1 AND v.updated_at > po.collected_at)
+			UNION ALL
+			-- Handed over free with no live invoice: before #1663 issued their
+			-- free invoice, or after a $0.00 invoice was voided before the
+			-- handoff (no second one is issued). The goods left, but their
+			-- cost is still counted as stock. As for unpaid_not_invoiced, an
+			-- invoice voided after the handoff was taken out on purpose.
+			SELECT id, number, created_at, 'free_not_invoiced',
+			       CASE WHEN EXISTS (SELECT 1 FROM invoices v WHERE v.order_id = po.id AND v.workspace_id = $1) THEN 'void' ELSE '' END,
+			       0::float8, 0
+			  FROM po WHERE status = 'fulfilled' AND total <= 0 AND invoice_id = 0 AND unpaid_handoff_cents IS NULL
+			    AND NOT EXISTS (SELECT 1 FROM invoices v WHERE v.order_id = po.id AND v.workspace_id = $1 AND v.updated_at > po.collected_at)
+			    AND EXISTS (SELECT 1 FROM order_items li WHERE li.order_id = po.id AND li.unit_cost_snapshot > 0)
 			UNION ALL
 			SELECT id, number, created_at, 'balance_after_handoff', '', invoice_amount - invoice_paid, invoice_id
 			  FROM po WHERE status = 'fulfilled' AND invoice_id <> 0 AND invoice_amount - invoice_paid > 0.005 AND unpaid_handoff_cents IS NULL
