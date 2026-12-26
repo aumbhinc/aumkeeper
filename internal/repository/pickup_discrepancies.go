@@ -91,7 +91,7 @@ func (r *PickupWorkflowRepository) PickupDiscrepancies(ctx context.Context, work
 			    AND NOT EXISTS (SELECT 1 FROM invoices v WHERE v.order_id = po.id AND v.workspace_id = $1 AND v.updated_at > po.collected_at)
 			UNION ALL
 			-- Handed over free with no live invoice: before #1663 issued their
-			-- free invoice, or after a $0.00 invoice was voided before the
+			-- free invoice, or after a zero-amount invoice was voided before the
 			-- handoff (no second one is issued). The goods left, but their
 			-- cost is still counted as stock. As for unpaid_not_invoiced, an
 			-- invoice voided after the handoff was taken out on purpose.
