@@ -396,7 +396,11 @@ func (h *ProductsHandler) detail(w http.ResponseWriter, r *http.Request, id, sta
 func receiptView(rc repository.Receipt, p domain.Product, canPrice, again bool) *render.ReceiptView {
 	v := &render.ReceiptView{Again: again, Units: rc.Units, StockBefore: rc.StockBefore, StockAfter: rc.StockAfter, VendorRef: rc.VendorRef, Unit: p.Unit}
 	if rc.PackName != "" {
-		v.Counted = fmt.Sprintf("%d × %s of %d", rc.Packs, rc.PackName, rc.PackUnits)
+		v.Counted = fmt.Sprintf("%d × %s", rc.Packs, rc.PackName)
+		// An order's case is named by its size: "Case of 12" (#1743).
+		if size := fmt.Sprintf(" of %d", rc.PackUnits); !strings.HasSuffix(rc.PackName, size) {
+			v.Counted += size
+		}
 	}
 	if p.ReorderLevel > 0 {
 		v.ReorderLevel = p.ReorderLevel

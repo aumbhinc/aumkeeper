@@ -143,6 +143,7 @@ func (r *customerRepository) Delete(ctx context.Context, workspaceID, id int) er
 		DELETE FROM customers c
 		WHERE c.id = $1 AND c.workspace_id = $2
 		  AND NOT EXISTS (SELECT 1 FROM orders o WHERE o.customer_id = c.id)
+		  AND NOT EXISTS (SELECT 1 FROM imported_orders i WHERE i.customer_id = c.id AND i.state <> 'discarded')
 	`, id, workspaceID)
 	if err != nil {
 		return fmt.Errorf("delete customer: %w", err)

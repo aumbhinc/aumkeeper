@@ -44,6 +44,11 @@ After every production deploy a smoke check runs, and a failed deploy is rolled 
 
 From that release on, a role the code doesn't know opens nothing (`roleMayOpen`), so the next new role has neither problem.
 
+**Order lines count cases (`purchase_order_lines.pack_units`, #1743).** A release from before this column would receive 2 cases of 12 as 2 units, at a case's cost each. So:
+
+- No case line is made until every machine runs the release that added the column. That release refuses a form that sends one.
+- Once any line has `pack_units` above 1, do not roll the code back to a release from before #1743: fix forward. The down file refuses to run then, but nothing stops a code rollback.
+
 **The schema change itself must be undone.**
 
 1. Scale to the old release first so no machine runs code that needs the new schema.

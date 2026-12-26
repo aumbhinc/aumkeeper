@@ -950,6 +950,18 @@
       "note": "Changes a supplier's details, restores it, and adds, changes or removes its contacts (#1731)."
     },
     {
+      "key": "POST /purchasing/buy",
+      "surface": "form",
+      "route": "POST /purchasing/buy",
+      "job": "purchasing",
+      "service": "handlers.PurchaseBuyHandler",
+      "permission": "owner-admin",
+      "status": "blocked:owner-decision",
+      "tool": "",
+      "autonomy": "none",
+      "note": "Records a delivery with its bill and payment after a check screen (#1733). A read invoice, or the supplier's CSV or Excel file (action=file, #1760), can fill the form in and records nothing; confirming stays a person's decision."
+    },
+    {
       "key": "POST /purchasing/orders",
       "surface": "form",
       "route": "POST /purchasing/orders",
@@ -1830,6 +1842,66 @@
       "note": "Adds many customers from a list."
     },
     {
+      "key": "POST /draft-orders/import",
+      "surface": "form",
+      "route": "/draft-orders/import",
+      "job": "signup-to-first-sale",
+      "service": "services.ImportedOrderService",
+      "permission": "owner-admin",
+      "status": "blocked:no-typed-tool",
+      "tool": "",
+      "autonomy": "none",
+      "note": "Reads a Shopify order file and shows what importing it would do. Saves nothing."
+    },
+    {
+      "key": "POST /draft-orders/import/commit",
+      "surface": "form",
+      "route": "POST /draft-orders/import/commit",
+      "job": "signup-to-first-sale",
+      "service": "services.ImportedOrderService",
+      "permission": "owner-admin",
+      "status": "blocked:no-typed-tool",
+      "tool": "",
+      "autonomy": "none",
+      "note": "Keeps Shopify drafts or past orders apart from orders. No stock, books or messages."
+    },
+    {
+      "key": "POST /draft-orders/{}",
+      "surface": "form",
+      "route": "/draft-orders/{id}",
+      "job": "signup-to-first-sale",
+      "service": "services.ImportedOrderService",
+      "permission": "owner-admin",
+      "status": "blocked:no-typed-tool",
+      "tool": "",
+      "autonomy": "none",
+      "note": "Edits an imported draft or past order."
+    },
+    {
+      "key": "POST /draft-orders/{}/confirm",
+      "surface": "form",
+      "route": "POST /draft-orders/{id}/confirm",
+      "job": "signup-to-first-sale",
+      "service": "services.ImportedOrderService",
+      "permission": "owner-admin",
+      "status": "blocked:no-typed-tool",
+      "tool": "",
+      "autonomy": "none",
+      "note": "Places an imported draft as an open order at its own prices. Takes no payment."
+    },
+    {
+      "key": "POST /draft-orders/{}/discard",
+      "surface": "form",
+      "route": "POST /draft-orders/{id}/discard",
+      "job": "signup-to-first-sale",
+      "service": "services.ImportedOrderService",
+      "permission": "owner-admin",
+      "status": "blocked:no-typed-tool",
+      "tool": "",
+      "autonomy": "none",
+      "note": "Takes an imported order off the lists."
+    },
+    {
       "key": "POST /orders/import",
       "surface": "form",
       "route": "/orders/import",
@@ -2094,6 +2166,28 @@
       "key": "POST /schedule/publish",
       "surface": "form",
       "route": "POST /schedule/publish",
+      "job": "team-operations",
+      "service": "services.ScheduleService",
+      "permission": "owner-admin",
+      "status": "blocked:no-typed-tool",
+      "tool": "",
+      "autonomy": "none"
+    },
+    {
+      "key": "POST /schedule/repeat",
+      "surface": "form",
+      "route": "POST /schedule/repeat",
+      "job": "team-operations",
+      "service": "services.ScheduleService",
+      "permission": "owner-admin",
+      "status": "blocked:no-typed-tool",
+      "tool": "",
+      "autonomy": "none"
+    },
+    {
+      "key": "POST /schedule/repeat/{}/undo",
+      "surface": "form",
+      "route": "POST /schedule/repeat/{batch}/undo",
       "job": "team-operations",
       "service": "services.ScheduleService",
       "permission": "owner-admin",
@@ -2645,6 +2739,18 @@
       "tool": "",
       "autonomy": "none",
       "note": "A shopper changes their own cart."
+    },
+    {
+      "key": "POST /shop/{}/aum",
+      "surface": "route",
+      "route": "POST /shop/{slug}/aum",
+      "job": "storefront",
+      "service": "repository.CommerceDB",
+      "permission": "public",
+      "status": "exception:external-consent",
+      "tool": "",
+      "autonomy": "none",
+      "note": "A shopper tells Aum in the store what they want: it finds published products and changes their own cart, by rules and with no model (#1746). It never places an order."
     },
     {
       "key": "POST /shop/{}/age",
@@ -3270,7 +3376,8 @@
       "key": "POST <dynamic> api/static/js/ask-aum.js#fetch(url)",
       "surface": "script",
       "paths": [
-        "/assistant/ask"
+        "/assistant/ask",
+        "/shop/corner/aum"
       ],
       "route": "POST /assistant/ask",
       "job": "public-site",
