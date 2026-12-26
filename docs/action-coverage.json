@@ -962,19 +962,6 @@
       "note": "Records a delivery with its bill and payment after a check screen (#1733). A read invoice can fill the form in; confirming stays a person's decision."
     },
     {
-      "key": "POST <dynamic> api/templates/purchase_wait.html#1",
-      "surface": "form",
-      "route": "POST /purchasing/buy",
-      "paths": ["/purchasing/buy", "/purchasing/orders"],
-      "job": "purchasing",
-      "service": "handlers.PurchaseBuyHandler",
-      "permission": "owner-admin",
-      "status": "blocked:owner-decision",
-      "tool": "",
-      "autonomy": "none",
-      "note": "Sends a purchase or order form again, unchanged, that a machine could not take while cases were being deployed (#1743). Step 2 removes it."
-    },
-    {
       "key": "POST /purchasing/orders",
       "surface": "form",
       "route": "POST /purchasing/orders",

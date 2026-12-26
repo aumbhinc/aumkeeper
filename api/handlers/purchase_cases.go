@@ -1,66 +1,74 @@
 package handlers
 
 import (
-	"log"
-	"maps"
+	"fmt"
 	"net/http"
-	"slices"
+	"strconv"
 	"strings"
 
-	"aumkeeper/internal/render"
+	"aumkeeper/internal/currency"
 	"aumkeeper/internal/repository"
 )
 
-// Buying by the case is released in two steps (#1743), and this is the first:
-// the records understand cases and no form offers them.
-
-// caseFields are the parts of a field's name that say it is a case size.
-var caseFields = []string{"caseunits", "case_units", "percase", "per_case"}
-
-// hasCaseSize reports whether a form says how many units are in a case. While
-// the second step is being deployed, its forms and script can be sent to a
-// machine that still runs this release, which would take 2 cases for 2 units
-// at a case's cost. Such a form is refused whole.
+// Buying by the case (#1743): on the order and purchase forms a line may say
+// how many units are in a case (caseUnits). Its count is then cases and its
+// cost the cost of one case, and neither is ever turned into a unit cost to
+// be stored.
 //
-// Every form of the second step, and the Ask Aum script, must therefore send
-// the case size of every case line under a name this matches: one that holds
-// "caseunits", "case_units", "percase" or "per_case", whatever its capitals.
-// The second step replaces the guard with reading the field.
-func hasCaseSize(r *http.Request) bool {
-	for name, vals := range r.Form { // the body and the address
-		if name = strings.ToLower(name); !slices.ContainsFunc(caseFields, func(f string) bool { return strings.Contains(name, f) }) {
-			continue
-		}
-		for _, v := range vals {
-			if v = strings.TrimSpace(v); v != "" && v != "1" {
-				return true
-			}
-		}
+// The release before this one can't read a case size. It refuses a form that
+// has one, by the name of its field, so every form and the Ask Aum script send
+// the size of every case line as caseUnits.
+
+// parseCase reads how many units are in a case: 1 for single units, which is
+// also what a blank field means.
+func parseCase(s string) (int, bool) {
+	if s = strings.TrimSpace(s); s == "" {
+		return 1, true
 	}
-	return false
+	n, err := strconv.Atoi(s)
+	return n, err == nil && n >= 1 && n <= repository.MaxPackUnits
 }
 
-// refuseCases answers a form with a case size that this machine did not
-// record. The other machine may be recording the same form at this moment, so
-// the page speaks only for itself, and it offers the same form under the same
-// one-time key, which both releases recognize once it has recorded.
-//
-// It is a 409 and not a 503: a 5xx would alert the team for every form.
-func refuseCases(rd *render.Renderer, w http.ResponseWriter, r *http.Request) {
-	log.Printf("⏳ purchasing: a form with a case size was refused during a deploy: %s", r.URL.Path)
-	v := render.PurchaseWaitView{Path: r.URL.Path}
-	for _, name := range slices.Sorted(maps.Keys(r.Form)) {
-		if name == render.BusinessField {
-			continue // every form gets its own
-		}
-		for _, value := range r.Form[name] {
-			v.Fields = append(v.Fields, render.FormField{Name: name, Value: value})
-		}
+const caseSizeMessage = "Enter how many units are in a case of %s as a whole number from 2 to 100,000, or leave it blank if you count single units."
+
+// caseTotalMessage refuses a line of more units than one delivery can hold.
+const caseTotalMessage = "That is too many units of %s on one line. Check how many cases there are and how many units are in a case."
+
+// caseTwiceMessage refuses a product that is on the form by the case and
+// loose, or in two sizes: an order holds each product on one line.
+const caseTwiceMessage = "%s is on two lines with different case sizes, and one %s can hold a product only once. Put one of them on a separate %s%s."
+
+func tooManyUnits(count, size int) bool {
+	return int64(count)*int64(size) > repository.MaxReceiptUnits
+}
+
+// casesText says what a case line counts: "2 cases of 12 (24 units)".
+func casesText(count, size int) string {
+	word := "cases"
+	if count == 1 {
+		word = "case"
 	}
-	w.Header().Set("Cache-Control", "private, no-store")
-	rd.RenderStatus(w, http.StatusConflict, "purchase_wait", &render.RenderData{
-		Account: accountFor(r), Title: "Send this again", Description: "AumKeeper is being updated", Page: "products", PurchaseWait: v,
-	})
+	return fmt.Sprintf("%d %s of %d (%d units)", count, word, size, count*size)
+}
+
+// unitCents is the cost of one unit of a case to the cent, half away from
+// zero: what a receipt leaves on file. It is only for telling whether the cost
+// on file is this case's.
+func unitCents(cents int64, size int) int64 {
+	n := int64(size)
+	return (2*cents + n) / (2 * n)
+}
+
+// unitOfCase is the cost of one unit of a case, to four decimals when it is
+// not whole cents: "$2.0833". It is only ever shown.
+func unitOfCase(cur currency.Currency, cents int64, size int) string {
+	n := int64(size)
+	tenK := (cents*200 + n) / (2 * n)
+	s := signedAmount(cur, tenK/100)
+	if rest := tenK % 100; rest != 0 {
+		s += strings.TrimRight(fmt.Sprintf("%02d", rest), "0")
+	}
+	return s
 }
 
 // lineWord is what a line of an order counts, for a message about receiving

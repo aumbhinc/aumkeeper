@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"log"
 	"net/http"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -277,28 +278,25 @@ func (h *PurchasingHandler) archiveSupplier(w http.ResponseWriter, r *http.Reque
 }
 
 // createOrder saves a draft: from ticked reorder rows (action=reorder) or
-// from typed lines (product, units and unit cost, in matching order).
+// from typed lines (product, units, units in a case and cost, in matching
+// order).
 func (h *PurchasingHandler) createOrder(w http.ResponseWriter, r *http.Request, acct domain.Account) {
-	if hasCaseSize(r) {
-		// A form that already made its order goes to it, as without a case.
-		switch id, err := repository.PurchaseOrderByKey(r.Context(), h.Pool, workspaceID(r), poFormKey(r)); {
-		case err == nil:
-			http.Redirect(w, r, fmt.Sprintf("%s/orders/%d?done=created", PurchasingPath, id), http.StatusSeeOther)
-		case errors.Is(err, repository.ErrNotFound):
-			refuseCases(h.Renderer, w, r)
-		default:
-			log.Println("❌ Purchasing find order:", err)
-			h.overview(w, r, http.StatusInternalServerError, "The order could not be checked. Look under Purchase orders before you enter it again.")
-		}
+	ctx, ws := r.Context(), workspaceID(r)
+	key := poFormKey(r)
+	// A form that already made its order goes to it, whatever it says now.
+	if id, err := repository.PurchaseOrderByKey(ctx, h.Pool, ws, key); err == nil {
+		http.Redirect(w, r, fmt.Sprintf("%s/orders/%d?done=created", PurchasingPath, id), http.StatusSeeOther)
+		return
+	} else if !errors.Is(err, repository.ErrNotFound) {
+		log.Println("❌ Purchasing find order:", err)
+		h.overview(w, r, http.StatusInternalServerError, "The order could not be checked. Look under Purchase orders before you enter it again.")
 		return
 	}
-	ctx, ws := r.Context(), workspaceID(r)
 	supplierID, _ := strconv.ParseInt(r.PostFormValue("supplier"), 10, 64)
 	if supplierID <= 0 {
 		h.overview(w, r, http.StatusBadRequest, "Choose the supplier for this order.")
 		return
 	}
-	key := poFormKey(r)
 	var o repository.PurchaseOrder
 	var err error
 	if r.PostFormValue("action") == "reorder" {
@@ -315,6 +313,7 @@ func (h *PurchasingHandler) createOrder(w http.ResponseWriter, r *http.Request, 
 		o, err = repository.CreateDraftFromReorder(ctx, h.Pool, ws, supplierID, ids, key, acct.User)
 	} else {
 		products, units, costs := r.PostForm["product"], r.PostForm["units"], r.PostForm["cost"]
+		sizes := r.PostForm["caseUnits"]
 		var lines []repository.POLineInput
 		for i, ps := range products {
 			if strings.TrimSpace(ps) == "" {
@@ -335,7 +334,23 @@ func (h *PurchasingHandler) createOrder(w http.ResponseWriter, r *http.Request, 
 				h.overview(w, r, http.StatusBadRequest, "For each product, enter whole units above zero and a unit cost such as 3.00.")
 				return
 			}
-			lines = append(lines, repository.POLineInput{ProductID: pid, Units: n, UnitCostCents: cents})
+			size, okSize := 1, true
+			if i < len(sizes) {
+				size, okSize = parseCase(sizes[i])
+			}
+			if !okSize {
+				h.overview(w, r, http.StatusBadRequest, fmt.Sprintf(caseSizeMessage, "each product"))
+				return
+			}
+			if size > 1 && tooManyUnits(n, size) {
+				h.overview(w, r, http.StatusBadRequest, fmt.Sprintf(caseTotalMessage, "a product"))
+				return
+			}
+			if slices.ContainsFunc(lines, func(l repository.POLineInput) bool { return l.ProductID == pid && l.PackUnits != size }) {
+				h.overview(w, r, http.StatusBadRequest, fmt.Sprintf(caseTwiceMessage, "A product", "order", "order", ""))
+				return
+			}
+			lines = append(lines, repository.POLineInput{ProductID: pid, Units: n, UnitCostCents: cents, PackUnits: size})
 		}
 		if len(lines) == 0 {
 			h.overview(w, r, http.StatusBadRequest, "Add at least one product to the order.")

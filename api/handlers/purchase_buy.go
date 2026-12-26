@@ -83,20 +83,6 @@ func (h *PurchaseBuyHandler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "Invalid form submission.", http.StatusBadRequest)
 		return
 	}
-	if hasCaseSize(r) {
-		// A form that already made its order shows it, never an invitation
-		// to enter it anew. The other machine may not have got further than
-		// the order.
-		switch o, err := repository.PurchaseByKey(r.Context(), h.Pool, workspaceID(r), buyKey(r)); {
-		case err == nil:
-			h.order(w, r, o.ID, http.StatusConflict, "This form already made the order below, so nothing new was recorded. Check what is still missing on it.")
-		case errors.Is(err, repository.ErrNotFound):
-			refuseCases(h.Renderer, w, r)
-		default:
-			h.unavailable(w, "find", err)
-		}
-		return
-	}
 	switch r.PostFormValue("action") {
 	case "open":
 		h.open(w, r)
@@ -143,7 +129,7 @@ func (h *PurchaseBuyHandler) typed(r *http.Request) (render.PurchaseBuyView, err
 	v.SupplierID, _ = strconv.ParseInt(r.PostFormValue("supplier"), 10, 64)
 	_, named := r.PostForm["item"]
 	for i := range min(max(len(r.PostForm["item"]), len(r.PostForm["product"])), maxBuyRows) {
-		l := render.PurchaseBuyLine{Item: formAt(r, "item", i), Units: formAt(r, "units", i), Cost: formAt(r, "cost", i)}
+		l := render.PurchaseBuyLine{Item: formAt(r, "item", i), Units: formAt(r, "units", i), CaseUnits: formAt(r, "caseUnits", i), Cost: formAt(r, "cost", i)}
 		if id, err := strconv.Atoi(formAt(r, "product", i)); err == nil && id > 0 {
 			l.ProductID = id
 		}
@@ -234,7 +220,21 @@ func (h *PurchaseBuyHandler) open(w http.ResponseWriter, r *http.Request) {
 			v.LeftOut = append(v.LeftOut, "A line whose product is no longer active in your catalog")
 			continue
 		}
-		if c, rounded, ok := roundCost(l.Cost); !ok {
+		size, ok := parseCase(l.CaseUnits)
+		c, rounded, okCost := roundCost(l.Cost)
+		// What one case cost is only ever what the invoice says.
+		if !ok || size > 1 && (!okCost || rounded) {
+			what := "how many are in a case isn't clear"
+			if ok {
+				what = "the cost of one case isn't in whole cents"
+			}
+			v.LeftOut = append(v.LeftOut, fmt.Sprintf("%s: %s", l.Item, what))
+			continue
+		}
+		if size == 1 {
+			l.CaseUnits = ""
+		}
+		if !okCost {
 			l.Cost = ""
 		} else {
 			l.Cost = plainCents(c)
@@ -334,7 +334,8 @@ func buyTax(r *http.Request) *render.BillTaxForm {
 // buyLine is a line that can be recorded.
 type buyLine struct {
 	product domain.Product
-	units   int
+	units   int // cases when size is above 1
+	size    int // units in a case, 1 for single units
 	cents   int64
 }
 
@@ -403,8 +404,8 @@ func (h *PurchaseBuyHandler) parse(r *http.Request) (q buyRequest, msg string, e
 	}
 	for i, name := range names {
 		name = strings.TrimSpace(name)
-		units, cost := formAt(r, "units", i), formAt(r, "cost", i)
-		if name == "" && units == "" && cost == "" {
+		units, cost, caseUnits := formAt(r, "units", i), formAt(r, "cost", i), formAt(r, "caseUnits", i)
+		if name == "" && units == "" && cost == "" && caseUnits == "" {
 			continue // an unused row
 		}
 		if name == "" {
@@ -440,22 +441,36 @@ func (h *PurchaseBuyHandler) parse(r *http.Request) (q buyRequest, msg string, e
 			}
 			return q, fmt.Sprintf("“%s” is not an active product in your catalog. Pick it from the list, or add it under Products first.", clip(name, 80)), nil
 		}
+		size, ok := parseCase(caseUnits)
+		if !ok {
+			return q, fmt.Sprintf(caseSizeMessage, p.Name), nil
+		}
+		word, one := "units", "one unit"
+		if size > 1 {
+			word, one = "cases", "one case"
+		}
 		n, err := strconv.Atoi(units)
 		if err != nil || n <= 0 || n > repository.MaxReceiptUnits {
-			return q, fmt.Sprintf("Enter how many units of %s arrived, as a whole number above zero.", p.Name), nil
+			return q, fmt.Sprintf("Enter how many %s of %s arrived, as a whole number above zero.", word, p.Name), nil
+		}
+		if size > 1 && tooManyUnits(n, size) {
+			return q, fmt.Sprintf(caseTotalMessage, p.Name), nil
 		}
 		cents, ok := poParseCents(cost)
 		if !ok {
-			return q, fmt.Sprintf("Enter what one unit of %s cost, such as 3.00.", p.Name), nil
+			return q, fmt.Sprintf("Enter what %s of %s cost, such as 3.00.", one, p.Name), nil
 		}
 		if cents > maxBuyCents/int64(n) {
-			return q, fmt.Sprintf("The cost of %s is too large. Check its units and unit cost.", p.Name), nil
+			return q, fmt.Sprintf("The cost of %s is too large. Check its %s and what %s cost.", p.Name, word, one), nil
+		}
+		if slices.ContainsFunc(q.lines, func(l buyLine) bool { return l.product.ID == p.ID && l.size != size }) {
+			return q, fmt.Sprintf(caseTwiceMessage, p.Name, "purchase", "purchase", ", with its share of the bill and the invoice number with -2 after it"), nil
 		}
 		if slices.ContainsFunc(q.lines, func(l buyLine) bool { return l.product.ID == p.ID }) {
 			return q, fmt.Sprintf("%s is on more than one line. Put all its units on one line.", p.Name), nil
 		}
-		q.lines = append(q.lines, buyLine{product: p, units: n, cents: cents})
-		in.Lines = append(in.Lines, repository.POLineInput{ProductID: p.ID, Units: n, UnitCostCents: cents})
+		q.lines = append(q.lines, buyLine{product: p, units: n, size: size, cents: cents})
+		in.Lines = append(in.Lines, repository.POLineInput{ProductID: p.ID, Units: n, UnitCostCents: cents, PackUnits: size})
 		if q.sum += int64(n) * cents; q.sum > maxBuyCents {
 			return q, "The purchase is too large. Check the units and unit costs.", nil
 		}
@@ -604,10 +619,17 @@ func (h *PurchaseBuyHandler) checkScreen(w http.ResponseWriter, r *http.Request,
 func buyCheckLine(r *http.Request, l buyLine) render.PurchaseBuyCheckLine {
 	cur, p := businessCurrency(r), l.product
 	row := render.PurchaseBuyCheckLine{ProductID: p.ID, Name: p.Name, SKU: p.SKU, Units: l.units, CostValue: plainCents(l.cents),
-		Cost: signedAmount(cur, l.cents), Total: signedAmount(cur, int64(l.units)*l.cents),
-		StockBefore: p.StockQuantity, StockAfter: p.StockQuantity + l.units, NotCounted: p.NotCounted}
+		Cost: signedAmount(cur, l.cents), Total: signedAmount(cur, int64(l.units)*l.cents), UnitCost: unitOfCase(cur, l.cents, l.size),
+		StockBefore: p.StockQuantity, StockAfter: p.StockQuantity + l.units*l.size, NotCounted: p.NotCounted}
+	if l.size > 1 {
+		row.CaseOf, row.Cases = l.size, casesText(l.units, l.size)
+	}
+	// The cost on file is one unit's in whole cents. A case at an unchanged
+	// price leaves it rounded, so that is no change. Any other cost is compared
+	// by the case, exactly.
 	old := domain.Cents(p.Cost)
-	if old == l.cents {
+	oldCase := old * int64(l.size)
+	if old == unitCents(l.cents, l.size) {
 		return row
 	}
 	row.NoCost = old <= 0
@@ -619,7 +641,7 @@ func buyCheckLine(r *http.Request, l buyLine) render.PurchaseBuyCheckLine {
 	}
 	row.Price = signedAmount(cur, domain.Cents(p.Price))
 	kept := keptPrice(r, p.Price, p.Tax)
-	now, ok := margin(kept, float64(l.cents)/100)
+	now, ok := margin(kept, float64(l.cents)/100/float64(l.size))
 	if !ok {
 		return row
 	}
@@ -627,7 +649,7 @@ func buyCheckLine(r *http.Request, l buyLine) render.PurchaseBuyCheckLine {
 	if before, ok := margin(kept, p.Cost); ok && !row.NoCost {
 		row.OldMargin = strconv.Itoa(before) + "%"
 	}
-	row.MarginDrop = !row.NoCost && l.cents > old
+	row.MarginDrop = !row.NoCost && l.cents > oldCase
 	return row
 }
 

@@ -1,15 +1,11 @@
 package main
 
 import (
-	"bytes"
 	"context"
 	"fmt"
-	"log"
-	"maps"
 	"net/http"
 	"net/url"
 	"os"
-	"reflect"
 	"strings"
 	"testing"
 	"time"
@@ -22,8 +18,8 @@ import (
 )
 
 // TestCaseLinesOnThePages opens and receives an order with a line of cases
-// and a line of single units (#1743) through the real routes. No form makes
-// a case line yet, so the repository does, and the forms are shown to refuse one.
+// and a line of single units (#1743) through the real routes. The
+// repository makes the order; the forms are in purchase_by_case_test.go.
 func TestCaseLinesOnThePages(t *testing.T) {
 	dbURL := os.Getenv("TEST_DATABASE_URL")
 	if dbURL == "" {
@@ -144,128 +140,4 @@ func TestCaseLinesOnThePages(t *testing.T) {
 	}
 	rec := owner.do(http.MethodPost, path, url.Values{"action": {"receive"}, "token": {strings.Repeat("d4", 16)}})
 	has("nothing arrived", rec.Body.String(), "Enter how many units or cases arrived for at least one line.")
-	receipt := count(`SELECT id FROM stock_receipts WHERE product_id = $1`, soda)
-	has("the product page", owner.page(fmt.Sprintf("/products/%d?msg=received&receipt=%d", soda, receipt)), "(1 × Case of 12)")
-
-	// Step 2's forms and script, sent to this release while it is being
-	// replaced, are refused whole and handed back unchanged, to be sent again
-	// under the same key. Step 2 replaces this with reading the field.
-	forms := map[string]url.Values{"/purchasing/orders": {"product": {itoa(soda), itoa(gum)}}, "/purchasing/orders reorder": {"action": {"reorder"}, "pick": {itoa(soda)}}}
-	for _, action := range []string{"open", "rows", "edit", "check", "confirm"} {
-		forms["/purchasing/buy "+action] = url.Values{"action": {action}, "product": {itoa(soda), itoa(gum)}, "total": {"53.00"}, "pay": {"owed"}, "supplierName": {`Corner "Wholesale" <b>`}}
-	}
-	records := func() string {
-		return fmt.Sprint(count(`SELECT count(*) FROM purchase_orders`), count(`SELECT count(*) FROM purchase_order_lines`), count(`SELECT count(*) FROM stock_receipts`), count(`SELECT count(*) FROM purchase_order_bills`))
-	}
-	was := records()
-	var logs bytes.Buffer
-	log.SetOutput(&logs)
-	defer log.SetOutput(os.Stderr)
-	refused := 0
-	for where, form := range forms {
-		to, _, _ := strings.Cut(where, " ")
-		form["token"], form["supplier"], form["units"], form["cost"] = []string{strings.Repeat("e5", 16)}, []string{fmt.Sprint(s.ID)}, []string{"3", "2"}, []string{"1.00", "25.00"}
-		for name, sizes := range map[string][]string{"caseUnits": {"", "12"}, "caseUnits[0]": {"12"}, "caseUnits-1": {" 6 "}, "caseUnits-0": {"0"}, "CaseUnits": {"12"}, "case_units": {"12"}, "units_per_case": {"12"}, "unitsPerCase": {"12"},
-			"lines[0][caseUnits]": {"12"}, "?caseUnits": {"12"}} {
-			sent, sendTo := maps.Clone(form), to
-			if field, ok := strings.CutPrefix(name, "?"); ok {
-				name, sendTo = field, to+"?"+url.Values{field: sizes}.Encode()
-			} else {
-				sent[name] = sizes
-			}
-			rec := owner.do(http.MethodPost, sendTo, sent)
-			body := rec.Body.String()
-			refused++
-			if rec.Code != http.StatusConflict || !strings.Contains(body, "this page did not record your form") || !strings.Contains(body, "look under Purchasing in case it is already there") ||
-				strings.Contains(body, "Nothing was recorded") {
-				t.Errorf("%s with %s: %d\n%s", where, name, rec.Code, snippet(body))
-				continue
-			}
-			back := hiddenFields(body, `<form method="post" action="`+to+`"`)
-			back.Del(render.BusinessField)
-			sent[name] = sizes
-			if !reflect.DeepEqual(back, sent) {
-				t.Errorf("%s with %s hands back %v, want %v", where, name, back, sent)
-			}
-		}
-	}
-	log.SetOutput(os.Stderr)
-	if n := strings.Count(logs.String(), "a form with a case size was refused during a deploy: /purchasing/"); n != refused {
-		t.Errorf("%d refusals logged, want %d", n, refused)
-	}
-	if got := records(); got != was {
-		t.Errorf("refused forms recorded %s, was %s", got, was)
-	}
-
-	// The other machine, on step 2, recorded the same form a moment ago: it is
-	// shown, and nothing is added. The repository stands in for that machine.
-	key := strings.Repeat("f6", 16)
-	confirm := url.Values{"action": {"confirm"}, "token": {key}, "supplier": {fmt.Sprint(s.ID)}, "product": {itoa(soda)}, "units": {"2"}, "caseUnits": {"12"}, "cost": {"25.00"}, "total": {"50.00"}, "pay": {"owed"}}
-	if rec := owner.do(http.MethodPost, "/purchasing/buy", confirm); rec.Code != http.StatusConflict || !strings.Contains(rec.Body.String(), "Send the same form again") || !strings.Contains(rec.Body.String(), key) {
-		t.Errorf("not recorded anywhere: %d\n%s", rec.Code, snippet(rec.Body.String()))
-	}
-	bought, err := repository.RecordPurchase(ctx, pool, ws, repository.DirectPurchaseInput{SupplierID: s.ID, Key: key, BillCents: 5000,
-		Lines: []repository.POLineInput{{ProductID: soda, Units: 2, UnitCostCents: 2500, PackUnits: 12}}}, a.User)
-	if err != nil {
-		t.Fatal(err)
-	}
-	was = records()
-	inStock := stock()
-	for _, action := range []string{"confirm", "check"} {
-		confirm.Set("action", action)
-		rec := owner.do(http.MethodPost, "/purchasing/buy", confirm)
-		if rec.Code != http.StatusConflict {
-			t.Errorf("%s of a recorded purchase: %d", action, rec.Code)
-		}
-		has(action+" of a recorded purchase", rec.Body.String(), "This form already made the order below, so nothing new was recorded. Check what is still missing on it.", bought.Order.Label(), "2 cases of 12 (24 units) at $25.00 a case")
-	}
-	orderForm := url.Values{"token": {strings.Repeat("a7", 16)}, "supplier": {fmt.Sprint(s.ID)}, "product": {itoa(soda)}, "units": {"2"}, "caseUnits": {"12"}, "cost": {"25.00"}}
-	if rec := owner.do(http.MethodPost, "/purchasing/orders", orderForm); rec.Code != http.StatusConflict || !strings.Contains(rec.Body.String(), orderForm.Get("token")) {
-		t.Errorf("an order made nowhere: %d", rec.Code)
-	}
-	made, err := repository.CreatePurchaseOrder(ctx, pool, ws, repository.PurchaseOrderInput{SupplierID: s.ID, Key: orderForm.Get("token"),
-		Lines: []repository.POLineInput{{ProductID: soda, Units: 2, UnitCostCents: 2500, PackUnits: 12}}}, a.User)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if rec := owner.do(http.MethodPost, "/purchasing/orders", orderForm); rec.Code != http.StatusSeeOther || rec.Header().Get("Location") != fmt.Sprintf("/purchasing/orders/%d?done=created", made.ID) {
-		t.Errorf("an order the other machine made: %d %q", rec.Code, rec.Header().Get("Location"))
-	}
-	// It made the order and got no further: the page doesn't say it is recorded.
-	cut := maps.Clone(confirm)
-	cut.Set("token", strings.Repeat("b8", 16))
-	draft, err := repository.CreatePurchaseOrder(ctx, pool, ws, repository.PurchaseOrderInput{SupplierID: s.ID, Key: "buy-ord-" + cut.Get("token"),
-		Lines: []repository.POLineInput{{ProductID: soda, Units: 2, UnitCostCents: 2500, PackUnits: 12}}}, a.User)
-	if err != nil {
-		t.Fatal(err)
-	}
-	rec = owner.do(http.MethodPost, "/purchasing/buy", cut)
-	has("an order cut off before its delivery", rec.Body.String(), "Check what is still missing on it.", draft.Label(), "Draft", "Approve order")
-	if rec.Code != http.StatusConflict || strings.Contains(rec.Body.String(), "already recorded") {
-		t.Errorf("an order cut off before its delivery: %d\n%s", rec.Code, snippet(rec.Body.String()))
-	}
-	// Another business that sends the same keys is not shown them.
-	for to, form := range map[string]url.Values{"/purchasing/buy": confirm, "/purchasing/orders": orderForm} {
-		if rec := other.do(http.MethodPost, to, form); rec.Code != http.StatusConflict || !strings.Contains(rec.Body.String(), "did not record your form") {
-			t.Errorf("another business with the same key on %s: %d %q", to, rec.Code, rec.Header().Get("Location"))
-		}
-	}
-	if stock() != inStock || count(`SELECT count(*) FROM stock_receipts`) != 2 || count(`SELECT count(*) FROM purchase_order_bills`) != 2 || count(`SELECT count(*) FROM purchase_orders`) != 4 {
-		t.Errorf("repeated forms recorded something: %s, was %s; stock %d, was %d", records(), was, stock(), inStock)
-	}
-
-	// Blank and 1 are single units, as a form without the field is.
-	for i, sizes := range [][]string{{""}, {"1"}} {
-		form := url.Values{"token": {fmt.Sprintf("%032d", i)}, "supplier": {fmt.Sprint(s.ID)}, "product": {itoa(gum)}, "units": {"2"}, "cost": {"1.50"}, "caseUnits": sizes}
-		if rec := owner.do(http.MethodPost, "/purchasing/orders", form); rec.Code != http.StatusSeeOther {
-			t.Errorf("an order with caseUnits %q: %d", sizes, rec.Code)
-		}
-		form["action"], form["total"], form["pay"] = []string{"confirm"}, []string{"3.00"}, []string{"owed"}
-		if rec := owner.do(http.MethodPost, "/purchasing/buy", form); rec.Code != http.StatusSeeOther {
-			t.Errorf("a purchase with caseUnits %q: %d", sizes, rec.Code)
-		}
-	}
-	if n, lines := count(`SELECT count(*) FROM purchase_order_lines WHERE pack_units > 1`), count(`SELECT count(*) FROM purchase_order_lines`); n != 4 || lines != 9 {
-		t.Errorf("%d of %d lines count cases, want only the 4 the repository made of 9", n, lines)
-	}
 }
