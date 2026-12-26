@@ -120,3 +120,26 @@ func TestImportLeavesDishStockAlone(t *testing.T) {
 		t.Error("a dish's price change is refused")
 	}
 }
+
+// A dish the import stocks again (#1432): its stock on record must still be
+// what the owner was shown, whether it is the change's old figure or the
+// figure that counts as it is.
+func TestImportStocksADishAgainOnlyAsShown(t *testing.T) {
+	back := &[2]bool{true, false}
+	counted := int64(20)
+	withCount := domain.ImportChange{MadeToOrder: back, Stock: &[2]int64{20, 5}}
+	asItIs := domain.ImportChange{MadeToOrder: back, Counted: &counted}
+	dish := figures{stock: 20, madeToOrder: true}
+	if !dish.are(withCount, 0) || !dish.are(asItIs, 0) {
+		t.Error("a dish stocked again as shown is refused")
+	}
+	if moved := (figures{stock: 12, madeToOrder: true}); moved.are(withCount, 0) || moved.are(asItIs, 0) {
+		t.Error("a dish whose stock on record changed is stocked again")
+	}
+	if !(figures{stock: 5}).are(withCount, 1) || !(figures{stock: 20}).are(asItIs, 1) {
+		t.Error("the undo is refused")
+	}
+	if (figures{stock: 4}).are(withCount, 1) || (figures{stock: 19}).are(asItIs, 1) {
+		t.Error("the undo goes ahead after a sale")
+	}
+}

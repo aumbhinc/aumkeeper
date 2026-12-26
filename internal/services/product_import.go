@@ -408,6 +408,9 @@ func (r ImportReview) Digest() string {
 			if c.MadeToOrder != nil {
 				fmt.Fprintf(h, ",made to order %t>%t", c.MadeToOrder[0], c.MadeToOrder[1])
 			}
+			if c.Counted != nil {
+				fmt.Fprintf(h, ",counted %d", *c.Counted)
+			}
 			fmt.Fprint(h, ";")
 		}
 	}

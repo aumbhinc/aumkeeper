@@ -503,12 +503,17 @@ func lockFigures(ctx context.Context, tx pgx.Tx, workspaceID, productID int) (f 
 
 // are reports whether every detail that c changes has its old (0) or new (1)
 // value. A stock change to a product made to order since the file was read
-// never is: the row is left as it is.
+// never is: the row is left as it is. A dish that the change itself stocks
+// again (#1432) has its stock on record checked as that change's old figure,
+// or as the Counted figure the owner was shown.
 func (f figures) are(c domain.ImportChange, side int) bool {
-	if c.Stock != nil && f.madeToOrder {
+	if c.Stock != nil && f.madeToOrder && c.MadeToOrder == nil {
 		return false
 	}
 	if c.MadeToOrder != nil && c.MadeToOrder[side] != f.madeToOrder {
+		return false
+	}
+	if c.Counted != nil && *c.Counted != f.stock {
 		return false
 	}
 	for _, t := range c.Texts() {
@@ -566,9 +571,14 @@ func setFigures(ctx context.Context, tx pgx.Tx, i domain.ProductImport, c domain
 			i.WorkspaceID, c.ProductID, c.MadeToOrder[side]); err != nil {
 			return fmt.Errorf("update made to order: %w", err)
 		}
-		if c.MadeToOrder[side] {
+		switch {
+		case c.MadeToOrder[side]:
 			events = append(events, "Made to order: stock is no longer tracked. "+note)
-		} else {
+		case c.Counted != nil:
+			events = append(events, fmt.Sprintf("Stock is tracked again, from the %d on record. %s", *c.Counted, note))
+		case c.Stock != nil:
+			events = append(events, fmt.Sprintf("Stock is tracked again, counted as %d (%d were on record). %s", c.Stock[side], c.Stock[1-side], note))
+		default:
 			events = append(events, "Stock is tracked again. "+note)
 		}
 	}

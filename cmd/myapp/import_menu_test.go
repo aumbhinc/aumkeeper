@@ -165,6 +165,39 @@ func TestImportMenuMadeToOrderThroughThePages(t *testing.T) {
 	if err := pool.QueryRow(ctx, `SELECT track_stock FROM products WHERE sku = 'TEA-1'`).Scan(&track); err != nil || !track {
 		t.Errorf("the undo leaves the tea made to order: %v", err)
 	}
+
+	// A dish stocked again (review of #1782): the check says which stock
+	// starts counting, the 20 on record or the file's 5, and that is what
+	// is counted.
+	soup, err := products.CreateProductAs(ctx, domain.Product{WorkspaceID: acct.Workspace.ID, SKU: "SOUP-1", Name: "Tom yum soup", Price: 9, StockQuantity: 20, Status: domain.ProductStatusActive}, acct.User)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := pool.Exec(ctx, `UPDATE products SET track_stock = false WHERE id = $1`, soup.ID); err != nil {
+		t.Fatal(err)
+	}
+	at = upload("soup.csv", []byte("SKU,Name,Made to order,Stock\nSOUP-1,Tom yum soup,no,5\n"))
+	owner.do(http.MethodPost, at+"/updates", url.Values{"update-madetoorder": {"1"}})
+	wants(owner.page(at), "1 dish made to order will have its stock counted again.</strong> It will count the stock still on record, 20 units in all.",
+		"Stock: 20 units on record, not counted &rarr; 20 units on record, counted again")
+	owner.do(http.MethodPost, at+"/updates", url.Values{"update-madetoorder": {"1"}, "update-stock": {"1"}})
+	page = owner.page(at)
+	wants(page, "It will count the stock in your file instead of what is on record.",
+		"Stock: 20 units on record, not counted &rarr; 5 units from your file, counted")
+	if strings.Contains(page, "still on record, 20 units") {
+		t.Error("the page says the 20 on record count when the file's 5 does")
+	}
+	approve(at)
+	if err := pool.QueryRow(ctx, `SELECT track_stock, stock_quantity FROM products WHERE id = $1`, soup.ID).Scan(&track, &stock); err != nil || !track || stock != 5 {
+		t.Fatalf("soup: tracks stock %v with %d, %v; want true with the file's 5", track, stock, err)
+	}
+	owner.do(http.MethodPost, at+"/undo", nil)
+	if _, err := newProductImports(pool).Work(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if err := pool.QueryRow(ctx, `SELECT track_stock, stock_quantity FROM products WHERE id = $1`, soup.ID).Scan(&track, &stock); err != nil || track || stock != 20 {
+		t.Errorf("soup after the undo: tracks stock %v with %d, %v; want a dish with 20 on record", track, stock, err)
+	}
 }
 
 func indexOf(files []struct{ name string }, name string) int {

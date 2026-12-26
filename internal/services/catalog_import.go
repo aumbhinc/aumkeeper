@@ -550,9 +550,18 @@ func (s *ProductService) planTable(ctx context.Context, workspaceID int, t impor
 			if t.update["madetoorder"] && dishSaid && dish != old.MadeToOrder {
 				change.MadeToOrder = &[2]bool{old.MadeToOrder, dish}
 			}
-			// A made-to-order dish keeps no stock (#1158): its stock cell is ignored.
-			if t.update["stock"] && cell("stock") != "" && !old.MadeToOrder && change.MadeToOrder == nil && old.StockQuantity != p.StockQuantity {
+			// A made-to-order dish keeps no stock (#1158): its stock cell is
+			// ignored. A dish that is stocked again counts from the file's
+			// figure when the owner chose to update stock, or else from the
+			// stock still on record, which the check then shows.
+			stocked := change.MadeToOrder != nil && !change.MadeToOrder[1]
+			counts := stocked || !old.MadeToOrder && change.MadeToOrder == nil
+			if t.update["stock"] && cell("stock") != "" && counts && old.StockQuantity != p.StockQuantity {
 				change.Stock = &[2]int64{int64(old.StockQuantity), int64(p.StockQuantity)}
+			}
+			if stocked && change.Stock == nil {
+				kept := int64(old.StockQuantity)
+				change.Counted = &kept
 			}
 			textErr := t.changeTexts(&change, old, p, cell("description"))
 			if change.Name != nil && !row.Unlike {

@@ -413,3 +413,177 @@ func TestProductImportMenuMadeToOrder(t *testing.T) {
 		t.Errorf("after the undo: tracks stock %v with %d; want true, 6", track, stock)
 	}
 }
+
+// A dish turned back into a stocked product (#1432, review of #1782): with
+// Stock on hand ticked and a count in the file, that count is the stock
+// change, shown with the figure on record; without, the figure on record is
+// what starts counting, and the owner is shown it.
+func TestImportMenuDishStockedAgainCountsWhatTheOwnerSees(t *testing.T) {
+	catalog := []domain.Product{{ID: 2, SKU: "SOUP", Name: "Soup", Price: 5, MadeToOrder: true, StockQuantity: 20, Status: domain.ProductStatusActive}}
+	src := func(stock string) []byte { return []byte("sku,name,made to order,stock\nSOUP,Soup,no," + stock + "\n") }
+	soup := func(r ImportReview) domain.ImportChange {
+		t.Helper()
+		x := rowNamed(t, r, "Soup")
+		if x.Outcome != ImportUpdate || x.Change == nil || x.Change.MadeToOrder == nil || *x.Change.MadeToOrder != [2]bool{true, false} {
+			t.Fatalf("soup: %s %q %+v; want stocked again", x.Outcome, x.Reason, x.Change)
+		}
+		return *x.Change
+	}
+	both := reviewMenu(t, src("5"), catalog, nil, "madetoorder", "stock")
+	if c := soup(both); c.Stock == nil || *c.Stock != [2]int64{20, 5} || c.Counted != nil {
+		t.Errorf("Stock on hand ticked, the file says 5: stock %v, counted %v; want 20 → 5", c.Stock, c.Counted)
+	}
+	alone := reviewMenu(t, src("5"), catalog, nil, "madetoorder")
+	if c := soup(alone); c.Stock != nil || c.Counted == nil || *c.Counted != 20 {
+		t.Errorf("Stock on hand not ticked: stock %v, counted %v; want 20 on record", c.Stock, c.Counted)
+	}
+	if both.Digest() == alone.Digest() {
+		t.Error("the approval doesn't tell the file's count from the one on record")
+	}
+	for _, stock := range []string{"", "20"} {
+		r := reviewMenu(t, src(stock), catalog, nil, "madetoorder", "stock")
+		if c := soup(r); c.Stock != nil || c.Counted == nil || *c.Counted != 20 {
+			t.Errorf("file stock %q: stock %v, counted %v; want 20 on record", stock, c.Stock, c.Counted)
+		}
+	}
+	// The figure on record is part of what is approved.
+	moved := []domain.Product{catalog[0]}
+	moved[0].StockQuantity = 12
+	if reviewMenu(t, src("5"), moved, nil, "madetoorder").Digest() == alone.Digest() {
+		t.Error("the approval doesn't cover the stock on record")
+	}
+	// A product turned into a dish still takes no stock from the file.
+	stocked := []domain.Product{{ID: 1, SKU: "SOUP", Name: "Soup", Price: 5, StockQuantity: 20, Status: domain.ProductStatusActive}}
+	r := reviewMenu(t, []byte("sku,name,made to order,stock\nSOUP,Soup,yes,5\n"), stocked, nil, "madetoorder", "stock")
+	if x := rowNamed(t, r, "Soup"); x.Change == nil || x.Change.Stock != nil || x.Change.Counted != nil {
+		t.Errorf("a product becoming a dish: %+v", x.Change)
+	}
+}
+
+// Through the database, both ways and undone: the count the owner approved
+// is the one that is counted, as a stock movement the undo reverses.
+func TestProductImportDishStockedAgain(t *testing.T) {
+	ctx, pool, ws, _ := importTestDB(t)
+	repos := repository.New(pool)
+	products := NewProductService(repository.NewProductRepository(repos))
+	s := NewProductImports(repository.NewProductImportRepository(repos), products)
+	by := domain.User{Email: "o@example.com"}
+	count := func(q string, args ...any) (n int) {
+		t.Helper()
+		if err := pool.QueryRow(ctx, q, args...).Scan(&n); err != nil {
+			t.Fatal(err)
+		}
+		return n
+	}
+	state := func(id int) (track bool, stock int) {
+		t.Helper()
+		if err := pool.QueryRow(ctx, `SELECT track_stock, stock_quantity FROM products WHERE id = $1`, id).Scan(&track, &stock); err != nil {
+			t.Fatal(err)
+		}
+		return
+	}
+	for _, f := range []struct {
+		name    string
+		ticked  map[string]bool
+		stock   int // counted after the import
+		moved   int // stock movements the import adds
+		history string
+	}{
+		{"stock ticked", map[string]bool{"madetoorder": true, "stock": true}, 5, 1, "Stock is tracked again, counted as 5 (20 were on record).%"},
+		{"stock not ticked", map[string]bool{"madetoorder": true}, 20, 0, "Stock is tracked again, from the 20 on record.%"},
+	} {
+		if err := pool.QueryRow(ctx, `INSERT INTO workspaces (name) VALUES ($1) RETURNING id`, f.name).Scan(&ws); err != nil {
+			t.Fatal(err)
+		}
+		soup, err := products.CreateProductAs(ctx, domain.Product{WorkspaceID: ws, SKU: "SOUP", Name: "Soup", Price: 5, StockQuantity: 20, Status: domain.ProductStatusActive}, by)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, err := pool.Exec(ctx, `UPDATE products SET track_stock = false WHERE id = $1`, soup.ID); err != nil {
+			t.Fatal(err)
+		}
+		movements := count(`SELECT count(*) FROM stock_movements WHERE product_id = $1`, soup.ID)
+		id, err := s.Upload(ctx, ws, by, "menu.csv", bytes.NewReader([]byte("sku,name,made to order,stock\nSOUP,Soup,no,5\n")))
+		if err != nil {
+			t.Fatal(err)
+		}
+		i := getImport(t, ctx, s, ws, id)
+		if err := s.SetUpdates(ctx, i, f.ticked); err != nil {
+			t.Fatal(err)
+		}
+		i = getImport(t, ctx, s, ws, id)
+		review, err := s.Review(ctx, i)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := s.Start(ctx, i, i.Revision, review.Digest()); err != nil {
+			t.Fatal(err)
+		}
+		work(t, ctx, s)
+		if i = getImport(t, ctx, s, ws, id); i.Updated != 1 {
+			t.Fatalf("%s: %+v", f.name, i)
+		}
+		if track, stock := state(soup.ID); !track || stock != f.stock {
+			t.Errorf("%s: tracks stock %v with %d; want true with %d", f.name, track, stock, f.stock)
+		}
+		if n := count(`SELECT count(*) FROM stock_movements WHERE product_id = $1`, soup.ID) - movements; n != f.moved {
+			t.Errorf("%s: %d stock movements, want %d", f.name, n, f.moved)
+		}
+		if f.moved > 0 && count(`SELECT count(*) FROM stock_movements WHERE product_id = $1 AND change = -15 AND balance = 5 AND reason = $2`, soup.ID, domain.StockCounted) != 1 {
+			t.Errorf("%s: no count of -15 to 5", f.name)
+		}
+		if n := count(`SELECT count(*) FROM product_events WHERE product_id = $1 AND summary LIKE $2`, soup.ID, f.history); n != 1 {
+			t.Errorf("%s: %d history lines like %q", f.name, n, f.history)
+		}
+		if err := s.Undo(ctx, ws, id); err != nil {
+			t.Fatal(err)
+		}
+		work(t, ctx, s)
+		if i = getImport(t, ctx, s, ws, id); i.Restored != 1 {
+			t.Fatalf("%s: undo %+v", f.name, i)
+		}
+		if track, stock := state(soup.ID); track || stock != 20 {
+			t.Errorf("%s: after the undo tracks stock %v with %d; want a dish with 20 on record", f.name, track, stock)
+		}
+		if f.moved > 0 && count(`SELECT count(*) FROM stock_movements WHERE product_id = $1 AND change = 15 AND balance = 20`, soup.ID) != 1 {
+			t.Errorf("%s: the undo doesn't reverse the count", f.name)
+		}
+	}
+
+	// The stock on record changes after the check: the row is left alone,
+	// since the owner wasn't shown the new figure.
+	soup, err := products.CreateProductAs(ctx, domain.Product{WorkspaceID: ws, SKU: "BROTH", Name: "Broth", Price: 5, StockQuantity: 20, Status: domain.ProductStatusActive}, by)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := pool.Exec(ctx, `UPDATE products SET track_stock = false WHERE id = $1`, soup.ID); err != nil {
+		t.Fatal(err)
+	}
+	id, err := s.Upload(ctx, ws, by, "menu.csv", bytes.NewReader([]byte("sku,name,made to order\nBROTH,Broth,no\n")))
+	if err != nil {
+		t.Fatal(err)
+	}
+	i := getImport(t, ctx, s, ws, id)
+	if err := s.SetUpdates(ctx, i, map[string]bool{"madetoorder": true}); err != nil {
+		t.Fatal(err)
+	}
+	i = getImport(t, ctx, s, ws, id)
+	review, err := s.Review(ctx, i)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := pool.Exec(ctx, `UPDATE products SET stock_quantity = 30 WHERE id = $1`, soup.ID); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.Start(ctx, i, i.Revision, review.Digest()); err != nil && !errors.Is(err, ErrImportStale) {
+		t.Fatal(err)
+	} else if err == nil {
+		work(t, ctx, s)
+		if i = getImport(t, ctx, s, ws, id); i.Updated != 0 {
+			t.Errorf("a figure the owner wasn't shown is counted: %+v", i)
+		}
+	}
+	if track, stock := state(soup.ID); track || stock != 30 {
+		t.Errorf("broth: tracks stock %v with %d; want left as it was", track, stock)
+	}
+}

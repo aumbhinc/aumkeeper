@@ -98,9 +98,11 @@ type ImportFileView struct {
 	// Products you stock that become made to order, and dishes that become
 	// stocked, as the owner ticked (#1432).
 	ToDishes, ToStocked int
-	UpdateOnly          bool // rows that match no product are skipped, not added
-	ShowsOnline         bool // a name, description or category is to be updated
-	Digest              string
+	// StockedNote says which stock those dishes start counting.
+	StockedNote string
+	UpdateOnly  bool // rows that match no product are skipped, not added
+	ShowsOnline bool // a name, description or category is to be updated
+	Digest      string
 
 	// Progress and result.
 	Total, Processed, Percent         int

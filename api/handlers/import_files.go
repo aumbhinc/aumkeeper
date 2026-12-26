@@ -328,6 +328,7 @@ func fillChanges(v *render.ImportFileView, review services.ImportReview) {
 	on := review.Mapping.Update
 	v.ShowsOnline = on["name"] || on["description"] || on["category"]
 	counts := map[string]int{}
+	onRecord, fromFile, units := 0, 0, int64(0) // dishes stocked again, by where their count comes from
 	for _, x := range review.Rows {
 		if x.Outcome != services.ImportUpdate {
 			continue
@@ -342,13 +343,20 @@ func fillChanges(v *render.ImportFileView, review services.ImportReview) {
 		}
 		if c := x.Change.MadeToOrder; c != nil {
 			counts["madetoorder"]++
-			if c[1] {
+			switch {
+			case c[1]:
 				v.ToDishes++
-			} else {
+			case x.Change.Counted != nil:
 				v.ToStocked++
+				onRecord++
+				units += *x.Change.Counted
+			default:
+				v.ToStocked++
+				fromFile++
 			}
 		}
 	}
+	v.StockedNote = stockedNote(v.ToStocked, onRecord, fromFile, units)
 	labels := map[string]string{"name": "Name", "brand": "Brand", "description": "Description", "category": "Category", "price": "Selling price", "cost": "Cost", "stock": "Stock on hand", "madetoorder": "Made to order"}
 	menu := review.Mapping.Menu != nil && *review.Mapping.Menu
 	for _, f := range services.ImportUpdatable {
@@ -385,17 +393,30 @@ func fillChanges(v *render.ImportFileView, review services.ImportReview) {
 		for _, t := range x.Change.Texts() {
 			one.row.Figures = append(one.row.Figures, render.ImportFigure{Label: t.Label, Text: true, Was: short(t.Value[0], 200), Now: short(t.Value[1], 200)})
 		}
+		stocked := false // a dish stocked again: its stock is shown in words
 		if c := x.Change.MadeToOrder; c != nil {
 			yes := map[bool]string{true: "Yes, no stock kept", false: "No, stock counted"}
 			one.row.Figures = append(one.row.Figures, render.ImportFigure{Label: "Made to order", Text: true, Was: yes[c[0]], Now: yes[c[1]]})
 			one.size = max(one.size, 1) // a change in how it is sold, listed early
+			if stocked = !c[1]; stocked {
+				// The stock on record wasn't counted while it was a dish: say
+				// which figure counts from now on (#1432).
+				switch s := x.Change.Stock; {
+				case s != nil:
+					one.row.Figures = append(one.row.Figures, render.ImportFigure{Label: "Stock", Text: true,
+						Was: unitsOf(s[0]) + " on record, not counted", Now: unitsOf(s[1]) + " from your file, counted"})
+				case x.Change.Counted != nil:
+					one.row.Figures = append(one.row.Figures, render.ImportFigure{Label: "Stock", Text: true,
+						Was: unitsOf(*x.Change.Counted) + " on record, not counted", Now: unitsOf(*x.Change.Counted) + " on record, counted again"})
+				}
+			}
 		}
 		for _, f := range []struct {
 			label  string
 			v      *[2]int64
 			amount bool
 		}{{"Price", x.Change.Price, true}, {"Cost", x.Change.Cost, true}, {"Stock", x.Change.Stock, false}} {
-			if f.v == nil {
+			if f.v == nil || stocked && !f.amount {
 				continue
 			}
 			fig := render.ImportFigure{Label: f.label, Old: float64(f.v[0]), New: float64(f.v[1]), Amount: f.amount}
@@ -420,6 +441,37 @@ func fillChanges(v *render.ImportFileView, review services.ImportReview) {
 		v.Changes = append(v.Changes, x.row)
 	}
 	v.MoreChanges = len(all) - len(v.Changes)
+}
+
+// unitsOf is a count of units in words.
+func unitsOf(n int64) string {
+	if n == 1 {
+		return "1 unit"
+	}
+	return strconv.FormatInt(n, 10) + " units"
+}
+
+// stockedNote says, for the dishes that will be stocked again, which stock
+// they start counting: what is still on record, or the count in the file
+// (#1432). n is all of them.
+func stockedNote(n, onRecord, fromFile int, units int64) string {
+	who := func(k int) string {
+		switch {
+		case k != n:
+			return strconv.Itoa(k) + " of them"
+		case k == 1:
+			return "It"
+		}
+		return "They"
+	}
+	var says []string
+	if onRecord > 0 {
+		says = append(says, who(onRecord)+" will count the stock still on record, "+unitsOf(units)+" in all. If that isn't what you have now, put your count in the file's stock column and choose to update Stock on hand.")
+	}
+	if fromFile > 0 {
+		says = append(says, who(fromFile)+" will count the stock in your file instead of what is on record.")
+	}
+	return strings.Join(says, " ")
 }
 
 // short cuts s to n characters.
