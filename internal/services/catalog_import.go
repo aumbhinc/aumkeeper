@@ -101,6 +101,7 @@ var importColumns = map[string]string{
 	"price": "price", "selling price": "price", "retail price": "price",
 	"cost": "cost", "unit cost": "cost",
 	"stock": "stock", "opening stock": "stock", "quantity": "stock", "qty": "stock",
+	"made to order": "madetoorder", "made_to_order": "madetoorder", "made-to-order": "madetoorder",
 }
 
 // ErrImportFile means the whole file cannot be imported; the message says why.
@@ -128,6 +129,7 @@ type importTable struct {
 	// catalog, from ImportUpdatable. Empty leaves them alone.
 	update  map[string]bool
 	only    *bool          // ImportMapping.Only
+	menu    *bool          // ImportMapping.Menu
 	skipped map[int]string // body rows that aren't products, with the reason
 	// unsold are the rows skipped as no longer for sale, with what else is
 	// wrong with them. A product found by its ID is updated all the same.
@@ -307,6 +309,7 @@ func (s *ProductService) planTable(ctx context.Context, workspaceID int, t impor
 	var farRows []far
 	compared := 0
 	cutDescriptions, dearer, dearest, zeros, zerosAt := 0, 0, "", 0, ""
+	dishStock := 0                   // new dishes with a stock figure, which is left out
 	unsold := map[string]int{}       // products added as a draft or archived
 	shortened := map[string]string{} // over-long cells, by what the file said
 	for i, rec := range body {
@@ -359,6 +362,7 @@ func (s *ProductService) planTable(ctx context.Context, workspaceID int, t impor
 		p.Attributes = attrs
 		p.Barcodes = codes
 		var priceErr, costErr, stockErr, codeErr string
+		dish, dishSaid, dishErr := t.madeToOrder(cell("madetoorder"))
 		p.Price, priceErr = importMoneyIn(s.currency, cell("price"), "Price")
 		p.Cost, costErr = importMoneyIn(s.currency, cell("cost"), "Cost")
 		if v := cell("stock"); v != "" {
@@ -467,12 +471,22 @@ func (s *ProductService) planTable(ctx context.Context, workspaceID int, t impor
 		if len(owners) == 1 && pack == "" && skipped == t.unsure {
 			out.Matched++
 		}
+		updating := len(owners) == 1 && (len(t.update) > 0 || byItsID)
+		if dish && !updating {
+			// A new dish keeps no stock (#1432): the file's figure is left out.
+			stockErr, p.StockQuantity = "", 0
+			p.MadeToOrder = true
+			row.product = p
+		}
 		// What isn't used can't be wrong.
 		switch {
 		case only && len(owners) == 0:
-			attrErr, priceErr, costErr, stockErr = nil, "", "", ""
-		case len(owners) == 1 && (len(t.update) > 0 || byItsID):
+			attrErr, priceErr, costErr, stockErr, dishErr = nil, "", "", "", ""
+		case updating:
 			attrErr = nil
+			if !t.update["madetoorder"] {
+				dishErr = ""
+			}
 			for f, problem := range map[string]*string{"price": &priceErr, "cost": &costErr, "stock": &stockErr} {
 				if !t.update[f] {
 					*problem = ""
@@ -482,7 +496,7 @@ func (s *ProductService) planTable(ctx context.Context, workspaceID int, t impor
 				codeErr = ""
 			}
 		}
-		parseErr := cmp.Or(priceErr, costErr, stockErr, codeErr)
+		parseErr := cmp.Or(priceErr, costErr, stockErr, codeErr, dishErr)
 
 		switch {
 		case skipped != "":
@@ -531,8 +545,13 @@ func (s *ProductService) planTable(ctx context.Context, workspaceID int, t impor
 				return &[2]int64{a, b}
 			}
 			change.Price, change.Cost = money("price", old.Price, p.Price), money("cost", old.Cost, p.Cost)
+			// Whether it is made to order changes only when the owner ticks
+			// it, and is listed like any other change (#1432).
+			if t.update["madetoorder"] && dishSaid && dish != old.MadeToOrder {
+				change.MadeToOrder = &[2]bool{old.MadeToOrder, dish}
+			}
 			// A made-to-order dish keeps no stock (#1158): its stock cell is ignored.
-			if t.update["stock"] && cell("stock") != "" && !old.MadeToOrder && old.StockQuantity != p.StockQuantity {
+			if t.update["stock"] && cell("stock") != "" && !old.MadeToOrder && change.MadeToOrder == nil && old.StockQuantity != p.StockQuantity {
 				change.Stock = &[2]int64{int64(old.StockQuantity), int64(p.StockQuantity)}
 			}
 			textErr := t.changeTexts(&change, old, p, cell("description"))
@@ -595,6 +614,8 @@ func (s *ProductService) planTable(ctx context.Context, workspaceID int, t impor
 				row.Outcome, row.Reason = ImportSkip, "Its code is already used by "+packOf[barcodeKey(sku)]+". Existing products are not changed."
 			case slices.ContainsFunc(append([]string{sku}, codes...), func(c string) bool { return c != "" && seenAny[strings.ToLower(c)] }):
 				row.Outcome, row.Reason = ImportSkip, "Its code repeats an earlier row in this file."
+			case row.product.MadeToOrder && row.product.Price <= 0:
+				row.Outcome, row.Reason = ImportError, "A dish made to order sells as soon as it is added, so it needs its price in your file."
 			case alike.sku != "" && !strings.EqualFold(alike.sku, sku) && alike.name == label(row.product):
 				row.Outcome, row.Reason = ImportSkip, "This looks like the product you already have with SKU "+alike.sku+": only the zeros in front differ. If it is a different product, give it another name or SKU."
 			case t.byName && t.source == "" && sku == "" && len(codes) == 0 && row.product.Family == row.product.Name && unsized[strings.ToLower(row.product.Name)]:
@@ -606,6 +627,9 @@ func (s *ProductService) planTable(ctx context.Context, workspaceID int, t impor
 				row.Outcome, row.Reason = ImportSkip, "A product with this name is already in your catalog or earlier in this file. Add a SKU or barcode if it is a different product."
 			default:
 				row.Outcome = ImportCreate
+				if row.product.MadeToOrder && cell("stock") != "" {
+					dishStock++
+				}
 				if p := row.product; p.Price > 0 && p.Cost > p.Price {
 					if dearer++; dearest == "" {
 						dearest = fmt.Sprintf("%s (row %d)", row.Name, row.Line)
@@ -695,11 +719,36 @@ func (s *ProductService) planTable(ctx context.Context, workspaceID int, t impor
 		out.Notes = append(out.Notes, fmt.Sprintf("%d %s longer than 2,000 characters, so only the first 2,000 are kept.",
 			cutDescriptions, plural(cutDescriptions, "description was", "descriptions were")))
 	}
+	if dishStock > 0 {
+		out.Notes = append(out.Notes, fmt.Sprintf("%d %s made to order %s a stock figure in your file. A dish made to order keeps no stock, so %s left out.",
+			dishStock, plural(dishStock, "dish", "dishes"), plural(dishStock, "has", "have"), plural(dishStock, "it is", "they are")))
+	}
 	if free > 0 {
 		out.Notes = append(out.Notes, fmt.Sprintf("%d %s 0 in your file for a product that has one now. %s left as %s.", free,
 			plural(free, "price or cost is", "prices or costs are"), plural(free, "It is", "They are"), plural(free, "it is", "they are")))
 	}
 	return out, nil
+}
+
+// madeToOrder reads a row's made-to-order cell (#1432). A blank cell follows
+// the owner's answer for the whole file, and says nothing when that is no
+// answer or "no": a "no" for the file adds products with stock, as before,
+// and never turns an existing dish into one. said is false when nothing is
+// said for this row; problem says why a cell can't be read.
+func (t importTable) madeToOrder(v string) (dish, said bool, problem string) {
+	v = strings.ToLower(strings.TrimSpace(v))
+	switch {
+	case v == "" || blankCell[v]:
+		if t.menu != nil && *t.menu {
+			return true, true, ""
+		}
+		return false, false, ""
+	case markYes[v]:
+		return true, true, ""
+	case markNo[v]:
+		return false, true, ""
+	}
+	return false, false, "Made to order must be yes or no."
 }
 
 // changeTexts adds to c the texts that the row p changes on old. described is

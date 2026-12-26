@@ -508,6 +508,9 @@ func (f figures) are(c domain.ImportChange, side int) bool {
 	if c.Stock != nil && f.madeToOrder {
 		return false
 	}
+	if c.MadeToOrder != nil && c.MadeToOrder[side] != f.madeToOrder {
+		return false
+	}
 	for _, t := range c.Texts() {
 		if f.texts[t.Key] != t.Value[side] {
 			return false
@@ -554,6 +557,19 @@ func setFigures(ctx context.Context, tx pgx.Tx, i domain.ProductImport, c domain
 	if len(set) > 0 {
 		if _, err := tx.Exec(ctx, `UPDATE products SET `+strings.Join(set, ", ")+`, updated_at = NOW() WHERE workspace_id = $1 AND id = $2`, args...); err != nil {
 			return fmt.Errorf("update product details: %w", err)
+		}
+	}
+	if c.MadeToOrder != nil {
+		// As the product's own page does (#1158): the stock it had stays
+		// on record, untouched, and counts again if it is stocked again.
+		if _, err := tx.Exec(ctx, `UPDATE products SET track_stock = NOT $3::boolean, updated_at = NOW() WHERE workspace_id = $1 AND id = $2`,
+			i.WorkspaceID, c.ProductID, c.MadeToOrder[side]); err != nil {
+			return fmt.Errorf("update made to order: %w", err)
+		}
+		if c.MadeToOrder[side] {
+			events = append(events, "Made to order: stock is no longer tracked. "+note)
+		} else {
+			events = append(events, "Stock is tracked again. "+note)
 		}
 	}
 	if c.Stock != nil {

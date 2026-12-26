@@ -42,6 +42,7 @@ var ImportFields = []ImportField{
 	{Key: "part", Label: "Part number", More: true},
 	{Key: "specifications", Label: "Specifications", More: true},
 	{Key: "id", Label: "AumKeeper product ID", More: true},
+	{Key: "madetoorder", Label: "Made to order, yes or no", More: true},
 }
 
 // importHeadings are the column headings recognised for each field, as
@@ -67,6 +68,7 @@ var importHeadings = func() map[string]importHeading {
 		"part":           "part number|part no|mpn|manufacturer part number|mfr part number|manufacturer sku",
 		"specifications": "specifications|specs|attributes",
 		"id":             "id",
+		"madetoorder":    "made to order|is made to order|made to order item|cooked to order|prepared to order",
 	} {
 		for rank, n := range strings.Split(names, "|") {
 			out[n] = importHeading{field, rank}
@@ -146,11 +148,15 @@ type ImportMapping struct {
 	// Only: rows that match no product are skipped, never added. nil until
 	// the owner chooses: then it is on for a file with this catalog's IDs.
 	Only *bool `json:"only,omitempty"`
+	// Menu is the owner's answer to "Is this a food menu, made to order?"
+	// for the whole file (#1432): nil until they answer, and then the rows
+	// without a made-to-order cell of their own follow it.
+	Menu *bool `json:"menu,omitempty"`
 }
 
 // ImportUpdatable are the details an import can change on a product that is
 // already in the catalog.
-var ImportUpdatable = []string{"name", "brand", "description", "category", "price", "cost", "stock"}
+var ImportUpdatable = []string{"name", "brand", "description", "category", "price", "cost", "stock", "madetoorder"}
 
 // ImportUpdateOnly is the choice, beside those, to add no new products.
 const ImportUpdateOnly = "only"
@@ -232,7 +238,7 @@ func readImport(rows []sheetimport.Row, m ImportMapping) (out importReading, ok 
 				}
 				t.lines[i] = rows[header+l-1].Line
 			}
-			t.update, t.only = m.Update, m.Only
+			t.update, t.only, t.menu = m.Update, m.Only, m.Menu
 			t.notes = append(t.notes, sold.notes()...)
 			t.tidyValues()
 			out.table, out.mapping = t, m
@@ -281,7 +287,7 @@ func readImport(rows []sheetimport.Row, m ImportMapping) (out importReading, ok 
 	if _, named := cols["name"]; named && !m.Custom && importHeadings[sheetimport.NormalizeHeader(out.columns[cols["name"]].Name)].field == "description" {
 		doubts = append(doubts, "The product name is read from "+out.columns[cols["name"]].Name+". Choose another column below if that is wrong.")
 	}
-	t := importTable{update: m.Update, only: m.Only, unsold: map[int]string{}, cols: map[string]int{"barcodes": len(ImportFields)}}
+	t := importTable{update: m.Update, only: m.Only, menu: m.Menu, unsold: map[int]string{}, cols: map[string]int{"barcodes": len(ImportFields)}}
 	for i, f := range ImportFields {
 		t.cols[f.Key] = i
 	}

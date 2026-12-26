@@ -37,6 +37,9 @@ type ImportChange struct {
 	Brand       *[2]string `json:"brand,omitempty"`
 	Description *[2]string `json:"description,omitempty"`
 	Category    *[2]string `json:"category,omitempty"`
+	// MadeToOrder turns a stocked product into a dish made when it is
+	// ordered, or back (#1432). Only the owner's tick changes it.
+	MadeToOrder *[2]bool `json:"madeToOrder,omitempty"`
 }
 
 // ImportText is an old and a new text. Key is its column in products.
@@ -60,7 +63,7 @@ func (c ImportChange) Texts() (out []ImportText) {
 
 // Empty reports that nothing changes.
 func (c ImportChange) Empty() bool {
-	return c.Price == nil && c.Cost == nil && c.Stock == nil && len(c.Texts()) == 0
+	return c.Price == nil && c.Cost == nil && c.Stock == nil && c.MadeToOrder == nil && len(c.Texts()) == 0
 }
 
 // ProductImport is one uploaded product file and what became of it.

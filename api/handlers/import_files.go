@@ -24,7 +24,7 @@ import (
 // Product files (#627): /products/import takes an upload, and
 // /products/import/{id} is that file from the owner's check to the result.
 
-var importPath = regexp.MustCompile(`^/products/import/([1-9][0-9]{0,17})(?:/(columns|updates|start|undo|rows\.csv))?$`)
+var importPath = regexp.MustCompile(`^/products/import/([1-9][0-9]{0,17})(?:/(columns|updates|menu|start|undo|rows\.csv))?$`)
 
 const (
 	importShown    = 10  // products listed on the check
@@ -163,6 +163,16 @@ func (h *ImportProductsHandler) file(w http.ResponseWriter, r *http.Request) {
 		}
 		fields[services.ImportUpdateOnly] = r.PostFormValue("update-"+services.ImportUpdateOnly) == "1"
 		h.after(w, r, i, h.Imports.SetUpdates(r.Context(), i, fields))
+	case "menu":
+		// "Is this a food menu, made to order?" for the whole file (#1432).
+		switch r.PostFormValue("menu") {
+		case "yes":
+			h.after(w, r, i, h.Imports.SetMenu(r.Context(), i, true))
+		case "no":
+			h.after(w, r, i, h.Imports.SetMenu(r.Context(), i, false))
+		default:
+			http.Redirect(w, r, importURL(i.ID), http.StatusSeeOther)
+		}
 	case "start":
 		revision, _ := strconv.Atoi(r.PostFormValue("revision"))
 		h.after(w, r, i, h.Imports.Start(r.Context(), i, revision, r.PostFormValue("seen")))
@@ -251,6 +261,10 @@ func fillReview(v *render.ImportFileView, review services.ImportReview) {
 		v.Notes = append(v.Notes, short(n, 400))
 	}
 	v.Create, v.Skip, v.Errors, v.Units, v.Value = review.Create, review.Skip, review.Errors, review.Units, review.Value
+	if m := review.Mapping.Menu; m != nil {
+		v.Menu = map[bool]string{true: "yes", false: "no"}[*m]
+	}
+	_, v.MenuColumn = review.Mapping.Columns["madetoorder"]
 	var columns []render.ImportColumnChoice
 	for _, c := range review.Columns {
 		columns = append(columns, render.ImportColumnChoice{Index: c.Index, Name: c.Name})
@@ -282,9 +296,12 @@ func fillReview(v *render.ImportFileView, review services.ImportReview) {
 		row := render.ImportProductsRow{Line: x.Line, Name: x.Name, SKU: x.SKU, Reason: x.Reason}
 		switch x.Outcome {
 		case services.ImportCreate:
+			p := x.Product()
+			if p.MadeToOrder {
+				v.Dishes++
+			}
 			if len(v.Adding) < importShown {
-				p := x.Product()
-				row.Barcode, row.Price, row.Cost, row.Stock = strings.Join(p.Barcodes, ", "), p.Price, p.Cost, p.StockQuantity
+				row.Barcode, row.Price, row.Cost, row.Stock, row.MadeToOrder = strings.Join(p.Barcodes, ", "), p.Price, p.Cost, p.StockQuantity, p.MadeToOrder
 				v.Adding = append(v.Adding, row)
 			}
 		case services.ImportUpdate: // listed by fillChanges
@@ -323,10 +340,25 @@ func fillChanges(v *render.ImportFileView, review services.ImportReview) {
 				counts[f]++
 			}
 		}
+		if c := x.Change.MadeToOrder; c != nil {
+			counts["madetoorder"]++
+			if c[1] {
+				v.ToDishes++
+			} else {
+				v.ToStocked++
+			}
+		}
 	}
-	labels := map[string]string{"name": "Name", "brand": "Brand", "description": "Description", "category": "Category", "price": "Selling price", "cost": "Cost", "stock": "Stock on hand"}
+	labels := map[string]string{"name": "Name", "brand": "Brand", "description": "Description", "category": "Category", "price": "Selling price", "cost": "Cost", "stock": "Stock on hand", "madetoorder": "Made to order"}
+	menu := review.Mapping.Menu != nil && *review.Mapping.Menu
 	for _, f := range services.ImportUpdatable {
-		if c, mapped := review.Mapping.Columns[f]; mapped || review.Source != "" {
+		c, mapped := review.Mapping.Columns[f]
+		if f == "madetoorder" && !mapped && menu {
+			// Only the owner's answer says so: there is no column to name.
+			v.Updatable = append(v.Updatable, render.ImportUpdateChoice{Key: f, Label: "Made to order, as you answered above", Checked: review.Mapping.Update[f], Count: counts[f]})
+			continue
+		}
+		if mapped || review.Source != "" && f != "madetoorder" {
 			label := labels[f]
 			for _, from := range review.Columns {
 				if mapped && from.Index == c && from.Name != "" {
@@ -352,6 +384,11 @@ func fillChanges(v *render.ImportFileView, review services.ImportReview) {
 		}
 		for _, t := range x.Change.Texts() {
 			one.row.Figures = append(one.row.Figures, render.ImportFigure{Label: t.Label, Text: true, Was: short(t.Value[0], 200), Now: short(t.Value[1], 200)})
+		}
+		if c := x.Change.MadeToOrder; c != nil {
+			yes := map[bool]string{true: "Yes, no stock kept", false: "No, stock counted"}
+			one.row.Figures = append(one.row.Figures, render.ImportFigure{Label: "Made to order", Text: true, Was: yes[c[0]], Now: yes[c[1]]})
+			one.size = max(one.size, 1) // a change in how it is sold, listed early
 		}
 		for _, f := range []struct {
 			label  string

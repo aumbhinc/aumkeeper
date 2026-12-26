@@ -755,6 +755,18 @@
       "note": "Says which column of an uploaded product file is which."
     },
     {
+      "key": "POST /products/import/{}/menu",
+      "surface": "form",
+      "route": "/products/import/",
+      "job": "purchasing",
+      "service": "services.ProductImports",
+      "permission": "owner-admin",
+      "status": "blocked:no-typed-tool",
+      "tool": "",
+      "autonomy": "none",
+      "note": "Answers whether an uploaded product file is a food menu made to order; nothing is added until it is approved."
+    },
+    {
       "key": "POST /products/import/{}/start",
       "surface": "form",
       "route": "/products/import/",
