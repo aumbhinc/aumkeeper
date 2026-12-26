@@ -1,0 +1,175 @@
+{{ define "imported_order_styles" }}
+<style>
+.bulk-page{max-width:820px}
+.bulk-page ul{list-style:none;margin:12px 0 0;padding:0}
+.bulk-page li{padding:14px 0;border-top:1px solid var(--line);overflow-wrap:anywhere}
+.bulk-page small{display:block;color:var(--muted);font-size:.875rem;margin-top:2px}
+.bulk-page .tabs{display:flex;flex-wrap:wrap;gap:8px;margin-bottom:16px}
+.bulk-page .tabs [aria-current]{border-color:var(--action);color:var(--action)}
+.bulk-page h2{margin:0;font-size:1rem}
+.bulk-page details summary{min-height:44px;display:flex;align-items:center;cursor:pointer;color:var(--action)}
+.bulk-page .pair{display:grid;grid-template-columns:repeat(auto-fit,minmax(200px,1fr));gap:10px;margin-top:8px}
+.bulk-page .pair label{font-weight:400;font-size:.875rem}
+.bulk-page .total{display:flex;justify-content:space-between;gap:12px}
+.bulk-page .rowlink{display:block;color:inherit;text-decoration:none}
+.bulk-page .problem{color:var(--danger)}
+.bulk-page .line-grid{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:8px;margin-top:8px}
+.bulk-page .line-grid .wide{grid-column:1/-1}
+@media (min-width:700px){.bulk-page .line-grid{grid-template-columns:2fr 1fr 1fr 1fr}.bulk-page .line-grid .wide{grid-column:auto}}
+.bulk-page .line-grid label,.bulk-page .money label{font-weight:400;font-size:.875rem}
+.bulk-page .pick{display:flex;align-items:center;gap:12px;min-height:44px;font-weight:400}
+.bulk-page input[type=checkbox]{width:20px;height:20px;min-height:0;margin:0;flex:none}
+</style>
+{{ end }}
+
+{{ define "imported_orders" }}{{ $v := .Imported }}
+<!DOCTYPE html>
+<html lang="en" class="dark-ready">
+<head>
+<meta charset="UTF-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1.0" />
+<title>{{ .Title }} · AumKeeper</title>
+{{ template "record_form_styles" }}
+{{ template "imported_order_styles" }}
+{{ template "app_meta" . }}
+</head>
+<body>
+{{ template "app_nav" (dict "Active" "orders" "Account" .Account "Tabs" false) }}
+<main class="record-form bulk-page">
+  <header class="form-header">
+    <div class="banner-title">
+      <h1>{{ if $v.Checking }}Check the orders{{ else if $v.Past }}Past orders{{ else }}Draft orders{{ end }}</h1>
+      <p>{{ if $v.Checking }}Nothing has been saved yet.{{ else if $v.Past }}Orders you made before AumKeeper, kept as a record.{{ else }}Drafts from Shopify, to review and confirm.{{ end }}</p>
+    </div>
+    <a href="{{ if $v.Checking }}/draft-orders{{ if $v.Past }}?kind=historical{{ end }}{{ else }}/orders{{ end }}" class="btn">Back</a>
+  </header>
+
+  {{ with $v.Problem }}<div class="error-msg form-error" role="alert">{{ . }}</div>{{ end }}
+  {{ with $v.Notice }}<p class="card" role="status">{{ . }}</p>{{ end }}
+
+  {{ if $v.Checking }}
+  {{ if $v.Removed }}<p class="field-hint" role="status">We removed a number that looked like a Social Security or card number from the notes. It is not saved.</p>{{ end }}
+  <form method="POST" action="/draft-orders/import/commit">
+    <input type="hidden" name="kind" value="{{ $v.Kind }}">
+    <textarea name="list" hidden>{{ "\n" }}{{ $v.List }}</textarea>
+
+    <section class="card" aria-label="Summary">
+      <p><strong>{{ $v.Add }} to import</strong>{{ if $v.Lines }}, {{ $v.Lines }} product lines{{ end }}{{ if $v.Skip }} · {{ $v.Skip }} skipped{{ end }}{{ if $v.Fix }} · {{ $v.Fix }} left out{{ end }}</p>
+      <p class="field-hint">Importing doesn't change stock, sales or your books, and nobody is contacted.{{ if $v.NewCustomers }} Customers to add: {{ $v.NewCustomers }}.{{ end }}{{ if $v.NewProducts }} Products to add: {{ $v.NewProducts }}.{{ end }}</p>
+      {{ with $v.Ignored }}<p class="field-hint">Columns not used: {{ range $i, $c := . }}{{ if $i }}, {{ end }}{{ $c }}{{ end }}.</p>{{ end }}
+    </section>
+
+    {{ if $v.Customers }}
+    <section class="card" aria-labelledby="missing-customers">
+      <h2 id="missing-customers">Customers to decide ({{ len $v.Customers }})</h2>
+      <ul>
+        {{ range $v.Customers }}
+        <li><strong>{{ .Label }}</strong>{{ with .Detail }}<small>{{ . }}</small>{{ end }}
+          {{ with .Problem }}<small class="problem" role="alert">{{ . }}</small>{{ end }}
+          <div class="pair">
+            <div><label for="pick_{{ .Key }}">What to do</label>
+              <select id="pick_{{ .Key }}" name="pick_{{ .Key }}">
+                <option value="new"{{ if eq .Pick "new" }} selected{{ end }}>Add as a new customer</option>
+                {{ $pick := .Pick }}{{ range .Like }}<option value="{{ .Value }}"{{ if eq .Value $pick }} selected{{ end }}>It is {{ .Label }}</option>{{ end }}
+                <option value="later"{{ if eq .Pick "later" }} selected{{ end }}>Decide later</option>
+              </select></div>
+            <div><label for="find_{{ .Key }}">Or find one you have</label>
+              <input id="find_{{ .Key }}" name="find_{{ .Key }}" value="{{ .Typed }}" autocomplete="off" placeholder="Email, phone or business"></div>
+          </div>
+        </li>
+        {{ end }}
+      </ul>
+    </section>
+    {{ end }}
+
+    {{ if $v.Products }}
+    <section class="card" aria-labelledby="missing-products">
+      <h2 id="missing-products">Products not found ({{ len $v.Products }})</h2>
+      <p class="field-hint">You can import now and decide later. The order keeps each product's name, quantity and price. A product added here has no stock, and its price is the one in the file.</p>
+      <div class="pair"><div><label for="all_products">For all of them</label>
+        <select id="all_products" name="all_products">
+          <option value="later"{{ if ne $v.AllProducts "new" }} selected{{ end }}>Decide later</option>
+          <option value="new"{{ if eq $v.AllProducts "new" }} selected{{ end }}>Add to my products</option>
+        </select></div></div>
+      <details{{ if le (len $v.Products) 10 }} open{{ end }}>
+        <summary>Decide one by one</summary>
+        <ul>
+          {{ range $v.Products }}
+          <li><strong>{{ .Label }}</strong>{{ with .Detail }}<small>{{ . }}</small>{{ end }}
+            {{ with .Problem }}<small class="problem" role="alert">{{ . }}</small>{{ end }}
+            <div class="pair">
+              <div><label for="pick_{{ .Key }}">What to do</label>
+                {{ $pick := .Pick }}{{ $own := ne $pick $v.AllProducts }}
+                <select id="pick_{{ .Key }}" name="pick_{{ .Key }}">
+                  <option value="">Same as all of them</option>
+                  {{ range .Like }}<option value="{{ .Value }}"{{ if eq .Value $pick }} selected{{ end }}>It is {{ .Label }}</option>{{ end }}
+                  <option value="new"{{ if and $own (eq $pick "new") }} selected{{ end }}>Add to my products</option>
+                  <option value="later"{{ if and $own (eq $pick "later") }} selected{{ end }}>Decide later</option>
+                </select></div>
+              <div><label for="find_{{ .Key }}">Or find one you have</label>
+                <input id="find_{{ .Key }}" name="find_{{ .Key }}" value="{{ .Typed }}" autocomplete="off" placeholder="Name, SKU or barcode"></div>
+            </div>
+          </li>
+          {{ end }}
+        </ul>
+      </details>
+    </section>
+    {{ end }}
+
+    <section class="card" aria-labelledby="orders-read">
+      <h2 id="orders-read">Orders in the file ({{ len $v.Check }})</h2>
+      <ul>
+        {{ range $v.Check }}
+        <li><div class="total"><strong>{{ .Number }} · {{ with .Customer }}{{ . }}{{ else }}No customer{{ end }}</strong><strong>{{ .Total }}</strong></div>
+          <small>{{ .Label }}{{ with .Date }} · {{ . }}{{ end }} · {{ .Items }}{{ with .Status }} · {{ . }}{{ end }}</small>
+          {{ if eq .CustomerBy "new" }}<small>New customer</small>{{ else }}{{ with .CustomerBy }}<small>Customer found by {{ . }}</small>{{ end }}{{ end }}
+          {{ with .Matched }}<small>{{ . }}</small>{{ end }}
+          {{ range .Reasons }}<small class="problem">{{ . }}</small>{{ end }}
+          {{ if .ExistingID }}<small><a href="/draft-orders/{{ .ExistingID }}">Open it</a></small>{{ end }}
+          {{ range .Notes }}<small>{{ . }}</small>{{ end }}
+          {{ if .Products }}<details><summary>Products</summary>{{ range .Products }}<small>{{ .Name }}: {{ .Detail }}</small>{{ end }}</details>{{ end }}
+        </li>
+        {{ end }}
+      </ul>
+    </section>
+
+    <div class="form-actions">
+      {{ if or $v.Customers $v.Products }}<button class="btn" type="submit" formaction="/draft-orders/import">Check again</button>{{ end }}
+      {{ if $v.Add }}<button class="btn btn-primary" type="submit">Import {{ $v.Add }} {{ if $v.Past }}past {{ else }}draft {{ end }}{{ if eq $v.Add 1 }}order{{ else }}orders{{ end }}</button>{{ end }}
+    </div>
+  </form>
+
+  {{ else }}
+  <nav class="tabs" aria-label="Kind of order">
+    <a class="btn" href="/draft-orders"{{ if not $v.Past }} aria-current="page"{{ end }}>Draft orders</a>
+    <a class="btn" href="/draft-orders?kind=historical"{{ if $v.Past }} aria-current="page"{{ end }}>Past orders</a>
+    <a class="btn" href="/orders/import">New orders</a>
+  </nav>
+
+  <form method="POST" action="/draft-orders/import" enctype="multipart/form-data" class="card">
+    <input type="hidden" name="kind" value="{{ $v.Kind }}">
+    <label for="file">Import from Shopify</label>
+    <p class="field-hint" id="file-help">Choose the CSV file as Shopify exported it. {{ if $v.Past }}Past orders are a record only: they never change stock, sales or your books.{{ else }}A draft changes nothing until you confirm it. Any date is fine.{{ end }} You check everything first.</p>
+    <input id="file" name="file" type="file" required accept=".csv,.xlsx,text/csv,application/vnd.openxmlformats-officedocument.spreadsheetml.sheet" aria-describedby="file-help">
+    <div class="form-actions" style="margin-top:12px"><button class="btn btn-primary" type="submit">Check the file</button></div>
+  </form>
+
+  {{ if $v.Rows }}
+  <section class="card" aria-label="{{ .Title }}">
+    <ul style="margin:0">
+      {{ range $v.Rows }}
+      <li><a class="rowlink" href="/draft-orders/{{ .ID }}"><span class="total"><strong>{{ .Number }} · {{ .Customer }}</strong><strong>{{ .Total }}</strong></span>
+        <small>{{ .Date }} · {{ .Items }}{{ with .Status }} · {{ . }}{{ end }}{{ with .OrderCode }} as {{ . }}{{ end }}</small>
+        {{ with .Todo }}<small>{{ . }}</small>{{ end }}</a></li>
+      {{ end }}
+    </ul>
+    {{ if $v.More }}<p class="field-hint">Only the newest ones are listed.</p>{{ end }}
+  </section>
+  {{ else }}
+  <p class="field-hint">{{ if $v.Past }}No past orders yet.{{ else }}No drafts yet.{{ end }}</p>
+  {{ end }}
+  {{ end }}
+</main>
+</body>
+</html>
+{{ end }}

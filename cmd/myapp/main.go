@@ -1048,6 +1048,20 @@ func buildRoutesWithMailer(renderer *render.Renderer, pool *pgxpool.Pool, mailer
 		mux.Handle("GET "+page+"/import/template", listImport)
 		mux.Handle("POST "+page+"/import/commit", listImport)
 	}
+	// Drafts and past orders from Shopify, kept apart from orders until the
+	// owner confirms one (#1756).
+	var importedService *services.ImportedOrderService
+	if pool != nil {
+		importedService = &services.ImportedOrderService{Repo: repository.NewImportedOrders(repository.New(pool)),
+			Customers: customerService, Products: productService, Location: config.Location(), Now: time.Now}
+	}
+	importedOrders := protect(handlers.NewImportedOrdersHandler(renderer, importedService))
+	mux.Handle(handlers.ImportedOrdersPath, importedOrders)
+	mux.Handle(handlers.ImportedOrdersPath+"/import", importedOrders)
+	mux.Handle("POST "+handlers.ImportedOrdersPath+"/import/commit", importedOrders)
+	mux.Handle(handlers.ImportedOrdersPath+"/{id}", importedOrders)
+	mux.Handle("POST "+handlers.ImportedOrdersPath+"/{id}/confirm", importedOrders)
+	mux.Handle("POST "+handlers.ImportedOrdersPath+"/{id}/discard", importedOrders)
 	products := handlers.NewProductsHandler(renderer, productService)
 	if pool != nil {
 		products.Online = pool
