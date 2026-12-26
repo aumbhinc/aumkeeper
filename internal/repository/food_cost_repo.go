@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"aumkeeper/internal/accounting"
+	"aumkeeper/internal/currency"
 	"aumkeeper/internal/domain"
 
 	"github.com/jackc/pgx/v5"
@@ -255,9 +256,11 @@ func (r *FoodCostRepository) SaveEstimates(ctx context.Context, ws int, by domai
 	}
 	defer tx.Rollback(ctx)
 	// The workspace before its products, as a sale does (#544).
-	if _, err := tx.Exec(ctx, `SELECT 1 FROM workspaces WHERE id = $1 FOR KEY SHARE`, ws); err != nil {
+	var code string
+	if err := tx.QueryRow(ctx, `SELECT currency FROM workspaces WHERE id = $1 FOR KEY SHARE`, ws).Scan(&code); err != nil {
 		return fmt.Errorf("lock workspace: %w", err)
 	}
+	cur := currency.For(code)
 	for _, id := range ids {
 		c := changes[id]
 		var cost int64
@@ -275,7 +278,7 @@ func (r *FoodCostRepository) SaveEstimates(ctx context.Context, ws int, by domai
 		if _, err := tx.Exec(ctx, `UPDATE products SET cost = $3::numeric / 100, updated_at = NOW() WHERE workspace_id = $1 AND id = $2`, ws, id, c.Now); err != nil {
 			return fmt.Errorf("save estimate: %w", err)
 		}
-		if err := logEvents(ctx, tx, ws, id, by, fmt.Sprintf("Estimated food cost: $%.2f → $%.2f", float64(c.Was)/100, float64(c.Now)/100)); err != nil {
+		if err := logEvents(ctx, tx, ws, id, by, "Estimated food cost: "+cur.Cents(c.Was)+" → "+cur.Cents(c.Now)); err != nil {
 			return err
 		}
 	}
