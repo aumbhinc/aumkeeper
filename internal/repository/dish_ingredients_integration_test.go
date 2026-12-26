@@ -135,6 +135,13 @@ func TestDishIngredients(t *testing.T) {
 		if report.Total.CostCents != cost || !report.Total.CostKnown || report.Total.SalesCents != sales {
 			t.Errorf("%s: products report %+v, want sales %d cost %d", when, report.Total, sales, cost)
 		}
+		// Only the soup's cost is the owner's estimate: the meal is costed by
+		// its ingredients (#1158 review), the can is stock.
+		for _, r := range report.Rows {
+			if r.MadeToOrder != (r.ProductID == soup) {
+				t.Errorf("%s: %s flagged as an estimate: %v", when, r.Name, r.MadeToOrder)
+			}
+		}
 	}
 	sell := func(paid float64, items ...domain.OrderItem) domain.Order {
 		t.Helper()
