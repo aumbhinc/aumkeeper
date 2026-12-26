@@ -32,9 +32,8 @@ var ErrFixedPrice = errors.New("the order's amounts don't add up")
 
 // Price works out a fixed sale's lines and totals. The totals are always its
 // own. The rate shown is the business's rate when that gives the tax, or else
-// the one that comes nearest. The few cents between a rate and a tax that
-// was rounded line by line go to the last lines taxed, so that every report
-// and refund adds up to the tax really charged.
+// the one that comes nearest; the lines then share the tax really charged,
+// so every report and refund adds up to it.
 func (f FixedSale) Price(quantities []int, businessRate float64) ([]PricedLine, SaleTotals, SaleTax, error) {
 	fail := func() ([]PricedLine, SaleTotals, SaleTax, error) { return nil, SaleTotals{}, SaleTax{}, ErrFixedPrice }
 	if len(quantities) != len(f.Lines) || len(f.Lines) == 0 || f.Discount < 0 || f.Tax < 0 {
@@ -82,8 +81,8 @@ func (f FixedSale) Price(quantities []int, businessRate float64) ([]PricedLine, 
 	if base <= 0 {
 		return fail()
 	}
-	near := math.Round(float64(f.Tax)/base*100*1000) / 1000
-	if near <= 0 || near > 100 {
+	near := max(math.Round(float64(f.Tax)/base*100*1000)/1000, 0.001)
+	if near > 100 {
 		return fail()
 	}
 	var priced []PricedLine
@@ -102,24 +101,33 @@ func (f FixedSale) Price(quantities []int, businessRate float64) ([]PricedLine, 
 		}
 	}
 
-	diff := f.Tax - totals.Tax
-	if max(diff, -diff) > int64(len(lines))+1 {
-		return fail()
+	// No one rate gives this tax, because it was rounded line by line or some
+	// lines weren't taxed. It is shared among the taxed lines by their price.
+	var whole, before int64
+	for _, p := range priced {
+		if p.Sold.Kind == TaxTaxable {
+			whole += p.Sold.Net
+			if tax.Inclusive {
+				whole += p.Sold.TaxCents
+			}
+		}
 	}
-	for i := len(priced) - 1; i >= 0 && diff != 0; i-- {
+	for i := range priced {
 		s := &priced[i].Sold
 		if s.Kind != TaxTaxable {
 			continue
 		}
-		d := max(diff, -s.TaxCents) // never below no tax
+		part := s.Net
 		if tax.Inclusive {
-			d = min(d, s.Net) // never more than the line
-			s.Net -= d
+			part += s.TaxCents
 		}
-		s.TaxCents += d
-		diff -= d
+		s.TaxCents = AllocateCents(f.Tax, before+part, whole) - AllocateCents(f.Tax, before, whole)
+		if tax.Inclusive {
+			s.Net = part - s.TaxCents
+		}
+		before += part
 	}
-	if diff != 0 {
+	if whole <= 0 {
 		return fail()
 	}
 	totals.Tax = f.Tax

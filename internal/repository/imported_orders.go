@@ -68,34 +68,13 @@ func (r *ImportedOrders) Add(ctx context.Context, workspaceID int, customers []d
 
 	ids := make([]int, len(customers))
 	for i, c := range customers {
-		// The same file sent twice at once: the customer the first one added
-		// is this one. So is anyone with the same email.
-		err := tx.QueryRow(ctx, `
-			SELECT id FROM customers
-			WHERE workspace_id = $1 AND NOT is_walk_in
-			  AND (($5::text <> '' AND lower(email) = lower($5::text))
-			    OR (lower(COALESCE(NULLIF(TRIM(first_name || ' ' || last_name), ''), company)) =
-			        lower(COALESCE(NULLIF(TRIM($2::text || ' ' || $3::text), ''), $4::text))
-			      AND lower(company) = lower($4::text)
-			      AND (phone_number = '' OR $6::text = '' OR phone_number = $6::text)
-			      AND (email = '' OR $5::text = '' OR lower(email) = lower($5::text))))
-			ORDER BY ($5::text <> '' AND lower(email) = lower($5::text)) DESC, id LIMIT 1`,
-			workspaceID, c.FirstName, c.LastName, c.Company, c.Email, c.PhoneNumber).Scan(&ids[i])
-		if err == nil {
-			continue
+		added := false
+		if ids[i], added, err = findOrAddCustomer(ctx, tx, workspaceID, c); err != nil {
+			return 0, 0, err
 		}
-		if !errors.Is(err, pgx.ErrNoRows) {
-			return 0, 0, fmt.Errorf("find imported customer: %w", err)
+		if added {
+			addedCustomers++
 		}
-		if err := tx.QueryRow(ctx, `
-			INSERT INTO customers (workspace_id, first_name, last_name, company, email, phone_number,
-			                       street_address, city, state, zip_code, notes, status, price_level)
-			VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13) RETURNING id`,
-			workspaceID, c.FirstName, c.LastName, c.Company, c.Email, c.PhoneNumber,
-			c.Street, c.City, c.State, c.ZipCode, c.Notes, domain.CustomerActive, domain.PriceLevelRetail).Scan(&ids[i]); err != nil {
-			return 0, 0, fmt.Errorf("add imported customer: %w", err)
-		}
-		addedCustomers++
 	}
 
 	for _, o := range orders {
@@ -141,6 +120,39 @@ func (r *ImportedOrders) Add(ctx context.Context, workspaceID int, customers []d
 	return addedOrders, addedCustomers, nil
 }
 
+// findOrAddCustomer is the customer c, added when there is none with the same
+// email, or the same name and business and no contact detail that differs.
+// The caller holds the list import lock, so two imports or edits at the same
+// moment add one customer.
+func findOrAddCustomer(ctx context.Context, tx pgx.Tx, workspaceID int, c domain.Customer) (id int, added bool, err error) {
+	err = tx.QueryRow(ctx, `
+		SELECT id FROM customers
+		WHERE workspace_id = $1 AND NOT is_walk_in
+		  AND (($5::text <> '' AND lower(email) = lower($5::text))
+		    OR (lower(COALESCE(NULLIF(TRIM(first_name || ' ' || last_name), ''), company)) =
+		        lower(COALESCE(NULLIF(TRIM($2::text || ' ' || $3::text), ''), $4::text))
+		      AND lower(company) = lower($4::text)
+		      AND (phone_number = '' OR $6::text = '' OR phone_number = $6::text)
+		      AND (email = '' OR $5::text = '' OR lower(email) = lower($5::text))))
+		ORDER BY ($5::text <> '' AND lower(email) = lower($5::text)) DESC, id LIMIT 1`,
+		workspaceID, c.FirstName, c.LastName, c.Company, c.Email, c.PhoneNumber).Scan(&id)
+	if err == nil {
+		return id, false, nil
+	}
+	if !errors.Is(err, pgx.ErrNoRows) {
+		return 0, false, fmt.Errorf("find imported customer: %w", err)
+	}
+	if err := tx.QueryRow(ctx, `
+		INSERT INTO customers (workspace_id, first_name, last_name, company, email, phone_number,
+		                       street_address, city, state, zip_code, notes, status, price_level)
+		VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13) RETURNING id`,
+		workspaceID, c.FirstName, c.LastName, c.Company, c.Email, c.PhoneNumber,
+		c.Street, c.City, c.State, c.ZipCode, c.Notes, domain.CustomerActive, domain.PriceLevelRetail).Scan(&id); err != nil {
+		return 0, false, fmt.Errorf("add imported customer: %w", err)
+	}
+	return id, true, nil
+}
+
 // insertImportedLines adds an order's lines. A product of another business
 // is saved as not chosen.
 func insertImportedLines(ctx context.Context, tx pgx.Tx, workspaceID, id int, lines []domain.ImportedLine) error {
@@ -178,12 +190,12 @@ func importedDest(o *domain.ImportedOrder) []any {
 // List returns the imported orders of one kind that were not discarded,
 // newest first, drafts still to confirm before confirmed ones. more is
 // whether there are others below the limit.
-func (r *ImportedOrders) List(ctx context.Context, workspaceID int, kind string, limit int) (out []domain.ImportedOrder, more bool, err error) {
+func (r *ImportedOrders) List(ctx context.Context, workspaceID int, kind string, limit, offset int) (out []domain.ImportedOrder, more bool, err error) {
 	rows, err := r.repos.DB.Query(ctx, `SELECT `+importedColumns+`, l.n, l.units, l.unmatched`+importedFrom+`
 		CROSS JOIN LATERAL (SELECT count(*)::int AS n, COALESCE(sum(quantity), 0)::int AS units, count(*) FILTER (WHERE product_id IS NULL)::int AS unmatched
 			FROM imported_order_lines WHERE imported_order_id = i.id) l
 		WHERE i.workspace_id = $1 AND i.kind = $2 AND i.state <> 'discarded'
-		ORDER BY (i.state = 'confirmed'), i.order_date DESC, i.id DESC LIMIT $3`, workspaceID, kind, limit+1)
+		ORDER BY (i.state = 'confirmed'), i.order_date DESC, i.id DESC LIMIT $3 OFFSET $4`, workspaceID, kind, limit+1, offset)
 	if err != nil {
 		return nil, false, fmt.Errorf("list imported orders: %w", err)
 	}
@@ -245,12 +257,19 @@ func getImported(ctx context.Context, q db, workspaceID, id int, lock string) (d
 
 // open locks a draft or past order that can still change. The workspace is
 // locked first, in the order sales and merges take their locks.
-func (r *ImportedOrders) open(ctx context.Context, workspaceID, id, version int) (pgx.Tx, domain.ImportedOrder, error) {
+// adding also takes the list import lock, before the others as imports do, for
+// a change that may add a customer.
+func (r *ImportedOrders) open(ctx context.Context, workspaceID, id, version int, adding bool) (pgx.Tx, domain.ImportedOrder, error) {
 	tx, err := r.repos.beginAudited(ctx)
 	if err != nil {
 		return nil, domain.ImportedOrder{}, fmt.Errorf("begin: %w", err)
 	}
 	o, err := func() (o domain.ImportedOrder, err error) {
+		if adding {
+			if err := lockListImport(ctx, tx, workspaceID); err != nil {
+				return o, err
+			}
+		}
 		if _, err := tx.Exec(ctx, `SELECT 1 FROM workspaces WHERE id = $1 FOR UPDATE`, workspaceID); err != nil {
 			return o, fmt.Errorf("lock workspace: %w", err)
 		}
@@ -273,13 +292,28 @@ func (r *ImportedOrders) open(ctx context.Context, workspaceID, id, version int)
 }
 
 // Save replaces what the owner can change: the customer, date, notes,
-// amounts and lines. The original stays as imported.
-func (r *ImportedOrders) Save(ctx context.Context, o domain.ImportedOrder) error {
-	tx, _, err := r.open(ctx, o.WorkspaceID, o.ID, o.Version)
+// amounts and lines. The original stays as imported. add is a customer to
+// find or add for it, in the same transaction; the other orders still without
+// a customer that name the same one get them too.
+func (r *ImportedOrders) Save(ctx context.Context, o domain.ImportedOrder, add *domain.Customer) error {
+	tx, _, err := r.open(ctx, o.WorkspaceID, o.ID, o.Version, add != nil)
 	if err != nil {
 		return err
 	}
 	defer tx.Rollback(ctx)
+	if add != nil {
+		if o.CustomerID, _, err = findOrAddCustomer(ctx, tx, o.WorkspaceID, *add); err != nil {
+			return err
+		}
+		if _, err := tx.Exec(ctx, `
+			UPDATE imported_orders i SET customer_id = $3, updated_at = NOW() FROM imported_orders this
+			WHERE this.workspace_id = $1 AND this.id = $2 AND i.workspace_id = $1 AND i.id <> $2 AND i.customer_id IS NULL AND i.state = 'imported'
+			  AND lower(i.customer_name) = lower(this.customer_name) AND lower(i.customer_company) = lower(this.customer_company)
+			  AND i.customer_email = this.customer_email AND i.customer_phone = this.customer_phone`,
+			o.WorkspaceID, o.ID, o.CustomerID); err != nil {
+			return fmt.Errorf("customer of imported orders: %w", err)
+		}
+	}
 	if _, err := tx.Exec(ctx, `
 		UPDATE imported_orders SET order_date = $3::date, notes = $4, discount_cents = $5, shipping_cents = $6, tax_cents = $7, total_cents = $8,
 		       customer_id = (SELECT c.id FROM customers c WHERE c.workspace_id = $1 AND c.id = $9 AND NOT c.is_walk_in),
@@ -303,7 +337,7 @@ func (r *ImportedOrders) Save(ctx context.Context, o domain.ImportedOrder) error
 // Discard takes an imported order off the lists. Its number can then be
 // imported again.
 func (r *ImportedOrders) Discard(ctx context.Context, workspaceID, id, version int, by domain.User) error {
-	tx, _, err := r.open(ctx, workspaceID, id, version)
+	tx, _, err := r.open(ctx, workspaceID, id, version, false)
 	if err != nil {
 		return err
 	}
@@ -323,7 +357,7 @@ func (r *ImportedOrders) Discard(ctx context.Context, workspaceID, id, version i
 // taken out, exactly as New order does it. A draft becomes one order at most:
 // confirming it again returns ErrImportedClosed.
 func (r *ImportedOrders) Confirm(ctx context.Context, workspaceID, id, version int, day time.Time, note string, by domain.User) (domain.Order, error) {
-	tx, d, err := r.open(ctx, workspaceID, id, version)
+	tx, d, err := r.open(ctx, workspaceID, id, version, false)
 	if err != nil {
 		return domain.Order{}, err
 	}

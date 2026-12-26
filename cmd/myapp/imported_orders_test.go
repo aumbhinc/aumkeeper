@@ -304,6 +304,40 @@ func TestImportShopifyDrafts(t *testing.T) {
 		t.Error("a past order moved stock")
 	}
 
+	// Found in review: adding the same customer from two drafts, twice each, adds
+	// one; two people with one name stay two; an order that can't be read stays
+	// in sight on every page of the import.
+	const names = "Name,Created at,Status,Total,Billing Name,Billing Company,Email,Lineitem quantity,Lineitem name,Lineitem price\n" +
+		"#E1,2026-11-03,open,5.00,Zed,Zed Shop,,1,Our name 1,5.00\n#E2,2026-11-04,open,5.00,Zed,Zed Shop,,1,Our name 1,5.00\n" +
+		"#E3,2026-11-03,open,5.00,Jo Smith,,jo1@example.com,1,Our name 1,5.00\n#E4,2026-11-04,open,5.00,Jo Smith,,jo2@example.com,1,Our name 1,5.00\n" +
+		"#E5,2026-11-04,open,5.00,Jo Smith,,jo2@example.com,1.5,Our name 1,5.00\n"
+	s = page(upload(owner, "draft", names), http.StatusOK, "4 to import", "1 left out", "Customers to decide (3)", "Goes to Our name 1 (SMP-001), found by name")
+	form = url.Values{"kind": {"draft"}, "list": {listOf(s)}, "left_out": {formValues(s, `action="/draft-orders/import/commit"`).Get("left_out")}}
+	for _, m := range regexp.MustCompile(`name="(pick_c[0-9a-f]+)"`).FindAllStringSubmatch(s, 1) {
+		form.Set(m[1], "later")
+	}
+	again := httptest.NewRequest(http.MethodPost, handlers.ImportedOrdersPath+"/import", strings.NewReader(form.Encode()))
+	again.Header.Set("Content-Type", "application/x-www-form-urlencoded")
+	page(do(owner, again), http.StatusOK, "4 to import", "1 left out", "#E5")
+	if rec := post(owner, handlers.ImportedOrdersPath+"/import/commit", form); !strings.Contains(rec.Header().Get("Location"), "fix=1") || !strings.Contains(rec.Header().Get("Location"), "customers=2") {
+		t.Errorf("import: %d %s", rec.Code, rec.Header().Get("Location"))
+	}
+	for _, n := range []string{"#E1", "#E2"} {
+		at := fmt.Sprintf("%s/%d", handlers.ImportedOrdersPath, count(`SELECT id FROM imported_orders WHERE workspace_id = $1 AND number = $2`, ws, n))
+		add := formValues(page(get(owner, at), http.StatusOK), `action="`+at+`"`)
+		add.Set("add_customer", "1")
+		for range 3 {
+			wg.Go(func() { post(owner, at, add) })
+		}
+		wg.Wait()
+	}
+	if n := count(`SELECT count(*) FROM customers WHERE workspace_id = $1 AND company = 'Zed Shop'`, ws); n != 1 {
+		t.Errorf("Zed Shop was added %d times", n)
+	}
+	if n := count(`SELECT count(DISTINCT customer_id) FROM imported_orders WHERE workspace_id = $1 AND number IN ('#E3', '#E4')`, ws); n != 2 {
+		t.Errorf("two people with one name became %d", n)
+	}
+
 	// Another business sees and changes none of it; members can't either.
 	for _, target := range []string{one, past, left} {
 		if rec := get(other, target); rec.Code != http.StatusNotFound {

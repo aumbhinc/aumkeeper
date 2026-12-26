@@ -59,7 +59,7 @@
       <div class="form-group"><label for="customer">{{ if $o.Customer }}Change the customer{{ else }}Choose the customer{{ end }}</label>
         {{ with index $p "customer" }}<p class="problem" role="alert">{{ . }}</p>{{ end }}
         <input id="customer" name="customer" value="{{ $o.Edited.Customer }}" autocomplete="off" placeholder="{{ with $o.Customer }}{{ . }}{{ else }}Email, phone, business or name{{ end }}"></div>
-      {{ if and (not $o.Customer) $o.FileName }}<label class="pick"><input type="checkbox" name="add_customer" value="1"{{ if $o.Edited.AddCustomer }} checked{{ end }}> Add {{ $o.FileName }} to my customers</label>{{ end }}
+      {{ if and (not $o.Customer) $o.FileName }}<label class="pick"><input type="checkbox" name="add_customer" value="1"{{ if $o.Edited.AddCustomer }} checked{{ end }}> Add {{ $o.FileName }} to my customers, for every draft that names them</label>{{ end }}
       <div class="form-group" style="margin-top:12px"><label for="date">Original date</label>
         {{ with index $p "date" }}<p class="problem" role="alert">{{ . }}</p>{{ end }}
         <input id="date" name="date" type="date" value="{{ $o.Date }}" required></div>

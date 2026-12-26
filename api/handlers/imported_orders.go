@@ -1,6 +1,7 @@
 package handlers
 
 import (
+	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
@@ -83,13 +84,18 @@ func (h *ImportedOrdersHandler) render(w http.ResponseWriter, r *http.Request, s
 }
 
 func (h *ImportedOrdersHandler) list(w http.ResponseWriter, r *http.Request, status int, v render.ImportedOrdersView) {
-	orders, more, err := h.Service.List(r.Context(), workspaceID(r), v.Kind)
+	page, _ := strconv.Atoi(r.URL.Query().Get("page"))
+	page = max(page, 1)
+	orders, more, err := h.Service.List(r.Context(), workspaceID(r), v.Kind, page)
 	if err != nil {
 		log.Println("❌ list imported orders:", err)
 		http.Error(w, "The imported orders could not be loaded. Please try again.", http.StatusInternalServerError)
 		return
 	}
-	v.More = more
+	if more {
+		v.Older = page + 1
+	}
+	v.Newer = page - 1
 	cur := businessCurrency(r)
 	for _, o := range orders {
 		row := render.ImportedOrderRow{ID: o.ID, Number: o.Number, Customer: importedCustomer(o), Date: o.Date.Format("Jan 2, 2006"),
@@ -150,7 +156,7 @@ func importedNotice(q url.Values) string {
 		out += " " + count(v, "product", "products") + " could not be added, because the code is in use. Choose them in the order."
 	}
 	if v := n("fix"); v > 0 {
-		out += " " + count(v, "order", "orders") + " in the file could not be read and was left out."
+		out += " " + count(v, "order", "orders") + " in the file was left out."
 	}
 	return out + " Stock, sales and your books have not changed."
 }
@@ -248,6 +254,7 @@ func (h *ImportedOrdersHandler) check(w http.ResponseWriter, r *http.Request, co
 		h.list(w, r, http.StatusUnprocessableEntity, v)
 		return
 	}
+	left := unreadOrders(r.PostFormValue("left_out"))
 	choose := services.ImportChoices{Pick: map[string]string{}, Typed: map[string]string{}, AllProducts: r.PostFormValue("all_products")}
 	for name, vals := range r.PostForm {
 		if k, ok := strings.CutPrefix(name, "pick_"); ok && len(vals) > 0 {
@@ -265,7 +272,7 @@ func (h *ImportedOrdersHandler) check(w http.ResponseWriter, r *http.Request, co
 		if err == nil && !plan.Problem && plan.Add > 0 {
 			log.Printf("✅ imported %d %s orders, %d already there, %d customers and %d products added", res.Orders, v.Kind, res.Already, res.Customers, res.Products)
 			q := url.Values{"kind": {v.Kind}, "done": {"imported"}}
-			for k, n := range map[string]int{"orders": res.Orders, "already": res.Already, "customers": res.Customers, "products": res.Products, "left": res.ProductsLeft, "fix": plan.Fix} {
+			for k, n := range map[string]int{"orders": res.Orders, "already": res.Already, "customers": res.Customers, "products": res.Products, "left": res.ProductsLeft, "fix": plan.Fix + len(left)} {
 				if n > 0 || k == "orders" {
 					q.Set(k, strconv.Itoa(n))
 				}
@@ -283,7 +290,7 @@ func (h *ImportedOrdersHandler) check(w http.ResponseWriter, r *http.Request, co
 	}
 	if err != nil {
 		log.Printf("❌ import orders: workspace %d: %v", workspaceID(r), err)
-		v.Problem = "Something went wrong and no order was imported. Please choose the file again."
+		v.Problem = "Something went wrong and no order was imported. Products chosen to be added may be in your products already; they won't be added twice. Please choose the file again."
 		h.list(w, r, http.StatusInternalServerError, v)
 		return
 	}
@@ -292,14 +299,28 @@ func (h *ImportedOrdersHandler) check(w http.ResponseWriter, r *http.Request, co
 		v.Problem = "Look at the answers marked below, then check again."
 		status = http.StatusUnprocessableEntity
 	}
-	fillCheck(&v, plan, cur)
+	fillCheck(&v, plan, cur, left)
 	h.render(w, r, status, "imported_orders", "Check the orders", v)
 }
 
-func fillCheck(v *render.ImportedOrdersView, plan services.ImportedPlan, cur currency.Currency) {
+// unreadOrders reads the orders of the file that could not be read. The page sends
+// them along, so they stay in sight until the import is done.
+func unreadOrders(s string) []render.ImportedCheckRow {
+	var out []render.ImportedCheckRow
+	if s != "" && (len(s) > 1<<20 || json.Unmarshal([]byte(s), &out) != nil || len(out) > shopifyorders.MaxOrders) {
+		return nil
+	}
+	for i, o := range out {
+		out[i] = render.ImportedCheckRow{Line: o.Line, Number: o.Number, Label: "Left out", Customer: o.Customer, Date: o.Date, Items: o.Items, Total: o.Total, Reasons: o.Reasons}
+	}
+	return out
+}
+
+func fillCheck(v *render.ImportedOrdersView, plan services.ImportedPlan, cur currency.Currency, left []render.ImportedCheckRow) {
 	v.Checking, v.Add, v.Skip, v.Fix, v.Lines = true, plan.Add, plan.Skip, plan.Fix, plan.Lines
 	v.List, v.NewCustomers, v.NewProducts, v.AllProducts = plan.Text, plan.NewCustomers, plan.NewProducts, plan.AllProducts
 	v.Ignored, v.Removed = plan.Ignored, plan.Removed
+	carried := len(left)
 	label := map[string]string{services.ListAdd: "Will import", services.ListSkip: "Skipped", services.ListFix: "Left out"}
 	for _, p := range plan.Rows {
 		o := p.Order
@@ -314,15 +335,23 @@ func fillCheck(v *render.ImportedOrdersView, plan services.ImportedPlan, cur cur
 		}
 		if p.Outcome == services.ListAdd {
 			row.Matched = fmt.Sprintf("%d of %d product lines matched", p.Matched, len(o.Lines))
-			for _, l := range o.Lines {
+			for i, l := range o.Lines {
 				d := fmt.Sprintf("%d × %s = %s", l.Quantity, cur.Cents(l.Unit), cur.Cents(l.Total()))
 				if l.Discount > 0 {
 					d += " after " + cur.Cents(l.Discount) + " off"
 				}
-				row.Products = append(row.Products, render.ImportedCheckLine{Name: l.Name, Detail: d})
+				row.Products = append(row.Products, render.ImportedCheckLine{Name: l.Name, Detail: d, Match: p.Products[i]})
 			}
 		}
 		v.Check = append(v.Check, row)
+		if len(o.Problems) > 0 {
+			left = append(left, row) // not in the text sent back
+		}
+	}
+	v.Fix, v.Check = plan.Fix+carried, append(v.Check, left[:carried]...)
+	if len(left) > 0 {
+		b, _ := json.Marshal(left)
+		v.LeftOut = string(b)
 	}
 	missing := func(list []services.Missing) (out []render.ImportedMissing) {
 		for _, m := range list {
@@ -419,6 +448,9 @@ func (h *ImportedOrdersHandler) one(w http.ResponseWriter, r *http.Request, id, 
 	case problem != nil:
 	case q == "saved":
 		v.Notice = "Saved. Stock, sales and your books have not changed."
+		if r.URL.Query().Get("removed") == "1" {
+			v.Notice += " We took a number that looked like a Social Security or card number out of the notes."
+		}
 	case q == "confirmed" && o.State == domain.ImportedConfirmed:
 		v.Notice = "Confirmed as " + d.OrderCode + ". Its items were taken out of stock."
 	}
@@ -449,7 +481,7 @@ func (h *ImportedOrdersHandler) edit(w http.ResponseWriter, r *http.Request, id 
 	index := f["index"]
 	for _, name := range []string{"product", "quantity", "price", "line_discount"} {
 		if len(f[name]) != len(index) {
-			h.one(w, r, id, http.StatusBadRequest, nil, errors.New("Part of the form was missing, so nothing was saved. Try again."))
+			h.one(w, r, id, http.StatusBadRequest, nil, &services.FieldError{Field: "form", Msg: "Part of the form was missing, so nothing was saved. Try again."})
 			return
 		}
 	}
@@ -460,7 +492,12 @@ func (h *ImportedOrdersHandler) edit(w http.ResponseWriter, r *http.Request, id 
 		}
 		in.Lines = append(in.Lines, services.ImportedEditLine{Index: n, Product: f["product"][i], Quantity: f["quantity"][i], Price: f["price"][i], Discount: f["line_discount"][i]})
 	}
-	h.after(w, r, id, h.Service.Edit(r.Context(), workspaceID(r), id, in), &in, fmt.Sprintf("%s/%d?done=saved", ImportedOrdersPath, id))
+	removed, err := h.Service.Edit(r.Context(), workspaceID(r), id, in)
+	next := fmt.Sprintf("%s/%d?done=saved", ImportedOrdersPath, id)
+	if removed {
+		next += "&removed=1"
+	}
+	h.after(w, r, id, err, &in, next)
 }
 
 func (h *ImportedOrdersHandler) confirm(w http.ResponseWriter, r *http.Request, id int) {
@@ -486,13 +523,13 @@ func (h *ImportedOrdersHandler) after(w http.ResponseWriter, r *http.Request, id
 	case errors.As(err, &field):
 		h.one(w, r, id, http.StatusUnprocessableEntity, typed, field)
 	case errors.Is(err, repository.ErrImportedClosed):
-		h.one(w, r, id, http.StatusConflict, nil, errors.New("This order was already confirmed or discarded. Nothing was changed."))
+		h.one(w, r, id, http.StatusConflict, nil, &services.FieldError{Field: "form", Msg: "This order was already confirmed or discarded. Nothing was changed."})
 	case errors.Is(err, repository.ErrEditConflict):
-		h.one(w, r, id, http.StatusConflict, nil, errors.New("This order was changed since you opened it. Nothing was saved. Check it and try again."))
+		h.one(w, r, id, http.StatusConflict, nil, &services.FieldError{Field: "form", Msg: "This order was changed since you opened it. Nothing was saved. Check it and try again."})
 	case errors.Is(err, repository.ErrImportedIncomplete):
-		h.one(w, r, id, http.StatusUnprocessableEntity, nil, errors.New("This draft isn't ready to confirm. See what is left below."))
+		h.one(w, r, id, http.StatusUnprocessableEntity, nil, &services.FieldError{Field: "form", Msg: "This draft isn't ready to confirm. See what is left below."})
 	default:
 		log.Printf("❌ imported order %d: %v", id, err)
-		h.one(w, r, id, http.StatusInternalServerError, typed, errors.New("Something went wrong and nothing was saved. Please try again."))
+		h.one(w, r, id, http.StatusInternalServerError, typed, &services.FieldError{Field: "form", Msg: "Something went wrong and nothing was saved. Please try again."})
 	}
 }

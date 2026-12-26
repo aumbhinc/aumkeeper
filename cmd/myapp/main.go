@@ -1056,7 +1056,7 @@ func buildRoutesWithMailer(renderer *render.Renderer, pool *pgxpool.Pool, mailer
 			Customers: customerService, Products: productService, Location: config.Location(), Now: time.Now}
 	}
 	importedOrders := protect(handlers.NewImportedOrdersHandler(renderer, importedService))
-	mux.Handle(handlers.ImportedOrdersPath, importedOrders)
+	mux.Handle("GET "+handlers.ImportedOrdersPath, importedOrders)
 	mux.Handle(handlers.ImportedOrdersPath+"/import", importedOrders)
 	mux.Handle("POST "+handlers.ImportedOrdersPath+"/import/commit", importedOrders)
 	mux.Handle(handlers.ImportedOrdersPath+"/{id}", importedOrders)

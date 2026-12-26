@@ -8,7 +8,8 @@ type ImportedOrdersView struct {
 	Problem string
 	Notice  string
 	Rows    []ImportedOrderRow
-	More    bool
+	// Older and Newer are the pages of the list beside this one, 0 for none.
+	Older, Newer int
 
 	// The check of a file.
 	Checking       bool
@@ -23,6 +24,7 @@ type ImportedOrdersView struct {
 	AllProducts    string // "later" or "new"
 	Ignored        []string
 	Removed        bool
+	LeftOut        string // orders that could not be read, to send back
 
 	// Order is one imported order (/draft-orders/{id}).
 	Order ImportedOrderDetail
@@ -61,7 +63,7 @@ type ImportedCheckRow struct {
 }
 
 // ImportedCheckLine is one product line on the check page.
-type ImportedCheckLine struct{ Name, Detail string }
+type ImportedCheckLine struct{ Name, Detail, Match string }
 
 // ImportedMissing is a customer or product to decide about.
 type ImportedMissing struct {

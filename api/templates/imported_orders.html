@@ -57,6 +57,7 @@
   {{ if $v.Removed }}<p class="field-hint" role="status">We removed a number that looked like a Social Security or card number from the notes. It is not saved.</p>{{ end }}
   <form method="POST" action="/draft-orders/import/commit">
     <input type="hidden" name="kind" value="{{ $v.Kind }}">
+    {{ with $v.LeftOut }}<input type="hidden" name="left_out" value="{{ . }}">{{ end }}
     <textarea name="list" hidden>{{ "\n" }}{{ $v.List }}</textarea>
 
     <section class="card" aria-label="Summary">
@@ -133,7 +134,7 @@
           {{ range .Reasons }}<small class="problem">{{ . }}</small>{{ end }}
           {{ if .ExistingID }}<small><a href="/draft-orders/{{ .ExistingID }}">Open it</a></small>{{ end }}
           {{ range .Notes }}<small>{{ . }}</small>{{ end }}
-          {{ if .Products }}<details><summary>Products</summary>{{ range .Products }}<small>{{ .Name }}: {{ .Detail }}</small>{{ end }}</details>{{ end }}
+          {{ if .Products }}<details><summary>Products</summary>{{ range .Products }}<small>{{ .Name }}: {{ .Detail }}{{ with .Match }}. Goes to {{ . }}{{ else }}. No product yet{{ end }}</small>{{ end }}</details>{{ end }}
         </li>
         {{ end }}
       </ul>
@@ -169,7 +170,7 @@
         {{ with .Todo }}<small>{{ . }}</small>{{ end }}</a></li>
       {{ end }}
     </ul>
-    {{ if $v.More }}<p class="field-hint">Only the newest ones are listed.</p>{{ end }}
+    {{ if or $v.Older $v.Newer }}<div class="form-actions" style="margin-top:12px">{{ if $v.Newer }}<a class="btn" href="/draft-orders?{{ if $v.Past }}kind=historical&amp;{{ end }}page={{ $v.Newer }}">Newer</a>{{ end }}{{ if $v.Older }}<a class="btn" href="/draft-orders?{{ if $v.Past }}kind=historical&amp;{{ end }}page={{ $v.Older }}">Older</a>{{ end }}</div>{{ end }}
   </section>
   {{ else }}
   <p class="field-hint">{{ if $v.Past }}No past orders yet.{{ else }}No drafts yet.{{ end }}</p>

@@ -6,6 +6,7 @@ import (
 	"encoding/hex"
 	"errors"
 	"fmt"
+	"regexp"
 	"slices"
 	"strings"
 	"time"
@@ -80,7 +81,9 @@ type ImportedRow struct {
 	// NewCustomer is set when the customer will be added.
 	NewCustomer bool
 	Matched     int // lines whose product is known or will be added
-	ExistingID  int // the imported order that is there already
+	// Products says, for each line, which product it goes to and why.
+	Products   []string
+	ExistingID int // the imported order that is there already
 
 	save repository.NewImportedOrder
 }
@@ -354,12 +357,17 @@ func (s *ImportedOrderService) planCustomers(ctx context.Context, workspaceID in
 			continue
 		}
 		n, ok := at[k]
+		unsure := false
 		if !ok {
 			// The same new customer on two orders, one with an email and one
 			// without, is asked about and added once.
 			if same := shopifyorders.NewCustomers(asked).Find(o); same.ID != 0 {
 				n, ok = same.ID-1, true
 				at[k] = n
+			} else {
+				// It could be one of several new ones and has nothing of its
+				// own to tell, so nobody is added for it unasked.
+				unsure = len(same.Like) > 0 && o.Email == "" && o.Phone == ""
 			}
 		}
 		if !ok {
@@ -373,7 +381,7 @@ func (s *ImportedOrderService) planCustomers(ctx context.Context, workspaceID in
 			// Someone who could be on file is asked about; nobody is added
 			// twice without the owner saying so.
 			miss.Pick = ChooseNew
-			if len(m.Like) > 0 {
+			if len(m.Like) > 0 || unsure {
 				miss.Pick = ChooseLater
 			}
 			answer(&miss, choose, index.Named, func(id int) bool { return names[id] != "" }, "customer")
@@ -470,6 +478,14 @@ func (s *ImportedOrderService) planProducts(ctx context.Context, workspaceID int
 	}
 	have, names := matchProducts(list)
 	index := shopifyorders.NewProducts(have)
+	packs := map[string]string{}
+	for _, p := range list {
+		for _, k := range p.Packs {
+			for _, code := range append([]string{k.SKU}, k.Barcodes...) {
+				packs[strings.ToLower(code)] = p.Name + ", " + k.Name
+			}
+		}
+	}
 
 	at := map[string]int{}
 	newAt := map[int]int{}
@@ -488,6 +504,7 @@ func (s *ImportedOrderService) planProducts(ctx context.Context, workspaceID int
 				if m.ID != 0 {
 					line.ProductID = m.ID
 					row.Matched++
+					row.Products = append(row.Products, names[m.ID]+", found by "+m.By)
 					row.save.Lines = append(row.save.Lines, line)
 					continue
 				}
@@ -496,6 +513,9 @@ func (s *ImportedOrderService) planProducts(ctx context.Context, workspaceID int
 				miss := Missing{Key: "p" + shortKey(k), Label: l.Name, Pick: plan.AllProducts}
 				if l.SKU != "" {
 					miss.Detail = "SKU " + l.SKU
+				}
+				if pack := packs[strings.ToLower(l.SKU)]; l.SKU != "" && pack != "" {
+					miss.Detail += " · here this is the code of " + pack + ", and a draft can't count in packs yet"
 				}
 				for _, id := range m.Like {
 					miss.Like = append(miss.Like, Suggestion{id, names[id]})
@@ -527,11 +547,15 @@ func (s *ImportedOrderService) planProducts(ctx context.Context, workspaceID int
 				// points at its place in the plan.
 				line.ProductID = -(p + 1)
 				row.Matched++
+				row.Products = append(row.Products, "a new product")
 				// The catalog price is the highest one it was offered at.
 				plan.products[p].product.Price = max(plan.products[p].product.Price, domain.Dollars(l.Unit))
 			} else if id := pickedID(miss.Pick); id != 0 {
 				line.ProductID = id
 				row.Matched++
+				row.Products = append(row.Products, names[id]+", your choice")
+			} else {
+				row.Products = append(row.Products, "")
 			}
 			row.save.Lines = append(row.save.Lines, line)
 		}
@@ -540,12 +564,19 @@ func (s *ImportedOrderService) planProducts(ctx context.Context, workspaceID int
 	return nil
 }
 
+// generatedSKU is a SKU AumKeeper made up (shortSKU), which says nothing about
+// the product's code elsewhere.
+var generatedSKU = regexp.MustCompile(`^SKU-[0-9A-Z]{8}$`)
+
 func matchProducts(list []domain.Product) ([]shopifyorders.Product, map[int]string) {
 	out, names := make([]shopifyorders.Product, 0, len(list)), map[int]string{}
 	for _, p := range list {
 		x := shopifyorders.Product{ID: p.ID, Names: []string{p.Name}, Codes: append([]string{p.SKU}, p.Barcodes...), Inactive: p.Status != domain.ProductStatusActive}
 		names[p.ID] = p.Name
-		if p.Variant != "" {
+		if p.SKU != "" && !generatedSKU.MatchString(p.SKU) {
+			x.OwnSKU = p.SKU
+		}
+		if v := strings.ToLower(p.Variant); v != "" && v != "default" && v != "default title" {
 			// Shopify writes "Tray - Blue"; here Blue is the variant of Tray.
 			x.Names = []string{p.Name + " " + p.Variant}
 			if strings.Contains(strings.ToLower(p.Name), strings.ToLower(p.Variant)) {
@@ -622,14 +653,14 @@ func (s *ImportedOrderService) Import(ctx context.Context, workspaceID int, kind
 }
 
 // importedListLimit is how many orders one list shows.
-const importedListLimit = 500
+const importedListLimit = 200
 
 // List returns the imported orders of one kind.
-func (s *ImportedOrderService) List(ctx context.Context, workspaceID int, kind string) ([]domain.ImportedOrder, bool, error) {
+func (s *ImportedOrderService) List(ctx context.Context, workspaceID int, kind string, page int) ([]domain.ImportedOrder, bool, error) {
 	if workspaceID <= 0 {
 		return nil, false, ErrNoWorkspace
 	}
-	return s.Repo.List(ctx, workspaceID, kind, importedListLimit)
+	return s.Repo.List(ctx, workspaceID, kind, importedListLimit, importedListLimit*(min(max(page, 1), 10000)-1))
 }
 
 // Get returns one imported order, or repository.ErrNotFound.
@@ -657,8 +688,14 @@ type ImportedEdit struct {
 }
 
 // Edit changes a draft or past order. A problem with what was typed is a
-// *FieldError and nothing is saved.
-func (s *ImportedOrderService) Edit(ctx context.Context, workspaceID, id int, in ImportedEdit) error {
+// *FieldError and nothing is saved. removed is whether a private number was
+// taken out of the notes.
+func (s *ImportedOrderService) Edit(ctx context.Context, workspaceID, id int, in ImportedEdit) (removed bool, err error) {
+	err = s.edit(ctx, workspaceID, id, in, &removed)
+	return removed && err == nil, err
+}
+
+func (s *ImportedOrderService) edit(ctx context.Context, workspaceID, id int, in ImportedEdit, removed *bool) error {
 	o, err := s.Get(ctx, workspaceID, id)
 	if err != nil {
 		return err
@@ -676,7 +713,7 @@ func (s *ImportedOrderService) Edit(ctx context.Context, workspaceID, id int, in
 	if o.Kind == domain.ImportedHistorical && o.Date.After(s.today(ctx)) {
 		return &FieldError{"date", "A past order can't have a date in the future."}
 	}
-	o.Notes, _ = dropPrivateLines(strings.ReplaceAll(in.Notes, "\r\n", "\n"))
+	o.Notes, *removed = dropPrivateLines(strings.ReplaceAll(in.Notes, "\r\n", "\n"))
 	if len([]rune(o.Notes)) > 2000 {
 		return &FieldError{"notes", "Keep the notes under 2000 characters."}
 	}
@@ -689,7 +726,7 @@ func (s *ImportedOrderService) Edit(ctx context.Context, workspaceID, id int, in
 			continue
 		}
 		c, ok := shopifyorders.Money(m.typed)
-		if !ok {
+		if !ok || c > shopifyorders.MaxCents {
 			return &FieldError{m.field, "Enter the " + m.field + " as an amount, such as 12.50."}
 		}
 		*m.to = c
@@ -760,6 +797,9 @@ func (s *ImportedOrderService) Edit(ctx context.Context, workspaceID, id int, in
 				return &FieldError{field, "Enter the discount on " + line.Name + " as an amount, such as 1.50."}
 			}
 		}
+		if line.Unit > shopifyorders.MaxCents/int64(q) {
+			return &FieldError{field, "The amount for " + line.Name + " is too large to be right."}
+		}
 		if line.Total() < 0 {
 			return &FieldError{field, "The discount on " + line.Name + " is more than the line."}
 		}
@@ -768,7 +808,7 @@ func (s *ImportedOrderService) Edit(ctx context.Context, workspaceID, id int, in
 	if len(o.Lines) == 0 {
 		return &FieldError{"form", "Keep at least one product. To take the whole order off, use Discard."}
 	}
-	if len(o.Lines) > shopifyorders.MaxLines {
+	if len(o.Lines) > shopifyorders.MaxOrderLines+10 {
 		return &FieldError{"form", "That is too many lines for one order."}
 	}
 	if o.Discount > o.Subtotal() {
@@ -781,23 +821,15 @@ func (s *ImportedOrderService) Edit(ctx context.Context, workspaceID, id int, in
 	} else {
 		o.Total = o.Sum()
 	}
+	var add *domain.Customer
 	if in.AddCustomer && o.CustomerID == 0 {
 		c, why := newCustomer(shopifyorders.Order{Name: o.Name, Company: o.Company, Email: o.Email, Phone: o.Phone}, currency.LocalFor(config.BusinessCountry(ctx)))
 		if why != "" {
 			return &FieldError{"customer", why}
 		}
-		c.WorkspaceID = workspaceID
-		made, err := s.Customers.CreateCustomer(ctx, c)
-		var bad CustomerErrors
-		if errors.As(err, &bad) {
-			return &FieldError{"customer", bad.Error()}
-		}
-		if err != nil {
-			return err
-		}
-		o.CustomerID = made.ID
+		add = &c
 	}
-	return s.Repo.Save(ctx, o)
+	return s.Repo.Save(ctx, o, add)
 }
 
 func sameMoney(a, b domain.ImportedOrder) bool {

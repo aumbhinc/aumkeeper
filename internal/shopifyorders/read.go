@@ -17,12 +17,15 @@ import (
 
 // Limits on one file.
 const (
-	MaxOrders   = 500
-	MaxLines    = 5000
-	MaxQuantity = 100000
-	maxCents    = 1_000_000_000 // 10,000,000.00: a line or total above it is a misread
-	maxText     = 300
-	maxNotes    = 2000
+	MaxOrders = 500
+	MaxLines  = 5000
+	// MaxOrderLines is more than Shopify allows in one order, and as many as
+	// one page can edit.
+	MaxOrderLines = 1000
+	MaxQuantity   = 100000
+	MaxCents      = 1_000_000_000 // 10,000,000.00: a line or total above it is a misread
+	maxText       = 300
+	maxNotes      = 2000
 )
 
 // Row is one row of the file: its line number and its cells.
@@ -343,7 +346,7 @@ func (g *group) addLine(at int, title, variant, sku, barcode, qty, price, discou
 	if l.Total() < 0 {
 		bad("the discount is more than the line.")
 	}
-	if l.Unit*int64(l.Quantity) > maxCents {
+	if l.Unit*int64(l.Quantity) > MaxCents {
 		bad("the amount is too large to be right.")
 	}
 	switch key(taxable) {
@@ -391,11 +394,17 @@ func (g *group) finish(loc *time.Location, country string) Order {
 			s = strings.TrimPrefix(s, "-") // some apps write money off as a negative
 		}
 		c, ok := Money(s)
-		if !ok || c > maxCents {
+		if !ok || c > MaxCents {
 			o.problem(fmt.Sprintf("The %s %q can't be read.", m.name, clip(s, 20)))
 			continue
 		}
 		*m.to = &c
+	}
+	if NumberKey(o.Number) == "" {
+		o.problem("Its order number can't be read.")
+	}
+	if len(o.Lines) > MaxOrderLines {
+		o.problem(fmt.Sprintf("It has more than %d product lines.", MaxOrderLines))
 	}
 	if len(o.Lines) == 0 {
 		o.problem("It has no product lines.")
@@ -462,12 +471,14 @@ func Date(s string, loc *time.Location, country string) (d time.Time, why string
 		}
 		return time.Date(t.Year(), t.Month(), t.Day(), 0, 0, 0, 0, time.UTC), ""
 	}
+	// +00:00 is a time in UTC, as an app writes it, not the store's own.
+	utc := strings.HasSuffix(s, "Z") || strings.HasSuffix(s, "+0000") || strings.HasSuffix(s, "+00:00")
 	for _, l := range []string{"2006-01-02 15:04:05 -0700", "2006-01-02 15:04:05 -07:00", "2006-01-02T15:04:05-07:00"} {
-		if t, err := time.Parse(l, s); err == nil && !strings.HasSuffix(s, "Z") {
+		if t, err := time.Parse(l, s); err == nil && !utc {
 			return day(t)
 		}
 	}
-	for _, l := range []string{time.RFC3339Nano, "2006-01-02 15:04:05 UTC", "2006-01-02 15:04:05Z"} {
+	for _, l := range []string{time.RFC3339Nano, "2006-01-02 15:04:05 -0700", "2006-01-02 15:04:05 -07:00", "2006-01-02 15:04:05 UTC", "2006-01-02 15:04:05Z"} {
 		if t, err := time.Parse(l, s); err == nil {
 			return day(t.In(loc))
 		}

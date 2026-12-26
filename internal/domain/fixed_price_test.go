@@ -48,6 +48,11 @@ func TestFixedSalePrice(t *testing.T) {
 	check("another rate", FixedSale{Lines: two, Tax: 77, Total: 1310}, []int{2, 1}, 8.25)
 	check("one line without tax", FixedSale{Lines: []FixedLine{{Unit: 1000, Exempt: true}, {Unit: 1000}}, Tax: 80, Total: 2080}, []int{1, 1}, 8.25)
 	check("tax inside", FixedSale{Lines: two, Tax: 94, TaxInclusive: true, Total: 1233}, []int{2, 1}, 0)
+	// Found in review: large orders whose tax fits no rate to three decimals.
+	check("large, one line untaxed and not marked", FixedSale{Lines: []FixedLine{{Unit: 700001}, {Unit: 300007}}, Tax: 57750, Total: 1057758}, []int{1, 1}, 8.25)
+	check("very large", FixedSale{Lines: []FixedLine{{Unit: 12345678}, {Unit: 7654321}, {Unit: 11}}, Tax: 1018519, Total: 21018529}, []int{1, 1, 1}, 8.25)
+	check("a few cents of tax", FixedSale{Lines: []FixedLine{{Unit: 1000000}}, Tax: 4, Total: 1000004}, []int{1}, 8.25)
+	check("a few cents of tax inside", FixedSale{Lines: []FixedLine{{Unit: 1000000}, {Unit: 1}}, Tax: 4, TaxInclusive: true, Total: 1000001}, []int{1, 1}, 8.25)
 	check("free", FixedSale{Lines: []FixedLine{{Unit: 0}}}, []int{3}, 8.25)
 
 	for name, f := range map[string]FixedSale{

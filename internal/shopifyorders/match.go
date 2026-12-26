@@ -18,6 +18,9 @@ type Product struct {
 	Names    []string // its name, and its name with the variant
 	Codes    []string // SKU and barcodes
 	Inactive bool
+	// OwnSKU is a SKU the owner chose. A line with another SKU is then a
+	// different product, even when the name is the same.
+	OwnSKU string
 }
 
 // Match is what was found. ID is 0 when it isn't certain; Like are then the
@@ -37,7 +40,10 @@ func (x index) add(k string, id int) {
 }
 
 // Customers finds the customer an order is for.
-type Customers struct{ email, phone, company, name index }
+type Customers struct {
+	email, phone, company, name index
+	contact                     map[int][2]string // email and phone
+}
 
 var legalForm = regexp.MustCompile(` (llc|l l c|inc|incorporated|corp|corporation|ltd|limited|co)$`)
 
@@ -62,14 +68,27 @@ func phoneKey(s string) string {
 }
 
 func NewCustomers(list []Customer) *Customers {
-	c := &Customers{index{}, index{}, index{}, index{}}
+	c := &Customers{index{}, index{}, index{}, index{}, map[int][2]string{}}
 	for _, x := range list {
+		c.contact[x.ID] = [2]string{strings.ToLower(strings.TrimSpace(x.Email)), phoneKey(x.Phone)}
 		c.email.add(strings.ToLower(strings.TrimSpace(x.Email)), x.ID)
 		c.phone.add(phoneKey(x.Phone), x.ID)
 		c.company.add(companyKey(x.Company), x.ID)
 		c.name.add(key(x.Name), x.ID)
 	}
 	return c
+}
+
+// sure is the match with id, unless the order's own contact details say it is
+// someone else: two shops can share a name. An email outweighs a phone
+// number, which can change or be shared.
+func (c *Customers) sure(o Order, id int, by string) Match {
+	differ := func(a, b string) bool { return a != "" && b != "" && a != b }
+	has := c.contact[id]
+	if by != "email" && (differ(o.Email, has[0]) || by != "phone" && differ(phoneKey(o.Phone), has[1])) {
+		return Match{Like: []int{id}}
+	}
+	return Match{ID: id, By: by}
 }
 
 // Find matches by email, phone, company and name. When two of them lead to
@@ -114,7 +133,7 @@ func (c *Customers) Find(o Order) Match {
 		both = slices.DeleteFunc(slices.Clone(both), func(id int) bool { return !slices.Contains(h.ids, id) })
 	}
 	if len(both) == 1 {
-		return Match{ID: both[0], By: hits[0].by}
+		return c.sure(o, both[0], hits[0].by)
 	}
 	// A name shared with somebody else doesn't outweigh an email, a phone
 	// number or a business that agree with each other.
@@ -124,7 +143,7 @@ func (c *Customers) Find(o Order) Match {
 			strong = slices.DeleteFunc(slices.Clone(strong), func(id int) bool { return !slices.Contains(h.ids, id) })
 		}
 		if len(strong) == 1 {
-			return Match{ID: strong[0], By: hits[0].by}
+			return c.sure(o, strong[0], hits[0].by)
 		}
 	}
 	var like []int
@@ -155,20 +174,21 @@ func CustomerKey(o Order) string {
 type Products struct {
 	code, name index
 	inactive   map[int]bool
+	own        map[int]string
 	words      map[int][]string
 	order      []int
 }
 
 func NewProducts(list []Product) *Products {
-	p := &Products{index{}, index{}, map[int]bool{}, map[int][]string{}, nil}
+	p := &Products{index{}, index{}, map[int]bool{}, map[int]string{}, map[int][]string{}, nil}
 	for _, x := range list {
-		p.inactive[x.ID] = x.Inactive
+		p.inactive[x.ID], p.own[x.ID] = x.Inactive, codeKey(x.OwnSKU)
 		p.order = append(p.order, x.ID)
 		for _, c := range x.Codes {
-			p.code.add(strings.ToLower(strings.TrimSpace(c)), x.ID)
+			p.code.add(codeKey(c), x.ID)
 		}
 		for _, n := range x.Names {
-			p.name.add(key(n), x.ID)
+			p.name.add(productName(n), x.ID)
 			p.words[x.ID] = append(p.words[x.ID], strings.Fields(key(n))...)
 		}
 	}
@@ -186,17 +206,37 @@ func (p *Products) one(ids []int) int {
 	return 0
 }
 
-// Find matches by SKU, then barcode, then the exact name.
+// codeKey makes codes comparable. A SKU can't hold spaces here, so "A10 / DK19"
+// is on file as "A10-/-DK19".
+func codeKey(s string) string { return strings.ToLower(strings.Join(strings.Fields(s), "-")) }
+
+var nameSeparators = regexp.MustCompile(`[^\p{L}\p{N}%+.]+`)
+
+// productName makes names comparable. It keeps the marks that tell products
+// apart: 5% isn't 5, and 1.5 isn't 15.
+func productName(s string) string {
+	return strings.TrimSpace(nameSeparators.ReplaceAllString(strings.ToLower(s), " "))
+}
+
+// Find matches by SKU, then barcode, then the exact name. When they point to
+// different products nothing is chosen.
 func (p *Products) Find(l Line) Match {
 	var like []int
+	sku, barcode := p.one(p.code[codeKey(l.SKU)]), p.one(p.code[codeKey(l.Barcode)])
+	if sku != 0 && barcode != 0 && sku != barcode {
+		return Match{Like: []int{sku, barcode}}
+	}
 	for _, t := range []struct {
 		by  string
 		ids []int
-	}{{"SKU", p.code[strings.ToLower(l.SKU)]}, {"barcode", p.code[strings.ToLower(l.Barcode)]}, {"name", p.name[key(l.Name)]}} {
+	}{{"SKU", p.code[codeKey(l.SKU)]}, {"barcode", p.code[codeKey(l.Barcode)]}, {"name", p.name[productName(l.Name)]}} {
 		if len(t.ids) == 0 {
 			continue
 		}
 		if id := p.one(t.ids); id != 0 {
+			if own := p.own[id]; t.by == "name" && l.SKU != "" && own != "" && own != codeKey(l.SKU) {
+				return Match{Like: append(like, id)}
+			}
 			return Match{ID: id, By: t.by}
 		}
 		like = append(like, t.ids...)
@@ -209,10 +249,10 @@ func (p *Products) Find(l Line) Match {
 
 // Named finds the product the owner typed: a code, or its exact name.
 func (p *Products) Named(s string) int {
-	if id := p.one(p.code[strings.ToLower(strings.TrimSpace(s))]); id != 0 {
+	if id := p.one(p.code[codeKey(s)]); id != 0 {
 		return id
 	}
-	return p.one(p.name[key(s)])
+	return p.one(p.name[productName(s)])
 }
 
 // Named finds the customer the owner typed: an email, phone number, business

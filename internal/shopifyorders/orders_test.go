@@ -82,6 +82,7 @@ func TestReadProblems(t *testing.T) {
 		{"#D1,2026-10-29,abc,Sam,1,Tea,5.00", "total"},
 		{"#D1,2026-10-29,5.00,Sam,1,,5.00", "no name or SKU"},
 		{"#D1,2026-10-29,5.00,Sam,,,", "no product lines"},
+		{"#,2026-10-29,5.00,Sam,1,Tea,5.00", "order number"},
 		{"#D1,2026-10-29,5.00,Sam,1,Tea,5.00\n#D1,2026-10-29,9.00,Sam,1,Tea,5.00", "two different values"},
 	} {
 		o := read(t, head+c.row).Orders[0]
@@ -148,6 +149,8 @@ func TestDate(t *testing.T) {
 	for _, c := range []struct{ in, country, want string }{
 		{"2026-10-29 23:59:59 -0500", "US", "2026-10-29"}, // the store's own day
 		{"2026-10-30T03:00:00Z", "US", "2026-10-29"},
+		{"2026-10-30T02:00:00+00:00", "US", "2026-10-29"},
+		{"2026-10-30 02:00:00 +0000", "US", "2026-10-29"},
 		{"10/29/2026 14:05", "US", "2026-10-29"},
 		{"29/10/2026", "NP", "2026-10-29"},
 		{"3/4/2026", "NP", ""},
@@ -196,6 +199,11 @@ func TestMatchCustomer(t *testing.T) {
 		"one of two by name only":  {Order{Name: "Sam Porter"}, 0, []int{2, 3}},
 		"name, unknown business":   {Order{Name: "Rita Moss", Company: "New Place"}, 0, []int{4}},
 		"email and phone disagree": {Order{Email: "sam@example.com", Phone: "5550100009"}, 0, []int{2, 4}},
+		// Found in review: the same name with other contact details may be someone else.
+		"business, other contacts": {Order{Name: "Bob Lee", Company: "Corner Mart", Email: "bob@example.com", Phone: "555-010-7777"}, 0, []int{2}},
+		"name, other phone":        {Order{Name: "Rita Moss", Phone: "555-010-7777"}, 0, []int{4}},
+		"email, new phone":         {Order{Name: "Sam Porter", Email: "sam@example.com", Phone: "555-010-7777"}, 2, nil},
+		"phone, other email":       {Order{Phone: "555-010-0001", Email: "new@example.com"}, 0, []int{2}},
 		"nobody":                   {Order{Name: "Zed Zed", Company: "Zed"}, 0, nil},
 		"blank":                    {Order{}, 0, nil},
 	} {
@@ -213,6 +221,9 @@ func TestMatchProduct(t *testing.T) {
 		{ID: 4, Names: []string{"Lighter"}, Codes: []string{"L-NEW"}},
 		{ID: 5, Names: []string{"Grinder"}, Codes: []string{"G1"}},
 		{ID: 6, Names: []string{"Grinder"}, Codes: []string{"G2"}},
+		{ID: 7, Names: []string{"Mug"}, Codes: []string{"M-BLUE"}, OwnSKU: "M-BLUE"},
+		{ID: 9, Names: []string{"A10 / DK19"}, Codes: []string{"A10-/-DK19"}, OwnSKU: "A10-/-DK19"},
+		{ID: 8, Names: []string{"Vape 5"}, Codes: []string{"V5"}},
 	})
 	for name, x := range map[string]struct {
 		l    Line
@@ -220,14 +231,19 @@ func TestMatchProduct(t *testing.T) {
 		by   string
 		like []int
 	}{
-		"SKU":              {Line{Name: "Anything", SKU: "gp-1"}, 1, "SKU", nil},
-		"barcode":          {Line{Name: "Anything", Barcode: "012345678905"}, 1, "barcode", nil},
-		"barcode as SKU":   {Line{SKU: "012345678905"}, 1, "SKU", nil},
-		"name and variant": {Line{Name: "Tray - Blue / Large"}, 2, "name", nil},
-		"one still sold":   {Line{Name: "lighter"}, 4, "name", nil},
-		"two alike":        {Line{Name: "Grinder"}, 0, "", []int{5, 6}},
-		"near":             {Line{Name: "Glass Pipe Mini"}, 0, "", []int{1}},
-		"none":             {Line{Name: "Incense"}, 0, "", nil},
+		"SKU":                    {Line{Name: "Anything", SKU: "gp-1"}, 1, "SKU", nil},
+		"barcode":                {Line{Name: "Anything", Barcode: "012345678905"}, 1, "barcode", nil},
+		"barcode as SKU":         {Line{SKU: "012345678905"}, 1, "SKU", nil},
+		"name and variant":       {Line{Name: "Tray - Blue / Large"}, 2, "name", nil},
+		"one still sold":         {Line{Name: "lighter"}, 4, "name", nil},
+		"SKU and barcode differ": {Line{Name: "x", SKU: "GP-1", Barcode: "TR-B"}, 0, "", []int{1, 2}},
+		"name, another SKU":      {Line{Name: "Mug", SKU: "M-RED"}, 0, "", []int{7}},
+		"name, no SKU":           {Line{Name: "Mug"}, 7, "name", nil},
+		"5% isn't 5":             {Line{Name: "Vape 5%"}, 0, "", []int{8}},
+		"spaces in a SKU":        {Line{Name: "A10 / DK19", SKU: "A10 / DK19"}, 9, "SKU", nil},
+		"two alike":              {Line{Name: "Grinder"}, 0, "", []int{5, 6}},
+		"near":                   {Line{Name: "Glass Pipe Mini"}, 0, "", []int{1}},
+		"none":                   {Line{Name: "Incense"}, 0, "", nil},
 	} {
 		if m := p.Find(x.l); m.ID != x.id || m.By != x.by || !reflect.DeepEqual(m.Like, x.like) {
 			t.Errorf("%s: %+v", name, m)
