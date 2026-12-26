@@ -1,7 +1,6 @@
 package handlers
 
 import (
-	"aumkeeper/internal/currency"
 	"context"
 	"errors"
 	"fmt"
@@ -14,6 +13,7 @@ import (
 
 	"aumkeeper/internal/accounting"
 	"aumkeeper/internal/config"
+	"aumkeeper/internal/currency"
 	"aumkeeper/internal/domain"
 	"aumkeeper/internal/render"
 	"aumkeeper/internal/repository"
@@ -97,7 +97,7 @@ func (h *CashDrawerHandler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		case errors.Is(err, repository.ErrDrawerClosed), errors.Is(err, repository.ErrDrawerNotOpen),
 			errors.Is(err, repository.ErrDrawerCounts), errors.Is(err, repository.ErrDrawerNote),
 			errors.Is(err, repository.ErrDrawerAlreadyOpen),
-			errors.Is(err, repository.ErrDrawerAmount):
+			errors.Is(err, repository.ErrDrawerAmount), errors.As(err, new(*currency.InputError)):
 			message, status = err.Error(), http.StatusUnprocessableEntity
 		default:
 			log.Printf("record cash drawer: %v", err)
@@ -165,7 +165,11 @@ func drawerAction(r *http.Request) (domain.DrawerAction, error) {
 		Note: strings.TrimSpace(r.PostForm.Get("note")),
 	}
 	if a.Kind != "close" && a.Kind != "review" && a.Kind != "edit-counts" {
-		cents, ok := drawerCents(r.PostForm.Get("amount"))
+		typed, err := typedMoney(r, r.PostForm.Get("amount"))
+		if err != nil {
+			return a, err
+		}
+		cents, ok := drawerCents(typed)
 		if !ok {
 			return a, repository.ErrDrawerAmount
 		}
@@ -182,7 +186,12 @@ func drawerAction(r *http.Request) (domain.DrawerAction, error) {
 		if len(values) == 1 && strings.TrimSpace(values[0]) == "" {
 			continue
 		}
-		cents, ok := drawerCents(values[0])
+		typed, err := typedMoney(r, values[0])
+		if err != nil {
+			countErr = err
+			continue
+		}
+		cents, ok := drawerCents(typed)
 		if !ok || len(values) != 1 {
 			countErr = repository.ErrDrawerCounts
 			continue
