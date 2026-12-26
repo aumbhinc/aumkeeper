@@ -26,6 +26,12 @@ var (
 	// journal is already in the books, so it cannot be removed from the
 	// invoice. Refund or void the sale instead (#780).
 	ErrPaymentPosted = errors.New("payment is part of a posted sale")
+	// ErrInvoiceSalePosted means an invoice belongs to a register sale,
+	// whose own journal holds it, so its dates stay with the sale.
+	ErrInvoiceSalePosted = errors.New("invoice is part of a posted sale")
+	// ErrInvoiceBeforeOrder means an invoice would be dated before its
+	// order.
+	ErrInvoiceBeforeOrder = errors.New("invoice date is before the order's date")
 	// ErrPaymentKey means a payment form key is malformed, or was already
 	// used for a payment on a different invoice.
 	ErrPaymentKey = errors.New("payment form key is malformed or already used")
@@ -57,6 +63,14 @@ type InvoiceRepository interface {
 	// needs it to have no payments (ErrHasPayments). ErrNotFound for an
 	// unknown invoice; ErrStatusChange if not unpaid.
 	SetStatus(ctx context.Context, workspaceID, invoiceID int, status string, paidOn time.Time) error
+
+	// SetDates changes an unpaid invoice's issue and due dates, and moves
+	// its entries in the books to the new issue date. ErrNotFound for an
+	// unknown invoice; ErrStatusChange if not unpaid; ErrHasPayments once
+	// money was received; ErrInvoiceSalePosted for a register sale's
+	// invoice; ErrInvoiceBeforeOrder; accounting.ErrPeriodClosed when
+	// either issue date is in a closed period.
+	SetDates(ctx context.Context, workspaceID, invoiceID int, issue, due time.Time, actorID int) error
 
 	// AddPayment records a payment on an unpaid invoice. When payments
 	// reach the amount the invoice becomes paid on p.PaidOn. ErrNotFound,
