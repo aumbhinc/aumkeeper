@@ -1,6 +1,7 @@
 package handlers
 
 import (
+	"cmp"
 	"encoding/csv"
 	"errors"
 	"fmt"
@@ -12,6 +13,7 @@ import (
 	"strings"
 
 	"aumkeeper/internal/assistant"
+	"aumkeeper/internal/domain"
 	"aumkeeper/internal/invoicefile"
 	"aumkeeper/internal/render"
 	"aumkeeper/internal/repository"
@@ -31,6 +33,23 @@ const (
 	maxLeftText  = 300                   // letters of one left-out line
 )
 
+// What the owner says the quantity in the file counts: the form's counts
+// field. It stands only where the file itself doesn't say (#1760).
+const (
+	countsFile  = "file"
+	countsCases = "cases"
+	countsUnits = "units"
+)
+
+// buyCounts is that choice, or "" when it is missing or not one of them.
+func buyCounts(r *http.Request) string {
+	switch v := r.PostFormValue("counts"); v {
+	case countsFile, countsCases, countsUnits:
+		return v
+	}
+	return ""
+}
+
 func isMultipart(r *http.Request) bool {
 	mt, _, _ := mime.ParseMediaType(r.Header.Get("Content-Type"))
 	return mt == "multipart/form-data"
@@ -48,8 +67,9 @@ func (h *PurchaseBuyHandler) example(w http.ResponseWriter) {
 // file answers POST action=file: the form filled in from the uploaded file,
 // or the empty form with why the file can't be used.
 func (h *PurchaseBuyHandler) file(w http.ResponseWriter, r *http.Request) {
+	counts := ""
 	refuse := func(status int, msg string) {
-		h.form(w, r, status, msg, render.PurchaseBuyView{Token: newFormToken(), OfferFile: true})
+		h.form(w, r, status, msg, render.PurchaseBuyView{Token: newFormToken(), OfferFile: true, Counts: counts})
 	}
 	const tooLarge = "That file is larger than 2 MB, so nothing was taken from it. Remove pictures and the columns you don't need, or split it."
 	r.Body = http.MaxBytesReader(w, r.Body, buyFileBytes+64<<10)
@@ -69,6 +89,11 @@ func (h *PurchaseBuyHandler) file(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "Invalid form submission.", http.StatusBadRequest)
 		return
 	}
+	if counts = buyCounts(r); counts == "" && r.PostFormValue("counts") != "" {
+		refuse(http.StatusBadRequest, "Say what the quantity in the file counts: what the file says, cases or single units.")
+		return
+	}
+	counts = cmp.Or(counts, countsFile) // a page from before there was a choice
 	f, _, err := r.FormFile("file")
 	if err != nil {
 		refuse(http.StatusBadRequest, "Choose the invoice's CSV or Excel file first.")
@@ -93,7 +118,7 @@ func (h *PurchaseBuyHandler) file(w http.ResponseWriter, r *http.Request) {
 		h.unavailable(w, "read file", err)
 		return
 	}
-	inv, err := invoicefile.Read(sheets, businessCurrency(r))
+	inv, err := invoicefile.Read(sheets, businessCurrency(r), map[string]invoicefile.Counts{countsCases: invoicefile.Cases, countsUnits: invoicefile.Units}[counts])
 	if err != nil {
 		refuse(http.StatusUnprocessableEntity, err.Error())
 		return
@@ -104,7 +129,7 @@ func (h *PurchaseBuyHandler) file(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	v := render.PurchaseBuyView{FromFile: true, SupplierName: inv.Supplier, Invoice: inv.Invoice}
+	v := render.PurchaseBuyView{FromFile: true, Counts: counts, SupplierName: inv.Supplier, Invoice: inv.Invoice}
 	if len([]rune(v.Invoice)) > repository.MaxPurchaseInvoice {
 		v.Invoice = ""
 	}
@@ -120,11 +145,16 @@ func (h *PurchaseBuyHandler) file(w http.ResponseWriter, r *http.Request) {
 	read.NotUsed, read.OtherSheets = clipList(inv.NotUsed), clipList(inv.OtherSheets)
 	sum := int64(0)
 	for _, l := range inv.Lines {
-		why := l.Problem
-		var m assistant.SupplierMatch
-		if why == "" {
-			m = assistant.MatchSupplierLine(products, assistant.SupplierLine{Codes: l.Codes, Name: l.Name, Quantity: l.Units, UnitsPerCase: l.Size, CostCents: l.Cents})
-			why = noFileMatch(l, m)
+		m, why := matchFileLine(products, l)
+		if l.Undecided {
+			// What the owner's word would bring in.
+			read.Undecided++
+			if _, no := matchFileLine(products, l.As(invoicefile.Cases)); no == "" {
+				read.AsCases++
+			}
+			if _, no := matchFileLine(products, l.As(invoicefile.Units)); no == "" {
+				read.AsUnits++
+			}
 		}
 		if why != "" {
 			v.LeftOut = append(v.LeftOut, fileLineText(l, why))
@@ -141,9 +171,19 @@ func (h *PurchaseBuyHandler) file(w http.ResponseWriter, r *http.Request) {
 	if read.Filled > 0 {
 		read.Sum = signedAmount(businessCurrency(r), sum)
 	}
-	v.File = read
+	// Choosing again needs the file again, which isn't kept.
+	v.File, v.OfferFile = read, read.Undecided > 0
 	log.Printf("purchase file: %d lines read, %d filled in", read.Lines, read.Filled)
 	h.fill(w, r, v)
+}
+
+// matchFileLine finds the line's product, or says why it is left out.
+func matchFileLine(products []domain.Product, l invoicefile.Line) (m assistant.SupplierMatch, why string) {
+	if l.Problem != "" {
+		return m, l.Problem
+	}
+	m = assistant.MatchSupplierLine(products, assistant.SupplierLine{Codes: l.Codes, Name: l.Name, Quantity: l.Units, UnitsPerCase: l.Size, CostCents: l.Cents})
+	return m, noFileMatch(l, m)
 }
 
 // noFileMatch is why a line that could be read is still left out, or "".

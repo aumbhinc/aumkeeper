@@ -18,7 +18,7 @@ func read(t *testing.T, csv string) (File, error) {
 	if err != nil {
 		t.Fatalf("%v\n%s", err, csv)
 	}
-	return Read(sheets, usd)
+	return Read(sheets, usd, AsFileSays)
 }
 
 func mustRead(t *testing.T, csv string) File {
@@ -241,6 +241,55 @@ func TestCaseRule(t *testing.T) {
 	}
 }
 
+// What the owner says counts only where the file doesn't decide.
+func TestOwnersWordForTheQuantity(t *testing.T) {
+	const unknown, saidCases, saidUnits = "whether 2 means cases or single units", "you said the quantity counts cases, but", "you said the quantity counts single units, but the file says cases"
+	for _, c := range []struct{ head, line, file, cases, units string }{
+		// The file is silent.
+		{"Qty,Pack,Cost,Total", "2,12,25.00,50.00", unknown, "2 of 12 at 2500", "2 of 1 at 2500"},
+		{"Shipped,Pack,Unit price,Ext", "2,12,25.00,50.00", unknown, "2 of 12 at 2500", "2 of 1 at 2500"},
+		{"Qty,Pack,Cost", "2,12,25.00", unknown, "2 of 12 at 2500", "2 of 1 at 2500"},
+		{"Qty,Pack,Unit price", "2,12,25.00", unknown, "for a case or for a single unit", "2 of 1 at 2500"},
+		{"Qty,Pack,Unit price,Total", "2,12,0.00,0.00", unknown, "2 of 12 at 0", "2 of 1 at 0"},
+		{"Cases,Pack,Cost", "2,12,25.00", "whether the cost is", "2 of 12 at 2500", saidUnits},
+		{"Units,Pack,Cost", "24,12,2.00", "whether the cost is", saidCases + " the file says single units", "24 of 1 at 200"},
+		{"Qty,UOM,Pack,Cost", "24,EA,12,2.00", "whether the cost is", saidCases + " the file says single units", "24 of 1 at 200"},
+		{"Qty,UOM,Pack,Cost", "2,CS,12,25.00", "whether the cost is", "2 of 12 at 2500", saidUnits},
+		// The file decides.
+		{"Qty,Pack,Cost,Total", "2,12,2.10,50.40", "2 of 12 at 2520", "2 of 12 at 2520", "2 of 12 at 2520"},
+		{"Qty,UOM,Pack,Cost,Total", "24,EA,12,2.00,48.00", "24 of 1 at 200", "24 of 1 at 200", "24 of 1 at 200"},
+		{"Qty,UOM,Pack,Cost,Total", "2,CS,12,25.00,50.00", "2 of 12 at 2500", "2 of 12 at 2500", "2 of 12 at 2500"},
+		{"Qty,Pack,Case cost", "2,12,25.00", "2 of 12 at 2500", "2 of 12 at 2500", "2 of 12 at 2500"},
+		{"Qty,Pack,Cost,Total", "2,1,3.00,6.00", "2 of 1 at 300", "2 of 1 at 300", "2 of 1 at 300"},
+		{"Qty,UOM,Cost,Total", "2,EA,3.00,6.00", "2 of 1 at 300", "2 of 1 at 300", "2 of 1 at 300"},
+		// No choice makes up for what is missing or wrong.
+		{"Qty,Pack,Cost,Total", "2,,25.00,50.00", "2 of 1 at 2500", saidCases + " the file doesn't say how many", "2 of 1 at 2500"},
+		{"Qty,UOM,Cost,Total", "2,CS,25.00,50.00", "how many units are in one", "how many units are in one", "how many units are in one"},
+		{"Qty,Pack,Cost,Total", "2,12,25.00,51.00", "but its total is $51.00", "but its total is $51.00", "but its total is $51.00"},
+		{"Units,Pack,Case cost,Total", "2,12,25.00,50.00", "don't fit", "don't fit", "don't fit"},
+		{"Qty,UOM,Pack,Cost,Total", "2,DZ,12,25.00,50.00", "isn't clear", "isn't clear", "isn't clear"},
+		{"Qty,Pack,Cost,Total", "2,12,2.0833,50.00", "whole cents", "whole cents", "whole cents"},
+	} {
+		sheets, err := sheetimport.Read([]byte("Name," + c.head + "\nCola," + c.line + "\n"))
+		if err != nil {
+			t.Fatal(err)
+		}
+		for counts, want := range map[Counts]string{AsFileSays: c.file, Cases: c.cases, Units: c.units} {
+			f, err := Read(sheets, usd, counts)
+			if err != nil {
+				t.Fatal(err)
+			}
+			l := f.Lines[0]
+			if got := said(l); !strings.Contains(got, want) || l.Problem == "" && got != want {
+				t.Errorf("%s: %s, choice %d: %s, want %s", c.head, c.line, counts, got, want)
+			}
+			if undecided := counts == AsFileSays && (want == unknown || want == "whether the cost is"); l.Undecided != undecided {
+				t.Errorf("%s: %s, choice %d: undecided %v", c.head, c.line, counts, l.Undecided)
+			}
+		}
+	}
+}
+
 func TestRefusals(t *testing.T) {
 	for csv, want := range map[string]string{
 		"Name,Cost\nCola,3.00\n":                                 "which column says how many arrived",
@@ -293,7 +342,7 @@ func TestDamagedRowsAndSheets(t *testing.T) {
 		{Name: "Summary", Rows: []sheetimport.Row{row(1, "Description", "Total"), row(2, "Drinks", "6")}},
 		{Name: "Lines", Rows: []sheetimport.Row{row(1, "Name", "Qty", "Cost"), row(2, "Cola", "2", "3"), hidden}},
 		{Name: "More", Rows: []sheetimport.Row{row(1, "Name", "Qty", "Cost"), row(2, "Gum", "2", "3")}},
-	}, usd)
+	}, usd, AsFileSays)
 	if err != nil || f.Sheet != "Lines" || !slices.Equal(f.OtherSheets, []string{"Summary", "More"}) || len(f.Lines) != 2 || said(f.Lines[0]) != "2 of 1 at 300" || !strings.Contains(f.Lines[1].Problem, "hidden") {
 		t.Errorf("%+v %v", f, err)
 	}

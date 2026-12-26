@@ -42,6 +42,40 @@ type Line struct {
 	Size    int   // units in a case, 1 for single units
 	Cents   int64 // what one of them cost, a case or a unit
 	Problem string
+	// Undecided says that Problem is only that the file doesn't say what the
+	// quantity counts, or the cost is for: the owner's word may settle it.
+	Undecided bool
+
+	facts facts
+}
+
+// Counts is what the owner says the file's quantity counts.
+type Counts int
+
+const (
+	AsFileSays Counts = iota // nothing beyond the file
+	Cases
+	Units
+)
+
+// facts are a line's figures and what the file says about them.
+type facts struct {
+	qty, size       int   // size is 0 when the file gives none
+	cents, sum      int64 // sum is -1 when the file gives no total
+	counted, priced measure
+	cur             currencies.Currency
+}
+
+// As is the line read with the owner's word for what the quantity counts.
+func (l Line) As(c Counts) Line {
+	if l.facts.qty == 0 {
+		return l // its figures can't be read
+	}
+	l.Units, l.Size, l.Cents, l.Problem, l.Undecided = l.facts.with(c)
+	if l.Problem == "" && l.Cents > maxCents/int64(l.Units) {
+		l.Problem = "its cost is too large"
+	}
+	return l
 }
 
 // Column says which column was used for what.
@@ -62,8 +96,9 @@ type File struct {
 }
 
 // Read finds the invoice's lines in the sheets of a file. Amounts are in the
-// business's currency. The error is always a Refusal.
-func Read(sheets []sheetimport.Sheet, cur currencies.Currency) (File, error) {
+// business's currency, and counts is what the owner says the quantity counts
+// where the file doesn't. The error is always a Refusal.
+func Read(sheets []sheetimport.Sheet, cur currencies.Currency, counts Counts) (File, error) {
 	t, at := choose(sheets)
 	if at < 0 {
 		return File{}, Refusal("We couldn't find the row with the column names. It needs a name such as Barcode or Description, one for how many arrived, such as Quantity, and one for the cost.")
@@ -155,6 +190,7 @@ func Read(sheets []sheetimport.Sheet, cur currencies.Currency) (File, error) {
 			l.Problem = "two columns disagree on the line's total"
 		default:
 			l.settle(counted, t.heads[price].per, cur)
+			l = l.As(counts)
 		}
 		out.Lines = append(out.Lines, l)
 	}
@@ -283,7 +319,7 @@ func labelled(t table, labels ...string) string {
 	return found
 }
 
-// settle reads the line's figures and says what they mean, or why not.
+// settle reads the line's figures, or says why they can't be read.
 func (l *Line) settle(counted, priced measure, cur currencies.Currency) {
 	qty, problem := wholeNumber(l.Quantity, repository.MaxReceiptUnits)
 	switch {
@@ -320,15 +356,44 @@ func (l *Line) settle(counted, priced measure, cur currencies.Currency) {
 			return
 		}
 	}
-	l.Units, l.Size, l.Cents, l.Problem = meaning(qty, size, cents, sum, counted, priced, cur)
-	if l.Problem == "" && l.Cents > maxCents/int64(l.Units) {
-		l.Problem = "its cost is too large"
+	l.facts = facts{qty: qty, size: size, cents: cents, sum: sum, counted: counted, priced: priced, cur: cur}
+}
+
+// with is the case rule (meaning) and, only where that leaves a line
+// undecided, the owner's word. A line the file decides stays as the file has
+// it, whatever the owner said.
+//
+// The owner says what the quantity counts. The cost is then for one of those,
+// as the line's total confirms when there is one: a case line at that cost a
+// case, or single units at that cost, whose case size is not used. No figure
+// changes. A line is left out when:
+//   - the file says the opposite about its quantity;
+//   - the owner says cases and the file has no case size;
+//   - the owner says cases, there is no total and the cost is headed "Unit
+//     cost": it may be a unit's or, as many suppliers write, a case's.
+func (f facts) with(c Counts) (units, per int, each int64, problem string, undecided bool) {
+	units, per, each, problem, undecided = f.meaning()
+	no := func(why string) (int, int, int64, string, bool) { return 0, 0, 0, why, false }
+	switch {
+	case c == Cases && problem == "" && f.size == 0 && f.counted == unsaid:
+		return no("you said the quantity counts cases, but the file doesn't say how many units are in this one")
+	case !undecided || c == AsFileSays:
+		return units, per, each, problem, undecided
+	case c == Cases && f.counted == single:
+		return no("you said the quantity counts cases, but the file says single units")
+	case c == Units && f.counted == byCase:
+		return no("you said the quantity counts single units, but the file says cases")
+	case c == Units:
+		return f.qty, 1, f.cents, "", false
+	case f.priced == single && f.sum < 0 && f.cents != 0:
+		return no("without a line total, its unit cost may be for a case or for a single unit. Name that column Case cost, or add the line totals")
 	}
+	return f.qty, f.size, f.cents, "", false
 }
 
 // meaning is the case rule. It says what a line's quantity counts and what
 // its cost is the cost of, from the headings (counted and priced) and the
-// arithmetic, and leaves the line out whenever more than one reading fits.
+// arithmetic, and leaves the line undecided whenever more than one reading fits.
 // size is 0 when the file gives no case size, and sum -1 when it gives no
 // line total.
 //
@@ -351,8 +416,9 @@ func (l *Line) settle(counted, priced measure, cur currencies.Currency) {
 //
 // A cost of nothing fits every reading of the arithmetic, so it is read from
 // the headings, like a line without a total.
-func meaning(qty, size int, cents, sum int64, counted, priced measure, cur currencies.Currency) (units, per int, each int64, problem string) {
-	no := func(why string) (int, int, int64, string) { return 0, 0, 0, why }
+func (f facts) meaning() (units, per int, each int64, problem string, undecided bool) {
+	qty, size, cents, sum, counted, priced, cur := f.qty, f.size, f.cents, f.sum, f.counted, f.priced, f.cur
+	no := func(why string) (int, int, int64, string, bool) { return 0, 0, 0, why, false }
 	if counted == unclear || priced == unclear {
 		return no("the file isn't clear about whether it is counted in cases or single units")
 	}
@@ -364,13 +430,13 @@ func meaning(qty, size int, cents, sum int64, counted, priced measure, cur curre
 		case sum >= 0 && int64(qty)*cents != sum:
 			return no(disagree)
 		}
-		return qty, 1, cents, ""
+		return qty, 1, cents, "", false
 	}
 	if int64(qty)*int64(size) > repository.MaxReceiptUnits {
 		return no("that is too many units")
 	}
 	const opposite = "its figures don't fit what the headings say about cases and units"
-	unknown := fmt.Sprintf("the file doesn't say whether %d means cases or single units. Name that column Cases or Units and choose the file again", qty)
+	unknown := fmt.Sprintf("the file doesn't say whether %d means cases or single units", qty)
 	free := cents == 0 && sum <= 0
 	if sum >= 0 && !free {
 		switch sum {
@@ -379,16 +445,16 @@ func meaning(qty, size int, cents, sum int64, counted, priced measure, cur curre
 			case counted == single && priced == byCase:
 				return no(opposite)
 			case counted == byCase || priced == byCase:
-				return qty, size, cents, ""
+				return qty, size, cents, "", false
 			case counted == single:
-				return qty, 1, cents, ""
+				return qty, 1, cents, "", false
 			}
-			return no(unknown)
+			return 0, 0, 0, unknown, true
 		case int64(qty) * int64(size) * cents:
 			if counted == single || priced == byCase {
 				return no(opposite)
 			}
-			return qty, size, int64(size) * cents, ""
+			return qty, size, int64(size) * cents, "", false
 		}
 		return no(disagree)
 	}
@@ -396,15 +462,15 @@ func meaning(qty, size int, cents, sum int64, counted, priced measure, cur curre
 	case priced == byCase && counted == single:
 		return no(opposite)
 	case priced == byCase, free && counted == byCase:
-		return qty, size, cents, ""
+		return qty, size, cents, "", false
 	case priced == single && counted == byCase:
-		return qty, size, int64(size) * cents, ""
+		return qty, size, int64(size) * cents, "", false
 	case counted == single && (priced == single || free):
-		return qty, 1, cents, ""
+		return qty, 1, cents, "", false
 	case counted == unsaid:
-		return no(unknown)
+		return 0, 0, 0, unknown, true
 	}
-	return no("the file doesn't say whether the cost is for a case or a single unit. Name that column Case cost or Unit cost and choose the file again")
+	return 0, 0, 0, "the file doesn't say whether the cost is for a case or a single unit", true
 }
 
 var (

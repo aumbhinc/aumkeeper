@@ -135,7 +135,7 @@ func (h *PurchaseBuyHandler) typed(r *http.Request) (render.PurchaseBuyView, err
 	v := render.PurchaseBuyView{Token: cmp.Or(buyKey(r), newFormToken()), SupplierName: strings.TrimSpace(r.PostFormValue("supplierName")),
 		Invoice: strings.TrimSpace(r.PostFormValue("invoice")), Total: strings.TrimSpace(r.PostFormValue("total")), Tax: strings.TrimSpace(r.PostFormValue("tax")),
 		Ahead: r.PostFormValue("ahead") == "yes", AheadReason: strings.TrimSpace(r.PostFormValue("aheadReason")),
-		Pay: r.PostFormValue("pay"), FromInvoice: r.PostFormValue("from") == "invoice", FromFile: r.PostFormValue("from") == "file", LeftOut: leftOut(r)}
+		Pay: r.PostFormValue("pay"), FromInvoice: r.PostFormValue("from") == "invoice", FromFile: r.PostFormValue("from") == "file", Counts: buyCounts(r), LeftOut: leftOut(r)}
 	v.SupplierID, _ = strconv.ParseInt(r.PostFormValue("supplier"), 10, 64)
 	_, named := r.PostForm["item"]
 	for i := range min(max(len(r.PostForm["item"]), len(r.PostForm["product"])), maxBuyRows) {

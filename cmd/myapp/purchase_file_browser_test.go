@@ -60,6 +60,10 @@ func TestPurchaseFromAFileInBrowser(t *testing.T) {
 			}
 		}
 	}
+	silent := filepath.Join(t.TempDir(), "silent.csv")
+	if err := os.WriteFile(silent, []byte("UPC,Description,Qty,Pack,Price,Ext\n049000000003,SNK03 1OZ,2,12,25.00,50.00\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
 	run("open", chromedp.EmulateViewport(390, 844),
 		network.SetCookie(handlers.SessionCookie, s.owner.cookies[handlers.SessionCookie]).WithDomain("127.0.0.1").WithPath("/").WithHTTPOnly(true),
 		chromedp.Navigate(srv.URL+handlers.PurchaseBuyPath), chromedp.WaitVisible("#pb-file", chromedp.ByQuery))
@@ -79,4 +83,16 @@ func TestPurchaseFromAFileInBrowser(t *testing.T) {
 	if n := s.count(`SELECT sum(stock_quantity - 10)::int FROM products WHERE workspace_id = $1`, s.ws); n != 48 {
 		t.Errorf("%d units arrived, want 48", n)
 	}
+
+	// A file that doesn't say what it counts: the owner chooses, and sends it again.
+	run("a silent file", chromedp.Navigate(srv.URL+handlers.PurchaseBuyPath), chromedp.WaitVisible("#pb-file", chromedp.ByQuery),
+		chromedp.SetUploadFiles("#pb-file", []string{silent}, chromedp.ByQuery), chromedp.Click("#pb-file-send", chromedp.ByQuery), chromedp.WaitVisible("#pb-undecided", chromedp.ByQuery))
+	look("file-undecided")
+	run("as cases", chromedp.SetValue("#pb-counts", "cases", chromedp.ByQuery), chromedp.SetUploadFiles("#pb-file", []string{silent}, chromedp.ByQuery), chromedp.Click("#pb-file-send", chromedp.ByQuery),
+		chromedp.WaitNotPresent("#pb-undecided", chromedp.ByQuery), chromedp.WaitVisible("#pb-file-read", chromedp.ByQuery), chromedp.Text("#pb-file-read", &read, chromedp.ByQuery),
+		chromedp.Value(`.pb-row [name="units"]`, &units, chromedp.ByQuery), chromedp.Value(`.pb-row [name="caseUnits"]`, &size, chromedp.ByQuery))
+	if units != "2" || size != "12" || !strings.Contains(read, "You said the quantity counts cases.") {
+		t.Errorf("as cases: %q of %q; %q", units, size, read)
+	}
+	look("file-as-cases")
 }

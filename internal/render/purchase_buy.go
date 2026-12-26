@@ -26,7 +26,11 @@ type PurchaseBuyView struct {
 	// and File says how that was read, right after the upload only.
 	FromFile bool
 	File     *PurchaseBuyFile
-	// OfferFile shows where to choose such a file: on the empty form.
+	// Counts is what the owner said the file's quantity counts: "file" for
+	// what the file says, "cases" or "units".
+	Counts string
+	// OfferFile shows where to choose such a file: on the empty form, and
+	// again when what the quantity counts would bring in more lines.
 	OfferFile bool
 	// LeftOut are the invoice's lines that are not in the form.
 	LeftOut []string
@@ -39,10 +43,14 @@ type PurchaseBuyView struct {
 type PurchaseBuyFile struct {
 	Lines, Filled int    // in the file, and in the form
 	Sum           string // what the lines in the form add up to, "" when there are none
-	Columns       []PurchaseBuyColumn
-	NotUsed       []string // headings
-	Sheet         string
-	OtherSheets   []string // not read
+	// Undecided are the lines left out only because the file doesn't say
+	// what the quantity counts; AsCases and AsUnits how many of them would be
+	// filled in if the owner did.
+	Undecided, AsCases, AsUnits int
+	Columns                     []PurchaseBuyColumn
+	NotUsed                     []string // headings
+	Sheet                       string
+	OtherSheets                 []string // not read
 }
 
 // PurchaseBuyColumn is a column of the file, by its heading there.

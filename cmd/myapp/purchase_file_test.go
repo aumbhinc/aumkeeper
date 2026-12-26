@@ -328,6 +328,107 @@ func TestPurchaseFromAnInvoiceFile(t *testing.T) {
 	s.expect("a known supplier", known, fmt.Sprintf(`<option value="%d" selected>Corner Wholesale</option>`, s.count(`SELECT id FROM suppliers`)), "The supplier, “corner wholesale”, is taken from the top of the file")
 }
 
+// The commonest wholesale layout says neither cases nor units: the owner does
+// (#1760), and only where the file is silent.
+func TestInvoiceFileQuantityCounts(t *testing.T) {
+	s := newFileShop(t, "e2e_invoice_file_counts")
+	keg := s.extra("KEG", "Root beer keg", 60, 20, "0333333333336")
+	stock := func(id int) int { return s.count(`SELECT stock_quantity FROM products WHERE id = $1`, id) }
+	with := func(counts, csv string) string {
+		t.Helper()
+		rec := s.upload(s.owner, "qty.csv", []byte(csv), "action", "file", "counts", counts)
+		if rec.Code != http.StatusOK {
+			t.Fatalf("%s: %d\n%s", counts, rec.Code, snippet(rec.Body.String()))
+		}
+		return rec.Body.String()
+	}
+	rowsAre := func(what, page string, want ...[]string) {
+		t.Helper()
+		if got := formRows(page); !slices.EqualFunc(got, want, func(a, b []string) bool { return slices.Equal(a, b) }) {
+			t.Errorf("%s fills in %q, want %q", what, got, want)
+		}
+	}
+	kegRow := func(units, size, cost string) []string {
+		return []string{itoa(keg), "Root beer keg (KEG)", units, size, cost}
+	}
+	confirm := func(page, invoice, total, said string, wants ...string) {
+		t.Helper()
+		rec := s.owner.do(http.MethodPost, handlers.PurchaseBuyPath, send(page, "supplierName", "Corner Wholesale", "invoice", invoice, "total", total, "pay", "owed", "action", "check"))
+		if rec.Code != http.StatusOK {
+			t.Fatalf("check %s: %d\n%s", invoice, rec.Code, snippet(rec.Body.String()))
+		}
+		s.expect("the check screen of "+invoice, rec.Body.String(), append(wants, said)...)
+		v := hiddenFields(rec.Body.String(), `<form method="post" action="/purchasing/buy">`)
+		v.Set("action", "edit")
+		back := s.owner.do(http.MethodPost, handlers.PurchaseBuyPath, v)
+		s.expect("back from "+invoice, back.Body.String(), said)
+		v.Set("action", "confirm")
+		if rec = s.owner.do(http.MethodPost, handlers.PurchaseBuyPath, v); rec.Code != http.StatusSeeOther {
+			t.Fatalf("confirm %s: %d\n%s", invoice, rec.Code, snippet(rec.Body.String()))
+		}
+	}
+	const saidFile, saidCases, saidUnits = "What the quantity counts was read only from what the file says.", "You said the quantity counts cases.", "You said the quantity counts single units."
+	const one = "UPC,Qty,Pack,Cost,Total\n0333333333336,2,12,25.00,50.00\n"
+	before := s.records()
+
+	page := with("file", one)
+	rowsAre("what the file says", page)
+	s.expect("what the file says", page, "1 line is left out because the file doesn't say whether it counts cases or single units.", "Choose what the quantity counts below, and choose the file again. Cases would fill in 1 more, single units 1 more.",
+		"whether 2 means cases or single units", saidFile, `id="pb-file"`, "Choose the file again")
+	if got := formRows(s.opened("old page.csv", []byte(one))); len(got) != 0 {
+		t.Errorf("a form without the choice fills in %q", got)
+	}
+	for _, bad := range []string{"dozens", "Cases", "<script>"} {
+		rec := s.upload(s.owner, "qty.csv", []byte(one), "action", "file", "counts", bad)
+		if rec.Code != http.StatusBadRequest || !strings.Contains(rec.Body.String(), "Say what the quantity in the file counts") || len(formRows(rec.Body.String())) != 0 {
+			t.Errorf("a choice of %q: %d", bad, rec.Code)
+		}
+	}
+	cases, units := with("cases", one), with("units", one)
+	rowsAre("cases", cases, kegRow("2", "12", "25.00"))
+	rowsAre("single units", units, kegRow("2", "", "25.00"))
+	s.expect("cases", cases, saidCases)
+	s.expect("single units", units, saidUnits)
+	if strings.Contains(cases, `id="pb-undecided"`) || strings.Contains(cases, `id="pb-file"`) {
+		t.Error("the choice is asked for again")
+	}
+	if got := s.records(); got != before {
+		t.Fatalf("the uploads recorded %s, was %s", got, before)
+	}
+	confirm(cases, "Q-1", "50.00", saidCases, "KEG · 2 cases of 12 (24 units) at $25.00 a case", "Stock 10 → 34")
+	if n := s.count(`SELECT count(*) FROM purchase_order_bills WHERE cents = 5000 AND ahead_cents = 0`); stock(keg) != 34 || n != 1 {
+		t.Errorf("as cases: stock %d, %d bills of $50.00", stock(keg), n)
+	}
+	confirm(units, "Q-2", "50.00", saidUnits, "KEG · 2 at $25.00 each", "Stock 34 → 36")
+	if stock(keg) != 36 {
+		t.Errorf("as single units: stock %d, want 36", stock(keg))
+	}
+
+	// Some lines the file decides, whatever the owner says, and some not.
+	const mixed = "UPC,Description,Qty,UOM,Pack,Cost,Total\n" +
+		"0333333333336,silent,2,,12,25.00,50.00\n" +
+		"049000000001,one unit's cost,2,,12,2.10,50.40\n" +
+		"049000000002,cell says units,24,EA,12,2.00,48.00\n" +
+		"049000000003,cell says cases,2,CS,12,25.00,50.00\n" +
+		"049000000004,no case size,3,,,2.00,6.00\n" +
+		"049000000005,wrong total,2,,12,25.00,49.00\n" +
+		"049000000006,units but no total,24,EA,12,2.00,\n" +
+		"049000000007,cases but no total,2,CS,12,25.00,\n"
+	row := func(n int, units, size, cost string) []string {
+		return []string{itoa(s.ids[n]), fmt.Sprintf("Snack %02d (SHOP-%02d)", n, n), units, size, cost}
+	}
+	decided := [][]string{row(1, "2", "12", "25.20"), row(2, "24", "", "2.00"), row(3, "2", "12", "25.00")}
+	page = with("file", mixed)
+	rowsAre("mixed, what the file says", page, append(slices.Clone(decided), row(4, "3", "", "2.00"))...)
+	s.expect("mixed, what the file says", page, "3 lines are left out because", "Cases would fill in 2 more, single units 2 more.", "but its total is $49.00")
+	page = with("cases", mixed)
+	rowsAre("mixed, cases", page, append(append([][]string{kegRow("2", "12", "25.00")}, decided...), row(7, "2", "12", "25.00"))...)
+	s.expect("mixed, cases", page, "you said the quantity counts cases, but the file doesn't say how many units are in this one", "you said the quantity counts cases, but the file says single units", "but its total is $49.00")
+	page = with("units", mixed)
+	rowsAre("mixed, single units", page, append(append([][]string{kegRow("2", "", "25.00")}, decided...), row(4, "3", "", "2.00"), row(6, "24", "", "2.00"))...)
+	s.expect("mixed, single units", page, "you said the quantity counts single units, but the file says cases", "but its total is $49.00")
+}
+
 func TestInvoiceFileMatching(t *testing.T) {
 	s := newFileShop(t, "e2e_invoice_file_match")
 	twin1, twin2 := s.extra("TWIN-1", "Twin bar", 5, 2), s.extra("TWIN-2", "Twin bar", 5, 2)
