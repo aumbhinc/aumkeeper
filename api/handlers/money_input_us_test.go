@@ -136,6 +136,10 @@ func (s *ledgerSpy) Categories(context.Context, int) ([]string, []string, error)
 	return nil, nil, nil
 }
 
+func (s *ledgerSpy) SellsFood(context.Context, int) (bool, error) {
+	return false, nil
+}
+
 // inBusiness signs a request in as the owner of a business in currency.
 func inBusiness(r *http.Request, currency string) *http.Request {
 	return r.WithContext(context.WithValue(r.Context(), accountKey{}, domain.Account{
