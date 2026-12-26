@@ -8,23 +8,26 @@ import (
 	"strconv"
 
 	"aumkeeper/internal/accounting"
+	"aumkeeper/internal/config"
 	"aumkeeper/internal/domain"
 	"aumkeeper/internal/render"
 	"aumkeeper/internal/repository"
 )
 
-// CashOpeningPath is the owner's review page for the one-time opening cash
-// adjustment (#831).
+// CashOpeningPath is the owner's review page for the opening cash
+// adjustment (#831) and any later difference (#1657).
 const CashOpeningPath = "/cash-opening"
 
 // CashOpeningStore is the part of repository.CashDrawerStore this page uses.
 type CashOpeningStore interface {
 	CashOpening(ctx context.Context, ws int) (repository.CashOpening, error)
-	AdjustCashOpening(ctx context.Context, ws, actor int, confirmCents int64) (repository.CashOpening, error)
+	AdjustCashOpening(ctx context.Context, ws, actor int, confirmCents int64, seen int) (repository.CashOpening, error)
 }
 
 // CashOpeningHandler shows the cash history before the first synced drawer
-// day and lets the owner confirm clearing it to Opening balance equity, once.
+// day and lets the owner confirm clearing it to Opening balance equity. If
+// cash for those days is recorded or removed after that, the page shows the
+// difference again and the owner confirms a further adjustment for it.
 // Owners, administrators and accountants may review it; only the owner confirms, and the
 // store checks that again inside the posting transaction.
 type CashOpeningHandler struct {
@@ -66,14 +69,23 @@ func (h *CashOpeningHandler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			http.Error(w, "Review the amount again before confirming.", http.StatusBadRequest)
 			return
 		}
+		// A page from before #1657 sends no count; it reads as none, so a
+		// further adjustment from it is refused as changed, never posted.
+		seen := 0
+		if v := r.PostForm.Get("seen"); v != "" {
+			if seen, err = strconv.Atoi(v); err != nil || seen < 0 {
+				http.Error(w, "Review the amount again before confirming.", http.StatusBadRequest)
+				return
+			}
+		}
 		state, err := h.store.CashOpening(r.Context(), ws)
 		switch {
-		case err == nil && state.Adjusted:
+		case err == nil && state.HistoryCents == 0 && state.Adjusted:
 			message, status = "The opening adjustment was already confirmed. Nothing was posted.", http.StatusConflict
 		case err == nil && state.HistoryCents == 0:
 			message, status = "There is no cash history to adjust. Nothing was posted.", http.StatusUnprocessableEntity
 		case err == nil:
-			_, err = h.store.AdjustCashOpening(r.Context(), ws, acct.User.ID, reviewed)
+			_, err = h.store.AdjustCashOpening(r.Context(), ws, acct.User.ID, reviewed, seen)
 			switch {
 			case err == nil:
 				http.Redirect(w, r, CashOpeningPath, http.StatusSeeOther)
@@ -115,8 +127,22 @@ func (h *CashOpeningHandler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		if amount < 0 {
 			amount = -amount
 		}
-		view.Amount = businessCurrency(r).Format(domain.Dollars(amount))
+		cur := businessCurrency(r)
+		view.Amount = cur.Cents(amount)
+		view.Seen = len(state.Adjustments)
+		loc := config.BusinessLocation(r.Context(), config.Location())
+		for _, a := range state.Adjustments {
+			c := a.Cents
+			if c < 0 {
+				c = -c
+			}
+			view.History = append(view.History, render.CashOpeningEntry{
+				Day: a.PostedAt.In(loc).Format("Jan 2, 2006"), Amount: cur.Cents(c), Removed: a.Cents > 0,
+			})
+		}
 		switch {
+		case state.Adjusted && state.HistoryCents != 0:
+			view.State = "changed"
 		case state.Adjusted:
 			view.State = "done"
 		case state.HistoryCents == 0:

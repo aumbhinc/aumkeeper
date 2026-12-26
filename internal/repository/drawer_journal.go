@@ -87,8 +87,10 @@ func postDrawer(ctx context.Context, tx pgx.Tx, ws, actor int, day time.Time, so
 //     anchor, or a gap day opened late) is history: its float, pay-outs,
 //     paid-ins and variance post nothing, because a later counted float
 //     already re-pegged 1100 and posting them again would double count
-//     (#831). Cash before the anchor is cleared by the one-time, owner
-//     confirmed opening adjustment (AdjustCashOpening).
+//     (#831). Cash before the anchor is cleared by the owner confirmed
+//     opening adjustment (AdjustCashOpening), and cash recorded or removed
+//     for those days later by a further confirmed adjustment (#1657). They
+//     are dated before the anchor, so the baseline never counts them.
 //   - A day that is never closed posts no variance; the difference between
 //     its expected cash and the next float lands in 1131 (cash moved to or
 //     from the till), not 6235, because nobody counted the drawer.

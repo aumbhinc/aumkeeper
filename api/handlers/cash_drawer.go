@@ -130,6 +130,24 @@ func (h *CashDrawerHandler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	}
 	view := drawerView(drawer, today, loc, action, reviewing && (status == http.StatusOK || action.Kind == "close"), businessCurrency(r))
 	view.Error = message
+	if o, ok := h.store.(interface {
+		CashOpening(context.Context, int) (repository.CashOpening, error)
+	}); ok {
+		// The opening adjustment was confirmed, and cash for days before the
+		// first drawer day changed since: say so here, where the owner works
+		// every day, not only on the opening page (#1657).
+		state, err := o.CashOpening(r.Context(), acct.Workspace.ID)
+		switch {
+		case err == nil && state.Adjusted && state.HistoryCents != 0:
+			off := state.HistoryCents
+			if off < 0 {
+				off = -off
+			}
+			view.OpeningOff, view.OpeningMore = businessCurrency(r).Cents(off), state.HistoryCents > 0
+		case err != nil && !errors.Is(err, repository.ErrOpeningNoAnchor):
+			log.Printf("read cash opening: %v", err)
+		}
+	}
 	switch action.Kind {
 	case "open":
 		view.OpeningInput = r.PostForm.Get("amount")
