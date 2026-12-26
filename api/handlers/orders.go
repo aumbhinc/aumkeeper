@@ -152,6 +152,12 @@ func (h *OrdersHandler) list(w http.ResponseWriter, r *http.Request) {
 					view.Notice = row.Code + " was placed."
 				case domain.OrderStatusFulfilled:
 					view.Notice = row.Code + " was marked fulfilled."
+					if row.InvoiceID != 0 && !row.InvoiceVoid {
+						// An order with no invoice gets one as it is
+						// fulfilled (#1662); say where the sale now is,
+						// never on a voided invoice.
+						view.Notice = row.Code + " was marked fulfilled. Its sale is on " + row.InvoiceCode + "."
+					}
 				case domain.OrderStatusCancelled:
 					view.Notice = row.Code + " was cancelled and its stock put back."
 				}
@@ -175,6 +181,10 @@ func (h *OrdersHandler) list(w http.ResponseWriter, r *http.Request) {
 		view.Error = "That form was already used for a different step on this order, so nothing changed. Reload the page and try again."
 	case "cancelled":
 		view.Error = "A cancelled order cannot be invoiced."
+	case "voided":
+		view.Error = "This order's invoice was voided, and an order can't have a second invoice, so it was not marked fulfilled: its sale would be missing from your books. Nothing changed. If the customer is getting the goods, cancel this order and place a new one; marking the new one fulfilled issues its invoice."
+	case "booksclosed":
+		view.Error = "The books are closed for today's date, so this order could not be invoiced and marked fulfilled. Nothing changed."
 	}
 	// No order opens unless asked for: on a phone the card is a sheet
 	// over the list. Wide screens show the first one from script.
@@ -836,6 +846,10 @@ func (h *OrdersHandler) setStatus(w http.ResponseWriter, r *http.Request) {
 		http.Redirect(w, r, fmt.Sprintf("/orders?id=%d&error=status", id), http.StatusSeeOther)
 	case errors.Is(err, services.ErrOrderInvoiced):
 		http.Redirect(w, r, fmt.Sprintf("/orders?id=%d&error=invoiced", id), http.StatusSeeOther)
+	case errors.Is(err, services.ErrOrderInvoiceVoided):
+		http.Redirect(w, r, fmt.Sprintf("/orders?id=%d&error=voided", id), http.StatusSeeOther)
+	case errors.Is(err, accounting.ErrPeriodClosed):
+		http.Redirect(w, r, fmt.Sprintf("/orders?id=%d&error=booksclosed", id), http.StatusSeeOther)
 	case err != nil:
 		log.Println("❌ SetOrderStatus error:", err)
 		http.Error(w, "The order could not be updated. Please try again.", http.StatusInternalServerError)
@@ -1124,6 +1138,7 @@ func orderRow(o domain.Order) render.OrderRow {
 	if o.InvoiceID != 0 {
 		row.InvoiceID = o.InvoiceID
 		row.InvoiceCode = domain.Invoice{Number: o.InvoiceNumber}.Code()
+		row.InvoiceVoid = o.InvoiceVoid
 	}
 	for _, it := range o.Items {
 		row.ItemCount += it.Quantity

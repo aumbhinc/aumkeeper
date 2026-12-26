@@ -43,6 +43,13 @@ var ErrPickupDeclineRequired = errors.New("online pickups are cancelled by decli
 // invoice that is not void.
 var ErrOrderInvoiced = errors.New("order has an invoice")
 
+// ErrOrderInvoiceVoided is returned when fulfilling an open order whose
+// only invoice was voided (#1662). An order has at most one invoice, so
+// fulfilling it would hand the goods over with no sale in the books.
+// SetStatus changes nothing: the owner cancels the order (its stock comes
+// back) and places a new one, whose fulfilment issues its invoice.
+var ErrOrderInvoiceVoided = errors.New("the order's invoice was voided")
+
 // ErrAlreadyPlaced is returned by Create and CreateSale when an order with
 // the same client token was already placed: the form was submitted twice.
 // ID is that order.
@@ -133,9 +140,13 @@ type OrderRepository interface {
 	Page(ctx context.Context, workspaceID int, q OrderPage) (OrderPageResult, error)
 
 	// SetStatus moves an open order to fulfilled or cancelled. Cancelling
-	// puts its quantities back into stock. ErrNotFound for an unknown
-	// order; ErrStatusChange if the order is not open; ErrOrderInvoiced
-	// when cancelling an order whose invoice is not void.
+	// puts its quantities back into stock. Fulfilling an order that was
+	// never invoiced issues its invoice, dated the business's today and due
+	// in InvoiceTermsDays, so the sale reaches the books (#1662).
+	// ErrNotFound for an unknown order; ErrStatusChange if the order is not
+	// open; ErrOrderInvoiced when cancelling an order whose invoice is not
+	// void; ErrOrderInvoiceVoided when fulfilling an order whose invoice was
+	// voided; ErrPeriodClosed when the books are closed for today.
 	SetStatus(ctx context.Context, workspaceID, orderID int, status string) error
 
 	// PlacedWith returns the order placed with a client token, or 0.
@@ -855,7 +866,8 @@ func (r *orderRepository) listIDs(ctx context.Context, workspaceID int, want []i
 		       COALESCE(NULLIF(TRIM(c.first_name || ' ' || c.last_name), ''), c.company),
 		       o.order_date, o.status, o.notes, o.channel, o.service, o.subtotal::float8, o.discount::float8, o.tax_rate::float8,
 		       o.tax::float8, o.total::float8, o.created_at, o.updated_at,
-		       COALESCE(i.id, 0), COALESCE(i.number, 0), w.country, w.tax_name, COALESCE(o.tax_name, ''), o.tax_inclusive, o.tax_removed::float8
+		       COALESCE(i.id, 0), COALESCE(i.number, 0), COALESCE(i.status = 'void', false),
+		       w.country, w.tax_name, COALESCE(o.tax_name, ''), o.tax_inclusive, o.tax_removed::float8
 		FROM orders o
 		JOIN workspaces w ON w.id = o.workspace_id
 		JOIN customers c ON c.id = o.customer_id
@@ -874,7 +886,7 @@ func (r *orderRepository) listIDs(ctx context.Context, workspaceID int, want []i
 		if err := rows.Scan(&o.ID, &o.WorkspaceID, &o.Number, &o.CustomerID, &o.CustomerName,
 			&o.OrderDate, &o.Status, &o.Notes, &o.Channel, &o.Service, &o.Subtotal, &o.Discount, &o.TaxRate,
 			&o.Tax, &o.Total, &o.CreatedAt, &o.UpdatedAt,
-			&o.InvoiceID, &o.InvoiceNumber, &country, &taxName, &o.TaxName, &o.TaxInclusive, &o.TaxRemoved); err != nil {
+			&o.InvoiceID, &o.InvoiceNumber, &o.InvoiceVoid, &country, &taxName, &o.TaxName, &o.TaxInclusive, &o.TaxRemoved); err != nil {
 			rows.Close()
 			return nil, fmt.Errorf("scan order: %w", err)
 		}
@@ -915,14 +927,20 @@ func (r *orderRepository) listIDs(ctx context.Context, workspaceID int, want []i
 }
 
 func (r *orderRepository) SetStatus(ctx context.Context, workspaceID, orderID int, status string) error {
-	tx, err := r.repos.DB.Begin(ctx)
+	tx, err := r.repos.beginAudited(ctx)
 	if err != nil {
 		return fmt.Errorf("begin: %w", err)
 	}
 	defer tx.Rollback(ctx)
 
 	// Before the order too: a refund locks the workspace, then the order.
-	if err := shareWorkspace(ctx, tx, workspaceID); err != nil {
+	// Fulfilling may issue an invoice, whose numbering needs the workspace
+	// itself, as creating one does.
+	if status == domain.OrderStatusFulfilled {
+		if err := lockDrawerWorkspace(ctx, tx, workspaceID); err != nil {
+			return err
+		}
+	} else if err := shareWorkspace(ctx, tx, workspaceID); err != nil {
 		return err
 	}
 	var current, channel string
@@ -947,6 +965,33 @@ func (r *orderRepository) SetStatus(ctx context.Context, workspaceID, orderID in
 
 	if status == domain.OrderStatusCancelled {
 		if err := cancelOrderTx(ctx, tx, workspaceID, orderID); err != nil {
+			return err
+		}
+	}
+	if status == domain.OrderStatusFulfilled {
+		// The goods are handed over: a pay-later order with no invoice is
+		// invoiced now, so its sale, its cost and what the customer owes
+		// reach the books with them (#1662), as an unpaid pickup's handover
+		// does (#1108). An order that already has one keeps it. One whose
+		// invoice was voided can't get a second, so it is not fulfilled:
+		// its sale would be missing from the books while the page called
+		// it done. Nothing changes; the owner cancels it and places a new
+		// order. (A pickup handover goes ahead and the pickup check lists
+		// it; the orders page has no such check.)
+		var voided bool
+		if err := tx.QueryRow(ctx, `SELECT EXISTS (SELECT 1 FROM invoices WHERE order_id = $1 AND workspace_id = $2)
+			AND NOT EXISTS (SELECT 1 FROM invoices WHERE order_id = $1 AND workspace_id = $2 AND status <> 'void')`,
+			orderID, workspaceID).Scan(&voided); err != nil {
+			return fmt.Errorf("check invoice: %w", err)
+		}
+		if voided {
+			return ErrOrderInvoiceVoided
+		}
+		day, err := businessDay(ctx, tx, workspaceID, time.Now())
+		if err != nil {
+			return err
+		}
+		if _, err := issueHandoverInvoice(ctx, tx, workspaceID, orderID, day, InvoiceTermsDays, 0); err != nil {
 			return err
 		}
 	}
