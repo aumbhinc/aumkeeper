@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"log"
 	"net/http"
+	"regexp"
 	"slices"
 	"strconv"
 	"strings"
@@ -63,6 +64,7 @@ type buyPlanRow struct {
 	supplier int64
 	picked   bool
 	problem  string
+	badUnits bool // the problem is in the quantity
 	gone     bool // the supplier the form names can't be ordered from any more
 }
 
@@ -71,6 +73,7 @@ type buyPlan struct {
 	facts     *advice.Facts
 	rows      []buyPlanRow
 	all       int // products to order, also those not in rows
+	covered   int // running low, but in orders not sent yet
 	unjudged  int
 	suppliers []repository.Supplier
 	other     int64
@@ -117,7 +120,7 @@ func (h *PurchasePlanHandler) ServeHTTP(w http.ResponseWriter, r *http.Request) 
 	if token == "" {
 		token = newFormToken()
 	}
-	const conflict = "Something was ordered, received or cancelled since this page was opened, so nothing was saved. The changed products are marked and have new quantities. Check them and try again."
+	const conflict = "What is in stock or on order has changed since this page was opened, so nothing was saved. The changed products are marked and have new quantities. Check them and try again."
 	changed, problem := p.read(r)
 	switch {
 	case changed:
@@ -129,9 +132,11 @@ func (h *PurchasePlanHandler) ServeHTTP(w http.ResponseWriter, r *http.Request) 
 		h.show(w, r, http.StatusUnprocessableEntity, token, p, problem)
 	case r.PostFormValue("action") != "draft":
 		h.show(w, r, http.StatusOK, token, p, "")
+	case p.unseen(r):
+		h.show(w, r, http.StatusOK, token, p, "You chose another supplier, so the prices or quantities below are new. Nothing was saved yet. Check them, then make the orders.")
 	default:
-		orders, expected := p.orders()
-		ids, again, err := repository.CreatePlannedOrders(r.Context(), h.Pool, acct.Workspace.ID, token, orders, expected, acct.User)
+		orders, shown := p.orders()
+		ids, again, err := repository.CreatePlannedOrders(r.Context(), h.Pool, acct.Workspace.ID, token, orders, shown, acct.User)
 		switch {
 		case errors.Is(err, repository.ErrPOChanged):
 			// Somebody was quicker: show the plan as it is now.
@@ -145,8 +150,10 @@ func (h *PurchasePlanHandler) ServeHTTP(w http.ResponseWriter, r *http.Request) 
 			http.Error(w, "Only the workspace owner or an admin can plan purchases.", http.StatusForbidden)
 		case errors.Is(err, repository.ErrPOProduct), errors.Is(err, repository.ErrSupplierArchived), errors.Is(err, repository.ErrNotFound):
 			h.show(w, r, http.StatusConflict, token, p, "A product or supplier in this plan was just removed. Nothing was saved. Open the plan again.")
-		case errors.Is(err, repository.ErrPOLines), errors.Is(err, repository.ErrPOKey):
-			h.show(w, r, http.StatusUnprocessableEntity, newFormToken(), p, "These orders could not be saved as they are. Lower any very large quantity and try again.")
+		case errors.Is(err, repository.ErrPOLines):
+			h.show(w, r, http.StatusUnprocessableEntity, token, p, "These orders are too large to save. Lower the largest quantities and try again.")
+		case errors.Is(err, repository.ErrPOKey):
+			h.show(w, r, http.StatusUnprocessableEntity, newFormToken(), p, "The orders could not be saved. Please try again.")
 		case err != nil:
 			log.Println("❌ Purchasing plan orders:", err)
 			h.show(w, r, http.StatusInternalServerError, token, p, "The orders could not be saved. Please try again.")
@@ -204,8 +211,8 @@ func (h *PurchasePlanHandler) load(r *http.Request, userID int) (*buyPlan, error
 	for _, s := range p.suppliers {
 		leads[int(s.ID)] = s.LeadTimeDays
 	}
-	lines, unjudged := advice.BuyPlan(f, leads)
-	p.unjudged, p.all = unjudged, len(lines)
+	lines, covered, unjudged := advice.BuyPlan(f, leads)
+	p.covered, p.unjudged, p.all = covered, unjudged, len(lines)
 	for _, l := range lines {
 		p.rows = append(p.rows, buyPlanRow{BuyLine: l, typed: strconv.FormatInt(l.Units, 10), units: l.Units, supplier: int64(l.Suggested), picked: true})
 	}
@@ -214,8 +221,9 @@ func (h *PurchasePlanHandler) load(r *http.Request, userID int) (*buyPlan, error
 
 // read puts what the form says into the plan and keeps the products that were
 // on its page. changed is set when a ticked product no longer needs ordering,
-// or what is on order for it isn't what the page showed: ordering it as typed
-// would buy it twice, so its quantity goes back to what is needed now.
+// or there is more of it in stock and on order than the page showed: ordering
+// it as typed would buy it twice, so its quantity goes back to what is needed
+// now.
 func (p *buyPlan) read(r *http.Request) (changed bool, problem string) {
 	picked := map[int]bool{}
 	for _, s := range r.PostForm["pick"] {
@@ -230,6 +238,7 @@ func (p *buyPlan) read(r *http.Request) (changed bool, problem string) {
 	if !known(p.other) {
 		p.other = 0
 	}
+	const goneText = "That supplier can't be ordered from any more. Choose another."
 	fail := func(row *buyPlanRow, mark, what string) {
 		row.problem = mark
 		if problem == "" {
@@ -251,24 +260,29 @@ func (p *buyPlan) read(r *http.Request) (changed bool, problem string) {
 		if row.gone = from != "" && !known(row.supplier); row.gone {
 			row.supplier = 0
 		}
-		if r.PostFormValue("seen-"+id) != strconv.FormatInt(row.OnOrder+row.Unsent, 10) {
+		if seen, err := strconv.ParseInt(r.PostFormValue("seen-"+id), 10, 64); err != nil || row.have() > seen {
 			row.units = row.Need(int(p.from(*row)))
 			row.typed = strconv.FormatInt(row.units, 10)
-			row.problem = fmt.Sprintf("Changed since you opened this page: %s on the way and %d in orders not sent yet.", productUnits(row.OnOrder), row.Unsent)
+			row.problem = fmt.Sprintf("Changed since you opened this page: now %d in stock, %d on the way and %d in orders not sent yet.", row.Stock, row.OnOrder, row.Unsent)
 			changed = changed || row.picked
+			if row.units == 0 {
+				row.picked = false
+				row.problem += " None needed from this supplier."
+			}
+			if row.gone {
+				row.problem += " " + goneText
+			}
 			continue
 		}
 		row.typed = strings.TrimSpace(r.PostFormValue("units-" + id))
-		n, err := strconv.ParseInt(strings.ReplaceAll(row.typed, ",", ""), 10, 64)
-		if row.units = n; err != nil || n <= 0 || n > planMaxUnits {
-			row.units = 0
-		}
+		row.units = wholeUnits(row.typed)
 		switch {
 		case !row.picked:
 		case row.units == 0:
+			row.badUnits = true
 			fail(row, "Enter a whole number of units from 1 to 1,000,000.", "Correct the marked quantities.")
 		case row.gone:
-			fail(row, "That supplier can't be ordered from any more. Choose another.", "Choose a supplier for the marked products.")
+			fail(row, goneText, "Choose a supplier for the marked products.")
 		case p.from(*row) == 0:
 			fail(row, "Choose a supplier.", "Choose a supplier for the marked products.")
 		}
@@ -278,6 +292,38 @@ func (p *buyPlan) read(r *http.Request) (changed bool, problem string) {
 		problem = "Tick at least one product to order."
 	}
 	return changed || p.dropped > 0, problem
+}
+
+var unitsTyped = regexp.MustCompile(`^(\d+|\d{1,3}(,\d{3})+)$`)
+
+// wholeUnits reads a quantity such as 1200 or 1,200, 0 when it isn't one.
+func wholeUnits(s string) int64 {
+	if !unitsTyped.MatchString(s) {
+		return 0
+	}
+	n, err := strconv.ParseInt(strings.ReplaceAll(s, ",", ""), 10, 64)
+	if err != nil || n > planMaxUnits {
+		return 0
+	}
+	return n
+}
+
+// have is how many units there are, in stock and in orders.
+func (row buyPlanRow) have() int64 { return max(row.Stock, 0) + row.OnOrder + row.Unsent }
+
+// unseen reports whether a ticked product is now ordered from a supplier other
+// than the one its price and quantity on the page were for, with another price
+// or quantity: the owner should see those before there is an order.
+func (p *buyPlan) unseen(r *http.Request) bool {
+	return slices.ContainsFunc(p.rows, func(row buyPlanRow) bool {
+		shown, _ := strconv.ParseInt(r.PostFormValue("shown-"+strconv.Itoa(row.ProductID)), 10, 64)
+		if !row.picked || shown == p.from(row) {
+			return false
+		}
+		before := row
+		before.supplier, before.gone = shown, true
+		return p.line(before) != p.line(row) || row.Need(int(shown)) != row.Need(int(p.from(row)))
+	})
 }
 
 // from is the supplier a row is ordered from, 0 for none yet.
@@ -298,10 +344,10 @@ func (p *buyPlan) line(row buyPlanRow) repository.POLineInput {
 }
 
 // orders are the ticked rows as draft orders, one for each supplier, and how
-// many units of each product are already on order.
-func (p *buyPlan) orders() (out []repository.PurchaseOrderInput, expected map[int]int64) {
+// many units of each product there are already.
+func (p *buyPlan) orders() (out []repository.PurchaseOrderInput, shown map[int]int64) {
 	at := map[int64]int{}
-	expected = map[int]int64{}
+	shown = map[int]int64{}
 	for _, row := range p.rows {
 		if !row.picked {
 			continue
@@ -314,9 +360,9 @@ func (p *buyPlan) orders() (out []repository.PurchaseOrderInput, expected map[in
 			out = append(out, repository.PurchaseOrderInput{SupplierID: id, Note: "From the buying plan"})
 		}
 		out[i].Lines = append(out[i].Lines, p.line(row))
-		expected[row.ProductID] = row.OnOrder + row.Unsent
+		shown[row.ProductID] = row.have()
 	}
-	return out, expected
+	return out, shown
 }
 
 // lineText says what an order line comes to.
@@ -372,7 +418,7 @@ func planWhy(l advice.BuyLine, from int64) string {
 
 func (h *PurchasePlanHandler) show(w http.ResponseWriter, r *http.Request, status int, token string, p *buyPlan, problem string) {
 	cur := businessCurrency(r)
-	v := render.PurchasePlanView{Error: problem, Token: token, More: p.all - len(p.rows), Cut: p.facts.Cut, Dropped: p.dropped, Other: p.other, Unjudged: p.unjudged,
+	v := render.PurchasePlanView{Error: problem, Token: token, More: p.all - len(p.rows), Cut: p.facts.Cut, Dropped: p.dropped, Other: p.other, Covered: p.covered, Unjudged: p.unjudged,
 		NotCounted: p.facts.NotCounted, Period: dateRange(p.facts.From, p.facts.To)}
 	name := map[int64]string{}
 	for _, s := range p.suppliers {
@@ -385,7 +431,7 @@ func (h *PurchasePlanHandler) show(w http.ResponseWriter, r *http.Request, statu
 	var all int64
 	for _, row := range p.rows {
 		line := render.PurchasePlanLine{ProductID: row.ProductID, Name: row.Name, Why: planWhy(row.BuyLine, p.from(row)), Units: row.typed,
-			SupplierID: row.supplier, Seen: row.OnOrder + row.Unsent, Picked: row.picked, Problem: row.problem}
+			SupplierID: row.supplier, Shown: p.from(row), Gone: row.gone, Seen: row.have(), Picked: row.picked, Problem: row.problem, BadUnits: row.badUnits}
 		if row.supplier == 0 {
 			v.NeedsOther = true
 			if row.picked && p.from(row) == 0 {

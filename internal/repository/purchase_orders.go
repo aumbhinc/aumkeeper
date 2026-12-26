@@ -14,6 +14,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"slices"
 	"strings"
 	"time"
 	"unicode/utf8"
@@ -48,7 +49,7 @@ var (
 	ErrPOText              = errors.New("order note or reference is too long")
 	ErrPOLines             = errors.New("an order needs 1 to 200 lines, each a different product with whole units above zero, a case size and a cost in range")
 	ErrPOProduct           = errors.New("a product on the order is not an active product of this business")
-	ErrPOChanged           = errors.New("what is on order for a product has changed")
+	ErrPOChanged           = errors.New("there is more of a product in stock or on order than was shown")
 	ErrPOState             = errors.New("the order is not in a state that allows that")
 	ErrPOReceiveLine       = errors.New("a received line is not on this order")
 	ErrOverReceipt         = errors.New("more units than are still outstanding on the order line")
@@ -378,26 +379,30 @@ func CreatePurchaseOrder(ctx context.Context, pool *pgxpool.Pool, ws int, in Pur
 // CreatePlannedOrders saves the draft orders of one buying plan, all of them
 // or none, and returns their ids. form is the form's one-time key, at most 40
 // characters, and takes the place of each order's own: when it already made
-// orders, whatever they were, those come back with again set. expected is how
-// many units of each product the owner was shown as on order or in unsent
-// orders. ErrPOChanged when that is no longer so, since somebody else has
-// ordered or received some.
-func CreatePlannedOrders(ctx context.Context, pool *pgxpool.Pool, ws int, form string, in []PurchaseOrderInput, expected map[int]int64, by domain.User) (ids []int64, again bool, err error) {
+// orders, whatever they were, those come back with again set. shown is how
+// many units of each product the owner saw in stock and in orders together.
+// ErrPOChanged when there are more by now: somebody else ordered or received
+// some, and these orders would buy them twice. Sales only make it fewer.
+func CreatePlannedOrders(ctx context.Context, pool *pgxpool.Pool, ws int, form string, in []PurchaseOrderInput, shown map[int]int64, by domain.User) (ids []int64, again bool, err error) {
 	if !validReceiptKey(form) || len(form) > maxPOReceiveID || len(in) == 0 {
 		return nil, false, ErrPOKey
 	}
 	for i := range in {
 		in[i].Key = fmt.Sprintf("%s-%d", form, i)
+		// Deliveries lock products in line order.
+		slices.SortFunc(in[i].Lines, func(a, b POLineInput) int { return cmp.Compare(a.ProductID, b.ProductID) })
 	}
 	errAgain := errors.New("form already used")
-	out, err := createPurchaseOrders(ctx, pool, ws, in, by, func(tx pgx.Tx) error {
-		if ids, err = PurchaseOrdersOfForm(ctx, tx, ws, form); err != nil {
-			return err
-		}
-		if len(ids) > 0 {
-			return errAgain
-		}
-		return checkOutstanding(ctx, tx, ws, expected)
+	out, err := onceMore(func() ([]PurchaseOrder, error) {
+		return createPurchaseOrders(ctx, pool, ws, in, by, func(tx pgx.Tx) error {
+			if ids, err = PurchaseOrdersOfForm(ctx, tx, ws, form); err != nil {
+				return err
+			}
+			if len(ids) > 0 {
+				return errAgain
+			}
+			return checkShown(ctx, tx, ws, in, shown)
+		})
 	})
 	if errors.Is(err, errAgain) {
 		return ids, true, nil
@@ -411,33 +416,41 @@ func CreatePlannedOrders(ctx context.Context, pool *pgxpool.Pool, ws int, form s
 	return ids, false, nil
 }
 
-// checkOutstanding returns ErrPOChanged unless each product has that many
-// units on orders that are neither received nor cancelled.
-func checkOutstanding(ctx context.Context, tx pgx.Tx, ws int, expected map[int]int64) error {
-	var products []int64
-	for id := range expected {
-		products = append(products, int64(id))
+// checkShown locks the products of planned orders and returns ErrPOChanged
+// when there is more of one, in stock and in orders that are neither received
+// nor cancelled, than was shown. It locks them in id order, as refunds and
+// counts do: order lines lock them too, in the order they are added.
+func checkShown(ctx context.Context, tx pgx.Tx, ws int, in []PurchaseOrderInput, shown map[int]int64) error {
+	var products []int
+	for _, o := range in {
+		for _, l := range o.Lines {
+			products = append(products, l.ProductID)
+		}
+	}
+	if _, err := tx.Exec(ctx, `SELECT 1 FROM products WHERE workspace_id = $1 AND id = ANY($2) ORDER BY id FOR KEY SHARE`, ws, products); err != nil {
+		return fmt.Errorf("lock planned products: %w", err)
 	}
 	rows, err := tx.Query(ctx, `
-		SELECT p.id, COALESCE((
+		SELECT p.id, p.stock_quantity + COALESCE((
 			SELECT SUM(`+poStockOutstandingSQL+`) FROM purchase_order_lines l
 			JOIN purchase_orders o ON o.workspace_id = l.workspace_id AND o.id = l.po_id
 			WHERE l.workspace_id = $1 AND l.product_id = p.id AND o.status IN ('draft', 'approved', 'sent', 'partly_received')), 0)::bigint
-		FROM unnest($2::bigint[]) AS p(id)`, ws, products)
+		FROM products p WHERE p.workspace_id = $1 AND p.id = ANY($2)`, ws, products)
 	if err != nil {
 		return fmt.Errorf("read units on order: %w", err)
 	}
 	var id, now int64
-	_, err = pgx.ForEachRow(rows, []any{&id, &now}, func() error {
-		if now != expected[int(id)] {
-			return ErrPOChanged
-		}
+	changed := false
+	if _, err = pgx.ForEachRow(rows, []any{&id, &now}, func() error {
+		changed = changed || now > shown[int(id)]
 		return nil
-	})
-	if err != nil && !errors.Is(err, ErrPOChanged) {
+	}); err != nil {
 		return fmt.Errorf("read units on order: %w", err)
 	}
-	return err
+	if changed {
+		return ErrPOChanged
+	}
+	return nil
 }
 
 // createPurchaseOrders saves draft orders, all of them or none. first, when

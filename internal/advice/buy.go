@@ -45,7 +45,8 @@ type BuyLine struct {
 	DaysLeft  int // of stock alone; 0 when it is sold out
 	// Offers are the suppliers it was bought from lately, cheapest first.
 	// Suggested is the one to order from, 0 with none on record: the last
-	// one, or another that charged at least 5% less.
+	// one, or another that charged at least 5% less and delivers as soon, or
+	// before stock runs out.
 	Offers    []Offer
 	Suggested int
 	// Unnamed is the last delivery when it named no supplier, nil otherwise.
@@ -80,6 +81,9 @@ func (l BuyLine) Lead(supplier int) (n int, known bool) {
 	return n, true
 }
 
+// left is how many days stock and what is on its way last.
+func (l BuyLine) left() float64 { return float64(max(l.Stock, 0)+l.OnOrder) / l.rate }
+
 // Need is how many units to order from a supplier: enough for its delivery
 // time and coverDays more, less what is already in an unsent order.
 func (l BuyLine) Need(supplier int) int64 {
@@ -89,10 +93,10 @@ func (l BuyLine) Need(supplier int) int64 {
 
 // BuyPlan is what to order now, soonest to run out first. leads holds every
 // supplier that can still be ordered from, with its delivery time in days, 0
-// for none on file. unjudged is how many products on the shelf are too new, or
-// sold too little, to say anything about.
-func BuyPlan(f *Facts, leads map[int]int) (lines []BuyLine, unjudged int) {
-	left := func(l BuyLine) float64 { return float64(max(l.Stock, 0)+l.OnOrder) / l.rate }
+// for none on file. covered is how many products are running low but have
+// enough in orders not sent yet, and unjudged how many on the shelf are too
+// new, or sold too little, to say anything about.
+func BuyPlan(f *Facts, leads map[int]int) (lines []BuyLine, covered, unjudged int) {
 	for i := range f.Products {
 		p := &f.Products[i]
 		if !p.onShelf() {
@@ -107,14 +111,19 @@ func BuyPlan(f *Facts, leads map[int]int) (lines []BuyLine, unjudged int) {
 			DaysLeft: int(float64(max(p.Stock, 0)) / rate), CostCents: p.CostCents, product: p, rate: rate, leads: leads}
 		b.offers(f.Today)
 		b.Units = b.Need(b.Suggested)
-		if days, _ := b.Lead(b.Suggested); b.Units > 0 && left(b) < float64(days+reviewDays) {
+		days, _ := b.Lead(b.Suggested)
+		switch soon := float64(days + reviewDays); {
+		case b.left() >= soon:
+		case b.Units == 0 || b.left()+float64(b.Unsent)/rate >= soon:
+			covered++
+		default:
 			lines = append(lines, b)
 		}
 	}
 	slices.SortStableFunc(lines, func(a, b BuyLine) int {
-		return cmp.Or(cmp.Compare(left(a), left(b)), cmp.Compare(strings.ToLower(a.Name), strings.ToLower(b.Name)), cmp.Compare(a.ProductID, b.ProductID))
+		return cmp.Or(cmp.Compare(a.left(), b.left()), cmp.Compare(strings.ToLower(a.Name), strings.ToLower(b.Name)), cmp.Compare(a.ProductID, b.ProductID))
 	})
-	return lines, unjudged
+	return lines, covered, unjudged
 }
 
 // offers fills in the latest price of each supplier in the last supplierDays,
@@ -147,7 +156,14 @@ func (l *BuyLine) offers(today time.Time) {
 	}
 	slices.SortStableFunc(l.Offers, func(a, b Offer) int { return cmp.Compare(a.UnitCents, b.UnitCents) })
 	l.Suggested = last.SupplierID
-	if best := l.Offers[0]; best.UnitCents <= last.UnitCents*0.95 {
-		l.Suggested = best.SupplierID
+	usual, _ := l.Lead(last.SupplierID)
+	for _, o := range l.Offers { // cheapest first
+		if o.UnitCents > last.UnitCents*0.95 {
+			break
+		}
+		if days, _ := l.Lead(o.SupplierID); days <= usual || float64(days) <= l.left() {
+			l.Suggested = o.SupplierID
+			break
+		}
 	}
 }

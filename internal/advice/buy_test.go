@@ -26,7 +26,7 @@ func TestBuyPlan(t *testing.T) {
 			p.Purchases = []Purchase{{SupplierID: 1, Supplier: "Hill", UnitCents: 100, On: ago(5)}, {SupplierID: 2, Supplier: "Gulf", UnitCents: 97, On: ago(20)}}
 		}),
 		low(4, "On its way", 2, func(p *Product) { p.OnOrder = 40 }),
-		low(5, "In a draft", 10, func(p *Product) { p.Unsent = 30 }),
+		low(5, "In a draft", 10, func(p *Product) { p.Unsent = 5 }),
 		low(6, "All in a draft", 10, func(p *Product) { p.Unsent = 32 }),
 		low(7, "New", 0, func(p *Product) { p.DaysOnFile = 3 }),
 		low(8, "Never counted", 0, func(p *Product) { p.NotCounted = true }),
@@ -34,24 +34,26 @@ func TestBuyPlan(t *testing.T) {
 		low(11, "Bought without an order", 8, func(p *Product) {
 			p.Purchases = []Purchase{{UnitCents: 40, On: ago(3)}, {SupplierID: 1, Supplier: "Hill", UnitCents: 100, On: ago(5)}}
 		}),
-		low(12, "From afar", 30, func(p *Product) { // Slow is cheaper, but takes 30 days: 2 a day for 44 days
-			p.LeadDays = 2
+		low(12, "From afar", 12, func(p *Product) { // Slow is cheaper, but it would be sold out for weeks
+			p.Purchases = []Purchase{{SupplierID: 1, Supplier: "Hill", UnitCents: 100, On: ago(5)}, {SupplierID: 4, Supplier: "Slow", UnitCents: 80, On: ago(9)}}
+		}),
+		low(13, "Worth the wait", 62, func(p *Product) { // 31 days left, and Slow takes 30: 2 a day for 44 days
 			p.Purchases = []Purchase{{SupplierID: 1, Supplier: "Hill", UnitCents: 100, On: ago(5)}, {SupplierID: 4, Supplier: "Slow", UnitCents: 80, On: ago(9)}}
 		}),
 		low(10, "Old price", 1, func(p *Product) {
 			p.Purchases = []Purchase{{SupplierID: 1, Supplier: "Hill", UnitCents: 100, On: ago(181)}}
 		}),
 	)
-	lines, unjudged := BuyPlan(f, map[int]int{1: 7, 2: 7, 4: 30})
+	lines, covered, unjudged := BuyPlan(f, map[int]int{1: 7, 2: 7, 4: 30})
 	type want struct {
 		id        int
 		units     int64
 		days      int
 		suggested int
 	}
-	wants := []want{{3, 42, 0, 1}, {10, 41, 0, 0}, {11, 34, 4, 1}, {2, 32, 5, 2}, {5, 2, 5, 0}, {12, 58, 15, 4}}
-	if unjudged != 1 || len(lines) != len(wants) {
-		t.Fatalf("%d unjudged, lines %+v", unjudged, lines)
+	wants := []want{{3, 42, 0, 1}, {10, 41, 0, 0}, {11, 34, 4, 1}, {2, 32, 5, 2}, {5, 27, 5, 0}, {12, 30, 6, 1}, {13, 26, 31, 4}}
+	if covered != 1 || unjudged != 1 || len(lines) != len(wants) {
+		t.Fatalf("%d covered, %d unjudged, lines %+v", covered, unjudged, lines)
 	}
 	for i, w := range wants {
 		if l := lines[i]; l.ProductID != w.id || l.Units != w.units || l.DaysLeft != w.days || l.Suggested != w.suggested {
@@ -77,7 +79,7 @@ func TestBuyPlan(t *testing.T) {
 	}
 	// Another supplier's delivery time asks for another quantity.
 	afar := lines[5]
-	if days, known := afar.Lead(1); days != 7 || !known || afar.Need(1) != 12 {
-		t.Errorf("from Hill: %d days, %d units", days, afar.Need(1))
+	if days, known := afar.Lead(4); days != 30 || !known || afar.Need(4) != 76 {
+		t.Errorf("from Slow: %d days, %d units", days, afar.Need(4))
 	}
 }

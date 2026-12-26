@@ -56,9 +56,10 @@ a{color:var(--action)}
         <label class="pp-name"><input type="checkbox" name="pick" value="{{ .ProductID }}"{{ if .Picked }} checked{{ end }}><span>{{ .Name }}</span></label>
         <p class="pp-sub">{{ .Why }}</p>
         <input type="hidden" name="seen-{{ .ProductID }}" value="{{ .Seen }}">
+        <input type="hidden" name="shown-{{ .ProductID }}" value="{{ .Shown }}">
         <div class="pp-grid">
-          <label class="pp-field">Units<input name="units-{{ .ProductID }}" aria-label="Units of {{ .Name }}" value="{{ .Units }}" inputmode="numeric" maxlength="9" autocomplete="off"{{ if .Problem }} aria-invalid="true" aria-describedby="pp-problem-{{ .ProductID }}"{{ end }}></label>
-          <label class="pp-field">Supplier<select name="supplier-{{ .ProductID }}" aria-label="Supplier of {{ .Name }}"{{ if .Problem }} aria-describedby="pp-problem-{{ .ProductID }}"{{ end }}><option value="">Not chosen</option>{{ range $v.Suppliers }}<option value="{{ .ID }}"{{ if eq .ID $line.SupplierID }} selected{{ end }}>{{ .Name }}</option>{{ end }}</select></label>
+          <label class="pp-field">Units<input name="units-{{ .ProductID }}" aria-label="Units of {{ .Name }}" value="{{ .Units }}" inputmode="numeric" maxlength="9" autocomplete="off"{{ if .BadUnits }} aria-invalid="true"{{ end }}{{ if .Problem }} aria-describedby="pp-problem-{{ .ProductID }}"{{ end }}></label>
+          <label class="pp-field">Supplier<select name="supplier-{{ .ProductID }}" aria-label="Supplier of {{ .Name }}"{{ if .Problem }} aria-describedby="pp-problem-{{ .ProductID }}"{{ end }}>{{ if .Gone }}<option value="gone" selected>No longer available</option>{{ end }}<option value="">Not chosen</option>{{ range $v.Suppliers }}<option value="{{ .ID }}"{{ if eq .ID $line.SupplierID }} selected{{ end }}>{{ .Name }}</option>{{ end }}</select></label>
         </div>
         {{ if .Problem }}<p class="pp-problem" id="pp-problem-{{ .ProductID }}">{{ .Problem }}</p>{{ end }}
         {{ with .Order }}<p>{{ . }}</p>{{ end }}
@@ -88,8 +89,9 @@ a{color:var(--action)}
     </section>
   </form>
   {{ else }}
-  <p class="pp-card">Nothing needs ordering now, at the pace things are selling.</p>
+  <p class="pp-card">Nothing {{ if $v.Covered }}more {{ end }}needs ordering now, at the pace things are selling.</p>
   {{ end }}
+  {{ if $v.Covered }}<p class="pp-card">{{ if eq $v.Covered 1 }}1 product is running low, but enough of it is in an order you haven't sent.{{ else }}{{ $v.Covered }} products are running low, but enough of them is in orders you haven't sent.{{ end }} Nothing arrives until you send it. <a href="/purchasing">Open your orders</a></p>{{ end }}
 
   <section class="pp-card" aria-labelledby="pp-limits">
     <h2 id="pp-limits">What this can't tell</h2>

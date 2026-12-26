@@ -11,6 +11,7 @@ import (
 	"strings"
 	"sync"
 	"testing"
+	"time"
 
 	"aumkeeper/api/handlers"
 	"aumkeeper/db"
@@ -155,9 +156,9 @@ func TestPurchasePlan(t *testing.T) {
 	form := func(kv ...string) url.Values {
 		v := url.Values{"token": {"plan-token-1234567890"}, "action": {"draft"}, "supplier": {str(gulf)},
 			"pick":               {str(cola), str(water), str(gum)},
-			"units-" + str(cola): {"30"}, "supplier-" + str(cola): {str(hill)}, "seen-" + str(cola): {"0"},
-			"units-" + str(water): {"38"}, "supplier-" + str(water): {str(hill)}, "seen-" + str(water): {"0"},
-			"units-" + str(gum): {"40"}, "supplier-" + str(gum): {""}, "seen-" + str(gum): {"0"}}
+			"units-" + str(cola): {"30"}, "supplier-" + str(cola): {str(hill)}, "shown-" + str(cola): {str(hill)}, "seen-" + str(cola): {"12"},
+			"units-" + str(water): {"38"}, "supplier-" + str(water): {str(hill)}, "shown-" + str(water): {str(hill)}, "seen-" + str(water): {"4"},
+			"units-" + str(gum): {"40"}, "supplier-" + str(gum): {""}, "shown-" + str(gum): {str(gulf)}, "seen-" + str(gum): {"2"}}
 		for i := 0; i < len(kv); i += 2 {
 			v.Set(kv[i], kv[i+1])
 		}
@@ -177,13 +178,17 @@ func TestPurchasePlan(t *testing.T) {
 	}{
 		{"working out the costs", form("action", "costs"), http.StatusOK, "3 cases of 12 (36 units) for $36.00"},
 		{"no units", form("units-"+str(cola), "0"), http.StatusUnprocessableEntity, "Enter a whole number of units"},
+		{"a decimal comma", form("units-"+str(cola), "1,5"), http.StatusUnprocessableEntity, "Enter a whole number of units"},
+		{"another supplier than the prices shown", form("shown-"+str(cola), str(gulf)), http.StatusOK, "You chose another supplier"},
 		{"part of a unit", form("units-"+str(cola), "1.5"), http.StatusUnprocessableEntity, "Enter a whole number of units"},
 		{"too many units", form("units-"+str(cola), "1000001"), http.StatusUnprocessableEntity, "Enter a whole number of units"},
 		{"no supplier", form("supplier", ""), http.StatusUnprocessableEntity, "Choose a supplier."},
 		{"another business's supplier", form("supplier", str(theirs)), http.StatusUnprocessableEntity, "Choose a supplier."},
 		{"a supplier that is gone", form("supplier-"+str(cola), str(theirs)), http.StatusUnprocessableEntity, "can&#39;t be ordered from any more"},
+		{"ordered since, and the supplier is gone", form("seen-"+str(cola), "2", "supplier-"+str(cola), str(theirs)), http.StatusConflict, `<option value="gone" selected>`},
+		{"a supplier that was gone before", form("supplier-"+str(cola), "gone"), http.StatusUnprocessableEntity, "can&#39;t be ordered from any more"},
 		{"nothing ticked", none, http.StatusUnprocessableEntity, "Tick at least one product"},
-		{"ordered since", form("seen-"+str(cola), "12", "units-"+str(cola), "500"), http.StatusConflict, `aria-label="Units of Cola" value="30"`},
+		{"ordered since", form("seen-"+str(cola), "2", "units-"+str(cola), "500"), http.StatusConflict, `aria-label="Units of Cola" value="30"`},
 		{"another business's product", extra, http.StatusConflict, "1 product you ticked no longer needs ordering"},
 	} {
 		rec := call(owner, http.MethodPost, c.form)
@@ -200,7 +205,7 @@ func TestPurchasePlan(t *testing.T) {
 		return []repository.POLineInput{{ProductID: int(p), Units: 1, PackUnits: 1, UnitCostCents: 100}}
 	}
 	if _, _, err := repository.CreatePlannedOrders(ctx, pool, owner.Workspace.ID, "plan-together-key-1", []repository.PurchaseOrderInput{
-		{SupplierID: hill, Lines: line(cola)}, {SupplierID: gulf, Lines: line(tea)}}, nil, owner.User); !errors.Is(err, repository.ErrPOProduct) {
+		{SupplierID: hill, Lines: line(cola)}, {SupplierID: gulf, Lines: line(tea)}}, map[int]int64{int(cola): 100}, owner.User); !errors.Is(err, repository.ErrPOProduct) {
 		t.Errorf("another business's product in the second order: %v", err)
 	}
 	if got := orders(); got != 0 {
@@ -241,7 +246,7 @@ func TestPurchasePlan(t *testing.T) {
 	for i := range 6 {
 		both.Go(func() {
 			rec := call(other, http.MethodPost, url.Values{"token": {fmt.Sprintf("two-managers-key-%d", i)}, "action": {"draft"}, "pick": {str(soda)},
-				"units-" + str(soda): {"38"}, "supplier-" + str(soda): {str(theirs)}, "seen-" + str(soda): {"0"}})
+				"units-" + str(soda): {"38"}, "supplier-" + str(soda): {str(theirs)}, "shown-" + str(soda): {str(theirs)}, "seen-" + str(soda): {"4"}})
 			mu.Lock()
 			defer mu.Unlock()
 			codes[rec.Code]++
@@ -253,6 +258,46 @@ func TestPurchasePlan(t *testing.T) {
 	}
 	if got := id(`SELECT SUM(ordered_units) FROM purchase_order_lines l JOIN purchase_orders o ON o.id = l.po_id WHERE o.status = 'draft' AND l.product_id = $1`, soda); got != 38 {
 		t.Errorf("%d units of soda in drafts, want 38", got)
+	}
+
+	// Stock that came in without an order counts too.
+	exec(`UPDATE products SET stock_quantity = stock_quantity + 20 WHERE id = $1`, water)
+	if rec := call(owner, http.MethodPost, form()); rec.Code != http.StatusConflict {
+		t.Errorf("after 20 more water came in: %d", rec.Code)
+	}
+	exec(`UPDATE products SET stock_quantity = stock_quantity - 20 WHERE id = $1`, water)
+
+	// A refund or a count locks products in id order, and so do these orders,
+	// whatever order they are in: neither stops the other.
+	tx, err := pool.Begin(ctx)
+	ok(err)
+	defer tx.Rollback(ctx)
+	_, err = tx.Exec(ctx, `SELECT 1 FROM products WHERE id = $1 FOR UPDATE`, cola)
+	ok(err)
+	planned := make(chan error, 1)
+	go func() {
+		_, _, err := repository.CreatePlannedOrders(ctx, pool, owner.Workspace.ID, "plan-lock-order-key", []repository.PurchaseOrderInput{
+			{SupplierID: hill, Lines: line(water)}, {SupplierID: gulf, Lines: line(cola)}}, map[int]int64{int(cola): 100, int(water): 100}, owner.User)
+		planned <- err
+	}()
+	for waiting, until := int64(0), time.Now().Add(20*time.Second); waiting == 0; time.Sleep(5 * time.Millisecond) {
+		if time.Now().After(until) {
+			t.Fatal("the orders don't wait for the locked product")
+		}
+		waiting = id(`SELECT COUNT(*) FROM pg_stat_activity WHERE datname = current_database() AND wait_event_type = 'Lock' AND query LIKE '%FOR KEY SHARE%'`)
+	}
+	_, err = tx.Exec(ctx, `SELECT 1 FROM products WHERE id = $1 FOR UPDATE NOWAIT`, water)
+	ok(err)
+	ok(tx.Commit(ctx))
+	ok(<-planned)
+	exec(`UPDATE purchase_orders SET status = 'cancelled' WHERE workspace_id = $1 AND status = 'draft'`, owner.Workspace.ID)
+
+	// An admin can use it as the owner does.
+	admin := newAccount(t, ctx, pool, "admin@plan.test")
+	exec(`INSERT INTO workspace_members (workspace_id, user_id, role) VALUES ($1, $2, 'admin')`, owner.Workspace.ID, admin.User.ID)
+	admin.Workspace, admin.Role = owner.Workspace, domain.RoleAdmin
+	if rec := call(admin, http.MethodPost, form("action", "costs")); rec.Code != http.StatusOK {
+		t.Errorf("an admin: %d", rec.Code)
 	}
 
 	// The same form sent four times makes one draft for each supplier.
@@ -278,5 +323,5 @@ func TestPurchasePlan(t *testing.T) {
 	if rec := call(owner, http.MethodPost, form("units-"+str(cola), "500")); rec.Header().Get("Location") != "/purchasing?done=plannedDup" || orders() != 2 {
 		t.Errorf("a used form: %d to %q, %d drafts", rec.Code, rec.Header().Get("Location"), orders())
 	}
-	has("the plan afterwards", call(owner, http.MethodGet, nil).Body.String(), "Nothing needs ordering now")
+	has("the plan afterwards", call(owner, http.MethodGet, nil).Body.String(), "Nothing more needs ordering now", "3 products are running low, but enough of them is in orders you haven't sent")
 }
