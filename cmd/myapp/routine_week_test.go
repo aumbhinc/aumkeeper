@@ -111,7 +111,7 @@ func TestOwnRoutinesTravel(t *testing.T) {
 	s.open()
 	sheet := "title,category,role,location,how_often,due_minutes,steps,proof,approval\n" +
 		"Check the ice machine,store,Cashier,Back room,daily at 09:00,60,\"- Look, then wipe | Write it down\",temperature:Bin:-:32 | photo:Clean bin,yes\n"
-	if rec := s.upload(s.owner, "/routines/import", "file", []byte(sheet), nil); rec.Header().Get("Location") == "" {
+	if rec := s.importRoutines(s.owner, []byte(sheet)); rec.Header().Get("Location") == "" {
 		t.Fatalf("import: %d %s", rec.Code, rec.Body)
 	}
 	file := s.get(s.owner, "/routines/own.csv")
@@ -122,7 +122,7 @@ func TestOwnRoutinesTravel(t *testing.T) {
 	if q := s.get(s.stranger, "/routines/own.csv"); strings.Contains(q, "ice machine") {
 		t.Fatal("another business's routines")
 	}
-	if rec := s.upload(s.stranger, "/routines/import", "file", []byte(file), nil); rec.Header().Get("Location") == "" {
+	if rec := s.importRoutines(s.stranger, []byte(file)); rec.Header().Get("Location") == "" {
 		t.Fatalf("import at the second store: %d %s", rec.Code, rec.Body)
 	}
 	same := `SELECT count(*) FROM routines a JOIN routines b USING (key, title, category, department, role, location, priority, cadence, due_minutes, steps, proof, approval) WHERE a.workspace_id = $1 AND b.workspace_id = $2 AND b.status = 'draft'`
