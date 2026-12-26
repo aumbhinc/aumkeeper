@@ -165,7 +165,7 @@ func TestCaseLinesOnThePages(t *testing.T) {
 	for where, form := range forms {
 		to, _, _ := strings.Cut(where, " ")
 		form["token"], form["supplier"], form["units"], form["cost"] = []string{strings.Repeat("e5", 16)}, []string{fmt.Sprint(s.ID)}, []string{"3", "2"}, []string{"1.00", "25.00"}
-		for name, sizes := range map[string][]string{"caseUnits": {"", "12"}, "caseUnits[0]": {"12"}, "caseUnits-1": {" 6 "}, "caseUnits-0": {"0"}, "CaseUnits": {"12"}, "case_units": {"12"},
+		for name, sizes := range map[string][]string{"caseUnits": {"", "12"}, "caseUnits[0]": {"12"}, "caseUnits-1": {" 6 "}, "caseUnits-0": {"0"}, "CaseUnits": {"12"}, "case_units": {"12"}, "units_per_case": {"12"}, "unitsPerCase": {"12"},
 			"lines[0][caseUnits]": {"12"}, "?caseUnits": {"12"}} {
 			sent, sendTo := maps.Clone(form), to
 			if field, ok := strings.CutPrefix(name, "?"); ok {
@@ -217,7 +217,7 @@ func TestCaseLinesOnThePages(t *testing.T) {
 		if rec.Code != http.StatusConflict {
 			t.Errorf("%s of a recorded purchase: %d", action, rec.Code)
 		}
-		has(action+" of a recorded purchase", rec.Body.String(), "This form already recorded the purchase below, so nothing new was recorded.", bought.Order.Label(), "2 cases of 12 (24 units) at $25.00 a case")
+		has(action+" of a recorded purchase", rec.Body.String(), "This form already made the order below, so nothing new was recorded. Check what is still missing on it.", bought.Order.Label(), "2 cases of 12 (24 units) at $25.00 a case")
 	}
 	orderForm := url.Values{"token": {strings.Repeat("a7", 16)}, "supplier": {fmt.Sprint(s.ID)}, "product": {itoa(soda)}, "units": {"2"}, "caseUnits": {"12"}, "cost": {"25.00"}}
 	if rec := owner.do(http.MethodPost, "/purchasing/orders", orderForm); rec.Code != http.StatusConflict || !strings.Contains(rec.Body.String(), orderForm.Get("token")) {
@@ -231,13 +231,26 @@ func TestCaseLinesOnThePages(t *testing.T) {
 	if rec := owner.do(http.MethodPost, "/purchasing/orders", orderForm); rec.Code != http.StatusSeeOther || rec.Header().Get("Location") != fmt.Sprintf("/purchasing/orders/%d?done=created", made.ID) {
 		t.Errorf("an order the other machine made: %d %q", rec.Code, rec.Header().Get("Location"))
 	}
+	// It made the order and got no further: the page doesn't say it is recorded.
+	cut := maps.Clone(confirm)
+	cut.Set("token", strings.Repeat("b8", 16))
+	draft, err := repository.CreatePurchaseOrder(ctx, pool, ws, repository.PurchaseOrderInput{SupplierID: s.ID, Key: "buy-ord-" + cut.Get("token"),
+		Lines: []repository.POLineInput{{ProductID: soda, Units: 2, UnitCostCents: 2500, PackUnits: 12}}}, a.User)
+	if err != nil {
+		t.Fatal(err)
+	}
+	rec = owner.do(http.MethodPost, "/purchasing/buy", cut)
+	has("an order cut off before its delivery", rec.Body.String(), "Check what is still missing on it.", draft.Label(), "Draft", "Approve order")
+	if rec.Code != http.StatusConflict || strings.Contains(rec.Body.String(), "already recorded") {
+		t.Errorf("an order cut off before its delivery: %d\n%s", rec.Code, snippet(rec.Body.String()))
+	}
 	// Another business that sends the same keys is not shown them.
 	for to, form := range map[string]url.Values{"/purchasing/buy": confirm, "/purchasing/orders": orderForm} {
 		if rec := other.do(http.MethodPost, to, form); rec.Code != http.StatusConflict || !strings.Contains(rec.Body.String(), "did not record your form") {
 			t.Errorf("another business with the same key on %s: %d %q", to, rec.Code, rec.Header().Get("Location"))
 		}
 	}
-	if stock() != inStock || count(`SELECT count(*) FROM stock_receipts`) != 2 || count(`SELECT count(*) FROM purchase_order_bills`) != 2 || count(`SELECT count(*) FROM purchase_orders`) != 3 {
+	if stock() != inStock || count(`SELECT count(*) FROM stock_receipts`) != 2 || count(`SELECT count(*) FROM purchase_order_bills`) != 2 || count(`SELECT count(*) FROM purchase_orders`) != 4 {
 		t.Errorf("repeated forms recorded something: %s, was %s; stock %d, was %d", records(), was, stock(), inStock)
 	}
 
@@ -252,7 +265,7 @@ func TestCaseLinesOnThePages(t *testing.T) {
 			t.Errorf("a purchase with caseUnits %q: %d", sizes, rec.Code)
 		}
 	}
-	if n, lines := count(`SELECT count(*) FROM purchase_order_lines WHERE pack_units > 1`), count(`SELECT count(*) FROM purchase_order_lines`); n != 3 || lines != 8 {
-		t.Errorf("%d of %d lines count cases, want only the 3 the repository made of 8", n, lines)
+	if n, lines := count(`SELECT count(*) FROM purchase_order_lines WHERE pack_units > 1`), count(`SELECT count(*) FROM purchase_order_lines`); n != 4 || lines != 9 {
+		t.Errorf("%d of %d lines count cases, want only the 4 the repository made of 9", n, lines)
 	}
 }

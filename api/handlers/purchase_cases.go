@@ -14,6 +14,9 @@ import (
 // Buying by the case is released in two steps (#1743), and this is the first:
 // the records understand cases and no form offers them.
 
+// caseFields are the parts of a field's name that say it is a case size.
+var caseFields = []string{"caseunits", "case_units", "percase", "per_case"}
+
 // hasCaseSize reports whether a form says how many units are in a case. While
 // the second step is being deployed, its forms and script can be sent to a
 // machine that still runs this release, which would take 2 cases for 2 units
@@ -21,12 +24,11 @@ import (
 //
 // Every form of the second step, and the Ask Aum script, must therefore send
 // the case size of every case line under a name this matches: one that holds
-// "caseunits" or "case_units", whatever its capitals. The second step replaces
-// the guard with reading the field.
+// "caseunits", "case_units", "percase" or "per_case", whatever its capitals.
+// The second step replaces the guard with reading the field.
 func hasCaseSize(r *http.Request) bool {
 	for name, vals := range r.Form { // the body and the address
-		name = strings.ToLower(name)
-		if !strings.Contains(name, "caseunits") && !strings.Contains(name, "case_units") {
+		if name = strings.ToLower(name); !slices.ContainsFunc(caseFields, func(f string) bool { return strings.Contains(name, f) }) {
 			continue
 		}
 		for _, v := range vals {

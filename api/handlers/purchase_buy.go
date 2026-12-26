@@ -84,11 +84,12 @@ func (h *PurchaseBuyHandler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if hasCaseSize(r) {
-		// A form that already recorded its purchase shows it, never an
-		// invitation to enter it anew.
+		// A form that already made its order shows it, never an invitation
+		// to enter it anew. The other machine may not have got further than
+		// the order.
 		switch o, err := repository.PurchaseByKey(r.Context(), h.Pool, workspaceID(r), buyKey(r)); {
 		case err == nil:
-			h.order(w, r, o.ID, http.StatusConflict, "This form already recorded the purchase below, so nothing new was recorded.")
+			h.order(w, r, o.ID, http.StatusConflict, "This form already made the order below, so nothing new was recorded. Check what is still missing on it.")
 		case errors.Is(err, repository.ErrNotFound):
 			refuseCases(h.Renderer, w, r)
 		default:
