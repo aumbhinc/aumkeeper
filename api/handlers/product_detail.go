@@ -202,6 +202,10 @@ func (h *ProductsHandler) detail(w http.ResponseWriter, r *http.Request, id, sta
 		http.Error(w, "Products are unavailable right now.", http.StatusServiceUnavailable)
 		return
 	}
+	askRelease := section == releaseSection
+	if askRelease {
+		section = "details"
+	}
 	ws := workspaceID(r)
 	p, err := h.ProductService.GetProduct(r.Context(), ws, id)
 	if errors.Is(err, services.ErrProductNotFound) {
@@ -263,6 +267,7 @@ func (h *ProductsHandler) detail(w http.ResponseWriter, r *http.Request, id, sta
 		row.Margin, row.HasMargin = margin(keptPrice(r, pk.Price, p.Tax), p.Cost*float64(pk.Units))
 		v.Packs = append(v.Packs, row)
 	}
+	v.AskRelease = askRelease
 	v.Stock, v.Reorder = p.StockQuantity, p.ReorderLevel
 	v.LowStock, v.OutOfStock = p.NeedsReorder(), p.OutOfStock()
 	v.NotCounted = p.NotCounted
@@ -548,11 +553,54 @@ func (h *ProductsHandler) saveDetails(w http.ResponseWriter, r *http.Request, id
 		}
 		e.Price, e.Cost, e.WholesalePrice, e.Status = cur.Price, cur.Cost, cur.WholesalePrice, cur.Status
 	}
+	if released, err := h.released(r, id, e); err != nil {
+		h.productError(w, r, id, &f, "details", err)
+		return
+	} else if len(released) > 0 && !canPrice(r) {
+		h.detail(w, r, id, http.StatusForbidden, &f, "details", releasedMsg(released)+" Ask an owner or admin to make this change.")
+		return
+	} else if len(released) > 0 && r.PostFormValue("confirmRelease") != "1" {
+		h.detail(w, r, id, http.StatusUnprocessableEntity, &f, releaseSection, releasedMsg(released)+" If it needs an age limit, set that first. If not, tick the box under Category and save again.")
+		return
+	}
 	if _, err := h.ProductService.UpdateProduct(r.Context(), workspaceID(r), id, e, version, actor(r), canPrice(r)); err != nil {
 		h.productError(w, r, id, &f, "details", err)
 		return
 	}
 	http.Redirect(w, r, fmt.Sprintf("/products/%d?msg=saved#details", id), http.StatusSeeOther)
+}
+
+// releaseSection is the details section with the box to agree to a release.
+const releaseSection = "details-release"
+
+// released names the products an edit would let "publish everything" take
+// online although their category keeps them back now (#1703).
+func (h *ProductsHandler) released(r *http.Request, id int, e services.ProductEdit) ([]string, error) {
+	if h.Online == nil {
+		return nil, nil
+	}
+	old, err := h.ProductService.GetProduct(r.Context(), workspaceID(r), id)
+	if err != nil {
+		return nil, err
+	}
+	p, _, err := services.PrepareEdit(old, e)
+	if err != nil {
+		return nil, nil // saving it says what is wrong
+	}
+	if p.Name == old.Name && p.Category == old.Category && p.Brand == old.Brand && p.Status == old.Status {
+		return nil, nil
+	}
+	return repository.ReleasedByEdit(r.Context(), h.Online, workspaceID(r), domain.PublishState{
+		ID: id, Name: p.Name, Category: p.Category, Brand: p.Brand, Active: p.Status == domain.ProductStatusActive,
+	})
+}
+
+func releasedMsg(names []string) string {
+	list := strings.Join(names[:min(len(names), 3)], ", ")
+	if more := len(names) - 3; more > 0 {
+		list += fmt.Sprintf(" and %d more", more)
+	}
+	return "Not saved yet. Publishing everything leaves out " + list + ", because much of the category looks like tobacco, vapor or alcohol. This change would end that, so the next time everything is published it could go online."
 }
 
 func (h *ProductsHandler) savePack(w http.ResponseWriter, r *http.Request, id int) {

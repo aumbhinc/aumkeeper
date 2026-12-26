@@ -2303,6 +2303,9 @@ type ProductDetailView struct {
 	StatusTag     string // draft, active, …: for the badge
 	// Form holds the details as saved (or as typed, after an error).
 	Form ProductFormData
+	// AskRelease asks the owner to agree that the edit lets products go
+	// online that their category keeps back (#1703).
+	AskRelease bool
 	// Version is the product's last change time, so a save can tell when
 	// someone else saved in between.
 	Version string
