@@ -241,6 +241,7 @@ func (h *ImportedOrdersHandler) check(w http.ResponseWriter, r *http.Request, co
 	src := []byte(r.PostFormValue("list"))
 	if r.MultipartForm != nil {
 		if f, _, err := r.FormFile("file"); err == nil {
+			pasted := len(strings.TrimSpace(string(src))) > 0
 			src, err = io.ReadAll(io.LimitReader(f, services.MaxShopifyBytes+1))
 			f.Close()
 			if err != nil {
@@ -248,10 +249,15 @@ func (h *ImportedOrdersHandler) check(w http.ResponseWriter, r *http.Request, co
 				h.list(w, r, http.StatusBadRequest, v)
 				return
 			}
+			if pasted && len(src) > 0 {
+				v.Problem = "You chose a file and pasted rows too. Send one at a time."
+				h.list(w, r, http.StatusUnprocessableEntity, v)
+				return
+			}
 		}
 	}
 	if len(strings.TrimSpace(string(src))) == 0 {
-		v.Problem = "Choose the file you exported from Shopify."
+		v.Problem = "Choose the file you exported from Shopify, or paste its rows."
 		h.list(w, r, http.StatusUnprocessableEntity, v)
 		return
 	}
