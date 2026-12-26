@@ -184,7 +184,7 @@ func (w *workbookFile) readSheet(name string, shared []string, room int, size *i
 			case "row":
 				if row, ok := tidy(cells); ok {
 					if len(out) >= room {
-						return nil, errTooManyRows
+						return nil, ErrTooManyRows
 					}
 					if out, err = add(out, Row{Line: line, Cells: row, Numbers: numbers, Hidden: hidden}, size); err != nil {
 						return nil, err
