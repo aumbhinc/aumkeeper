@@ -474,7 +474,7 @@ func TestTaxCategoryExportsAndDeletion(t *testing.T) {
 	if _, ok := before["tax_categories"]; ok {
 		t.Error("a business with no categories got a tax_categories file")
 	}
-	for name, last := range map[string]string{"products": "online_inquiry", "order_items": "pack_id", "sale_reversal_items": "cost_cents"} {
+	for name, last := range map[string]string{"products": "sold_out", "order_items": "made_to_order", "sale_reversal_items": "cost_cents"} {
 		if h := before[name].Header; h[len(h)-1] != last {
 			t.Errorf("%s ends in %q for a business with no categories, want %q", name, h[len(h)-1], last)
 		}
