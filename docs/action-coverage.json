@@ -2466,6 +2466,18 @@
       "note": "Sets or clears a product's age limit (#1166); restricting takes it off the online store. An owner's decision, never Aum's."
     },
     {
+      "key": "POST /products/{}/prep",
+      "surface": "form",
+      "route": "/products/",
+      "job": "daily-reconciliation",
+      "service": "handlers.ProductsHandler",
+      "permission": "owner-admin",
+      "status": "blocked:no-typed-tool",
+      "tool": "",
+      "autonomy": "none",
+      "note": "Sets or clears a dish's usual preparation time (#1555). Accepting a pickup order then suggests the longest one as the ready time."
+    },
+    {
       "key": "POST /start/photo",
       "surface": "form",
       "route": "POST /start/photo",
@@ -4043,7 +4055,20 @@
       "permission": "owner-admin",
       "status": "blocked:no-typed-tool",
       "tool": "",
-      "autonomy": "none"
+      "autonomy": "none",
+      "note": "Routines (#1427): reads an Excel or CSV file and shows what it adds, asking which sheet when there are several. Only the press of Add saves, as drafts that nothing runs until the owner turns them on."
+    },
+    {
+      "key": "GET /routines/template",
+      "surface": "route",
+      "route": "GET /routines/template",
+      "job": "team-operations",
+      "service": "services.RoutineService",
+      "permission": "owner-admin",
+      "status": "exception:read-only",
+      "tool": "",
+      "autonomy": "none",
+      "note": "Routines (#1427): downloads a blank sheet to write routines in. It changes nothing."
     },
     {
       "key": "POST /routines/approve",
@@ -4156,6 +4181,42 @@
       "tool": "",
       "autonomy": "none",
       "note": "Routines (#1405): compares planned work with a crew the owner types. It changes nothing."
+    },
+    {
+      "key": "GET /routines/fit",
+      "surface": "route",
+      "route": "GET /routines/fit",
+      "job": "team-operations",
+      "service": "services.RoutineService",
+      "permission": "owner-admin",
+      "status": "exception:read-only",
+      "tool": "",
+      "autonomy": "none",
+      "note": "Routines (#1429): checks a published week's crew against the routines that are on and suggests better times for recommended work. It changes nothing."
+    },
+    {
+      "key": "POST /routines/fit/apply",
+      "surface": "form",
+      "route": "POST /routines/fit/apply",
+      "job": "team-operations",
+      "service": "services.RoutineService",
+      "permission": "owner-admin",
+      "status": "blocked:no-typed-tool",
+      "tool": "",
+      "autonomy": "none",
+      "note": "Routines (#1429): gives recommended routines the suggested time of day in one tap, checked again on the server; a rule's or safety's routine is never moved, and nothing is turned on, paused or made rarer. It can be undone."
+    },
+    {
+      "key": "POST /routines/fit/undo/{}",
+      "surface": "form",
+      "route": "POST /routines/fit/undo/{batch}",
+      "job": "team-operations",
+      "service": "services.RoutineService",
+      "permission": "owner-admin",
+      "status": "blocked:no-typed-tool",
+      "tool": "",
+      "autonomy": "none",
+      "note": "Routines (#1429): puts back the times one tap changed, except a routine changed again since."
     },
     {
       "key": "GET /routines/results",

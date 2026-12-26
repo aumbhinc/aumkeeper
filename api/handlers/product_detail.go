@@ -113,6 +113,8 @@ func (h *ProductsHandler) productRoute(w http.ResponseWriter, r *http.Request, i
 		h.saveOnline(w, r, id)
 	case action == "age" && r.Method == http.MethodPost && h.Online != nil:
 		h.saveAge(w, r, id)
+	case action == "prep" && r.Method == http.MethodPost && h.Online != nil:
+		h.savePrep(w, r, id)
 	case action == "transfer" && r.Method == http.MethodPost && h.Locations != nil:
 		h.transferStock(w, r, id)
 	case action == "sold-out" && r.Method == http.MethodPost:
@@ -372,6 +374,20 @@ func (h *ProductsHandler) detail(w http.ResponseWriter, r *http.Request, id, sta
 		}
 	}
 
+	if v.CanPrice && h.Online != nil {
+		if m, err := repository.ProductPrepMinutes(r.Context(), h.Online, ws, p.ID); err != nil {
+			log.Println("❌ ProductPrepMinutes error:", err)
+		} else {
+			v.Prep = &render.ProductPrepView{}
+			if m != nil {
+				v.Prep.Minutes, v.Prep.Saved = strconv.Itoa(*m), repository.PrepMinutesLabel(*m)
+			}
+			if section == "prep" && r.Method == http.MethodPost {
+				v.Prep.Minutes = r.PostFormValue("prepMinutes") // keep what was typed
+			}
+		}
+	}
+
 	switch r.URL.Query().Get("msg") {
 	case "saved":
 		v.Notice = "Saved."
@@ -411,6 +427,8 @@ func (h *ProductsHandler) detail(w http.ResponseWriter, r *http.Request, id, sta
 		v.Notice = "Online store updated."
 	case "age":
 		v.Notice = "Age restriction saved."
+	case "prep":
+		v.Notice = "Usual preparation time saved."
 	}
 	v.Error, v.Section = msg, section
 	if acct, ok := AccountFrom(r.Context()); ok {
@@ -807,6 +825,43 @@ func (h *ProductsHandler) saveAge(w http.ResponseWriter, r *http.Request, id int
 		return
 	}
 	http.Redirect(w, r, fmt.Sprintf("/products/%d?msg=age#age", id), http.StatusSeeOther)
+}
+
+// savePrep sets or clears the product's usual preparation time (#1555).
+// Owners and admins only. An empty box clears it. Accepting an online
+// pickup order then offers the longest usual time among its lines as the
+// ready time; nothing else uses it.
+func (h *ProductsHandler) savePrep(w http.ResponseWriter, r *http.Request, id int) {
+	if !canPrice(r) {
+		http.Error(w, "Only an owner or admin can change the preparation time.", http.StatusForbidden)
+		return
+	}
+	r.Body = http.MaxBytesReader(w, r.Body, 1024)
+	if err := r.ParseForm(); err != nil {
+		http.Error(w, "Invalid form submission.", http.StatusBadRequest)
+		return
+	}
+	var minutes *int
+	if raw := strings.TrimSpace(r.PostFormValue("prepMinutes")); raw != "" {
+		n, err := strconv.Atoi(raw)
+		if err != nil || !repository.ValidPrepMinutes(n) {
+			h.detail(w, r, id, http.StatusUnprocessableEntity, nil, "prep",
+				fmt.Sprintf("Enter whole minutes from %d to %d, or leave it empty for no usual time.", repository.PrepMinutesLowest, repository.PrepMinutesHighest))
+			return
+		}
+		minutes = &n
+	}
+	err := repository.SetProductPrepMinutes(r.Context(), h.Online, workspaceID(r), id, minutes, actor(r))
+	if errors.Is(err, pgx.ErrNoRows) || errors.Is(err, repository.ErrNotFound) {
+		http.NotFound(w, r)
+		return
+	}
+	if err != nil {
+		log.Println("❌ SetProductPrepMinutes error:", err)
+		h.detail(w, r, id, http.StatusInternalServerError, nil, "prep", "That could not be saved. Please try again.")
+		return
+	}
+	http.Redirect(w, r, fmt.Sprintf("/products/%d?msg=prep#prep", id), http.StatusSeeOther)
 }
 
 func (h *ProductsHandler) adjustStock(w http.ResponseWriter, r *http.Request, id int) {
