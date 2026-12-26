@@ -45,6 +45,11 @@ type assistantReply struct {
 	Execution *aum.Result `json:"execution,omitempty"`
 }
 
+// businessOf is the session business's country and currency for Aum.
+func businessOf(acct domain.Account) assistant.Business {
+	return assistant.Business{Country: acct.Workspace.Country, Currency: acct.Workspace.Currency}
+}
+
 // NewAssistantHandler returns the command handler.
 func NewAssistantHandler(rt *assistant.Router) *AssistantHandler {
 	return &AssistantHandler{Router: rt}
@@ -80,7 +85,7 @@ func (h *AssistantHandler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	}
 
 	allowSlowModel(w, h.Router.Timeout)
-	actor := assistant.Actor{WorkspaceID: acct.Workspace.ID, UserID: acct.User.ID, Role: acct.Role}
+	actor := assistant.Actor{WorkspaceID: acct.Workspace.ID, UserID: acct.User.ID, Role: acct.Role, Business: businessOf(acct)}
 	route := h.Router.Route
 	if h.Exec != nil {
 		// Invoice and profit answers come back as a tool call, so they run
