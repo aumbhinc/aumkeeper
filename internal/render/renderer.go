@@ -2356,6 +2356,9 @@ type ProductDetailView struct {
 	// Age is the product's age restriction (#1166); nil when the viewer
 	// can't change it.
 	Age *ProductAgeView
+	// Prep is the product's usual preparation time (#1555); nil when the
+	// viewer can't change it.
+	Prep *ProductPrepView
 
 	Notice string
 	Error  string

@@ -36,6 +36,11 @@ type PickupWorkflow struct {
 	Items []string
 	// Note is what the customer asked for, such as "No onions".
 	Note string
+	// PrepMinutes is the longest usual preparation time among the order's
+	// lines (#1555), and PrepItem the line it comes from; 0 and "" when no
+	// line's product has one. Read from the products now, as a suggestion.
+	PrepMinutes int
+	PrepItem    string
 }
 
 type PickupNotice struct {
@@ -96,8 +101,16 @@ func (r *PickupWorkflowRepository) Queue(ctx context.Context, workspaceID int) (
 		       ARRAY(SELECT i.quantity || ' × ' || i.name || CASE WHEN p.variant <> '' AND right(lower(i.name), length(p.variant) + 1) <> ' ' || lower(p.variant)
 		                    AND right(i.name, length(p.variant) + 2) <> '(' || p.variant || ')' THEN ' (' || p.variant || ')' ELSE '' END
 		             FROM order_items i JOIN products p ON p.id = i.product_id WHERE i.order_id = pickups.id ORDER BY i.id) AS items, notes,
-		       accept_hours, hold_booked, collect_days, slot_end, reminder, reminded_at
-		FROM pickups WHERE position <= CASE WHEN active THEN 200 ELSE 20 END
+		       accept_hours, hold_booked, collect_days, slot_end, reminder, reminded_at,
+		       prep.minutes, prep.item
+		FROM pickups
+		LEFT JOIN LATERAL (
+		    SELECT p.prep_minutes::int AS minutes, i.name AS item
+		    FROM order_items i JOIN products p ON p.id = i.product_id AND p.workspace_id = $1
+		    WHERE i.order_id = pickups.id AND p.prep_minutes IS NOT NULL
+		    ORDER BY p.prep_minutes DESC, i.id LIMIT 1
+		) prep ON true
+		WHERE position <= CASE WHEN active THEN 200 ELSE 20 END
 		ORDER BY active DESC, position
 	`, workspaceID, domain.OrderChannelOnlinePickup)
 	if err != nil {
@@ -111,14 +124,18 @@ func (r *PickupWorkflowRepository) Queue(ctx context.Context, workspaceID int) (
 		var hours, days *int
 		var hold *bool
 		var slotEnd, reminded *time.Time
-		var reminder *string
+		var reminder, prepItem *string
+		var prepMinutes *int
 		if err := rows.Scan(&row.OrderID, &row.Number, &row.InvoiceID, &row.TaskID, &row.Customer, &row.Stage,
 			&row.Due, &row.CanNotify, &row.Notice, &row.FailedMail, &row.PreparingAt, &row.ReadyAt, &row.CollectedAt, &row.CheckoutEmail, &row.Details,
 			&row.Version, &row.EstimateAt, &row.DeclineReason, &row.UnpaidCents, &row.PlacedAt, &row.Items, &notes,
-			&hours, &hold, &days, &slotEnd, &reminder, &reminded); err != nil {
+			&hours, &hold, &days, &slotEnd, &reminder, &reminded, &prepMinutes, &prepItem); err != nil {
 			return nil, err
 		}
 		row.Note = domain.CustomerNote(notes)
+		if prepMinutes != nil && prepItem != nil {
+			row.PrepMinutes, row.PrepItem = *prepMinutes, *prepItem
+		}
 		if hours != nil && hold != nil && days != nil && row.InvoiceID == 0 {
 			rules := domain.PickupRules{AcceptHours: *hours, HoldBooked: *hold, CollectDays: *days}
 			switch row.Stage {
