@@ -155,6 +155,12 @@ type OrderItem struct {
 	PackUnits int
 	PackName  string
 	PriceNote string
+
+	// Choices are the IDs of the choices picked for the line (#1555), as a
+	// cart or form sends them; the server checks and prices them. Picked is
+	// what was sold, kept on the line: UnitPrice includes their prices.
+	Choices []int
+	Picked  []PickedChoice
 }
 
 // StockUnits is how many single units the line takes out of stock.

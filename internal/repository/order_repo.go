@@ -438,6 +438,20 @@ func createOrderWithChannel(ctx context.Context, tx pgx.Tx, o domain.Order, pick
 	if o.Fixed != nil && (pickupSlug != "" || o.TaxExempt || len(o.Fixed.Lines) != len(o.Items)) {
 		return domain.Order{}, errors.New("invalid fixed-price order")
 	}
+	// Choices are priced from the catalog too, locked for the sale (#1555).
+	// Online, every required question must have been answered.
+	groups, err := choiceGroups(ctx, tx, o.WorkspaceID, ids, true)
+	if err != nil {
+		return domain.Order{}, err
+	}
+	names := map[int]string{}
+	for _, p := range locked {
+		names[p.ID] = p.Name
+	}
+	extras, err := pickLineChoices(o.Items, groups, names, pickupSlug != "", o.Fixed != nil)
+	if err != nil {
+		return domain.Order{}, err
+	}
 
 	lines := make([]domain.PriceLine, len(o.Items))
 	need := map[int]int{} // single units per product, across its lines
@@ -483,6 +497,10 @@ func createOrderWithChannel(ctx context.Context, tx pgx.Tx, o domain.Order, pick
 		if o.Fixed != nil {
 			unit, note = o.Fixed.Lines[i].Unit, o.Fixed.Source
 		}
+		// What was chosen is part of the line: its price, taxed like the
+		// dish, and its name, so every page and file shows it.
+		unit += extras[i]
+		o.Items[i].Name = domain.WithChoices(o.Items[i].Name, o.Items[i].Picked)
 		o.Items[i].UnitPrice, o.Items[i].PriceNote = domain.Dollars(unit), note
 		need[it.ProductID] += o.Items[i].StockUnits()
 		lines[i] = domain.PriceLine{UnitCents: unit, Quantity: it.Quantity, Discount: it.LineDiscount, Tax: p.Tax}
@@ -537,13 +555,16 @@ func createOrderWithChannel(ctx context.Context, tx pgx.Tx, o domain.Order, pick
 			VALUES ($1, $2, $3, $4, $5::int, $6::numeric, $7::numeric, $6::numeric * $5::int - $7::numeric,
 			        NULLIF($8, 0), $9, $10, (SELECT NULLIF(cost, 0) FROM products WHERE id = $2 AND workspace_id = $11),
 			        NULLIF($12, ''), $13, $14, $15, $16)
-			RETURNING unit_price::float8, discount::float8, line_total::float8`,
+			RETURNING id, unit_price::float8, discount::float8, line_total::float8`,
 			o.ID, it.ProductID, o.Items[i].SKU, o.Items[i].Name, it.Quantity,
 			domain.DecimalString(lines[i].UnitCents), domain.DecimalString(priced[i].Discount),
 			it.PackID, o.Items[i].PackUnits, o.Items[i].PriceNote, o.WorkspaceID,
 			o.Items[i].Sold.Category, o.Items[i].Sold.Kind, o.Items[i].Sold.Rate, o.Items[i].Sold.Net, o.Items[i].Sold.TaxCents,
-		).Scan(&o.Items[i].UnitPrice, &o.Items[i].Discount, &o.Items[i].LineTotal); err != nil {
+		).Scan(&o.Items[i].ID, &o.Items[i].UnitPrice, &o.Items[i].Discount, &o.Items[i].LineTotal); err != nil {
 			return domain.Order{}, fmt.Errorf("insert item: %w", err)
+		}
+		if err := keepLineChoices(ctx, tx, o.WorkspaceID, o.Items[i].ID, o.Items[i].Picked); err != nil {
+			return domain.Order{}, err
 		}
 		if domain.Cents(o.Items[i].LineTotal) != priced[i].Net {
 			return domain.Order{}, fmt.Errorf("line %d: stored total %.2f does not match priced %d cents", i, o.Items[i].LineTotal, priced[i].Net)

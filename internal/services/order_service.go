@@ -75,8 +75,11 @@ func (s *OrderService) prepareOrder(o domain.Order, today time.Time) (domain.Ord
 	}
 
 	// Lines for the same product sold the same way (single units, or the
-	// same pack) are combined.
-	type key struct{ product, pack int }
+	// same pack, with the same choices) are combined.
+	type key struct {
+		product, pack int
+		choices       string
+	}
 	var items []domain.OrderItem
 	seen := map[key]int{}
 	for _, it := range o.Items {
@@ -86,7 +89,7 @@ func (s *OrderService) prepareOrder(o domain.Order, today time.Time) (domain.Ord
 		if it.PackID < 0 {
 			it.PackID = 0
 		}
-		k := key{it.ProductID, it.PackID}
+		k := key{it.ProductID, it.PackID, choiceKey(it.Choices)}
 		if it.Quantity <= 0 || it.Quantity > MaxOrderQuantity {
 			return domain.Order{}, &FieldError{"items", fmt.Sprintf("Quantities must be between 1 and %d.", MaxOrderQuantity)}
 		}
@@ -104,7 +107,7 @@ func (s *OrderService) prepareOrder(o domain.Order, today time.Time) (domain.Ord
 			continue
 		}
 		seen[k] = len(items)
-		items = append(items, domain.OrderItem{ProductID: it.ProductID, PackID: it.PackID, Quantity: it.Quantity, LineDiscount: it.LineDiscount})
+		items = append(items, domain.OrderItem{ProductID: it.ProductID, PackID: it.PackID, Quantity: it.Quantity, LineDiscount: it.LineDiscount, Choices: it.Choices})
 	}
 	if len(items) == 0 {
 		return domain.Order{}, &FieldError{"items", "Add at least one product."}
@@ -400,4 +403,12 @@ func (s *OrderService) SetOrderStatus(ctx context.Context, workspaceID, orderID 
 func (s *OrderService) ReverseSale(ctx context.Context, workspaceID, orderID int, actor domain.User, request domain.SaleReversal) (domain.SaleReversal, error) {
 	request.Date = s.today(ctx)
 	return s.repo.ReverseSale(ctx, workspaceID, orderID, actor, request)
+}
+
+// choiceKey tells lines apart by the choices picked on them, in any order
+// (#1555): a burger with fries is not combined with one with salad.
+func choiceKey(ids []int) string {
+	sorted := slices.Clone(ids)
+	slices.Sort(sorted)
+	return fmt.Sprint(sorted)
 }

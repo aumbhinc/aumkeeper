@@ -277,7 +277,7 @@ func CreateGuestPickup(ctx context.Context, db interface {
 	// The order is dated the store's calendar day, not the UTC one (#1313).
 	o := domain.Order{WorkspaceID: g.WorkspaceID, CustomerID: customer, ClientToken: g.Token, Status: domain.OrderStatusOpen, OrderDate: config.BusinessDate(at, StoreLocation(store)), Notes: notes}
 	for _, item := range g.Items {
-		o.Items = append(o.Items, domain.OrderItem{ProductID: item.ProductID, Quantity: item.Quantity})
+		o.Items = append(o.Items, domain.OrderItem{ProductID: item.ProductID, Quantity: item.Quantity, Choices: item.Choices})
 	}
 	o, err = createOrderWithChannel(ctx, tx, o, g.Slug)
 	if err != nil {

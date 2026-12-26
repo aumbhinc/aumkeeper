@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"math"
+	"reflect"
 	"strings"
 	"testing"
 	"time"
@@ -162,7 +163,7 @@ func TestCreateOrderCombinesLinesAndDefaults(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(got.Items) != 2 || got.Items[0] != (domain.OrderItem{ProductID: 3, Quantity: 7}) || got.Items[1] != (domain.OrderItem{ProductID: 4, Quantity: 1}) {
+	if len(got.Items) != 2 || !reflect.DeepEqual(got.Items[0], domain.OrderItem{ProductID: 3, Quantity: 7}) || !reflect.DeepEqual(got.Items[1], domain.OrderItem{ProductID: 4, Quantity: 1}) {
 		t.Fatalf("items not combined: %+v", got.Items)
 	}
 	if got.Status != domain.OrderStatusOpen || got.Notes != "leave at door" {
