@@ -110,7 +110,7 @@ func TestRoutineRoutesKeepBusinessesApart(t *testing.T) {
 		// These take no id: they must act on A alone.
 		{"GET", "/routines", nil}, {"GET", "/routines/report?range=shift", nil}, {"GET", "/routines/report?range=day", nil},
 		{"GET", "/routines/report?range=week", nil}, {"GET", "/routines/report?range=month", nil},
-		{"GET", "/routines/workload?plan=1&c0=2&c1=2&c2=2", nil}, {"GET", "/myday", nil},
+		{"GET", "/routines/workload?plan=1&c0=2&c1=2&c2=2", nil}, {"GET", "/myday", nil}, {"GET", "/routines/results", nil}, {"GET", "/routines/week", nil}, {"GET", "/routines/own.csv", nil},
 		{"POST", "/routines/settings", url.Values{"shifts": {"05:00, 13:00, 21:00"}, "open": {"10:00"}, "close": {"01:00"}}},
 		{"POST", "/routines/site", url.Values{"place": {"us-la"}, "night": {"night_one"}, "has": {"fuel", "tanks", "kitchen"}}},
 		{"POST", "/routines/stage", url.Values{"package": {"restaurant"}}},
