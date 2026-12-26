@@ -55,7 +55,11 @@ func ExecInvoicePhoto(exec *aum.Executor) func(context.Context, domain.ProductIm
 			return assistant.InvoicePhotoDraft{}, err
 		}
 		var out aum.CommandToolOutput
-		if err := unmarshalOutput(res, &out); err != nil || out.Photo == nil {
+		err = unmarshalOutput(res, &out)
+		if err == nil && out.Result != nil && out.Result.Kind == assistant.KindClarify {
+			return assistant.InvoicePhotoDraft{}, &assistant.CurrencyQuestion{Message: out.Result.Message}
+		}
+		if err != nil || out.Photo == nil {
 			return assistant.InvoicePhotoDraft{}, errors.New("invoice photo: stored result has no draft")
 		}
 		return *out.Photo, nil
@@ -86,7 +90,7 @@ func runPhotoTool(ctx context.Context, exec *aum.Executor, tool string, img doma
 		return aum.Result{}, aum.ErrDenied
 	}
 	key, _ := ctx.Value(idemKey{}).(string)
-	actor := assistant.Actor{WorkspaceID: acct.Workspace.ID, UserID: acct.User.ID, Role: acct.Role}
+	actor := assistant.Actor{WorkspaceID: acct.Workspace.ID, UserID: acct.User.ID, Role: acct.Role, Business: businessOf(acct)}
 	res, err := exec.Execute(aum.WithImage(ctx, img), actor, tool, key, aum.ImageInput(img))
 	if err != nil {
 		return aum.Result{}, err

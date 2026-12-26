@@ -11,6 +11,7 @@ import (
 	"github.com/jackc/pgx/v5/pgxpool"
 
 	"aumkeeper/internal/accounting"
+	"aumkeeper/internal/currency"
 	"aumkeeper/internal/domain"
 )
 
@@ -22,10 +23,13 @@ const (
 	defaultCompareMonths = 3
 	maxCompareMonths     = 12
 	maxExpenseRows       = 40
-	// An account is flagged as rising when it is at least this much over
-	// its earlier average, in percent and in cents.
+	// An account is flagged as rising when it is at least risePercent over
+	// its earlier average, and by riseCents in US dollars. In any other
+	// currency $50 means nothing, so the rise must be riseShare percent of
+	// the month's own expenses instead (#1342).
 	risePercent = 20
 	riseCents   = 5000
+	riseShare   = 1
 )
 
 // ExpenseReviewInput is expense_review's input. Month "" means the last
@@ -47,7 +51,8 @@ type ExpenseLine struct {
 	ChangeCents   int64 `json:"change_cents"`
 	// ChangePercent is nil when there was nothing before to compare with.
 	ChangePercent *int64 `json:"change_percent,omitempty"`
-	// Rising: at least 20% and $50 over the earlier average.
+	// Rising: at least 20% over the earlier average, and by $50 (USD) or 1%
+	// of the month's expenses (any other currency).
 	Rising bool `json:"rising"`
 	// ShareOfTotal is the account's percent of the month's expenses.
 	ShareOfTotal int64 `json:"share_of_total_percent"`
@@ -56,6 +61,7 @@ type ExpenseLine struct {
 // ExpenseReviewOutput is what expense_review returns.
 type ExpenseReviewOutput struct {
 	Month         string        `json:"month"`
+	Currency      string        `json:"currency"` // of every amount here
 	ComparedWith  string        `json:"compared_with"`
 	TotalCents    int64         `json:"total_cents"`
 	PriorAvgCents int64         `json:"prior_avg_cents"`
@@ -180,6 +186,7 @@ func reviewExpenses(ctx context.Context, pool *pgxpool.Pool, a Actor, in Expense
 	}
 	out := ExpenseReviewOutput{
 		Month:        month.Format("2006-01"),
+		Currency:     currency.For(a.Business.Currency).Code,
 		ComparedWith: first.Format("2006-01") + " to " + month.AddDate(0, -1, 0).Format("2006-01"),
 		Accounts:     []ExpenseLine{}, Rising: []string{}, Largest: []string{},
 	}
@@ -200,7 +207,6 @@ func reviewExpenses(ctx context.Context, pool *pgxpool.Pool, a Actor, in Expense
 		if avg > 0 {
 			pct := (cur - avg) * 100 / avg
 			line.ChangePercent = &pct
-			line.Rising = pct >= risePercent && cur-avg >= riseCents
 		}
 		out.TotalCents += cur
 		priorTotal += prior
@@ -212,9 +218,15 @@ func reviewExpenses(ctx context.Context, pool *pgxpool.Pool, a Actor, in Expense
 			". Record bills and expenses first, then run the review again."
 		return out, nil
 	}
+	minRise := int64(riseCents)
+	if out.Currency != currency.DefaultCode {
+		minRise = max(out.TotalCents*riseShare/100, 1)
+	}
 	for i := range out.Accounts {
+		l := &out.Accounts[i]
+		l.Rising = l.ChangePercent != nil && *l.ChangePercent >= risePercent && l.ChangeCents >= minRise
 		if out.TotalCents > 0 {
-			out.Accounts[i].ShareOfTotal = out.Accounts[i].Cents * 100 / out.TotalCents
+			l.ShareOfTotal = l.Cents * 100 / out.TotalCents
 		}
 	}
 	sort.Slice(out.Accounts, func(i, j int) bool {

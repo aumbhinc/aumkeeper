@@ -78,7 +78,10 @@ type WeekProblem struct {
 // ResultRow is one measure. A side with no figure says why.
 type ResultRow struct {
 	Name, About, Before, After, WhyBefore, WhyAfter, Change string
-	Better, Worse                                           bool
+	// Note qualifies the figures, as "incomplete" does when part of a
+	// gross profit rests on the owner's estimates for dishes (#1158).
+	Note          string
+	Better, Worse bool
 }
 
 // ResultRecord is how complete the baseline is for one kind of record.

@@ -89,7 +89,7 @@ func toolActor(w http.ResponseWriter, r *http.Request) (aum.Actor, bool) {
 		writeToolError(w, http.StatusForbidden, "Your account cannot do that here.", false)
 		return aum.Actor{}, false
 	}
-	return aum.Actor{WorkspaceID: acct.Workspace.ID, UserID: acct.User.ID, Role: acct.Role}, true
+	return aum.Actor{WorkspaceID: acct.Workspace.ID, UserID: acct.User.ID, Role: acct.Role, Business: businessOf(acct)}, true
 }
 
 func (h *AumToolsHandler) reply(w http.ResponseWriter, res aum.Result, err error) {
