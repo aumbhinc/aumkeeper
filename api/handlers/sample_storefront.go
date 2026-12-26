@@ -42,6 +42,7 @@ func NewSampleStorefrontHandler() http.Handler {
 		view := storefrontView{Store: sampleStore, Products: sampleProducts, Preview: true, Sample: true,
 			Categories: []string{"Bakery", "Drinks", "Household", "Snacks"}}
 		view.applyTheme(domain.StoreTheme{})
+		view.previewTiles()
 		var buf bytes.Buffer
 		if err := commercePages.ExecuteTemplate(&buf, "storefront.html", view); err != nil {
 			http.Error(w, "Sample store unavailable", http.StatusServiceUnavailable)

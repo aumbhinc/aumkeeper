@@ -64,7 +64,7 @@ func TestRegisterAudit(t *testing.T) {
 			if scenario == "close" {
 				qty, stock, price, discount = 8, 12, 80, 0
 			} else {
-				check(orders.SetTaxRate(ctx, ws.ID, 5))
+				check(setTestRate(ctx, orders, ws.ID, 5))
 			}
 			p, err := NewProductRepository(repos).Create(ctx, domain.Product{WorkspaceID: ws.ID, SKU: "TEST", Name: "Fixture", Unit: "each", Price: 10, Cost: 6, StockQuantity: stock, Status: domain.ProductStatusActive}, actor)
 			check(err)

@@ -12,12 +12,14 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	"aumkeeper/internal/currency"
 )
 
 func TestZip(t *testing.T) {
 	now := time.Date(2026, 12, 8, 20, 0, 0, 0, time.UTC)
 	var buf bytes.Buffer
-	e := NewWriter(&buf, "Rivera  Coffee", now)
+	e := NewWriter(&buf, "Rivera  Coffee", now, currency.Locale{})
 	for _, err := range []error{
 		e.File("customers", []string{"id", "first_name", "notes"}),
 		e.Row([]string{"1", "Carl", "=HYPERLINK(\"http://evil\")"}),
@@ -53,7 +55,7 @@ func TestZip(t *testing.T) {
 	if rows[0][1] != "first_name" || rows[1][2] != "'=HYPERLINK(\"http://evil\")" || rows[2][1] != "Dana, Jr." || rows[2][2] != "multi\nline" {
 		t.Errorf("customers %q", rows)
 	}
-	if !strings.Contains(files["invoice_payments.csv"], "9,-12.50") {
+	if !strings.Contains(files["invoice_payments.csv"], "9,-12.50,USD\n") {
 		t.Errorf("negative amounts stay numbers: %q", files["invoice_payments.csv"])
 	}
 	if files["ratings.csv"] != "id\n" {
@@ -71,7 +73,7 @@ func TestZip(t *testing.T) {
 // number of rows, and until Close the output is not a ZIP anyone can open.
 func TestWriterKeepsNoRows(t *testing.T) {
 	var out tail
-	e := NewWriter(&out, "Rivera Coffee", time.Now())
+	e := NewWriter(&out, "Rivera Coffee", time.Now(), currency.Locale{})
 	if err := e.File("stock_movements", []string{"id", "note"}); err != nil {
 		t.Fatal(err)
 	}
@@ -104,7 +106,7 @@ func TestWriterKeepsNoRows(t *testing.T) {
 
 // A failed write stops the export instead of being passed over.
 func TestWriterReportsFailedWrites(t *testing.T) {
-	e := NewWriter(failing{}, "Rivera Coffee", time.Now())
+	e := NewWriter(failing{}, "Rivera Coffee", time.Now(), currency.Locale{})
 	err := e.File("customers", []string{"id"})
 	for i := 0; err == nil && i < 1_000_000; i++ {
 		err = e.Row([]string{strconv.Itoa(i * 7919)})
@@ -161,4 +163,82 @@ func keys(m map[string]string) []string {
 		out = append(out, k)
 	}
 	return out
+}
+
+// Files with amounts gain a last column naming their currency (#1336).
+// AumKeeper's own plan prices stay in dollars.
+func TestWriterNamesTheCurrency(t *testing.T) {
+	for _, tc := range []struct {
+		in     currency.Locale
+		code   string
+		readme string
+	}{
+		{currency.Locale{}, "USD", "Money is in dollars, or in cents where a column name ends in cents; times are UTC."},
+		{currency.Locale{Country: "NP", Currency: "NPR"}, "NPR", "Money is in NPR, or in hundredths of NPR"},
+	} {
+		var buf bytes.Buffer
+		e := NewWriter(&buf, "Himal", time.Now(), tc.in)
+		header := []string{"total"}
+		for _, err := range []error{
+			e.File("orders", header), e.Row([]string{"5.00"}),
+			e.File("plan_orders", []string{"unit_price_cents"}), e.Row([]string{"6900"}),
+			e.File("customers", []string{"id"}), e.Row([]string{"1"}),
+			e.Close(),
+		} {
+			if err != nil {
+				t.Fatal(err)
+			}
+		}
+		zr, err := zip.NewReader(bytes.NewReader(buf.Bytes()), int64(buf.Len()))
+		if err != nil {
+			t.Fatal(err)
+		}
+		files := map[string]string{}
+		for _, f := range zr.File {
+			rc, err := f.Open()
+			if err != nil {
+				t.Fatal(err)
+			}
+			b, _ := io.ReadAll(rc)
+			rc.Close()
+			files[f.Name] = string(b)
+		}
+		for name, want := range map[string]string{
+			"orders.csv":      "total,currency\n5.00," + tc.code + "\n",
+			"plan_orders.csv": "unit_price_cents,currency\n6900,USD\n",
+			"customers.csv":   "id\n1\n",
+		} {
+			if files[name] != want {
+				t.Errorf("%s %s = %q, want %q", tc.code, name, files[name], want)
+			}
+		}
+		if !strings.Contains(files["README.txt"], tc.readme) {
+			t.Errorf("%s README: %s", tc.code, files["README.txt"])
+		}
+		if len(header) != 1 || header[0] != "total" {
+			t.Error("the caller's header must not change")
+		}
+	}
+}
+
+// A case line of a purchase order counts and costs cases (#1743), which its
+// column names don't say.
+func TestReadmeExplainsCaseLines(t *testing.T) {
+	var buf bytes.Buffer
+	w := NewWriter(&buf, "Corner shop", time.Now(), currency.Locale{})
+	if err := w.Close(); err != nil {
+		t.Fatal(err)
+	}
+	zr, err := zip.NewReader(bytes.NewReader(buf.Bytes()), int64(buf.Len()))
+	if err != nil {
+		t.Fatal(err)
+	}
+	f, err := zr.Open("README.txt")
+	if err != nil {
+		t.Fatal(err)
+	}
+	readme, err := io.ReadAll(f)
+	if err != nil || !strings.Contains(string(readme), "with pack_units above 1 counts cases of that many units, and its unit_cost_cents is the cost of one case") {
+		t.Errorf("README: %s, %v", readme, err)
+	}
 }

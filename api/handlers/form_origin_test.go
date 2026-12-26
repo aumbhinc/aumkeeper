@@ -47,8 +47,12 @@ func TestFormsFollowTheSharedOriginRule(t *testing.T) {
 			owner, "/review-business/unknown", nil, nil, http.StatusNotFound},
 		{"support access, not confirmed", func() http.Handler { return NewSupportAccessHandler(pool) },
 			owner, "/support-access/grant", nil, nil, http.StatusBadRequest},
-		{"influencer credential, bad date", func() http.Handler { return NewInfluencerHandler(pool) },
+		{"influencer credential, bad date", func() http.Handler { return NewInfluencerHandler(pool, nil) },
 			person, "/influencer/credentials", nil, url.Values{"expires_on": {"soon"}}, http.StatusSeeOther},
+		{"assignment, unknown action", func() http.Handler { return NewAssignmentsHandler(nil, nil) },
+			owner, "/assignments/1/unknown", map[string]string{"id": "1", "action": "unknown"}, nil, http.StatusNotFound},
+		{"influencer's assignment, unknown action", func() http.Handler { return &InfluencerAssignmentsHandler{} },
+			person, "/influencer/assignments/1/unknown", map[string]string{"id": "1", "action": "unknown"}, nil, http.StatusNotFound},
 		{"staff credential check, bad id", func() http.Handler { return NewAdminInfluencersHandler(pool, isAdmin) },
 			staff, "/admin/influencers/credentials/x/verify", map[string]string{"id": "x"}, nil, http.StatusNotFound},
 		{"custom domain, added", func() http.Handler {

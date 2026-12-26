@@ -1,0 +1,15 @@
+{
+  "Name": "Example Corner Market",
+  "Address": "100 Example Street, Springfield, ZZ 00000",
+  "Phone": "",
+  "TimeZone": "America/Chicago",
+  "Category": "Synthetic test grocery",
+  "Menu": [
+    {"Name": "Test Apples (1 lb)", "Category": "Produce", "HistoricalPriceCents": 199, "Source": "https://example.com/synthetic-menu"},
+    {"Name": "Test Bread", "Category": "Bakery", "HistoricalPriceCents": 349, "Source": "https://example.com/synthetic-menu"},
+    {"Name": "Test Rice (5 lb)", "Category": "Pantry", "HistoricalPriceCents": 799, "Source": "https://example.com/synthetic-menu"},
+    {"Name": "Test Beans", "Category": "Pantry", "Source": "https://example.com/synthetic-menu"},
+    {"Name": "Test Tortillas", "Category": "Bakery", "HistoricalPriceCents": 299, "Source": "https://example.com/synthetic-menu"},
+    {"Name": "Test Sparkling Water", "Category": "Drinks", "HistoricalPriceCents": 129, "Source": "https://example.com/synthetic-menu"}
+  ]
+}

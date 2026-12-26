@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"time"
 
+	"aumkeeper/internal/accounting"
 	"aumkeeper/internal/domain"
 
 	"github.com/jackc/pgx/v5"
@@ -19,6 +20,13 @@ type ReportRepository interface {
 	// Waste totals stock taken out as damaged, expired or lost between the
 	// instants start (inclusive) and end (exclusive), by product (#1117).
 	Waste(ctx context.Context, workspaceID int, start, end time.Time) (domain.WasteReport, error)
+	// ProductReport adds up every product sold or returned between the
+	// inclusive dates from and to (#1653), in no particular order. channel
+	// is an order channel, or "" for all of them.
+	ProductReport(ctx context.Context, workspaceID int, from, to time.Time, channel string) (domain.ProductReport, error)
+	// TaxOnBooks is the tax on sales and purchases posted from from to to,
+	// inclusive (#1538).
+	TaxOnBooks(ctx context.Context, workspaceID int, from, to time.Time) (accounting.TaxOnBooks, error)
 }
 
 type reportRepository struct {
@@ -27,6 +35,14 @@ type reportRepository struct {
 
 func NewReportRepository(r *Repositories) ReportRepository {
 	return &reportRepository{repos: r}
+}
+
+func (r *reportRepository) TaxOnBooks(ctx context.Context, ws int, from, to time.Time) (accounting.TaxOnBooks, error) {
+	t, err := accounting.TaxOnBooksFor(ctx, r.repos.DB, int64(ws), from, to)
+	if err != nil {
+		return t, fmt.Errorf("tax on books: %w", err)
+	}
+	return t, nil
 }
 
 func (r *reportRepository) Executive(ctx context.Context, ws int, from, to, today, start, end time.Time) (domain.ExecutiveSummary, error) {
@@ -130,8 +146,9 @@ func (r *reportRepository) Executive(ctx context.Context, ws int, from, to, toda
 
 	rows, err = db.Query(ctx, `
 		SELECT id, sku, name, unit, stock_quantity, reorder_level
-		FROM products
+		FROM products p
 		WHERE workspace_id = $1 AND status = 'active' AND track_stock AND reorder_level > 0 AND stock_quantity <= reorder_level
+		  AND NOT `+neverCounted("$1")+`
 		ORDER BY stock_quantity, lower(name) LIMIT 10`, ws)
 	if err != nil {
 		return s, fmt.Errorf("low stock: %w", err)
@@ -148,6 +165,9 @@ func (r *reportRepository) Executive(ctx context.Context, ws int, from, to, toda
 	if err := rows.Err(); err != nil {
 		return s, fmt.Errorf("low stock: %w", err)
 	}
+	if s.NotCounted, err = NotCountedProducts(ctx, db, ws); err != nil {
+		return s, err
+	}
 
 	if err := db.QueryRow(ctx, `
 		SELECT COALESCE(SUM(EXTRACT(EPOCH FROM
@@ -162,35 +182,76 @@ func (r *reportRepository) Executive(ctx context.Context, ws int, from, to, toda
 	return s, nil
 }
 
-// Allocate the same whole-order discount across lines that the refund path
-// uses. A partial refund takes the difference between cumulative quantities
-// before and after the return. Earlier refunds still count toward rounding
-// when only a later reversal is in the report range.
-const topProductsSQL = `
-	WITH orders_in_scope AS (
-		SELECT o.id, o.order_date, (o.total - o.tax) * 100 AS net, o.subtotal
+// lineSharesSQL divides each order in the CTE orders_in_scope among its lines
+// (the CTE "lines"), as a refund divides it. Lines taxed alike form a group,
+// and lo to hi is a line's stretch of the group's base: its net sales, or the
+// whole price when prices include tax, with "tax" then the tax inside the
+// base. Lines keep their own shares (#1536). Those of an order from before
+// that share the whole order by running totals; DIV drops the fraction
+// exactly, as domain.AllocateCents does. order_id and channel ride along for
+// the reports (#1653).
+const lineSharesSQL = `
+	orders_in_scope AS (
+		SELECT o.id, o.order_date, o.channel, o.subtotal, o.tax_inclusive,
+		       (CASE WHEN o.tax_inclusive THEN o.total ELSE o.total - o.tax END) * 100 AS base,
+		       (CASE WHEN o.tax_inclusive THEN o.tax ELSE 0 END) * 100 AS tax
 		FROM orders o WHERE o.workspace_id = $1 AND o.status = 'fulfilled'
 		  AND (o.order_date BETWEEN $2 AND $3 OR EXISTS (
 		    SELECT 1 FROM sale_reversals r WHERE r.order_id = o.id AND r.reversal_date BETWEEN $2 AND $3
 		  ))
-	), lines AS (
-		SELECT i.id, i.product_id, i.name, i.quantity, o.order_date,
-		       COALESCE(FLOOR(o.net * SUM(i.line_total) OVER (PARTITION BY o.id ORDER BY i.id) / NULLIF(o.subtotal, 0))
-		              - FLOOR(o.net * (SUM(i.line_total) OVER (PARTITION BY o.id ORDER BY i.id) - i.line_total)
-		                               / NULLIF(o.subtotal, 0)), 0) AS net_cents
+	), line_shares AS (
+		SELECT i.id, i.product_id, i.name, i.quantity, i.pack_units, i.unit_cost_snapshot, i.order_id, o.channel, i.tax_kind, i.tax_rate, o.order_date, o.tax,
+		       CASE WHEN i.net_cents IS NOT NULL THEN i.net_cents + CASE WHEN o.tax_inclusive THEN i.tax_cents ELSE 0 END
+		            ELSE COALESCE(DIV(o.base * SUM(i.line_total) OVER sold, NULLIF(o.subtotal, 0)), 0)
+		               - COALESCE(DIV(o.base * (SUM(i.line_total) OVER sold - i.line_total), NULLIF(o.subtotal, 0)), 0) END AS share,
+		       CASE WHEN o.tax_inclusive THEN i.tax_cents ELSE 0 END AS inside
 		FROM orders_in_scope o JOIN order_items i ON i.order_id = o.id
-	), returns AS (
-		SELECT i.product_id, i.name, r.reversal_date, -ri.quantity AS units, i.quantity,
-		       i.net_cents, SUM(ri.quantity) OVER (PARTITION BY i.id ORDER BY r.id) AS returned
+		WINDOW sold AS (PARTITION BY o.id ORDER BY i.id)
+	), lines AS (
+		SELECT id, order_id, channel, product_id, name, quantity, pack_units, unit_cost_snapshot, order_date,
+		       SUM(share) OVER alike AS base, COALESCE(SUM(inside) OVER alike, tax) AS tax,
+		       SUM(share) OVER (alike ORDER BY id) - share AS lo, SUM(share) OVER (alike ORDER BY id) AS hi
+		FROM line_shares WINDOW alike AS (PARTITION BY order_id, tax_kind, tax_rate)
+	)`
+
+// saleEventsCTE is one row per sold line and per returned line in the date
+// range $2..$3 of workspace $1: what the executive report's top products and
+// the products report (#1653) are both added up from, on the shares of
+// lineSharesSQL, so a line taxed its own way counts its own net sales.
+//
+// A partial refund takes the difference between cumulative quantities before
+// and after the return. Earlier refunds still count toward rounding when only
+// a later reversal is in the report range. units counts single units (a case
+// of 24 is 24). cost_cents is the cost recorded on the sale, or given back by
+// the return, and NULL when it isn't known. uncosted marks a sold line with no
+// recorded cost, and every return of one. The columns of events keep their
+// order: the products report reads them by position.
+const saleEventsCTE = `
+	WITH ` + lineSharesSQL + `, returns AS (
+		SELECT i.order_id, i.channel, i.product_id, i.name, r.reversal_date, -ri.quantity AS packs,
+		       -ri.quantity * i.pack_units AS units, i.unit_cost_snapshot IS NULL AS uncosted, i.quantity,
+		       i.base, i.tax, i.lo, i.hi - i.lo AS share, -ri.cost_cents AS cost_cents,
+		       SUM(ri.quantity) OVER (PARTITION BY i.id ORDER BY r.id) AS returned
 		FROM lines i JOIN sale_reversal_items ri ON ri.item_id = i.id
 		JOIN sale_reversals r ON r.id = ri.reversal_id
-	), events AS (
-		SELECT product_id, name, quantity AS units, net_cents FROM lines WHERE order_date BETWEEN $2 AND $3
-		UNION ALL
-		SELECT product_id, name, units,
-		       FLOOR(net_cents * (returned + units) / quantity) - FLOOR(net_cents * returned / quantity)
+	), parts AS (
+		SELECT order_id, channel, product_id, name, quantity * pack_units AS units, base, tax, lo, hi,
+		       unit_cost_snapshot * quantity * pack_units * 100 AS cost_cents, TRUE AS sold, unit_cost_snapshot IS NULL AS uncosted
+		FROM lines WHERE order_date BETWEEN $2 AND $3
+		UNION ALL -- packs is negative, so hi is below lo and the part is taken off
+		SELECT order_id, channel, product_id, name, units, base, tax,
+		       lo + DIV(share * returned, quantity), lo + DIV(share * (returned + packs), quantity),
+		       cost_cents, FALSE, uncosted
 		FROM returns WHERE reversal_date BETWEEN $2 AND $3
-	)
+	), events AS (
+		SELECT order_id, channel, product_id, name, units,
+		       (hi - COALESCE(DIV(tax * hi, NULLIF(base, 0)), 0))
+		     - (lo - COALESCE(DIV(tax * lo, NULLIF(base, 0)), 0)) AS net_cents,
+		       cost_cents, sold, uncosted
+		FROM parts
+	)`
+
+const topProductsSQL = saleEventsCTE + `
 	SELECT name, SUM(units)::int, (SUM(net_cents) / 100.0)::float8 FROM events
 	GROUP BY product_id, name
 	ORDER BY 3 DESC, 1, product_id LIMIT 5`

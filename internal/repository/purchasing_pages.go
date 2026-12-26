@@ -75,7 +75,7 @@ type OrderBill struct {
 // what is still owed on each from the books' open bills.
 func OrderBills(ctx context.Context, q poReader, ws int, poID int64) ([]OrderBill, error) {
 	rows, err := q.Query(ctx, `
-		SELECT id, po_id, bill_key, invoice_ref, cents, billed_on, ahead_cents
+		SELECT id, po_id, bill_key, invoice_ref, cents, billed_on, ahead_cents, tax_cents, tax_treatment
 		FROM purchase_order_bills WHERE workspace_id = $1 AND po_id = $2 ORDER BY id`, ws, poID)
 	if err != nil {
 		return nil, fmt.Errorf("list bills: %w", err)
@@ -83,7 +83,7 @@ func OrderBills(ctx context.Context, q poReader, ws int, poID int64) ([]OrderBil
 	var out []OrderBill
 	for rows.Next() {
 		var b OrderBill
-		if err := rows.Scan(&b.ID, &b.POID, &b.BillKey, &b.InvoiceRef, &b.Cents, &b.BilledOn, &b.AheadCents); err != nil {
+		if err := rows.Scan(&b.ID, &b.POID, &b.BillKey, &b.InvoiceRef, &b.Cents, &b.BilledOn, &b.AheadCents, &b.TaxCents, &b.TaxTreatment); err != nil {
 			rows.Close()
 			return nil, fmt.Errorf("read bill: %w", err)
 		}

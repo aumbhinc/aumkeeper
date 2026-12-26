@@ -9,6 +9,7 @@ import (
 	"net/http/httptest"
 	"net/url"
 	"os"
+	"regexp"
 	"strings"
 	"testing"
 	"time"
@@ -157,11 +158,76 @@ func TestImportWorkbookThroughThePages(t *testing.T) {
 	// A scan finds a barcode that Excel had shortened.
 	wants(owner.page("/products/lookup?code=012000001291"), "Cola 20 oz")
 
+	// The same list with a new price: the owner turns updating on, sees the
+	// change, and only that is done (#1414).
+	list := []byte("Item #,UPC,Description,Retail\n1001,012000001291,Cola 20 oz,3.99\n")
+	next := upload(owner, "prices.csv", list).Header().Get("Location")
+	wants(owner.page(next), "0 products to add", "1 row matches a product in your catalog", "Existing products are not changed")
+	if rec := other.do(http.MethodPost, next+"/updates", url.Values{"update-price": {"1"}}); rec.Code != http.StatusNotFound {
+		t.Errorf("another business, /updates: %d", rec.Code)
+	}
+	owner.do(http.MethodPost, next+"/updates", url.Values{"update-price": {"1"}})
+	page = owner.page(next)
+	wants(page, "1 to update", "$2.29 &rarr; <strong>$3.99</strong>", "1 large change", "Update 1 product")
+	seen := regexp.MustCompile(`name="seen" value="([0-9a-f]+)"`).FindStringSubmatch(page)
+	if seen == nil {
+		t.Fatal("the page doesn't say what was shown")
+	}
+	if rec := owner.do(http.MethodPost, next+"/start", url.Values{"revision": {"2"}, "seen": {"0"}}); rec.Code != http.StatusConflict {
+		t.Errorf("approved something else than was shown: %d", rec.Code)
+	}
+	if rec := owner.do(http.MethodPost, next+"/start", url.Values{"revision": {"2"}, "seen": {seen[1]}}); rec.Code != http.StatusSeeOther {
+		t.Fatalf("start the update: %d", rec.Code)
+	}
+	if _, err := newProductImports(pool).Work(ctx); err != nil {
+		t.Fatal(err)
+	}
+	wants(owner.page(next), "1 updated", "Undo this import")
+	wants(owner.page("/products"), "$3.99")
+	owner.do(http.MethodPost, next+"/undo", nil)
+	if _, err := newProductImports(pool).Work(ctx); err != nil {
+		t.Fatal(err)
+	}
+	wants(owner.page(next), "1 changed back")
+
+	// Better names from a file, and nothing new added (#1714).
+	list = []byte("SKU,Name,Brand,Retail\n1001,Cola Classic 20 oz,Cola Co,9.99\nNEW-1,Lamp,,5.00\n")
+	next = upload(owner, "names.csv", list).Header().Get("Location")
+	wants(owner.page(next), "1 product to add", "Update only: never add new products", "Name, from “Name”")
+	const online = "New names, descriptions and categories show in your online store as soon as you approve."
+	owner.do(http.MethodPost, next+"/updates", url.Values{"update-brand": {"1"}, "update-price": {"1"}})
+	if strings.Contains(owner.page(next), online) {
+		t.Error("a brand and a price don't show in the online store")
+	}
+	owner.do(http.MethodPost, next+"/updates", url.Values{"update-name": {"1"}, "update-brand": {"1"}, "update-only": {"1"}})
+	page = owner.page(next)
+	wants(page, online, "0 products to add", "Update 1 product<", "Cola 20 oz &rarr; Cola Classic 20 oz", "(blank) &rarr; Cola Co", "changes on 1 product<", `name="update-only" value="1" checked`, "No product in your catalog matches this row")
+	if strings.Contains(page, "$9.99") {
+		t.Error("a price that isn't ticked is shown as a change")
+	}
+	if seen = regexp.MustCompile(`name="seen" value="([0-9a-f]+)"`).FindStringSubmatch(page); seen == nil {
+		t.Fatal("the page doesn't say what was shown")
+	}
+	if rec := owner.do(http.MethodPost, next+"/start", url.Values{"revision": {"3"}, "seen": {seen[1]}}); rec.Code != http.StatusSeeOther {
+		t.Fatalf("start the new names: %d", rec.Code)
+	}
+	if _, err := newProductImports(pool).Work(ctx); err != nil {
+		t.Fatal(err)
+	}
+	wants(owner.page(next), "0 products added, 1 updated")
+	wants(owner.page("/products"), "Cola Classic 20 oz", "$2.29")
+	owner.do(http.MethodPost, next+"/undo", nil)
+	if _, err := newProductImports(pool).Work(ctx); err != nil {
+		t.Fatal(err)
+	}
+	wants(owner.page(next), "1 changed back")
+
 	owner.do(http.MethodPost, at+"/undo", nil)
 	if _, err := newProductImports(pool).Work(ctx); err != nil {
 		t.Fatal(err)
 	}
-	wants(owner.page(at), "Import undone: 5 products removed")
+	// The cola was changed since, if only there and back, so it stays.
+	wants(owner.page(at), "Import undone: 4 products removed", "1 stayed")
 	if rec := owner.do(http.MethodGet, fmt.Sprintf("%s999", at), nil); rec.Code != http.StatusNotFound {
 		t.Errorf("an unknown import: %d", rec.Code)
 	}

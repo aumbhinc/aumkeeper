@@ -17,6 +17,10 @@ import (
 // A return only exists for a fully paid invoice and leaves the invoice as it
 // was, so a credit (what was returned) is matched by a refund of the money,
 // and the account nets to zero.
+//
+// financial_tender_events also has the money of cancelled orders, whose
+// invoices are void, for the drawer and the reports (#1371). The last
+// condition leaves it out here: the account never owed for that order.
 const statementEntries = `
 	SELECT i.issue_date AS d, 1 AS ord, 'invoice' AS kind, i.number AS inv, '' AS note,
 	       (i.amount*100)::bigint AS cents, i.id AS rid
@@ -33,7 +37,9 @@ const statementEntries = `
 	       CASE WHEN t.cents >= 0 THEN 'payment' ELSE 'refund' END,
 	       t.invoice_number, t.method, -t.cents, COALESCE(t.reversal_id, t.payment_id)
 	FROM financial_tender_events t
-	WHERE t.workspace_id = $1 AND t.customer_id = $2`
+	WHERE t.workspace_id = $1 AND t.customer_id = $2
+	  AND NOT EXISTS (SELECT 1 FROM invoices v
+	      WHERE v.id = t.invoice_id AND v.workspace_id = t.workspace_id AND v.status = 'void')`
 
 // CustomerStatement returns the account of one customer between from and to
 // (both inclusive, as dates). The caller must already have checked that the

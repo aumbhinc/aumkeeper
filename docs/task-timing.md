@@ -10,8 +10,12 @@ Task timing is off unless `TASK_TIMING=on`. Turn it on in staging only: with it 
 
 1. Sign in as a test owner on staging and open `/measure`.
 2. Read the participant what is and isn't recorded. Enter their code (`P1`, `P2`, ...; never a name), tick the consent box and press **Start measuring**.
-3. A small timing bar appears at the bottom left of every app page. Pick the task and whether it is the first or second try, press **Start**, let the participant do the task the usual way, then press **Done**, or **Give up** if they stop.
+3. A small timing bar appears at the bottom left of every app page. Pick the task and whether it is the first or second try, press **Start**, let the participant do the task, then press **Done**, or **Give up** if they stop.
 4. When the session ends, press **Stop measuring** on `/measure`. Signing out also ends it, and it ends by itself after four hours.
+
+## Time saved by recommendations (#1576)
+
+Four more tasks can be timed two ways: find what to reorder, find a product that loses money, say how last week went, and list what needs doing tomorrow. For these the bar also asks for the way: **Usual way** (stored as `dashboard`) or **New pages** (`direct`, meaning What to do next and Your brief). Let half the people start with one way and half with the other, or practice will look like time saved. `/admin/advice` compares only first tries, once five people finished a task each way, and claims no saving when a smaller share finished the new way.
 
 ## What is recorded
 

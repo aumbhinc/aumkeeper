@@ -110,10 +110,10 @@ func TestMenuFromAWebPage(t *testing.T) {
 	if _, err := s.EditMenu(ctx, i, 1, edits, true); !errors.Is(err, repository.ErrImportChanged) {
 		t.Errorf("an older page edited it: %v", err)
 	}
-	if err := s.Start(ctx, ws.ID, i.ID, 1); !errors.Is(err, repository.ErrImportChanged) {
+	if err := s.Start(ctx, getImport(t, ctx, s, ws.ID, i.ID), 1, ""); !errors.Is(err, repository.ErrImportChanged) {
 		t.Errorf("an older page approved it: %v", err)
 	}
-	if err := s.Start(ctx, ws.ID, i.ID, 2); err != nil {
+	if err := s.Start(ctx, getImport(t, ctx, s, ws.ID, i.ID), 2, ""); err != nil {
 		t.Fatal(err)
 	}
 	work(t, ctx, s)
@@ -240,7 +240,7 @@ func TestMenuThatCantBeRead(t *testing.T) {
 		if i.Status != domain.ImportUnread || !strings.Contains(i.Note, c.want) || strings.Contains(i.Note, "secret") {
 			t.Errorf("%s: %s %q", c.name, i.Status, i.Note)
 		}
-		if err := s.Start(ctx, ws.ID, i.ID, 1); !errors.Is(err, repository.ErrImportChanged) {
+		if err := s.Start(ctx, getImport(t, ctx, s, ws.ID, i.ID), 1, ""); !errors.Is(err, repository.ErrImportChanged) {
 			t.Errorf("%s: started: %v", c.name, err)
 		}
 	}

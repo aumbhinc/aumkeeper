@@ -50,6 +50,7 @@ type DashboardBusiness struct {
 
 	OpenOrders int // placed but not yet fulfilled
 	Restock    int // active products out of stock or at their reorder level
+	Uncounted  int // active products nobody has counted yet, not in Restock
 
 	Last7 []DailySales // oldest first, ending today
 }
@@ -201,12 +202,12 @@ func readDashboardBusiness(ctx context.Context, db db, ws int, today, monthStart
 		       (SELECT COALESCE(SUM(amount), 0)::float8 FROM collections WHERE paid_on = $2::date),
 		       (SELECT COALESCE(SUM(amount), 0)::float8 FROM collections WHERE paid_on BETWEEN $3::date AND $2::date),
 		       (SELECT count(*) FROM orders WHERE workspace_id = $1 AND status = 'open'),
-		       (SELECT count(*) FROM products WHERE workspace_id = $1 AND status = 'active' AND track_stock
-		          AND (stock_quantity <= 0 OR (reorder_level > 0 AND stock_quantity <= reorder_level)))
+		       (SELECT count(*) FROM products p WHERE p.workspace_id = $1 AND `+onReorderList+`),
+		       (SELECT count(*) FROM products p WHERE p.workspace_id = $1 AND p.status = 'active' AND `+neverCounted("$1")+`)
 		FROM o, i`,
 		ws, day(today), day(monthStart), day(prevStart), day(prevEnd)).Scan(
 		&b.SalesToday, &b.OrdersToday, &b.SalesWeekAgo, &b.SalesMonth, &b.OrdersMonth, &b.SalesPrevMonth,
-		&b.Owed, &b.Overdue, &b.OverdueCount, &b.CollectedToday, &b.CollectedMonth, &b.OpenOrders, &b.Restock)
+		&b.Owed, &b.Overdue, &b.OverdueCount, &b.CollectedToday, &b.CollectedMonth, &b.OpenOrders, &b.Restock, &b.Uncounted)
 	if err != nil {
 		return DashboardBusiness{}, fmt.Errorf("dashboard business: %w", err)
 	}

@@ -30,6 +30,8 @@ export TEST_DATABASE_URL='postgres://postgres:postgres@localhost:5432/aumkeeper_
 
 Use a database you can throw away. Tests apply every migration to it and several create and drop their own schemas (`db/entitlement_backfill_test.go:28`, `cmd/myapp/timeclock_test.go:164`). Never point `TEST_DATABASE_URL` at staging or production.
 
+You can reuse the migrated test database across serial package runs. Prospect handler tests record the last audit ID before setup so restarting workspace IDs elsewhere does not mix old audit rows into new assertions. No manual audit cleanup is needed.
+
 ## How migrations are applied
 
 - The app embeds every `db/migrations/*.up.sql` file (`db/migrate.go:16`). The `.down.sql` files are not embedded and are run by hand only.
@@ -57,7 +59,7 @@ Exactly as CI runs them (`.github/workflows/ci.yml`, job "Build & test"), with `
 gofmt -l .                          # must print nothing
 go vet ./...
 go test -count=1 -run '^TestMigrateIdempotent$' -v ./db
-go test -p 1 -race -count=1 ./...
+go test -p 1 -race -count=1 -timeout 20m ./...
 go test -count=1 -run '^TestGoldenPathSignupToFirstSale$' -v ./cmd/myapp
 go build -o /dev/null ./cmd/myapp
 ```

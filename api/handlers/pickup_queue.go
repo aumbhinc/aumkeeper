@@ -10,6 +10,7 @@ import (
 	"log"
 	"math"
 	"net/http"
+	"os"
 	"strconv"
 	"strings"
 	"time"
@@ -17,6 +18,7 @@ import (
 	"aumkeeper/internal/config"
 	"aumkeeper/internal/domain"
 	"aumkeeper/internal/mail"
+	"aumkeeper/internal/pickupexpiry"
 	"aumkeeper/internal/pickupmail"
 	"aumkeeper/internal/render"
 	"aumkeeper/internal/repository"
@@ -131,18 +133,29 @@ func pickupQueueRow(row repository.PickupWorkflow, loc *time.Location, mailEnabl
 		}
 		return value.In(loc).Format("Jan 2, 3:04 PM MST")
 	}
+	// With automatic cancelling off nothing keeps a deadline, so none is stated.
+	if !pickupexpiry.Enabled(os.Getenv) {
+		row.CancelsAt, row.Times.AcceptBy = nil, nil
+	}
 	item := render.PickupQueueRow{
 		Version: row.Version, Event: newPickupEventKey(), Declined: row.DeclineReason,
-		EstimateAt: date(row.EstimateAt),
-		ID:         row.OrderID, InvoiceID: row.InvoiceID, TaskID: row.TaskID, Code: domain.Order{Number: row.Number}.Code(),
+		EstimateAt: date(row.EstimateAt), CancelsAt: date(row.CancelsAt),
+		ID: row.OrderID, InvoiceID: row.InvoiceID, TaskID: row.TaskID, Code: domain.Order{Number: row.Number}.Code(),
 		Customer: row.Customer, Stage: row.Stage, Details: row.Details, CheckoutEmail: row.CheckoutEmail, Due: money.Format(row.Due), Outstanding: row.Due > 0,
-		DueCents:    int64(math.Round(row.Due * 100)),
+		DueCents: int64(math.Round(row.Due * 100)), Items: row.Items, Note: row.Note,
 		PreparingAt: date(row.PreparingAt), ReadyAt: date(row.ReadyAt), CollectedAt: date(row.CollectedAt),
 		CanNotify: row.Stage == "ready" && row.CanNotify && mailEnabled,
 		CanResend: row.FailedMail > 0 && mailEnabled,
 	}
 	if row.UnpaidCents != nil {
 		item.UnpaidHandoff = money.Cents(int64(*row.UnpaidCents))
+	}
+	if row.Stage != "collected" && row.Stage != "cancelled" {
+		item.PickupTime = pickupTimeLabel(row.Times.Slot, loc)
+	}
+	// A deadline from the store's own rules (#1556) is kept as it is.
+	if item.CancelsAt == "" && row.Stage == "new" {
+		item.CancelsAt = date(row.Times.AcceptBy)
 	}
 	switch row.Stage {
 	case "new":
@@ -158,7 +171,11 @@ func pickupQueueRow(row repository.PickupWorkflow, loc *time.Location, mailEnabl
 	case "ready":
 		item.Status, item.NextAction, item.NextLabel = "Ready", "collect", "Mark collected"
 		if row.ReadyAt != nil {
-			item.CanNoShow = domain.ReviewNoShow(*row.ReadyAt, time.Now(), 0, false).Due
+			review := domain.ReviewNoShow(*row.ReadyAt, time.Now(), 0, false)
+			item.CanNoShow = review.Due
+			if !review.Due {
+				item.NoShowFrom = date(&review.At)
+			}
 		}
 	case "collected":
 		item.Status = "Collected"
@@ -185,6 +202,15 @@ func pickupQueueRow(row repository.PickupWorkflow, loc *time.Location, mailEnabl
 		item.Notice = strings.TrimSpace(item.Notice + " An email to this customer couldn't be delivered.")
 	}
 	return item
+}
+
+// pickupTimeLabel says when the customer wants an order, in the store's
+// time: the time they booked, or as soon as possible when they booked none.
+func pickupTimeLabel(slot *domain.PickupSlot, loc *time.Location) string {
+	if slot == nil {
+		return "As soon as possible"
+	}
+	return repository.PickupSlotLabel(domain.PickupSlot{Start: slot.Start.In(loc), End: slot.End.In(loc)})
 }
 
 func (h *PickupQueueHandler) apply(w http.ResponseWriter, r *http.Request, account domain.Account) {
@@ -377,7 +403,7 @@ func (h *PickupQueueHandler) resend(w http.ResponseWriter, r *http.Request, work
 		return
 	}
 	result := "resent"
-	for _, event := range []string{repository.PickupEventReceived, repository.PickupEventReady, repository.PickupEventCancelled, repository.PickupEventCollected} {
+	for _, event := range []string{repository.PickupEventReceived, repository.PickupEventReady, repository.PickupEventCollectReminder, repository.PickupEventCancelled, repository.PickupEventCollected} {
 		out, ok := pickupmail.DeliverNow(r.Context(), h.repo.MailDB(), h.mailer, h.baseURL, workspaceID, id, event, "")
 		if !ok {
 			continue

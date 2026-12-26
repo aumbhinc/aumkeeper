@@ -5,6 +5,7 @@ import (
 	"errors"
 	"time"
 
+	"aumkeeper/internal/accounting"
 	"aumkeeper/internal/config"
 	"aumkeeper/internal/domain"
 	"aumkeeper/internal/repository"
@@ -55,6 +56,18 @@ func (s *ReportService) Executive(ctx context.Context, workspaceID int, from, to
 	return s.repo.Executive(ctx, workspaceID, from, to, s.Today(ctx), start, end)
 }
 
+// TaxOnBooks returns the tax on sales and purchases in the books for
+// [from, to] (inclusive dates, #1538). Read-only.
+func (s *ReportService) TaxOnBooks(ctx context.Context, workspaceID int, from, to time.Time) (accounting.TaxOnBooks, error) {
+	if workspaceID <= 0 {
+		return accounting.TaxOnBooks{}, ErrNoWorkspace
+	}
+	if to.Before(from) || to.Sub(from) > (MaxReportDays-1)*24*time.Hour {
+		return accounting.TaxOnBooks{}, ErrReportRange
+	}
+	return s.repo.TaxOnBooks(ctx, workspaceID, from, to)
+}
+
 // Waste returns the stock taken out as damaged, expired or lost in
 // [from, to] (inclusive dates, the business's own days), by product and at
 // the cost when it was taken out (#1117). Read-only.
@@ -67,4 +80,22 @@ func (s *ReportService) Waste(ctx context.Context, workspaceID int, from, to tim
 	}
 	loc := config.BusinessLocation(ctx, s.loc)
 	return s.repo.Waste(ctx, workspaceID, config.BusinessDayStart(from, loc), config.BusinessDayStart(to.AddDate(0, 0, 1), loc))
+}
+
+// ProductReport returns every product sold in [from, to] (inclusive dates),
+// sorted by order (a domain.ProductSort value; anything else means sales),
+// largest first. Read-only (#1653).
+func (s *ReportService) ProductReport(ctx context.Context, workspaceID int, from, to time.Time, channel, order string) (domain.ProductReport, error) {
+	if workspaceID <= 0 {
+		return domain.ProductReport{}, ErrNoWorkspace
+	}
+	if to.Before(from) || to.Sub(from) > (MaxReportDays-1)*24*time.Hour {
+		return domain.ProductReport{}, ErrReportRange
+	}
+	report, err := s.repo.ProductReport(ctx, workspaceID, from, to, channel)
+	if err != nil {
+		return domain.ProductReport{}, err
+	}
+	report.Sort(order)
+	return report, nil
 }

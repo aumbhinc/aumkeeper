@@ -108,6 +108,10 @@ func (f *fakeProductRepo) AdjustStock(_ context.Context, _, _ int, change int, s
 	return domain.StockMovement{Change: change, Balance: f.stock, Reason: reason, Note: note}, nil
 }
 
+func (f *fakeProductRepo) SetStockOnce(ctx context.Context, ws, id, total int, _ string, _ time.Time, reason, note string, by domain.User) (domain.StockMovement, error) {
+	return f.AdjustStock(ctx, ws, id, 0, &total, reason, note, by)
+}
+
 func (f *fakeProductRepo) AdjustStockOnce(ctx context.Context, ws, id int, change int, _, reason, note string, by domain.User) (domain.StockMovement, error) {
 	return f.AdjustStock(ctx, ws, id, change, nil, reason, note, by)
 }
@@ -196,6 +200,17 @@ func (f *fakeProductRepo) List(_ context.Context, ws int) ([]domain.Product, err
 	}
 	return out, nil
 }
+
+func (f *fakeProductRepo) Search(ctx context.Context, ws int, _ repository.ProductQuery) ([]domain.Product, int, error) {
+	out, err := f.List(ctx, ws)
+	return out, len(out), err
+}
+
+func (f *fakeProductRepo) Totals(context.Context, int) (repository.ProductTotals, error) {
+	return repository.ProductTotals{Total: len(f.created)}, nil
+}
+
+func (f *fakeProductRepo) Categories(context.Context, int, bool) ([]string, error) { return nil, nil }
 
 func validProduct() domain.Product {
 	return domain.Product{WorkspaceID: 1, Name: "Basmati Rice 5kg", Price: 12.99, Cost: 8.5, StockQuantity: 40, ReorderLevel: 10}

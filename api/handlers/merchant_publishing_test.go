@@ -44,8 +44,8 @@ func TestCatalogIssuesPickup(t *testing.T) {
 	hidden := base
 	hidden.Published = true
 	got := catalogIssues(hidden)
-	if len(got) != 1 || !got[0].Blocking || got[0].Link != "#product-7" {
-		t.Fatalf("a published product without pickup must be blocked and link to its form: %+v", got)
+	if len(got) != 1 || got[0].Blocking || got[0].Link != "#mode-7" {
+		t.Fatalf("a show-only product is worth a check and links to its choice: %+v", got)
 	}
 	// Not yet online: publishing turns pickup on, so there is nothing to flag.
 	if got := catalogIssues(base); len(got) != 0 {

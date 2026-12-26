@@ -205,6 +205,9 @@ func shopifyTable(h *vendorHeader, records [][]string) importTable {
 		t.addRow(line, row)
 	}
 	t.ignored = h.ignored()
+	if stock < 0 {
+		t.notes = append(t.notes, "This file has no stock figures, so every product starts at 0. Shopify leaves them out for a store with several locations.")
+	}
 	if imageRows == 1 {
 		t.notes = append(t.notes, "1 row that only adds a product image was left out. Images are not imported.")
 	} else if imageRows > 1 {
@@ -312,6 +315,15 @@ func squareTable(h *vendorHeader, records [][]string) importTable {
 			locations = append(locations, loc)
 		}
 	}
+	// One "Price <location>" column per location, for items that have another
+	// price there.
+	var priceCols []int
+	for i, name := range h.names {
+		if strings.HasPrefix(strings.ToLower(name), "price ") {
+			priceCols = append(priceCols, i)
+		}
+	}
+	otherPrice := 0
 	t := newVendorTable(SourceSquare)
 
 	// An item has one row per variation, each with the item's name.
@@ -335,6 +347,19 @@ func squareTable(h *vendorHeader, records [][]string) importTable {
 			cat = strings.TrimSpace(cat)
 		}
 		p := cell(price)
+		prices, only := map[string]bool{}, ""
+		for _, c := range priceCols {
+			if v := cell(c); v != "" {
+				prices[bareAmount(v)] = true
+				only = v
+			}
+		}
+		if p == "" && len(prices) == 1 {
+			p = only
+		}
+		if len(prices) > 1 || len(prices) == 1 && !prices[bareAmount(p)] {
+			otherPrice++
+		}
 		if strings.EqualFold(p, "Variable") {
 			p = "" // priced at the till; left at zero, as a blank price is
 		}
@@ -357,6 +382,9 @@ func squareTable(h *vendorHeader, records [][]string) importTable {
 		t.addRow(n+2, row)
 	}
 	t.ignored = h.ignored()
+	if otherPrice > 0 {
+		t.notes = append(t.notes, fmt.Sprintf("%d %s a different price at one of your locations. Only the main Price is used.", otherPrice, plural(otherPrice, "item has", "items have")))
+	}
 	switch len(locations) {
 	case 0:
 	case 1:

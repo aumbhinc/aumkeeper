@@ -7,11 +7,13 @@ package digest
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"log"
 	"strings"
 	"time"
 
+	"aumkeeper/internal/config"
 	"aumkeeper/internal/mail"
 )
 
@@ -38,9 +40,11 @@ type Part struct {
 type Workspace struct {
 	ID       int
 	Business string
-	Tasks    Part // overdue tasks
-	Stock    Part // out of stock or at reorder level
-	Invoices Part // unpaid and past due
+	Today    time.Time // the date there (date-only), from Clock
+	Currency string    // the business's ISO code
+	Tasks    Part      // overdue tasks
+	Stock    Part      // out of stock or at reorder level
+	Invoices Part      // unpaid and past due
 }
 
 // Prefs is which parts one person wants. The zero value wants nothing;
@@ -60,11 +64,16 @@ type Recipient struct {
 	Prefs  Prefs
 }
 
+// Clock says what day it is (a date-only value) in the named time zone, and
+// whether it is SendHour or later there. A business with no zone of its own
+// passes "".
+type Clock func(zone string) (today time.Time, send bool)
+
 // Store reads the day's summaries and records sends.
 type Store interface {
-	// Due lists businesses with something to act on as of today (a
-	// date-only value).
-	Due(ctx context.Context, today time.Time) ([]Workspace, error)
+	// Due lists businesses where it is time to send and there is something
+	// to act on today, each by its own clock.
+	Due(ctx context.Context, clock Clock) ([]Workspace, error)
 	// Recipients lists a workspace's owners and admins with their prefs.
 	Recipients(ctx context.Context, workspaceID int) ([]Recipient, error)
 	// Claim records that userID's digest for workspaceID on day is being
@@ -79,7 +88,7 @@ type Sender struct {
 	Store   Store
 	Mail    mail.Mailer
 	BaseURL string
-	Loc     *time.Location
+	Loc     *time.Location // for a business with no time zone of its own
 	Now     func() time.Time
 }
 
@@ -93,42 +102,56 @@ func (s *Sender) Ready() bool {
 }
 
 // RunOnce sends today's digests that haven't gone out yet and returns how
-// many were sent. Before SendHour it does nothing.
+// many were sent. A business gets nothing before SendHour, its own time.
 func (s *Sender) RunOnce(ctx context.Context) (int, error) {
 	if !s.Ready() {
 		return 0, nil
 	}
-	now := s.now().In(s.loc())
-	if now.Hour() < SendHour {
-		return 0, nil
-	}
-	today := time.Date(now.Year(), now.Month(), now.Day(), 0, 0, 0, 0, time.UTC)
-	due, err := s.Store.Due(ctx, today)
+	due, err := s.Store.Due(ctx, s.clock(s.now()))
 	if err != nil {
 		return 0, fmt.Errorf("digest: %w", err)
 	}
 	sent := 0
 	for _, ws := range due {
+		if ctx.Err() != nil {
+			break // stopping: the next run takes the rest
+		}
 		people, err := s.Store.Recipients(ctx, ws.ID)
 		if err != nil {
 			log.Printf("❌ digest recipients for workspace %d: %v", ws.ID, err)
 			continue
 		}
 		for _, p := range people {
-			msg, ok := Compose(ws, p, s.BaseURL, today)
+			// Once ctx ends nothing more is claimed, and the digest already
+			// claimed is still sent or released (#1514).
+			if ctx.Err() != nil {
+				break
+			}
+			msg, ok := Compose(ws, p, s.BaseURL, ws.Today)
 			if !ok {
 				continue // nothing this person wants to hear about
 			}
-			claimed, err := s.Store.Claim(ctx, ws.ID, p.UserID, today)
+			claimCtx, cancel := mail.Finish(ctx, mail.ClaimTimeout)
+			claimed, err := s.Store.Claim(claimCtx, ws.ID, p.UserID, ws.Today)
+			cancel()
 			if err != nil {
 				return sent, fmt.Errorf("digest claim: %w", err)
 			}
 			if !claimed {
 				continue
 			}
-			if err := s.Mail.Send(ctx, msg); err != nil {
+			sendCtx, cancel := mail.Finish(ctx, mail.ScheduledSendTimeout)
+			err = s.Mail.Send(sendCtx, msg)
+			cancel()
+			if err != nil {
 				log.Printf("❌ digest for user %d in workspace %d: %v", p.UserID, ws.ID, err)
-				if rerr := s.Store.Release(ctx, ws.ID, p.UserID, today); rerr != nil {
+				if errors.Is(err, mail.ErrUnconfirmed) {
+					continue // it may have gone out: never send it twice
+				}
+				releaseCtx, cancel := mail.Finish(ctx, mail.ClaimTimeout)
+				rerr := s.Store.Release(releaseCtx, ws.ID, p.UserID, ws.Today)
+				cancel()
+				if rerr != nil {
 					log.Printf("❌ digest release: %v", rerr)
 				}
 				continue
@@ -246,6 +269,18 @@ func (s *Sender) now() time.Time {
 	return time.Now()
 }
 
+// clock reads now in each business's own time zone, or in Loc when it has
+// none: 7am and "overdue" mean the owner's morning, not the server's.
+func (s *Sender) clock(now time.Time) Clock {
+	return func(zone string) (time.Time, bool) {
+		loc := s.loc()
+		if own, err := config.ParseBusinessLocation(zone); err == nil {
+			loc = own
+		}
+		return config.BusinessDate(now, loc), now.In(loc).Hour() >= SendHour
+	}
+}
+
 func (s *Sender) loc() *time.Location {
 	if s.Loc != nil {
 		return s.Loc
@@ -259,22 +294,4 @@ func oneLine(s string, n int) string {
 		s = string(r[:n-1]) + "…"
 	}
 	return s
-}
-
-// USD formats dollars as $1,234.56.
-func USD(v float64) string {
-	neg := v < 0
-	if neg {
-		v = -v
-	}
-	cents := int64(v*100 + 0.5)
-	whole := fmt.Sprintf("%d", cents/100)
-	for i := len(whole) - 3; i > 0; i -= 3 {
-		whole = whole[:i] + "," + whole[i:]
-	}
-	sign := ""
-	if neg {
-		sign = "-"
-	}
-	return fmt.Sprintf("%s$%s.%02d", sign, whole, cents%100)
 }

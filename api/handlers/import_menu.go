@@ -153,6 +153,6 @@ func (h *ImportProductsHandler) saveMenu(w http.ResponseWriter, r *http.Request,
 		h.showFile(w, r, saved, http.StatusUnprocessableEntity, msgMenuUnconfirmed)
 	default:
 		// saved, so that a refusal shows the owner's own corrections.
-		h.after(w, r, saved, h.Imports.Start(r.Context(), i.WorkspaceID, i.ID, next))
+		h.after(w, r, saved, h.Imports.Start(r.Context(), saved, next, ""))
 	}
 }

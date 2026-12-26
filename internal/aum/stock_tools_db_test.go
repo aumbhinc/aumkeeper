@@ -38,6 +38,12 @@ func TestReorderListThroughExecutor(t *testing.T) {
 	// 10 in stock and no reorder level.
 	low := add(f.a, "LOW", "Honey jar", 2, 6, 3.10, domain.ProductStatusActive)
 	out0 := add(f.a, "OUT", "Paper cups", 0, 0, 0, domain.ProductStatusActive)
+	zero := 0
+	if _, err := repository.NewProductRepository(repos).AdjustStock(ctx, f.a.ws, out0.ID, 0, &zero, domain.StockCounted, "", f.a.owner); err != nil {
+		t.Fatal(err)
+	}
+	// Never counted, so left out and only mentioned (#1650).
+	add(f.a, "NEW", "Imported mug", 0, 5, 1, domain.ProductStatusActive)
 	add(f.a, "FINE", "Sugar", 40, 5, 1, domain.ProductStatusActive)
 	add(f.a, "OFF", "Old stock", 0, 5, 1, domain.ProductStatusInactive)
 	// Shop B: one product of its own to restock.
@@ -67,6 +73,9 @@ func TestReorderListThroughExecutor(t *testing.T) {
 	}
 	if l := out.Products[1]; l.OnHand != 2 || l.ReorderLevel != 6 || l.BelowLevelBy != 4 || l.UnitCostCents == nil || *l.UnitCostCents != 310 {
 		t.Errorf("honey = %+v", l)
+	}
+	if out.NotCounted != 1 || !strings.Contains(out.Message, "not counted yet, so left out: 1.") || strings.Contains(string(res.Output), "Imported mug") {
+		t.Errorf("not counted = %d, message %q", out.NotCounted, out.Message)
 	}
 	// Tea and paper cups have no reorder level.
 	if out.NoReorderLevel != 2 {
