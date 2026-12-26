@@ -184,7 +184,7 @@ var exportQueries = []exportQuery{
 		"FROM owner_questionnaire_answers a JOIN owner_questionnaires q ON q.id = a.questionnaire_id WHERE q.workspace_id = $1", "a.question", ownerOnly, nil},
 	{"customers", []string{"id", "first_name", "last_name", "company", "email", "phone_number", "street_address", "city", "state", "zip_code", "price_level", "is_walk_in", "status", "notes", "created_at"},
 		"FROM customers WHERE workspace_id = $1", "id", anyone, nil},
-	{"products", []string{"id", "sku", "name", "brand", "category", "description", "unit", "price", "wholesale_price", "cost", "stock_quantity", "reorder_level", "status", "created_at", "family_id", "variant", "manufacturer", "part_number", "attributes", "min_age", "online_published", "online_price", "online_pickup", "online_delivery", "online_shipping", "online_inquiry"},
+	{"products", []string{"id", "sku", "name", "brand", "category", "description", "unit", "price", "wholesale_price", "cost", "stock_quantity", "reorder_level", "status", "created_at", "family_id", "variant", "manufacturer", "part_number", "attributes", "min_age", "online_published", "online_price", "online_pickup", "online_delivery", "online_shipping", "online_inquiry", "prep_minutes"},
 		"FROM products WHERE workspace_id = $1", "id", anyone, nil},
 	// Bulk edits: who changed what, and each record's value before and after.
 	{"bulk_edits", []string{"id", "kind", "field", "action", "find_text", "new_value", "status", "selected", "too_long", "user_email", "undone_by_email", "created_at", "applied_at", "undone_at"},

@@ -2454,6 +2454,18 @@
       "note": "Sets or clears a product's age limit (#1166); restricting takes it off the online store. An owner's decision, never Aum's."
     },
     {
+      "key": "POST /products/{}/prep",
+      "surface": "form",
+      "route": "/products/",
+      "job": "daily-reconciliation",
+      "service": "handlers.ProductsHandler",
+      "permission": "owner-admin",
+      "status": "blocked:no-typed-tool",
+      "tool": "",
+      "autonomy": "none",
+      "note": "Sets or clears a dish's usual preparation time (#1555). Accepting a pickup order then suggests the longest one as the ready time."
+    },
+    {
       "key": "POST /start/photo",
       "surface": "form",
       "route": "POST /start/photo",

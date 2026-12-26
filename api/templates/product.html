@@ -142,7 +142,7 @@ details.pack .body h3{font-size:15px;margin:14px 0 8px}
   </div>
 
   <nav class="jump" aria-label="On this page">
-    <a href="#details">Details</a><a href="#pricing">Pricing</a><a href="#packs">Pack sizes</a>{{ if $v.Age }}<a href="#age">Age limit</a>{{ end }}{{ if $v.Online }}<a href="#online">Online</a>{{ end }}{{ if $v.Locations }}<a href="#locations">Locations</a>{{ end }}<a href="#stock">Stock</a><a href="#sales">Sales</a><a href="#history">History</a>
+    <a href="#details">Details</a><a href="#pricing">Pricing</a><a href="#packs">Pack sizes</a>{{ if $v.Age }}<a href="#age">Age limit</a>{{ end }}{{ if $v.Prep }}<a href="#prep">Preparation</a>{{ end }}{{ if $v.Online }}<a href="#online">Online</a>{{ end }}{{ if $v.Locations }}<a href="#locations">Locations</a>{{ end }}<a href="#stock">Stock</a><a href="#sales">Sales</a><a href="#history">History</a>
   </nav>
 
   <!-- Details -->
@@ -353,6 +353,23 @@ details.pack .body h3{font-size:15px;margin:14px 0 8px}
         <div><label class="f" for="minAge">Who can buy it</label>
           <select class="in" id="minAge" name="minAge">{{ range .Choices }}<option value="{{ .Key }}"{{ if .Selected }} selected{{ end }}>{{ .Label }}</option>{{ end }}</select></div>
       </div>
+      <div class="actions"><button class="btn primary" type="submit">Save</button></div>
+    </form>
+  </section>
+  {{ end }}
+
+  {{ with $v.Prep }}
+  <!-- Usual preparation time (issue 1555) -->
+  <section class="card" id="prep" aria-labelledby="h-prep">
+    <h2 id="h-prep">Usual preparation time</h2>
+    <p class="lead">For a dish or anything made after it's ordered. When you accept an online pickup order, AumKeeper suggests a ready time from the longest usual time among its items. You can still change it for each order. Leave it empty if this is ready to hand over.</p>
+    {{ if and $v.Error (eq $v.Section "prep") }}<div class="alert" role="alert">{{ $v.Error }}</div>{{ end }}
+    <form method="POST" action="/products/{{ $v.ID }}/prep">
+      <div class="grid">
+        <div><label class="f" for="prepMinutes">Minutes <span class="hint">(optional)</span></label>
+          <input class="in" id="prepMinutes" name="prepMinutes" type="number" min="1" max="1440" step="1" inputmode="numeric" value="{{ .Minutes }}" placeholder="None"></div>
+      </div>
+      {{ with .Saved }}<p class="muted">Usually takes {{ . }}.</p>{{ end }}
       <div class="actions"><button class="btn primary" type="submit">Save</button></div>
     </form>
   </section>
