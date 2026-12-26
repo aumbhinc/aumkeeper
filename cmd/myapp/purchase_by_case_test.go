@@ -127,6 +127,12 @@ func TestBuyAndOrderByTheCase(t *testing.T) {
 	}
 	const path = handlers.PurchaseBuyPath
 
+	// The name the release before this one refuses, on the page itself.
+	orderForm := owner.page("/purchasing")
+	if n, rows := strings.Count(orderForm, `<input name="caseUnits"`), strings.Count(orderForm, `<input name="units"`); n == 0 || n != rows {
+		t.Errorf("the order form has %d caseUnits fields on %d lines", n, rows)
+	}
+
 	// Sizes that can't be, on both forms: nothing is saved.
 	before := records()
 	for _, bad := range []struct{ units, size, want string }{
@@ -148,6 +154,10 @@ func TestBuyAndOrderByTheCase(t *testing.T) {
 	expect("cases and loose units", page, "Ginger soda is on two lines with different case sizes", "a separate purchase, with its share of the bill and the invoice number with -2 after it.")
 	page = post(owner, "/purchasing/orders", url.Values{"token": {key()}, "supplier": {supplier}, "product": {itoa(soda), itoa(soda)}, "units": {"2", "3"}, "caseUnits": {"12", ""}, "cost": {"25.00", "2.50"}}, http.StatusBadRequest)
 	expect("an order of cases and loose units", page, "A product is on two lines with different case sizes", "a separate order.")
+	for size, want := range map[string]string{"12": "Check its cases and what one case cost.", "": "Check its units and what one unit cost."} {
+		page := post(owner, path, buy("check", "BAD", "50.00", [4]string{"SODA", "200000", size, "900000000.00"}), http.StatusBadRequest)
+		expect("a cost out of range with size "+size, page, "The cost of Ginger soda is too large. "+want)
+	}
 	if got := records(); got != before {
 		t.Fatalf("a refused form recorded %s, was %s", got, before)
 	}
@@ -240,9 +250,39 @@ func TestBuyAndOrderByTheCase(t *testing.T) {
 		t.Errorf("after the invoice: stock %d, want 60", stock(soda))
 	}
 
+	// The cost on file is whole cents, so the same case price again is no
+	// change, whichever way it rounded. A cent more or less is one.
+	for _, tc := range []struct {
+		onFile, units, size, cost, total string
+		change                           string // "" when none
+		warn                             bool
+	}{
+		{"2.08", "2", "12", "25.00", "50.00", "", false},
+		{"2.86", "3", "7", "19.99", "59.97", "", false},
+		{"2.07", "2", "12", "25.00", "50.00", "Cost was $2.07, this delivery $2.0833 a unit.", true},
+		{"2.09", "2", "12", "25.00", "50.00", "Cost was $2.09, this delivery $2.0833 a unit.", false},
+		{"2.08", "2", "12", "26.00", "52.00", "Cost was $2.08, this delivery $2.1667 a unit.", true},
+		{"2.08", "2", "1", "2.09", "4.18", "Cost was $2.08, this delivery $2.09.", true},
+	} {
+		if _, err := pool.Exec(ctx, `UPDATE products SET cost = $2::numeric WHERE id = $1`, soda, tc.onFile); err != nil {
+			t.Fatal(err)
+		}
+		page := post(owner, path, buy("check", "CW-8", tc.total, [4]string{"SODA", tc.units, tc.size, tc.cost}), http.StatusOK)
+		what := fmt.Sprintf("%s of %s at %s with %s on file", tc.units, tc.size, tc.cost, tc.onFile)
+		if tc.change == "" {
+			hasNot(what, page, "Cost was", `class="pb-warn"`)
+			continue
+		}
+		expect(what, page, tc.change)
+		if got := strings.Contains(page, `class="pb-warn"`); got != tc.warn {
+			t.Errorf("%s: warns %v, want %v", what, got, tc.warn)
+		}
+	}
+
 	// An order by the case, and a single unit beside it.
 	expect("the order form", owner.page("/purchasing"), "Units in a case", "the cost is the cost of one case")
 	newOrder := url.Values{"token": {key()}, "supplier": {supplier}, "product": {itoa(soda), itoa(gum), ""}, "units": {"2", "4", ""}, "caseUnits": {"12", "", ""}, "cost": {"25.00", "1.50", ""}}
+	orderKey := newOrder.Get("token")
 	loc := post(owner, "/purchasing/orders", newOrder, http.StatusSeeOther)
 	if again := post(owner, "/purchasing/orders", newOrder, http.StatusSeeOther); again != loc {
 		t.Errorf("the same order form made %s and %s", loc, again)
@@ -282,6 +322,31 @@ func TestBuyAndOrderByTheCase(t *testing.T) {
 	expect("another business's product", post(other, path, theirs, http.StatusBadRequest), "not an active product")
 	if records() != was || stock(soda) != 72 {
 		t.Errorf("refused people recorded %s, was %s", records(), was)
+	}
+
+	// The same form keys from another business: refused and shown nothing.
+	sent["caseUnits"] = []string{"12"}
+	sent.Del(render.BusinessField) // it alone would be refused before the handler
+	newOrder.Set("token", orderKey)
+	for to, form := range map[string]url.Values{path: sent, "/purchasing/orders": newOrder} {
+		rec := other.do(http.MethodPost, to, form)
+		if rec.Code != http.StatusBadRequest || rec.Header().Get("Location") != "" {
+			t.Errorf("another business with the same key on %s: %d %q", to, rec.Code, rec.Header().Get("Location"))
+		}
+		hasNot("another business with the same key on "+to, rec.Body.String(), "PO-0", "Corner Wholesale", "Ginger soda")
+	}
+	if records() != was {
+		t.Errorf("another business with the same keys recorded %s, was %s", records(), was)
+	}
+
+	// Blank and 1 on the order form are single units.
+	for _, size := range []string{"", "1"} {
+		loc := post(owner, "/purchasing/orders", url.Values{"token": {key()}, "supplier": {supplier}, "product": {itoa(gum)}, "units": {"3"}, "caseUnits": {size}, "cost": {"1.50"}}, http.StatusSeeOther)
+		if n := count(`SELECT pack_units FROM purchase_order_lines ORDER BY id DESC LIMIT 1`); n != 1 {
+			t.Errorf("an order with a case size of %q has pack_units %d", size, n)
+		}
+		page := owner.page(loc)
+		expect("an order with a case size of "+size, page, "GUM · $1.50 each", "<span>Ordered</span>3</div>")
 	}
 
 	if n := count(`SELECT count(*) FROM product_packs`); n != 0 {

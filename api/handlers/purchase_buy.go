@@ -461,7 +461,7 @@ func (h *PurchaseBuyHandler) parse(r *http.Request) (q buyRequest, msg string, e
 			return q, fmt.Sprintf("Enter what %s of %s cost, such as 3.00.", one, p.Name), nil
 		}
 		if cents > maxBuyCents/int64(n) {
-			return q, fmt.Sprintf("The cost of %s is too large. Check its units and unit cost.", p.Name), nil
+			return q, fmt.Sprintf("The cost of %s is too large. Check its %s and what %s cost.", p.Name, word, one), nil
 		}
 		if slices.ContainsFunc(q.lines, func(l buyLine) bool { return l.product.ID == p.ID && l.size != size }) {
 			return q, fmt.Sprintf(caseTwiceMessage, p.Name, "purchase", "purchase", ", with its share of the bill and the invoice number with -2 after it"), nil
@@ -624,11 +624,12 @@ func buyCheckLine(r *http.Request, l buyLine) render.PurchaseBuyCheckLine {
 	if l.size > 1 {
 		row.CaseOf, row.Cases = l.size, casesText(l.units, l.size)
 	}
-	// The product's cost is one unit's, so it is compared by the case: a unit
-	// cost worked out from a case is not whole cents.
+	// The cost on file is one unit's in whole cents. A case at an unchanged
+	// price leaves it rounded, so that is no change. Any other cost is compared
+	// by the case, exactly.
 	old := domain.Cents(p.Cost)
 	oldCase := old * int64(l.size)
-	if oldCase == l.cents {
+	if old == unitCents(l.cents, l.size) {
 		return row
 	}
 	row.NoCost = old <= 0

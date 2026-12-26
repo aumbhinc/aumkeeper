@@ -80,13 +80,6 @@ func matchInvoiceLines(draft *InvoiceDraft, products []domain.Product) {
 		case 1:
 			l.Status = InvoiceMatched
 			l.Match = invoiceMatch(found[0], *l)
-			if l.UnitsPerCase == 0 && slices.Contains(l.Match.Flags, FlagBelowCost) {
-				packed := *l
-				packed.UnitsPerCase = packPrinted(found[0], l.Description)
-				if m := invoiceMatch(found[0], packed); !slices.Contains(m.Flags, FlagBelowCost) {
-					l.UnitsPerCase, l.Match = packed.UnitsPerCase, m
-				}
-			}
 			l.Check = matchCheck(*l.Match)
 			if slices.Contains(l.Match.Flags, FlagMarginDrop) {
 				draft.MarginDrops++
@@ -113,7 +106,17 @@ func matchInvoiceLines(draft *InvoiceDraft, products []domain.Product) {
 // than the name ("Green Tea 100ct box"). Several results mean the line is
 // ambiguous: the caller asks, it never picks.
 func matchInvoiceProducts(products []domain.Product, desc string) []domain.Product {
-	has := printedCodes(desc)
+	var codes []string
+	for _, f := range strings.Fields(normalize(desc)) {
+		f = strings.TrimFunc(f, func(r rune) bool { return !unicode.IsLetter(r) && !unicode.IsDigit(r) })
+		if len([]rune(f)) >= minCodeRunes {
+			codes = append(codes, f)
+		}
+	}
+	has := func(code string) bool {
+		code = normalize(code)
+		return code != "" && slices.Contains(codes, code)
+	}
 	var byCode []domain.Product
 	for _, p := range products {
 		if p.Status != domain.ProductStatusActive {
@@ -145,43 +148,6 @@ func matchInvoiceProducts(products []domain.Product, desc string) []domain.Produ
 		}
 	}
 	return byName
-}
-
-// packPrinted is how many units the one pack of p holds whose SKU or barcode
-// is printed on the line, or 0 when none is, several are, or the product's
-// own code is there too. A code alone does not say the line counts packs, so
-// it is used only for a cost no single unit could have.
-func packPrinted(p domain.Product, desc string) int {
-	has := printedCodes(desc)
-	if has(p.SKU) || slices.ContainsFunc(p.Barcodes, has) {
-		return 0
-	}
-	units := 0
-	for _, pk := range p.Packs {
-		if !has(pk.SKU) && !slices.ContainsFunc(pk.Barcodes, has) {
-			continue
-		}
-		if units != 0 {
-			return 0
-		}
-		units = pk.Units
-	}
-	return units
-}
-
-// printedCodes reports whether a SKU or barcode is printed in a description.
-func printedCodes(desc string) func(code string) bool {
-	var codes []string
-	for _, f := range strings.Fields(normalize(desc)) {
-		f = strings.TrimFunc(f, func(r rune) bool { return !unicode.IsLetter(r) && !unicode.IsDigit(r) })
-		if len([]rune(f)) >= minCodeRunes {
-			codes = append(codes, f)
-		}
-	}
-	return func(code string) bool {
-		code = normalize(code)
-		return code != "" && slices.Contains(codes, code)
-	}
 }
 
 // wholeWordMatches finds the active products whose name contains every

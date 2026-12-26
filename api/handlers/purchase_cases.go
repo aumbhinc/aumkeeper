@@ -51,6 +51,14 @@ func casesText(count, size int) string {
 	return fmt.Sprintf("%d %s of %d (%d units)", count, word, size, count*size)
 }
 
+// unitCents is the cost of one unit of a case to the cent, half away from
+// zero: what a receipt leaves on file. It is only for telling whether the cost
+// on file is this case's.
+func unitCents(cents int64, size int) int64 {
+	n := int64(size)
+	return (2*cents + n) / (2 * n)
+}
+
 // unitOfCase is the cost of one unit of a case, to four decimals when it is
 // not whole cents: "$2.0833". It is only ever shown.
 func unitOfCase(cur currency.Currency, cents int64, size int) string {

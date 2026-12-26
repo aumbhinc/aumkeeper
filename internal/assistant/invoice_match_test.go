@@ -355,25 +355,22 @@ func TestInvoiceDraftJSON(t *testing.T) {
 	}
 }
 
-// A line that prints the barcode of the product's case and a cost no single
-// unit could have is that many units (#1743). The code alone doesn't make a
-// line cases: a cost that fits a unit stays one.
-func TestInvoicePackCodeGivesTheCaseSize(t *testing.T) {
-	got := routeInvoice(t, owner, pricedShops(), invLine("GT-CASE", 2, 84, 0), invLine("GT-CASE", 24, 7, 0), invLine("GT-CASE", 1, 500, 0),
-		invLine("0123456789012", 2, 84, 0), invLine("GT-CASE 0123456789012", 2, 84, 0))
+// A case size comes only from what the invoice says (#1743). A pack's code on
+// the line, of a pack still sold or an archived one, gives none: 24 single
+// units at $2.08 would become 24 cases. At or above the price such a line is
+// flagged, so the purchase form leaves it out and lists it.
+func TestInvoicePackCodeGivesNoCaseSize(t *testing.T) {
+	c := &fakeCatalog{byWorkspace: map[int][]domain.Product{shopA: {{ID: 1, WorkspaceID: shopA, Name: "Ginger soda", Status: domain.ProductStatusActive, Price: 2, Cost: 1.9,
+		Packs: []domain.Pack{{ID: 7, ProductID: 1, Name: "Case of 12", Units: 12, Active: true, SKU: "GS-CASE", Barcodes: []string{"0123456789012"}},
+			{ID: 8, ProductID: 1, Name: "Case of 24", Units: 24, SKU: "GS-OLD"}}}}}}
+	got := routeInvoice(t, owner, c, invLine("GS-CASE", 24, 2.08, 0), invLine("0123456789012", 24, 2.08, 0), invLine("GS-OLD", 2, 25, 0))
 	if got.Kind != KindInvoiceDraft {
 		t.Fatalf("got %+v", got)
 	}
-	for i, want := range []struct {
-		per, units int
-		below      bool
-	}{{12, 24, false}, {0, 24, false}, {0, 1, true}, {0, 2, true}, {0, 2, true}} {
+	for i, units := range []int{24, 24, 2} {
 		l := got.Invoice.Lines[i]
-		if l.Match == nil || l.UnitsPerCase != want.per || l.Match.Units != want.units || slices.Contains(l.Match.Flags, FlagBelowCost) != want.below {
-			t.Errorf("line %d: %+v, match %+v, want %+v", i, l, l.Match, want)
+		if l.Match == nil || l.UnitsPerCase != 0 || l.Match.Units != units || l.Match.Pack != "" || l.Match.NewUnitCost != l.UnitCost || !slices.Contains(l.Match.Flags, FlagBelowCost) || l.Check == "" {
+			t.Errorf("line %d: %+v, match %+v", i, l, l.Match)
 		}
-	}
-	if m := got.Invoice.Lines[0].Match; m.NewUnitCost != 7 || m.Pack != "Case of 12" {
-		t.Errorf("match %+v", m)
 	}
 }
