@@ -68,14 +68,50 @@ type BulkField struct {
 	Options    []BulkOption
 	Number     bool
 	Max        int
+	// People takes one of the business's active staff. The options are read
+	// from its staff list, and Names has everyone's, for values on file.
+	People bool
+	Names  map[string]string
+	// Date takes a day (2026-12-31), or a move by days (+7 or -1).
+	Date bool
+	// Optional means the field can be empty.
+	Optional bool
+}
+
+// BulkNobody is chosen to empty a People field.
+const BulkNobody = "nobody"
+
+// bulkMove reads "+7" or "-1", the days a date moves by.
+func bulkMove(v string) (days int, ok bool) {
+	if len(v) < 2 || v[0] != '+' && v[0] != '-' {
+		return 0, false
+	}
+	n, err := strconv.Atoi(v)
+	return n, err == nil && n != 0 && n >= -365 && n <= 365
+}
+
+// Moves reports whether the change moves dates by days.
+func (c BulkChange) Moves(f BulkField) (days int, ok bool) {
+	if !f.Date || c.Action != BulkSet {
+		return 0, false
+	}
+	return bulkMove(c.Value)
 }
 
 // Text reports whether the field is free text, which can also be cleared
 // and searched.
-func (f BulkField) Text() bool { return len(f.Options) == 0 && !f.Number }
+func (f BulkField) Text() bool { return len(f.Options) == 0 && !f.Number && !f.People && !f.Date }
 
 // Shown is a stored value in words for the page.
 func (f BulkField) Shown(v string) string {
+	if n := f.Names[v]; n != "" {
+		return n
+	}
+	if f.Date {
+		if d, err := time.Parse(time.DateOnly, v); err == nil {
+			return d.Format("Mon, Jan 2, 2006")
+		}
+	}
 	for _, o := range f.Options {
 		if o.Value == v {
 			return o.Label
@@ -96,6 +132,9 @@ func (c BulkChange) Check(f BulkField) (BulkChange, error) {
 			return c, BulkInputError("That text has characters that can't be saved. Type it again.")
 		}
 	}
+	if f.People && c.Value == BulkNobody {
+		c.Action = BulkClear
+	}
 	switch c.Action {
 	case BulkSet:
 		c.Find, c.Value = "", tidyBulk(c.Value)
@@ -105,8 +144,18 @@ func (c BulkChange) Check(f BulkField) (BulkChange, error) {
 			}
 			return c, BulkInputError("Choose the new value.")
 		}
-		if len(f.Options) > 0 && !slices.ContainsFunc(f.Options, func(o BulkOption) bool { return o.Value == c.Value }) {
+		if (len(f.Options) > 0 || f.People) && !slices.ContainsFunc(f.Options, func(o BulkOption) bool { return o.Value == c.Value }) {
 			return c, BulkInputError("Choose one of the listed values.")
+		}
+		if f.Date && c.Value != "" {
+			if _, move := bulkMove(c.Value); !move {
+				if strings.ContainsAny(c.Value[:1], "+-") {
+					return c, BulkInputError("Enter from 1 to 365 days.")
+				}
+				if d, err := time.Parse(time.DateOnly, c.Value); err != nil || d.Year() < 2000 || d.Year() > 2100 {
+					return c, BulkInputError("Choose a date.")
+				}
+			}
 		}
 		if f.Number {
 			n, err := strconv.Atoi(c.Value)
@@ -116,7 +165,7 @@ func (c BulkChange) Check(f BulkField) (BulkChange, error) {
 			c.Value = strconv.Itoa(n)
 		}
 	case BulkClear:
-		if !f.Text() {
+		if !f.Text() && !f.Optional {
 			return c, BulkInputError("This field always needs a value.")
 		}
 		c.Find, c.Value = "", ""
@@ -144,6 +193,13 @@ func (c BulkChange) Check(f BulkField) (BulkChange, error) {
 // After returns what a checked change makes of a value. ok is false when the
 // result is too long for the field, and the record must be left as it is.
 func (c BulkChange) After(f BulkField, before string) (after string, ok bool) {
+	if days, move := c.Moves(f); move {
+		d, err := time.Parse(time.DateOnly, before)
+		if err != nil {
+			return before, true // nothing to move
+		}
+		return d.AddDate(0, 0, days).Format(time.DateOnly), true
+	}
 	switch c.Action {
 	case BulkSet, BulkClear:
 		return c.Value, true

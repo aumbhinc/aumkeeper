@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -37,6 +38,9 @@ type BulkField struct {
 	domain.BulkField
 	column string
 	cast   string // from text to the column's type, or ""
+	null   bool   // "" is stored as NULL
+	shown  string // what the search reads, where it isn't the value itself
+	guard  string // what must hold for the new value %s, or ""
 }
 
 var bulkStatus = []domain.BulkOption{{Value: "active", Label: "Active"}, {Value: "inactive", Label: "Inactive"}}
@@ -78,6 +82,20 @@ var BulkKinds = []BulkKind{
 			{BulkField: domain.BulkField{Key: "account-number", Label: "Your account number with them", Max: 80}, column: "account_number"},
 		},
 	},
+	{
+		Key: "tasks", Title: "Tasks", Back: "/tasks", One: "task", Many: "tasks",
+		// Finished and cancelled tasks, and ones waiting for a check, stay as
+		// they are, as on the task's own page.
+		table: "tasks", name: "t.title", live: "t.status IN ('todo', 'in_progress')", stamp: ", updated_at = NOW()",
+		Fields: []BulkField{
+			{BulkField: domain.BulkField{Key: "person", Label: "Assigned to", People: true, Optional: true}, column: "staff_id", cast: "::bigint", null: true,
+				shown: "COALESCE((SELECT concat_ws(' ', NULLIF(p.first_name, ''), NULLIF(p.last_name, '')) FROM staff p WHERE p.id = t.staff_id AND p.workspace_id = t.workspace_id), '')",
+				guard: "(%[1]s = '' OR EXISTS (SELECT 1 FROM staff p WHERE p.workspace_id = t.workspace_id AND p.id::text = %[1]s AND COALESCE(NULLIF(p.status, ''), 'active') = 'active'))"},
+			{BulkField: domain.BulkField{Key: "priority", Label: "Priority", Options: []domain.BulkOption{
+				{Value: "low", Label: "Low"}, {Value: "medium", Label: "Medium"}, {Value: "high", Label: "High"}, {Value: "critical", Label: "Critical"}}}, column: "priority"},
+			{BulkField: domain.BulkField{Key: "due", Label: "Due date", Date: true, Optional: true}, column: "due_date", cast: "::date", null: true},
+		},
+	},
 }
 
 // BulkKindOf finds a kind by its address.
@@ -114,6 +132,60 @@ func (k BulkKind) Count(n int) string {
 // value reads the field as text; NULL and "" are the same to an owner.
 func (f BulkField) value() string { return "COALESCE(t." + f.column + "::text, '')" }
 
+// set is the new value for the column, from the text in col.
+func (f BulkField) set(col string) string {
+	if f.null {
+		col = "NULLIF(" + col + ", '')"
+	}
+	return col + f.cast
+}
+
+// search is what the owner sees of the field, as text.
+func (f BulkField) search() string {
+	if f.shown != "" {
+		return f.shown
+	}
+	return f.value()
+}
+
+// WithPeople fills in the business's staff for the fields that take a
+// person: the active ones to choose from, and everyone's name.
+func (r *BulkEditRepository) WithPeople(ctx context.Context, ws int, k BulkKind) (BulkKind, error) {
+	if !slices.ContainsFunc(k.Fields, func(f BulkField) bool { return f.People }) {
+		return k, nil
+	}
+	rows, err := r.repos.DB.Query(ctx, `
+		SELECT id::text, concat_ws(' ', NULLIF(first_name, ''), NULLIF(middle_name, ''), NULLIF(last_name, '')),
+		       COALESCE(NULLIF(status, ''), 'active') = 'active'
+		FROM staff WHERE workspace_id = $1 ORDER BY lower(first_name), lower(last_name), id`, ws)
+	if err != nil {
+		return k, fmt.Errorf("list staff: %w", err)
+	}
+	defer rows.Close()
+	var options []domain.BulkOption
+	names := map[string]string{}
+	for rows.Next() {
+		var id, name string
+		var active bool
+		if err := rows.Scan(&id, &name, &active); err != nil {
+			return k, fmt.Errorf("list staff: %w", err)
+		}
+		if names[id] = name; active {
+			options = append(options, domain.BulkOption{Value: id, Label: name})
+		}
+	}
+	if err := rows.Err(); err != nil {
+		return k, fmt.Errorf("list staff: %w", err)
+	}
+	k.Fields = slices.Clone(k.Fields)
+	for i := range k.Fields {
+		if k.Fields[i].People {
+			k.Fields[i].Options, k.Fields[i].Names = options, names
+		}
+	}
+	return k, nil
+}
+
 // BulkFilter narrows the records to choose from.
 type BulkFilter struct {
 	Search string // in the name or in the field's value
@@ -129,7 +201,7 @@ func (k BulkKind) from(f BulkField, ws int, by BulkFilter) (string, []any) {
 	}
 	if q := strings.TrimSpace(by.Search); q != "" {
 		args = append(args, "%"+strings.NewReplacer(`\`, `\\`, `%`, `\%`, `_`, `\_`).Replace(q)+"%")
-		sql += fmt.Sprintf(" AND (%s ILIKE $%d OR %s ILIKE $%d)", k.name, len(args), f.value(), len(args))
+		sql += fmt.Sprintf(" AND (%s ILIKE $%d OR %s ILIKE $%d)", k.name, len(args), f.search(), len(args))
 	}
 	return sql, args
 }
@@ -173,7 +245,12 @@ func (r *BulkEditRepository) Records(ctx context.Context, ws int, k BulkKind, f 
 // every record that matches by. Ids of another business, and ids that can't
 // be chosen, are not counted. Owners and admins only.
 func (r *BulkEditRepository) Prepare(ctx context.Context, ws int, k BulkKind, f BulkField, change domain.BulkChange, ids []int64, by BulkFilter, user domain.User) (int64, error) {
-	change, err := change.Check(f.BulkField)
+	k, err := r.WithPeople(ctx, ws, k)
+	if err != nil {
+		return 0, err
+	}
+	f, _ = k.Field(f.Key)
+	change, err = change.Check(f.BulkField)
 	if err != nil {
 		return 0, err
 	}
@@ -362,11 +439,17 @@ func (r *BulkEditRepository) write(ctx context.Context, ws int, k BulkKind, id i
 		ORDER BY t.id FOR UPDATE`, ws, id); err != nil {
 		return fmt.Errorf("lock records: %w", err)
 	}
+	guard := ""
+	if f.guard != "" {
+		// Someone set inactive or taken off the staff list since: the
+		// record is left alone, when applying and when undoing.
+		guard = " AND " + fmt.Sprintf(f.guard, "c."+to)
+	}
 	rows, err := tx.Query(ctx, `
-		UPDATE `+k.table+` t SET `+f.column+` = c.`+to+f.cast+k.stamp+`
+		UPDATE `+k.table+` t SET `+f.column+` = `+f.set("c."+to)+k.stamp+`
 		FROM bulk_edit_changes c
 		WHERE c.workspace_id = $1 AND c.bulk_edit_id = $2 AND c.state = $3
-		  AND t.workspace_id = $1 AND t.id = c.record_id AND `+k.live+` AND `+f.value()+` = c.`+from+`
+		  AND t.workspace_id = $1 AND t.id = c.record_id AND `+k.live+` AND `+f.value()+` = c.`+from+guard+`
 		RETURNING t.id`, ws, id, was)
 	if err != nil {
 		return fmt.Errorf("write bulk edit: %w", err)
