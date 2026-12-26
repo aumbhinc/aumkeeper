@@ -165,7 +165,7 @@ details.pu-card summary{cursor:pointer;font-weight:600;min-height:44px;display:f
     <a class="pu-btn" href="/purchasing/payables">{{ if $reader }}What is owed{{ else }}Pay suppliers{{ end }}</a>
     <a class="pu-btn" href="/purchasing/suppliers">Suppliers</a>
   </nav>
-  {{ if not $reader }}<p class="pu-sub">A delivery with its invoice: Record a purchase receives the stock and records the bill and the payment after one check.{{ if $v.ScanInvoice }} Scan an invoice opens Aum: tap Invoice photo there, and Aum reads it and fills the purchase in for you to check.{{ end }} Nothing is recorded until you confirm.</p>{{ end }}
+  {{ if not $reader }}<p class="pu-sub">A delivery with its invoice: Record a purchase receives the stock and records the bill, and the payment if you paid, after one check.{{ if $v.ScanInvoice }} Scan an invoice opens Aum: tap Invoice photo there, and Aum reads it and fills the purchase in for you to check.{{ end }} Nothing is recorded until you confirm.</p>{{ end }}
 
   {{ if not $reader }}
   <section class="pu-card" aria-labelledby="pu-reorder">
@@ -207,23 +207,23 @@ details.pu-card summary{cursor:pointer;font-weight:600;min-height:44px;display:f
     </ul>
     {{ else }}<p class="pu-sub">No purchase orders yet.</p>{{ end }}
     {{ if and $v.Suppliers $v.Products (not $reader) }}
-    <details class="pu-card">
+    {{ $new := $v.NewOrder }}<details class="pu-card"{{ if $new.Open }} open{{ end }}>
       <summary>New order</summary>
       <form method="post" action="/purchasing/orders" class="pu-grid">
         <input type="hidden" name="token" value="{{ $v.Token }}">
-        <label class="pu-field">Supplier<select name="supplier" required>{{ range $v.Suppliers }}<option value="{{ .ID }}">{{ .Name }}</option>{{ end }}</select></label>
+        <label class="pu-field">Supplier<select name="supplier" required>{{ if $new.Open }}<option value="">Choose a supplier</option>{{ end }}{{ range $v.Suppliers }}<option value="{{ .ID }}"{{ if eq (print .ID) $new.Supplier }} selected{{ end }}>{{ .Name }}</option>{{ end }}</select></label>
         <p class="pu-sub" id="pu-case-hint">Buying by the case? Fill in how many units are in a case. Then the order is that many cases, and the cost is the cost of one case. Leave it blank for single units.</p>
         <div class="pu-row pu-head" aria-hidden="true"><span>Product</span><span>Units, or cases</span><span>Units in a case</span><span>Cost of one unit, or one case</span></div>
-        {{ range $v.LineSlots }}
+        {{ range $line := $new.Lines }}
         <div class="pu-row">
-          <select name="product" aria-label="Product"><option value="">Product</option>{{ range $v.Products }}<option value="{{ .ID }}">{{ .Label }}</option>{{ end }}</select>
-          <input name="units" inputmode="numeric" placeholder="How many" aria-label="Units, or cases">
-          <input name="caseUnits" inputmode="numeric" placeholder="1" aria-label="Units in a case, blank for single units" aria-describedby="pu-case-hint">
-          <input name="cost" inputmode="decimal" placeholder="Cost" aria-label="Cost of one unit, or of one case">
+          <select name="product" aria-label="Product"><option value="">Product</option>{{ range $v.Products }}<option value="{{ .ID }}"{{ if eq (print .ID) $line.Product }} selected{{ end }}>{{ .Label }}</option>{{ end }}</select>
+          <input name="units" value="{{ $line.Units }}" inputmode="numeric" placeholder="How many" aria-label="Units, or cases">
+          <input name="caseUnits" value="{{ $line.CaseUnits }}" inputmode="numeric" placeholder="1" aria-label="Units in a case, blank for single units" aria-describedby="pu-case-hint">
+          <input name="cost" value="{{ $line.Cost }}" inputmode="decimal" placeholder="Cost" aria-label="Cost of one unit, or of one case">
         </div>
         {{ end }}{{ with $.Account.CostTaxHint }}
         <p class="pu-sub">Unit cost: {{ . }}</p>{{ end }}
-        <label class="pu-field">Note (optional)<input name="note" maxlength="500"></label>
+        <label class="pu-field">Note (optional)<input name="note" value="{{ $new.Note }}" maxlength="500"></label>
         <div class="pu-actions"><button class="pu-btn primary" type="submit">Save draft order</button></div>
       </form>
     </details>

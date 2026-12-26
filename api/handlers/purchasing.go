@@ -169,7 +169,7 @@ func (h *PurchasingHandler) overview(w http.ResponseWriter, r *http.Request, sta
 	ctx, ws := r.Context(), workspaceID(r)
 	loc := config.BusinessLocation(ctx, h.Location)
 	v := render.PurchasingView{Error: errMsg, Notice: cmp.Or(listNotice(r, services.ListSuppliers), purchasingNotices[r.URL.Query().Get("done")]), Token: newFormToken(),
-		LineSlots: []int{1, 2, 3, 4, 5}}
+		NewOrder: render.PurchaseOrderForm{Lines: make([]render.PurchaseOrderFormLine, orderFormLines)}}
 	if acct, ok := AccountFrom(ctx); ok {
 		// The rule the dashboard uses to show Aum's bar (#570), with the plan
 		// and role checks the invoice photo route makes.
@@ -179,6 +179,10 @@ func (h *PurchasingHandler) overview(w http.ResponseWriter, r *http.Request, sta
 		in, _ := supplierInput(r)
 		v.NewSupplier = &render.SupplierForm{Name: in.Name, Kind: in.Kind, Contact: in.ContactName, Email: in.Email,
 			Phone: in.Phone, Terms: in.Terms, LeadDays: r.PostFormValue("leadDays")}
+	}
+	if r.Method == http.MethodPost && r.URL.Path == PurchasingPath+"/orders" && r.PostFormValue("action") != "reorder" {
+		// With its key, so an order that was saved after all isn't made twice.
+		v.NewOrder, v.Token = typedOrder(r), cmp.Or(poFormKey(r), v.Token)
 	}
 	fail := func(what string, err error) {
 		log.Printf("❌ Purchasing %s: %v", what, err)
@@ -275,6 +279,25 @@ func (h *PurchasingHandler) archiveSupplier(w http.ResponseWriter, r *http.Reque
 	default:
 		http.Redirect(w, r, PurchasingPath+"?done=archived", http.StatusSeeOther)
 	}
+}
+
+// orderFormLines is how many empty rows the new order form has.
+const orderFormLines = 5
+
+// typedOrder is the new order form as it was sent, so a refusal never costs
+// the owner what was typed.
+func typedOrder(r *http.Request) render.PurchaseOrderForm {
+	f := render.PurchaseOrderForm{Open: true, Supplier: r.PostFormValue("supplier"), Note: r.PostFormValue("note")}
+	at := func(name string, i int) string {
+		if vs := r.PostForm[name]; i < len(vs) {
+			return vs[i]
+		}
+		return ""
+	}
+	for i := range min(max(len(r.PostForm["product"]), orderFormLines), 200) {
+		f.Lines = append(f.Lines, render.PurchaseOrderFormLine{Product: at("product", i), Units: at("units", i), CaseUnits: at("caseUnits", i), Cost: at("cost", i)})
+	}
+	return f
 }
 
 // createOrder saves a draft: from ticked reorder rows (action=reorder) or
