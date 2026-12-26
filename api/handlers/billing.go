@@ -553,7 +553,7 @@ var aiFeatureNames = map[string]string{
 func aiUsageView(u aispend.Usage, businessCurrency string) *render.AIUsageView {
 	pm := currency.PlatformFor(businessCurrency)
 	v := &render.AIUsageView{Spent: pm.Plain(u.SpentCents), Cap: pm.Plain(u.CapCents), PlanCap: pm.Plain(u.PlanCapCents),
-		LabelUSD: pm != currency.PlatformFor(""),
+		LabelUSD: pm.Symbol() != currency.PlatformFor("").Symbol(),
 		Stopped:  u.PlatformStopped, AtCap: u.SpentCents >= u.CapCents}
 	if u.CapCents > 0 {
 		v.Percent = int(min(100, u.SpentCents*100/u.CapCents))
