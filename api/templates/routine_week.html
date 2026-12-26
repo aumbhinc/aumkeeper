@@ -1,0 +1,57 @@
+{{ define "routine_week" }}
+<!DOCTYPE html>
+<html lang="en" class="dark-ready">
+<head>
+{{ template "auth_head" . }}
+{{ template "round_styles" }}
+<style>
+.wk-row{border-top:1px solid var(--line);padding:12px 0}
+.wk-row h3{margin:0;font-size:17px}
+.wk-row p{margin:4px 0 0}
+.wk-row b{overflow-wrap:anywhere}
+@media print{.back-link{display:none}}
+</style>
+</head>
+<body>
+{{ template "app_nav" (dict "Active" "staffs" "Account" $.Account) }}
+{{ template "auth_nav" . }}
+{{ template "staff_tabs" "routines" }}
+<main class="page wide">
+  {{ with .Week }}
+  <section class="card">
+    <p><a class="back-link" href="/routines">&larr; Routines</a></p>
+    <h1>Your week</h1>
+    {{ if .Unavailable }}<p class="empty">This can't be loaded right now. Please refresh in a few seconds.</p>
+    {{ else }}<p>{{ .Period }}{{ if .Compare }}, next to {{ .Before }}, before most of your routines started{{ end }}.</p>{{ if .RanBefore }}<p><b>Routines already ran in the weeks before</b>. So nothing is called better or worse.</p>{{ end }}
+    {{ if not .Started }}<p class="rd-hint">No routines are running yet, so there is nothing to compare. These are the plain figures.</p>
+    {{ else if not .Compare }}<p class="rd-hint">The comparison starts once seven full days have passed since your routines started.</p>{{ end }}{{ end }}
+  </section>
+  {{ if not .Unavailable }}
+  <section class="card rd-sec"><h2>Not solved yet</h2>
+    {{ if or .Reports .Overdue .Repairs .Missed .OutOfRange }}
+    {{ if .Reports }}<h3>Reported and still open</h3><ul class="rd-list">{{ range .Reports }}<li class="rd-row"><span class="rd-main"><b>{{ .Title }}</b><span class="rd-meta">{{ .Detail }}</span></span></li>{{ end }}</ul>{{ end }}
+    {{ if .Overdue }}<h3>Overdue, and needed for a rule or for safety</h3><ul class="rd-list">{{ range .Overdue }}<li class="rd-row"><span class="rd-main"><b>{{ .Title }}</b><span class="rd-meta">{{ .Detail }}</span></span></li>{{ end }}</ul>{{ end }}
+    {{ if .Repairs }}<h3>Repairs still open ({{ .RepairCount }})</h3><ul class="rd-list">{{ range .Repairs }}<li class="rd-row"><span class="rd-main"><b>{{ .Title }}</b><span class="rd-meta">{{ .Detail }}</span></span>{{ if .Critical }}<span class="rd-tag bad">Critical</span>{{ end }}</li>{{ end }}{{ if gt .RepairCount (len .Repairs) }}<li class="rd-meta">The most urgent {{ len .Repairs }} are shown. The rest are under Tasks.</li>{{ end }}</ul>{{ end }}
+    {{ if .Missed }}<h3>Missed, and needed for a rule or for safety</h3><ul class="rd-list">{{ range .Missed }}<li class="rd-row"><span class="rd-main"><b>{{ .Title }}</b><span class="rd-meta">{{ .Detail }}</span></span></li>{{ end }}</ul>{{ end }}
+    {{ if .OutOfRange }}<h3>Outside a limit</h3><ul class="rd-list">{{ range .OutOfRange }}<li class="rd-row"><span class="rd-main"><b>{{ .Title }}</b><span class="rd-meta">{{ .Detail }}</span></span></li>{{ end }}</ul>{{ end }}
+    <p class="rd-hint">Each list shows at most 10.</p>
+    {{ else }}<p>Nothing on record. That covers rounds only.</p>{{ end }}
+  </section>
+  {{ if .Compare }}
+  <section class="card rd-sec"><h2>Better</h2>{{ if .Better }}{{ range .Better }}{{ template "week_row" . }}{{ end }}{{ else }}<p>No measured improvement this week.</p>{{ end }}{{ if .NewSales }}<p class="rd-hint">Your first sale in AumKeeper was around the start of the weeks before, so sales are not called better or worse.</p>{{ end }}</section>
+  {{ if .Worse }}<section class="card rd-sec"><h2>Worse</h2>{{ range .Worse }}{{ template "week_row" . }}{{ end }}</section>{{ end }}
+  <section class="card rd-sec"><h2>What it took</h2>{{ range .Costs }}{{ template "week_row" . }}{{ end }}<p class="rd-hint">Repairs, supplies and what AumKeeper costs you are not here. Neither is net profit: your bills and pay are kept in separate places in AumKeeper. Use your accountant's monthly statement.</p></section>
+  {{ end }}
+  {{ if .Other }}<section class="card rd-sec"><h2>{{ if .Compare }}Other figures{{ else }}This week{{ end }}</h2>
+    {{ $compare := .Compare }}{{ range .Other }}{{ if $compare }}{{ template "week_row" . }}{{ else }}<div class="wk-row"><h3>{{ .Name }}</h3><p class="rd-hint">{{ .About }}</p><p>{{ if .WhyBefore }}{{ .WhyBefore }}{{ else }}<b>{{ .Before }}</b>{{ end }}</p></div>{{ end }}{{ end }}</section>{{ end }}
+  {{ if .Compare }}<p class="rd-hint">One week is noisy, and starting to ring up more of your sales looks like growth. A holiday, the weather or a payday can move every figure here, so this shows what changed, not why.</p>{{ end }}
+  {{ end }}
+  {{ end }}
+</main>
+</body>
+</html>
+{{ end }}
+
+{{ define "week_row" }}<div class="wk-row"><h3>{{ .Name }}</h3><p class="rd-hint">{{ .About }}</p>
+{{ if .Change }}<p><b>{{ .Change }}</b></p>{{ end }}
+<p>Before: {{ if .WhyBefore }}{{ .WhyBefore }}{{ else }}{{ .Before }}{{ end }}. This week: {{ if .WhyAfter }}{{ .WhyAfter }}{{ else }}{{ .After }}{{ end }}.</p></div>{{ end }}

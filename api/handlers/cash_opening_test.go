@@ -18,7 +18,7 @@ import (
 )
 
 // fakeOpening plays the drawer store for the opening adjustment page. Like
-// the real one it posts at most once and refuses a changed amount; it
+// the real one it posts once per difference and refuses a changed amount; it
 // records the workspace and actor each call came with.
 type fakeOpening struct {
 	state    repository.CashOpening
@@ -26,6 +26,7 @@ type fakeOpening struct {
 	gotWS    []int
 	gotActor int
 	gotCents int64
+	gotSeen  int
 	roleErr  bool
 }
 
@@ -34,18 +35,19 @@ func (f *fakeOpening) CashOpening(_ context.Context, ws int) (repository.CashOpe
 	return f.state, nil
 }
 
-func (f *fakeOpening) AdjustCashOpening(_ context.Context, ws, actor int, cents int64) (repository.CashOpening, error) {
-	f.gotWS, f.gotActor, f.gotCents = append(f.gotWS, ws), actor, cents
+func (f *fakeOpening) AdjustCashOpening(_ context.Context, ws, actor int, cents int64, seen int) (repository.CashOpening, error) {
+	f.gotWS, f.gotActor, f.gotCents, f.gotSeen = append(f.gotWS, ws), actor, cents, seen
 	if f.roleErr {
 		return repository.CashOpening{}, repository.ErrDrawerRole
 	}
-	if f.state.Adjusted {
+	if f.state.HistoryCents == 0 {
 		return f.state, nil
 	}
-	if cents != f.state.HistoryCents {
+	if cents != f.state.HistoryCents || seen != len(f.state.Adjustments) {
 		return repository.CashOpening{}, repository.ErrOpeningChanged
 	}
 	f.posts++
+	f.state.Adjustments = append(f.state.Adjustments, repository.OpeningAdjustment{PostedAt: f.state.Anchor, Cents: cents})
 	f.state.HistoryCents, f.state.Adjusted = 0, true
 	return f.state, nil
 }
@@ -192,5 +194,121 @@ func TestCashOpeningChangedAmountAndBadInputPostNothing(t *testing.T) {
 	}
 	if rec := sendOpening(h, owner, http.MethodDelete, nil); rec.Code != http.StatusMethodNotAllowed {
 		t.Errorf("DELETE: %d", rec.Code)
+	}
+}
+
+// fifteenLate is a business whose owner confirmed $5.00, after which $15.00
+// more was recorded for a day before the first drawer day (#1657).
+func fifteenLate() *fakeOpening {
+	anchor := time.Date(2026, 12, 10, 0, 0, 0, 0, time.UTC)
+	return &fakeOpening{state: repository.CashOpening{Anchor: anchor, HistoryCents: 1_500, Adjusted: true,
+		Adjustments: []repository.OpeningAdjustment{{PostedAt: anchor.Add(15 * time.Hour), Cents: 500}}}}
+}
+
+func TestCashOpeningShowsTheDifferenceAfterTheAdjustment(t *testing.T) {
+	f := fifteenLate()
+	h := openingPage(t, f)
+	owner := openingAccount(domain.RoleOwner)
+	body := sendOpening(h, owner, http.MethodGet, nil).Body.String()
+	for _, want := range []string{"no longer matches the drawer", "$15.00", "more cash than the drawer count",
+		`name="reviewed_cents" value="1500"`, `name="seen" value="1"`, "Confirm further adjustment",
+		"Earlier adjustments stay as they are", "Adjustments posted", "Dec 10, 2026: removed $5.00 from Cash on hand"} {
+		if !strings.Contains(body, want) {
+			t.Errorf("page is missing %q", want)
+		}
+	}
+	if strings.Contains(body, "opening adjustment is confirmed. Cash on hand matches") {
+		t.Error("the page still says Cash on hand matches the drawer")
+	}
+
+	// A review from before the first adjustment (or a page without the
+	// count) is refused as changed; a malformed count is a bad request.
+	for _, form := range []url.Values{
+		{"reviewed_cents": {"1500"}, "seen": {"0"}},
+		{"reviewed_cents": {"1500"}},
+	} {
+		if rec := sendOpening(h, owner, http.MethodPost, form); rec.Code != http.StatusConflict ||
+			!strings.Contains(rec.Body.String(), "review the amount again") {
+			t.Errorf("stale review %v: %d", form, rec.Code)
+		}
+	}
+	for _, bad := range []string{"-1", "one"} {
+		if rec := sendOpening(h, owner, http.MethodPost, url.Values{"reviewed_cents": {"1500"}, "seen": {bad}}); rec.Code != http.StatusBadRequest {
+			t.Errorf("seen %q: %d", bad, rec.Code)
+		}
+	}
+	if f.posts != 0 {
+		t.Fatalf("a refused confirmation posted %d times", f.posts)
+	}
+
+	form := url.Values{"reviewed_cents": {"1500"}, "seen": {"1"}}
+	if rec := sendOpening(h, owner, http.MethodPost, form); rec.Code != http.StatusSeeOther {
+		t.Fatalf("confirm: %d", rec.Code)
+	}
+	if rec := sendOpening(h, owner, http.MethodPost, form); rec.Code != http.StatusConflict ||
+		!strings.Contains(rec.Body.String(), "already confirmed") {
+		t.Fatalf("double submit: %d", rec.Code)
+	}
+	if f.posts != 1 || f.gotCents != 1_500 || f.gotSeen != 1 {
+		t.Fatalf("posts %d, confirmed %d seen %d", f.posts, f.gotCents, f.gotSeen)
+	}
+	done := sendOpening(h, owner, http.MethodGet, nil).Body.String()
+	if !strings.Contains(done, "Cash on hand matches the drawer") || !strings.Contains(done, "removed $15.00 from Cash on hand") ||
+		strings.Contains(done, "Confirm further adjustment") {
+		t.Errorf("after the further adjustment the page reads:\n%s", done)
+	}
+}
+
+func TestCashOpeningShowsRemovedCashAfterTheAdjustment(t *testing.T) {
+	f := fifteenLate()
+	f.state.HistoryCents, f.state.Adjustments[0].Cents = -2_000, 2_000
+	body := sendOpening(openingPage(t, f), openingAccount(domain.RoleOwner), http.MethodGet, nil).Body.String()
+	for _, want := range []string{"$20.00</strong> less cash", "Adds $20.00 to Cash on hand and moves it from Opening balance equity",
+		`name="reviewed_cents" value="-2000"`, "Confirm further adjustment"} {
+		if !strings.Contains(body, want) {
+			t.Errorf("page is missing %q", want)
+		}
+	}
+}
+
+// drawerWithOpening plays the drawer store for the cash drawer page, with
+// an opening adjustment state.
+type drawerWithOpening struct {
+	fakeOpening
+}
+
+func (d *drawerWithOpening) Read(_ context.Context, _ int, day time.Time) (domain.CashDrawer, error) {
+	return domain.CashDrawer{Date: day}, nil
+}
+
+func (d *drawerWithOpening) Record(context.Context, int, int, time.Time, domain.DrawerAction) error {
+	return nil
+}
+
+func TestCashDrawerSaysWhenTheOpeningAdjustmentIsOff(t *testing.T) {
+	tpl := template.New("").Funcs(api.FuncMap())
+	template.Must(tpl.ParseGlob("../templates/*.html"))
+	template.Must(tpl.ParseGlob("../templates/partials/*.html"))
+	store := &drawerWithOpening{fakeOpening: *fifteenLate()}
+	h := NewCashDrawerHandler(render.NewRenderer(tpl, false), store, time.UTC)
+	get := func() string {
+		req := httptest.NewRequest(http.MethodGet, "/cash-drawer", nil)
+		rec := httptest.NewRecorder()
+		h.ServeHTTP(rec, req.WithContext(WithAccount(req.Context(), openingAccount(domain.RoleOwner))))
+		if rec.Code != http.StatusOK {
+			t.Fatalf("cash drawer: %d", rec.Code)
+		}
+		return rec.Body.String()
+	}
+	if body := get(); !strings.Contains(body, "Cash on hand is $15.00 higher than the drawer") || !strings.Contains(body, "Review the difference") {
+		t.Errorf("the drawer page does not say Cash on hand is off:\n%s", body)
+	}
+	store.state.HistoryCents = 0
+	if body := get(); strings.Contains(body, "Review the difference") || !strings.Contains(body, "Review cash history from before the drawer") {
+		t.Error("the drawer page warns with nothing left to adjust")
+	}
+	store.state = repository.CashOpening{HistoryCents: 8_000}
+	if body := get(); strings.Contains(body, "Review the difference") {
+		t.Error("an unconfirmed first adjustment is not a change after the adjustment")
 	}
 }
