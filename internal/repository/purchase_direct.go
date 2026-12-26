@@ -92,7 +92,7 @@ type DirectPurchaseInput struct {
 func linesCents(lines []POLineInput) (int64, bool) {
 	var sum int64
 	for _, l := range lines {
-		if l.Units <= 0 || l.Units > MaxReceiptUnits || l.UnitCostCents < 0 || l.UnitCostCents > maxCents/int64(l.Units) {
+		if !l.validCount() || l.UnitCostCents < 0 || l.UnitCostCents > maxCents/int64(l.Units) {
 			return 0, false
 		}
 		if sum += int64(l.Units) * l.UnitCostCents; sum > maxCents {
@@ -326,14 +326,9 @@ func claimInvoice(ctx context.Context, pool *pgxpool.Pool, ws int, in DirectPurc
 
 // PurchaseByKey is the order a purchase form recorded, or ErrNotFound.
 func PurchaseByKey(ctx context.Context, pool *pgxpool.Pool, ws int, key string) (PurchaseOrder, error) {
-	var id int64
-	err := pool.QueryRow(ctx, `SELECT id FROM purchase_orders WHERE workspace_id = $1 AND request_key = $2`,
-		ws, purchaseKey("ord", key)).Scan(&id)
-	if errors.Is(err, pgx.ErrNoRows) {
-		return PurchaseOrder{}, ErrNotFound
-	}
+	id, err := PurchaseOrderByKey(ctx, pool, ws, purchaseKey("ord", key))
 	if err != nil {
-		return PurchaseOrder{}, fmt.Errorf("read purchase: %w", err)
+		return PurchaseOrder{}, err
 	}
 	return GetPurchaseOrder(ctx, pool, ws, id)
 }
@@ -465,7 +460,7 @@ func SupplierByName(ctx context.Context, q poReader, ws int, name string) (id in
 }
 
 // samePurchase reports whether the order is what the form says was bought:
-// the supplier and every product, unit and cost.
+// the supplier and every product, unit, case size and cost.
 func samePurchase(o PurchaseOrder, in DirectPurchaseInput) bool {
 	if in.SupplierID != 0 && in.SupplierID != o.SupplierID ||
 		in.SupplierID == 0 && !strings.EqualFold(cleanSupplier(SupplierInput{Name: in.SupplierName}).Name, strings.TrimSpace(o.SupplierName)) ||
@@ -474,10 +469,11 @@ func samePurchase(o PurchaseOrder, in DirectPurchaseInput) bool {
 	}
 	want := map[POLineInput]bool{}
 	for _, l := range in.Lines {
+		l.PackUnits = l.pack()
 		want[l] = true
 	}
 	for _, l := range o.Lines {
-		if !want[POLineInput{ProductID: l.ProductID, Units: l.OrderedUnits, UnitCostCents: l.UnitCostCents}] {
+		if !want[POLineInput{ProductID: l.ProductID, Units: l.OrderedUnits, UnitCostCents: l.UnitCostCents, PackUnits: l.PackUnits}] {
 			return false
 		}
 	}

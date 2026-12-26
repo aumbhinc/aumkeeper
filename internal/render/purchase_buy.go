@@ -35,6 +35,7 @@ type PurchaseBuyLine struct {
 	// It counts only while Item still names that product.
 	ProductID         int
 	Item, Units, Cost string
+	CaseUnits         string // units in a case; then Units are cases and Cost is one case's
 }
 
 // PurchaseBuyCheck is what confirming will record.
@@ -68,9 +69,12 @@ type PurchaseBuyCheck struct {
 type PurchaseBuyCheckLine struct {
 	ProductID         int
 	Name, SKU         string
-	Units             int
+	Units             int    // cases when CaseOf is set
 	CostValue         string // "2.50", sent back with the form
-	Cost, Total       string
+	Cost, Total       string // of one unit or, when CaseOf is set, one case
+	CaseOf            int    // units in a case; 0 on a line of single units
+	Cases             string // "2 cases of 12 (24 units)"
+	UnitCost          string // of one unit: "$2.0833" when it isn't whole cents
 	StockBefore       int
 	StockAfter        int
 	NotCounted        bool

@@ -52,7 +52,7 @@ var listPages = map[string]render.ListImportView{
 		Example: [][]string{{"Name", "Company", "Phone", "Email", "Address", "City", "State", "ZIP", "Notes"}, {"", "Smith Catering", "555-123-4567", "john@example.com", "1 Main St", "Garland", "Texas", "75040", ""}},
 	},
 	services.ListOrders: {
-		Nav: "orders", Title: "Add several orders", Intro: "New orders to be paid later. For past sales, don't use this page.",
+		Nav: "orders", Title: "Add several orders", Intro: "New orders to be paid later. For drafts or past orders from Shopify, use the pages below.",
 		Label:       "One product on each line",
 		Help:        "Write the customer, product and quantity, with commas between them. Lines for the same customer and day become one order.",
 		Columns:     "Customer, Product or SKU, Quantity, Date, Order number, Notes",

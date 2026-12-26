@@ -27,7 +27,11 @@ a{color:var(--action)}
 .pu-field input,.pu-field select,.pu-row input,.pu-row select{font:inherit;font-size:16px;min-height:44px;padding:8px 12px;
   border:1px solid var(--field-border);border-radius:10px;background:var(--bg);color:var(--text);width:100%;font-weight:400}
 .pu-grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(180px,1fr));gap:10px}
-.pu-row{display:grid;grid-template-columns:2fr 1fr 1fr;gap:8px}
+.pu-row{display:grid;grid-template-columns:1fr 1fr 1fr;gap:8px;align-items:end}
+.pu-row select{grid-column:1 / -1}
+.pu-row.pu-head{color:var(--text-muted);font-size:.8125rem}
+.pu-row.pu-head span:first-child{display:none}
+@media (min-width:600px){.pu-row{grid-template-columns:2fr 1fr 1fr 1fr}.pu-row select{grid-column:auto}.pu-row.pu-head span:first-child{display:block}}
 .pu-list{list-style:none;display:flex;flex-direction:column}
 .pu-list li{display:flex;align-items:center;gap:12px;padding:10px 0;border-top:1px solid var(--line)}
 .pu-list li:first-child{border-top:0}
@@ -73,15 +77,15 @@ details.pu-card summary{cursor:pointer;font-weight:600;min-height:44px;display:f
     {{ $canReceive := .CanReceive }}
     {{ range .Lines }}
       <div class="pu-line">
-        <div class="pu-name">{{ .Name }}<small>{{ .SKU }} · {{ .UnitCost }} each</small></div>
+        <div class="pu-name">{{ .Name }}<small>{{ .SKU }} · {{ if .CaseOf }}{{ .Count .Ordered }} of {{ .CaseOf }} ({{ .StockUnits }} units) at {{ .UnitCost }} a case{{ else }}{{ .UnitCost }} each{{ end }}</small></div>
         <div class="pu-nums">
-          <div><span>Ordered</span>{{ .Ordered }}</div>
-          <div><span>Received</span>{{ .Received }}</div>
-          <div><span>Cancelled</span>{{ .Cancelled }}</div>
-          <div><span>Still expected</span>{{ .Outstanding }}</div>
+          <div><span>Ordered</span>{{ .Count .Ordered }}</div>
+          <div><span>Received</span>{{ .Count .Received }}</div>
+          <div><span>Cancelled</span>{{ .Count .Cancelled }}</div>
+          <div><span>Still expected</span>{{ .Count .Outstanding }}</div>
         </div>
         {{ if and $canReceive (gt .Outstanding 0) }}
-        <label class="pu-recv">Arrived now <input type="number" inputmode="numeric" min="0" max="{{ .Outstanding }}" name="recv-{{ .LineID }}" value="{{ .Entered }}" aria-label="Units of {{ .Name }} that arrived"></label>
+        <label class="pu-recv">{{ if .CaseOf }}Cases arrived now{{ else }}Arrived now{{ end }} <input type="number" inputmode="numeric" min="0" max="{{ .Outstanding }}" name="recv-{{ .LineID }}" value="{{ .Entered }}" aria-label="{{ if .CaseOf }}Cases{{ else }}Units{{ end }} of {{ .Name }} that arrived"></label>
         {{ end }}
       </div>
     {{ end }}
@@ -208,11 +212,14 @@ details.pu-card summary{cursor:pointer;font-weight:600;min-height:44px;display:f
       <form method="post" action="/purchasing/orders" class="pu-grid">
         <input type="hidden" name="token" value="{{ $v.Token }}">
         <label class="pu-field">Supplier<select name="supplier" required>{{ range $v.Suppliers }}<option value="{{ .ID }}">{{ .Name }}</option>{{ end }}</select></label>
+        <p class="pu-sub" id="pu-case-hint">Buying by the case? Fill in how many units are in a case. Then the order is that many cases, and the cost is the cost of one case. Leave it blank for single units.</p>
+        <div class="pu-row pu-head" aria-hidden="true"><span>Product</span><span>Units, or cases</span><span>Units in a case</span><span>Cost of one unit, or one case</span></div>
         {{ range $v.LineSlots }}
         <div class="pu-row">
           <select name="product" aria-label="Product"><option value="">Product</option>{{ range $v.Products }}<option value="{{ .ID }}">{{ .Label }}</option>{{ end }}</select>
-          <input name="units" inputmode="numeric" placeholder="Units" aria-label="Units">
-          <input name="cost" inputmode="decimal" placeholder="Unit cost" aria-label="Unit cost">
+          <input name="units" inputmode="numeric" placeholder="How many" aria-label="Units, or cases">
+          <input name="caseUnits" inputmode="numeric" placeholder="1" aria-label="Units in a case, blank for single units" aria-describedby="pu-case-hint">
+          <input name="cost" inputmode="decimal" placeholder="Cost" aria-label="Cost of one unit, or of one case">
         </div>
         {{ end }}{{ with $.Account.CostTaxHint }}
         <p class="pu-sub">Unit cost: {{ . }}</p>{{ end }}

@@ -264,7 +264,7 @@ a.fact span{color:var(--action)}
 
 {{ $v := .Orders }}{{ $reader := .Account.Accountant }}
 <main class="page">
-  {{ if or .Account.CanManageCash .Account.Accountant }}<div class="actions"><a class="btn" href="/cash-drawer">Cash drawer</a></div>{{ end }}
+  {{ if or .Account.CanManageCash .Account.Accountant }}<div class="actions"><a class="btn" href="/cash-drawer">Cash drawer</a>{{ if and $v.CanImport (not $reader) }} <a class="btn" href="/draft-orders">Drafts</a>{{ end }}</div>{{ end }}
   <div class="head">
     <div>
       <h1 id="title">{{ if $v.PickupOnly }}Open pickup orders{{ else }}Orders{{ end }}</h1>

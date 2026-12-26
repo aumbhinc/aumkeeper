@@ -524,7 +524,7 @@ type SupplierOrder struct {
 	Status       string
 	CreatedAt    time.Time
 	OrderedCents int64
-	Outstanding  int
+	Outstanding  int // stock units still expected
 }
 
 // SupplierOrders lists a supplier's purchase orders, newest first.
@@ -532,7 +532,7 @@ func SupplierOrders(ctx context.Context, q poReader, ws int, supplierID int64, l
 	rows, err := q.Query(ctx, `
 		SELECT o.id, o.number, o.status, o.created_at,
 		       COALESCE(SUM(l.ordered_units::bigint * l.unit_cost_cents), 0)::bigint,
-		       COALESCE(SUM(l.ordered_units - l.received_units - l.cancelled_units), 0)::int
+		       COALESCE(SUM(`+poStockOutstandingSQL+`), 0)::int
 		FROM purchase_orders o
 		LEFT JOIN purchase_order_lines l ON l.workspace_id = o.workspace_id AND l.po_id = o.id
 		WHERE o.workspace_id = $1 AND o.supplier_id = $2

@@ -110,6 +110,8 @@ type RenderData struct {
 	StaffBulk StaffBulkView
 	// ListImport adds many tasks, customers or orders at once.
 	ListImport ListImportView
+	// Imported is drafts and past orders from Shopify (/draft-orders).
+	Imported ImportedOrdersView
 	// BulkEdit changes many existing records at once (/bulk-edit/{kind}).
 	BulkEdit BulkEditView
 	// BulkPrice changes many prices at once (/products/prices).
