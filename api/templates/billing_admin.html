@@ -8,8 +8,14 @@
 .orders th{text-align:left;font-size:13px;color:var(--text-muted);padding:8px;border-bottom:1px solid var(--line)}
 .orders td{padding:10px 8px;border-bottom:1px solid var(--line);vertical-align:top}
 .orders .muted{color:var(--text-muted);font-size:13px}
-.orders form{display:flex;gap:6px;align-items:center}
+.orders form{display:flex;gap:6px;align-items:center;flex-wrap:wrap}
 .orders input{width:70px}
+.orders input.amount{width:96px}
+.orders input.ref{width:140px}
+.orders form.pay{margin-top:6px}
+.orders details{margin-top:6px}
+.orders .history{list-style:none;margin:6px 0 0;padding:0}
+.orders .history li{font-size:13px;color:var(--text-muted)}
 .page.wide.admin{max-width:1100px}
 .sr-only{position:absolute;width:1px;height:1px;overflow:hidden;clip:rect(0 0 0 0)}
 </style>
@@ -21,9 +27,10 @@
     {{ with .BillingAdmin }}
     {{ with .Notice }}<div class="alert alert-notice" role="status">{{ . }}</div>{{ end }}
     {{ with .Error }}<div class="alert alert-error" role="alert">{{ . }}</div>{{ end }}
+    {{ if .LedgerDown }}<div class="alert alert-error" role="alert">Recorded payments can't be loaded right now, so payments, refunds and activation are off. Reload the page to try again.</div>{{ end }}
     <section class="card">
         <h1>Plan orders</h1>
-        <p class="lead">Orders paid in person. Enter the number of billing periods paid to activate a plan.</p>
+        <p class="lead">Orders paid in person. Record each payment as it arrives: the plan starts once the balance is paid. Refunds are recorded here too.</p>
         <div class="table-scroll" role="region" aria-label="Subscription orders" tabindex="0">
         <table class="orders">
             <thead><tr><th>Business</th><th>Plan</th><th>Contact</th><th>Placed</th><th>Status</th></tr></thead>
@@ -35,7 +42,48 @@
                 <td>{{ .Contact }}{{ with .Phone }}<div class="muted">{{ . }}</div>{{ end }}</td>
                 <td>{{ .Placed }}</td>
                 <td>
-                    {{ if and (eq .Status "pending") .LaunchOffer }}
+                    {{ if and $.BillingAdmin.Payments (or (eq .Status "pending") (eq .Status "activated") (gt .PaidCents 0)) }}
+                    {{ if eq .Status "activated" }}Activated {{ .Activated }}<div class="muted">{{ .PeriodsPaid }} {{ .Interval }}{{ if ne .PeriodsPaid 1 }}s{{ end }}{{ if .LaunchOffer }} (launch offer){{ end }} · {{ .ActivatedBy }}</div>
+                    {{ else if eq .Status "cancelled" }}<span class="muted">Cancelled · <strong>{{ .Paid }} still to refund</strong></span>
+                    {{ else if .Due }}<div class="muted">Due {{ .Due }} · paid {{ .Paid }} · <strong>balance {{ .Balance }}</strong></div>
+                    {{ else if .LaunchOffer }}<div class="muted">First year: collect {{ .Total }}, covers {{ .LaunchMonths }} months</div>
+                    {{ else }}<div class="muted">Waiting for payment</div>{{ end }}
+                    {{ if eq .Status "pending" }}
+                    <form class="pay" method="POST" action="/admin/billing/orders/{{ .ID }}/payments">
+                        <input type="hidden" name="key" value="{{ .Key }}">
+                        <input type="hidden" name="kind" value="payment">
+                        {{ if .LaunchOffer }}<input type="hidden" name="periods" value="{{ .LaunchMonths }}">
+                        {{ else if .PeriodsDue }}<input type="hidden" name="periods" value="{{ .PeriodsDue }}"><span class="muted">{{ .PeriodsDue }} {{ .Interval }}{{ if ne .PeriodsDue 1 }}s{{ end }}</span>
+                        {{ else }}<label class="sr-only" for="periods-{{ .ID }}">Number of {{ .Interval }}s paid for</label>
+                        <input id="periods-{{ .ID }}" name="periods" type="number" min="1" max="24" value="1" required> {{ .Interval }}s{{ end }}
+                        <label class="sr-only" for="amount-{{ .ID }}">Amount received in dollars</label>
+                        <input class="amount" id="amount-{{ .ID }}" name="amount" inputmode="decimal" value="{{ .BalanceInput }}" required>
+                        <label class="sr-only" for="method-{{ .ID }}">How it was paid</label>
+                        <select id="method-{{ .ID }}" name="method"><option value="cash">Cash</option><option value="check">Check</option><option value="card">Card terminal</option><option value="bank_transfer">Bank transfer</option><option value="other">Other</option></select>
+                        <label class="sr-only" for="ref-{{ .ID }}">Reference, such as a check number</label>
+                        <input class="ref" id="ref-{{ .ID }}" name="reference" maxlength="200" placeholder="Reference">
+                        <button class="btn btn-primary" type="submit">Record payment</button>
+                    </form>
+                    {{ end }}
+                    {{ if gt .PaidCents 0 }}
+                    <details>
+                        <summary>Refund</summary>
+                        <form class="pay" method="POST" action="/admin/billing/orders/{{ .ID }}/payments">
+                            <input type="hidden" name="key" value="{{ .RefundKey }}">
+                            <input type="hidden" name="kind" value="refund">
+                            <label class="sr-only" for="refund-{{ .ID }}">Amount refunded in dollars</label>
+                            <input class="amount" id="refund-{{ .ID }}" name="amount" inputmode="decimal" placeholder="Amount" required>
+                            <label class="sr-only" for="refund-method-{{ .ID }}">How it was refunded</label>
+                            <select id="refund-method-{{ .ID }}" name="method"><option value="cash">Cash</option><option value="check">Check</option><option value="card">Card terminal</option><option value="bank_transfer">Bank transfer</option><option value="other">Other</option></select>
+                            <label class="sr-only" for="refund-ref-{{ .ID }}">Reason or reference</label>
+                            <input class="ref" id="refund-ref-{{ .ID }}" name="reference" maxlength="200" placeholder="Reason">
+                            <button class="btn" type="submit">Record refund</button>
+                        </form>
+                        {{ with .RefundHint }}<div class="muted">{{ . }} A smaller refund keeps the plan dates.</div>{{ end }}
+                    </details>
+                    {{ end }}
+                    {{ else if and $.BillingAdmin.LedgerDown (eq .Status "pending") }}<span class="muted">Waiting for payment. Actions are off until payments load.</span>
+                    {{ else if and (eq .Status "pending") .LaunchOffer }}
                     <form method="POST" action="/admin/billing/orders/{{ .ID }}/activate">
                         <input type="hidden" name="interval" value="month">
                         <input type="hidden" name="periods" value="{{ .LaunchMonths }}">
@@ -50,7 +98,13 @@
                         <button class="btn btn-primary" type="submit">Activate</button>
                     </form>
                     {{ else if eq .Status "activated" }}Activated {{ .Activated }}<div class="muted">{{ .PeriodsPaid }} {{ .Interval }}{{ if ne .PeriodsPaid 1 }}s{{ end }}{{ if .LaunchOffer }} (launch offer){{ end }} · {{ .ActivatedBy }}</div>
+                    {{ else if eq .Status "refunded" }}<span class="muted">Refunded</span>
                     {{ else }}<span class="muted">Cancelled</span>{{ end }}
+                    {{ with .Payments }}
+                    <ul class="history" aria-label="Payments and refunds">
+                        {{ range . }}<li>{{ .When }} · {{ if .Refund }}Refund −{{ else }}Paid {{ end }}{{ .Amount }} · {{ .Method }}{{ with .Reference }} · {{ . }}{{ end }} · {{ .By }}</li>{{ end }}
+                    </ul>
+                    {{ end }}
                 </td>
             </tr>
             {{ else }}

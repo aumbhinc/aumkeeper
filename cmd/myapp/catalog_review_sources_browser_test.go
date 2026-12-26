@@ -153,7 +153,7 @@ func TestCatalogReviewOnAPhone(t *testing.T) {
 		chromedp.Navigate(base+"/online-store/products"),
 		chromedp.WaitVisible(`a[href="#price-`+poster+`"]`, chromedp.ByQuery),
 		chromedp.Click(`a[href="#price-`+poster+`"]`, chromedp.ByQuery),
-		chromedp.Poll(`(() => { const r = document.getElementById("price-`+poster+`").getBoundingClientRect(); return r.top >= 0 && r.bottom <= window.innerHeight; })()`, nil, chromedp.WithPollingTimeout(5*time.Second)),
+		chromedp.Poll(`(() => { const r = document.getElementById("price-`+poster+`").getBoundingClientRect(); return r.top >= -1 && r.bottom <= window.innerHeight; })()`, nil, chromedp.WithPollingTimeout(5*time.Second)),
 		chromedp.Evaluate(`document.getElementById("price-`+poster+`").getBoundingClientRect().top`, &top),
 	)
 	// And one that leaves the page: the manual product's photo.

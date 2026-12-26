@@ -21,7 +21,7 @@ func influencerMux(t *testing.T) http.Handler {
 	t.Helper()
 	pool, _ := prospectPool(t)
 	mux := http.NewServeMux()
-	h := NewInfluencerHandler(pool)
+	h := NewInfluencerHandler(pool, testAssignments(t, pool))
 	mux.Handle("GET /influencer", h)
 	mux.Handle("POST /influencer", h)
 	mux.Handle("POST /influencer/withdraw", h)
@@ -319,7 +319,7 @@ func TestInfluencerPageSaysWhatExistsAndWhatIsKept(t *testing.T) {
 func TestInfluencerRegistrationRateLimit(t *testing.T) {
 	pool, ctx := prospectPool(t)
 	mux := http.NewServeMux()
-	h := newInfluencerHandler(pool, NewRateLimiter(2, time.Hour), NewRateLimiter(3, time.Hour))
+	h := newInfluencerHandler(pool, testAssignments(t, pool), NewRateLimiter(2, time.Hour), NewRateLimiter(3, time.Hour))
 	mux.Handle("POST /influencer", h)
 	mux.Handle("POST /influencer/withdraw", h)
 	reg := func(a domain.Account, name string) string {

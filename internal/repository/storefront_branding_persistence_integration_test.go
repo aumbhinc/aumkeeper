@@ -8,6 +8,7 @@ import (
 	"testing"
 	"time"
 
+	"aumkeeper/internal/currency"
 	"aumkeeper/internal/domain"
 
 	"github.com/jackc/pgx/v5/pgxpool"
@@ -110,6 +111,7 @@ func TestStorefrontBrandingSurvivesEditsAndRestart(t *testing.T) {
 		wantCmp := wantStore
 		wantCmp.PrepMinutes, wantCmp.CutoffMinutes = got.PrepMinutes, got.CutoffMinutes
 		wantCmp.TimeZone, wantCmp.Theme = got.TimeZone, got.Theme
+		wantCmp.Currency, wantCmp.Tax = "USD", currency.TaxFor("US", "", "")
 		if got != wantCmp {
 			t.Fatalf("%s: store details changed:\n got %+v\nwant %+v", when, got, wantCmp)
 		}

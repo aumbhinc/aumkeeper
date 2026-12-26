@@ -96,14 +96,18 @@ func TestProductImagesFlow(t *testing.T) {
 	pic := pngBytes(t, 40, 30)
 	body, ct = multipartBody(t, fields, pic)
 	rec = send(owner, add, http.MethodPost, "/addproduct", body, ct)
-	if rec.Code != http.StatusSeeOther || rec.Header().Get("Location") != "/products?msg=added" {
-		t.Fatalf("add: got %d %q %s", rec.Code, rec.Header().Get("Location"), rec.Body.String())
+	added := rec.Header().Get("Location")
+	if rec.Code != http.StatusSeeOther {
+		t.Fatalf("add: got %d %q %s", rec.Code, added, rec.Body.String())
 	}
 	ps, _ := svc.ListProducts(ctx, owner.Workspace.ID)
 	if len(ps) != 1 || ps[0].ImageUpdatedAt == nil {
 		t.Fatalf("product should have a picture: %+v", ps)
 	}
 	id := itoa(ps[0].ID)
+	if added != "/products?msg=added&product="+id {
+		t.Fatalf("add lands on %q, want the new product", added)
+	}
 
 	// The list shows the thumbnail; the image is served safely.
 	page := send(owner, list, http.MethodGet, "/products?msg=added", nil, "").Body.String()

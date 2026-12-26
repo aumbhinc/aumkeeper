@@ -202,6 +202,9 @@ func TestOwnerDecisionAsksAboutAnotherProduct(t *testing.T) {
 		}
 	}
 	exec(`INSERT INTO products (workspace_id, sku, name, stock_quantity) VALUES ($1, 'gum', 'Gum', 0), ($1, 'cola', 'Cola', 9)`, ws)
+	// Both were counted once, so a 0 is a real 0 (#1650).
+	exec(`INSERT INTO stock_movements (workspace_id, product_id, change, balance, reason)
+		SELECT workspace_id, id, 9, 9, 'opening' FROM products WHERE workspace_id = $1`, ws)
 	repo := NewOwnerDecisionRepository(New(pool))
 	pending := func() []OwnerDecisionRow {
 		t.Helper()

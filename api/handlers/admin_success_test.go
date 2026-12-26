@@ -209,3 +209,55 @@ func TestIncidentAct(t *testing.T) {
 		t.Errorf("unauthorized: %d", w.Code)
 	}
 }
+
+func TestSuccessShowsActivationTimes(t *testing.T) {
+	now := time.Now()
+	created := now.Add(-3 * time.Hour)
+	at := func(d time.Duration) *time.Time { x := created.Add(d); return &x }
+	list := []success.Customer{
+		success.Classify(success.Signals{WorkspaceID: 1, Name: "Quick", CreatedAt: created, FirstProductAt: at(time.Minute),
+			WentOnlineAt: at(2 * time.Minute), FirstPaidSaleAt: at(4 * time.Minute), StoreEnabled: true, PublishedCount: 1}, now),
+		success.Classify(success.Signals{WorkspaceID: 2, Name: "Unrecorded", CreatedAt: created,
+			FirstPublishedAt: at(time.Minute), StoreEnabled: true, PublishedCount: 1, PaidSaleUntimed: true}, now),
+		success.Classify(success.Signals{WorkspaceID: 3, Name: "Prepared", CreatedAt: created, Unclaimed: true}, now),
+		success.Classify(success.Signals{WorkspaceID: 4, Name: "Claimed", CreatedAt: created, StaffPrepared: true}, now),
+	}
+	weeks := []success.Week{{Start: time.Date(2026, 12, 21, 0, 0, 0, 0, time.UTC), Registered: 3, WithinTarget: 1,
+		Product:  success.Step{Reached: 2, Timed: 2, Median: 130 * time.Minute},
+		PaidSale: success.Step{Reached: 1}}}
+	h := &AdminHandler{
+		Success:      func(context.Context) ([]success.Customer, bool, error) { return list, false, nil },
+		SuccessWeeks: func(context.Context) ([]success.Week, error) { return weeks, nil },
+	}
+	page := func() string {
+		w := httptest.NewRecorder()
+		h.success(w, httptest.NewRequest(http.MethodGet, "/admin/success", nil))
+		if w.Code != http.StatusOK {
+			t.Fatalf("got %d", w.Code)
+		}
+		return w.Body.String()
+	}
+	body := page()
+	for _, want := range []string{
+		"first product 1 min · went online 2 min · first paid sale 4 min",
+		"first product not yet · went online not recorded (online now) · first paid sale not recorded",
+		"Prepared by our team and not registered yet",
+		"Prepared by our team before the owner registered",
+		"starting Monday (UTC)",
+		"<th>Sale within 5 min</th>",
+		"<td>Dec 21</td><td>3</td><td>2<br>median 2 h 10 min (of 2)</td><td>0</td><td>1<br>time not recorded</td><td>1</td>",
+	} {
+		if !strings.Contains(body, want) {
+			t.Errorf("page missing %q", want)
+		}
+	}
+	// A product's creation time is never shown as the time it went online.
+	if strings.Contains(body, "Store live since "+adminWhen(*at(time.Minute), now, time.UTC)) {
+		t.Error("creation time shown as going online")
+	}
+
+	h.SuccessWeeks = func(context.Context) ([]success.Week, error) { return nil, errors.New("down") }
+	if !strings.Contains(page(), "The weekly numbers can't be loaded right now.") {
+		t.Error("a weekly error must leave the page working")
+	}
+}

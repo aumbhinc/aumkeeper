@@ -1,6 +1,7 @@
 package handlers
 
 import (
+	"context"
 	"errors"
 	"html/template"
 	"log"
@@ -8,10 +9,12 @@ import (
 	"strconv"
 	"time"
 
+	"aumkeeper/internal/aum"
 	"aumkeeper/internal/domain"
 	"aumkeeper/internal/httpsec"
 	"aumkeeper/internal/repository"
 
+	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
 )
 
@@ -25,7 +28,7 @@ var influencerNotices = map[string]string{
 	"stale":            "Your details changed, or your registration was withdrawn, after this page was opened. Nothing was saved; check the page and try again.",
 	"already":          "You're already registered. Nothing was changed.",
 	"error":            "Could not save just now. Nothing was changed.",
-	"withdrawn":        "Registration withdrawn. It is hidden, not deleted: AumKeeper keeps your details, credentials and their verification history. Register again to return, or email support@aumkeeper.com to ask for deletion.",
+	"withdrawn":        "Registration withdrawn. Any active assignments ended. It is hidden, not deleted: AumKeeper keeps your details, credentials and their verification history. Register again to return, or email support@aumkeeper.com to ask for deletion.",
 	"withdraw-error":   "Could not withdraw just now.",
 	"bad-date":         "Use a valid expiry date. Nothing was saved.",
 	"bad-credential":   "Choose a type and give the credential a name (up to 160 characters). Nothing was saved.",
@@ -56,8 +59,11 @@ var adminInfluencerNotices = map[string]string{
 //	POST /influencer/withdraw                   withdraw the registration
 //	POST /influencer/credentials                declare a credential
 //	POST /influencer/credentials/{id}/remove    remove one of their own
-func NewInfluencerHandler(pool *pgxpool.Pool) http.Handler {
-	return newInfluencerHandler(pool, NewRateLimiter(influencerRegisterPerAccount, time.Hour), NewRateLimiter(influencerRegisterPerIP, time.Hour))
+//
+// Withdrawing also ends the person's active assignments and the access they
+// gave (#1212), in one transaction.
+func NewInfluencerHandler(pool *pgxpool.Pool, assignments *aum.Assignments) http.Handler {
+	return newInfluencerHandler(pool, assignments, NewRateLimiter(influencerRegisterPerAccount, time.Hour), NewRateLimiter(influencerRegisterPerIP, time.Hour))
 }
 
 // The registration POST (POST /influencer: register, register again, save
@@ -70,7 +76,7 @@ const (
 	influencerRegisterPerIP      = 120
 )
 
-func newInfluencerHandler(pool *pgxpool.Pool, perAccount, perIP *RateLimiter) http.Handler {
+func newInfluencerHandler(pool *pgxpool.Pool, assignments *aum.Assignments, perAccount, perIP *RateLimiter) http.Handler {
 	return InfluencerHandler{http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Cache-Control", "private, no-store")
 		w.Header().Set("X-Robots-Tag", "noindex, nofollow")
@@ -157,7 +163,8 @@ func newInfluencerHandler(pool *pgxpool.Pool, perAccount, perIP *RateLimiter) ht
 				back(done)
 			}
 		case r.URL.Path == "/influencer/withdraw":
-			if err := repository.WithdrawInfluencer(ctx, pool, uid); err != nil && !errors.Is(err, repository.ErrNotFound) {
+			end := func(ctx context.Context, tx pgx.Tx) error { return assignments.EndForWithdrawal(ctx, tx, uid) }
+			if err := repository.WithdrawInfluencer(ctx, pool, uid, end); err != nil && !errors.Is(err, repository.ErrNotFound) {
 				log.Println("❌ influencer withdraw:", err)
 				back("withdraw-error")
 				return
@@ -293,7 +300,8 @@ var influencerFuncs = template.FuncMap{
 var influencerTmpl = template.Must(template.New("i").Funcs(influencerFuncs).Parse(`<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta name="robots" content="noindex,nofollow"><title>{{.Name}}</title>` + prospectStyle + `
 <h1>{{.Name}}</h1><p class="note">{{.Tagline}} Influence here is earned by the value you create for businesses, never by followers or popularity.</p>
 {{if .Msg}}<p role="status">{{.Msg}}</p>{{end}}
-{{if and .Registered .Inf.Active}}<p>You are registered as <strong>{{.Inf.Classification.Label}}</strong>.</p>{{else if .Registered}}<p>Your registration is withdrawn. Register again below to return.</p>{{else}}<p>Register your professional skills with AumKeeper. AumKeeper may contact you about them. Your registration is private: nothing is shown to businesses yet, and there is no public listing.</p>{{end}}
+{{if and .Registered .Inf.Active}}<p>You are registered as <strong>{{.Inf.Classification.Label}}</strong>.</p>{{else if .Registered}}<p>Your registration is withdrawn. Register again below to return.</p>{{else}}<p>Register your professional skills with AumKeeper. AumKeeper may contact you about them. Your registration is private: nothing is shown to businesses yet, and there is no public listing. An owner who already knows your email can send you an assignment to accept or decline.</p>{{end}}
+{{if .Registered}}<p><a href="/influencer/assignments" style="display:inline-flex;align-items:center;min-height:44px">My assignments</a></p>{{end}}
 <h2>Your details</h2><form method="post" action="/influencer">
 {{if and .Registered .Inf.Active}}<input type="hidden" name="seen" value="{{.Seen}}">{{else}}<input type="hidden" name="intent" value="register">{{end}}
 <label>Your name<input name="display_name" required maxlength="120" value="{{.Inf.DisplayName}}"></label>
@@ -313,7 +321,7 @@ var influencerTmpl = template.Must(template.New("i").Funcs(influencerFuncs).Pars
 <label>State or region<input name="region" maxlength="80"></label>
 <label>Expires (optional)<input type="date" name="expires_on"></label>
 <button>Add credential</button></form>{{end}}
-<h2>Withdraw</h2><p class="note">Withdrawing hides your registration; it does not delete it. AumKeeper keeps your details, credentials and their verification history. To ask for deletion, email support@aumkeeper.com.</p><form method="post" action="/influencer/withdraw"><button>Withdraw my registration</button></form>
+<h2>Withdraw</h2><p class="note">Withdrawing hides your registration; it does not delete it. It also ends your active assignments. AumKeeper keeps your details, credentials and their verification history. To ask for deletion, email support@aumkeeper.com.</p><form method="post" action="/influencer/withdraw"><button>Withdraw my registration</button></form>
 {{end}}
 <p><a href="/">Back</a></p></body></html>`))
 

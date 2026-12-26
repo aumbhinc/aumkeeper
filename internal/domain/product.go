@@ -50,6 +50,9 @@ type Product struct {
 	ID          int
 	WorkspaceID int
 	SKU         string
+	// Currency is the business's ISO code, read with the product; Price,
+	// Cost and the rest are in it.
+	Currency string
 
 	// Catalog
 	Name        string
@@ -68,6 +71,11 @@ type Product struct {
 	Cost           float64 // purchase cost
 	Tiers          []PriceTier
 
+	// TaxCategoryID is 0 for the business's standard rate, and Tax is then
+	// nil; otherwise Tax is how the category taxes it now (#1536).
+	TaxCategoryID int
+	Tax           *LineTax
+
 	// Packs are other ways to sell it: a 6-pack, a case of 24. They share
 	// StockQuantity, which is always counted in single units.
 	Packs []Pack
@@ -83,12 +91,23 @@ type Product struct {
 	// SoldOut takes a made-to-order product off sale for now. It means
 	// nothing for a tracked product, whose stock says it.
 	SoldOut bool
+	// NotCounted is set when StockQuantity is 0 only because nobody has
+	// counted the product or moved its stock yet: how many there are is
+	// unknown. It is read from the records and never saved.
+	NotCounted bool
+	// CountedZero is set on a new product whose stock was entered as 0, so
+	// that 0 is saved as counted. It is only read when adding a product.
+	CountedZero bool
 
 	Status string
 
 	// ImageUpdatedAt is when the product's picture was last set; nil when
 	// it has none. It also versions the image URL so browsers can cache it.
 	ImageUpdatedAt *time.Time
+
+	// RequestKey is the one-time key of the form or import row that adds
+	// the product; "" means none (no repeat check). Only used when creating.
+	RequestKey string
 
 	// System timestamps
 	CreatedAt time.Time
@@ -113,19 +132,26 @@ func (p Product) SellableStock() int {
 const MadeToOrderStock = 1_000_000
 
 // NeedsReorder reports whether stock has fallen to or below the reorder level.
-// A reorder level of 0 means reordering is not tracked for this product.
+// A reorder level of 0 means reordering is not tracked for this product, and
+// stock nobody has counted yet cannot be judged.
 func (p Product) NeedsReorder() bool {
-	return !p.MadeToOrder && p.ReorderLevel > 0 && p.StockQuantity <= p.ReorderLevel
+	return !p.MadeToOrder && !p.NotCounted && p.ReorderLevel > 0 && p.StockQuantity <= p.ReorderLevel
 }
+
+// OutOfStock reports whether there is known to be none left. A product
+// nobody has counted yet cannot be sold either, but it is not out of stock.
+// A made-to-order product keeps no stock, so it is never out of it; whether
+// it is on sale is SoldOut.
+func (p Product) OutOfStock() bool { return !p.MadeToOrder && p.StockQuantity <= 0 && !p.NotCounted }
 
 // OnReorderList reports whether the product is on the reorder list: it is
 // active and either out of stock or at or below its reorder level. The
 // Products page's restock view and Aum's reorder_list tool both use this
 // one rule (#648), so chat and page cannot disagree. A product with no
 // reorder level (stock not tracked against a level) is listed only when it
-// is out of stock.
+// is out of stock. One nobody has counted yet is not listed.
 func (p Product) OnReorderList() bool {
-	return p.Status == ProductStatusActive && !p.MadeToOrder && (p.NeedsReorder() || p.StockQuantity <= 0)
+	return p.Status == ProductStatusActive && !p.MadeToOrder && (p.NeedsReorder() || p.OutOfStock())
 }
 
 // ProductImage is a product's picture.
