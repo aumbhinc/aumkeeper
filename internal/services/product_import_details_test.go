@@ -18,7 +18,7 @@ import (
 )
 
 // The columns of products.csv in the data export, as exported.
-const exportedColumns = "id,sku,name,brand,category,description,unit,price,wholesale_price,cost,stock_quantity,reorder_level,status,created_at,family_id,variant,manufacturer,part_number,attributes,min_age,online_published,online_price,online_pickup,online_delivery,online_shipping,online_inquiry"
+const exportedColumns = "id,sku,name,brand,category,description,unit,price,wholesale_price,cost,stock_quantity,reorder_level,status,created_at,family_id,variant,manufacturer,part_number,attributes,min_age,online_published,online_price,online_pickup,online_delivery,online_shipping,online_inquiry,made_to_order,sold_out"
 
 func detailsCatalog() []domain.Product {
 	return []domain.Product{
@@ -59,7 +59,7 @@ func reviewDetails(t *testing.T, src string, only *bool, updates ...string) Impo
 // change (#1714).
 func TestImportDetailsFromTheExport(t *testing.T) {
 	row := func(id, sku, name, brand, category, description, figures, status string) string {
-		return strings.Join([]string{id, sku, name, brand, category, `"` + description + `"`, "each", figures, "0", status, "2026-12-24 10:00:00+00", "", "", "", "", `"{""Size"": ""20 oz""}"`, "", "false", "", "false", "false", "false", "false"}, ",") + "\n"
+		return strings.Join([]string{id, sku, name, brand, category, `"` + description + `"`, "each", figures, "0", status, "2026-12-24 10:00:00+00", "", "", "", "", `"{""Size"": ""20 oz""}"`, "", "false", "", "false", "false", "false", "false", "false", "false"}, ",") + "\n"
 	}
 	texts := []string{"name", "brand", "description", "category"}
 	same := exportedColumns + "\n" +
