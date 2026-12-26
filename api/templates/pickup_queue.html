@@ -99,7 +99,8 @@
     {{ if .CanAccept }}
     <form method="POST" action="/orders/pickups/{{ .ID }}">
       <input type="hidden" name="version" value="{{ .Version }}"><input type="hidden" name="event" value="{{ .Event }}">
-      <label>Ready in <input type="number" name="estimate" min="1" max="1440" value="20" required inputmode="numeric" style="width:5em"> minutes</label>
+      <label>Ready in <input type="number" name="estimate" min="1" max="1440" value="{{ .ReadyIn }}" required inputmode="numeric" style="width:5em"{{ if .ReadyHint }} aria-describedby="ready-hint-{{ .ID }}"{{ end }}> minutes</label>
+      {{ with .ReadyHint }}<p class="muted" id="ready-hint-{{ $.ID }}">{{ . }}</p>{{ end }}
       <button class="btn primary" name="action" value="accept">Accept</button>
     </form>
     <form method="POST" action="/orders/pickups/{{ .ID }}">
