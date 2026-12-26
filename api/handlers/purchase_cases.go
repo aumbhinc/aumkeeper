@@ -15,11 +15,6 @@ import (
 // cost the cost of one case, and neither is ever turned into a unit cost to
 // be stored.
 
-// casesTyped ends the count of a case line that the check screen sends back.
-// A release that doesn't know caseUnits can't read "2 cases" as a number, so
-// during a deploy it refuses the line instead of taking its cases for units.
-const casesTyped = " cases"
-
 // parseCase reads how many units are in a case: 1 for single units, which is
 // also what a blank field means.
 func parseCase(s string) (int, bool) {
@@ -30,18 +25,14 @@ func parseCase(s string) (int, bool) {
 	return n, err == nil && n >= 1 && n <= repository.MaxPackUnits
 }
 
-// caseCount is a line's count as typed, without the check screen's " cases".
-func caseCount(count, size string) string {
-	if n, ok := parseCase(size); ok && n > 1 {
-		return strings.TrimSuffix(count, casesTyped)
-	}
-	return count
-}
-
 const caseSizeMessage = "Enter how many units are in a case of %s as a whole number from 2 to 100,000, or leave it blank if you count single units."
 
 // caseTotalMessage refuses a line of more units than one delivery can hold.
 const caseTotalMessage = "That is too many units of %s on one line. Check how many cases there are and how many units are in a case."
+
+// caseTwiceMessage refuses a product that is on the form by the case and
+// loose, or in two sizes: an order holds each product on one line.
+const caseTwiceMessage = "%s is on two lines with different case sizes, and one %s can hold a product only once. Put one of them on a separate %s%s."
 
 func tooManyUnits(count, size int) bool {
 	return int64(count)*int64(size) > repository.MaxReceiptUnits

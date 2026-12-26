@@ -142,6 +142,11 @@ func TestBuyAndOrderByTheCase(t *testing.T) {
 		}
 		expect("an order of "+bad.units+" of "+bad.size, page, bad.want)
 	}
+	// By the case and loose: an order holds a product once.
+	page := post(owner, path, buy("check", "BAD", "57.50", [4]string{"SODA", "2", "12", "25.00"}, [4]string{"SODA", "3", "", "2.50"}), http.StatusBadRequest)
+	expect("cases and loose units", page, "Ginger soda is on two lines with different case sizes", "a separate purchase, with its share of the bill and the invoice number with -2 after it.")
+	page = post(owner, "/purchasing/orders", url.Values{"token": {key()}, "supplier": {supplier}, "product": {itoa(soda), itoa(soda)}, "units": {"2", "3"}, "caseUnits": {"12", ""}, "cost": {"25.00", "2.50"}}, http.StatusBadRequest)
+	expect("an order of cases and loose units", page, "A product is on two lines with different case sizes", "a separate order.")
 	if got := records(); got != before {
 		t.Fatalf("a refused form recorded %s, was %s", got, before)
 	}
@@ -151,7 +156,7 @@ func TestBuyAndOrderByTheCase(t *testing.T) {
 	form.Set("action", "rows")
 	expect("more rows", post(owner, path, form, http.StatusOK), `name="caseUnits" inputmode="numeric" value="12"`)
 	form.Set("action", "check")
-	page := post(owner, path, form, http.StatusOK)
+	page = post(owner, path, form, http.StatusOK)
 	expect("check screen", page, "SODA · 2 cases of 12 (24 units) at $25.00 a case, $2.0833 a unit", "Stock 10 → 34",
 		"Cost was $2.00, this delivery $2.0833 a unit. Margin at the $5.00 price: 60% before, 58% at this cost", "A bill of $50.00")
 	hasNot("check screen", page, "more than the products", "less than the products", `name="ahead"`)
@@ -159,9 +164,6 @@ func TestBuyAndOrderByTheCase(t *testing.T) {
 	back.Set("action", "edit")
 	expect("back to the form", post(owner, path, back, http.StatusOK), `name="units" inputmode="numeric" value="2"`, `value="12"`, `value="25.00"`)
 	sent := confirm(page)
-	if sent.Get("units") == "2" {
-		t.Error("the release before this one would read the check screen's cases as units")
-	}
 	order := post(owner, path, sent, http.StatusSeeOther)
 	if !strings.HasSuffix(order, "?done=boughtOwed") || stock(soda) != 34 {
 		t.Errorf("confirmed: %s, stock %d", order, stock(soda))
@@ -180,7 +182,6 @@ func TestBuyAndOrderByTheCase(t *testing.T) {
 	}
 	for _, size := range []string{"6", ""} {
 		sent.Set("caseUnits", size)
-		sent.Set("units", "2")
 		expect("sent again with a case size of "+size, post(owner, path, sent, http.StatusConflict), "already recorded the purchase below, with other details")
 	}
 	if records() != was || stock(soda) != 34 {

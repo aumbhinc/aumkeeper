@@ -80,10 +80,18 @@ func (f caseFixture) onOrder(when string, p domain.Product, units int, cents int
 	if err != nil {
 		f.t.Fatal(err)
 	}
+	found = false
 	for _, a := range facts.Products {
-		if a.ID == p.ID && (int(a.OnOrder) != units || a.Unsent != 0) {
+		if a.ID != p.ID {
+			continue
+		}
+		found = true
+		if int(a.OnOrder) != units || a.Unsent != 0 {
 			f.t.Errorf("%s: the recommendations have %d on order and %d unsent, want %d", when, a.OnOrder, a.Unsent, units)
 		}
+	}
+	if !found {
+		f.t.Errorf("%s: the recommendations don't know the product", when)
 	}
 	switch {
 	case units == 0 && len(facts.LateOrders) != 0:
@@ -308,7 +316,12 @@ func TestCaseSizesOutOfRange(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err := f.pool.Exec(ctx, string(sql)); err == nil || !strings.Contains(err.Error(), "Some order lines count cases") {
+	tx, err := f.pool.Begin(ctx) // other tests need the column
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer tx.Rollback(ctx)
+	if _, err := tx.Exec(ctx, string(sql)); err == nil || !strings.Contains(err.Error(), "Some order lines count cases") {
 		t.Errorf("the down migration ran over a case line: %v", err)
 	}
 }

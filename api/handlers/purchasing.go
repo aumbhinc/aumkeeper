@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"log"
 	"net/http"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -334,6 +335,10 @@ func (h *PurchasingHandler) createOrder(w http.ResponseWriter, r *http.Request, 
 			}
 			if size > 1 && tooManyUnits(n, size) {
 				h.overview(w, r, http.StatusBadRequest, fmt.Sprintf(caseTotalMessage, "a product"))
+				return
+			}
+			if slices.ContainsFunc(lines, func(l repository.POLineInput) bool { return l.ProductID == pid && l.PackUnits != size }) {
+				h.overview(w, r, http.StatusBadRequest, fmt.Sprintf(caseTwiceMessage, "A product", "order", "order", ""))
 				return
 			}
 			lines = append(lines, repository.POLineInput{ProductID: pid, Units: n, UnitCostCents: cents, PackUnits: size})

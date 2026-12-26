@@ -129,8 +129,7 @@ func (h *PurchaseBuyHandler) typed(r *http.Request) (render.PurchaseBuyView, err
 	v.SupplierID, _ = strconv.ParseInt(r.PostFormValue("supplier"), 10, 64)
 	_, named := r.PostForm["item"]
 	for i := range min(max(len(r.PostForm["item"]), len(r.PostForm["product"])), maxBuyRows) {
-		l := render.PurchaseBuyLine{Item: formAt(r, "item", i), CaseUnits: formAt(r, "caseUnits", i), Cost: formAt(r, "cost", i)}
-		l.Units = caseCount(formAt(r, "units", i), l.CaseUnits)
+		l := render.PurchaseBuyLine{Item: formAt(r, "item", i), Units: formAt(r, "units", i), CaseUnits: formAt(r, "caseUnits", i), Cost: formAt(r, "cost", i)}
 		if id, err := strconv.Atoi(formAt(r, "product", i)); err == nil && id > 0 {
 			l.ProductID = id
 		}
@@ -450,7 +449,7 @@ func (h *PurchaseBuyHandler) parse(r *http.Request) (q buyRequest, msg string, e
 		if size > 1 {
 			word, one = "cases", "one case"
 		}
-		n, err := strconv.Atoi(caseCount(units, caseUnits))
+		n, err := strconv.Atoi(units)
 		if err != nil || n <= 0 || n > repository.MaxReceiptUnits {
 			return q, fmt.Sprintf("Enter how many %s of %s arrived, as a whole number above zero.", word, p.Name), nil
 		}
@@ -463,6 +462,9 @@ func (h *PurchaseBuyHandler) parse(r *http.Request) (q buyRequest, msg string, e
 		}
 		if cents > maxBuyCents/int64(n) {
 			return q, fmt.Sprintf("The cost of %s is too large. Check its units and unit cost.", p.Name), nil
+		}
+		if slices.ContainsFunc(q.lines, func(l buyLine) bool { return l.product.ID == p.ID && l.size != size }) {
+			return q, fmt.Sprintf(caseTwiceMessage, p.Name, "purchase", "purchase", ", with its share of the bill and the invoice number with -2 after it"), nil
 		}
 		if slices.ContainsFunc(q.lines, func(l buyLine) bool { return l.product.ID == p.ID }) {
 			return q, fmt.Sprintf("%s is on more than one line. Put all its units on one line.", p.Name), nil

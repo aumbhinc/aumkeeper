@@ -77,7 +77,7 @@ a{color:var(--action)}
       {{ range .Lines }}
         <div class="pb-line">
           <input type="hidden" name="product" value="{{ .ProductID }}">
-          <input type="hidden" name="units" value="{{ .Units }}{{ if .CaseOf }} cases{{ end }}">
+          <input type="hidden" name="units" value="{{ .Units }}">
           <input type="hidden" name="caseUnits" value="{{ if .CaseOf }}{{ .CaseOf }}{{ end }}">
           <input type="hidden" name="cost" value="{{ .CostValue }}">
           <div class="pb-top"><span class="pb-name">{{ .Name }}</span><b class="pb-num">{{ .Total }}</b></div>
