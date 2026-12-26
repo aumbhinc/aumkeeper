@@ -80,7 +80,8 @@
                 {{ if ne $v.Date $v.Today }}<a class="btn" href="/cash-drawer">Today</a>{{ end }}
             </nav>
         </div>
-        <p class="drawer-meta"><a href="/cash-opening">Review cash history from before the drawer</a></p>
+        {{ with $v.OpeningOff }}<div class="alert alert-notice drawer-alert" role="status">Cash for days before your first drawer day was recorded or removed after the opening adjustment. Cash on hand is {{ . }} {{ if $v.OpeningMore }}higher{{ else }}lower{{ end }} than the drawer. <a href="/cash-opening">Review the difference</a></div>{{ else }}
+        <p class="drawer-meta"><a href="/cash-opening">Review cash history from before the drawer</a></p>{{ end }}
         {{ if not $v.Reviewing }}{{ with $v.Error }}<div class="alert alert-error drawer-alert" role="alert">{{ . }}</div>{{ end }}{{ end }}
     </section>
 

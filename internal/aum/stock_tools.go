@@ -113,7 +113,8 @@ func StockTools(products ProductLister) []Tool {
 					continue
 				}
 				active++
-				if p.ReorderLevel <= 0 {
+				// A dish is cooked when it's ordered: it has nothing to reorder.
+				if p.ReorderLevel <= 0 && !p.MadeToOrder {
 					out.NoReorderLevel++
 				}
 				if p.NotCounted {
