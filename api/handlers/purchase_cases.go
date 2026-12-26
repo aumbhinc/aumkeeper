@@ -14,6 +14,10 @@ import (
 // how many units are in a case (caseUnits). Its count is then cases and its
 // cost the cost of one case, and neither is ever turned into a unit cost to
 // be stored.
+//
+// The release before this one can't read a case size. It refuses a form that
+// has one, by the name of its field, so every form and the Ask Aum script send
+// the size of every case line as caseUnits.
 
 // parseCase reads how many units are in a case: 1 for single units, which is
 // also what a blank field means.

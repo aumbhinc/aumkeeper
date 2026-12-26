@@ -326,14 +326,9 @@ func claimInvoice(ctx context.Context, pool *pgxpool.Pool, ws int, in DirectPurc
 
 // PurchaseByKey is the order a purchase form recorded, or ErrNotFound.
 func PurchaseByKey(ctx context.Context, pool *pgxpool.Pool, ws int, key string) (PurchaseOrder, error) {
-	var id int64
-	err := pool.QueryRow(ctx, `SELECT id FROM purchase_orders WHERE workspace_id = $1 AND request_key = $2`,
-		ws, purchaseKey("ord", key)).Scan(&id)
-	if errors.Is(err, pgx.ErrNoRows) {
-		return PurchaseOrder{}, ErrNotFound
-	}
+	id, err := PurchaseOrderByKey(ctx, pool, ws, purchaseKey("ord", key))
 	if err != nil {
-		return PurchaseOrder{}, fmt.Errorf("read purchase: %w", err)
+		return PurchaseOrder{}, err
 	}
 	return GetPurchaseOrder(ctx, pool, ws, id)
 }

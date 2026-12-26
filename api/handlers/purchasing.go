@@ -282,12 +282,21 @@ func (h *PurchasingHandler) archiveSupplier(w http.ResponseWriter, r *http.Reque
 // order).
 func (h *PurchasingHandler) createOrder(w http.ResponseWriter, r *http.Request, acct domain.Account) {
 	ctx, ws := r.Context(), workspaceID(r)
+	key := poFormKey(r)
+	// A form that already made its order goes to it, whatever it says now.
+	if id, err := repository.PurchaseOrderByKey(ctx, h.Pool, ws, key); err == nil {
+		http.Redirect(w, r, fmt.Sprintf("%s/orders/%d?done=created", PurchasingPath, id), http.StatusSeeOther)
+		return
+	} else if !errors.Is(err, repository.ErrNotFound) {
+		log.Println("❌ Purchasing find order:", err)
+		h.overview(w, r, http.StatusInternalServerError, "The order could not be checked. Look under Purchase orders before you enter it again.")
+		return
+	}
 	supplierID, _ := strconv.ParseInt(r.PostFormValue("supplier"), 10, 64)
 	if supplierID <= 0 {
 		h.overview(w, r, http.StatusBadRequest, "Choose the supplier for this order.")
 		return
 	}
-	key := poFormKey(r)
 	var o repository.PurchaseOrder
 	var err error
 	if r.PostFormValue("action") == "reorder" {

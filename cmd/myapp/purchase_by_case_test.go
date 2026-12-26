@@ -7,6 +7,7 @@ import (
 	"net/http"
 	"net/url"
 	"os"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -164,6 +165,10 @@ func TestBuyAndOrderByTheCase(t *testing.T) {
 	back.Set("action", "edit")
 	expect("back to the form", post(owner, path, back, http.StatusOK), `name="units" inputmode="numeric" value="2"`, `value="12"`, `value="25.00"`)
 	sent := confirm(page)
+	// The name the release before this one refuses, for every line.
+	if got := sent["caseUnits"]; len(got) != 1 || got[0] != "12" {
+		t.Errorf("the check screen sends the case size as %q", got)
+	}
 	order := post(owner, path, sent, http.StatusSeeOther)
 	if !strings.HasSuffix(order, "?done=boughtOwed") || stock(soda) != 34 {
 		t.Errorf("confirmed: %s, stock %d", order, stock(soda))
@@ -198,7 +203,14 @@ func TestBuyAndOrderByTheCase(t *testing.T) {
 	expect("a mixed purchase", page, "GUM · 3 cases of 12 (36 units) at $12.00 a case, $1.00 a unit", "Stock 5 → 41", "WATER · 1 case of 24 (24 units) at $6.00 a case, $0.25 a unit",
 		"its stock will read 24", "SODA · 2 at $2.00 each", "Stock 34 → 36")
 	hasNot("a mixed purchase", page, "Cost was $1.00")
-	post(owner, path, confirm(page), http.StatusSeeOther)
+	mixed := confirm(page)
+	if got := mixed["caseUnits"]; !slices.Equal(got, []string{"12", "24", ""}) {
+		t.Errorf("the check screen sends the case sizes as %q", got)
+	}
+	post(owner, path, mixed, http.StatusSeeOther)
+	// Sent again when it can no longer be read, it still shows its purchase.
+	mixed["caseUnits"] = []string{"0", "24", ""}
+	expect("sent again with a broken size", post(owner, path, mixed, http.StatusConflict), "This form already recorded the purchase below", "3 cases of 12 (36 units)")
 	if stock(gum) != 41 || stock(water) != 24 || stock(soda) != 36 {
 		t.Errorf("mixed purchase: stock %d %d %d", stock(gum), stock(water), stock(soda))
 	}
@@ -235,6 +247,11 @@ func TestBuyAndOrderByTheCase(t *testing.T) {
 	if again := post(owner, "/purchasing/orders", newOrder, http.StatusSeeOther); again != loc {
 		t.Errorf("the same order form made %s and %s", loc, again)
 	}
+	newOrder["caseUnits"] = []string{"0", "", ""}
+	if again := post(owner, "/purchasing/orders", newOrder, http.StatusSeeOther); again != loc {
+		t.Errorf("the same order form with a broken size went to %s, want %s", again, loc)
+	}
+	newOrder["caseUnits"] = []string{"12", "", ""}
 	orderPath, _, _ := strings.Cut(loc, "?")
 	expect("the new order", owner.page(orderPath), "$56.00 at the agreed costs", "2 cases of 12 (24 units) at $25.00 a case", "GUM · $1.50 each")
 	post(owner, orderPath, url.Values{"action": {"approve"}}, http.StatusSeeOther)
