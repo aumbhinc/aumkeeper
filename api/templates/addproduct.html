@@ -86,6 +86,7 @@
   </header>
 
   <form method="POST" action="/addproduct{{ if .ProductFromSale }}?next=order{{ end }}" enctype="multipart/form-data" novalidate>
+    <input type="hidden" name="requestKey" value="{{ .ProductForm.RequestKey }}">
     {{ template "record_form_error" .Errors }}
     {{ if and .Errors (not (index .Errors "image")) }}<p class="field-hint" id="picture-again">If you chose a picture, choose it again before saving.</p>{{ end }}
 
@@ -100,7 +101,7 @@
         {{ template "addproduct_name" . }}
         {{ template "addproduct_price" . }}
         {{ template "addproduct_stock" . }}
-        {{ template "addproduct_cost" . }}
+        {{ template "addproduct_cost" . }}{{ template "addproduct_tax" . }}
         {{ template "addproduct_below_cost" . }}
       </div>
     </div>
@@ -149,7 +150,7 @@
       <div class="form-grid">
         {{ template "addproduct_price" . }}
         {{ template "addproduct_wholesale" . }}
-        {{ template "addproduct_cost" . }}
+        {{ template "addproduct_cost" . }}{{ template "addproduct_tax" . }}
         {{ template "addproduct_below_cost" . }}
         {{ template "addproduct_stock" . }}
         {{ template "addproduct_reorder" . }}
@@ -174,7 +175,7 @@
       <p class="field-hint" id="summary-meta">Review before saving</p>
       <dl>
         <div><dt>Retail</dt><dd id="summary-price">—</dd></div>
-        <div><dt>Gross margin</dt><dd id="summary-margin">—</dd></div>
+        <div><dt>Gross margin</dt><dd id="summary-margin"{{ if $.Account.PriceTaxRate }} data-tax-rate="{{ $.Account.PriceTaxRate }}"{{ end }}>—</dd></div>
         <div><dt>On hand</dt><dd id="summary-stock">—</dd></div>
         <div><dt>Stock cost</dt><dd id="summary-value">—</dd></div>
       </dl>
@@ -328,7 +329,7 @@
 {{ define "addproduct_price" }}
         <div class="form-group">
           <label for="price">Selling price ({{ currencySign }})</label>
-          <input id="price" name="price"{{ if .ProductFromSale }} required="required"{{ end }} inputmode="decimal" placeholder="0.00" value="{{ .ProductForm.Price }}"{{ if index .Errors "price" }} aria-invalid="true" aria-describedby="price-error"{{ end }}>
+          <input id="price" name="price" required="required" inputmode="decimal" placeholder="0.00" value="{{ .ProductForm.Price }}"{{ if index .Errors "price" }} aria-invalid="true" aria-describedby="price-error"{{ end }}>
           {{ with index .Errors "price" }}<div class="error-msg" id="price-error">{{ . }}</div>{{ end }}
         </div>
 {{ end }}
@@ -339,11 +340,20 @@
           {{ with index .Errors "wholesalePrice" }}<div class="error-msg" id="wholesalePrice-error">{{ . }}</div>{{ end }}
         </div>
 {{ end }}
+{{ define "product_tax_options" }}{{ range . }}<option value="{{ .ID }}" data-rate="{{ .InPrice }}"{{ if .Selected }} selected{{ end }}>{{ .Label }}</option>{{ end }}{{ end }}
+{{ define "addproduct_tax" }}{{ if .ProductTaxes }}
+        <div class="form-group">
+          <label for="taxCategory">{{ .Account.Tax.Label }}</label>
+          <select id="taxCategory" name="taxCategory"{{ if index .Errors "tax" }} aria-invalid="true" aria-describedby="tax-error"{{ end }}>{{ template "product_tax_options" .ProductTaxes }}</select>
+          {{ with index .Errors "tax" }}<div class="error-msg" id="tax-error">{{ . }}</div>{{ end }}
+        </div>
+{{ end }}{{ end }}
 {{ define "addproduct_cost" }}
         <div class="form-group">
           <label for="cost">Cost ({{ currencySign }})</label>
           <input id="cost" name="cost" inputmode="decimal" placeholder="0.00" value="{{ .ProductForm.Cost }}"{{ if index .Errors "cost" }} aria-invalid="true" aria-describedby="cost-error"{{ end }}>
-          {{ with index .Errors "cost" }}<div class="error-msg" id="cost-error">{{ . }}</div>{{ end }}
+          {{ with index .Errors "cost" }}<div class="error-msg" id="cost-error">{{ . }}</div>{{ end }}{{ with .Account.CostTaxHint }}
+          <div class="hint">{{ . }}</div>{{ end }}
         </div>
 {{ end }}
 {{ define "addproduct_below_cost" }}

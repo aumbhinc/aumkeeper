@@ -7,6 +7,7 @@ import (
 	"log"
 	"time"
 
+	"aumkeeper/internal/currency"
 	"aumkeeper/internal/domain"
 
 	"github.com/jackc/pgx/v5"
@@ -20,6 +21,9 @@ const (
 	PickupEventReady         = "ready"
 	PickupEventCancelled     = "cancelled"
 	PickupEventCollected     = "collected"
+	// PickupEventCollectReminder tells the customer that a ready order is
+	// about to be released (#1556).
+	PickupEventCollectReminder = "collect_reminder"
 	// PickupEventQuoteReceived is the owner's alert about a new quote
 	// request (#1311). It rides the same queue, so it is retried and never
 	// sent twice; its row names the request (InquiryID), not an order.
@@ -64,12 +68,21 @@ type PickupMail struct {
 	Event, Recipient                           string
 	OrderStatus, Stage                         string
 	StoreName, StoreReplyTo, Slug              string
+	Currency                                   string // the business's, for the amounts
 	CustomerName, CustomerPhone, Notes         string
 	CheckoutEmail                              string
 	// Expired is true when the store did not confirm the order in time (#527).
-	Expired              bool
+	Expired bool
+	// Uncollected is true when a ready order was released because nobody
+	// came for it. AcceptBy and CollectBy are the order's deadlines in the
+	// store's time, "" for none (#1556).
+	Uncollected          bool
+	AcceptBy, CollectBy  string
+	PolicyNote           string
 	Pickup               *domain.PickupDetails // snapshot taken at checkout
 	TaxCents, TotalCents int64
+	TaxName              string // "Sales tax"; "" when there is no tax to mention
+	TaxIncluded          bool   // TaxCents is inside the total and the lines
 	Lines                []PickupStatusLine
 }
 
@@ -124,7 +137,7 @@ func EnqueuePickupMail(ctx context.Context, tx pickupMailExec, orderID int, even
 func suppressStalePickupMail(ctx context.Context, tx pickupMailExec, orderID int) error {
 	_, err := tx.Exec(ctx, `
 		UPDATE pickup_notifications SET status = 'suppressed', reason = 'cancelled', updated_at = NOW()
-		WHERE order_id = $1 AND status = 'pending' AND event IN ('received', 'ready')
+		WHERE order_id = $1 AND status = 'pending' AND event IN ('received', 'ready', 'collect_reminder')
 	`, orderID)
 	return err
 }
@@ -221,6 +234,8 @@ func ClaimDuePickupMail(ctx context.Context, db pickupStatusDB, now time.Time, l
 // dropped). A quote request alert has no order: its order fields are empty.
 func loadPickupMail(ctx context.Context, db pickupStatusDB, id int) (PickupMail, error) {
 	var m PickupMail
+	var zone, country, taxName string
+	var taxRate float64
 	err := db.QueryRow(ctx, `
 		SELECT n.id, n.workspace_id, COALESCE(n.order_id, 0), COALESCE(n.inquiry_id, 0), n.attempts, n.event,
 		       CASE WHEN n.event IN ('store_received', 'quote_received') THEN `+verifiedOwnerEmailSQL("n.workspace_id")+`
@@ -231,7 +246,9 @@ func loadPickupMail(ctx context.Context, db pickupStatusDB, id int) (PickupMail,
 		       COALESCE(NULLIF(TRIM(c.first_name || ' ' || c.last_name), ''), c.company, ''),
 		       COALESCE(c.phone_number, ''), COALESCE(o.notes, ''), COALESCE(p.checkout_email, ''),
 		       COALESCE(ROUND(o.tax * 100)::bigint, 0), COALESCE(ROUND(o.total * 100)::bigint, 0), p.pickup_details,
-		       COALESCE(p.expired_by_system_at IS NOT NULL, false)
+		       COALESCE(p.expired_by_system_at IS NOT NULL, false),
+		       COALESCE(p.expired_by_system_at IS NOT NULL AND p.ready_at IS NOT NULL, false), COALESCE(w.time_zone, ''), w.currency,
+		       w.country, COALESCE(o.tax_name, w.tax_name), COALESCE(o.tax_rate, 0)::float8, COALESCE(o.tax_inclusive, false)
 		FROM pickup_notifications n
 		JOIN workspaces w ON w.id = n.workspace_id
 		LEFT JOIN orders o ON o.id = n.order_id AND o.workspace_id = n.workspace_id
@@ -241,13 +258,23 @@ func loadPickupMail(ctx context.Context, db pickupStatusDB, id int) (PickupMail,
 		WHERE n.id = $1 AND (n.order_id IS NULL OR o.id IS NOT NULL)
 	`, id).Scan(&m.ID, &m.WorkspaceID, &m.OrderID, &m.InquiryID, &m.Attempts, &m.Event, &m.Recipient,
 		&m.Number, &m.OrderStatus, &m.Stage, &m.StoreName, &m.StoreReplyTo, &m.Slug,
-		&m.CustomerName, &m.CustomerPhone, &m.Notes, &m.CheckoutEmail, &m.TaxCents, &m.TotalCents, &m.Pickup, &m.Expired)
+		&m.CustomerName, &m.CustomerPhone, &m.Notes, &m.CheckoutEmail, &m.TaxCents, &m.TotalCents, &m.Pickup, &m.Expired, &m.Uncollected, &zone, &m.Currency,
+		&country, &taxName, &taxRate, &m.TaxIncluded)
 	if err != nil {
 		return m, fmt.Errorf("load pickup email %d: %w", id, err)
+	}
+	if tax := currency.TaxFor(country, taxName, ""); !tax.Quiet(taxRate) || m.TaxCents > 0 {
+		m.TaxName = tax.Label()
 	}
 	if m.OrderID == 0 {
 		return m, nil
 	}
+	rules, err := PickupDeadlinesFor(ctx, db, m.WorkspaceID, m.OrderID)
+	if err != nil {
+		return m, err
+	}
+	loc := StoreLocation(Storefront{TimeZone: zone})
+	m.AcceptBy, m.CollectBy, m.PolicyNote = PickupDeadlineLabel(rules.AcceptBy, loc), PickupDeadlineLabel(rules.CollectBy, loc), rules.Note
 	rows, err := db.Query(ctx, `SELECT name, quantity, ROUND(line_total * 100)::bigint FROM order_items WHERE order_id = $1 ORDER BY id`, m.OrderID)
 	if err != nil {
 		return m, err

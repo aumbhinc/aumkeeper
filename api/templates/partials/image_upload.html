@@ -44,6 +44,7 @@
       URL.revokeObjectURL(r.url);
       return new Promise(function (resolve) {
         c.toBlob(function (blob) {
+          c.width = c.height = 0; // phones run out of canvas memory over many pictures
           if (!blob) return resolve(file);
           var name = (file.name || "photo").replace(/\.[^.]*$/, "") + ".jpg";
           resolve(new File([blob], name, { type: "image/jpeg" }));
@@ -81,6 +82,9 @@
       if (source !== target) source.value = "";
     });
   }
+
+  // The page that adds many pictures at once shrinks each the same way.
+  window.aumShrinkImage = shrink;
 
   document.querySelectorAll("input[type=file][data-image-source]").forEach(function (src) {
     var target = document.getElementById(src.dataset.imageSource);

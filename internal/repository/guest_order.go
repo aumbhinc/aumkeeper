@@ -27,8 +27,14 @@ type GuestPickup struct {
 	Token         string
 	ExpectedCents int64
 	ExpectedTax   int64
-	UnitPrices    []int64
-	Items         []domain.OrderItem
+	// TaxCodes is how each item was taxed when quoted (LineTax.Code), nil
+	// when none had a tax category.
+	TaxCodes []string
+	// TaxIncluded is set when the quote's tax was inside its prices. An
+	// order priced the other way has a different total and is refused.
+	TaxIncluded bool
+	UnitPrices  []int64
+	Items       []domain.OrderItem
 	// Caps limits how many online orders are placed per hour. The zero
 	// value places no limit.
 	Caps GuestOrderCaps
@@ -140,7 +146,7 @@ func (g GuestPickup) validate() error {
 		HasUnsafeText(g.Name) || HasUnsafeText(g.Phone) ||
 		err != nil || addr.Address != g.Email || len(g.Email) > 254 ||
 		strings.TrimSpace(g.Phone) == "" || len(g.Phone) > 40 ||
-		g.ExpectedCents < 0 || g.ExpectedCents > 999999999999 || g.ExpectedTax < 0 || g.ExpectedTax > g.ExpectedCents || len(g.UnitPrices) != len(g.Items) || len(g.Items) == 0 || len(g.Items) > 50 {
+		g.ExpectedCents < 0 || g.ExpectedCents > 999999999999 || g.ExpectedTax < 0 || g.ExpectedTax > g.ExpectedCents || len(g.UnitPrices) != len(g.Items) || (len(g.TaxCodes) > 0 && len(g.TaxCodes) != len(g.Items)) || len(g.Items) == 0 || len(g.Items) > 50 {
 		return ErrGuestPickup
 	}
 	seen := map[int]bool{}
@@ -152,7 +158,10 @@ func (g GuestPickup) validate() error {
 		seen[item.ProductID] = true
 		subtotal += g.UnitPrices[i] * int64(item.Quantity)
 	}
-	if subtotal != g.ExpectedCents-g.ExpectedTax {
+	if !g.TaxIncluded {
+		subtotal += g.ExpectedTax
+	}
+	if subtotal != g.ExpectedCents {
 		return ErrGuestPickup
 	}
 	return nil
@@ -278,6 +287,14 @@ func CreateGuestPickup(ctx context.Context, db interface {
 		return domain.Order{}, ErrQuoteChanged
 	}
 	for i, item := range o.Items {
+		// The same total can hide a change in how an item is taxed.
+		code := ""
+		if item.Sold.Category != "" {
+			code = item.Sold.Code()
+		}
+		if quoted := len(g.TaxCodes) > 0; quoted && g.TaxCodes[i] != code || !quoted && code != "" {
+			return domain.Order{}, ErrQuoteChanged
+		}
 		if item.ProductID != g.Items[i].ProductID || item.Quantity != g.Items[i].Quantity || domain.Cents(item.UnitPrice) != g.UnitPrices[i] {
 			return domain.Order{}, ErrQuoteChanged
 		}
@@ -295,6 +312,9 @@ func CreateGuestPickup(ctx context.Context, db interface {
 		if _, err := tx.Exec(ctx, `UPDATE orders SET notes = notes || $3 WHERE id = $1 AND workspace_id = $2`, o.ID, g.WorkspaceID, "\n"+line); err != nil {
 			return domain.Order{}, fmt.Errorf("note pickup time: %w", err)
 		}
+	}
+	if _, err := keepPickupRules(ctx, tx, g.WorkspaceID, o.ID); err != nil {
+		return domain.Order{}, err
 	}
 	details := store.PickupDetails()
 	o.PickupDetails = &details

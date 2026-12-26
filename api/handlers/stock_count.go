@@ -79,6 +79,13 @@ var countStatus = map[string]string{domain.CountDraft: "Draft", domain.CountPost
 
 func (h *StockCountHandler) render(w http.ResponseWriter, r *http.Request, status int, title string, v render.StockCountView) {
 	w.Header().Set("Cache-Control", "private, no-store")
+	v.Business = workspaceID(r)
+	// Without these the device only keeps its typed numbers longer.
+	closed, err := repository.ClosedCountTokens(r.Context(), h.DB, v.Business, 50)
+	if err != nil {
+		log.Println("❌ Stock count tokens:", err)
+	}
+	v.Closed = closed
 	h.Renderer.RenderStatus(w, status, "stock_count", &render.RenderData{
 		Account: accountFor(r), Title: title, Description: "Count your shelves and fix stock differences",
 		Page: "products", StockCount: v,
@@ -114,9 +121,15 @@ func (h *StockCountHandler) list(w http.ResponseWriter, r *http.Request, status 
 		v.Error = "Stock counts are unavailable right now. Please try again."
 		status = http.StatusInternalServerError
 	}
+	held, heldErr := repository.HeldForOpenOrders(r.Context(), h.DB, workspaceID(r))
+	if heldErr != nil {
+		log.Println("❌ Stock count list:", heldErr)
+		v.Error = "Stock counts are unavailable right now. Please try again."
+		status, products = http.StatusInternalServerError, nil
+	}
 	for _, p := range products {
 		v.Products = append(v.Products, render.CountProductRow{ID: p.ID, Name: p.Name, SKU: p.SKU, Unit: p.Unit, Stock: p.Stock,
-			Entered: entered[p.ID]})
+			Entered: entered[p.ID], Held: held[p.ID]})
 	}
 	h.render(w, r, status, "Count stock", v)
 }
@@ -189,10 +202,18 @@ func (h *StockCountHandler) review(w http.ResponseWriter, r *http.Request, id, s
 	if c.PostedAt != nil {
 		cv.PostedAt = c.PostedAt.In(loc).Format("Mon, Jan 2, 3:04 PM")
 	}
+	var held map[int]int
+	if cv.Draft {
+		if held, err = repository.HeldWhenCounted(r.Context(), h.DB, workspaceID(r), c.ID); err != nil {
+			log.Println("❌ Stock count review:", err)
+			http.Error(w, "This count is unavailable right now. Please try again.", http.StatusInternalServerError)
+			return
+		}
+	}
 	for _, l := range c.Lines {
 		row := render.CountLineRow{ProductID: l.ProductID, Name: l.Name, SKU: l.SKU, Unit: l.Unit, Expected: l.Expected,
 			Counted: l.Counted, Difference: signed(l.Variance()), Negative: l.Variance() < 0, Positive: l.Variance() > 0,
-			Current: l.Current, KeepResult: l.Current + l.Variance()}
+			Current: l.Current, KeepResult: l.Current + l.Variance(), Held: held[l.ProductID]}
 		if cv.Draft {
 			row.Stale = l.CountedSince
 			row.Changed = l.Changed() && !l.CountedSince

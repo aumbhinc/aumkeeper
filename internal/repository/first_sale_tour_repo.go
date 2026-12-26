@@ -15,17 +15,28 @@ type TourDB interface {
 }
 
 // FirstSaleTour is where one person stands in the first-sale tour (#1177).
-// Product and sale come from the business's own records: any product, and
-// only a completed (fulfilled) sale, since an open or cancelled order is not
-// a sale. ReportSeen and Skipped are the person's own choices.
+// Product and sale come from the business's own records: an active product
+// (a draft from the onboarding photo is not for sale yet, #1328), and only a
+// completed (fulfilled) sale, since an open or cancelled order is not a
+// sale. ReportSeen and Skipped are the person's own choices.
 type FirstSaleTour struct {
-	Started     bool // a row exists: the person has acted on the tour
-	Skipped     bool
-	HasProduct  bool
-	HasSale     bool
-	HasOrder    bool // any order that isn't cancelled: the business already rings up sales
-	ReportSeen  bool
-	NewBusiness bool // the business was set up in the last 30 days
+	Started    bool // a row exists: the person has acted on the tour
+	Skipped    bool
+	HasProduct bool
+	// StockProduct is an active product to stock first when none has any
+	// stock yet: the counter refuses an out-of-stock product, and the
+	// product from the onboarding photo starts with none (#1328). 0 when
+	// some product is in stock or there is none.
+	StockProduct int
+	// DraftProduct is the newest draft when no product is active: it is
+	// waiting on the Go online review (#1329). 0 otherwise. A draft with an
+	// age limit is left out: it is sold in the store only, so that review
+	// can never put it online.
+	DraftProduct int
+	HasSale      bool
+	HasOrder     bool // any order that isn't cancelled: the business already rings up sales
+	ReportSeen   bool
+	NewBusiness  bool // the business was set up in the last 30 days
 }
 
 // FirstSaleTourRepository keeps tour choices per workspace and user. Every
@@ -48,12 +59,22 @@ func (r *FirstSaleTourRepository) Get(ctx context.Context, workspaceID, userID i
 		SELECT
 			EXISTS (SELECT 1 FROM s),
 			COALESCE((SELECT skipped_at IS NOT NULL FROM s), false),
-			EXISTS (SELECT 1 FROM products p WHERE p.workspace_id = $1),
+			EXISTS (SELECT 1 FROM products p WHERE p.workspace_id = $1 AND p.status = 'active'),
+			COALESCE((SELECT p.id FROM products p
+			  WHERE p.workspace_id = $1 AND p.status = 'active' AND p.track_stock
+			    AND NOT EXISTS (SELECT 1 FROM products q
+			      WHERE q.workspace_id = $1 AND q.status = 'active' AND (q.stock_quantity > 0 OR NOT q.track_stock))
+			  ORDER BY p.id LIMIT 1), 0),
+			COALESCE((SELECT p.id FROM products p
+			  WHERE p.workspace_id = $1 AND p.status = 'draft' AND p.min_age IS NULL
+			    AND NOT EXISTS (SELECT 1 FROM products q
+			      WHERE q.workspace_id = $1 AND q.status = 'active')
+			  ORDER BY p.id DESC LIMIT 1), 0),
 			EXISTS (SELECT 1 FROM orders o WHERE o.workspace_id = $1 AND o.status = 'fulfilled'),
 			EXISTS (SELECT 1 FROM orders o WHERE o.workspace_id = $1 AND o.status <> 'cancelled'),
 			COALESCE((SELECT report_seen_at IS NOT NULL FROM s), false),
 			COALESCE((SELECT created_at > NOW() - interval '30 days' FROM workspaces WHERE id = $1), false)
-	`, workspaceID, userID).Scan(&t.Started, &t.Skipped, &t.HasProduct, &t.HasSale, &t.HasOrder, &t.ReportSeen, &t.NewBusiness)
+	`, workspaceID, userID).Scan(&t.Started, &t.Skipped, &t.HasProduct, &t.StockProduct, &t.DraftProduct, &t.HasSale, &t.HasOrder, &t.ReportSeen, &t.NewBusiness)
 	if err != nil {
 		return FirstSaleTour{}, fmt.Errorf("first sale tour: %w", err)
 	}

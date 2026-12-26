@@ -7,6 +7,8 @@ import (
 	"time"
 	"unicode/utf8"
 
+	"aumkeeper/internal/config"
+	"aumkeeper/internal/currency"
 	"aumkeeper/internal/domain"
 	"aumkeeper/internal/repository"
 )
@@ -66,8 +68,8 @@ func CustomerName(c domain.Customer) string {
 }
 
 // normalizeCustomer trims and tidies c in place: single spaces in names,
-// a lower-case email, a phone number as 555-123-4567.
-func normalizeCustomer(c *domain.Customer) {
+// a lower-case email, a phone number in its country's one format.
+func normalizeCustomer(c *domain.Customer, local currency.Local) {
 	for _, f := range []*string{&c.FirstName, &c.LastName, &c.Company, &c.Street, &c.City} {
 		*f = strings.Join(strings.Fields(*f), " ")
 	}
@@ -76,7 +78,7 @@ func normalizeCustomer(c *domain.Customer) {
 	}
 	c.Notes = strings.TrimSpace(c.Notes)
 	c.Email = strings.ToLower(c.Email)
-	if p, ok := normalizePhone(c.PhoneNumber); ok {
+	if p, ok := local.Phone(c.PhoneNumber); ok {
 		c.PhoneNumber = p
 	}
 	if c.Status == "" {
@@ -87,8 +89,14 @@ func normalizeCustomer(c *domain.Customer) {
 	}
 }
 
+// NormalizedCustomer returns c tidied the way saving it would.
+func NormalizedCustomer(ctx context.Context, c domain.Customer) domain.Customer {
+	normalizeCustomer(&c, currency.LocalFor(config.BusinessCountry(ctx)))
+	return c
+}
+
 // validateCustomer checks every field of a normalized customer.
-func validateCustomer(c domain.Customer) CustomerErrors {
+func validateCustomer(c domain.Customer, local currency.Local) CustomerErrors {
 	errs := CustomerErrors{}
 	set := func(field string) bool { _, ok := errs[field]; return ok }
 	maxLen := func(field, v string, n int) {
@@ -120,15 +128,15 @@ func validateCustomer(c domain.Customer) CustomerErrors {
 		errs["email"] = "Enter an email address such as name@example.com."
 	}
 	if c.PhoneNumber != "" {
-		if _, ok := normalizePhone(c.PhoneNumber); !ok {
-			errs["phoneNumber"] = "Enter a 10-digit US phone number, such as 555-123-4567."
+		if _, ok := local.Phone(c.PhoneNumber); !ok {
+			errs["phoneNumber"] = local.PhoneError
 		}
 	}
-	if c.State != "" && !contains(USStates, c.State) {
-		errs["state"] = "Choose a state from the list."
+	if c.State != "" && !local.HasRegion(c.State) {
+		errs["state"] = "Choose a " + strings.ToLower(local.RegionName) + " from the list."
 	}
-	if c.ZipCode != "" && !zipRe.MatchString(c.ZipCode) {
-		errs["zipCode"] = "Enter a ZIP code such as 78701 or 78701-1234."
+	if c.ZipCode != "" && !local.ValidPostal(c.ZipCode) {
+		errs["zipCode"] = local.PostalError
 	}
 	if c.Status != domain.CustomerActive && c.Status != domain.CustomerInactive {
 		errs["status"] = "Choose Active or Inactive."
@@ -146,8 +154,9 @@ func (s *CustomerService) CreateCustomer(ctx context.Context, c domain.Customer)
 	if c.WorkspaceID <= 0 {
 		return domain.Customer{}, ErrNoWorkspace
 	}
-	normalizeCustomer(&c)
-	if errs := validateCustomer(c); errs != nil {
+	local := currency.LocalFor(config.BusinessCountry(ctx))
+	normalizeCustomer(&c, local)
+	if errs := validateCustomer(c, local); errs != nil {
 		return domain.Customer{}, errs
 	}
 	created, err := s.repo.Create(ctx, c)
@@ -178,8 +187,9 @@ func (s *CustomerService) UpdateCustomer(ctx context.Context, c domain.Customer)
 	if c.ID <= 0 {
 		return domain.Customer{}, ErrCustomerNotFound
 	}
-	normalizeCustomer(&c)
-	if errs := validateCustomer(c); errs != nil {
+	local := currency.LocalFor(config.BusinessCountry(ctx))
+	normalizeCustomer(&c, local)
+	if errs := validateCustomer(c, local); errs != nil {
 		return domain.Customer{}, errs
 	}
 	out, err := s.repo.Update(ctx, c)
@@ -188,6 +198,8 @@ func (s *CustomerService) UpdateCustomer(ctx context.Context, c domain.Customer)
 		return domain.Customer{}, CustomerErrors{"email": "Another customer already has this email."}
 	case errors.Is(err, repository.ErrNotFound):
 		return domain.Customer{}, ErrCustomerNotFound
+	case errors.Is(err, repository.ErrEditConflict):
+		return domain.Customer{}, ErrEditConflict
 	}
 	return out, err
 }

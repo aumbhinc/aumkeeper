@@ -339,8 +339,13 @@ func invoiceRow(inv domain.Invoice, today time.Time) render.InvoiceRow {
 		})
 	}
 	o := inv.Order
-	row.Subtotal, row.ItemDiscounts, row.Discount, row.TaxRate, row.Tax = o.Subtotal, o.ItemDiscounts(), o.Discount, o.TaxRate, o.Tax
-	row.Breakdown = row.ItemDiscounts > 0 || row.Discount > 0 || row.Tax > 0
+	row.Subtotal, row.ItemDiscounts, row.Discount, row.TaxRate, row.Tax, row.TaxName, row.TaxInclusive = o.Subtotal, o.ItemDiscounts(), o.GivenDiscount(), o.TaxRate, o.Tax, o.TaxName, o.TaxInclusive
+	row.TaxRemoved = o.TaxRemoved
+	if inv.Tax.Number != "" {
+		row.SellerNumber, row.SellerNumberLabel = inv.Tax.Number, inv.Tax.NumberLabel
+	}
+	row.Breakdown = row.ItemDiscounts > 0 || row.Discount > 0 || row.TaxRemoved > 0 || (row.Tax > 0 && !row.TaxInclusive) || o.HasTaxCategories()
+	row.TaxAdded, row.TaxNotes = o.TaxLines()
 	return row
 }
 
@@ -373,6 +378,7 @@ var invoiceErrors = map[string]string{
 	"not_open":         "Only unpaid invoices can get a payment reminder.",
 	"void_email":       "Void invoices can't be emailed.",
 	"mail_off":         "Email isn't set up on this server yet, so invoices can't be emailed. Download the PDF instead.",
+	"mail_repeat":      "That email was just sent, or is being sent now, so it wasn't sent twice. To send it again, wait a minute.",
 	"mail_limit":       "Too many invoice emails in the last hour. Please try again later.",
 	"mail_note":        "Keep the note under 1,000 characters.",
 	"mail_failed":      "The email could not be sent. Please try again in a moment.",
@@ -524,6 +530,8 @@ func (h *InvoicesHandler) email(w http.ResponseWriter, r *http.Request) {
 		back("error=void_email")
 	case errors.Is(err, invoicemail.ErrMailOff):
 		back("error=mail_off")
+	case errors.Is(err, invoicemail.ErrJustSent):
+		back("error=mail_repeat")
 	case errors.Is(err, invoicemail.ErrRateLimit):
 		back("error=mail_limit")
 	case errors.Is(err, invoicemail.ErrMessageTooLong):

@@ -27,23 +27,23 @@
                 <div>
                     <h2>{{ .Name }}</h2>
                     {{ with .Variant }}<p class="commerce-muted commerce-small">{{ . }}</p>{{ end }}
-                    <p class="commerce-muted commerce-small">{{ money .Price }} each</p>
+                    <p class="commerce-muted commerce-small">{{ money $.Currency .Price }} each</p>
                 </div>
                 <div class="commerce-quantity">
                     <input type="number" inputmode="numeric" name="qty_{{ .ID }}" min="0" max="100" required value="{{ .Quantity }}"
                         aria-label="Quantity of {{ .Name }}{{ with .Variant }}, {{ . }}{{ end }}" data-stepper="{{ .Name }}">
                 </div>
-                <strong class="commerce-price">{{ money .Total }}</strong>
+                <strong class="commerce-price">{{ money $.Currency .Total }}</strong>
                 <button class="commerce-button commerce-secondary" type="submit" formaction="/shop/{{ $.Slug }}/cart?replace=1&amp;remove={{ .ID }}" aria-label="Remove {{ .Name }}{{ with .Variant }}, {{ . }}{{ end }} from your cart">Remove</button>
             </li>
             {{ end }}
         </ul>
-        <dl class="commerce-totals"><div class="commerce-total"><dt>Subtotal</dt><dd>{{ money .Subtotal }}</dd></div></dl>
+        <dl class="commerce-totals"><div class="commerce-total"><dt>Subtotal</dt><dd>{{ money .Currency .Subtotal }}</dd></div></dl>
         <noscript><button class="commerce-button commerce-secondary">Update cart</button></noscript>
     </form>
     {{ if .Ordering }}{{ template "pickup_hours" .Pickup }}{{ end }}
     <a class="commerce-button commerce-wide" href="/shop/{{ .Slug }}/cart/checkout">{{ if .Ordering }}Checkout{{ else }}Preview checkout{{ end }}</a>
-    <p class="commerce-muted commerce-small commerce-center">Your cart stays on this device for 24 hours after your last change. Sales tax is added at checkout. Pay at the store when you pick up.</p>
+    <p class="commerce-muted commerce-small commerce-center">Your cart stays on this device for 24 hours after your last change. {{ with .TaxNote }}{{ . }} {{ end }}Pay at the store when you pick up.</p>
     {{ else }}
     <p class="commerce-card">Your cart is empty.</p>
     <a class="commerce-button commerce-wide" href="/shop/{{ .Slug }}">Start shopping</a>
@@ -61,5 +61,5 @@ if (cart) cart.addEventListener("change", function () {
     else cart.querySelector("button[type=submit]").click();
 });
 </script>
-<script defer src="/static/js/ask-aum.js?v=020bd6fc" data-mode="shop"></script></body>
+<script defer src="/static/js/ask-aum.js?v=9c0e4039" data-mode="shop"></script></body>
 </html>

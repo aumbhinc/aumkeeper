@@ -119,7 +119,7 @@ func TestFinancialReconciliationDiscountTaxSplitTenderAndReturn(t *testing.T) {
 	a, b := product("ITEM-A", 10, 6), product("ITEM-B", 5, 2)
 	sold := time.Date(2026, 12, 7, 0, 0, 0, 0, time.UTC)
 	returned := sold.AddDate(0, 0, 1)
-	if err := orders.SetTaxRate(ctx, ws.ID, 7); err != nil {
+	if err := setTestRate(ctx, orders, ws.ID, 7); err != nil {
 		t.Fatal(err)
 	}
 	o, err := orders.CreateSale(ctx, domain.Order{

@@ -38,14 +38,14 @@
 
     <section class="commerce-card commerce-stack" aria-labelledby="starting-look">
         <h2 id="starting-look">Start from a look</h2>
-        <p class="commerce-muted">Sets the color, text size and page order in your draft. Your own words, menu, categories and pictures stay as they are.</p>
+        <p class="commerce-muted">Sets the color, text size and page order in your draft, and shows every section. Your own words, menu, category order and pictures stay as they are.</p>
         {{ range .Templates }}
         <form method="post" action="/online-store/design" class="commerce-stack">
             <input type="hidden" name="action" value="template">
             <input type="hidden" name="template" value="{{ .Name }}">
             <input type="hidden" name="revision" value="{{ $.Draft.Revision }}">
             <p id="look-{{ .Name }}"><strong>{{ .Label }}</strong><br><span class="commerce-muted">{{ .About }}</span></p>
-            <div class="commerce-actions"><button class="commerce-button commerce-secondary" aria-describedby="look-{{ .Name }}" data-confirm="Use the look for {{ .Label }}? It replaces the color, text size and page order in your draft. Anything you typed on this page and haven't saved is lost. Customers see no change until you publish.">Use this look</button></div>
+            <div class="commerce-actions"><button class="commerce-button commerce-secondary" aria-describedby="look-{{ .Name }}" data-confirm="Use the look for {{ .Label }}? It replaces the color, text size and page order in your draft, and shows any section you had hidden. Anything you typed on this page and haven't saved is lost. Customers see no change until you publish.">Use this look</button></div>
         </form>
         {{ end }}
     </section>

@@ -32,10 +32,10 @@ details.days .num{text-align:right}
 </head>
 <body>
 {{ template "app_nav" (dict "Active" "reports" "Account" $.Account) }}
-{{ $v := .Executive }}
+{{ $v := .Executive }}{{ $reader := .Account.Accountant }}
 
 <header class="nav" id="nav">
-  <a class="nav-back" href="/dashboard">{{ icon "back" }}Dashboard</a>
+  {{ if .Account.Accountant }}<span></span>{{ else }}<a class="nav-back" href="/dashboard">{{ icon "back" }}Dashboard</a>{{ end }}
   <div class="nav-title" aria-hidden="true">Reports</div>
   <span></span>
 </header>
@@ -52,6 +52,8 @@ details.days .num{text-align:right}
     </div>
   </div>
 
+{{ if $reader }}{{ template "accountant_links" $ }}{{ end }}
+
 {{ if $v.Unavailable }}
   <div class="card"><div class="empty">The executive report is unavailable right now.</div></div>
 {{ else }}
@@ -63,12 +65,31 @@ details.days .num{text-align:right}
   <div class="kpis">
     <div class="kpi wide"><div class="label">Net sales</div><div class="value">{{ currency $v.Sales }}</div><div class="sub">{{ $v.Orders }} fulfilled order{{ if ne $v.Orders 1 }}s{{ end }} · excluding tax</div></div>
     <div class="kpi"><div class="label">Net collections</div><div class="value">{{ currency $v.Collected }}</div><div class="sub">Payments less refunds</div></div>
-    <div class="kpi" id="gross-profit"><div class="label">Gross profit</div><div class="value">{{ if $v.GrossProfitKnown }}{{ currency $v.GrossProfit }}{{ else }}Unavailable{{ end }}</div><div class="sub">{{ if $v.GrossProfitKnown }}Using captured product costs{{ if $v.EstimatedFoodCost }}. An estimate: it includes {{ currency $v.EstimatedFoodCost }} of <a href="#food">food cost you estimated</a>, not what you paid{{ end }}{{ else }}Missing historical costs for {{ $v.MissingSalesCosts }} sales and {{ $v.MissingReturnCosts }} reversals{{ end }}</div></div>
-    <div class="kpi"><div class="label">Net sales tax recorded</div><div class="value">{{ currency $v.SalesTax }}</div><div class="sub">Sales tax less tax refunded</div></div>
+    <div class="kpi" id="gross-profit"><div class="label">Gross profit</div><div class="value">{{ if $v.GrossProfitKnown }}{{ currency $v.GrossProfit }}{{ else }}Unavailable{{ end }}</div><div class="sub">{{ if $v.GrossProfitKnown }}Using captured product costs{{ if $v.EstimatedFoodCost }}. Incomplete for dishes: {{ currency $v.EstimatedFoodCost }} of the cost is <a href="#food">your own estimate</a>, not what they cost to make{{ end }}{{ else }}Missing historical costs for {{ $v.MissingSalesCosts }} sales and {{ $v.MissingReturnCosts }} reversals{{ end }}</div></div>
+    <div class="kpi"><div class="label">Net {{ $.Account.Tax.Inline }} recorded</div><div class="value">{{ currency $v.SalesTax }}</div><div class="sub">{{ $.Account.Tax.Label }} less tax refunded</div></div>
     <div class="kpi"><div class="label">Invoices issued</div><div class="value">{{ currency $v.Invoiced }}</div><div class="sub">Original invoice amounts</div></div>
     <div class="kpi"><div class="label">Outstanding today</div><div class="value">{{ currency $v.Outstanding }}</div><div class="sub"><a href="/invoices">View invoices</a></div></div>
     <div class="kpi"><div class="label">Overdue today</div><div class="value{{ if $v.OverdueCount }} red{{ end }}">{{ currency $v.Overdue }}</div><div class="sub">{{ $v.OverdueCount }} invoice{{ if ne $v.OverdueCount 1 }}s{{ end }}</div></div>
   </div>
+
+  {{ if not $reader }}<section id="register-report">
+    <div class="card"><ul class="list plain"><li class="row-i"><span class="body"><span class="name"><a href="/register-report" style="color:var(--action);display:inline-flex;align-items:center;min-height:44px">Read another register's report</a></span><span class="sub">Do you sell on another company's register? See what its sales report means. Nothing is saved.</span></span></li></ul></div>
+  </section>{{ end }}
+
+    {{ with $v.TaxOnBooks }}
+  <section id="tax-on-books">
+    <div class="sec"><div><h2>{{ $.Account.Tax.Label }} on sales and purchases</h2><p>From your records. Not a tax return.</p></div></div>
+    <div class="card">
+      <ul class="list plain facts">
+        <li class="row-i"><span class="body">Collected on sales</span><strong class="num">{{ .Collected }}</strong></li>
+        <li class="row-i"><span class="body">Can be claimed back on purchases</span><strong class="num">{{ .Recoverable }}</strong></li>
+        <li class="row-i"><span class="body">{{ if .Claimable }}More to claim back than collected{{ else }}Difference{{ end }}</span><strong class="num">{{ .Net }}</strong></li>
+        {{ with .Other }}<li class="row-i"><span class="body">Other entries on these accounts, such as opening balances</span><strong class="num">{{ . }}</strong></li>{{ end }}
+      </ul>
+      <p class="hint" style="padding:6px 14px 12px">Counted on the day each sale, refund and supplier bill went into your books, so it can differ from Net {{ $.Account.Tax.Inline }} recorded above, which counts fulfilled sales. Ask your accountant what you can claim.</p>
+    </div>
+  </section>
+  {{ end }}
 
   {{ if $v.Food }}
   <section id="food">
@@ -79,7 +100,7 @@ details.days .num{text-align:right}
         <tr><th scope="row" style="text-align:left;padding:9px 14px;font-weight:400;border-top:.5px solid var(--line)">Food you recorded buying<div class="sub">From your Ledger. Never part of gross profit</div></th><td style="padding:9px 14px;border-top:.5px solid var(--line);text-align:right">{{ currency $v.FoodBought }}</td></tr>
       </tbody></table>
       <p class="hint" style="padding:6px 14px 12px">{{ if not $v.FoodBought }}No food purchases are recorded for these dates, so there is nothing to compare your estimates with. {{ else if not $v.EstimatedFoodCost }}No dish with an estimated cost was sold in these dates, so there is nothing to compare this with. {{ else if and $v.GrossProfitKnown (gt $v.FoodBought $v.EstimatedFoodCost) }}You bought more food than your estimates say you used. That can be food still in the kitchen, waste, or estimates that are too low. {{ end }}These are management figures, not accounting results.</p>
-      <p style="padding:0 14px 14px"><a class="btn" href="/ledger?add=food">Add food you bought</a></p>
+      {{ if not $reader }}<p style="padding:0 14px 14px"><a class="btn" href="/ledger?add=food">Add food you bought</a></p>{{ end }}
     </div>
   </section>
   {{ end }}
@@ -90,9 +111,9 @@ details.days .num{text-align:right}
     <div class="card">
       <table style="width:100%;border-collapse:collapse;font-size:15px"><thead><tr><th scope="col" style="text-align:left;padding:6px 14px">Product</th><th scope="col" style="text-align:right;padding:6px 14px">Sale lines without a cost</th><th scope="col" style="text-align:right;padding:6px 14px">Cost today</th></tr></thead>
       <tbody>{{ range $v.MissingCost }}<tr>
-        <td style="padding:9px 14px;border-top:.5px solid var(--line)">{{ if .URL }}<a href="{{ .URL }}">{{ .Name }}</a>{{ else }}Items not in your product list{{ end }}</td>
+        <td style="padding:9px 14px;border-top:.5px solid var(--line)">{{ if and .URL (not $reader) }}<a href="{{ .URL }}">{{ .Name }}</a>{{ else if .URL }}{{ .Name }}{{ else }}Items not in your product list{{ end }}</td>
         <td style="padding:9px 14px;border-top:.5px solid var(--line);text-align:right">{{ .Lines }}</td>
-        <td style="padding:9px 14px;border-top:.5px solid var(--line);text-align:right">{{ if not .URL }}{{ else if .CostNow }}On file{{ else }}<a href="{{ .URL }}">Add a cost</a>{{ end }}</td>
+        <td style="padding:9px 14px;border-top:.5px solid var(--line);text-align:right">{{ if not .URL }}{{ else if .CostNow }}On file{{ else if $reader }}None{{ else }}<a href="{{ .URL }}">Add a cost</a>{{ end }}</td>
       </tr>{{ end }}</tbody></table>
       <p class="hint" style="padding:6px 14px 12px">{{ if $v.MissingCostMore }}Showing the {{ len $v.MissingCost }} products with the most sales. {{ end }}A cost you add now counts toward new sales. Sales already made keep the cost they had when they were rung up, except made-to-order dishes: their cost is your estimate, so it counts for sales already made too.</p>
     </div>
@@ -122,14 +143,16 @@ details.days .num{text-align:right}
   <div class="banner warn">Review the original sales and returns for this date range. Set missing product costs before the next sale. A catalog cost change applies to future sales and leaves historical costs unchanged.</div>
   {{ end }}
 
+  {{ if $v.TaxByRate }}<p><a href="/executive/tax?from={{ $v.From }}&amp;to={{ $v.To }}">{{ $.Account.Tax.Label }} collected at each rate</a></p>{{ end }}
+
   {{ if $v.AccountantExport }}
   <section id="accountant">
-    <div class="sec"><div><h2>For your accountant</h2><p>Spreadsheet files for {{ $v.From }} to {{ $v.To }}. Totals match this page.</p></div></div>
-    <form class="card" method="GET" action="/executive/export.csv">
+    <div class="sec"><div><h2>{{ if $reader }}Downloads{{ else }}For your accountant{{ end }}</h2><p>Spreadsheet files for {{ $v.From }} to {{ $v.To }}. Totals match this page.</p></div></div>
+    <form class="card" method="GET" action="/executive/export.csv" style="padding:0 14px">
       <input type="hidden" name="from" value="{{ $v.From }}">
       <input type="hidden" name="to" value="{{ $v.To }}">
       <label style="display:flex;gap:10px;align-items:center;min-height:44px"><input type="checkbox" name="names" value="1" style="width:20px;height:20px"> Include customer names</label>
-      <div class="head-actions">
+      <div style="display:flex;flex-wrap:wrap;gap:8px;padding:0 0 12px">
         <button class="btn" type="submit" name="kind" value="sales">Download sales and tax</button>
         <button class="btn" type="submit" name="kind" value="payments">Download payments received</button>
       </div>
@@ -156,12 +179,12 @@ details.days .num{text-align:right}
 
   <div class="cards">
     <section>
-      <div class="sec"><h2>Top products</h2><span class="muted">by net sales</span></div>
+      <div class="sec"><div><h2>Top products</h2><p>By net sales</p></div>{{ if not $reader }}<a href="/executive/products?from={{ $v.From }}&amp;to={{ $v.To }}">See all products</a>{{ end }}</div>
       <div class="card rank">
         {{ range $v.TopProducts }}
-        <div class="row"><span>{{ .Name }} <span class="muted">× {{ .Quantity }}</span></span><span class="num">{{ currency .Amount }}</span></div>
+        <div class="row"><span>{{ .Name }} <span class="muted">{{ .Quantity }} unit{{ if ne .Quantity 1 }}s{{ end }}</span></span><span class="num">{{ currency .Amount }}</span></div>
         <div class="track"><div class="fill" style="width:{{ .Pct }}%"></div></div>
-        {{ else }}<div class="muted">No sales in this period. Sales from <a href="/addorder">orders</a> appear here.</div>{{ end }}
+        {{ else }}<div class="muted">No sales in this period.{{ if not $reader }} Sales from <a href="/addorder">orders</a> appear here.{{ end }}</div>{{ end }}
       </div>
     </section>
     <section>
@@ -170,11 +193,11 @@ details.days .num{text-align:right}
         {{ range $v.TopCustomers }}
         <div class="row"><span>{{ .Name }} <span class="muted">{{ .Quantity }} order{{ if ne .Quantity 1 }}s{{ end }}</span></span><span class="num">{{ currency .Amount }}</span></div>
         <div class="track"><div class="fill" style="width:{{ .Pct }}%"></div></div>
-        {{ else }}<div class="muted">No sales in this period. Sales from <a href="/addorder">orders</a> appear here.</div>{{ end }}
+        {{ else }}<div class="muted">No sales in this period.{{ if not $reader }} Sales from <a href="/addorder">orders</a> appear here.{{ end }}</div>{{ end }}
       </div>
     </section>
     <section>
-      <div class="sec"><div><h2>Low stock</h2><p>At or below reorder level, today</p></div><a href="/products">Products</a></div>
+      <div class="sec"><div><h2>Low stock</h2><p>At or below reorder level, today</p></div>{{ if not $reader }}<a href="/products">Products</a>{{ end }}</div>
       <div class="card">
         {{ if $v.LowStock }}
         <ul class="list plain low">
@@ -186,11 +209,12 @@ details.days .num{text-align:right}
           {{ end }}
         </ul>
         {{ else }}<div class="empty">Nothing is running low.</div>{{ end }}
+        {{ if $v.NotCounted }}<p class="muted">{{ $v.NotCounted }} not counted yet, so not judged here. <a href="/products?show=uncounted">See products to count</a></p>{{ end }}
       </div>
     </section>
     {{ if $v.WasteShown }}
     <section class="waste" aria-labelledby="waste-title">
-      <div class="sec"><div><h2 id="waste-title">Damaged, expired or lost</h2><p>Stock taken out in this period, at its cost when it was taken out</p></div><a href="/products">Products</a></div>
+      <div class="sec"><div><h2 id="waste-title">Damaged, expired or lost</h2><p>Stock taken out in this period, at its cost when it was taken out</p></div>{{ if not $reader }}<a href="/products">Products</a>{{ end }}</div>
       <div class="card">
         {{ if $v.Waste }}
         <ul class="list plain facts">
@@ -216,6 +240,7 @@ details.days .num{text-align:right}
       </div>
     </section>
     {{ end }}
+    {{ if not $reader }}{{/* hours beside a pay run total would show what people earn */}}
     <section>
       <div class="sec"><h2>Team</h2><a href="/timesheet">Timesheet</a></div>
       <div class="card">
@@ -225,6 +250,7 @@ details.days .num{text-align:right}
         </ul>
       </div>
     </section>
+    {{ end }}
   </div>
 
   {{ end }}

@@ -371,6 +371,10 @@ type Engine struct {
 	// an engine wired without it runs nothing (fail closed).
 	Plans PlanCheck
 
+	// Claims lets only one request at a time plan a given session form
+	// (#1577). Nil leaves two that arrive together to both ask the model.
+	Claims *Executor
+
 	// Workers bounds the tasks running at once in this process, across all
 	// objectives. Zero means 8.
 	Workers int
