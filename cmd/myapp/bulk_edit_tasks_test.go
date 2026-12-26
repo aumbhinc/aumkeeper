@@ -130,6 +130,34 @@ func TestBulkEditTasks(t *testing.T) {
 		t.Errorf("still assigned to %q", a)
 	}
 
+	// Cal is set inactive between the check and the change: no task goes to
+	// him. Set inactive after the change, he gets none back from an undo.
+	status := func(id int64, to string) {
+		t.Helper()
+		if _, err := pool.Exec(ctx, "UPDATE staff SET status = $2 WHERE id = $1", id, to); err != nil {
+			t.Fatal(err)
+		}
+	}
+	cal := person(ws, "Cal", "active")
+	at = check(url.Values{"field": {"person"}, "value": {fmt.Sprint(cal)}, "scope": {"all"}})
+	status(cal, "inactive")
+	do(at, "apply")
+	has(at, "2 tasks left alone", "isn't active staff any more")
+	if a, b := value("staff_id", mop), value("staff_id", sweep); a != "" || b != "" {
+		t.Errorf("assigned to someone inactive: %q, %q", a, b)
+	}
+	status(cal, "active")
+	do(check(url.Values{"field": {"person"}, "value": {fmt.Sprint(cal)}, "scope": {"all"}}), "apply")
+	at = check(url.Values{"field": {"person"}, "value": {fmt.Sprint(ben)}, "scope": {"all"}})
+	do(at, "apply")
+	status(cal, "inactive")
+	do(at, "undo")
+	has(at, "2 tasks left alone", "isn't active staff any more")
+	if a, b := value("staff_id", mop), value("staff_id", sweep); a != fmt.Sprint(ben) || b != a {
+		t.Errorf("undo gave tasks to someone inactive: %q, %q", a, b)
+	}
+	do(check(url.Values{"field": {"person"}, "value": {"nobody"}, "scope": {"all"}}), "apply")
+
 	// Due date: moved by days, over the new year, where there is one.
 	at = check(url.Values{"field": {"due"}, "action": {"move"}, "days": {"7"}, "way": {"later"}, "scope": {"all"}})
 	has(at, "Due date moved 7 days later", "1 task will change", "1 task with no due date, not changed", "Thu, Dec 31, 2026 → Thu, Jan 7, 2027")

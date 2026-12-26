@@ -90,7 +90,7 @@ var BulkKinds = []BulkKind{
 		Fields: []BulkField{
 			{BulkField: domain.BulkField{Key: "person", Label: "Assigned to", People: true, Optional: true}, column: "staff_id", cast: "::bigint", null: true,
 				shown: "COALESCE((SELECT concat_ws(' ', NULLIF(p.first_name, ''), NULLIF(p.last_name, '')) FROM staff p WHERE p.id = t.staff_id AND p.workspace_id = t.workspace_id), '')",
-				guard: "(%[1]s = '' OR EXISTS (SELECT 1 FROM staff p WHERE p.workspace_id = t.workspace_id AND p.id::text = %[1]s))"},
+				guard: "(%[1]s = '' OR EXISTS (SELECT 1 FROM staff p WHERE p.workspace_id = t.workspace_id AND p.id::text = %[1]s AND COALESCE(NULLIF(p.status, ''), 'active') = 'active'))"},
 			{BulkField: domain.BulkField{Key: "priority", Label: "Priority", Options: []domain.BulkOption{
 				{Value: "low", Label: "Low"}, {Value: "medium", Label: "Medium"}, {Value: "high", Label: "High"}, {Value: "critical", Label: "Critical"}}}, column: "priority"},
 			{BulkField: domain.BulkField{Key: "due", Label: "Due date", Date: true, Optional: true}, column: "due_date", cast: "::date", null: true},
@@ -441,7 +441,8 @@ func (r *BulkEditRepository) write(ctx context.Context, ws int, k BulkKind, id i
 	}
 	guard := ""
 	if f.guard != "" {
-		// Someone taken off the staff list since: the record is left alone.
+		// Someone set inactive or taken off the staff list since: the
+		// record is left alone, when applying and when undoing.
 		guard = " AND " + fmt.Sprintf(f.guard, "c."+to)
 	}
 	rows, err := tx.Query(ctx, `

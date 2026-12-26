@@ -340,12 +340,12 @@ func (h *BulkEditHandler) show(w http.ResponseWriter, r *http.Request, k reposit
 	case domain.BulkApplied:
 		v.Heading = "Done"
 		fact(e.Applied, "changed")
-		fact(e.Left, "left alone, because the record had changed or was gone")
+		fact(e.Left, "left alone, because the record had changed or was gone"+orInactive(f))
 		v.CanUndo = e.Applied > 0
 	case domain.BulkUndone:
 		v.Heading = "Undone"
 		fact(e.Undone, "back to the old value")
-		fact(e.UndoLeft, "left alone, because the record had changed since or was gone")
+		fact(e.UndoLeft, "left alone, because the record had changed since or was gone"+orInactive(f))
 	}
 	word := map[string]string{
 		domain.BulkChangeApplied: "Changed", domain.BulkChangeLeft: "Left alone",
@@ -355,4 +355,13 @@ func (h *BulkEditHandler) show(w http.ResponseWriter, r *http.Request, k reposit
 		v.Lines = append(v.Lines, render.BulkEditLine{Name: l.Name, Before: f.Shown(l.Before), After: f.Shown(l.After), State: word[l.State]})
 	}
 	h.render(w, r, status, k, v)
+}
+
+// orInactive is the other reason a record is left alone when the change is
+// about a person: work is given only to active staff.
+func orInactive(f repository.BulkField) string {
+	if f.People {
+		return ", or the person isn't active staff any more"
+	}
+	return ""
 }
