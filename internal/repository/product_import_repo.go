@@ -323,6 +323,7 @@ func (r *ProductImportRepository) Release(ctx context.Context, i domain.ProductI
 const untouched = `(p.updated_at = p.created_at AND NOT p.online_published
 	AND NOT EXISTS (SELECT 1 FROM order_items o WHERE o.product_id = p.id)
 	AND NOT EXISTS (SELECT 1 FROM purchase_order_lines l WHERE l.workspace_id = p.workspace_id AND l.product_id = p.id)
+	AND NOT EXISTS (SELECT 1 FROM imported_order_lines d WHERE d.workspace_id = p.workspace_id AND d.product_id = p.id)
 	AND NOT EXISTS (SELECT 1 FROM stock_receipts s WHERE s.workspace_id = p.workspace_id AND s.product_id = p.id)
 	AND NOT EXISTS (SELECT 1 FROM stock_count_lines c WHERE c.product_id = p.id)
 	AND NOT EXISTS (SELECT 1 FROM location_stock b WHERE b.workspace_id = p.workspace_id AND b.product_id = p.id)
