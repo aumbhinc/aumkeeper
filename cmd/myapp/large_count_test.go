@@ -198,8 +198,10 @@ func TestLargeCatalogPurchasing(t *testing.T) {
 
 // Numbers typed on this device for more products than one request for rows
 // may name all come back after a reload, and a count sent before they are
-// back only counts, and only clears, the numbers that were on the form
-// (#1395 review of #1775).
+// back only counts, and only clears, the numbers that were on the form. A
+// kept number for a product on the page is filled in even when the others
+// can't be loaded, and is never cleared as sent while its box is blank
+// (#1395 reviews of #1775).
 func TestLargeCatalogCountKeepsEveryTypedNumber(t *testing.T) {
 	s := newLargeCatalogTill(t, "e2e_large_count_kept", 800, chromedp.EmulateViewport(390, 844, chromedp.EmulateMobile))
 	run := func(what string, actions ...chromedp.Action) { t.Helper(); s.run(t, what, actions...) }
@@ -212,8 +214,8 @@ func TestLargeCatalogCountKeepsEveryTypedNumber(t *testing.T) {
 	if len(onPage) != services.ProductPage {
 		t.Fatalf("the first page has %d products", len(onPage))
 	}
-	// 600 active products not on the page, more than maxCountIDs, and one
-	// that is no longer active.
+	// 600 active products not on the page, more than maxCountIDs, one that
+	// is no longer active, and one on the page.
 	var kept []int
 	var inactive int
 	if err := s.pool.QueryRow(ctx, `SELECT array_agg(id ORDER BY id) FROM (SELECT id FROM products
@@ -230,35 +232,43 @@ func TestLargeCatalogCountKeepsEveryTypedNumber(t *testing.T) {
 	for i, id := range append(kept, inactive) {
 		draft[strconv.Itoa(id)] = map[string]string{"v": strconv.Itoa(i%9 + 1)}
 	}
+	second := fmt.Sprintf("count-%d", onPage[1])
+	draft[strconv.Itoa(onPage[1])] = map[string]string{"v": "8"}
 	set, err := json.Marshal(map[string]any{"n": draft, "sent": map[string]any{}})
 	if err != nil {
 		t.Fatal(err)
 	}
 	const key = `"aumkeeper.count." + document.getElementById("stock-count").dataset.business`
-	run("keep 601 typed numbers on this device", chromedp.Evaluate(`localStorage.setItem(`+key+`, `+strconv.Quote(string(set))+`)`, nil))
+	run("keep 602 typed numbers on this device", chromedp.Evaluate(`localStorage.setItem(`+key+`, `+strconv.Quote(string(set))+`)`, nil))
 
 	stored := `Object.keys(JSON.parse(localStorage.getItem(` + key + `)).n)`
 	allBack := fmt.Sprintf(`[%s].every((id, i) => document.getElementById("count-" + id)?.value === String(i %% 9 + 1))`, strings.Trim(strings.Join(strings.Fields(fmt.Sprint(kept)), ","), "[]"))
 	run("reload", chromedp.Reload())
-	wait("all 600 are back, the inactive one dropped", allBack+` && document.getElementById("scan-restored").textContent === "600 numbers typed earlier on this device are filled in."
-		&& `+stored+`.length === 600 && !`+stored+`.includes("`+strconv.Itoa(inactive)+`")`)
+	wait("all 601 are back, the inactive one dropped", allBack+` && document.getElementById("`+second+`").value === "8"
+		&& document.getElementById("scan-restored").textContent === "601 numbers typed earlier on this device are filled in."
+		&& `+stored+`.length === 601 && !`+stored+`.includes("`+strconv.Itoa(inactive)+`")`)
 
-	// The rows can't be loaded: the count sent counts only the number on
-	// the form, and discarding it keeps the other 600 on the device (601
-	// with the one typed; the inactive one was dropped above).
+	// The rows can't be loaded: the number kept for a product on the page is
+	// still filled in, and the others stay on the device.
 	s.down.Store(true)
 	first := fmt.Sprintf("count-%d", onPage[0])
 	run("reload without a connection to the rows", chromedp.Reload())
-	wait("the page says so", `document.getElementById("scan-restored").textContent.includes("could not be loaded")
+	wait("the page says so, with the number on the page filled in", `document.getElementById("scan-restored").textContent
+			=== "1 number typed earlier on this device is filled in. Others could not be loaded. Check the connection and reload the page."
+		&& document.getElementById("`+second+`").value === "8"
 		&& !document.querySelector('form[method="post"][action="/products/counts"] button[type=submit]').disabled`)
+	// A box that doesn't hold its kept number posts it blank, so the count
+	// must not clear that number as sent.
+	run("blank the kept number's box, as if never filled", chromedp.Evaluate(`document.getElementById("`+second+`").value = ""`, nil))
 	run("count a product on the page", chromedp.SendKeys("#"+first, "5", chromedp.ByQuery))
 	run("review", chromedp.Click(`form[method="post"][action="/products/counts"] button[type=submit]`, chromedp.ByQuery), chromedp.WaitVisible(".sc-nums", chromedp.ByQuery))
-	wait("only that number is sent", `(() => { const d = JSON.parse(localStorage.getItem(`+key+`)), sent = Object.values(d.sent);
-		return sent.length === 1 && Object.keys(sent[0]).join() === "`+strconv.Itoa(onPage[0])+`" && Object.keys(d.n).length === 601 })()`)
+	wait("only the number on the form is sent", `(() => { const d = JSON.parse(localStorage.getItem(`+key+`)), sent = Object.values(d.sent);
+		return sent.length === 1 && Object.keys(sent[0]).join() === "`+strconv.Itoa(onPage[0])+`" && Object.keys(d.n).length === 602 })()`)
 	run("discard the count", chromedp.Click(`button[value=discard]`, chromedp.ByQuery), chromedp.WaitNotPresent(`button[value=discard]`, chromedp.ByQuery))
 
 	s.down.Store(false)
 	run("count again", chromedp.Navigate(s.base+"/products/counts"), chromedp.WaitVisible("#count-list li", chromedp.ByQuery))
-	wait("the 600 are still kept and back", allBack+` && document.getElementById("scan-restored").textContent === "600 numbers typed earlier on this device are filled in."
-		&& document.getElementById("`+first+`").value === "" && `+stored+`.length === 600`)
+	wait("the 601 not counted are still kept and back", allBack+` && document.getElementById("`+second+`").value === "8"
+		&& document.getElementById("scan-restored").textContent === "601 numbers typed earlier on this device are filled in."
+		&& document.getElementById("`+first+`").value === "" && `+stored+`.length === 601`)
 }

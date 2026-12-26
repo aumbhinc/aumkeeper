@@ -103,6 +103,7 @@
 
   async function restore() {
     const missing = Object.keys(draft.n).filter(id => !byId('count-' + id));
+    let failed = false;
     if (paged && missing.length) {
       // Every kept number is asked for, a batch at a time; only once every
       // batch has answered is a product the server left out known to be gone.
@@ -112,24 +113,29 @@
           for (const li of (await fetchRows({ ids: missing.slice(i, i + MAX_IDS).join(',') })).rows) adopt(li);
         }
       } catch { // keep them for the next visit: nothing typed is dropped
-        restored.textContent = 'Numbers typed earlier on this device could not be loaded. Check the connection and reload the page.';
-        return;
+        failed = true;
       } finally {
         review.disabled = false;
       }
     }
+    // The numbers whose boxes are on the page are filled in, even when the
+    // others could not be loaded.
     let kept = 0;
     for (const [id, e] of Object.entries(draft.n)) {
       const input = byId('count-' + id);
-      if (!input) { // no longer an active product: it can't be submitted
-        delete draft.n[id];
+      if (!input) {
+        // No longer an active product: it can't be submitted. After a failed
+        // load that isn't known, so the number stays for the next visit.
+        if (!failed) delete draft.n[id];
         continue;
       }
       e.s ??= pageSince;
       input.value = e.v;
       kept++;
     }
-    if (kept) restored.textContent = kept === 1 ? '1 number typed earlier on this device is filled in.' : kept + ' numbers typed earlier on this device are filled in.';
+    const filled = kept === 1 ? '1 number typed earlier on this device is filled in.' : kept + ' numbers typed earlier on this device are filled in.';
+    if (failed) restored.textContent = (kept ? filled + ' Others' : 'Numbers typed earlier on this device') + ' could not be loaded. Check the connection and reload the page.';
+    else if (kept) restored.textContent = filled;
     // Numbers the server sent back after an error are part of the draft too.
     for (const input of list.querySelectorAll('input[value]:not([value=""])')) {
       if (!draft.n[input.name.slice('count-'.length)]) remember(input);
@@ -143,10 +149,14 @@
   form.addEventListener('input', e => { if (countInput(e.target)) remember(e.target); });
   form.addEventListener('submit', () => {
     useSince();
-    // Only what is on the form is sent. A kept number whose row could not
-    // be loaded stays on this device when this count is posted or discarded.
+    // Only what the form carries is sent. A kept number whose row could not
+    // be loaded, or whose box doesn't hold it, stays on this device when this
+    // count is posted or discarded.
     const sent = {};
-    for (const [id, e] of Object.entries(draft.n)) if (byId('count-' + id)) sent[id] = e.v;
+    for (const [id, e] of Object.entries(draft.n)) {
+      const input = byId('count-' + id);
+      if (input && input.value === e.v) sent[id] = e.v;
+    }
     draft.sent[form.elements.token.value] = sent;
     save();
   });
