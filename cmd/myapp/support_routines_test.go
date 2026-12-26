@@ -189,6 +189,10 @@ func TestSupportRoutinesAreEstimatesTheOwnerConfirms(t *testing.T) {
 			t.Errorf("the owner's page lacks %q", want)
 		}
 	}
+	// Getting started (#1428) puts confirming them before turning anything on.
+	if confirm, on := strings.Index(page, "Confirm the answers AumKeeper filled in"), strings.Index(page, "Read them, then turn them on"); confirm < 0 || on < confirm {
+		t.Errorf("getting started doesn't ask to confirm the answers before turning routines on (%d, %d)", confirm, on)
+	}
 	if rec := d.post(d.owner, "/routines/approve", d.reviewed()); rec.Code != http.StatusUnprocessableEntity || !strings.Contains(rec.Body.String(), "AumKeeper support estimated") {
 		t.Fatalf("approval before confirming: %d", rec.Code)
 	}
@@ -224,8 +228,8 @@ func TestSupportRoutinesAreEstimatesTheOwnerConfirms(t *testing.T) {
 	if rec := d.post(d.owner, "/routines/estimates", url.Values{"seen": {d.seen()}}); rec.Header().Get("Location") != "/routines?msg=confirmed" || d.estimated() {
 		t.Fatalf("owner confirms: %d %s", rec.Code, rec.Body)
 	}
-	if strings.Contains(d.get(d.owner, "/routines"), "Check what AumKeeper filled in for you") {
-		t.Error("the estimate notice stays after the owner confirmed")
+	if page := d.get(d.owner, "/routines"); strings.Contains(page, "Check what AumKeeper filled in for you") || strings.Contains(page, "Confirm the answers AumKeeper filled in") {
+		t.Error("the estimate notice or its step stays after the owner confirmed")
 	}
 	// Who confirmed, and whose estimate it was, stays on record, and the
 	// record of a change keeps what was there before it.

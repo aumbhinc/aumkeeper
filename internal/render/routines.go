@@ -23,9 +23,68 @@ type RoutinesView struct {
 	Edit                    *RoutineForm
 	Staff                   []Option
 	Priorities, Columns     []string
+	Todo                    []RoutineStep // from setting up to the first results
+	TodoLeft                int
+	Next                    *RoutineStep // what to do now
+	Cover                   NightCheck
+	OwnCount                int // routines of their own, to take along
 	// Estimate is set while answers that AumKeeper staff entered under
 	// support access wait for the owner to confirm them (#1683).
 	Estimate *RoutineEstimate
+}
+
+// RoutineStep is one step of getting started. Done comes from what is
+// saved, never from a tick. Look steps can't be known, so they are not
+// counted.
+type RoutineStep struct {
+	Name, Hint, URL string
+	Done, Look      bool
+}
+
+// ResultsView compares four weeks before the routines with now
+// (/routines/results).
+type ResultsView struct {
+	Unavailable            bool
+	Started, Before, After string
+	Ready                  string // when the second side can first be shown
+	AfterDays              int
+	NewSales               bool // sales were first rung up around the baseline
+	RanBefore              bool // routines already ran in the baseline
+	Old                    bool // the baseline is over a year back
+	Rows                   []ResultRow
+	Records                []ResultRecord
+}
+
+// WeekView is the owner's weekly report (/routines/week).
+type WeekView struct {
+	Unavailable, Started, Compare bool
+	RanBefore                     bool // routines already ran in the baseline
+	NewSales                      bool // sales were first rung up around the baseline
+	Period, Before                string
+	Better, Worse, Other          []ResultRow
+	Costs                         []ResultRow
+	Repairs                       []WeekProblem
+	RepairCount                   int
+	Missed, Overdue, Reports      []WeekProblem
+	OutOfRange                    []WeekProblem
+}
+
+// WeekProblem is one thing to solve.
+type WeekProblem struct {
+	Title, Detail string
+	Critical      bool
+}
+
+// ResultRow is one measure. A side with no figure says why.
+type ResultRow struct {
+	Name, About, Before, After, WhyBefore, WhyAfter, Change string
+	Better, Worse                                           bool
+}
+
+// ResultRecord is how complete the baseline is for one kind of record.
+type ResultRecord struct {
+	Name, Have, Need string
+	OK               bool
 }
 
 // RoutineEstimate is the answers an owner is asked to confirm.
@@ -44,12 +103,27 @@ type RoutineChoice struct {
 
 // WorkloadView says whether a crew can do the work (/routines/workload).
 type WorkloadView struct {
-	Error string
-	Free  int // percent of a shift
-	Crews []CrewRow
-	Loads []LoadRow
-	Moves []LoadMove
-	Cut   bool // time ran out before every time was tried
+	Error        string
+	Free         int  // percent of a shift
+	FromSchedule bool // the crew came from the published schedule
+	Nights       NightCheck
+	Crews        []CrewRow
+	Loads        []LoadRow
+	Moves        []LoadMove
+	Cut          bool // time ran out before every time was tried
+}
+
+// NightCheck is what the published schedule says about the nights ahead. All
+// empty: nobody works at night.
+type NightCheck struct {
+	Failed  bool // it could not be read
+	Unknown bool // the owner hasn't said who works at night
+	None    bool // nothing published
+	Nights  int  // how many it checked
+	Last    string
+	Hours   string
+	Someone string   // a night with somebody, though the owner said nobody works
+	Gaps    []string // too few people, one line a night
 }
 
 // CrewRow is one shift's crew, as typed.
