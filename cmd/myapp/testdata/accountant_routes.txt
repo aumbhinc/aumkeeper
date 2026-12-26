@@ -316,6 +316,11 @@ closed  POST /bulk-edit/{kind}/check
 closed  GET /bulk-edit/{kind}/{id}
 closed  POST /bulk-edit/{kind}/{id}/apply
 closed  POST /bulk-edit/{kind}/{id}/undo
+closed  GET /products/prices
+closed  POST /products/prices/check
+closed  GET /products/prices/{id}
+closed  POST /products/prices/{id}/apply
+closed  POST /products/prices/{id}/undo
 closed  GET /executive/products
 closed  /register-report
 closed  /register-report/

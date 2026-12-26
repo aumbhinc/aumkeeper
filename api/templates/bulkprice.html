@@ -1,0 +1,161 @@
+{{ define "bulkprice" }}{{ $v := .BulkPrice }}
+<!DOCTYPE html>
+<html lang="en" class="dark-ready">
+<head>
+<meta charset="UTF-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1.0" />
+<title>{{ .Title }} · AumKeeper</title>
+{{ template "record_form_styles" }}
+<style>
+.bulk-price{max-width:760px}
+.bulk-price ul{list-style:none;margin:12px 0 0;padding:0}
+.bulk-price li{border-top:1px solid var(--line);overflow-wrap:anywhere}
+.bulk-price li.line{padding:12px 0}
+.bulk-price li small{display:block;color:var(--muted);font-size:.875rem;margin-top:2px}
+.bulk-price li small.warn{color:var(--problem);font-weight:600}
+.bulk-price .pick{display:flex;align-items:center;gap:12px;min-height:44px;padding:8px 0;margin:0;font-weight:400;cursor:pointer}
+.bulk-price input[type=checkbox],.bulk-price input[type=radio]{width:20px;height:20px;min-height:0;margin:0;flex:none}
+.bulk-price .pick span{min-width:0}
+.bulk-price .tabs,.bulk-price .find,.bulk-price .typed{display:flex;flex-wrap:wrap;align-items:center;gap:8px}
+.bulk-price .tabs{margin-bottom:16px}
+.bulk-price .tabs [aria-current]{border-color:var(--action);color:var(--action)}
+.bulk-price .find input[type=search]{flex:1 1 200px;width:auto}
+.bulk-price .find select{flex:1 1 150px;width:auto;min-width:0;max-width:100%}
+.bulk-price .find .under{flex:1 1 150px;width:auto}
+.bulk-price fieldset{border:0;margin:0;padding:0;min-width:0}
+.bulk-price legend{float:left;width:100%;padding:0;margin-bottom:8px;font-weight:650}
+.bulk-price legend + *{clear:both}
+.bulk-price fieldset.card{padding:22px;border:1px solid var(--line)}
+.bulk-price .sub{padding:0 0 8px 32px}
+.bulk-price .typed input{width:110px;flex:0 1 110px}
+.bulk-price .typed select{width:auto}
+.bulk-price h2{margin:0;font-size:1rem}
+.bulk-price .agree{margin-bottom:12px}
+</style>
+{{ template "app_meta" . }}
+</head>
+<body>
+{{ template "app_nav" (dict "Active" .Page "Account" .Account "Tabs" false) }}
+<main class="record-form bulk-price">
+  <header class="form-header">
+    <div class="banner-title">
+      <h1>{{ if $v.Stage }}{{ $v.Heading }}{{ else }}Change many prices{{ end }}</h1>
+      <p>{{ if $v.Stage }}{{ $v.Summary }}{{ else }}You check every new price before it is saved.{{ end }}</p>
+    </div>
+    <a href="{{ if $v.Stage }}/products/prices?price={{ $v.Kind }}{{ else }}/products{{ end }}" class="btn">Back</a>
+  </header>
+
+  {{ with $v.Problem }}<div class="error-msg form-error" role="alert">{{ . }}</div>{{ end }}
+
+  {{ if $v.Stage }}
+  <section class="card" aria-label="{{ $v.Heading }}">
+    {{ range $v.Facts }}<p>{{ . }}</p>{{ end }}
+    {{ with $v.Note }}<p class="field-hint">{{ . }}</p>{{ end }}
+    {{ if $v.Lines }}
+    <ul>
+      {{ range $v.Lines }}
+      <li class="line"><strong>{{ with .Name }}{{ . }}{{ else }}Deleted product{{ end }}</strong>{{ with .State }} · {{ . }}{{ end }}
+        <small>{{ .Before }}{{ with .After }} → {{ . }}{{ end }}{{ with .Margin }} · {{ . }} margin{{ end }}</small>
+        {{ with .Warning }}<small class="warn">{{ . }}</small>{{ end }}</li>
+      {{ end }}
+    </ul>
+    {{ if $v.More }}<p class="field-hint">And {{ $v.More }} more. The ones to look at come first.</p>{{ end }}
+    {{ end }}
+  </section>
+  <div class="form-actions">
+    {{ if $v.CanApply }}<form method="POST" action="/products/prices/{{ $v.ID }}/apply">
+      {{ if $v.BelowCost }}<label class="pick agree"><input type="checkbox" name="below_cost" value="{{ $v.BelowCost }}" required><span>{{ if eq $v.BelowCost 1 }}Save the price that is below cost anyway{{ else }}Save the {{ $v.BelowCost }} prices that are below cost anyway{{ end }}</span></label>{{ end }}
+      <button class="btn btn-primary" type="submit">{{ $v.ApplyLabel }}</button></form>{{ end }}
+    {{ if $v.CanUndo }}<form method="POST" action="/products/prices/{{ $v.ID }}/undo"><button class="btn" type="submit">Undo this change</button></form>{{ end }}
+    {{ with $v.OnlineURL }}<a class="btn" href="{{ . }}">Match online prices</a>{{ end }}
+    {{ if ne $v.Stage "prepared" }}<a class="btn btn-primary" href="/products">Go to Products</a>{{ end }}
+  </div>
+  {{ else }}
+
+  <nav class="tabs" aria-label="Which price">
+    {{ range $v.Kinds }}<a class="btn" href="{{ .URL }}"{{ if .Current }} aria-current="true"{{ end }}>{{ .Label }}</a>{{ end }}
+  </nav>
+
+  <form method="GET" action="/products/prices" class="card find" role="search">
+    <input type="hidden" name="price" value="{{ $v.Kind }}">
+    <input type="search" name="q" value="{{ $v.Search }}" maxlength="200" placeholder="Name, brand, SKU or barcode" aria-label="Search products" autocomplete="off">
+    {{ if $v.Categories }}<select name="category" aria-label="Category">
+      <option value="">All categories</option>
+      {{ range $v.Categories }}<option value="{{ . }}"{{ if eq . $v.Category }} selected{{ end }}>{{ . }}</option>{{ end }}
+    </select>{{ end }}
+    <input class="under" name="under" value="{{ $v.Under }}" inputmode="decimal" maxlength="6" placeholder="Margin under %" aria-label="Only products with a margin under this percent" autocomplete="off">
+    <button class="btn" type="submit">Search</button>
+  </form>
+
+  {{ if $v.Rows }}
+  <form method="POST" action="/products/prices/check">
+    <input type="hidden" name="price" value="{{ $v.Kind }}">
+    <input type="hidden" name="q" value="{{ $v.Search }}">
+    <input type="hidden" name="category" value="{{ $v.Category }}">
+    <input type="hidden" name="under" value="{{ $v.Under }}">
+    <fieldset class="card">
+      <legend class="card-title">{{ $v.KindLabel }}</legend>
+      <label class="pick"><input type="radio" name="action" value="percent"{{ if or (eq $v.Action "") (eq $v.Action "percent") }} checked{{ end }}><span>By a percent</span></label>
+      <div class="sub typed"><input name="percent" value="{{ $v.Percent }}" inputmode="decimal" maxlength="12" aria-label="Percent" autocomplete="off"> %</div>
+      <label class="pick"><input type="radio" name="action" value="amount"{{ if eq $v.Action "amount" }} checked{{ end }}><span>By an amount</span></label>
+      <div class="sub typed">{{ $v.Symbol }} <input name="amount" value="{{ $v.Amount }}" inputmode="decimal" maxlength="20" aria-label="Amount" autocomplete="off"></div>
+      <div class="typed" id="way">
+        <label class="pick"><input type="radio" name="way" value="up"{{ if ne $v.Way "down" }} checked{{ end }}><span>Up</span></label>
+        <label class="pick"><input type="radio" name="way" value="down"{{ if eq $v.Way "down" }} checked{{ end }}><span>Down</span></label>
+      </div>
+      <label class="pick"><input type="radio" name="action" value="margin"{{ if eq $v.Action "margin" }} checked{{ end }}><span>To a margin, worked out from what you pay
+        <small class="field-hint">Margin is the share of the price left after the cost: 30% on a cost of 7.00 is a price of 10.00.</small></span></label>
+      <div class="sub typed"><input name="margin" value="{{ $v.Margin }}" inputmode="decimal" maxlength="6" aria-label="Margin in percent" autocomplete="off"> %</div>
+      {{ if ne $v.Kind "price" }}<label class="pick"><input type="radio" name="action" value="shelf"{{ if eq $v.Action "shelf" }} checked{{ end }}><span>The same as the shelf price</span></label>{{ end }}
+      <label for="end">New prices</label>
+      <select id="end" name="end">{{ range $v.Ends }}<option value="{{ .Value }}"{{ if eq .Value $v.End }} selected{{ end }}>{{ .Label }}</option>{{ end }}</select>
+      <p class="field-hint">Half a cent rounds up. With an ending, each price goes to the nearest one, but raising never lowers a price and lowering never raises it. A margin goes to the next one up.</p>
+    </fieldset>
+
+    <fieldset class="card">
+      <legend class="card-title">Which products</legend>
+      <label class="pick"><input type="radio" name="scope" value="ticked"{{ if not $v.All }} checked{{ end }}><span>The ones I tick below</span></label>
+      <label class="pick"><input type="radio" name="scope" value="all"{{ if $v.All }} checked{{ end }}><span>All {{ $v.CountText }}{{ if $v.Narrowed }} in this search{{ end }}</span></label>
+      <label class="pick" id="tick-all" hidden><input type="checkbox"><span>Tick all on this page</span></label>
+      <ul id="records">
+        {{ range $v.Rows }}
+        <li><label class="pick"><input type="checkbox" name="id" value="{{ .ID }}"{{ if .Checked }} checked{{ end }}><span>{{ .Name }}<small>{{ .Price }}{{ with .Cost }} · costs {{ . }}{{ end }}{{ with .Margin }} · {{ . }} margin{{ end }}</small>{{ if .BelowCost }}<small class="warn">Below cost</small>{{ end }}</span></label></li>
+        {{ end }}
+      </ul>
+      {{ if or $v.PrevURL $v.NextURL }}
+      <p class="field-hint">{{ $v.First }} to {{ $v.Last }} of {{ $v.Total }}. Ticks count for this page only.</p>
+      <div class="tabs">{{ with $v.PrevURL }}<a class="btn" href="{{ . }}">Previous</a>{{ end }}{{ with $v.NextURL }}<a class="btn" href="{{ . }}">Next</a>{{ end }}</div>
+      {{ end }}
+    </fieldset>
+    <div class="form-actions"><button class="btn btn-primary" type="submit">Check the new prices</button></div>
+  </form>
+  <script>
+  (function () {
+    var all = document.getElementById("tick-all"), list = document.getElementById("records");
+    var box = all.querySelector("input"), ticked = document.querySelector('input[name=scope][value=ticked]');
+    all.hidden = false;
+    box.addEventListener("change", function () {
+      list.querySelectorAll("input").forEach(function (i) { i.checked = box.checked; });
+      ticked.checked = true;
+    });
+    // Typing a number chooses what it is for.
+    document.querySelectorAll(".sub").forEach(function (sub) {
+      sub.addEventListener("input", function () { sub.previousElementSibling.querySelector("input").checked = true; });
+    });
+    // Ticking a product means the ticked ones, not every one.
+    list.addEventListener("change", function () { ticked.checked = true; });
+  })();
+  </script>
+  {{ else }}<p class="card">{{ if $v.Narrowed }}Nothing matches this search.{{ else if ne $v.Kind "price" }}No product has this price yet.{{ else }}No products yet.{{ end }}</p>{{ end }}
+
+  {{ if $v.Recent }}
+  <section class="card" style="margin-top:16px" aria-labelledby="recent">
+    <h2 id="recent">Changes made</h2>
+    <ul>{{ range $v.Recent }}<li class="line"><a href="{{ .URL }}">{{ .Text }}</a><small>{{ .When }}</small></li>{{ end }}</ul>
+  </section>
+  {{ end }}
+  {{ end }}
+</main>
+</body>
+</html>
+{{ end }}

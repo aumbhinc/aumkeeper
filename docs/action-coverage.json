@@ -902,6 +902,54 @@
       "note": "Puts the old values back, except in records changed since (#1708)."
     },
     {
+      "key": "GET /products/prices",
+      "surface": "form",
+      "route": "GET /products/prices",
+      "job": "purchasing",
+      "service": "handlers.BulkPriceHandler",
+      "permission": "owner-admin",
+      "status": "exception:read-only",
+      "tool": "",
+      "autonomy": "none",
+      "note": "Searches the products whose prices to change (#1712)."
+    },
+    {
+      "key": "POST /products/prices/check",
+      "surface": "form",
+      "route": "POST /products/prices/check",
+      "job": "purchasing",
+      "service": "handlers.BulkPriceHandler",
+      "permission": "owner-admin",
+      "status": "blocked:no-typed-tool",
+      "tool": "",
+      "autonomy": "none",
+      "note": "Works out many new prices and shows each one before and after. Changes no product (#1712)."
+    },
+    {
+      "key": "POST /products/prices/{}/apply",
+      "surface": "form",
+      "route": "POST /products/prices/{id}/apply",
+      "job": "purchasing",
+      "service": "handlers.BulkPriceHandler",
+      "permission": "owner-admin",
+      "status": "blocked:no-typed-tool",
+      "tool": "",
+      "autonomy": "none",
+      "note": "Saves the checked prices, only where the price is still the one shown (#1712)."
+    },
+    {
+      "key": "POST /products/prices/{}/undo",
+      "surface": "form",
+      "route": "POST /products/prices/{id}/undo",
+      "job": "purchasing",
+      "service": "handlers.BulkPriceHandler",
+      "permission": "owner-admin",
+      "status": "blocked:no-typed-tool",
+      "tool": "",
+      "autonomy": "none",
+      "note": "Puts the old prices back, except where a price changed since (#1712)."
+    },
+    {
       "key": "GET /purchasing/suppliers",
       "surface": "form",
       "route": "GET /purchasing/suppliers",

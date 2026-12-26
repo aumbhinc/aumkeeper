@@ -112,6 +112,8 @@ type RenderData struct {
 	ListImport ListImportView
 	// BulkEdit changes many existing records at once (/bulk-edit/{kind}).
 	BulkEdit BulkEditView
+	// BulkPrice changes many prices at once (/products/prices).
+	BulkPrice BulkPriceView
 	// ImportProducts is the spreadsheet product import (/products/import).
 	ImportProducts ImportProductsView
 	// RegisterReport reads another register's report (/register-report).

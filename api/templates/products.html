@@ -44,9 +44,9 @@ h1{font-size:34px;line-height:1.1;font-weight:700;letter-spacing:.01em;margin:0}
 .head-actions{display:none;gap:10px}
 @media (min-width:768px){ .head{padding:28px 4px 18px} .head-actions{display:flex} }
 /* Phones hide the heading's actions, so the import gets its own row. */
-.btn.import-phone{width:100%;margin-bottom:12px}
+.phone-actions{display:flex;flex-wrap:wrap;gap:10px;margin-bottom:12px} .phone-actions .btn{flex:1 1 140px}
 .empty .import-hint{margin-top:28px;margin-bottom:12px}
-@media (min-width:768px){ .btn.import-phone{display:none} }
+@media (min-width:768px){ .phone-actions{display:none} }
 
 /* Buttons */
 .btn{display:inline-flex;align-items:center;justify-content:center;gap:8px;min-height:44px;padding:0 18px;border-radius:12px;border:0;font-weight:600;font-size:16px;cursor:pointer;transition:transform .12s var(--ease),background .15s}
@@ -261,11 +261,12 @@ dialog.sheet.closing::backdrop{animation:fade .22s ease reverse forwards}
     <div class="head-actions">
       {{ if .Account.CanManageCash }}<a class="btn plain" href="/products/counts">Count stock</a>{{ end }}
       {{ if .Account.CanManageCash }}<a class="btn plain" href="/pricing-checks">Pricing checks</a>{{ end }}
+      {{ if and .Products .Account.CanManageCash }}<a class="btn plain" href="/products/prices">Change prices</a>{{ end }}
       {{ if .Account.CanManageCash }}<a class="btn plain" href="/products/import">Import products</a>{{ end }}
       <a class="btn primary" href="/addproduct">Add product</a>
     </div>
   </div>
-  {{ if and .Products .Account.CanManageCash }}<a class="btn plain import-phone" href="/products/import">Import products</a>{{ end }}
+  {{ if and .Products .Account.CanManageCash }}<div class="phone-actions"><a class="btn plain" href="/products/import">Import products</a><a class="btn plain" href="/products/prices">Change prices</a></div>{{ end }}
 
   {{ if .Account.CanManageCash }}
   <section class="summary" aria-labelledby="online-store-title">

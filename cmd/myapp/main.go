@@ -1075,6 +1075,8 @@ func buildRoutesWithMailer(renderer *render.Renderer, pool *pgxpool.Pool, mailer
 		// A delivery with its bill and payment in one step (#1733).
 		handlers.NewPurchaseBuyHandler(renderer, pool, config.Location()).Register(mux, protect)
 		handlers.NewBulkEditHandler(renderer, repository.NewBulkEditRepository(repository.New(pool)), config.Location()).Register(mux, protect)
+		// Many prices at once, by percent, amount or margin (#1712).
+		handlers.NewBulkPriceHandler(renderer, repository.NewBulkPriceRepository(repository.New(pool)), config.Location()).Register(mux, protect)
 	}
 	if pool != nil {
 		// Review and confirm the tasks from a saved business plan (#413).
