@@ -354,3 +354,26 @@ func TestInvoiceDraftJSON(t *testing.T) {
 		}
 	}
 }
+
+// A line that prints the barcode of the product's case and a cost no single
+// unit could have is that many units (#1743). The code alone doesn't make a
+// line cases: a cost that fits a unit stays one.
+func TestInvoicePackCodeGivesTheCaseSize(t *testing.T) {
+	got := routeInvoice(t, owner, pricedShops(), invLine("GT-CASE", 2, 84, 0), invLine("GT-CASE", 24, 7, 0), invLine("GT-CASE", 1, 500, 0),
+		invLine("0123456789012", 2, 84, 0), invLine("GT-CASE 0123456789012", 2, 84, 0))
+	if got.Kind != KindInvoiceDraft {
+		t.Fatalf("got %+v", got)
+	}
+	for i, want := range []struct {
+		per, units int
+		below      bool
+	}{{12, 24, false}, {0, 24, false}, {0, 1, true}, {0, 2, true}, {0, 2, true}} {
+		l := got.Invoice.Lines[i]
+		if l.Match == nil || l.UnitsPerCase != want.per || l.Match.Units != want.units || slices.Contains(l.Match.Flags, FlagBelowCost) != want.below {
+			t.Errorf("line %d: %+v, match %+v, want %+v", i, l, l.Match, want)
+		}
+	}
+	if m := got.Invoice.Lines[0].Match; m.NewUnitCost != 7 || m.Pack != "Case of 12" {
+		t.Errorf("match %+v", m)
+	}
+}

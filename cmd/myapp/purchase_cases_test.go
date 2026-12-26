@@ -18,8 +18,8 @@ import (
 )
 
 // TestCaseLinesOnThePages opens and receives an order with a line of cases
-// and a line of single units (#1743) through the real routes. No form makes
-// a case line yet, so the repository does, and the forms are shown not to.
+// and a line of single units (#1743) through the real routes. The
+// repository makes the order; the forms are in purchase_by_case_test.go.
 func TestCaseLinesOnThePages(t *testing.T) {
 	dbURL := os.Getenv("TEST_DATABASE_URL")
 	if dbURL == "" {
@@ -130,22 +130,14 @@ func TestCaseLinesOnThePages(t *testing.T) {
 		t.Errorf("a $25.00 bill for the case: %d\n%s", rec.Code, snippet(rec.Body.String()))
 	}
 
-	// No form takes a case size in this step, whatever is sent with it.
-	sneak := func(form url.Values) url.Values {
-		for _, name := range []string{"pack", "packs", "packUnits", "pack_units", "case", "caseSize", "caseUnits", "perCase"} {
-			form[name] = []string{"12"}
+	// What to correct is said in the line's own unit.
+	for line, want := range map[int]string{0: "Enter the cases that arrived", 1: "Enter the units that arrived"} {
+		rec := owner.do(http.MethodPost, path, url.Values{"action": {"receive"}, "token": {strings.Repeat("d4", 16)}, fmt.Sprintf("recv-%d", o.Lines[line].ID): {"some"}})
+		if rec.Code != http.StatusBadRequest {
+			t.Errorf("a count that is no number: %d", rec.Code)
 		}
-		return form
+		has("a count that is no number", rec.Body.String(), want)
 	}
-	if rec := owner.do(http.MethodPost, "/purchasing/orders", sneak(url.Values{"token": {strings.Repeat("d4", 16)}, "supplier": {fmt.Sprint(s.ID)},
-		"product": {itoa(soda)}, "units": {"2"}, "cost": {"25.00"}})); rec.Code != http.StatusSeeOther {
-		t.Fatalf("new order: %d", rec.Code)
-	}
-	if rec := owner.do(http.MethodPost, "/purchasing/buy", sneak(url.Values{"action": {"confirm"}, "token": {strings.Repeat("e5", 16)}, "supplier": {fmt.Sprint(s.ID)},
-		"product": {itoa(soda)}, "units": {"2"}, "cost": {"25.00"}, "total": {"50.00"}, "pay": {"owed"}})); rec.Code != http.StatusSeeOther {
-		t.Fatalf("purchase: %d\n%s", rec.Code, snippet(rec.Body.String()))
-	}
-	if n, lines := count(`SELECT count(*) FROM purchase_order_lines WHERE pack_units > 1`), count(`SELECT count(*) FROM purchase_order_lines`); n != 1 || lines != 4 {
-		t.Errorf("%d of %d lines count cases, want only the one the test made of 4", n, lines)
-	}
+	rec := owner.do(http.MethodPost, path, url.Values{"action": {"receive"}, "token": {strings.Repeat("d4", 16)}})
+	has("nothing arrived", rec.Body.String(), "Enter how many units or cases arrived for at least one line.")
 }

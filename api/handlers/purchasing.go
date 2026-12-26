@@ -277,7 +277,8 @@ func (h *PurchasingHandler) archiveSupplier(w http.ResponseWriter, r *http.Reque
 }
 
 // createOrder saves a draft: from ticked reorder rows (action=reorder) or
-// from typed lines (product, units and unit cost, in matching order).
+// from typed lines (product, units, units in a case and cost, in matching
+// order).
 func (h *PurchasingHandler) createOrder(w http.ResponseWriter, r *http.Request, acct domain.Account) {
 	ctx, ws := r.Context(), workspaceID(r)
 	supplierID, _ := strconv.ParseInt(r.PostFormValue("supplier"), 10, 64)
@@ -302,6 +303,7 @@ func (h *PurchasingHandler) createOrder(w http.ResponseWriter, r *http.Request, 
 		o, err = repository.CreateDraftFromReorder(ctx, h.Pool, ws, supplierID, ids, key, acct.User)
 	} else {
 		products, units, costs := r.PostForm["product"], r.PostForm["units"], r.PostForm["cost"]
+		sizes := r.PostForm["caseUnits"]
 		var lines []repository.POLineInput
 		for i, ps := range products {
 			if strings.TrimSpace(ps) == "" {
@@ -322,7 +324,19 @@ func (h *PurchasingHandler) createOrder(w http.ResponseWriter, r *http.Request, 
 				h.overview(w, r, http.StatusBadRequest, "For each product, enter whole units above zero and a unit cost such as 3.00.")
 				return
 			}
-			lines = append(lines, repository.POLineInput{ProductID: pid, Units: n, UnitCostCents: cents})
+			size, okSize := 1, true
+			if i < len(sizes) {
+				size, okSize = parseCase(sizes[i])
+			}
+			if !okSize {
+				h.overview(w, r, http.StatusBadRequest, fmt.Sprintf(caseSizeMessage, "each product"))
+				return
+			}
+			if size > 1 && tooManyUnits(n, size) {
+				h.overview(w, r, http.StatusBadRequest, fmt.Sprintf(caseTotalMessage, "a product"))
+				return
+			}
+			lines = append(lines, repository.POLineInput{ProductID: pid, Units: n, UnitCostCents: cents, PackUnits: size})
 		}
 		if len(lines) == 0 {
 			h.overview(w, r, http.StatusBadRequest, "Add at least one product to the order.")
@@ -507,13 +521,13 @@ func (h *PurchasingHandler) receive(w http.ResponseWriter, r *http.Request, acct
 		}
 		n, err := strconv.Atoi(typed)
 		if err != nil || n < 0 {
-			h.order(w, r, id, http.StatusBadRequest, "Enter the units that arrived as whole numbers. Leave a line blank if none came.", entered)
+			h.order(w, r, id, http.StatusBadRequest, "Enter the "+h.lineWord(r, id, lineID)+" that arrived as whole numbers. Leave a line blank if none came.", entered)
 			return
 		}
 		lines = append(lines, repository.POReceiveLine{LineID: lineID, Units: n})
 	}
 	if len(lines) == 0 {
-		h.order(w, r, id, http.StatusBadRequest, "Enter how many units arrived for at least one line.", entered)
+		h.order(w, r, id, http.StatusBadRequest, "Enter how many "+h.lineWord(r, id, 0)+" arrived for at least one line.", entered)
 		return
 	}
 	res, err := repository.ReceivePurchaseOrder(r.Context(), h.Pool, workspaceID(r), id, repository.POReceiveInput{

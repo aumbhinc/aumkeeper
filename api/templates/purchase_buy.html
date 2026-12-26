@@ -29,10 +29,12 @@ a{color:var(--action)}
 .pb-field input,.pb-field select,.pb-row input:not([type=hidden]){font:inherit;font-size:16px;min-height:44px;padding:8px 12px;
   border:1px solid var(--field-border);border-radius:10px;background:var(--bg);color:var(--text);width:100%;min-width:0;font-weight:400}
 .pb-grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(200px,1fr));gap:12px}
-.pb-row{display:grid;grid-template-columns:1fr 1fr;gap:8px;padding:12px 0;border-top:1px solid var(--line)}
+.pb-row{display:grid;grid-template-columns:1fr 1fr 1fr;gap:8px;padding:12px 0;border-top:1px solid var(--line)}
 .pb-row:first-child{border-top:0;padding-top:0}
+.pb-head{display:grid;grid-template-columns:1fr 1fr 1fr;gap:8px;align-items:end;color:var(--text-muted);font-size:.8125rem}
+.pb-head span:first-child{display:none}
 .pb-row .pb-item{grid-column:1 / -1}
-@media (min-width:600px){.pb-row{grid-template-columns:3fr 1fr 1fr}.pb-row .pb-item{grid-column:auto}}
+@media (min-width:600px){.pb-row,.pb-head{grid-template-columns:3fr 1fr 1fr 1fr}.pb-row .pb-item{grid-column:auto}.pb-head span:first-child{display:block}}
 .pb-line{padding:12px 0;border-top:1px solid var(--line);display:flex;flex-direction:column;gap:4px}
 .pb-line:first-child{border-top:0}
 .pb-top{display:flex;justify-content:space-between;gap:12px}
@@ -75,14 +77,15 @@ a{color:var(--action)}
       {{ range .Lines }}
         <div class="pb-line">
           <input type="hidden" name="product" value="{{ .ProductID }}">
-          <input type="hidden" name="units" value="{{ .Units }}">
+          <input type="hidden" name="units" value="{{ .Units }}{{ if .CaseOf }} cases{{ end }}">
+          <input type="hidden" name="caseUnits" value="{{ if .CaseOf }}{{ .CaseOf }}{{ end }}">
           <input type="hidden" name="cost" value="{{ .CostValue }}">
           <div class="pb-top"><span class="pb-name">{{ .Name }}</span><b class="pb-num">{{ .Total }}</b></div>
-          <p class="pb-sub">{{ .SKU }} · {{ .Units }} at {{ .Cost }} each</p>
+          <p class="pb-sub">{{ .SKU }} · {{ if .CaseOf }}{{ .Cases }} at {{ .Cost }} a case, {{ .UnitCost }} a unit{{ else }}{{ .Units }} at {{ .Cost }} each{{ end }}</p>
           {{ if .NotCounted }}<p class="pb-warn">Nobody has counted this product yet. After this its stock will read {{ .StockAfter }}: only what arrives now. If you already had some, <a href="/products/counts">count it</a> afterwards.</p>
           {{ else }}<p class="pb-sub">Stock {{ .StockBefore }} → {{ .StockAfter }}</p>{{ end }}
           {{ if .NoCost }}<p class="pb-sub">No cost on file yet.{{ if .Margin }} At the {{ .Price }} price this one leaves {{ .Margin }}.{{ end }}</p>
-          {{ else if .OldCost }}<p class="{{ if .MarginDrop }}pb-warn{{ else }}pb-sub{{ end }}">Cost was {{ .OldCost }}, this delivery {{ .Cost }}.{{ if and .OldMargin .Margin }} Margin at the {{ .Price }} price: {{ .OldMargin }} before, {{ .Margin }} at this cost.{{ else if not .Price }} It has no selling price, so there is no margin to show.{{ end }}</p>{{ end }}
+          {{ else if .OldCost }}<p class="{{ if .MarginDrop }}pb-warn{{ else }}pb-sub{{ end }}">Cost was {{ .OldCost }}, this delivery {{ .UnitCost }}{{ if .CaseOf }} a unit{{ end }}.{{ if and .OldMargin .Margin }} Margin at the {{ .Price }} price: {{ .OldMargin }} before, {{ .Margin }} at this cost.{{ else if not .Price }} It has no selling price, so there is no margin to show.{{ end }}</p>{{ end }}
         </div>
       {{ end }}
       </div>
@@ -130,7 +133,7 @@ a{color:var(--action)}
     <p class="pb-lead">For a delivery that came with its invoice. The next screen shows everything before it is recorded.</p>
   </div>
   {{ with $v.Error }}<div class="pb-banner problem" role="alert">{{ . }}</div>{{ end }}
-  {{ if $v.FromInvoice }}<div class="pb-banner review">Aum filled this in from the invoice. Check every line against the paper.{{ if $v.LeftOut }} These lines are left out, because Aum couldn't tell which product they are, or their cost is not below the selling price, as when a case is read as one unit. Add them by hand:<ul>{{ range $v.LeftOut }}<li>{{ . }}</li>{{ end }}</ul>{{ end }}</div>{{ end }}
+  {{ if $v.FromInvoice }}<div class="pb-banner review">Aum filled this in from the invoice. Check every line against the paper.{{ if $v.LeftOut }} These lines are left out, because Aum couldn't tell which product they are, their cost is not below the selling price, as when a case is read as one unit, or how many are in a case or what one costs isn't clear. Add them by hand:<ul>{{ range $v.LeftOut }}<li>{{ . }}</li>{{ end }}</ul>{{ end }}</div>{{ end }}
   {{ range $v.Notes }}<div class="pb-banner review">{{ . }}</div>{{ end }}
   <form method="post" action="/purchasing/buy" id="pb-form">
     <input type="hidden" name="token" value="{{ $v.Token }}">
@@ -145,15 +148,17 @@ a{color:var(--action)}
     </section>
     <section class="pb-card" aria-labelledby="pb-lines">
       <h2 id="pb-lines">What arrived</h2>
-      <p class="pb-sub">Count single units, not cases, and give the cost of one.{{ with $.Account.CostTaxHint }} {{ . }}{{ end }}</p>
+      <p class="pb-sub" id="pb-case-hint">Bought by the case? Fill in how many units are in a case. Then count the cases, and give the cost of one case as the invoice says. Leave it blank for single units.{{ with $.Account.CostTaxHint }} {{ . }}{{ end }}</p>
       <datalist id="pb-products">{{ range $v.Products }}<option value="{{ . }}"></option>{{ end }}</datalist>
+      <div class="pb-head" aria-hidden="true"><span>Product</span><span>Units, or cases</span><span>Units in a case</span><span>Cost of one unit, or one case</span></div>
       <div>
       {{ range $v.Lines }}
         <div class="pb-row">
           <input type="hidden" name="product" value="{{ if .ProductID }}{{ .ProductID }}{{ end }}">
           <input class="pb-item" name="item" list="pb-products" value="{{ .Item }}" placeholder="Product name, SKU or barcode" aria-label="Product" autocomplete="off">
-          <input name="units" inputmode="numeric" value="{{ .Units }}" placeholder="Units" aria-label="Units that arrived" autocomplete="off">
-          <input name="cost" inputmode="decimal" value="{{ .Cost }}" placeholder="Unit cost" aria-label="Cost of one unit" autocomplete="off">
+          <input name="units" inputmode="numeric" value="{{ .Units }}" placeholder="How many" aria-label="Units, or cases, that arrived" autocomplete="off">
+          <input name="caseUnits" inputmode="numeric" value="{{ .CaseUnits }}" placeholder="1" aria-label="Units in a case, blank for single units" aria-describedby="pb-case-hint" autocomplete="off">
+          <input name="cost" inputmode="decimal" value="{{ .Cost }}" placeholder="Cost" aria-label="Cost of one unit, or of one case" autocomplete="off">
         </div>
       {{ end }}
       </div>
