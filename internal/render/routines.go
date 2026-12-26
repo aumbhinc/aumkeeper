@@ -28,34 +28,6 @@ type RoutinesView struct {
 	Estimate *RoutineEstimate
 }
 
-// RoutineImportView is what a spreadsheet would add, before anything is
-// saved (/routines/import).
-type RoutineImportView struct {
-	Data           string // the file, sent back with the owner's choice
-	Sheet          string // the worksheet read; "" for CSV
-	Choose         []RoutineImportSheet
-	Hidden, Others []string // worksheets not read
-	HiddenRows     string   // rows hidden in Excel, read all the same
-	Rows           []RoutineImportRow
-	New, Have      int
-}
-
-// RoutineImportSheet is a worksheet to choose.
-type RoutineImportSheet struct {
-	Name           string
-	Hidden, Unread bool
-	Rows           int // under the headings
-}
-
-// RoutineImportRow is one row as it would be saved.
-type RoutineImportRow struct {
-	Line                                  int
-	Title, HowOften, Who, Where, Priority string
-	Due                                   string
-	Steps, Proof                          []string
-	Approval, Have                        bool
-}
-
 // RoutineEstimate is the answers an owner is asked to confirm.
 type RoutineEstimate struct {
 	When       string   // the day staff entered them, business time
@@ -205,4 +177,32 @@ type RoundPersonRow struct {
 	Name           string
 	Done, Late     int
 	Hours, PerHour string
+}
+
+// RoutineImportView is what a spreadsheet would add, before anything is
+// saved (/routines/import).
+type RoutineImportView struct {
+	Data           string // the file, sent back with the owner's choice
+	Sheet          string // the worksheet read; "" for CSV
+	Choose         []RoutineImportSheet
+	Hidden, Others []string // worksheets not read
+	HiddenRows     string   // rows hidden in Excel, read all the same
+	Rows           []RoutineImportRow
+	New, Have      int
+}
+
+// RoutineImportSheet is a worksheet to choose.
+type RoutineImportSheet struct {
+	Name           string
+	Hidden, Unread bool
+	Rows           int // under the headings
+}
+
+// RoutineImportRow is one row as it would be saved.
+type RoutineImportRow struct {
+	Line                                  int
+	Title, HowOften, Who, Where, Priority string
+	Due                                   string
+	Steps, Proof                          []string
+	Approval, Have                        bool
 }
