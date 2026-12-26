@@ -59,6 +59,7 @@
     <p class="hint">Nothing has been added yet. {{ if $v.Update }}Online store prices are set separately and do not change.{{ else }}Products you already have are not changed, and nothing goes on your online store.{{ end }}</p>
     {{ if $v.ShowsOnline }}<p>New names, descriptions and categories show in your online store as soon as you approve.</p>{{ end }}
     {{ if $v.Unlike }}<p role="alert"><strong>{{ $v.Unlike }} product{{ if ne $v.Unlike 1 }}s have{{ else }} has{{ end }} a completely different name in your file.</strong> The file may use the same item number for something else. Check {{ if eq $v.Unlike 1 }}it{{ else }}them{{ end }} below before you continue.</p>{{ end }}
+    {{ with $v.DoubtCount }}<p role="alert"><strong>{{ $n := . }}{{ $n }} row{{ if ne $n 1 }}s look{{ else }} looks{{ end }} unlike the rest of your file.</strong> {{ if eq $n 1 }}It is{{ else }}They are{{ end }} listed under “Rows to look at” below, with what we read. Nothing is refused for this: check {{ if eq $n 1 }}it{{ else }}them{{ end }} against your own list.</p>{{ end }}
     {{ if $v.BigChanges }}<p role="alert"><strong>{{ $v.BigChanges }} large change{{ if ne $v.BigChanges 1 }}s{{ end }}, in bold below.</strong> That is a price or cost by more than half, or stock that goes to 0 or changes at least threefold.</p>{{ end }}
     <form method="post" action="/products/import/{{ $v.ID }}/start" class="actions">
       <input type="hidden" name="revision" value="{{ $v.Revision }}">
@@ -66,6 +67,18 @@
       <button class="btn btn-primary" type="submit"{{ if not (or $v.Create $v.Update) }} disabled{{ end }}>{{ if or $v.Create (not $v.Update) }}Add {{ $v.Create }} product{{ if ne $v.Create 1 }}s{{ end }}{{ if $v.Update }} and update {{ $v.Update }}{{ end }}{{ else }}Update {{ $v.Update }} product{{ if ne $v.Update 1 }}s{{ end }}{{ end }}</button>
       <a href="/products/import">Choose a different file</a>
     </form>
+  </section>
+  {{ end }}
+
+  {{ if and $v.Doubts (not $v.NeedsName) }}
+  <section aria-labelledby="doubts-title">
+    <h2 id="doubts-title">Rows to look at</h2>
+    <p class="hint">A comma too many and one too few on the same line keep the number of values right, but move them into the wrong columns. These rows break the pattern of your file, or of your catalog.</p>
+    <table>
+      <thead><tr><th scope="col">Row</th><th scope="col">Product</th><th scope="col">Read as</th><th scope="col">Why</th></tr></thead>
+      <tbody>{{ range $v.Doubts }}<tr><td>{{ .Line }}</td><td>{{ .Name }}{{ with .SKU }}<span class="hint">SKU {{ . }}</span>{{ end }}</td><td>Price {{ currency .Price }}<span class="hint">Stock {{ .Stock }}</span></td><td>{{ .Reason }}</td></tr>{{ end }}</tbody>
+    </table>
+    {{ if $v.MoreDoubts }}<p class="hint">And {{ $v.MoreDoubts }} more.</p>{{ end }}
   </section>
   {{ end }}
 
