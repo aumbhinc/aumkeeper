@@ -10,7 +10,8 @@ func TestParse(t *testing.T) {
 			t.Errorf("Parse(%q) = %d, %v; want %d", in, got, err, want)
 		}
 	}
-	for _, in := range []string{"", "abc", "1.234", "1.", ".5", "-3", "1e3", "1,000", "NaN", "$", "1234567890123"} {
+	for _, in := range []string{"", "abc", "1.234", "1.", ".5", "-3", "1e3", "1,000", "NaN", "$", "1234567890123",
+		"$ 5", "$$5", "5$", "-$5", "+5", "5 USD", "USD 5", "Rs 5", "५", "€5"} {
 		if _, err := Parse(in); err == nil {
 			t.Errorf("Parse(%q) accepted, want error", in)
 		}
