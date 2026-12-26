@@ -2454,6 +2454,30 @@
       "note": "Sets or clears a product's age limit (#1166); restricting takes it off the online store. An owner's decision, never Aum's."
     },
     {
+      "key": "POST /products/{}/choices",
+      "surface": "form",
+      "route": "/products/",
+      "job": "storefront",
+      "service": "handlers.ProductsHandler",
+      "permission": "owner-admin",
+      "status": "blocked:owner-decision",
+      "tool": "",
+      "autonomy": "none",
+      "note": "Adds or changes a question on a dish, such as Which side? or extras with a price (#1555). Prices are the owner's, never Aum's."
+    },
+    {
+      "key": "POST /products/{}/choices/{}/delete",
+      "surface": "form",
+      "route": "/products/",
+      "job": "storefront",
+      "service": "handlers.ProductsHandler",
+      "permission": "owner-admin",
+      "status": "blocked:owner-decision",
+      "tool": "",
+      "autonomy": "none",
+      "note": "Stops asking a question on a dish (#1555); orders already placed keep what was chosen."
+    },
+    {
       "key": "POST /start/photo",
       "surface": "form",
       "route": "POST /start/photo",

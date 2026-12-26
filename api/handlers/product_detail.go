@@ -113,6 +113,15 @@ func (h *ProductsHandler) productRoute(w http.ResponseWriter, r *http.Request, i
 		h.saveOnline(w, r, id)
 	case action == "age" && r.Method == http.MethodPost && h.Online != nil:
 		h.saveAge(w, r, id)
+	case action == "choices" && r.Method == http.MethodPost && h.Locations != nil:
+		h.saveChoices(w, r, id)
+	case strings.HasPrefix(action, "choices/") && strings.HasSuffix(action, "/delete") && r.Method == http.MethodPost && h.Locations != nil:
+		gid, err := strconv.Atoi(strings.TrimSuffix(strings.TrimPrefix(action, "choices/"), "/delete"))
+		if err != nil || gid <= 0 {
+			http.NotFound(w, r)
+			return true
+		}
+		h.removeChoices(w, r, id, gid)
 	case action == "transfer" && r.Method == http.MethodPost && h.Locations != nil:
 		h.transferStock(w, r, id)
 	case action == "stock" && r.Method == http.MethodPost:
@@ -351,6 +360,14 @@ func (h *ProductsHandler) detail(w http.ResponseWriter, r *http.Request, id, sta
 		}
 	}
 
+	if v.CanPrice && h.Locations != nil {
+		if groups, err := repository.ProductChoiceGroups(r.Context(), h.Locations, ws, p.ID); err != nil {
+			log.Println("❌ ProductChoiceGroups error:", err)
+		} else {
+			v.Choices = choicesView(r, p.ID, groups, businessCurrency(r))
+		}
+	}
+
 	switch r.URL.Query().Get("msg") {
 	case "saved":
 		v.Notice = "Saved."
@@ -384,6 +401,10 @@ func (h *ProductsHandler) detail(w http.ResponseWriter, r *http.Request, id, sta
 		v.Notice = "Online store updated."
 	case "age":
 		v.Notice = "Age restriction saved."
+	case "choices":
+		v.Notice = "Choices saved. Orders already placed keep what was chosen."
+	case "choices-removed":
+		v.Notice = "Question removed. Orders already placed keep what was chosen."
 	}
 	v.Error, v.Section = msg, section
 	if acct, ok := AccountFrom(r.Context()); ok {

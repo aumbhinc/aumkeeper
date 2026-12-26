@@ -2352,6 +2352,9 @@ type ProductDetailView struct {
 	// Age is the product's age restriction (#1166); nil when the viewer
 	// can't change it.
 	Age *ProductAgeView
+	// Choices are the questions customers answer when they order it
+	// online (#1555); nil when the viewer can't change them.
+	Choices *ProductChoicesView
 
 	Notice string
 	Error  string

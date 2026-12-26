@@ -142,7 +142,7 @@ details.pack .body h3{font-size:15px;margin:14px 0 8px}
   </div>
 
   <nav class="jump" aria-label="On this page">
-    <a href="#details">Details</a><a href="#pricing">Pricing</a><a href="#packs">Pack sizes</a>{{ if $v.Age }}<a href="#age">Age limit</a>{{ end }}{{ if $v.Online }}<a href="#online">Online</a>{{ end }}{{ if $v.Locations }}<a href="#locations">Locations</a>{{ end }}<a href="#stock">Stock</a><a href="#sales">Sales</a><a href="#history">History</a>
+    <a href="#details">Details</a><a href="#pricing">Pricing</a><a href="#packs">Pack sizes</a>{{ if $v.Age }}<a href="#age">Age limit</a>{{ end }}{{ if $v.Choices }}<a href="#choices">Choices</a>{{ end }}{{ if $v.Online }}<a href="#online">Online</a>{{ end }}{{ if $v.Locations }}<a href="#locations">Locations</a>{{ end }}<a href="#stock">Stock</a><a href="#sales">Sales</a><a href="#history">History</a>
   </nav>
 
   <!-- Details -->
@@ -358,6 +358,20 @@ details.pack .body h3{font-size:15px;margin:14px 0 8px}
   </section>
   {{ end }}
 
+  {{ with $v.Choices }}
+  <!-- Choices on a dish (issue 1555) -->
+  <section class="card" id="choices" aria-labelledby="h-choices">
+    <h2 id="h-choices">Choices</h2>
+    <p class="lead">Questions customers answer when they order this online: a required choice, such as Which side?, or optional extras with a price, such as Cheese +0.75. An extra's price is added to the item's and taxed like it. Orders already placed keep what was chosen and what it cost.</p>
+    {{ if and $v.Error (eq $v.Section "choices") (not .Refused) }}<div class="alert" role="alert">{{ $v.Error }}</div>{{ end }}
+    {{ range .Groups }}{{ template "choice_group_form" . }}{{ end }}
+    {{ if .Max }}<p class="muted">This product has as many questions as it can have.</p>{{ else }}
+    <details{{ if .New.Error }} open{{ end }}><summary>Add a question</summary>
+      {{ template "choice_group_form" .New }}
+    </details>{{ end }}
+  </section>
+  {{ end }}
+
   {{ with $v.Online }}
   <!-- Online store -->
   <section class="card" id="online" aria-labelledby="h-online">
@@ -488,4 +502,24 @@ details.pack .body h3{font-size:15px;margin:14px 0 8px}
 </script>
 </body>
 </html>
+{{ end }}
+
+{{ define "choice_group_form" }}{{ $g := . }}
+<form method="POST" action="/products/{{ $g.ProductID }}/choices" class="choice-group"{{ if $g.ID }} aria-label="{{ $g.Name }}"{{ end }}>
+  {{ if $g.ID }}<input type="hidden" name="group" value="{{ $g.ID }}">{{ end }}
+  {{ if $g.Error }}<div class="alert" role="alert">{{ $g.Error }}</div>{{ end }}
+  <div class="grid">
+    <div><label class="f" for="cg-name-{{ $g.ID }}">Question</label>
+      <input class="in" id="cg-name-{{ $g.ID }}" name="name" maxlength="60" required value="{{ $g.Name }}" placeholder="Which side?"></div>
+    <div><span class="f">Customers</span>
+      <label class="row"><input type="radio" name="kind" value="required"{{ if $g.Required }} checked{{ end }}> must choose one</label>
+      <label class="row"><input type="radio" name="kind" value="optional"{{ if not $g.Required }} checked{{ end }}> may add extras, up to
+        <input class="in" name="maxPicks" type="number" min="1" max="20" inputmode="numeric" value="{{ $g.MaxPicks }}" placeholder="any" style="width:5em" aria-label="How many extras at most"></label></div>
+    <div class="full"><label class="f" for="cg-lines-{{ $g.ID }}">Choices <span class="hint">(one per line; an extra price after a plus sign, such as Cheese +0.75)</span></label>
+      <textarea class="in" id="cg-lines-{{ $g.ID }}" name="lines" rows="4" required>{{ $g.Lines }}</textarea></div>
+  </div>
+  {{ with $g.Summary }}<p class="muted">{{ . }}</p>{{ end }}
+  <div class="actions"><button class="btn primary" type="submit">{{ if $g.ID }}Save{{ else }}Add question{{ end }}</button></div>
+</form>
+{{ if $g.ID }}<form method="POST" action="/products/{{ $g.ProductID }}/choices/{{ $g.ID }}/delete"><button class="btn" type="submit">Remove {{ $g.Name }}</button></form>{{ end }}
 {{ end }}

@@ -314,6 +314,14 @@ var exportQueries = []exportQuery{
 		"FROM product_families WHERE workspace_id = $1", "product_families.id", anyone, nil},
 	{"product_packs", []string{"id", "product_id", "name", "units", "price", "wholesale_price", "active", "created_at", "updated_at"},
 		"FROM product_packs WHERE workspace_id = $1", "product_packs.id", anyone, nil},
+	// Choices on a dish (#1555): the questions, their choices, and what was
+	// chosen on each order line, with its price then.
+	{"product_choice_groups", []string{"id", "product_id", "name", "required", "max_picks", "position", "archived_at", "created_at"},
+		"FROM product_choice_groups WHERE workspace_id = $1", "product_choice_groups.id", anyone, nil},
+	{"product_choices", []string{"id", "group_id", "name", "price_cents", "position", "archived_at", "created_at"},
+		"FROM product_choices WHERE workspace_id = $1", "product_choices.id", anyone, nil},
+	{"order_item_choices", []string{"id", "order_item_id", "choice_id", "group_name", "choice_name", "price_cents"},
+		"FROM order_item_choices WHERE workspace_id = $1", "order_item_choices.id", anyone, nil},
 	{"price_tiers", []string{"id", "product_id", "pack_id", "min_qty", "price"},
 		"FROM price_tiers WHERE workspace_id = $1", "price_tiers.id", anyone, nil},
 	{"product_codes", []string{"id", "product_id", "pack_id", "kind", "code", "created_at"},
