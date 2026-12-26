@@ -20,7 +20,8 @@ type ReceiptInput struct {
 	PackID int
 	// PackUnits is the size of a pack that is not one of the product's: the
 	// case a supplier delivers in, which the shop need not sell (#1743). 2 to
-	// MaxPackUnits, never together with PackID; 0 when not used.
+	// MaxPackUnits, never together with PackID; 0 when not used. Unlike an order line's,
+	// it can't be 1: single units are a receipt without a pack.
 	PackUnits int
 	// Packs is how many of that pack (or units) arrived.
 	Packs int

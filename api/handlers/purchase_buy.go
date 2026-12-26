@@ -83,6 +83,10 @@ func (h *PurchaseBuyHandler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "Invalid form submission.", http.StatusBadRequest)
 		return
 	}
+	if hasCaseSize(r) {
+		h.form(w, r, http.StatusServiceUnavailable, caseFormMessage, render.PurchaseBuyView{Token: newFormToken()})
+		return
+	}
 	switch r.PostFormValue("action") {
 	case "open":
 		h.open(w, r)
