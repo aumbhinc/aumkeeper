@@ -27,6 +27,7 @@ import (
 // with nothing left says "Nothing owed", never "Paid", because no money may
 // have moved.
 func TestPurchasingQuickActions(t *testing.T) {
+	t.Setenv("ANTHROPIC_API_KEY", "")
 	dbURL := os.Getenv("TEST_DATABASE_URL")
 	if dbURL == "" {
 		t.Skip("TEST_DATABASE_URL not set")
@@ -62,6 +63,20 @@ func TestPurchasingQuickActions(t *testing.T) {
 	if strings.Contains(overview, "Scan an invoice") || strings.Contains(overview, "/dashboard#aum") {
 		t.Error("Scan an invoice is offered although Aum is off: the link would lead to a page without the Invoice photo button")
 	}
+
+	// Disabling field drafting must not hide the dashboard photo action (#1751).
+	t.Run("invoice photo without guide", func(t *testing.T) {
+		t.Setenv("ANTHROPIC_API_KEY", "test-not-used")
+		t.Setenv("AUM_GUIDE", "off")
+		photoApp := secureHandler(buildRoutes(render.NewRenderer(loadTemplates(t), false), pool), false)
+		signedIn := &browser{t: t, app: photoApp, cookies: map[string]string{handlers.SessionCookie: tok}}
+		if !strings.Contains(signedIn.page("/purchasing"), `href="/dashboard#aum"`) {
+			t.Error("missing invoice shortcut with field drafting disabled")
+		}
+		if !strings.Contains(signedIn.page("/dashboard"), `data-photo-endpoint="/assistant/invoice-photo"`) {
+			t.Error("shortcut destination has no Invoice photo button")
+		}
+	})
 
 	// A made-up supplier with one received and billed order of 10 at $2.00.
 	sup, err := repository.CreateSupplier(ctx, pool, ws, repository.SupplierInput{Name: "Hill Leaf Wholesale"}, a.User)
