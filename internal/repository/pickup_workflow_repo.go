@@ -288,12 +288,12 @@ type PickupAction struct {
 	// the same code staff use on the invoice page. Only with "decline".
 	ReversePayments bool
 	// Now is the clock for the grace check; zero is now. BusinessDay is the
-	// store-local date that reversal journals, and the invoice of an unpaid
-	// handoff, post on; zero uses Now.
+	// store-local date that reversal journals, and the invoice a handoff
+	// issues, post on; zero uses the business's day at Now.
 	Now         time.Time
 	BusinessDay time.Time
-	// InvoiceDueDays is the terms of the invoice an unpaid handoff issues
-	// (#1108): days from BusinessDay until it is due.
+	// InvoiceDueDays is the terms of the invoice a handoff issues (#1108,
+	// #1663): days from BusinessDay until it is due.
 	InvoiceDueDays int
 	Actor          domain.User
 }
@@ -384,7 +384,9 @@ func (r *PickupWorkflowRepository) Transition(ctx context.Context, workspaceID, 
 	defer tx.Rollback(ctx)
 	// Reversing payments, taking one and invoicing an unpaid handoff follow
 	// the invoice flows' lock order: workspace, then order, then invoice.
-	if a.ReversePayments || a.Payment != nil || (a.Action == "collect" && a.AllowUnpaid) {
+	// Every handover may issue an invoice: an unpaid one (#1108) and a free
+	// one (#1663) too.
+	if a.ReversePayments || a.Payment != nil || a.Action == "collect" {
 		if err := lockDrawerWorkspace(ctx, tx, workspaceID); err != nil {
 			return PickupResult{}, err
 		}
@@ -531,12 +533,20 @@ func (r *PickupWorkflowRepository) Transition(ctx context.Context, workspaceID, 
 		if due > 0 && !a.AllowUnpaid {
 			return PickupResult{}, ErrPickupUnpaid
 		}
-		if due > 0 {
-			if invoiceDue == nil {
-				if err = invoiceUnpaidHandoff(ctx, tx, workspaceID, orderID, now, a); err != nil {
+		if invoiceDue == nil {
+			// No invoice: handed over unpaid (#1108), or given away free
+			// (#1663), whose $0.00 invoice still records what the goods cost.
+			day := a.BusinessDay
+			if day.IsZero() {
+				if day, err = businessDay(ctx, tx, workspaceID, now); err != nil {
 					return PickupResult{}, err
 				}
 			}
+			if _, err = issueHandoverInvoice(ctx, tx, workspaceID, orderID, day, a.InvoiceDueDays, a.Actor.ID); err != nil {
+				return PickupResult{}, err
+			}
+		}
+		if due > 0 {
 			unpaid = &due
 		} else {
 			a.Reason = "" // nothing owed: no exception to explain
@@ -636,29 +646,4 @@ func takePickupPayment(ctx context.Context, tx pgx.Tx, workspaceID, orderID int,
 		PaidOn: day, Amount: float64(pay.ExpectedCents) / 100, Method: pay.Method,
 		Note: "Paid at pickup handoff", RecordedBy: a.Actor.Email, RequestKey: a.EventKey,
 	}, a.Actor.ID, a.Actor.Email)
-}
-
-// invoiceUnpaidHandoff issues the invoice of an order handed over unpaid
-// that has none (#1108), inside the collect transaction, so the sale, its
-// tax, its cost and what the customer owes reach the books with the handoff.
-// The workspace and order are locked. Stock left when the order was placed
-// and is not moved here. An order has at most one invoice, and a voided one
-// still counts, so an order whose invoice was voided before the handoff gets
-// no new one: it is handed over as before and the pickup check lists it.
-func invoiceUnpaidHandoff(ctx context.Context, tx pgx.Tx, workspaceID, orderID int, now time.Time, a PickupAction) error {
-	var invoiced bool
-	if err := tx.QueryRow(ctx, `SELECT EXISTS (SELECT 1 FROM invoices WHERE order_id = $1 AND workspace_id = $2)`,
-		orderID, workspaceID).Scan(&invoiced); err != nil {
-		return err
-	}
-	if invoiced {
-		return nil
-	}
-	day := a.BusinessDay
-	if day.IsZero() {
-		day = now
-	}
-	day = time.Date(day.Year(), day.Month(), day.Day(), 0, 0, 0, 0, time.UTC)
-	_, err := issueInvoiceTx(ctx, tx, workspaceID, orderID, day, day.AddDate(0, 0, a.InvoiceDueDays), a.Actor.ID)
-	return err
 }

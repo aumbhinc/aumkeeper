@@ -290,8 +290,9 @@ func (h *PickupQueueHandler) transition(w http.ResponseWriter, r *http.Request, 
 		pa.ReversePayments = true
 		pa.BusinessDay = time.Now().In(config.BusinessLocation(r.Context(), h.loc))
 	}
-	if pa.Action == "collect" && pa.AllowUnpaid {
-		// An uninvoiced order is invoiced as it is handed over (#1108).
+	if pa.Action == "collect" {
+		// An uninvoiced order is invoiced as it is handed over: unpaid
+		// (#1108), or free, so its cost reaches the books (#1663).
 		pa.BusinessDay = time.Now().In(config.BusinessLocation(r.Context(), h.loc))
 		pa.InvoiceDueDays = services.InvoiceTermsDays
 	}
