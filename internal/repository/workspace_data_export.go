@@ -229,6 +229,8 @@ var exportQueries = []exportQuery{
 		"FROM service_inquiries WHERE workspace_id = $1", "id", anyone, nil},
 	{"income_and_expenses", []string{"id", "entry_date", "kind", "category", "description", "amount", "created_at"},
 		"FROM ledger_entries WHERE workspace_id = $1", "id", anyone, nil},
+	{"food_cost_methods", []string{"id", "method", "cost_code", "pay_code", "accountant", "starts_on", "set_by", "created_at"},
+		"FROM food_cost_methods WHERE workspace_id = $1", "id", anyone, nil},
 	{"suppliers", []string{"id", "name", "kind", "contact_name", "email", "phone", "address", "website", "account_number", "terms", "lead_time_days", "notes", "archived_at", "created_at"},
 		"FROM suppliers WHERE workspace_id = $1", "id", anyone, nil},
 	// The form key stays out.

@@ -1,0 +1,111 @@
+{{ define "foodcosts" }}
+<!DOCTYPE html>
+<html lang="en" class="dark-ready">
+<head>
+{{ template "auth_head" . }}
+<style>
+.fc{display:grid;grid-template-columns:minmax(0,1fr);gap:16px}
+.fc h1,.fc h2{margin:0}
+.fc .lead,.fc .hint{color:var(--text-muted);margin:6px 0 0;max-width:62ch}
+.fc .hint{font-size:14px}
+.fc-figs{display:grid;grid-template-columns:repeat(auto-fit,minmax(220px,1fr));gap:12px;margin-top:14px}
+.fc-fig{border:1px solid var(--line);border-radius:12px;padding:14px}
+.fc-fig h3{margin:0;font-size:15px}
+.fc-fig strong{display:block;font-size:24px;margin:6px 0;font-variant-numeric:tabular-nums}
+.fc table{width:100%;border-collapse:collapse;font-size:15px;margin-top:10px}
+.fc th,.fc td{padding:9px 6px;border-top:1px solid var(--line);text-align:left;vertical-align:top}
+.fc thead th{border-top:0;font-size:13px;color:var(--text-muted)}
+.fc .num{text-align:right;font-variant-numeric:tabular-nums;white-space:nowrap}
+.fc-choice{display:grid;gap:12px;margin-top:14px}
+.fc-choice fieldset{border:1px solid var(--line);border-radius:12px;padding:12px 14px;margin:0;display:grid;gap:10px;min-width:0}
+.fc-choice .pick{display:flex;gap:10px;align-items:flex-start;font-weight:600;min-height:44px}
+.fc-choice .pick input{width:22px;height:22px;margin:2px 0 0;flex:none}
+.fc-choice label.box{display:grid;gap:4px;font-weight:600;font-size:14px}
+.fc-choice select,.fc-choice input[type=text],.fc .cost{box-sizing:border-box;font:inherit;font-size:16px;min-height:44px;padding:8px 12px;border:1px solid var(--field-border);border-radius:12px;background:var(--surface);color:inherit;width:100%}
+.fc .cost{width:96px;text-align:right}
+.fc .btn{min-height:44px}
+</style>
+</head>
+<body>
+{{ template "app_nav" (dict "Active" "reports" "Account" $.Account) }}
+{{ template "auth_nav" . }}
+{{ $v := .FoodCosts }}
+<main class="page wide fc">
+  {{ with $v.Notice }}<div class="alert alert-notice" role="status">{{ . }}</div>{{ end }}
+  {{ with $v.Error }}<div class="alert alert-error" role="alert">{{ . }}</div>{{ end }}
+
+  <section class="card">
+    <h1>Food cost &amp; accounting</h1>
+    <p class="lead">You can sell food without setting up anything here. These are three answers about the same food, so never add them together.</p>
+    <div class="fc-figs">
+      <div class="fc-fig"><h3>Estimated dish profit</h3><strong>{{ if $v.NoEstimate }}Not known yet{{ else }}{{ currency $v.EstimatedProfit }}{{ end }}</strong>
+        <p class="hint">{{ if $v.NoEstimate }}{{ $v.NoEstimate }} dish sale{{ if ne $v.NoEstimate 1 }}s have{{ else }} has{{ end }} no estimated cost. Add it below.{{ else }}{{ currency $v.Sales }} of dishes sold, less the {{ currency $v.Estimate }} you estimate they cost. Good for setting prices.{{ end }}</p></div>
+      <div class="fc-fig"><h3>Money paid for food</h3><strong>{{ currency $v.Bought }}</strong>
+        <p class="hint">Food purchases you recorded. Part of your cash, on the <a href="/ledger">Ledger</a>. It can include food you haven't used yet.</p></div>
+      <div class="fc-fig"><h3>Food cost in your books</h3><strong>{{ currency $v.Posted }}</strong>
+        <p class="hint">What counts toward accounting profit. It depends on your choice below.</p></div>
+    </div>
+    <p class="hint">{{ $v.Period }}, before sales tax and after discounts and refunds.</p>
+    {{ with $v.BooksGap }}<div class="alert alert-error" id="books-gap">{{ . }}</div>{{ end }}
+    <p style="margin:12px 0 0"><a class="btn btn-primary" href="/ledger?add=food">Record food you bought</a></p>
+  </section>
+
+  <section class="card" id="method">
+    <h2>How food cost reaches your books</h2>
+    <p class="lead">{{ if $v.Current }}In force now: {{ $v.Current }}{{ else }}You haven't chosen yet. Ask your accountant which one fits your business.{{ end }}{{ with $v.PostsWhen }} {{ . }}{{ end }}</p>
+    <h3 style="margin:16px 0 0;font-size:16px">What each one would show</h3>
+    <p class="hint">{{ if $v.PreviewExample }}An example, not your figures: {{ else }}Your figures this month, as if the choice had been in force all month: {{ end }}{{ currency $v.PreviewSales }} of dishes sold and {{ currency $v.PreviewIn }} of food bought. Your estimate of {{ currency $v.PreviewEst }} is never posted to the books.</p>
+    <table><thead><tr><th scope="col">Choice</th><th scope="col" class="num">Food cost</th><th scope="col" class="num">Dish sales less it</th></tr></thead><tbody>
+      {{ range $v.Preview }}<tr><td>{{ .Method }}</td><td class="num">{{ if .Unknown }}Not in AumKeeper{{ else }}{{ currency .Cost }}{{ end }}</td><td class="num">{{ if .Unknown }}Incomplete here{{ else }}{{ currency .Left }}{{ end }}</td></tr>{{ end }}
+    </tbody></table>
+
+    {{ if $v.IsOwner }}
+    <form class="fc-choice" method="POST" action="/food-costs/method">
+      <fieldset>
+        <label class="pick"><input type="radio" name="method" value="when_bought"{{ if eq $v.Method "when_bought" }} checked{{ end }}><span>When I buy it</span></label>
+        <p class="hint" style="margin:0">Each food purchase dated from then on becomes a cost once, on its date. Simple, but a big purchase makes one month look worse and the next look better.</p>
+        <label class="box">Cost account<select name="cost"><option value="">Choose</option>{{ range $v.CostAccounts }}<option value="{{ .Code }}"{{ if eq .Code $v.CostCode }} selected{{ end }}>{{ .Name }} ({{ .Code }})</option>{{ end }}</select></label>
+        <label class="box">Usually paid from<select name="pay"><option value="">Choose</option>{{ range $v.PayAccounts }}<option value="{{ .Code }}"{{ if eq .Code $v.PayCode }} selected{{ end }}>{{ .Name }}</option>{{ end }}</select></label>
+        <p class="hint" style="margin:0">You can change this for one purchase. If you pay from the register drawer, also record the pay-out in <a href="/cash-drawer">Cash drawer</a>: the two are matched, so the money is counted once.</p>
+        <label class="box">Your accountant's name<input type="text" name="accountant" maxlength="120" value="{{ $v.Accountant }}" autocomplete="off"></label>
+        <label class="pick"><input type="checkbox" name="approved" value="1"><span>My accountant approved this choice and the cost account</span></label>
+        <p class="hint" style="margin:0">To count food once, don't also receive it on a purchase order or enter it as another expense.</p>
+      </fieldset>
+      <fieldset>
+        <label class="pick"><input type="radio" name="method" value="outside"{{ if eq $v.Method "outside" }} checked{{ end }}><span>My accountant records it outside AumKeeper</span></label>
+        <p class="hint" style="margin:0">Food dated from then on isn’t added to these books. AumKeeper keeps saying that its books are incomplete.</p>
+      </fieldset>
+      <fieldset disabled>
+        <label class="pick"><input type="radio" name="method" value="ingredients"><span>From tracked ingredients and recipes</span></label>
+        <p class="hint" style="margin:0">Not available yet.</p>
+      </fieldset>
+      <div><button class="btn btn-primary" type="submit">Save choice</button></div>
+      <p class="hint" style="margin:0">It starts with food dated today. What is already in your books stays as it is.</p>
+    </form>
+    {{ else }}<p class="hint">Only the owner can change this.</p>{{ end }}
+
+    {{ if $v.History }}<details style="margin-top:12px"><summary style="min-height:44px;display:flex;align-items:center;cursor:pointer;color:var(--action)">Earlier choices</summary>
+    <table><tbody>{{ range $v.History }}<tr><td>From {{ .From }}</td><td>{{ .What }}<br><span class="hint">Chosen {{ .When }}{{ with .By }} by {{ . }}{{ end }}</span></td></tr>{{ end }}</tbody></table></details>{{ end }}
+  </section>
+
+  <section class="card" id="dishes">
+    <h2>Estimated food cost of each dish</h2>
+    <p class="lead">What the food in one serving costs you, roughly. Used for estimated profit only, never for your books.</p>
+    {{ if $v.Dishes }}
+    <form method="POST" action="/food-costs/estimates">
+      <table><thead><tr><th scope="col">Dish</th><th scope="col" class="num">Price</th><th scope="col" class="num">Estimate</th></tr></thead><tbody>
+      {{ range $v.Dishes }}<tr>
+        <td><a href="/products/{{ .ID }}">{{ .Name }}</a><br><span class="hint">{{ if .OverPrice }}Costs as much as it sells for, or more{{ else if .HasCost }}Leaves about {{ currency .Left }}{{ else }}No estimate yet{{ end }}</span></td>
+        <td class="num">{{ if .Price }}{{ currency .Price }}{{ else }}No price{{ end }}</td>
+        <td class="num"><input type="hidden" name="dish" value="{{ .ID }}"><input type="hidden" name="was{{ .ID }}" value="{{ .Was }}"><input class="cost" type="text" inputmode="decimal" name="cost{{ .ID }}" value="{{ .Cost }}" placeholder="0.00" aria-label="Estimated food cost of {{ .Name }}"></td>
+      </tr>{{ end }}
+      </tbody></table>
+      {{ if $v.MoreDishes }}<p class="hint">The first 200 dishes, those without an estimate first.</p>{{ end }}
+      <p style="margin:12px 0 0"><button class="btn btn-primary" type="submit">Save estimates</button></p>
+    </form>
+    {{ else }}<p class="hint">You have no made-to-order dishes yet. <a href="/addproduct">Add one</a>, or <a href="/products/import">read your menu</a>.</p>{{ end }}
+  </section>
+</main>
+</body>
+</html>
+{{ end }}

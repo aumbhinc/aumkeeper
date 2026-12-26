@@ -199,6 +199,8 @@ type RenderData struct {
 	Launch LaunchView
 	// Support is the support cases pages (#460).
 	Support SupportView
+	// FoodCosts is the Food cost & accounting page (#1540).
+	FoodCosts FoodCostsView
 	// Targets is the targets page (#465).
 	Targets TargetsView
 
@@ -372,9 +374,12 @@ type LedgerView struct {
 	Entries               []LedgerRow
 
 	// Add entry form.
-	Form              LedgerForm
-	SellsFood         bool // offer "Food bought"
-	AddFood           bool // the form is for food: it opens with only the amount to fill in
+	Form        LedgerForm
+	SellsFood   bool                // offer "Food bought"
+	AddFood     bool                // the form is for food: it opens with only the amount to fill in
+	PayAccounts []FoodAccountOption // what food can be paid from, when that is posted (#1540)
+	// FoodPostsWhen says which dates of food bought go into the books.
+	FoodPostsWhen     string
 	IncomeCategories  []string
 	ExpenseCategories []string
 
@@ -420,6 +425,8 @@ type LedgerForm struct {
 	Amount      string
 	// RequestKey is the form's one-time key.
 	RequestKey string
+	// PaidFrom is the account food was paid from (#1540).
+	PaidFrom string
 }
 
 // ExecutiveView is everything the executive report renders.
@@ -465,7 +472,9 @@ type ExecutiveView struct {
 	GrossProfitKnown   bool
 	EstimatedFoodCost  float64
 	FoodBought         float64
-	Food               bool // show the two side by side
+	FoodInBooks        float64
+	BooksGap           string // what the books are missing about food
+	Food               bool   // show the two side by side
 	MissingSalesCosts  int64
 	MissingReturnCosts int64
 	// MissingCost names the products whose sales lack a cost, when gross
