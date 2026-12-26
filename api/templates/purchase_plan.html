@@ -45,7 +45,7 @@ a{color:var(--action)}
     <h1>What to order</h1>
     <p class="pp-lead">Worked out from what sold {{ $v.Period }}, what is in stock and what is already on order. Each quantity covers the wait for the delivery and two more weeks.</p>
   </div>
-  {{ with $v.Error }}<div class="pp-banner" role="alert">{{ . }}</div>{{ end }}
+  {{ if $v.Error }}<div class="pp-banner" role="alert">{{ $v.Error }}{{ if $v.Dropped }} {{ if eq $v.Dropped 1 }}1 product you ticked no longer needs ordering, so it is left out.{{ else }}{{ $v.Dropped }} products you ticked no longer need ordering, so they are left out.{{ end }}{{ end }}</div>{{ end }}
 
   {{ if $v.Lines }}
   <form method="post" action="/purchasing/plan">
@@ -57,15 +57,16 @@ a{color:var(--action)}
         <p class="pp-sub">{{ .Why }}</p>
         <input type="hidden" name="seen-{{ .ProductID }}" value="{{ .Seen }}">
         <div class="pp-grid">
-          <label class="pp-field">Units<input name="units-{{ .ProductID }}" value="{{ .Units }}" inputmode="numeric" maxlength="9" autocomplete="off"{{ if .Problem }} aria-invalid="true"{{ end }}></label>
-          <label class="pp-field">Supplier<select name="supplier-{{ .ProductID }}"><option value="">Not chosen</option>{{ range $v.Suppliers }}<option value="{{ .ID }}"{{ if eq .ID $line.SupplierID }} selected{{ end }}>{{ .Name }}</option>{{ end }}</select></label>
+          <label class="pp-field">Units<input name="units-{{ .ProductID }}" aria-label="Units of {{ .Name }}" value="{{ .Units }}" inputmode="numeric" maxlength="9" autocomplete="off"{{ if .Problem }} aria-invalid="true" aria-describedby="pp-problem-{{ .ProductID }}"{{ end }}></label>
+          <label class="pp-field">Supplier<select name="supplier-{{ .ProductID }}" aria-label="Supplier of {{ .Name }}"{{ if .Problem }} aria-describedby="pp-problem-{{ .ProductID }}"{{ end }}><option value="">Not chosen</option>{{ range $v.Suppliers }}<option value="{{ .ID }}"{{ if eq .ID $line.SupplierID }} selected{{ end }}>{{ .Name }}</option>{{ end }}</select></label>
         </div>
-        {{ with .Problem }}<p class="pp-problem">{{ . }}</p>{{ end }}
+        {{ if .Problem }}<p class="pp-problem" id="pp-problem-{{ .ProductID }}">{{ .Problem }}</p>{{ end }}
         {{ with .Order }}<p>{{ . }}</p>{{ end }}
+        {{ with .Note }}<p class="pp-sub">{{ . }}</p>{{ end }}
         {{ if .Offers }}<ul aria-label="What suppliers last charged">{{ range .Offers }}<li>{{ . }}</li>{{ end }}</ul>{{ end }}
       </div>
       {{ end }}
-      {{ if $v.More }}<p class="pp-sub">And {{ $v.More }} more that will last longer. They show here once these are ordered.</p>{{ end }}
+      {{ if $v.More }}<p class="pp-sub">And {{ $v.More }} more to order. They show here once these are ordered.</p>{{ end }}
     </section>
 
     <section class="pp-card" aria-labelledby="pp-total">
@@ -74,11 +75,13 @@ a{color:var(--action)}
       {{ if $v.NeedsOther }}<label class="pp-field">Supplier for products without one<select name="supplier"><option value="">Choose a supplier</option>{{ range $v.Suppliers }}<option value="{{ .ID }}"{{ if eq .ID $v.Other }} selected{{ end }}>{{ .Name }}</option>{{ end }}</select></label>{{ end }}
       {{ range $v.Totals }}<p class="pp-total"><span>{{ .Supplier }} · {{ .Products }}</span><span class="pp-num">{{ .Cost }}</span></p>{{ end }}
       {{ with $v.Total }}<p class="pp-total"><strong>Together</strong><strong class="pp-num">{{ . }}</strong></p>{{ end }}
+      {{ if $v.NoSupplier }}<p class="pp-sub">{{ $v.NoSupplier }} ticked with no supplier yet, so not in these figures.</p>{{ end }}
       {{ if $v.NoCost }}<p class="pp-sub">{{ $v.NoCost }} with no cost on file, so not in these figures.</p>{{ end }}
-      <p class="pp-sub">These are the last prices on record. Ask the supplier for today's before you send an order. A quantity goes up to whole cases where the last delivery came by the case.</p>
+      <p class="pp-sub">These are the last prices on record, or your cost on file. Ask the supplier for today's before you send an order. A quantity goes up to whole cases where the last delivery came by the case.</p>
       <div class="pp-actions">
-        <button class="pp-btn primary" type="submit" name="action" value="draft">Make draft orders</button>
+        {{/* Enter in a field presses the first button, so that one must not order. */}}
         <button class="pp-btn" type="submit" name="action" value="costs">Work out the costs again</button>
+        <button class="pp-btn primary" type="submit" name="action" value="draft">Make draft orders</button>
       </div>
       <p class="pp-sub">One draft for each supplier. Nothing is ordered until you approve it.</p>
       {{ else }}<p class="pp-sub"><a href="/purchasing#pu-suppliers">Add a supplier</a> to order these.</p>{{ end }}
@@ -90,6 +93,7 @@ a{color:var(--action)}
 
   <section class="pp-card" aria-labelledby="pp-limits">
     <h2 id="pp-limits">What this can't tell</h2>
+    {{ if $v.Cut }}<p class="pp-sub">Only the 5,000 products that sold most are looked at.</p>{{ end }}
     {{ if $v.Unjudged }}<p class="pp-sub">{{ $v.Unjudged }} {{ if eq $v.Unjudged 1 }}product is{{ else }}products are{{ end }} too new, or sold too little in four weeks, to say how fast {{ if eq $v.Unjudged 1 }}it sells{{ else }}they sell{{ end }}. Use a reorder level for those.</p>{{ end }}
     {{ if $v.NotCounted }}<p class="pp-sub">{{ $v.NotCounted }} not counted yet, so left out. <a href="/products/counts">Count stock</a></p>{{ end }}
     <p class="pp-sub">Days when a product was sold out make its pace look slower than it is, and a season or an event can change it.</p>

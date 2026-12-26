@@ -6,7 +6,9 @@ type PurchasePlanView struct {
 	Error     string
 	Token     string // one-time key
 	Lines     []PurchasePlanLine
-	More      int           // products that come after these
+	More      int           // products to order that aren't in Lines
+	Cut       bool          // not every product was looked at
+	Dropped   int           // ticked products that don't need ordering any more
 	Suppliers []SupplierRow // ID and Name only
 	// Other is the supplier for products with none chosen, NeedsOther
 	// whether there are any.
@@ -14,6 +16,7 @@ type PurchasePlanView struct {
 	NeedsOther bool
 	Totals     []PurchasePlanTotal
 	Total      string // of them all; "" with one supplier or none
+	NoSupplier int    // ticked products with no supplier yet, not in the totals
 	NoCost     int    // ticked products with no cost on file, not in the totals
 	Unjudged   int    // too new, or sold too little, to say
 	NotCounted int
@@ -31,6 +34,7 @@ type PurchasePlanLine struct {
 	Seen       int64    // already on order when the page was shown
 	Picked     bool
 	Problem    string
+	Note       string // the quantity the chosen supplier's delivery time calls for
 }
 
 // PurchasePlanTotal is what goes to one supplier.

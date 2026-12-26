@@ -24,7 +24,7 @@ const (
 	tooMuchDays   = 120  // days of cover that count as too much
 	keepDays      = 60   // days of cover kept when stock is judged too much
 	notSoldDays   = 60   // days without a sale before stock is called still
-	supplierDays  = 180  // how old a supplier's price may be
+	supplierDays  = PriceDays
 	monthDays     = 365.0 / 12
 )
 
@@ -319,8 +319,12 @@ func lead(p *Product) (n int, note string) {
 // hasn't been sent isn't: the supplier has never seen it.
 func orderQuantity(p *Product, rate float64) int64 {
 	l, _ := lead(p)
-	need := roundUp(rate*float64(l+coverDays), 1) - p.Stock - p.OnOrder
-	return max(need, 0)
+	return quantityFor(p, rate, l)
+}
+
+// quantityFor is orderQuantity for a delivery that takes days.
+func quantityFor(p *Product, rate float64, days int) int64 {
+	return max(roundUp(rate*float64(days+coverDays), 1)-p.Stock-p.OnOrder, 0)
 }
 
 func (f *Facts) buyFigures(p *Product, rate float64) []Figure {

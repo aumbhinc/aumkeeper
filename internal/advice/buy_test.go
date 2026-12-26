@@ -31,18 +31,25 @@ func TestBuyPlan(t *testing.T) {
 		low(7, "New", 0, func(p *Product) { p.DaysOnFile = 3 }),
 		low(8, "Never counted", 0, func(p *Product) { p.NotCounted = true }),
 		low(9, "A dish", 0, func(p *Product) { p.Goods = false }),
+		low(11, "Bought without an order", 8, func(p *Product) {
+			p.Purchases = []Purchase{{UnitCents: 40, On: ago(3)}, {SupplierID: 1, Supplier: "Hill", UnitCents: 100, On: ago(5)}}
+		}),
+		low(12, "From afar", 30, func(p *Product) { // Slow is cheaper, but takes 30 days: 2 a day for 44 days
+			p.LeadDays = 2
+			p.Purchases = []Purchase{{SupplierID: 1, Supplier: "Hill", UnitCents: 100, On: ago(5)}, {SupplierID: 4, Supplier: "Slow", UnitCents: 80, On: ago(9)}}
+		}),
 		low(10, "Old price", 1, func(p *Product) {
 			p.Purchases = []Purchase{{SupplierID: 1, Supplier: "Hill", UnitCents: 100, On: ago(181)}}
 		}),
 	)
-	lines, unjudged := BuyPlan(f, map[int]bool{1: true, 2: true})
+	lines, unjudged := BuyPlan(f, map[int]int{1: 7, 2: 7, 4: 30})
 	type want struct {
 		id        int
 		units     int64
 		days      int
 		suggested int
 	}
-	wants := []want{{3, 42, 0, 1}, {10, 41, 0, 0}, {2, 32, 5, 2}, {5, 2, 5, 0}}
+	wants := []want{{3, 42, 0, 1}, {10, 41, 0, 0}, {11, 34, 4, 1}, {2, 32, 5, 2}, {5, 2, 5, 0}, {12, 58, 15, 4}}
 	if unjudged != 1 || len(lines) != len(wants) {
 		t.Fatalf("%d unjudged, lines %+v", unjudged, lines)
 	}
@@ -51,18 +58,26 @@ func TestBuyPlan(t *testing.T) {
 			t.Errorf("line %d: %+v, want %+v", i, l, w)
 		}
 	}
-	cola := lines[2]
+	cola := lines[3]
 	if len(cola.Offers) != 2 || cola.Offers[0].Supplier != "Gulf" || cola.Offers[1].UnitCents != 100 {
 		t.Errorf("cola's offers: %+v", cola.Offers)
 	}
 	// 32 units are 3 cases of 12 at Hill, and 32 single units at Gulf.
-	if hill, _ := cola.Offer(1); hill.Packs(32) != 3 || hill.Cost(32) != 3600 {
-		t.Errorf("Hill: %d cases, %d cents", hill.Packs(32), hill.Cost(32))
+	if hill, _ := cola.Offer(1); hill.Packs(32) != 3 || hill.PackCents != 1200 {
+		t.Errorf("Hill: %d cases, %d cents", hill.Packs(32), hill.PackCents)
 	}
-	if gulf, _ := cola.Offer(2); gulf.Packs(32) != 32 || gulf.Cost(32) != 3008 {
-		t.Errorf("Gulf: %d, %d cents", gulf.Packs(32), gulf.Cost(32))
+	if gulf, _ := cola.Offer(2); gulf.Packs(32) != 32 || gulf.PackCents != 94 {
+		t.Errorf("Gulf: %d, %d cents", gulf.Packs(32), gulf.PackCents)
 	}
 	if _, ok := cola.Offer(3); ok {
 		t.Error("a supplier that is archived has an offer")
+	}
+	if o := lines[2].Unnamed; o == nil || o.UnitCents != 40 || cola.Unnamed != nil {
+		t.Errorf("the last delivery without a supplier: %+v, cola's %+v", o, cola.Unnamed)
+	}
+	// Another supplier's delivery time asks for another quantity.
+	afar := lines[5]
+	if days, known := afar.Lead(1); days != 7 || !known || afar.Need(1) != 12 {
+		t.Errorf("from Hill: %d days, %d units", days, afar.Need(1))
 	}
 }

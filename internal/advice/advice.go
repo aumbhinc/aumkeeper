@@ -25,6 +25,9 @@ import (
 // four whole weeks, so both hold the same weekdays.
 const WindowDays = 28
 
+// PriceDays is how old a supplier's last price may be and still count.
+const PriceDays = 180
+
 // Groups an Item belongs to, in the order the page shows them.
 const (
 	GroupProfit = "profit"
@@ -107,7 +110,7 @@ type Purchase struct {
 	UnitCents  float64 // cents a unit, up to 4 decimals of a dollar
 	On         time.Time
 	// PackUnits is how many units came in a case, 1 for single units, and
-	// PackCents what the case cost.
+	// PackCents what the case cost. Only the buying plan's facts have them.
 	PackUnits int
 	PackCents int64
 }
@@ -226,6 +229,9 @@ type Facts struct {
 	Waste         []Waste
 	// NotCounted is how many active products nobody has counted yet.
 	NotCounted int
+	// Cut is set when there were more products than are read, so the ones
+	// that sold least are missing. Only the buying plan's facts say.
+	Cut bool
 	// Money formats cents in the business's own currency.
 	Money func(cents int64) string
 	// Scale makes the smallest amounts worth showing fit the currency (see

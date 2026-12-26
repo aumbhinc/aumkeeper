@@ -100,6 +100,13 @@ func TestPurchasePlan(t *testing.T) {
 		sell(owner, p, 56) // 2 a day
 	}
 	sell(other, tea, 56)
+	// Ten newer deliveries don't hide what another supplier charged.
+	cheap := supplier(other, "Old Cheap")
+	buy(other, cheap, tea, 1, 1, 25, 40)
+	for range 10 {
+		buy(other, theirs, tea, 1, 1, 50, 5)
+	}
+	exec(`UPDATE products SET stock_quantity = 4 WHERE id = $1`, tea)
 
 	call := func(acct domain.Account, method string, form url.Values) *httptest.ResponseRecorder {
 		req := httptest.NewRequest(method, "/purchasing/plan", strings.NewReader(form.Encode()))
@@ -132,8 +139,13 @@ func TestPurchasePlan(t *testing.T) {
 		"Sells about 14.0 a week. 12 left, about 6 days. Delivery takes 7 days.",
 		"Gulf Supply: $0.95 a unit, ", "(lowest)", "Hill Beverage: $1.00 a unit, by the case of 12, ",
 		"30 units for $28.50", "38 units for $19.00", "40 units for $40.00",
-		"Supplier for products without one", "Gulf Supply · 1 product", "Hill Beverage · 1 product", "$47.50")
-	for _, not := range []string{"Their", "Plenty"} {
+		"Supplier for products without one", "Gulf Supply · 1 product", "Hill Beverage · 1 product", "$47.50",
+		"1 ticked with no supplier yet, so not in these figures.", `aria-label="Units of Cola"`)
+	if again, draft := strings.Index(page, `value="costs"`), strings.Index(page, `value="draft"`); again < 0 || draft < again {
+		t.Error("Enter in a field presses the first button, which must not make orders")
+	}
+	has("the other business's plan", call(other, http.MethodGet, nil).Body.String(), "Old Cheap: $0.25 a unit", "Their Supplier: $0.50 a unit")
+	for _, not := range []string{"Their", "Old Cheap", "Plenty"} {
 		if strings.Contains(page, not) {
 			t.Errorf("the plan shows %q", not)
 		}
@@ -169,9 +181,10 @@ func TestPurchasePlan(t *testing.T) {
 		{"too many units", form("units-"+str(cola), "1000001"), http.StatusUnprocessableEntity, "Enter a whole number of units"},
 		{"no supplier", form("supplier", ""), http.StatusUnprocessableEntity, "Choose a supplier."},
 		{"another business's supplier", form("supplier", str(theirs)), http.StatusUnprocessableEntity, "Choose a supplier."},
+		{"a supplier that is gone", form("supplier-"+str(cola), str(theirs)), http.StatusUnprocessableEntity, "can&#39;t be ordered from any more"},
 		{"nothing ticked", none, http.StatusUnprocessableEntity, "Tick at least one product"},
-		{"ordered since", form("seen-"+str(cola), "12"), http.StatusConflict, "has changed since this page was opened"},
-		{"another business's product", extra, http.StatusConflict, "has changed since this page was opened"},
+		{"ordered since", form("seen-"+str(cola), "12", "units-"+str(cola), "500"), http.StatusConflict, `aria-label="Units of Cola" value="30"`},
+		{"another business's product", extra, http.StatusConflict, "1 product you ticked no longer needs ordering"},
 	} {
 		rec := call(owner, http.MethodPost, c.form)
 		if rec.Code != c.code {
@@ -186,8 +199,8 @@ func TestPurchasePlan(t *testing.T) {
 	line := func(p int64) []repository.POLineInput {
 		return []repository.POLineInput{{ProductID: int(p), Units: 1, PackUnits: 1, UnitCostCents: 100}}
 	}
-	if _, err := repository.CreatePurchaseOrders(ctx, pool, owner.Workspace.ID, []repository.PurchaseOrderInput{
-		{SupplierID: hill, Key: "plan-together-key-1", Lines: line(cola)}, {SupplierID: gulf, Key: "plan-together-key-2", Lines: line(tea)}}, owner.User); !errors.Is(err, repository.ErrPOProduct) {
+	if _, _, err := repository.CreatePlannedOrders(ctx, pool, owner.Workspace.ID, "plan-together-key-1", []repository.PurchaseOrderInput{
+		{SupplierID: hill, Lines: line(cola)}, {SupplierID: gulf, Lines: line(tea)}}, nil, owner.User); !errors.Is(err, repository.ErrPOProduct) {
 		t.Errorf("another business's product in the second order: %v", err)
 	}
 	if got := orders(); got != 0 {
@@ -201,14 +214,45 @@ func TestPurchasePlan(t *testing.T) {
 	stale := member
 	stale.Role = domain.RoleOwner
 	gone.Workspace, gone.Role = owner.Workspace, domain.RoleOwner
+	accountant := member
+	accountant.Role = domain.RoleAccountant
 	store := owner
 	store.StoreStaffID = 1
-	for name, acct := range map[string]domain.Account{"a member": member, "a member who was an owner": stale, "a removed owner": gone, "a store login": store} {
+	for name, acct := range map[string]domain.Account{"a member": member, "a member who was an owner": stale, "an accountant": accountant, "a removed owner": gone, "a store login": store} {
 		for _, method := range []string{http.MethodGet, http.MethodPost} {
 			if rec := call(acct, method, form()); rec.Code != http.StatusForbidden {
 				t.Errorf("%s: %s is %d, want 403", name, method, rec.Code)
 			}
 		}
+	}
+
+	// A supplier that takes longer needs a larger order, and the page says so.
+	exec(`UPDATE suppliers SET lead_time_days = 21 WHERE id = $1`, hill)
+	has("a slower supplier", call(owner, http.MethodPost, form("action", "costs")).Body.String(), "Delivery takes 21 days.", "With this delivery time you need 58 units.")
+	exec(`UPDATE suppliers SET lead_time_days = 7 WHERE id = $1`, hill)
+
+	// Two managers send the same plan at the same moment: one of them orders.
+	soda := product(other, "Soda")
+	buy(other, theirs, soda, 60, 1, 50, 20)
+	sell(other, soda, 56)
+	var mu sync.Mutex
+	codes := map[int]int{}
+	var both sync.WaitGroup
+	for i := range 6 {
+		both.Go(func() {
+			rec := call(other, http.MethodPost, url.Values{"token": {fmt.Sprintf("two-managers-key-%d", i)}, "action": {"draft"}, "pick": {str(soda)},
+				"units-" + str(soda): {"38"}, "supplier-" + str(soda): {str(theirs)}, "seen-" + str(soda): {"0"}})
+			mu.Lock()
+			defer mu.Unlock()
+			codes[rec.Code]++
+		})
+	}
+	both.Wait()
+	if codes[http.StatusSeeOther] != 1 || codes[http.StatusConflict] != 5 {
+		t.Errorf("six managers at once: %v", codes)
+	}
+	if got := id(`SELECT SUM(ordered_units) FROM purchase_order_lines l JOIN purchase_orders o ON o.id = l.po_id WHERE o.status = 'draft' AND l.product_id = $1`, soda); got != 38 {
+		t.Errorf("%d units of soda in drafts, want 38", got)
 	}
 
 	// The same form sent four times makes one draft for each supplier.
@@ -229,6 +273,10 @@ func TestPurchasePlan(t *testing.T) {
 			WHERE o.supplier_id = $1 AND o.status = 'draft'`, from); got != want {
 			t.Errorf("supplier %d: %d cents, want %d", from, got, want)
 		}
+	}
+	// Going back, changing it and sending it again says so, and orders nothing.
+	if rec := call(owner, http.MethodPost, form("units-"+str(cola), "500")); rec.Header().Get("Location") != "/purchasing?done=plannedDup" || orders() != 2 {
+		t.Errorf("a used form: %d to %q, %d drafts", rec.Code, rec.Header().Get("Location"), orders())
 	}
 	has("the plan afterwards", call(owner, http.MethodGet, nil).Body.String(), "Nothing needs ordering now")
 }

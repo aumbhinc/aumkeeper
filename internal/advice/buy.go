@@ -8,9 +8,9 @@ import (
 )
 
 // The buying plan (#1730) is the reorder rules as a list an owner can order
-// from: what to buy, how many, and from whom. It uses the same pace, the same
-// delivery time and the same quantity as the recommendations, so the two
-// never disagree.
+// from: what to buy, how many, and from whom. It uses the same pace and the
+// same quantity rule as the recommendations. They take the delivery time of
+// the last order's supplier; the plan takes the one it says to order from.
 
 // maxBuyUnits is the most of one product the plan suggests.
 const maxBuyUnits = 1_000_000
@@ -33,27 +33,28 @@ func (o Offer) Packs(units int64) int64 {
 	return (units + size - 1) / size
 }
 
-// Cost is what that many units come to in whole cases, in cents.
-func (o Offer) Cost(units int64) int64 { return o.Packs(units) * o.PackCents }
-
 // BuyLine is one product to order.
 type BuyLine struct {
 	ProductID int
 	Name      string
-	Units     int64 // to order now, less what is already in an unsent order
+	Units     int64 // to order now from Suggested: Need(Suggested)
 	Stock     int64
 	OnOrder   int64 // on its way
 	Unsent    int64 // in orders not sent yet
 	PerWeek   string
 	DaysLeft  int // of stock alone; 0 when it is sold out
-	LeadDays  int
-	LeadKnown bool
 	// Offers are the suppliers it was bought from lately, cheapest first.
 	// Suggested is the one to order from, 0 with none on record: the last
 	// one, or another that charged at least 5% less.
 	Offers    []Offer
 	Suggested int
+	// Unnamed is the last delivery when it named no supplier, nil otherwise.
+	Unnamed   *Offer
 	CostCents int64 // a unit's cost on file, 0 for none
+
+	product *Product
+	rate    float64
+	leads   map[int]int
 }
 
 // Offer is the offer of a supplier. ok is false when it has none.
@@ -65,15 +66,33 @@ func (l BuyLine) Offer(supplier int) (Offer, bool) {
 	return l.Offers[i], true
 }
 
-// BuyPlan is what to order now, soonest to run out first. active says which
-// suppliers can still be ordered from. unjudged is how many products on the
-// shelf are too new, or sold too little, to say anything about.
-func BuyPlan(f *Facts, active map[int]bool) (lines []BuyLine, unjudged int) {
-	type due struct {
-		BuyLine
-		left float64
+// Lead is how many days a delivery from a supplier takes. known is false when
+// that is not on file and a time is assumed. Without a supplier it is the last
+// order's.
+func (l BuyLine) Lead(supplier int) (n int, known bool) {
+	n, ok := l.leads[supplier]
+	if !ok {
+		n = l.product.LeadDays
 	}
-	var out []due
+	if n <= 0 {
+		return assumedLead, false
+	}
+	return n, true
+}
+
+// Need is how many units to order from a supplier: enough for its delivery
+// time and coverDays more, less what is already in an unsent order.
+func (l BuyLine) Need(supplier int) int64 {
+	days, _ := l.Lead(supplier)
+	return min(max(quantityFor(l.product, l.rate, days)-l.Unsent, 0), maxBuyUnits)
+}
+
+// BuyPlan is what to order now, soonest to run out first. leads holds every
+// supplier that can still be ordered from, with its delivery time in days, 0
+// for none on file. unjudged is how many products on the shelf are too new, or
+// sold too little, to say anything about.
+func BuyPlan(f *Facts, leads map[int]int) (lines []BuyLine, unjudged int) {
+	left := func(l BuyLine) float64 { return float64(max(l.Stock, 0)+l.OnOrder) / l.rate }
 	for i := range f.Products {
 		p := &f.Products[i]
 		if !p.onShelf() {
@@ -84,50 +103,51 @@ func BuyPlan(f *Facts, active map[int]bool) (lines []BuyLine, unjudged int) {
 			unjudged++
 			continue
 		}
-		l, _ := lead(p)
-		left := float64(max(p.Stock, 0)+p.OnOrder) / rate
-		n := min(orderQuantity(p, rate)-p.Unsent, maxBuyUnits)
-		if left >= float64(l+reviewDays) || n <= 0 {
-			continue
+		b := BuyLine{ProductID: p.ID, Name: p.Name, Stock: p.Stock, OnOrder: p.OnOrder, Unsent: p.Unsent, PerWeek: perWeek(rate),
+			DaysLeft: int(float64(max(p.Stock, 0)) / rate), CostCents: p.CostCents, product: p, rate: rate, leads: leads}
+		b.offers(f.Today)
+		b.Units = b.Need(b.Suggested)
+		if days, _ := b.Lead(b.Suggested); b.Units > 0 && left(b) < float64(days+reviewDays) {
+			lines = append(lines, b)
 		}
-		b := BuyLine{ProductID: p.ID, Name: p.Name, Units: n, Stock: p.Stock, OnOrder: p.OnOrder, Unsent: p.Unsent,
-			PerWeek: perWeek(rate), DaysLeft: int(float64(max(p.Stock, 0)) / rate), LeadDays: l, LeadKnown: p.LeadDays > 0, CostCents: p.CostCents}
-		b.Offers, b.Suggested = offers(f, p, active)
-		out = append(out, due{b, left})
 	}
-	slices.SortStableFunc(out, func(a, b due) int {
-		return cmp.Or(cmp.Compare(a.left, b.left), cmp.Compare(strings.ToLower(a.Name), strings.ToLower(b.Name)), cmp.Compare(a.ProductID, b.ProductID))
+	slices.SortStableFunc(lines, func(a, b BuyLine) int {
+		return cmp.Or(cmp.Compare(left(a), left(b)), cmp.Compare(strings.ToLower(a.Name), strings.ToLower(b.Name)), cmp.Compare(a.ProductID, b.ProductID))
 	})
-	for _, d := range out {
-		lines = append(lines, d.BuyLine)
-	}
 	return lines, unjudged
 }
 
-// offers are the latest price of each supplier in the last supplierDays.
-func offers(f *Facts, p *Product, active map[int]bool) (out []Offer, suggested int) {
+// offers fills in the latest price of each supplier in the last supplierDays,
+// and which one to order from.
+func (l *BuyLine) offers(today time.Time) {
 	seen := map[int]bool{}
 	var last Offer
-	for _, b := range p.Purchases { // newest first
-		if !active[b.SupplierID] || seen[b.SupplierID] || b.UnitCents <= 0 || f.Today.Sub(b.On) > supplierDays*24*time.Hour {
+	for i, b := range l.product.Purchases { // newest first
+		if b.UnitCents <= 0 || today.Sub(b.On) > supplierDays*24*time.Hour {
 			continue
 		}
-		seen[b.SupplierID] = true
 		o := Offer{SupplierID: b.SupplierID, Supplier: b.Supplier, UnitCents: b.UnitCents, PackUnits: max(b.PackUnits, 1), PackCents: b.PackCents, On: b.On}
 		if o.PackCents <= 0 {
 			o.PackCents = cents(b.UnitCents * float64(o.PackUnits))
 		}
+		if i == 0 && b.SupplierID == 0 {
+			l.Unnamed = &o
+		}
+		if _, active := l.leads[b.SupplierID]; !active || seen[b.SupplierID] {
+			continue
+		}
+		seen[b.SupplierID] = true
 		if last.SupplierID == 0 {
 			last = o
 		}
-		out = append(out, o)
+		l.Offers = append(l.Offers, o)
 	}
-	if len(out) == 0 {
-		return nil, 0
+	if len(l.Offers) == 0 {
+		return
 	}
-	slices.SortStableFunc(out, func(a, b Offer) int { return cmp.Compare(a.UnitCents, b.UnitCents) })
-	if out[0].UnitCents <= last.UnitCents*0.95 {
-		return out, out[0].SupplierID
+	slices.SortStableFunc(l.Offers, func(a, b Offer) int { return cmp.Compare(a.UnitCents, b.UnitCents) })
+	l.Suggested = last.SupplierID
+	if best := l.Offers[0]; best.UnitCents <= last.UnitCents*0.95 {
+		l.Suggested = best.SupplierID
 	}
-	return out, last.SupplierID
 }

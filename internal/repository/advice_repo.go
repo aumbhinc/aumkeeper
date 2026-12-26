@@ -138,8 +138,9 @@ func (r *AdviceRepository) Facts(ctx context.Context, ws, userID int, now time.T
 	return f, nil
 }
 
-// Buying is what the buying plan reads: products, their sales and their last
-// deliveries. Owners and admins, who can order; ErrNotManager for others.
+// Buying is what the buying plan reads: products, their sales and what each
+// supplier last charged. Owners and admins, who can order; ErrNotManager for
+// others.
 func (r *AdviceRepository) Buying(ctx context.Context, ws, userID int, now time.Time) (*advice.Facts, error) {
 	var f *advice.Facts
 	err := r.snapshotFor(ctx, ws, userID, []string{domain.RoleOwner, domain.RoleAdmin}, func(tx pgx.Tx, loc *time.Location, cur currency.Currency) error {
@@ -150,7 +151,8 @@ func (r *AdviceRepository) Buying(ctx context.Context, ws, userID int, now time.
 		if err := q.products(ctx); err != nil {
 			return err
 		}
-		if err := q.purchases(ctx); err != nil {
+		f.Cut = len(f.Products) == maxAdviceProducts
+		if err := q.lastPrices(ctx, today.AddDate(0, 0, -advice.PriceDays)); err != nil {
 			return err
 		}
 		var err error
@@ -332,10 +334,9 @@ func (q adviceQuery) purchases(ctx context.Context) error {
 		at[q.f.Products[i].ID] = &q.f.Products[i]
 	}
 	return q.each(ctx, "deliveries", `
-		SELECT product_id, supplier_id, supplier, cents, pack_units, pack_cents, created_at FROM (
+		SELECT product_id, supplier_id, supplier, cents, created_at FROM (
 			SELECT r.product_id, COALESCE(s.id, 0) AS supplier_id, COALESCE(s.name, '') AS supplier,
-			       (r.unit_cost * 100)::float8 AS cents, r.pack_units,
-			       round(COALESCE(r.pack_cost, r.unit_cost * r.pack_units) * 100)::bigint AS pack_cents, r.created_at, r.id,
+			       (r.unit_cost * 100)::float8 AS cents, r.created_at, r.id,
 			       ROW_NUMBER() OVER (PARTITION BY r.product_id ORDER BY r.created_at DESC, r.id DESC) AS n
 			FROM stock_receipts r
 			LEFT JOIN purchase_order_lines l ON l.workspace_id = r.workspace_id AND l.id = r.po_line_id
@@ -343,6 +344,40 @@ func (q adviceQuery) purchases(ctx context.Context) error {
 			LEFT JOIN suppliers s ON s.workspace_id = o.workspace_id AND s.id = o.supplier_id
 			WHERE r.workspace_id = $1 AND r.unit_cost > 0
 		) d WHERE n <= 10 ORDER BY product_id, n`,
+		func(rows pgx.Rows) error {
+			var id int
+			var b advice.Purchase
+			var on time.Time
+			if err := rows.Scan(&id, &b.SupplierID, &b.Supplier, &b.UnitCents, &on); err != nil {
+				return err
+			}
+			b.On = config.BusinessDate(on, q.loc)
+			if p := at[id]; p != nil {
+				p.Purchases = append(p.Purchases, b)
+			}
+			return nil
+		}, q.ws)
+}
+
+// lastPrices reads each supplier's newest delivery of each product that had a
+// cost, since a day, newest first.
+func (q adviceQuery) lastPrices(ctx context.Context, since time.Time) error {
+	at := make(map[int]*advice.Product, len(q.f.Products))
+	for i := range q.f.Products {
+		at[q.f.Products[i].ID] = &q.f.Products[i]
+	}
+	return q.each(ctx, "supplier prices", `
+		SELECT product_id, supplier_id, supplier, cents, pack_units, pack_cents, created_at FROM (
+			SELECT DISTINCT ON (r.product_id, COALESCE(s.id, 0)) r.product_id, COALESCE(s.id, 0) AS supplier_id, COALESCE(s.name, '') AS supplier,
+			       (r.unit_cost * 100)::float8 AS cents, r.pack_units,
+			       round(COALESCE(r.pack_cost, r.unit_cost * r.pack_units) * 100)::bigint AS pack_cents, r.created_at, r.id
+			FROM stock_receipts r
+			LEFT JOIN purchase_order_lines l ON l.workspace_id = r.workspace_id AND l.id = r.po_line_id
+			LEFT JOIN purchase_orders o ON o.workspace_id = l.workspace_id AND o.id = l.po_id
+			LEFT JOIN suppliers s ON s.workspace_id = o.workspace_id AND s.id = o.supplier_id
+			WHERE r.workspace_id = $1 AND r.unit_cost > 0 AND r.created_at >= $2
+			ORDER BY r.product_id, COALESCE(s.id, 0), r.created_at DESC, r.id DESC
+		) d ORDER BY product_id, created_at DESC, id DESC`,
 		func(rows pgx.Rows) error {
 			var id int
 			var b advice.Purchase
@@ -355,7 +390,7 @@ func (q adviceQuery) purchases(ctx context.Context) error {
 				p.Purchases = append(p.Purchases, b)
 			}
 			return nil
-		}, q.ws)
+		}, q.ws, config.BusinessDayStart(since, q.loc))
 }
 
 func (q adviceQuery) periods(ctx context.Context) error {
