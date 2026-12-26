@@ -930,10 +930,16 @@ func buildRoutesWithMailer(renderer *render.Renderer, pool *pgxpool.Pool, mailer
 	handoffsHandler := protect(handlers.NewHandoffsHandler(checklistService))
 	mux.Handle("POST /checklists/handoff", handoffsHandler)
 	mux.Handle("POST /handoffs/{id}/resolve", handoffsHandler)
+	// Routines: work that comes back by time, shift or event (#1405).
+	var routineService *services.RoutineService
+	if pool != nil {
+		routineService = services.NewRoutineService(repository.NewRoutineRepository(repository.New(pool)), taskService, config.Location())
+	}
 	var scheduleService *services.ScheduleService
 	if pool != nil {
 		scheduleService = services.NewScheduleService(repository.NewShiftRepository(repository.New(pool)), repository.NewPayrollRepository(repository.New(pool)))
-		scheduleHandler := protect(handlers.NewScheduleHandler(renderer, scheduleService, staffService, config.Location()))
+		// A published week is checked against the routines (#1429).
+		scheduleHandler := protect(handlers.NewScheduleHandler(renderer, scheduleService, staffService, config.Location()).WithRoutines(routineService))
 		mux.Handle("GET /schedule", scheduleHandler)
 		mux.Handle("POST /schedule/shifts", scheduleHandler)
 		mux.Handle("GET /schedule/shifts/{id}/edit", scheduleHandler)
@@ -944,16 +950,17 @@ func buildRoutesWithMailer(renderer *render.Renderer, pool *pgxpool.Pool, mailer
 		mux.Handle("POST /schedule/repeat", scheduleHandler)
 		mux.Handle("POST /schedule/repeat/{batch}/undo", scheduleHandler)
 	}
-	// Routines: work that comes back by time, shift or event (#1405).
-	var routineService *services.RoutineService
-	if pool != nil {
-		routineService = services.NewRoutineService(repository.NewRoutineRepository(repository.New(pool)), taskService, config.Location())
-	}
 	routinesHandler := handlers.NewRoutinesHandler(renderer, routineService, staffService, config.Location())
 	if pool != nil && reportService != nil {
 		routinesHandler.WithResults(services.NewResultsService(repository.NewRoutineRepository(repository.New(pool)), reportService, config.Location()))
 	}
 	registerRoutines(mux, protect(routinesHandler))
+	// Whether a published week's crew can do the routines, and better
+	// times for recommended work, applied with one tap (#1429).
+	routineFit := protect(handlers.NewRoutineFitHandler(renderer, routineService, config.Location()))
+	for _, p := range []string{"GET /routines/fit", "POST /routines/fit/apply", "POST /routines/fit/undo/{batch}"} {
+		mux.Handle(p, routineFit)
+	}
 	myDayHandler := protect(handlers.NewMyDayHandler(renderer, myDayService, taskService, config.Location()).WithChecklists(checklistService).WithSchedule(scheduleService).WithRoutines(routineService))
 	mux.Handle("/myday", myDayHandler)
 	mux.Handle("/myday/", myDayHandler)
@@ -1772,6 +1779,7 @@ func registerRoutines(mux handlers.Router, h http.Handler) {
 	for _, p := range []string{
 		"GET /routines", "GET /routines/report", "GET /routines/workload", "GET /routines/results", "GET /routines/week", "GET /routines/own.csv", "GET /routines/{id}/edit", "POST /routines/site",
 		"POST /routines/settings", "POST /routines/stage", "POST /routines/import",
+		"GET /routines/template",
 		"POST /routines/approve", "POST /routines/discard", "POST /routines/estimates",
 		"POST /routines/{id}/edit", "POST /routines/{id}/status",
 		"GET /rounds/{id}", "GET /rounds/{id}/photo",

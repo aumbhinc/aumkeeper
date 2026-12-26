@@ -48,3 +48,40 @@ func TestReadOldCharacterSets(t *testing.T) {
 		}
 	}
 }
+
+// A percentage is stored as a fraction. The caller is told which cells
+// Excel shows that way, and which sheets the owner hid (#1427).
+func TestReadXLSXPercentAndHiddenSheets(t *testing.T) {
+	sheet := func(cells string) string {
+		return `<worksheet><sheetData><row r="1">` + cells + `</row></sheetData></worksheet>`
+	}
+	sheets, err := Read(workbook(t, map[string]string{
+		"xl/workbook.xml":            `<workbook xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships"><sheets><sheet name="Old" sheetId="1" r:id="a" state="hidden"/><sheet name="Now" sheetId="2" r:id="b"/></sheets></workbook>`,
+		"xl/_rels/workbook.xml.rels": `<Relationships><Relationship Id="a" Target="worksheets/sheet1.xml"/><Relationship Id="b" Target="worksheets/sheet2.xml"/></Relationships>`,
+		"xl/styles.xml":              `<styleSheet><numFmts><numFmt numFmtId="164" formatCode="0.0&quot;%&quot;"/><numFmt numFmtId="165" formatCode="#,##0.0%"/></numFmts><cellXfs><xf numFmtId="0"/><xf numFmtId="9"/><xf numFmtId="164"/><xf numFmtId="165"/></cellXfs></styleSheet>`,
+		"xl/worksheets/sheet1.xml":   sheet(`<c r="A1" t="inlineStr"><is><t>gone</t></is></c>`),
+		"xl/worksheets/sheet2.xml":   sheet(`<c r="A1" s="1"><v>0.5</v></c><c r="B1" s="2"><v>30</v></c><c r="C1" s="3"><v>0.125</v></c><c r="D1"><v>30</v></c>`),
+	}))
+	if err != nil || len(sheets) != 2 {
+		t.Fatal(sheets, err)
+	}
+	if sheets[0].Name != "Now" || sheets[0].Hidden || sheets[1].Name != "Old" || !sheets[1].Hidden {
+		t.Errorf("sheets: %+v", sheets)
+	}
+	// A % in quotation marks is only text beside the number.
+	if r := sheets[0].Rows[0]; !slices.Equal(r.Percent, []bool{true, false, true}) || !slices.Equal(r.Cells, []string{"0.5", "30", "0.125", "30"}) {
+		t.Errorf("percent %v cells %q", r.Percent, r.Cells)
+	}
+}
+
+// Excel stores 00:30 a hair under half an hour. It is shown as Excel
+// shows it, not a minute early.
+func TestReadXLSXTimesToTheSecond(t *testing.T) {
+	rows, err := one(workbook(t, map[string]string{
+		"xl/styles.xml":            `<styleSheet><cellXfs><xf numFmtId="0"/><xf numFmtId="20"/></cellXfs></styleSheet>`,
+		"xl/worksheets/sheet1.xml": `<worksheet><sheetData><row r="1"><c r="A1" s="1"><v>0.020833333333333332</v></c><c r="B1" s="1"><v>0.2291666666666667</v></c></row></sheetData></worksheet>`,
+	}))
+	if err != nil || !slices.Equal(rows[0].Cells, []string{"00:30", "05:30"}) {
+		t.Errorf("%v %v", rows, err)
+	}
+}

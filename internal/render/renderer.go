@@ -270,6 +270,8 @@ type RenderData struct {
 	MyDay MyDayView
 	// Checklists is the daily checklist progress and management page (/checklists).
 	Checklists ChecklistsView
+	// RoutineImport is what a spreadsheet of routines would add (#1427).
+	RoutineImport RoutineImportView
 	// Routines is the routines setup page, and Round one round or a report.
 	Routines RoutinesView
 	Round    RoundView
@@ -277,6 +279,8 @@ type RenderData struct {
 	Workload WorkloadView
 	Results  ResultsView
 	Week     WeekView
+	// Fit is a published week's crew against the routines (#1429).
+	Fit CrewFitView
 	// Catalog is the view model for the catalog page.
 	Catalog CatalogView
 
@@ -2371,6 +2375,9 @@ type ProductDetailView struct {
 	// Age is the product's age restriction (#1166); nil when the viewer
 	// can't change it.
 	Age *ProductAgeView
+	// Prep is the product's usual preparation time (#1555); nil when the
+	// viewer can't change it.
+	Prep *ProductPrepView
 
 	Notice string
 	Error  string
@@ -2719,6 +2726,9 @@ type ScheduleView struct {
 	UndoRepeat int
 	// Repeat is the form for repeating a day or a shift on other days.
 	Repeat *ScheduleRepeatView
+	// RoutineFit says when a published week's crew can't do the routines
+	// that are on (#1429).
+	RoutineFit *RoutineFitNotice
 }
 
 // ScheduleRepeatView is the "repeat on other days" form (#1738).
