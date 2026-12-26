@@ -10,8 +10,9 @@ import (
 	"aumkeeper/internal/repository"
 )
 
-// InvoiceTermsDays is how long after issue an invoice is due.
-const InvoiceTermsDays = 30
+// InvoiceTermsDays is how long after issue an invoice is due. Fulfilling
+// an order that has none issues it on the same terms (#1662).
+const InvoiceTermsDays = repository.InvoiceTermsDays
 
 var (
 	// ErrInvoiceCancelledOrder: cancelled orders cannot be invoiced.
