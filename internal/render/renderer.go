@@ -275,6 +275,8 @@ type RenderData struct {
 	Round    RoundView
 	Report   RoutineReportView
 	Workload WorkloadView
+	Results  ResultsView
+	Week     WeekView
 	// Catalog is the view model for the catalog page.
 	Catalog CatalogView
 
@@ -553,6 +555,9 @@ type ProductReportRow struct {
 	Margin         string
 	CostKnown      bool
 	HasMargin      bool
+	// MadeToOrder: the cost is the owner's estimate for a dish (#1158), so
+	// the profit and margin are incomplete. On the total, some row's is.
+	MadeToOrder bool
 }
 
 // DayBar is one day in the sales chart; Pct is its height (0-100).
@@ -643,8 +648,10 @@ type InvoiceRow struct {
 	SellerNumber, SellerNumberLabel string
 	IssueDate                       string
 	DueDate                         string
-	PaidOn                          string
-	Amount                          float64
+	// IssueISO and DueISO fill the change dates form ("2026-10-29").
+	IssueISO, DueISO, OrderDate string
+	PaidOn                      string
+	Amount                      float64
 	// Status is unpaid, overdue, paid or void.
 	Status      string
 	StatusLabel string // "Unpaid", "Overdue", "Paid", "Void"
@@ -2887,7 +2894,10 @@ type AIUsageView struct {
 	AtCap               bool
 	Stopped             bool   // the platform stop is on
 	OwnerCap            string // the owner's own cap in dollars, "" when none
-	Features            []AIFeatureUse
+	// LabelUSD says "US dollars" at the cap field: the business uses another
+	// currency (#1343).
+	LabelUSD bool
+	Features []AIFeatureUse
 }
 
 // AIFeatureUse is one feature's line on the AI spending card.

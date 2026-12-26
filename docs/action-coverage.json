@@ -1151,7 +1151,7 @@
       "status": "blocked:owner-decision",
       "tool": "",
       "autonomy": "none",
-      "note": "The owner reviews the cash history before the first drawer day and confirms clearing it to opening balance equity, once (#831)."
+      "note": "The owner reviews the cash history before the first drawer day and confirms clearing it to opening balance equity (#831). Cash recorded or removed for those days later shows as a difference to confirm in a further entry (#1657)."
     },
     {
       "key": "GET /executive/products",
@@ -1452,6 +1452,17 @@
       "tool": "",
       "autonomy": "none",
       "note": "Sends email to customers."
+    },
+    {
+      "key": "POST /invoices/{}/dates",
+      "surface": "form",
+      "route": "/invoices/",
+      "job": "customer-follow-up",
+      "service": "services.InvoiceService",
+      "permission": "owner-admin",
+      "status": "blocked:no-typed-tool",
+      "tool": "",
+      "autonomy": "none"
     },
     {
       "key": "POST /invoices/{}/email",
@@ -4145,6 +4156,42 @@
       "tool": "",
       "autonomy": "none",
       "note": "Routines (#1405): compares planned work with a crew the owner types. It changes nothing."
+    },
+    {
+      "key": "GET /routines/results",
+      "surface": "route",
+      "route": "GET /routines/results",
+      "job": "team-operations",
+      "service": "services.ResultsService",
+      "permission": "owner-admin",
+      "status": "exception:read-only",
+      "tool": "",
+      "autonomy": "none",
+      "note": "Routines (#1428): compares the business with itself. It changes nothing."
+    },
+    {
+      "key": "GET /routines/week",
+      "surface": "route",
+      "route": "GET /routines/week",
+      "job": "team-operations",
+      "service": "services.ResultsService",
+      "permission": "owner-admin",
+      "status": "exception:read-only",
+      "tool": "",
+      "autonomy": "none",
+      "note": "Routines (#1428): the owner's weekly report. It changes nothing."
+    },
+    {
+      "key": "GET /routines/own.csv",
+      "surface": "route",
+      "route": "GET /routines/own.csv",
+      "job": "team-operations",
+      "service": "services.RoutineService",
+      "permission": "owner-admin",
+      "status": "exception:read-only",
+      "tool": "",
+      "autonomy": "none",
+      "note": "Routines (#1428): downloads the routines the business wrote itself, for another store."
     },
     {
       "key": "POST /answers/save",

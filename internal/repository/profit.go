@@ -54,7 +54,6 @@ func readProfit(ctx context.Context, conn db, ws int, from, to time.Time) (Profi
 			       COUNT(i.order_id) = 0 OR COUNT(`+lineCost+`) <> COUNT(i.order_id) AS incomplete
 			FROM orders o
 			LEFT JOIN order_items i ON i.order_id = o.id
-			LEFT JOIN products p ON p.id = i.product_id AND p.workspace_id = o.workspace_id
 			WHERE o.workspace_id = $1 AND o.status = 'fulfilled'
 			  AND o.order_date BETWEEN $2::date AND $3::date
 			GROUP BY o.id, o.total, o.tax
@@ -62,7 +61,6 @@ func readProfit(ctx context.Context, conn db, ws int, from, to time.Time) (Profi
 			SELECT x.reversal_id, i.stock_tracked,
 			       COALESCE(x.cost_cents, ((`+lineCost+`) * 100)::bigint * x.quantity * i.pack_units) AS cost_cents
 			FROM sale_reversal_items x JOIN order_items i ON i.id = x.item_id JOIN orders o ON o.id = i.order_id
-			LEFT JOIN products p ON p.id = i.product_id AND p.workspace_id = o.workspace_id
 			WHERE o.workspace_id = $1
 		), per_reversal AS (
 			SELECT r.id, r.net_cents, COALESCE(SUM(i.cost_cents), 0) AS cost_cents,
