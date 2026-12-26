@@ -62,7 +62,7 @@ const (
 
 // Register adds the performance routes to mux, each wrapped by wrap (for
 // example sign-in checks).
-func (h *PerformanceHandler) Register(mux *http.ServeMux, wrap func(http.Handler) http.Handler) {
+func (h *PerformanceHandler) Register(mux Router, wrap func(http.Handler) http.Handler) {
 	if wrap == nil {
 		wrap = func(h http.Handler) http.Handler { return h }
 	}
@@ -180,7 +180,7 @@ func (h *PerformanceHandler) filters(r *http.Request, view *render.PerformanceVi
 	if key == "" && allTime {
 		key = "all"
 	}
-	p, err := h.Service.ResolvePeriod(key, q.Get("from"), q.Get("to"))
+	p, err := h.Service.ResolvePeriod(r.Context(), key, q.Get("from"), q.Get("to"))
 	var fe services.FieldErrors
 	if errors.As(err, &fe) {
 		view.FilterErrors = fe
@@ -189,7 +189,7 @@ func (h *PerformanceHandler) filters(r *http.Request, view *render.PerformanceVi
 		if allTime {
 			fallback = "all"
 		}
-		p, _ = h.Service.ResolvePeriod(fallback, "", "")
+		p, _ = h.Service.ResolvePeriod(r.Context(), fallback, "", "")
 	}
 	view.Period, view.PeriodLabel = p.Key, p.Label
 	if p.Key == "custom" {
@@ -521,8 +521,8 @@ func (h *PerformanceHandler) scorecard(w http.ResponseWriter, r *http.Request, s
 	card.MonthlyRating = ratingBars(sc.Monthly, "month")
 	card.WeeklyTasks = taskBars(sc.Weekly, "week")
 
-	loc := h.Service.Location()
-	today := h.Service.Today()
+	loc := h.Service.Location(r.Context())
+	today := h.Service.Today(r.Context())
 	for _, rv := range sc.Reviews {
 		row := render.PerfReviewRow{
 			TaskID: rv.TaskID, Title: rv.TaskTitle, Training: rv.TaskKind == domain.TaskKindTraining,
@@ -827,7 +827,7 @@ func (h *PerformanceHandler) showReview(w http.ResponseWriter, r *http.Request, 
 		h.fail(w, "review form", err)
 		return
 	}
-	loc := h.Service.Location()
+	loc := h.Service.Location(r.Context())
 	form := &render.PerfReviewForm{
 		TaskID: t.ID, TaskTitle: t.Title, TaskNotes: t.Notes, Training: t.Kind == domain.TaskKindTraining,
 		StaffID: t.StaffID, StaffName: t.StaffName, Errors: errs,
@@ -996,7 +996,7 @@ func (h *PerformanceHandler) team(w http.ResponseWriter, r *http.Request) {
 		h.render(w, r, http.StatusOK, "performance", "Rate your team", view)
 		return
 	}
-	loc := h.Service.Location()
+	loc := h.Service.Location(r.Context())
 	team := &render.PerfTeam{Linked: len(tr.Mine) > 0, Days: services.RateableDays}
 	person := func(st domain.Staff) render.PerfTeamPerson {
 		name := strings.TrimSpace(strings.Join([]string{st.FirstName, st.LastName}, " "))

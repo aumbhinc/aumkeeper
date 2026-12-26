@@ -10,6 +10,7 @@ package repository
 // A delivery form that is submitted twice receives once.
 
 import (
+	"cmp"
 	"context"
 	"errors"
 	"fmt"
@@ -18,6 +19,7 @@ import (
 	"unicode/utf8"
 
 	"aumkeeper/internal/accounting"
+	"aumkeeper/internal/currency"
 	"aumkeeper/internal/domain"
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgconn"
@@ -44,7 +46,7 @@ var (
 	ErrSupplierArchived    = errors.New("that supplier is archived")
 	ErrPOKey               = errors.New("order form key is missing or malformed")
 	ErrPOText              = errors.New("order note or reference is too long")
-	ErrPOLines             = errors.New("an order needs 1 to 200 lines, each a different product with whole units above zero and a cost in range")
+	ErrPOLines             = errors.New("an order needs 1 to 200 lines, each a different product with whole units above zero, a case size and a cost in range")
 	ErrPOProduct           = errors.New("a product on the order is not an active product of this business")
 	ErrPOState             = errors.New("the order is not in a state that allows that")
 	ErrPOReceiveLine       = errors.New("a received line is not on this order")
@@ -56,6 +58,9 @@ var (
 	ErrSupplierInvoiceUsed = errors.New("that supplier invoice was already recorded")
 	ErrNoInventoryAccount  = errors.New("the books have no active inventory or accounts payable account")
 	ErrNoReorder           = errors.New("no product needs reordering")
+	ErrBillTax             = errors.New("the tax on a bill is from zero to the bill's total")
+	ErrBillTaxChanged      = errors.New("how tax on purchases is treated changed since the bill was entered")
+	ErrBillTaxAccount      = errors.New("the books' recoverable tax account is archived, or its code is used for something else")
 	ErrBillPeriodClosed    = errors.New("the books are closed for that date: record the bill on a later date")
 )
 
@@ -75,8 +80,15 @@ type Supplier struct {
 	Terms        string
 	LeadTimeDays int
 	Notes        string
-	Archived     bool
-	CreatedAt    time.Time
+	// Kind is one of the SupplierKind constants.
+	Kind    string
+	Address string
+	Website string
+	// AccountNumber is the business's own number with the supplier, not a
+	// bank account.
+	AccountNumber string
+	Archived      bool
+	CreatedAt     time.Time
 }
 
 // SupplierInput is the supplier form.
@@ -88,9 +100,19 @@ type SupplierInput struct {
 	Terms        string
 	LeadTimeDays int
 	Notes        string
+	// Kind "" is stock for sale, as every supplier was before kinds.
+	Kind          string
+	Address       string
+	Website       string
+	AccountNumber string
 }
 
-// POLine is one product on an order, in single units.
+// POLine is one product on an order. It counts in the unit it was ordered in:
+// OrderedUnits, ReceivedUnits and CancelledUnits are single units when
+// PackUnits is 1, and cases of PackUnits when it is more, and UnitCostCents is
+// the cost of one of those, a whole case on a case line (#1743). So a count
+// times UnitCostCents is exact money as it stands, and a count is stock units
+// only through the Stock methods.
 type POLine struct {
 	ID             int64
 	ProductID      int
@@ -100,10 +122,31 @@ type POLine struct {
 	ReceivedUnits  int
 	CancelledUnits int
 	UnitCostCents  int64
+	// PackUnits is how many stock units one of what the line counts holds: 1
+	// for single units, as is a line that leaves it 0.
+	PackUnits int
 }
 
-// Outstanding is what is still expected: ordered less received and cancelled.
+// Outstanding is what is still expected, in the line's own unit: ordered less
+// received and cancelled.
 func (l POLine) Outstanding() int { return l.OrderedUnits - l.ReceivedUnits - l.CancelledUnits }
+
+func (l POLine) pack() int { return cmp.Or(l.PackUnits, 1) }
+
+// ByCase reports whether the line counts cases.
+func (l POLine) ByCase() bool { return l.PackUnits > 1 }
+
+// StockOrdered is OrderedUnits in stock units.
+func (l POLine) StockOrdered() int { return l.OrderedUnits * l.pack() }
+
+// StockReceived is ReceivedUnits in stock units.
+func (l POLine) StockReceived() int { return l.ReceivedUnits * l.pack() }
+
+// StockOutstanding is Outstanding in stock units.
+func (l POLine) StockOutstanding() int { return l.Outstanding() * l.pack() }
+
+// poStockOutstandingSQL is StockOutstanding for a purchase_order_lines row l.
+const poStockOutstandingSQL = `((l.ordered_units - l.received_units - l.cancelled_units) * l.pack_units)`
 
 // PurchaseOrder is an order to one supplier.
 type PurchaseOrder struct {
@@ -126,7 +169,7 @@ type PurchaseOrder struct {
 // Label is the order's number as printed: PO-0007.
 func (o PurchaseOrder) Label() string { return fmt.Sprintf("PO-%04d", o.Number) }
 
-// OrderedCents is what the order was for, at the agreed unit costs.
+// OrderedCents is what the order was for, at the agreed costs.
 func (o PurchaseOrder) OrderedCents() int64 {
 	var c int64
 	for _, l := range o.Lines {
@@ -135,17 +178,15 @@ func (o PurchaseOrder) OrderedCents() int64 {
 	return c
 }
 
-// OutstandingUnits is how many units are still expected.
+// OutstandingUnits is how many stock units are still expected: the one unit
+// that lines of cases and lines of single units add up in.
 func (o PurchaseOrder) OutstandingUnits() int {
 	n := 0
 	for _, l := range o.Lines {
-		n += l.Outstanding()
+		n += l.StockOutstanding()
 	}
 	return n
 }
-
-// centsText formats cents as dollars for messages.
-func centsText(c int64) string { return fmt.Sprintf("$%d.%02d", c/100, c%100) }
 
 func poUnique(err error) bool {
 	var pgErr *pgconn.PgError
@@ -201,7 +242,13 @@ func cleanSupplier(in SupplierInput) SupplierInput {
 	in.Email = strings.TrimSpace(in.Email)
 	in.Phone = strings.TrimSpace(in.Phone)
 	in.Terms = strings.Join(strings.Fields(in.Terms), " ")
-	in.Notes = strings.TrimSpace(in.Notes)
+	in.Notes = strings.TrimSpace(strings.ReplaceAll(in.Notes, "\r\n", "\n"))
+	in.Address = strings.Join(strings.Fields(in.Address), " ")
+	in.Website = strings.TrimSpace(in.Website)
+	in.AccountNumber = strings.Join(strings.Fields(in.AccountNumber), " ")
+	if in.Kind == "" {
+		in.Kind = SupplierKindInventory
+	}
 	return in
 }
 
@@ -211,8 +258,12 @@ func validSupplier(in SupplierInput) error {
 		return ErrSupplierName
 	case utf8.RuneCountInString(in.ContactName) > 120, utf8.RuneCountInString(in.Email) > 254,
 		utf8.RuneCountInString(in.Phone) > 40, utf8.RuneCountInString(in.Terms) > 120,
-		utf8.RuneCountInString(in.Notes) > 1000, in.LeadTimeDays < 0, in.LeadTimeDays > 365:
+		utf8.RuneCountInString(in.Notes) > 1000, in.LeadTimeDays < 0, in.LeadTimeDays > 365,
+		utf8.RuneCountInString(in.Address) > 300, utf8.RuneCountInString(in.Website) > 200,
+		utf8.RuneCountInString(in.AccountNumber) > 80:
 		return ErrSupplierText
+	case !ValidSupplierKind(in.Kind):
+		return ErrSupplierKind
 	}
 	return nil
 }
@@ -227,11 +278,13 @@ func CreateSupplier(ctx context.Context, pool *pgxpool.Pool, ws int, in Supplier
 		return Supplier{}, err
 	}
 	s := Supplier{Name: in.Name, ContactName: in.ContactName, Email: in.Email, Phone: in.Phone,
-		Terms: in.Terms, LeadTimeDays: in.LeadTimeDays, Notes: in.Notes}
+		Terms: in.Terms, LeadTimeDays: in.LeadTimeDays, Notes: in.Notes,
+		Kind: in.Kind, Address: in.Address, Website: in.Website, AccountNumber: in.AccountNumber}
 	err := pool.QueryRow(ctx, `
-		INSERT INTO suppliers (workspace_id, name, contact_name, email, phone, terms, lead_time_days, notes)
-		VALUES ($1, $2, $3, $4, $5, $6, $7, $8) RETURNING id, created_at`,
-		ws, in.Name, in.ContactName, in.Email, in.Phone, in.Terms, in.LeadTimeDays, in.Notes).Scan(&s.ID, &s.CreatedAt)
+		INSERT INTO suppliers (workspace_id, name, contact_name, email, phone, terms, lead_time_days, notes, kind, address, website, account_number)
+		VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12) RETURNING id, created_at`,
+		ws, in.Name, in.ContactName, in.Email, in.Phone, in.Terms, in.LeadTimeDays, in.Notes,
+		in.Kind, in.Address, in.Website, in.AccountNumber).Scan(&s.ID, &s.CreatedAt)
 	if poUnique(err) {
 		return Supplier{}, ErrSupplierExists
 	}
@@ -260,25 +313,45 @@ func ArchiveSupplier(ctx context.Context, pool *pgxpool.Pool, ws int, id int64, 
 // ListSuppliers returns the business's suppliers by name.
 func ListSuppliers(ctx context.Context, q poReader, ws int, includeArchived bool) ([]Supplier, error) {
 	rows, err := q.Query(ctx, `
-		SELECT id, name, contact_name, email, phone, terms, lead_time_days, notes, archived_at IS NOT NULL, created_at
-		FROM suppliers WHERE workspace_id = $1 AND ($2 OR archived_at IS NULL) ORDER BY lower(name), id`, ws, includeArchived)
+		SELECT `+supplierColumns+`
+		FROM suppliers s WHERE s.workspace_id = $1 AND ($2 OR s.archived_at IS NULL) ORDER BY lower(s.name), s.id`, ws, includeArchived)
 	if err != nil {
 		return nil, fmt.Errorf("list suppliers: %w", err)
 	}
-	return pgx.CollectRows(rows, func(r pgx.CollectableRow) (Supplier, error) {
-		var s Supplier
-		err := r.Scan(&s.ID, &s.Name, &s.ContactName, &s.Email, &s.Phone, &s.Terms, &s.LeadTimeDays, &s.Notes, &s.Archived, &s.CreatedAt)
-		return s, err
-	})
+	return pgx.CollectRows(rows, scanSupplier)
+}
+
+// supplierColumns are a suppliers row s, as scanSupplier reads it.
+const supplierColumns = `s.id, s.name, s.contact_name, s.email, s.phone, s.terms, s.lead_time_days, s.notes,
+	s.kind, s.address, s.website, s.account_number, s.archived_at IS NOT NULL, s.created_at`
+
+func scanSupplier(r pgx.CollectableRow) (Supplier, error) {
+	var s Supplier
+	err := r.Scan(&s.ID, &s.Name, &s.ContactName, &s.Email, &s.Phone, &s.Terms, &s.LeadTimeDays, &s.Notes,
+		&s.Kind, &s.Address, &s.Website, &s.AccountNumber, &s.Archived, &s.CreatedAt)
+	return s, err
 }
 
 // ---- Purchase orders ----
 
-// POLineInput is one line of a new order.
+// POLineInput is one line of a new order. With PackUnits above 1, Units counts
+// cases of that many and UnitCostCents is the cost of one case, as on POLine.
 type POLineInput struct {
 	ProductID     int
 	Units         int
 	UnitCostCents int64
+	// PackUnits is the case size; 0 and 1 are single units.
+	PackUnits int
+}
+
+// pack is the line's case size, 1 for single units.
+func (l POLineInput) pack() int { return cmp.Or(l.PackUnits, 1) }
+
+// validCount reports whether the line's count and case size are in range,
+// also as the stock units they come to.
+func (l POLineInput) validCount() bool {
+	return l.Units > 0 && l.Units <= MaxReceiptUnits && l.pack() >= 1 && l.pack() <= MaxPackUnits &&
+		int64(l.Units)*int64(l.pack()) <= MaxReceiptUnits
 }
 
 // PurchaseOrderInput is a new order. Key makes creating it twice make one.
@@ -305,7 +378,7 @@ func CreatePurchaseOrder(ctx context.Context, pool *pgxpool.Pool, ws int, in Pur
 	}
 	seen := map[int]bool{}
 	for _, l := range in.Lines {
-		if l.ProductID <= 0 || l.Units <= 0 || l.Units > MaxReceiptUnits || l.UnitCostCents < 0 || l.UnitCostCents > maxCents || seen[l.ProductID] {
+		if l.ProductID <= 0 || !l.validCount() || l.UnitCostCents < 0 || l.UnitCostCents > maxCents || seen[l.ProductID] {
 			return PurchaseOrder{}, ErrPOLines
 		}
 		seen[l.ProductID] = true
@@ -365,8 +438,8 @@ func CreatePurchaseOrder(ctx context.Context, pool *pgxpool.Pool, ws int, in Pur
 	}
 	for _, l := range in.Lines {
 		if _, err := tx.Exec(ctx, `
-			INSERT INTO purchase_order_lines (workspace_id, po_id, product_id, ordered_units, unit_cost_cents)
-			VALUES ($1, $2, $3, $4, $5)`, ws, id, l.ProductID, l.Units, l.UnitCostCents); err != nil {
+			INSERT INTO purchase_order_lines (workspace_id, po_id, product_id, ordered_units, unit_cost_cents, pack_units)
+			VALUES ($1, $2, $3, $4, $5, $6)`, ws, id, l.ProductID, l.Units, l.UnitCostCents, l.pack()); err != nil {
 			return PurchaseOrder{}, fmt.Errorf("add order line: %w", err)
 		}
 	}
@@ -398,7 +471,7 @@ func GetPurchaseOrder(ctx context.Context, q poReader, ws int, id int64) (Purcha
 		return PurchaseOrder{}, fmt.Errorf("read order: %w", err)
 	}
 	rows, err := q.Query(ctx, `
-		SELECT l.id, l.product_id, p.sku, p.name, l.ordered_units, l.received_units, l.cancelled_units, l.unit_cost_cents
+		SELECT l.id, l.product_id, p.sku, p.name, l.ordered_units, l.received_units, l.cancelled_units, l.unit_cost_cents, l.pack_units
 		FROM purchase_order_lines l
 		JOIN products p ON p.workspace_id = l.workspace_id AND p.id = l.product_id
 		WHERE l.workspace_id = $1 AND l.po_id = $2 ORDER BY l.id`, ws, id)
@@ -407,13 +480,26 @@ func GetPurchaseOrder(ctx context.Context, q poReader, ws int, id int64) (Purcha
 	}
 	o.Lines, err = pgx.CollectRows(rows, func(r pgx.CollectableRow) (POLine, error) {
 		var l POLine
-		err := r.Scan(&l.ID, &l.ProductID, &l.SKU, &l.Name, &l.OrderedUnits, &l.ReceivedUnits, &l.CancelledUnits, &l.UnitCostCents)
+		err := r.Scan(&l.ID, &l.ProductID, &l.SKU, &l.Name, &l.OrderedUnits, &l.ReceivedUnits, &l.CancelledUnits, &l.UnitCostCents, &l.PackUnits)
 		return l, err
 	})
 	if err != nil {
 		return PurchaseOrder{}, fmt.Errorf("read order lines: %w", err)
 	}
 	return o, nil
+}
+
+// PurchaseOrderByKey is the order a form's key made, or ErrNotFound.
+func PurchaseOrderByKey(ctx context.Context, q poReader, ws int, key string) (int64, error) {
+	var id int64
+	err := q.QueryRow(ctx, `SELECT id FROM purchase_orders WHERE workspace_id = $1 AND request_key = $2`, ws, key).Scan(&id)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return 0, ErrNotFound
+	}
+	if err != nil {
+		return 0, fmt.Errorf("read order by key: %w", err)
+	}
+	return id, nil
 }
 
 // ListPurchaseOrders returns the business's orders, newest first. A
@@ -573,9 +659,10 @@ func CancelPurchaseOrder(ctx context.Context, pool *pgxpool.Pool, ws int, id int
 
 // ---- Receiving ----
 
-// POReceiveLine is one line of a delivery: how many units of an order line
-// arrived, and optionally the unit cost actually charged when it differs
-// from the order's.
+// POReceiveLine is one line of a delivery: how many of an order line arrived,
+// and optionally the cost of one actually charged when it differs from the
+// order's. Both are in the line's own unit: whole cases, and the cost of a
+// case, on a line ordered by the case.
 type POReceiveLine struct {
 	LineID        int64
 	Units         int
@@ -649,11 +736,11 @@ func ReceivePurchaseOrder(ctx context.Context, pool *pgxpool.Pool, ws int, poID 
 		return POReceiveResult{}, fmt.Errorf("read order number: %w", err)
 	}
 	type lineState struct {
-		product, ordered, received, cancelled int
-		cost                                  int64
+		product, ordered, received, cancelled, pack int
+		cost                                        int64
 	}
 	rows, err := tx.Query(ctx, `
-		SELECT id, product_id, ordered_units, received_units, cancelled_units, unit_cost_cents
+		SELECT id, product_id, ordered_units, received_units, cancelled_units, unit_cost_cents, pack_units
 		FROM purchase_order_lines WHERE workspace_id = $1 AND po_id = $2 ORDER BY id FOR NO KEY UPDATE`, ws, poID)
 	if err != nil {
 		return POReceiveResult{}, fmt.Errorf("lock order lines: %w", err)
@@ -663,7 +750,7 @@ func ReceivePurchaseOrder(ctx context.Context, pool *pgxpool.Pool, ws int, poID 
 	for rows.Next() {
 		var id int64
 		var s lineState
-		if err := rows.Scan(&id, &s.product, &s.ordered, &s.received, &s.cancelled, &s.cost); err != nil {
+		if err := rows.Scan(&id, &s.product, &s.ordered, &s.received, &s.cancelled, &s.cost, &s.pack); err != nil {
 			rows.Close()
 			return POReceiveResult{}, fmt.Errorf("read order line: %w", err)
 		}
@@ -745,9 +832,11 @@ func ReceivePurchaseOrder(ctx context.Context, pool *pgxpool.Pool, ws int, poID 
 		if l.UnitCostCents != nil {
 			cost = *l.UnitCostCents
 		}
-		rc, err := ReceiveStockTx(ctx, tx, ws, s.product, ReceiptInput{
-			Packs: l.Units, PackCostCents: &cost, VendorRef: ref, Note: in.Note, Key: key,
-		}, by)
+		delivery := ReceiptInput{Packs: l.Units, PackCostCents: &cost, VendorRef: ref, Note: in.Note, Key: key}
+		if s.pack > 1 {
+			delivery.PackUnits = s.pack
+		}
+		rc, err := ReceiveStockTx(ctx, tx, ws, s.product, delivery, by)
 		if errors.Is(err, errReceiptRace) {
 			return POReceiveResult{}, ErrReceiptKeyUsed
 		}
@@ -806,7 +895,8 @@ func ReceivePurchaseOrder(ctx context.Context, pool *pgxpool.Pool, ws int, poID 
 // A bill above the value received on the order, counting earlier bills, is
 // refused with ErrBillExceedsReceived: the business does not owe for goods
 // that have not arrived. A manager can accept a bill-first delivery with
-// AcceptAhead and a reason; the excess is recorded on the bill.
+// AcceptAhead and a reason; the excess is recorded on the bill. Tax the
+// business claims back is not value received, so it is left out of this.
 type POBillInput struct {
 	Cents       int64
 	InvoiceRef  string
@@ -814,8 +904,17 @@ type POBillInput struct {
 	Key         string
 	AcceptAhead bool
 	AheadReason string
+	// TaxCents is the tax inside Cents as printed on the bill (#1538), nil
+	// when none was entered. TaxTreatment is the setting the person entering
+	// the bill was shown, "" for unset; if the business has another by now,
+	// the bill is refused with ErrBillTaxChanged.
+	TaxCents     *int64
+	TaxTreatment string
 	// Now is the clock used when On is zero; zero means time.Now().
 	Now time.Time
+	// OnlyBill refuses the bill with ErrPurchaseBilled when the order already
+	// has another one: a purchase form's bill is the whole delivery's (#1733).
+	OnlyBill bool
 }
 
 // POBill is a recorded supplier bill.
@@ -829,12 +928,30 @@ type POBill struct {
 	// AheadCents is the part of the bill beyond what had been received when
 	// it was accepted; zero for an ordinary bill.
 	AheadCents int64
-	Duplicate  bool
+	// TaxCents is the tax inside Cents, nil when none was entered, and
+	// TaxTreatment how it was posted: a domain.PurchaseTax constant.
+	TaxCents     *int64
+	TaxTreatment string
+	Duplicate    bool
 }
+
+// RecoverableCents is the part of the bill that is tax claimed back.
+func (b POBill) RecoverableCents() int64 {
+	if b.TaxCents == nil {
+		return 0
+	}
+	return domain.RecoverableTax(b.TaxTreatment, *b.TaxCents)
+}
+
+// billCostSQL is what a purchase_order_bills row b cost the business: its
+// total less the tax claimed back.
+const billCostSQL = `(b.cents - CASE WHEN b.tax_treatment = 'recoverable' THEN COALESCE(b.tax_cents, 0) ELSE 0 END)`
 
 // RecordSupplierBill records what a supplier charged for an order: it posts
 // one unpaid bill to accounts payable (debit inventory, credit payables)
-// through the books' receipt path, and links it to the order. Drafts cannot
+// through the books' receipt path, and links it to the order. Tax the
+// business claims back goes to its own account instead of inventory; any
+// other tax is part of the inventory debit, once. Drafts cannot
 // be billed. Owners and admins only. Reusing the key, or the supplier's
 // invoice number, never posts a second time.
 func RecordSupplierBill(ctx context.Context, pool *pgxpool.Pool, ws int, poID int64, in POBillInput, by domain.User) (POBill, error) {
@@ -845,6 +962,8 @@ func RecordSupplierBill(ctx context.Context, pool *pgxpool.Pool, ws int, poID in
 		return POBill{}, ErrPOKey
 	case in.Cents <= 0 || in.Cents > maxCents:
 		return POBill{}, ErrBillAmount
+	case in.TaxCents != nil && (*in.TaxCents < 0 || *in.TaxCents > in.Cents):
+		return POBill{}, ErrBillTax
 	case utf8.RuneCountInString(in.InvoiceRef) > 80 || utf8.RuneCountInString(in.AheadReason) > 200:
 		return POBill{}, ErrPOText
 	}
@@ -892,6 +1011,17 @@ func RecordSupplierBill(ctx context.Context, pool *pgxpool.Pool, ws int, poID in
 	} else if !errors.Is(err, ErrNotFound) {
 		return POBill{}, err
 	}
+	if in.OnlyBill {
+		// Every bill on the order waits for the supplier's row above, so none
+		// can be added between this look and the insert below.
+		var billed bool
+		if err := tx.QueryRow(ctx, `SELECT EXISTS (SELECT 1 FROM purchase_order_bills WHERE workspace_id = $1 AND po_id = $2)`, ws, poID).Scan(&billed); err != nil {
+			return POBill{}, fmt.Errorf("read bills: %w", err)
+		}
+		if billed {
+			return POBill{}, ErrPurchaseBilled
+		}
+	}
 	if in.InvoiceRef != "" {
 		var one int
 		err := tx.QueryRow(ctx, `
@@ -904,6 +1034,20 @@ func RecordSupplierBill(ctx context.Context, pool *pgxpool.Pool, ws int, poID in
 			return POBill{}, fmt.Errorf("check invoice: %w", err)
 		}
 	}
+	if in.TaxTreatment == "" {
+		in.TaxTreatment = domain.PurchaseTaxUnset
+	}
+	var treatment string
+	if err := tx.QueryRow(ctx, `
+		SELECT COALESCE((SELECT purchase_tax FROM business_finance_settings WHERE workspace_id = $1), 'unset')`, ws).Scan(&treatment); err != nil {
+		return POBill{}, fmt.Errorf("read tax setting: %w", err)
+	}
+	if treatment != in.TaxTreatment || treatment == domain.PurchaseTaxUnset && in.TaxCents != nil {
+		return POBill{}, ErrBillTaxChanged
+	}
+	b := POBill{POID: poID, InvoiceRef: in.InvoiceRef, Cents: in.Cents, BilledOn: day, TaxCents: in.TaxCents, TaxTreatment: treatment}
+	recoverable := b.RecoverableCents()
+	goods := in.Cents - recoverable
 	// A business that has not posted to these accounts yet has no row for
 	// them: create what a bill needs, as POS journals do, never overwriting
 	// an account the business already has.
@@ -926,15 +1070,20 @@ func RecordSupplierBill(ctx context.Context, pool *pgxpool.Pool, ws int, poID in
 		return POBill{}, err
 	}
 	var ahead int64
-	if excess := rec.BilledCents + in.Cents - rec.ReceivedCents; excess > 0 {
+	if excess := rec.BilledCostCents + goods - rec.ReceivedCents; excess > 0 && goods > 0 {
 		if !in.AcceptAhead {
+			var code string
+			if err := tx.QueryRow(ctx, `SELECT currency FROM workspaces WHERE id = $1`, ws).Scan(&code); err != nil {
+				return POBill{}, fmt.Errorf("read currency: %w", err)
+			}
+			money := currency.For(code).Plain
 			return POBill{}, fmt.Errorf("%w: %s received, %s already billed, this bill is %s",
-				ErrBillExceedsReceived, centsText(rec.ReceivedCents), centsText(rec.BilledCents), centsText(in.Cents))
+				ErrBillExceedsReceived, money(rec.ReceivedCents), money(rec.BilledCostCents), money(goods))
 		}
 		if in.AheadReason == "" {
 			return POBill{}, ErrBillAheadReason
 		}
-		ahead = min(excess, in.Cents)
+		ahead = min(excess, goods)
 	}
 	var inventory int64
 	err = tx.QueryRow(ctx, `SELECT id FROM accounting_accounts WHERE workspace_id = $1 AND code = $2 AND active`, ws, accounting.CodeInventory).Scan(&inventory)
@@ -950,13 +1099,27 @@ func RecordSupplierBill(ctx context.Context, pool *pgxpool.Pool, ws int, poID in
 	if in.InvoiceRef != "" {
 		memo += " invoice " + in.InvoiceRef
 	}
+	var splits []accounting.Split
+	if goods > 0 {
+		splits = append(splits, accounting.Split{AccountID: inventory, Cents: goods, Memo: memo})
+	}
+	if recoverable > 0 {
+		ids, err := resolveLedgerAccounts(ctx, tx, ws, starterAccounts(accounting.CodeRecoverableTax))
+		if errors.Is(err, pgx.ErrNoRows) {
+			return POBill{}, ErrBillTaxAccount
+		}
+		if err != nil {
+			return POBill{}, err
+		}
+		splits = append(splits, accounting.Split{AccountID: ids[accounting.CodeRecoverableTax], Cents: recoverable, Memo: memo + " tax"})
+	}
 	// The journal posts inside this transaction (the books take it as their
 	// db), so it and its link to the order commit or roll back together and
 	// no second connection is held while this one waits. Posting is also
 	// idempotent on its key.
 	if _, err := accounting.PostReceipt(ctx, tx, accounting.Receipt{
 		WorkspaceID: int64(ws), Key: billKey, Date: day, Vendor: vendor, TotalCents: in.Cents,
-		Splits: []accounting.Split{{AccountID: inventory, Cents: in.Cents, Memo: memo}},
+		Splits: splits,
 	}, int64(by.ID)); err != nil {
 		if errors.Is(err, accounting.ErrNotApprover) {
 			return POBill{}, ErrNotManager
@@ -969,15 +1132,15 @@ func RecordSupplierBill(ctx context.Context, pool *pgxpool.Pool, ws int, poID in
 		}
 		return POBill{}, fmt.Errorf("post bill: %w", err)
 	}
-	b := POBill{POID: poID, BillKey: billKey, InvoiceRef: in.InvoiceRef, Cents: in.Cents, BilledOn: day, AheadCents: ahead}
+	b.BillKey, b.AheadCents = billKey, ahead
 	reason := ""
 	if ahead > 0 {
 		reason = in.AheadReason
 	}
 	err = tx.QueryRow(ctx, `
-		INSERT INTO purchase_order_bills (workspace_id, po_id, supplier_id, bill_key, invoice_ref, cents, billed_on, ahead_cents, ahead_reason, request_key, created_by)
-		VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11) RETURNING id`,
-		ws, poID, supplierID, billKey, in.InvoiceRef, in.Cents, day, ahead, reason, in.Key, nullIfZero(by.ID)).Scan(&b.ID)
+		INSERT INTO purchase_order_bills (workspace_id, po_id, supplier_id, bill_key, invoice_ref, cents, billed_on, ahead_cents, ahead_reason, request_key, created_by, tax_cents, tax_treatment)
+		VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13) RETURNING id`,
+		ws, poID, supplierID, billKey, in.InvoiceRef, in.Cents, day, ahead, reason, in.Key, nullIfZero(by.ID), in.TaxCents, treatment).Scan(&b.ID)
 	if poUnique(err) {
 		return POBill{}, ErrSupplierInvoiceUsed
 	}
@@ -993,8 +1156,8 @@ func RecordSupplierBill(ctx context.Context, pool *pgxpool.Pool, ws int, poID in
 func billByKey(ctx context.Context, q querier, ws int, key string) (POBill, error) {
 	var b POBill
 	err := q.QueryRow(ctx, `
-		SELECT id, po_id, bill_key, invoice_ref, cents, billed_on, ahead_cents FROM purchase_order_bills
-		WHERE workspace_id = $1 AND request_key = $2`, ws, key).Scan(&b.ID, &b.POID, &b.BillKey, &b.InvoiceRef, &b.Cents, &b.BilledOn, &b.AheadCents)
+		SELECT id, po_id, bill_key, invoice_ref, cents, billed_on, ahead_cents, tax_cents, tax_treatment FROM purchase_order_bills
+		WHERE workspace_id = $1 AND request_key = $2`, ws, key).Scan(&b.ID, &b.POID, &b.BillKey, &b.InvoiceRef, &b.Cents, &b.BilledOn, &b.AheadCents, &b.TaxCents, &b.TaxTreatment)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return POBill{}, ErrNotFound
 	}
@@ -1004,8 +1167,9 @@ func billByKey(ctx context.Context, q querier, ws int, key string) (POBill, erro
 	return b, nil
 }
 
-// POReconciliation compares one order's units and dollars. ReceivedCents is
-// what the receipts actually cost, not what the order said.
+// POReconciliation compares one order's units and dollars. The units are
+// stock units, which lines of cases and of single units add up in.
+// ReceivedCents is what the receipts actually cost, not what the order said.
 type POReconciliation struct {
 	OrderedUnits     int
 	ReceivedUnits    int
@@ -1014,7 +1178,11 @@ type POReconciliation struct {
 	OrderedCents     int64
 	ReceivedCents    int64
 	BilledCents      int64
-	// UnbilledCents is received less billed: positive when goods have
+	// BilledCostCents is BilledCents less the tax claimed back.
+	BilledCostCents int64
+	// BilledTaxCents is the tax entered on the bills, claimed back or not.
+	BilledTaxCents int64
+	// UnbilledCents is received less the billed cost: positive when goods have
 	// arrived that the supplier has not billed; negative when billed ahead.
 	UnbilledCents int64
 }
@@ -1029,7 +1197,7 @@ func ReconcilePurchaseOrder(ctx context.Context, q poReader, ws int, poID int64)
 		return r, fmt.Errorf("read order: %w", err)
 	}
 	err := q.QueryRow(ctx, `
-		SELECT COALESCE(SUM(ordered_units), 0)::int, COALESCE(SUM(received_units), 0)::int, COALESCE(SUM(cancelled_units), 0)::int,
+		SELECT COALESCE(SUM(ordered_units * pack_units), 0)::int, COALESCE(SUM(received_units * pack_units), 0)::int, COALESCE(SUM(cancelled_units * pack_units), 0)::int,
 		       COALESCE(SUM(ordered_units::bigint * unit_cost_cents), 0)::bigint
 		FROM purchase_order_lines WHERE workspace_id = $1 AND po_id = $2`, ws, poID).Scan(
 		&r.OrderedUnits, &r.ReceivedUnits, &r.CancelledUnits, &r.OrderedCents)
@@ -1045,24 +1213,27 @@ func ReconcilePurchaseOrder(ctx context.Context, q poReader, ws int, poID int64)
 	if err != nil {
 		return r, fmt.Errorf("sum receipts: %w", err)
 	}
-	err = q.QueryRow(ctx, `SELECT COALESCE(SUM(cents), 0)::bigint FROM purchase_order_bills WHERE workspace_id = $1 AND po_id = $2`, ws, poID).Scan(&r.BilledCents)
+	err = q.QueryRow(ctx, `
+		SELECT COALESCE(SUM(b.cents), 0)::bigint, COALESCE(SUM(`+billCostSQL+`), 0)::bigint, COALESCE(SUM(b.tax_cents), 0)::bigint
+		FROM purchase_order_bills b WHERE b.workspace_id = $1 AND b.po_id = $2`, ws, poID).Scan(&r.BilledCents, &r.BilledCostCents, &r.BilledTaxCents)
 	if err != nil {
 		return r, fmt.Errorf("sum bills: %w", err)
 	}
-	r.UnbilledCents = r.ReceivedCents - r.BilledCents
+	r.UnbilledCents = r.ReceivedCents - r.BilledCostCents
 	return r, nil
 }
 
 // SupplierBalance is what one supplier's orders add up to.
 type SupplierBalance struct {
-	// OnOrderCents is the cost of units still expected on approved or sent
+	// OnOrderCents is the cost of what is still expected on approved or sent
 	// orders. It is not owed.
 	OnOrderCents int64
 	// ReceivedCents is what delivered goods cost; BilledCents is what the
 	// supplier has billed, recorded through RecordSupplierBill.
 	ReceivedCents int64
 	BilledCents   int64
-	// UnbilledReceivedCents is received less billed.
+	// UnbilledReceivedCents is received less billed, leaving out billed tax
+	// that is claimed back.
 	UnbilledReceivedCents int64
 	// OwedCents is what is still unpaid on the billed amounts, from the
 	// books' open bills; SettledCents is billed less owed (paid or credited).
@@ -1098,20 +1269,22 @@ func SupplierBalanceFor(ctx context.Context, pool *pgxpool.Pool, ws int, supplie
 	if err != nil {
 		return b, fmt.Errorf("sum receipts: %w", err)
 	}
-	rows, err := pool.Query(ctx, `SELECT bill_key, cents FROM purchase_order_bills WHERE workspace_id = $1 AND supplier_id = $2`, ws, supplierID)
+	rows, err := pool.Query(ctx, `SELECT b.bill_key, b.cents, `+billCostSQL+` FROM purchase_order_bills b WHERE b.workspace_id = $1 AND b.supplier_id = $2`, ws, supplierID)
 	if err != nil {
 		return b, fmt.Errorf("read bills: %w", err)
 	}
 	bills := map[string]int64{}
+	var billedCost int64
 	for rows.Next() {
 		var k string
-		var c int64
-		if err := rows.Scan(&k, &c); err != nil {
+		var c, cost int64
+		if err := rows.Scan(&k, &c, &cost); err != nil {
 			rows.Close()
 			return b, fmt.Errorf("read bill: %w", err)
 		}
 		bills[k] = c
 		b.BilledCents += c
+		billedCost += cost
 	}
 	if err := rows.Err(); err != nil {
 		return b, fmt.Errorf("read bills: %w", err)
@@ -1129,7 +1302,7 @@ func SupplierBalanceFor(ctx context.Context, pool *pgxpool.Pool, ws int, supplie
 			b.OwedCents += ob.OpenCents
 		}
 	}
-	b.UnbilledReceivedCents = b.ReceivedCents - b.BilledCents
+	b.UnbilledReceivedCents = b.ReceivedCents - billedCost
 	b.SettledCents = b.BilledCents - b.OwedCents
 	return b, nil
 }
@@ -1144,7 +1317,7 @@ type ReorderSuggestion struct {
 	Name      string
 	Stock     int
 	Level     int
-	// OnOrder is units still expected on approved, sent or partly received orders.
+	// OnOrder is stock units still expected on approved, sent or partly received orders.
 	OnOrder int
 	// Units is the suggested order: enough to reach twice the reorder level
 	// (the standard default until a target is set), and at least one.
@@ -1155,19 +1328,21 @@ type ReorderSuggestion struct {
 // ReorderSuggestions lists active products whose stock plus units on order is
 // at or under their reorder level, most urgent first. It is the dashboard's
 // low-stock rule (a level above zero, stock at or under it) with open orders
-// counted, so a product already ordered is not suggested twice.
+// counted, so a product already ordered is not suggested twice. A product
+// nobody has counted yet is not suggested: how many to buy is unknown.
 func ReorderSuggestions(ctx context.Context, q poReader, ws int) ([]ReorderSuggestion, error) {
 	rows, err := q.Query(ctx, `
 		SELECT p.id, p.sku, p.name, p.stock_quantity, p.reorder_level, COALESCE(o.units, 0)::int, round(p.cost * 100)::bigint
 		FROM products p
 		LEFT JOIN LATERAL (
-			SELECT SUM(l.ordered_units - l.received_units - l.cancelled_units) AS units
+			SELECT SUM(`+poStockOutstandingSQL+`) AS units
 			FROM purchase_order_lines l
 			JOIN purchase_orders po ON po.workspace_id = l.workspace_id AND po.id = l.po_id
 			WHERE l.workspace_id = p.workspace_id AND l.product_id = p.id
 			  AND po.status IN ('approved', 'sent', 'partly_received')) o ON true
 		WHERE p.workspace_id = $1 AND p.status = 'active' AND p.reorder_level > 0
 		  AND p.stock_quantity + COALESCE(o.units, 0) <= p.reorder_level
+		  AND NOT `+neverCounted("$1")+`
 		ORDER BY p.stock_quantity::float8 / p.reorder_level, lower(p.name), p.id`, ws)
 	if err != nil {
 		return nil, fmt.Errorf("reorder suggestions: %w", err)

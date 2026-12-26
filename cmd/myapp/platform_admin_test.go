@@ -193,6 +193,7 @@ func TestPlatformAdminWithoutBusiness(t *testing.T) {
 		t.Error("Headquarters shows another business, or has something to submit")
 	}
 	get("signed out", &browser{t: t, app: app, cookies: map[string]string{}}, "/admin/hq", "->/?err=signin")
+	get("signed out", &browser{t: t, app: app, cookies: map[string]string{}}, "/admin/success", "->/?err=signin")
 	// Workspace setup still opens if they ask for it, and says what it is.
 	if page := get("staff without a business", staffB, "/onboarding", "200"); !strings.Contains(page, "Open platform administration") {
 		t.Error("workspace setup should point staff to the staff pages")

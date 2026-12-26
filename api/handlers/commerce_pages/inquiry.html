@@ -3,7 +3,7 @@
 <head>
     {{ template "commerce_head" }}
     <meta name="robots" content="noindex, nofollow">
-    <meta name="referrer" content="no-referrer">
+    <meta name="referrer" content="strict-origin">
     <title>{{ if .Sent }}Request sent{{ else }}Request a quote{{ end }} · {{ .Store.DisplayName }}</title>
 </head>
 <body>
@@ -23,7 +23,7 @@
     <header class="commerce-heading">
         <div>
             <h1>Request a quote</h1>
-            <p>{{ .Product.Name }}{{ with .Product.Variant }} · {{ . }}{{ end }} from {{ .Store.DisplayName }}{{ if .Product.PriceCents }} · listed at {{ money .Product.PriceCents }}{{ end }}</p>
+            <p>{{ .Product.Name }}{{ with .Product.Variant }} · {{ . }}{{ end }} from {{ .Store.DisplayName }}{{ if .Product.PriceCents }} · listed at {{ money .Store.Currency .Product.PriceCents }}{{ end }}</p>
         </div>
     </header>
 
@@ -49,5 +49,5 @@
     </form>
     {{ end }}
 </main>
-<script defer src="/static/js/ask-aum.js?v=6" data-mode="shop"></script></body>
+<script defer src="/static/js/ask-aum.js?v=9c0e4039" data-mode="shop"></script></body>
 </html>

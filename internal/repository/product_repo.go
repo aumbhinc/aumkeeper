@@ -15,12 +15,26 @@ import (
 type ProductRepository interface {
 	// Create stores a new product with its barcodes and records its
 	// starting stock and its creation in the history. *ErrCodeTaken (or
-	// ErrDuplicate) when its SKU or a barcode is already used.
+	// ErrDuplicate) when its SKU or a barcode is already used. When
+	// product.RequestKey already added a product in the workspace, that
+	// product is returned as it is now and nothing is added.
 	Create(ctx context.Context, product domain.Product, by domain.User) (domain.Product, error)
+
+	// ByRequestKeys maps each of the keys that already added a product in
+	// the workspace to that product's ID.
+	ByRequestKeys(ctx context.Context, workspaceID int, keys []string) (map[string]int, error)
 
 	// List returns a workspace's products ordered by name, with barcodes,
 	// packs and price tiers.
 	List(ctx context.Context, workspaceID int) ([]domain.Product, error)
+
+	// Search returns the page of products q asks for, and how many match in
+	// all (0 when the page itself is empty).
+	Search(ctx context.Context, workspaceID int, q ProductQuery) ([]domain.Product, int, error)
+	// Totals counts and values the whole catalog.
+	Totals(ctx context.Context, workspaceID int) (ProductTotals, error)
+	// Categories lists the catalog's categories (forSale: of active products).
+	Categories(ctx context.Context, workspaceID int, forSale bool) ([]string, error)
 
 	// Get returns one product with its barcodes, packs and tiers.
 	Get(ctx context.Context, workspaceID, id int) (domain.Product, error)
@@ -50,6 +64,11 @@ type ProductRepository interface {
 	// ErrFormKeyUsed when the key recorded different values, ErrFormKey
 	// when it is malformed.
 	AdjustStockOnce(ctx context.Context, workspaceID, productID int, change int, key, reason, note string, by domain.User) (domain.StockMovement, error)
+	// SetStockOnce sets stock to total for a submitted form: an exact
+	// repeat of key returns the first movement and changes nothing, and
+	// *ErrStockMoved when the product changed since version (its UpdatedAt
+	// when the form was shown; zero means unknown).
+	SetStockOnce(ctx context.Context, workspaceID, productID, total int, key string, version time.Time, reason, note string, by domain.User) (domain.StockMovement, error)
 	// Movements is a product's stock history, newest first.
 	Movements(ctx context.Context, workspaceID, productID, limit int) ([]domain.StockMovement, error)
 	// Events is a product's change history, newest first.
@@ -60,6 +79,10 @@ type ProductRepository interface {
 	// SetImage stores (or replaces) a product's picture. It returns
 	// ErrNotFound when the product is not in img.WorkspaceID.
 	SetImage(ctx context.Context, img domain.ProductImage) (domain.ProductImage, error)
+
+	// AddImage stores a picture only when the product has none: see
+	// product_photos.go.
+	AddImage(ctx context.Context, img domain.ProductImage) (domain.ProductImage, error)
 
 	// Image returns a product's picture, or ErrNotFound.
 	Image(ctx context.Context, workspaceID, productID int) (domain.ProductImage, error)
@@ -85,19 +108,76 @@ func NewProductRepository(r *Repositories) ProductRepository {
 }
 
 // productColumns and productDest read a product row (joined to its
-// picture as i).
-const productColumns = `p.id, p.workspace_id, p.sku, p.name, p.brand, p.description, p.category,
+// picture as i) in a query whose $1 is the workspace.
+var productColumns = `p.id, p.workspace_id, p.sku, p.name, p.brand, p.description, p.category,
 	p.unit, p.price::float8, p.wholesale_price::float8, p.cost::float8, p.stock_quantity, p.reorder_level,
 	p.status, i.updated_at, p.created_at, p.updated_at,
-    COALESCE(f.name,''), p.variant, p.manufacturer, p.part_number, p.attributes`
+    COALESCE(f.name,''), p.variant, p.manufacturer, p.part_number, p.attributes, w.currency, COALESCE(p.tax_category_id, 0), ` + neverCounted("$1")
 
 func productDest(p *domain.Product) []any {
 	return []any{&p.ID, &p.WorkspaceID, &p.SKU, &p.Name, &p.Brand, &p.Description, &p.Category,
 		&p.Unit, &p.Price, &p.WholesalePrice, &p.Cost, &p.StockQuantity, &p.ReorderLevel,
-		&p.Status, &p.ImageUpdatedAt, &p.CreatedAt, &p.UpdatedAt, &p.Family, &p.Variant, &p.Manufacturer, &p.PartNumber, &p.Attributes}
+		&p.Status, &p.ImageUpdatedAt, &p.CreatedAt, &p.UpdatedAt, &p.Family, &p.Variant, &p.Manufacturer, &p.PartNumber, &p.Attributes, &p.Currency, &p.TaxCategoryID, &p.NotCounted}
 }
 
 func (r *productRepository) Create(ctx context.Context, p domain.Product, by domain.User) (domain.Product, error) {
+	if p.RequestKey == "" {
+		return r.create(ctx, p, by)
+	}
+	// Look first: a repeat must still find its product after an edit, and
+	// must not be told that its own SKU or barcode is taken.
+	if prior, err := r.byRequestKey(ctx, p); !errors.Is(err, ErrNotFound) {
+		return prior, err
+	}
+	created, err := r.create(ctx, p, by)
+	if err != nil {
+		// A second submit running at the same time waits on a unique index
+		// (its key, SKU, barcode or variant) and is refused once the first
+		// one commits: return the first one's product.
+		if prior, lookupErr := r.byRequestKey(ctx, p); lookupErr == nil {
+			return prior, nil
+		}
+	}
+	return created, err
+}
+
+// byRequestKey returns the product that p's key already added in its
+// workspace, or ErrNotFound.
+func (r *productRepository) byRequestKey(ctx context.Context, p domain.Product) (domain.Product, error) {
+	made, err := r.ByRequestKeys(ctx, p.WorkspaceID, []string{p.RequestKey})
+	if err != nil {
+		return domain.Product{}, err
+	}
+	id, ok := made[p.RequestKey]
+	if !ok {
+		return domain.Product{}, ErrNotFound
+	}
+	return r.Get(ctx, p.WorkspaceID, id)
+}
+
+func (r *productRepository) ByRequestKeys(ctx context.Context, workspaceID int, keys []string) (map[string]int, error) {
+	rows, err := r.repos.DB.Query(ctx,
+		`SELECT request_key, id FROM products WHERE workspace_id = $1 AND request_key = ANY($2)`, workspaceID, keys)
+	if err != nil {
+		return nil, fmt.Errorf("read product keys: %w", err)
+	}
+	defer rows.Close()
+	out := map[string]int{}
+	for rows.Next() {
+		var key string
+		var id int
+		if err := rows.Scan(&key, &id); err != nil {
+			return nil, fmt.Errorf("scan product key: %w", err)
+		}
+		out[key] = id
+	}
+	if err := rows.Err(); err != nil {
+		return nil, fmt.Errorf("read product keys: %w", err)
+	}
+	return out, nil
+}
+
+func (r *productRepository) create(ctx context.Context, p domain.Product, by domain.User) (domain.Product, error) {
 	tx, err := r.repos.DB.Begin(ctx)
 	if err != nil {
 		return domain.Product{}, fmt.Errorf("begin: %w", err)
@@ -107,6 +187,9 @@ func (r *productRepository) Create(ctx context.Context, p domain.Product, by dom
 	if err := checkCodesFree(ctx, tx, p.WorkspaceID, 0, 0, append([]string{p.SKU}, p.Barcodes...)); err != nil {
 		return domain.Product{}, err
 	}
+	if err := productTaxCategory(ctx, tx, p); err != nil {
+		return domain.Product{}, err
+	}
 	familyID, err := resolveFamily(ctx, tx, &p)
 	if err != nil {
 		return domain.Product{}, err
@@ -114,11 +197,11 @@ func (r *productRepository) Create(ctx context.Context, p domain.Product, by dom
 	// Stock starts at 0 and the starting amount is recorded as a movement.
 	err = tx.QueryRow(ctx, `
 		INSERT INTO products (workspace_id, sku, name, brand, description, category, unit,
-		                      price, wholesale_price, cost, stock_quantity, reorder_level, status,family_id,variant,manufacturer,part_number,attributes)
-		VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,0,$11,$12,NULLIF($13::bigint,0),$14,$15,$16,$17)
+		                      price, wholesale_price, cost, stock_quantity, reorder_level, status,family_id,variant,manufacturer,part_number,attributes,request_key,tax_category_id)
+		VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,0,$11,$12,NULLIF($13::bigint,0),$14,$15,$16,$17,NULLIF($18,''),NULLIF($19::bigint,0))
 		RETURNING id, created_at`,
 		p.WorkspaceID, p.SKU, p.Name, p.Brand, p.Description, p.Category, p.Unit,
-		p.Price, p.WholesalePrice, p.Cost, p.ReorderLevel, p.Status, familyID, p.Variant, p.Manufacturer, p.PartNumber, p.Attributes,
+		p.Price, p.WholesalePrice, p.Cost, p.ReorderLevel, p.Status, familyID, p.Variant, p.Manufacturer, p.PartNumber, p.Attributes, p.RequestKey, p.TaxCategoryID,
 	).Scan(&p.ID, &p.CreatedAt)
 	if err != nil {
 		var pgErr *pgconn.PgError
@@ -136,6 +219,12 @@ func (r *productRepository) Create(ctx context.Context, p domain.Product, by dom
 	if _, err := moveStock(ctx, tx, p.WorkspaceID, p.ID, p.StockQuantity, domain.StockOpening, "", 0, by); err != nil {
 		return domain.Product{}, err
 	}
+	p.NotCounted = p.StockQuantity == 0 && !p.CountedZero
+	if p.StockQuantity == 0 && p.CountedZero {
+		if err := countZero(ctx, tx, p.WorkspaceID, p.ID, "Added with 0 in stock", by); err != nil {
+			return domain.Product{}, err
+		}
+	}
 	if err := logEvents(ctx, tx, p.WorkspaceID, p.ID, by, "Added the product"); err != nil {
 		return domain.Product{}, err
 	}
@@ -152,6 +241,7 @@ func (r *productRepository) List(ctx context.Context, workspaceID int) ([]domain
 	rows, err := r.repos.DB.Query(ctx, `
 		SELECT `+productColumns+`
 		FROM products p
+		JOIN workspaces w ON w.id = p.workspace_id
 		LEFT JOIN product_images i ON i.product_id = p.id
         LEFT JOIN product_families f ON f.workspace_id=p.workspace_id AND f.id=p.family_id
 		WHERE p.workspace_id = $1

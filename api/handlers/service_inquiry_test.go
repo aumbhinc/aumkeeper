@@ -123,8 +123,8 @@ func TestQuoteItemsAreNotBlocked(t *testing.T) {
 		t.Errorf("quote-only service flagged: %s", issue.Message)
 	}
 	issues := catalogIssues(catalogCheck{ID: 2, Published: true, PriceCents: 500, Stock: 1, HasPhoto: true})
-	if len(issues) != 1 || !issues[0].Blocking {
-		t.Fatalf("a product with no pickup or quotes must stay blocked: %+v", issues)
+	if len(issues) != 1 || issues[0].Blocking {
+		t.Fatalf("a show-only product is a check, not a fix (#1499): %+v", issues)
 	}
 }
 
@@ -141,7 +141,7 @@ func TestInquiryPages(t *testing.T) {
 			t.Errorf("form missing %q", want)
 		}
 	}
-	if w.Code != http.StatusBadRequest || w.Header().Get("Referrer-Policy") != "no-referrer" {
+	if w.Code != http.StatusBadRequest || w.Header().Get("Referrer-Policy") != "strict-origin" {
 		t.Errorf("status %d, referrer %q", w.Code, w.Header().Get("Referrer-Policy"))
 	}
 

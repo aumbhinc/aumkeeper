@@ -115,6 +115,7 @@ func TestRoutineRoutesKeepBusinessesApart(t *testing.T) {
 		{"POST", "/routines/site", url.Values{"place": {"us-la"}, "night": {"night_one"}, "has": {"fuel", "tanks", "kitchen"}}},
 		{"POST", "/routines/stage", url.Values{"package": {"restaurant"}}},
 		{"POST", "/routines/approve", url.Values{"up_to": {"999999999"}}}, {"POST", "/routines/discard", nil},
+		{"POST", "/routines/estimates", url.Values{"seen": {"x"}}},
 		{"POST", "/rounds/report", url.Values{"event": {"low_stock"}, "what": {"milk"}, "token": {b.token}}},
 	}
 	for _, p := range people {
@@ -263,6 +264,7 @@ func TestRoutineRepositoryKeepsBusinessesApart(t *testing.T) {
 	ok("Approve", err)
 	ok("DiscardDrafts", repo.DiscardDrafts(s.ctx, a))
 	ok("SaveSettings", repo.SaveSettings(s.ctx, a, routines.Settings{ShiftStarts: []int{1}, Kitchen: &routines.Window{From: 1, To: 2}}, s.now))
+	ok("SaveCookUntil", repo.SaveCookUntil(s.ctx, a, 60))
 	ok("SaveSite", repo.SaveSite(s.ctx, a, routines.Site{Has: []string{"fuel"}}))
 	ok("SavePackage", repo.SavePackage(s.ctx, a, "gas-station-24h", routines.Site{}))
 	_, err = repo.Stage(s.ctx, a, 0, []routines.Template{{Key: "zebra-main", Title: "Same key", Category: "store", Department: "store", Role: "Cashier", Priority: "low", Cadence: "daily at 05:00", Steps: []string{"x"}}})
@@ -276,7 +278,7 @@ func TestRoutineRepositoryKeepsBusinessesApart(t *testing.T) {
 	if set.ShiftStarts[0] != 1 || len(site.Jurisdictions) != 0 || key != "gas-station-24h" {
 		t.Errorf("A reads another business's settings: %v %v %s", set, site, key)
 	}
-	ids, err := repo.Report(s.ctx, a, 0, 0, "low_stock", "milk", b.token, s.now, nil)
+	ids, _, err := repo.Report(s.ctx, a, 0, 0, "low_stock", "milk", b.token, true, s.now, nil)
 	ok("Report with their token", err)
 	if len(ids) == 0 || slices.Contains(ids, b.done) {
 		t.Errorf("their token led to %v", ids)
@@ -292,7 +294,7 @@ func TestRoutineRepositoryKeepsBusinessesApart(t *testing.T) {
 	list, err = repo.ClaimAlerts(s.ctx, a, s.now.Add(12*time.Hour), time.Hour)
 	none("ClaimAlerts", list, err)
 	ok("ReleaseAlerts", repo.ReleaseAlerts(s.ctx, a, []int{b.open, b.submitted, b.done}))
-	list, err = repo.ClaimReports(s.ctx, a, s.now)
+	list, err = repo.ClaimReports(s.ctx, a, s.now, time.Time{})
 	none("ClaimReports", list, err)
 	ok("ReleaseReports", repo.ReleaseReports(s.ctx, a, []int{b.open, b.submitted, b.done}))
 	_, err = repo.ClaimSummary(s.ctx, a, s.now)

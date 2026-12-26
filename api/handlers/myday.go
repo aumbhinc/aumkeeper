@@ -71,6 +71,7 @@ var myDayErrors = map[string]string{
 	"norecord":        "Your login isn't linked to a staff record yet. Ask an owner to add you on the Staff page with this email address.",
 	"already":         "You were already clocked in.",
 	"notin":           "You weren't clocked in.",
+	"inactive":        "You're marked inactive, so you can't clock in. Ask an owner to change you back to Active on the Staff page.",
 	"failed":          "That didn't work. Please try again.",
 	"checklist":       "That checklist item was changed or removed. Here is the current list.",
 	"handoff_note":    "Write a note of 1 to 280 characters so the next shift knows what to do.",
@@ -145,16 +146,18 @@ func (h *MyDayHandler) show(w http.ResponseWriter, r *http.Request) {
 		if shifts, err := h.Schedule.Upcoming(r.Context(), acct.Workspace.ID, d.StaffID, 7); err != nil {
 			log.Println("❌ MyDay shifts:", err)
 		} else {
-			startsToday := false
 			for _, sh := range shifts {
 				chip := shiftChip(sh, loc)
 				chip.Now = !sh.Start.After(now)
 				v.Shifts = append(v.Shifts, chip)
-				if config.BusinessDate(sh.Start, loc).Equal(d.Today) {
-					startsToday = true
-				}
 			}
-			v.NoShiftToday = !startsToday
+			// Upcoming leaves out finished shifts, so ask about today itself.
+			on, err := h.Schedule.WorksBetween(r.Context(), acct.Workspace.ID, d.StaffID,
+				config.BusinessDayStart(d.Today, loc), config.BusinessDayStart(d.Today.AddDate(0, 0, 1), loc))
+			if err != nil {
+				log.Println("❌ MyDay shift today:", err)
+			}
+			v.NoShiftToday = err == nil && !on
 		}
 	}
 	if d.OnClock {
@@ -205,6 +208,8 @@ func (h *MyDayHandler) clock(w http.ResponseWriter, r *http.Request) {
 		http.Redirect(w, r, "/myday?err=norecord", http.StatusSeeOther)
 	case errors.Is(err, services.ErrAlreadyClockedIn):
 		http.Redirect(w, r, "/myday?err=already", http.StatusSeeOther)
+	case errors.Is(err, services.ErrStaffInactive):
+		http.Redirect(w, r, "/myday?err=inactive", http.StatusSeeOther)
 	case errors.Is(err, services.ErrNotClockedIn):
 		http.Redirect(w, r, "/myday?err=notin", http.StatusSeeOther)
 	case err != nil:

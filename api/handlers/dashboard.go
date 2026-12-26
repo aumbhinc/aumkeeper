@@ -1,6 +1,7 @@
 package handlers
 
 import (
+	"aumkeeper/internal/currency"
 	"context"
 	"fmt"
 	"log"
@@ -97,6 +98,7 @@ func (h *DashboardHandler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		log.Println("❌ Dashboard error:", err)
 		data.Dashboard.Unavailable = true
 	} else {
+		data.Dashboard.Currency = businessCurrency(r).Code
 		fillDashboard(&data.Dashboard, o)
 		if data.Dashboard.CanManage && h.Storefront != nil {
 			data.Dashboard.Store = dashboardStore(r, h.Storefront)
@@ -106,6 +108,7 @@ func (h *DashboardHandler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 				log.Println("❌ Dashboard tour:", err)
 			} else {
 				data.Dashboard.Tour = firstSaleTourView(t)
+				firstSaleCard(&data.Dashboard, t)
 				if data.Dashboard.Tour != nil && !t.Started {
 					// Keep the owner's place from the first time it is shown.
 					if err := h.Tours.Begin(r.Context(), acct.Workspace.ID, acct.User.ID); err != nil {
@@ -140,7 +143,7 @@ func (h *DashboardHandler) loadDecisions(r *http.Request, v *render.DashboardVie
 		item := render.DashboardDecision{ID: d.ID, Summary: d.Summary, Status: d.Status, Reason: d.Reason, ActorID: d.ActorID}
 		switch d.Kind {
 		case "workforce-shifts":
-			item.Title, item.URL = "Long shifts", "/timeclock"
+			item.Title, item.URL = "Long shifts", "/timesheet/review"
 		case "receivables":
 			item.Title, item.URL = "Overdue invoices", "/invoices"
 		case "inventory":
@@ -188,6 +191,26 @@ func (h *DashboardHandler) dismissFirstRun(w http.ResponseWriter, r *http.Reques
 	http.Redirect(w, r, "/dashboard", http.StatusSeeOther)
 }
 
+// firstSaleCard keeps the first-sale card off New sale while there is
+// nothing to sell there: the only product is a draft or out of stock (#1328,
+// #1329). It asks for the same thing as step 1 of the tour.
+func firstSaleCard(v *render.DashboardView, t repository.FirstSaleTour) {
+	if !v.FirstSaleShow {
+		return
+	}
+	if todo, ok := firstStepTodo(t); ok {
+		v.FirstSaleHref, v.FirstSaleLabel, v.FirstSaleHint = todo.Href, todo.Label, todo.Hint
+	} else if !t.HasProduct && !t.HasSale && !t.HasOrder {
+		addProductCard(v)
+	}
+}
+
+// addProductCard sends the first-sale card to the add-product page.
+func addProductCard(v *render.DashboardView) {
+	v.FirstSaleHref, v.FirstSaleLabel = "/addproduct?next=order", "Add your first product"
+	v.FirstSaleHint = "Add one thing you sell, with its price and how many you have. Then you go straight to your first sale."
+}
+
 // firstSaleLabel is the primary action for a business with no sale yet, on
 // the dashboard and right after going online (#1328).
 const firstSaleLabel = "Record your first sale"
@@ -201,6 +224,10 @@ func menuFirstSteps(v *render.DashboardView) {
 		addLabel = "Add your first menu item"
 		addHint  = "Add one dish you serve, with its price and how many you can make today."
 		sellHint = "Pick the dish and place the order, just like at the counter."
+
+		stockLabel  = "Add stock for your menu item"
+		stockHint   = "It shows as out of stock at the counter until you enter how many you can make today."
+		reviewLabel = "Check your menu item and go online"
 	)
 	switch v.FirstSaleLabel {
 	case "Add your first product":
@@ -209,11 +236,22 @@ func menuFirstSteps(v *render.DashboardView) {
 	case firstSaleLabel:
 		v.FirstSaleLabel = "Ring up your first order"
 		v.FirstSaleHint = "Ring up an order. Your receipt appears once it's placed."
+	case stockFirstLabel:
+		v.FirstSaleLabel, v.FirstSaleHint = stockLabel, stockHint
+	case reviewDraftLabel:
+		v.FirstSaleLabel = reviewLabel
 	}
 	if v.Tour == nil {
 		return
 	}
 	for i := range v.Tour.Steps {
+		// These two link to one product, so they are known by their words.
+		switch v.Tour.Steps[i].Label {
+		case stockFirstLabel:
+			v.Tour.Steps[i].Label, v.Tour.Steps[i].Hint = stockLabel, stockHint
+		case reviewDraftLabel:
+			v.Tour.Steps[i].Label = reviewLabel
+		}
 		switch v.Tour.Steps[i].Href {
 		case "/addproduct?next=order":
 			v.Tour.Steps[i].Label, v.Tour.Steps[i].Hint = addLabel, addHint
@@ -249,6 +287,7 @@ func firstRunSteps(c repository.DashboardCounts) []render.SetupStep {
 
 // fillDashboard turns the overview into display strings.
 func fillDashboard(v *render.DashboardView, o services.Overview) {
+	money := currency.For(v.Currency)
 	c := o.Counts
 	v.Greeting = greeting(o.Now)
 	v.Date = o.Now.Format("Monday, January 2")
@@ -281,7 +320,7 @@ func fillDashboard(v *render.DashboardView, o services.Overview) {
 			v.Attention = append(v.Attention, render.AttentionItem{
 				Icon: "receipt", Tone: "red", Href: "/invoices",
 				Title:  plural(b.OverdueCount, "invoice") + " overdue",
-				Detail: render.USD(b.Overdue) + " past due. Review balances and follow up.",
+				Detail: money.Format(b.Overdue) + " past due. Review balances and follow up.",
 			})
 		}
 	}
@@ -307,6 +346,13 @@ func fillDashboard(v *render.DashboardView, o services.Overview) {
 				Detail: "Review stock and approve replenishment if needed.",
 			})
 		}
+		if b.Uncounted > 0 {
+			v.Attention = append(v.Attention, render.AttentionItem{
+				Icon: "box", Tone: "blue", Href: "/products?show=uncounted",
+				Title:  plural(b.Uncounted, "product") + " not counted yet",
+				Detail: "Count what is on the shelf so AumKeeper knows what you have.",
+			})
+		}
 	}
 	if o.Money && !o.MoneyFailed && o.Profit != nil && (o.Profit.MissingOrders > 0 || o.Profit.MissingReversals > 0) {
 		v.Attention = append(v.Attention, render.AttentionItem{
@@ -316,11 +362,19 @@ func fillDashboard(v *render.DashboardView, o services.Overview) {
 		})
 	}
 	if o.LongShifts > 0 {
-		v.Attention = append(v.Attention, render.AttentionItem{
-			Icon: "clock", Tone: "orange", Href: "/timeclock",
+		// Clocking someone out saves the time of the tap, so a forgotten
+		// clock-out is fixed where the real end time is entered (#1693).
+		// Members can't change hours; the time clock shows them who it is.
+		item := render.AttentionItem{
+			Icon: "clock", Tone: "orange", Href: "/timesheet/review",
 			Title:  plural(o.LongShifts, "shift") + " open over 12 hours",
-			Detail: "May have forgotten to clock out",
-		})
+			Detail: "May have forgotten to clock out. Enter the time they left.",
+		}
+		if !v.CanManage {
+			item.Href = "/timeclock"
+			item.Detail = "May have forgotten to clock out. Ask an owner or admin to enter the time they left."
+		}
+		v.Attention = append(v.Attention, item)
 	}
 
 	if v.CanManage {
@@ -348,8 +402,7 @@ func fillDashboard(v *render.DashboardView, o services.Overview) {
 	if v.CanManage && c.Orders == 0 {
 		v.FirstSaleShow = true
 		if c.Products == 0 {
-			v.FirstSaleHref, v.FirstSaleLabel = "/addproduct?next=order", "Add your first product"
-			v.FirstSaleHint = "Add one thing you sell, with its price and how many you have. Then you go straight to your first sale."
+			addProductCard(v)
 		} else {
 			v.FirstSaleHref, v.FirstSaleLabel = "/addorder", firstSaleLabel
 			v.FirstSaleHint = "Ring up a sale. Your receipt appears once it's placed."
@@ -369,16 +422,17 @@ func fillDashboard(v *render.DashboardView, o services.Overview) {
 }
 
 func fillMoney(v *render.DashboardView, o services.Overview) {
+	money := currency.For(v.Currency)
 	b := o.Business
-	v.SalesToday, v.OrdersToday = render.USD(b.SalesToday), b.OrdersToday
-	v.SalesMonth, v.OrdersMonth = render.USD(b.SalesMonth), b.OrdersMonth
-	v.Owed = render.USD(b.Owed)
-	v.CollectedToday = render.USD(b.CollectedToday)
-	v.CollectedMonth = render.USD(b.CollectedMonth)
+	v.SalesToday, v.OrdersToday = money.Format(b.SalesToday), b.OrdersToday
+	v.SalesMonth, v.OrdersMonth = money.Format(b.SalesMonth), b.OrdersMonth
+	v.Owed = money.Format(b.Owed)
+	v.CollectedToday = money.Format(b.CollectedToday)
+	v.CollectedMonth = money.Format(b.CollectedMonth)
 	v.GrossProfit, v.ProfitNote = "Unavailable", "Profit data could not be loaded."
 	if o.Profit != nil {
 		if cents, ok := o.Profit.GrossProfit(); ok {
-			v.GrossProfit = render.USD(float64(cents) / 100)
+			v.GrossProfit = money.Format(float64(cents) / 100)
 			v.ProfitNote = fmt.Sprintf("%d of %d fulfilled orders have captured costs; before operating expenses.", o.Profit.TotalOrders, o.Profit.TotalOrders)
 		} else if o.Profit.MissingReversals > 0 {
 			v.ProfitNote = fmt.Sprintf("Historical costs are missing from %d sales and %d reversals. Profit cannot be calculated.", o.Profit.MissingOrders, o.Profit.MissingReversals)
@@ -387,7 +441,7 @@ func fillMoney(v *render.DashboardView, o services.Overview) {
 		}
 	}
 	if b.Overdue > 0 {
-		v.Overdue = render.USD(b.Overdue)
+		v.Overdue = money.Format(b.Overdue)
 	}
 
 	weekday := o.Now.Format("Monday")
@@ -395,7 +449,7 @@ func fillMoney(v *render.DashboardView, o services.Overview) {
 	if v.TodayTrend.Text == "" && b.SalesToday == 0 {
 		v.TodayTrend.Text = "Net sales are zero today"
 	} else if v.TodayTrend.Text == "" {
-		v.TodayTrend.Text = "Net sales last " + weekday + " were " + render.USD(b.SalesWeekAgo)
+		v.TodayTrend.Text = "Net sales last " + weekday + " were " + money.Format(b.SalesWeekAgo)
 	}
 	prevMonth := o.Now.AddDate(0, 0, 1-o.Now.Day()).AddDate(0, -1, 0).Format("January")
 	v.MonthTrend = trend(b.SalesMonth, b.SalesPrevMonth, "this point in "+prevMonth)
@@ -406,7 +460,7 @@ func fillMoney(v *render.DashboardView, o services.Overview) {
 		v.WeekHasNegative = v.WeekHasNegative || d.Amount < 0
 		total += d.Amount
 	}
-	v.WeekTotal = render.USD(total)
+	v.WeekTotal = money.Format(total)
 	today := o.Now.Format("2006-01-02")
 	amounts, todayIdx := make([]float64, 0, len(b.Last7)), -1
 	for i, d := range b.Last7 {
@@ -419,7 +473,7 @@ func fillMoney(v *render.DashboardView, o services.Overview) {
 	for _, d := range b.Last7 {
 		bar := render.DashboardBar{
 			Label:    d.Day.Format("Mon"),
-			Amount:   render.USD(d.Amount),
+			Amount:   money.Format(d.Amount),
 			Today:    d.Day.Format("2006-01-02") == today,
 			Negative: d.Amount < 0,
 		}
@@ -436,7 +490,7 @@ func fillMoney(v *render.DashboardView, o services.Overview) {
 			Number:      domain.Order{Number: r.Number}.Code(),
 			Customer:    r.Customer,
 			Date:        relativeDay(r.Date, o.Now),
-			Total:       render.USD(r.Total),
+			Total:       money.Format(r.Total),
 			Status:      r.Status,
 			StatusLabel: orderStatusLabel(r.Status),
 		})
@@ -530,13 +584,18 @@ func initials(name string) string {
 }
 
 func accountBar(acct domain.Account) render.AccountBar {
-	bar := render.AccountBar{Email: acct.User.Email, CanManageCash: acct.CanManageTeam(), Store: acct.IsStore(),
+	bar := render.AccountBar{Email: acct.User.Email, CanManageCash: acct.CanManageTeam(), CanFinance: acct.CanSeeFinance(), Accountant: acct.IsAccountant(), Store: acct.IsStore(),
 		PlatformAdmin: acct.PlatformAdmin && !acct.IsStore()}
 	if f := strings.Fields(acct.User.FullName); len(f) > 0 {
 		bar.FirstName = f[0]
 	}
 	if acct.Workspace != nil {
 		bar.WorkspaceName = acct.Workspace.Name
+		bar.Currency, bar.Tax = acct.Workspace.Currency, acct.Workspace.Tax()
+		bar.PurchaseTax, bar.CostTaxHint = acct.Workspace.PurchaseTax, costTaxHint(*acct.Workspace)
+		if t := acct.Workspace.SaleTax; t.Inclusive {
+			bar.PriceTaxRate = t.Rate
+		}
 		bar.Business = strconv.Itoa(acct.Workspace.ID)
 		bar.Scope = "w" + bar.Business + "u" + strconv.Itoa(acct.User.ID)
 		if acct.IsStore() {

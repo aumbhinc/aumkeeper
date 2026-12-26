@@ -42,7 +42,7 @@ func TestSaleReversalReconcilesFullRefund(t *testing.T) {
 		t.Fatal(err)
 	}
 	orders := NewOrderRepository(repos)
-	if err := orders.SetTaxRate(ctx, ws.ID, 7); err != nil {
+	if err := setTestRate(ctx, orders, ws.ID, 7); err != nil {
 		t.Fatal(err)
 	}
 	day := time.Date(2026, 12, 9, 0, 0, 0, 0, time.UTC)

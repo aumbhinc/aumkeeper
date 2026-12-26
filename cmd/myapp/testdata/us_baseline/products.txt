@@ -1,0 +1,15 @@
+Inventory value | $4,976.40
+$7,991.51 at retail · 4 active
+@data-price-text: $10.00
+@data-cost-text: $4.00
+Pantry | $10.00
+@data-price-text: $1,234.50
+@data-cost-text: $800.25
+Pantry | $1,234.50
+@data-price-text: $7.50
+@data-cost-text: $3.00
+Pantry | $7.50
+@data-price: 0.99
+@data-price-text: $0.99
+@data-cost-text: $0.10
+Pantry | $0.99

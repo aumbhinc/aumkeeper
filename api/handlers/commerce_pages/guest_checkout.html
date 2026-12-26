@@ -33,16 +33,19 @@
             {{ range .Lines }}
             <li>
                 <span>{{ .Name }} × {{ .Quantity }}</span>
-                <strong class="commerce-price">{{ money .Total }}</strong>
+                <strong class="commerce-price">{{ money $.Currency .Total }}</strong>
             </li>
             {{ end }}
         </ul>
         <dl class="commerce-totals">
-            <div><dt>Subtotal</dt><dd>{{ money .Subtotal }}</dd></div>
-            <div><dt>Sales tax</dt><dd>{{ money .Tax }}</dd></div>
-            <div class="commerce-total"><dt>Total due at pickup</dt><dd>{{ money .Total }}</dd></div>
-        </dl>
-        <p class="commerce-muted commerce-small">This is the total for your order at today's prices, including sales tax. Pay at the store when you pick up. If anything changes before you place the order, we'll show you the new total first.</p>
+            <div><dt>Subtotal</dt><dd>{{ money $.Currency .Subtotal }}</dd></div>
+{{ range .TaxAdded }}            <div><dt>{{ .Label }}{{ if .Base }} on {{ money $.Currency .BaseCents }}{{ end }}</dt><dd>{{ money $.Currency .AmountCents }}</dd></div>
+{{ end }}{{ if and .ShowTax (not .TaxIncluded) (not .TaxAdded) (not .TaxNotes) }}            <div><dt>{{ .TaxName.Label }}</dt><dd>{{ money $.Currency .Tax }}</dd></div>
+{{ end }}            <div class="commerce-total"><dt>Total due at pickup</dt><dd>{{ money $.Currency .Total }}</dd></div>
+{{ range .TaxNotes }}            <div><dt>{{ .Label }}{{ if .Base }} on {{ money $.Currency .BaseCents }}{{ end }}</dt><dd>{{ money $.Currency .AmountCents }}</dd></div>
+{{ end }}{{ if and .ShowTax .TaxIncluded (not .TaxAdded) (not .TaxNotes) }}            <div><dt>Includes {{ .TaxName.Inline }}</dt><dd>{{ money $.Currency .Tax }}</dd></div>
+{{ end }}        </dl>
+        <p class="commerce-muted commerce-small">This is the total for your order at today's prices{{ if .ShowTax }}, including {{ .TaxName.Inline }}{{ end }}. Pay at the store when you pick up. If anything changes before you place the order, we'll show you the new total first.</p>
     </section>
 
     {{ if .CanSubmit }}
@@ -63,10 +66,12 @@
         <label class="commerce-field">Phone <input name="phone" type="tel" required maxlength="40" autocomplete="tel" id="checkout-phone" value="{{ .Form.Phone }}" aria-describedby="contact-use"{{ if .HasError "phone" }} aria-invalid="true"{{ end }}></label>
         <label class="commerce-field">Note for the store <span class="commerce-muted">(optional)</span> <input name="note" maxlength="200" autocomplete="off" id="checkout-note" value="{{ .Form.Note }}" placeholder="Like no onions, or extra napkins" aria-describedby="note-use"{{ if .HasError "note" }} aria-invalid="true"{{ end }}></label>
         <p class="commerce-muted commerce-small" id="note-use">The store sees this with your order. For a food allergy, please also tell the store when you pick up.</p>
-        <button class="commerce-button" type="submit">Place pickup order · {{ money .Total }}</button>
+        {{ with .RulesLine }}<p class="commerce-muted commerce-small" id="order-rules">{{ . }}</p>{{ end }}
+        {{ with .PolicyNote }}<p class="commerce-small" style="white-space:pre-line"><strong>Changes and cancellations:</strong> {{ . }}</p>{{ end }}
+        <button class="commerce-button" type="submit">Place pickup order · {{ money $.Currency .Total }}</button>
         <p class="commerce-muted commerce-small commerce-center">Pay at the store when you pick up. Nothing is charged online.{{ with .PickupReady }} {{ . }}{{ end }}</p>
     </form>
     {{ end }}
 </main>
-<script defer src="/static/js/ask-aum.js?v=6" data-mode="shop"></script></body>
+<script defer src="/static/js/ask-aum.js?v=9c0e4039" data-mode="shop"></script></body>
 </html>

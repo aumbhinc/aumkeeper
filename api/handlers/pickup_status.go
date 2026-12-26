@@ -7,11 +7,14 @@ import (
 	"log"
 	"net/http"
 	"net/url"
+	"os"
 	"strings"
 	"time"
 
+	"aumkeeper/internal/currency"
 	"aumkeeper/internal/domain"
 	"aumkeeper/internal/mail"
+	"aumkeeper/internal/pickupexpiry"
 	"aumkeeper/internal/repository"
 
 	"github.com/jackc/pgx/v5"
@@ -29,6 +32,7 @@ func PickupStatusPath(slug, token string) string {
 }
 
 type pickupStatusView struct {
+	PolicyNote  string // the store's own words about cancellations
 	Store       repository.Storefront
 	Code        string
 	Title       string
@@ -40,12 +44,16 @@ type pickupStatusView struct {
 	UpdatedAt   string
 	Lines       []cartLine
 	Due, Total  int64
+	TaxIncluded int64 // inside Total; 0 when not included
+	TaxName     string
 	Refresh     int
 	RefreshLink string
 	Terminal    bool
 	// Delayed is true when the store's own estimate has passed and the order
 	// is still not ready.
 	Delayed bool
+	// PickupTime is what the customer booked, while the order is open (#531).
+	PickupTime string
 }
 
 type pickupRecoverView struct {
@@ -99,12 +107,23 @@ func NewPickupStatusHandler(db repository.CommerceDB, loc *time.Location) http.H
 }
 
 func pickupStatusFor(store repository.Storefront, s repository.PickupStatus, token string, loc *time.Location, now time.Time) pickupStatusView {
+	// The store's own time zone, as at checkout; loc is for a store with none.
+	if store.TimeZone != "" {
+		loc = repository.StoreLocation(store)
+	}
+	// With automatic cancelling off nothing keeps a deadline, so none is stated.
+	if !pickupexpiry.Enabled(os.Getenv) {
+		s.Times.AcceptBy, s.Deadlines.AcceptBy, s.Deadlines.CollectBy = nil, nil, nil
+	}
 	when := func(t time.Time) string { return t.In(loc).Format("Mon, Jan 2 at 3:04 PM MST") }
 	v := pickupStatusView{
 		Store: store, Code: domain.Order{Number: s.Number}.Code(), Stage: s.Stage,
 		PlacedAt: when(s.PlacedAt), UpdatedAt: when(s.UpdatedAt),
-		Due: s.DueCents, Total: s.TotalCents, Terminal: s.Terminal(),
+		Due: s.DueCents, Total: s.TotalCents, TaxIncluded: s.TaxIncludedCents, TaxName: currency.InlineTaxName(s.TaxName), Terminal: s.Terminal(),
 		RefreshLink: PickupStatusPath(store.Slug, token),
+	}
+	if !v.Terminal {
+		v.PolicyNote = s.Deadlines.Note
 	}
 	for _, line := range s.Lines {
 		v.Lines = append(v.Lines, cartLine{Name: line.Name, Quantity: line.Quantity, Total: line.TotalCents})
@@ -145,13 +164,18 @@ func pickupStatusFor(store repository.Storefront, s repository.PickupStatus, tok
 		v.Step, v.Title = 3, "Ready for pickup"
 		v.Message = "Your order is waiting for you at " + store.DisplayName + "."
 		v.Next = "Bring your order number " + v.Code + ". " + pay
+		if by := repository.PickupDeadlineLabel(s.Deadlines.CollectBy, loc); by != "" {
+			v.Next += " Please collect it by " + by + ". After that the order is cancelled."
+		}
 	case "collected":
 		v.Step, v.Title = 4, "Picked up"
 		v.Message = "This order was collected. Thank you!"
 	case "cancelled":
 		v.Step, v.Title = 0, "Cancelled"
 		v.Message = "This order was cancelled. You will not be charged for it."
-		if s.DeclineReason != "" {
+		if s.Uncollected {
+			v.Message = "This order was ready but was not collected in time, so it was cancelled. You will not be charged for it."
+		} else if s.DeclineReason != "" {
 			v.Message = "The store couldn't take this order: " + s.DeclineReason + ". You will not be charged for it."
 		}
 		v.Next = "Contact the store if you think this is a mistake."
@@ -159,6 +183,9 @@ func pickupStatusFor(store repository.Storefront, s repository.PickupStatus, tok
 		v.Step, v.Title = 1, "Received"
 		v.Message = store.DisplayName + " has your order and will start preparing it soon."
 		v.Next = "We'll show it here when it's ready. " + pay
+		if by := repository.PickupDeadlineLabel(s.Deadlines.AcceptBy, loc); by != "" {
+			v.Next += " If the store hasn't accepted it by " + by + ", it is cancelled and you pay nothing."
+		}
 	}
 	if late && (s.Stage == "accepted" || s.Stage == "preparing") {
 		// Past the store's own estimate and still not ready.
@@ -166,7 +193,15 @@ func pickupStatusFor(store repository.Storefront, s repository.PickupStatus, tok
 		v.Message = store.DisplayName + " is taking longer than expected to get your order ready. It was due about " + estimate + "."
 		v.Next = "Wait for the store to mark it ready before you go, or contact the store. " + pay
 	}
+	// A deadline from the store's own rules (#1556) is kept as it is.
+	if by := s.Times.AcceptBy; by != nil && s.Stage == "new" && !strings.Contains(v.Next, "accepted it by") {
+		v.Next += " If the store hasn't accepted it by " + when(*by) + ", it is cancelled and you pay nothing."
+	}
 	if !v.Terminal {
+		v.PickupTime = pickupTimeLabel(s.Times.Slot, loc)
+		if s.Times.Slot != nil {
+			v.PickupTime += " (store time)"
+		}
 		v.Refresh = pickupStatusRefresh
 	}
 	return v
@@ -182,6 +217,8 @@ func renderPickupStatus(w http.ResponseWriter, v pickupStatusView) {
 
 func renderPickupRecover(w http.ResponseWriter, status int, v pickupRecoverView) {
 	w.Header().Set("Content-Type", "text/html; charset=utf-8")
+	// Replaces privatePage's no-referrer: this page has a form (#1377).
+	w.Header().Set("Referrer-Policy", "strict-origin")
 	w.WriteHeader(status)
 	if err := commercePages.ExecuteTemplate(w, "order_recover.html", v); err != nil {
 		log.Printf("render order recover: %v", err)

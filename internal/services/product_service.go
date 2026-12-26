@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"math"
+	"math/rand/v2"
 	"slices"
 	"sort"
 	"strconv"
@@ -12,6 +13,7 @@ import (
 	"time"
 	"unicode/utf8"
 
+	"aumkeeper/internal/currency"
 	"aumkeeper/internal/domain"
 	"aumkeeper/internal/repository"
 )
@@ -201,6 +203,9 @@ func (s *ProductService) CreateProductAs(ctx context.Context, p domain.Product, 
 		return domain.Product{}, fmt.Errorf("%w: %w", ErrInvalidInput, errs)
 	}
 	created, err := s.repo.Create(ctx, p, by)
+	if errors.Is(err, repository.ErrTaxCategory) {
+		return domain.Product{}, fmt.Errorf("%w: %w", ErrInvalidInput, ProductErrors{"tax": taxCategoryGone})
+	}
 	if err != nil {
 		err = codeError(err, p.SKU)
 		var taken *CodeTakenError
@@ -219,6 +224,50 @@ func (s *ProductService) ListProducts(ctx context.Context, workspaceID int) ([]d
 		return nil, ErrNoWorkspace
 	}
 	return s.repo.List(ctx, workspaceID)
+}
+
+// A catalog of up to SmallCatalog products is sent whole, as the products
+// and New sale pages always did. A larger one is sent a page of ProductPage
+// at a time, and the server searches it (#1391).
+const (
+	SmallCatalog = 300
+	ProductPage  = 100
+)
+
+// SearchProducts returns one page of a workspace's catalog and how many
+// products match in all. A page is at most SmallCatalog products.
+func (s *ProductService) SearchProducts(ctx context.Context, workspaceID int, q repository.ProductQuery) ([]domain.Product, int, error) {
+	if workspaceID <= 0 {
+		return nil, 0, ErrNoWorkspace
+	}
+	if q.Limit <= 0 || q.Limit > SmallCatalog {
+		q.Limit = ProductPage
+	}
+	if q.IDs != nil {
+		q.Limit = len(q.IDs)
+	}
+	q.Offset = max(q.Offset, 0)
+	// Postgres refuses text it can't store; nothing could match it.
+	clean := func(s string) string { return strings.ReplaceAll(strings.ToValidUTF8(s, "\uFFFD"), "\x00", "\uFFFD") }
+	q.Text, q.Category, q.Family = clean(q.Text), clean(q.Category), clean(q.Family)
+	return s.repo.Search(ctx, workspaceID, q)
+}
+
+// ProductTotals counts and values a workspace's whole catalog.
+func (s *ProductService) ProductTotals(ctx context.Context, workspaceID int) (repository.ProductTotals, error) {
+	if workspaceID <= 0 {
+		return repository.ProductTotals{}, ErrNoWorkspace
+	}
+	return s.repo.Totals(ctx, workspaceID)
+}
+
+// ProductCategories lists a workspace's product categories in order; with
+// forSale, those of active products.
+func (s *ProductService) ProductCategories(ctx context.Context, workspaceID int, forSale bool) ([]string, error) {
+	if workspaceID <= 0 {
+		return nil, ErrNoWorkspace
+	}
+	return s.repo.Categories(ctx, workspaceID, forSale)
 }
 
 // GetProduct returns one product with its barcodes, packs and tiers.
@@ -245,11 +294,41 @@ func (s *ProductService) LookupCode(ctx context.Context, workspaceID int, code s
 	return s.repo.Lookup(ctx, workspaceID, code)
 }
 
-func optMoney(v *float64) string {
+// ScanCode is LookupCode for a code read by a scanner or camera, which may
+// send a 12-digit UPC-A as the 13-digit EAN-13 with a leading 0, or the
+// reverse. The code as read wins. Only the Count stock scan uses this: the
+// checks for a code already in use stay exact, as saving does.
+func (s *ProductService) ScanCode(ctx context.Context, workspaceID int, code string) (repository.CodeOwner, bool, error) {
+	o, found, err := s.LookupCode(ctx, workspaceID, code)
+	if err != nil || found {
+		return o, found, err
+	}
+	if other := otherBarcodeForm(strings.TrimSpace(code)); other != "" {
+		return s.LookupCode(ctx, workspaceID, other)
+	}
+	return o, false, nil
+}
+
+// otherBarcodeForm is the UPC-A or EAN-13 spelling of the same barcode, or
+// "" when code is neither.
+func otherBarcodeForm(code string) string {
+	if strings.Trim(code, "0123456789") != "" {
+		return ""
+	}
+	switch {
+	case len(code) == 12:
+		return "0" + code
+	case len(code) == 13 && code[0] == '0':
+		return code[1:]
+	}
+	return ""
+}
+
+func optMoney(cur currency.Currency, v *float64) string {
 	if v == nil {
 		return "same as retail"
 	}
-	return money(*v)
+	return cur.Format(*v)
 }
 
 func statusLabel(key string) string {
@@ -264,6 +343,7 @@ func statusLabel(key string) string {
 // productChanges describes what changed from old to p, for the history.
 func productChanges(old, p domain.Product) []string {
 	var out []string
+	cur := currency.For(old.Currency)
 	str := func(label, a, b string) {
 		if a != b {
 			switch {
@@ -292,14 +372,17 @@ func productChanges(old, p domain.Product) []string {
 		out = append(out, "Description changed")
 	}
 	if domain.Cents(old.Price) != domain.Cents(p.Price) {
-		out = append(out, fmt.Sprintf("Price %s → %s", money(old.Price), money(p.Price)))
+		out = append(out, fmt.Sprintf("Price %s → %s", cur.Format(old.Price), cur.Format(p.Price)))
 	}
 	if (old.WholesalePrice == nil) != (p.WholesalePrice == nil) ||
 		(old.WholesalePrice != nil && domain.Cents(*old.WholesalePrice) != domain.Cents(*p.WholesalePrice)) {
-		out = append(out, fmt.Sprintf("Wholesale price %s → %s", optMoney(old.WholesalePrice), optMoney(p.WholesalePrice)))
+		out = append(out, fmt.Sprintf("Wholesale price %s → %s", optMoney(cur, old.WholesalePrice), optMoney(cur, p.WholesalePrice)))
 	}
 	if domain.Cents(old.Cost) != domain.Cents(p.Cost) {
-		out = append(out, fmt.Sprintf("Cost %s → %s", money(old.Cost), money(p.Cost)))
+		out = append(out, fmt.Sprintf("Cost %s → %s", cur.Format(old.Cost), cur.Format(p.Cost)))
+	}
+	if old.TaxCategoryID != p.TaxCategoryID {
+		out = append(out, fmt.Sprintf("Tax %s → %s", taxWords(old.Tax), taxWords(p.Tax)))
 	}
 	if old.ReorderLevel != p.ReorderLevel {
 		out = append(out, fmt.Sprintf("Reorder level %d → %d", old.ReorderLevel, p.ReorderLevel))
@@ -313,12 +396,21 @@ func productChanges(old, p domain.Product) []string {
 	return out
 }
 
+func taxWords(t *domain.LineTax) string {
+	if t == nil {
+		return "standard rate"
+	}
+	return fmt.Sprintf("“%s” (%s)", t.Category, t.Treatment())
+}
+
 func orNone(s string) string {
 	if s == "" {
 		return "none"
 	}
 	return s
 }
+
+const taxCategoryGone = "That tax category is no longer offered. Choose another."
 
 // ProductEdit is the editable part of a product.
 type ProductEdit struct {
@@ -327,7 +419,10 @@ type ProductEdit struct {
 	Barcodes                                              []string
 	Price, Cost                                           float64
 	WholesalePrice                                        *float64
-	ReorderLevel                                          int
+	// Tax is the tax category chosen, with ID 0 for the business's standard
+	// rate; nil leaves the product as it is (#1536).
+	Tax          *domain.TaxCategory
+	ReorderLevel int
 }
 
 // PrepareEdit applies e to old: the normalized, validated product and the
@@ -341,6 +436,13 @@ func PrepareEdit(old domain.Product, e ProductEdit) (domain.Product, []string, e
 	}
 	p.SKU, p.Name, p.Brand, p.Description, p.Category, p.Unit = e.SKU, e.Name, e.Brand, e.Description, e.Category, e.Unit
 	p.Status, p.Barcodes, p.Price, p.Cost, p.WholesalePrice, p.ReorderLevel = e.Status, e.Barcodes, e.Price, e.Cost, e.WholesalePrice, e.ReorderLevel
+	if e.Tax != nil && e.Tax.ID != old.TaxCategoryID {
+		p.TaxCategoryID, p.Tax = e.Tax.ID, nil
+		if e.Tax.ID != 0 {
+			tax := e.Tax.Tax()
+			p.Tax = &tax
+		}
+	}
 	normalizeProduct(&p)
 	if p.SKU == "" {
 		p.SKU = old.SKU
@@ -365,8 +467,9 @@ func (s *ProductService) UpdateProduct(ctx context.Context, workspaceID, id int,
 		return domain.Product{}, err
 	}
 	if !canPrice {
+		cur := currency.For(old.Currency)
 		changed := domain.Cents(p.Price) != domain.Cents(old.Price) || domain.Cents(p.Cost) != domain.Cents(old.Cost) ||
-			optMoney(p.WholesalePrice) != optMoney(old.WholesalePrice) || p.Status != old.Status
+			optMoney(cur, p.WholesalePrice) != optMoney(cur, old.WholesalePrice) || p.Status != old.Status || p.TaxCategoryID != old.TaxCategoryID
 		if changed {
 			return domain.Product{}, ErrPricesLocked
 		}
@@ -380,6 +483,8 @@ func (s *ProductService) UpdateProduct(ctx context.Context, workspaceID, id int,
 		return domain.Product{}, ErrEditConflict
 	case errors.Is(err, repository.ErrNotFound):
 		return domain.Product{}, ErrProductNotFound
+	case errors.Is(err, repository.ErrTaxCategory):
+		return domain.Product{}, ProductErrors{"tax": taxCategoryGone}
 	case err != nil:
 		return domain.Product{}, codeError(err, p.SKU)
 	}
@@ -388,7 +493,7 @@ func (s *ProductService) UpdateProduct(ctx context.Context, workspaceID, id int,
 
 // ErrEditConflict means someone else saved the product after it was
 // opened; reload and make the change again.
-var ErrEditConflict = errors.New("someone else changed this product while you were editing it")
+var ErrEditConflict = errors.New("someone else changed this record while you were editing it")
 
 // PackInput is a pack size as entered.
 type PackInput struct {
@@ -449,9 +554,10 @@ func (s *ProductService) SavePack(ctx context.Context, workspaceID, productID in
 	if len(errs) > 0 {
 		return domain.Pack{}, errs
 	}
+	cur := currency.For(p.Currency)
 	var summary string
 	if pk.ID == 0 {
-		summary = fmt.Sprintf("Added %s (%d %s) at %s", pk.Name, pk.Units, p.Unit, money(pk.Price))
+		summary = fmt.Sprintf("Added %s (%d %s) at %s", pk.Name, pk.Units, p.Unit, cur.Format(pk.Price))
 	} else {
 		var before *domain.Pack
 		for i := range p.Packs {
@@ -467,10 +573,10 @@ func (s *ProductService) SavePack(ctx context.Context, workspaceID, productID in
 			parts = append(parts, fmt.Sprintf("now %s (%d)", pk.Name, pk.Units))
 		}
 		if domain.Cents(before.Price) != domain.Cents(pk.Price) {
-			parts = append(parts, fmt.Sprintf("price %s → %s", money(before.Price), money(pk.Price)))
+			parts = append(parts, fmt.Sprintf("price %s → %s", cur.Format(before.Price), cur.Format(pk.Price)))
 		}
-		if optMoney(before.WholesalePrice) != optMoney(pk.WholesalePrice) {
-			parts = append(parts, fmt.Sprintf("wholesale %s → %s", optMoney(before.WholesalePrice), optMoney(pk.WholesalePrice)))
+		if optMoney(cur, before.WholesalePrice) != optMoney(cur, pk.WholesalePrice) {
+			parts = append(parts, fmt.Sprintf("wholesale %s → %s", optMoney(cur, before.WholesalePrice), optMoney(cur, pk.WholesalePrice)))
 		}
 		if before.Active != pk.Active {
 			parts = append(parts, map[bool]string{true: "back on sale", false: "taken off sale"}[pk.Active])
@@ -566,6 +672,7 @@ func (s *ProductService) SetTiers(ctx context.Context, workspaceID, productID, p
 	if err != nil {
 		return err
 	}
+	cur := currency.For(p.Currency)
 	regular, name := p.Price, "single "+p.Unit
 	if packID != 0 {
 		found := false
@@ -589,11 +696,11 @@ func (s *ProductService) SetTiers(ctx context.Context, workspaceID, productID, p
 		case i > 0 && tiers[i-1].MinQty == t.MinQty:
 			return ProductErrors{"tiers": fmt.Sprintf("%d+ is listed twice.", t.MinQty)}
 		case invalidAmount(t.Price) || domain.Cents(t.Price) >= domain.Cents(regular):
-			return ProductErrors{"tiers": fmt.Sprintf("The %d+ price must be below the regular price of %s.", t.MinQty, money(regular))}
+			return ProductErrors{"tiers": fmt.Sprintf("The %d+ price must be below the regular price of %s.", t.MinQty, cur.Format(regular))}
 		case i > 0 && domain.Cents(t.Price) >= domain.Cents(tiers[i-1].Price):
 			return ProductErrors{"tiers": "Each larger quantity should have a lower price."}
 		}
-		parts = append(parts, fmt.Sprintf("%d+ %s", t.MinQty, money(t.Price)))
+		parts = append(parts, fmt.Sprintf("%d+ %s", t.MinQty, cur.Format(t.Price)))
 	}
 	if len(tiers) > 10 {
 		return ProductErrors{"tiers": "Up to 10 quantity prices."}
@@ -613,10 +720,13 @@ type StockChange struct {
 	Reason   string
 	Quantity int
 	Note     string
-	// Key is the form's one-time key, so that a repeated submit adds or
-	// removes Quantity once; "" means none. A count or correction sets the
-	// total, so repeating it changes nothing and the key is not used.
+	// Key is the form's one-time key, so that a repeated submit is applied
+	// once; "" means none.
 	Key string
+	// Version is the product's UpdatedAt when the form was shown. A count
+	// or correction with a Key is refused if the product changed since, as
+	// the total typed may include units sold meanwhile. Zero means unknown.
+	Version time.Time
 }
 
 // AdjustStock records a stock change (anyone on the team). A count sets
@@ -649,6 +759,8 @@ func (s *ProductService) AdjustStock(ctx context.Context, workspaceID, productID
 	var m domain.StockMovement
 	var err error
 	switch {
+	case sign == 0 && c.Key != "":
+		m, err = s.repo.SetStockOnce(ctx, workspaceID, productID, c.Quantity, c.Key, c.Version, c.Reason, note, by)
 	case sign == 0:
 		total := c.Quantity
 		m, err = s.repo.AdjustStock(ctx, workspaceID, productID, 0, &total, c.Reason, note, by)
@@ -713,5 +825,5 @@ func invalidAmount(v float64) bool {
 
 // Simple generator, same approach as generateEmployeeCode.
 func generateSKU() string {
-	return fmt.Sprintf("SKU-%d", time.Now().UnixNano())
+	return shortSKU(rand.Uint64())
 }

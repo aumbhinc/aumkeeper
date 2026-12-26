@@ -93,8 +93,19 @@ type Setup struct {
 	Gaps []string
 	// Alone is what one person alone at night cannot safely do as planned.
 	Alone []string
+	// CookStays is whether the owner has to confirm that a cook stays until
+	// the kitchen is closed, because one person works the night and it
+	// closes after the night starts. CookConfirmed is whether they did.
+	CookStays, CookConfirmed bool
+	// NoEmails means no owner or admin gets task emails, so nobody is
+	// emailed about an emergency.
+	NoEmails bool
 	// DraftPrint is the fingerprint of the drafts, to approve just these.
 	DraftPrint string
+	// Estimated is when AumKeeper staff entered the answers about the store
+	// or its times under support access (#1683), if the owner has not
+	// confirmed them since. Zero otherwise.
+	Estimated time.Time
 	// Missing are the facts the owner must give before approving.
 	Missing []error
 }
@@ -111,6 +122,12 @@ func (s *RoutineService) Setup(ctx context.Context, acct domain.Account) (Setup,
 	}
 	if out.Site, err = s.repo.Site(ctx, acct.Workspace.ID); err != nil {
 		return out, err
+	}
+	if out.Estimated, err = s.repo.Estimated(ctx, acct.Workspace.ID); err != nil {
+		return out, err
+	}
+	if !out.Estimated.IsZero() {
+		out.Missing = append(out.Missing, ErrEstimates)
 	}
 	pkg, prepared, err := s.repo.Package(ctx, acct.Workspace.ID)
 	if err != nil {
@@ -160,7 +177,21 @@ func (s *RoutineService) Setup(ctx context.Context, acct domain.Account) (Setup,
 		if out.Alone = routines.Alone(on, out.Settings, config.BusinessLocation(ctx, s.loc)); len(out.Alone) > 0 {
 			out.Missing = append(out.Missing, errors.New("change what a clerk who is alone at night cannot safely do. The list is on this page"))
 		}
+		until, err := s.repo.CookUntil(ctx, acct.Workspace.ID)
+		if err != nil {
+			return out, err
+		}
+		out.CookStays = routines.CookStays(out.Settings)
+		out.CookConfirmed = out.CookStays && until == out.Settings.Kitchen.To
+		if out.CookStays && !out.CookConfirmed {
+			out.Missing = append(out.Missing, cookQuestion(out.Settings))
+		}
 	}
+	emailed, err := s.repo.ManagersEmailed(ctx, acct.Workspace.ID)
+	if err != nil {
+		return out, err
+	}
+	out.NoEmails = emailed == 0
 	titles, err := s.repo.JobTitles(ctx, acct.Workspace.ID)
 	if err != nil {
 		return out, err
@@ -187,9 +218,14 @@ func sameSite(a, b routines.Site) bool {
 	return slices.Equal(a.Jurisdictions, b.Jurisdictions) && slices.Equal(a.Has, b.Has)
 }
 
+// cookQuestion asks the owner who closes the kitchen at night.
+func cookQuestion(set routines.Settings) error {
+	return fmt.Errorf("confirm under Your times that a cook stays until the kitchen is closed. It closes at %02d:%02d, after the night shift starts, and a clerk who is alone never does kitchen work", set.Kitchen.To/60, set.Kitchen.To%60)
+}
+
 // newlyAlone refuses a change that would give a clerk who is alone at night
 // something they cannot safely do. change edits a copy of what is running.
-func (s *RoutineService) newlyAlone(ctx context.Context, acct domain.Account, change func([]routines.Template, *routines.Settings) []routines.Template) error {
+func (s *RoutineService) newlyAlone(ctx context.Context, acct domain.Account, cook bool, change func([]routines.Template, *routines.Settings) []routines.Template) error {
 	site, err := s.repo.Site(ctx, acct.Workspace.ID)
 	if err != nil || site.Night() != routines.NightOne {
 		return err
@@ -225,7 +261,19 @@ func (s *RoutineService) newlyAlone(ctx context.Context, acct domain.Account, ch
 			return RoutineError("One person works alone at night, so this is not safe: " + x + ". Choose another time, or say that two people work at night.")
 		}
 	}
+	if routines.CookStays(set) && !(same(was, set) && slices.ContainsFunc(on, kitchenWork)) && slices.ContainsFunc(after, kitchenWork) {
+		if until, err := s.repo.CookUntil(ctx, acct.Workspace.ID); err != nil {
+			return err
+		} else if until != set.Kitchen.To && !cook {
+			return RoutineError(sentenceOf(cookQuestion(set)))
+		}
+	}
 	return nil
+}
+
+// kitchenWork is work that comes back in the kitchen.
+func kitchenWork(t routines.Template) bool {
+	return t.Department == "kitchen" && !strings.HasPrefix(t.Cadence, "on ")
 }
 
 // gaps compares what the place asks for with what the business has.
@@ -274,8 +322,9 @@ func held(titles map[int]string, role string) bool {
 }
 
 // SaveSettings keeps the shift times ("06:00, 14:00, 22:00") and kitchen
-// hours ("10:00" to "22:00", both blank for no kitchen).
-func (s *RoutineService) SaveSettings(ctx context.Context, acct domain.Account, shifts, open, close string) error {
+// hours ("10:00" to "22:00", both blank for no kitchen). cook is the owner
+// saying that a cook stays until the kitchen is closed; see Setup.CookStays.
+func (s *RoutineService) SaveSettings(ctx context.Context, acct domain.Account, shifts, open, close string, cook bool) error {
 	if err := manager(acct); err != nil {
 		return err
 	}
@@ -299,8 +348,25 @@ func (s *RoutineService) SaveSettings(ctx context.Context, acct domain.Account, 
 	if err != nil {
 		return err
 	}
+	owner := acct.Role == domain.RoleOwner && !acct.IsStore()
+	cook = cook && routines.CookStays(set)
+	if cook && !owner {
+		return RoutineError("Only the owner can confirm that a cook stays until the kitchen is closed.")
+	}
+	confirm := func() error {
+		if cook {
+			return s.repo.SaveCookUntil(ctx, acct.Workspace.ID, set.Kitchen.To)
+		}
+		return nil
+	}
 	if same(set, setup.Settings) {
-		return nil // saving again must not pass over a round about to appear
+		if setup.CookConfirmed && owner && !cook { // they took the tick away
+			if slices.ContainsFunc(setup.Routines, func(r domain.Routine) bool { return r.Status == domain.RoutineActive && kitchenWork(r.Template) }) {
+				return RoutineError(sentenceOf(cookQuestion(set)))
+			}
+			return s.repo.SaveCookUntil(ctx, acct.Workspace.ID, -1)
+		}
+		return confirm() // saving again must not pass over a round about to appear
 	}
 	for _, r := range setup.Routines {
 		c, err := routines.ParseCadence(r.Cadence)
@@ -315,13 +381,16 @@ func (s *RoutineService) SaveSettings(ctx context.Context, acct domain.Account, 
 			return RoutineError("Routines that are running need this, so it can't be empty: " + m.Error() + ". Pause them first.")
 		}
 	}
-	if err := s.newlyAlone(ctx, acct, func(on []routines.Template, now *routines.Settings) []routines.Template {
+	if err := s.newlyAlone(ctx, acct, cook, func(on []routines.Template, now *routines.Settings) []routines.Template {
 		*now = set
 		return on
 	}); err != nil {
 		return err
 	}
-	return s.repo.SaveSettings(ctx, acct.Workspace.ID, set, s.now())
+	if err := s.repo.SaveSettings(ctx, acct.Workspace.ID, set, s.now()); err != nil {
+		return err
+	}
+	return confirm()
 }
 
 func same(a, b routines.Settings) bool {
@@ -600,12 +669,17 @@ func parseRoutineCSV(in io.Reader) ([]routines.Template, error) {
 			}
 		}
 		var errs []error
-		// A comma inside a cell without quotation marks moves the rest over.
+		// A comma inside a cell without quotation marks moves the rest over,
+		// and a lost one moves it back.
+		unnamed := false
 		for i, cell := range rec {
-			if strings.TrimSpace(cell) != "" && (i >= len(head) || strings.TrimSpace(head[i]) == "") {
-				errs = append(errs, errors.New("it has more cells than headings. Put quotation marks around a cell with a comma in it"))
-				break
-			}
+			unnamed = unnamed || strings.TrimSpace(cell) != "" && i < len(head) && strings.TrimSpace(head[i]) == ""
+		}
+		switch n := len(rec) - len(head); {
+		case n > 0 || unnamed:
+			errs = append(errs, errors.New("it has more cells than headings. Put quotation marks around a cell with a comma in it"))
+		case n < 0:
+			errs = append(errs, fmt.Errorf("it has %d cells and there are %d headings. Leave a cell empty, but keep its comma", len(rec), len(head)))
 		}
 		if a := get("approval", ""); a != "" && !yes(a) && !slices.Contains([]string{"no", "n", "false", "0"}, strings.ToLower(a)) {
 			errs = append(errs, fmt.Errorf("approval should be yes or no, not %q", a))
@@ -713,6 +787,9 @@ func (s *RoutineService) Approve(ctx context.Context, acct domain.Account, upTo 
 	if errors.Is(err, repository.ErrDraftsChanged) {
 		return 0, RoutineError("Someone changed these routines after you opened the page. Read them again, then turn them on.")
 	}
+	if errors.Is(err, repository.ErrEstimatesUnconfirmed) {
+		return 0, RoutineError("AumKeeper support changed the answers about your store after you opened the page. Read them at the top of this page and confirm them, then turn the routines on.")
+	}
 	if err == nil && n == 0 {
 		err = ErrNothingToApprove
 	}
@@ -812,7 +889,7 @@ func (s *RoutineService) SetStatus(ctx context.Context, acct domain.Account, id 
 		} else if m := c.Missing(set); m != nil {
 			return RoutineError("Before you turn this on: " + m.Error() + ".")
 		}
-		if err := s.newlyAlone(ctx, acct, func(on []routines.Template, _ *routines.Settings) []routines.Template {
+		if err := s.newlyAlone(ctx, acct, false, func(on []routines.Template, _ *routines.Settings) []routines.Template {
 			on = slices.DeleteFunc(on, func(t routines.Template) bool { return t.Key == r.Key })
 			return append(on, r.Template)
 		}); err != nil {
@@ -877,7 +954,7 @@ func (s *RoutineService) Update(ctx context.Context, acct domain.Account, r doma
 		if m := c.Missing(set); m != nil {
 			return RoutineError("Before you save this timing: " + m.Error() + ".")
 		}
-		if err := s.newlyAlone(ctx, acct, func(on []routines.Template, _ *routines.Settings) []routines.Template {
+		if err := s.newlyAlone(ctx, acct, false, func(on []routines.Template, _ *routines.Settings) []routines.Template {
 			on = slices.DeleteFunc(on, func(t routines.Template) bool { return t.Key == r.Key })
 			return append(on, r.Template)
 		}); err != nil {
@@ -897,6 +974,7 @@ func sentenceOf(err error) string {
 type viewer struct {
 	userID           int
 	manages, onShift bool
+	alone            bool // it is night, and one person works it
 	staffID          int
 	titles           map[int]string // active staff
 	working          map[int]string // the ones clocked in
@@ -909,6 +987,10 @@ func (v viewer) may(r domain.Round) bool {
 		return true // whoever reports a fire must see what to do
 	case v.staffID == 0:
 		return false
+	case v.alone && r.Department == "kitchen" && r.Report == "" && !management(r.Role):
+		// Nobody without a kitchen job, however late it is. Managers are
+		// emailed about late critical work, wherever it is.
+		return v.onShift && routines.KitchenJob(v.titles[v.staffID])
 	case v.onShift && r.Priority == "critical" && r.Status == domain.RoundOpen && v.now.After(r.DueAt) && !management(r.Role) && r.Report == "":
 		return true // late and critical: whoever is here must see it
 	case v.active(r.StaffID):
@@ -950,6 +1032,17 @@ func (s *RoutineService) viewer(ctx context.Context, acct domain.Account) (viewe
 	_, v.onShift = on[v.staffID] // clocked in, or planned to be here
 	if v.titles, err = s.repo.JobTitles(ctx, acct.Workspace.ID); err != nil {
 		return v, err
+	}
+	site, err := s.repo.Site(ctx, acct.Workspace.ID)
+	if err != nil {
+		return v, err
+	}
+	if site.Night() == routines.NightOne {
+		set, err := s.repo.Settings(ctx, acct.Workspace.ID)
+		if err != nil {
+			return v, err
+		}
+		v.alone = routines.AtNight(set, v.now, config.BusinessLocation(ctx, s.loc))
 	}
 	v.working = map[int]string{}
 	// Only a real clock-in means the job is covered: someone who never came
@@ -1142,24 +1235,27 @@ func (s *RoutineService) CanRecord(r domain.Round) bool {
 	return r.Status == domain.RoundOpen || r.Status == domain.RoundMissed && r.DueAt.After(s.now().Add(-time.Hour))
 }
 
-// Emergencies can be reported with one tap and no typing.
+// Emergencies can be reported with one tap and no typing. Managers are
+// emailed about all of routines.Emergencies, which has these and more.
 var Emergencies = []string{"fire", "gas_smell", "medical", "incident", "fuel_spill", "hazard", "severe_weather"}
 
 // Report starts the routines for something that just happened. A broken
 // piece of equipment also opens its repair at once, so it waits for nobody.
-func (s *RoutineService) Report(ctx context.Context, acct domain.Account, event, what, token string) (int, error) {
+// joined says that this only repeated a report they made minutes ago.
+// fresh says that they mean another one, so it never joins an earlier report.
+func (s *RoutineService) Report(ctx context.Context, acct domain.Account, event, what, token string, fresh bool) (id int, joined bool, err error) {
 	if acct.Workspace == nil {
-		return 0, ErrNoWorkspace
+		return 0, false, ErrNoWorkspace
 	}
 	what = tidy(what)
 	if what == "" && slices.Contains(Emergencies, event) {
-		what = "Reported with one tap. Details to follow." // steps first, typing later
+		what = repository.OneTap // steps first, typing later
 	}
 	if what == "" || utf8.RuneCountInString(what) > 1000 {
-		return 0, ErrReportText
+		return 0, false, ErrReportText
 	}
 	if !slices.Contains(routines.Events, event) || len(token) < 16 || len(token) > 64 {
-		return 0, ErrInvalidInput
+		return 0, false, ErrInvalidInput
 	}
 	var fix *repository.Finish
 	if event == "equipment_failure" {
@@ -1169,18 +1265,16 @@ func (s *RoutineService) Report(ctx context.Context, acct domain.Account, event,
 	}
 	staffID, err := s.tasks.MyStaffID(ctx, acct)
 	if err != nil {
-		return 0, err
+		return 0, false, err
 	}
-	ids, err := s.repo.Report(ctx, acct.Workspace.ID, acct.User.ID, staffID, event, what, token, s.now(), fix)
+	ids, joined, err := s.repo.Report(ctx, acct.Workspace.ID, acct.User.ID, staffID, event, what, token, fresh, s.now(), fix)
 	switch {
-	case errors.Is(err, repository.ErrAlreadyDone):
-		return ids[0], nil // the same tap twice leads to the same steps
 	case errors.Is(err, repository.ErrNotFound):
-		return 0, ErrNoEventRoutine
+		return 0, false, ErrNoEventRoutine
 	case err != nil:
-		return 0, err
+		return 0, false, err
 	}
-	return ids[0], nil
+	return ids[0], joined, nil
 }
 
 // Check approves a submitted round, or sends it back saying what to fix.

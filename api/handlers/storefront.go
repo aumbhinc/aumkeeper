@@ -6,10 +6,12 @@ import (
 	"net/http"
 	"net/url"
 	"os"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
 
+	"aumkeeper/internal/currency"
 	"aumkeeper/internal/domain"
 	"aumkeeper/internal/repository"
 
@@ -64,12 +66,24 @@ type storefrontView struct {
 	Query, Category string
 	Categories      []string
 	Filtered        bool
+	Later           bool // a page after the first
 	NextHref        string
+	// Partial is true when the store has products on other pages.
+	Partial bool
 	// The saved cart, not the quantities being chosen on this page.
 	CartCount int
 	CartCents int64
 	// Pickup is whether pickup orders are taken right now, and the hours.
 	Pickup pickupState
+	// The standard page's shelf (#1729): category tiles, the "ready to
+	// order" choice and the pager. All empty on the kitchen layout.
+	Tiles  []shopTile
+	Choice *shopChoice
+	Pager  *shopPager
+	// offered is how many of the store's products are sold or quoted online
+	// in any way, when the shelf counted them (offeredKnown).
+	offered      int
+	offeredKnown bool
 }
 
 // catalogText reads a search or category value from the address: trimmed
@@ -82,6 +96,9 @@ func catalogText(r *http.Request, name string) string {
 	return string(s)
 }
 
+// Money is how the store's prices are written, for the page's own total.
+func (v storefrontView) Money() currency.Currency { return currency.For(v.Store.Currency) }
+
 // CartItems reports whether any listed item can go in the cart. A store
 // that only takes quote requests shows no cart button.
 func (v storefrontView) CartItems() bool {
@@ -91,6 +108,27 @@ func (v storefrontView) CartItems() bool {
 		}
 	}
 	return false
+}
+
+// ShowOnly reports whether customers can look at every item in the store but
+// neither order nor ask about any: the owner chose a catalog (#1499). A
+// search, a category or one page of several says nothing about the store,
+// unless the store's products were counted.
+func (v storefrontView) ShowOnly() bool {
+	if v.Filtered || v.Later || v.Next != 0 {
+		return false
+	}
+	if v.Partial {
+		// Another page may hold what this one lacks: only a count of the
+		// whole store can say that nothing in it is sold online.
+		return v.offeredKnown && v.offered == 0 && len(v.Products) > 0
+	}
+	for _, p := range v.Products {
+		if p.Pickup || p.Delivery || p.Shipping || p.Inquiry {
+			return false
+		}
+	}
+	return len(v.Products) > 0
 }
 
 // DirectEdit turns on Edit Mode on the owner's own storefront (#1225,
@@ -157,7 +195,24 @@ func NewPublicStorefrontHandler(db repository.CommerceDB, ordering bool, owner .
 			}
 		}
 		filter := repository.CatalogFilter{AfterID: after, Search: catalogText(r, "q"), Category: catalogText(r, "category")}
-		products, err := repository.PublicCatalogFiltered(r.Context(), db, store, filter)
+		// The standard page lists what can be ordered first, a page at a
+		// time (#1729). The kitchen layout keeps its own arrangement.
+		shelf := store.Theme.Resolved().Layout != "kitchen"
+		var products []repository.PublicProduct
+		total := 0
+		if shelf {
+			filter.AfterID, filter.Page, filter.ReadyOnly = 0, 1, r.URL.Query().Get("show") == "ready"
+			if raw := r.URL.Query().Get("page"); raw != "" {
+				filter.Page, err = strconv.Atoi(raw)
+				if err != nil || filter.Page < 1 || filter.Page > 100000 {
+					http.Error(w, "Invalid page", http.StatusBadRequest)
+					return
+				}
+			}
+			products, total, err = repository.PublicCatalogPage(r.Context(), db, store, filter)
+		} else {
+			products, err = repository.PublicCatalogFiltered(r.Context(), db, store, filter)
+		}
 		if err != nil {
 			http.Error(w, "Catalog temporarily unavailable", http.StatusServiceUnavailable)
 			return
@@ -165,6 +220,8 @@ func NewPublicStorefrontHandler(db repository.CommerceDB, ordering bool, owner .
 		view := storefrontView{Store: store, Products: products, Ordering: ordering && store.PickupLocationReady(), Asking: ordering,
 			PhotoBase: "/shop/" + store.Slug + "/photo/", BrandBase: "/shop/" + store.Slug + "/branding/",
 			Query: filter.Search, Category: filter.Category, Filtered: filter.Search != "" || filter.Category != ""}
+		// An old ?after= link to a standard store opens page one as page one.
+		view.Later = filter.Page > 1 || (!shelf && after > 0)
 		// The filter is a convenience: without the category list the
 		// search still works.
 		view.Categories, _ = repository.PublicCategories(r.Context(), db, store)
@@ -172,8 +229,20 @@ func NewPublicStorefrontHandler(db repository.CommerceDB, ordering bool, owner .
 		if view.Ordering {
 			view.Pickup = pickupFor(r, db, store)
 		}
-		if len(products) == 100 {
+		view.Partial = after > 0 || len(products) == 100
+		if shelf {
+			view.Partial = total > len(products)
+			// Without the counts the page still works: no numbers, no choice.
+			counts, all, _ := repository.PublicCategoryCounts(r.Context(), db, store)
+			view.applyShelf(filter, total, counts, all)
+		} else if len(products) == 100 {
 			view.Next = products[len(products)-1].ID
+			if featured := store.Theme.Featured; store.Theme.Layout == "kitchen" && after == 0 && !view.Filtered && slices.Contains(view.Categories, featured) {
+				// Without them the page still works.
+				if ps, err := repository.PublicCatalogFiltered(r.Context(), db, store, repository.CatalogFilter{Category: featured}); err == nil {
+					view.Products, view.Next = withFeatured(products, ps)
+				}
+			}
 			next := url.Values{"after": {strconv.Itoa(view.Next)}}
 			if filter.Search != "" {
 				next.Set("q", filter.Search)
@@ -238,6 +307,10 @@ func (v *storefrontView) applyTheme(t domain.StoreTheme) {
 	v.Accent = t.Accent
 	v.SEOTitle = t.PageTitle(v.Store.DisplayName)
 	v.SEODescription = t.PageDescription(v.Store.DisplayName, v.Store.Description)
+	if v.Kitchen() && t.SEO.Description == "" {
+		// Search results show the same short text as the page.
+		v.SEODescription = t.PageDescription(v.Store.DisplayName, v.KitchenAbout())
+	}
 	v.TypeScale = t.Type
 	if v.TypeScale == domain.StoreTypeScales[0] {
 		v.TypeScale = ""

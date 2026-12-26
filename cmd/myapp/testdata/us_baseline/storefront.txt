@@ -1,0 +1,5 @@
+Breakfast tea | $10.00
+Espresso machine | $1234.50
+Honey | $7.50
+Mint | $0.99
+@data-symbol: $

@@ -5,6 +5,7 @@ import (
 	"errors"
 
 	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/pgconn"
 )
 
 // The functions in this file serve the owner's own store pages. They take a
@@ -47,9 +48,13 @@ func setStorefrontLive(ctx context.Context, db CommerceDB, workspaceID int, live
 	if workspaceID <= 0 {
 		return errors.New("invalid storefront workspace")
 	}
-	tag, err := db.Exec(ctx, `UPDATE storefronts
+	var tag pgconn.CommandTag
+	err := trackWentOnline(ctx, db, workspaceID, func() (err error) {
+		tag, err = db.Exec(ctx, `UPDATE storefronts
 		SET enabled=$2, legacy_pickup=legacy_pickup AND $2, updated_at=now()
 		WHERE workspace_id=$1 AND (NOT $3 OR pickup_address <> '')`, workspaceID, live, requireAddress)
+		return err
+	})
 	if err != nil || tag.RowsAffected() > 0 {
 		return err
 	}
@@ -85,7 +90,7 @@ func PreviewCatalog(ctx context.Context, db CommerceDB, workspaceID, afterID int
 	rows, err := db.Query(ctx, `
 		SELECT p.id,p.name,p.description,p.category,(p.online_price*100)::bigint,
 		p.online_pickup,p.online_delivery,p.online_shipping,p.online_inquiry,
-		COALESCE(EXTRACT(EPOCH FROM i.updated_at)::bigint,0),p.variant,p.stock_quantity>0
+		COALESCE(EXTRACT(EPOCH FROM i.updated_at)::bigint,0),p.variant,p.stock_quantity>0,`+neverCounted("$1")+`
 		FROM products p
 		LEFT JOIN product_images i ON i.product_id=p.id AND i.workspace_id=p.workspace_id
 		WHERE p.workspace_id=$1 AND p.online_published AND p.status='active'
@@ -99,7 +104,7 @@ func PreviewCatalog(ctx context.Context, db CommerceDB, workspaceID, afterID int
 	out := make([]PublicProduct, 0)
 	for rows.Next() {
 		var p PublicProduct
-		if err := rows.Scan(&p.ID, &p.Name, &p.Description, &p.Category, &p.PriceCents, &p.Pickup, &p.Delivery, &p.Shipping, &p.Inquiry, &p.PhotoVersion, &p.Variant, &p.InStock); err != nil {
+		if err := rows.Scan(&p.ID, &p.Name, &p.Description, &p.Category, &p.PriceCents, &p.Pickup, &p.Delivery, &p.Shipping, &p.Inquiry, &p.PhotoVersion, &p.Variant, &p.InStock, &p.NotCounted); err != nil {
 			return nil, err
 		}
 		out = append(out, p)

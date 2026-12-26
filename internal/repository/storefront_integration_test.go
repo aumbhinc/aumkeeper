@@ -7,6 +7,7 @@ import (
 	"strings"
 	"testing"
 
+	"aumkeeper/internal/currency"
 	"aumkeeper/internal/domain"
 
 	"github.com/jackc/pgx/v5"
@@ -71,6 +72,7 @@ func TestStorefrontSettingsIntegration(t *testing.T) {
 		t.Fatal("cross-workspace write accepted")
 	}
 	got, err := PublicStorefront(ctx, pool, s.Slug)
+	s.Currency, s.Tax = "USD", currency.TaxFor("US", "", "") // read from the business, never saved with the store
 	if err != nil || got != s {
 		t.Fatalf("storefront changed or failed to reload: %+v, %v", got, err)
 	}

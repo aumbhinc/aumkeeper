@@ -383,7 +383,7 @@ func Suggest(ctx context.Context, list []Template, set Settings, crews []Crew, f
 		if err != nil {
 			return nil, nil, err
 		}
-		if !bad[t.Key] || t.Required() || c.AtKitchen != "" || (c.Unit != Days && c.Unit != Weeks && c.Unit != Months) {
+		if !bad[t.Key] || t.Required() || c.AtKitchen != "" || c.BeforeNight != 0 || (c.Unit != Days && c.Unit != Weeks && c.Unit != Months) {
 			continue
 		}
 		was, pick, quiet := t.Cadence, "", 0.0

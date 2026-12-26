@@ -9,6 +9,7 @@ import (
 	"testing"
 
 	"aumkeeper/internal/growth"
+	"aumkeeper/internal/repository"
 )
 
 func TestGrowthRequiresAdmin(t *testing.T) {
@@ -80,5 +81,14 @@ func TestGrowthView(t *testing.T) {
 	h.growth(w, httptest.NewRequest(http.MethodGet, "/admin/growth", nil))
 	if w.Code != http.StatusServiceUnavailable {
 		t.Fatalf("got %d", w.Code)
+	}
+}
+
+// Every publishing page records going online now; only the Go online tap is
+// timed, and the caption says so (#1671).
+func TestGoOnlineCaptionMatchesWhatIsCounted(t *testing.T) {
+	body := goOnlineTable(repository.OnboardingFunnel{})
+	if !strings.Contains(body, "Went online counts every way of publishing (only the Go online tap for businesses set up before Dec 29, 2026); times run from the sign-in link to the Go online tap.") {
+		t.Errorf("caption: %s", body)
 	}
 }

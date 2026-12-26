@@ -11,6 +11,9 @@ The deploy order (staging first, then production, and when staging is skipped) i
 - Every app machine calls `db.Migrate` after it first reaches Postgres (`cmd/myapp/main.go`).
 - `db.Migrate` holds a Postgres advisory lock (`pg_advisory_lock(727001)`) for the whole run, so when several machines start together only one applies migrations; the others wait, then find nothing left to do.
 - Each `YYYYMMDDHHMM_name.up.sql` file runs in its own transaction together with its row in `schema_migrations`. A failing file is rolled back completely and the machine retries with backoff while it keeps serving the "unavailable" routes, so a bad migration never leaves a half-applied schema.
+- A migration statement waits at most 5 seconds for a lock (`lock_timeout`, `migrateLockTimeout` in `db/migrate.go`). Without this, an `ALTER TABLE` waiting behind a long report or a stuck session would make every later query on that table wait too (#1443). When it gives up, the file is rolled back and retried as above (`SQLSTATE 55P03` in the log). The wait for the advisory lock is not limited by it. Don't change `lock_timeout` inside a migration.
+  - Locks a migration has already taken are held until its file finishes, so keep each file short and touch as few big tables as possible.
+  - `/healthz` stays up while a machine retries, so a deploy continues, but `/readyz` answers 503. If the lock is not freed quickly, the smoke check fails and, because the deploy added a migration, it is not rolled back automatically. Look for the oldest open transactions with `SELECT pid, state, xact_start, query FROM pg_stat_activity WHERE xact_start IS NOT NULL ORDER BY xact_start`, end the one holding the table (`SELECT pg_terminate_backend(pid)`), and the next retry applies the migration.
 - `*.down.sql` files are not embedded in the binary. They are applied by hand only.
 
 ## Writing a migration
@@ -33,6 +36,18 @@ After every production deploy a smoke check runs, and a failed deploy is rolled 
 **The migration failed.** Nothing was applied. The app keeps answering `/healthz` and shows "unavailable" pages. Fix forward: ship a corrected migration with the same file name, or roll back the code with `fly deploy --image <previous image>`.
 
 **The migration succeeded but the release is bad.** Prefer rolling back only the code: the previous release must work with the new schema (step 2 above). Then fix forward with a new migration.
+
+**The release added a role (accountants, #1537).** A release from before accountants reads the role as a member, who can sell and see customers and the staff list. So:
+
+- Invite no accountant until every machine runs the release that added them. The deploy log shows each machine in a good state.
+- Once an accountant has been invited, do not roll back to a release from before #1537. Remove the accountants first (Team), or fix forward.
+
+From that release on, a role the code doesn't know opens nothing (`roleMayOpen`), so the next new role has neither problem.
+
+**Order lines count cases (`purchase_order_lines.pack_units`, #1743).** A release from before this column would receive 2 cases of 12 as 2 units, at a case's cost each. So:
+
+- No case line is made until every machine runs the release that added the column. That release refuses a form that sends one.
+- Once any line has `pack_units` above 1, do not roll the code back to a release from before #1743: fix forward. The down file refuses to run then, but nothing stops a code rollback.
 
 **The schema change itself must be undone.**
 

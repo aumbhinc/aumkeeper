@@ -68,6 +68,20 @@
       ]
     },
     {
+      "key": "cooling-log",
+      "add_after": 1,
+      "add_steps": [
+        "A cook does this. A night clerk working alone never does: food that is not cool when the last cook leaves is thrown out"
+      ]
+    },
+    {
+      "key": "cooling-final",
+      "add_after": 1,
+      "add_steps": [
+        "A cook does this. A night clerk working alone never does: food that is not cool when the last cook leaves is thrown out"
+      ]
+    },
+    {
       "key": "store-round-night",
       "cadence": "every 2 hours 23:00-06:00"
     },
@@ -110,7 +124,7 @@
       "role": "Shift lead",
       "location": "Store",
       "priority": "critical",
-      "cadence": "daily at 21:30",
+      "cadence": "daily at 30 minutes before night",
       "due_minutes": 30,
       "steps": [
         "Nobody leaves until the night clerk is here and ready",
@@ -122,7 +136,7 @@
       ],
       "basis": "safety",
       "minutes": 10,
-      "confirm": "Set it 30 minutes before your night shift starts."
+      "confirm": "It comes 30 minutes before your night shift starts, from the shift times you gave. Check that they are right."
     },
     {
       "key": "night-check-in",
@@ -132,7 +146,7 @@
       "role": "anyone on shift",
       "location": "Counter",
       "priority": "critical",
-      "cadence": "every 2 hours 23:00-06:00",
+      "cadence": "every 2 hours night",
       "due_minutes": 15,
       "steps": [
         "In danger: get safe and call 911 first",
@@ -153,7 +167,7 @@
       "role": "anyone on shift",
       "location": "Counter",
       "priority": "high",
-      "cadence": "every 3 hours 23:00-06:00",
+      "cadence": "every 3 hours night",
       "steps": [
         "Use the window and the cameras. Do not go outside alone",
         "A leak, or something burning: use the emergency buttons",

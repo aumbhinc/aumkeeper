@@ -130,3 +130,20 @@ func TestImportVariants(t *testing.T) {
 		t.Fatalf("%+v %v", plan, err)
 	}
 }
+
+// An import cut off part way is finished by sending the same form again,
+// which reports the whole import; another key is another import (#1356).
+func TestCommitImportOnceFinishesACutOffImport(t *testing.T) {
+	repo := &fakeProductRepo{created: []domain.Product{{ID: 1, WorkspaceID: 1, Name: "Mug", SKU: "SKU-9", RequestKey: "form-0"}}}
+	svc := NewProductService(repo)
+	src := []byte(importHeader + "Mug,,,9,3,1\nBowl,,,7,2,4\n")
+	for range 2 {
+		res, err := svc.CommitImportOnce(context.Background(), 1, src, domain.User{}, "form")
+		if err != nil || res != (ImportResult{Created: 2}) || len(repo.created) != 2 {
+			t.Fatalf("same form: %+v, %v, %d products", res, err, len(repo.created))
+		}
+	}
+	if res, err := svc.CommitImportOnce(context.Background(), 1, src, domain.User{}, "next"); err != nil || res.Created != 2 || len(repo.created) != 4 {
+		t.Fatalf("another form: %+v, %v, %d products", res, err, len(repo.created))
+	}
+}

@@ -194,3 +194,85 @@ func TestExpireUnacceptedPickups(t *testing.T) {
 }
 
 func atoi(s string) int { v, _ := strconv.Atoi(s); return v }
+
+// #1520: an order booked for a later pickup time waits for that time, however
+// long ago it was placed, and expires as usual once the time has ended.
+func TestExpireWaitsForTheBookedPickupTime(t *testing.T) {
+	url := os.Getenv("TEST_DATABASE_URL")
+	if url == "" {
+		t.Skip("TEST_DATABASE_URL not set")
+	}
+	ctx := context.Background()
+	pool, err := pgxpool.New(ctx, url)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer pool.Close()
+	suffix := strconv.FormatInt(time.Now().UnixNano(), 36)
+	ws := newWorkspace(t, ctx, pool, "booked-"+suffix+"@example.test")
+	if _, err := pool.Exec(ctx, `UPDATE workspaces SET sales_tax_rate = 0 WHERE id = $1`, ws.ID); err != nil {
+		t.Fatal(err)
+	}
+	slug := "booked-" + suffix
+	if err := SaveStorefront(ctx, pool, ws.ID, Storefront{WorkspaceID: ws.ID, Slug: slug, DisplayName: "Booked", PickupAddress: "1 Main St", Enabled: true}); err != nil {
+		t.Fatal(err)
+	}
+	var tea int
+	if err := pool.QueryRow(ctx, `INSERT INTO products (workspace_id, sku, name, price, stock_quantity, status, online_published, online_pickup, online_price)
+		VALUES ($1, 'TEA', 'Tea', 5, 100, 'active', true, true, 5) RETURNING id`, ws.ID).Scan(&tea); err != nil {
+		t.Fatal(err)
+	}
+	now := time.Now()
+	n := 0
+	// place makes an order placed 72 hours ago; a non-zero end books a
+	// half-hour pickup time that ends then.
+	place := func(end time.Time) int {
+		t.Helper()
+		n++
+		o, err := CreateGuestPickup(ctx, pool, GuestPickup{
+			WorkspaceID: ws.ID, Slug: slug, Name: "Ana Lee", Email: "ana-" + suffix + "@example.test", Phone: "555-0100",
+			Token: fmt.Sprintf("booked-guest-order-token-%s-%03d", suffix, n), ExpectedCents: 1000, UnitPrices: []int64{500},
+			Items: []domain.OrderItem{{ProductID: tea, Quantity: 2}},
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, err := pool.Exec(ctx, `UPDATE orders SET created_at = $2 WHERE id = $1`, o.ID, now.Add(-72*time.Hour)); err != nil {
+			t.Fatal(err)
+		}
+		if !end.IsZero() {
+			if _, err := pool.Exec(ctx, `INSERT INTO pickup_order_slots (order_id, workspace_id, slot_start, slot_end) VALUES ($1, $2, $3, $4)`,
+				o.ID, ws.ID, end.Add(-30*time.Minute), end); err != nil {
+				t.Fatal(err)
+			}
+		}
+		return o.ID
+	}
+	later, inProgress, passed, unbooked := place(now.Add(48*time.Hour)), place(now.Add(10*time.Minute)), place(now.Add(-time.Minute)), place(time.Time{})
+	repo := NewPickupWorkflowRepository(New(pool))
+	check := func(when string, at time.Time, stock int, want map[int]string) {
+		t.Helper()
+		if _, err := repo.ExpireUnaccepted(ctx, at, 0, 0); err != nil {
+			t.Fatal(err)
+		}
+		for id, w := range want {
+			var got string
+			if err := pool.QueryRow(ctx, `SELECT status FROM orders WHERE id = $1`, id).Scan(&got); err != nil {
+				t.Fatal(err)
+			}
+			if got != w {
+				t.Errorf("%s: order %d is %s, want %s", when, id, got, w)
+			}
+		}
+		var got int
+		if err := pool.QueryRow(ctx, `SELECT stock_quantity FROM products WHERE id = $1`, tea).Scan(&got); err != nil {
+			t.Fatal(err)
+		}
+		if got != stock {
+			t.Errorf("%s: stock %d, want %d", when, got, stock)
+		}
+	}
+	open, cancelled := domain.OrderStatusOpen, domain.OrderStatusCancelled
+	check("now", now, 96, map[int]string{later: open, inProgress: open, passed: cancelled, unbooked: cancelled})
+	check("after the last booked time", now.Add(49*time.Hour), 100, map[int]string{later: cancelled, inProgress: cancelled})
+}

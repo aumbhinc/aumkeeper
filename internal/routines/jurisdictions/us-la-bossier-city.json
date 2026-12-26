@@ -4,7 +4,7 @@
   "within": "us-la",
   "checked": "2026-12-23",
   "unknown": [
-    "Bossier City changed its Sunday rule on 2 July 2024. The city's own code confirms that stores may now sell liquor on Sunday; the hours, 7:00 to midnight, are from news of the vote. Check them on your permit or with the city License Division."
+    "Bossier City changed its Sunday rule on 2 July 2024 (Ordinance 77, listed in the city's own code). Stores may now sell liquor on Sunday too. The hours, 7:00 to midnight, are from news of the vote. Check them on your permit or with the city License Division."
   ],
   "change": [
     {
@@ -58,7 +58,7 @@
       "needs": [
         "alcohol"
       ],
-      "source": "Bossier City Code 6-10, changed 2 July 2024",
+      "source": "Bossier City Code 6-10, Ordinance 77 of 2024",
       "confirm": "Confirm the Sunday hours with the city first."
     }
   ]

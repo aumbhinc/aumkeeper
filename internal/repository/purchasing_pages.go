@@ -75,7 +75,7 @@ type OrderBill struct {
 // what is still owed on each from the books' open bills.
 func OrderBills(ctx context.Context, q poReader, ws int, poID int64) ([]OrderBill, error) {
 	rows, err := q.Query(ctx, `
-		SELECT id, po_id, bill_key, invoice_ref, cents, billed_on, ahead_cents
+		SELECT id, po_id, bill_key, invoice_ref, cents, billed_on, ahead_cents, tax_cents, tax_treatment
 		FROM purchase_order_bills WHERE workspace_id = $1 AND po_id = $2 ORDER BY id`, ws, poID)
 	if err != nil {
 		return nil, fmt.Errorf("list bills: %w", err)
@@ -83,7 +83,7 @@ func OrderBills(ctx context.Context, q poReader, ws int, poID int64) ([]OrderBil
 	var out []OrderBill
 	for rows.Next() {
 		var b OrderBill
-		if err := rows.Scan(&b.ID, &b.POID, &b.BillKey, &b.InvoiceRef, &b.Cents, &b.BilledOn, &b.AheadCents); err != nil {
+		if err := rows.Scan(&b.ID, &b.POID, &b.BillKey, &b.InvoiceRef, &b.Cents, &b.BilledOn, &b.AheadCents, &b.TaxCents, &b.TaxTreatment); err != nil {
 			rows.Close()
 			return nil, fmt.Errorf("read bill: %w", err)
 		}
@@ -165,8 +165,11 @@ type SupplierPayInput struct {
 	BillID    int64
 	Cents     int64
 	AccountID int64
-	On        time.Time // the business date; zero means the business's today
-	Key       string
+	// On is the business date. Zero means today, or, when this key already
+	// paid, the day it paid on: a form sent again after midnight is the same
+	// payment (#1354).
+	On  time.Time
+	Key string
 	// Now is the clock used when On is zero; zero means time.Now().
 	Now time.Time
 }
@@ -218,17 +221,32 @@ func PaySupplierBill(ctx context.Context, pool *pgxpool.Pool, ws int, poID int64
 	if !allowed {
 		return SupplierPayResult{}, ErrPayAccount
 	}
+	pay := func(day time.Time) (accounting.Posted, error) {
+		return accounting.PayBills(ctx, pool, accounting.VendorPayment{
+			WorkspaceID: int64(ws), Ref: "po-pay-" + in.Key, Date: time.Date(day.Year(), day.Month(), day.Day(), 0, 0, 0, 0, time.UTC),
+			PaymentAccountID: in.AccountID, Bills: []accounting.BillAmount{{BillKey: billKey, Cents: in.Cents}},
+		}, int64(by.ID))
+	}
+	paidOn := func() (time.Time, bool, error) {
+		return accounting.PaymentDate(ctx, pool, int64(ws), "po-pay-"+in.Key)
+	}
 	day := in.On
 	if day.IsZero() {
-		if day, err = businessDay(ctx, pool, ws, in.Now); err != nil {
+		var found bool
+		if day, found, err = paidOn(); err == nil && !found {
+			day, err = businessDay(ctx, pool, ws, in.Now)
+		}
+		if err != nil {
 			return SupplierPayResult{}, err
 		}
 	}
-	day = time.Date(day.Year(), day.Month(), day.Day(), 0, 0, 0, 0, time.UTC)
-	posted, err := accounting.PayBills(ctx, pool, accounting.VendorPayment{
-		WorkspaceID: int64(ws), Ref: "po-pay-" + in.Key, Date: day, PaymentAccountID: in.AccountID,
-		Bills: []accounting.BillAmount{{BillKey: billKey, Cents: in.Cents}},
-	}, int64(by.ID))
+	posted, err := pay(day)
+	if in.On.IsZero() && errors.Is(err, accounting.ErrReplayConflict) {
+		// Both were sent at once, one on each side of midnight.
+		if first, found, dateErr := paidOn(); dateErr == nil && found && !first.Equal(day) {
+			posted, err = pay(first)
+		}
+	}
 	switch {
 	case errors.Is(err, accounting.ErrOverpayment):
 		return SupplierPayResult{}, ErrPayMoreThanOwed

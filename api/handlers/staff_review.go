@@ -1,6 +1,7 @@
 package handlers
 
 import (
+	"aumkeeper/internal/currency"
 	"log"
 	"net/http"
 	"time"
@@ -72,7 +73,7 @@ func (h *StaffReviewHandler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	}
 
 	in := services.StaffReviewInput{Start: start, Loc: loc, Now: now}
-	if err := h.load(r, ws, start, end, loc, &in); err != nil {
+	if err := h.load(r, ws, start, end, now, loc, &in); err != nil {
 		log.Println("❌ Staff review error:", err)
 		v.Unavailable = true
 	}
@@ -117,7 +118,7 @@ func (h *StaffReviewHandler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 
 // load reads the team, the schedule and the punches; without them there is
 // no review.
-func (h *StaffReviewHandler) load(r *http.Request, ws int, start, end time.Time, loc *time.Location, in *services.StaffReviewInput) error {
+func (h *StaffReviewHandler) load(r *http.Request, ws int, start, end, now time.Time, loc *time.Location, in *services.StaffReviewInput) error {
 	if h.Schedule == nil || h.Clock == nil {
 		return errNoReviewData
 	}
@@ -133,7 +134,32 @@ func (h *StaffReviewHandler) load(r *http.Request, ws int, start, end time.Time,
 	for _, d := range wk.Days {
 		in.Shifts = append(in.Shifts, d.Shifts...)
 	}
-	in.Entries, err = h.Clock.Shifts(r.Context(), ws, start, end)
+	// Just after midnight on Monday the people at work are on Sunday's shifts.
+	from := start
+	if !now.Before(start) && now.Before(end) {
+		last, err := h.Schedule.Week(r.Context(), ws, services.WeekStart(start.Add(-time.Hour), loc), loc, team, false)
+		if err != nil {
+			return err
+		}
+		for _, d := range last.Days {
+			for _, sh := range d.Shifts {
+				if sh.End.After(now) {
+					in.Overnight = append(in.Overnight, sh)
+					if sh.Start.Before(from) {
+						from = sh.Start
+					}
+				}
+			}
+		}
+	}
+	// Someone due at 11:30 on Sunday night may clock in after midnight.
+	to := end
+	for _, sh := range in.Shifts {
+		if sh.End.After(to) {
+			to = sh.End
+		}
+	}
+	in.Entries, err = h.Clock.Shifts(r.Context(), ws, from, to)
 	return err
 }
 
@@ -145,11 +171,15 @@ const errNoReviewData = reviewError("staff review needs the schedule and time cl
 
 func fillStaffReview(v *render.StaffReviewView, rv services.StaffReview, acct domain.Account) {
 	pay := acct.CanManagePay()
+	money := currency.For("")
+	if acct.Workspace != nil {
+		money = currency.For(acct.Workspace.Currency)
+	}
 	v.SchedulePublished, v.Drafts, v.ChecklistsSetUp = rv.SchedulePublished, rv.Drafts, rv.ChecklistsSetUp
 	v.Scheduled, v.Worked, v.Approved = hours(rv.Scheduled), hours(rv.Worked), hours(rv.Approved)
 	v.TasksDue, v.TasksDone = rv.TasksDue, rv.TasksDone
 	if pay && rv.Cost > 0 {
-		v.Cost = render.USD(rv.Cost)
+		v.Cost = money.Format(rv.Cost)
 	}
 	for _, e := range rv.Exceptions {
 		v.Exceptions = append(v.Exceptions, render.ReviewExceptionView{
@@ -165,7 +195,7 @@ func fillStaffReview(v *render.StaffReviewView, rv services.StaffReview, acct do
 			Exceptions: row.Exceptions, NoActivity: row.NoActivity(),
 		}
 		if pay && row.Cost > 0 {
-			rr.Cost = render.USD(row.Cost)
+			rr.Cost = money.Format(row.Cost)
 		}
 		v.Rows = append(v.Rows, rr)
 	}

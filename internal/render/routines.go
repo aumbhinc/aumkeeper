@@ -15,6 +15,8 @@ type RoutinesView struct {
 	Nights                  []RoutineChoice
 	Seen                    string // fingerprint of the drafts shown
 	Ask, Gaps, Alone        []string
+	Cook, CookConfirmed     bool // ask whether a cook stays, and the answer
+	NoEmails                bool // no manager gets emails about emergencies
 	PerDay                  int
 	Missing                 []string
 	OpenRoles               []string
@@ -26,6 +28,9 @@ type RoutinesView struct {
 	Next                    *RoutineStep // what to do now
 	Cover                   NightCheck
 	OwnCount                int // routines of their own, to take along
+	// Estimate is set while answers that AumKeeper staff entered under
+	// support access wait for the owner to confirm them (#1683).
+	Estimate *RoutineEstimate
 }
 
 // RoutineStep is one step of getting started. Done comes from what is
@@ -80,6 +85,14 @@ type ResultRow struct {
 type ResultRecord struct {
 	Name, Have, Need string
 	OK               bool
+}
+
+// RoutineEstimate is the answers an owner is asked to confirm.
+type RoutineEstimate struct {
+	When       string   // the day staff entered them, business time
+	Lines      []string // every answer, in words
+	Seen       string   // fingerprint of what is shown
+	CanConfirm bool     // the owner can; an admin is told to ask them
 }
 
 // RoutineChoice is one thing to tick or pick.
@@ -204,6 +217,9 @@ type RoundView struct {
 	Basis        string
 	Qualified    string
 	Report       string
+	Joined       string // the time of the report this one was added to
+	NewToken     string // for the form that reports something else
+	Emergency    bool   // somebody may be in danger: say to call 911 first
 	Steps        []string
 	Proof        []RoundProof
 	Approval     bool

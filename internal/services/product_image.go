@@ -69,6 +69,9 @@ func CheckProductImage(data []byte) (domain.ProductImage, error) {
 	if cfg.Width <= 0 || cfg.Height <= 0 || cfg.Width > MaxProductImageSide || cfg.Height > MaxProductImageSide {
 		return domain.ProductImage{}, &ImageError{"Pictures can be up to 8000 × 8000 pixels."}
 	}
+	if pictureMemory(data, cfg, got, ProductThumbSide) > maxPictureMemory {
+		return domain.ProductImage{}, errPictureMemory
+	}
 	return domain.ProductImage{ContentType: contentType, Data: data, Width: cfg.Width, Height: cfg.Height}, nil
 }
 

@@ -92,7 +92,7 @@ func TestProductCatalogFlow(t *testing.T) {
 	if rec := send(owner, http.MethodGet, "/addproduct?variantOf="+id, nil); rec.Code != http.StatusOK || !strings.Contains(rec.Body.String(), `value="Cola range"`) || !strings.Contains(rec.Body.String(), `value="Cola factory"`) || strings.Contains(rec.Body.String(), "049000028911") || strings.Contains(rec.Body.String(), "MP-401") {
 		t.Fatal("new variant must only inherit shared product fields")
 	}
-	if rec := send(owner, http.MethodPost, "/addproduct", url.Values{"family": {"COLA  RANGE"}, "variant": {"12 OZ"}, "name": {"Duplicate"}}); rec.Code != http.StatusUnprocessableEntity || !strings.Contains(rec.Body.String(), "variant already exists") {
+	if rec := send(owner, http.MethodPost, "/addproduct", url.Values{"family": {"COLA  RANGE"}, "variant": {"12 OZ"}, "name": {"Duplicate"}, "price": {"1"}}); rec.Code != http.StatusUnprocessableEntity || !strings.Contains(rec.Body.String(), "variant already exists") {
 		t.Fatalf("duplicate variant status %d", rec.Code)
 	}
 	// A case of 24 with its own barcode; members can't add packs.

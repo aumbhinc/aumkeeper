@@ -12,9 +12,11 @@
   {{ with .Round }}
   <p><a class="back-link" href="/myday">&larr; My day</a></p>
   {{ with .Error }}<div class="alert alert-error" role="alert">{{ . }}</div>{{ end }}
+  {{ with .Joined }}<div class="alert alert-notice" role="status">Added to your report from {{ . }}. Something else? <a href="/myday?new={{ $.Round.NewToken }}#report">Write what happened</a>.</div>{{ end }}
   <section class="card">
     <h1>{{ .Card.Title }}</h1>
     <p class="rd-meta"><span{{ if .Card.Late }} class="rd-late"{{ end }}>{{ .Card.Due }}</span>{{ with .Card.Location }} · {{ . }}{{ end }} · {{ .Card.Who }}{{ if .Card.Critical }} · <span class="rd-tag bad">Critical</span>{{ end }}</p>
+    {{ if .Emergency }}<p class="rd-911"><b>In danger? Get safe and call 911 first. This page only shows the steps. It does not call for help.</b></p>{{ end }}
     {{ with .Report }}<p><b>Reported:</b> {{ . }}</p>{{ end }}
     {{ with .Card.CheckNote }}<div class="alert alert-error">Sent back: {{ . }}</div>{{ end }}
     <p class="rd-meta"><span class="rd-tag need">{{ .Basis }}</span>{{ with .Qualified }} Who may do it: {{ . }}{{ end }}</p>

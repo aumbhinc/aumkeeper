@@ -50,7 +50,7 @@ func (h *RoutinesHandler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			h.page(w, r, http.StatusOK, render.RoutinesView{Unavailable: true})
 			return
 		}
-		serviceUnavailable(w)
+		serviceUnavailable(w, r)
 		return
 	}
 	acct, _ := AccountFrom(r.Context())
@@ -91,9 +91,9 @@ func (h *RoutinesHandler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	case "GET /routines/{id}/edit", "POST /routines/{id}/edit":
 		h.edit(w, r, acct)
 	case "POST /routines/settings":
-		err := h.Service.SaveSettings(r.Context(), acct, r.PostFormValue("shifts"), r.PostFormValue("open"), r.PostFormValue("close"))
+		err := h.Service.SaveSettings(r.Context(), acct, r.PostFormValue("shifts"), r.PostFormValue("open"), r.PostFormValue("close"), r.PostFormValue("cook") == "1")
 		if err != nil {
-			h.fail(w, r, acct, err, render.RoutinesView{Shifts: r.PostFormValue("shifts"), Open: r.PostFormValue("open"), Close: r.PostFormValue("close")})
+			h.fail(w, r, acct, err, render.RoutinesView{Shifts: r.PostFormValue("shifts"), Open: r.PostFormValue("open"), Close: r.PostFormValue("close"), Cook: true})
 			return
 		}
 		h.back(w, r, "settings")
@@ -108,6 +108,8 @@ func (h *RoutinesHandler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		h.after(w, r, acct, err, "approved")
 	case "POST /routines/discard":
 		h.after(w, r, acct, h.Service.DiscardDrafts(r.Context(), acct), "discarded")
+	case "POST /routines/estimates":
+		h.after(w, r, acct, h.Service.ConfirmEstimates(r.Context(), acct, r.PostFormValue("seen")), "confirmed")
 	case "POST /routines/{id}/status":
 		id, _ := strconv.Atoi(r.PathValue("id"))
 		status := r.PostFormValue("status")
@@ -133,6 +135,7 @@ var routineNotices = map[string]string{
 	"staged":    "Ready to review. Nothing runs until the owner turns it on.",
 	"approved":  "Your routines are on. The first rounds appear in My Day when they come due.",
 	"discarded": "The routines waiting for approval were removed.",
+	"confirmed": "Confirmed. These answers are yours now.",
 	"active":    "Routine turned on. It starts with its next time.",
 	"paused":    "Routine paused. Its past rounds are kept.",
 	"removed":   "Routine removed. Its past rounds are kept.",
@@ -196,6 +199,12 @@ func (h *RoutinesHandler) show(w http.ResponseWriter, r *http.Request, acct doma
 		v.Notice = ""
 	}
 	v.IsOwner = acct.Role == domain.RoleOwner
+	if !setup.Estimated.IsZero() {
+		v.Estimate = &render.RoutineEstimate{
+			When:  setup.Estimated.In(config.BusinessLocation(r.Context(), h.Location)).Format("January 2"),
+			Lines: estimateLines(setup), Seen: setup.EstimatePrint(), CanConfirm: v.IsOwner && !acct.IsStore(),
+		}
+	}
 	if v.Shifts+v.Open+v.Close == "" {
 		var starts []string
 		for _, m := range setup.Settings.ShiftStarts {
@@ -213,6 +222,7 @@ func (h *RoutinesHandler) show(w http.ResponseWriter, r *http.Request, acct doma
 	for _, m := range setup.Missing {
 		v.Missing = append(v.Missing, sentence(m.Error()))
 	}
+	v.Cook, v.CookConfirmed, v.NoEmails = v.Cook && oneAtNight(setup) || setup.CookStays, setup.CookConfirmed, setup.NoEmails
 	now := h.Service.Now(r.Context())
 	v.Ask, v.Gaps, v.Seen, v.Alone = setup.Ask, setup.Gaps, setup.DraftPrint, setup.Alone
 	for _, n := range routines.Nights {
@@ -303,16 +313,23 @@ func (h *RoutinesHandler) show(w http.ResponseWriter, r *http.Request, acct doma
 // step is read from what is saved, so it can't be ticked by hand.
 func routineSteps(s services.Setup, v render.RoutinesView) []render.RoutineStep {
 	any := v.DraftCount+len(v.Running) > 0
-	return []render.RoutineStep{
+	steps := []render.RoutineStep{
 		{Name: "Save your shift times", Hint: "When each shift starts, and kitchen hours if you cook", URL: "#times", Done: len(s.Settings.ShiftStarts) > 0},
 		{Name: "Say where your store is, what it has and who works at night", Hint: "This decides which rules and safety steps you get", URL: "#site", Done: v.HasSite},
 		{Name: "Prepare a set", Hint: "Nothing runs yet", URL: "#add", Done: any},
 		{Name: "Give people the jobs these need", Hint: "Until then those rounds go to everyone on shift", URL: "/staffs", Done: any && len(v.OpenRoles) == 0},
 		{Name: "See how things are today", Hint: "Four weeks of sales, waste and hours to compare with later", URL: "/routines/results", Look: true},
 		{Name: "Check that your crew can do it", Hint: "Without cutting anything a rule or safety asks for", URL: "/routines/workload", Look: true},
-		{Name: "Read them, then turn them on", Hint: "Only the owner can do this", URL: "#review", Done: v.ActiveCount > 0},
 	}
+	// Answers support entered must be confirmed before anything can be
+	// turned on (#1683), so that comes first.
+	if v.Estimate != nil {
+		steps = append(steps, render.RoutineStep{Name: "Confirm the answers AumKeeper filled in", Hint: "Only the owner can do this", URL: "#estimates"})
+	}
+	return append(steps, render.RoutineStep{Name: "Read them, then turn them on", Hint: "Only the owner can do this", URL: "#review", Done: v.ActiveCount > 0})
 }
+
+func oneAtNight(s services.Setup) bool { return s.Site.Night() == routines.NightOne }
 
 func hhmm(m int) string { return fmt.Sprintf("%02d:%02d", m/60, m%60) }
 
@@ -372,7 +389,8 @@ func howOften(spec string) string {
 	s := c.String()
 	for _, x := range [][2]string{
 		{"every 1 hours", "every hour"}, {"every 1 days", "every day"}, {"every 1 weeks", "every week"}, {"every 1 months in jan", "every month"},
-		{"every 3 months in jan", "every quarter"}, {"every 12 months", "every year"}, {" kitchen", " while the kitchen is open"},
+		{"every 3 months in jan", "every quarter"}, {"every 12 months", "every year"}, {" at " + strconv.Itoa(c.BeforeNight) + " minutes before night", ", " + strconv.Itoa(c.BeforeNight) + " minutes before the night shift"}, {" hours night", " hours during the night shift"}, {" minutes night", " minutes during the night shift"},
+		{" kitchen", " while the kitchen is open"},
 		{"at while the kitchen is open open", "when the kitchen opens"}, {"at while the kitchen is open close", "when the kitchen closes"},
 	} {
 		s = strings.Replace(s, x[0], x[1], 1)
@@ -573,8 +591,11 @@ func (h *RoutinesHandler) round(w http.ResponseWriter, r *http.Request, acct dom
 		return
 	}
 	now := h.Service.Now(r.Context())
-	v := render.RoundView{Card: roundCard(x, now), Report: x.Report, Qualified: x.Qualified, Basis: basisLabel(x.Basis), Steps: x.Steps, Approval: x.Approval, Error: problem,
+	v := render.RoundView{Card: roundCard(x, now), Report: x.Report, Emergency: x.Emergency(), Qualified: x.Qualified, Basis: basisLabel(x.Basis), Steps: x.Steps, Approval: x.Approval, Error: problem,
 		Open: h.Service.CanRecord(x), Missed: x.Status == domain.RoundMissed}
+	if x.Report != "" && r.URL.Query().Get("joined") == "1" {
+		v.Joined, v.NewToken = x.OccursAt.In(now.Location()).Format("3:04 PM"), newReportToken()
+	}
 	if v.Open {
 		repairs, err := h.Service.OpenRepairs(r.Context(), x)
 		if err != nil {
@@ -710,13 +731,17 @@ func (h *RoutinesHandler) check(w http.ResponseWriter, r *http.Request, acct dom
 }
 
 func (h *RoutinesHandler) reportEvent(w http.ResponseWriter, r *http.Request, acct domain.Account) {
-	id, err := h.Service.Report(r.Context(), acct, r.PostFormValue("event"), r.PostFormValue("what"), r.PostFormValue("token"))
+	id, joined, err := h.Service.Report(r.Context(), acct, r.PostFormValue("event"), r.PostFormValue("what"), r.PostFormValue("token"), r.PostFormValue("new") == "1")
 	if err != nil {
 		h.toMyDay(w, r, err)
 		return
 	}
 	if id != 0 { // straight to the steps
-		http.Redirect(w, r, "/rounds/"+strconv.Itoa(id), http.StatusSeeOther)
+		to := "/rounds/" + strconv.Itoa(id)
+		if joined {
+			to += "?joined=1"
+		}
+		http.Redirect(w, r, to, http.StatusSeeOther)
 		return
 	}
 	http.Redirect(w, r, "/myday?msg=reported#rounds", http.StatusSeeOther)
@@ -786,10 +811,28 @@ func attachRounds(r *http.Request, s *services.RoutineService, acct domain.Accou
 		}
 		v.Events = append(v.Events, render.Option{Value: e, Label: capital(eventName(e))})
 	}
-	b := make([]byte, 16)
-	if _, err := rand.Read(b); err == nil {
-		v.ReportToken = hex.EncodeToString(b)
+	// The link "Something else?" brings its own token, so the form is the
+	// same one after a reload or Back, when this page is fetched again.
+	if t := r.URL.Query().Get("new"); isReportToken(t) {
+		v.ReportToken, v.ReportNew = t, true
+	} else {
+		v.ReportToken = newReportToken()
 	}
+}
+
+// newReportToken marks one form, so sending it twice makes one report. It is
+// "" when there is no randomness to be had, and then the form is refused.
+func newReportToken() string {
+	b := make([]byte, 16)
+	if _, err := rand.Read(b); err != nil {
+		return ""
+	}
+	return hex.EncodeToString(b)
+}
+
+func isReportToken(t string) bool {
+	b, err := hex.DecodeString(t)
+	return err == nil && len(b) == 16
 }
 
 // crewJobs are the jobs the workload page asks about, and their fields.

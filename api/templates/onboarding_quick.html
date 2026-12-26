@@ -9,7 +9,10 @@
 .quick input[name=businessName]{font-size:20px;min-height:56px}
 .quick .btn-block{min-height:56px;font-size:17px;margin-top:18px}
 .quick .more{display:flex;align-items:center;justify-content:center;min-height:44px;text-align:center;margin-top:12px;font-size:14px;color:var(--text-muted)}
-.quick .steps{display:flex;gap:6px;margin:0 0 14px}
+{{ if .Auth.Countries }}.quick .country{margin-top:12px;font-size:14px}
+.quick .country summary{display:flex;align-items:center;min-height:44px;color:var(--text-muted);cursor:pointer}
+.quick .country select{min-height:48px;font-size:16px;width:100%}
+{{ end }}.quick .steps{display:flex;gap:6px;margin:0 0 14px}
 .quick .steps span{flex:1;height:4px;border-radius:2px;background:var(--field-border)}
 .quick .steps span.on{background:var(--action)}
 </style>
@@ -43,6 +46,19 @@
                 {{ with index $errs "businessName" }}<span class="field-error" id="businessName-error">{{ . }}</span>{{ end }}
                 {{ with index $errs "timeZone" }}<span class="field-error">{{ . }}</span>{{ end }}
             </div>
+            {{ if .Auth.Countries }}
+            <details class="country" data-country{{ if or $errs .Auth.Error }} data-posted{{ end }}{{ if or (index $errs "country") (and $f.Country (ne $f.Country "US")) }} open{{ end }}>
+                <summary>Not in the United States? Change your country</summary>
+                <div class="field full{{ if index $errs "country" }} has-error{{ end }}">
+                    <label for="country">Country and currency</label>
+                    <select id="country" name="country"{{ if index $errs "country" }} aria-invalid="true" aria-describedby="country-error"{{ end }}>
+                        {{ range .Auth.Countries }}<option value="{{ .Code }}" data-zones="{{ .Zones }}"{{ if eq .Code (or $f.Country "US") }} selected{{ end }}>{{ .Name }}: {{ .Money }}</option>
+                        {{ end }}
+                    </select>
+                    {{ with index $errs "country" }}<span class="field-error" id="country-error">{{ . }}</span>{{ end }}
+                </div>
+            </details>
+            {{ end }}
             <button class="btn btn-primary btn-block" type="submit">Continue</button>
         </form>
         <a class="more" href="/onboarding?details=1">Prefer to fill in everything now? Add more details</a>
@@ -59,6 +75,14 @@
     const here = Intl.DateTimeFormat().resolvedOptions().timeZone || "";
     if (zone && !zone.value && here.includes("/")) zone.value = here;
   } catch (e) {}
+  // Suggest the country this device is in. It is shown, and the owner can
+  // change it; a form sent back with an error keeps their answer.
+  const country = form.querySelector("[data-country]");
+  if (country && zone && !country.hasAttribute("data-posted")) {
+    const pick = country.querySelector("select");
+    const local = [...pick.options].find(o => o.dataset.zones && o.dataset.zones.split(" ").includes(zone.value));
+    if (local) { pick.value = local.value; country.open = true; }
+  }
   form.addEventListener("submit", () => {
     const b = form.querySelector('button[type="submit"]');
     setTimeout(() => { b.disabled = true; b.textContent = "Building your store…"; }, 0);

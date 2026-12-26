@@ -374,7 +374,7 @@ func (h *CustomerDocsHandler) request(w http.ResponseWriter, r *http.Request, c 
 // upload is the customer's page from a request link: no account, just the
 // documents asked for.
 func (h *CustomerDocsHandler) upload(w http.ResponseWriter, r *http.Request) {
-	w.Header().Set("Referrer-Policy", "no-referrer")
+	w.Header().Set("Referrer-Policy", "strict-origin")
 	w.Header().Set("X-Robots-Tag", "noindex")
 	w.Header().Set("Cache-Control", "no-store")
 	token := r.PathValue("token")
@@ -387,7 +387,7 @@ func (h *CustomerDocsHandler) upload(w http.ResponseWriter, r *http.Request) {
 	}
 	if err != nil {
 		log.Println("❌ document request link:", err)
-		serviceUnavailable(w)
+		serviceUnavailable(w, r)
 		return
 	}
 	status := http.StatusOK

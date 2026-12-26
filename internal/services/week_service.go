@@ -288,7 +288,7 @@ func (s *RoutineService) NightCover(ctx context.Context, acct domain.Account, se
 // least 22:00 to 06:00, and more of the shift that covers it, from 18:00 at
 // the earliest to 08:00 at the latest.
 func nightHours(set routines.Settings) (from, to int) {
-	w := routines.NightWindow(set)
+	w := set.NightShift()
 	from, to = -2*60, 6*60
 	if w.From >= 12*60 {
 		from = min(from, max(w.From, 18*60)-24*60)
