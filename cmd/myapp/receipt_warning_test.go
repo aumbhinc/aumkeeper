@@ -492,9 +492,11 @@ func TestReceiptWarningActions(t *testing.T) {
 			s.post(s.owner, "/invoices/"+i+"/status", url.Values{"status": {"void"}}, "done=void")
 		}, "ab", 0},
 		{"fulfilled, invoice voided", func(s warnShop, k string) {
+			// Voided after the handover: an order whose invoice was voided
+			// first can no longer be marked fulfilled (#1662).
 			o, i := billed(s, k)
-			s.post(s.owner, "/invoices/"+i+"/status", url.Values{"status": {"void"}}, "done=void")
 			s.status(s.owner, o, "fulfilled")
+			s.post(s.owner, "/invoices/"+i+"/status", url.Values{"status": {"void"}}, "done=void")
 		}, "ab", 0},
 		{"charged", func(s warnShop, k string) { charge(s, k) }, "ab", 0},
 		{"charged the day before", func(s warnShop, k string) {
