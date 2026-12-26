@@ -115,6 +115,11 @@ func TestGoOnlineInFourSteps(t *testing.T) {
 	if rec := owner.do(http.MethodPost, handlers.GoOnlineReviewPath, url.Values{"id": {productID}, "name": {"Honey cake"}, "price": {"abc"}}); rec.Code != http.StatusUnprocessableEntity {
 		t.Fatalf("Go Online with a bad price: %d, want 422", rec.Code)
 	}
+	// An item that looks like alcohol is asked about first (#1594).
+	if rec := owner.do(http.MethodPost, handlers.GoOnlineReviewPath, url.Values{"id": {productID}, "name": {"Pumpkin ale"}}); rec.Code != http.StatusUnprocessableEntity ||
+		!strings.Contains(rec.Body.String(), "This looks like alcohol") || !strings.Contains(rec.Body.String(), `name="anyAge"`) {
+		t.Fatalf("Go Online with a look-alike: %d, want 422 and the question", rec.Code)
+	}
 	reviewed := url.Values{"id": {productID}, "version": {formVersion(t, owner.page(review))},
 		"name": {"Honey cake"}, "description": {"Baked this morning."}, "category": {"Bakery"}}
 	owner.expect(http.MethodPost, handlers.GoOnlineReviewPath, reviewed, handlers.GoOnlineLivePath, "", "")
@@ -135,13 +140,31 @@ func TestGoOnlineInFourSteps(t *testing.T) {
 	}
 
 	done := owner.page(handlers.GoOnlineLivePath)
-	// The first sale leads (#1328): the photo product has no stock yet, so
-	// the primary action is its stock form, not a New sale that refuses it.
+	// The first sale leads (#1328). The owner left the price blank, so that
+	// comes first (#1608); then stock, as New sale refuses a product without it.
 	for _, want := range []string{"/shop/lotus-bakery", "Add prices", "Take orders for pickup", "Add your logo",
-		">Record your first sale</h2>", `href="/products/` + productID + `#stock" data-first-sale-action>Add stock for Honey cake</a>`} {
+		">Record your first sale</h2>", `href="/products/` + productID + `#price" data-first-sale-action>Set a price for Honey cake</a>`} {
 		if !strings.Contains(done, want) {
 			t.Fatalf("live page missing %q", want)
 		}
+	}
+	if body := owner.page("/products/" + productID); !strings.Contains(body, `id="price"`) {
+		t.Fatal("the product page has no price field to land on")
+	}
+	if _, err := pool.Exec(ctx, `UPDATE products SET price = 6 WHERE id = $1`, productID); err != nil {
+		t.Fatal(err)
+	}
+	if done := owner.page(handlers.GoOnlineLivePath); !strings.Contains(done, `href="/products/`+productID+`#stock" data-first-sale-action>Add stock for Honey cake</a>`) {
+		t.Fatal("with a price and no stock, the live page doesn't ask for stock")
+	}
+	if _, err := pool.Exec(ctx, `UPDATE products SET stock_quantity = 3 WHERE id = $1`, productID); err != nil {
+		t.Fatal(err)
+	}
+	if done := owner.page(handlers.GoOnlineLivePath); !strings.Contains(done, `href="/addorder" data-first-sale-action>Record your first sale</a>`) {
+		t.Fatal("with a price and stock, the live page doesn't lead to New sale")
+	}
+	if _, err := pool.Exec(ctx, `UPDATE products SET price = 0, stock_quantity = 0 WHERE id = $1`, productID); err != nil {
+		t.Fatal(err)
 	}
 	shopper := &browser{t: t, app: app, cookies: map[string]string{}}
 	shop := shopper.page("/shop/lotus-bakery")
@@ -301,6 +324,20 @@ func TestGoOnlineInFourSteps(t *testing.T) {
 	refused("store changed after review")
 	exec(`UPDATE products SET description = 'Edited elsewhere', track_stock = FALSE, updated_at = now() WHERE id = $1`, second)
 	refused("item changed after review")
+
+	// A draft with an age limit is sold in the store only. Go online says
+	// so and leaves it a draft; it doesn't ask the owner to tap again, which
+	// could never work (#1329).
+	exec(`UPDATE products SET min_age = 21 WHERE id = $1`, second)
+	limited := state(second)
+	rec := owner.do(http.MethodPost, handlers.GoOnlineReviewPath, form)
+	if body := rec.Body.String(); rec.Code != http.StatusUnprocessableEntity || !strings.Contains(body, "has an age limit") || strings.Contains(body, "tap Go online again") {
+		t.Fatalf("go online with a 21+ draft: %d, want 422 and the reason, not a request to tap again", rec.Code)
+	}
+	if got := state(second); got != limited {
+		t.Fatalf("a refused 21+ draft left %q, want %q", got, limited)
+	}
+	exec(`UPDATE products SET min_age = NULL WHERE id = $1`, second)
 
 	// All or nothing: when the store can't be switched on, the item stays a
 	// draft, and the same form works once the fault is gone.

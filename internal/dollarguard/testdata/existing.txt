@@ -1,0 +1,73 @@
+# Lines that already wrote a dollar sign before an amount: file, tab, line.
+# This list should only get shorter. Do not add new code to it.
+# Rewrite it with UPDATE_DOLLAR_BASELINE=1 go test ./internal/dollarguard
+api/handlers/features.go	{Label: "Balance due", Value: "$284.50", Tag: "Part paid", TagKind: "part", Strong: true},
+api/handlers/features.go	{Label: "Cash · Dec 2", Value: "−$500.00"},
+api/handlers/features.go	{Label: "Cold brew · 12 oz", Value: "$5.25", Tag: "48 in stock", TagKind: "ok"},
+api/handlers/features.go	{Label: "Everything bagel", Value: "$2.75", Tag: "62% margin", TagKind: "part"},
+api/handlers/features.go	{Label: "Oat milk · 1 L", Value: "$4.50", Tag: "3 left", TagKind: "late"},
+api/handlers/features.go	{Label: "Total sales", Value: "$18,420.00"},
+api/handlers/features.go	{Label: "Total", Value: "$1,284.50"},
+api/handlers/features.go	{Label: "Unpaid", Value: "$284.50", Tag: "1 invoice", TagKind: "late", Strong: true},
+api/handlers/features.go	{Label: "Zelle · Dec 5", Value: "−$500.00"},
+api/handlers/features.go	{Title: "Partial payments get lost.", Body: "$500 in cash today, a Zelle next week, a check after that. Keeping the balance straight in your head or a spreadsheet is how money slips away."},
+api/handlers/industries.go	{Label: "House accounts", Value: "5 owe $860"},
+api/handlers/industries.go	{Label: "Restaurant accounts", Value: "3 owe $1,240"},
+api/handlers/industries.go	{Label: "Sales", Value: "$14,920.00", Strong: true},
+api/handlers/industries.go	{Label: "Sales", Value: "$2,184.30", Strong: true},
+api/handlers/industries.go	{Label: "Unpaid", Value: "$1,284.50", Tag: "2 invoices", TagKind: "late", Strong: true},
+api/handlers/plan_profit.go	v.Error = "Enter amounts of zero or more (up to $100 million), shares from 0 to 100 and hours up to 100,000 a month."
+api/static/js/assistant.js	lines.push(desc + (pack > 0 ? " (case of " + pack + ")" : "") + " | qty " + qty + " | unit cost $" + cost);
+api/static/js/product-labels.js	const symbol = document.documentElement.dataset.currencySymbol || '$';
+api/static/js/product-summary.js	const symbol = (document.documentElement.dataset.currencySymbol || '$').trim();
+api/templates/addorder.html	const CUR = document.documentElement.dataset, SYM = CUR.currencySymbol || "$", LAKH = "currencyLakh" in CUR;
+api/templates/business_plan.html	<div class="ctl money"><span class="pre" aria-hidden="true">$</span><input id="bp-capital" name="capital" type="number" inputmode="numeric" min="0" max="100000000" step="1" required placeholder="25,000" value="{{ $p.Capital }}" aria-describedby="bp-capital-hint{{ with index $e "capital" }} bp-capital-err{{ end }}"{{ with index $e "capital" }} aria-invalid="true"{{ end }}></div>
+api/templates/business_plan.html	<div class="ctl money"><span class="pre" aria-hidden="true">$</span><input id="bp-fixed" name="fixed" type="number" inputmode="numeric" min="0" max="100000000" step="1" required placeholder="4,000" value="{{ $p.Fixed }}" aria-describedby="bp-fixed-hint{{ with index $e "fixed" }} bp-fixed-err{{ end }}"{{ with index $e "fixed" }} aria-invalid="true"{{ end }}></div>
+api/templates/business_plan.html	<div class="ctl money"><span class="pre" aria-hidden="true">$</span><input id="bp-revenue" name="revenue" type="number" inputmode="numeric" min="0" max="100000000" step="1" required placeholder="12,000" value="{{ $p.Revenue }}" aria-describedby="bp-revenue-hint{{ with index $e "revenue" }} bp-revenue-err{{ end }}"{{ with index $e "revenue" }} aria-invalid="true"{{ end }}></div>
+api/templates/business_plan.html	<div class="ctl money"><span class="pre" aria-hidden="true">$</span><input id="bp-startup" name="startup" type="number" inputmode="numeric" min="0" max="100000000" step="1" required placeholder="15,000" value="{{ $p.Startup }}" aria-describedby="bp-startup-hint{{ with index $e "startup" }} bp-startup-err{{ end }}"{{ with index $e "startup" }} aria-invalid="true"{{ end }}></div>
+api/templates/business_plan.html	<p class="hint" id="bp-margin-hint">What you keep from each sale after the cost of the product. A $10 item that costs you $6 is 40%. Not sure? <a href="/tools/profit-margin-calculator">Work it out</a>.</p>
+api/templates/business_plan.html	<p>Explore $1 million in annual revenue over 250 selling days. This example does not change your plan.</p>
+api/templates/business_plan.html	<select id="example-price"><option value="20">$20</option><option value="50" selected>$50</option><option value="100">$100</option></select>
+api/templates/business_plan.html	const detail = challenge ? "At $" + examples.value + " per sale over 250 selling days" : "My launch roadmap is ready";
+api/templates/business_plan.html	const heading = challenge ? "The $1M challenge" : "I built my plan";
+api/templates/connect.html	<li>Check that Cash total is $7.00. Choose <strong>Record sample sale</strong>.</li>
+api/templates/connect.html	<li>Find $7.00 on the sample receipt and 10 bottles remaining. Choose <strong>Reset demo</strong> to try again.</li>
+api/templates/feature.html	<img src="/static/images/sample-checkout.png?v=b6e79a07" width="820" height="559" alt="Sample checkout showing a $7.00 cash receipt and 10 bottles left out of 12 after selling two.">
+api/templates/home.html	<div class="kpi-big">$1,284.50</div>
+api/templates/home.html	<div class="price">$0<small> during early access</small></div>
+api/templates/home.html	<div class="task"><span class="t">Cash · Dec 2</span><span class="paid">−$500.00</span></div>
+api/templates/home.html	<div class="task"><span class="t">Total</span><strong>$1,284.50</strong></div>
+api/templates/home.html	<div class="task"><span class="t">Zelle · Dec 5</span><span class="paid">−$500.00</span></div>
+api/templates/home.html	<div class="task"><strong class="t">Balance due</strong><strong>$284.50</strong></div>
+api/templates/partials/assistant_bar.html	<button type="button" class="ak-chip" data-example="Received 12 boxes of coffee beans from Rivera Wholesale at $6.50 each">Enter a supplier delivery</button>
+api/templates/plan_profit.html	<div class="ctl money"><span class="pre" aria-hidden="true">$</span><input id="added_sales" name="added_sales" type="number" inputmode="decimal" min="0" step="any" value="{{ $m.AddedSales }}" aria-describedby="added_sales-hint"></div>
+api/templates/plan_profit.html	<div class="ctl money"><span class="pre" aria-hidden="true">$</span><input id="other" name="other" type="number" inputmode="decimal" min="0" step="any" value="{{ $m.Other }}" aria-describedby="other-hint"></div>
+api/templates/plan_profit.html	<div class="ctl money"><span class="pre" aria-hidden="true">$</span><input id="sales" name="sales" type="number" inputmode="decimal" min="0" step="any" required value="{{ $m.Sales }}" aria-describedby="sales-hint"></div>
+api/templates/plan_profit.html	<div class="ctl money"><span class="pre" aria-hidden="true">$</span><input id="wage" name="wage" type="number" inputmode="decimal" min="0" step="any" value="{{ $m.Wage }}" aria-describedby="wage-hint"></div>
+api/templates/product.html	const SYM = document.documentElement.dataset.currencySymbol || "$";
+api/templates/profit_margin.html	<div class="ctl money"><span class="pre" aria-hidden="true">$</span><input id="cost" name="cost" type="number" inputmode="decimal" min="0" step="any" required value="{{ $m.Cost }}" aria-describedby="cost-hint"></div>
+api/templates/profit_margin.html	<div class="ctl money"><span class="pre" aria-hidden="true">$</span><input id="price" name="price" type="number" inputmode="decimal" min="0.000001" step="any" required value="{{ $m.Price }}" aria-describedby="price-hint"></div>
+api/templates/profit_margin.html	<p>If a product costs $6 and sells for $10, gross profit is $4 per unit. Gross margin is 40% of the selling price, while markup is 66.67% of cost. Selling 100 units generates $1,000 in revenue and $400 in gross profit before operating expenses.</p>
+api/templates/sale_demo.html	<output for="sample-sale-quantity" id="sample-sale-total">$7.00</output>
+api/templates/sale_demo.html	<p>One sparkling lemonade costs $3.50 in this demo. Tax is set to $0.00.</p>
+examples/ask-aum/app.js	const usd = (c) => "$" + (c / 100).toFixed(2);
+examples/ask-aum/app.js	mode === "sale" ? "Selling price ($)" : "Unit cost ($)";
+examples/ask-aum/index.html	<small>Product</small><small>Qty</small><small>Cost ($)</small>
+examples/ask-aum/index.html	<textarea id="raw" rows="4" placeholder="Green tea 12 $3.50"></textarea
+examples/ask-aum/index.html	>Unit price ($)<input
+examples/ask-aum/invoice.js	$("raw").value = "Green tea 12 $3.50\nHoney 6 $5.25\nOat milk 8 $2.00";
+examples/ask-aum/invoice.js	$("total").textContent = ok ? "$" + (sum / 100).toFixed(2) : "Check fields";
+internal/assistant/invoice_match.go	price := fmt.Sprintf("$%.2f", m.Price)
+internal/assistant/invoice_photo.go	return fmt.Sprintf("$%d.%02d", cents/100, cents%100)
+internal/domain/pricing_check.go	return fmt.Errorf("%w: monthly fixed costs must be from $0 to $1,000,000,000", ErrInvalidPricingScenario)
+internal/domain/pricing_check.go	return fmt.Errorf("%w: price must be above $0 and at most $1,000,000", ErrInvalidPricingScenario)
+internal/domain/pricing_check.go	return fmt.Errorf("%w: unit cost must be from $0 to $1,000,000", ErrInvalidPricingScenario)
+internal/money/money.go	b.WriteByte('$')
+internal/repository/bulk_edit.go	sql += fmt.Sprintf(" AND (%s ILIKE $%d OR %s ILIKE $%d)", k.name, len(args), f.value(), len(args))
+internal/repository/pricing_check.go	return fmt.Errorf("%w: test price must be above $0 and at most $1,000,000", domain.ErrInvalidPricingScenario)
+internal/repository/product_repo.go	COALESCE(f.name,''), p.variant, p.manufacturer, p.part_number, p.attributes, w.currency, COALESCE(p.tax_category_id, 0), ` + neverCounted("$1")
+internal/repository/product_search.go	var onReorderList = `(p.status = 'active' AND p.track_stock AND (p.stock_quantity <= 0 OR (p.reorder_level > 0 AND p.stock_quantity <= p.reorder_level)) AND NOT ` + neverCounted("$1") + `)`
+internal/repository/product_search.go	where = append(where, "p.status = 'active'", neverCounted("$1"))
+internal/repository/prospect_workspace.go	return fmt.Sprintf("historical $%d.%02d, unconfirmed", c/100, c%100)
+internal/services/assistant_drafts.go	"Prices changed since you checked. The total is now $%.2f. Check the sale again, then confirm.", domain.Dollars(pv.Total))}
+internal/services/product_import.go	"USD": {"$", "USD", "US$", "US $"}, "CAD": {"$", "CAD", "CA$", "CA $"}, "AUD": {"$", "AUD"},

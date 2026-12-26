@@ -1,0 +1,14 @@
+To: carl@client.example
+From name: Baseline Goods via AumKeeper
+Reply to: owner@baseline.example
+Subject: Reminder: invoice INV-0003 is due <date>
+Attachment: inv-0003-carl-client.pdf (application/pdf)
+
+Hi Carl,
+
+This is a friendly reminder that invoice INV-0003 is due on <date>. The balance is $1,454.14.
+A copy is attached. If you've already paid, thank you, and please ignore this note.
+
+Questions about this invoice? Just reply to this email.
+
+Baseline Goods

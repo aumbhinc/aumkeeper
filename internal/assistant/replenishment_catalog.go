@@ -31,6 +31,9 @@ func (r CatalogReplenishmentReader) ReadReplenishment(ctx context.Context, works
 		if p.ID != productID || p.WorkspaceID != workspaceID {
 			continue
 		}
+		if p.NotCounted {
+			return ReplenishmentInput{}, errors.New("assistant: product stock not counted yet")
+		}
 		cents := math.Round(p.Cost * 100)
 		if p.Status != domain.ProductStatusActive || p.MadeToOrder || p.ReorderLevel <= 0 || math.IsNaN(cents) || cents <= 0 || cents >= float64(1<<63) {
 			return ReplenishmentInput{}, errors.New("assistant: product not eligible for replenishment")

@@ -27,7 +27,7 @@ The response is always JSON with a `kind`:
 
 ## On the dashboard
 
-The "Ask or tell AumKeeper" bar (`partials/assistant_bar.html`, `static/js/assistant.js`) sits under the greeting when the assistant is on. Typing works everywhere; **Speak** appears only where the browser offers dictation. Dictated words go into the text box and are never sent until Send (or Enter) is pressed, so they can be corrected first. If the microphone is blocked or missing, the bar says so and typing keeps working. Errors keep the words in the box and offer **Try again**. Example buttons fill the box without sending. Staff see only the sale example.
+The "Ask or tell AumKeeper" bar (`partials/assistant_bar.html`, `static/js/assistant.js`) sits under the greeting when the assistant is on. Typing works everywhere; **Speak** appears only where the browser offers dictation. Dictated words go into the text box and are never sent until Send (or Enter) is pressed, so they can be corrected first. If the microphone is blocked or missing, the bar says so and typing keeps working. Errors keep the words in the box and offer **Try again**, which repeats the same submission under the same `Idempotency-Key`; every Send is a new one. Example buttons fill the box without sending. Staff see only the sale example.
 
 A command that is only a gross profit question for a named period, such as "What was my gross profit today?", is answered without a model call (#1473).
 
@@ -65,10 +65,11 @@ The server does not store invoice photos. The upload is read into memory for the
 An `invoice_draft` matches every line to this workspace's catalog and shows what the new cost does to the margin. It is read-only: nothing is received and no cost changes.
 
 - **Matching.** A SKU or barcode printed on the line wins (the product's own or one of its packs'). Otherwise the line is matched like a sale (exact name, or every word found in a name), then by a product whose whole name appears in the description. Only active products match. Each line has a `status`: `matched` (with `match`), `ambiguous` (with up to five `choices`) or `unmatched`. A line with more than one candidate is never picked for the owner; `unresolved` counts those lines.
-- **Cases.** The model reports the line as printed: `quantity`, `unit_cost` of one counted item, and `units_per_case` (0 for single units). The server does the arithmetic in cents: `match.units` = quantity × units per case, and `match.new_unit_cost` = case cost ÷ units, kept to four decimals as stock receipts do. `match.pack` names the product's own pack of that size, if it has one.
+- **Cases.** The model reports the line as printed: `quantity`, `unit_cost` of one counted item, and `units_per_case` (0 for single units). The server does the arithmetic in cents: `match.units` = quantity × units per case, and `match.new_unit_cost` = case cost ÷ units, kept to four decimals as stock receipts do. `match.pack` names the product's own pack of that size, if it has one. A pack's code on the line never gives a case size: only the invoice does (#1743).
 - **Cost and margin.** `match` carries `price` (retail, per unit), `old_unit_cost` and `new_unit_cost`, and `old_margin` and `new_margin` in percent, (price − cost) ÷ price. At $10 retail a cost going from $6 to $7 shows 40% → 30% with the `margin_drop` flag, and `margin_drops` counts such lines. Other flags: `below_cost` (the new cost is at or above the retail price) and `no_price`. Both unit costs keep four decimals, and `margin_drop` is set only when the new unit cost is higher than the old one at that precision. A product with no cost on file has no old margin. `check` is the sentence shown for a line that needs a look. The new margin is at the invoice's cost; receiving averages cost with the stock on hand (#434), so the saved cost can be lower.
 - **Access.** Owners and admins only, checked before the catalog is read; products, prices and costs come from the session's workspace only.
-- **Not yet (#572).** Choosing the product for an ambiguous or unmatched line in the card, a warning for an invoice number already received, and the confirm-once step that receives the stock and updates the costs together.
+- **Receiving them (#1733).** "Receive these and record the bill" posts the matched lines, the supplier and, from a photo, the invoice number and clearly read total to `/purchasing/buy`, which opens filled in. A line read as cases goes as cases, with the case size and the cost of one case (#1743); one whose case cost is not in whole cents, or whose case size is not a possible one, is left out and listed. Lines flagged `below_cost` are left out and listed, because a case is often read as one unit. The server looks every product up again. Nothing is recorded until the owner has seen the check screen, and confirms; an invoice number already recorded can't be confirmed.
+- **Not yet (#572).** Choosing the product for an ambiguous or unmatched line in the card: those are listed on the form to add by hand.
 
 ## Rules
 
@@ -93,7 +94,7 @@ An `invoice_draft` matches every line to this workspace's catalog and shows what
 ## Not yet
 
 - Per-business usage metering and limits for billing.
-- Restock posting from a matched supplier invoice (#572); customer matching and split payments (#571).
+- Choosing the product for an unmatched invoice line in the card (#572); customer matching and split payments (#571).
 
 ## Aum: one assistant on every page (#604)
 
@@ -125,7 +126,7 @@ Aum's typed tools (`internal/aum`) are reachable over HTTP, signed-in members on
 - `POST /assistant/tools/{tool}` with an `Idempotency-Key` header (8 to 128 characters) and the tool's JSON input. Today: `record_sale` (saves a draft; nothing is recorded until a person confirms) and `sale_draft_status` (read).
 - `GET /assistant/executions/{key}` returns the stored state. `POST /assistant/executions/{key}/cancel` stops a running request.
 
-Every run is one row in `aum_executions`: the same key returns the stored result (`replayed: true`) and never runs the tool again; the same key with different input is a 409; a draft counts as done only after `Verify` re-reads it (`verified: true`). `POST /assistant/command` saves its sale drafts through `record_sale`, and its reply carries the `execution`. Send an `Idempotency-Key` with a command to make a retry return the same draft; without one each command is its own request.
+Every run is one row in `aum_executions`: the same key returns the stored result (`replayed: true`) and never runs the tool again; the same key with different input is a 409; a draft counts as done only after `Verify` re-reads it (`verified: true`). `POST /assistant/command` saves its sale drafts through `record_sale`, and its reply carries the `execution`. Send an `Idempotency-Key` with a command to make a retry return the same answer (the same draft) without a second model call (#1577); while the first request is still working, a second gets `error` with `retry` and `retry_after`. An error or refusal is not kept, so the same key asks again. A key used for other words is refused. Without a key each command is its own request.
 
 ## Objectives: multi-step work on the same executor (#641)
 

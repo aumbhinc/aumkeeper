@@ -104,6 +104,7 @@
     <div class="sr-day">
       <b>{{ .Label }}</b>
       {{ if eq .State "future" }}<span class="sr-quiet">Not yet</span>
+      {{ else if eq .State "none" }}<span class="sr-quiet">No checklists yet</span>
       {{ else if eq .State "done" }}<span class="sr-ok"><span aria-hidden="true">✓</span> All done</span>
       {{ else if eq .State "today" }}<span>Today · {{ .Done }} of {{ .Total }}</span>
       {{ else if eq .State "untouched" }}<span class="sr-warn"><span aria-hidden="true">!</span> Not started</span>
@@ -113,7 +114,7 @@
   </div>
   {{ end }}
 
-  <p class="rv-note">Times are in {{ $v.Timezone }}. Scheduled hours count published shifts only. A scheduled shift with no punch within two hours before it shows as a missed clock-in. Past days use today's checklist items.{{ if not $v.Cost }} Scheduled cost appears once hourly staff have wages.{{ end }}</p>
+  <p class="rv-note">Times are in {{ $v.Timezone }}. Scheduled hours count published shifts only. A scheduled shift with no punch within two hours before it shows as a missed clock-in; while the shift is running, it shows after 15 minutes. Past days use today's checklist items.{{ if not $v.Cost }} Scheduled cost appears once hourly staff have wages.{{ end }}</p>
   {{ end }}
 </main>
 </body>

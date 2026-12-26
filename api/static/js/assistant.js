@@ -43,6 +43,8 @@
     var out = root.querySelector(".ak-result");
     var busy = false;
     var lastInvoice = "";
+    var photoInvoice = null; // what the invoice photo said besides its lines (#1733)
+    var sent = null; // the last command's body and Idempotency-Key
 
     form.addEventListener("submit", function (e) {
       e.preventDefault();
@@ -66,9 +68,17 @@
       }
       sentByEnter = false;
     });
-    // On phones, keep the box above the keyboard.
+    // On phones, keep the box above the keyboard, and Send clear of the
+    // bottom menu: a tap meant for Send would open another page and lose the
+    // words (#1580). The dashboard's scroll-padding keeps room for the menu.
+    // Someone who has moved on by then keeps their place: a page that jumps
+    // as they tap makes the tap miss.
     input.addEventListener("focus", function () {
-      setTimeout(function () { input.scrollIntoView({ block: "center", behavior: "auto" }); }, 300);
+      setTimeout(function () {
+        if (document.activeElement !== input) return;
+        input.scrollIntoView({ block: "center", behavior: "auto" });
+        send.scrollIntoView({ block: "nearest", behavior: "auto" });
+      }, 300);
     });
     root.querySelectorAll("[data-example]").forEach(function (b) {
       b.addEventListener("click", function () {
@@ -235,6 +245,8 @@
           msg.textContent = bad;
           if (bad) return;
           var text = "Supplier: " + supplier.value.trim() + "\nInvoice number: " + number.value.trim() + "\n" + lines.join("\n");
+          // A total that could not be read clearly is asked for, not passed on.
+          photoInvoice = { text: text, number: number.value.trim(), total: unsure.indexOf("total") >= 0 ? "" : dollars(d.total) };
           submit(text);
         });
         wrap.appendChild(form);
@@ -284,7 +296,9 @@
 
     // submit sends the text box. invoiceText, when given, is a corrected
     // invoice from a photo (#566); it is sent as data beside the words.
-    function submit(invoiceText) {
+    // retry is Try again: the same command keeps its key, so the server
+    // does not ask the model twice (#1577). Every Send gets a new key.
+    function submit(invoiceText, retry) {
       var text = input.value.trim();
       if (typeof invoiceText !== "string") invoiceText = "";
       lastInvoice = invoiceText;
@@ -299,13 +313,15 @@
       send.textContent = "Working…";
       clear();
       out.appendChild(p("Working on it…"));
+      var body = JSON.stringify(invoiceText ? { text: text, invoice_text: invoiceText } : { text: text });
+      if (!retry || !sent || sent.body !== body) sent = { body: body, key: newKey() };
       var ctl = window.AbortController ? new AbortController() : null;
       var timer = setTimeout(function () { if (ctl) ctl.abort(); }, 30000);
       fetch(endpoint, {
         method: "POST",
         credentials: "same-origin",
-        headers: { "Content-Type": "application/json", "Accept": "application/json" },
-        body: JSON.stringify(invoiceText ? { text: text, invoice_text: invoiceText } : { text: text }),
+        headers: { "Content-Type": "application/json", "Accept": "application/json", "Idempotency-Key": sent.key },
+        body: body,
         signal: ctl ? ctl.signal : undefined
       }).then(function (res) {
         if (res.status === 429) {
@@ -375,7 +391,7 @@
         again.type = "button";
         again.className = "ak-btn ak-again";
         again.textContent = "Try again";
-        again.addEventListener("click", function () { if (!holdTimer) submit(lastInvoice); });
+        again.addEventListener("click", function () { if (!holdTimer) submit(lastInvoice, true); });
         out.appendChild(again);
       }
     }
@@ -408,6 +424,7 @@
     // while edits are not yet priced by the server.
     function review(d) {
       if (d.status === "posted") {
+        if (d.customer) out.appendChild(p("Saved as a walk-in sale. It isn't on " + d.customer + "'s record.", "ak-note"));
         if (d.order_href && d.order_href.charAt(0) === "/") {
           var a = document.createElement("a");
           a.href = d.order_href;
@@ -465,6 +482,19 @@
       pay.addEventListener("change", dirty);
       form.appendChild(payLab);
       form.appendChild(pay);
+
+      // Sales recorded here are walk-in sales at retail prices (#571). When
+      // the person named a customer, say so before they confirm.
+      if (d.customer) {
+        var walkIn = p("This will be a walk-in sale at your regular prices. It won't be on " + d.customer + "'s record. To sell to them by name, use ", "ak-note ak-walk-in");
+        var byName = document.createElement("a");
+        byName.href = "/addorder";
+        byName.textContent = "New sale";
+        byName.style.textDecoration = "underline";
+        walkIn.appendChild(byName);
+        walkIn.appendChild(document.createTextNode("."));
+        form.appendChild(walkIn);
+      }
 
       var totals = el("ul", "ak-lines ak-totals");
       totals.appendChild(row("Subtotal", usd(d.subtotal)));
@@ -565,6 +595,51 @@
       });
       out.appendChild(ul);
       out.appendChild(p("Nothing has been received yet, and no cost has changed.", "ak-note"));
+      buy(inv);
+    }
+
+    // buy offers the matched lines to the purchase form (#1733), which opens
+    // filled in for the owner to check and confirm. Lines without one product
+    // go along by name only, so the form can list them, and so do lines whose
+    // cost is not below the price: often a case read as one unit. Only the real command
+    // bar has it, not the practice shop.
+    function buy(inv) {
+      function fits(l) { return l.match && (l.match.flags || []).indexOf("below_cost") < 0; }
+      if (endpoint !== "/assistant/command" || !inv.lines.some(fits)) return;
+      var form = el("form", "ak-actions");
+      form.method = "post";
+      form.action = "/purchasing/buy";
+      function add(name, value) {
+        var i = el("input");
+        i.type = "hidden";
+        i.name = name;
+        i.value = value;
+        form.appendChild(i);
+      }
+      // POST forms name the page's business (#841); this one is made here.
+      var bound = document.querySelector("script[data-business]");
+      if (bound) add("_business", bound.getAttribute("data-business"));
+      add("action", "open");
+      add("from", "invoice");
+      add("supplierName", inv.supplier || "");
+      var read = photoInvoice && photoInvoice.text === lastInvoice ? photoInvoice : null;
+      add("invoice", read ? read.number : "");
+      add("total", read ? read.total : "");
+      inv.lines.forEach(function (l) {
+        if (!fits(l)) { add("left", l.description); return; }
+        add("product", l.match.product_id);
+        // A case goes along as the invoice has it, never as units at a
+        // rounded cost (#1743).
+        var byCase = l.units_per_case > 1;
+        add("units", byCase ? l.quantity : l.match.units);
+        add("caseUnits", byCase ? l.units_per_case : "");
+        add("cost", (byCase ? l.unit_cost : l.match.new_unit_cost).toFixed(4));
+      });
+      var go = button("Receive these and record the bill", "ak-btn ak-send");
+      go.type = "submit";
+      form.appendChild(go);
+      out.appendChild(form);
+      out.appendChild(p("Opens a form filled in with these lines. You check it before anything is recorded.", "ak-note"));
     }
 
     // unitCost shows a cost per single unit: cents, or up to four decimals
@@ -649,6 +724,11 @@
     }
   }
 
+  function newKey() {
+    var b = new Uint8Array(16);
+    window.crypto.getRandomValues(b);
+    return "bar-" + Array.prototype.map.call(b, function (n) { return (n + 256).toString(16).slice(1); }).join("");
+  }
   function el(tag, cls) {
     var e = document.createElement(tag);
     if (cls) e.className = cls;

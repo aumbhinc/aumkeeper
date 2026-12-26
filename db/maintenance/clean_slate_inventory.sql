@@ -17,9 +17,10 @@
 -- inventory per business, counts only" condition in docs/clean-slate.md).
 -- Run it again after each removal and compare: every business that was not
 -- removed must show the same counts.
--- Plan payments: there is no plan_payments table. A plan paid in person is a
--- plan_orders row with status 'activated'; a card plan has a Stripe
--- subscription id on its subscriptions row. Both are reported below.
+-- Plan payments: money received or refunded for a plan paid in person is in
+-- plan_payments, also for an order that is not activated yet; the order is in
+-- plan_orders. A card plan has a Stripe subscription id on its subscriptions
+-- row. All are reported below.
 \set ON_ERROR_STOP on
 
 BEGIN TRANSACTION READ ONLY;
@@ -33,6 +34,7 @@ SELECT w.id AS workspace_id,
        (SELECT count(*) FROM staff s WHERE s.workspace_id = w.id) AS store_staff,
        (SELECT count(*) FROM products p WHERE p.workspace_id = w.id) AS products,
        (SELECT count(*) FROM customers c WHERE c.workspace_id = w.id) AS customers,
+       (SELECT count(*) FROM service_inquiries si WHERE si.workspace_id = w.id) AS service_inquiries,
        (SELECT count(*) FROM orders o WHERE o.workspace_id = w.id) AS orders,
        (SELECT count(*) FROM orders o WHERE o.workspace_id = w.id AND o.channel = 'online_pickup') AS online_orders,
        (SELECT count(*) FROM invoices i WHERE i.workspace_id = w.id) AS invoices,
@@ -40,6 +42,7 @@ SELECT w.id AS workspace_id,
        (SELECT COALESCE(sum(ip.amount), 0) FROM invoice_payments ip WHERE ip.workspace_id = w.id) AS invoice_payments_total,
        (SELECT count(*) FROM plan_orders po WHERE po.workspace_id = w.id) AS plan_orders,
        (SELECT count(*) FROM plan_orders po WHERE po.workspace_id = w.id AND po.status = 'activated') AS plan_orders_activated,
+       (SELECT count(*) FROM plan_payments pp WHERE pp.workspace_id = w.id) AS plan_payments,
        sub.status AS subscription_status,
        sub.plan AS subscription_plan,
        sub.payment_method AS subscription_payment_method,
@@ -61,9 +64,11 @@ ORDER BY w.id;
 SELECT count(*) AS total_businesses,
        count(*) FILTER (WHERE EXISTS (SELECT 1 FROM invoice_payments ip WHERE ip.workspace_id = w.id)) AS with_invoice_payment,
        count(*) FILTER (WHERE EXISTS (SELECT 1 FROM plan_orders po WHERE po.workspace_id = w.id AND po.status = 'activated')
+                           OR EXISTS (SELECT 1 FROM plan_payments pp WHERE pp.workspace_id = w.id)
                            OR EXISTS (SELECT 1 FROM subscriptions s WHERE s.workspace_id = w.id AND COALESCE(s.stripe_subscription_id, '') <> '')) AS with_plan_payment,
        count(*) FILTER (WHERE EXISTS (SELECT 1 FROM invoice_payments ip WHERE ip.workspace_id = w.id)
                            OR EXISTS (SELECT 1 FROM plan_orders po WHERE po.workspace_id = w.id AND po.status = 'activated')
+                           OR EXISTS (SELECT 1 FROM plan_payments pp WHERE pp.workspace_id = w.id)
                            OR EXISTS (SELECT 1 FROM subscriptions s WHERE s.workspace_id = w.id AND COALESCE(s.stripe_subscription_id, '') <> '')) AS with_any_payment
 FROM workspaces w;
 

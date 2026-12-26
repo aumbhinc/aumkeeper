@@ -5,9 +5,10 @@ import "time"
 // Checklist is a short list of things done every business day, such as
 // opening or closing the shop. Ticks reset each day.
 type Checklist struct {
-	ID    int
-	Name  string
-	Items []ChecklistItem
+	ID      int
+	Name    string
+	Items   []ChecklistItem
+	AddedAt time.Time // zero when not loaded
 }
 
 // ChecklistItem is one line of a checklist and, when listed for a day,

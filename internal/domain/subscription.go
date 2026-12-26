@@ -288,8 +288,14 @@ type PlanOrder struct {
 	CreatedByEmail string
 	CreatedAt      time.Time
 	PeriodsPaid    int
-	ActivatedAt    *time.Time
-	ActivatedBy    string
+	// PeriodsDue is the billing periods the order's payments are for,
+	// fixed by its first payment (0 until then; #938).
+	PeriodsDue int
+	// FullRefund is what a full refund would do (FullRefundRestores and so
+	// on), as Orders reads it. It only applies to an activated order.
+	FullRefund  string
+	ActivatedAt *time.Time
+	ActivatedBy string
 
 	// LaunchOffer orders cost StartFeeCents once and, when activated,
 	// cover LaunchOfferMonths whatever periods the admin enters.

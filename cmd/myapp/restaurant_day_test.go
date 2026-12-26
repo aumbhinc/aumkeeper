@@ -262,7 +262,7 @@ func TestRestaurantDay(t *testing.T) {
 	// Summary: three meals' food was used ($9, one of them refunded) and
 	// five colas. The estimate and what was paid stand side by side.
 	summary := owner.page("/executive")
-	for _, want := range []string{"$28.60", "$14.60", "food cost you estimated", "Estimated food cost of dishes sold", "$9.00", "Food you recorded buying", "$85.40", "not accounting results"} {
+	for _, want := range []string{"$28.60", "$14.60", "Incomplete for dishes", "Estimated food cost of dishes sold", "$9.00", "Food you recorded buying", "$85.40", "not accounting results"} {
 		if !strings.Contains(summary, want) {
 			t.Errorf("the business summary doesn't say %q", want)
 		}

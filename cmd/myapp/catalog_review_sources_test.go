@@ -138,7 +138,7 @@ func seedCatalogSources(t *testing.T, ctx context.Context, pool *pgxpool.Pool, a
 	}
 
 	addManual(s.owner, "Manual tea", "MAN-1", "8.00", "5")
-	addManual(s.owner, "Manual gift card", "MAN-2", "", "3")
+	addManual(s.owner, "Manual gift card", "MAN-2", "0.00", "3")
 	// The last row repeats a manual product's SKU, so the import skips it.
 	importCSV(s.owner, s.ownerWS, "Imported mug,IMP-1,6.50,4,each\r\nImported poster,IMP-2,,2,each\r\nImported sticker,IMP-3,1.25,0,each\r\nTea again,MAN-1,3.00,1,each\r\n", 3)
 	live(owner, "Live jam", "LIVE-1", 5, repository.OnlinePublishing{Published: true, PriceCents: 999, Pickup: true, Delivery: true})
@@ -260,9 +260,9 @@ func TestCatalogReviewByProductSource(t *testing.T) {
 		"Manual gift card": {fix: []string{"No online price"}, check: []string{"No photo"}, links: []string{`href="#price-` + idStr("Manual gift card") + `"`, `href="/products/` + idStr("Manual gift card") + `"`}},
 		"Imported mug":     {check: []string{"No photo"}, links: []string{`href="/products/` + idStr("Imported mug") + `"`}},
 		"Imported poster":  {fix: []string{"No online price"}, check: []string{"No photo"}, links: []string{`href="#price-` + idStr("Imported poster") + `"`}},
-		"Imported sticker": {check: []string{"Out of stock", "No photo"}, links: []string{`href="/products/` + idStr("Imported sticker") + `"`}},
+		"Imported sticker": {check: []string{"AumKeeper has no stock for it", "No photo"}, links: []string{`href="/products/` + idStr("Imported sticker") + `"`}},
 		"Live jam":         {check: []string{"No photo"}, links: []string{`href="/products/` + idStr("Live jam") + `"`}},
-		"Live card":        {fix: []string{"Not offered for pickup"}, check: []string{"No photo"}, links: []string{`href="#product-` + idStr("Live card") + `"`}},
+		"Live card":        {check: []string{"Show only.", "No photo"}, links: []string{`href="#mode-` + idStr("Live card") + `"`}},
 	}
 	for name, w := range expect {
 		card := reviewCard(t, body, id[name])
@@ -310,10 +310,10 @@ func TestCatalogReviewByProductSource(t *testing.T) {
 			}
 		}
 	}
-	// The whole catalog: Manual gift card, Imported poster and Live card
-	// are blocked; the four others are only worth a second look.
-	has("summary", body, "3 in your catalog can't be sold yet.", true)
-	has("summary", body, "4 more to double-check.", true)
+	// The whole catalog: Manual gift card and Imported poster are blocked;
+	// the five others, show-only Live card included, are worth a second look.
+	has("summary", body, "2 in your catalog can't be sold yet.", true)
+	has("summary", body, "5 more to double-check.", true)
 	has("summary", body, "Review only the 3 not yet online", true)
 	// The manual products really are the manual form's: the repeated SKU
 	// in the import was skipped, not created twice.
@@ -364,7 +364,8 @@ func TestCatalogReviewByProductSource(t *testing.T) {
 	if rec.Code != http.StatusBadRequest {
 		t.Errorf("another business saving our product: status %d, want 400", rec.Code)
 	}
-	rec = s.other.do(http.MethodPost, "/online-store/products", url.Values{"action": {"all"}})
+	rec = s.other.do(http.MethodPost, "/online-store/products", url.Values{"action": {"all"}, "confirm": {"yes"},
+		"seen": {seenOn(t, s.other.page("/online-store/products?confirm=all"))}, "checked": {"yes"}})
 	if loc := rec.Header().Get("Location"); rec.Code != http.StatusSeeOther || loc != "/online-store/products?added=2" {
 		t.Errorf("another business selling all: %d %q, want 303 to ?added=2 (its own two)", rec.Code, loc)
 	}
@@ -393,7 +394,8 @@ func TestCatalogReviewByProductSource(t *testing.T) {
 	// unpriced ones and the two already online stay exactly as they were.
 	teaNow := snap(id["Manual tea"])
 	keep = snap(id["Live jam"], id["Live card"], id["Manual gift card"], id["Imported poster"])
-	rec = s.owner.do(http.MethodPost, "/online-store/products", url.Values{"action": {"all"}})
+	rec = s.owner.do(http.MethodPost, "/online-store/products", url.Values{"action": {"all"}, "confirm": {"yes"},
+		"seen": {seenOn(t, s.owner.page("/online-store/products?confirm=all"))}, "checked": {"yes"}})
 	if loc := rec.Header().Get("Location"); rec.Code != http.StatusSeeOther || loc != "/online-store/products?added=2" {
 		t.Fatalf("sell all online: %d %q, want 303 to ?added=2", rec.Code, loc)
 	}
@@ -419,22 +421,22 @@ func TestCatalogReviewByProductSource(t *testing.T) {
 		t.Errorf("Live card: published %v pickup %v price %d, want true false 400", p, pickup, cents)
 	}
 
-	// The review afterwards: nothing is left to add, the blocked three are
+	// The review afterwards: nothing is left to add, the blocked two are
 	// still blocked, and the newly online products are clean of blockers.
 	after := s.owner.page("/online-store/products")
 	has("after selling", after, `name="action" value="all"`, false)
 	has("after selling", after, "Review only the", false)
-	has("after selling", after, "3 in your catalog can't be sold yet.", true)
-	has("after selling", after, "4 more to double-check.", true)
+	has("after selling", after, "2 in your catalog can't be sold yet.", true)
+	has("after selling", after, "5 more to double-check.", true)
 	for name, published := range map[string]bool{"Manual tea": true, "Imported mug": true, "Imported sticker": true, "Live jam": true, "Live card": true,
 		"Manual gift card": false, "Imported poster": false} {
 		card := reviewCard(t, after, id[name])
 		has(name+" after selling", card, `name="published" checked`, published)
 	}
-	for _, name := range []string{"Manual tea", "Imported mug", "Imported sticker", "Live jam"} {
+	for _, name := range []string{"Manual tea", "Imported mug", "Imported sticker", "Live jam", "Live card"} {
 		has(name+" after selling", reviewCard(t, after, id[name]), "<strong>Fix:</strong>", false)
 	}
-	for _, name := range []string{"Manual gift card", "Imported poster", "Live card"} {
+	for _, name := range []string{"Manual gift card", "Imported poster"} {
 		has(name+" after selling", reviewCard(t, after, id[name]), "<strong>Fix:</strong>", true)
 	}
 	has("after selling", after, "Theirs", false)

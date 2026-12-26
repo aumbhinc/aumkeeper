@@ -210,9 +210,9 @@ func TestMadeToOrderBooks(t *testing.T) {
 }
 
 // A dish sold before its owner has put in an estimate leaves gross profit
-// unknown, names the dish, and is settled by the estimate once it is there:
-// for the sale already made too, and for a void of it. A retail product's
-// missing cost is history and is not filled in.
+// unknown and names the dish. Like a retail product's, that missing cost is
+// history: an estimate entered later costs only the sales made after it
+// (founder decision, 25 Dec 2026).
 func TestMadeToOrderEstimateAddedLater(t *testing.T) {
 	url := os.Getenv("TEST_DATABASE_URL")
 	if url == "" {
@@ -281,13 +281,28 @@ func TestMadeToOrderEstimateAddedLater(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
+	// Founder decision, 25 Dec 2026: a sale keeps the cost recorded when it
+	// was made, and an unknown cost stays flagged. An estimate entered later
+	// costs the sales after it, never the ones before.
 	set("Wings", 4)
-	if p := profit(); p.KnownCostCents != 800 || p.EstimatedCostCents != 800 || p.MissingOrders+p.MissingReversals != 0 {
-		t.Errorf("after the estimate: %+v", p)
+	if p := profit(); p.KnownCostCents != 0 || p.EstimatedCostCents != 0 || p.MissingOrders != 2 || p.MissingReversals != 1 {
+		t.Errorf("after the estimate, the earlier sales: %+v", p)
+	}
+	if list, _, err := readMissingCostProducts(ctx, pool, ws.ID, day, day); err != nil || len(list) != 1 || list[0].Name != "Wings" || !list[0].CostNow {
+		t.Errorf("missing after the estimate: %+v %v", list, err)
 	}
 	s, err := products.Sales(ctx, ws.ID, ids["Wings"], day)
-	if err != nil || s.CostCents != 800 || s.MissingCost != 0 || s.RevenueCents != 2000 {
+	if err != nil || s.CostCents != 0 || s.MissingCost == 0 || s.RevenueCents != 2000 {
 		t.Errorf("the dish's own profit: %+v %v", s, err)
+	}
+	later := day.AddDate(0, 0, 1)
+	o, err := orders.CreateSale(ctx, domain.Order{WorkspaceID: ws.ID, WalkIn: true, OrderDate: later, CreatedBy: actor, Status: domain.OrderStatusOpen,
+		Items: []domain.OrderItem{{ProductID: ids["Wings"], Quantity: 3}}}, []domain.InvoicePayment{{Amount: 30, Method: domain.PayCash}}, actor.ID, later)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if p, err := readProfit(ctx, pool, ws.ID, later, later); err != nil || p.KnownCostCents != 1200 || p.EstimatedCostCents != 1200 || p.MissingOrders != 0 {
+		t.Errorf("a sale after the estimate (order %d): %+v %v", o.ID, p, err)
 	}
 	sell("Gum", 2)
 	set("Gum", 1)

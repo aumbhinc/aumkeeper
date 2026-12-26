@@ -160,6 +160,7 @@ a.banner:active{transform:scale(.99)}
 .decision-history summary{min-height:44px;align-content:center;cursor:pointer;font-weight:600}
 .history-entry p{overflow-wrap:anywhere}
 .first-run .card-head .count{white-space:nowrap}
+.owner-links{display:flex;flex-wrap:wrap;gap:8px;margin:0 0 16px}
 .decision{border-top:1px solid var(--line);padding:12px 0}
 .decision input{max-width:100%}
 .decision-actions{display:flex;gap:8px;flex-wrap:wrap;margin-top:8px}
@@ -263,6 +264,8 @@ a.row:active{background:var(--fill)}
 .orders-nav-icon{position:relative;display:inline-flex}
 .orders-nav-count{position:absolute;top:-7px;left:calc(100% - 5px);min-width:18px;height:18px;padding:0 4px;border-radius:999px;display:grid;place-items:center;background:var(--problem-soft);color:var(--problem);border:1px solid var(--problem);font:700 11px/1 var(--font);font-variant-numeric:tabular-nums}
 .m-tabs [aria-current=page]{color:var(--action)}
+/* What gets focus is never left under the fixed bars */
+@media (max-width:1023.98px){ html{scroll-padding:calc(60px + var(--safe-t)) 0 calc(72px + var(--safe-b))} }
 @media (min-width:1024px){ .m-tabs{display:none} }
 @media (max-height:480px) and (orientation:landscape){ .m-tabs a,.m-tabs button{min-height:40px;font-size:0;gap:0} .m-tabs .ic{width:22px;height:22px} }
 
@@ -314,6 +317,7 @@ a.row:active{background:var(--fill)}
 
     <div class="nav-h" id="nav-settings">Settings</div>
     <div role="group" aria-labelledby="nav-settings">
+      {{ if .Account.CanFinance }}<a href="/settings/business">{{ icon "bank" }}Business settings</a>{{ end }}
       <a href="/team">{{ icon "team" }}Team</a>
       <a href="/billing">{{ icon "card" }}Billing</a>
       <a href="/notifications">{{ icon "mail" }}Daily email</a>
@@ -338,6 +342,7 @@ a.row:active{background:var(--fill)}
     <div role="group" aria-labelledby="nav-staff">
       <a href="/admin">{{ icon "team" }}Platform admin</a>
       <a href="/admin/prospects">{{ icon "box" }}Customer stores</a>
+      <a href="/admin/questionnaires">{{ icon "box" }}Owner questionnaires</a>
     </div>
     {{ end }}
   </nav>
@@ -376,7 +381,7 @@ a.row:active{background:var(--fill)}
   <div class="banner ended stack" role="alert">
     <span class="badge-ic">{{ icon "alert" }}</span>
     <div class="txt"><strong>Your included month of Intelligent has ended.</strong> <span>You continue on Free. {{ offerPromise }}</span></div>
-    <a class="btn primary" href="/billing">See plans</a>
+    <a class="btn primary" href="/billing{{ if not earlyAccess }}#order{{ end }}">See plans</a>
   </div>
   {{ else if .PaymentDue }}
   <div class="banner warn stack" role="status">
@@ -385,7 +390,7 @@ a.row:active{background:var(--fill)}
     <a class="btn" href="/billing">Update payment</a>
   </div>
   {{ else if and .TrialDaysLeft (le .TrialDaysLeft 3) }}
-  <a class="banner warn" href="/billing">
+  <a class="banner warn" href="/billing{{ if not earlyAccess }}#order{{ end }}">
     <span class="badge-ic">{{ icon "clock" }}</span>
     <div class="txt"><strong>Intelligent included: {{ .TrialDaysLeft }} day{{ if ne .TrialDaysLeft 1 }}s{{ end }} left.</strong> <span>{{ offerAfter }}</span></div>
     <span class="go">{{ icon "chevron" }}</span>
@@ -412,6 +417,10 @@ a.row:active{background:var(--fill)}
     <span class="badge-ic">{{ icon "check" }}</span>
     <div class="txt"><strong>Welcome! {{ .Account.WorkspaceName }} is ready.</strong></div>
   </div>
+  {{ end }}
+
+  {{ if and $d.Lifecycle (not $d.FirstSaleLabel) }}
+  <p class="owner-links"><a class="btn" href="/brief">Your brief</a> <a class="btn" href="/advice">What to do next</a></p>
   {{ end }}
 
   {{ if or $d.Attention $d.MoneyFailed $d.ClockFailed }}
@@ -561,7 +570,7 @@ a.row:active{background:var(--fill)}
       {{/* Before the first sale there is nothing to count: the first-sale card above is the one action (issue 609). */}}
       <section class="card hero" aria-labelledby="sales-today">
         <div class="label" id="sales-today">Sales today</div>
-        <p class="note">Fulfilled sales less refunds, excluding sales tax.</p>
+        <p class="note">Fulfilled sales less refunds, excluding {{ $.Account.Tax.Inline }}.</p>
         <div class="amount num">{{ $d.SalesToday }}</div>
         <div class="meta">
           <span class="num">{{ $d.OrdersToday }} order{{ if ne $d.OrdersToday 1 }}s{{ end }}</span>
@@ -645,6 +654,7 @@ a.row:active{background:var(--fill)}
         {{ else }}
         <p class="note">Nobody is clocked in.</p>
         {{ end }}
+        {{ if $manage }}<p class="note"><a class="link" href="/staff/review#fix">See who is late and what needs fixing</a></p>{{ end }}
       </section>
 
       {{ if and (lt $d.SetupDone (len $d.Setup)) (not $d.ShowFirstRun) }}
@@ -774,7 +784,7 @@ a.row:active{background:var(--fill)}
 
   {{ with .Account }}
   {{ if and (not .PlanEnded) (not .PaymentDue) (gt .TrialDaysLeft 3) }}
-  <a class="banner trial-info" href="/billing">
+  <a class="banner trial-info" href="/billing{{ if not earlyAccess }}#order{{ end }}">
     <span class="badge-ic">{{ icon "clock" }}</span>
     <div class="txt"><strong>Intelligent included: {{ .TrialDaysLeft }} days left.</strong></div>
     <span class="go">{{ icon "chevron" }}</span>

@@ -96,6 +96,15 @@ func normalizeStaff(s *domain.Staff) {
 	s.Wage = math.Round(s.Wage*100) / 100
 }
 
+// NormalizedStaff returns s tidied the way updating it would.
+func NormalizedStaff(s domain.Staff) domain.Staff {
+	normalizeStaff(&s)
+	if s.Status == "" {
+		s.Status = StaffActive
+	}
+	return s
+}
+
 // validateStaff checks a normalized staff record.
 func validateStaff(s domain.Staff) StaffErrors {
 	errs := StaffErrors{}

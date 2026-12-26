@@ -3,6 +3,7 @@ package sheetimport
 import (
 	"archive/zip"
 	"bytes"
+	"context"
 	"encoding/csv"
 	"errors"
 	"fmt"
@@ -174,7 +175,7 @@ func TestReadCSVAgreesWithTheStandard(t *testing.T) {
 				kept, widths = append(kept, row), append(widths, len(rec))
 			}
 		}
-		rows, err := readCSV(text)
+		rows, err := readCSV(context.Background(), text)
 		if err != nil || len(rows) != len(kept) {
 			t.Fatalf("%q: %d rows, want %d, %v", text, len(rows), len(kept), err)
 		}

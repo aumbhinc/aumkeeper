@@ -176,12 +176,176 @@ func TestStaffReviewTasks(t *testing.T) {
 		t.Errorf("Ana due=%d done=%d late=%d other=%d", ana.TasksDue, ana.TasksDone, ana.TasksLate, ana.DoneOther)
 	}
 	k := kinds(rv)
-	if k[ExceptionTaskLate] != 1 || k[ExceptionTaskWaiting] != 1 {
+	if k[ExceptionTaskLate] != 2 || k[ExceptionTaskWaiting] != 1 {
 		t.Errorf("task exceptions = %v", k)
 	}
 	for _, e := range rv.Exceptions {
-		if e.Kind == ExceptionTaskLate && e.Link != "/tasks/2/edit" {
+		if e.Kind == ExceptionTaskLate && e.Link != "/tasks/2/edit" && e.Link != "/tasks/7/edit" {
 			t.Errorf("late task links to %q", e.Link)
 		}
+	}
+}
+
+// Work that is late, or that nobody is there to do, must stay on this week's
+// review until it is done. It used to drop off on Monday, or never show.
+func TestStaffReviewKeepsWorkNobodyIsDoing(t *testing.T) {
+	start, loc := reviewWeek(t)
+	day := func(m time.Month, d int) *time.Time { v := time.Date(2026, m, d, 0, 0, 0, 0, time.UTC); return &v }
+	in := StaffReviewInput{
+		Start: start, Loc: loc, Now: at(loc, 10, 12), // Thursday noon
+		Staff: []StaffPay{{ID: 1, Name: "Ana", Active: true}, {ID: 2, Name: "Ben"}},
+		Tasks: []domain.Task{
+			{ID: 1, StaffID: 1, StaffName: "Ana", Title: "Fix the door", Status: domain.TaskTodo, DueDate: day(12, 4)},
+			{ID: 2, Title: "Call the plumber", Status: domain.TaskTodo, DueDate: day(12, 9)},
+			{ID: 3, StaffID: 2, StaffName: "Ben", Title: "Order cups", Status: domain.TaskTodo, DueDate: day(12, 20)},
+			{ID: 4, StaffID: 1, StaffName: "Ana", Title: "Not due yet", Status: domain.TaskTodo, DueDate: day(12, 20)},
+			{ID: 5, Title: "Anyone, later", Status: domain.TaskTodo, DueDate: day(12, 11)},
+			{ID: 6, StaffID: 2, StaffName: "Ben", Title: "Done before leaving", Status: domain.TaskDone, DueDate: day(12, 4), CompletedAt: tptr(at(loc, 4, 9))},
+		},
+	}
+	rv := BuildStaffReview(in)
+	var got []string
+	for _, e := range rv.Exceptions {
+		got = append(got, e.Link+" "+e.Who+": "+e.What)
+	}
+	want := []string{
+		"/tasks/1/edit Ana: “Fix the door” was due Fri Dec 4 and isn't done.",
+		"/tasks/2/edit : “Call the plumber” was due Wed Dec 9 and isn't done. Nobody has it. Give it to someone.",
+		"/tasks/3/edit Ben: “Order cups” still needs doing. They are no longer active, so give it to someone else.",
+	}
+	if strings.Join(got, "\n") != strings.Join(want, "\n") {
+		t.Errorf("to fix:\n%s\nwant:\n%s", strings.Join(got, "\n"), strings.Join(want, "\n"))
+	}
+	if ana := findRow(t, rv, 1); ana.Exceptions != 1 || ana.TasksDue != 0 {
+		t.Errorf("Ana: %+v; an older late task needs a look but was not due this week", ana)
+	}
+
+	// An earlier week's review keeps to its own week.
+	in.Start = start.AddDate(0, 0, -7)
+	if rv := BuildStaffReview(in); len(rv.Exceptions) != 1 || rv.Exceptions[0].Link != "/tasks/1/edit" {
+		t.Errorf("last week's review: %+v, want only the task due then", rv.Exceptions)
+	}
+}
+
+// While a shift is running the owner can still call someone, so the review
+// says who isn't there, not only who never came once the day is over.
+func TestStaffReviewShiftsRunningNow(t *testing.T) {
+	start, loc := reviewWeek(t)
+	shift := func(id, staff int, name string, day, from, to int, published bool) domain.Shift {
+		return domain.Shift{ID: id, StaffID: staff, StaffName: name, Start: at(loc, day, from), End: at(loc, day, to), Published: published}
+	}
+	in := StaffReviewInput{
+		Start: start, Loc: loc,
+		Staff: []StaffPay{{ID: 1, Name: "Ana", Active: true}, {ID: 2, Name: "Ben", Active: true}, {ID: 3, Name: "Cy", Active: true}, {ID: 4, Name: "Dee"}},
+		Shifts: []domain.Shift{
+			shift(1, 1, "Ana", 10, 9, 17, true),
+			shift(2, 2, "Ben", 10, 9, 17, true),
+			shift(3, 3, "Cy", 10, 13, 21, false),
+			shift(4, 4, "Dee", 12, 9, 17, true),
+			shift(5, 1, "Ana", 11, 9, 17, false), // tomorrow's draft can wait
+		},
+		Entries: []domain.TimeEntry{{ID: 9, StaffID: 2, StaffName: "Ben", ClockIn: at(loc, 10, 8)}},
+	}
+	fix := func(now time.Time) string {
+		in.Now = now
+		var out []string
+		for _, e := range BuildStaffReview(in).Exceptions {
+			out = append(out, e.Kind+" "+e.Who+" "+e.Link)
+		}
+		return strings.Join(out, "\n")
+	}
+	later := "\nshift-hidden Cy /schedule?week=2026-12-07\nshift-nobody Dee /schedule/shifts/4/edit"
+	if got := fix(at(loc, 10, 9).Add(14 * time.Minute)); got != later[1:] {
+		t.Errorf("14 minutes in:\n%s", got)
+	}
+	if got := fix(at(loc, 10, 9).Add(15 * time.Minute)); got != "not-in-yet Ana /timeclock?staff=1"+later {
+		t.Errorf("15 minutes in:\n%s", got)
+	}
+	if got := fix(at(loc, 10, 17)); !strings.HasPrefix(got, "no-clock-in Ana /timesheet/shifts/new") {
+		t.Errorf("once the shift is over:\n%s", got)
+	}
+}
+
+// A business can have thousands of old open tasks. They must not bury who is
+// missing from work right now, nor make the page endless.
+func TestStaffReviewOldTasksDoNotBuryWhoIsMissing(t *testing.T) {
+	start, loc := reviewWeek(t)
+	in := StaffReviewInput{
+		Start: start, Loc: loc, Now: at(loc, 10, 12),
+		Staff:  []StaffPay{{ID: 1, Name: "Ana", Active: true}},
+		Shifts: []domain.Shift{{ID: 1, StaffID: 1, StaffName: "Ana", Start: at(loc, 10, 9), End: at(loc, 10, 17), Published: true}},
+	}
+	old := time.Date(2026, 6, 1, 0, 0, 0, 0, time.UTC)
+	add := func(n int) {
+		for range n {
+			id := len(in.Tasks) + 1
+			due := old.AddDate(0, 0, id%100)
+			in.Tasks = append(in.Tasks, domain.Task{ID: id, StaffID: 1, StaffName: "Ana", Title: "Old", Status: domain.TaskTodo, DueDate: &due})
+		}
+	}
+	add(maxReviewTasks)
+	rv := BuildStaffReview(in)
+	if len(rv.Exceptions) != maxReviewTasks+1 || rv.Exceptions[0].Kind != ExceptionNotInYet || kinds(rv)[ExceptionMoreTasks] != 0 {
+		t.Fatalf("%d to fix, the first is %q; want Ana's shift, then every late task", len(rv.Exceptions), rv.Exceptions[0].What)
+	}
+	add(5000)
+	rv = BuildStaffReview(in)
+	last := rv.Exceptions[len(rv.Exceptions)-1]
+	if len(rv.Exceptions) != maxReviewTasks+2 || rv.Exceptions[0].Kind != ExceptionNotInYet ||
+		last.What != "5000 more tasks are late or need someone new." || last.Link != "/tasks" {
+		t.Errorf("%d to fix, the first is %q, the last is %q", len(rv.Exceptions), rv.Exceptions[0].What, last.What)
+	}
+	if n := findRow(t, rv, 1).Exceptions; n != maxReviewTasks+5001 {
+		t.Errorf("Ana has %d to fix, want every one counted", n)
+	}
+}
+
+// Late work stays on the list for as long as it takes, so a date from another
+// year says which year.
+func TestStaffReviewOldTaskSaysItsYear(t *testing.T) {
+	start, loc := reviewWeek(t)
+	due := time.Date(2025, 12, 9, 0, 0, 0, 0, time.UTC)
+	rv := BuildStaffReview(StaffReviewInput{Start: start, Loc: loc, Now: at(loc, 10, 12),
+		Tasks: []domain.Task{{ID: 1, Title: "Fix the door", Status: domain.TaskTodo, DueDate: &due}}})
+	if len(rv.Exceptions) != 1 || !strings.Contains(rv.Exceptions[0].What, "was due Tue Dec 9, 2025 and") {
+		t.Errorf("to fix: %+v", rv.Exceptions)
+	}
+}
+
+// Someone who worked lunch and went home isn't at work for the evening.
+func TestStaffReviewSecondShiftOfTheDay(t *testing.T) {
+	start, loc := reviewWeek(t)
+	in := StaffReviewInput{
+		Start: start, Loc: loc, Now: at(loc, 10, 17),
+		Staff: []StaffPay{{ID: 1, Name: "Ana", Active: true}},
+		Shifts: []domain.Shift{
+			{ID: 1, StaffID: 1, StaffName: "Ana", Start: at(loc, 10, 11), End: at(loc, 10, 15), Published: true},
+			{ID: 2, StaffID: 1, StaffName: "Ana", Start: at(loc, 10, 16), End: at(loc, 10, 21), Published: true},
+		},
+		Entries: []domain.TimeEntry{{ID: 1, StaffID: 1, StaffName: "Ana", ClockIn: at(loc, 10, 11), ClockOut: tptr(at(loc, 10, 15))}},
+	}
+	if k := kinds(BuildStaffReview(in)); len(k) != 1 || k[ExceptionNotInYet] != 1 {
+		t.Errorf("an hour into the evening shift: %v, want Ana not in yet", k)
+	}
+	// It must not turn into all clear once the evening is over.
+	in.Now = at(loc, 11, 9)
+	if k := kinds(BuildStaffReview(in)); len(k) != 1 || k[ExceptionNoClockIn] != 1 {
+		t.Errorf("the next morning: %v, want the evening Ana missed", k)
+	}
+	// A punch that was for no other shift still counts, up to two hours early.
+	evening := in
+	evening.Shifts = in.Shifts[1:]
+	if k := kinds(BuildStaffReview(evening)); len(k) != 0 {
+		t.Errorf("came early and left before the shift: %v", k)
+	}
+	in.Now = at(loc, 10, 17)
+	// Clocked in early and still there, or here for part of it, is not late.
+	in.Entries[0].ClockOut = nil
+	if k := kinds(BuildStaffReview(in)); len(k) != 0 {
+		t.Errorf("still at work since lunch: %v", k)
+	}
+	in.Entries[0].ClockOut = tptr(at(loc, 10, 16).Add(5 * time.Minute))
+	if k := kinds(BuildStaffReview(in)); len(k) != 0 {
+		t.Errorf("came in and left: %v", k)
 	}
 }

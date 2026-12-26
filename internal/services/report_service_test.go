@@ -6,11 +6,16 @@ import (
 	"testing"
 	"time"
 
+	"aumkeeper/internal/accounting"
 	"aumkeeper/internal/config"
 	"aumkeeper/internal/domain"
 )
 
 type fakeReportRepo struct{ from, to, today, start, end time.Time }
+
+func (*fakeReportRepo) TaxOnBooks(context.Context, int, time.Time, time.Time) (accounting.TaxOnBooks, error) {
+	return accounting.TaxOnBooks{}, nil
+}
 
 func (f *fakeReportRepo) Executive(_ context.Context, _ int, from, to, today, start, end time.Time) (domain.ExecutiveSummary, error) {
 	f.from, f.to, f.today, f.start, f.end = from, to, today, start, end
@@ -20,6 +25,11 @@ func (f *fakeReportRepo) Executive(_ context.Context, _ int, from, to, today, st
 func (f *fakeReportRepo) Waste(_ context.Context, _ int, start, end time.Time) (domain.WasteReport, error) {
 	f.start, f.end = start, end
 	return domain.WasteReport{}, nil
+}
+
+func (f *fakeReportRepo) ProductReport(_ context.Context, _ int, from, to time.Time, _ string) (domain.ProductReport, error) {
+	f.from, f.to = from, to
+	return domain.ProductReport{}, nil
 }
 
 // The waste report (#1117) covers the business's own days, like staff hours.

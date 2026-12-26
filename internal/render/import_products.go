@@ -78,6 +78,18 @@ type ImportFileView struct {
 	Adding, NotAdding      []ImportProductsRow
 	MoreAdding, MoreNotAdd int
 
+	// Products already in the catalog (#1414).
+	Matched     int
+	Updatable   []ImportUpdateChoice
+	Update      int
+	Changes     []ImportChangeRow // the largest first
+	MoreChanges int
+	BigChanges  int  // figures that are ImportFigure.Big
+	Unlike      int  // updated products whose name in the file is quite different
+	UpdateOnly  bool // rows that match no product are skipped, not added
+	ShowsOnline bool // a name, description or category is to be updated
+	Digest      string
+
 	// A menu (#1103): how it was read, and every product on it.
 	IsMenu     bool
 	ReadNotes  []string
@@ -92,6 +104,7 @@ type ImportFileView struct {
 	Total, Processed, Percent         int
 	Created, Skipped, Failed, Removed int
 	Kept                              int // left in place by an undo
+	Updated, Restored                 int
 }
 
 // ImportFieldChoice is one product detail and the columns it can be read
@@ -121,4 +134,31 @@ type ImportMenuRow struct {
 	Read                              bool // the price is read, not typed
 	Skip                              bool // already in the catalog
 	Reason                            string
+}
+
+// ImportUpdateChoice is a detail the import may change on existing products.
+type ImportUpdateChoice struct {
+	Key, Label string
+	Checked    bool
+	Count      int // products on which it changes
+}
+
+// ImportChangeRow is a product already in the catalog and what changes.
+type ImportChangeRow struct {
+	Name, SKU string // as in the catalog
+	Theirs    string // the file's name for it, if that differs
+	Unlike    bool   // the two names have no word in common
+	Archived  bool
+	Figures   []ImportFigure
+}
+
+// ImportFigure is an old and a new value. Amount is false for stock. With
+// Text it is Was and Now, such as a name.
+type ImportFigure struct {
+	Label    string
+	Text     bool
+	Was, Now string
+	Old, New float64
+	Amount   bool
+	Big      bool // a price or cost by more than half; stock to 0 or at least threefold
 }

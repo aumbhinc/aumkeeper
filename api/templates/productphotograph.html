@@ -1,0 +1,125 @@
+{{ define "productphotograph" }}
+<!DOCTYPE html>
+<html lang="en" class="dark-ready">
+<head>
+<meta charset="UTF-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1.0" />
+<title>{{ .Title }} • AumKeeper ERP</title>
+{{ template "record_form_styles" }}
+<style>
+.walk{max-width:520px}
+.walk [hidden]{display:none !important}
+.walk .back{display:inline-flex;align-items:center;min-height:44px}
+.walk h2{font-size:1.5rem;line-height:1.2;margin:14px 0 4px;overflow-wrap:anywhere}
+.walk .muted{color:var(--muted);font-size:.9rem;margin:0 0 6px;overflow-wrap:anywhere}
+.walk .code{font-size:1.1rem;font-variant-numeric:tabular-nums;margin:0 0 16px;overflow-wrap:anywhere}
+.walk form{margin:0;display:grid;gap:12px}
+.walk .btn{display:flex;align-items:center;justify-content:center;min-height:52px;width:100%;box-sizing:border-box;position:relative}
+.walk label.btn input{position:absolute;inset:0;opacity:0;width:100%;cursor:pointer}
+.walk label.btn:focus-within{outline:3px solid var(--action);outline-offset:2px}
+.walk .camera{min-height:140px;font-size:1.3rem}
+.walk .camera-only{display:none}
+@media (pointer:coarse){ .walk .camera-only{display:flex} }
+.walk .busy .btn{opacity:.5;pointer-events:none}
+.walk .error-msg{margin:0 0 12px}
+.walk .saved{color:var(--done);font-weight:600;margin:8px 0 0}
+.walk .actions{display:grid;grid-template-columns:1fr 1fr;gap:12px;margin-top:20px}
+.walk .actions.one{grid-template-columns:1fr}
+</style>
+{{ template "app_meta" . }}
+</head>
+<body>
+{{ template "app_nav" (dict "Active" "products" "Account" $.Account "Tabs" false) }}
+{{ $v := .Photograph }}
+<main class="record-form walk">
+  <header class="form-header">
+    <a class="back" href="/products">&larr; Products</a>
+    <h1>Photograph products</h1>
+  </header>
+  <p class="muted">{{ if $v.Filter }}Active products without a photo, {{ $v.Filter }}, in name order.{{ else }}All active products without a photo, in name order.{{ end }}</p>
+  {{ if $v.Saved }}<p class="saved" role="status">Photo saved.</p>{{ end }}
+
+  {{ if $v.ID }}
+  <p class="muted" id="walk-left">{{ $v.Left }} left without a photo</p>
+  <h2 id="walk-name">{{ $v.Name }}{{ with $v.Variant }} · {{ . }}{{ end }}</h2>
+  <p class="code">{{ if $v.Barcodes }}Barcode {{ $v.Barcodes }}{{ else }}No barcode · SKU {{ $v.SKU }}{{ end }}</p>
+
+  <div class="error-msg" id="walk-error" data-walk-error role="alert"{{ if not $v.Error }} hidden{{ end }}>{{ $v.Error }}</div>
+  <p class="muted" id="walk-busy" role="status" hidden>Saving the photo…</p>
+  <form method="POST" action="{{ $v.Upload }}" id="walk-form" enctype="multipart/form-data">
+    <label class="btn btn-primary camera camera-only">
+      Take photo
+      <input type="file" id="walk-camera" accept="image/*" capture="environment" data-image-source="walk-pic" aria-label="Take a photo">
+    </label>
+    <label class="btn">
+      Choose a photo
+      <input type="file" id="walk-pic" name="image" data-image-target accept="image/jpeg,image/png,image/gif,image/webp" aria-label="Choose a photo">
+    </label>
+    <button type="button" class="btn" id="walk-retry" hidden>Try saving again</button>
+    <noscript><button type="submit" class="btn btn-primary">Save photo</button></noscript>
+  </form>
+  <div class="actions">
+    <a class="btn" id="walk-skip" href="{{ $v.Skip }}">Skip</a>
+    <a class="btn" id="walk-done" href="{{ $v.Done }}">Done</a>
+  </div>
+  {{ else if $v.Left }}
+  <h2>That was the last one</h2>
+  <p>{{ $v.Left }} {{ if eq $v.Left 1 }}product still has{{ else }}products still have{{ end }} no photo.</p>
+  <div class="actions">
+    <a class="btn btn-primary" href="{{ $v.Restart }}">Go round again</a>
+    <a class="btn" id="walk-done" href="{{ $v.Done }}">Done</a>
+  </div>
+  {{ else }}
+  <h2>No products left to photograph</h2>
+  <p>Every active product here has a photo.</p>
+  <div class="actions one"><a class="btn btn-primary" id="walk-done" href="/products">Done</a></div>
+  {{ end }}
+</main>
+
+{{ if $v.ID }}
+{{ template "image_upload_script" }}
+<script>
+(function () {
+  "use strict";
+  var $ = function (id) { return document.getElementById(id); };
+  var form = $("walk-form"), busy = false;
+  var failed = "The picture wasn’t saved. Check your connection, then try again.";
+
+  // Saved here, not by leaving the page, so a lost connection keeps the
+  // product on screen with the picture still chosen.
+  function save() {
+    if (busy) return;
+    busy = true;
+    form.classList.add("busy");
+    $("walk-busy").hidden = false; $("walk-error").hidden = true; $("walk-retry").hidden = true;
+    var ctl = new AbortController(), limit = setTimeout(function () { ctl.abort(); }, 60000);
+    fetch(form.action, { method: "POST", body: new FormData(form), credentials: "same-origin", signal: ctl.signal })
+      .then(function (res) {
+        var to = new URL(res.url);
+        if (res.ok && to.pathname === "/products/photograph" && to.searchParams.has("saved")) {
+          location.replace(res.url);
+          return;
+        }
+        return res.text().then(function (html) {
+          var said = new DOMParser().parseFromString(html, "text/html").querySelector("[data-walk-error]");
+          show((said && said.textContent.trim()) || "The picture wasn’t saved. Reload the page, then try again.");
+        });
+      })
+      .catch(function () { show(failed); })
+      .finally(function () { clearTimeout(limit); });
+  }
+  function show(message) {
+    busy = false;
+    form.classList.remove("busy");
+    $("walk-busy").hidden = true;
+    $("walk-error").textContent = message; $("walk-error").hidden = false;
+    $("walk-retry").hidden = false;
+  }
+  $("walk-pic").addEventListener("image:ready", save);
+  $("walk-retry").addEventListener("click", save);
+})();
+</script>
+{{ end }}
+</body>
+</html>
+{{ end }}

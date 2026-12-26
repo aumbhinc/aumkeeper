@@ -23,6 +23,8 @@ type AddProductHandler struct {
 	PhotoAI        bool
 	Renderer       *render.Renderer
 	ProductService *services.ProductService
+	// TaxCategories lists the business's tax categories; nil offers none.
+	TaxCategories TaxCategoryLister
 }
 
 func NewAddProductHandler(r *render.Renderer, svc *services.ProductService) *AddProductHandler {
@@ -97,6 +99,7 @@ func (h *AddProductHandler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			// Kept on a re-rendered form. Empty from a page opened before
 			// #1356: no repeat check.
 			RequestKey:  r.PostFormValue("requestKey"),
+			TaxCategory: r.FormValue("taxCategory"),
 			MadeToOrder: r.FormValue("madeToOrder") == "1",
 		}
 
@@ -106,15 +109,17 @@ func (h *AddProductHandler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		if form.MadeToOrder {
 			// Stock is not tracked, so a count typed before ticking the box
 			// is ignored rather than refused.
-			product.StockQuantity, product.ReorderLevel = 0, 0
+			product.StockQuantity, product.ReorderLevel, product.CountedZero = 0, 0, false
 			delete(fieldErrs, "stockQuantity")
 			delete(fieldErrs, "reorderLevel")
 		}
+		// An empty price would be saved as 0 and the item would sell for
+		// free (#1619).
+		if form.Price == "" {
+			fieldErrs["price"] = "Enter the selling price, including 0.00 for a free item."
+		}
 		fromSale := r.URL.Query().Get("next") == "order"
 		if fromSale {
-			if form.Price == "" {
-				fieldErrs["price"] = "Enter the selling price, including 0.00 for a free item."
-			}
 			if product.StockQuantity == 0 && !product.MadeToOrder && fieldErrs["stockQuantity"] == "" {
 				fieldErrs["stockQuantity"] = "Enter at least 1 in stock to sell this product."
 			}
@@ -128,7 +133,13 @@ func (h *AddProductHandler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		if imageTooLarge {
 			fieldErrs["image"] = tooLargeImageMsg
 		}
-		if belowCost(product.Price, product.Cost) && r.FormValue("confirmBelowCost") != "1" {
+		tax, known := taxFromForm(r, h.TaxCategories)
+		if !known {
+			fieldErrs["tax"] = "That tax category is no longer offered. Choose another."
+		} else if tax != nil {
+			product.TaxCategoryID = tax.ID
+		}
+		if belowCost(keptPrice(r, product.Price, lineTax(tax)), product.Cost) && r.FormValue("confirmBelowCost") != "1" {
 			fieldErrs["confirmBelowCost"] = belowCostMsg
 		}
 		if len(fieldErrs) > 0 {
@@ -145,6 +156,8 @@ func (h *AddProductHandler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		// The same form sent again finds the product it added (#1356).
 		// Going back and typing another product is a new one.
 		product.RequestKey = onceKey(form.RequestKey, fmt.Sprintf("%#v", form), string(imageData))
+		// A 0 somebody typed is a count; an empty box is not (#1650).
+		product.CountedZero = form.StockQuantity != "" && product.StockQuantity == 0
 		created, err := h.ProductService.CreateProductAs(r.Context(), product, actor(r))
 		if err != nil {
 			var invalid services.ProductErrors
@@ -252,7 +265,10 @@ func (h *AddProductHandler) render(w http.ResponseWriter, r *http.Request, statu
 	if form.RequestKey == "" {
 		form.RequestKey = newFormToken()
 	}
+	chosen, _ := strconv.Atoi(form.TaxCategory)
+	taxes, _ := taxChoices(r, h.TaxCategories, chosen)
 	h.Renderer.RenderStatus(w, status, "addproduct", &render.RenderData{
+		ProductTaxes:    taxes,
 		Account:         accountFor(r),
 		Title:           "Add Product",
 		Description:     "Create a catalog item",

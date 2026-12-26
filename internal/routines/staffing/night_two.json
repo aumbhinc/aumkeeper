@@ -1,0 +1,84 @@
+{
+  "key": "night_two",
+  "name": "Two or more people work at night",
+  "change": [
+    {
+      "key": "cooler-stock",
+      "add_after": 1,
+      "add_steps": [
+        "One of you stays at the counter and knows where the other is"
+      ]
+    },
+    {
+      "key": "beverage-clean",
+      "add_after": 1,
+      "add_steps": [
+        "One of you stays at the counter and knows where the other is"
+      ]
+    },
+    {
+      "key": "floor-care",
+      "add_after": 1,
+      "add_steps": [
+        "One of you stays at the counter and knows where the other is"
+      ]
+    },
+    {
+      "key": "restroom-deep",
+      "add_after": 1,
+      "add_steps": [
+        "One of you stays at the counter and knows where the other is"
+      ]
+    },
+    {
+      "key": "trash-dumpster",
+      "add_after": 1,
+      "add_steps": [
+        "One of you stays at the counter and knows where the other is"
+      ]
+    },
+    {
+      "key": "forecourt-round",
+      "add_after": 1,
+      "add_steps": [
+        "One of you stays at the counter and knows where the other is"
+      ]
+    },
+    {
+      "key": "pump-security",
+      "add_after": 1,
+      "add_steps": [
+        "One of you stays at the counter and knows where the other is"
+      ]
+    },
+    {
+      "key": "kitchen-close",
+      "add_after": 1,
+      "add_steps": [
+        "Only someone trained in the kitchen does this. If neither of you is, a cook does it before going home"
+      ]
+    },
+    {
+      "key": "fryer-oil",
+      "add_after": 1,
+      "add_steps": [
+        "Only someone trained in the kitchen does this. If neither of you is, a cook does it before going home"
+      ]
+    },
+    {
+      "key": "hood-filters",
+      "add_after": 1,
+      "add_steps": [
+        "Only someone trained in the kitchen does this. If neither of you is, a cook does it before going home"
+      ]
+    },
+    {
+      "key": "kitchen-deep",
+      "add_after": 1,
+      "add_steps": [
+        "Only someone trained in the kitchen does this. If neither of you is, a cook does it before going home"
+      ]
+    }
+  ],
+  "add": []
+}

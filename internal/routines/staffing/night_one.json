@@ -1,0 +1,183 @@
+{
+  "key": "night_one",
+  "name": "One person works alone at night",
+  "change": [
+    {
+      "key": "cooler-stock",
+      "cadence": "daily at 14:30",
+      "due_minutes": 300
+    },
+    {
+      "key": "beverage-clean",
+      "cadence": "daily at 19:00",
+      "due_minutes": 170
+    },
+    {
+      "key": "floor-care",
+      "cadence": "daily at 20:30",
+      "due_minutes": 85
+    },
+    {
+      "key": "restroom-deep",
+      "cadence": "daily at 15:00",
+      "due_minutes": 180
+    },
+    {
+      "key": "trash-dumpster",
+      "cadence": "every 7 hours 13:00-21:00",
+      "due_minutes": 110
+    },
+    {
+      "key": "forecourt-round",
+      "cadence": "every 3 hours 06:00-19:00",
+      "due_minutes": 180
+    },
+    {
+      "key": "pump-security",
+      "add_after": 1,
+      "add_steps": [
+        "Night shift: do this with the last shift, before they leave"
+      ]
+    },
+    {
+      "key": "kitchen-close",
+      "add_after": 1,
+      "add_steps": [
+        "A cook does this before going home. A night clerk working alone never handles hot oil or cleans the kitchen"
+      ]
+    },
+    {
+      "key": "fryer-oil",
+      "add_after": 1,
+      "add_steps": [
+        "A cook does this before going home. A night clerk working alone never handles hot oil or cleans the kitchen"
+      ]
+    },
+    {
+      "key": "hood-filters",
+      "add_after": 1,
+      "add_steps": [
+        "A cook does this before going home. A night clerk working alone never handles hot oil or cleans the kitchen"
+      ]
+    },
+    {
+      "key": "kitchen-deep",
+      "add_after": 1,
+      "add_steps": [
+        "A cook does this before going home. A night clerk working alone never handles hot oil or cleans the kitchen"
+      ]
+    },
+    {
+      "key": "cooling-log",
+      "add_after": 1,
+      "add_steps": [
+        "A cook does this. A night clerk working alone never does: food that is not cool when the last cook leaves is thrown out"
+      ]
+    },
+    {
+      "key": "cooling-final",
+      "add_after": 1,
+      "add_steps": [
+        "A cook does this. A night clerk working alone never does: food that is not cool when the last cook leaves is thrown out"
+      ]
+    },
+    {
+      "key": "store-round-night",
+      "cadence": "every 2 hours 23:00-06:00"
+    },
+    {
+      "key": "shelf-dates",
+      "cadence": "daily at 16:00"
+    },
+    {
+      "key": "lot-deep-clean",
+      "add_after": 1,
+      "add_steps": [
+        "Daytime only. Not for a clerk who is alone at night"
+      ]
+    },
+    {
+      "key": "ice-machine",
+      "add_after": 1,
+      "add_steps": [
+        "Daytime only. Not for a clerk who is alone at night"
+      ]
+    },
+    {
+      "key": "shift-ready",
+      "due_minutes": 120
+    },
+    {
+      "key": "cooler-temps",
+      "add_after": 1,
+      "add_steps": [
+        "Alone at night: go to the walk-in only when the store is empty, or read a display outside it"
+      ]
+    }
+  ],
+  "add": [
+    {
+      "key": "night-setup",
+      "title": "Set up the night clerk before you leave",
+      "category": "security",
+      "department": "store",
+      "role": "Shift lead",
+      "location": "Store",
+      "priority": "critical",
+      "cadence": "daily at 30 minutes before night",
+      "due_minutes": 30,
+      "steps": [
+        "Nobody leaves until the night clerk is here and ready",
+        "Outside work is done: pumps checked, trash out, lot looked over",
+        "Coolers and counter are stocked for the night",
+        "Back door is locked from outside and every exit opens from inside",
+        "The phone, the cameras and the panic button, if you have one, work",
+        "The clerk knows who is on call tonight and has the number"
+      ],
+      "basis": "safety",
+      "minutes": 10,
+      "confirm": "It comes 30 minutes before your night shift starts, from the shift times you gave. Check that they are right."
+    },
+    {
+      "key": "night-check-in",
+      "title": "Night clerk checks in",
+      "category": "security",
+      "department": "store",
+      "role": "anyone on shift",
+      "location": "Counter",
+      "priority": "critical",
+      "cadence": "every 2 hours night",
+      "due_minutes": 15,
+      "steps": [
+        "In danger: get safe and call 911 first",
+        "Call or text the person on call and say you are fine",
+        "Finish this check",
+        "Person on call: watch the time yourself. No check-in and no answer: call the store, then 911",
+        "Managers also get an email when this is late. That is only a backup"
+      ],
+      "basis": "safety",
+      "minutes": 2,
+      "confirm": "Choose who is on call every night and who takes over when they can't."
+    },
+    {
+      "key": "forecourt-look",
+      "title": "Look over the pumps from inside",
+      "category": "forecourt",
+      "department": "forecourt",
+      "role": "anyone on shift",
+      "location": "Counter",
+      "priority": "high",
+      "cadence": "every 3 hours night",
+      "steps": [
+        "Use the window and the cameras. Do not go outside alone",
+        "A leak, or something burning: use the emergency buttons",
+        "Anything else goes in the note for the morning shift"
+      ],
+      "minutes": 2,
+      "needs": [
+        "fuel"
+      ]
+    }
+  ],
+  "drop": []
+}

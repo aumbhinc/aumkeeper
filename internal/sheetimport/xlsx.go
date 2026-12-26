@@ -3,6 +3,7 @@ package sheetimport
 import (
 	"archive/zip"
 	"bytes"
+	"context"
 	"encoding/xml"
 	"errors"
 	"io"
@@ -30,16 +31,19 @@ var errTooLarge = unreadable("the Excel file is too large. Remove columns you do
 // saved value; numbers are written without Excel's floating-point noise, so
 // 12.5 stays 12.5 and a 13-digit barcode keeps every digit. Each part is
 // read as a stream, so a large sheet is never held in memory as XML.
-func readXLSX(src []byte) ([]Sheet, error) {
+func readXLSX(ctx context.Context, src []byte) ([]Sheet, error) {
 	zr, err := zip.NewReader(bytes.NewReader(src), int64(len(src)))
 	if err != nil {
 		return nil, unreadable("the Excel file could not be opened. If it has a password, remove it and save again")
 	}
-	book := &workbookFile{files: map[string]*zip.File{}, left: maxXLSX}
+	book := &workbookFile{ctx: ctx, files: map[string]*zip.File{}, left: maxXLSX}
 	for _, f := range zr.File {
 		book.files[strings.TrimPrefix(f.Name, "/")] = f
 	}
 	sheets, err := book.sheetPaths()
+	if ctx.Err() != nil {
+		return nil, ctx.Err()
+	}
 	if err != nil {
 		return nil, err
 	}
@@ -48,6 +52,9 @@ func readXLSX(src []byte) ([]Sheet, error) {
 	}
 	shared, err := book.sharedStrings()
 	if err != nil {
+		return nil, err
+	}
+	if book.formats, err = book.numberFormats(); err != nil {
 		return nil, err
 	}
 	// All sheets share one allowance of rows and text. The first has to
@@ -80,8 +87,11 @@ func readXLSX(src []byte) ([]Sheet, error) {
 // workbookFile is an open workbook. left is what may still be read from it,
 // all parts together, whatever sizes the file claims.
 type workbookFile struct {
-	files map[string]*zip.File
-	left  int64
+	ctx     context.Context
+	files   map[string]*zip.File
+	left    int64
+	formats []numberFormat // by a cell's style
+	mac1904 bool           // dates count from 1904
 }
 
 func (w *workbookFile) readSheet(name string, shared []string, room int, size *int) ([]Row, error) {
@@ -95,8 +105,8 @@ func (w *workbookFile) readSheet(name string, shared []string, room int, size *i
 		cells           []string
 		numbers         []bool
 		line, col       int
-		formula         bool
-		typ             string
+		formula, hidden bool
+		typ, style      string
 		text            strings.Builder
 		inValue         bool
 		phonetic, depth int
@@ -121,12 +131,13 @@ func (w *workbookFile) readSheet(name string, shared []string, room int, size *i
 					line = n
 				}
 				cells, numbers, col = nil, nil, -1
+				hidden = attr(t, "hidden") == "1" || attr(t, "hidden") == "true"
 			case "c":
 				col++
 				if n, ok := columnIndex(attr(t, "r")); ok {
 					col = n
 				}
-				typ, formula = attr(t, "t"), false
+				typ, style, formula = attr(t, "t"), attr(t, "s"), false
 				text.Reset()
 			case "f":
 				formula = true
@@ -162,6 +173,9 @@ func (w *workbookFile) readSheet(name string, shared []string, room int, size *i
 				}
 				cells[col] = cellText(typ, text.String(), shared)
 				if typ == "" || typ == "n" {
+					if n, err := strconv.Atoi(style); err == nil && n >= 0 && n < len(w.formats) {
+						cells[col] = w.formats[n].show(cells[col], w.mac1904)
+					}
 					for len(numbers) <= col {
 						numbers = append(numbers, false)
 					}
@@ -170,14 +184,14 @@ func (w *workbookFile) readSheet(name string, shared []string, room int, size *i
 			case "row":
 				if row, ok := tidy(cells); ok {
 					if len(out) >= room {
-						return nil, errTooManyRows
+						return nil, ErrTooManyRows
 					}
-					if out, err = add(out, Row{Line: line, Cells: row, Numbers: numbers}, size); err != nil {
+					if out, err = add(out, Row{Line: line, Cells: row, Numbers: numbers, Hidden: hidden}, size); err != nil {
 						return nil, err
 					}
 				}
 			case "sheetData":
-				return out, nil
+				return w.fillMerged(d, out, size)
 			}
 		}
 	}
@@ -212,6 +226,9 @@ func (w *workbookFile) sheetPaths() ([]sheetPath, error) {
 		return []sheetPath{{path: usual}}, nil
 	}
 	var book struct {
+		Settings struct {
+			Date1904 string `xml:"date1904,attr"`
+		} `xml:"workbookPr"`
 		Sheets []struct {
 			Name  string `xml:"name,attr"`
 			ID    string `xml:"id,attr"` // r:id, whose namespace depends on the format
@@ -227,6 +244,7 @@ func (w *workbookFile) sheetPaths() ([]sheetPath, error) {
 	if err := errors.Join(w.decode(list, &book), w.decode(links, &rel)); err != nil {
 		return nil, errSheetList
 	}
+	w.mac1904 = book.Settings.Date1904 == "1" || book.Settings.Date1904 == "true"
 	target := map[string]string{}
 	for _, r := range rel.Items {
 		if strings.HasPrefix(r.Target, "/") {
@@ -333,6 +351,7 @@ func nesting(depth int, tok xml.Token) int {
 // at the workbook's total, and at comments, CDATA and document types, which
 // Excel files don't have and which can be of any length.
 type guard struct {
+	ctx         context.Context
 	r           io.Reader
 	left        *int64
 	piece       int
@@ -341,6 +360,9 @@ type guard struct {
 }
 
 func (g *guard) Read(p []byte) (int, error) {
+	if err := g.ctx.Err(); err != nil {
+		return 0, err
+	}
 	if *g.left <= 0 {
 		return 0, errTooLarge
 	}
@@ -380,7 +402,7 @@ func (w *workbookFile) open(name string) (*xml.Decoder, func(), error) {
 	if err != nil {
 		return nil, nil, unreadable("the Excel file could not be opened")
 	}
-	return xml.NewDecoder(&guard{r: rc, left: &w.left}), func() { rc.Close() }, nil
+	return xml.NewDecoder(&guard{ctx: w.ctx, r: rc, left: &w.left}), func() { rc.Close() }, nil
 }
 
 // decode reads a small part whole.
@@ -398,7 +420,7 @@ func (w *workbookFile) decode(name string, v any) error {
 }
 
 func partError(err error, message string) error {
-	if errors.Is(err, ErrUnreadable) {
+	if errors.Is(err, ErrUnreadable) || errors.Is(err, context.Canceled) || errors.Is(err, context.DeadlineExceeded) {
 		return err
 	}
 	return unreadable("%s", message)
