@@ -70,7 +70,7 @@ func NewPublicProductHandler(db repository.CommerceDB, ordering bool) http.Handl
 			return
 		}
 		view := productPageView{Store: store, Product: p, Ordering: ordering && store.PickupLocationReady()}
-		view.CanOrder = view.Ordering && p.InStock && p.Pickup
+		view.CanOrder = view.Ordering && (p.InStock || (p.NotCounted && store.PickupRequests())) && p.Pickup
 		view.Asking = ordering && p.Inquiry
 		if p.PhotoVersion != 0 {
 			view.PhotoURL = "https://" + r.Host + "/shop/" + store.Slug + "/photo/" + strconv.Itoa(p.ID) + "?v=" + strconv.FormatInt(p.PhotoVersion, 10)

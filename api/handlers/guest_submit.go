@@ -3,10 +3,12 @@ package handlers
 import (
 	"context"
 	"errors"
+	"fmt"
 	"log"
 	"net/http"
 	netmail "net/mail"
 	"net/url"
+	"slices"
 	"strings"
 	"time"
 	"unicode/utf8"
@@ -14,6 +16,7 @@ import (
 	"aumkeeper/internal/currency"
 	"aumkeeper/internal/domain"
 	"aumkeeper/internal/mail"
+	"aumkeeper/internal/pickupmail"
 	"aumkeeper/internal/repository"
 
 	"github.com/jackc/pgx/v5"
@@ -118,6 +121,47 @@ func NewGuestSubmitHandler(db guestSubmitDB, key []byte, enabled bool, mailer ma
 		}
 		if problems := contactProblems(form); len(problems) > 0 {
 			again(http.StatusBadRequest, problems, "")
+			return
+		}
+		if q.RequestOnly {
+			// Reprice the current cart and require the same signed request.
+			// Never silently upgrade a request to a stock-moving order.
+			v, ok := checkoutPage(w, r, db, store, true, key)
+			if !ok {
+				return
+			}
+			current, e := verifyCheckoutQuote(key, v.Quote, store.WorkspaceID, slug, time.Now())
+			if e != nil || !v.CanSubmit || !current.RequestOnly || !slices.Equal(q.Items, current.Items) || !slices.Equal(q.UnitPrices, current.UnitPrices) || q.Total != current.Total || q.Tax != current.Tax {
+				again(http.StatusConflict, nil, "Availability or pricing changed. Review your cart again.")
+				return
+			}
+			var msg strings.Builder
+			msg.WriteString("Pickup request. Verify all items and contact the customer before pickup. No stock reserved or sale recorded.\n")
+			for _, line := range v.Lines {
+				fmt.Fprintf(&msg, "%d × #%d %.32s\n", line.Quantity, line.ID, line.Name)
+			}
+			if form.Note != "" {
+				fmt.Fprintf(&msg, "Customer note: %s", form.Note)
+			}
+			if utf8.RuneCountInString(msg.String()) > 2000 {
+				again(http.StatusBadRequest, nil, "Split this request into smaller carts or shorten the note.")
+				return
+			}
+			id, repeat, e := repository.CreateServiceInquiry(r.Context(), db, repository.NewInquiry{WorkspaceID: store.WorkspaceID, Name: form.Name, Email: form.Email, Phone: form.Phone, Message: msg.String(), Token: "pickup-" + q.Token}, InquiryCaps)
+			if e != nil {
+				if errors.Is(e, repository.ErrInquiryLimit) {
+					again(http.StatusTooManyRequests, nil, "Too many requests. Please try later.")
+					return
+				}
+				log.Printf("pickup request failed for workspace %d", store.WorkspaceID)
+				renderShopMessage(w, http.StatusServiceUnavailable, "Unable to confirm receipt", "Contact the store before retrying.", "/shop/"+slug, "Back to store")
+				return
+			}
+			if !repeat && mailer != nil {
+				go pickupmail.DeliverQuoteAlertNow(context.Background(), db, mailer, baseURL, store.WorkspaceID, id)
+			}
+			setCartCookie(w, r, slug, "", -1)
+			renderShopMessage(w, http.StatusOK, fmt.Sprintf("Pickup request #%d received", id), "Wait for the store to confirm your items and pickup time before traveling. Nothing has been reserved or charged.", "/shop/"+slug, "Back to store")
 			return
 		}
 		g := repository.GuestPickup{WorkspaceID: store.WorkspaceID, Slug: slug, Name: form.Name, Email: form.Email, Phone: form.Phone, Token: q.Token, ExpectedCents: q.Total, ExpectedTax: q.Tax, TaxIncluded: q.TaxIncluded, UnitPrices: q.UnitPrices, TaxCodes: q.TaxCodes, Caps: GuestOrderCaps, Note: form.Note}

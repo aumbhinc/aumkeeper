@@ -21,7 +21,7 @@
         {{ range .Inquiries }}
         <section class="commerce-card commerce-stack" aria-labelledby="inquiry-{{ .ID }}">
             <h2 id="inquiry-{{ .ID }}">{{ .Name }}{{ if eq .Status "new" }} · <strong>New</strong>{{ else if eq .Status "answered" }} · Answered{{ end }}</h2>
-            <p class="commerce-muted commerce-small">{{ with .ProductName }}About {{ . }} · {{ end }}{{ .CreatedAt.Format "Jan 2, 3:04 PM MST" }}</p>
+            <p class="commerce-muted commerce-small">Request #{{ .ID }} · {{ with .ProductName }}About {{ . }} · {{ end }}{{ .CreatedAt.Format "Jan 2, 3:04 PM MST" }}</p>
             <p style="white-space:pre-wrap">{{ .Message }}</p>
             <p>{{ with .Phone }}<a class="commerce-link" href="tel:{{ . }}">{{ . }}</a>{{ end }}{{ if and .Phone .Email }} · {{ end }}{{ with .Email }}<a class="commerce-link" href="mailto:{{ . }}">{{ . }}</a>{{ end }}</p>
             <form method="post" action="/online-store/inquiries" class="commerce-actions">

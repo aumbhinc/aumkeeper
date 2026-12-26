@@ -28,6 +28,7 @@ func NewGuestCheckoutHandlerWithOrders(db repository.CommerceDB, submit bool, ke
 }
 
 type guestCheckoutView struct {
+	RequestOnly     bool
 	Slug, StoreName string
 	Currency        string
 	Pickup          domain.PickupDetails
@@ -140,7 +141,12 @@ func checkoutPage(w http.ResponseWriter, r *http.Request, db repository.Commerce
 		line := cartLine{ID: item.ID, Quantity: item.Quantity}
 		var stock int
 		err := db.QueryRow(r.Context(), `SELECT p.name,(p.online_price*100)::bigint,p.stock_quantity FROM products p JOIN storefronts s ON s.workspace_id=p.workspace_id WHERE s.slug=$1 AND s.workspace_id=$2 AND s.enabled AND p.id=$3 AND p.online_published AND p.status='active' AND p.online_price IS NOT NULL AND p.online_pickup`, slug, store.WorkspaceID, item.ID).Scan(&line.Name, &line.Price, &stock)
-		if errors.Is(err, pgx.ErrNoRows) || (err == nil && stock < item.Quantity) {
+		requestable := false
+		if err == nil && stock == 0 {
+			requestable, err = repository.CanRequestPickup(r.Context(), db, store, item.ID)
+			view.RequestOnly = view.RequestOnly || requestable
+		}
+		if errors.Is(err, pgx.ErrNoRows) || (err == nil && !requestable && stock < item.Quantity) {
 			renderShopMessage(w, http.StatusConflict, "Something in your cart changed", "An item can't be picked up in that quantity any more.", "/shop/"+slug+"/cart", "Review your cart")
 			return view, false
 		}
@@ -195,7 +201,7 @@ func checkoutPage(w http.ResponseWriter, r *http.Request, db repository.Commerce
 		view.ShowTax = view.ShowTax || view.Tax > 0
 	}
 	if len(key) >= 32 {
-		view.Quote, err = signCheckoutQuote(key, checkoutQuote{WorkspaceID: store.WorkspaceID, Slug: slug, Items: items, Total: view.Total, UnitPrices: unitPrices, Tax: view.Tax, TaxIncluded: view.TaxIncluded, TaxCodes: codes}, time.Now())
+		view.Quote, err = signCheckoutQuote(key, checkoutQuote{RequestOnly: view.RequestOnly, WorkspaceID: store.WorkspaceID, Slug: slug, Items: items, Total: view.Total, UnitPrices: unitPrices, Tax: view.Tax, TaxIncluded: view.TaxIncluded, TaxCodes: codes}, time.Now())
 		if err != nil {
 			http.Error(w, "Checkout unavailable", http.StatusServiceUnavailable)
 			return view, false
@@ -219,6 +225,10 @@ func checkoutPage(w http.ResponseWriter, r *http.Request, db repository.Commerce
 		if err != nil {
 			http.Error(w, "Checkout unavailable", http.StatusServiceUnavailable)
 			return view, false
+		}
+		if view.RequestOnly {
+			view.PickupReady = ""
+			return view, true
 		}
 		if cfg.Enabled() && len(p.Hours) > 0 && !store.PickupPaused {
 			for _, sl := range slots {
