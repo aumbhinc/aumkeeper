@@ -157,7 +157,10 @@
     <input type="hidden" name="kind" value="{{ $v.Kind }}">
     <label for="file">Import from Shopify</label>
     <p class="field-hint" id="file-help">Choose the CSV file as Shopify exported it. {{ if $v.Past }}Past orders are a record only: they never change stock, sales or your books.{{ else }}A draft changes nothing until you confirm it. Any date is fine.{{ end }} You check everything first.</p>
-    <input id="file" name="file" type="file" required accept=".csv,.xlsx,text/csv,application/vnd.openxmlformats-officedocument.spreadsheetml.sheet" aria-describedby="file-help">
+    <input id="file" name="file" type="file" accept=".csv,.xlsx,text/csv,application/vnd.openxmlformats-officedocument.spreadsheetml.sheet" aria-describedby="file-help">
+    <div class="form-group" style="margin-top:16px"><label for="list">Or paste the rows</label>
+      <p class="field-hint" id="list-help">Open the file, copy everything with its first row of column names, and paste it here.</p>
+      <textarea id="list" name="list" aria-describedby="list-help" autocomplete="off" spellcheck="false"></textarea></div>
     <div class="form-actions" style="margin-top:12px"><button class="btn btn-primary" type="submit">Check the file</button></div>
   </form>
 

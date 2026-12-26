@@ -360,6 +360,27 @@ func TestImportShopifyDrafts(t *testing.T) {
 		t.Errorf("two new customers with one name became %d", n)
 	}
 
+	// Rows pasted instead of a file read the same, prices in the notes too.
+	paste := func(list, file string) *httptest.ResponseRecorder {
+		var body bytes.Buffer
+		m := multipart.NewWriter(&body)
+		_ = m.WriteField("kind", "draft")
+		_ = m.WriteField("list", list)
+		if file != "" {
+			f, _ := m.CreateFormFile("file", "x.csv")
+			_, _ = f.Write([]byte(file))
+		}
+		_ = m.Close()
+		req := httptest.NewRequest(http.MethodPost, handlers.ImportedOrdersPath+"/import", &body)
+		req.Header.Set("Content-Type", m.FormDataContentType())
+		return do(owner, req)
+	}
+	const noted = "Customer,Product,Quantity,Date,Order number,Notes\r\n" +
+		"Exotic king smoke shop,Our name 1,2,2026-10-29,#G1,original unit price USD 4.55; original line total USD 9.10; original order total USD 9.10\r\n"
+	page(paste(noted, ""), http.StatusOK, "1 to import", "$9.10", "Oct 29, 2026", "Customer found by company")
+	page(paste(noted, noted), http.StatusUnprocessableEntity, "Send one at a time")
+	page(paste("", ""), http.StatusUnprocessableEntity, "or paste its rows")
+
 	// Another business sees and changes none of it; members can't either.
 	for _, target := range []string{one, past, left} {
 		if rec := get(other, target); rec.Code != http.StatusNotFound {
