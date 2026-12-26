@@ -110,7 +110,7 @@
   </form>
   {{ else }}
   <section class="card" aria-label="Products">
-    <ul style="margin:0">{{ range $o.Lines }}<li><div class="total"><strong>{{ .Name }}</strong><span>{{ .Total }}</span></div><small>{{ .Quantity }} × {{ .Price }}{{ with .Discount }}, {{ . }} off{{ end }}</small></li>{{ end }}</ul>
+    <ul class="flush">{{ range $o.Lines }}<li><div class="total"><strong>{{ .Name }}</strong><span>{{ .Total }}</span></div><small>{{ .Quantity }} × {{ .Price }}{{ with .Discount }}, {{ . }} off{{ end }}</small></li>{{ end }}</ul>
     <p class="total" style="margin-top:12px"><strong>Total</strong><strong>{{ $o.Total }}</strong></p>
   </section>
   {{ end }}
