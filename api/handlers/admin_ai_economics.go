@@ -7,6 +7,7 @@ import (
 	"net/http"
 	"strings"
 
+	"aumkeeper/internal/currency"
 	"aumkeeper/internal/domain"
 )
 
@@ -24,20 +25,15 @@ func (h *AdminHandler) aiEconomics(w http.ResponseWriter, r *http.Request) {
 	fmt.Fprint(w, aiEconomicsPage(e, h.PricedModel))
 }
 
-// usd formats cents as dollars, with a minus sign when negative.
-func usd(cents int64) string {
-	sign := ""
-	if cents < 0 {
-		sign, cents = "-", -cents
-	}
-	return fmt.Sprintf("%s$%d.%02d", sign, cents/100, cents%100)
-}
+// usd formats AumKeeper's cents as US dollars on staff's own page, with a
+// minus sign when negative.
+func usd(cents int64) string { return currency.PlatformFor("").Plain(cents) }
 
 // milliUSD formats millicents as dollars to a tenth of a cent, rounded up,
 // for per-call costs that are often under a cent.
 func milliUSD(m int64) string {
 	tenths := (m + 99) / 100 // tenths of a cent
-	return fmt.Sprintf("$%d.%03d", tenths/1000, tenths%1000)
+	return fmt.Sprintf("%s%d.%03d", currency.PlatformFor("").Symbol(), tenths/1000, tenths%1000)
 }
 
 func basisPoints(bp int64) string { return fmt.Sprintf("%d.%02d%%", bp/100, bp%100) }
@@ -110,8 +106,8 @@ func aiEconomicsPage(e domain.AIEconomics, priced func(string) bool) string {
 			esc(c.Name), esc(plan), c.Calls, usd(domain.CentsUp(c.Millicents)), usd(c.RevenueCents), share)
 	}
 	if e.PublicCalls > 0 {
-		fmt.Fprintf(&b, "  <tr><td>Public website helper</td><td>No business</td><td>%d</td><td>%s</td><td>$0.00</td><td>—</td></tr>\n",
-			e.PublicCalls, usd(domain.CentsUp(e.PublicMillicents)))
+		fmt.Fprintf(&b, "  <tr><td>Public website helper</td><td>No business</td><td>%d</td><td>%s</td><td>%s</td><td>—</td></tr>\n",
+			e.PublicCalls, usd(domain.CentsUp(e.PublicMillicents)), usd(0))
 	}
 	if len(e.Businesses) == 0 && e.PublicCalls == 0 {
 		b.WriteString("  <tr><td colspan=\"6\">No AI calls this month.</td></tr>\n")
