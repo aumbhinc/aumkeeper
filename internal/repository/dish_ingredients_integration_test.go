@@ -127,6 +127,14 @@ func TestDishIngredients(t *testing.T) {
 		if found, err := InventoryDiscrepancies(ctx, pool, ws.ID); err != nil || len(found) != 0 {
 			t.Errorf("%s: stock and its movements disagree: %+v %v", when, found, err)
 		}
+		// The products report (#1653) costs each dish the same way.
+		report, err := NewReportRepository(repos).ProductReport(ctx, ws.ID, day, day, "")
+		if err != nil {
+			t.Fatal(err)
+		}
+		if report.Total.CostCents != cost || !report.Total.CostKnown || report.Total.SalesCents != sales {
+			t.Errorf("%s: products report %+v, want sales %d cost %d", when, report.Total, sales, cost)
+		}
 	}
 	sell := func(paid float64, items ...domain.OrderItem) domain.Order {
 		t.Helper()
