@@ -204,7 +204,7 @@ a.fact span{color:var(--action)}
 </head>
 <body>
 {{ template "app_nav" (dict "Active" "staffs" "Account" $.Account) }}
-{{ template "staff_tabs" "staff" }}
+{{ template "staff_tabs" (dict "Active" "staff" "Account" .Account) }}
 
 <header class="nav" id="nav">
   <a class="nav-back" href="/dashboard">{{ icon "back" }}Dashboard</a>
@@ -227,7 +227,7 @@ a.fact span{color:var(--action)}
     <a href="/tasks">{{ icon "tasks" }}Tasks</a>
     <a href="/timeclock">{{ icon "clock" }}Time clock</a>
     <a href="/timesheet">{{ icon "receipt" }}Timesheet</a>
-    <a href="/payroll">{{ icon "payroll" }}Payroll prep</a>
+    {{ if .Account.CanManageCash }}<a href="/payroll">{{ icon "payroll" }}Payroll prep</a>{{ end }}
     {{ if .StaffCanManage }}<a href="/bulk-edit/staff">{{ icon "edit" }}Change several</a>{{ end }}
   </nav>
 

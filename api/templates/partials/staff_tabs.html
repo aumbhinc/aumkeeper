@@ -29,26 +29,27 @@
 </style>
 {{ end }}
 
-{{/* staff_tabs: "staff", "tasks", "checklists", "routines", "timeclock", "timesheet", "payroll" or
-     "performance". */}}
+{{/* staff_tabs: (dict "Active" page "Account" .Account). */}}
 {{ define "staff_tabs" }}
 {{ template "section_tabs_style" }}
 <nav class="stabs" aria-label="Staff">
     <a class="stabs-home" href="/dashboard"><span aria-hidden="true">&larr;</span> <span class="stabs-home-label">Dashboard</span></a>
     <span class="stabs-title">Staff</span>
     <ul class="stabs-list">
-        <li><a href="/staffs"{{ if eq . "staff" }} aria-current="page"{{ end }}>Directory</a></li>
-        <li><a href="/tasks"{{ if eq . "tasks" }} aria-current="page"{{ end }}>Tasks</a></li>
-        <li><a href="/launch"{{ if eq . "launch" }} aria-current="page"{{ end }}>Launch guide</a></li>
-        <li><a href="/checklists"{{ if eq . "checklists" }} aria-current="page"{{ end }}>Checklists</a></li>
-        <li><a href="/routines"{{ if eq . "routines" }} aria-current="page"{{ end }}>Routines</a></li>
-        <li><a href="/performance"{{ if eq . "performance" }} aria-current="page"{{ end }}>Performance</a></li>
-        <li><a href="/schedule"{{ if eq . "schedule" }} aria-current="page"{{ end }}>Schedule</a></li>
-        <li><a href="/timeclock"{{ if eq . "timeclock" }} aria-current="page"{{ end }}>Time clock</a></li>
-        <li><a href="/timesheet"{{ if eq . "timesheet" }} aria-current="page"{{ end }}>Timesheet</a></li>
-        <li><a href="/staff/review"{{ if eq . "review" }} aria-current="page"{{ end }}>Weekly review</a></li>
-        <li><a href="/payroll"{{ if eq . "payroll" }} aria-current="page"{{ end }}>Payroll prep</a></li>
-        <li><a href="/store/setup"{{ if eq . "store" }} aria-current="page"{{ end }}>Store login</a></li>
+        <li><a href="/staffs"{{ if eq .Active "staff" }} aria-current="page"{{ end }}>Directory</a></li>
+        <li><a href="/tasks"{{ if eq .Active "tasks" }} aria-current="page"{{ end }}>Tasks</a></li>
+        <li><a href="/launch"{{ if eq .Active "launch" }} aria-current="page"{{ end }}>Launch guide</a></li>
+        <li><a href="/checklists"{{ if eq .Active "checklists" }} aria-current="page"{{ end }}>Checklists</a></li>
+        <li><a href="/routines"{{ if eq .Active "routines" }} aria-current="page"{{ end }}>Routines</a></li>
+        <li><a href="/performance"{{ if eq .Active "performance" }} aria-current="page"{{ end }}>Performance</a></li>
+        <li><a href="/schedule"{{ if eq .Active "schedule" }} aria-current="page"{{ end }}>Schedule</a></li>
+        <li><a href="/timeclock"{{ if eq .Active "timeclock" }} aria-current="page"{{ end }}>Time clock</a></li>
+        <li><a href="/timesheet"{{ if eq .Active "timesheet" }} aria-current="page"{{ end }}>Timesheet</a></li>
+        {{ if .Account.CanManageCash }}
+        <li><a href="/staff/review"{{ if eq .Active "review" }} aria-current="page"{{ end }}>Weekly review</a></li>
+        <li><a href="/payroll"{{ if eq .Active "payroll" }} aria-current="page"{{ end }}>Payroll prep</a></li>
+        <li><a href="/store/setup"{{ if eq .Active "store" }} aria-current="page"{{ end }}>Store login</a></li>
+        {{ end }}
     </ul>
 </nav>
 {{ end }}

@@ -171,7 +171,7 @@ nav.back a{color:var(--action);text-decoration:none}
 <body>
 {{ template "app_nav" (dict "Active" "staffs" "Account" $.Account) }}
 
-{{ template "staff_tabs" "timeclock" }}
+{{ template "staff_tabs" (dict "Active" "timeclock" "Account" .Account) }}
 
 <header class="clock-header">
   <h1>Timeclock — <span id="clock">--:--:--</span></h1>

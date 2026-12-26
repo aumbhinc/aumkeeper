@@ -22,7 +22,7 @@
 <body>
 {{ template "app_nav" (dict "Active" "staffs" "Account" $.Account) }}
 {{ template "auth_nav" . }}
-{{ template "staff_tabs" "routines" }}
+{{ template "staff_tabs" (dict "Active" "routines" "Account" .Account) }}
 <main class="page wide">
   {{ with .Report }}
   {{ with .Notice }}<div class="alert alert-notice" role="status">{{ . }}</div>{{ end }}
