@@ -424,6 +424,9 @@ func createOrderWithChannel(ctx context.Context, tx pgx.Tx, o domain.Order, pick
 	for i := range locked {
 		products[locked[i].ID] = &locked[i]
 	}
+	if o.Fixed != nil && (pickupSlug != "" || o.TaxExempt || len(o.Fixed.Lines) != len(o.Items)) {
+		return domain.Order{}, errors.New("invalid fixed-price order")
+	}
 
 	lines := make([]domain.PriceLine, len(o.Items))
 	need := map[int]int{} // single units per product, across its lines
@@ -466,6 +469,9 @@ func createOrderWithChannel(ctx context.Context, tx pgx.Tx, o domain.Order, pick
 			}
 			note = "Online pickup"
 		}
+		if o.Fixed != nil {
+			unit, note = o.Fixed.Lines[i].Unit, o.Fixed.Source
+		}
 		o.Items[i].UnitPrice, o.Items[i].PriceNote = domain.Dollars(unit), note
 		need[it.ProductID] += o.Items[i].StockUnits()
 		lines[i] = domain.PriceLine{UnitCents: unit, Quantity: it.Quantity, Discount: it.LineDiscount, Tax: p.Tax}
@@ -485,7 +491,17 @@ func createOrderWithChannel(ctx context.Context, tx pgx.Tx, o domain.Order, pick
 			return domain.Order{}, fmt.Errorf("no-tax price: %w", err)
 		}
 	}
-	priced, totals, err := domain.PriceSale(lines, o.OrderDiscount, tax)
+	var priced []domain.PricedLine
+	var totals domain.SaleTotals
+	if o.Fixed != nil {
+		quantities := make([]int, len(o.Items))
+		for i, it := range o.Items {
+			quantities[i] = it.Quantity
+		}
+		priced, totals, tax, err = o.Fixed.Price(quantities, tax.Rate)
+	} else {
+		priced, totals, err = domain.PriceSale(lines, o.OrderDiscount, tax)
+	}
 	if err != nil {
 		return domain.Order{}, err
 	}

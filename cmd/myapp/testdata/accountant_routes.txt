@@ -299,6 +299,12 @@ closed  POST /tasks/import/commit
 closed  /customers/import
 closed  GET /customers/import/template
 closed  POST /customers/import/commit
+closed  GET /draft-orders
+closed  /draft-orders/import
+closed  POST /draft-orders/import/commit
+closed  /draft-orders/{id}
+closed  POST /draft-orders/{id}/confirm
+closed  POST /draft-orders/{id}/discard
 closed  /orders/import
 closed  GET /orders/import/template
 closed  POST /orders/import/commit
