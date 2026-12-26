@@ -7,5 +7,5 @@ import "net/http"
 // read in the business's currency, and an error is a message for the owner:
 // "$50" is refused in a rupee business, never saved as 50 rupees.
 func typedMoney(r *http.Request, s string) (string, error) {
-	return businessCurrency(r).Plain(s)
+	return businessCurrency(r).PlainTyped(s)
 }

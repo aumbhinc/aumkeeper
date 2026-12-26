@@ -130,11 +130,11 @@ func TestParseReadsWhatIsPrinted(t *testing.T) {
 	}
 }
 
-func TestPlain(t *testing.T) {
+func TestPlainTyped(t *testing.T) {
 	// US text is never touched, however odd: each form keeps its own reader.
 	for _, code := range []string{"", "USD"} {
 		for _, in := range []string{"", " ", "$12.50", " 12.50 ", "1,2,3", "$$5", "Rs 50", "१२", "1e3", "NaN", "\xff"} {
-			if got, err := For(code).Plain(in); err != nil || got != in {
+			if got, err := For(code).PlainTyped(in); err != nil || got != in {
 				t.Errorf("%q %q became %q, %v", code, in, got, err)
 			}
 		}
@@ -142,18 +142,18 @@ func TestPlain(t *testing.T) {
 	for in, want := range map[string]string{
 		"": "", "  ": "  ", "Rs 1,23,456.50": "123456.50", "50": "50.00", "-Rs 0.05": "-0.05", "०.५": "0.50",
 	} {
-		if got, err := For("NPR").Plain(in); err != nil || got != want {
+		if got, err := For("NPR").PlainTyped(in); err != nil || got != want {
 			t.Errorf("NPR %q became %q, %v; want %q", in, got, err, want)
 		}
 	}
-	if got, err := For("NPR").Plain("$50"); err == nil || got != "" {
+	if got, err := For("NPR").PlainTyped("$50"); err == nil || got != "" {
 		t.Errorf("NPR $50 became %q, %v", got, err)
 	}
 	// A currency this version doesn't know takes plain numbers, never dollars.
-	if got, err := For("XYZ").Plain("1,234.5"); err != nil || got != "1234.50" {
+	if got, err := For("XYZ").PlainTyped("1,234.5"); err != nil || got != "1234.50" {
 		t.Errorf("XYZ = %q, %v", got, err)
 	}
-	if _, err := For("XYZ").Plain("$50"); err == nil {
+	if _, err := For("XYZ").PlainTyped("$50"); err == nil {
 		t.Error("XYZ took dollars")
 	}
 }

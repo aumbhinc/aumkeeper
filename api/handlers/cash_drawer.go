@@ -37,7 +37,7 @@ func NewCashDrawerHandler(r *render.Renderer, store CashDrawerStore, fallback *t
 
 func (h *CashDrawerHandler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	acct, ok := AccountFrom(r.Context())
-	if !ok || acct.Workspace == nil || !acct.CanManageTeam() {
+	if !ok || acct.Workspace == nil || !mayUseBooks(r, acct) {
 		http.Error(w, "Only an owner or administrator can manage the cash drawer.", http.StatusForbidden)
 		return
 	}

@@ -106,12 +106,28 @@ func (h *EditStaffHandler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	case strings.HasSuffix(r.URL.Path, "/edit") && r.Method == http.MethodPost:
 		staff, form, errs := staffFromForm(r, canPay, saved)
 		staff.ID, staff.WorkspaceID = saved.ID, saved.WorkspaceID
+		staff.OpenedVersion = openedVersion(form.Version)
 		if errs == nil {
 			_, err := h.StaffService.UpdateStaff(r.Context(), staff)
 			if err == nil {
 				log.Printf("✅ Staff updated: id=%d", saved.ID)
 				http.Redirect(w, r, "/staffs?msg=updated", http.StatusSeeOther)
 				return
+			}
+			if errors.Is(err, services.ErrEditConflict) {
+				if latest, err := h.StaffService.GetStaff(r.Context(), saved.WorkspaceID, saved.ID); err == nil {
+					typed := staffDifferences(services.NormalizedStaff(staff), latest, canPay)
+					if len(typed) == 0 {
+						// Already saved, as after a double tap on Save.
+						http.Redirect(w, r, "/staffs?msg=updated", http.StatusSeeOther)
+						return
+					}
+					page.staff = &latest
+					shown := formDataFrom(latest)
+					shown.Typed = typed
+					renderStaffForm(h.Renderer, w, r, http.StatusConflict, page, shown, map[string]string{"form": fmt.Sprintf(staleSaveMsg, "staff member")})
+					return
+				}
 			}
 			errs = formErrors(err, "update")
 		}
@@ -229,6 +245,7 @@ func staffFromForm(r *http.Request, canPay bool, current domain.Staff) (domain.S
 		PaymentFrequency: r.PostFormValue("paymentFrequency"),
 		Comments:         r.PostFormValue("comments"),
 		Status:           r.PostFormValue("status"),
+		Version:          r.PostFormValue("version"),
 	}
 	staff := domain.Staff{
 		FirstName:        form.FirstName,
@@ -341,6 +358,7 @@ func formDataFrom(staff domain.Staff) render.FormData {
 		PaymentFrequency: staff.PaymentFrequency,
 		Comments:         staff.Comments,
 		Status:           staff.Status,
+		Version:          formVersion(staff.UpdatedAt),
 	}
 }
 

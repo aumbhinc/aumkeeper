@@ -3,6 +3,10 @@ package render
 // ImportProductsView is the product import page: the upload, the preview of
 // what it would do, or the result of a commit.
 type ImportProductsView struct {
+	// Files: any Excel or CSV list is accepted and added in the background.
+	Files bool
+	// Recent are the business's past imports.
+	Recent []ImportFileRow
 	// Stage is "form", "preview" or "done".
 	Stage string
 	// Menu offers the sample menu, for restaurants (#1298).
@@ -21,6 +25,8 @@ type ImportProductsView struct {
 	// CSV carries the previewed file into the commit form, so the commit
 	// adds exactly what was previewed.
 	CSV string
+	// RequestKey is the commit form's one-time key.
+	RequestKey string
 
 	Created, Skipped, Failed int
 }
@@ -32,4 +38,99 @@ type ImportProductsRow struct {
 	SKU    string
 	Label  string // what happens: "Will add", "Skipped", "Fix this row"
 	Reason string
+
+	Barcode     string
+	Price, Cost float64
+	Stock       int
+}
+
+// ImportFileRow is a past import in the list.
+type ImportFileRow struct {
+	ID                             int64
+	Name, When, By, Status, Result string
+}
+
+// ImportFileView is one uploaded product file: the check before anything is
+// added, the progress, or the result.
+type ImportFileView struct {
+	ID       int64
+	Name     string
+	Status   string // a domain import status
+	Revision int
+	Problem  string
+
+	// The check.
+	Source                 string // a recognised export file
+	NeedsName              bool
+	Sheet                  string   // the worksheet that is read; empty for a CSV file
+	OtherSheets            []string // those that aren't
+	NoHeader               bool
+	Fields, MoreFields     []ImportFieldChoice
+	MoreOpen               bool
+	Ignored, Notes         []string
+	IgnoredCount           int
+	Create, Skip, Errors   int
+	Units                  int
+	Value                  float64
+	Adding, NotAdding      []ImportProductsRow
+	MoreAdding, MoreNotAdd int
+
+	// Products already in the catalog (#1414).
+	Matched     int
+	Updatable   []ImportUpdateChoice
+	Update      int
+	Changes     []ImportChangeRow // the largest first
+	MoreChanges int
+	BigChanges  int  // figures that are ImportFigure.Big
+	Unlike      int  // updated products whose name in the file is quite different
+	UpdateOnly  bool // rows that match no product are skipped, not added
+	ShowsOnline bool // a name, description or category is to be updated
+	Digest      string
+
+	// Progress and result.
+	Total, Processed, Percent         int
+	Created, Skipped, Failed, Removed int
+	Kept                              int // left in place by an undo
+	Updated, Restored                 int
+}
+
+// ImportFieldChoice is one product detail and the columns it can be read
+// from.
+type ImportFieldChoice struct {
+	Key, Label string
+	Chosen     int // column number, or -1
+	Columns    []ImportColumnChoice
+	Sample     string // values in the chosen column
+}
+
+type ImportColumnChoice struct {
+	Index int
+	Name  string
+}
+
+// ImportUpdateChoice is a detail the import may change on existing products.
+type ImportUpdateChoice struct {
+	Key, Label string
+	Checked    bool
+	Count      int // products on which it changes
+}
+
+// ImportChangeRow is a product already in the catalog and what changes.
+type ImportChangeRow struct {
+	Name, SKU string // as in the catalog
+	Theirs    string // the file's name for it, if that differs
+	Unlike    bool   // the two names have no word in common
+	Archived  bool
+	Figures   []ImportFigure
+}
+
+// ImportFigure is an old and a new value. Amount is false for stock. With
+// Text it is Was and Now, such as a name.
+type ImportFigure struct {
+	Label    string
+	Text     bool
+	Was, Now string
+	Old, New float64
+	Amount   bool
+	Big      bool // a price or cost by more than half; stock to 0 or at least threefold
 }

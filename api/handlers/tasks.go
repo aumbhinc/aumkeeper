@@ -1,6 +1,7 @@
 package handlers
 
 import (
+	"cmp"
 	"errors"
 	"log"
 	"net/http"
@@ -128,7 +129,7 @@ func (h *TasksHandler) list(w http.ResponseWriter, r *http.Request) {
 	q := r.URL.Query()
 	view := render.TasksView{
 		Filter: q.Get("status"),
-		Notice: TaskNotices[q.Get("msg")],
+		Notice: cmp.Or(listNotice(r, services.ListTasks), TaskNotices[q.Get("msg")]),
 		Error:  TaskErrors[q.Get("err")],
 		Staff:  h.staffOptions(r),
 		Next:   r.URL.RequestURI(),

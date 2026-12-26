@@ -34,11 +34,20 @@ type PickupStatus struct {
 	UpdatedAt  time.Time
 	DueCents   int64
 	TotalCents int64
-	Lines      []PickupStatusLine
+	// TaxIncludedCents is the tax inside the total, called TaxName; 0 when
+	// the prices did not include it.
+	TaxIncludedCents int64
+	TaxName          string
+	Lines            []PickupStatusLine
+	Times            PickupTimes // of an open order
 	// EstimateAt is when the store said an accepted order is ready.
 	EstimateAt *time.Time
 	// DeclineReason is why the store declined, if it did.
 	DeclineReason string
+	// Uncollected is true when a ready order was released because nobody
+	// came for it (#1556).
+	Uncollected bool
+	Deadlines   PickupDeadlines
 }
 
 type PickupStatusLine struct {
@@ -125,7 +134,8 @@ func PickupStatusByToken(ctx context.Context, db pickupStatusDB, workspaceID int
 		       GREATEST(o.created_at, o.updated_at, p.accepted_at, p.preparing_at, p.ready_at, p.collected_at),
 		       ROUND(GREATEST(0, COALESCE(i.amount, o.total) - COALESCE(i.amount_paid, 0)) * 100)::bigint,
 		       ROUND(o.total * 100)::bigint,
-		       p.estimate_at, COALESCE(p.decline_reason, '')
+		       CASE WHEN o.tax_inclusive THEN ROUND(o.tax * 100)::bigint ELSE 0 END, COALESCE(o.tax_name, ''),
+		       p.estimate_at, COALESCE(p.decline_reason, ''), COALESCE(p.expired_by_system_at IS NOT NULL AND p.ready_at IS NOT NULL, false)
 		FROM pickup_status_links l
 		JOIN orders o ON o.id = l.order_id AND o.workspace_id = l.workspace_id
 		LEFT JOIN pickup_workflows p ON p.order_id = o.id
@@ -133,12 +143,16 @@ func PickupStatusByToken(ctx context.Context, db pickupStatusDB, workspaceID int
 		WHERE l.token_digest = $1 AND l.workspace_id = $2 AND o.channel = $3
 		  AND l.revoked_at IS NULL AND l.expires_at > $4
 	`, statusLinkDigest(token), workspaceID, domain.OrderChannelOnlinePickup, now.UTC()).Scan(
-		&s.OrderID, &s.Number, &s.Stage, &s.PlacedAt, &s.UpdatedAt, &s.DueCents, &s.TotalCents, &s.EstimateAt, &s.DeclineReason)
+		&s.OrderID, &s.Number, &s.Stage, &s.PlacedAt, &s.UpdatedAt, &s.DueCents, &s.TotalCents, &s.TaxIncludedCents, &s.TaxName,
+		&s.EstimateAt, &s.DeclineReason, &s.Uncollected)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return s, ErrStatusLink
 	}
 	if err != nil {
 		return s, fmt.Errorf("read pickup status: %w", err)
+	}
+	if s.Deadlines, err = PickupDeadlinesFor(ctx, db, workspaceID, s.OrderID); err != nil {
+		return s, err
 	}
 	rows, err := db.Query(ctx, `
 		SELECT name, quantity, ROUND(line_total * 100)::bigint
@@ -155,7 +169,12 @@ func PickupStatusByToken(ctx context.Context, db pickupStatusDB, workspaceID int
 		}
 		s.Lines = append(s.Lines, line)
 	}
-	return s, rows.Err()
+	if err := rows.Err(); err != nil {
+		return s, err
+	}
+	times, err := PickupTimesFor(ctx, db, workspaceID, []int{s.OrderID})
+	s.Times = times[s.OrderID]
+	return s, err
 }
 
 // FindPickupForRecovery matches an order number and the email typed at

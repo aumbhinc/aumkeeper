@@ -5,10 +5,13 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"reflect"
+	"slices"
 	"strings"
 	"time"
 	"unicode/utf8"
 
+	"aumkeeper/internal/currency"
 	"aumkeeper/internal/domain"
 	"aumkeeper/internal/repository"
 )
@@ -34,11 +37,12 @@ type ParkedSales struct {
 
 // ParkedStore is where parked sales live (repository.ParkedSales).
 type ParkedStore interface {
-	Create(ctx context.Context, ws, by int, label string, items int, payload json.RawMessage, expires time.Time) (repository.ParkedSale, error)
+	Create(ctx context.Context, ws, by int, key, label string, items int, payload json.RawMessage, expires time.Time) (repository.ParkedSale, error)
 	Get(ctx context.Context, ws, id int) (repository.ParkedSale, error)
+	ByKey(ctx context.Context, ws int, key string) (repository.ParkedSale, error)
 	ListOpen(ctx context.Context, ws int) ([]repository.ParkedSale, error)
 	CountOpen(ctx context.Context, ws int) (int, error)
-	Close(ctx context.Context, ws, id, by int, status string) (repository.ParkedSale, error)
+	Close(ctx context.Context, ws, id, by int, status, key string) (repository.ParkedSale, error)
 }
 
 // ParkedCart is a cart as the order page keeps it.
@@ -53,9 +57,16 @@ type ParkedCart struct {
 	// Service is dine-in, takeaway or "" (not stated). Carts parked before
 	// it existed read as "".
 	Service string `json:"service,omitempty"`
+	// Currency is the code the sale was parked in, set by the server.
+	// Carts parked before it existed read as "" (US dollars).
+	Currency string `json:"currency,omitempty"`
 	// Date is the order date (YYYY-MM-DD) the cashier chose, or "" for
 	// today, whichever day the sale is resumed (#1308).
 	Date string `json:"date,omitempty"`
+	// Token is the order form's one-time key. Parking uses it up: parking
+	// the same cart again with it returns the same parked sale, and charging
+	// with it is refused, so a till that lost the answer can't end up with both (#1391).
+	Token string `json:"token,omitempty"`
 }
 
 // ParkedLine is one cart line. Unit is filled in by the server: the unit
@@ -106,6 +117,10 @@ type ResumedSale struct {
 type ParkError struct {
 	Message string
 	Gone    bool
+	// Used means the cart's one-time key was used up before, by something
+	// other than parking this same cart. The cart was not parked; the cashier
+	// decides whether it is the same sale.
+	Used bool
 }
 
 func (e *ParkError) Error() string { return e.Message }
@@ -154,6 +169,15 @@ func unitPrice(p domain.Product, pack int, level string, qty int) (cents int64, 
 // Park stores a cart. Every product must still be for sale in this
 // business; prices are taken from the catalog, not from the page.
 func (s *ParkedSales) Park(ctx context.Context, ws int, by domain.User, label string, cart ParkedCart) (ParkedSummary, error) {
+	cart.Token = clientKey(cart.Token)
+	if cart.Token != "" {
+		switch p, err := s.Store.ByKey(ctx, ws, cart.Token); {
+		case err == nil:
+			return parkedAs(p, cart)
+		case !errors.Is(err, repository.ErrNotFound):
+			return ParkedSummary{}, err
+		}
+	}
 	label = strings.TrimSpace(label)
 	if utf8.RuneCountInString(label) > maxParkedLabel {
 		return ParkedSummary{}, &ParkError{Message: fmt.Sprintf("Keep the name to %d characters.", maxParkedLabel)}
@@ -190,7 +214,7 @@ func (s *ParkedSales) Park(ctx context.Context, ws int, by domain.User, label st
 	if cart.WalkIn || cart.CustomerID < 0 {
 		cart.CustomerID = 0
 	}
-	items, total := 0, int64(0)
+	items := 0
 	for i := range cart.Lines {
 		l := &cart.Lines[i]
 		if l.Qty <= 0 || l.Qty > maxParkedQty || l.ProductID <= 0 || l.Pack < 0 || utf8.RuneCountInString(l.Disc) > 20 {
@@ -209,7 +233,6 @@ func (s *ParkedSales) Park(ctx context.Context, ws int, by domain.User, label st
 		}
 		l.Unit, l.Name = unit, p.Name
 		items += l.Qty
-		total += unit * int64(l.Qty)
 	}
 	open, err := s.Store.CountOpen(ctx, ws)
 	if err != nil {
@@ -222,11 +245,74 @@ func (s *ParkedSales) Park(ctx context.Context, ws int, by domain.User, label st
 	if err != nil {
 		return ParkedSummary{}, err
 	}
-	saved, err := s.Store.Create(ctx, ws, by.ID, label, items, payload, time.Now().Add(s.keep()))
+	saved, err := s.Store.Create(ctx, ws, by.ID, cart.Token, label, items, payload, time.Now().Add(s.keep()))
+	var placed *repository.ErrAlreadyPlaced
+	if errors.As(err, &placed) {
+		return ParkedSummary{}, &ParkError{Used: true, Message: "An earlier try at this sale was already recorded as paid or saved (see Orders), so this one was not parked. " +
+			"Clear it if it is the same sale. Keep it only for what the recorded one doesn’t have."}
+	}
 	if err != nil {
 		return ParkedSummary{}, err
 	}
-	return summarize(saved, total), nil
+	return parkedAs(saved, cart)
+}
+
+// parkedAs answers a request to park cart whose key was used up by p. Only
+// the same cart, still waiting, is the same request sent again. Anything else
+// was not parked: another tab parked an earlier version of the sale, or it
+// has since been picked up, thrown away or started over.
+func parkedAs(p repository.ParkedSale, cart ParkedCart) (ParkedSummary, error) {
+	var was ParkedCart
+	if err := json.Unmarshal(p.Payload, &was); err != nil {
+		return ParkedSummary{}, fmt.Errorf("parked sale %d: %w", p.ID, err)
+	}
+	name := func(n string) string {
+		if n == "" {
+			return "someone on your team"
+		}
+		return n
+	}
+	const choose = " Clear it if it is the same sale, so nothing is charged twice. Keep it only if it still has to be rung up."
+	var msg string
+	switch {
+	case len(was.Lines) == 0:
+		msg = "This sale was started over, so it was not parked or charged." + choose
+	case p.Status == repository.ParkedResumed:
+		msg = "This sale was already parked, and " + name(p.ClosedByName) + " picked it up." + choose
+	case p.Status == repository.ParkedDiscarded:
+		msg = "This sale was already parked, and " + name(p.ClosedByName) + " discarded it." + choose
+	case !p.ExpiresAt.After(time.Now()):
+		msg = "This sale was parked earlier, but it expired." + choose
+	case !sameCart(was, cart):
+		items := "1 item"
+		if p.Items != 1 {
+			items = fmt.Sprintf("%d items", p.Items)
+		}
+		msg = "Another version of this sale, with " + items + ", was already parked by " + name(p.ParkedByName) + " and is in Parked sales. This one was not parked. " +
+			"Keep it to go on here, then discard the parked one. Or clear it here and resume the parked one."
+	default:
+		return summarize(p, cartTotal(was)), nil
+	}
+	return ParkedSummary{}, &ParkError{Message: msg, Used: true}
+}
+
+// sameCart reports whether two carts are the same sale to the cashier: what
+// is sold, how many, the discounts, the customer, the note and the options.
+func sameCart(a, b ParkedCart) bool {
+	plain := func(c ParkedCart) ParkedCart {
+		c.Token, c.Level = "", "" // the level follows from the customer
+		if c.WalkIn || c.CustomerID <= 0 {
+			c.WalkIn, c.CustomerID = true, 0
+		}
+		c.OrderDisc, c.Note, c.Date = strings.TrimSpace(c.OrderDisc), strings.TrimSpace(c.Note), strings.TrimSpace(c.Date)
+		c.Lines = slices.Clone(c.Lines)
+		for i, l := range c.Lines {
+			// Name and price are the server's own, taken when it was parked.
+			c.Lines[i] = ParkedLine{ProductID: l.ProductID, Pack: l.Pack, Qty: l.Qty, Disc: strings.TrimSpace(l.Disc)}
+		}
+		return c
+	}
+	return reflect.DeepEqual(plain(a), plain(b))
 }
 
 func summarize(p repository.ParkedSale, total int64) ParkedSummary {
@@ -287,9 +373,10 @@ func (s *ParkedSales) closed(ctx context.Context, ws, id int) error {
 
 // Resume takes a parked sale off the list and returns its cart with today's
 // prices, plus every price, stock and catalog change since it was parked.
-// Only one till can resume a parked sale.
-func (s *ParkedSales) Resume(ctx context.Context, ws, id int, by domain.User) (ResumedSale, error) {
-	p, err := s.Store.Close(ctx, ws, id, by.ID, repository.ParkedResumed)
+// Only one till can resume a parked sale. key names its request ("" for
+// none), so it can ask again when the answer was lost.
+func (s *ParkedSales) Resume(ctx context.Context, ws, id int, by domain.User, key string) (ResumedSale, error) {
+	p, err := s.Store.Close(ctx, ws, id, by.ID, repository.ParkedResumed, clientKey(key))
 	if errors.Is(err, repository.ErrNotFound) {
 		return ResumedSale{}, &ParkError{Message: "That parked sale is not available.", Gone: true}
 	}
@@ -304,6 +391,7 @@ func (s *ParkedSales) Resume(ctx context.Context, ws, id int, by domain.User) (R
 		return ResumedSale{}, fmt.Errorf("parked sale %d: %w", id, err)
 	}
 	out := ResumedSale{ParkedSummary: summarize(p, cartTotal(cart)), Changes: []ParkedChange{}}
+	money := currency.For(cart.Currency).Plain
 	kept := cart.Lines[:0]
 	type stockUse struct {
 		name  string
@@ -333,7 +421,7 @@ func (s *ParkedSales) Resume(ctx context.Context, ws, id int, by domain.User) (R
 		}
 		if unit != l.Unit {
 			out.Changes = append(out.Changes, ParkedChange{ProductID: l.ProductID, Pack: l.Pack, Kind: "price", Was: l.Unit, Now: unit,
-				Message: fmt.Sprintf("%s is now %s each (was %s).", prod.Name, centsText(unit), centsText(l.Unit))})
+				Message: fmt.Sprintf("%s is now %s each (was %s).", prod.Name, money(unit), money(l.Unit))})
 		}
 		l.Unit, l.Name = unit, prod.Name
 		kept = append(kept, l)
@@ -351,7 +439,7 @@ func (s *ParkedSales) Resume(ctx context.Context, ws, id int, by domain.User) (R
 				Message: fmt.Sprintf("Only %d of %s on hand now; this sale needs %d.", max(u.stock, 0), u.name, u.used)})
 		}
 	}
-	cart.Lines = kept
+	cart.Lines, cart.Token = kept, ""
 	out.Cart = cart
 	out.Total = cartTotal(cart)
 	return out, nil
@@ -360,7 +448,7 @@ func (s *ParkedSales) Resume(ctx context.Context, ws, id int, by domain.User) (R
 // Discard throws a parked sale away. Nothing was recorded, so nothing is
 // undone.
 func (s *ParkedSales) Discard(ctx context.Context, ws, id int, by domain.User) error {
-	_, err := s.Store.Close(ctx, ws, id, by.ID, repository.ParkedDiscarded)
+	_, err := s.Store.Close(ctx, ws, id, by.ID, repository.ParkedDiscarded, "")
 	switch {
 	case errors.Is(err, repository.ErrNotFound):
 		return &ParkError{Message: "That parked sale is not available.", Gone: true}
@@ -368,12 +456,4 @@ func (s *ParkedSales) Discard(ctx context.Context, ws, id int, by domain.User) e
 		return s.closed(ctx, ws, id)
 	}
 	return err
-}
-
-func centsText(c int64) string {
-	sign := ""
-	if c < 0 {
-		sign, c = "-", -c
-	}
-	return fmt.Sprintf("%s$%d.%02d", sign, c/100, c%100)
 }

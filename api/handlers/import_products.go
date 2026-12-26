@@ -2,8 +2,10 @@ package handlers
 
 import (
 	"errors"
+	"fmt"
 	"io"
 	"net/http"
+	"strconv"
 	"strings"
 
 	"aumkeeper/internal/render"
@@ -15,6 +17,10 @@ import (
 type ImportProductsHandler struct {
 	Renderer *render.Renderer
 	Service  *services.ProductService
+	// Imports keeps uploaded files and adds their products in the
+	// background (#627). nil (no database) leaves the one-request import,
+	// whose commit also serves previews opened before a deploy.
+	Imports *services.ProductImports
 }
 
 func NewImportProductsHandler(r *render.Renderer, s *services.ProductService) *ImportProductsHandler {
@@ -43,6 +49,12 @@ func importsMenu(r *http.Request) bool {
 	return ok && acct.Workspace != nil && acct.Workspace.Industry == services.IndustryRestaurant
 }
 
+// WithImports turns on background imports.
+func (h *ImportProductsHandler) WithImports(s *services.ProductImports) *ImportProductsHandler {
+	h.Imports = s
+	return h
+}
+
 func (h *ImportProductsHandler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("Cache-Control", "no-store")
 	// An import sets prices, costs and status, which only owners and
@@ -63,7 +75,15 @@ func (h *ImportProductsHandler) ServeHTTP(w http.ResponseWriter, r *http.Request
 		w.Header().Set("Content-Disposition", `attachment; filename="aumkeeper-products-sample.csv"`)
 		io.WriteString(w, importSampleCSV)
 	case r.URL.Path == "/products/import" && r.Method == http.MethodGet:
-		h.show(w, http.StatusOK, render.ImportProductsView{Stage: "form", Menu: importsMenu(r)})
+		if v, ok := importDone(r); ok {
+			h.show(w, http.StatusOK, v)
+			return
+		}
+		h.show(w, http.StatusOK, render.ImportProductsView{Stage: "form", Menu: importsMenu(r), Recent: h.recent(r)})
+	case h.Imports != nil && r.URL.Path == "/products/import" && r.Method == http.MethodPost:
+		h.upload(w, r)
+	case h.Imports != nil && importPath.MatchString(r.URL.Path):
+		h.file(w, r)
 	case r.URL.Path == "/products/import" && r.Method == http.MethodPost:
 		h.preview(w, r)
 	case r.URL.Path == "/products/import/commit" && r.Method == http.MethodPost:
@@ -75,6 +95,7 @@ func (h *ImportProductsHandler) ServeHTTP(w http.ResponseWriter, r *http.Request
 }
 
 func (h *ImportProductsHandler) show(w http.ResponseWriter, status int, v render.ImportProductsView) {
+	v.Files = h.Imports != nil
 	if h.Renderer == nil {
 		http.Error(w, "Import is unavailable right now.", http.StatusServiceUnavailable)
 		return
@@ -136,14 +157,28 @@ func (h *ImportProductsHandler) commit(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	data := []byte(r.PostFormValue("csv"))
-	res, err := h.Service.InCurrency(businessCurrency(r)).CommitImport(r.Context(), workspaceID(r), data, actor(r))
+	// The key is absent from a preview opened before #1356: no repeat check.
+	key := onceKey(r.PostFormValue("requestKey"), string(data))
+	res, err := h.Service.InCurrency(businessCurrency(r)).CommitImportOnce(r.Context(), workspaceID(r), data, actor(r), key)
 	if err != nil {
 		h.failFile(w, err)
 		return
 	}
-	h.show(w, http.StatusOK, render.ImportProductsView{
-		Stage: "done", Created: res.Created, Skipped: res.Skipped, Failed: res.Failed,
-	})
+	// Redirect to the result, so that reloading it sends nothing again.
+	http.Redirect(w, r, fmt.Sprintf("/products/import?added=%d&skipped=%d&failed=%d", res.Created, res.Skipped, res.Failed), http.StatusSeeOther)
+}
+
+// importDone reads the result a commit redirected to. ok is false when the
+// address has no such counts, or ones that no import could produce.
+func importDone(r *http.Request) (v render.ImportProductsView, ok bool) {
+	v.Stage = "done"
+	for name, n := range map[string]*int{"added": &v.Created, "skipped": &v.Skipped, "failed": &v.Failed} {
+		var err error
+		if *n, err = strconv.Atoi(r.URL.Query().Get(name)); err != nil || *n < 0 || *n > services.MaxImportRows {
+			return render.ImportProductsView{}, false
+		}
+	}
+	return v, true
 }
 
 // failFile shows a file-level problem on the upload form.
@@ -157,7 +192,7 @@ func (h *ImportProductsHandler) failFile(w http.ResponseWriter, err error) {
 
 func previewView(plan services.ImportPreview, csv string) render.ImportProductsView {
 	v := render.ImportProductsView{
-		Stage: "preview", Create: plan.Create, Skip: plan.Skip, Errors: plan.Errors, CSV: csv,
+		Stage: "preview", Create: plan.Create, Skip: plan.Skip, Errors: plan.Errors, CSV: csv, RequestKey: newFormToken(),
 		Source: plan.Source, Ignored: plan.Ignored, Notes: plan.Notes,
 	}
 	for _, row := range plan.Rows {

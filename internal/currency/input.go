@@ -87,12 +87,12 @@ func (c Currency) Parse(s string) (int64, error) {
 	return n, nil
 }
 
-// Plain prepares an amount for a form that has its own reader. Those readers
+// PlainTyped prepares an amount typed for a form that has its own reader. Those readers
 // were written for US dollars and disagree about odd input, so in a US
 // dollar business the text comes back untouched and each form behaves as it
 // always has. In any other currency Parse decides, and the reader gets a
 // plain "123456.50". Blank stays blank: the form says whether that is allowed.
-func (c Currency) Plain(s string) (string, error) {
+func (c Currency) PlainTyped(s string) (string, error) {
 	if c.UsesUSReaders() || strings.TrimSpace(s) == "" {
 		return s, nil
 	}
@@ -108,7 +108,7 @@ func (c Currency) Plain(s string) (string, error) {
 }
 
 // UsesUSReaders reports whether the business's forms read amounts the way
-// they did before other currencies existed. See Plain.
+// they did before other currencies existed. See PlainTyped.
 func (c Currency) UsesUSReaders() bool { return c.Code == DefaultCode || c.Code == "" }
 
 func cutMinus(s string) (string, bool) {

@@ -30,6 +30,10 @@ func NewMyDayService(repo repository.MyDayRepository, tasks *TaskService, clock 
 // staff record has its email.
 var ErrNoStaffRecord = errors.New("no staff record for this login")
 
+// ErrStaffInactive means the login's staff record is marked inactive, so it
+// can't start a shift.
+var ErrStaffInactive = errors.New("this staff record is inactive")
+
 // MyDay is one person's day.
 type MyDay struct {
 	StaffID   int
@@ -96,6 +100,10 @@ func (s *MyDayService) Clock(ctx context.Context, acct domain.Account, in bool) 
 	}
 	if in {
 		_, err = s.clock.ClockIn(ctx, acct.Workspace.ID, id)
+		if errors.Is(err, ErrUnknownStaff) {
+			// The record was just found, and only active staff can clock in.
+			return ErrStaffInactive
+		}
 	} else {
 		_, err = s.clock.ClockOut(ctx, acct.Workspace.ID, id)
 	}

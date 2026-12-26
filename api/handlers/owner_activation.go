@@ -8,6 +8,7 @@ import (
 	"strconv"
 	"strings"
 
+	"aumkeeper/internal/currency"
 	"aumkeeper/internal/domain"
 	"aumkeeper/internal/httpsec"
 	"aumkeeper/internal/repository"
@@ -37,7 +38,7 @@ func NewOwnerActivationHandler(pool *pgxpool.Pool) http.Handler {
 		}
 		switch {
 		case r.Method == http.MethodGet && r.URL.Path == "/review-business":
-			renderReview(w, r, pool, http.StatusOK, reviewAnswer{Msg: reviewMessages[r.URL.Query().Get("msg")]})
+			renderReview(w, r, pool, http.StatusOK, reviewAnswer{Msg: reviewMessages[r.URL.Query().Get("msg")], LeftOut: r.URL.Query().Get("left") == "1"})
 		case r.Method == http.MethodPost && r.URL.Path == "/review-business/prices":
 			r.Body = http.MaxBytesReader(w, r.Body, 65536)
 			if err := r.ParseForm(); err != nil {
@@ -81,8 +82,8 @@ func NewOwnerActivationHandler(pool *pgxpool.Pool) http.Handler {
 				renderReview(w, r, pool, http.StatusBadRequest, reviewAnswer{Problem: "Online ordering is still off. Tick the box to confirm, then tap Turn on online ordering."})
 				return
 			}
-			_, err := repository.ActivateStore(r.Context(), pool, acct.User.ID, acct.User.Email, ws)
-			activationDone(w, r, pool, err, "online-ordering-on")
+			done, err := repository.ActivateStore(r.Context(), pool, acct.User.ID, acct.User.Email, ws)
+			activationDone(w, r, pool, err, "online-ordering-on"+leftOutQuery(done.LeftOut))
 		default:
 			http.NotFound(w, r)
 		}
@@ -102,6 +103,7 @@ var reviewMessages = map[string]string{
 type reviewAnswer struct {
 	Msg, Problem string
 	NeedAddress  bool // link to the store's pickup address
+	LeftOut      bool // name the products left out for an age check
 	Typed        map[int]string
 	Bad          map[int]bool
 }
@@ -123,8 +125,7 @@ func renderReview(w http.ResponseWriter, r *http.Request, pool *pgxpool.Pool, st
 	for i, it := range items {
 		row := map[string]any{"ID": it.ProductID, "Name": it.Name, "Category": it.Category, "Published": it.Published, "Price": "", "Ref": "none"}
 		if it.RefCents != nil {
-			// The business's currency symbol, digits as before (#1334).
-			row["Ref"] = businessCurrency(r).Symbol + fmt.Sprintf("%d.%02d", *it.RefCents/100, *it.RefCents%100)
+			row["Ref"] = businessCurrency(r).Plain(*it.RefCents)
 		}
 		if it.PriceCents > 0 {
 			row["Price"] = fmt.Sprintf("%d.%02d", it.PriceCents/100, it.PriceCents%100)
@@ -138,7 +139,15 @@ func renderReview(w http.ResponseWriter, r *http.Request, pool *pgxpool.Pool, st
 		}
 		rows[i] = row
 	}
-	prospectPageStatus(w, status, reviewTmpl, map[string]any{"Items": rows, "Live": live, "Name": acct.Workspace.Name,
+	var leftOut *leftOutView
+	if a.LeftOut {
+		leftOut = loadLeftOut(r, pool, acct.Workspace.ID, false)
+	}
+	unit := "dollars"
+	if cur := businessCurrency(r); cur.Code != currency.DefaultCode {
+		unit = cur.Code
+	}
+	prospectPageStatus(w, status, reviewTmpl, map[string]any{"LeftOut": leftOut, "Items": rows, "Unit": unit, "Live": live, "Name": acct.Workspace.Name,
 		"Msg": a.Msg, "Problem": a.Problem, "NeedAddress": a.NeedAddress})
 }
 
@@ -150,6 +159,8 @@ func activationDone(w http.ResponseWriter, r *http.Request, pool *pgxpool.Pool, 
 		renderReview(w, r, pool, http.StatusBadRequest, reviewAnswer{Problem: "Your prices weren't saved. Check them and try again."})
 	case errors.Is(err, repository.ErrNothingToPublish):
 		renderReview(w, r, pool, http.StatusConflict, reviewAnswer{Problem: "Online ordering is still off. Type a price for at least one item and tap Save my prices first."})
+	case errors.Is(err, repository.ErrOnlyAgeChecks):
+		renderReview(w, r, pool, http.StatusConflict, reviewAnswer{LeftOut: true, Problem: "Online ordering is still off. Every item with a price needs a quick check first."})
 	case errors.Is(err, repository.ErrPickupAddressRequired):
 		renderReview(w, r, pool, http.StatusConflict, reviewAnswer{NeedAddress: true, Problem: "Online ordering is still off. Customers need a pickup address first."})
 	case err != nil:
@@ -160,19 +171,20 @@ func activationDone(w http.ResponseWriter, r *http.Request, pool *pgxpool.Pool, 
 	}
 }
 
-var reviewTmpl = mustProspectTemplate(`<p class="note"><a href="/dashboard">Back to dashboard</a></p>
+var reviewTmpl = mustProspectTemplate(leftOutNotice + `<p class="note"><a href="/dashboard">Back to dashboard</a></p>
 <h1>Review {{.Name}}</h1>{{if .Msg}}<p role="status">{{.Msg}}</p>{{end}}
 {{if .Problem}}<p role="alert"><strong>{{.Problem}}</strong>{{if .NeedAddress}} <a href="/online-store#store-details">Add your pickup address</a>{{end}}</p>{{end}}
+{{with .LeftOut}}{{template "left_out" .}}{{end}}
 <p>Reference prices come from the source and are unconfirmed. They are never used as your selling price. Type the price you want to charge for each item.</p>
 <form method="post" action="/review-business/prices">
 {{range .Items}}<label>{{.Name}} <span class="note">({{.Category}}, reference {{.Ref}}{{if .Published}}, live{{end}})</span>
-<input name="price-{{.ID}}" inputmode="decimal" maxlength="10" value="{{.Price}}" placeholder="Your price in dollars"{{if .Bad}} aria-invalid="true" aria-describedby="price-{{.ID}}-error" style="border:3px solid"{{if .Focus}} autofocus{{end}}{{end}}></label>
+<input name="price-{{.ID}}" inputmode="decimal" maxlength="10" value="{{.Price}}" placeholder="Your price in {{$.Unit}}"{{if .Bad}} aria-invalid="true" aria-describedby="price-{{.ID}}-error" style="border:3px solid"{{if .Focus}} autofocus{{end}}{{end}}></label>
 {{if .Bad}}<p id="price-{{.ID}}-error" style="margin:.25rem 0 0"><strong>Use a number above zero, such as 12.50.</strong></p>{{end}}
 {{else}}<p>No items.</p>{{end}}
 <button>Save my prices</button></form>
 <h2>Online ordering</h2>
 {{if .Live}}<p>Online ordering is on.</p>{{else}}
 <form method="post" action="/review-business/activate">
-<p>This publishes only the items you gave a price and turns your online store on for customers.</p>
+<p>This publishes the items you gave a price and turns your online store on for customers.</p>
 <label><input type="checkbox" name="confirm" value="yes" required style="width:auto;min-height:24px"> I confirm: turn on online ordering now</label>
 <button>Turn on online ordering</button></form>{{end}}`)

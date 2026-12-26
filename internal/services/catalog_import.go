@@ -2,13 +2,17 @@ package services
 
 import (
 	"bytes"
+	"cmp"
 	"context"
 	"encoding/csv"
 	"errors"
 	"fmt"
 	"math"
+	"regexp"
+	"slices"
 	"strconv"
 	"strings"
+	"unicode"
 
 	"aumkeeper/internal/currency"
 	"aumkeeper/internal/domain"
@@ -37,6 +41,7 @@ const (
 	ImportCreate = "create" // will be added
 	ImportSkip   = "skip"   // already in the catalog, or repeats an earlier row
 	ImportError  = "error"  // not valid; fix the row and preview again
+	ImportUpdate = "update" // changes a product that is already in the catalog
 	ImportFailed = "failed" // refused when saving (for example, a code taken in the meantime)
 )
 
@@ -48,7 +53,17 @@ type ImportRow struct {
 	Outcome string
 	Reason  string
 	product domain.Product
+	// Change is what an ImportUpdate row changes. Name and SKU are then the
+	// product's own, and Theirs is the file's name for it if that differs.
+	Change *domain.ImportChange
+	Theirs string
+	// Unlike: the two names have no word in common.
+	Unlike   bool
+	Archived bool
 }
+
+// Product is the product the row would add.
+func (r ImportRow) Product() domain.Product { return r.product }
 
 // ImportPreview is what an import of a spreadsheet would do. Nothing is
 // saved until CommitImport runs.
@@ -62,6 +77,10 @@ type ImportPreview struct {
 	Create  int
 	Skip    int
 	Errors  int
+	Update  int // products already in the catalog that change
+	Matched int // rows that are one product already in the catalog
+	// Only: rows that match no product are skipped, not added.
+	Only bool
 }
 
 // ImportResult counts what a commit did.
@@ -95,6 +114,23 @@ type importTable struct {
 	source  string
 	ignored []string // header names that are not used
 	notes   []string // how the file was read, in plain words
+	// byName: a row with no SKU, barcode or family is taken to be the
+	// product that already has its name.
+	byName bool
+	// nameless: no column has a name, so the file can only change products
+	// that are already in the catalog.
+	nameless bool
+	// update names the details to change on products that are already in the
+	// catalog, from ImportUpdatable. Empty leaves them alone.
+	update  map[string]bool
+	only    *bool          // ImportMapping.Only
+	skipped map[int]string // body rows that aren't products, with the reason
+	// unsold are the rows skipped as no longer for sale, with what else is
+	// wrong with them. A product found by its ID is updated all the same.
+	unsold map[int]string
+	// unsure is why no row is read until the owner chooses the price column.
+	unsure string
+	marks  []string // currencies named beside amounts, upper case
 }
 
 var utf8BOM = []byte{0xEF, 0xBB, 0xBF}
@@ -160,6 +196,11 @@ func (s *ProductService) PlanImport(ctx context.Context, workspaceID int, src []
 	if err != nil {
 		return ImportPreview{}, err
 	}
+	return s.planTable(ctx, workspaceID, t)
+}
+
+// planTable is PlanImport for a file already read into AumKeeper's columns.
+func (s *ProductService) planTable(ctx context.Context, workspaceID int, t importTable) (ImportPreview, error) {
 	body, cols := t.body, t.cols
 	existing, err := s.ListProducts(ctx, workspaceID)
 	if err != nil {
@@ -169,31 +210,90 @@ func (s *ProductService) PlanImport(ctx context.Context, workspaceID int, src []
 	variantKey := func(p domain.Product) [2]string {
 		return [2]string{strings.ToLower(p.Family), strings.ToLower(p.Variant)}
 	}
+	named := map[string]bool{}   // names in the catalog and earlier in the file
+	unsized := map[string]bool{} // those without a variant
 	skuOwner := map[string]string{}
+	// Numbers without the zeros in front, which spreadsheets drop.
+	type numbered struct{ sku, name string }
+	skuNumber := map[string]numbered{}
+	label := func(p domain.Product) string { return strings.ToLower(p.Name + "\n" + p.Variant) }
 	codeOwner := map[string]string{}
+	byID, idsOf := map[int]domain.Product{}, map[string][]int{} // by SKU or barcode
+	near, nearPack := map[string][]int{}, map[string]string{}   // by numberKey, only to doubt a match
+	packOf := map[string]string{}                               // codes of a case or other pack
 	for _, p := range existing {
+		byID[p.ID] = p
+		sku := strings.ToLower(p.SKU)
+		idsOf[sku] = append(idsOf[sku], p.ID)
+		for _, c := range append([]string{p.SKU}, p.Barcodes...) {
+			near[numberKey(c)] = append(near[numberKey(c)], p.ID)
+		}
 		if p.Family != "" {
 			variants[variantKey(p)] = true
+		} else {
+			unsized[strings.ToLower(p.Name)] = true
 		}
+		for _, pk := range p.Packs {
+			for _, c := range append([]string{pk.SKU}, pk.Barcodes...) {
+				if c != "" {
+					nearPack[numberKey(c)] = pk.Name + " of " + p.Name
+					packOf[strings.ToLower(c)], packOf[barcodeKey(c)] = pk.Name+" of "+p.Name, pk.Name+" of "+p.Name
+					skuOwner[strings.ToLower(c)], codeOwner[barcodeKey(c)] = p.Name, p.Name
+				}
+			}
+		}
+		named[strings.ToLower(p.Name)] = true
 		skuOwner[strings.ToLower(p.SKU)] = p.Name
+		if allDigits(p.SKU) {
+			skuNumber[strings.TrimLeft(p.SKU, "0")] = numbered{p.SKU, label(p)}
+		}
 		for _, b := range p.Barcodes {
-			codeOwner[strings.ToLower(b)] = p.Name
+			codeOwner[barcodeKey(b)] = p.Name
+			// Two products can have one number with more and fewer zeros in
+			// front: a row with it means neither for certain.
+			for _, k := range []string{strings.ToLower(b), barcodeKey(b)} {
+				idsOf[k] = append(idsOf[k], p.ID)
+			}
 		}
 	}
 	seenSKU := map[string]bool{}
 	seenCode := map[string]bool{}
+	seenAny := map[string]bool{} // SKUs and barcodes as written
+	changed := map[int]bool{}    // products an earlier row changes
+	free := 0                    // figures of 0 for products that have one
 
-	out := ImportPreview{Source: t.source, Ignored: t.ignored, Notes: t.notes}
-	cutDescriptions := 0
+	at := func(rec []string, field string) string {
+		if c, ok := cols[field]; ok && c < len(rec) {
+			return strings.TrimSpace(rec[c])
+		}
+		return ""
+	}
+	// The product a row names by its ID in this catalog.
+	withID := func(rec []string) (domain.Product, bool) {
+		id, err := strconv.Atoi(at(rec, "id"))
+		p, ok := byID[id]
+		return p, err == nil && ok
+	}
+	only := false
+	if t.only != nil {
+		only = *t.only
+	} else {
+		only = slices.ContainsFunc(body, func(rec []string) bool {
+			p, ok := withID(rec)
+			return ok && (strings.EqualFold(at(rec, "sku"), p.SKU) || slices.Contains(idsOf[barcodeKey(at(rec, "barcode"))], p.ID))
+		})
+	}
+
+	out := ImportPreview{Source: t.source, Ignored: t.ignored, Notes: t.notes, Only: only}
+	cutDescriptions, dearer, dearest, zeros, zerosAt := 0, 0, "", 0, ""
+	unsold := map[string]int{}       // products added as a draft or archived
 	shortened := map[string]string{} // over-long cells, by what the file said
 	for i, rec := range body {
-		row := ImportRow{Line: t.lines[i]}
-		cell := func(field string) string {
-			if c, ok := cols[field]; ok && c < len(rec) {
-				return strings.TrimSpace(rec[c])
-			}
-			return ""
+		if err := ctx.Err(); err != nil {
+			return ImportPreview{}, err
 		}
+		row := ImportRow{Line: t.lines[i]}
+		cell := func(field string) string { return at(rec, field) }
 		// short is a cell that must fit in a short field. A longer one is
 		// refused below, so only its start is kept: every variant row of a
 		// vendor file repeats its product's title (#1388).
@@ -222,7 +322,8 @@ func (s *ProductService) PlanImport(ctx context.Context, workspaceID int, src []
 		p := domain.Product{
 			WorkspaceID: workspaceID, Name: row.Name, SKU: row.SKU, Brand: short("brand"), Category: short("category"), Description: cell("description"), Unit: cell("unit"), Status: domain.ProductStatusActive,
 		}
-		if cut, ok := cutRunes(p.Description, MaxImportDescription); ok {
+		cut, long := cutRunes(p.Description, MaxImportDescription)
+		if long {
 			p.Description = strings.TrimSpace(cut)
 			cutDescriptions++
 		}
@@ -236,31 +337,202 @@ func (s *ProductService) PlanImport(ctx context.Context, workspaceID int, src []
 		attrs, attrErr := domain.ParseAttributes(cell("specifications"))
 		p.Attributes = attrs
 		p.Barcodes = codes
-		var parseErr string
-		p.Price, parseErr = importMoneyIn(s.currency, cell("price"), "Price")
-		if parseErr == "" {
-			p.Cost, parseErr = importMoneyIn(s.currency, cell("cost"), "Cost")
-		}
-		if parseErr == "" {
-			if v := cell("stock"); v != "" {
-				n, err := strconv.Atoi(strings.ReplaceAll(v, ",", ""))
-				switch {
-				case err != nil || n < 0:
-					parseErr = "Opening stock must be a whole number, zero or more."
-				case n > MaxImportStock:
-					// Stock is a 32-bit column; a larger figure is a typo (#1285).
-					parseErr = "Opening stock is too large. Check the number."
-				}
-				p.StockQuantity = n
+		var priceErr, costErr, stockErr, codeErr string
+		p.Price, priceErr = importMoneyIn(s.currency, cell("price"), "Price")
+		p.Cost, costErr = importMoneyIn(s.currency, cell("cost"), "Cost")
+		if v := cell("stock"); v != "" {
+			n, err := strconv.Atoi(ungroup(v))
+			switch {
+			case err != nil || n < 0:
+				stockErr = stockProblem(v)
+			case n > MaxImportStock:
+				// Stock is a 32-bit column; a larger figure is a typo (#1285).
+				stockErr = "Opening stock is too large. Check the number."
 			}
+			p.StockQuantity = n
 		}
 		row.product = p
 
+		if t.byName && shortenedCode.MatchString(row.SKU) {
+			codeErr = "The spreadsheet shortened this SKU, so its last digits are lost. Format the column as a number with no decimals, save the file and upload it again."
+		}
+		if codeErr == "" && slices.ContainsFunc(codes, shortenedCode.MatchString) {
+			codeErr = "The spreadsheet shortened this barcode, so its last digits are lost. Format the column as a number with no decimals, save the file and upload it again."
+		}
+
+		// The products that the row's codes belong to: one is a match.
+		var owners []int
+		pack := ""
+		for _, c := range append([]string{row.SKU}, codes...) {
+			if c == "" {
+				continue
+			}
+			// As written, and without the zeros in front of a barcode.
+			for _, k := range []string{strings.ToLower(c), barcodeKey(c)} {
+				if pack == "" {
+					pack = packOf[k]
+				}
+				for _, id := range idsOf[k] {
+					if !slices.Contains(owners, id) {
+						owners = append(owners, id)
+					}
+				}
+			}
+		}
+		taken := slices.Clone(owners)
+		// An ID of this catalog comes before the codes, but only with one that
+		// agrees: rows get mixed up in a spreadsheet, and other lists have IDs
+		// too.
+		byItsID, foreign := false, ""
+		unconfirmed := cell("id") != "" && row.SKU == "" && len(codes) == 0
+		if p, ok := withID(rec); ok {
+			coded, agrees, others := false, false, false
+			for _, c := range append([]string{row.SKU}, codes...) {
+				if c == "" || shortenedCode.MatchString(c) {
+					continue
+				}
+				coded = true
+				of := slices.Concat(idsOf[strings.ToLower(c)], idsOf[barcodeKey(c)])
+				switch {
+				case slices.Contains(of, p.ID), len(of) == 0 && slices.Contains(near[numberKey(c)], p.ID):
+					agrees = true
+				case len(of) > 0:
+					others = true
+				}
+			}
+			switch {
+			case others:
+				if !slices.Contains(owners, p.ID) {
+					owners = append([]int{p.ID}, owners...)
+				}
+			case agrees:
+				owners, byItsID = []int{p.ID}, true
+			case coded:
+				foreign = p.Name
+			}
+		}
+		// Another product or pack whose number is the same but for zeros in
+		// front, in any column and of any length, is too little to change
+		// that one by, and enough to doubt the match.
+		var doubt []int
+		nearby := ""
+		for _, c := range append([]string{row.SKU}, codes...) {
+			if c == "" {
+				continue
+			}
+			if nearby == "" {
+				nearby = nearPack[numberKey(c)]
+			}
+			for _, id := range near[numberKey(c)] {
+				if !slices.Contains(doubt, id) {
+					doubt = append(doubt, id)
+				}
+			}
+		}
+		if !byItsID && (len(owners) > 0 || len(doubt) > 1) {
+			for _, id := range doubt {
+				if !slices.Contains(owners, id) {
+					owners = append(owners, id)
+				}
+			}
+			if pack == "" {
+				pack = nearby
+			}
+		}
+		skipped := t.skipped[i]
+		if other, unsold := t.unsold[i]; unsold && byItsID {
+			skipped = other
+		}
+		if len(owners) == 1 && pack == "" && skipped == t.unsure {
+			out.Matched++
+		}
+		// What isn't used can't be wrong.
 		switch {
+		case only && len(owners) == 0:
+			attrErr, priceErr, costErr, stockErr = nil, "", "", ""
+		case len(owners) == 1 && (len(t.update) > 0 || byItsID):
+			attrErr = nil
+			for f, problem := range map[string]*string{"price": &priceErr, "cost": &costErr, "stock": &stockErr} {
+				if !t.update[f] {
+					*problem = ""
+				}
+			}
+			if byItsID {
+				codeErr = ""
+			}
+		}
+		parseErr := cmp.Or(priceErr, costErr, stockErr, codeErr)
+
+		switch {
+		case skipped != "":
+			row.Outcome, row.Reason = ImportSkip, skipped
+		case unconfirmed:
+			row.Outcome, row.Reason = ImportSkip, "This row has an ID but no SKU or barcode to confirm it. If it is a new product, set AumKeeper product ID to “Don't import” under More details."
 		case attrErr != nil:
 			row.Outcome, row.Reason = ImportError, attrErr.Error()
 		case parseErr != "":
 			row.Outcome, row.Reason = ImportError, parseErr
+		case pack != "" && (len(t.update) > 0 || t.nameless):
+			// Its price and count are those of the whole pack.
+			row.Outcome, row.Reason = ImportError, "This is the code of "+pack+", not of a single one. Nothing is changed."
+		case foreign != "" && len(t.update) > 0:
+			row.Outcome, row.Reason = ImportError, "The ID in this row is that of "+foreign+", but the SKU or barcode is not. Nothing is changed."
+		case t.nameless && !only && len(owners) == 0:
+			row.Outcome, row.Reason = ImportError, "No product in your catalog has this code."
+		case (t.nameless || byItsID || only) && len(t.update) == 0 && len(owners) == 1:
+			row.Name = byID[owners[0]].Name
+			row.Outcome, row.Reason = ImportSkip, "Choose above what to update."
+		case len(t.update) > 0 && len(owners) > 1:
+			row.Outcome, row.Reason = ImportError, "Its codes belong to different products: "+byID[owners[0]].Name+" and "+byID[owners[1]].Name+". Neither is changed."
+		case len(t.update) > 0 && len(owners) == 1:
+			old := byID[owners[0]]
+			// What changes is named as in the catalog: a list from someone
+			// else may use the same item number for something different.
+			theirs := row.Name
+			row.Name, row.SKU, row.Archived = old.Name, old.SKU, old.Status == domain.ProductStatusArchived
+			if old.Variant != "" {
+				row.Name += " · " + old.Variant
+			}
+			if a, b := nameWords(theirs), nameWords(row.Name); theirs != "" && !slices.Equal(a, b) {
+				row.Theirs = theirs
+				row.Unlike = !slices.ContainsFunc(a, func(w string) bool { return !sizeWord.MatchString(w) && slices.Contains(b, w) })
+			}
+			change := domain.ImportChange{ProductID: old.ID}
+			money := func(field string, was, now float64) *[2]int64 {
+				a, b := domain.Cents(was), domain.Cents(now)
+				if !t.update[field] || cell(field) == "" || a == b {
+					return nil
+				}
+				if b == 0 { // far more often a missing figure than a free product
+					free++
+					return nil
+				}
+				return &[2]int64{a, b}
+			}
+			change.Price, change.Cost = money("price", old.Price, p.Price), money("cost", old.Cost, p.Cost)
+			if t.update["stock"] && cell("stock") != "" && old.StockQuantity != p.StockQuantity {
+				change.Stock = &[2]int64{int64(old.StockQuantity), int64(p.StockQuantity)}
+			}
+			textErr := t.changeTexts(&change, old, p, cell("description"))
+			if change.Name != nil && !row.Unlike {
+				row.Theirs = "" // shown as the change
+			}
+			if long && change.Description == nil {
+				cutDescriptions--
+			}
+			switch {
+			case changed[old.ID]:
+				row.Outcome, row.Reason = ImportSkip, "Repeats an earlier row in this file."
+			case textErr != nil:
+				row.Outcome, row.Reason = ImportError, textErr.Error()
+			case change.Empty():
+				row.Outcome, row.Reason = ImportSkip, "Already up to date."
+			default:
+				row.Outcome, row.Change = ImportUpdate, &change
+			}
+			changed[old.ID] = true
+		case only:
+			row.Outcome, row.Reason = ImportSkip, "No product in your catalog matches this row, so it is left out."
 		default:
 			normalizeProduct(&row.product)
 			if errs := validateProduct(row.product); errs != nil {
@@ -270,7 +542,7 @@ func (s *ProductService) PlanImport(ctx context.Context, workspaceID int, src []
 			sku := strings.ToLower(row.product.SKU)
 			var lower []string
 			for _, c := range codes {
-				lower = append(lower, strings.ToLower(c))
+				lower = append(lower, barcodeKey(c))
 			}
 			seenInFile, owner := false, ""
 			for _, c := range lower {
@@ -279,9 +551,13 @@ func (s *ProductService) PlanImport(ctx context.Context, workspaceID int, src []
 					owner = codeOwner[c]
 				}
 			}
+			var alike numbered
+			if t.byName && allDigits(sku) {
+				alike = skuNumber[strings.TrimLeft(sku, "0")]
+			}
 			switch {
 			case row.product.Family != "" && variants[variantKey(row.product)]:
-				row.Outcome, row.Reason = ImportSkip, "This family already has that variant."
+				row.Outcome, row.Reason = ImportSkip, "“"+row.product.Family+"” in “"+row.product.Variant+"” is already in your catalog or earlier in this file. If this is a different product, give it another name in the file."
 			case sku != "" && seenSKU[sku]:
 				row.Outcome, row.Reason = ImportSkip, "Repeats an earlier row in this file."
 			case seenInFile:
@@ -290,22 +566,60 @@ func (s *ProductService) PlanImport(ctx context.Context, workspaceID int, src []
 				row.Outcome, row.Reason = ImportSkip, "SKU is already used by "+skuOwner[sku]+". Existing products are not changed."
 			case owner != "":
 				row.Outcome, row.Reason = ImportSkip, "Barcode is already used by "+owner+". Existing products are not changed."
+			// One code is one product's, whichever column it stands in.
+			case len(taken) > 0:
+				row.Outcome, row.Reason = ImportSkip, "Its code is already used by "+byID[taken[0]].Name+". Existing products are not changed."
+			case sku != "" && packOf[barcodeKey(sku)] != "":
+				row.Outcome, row.Reason = ImportSkip, "Its code is already used by "+packOf[barcodeKey(sku)]+". Existing products are not changed."
+			case slices.ContainsFunc(append([]string{sku}, codes...), func(c string) bool { return c != "" && seenAny[strings.ToLower(c)] }):
+				row.Outcome, row.Reason = ImportSkip, "Its code repeats an earlier row in this file."
+			case alike.sku != "" && !strings.EqualFold(alike.sku, sku) && alike.name == label(row.product):
+				row.Outcome, row.Reason = ImportSkip, "This looks like the product you already have with SKU "+alike.sku+": only the zeros in front differ. If it is a different product, give it another name or SKU."
+			case t.byName && t.source == "" && sku == "" && len(codes) == 0 && row.product.Family == row.product.Name && unsized[strings.ToLower(row.product.Name)]:
+				row.Outcome, row.Reason = ImportSkip, "You already have “"+row.product.Name+"” without “"+row.product.Variant+"”, in your catalog or earlier in this file. Add a SKU or barcode if this is a different product."
+			case t.byName && sku == "" && len(codes) == 0 && row.product.Family == "" && named[strings.ToLower(row.product.Name)]:
+				// With no SKU or barcode the name is all there is to go by.
+				// Without this, uploading the same file again adds every
+				// such product again (#627).
+				row.Outcome, row.Reason = ImportSkip, "A product with this name is already in your catalog or earlier in this file. Add a SKU or barcode if it is a different product."
 			default:
 				row.Outcome = ImportCreate
+				if p := row.product; p.Price > 0 && p.Cost > p.Price {
+					if dearer++; dearest == "" {
+						dearest = fmt.Sprintf("%s (row %d)", row.Name, row.Line)
+					}
+				}
+				if alike.sku != "" && !strings.EqualFold(alike.sku, sku) {
+					if zeros++; zerosAt == "" {
+						zerosAt = fmt.Sprintf("%s in row %d and %s", row.product.SKU, row.Line, alike.sku)
+					}
+				}
+				unsold[row.product.Status]++
+				named[strings.ToLower(row.product.Name)] = true
 				if row.product.Family != "" {
 					variants[variantKey(row.product)] = true
+				} else {
+					unsized[strings.ToLower(row.product.Name)] = true
+				}
+				if allDigits(sku) {
+					skuNumber[strings.TrimLeft(sku, "0")] = numbered{row.product.SKU, label(row.product)}
 				}
 			}
 			if sku != "" {
-				seenSKU[sku] = true
+				seenSKU[sku], seenAny[sku] = true, true
 			}
 			for _, c := range lower {
 				seenCode[c] = true
+			}
+			for _, c := range codes {
+				seenAny[strings.ToLower(c)] = true
 			}
 		}
 		switch row.Outcome {
 		case ImportCreate:
 			out.Create++
+		case ImportUpdate:
+			out.Update++
 		case ImportSkip:
 			out.Skip++
 		case ImportError:
@@ -313,22 +627,114 @@ func (s *ProductService) PlanImport(ctx context.Context, workspaceID int, src []
 		}
 		out.Rows = append(out.Rows, row)
 	}
+	if t.byName {
+		for _, k := range []struct{ status, as string }{{domain.ProductStatusDraft, "as a draft"}, {domain.ProductStatusArchived, "as archived"}} {
+			if n := unsold[k.status]; n > 0 {
+				out.Notes = append(out.Notes, fmt.Sprintf("%d %s in %s, as your file says, so %s not for sale yet.", n, plural(n, "product comes", "products come"), k.as, plural(n, "it is", "they are")))
+			}
+		}
+	}
+	if zeros > 0 {
+		out.Notes = append(out.Notes, fmt.Sprintf("%d %s from another product's only by zeros in front, such as %s. Check that they are different products.", zeros, plural(zeros, "SKU differs", "SKUs differ"), zerosAt))
+	}
+	if dearer > 0 {
+		out.Notes = append(out.Notes, fmt.Sprintf("%d %s more than %s for, such as %s. Check that the cost is for one unit, not a whole case.",
+			dearer, plural(dearer, "product costs", "products cost"), plural(dearer, "it sells", "they sell"), dearest))
+	}
 	if cutDescriptions > 0 {
 		out.Notes = append(out.Notes, fmt.Sprintf("%d %s longer than 2,000 characters, so only the first 2,000 are kept.",
 			cutDescriptions, plural(cutDescriptions, "description was", "descriptions were")))
 	}
+	if free > 0 {
+		out.Notes = append(out.Notes, fmt.Sprintf("%d %s 0 in your file for a product that has one now. %s left as %s.", free,
+			plural(free, "price or cost is", "prices or costs are"), plural(free, "It is", "They are"), plural(free, "it is", "they are")))
+	}
 	return out, nil
+}
+
+// changeTexts adds to c the texts that the row p changes on old. described is
+// the file's whole description. An error says why one can't be saved.
+func (t importTable) changeTexts(c *domain.ImportChange, old, p domain.Product, described string) error {
+	normalizeProduct(&p)
+	line := func(s string) string { return strings.Join(strings.Fields(s), " ") }
+	// A spreadsheet changes how lines end, and that is no change.
+	lines := func(s string) string {
+		return strings.TrimSpace(strings.NewReplacer("\r\n", "\n", "\r", "\n", "\u00a0", " ").Replace(s))
+	}
+	if t.update["name"] && p.Name != "" && p.Name != line(old.Name) {
+		c.Name = &[2]string{old.Name, p.Name}
+	}
+	if t.update["brand"] && p.Brand != "" && p.Brand != line(old.Brand) {
+		c.Brand = &[2]string{old.Brand, p.Brand}
+	}
+	if t.update["category"] && p.Category != "" && p.Category != line(old.Category) {
+		c.Category = &[2]string{old.Category, p.Category}
+	}
+	if t.update["description"] && p.Description != "" && lines(described) != lines(old.Description) {
+		c.Description = &[2]string{old.Description, p.Description}
+	}
+	// The same limits as the product's own page.
+	check := domain.Product{Name: old.Name, Status: domain.ProductStatusActive}
+	for _, x := range c.Texts() {
+		switch x.Key {
+		case "name":
+			check.Name = x.Value[1]
+		case "brand":
+			check.Brand = x.Value[1]
+		case "category":
+			check.Category = x.Value[1]
+		}
+	}
+	if errs := validateProduct(check); errs != nil {
+		return errs
+	}
+	return nil
+}
+
+// sizeWord is a number, size or unit: two products that share only these are
+// not alike.
+var sizeWord = regexp.MustCompile(`^(?:\d+\pL{0,3}|oz|fl|ml|cl|l|lt|g|gr|kg|mg|lb|lbs|ct|pk|pack|pc|pcs|ea|each|gal|qt|pt|in|ft|cm|mm|m|x|s|xs|xl|xxl|of|the|and|with|size|small|medium|large)$`)
+
+// nameWords are the words and numbers of a name, in lower case.
+func nameWords(s string) []string {
+	return strings.FieldsFunc(strings.ToLower(s), func(r rune) bool { return !unicode.IsLetter(r) && !unicode.IsDigit(r) && !unicode.IsMark(r) })
 }
 
 // CommitImport adds the rows the plan marks as creatable. It runs the same
 // plan first, so a retry after a partial import skips what is already there.
 func (s *ProductService) CommitImport(ctx context.Context, workspaceID int, src []byte, by domain.User) (ImportResult, error) {
+	return s.CommitImportOnce(ctx, workspaceID, src, by, "")
+}
+
+// CommitImportOnce is CommitImport for a submitted form. key stands for
+// that form and this file, and each row gets its own key from it, so a
+// repeat, even at the same time, adds each row once and finishes an import
+// that was cut off. A row the form already added counts as created. "" means
+// no repeat check.
+func (s *ProductService) CommitImportOnce(ctx context.Context, workspaceID int, src []byte, by domain.User, key string) (ImportResult, error) {
 	plan, err := s.PlanImport(ctx, workspaceID, src)
 	if err != nil {
 		return ImportResult{}, err
 	}
+	made := map[string]int{}
+	if key != "" {
+		keys := make([]string, len(plan.Rows))
+		for i := range plan.Rows {
+			keys[i] = key + "-" + strconv.Itoa(i)
+			plan.Rows[i].product.RequestKey = keys[i]
+		}
+		// Read after the plan: a row the plan skips because a repeat of
+		// this form just added it is then found here.
+		if made, err = s.repo.ByRequestKeys(ctx, workspaceID, keys); err != nil {
+			return ImportResult{}, err
+		}
+	}
 	var res ImportResult
 	for _, row := range plan.Rows {
+		if _, ok := made[row.product.RequestKey]; ok {
+			res.Created++
+			continue
+		}
 		switch row.Outcome {
 		case ImportSkip:
 			res.Skipped++
@@ -353,11 +759,55 @@ func (s *ProductService) CommitImport(ctx context.Context, workspaceID int, src 
 // importMoneyIn reads a price or cost from a file for a business in c. An
 // amount in another currency is an error on its row, never taken as c.
 func importMoneyIn(c currency.Currency, v, label string) (float64, string) {
-	plain, err := c.Plain(v)
+	plain, err := c.PlainTyped(v)
 	if err != nil {
 		return 0, label + ": " + err.Error()
 	}
 	return importMoney(plain, label)
+}
+
+// barcodeKey is a barcode for comparing. The zeros in front of a number as
+// long as a barcode carry nothing: 012000001291 and 0012000001291 are one
+// product, and a spreadsheet drops them. Shorter codes are a shop's own.
+func barcodeKey(b string) string {
+	if len(b) >= 8 && len(b) <= 14 && allDigits(b) {
+		return "number " + strings.TrimLeft(b, "0")
+	}
+	return strings.ToLower(b)
+}
+
+// numberKey is a code for doubting a match: a number of any length without
+// the zeros in front, since a spreadsheet drops them from short ones too.
+func numberKey(c string) string {
+	if allDigits(c) {
+		return "number " + strings.TrimLeft(c, "0")
+	}
+	return strings.ToLower(c)
+}
+
+// sameBarcodes are the ways to write the numbers among codes, with more or
+// fewer zeros in front.
+func sameBarcodes(codes []string) (out []string) {
+	for _, b := range codes {
+		if number, is := strings.CutPrefix(barcodeKey(b), "number "); is {
+			for n := max(8, len(number)); n <= 14; n++ {
+				out = append(out, strings.Repeat("0", n-len(number))+number)
+			}
+		}
+	}
+	return out
+}
+
+// grouped is a number with commas between its thousands. "0,125" is not.
+var grouped = regexp.MustCompile(`^-?[1-9]\d{0,2}(?:,\d{3})+(?:\.\d+)?$`)
+
+// ungroup takes the commas out of a grouped number. Any other comma stays,
+// so that "12,00" is refused and not read as 1200 (#627).
+func ungroup(v string) string {
+	if grouped.MatchString(v) {
+		return strings.ReplaceAll(v, ",", "")
+	}
+	return v
 }
 
 // importMoney reads a price or cost such as "12.50" or "$1,250".
@@ -365,10 +815,10 @@ func importMoney(v, label string) (float64, string) {
 	if v == "" {
 		return 0, ""
 	}
-	f, err := strconv.ParseFloat(strings.NewReplacer("$", "", ",", "").Replace(v), 64)
+	f, err := strconv.ParseFloat(ungroup(strings.TrimSpace(strings.TrimPrefix(v, "$"))), 64)
 	// ParseFloat also reads "NaN" and "Inf"; neither is an amount (#1285).
 	// Prices and costs are NUMERIC(12,2), so anything larger can't be saved.
-	if err != nil || math.IsNaN(f) || math.IsInf(f, 0) || f < 0 {
+	if err != nil || strings.ContainsAny(v, "eExX") || math.IsNaN(f) || math.IsInf(f, 0) || f < 0 {
 		return 0, label + " must be an amount such as 12.50."
 	}
 	if f > MaxImportAmount {

@@ -16,7 +16,9 @@ type invoiceReversal struct {
 
 // reverseOrderInvoices undoes an open order's invoices inside the caller's
 // transaction, with the same steps staff take by hand today: each payment
-// is removed with its journal mirrored (DeletePayment), then the invoice is
+// is removed with its journal mirrored (DeletePayment) and kept as a
+// returned payment, so the drawer and the reports show the money going back
+// on rev.Day and keep the receipt on its own day (#1371), then the invoice is
 // voided with its issue and cost journals mirrored (SetStatus). Nothing
 // here calls a payment provider: money already handed over must be given
 // back by the store. It refuses an order whose sale is already in a counter
@@ -51,16 +53,17 @@ func reverseOrderInvoices(ctx context.Context, tx pgx.Tx, workspaceID, orderID i
 			id     int
 			method string
 			cents  int64
+			paidOn time.Time
 		}
 		prows, err := tx.Query(ctx, `
-			SELECT id, method, round(amount * 100)::bigint FROM invoice_payments
+			SELECT id, method, round(amount * 100)::bigint, paid_on FROM invoice_payments
 			WHERE workspace_id = $1 AND invoice_id = $2 ORDER BY id`, workspaceID, invoiceID)
 		if err != nil {
 			return fmt.Errorf("read invoice payments: %w", err)
 		}
 		payments, err := pgx.CollectRows(prows, func(row pgx.CollectableRow) (payment, error) {
 			var p payment
-			err := row.Scan(&p.id, &p.method, &p.cents)
+			err := row.Scan(&p.id, &p.method, &p.cents, &p.paidOn)
 			return p, err
 		})
 		if err != nil {
@@ -70,6 +73,12 @@ func reverseOrderInvoices(ctx context.Context, tx pgx.Tx, workspaceID, orderID i
 			if _, err := tx.Exec(ctx, `DELETE FROM invoice_payments WHERE id = $1 AND invoice_id = $2 AND workspace_id = $3`,
 				p.id, invoiceID, workspaceID); err != nil {
 				return fmt.Errorf("remove payment: %w", err)
+			}
+			if _, err := tx.Exec(ctx, `
+				INSERT INTO invoice_payment_returns (workspace_id, invoice_id, payment_id, method, cents, paid_on, returned_on, returned_by)
+				VALUES ($1, $2, $3, $4, $5, $6, $7, $8)`,
+				workspaceID, invoiceID, p.id, p.method, p.cents, p.paidOn, rev.Day, nullIfZero(rev.ActorID)); err != nil {
+				return fmt.Errorf("record returned payment: %w", err)
 			}
 			if err := reverseInvoicePayment(ctx, tx, workspaceID, invoiceID, p.id, rev.Day, p.method, p.cents); err != nil {
 				return err
