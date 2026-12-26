@@ -4007,7 +4007,20 @@
       "permission": "owner-admin",
       "status": "blocked:no-typed-tool",
       "tool": "",
-      "autonomy": "none"
+      "autonomy": "none",
+      "note": "Routines (#1427): reads an Excel or CSV file and shows what it adds, asking which sheet when there are several. Only the press of Add saves, as drafts that nothing runs until the owner turns them on."
+    },
+    {
+      "key": "GET /routines/template",
+      "surface": "route",
+      "route": "GET /routines/template",
+      "job": "team-operations",
+      "service": "services.RoutineService",
+      "permission": "owner-admin",
+      "status": "exception:read-only",
+      "tool": "",
+      "autonomy": "none",
+      "note": "Routines (#1427): downloads a blank sheet to write routines in. It changes nothing."
     },
     {
       "key": "POST /routines/approve",

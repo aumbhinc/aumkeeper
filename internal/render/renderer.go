@@ -270,6 +270,8 @@ type RenderData struct {
 	MyDay MyDayView
 	// Checklists is the daily checklist progress and management page (/checklists).
 	Checklists ChecklistsView
+	// RoutineImport is what a spreadsheet of routines would add (#1427).
+	RoutineImport RoutineImportView
 	// Routines is the routines setup page, and Round one round or a report.
 	Routines RoutinesView
 	Round    RoundView
