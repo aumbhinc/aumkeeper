@@ -14,6 +14,7 @@ import (
 	"strings"
 	"unicode"
 
+	"aumkeeper/internal/currency"
 	"aumkeeper/internal/domain"
 )
 
@@ -59,6 +60,10 @@ type ImportRow struct {
 	// Unlike: the two names have no word in common.
 	Unlike   bool
 	Archived bool
+	// Doubt says why the row looks unlike the rest of its file, or unlike
+	// its product in the catalog: a comma too many and one too few can move
+	// values into the wrong columns. It is not refused for this (#1420).
+	Doubt string
 }
 
 // Product is the product the row would add.
@@ -130,6 +135,9 @@ type importTable struct {
 	// unsure is why no row is read until the owner chooses the price column.
 	unsure string
 	marks  []string // currencies named beside amounts, upper case
+	// doubts says, by line of the file, why a row looks unlike the rest of
+	// its file. It is pointed out, not refused (#1420).
+	doubts map[int]string
 }
 
 var utf8BOM = []byte{0xEF, 0xBB, 0xBF}
@@ -220,6 +228,7 @@ func (s *ProductService) planTable(ctx context.Context, workspaceID int, t impor
 	byID, idsOf := map[int]domain.Product{}, map[string][]int{} // by SKU or barcode
 	near, nearPack := map[string][]int{}, map[string]string{}   // by numberKey, only to doubt a match
 	packOf := map[string]string{}                               // codes of a case or other pack
+	nameOwner := map[string]int{}                               // by name, -1 for more than one
 	for _, p := range existing {
 		byID[p.ID] = p
 		sku := strings.ToLower(p.SKU)
@@ -242,6 +251,11 @@ func (s *ProductService) planTable(ctx context.Context, workspaceID int, t impor
 			}
 		}
 		named[strings.ToLower(p.Name)] = true
+		if k := strings.ToLower(p.Name); p.Variant == "" && nameOwner[k] == 0 {
+			nameOwner[k] = p.ID
+		} else {
+			nameOwner[k] = -1 // two products: the name says neither
+		}
 		skuOwner[strings.ToLower(p.SKU)] = p.Name
 		if allDigits(p.SKU) {
 			skuNumber[strings.TrimLeft(p.SKU, "0")] = numbered{p.SKU, label(p)}
@@ -284,6 +298,14 @@ func (s *ProductService) planTable(ctx context.Context, workspaceID int, t impor
 	}
 
 	out := ImportPreview{Source: t.source, Ignored: t.ignored, Notes: t.notes, Only: only}
+	// Rows whose price or cost is far from their product's in the catalog,
+	// and how many could be compared (#1420).
+	type far struct {
+		row int
+		why string
+	}
+	var farRows []far
+	compared := 0
 	cutDescriptions, dearer, dearest, zeros, zerosAt := 0, 0, "", 0, ""
 	unsold := map[string]int{}       // products added as a draft or archived
 	shortened := map[string]string{} // over-long cells, by what the file said
@@ -337,8 +359,8 @@ func (s *ProductService) planTable(ctx context.Context, workspaceID int, t impor
 		p.Attributes = attrs
 		p.Barcodes = codes
 		var priceErr, costErr, stockErr, codeErr string
-		p.Price, priceErr = importMoney(cell("price"), "Price")
-		p.Cost, costErr = importMoney(cell("cost"), "Cost")
+		p.Price, priceErr = importMoneyIn(s.currency, cell("price"), "Price")
+		p.Cost, costErr = importMoneyIn(s.currency, cell("cost"), "Cost")
 		if v := cell("stock"); v != "" {
 			n, err := strconv.Atoi(ungroup(v))
 			switch {
@@ -614,6 +636,23 @@ func (s *ProductService) planTable(ctx context.Context, workspaceID int, t impor
 				seenAny[strings.ToLower(c)] = true
 			}
 		}
+		if row.Outcome != ImportError && t.skipped[i] == "" {
+			row.Doubt = t.doubts[row.Line]
+			match := 0
+			switch {
+			case len(owners) == 1 && pack == "":
+				match = owners[0]
+			case len(owners) == 0 && row.SKU == "" && len(codes) == 0 && p.Family == "":
+				match = nameOwner[strings.ToLower(p.Name)]
+			}
+			if old, ok := byID[match]; ok && match > 0 {
+				compared++
+				read := func(f string) bool { return cell(f) != "" }
+				if why := catalogDoubt(old, p, read, row.Change); why != "" {
+					farRows = append(farRows, far{len(out.Rows), why})
+				}
+			}
+		}
 		switch row.Outcome {
 		case ImportCreate:
 			out.Create++
@@ -625,6 +664,17 @@ func (s *ProductService) planTable(ctx context.Context, workspaceID int, t impor
 			out.Errors++
 		}
 		out.Rows = append(out.Rows, row)
+	}
+	// A few rows far from the catalog are pointed out one by one. Many mean
+	// a column read as the wrong thing, or a list of other prices.
+	if len(farRows) <= max(2, compared/10) {
+		for _, f := range farRows {
+			if out.Rows[f.row].Doubt == "" {
+				out.Rows[f.row].Doubt = f.why
+			}
+		}
+	} else {
+		out.Notes = append(out.Notes, fmt.Sprintf("%d of the %d products you already have are priced in your file far from your catalog: by 30%% or more. If you didn't expect that, check that the right columns are read as the price and the cost.", len(farRows), compared))
 	}
 	if t.byName {
 		for _, k := range []struct{ status, as string }{{domain.ProductStatusDraft, "as a draft"}, {domain.ProductStatusArchived, "as archived"}} {
@@ -753,6 +803,16 @@ func (s *ProductService) CommitImportOnce(ctx context.Context, workspaceID int, 
 		}
 	}
 	return res, nil
+}
+
+// importMoneyIn reads a price or cost from a file for a business in c. An
+// amount in another currency is an error on its row, never taken as c.
+func importMoneyIn(c currency.Currency, v, label string) (float64, string) {
+	plain, err := c.PlainTyped(v)
+	if err != nil {
+		return 0, label + ": " + err.Error()
+	}
+	return importMoney(plain, label)
 }
 
 // barcodeKey is a barcode for comparing. The zeros in front of a number as

@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"math"
 	"math/rand/v2"
+	"regexp"
 	"slices"
 	"sort"
 	"strconv"
@@ -21,6 +22,16 @@ import (
 type ProductService struct {
 	repo repository.ProductRepository
 	now  func() time.Time
+	// currency is what imported amounts are read in; see InCurrency.
+	currency currency.Currency
+}
+
+// InCurrency returns the service for a business in c: its product files are
+// read in that currency (#1337). Without it they are read as US dollars.
+func (s *ProductService) InCurrency(c currency.Currency) *ProductService {
+	in := *s
+	in.currency = c
+	return &in
 }
 
 func NewProductService(repo repository.ProductRepository) *ProductService {
@@ -648,6 +659,34 @@ func ParseTiers(s string) ([]domain.PriceTier, error) {
 		out = append(out, domain.PriceTier{MinQty: q, Price: v})
 	}
 	return out, nil
+}
+
+var tierBreak = regexp.MustCompile(`[\n;]|,(?:\s|$)`)
+
+// ParseTiersIn reads quantity prices for a business in c. In US dollars it is
+// ParseTiers. In any other currency the price may have the currency's mark
+// and commas ("10+ Rs 1,250"), so only a comma before a space or at the end
+// starts another price. A price that can't be read is a *currency.InputError.
+func ParseTiersIn(c currency.Currency, s string) ([]domain.PriceTier, error) {
+	if c.UsesUSReaders() {
+		return ParseTiers(s)
+	}
+	var plain []string
+	for _, line := range tierBreak.Split(s, -1) {
+		if line = strings.TrimSpace(line); line == "" {
+			continue
+		}
+		end := strings.IndexFunc(line, func(r rune) bool { return r < '0' || r > '9' })
+		if end <= 0 {
+			return nil, errors.New("write each price as quantity and price, such as 10+ 11.50")
+		}
+		price, err := c.PlainTyped(strings.TrimLeft(line[end:], "+:=@ \t"))
+		if err != nil {
+			return nil, err
+		}
+		plain = append(plain, line[:end]+" "+price)
+	}
+	return ParseTiers(strings.Join(plain, "\n"))
 }
 
 // FormatTiers writes tiers the way ParseTiers reads them.

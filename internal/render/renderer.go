@@ -1299,9 +1299,11 @@ type OrderRow struct {
 	Breakdown          bool
 	// Open orders can be marked fulfilled or cancelled.
 	Open bool
-	// InvoiceID / InvoiceCode are set when the order has an invoice.
+	// InvoiceID / InvoiceCode are set when the order has an invoice;
+	// InvoiceVoid when that invoice was voided.
 	InvoiceID   int
 	InvoiceCode string
+	InvoiceVoid bool
 }
 
 // OrderItemRow is one product line of an order.
@@ -2879,7 +2881,10 @@ type AIUsageView struct {
 	AtCap               bool
 	Stopped             bool   // the platform stop is on
 	OwnerCap            string // the owner's own cap in dollars, "" when none
-	Features            []AIFeatureUse
+	// LabelUSD says "US dollars" at the cap field: the business uses another
+	// currency (#1343).
+	LabelUSD bool
+	Features []AIFeatureUse
 }
 
 // AIFeatureUse is one feature's line on the AI spending card.

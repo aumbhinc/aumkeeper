@@ -123,3 +123,14 @@ func TestGuideHandlerGroundsQuestionsNotDrafts(t *testing.T) {
 type fakeProducts []domain.Product
 
 func (f fakeProducts) ListProducts(_ context.Context, _ int) ([]domain.Product, error) { return f, nil }
+
+// A business's prices reach the model in its own currency (#1342).
+func TestGuideGrounderUsesTheBusinessCurrency(t *testing.T) {
+	g := &GuideGrounder{Products: fakeProducts{{WorkspaceID: 1, Name: "Tea", Price: 1500, Status: domain.ProductStatusActive}}}
+	for code, want := range map[string]string{"NPR": "Price Rs 1,500.00;", "USD": "Price $1,500.00;"} {
+		facts := g.Facts(context.Background(), domain.Account{Workspace: &domain.Workspace{ID: 1, Currency: code}})
+		if len(facts) != 1 || !strings.HasPrefix(facts[0].Text, want) {
+			t.Errorf("%s: %+v", code, facts)
+		}
+	}
+}

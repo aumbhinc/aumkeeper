@@ -1,6 +1,7 @@
 package handlers
 
 import (
+	"cmp"
 	"errors"
 	"fmt"
 	"log"
@@ -168,7 +169,14 @@ func (h *PricingCheckHandler) create(w http.ResponseWriter, r *http.Request, acc
 	f := r.PostForm
 	typed := render.PricingCheckView{Label: strings.TrimSpace(f.Get("label")), Price: f.Get("price"), UnitCost: f.Get("cost"),
 		Fixed: f.Get("fixed"), Units: f.Get("units")}
-	s, err := parsePricingScenario(typed.Price, typed.UnitCost, typed.Fixed, typed.Units)
+	price, err1 := typedMoney(r, typed.Price)
+	cost, err2 := typedMoney(r, typed.UnitCost)
+	fixed, err3 := typedMoney(r, typed.Fixed)
+	if err := cmp.Or(err1, err2, err3); err != nil {
+		h.start(w, r, http.StatusBadRequest, err.Error(), typed)
+		return
+	}
+	s, err := parsePricingScenario(price, cost, fixed, typed.Units)
 	if err != nil {
 		h.start(w, r, http.StatusBadRequest, pricingMessage(businessCurrency(r), err), typed)
 		return
@@ -275,10 +283,13 @@ func (h *PricingCheckHandler) detail(w http.ResponseWriter, r *http.Request, id,
 	// ?try= previews a price without saving anything.
 	if try := strings.TrimSpace(r.URL.Query().Get("try")); try != "" && c.DecidedAt == nil {
 		d.TestPrice = try
-		cents, perr := moneyc.Parse(try)
+		plain, typedErr := typedMoney(r, try)
+		cents, perr := moneyc.Parse(plain)
 		scn := c.Scenario
 		scn.PriceCents = int64(cents)
-		if perr != nil || scn.Validate() != nil {
+		if typedErr != nil {
+			errMsg, status = typedErr.Error(), http.StatusBadRequest
+		} else if perr != nil || scn.Validate() != nil {
 			errMsg, status = priceHint(cur, "try"), http.StatusBadRequest
 		} else {
 			testCents, d.Exploring = &scn.PriceCents, true
@@ -310,7 +321,12 @@ func (h *PricingCheckHandler) act(w http.ResponseWriter, r *http.Request, acct d
 	case "verify":
 		done, err = "verify", repository.VerifyPricingCosts(ctx, h.DB, ws, id, note)
 	case "test":
-		cents, perr := moneyc.Parse(f.Get("test_price"))
+		typed, typedErr := typedMoney(r, f.Get("test_price"))
+		if typedErr != nil {
+			h.detail(w, r, id, http.StatusBadRequest, typedErr.Error())
+			return
+		}
+		cents, perr := moneyc.Parse(typed)
 		if perr != nil || cents <= 0 {
 			h.detail(w, r, id, http.StatusBadRequest, priceHint(businessCurrency(r), "test"))
 			return

@@ -17,10 +17,12 @@ api/handlers/industries.go	{Label: "Sales", Value: "$14,920.00", Strong: true},
 api/handlers/industries.go	{Label: "Sales", Value: "$2,184.30", Strong: true},
 api/handlers/industries.go	{Label: "Unpaid", Value: "$1,284.50", Tag: "2 invoices", TagKind: "late", Strong: true},
 api/handlers/plan_profit.go	v.Error = "Enter amounts of zero or more (up to $100 million), shares from 0 to 100 and hours up to 100,000 a month."
-api/static/js/assistant.js	lines.push(desc + (pack > 0 ? " (case of " + pack + ")" : "") + " | qty " + qty + " | unit cost $" + cost);
+api/static/js/assistant.js	const symbol = document.documentElement.dataset.currencySymbol || "$";
+api/static/js/assistant.js	if (own !== "$") cost = cost.replace(/^\./, "");
 api/static/js/product-labels.js	const symbol = document.documentElement.dataset.currencySymbol || '$';
 api/static/js/product-summary.js	const symbol = (document.documentElement.dataset.currencySymbol || '$').trim();
 api/templates/addorder.html	const CUR = document.documentElement.dataset, SYM = CUR.currencySymbol || "$", LAKH = "currencyLakh" in CUR;
+api/templates/addorder.html	if (SYM === "$") return s.split("$").join("");
 api/templates/business_plan.html	<div class="ctl money"><span class="pre" aria-hidden="true">$</span><input id="bp-capital" name="capital" type="number" inputmode="numeric" min="0" max="100000000" step="1" required placeholder="25,000" value="{{ $p.Capital }}" aria-describedby="bp-capital-hint{{ with index $e "capital" }} bp-capital-err{{ end }}"{{ with index $e "capital" }} aria-invalid="true"{{ end }}></div>
 api/templates/business_plan.html	<div class="ctl money"><span class="pre" aria-hidden="true">$</span><input id="bp-fixed" name="fixed" type="number" inputmode="numeric" min="0" max="100000000" step="1" required placeholder="4,000" value="{{ $p.Fixed }}" aria-describedby="bp-fixed-hint{{ with index $e "fixed" }} bp-fixed-err{{ end }}"{{ with index $e "fixed" }} aria-invalid="true"{{ end }}></div>
 api/templates/business_plan.html	<div class="ctl money"><span class="pre" aria-hidden="true">$</span><input id="bp-revenue" name="revenue" type="number" inputmode="numeric" min="0" max="100000000" step="1" required placeholder="12,000" value="{{ $p.Revenue }}" aria-describedby="bp-revenue-hint{{ with index $e "revenue" }} bp-revenue-err{{ end }}"{{ with index $e "revenue" }} aria-invalid="true"{{ end }}></div>
@@ -39,7 +41,6 @@ api/templates/home.html	<div class="task"><span class="t">Cash · Dec 2</span><s
 api/templates/home.html	<div class="task"><span class="t">Total</span><strong>$1,284.50</strong></div>
 api/templates/home.html	<div class="task"><span class="t">Zelle · Dec 5</span><span class="paid">−$500.00</span></div>
 api/templates/home.html	<div class="task"><strong class="t">Balance due</strong><strong>$284.50</strong></div>
-api/templates/partials/assistant_bar.html	<button type="button" class="ak-chip" data-example="Received 12 boxes of coffee beans from Rivera Wholesale at $6.50 each">Enter a supplier delivery</button>
 api/templates/plan_profit.html	<div class="ctl money"><span class="pre" aria-hidden="true">$</span><input id="added_sales" name="added_sales" type="number" inputmode="decimal" min="0" step="any" value="{{ $m.AddedSales }}" aria-describedby="added_sales-hint"></div>
 api/templates/plan_profit.html	<div class="ctl money"><span class="pre" aria-hidden="true">$</span><input id="other" name="other" type="number" inputmode="decimal" min="0" step="any" value="{{ $m.Other }}" aria-describedby="other-hint"></div>
 api/templates/plan_profit.html	<div class="ctl money"><span class="pre" aria-hidden="true">$</span><input id="sales" name="sales" type="number" inputmode="decimal" min="0" step="any" required value="{{ $m.Sales }}" aria-describedby="sales-hint"></div>
@@ -57,8 +58,6 @@ examples/ask-aum/index.html	<textarea id="raw" rows="4" placeholder="Green tea 1
 examples/ask-aum/index.html	>Unit price ($)<input
 examples/ask-aum/invoice.js	$("raw").value = "Green tea 12 $3.50\nHoney 6 $5.25\nOat milk 8 $2.00";
 examples/ask-aum/invoice.js	$("total").textContent = ok ? "$" + (sum / 100).toFixed(2) : "Check fields";
-internal/assistant/invoice_match.go	price := fmt.Sprintf("$%.2f", m.Price)
-internal/assistant/invoice_photo.go	return fmt.Sprintf("$%d.%02d", cents/100, cents%100)
 internal/domain/pricing_check.go	return fmt.Errorf("%w: monthly fixed costs must be from $0 to $1,000,000,000", ErrInvalidPricingScenario)
 internal/domain/pricing_check.go	return fmt.Errorf("%w: price must be above $0 and at most $1,000,000", ErrInvalidPricingScenario)
 internal/domain/pricing_check.go	return fmt.Errorf("%w: unit cost must be from $0 to $1,000,000", ErrInvalidPricingScenario)
@@ -69,5 +68,4 @@ internal/repository/product_repo.go	COALESCE(f.name,''), p.variant, p.manufactur
 internal/repository/product_search.go	var onReorderList = `(p.status = 'active' AND (p.stock_quantity <= 0 OR (p.reorder_level > 0 AND p.stock_quantity <= p.reorder_level)) AND NOT ` + neverCounted("$1") + `)`
 internal/repository/product_search.go	where = append(where, "p.status = 'active'", neverCounted("$1"))
 internal/repository/prospect_workspace.go	return fmt.Sprintf("historical $%d.%02d, unconfirmed", c/100, c%100)
-internal/services/assistant_drafts.go	"Prices changed since you checked. The total is now $%.2f. Check the sale again, then confirm.", domain.Dollars(pv.Total))}
 internal/services/product_import.go	"USD": {"$", "USD", "US$", "US $"}, "CAD": {"$", "CAD", "CA$", "CA $"}, "AUD": {"$", "AUD"},
