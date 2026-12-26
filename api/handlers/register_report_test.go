@@ -160,3 +160,38 @@ func TestRegisterReportCautions(t *testing.T) {
 		t.Error("the sales card says what the file doesn't")
 	}
 }
+
+type someProducts struct {
+	repository.ProductRepository
+	list []domain.Product
+}
+
+func (p someProducts) List(context.Context, int) ([]domain.Product, error) { return p.list, nil }
+
+// A dish is cooked when it's ordered, so a day's report never asks the owner
+// to count it (#1158). A counted product the register sold past its count
+// still gets the hint.
+func TestRegisterReportDishNotCounted(t *testing.T) {
+	h := NewRegisterReportHandler(nil, services.NewProductService(someProducts{list: []domain.Product{
+		{ID: 1, Name: "Fried chicken", SKU: "FC", Price: 9, Cost: 3, MadeToOrder: true},
+		{ID: 2, Name: "Soda", SKU: "SODA", Price: 2, Cost: 1, StockQuantity: 3},
+	}}), nil, nil)
+	items, err := h.items(context.Background(), 1, 2)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if items[0].Stock != posreport.StockNotTracked {
+		t.Errorf("dish stock = %v, want not tracked", items[0].Stock)
+	}
+	if items[1].Stock != posreport.StockCounted {
+		t.Errorf("soda stock = %v, want counted", items[1].Stock)
+	}
+	day := time.Date(2026, 12, 26, 0, 0, 0, 0, time.UTC)
+	res := posreport.Analyze(posreport.Input{Items: items, Report: posreport.Report{From: day, To: day, Lines: []posreport.Line{
+		{Row: 1, Date: day, Code: "FC", Name: "Fried chicken", QtyMilli: 40_000, NetCents: 36_000},
+		{Row: 2, Date: day, Code: "SODA", Name: "Soda", QtyMilli: 5_000, NetCents: 1_000},
+	}}})
+	if len(res.StockHints) != 1 || res.StockHints[0].ItemID != 2 {
+		t.Errorf("stock hints = %+v, want only the soda", res.StockHints)
+	}
+}

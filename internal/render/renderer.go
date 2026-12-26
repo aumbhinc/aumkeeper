@@ -566,6 +566,9 @@ type ProductReportRow struct {
 	Margin         string
 	CostKnown      bool
 	HasMargin      bool
+	// MadeToOrder: the cost is the owner's estimate for a dish (#1158), so
+	// the profit and margin are incomplete. On the total, some row's is.
+	MadeToOrder bool
 }
 
 // DayBar is one day in the sales chart; Pct is its height (0-100).
@@ -656,8 +659,10 @@ type InvoiceRow struct {
 	SellerNumber, SellerNumberLabel string
 	IssueDate                       string
 	DueDate                         string
-	PaidOn                          string
-	Amount                          float64
+	// IssueISO and DueISO fill the change dates form ("2026-10-29").
+	IssueISO, DueISO, OrderDate string
+	PaidOn                      string
+	Amount                      float64
 	// Status is unpaid, overdue, paid or void.
 	Status      string
 	StatusLabel string // "Unpaid", "Overdue", "Paid", "Void"

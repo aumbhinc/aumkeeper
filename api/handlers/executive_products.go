@@ -160,7 +160,7 @@ func (h *ExecutiveHandler) Products(w http.ResponseWriter, r *http.Request) {
 func productReportRow(p domain.ProductReportRow) render.ProductReportRow {
 	row := render.ProductReportRow{
 		Name: p.Name, SKU: p.SKU, Units: p.Units,
-		Sales: float64(p.SalesCents) / 100, CostKnown: p.CostKnown,
+		Sales: float64(p.SalesCents) / 100, CostKnown: p.CostKnown, MadeToOrder: p.MadeToOrder,
 	}
 	if p.ProductID > 0 {
 		row.URL = "/products/" + strconv.Itoa(p.ProductID)
@@ -176,13 +176,21 @@ func productReportRow(p domain.ProductReportRow) render.ProductReportRow {
 
 // writeProductReport writes one row per product in the order given, then the
 // totals. Cost, profit and margin are left empty when the cost isn't known.
-// The last column names the currency of the row's amounts. There is no
-// byte-order mark, as in the other CSV downloads.
+// A dish's cost is the owner's estimate (#1158), so its Note says so and that
+// its margin is incomplete, or missing with no estimate. The last column
+// names the currency of the row's amounts. There is no byte-order mark, as in
+// the other CSV downloads.
 func writeProductReport(cw *csv.Writer, report domain.ProductReport, code string) error {
 	row := func(name, sku string, p domain.ProductReportRow) []string {
 		cost, profit, margin, note := "", "", "", "cost missing"
+		if p.MadeToOrder {
+			note = "made to order: no cost estimate, margin missing"
+		}
 		if v, ok := p.Profit(); ok {
 			cost, profit, note = csvMoney(p.CostCents), csvMoney(v), ""
+			if p.MadeToOrder {
+				note = "made to order: cost is your estimate, margin incomplete"
+			}
 		}
 		if m, ok := p.Margin(); ok {
 			margin = m
@@ -195,7 +203,15 @@ func writeProductReport(cw *csv.Writer, report domain.ProductReport, code string
 	}
 	if len(report.Rows) > 0 {
 		cw.Write(nil)
-		cw.Write(row("Total", "", report.Total))
+		total := row("Total", "", report.Total)
+		if report.Total.MadeToOrder {
+			if report.Total.CostKnown {
+				total[7] = "includes your cost estimates for dishes, margin incomplete"
+			} else {
+				total[7] = "cost missing; includes dishes"
+			}
+		}
+		cw.Write(total)
 	}
 	cw.Flush()
 	return cw.Error()

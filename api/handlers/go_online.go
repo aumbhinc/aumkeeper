@@ -308,7 +308,7 @@ func (h *GoOnlineHandler) showReview(w http.ResponseWriter, r *http.Request, vie
 	// An address, a price and stock: start from ordering. Otherwise from
 	// asking, so an item never goes live as sold out or with no way to buy.
 	view.Sell = repository.SellQuote
-	if view.PickupReady && view.Price != "" && p.StockQuantity > 0 {
+	if view.PickupReady && view.Price != "" && p.SellableStock() > 0 {
 		view.Sell = repository.SellOrder
 	}
 	h.render(w, http.StatusOK, "go_online_review.html", view)
