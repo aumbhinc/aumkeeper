@@ -206,7 +206,7 @@ const lineSharesSQL = `
 		    SELECT 1 FROM sale_reversals r WHERE r.order_id = o.id AND r.reversal_date BETWEEN $2 AND $3
 		  ))
 	), line_shares AS (
-		SELECT i.id, i.product_id, i.name, i.quantity, i.pack_units, i.unit_cost_snapshot, i.order_id, o.channel, i.tax_kind, i.tax_rate, o.order_date, o.tax,
+		SELECT i.id, i.product_id, i.name, i.quantity, i.pack_units, i.unit_cost_snapshot, i.stock_tracked, i.order_id, o.channel, i.tax_kind, i.tax_rate, o.order_date, o.tax,
 		       CASE WHEN i.net_cents IS NOT NULL THEN i.net_cents + CASE WHEN o.tax_inclusive THEN i.tax_cents ELSE 0 END
 		            ELSE COALESCE(DIV(o.base * SUM(i.line_total) OVER sold, NULLIF(o.subtotal, 0)), 0)
 		               - COALESCE(DIV(o.base * (SUM(i.line_total) OVER sold - i.line_total), NULLIF(o.subtotal, 0)), 0) END AS share,
@@ -214,7 +214,7 @@ const lineSharesSQL = `
 		FROM orders_in_scope o JOIN order_items i ON i.order_id = o.id
 		WINDOW sold AS (PARTITION BY o.id ORDER BY i.id)
 	), lines AS (
-		SELECT id, order_id, channel, product_id, name, quantity, pack_units, unit_cost_snapshot, order_date,
+		SELECT id, order_id, channel, product_id, name, quantity, pack_units, unit_cost_snapshot, stock_tracked, order_date,
 		       SUM(share) OVER alike AS base, COALESCE(SUM(inside) OVER alike, tax) AS tax,
 		       SUM(share) OVER (alike ORDER BY id) - share AS lo, SUM(share) OVER (alike ORDER BY id) AS hi
 		FROM line_shares WINDOW alike AS (PARTITION BY order_id, tax_kind, tax_rate)
@@ -230,30 +230,33 @@ const lineSharesSQL = `
 // a later reversal is in the report range. units counts single units (a case
 // of 24 is 24). cost_cents is the cost recorded on the sale, or given back by
 // the return, and NULL when it isn't known. uncosted marks a sold line with no
-// recorded cost, and every return of one. The columns of events keep their
-// order: the products report reads them by position.
+// recorded cost, and every return of one. made_to_order marks a dish's line
+// (#1158): its cost is the owner's estimate, not one the books hold. The
+// columns of events keep their order: the products report reads them by
+// position.
 const saleEventsCTE = `
 	WITH ` + lineSharesSQL + `, returns AS (
 		SELECT i.order_id, i.channel, i.product_id, i.name, r.reversal_date, -ri.quantity AS packs,
 		       -ri.quantity * i.pack_units AS units, i.unit_cost_snapshot IS NULL AS uncosted, i.quantity,
-		       i.base, i.tax, i.lo, i.hi - i.lo AS share, -ri.cost_cents AS cost_cents,
+		       i.base, i.tax, i.lo, i.hi - i.lo AS share, -ri.cost_cents AS cost_cents, i.stock_tracked,
 		       SUM(ri.quantity) OVER (PARTITION BY i.id ORDER BY r.id) AS returned
 		FROM lines i JOIN sale_reversal_items ri ON ri.item_id = i.id
 		JOIN sale_reversals r ON r.id = ri.reversal_id
 	), parts AS (
 		SELECT order_id, channel, product_id, name, quantity * pack_units AS units, base, tax, lo, hi,
-		       unit_cost_snapshot * quantity * pack_units * 100 AS cost_cents, TRUE AS sold, unit_cost_snapshot IS NULL AS uncosted
+		       unit_cost_snapshot * quantity * pack_units * 100 AS cost_cents, TRUE AS sold, unit_cost_snapshot IS NULL AS uncosted,
+		       NOT stock_tracked AS made_to_order
 		FROM lines WHERE order_date BETWEEN $2 AND $3
 		UNION ALL -- packs is negative, so hi is below lo and the part is taken off
 		SELECT order_id, channel, product_id, name, units, base, tax,
 		       lo + DIV(share * returned, quantity), lo + DIV(share * (returned + packs), quantity),
-		       cost_cents, FALSE, uncosted
+		       cost_cents, FALSE, uncosted, NOT stock_tracked
 		FROM returns WHERE reversal_date BETWEEN $2 AND $3
 	), events AS (
 		SELECT order_id, channel, product_id, name, units,
 		       (hi - COALESCE(DIV(tax * hi, NULLIF(base, 0)), 0))
 		     - (lo - COALESCE(DIV(tax * lo, NULLIF(base, 0)), 0)) AS net_cents,
-		       cost_cents, sold, uncosted
+		       cost_cents, sold, uncosted, made_to_order
 		FROM parts
 	)`
 
