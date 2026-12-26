@@ -164,6 +164,12 @@ func TestOwnerWordsInAnotherCurrencyAsk(t *testing.T) {
 		{ID: 1, WorkspaceID: shopA, Name: "Green Tea", Status: domain.ProductStatusActive},
 		{ID: 2, WorkspaceID: shopA, Name: "€5 Gift Card", Status: domain.ProductStatusActive},
 		{ID: 3, WorkspaceID: shopA, Name: "Cable", SKU: "INR 40", Status: domain.ProductStatusActive},
+		{ID: 4, WorkspaceID: shopA, Name: "Euro plug adapter", Status: domain.ProductStatusActive},
+		{ID: 5, WorkspaceID: shopA, Name: "AED Trainer", Status: domain.ProductStatusActive},
+		{ID: 6, WorkspaceID: shopA, Name: "CAD drawing", Status: domain.ProductStatusActive},
+		{ID: 7, WorkspaceID: shopA, Name: "SAR tin", Status: domain.ProductStatusActive},
+		{ID: 8, WorkspaceID: shopA, Name: "Phone cable", SKU: "INR cable", Status: domain.ProductStatusActive},
+		{ID: 9, WorkspaceID: shopA, Name: "Euro", Status: domain.ProductStatusActive},
 	}}}
 	for _, c := range []struct {
 		b      Business
@@ -180,11 +186,23 @@ func TestOwnerWordsInAnotherCurrencyAsk(t *testing.T) {
 		{nepal, invoice, Command{InvoiceText: "Green Tea x1\r\n$50.00\r\n"}, "USD (US dollar)"},
 		{usa, invoice, Command{Text: "enter this", InvoiceText: "Green Tea 1 @ €5"}, "EUR"},
 		{usa, invoice, Command{InvoiceText: "Green Tea | qty 1 | unit cost Rs 50"}, "NPR (Nepalese rupee)"},
+		// A catalog name with a currency word in it hides only itself.
+		{usa, sale, Command{Text: "Sold 2 euro plug adapters for 50 EUR"}, "EUR"},
+		{usa, invoice, Command{Text: "bought stock for 50 EUR"}, "EUR"},
+		{usa, invoice, Command{InvoiceText: "€20 invoice"}, "EUR"},
+		{usa, sale, Command{Text: "Sell 3 CAD drawings, paid C$30"}, "CAD"},
+		{usa, sale, Command{Text: "sold 2 euros"}, "EUR"}, // a name that is only a mark hides nothing
 
 		{nepal, sale, Command{Text: "sold 2 green teas for Rs 50"}, ""},
 		{usa, sale, Command{Text: "sold 2 green teas for $50"}, ""},
-		{usa, sale, Command{Text: "Sell 2 €5 gift cards"}, ""}, // its name in the catalog
-		{usa, sale, Command{Text: "Sell 2 inr  40"}, ""},       // its SKU
+		{usa, sale, Command{Text: "Sell 2 €5 gift cards"}, ""},      // its name in the catalog
+		{usa, sale, Command{Text: "Sell 2 inr  40"}, ""},            // its SKU
+		{usa, sale, Command{Text: "Sell 2 euro plug adapters"}, ""}, // names with a currency word
+		{usa, sale, Command{Text: "Sold 2 AED trainers"}, ""},
+		{usa, sale, Command{Text: "Sell 3 CAD drawings"}, ""},
+		{usa, sale, Command{Text: "Sold 10 sar tins"}, ""},
+		{usa, sale, Command{Text: "sold 2 inr cables"}, ""}, // a SKU
+		{usa, sale, Command{Text: "Sold 2 Euro plug adapters for $30"}, ""},
 		{usa, invoice, Command{InvoiceText: "Parle-G Rs 10 pack (case of 12) | qty 1 | unit cost $50"}, ""},
 		{nepal, invoice, Command{InvoiceText: "Green Tea x1 50"}, ""},
 		{nepal, profit, Command{Text: "did I make $50 today?"}, ""}, // no draft to keep out
@@ -193,9 +211,10 @@ func TestOwnerWordsInAnotherCurrencyAsk(t *testing.T) {
 		actor.Business = c.b
 		rt := router(&fakeModel{answer: strings.Replace(c.answer, "%", c.b.Currency, 1)}, shop)
 		for _, got := range []Result{rt.Route(context.Background(), actor, c.cmd), rt.RouteProposal(context.Background(), actor, c.cmd)} {
-			asked := got.Kind == KindClarify && got.Sale == nil && got.Invoice == nil && got.Call == nil &&
+			asked := got.Kind == KindClarify && strings.Contains(got.Message, ", but your business works in ")
+			right := got.Sale == nil && got.Invoice == nil && got.Call == nil &&
 				strings.Contains(got.Message, " is in "+c.shown+", but your business works in "+c.b.Currency)
-			if asked != (c.shown != "") || (c.shown == "" && got.Kind == KindError) {
+			if asked != (c.shown != "") || (asked && !right) || (c.shown == "" && got.Kind == KindError) {
 				t.Errorf("%s: %+v: %+v", c.b.Currency, c.cmd, got)
 			}
 		}

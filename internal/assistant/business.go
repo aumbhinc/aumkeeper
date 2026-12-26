@@ -130,7 +130,8 @@ var photoLine = regexp.MustCompile(`(?m)^.*\| qty \p{Nd}+ \| (unit cost .+)$`)
 // foreignText returns the currency other than the business's that the
 // owner's own words or a pasted invoice show on an amount, or "" (#1342).
 // It does not depend on what the model reported. The products are read only
-// when something is found: a name or SKU in the catalog is not an amount.
+// when something is found: a name or SKU in the catalog that holds another
+// currency's sign, code or name is not an amount, so it is taken out first.
 func (b Business) foreignText(cmd Command, products func() ([]domain.Product, error)) (string, error) {
 	c := b.money()
 	text := cmd.Text + "\n" + photoLine.ReplaceAllString(strings.ReplaceAll(cmd.InvoiceText, "\r", ""), "$1")
@@ -144,7 +145,10 @@ func (b Business) foreignText(cmd Command, products func() ([]domain.Product, er
 	}
 	for _, p := range list {
 		for _, name := range []string{p.Name, p.SKU} {
-			if c.ForeignIn(name) == "" {
+			// Any name with another currency's mark in it, on a number or
+			// not ("€5 Gift Card", "Euro plug adapter", SKU "INR 40"), so
+			// the quantity before it is not read as an amount.
+			if !c.NamesOther(name) {
 				continue
 			}
 			words := strings.Fields(name)

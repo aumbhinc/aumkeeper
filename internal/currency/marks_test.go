@@ -54,3 +54,19 @@ func TestSigns(t *testing.T) {
 		t.Error("Known")
 	}
 }
+
+func TestNamesOther(t *testing.T) {
+	for _, c := range []struct {
+		own, name string
+		want      bool
+	}{
+		{"USD", "Euro plug adapter", true}, {"USD", "AED trainer", true}, {"USD", "CAD drawing", true}, {"USD", "SAR tin", true},
+		{"USD", "INR cable", true}, {"USD", "€5 Gift Card", true}, {"USD", "INR 40", true}, {"NPR", "Dollar store plates", true},
+		{"USD", "Euro", false}, {"USD", "EUR", false}, {"USD", "€", false}, {"USD", "Green Tea", false}, {"USD", "$5 Gift Card", false},
+		{"USD", "RS232 cable", true}, {"NPR", "Rs 10 pack", false}, {"USD", "", false},
+	} {
+		if got := For(c.own).NamesOther(c.name); got != c.want {
+			t.Errorf("%s: %q = %v, want %v", c.own, c.name, got, c.want)
+		}
+	}
+}

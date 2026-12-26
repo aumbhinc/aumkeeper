@@ -145,6 +145,23 @@ var (
 	serialPort  = regexp.MustCompile(`^(?:232|422|485)$`)
 )
 
+// NamesOther reports whether text is a name with another currency's sign,
+// code or name in it, on a number or not: "€5 Gift Card", "Euro plug
+// adapter", "AED trainer". A catalog name like that is skipped when the
+// owner's words are checked, because "Sell 2 euro plug adapters" would
+// otherwise read as 2 euros (#1342). A name that is nothing but marks
+// ("Euro", "EUR") is not one, so it cannot hide a real "50 euro".
+func (c Currency) NamesOther(text string) bool {
+	other, rest := false, text
+	for _, m := range markToken.FindAllString(text, -1) {
+		if code := c.markCode(m); code != "" {
+			other = other || code != c.Code
+			rest = strings.Replace(rest, m, " ", 1)
+		}
+	}
+	return other && strings.ContainsFunc(rest, func(r rune) bool { return unicode.IsLetter(r) || unicode.IsDigit(r) })
+}
+
 // ForeignIn returns the currency of the first amount in text that is marked
 // as another currency than c, or "". Only a sign, code or name written next
 // to a number counts, so product names, SKUs and phone numbers do not.
