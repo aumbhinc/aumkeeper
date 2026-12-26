@@ -86,7 +86,7 @@
         {{ end }}
         <p class="ai-note">Costs are estimates from the AI provider's token counts. Your plan includes up to {{ .PlanCap }} a month; set a lower cap below if you want one.</p>
         <form method="POST" action="/billing/ai-cap" class="ai-cap">
-            <label for="ai-cap">Your monthly cap, in dollars</label>
+            <label for="ai-cap">Your monthly cap, in {{ if .LabelUSD }}US {{ end }}dollars</label>
             <input id="ai-cap" name="cap_dollars" inputmode="decimal" autocomplete="off" value="{{ .OwnerCap }}" placeholder="Plan allowance">
             <button class="btn" type="submit">Save cap</button>
         </form>

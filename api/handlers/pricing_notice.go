@@ -262,7 +262,7 @@ func (h *PricingNoticeHandler) send(w http.ResponseWriter, r *http.Request, acct
 			already++
 			continue
 		}
-		msg := lifecycle.ComposePricingNotice(lifecycle.PricingNotice{To: b.CreatorEmail, BusinessName: b.Name, StartsOn: startsOn}, h.Support)
+		msg := lifecycle.ComposePricingNotice(lifecycle.PricingNotice{To: b.CreatorEmail, BusinessName: b.Name, StartsOn: startsOn, Currency: b.Currency}, h.Support)
 		if err := h.Mail.Send(ctx, msg); err != nil {
 			log.Printf("❌ pricing notice email for workspace %d: %v", id, err)
 			if rerr := h.Store.ReleaseNotice(ctx, id); rerr != nil {
@@ -305,7 +305,7 @@ func (h *PricingNoticeHandler) test(w http.ResponseWriter, r *http.Request, acct
 		return
 	}
 	startsOn := domain.PricingStartsOn(h.now(), h.loc())
-	msg := lifecycle.ComposePricingNotice(lifecycle.PricingNotice{To: acct.User.Email, BusinessName: businesses[i].Name, StartsOn: startsOn}, h.Support)
+	msg := lifecycle.ComposePricingNotice(lifecycle.PricingNotice{To: acct.User.Email, BusinessName: businesses[i].Name, StartsOn: startsOn, Currency: businesses[i].Currency}, h.Support)
 	msg.Subject = "[Test] " + msg.Subject
 	ctx, cancel := context.WithTimeout(context.WithoutCancel(r.Context()), time.Minute)
 	defer cancel()

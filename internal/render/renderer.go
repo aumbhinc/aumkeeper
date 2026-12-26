@@ -275,6 +275,8 @@ type RenderData struct {
 	Round    RoundView
 	Report   RoutineReportView
 	Workload WorkloadView
+	Results  ResultsView
+	Week     WeekView
 	// Catalog is the view model for the catalog page.
 	Catalog CatalogView
 
@@ -2896,7 +2898,10 @@ type AIUsageView struct {
 	AtCap               bool
 	Stopped             bool   // the platform stop is on
 	OwnerCap            string // the owner's own cap in dollars, "" when none
-	Features            []AIFeatureUse
+	// LabelUSD says "US dollars" at the cap field: the business uses another
+	// currency (#1343).
+	LabelUSD bool
+	Features []AIFeatureUse
 }
 
 // AIFeatureUse is one feature's line on the AI spending card.
