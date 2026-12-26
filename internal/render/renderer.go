@@ -1309,9 +1309,11 @@ type OrderRow struct {
 	Breakdown          bool
 	// Open orders can be marked fulfilled or cancelled.
 	Open bool
-	// InvoiceID / InvoiceCode are set when the order has an invoice.
+	// InvoiceID / InvoiceCode are set when the order has an invoice;
+	// InvoiceVoid when that invoice was voided.
 	InvoiceID   int
 	InvoiceCode string
+	InvoiceVoid bool
 }
 
 // OrderItemRow is one product line of an order.

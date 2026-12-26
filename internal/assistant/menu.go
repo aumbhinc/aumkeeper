@@ -14,6 +14,7 @@ import (
 	"golang.org/x/text/unicode/norm"
 
 	"aumkeeper/internal/aispend"
+	"aumkeeper/internal/currency"
 	"aumkeeper/internal/domain"
 )
 
@@ -273,7 +274,8 @@ func menuCents(v string) (int64, bool) {
 	if !menuPriceText.MatchString(v) {
 		return 0, false
 	}
-	c, ok := parseCents(v)
+	// v is digits and a point by now, so no currency mark is left to trim.
+	c, ok := parseCents(v, currency.Currency{})
 	if !ok || c == nil {
 		return 0, false
 	}

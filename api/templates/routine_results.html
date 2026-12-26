@@ -39,6 +39,7 @@
     <div class="rs-row"><h3>{{ .Name }}</h3><p class="rd-hint">{{ .About }}</p>
       <dl class="rs-two{{ if not $after }} rs-one{{ end }}"><div><dt>Before</dt>{{ if .WhyBefore }}<dd class="none">{{ .WhyBefore }}</dd>{{ else }}<dd>{{ .Before }}</dd>{{ end }}</div>
       {{ if $after }}<div><dt>Now</dt>{{ if .WhyAfter }}<dd class="none">{{ .WhyAfter }}</dd>{{ else }}<dd>{{ .After }}</dd>{{ end }}</div>{{ end }}</dl>
+      {{ with .Note }}<p class="rd-hint rs-note">{{ . }}.</p>{{ end }}
       {{ with .Change }}<p class="rs-change">{{ . }}</p>{{ end }}{{ if .Better }}<span class="rd-tag">Better</span>{{ end }}{{ if .Worse }}<span class="rd-tag bad">Worse</span>{{ end }}
     </div>
     {{ end }}
