@@ -23,6 +23,7 @@ type ScheduleHandler struct {
 	Schedule *services.ScheduleService
 	Staff    *services.StaffService
 	Location *time.Location
+	Routines *services.RoutineService // nil: published weeks are not checked against routines
 }
 
 func NewScheduleHandler(r *render.Renderer, s *services.ScheduleService, staff *services.StaffService, loc *time.Location) *ScheduleHandler {
@@ -244,6 +245,7 @@ func (h *ScheduleHandler) show(w http.ResponseWriter, r *http.Request, start tim
 	v.Drafts, v.Shifts = wk.Drafts, wk.Shifts
 	if v.CanEdit && !v.Unavailable {
 		h.coverage(r, v, start, loc)
+		h.routineFit(r, v, start, loc)
 	}
 	if v.CanEdit && !v.Unavailable && form == nil && (q.Get("repeat") != "" || q.Get("repeat_shift") != "") {
 		h.repeatForm(r, v, start, loc)
