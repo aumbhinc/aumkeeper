@@ -324,6 +324,9 @@ closed  GET /bulk-edit/{kind}/{id}
 closed  POST /bulk-edit/{kind}/{id}/apply
 closed  POST /bulk-edit/{kind}/{id}/undo
 closed  GET /executive/products
+closed  GET /food-costs
+closed  POST /food-costs/method
+closed  POST /food-costs/estimates
 closed  /register-report
 closed  /register-report/
 closed  GET /admin/clean-slate
