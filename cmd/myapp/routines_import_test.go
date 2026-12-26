@@ -3,12 +3,19 @@ package main
 import (
 	"archive/zip"
 	"bytes"
+	"encoding/base64"
 	"html"
+	"math/rand/v2"
+	"mime/multipart"
 	"net/http"
 	"net/http/httptest"
 	"net/url"
+	"regexp"
 	"strings"
 	"testing"
+
+	"aumkeeper/internal/httpsec"
+	"aumkeeper/internal/services"
 )
 
 // twoSheets is a workbook with a sheet of notes, a sheet of routines and a
@@ -119,4 +126,111 @@ func regexpValue(t *testing.T, page, name string) string {
 	}
 	v := page[at+len(`name="`+name+`" value="`):]
 	return html.UnescapeString(v[:strings.IndexByte(v, '"')])
+}
+
+// withPicture is the two-sheet workbook with a stored picture added, so
+// the file is size bytes or a little more, as an owner's own workbook
+// with a logo or a photo can be.
+func withPicture(t *testing.T, size int) []byte {
+	t.Helper()
+	book := twoSheets(t)
+	in, err := zip.NewReader(bytes.NewReader(book), int64(len(book)))
+	if err != nil {
+		t.Fatal(err)
+	}
+	var b bytes.Buffer
+	z := zip.NewWriter(&b)
+	for _, f := range in.File {
+		if err := z.Copy(f); err != nil {
+			t.Fatal(err)
+		}
+	}
+	w, err := z.CreateHeader(&zip.FileHeader{Name: "xl/media/image1.png", Method: zip.Store})
+	if err != nil {
+		t.Fatal(err)
+	}
+	pic := make([]byte, max(size-len(book)-200, 0))
+	_, _ = rand.NewChaCha8([32]byte{1}).Read(pic) // a photo does not compress
+	_, _ = w.Write(pic)
+	if err := z.Close(); err != nil {
+		t.Fatal(err)
+	}
+	return b.Bytes()
+}
+
+// A workbook just under the 1 MB the page offers goes all the way through
+// the site's real middleware (#1778 review): the preview sends the file
+// back as text, a third larger, which a plain form could not carry under
+// the site-wide 1 MB form cap.
+func TestImportRoutinesNearTheLimit(t *testing.T) {
+	s := newStation(t, "e2e_routines_excel_limit")
+	app := secureHandler(asAccount(s.admin, s.mux), false)
+	send := func(form map[string]string, file []byte) *httptest.ResponseRecorder {
+		var b bytes.Buffer
+		m := multipart.NewWriter(&b)
+		for k, v := range form {
+			_ = m.WriteField(k, v)
+		}
+		if file != nil {
+			f, _ := m.CreateFormFile("file", "routines.xlsx")
+			_, _ = f.Write(file)
+		}
+		_ = m.Close()
+		req := httptest.NewRequest(http.MethodPost, "/routines/import", &b)
+		req.Header.Set("Content-Type", m.FormDataContentType())
+		req.Header.Set("Sec-Fetch-Site", "same-origin")
+		rec := httptest.NewRecorder()
+		app.ServeHTTP(rec, req)
+		return rec
+	}
+	multipartForms := func(page string) {
+		t.Helper()
+		forms := regexp.MustCompile(`<form[^>]*action="/routines/import"[^>]*>`).FindAllString(page, -1)
+		if len(forms) == 0 {
+			t.Fatalf("no form: %s", page)
+		}
+		for _, f := range forms {
+			if !strings.Contains(f, `enctype="multipart/form-data"`) {
+				t.Errorf("a form the browser would send as a plain form: %s", f)
+			}
+		}
+	}
+
+	book := withPicture(t, 1_000_000)
+	if len(book) > services.MaxRoutineFileBytes || len(book) < 990_000 {
+		t.Fatalf("the workbook is %d bytes", len(book))
+	}
+	page := send(nil, book)
+	if page.Code != http.StatusOK || !strings.Contains(page.Body.String(), "Which sheet has your routines?") {
+		t.Fatalf("upload: %d %s", page.Code, page.Body)
+	}
+	multipartForms(page.Body.String())
+	data := regexpValue(t, page.Body.String(), "data")
+	if plain := (url.Values{"data": {data}, "sheet": {"Night list"}}).Encode(); len(plain) <= httpsec.MaxFormBody {
+		t.Fatalf("the file sent back fits a plain form (%d bytes): not near the limit", len(plain))
+	}
+
+	page = send(map[string]string{"data": data, "sheet": "Night list"}, nil)
+	if body := html.UnescapeString(page.Body.String()); page.Code != http.StatusOK || !strings.Contains(body, "Add 2 as drafts") {
+		t.Fatalf("read this sheet: %d %s", page.Code, body)
+	}
+	multipartForms(page.Body.String())
+	if rec := send(map[string]string{"data": regexpValue(t, page.Body.String(), "data"), "sheet": "Night list", "save": "1"}, nil); rec.Code != http.StatusSeeOther {
+		t.Fatalf("add: %d %s", rec.Code, rec.Body)
+	}
+	if n := s.count(`SELECT count(*) FROM routines WHERE status = 'draft'`); n != 2 {
+		t.Errorf("%d drafts, want 2", n)
+	}
+
+	// A file over the limit is told so, in words, whether uploaded or sent back.
+	big := withPicture(t, services.MaxRoutineFileBytes+50_000)
+	if rec := send(nil, big); rec.Code != http.StatusUnprocessableEntity || !strings.Contains(rec.Body.String(), "Choose a file up to 1 MB.") {
+		t.Errorf("a file over 1 MB: %d %s", rec.Code, rec.Body)
+	}
+	if rec := send(map[string]string{"data": base64.StdEncoding.EncodeToString(big), "save": "1"}, nil); rec.Code != http.StatusUnprocessableEntity || !strings.Contains(rec.Body.String(), "Choose a file up to 1 MB.") {
+		t.Errorf("a file over 1 MB sent back: %d %s", rec.Code, rec.Body)
+	}
+	if n := s.count(`SELECT count(*) FROM routines`); n != 2 {
+		t.Errorf("%d routines after the refused files, want 2", n)
+	}
 }

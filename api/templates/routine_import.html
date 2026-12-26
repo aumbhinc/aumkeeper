@@ -26,7 +26,7 @@
     {{ if .Choose }}
     <h1>Which sheet has your routines?</h1>
     <p>This file has more than one sheet. Nothing is read until you choose.</p>
-    <form class="rd-form" method="POST" action="/routines/import">
+    <form class="rd-form" method="POST" action="/routines/import" enctype="multipart/form-data">
       <input type="hidden" name="data" value="{{ .Data }}">
       <fieldset class="ri-sheets"><legend class="rd-hint">Sheets in the file</legend>
       {{ range .Choose }}<label class="rd-check"><input type="radio" name="sheet" value="{{ .Name }}" required{{ if .Unread }} disabled{{ end }}> {{ .Name }}
@@ -43,7 +43,7 @@
     {{ with .Others }}<p class="rd-hint">Also in the file, not read: {{ range $i, $s := . }}{{ if $i }}, {{ end }}{{ $s }}{{ end }}.</p>{{ end }}
     {{ with .HiddenRows }}<p class="ri-note">Rows {{ . }} are hidden or filtered out in Excel. They are included below. Delete them from the sheet if you don't want them.</p>{{ end }}
     <div class="ri-acts">
-      {{ if .New }}<form method="POST" action="/routines/import">
+      {{ if .New }}<form method="POST" action="/routines/import" enctype="multipart/form-data">
         <input type="hidden" name="data" value="{{ .Data }}"><input type="hidden" name="sheet" value="{{ .Sheet }}"><input type="hidden" name="save" value="1">
         <button class="btn btn-primary" type="submit">Add {{ .New }} as draft{{ if ne .New 1 }}s{{ end }}</button>
       </form>{{ else }}<p class="rd-hint">There is nothing new to add.</p>{{ end }}

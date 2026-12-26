@@ -193,13 +193,13 @@ func (s *station) importRoutines(acct domain.Account, file []byte) *httptest.Res
 	if rec.Code != http.StatusOK || !strings.Contains(page, `name="save"`) {
 		return rec
 	}
-	form := url.Values{"save": {"1"}}
+	form := map[string]string{"save": "1"}
 	for _, name := range []string{"data", "sheet"} {
 		if m := regexp.MustCompile(`name="` + name + `" value="([^"]*)"`).FindStringSubmatch(page); m != nil {
-			form.Set(name, html.UnescapeString(m[1]))
+			form[name] = html.UnescapeString(m[1])
 		}
 	}
-	return s.post(acct, "/routines/import", form)
+	return s.upload(acct, "/routines/import", "", nil, form) // as the preview's form sends it: multipart
 }
 
 // reviewed is the approval form as the owner's page shows it now.

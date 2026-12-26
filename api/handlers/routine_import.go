@@ -17,7 +17,9 @@ import (
 )
 
 // maxImportBody is a file up to 1 MB, or the same file sent back from the
-// preview, written as text.
+// preview, written as text. The preview's forms are multipart, like the
+// upload, because the site-wide cap on a plain form (httpsec.MaxFormBody,
+// 1 MB) is smaller than a 1 MB file written as text.
 const maxImportBody = services.MaxRoutineFileBytes*4/3 + 64<<10
 
 // importFile reads a spreadsheet of routines (#1427). First it shows what
@@ -25,6 +27,7 @@ const maxImportBody = services.MaxRoutineFileBytes*4/3 + 64<<10
 // the owner's press of Add saves the rows, as drafts. Nothing is kept of
 // the file in between: the preview sends it back.
 func (h *RoutinesHandler) importFile(w http.ResponseWriter, r *http.Request, acct domain.Account) {
+	r.Body = http.MaxBytesReader(w, r.Body, maxImportBody)
 	err := r.ParseMultipartForm(maxImportBody)
 	if errors.Is(err, http.ErrNotMultipart) {
 		err = nil // ParseMultipartForm already read the plain form
