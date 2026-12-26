@@ -64,11 +64,25 @@
     return { rows: [...ul.children], found: ul.dataset.found, next: Number(ul.dataset.next) || 0 };
   }
 
-  // adopt puts a fetched row on the list, or gives the one already there,
-  // which keeps what was typed in it.
+  // fill puts the number kept on this device for a box into it. The device
+  // copy is what was last typed, so it wins over a blank or a value the
+  // server sent; a box with no kept number is left as it is.
+  function fill(input) {
+    const e = input && draft.n[input.name.slice('count-'.length)];
+    if (!e) return false;
+    e.s ??= pageSince;
+    input.value = e.v;
+    return true;
+  }
+
+  // adopt puts a fetched row on the list, filled from the device, or gives
+  // the one already there, which keeps what was typed in it. A row comes
+  // blank from the server, so without this a scan in "scan adds" mode
+  // would count 1 over a kept 8 (#1395).
   function adopt(li) {
     const have = byId(li.querySelector('input')?.id);
     if (have) return have.closest('li');
+    fill(countInput(li.querySelector('input')));
     list.append(li);
     return li;
   }
@@ -102,11 +116,27 @@
   const review = form.querySelector('button[type=submit]');
 
   async function restore() {
+    // The boxes already on the page are filled at once, before anything is
+    // fetched: scanning works while the other rows load, and a scan adds to
+    // what is in the box. A number typed before this script ran is newer
+    // than the device copy, so it is kept instead.
+    const typed = [];
+    for (const input of list.querySelectorAll('input[name^="count-"]')) {
+      if (input.value !== input.defaultValue) typed.push(input);
+      else fill(input);
+    }
+    const earlier = Object.keys(draft.n).filter(id => !typed.some(i => i.id === 'count-' + id));
+    // Numbers the server sent back after an error are part of the draft too.
+    for (const input of list.querySelectorAll('input[value]:not([value=""])')) {
+      if (!draft.n[input.name.slice('count-'.length)]) remember(input);
+    }
+    for (const input of typed) remember(input);
     const missing = Object.keys(draft.n).filter(id => !byId('count-' + id));
     let failed = false;
     if (paged && missing.length) {
       // Every kept number is asked for, a batch at a time; only once every
       // batch has answered is a product the server left out known to be gone.
+      // adopt fills each row as it comes, as it does for a scan or a search.
       review.disabled = true;
       try {
         for (let i = 0; i < missing.length; i += MAX_IDS) {
@@ -118,28 +148,19 @@
         review.disabled = false;
       }
     }
-    // The numbers whose boxes are on the page are filled in, even when the
-    // others could not be loaded.
+    // Every box was filled as it came onto the page, and has been kept up
+    // to date since, so here the numbers are only counted.
     let kept = 0;
-    for (const [id, e] of Object.entries(draft.n)) {
-      const input = byId('count-' + id);
-      if (!input) {
-        // No longer an active product: it can't be submitted. After a failed
-        // load that isn't known, so the number stays for the next visit.
-        if (!failed) delete draft.n[id];
-        continue;
-      }
-      e.s ??= pageSince;
-      input.value = e.v;
-      kept++;
+    for (const id of earlier) {
+      if (!draft.n[id]) continue; // cleared while the rows loaded
+      if (byId('count-' + id)) kept++;
+      // No longer an active product: it can't be submitted. After a failed
+      // load that isn't known, so the number stays for the next visit.
+      else if (!failed) delete draft.n[id];
     }
     const filled = kept === 1 ? '1 number typed earlier on this device is filled in.' : kept + ' numbers typed earlier on this device are filled in.';
     if (failed) restored.textContent = (kept ? filled + ' Others' : 'Numbers typed earlier on this device') + ' could not be loaded. Check the connection and reload the page.';
     else if (kept) restored.textContent = filled;
-    // Numbers the server sent back after an error are part of the draft too.
-    for (const input of list.querySelectorAll('input[value]:not([value=""])')) {
-      if (!draft.n[input.name.slice('count-'.length)]) remember(input);
-    }
     useSince();
     save();
     showClear();

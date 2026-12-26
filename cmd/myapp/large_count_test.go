@@ -12,6 +12,7 @@ import (
 	"strconv"
 	"strings"
 	"testing"
+	"time"
 
 	"aumkeeper/internal/services"
 
@@ -271,4 +272,35 @@ func TestLargeCatalogCountKeepsEveryTypedNumber(t *testing.T) {
 	wait("the 601 not counted are still kept and back", allBack+` && document.getElementById("`+second+`").value === "8"
 		&& document.getElementById("scan-restored").textContent === "601 numbers typed earlier on this device are filled in."
 		&& document.getElementById("`+first+`").value === "" && `+stored+`.length === 601`)
+
+	// Counting by scanning adds to a kept number, never starts it again from
+	// a blank box: while the other rows load, and after they couldn't be.
+	// kept[16] and kept[25] have 8 kept, as the product on the page has.
+	code := func(id int) string { return strconv.Itoa(100000000000+id) + "\r" }
+	keptValue := func(id int) string {
+		return `JSON.parse(localStorage.getItem(` + key + `)).n["` + strconv.Itoa(id) + `"]?.v`
+	}
+	box := func(id int) string { return `document.getElementById("count-` + strconv.Itoa(id) + `")?.value` }
+	const reviewDisabled = `document.querySelector('form[method="post"][action="/products/counts"] button[type=submit]').disabled`
+	run("count by scanning", chromedp.Evaluate(`document.getElementById("scan-adds").click()`, nil))
+	s.delay.Store(int64(3 * time.Second))
+	run("reload with slow rows", chromedp.Reload())
+	wait("the number on the page is filled in while the others load", reviewDisabled+` && `+box(onPage[1])+` === "8" && !document.getElementById("count-`+strconv.Itoa(kept[16])+`")`)
+	run("scan the product on the page", chromedp.SendKeys("#scan-box", code(onPage[1]), chromedp.ByQuery))
+	run("scan a product whose row is still loading", chromedp.SendKeys("#scan-box", code(kept[16]), chromedp.ByQuery))
+	wait("both counted on from 8", box(onPage[1])+` === "9" && `+keptValue(onPage[1])+` === "9" && `+box(kept[16])+` === "9" && `+keptValue(kept[16])+` === "9"`)
+	s.delay.Store(0)
+	wait("the rest are back", `!`+reviewDisabled+` && document.getElementById("scan-restored").textContent === "601 numbers typed earlier on this device are filled in."
+		&& `+box(onPage[1])+` === "9" && `+box(kept[16])+` === "9" && `+box(kept[25])+` === "8"`)
+
+	s.down.Store(true)
+	run("reload without a connection to the rows", chromedp.Reload())
+	wait("the others could not be loaded", `document.getElementById("scan-restored").textContent.includes("could not be loaded")
+		&& !document.getElementById("count-`+strconv.Itoa(kept[25])+`")`)
+	s.down.Store(false)
+	run("scan a product whose row couldn't be loaded", chromedp.SendKeys("#scan-box", code(kept[25]), chromedp.ByQuery))
+	wait("counted on from 8", box(kept[25])+` === "9" && `+keptValue(kept[25])+` === "9"
+		&& document.getElementById("scan-status").textContent.endsWith("Counted so far: 9")`)
+	run("find another whose row couldn't be loaded", chromedp.SendKeys("#count-q", strconv.Itoa(100000000000+kept[7]), chromedp.ByQuery))
+	wait("its kept number is in its box", box(kept[7])+` === "8" && `+keptValue(kept[7])+` === "8"`)
 }
