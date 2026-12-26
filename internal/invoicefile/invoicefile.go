@@ -49,6 +49,9 @@ type Line struct {
 	// Undecided says that Problem is only that the file doesn't say what the
 	// quantity counts, or the cost is for: the owner's word may settle it.
 	Undecided bool
+	// QuantityByOwner and CostByOwner say which of the two the owner's word
+	// settled on this line: what the quantity counts, what the cost is for.
+	QuantityByOwner, CostByOwner bool
 
 	facts facts
 }
@@ -75,7 +78,13 @@ func (l Line) As(c Counts) Line {
 	if l.facts.qty == 0 {
 		return l // its figures can't be read
 	}
-	l.Units, l.Size, l.Cents, l.Problem, l.Undecided = l.facts.with(c)
+	f := l.facts
+	l.Units, l.Size, l.Cents, l.Problem, l.Undecided = f.with(c)
+	if _, _, _, _, open := f.meaning(); open && l.Problem == "" {
+		l.QuantityByOwner = f.counted == unsaid
+		// A total says that the cost is for what the quantity counts.
+		l.CostByOwner = f.priced == unsaid && (f.sum < 0 || f.cents == 0)
+	}
 	if l.Problem == "" && l.Cents > maxCents/int64(l.Units) {
 		l.Problem = "its cost is too large"
 	}
@@ -89,7 +98,11 @@ type Column struct{ Use, Heading string }
 type File struct {
 	Columns []Column
 	NotUsed []string // headings nothing was read from
-	Lines   []Line
+	// Discounts are the headings of discounts and deposits. None is ever taken
+	// off a cost: a line with one is left out, unless its net total shows that
+	// its cost is already what was paid.
+	Discounts []string
+	Lines     []Line
 	// Sheet and OtherSheets name a workbook's sheet with the lines and those
 	// that were not read.
 	Sheet       string
@@ -129,6 +142,12 @@ func Read(sheets []sheetimport.Sheet, cur currencies.Currency, counts Counts) (F
 		}
 	}
 	uoms, sizes, totals := t.columns(measured), t.columns(caseSize), t.columns(total)
+	// A net column is the line total where the file has no other, and otherwise
+	// has to agree with it.
+	nets, checks := t.columns(net), t.columns(net)
+	if len(totals) == 0 {
+		totals, checks = nets, nil
+	}
 	offs := t.columns(adjusted)
 	// Beside a back-order column, only a quantity headed as shipped or received
 	// is surely what arrived.
@@ -141,11 +160,15 @@ func Read(sheets []sheetimport.Sheet, cur currencies.Currency, counts Counts) (F
 	for _, u := range []struct {
 		use  string
 		cols []int
-	}{{"Product code", codes}, {"Description", names}, {"How many", []int{qty}}, {"Counted in", uoms}, {"Units in a case", sizes}, {"Cost", []int{price}}, {"Line total", totals}, {"Back ordered", backs}, {"Discount or deposit", offs}} {
+	}{{"Product code", codes}, {"Description", names}, {"How many", []int{qty}}, {"Counted in", uoms}, {"Units in a case", sizes}, {"Cost", []int{price}}, {"Line total", totals}, {"Net total", checks}, {"Back ordered", backs}} {
 		for _, c := range u.cols {
 			used[c] = true
 			out.Columns = append(out.Columns, Column{u.use, t.title(c)})
 		}
+	}
+	for _, c := range offs {
+		used[c] = true
+		out.Discounts = append(out.Discounts, t.title(c))
 	}
 	for c := range t.heads {
 		if !used[c] && t.title(c) != "" {
@@ -184,7 +207,11 @@ func Read(sheets []sheetimport.Sheet, cur currencies.Currency, counts Counts) (F
 		var sizeTwice, totalTwice bool
 		l.CaseSize, sizeTwice = agreed(r, sizes)
 		l.Total, totalTwice = agreed(r, totals)
-		if commaDecimals(l.Cost) || commaDecimals(l.Total) {
+		paid, paidTwice := agreed(r, nets)
+		if l.Total == "" {
+			l.Total = paid
+		}
+		if commaDecimals(l.Cost) || commaDecimals(l.Total) || commaDecimals(paid) {
 			return File{}, Refusal(fmt.Sprintf("Line %d has an amount with a comma before the cents. Write amounts with a dot, such as 1234.50, and choose the file again.", r.Line))
 		}
 		counted, strange := t.heads[qty].per, ""
@@ -206,22 +233,23 @@ func Read(sheets []sheetimport.Sheet, cur currencies.Currency, counts Counts) (F
 		// wrong headings.
 		case r.Width > 0 && (r.Width < width || len(r.Cells) > width):
 			l.Problem = "it doesn't have as many values as there are columns, so they may be under the wrong headings"
-		case slices.Contains([]string{l.Quantity, l.CaseSize, l.Cost, l.Total}, sheetimport.NoFormulaValue):
+		case slices.Contains([]string{l.Quantity, l.CaseSize, l.Cost, l.Total, paid}, sheetimport.NoFormulaValue):
 			l.Problem = "it has a formula without a saved result. Open the file in Excel and save it again"
 		case !named:
 			l.Problem = "it has no product code or description"
 		case sizeTwice:
 			l.Problem = "two columns disagree on how many are in a case"
-		case totalTwice:
-			l.Problem = "two columns disagree on the line's total"
+		case totalTwice || paidTwice:
+			l.Problem = totalsDisagree
 		case strange != "":
 			l.Problem = fmt.Sprintf("the file counts it in “%s”, a unit we don't know", clip(strange, 15))
 		case later != "":
 			l.Problem = fmt.Sprintf("the file shows “%s” under “%s”, and doesn't say whether “%s” is what was ordered or what arrived", clip(later, 15), clip(laterIn, 30), clip(t.title(qty), 30))
-		case off != "" && l.Total == "":
-			l.Problem = fmt.Sprintf("the file shows a discount or deposit on it (“%s” under “%s”) and no line total, so what it cost can't be told", clip(off, 15), clip(offIn, 30))
 		default:
-			l.settle(counted, t.heads[price].per, cur)
+			if off != "" {
+				off = fmt.Sprintf("“%s” under “%s”", clip(off, 15), clip(offIn, 30))
+			}
+			l.settle(counted, t.heads[price].per, paid, off, cur)
 			l = l.As(counts)
 		}
 		out.Lines = append(out.Lines, l)
@@ -364,8 +392,14 @@ func labelled(t table, labels ...string) string {
 	return found
 }
 
-// settle reads the line's figures, or says why they can't be read.
-func (l *Line) settle(counted, priced measure, cur currencies.Currency) {
+const totalsDisagree = "two columns disagree on the line's total"
+
+// settle reads the line's figures, or says why they can't be read or used.
+// paid is the line's net total and off its discount or deposit, "" when the
+// file has none. A discounted line is used only when the net total is quantity
+// × cost: then the cost is what was paid. Any other total may be from before
+// the discount, and nothing is ever taken off or shared out here.
+func (l *Line) settle(counted, priced measure, paid, off string, cur currencies.Currency) {
 	qty, problem := wholeNumber(l.Quantity, repository.MaxReceiptUnits)
 	switch {
 	case l.Quantity == "":
@@ -400,6 +434,21 @@ func (l *Line) settle(counted, priced measure, cur currencies.Currency) {
 			l.Problem = "its total " + problem
 			return
 		}
+	}
+	last := int64(-1)
+	if paid != "" {
+		if last, problem = amount(paid, cur); problem != "" {
+			l.Problem = "its net total " + problem
+			return
+		}
+	}
+	switch {
+	case off != "" && last != int64(qty)*cents:
+		l.Problem = "the file shows a discount or deposit on it (" + off + "), and its cost may be from before that. Enter it by hand at what was paid"
+		return
+	case last >= 0 && last != sum:
+		l.Problem = totalsDisagree
+		return
 	}
 	l.facts = facts{qty: qty, size: size, cents: cents, sum: sum, counted: counted, priced: priced, cur: cur}
 }

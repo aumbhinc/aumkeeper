@@ -23,6 +23,7 @@ const (
 	caseSize
 	cost
 	total
+	net // the line total after any discount
 )
 
 // measure is what a quantity counts, or what a cost is the cost of, as far
@@ -70,7 +71,7 @@ var headings = func() map[string]heading {
 		{heading{field: quantity, rank: 1, per: single}, "units|pieces|pcs|number of units|qty units|units qty|total units"},
 		{heading{field: quantity, rank: 1, per: byCase}, "cases|number of cases|qty cases|cases qty"},
 		{heading{field: ordered}, "ordered|qty ordered|quantity ordered|ordered qty|ordered quantity|order qty|order quantity|units ordered|cases ordered"},
-		{heading{field: backOrdered}, "back ordered|backordered|back order|backorder|b o|qty back ordered|qty backordered|quantity back ordered|quantity backordered|back ordered qty|backordered qty|back order qty|backorder qty|qty b o|b o qty"},
+		{heading{field: backOrdered}, "back ordered|backordered|back order|backorder|b o|bo|qty bo|bo qty|qty back ordered|qty backordered|quantity back ordered|quantity backordered|back ordered qty|backordered qty|back order qty|backorder qty|qty b o|b o qty"},
 		{heading{field: adjusted}, "discount|disc|discount amount|discount amt|disc amount|disc amt|discount percent|disc percent|discount rate|line discount|unit discount|case discount|deposit|deposits|bottle deposit|container deposit|deposit amount|crv|allowance|allowances|off invoice|promotion|promotions|promo|promotional allowance|rebate"},
 		{heading{field: measured}, "uom|u m|um|unit of measure|unit"},
 		{heading{field: caseSize}, "pack|pack size|packsize|pack qty|pack quantity|case size|case pack|casepack|case qty|case quantity|case count|units per case|units case|units in case|units in a case|units per pack|per case|qty per case|quantity per case|items per case|pieces per case|pcs per case"},
@@ -79,7 +80,7 @@ var headings = func() map[string]heading {
 		{heading{field: cost, per: byCase}, "case cost|case price|cost per case|price per case|cost case|price case|net case cost|net case price|case net|cost of one case"},
 		{heading{field: total}, "total|line total|amount|line amount|amt|total amount|extended|extended amount|extended cost|extended price|extended total|extension|ext|ext amount|ext amt|ext cost|ext price|ext total|total cost|total price|subtotal|sub total"},
 		// "Net" is mostly the line's net amount, and never surely the cost of one.
-		{heading{field: total, rank: 1}, "net|net amount"},
+		{heading{field: net}, "net|net amount|net total|net line total"},
 	} {
 		for i, n := range strings.Split(h.names, "|") {
 			x := h.heading

@@ -1,4 +1,4 @@
-{{ define "pb_counts" }}{{ if eq . "cases" }}You said the quantity counts cases. That was used where the file itself doesn't say.{{ else if eq . "units" }}You said the quantity counts single units. That was used where the file itself doesn't say.{{ else }}What the quantity counts was read only from what the file says.{{ end }}{{ end }}
+{{ define "pb_counts" }}{{ if or (eq .Counts "cases") (eq .Counts "units") }}You said the quantity counts {{ if eq .Counts "cases" }}cases{{ else }}single units{{ end }}.{{ if or (eq .Settled "quantity") (eq .Settled "both") }} That was used for lines where the file doesn't say what the quantity counts.{{ end }}{{ if or (eq .Settled "cost") (eq .Settled "both") }} So the cost was read as the cost of one {{ if eq .Counts "cases" }}case{{ else }}unit{{ end }} on lines where the file doesn't say what it is for.{{ end }}{{ if not .Settled }} No line filled in needed it.{{ end }}{{ else }}What the quantity counts was read only from what the file says.{{ end }}{{ end }}
 {{ define "purchase_buy" }}
 <!DOCTYPE html>
 <html lang="en" class="dark-ready">
@@ -63,7 +63,7 @@ a{color:var(--action)}
   {{ with $v.Error }}<div class="pb-banner problem" role="alert">{{ . }}</div>{{ end }}
   {{ if and .Order (not .UsedOn) }}<div class="pb-banner review">This form already made {{ .Order }}. Confirming adds only what is still missing on it; the products are not received twice.</div>{{ end }}
   {{ if .UsedOn }}<div class="pb-banner problem" role="alert">Invoice {{ $v.Invoice }} from {{ .Supplier }} {{ if .UsedUnbilled }}came with <a href="/purchasing/orders/{{ .UsedOnID }}">{{ .UsedOn }}</a>, which is received but has no bill yet. If this is the same delivery, record its bill there.{{ else }}is already recorded on <a href="/purchasing/orders/{{ .UsedOnID }}">{{ .UsedOn }}</a>.{{ if not .Order }} If this is the same delivery, there is nothing left to do.{{ end }}{{ end }} If it is another one, go back and correct the invoice number.{{ if .Order }} This form also made <a href="/purchasing/orders/{{ .OrderID }}">{{ .Order }}</a>, {{ if .OrderReceived }}and its products are in stock. If it is the same delivery, it is in stock twice: don't record its bill again.{{ else if .OrderPartReceived }}on which part of the delivery was received, and those units are in stock. If it is the same delivery, they are in stock twice: open it, cancel what hasn't arrived, don't record its bill, and count those products again.{{ else }}on which nothing was received. If it is the same delivery, open it and cancel it.{{ end }}{{ end }}</div>{{ end }}
-  {{ if $v.FromFile }}<p class="pb-sub">{{ template "pb_counts" $v.Counts }}</p>{{ end }}
+  {{ if $v.FromFile }}<p class="pb-sub">{{ template "pb_counts" $v }}</p>{{ end }}
   {{ if $v.LeftOut }}<div class="pb-banner review">{{ if $v.FromFile }}In the supplier's file, but left out when the form was filled in:{{ else }}On the invoice, but left out when Aum filled in the form:{{ end }}<ul>{{ range $v.LeftOut }}<li>{{ . }}</li>{{ end }}</ul></div>{{ end }}
   <form method="post" action="/purchasing/buy">
     <input type="hidden" name="token" value="{{ $v.Token }}">
@@ -74,7 +74,7 @@ a{color:var(--action)}
     <input type="hidden" name="tax" value="{{ $v.Tax }}">
     {{ with $v.TaxForm }}<input type="hidden" name="treatment" value="{{ .Treatment }}">{{ end }}
     <input type="hidden" name="pay" value="{{ $v.Pay }}">
-    {{ if $v.FromInvoice }}<input type="hidden" name="from" value="invoice">{{ else if $v.FromFile }}<input type="hidden" name="from" value="file"><input type="hidden" name="counts" value="{{ $v.Counts }}">{{ end }}
+    {{ if $v.FromInvoice }}<input type="hidden" name="from" value="invoice">{{ else if $v.FromFile }}<input type="hidden" name="from" value="file"><input type="hidden" name="counts" value="{{ $v.Counts }}"><input type="hidden" name="settled" value="{{ $v.Settled }}">{{ end }}
     {{ range $v.LeftOut }}<input type="hidden" name="left" value="{{ . }}">{{ end }}
     <section class="pb-card" aria-labelledby="pb-what">
       <h2 id="pb-what">{{ .Supplier }}{{ if .NewSupplier }} (new supplier, added when you confirm){{ end }}</h2>
@@ -142,7 +142,7 @@ a{color:var(--action)}
   {{ if $v.FromFile }}<div class="pb-banner review pb-file" id="pb-file-read">
     {{ with $v.File }}{{ if .Filled }}<p><b>{{ .Filled }} of {{ .Lines }} {{ if eq .Lines 1 }}line{{ else }}lines{{ end }} from the file {{ if eq .Filled 1 }}is{{ else }}are{{ end }} filled in below, and {{ if eq .Filled 1 }}adds{{ else }}add{{ end }} up to {{ .Sum }}.</b> Nothing is recorded yet. Check every line against the invoice, then give the supplier, the invoice number and the bill total.</p>{{ else }}<p><b>None of the lines in the file could be filled in.</b> Nothing is recorded.</p>{{ end }}
     {{ if .Undecided }}<p id="pb-undecided"><b>{{ .Undecided }} {{ if eq .Undecided 1 }}line is{{ else }}lines are{{ end }} left out because the file doesn't say whether {{ if eq .Undecided 1 }}its{{ else }}their{{ end }} quantity or cost is for cases or single units.</b> Choose what the quantity counts below, and choose the file again. Cases would fill in {{ .AsCases }} more, single units {{ .AsUnits }} more.</p>{{ end }}
-    <p>Columns used: {{ range $i, $c := .Columns }}{{ if $i }}; {{ end }}{{ $c.Use }} from “{{ $c.Heading }}”{{ end }}. {{ template "pb_counts" $v.Counts }}{{ with .NotUsed }} Not used: {{ range $i, $c := . }}{{ if $i }}, {{ end }}{{ $c }}{{ end }}.{{ end }}{{ with .OtherSheets }} Only the sheet “{{ $v.File.Sheet }}” was read, not: {{ range $i, $c := . }}{{ if $i }}, {{ end }}{{ $c }}{{ end }}.{{ end }}</p>{{ else }}<p>Filled in from the supplier's file. Check every line against the invoice. {{ template "pb_counts" $v.Counts }}</p>{{ end }}
+    <p>Columns used: {{ range $i, $c := .Columns }}{{ if $i }}; {{ end }}{{ $c.Use }} from “{{ $c.Heading }}”{{ end }}. {{ template "pb_counts" $v }}{{ with .NotUsed }} Not used: {{ range $i, $c := . }}{{ if $i }}, {{ end }}{{ $c }}{{ end }}.{{ end }}{{ with .Discounts }} Nothing under {{ range $i, $c := . }}{{ if $i }}, {{ end }}“{{ $c }}”{{ end }} was taken off a cost: a line with an amount there is left out, unless a net total shows that its cost is what was paid.{{ end }}{{ with .OtherSheets }} Only the sheet “{{ $v.File.Sheet }}” was read, not: {{ range $i, $c := . }}{{ if $i }}, {{ end }}{{ $c }}{{ end }}.{{ end }}</p>{{ else }}<p>Filled in from the supplier's file. Check every line against the invoice. {{ template "pb_counts" $v }}</p>{{ end }}
     {{ if $v.LeftOut }}<p>Left out. Add what arrived by hand:</p><ul>{{ range $v.LeftOut }}<li>{{ . }}</li>{{ end }}</ul>{{ end }}
   </div>{{ end }}
   {{ range $v.Notes }}<div class="pb-banner review">{{ . }}</div>{{ end }}
@@ -155,7 +155,7 @@ a{color:var(--action)}
   </form>{{ end }}
   <form method="post" action="/purchasing/buy" id="pb-form">
     <input type="hidden" name="token" value="{{ $v.Token }}">
-    {{ if $v.FromInvoice }}<input type="hidden" name="from" value="invoice">{{ else if $v.FromFile }}<input type="hidden" name="from" value="file"><input type="hidden" name="counts" value="{{ $v.Counts }}">{{ end }}
+    {{ if $v.FromInvoice }}<input type="hidden" name="from" value="invoice">{{ else if $v.FromFile }}<input type="hidden" name="from" value="file"><input type="hidden" name="counts" value="{{ $v.Counts }}"><input type="hidden" name="settled" value="{{ $v.Settled }}">{{ end }}
     {{ range $v.LeftOut }}<input type="hidden" name="left" value="{{ . }}">{{ end }}
     <section class="pb-card" aria-labelledby="pb-who">
       <h2 id="pb-who">Supplier</h2>

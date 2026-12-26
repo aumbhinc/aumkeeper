@@ -407,6 +407,32 @@ func TestInvoiceFileQuantityCounts(t *testing.T) {
 		t.Errorf("as single units: stock %d, want 36", stock(keg))
 	}
 
+	// What the choice settled: the quantity, the cost, both or nothing.
+	const usedQuantity, usedCost, unused = "That was used for lines where the file doesn't say what the quantity counts.", "So the cost was read as the cost of one case on lines where the file doesn't say what it is for.", "No line filled in needed it."
+	for i, c := range []struct {
+		csv, total string
+		says, not  []string
+	}{
+		{"UPC,Qty,Pack,Cost,Total\n0333333333336,2,12,2.50,5.00\n", "5.00", []string{usedQuantity}, []string{usedCost, unused}},
+		{"UPC,Cases,Pack,Cost\n0333333333336,2,12,2.50\n", "5.00", []string{usedCost}, []string{usedQuantity, unused}},
+		{"UPC,Qty,Pack,Cost\n0333333333336,2,12,2.50\n", "5.00", []string{usedQuantity, usedCost}, []string{unused}},
+		{"UPC,Cases,Pack,Case cost\n0333333333336,2,12,2.50\n", "5.00", []string{unused}, []string{usedQuantity, usedCost}},
+	} {
+		page := with("cases", c.csv)
+		rec := s.owner.do(http.MethodPost, handlers.PurchaseBuyPath, send(page, "supplierName", "Corner Wholesale", "invoice", fmt.Sprintf("S-%d", i), "total", c.total, "pay", "owed", "action", "check"))
+		if rec.Code != http.StatusOK {
+			t.Fatalf("check %q: %d", c.csv, rec.Code)
+		}
+		for screen, body := range map[string]string{"the form": page, "the check screen": rec.Body.String()} {
+			s.expect(screen+" of "+c.csv, body, append(c.says, saidCases)...)
+			for _, not := range c.not {
+				if strings.Contains(html.UnescapeString(body), not) {
+					t.Errorf("%s of %q says %q", screen, c.csv, not)
+				}
+			}
+		}
+	}
+
 	// Some lines the file decides, whatever the owner says, and some not.
 	const mixed = "UPC,Description,Qty,UOM,Pack,Cost,Total\n" +
 		"0333333333336,silent,2,,12,25.00,50.00\n" +
@@ -465,7 +491,13 @@ func TestInvoiceFileReview(t *testing.T) {
 			rows{sugar("1", "", "2.00")}, rows{sugar("1", "", "2.00")}, rows{sugar("1", "", "2.00")}, [3]string{"Line 2: 0555555555551 (how many: 2, cost 2.00): Flour is on lines 2, 4 of the file", "Line 4: 0555555555551", "Put them on one line"}, false},
 		{"7: twice, one with a wrong total and one undecided", "UPC,Qty,Pack,Cost,Total\n0555555555551,2,,2.00,5.00\nFLOUR,2,12,25.00,50.00\n", nil, nil, nil,
 			[3]string{"but its total is $5.00. Flour is on lines 2, 3 of the file", "Flour is on lines 2, 3", "Flour is on lines 2, 3"}, false},
-		{"10: a discount", "UPC,Units,Discount,Price\n0555555555551,12,10%,2.50\n", nil, nil, nil, [3]string{"shows a discount or deposit on it (“10%” under “Discount”) and no line total", "a discount", "a discount"}, false},
+		{"10: a discount", "UPC,Units,Discount,Price\n0555555555551,12,10%,2.50\n", nil, nil, nil, [3]string{"shows a discount or deposit on it (“10%” under “Discount”)", "a discount", "a discount"}, false},
+		{"A: a discount off the total", "Name,Qty,Rate,Amount,Discount,Net Amount\nFlour,12,2.50,30.00,3.00,27.00\n", nil, nil, nil,
+			[3]string{"(“3.00” under “Discount”), and its cost may be from before that. Enter it by hand at what was paid", "Nothing under “Discount” was taken off a cost", "Net total from “Net Amount”"}, false},
+		{"A: a cost that is already net", "Name,Units,Rate,Discount,Net Amount\nFlour,12,2.25,3.00,27.00\n", rows{flour("12", "", "2.25")}, rows{flour("12", "", "2.25")}, rows{flour("12", "", "2.25")},
+			[3]string{"$27.00", "$27.00", "$27.00"}, false},
+		{"A: two totals", "Name,Qty,Rate,Amount,Net\nFlour,12,2.50,30.00,27.00\n", nil, nil, nil, [3]string{"two columns disagree on the line's total", "two columns disagree", "two columns disagree"}, false},
+		{"B: BO", "UPC,Qty,BO,Price\n0555555555551,5,2,2.00\n", nil, nil, nil, [3]string{"“2” under “BO”", "“2” under “BO”", "“2” under “BO”"}, false},
 	} {
 		for i, counts := range []string{"file", "cases", "units"} {
 			rec := s.upload(s.owner, "review.csv", []byte(c.csv), "action", "file", "counts", counts)
@@ -498,7 +530,8 @@ func TestInvoiceFileReview(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	rec = s.upload(s.signIn(nepal.User, "N"), "nepal.csv", []byte("Particulars,Qty,Rate,Amount\nWai Wai,20,Rs 25.00,Rs. 500\nOil,2,\"1,250.50\",\"2,501.00\"\nTotal,,,\"3,001.00\"\n"))
+	rupees := s.signIn(nepal.User, "N")
+	rec = s.upload(rupees, "nepal.csv", []byte("Particulars,Qty,Rate,Amount\nWai Wai,20,Rs 25.00,Rs. 500\nOil,2,\"1,250.50\",\"2,501.00\"\nTotal,,,\"3,001.00\"\n"))
 	var got []string
 	for _, r := range formRows(rec.Body.String()) {
 		got = append(got, strings.Join(r[1:], "|"))
@@ -507,6 +540,11 @@ func TestInvoiceFileReview(t *testing.T) {
 		t.Errorf("a rupee invoice: %d fills in %q, want %q", rec.Code, got, want)
 	}
 	s.expect("a rupee invoice", rec.Body.String(), "2 of 2 lines from the file are filled in below, and add up to Rs 3,001.00.", "Description from “Particulars”", "Cost from “Rate”", "Line total from “Amount”")
+	rec = s.upload(rupees, "nepal net.csv", []byte("Particulars,Qty,Rate,Amount,Discount,Net Amount\nWai Wai,20,Rs 25.00,Rs 500.00,Rs 50.00,Rs 450.00\nOil,2,100,200,0,200\n"))
+	if got := formRows(rec.Body.String()); len(got) != 1 || got[0][1] != "Oil (NP-O)" {
+		t.Errorf("a discounted rupee line fills in %q", got)
+	}
+	s.expect("a discounted rupee line", rec.Body.String(), "(“Rs 50.00” under “Discount”), and its cost may be from before that")
 }
 
 func TestInvoiceFileMatching(t *testing.T) {

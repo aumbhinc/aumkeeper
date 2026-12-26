@@ -407,7 +407,7 @@ func TestUnknownUnitOfMeasure(t *testing.T) {
 }
 
 func TestBackOrders(t *testing.T) {
-	for _, h := range []string{"Back Ordered", "Backorder", "B/O", "Qty B/O"} {
+	for _, h := range []string{"Back Ordered", "Backorder", "B/O", "Qty B/O", "BO", "Qty BO", "B O"} {
 		got := all(t, "UPC,Qty,"+h+",UOM,Price\n1,5,2,EA,2.00\n2,5,0,EA,2.00\n3,5,,EA,2.00\n4,5,0.00,EA,2.00\n5,5,-,EA,2.00\n", usd)
 		if want := "the file shows “2” under “" + h + "”, and doesn't say whether “Qty” is what was ordered or what arrived"; got[0] != want || !slices.Equal(got[1:], slices.Repeat([]string{"5 of 1 at 200"}, 4)) {
 			t.Errorf("%s: %q", h, got)
@@ -437,17 +437,19 @@ func TestNetAndRate(t *testing.T) {
 	if got := one("Name,Qty,Rate,Net Amount\nCola,12,2.50,30.00\n"); got != "12 of 1 at 250" {
 		t.Errorf("Net Amount as the total: %s", got)
 	}
-	// Beside another total it is not read.
-	f := mustRead(t, "Name,Qty,Price,Amount,Net\nCola,12,2.50,30.00,27.00\n")
-	if said(f.Lines[0]) != "12 of 1 at 250" || !slices.Equal(f.NotUsed, []string{"Net"}) {
-		t.Errorf("Net beside Amount: %+v", f)
+	// Beside another total it has to agree, however it is written.
+	for line, want := range map[string]string{"30.00,27.00": totalsDisagree, "30.00,30": "12 of 1 at 250", "30.00,": "12 of 1 at 250", ",30.00": "12 of 1 at 250", ",27.00": "but its total is $27.00", "30.00,n/a": "its net total can't be read"} {
+		f := mustRead(t, "Name,Qty,Price,Amount,Net\nCola,12,2.50,"+line+"\n")
+		if got := said(f.Lines[0]); !strings.Contains(got, want) || !slices.Contains(f.Columns, Column{"Net total", "Net"}) {
+			t.Errorf("Amount and Net of %s: %s, want %s", line, got, want)
+		}
 	}
 	// As invoices are headed in Nepal and India.
 	sheets, err := sheetimport.Read([]byte("S.N.,Particulars,Qty,Rate,Amount\n1,Wai Wai,20,Rs 25.00,Rs. 500\n2,Oil,2,\"1,250.50\",\"2,501.00\"\n3,Ghee,2,200/-,400\n,Total,,,3401\n"))
 	if err != nil {
 		t.Fatal(err)
 	}
-	f, err = Read(sheets, currencies.For("NPR"), AsFileSays)
+	f, err := Read(sheets, currencies.For("NPR"), AsFileSays)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -460,16 +462,72 @@ func TestNetAndRate(t *testing.T) {
 	}
 }
 
+// A discounted line goes in only when a net total shows that its cost is what
+// was paid.
 func TestDiscountsAndDeposits(t *testing.T) {
-	for _, h := range []string{"Discount", "Disc %", "Deposit", "Allowance", "Promo"} {
-		csv := "UPC,Units," + h + ",Price,Total\n1,12,10%,2.50,\n2,12,1.00,2.50,30.00\n3,12,1.00,2.50,27.00\n4,12,0.00,2.50,\n5,12,$0.00,2.50,\n6,12,,2.50,\n"
-		got := all(t, csv, usd)
-		if want := []string{"the file shows a discount or deposit on it (“10%” under “" + h + "”) and no line total, so what it cost can't be told", "12 of 1 at 250", "12 × $2.50 is $30.00, but its total is $27.00", "12 of 1 at 250", "12 of 1 at 250", "12 of 1 at 250"}; !slices.Equal(got, want) {
+	const before = "and its cost may be from before that. Enter it by hand at what was paid"
+	for _, h := range []string{"Discount", "Disc %", "Deposit", "Allowance", "Promo", "Rebate"} {
+		got := all(t, "UPC,Units,"+h+",Price,Total\n1,12,10%,2.50,\n2,12,1.00,2.50,30.00\n3,12,1.00,2.50,27.00\n4,12,0.00,2.50,\n5,12,$0.00,2.50,\n6,12,,2.50,30.00\n", usd)
+		out := func(v string) string {
+			return "the file shows a discount or deposit on it (“" + v + "” under “" + h + "”), " + before
+		}
+		if want := []string{out("10%"), out("1.00"), out("1.00"), "12 of 1 at 250", "12 of 1 at 250", "12 of 1 at 250"}; !slices.Equal(got, want) {
 			t.Errorf("%s: %q", h, got)
 		}
 	}
-	if got := all(t, "UPC,Units,Discount,Price\n1,12,0.25,2.50\n", usd); !strings.Contains(got[0], "a discount or deposit") {
-		t.Errorf("without a total column: %q", got)
+	for _, c := range []struct{ head, line, want string }{
+		{"Units,Rate,Amount,Discount,Net Amount", "12,2.50,30.00,3.00,27.00", before},
+		{"Units,Rate,Amount,Discount,Net Amount", "12,2.50,30.00,0.00,30.00", "12 of 1 at 250"},
+		{"Units,Rate,Amount,Discount,Net Amount", "12,2.50,30.00,3.00,", before},
+		{"Units,Rate,Amount,Discount,Net Amount", "12,2.25,27.00,3.00,27.00", "12 of 1 at 225"},
+		{"Units,Rate,Discount,Net", "12,2.25,3.00,27.00", "12 of 1 at 225"},
+		{"Units,Rate,Discount,Net", "12,2.50,3.00,27.00", before},
+		{"Units,Rate,Discount", "12,2.50,3.00", before},
+		// Net of the discount, but another total says otherwise.
+		{"Units,Rate,Amount,Discount,Net", "12,2.25,30.00,3.00,27.00", totalsDisagree},
+		{"Cases,Pack,Case cost,Discount,Net", "2,12,24.00,2.00,48.00", "2 of 12 at 2400"},
+		{"Cases,Pack,Unit cost,Discount,Net", "2,12,2.00,2.00,48.00", before},
+	} {
+		if got := all(t, "Name,"+c.head+"\nCola,"+c.line+"\n", usd); !strings.HasSuffix(got[0], c.want) {
+			t.Errorf("%s: %s: %q, want %q", c.head, c.line, got[0], c.want)
+		}
+	}
+	f := mustRead(t, "Name,Units,Rate,Discount\nCola,12,2.50,0\n")
+	if !slices.Equal(f.Discounts, []string{"Discount"}) || slices.ContainsFunc(f.Columns, func(c Column) bool { return c.Heading == "Discount" }) || len(f.NotUsed) != 0 {
+		t.Errorf("the discount column: %+v", f)
+	}
+}
+
+// Which of the two the owner's word settled.
+func TestWhatTheOwnersWordSettled(t *testing.T) {
+	for _, c := range []struct {
+		head, line     string
+		counts         Counts
+		quantity, cost bool
+	}{
+		{"Qty,Pack,Cost,Total", "2,12,25.00,50.00", Cases, true, false},
+		{"Qty,Pack,Cost,Total", "2,12,25.00,50.00", Units, true, false},
+		{"Qty,Pack,Cost", "2,12,25.00", Cases, true, true},
+		{"Qty,Pack,Case cost", "2,12,25.00", Cases, true, false},
+		{"Qty,Pack,Unit cost", "2,12,25.00", Units, true, false},
+		{"Cases,Pack,Cost", "2,12,2.10", Cases, false, true},
+		{"Units,Pack,Cost", "24,12,2.10", Units, false, true},
+		{"Units,Pack,Cost", "24,12,2.10", Cases, false, false}, // left out
+		{"Cases,Pack,Case cost", "2,12,25.00", Cases, false, false},
+		{"Qty,Pack,Cost,Total", "2,12,2.10,50.40", Cases, false, false},
+		{"Qty,Pack,Cost", "2,12,25.00", AsFileSays, false, false},
+	} {
+		sheets, err := sheetimport.Read([]byte("Name," + c.head + "\nCola," + c.line + "\n"))
+		if err != nil {
+			t.Fatal(err)
+		}
+		f, err := Read(sheets, usd, c.counts)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if l := f.Lines[0]; l.QuantityByOwner != c.quantity || l.CostByOwner != c.cost {
+			t.Errorf("%s: %s, choice %d: quantity %v, cost %v", c.head, c.line, c.counts, l.QuantityByOwner, l.CostByOwner)
+		}
 	}
 }
 

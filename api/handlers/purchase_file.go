@@ -50,6 +50,21 @@ func buyCounts(r *http.Request) string {
 	return ""
 }
 
+// What that choice settled on the lines filled in, kept for the check screen.
+const (
+	settledQuantity = "quantity"
+	settledCost     = "cost"
+	settledBoth     = "both"
+)
+
+func buySettled(r *http.Request) string {
+	switch v := r.PostFormValue("settled"); v {
+	case settledQuantity, settledCost, settledBoth:
+		return v
+	}
+	return ""
+}
+
 func isMultipart(r *http.Request) bool {
 	mt, _, _ := mime.ParseMediaType(r.Header.Get("Content-Type"))
 	return mt == "multipart/form-data"
@@ -146,7 +161,7 @@ func (h *PurchaseBuyHandler) file(w http.ResponseWriter, r *http.Request) {
 	for _, c := range inv.Columns {
 		read.Columns = append(read.Columns, render.PurchaseBuyColumn{Use: c.Use, Heading: clip(c.Heading, 60)})
 	}
-	read.NotUsed, read.OtherSheets = clipList(inv.NotUsed), clipList(inv.OtherSheets)
+	read.NotUsed, read.OtherSheets, read.Discounts = clipList(inv.NotUsed), clipList(inv.OtherSheets), clipList(inv.Discounts)
 	// Every line's product, whatever else is wrong with it: a purchase holds a
 	// product once, so one on several lines is the owner's to add up.
 	matches, on := make([]assistant.SupplierMatch, len(inv.Lines)), map[int][]string{}
@@ -156,7 +171,7 @@ func (h *PurchaseBuyHandler) file(w http.ResponseWriter, r *http.Request) {
 			on[m.Products[0].ID] = append(on[m.Products[0].ID], strconv.Itoa(l.Row))
 		}
 	}
-	sum := int64(0)
+	sum, byQuantity, byCost := int64(0), false, false
 	for i, l := range inv.Lines {
 		m := matches[i]
 		why := l.Problem
@@ -194,7 +209,16 @@ func (h *PurchaseBuyHandler) file(w http.ResponseWriter, r *http.Request) {
 			row.CaseUnits = strconv.Itoa(l.Size)
 		}
 		v.Lines = append(v.Lines, row)
+		byQuantity, byCost = byQuantity || l.QuantityByOwner, byCost || l.CostByOwner
 		sum += int64(l.Units) * l.Cents
+	}
+	switch {
+	case byQuantity && byCost:
+		v.Settled = settledBoth
+	case byQuantity:
+		v.Settled = settledQuantity
+	case byCost:
+		v.Settled = settledCost
 	}
 	read.Lines, read.Filled = len(inv.Lines), len(v.Lines)
 	if read.Filled > 0 {

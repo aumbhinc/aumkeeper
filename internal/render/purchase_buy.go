@@ -29,6 +29,9 @@ type PurchaseBuyView struct {
 	// Counts is what the owner said the file's quantity counts: "file" for
 	// what the file says, "cases" or "units".
 	Counts string
+	// Settled is which of the two the owner's word settled on the lines filled
+	// in: "quantity", "cost", "both", or "" when the file said it all.
+	Settled string
 	// OfferFile shows where to choose such a file: on the empty form, and
 	// again when what the quantity counts would bring in more lines.
 	OfferFile bool
@@ -48,6 +51,7 @@ type PurchaseBuyFile struct {
 	// filled in if the owner did.
 	Undecided, AsCases, AsUnits int
 	Columns                     []PurchaseBuyColumn
+	Discounts                   []string // headings whose lines were left out
 	NotUsed                     []string // headings
 	Sheet                       string
 	OtherSheets                 []string // not read
