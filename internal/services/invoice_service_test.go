@@ -52,6 +52,14 @@ func (f *fakeInvoiceRepo) List(context.Context, int, int, ...int) ([]domain.Invo
 	return nil, nil
 }
 
+func (f *fakeInvoiceRepo) SetDates(_ context.Context, _, _ int, issue, due time.Time, _ int) error {
+	if f.err != nil {
+		return f.err
+	}
+	f.issue, f.due = issue, due
+	return nil
+}
+
 func (f *fakeInvoiceRepo) SetStatus(_ context.Context, _, _ int, status string, paidOn time.Time) error {
 	if f.err != nil {
 		return f.err
@@ -219,5 +227,36 @@ func TestInvoiceBalance(t *testing.T) {
 	inv.Status = domain.InvoiceStatusPaid
 	if inv.Balance() != 0 || inv.PartlyPaid() {
 		t.Error("paid invoices owe nothing")
+	}
+}
+
+func TestSetInvoiceDates(t *testing.T) {
+	day := func(s string) time.Time {
+		d, err := time.Parse(time.DateOnly, s)
+		if s != "" && err != nil {
+			t.Fatal(err)
+		}
+		return d
+	}
+	for _, c := range []struct {
+		issue, due string
+		ok         bool
+	}{
+		{"2026-10-29", "2027-01-25", true},
+		{"2026-12-06", "2026-12-06", true}, // today in Chicago
+		{"2026-12-07", "2027-01-06", false},
+		{"2026-10-29", "2026-10-28", false},
+		{"", "2027-01-25", false},
+		{"2026-10-29", "", false},
+		{"2026-10-29", "2099-01-01", false},
+	} {
+		repo := &fakeInvoiceRepo{}
+		err := fixedInvoiceService(repo).SetInvoiceDates(context.Background(), 1, 9, day(c.issue), day(c.due), domain.User{})
+		if (err == nil) != c.ok || (!c.ok && !errors.Is(err, ErrInvoiceDates)) {
+			t.Errorf("%s to %s: %v", c.issue, c.due, err)
+		}
+		if c.ok && (!repo.issue.Equal(day(c.issue)) || !repo.due.Equal(day(c.due))) {
+			t.Errorf("%s to %s saved as %v to %v", c.issue, c.due, repo.issue, repo.due)
+		}
 	}
 }

@@ -300,7 +300,8 @@ func (h *GoOnlineHandler) showReview(w http.ResponseWriter, r *http.Request, vie
 		view.Price = strconv.FormatFloat(p.Price, 'f', 2, 64)
 	}
 	if price := r.URL.Query().Get("price"); price != "" {
-		if _, ok := parseMoney(price); ok {
+		typed, err := typedMoney(r, price)
+		if _, ok := parseMoney(typed); ok && err == nil {
 			view.Price = price
 		}
 	}
@@ -418,8 +419,11 @@ func (h *GoOnlineHandler) goOnline(w http.ResponseWriter, r *http.Request, acct 
 	if utf8.RuneCountInString(view.Description) > 2000 {
 		view.Errors["description"] = "Keep the description under 2,000 characters."
 	}
-	dollars, priceOK := parseMoney(view.Price)
-	if !priceOK || dollars < 0 || dollars > 99999999 {
+	typed, typedErr := typedMoney(r, view.Price)
+	dollars, priceOK := parseMoney(typed)
+	if typedErr != nil {
+		view.Errors["price"] = typedErr.Error()
+	} else if !priceOK || dollars < 0 || dollars > 99999999 {
 		view.Errors["price"] = "Enter a price such as 12.99, or leave it blank for \"Price on request\"."
 	}
 	if priceOK && dollars == 0 && view.Sell != repository.SellQuote && view.Errors["price"] == "" {

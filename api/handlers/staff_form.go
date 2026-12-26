@@ -272,7 +272,9 @@ func staffFromForm(r *http.Request, canPay bool, current domain.Staff) (domain.S
 		} else {
 			errs["dependentClaims"] = "Enter a whole number of 0 or more"
 		}
-		if v, ok := parseMoney(form.Wage); ok {
+		if typed, err := typedMoney(r, form.Wage); err != nil {
+			errs["wage"] = err.Error()
+		} else if v, ok := parseMoney(typed); ok {
 			staff.Wage = v
 		} else {
 			errs["wage"] = "Enter an amount such as 18.50"
