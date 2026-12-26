@@ -66,7 +66,11 @@ func (r *PickupWorkflowRepository) PickupDiscrepancies(ctx context.Context, work
 			                 WHERE m.workspace_id = $1 AND m.order_id = po.id AND m.product_id = li.product_id
 			                   AND m.reason IN ('sale', 'cancelled')), 0)::int AS net
 			FROM po
-			JOIN LATERAL (SELECT DISTINCT product_id FROM order_items WHERE order_id = po.id AND stock_tracked) li ON true
+			JOIN LATERAL (
+				SELECT product_id FROM order_items WHERE order_id = po.id AND stock_tracked
+				UNION
+				SELECT x.product_id FROM order_item_ingredients x JOIN order_items oi ON oi.id = x.item_id
+				WHERE oi.order_id = po.id AND x.units_taken > 0) li ON true
 			LEFT JOIN products pr ON pr.id = li.product_id AND pr.workspace_id = $1
 		), found AS (
 			SELECT id, number, created_at, 'stock_not_taken'::text AS kind, name AS detail, 0::float8 AS amount, 0 AS invoice_id

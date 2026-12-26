@@ -30,6 +30,9 @@ type reversibleItem struct {
 	sold                                  domain.TaxedLine
 	// tracked is whether the sale took stock for this line (#1158).
 	tracked bool
+	// ingredientCost and ingredientEstimate are the two parts of the cost of
+	// a dish that lists ingredients, for the whole line (#1529).
+	ingredientCost, ingredientEstimate *int64
 }
 
 func (r *orderRepository) ReverseSale(ctx context.Context, workspaceID, orderID int, actor domain.User, request domain.SaleReversal) (domain.SaleReversal, error) {
@@ -114,6 +117,7 @@ func (r *orderRepository) ReverseSale(ctx context.Context, workspaceID, orderID 
 	rows, err := tx.Query(ctx, `
 		SELECT oi.id, oi.product_id, oi.quantity, oi.pack_units, (oi.line_total*100)::bigint,
 		       (oi.unit_cost_snapshot*100)::bigint, oi.stock_tracked,
+		       oi.ingredient_cost_cents, oi.ingredient_estimate_cents,
 		       COALESCE((SELECT sum(ri.quantity) FROM sale_reversal_items ri WHERE ri.item_id = oi.id), 0)::int, `+soldColumns+`
 		FROM order_items oi WHERE oi.order_id = $1 ORDER BY oi.id`, orderID)
 	if err != nil {
@@ -121,7 +125,7 @@ func (r *orderRepository) ReverseSale(ctx context.Context, workspaceID, orderID 
 	}
 	items, err := pgx.CollectRows(rows, func(row pgx.CollectableRow) (reversibleItem, error) {
 		var item reversibleItem
-		err := row.Scan(append([]any{&item.id, &item.product, &item.quantity, &item.pack, &item.net, &item.unitCost, &item.tracked, &item.reversed}, soldDest(&item.sold)...)...)
+		err := row.Scan(append([]any{&item.id, &item.product, &item.quantity, &item.pack, &item.net, &item.unitCost, &item.tracked, &item.ingredientCost, &item.ingredientEstimate, &item.reversed}, soldDest(&item.sold)...)...)
 		item.sold.Total = item.net
 		return item, err
 	})
@@ -158,6 +162,9 @@ func (r *orderRepository) ReverseSale(ctx context.Context, workspaceID, orderID 
 		totalLineNet += item.net
 		if item.unitCost != nil && item.tracked { // as postSale posts it
 			knownCost += *item.unitCost * int64(item.quantity) * int64(item.pack)
+		}
+		if item.ingredientCost != nil {
+			knownCost += *item.ingredientCost
 		}
 		selection, ok := request.Items[item.id]
 		if !ok {
@@ -219,6 +226,7 @@ func (r *orderRepository) ReverseSale(ctx context.Context, workspaceID, orderID 
 	// restoredCost goes back to inventory; damagedCost (units not fit to
 	// sell again) moves from cost of goods sold to a write-down (#584).
 	var restoredCost, damagedCost int64
+	var uncooked []int // voided lines whose ingredients go back
 	for _, item := range items {
 		selection, ok := request.Items[item.id]
 		if !ok {
@@ -227,9 +235,18 @@ func (r *orderRepository) ReverseSale(ctx context.Context, workspaceID, orderID 
 		// cost is what the reports give back; restoredCost and damagedCost
 		// are what the books do. A made-to-order dish posted no cost, so the
 		// books give none back. Its estimate comes back only when the sale is
-		// voided: the food of a refunded dish was still used.
+		// voided: the food of a refunded dish was still used. The same holds
+		// for a dish that lists ingredients: a refund leaves them used and
+		// their cost in cost of goods, and a void puts both back.
 		var cost *int64
-		if selection.Restock || !item.tracked && request.Kind == domain.SaleVoid {
+		if item.ingredientCost != nil && request.Kind == domain.SaleVoid {
+			uncooked = append(uncooked, item.id)
+			restoredCost += *item.ingredientCost
+			if item.ingredientEstimate != nil {
+				amount := *item.ingredientCost + *item.ingredientEstimate
+				cost = &amount
+			}
+		} else if selection.Restock || !item.tracked && request.Kind == domain.SaleVoid {
 			units := item.pack * selection.Quantity
 			if item.tracked {
 				restocks[item.product] += units
@@ -255,6 +272,13 @@ func (r *orderRepository) ReverseSale(ctx context.Context, workspaceID, orderID 
 		}
 	}
 
+	back, err := ingredientsTaken(ctx, tx, uncooked)
+	if err != nil {
+		return domain.SaleReversal{}, err
+	}
+	for product, n := range back {
+		restocks[product] += n
+	}
 	products := make([]int, 0, len(restocks))
 	for id := range restocks {
 		products = append(products, id)

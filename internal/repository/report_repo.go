@@ -94,6 +94,7 @@ func (r *reportRepository) Executive(ctx context.Context, ws int, from, to, toda
 	gross, known := profit.GrossProfit()
 	s.GrossProfit, s.GrossProfitKnown = domain.Dollars(gross), known
 	s.EstimatedFoodCost = domain.Dollars(profit.EstimatedCostCents)
+	s.UncountedCost = domain.Dollars(profit.UncountedCostCents)
 	if s.Food, err = readFoodCosts(ctx, db, ws, from, to, profit); err != nil {
 		return s, err
 	}
@@ -205,6 +206,9 @@ const lineSharesSQL = `
 		  ))
 	), line_shares AS (
 		SELECT i.id, i.product_id, i.name, i.quantity, i.pack_units, i.unit_cost_snapshot, i.order_id, o.channel, i.tax_kind, i.tax_rate, o.order_date, o.tax,
+		       -- A dish that lists ingredients (#1529) cost what they did.
+		       CASE WHEN i.ingredient_cost_cents IS NOT NULL THEN i.ingredient_cost_cents + i.ingredient_estimate_cents
+		            ELSE i.unit_cost_snapshot * i.quantity * i.pack_units * 100 END AS line_cost_cents,
 		       CASE WHEN i.net_cents IS NOT NULL THEN i.net_cents + CASE WHEN o.tax_inclusive THEN i.tax_cents ELSE 0 END
 		            ELSE COALESCE(DIV(o.base * SUM(i.line_total) OVER sold, NULLIF(o.subtotal, 0)), 0)
 		               - COALESCE(DIV(o.base * (SUM(i.line_total) OVER sold - i.line_total), NULLIF(o.subtotal, 0)), 0) END AS share,
@@ -212,7 +216,7 @@ const lineSharesSQL = `
 		FROM orders_in_scope o JOIN order_items i ON i.order_id = o.id
 		WINDOW sold AS (PARTITION BY o.id ORDER BY i.id)
 	), lines AS (
-		SELECT id, order_id, channel, product_id, name, quantity, pack_units, unit_cost_snapshot, order_date,
+		SELECT id, order_id, channel, product_id, name, quantity, pack_units, unit_cost_snapshot, line_cost_cents, order_date,
 		       SUM(share) OVER alike AS base, COALESCE(SUM(inside) OVER alike, tax) AS tax,
 		       SUM(share) OVER (alike ORDER BY id) - share AS lo, SUM(share) OVER (alike ORDER BY id) AS hi
 		FROM line_shares WINDOW alike AS (PARTITION BY order_id, tax_kind, tax_rate)
@@ -233,14 +237,14 @@ const lineSharesSQL = `
 const saleEventsCTE = `
 	WITH ` + lineSharesSQL + `, returns AS (
 		SELECT i.order_id, i.channel, i.product_id, i.name, r.reversal_date, -ri.quantity AS packs,
-		       -ri.quantity * i.pack_units AS units, i.unit_cost_snapshot IS NULL AS uncosted, i.quantity,
+		       -ri.quantity * i.pack_units AS units, i.line_cost_cents IS NULL AS uncosted, i.quantity,
 		       i.base, i.tax, i.lo, i.hi - i.lo AS share, -ri.cost_cents AS cost_cents,
 		       SUM(ri.quantity) OVER (PARTITION BY i.id ORDER BY r.id) AS returned
 		FROM lines i JOIN sale_reversal_items ri ON ri.item_id = i.id
 		JOIN sale_reversals r ON r.id = ri.reversal_id
 	), parts AS (
 		SELECT order_id, channel, product_id, name, quantity * pack_units AS units, base, tax, lo, hi,
-		       unit_cost_snapshot * quantity * pack_units * 100 AS cost_cents, TRUE AS sold, unit_cost_snapshot IS NULL AS uncosted
+		       line_cost_cents AS cost_cents, TRUE AS sold, line_cost_cents IS NULL AS uncosted
 		FROM lines WHERE order_date BETWEEN $2 AND $3
 		UNION ALL -- packs is negative, so hi is below lo and the part is taken off
 		SELECT order_id, channel, product_id, name, units, base, tax,

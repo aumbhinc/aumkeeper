@@ -201,8 +201,12 @@ var exportQueries = []exportQuery{
 		"FROM tax_categories WHERE workspace_id = $1", "id", anyone, nil},
 	{"orders", []string{"id", "number", "customer_id", "order_date", "status", "subtotal", "discount", "tax_rate", "tax", "total", "notes", "channel", "service", "created_at"},
 		"FROM orders WHERE workspace_id = $1", "id", anyone, nil},
-	{"order_items", []string{"i.id", "i.order_id", "i.product_id", "i.sku", "i.name", "i.quantity", "i.unit_price", "i.discount", "i.line_total", "i.price_note", "i.unit_cost_snapshot", "i.pack_units", "i.pack_id", "NOT i.stock_tracked AS made_to_order"},
+	{"order_items", []string{"i.id", "i.order_id", "i.product_id", "i.sku", "i.name", "i.quantity", "i.unit_price", "i.discount", "i.line_total", "i.price_note", "i.unit_cost_snapshot", "i.pack_units", "i.pack_id", "i.ingredient_cost_cents", "i.ingredient_estimate_cents", "NOT i.stock_tracked AS made_to_order"},
 		"FROM order_items i JOIN orders o ON o.id = i.order_id WHERE o.workspace_id = $1", "i.id", anyone, nil},
+	{"dish_ingredients", []string{"dish_id", "ingredient_id", "units", "updated_at"},
+		"FROM dish_ingredients WHERE workspace_id = $1", "dish_id, ingredient_id", anyone, nil},
+	{"order_item_ingredients", []string{"item_id", "product_id", "name", "units", "units_taken", "unit_cost_cents"},
+		"FROM order_item_ingredients WHERE workspace_id = $1", "item_id, product_id", anyone, nil},
 	// Drafts and past orders from another system. They are not sales here.
 	{"imported_orders", []string{"id", "kind", "state", "source", "number", "order_date", "source_status", "invoice_sent", "payment_status", "fulfillment_status", "customer_id", "customer_name", "customer_company", "customer_email", "customer_phone", "discount_cents", "shipping_cents", "tax_cents", "tax_inclusive", "total_cents", "notes", "order_id", "created_at", "closed_at"},
 		"FROM imported_orders WHERE workspace_id = $1", "id", anyone, nil},

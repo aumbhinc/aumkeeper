@@ -188,9 +188,7 @@ func postInvoiceCost(ctx context.Context, tx pgx.Tx, workspaceID, invoiceID int,
 		return nil
 	}
 	var cost int64
-	if err := tx.QueryRow(ctx, `
-		SELECT COALESCE(SUM((unit_cost_snapshot * 100)::bigint * quantity * pack_units), 0)::bigint
-		FROM order_items WHERE order_id = $1 AND unit_cost_snapshot IS NOT NULL AND stock_tracked`, *orderID).Scan(&cost); err != nil {
+	if err := tx.QueryRow(ctx, `SELECT `+bookedCost+` FROM order_items WHERE order_id = $1`, *orderID).Scan(&cost); err != nil {
 		return fmt.Errorf("invoice cost: %w", err)
 	}
 	if cost <= 0 {

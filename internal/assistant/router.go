@@ -468,7 +468,7 @@ func (rt *Router) answerProfit(ctx context.Context, actor Actor, q *ProfitQuery)
 	switch {
 	case !ok:
 		n := snap.MissingOrders + snap.MissingReversals
-		msg = fmt.Sprintf("I can't give a gross profit for %s: %d %s no cost recorded. Add the missing costs, then ask again.",
+		msg = fmt.Sprintf("I can't give a gross profit for %s: %d %s no cost recorded. The sales and costs report lists what needs a cost. Sales already made may keep the cost they had.",
 			q.Label, n, plural(n, "sale or return has", "sales or returns have"))
 	case snap.TotalOrders == 0 && snap.RevenueCents == 0:
 		zero := int64(0)
@@ -485,6 +485,9 @@ func (rt *Router) answerProfit(ctx context.Context, actor Actor, q *ProfitQuery)
 		msg += "."
 		if snap.EstimatedCostCents != 0 {
 			msg += fmt.Sprintf(" The margin is incomplete for dishes: %s of the cost is your own estimate, not what they cost to make.", money.Cents(snap.EstimatedCostCents))
+		}
+		if snap.UncountedCostCents != 0 {
+			msg += fmt.Sprintf(" It includes %s for ingredients your sales used beyond your stock count.", money.Cents(snap.UncountedCostCents))
 		}
 	}
 	return Result{Kind: KindProfitAnswer, Message: msg, Profit: q}

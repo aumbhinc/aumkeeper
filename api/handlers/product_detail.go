@@ -31,6 +31,7 @@ import (
 //	POST /products/{id}/stock               record a stock change
 //	POST /products/{id}/online              publish to the online store
 //	POST /products/{id}/age                 set or clear the age restriction (#1166)
+//	GET, POST /products/{id}/ingredients    what a made-to-order dish uses (#1529)
 //	GET  /products/lookup?code=             what a SKU or barcode belongs to (JSON)
 //
 // Owners and admins change prices, cost, status and pack sizes, and see
@@ -114,6 +115,8 @@ func (h *ProductsHandler) productRoute(w http.ResponseWriter, r *http.Request, i
 		h.saveAge(w, r, id)
 	case action == "transfer" && r.Method == http.MethodPost && h.Locations != nil:
 		h.transferStock(w, r, id)
+	case action == "ingredients" && (r.Method == http.MethodGet || r.Method == http.MethodPost) && h.Ingredients != nil:
+		h.ingredients(w, r, id)
 	case action == "sold-out" && r.Method == http.MethodPost:
 		h.setSoldOut(w, r, id)
 	case action == "stock" && r.Method == http.MethodPost:
@@ -265,6 +268,22 @@ func (h *ProductsHandler) detail(w http.ResponseWriter, r *http.Request, id, sta
 	}
 	for _, s := range domain.ProductStatuses {
 		v.Statuses = append(v.Statuses, render.Choice{Key: s.Key, Label: s.Label, Selected: s.Key == v.Form.Status})
+	}
+	if v.CanPrice && p.MadeToOrder && h.Ingredients != nil {
+		used, err := h.Ingredients.List(r.Context(), workspaceID(r), p.ID)
+		if err != nil {
+			log.Println("❌ dish ingredients error:", err)
+		} else {
+			v.CanUseIngredients, v.Ingredients = true, len(used)
+		}
+		if v.Ingredients > 0 {
+			// From here on the page shows what a sale costs: the
+			// ingredients, or nothing when one has no cost.
+			cents, known := ingredientsCost(used)
+			if p.Cost = 0; known {
+				p.Cost = float64(cents) / 100
+			}
+		}
 	}
 	v.Price, v.Cost = p.Price, p.Cost
 	v.Margin, v.HasMargin = margin(keptPrice(r, p.Price, p.Tax), p.Cost)

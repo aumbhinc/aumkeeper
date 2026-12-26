@@ -106,6 +106,8 @@ type RenderData struct {
 	Feature FeaturePage
 	// BusinessPlan is the free business plan tool.
 	BusinessPlan *BusinessPlanView
+	// Ingredients is what a made-to-order dish uses (/products/{id}/ingredients).
+	Ingredients IngredientsView
 	// StaffBulk is the page that adds many staff at once (/staffs/import).
 	StaffBulk StaffBulkView
 	// ListImport adds many tasks, customers or orders at once.
@@ -471,6 +473,7 @@ type ExecutiveView struct {
 	GrossProfit        float64
 	GrossProfitKnown   bool
 	EstimatedFoodCost  float64
+	UncountedCost      float64
 	FoodBought         float64
 	FoodInBooks        float64
 	BooksGap           string // what the books are missing about food
@@ -2315,14 +2318,18 @@ type FeedbackRow struct {
 
 // ProductDetailView is everything the product page shows.
 type ProductDetailView struct {
-	Locations     []domain.StockLocation
-	LocationError bool
-	ID            int
-	Name          string
-	Initial       string
-	ImageURL      string
-	Status        string
-	StatusTag     string // draft, active, …: for the badge
+	// CanUseIngredients shows the ingredient list of a made-to-order product;
+	// Ingredients is how many it has (#1529).
+	CanUseIngredients bool
+	Ingredients       int
+	Locations         []domain.StockLocation
+	LocationError     bool
+	ID                int
+	Name              string
+	Initial           string
+	ImageURL          string
+	Status            string
+	StatusTag         string // draft, active, …: for the badge
 	// Form holds the details as saved (or as typed, after an error).
 	Form ProductFormData
 	// Version is the product's last change time, so a save can tell when
