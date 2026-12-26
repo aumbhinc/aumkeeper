@@ -22,10 +22,14 @@ type ResultPeriod struct {
 	Sales            float64
 	GrossProfit      float64
 	GrossProfitKnown bool
-	WasteCents       int64
-	WasteLines       int
-	WasteUnknown     int // lines with no cost
-	StaffHours       float64
+	// EstimatedFoodCost is the part of the goods' cost that is the owner's
+	// own estimate for dishes made to order (#1158), in dollars. When it is
+	// not zero, GrossProfit is incomplete and is never judged.
+	EstimatedFoodCost float64
+	WasteCents        int64
+	WasteLines        int
+	WasteUnknown      int // lines with no cost
+	StaffHours        float64
 	PeriodRecords
 }
 
