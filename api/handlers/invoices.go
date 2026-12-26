@@ -363,6 +363,7 @@ var invoiceErrors = map[string]string{
 	"has_payments":     "This invoice has payments. Remove them before voiding it.",
 	"closed":           "This invoice is already paid or void.",
 	"amount":           "Enter the amount received, up to the balance due.",
+	"money":            "The amount couldn't be read, so nothing was saved. Enter it in your business's own currency, without another currency's symbol.",
 	"overpaid":         "That's more than the balance due. Enter the balance or less.",
 	"paid_on":          "Enter the day the money was received (not in the future).",
 	"method":           "Choose how they paid.",
@@ -432,8 +433,13 @@ func (h *InvoicesHandler) payments(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
+	typed, err := typedMoney(r, r.PostFormValue("amount"))
+	if err != nil {
+		back("error=money")
+		return
+	}
 	in := services.PaymentInput{
-		Amount: services.ParseAmount(r.PostFormValue("amount")), Method: r.PostFormValue("method"),
+		Amount: services.ParseAmount(typed), Method: r.PostFormValue("method"),
 		Reference: r.PostFormValue("reference"), Note: r.PostFormValue("note"),
 		RequestKey: strings.TrimSpace(r.PostFormValue("requestKey")),
 	}

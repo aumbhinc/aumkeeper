@@ -14,6 +14,7 @@ import (
 	"strings"
 	"unicode"
 
+	"aumkeeper/internal/currency"
 	"aumkeeper/internal/domain"
 )
 
@@ -337,8 +338,8 @@ func (s *ProductService) planTable(ctx context.Context, workspaceID int, t impor
 		p.Attributes = attrs
 		p.Barcodes = codes
 		var priceErr, costErr, stockErr, codeErr string
-		p.Price, priceErr = importMoney(cell("price"), "Price")
-		p.Cost, costErr = importMoney(cell("cost"), "Cost")
+		p.Price, priceErr = importMoneyIn(s.currency, cell("price"), "Price")
+		p.Cost, costErr = importMoneyIn(s.currency, cell("cost"), "Cost")
 		if v := cell("stock"); v != "" {
 			n, err := strconv.Atoi(ungroup(v))
 			switch {
@@ -753,6 +754,16 @@ func (s *ProductService) CommitImportOnce(ctx context.Context, workspaceID int, 
 		}
 	}
 	return res, nil
+}
+
+// importMoneyIn reads a price or cost from a file for a business in c. An
+// amount in another currency is an error on its row, never taken as c.
+func importMoneyIn(c currency.Currency, v, label string) (float64, string) {
+	plain, err := c.PlainTyped(v)
+	if err != nil {
+		return 0, label + ": " + err.Error()
+	}
+	return importMoney(plain, label)
 }
 
 // barcodeKey is a barcode for comparing. The zeros in front of a number as

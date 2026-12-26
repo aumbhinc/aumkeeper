@@ -129,7 +129,7 @@ func (h *ImportProductsHandler) preview(w http.ResponseWriter, r *http.Request) 
 		h.show(w, http.StatusBadRequest, render.ImportProductsView{Stage: "form", Problem: "Choose a CSV file to preview."})
 		return
 	}
-	plan, err := h.Service.PlanImport(r.Context(), workspaceID(r), data)
+	plan, err := h.Service.InCurrency(businessCurrency(r)).PlanImport(r.Context(), workspaceID(r), data)
 	if err != nil {
 		h.failFile(w, err)
 		return
@@ -159,7 +159,7 @@ func (h *ImportProductsHandler) commit(w http.ResponseWriter, r *http.Request) {
 	data := []byte(r.PostFormValue("csv"))
 	// The key is absent from a preview opened before #1356: no repeat check.
 	key := onceKey(r.PostFormValue("requestKey"), string(data))
-	res, err := h.Service.CommitImportOnce(r.Context(), workspaceID(r), data, actor(r), key)
+	res, err := h.Service.InCurrency(businessCurrency(r)).CommitImportOnce(r.Context(), workspaceID(r), data, actor(r), key)
 	if err != nil {
 		h.failFile(w, err)
 		return
