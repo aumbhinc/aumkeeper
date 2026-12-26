@@ -2,6 +2,7 @@ package main
 
 import (
 	"context"
+	"encoding/json"
 	"fmt"
 	"net/http"
 	"net/http/httptest"
@@ -193,4 +194,70 @@ func TestLargeCatalogPurchasing(t *testing.T) {
 	if want := []int{s.zebra, s.zinnia}; !slices.Equal(products, want) {
 		t.Errorf("the order has %v, want %v", products, want)
 	}
+}
+
+// Numbers typed on this device for more products than one request for rows
+// may name all come back after a reload, and a count sent before they are
+// back only counts, and only clears, the numbers that were on the form
+// (#1395 review of #1775).
+func TestLargeCatalogCountKeepsEveryTypedNumber(t *testing.T) {
+	s := newLargeCatalogTill(t, "e2e_large_count_kept", 800, chromedp.EmulateViewport(390, 844, chromedp.EmulateMobile))
+	run := func(what string, actions ...chromedp.Action) { t.Helper(); s.run(t, what, actions...) }
+	wait := func(what, expr string) { t.Helper(); s.wait(t, what, expr) }
+	ctx := context.Background()
+
+	run("open Count stock", chromedp.Navigate(s.base+"/products/counts"), chromedp.WaitVisible("#count-list li", chromedp.ByQuery))
+	var onPage []int
+	run("read the first page", chromedp.Evaluate(`[...document.querySelectorAll("#count-list input")].map(i => Number(i.name.slice(6)))`, &onPage))
+	if len(onPage) != services.ProductPage {
+		t.Fatalf("the first page has %d products", len(onPage))
+	}
+	// 600 active products not on the page, more than maxCountIDs, and one
+	// that is no longer active.
+	var kept []int
+	var inactive int
+	if err := s.pool.QueryRow(ctx, `SELECT array_agg(id ORDER BY id) FROM (SELECT id FROM products
+		WHERE workspace_id = $1 AND status = 'active' AND NOT id = ANY($2) ORDER BY id LIMIT 600) p`, s.ws, onPage).Scan(&kept); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.pool.QueryRow(ctx, `SELECT id FROM products WHERE workspace_id = $1 AND status = 'inactive' ORDER BY id LIMIT 1`, s.ws).Scan(&inactive); err != nil {
+		t.Fatal(err)
+	}
+	if len(kept) != 600 {
+		t.Fatalf("only %d products to keep numbers for", len(kept))
+	}
+	draft := map[string]any{}
+	for i, id := range append(kept, inactive) {
+		draft[strconv.Itoa(id)] = map[string]string{"v": strconv.Itoa(i%9 + 1)}
+	}
+	set, err := json.Marshal(map[string]any{"n": draft, "sent": map[string]any{}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	const key = `"aumkeeper.count." + document.getElementById("stock-count").dataset.business`
+	run("keep 601 typed numbers on this device", chromedp.Evaluate(`localStorage.setItem(`+key+`, `+strconv.Quote(string(set))+`)`, nil))
+
+	stored := `Object.keys(JSON.parse(localStorage.getItem(` + key + `)).n)`
+	allBack := fmt.Sprintf(`[%s].every((id, i) => document.getElementById("count-" + id)?.value === String(i %% 9 + 1))`, strings.Trim(strings.Join(strings.Fields(fmt.Sprint(kept)), ","), "[]"))
+	run("reload", chromedp.Reload())
+	wait("all 600 are back, the inactive one dropped", allBack+` && document.getElementById("scan-restored").textContent === "600 numbers typed earlier on this device are filled in."
+		&& `+stored+`.length === 600 && !`+stored+`.includes("`+strconv.Itoa(inactive)+`")`)
+
+	// The rows can't be loaded: the count sent counts only the number on
+	// the form, and discarding it keeps the other 600 on the device.
+	s.down.Store(true)
+	first := fmt.Sprintf("count-%d", onPage[0])
+	run("reload without a connection to the rows", chromedp.Reload())
+	wait("the page says so", `document.getElementById("scan-restored").textContent.includes("could not be loaded")
+		&& !document.querySelector('form[method="post"][action="/products/counts"] button[type=submit]').disabled`)
+	run("count a product on the page", chromedp.SendKeys("#"+first, "5", chromedp.ByQuery))
+	run("review", chromedp.Click(`form[method="post"][action="/products/counts"] button[type=submit]`, chromedp.ByQuery), chromedp.WaitVisible(".sc-nums", chromedp.ByQuery))
+	wait("only that number is sent", `(() => { const d = JSON.parse(localStorage.getItem(`+key+`)), sent = Object.values(d.sent);
+		return sent.length === 1 && Object.keys(sent[0]).join() === "`+strconv.Itoa(onPage[0])+`" && Object.keys(d.n).length === 602 })()`)
+	run("discard the count", chromedp.Click(`button[value=discard]`, chromedp.ByQuery), chromedp.WaitNotPresent(`button[value=discard]`, chromedp.ByQuery))
+
+	s.down.Store(false)
+	run("count again", chromedp.Navigate(s.base+"/products/counts"), chromedp.WaitVisible("#count-list li", chromedp.ByQuery))
+	wait("the 600 are still kept and back", allBack+` && document.getElementById("scan-restored").textContent === "600 numbers typed earlier on this device are filled in."
+		&& document.getElementById("`+first+`").value === "" && `+stored+`.length === 600`)
 }
