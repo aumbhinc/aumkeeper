@@ -115,7 +115,7 @@ details.days .num{text-align:right}
         <td style="padding:9px 14px;border-top:.5px solid var(--line);text-align:right">{{ .Lines }}</td>
         <td style="padding:9px 14px;border-top:.5px solid var(--line);text-align:right">{{ if not .URL }}{{ else if .CostNow }}On file{{ else if $reader }}None{{ else }}<a href="{{ .URL }}">Add a cost</a>{{ end }}</td>
       </tr>{{ end }}</tbody></table>
-      <p class="hint" style="padding:6px 14px 12px">{{ if $v.MissingCostMore }}Showing the {{ len $v.MissingCost }} products with the most sales. {{ end }}A cost you add now counts toward new sales. Sales already made keep the cost they had when they were rung up, except made-to-order dishes: their cost is your estimate, so it counts for sales already made too.</p>
+      <p class="hint" style="padding:6px 14px 12px">{{ if $v.MissingCostMore }}Showing the {{ len $v.MissingCost }} products with the most sales. {{ end }}A cost you add now counts toward new sales. Sales already made keep the cost they had when they were rung up, made-to-order dishes too.</p>
     </div>
   </section>
   {{ end }}
