@@ -176,7 +176,12 @@ func (h *ListImportHandler) post(w http.ResponseWriter, r *http.Request, kind st
 			list = data
 		}
 	}
-	in := services.ListContext{Currency: businessCurrency(r)}
+	in := services.ListContext{Currency: businessCurrency(r), Leave: r.PostForm["leave"]}
+	if as := r.PostForm["near_as"]; len(as) <= 20 && len(as) == len(r.PostForm["near_heading"]) {
+		for i, h := range r.PostForm["near_heading"] {
+			in.Near = append(in.Near, services.ListNear{Heading: h, As: as[i]})
+		}
+	}
 	in.Day, _ = time.Parse(time.DateOnly, r.PostFormValue("day"))
 	if v.AskWeek {
 		in.Week, _ = time.Parse(time.DateOnly, r.PostFormValue("week"))
@@ -202,6 +207,13 @@ func (h *ListImportHandler) post(w http.ResponseWriter, r *http.Request, kind st
 		v.WeekLabel = plan.Week.Format("Mon, Jan 2") + " – " + plan.Week.AddDate(0, 0, 6).Format("Mon, Jan 2, 2006")
 	}
 	v.Headings, v.Ignored, v.Unread = plan.Headings, plan.Ignored, plan.Unread
+	for _, n := range plan.Near {
+		v.Near = append(v.Near, render.ListImportNear{Heading: n.Heading, As: n.As, CanLeave: n.CanLeave})
+	}
+	for _, u := range plan.Unclear {
+		v.Unclear = append(v.Unclear, fmt.Sprintf("The columns “%s” could each be %s, so none of them was read. To use one, name it %s in your list and check it again.",
+			strings.Join(u.Headings, "” and “"), u.As, u.As))
+	}
 	if kind == services.ListOrders {
 		v.Money = "Prices come from your products, and items are taken out of stock. "
 		// Named as the business names it: "Sales tax", "VAT" (#1339).
