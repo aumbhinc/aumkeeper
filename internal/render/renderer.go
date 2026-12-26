@@ -646,8 +646,10 @@ type InvoiceRow struct {
 	SellerNumber, SellerNumberLabel string
 	IssueDate                       string
 	DueDate                         string
-	PaidOn                          string
-	Amount                          float64
+	// IssueISO and DueISO fill the change dates form ("2026-10-29").
+	IssueISO, DueISO, OrderDate string
+	PaidOn                      string
+	Amount                      float64
 	// Status is unpaid, overdue, paid or void.
 	Status      string
 	StatusLabel string // "Unpaid", "Overdue", "Paid", "Void"
