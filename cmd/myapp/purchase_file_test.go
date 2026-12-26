@@ -1,0 +1,487 @@
+package main
+
+import (
+	"archive/zip"
+	"bytes"
+	"context"
+	"fmt"
+	"html"
+	"mime/multipart"
+	"net/http"
+	"net/http/httptest"
+	"net/url"
+	"os"
+	"regexp"
+	"slices"
+	"strings"
+	"testing"
+	"time"
+
+	"aumkeeper/api/handlers"
+	"aumkeeper/db"
+	"aumkeeper/internal/domain"
+	"aumkeeper/internal/render"
+	"aumkeeper/internal/repository"
+	"aumkeeper/internal/services"
+
+	"github.com/jackc/pgx/v5/pgxpool"
+)
+
+// fileShop is a made-up corner shop with 40 products, its staff, another
+// business that sells the same things, and the real routes.
+type fileShop struct {
+	t                                  *testing.T
+	pool                               *pgxpool.Pool
+	app                                http.Handler
+	owner, other, accountant, employee *browser
+	ws                                 int
+	ids                                []int
+	extra                              func(sku, name string, price, cost float64, barcodes ...string) int
+}
+
+func newFileShop(t *testing.T, schema string) *fileShop {
+	t.Helper()
+	dbURL := os.Getenv("TEST_DATABASE_URL")
+	if dbURL == "" {
+		t.Skip("TEST_DATABASE_URL not set")
+	}
+	ctx := context.Background()
+	pool := isolatedPool(t, ctx, dbURL, schema)
+	if err := db.Migrate(ctx, pool); err != nil {
+		t.Fatal(err)
+	}
+	repos := repository.New(pool)
+	accounts := repository.NewAccountRepository(repos)
+	a, b := newAccount(t, ctx, pool, "corner@file.test"), newAccount(t, ctx, pool, "elsewhere@file.test")
+	s := &fileShop{t: t, pool: pool, ws: a.Workspace.ID}
+	s.app = secureHandler(buildRoutes(render.NewRenderer(loadTemplates(t), false), pool), false)
+	signIn := func(u domain.User, n string) *browser {
+		tok := strings.Repeat("f", 42) + n
+		if err := accounts.CreateSession(ctx, u.ID, scheduleTokenHash(tok), time.Now().Add(time.Hour)); err != nil {
+			t.Fatal(err)
+		}
+		return &browser{t: t, app: s.app, cookies: map[string]string{handlers.SessionCookie: tok}}
+	}
+	person := func(role string) domain.User {
+		u, err := accounts.UpsertUser(ctx, role+"@corner.test")
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, err := pool.Exec(ctx, `INSERT INTO workspace_members (workspace_id, user_id, role) VALUES ($1, $2, $3)`, s.ws, u.ID, role); err != nil {
+			t.Fatal(err)
+		}
+		return u
+	}
+	s.owner, s.other, s.accountant, s.employee = signIn(a.User, "A"), signIn(b.User, "B"), signIn(person("accountant"), "C"), signIn(person("member"), "D")
+	add := func(acct domain.Account, sku, name string, price, cost float64, barcodes ...string) int {
+		t.Helper()
+		p, err := repository.NewProductRepository(repos).Create(ctx, domain.Product{WorkspaceID: acct.Workspace.ID, SKU: sku, Name: name, Unit: "each", Price: price, Cost: cost, StockQuantity: 10, Status: domain.ProductStatusActive, Barcodes: barcodes}, acct.User)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return p.ID
+	}
+	s.extra = func(sku, name string, price, cost float64, barcodes ...string) int {
+		return add(a, sku, name, price, cost, barcodes...)
+	}
+	for i := range 36 {
+		s.ids = append(s.ids, s.extra(fmt.Sprintf("SHOP-%02d", i), fmt.Sprintf("Snack %02d", i), 5, 2, fmt.Sprintf("0490000%05d", i)))
+	}
+	add(b, "THEIRS-1", "Their product", 5, 2, "0777777777771")
+	return s
+}
+
+func (s *fileShop) count(sql string, args ...any) (n int) {
+	s.t.Helper()
+	if err := s.pool.QueryRow(context.Background(), sql, args...).Scan(&n); err != nil {
+		s.t.Fatalf("%s: %v", sql, err)
+	}
+	return n
+}
+
+// records counts everything a purchase could leave behind.
+func (s *fileShop) records() string {
+	out := ""
+	for _, table := range []string{"purchase_orders", "purchase_order_lines", "stock_receipts", "stock_movements", "purchase_order_bills", "accounting_journals", "suppliers", "products", "product_packs"} {
+		out += fmt.Sprintf("%s %d ", table, s.count(`SELECT count(*) FROM `+table))
+	}
+	return out + fmt.Sprint(s.count(`SELECT sum(stock_quantity)::int FROM products`))
+}
+
+// upload sends a file as the form does; nil sends the form without one.
+func (s *fileShop) upload(br *browser, name string, file []byte, more ...string) *httptest.ResponseRecorder {
+	s.t.Helper()
+	var body bytes.Buffer
+	m := multipart.NewWriter(&body)
+	if len(more) == 0 {
+		more = []string{"action", "file"}
+	}
+	for i := 0; i < len(more); i += 2 {
+		_ = m.WriteField(more[i], more[i+1])
+	}
+	if file != nil {
+		w, _ := m.CreateFormFile("file", name)
+		_, _ = w.Write(file)
+	}
+	_ = m.Close()
+	req := httptest.NewRequest(http.MethodPost, "https://app.test"+handlers.PurchaseBuyPath, &body)
+	for k, v := range br.cookies {
+		req.AddCookie(&http.Cookie{Name: k, Value: v})
+	}
+	req.Header.Set("Content-Type", m.FormDataContentType())
+	req.Header.Set("Origin", "https://app.test")
+	rec := httptest.NewRecorder()
+	s.app.ServeHTTP(rec, req)
+	return rec
+}
+
+func (s *fileShop) opened(name string, file []byte) string {
+	s.t.Helper()
+	rec := s.upload(s.owner, name, file)
+	if rec.Code != http.StatusOK {
+		s.t.Fatalf("%s: %d\n%s", name, rec.Code, snippet(rec.Body.String()))
+	}
+	return rec.Body.String()
+}
+
+func (s *fileShop) expect(what, page string, wants ...string) {
+	s.t.Helper()
+	page = html.UnescapeString(page)
+	for _, want := range wants {
+		if !strings.Contains(page, want) {
+			s.t.Errorf("%s lacks %q\n%s", what, want, snippet(page))
+		}
+	}
+}
+
+var formRowRE = regexp.MustCompile(`(?s)<div class="pb-row">\s*<input type="hidden" name="product" value="(\d*)">.*?name="item"[^>]*? value="([^"]*)".*?name="units"[^>]*? value="([^"]*)".*?name="caseUnits"[^>]*? value="([^"]*)".*?name="cost"[^>]*? value="([^"]*)"`)
+
+// formRows are the filled-in rows: product id, name, count, case size, cost.
+func formRows(page string) (out [][]string) {
+	for _, m := range formRowRE.FindAllStringSubmatch(page, -1) {
+		if m[2] != "" {
+			out = append(out, m[1:])
+		}
+	}
+	return out
+}
+
+// send is the form as the owner sends it, with what is still theirs to give.
+func send(page string, more ...string) url.Values {
+	v := hiddenFields(page, `id="pb-form"`)
+	for _, name := range []string{"product", "item", "units", "caseUnits", "cost"} {
+		v.Del(name)
+	}
+	for _, r := range formRows(page) {
+		for i, name := range []string{"product", "item", "units", "caseUnits", "cost"} {
+			v.Add(name, html.UnescapeString(r[i]))
+		}
+	}
+	for i := 0; i < len(more); i += 2 {
+		v.Set(more[i], more[i+1])
+	}
+	return v
+}
+
+// invoice40 is a made-up wholesaler's invoice of 40 lines: 35 by the case
+// that match, 2 unknown codes, a code that is another business's, one whose
+// total disagrees, and one of single units.
+func invoice40() [][]string {
+	rows := [][]string{{"Corner Wholesale", "", "", "", "", ""}, {"Invoice #:", "CW-1760", "", "", "", ""}, {"UPC", "Description", "Cases", "Pack", "Case Cost", "Ext"}}
+	for i := range 40 {
+		r := []string{fmt.Sprintf("0490000%05d", i), fmt.Sprintf("SNK%02d 1OZ 12CT", i), "2", "12", "25.00", "50.00"}
+		switch i {
+		case 7:
+			r[5] = "51.00"
+		case 35:
+			r[2], r[3], r[4], r[5] = "3", "1", "1.99", "5.97"
+		case 38:
+			r[0] = "0777777777771"
+		case 39: // no code: matched by its whole name, however it is written
+			r[0], r[1], r[2], r[4], r[5] = "", "snack  07", "1", "24.00", "24.00"
+		}
+		rows = append(rows, r)
+	}
+	return append(rows, []string{"", "TOTAL", "", "", "", "1830.97"})
+}
+
+func csvOf(rows [][]string) []byte {
+	var b strings.Builder
+	for _, r := range rows {
+		b.WriteString(strings.Join(r, ",") + "\r\n")
+	}
+	return []byte(b.String())
+}
+
+func TestPurchaseFromAnInvoiceFile(t *testing.T) {
+	s := newFileShop(t, "e2e_invoice_file")
+	before := s.records()
+
+	s.expect("the empty form", s.owner.page(handlers.PurchaseBuyPath), "Have the invoice as a file?", `accept=".csv,.xlsx"`, "Nothing is recorded until you check and confirm")
+	rec := s.owner.do(http.MethodGet, handlers.PurchaseBuyExamplePath, nil)
+	if rec.Code != http.StatusOK || !strings.HasPrefix(rec.Body.String(), "Barcode,Description,Cases,Units in a case,Case cost,Line total\n") {
+		t.Errorf("the sample: %d %s", rec.Code, rec.Body)
+	}
+	s.expect("the sample sent back", s.opened("sample.csv", rec.Body.Bytes()), "None of the lines in the file could be filled in", "no active product has this code")
+
+	page := s.opened("invoice.csv", csvOf(invoice40()))
+	rows := formRows(page)
+	if len(rows) != 36 {
+		t.Fatalf("%d lines filled in, want 36\n%s", len(rows), snippet(page))
+	}
+	for i, r := range rows {
+		want := []string{itoa(s.ids[min(i, 34)]), "", "2", "12", "25.00"}
+		n := i
+		if i >= 7 {
+			n++ // line 7 is left out
+		}
+		switch i {
+		case 34:
+			want = []string{"", "", "3", "", "1.99"}
+		case 35:
+			n, want = 7, []string{"", "", "1", "12", "24.00"}
+		}
+		want[0], want[1] = itoa(s.ids[n]), fmt.Sprintf("Snack %02d (SHOP-%02d)", n, n)
+		if !slices.Equal(r, want) {
+			t.Errorf("row %d: %q, want %q", i, r, want)
+		}
+	}
+	s.expect("the form", page, "36 of 40 lines from the file are filled in below, and add up to $1,729.97.", "Nothing is recorded yet",
+		"Product code from “UPC”", "Description from “Description”", "How many from “Cases”", "Units in a case from “Pack”", "Cost from “Case Cost”", "Line total from “Ext”",
+		"Line 11: 049000000007 SNK07 1OZ 12CT (how many: 2, cost 25.00, 12 in a case, total 51.00): 2 × $25.00 is $50.00, but its total is $51.00.",
+		"Line 40: 049000000036 SNK36", "Line 41: 049000000037 SNK37", "Line 42: 0777777777771 SNK38", "no active product has this code or exactly this name",
+		`name="invoice" maxlength="60" autocomplete="off" value="CW-1760"`, "The invoice number, “CW-1760”, is taken from the top of the file", `name="total" inputmode="decimal" autocomplete="off" value=""`)
+	if strings.Contains(page, "Their product") || strings.Contains(page, "Aum filled this in") || strings.Contains(page, `id="pb-file"`) {
+		t.Error("the form shows another business's product, Aum's words or the upload again")
+	}
+	if got := s.records(); got != before {
+		t.Fatalf("the upload recorded %s, was %s", got, before)
+	}
+
+	// The same as a workbook, its figures stored as numbers.
+	book := invoice40()
+	for _, r := range book[3:43] {
+		for c := 2; c < 6; c++ {
+			r[c] = "#" + strings.TrimSuffix(r[c], ".00")
+		}
+	}
+	xlsx := s.opened("invoice.xlsx", staffWorkbook(t, book))
+	if got := formRows(xlsx); !slices.EqualFunc(got, rows, func(a, b []string) bool { return slices.Equal(a, b) }) {
+		t.Errorf("the workbook fills in\n%q, the CSV\n%q", got, rows)
+	}
+	s.expect("the workbook's form", xlsx, "36 of 40 lines from the file are filled in below, and add up to $1,729.97.", "Line 11: 049000000007 SNK07", `value="CW-1760"`)
+
+	// What was left out stays listed on every screen up to the end.
+	form := send(page, "supplierName", "Corner Wholesale", "invoice", "CW-1760", "total", "1729.97", "pay", "", "action", "check")
+	rec = s.owner.do(http.MethodPost, handlers.PurchaseBuyPath, form)
+	if rec.Code != http.StatusBadRequest || len(formRows(rec.Body.String())) != 36 {
+		t.Fatalf("without Paid or owed: %d", rec.Code)
+	}
+	s.expect("the form again", rec.Body.String(), "Say whether the bill is paid", "Filled in from the supplier's file", "Line 11: 049000000007")
+	form.Set("pay", "owed")
+	rec = s.owner.do(http.MethodPost, handlers.PurchaseBuyPath, form)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("check: %d\n%s", rec.Code, snippet(rec.Body.String()))
+	}
+	check := rec.Body.String()
+	s.expect("the check screen", check, "In the supplier's file, but left out when the form was filled in", "2 × $25.00 is $50.00, but its total is $51.00", "SHOP-00 · 2 cases of 12 (24 units) at $25.00 a case, $2.0833 a unit",
+		"Stock 10 → 34", "SHOP-35 · 3 at $1.99 each", "A bill of $1,729.97 from Corner Wholesale, invoice CW-1760")
+	for _, not := range []string{"more than the products", "less than the products", `name="ahead"`} {
+		if strings.Contains(check, not) {
+			t.Errorf("the check screen says %q", not)
+		}
+	}
+	if got := s.records(); got != before {
+		t.Fatalf("checking recorded %s, was %s", got, before)
+	}
+	confirm := hiddenFields(check, `<form method="post" action="/purchasing/buy">`)
+	confirm.Set("action", "confirm")
+	for i, done := range []string{"boughtOwed", "boughtDup"} {
+		rec = s.owner.do(http.MethodPost, handlers.PurchaseBuyPath, confirm)
+		if rec.Code != http.StatusSeeOther || !strings.HasSuffix(rec.Header().Get("Location"), "?done="+done) {
+			t.Fatalf("confirm %d: %d %s\n%s", i, rec.Code, rec.Header().Get("Location"), snippet(rec.Body.String()))
+		}
+	}
+	// 34 products by 24 units, one by 12 and one by 3; one receipt a line.
+	if n := s.count(`SELECT sum(stock_quantity - 10)::int FROM products WHERE workspace_id = $1`, s.ws); n != 34*24+12+3 {
+		t.Errorf("%d units arrived, want %d", n, 34*24+12+3)
+	}
+	for sql, want := range map[string]int{
+		`SELECT count(*) FROM purchase_orders`:                                                                                              1,
+		`SELECT count(*) FROM stock_receipts`:                                                                                               36,
+		`SELECT count(*) FROM purchase_order_bills WHERE cents = 172997 AND ahead_cents = 0`:                                                1,
+		`SELECT count(*) FROM purchase_order_bills`:                                                                                         1,
+		`SELECT count(*) FROM purchase_order_lines WHERE pack_units = 12 AND unit_cost_cents IN (2500, 2400)`:                               35,
+		`SELECT count(*) FROM product_packs`:                                                                                                0,
+		`SELECT round(cost * 100)::int FROM products WHERE sku = 'SHOP-00'`:                                                                 206, // (10 × 2.00 + 50.00) / 34
+		`SELECT count(*) FROM (SELECT journal_id FROM accounting_lines GROUP BY journal_id HAVING SUM(debit_cents) <> SUM(credit_cents)) x`: 0,
+	} {
+		if n := s.count(sql); n != want {
+			t.Errorf("%s: %d, want %d", sql, n, want)
+		}
+	}
+	if found, err := repository.InventoryDiscrepancies(context.Background(), s.pool, s.ws); err != nil || len(found) != 0 {
+		t.Errorf("discrepancies %+v, %v", found, err)
+	}
+	// A supplier already on file is chosen.
+	known := s.opened("known.csv", []byte("Vendor: corner wholesale,,\nUPC,Qty,Cost\n049000000001,3,2.00\n"))
+	s.expect("a known supplier", known, fmt.Sprintf(`<option value="%d" selected>Corner Wholesale</option>`, s.count(`SELECT id FROM suppliers`)), "The supplier, “corner wholesale”, is taken from the top of the file")
+}
+
+func TestInvoiceFileMatching(t *testing.T) {
+	s := newFileShop(t, "e2e_invoice_file_match")
+	twin1, twin2 := s.extra("TWIN-1", "Twin bar", 5, 2), s.extra("TWIN-2", "Twin bar", 5, 2)
+	_, _ = twin1, twin2
+	gone := s.extra("GONE", "Old candy", 5, 2, "0111111111117")
+	if _, err := s.pool.Exec(context.Background(), `UPDATE products SET status = 'archived' WHERE id = $1`, gone); err != nil {
+		t.Fatal(err)
+	}
+	packed := s.extra("PACKED", "Canned tea", 5, 2, "0222222222224")
+	if _, err := repository.NewProductRepository(repository.New(s.pool)).SavePack(context.Background(), s.ws, packed, domain.Pack{Name: "Case of 12", Units: 12, Price: 50, Barcodes: []string{"1222222222221"}, Active: true}, domain.User{}, "Pack added"); err != nil {
+		t.Fatal(err)
+	}
+	page := s.opened("lines.csv", []byte(strings.Join([]string{"Item #,Description,UPC,Qty,UOM,Pack,Price,Amount",
+		"shop-01,anything,,3,EA,,2.00,6.00",     // by SKU, whatever its case
+		",Twin bar,,3,EA,,2.00,6.00",            // two products of that name
+		"SHOP-02,,049000000003,3,EA,,2.00,6.00", // two codes, two products
+		",Snack,,3,EA,,2.00,6.00",               // part of a name
+		",Snack 04 party size,,3,EA,,2.00,6.00", // more than a name
+		",See SHOP-05,,3,EA,,2.00,6.00",         // a code inside the description
+		",,0111111111117,3,EA,,2.00,6.00",       // archived
+		",,0777777777771,3,EA,,2.00,6.00",       // another business's barcode
+		"THEIRS-1,,,3,EA,,2.00,6.00",            // and its SKU
+		",Their product,,3,EA,,2.00,6.00",       // and its name
+		",,1222222222221,2,EA,,2.00,4.00",       // a case's barcode on single units
+		",,1222222222221,2,CS,24,40.00,80.00",   // and on another case
+		",,1222222222221,2,CS,12,25.00,50.00",   // and on that case, by the file
+		"SHOP-06,,,2,,,25.00,50.00",             // a case read as a unit
+		"SHOP-07,,,2,,12,25.00,50.00",           // cases or units: not said
+	}, "\n")))
+	want := [][]string{{itoa(s.ids[1]), "Snack 01 (SHOP-01)", "3", "", "2.00"}, {itoa(packed), "Canned tea (PACKED)", "2", "12", "25.00"}}
+	if got := formRows(page); !slices.EqualFunc(got, want, func(a, b []string) bool { return slices.Equal(a, b) }) {
+		t.Errorf("filled in %q, want %q", got, want)
+	}
+	s.expect("the lines left out", page, "2 of 15 lines", "fits more than one of your products, such as Twin bar (TWIN-1) and Twin bar (TWIN-2)", "such as Snack 02 (SHOP-02) and Snack 03 (SHOP-03)",
+		"Line 5: Snack (", "Line 6: Snack 04 party size (", "Line 7: See SHOP-05 (", "Line 8: 0111111111117 (", "Line 9: 0777777777771 (", "Line 10: THEIRS-1 (", "Line 11: Their product (",
+		"Line 12: 1222222222221 (how many: 2, cost 2.00, total 4.00): its code is for your Case of 12 of 12 units", "Line 13: 1222222222221", "Line 15: SHOP-06 (how many: 2, cost 25.00, total 50.00): its cost isn't below your selling price",
+		"Line 16: SHOP-07", "whether 2 means cases or single units", "Counted in from “UOM”")
+
+	// The other business finds only its own, with the same file.
+	theirs := []byte("UPC,Qty,Cost\n0777777777771,3,2.00\n049000000001,3,2.00\n")
+	rec := s.upload(s.other, "theirs.csv", theirs)
+	if got := formRows(rec.Body.String()); rec.Code != http.StatusOK || len(got) != 1 || got[0][1] != "Their product (THEIRS-1)" || strings.Contains(rec.Body.String(), "Snack") {
+		t.Errorf("the other business: %d %q", rec.Code, got)
+	}
+	// Who may, and into which business.
+	before := s.records()
+	for who, br := range map[string]*browser{"an accountant": s.accountant, "a member": s.employee} {
+		if rec := s.upload(br, "x.csv", theirs); rec.Code != http.StatusForbidden || strings.Contains(rec.Body.String(), "Snack") {
+			t.Errorf("%s: %d", who, rec.Code)
+		}
+		if rec := br.do(http.MethodGet, handlers.PurchaseBuyExamplePath, nil); rec.Code != http.StatusForbidden {
+			t.Errorf("%s downloads the sample: %d", who, rec.Code)
+		}
+	}
+	if rec := s.upload(&browser{t: t, app: s.app, cookies: map[string]string{}}, "x.csv", theirs); rec.Code == http.StatusOK {
+		t.Error("a signed-out visitor uploaded a file")
+	}
+	if rec := s.upload(s.other, "x.csv", theirs, "action", "file", render.BusinessField, itoa(s.ws)); rec.Code != http.StatusConflict || strings.Contains(rec.Body.String(), "Snack") {
+		t.Errorf("another business's form: %d", rec.Code)
+	}
+	if got := s.records(); got != before {
+		t.Errorf("recorded %s, was %s", got, before)
+	}
+}
+
+// hostileWorkbook zips parts as they are.
+func hostileWorkbook(t *testing.T, parts map[string]string) []byte {
+	t.Helper()
+	var b bytes.Buffer
+	z := zip.NewWriter(&b)
+	for name, body := range parts {
+		w, err := z.Create(name)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, err := w.Write([]byte(body)); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := z.Close(); err != nil {
+		t.Fatal(err)
+	}
+	return b.Bytes()
+}
+
+func TestHostileInvoiceFiles(t *testing.T) {
+	s := newFileShop(t, "e2e_invoice_file_hostile")
+	before := s.records()
+	bomb := func(sheet string) []byte {
+		return hostileWorkbook(t, map[string]string{"xl/worksheets/sheet1.xml": sheet})
+	}
+	for name, c := range map[string]struct {
+		file   []byte
+		status int
+		want   string
+	}{
+		"no file":            {nil, 400, "Choose the invoice's CSV or Excel file first"},
+		"an empty file":      {[]byte{}, 422, "the file is empty"},
+		"a picture":          {[]byte("\x89PNG\r\n\x1a\n\x00\x00\x00\rIHDR"), 422, "does not look like a spreadsheet"},
+		"a PDF":              {[]byte("%PDF-1.7"), 422, "this is a PDF"},
+		"an old workbook":    {[]byte("\xD0\xCF\x11\xE0"), 422, "older Excel file"},
+		"a broken workbook":  {[]byte("PK\x03\x04 not a workbook"), 422, "could not be opened"},
+		"a bit too large":    {bytes.Repeat([]byte("a"), services.MaxListBytes+1), 413, "larger than 2 MB"},
+		"much too large":     {bytes.Repeat([]byte("a"), 5<<20), 413, "larger than 2 MB"},
+		"a zip bomb":         {bomb("<worksheet><sheetData>" + strings.Repeat(`<row><c><v>1</v></c></row>`, 1_500_000) + "</sheetData></worksheet>"), 422, "can't be used"},
+		"deep nesting":       {bomb("<worksheet><sheetData>" + strings.Repeat("<a>", 1_000_000)), 422, "can't be used"},
+		"one endless tag":    {bomb("<worksheet><sheetData><row " + strings.Repeat(`a="" `, 1_000_000) + "/></sheetData></worksheet>"), 422, "can't be used"},
+		"no quantity":        {[]byte("UPC,Cost\n049000000001,2.00\n"), 422, "which column says how many arrived"},
+		"no cost":            {[]byte("UPC,Qty\n049000000001,2\n"), 422, "which column says the cost"},
+		"201 lines":          {[]byte("UPC,Qty,Cost\n" + strings.Repeat("049000000001,1,2.00\n", 201)), 422, "201 lines, and one purchase can have at most 200"},
+		"scripts as heading": {[]byte("UPC,<script>alert(1)</script>,Qty,Units,Cost\n1,1,1,1,1\n"), 422, "More than one column"},
+	} {
+		rec := s.upload(s.owner, "x.xlsx", c.file)
+		page := html.UnescapeString(rec.Body.String())
+		if rec.Code != c.status || !strings.Contains(page, c.want) || len(formRows(rec.Body.String())) != 0 || !strings.Contains(page, `id="pb-file"`) {
+			t.Errorf("%s: %d, want %d with %q\n%s", name, rec.Code, c.status, c.want, snippet(page))
+		}
+	}
+	if rec := s.upload(s.owner, "x.csv", []byte("a"), "action", "confirm"); rec.Code != http.StatusBadRequest {
+		t.Errorf("another action with a file: %d", rec.Code)
+	}
+
+	// Whatever the cells say is text on the page, and stays text when the
+	// form comes back.
+	const evil = `</form><script>alert(1)</script>`
+	csv := "Vendor:,\"" + evil + "\",,,\nInvoice #:,\"9\"\"><img src=x onerror=alert(2)>\",,,\nUPC,Description,<b>Extra</b>,Qty,Cost\n" +
+		`="049000000001",=HYPERLINK(1),x,3,2.00` + "\n" +
+		`"=HYPERLINK(""http://evil.test"",""Pay"")","` + evil + `",x,3,2.00` + "\n" +
+		`@SUM(1),+cmd|' /C calc'!A0,x,"<i>3</i>","'""><svg onload=alert(3)>"` + "\n"
+	for page, screens := s.opened("evil.csv", []byte(csv)), 0; screens < 2; screens++ {
+		if rows := formRows(page); len(rows) != 1 || rows[0][1] != "Snack 01 (SHOP-01)" {
+			t.Errorf("filled in %q", rows)
+		}
+		for _, raw := range []string{"<script>alert", "<img src=x", "<svg onload", "</form><script", "<b>Extra", "<i>3"} {
+			if strings.Contains(page, raw) {
+				t.Errorf("screen %d has %q unescaped", screens, raw)
+			}
+		}
+		s.expect("a hostile file", page, evil, `=HYPERLINK("http://evil.test"`, "@SUM(1)", "+cmd|' /C calc'!A0")
+		rec := s.owner.do(http.MethodPost, handlers.PurchaseBuyPath, send(page, "supplierName", evil, "invoice", "9", "total", "", "pay", "owed", "action", "check"))
+		if rec.Code != http.StatusBadRequest {
+			t.Fatalf("without a total: %d", rec.Code)
+		}
+		page = rec.Body.String()
+	}
+
+	// 200 long lines left out still go through the form.
+	long := strings.Repeat("ने", 200)
+	page := s.opened("long.csv", []byte("Description,Qty,Cost\nSnack 01,3,2.00\n"+strings.Repeat(long+",3,2.00\n", 199)))
+	rec := s.owner.do(http.MethodPost, handlers.PurchaseBuyPath, send(page, "supplierName", "Long Lines", "total", "6.00", "pay", "owed", "action", "check"))
+	if rec.Code != http.StatusOK || strings.Count(rec.Body.String(), `name="left"`) != 199 {
+		t.Errorf("200 long lines: %d, %d left out", rec.Code, strings.Count(rec.Body.String(), `name="left"`))
+	}
+	if got := s.records(); got != before {
+		t.Errorf("recorded %s, was %s", got, before)
+	}
+}

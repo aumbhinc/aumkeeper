@@ -22,12 +22,31 @@ type PurchaseBuyView struct {
 
 	// FromInvoice is set when Aum filled the form in from an invoice.
 	FromInvoice bool
+	// FromFile is set when it was filled in from the supplier's file (#1760),
+	// and File says how that was read, right after the upload only.
+	FromFile bool
+	File     *PurchaseBuyFile
+	// OfferFile shows where to choose such a file: on the empty form.
+	OfferFile bool
 	// LeftOut are the invoice's lines that are not in the form.
 	LeftOut []string
 	// Notes say what was changed while filling the form in.
 	Notes []string
 	Check *PurchaseBuyCheck
 }
+
+// PurchaseBuyFile is how a supplier's file was read.
+type PurchaseBuyFile struct {
+	Lines, Filled int    // in the file, and in the form
+	Sum           string // what the lines in the form add up to, "" when there are none
+	Columns       []PurchaseBuyColumn
+	NotUsed       []string // headings
+	Sheet         string
+	OtherSheets   []string // not read
+}
+
+// PurchaseBuyColumn is a column of the file, by its heading there.
+type PurchaseBuyColumn struct{ Use, Heading string }
 
 // PurchaseBuyLine is one row of the form, as typed.
 type PurchaseBuyLine struct {

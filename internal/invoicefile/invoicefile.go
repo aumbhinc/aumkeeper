@@ -1,0 +1,490 @@
+// Package invoicefile reads the lines of a supplier's invoice from the rows
+// of a CSV or Excel file (#1760): which columns say what, how many units
+// arrived and what they cost. It finds no products and records nothing. What
+// it can't tell it says, and never guesses.
+package invoicefile
+
+import (
+	"fmt"
+	"regexp"
+	"slices"
+	"strconv"
+	"strings"
+
+	currencies "aumkeeper/internal/currency"
+	"aumkeeper/internal/money"
+	"aumkeeper/internal/repository"
+	"aumkeeper/internal/sheetimport"
+)
+
+// MaxLines is the most lines one purchase takes. A longer file is refused
+// whole.
+const MaxLines = 200
+
+// maxCents is the largest amount read, as on the purchase form.
+const maxCents = 99_999_999_999
+
+// Refusal is why a file is not used at all, as a sentence for the owner.
+type Refusal string
+
+func (r Refusal) Error() string { return string(r) }
+
+// Line is one line of the invoice: what the file says and, when Problem is
+// "", what it means.
+type Line struct {
+	Row   int // in the file, from 1
+	Codes []string
+	Name  string
+	// As written in the file, "" when it says nothing.
+	Quantity, CaseSize, Cost, Total string
+
+	Units   int   // how many arrived: cases when Size is above 1
+	Size    int   // units in a case, 1 for single units
+	Cents   int64 // what one of them cost, a case or a unit
+	Problem string
+}
+
+// Column says which column was used for what.
+type Column struct{ Use, Heading string }
+
+// File is an invoice as read.
+type File struct {
+	Columns []Column
+	NotUsed []string // headings nothing was read from
+	Lines   []Line
+	// Sheet and OtherSheets name a workbook's sheet with the lines and those
+	// that were not read.
+	Sheet       string
+	OtherSheets []string
+	// Supplier and Invoice are what a labelled cell above the lines says, ""
+	// when there is none or more than one answer.
+	Supplier, Invoice string
+}
+
+// Read finds the invoice's lines in the sheets of a file. Amounts are in the
+// business's currency. The error is always a Refusal.
+func Read(sheets []sheetimport.Sheet, cur currencies.Currency) (File, error) {
+	t, at := choose(sheets)
+	if at < 0 {
+		return File{}, Refusal("We couldn't find the row with the column names. It needs a name such as Barcode or Description, one for how many arrived, such as Quantity, and one for the cost.")
+	}
+	out := File{Sheet: sheets[at].Name}
+	for i, s := range sheets {
+		if i != at {
+			out.OtherSheets = append(out.OtherSheets, s.Name)
+		}
+	}
+	qty, err := t.only(quantity, "how many arrived")
+	if err != nil {
+		return File{}, err
+	}
+	price, err := t.only(cost, "the cost")
+	if err != nil {
+		return File{}, err
+	}
+	codes, names := t.columns(code), t.columns(name)
+	// "Item" or "Product" beside a surer name for the description is its number.
+	for c, h := range t.heads {
+		if h.field == name && !slices.Contains(names, c) && slices.Contains([]string{"item", "product"}, sheetimport.NormalizeHeader(t.title(c))) {
+			codes = append(codes, c)
+		}
+	}
+	uoms, sizes, totals := t.columns(measured), t.columns(caseSize), t.columns(total)
+
+	used := map[int]bool{}
+	for _, u := range []struct {
+		use  string
+		cols []int
+	}{{"Product code", codes}, {"Description", names}, {"How many", []int{qty}}, {"Counted in", uoms}, {"Units in a case", sizes}, {"Cost", []int{price}}, {"Line total", totals}} {
+		for _, c := range u.cols {
+			used[c] = true
+			out.Columns = append(out.Columns, Column{u.use, t.title(c)})
+		}
+	}
+	for c := range t.heads {
+		if !used[c] && t.title(c) != "" {
+			out.NotUsed = append(out.NotUsed, t.title(c))
+		}
+	}
+
+	width := len(t.heads)
+	for _, r := range t.rows[t.header+1:] {
+		// A stray quotation mark joins whole lines into one.
+		if width > 1 && r.Joined >= width-1 {
+			return File{}, Refusal(fmt.Sprintf("Line %d has a quotation mark that joins it to the next line. Remove it, or save the invoice as an Excel file (.xlsx), and choose the file again.", r.Line))
+		}
+		l := Line{Row: r.Line, Quantity: cell(r, qty), Cost: cell(r, price)}
+		for _, c := range codes {
+			if v := cell(r, c); v != "" {
+				l.Codes = append(l.Codes, v)
+			}
+		}
+		for _, c := range names {
+			if v := cell(r, c); v != "" && l.Name == "" {
+				l.Name = v
+			}
+		}
+		named := len(l.Codes) > 0 || l.Name != ""
+		if t.repeated(r) || isTotal(l) || !named && (l.Quantity == "" || l.Cost == "") {
+			continue // no line: the headings of the next page, a total, a remark
+		}
+		var sizeTwice, totalTwice bool
+		l.CaseSize, sizeTwice = agreed(r, sizes)
+		l.Total, totalTwice = agreed(r, totals)
+		if commaDecimals(l.Cost) || commaDecimals(l.Total) {
+			return File{}, Refusal(fmt.Sprintf("Line %d has an amount with a comma before the cents. Write amounts with a dot, such as 1234.50, and choose the file again.", r.Line))
+		}
+		counted := t.heads[qty].per
+		for _, c := range uoms {
+			counted = counted.and(uomOf(cell(r, c)))
+		}
+		switch {
+		case r.Hidden:
+			l.Problem = "this row is hidden in the file"
+		// In a CSV file a value too many or too few puts the rest under the
+		// wrong headings.
+		case r.Width > 0 && (r.Width < width || len(r.Cells) > width):
+			l.Problem = "it doesn't have as many values as there are columns, so they may be under the wrong headings"
+		case slices.Contains([]string{l.Quantity, l.CaseSize, l.Cost, l.Total}, sheetimport.NoFormulaValue):
+			l.Problem = "it has a formula without a saved result. Open the file in Excel and save it again"
+		case !named:
+			l.Problem = "it has no product code or description"
+		case sizeTwice:
+			l.Problem = "two columns disagree on how many are in a case"
+		case totalTwice:
+			l.Problem = "two columns disagree on the line's total"
+		default:
+			l.settle(counted, t.heads[price].per, cur)
+		}
+		out.Lines = append(out.Lines, l)
+	}
+	if n := len(out.Lines); n > MaxLines {
+		return File{}, Refusal(fmt.Sprintf("This file has %d lines, and one purchase can have at most %d. Nothing was taken from it. Split it, and record each part with its share of the bill, adding -2 to the invoice number of the second.", n, MaxLines))
+	}
+	if len(out.Lines) == 0 {
+		return File{}, Refusal("There are no lines below the column names.")
+	}
+	out.Supplier = labelled(t, "supplier", "supplier name", "vendor", "vendor name")
+	if out.Invoice = labelled(t, "invoice number", "invoice no", "invoice num", "inv number", "inv no"); !number.MatchString(out.Invoice) {
+		out.Invoice = ""
+	}
+	return out, nil
+}
+
+// choose takes the first sheet whose headings name an item, a quantity and a
+// cost. Without one it is the first with any headings, to say what is missing.
+func choose(sheets []sheetimport.Sheet) (t table, at int) {
+	at = -1
+	for i, s := range sheets {
+		x, found := find(s.Rows)
+		if found == 0 {
+			continue
+		}
+		if x.has(quantity) && x.has(cost) {
+			return x, i
+		}
+		if at < 0 {
+			t, at = x, i
+		}
+	}
+	return t, at
+}
+
+// only is the one column for f. None, or two that are as likely, refuse the
+// file.
+func (t table) only(f field, what string) (int, error) {
+	cols := t.columns(f)
+	switch {
+	case len(cols) == 1:
+		return cols[0], nil
+	case len(cols) == 0 && f == quantity && t.has(ordered):
+		return 0, Refusal("The file says how many were ordered, but not how many arrived. Add a column named Shipped, and choose the file again.")
+	case len(cols) == 0:
+		return 0, Refusal(fmt.Sprintf("We couldn't tell which column says %s. Name it %s in the file, and choose the file again.", what, map[field]string{quantity: "Quantity, Cases or Units", cost: "Unit cost or Case cost"}[f]))
+	}
+	var titles []string
+	for _, c := range cols {
+		titles = append(titles, "“"+clip(t.title(c), 40)+"”")
+	}
+	return 0, Refusal(fmt.Sprintf("More than one column could say %s: %s. Keep the right one, remove the others from the file, and choose it again.", what, strings.Join(titles[:min(len(titles), 5)], " and ")))
+}
+
+func clip(s string, n int) string {
+	if r := []rune(s); len(r) > n {
+		return string(r[:n]) + "…"
+	}
+	return s
+}
+
+// repeated reports the headings printed again, as at the top of a page.
+func (t table) repeated(r sheetimport.Row) bool {
+	same := 0
+	for c, h := range t.heads {
+		if h.field == unused {
+			continue
+		}
+		if !strings.EqualFold(cell(r, c), cell(t.rows[t.header], c)) {
+			return false
+		}
+		same++
+	}
+	return same > 0
+}
+
+var totalWords = regexp.MustCompile(`(?i)^(?:(?:(?:grand|sub|invoice|order|page|net|merchandise|products?)[ -]?)*totals?(?: (?:due|amount|items?|units|cases|pieces|qty|quantity|products?))?|(?:amount|balance) due) ?:?$`)
+
+// isTotal reports a row whose only name is a word for a total.
+func isTotal(l Line) bool {
+	names := slices.Clone(l.Codes)
+	if l.Name != "" {
+		names = append(names, l.Name)
+	}
+	return len(names) > 0 && !slices.ContainsFunc(names, func(s string) bool { return !totalWords.MatchString(s) })
+}
+
+// agreed is what the columns say of a row, and whether they say two things.
+func agreed(r sheetimport.Row, cols []int) (value string, differ bool) {
+	for _, c := range cols {
+		switch v := cell(r, c); {
+		case v == "" || v == value:
+		case value == "":
+			value = v
+		default:
+			differ = true
+		}
+	}
+	return value, differ
+}
+
+// labelled is the value beside one of the labels above the lines, "Invoice
+// #: 1001" or "Vendor" with the name in the next filled cell. Two different
+// values are none.
+func labelled(t table, labels ...string) string {
+	found := ""
+	for _, r := range t.rows[:t.header] {
+		for c, text := range r.Cells {
+			label, value, _ := strings.Cut(text, ":")
+			if !slices.Contains(labels, sheetimport.NormalizeHeader(label)) {
+				continue
+			}
+			for next := c + 1; strings.TrimSpace(value) == "" && next < len(r.Cells); next++ {
+				value = r.Cells[next]
+			}
+			value = strings.Join(strings.Fields(value), " ")
+			if value == "" || headingOf(value).field != unused || strings.HasSuffix(value, ":") {
+				continue
+			}
+			if found != "" && found != value {
+				return ""
+			}
+			found = value
+		}
+	}
+	return found
+}
+
+// settle reads the line's figures and says what they mean, or why not.
+func (l *Line) settle(counted, priced measure, cur currencies.Currency) {
+	qty, problem := wholeNumber(l.Quantity, repository.MaxReceiptUnits)
+	switch {
+	case l.Quantity == "":
+		l.Problem = "it doesn't say how many arrived"
+		return
+	case problem != "":
+		l.Problem = "how many arrived " + problem
+		return
+	case qty == 0:
+		l.Problem = "none arrived"
+		return
+	}
+	size := 0
+	if l.CaseSize != "" {
+		if size, problem = wholeNumber(l.CaseSize, repository.MaxPackUnits); problem != "" || size == 0 {
+			l.Problem = "how many are in a case can't be read"
+			return
+		}
+	}
+	if l.Cost == "" {
+		l.Problem = "it has no cost"
+		return
+	}
+	cents, problem := amount(l.Cost, cur)
+	if problem != "" {
+		l.Problem = "its cost " + problem
+		return
+	}
+	sum := int64(-1)
+	if l.Total != "" {
+		if sum, problem = amount(l.Total, cur); problem != "" {
+			l.Problem = "its total " + problem
+			return
+		}
+	}
+	l.Units, l.Size, l.Cents, l.Problem = meaning(qty, size, cents, sum, counted, priced, cur)
+	if l.Problem == "" && l.Cents > maxCents/int64(l.Units) {
+		l.Problem = "its cost is too large"
+	}
+}
+
+// meaning is the case rule. It says what a line's quantity counts and what
+// its cost is the cost of, from the headings (counted and priced) and the
+// arithmetic, and leaves the line out whenever more than one reading fits.
+// size is 0 when the file gives no case size, and sum -1 when it gives no
+// line total.
+//
+// No case size, or a case of 1: single units. A total has to be quantity ×
+// cost to the cent. A line counted or priced by the case without a size is
+// left out: how many units arrived is not known.
+//
+// A case size and a total:
+//   - quantity × cost = total: the cost is for what the quantity counts. It
+//     is a case line when the file says the quantity is cases or the cost a
+//     case's, and single units when it says the quantity is units. "Unit
+//     price" alone doesn't settle it: many suppliers call a case the unit.
+//   - quantity × case size × cost = total: the quantity is cases and the cost
+//     one unit's, so a case costs case size × cost, exactly.
+//   - neither, or a heading that says the opposite: left out.
+//
+// A case size and no total: only the headings can tell. A case's cost makes
+// a case line, unless the quantity is units. One unit's cost needs the
+// quantity's heading too. Anything else is left out.
+//
+// A cost of nothing fits every reading of the arithmetic, so it is read from
+// the headings, like a line without a total.
+func meaning(qty, size int, cents, sum int64, counted, priced measure, cur currencies.Currency) (units, per int, each int64, problem string) {
+	no := func(why string) (int, int, int64, string) { return 0, 0, 0, why }
+	if counted == unclear || priced == unclear {
+		return no("the file isn't clear about whether it is counted in cases or single units")
+	}
+	disagree := fmt.Sprintf("%s × %s is %s, but its total is %s", strconv.Itoa(qty), cur.Cents(cents), cur.Cents(int64(qty)*cents), cur.Cents(max(sum, 0)))
+	if size <= 1 {
+		switch {
+		case size == 0 && (counted == byCase || priced == byCase):
+			return no("it is by the case, but the file doesn't say how many units are in one")
+		case sum >= 0 && int64(qty)*cents != sum:
+			return no(disagree)
+		}
+		return qty, 1, cents, ""
+	}
+	if int64(qty)*int64(size) > repository.MaxReceiptUnits {
+		return no("that is too many units")
+	}
+	const opposite = "its figures don't fit what the headings say about cases and units"
+	unknown := fmt.Sprintf("the file doesn't say whether %d means cases or single units. Name that column Cases or Units and choose the file again", qty)
+	free := cents == 0 && sum <= 0
+	if sum >= 0 && !free {
+		switch sum {
+		case int64(qty) * cents:
+			switch {
+			case counted == single && priced == byCase:
+				return no(opposite)
+			case counted == byCase || priced == byCase:
+				return qty, size, cents, ""
+			case counted == single:
+				return qty, 1, cents, ""
+			}
+			return no(unknown)
+		case int64(qty) * int64(size) * cents:
+			if counted == single || priced == byCase {
+				return no(opposite)
+			}
+			return qty, size, int64(size) * cents, ""
+		}
+		return no(disagree)
+	}
+	switch {
+	case priced == byCase && counted == single:
+		return no(opposite)
+	case priced == byCase, free && counted == byCase:
+		return qty, size, cents, ""
+	case priced == single && counted == byCase:
+		return qty, size, int64(size) * cents, ""
+	case counted == single && (priced == single || free):
+		return qty, 1, cents, ""
+	case counted == unsaid:
+		return no(unknown)
+	}
+	return no("the file doesn't say whether the cost is for a case or a single unit. Name that column Case cost or Unit cost and choose the file again")
+}
+
+var (
+	plain    = regexp.MustCompile(`^[0-9]+(?:\.[0-9]+)?$`)
+	grouped  = regexp.MustCompile(`^[0-9]{1,3}(?:,[0-9]{2,3})*,[0-9]{3}(?:\.[0-9]+)?$`)
+	centsTen = regexp.MustCompile(`^[^0-9.,]*[0-9]{1,3}(?:\.?[0-9]{3})*,[0-9]{1,2}[^0-9.,]*$`)
+)
+
+// commaDecimals reports "2,99" or "1.234,50".
+func commaDecimals(s string) bool { return centsTen.MatchString(s) }
+
+// digits is a number as written without its separators, or "".
+func digits(s string) string {
+	switch {
+	case grouped.MatchString(s):
+		return strings.ReplaceAll(s, ",", "")
+	case plain.MatchString(s):
+		return s
+	}
+	return ""
+}
+
+// wholeNumber reads "2", "2.00" or "1,200". problem ends a sentence.
+func wholeNumber(s string, most int) (n int, problem string) {
+	if belowZero(s) {
+		return 0, "is below zero, as on a return or credit"
+	}
+	whole, part, _ := strings.Cut(digits(s), ".")
+	if whole == "" {
+		return 0, "can't be read"
+	}
+	if strings.Trim(part, "0") != "" {
+		return 0, "isn't a whole number"
+	}
+	n, err := strconv.Atoi(whole)
+	if err != nil || n > most {
+		return 0, "is too large"
+	}
+	return n, ""
+}
+
+func belowZero(s string) bool {
+	return strings.ContainsAny(s, "-−(") && strings.ContainsAny(s, "123456789")
+}
+
+// amount reads money in the business's currency, to the cent. Zeros after
+// the cents say nothing more; other digits there do, and are not rounded.
+// problem ends a sentence.
+func amount(s string, cur currencies.Currency) (cents int64, problem string) {
+	if belowZero(s) {
+		return 0, "is below zero, as on a return or credit"
+	}
+	v := strings.TrimSpace(s)
+	for _, mark := range []string{cur.Code, strings.TrimSpace(cur.Symbol)} {
+		if n := len(mark); n > 0 && len(v) > n && strings.EqualFold(v[:n], mark) {
+			v = v[n:]
+			if mark[n-1] != '$' {
+				v = strings.TrimPrefix(v, ".") // "Rs.500"
+			}
+		} else if n > 0 && len(v) > n && strings.EqualFold(v[len(v)-n:], mark) {
+			v = v[:len(v)-n]
+		}
+		v = strings.TrimSpace(v)
+	}
+	if strings.HasPrefix(v, ".") {
+		v = "0" + v // ".50"
+	}
+	v = digits(v)
+	if whole, part, ok := strings.Cut(v, "."); ok && len(part) > 2 {
+		if strings.Trim(part[2:], "0") != "" {
+			return 0, "isn't in whole cents"
+		}
+		v = whole + "." + part[:2]
+	}
+	c, err := money.Parse(v)
+	if err != nil {
+		return 0, "can't be read as an amount in " + cur.Code
+	}
+	if c > maxCents {
+		return 0, "is too large"
+	}
+	return int64(c), ""
+}
