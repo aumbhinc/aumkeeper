@@ -11,7 +11,7 @@ package repository
 // balances the chart of accounts shows) match values worked out by hand,
 // and each control account ties to its documents: payables to open bills,
 // receivables to open invoices, inventory to the stock on hand at cost
-// (less a known rounding gap, #578),
+// to the cent (#578),
 // cost of goods to the costs on the sales, and the dashboard's gross
 // profit to the books. A second business in the same database stays empty.
 
@@ -108,8 +108,6 @@ func TestBooksFullMonthStatementsReconcile(t *testing.T) {
 	if beans.StockQuantity != 15 {
 		t.Fatalf("beans on hand %d, want 15", beans.StockQuantity)
 	}
-	unitCost := domain.Cents(beans.Cost) // the averaged cost every sale below uses
-	t.Logf("averaged bean cost after receiving: %d cents", unitCost)
 
 	line := func(qty int) []domain.OrderItem { return []domain.OrderItem{{ProductID: beans.ID, Quantity: qty}} }
 	cashSale := func(token string, qty int, pays []domain.InvoicePayment) domain.Order {
@@ -200,7 +198,7 @@ func TestBooksFullMonthStatementsReconcile(t *testing.T) {
 	// 8. The month worked out by hand. Beans sold and kept: 4 - 1 + 3 + 5 =
 	// 11 (the cancelled two never count).
 	//   sales      24.00 + 18.00 + 30.00 - 6.00      =  66.00
-	//   COGS       11 beans at the averaged cost
+	//   COGS       11 of the 15 beans that cost 50.00  =  36.67
 	//   supplies   42.17
 	//   cash       24.00 + 10.00 - 6.00              =  28.00
 	//   card       8.00 + 12.00                      =  20.00
@@ -208,7 +206,7 @@ func TestBooksFullMonthStatementsReconcile(t *testing.T) {
 	//   receivable 30.00 - 12.00                     =  18.00
 	//   payables   30.00 + 20.00 - 30.00             =  20.00
 	//   inventory  50.00 bought less the cost of the 11 beans sold
-	cogs := 11 * unitCost
+	const cogs = int64(3667)
 	want := map[string]int64{
 		"1100": 2800, "1141": 2000, "1110": 992783, "1150": 1800, "1160": 5000 - cogs,
 		"2100": 2000, "3100": 1000000, "4090": 6600, "5100": cogs, "6260": 4217,
@@ -272,16 +270,13 @@ func TestBooksFullMonthStatementsReconcile(t *testing.T) {
 	if beans.StockQuantity != 4 {
 		t.Errorf("beans on hand %d, want 4 (15 bought, 11 sold and kept)", beans.StockQuantity)
 	}
-	// Known gap (#578): the averaged cost is kept to the cent, so each sale
-	// takes its cost at $3.33 while the fifteen beans cost $50.00, not
-	// 15 x $3.33 = $49.95. The difference stays in inventory even once
-	// every bean is sold. The test pins it to its exact amount so it cannot
-	// grow unnoticed; when the cost is kept more precisely, this fails on
-	// purpose: replace it with onHand == books.
-	onHand, books := int64(beans.StockQuantity)*domain.Cents(beans.Cost), f.codeBalance(t, f.ws.ID, "1160")
-	if residue := 5000 - 15*unitCost; books-onHand != residue || residue != 5 {
-		t.Errorf("inventory: %d on hand at %d cents is %d cents, the books hold %d; known rounding gap was 5 cents, now %d",
-			beans.StockQuantity, domain.Cents(beans.Cost), onHand, books, books-onHand)
+	var shelf stockValue
+	if err := pool.QueryRow(ctx, `SELECT `+stockValueColumns+` FROM products WHERE id = $1`, beans.ID).Scan(shelf.fields()...); err != nil {
+		t.Fatal(err)
+	}
+	shelf.settle()
+	if onHand, books := shelf.at(shelf.qty), f.codeBalance(t, f.ws.ID, "1160"); onHand != books {
+		t.Errorf("inventory: %d on hand worth %d cents, the books hold %d", beans.StockQuantity, onHand, books)
 	}
 
 	// The dashboard's gross profit agrees with the books.

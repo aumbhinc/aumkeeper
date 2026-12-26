@@ -148,7 +148,8 @@ func moveStockKeyed(ctx context.Context, tx pgx.Tx, workspaceID, productID, chan
 	}
 	var bal int
 	err := tx.QueryRow(ctx, `
-		UPDATE products SET stock_quantity = stock_quantity + $2, updated_at = NOW()
+		UPDATE products SET stock_quantity = stock_quantity + $2, updated_at = NOW(),
+		       cost_carry_cents = CASE WHEN stock_quantity + $2 = 0 THEN 0 ELSE cost_carry_cents END
 		WHERE id = $1 AND stock_quantity + $2 >= 0
 		RETURNING stock_quantity`, productID, change).Scan(&bal)
 	if errors.Is(err, pgx.ErrNoRows) {
@@ -616,8 +617,8 @@ func (r *productRepository) Sales(ctx context.Context, workspaceID, productID in
 }
 
 // salesProfit fills the profit figures of s in integer cents. Sold lines
-// come from fulfilled orders dated since, costed at the unit cost recorded on
-// the line when it sold (never today's catalog cost). Revenue is the line's
+// come from fulfilled orders dated since, costed at the cost of goods posted
+// for the line when it sold (lineCOGS; never today's catalog cost). Revenue is the line's
 // share of the order's net sales (total less tax), allocated across the lines
 // exactly as the executive report's top products do, so an order-level
 // discount reaches the product and the two reports agree. Returned lines are
@@ -635,7 +636,7 @@ func (r *productRepository) salesProfit(ctx context.Context, workspaceID, produc
 	lineRows, err := r.repos.DB.Query(ctx, `
 		WITH `+lineSharesSQL+`
 		SELECT id, quantity, pack_units, lo::bigint, hi::bigint, base::bigint, tax::bigint,
-		       (unit_cost_snapshot*100)::bigint, order_date >= $2::date
+		       line_cogs, order_date >= $2::date
 		FROM lines WHERE product_id = $4 ORDER BY id`, workspaceID, since, "infinity", productID)
 	if err != nil {
 		return fmt.Errorf("product sold profit: %w", err)
@@ -651,9 +652,9 @@ func (r *productRepository) salesProfit(ctx context.Context, workspaceID, produc
 		var id int
 		var sh stretch
 		var pack int64
-		var unitCost *int64
+		var lineCost *int64
 		var sold bool
-		if err := lineRows.Scan(&id, &sh.qty, &pack, &sh.from, &sh.to, &sh.base, &sh.tax, &unitCost, &sold); err != nil {
+		if err := lineRows.Scan(&id, &sh.qty, &pack, &sh.from, &sh.to, &sh.base, &sh.tax, &lineCost, &sold); err != nil {
 			return fmt.Errorf("scan product line: %w", err)
 		}
 		shares[id] = sh
@@ -661,10 +662,10 @@ func (r *productRepository) salesProfit(ctx context.Context, workspaceID, produc
 			continue
 		}
 		revenue += net(sh, sh.from, sh.to)
-		if unitCost == nil {
+		if lineCost == nil {
 			missing++
 		} else {
-			cost += *unitCost * sh.qty * pack
+			cost += *lineCost
 		}
 	}
 	if err := lineRows.Err(); err != nil {

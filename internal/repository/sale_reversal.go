@@ -7,6 +7,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"math/big"
 	"sort"
 	"strings"
 	"time"
@@ -26,8 +27,28 @@ var (
 type reversibleItem struct {
 	id, product, quantity, pack, reversed int
 	net                                   int64
-	unitCost                              *int64
-	sold                                  domain.TaxedLine
+	// cost is the line's posted cost of goods in cents (lineCOGS), nil
+	// when unknown. A return gives back its share for the units returned.
+	cost *int64
+	sold domain.TaxedLine
+}
+
+// returnedCost is the share of a line's posted cost for returning units
+// before+1 to after of its quantity: a cumulative allocation, so several
+// partial returns of one line add up to exactly the line's cost (#578).
+func (item reversibleItem) returnedCost(before, after int) int64 {
+	return allocatedCents(*item.cost, int64(after), int64(item.quantity)) - allocatedCents(*item.cost, int64(before), int64(item.quantity))
+}
+
+// allocatedCents assigns the cumulative fraction of a nonnegative amount,
+// rounded down. Differences of successive allocations recover every cent.
+func allocatedCents(amount, numerator, denominator int64) int64 {
+	if denominator == 0 {
+		return 0
+	}
+	var result big.Int
+	result.Mul(big.NewInt(amount), big.NewInt(numerator))
+	return result.Quo(&result, big.NewInt(denominator)).Int64()
 }
 
 func (r *orderRepository) ReverseSale(ctx context.Context, workspaceID, orderID int, actor domain.User, request domain.SaleReversal) (domain.SaleReversal, error) {
@@ -111,7 +132,7 @@ func (r *orderRepository) ReverseSale(ctx context.Context, workspaceID, orderID 
 
 	rows, err := tx.Query(ctx, `
 		SELECT oi.id, oi.product_id, oi.quantity, oi.pack_units, (oi.line_total*100)::bigint,
-		       (oi.unit_cost_snapshot*100)::bigint,
+		       `+lineCOGS("oi")+`,
 		       COALESCE((SELECT sum(ri.quantity) FROM sale_reversal_items ri WHERE ri.item_id = oi.id), 0)::int, `+soldColumns+`
 		FROM order_items oi WHERE oi.order_id = $1 ORDER BY oi.id`, orderID)
 	if err != nil {
@@ -119,7 +140,7 @@ func (r *orderRepository) ReverseSale(ctx context.Context, workspaceID, orderID 
 	}
 	items, err := pgx.CollectRows(rows, func(row pgx.CollectableRow) (reversibleItem, error) {
 		var item reversibleItem
-		err := row.Scan(append([]any{&item.id, &item.product, &item.quantity, &item.pack, &item.net, &item.unitCost, &item.reversed}, soldDest(&item.sold)...)...)
+		err := row.Scan(append([]any{&item.id, &item.product, &item.quantity, &item.pack, &item.net, &item.cost, &item.reversed}, soldDest(&item.sold)...)...)
 		item.sold.Total = item.net
 		return item, err
 	})
@@ -154,8 +175,8 @@ func (r *orderRepository) ReverseSale(ctx context.Context, workspaceID, orderID 
 	selected := 0
 	for i, item := range items {
 		totalLineNet += item.net
-		if item.unitCost != nil {
-			knownCost += *item.unitCost * int64(item.quantity) * int64(item.pack)
+		if item.cost != nil {
+			knownCost += *item.cost
 		}
 		selection, ok := request.Items[item.id]
 		if !ok {
@@ -208,6 +229,8 @@ func (r *orderRepository) ReverseSale(ctx context.Context, workspaceID, orderID 
 		return domain.SaleReversal{}, err
 	}
 	restocks := make(map[int]int)
+	restockCents := make(map[int]int64) // known cost of those units
+	unknownCost := make(map[int]bool)
 	// restoredCost goes back to inventory; damagedCost (units not fit to
 	// sell again) moves from cost of goods sold to a write-down (#584).
 	var restoredCost, damagedCost int64
@@ -220,16 +243,19 @@ func (r *orderRepository) ReverseSale(ctx context.Context, workspaceID, orderID 
 		if selection.Restock {
 			units := item.pack * selection.Quantity
 			restocks[item.product] += units
-			if item.unitCost != nil {
-				amount := *item.unitCost * int64(units)
+			if item.cost != nil {
+				amount := item.returnedCost(item.reversed, item.reversed+selection.Quantity)
 				cost = &amount
 				restoredCost += amount
+				restockCents[item.product] += amount
+			} else {
+				unknownCost[item.product] = true
 			}
 		} else {
 			zero := int64(0)
 			cost = &zero
-			if item.unitCost != nil {
-				damagedCost += *item.unitCost * int64(item.pack*selection.Quantity)
+			if item.cost != nil {
+				damagedCost += item.returnedCost(item.reversed, item.reversed+selection.Quantity)
 			}
 		}
 		if _, err := tx.Exec(ctx, `
@@ -245,12 +271,12 @@ func (r *orderRepository) ReverseSale(ctx context.Context, workspaceID, orderID 
 	}
 	sort.Ints(products)
 	for _, product := range products {
-		var id int
-		if err := tx.QueryRow(ctx, `SELECT id FROM products WHERE workspace_id = $1 AND id = $2 FOR UPDATE`,
-			workspaceID, product).Scan(&id); err != nil {
-			return domain.SaleReversal{}, err
+		cents := new(int64)
+		*cents = restockCents[product]
+		if unknownCost[product] {
+			cents = nil
 		}
-		if _, err := moveStock(ctx, tx, workspaceID, product, restocks[product], domain.StockReturned, request.Reason, orderID, actor); err != nil {
+		if err := restoreStock(ctx, tx, workspaceID, product, restocks[product], cents, domain.StockReturned, request.Reason, orderID, actor); err != nil {
 			return domain.SaleReversal{}, err
 		}
 	}

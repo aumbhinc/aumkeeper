@@ -188,8 +188,9 @@ func (r *reportRepository) Executive(ctx context.Context, ws int, from, to, toda
 // base. Lines keep their own shares (#1536). Those of an order from before
 // that share the whole order by running totals; DIV drops the fraction
 // exactly, as domain.AllocateCents does. order_id and channel ride along for
-// the reports (#1653).
-const lineSharesSQL = `
+// the reports (#1653), and line_cogs is the cost of goods posted for the line
+// (lineCOGS, #578), so the reports agree with the books to the cent.
+var lineSharesSQL = `
 	orders_in_scope AS (
 		SELECT o.id, o.order_date, o.channel, o.subtotal, o.tax_inclusive,
 		       (CASE WHEN o.tax_inclusive THEN o.total ELSE o.total - o.tax END) * 100 AS base,
@@ -199,7 +200,8 @@ const lineSharesSQL = `
 		    SELECT 1 FROM sale_reversals r WHERE r.order_id = o.id AND r.reversal_date BETWEEN $2 AND $3
 		  ))
 	), line_shares AS (
-		SELECT i.id, i.product_id, i.name, i.quantity, i.pack_units, i.unit_cost_snapshot, i.order_id, o.channel, i.tax_kind, i.tax_rate, o.order_date, o.tax,
+		SELECT i.id, i.product_id, i.name, i.quantity, i.pack_units, i.unit_cost_snapshot, ` + lineCOGS("i") + ` AS line_cogs,
+		       i.order_id, o.channel, i.tax_kind, i.tax_rate, o.order_date, o.tax,
 		       CASE WHEN i.net_cents IS NOT NULL THEN i.net_cents + CASE WHEN o.tax_inclusive THEN i.tax_cents ELSE 0 END
 		            ELSE COALESCE(DIV(o.base * SUM(i.line_total) OVER sold, NULLIF(o.subtotal, 0)), 0)
 		               - COALESCE(DIV(o.base * (SUM(i.line_total) OVER sold - i.line_total), NULLIF(o.subtotal, 0)), 0) END AS share,
@@ -207,7 +209,7 @@ const lineSharesSQL = `
 		FROM orders_in_scope o JOIN order_items i ON i.order_id = o.id
 		WINDOW sold AS (PARTITION BY o.id ORDER BY i.id)
 	), lines AS (
-		SELECT id, order_id, channel, product_id, name, quantity, pack_units, unit_cost_snapshot, order_date,
+		SELECT id, order_id, channel, product_id, name, quantity, pack_units, unit_cost_snapshot, line_cogs, order_date,
 		       SUM(share) OVER alike AS base, COALESCE(SUM(inside) OVER alike, tax) AS tax,
 		       SUM(share) OVER (alike ORDER BY id) - share AS lo, SUM(share) OVER (alike ORDER BY id) AS hi
 		FROM line_shares WINDOW alike AS (PARTITION BY order_id, tax_kind, tax_rate)
@@ -221,11 +223,11 @@ const lineSharesSQL = `
 // A partial refund takes the difference between cumulative quantities before
 // and after the return. Earlier refunds still count toward rounding when only
 // a later reversal is in the report range. units counts single units (a case
-// of 24 is 24). cost_cents is the cost recorded on the sale, or given back by
-// the return, and NULL when it isn't known. uncosted marks a sold line with no
+// of 24 is 24). cost_cents is the cost of goods posted for the sale
+// (lineCOGS, #578), or given back by the return, and NULL when it isn't known. uncosted marks a sold line with no
 // recorded cost, and every return of one. The columns of events keep their
 // order: the products report reads them by position.
-const saleEventsCTE = `
+var saleEventsCTE = `
 	WITH ` + lineSharesSQL + `, returns AS (
 		SELECT i.order_id, i.channel, i.product_id, i.name, r.reversal_date, -ri.quantity AS packs,
 		       -ri.quantity * i.pack_units AS units, i.unit_cost_snapshot IS NULL AS uncosted, i.quantity,
@@ -235,7 +237,7 @@ const saleEventsCTE = `
 		JOIN sale_reversals r ON r.id = ri.reversal_id
 	), parts AS (
 		SELECT order_id, channel, product_id, name, quantity * pack_units AS units, base, tax, lo, hi,
-		       unit_cost_snapshot * quantity * pack_units * 100 AS cost_cents, TRUE AS sold, unit_cost_snapshot IS NULL AS uncosted
+		       line_cogs AS cost_cents, TRUE AS sold, unit_cost_snapshot IS NULL AS uncosted
 		FROM lines WHERE order_date BETWEEN $2 AND $3
 		UNION ALL -- packs is negative, so hi is below lo and the part is taken off
 		SELECT order_id, channel, product_id, name, units, base, tax,
@@ -250,7 +252,7 @@ const saleEventsCTE = `
 		FROM parts
 	)`
 
-const topProductsSQL = saleEventsCTE + `
+var topProductsSQL = saleEventsCTE + `
 	SELECT name, SUM(units)::int, (SUM(net_cents) / 100.0)::float8 FROM events
 	GROUP BY product_id, name
 	ORDER BY 3 DESC, 1, product_id LIMIT 5`

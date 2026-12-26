@@ -189,7 +189,7 @@ func productForm(p domain.Product) render.ProductFormData {
 		Family: p.Family, Variant: p.Variant, Manufacturer: p.Manufacturer, PartNumber: p.PartNumber, Specifications: p.AttributeText(),
 		SKU: p.SKU, Name: p.Name, Brand: p.Brand, Barcodes: strings.Join(p.Barcodes, "\n"),
 		Description: p.Description, Category: p.Category, Unit: p.Unit,
-		Price: moneyText(p.Price), WholesalePrice: optMoneyText(p.WholesalePrice), Cost: moneyText(p.Cost),
+		Price: moneyText(p.Price), WholesalePrice: optMoneyText(p.WholesalePrice), Cost: moneyText(domain.Dollars(domain.Cents(p.Cost))),
 		StockQuantity: strconv.Itoa(p.StockQuantity), ReorderLevel: strconv.Itoa(p.ReorderLevel), Status: p.Status,
 	}
 }

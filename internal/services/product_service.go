@@ -444,6 +444,12 @@ func PrepareEdit(old domain.Product, e ProductEdit) (domain.Product, []string, e
 		}
 	}
 	normalizeProduct(&p)
+	// The page shows cost to the cent, but an averaged cost is kept to 4
+	// decimals (#578). A cost entered as the same cents keeps the precise
+	// average, so saving other details never rounds it away.
+	if domain.Cents(p.Cost) == domain.Cents(old.Cost) {
+		p.Cost = old.Cost
+	}
 	if p.SKU == "" {
 		p.SKU = old.SKU
 	}

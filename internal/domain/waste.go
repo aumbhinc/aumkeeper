@@ -41,7 +41,9 @@ const (
 // costChange reads the cost before a change from a product history line:
 // a manual edit ("Cost $1,200.00 → $1,250.00") or a delivery's average
 // ("Cost $1.00 → $1.10 from a delivery of 48 (average with 12 on hand)").
-var costChange = regexp.MustCompile(`^Cost \$([0-9][0-9,]*)\.([0-9]{2}) → \$`)
+// An averaged cost is kept to 4 decimals (#578), so a delivery's line can
+// show up to two more digits ("Cost $3.3333 → $3.50 from a delivery …").
+var costChange = regexp.MustCompile(`^Cost \$([0-9][0-9,]*)\.([0-9]{2})([0-9]{0,2}) → \$`)
 
 // CostBeforeChange returns the cost in cents before the change a product
 // history line records, and false when the line is not a cost change or
@@ -56,5 +58,8 @@ func CostBeforeChange(summary string) (int64, bool) {
 		return 0, false
 	}
 	frac, _ := strconv.ParseInt(m[2], 10, 64)
-	return whole*100 + frac, true
+	// Digits past the cent round the cost to the cent, half up, as the
+	// report rounds a product's current cost.
+	extra, _ := strconv.ParseInt((m[3] + "00")[:2], 10, 64)
+	return whole*100 + frac + (extra+50)/100, true
 }

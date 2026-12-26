@@ -10,7 +10,7 @@ import (
 
 // A fulfilled order with no lines is still in the executive report's sales, so
 // it is kept here too (as product 0, with no known cost) and the totals agree.
-const productReportSQL = saleEventsCTE + `,
+var productReportSQL = saleEventsCTE + `,
 	picked AS (
 		SELECT e.* FROM (
 			SELECT * FROM events

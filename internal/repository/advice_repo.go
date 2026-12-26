@@ -51,10 +51,11 @@ func (r *AdviceRepository) snapshot(ctx context.Context, ws, userID int, f func(
 // saleLines are fulfilled sale lines and their returns as dated events, in
 // single stock units, for $1 the workspace and $2..$3 the dates. A
 // whole-order discount is shared across lines the way refunds share it
-// (see topProductsSQL). cost_cents is NULL when no cost was captured. sold
+// (see topProductsSQL). cost_cents is the cost of goods posted for the line
+// (lineCOGS, #578), NULL when no cost was captured. sold
 // marks a real sale: a voided one never happened, so it is neither a sale
 // nor a return, though both sides stay in the sums.
-const saleLines = `
+var saleLines = `
 	WITH scope AS (
 		SELECT o.id, o.order_date, o.created_at, (o.total - o.tax) * 100 AS net, o.subtotal,
 		       EXISTS (SELECT 1 FROM sale_reversals v WHERE v.order_id = o.id AND v.kind = 'void') AS voided
@@ -62,7 +63,8 @@ const saleLines = `
 		  AND (o.order_date BETWEEN $2::date AND $3::date OR EXISTS (
 		    SELECT 1 FROM sale_reversals r WHERE r.order_id = o.id AND r.reversal_date BETWEEN $2::date AND $3::date))
 	), line AS (
-		SELECT i.id, o.id AS order_id, i.product_id, i.quantity, i.pack_units, i.unit_cost_snapshot, o.order_date, o.created_at, o.voided,
+		SELECT i.id, o.id AS order_id, i.product_id, i.quantity, i.pack_units, i.unit_cost_snapshot, ` + lineCOGS("i") + ` AS line_cogs,
+		       o.order_date, o.created_at, o.voided,
 		       COALESCE(FLOOR(o.net * SUM(i.line_total) OVER (PARTITION BY o.id ORDER BY i.id) / NULLIF(o.subtotal, 0))
 		              - FLOOR(o.net * (SUM(i.line_total) OVER (PARTITION BY o.id ORDER BY i.id) - i.line_total)
 		                               / NULLIF(o.subtotal, 0)), 0) AS net_cents
@@ -73,13 +75,13 @@ const saleLines = `
 		FROM line l JOIN sale_reversal_items ri ON ri.item_id = l.id
 		JOIN sale_reversals r ON r.id = ri.reversal_id
 	), shelved AS (
-		SELECT id, SUM(qty) AS qty FROM back WHERE restocked GROUP BY id
+		SELECT id, SUM(qty) AS qty, SUM(back_cost) AS cost FROM back WHERE restocked GROUP BY id
 	), ev AS (
 		SELECT order_id, product_id, order_date AS d, order_date AS sold_on, created_at AS at, quantity::bigint * pack_units AS units, 0::bigint AS back_units, NOT voided AS sold,
-		       net_cents, unit_cost_snapshot * quantity * pack_units * 100 AS cost_cents,
+		       net_cents, line_cogs AS cost_cents,
 		       CASE WHEN voided THEN 0 ELSE (quantity - COALESCE(shelved.qty, 0))::bigint * pack_units END AS kept_units,
 		       CASE WHEN voided THEN 0 ELSE net_cents - FLOOR(net_cents * COALESCE(shelved.qty, 0) / quantity) END AS kept_net,
-		       CASE WHEN voided THEN 0 ELSE unit_cost_snapshot * (quantity - COALESCE(shelved.qty, 0)) * pack_units * 100 END AS kept_cost
+		       CASE WHEN voided THEN 0 ELSE line_cogs - COALESCE(shelved.cost, 0) END AS kept_cost
 		FROM line LEFT JOIN shelved USING (id) WHERE order_date BETWEEN $2::date AND $3::date
 		UNION ALL
 		SELECT order_id, product_id, reversal_date, order_date, returned_at, -(qty::bigint * pack_units), CASE WHEN voided THEN 0 ELSE qty::bigint * pack_units END, false,
@@ -361,7 +363,7 @@ func (q adviceQuery) totals(ctx context.Context, from, to time.Time, until *time
 			  AND NOT EXISTS (SELECT 1 FROM sale_reversals v WHERE v.order_id = o.id AND v.kind = 'void')
 			  AND ($4::time IS NULL OR (o.created_at AT TIME ZONE $5)::date <> o.order_date OR (o.created_at AT TIME ZONE $5)::time <= $4::time)
 		), item AS (
-			SELECT s.id, COALESCE(SUM(i.unit_cost_snapshot * i.quantity * i.pack_units), 0) * 100 AS cost,
+			SELECT s.id, COALESCE(SUM(`+lineCOGS("i")+`), 0) AS cost,
 			       COALESCE(SUM(i.discount), 0) AS off,
 			       COUNT(i.id) = 0 OR COUNT(i.unit_cost_snapshot) <> COUNT(i.id) AS incomplete
 			FROM sale s LEFT JOIN order_items i ON i.order_id = s.id GROUP BY s.id
@@ -429,8 +431,8 @@ func (q adviceQuery) hours(ctx context.Context) error {
 		       COALESCE(i.complete, false) AND NOT COALESCE(b.incomplete, false)
 		FROM orders o
 		LEFT JOIN LATERAL (
-			SELECT SUM(unit_cost_snapshot * quantity * pack_units) * 100 AS cost, COUNT(unit_cost_snapshot) = COUNT(*) AS complete
-			FROM order_items WHERE order_id = o.id HAVING COUNT(*) > 0
+			SELECT SUM(`+lineCOGS("i")+`) AS cost, COUNT(i.unit_cost_snapshot) = COUNT(*) AS complete
+			FROM order_items i WHERE i.order_id = o.id HAVING COUNT(*) > 0
 		) i ON true
 		LEFT JOIN LATERAL (
 			SELECT SUM(r.net_cents) AS net,

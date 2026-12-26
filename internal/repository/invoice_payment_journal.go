@@ -159,7 +159,7 @@ func invoiceCostReversalSource(invoiceID int) string {
 
 // postInvoiceCost posts the cost of the goods on an invoiced order, the
 // same way a counter sale posts it: Dr 5100 cost of goods sold, Cr 1160
-// inventory, from the items' cost snapshots. The stock left when the order
+// inventory, from the items' posted cost of goods (lineCOGS). The stock left when the order
 // was placed; the cost becomes a sale's cost when the order is invoiced,
 // and comes back to inventory if the invoice is voided (the order then
 // still only holds the stock). The source key is per invoice, so a later
@@ -188,8 +188,8 @@ func postInvoiceCost(ctx context.Context, tx pgx.Tx, workspaceID, invoiceID int,
 	}
 	var cost int64
 	if err := tx.QueryRow(ctx, `
-		SELECT COALESCE(SUM((unit_cost_snapshot * 100)::bigint * quantity * pack_units), 0)::bigint
-		FROM order_items WHERE order_id = $1 AND unit_cost_snapshot IS NOT NULL`, *orderID).Scan(&cost); err != nil {
+		SELECT COALESCE(SUM(`+lineCOGS("i")+`), 0)::bigint
+		FROM order_items i WHERE i.order_id = $1`, *orderID).Scan(&cost); err != nil {
 		return fmt.Errorf("invoice cost: %w", err)
 	}
 	if cost <= 0 {

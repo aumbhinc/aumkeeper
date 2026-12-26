@@ -65,9 +65,19 @@ func posTender(accounts map[string]int64, method string, cents int64) accounting
 	return accounting.Tender{AccountID: id, Cents: cents}
 }
 
+// lineCOGS is the SQL for the cost of goods posted for the order_items row
+// aliased alias, in cents (#578): the cents worked out when the line sold
+// (cogs_cents), or, for a line from before then, the snapshot's per-unit
+// cents times its single units, which is what was posted for it. NULL when
+// the line's cost is unknown. Every journal, reversal and profit figure
+// reads a line's cost through this, so they agree to the cent.
+func lineCOGS(alias string) string {
+	return fmt.Sprintf("COALESCE(%[1]s.cogs_cents, (%[1]s.unit_cost_snapshot * 100)::bigint * %[1]s.quantity * %[1]s.pack_units)", alias)
+}
+
 // postSale posts order orderID's sale journal inside the sale's own
 // transaction (#577), from what was just stored: net and tax from the
-// order, known cost from its items' cost snapshots, tenders from its
+// order, known cost from its items' posted cost of goods (lineCOGS), tenders from its
 // invoice's payments, and anything unpaid as a receivable. The source key
 // is the one sale reversals look for, so a refund reverses this journal.
 func postSale(ctx context.Context, tx pgx.Tx, workspaceID, orderID int, day time.Time, actorID int) error {
@@ -81,8 +91,8 @@ func postSale(ctx context.Context, tx pgx.Tx, workspaceID, orderID int, day time
 	}
 	var cost int64
 	if err := tx.QueryRow(ctx, `
-		SELECT COALESCE(SUM((unit_cost_snapshot * 100)::bigint * quantity * pack_units), 0)::bigint
-		FROM order_items WHERE order_id = $1 AND unit_cost_snapshot IS NOT NULL`, orderID).Scan(&cost); err != nil {
+		SELECT COALESCE(SUM(`+lineCOGS("i")+`), 0)::bigint
+		FROM order_items i WHERE i.order_id = $1`, orderID).Scan(&cost); err != nil {
 		return fmt.Errorf("sale journal: cost: %w", err)
 	}
 	if net+tax+cost == 0 {

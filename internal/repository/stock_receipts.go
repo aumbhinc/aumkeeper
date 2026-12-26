@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"math"
 	"strings"
 	"time"
 	"unicode/utf8"
@@ -143,17 +144,17 @@ func ReceiveStockTx(ctx context.Context, tx pgx.Tx, ws, productID int, in Receip
 	if err := shareWorkspace(ctx, tx, ws); err != nil {
 		return Receipt{}, err
 	}
-	var have int
-	var cost float64
-	var code string
-	err := tx.QueryRow(ctx, `SELECT p.stock_quantity, p.cost::float8, w.currency FROM products p
-		JOIN workspaces w ON w.id = p.workspace_id WHERE p.workspace_id = $1 AND p.id = $2 FOR UPDATE OF p`,
-		ws, productID).Scan(&have, &cost, &code)
+	stock, err := lockStockValue(ctx, tx, ws, productID)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return Receipt{}, ErrNotFound
 	}
 	if err != nil {
 		return Receipt{}, fmt.Errorf("lock product: %w", err)
+	}
+	have, cost := int(stock.qty), float64(stock.cost)/1e4
+	var code string
+	if err := tx.QueryRow(ctx, `SELECT currency FROM workspaces WHERE id = $1`, ws).Scan(&code); err != nil {
+		return Receipt{}, fmt.Errorf("read currency: %w", err)
 	}
 	// With the product locked, an earlier receipt with this key is visible.
 	if prior, err := receiptBy(ctx, tx, ws, `r.request_key = $2`, in.Key); err == nil {
@@ -185,23 +186,15 @@ func ReceiveStockTx(ctx context.Context, tx pgx.Tx, ws, productID int, in Receip
 		return Receipt{}, ErrReceiptQuantity
 	}
 	if in.PackCostCents != nil {
-		// Average the stock on hand at its current cost with this delivery.
-		// A product with no cost yet, or nothing on hand, takes the new cost.
-		// The delivery's value is packs × pack cost, exact in numeric: it
-		// is never rebuilt from a rounded per-unit cost, so the only
-		// rounding is the final one to cents (half away from zero).
-		var after float64
-		err := tx.QueryRow(ctx, `
-			UPDATE products SET cost = CASE
-			    WHEN cost = 0 OR stock_quantity <= 0 THEN round($3::numeric / 100 / $4::int, 2)
-			    ELSE round((stock_quantity * cost + $6::int * ($3::numeric / 100)) / (stock_quantity + $5::int), 2) END
-			WHERE workspace_id = $1 AND id = $2 RETURNING cost::float8`,
-			ws, productID, *in.PackCostCents, packUnits, units, in.Packs).Scan(&after)
-		if err != nil {
-			return Receipt{}, fmt.Errorf("update cost: %w", err)
+		// Average the stock on hand with this delivery, whose value is
+		// packs × pack cost: never rebuilt from a rounded per-unit cost.
+		stock.receive(units, int64(in.Packs)**in.PackCostCents)
+		if err := saveStockValue(ctx, tx, ws, productID, stock); err != nil {
+			return Receipt{}, err
 		}
-		if domain.Cents(after) != domain.Cents(cost) {
-			summary := fmt.Sprintf("Cost %s → %s from a delivery of %d (average with %d on hand)", cur.PlainAmount(cost), cur.PlainAmount(after), units, have)
+		after := float64(stock.cost) / 1e4
+		if costTenK(after) != costTenK(cost) {
+			summary := fmt.Sprintf("Cost %s → %s from a delivery of %d (average with %d on hand)", costText(cur, cost), costText(cur, after), units, have)
 			if err := logEvents(ctx, tx, ws, productID, by, summary); err != nil {
 				return Receipt{}, err
 			}
@@ -239,6 +232,23 @@ func ReceiveStockTx(ctx context.Context, tx pgx.Tx, ws, productID int, in Receip
 }
 
 var errReceiptRace = errors.New("receipt key used concurrently")
+
+// costTenK is a unit cost in ten-thousandths of a dollar, the precision
+// product cost is kept to (#578).
+func costTenK(v float64) int64 { return int64(math.Round(v * 1e4)) }
+
+// costText shows a unit cost in the business's currency: to the cent when
+// it is a whole number of cents, otherwise with the 4 decimals it is kept
+// to, without trailing zeros ("$3.00", "$1.096", "$3.3333"). A currency
+// shown without cents shows the cost as it shows any amount.
+func costText(cur currency.Currency, v float64) string {
+	t := costTenK(v)
+	if t%100 == 0 || cur.Decimals < 2 {
+		return cur.PlainAmount(v)
+	}
+	extra := strings.TrimRight(fmt.Sprintf("%02d", t%100), "0")
+	return cur.Plain(t/100) + extra
+}
 
 // receiptMovementNote is the stock history line: what arrived, the
 // reference and cost, then the person's note.
