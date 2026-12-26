@@ -372,6 +372,20 @@ func readImport(rows []sheetimport.Row, m ImportMapping) (out importReading, ok 
 		}
 	}
 	t.tidyValues()
+	mapped := map[int]bool{}
+	for _, f := range []string{"price", "cost", "stock", "barcode", "sku", "id", "variant", "family"} {
+		if c, ok := cols[f]; ok {
+			mapped[c] = true
+		}
+	}
+	for _, c := range options {
+		mapped[c] = true
+	}
+	var columnNames []string
+	for _, c := range out.columns {
+		columnNames = append(columnNames, c.Name)
+	}
+	t.doubts = patternDoubts(&t, body, columnNames, mapped)
 	out.table = t
 	return out, true
 }

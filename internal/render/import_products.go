@@ -74,6 +74,11 @@ type ImportFileView struct {
 	Value                  float64
 	Adding, NotAdding      []ImportProductsRow
 	MoreAdding, MoreNotAdd int
+	// Doubts are rows that look unlike the rest of the file, or unlike
+	// their product in the catalog, with the reason in Reason and what was
+	// read in Price and Stock. They are not refused (#1420).
+	Doubts     []ImportProductsRow
+	MoreDoubts int
 
 	// Products already in the catalog (#1414).
 	Matched     int
@@ -134,3 +139,6 @@ type ImportFigure struct {
 	Amount   bool
 	Big      bool // a price or cost by more than half; stock to 0 or at least threefold
 }
+
+// DoubtCount is how many rows look unlike the rest of the file.
+func (v ImportFileView) DoubtCount() int { return len(v.Doubts) + v.MoreDoubts }
