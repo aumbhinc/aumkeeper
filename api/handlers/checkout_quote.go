@@ -15,6 +15,7 @@ import (
 // checkoutQuote contains no customer contact information. Its signature
 // binds the reviewed cart and total to one storefront and expiration.
 type checkoutQuote struct {
+	RequestOnly bool `json:",omitempty"`
 	WorkspaceID int
 	Slug        string
 	Items       []cartQuantity

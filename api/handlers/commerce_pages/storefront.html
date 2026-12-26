@@ -248,11 +248,11 @@ addEventListener("pageshow", function () {
                     {{ if and .Inquiry (not .Pickup) (not .Delivery) (not .Shipping) }}
                     <p class="commerce-small">Ask for a quote</p>
                     {{ else if or .Pickup .Delivery .Shipping }}
-                    <p class="commerce-small shop-stock{{ if not .InStock }} commerce-muted{{ else }} is-in{{ end }}">{{ if .InStock }}Available{{ else if .NotCounted }}Not available online yet{{ else }}Sold out{{ end }}</p>
+                    <p class="commerce-small shop-stock{{ if not .InStock }} commerce-muted{{ else }} is-in{{ end }}">{{ if .InStock }}Available{{ else if (and .Pickup .NotCounted $.Store.PickupRequests $.Ordering) }}Store confirmation required{{ else if .NotCounted }}Not available online yet{{ else }}Sold out{{ end }}</p>
                     {{ end }}
                     {{ if and .Inquiry $.Asking }}{{ if $.Preview }}<span class="commerce-button commerce-secondary" aria-disabled="true" title="Preview only">Request a quote</span>{{ else }}<a class="commerce-button commerce-secondary" href="/shop/{{ $.Store.Slug }}/ask?product={{ .ID }}">Request a quote<span class="commerce-sr-only"> for {{ .Name }}</span></a>{{ end }}{{ end }}
                 </div>
-                {{ if and $.Ordering .InStock (or .Pickup .Delivery .Shipping) }}
+                {{ if and $.Ordering (or .InStock (and .Pickup .NotCounted $.Store.PickupRequests $.Ordering)) (or .Pickup .Delivery .Shipping) }}
                 <div class="commerce-quantity">
                     <input type="number" inputmode="numeric" name="qty_{{ .ID }}" min="0" max="100" value="0"
                         aria-label="Quantity of {{ .Name }}{{ with .Variant }}, {{ . }}{{ end }}" data-stepper="{{ .Name }}" data-add data-cents="{{ .PriceCents }}">

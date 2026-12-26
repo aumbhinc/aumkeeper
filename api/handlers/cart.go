@@ -72,7 +72,16 @@ func checkCart(ctx context.Context, db repository.CommerceDB, store repository.S
 			return cartCheck{}, err
 		}
 		label := cartLabel(line)
+		requestable := false
+		if stock == 0 {
+			requestable, err = repository.CanRequestPickup(ctx, db, store, item.ID)
+			if err != nil {
+				return cartCheck{}, err
+			}
+		}
 		switch {
+		case requestable:
+			out.Notes = append(out.Notes, label+": The store must confirm availability before pickup.")
 		case stock <= 0:
 			out.Issues[item.ID] = cartIssue{Name: label}
 			out.Notes = append(out.Notes, label+" is sold out, so it was taken out of your cart.")

@@ -6,6 +6,7 @@ import (
 	"net/http"
 	"net/url"
 	"os"
+	"regexp"
 	"strings"
 	"testing"
 	"time"
@@ -106,6 +107,27 @@ func TestNeverCountedProductPages(t *testing.T) {
 	}
 	if rec := shop.do(http.MethodPost, "/shop/blank-shop/cart", url.Values{fmt.Sprintf("qty_%d", mug): {"1"}}); rec.Code != http.StatusConflict {
 		t.Errorf("the cart took a product nobody has counted: %d", rec.Code)
+	}
+
+	t.Setenv("PICKUP_REQUEST_WORKSPACE_ID", fmt.Sprint(ws))
+	for _, path := range stores {
+		check(path, public(path), []string{"Store confirmation required", fmt.Sprintf(`name="qty_%d"`, mug)}, []string{"Sold out", ">Available<"})
+	}
+	if rec := shop.do(http.MethodPost, stores[0]+"/cart", url.Values{fmt.Sprintf("qty_%d", mug): {"2"}}); rec.Code >= 400 {
+		t.Fatalf("cart: %d", rec.Code)
+	}
+	checkout := stores[0] + "/cart/checkout"
+	page := public(checkout)
+	check("request", page, []string{"Request pickup", "Wait for confirmation"}, []string{"Place pickup order"})
+	quote := regexp.MustCompile(`name="quote" value="([^"]+)"`).FindStringSubmatch(page)
+	if quote == nil {
+		t.Fatal("missing quote")
+	}
+	response := shop.do(http.MethodPost, checkout, url.Values{"quote": {quote[1]}, "name": {"Alex"}, "email": {"alex@example.test"}, "phone": {"318-555-0100"}})
+	check("received", response.Body.String(), []string{"Pickup request #", "Wait for the store"}, nil)
+	var requests, moves int
+	if err := pool.QueryRow(ctx, `SELECT (SELECT count(*) FROM service_inquiries WHERE workspace_id=$1 AND message LIKE '%2 × #%Imported mug%'), (SELECT count(*) FROM stock_movements WHERE product_id=$2)`, ws, mug).Scan(&requests, &moves); err != nil || requests != 1 || moves != 0 {
+		t.Fatalf("requests=%d moves=%d err=%v", requests, moves, err)
 	}
 
 	// Another business sees none of it and cannot set it.

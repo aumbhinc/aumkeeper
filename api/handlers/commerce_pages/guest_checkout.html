@@ -28,7 +28,7 @@
     {{ if and (not .CanSubmit) (not .PickupNotice) }}<p class="commerce-notice" id="preview-note">Pickup orders are unavailable. You can review your cart, but you can’t enter contact details or place an order yet.</p>{{ end }}
 
     <section class="commerce-card commerce-stack" aria-labelledby="order-summary">
-        <h2 id="order-summary">Order summary</h2>
+        {{ if .RequestOnly }}<p role="status">The store will check your entire cart and contact you. Wait for confirmation before coming in. No items are reserved.</p>{{ end }}<h2 id="order-summary">Order summary</h2>
         <ul class="commerce-lines">
             {{ range .Lines }}
             <li>
@@ -68,7 +68,7 @@
         <p class="commerce-muted commerce-small" id="note-use">The store sees this with your order. For a food allergy, please also tell the store when you pick up.</p>
         {{ with .RulesLine }}<p class="commerce-muted commerce-small" id="order-rules">{{ . }}</p>{{ end }}
         {{ with .PolicyNote }}<p class="commerce-small" style="white-space:pre-line"><strong>Changes and cancellations:</strong> {{ . }}</p>{{ end }}
-        <button class="commerce-button" type="submit">Place pickup order · {{ money $.Currency .Total }}</button>
+        <button class="commerce-button" type="submit">{{ if .RequestOnly }}Request pickup{{ else }}Place pickup order{{ end }} · {{ money $.Currency .Total }}</button>
         <p class="commerce-muted commerce-small commerce-center">Pay at the store when you pick up. Nothing is charged online.{{ with .PickupReady }} {{ . }}{{ end }}</p>
     </form>
     {{ end }}
