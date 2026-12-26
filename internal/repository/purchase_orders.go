@@ -336,9 +336,6 @@ func scanSupplier(r pgx.CollectableRow) (Supplier, error) {
 
 // POLineInput is one line of a new order. With PackUnits above 1, Units counts
 // cases of that many and UnitCostCents is the cost of one case, as on POLine.
-//
-// No form sets PackUnits yet: the release before #1743 reads a case line as
-// single units, so none may exist until that release runs nowhere.
 type POLineInput struct {
 	ProductID     int
 	Units         int

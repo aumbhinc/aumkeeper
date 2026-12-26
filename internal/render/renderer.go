@@ -185,8 +185,6 @@ type RenderData struct {
 	Payables PayablesView
 	// PurchaseBuy records a delivery and its invoice in one step (#1733).
 	PurchaseBuy PurchaseBuyView
-	// PurchaseWait hands a purchasing form back to be sent again (#1743).
-	PurchaseWait PurchaseWaitView
 	// PricingCheck is the three pricing checks (#386).
 	PricingCheck PricingCheckView
 	// PlanTasks is the confirmation page for a saved business plan (#413).

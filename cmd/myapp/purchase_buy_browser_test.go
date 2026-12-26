@@ -133,21 +133,49 @@ func TestPurchaseInOneStepInBrowser(t *testing.T) {
 	look("buy-recorded")
 
 	// From an invoice in Ask Aum.
-	var item, cost, left, second string
+	var item, units, size, cost, left, second string
 	run("Aum", chromedp.Navigate(base+"/dashboard"), chromedp.WaitVisible("#ak-ask-text", chromedp.ByQuery),
 		chromedp.SetValue("#ak-ask-text", "the invoice", chromedp.ByQuery), chromedp.Click(".ak-ask-form .ak-send", chromedp.ByQuery),
 		chromedp.WaitVisible(`form[action$="/purchasing/buy"] button`, chromedp.ByQuery))
 	look("buy-aum-card")
 	run("Aum's form", chromedp.Click(`form[action$="/purchasing/buy"] button`, chromedp.ByQuery), chromedp.WaitVisible("#pb-form", chromedp.ByQuery),
-		chromedp.Value(`.pb-row [name="item"]`, &item, chromedp.ByQuery), chromedp.Value(`.pb-row [name="cost"]`, &cost, chromedp.ByQuery), chromedp.Text(".pb-banner", &left, chromedp.ByQuery),
+		chromedp.Value(`.pb-row [name="item"]`, &item, chromedp.ByQuery), chromedp.Value(`.pb-row [name="cost"]`, &cost, chromedp.ByQuery),
+		chromedp.Value(`.pb-row [name="units"]`, &units, chromedp.ByQuery), chromedp.Value(`.pb-row [name="caseUnits"]`, &size, chromedp.ByQuery), chromedp.Text(".pb-banner", &left, chromedp.ByQuery),
 		chromedp.Value(`.pb-row:nth-child(2) [name="item"]`, &second, chromedp.ByQuery))
 	if second != "" || !strings.Contains(left, "9912345 JERKY CASE") {
 		t.Errorf("a case read as units: row 2 %q, left out %q", second, left)
 	}
-	if item != "Beef jerky (GAS-0)" || cost != "2.08" || !strings.Contains(left, "MYSTERY BOX") {
-		t.Errorf("from Aum: %q at %q, left out: %q", item, cost, left)
+	// The case as the invoice has it (#1743), not 24 units at a rounded 2.08.
+	if item != "Beef jerky (GAS-0)" || units != "2" || size != "12" || cost != "25.00" || !strings.Contains(left, "MYSTERY BOX") {
+		t.Errorf("from Aum: %q, %q cases of %q at %q, left out: %q", item, units, size, cost, left)
 	}
 	look("buy-from-aum")
+
+	// Typed on the phone: 2 cases of 12 and 3 single units.
+	run("a case line", chromedp.Navigate(base+"/purchasing/buy"), chromedp.WaitVisible("#pb-form", chromedp.ByQuery),
+		chromedp.SendKeys(`input[name="supplierName"]`, "Corner Wholesale", chromedp.ByQuery))
+	for i, l := range [][4]string{{"Cola 20oz", "2", "12", "25.00"}, {"Motor oil", "3", "", "1.00"}} {
+		row := fmt.Sprintf(".pb-row:nth-child(%d) ", i+1)
+		for j, name := range []string{"item", "units", "caseUnits", "cost"} {
+			run(l[0], chromedp.SendKeys(row+`[name="`+name+`"]`, l[j], chromedp.ByQuery))
+		}
+	}
+	run("the sum", chromedp.Text("#pb-sum", &sum, chromedp.ByQuery))
+	if !strings.Contains(sum, "The lines add up to $53.00.") {
+		t.Errorf("2 cases at $25.00 and 3 units at $1.00: %q", sum)
+	}
+	look("buy-case-form")
+	var checked string
+	run("check the case", chromedp.SendKeys(`input[name="total"]`, "53", chromedp.ByQuery), chromedp.SetValue(`select[name="pay"]`, "owed", chromedp.ByQuery), chromedp.Click("#pb-check", chromedp.ByQuery),
+		chromedp.WaitVisible("#pb-record", chromedp.ByQuery), chromedp.Text("main", &checked, chromedp.ByQuery))
+	if !strings.Contains(checked, "2 cases of 12 (24 units) at $25.00 a case, $2.0833 a unit") || strings.Contains(checked, "more than the products") {
+		t.Errorf("check screen: %s", checked)
+	}
+	look("buy-case-check")
+	run("confirm the case", chromedp.Click(`button[value="confirm"]`, chromedp.ByQuery), chromedp.WaitVisible(".pu-banner.ok", chromedp.ByQuery))
+	look("buy-case-recorded")
+	run("the order form", chromedp.Navigate(base+"/purchasing"), chromedp.WaitVisible("#pu-orders", chromedp.ByQuery), chromedp.Evaluate(`document.querySelectorAll("details").forEach(function (d) { d.open = true; })`, nil))
+	look("order-form")
 
 	// From a photo, the invoice's number and printed total come along.
 	picture := t.TempDir() + "/invoice.png"
