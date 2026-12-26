@@ -129,7 +129,7 @@ func shortKey(s string) string {
 // prices and dates would be lost if it were read as new orders.
 func looksLikeShopifyOrders(src []byte) bool {
 	line, _, _ := strings.Cut(strings.ToLower(string(src[:min(len(src), 4096)])), "\n")
-	return strings.Contains(line, "lineitem quantity") && strings.Contains(line, "lineitem price")
+	return strings.Contains(line, "lineitem quantity") && strings.Contains(line, "lineitem price") || shopifyorders.HasNotedPrices(string(src[:min(len(src), 4096)]))
 }
 
 func (s *ImportedOrderService) today(ctx context.Context) time.Time {

@@ -43,6 +43,7 @@ func (x index) add(k string, id int) {
 type Customers struct {
 	email, phone, company, name index
 	contact                     map[int][2]string // email and phone
+	list                        []Customer
 }
 
 var legalForm = regexp.MustCompile(` (llc|l l c|inc|incorporated|corp|corporation|ltd|limited|co)$`)
@@ -68,7 +69,7 @@ func phoneKey(s string) string {
 }
 
 func NewCustomers(list []Customer) *Customers {
-	c := &Customers{index{}, index{}, index{}, index{}, map[int][2]string{}}
+	c := &Customers{index{}, index{}, index{}, index{}, map[int][2]string{}, list}
 	for _, x := range list {
 		c.contact[x.ID] = [2]string{strings.ToLower(strings.TrimSpace(x.Email)), phoneKey(x.Phone)}
 		c.email.add(strings.ToLower(strings.TrimSpace(x.Email)), x.ID)
@@ -125,7 +126,7 @@ func (c *Customers) Find(o Order) Match {
 	}
 	look("name", names)
 	if len(hits) == 0 {
-		return Match{}
+		return Match{Like: c.near(o)}
 	}
 	// Narrow a company with several contacts by the contact's name, and so on.
 	both := hits[0].ids
@@ -155,6 +156,26 @@ func (c *Customers) Find(o Order) Match {
 		}
 	}
 	return Match{Like: like}
+}
+
+// near are up to five customers whose name or business has every word of the
+// order's: "Aimam" could be Aimam Animam.
+func (c *Customers) near(o Order) []int {
+	var out []int
+	for _, x := range c.list {
+		have := strings.Fields(key(x.Name + " " + x.Company))
+		for _, s := range []string{companyKey(o.Company), key(o.Name)} {
+			want := strings.Fields(s)
+			if len(want) > 0 && !slices.ContainsFunc(want, func(w string) bool { return !slices.Contains(have, w) }) {
+				out = append(out, x.ID)
+				break
+			}
+		}
+		if len(out) == 5 {
+			break
+		}
+	}
+	return out
 }
 
 // CustomerKey tells the customers of a file apart, so one choice covers all

@@ -189,6 +189,32 @@ func readHeader(cells []string) (h header, unused map[int]string) {
 	return h, unused
 }
 
+// notedPrice is an amount written into a line's notes, the way a draft copied
+// into the New orders list keeps what that list has no column for:
+// "original unit price USD 4.55; original line total USD 18.20".
+var notedPrice = regexp.MustCompile(`(?i)\boriginal (unit price|line total|order total)[: ]+(?:([A-Z]{3}) )?\$?([0-9][0-9,]*(?:\.[0-9]+)?)[ ;.]*`)
+
+// noted takes the amounts out of a line's notes.
+func noted(notes string) (rest, unit, line, total, currency string) {
+	for _, m := range notedPrice.FindAllStringSubmatch(notes, -1) {
+		switch strings.ToLower(m[1]) {
+		case "unit price":
+			unit, currency = m[3], m[2]
+		case "line total":
+			line = m[3]
+		default:
+			total = m[3]
+		}
+	}
+	if unit == "" {
+		return notes, "", "", "", ""
+	}
+	return strings.Trim(notedPrice.ReplaceAllString(notes, ""), " ;"), unit, line, total, currency
+}
+
+// HasNotedPrices reports whether a list carries its prices in its notes.
+func HasNotedPrices(s string) bool { return notedPrice.MatchString(s) }
+
 // IsOrderFile reports whether a row names the columns of an order export
 // with a row for each product line.
 func IsOrderFile(cells []string) bool {
@@ -206,7 +232,11 @@ func IsOrderFile(cells []string) bool {
 func Read(rows []Row, loc *time.Location, country string) (File, error) {
 	head := -1
 	for i := range min(len(rows), 5) {
-		if IsOrderFile(rows[i].Cells) {
+		inNotes := false
+		if h, _ := readHeader(rows[i].Cells); len(h["number"]) > 0 && len(h["quantity"]) > 0 && len(h["title"]) > 0 && len(h["price"]) == 0 && len(h["notes"]) > 0 && i+1 < len(rows) {
+			inNotes = HasNotedPrices(strings.Join(rows[i+1].Cells, "\n"))
+		}
+		if inNotes || IsOrderFile(rows[i].Cells) {
 			head = i
 			break
 		}
@@ -240,6 +270,10 @@ func Read(rows []Row, loc *time.Location, country string) (File, error) {
 				delete(unused, i)
 			}
 		}
+		notes, notedUnit, notedLine, notedTotal, notedCurrency := get("notes"), "", "", "", ""
+		if len(h["price"]) == 0 {
+			notes, notedUnit, notedLine, notedTotal, notedCurrency = noted(notes)
+		}
 		number := get("number")
 		var g *group
 		switch {
@@ -262,6 +296,14 @@ func Read(rows []Row, loc *time.Location, country string) (File, error) {
 		}
 		for _, field := range orderFields {
 			v := get(field)
+			switch {
+			case field == "notes":
+				v = notes
+			case field == "total" && v == "":
+				v = notedTotal
+			case field == "currency" && v == "":
+				v = notedCurrency
+			}
 			if v == "" {
 				continue
 			}
@@ -275,6 +317,9 @@ func Read(rows []Row, loc *time.Location, country string) (File, error) {
 			continue // a discount or shipping row: those amounts are in the totals
 		}
 		title, sku, qty, price := get("title"), get("sku"), get("quantity"), get("price")
+		if len(h["price"]) == 0 {
+			price = notedUnit
+		}
 		if title == "" && sku == "" && qty == "" && price == "" {
 			continue
 		}
@@ -282,6 +327,11 @@ func Read(rows []Row, loc *time.Location, country string) (File, error) {
 			return File{}, Error(fmt.Sprintf("Import up to %d product lines at a time. Export fewer orders from Shopify at once.", MaxLines))
 		}
 		g.addLine(r.Line, title, get("variant"), sku, get("barcode"), qty, price, get("linediscount"), get("taxable"))
+		if l := g.o.Lines[len(g.o.Lines)-1]; notedLine != "" {
+			if c, ok := Money(notedLine); !ok || c != l.Total() {
+				g.o.problem(fmt.Sprintf("Line %d: its quantity and price don't come to its line total of %s.", r.Line, clip(notedLine, 20)))
+			}
+		}
 	}
 	if len(groups) == 0 {
 		return File{}, Error("The file has column names but no orders.")

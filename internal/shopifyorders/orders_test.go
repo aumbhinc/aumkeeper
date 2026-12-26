@@ -122,6 +122,25 @@ func TestReadAppExport(t *testing.T) {
 	}
 }
 
+// The first owner's own file: a draft copied into the New orders list, with the
+// prices in the notes. The names and amounts here are made up.
+func TestReadPricesInNotes(t *testing.T) {
+	const head = "Customer,Product,Quantity,Date,Order number,Notes\n"
+	o := read(t, head+`Moon Shop,DK1,4,2026-10-29,#D9,Shopify draft #D9; original unit price USD 4.55; original line total USD 18.20; original order total USD 1023.20
+Moon Shop,"P9,dk2",10,2026-10-29,#D9,"Shopify draft #D9; original unit price USD 100.50; original line total USD 1,005.00; original order total USD 1023.20"`).Orders[0]
+	if len(o.Problems) > 0 || o.Name != "Moon Shop" || o.Notes != "Shopify draft #D9" || o.Currency != "USD" || len(o.Lines) != 2 ||
+		o.Lines[0].Unit != 455 || o.Lines[1].Unit != 10050 || o.Lines[1].Name != "P9,dk2" || *o.Total != 102320 || !o.Settle().Adds {
+		t.Errorf("%+v", o)
+	}
+	o = read(t, head+"Moon Shop,DK1,4,2026-10-29,#D9,original unit price USD 4.55; original line total USD 18.00").Orders[0]
+	if !strings.Contains(strings.Join(o.Problems, " "), "line total") {
+		t.Errorf("a line that doesn't come to its total: %v", o.Problems)
+	}
+	if _, err := Read(rowsOf(t, head+"Moon Shop,DK1,4,2026-10-29,#D9,call first"), nil, ""); err != ErrNotOrders {
+		t.Errorf("a list without prices: %v", err)
+	}
+}
+
 func TestSettle(t *testing.T) {
 	p := func(c int64) *int64 { return &c }
 	two := []Line{{Quantity: 2, Unit: 500, Discount: 100}, {Quantity: 1, Unit: 300}} // 9.00 and 3.00
@@ -204,6 +223,7 @@ func TestMatchCustomer(t *testing.T) {
 		"name, other phone":        {Order{Name: "Rita Moss", Phone: "555-010-7777"}, 0, []int{4}},
 		"email, new phone":         {Order{Name: "Sam Porter", Email: "sam@example.com", Phone: "555-010-7777"}, 2, nil},
 		"phone, other email":       {Order{Phone: "555-010-0001", Email: "new@example.com"}, 0, []int{2}},
+		"part of a name":           {Order{Name: "Porter"}, 0, []int{2, 3}},
 		"nobody":                   {Order{Name: "Zed Zed", Company: "Zed"}, 0, nil},
 		"blank":                    {Order{}, 0, nil},
 	} {
