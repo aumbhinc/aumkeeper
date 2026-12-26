@@ -121,7 +121,6 @@ func readMissingCostProducts(ctx context.Context, conn db, ws int, from, to time
 			SELECT i.product_id, o.workspace_id
 			FROM orders o
 			JOIN order_items i ON i.order_id = o.id
-			LEFT JOIN products p ON p.id = i.product_id AND p.workspace_id = o.workspace_id
 			WHERE o.workspace_id = $1 AND o.status = 'fulfilled'
 			  AND o.order_date BETWEEN $2::date AND $3::date
 			  AND i.ingredient_cost_cents IS NULL AND `+lineCost+` IS NULL
