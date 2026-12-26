@@ -237,7 +237,7 @@ func (h *StockCountHandler) summarize(r *http.Request, cv *render.CountReview, c
 		if err != nil {
 			return err
 		}
-		cv.UndoPlan = &render.CountUndoPlan{Zeros: zeros}
+		cv.UndoPlan = &render.CountUndoPlan{Zeros: zeros, Seen: repository.UndoSeen(plan)}
 		for _, l := range plan {
 			switch {
 			case l.Left == "":
@@ -265,6 +265,9 @@ func (h *StockCountHandler) acted(w http.ResponseWriter, r *http.Request, id int
 		h.review(w, r, id, http.StatusConflict, "Only a posted count can be undone.")
 	case errors.Is(err, repository.ErrNothingToUndo):
 		h.review(w, r, id, http.StatusConflict, "Nothing can be put back: these products were counted again, or sold, since. Nothing was changed.")
+	case errors.Is(err, repository.ErrUndoChanged):
+		r.URL.RawQuery = "undo=1" // show what it would do now
+		h.review(w, r, id, http.StatusConflict, "Stock changed, so undoing would do something else than the page said. Nothing was changed. Check it below, then choose Undo again.")
 	default:
 		log.Println("❌ Stock count action:", err)
 		h.review(w, r, id, http.StatusInternalServerError, "That could not be done. Nothing was changed. Please try again.")

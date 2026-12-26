@@ -7,6 +7,7 @@ import (
 	"net/http"
 	"net/url"
 	"os"
+	"regexp"
 	"strconv"
 	"strings"
 	"testing"
@@ -111,6 +112,9 @@ func TestStockCountFile(t *testing.T) {
 		}
 	}
 
+	// undoForm is what the page asking to undo sends when confirmed.
+	undoForm := func(path string) url.Values { return undoFields(office.page(path + "?undo=1")) }
+
 	// The sheet to count on, filled in, comes back as a count of only what
 	// was written. A blank is left alone.
 	sheet := office.do(http.MethodGet, "/products/counts/sheet.csv", nil).Body.String()
@@ -197,7 +201,14 @@ func TestStockCountFile(t *testing.T) {
 	if plan := office.page(second + "?undo=1"); !strings.Contains(plan, "Stock is put back for 2 products") {
 		t.Error("the undo isn't explained before it is done")
 	}
-	rec := office.do(http.MethodPost, second, url.Values{"action": {"undo"}})
+	// Without the page, or with another plan, nothing is put back.
+	for _, plan := range []string{"", "0123"} {
+		if rec := office.do(http.MethodPost, second, url.Values{"action": {"undo"}, "plan": {plan}}); rec.Code != http.StatusConflict {
+			t.Errorf("undo with plan %q: %d", plan, rec.Code)
+		}
+	}
+	want("not confirmed", cola, 45)
+	rec := office.do(http.MethodPost, second, undoForm(second))
 	undone := rec.Header().Get("Location")
 	if rec.Code != http.StatusSeeOther || !strings.Contains(undone, "done=undone") {
 		t.Fatalf("undo: %d %q", rec.Code, undone)
@@ -269,7 +280,7 @@ func TestStockCountFile(t *testing.T) {
 		if c, err := repository.NotCountedProducts(ctx, pool, ws); err != nil || c != 0 {
 			t.Errorf("round %d: %d not counted after counting: %v", i, c, err)
 		}
-		post(only, url.Values{"action": {"undo"}}, http.StatusSeeOther, "done=undone")
+		post(only, undoForm(only), http.StatusSeeOther, "done=undone")
 		want("undone", soap, 0)
 		if c, err := repository.NotCountedProducts(ctx, pool, ws); err != nil || c != 1 {
 			t.Errorf("round %d: %d not counted after the undo, want 1: %v", i, c, err)
@@ -325,9 +336,40 @@ func TestStockCountFile(t *testing.T) {
 	post(soapCount, url.Values{"action": {"post"}}, http.StatusSeeOther, "done=posted")
 	adjust["token"] = "count-file-8"
 	waiting, _ := send(adjust, "SKU,Change\nSOAP,3")
-	post(soapCount, url.Values{"action": {"undo"}}, http.StatusSeeOther, "done=undone")
+	post(soapCount, undoForm(soapCount), http.StatusSeeOther, "done=undone")
 	post(waiting, url.Values{"action": {"post"}}, http.StatusConflict, "")
 	want("not counted", soap, 0)
+
+	// The page says Chips can't be put back. A delivery then makes it
+	// possible: nothing moves until the owner has seen that.
+	move := func(id, by int, reason string) {
+		t.Helper()
+		if _, err := products.AdjustStock(ctx, ws, id, by, nil, reason, "test", owner.User); err != nil {
+			t.Fatal(err)
+		}
+	}
+	both, _ := send(map[string]string{"token": "count-undo-plan"}, "SKU,Counted\n00123,10\nJUICE,2")
+	post(both, url.Values{"action": {"post"}}, http.StatusSeeOther, "done=posted")
+	want("counted", chips, 10)
+	want("counted", juice, 2)
+	move(chips, -8, domain.StockDamaged)
+	shownPlan := office.page(both + "?undo=1")
+	if !strings.Contains(shownPlan, "Stock is put back for 1 product,") || !strings.Contains(shownPlan, "Only 2 left") {
+		t.Error("the page doesn't say Chips stays")
+	}
+	move(chips, 20, domain.StockCorrection)
+	again := office.do(http.MethodPost, both, undoFields(shownPlan))
+	if b := again.Body.String(); again.Code != http.StatusConflict || !strings.Contains(b, "Stock changed, so undoing") || !strings.Contains(b, "Stock is put back for 2 products") {
+		t.Errorf("undo after a delivery: %d, or the page doesn't show the new plan", again.Code)
+	}
+	want("not put back unseen", chips, 22)
+	want("not put back unseen", juice, 2)
+	// A sale that changes neither which products nor by how much is fine.
+	form := undoFields(again.Body.String())
+	move(chips, -1, domain.StockDamaged)
+	post(both, form, http.StatusSeeOther, "done=undone")
+	want("put back, delivery and sale kept", chips, 15)
+	want("put back", juice, 0)
 
 	// Files that can't be used say why, keep what was typed and save nothing.
 	var before, after int
@@ -420,17 +462,28 @@ func TestStockCountFileLarge(t *testing.T) {
 		t.Errorf("%d products still say never counted, want none: a zero was counted too: %v", n, err)
 	}
 	step("undo", func() {
-		if rec := b.do(http.MethodPost, to, url.Values{"action": {"undo"}}); rec.Code != http.StatusSeeOther {
+		if rec := b.do(http.MethodPost, to, undoFields(b.page(to+"?undo=1"))); rec.Code != http.StatusSeeOther {
 			t.Fatalf("undo: %d", rec.Code)
 		}
 	})
 	if err := pool.QueryRow(ctx, `SELECT count(*) FROM products WHERE workspace_id = $1 AND stock_quantity <> 0`, ws).Scan(&uncounted); err != nil || uncounted != 0 {
 		t.Errorf("%d products were not put back: %v", uncounted, err)
 	}
-	if _, err := repository.UndoStockCount(ctx, pool, ws, 0, domain.User{}); !errors.Is(err, repository.ErrNotFound) {
+	if _, err := repository.UndoStockCount(ctx, pool, ws, 0, "", domain.User{}); !errors.Is(err, repository.ErrNotFound) {
 		t.Errorf("undoing nothing: %v", err)
 	}
 	if found, err := repository.InventoryDiscrepancies(ctx, pool, ws); err != nil || len(found) != 0 {
 		t.Errorf("stock and its history disagree: %d %v", len(found), err)
 	}
+}
+
+var undoPlanField = regexp.MustCompile(`name="plan" value="([0-9a-f]+)"`)
+
+// undoFields confirms the undo that a page shows.
+func undoFields(page string) url.Values {
+	form := url.Values{"action": {"undo"}}
+	if m := undoPlanField.FindStringSubmatch(page); m != nil {
+		form.Set("plan", m[1])
+	}
+	return form
 }

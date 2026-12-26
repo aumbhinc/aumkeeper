@@ -169,6 +169,7 @@ textarea.sc-note{min-height:112px;resize:vertical}
   </form>
   {{ with .UndoPlan }}
   <form method="post" action="/products/counts/{{ $v.Count.ID }}" class="sc-card" id="undo">
+    <input type="hidden" name="plan" value="{{ .Seen }}">
     <h2>Undo #{{ $v.Count.ID }}?</h2>
     {{ if .Back }}<p class="sc-lead">Stock is put back for {{ .Back }} product{{ if ne .Back 1 }}s{{ end }}, with a new entry in each one's history. Sales and deliveries since then still count.</p>{{ end }}
     {{ with .Zeros }}<p class="sc-lead">{{ . }} product{{ if ne . 1 }}s{{ end }} counted as 0 without a change {{ if ne . 1 }}are{{ else }}is{{ end }} no longer counted by this. One that nobody else counted says "Not counted yet" again.</p>{{ end }}

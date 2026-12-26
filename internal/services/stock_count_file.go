@@ -182,38 +182,137 @@ func cutTo(s string) string {
 // countMatch is what a code or name leads to.
 type countMatch struct{ product, pack int } // product is an index
 
-// countIndex finds products by what a file may call them.
+// countIndex finds products by what a file may call them. SKUs and barcodes
+// are kept apart: one product's SKU can be another one's barcode.
 type countIndex struct {
 	products []domain.CountProduct
-	exact    map[string]countMatch   // SKUs and barcodes, in lower case
+	skus     map[string][]countMatch // in lower case
+	codes    map[string][]countMatch // barcodes, in lower case
 	barcodes map[string][]countMatch // by barcodeKey: without the zeros a spreadsheet drops
 	zeros    map[string][]int        // SKUs by numberKey
 	names    map[string][]int
 }
 
 func indexCountProducts(products []domain.CountProduct) countIndex {
-	x := countIndex{products: products, exact: map[string]countMatch{}, barcodes: map[string][]countMatch{}, zeros: map[string][]int{}, names: map[string][]int{}}
-	for i, p := range products {
-		for _, c := range p.Codes {
-			m := countMatch{i, c.PackID}
-			x.exact[strings.ToLower(c.Code)] = m
-			if k := barcodeKey(c.Code); !slices.Contains(x.barcodes[k], m) {
-				x.barcodes[k] = append(x.barcodes[k], m)
-			}
+	x := countIndex{products: products, skus: map[string][]countMatch{}, codes: map[string][]countMatch{}, barcodes: map[string][]countMatch{}, zeros: map[string][]int{}, names: map[string][]int{}}
+	put := func(to map[string][]countMatch, k string, m countMatch) {
+		if !slices.Contains(to[k], m) {
+			to[k] = append(to[k], m)
 		}
-		x.names[nameKey(p.Name)] = append(x.names[nameKey(p.Name)], i)
 	}
-	for i, p := range products { // a product's own SKU comes before any other code
+	for i, p := range products {
 		if p.SKU != "" {
-			x.exact[strings.ToLower(p.SKU)] = countMatch{i, 0}
+			put(x.skus, strings.ToLower(p.SKU), countMatch{i, 0})
 			x.zeros[numberKey(p.SKU)] = append(x.zeros[numberKey(p.SKU)], i)
 		}
+		for _, c := range p.Codes {
+			m, exact := countMatch{i, c.PackID}, x.codes
+			if c.SKU {
+				exact = x.skus
+			}
+			put(exact, strings.ToLower(c.Code), m)
+			put(x.barcodes, barcodeKey(c.Code), m)
+		}
+		x.names[nameKey(p.Name)] = append(x.names[nameKey(p.Name)], i)
 	}
 	return x
 }
 
+// either says that a code could mean more than one thing.
+func (x countIndex) either(c string, ms []countMatch) string {
+	for _, m := range ms[1:] {
+		if m.product != ms[0].product {
+			return fmt.Sprintf("%s could be %s or %s. Write it in full under a column named SKU or Barcode.", cutTo(c), x.products[ms[0].product].Name, x.products[m.product].Name)
+		}
+	}
+	return fmt.Sprintf("%s could be a single unit or a pack of %s. Put it under a column named SKU or Barcode.", cutTo(c), x.products[ms[0].product].Name)
+}
+
 // shortened is a number Excel shows, and saves to CSV, with digits missing.
 var shortened = regexp.MustCompile(`^\d(?:[.,]\d+)?[eE]\+?\d+$`)
+
+// code looks one code up as what its column says it is: "barcode", "sku", or
+// "code" for either. As the other kind it is used only when nothing else could
+// be meant. ok is false when it isn't known, and why says it can't be told.
+func (x countIndex) code(kind, c, name string) (m countMatch, ok bool, why string) {
+	key := strings.ToLower(c)
+	hits, isSKU := x.skus[key], true
+	switch {
+	case kind == "code":
+		for _, b := range x.codes[key] {
+			if !slices.Contains(hits, b) {
+				hits = append(slices.Clone(hits), b)
+			}
+		}
+	case kind == "barcode" && len(x.codes[key]) > 0:
+		hits, isSKU = x.codes[key], false
+	case kind == "sku" && len(hits) > 0:
+	default:
+		if kind == "sku" {
+			hits, isSKU = x.codes[key], false
+		}
+		if len(hits) == 0 {
+			break
+		}
+		// The other kind. A code of the column's own kind that differs only
+		// by zeros in front may be the one meant.
+		all := slices.Clone(hits)
+		if kind == "barcode" {
+			all = append(all, x.barcodes[barcodeKey(c)]...)
+		} else if allDigits(c) {
+			for _, i := range x.zeros[numberKey(c)] {
+				all = append(all, countMatch{i, 0})
+			}
+		}
+		if slices.ContainsFunc(all, func(o countMatch) bool { return o.product != hits[0].product }) {
+			return m, false, x.either(c, all)
+		}
+	}
+	if len(hits) > 1 {
+		return m, false, x.either(c, hits)
+	}
+	if len(hits) == 1 {
+		m = hits[0]
+		// A spreadsheet turns 00123 into 123, which may be another
+		// product's SKU: then only the name can tell them apart.
+		if near := x.zeros[numberKey(c)]; isSKU && allDigits(c) && len(near) > 1 && slices.Contains(near, m.product) {
+			named := slices.DeleteFunc(slices.Clone(near), func(i int) bool { return nameKey(x.products[i].Name) != nameKey(name) })
+			if len(named) != 1 {
+				return m, false, fmt.Sprintf("SKUs %s and %s differ only by zeros in front. Add the product's name as it is in AumKeeper.", x.products[near[0]].SKU, x.products[near[1]].SKU)
+			}
+			m = countMatch{named[0], 0}
+		}
+		return m, true, ""
+	}
+	if shortened.MatchString(c) {
+		return m, false, ""
+	}
+	near, bySKU := x.barcodes[barcodeKey(c)], x.zeros[numberKey(c)]
+	if !allDigits(c) {
+		bySKU = nil
+	}
+	if len(near) > 1 {
+		return m, false, "Two products have this barcode with more and fewer zeros in front. Use the SKU."
+	}
+	if len(near) == 1 {
+		if kind != "barcode" {
+			for _, i := range bySKU {
+				if i != near[0].product {
+					return m, false, x.either(c, []countMatch{near[0], {i, 0}})
+				}
+			}
+		}
+		return near[0], true, ""
+	}
+	if len(bySKU) == 1 {
+		p := x.products[bySKU[0]]
+		if nameKey(p.Name) == nameKey(name) {
+			return countMatch{bySKU[0], 0}, true, ""
+		}
+		return m, false, fmt.Sprintf("Only the zeros in front differ from SKU %s, %s. Write the SKU in full.", p.SKU, p.Name)
+	}
+	return m, false, ""
+}
 
 // find looks a line's product up by its codes and then its name. why is what
 // to tell the owner when it can't be known, and byName reports that its code
@@ -221,42 +320,21 @@ var shortened = regexp.MustCompile(`^\d(?:[.,]\d+)?[eE]\+?\d+$`)
 func (x countIndex) find(barcode, sku, code, name string) (m countMatch, byName bool, why string, unknown bool) {
 	var found []countMatch
 	cut, missing := "", ""
-	for _, c := range []string{barcode, sku, code} {
-		if c == "" {
+	for _, c := range [][2]string{{"barcode", barcode}, {"sku", sku}, {"code", code}} {
+		if c[1] == "" {
 			continue
 		}
-		if hit, ok := x.exact[strings.ToLower(c)]; ok {
-			// A spreadsheet turns 00123 into 123, which may be another
-			// product's SKU: then only the name can tell them apart.
-			if near := x.zeros[numberKey(c)]; allDigits(c) && len(near) > 1 && slices.Contains(near, hit.product) {
-				named := slices.DeleteFunc(slices.Clone(near), func(i int) bool { return nameKey(x.products[i].Name) != nameKey(name) })
-				if len(named) != 1 {
-					return m, false, fmt.Sprintf("SKUs %s and %s differ only by zeros in front. Add the product's name as it is in AumKeeper.", x.products[near[0]].SKU, x.products[near[1]].SKU), false
-				}
-				hit = countMatch{named[0], 0}
-			}
+		hit, ok, why := x.code(c[0], c[1], name)
+		switch {
+		case why != "":
+			return m, false, why, false
+		case ok:
 			found = append(found, hit)
-			continue
+		case shortened.MatchString(c[1]):
+			cut = c[1]
+		default:
+			missing = c[1]
 		}
-		if shortened.MatchString(c) {
-			cut = c
-			continue
-		}
-		if near := x.barcodes[barcodeKey(c)]; len(near) == 1 {
-			found = append(found, near[0])
-			continue
-		} else if len(near) > 1 {
-			return m, false, "Two products have this barcode with more and fewer zeros in front. Use the SKU.", false
-		}
-		if near := x.zeros[numberKey(c)]; allDigits(c) && len(near) == 1 {
-			p := x.products[near[0]]
-			if nameKey(p.Name) == nameKey(name) {
-				found = append(found, countMatch{near[0], 0})
-				continue
-			}
-			return m, false, fmt.Sprintf("Only the zeros in front differ from SKU %s, %s. Write the SKU in full.", p.SKU, p.Name), false
-		}
-		missing = c
 	}
 	if len(found) > 0 {
 		m = found[0]

@@ -83,6 +83,7 @@ type CountUndoPlan struct {
 	Zeros int               // found at 0 without a change: that is taken back too
 	Left  []domain.UndoLine // the first that stay as they are
 	More  int               // others that stay
+	Seen  string            // identifies this plan, sent back to confirm it
 }
 
 // CountLineRow is one product's count on the review.

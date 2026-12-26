@@ -113,6 +113,60 @@ func TestPlanCountFile(t *testing.T) {
 	}
 }
 
+// One product's barcode is another one's SKU: the column decides, and a
+// column that doesn't say leaves the line out.
+func TestCountFileKeepsCodesApart(t *testing.T) {
+	products := []domain.CountProduct{
+		{ID: 1, Name: "Beans", SKU: "40001234", Active: true},
+		{ID: 2, Name: "Rice", SKU: "RICE", Active: true, Codes: []domain.CountCode{{Code: "40001234"}, {Code: "RICE-OLD", SKU: true}}},
+		{ID: 3, Name: "Salt", SKU: "00012345678", Active: true},
+		{ID: 4, Name: "Tea", SKU: "TEA", Active: true, Codes: []domain.CountCode{{Code: "0012345678"}}},
+		{ID: 5, Name: "Oats", SKU: "55500011", Active: true},
+		{ID: 6, Name: "Milk", SKU: "MILK", Active: true, Codes: []domain.CountCode{{Code: "055500011"}, {Code: "66600022"}}},
+		{ID: 7, Name: "Eggs", SKU: "EGGS", Active: true, Codes: []domain.CountCode{{Code: "EGGS", PackID: 1}}, Packs: []domain.CountPack{{ID: 1, Name: "Case", Units: 12}}},
+	}
+	for _, c := range []struct {
+		column, code string
+		want         int // product ID, or 0 when left out
+		units        int
+		why          string
+	}{
+		{"Barcode", "40001234", 2, 1, ""},
+		{"SKU", "40001234", 1, 1, ""},
+		{"SKU or barcode", "40001234", 0, 0, "Beans or Rice"},
+		{"SKU", "rice-old", 2, 1, ""},
+		// Used as the other kind when nothing else could be meant.
+		{"SKU", "66600022", 6, 1, ""},
+		{"Barcode", "RICE", 2, 1, ""},
+		{"SKU or barcode", "66600022", 6, 1, ""},
+		// The zeros in front were dropped from one of them.
+		{"Barcode", "12345678", 4, 1, ""},
+		{"SKU", "12345678", 0, 0, "Tea or Salt"},
+		{"Barcode", "55500011", 0, 0, "Oats or Milk"},
+		// The same product, but one or a case of it.
+		{"SKU", "EGGS", 7, 1, ""},
+		{"Barcode", "EGGS", 7, 12, ""},
+		{"SKU or barcode", "EGGS", 0, 0, "a single unit or a pack of Eggs"},
+	} {
+		sheets, err := sheetimport.Read([]byte(c.column + ",Counted\n" + c.code + ",2\n"))
+		if err != nil {
+			t.Fatal(err)
+		}
+		got, err := PlanCountFile(sheets, products, CountFileOptions{Kind: domain.CountShelf})
+		if err != nil {
+			t.Errorf("%s %s: %v", c.column, c.code, err)
+			continue
+		}
+		if c.want == 0 {
+			if len(got.Numbers) != 0 || len(got.LeftOut.Rows) != 1 || !strings.Contains(got.LeftOut.Rows[0].Why, c.why) {
+				t.Errorf("%s %s: %v, left out %+v, want %q", c.column, c.code, got.Numbers, got.LeftOut.Rows, c.why)
+			}
+		} else if !maps.Equal(got.Numbers, map[int]int{c.want: 2 * c.units}) {
+			t.Errorf("%s %s: %v %+v, want product %d", c.column, c.code, got.Numbers, got.LeftOut.Rows, c.want)
+		}
+	}
+}
+
 // 10,000 products match in far less time than a page may take.
 func TestPlanCountFileLarge(t *testing.T) {
 	products := make([]domain.CountProduct, 10_000)

@@ -304,7 +304,7 @@ func (h *StockCountHandler) act(w http.ResponseWriter, r *http.Request, acct dom
 		return
 	case "undo":
 		allowLongAnswer(w)
-		undo, err := repository.UndoStockCount(r.Context(), h.DB, workspaceID(r), id, acct.User)
+		undo, err := repository.UndoStockCount(r.Context(), h.DB, workspaceID(r), id, r.PostFormValue("plan"), acct.User)
 		h.acted(w, r, id, err, fmt.Sprintf("/products/counts/%d?done=undone", undo))
 		return
 	}

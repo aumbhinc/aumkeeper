@@ -2,6 +2,8 @@ package repository
 
 import (
 	"context"
+	"crypto/sha256"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -18,6 +20,9 @@ var (
 	ErrNothingToUndo = errors.New("nothing to undo")
 	// ErrCountNotPosted is returned when undoing a draft or an undo.
 	ErrCountNotPosted = errors.New("only a posted count can be undone")
+	// ErrUndoChanged is returned when undoing would do something else than
+	// the page the owner confirmed said.
+	ErrUndoChanged = errors.New("what the undo would do has changed")
 )
 
 // CountProducts lists all of workspaceID's products, with their codes and
@@ -54,11 +59,11 @@ func CountProducts(ctx context.Context, db StockCountDB, workspaceID int) ([]dom
 		return nil, fmt.Errorf("packs to count: %w", err)
 	}
 	var code domain.CountCode
-	if rows, err = db.Query(ctx, `SELECT product_id, COALESCE(pack_id, 0), code FROM product_codes
+	if rows, err = db.Query(ctx, `SELECT product_id, COALESCE(pack_id, 0), code, kind = 'sku' FROM product_codes
 		WHERE workspace_id = $1 ORDER BY id`, workspaceID); err != nil {
 		return nil, fmt.Errorf("codes to count: %w", err)
 	}
-	if _, err := pgx.ForEachRow(rows, []any{&product, &code.PackID, &code.Code}, func() error {
+	if _, err := pgx.ForEachRow(rows, []any{&product, &code.PackID, &code.Code, &code.SKU}, func() error {
 		if i, ok := at[product]; ok {
 			out[i].Codes = append(out[i].Codes, code)
 		}
@@ -177,6 +182,17 @@ func PlanUndo(ctx context.Context, q interface {
 	return out, nil
 }
 
+// UndoSeen identifies what a plan does: which products are put back, by how
+// much, and which are left alone. The page sends back the one it showed. A
+// sale in between that changes neither keeps it the same.
+func UndoSeen(plan []domain.UndoLine) string {
+	h := sha256.New()
+	for _, l := range plan {
+		fmt.Fprintf(h, "%d %d %t\n", l.ProductID, l.Change, l.Left != "")
+	}
+	return hex.EncodeToString(h.Sum(nil))
+}
+
 // UndoneZeros is how many products a posted count found at 0 without a
 // change. Undoing it takes that back too: one that nobody else counted says
 // "not counted yet" again.
@@ -195,8 +211,10 @@ func UndoneZeros(ctx context.Context, q interface {
 
 // UndoStockCount puts back what a posted count changed, with opposite stock
 // movements: the count and its movements stay. It returns the count that
-// records the undo, the same one when it was already undone.
-func UndoStockCount(ctx context.Context, db StockCountDB, workspaceID, id int, by domain.User) (int, error) {
+// records the undo, the same one when it was already undone. seen is the
+// UndoSeen of the plan the owner confirmed: with another one now, nothing is
+// changed and the answer is ErrUndoChanged.
+func UndoStockCount(ctx context.Context, db StockCountDB, workspaceID, id int, seen string, by domain.User) (int, error) {
 	tx, err := db.Begin(ctx)
 	if err != nil {
 		return 0, err
@@ -249,6 +267,9 @@ func UndoStockCount(ctx context.Context, db StockCountDB, workspaceID, id int, b
 	}
 	if len(changes) == 0 && zeros == 0 {
 		return 0, ErrNothingToUndo
+	}
+	if UndoSeen(plan) != seen {
+		return 0, ErrUndoChanged
 	}
 	movements, err := moveStockMany(ctx, tx, workspaceID, changes, domain.StockCorrection, by)
 	if err != nil {

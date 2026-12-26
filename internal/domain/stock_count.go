@@ -80,6 +80,8 @@ type CountProduct struct {
 type CountCode struct {
 	Code   string
 	PackID int
+	// SKU means the code is another SKU of the product, not a barcode.
+	SKU bool
 }
 
 // CountPack is a pack in use, such as a case of 24.
