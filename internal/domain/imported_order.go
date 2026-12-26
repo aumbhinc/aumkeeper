@@ -59,6 +59,7 @@ type ImportedLine struct {
 	ProductID          int    `json:"-"` // 0 until one is chosen
 	Product            string `json:"-"` // the chosen product's name now
 	Stock              int    `json:"-"`
+	NotCounted         bool   `json:"-"` // nobody has said how many there are
 	Name, SKU, Barcode string
 	Quantity           int
 	Unit, Discount     int64

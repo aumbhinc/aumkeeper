@@ -40,6 +40,7 @@
     <ul>{{ range $o.Todo }}<li>{{ . }}</li>{{ end }}</ul>
     {{ else }}
     <p class="field-hint">It becomes an order to be paid later, at these prices. Its items are taken out of stock.</p>
+    {{ with $o.Uncounted }}<p class="field-hint">{{ . }}</p>{{ end }}
     <form method="POST" action="/draft-orders/{{ $o.ID }}/confirm">
       <input type="hidden" name="version" value="{{ $o.Version }}">
       <div class="form-group" style="margin-top:12px"><label for="day">Date of the order</label>

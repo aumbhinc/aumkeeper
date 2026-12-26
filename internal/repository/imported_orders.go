@@ -5,6 +5,8 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"maps"
+	"slices"
 	"time"
 
 	"aumkeeper/internal/accounting"
@@ -233,7 +235,7 @@ func getImported(ctx context.Context, q db, workspaceID, id int, lock string) (d
 		return o, fmt.Errorf("original of imported order %d: %w", id, err)
 	}
 	rows, err := q.Query(ctx, `
-		SELECT COALESCE(l.product_id, 0), COALESCE(p.name, ''), COALESCE(p.stock_quantity, 0), l.name, l.sku, l.barcode, l.quantity, l.unit_price_cents, l.discount_cents, l.not_taxable
+		SELECT COALESCE(l.product_id, 0), COALESCE(p.name, ''), COALESCE(p.stock_quantity, 0), p.id IS NOT NULL AND `+neverCounted("$1")+`, l.name, l.sku, l.barcode, l.quantity, l.unit_price_cents, l.discount_cents, l.not_taxable
 		FROM imported_order_lines l LEFT JOIN products p ON p.id = l.product_id AND p.workspace_id = l.workspace_id
 		WHERE l.workspace_id = $1 AND l.imported_order_id = $2 ORDER BY l.position`, workspaceID, id)
 	if err != nil {
@@ -241,7 +243,7 @@ func getImported(ctx context.Context, q db, workspaceID, id int, lock string) (d
 	}
 	o.Lines, err = pgx.CollectRows(rows, func(row pgx.CollectableRow) (domain.ImportedLine, error) {
 		var l domain.ImportedLine
-		err := row.Scan(&l.ProductID, &l.Product, &l.Stock, &l.Name, &l.SKU, &l.Barcode, &l.Quantity, &l.Unit, &l.Discount, &l.NotTaxable)
+		err := row.Scan(&l.ProductID, &l.Product, &l.Stock, &l.NotCounted, &l.Name, &l.SKU, &l.Barcode, &l.Quantity, &l.Unit, &l.Discount, &l.NotTaxable)
 		if l.ProductID == 0 {
 			o.Unmatched++
 		}
@@ -306,7 +308,7 @@ func (r *ImportedOrders) Save(ctx context.Context, o domain.ImportedOrder, add *
 			return err
 		}
 		if _, err := tx.Exec(ctx, `
-			UPDATE imported_orders i SET customer_id = $3, updated_at = NOW() FROM imported_orders this
+			UPDATE imported_orders i SET customer_id = $3, version = i.version + 1, updated_at = NOW() FROM imported_orders this
 			WHERE this.workspace_id = $1 AND this.id = $2 AND i.workspace_id = $1 AND i.id <> $2 AND i.customer_id IS NULL AND i.state = 'imported'
 			  AND lower(i.customer_name) = lower(this.customer_name) AND lower(i.customer_company) = lower(this.customer_company)
 			  AND i.customer_email = this.customer_email AND i.customer_phone = this.customer_phone`,
@@ -368,6 +370,20 @@ func (r *ImportedOrders) Confirm(ctx context.Context, workspaceID, id, version i
 	o := domain.Order{WorkspaceID: workspaceID, CustomerID: d.CustomerID, OrderDate: day, Status: domain.OrderStatusOpen, Notes: note,
 		ClientToken: fmt.Sprintf("imported-%d", d.ID), CreatedBy: by,
 		Fixed: &domain.FixedSale{Discount: d.Discount, Tax: d.Tax, Total: d.Total, TaxInclusive: d.TaxInclusive, Source: "Shopify " + d.Number}}
+	// Nobody has said how many there are of a product just added from the
+	// file. That these were there to sell is known, so that is recorded first;
+	// a product somebody counted is never topped up.
+	uncounted := map[int]int{}
+	for _, l := range d.Lines {
+		if l.NotCounted {
+			uncounted[l.ProductID] += l.Quantity
+		}
+	}
+	for _, p := range slices.Sorted(maps.Keys(uncounted)) {
+		if _, err := moveStock(ctx, tx, workspaceID, p, uncounted[p], domain.StockOpening, "Starting stock for Shopify "+d.Number, 0, by); err != nil {
+			return domain.Order{}, err
+		}
+	}
 	for _, l := range d.Lines {
 		o.Items = append(o.Items, domain.OrderItem{ProductID: l.ProductID, Quantity: l.Quantity})
 		o.Fixed.Lines = append(o.Fixed.Lines, domain.FixedLine{Unit: l.Unit, Discount: l.Discount, Exempt: l.NotTaxable})

@@ -270,8 +270,16 @@ func TestImportShopifyDrafts(t *testing.T) {
 	id = count(`SELECT id FROM imported_orders WHERE workspace_id = $1 AND number = '#D77'`, ws)
 	one = fmt.Sprintf("%s/%d", handlers.ImportedOrdersPath, id)
 	yes = url.Values{"version": {version()}, "day": {time.Now().UTC().Format(time.DateOnly)}}
-	page(post(owner, one+"/confirm", yes), http.StatusUnprocessableEntity, "Not enough stock")
-	if _, err := pool.Exec(ctx, `UPDATE products SET stock_quantity = 10 WHERE workspace_id = $1 AND sku = 'NEW-1'`, ws); err != nil {
+	page(get(owner, one), http.StatusOK, "1 product here has never been counted. Confirming records 3 items")
+	// A product somebody counted is never topped up.
+	if _, err := pool.Exec(ctx, `UPDATE products SET stock_quantity = 1 WHERE workspace_id = $1 AND sku = 'SMP-001'`, ws); err != nil {
+		t.Fatal(err)
+	}
+	page(post(owner, one+"/confirm", yes), http.StatusUnprocessableEntity, "Not enough stock: only 1 of Our name 1")
+	if n := count(`SELECT count(*) FROM stock_movements m JOIN products p ON p.id = m.product_id WHERE p.workspace_id = $1 AND p.sku = 'NEW-1'`, ws); n != 0 {
+		t.Error("a refused confirmation recorded stock")
+	}
+	if _, err := pool.Exec(ctx, `UPDATE products SET stock_quantity = 10 WHERE workspace_id = $1 AND sku = 'SMP-001'`, ws); err != nil {
 		t.Fatal(err)
 	}
 	if rec := post(owner, one+"/confirm", yes); rec.Code != http.StatusSeeOther {
@@ -280,6 +288,10 @@ func TestImportShopifyDrafts(t *testing.T) {
 	if n := count(`SELECT count(*) FROM orders o WHERE workspace_id = $1 AND total = 26.78 AND tax = 1.77 AND
 		(SELECT sum(tax_cents) FROM order_items WHERE order_id = o.id) = 177 AND (SELECT sum(net_cents) FROM order_items WHERE order_id = o.id) = 2501`, ws); n != 1 {
 		t.Error("the draft's tax or total changed when it was confirmed")
+	}
+
+	if n := count(`SELECT count(*) FROM products p WHERE workspace_id = $1 AND sku = 'NEW-1' AND stock_quantity = 0 AND (SELECT sum(change) FROM stock_movements WHERE product_id = p.id) = 0`, ws); n != 1 {
+		t.Error("the new product doesn't end at 0")
 	}
 
 	// Past orders are a record: never confirmed, and Shopify's paid orders
@@ -336,6 +348,16 @@ func TestImportShopifyDrafts(t *testing.T) {
 	}
 	if n := count(`SELECT count(DISTINCT customer_id) FROM imported_orders WHERE workspace_id = $1 AND number IN ('#E3', '#E4')`, ws); n != 2 {
 		t.Errorf("two people with one name became %d", n)
+	}
+
+	// The first of three has no contact details, the others differ: two people.
+	const three = "Name,Created at,Status,Total,Billing Name,Email,Phone,Lineitem quantity,Lineitem name,Lineitem price\n" +
+		"#F1,2026-11-03,open,5.00,Al Reed,,,1,Our name 1,5.00\n#F2,2026-11-04,open,5.00,Al Reed,al1@example.com,555-111-2222,1,Our name 1,5.00\n" +
+		"#F3,2026-11-05,open,5.00,Al Reed,al2@example.com,555-333-4444,1,Our name 1,5.00\n"
+	s = page(upload(owner, "draft", three), http.StatusOK, "3 to import", "Customers to decide (2)")
+	post(owner, handlers.ImportedOrdersPath+"/import/commit", url.Values{"kind": {"draft"}, "list": {listOf(s)}})
+	if n := count(`SELECT count(DISTINCT email) FROM customers WHERE workspace_id = $1 AND last_name = 'Reed' AND email <> ''`, ws); n != 2 {
+		t.Errorf("two new customers with one name became %d", n)
 	}
 
 	// Another business sees and changes none of it; members can't either.

@@ -157,7 +157,7 @@ func importedNotice(q url.Values) string {
 		out += " " + count(v, "product", "products") + " could not be added, because the code is in use. Choose them in the order."
 	}
 	if v := n("fix"); v > 0 {
-		out += " " + count(v, "order", "orders") + " in the file was left out."
+		out += " Left out of the file: " + count(v, "order", "orders") + "."
 	}
 	return out + " Stock, sales and your books have not changed."
 }
@@ -416,6 +416,19 @@ func (h *ImportedOrdersHandler) one(w http.ResponseWriter, r *http.Request, id, 
 	}
 	if d.Open && o.Kind == domain.ImportedDraft {
 		d.Todo = services.ToConfirm(o, cur)
+	}
+	uncounted := map[int]int{}
+	for _, l := range o.Lines {
+		if l.NotCounted {
+			uncounted[l.ProductID] += l.Quantity
+		}
+	}
+	if len(uncounted) > 0 {
+		n := 0
+		for _, q := range uncounted {
+			n += q
+		}
+		d.Uncounted = count(len(uncounted), "product here has", "products here have") + " never been counted. Confirming records " + count(n, "item", "items") + " as their starting stock and takes them out again, so they end at 0."
 	}
 	for i, l := range o.Lines {
 		d.Lines = append(d.Lines, render.ImportedDetailLine{Index: i, Name: l.Name, SKU: l.SKU, Product: l.Product, Quantity: strconv.Itoa(l.Quantity),

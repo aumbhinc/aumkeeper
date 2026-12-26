@@ -103,6 +103,7 @@ type ImportedOrderDetail struct {
 	Imported    string // the total as imported, when it differs now
 	Lines       []ImportedDetailLine
 	Todo        []string
+	Uncounted   string // what confirming does for products nobody counted
 	Today       string
 	OrderID     int
 	OrderCode   string

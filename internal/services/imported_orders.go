@@ -1,6 +1,7 @@
 package services
 
 import (
+	"cmp"
 	"context"
 	"crypto/sha256"
 	"encoding/hex"
@@ -364,6 +365,14 @@ func (s *ImportedOrderService) planCustomers(ctx context.Context, workspaceID in
 			if same := shopifyorders.NewCustomers(asked).Find(o); same.ID != 0 {
 				n, ok = same.ID-1, true
 				at[k] = n
+				// What this order adds about them tells the next one apart.
+				asked[n].Email, asked[n].Phone = cmp.Or(asked[n].Email, o.Email), cmp.Or(asked[n].Phone, o.Phone)
+				if c, ok := newAt[n]; ok {
+					if more, why := newCustomer(o, local); why == "" {
+						plan.customers[c].Email = cmp.Or(plan.customers[c].Email, more.Email)
+						plan.customers[c].PhoneNumber = cmp.Or(plan.customers[c].PhoneNumber, more.PhoneNumber)
+					}
+				}
 			} else {
 				// It could be one of several new ones and has nothing of its
 				// own to tell, so nobody is added for it unasked.

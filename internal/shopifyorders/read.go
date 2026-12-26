@@ -213,7 +213,10 @@ func noted(notes string) (rest, unit, line, total, currency string) {
 }
 
 // HasNotedPrices reports whether a list carries its prices in its notes.
-func HasNotedPrices(s string) bool { return notedPrice.MatchString(s) }
+func HasNotedPrices(s string) bool {
+	_, unit, _, _, _ := noted(s)
+	return unit != ""
+}
 
 // IsOrderFile reports whether a row names the columns of an order export
 // with a row for each product line.
@@ -234,7 +237,7 @@ func Read(rows []Row, loc *time.Location, country string) (File, error) {
 	for i := range min(len(rows), 5) {
 		inNotes := false
 		if h, _ := readHeader(rows[i].Cells); len(h["number"]) > 0 && len(h["quantity"]) > 0 && len(h["title"]) > 0 && len(h["price"]) == 0 && len(h["notes"]) > 0 && i+1 < len(rows) {
-			inNotes = HasNotedPrices(strings.Join(rows[i+1].Cells, "\n"))
+			inNotes = slices.ContainsFunc(rows[i+1:], func(r Row) bool { return HasNotedPrices(strings.Join(r.Cells, "\n")) })
 		}
 		if inNotes || IsOrderFile(rows[i].Cells) {
 			head = i
@@ -309,6 +312,8 @@ func Read(rows []Row, loc *time.Location, country string) (File, error) {
 			}
 			if have, ok := g.first[field]; !ok {
 				g.first[field] = v
+			} else if field == "notes" && have != v && !strings.Contains(have, v) {
+				g.first[field] = have + "\n" + v // a note on a single line is kept too
 			} else if have != v && slices.Contains(agreeing, field) {
 				g.o.problem("Its rows give two different values for " + agreeingName[field] + ": " + clip(have, 40) + " and " + clip(v, 40) + ".")
 			}
