@@ -279,6 +279,9 @@ closed  POST /advice
 closed  GET /routines
 closed  GET /routines/report
 closed  GET /routines/workload
+closed  GET /routines/results
+closed  GET /routines/week
+closed  GET /routines/own.csv
 closed  GET /routines/{id}/edit
 closed  POST /routines/site
 closed  POST /routines/settings
