@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"io"
 	"log"
+	"maps"
 	"net/http"
 	"strconv"
 	"strings"
@@ -104,7 +105,7 @@ func (h *AddProductHandler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		}
 
 		readMaster(r, &form)
-		product, fieldErrs := productFromForm(form)
+		product, fieldErrs := productFromTypedForm(r, form)
 		product.MadeToOrder = form.MadeToOrder
 		if form.MadeToOrder {
 			// Stock is not tracked, so a count typed before ticking the box
@@ -197,6 +198,22 @@ func (h *AddProductHandler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	default:
 		http.Error(w, http.StatusText(http.StatusMethodNotAllowed), http.StatusMethodNotAllowed)
 	}
+}
+
+// productFromTypedForm is productFromForm with the amounts read in the
+// business's currency. form itself keeps what was typed, to show it again.
+func productFromTypedForm(r *http.Request, form render.ProductFormData) (domain.Product, map[string]string) {
+	refused := map[string]string{}
+	for field, v := range map[string]*string{"price": &form.Price, "cost": &form.Cost, "wholesalePrice": &form.WholesalePrice} {
+		plain, err := typedMoney(r, *v)
+		if err != nil {
+			refused[field] = err.Error()
+		}
+		*v = plain
+	}
+	p, errs := productFromForm(form)
+	maps.Copy(errs, refused)
+	return p, errs
 }
 
 // onceKey is what the database keeps for a form's one-time key together with

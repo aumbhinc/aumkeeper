@@ -5,6 +5,7 @@ import (
 	"strings"
 	"time"
 
+	"aumkeeper/internal/currency"
 	"aumkeeper/internal/domain"
 	"aumkeeper/internal/mail"
 )
@@ -21,6 +22,9 @@ type PricingNotice struct {
 	To           string
 	BusinessName string
 	StartsOn     time.Time
+	// Currency is the business's currency code. Prices are US dollars
+	// whatever it is; "" reads like a US dollar business.
+	Currency string
 }
 
 // PricingStartLabel is a date as the notice writes it: "Friday, January 1, 2027".
@@ -41,7 +45,10 @@ func ComposePricingNotice(n PricingNotice, support string) mail.Message {
 		support = DefaultSupportEmail
 	}
 	free := domain.FreePlan.Rate
-	price := func(r domain.BillingRate) string { return fmt.Sprintf("$%d a %s", r.UnitCents/100, r.Interval) }
+	pm := currency.PlatformFor(n.Currency)
+	price := func(r domain.BillingRate) string {
+		return fmt.Sprintf("%s a %s", pm.Price(int64(r.UnitCents)), r.Interval)
+	}
 	intelligent, _ := domain.PlanByKey(domain.PlanStandard)
 	date := PricingStartLabel(n.StartsOn)
 
@@ -49,7 +56,7 @@ func ComposePricingNotice(n PricingNotice, support string) mail.Message {
 	b.WriteString("Hi,\n\n")
 	fmt.Fprintf(&b, "%s has used AumKeeper free during early access. We said we would email you before any pricing starts. This is that email.\n\n", lead)
 	fmt.Fprintf(&b, "Pricing starts on %s. From that date:\n\n", date)
-	fmt.Fprintf(&b, "- Free stays $%d, with no time limit. Nothing locks, and your business keeps its records.\n", free.UnitCents/100)
+	fmt.Fprintf(&b, "- Free stays %s, with no time limit. Nothing locks, and your business keeps its records.\n", pm.Price(int64(free.UnitCents)))
 	fmt.Fprintf(&b, "- %s is %s. It adds Aum, the assistant, plus automation and remote specialist help on request, with your consent.\n\n", intelligent.Name, price(intelligent.Rate))
 	b.WriteString("Nobody is charged unless they choose a plan. AumKeeper holds no card for your business, and nothing is billed automatically.\n\n")
 	fmt.Fprintf(&b, "If you do nothing, %s moves to Free on %s. A business still in its included first month of %s moves when that month ends.\n\n", name, date, intelligent.Name)

@@ -204,7 +204,11 @@ func (h *RegisterReportHandler) items(ctx context.Context, ws, exponent int) ([]
 			CostCents: known(p.Cost), PriceCents: known(p.Price),
 			Stock: posreport.StockCounted, OnHand: int64(p.StockQuantity),
 		}
-		if p.NotCounted {
+		switch {
+		case p.MadeToOrder:
+			// A dish is cooked when it's ordered: it has no shelf to count.
+			it.Stock = posreport.StockNotTracked
+		case p.NotCounted:
 			it.Stock = posreport.StockNeverCounted
 		}
 		codes := func(sku string, barcodes []string, units int) {
