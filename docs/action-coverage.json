@@ -1127,7 +1127,7 @@
       "status": "blocked:owner-decision",
       "tool": "",
       "autonomy": "none",
-      "note": "The owner reviews the cash history before the first drawer day and confirms clearing it to opening balance equity, once (#831)."
+      "note": "The owner reviews the cash history before the first drawer day and confirms clearing it to opening balance equity (#831). Cash recorded or removed for those days later shows as a difference to confirm in a further entry (#1657)."
     },
     {
       "key": "GET /executive/products",
