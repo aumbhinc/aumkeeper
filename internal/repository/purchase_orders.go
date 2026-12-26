@@ -492,6 +492,19 @@ func GetPurchaseOrder(ctx context.Context, q poReader, ws int, id int64) (Purcha
 	return o, nil
 }
 
+// PurchaseOrderByKey is the order a form's key made, or ErrNotFound.
+func PurchaseOrderByKey(ctx context.Context, q poReader, ws int, key string) (int64, error) {
+	var id int64
+	err := q.QueryRow(ctx, `SELECT id FROM purchase_orders WHERE workspace_id = $1 AND request_key = $2`, ws, key).Scan(&id)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return 0, ErrNotFound
+	}
+	if err != nil {
+		return 0, fmt.Errorf("read order by key: %w", err)
+	}
+	return id, nil
+}
+
 // ListPurchaseOrders returns the business's orders, newest first. A
 // supplierID above zero keeps one supplier's.
 func ListPurchaseOrders(ctx context.Context, q poReader, ws int, supplierID int64, limit int) ([]PurchaseOrder, error) {

@@ -84,7 +84,16 @@ func (h *PurchaseBuyHandler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if hasCaseSize(r) {
-		h.form(w, r, http.StatusServiceUnavailable, caseFormMessage, render.PurchaseBuyView{Token: newFormToken()})
+		// A form that already recorded its purchase shows it, never an
+		// invitation to enter it anew.
+		switch o, err := repository.PurchaseByKey(r.Context(), h.Pool, workspaceID(r), buyKey(r)); {
+		case err == nil:
+			h.order(w, r, o.ID, http.StatusConflict, "This form already recorded the purchase below, so nothing new was recorded.")
+		case errors.Is(err, repository.ErrNotFound):
+			refuseCases(h.Renderer, w, r)
+		default:
+			h.unavailable(w, "find", err)
+		}
 		return
 	}
 	switch r.PostFormValue("action") {

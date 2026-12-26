@@ -280,7 +280,16 @@ func (h *PurchasingHandler) archiveSupplier(w http.ResponseWriter, r *http.Reque
 // from typed lines (product, units and unit cost, in matching order).
 func (h *PurchasingHandler) createOrder(w http.ResponseWriter, r *http.Request, acct domain.Account) {
 	if hasCaseSize(r) {
-		h.overview(w, r, http.StatusServiceUnavailable, caseFormMessage)
+		// A form that already made its order goes to it, as without a case.
+		switch id, err := repository.PurchaseOrderByKey(r.Context(), h.Pool, workspaceID(r), poFormKey(r)); {
+		case err == nil:
+			http.Redirect(w, r, fmt.Sprintf("%s/orders/%d?done=created", PurchasingPath, id), http.StatusSeeOther)
+		case errors.Is(err, repository.ErrNotFound):
+			refuseCases(h.Renderer, w, r)
+		default:
+			log.Println("❌ Purchasing find order:", err)
+			h.overview(w, r, http.StatusInternalServerError, "The order could not be checked. Look under Purchase orders before you enter it again.")
+		}
 		return
 	}
 	ctx, ws := r.Context(), workspaceID(r)

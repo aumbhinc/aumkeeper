@@ -1,26 +1,32 @@
 package handlers
 
 import (
+	"log"
+	"maps"
 	"net/http"
+	"slices"
 	"strings"
 
+	"aumkeeper/internal/render"
 	"aumkeeper/internal/repository"
 )
 
 // Buying by the case is released in two steps (#1743), and this is the first:
 // the records understand cases and no form offers them.
 
-// caseFormMessage answers a form this release can't take.
-const caseFormMessage = "AumKeeper is being updated. Wait a minute, then send this again. Nothing was recorded."
-
 // hasCaseSize reports whether a form says how many units are in a case. While
 // the second step is being deployed, its forms and script can be sent to a
 // machine that still runs this release, which would take 2 cases for 2 units
-// at a case's cost. Such a form is refused whole. The second step replaces
-// this with reading the field.
+// at a case's cost. Such a form is refused whole.
+//
+// Every form of the second step, and the Ask Aum script, must therefore send
+// the case size of every case line under a name this matches: one that holds
+// "caseunits" or "case_units", whatever its capitals. The second step replaces
+// the guard with reading the field.
 func hasCaseSize(r *http.Request) bool {
-	for name, vals := range r.PostForm {
-		if !strings.HasPrefix(name, "caseUnits") { // also caseUnits[0], caseUnits-0
+	for name, vals := range r.Form { // the body and the address
+		name = strings.ToLower(name)
+		if !strings.Contains(name, "caseunits") && !strings.Contains(name, "case_units") {
 			continue
 		}
 		for _, v := range vals {
@@ -30,6 +36,29 @@ func hasCaseSize(r *http.Request) bool {
 		}
 	}
 	return false
+}
+
+// refuseCases answers a form with a case size that this machine did not
+// record. The other machine may be recording the same form at this moment, so
+// the page speaks only for itself, and it offers the same form under the same
+// one-time key, which both releases recognize once it has recorded.
+//
+// It is a 409 and not a 503: a 5xx would alert the team for every form.
+func refuseCases(rd *render.Renderer, w http.ResponseWriter, r *http.Request) {
+	log.Printf("⏳ purchasing: a form with a case size was refused during a deploy: %s", r.URL.Path)
+	v := render.PurchaseWaitView{Path: r.URL.Path}
+	for _, name := range slices.Sorted(maps.Keys(r.Form)) {
+		if name == render.BusinessField {
+			continue // every form gets its own
+		}
+		for _, value := range r.Form[name] {
+			v.Fields = append(v.Fields, render.FormField{Name: name, Value: value})
+		}
+	}
+	w.Header().Set("Cache-Control", "private, no-store")
+	rd.RenderStatus(w, http.StatusConflict, "purchase_wait", &render.RenderData{
+		Account: accountFor(r), Title: "Send this again", Description: "AumKeeper is being updated", Page: "products", PurchaseWait: v,
+	})
 }
 
 // lineWord is what a line of an order counts, for a message about receiving
