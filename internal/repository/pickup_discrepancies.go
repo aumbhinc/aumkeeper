@@ -90,7 +90,7 @@ func (r *PickupWorkflowRepository) PickupDiscrepancies(ctx context.Context, work
 			  FROM po WHERE status = 'fulfilled' AND invoice_id = 0 AND unpaid_handoff_cents IS NOT NULL
 			    AND NOT EXISTS (SELECT 1 FROM invoices v WHERE v.order_id = po.id AND v.workspace_id = $1 AND v.updated_at > po.collected_at)
 			UNION ALL
-			-- Handed over free before #1663 issued their $0.00 invoice: the
+			-- Handed over free before #1663 issued their free invoice: the
 			-- goods left, but their cost is still counted as stock.
 			SELECT id, number, created_at, 'free_not_invoiced', '', 0::float8, 0
 			  FROM po WHERE status = 'fulfilled' AND total <= 0 AND unpaid_handoff_cents IS NULL

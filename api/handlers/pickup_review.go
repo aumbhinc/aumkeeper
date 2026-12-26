@@ -84,7 +84,8 @@ func describePickupDiscrepancy(d repository.PickupDiscrepancy, money currency.Cu
 		}
 		return problem, "Open the order and create its invoice."
 	case repository.DiscrepancyFreeNotInvoiced:
-		return "Given away free and handed over with no invoice, so what the goods cost is still counted as stock in your books.", "Open the order and create its invoice. At $0.00 it records only what the goods cost."
+		return "Given away free and handed over with no invoice, so what the goods cost is still counted as stock in your books.",
+			fmt.Sprintf("Open the order and create its invoice. At %s it records only what the goods cost.", money.Format(0))
 	case repository.DiscrepancyBalanceAfterHandoff:
 		return fmt.Sprintf("Handed over, but the invoice still shows %s owed and no unpaid handoff was recorded.", money.Format(d.Amount)), "Open the invoice and record the payment if it was received."
 	case repository.DiscrepancyPaidButCancelled:
