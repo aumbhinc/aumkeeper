@@ -1050,6 +1050,7 @@ func buildRoutesWithMailer(renderer *render.Renderer, pool *pgxpool.Pool, mailer
 		mux.Handle(page+"/import", listImport)
 		mux.Handle("GET "+page+"/import/template", listImport)
 		mux.Handle("POST "+page+"/import/commit", listImport)
+		mux.Handle("POST "+page+"/import/undo", listImport)
 	}
 	// Drafts and past orders from Shopify, kept apart from orders until the
 	// owner confirms one (#1756).

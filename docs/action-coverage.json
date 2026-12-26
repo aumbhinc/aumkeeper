@@ -1794,6 +1794,78 @@
       "note": "Adds many suppliers from a list."
     },
     {
+      "key": "POST /tasks/import/undo",
+      "surface": "form",
+      "route": "POST /tasks/import/undo",
+      "job": "team-operations",
+      "service": "services.ListImportService",
+      "permission": "owner-admin",
+      "status": "blocked:no-typed-tool",
+      "tool": "",
+      "autonomy": "none",
+      "note": "Takes back what a list added, except what was changed or used since."
+    },
+    {
+      "key": "POST /customers/import/undo",
+      "surface": "form",
+      "route": "POST /customers/import/undo",
+      "job": "signup-to-first-sale",
+      "service": "services.ListImportService",
+      "permission": "owner-admin",
+      "status": "blocked:no-typed-tool",
+      "tool": "",
+      "autonomy": "none",
+      "note": "Takes back what a list added, except what was changed or used since."
+    },
+    {
+      "key": "POST /orders/import/undo",
+      "surface": "form",
+      "route": "POST /orders/import/undo",
+      "job": "signup-to-first-sale",
+      "service": "services.ListImportService",
+      "permission": "owner-admin",
+      "status": "blocked:no-typed-tool",
+      "tool": "",
+      "autonomy": "none",
+      "note": "Takes back what a list added, except what was changed or used since."
+    },
+    {
+      "key": "POST /schedule/import/undo",
+      "surface": "form",
+      "route": "POST /schedule/import/undo",
+      "job": "team-operations",
+      "service": "services.ListImportService",
+      "permission": "owner-admin",
+      "status": "blocked:no-typed-tool",
+      "tool": "",
+      "autonomy": "none",
+      "note": "Takes back what a list added, except what was changed or used since."
+    },
+    {
+      "key": "POST /ledger/import/undo",
+      "surface": "form",
+      "route": "POST /ledger/import/undo",
+      "job": "daily-reconciliation",
+      "service": "services.ListImportService",
+      "permission": "owner-admin",
+      "status": "blocked:no-typed-tool",
+      "tool": "",
+      "autonomy": "none",
+      "note": "Takes back what a list added, except what was changed or used since."
+    },
+    {
+      "key": "POST /purchasing/import/undo",
+      "surface": "form",
+      "route": "POST /purchasing/import/undo",
+      "job": "purchasing",
+      "service": "services.ListImportService",
+      "permission": "owner-admin",
+      "status": "blocked:no-typed-tool",
+      "tool": "",
+      "autonomy": "none",
+      "note": "Takes back what a list added, except what was changed or used since."
+    },
+    {
       "key": "POST /tasks/import",
       "surface": "form",
       "route": "/tasks/import",

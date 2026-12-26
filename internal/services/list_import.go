@@ -5,6 +5,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"log"
 	"regexp"
 	"slices"
 	"strings"
@@ -233,6 +234,14 @@ func (s *ListImportService) Add(ctx context.Context, workspaceID int, kind strin
 	if err != nil {
 		return res, err
 	}
+	// Suppliers, expenses and orders are each saved on their own. What was
+	// saved can be undone, also when a later one fails.
+	var ids []int64
+	defer func() {
+		if err := s.Repo.Record(context.WithoutCancel(ctx), workspaceID, kind, ids, by); err != nil {
+			log.Printf("❌ %s list was added but can't be undone as one: %v", kind, err)
+		}
+	}()
 	var tasks []domain.Task
 	var customers []domain.Customer
 	var shifts []domain.Shift
@@ -249,10 +258,11 @@ func (s *ListImportService) Add(ctx context.Context, workspaceID int, kind strin
 		case kind == ListShifts:
 			shifts = append(shifts, r.shift)
 		case kind == ListSuppliers:
-			err := s.Repo.AddSupplier(ctx, workspaceID, r.supplier, by)
+			id, err := s.Repo.AddSupplier(ctx, workspaceID, r.supplier, by)
 			switch {
 			case err == nil:
 				res.Added++
+				ids = append(ids, id)
 			case errors.Is(err, repository.ErrSupplierExists):
 				res.Already++
 			default:
@@ -260,9 +270,10 @@ func (s *ListImportService) Add(ctx context.Context, workspaceID int, kind strin
 			}
 		case kind == ListExpenses:
 			var field *FieldError
-			switch _, err := s.Ledger.AddEntry(ctx, r.entry, by.ID); {
+			switch e, err := s.Ledger.AddEntry(ctx, r.entry, by.ID); {
 			case err == nil:
 				res.Added++
+				ids = append(ids, int64(e.ID))
 			case errors.As(err, &field), errors.Is(err, accounting.ErrPeriodClosed):
 				r.Outcome, r.Reason = ListFix, err.Error()
 				res.Left = append(res.Left, r)
@@ -271,12 +282,13 @@ func (s *ListImportService) Add(ctx context.Context, workspaceID int, kind strin
 			}
 		default:
 			r.order.CreatedBy = by
-			_, err := s.Orders.CreateOrder(ctx, r.order)
+			o, err := s.Orders.CreateOrder(ctx, r.order)
 			var placed *AlreadyPlacedError
 			var field *FieldError
 			switch {
 			case err == nil:
 				res.Added++
+				ids = append(ids, int64(o.ID))
 			case errors.As(err, &placed):
 				res.Already++
 			case errors.As(err, &field):
@@ -290,11 +302,11 @@ func (s *ListImportService) Add(ctx context.Context, workspaceID int, kind strin
 	}
 	switch kind {
 	case ListTasks:
-		res.Added, err = s.Repo.AddTasks(ctx, workspaceID, tasks)
+		res.Added, err = s.Repo.AddTasks(ctx, workspaceID, tasks, by)
 	case ListCustomers:
-		res.Added, err = s.Repo.AddCustomers(ctx, workspaceID, customers)
+		res.Added, err = s.Repo.AddCustomers(ctx, workspaceID, customers, by)
 	case ListShifts:
-		res.Added, err = s.Repo.AddShifts(ctx, workspaceID, shifts, by.ID)
+		res.Added, err = s.Repo.AddShifts(ctx, workspaceID, shifts, by)
 	}
 	if err != nil {
 		return res, err

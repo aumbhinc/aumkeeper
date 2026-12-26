@@ -187,6 +187,10 @@ var exportQueries = []exportQuery{
 	{"products", []string{"id", "sku", "name", "brand", "category", "description", "unit", "price", "wholesale_price", "cost", "stock_quantity", "reorder_level", "status", "created_at", "family_id", "variant", "manufacturer", "part_number", "attributes", "min_age", "online_published", "online_price", "online_pickup", "online_delivery", "online_shipping", "online_inquiry"},
 		"FROM products WHERE workspace_id = $1", "id", anyone, nil},
 	// Bulk edits: who changed what, and each record's value before and after.
+	{"list_imports", []string{"id", "kind", "user_email", "undone_by_email", "created_at", "undone_at"},
+		"FROM list_imports WHERE workspace_id = $1", "id", anyone, nil},
+	{"list_import_records", []string{"list_import_id", "record_id", "state"},
+		"FROM list_import_records WHERE workspace_id = $1", "list_import_id, record_id", anyone, nil},
 	{"bulk_edits", []string{"id", "kind", "field", "action", "find_text", "new_value", "status", "selected", "too_long", "user_email", "undone_by_email", "created_at", "applied_at", "undone_at"},
 		"FROM bulk_edits WHERE workspace_id = $1", "id", anyone, nil},
 	{"bulk_edit_changes", []string{"bulk_edit_id", "record_id", "before_value", "after_value", "state"},
