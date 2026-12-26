@@ -8,6 +8,7 @@ import (
 	"strconv"
 	"strings"
 
+	"aumkeeper/internal/currency"
 	"aumkeeper/internal/domain"
 	"aumkeeper/internal/repository"
 	"aumkeeper/internal/services"
@@ -135,9 +136,9 @@ func buildProspectPackage(p repository.ProspectPreview, hasHours bool, items []r
 		case plan.Rate.UnitCents == 0:
 			pp.Price = "$0"
 		case plan.PerLocation:
-			pp.Price = fmt.Sprintf("%s a %s per location", dollars(int64(plan.Rate.UnitCents)), plan.Rate.Interval)
+			pp.Price = fmt.Sprintf("%s a %s per location", currency.PlatformFor("").Plain(int64(plan.Rate.UnitCents)), plan.Rate.Interval)
 		default:
-			pp.Price = fmt.Sprintf("%s a %s", dollars(int64(plan.Rate.UnitCents)), plan.Rate.Interval)
+			pp.Price = fmt.Sprintf("%s a %s", currency.PlatformFor("").Plain(int64(plan.Rate.UnitCents)), plan.Rate.Interval)
 		}
 		if plan.Key != domain.PlanFree && plan.Available() && domain.EarlyAccess {
 			pp.Note = "Not orderable while early access is on."
@@ -215,7 +216,7 @@ func intelligentBreakEven(hourlyCents int64) *packageEstimate {
 	return &packageEstimate{
 		HoursPerMonth: fmt.Sprintf("%d.%d", tenths/10, tenths%10),
 		Basis: fmt.Sprintf("Intelligent at %s a month (the catalog price) divided by %s an hour (the owner's own figure, entered here and not saved), rounded up to the next tenth of an hour.",
-			dollars(price), dollars(hourlyCents)),
+			currency.PlatformFor("").Plain(price), currency.PlatformFor("").Plain(hourlyCents)),
 	}
 }
 

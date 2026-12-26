@@ -12,9 +12,9 @@ import (
 	"unicode/utf8"
 
 	"aumkeeper/internal/billing"
+	"aumkeeper/internal/currency"
 	"aumkeeper/internal/domain"
 	mailer "aumkeeper/internal/mail"
-	"aumkeeper/internal/render"
 	"aumkeeper/internal/repository"
 )
 
@@ -503,6 +503,7 @@ func (s *BillingService) PlaceOrder(ctx context.Context, acct domain.Account, in
 		return domain.PlanOrder{}, err
 	}
 	o.WorkspaceName = acct.Workspace.Name
+	o.WorkspaceCurrency = acct.Workspace.Currency
 	s.notifySales(ctx, o, plan)
 	s.sendInvoice(ctx, o, plan)
 	return o, nil
@@ -536,7 +537,7 @@ func (s *BillingService) sendInvoice(ctx context.Context, o domain.PlanOrder, pl
 	if s.mail == nil || strings.TrimSpace(o.CreatedByEmail) == "" {
 		return
 	}
-	amount := render.USD(domain.Dollars(int64(InvoiceAmountCents(o))))
+	amount := currency.PlatformFor(o.WorkspaceCurrency).Amount(int64(InvoiceAmountCents(o)))
 	body := fmt.Sprintf(`Thank you for choosing AumKeeper %s.
 
 Invoice:     %s
@@ -578,11 +579,12 @@ func (s *BillingService) LaunchOffer(ctx context.Context, workspaceID int) (doma
 // OrderCharge is what to collect for an order, e.g. "$69.00 one-time start
 // fee, covers the first 12 months" or "$69.00/month".
 func OrderCharge(o domain.PlanOrder) string {
+	pm := currency.PlatformFor(o.WorkspaceCurrency)
 	if o.LaunchOffer {
 		return fmt.Sprintf("%s one-time start fee, covers the first %d months",
-			render.USD(domain.Dollars(int64(o.StartFeeCents))), domain.LaunchOfferMonths)
+			pm.Amount(int64(o.StartFeeCents)), domain.LaunchOfferMonths)
 	}
-	return render.USD(domain.Dollars(int64(o.Rate.TotalCents(o.Locations)))) + "/" + string(o.Rate.Interval)
+	return pm.Amount(int64(o.Rate.TotalCents(o.Locations))) + "/" + string(o.Rate.Interval)
 }
 
 // notifySales emails the sales team about an order. Failures are only
@@ -693,7 +695,7 @@ func (s *BillingService) sendReceipt(ctx context.Context, o domain.PlanOrder, pe
 	if ok {
 		name = plan.Name
 	}
-	amount := render.USD(domain.Dollars(int64(ReceiptAmountCents(o, periods))))
+	amount := currency.PlatformFor(o.WorkspaceCurrency).Amount(int64(ReceiptAmountCents(o, periods)))
 	body := fmt.Sprintf(`Payment received. Thank you.
 
 Invoice:       %s

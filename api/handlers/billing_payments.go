@@ -12,6 +12,7 @@ import (
 	"strconv"
 	"strings"
 
+	"aumkeeper/internal/currency"
 	"aumkeeper/internal/domain"
 	"aumkeeper/internal/render"
 	"aumkeeper/internal/services"
@@ -72,6 +73,10 @@ func addPayments(ctx context.Context, svc *services.BillingService, orders []dom
 	}
 	for i, o := range orders {
 		row := &rows[i]
+		// Plan money is AumKeeper's: US dollars, labeled as planOrderRow
+		// labels the order's total (#1343).
+		pm := currency.PlatformFor(o.WorkspaceCurrency)
+		money := func(cents int) string { return pm.Amount(int64(cents)) }
 		row.PeriodsDue = o.PeriodsDue
 		row.Key, row.RefundKey = newFormKey(), newFormKey()
 		for _, p := range pays[o.ID] {
@@ -169,7 +174,7 @@ func (h *AdminBillingHandler) recordPayment(w http.ResponseWriter, r *http.Reque
 		q.Set("through", res.PaidThrough.Format("Jan 2, 2006"))
 	default:
 		q.Set("paid", "partial")
-		q.Set("bal", money(res.BalanceCents()))
+		q.Set("bal", currency.PlatformFor("").Amount(int64(res.BalanceCents())))
 	}
 	http.Redirect(w, r, "/admin/billing?"+q.Encode(), http.StatusSeeOther)
 }

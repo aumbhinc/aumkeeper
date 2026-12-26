@@ -15,6 +15,7 @@ import (
 	"aumkeeper/internal/aispend"
 	"aumkeeper/internal/billing"
 	"aumkeeper/internal/config"
+	"aumkeeper/internal/currency"
 	"aumkeeper/internal/domain"
 	"aumkeeper/internal/render"
 	"aumkeeper/internal/services"
@@ -231,18 +232,18 @@ func (h *BillingHandler) page(w http.ResponseWriter, r *http.Request, acct domai
 	h.render(w, r, acct, http.StatusOK, render.BillingOrderForm{Plan: domain.PlanStandard, Locations: "1"}, nil)
 }
 
-func money(cents int) string { return render.USD(float64(cents) / 100) }
-
-// wholeDollars formats cents without cents when whole: 6900 → "$69".
-func wholeDollars(cents int) string {
-	return strings.TrimSuffix(money(cents), ".00")
-}
-
-func recurringTotal(rate domain.BillingRate, quantity int) string {
-	return money(rate.TotalCents(quantity)) + "/" + string(rate.Interval)
+// recurringTotal is a plan's price for quantity locations. Plan money is
+// AumKeeper's, so it is written with currency.PlatformFor (#1343).
+func recurringTotal(pm currency.Platform, rate domain.BillingRate, quantity int) string {
+	return pm.Amount(int64(rate.TotalCents(quantity))) + "/" + string(rate.Interval)
 }
 
 func (h *BillingHandler) render(w http.ResponseWriter, r *http.Request, acct domain.Account, status int, form render.BillingOrderForm, errs map[string]string) {
+	code := ""
+	if acct.Workspace != nil {
+		code = acct.Workspace.Currency
+	}
+	pm := currency.PlatformFor(code)
 	view := render.BillingView{
 		OrderForm: form, OrderErrors: errs, IsAdmin: h.Service.IsAdmin(acct.User.Email),
 		Enabled:   h.Service.Enabled(),
@@ -254,7 +255,7 @@ func (h *BillingHandler) render(w http.ResponseWriter, r *http.Request, acct dom
 		if u, err := h.AISpend.Usage(r.Context(), *acct.Workspace); err != nil {
 			log.Printf("⚠️ AI usage workspace=%d: %v", acct.Workspace.ID, err)
 		} else {
-			view.AIUsage = aiUsageView(u)
+			view.AIUsage = aiUsageView(u, code)
 		}
 	}
 
@@ -293,7 +294,7 @@ func (h *BillingHandler) render(w http.ResponseWriter, r *http.Request, acct dom
 		}
 	}
 	if plan, ok := domain.PlanByKey(domain.PlanIntelligent); ok {
-		view.IntelligentPrice = wholeDollars(plan.Rate.UnitCents) + "/" + string(plan.Rate.Interval)
+		view.IntelligentPrice = pm.Price(int64(plan.Rate.UnitCents)) + "/" + string(plan.Rate.Interval)
 	}
 	// What the workspace has now comes from its entitlement, the same
 	// answer the server enforces (#730): the complimentary first month of
@@ -326,7 +327,7 @@ func (h *BillingHandler) render(w http.ResponseWriter, r *http.Request, acct dom
 			view.CurrentPlan = plan.Name
 			view.Locations = max(1, sub.Locations)
 			if sub.Rate.UnitCents > 0 {
-				view.CurrentTotal = recurringTotal(sub.Rate, view.Locations)
+				view.CurrentTotal = recurringTotal(pm, sub.Rate, view.Locations)
 			}
 		}
 		if sub.PaymentMethod == domain.PayInPerson {
@@ -338,7 +339,7 @@ func (h *BillingHandler) render(w http.ResponseWriter, r *http.Request, acct dom
 	}
 	for _, p := range domain.Plans {
 		view.Plans = append(view.Plans, render.BillingPlan{
-			Key: p.Key, Name: p.Name, Price: wholeDollars(p.Rate.UnitCents), Interval: string(p.Rate.Interval), PerLocation: p.PerLocation,
+			Key: p.Key, Name: p.Name, Price: pm.Price(int64(p.Rate.UnitCents)), Interval: string(p.Rate.Interval), PerLocation: p.PerLocation,
 			Summary: p.Summary, Includes: p.Includes, CardEnabled: p.Available() && h.Service.CardEnabled(p.Key),
 			Current: view.Paid && sub.Plan == p.Key, ComingSoon: !p.Available(),
 		})
@@ -356,7 +357,7 @@ func (h *BillingHandler) render(w http.ResponseWriter, r *http.Request, acct dom
 			case err == nil:
 				plan := quote.Plan
 				view.Quote = &render.BillingQuote{Plan: plan.Key, Name: plan.Name, Locations: quote.Locations,
-					Total:       money(plan.TotalCents(quote.Locations)) + "/" + string(plan.Rate.Interval),
+					Total:       recurringTotal(pm, plan.Rate, quote.Locations),
 					PerLocation: plan.PerLocation, Confirmation: quote.Confirmation()}
 			case errors.As(err, &invalid):
 				view.Error = invalid["locations"]
@@ -388,11 +389,12 @@ func (h *BillingHandler) render(w http.ResponseWriter, r *http.Request, acct dom
 
 // planOrderRow formats an order for display.
 func planOrderRow(o domain.PlanOrder) *render.BillingOrder {
+	pm := currency.PlatformFor(o.WorkspaceCurrency)
 	row := &render.BillingOrder{
 		ID: o.ID, Business: o.WorkspaceName, Plan: o.Plan, Locations: o.Locations,
 		Contact: o.ContactName, Phone: o.ContactPhone, Notes: o.Notes, PlacedBy: o.CreatedByEmail,
 		Placed: o.CreatedAt.Format("Jan 2, 2006"), Status: o.Status, PeriodsPaid: o.PeriodsPaid,
-		Interval: string(o.Rate.Interval), Total: recurringTotal(o.Rate, o.Locations),
+		Interval: string(o.Rate.Interval), Total: recurringTotal(pm, o.Rate, o.Locations),
 		ActivatedBy: o.ActivatedBy,
 	}
 	if plan, ok := domain.PlanByKey(o.Plan); ok {
@@ -400,7 +402,7 @@ func planOrderRow(o domain.PlanOrder) *render.BillingOrder {
 	}
 	if o.LaunchOffer {
 		row.LaunchOffer, row.LaunchMonths = true, domain.LaunchOfferMonths
-		row.Total = money(o.StartFeeCents) + " start fee"
+		row.Total = pm.Amount(int64(o.StartFeeCents)) + " start fee"
 	}
 	if o.ActivatedAt != nil {
 		row.Activated = o.ActivatedAt.Format("Jan 2, 2006")
@@ -546,11 +548,13 @@ var aiFeatureNames = map[string]string{
 	"aum":            "Aum",
 }
 
-func dollars(cents int64) string { return fmt.Sprintf("$%d.%02d", cents/100, cents%100) }
-
-func aiUsageView(u aispend.Usage) *render.AIUsageView {
-	v := &render.AIUsageView{Spent: dollars(u.SpentCents), Cap: dollars(u.CapCents), PlanCap: dollars(u.PlanCapCents),
-		Stopped: u.PlatformStopped, AtCap: u.SpentCents >= u.CapCents}
+// aiUsageView formats AI spending, which is AumKeeper's money, for a
+// business that uses the currency businessCurrency.
+func aiUsageView(u aispend.Usage, businessCurrency string) *render.AIUsageView {
+	pm := currency.PlatformFor(businessCurrency)
+	v := &render.AIUsageView{Spent: pm.Plain(u.SpentCents), Cap: pm.Plain(u.CapCents), PlanCap: pm.Plain(u.PlanCapCents),
+		LabelUSD: pm.Symbol() != currency.PlatformFor("").Symbol(),
+		Stopped:  u.PlatformStopped, AtCap: u.SpentCents >= u.CapCents}
 	if u.CapCents > 0 {
 		v.Percent = int(min(100, u.SpentCents*100/u.CapCents))
 	} else if u.SpentCents > 0 {
@@ -564,14 +568,15 @@ func aiUsageView(u aispend.Usage) *render.AIUsageView {
 		if name == "" {
 			name = f.Feature
 		}
-		v.Features = append(v.Features, render.AIFeatureUse{Name: name, Calls: f.Calls, Cost: dollars(f.Cents)})
+		v.Features = append(v.Features, render.AIFeatureUse{Name: name, Calls: f.Calls, Cost: pm.Plain(f.Cents)})
 	}
 	return v
 }
 
-// parseDollars reads "12", "12.5" or "12.50" as cents.
+// parseDollars reads "12", "12.5" or "12.50" as cents, with or without
+// the "$" or "US$" the page shows.
 func parseDollars(s string) (int64, bool) {
-	s = strings.TrimPrefix(strings.TrimSpace(s), "$")
+	s = strings.TrimPrefix(strings.TrimPrefix(strings.TrimSpace(s), "US"), "$")
 	whole, frac, _ := strings.Cut(s, ".")
 	if whole == "" || len(whole) > 7 || len(frac) > 2 {
 		return 0, false
