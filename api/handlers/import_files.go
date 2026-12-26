@@ -271,6 +271,14 @@ func fillReview(v *render.ImportFileView, review services.ImportReview) {
 	// Rows to fix come before rows that are already in the catalog.
 	var skipped []render.ImportProductsRow
 	for _, x := range review.Rows {
+		if x.Doubt != "" {
+			if len(v.Doubts) < importProblems {
+				p := x.Product()
+				v.Doubts = append(v.Doubts, render.ImportProductsRow{Line: x.Line, Name: x.Name, SKU: x.SKU, Reason: x.Doubt, Price: p.Price, Stock: p.StockQuantity})
+			} else {
+				v.MoreDoubts++
+			}
+		}
 		row := render.ImportProductsRow{Line: x.Line, Name: x.Name, SKU: x.SKU, Reason: x.Reason}
 		switch x.Outcome {
 		case services.ImportCreate:
