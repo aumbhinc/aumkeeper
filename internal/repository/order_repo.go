@@ -133,9 +133,12 @@ type OrderRepository interface {
 	Page(ctx context.Context, workspaceID int, q OrderPage) (OrderPageResult, error)
 
 	// SetStatus moves an open order to fulfilled or cancelled. Cancelling
-	// puts its quantities back into stock. ErrNotFound for an unknown
-	// order; ErrStatusChange if the order is not open; ErrOrderInvoiced
-	// when cancelling an order whose invoice is not void.
+	// puts its quantities back into stock. Fulfilling an order that was
+	// never invoiced issues its invoice, dated the business's today and due
+	// in InvoiceTermsDays, so the sale reaches the books (#1662).
+	// ErrNotFound for an unknown order; ErrStatusChange if the order is not
+	// open; ErrOrderInvoiced when cancelling an order whose invoice is not
+	// void; ErrPeriodClosed when the books are closed for today.
 	SetStatus(ctx context.Context, workspaceID, orderID int, status string) error
 
 	// PlacedWith returns the order placed with a client token, or 0.
@@ -915,14 +918,20 @@ func (r *orderRepository) listIDs(ctx context.Context, workspaceID int, want []i
 }
 
 func (r *orderRepository) SetStatus(ctx context.Context, workspaceID, orderID int, status string) error {
-	tx, err := r.repos.DB.Begin(ctx)
+	tx, err := r.repos.beginAudited(ctx)
 	if err != nil {
 		return fmt.Errorf("begin: %w", err)
 	}
 	defer tx.Rollback(ctx)
 
 	// Before the order too: a refund locks the workspace, then the order.
-	if err := shareWorkspace(ctx, tx, workspaceID); err != nil {
+	// Fulfilling may issue an invoice, whose numbering needs the workspace
+	// itself, as creating one does.
+	if status == domain.OrderStatusFulfilled {
+		if err := lockDrawerWorkspace(ctx, tx, workspaceID); err != nil {
+			return err
+		}
+	} else if err := shareWorkspace(ctx, tx, workspaceID); err != nil {
 		return err
 	}
 	var current, channel string
@@ -947,6 +956,19 @@ func (r *orderRepository) SetStatus(ctx context.Context, workspaceID, orderID in
 
 	if status == domain.OrderStatusCancelled {
 		if err := cancelOrderTx(ctx, tx, workspaceID, orderID); err != nil {
+			return err
+		}
+	}
+	if status == domain.OrderStatusFulfilled {
+		// The goods are handed over: a pay-later order with no invoice is
+		// invoiced now, so its sale, its cost and what the customer owes
+		// reach the books with them (#1662), as an unpaid pickup's handover
+		// does (#1108). An order that already has one keeps it.
+		day, err := businessDay(ctx, tx, workspaceID, time.Now())
+		if err != nil {
+			return err
+		}
+		if _, err := issueHandoverInvoice(ctx, tx, workspaceID, orderID, day, InvoiceTermsDays, 0); err != nil {
 			return err
 		}
 	}

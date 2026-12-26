@@ -284,12 +284,23 @@ func TestNewOwnerFirstCashSale(t *testing.T) {
 	}
 	placed := redirect("place order", post("/addorder", order, owner), "/orders?id=")
 	orderID := redirectParam(placed, "id")
-	redirect("fulfill order", post("/orders/"+orderID+"/status", url.Values{"status": {"fulfilled"}}, owner), "/orders?id="+orderID+"&done=fulfilled")
+	fulfilled := redirect("fulfill order", post("/orders/"+orderID+"/status", url.Values{"status": {"fulfilled"}}, owner), "/orders?id="+orderID+"&done=fulfilled")
 	page("stock after fulfillment", "/products/"+tile[1], owner, `<small>On hand</small><b class="num">2</b>`)
 
-	invoice := redirect("issue invoice", post("/invoices", url.Values{"order": {orderID}}, owner), "/invoices?id=")
+	// Fulfilling the order issued its invoice (#1662): the page says where
+	// the sale is, and Create invoice adds no second one.
+	var invoiceID string
+	if err := pool.QueryRow(ctx, `SELECT id::text FROM invoices WHERE order_id = $1::int`, orderID).Scan(&invoiceID); err != nil {
+		t.Fatalf("fulfilling issued no invoice: %v", err)
+	}
+	page("fulfilled order", fulfilled, owner, "was marked fulfilled. Its sale is on INV-")
+	redirect("invoice again", post("/invoices", url.Values{"order": {orderID}}, owner), "/orders?id="+orderID)
+	var invoices int
+	if err := pool.QueryRow(ctx, `SELECT count(*) FROM invoices WHERE order_id = $1::int`, orderID).Scan(&invoices); err != nil || invoices != 1 {
+		t.Fatalf("invoices for the order: %d, %v; want 1", invoices, err)
+	}
+	invoice := "/invoices?id=" + invoiceID
 	page("issued invoice", invoice, owner, "Release Buyer", "$21.65")
-	invoiceID := redirectParam(invoice, "id")
 	pdfPath := "/invoices/" + invoiceID + ".pdf"
 	pdf := get(pdfPath, owner)
 	if pdf.Code != http.StatusOK || pdf.Header().Get("Content-Type") != "application/pdf" || !strings.HasPrefix(pdf.Body.String(), "%PDF-") {
