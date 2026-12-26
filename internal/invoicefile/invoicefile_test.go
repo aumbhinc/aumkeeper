@@ -45,7 +45,7 @@ func TestEveryHeadingSpelling(t *testing.T) {
 			t.Errorf("%s: %+v", h, f)
 		}
 	}
-	for _, h := range strings.Split("Name|Item|Description|Item Description|Product Name|Product", "|") {
+	for _, h := range strings.Split("Name|Item|Particulars|Description|Item Description|Product Name|Product", "|") {
 		if f := mustRead(t, h+",Qty,Cost\nCola,2,3.00\n"); f.Lines[0].Name != "Cola" || f.Columns[0].Use != "Description" {
 			t.Errorf("%s: %+v", h, f)
 		}
@@ -65,13 +65,13 @@ func TestEveryHeadingSpelling(t *testing.T) {
 			t.Errorf("%s: %+v", h, f)
 		}
 	}
-	for _, h := range strings.Split("Cost|Price|Net|Net Price|Your cost|Cost (USD)|Price USD|Unit cost|Unit Price|Cost (each)|Price each", "|") {
+	for _, h := range strings.Split("Cost|Price|Rate|Net cost|Net Price|Your cost|Cost (USD)|Price USD|Unit cost|Unit Price|Cost (each)|Price each", "|") {
 		if f := mustRead(t, "Name,Qty,"+h+"\nCola,2,3.00\n"); said(f.Lines[0]) != "2 of 1 at 300" {
 			t.Errorf("%s: %+v", h, f)
 		}
 	}
 	for _, h := range strings.Split("Case cost|Case Price|Cost/Case|Price per case|Cost (per case)", "|") {
-		if f := mustRead(t, "Name,Qty,Pack,"+h+"\nCola,2,12,25.00\n"); said(f.Lines[0]) != "2 of 12 at 2500" {
+		if f := mustRead(t, "Name,Cases,Pack,"+h+"\nCola,2,12,25.00\n"); said(f.Lines[0]) != "2 of 12 at 2500" {
 			t.Errorf("%s: %+v", h, f)
 		}
 	}
@@ -198,8 +198,9 @@ func TestCaseRule(t *testing.T) {
 		{"Cases,Pack,Case cost,Total", "2,12,25.00,0.00", "but its total is $0.00"},
 		// No total: the headings alone.
 		{"Cases,Pack,Case cost", "2,12,25.00", "2 of 12 at 2500"},
-		{"Qty,Pack,Case cost", "2,12,25.00", "2 of 12 at 2500"},
-		{"Cases,Pack,Unit cost", "2,12,2.10", "2 of 12 at 2520"},
+		{"Qty,Pack,Case cost", "2,12,25.00", unknown},
+		{"Cases,Pack,Unit cost", "2,12,2.10", eitherCost},
+		{"Cases,Pack,Unit cost", "2,12,0.00", "2 of 12 at 0"},
 		{"Units,Pack,Unit cost", "24,12,2.10", "24 of 1 at 210"},
 		{"Units,Pack,Case cost", "24,12,25.00", opposite},
 		{"Cases,Pack,Cost", "2,12,25.00", costUnknown},
@@ -213,12 +214,12 @@ func TestCaseRule(t *testing.T) {
 		{"Qty,Pack,Cost,Total", "2,12,0.00,0.00", unknown},
 		// Figures that can't be used.
 		{"Cases,Pack,Case cost,Total", "2,12/20oz,25.00,50.00", "how many are in a case can't be read"},
-		{"Cases,Pack,Case cost,Total", "2,0,25.00,50.00", "how many are in a case can't be read"},
+		{"Cases,Pack,Case cost,Total", "2,0,25.00,50.00", "how many are in a case is 0"},
 		{"Cases,Pack,Case cost,Total", "0,12,25.00,0.00", "none arrived"},
 		{"Cases,Pack,Case cost,Total", "-2,12,25.00,-50.00", "as on a return or credit"},
 		{"Cases,Pack,Case cost,Total", "2,12,,50.00", "it has no cost"},
 		{"Cases,Pack,Case cost,Total", "101,100000,1.00,101.00", "too many units"},
-		{"Cases,Pack,Unit cost,Total", "2,100,900000000.00,", "too large"},
+		{"Cases,Pack,Case cost,Total", "200000,2,900000000.00,", "too large"},
 		{"Cases,Pack,Case size,Case cost", "2,12,24,25.00", "two columns disagree on how many"},
 		{"Cases,Pack,Case size,Case cost", "2,12,12,25.00", "2 of 12 at 2500"},
 		{"Qty,Cost,Amount,Total", "2,3.00,6.00,6.50", "two columns disagree on the line's total"},
@@ -255,11 +256,19 @@ func TestOwnersWordForTheQuantity(t *testing.T) {
 		{"Units,Pack,Cost", "24,12,2.00", "whether the cost is", saidCases + " the file says single units", "24 of 1 at 200"},
 		{"Qty,UOM,Pack,Cost", "24,EA,12,2.00", "whether the cost is", saidCases + " the file says single units", "24 of 1 at 200"},
 		{"Qty,UOM,Pack,Cost", "2,CS,12,25.00", "whether the cost is", "2 of 12 at 2500", saidUnits},
+		// A cost's heading doesn't say what the quantity counts.
+		{"Qty,Pack,Case cost", "2,12,25.00", unknown, "2 of 12 at 2500", "you said the quantity counts single units, but its cost is for a case"},
+		{"Qty,Pack,Case cost", "2,12,0.00", unknown, "2 of 12 at 0", "you said the quantity counts single units, but its cost is for a case"},
+		{"Qty,Pack,Case cost,Total", "2,12,0.00,0.00", unknown, "2 of 12 at 0", "you said the quantity counts single units, but its cost is for a case"},
+		// Never a cost the file doesn't state or confirm.
+		{"Cases,Pack,Unit price", "2,12,25.00", eitherCost, eitherCost, eitherCost},
+		{"Qty,UOM,Pack,Unit price", "2,CS,12,25.00", eitherCost, eitherCost, eitherCost},
+		{"Cases,Pack,Unit price,Total", "2,12,2.10,50.40", "2 of 12 at 2520", "2 of 12 at 2520", "2 of 12 at 2520"},
 		// The file decides.
 		{"Qty,Pack,Cost,Total", "2,12,2.10,50.40", "2 of 12 at 2520", "2 of 12 at 2520", "2 of 12 at 2520"},
 		{"Qty,UOM,Pack,Cost,Total", "24,EA,12,2.00,48.00", "24 of 1 at 200", "24 of 1 at 200", "24 of 1 at 200"},
 		{"Qty,UOM,Pack,Cost,Total", "2,CS,12,25.00,50.00", "2 of 12 at 2500", "2 of 12 at 2500", "2 of 12 at 2500"},
-		{"Qty,Pack,Case cost", "2,12,25.00", "2 of 12 at 2500", "2 of 12 at 2500", "2 of 12 at 2500"},
+		{"Qty,Pack,Case cost,Total", "2,12,25.00,50.00", "2 of 12 at 2500", "2 of 12 at 2500", "2 of 12 at 2500"},
 		{"Qty,Pack,Cost,Total", "2,1,3.00,6.00", "2 of 1 at 300", "2 of 1 at 300", "2 of 1 at 300"},
 		{"Qty,UOM,Cost,Total", "2,EA,3.00,6.00", "2 of 1 at 300", "2 of 1 at 300", "2 of 1 at 300"},
 		// No choice makes up for what is missing or wrong.
@@ -298,7 +307,8 @@ func TestRefusals(t *testing.T) {
 		"Name,Qty,Units,Cost\nCola,2,24,3.00\n":                  "“Qty” and “Units”",
 		"Name,Qty,Qty,Cost\nCola,2,2,3.00\n":                     "“Qty” and “Qty”",
 		"Name,Qty,Case cost,Unit cost\nCola,2,24,2\n":            "“Case cost” and “Unit cost”",
-		"Name,Qty,Price,Net\nCola,2,3.00,2.50\n":                 "“Price” and “Net”",
+		"Name,Qty,Price,Net price\nCola,2,3.00,2.50\n":           "“Price” and “Net price”",
+		"Name,Qty,List,Net\nCola,12,2.50,27.00\n":                "which column says the cost",
 		"Name,Cases shipped,Units shipped,Cost\nCola,2,24,3\n":   "“Cases shipped” and “Units shipped”",
 		"Qty,Cost\n2,3.00\n":                                     "row with the column names",
 		"Dear customer\nthank you\n":                             "row with the column names",
@@ -345,5 +355,135 @@ func TestDamagedRowsAndSheets(t *testing.T) {
 	}, usd, AsFileSays)
 	if err != nil || f.Sheet != "Lines" || !slices.Equal(f.OtherSheets, []string{"Summary", "More"}) || len(f.Lines) != 2 || said(f.Lines[0]) != "2 of 1 at 300" || !strings.Contains(f.Lines[1].Problem, "hidden") {
 		t.Errorf("%+v %v", f, err)
+	}
+}
+
+// all reads a file under each choice, which must not matter to it, and gives
+// its lines in short.
+func all(t *testing.T, csv string, cur currencies.Currency) []string {
+	t.Helper()
+	sheets, err := sheetimport.Read([]byte(csv))
+	if err != nil {
+		t.Fatal(err)
+	}
+	var first []string
+	for _, counts := range []Counts{AsFileSays, Cases, Units} {
+		f, err := Read(sheets, cur, counts)
+		if err != nil {
+			t.Fatalf("%v\n%s", err, csv)
+		}
+		var got []string
+		for _, l := range f.Lines {
+			if l.Undecided {
+				t.Errorf("undecided, choice %d: %s", counts, said(l))
+			}
+			got = append(got, said(l))
+		}
+		if first == nil {
+			first = got
+		} else if !slices.Equal(got, first) {
+			t.Errorf("choice %d reads %q, not %q\n%s", counts, got, first, csv)
+		}
+	}
+	return first
+}
+
+func TestUnknownUnitOfMeasure(t *testing.T) {
+	for _, uom := range []string{"CT", "CS/12", "CS12", "6PK", "BG", "N/A"} {
+		for _, csv := range []string{"UPC,Qty,UOM,Price,Ext\n0555555555551,2," + uom + ",25.00,50.00\n", "UPC,Qty,UOM,Pack,Price,Ext\n0555555555551,2," + uom + ",12,25.00,50.00\n"} {
+			if got := all(t, csv, usd); got[0] != "the file counts it in “"+uom+"”, a unit we don't know" {
+				t.Errorf("%s: %q", uom, got)
+			}
+		}
+	}
+	for _, uom := range []string{"CA", "C/S", "ca."} {
+		if got := all(t, "UPC,Qty,UOM,Price,Ext\n0555555555551,2,"+uom+",25.00,50.00\n", usd); !strings.Contains(got[0], "how many units are in one") {
+			t.Errorf("%s without a case size: %q", uom, got)
+		}
+		if got := all(t, "UPC,Qty,UOM,Pack,Price,Ext\n0555555555551,2,"+uom+",12,25.00,50.00\n", usd); got[0] != "2 of 12 at 2500" {
+			t.Errorf("%s of 12: %q", uom, got)
+		}
+	}
+}
+
+func TestBackOrders(t *testing.T) {
+	for _, h := range []string{"Back Ordered", "Backorder", "B/O", "Qty B/O"} {
+		got := all(t, "UPC,Qty,"+h+",UOM,Price\n1,5,2,EA,2.00\n2,5,0,EA,2.00\n3,5,,EA,2.00\n4,5,0.00,EA,2.00\n5,5,-,EA,2.00\n", usd)
+		if want := "the file shows “2” under “" + h + "”, and doesn't say whether “Qty” is what was ordered or what arrived"; got[0] != want || !slices.Equal(got[1:], slices.Repeat([]string{"5 of 1 at 200"}, 4)) {
+			t.Errorf("%s: %q", h, got)
+		}
+	}
+	for _, h := range []string{"Shipped", "Qty Delivered", "Received"} {
+		if got := all(t, "UPC,"+h+",Back Ordered,UOM,Price\n1,5,2,EA,2.00\n", usd); got[0] != "5 of 1 at 200" {
+			t.Errorf("%s: %q", h, got)
+		}
+	}
+}
+
+func TestRowsAfterTheTotal(t *testing.T) {
+	for _, total := range []string{",TOTAL,,,4.00", ",,Total,,4.00", ",,,Total:,4.00"} {
+		f := mustRead(t, "UPC,Description,Qty,Cost,Ext\n049000000001,a,2,2.00,4.00\n"+total+"\nBACK ORDERED - NOT SHIPPED,,,,\n049000000002,b,5,2.00,10.00\n,Grand total,,,14.00\n")
+		if len(f.Lines) != 3 || said(f.Lines[0]) != "2 of 1 at 200" || said(f.Lines[1]) != "it comes after the total on line 3 of the file" || said(f.Lines[2]) != said(f.Lines[1]) || !f.Lines[2].Aside || f.Lines[2].Quantity != "5" {
+			t.Errorf("%s: %+v", total, f.Lines)
+		}
+	}
+}
+
+func TestNetAndRate(t *testing.T) {
+	one := func(csv string) string { return said(mustRead(t, csv).Lines[0]) }
+	if got := one("Name,Qty,Rate,Net\nCola,12,2.50,27.00\n"); got != "12 × $2.50 is $30.00, but its total is $27.00" {
+		t.Errorf("Net as the total: %s", got)
+	}
+	if got := one("Name,Qty,Rate,Net Amount\nCola,12,2.50,30.00\n"); got != "12 of 1 at 250" {
+		t.Errorf("Net Amount as the total: %s", got)
+	}
+	// Beside another total it is not read.
+	f := mustRead(t, "Name,Qty,Price,Amount,Net\nCola,12,2.50,30.00,27.00\n")
+	if said(f.Lines[0]) != "12 of 1 at 250" || !slices.Equal(f.NotUsed, []string{"Net"}) {
+		t.Errorf("Net beside Amount: %+v", f)
+	}
+	// As invoices are headed in Nepal and India.
+	sheets, err := sheetimport.Read([]byte("S.N.,Particulars,Qty,Rate,Amount\n1,Wai Wai,20,Rs 25.00,Rs. 500\n2,Oil,2,\"1,250.50\",\"2,501.00\"\n3,Ghee,2,200/-,400\n,Total,,,3401\n"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	f, err = Read(sheets, currencies.For("NPR"), AsFileSays)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var got []string
+	for _, l := range f.Lines {
+		got = append(got, said(l))
+	}
+	if want := []string{"20 of 1 at 2500", "2 of 1 at 125050", "its cost can't be read as an amount in NPR"}; !slices.Equal(got, want) {
+		t.Errorf("a rupee invoice: %q, want %q", got, want)
+	}
+}
+
+func TestDiscountsAndDeposits(t *testing.T) {
+	for _, h := range []string{"Discount", "Disc %", "Deposit", "Allowance", "Promo"} {
+		csv := "UPC,Units," + h + ",Price,Total\n1,12,10%,2.50,\n2,12,1.00,2.50,30.00\n3,12,1.00,2.50,27.00\n4,12,0.00,2.50,\n5,12,$0.00,2.50,\n6,12,,2.50,\n"
+		got := all(t, csv, usd)
+		if want := []string{"the file shows a discount or deposit on it (“10%” under “" + h + "”) and no line total, so what it cost can't be told", "12 of 1 at 250", "12 × $2.50 is $30.00, but its total is $27.00", "12 of 1 at 250", "12 of 1 at 250", "12 of 1 at 250"}; !slices.Equal(got, want) {
+			t.Errorf("%s: %q", h, got)
+		}
+	}
+	if got := all(t, "UPC,Units,Discount,Price\n1,12,0.25,2.50\n", usd); !strings.Contains(got[0], "a discount or deposit") {
+		t.Errorf("without a total column: %q", got)
+	}
+}
+
+func TestOnlyNegativeFiguresAreBelowZero(t *testing.T) {
+	for in, below := range map[string]bool{
+		"-3.00": true, "3.00-": true, "(3.00)": true, "-$3.00": true, "$-3.00": true, "($3.00)": true, "$(3.00)": true, "−3": true, "(1,234.50)": true,
+		"2026-03-04": false, "200/-": false, "3.00 (case)": false, "5-6": false, "-": false, "(case)": false, "-0.00": false, "3.00": false, "--3": false,
+	} {
+		_, problem := amount(in, usd)
+		if got := strings.Contains(problem, "below zero"); got != below || !below && in != "3.00" && !strings.Contains(problem, "can't be read") {
+			t.Errorf("%q: %q", in, problem)
+		}
+	}
+	if _, problem := wholeNumber("2026-03-04", 100); problem != "can't be read" {
+		t.Errorf("a date as a quantity: %q", problem)
 	}
 }

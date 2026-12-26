@@ -5,6 +5,7 @@
 package invoicefile
 
 import (
+	"cmp"
 	"fmt"
 	"regexp"
 	"slices"
@@ -42,6 +43,9 @@ type Line struct {
 	Size    int   // units in a case, 1 for single units
 	Cents   int64 // what one of them cost, a case or a unit
 	Problem string
+	// Aside is a row that is no delivery: none arrived, or it stands below
+	// the invoice's total.
+	Aside bool
 	// Undecided says that Problem is only that the file doesn't say what the
 	// quantity counts, or the cost is for: the owner's word may settle it.
 	Undecided bool
@@ -125,12 +129,19 @@ func Read(sheets []sheetimport.Sheet, cur currencies.Currency, counts Counts) (F
 		}
 	}
 	uoms, sizes, totals := t.columns(measured), t.columns(caseSize), t.columns(total)
+	offs := t.columns(adjusted)
+	// Beside a back-order column, only a quantity headed as shipped or received
+	// is surely what arrived.
+	var backs []int
+	if t.heads[qty].rank > 0 {
+		backs = t.columns(backOrdered)
+	}
 
 	used := map[int]bool{}
 	for _, u := range []struct {
 		use  string
 		cols []int
-	}{{"Product code", codes}, {"Description", names}, {"How many", []int{qty}}, {"Counted in", uoms}, {"Units in a case", sizes}, {"Cost", []int{price}}, {"Line total", totals}} {
+	}{{"Product code", codes}, {"Description", names}, {"How many", []int{qty}}, {"Counted in", uoms}, {"Units in a case", sizes}, {"Cost", []int{price}}, {"Line total", totals}, {"Back ordered", backs}, {"Discount or deposit", offs}} {
 		for _, c := range u.cols {
 			used[c] = true
 			out.Columns = append(out.Columns, Column{u.use, t.title(c)})
@@ -142,7 +153,7 @@ func Read(sheets []sheetimport.Sheet, cur currencies.Currency, counts Counts) (F
 		}
 	}
 
-	width := len(t.heads)
+	width, ended := len(t.heads), 0 // the row of the first total
 	for _, r := range t.rows[t.header+1:] {
 		// A stray quotation mark joins whole lines into one.
 		if width > 1 && r.Joined >= width-1 {
@@ -160,8 +171,15 @@ func Read(sheets []sheetimport.Sheet, cur currencies.Currency, counts Counts) (F
 			}
 		}
 		named := len(l.Codes) > 0 || l.Name != ""
-		if t.repeated(r) || isTotal(l) || !named && (l.Quantity == "" || l.Cost == "") {
-			continue // no line: the headings of the next page, a total, a remark
+		if t.repeated(r) {
+			continue // the headings of the next page
+		}
+		if isTotal(l) || !named && slices.ContainsFunc(r.Cells, totalWords.MatchString) {
+			ended = cmp.Or(ended, r.Line)
+			continue
+		}
+		if !named && (l.Quantity == "" || l.Cost == "") {
+			continue // a remark, or figures of nothing
 		}
 		var sizeTwice, totalTwice bool
 		l.CaseSize, sizeTwice = agreed(r, sizes)
@@ -169,11 +187,19 @@ func Read(sheets []sheetimport.Sheet, cur currencies.Currency, counts Counts) (F
 		if commaDecimals(l.Cost) || commaDecimals(l.Total) {
 			return File{}, Refusal(fmt.Sprintf("Line %d has an amount with a comma before the cents. Write amounts with a dot, such as 1234.50, and choose the file again.", r.Line))
 		}
-		counted := t.heads[qty].per
+		counted, strange := t.heads[qty].per, ""
 		for _, c := range uoms {
-			counted = counted.and(uomOf(cell(r, c)))
+			m, known := uomOf(cell(r, c))
+			if counted = counted.and(m); !known {
+				strange = cell(r, c)
+			}
 		}
+		later, laterIn := t.something(r, backs, cur)
+		off, offIn := t.something(r, offs, cur)
 		switch {
+		case ended > 0:
+			l.Aside = true
+			l.Problem = fmt.Sprintf("it comes after the total on line %d of the file", ended)
 		case r.Hidden:
 			l.Problem = "this row is hidden in the file"
 		// In a CSV file a value too many or too few puts the rest under the
@@ -188,6 +214,12 @@ func Read(sheets []sheetimport.Sheet, cur currencies.Currency, counts Counts) (F
 			l.Problem = "two columns disagree on how many are in a case"
 		case totalTwice:
 			l.Problem = "two columns disagree on the line's total"
+		case strange != "":
+			l.Problem = fmt.Sprintf("the file counts it in “%s”, a unit we don't know", clip(strange, 15))
+		case later != "":
+			l.Problem = fmt.Sprintf("the file shows “%s” under “%s”, and doesn't say whether “%s” is what was ordered or what arrived", clip(later, 15), clip(laterIn, 30), clip(t.title(qty), 30))
+		case off != "" && l.Total == "":
+			l.Problem = fmt.Sprintf("the file shows a discount or deposit on it (“%s” under “%s”) and no line total, so what it cost can't be told", clip(off, 15), clip(offIn, 30))
 		default:
 			l.settle(counted, t.heads[price].per, cur)
 			l = l.As(counts)
@@ -278,6 +310,19 @@ func isTotal(l Line) bool {
 	return len(names) > 0 && !slices.ContainsFunc(names, func(s string) bool { return !totalWords.MatchString(s) })
 }
 
+// something is what one of the columns says of a row, and its heading, or ""
+// when they are empty or say nothing: a zero, or the dash that stands for one.
+func (t table) something(r sheetimport.Row, cols []int, cur currencies.Currency) (value, title string) {
+	for _, c := range cols {
+		v := cell(r, c)
+		if n := bare(strings.TrimSuffix(v, "%"), cur); n == "" || n == "-" || n == "–" || digits(n) != "" && strings.Trim(n, "0.") == "" {
+			continue
+		}
+		return v, t.title(c)
+	}
+	return "", ""
+}
+
 // agreed is what the columns say of a row, and whether they say two things.
 func agreed(r sheetimport.Row, cols []int) (value string, differ bool) {
 	for _, c := range cols {
@@ -330,13 +375,13 @@ func (l *Line) settle(counted, priced measure, cur currencies.Currency) {
 		l.Problem = "how many arrived " + problem
 		return
 	case qty == 0:
-		l.Problem = "none arrived"
+		l.Problem, l.Aside = "none arrived", true
 		return
 	}
 	size := 0
 	if l.CaseSize != "" {
 		if size, problem = wholeNumber(l.CaseSize, repository.MaxPackUnits); problem != "" || size == 0 {
-			l.Problem = "how many are in a case can't be read"
+			l.Problem = "how many are in a case " + cmp.Or(problem, "is 0")
 			return
 		}
 	}
@@ -359,6 +404,10 @@ func (l *Line) settle(counted, priced measure, cur currencies.Currency) {
 	l.facts = facts{qty: qty, size: size, cents: cents, sum: sum, counted: counted, priced: priced, cur: cur}
 }
 
+// eitherCost is why a unit's cost for a quantity of cases is left out when no
+// total says which it is.
+const eitherCost = "without a line total, its unit cost may be for a case or for a single unit. Name that column Case cost, or add the line totals"
+
 // with is the case rule (meaning) and, only where that leaves a line
 // undecided, the owner's word. A line the file decides stays as the file has
 // it, whatever the owner said.
@@ -369,8 +418,9 @@ func (l *Line) settle(counted, priced measure, cur currencies.Currency) {
 // changes. A line is left out when:
 //   - the file says the opposite about its quantity;
 //   - the owner says cases and the file has no case size;
-//   - the owner says cases, there is no total and the cost is headed "Unit
-//     cost": it may be a unit's or, as many suppliers write, a case's.
+//   - the owner says cases, there is no total and the cost is headed as a
+//     unit's: it may be that or, as many suppliers write, a case's;
+//   - the owner says single units and the cost is headed as a case's.
 func (f facts) with(c Counts) (units, per int, each int64, problem string, undecided bool) {
 	units, per, each, problem, undecided = f.meaning()
 	no := func(why string) (int, int, int64, string, bool) { return 0, 0, 0, why, false }
@@ -383,19 +433,22 @@ func (f facts) with(c Counts) (units, per int, each int64, problem string, undec
 		return no("you said the quantity counts cases, but the file says single units")
 	case c == Units && f.counted == byCase:
 		return no("you said the quantity counts single units, but the file says cases")
+	case c == Units && f.priced == byCase:
+		return no("you said the quantity counts single units, but its cost is for a case")
 	case c == Units:
 		return f.qty, 1, f.cents, "", false
 	case f.priced == single && f.sum < 0 && f.cents != 0:
-		return no("without a line total, its unit cost may be for a case or for a single unit. Name that column Case cost, or add the line totals")
+		return no(eitherCost)
 	}
 	return f.qty, f.size, f.cents, "", false
 }
 
 // meaning is the case rule. It says what a line's quantity counts and what
-// its cost is the cost of, from the headings (counted and priced) and the
-// arithmetic, and leaves the line undecided whenever more than one reading fits.
-// size is 0 when the file gives no case size, and sum -1 when it gives no
-// line total.
+// its cost is the cost of, from what the file says of each (counted, by the
+// quantity's heading and the unit of measure, and priced, by the cost's
+// heading) and from the arithmetic. Whenever more than one reading fits, the
+// line is undecided. size is 0 when the file gives no case size, and sum -1
+// when it gives no line total.
 //
 // No case size, or a case of 1: single units. A total has to be quantity ×
 // cost to the cent. A line counted or priced by the case without a size is
@@ -404,18 +457,25 @@ func (f facts) with(c Counts) (units, per int, each int64, problem string, undec
 // A case size and a total:
 //   - quantity × cost = total: the cost is for what the quantity counts. It
 //     is a case line when the file says the quantity is cases or the cost a
-//     case's, and single units when it says the quantity is units. "Unit
-//     price" alone doesn't settle it: many suppliers call a case the unit.
+//     case's, single units when it says the quantity is units, and undecided
+//     otherwise. "Unit price" alone doesn't settle it: many suppliers call a
+//     case the unit.
 //   - quantity × case size × cost = total: the quantity is cases and the cost
-//     one unit's, so a case costs case size × cost, exactly.
+//     one unit's, so a case costs case size × cost, exactly. Only a total
+//     that confirms it ever multiplies a cost.
 //   - neither, or a heading that says the opposite: left out.
 //
-// A case size and no total: only the headings can tell. A case's cost makes
-// a case line, unless the quantity is units. One unit's cost needs the
-// quantity's heading too. Anything else is left out.
+// A case size and no total:
+//   - what the quantity counts has to be said. The cost's heading doesn't say
+//     it, so without a word about the quantity the line is undecided.
+//   - cases at a case's cost are a case line, and units at a unit's cost
+//     single units.
+//   - cases at a unit's cost are left out (eitherCost), and units at a case's
+//     cost too, for the headings disagree.
+//   - a cost that says neither is undecided.
 //
-// A cost of nothing fits every reading of the arithmetic, so it is read from
-// the headings, like a line without a total.
+// A cost of nothing fits every reading of the arithmetic, so it is read like a
+// line without a total, but it is nothing for a case and for a unit alike.
 func (f facts) meaning() (units, per int, each int64, problem string, undecided bool) {
 	qty, size, cents, sum, counted, priced, cur := f.qty, f.size, f.cents, f.sum, f.counted, f.priced, f.cur
 	no := func(why string) (int, int, int64, string, bool) { return 0, 0, 0, why, false }
@@ -459,16 +519,16 @@ func (f facts) meaning() (units, per int, each int64, problem string, undecided 
 		return no(disagree)
 	}
 	switch {
-	case priced == byCase && counted == single:
-		return no(opposite)
-	case priced == byCase, free && counted == byCase:
-		return qty, size, cents, "", false
-	case priced == single && counted == byCase:
-		return qty, size, int64(size) * cents, "", false
-	case counted == single && (priced == single || free):
-		return qty, 1, cents, "", false
 	case counted == unsaid:
 		return 0, 0, 0, unknown, true
+	case counted == single && priced == byCase:
+		return no(opposite)
+	case counted == byCase && (priced == byCase || free):
+		return qty, size, cents, "", false
+	case counted == byCase && priced == single:
+		return no(eitherCost)
+	case counted == single && (priced == single || free):
+		return qty, 1, cents, "", false
 	}
 	return 0, 0, 0, "the file doesn't say whether the cost is for a case or a single unit", true
 }
@@ -495,7 +555,7 @@ func digits(s string) string {
 
 // wholeNumber reads "2", "2.00" or "1,200". problem ends a sentence.
 func wholeNumber(s string, most int) (n int, problem string) {
-	if belowZero(s) {
+	if belowZero(s, currencies.Currency{}) {
 		return 0, "is below zero, as on a return or credit"
 	}
 	whole, part, _ := strings.Cut(digits(s), ".")
@@ -512,17 +572,23 @@ func wholeNumber(s string, most int) (n int, problem string) {
 	return n, ""
 }
 
-func belowZero(s string) bool {
-	return strings.ContainsAny(s, "-−(") && strings.ContainsAny(s, "123456789")
+// belowZero reports a figure that is clearly negative: "-3.00", "3.00-" or
+// "(3.00)", with the currency inside or outside. A date, "200/-" and "3.00
+// (case)" are not figures at all.
+func belowZero(s string, cur currencies.Currency) bool {
+	v := strings.ReplaceAll(bare(s, cur), "−", "-")
+	in, ok := strings.CutPrefix(v, "-")
+	if !ok {
+		in, ok = strings.CutSuffix(v, "-")
+	}
+	if !ok && strings.HasPrefix(v, "(") && strings.HasSuffix(v, ")") {
+		in, ok = v[1:len(v)-1], true
+	}
+	return ok && strings.Trim(digits(bare(in, cur)), "0.") != ""
 }
 
-// amount reads money in the business's currency, to the cent. Zeros after
-// the cents say nothing more; other digits there do, and are not rounded.
-// problem ends a sentence.
-func amount(s string, cur currencies.Currency) (cents int64, problem string) {
-	if belowZero(s) {
-		return 0, "is below zero, as on a return or credit"
-	}
+// bare is an amount without the business's currency.
+func bare(s string, cur currencies.Currency) string {
 	v := strings.TrimSpace(s)
 	for _, mark := range []string{cur.Code, strings.TrimSpace(cur.Symbol)} {
 		if n := len(mark); n > 0 && len(v) > n && strings.EqualFold(v[:n], mark) {
@@ -538,7 +604,17 @@ func amount(s string, cur currencies.Currency) (cents int64, problem string) {
 	if strings.HasPrefix(v, ".") {
 		v = "0" + v // ".50"
 	}
-	v = digits(v)
+	return v
+}
+
+// amount reads money in the business's currency, to the cent. Zeros after
+// the cents say nothing more; other digits there do, and are not rounded.
+// problem ends a sentence.
+func amount(s string, cur currencies.Currency) (cents int64, problem string) {
+	if belowZero(s, cur) {
+		return 0, "is below zero, as on a return or credit"
+	}
+	v := digits(bare(s, cur))
 	if whole, part, ok := strings.Cut(v, "."); ok && len(part) > 2 {
 		if strings.Trim(part[2:], "0") != "" {
 			return 0, "isn't in whole cents"

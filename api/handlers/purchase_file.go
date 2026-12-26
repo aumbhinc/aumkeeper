@@ -110,6 +110,10 @@ func (h *PurchaseBuyHandler) file(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	sheets, err := sheetimport.ReadContext(r.Context(), data)
+	if errors.Is(err, sheetimport.ErrTooManyRows) {
+		refuse(http.StatusUnprocessableEntity, fmt.Sprintf("This file has more than 10,000 lines, and one purchase can have at most %d. Nothing was taken from it.", invoicefile.MaxLines))
+		return
+	}
 	if errors.Is(err, sheetimport.ErrUnreadable) {
 		refuse(http.StatusUnprocessableEntity, "This file can't be used: "+strings.TrimPrefix(err.Error(), sheetimport.ErrUnreadable.Error()+": ")+". Nothing was taken from it.")
 		return
@@ -143,18 +147,43 @@ func (h *PurchaseBuyHandler) file(w http.ResponseWriter, r *http.Request) {
 		read.Columns = append(read.Columns, render.PurchaseBuyColumn{Use: c.Use, Heading: clip(c.Heading, 60)})
 	}
 	read.NotUsed, read.OtherSheets = clipList(inv.NotUsed), clipList(inv.OtherSheets)
+	// Every line's product, whatever else is wrong with it: a purchase holds a
+	// product once, so one on several lines is the owner's to add up.
+	matches, on := make([]assistant.SupplierMatch, len(inv.Lines)), map[int][]string{}
+	for i, l := range inv.Lines {
+		matches[i] = matchFileLine(products, l)
+		if m := matches[i]; len(m.Products) == 1 && !l.Aside {
+			on[m.Products[0].ID] = append(on[m.Products[0].ID], strconv.Itoa(l.Row))
+		}
+	}
 	sum := int64(0)
-	for _, l := range inv.Lines {
-		m, why := matchFileLine(products, l)
-		if l.Undecided {
+	for i, l := range inv.Lines {
+		m := matches[i]
+		why := l.Problem
+		if why == "" {
+			why = noFileMatch(l, m)
+		}
+		if len(m.Products) == 1 && !l.Aside && len(on[m.Products[0].ID]) > 1 {
+			rows := on[m.Products[0].ID]
+			twice := fmt.Sprintf("%s is on lines %s of the file, and a purchase can hold a product only once. Put them on one line", clip(m.Products[0].Name, 40), strings.Join(rows[:min(len(rows), 8)], ", "))
+			if why == "" || l.Undecided {
+				why = twice
+			} else {
+				why += ". " + twice
+			}
+		} else if l.Undecided {
 			// What the owner's word would bring in.
 			read.Undecided++
-			if _, no := matchFileLine(products, l.As(invoicefile.Cases)); no == "" {
-				read.AsCases++
+			fits := func(c invoicefile.Counts) int {
+				x := l.As(c)
+				// Only the product found is looked at again.
+				if x.Problem == "" && noFileMatch(x, matchFileLine(m.Products, x)) == "" {
+					return 1
+				}
+				return 0
 			}
-			if _, no := matchFileLine(products, l.As(invoicefile.Units)); no == "" {
-				read.AsUnits++
-			}
+			read.AsCases += fits(invoicefile.Cases)
+			read.AsUnits += fits(invoicefile.Units)
 		}
 		if why != "" {
 			v.LeftOut = append(v.LeftOut, fileLineText(l, why))
@@ -177,13 +206,9 @@ func (h *PurchaseBuyHandler) file(w http.ResponseWriter, r *http.Request) {
 	h.fill(w, r, v)
 }
 
-// matchFileLine finds the line's product, or says why it is left out.
-func matchFileLine(products []domain.Product, l invoicefile.Line) (m assistant.SupplierMatch, why string) {
-	if l.Problem != "" {
-		return m, l.Problem
-	}
-	m = assistant.MatchSupplierLine(products, assistant.SupplierLine{Codes: l.Codes, Name: l.Name, Quantity: l.Units, UnitsPerCase: l.Size, CostCents: l.Cents})
-	return m, noFileMatch(l, m)
+// matchFileLine finds the products a line of the file could be.
+func matchFileLine(products []domain.Product, l invoicefile.Line) assistant.SupplierMatch {
+	return assistant.MatchSupplierLine(products, assistant.SupplierLine{Codes: l.Codes, Name: l.Name, Quantity: l.Units, UnitsPerCase: l.Size, CostCents: l.Cents})
 }
 
 // noFileMatch is why a line that could be read is still left out, or "".

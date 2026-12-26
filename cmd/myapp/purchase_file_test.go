@@ -36,6 +36,7 @@ type fileShop struct {
 	owner, other, accountant, employee *browser
 	ws                                 int
 	ids                                []int
+	signIn                             func(u domain.User, n string) *browser
 	extra                              func(sku, name string, price, cost float64, barcodes ...string) int
 }
 
@@ -62,6 +63,7 @@ func newFileShop(t *testing.T, schema string) *fileShop {
 		}
 		return &browser{t: t, app: s.app, cookies: map[string]string{handlers.SessionCookie: tok}}
 	}
+	s.signIn = signIn
 	person := func(role string) domain.User {
 		u, err := accounts.UpsertUser(ctx, role+"@corner.test")
 		if err != nil {
@@ -87,6 +89,7 @@ func newFileShop(t *testing.T, schema string) *fileShop {
 	for i := range 36 {
 		s.ids = append(s.ids, s.extra(fmt.Sprintf("SHOP-%02d", i), fmt.Sprintf("Snack %02d", i), 5, 2, fmt.Sprintf("0490000%05d", i)))
 	}
+	s.ids = append(s.ids, s.extra("SHOP-36", "Snack 36", 5, 2)) // no barcode
 	add(b, "THEIRS-1", "Their product", 5, 2, "0777777777771")
 	return s
 }
@@ -198,7 +201,7 @@ func invoice40() [][]string {
 		case 38:
 			r[0] = "0777777777771"
 		case 39: // no code: matched by its whole name, however it is written
-			r[0], r[1], r[2], r[4], r[5] = "", "snack  07", "1", "24.00", "24.00"
+			r[0], r[1], r[2], r[4], r[5] = "", "snack  36", "1", "24.00", "24.00"
 		}
 		rows = append(rows, r)
 	}
@@ -230,7 +233,7 @@ func TestPurchaseFromAnInvoiceFile(t *testing.T) {
 		t.Fatalf("%d lines filled in, want 36\n%s", len(rows), snippet(page))
 	}
 	for i, r := range rows {
-		want := []string{itoa(s.ids[min(i, 34)]), "", "2", "12", "25.00"}
+		want := []string{"", "", "2", "12", "25.00"}
 		n := i
 		if i >= 7 {
 			n++ // line 7 is left out
@@ -239,7 +242,7 @@ func TestPurchaseFromAnInvoiceFile(t *testing.T) {
 		case 34:
 			want = []string{"", "", "3", "", "1.99"}
 		case 35:
-			n, want = 7, []string{"", "", "1", "12", "24.00"}
+			n, want = 36, []string{"", "", "1", "12", "24.00"}
 		}
 		want[0], want[1] = itoa(s.ids[n]), fmt.Sprintf("Snack %02d (SHOP-%02d)", n, n)
 		if !slices.Equal(r, want) {
@@ -373,7 +376,7 @@ func TestInvoiceFileQuantityCounts(t *testing.T) {
 
 	page := with("file", one)
 	rowsAre("what the file says", page)
-	s.expect("what the file says", page, "1 line is left out because the file doesn't say whether it counts cases or single units.", "Choose what the quantity counts below, and choose the file again. Cases would fill in 1 more, single units 1 more.",
+	s.expect("what the file says", page, "1 line is left out because the file doesn't say whether its quantity or cost is for cases or single units.", "Choose what the quantity counts below, and choose the file again. Cases would fill in 1 more, single units 1 more.",
 		"whether 2 means cases or single units", saidFile, `id="pb-file"`, "Choose the file again")
 	if got := formRows(s.opened("old page.csv", []byte(one))); len(got) != 0 {
 		t.Errorf("a form without the choice fills in %q", got)
@@ -429,6 +432,83 @@ func TestInvoiceFileQuantityCounts(t *testing.T) {
 	s.expect("mixed, single units", page, "you said the quantity counts single units, but the file says cases", "but its total is $49.00")
 }
 
+// The files of the review of #1761, through the route under each choice. The
+// products have no selling price, so nothing but the rule keeps a line out.
+func TestInvoiceFileReview(t *testing.T) {
+	s := newFileShop(t, "e2e_invoice_file_review")
+	a, b := s.extra("FLOUR", "Flour", 0, 2, "0555555555551"), s.extra("SUGAR", "Sugar", 0, 2, "0666666666661")
+	flour := func(units, size, cost string) []string { return []string{itoa(a), "Flour (FLOUR)", units, size, cost} }
+	sugar := func(units, size, cost string) []string { return []string{itoa(b), "Sugar (SUGAR)", units, size, cost} }
+	type rows = [][]string
+	const eitherCost = "without a line total, its unit cost may be for a case or for a single unit"
+	for _, c := range []struct {
+		name, csv          string
+		file, cases, units rows
+		say                [3]string // by choice: file, cases, units
+		hint               bool
+	}{
+		{"1: a case's cost and a silent quantity", "UPC,Qty,Pack,Case cost\n0666666666661,24,12,25.00\n", nil, rows{sugar("24", "12", "25.00")}, nil,
+			[3]string{"whether 24 means cases or single units", "You said the quantity counts cases.", "you said the quantity counts single units, but its cost is for a case"}, true},
+		{"1: for nothing", "UPC,Qty,Pack,Case cost\n0666666666661,24,12,0.00\n", nil, rows{sugar("24", "12", "0.00")}, nil,
+			[3]string{"whether 24 means cases or single units", "", "you said the quantity counts single units, but its cost is for a case"}, true},
+		{"2: cases at a unit price", "UPC,Cases,Pack,Unit price\n0555555555551,2,12,25.00\n", nil, nil, nil, [3]string{eitherCost, eitherCost, eitherCost}, false},
+		{"2: a CS cell", "UPC,Qty,UOM,Pack,Unit price\n0555555555551,2,CS,12,25.00\n", nil, nil, nil, [3]string{eitherCost, eitherCost, eitherCost}, false},
+		{"3: CA", "UPC,Qty,UOM,Price,Ext\n0555555555551,2,CA,25.00,50.00\n", nil, nil, nil, [3]string{"how many units are in one", "how many units are in one", "how many units are in one"}, false},
+		{"3: CT", "UPC,Qty,UOM,Pack,Price,Ext\n0555555555551,2,CT,12,25.00,50.00\n", nil, nil, nil, [3]string{"in “CT”, a unit we don't know", "in “CT”, a unit we don't know", "in “CT”, a unit we don't know"}, false},
+		{"4: back ordered", "UPC,Qty,Back Ordered,Price\n0555555555551,5,2,2.00\n", nil, nil, nil, [3]string{"“2” under “Back Ordered”", "“2” under “Back Ordered”", "“2” under “Back Ordered”"}, false},
+		{"5: below the total", "UPC,Description,Units,Cost,Ext\n0555555555551,a,2,2.00,4.00\n,TOTAL,,,4.00\nBACK ORDERED - NOT SHIPPED,,,,\n0666666666661,b,5,2.00,10.00\n",
+			rows{flour("2", "", "2.00")}, rows{flour("2", "", "2.00")}, rows{flour("2", "", "2.00")}, [3]string{"Line 5: 0666666666661 b (how many: 5, cost 2.00, total 10.00): it comes after the total on line 3", "Line 4: BACK ORDERED", "after the total"}, false},
+		{"5: the same product below the total", "UPC,Units,Cost\n0555555555551,2,2.00\nTotal,,\n0555555555551,5,2.00\n",
+			rows{flour("2", "", "2.00")}, rows{flour("2", "", "2.00")}, rows{flour("2", "", "2.00")}, [3]string{"after the total", "after the total", "after the total"}, false},
+		{"6: Rate and Net", "Name,Qty,Rate,Net\nFlour,12,2.50,27.00\n", nil, nil, nil, [3]string{"12 × $2.50 is $30.00, but its total is $27.00", "but its total is $27.00", "but its total is $27.00"}, false},
+		{"7: twice", "UPC,Units,Cost\n0555555555551,2,2.00\n0666666666661,1,2.00\n0555555555551,3,2.10\n",
+			rows{sugar("1", "", "2.00")}, rows{sugar("1", "", "2.00")}, rows{sugar("1", "", "2.00")}, [3]string{"Line 2: 0555555555551 (how many: 2, cost 2.00): Flour is on lines 2, 4 of the file", "Line 4: 0555555555551", "Put them on one line"}, false},
+		{"7: twice, one with a wrong total and one undecided", "UPC,Qty,Pack,Cost,Total\n0555555555551,2,,2.00,5.00\nFLOUR,2,12,25.00,50.00\n", nil, nil, nil,
+			[3]string{"but its total is $5.00. Flour is on lines 2, 3 of the file", "Flour is on lines 2, 3", "Flour is on lines 2, 3"}, false},
+		{"10: a discount", "UPC,Units,Discount,Price\n0555555555551,12,10%,2.50\n", nil, nil, nil, [3]string{"shows a discount or deposit on it (“10%” under “Discount”) and no line total", "a discount", "a discount"}, false},
+	} {
+		for i, counts := range []string{"file", "cases", "units"} {
+			rec := s.upload(s.owner, "review.csv", []byte(c.csv), "action", "file", "counts", counts)
+			page := html.UnescapeString(rec.Body.String())
+			want := []rows{c.file, c.cases, c.units}[i]
+			if got := formRows(rec.Body.String()); rec.Code != http.StatusOK || !slices.EqualFunc(got, want, func(a, b []string) bool { return slices.Equal(a, b) }) {
+				t.Errorf("%s, %s: %d fills in %q, want %q", c.name, counts, rec.Code, got, want)
+			}
+			if !strings.Contains(page, c.say[i]) {
+				t.Errorf("%s, %s lacks %q\n%s", c.name, counts, c.say[i], snippet(page))
+			}
+			if hint := strings.Contains(page, `id="pb-undecided"`); hint != (c.hint && i == 0) {
+				t.Errorf("%s, %s: the hint is shown: %v", c.name, counts, hint)
+			}
+		}
+	}
+	rec := s.upload(s.owner, "long.csv", []byte("UPC,Qty,Cost\n"+strings.Repeat("0555555555551,1,2.00\n", 10_100)))
+	if page := rec.Body.String(); rec.Code != http.StatusUnprocessableEntity || !strings.Contains(page, "This file has more than 10,000 lines") || strings.Contains(page, "10,000 products") {
+		t.Errorf("a file of 10,100 lines: %d\n%s", rec.Code, snippet(page))
+	}
+
+	// As invoices are headed in Nepal, in a business that keeps rupees.
+	ctx := context.Background()
+	nepal := newAccount(t, ctx, s.pool, "nepal@file.test")
+	if _, err := s.pool.Exec(ctx, `UPDATE workspaces SET currency = 'NPR' WHERE id = $1`, nepal.Workspace.ID); err != nil {
+		t.Fatal(err)
+	}
+	for _, name := range []string{"Wai Wai", "Oil"} {
+		if _, err := repository.NewProductRepository(repository.New(s.pool)).Create(ctx, domain.Product{WorkspaceID: nepal.Workspace.ID, SKU: "NP-" + name[:1], Name: name, Unit: "each", Status: domain.ProductStatusActive}, nepal.User); err != nil {
+			t.Fatal(err)
+		}
+	}
+	rec = s.upload(s.signIn(nepal.User, "N"), "nepal.csv", []byte("Particulars,Qty,Rate,Amount\nWai Wai,20,Rs 25.00,Rs. 500\nOil,2,\"1,250.50\",\"2,501.00\"\nTotal,,,\"3,001.00\"\n"))
+	var got []string
+	for _, r := range formRows(rec.Body.String()) {
+		got = append(got, strings.Join(r[1:], "|"))
+	}
+	if want := []string{"Wai Wai (NP-W)|20||25.00", "Oil (NP-O)|2||1250.50"}; !slices.Equal(got, want) {
+		t.Errorf("a rupee invoice: %d fills in %q, want %q", rec.Code, got, want)
+	}
+	s.expect("a rupee invoice", rec.Body.String(), "2 of 2 lines from the file are filled in below, and add up to Rs 3,001.00.", "Description from “Particulars”", "Cost from “Rate”", "Line total from “Amount”")
+}
+
 func TestInvoiceFileMatching(t *testing.T) {
 	s := newFileShop(t, "e2e_invoice_file_match")
 	twin1, twin2 := s.extra("TWIN-1", "Twin bar", 5, 2), s.extra("TWIN-2", "Twin bar", 5, 2)
@@ -452,20 +532,32 @@ func TestInvoiceFileMatching(t *testing.T) {
 		",,0777777777771,3,EA,,2.00,6.00",       // another business's barcode
 		"THEIRS-1,,,3,EA,,2.00,6.00",            // and its SKU
 		",Their product,,3,EA,,2.00,6.00",       // and its name
-		",,1222222222221,2,EA,,2.00,4.00",       // a case's barcode on single units
-		",,1222222222221,2,CS,24,40.00,80.00",   // and on another case
-		",,1222222222221,2,CS,12,25.00,50.00",   // and on that case, by the file
 		"SHOP-06,,,2,,,25.00,50.00",             // a case read as a unit
 		"SHOP-07,,,2,,12,25.00,50.00",           // cases or units: not said
 	}, "\n")))
-	want := [][]string{{itoa(s.ids[1]), "Snack 01 (SHOP-01)", "3", "", "2.00"}, {itoa(packed), "Canned tea (PACKED)", "2", "12", "25.00"}}
+	want := [][]string{{itoa(s.ids[1]), "Snack 01 (SHOP-01)", "3", "", "2.00"}}
 	if got := formRows(page); !slices.EqualFunc(got, want, func(a, b []string) bool { return slices.Equal(a, b) }) {
 		t.Errorf("filled in %q, want %q", got, want)
 	}
-	s.expect("the lines left out", page, "2 of 15 lines", "fits more than one of your products, such as Twin bar (TWIN-1) and Twin bar (TWIN-2)", "such as Snack 02 (SHOP-02) and Snack 03 (SHOP-03)",
+	s.expect("the lines left out", page, "1 of 12 lines from the file is filled in below, and adds up to $6.00.", "fits more than one of your products, such as Twin bar (TWIN-1) and Twin bar (TWIN-2)", "such as Snack 02 (SHOP-02) and Snack 03 (SHOP-03)",
 		"Line 5: Snack (", "Line 6: Snack 04 party size (", "Line 7: See SHOP-05 (", "Line 8: 0111111111117 (", "Line 9: 0777777777771 (", "Line 10: THEIRS-1 (", "Line 11: Their product (",
-		"Line 12: 1222222222221 (how many: 2, cost 2.00, total 4.00): its code is for your Case of 12 of 12 units", "Line 13: 1222222222221", "Line 15: SHOP-06 (how many: 2, cost 25.00, total 50.00): its cost isn't below your selling price",
-		"Line 16: SHOP-07", "whether 2 means cases or single units", "Counted in from “UOM”")
+		"Line 12: SHOP-06 (how many: 2, cost 25.00, total 50.00): its cost isn't below your selling price",
+		"Line 13: SHOP-07", "whether 2 means cases or single units", "Counted in from “UOM”")
+	// A case's own barcode: on single units, on another case, and on that case
+	// by the file's word.
+	for line, want := range map[string]string{
+		"2,EA,,2.00,4.00":     "its code is for your Case of 12 of 12 units, but the file doesn't count it by that pack",
+		"2,CS,24,40.00,80.00": "its code is for your Case of 12 of 12 units",
+		"2,CS,12,25.00,50.00": "",
+	} {
+		page := s.opened("case.csv", []byte("UPC,Qty,UOM,Pack,Price,Amount\n1222222222221,"+line+"\n"))
+		if want != "" {
+			s.expect(line, page, want)
+		}
+		if got := formRows(page); (want == "") != (len(got) == 1 && slices.Equal(got[0], []string{itoa(packed), "Canned tea (PACKED)", "2", "12", "25.00"})) {
+			t.Errorf("%s fills in %q", line, got)
+		}
+	}
 
 	// The other business finds only its own, with the same file.
 	theirs := []byte("UPC,Qty,Cost\n0777777777771,3,2.00\n049000000001,3,2.00\n")
@@ -533,7 +625,7 @@ func TestHostileInvoiceFiles(t *testing.T) {
 		"a broken workbook":  {[]byte("PK\x03\x04 not a workbook"), 422, "could not be opened"},
 		"a bit too large":    {bytes.Repeat([]byte("a"), services.MaxListBytes+1), 413, "larger than 2 MB"},
 		"much too large":     {bytes.Repeat([]byte("a"), 5<<20), 413, "larger than 2 MB"},
-		"a zip bomb":         {bomb("<worksheet><sheetData>" + strings.Repeat(`<row><c><v>1</v></c></row>`, 1_500_000) + "</sheetData></worksheet>"), 422, "can't be used"},
+		"a zip bomb":         {bomb("<worksheet><sheetData>" + strings.Repeat(`<row><c><v>1</v></c></row>`, 1_500_000) + "</sheetData></worksheet>"), 422, "more than 10,000 lines"},
 		"deep nesting":       {bomb("<worksheet><sheetData>" + strings.Repeat("<a>", 1_000_000)), 422, "can't be used"},
 		"one endless tag":    {bomb("<worksheet><sheetData><row " + strings.Repeat(`a="" `, 1_000_000) + "/></sheetData></worksheet>"), 422, "can't be used"},
 		"no quantity":        {[]byte("UPC,Cost\n049000000001,2.00\n"), 422, "which column says how many arrived"},

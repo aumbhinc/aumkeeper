@@ -16,7 +16,9 @@ const (
 	code
 	name
 	quantity
-	ordered // what was ordered, which is not what arrived
+	ordered     // what was ordered, which is not what arrived
+	backOrdered // what is still to come
+	adjusted    // a discount or deposit, which changes what the item cost
 	measured
 	caseSize
 	cost
@@ -60,7 +62,7 @@ var headings = func() map[string]heading {
 		names string
 	}{
 		{heading{field: code}, "barcode|bar code|barcode number|item barcode|product barcode|upc|upc code|upc number|upc ean|ean|ean code|ean13|ean 13|gtin|sku|sku number|sku code|item number|item no|item num|item code|item id|item sku|product code|product number|product no|product id|product sku|stock code|code|vendor item number|supplier item number|supplier code|catalog number"},
-		{heading{field: name}, "product name|item name|item description|product description|description|desc|name|product|title|item"},
+		{heading{field: name}, "product name|item name|item description|product description|description|desc|name|particulars|product|title|item"},
 		{heading{field: quantity}, "shipped|qty shipped|quantity shipped|shipped qty|shipped quantity|ship qty|delivered|qty delivered|quantity delivered|delivered qty|received|qty received|quantity received"},
 		{heading{field: quantity, per: single}, "units shipped|shipped units|units delivered|units received"},
 		{heading{field: quantity, per: byCase}, "cases shipped|shipped cases|cases delivered|cases received"},
@@ -68,12 +70,16 @@ var headings = func() map[string]heading {
 		{heading{field: quantity, rank: 1, per: single}, "units|pieces|pcs|number of units|qty units|units qty|total units"},
 		{heading{field: quantity, rank: 1, per: byCase}, "cases|number of cases|qty cases|cases qty"},
 		{heading{field: ordered}, "ordered|qty ordered|quantity ordered|ordered qty|ordered quantity|order qty|order quantity|units ordered|cases ordered"},
+		{heading{field: backOrdered}, "back ordered|backordered|back order|backorder|b o|qty back ordered|qty backordered|quantity back ordered|quantity backordered|back ordered qty|backordered qty|back order qty|backorder qty|qty b o|b o qty"},
+		{heading{field: adjusted}, "discount|disc|discount amount|discount amt|disc amount|disc amt|discount percent|disc percent|discount rate|line discount|unit discount|case discount|deposit|deposits|bottle deposit|container deposit|deposit amount|crv|allowance|allowances|off invoice|promotion|promotions|promo|promotional allowance|rebate"},
 		{heading{field: measured}, "uom|u m|um|unit of measure|unit"},
 		{heading{field: caseSize}, "pack|pack size|packsize|pack qty|pack quantity|case size|case pack|casepack|case qty|case quantity|case count|units per case|units case|units in case|units in a case|units per pack|per case|qty per case|quantity per case|items per case|pieces per case|pcs per case"},
-		{heading{field: cost}, "cost|price|net|net cost|net price|your cost|your price|wholesale cost|wholesale price|invoice cost|invoice price"},
+		{heading{field: cost}, "cost|price|rate|net cost|net price|your cost|your price|wholesale cost|wholesale price|invoice cost|invoice price"},
 		{heading{field: cost, per: single}, "unit cost|unit price|cost each|price each|each cost|each price|cost per unit|price per unit|cost unit|price unit|net unit cost|net unit price|unit net|cost of one unit"},
 		{heading{field: cost, per: byCase}, "case cost|case price|cost per case|price per case|cost case|price case|net case cost|net case price|case net|cost of one case"},
-		{heading{field: total}, "total|line total|amount|line amount|amt|net amount|total amount|extended|extended amount|extended cost|extended price|extended total|extension|ext|ext amount|ext amt|ext cost|ext price|ext total|total cost|total price|subtotal|sub total"},
+		{heading{field: total}, "total|line total|amount|line amount|amt|total amount|extended|extended amount|extended cost|extended price|extended total|extension|ext|ext amount|ext amt|ext cost|ext price|ext total|total cost|total price|subtotal|sub total"},
+		// "Net" is mostly the line's net amount, and never surely the cost of one.
+		{heading{field: total, rank: 1}, "net|net amount"},
 	} {
 		for i, n := range strings.Split(h.names, "|") {
 			x := h.heading
@@ -116,17 +122,21 @@ func headingOf(text string) heading {
 }
 
 // uomOf is what a unit of measure such as "CS" or "EA" counts. Boxes and
-// packs hold several units without saying how many, as cases do.
-func uomOf(text string) measure {
+// packs hold several units without saying how many, as cases do. known is
+// false for a word not in these lists, such as "CT", which is a carton to
+// some suppliers and a count to others.
+func uomOf(text string) (m measure, known bool) {
 	switch strings.Trim(strings.ToLower(text), " .") {
-	case "cs", "case", "cases", "ctn", "carton", "cartons", "bx", "box", "boxes", "pk", "pack", "packs":
-		return byCase
+	case "":
+		return unsaid, true
+	case "cs", "ca", "c/s", "case", "cases", "ctn", "carton", "cartons", "bx", "box", "boxes", "pk", "pack", "packs":
+		return byCase, true
 	case "ea", "each", "unit", "units", "pc", "pcs", "piece", "pieces", "single", "singles":
-		return single
+		return single, true
 	case "dz", "doz", "dozen", "gr", "gross", "plt", "pallet", "pallets":
-		return unclear
+		return unclear, true
 	}
-	return unsaid
+	return unclear, false
 }
 
 // table is where an invoice's lines stand in a sheet.
