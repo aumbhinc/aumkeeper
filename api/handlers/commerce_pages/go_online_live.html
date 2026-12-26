@@ -23,18 +23,28 @@
         </div>
     </header>
 
+    {{ with .FirstSale }}
+    <section class="commerce-card commerce-stack" aria-labelledby="first-sale-title" data-first-sale>
+        <h2 id="first-sale-title">Record your first sale</h2>
+        <p class="commerce-muted">{{ .Hint }}</p>
+        <a class="commerce-button" href="{{ .Href }}" data-first-sale-action>{{ .Label }}</a>
+    </section>
+    {{ end }}
+
     <section class="commerce-card commerce-stack">
         {{ if .ShopURL }}
         <a class="go-url" href="{{ .ShopURL }}" target="_blank" rel="noopener" data-shop-url>{{ .ShopURL }}</a>
         <div class="commerce-actions">
-            <button type="button" class="commerce-button" data-share hidden>Share</button>
+            <button type="button" class="commerce-button{{ if .FirstSale }} commerce-secondary{{ end }}" data-share hidden>Share</button>
             <button type="button" class="commerce-button commerce-secondary" data-copy>Copy link</button>
             <a class="commerce-button commerce-secondary" href="/online-store/preview">See it as customers do</a>
         </div>
         {{ else }}
-        <a class="commerce-button" href="/online-store/preview">See your store</a>
+        <a class="commerce-button{{ if .FirstSale }} commerce-secondary{{ end }}" href="/online-store/preview">See your store</a>
         {{ end }}
     </section>
+
+    {{ template "quote_only" .QuoteOnly }}
 
     {{ if .Later }}
     <section class="commerce-card commerce-stack" aria-labelledby="later-title">

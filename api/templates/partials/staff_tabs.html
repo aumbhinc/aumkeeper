@@ -29,7 +29,7 @@
 </style>
 {{ end }}
 
-{{/* staff_tabs: "staff", "tasks", "checklists", "timeclock", "timesheet", "payroll" or
+{{/* staff_tabs: "staff", "tasks", "checklists", "routines", "timeclock", "timesheet", "payroll" or
      "performance". */}}
 {{ define "staff_tabs" }}
 {{ template "section_tabs_style" }}
@@ -41,6 +41,7 @@
         <li><a href="/tasks"{{ if eq . "tasks" }} aria-current="page"{{ end }}>Tasks</a></li>
         <li><a href="/launch"{{ if eq . "launch" }} aria-current="page"{{ end }}>Launch guide</a></li>
         <li><a href="/checklists"{{ if eq . "checklists" }} aria-current="page"{{ end }}>Checklists</a></li>
+        <li><a href="/routines"{{ if eq . "routines" }} aria-current="page"{{ end }}>Routines</a></li>
         <li><a href="/performance"{{ if eq . "performance" }} aria-current="page"{{ end }}>Performance</a></li>
         <li><a href="/schedule"{{ if eq . "schedule" }} aria-current="page"{{ end }}>Schedule</a></li>
         <li><a href="/timeclock"{{ if eq . "timeclock" }} aria-current="page"{{ end }}>Time clock</a></li>
@@ -52,15 +53,15 @@
 </nav>
 {{ end }}
 
-{{/* orders_tabs: "orders" or "invoices". */}}
+{{/* orders_tabs: (dict "Active" "orders" or "invoices" "Account" .Account). */}}
 {{ define "orders_tabs" }}
 {{ template "section_tabs_style" }}
 <nav class="stabs" aria-label="Orders">
-    <a class="stabs-home" href="/dashboard"><span aria-hidden="true">&larr;</span> <span class="stabs-home-label">Dashboard</span></a>
+    <a class="stabs-home" href="/dashboard"><span aria-hidden="true">&larr;</span> <span class="stabs-home-label">{{ if .Account.Accountant }}Reports{{ else }}Dashboard{{ end }}</span></a>
     <span class="stabs-title">Orders</span>
     <ul class="stabs-list">
-        <li><a href="/orders"{{ if eq . "orders" }} aria-current="page"{{ end }}>Orders</a></li>
-        <li><a href="/invoices"{{ if eq . "invoices" }} aria-current="page"{{ end }}>Invoices</a></li>
+        <li><a href="/orders"{{ if eq .Active "orders" }} aria-current="page"{{ end }}>Orders</a></li>
+        <li><a href="/invoices"{{ if eq .Active "invoices" }} aria-current="page"{{ end }}>Invoices</a></li>
     </ul>
 </nav>
 {{ end }}

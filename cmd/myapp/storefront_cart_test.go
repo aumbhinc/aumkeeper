@@ -110,7 +110,13 @@ func TestStorefrontCartAcceptance(t *testing.T) {
 	if body := post("/cart", http.StatusConflict, add(oat, "1")); !strings.Contains(body, "sold online right now") || strings.Contains(body, "Oat milk") {
 		t.Error("a hidden product can't be added, and its name stays private")
 	}
-	post("/cart", http.StatusBadRequest, add(coffee, "101")) // quantity limit
+	// Limits, for one form or added up, say what to do and link back (#1362).
+	if body := post("/cart", http.StatusBadRequest, add(coffee, "101")); !strings.Contains(body, "Check the quantities") || !strings.Contains(body, `href="`+store+`"`) {
+		t.Errorf("a quantity over the limit needs a page with a way back: %q", body)
+	}
+	if body := post("/cart", http.StatusBadRequest, add(coffee, "99")); !strings.Contains(body, "more than one cart can hold") || !strings.Contains(body, `href="`+store+`/cart"`) {
+		t.Errorf("a cart over the limit needs a page with a way back: %q", body)
+	}
 	if shopper.cookies["aum_cart"] != saved || !strings.Contains(get(shopper, store+"/cart"), `name="qty_`+coffee+`" min="0" max="100" required value="2"`) {
 		t.Fatal("refused requests must keep the saved cart")
 	}
@@ -158,6 +164,13 @@ func TestStorefrontCartAcceptance(t *testing.T) {
 		t.Error("a sold out line should leave the cart with a reason")
 	}
 	exec(`UPDATE products SET stock_quantity = 24 WHERE id = $1`, coffee)
+
+	// A box cleared on a phone doesn't stop the other items (#1362).
+	delete(shopper.cookies, "aum_cart")
+	if body := post("/cart", http.StatusOK, url.Values{"qty_" + coffee: {""}, "qty_" + bagel: {"1"}}); !strings.Contains(body, "Everything bagel") || strings.Contains(body, "Cold brew coffee") {
+		t.Error("a blank quantity should add the other items and nothing of its own")
+	}
+	delete(shopper.cookies, "aum_cart")
 
 	// Remove one saved line; the others stay as shown. The cart lives 24 hours.
 	post("/cart", http.StatusOK, add(coffee, "2"))
@@ -238,17 +251,19 @@ func TestStorefrontCartAcceptance(t *testing.T) {
 	exec(`INSERT INTO products (workspace_id, sku, name, price, stock_quantity, status, online_published, online_pickup, online_price, category)
 		SELECT workspace_id, 'BULK-' || g, 'Bulk item ' || g, 1, 5, 'active', TRUE, TRUE, 1, 'Bulk' FROM products, generate_series(1, 105) g WHERE id = $1`, coffee)
 	articles := func(b string) int { return strings.Count(b, `<article class="commerce-product">`) }
+	// A page holds 36 (#1729): 105 products are three pages, the last of 33.
 	first := get(shopper, store+"?q=bulk")
-	next := regexp.MustCompile(`href="(\?after=[^"]+)"`).FindStringSubmatch(first)
-	if articles(first) != 100 || next == nil {
-		t.Fatalf("page one: %d products, more link %v", articles(first), next)
+	next := regexp.MustCompile(`href="/shop/corner-shop(\?[^"#]+)#products-heading" rel="next"`).FindStringSubmatch(first)
+	if articles(first) != 36 || next == nil {
+		t.Fatalf("page one: %d products, next link %v", articles(first), next)
 	}
 	link := html.UnescapeString(next[1])
-	if !strings.Contains(link, "q=bulk") {
+	if !strings.Contains(link, "q=bulk") || !strings.Contains(link, "page=2") {
 		t.Errorf("the search is lost on the next page: %s", link)
 	}
 	second := get(shopper, store+link)
-	if articles(second) != 5 || strings.Contains(second, "More products") || strings.Contains(first+second, "Oat milk") {
-		t.Errorf("page two: %d products (want 5), or a hidden product shown", articles(second))
+	third := get(shopper, store+"?q=bulk&page=3")
+	if articles(second) != 36 || articles(third) != 33 || strings.Contains(third, `rel="next"`) || strings.Contains(first+second+third, "Oat milk") {
+		t.Errorf("pages two and three: %d and %d products (want 36 and 33), or a hidden product shown", articles(second), articles(third))
 	}
 }

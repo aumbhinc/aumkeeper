@@ -2,6 +2,22 @@
 {{ with index . "form" }}<div class="error-msg form-error" role="alert" tabindex="-1">{{ . }}</div>{{ end }}
 {{ end }}
 
+{{ define "record_form_typed" }}
+{{ with . }}
+<div class="card stale-typed">
+    <div class="card-header">
+        <h2 class="card-title">What your page had that is different</h2>
+        <div class="card-subtitle">None of this was saved. Some of it may be the other person's change, so only type in again what you changed.</div>
+    </div>
+    <dl style="margin:0;overflow-wrap:anywhere">
+        {{ range . }}<dt style="font-weight:600">{{ .Label }}</dt>
+        <dd style="margin:0 0 10px;white-space:pre-wrap">{{ .Value }}</dd>
+        {{ end }}
+    </dl>
+</div>
+{{ end }}
+{{ end }}
+
 {{ define "record_form_focus" }}
 <script>
 {

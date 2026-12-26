@@ -7,6 +7,7 @@ import (
 	"math"
 	"time"
 
+	"aumkeeper/internal/currency"
 	"aumkeeper/internal/domain"
 
 	"github.com/jackc/pgx/v5"
@@ -41,9 +42,15 @@ type InvoiceRepository interface {
 	// has an invoice.
 	Create(ctx context.Context, workspaceID, orderID int, issue, due time.Time) (domain.Invoice, error)
 
+	// Locale returns the workspace's country and currency codes, for
+	// printing its invoices.
+	Locale(ctx context.Context, workspaceID int) (country, currency string, err error)
+
 	// List returns a workspace's most recent invoices (newest first) with
-	// their order, items and customer.
-	List(ctx context.Context, workspaceID, limit int) ([]domain.Invoice, error)
+	// their order, items and customer. Every unpaid invoice is listed
+	// whatever its age, on top of the newest limit, so money owed never
+	// drops off (#1485); include names invoices to list as well.
+	List(ctx context.Context, workspaceID, limit int, include ...int) ([]domain.Invoice, error)
 
 	// SetStatus moves an unpaid invoice to paid, recording a payment of
 	// its remaining balance on paidOn (method "other"), or to void, which
@@ -71,6 +78,17 @@ func NewInvoiceRepository(r *Repositories) InvoiceRepository {
 	return &invoiceRepository{repos: r}
 }
 
+func (r *invoiceRepository) Locale(ctx context.Context, workspaceID int) (country, currency string, err error) {
+	err = r.repos.DB.QueryRow(ctx, `SELECT country, currency FROM workspaces WHERE id = $1`, workspaceID).Scan(&country, &currency)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return "", "", ErrNotFound
+	}
+	if err != nil {
+		return "", "", fmt.Errorf("workspace currency: %w", err)
+	}
+	return country, currency, nil
+}
+
 func (r *invoiceRepository) Create(ctx context.Context, workspaceID, orderID int, issue, due time.Time) (domain.Invoice, error) {
 	tx, err := r.repos.beginAudited(ctx)
 	if err != nil {
@@ -95,11 +113,26 @@ func (r *invoiceRepository) Create(ctx context.Context, workspaceID, orderID int
 		return domain.Invoice{}, ErrOrderCancelled
 	}
 
+	inv, err := issueInvoiceTx(ctx, tx, workspaceID, orderID, issue, due, 0)
+	if err != nil {
+		return domain.Invoice{}, err
+	}
+	if err := tx.Commit(ctx); err != nil {
+		return domain.Invoice{}, fmt.Errorf("commit: %w", err)
+	}
+	return inv, nil
+}
+
+// issueInvoiceTx inserts an unpaid invoice for the order's total with the
+// next number and posts its issue journals, inside tx. The caller holds the
+// workspace lock (numbering) and the order lock. ErrDuplicate if the order
+// already has an invoice.
+func issueInvoiceTx(ctx context.Context, tx pgx.Tx, workspaceID, orderID int, issue, due time.Time, actorID int) (domain.Invoice, error) {
 	inv := domain.Invoice{WorkspaceID: workspaceID, OrderID: orderID, IssueDate: issue, DueDate: due, Status: domain.InvoiceStatusUnpaid}
-	err = tx.QueryRow(ctx, `
-		INSERT INTO invoices (workspace_id, number, order_id, issue_date, due_date, amount, status)
+	err := tx.QueryRow(ctx, `
+		INSERT INTO invoices (workspace_id, number, order_id, issue_date, due_date, amount, status, seller_tax_number)
 		SELECT $1, (SELECT COALESCE(MAX(number), 0) + 1 FROM invoices WHERE workspace_id = $1),
-		       o.id, $3, $4, o.total, 'unpaid'
+		       o.id, $3, $4, o.total, 'unpaid', (SELECT tax_number FROM workspaces WHERE id = $1)
 		FROM orders o WHERE o.id = $2
 		RETURNING id, number, amount::float8, created_at, updated_at`,
 		workspaceID, orderID, issue, due,
@@ -111,29 +144,28 @@ func (r *invoiceRepository) Create(ctx context.Context, workspaceID, orderID int
 		}
 		return domain.Invoice{}, fmt.Errorf("insert invoice: %w", err)
 	}
-
-	if err := postInvoiceIssue(ctx, tx, workspaceID, inv.ID, 0); err != nil {
+	if err := postInvoiceIssue(ctx, tx, workspaceID, inv.ID, actorID); err != nil {
 		return domain.Invoice{}, err
-	}
-	if err := tx.Commit(ctx); err != nil {
-		return domain.Invoice{}, fmt.Errorf("commit: %w", err)
 	}
 	return inv, nil
 }
 
-func (r *invoiceRepository) List(ctx context.Context, workspaceID, limit int) ([]domain.Invoice, error) {
+func (r *invoiceRepository) List(ctx context.Context, workspaceID, limit int, include ...int) ([]domain.Invoice, error) {
 	rows, err := r.repos.DB.Query(ctx, `
 		SELECT i.id, i.workspace_id, i.number, i.order_id, i.issue_date, i.due_date,
 		       i.amount::float8, i.status, i.paid_on, i.created_at, i.updated_at, i.amount_paid::float8,
 		       o.number, o.order_date, o.notes, o.subtotal::float8, o.discount::float8, o.tax_rate::float8, o.tax::float8, o.total::float8,
 		       c.id, c.first_name, c.last_name, c.company, c.email, c.phone_number,
-		       c.street_address, c.city, c.state, c.zip_code
+		       c.street_address, c.city, c.state, c.zip_code, w.currency, w.country,
+		       COALESCE(o.tax_name, w.tax_name), COALESCE(i.seller_tax_number, w.tax_number), o.tax_inclusive, o.tax_removed::float8
 		FROM invoices i
+		JOIN workspaces w ON w.id = i.workspace_id
 		JOIN orders o ON o.id = i.order_id
 		JOIN customers c ON c.id = o.customer_id
 		WHERE i.workspace_id = $1
-		ORDER BY i.number DESC
-		LIMIT $2`, workspaceID, limit)
+		  AND (i.status = 'unpaid' OR i.id = ANY($3)
+		       OR i.id IN (SELECT id FROM invoices WHERE workspace_id = $1 ORDER BY number DESC LIMIT $2))
+		ORDER BY i.number DESC`, workspaceID, limit, include)
 	if err != nil {
 		return nil, fmt.Errorf("list invoices: %w", err)
 	}
@@ -143,12 +175,13 @@ func (r *invoiceRepository) List(ctx context.Context, workspaceID, limit int) ([
 	for rows.Next() {
 		var inv domain.Invoice
 		var paidOn *time.Time
+		var country, taxName, taxNumber string
 		c := &inv.Customer
 		if err := rows.Scan(&inv.ID, &inv.WorkspaceID, &inv.Number, &inv.OrderID, &inv.IssueDate, &inv.DueDate,
 			&inv.Amount, &inv.Status, &paidOn, &inv.CreatedAt, &inv.UpdatedAt, &inv.AmountPaid,
 			&inv.Order.Number, &inv.Order.OrderDate, &inv.Order.Notes, &inv.Order.Subtotal, &inv.Order.Discount, &inv.Order.TaxRate, &inv.Order.Tax, &inv.Order.Total,
 			&c.ID, &c.FirstName, &c.LastName, &c.Company, &c.Email, &c.PhoneNumber,
-			&c.Street, &c.City, &c.State, &c.ZipCode); err != nil {
+			&c.Street, &c.City, &c.State, &c.ZipCode, &inv.Currency, &country, &taxName, &taxNumber, &inv.Order.TaxInclusive, &inv.Order.TaxRemoved); err != nil {
 			rows.Close()
 			return nil, fmt.Errorf("scan invoice: %w", err)
 		}
@@ -156,6 +189,8 @@ func (r *invoiceRepository) List(ctx context.Context, workspaceID, limit int) ([
 			inv.PaidOn = *paidOn
 		}
 		inv.Order.ID = inv.OrderID
+		inv.Tax = currency.TaxFor(country, taxName, taxNumber)
+		inv.Order.TaxName = inv.Tax.Label()
 		byOrder[inv.OrderID] = len(out)
 		orderIDs = append(orderIDs, inv.OrderID)
 		out = append(out, inv)
@@ -169,15 +204,16 @@ func (r *invoiceRepository) List(ctx context.Context, workspaceID, limit int) ([
 	}
 
 	items, err := r.repos.DB.Query(ctx, `
-		SELECT order_id, product_id, sku, name, quantity, unit_price::float8, discount::float8, line_total::float8
-		FROM order_items WHERE order_id = ANY($1) ORDER BY id`, orderIDs)
+		SELECT order_id, product_id, sku, name, quantity, unit_price::float8, discount::float8, line_total::float8, `+soldColumns+`
+		FROM order_items oi WHERE order_id = ANY($1) ORDER BY id`, orderIDs)
 	if err != nil {
 		return nil, fmt.Errorf("list items: %w", err)
 	}
 	for items.Next() {
 		var orderID int
 		var it domain.OrderItem
-		if err := items.Scan(&orderID, &it.ProductID, &it.SKU, &it.Name, &it.Quantity, &it.UnitPrice, &it.Discount, &it.LineTotal); err != nil {
+		if err := items.Scan(append([]any{&orderID, &it.ProductID, &it.SKU, &it.Name, &it.Quantity, &it.UnitPrice, &it.Discount, &it.LineTotal},
+			soldDest(&it.Sold)...)...); err != nil {
 			items.Close()
 			return nil, fmt.Errorf("scan item: %w", err)
 		}

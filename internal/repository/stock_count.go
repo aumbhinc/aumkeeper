@@ -64,10 +64,25 @@ func CountableProducts(ctx context.Context, db StockCountDB, workspaceID int) ([
 	return out, rows.Err()
 }
 
+// LatestStockMovement is the workspace's newest stock movement, 0 with
+// none. The count form carries it so that a count knows what moved while
+// the person was counting.
+func LatestStockMovement(ctx context.Context, db StockCountDB, workspaceID int) (int64, error) {
+	var id int64
+	err := db.QueryRow(ctx, `SELECT COALESCE(max(id), 0) FROM stock_movements WHERE workspace_id = $1`, workspaceID).Scan(&id)
+	if err != nil {
+		return 0, fmt.Errorf("latest stock movement: %w", err)
+	}
+	return id, nil
+}
+
 // CreateStockCount saves a draft count of the given products (product ID
-// → counted quantity), snapshotting each product's stock and latest
-// movement now. A repeated form (same token) returns the first count.
-func CreateStockCount(ctx context.Context, db StockCountDB, workspaceID int, counted map[int]int, note, token string, by domain.User) (int, error) {
+// → counted quantity). since is LatestStockMovement from when the count
+// form was opened: each product's expected stock is what it was then, so a
+// sale or delivery made while counting shows up as a change to decide on.
+// A negative since snapshots stock as it is now. A repeated form (same
+// token) returns the first count.
+func CreateStockCount(ctx context.Context, db StockCountDB, workspaceID int, counted map[int]int, note, token string, since int64, by domain.User) (int, error) {
 	if len(counted) == 0 {
 		return 0, errors.New("no products counted")
 	}
@@ -98,10 +113,13 @@ func CreateStockCount(ctx context.Context, db StockCountDB, workspaceID int, cou
 	for _, pid := range ids {
 		tag, err := tx.Exec(ctx, `
 			INSERT INTO stock_count_lines (count_id, product_id, expected, counted, last_movement_id)
-			SELECT $1, p.id, p.stock_quantity, $4,
-			       COALESCE((SELECT max(m.id) FROM stock_movements m WHERE m.product_id = p.id), 0)
+			SELECT $1, p.id,
+			       p.stock_quantity - COALESCE((SELECT sum(m.change) FROM stock_movements m
+			           WHERE m.product_id = p.id AND $5::bigint >= 0 AND m.id > $5::bigint), 0), $4,
+			       COALESCE((SELECT max(m.id) FROM stock_movements m
+			           WHERE m.product_id = p.id AND ($5::bigint < 0 OR m.id <= $5::bigint)), 0)
 			FROM products p WHERE p.id = $2 AND p.workspace_id = $3 AND p.status = 'active'`,
-			id, pid, workspaceID, counted[pid])
+			id, pid, workspaceID, counted[pid], since)
 		if err != nil {
 			return 0, fmt.Errorf("add count line: %w", err)
 		}
@@ -117,14 +135,24 @@ func CreateStockCount(ctx context.Context, db StockCountDB, workspaceID int, cou
 const linesSQL = `
 	SELECT l.product_id, p.name, COALESCE(p.sku, ''), COALESCE(p.unit, ''), l.expected, l.counted, l.counted_at,
 	       p.stock_quantity,
-	       COALESCE(SUM(m.change), 0)::int, COUNT(m.id)::int, COALESCE(bool_or(m.reason = 'counted'), false),
+	       COALESCE(SUM(m.change), 0)::int, COUNT(m.id)::int,
+	       -- A newer count that matched wrote no movement, so also look for
+	       -- a later count of this product that was posted (#1480). One
+	       -- that found the same number agrees with it (#1650), if nothing
+	       -- moved since this line was counted and the stock is that
+	       -- number: then posting this line changes nothing.
+	       COALESCE(bool_or(m.reason = 'counted'), false) OR EXISTS (
+	           SELECT 1 FROM stock_count_lines nl JOIN stock_counts nc ON nc.id = nl.count_id
+	           WHERE nl.product_id = l.product_id AND nl.count_id <> l.count_id
+	             AND nc.status = 'posted' AND nl.counted_at > l.counted_at
+	             AND (nl.counted <> l.counted OR COUNT(m.id) > 0 OR p.stock_quantity <> l.counted)),
 	       l.applied_change
 	FROM stock_count_lines l
 	JOIN products p ON p.id = l.product_id
 	LEFT JOIN stock_movements m ON m.product_id = l.product_id AND m.id > l.last_movement_id
 	     AND (l.movement_id IS NULL OR m.id < l.movement_id)
 	WHERE l.count_id = $1
-	GROUP BY l.product_id, p.name, p.sku, p.unit, l.expected, l.counted, l.counted_at, p.stock_quantity, l.applied_change
+	GROUP BY l.count_id, l.product_id, p.name, p.sku, p.unit, l.expected, l.counted, l.counted_at, p.stock_quantity, l.applied_change
 	ORDER BY lower(p.name), l.product_id`
 
 func readLines(ctx context.Context, q interface {
@@ -176,6 +204,9 @@ func PostStockCount(ctx context.Context, db StockCountDB, workspaceID, id int, d
 		return err
 	}
 	defer tx.Rollback(ctx)
+	if err := shareWorkspace(ctx, tx, workspaceID); err != nil {
+		return err
+	}
 	var status string
 	err = tx.QueryRow(ctx, `SELECT status FROM stock_counts WHERE id = $1 AND workspace_id = $2 FOR UPDATE`, id, workspaceID).Scan(&status)
 	if errors.Is(err, pgx.ErrNoRows) {
@@ -264,14 +295,15 @@ type StockCountSummary struct {
 	Difference int // sum of counted − expected
 }
 
-// RecentStockCounts lists workspaceID's latest counts.
+// RecentStockCounts lists workspaceID's latest counts, open drafts first so
+// that counts posted since never push unfinished work off the list.
 func RecentStockCounts(ctx context.Context, db StockCountDB, workspaceID, limit int) ([]StockCountSummary, error) {
 	rows, err := db.Query(ctx, `
 		SELECT c.id, c.status, c.created_at, c.created_email, COUNT(l.product_id)::int,
 		       COALESCE(SUM(l.counted - l.expected), 0)::int
 		FROM stock_counts c LEFT JOIN stock_count_lines l ON l.count_id = c.id
 		WHERE c.workspace_id = $1
-		GROUP BY c.id ORDER BY c.id DESC LIMIT $2`, workspaceID, limit)
+		GROUP BY c.id ORDER BY (c.status = 'draft') DESC, c.id DESC LIMIT $2`, workspaceID, limit)
 	if err != nil {
 		return nil, fmt.Errorf("recent stock counts: %w", err)
 	}
@@ -285,4 +317,17 @@ func RecentStockCounts(ctx context.Context, db StockCountDB, workspaceID, limit 
 		out = append(out, s)
 	}
 	return out, rows.Err()
+}
+
+// ClosedCountTokens returns the form tokens of workspaceID's latest posted
+// or discarded counts, so a device can drop the numbers it kept for them.
+func ClosedCountTokens(ctx context.Context, db StockCountDB, workspaceID, limit int) ([]string, error) {
+	rows, err := db.Query(ctx, `
+		SELECT client_token FROM stock_counts
+		WHERE workspace_id = $1 AND status <> 'draft' AND client_token <> ''
+		ORDER BY id DESC LIMIT $2`, workspaceID, limit)
+	if err != nil {
+		return nil, fmt.Errorf("closed count tokens: %w", err)
+	}
+	return pgx.CollectRows(rows, pgx.RowTo[string])
 }

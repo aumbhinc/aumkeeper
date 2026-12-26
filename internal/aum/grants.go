@@ -52,22 +52,42 @@ func (e *Executor) GrantAccess(ctx context.Context, owner Actor, g Grant) (Grant
 	if grant != 0 || owner.Role != domain.RoleOwner {
 		return Grant{}, ErrDenied
 	}
-	if g.SpecialistID <= 0 || g.SpecialistID == owner.UserID {
-		return Grant{}, fmt.Errorf("%w: choose someone other than yourself", ErrBadGrant)
+	g, err = e.checkGrant(owner.UserID, g, now)
+	if err != nil {
+		return Grant{}, err
 	}
-	if len(g.Tools) == 0 || len(g.Tools) > 32 {
-		return Grant{}, fmt.Errorf("%w: name 1 to 32 tools", ErrBadGrant)
+	return e.Store.GrantAccess(ctx, owner.WorkspaceID, owner.UserID, g)
+}
+
+// grantable checks tools are 1 to 32 different tools that accept Aum
+// Influencers, and returns them sorted.
+func (e *Executor) grantable(names []string) ([]string, error) {
+	if len(names) == 0 || len(names) > 32 {
+		return nil, fmt.Errorf("%w: name 1 to 32 tools", ErrBadGrant)
 	}
-	tools := slices.Clone(g.Tools)
+	tools := slices.Clone(names)
 	slices.Sort(tools)
-	if len(slices.Compact(tools)) != len(g.Tools) {
-		return Grant{}, fmt.Errorf("%w: a tool is named twice", ErrBadGrant)
+	if len(slices.Compact(tools)) != len(names) {
+		return nil, fmt.Errorf("%w: a tool is named twice", ErrBadGrant)
 	}
 	for _, name := range tools {
 		t, ok := e.Tools.Lookup(name)
 		if !ok || !t.Specialists {
-			return Grant{}, fmt.Errorf("%w: %q cannot be granted to an Aum Influencer", ErrBadGrant, name)
+			return nil, fmt.Errorf("%w: %q cannot be granted to an Aum Influencer", ErrBadGrant, name)
 		}
+	}
+	return tools, nil
+}
+
+// checkGrant applies the rules every grant follows, whether it is given
+// directly (GrantAccess) or by an accepted assignment (Assignments).
+func (e *Executor) checkGrant(ownerID int, g Grant, now time.Time) (Grant, error) {
+	if g.SpecialistID <= 0 || g.SpecialistID == ownerID {
+		return Grant{}, fmt.Errorf("%w: choose someone other than yourself", ErrBadGrant)
+	}
+	tools, err := e.grantable(g.Tools)
+	if err != nil {
+		return Grant{}, err
 	}
 	consent := strings.TrimSpace(g.Consent)
 	if n := utf8.RuneCountInString(consent); n < 10 || n > 1000 {
@@ -80,7 +100,7 @@ func (e *Executor) GrantAccess(ctx context.Context, owner Actor, g Grant) (Grant
 		return Grant{}, fmt.Errorf("%w: end it after it starts and within 30 days", ErrBadGrant)
 	}
 	g.Tools, g.Consent = tools, consent
-	return e.Store.GrantAccess(ctx, owner.WorkspaceID, owner.UserID, g)
+	return g, nil
 }
 
 // RevokeAccess ends a grant at once. Only the owner may revoke; revoking
@@ -167,6 +187,16 @@ func (s *PGStore) GrantAccess(ctx context.Context, workspaceID, ownerID int, g G
 		return Grant{}, err
 	}
 	defer tx.Rollback(ctx)
+	out, err := grantTx(ctx, tx, workspaceID, ownerID, g)
+	if err != nil {
+		return Grant{}, err
+	}
+	return out, tx.Commit(ctx)
+}
+
+// grantTx issues g inside tx and writes it to the grant's audit trail, if
+// ownerID is the workspace's owner now and the specialist is not a member.
+func grantTx(ctx context.Context, tx pgx.Tx, workspaceID, ownerID int, g Grant) (Grant, error) {
 	if err := ownerLocked(ctx, tx, workspaceID, ownerID); err != nil {
 		return Grant{}, err
 	}
@@ -192,7 +222,7 @@ func (s *PGStore) GrantAccess(ctx context.Context, workspaceID, ownerID int, g G
 		VALUES ($1, $2, $3, 'granted', $4)`, out.ID, workspaceID, ownerID, strings.Join(out.Tools, ",")); err != nil {
 		return Grant{}, err
 	}
-	return out, tx.Commit(ctx)
+	return out, nil
 }
 
 // RevokeAccess implements Store. The UPDATE takes the grant's row lock, so
@@ -206,8 +236,19 @@ func (s *PGStore) RevokeAccess(ctx context.Context, workspaceID, ownerID int, gr
 	if err := ownerLocked(ctx, tx, workspaceID, ownerID); err != nil {
 		return Grant{}, err
 	}
+	g, err := revokeTx(ctx, tx, workspaceID, ownerID, grantID, now)
+	if err != nil {
+		return Grant{}, err
+	}
+	return g, tx.Commit(ctx)
+}
+
+// revokeTx revokes a grant inside tx and records who did it. The caller has
+// checked that byID may: the owner, or the person giving up their own
+// access. Revoking twice keeps the first revocation.
+func revokeTx(ctx context.Context, tx pgx.Tx, workspaceID, byID int, grantID int64, now time.Time) (Grant, error) {
 	g, err := scanGrant(tx.QueryRow(ctx, `UPDATE aum_access_grants SET revoked_at = $3, revoked_by = $4
-		WHERE workspace_id = $1 AND id = $2 AND revoked_at IS NULL RETURNING `+grantColumns, workspaceID, grantID, now, ownerID))
+		WHERE workspace_id = $1 AND id = $2 AND revoked_at IS NULL RETURNING `+grantColumns, workspaceID, grantID, now, byID))
 	if errors.Is(err, ErrNotFound) {
 		// Already revoked, or not this business's grant.
 		return scanGrant(tx.QueryRow(ctx, `SELECT `+grantColumns+` FROM aum_access_grants WHERE workspace_id = $1 AND id = $2`,
@@ -217,10 +258,10 @@ func (s *PGStore) RevokeAccess(ctx context.Context, workspaceID, ownerID int, gr
 		return Grant{}, err
 	}
 	if _, err := tx.Exec(ctx, `INSERT INTO aum_access_events (grant_id, workspace_id, actor_id, event)
-		VALUES ($1, $2, $3, 'revoked')`, g.ID, workspaceID, ownerID); err != nil {
+		VALUES ($1, $2, $3, 'revoked')`, g.ID, workspaceID, byID); err != nil {
 		return Grant{}, err
 	}
-	return g, tx.Commit(ctx)
+	return g, nil
 }
 
 // Grants implements Store.

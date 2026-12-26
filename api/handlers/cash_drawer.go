@@ -1,6 +1,7 @@
 package handlers
 
 import (
+	"aumkeeper/internal/currency"
 	"context"
 	"errors"
 	"fmt"
@@ -36,7 +37,7 @@ func NewCashDrawerHandler(r *render.Renderer, store CashDrawerStore, fallback *t
 
 func (h *CashDrawerHandler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	acct, ok := AccountFrom(r.Context())
-	if !ok || acct.Workspace == nil || !acct.CanManageTeam() {
+	if !ok || acct.Workspace == nil || !mayUseBooks(r, acct) {
 		http.Error(w, "Only an owner or administrator can manage the cash drawer.", http.StatusForbidden)
 		return
 	}
@@ -127,7 +128,7 @@ func (h *CashDrawerHandler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		repository.CheckDrawerCounts(drawer, action) == nil {
 		reviewing = true
 	}
-	view := drawerView(drawer, today, loc, action, reviewing && (status == http.StatusOK || action.Kind == "close"))
+	view := drawerView(drawer, today, loc, action, reviewing && (status == http.StatusOK || action.Kind == "close"), businessCurrency(r))
 	view.Error = message
 	switch action.Kind {
 	case "open":
@@ -191,8 +192,8 @@ func drawerAction(r *http.Request) (domain.DrawerAction, error) {
 	return a, countErr
 }
 
-func drawerView(d domain.CashDrawer, today time.Time, loc *time.Location, action domain.DrawerAction, reviewing bool) render.CashDrawerView {
-	money := func(amount int64) string { return render.USD(domain.Dollars(amount)) }
+func drawerView(d domain.CashDrawer, today time.Time, loc *time.Location, action domain.DrawerAction, reviewing bool, cur currency.Currency) render.CashDrawerView {
+	money := func(amount int64) string { return cur.Format(domain.Dollars(amount)) }
 	v := render.CashDrawerView{
 		Day: d, Date: d.Date.Format(time.DateOnly), DateLabel: d.Date.Format("Monday, Jan 2, 2006"),
 		Today: today.Format(time.DateOnly), Location: loc.String(), Reviewing: reviewing,

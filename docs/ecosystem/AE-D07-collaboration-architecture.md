@@ -59,7 +59,7 @@ These need an architecture review before any collaboration code is written. They
 | Multiple businesses per login | Proposed | #468, open; Planned in `docs/capability-register.md` | Prerequisite for people with several capacities |
 | Team invitations with expiry, role limits by inviter | Implemented | `db/migrations/000006_create_invitations.up.sql`; `InviteRolesFor`, `internal/services/team_service.go:38-47`; `/invite`, `cmd/myapp/main.go:1152` | Pattern for invite and accept |
 | Store PIN sessions (staff on a shared device, no user ID) | Implemented | `Account.StoreStaffID`; `api/handlers/store_session.go:28-38` | Employee capacity without an account |
-| Owner-granted Aum access for an outside professional: named tools, consent text, at most 30 days, revocable, event log | Implemented | `internal/aum/grants.go:19,46,88`; `db/migrations/202612150410_aum_access_grants.up.sql` (`aum_access_grants`, `aum_access_events`) | Basis of #1178 and of collaboration agreements |
+| Owner-granted Aum access for an outside professional: named tools, consent text, at most 30 days, revocable, event log | Implemented | `internal/aum/grants.go:19,46,108`; `db/migrations/202612150410_aum_access_grants.up.sql` (`aum_access_grants`, `aum_access_events`) | Basis of #1178 and of collaboration agreements |
 | Owner-granted AumKeeper support access, scopes `info` and `catalog`, expiring, one active per business | Implemented | `db/migrations/202612160600_support_delegations.up.sql`; `api/handlers/support_access.go:29` | Scope allowlist enforced in the database |
 | Standing delegation policy for Aum; high-authority actions always go to the owner | Implemented | `internal/services/delegation_service.go:41-42`; `internal/assistant/delegation.go:37` | "Aum recommends, humans approve" at runtime |
 | Per-workspace audit trail, trigger based, append-only, at `/data/audit` | Implemented | `db/migrations/000048_audit_events.up.sql`; `internal/domain/audit.go`; `docs/commercial-policy-signoff.md` | Base for collaboration audit |
@@ -122,7 +122,7 @@ States: `draft`, `invited`, `accepted`, `active`, `suspended`, `revoked`, `expir
 
 1. **Invite.** One party drafts terms: parties, purpose, scopes from a fixed allowlist per type, shared objects, start and end, attribution, fulfillment responsibility, standard terms version. On the business side only the owner invites (admins if the founder allows: D4).
 2. **Accept.** The other party sees the exact terms and accepts or declines. Acceptance binds to the version shown, as Aum approvals bind to an exact draft. A changed term is a new version needing new acceptance; agreements are never edited in place, matching the `aum_access_grants` rule.
-3. **Active.** Access is checked on every request against the live row, as `PGStore.Access` does (`internal/aum/grants.go:138`), and shown as an active session to both parties (#1178 "visible session").
+3. **Active.** Access is checked on every request against the live row, as `PGStore.Access` does (`internal/aum/grants.go:158`), and shown as an active session to both parties (#1178 "visible session").
 4. **Revoke.** Either party may revoke unilaterally, effective on the next request (#914, #1178). Shared published content is unpublished.
 5. **Expire.** Every agreement ends. Keep the 30-day `MaxGrant` ceiling for agreements granting access into private records; longer terms only for sharing published content, with periodic reconfirmation (D5).
 

@@ -21,17 +21,26 @@ type checkoutQuote struct {
 	Total       int64
 	UnitPrices  []int64
 	Tax         int64
-	Expires     int64
-	Token       string
+	// TaxIncluded means Tax is inside the prices, not added to them.
+	TaxIncluded bool `json:",omitempty"`
+	// TaxCodes says how each item is taxed (domain.LineTax.Code), "" for
+	// the standard rate. Left out when no item has a tax category (#1536).
+	TaxCodes []string `json:",omitempty"`
+	Expires  int64
+	Token    string
 }
 
 var errCheckoutQuote = errors.New("invalid or expired checkout quote")
+
+// errCheckoutExpired is a quote this store signed that is past its time. It
+// can't place an order, but it still names the one it may have placed.
+var errCheckoutExpired = errors.New("expired checkout quote")
 
 func signCheckoutQuote(key []byte, q checkoutQuote, now time.Time) (string, error) {
 	if len(key) < 32 || q.WorkspaceID <= 0 || q.Slug == "" || len(q.Items) == 0 || len(q.Items) > 50 || q.Total < 0 {
 		return "", errCheckoutQuote
 	}
-	if len(q.UnitPrices) != len(q.Items) || q.Tax < 0 || q.Tax > q.Total {
+	if len(q.UnitPrices) != len(q.Items) || (q.TaxCodes != nil && len(q.TaxCodes) != len(q.Items)) || q.Tax < 0 || q.Tax > q.Total {
 		return "", errCheckoutQuote
 	}
 	seen := make(map[int]bool)
@@ -44,7 +53,10 @@ func signCheckoutQuote(key []byte, q checkoutQuote, now time.Time) (string, erro
 		seen[item.ID] = true
 		subtotal += price * int64(item.Quantity)
 	}
-	if subtotal != q.Total-q.Tax || q.Total > 999999999999 {
+	if !q.TaxIncluded {
+		subtotal += q.Tax
+	}
+	if subtotal != q.Total || q.Total > 999999999999 {
 		return "", errCheckoutQuote
 	}
 	var nonce [24]byte
@@ -78,8 +90,11 @@ func verifyCheckoutQuote(key []byte, signed string, workspaceID int, slug string
 	}
 	mac := hmac.New(sha256.New, key)
 	mac.Write(raw)
-	if !hmac.Equal(sig, mac.Sum(nil)) || json.Unmarshal(raw, &q) != nil || q.WorkspaceID != workspaceID || q.Slug != slug || q.Expires <= now.Unix() {
+	if !hmac.Equal(sig, mac.Sum(nil)) || json.Unmarshal(raw, &q) != nil || q.WorkspaceID != workspaceID || q.Slug != slug {
 		return checkoutQuote{}, errCheckoutQuote
+	}
+	if q.Expires <= now.Unix() {
+		return q, errCheckoutExpired
 	}
 	return q, nil
 }

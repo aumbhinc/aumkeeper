@@ -29,7 +29,24 @@ func TestMenuFirstSteps(t *testing.T) {
 		t.Errorf("tour: menu %v, done %d next %d; want true, %d, %d", v.Tour.Menu, v.Tour.Done, v.Tour.Next, retail.Done, retail.Next)
 	}
 
-	sell := &render.DashboardView{FirstSaleShow: true, FirstSaleHref: "/addorder", FirstSaleLabel: "Make your first sale"}
+	// The stock and draft steps have menu words too (#1329).
+	for _, c := range []struct {
+		in    repository.FirstSaleTour
+		label string
+	}{
+		{repository.FirstSaleTour{NewBusiness: true, HasProduct: true, StockProduct: 42}, "Add stock for your menu item"},
+		{repository.FirstSaleTour{NewBusiness: true, DraftProduct: 7}, "Check your menu item and go online"},
+	} {
+		m := &render.DashboardView{FirstSaleShow: true, Tour: firstSaleTourView(c.in)}
+		firstSaleCard(m, c.in)
+		href := m.FirstSaleHref
+		menuFirstSteps(m)
+		if m.FirstSaleLabel != c.label || m.Tour.Steps[0].Label != c.label || m.FirstSaleHref != href || m.Tour.Steps[0].Href != href {
+			t.Errorf("menu card %q %q, step %+v; want %q", m.FirstSaleLabel, m.FirstSaleHref, m.Tour.Steps[0], c.label)
+		}
+	}
+
+	sell := &render.DashboardView{FirstSaleShow: true, FirstSaleHref: "/addorder", FirstSaleLabel: firstSaleLabel}
 	menuFirstSteps(sell)
 	if sell.FirstSaleLabel != "Ring up your first order" || sell.FirstSaleHref != "/addorder" {
 		t.Errorf("after the first item: %q %q", sell.FirstSaleLabel, sell.FirstSaleHref)

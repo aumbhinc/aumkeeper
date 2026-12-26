@@ -63,7 +63,7 @@ type OnboardingHandler struct {
 	// TaxRates saves the sales tax rate given at setup (optional; nil
 	// skips it). The order service implements it.
 	TaxRates interface {
-		SetTaxRate(ctx context.Context, workspaceID int, rate float64) error
+		SetTaxRate(ctx context.Context, workspaceID, userID int, rate float64) error
 	}
 	// TwoFactor checks authenticator codes after the email link (#468).
 	// Nil without a database.
@@ -227,8 +227,12 @@ func mailAppFor(email string) render.MailApp {
 // not sign in, because email security scanners open links before people
 // do and would use up the one-time token.
 func (h *OnboardingHandler) confirm(w http.ResponseWriter, r *http.Request) {
-	// Keep the token out of Referer headers sent to third parties (fonts).
-	w.Header().Set("Referrer-Policy", "no-referrer")
+	// strict-origin keeps the token out of Referer headers sent to third
+	// parties (fonts): only the origin is sent. Not no-referrer: under it
+	// browsers post the form with "Origin: null", and one that sends no
+	// Sec-Fetch-Site is then refused as another site (#1377). The other
+	// pages with a form and a private link use it for the same reason.
+	w.Header().Set("Referrer-Policy", "strict-origin")
 	w.Header().Set("Cache-Control", "no-store")
 
 	token := r.URL.Query().Get("token")
@@ -247,7 +251,7 @@ func (h *OnboardingHandler) confirm(w http.ResponseWriter, r *http.Request) {
 }
 
 func (h *OnboardingHandler) verify(w http.ResponseWriter, r *http.Request) {
-	w.Header().Set("Referrer-Policy", "no-referrer")
+	w.Header().Set("Referrer-Policy", "strict-origin")
 	w.Header().Set("Cache-Control", "no-store")
 	if h.Service == nil {
 		http.Error(w, "DB not configured", http.StatusServiceUnavailable)
@@ -338,6 +342,7 @@ func (h *OnboardingHandler) createWorkspace(w http.ResponseWriter, r *http.Reque
 		State:        r.PostFormValue("state"),
 		SalesTaxRate: r.PostFormValue("salesTaxRate"),
 		TimeZone:     r.PostFormValue("timeZone"),
+		Country:      r.PostFormValue("country"),
 		Quick:        r.PostFormValue("quick") == "1",
 	}
 	if form.Quick && strings.TrimSpace(form.FullName) == "" {
@@ -364,7 +369,7 @@ func (h *OnboardingHandler) createWorkspace(w http.ResponseWriter, r *http.Reque
 		// fails the business still exists, and New sale shows the rate as
 		// not set, so the owner can enter it there.
 		if rate, set, _ := services.ParseSalesTaxRate(form.SalesTaxRate); set && h.TaxRates != nil {
-			if err := h.TaxRates.SetTaxRate(r.Context(), ws.ID, rate); err != nil {
+			if err := h.TaxRates.SetTaxRate(r.Context(), ws.ID, acct.User.ID, rate); err != nil {
 				log.Printf("❌ workspace id=%d: sales tax rate from setup not saved: %v", ws.ID, err)
 			}
 		}
@@ -413,6 +418,7 @@ func (h *OnboardingHandler) renderSetup(w http.ResponseWriter, status int, acct 
 			TeamSizes:     services.TeamSizes,
 			States:        services.USStates,
 			TimeZones:     setupTimeZones(form.TimeZone),
+			Countries:     countryChoices(),
 		},
 	})
 }

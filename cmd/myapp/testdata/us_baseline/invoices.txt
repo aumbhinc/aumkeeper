@@ -1,0 +1,48 @@
+Outstanding $1,486.62 2 unpaid
+Overdue $0.00 0 past due
+INV-0003 · $1,454.14 left · Due <date>
+$2,454.14 Partly paid
+$32.48 Unpaid
+$22.72 Paid
+Invoice INV-0003 | $1,454.14
+$1,000.00 of $2,454.14 paid · Due <date>
+MACHINE · 2 × $1,234.50 · −$246.90 off | $2,222.10
+TEA · 5 × $10.00 | $50.00
+Subtotal | $2,272.10
+Order discount | −$5.00
+Sales tax (8.25%) | $187.04
+Invoice total | $2,454.14
+Paid <date> · Check | −$1,000.00
+@data-review: Remove the $1,000.00 payment from <date>? Use this only for a payment recorded by mistake; the balance due goes back up by $1,000.00.
+@data-review-confirm: Remove $1,000.00 payment
+@aria-label: Remove payment of $1,000.00 on <date>
+Balance due | $1,454.14
+@data-amt: 1454.14
+Full balance $1,454.14
+@value: 1454.14
+Balance due $1,454.14. Customers can pay in as many parts as they like.
+@data-review: Mark INV-0003 paid in full? This records the $1,454.14 balance as one payment received today.
+@data-review-confirm: Record $1,454.14 payment
+Invoice INV-0002 | $32.48
+TEA · 3 × $10.00 | $30.00
+Subtotal | $30.00
+Sales tax (8.25%) | $2.48
+Invoice total | $32.48
+Amount due | $32.48
+@data-amt: 32.48
+Full balance $32.48
+@value: 32.48
+Balance due $32.48. Customers can pay in as many parts as they like.
+@data-review: Mark INV-0002 paid in full? This records the $32.48 balance as one payment received today.
+@data-review-confirm: Record $32.48 payment
+Invoice INV-0001 | $0.00
+TEA · 2 × $10.00 | $20.00
+MINT · 1 × $0.99 | $0.99
+Subtotal | $20.99
+Sales tax (8.25%) | $1.73
+Invoice total | $22.72
+Cash handed over $40.00, change $17.28 | −$22.72
+@data-review: Remove the $22.72 payment from <date>? Use this only for a payment recorded by mistake; the balance due goes back up by $22.72.
+@data-review-confirm: Remove $22.72 payment
+@aria-label: Remove payment of $22.72 on <date>
+Balance due | $0.00

@@ -16,6 +16,7 @@
     </header>
 
     {{ with .Notice }}<p class="commerce-notice commerce-saved" role="status">{{ . }}</p>{{ end }}
+    {{ with .LeftOut }}{{ template "left_out" . }}{{ end }}
 
     {{ if .PublishError }}<p class="commerce-notice commerce-error" role="alert">Add a public pickup address before putting the store live for orders.</p>{{ end }}
 
@@ -34,6 +35,7 @@
         {{ if .Enabled }}<p><button type="button" class="commerce-button" data-share-url="{{ .StoreURL }}" hidden>Share your store</button></p>{{ end }}
         <p class="commerce-muted"><a class="commerce-link" href="/online-store/domain">Use your own domain</a></p>
         <p class="commerce-muted">{{ if .Products }}{{ .Products }} product{{ if ne .Products 1 }}s{{ end }} for sale online.{{ else }}No products are for sale online yet, so customers would see an empty store. <a class="commerce-link" href="/online-store/products">Choose products</a>{{ end }}</p>
+        {{ template "quote_only" .QuoteOnly }}
         {{ if and .Ordering (not .PickupAddress) }}
         <p class="commerce-notice">{{ if and .Enabled .LegacyPickup }}Existing pickup stays on while you add a public address.{{ else }}Add a public pickup address before accepting pickup orders.{{ end }}</p>
         {{ end }}
@@ -66,7 +68,7 @@
         </ul>
     </section>
     {{ end }}
-    {{ with .Readiness }}{{ if not .Ready }}{{ template "later_todo" . }}{{ end }}{{ end }}
+    {{ with .Readiness }}{{ if or (not .Ready) .TaxAsked }}{{ template "later_todo" . }}{{ end }}{{ end }}
     {{ end }}
     {{ else }}
     {{ template "go_online" . }}
@@ -97,6 +99,36 @@
                 <label>Closes <input type="time" name="closes-{{ .Weekday }}" value="{{ .Closes }}"></label>
             </fieldset>
             {{ end }}
+            <div id="same-hours-row"><button type="button" class="commerce-button commerce-secondary" id="same-hours" hidden></button><p class="commerce-muted" id="same-hours-done" role="status"></p></div>
+            <script>
+            // One day's hours for every day (#1463). It only fills in the form:
+            // nothing changes until Save pickup hours.
+            (function () {
+                var button = document.getElementById("same-hours"), done = document.getElementById("same-hours-done");
+                var days = Array.prototype.map.call(button.form.querySelectorAll("fieldset"), function (f) {
+                    var times = f.querySelectorAll("input[type=time]");
+                    return { box: f, name: f.querySelector("legend").textContent, opens: times[0], closes: times[1] };
+                }).filter(function (d) { return d.opens && d.closes; });
+                function first() { return days.filter(function (d) { return d.opens.value && d.closes.value; })[0]; }
+                function same(d) { return days.every(function (o) { return o.opens.value === d.opens.value && o.closes.value === d.closes.value; }); }
+                function show() {
+                    var d = first();
+                    button.hidden = !d || same(d);
+                    if (!d) return;
+                    button.textContent = "Use " + d.name + "\u2019s hours every day";
+                    // Offered right under the day that was filled in.
+                    if (d.box.nextElementSibling !== button.parentNode) d.box.after(button.parentNode);
+                }
+                button.form.addEventListener("input", function () { done.textContent = ""; show(); });
+                button.addEventListener("click", function () {
+                    var d = first();
+                    days.forEach(function (o) { o.opens.value = d.opens.value; o.closes.value = d.closes.value; });
+                    show();
+                    done.textContent = "Every day now has " + d.name + "\u2019s hours. Clear any day you\u2019re closed, then save.";
+                });
+                show();
+            })();
+            </script>
             <label class="commerce-field">
                 <span>Prep time in minutes <span class="commerce-optional">(optional)</span></span>
                 <input type="number" name="prep" min="0" max="720" inputmode="numeric" value="{{ .PrepMinutes }}">
@@ -121,6 +153,30 @@
                 <input type="number" name="slot-capacity" min="1" max="100" inputmode="numeric"{{ if .SlotCapacity }} value="{{ .SlotCapacity }}"{{ end }}>
             </label>
             <div class="commerce-actions"><button class="commerce-button">Save pickup times</button></div>
+        </form>
+        <form method="post" class="commerce-stack" id="pickup-rules" aria-describedby="pickup-rules-hint">
+            <input type="hidden" name="action" value="pickup-rules">
+            <h3>Order rules</h3>
+            <p class="commerce-muted" id="pickup-rules-hint" role="status">{{ .RulesSummary }}</p>
+            <label class="commerce-field">
+                <span>Hours you have to accept an order <span class="commerce-optional">(1 to 168)</span></span>
+                <input type="number" name="accept-hours" min="1" max="168" required inputmode="numeric" value="{{ .PickupRules.AcceptHours }}">
+            </label>
+            <label class="commerce-check">
+                <input type="checkbox" name="hold-booked"{{ if .PickupRules.HoldBooked }} checked{{ end }}>
+                <span>Keep an order booked for a later time until that time has ended</span>
+            </label>
+            <label class="commerce-field">
+                <span>Days you keep a ready order <span class="commerce-optional">(0 to 60)</span></span>
+                <input type="number" name="collect-days" min="0" max="60" required inputmode="numeric" value="{{ .PickupRules.CollectDays }}">
+                <span class="commerce-muted">{{ if .AutoCancel }}Then it is cancelled and its items go back into stock. {{ end }}Enter 0 to keep it until you cancel it yourself. For food that won't keep, cancel it yourself and correct the stock.</span>
+            </label>
+            <label class="commerce-field">
+                <span>Changes and cancellations <span class="commerce-optional">(optional)</span></span>
+                <textarea name="policy-note" maxlength="300" rows="3" placeholder="Call us at least an hour before your pickup time to change an order.">{{ .PickupRules.Note }}</textarea>
+                <span class="commerce-muted">Shown at checkout and on the customer's order page.</span>
+            </label>
+            <div class="commerce-actions"><button class="commerce-button">Save order rules</button></div>
         </form>
         <h3>Closed days</h3>
         {{ if .Closures }}
@@ -267,7 +323,7 @@ if (slug && preview) {
     });
 }
 </script>
-<script defer src="/static/js/ask-aum.js?v=6" data-mode="shop"></script></body>
+<script defer src="/static/js/ask-aum.js?v=9c0e4039" data-mode="shop"></script></body>
 </html>
 
 {{ define "launch_checklist" }}
@@ -289,7 +345,7 @@ if (slug && preview) {
     <div class="commerce-notice" role="status" data-price-warnings>
         <p><strong>Check these prices.</strong> They look wrong. Nothing has been changed; edit them if they're mistakes.</p>
         <ul>
-            {{ range .Warnings }}<li>{{ .Name }}: {{ money .PriceCents }} is {{ .Reason }}{{ if .CostCents }} (cost {{ money .CostCents }}){{ end }}. <a class="commerce-link" href="/online-store/products#product-{{ .ProductID }}">Check price</a></li>{{ end }}
+            {{ range .Warnings }}<li>{{ .Name }}: {{ money $.Currency .PriceCents }} is {{ .Reason }}{{ if .CostCents }} (cost {{ money $.Currency .CostCents }}){{ end }}. <a class="commerce-link" href="/online-store/products#product-{{ .ProductID }}">Check price</a></li>{{ end }}
         </ul>
     </div>
     {{ end }}
@@ -315,9 +371,9 @@ if (slug && preview) {
      needed only to take orders, so it is a to-do list, not a gate. */}}
 <section class="commerce-card commerce-stack" id="later-todo" aria-labelledby="later-heading">
     <h2 id="later-heading">Later to-do</h2>
-    <p class="commerce-muted">Your store is online. Finish these when you're ready to take orders online.</p>
+    <p class="commerce-muted">{{ if .Ready }}Your store is online and taking orders. One thing is still open.{{ else }}Your store is online. Finish these when you're ready to take orders online.{{ end }}</p>
     <ul class="commerce-stack launch-list">
-        {{ range .Checks }}{{ if and (not .Done) (ne .Key "live") }}
+        {{ range .Checks }}{{ if and (not .Done) (ne .Key "live") (or (not $.Ready) (eq .Key "tax")) }}
         <li data-check="{{ .Key }}">{{ .Label }}<br><span class="commerce-muted">{{ .Hint }}</span> <a class="commerce-link" href="{{ .Href }}">Do it</a></li>
         {{ end }}{{ end }}
     </ul>

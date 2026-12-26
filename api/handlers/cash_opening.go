@@ -25,7 +25,7 @@ type CashOpeningStore interface {
 
 // CashOpeningHandler shows the cash history before the first synced drawer
 // day and lets the owner confirm clearing it to Opening balance equity, once.
-// Owners and administrators may review it; only the owner confirms, and the
+// Owners, administrators and accountants may review it; only the owner confirms, and the
 // store checks that again inside the posting transaction.
 type CashOpeningHandler struct {
 	renderer *render.Renderer
@@ -38,7 +38,7 @@ func NewCashOpeningHandler(r *render.Renderer, store CashOpeningStore) *CashOpen
 
 func (h *CashOpeningHandler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	acct, ok := AccountFrom(r.Context())
-	if !ok || acct.Workspace == nil || !acct.CanManageTeam() {
+	if !ok || acct.Workspace == nil || !mayUseBooks(r, acct) {
 		http.Error(w, "Only an owner or administrator can review the opening cash adjustment.", http.StatusForbidden)
 		return
 	}
@@ -115,7 +115,7 @@ func (h *CashOpeningHandler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		if amount < 0 {
 			amount = -amount
 		}
-		view.Amount = render.USD(domain.Dollars(amount))
+		view.Amount = businessCurrency(r).Format(domain.Dollars(amount))
 		switch {
 		case state.Adjusted:
 			view.State = "done"

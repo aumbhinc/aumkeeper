@@ -33,6 +33,8 @@ type BooksLocker interface {
 	Close(ctx context.Context, workspaceID, userID int, through time.Time) error
 	Reopen(ctx context.Context, workspaceID, userID int, through time.Time, reason string) error
 	History(ctx context.Context, workspaceID, limit int) ([]accounting.LockEvent, error)
+	// TrialBalance reads the books at the end of a day (#585).
+	TrialBalance(ctx context.Context, workspaceID, userID int, asOf time.Time) (accounting.TrialBalance, error)
 }
 
 // WithBooks adds the close-the-books actions.
@@ -45,9 +47,10 @@ func NewLedgerHandler(r *render.Renderer, svc *services.LedgerService) *LedgerHa
 func (h *LedgerHandler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	// The ledger holds every sale, expense and payroll payout, so only an
 	// owner or administrator may read, change or export it, as with the
-	// accountant export and the cash drawer. With no account in the
-	// context (local mode, no database) there is nothing to protect.
-	if acct, ok := AccountFrom(r.Context()); ok && !acct.CanManageTeam() {
+	// accountant export and the cash drawer. An accountant reads and
+	// exports it (#1537). With no account in the context (local mode, no
+	// database) there is nothing to protect.
+	if acct, ok := AccountFrom(r.Context()); ok && !mayUseBooks(r, acct) {
 		http.Error(w, "Only an owner or administrator can see the ledger.", http.StatusForbidden)
 		return
 	}
@@ -71,6 +74,8 @@ func (h *LedgerHandler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		h.add(w, r)
 	case (r.URL.Path == "/ledger/close-books" || r.URL.Path == "/ledger/reopen-books") && r.Method == http.MethodPost:
 		h.changeLock(w, r)
+	case r.URL.Path == TrialBalancePath:
+		h.trialBalance(w, r)
 	case strings.HasPrefix(r.URL.Path, "/ledger/") && strings.HasSuffix(r.URL.Path, "/delete") && r.Method == http.MethodPost:
 		h.delete(w, r)
 	case r.URL.Path == "/ledger" || r.URL.Path == "/ledger/close-books" || r.URL.Path == "/ledger/reopen-books" || strings.HasSuffix(r.URL.Path, "/delete"):
@@ -103,6 +108,9 @@ func (h *LedgerHandler) page(w http.ResponseWriter, r *http.Request, status int,
 	v := &data.Ledger
 	v.From, v.To = from.Format(time.DateOnly), to.Format(time.DateOnly)
 	v.Error, v.Form = errMsg, form
+	if v.Form.RequestKey == "" {
+		v.Form.RequestKey = newFormToken()
+	}
 
 	if h.Ledger == nil {
 		v.Unavailable = true
@@ -122,6 +130,9 @@ func (h *LedgerHandler) page(w http.ResponseWriter, r *http.Request, status int,
 		v.Notice = "Books closed."
 	case "reopened":
 		v.Notice = "Books reopened. The change is recorded."
+	}
+	if n := listNotice(r, services.ListExpenses); n != "" {
+		v.Notice = n
 	}
 	h.booksPanel(r, v)
 
@@ -183,12 +194,16 @@ func (h *LedgerHandler) add(w http.ResponseWriter, r *http.Request) {
 		Category:    r.PostFormValue("category"),
 		Description: r.PostFormValue("description"),
 		Amount:      strings.TrimSpace(r.PostFormValue("amount")),
+		// Kept on a re-rendered form, so retrying after a failed save
+		// cannot record twice. Empty from an older form: no protection.
+		RequestKey: r.PostFormValue("requestKey"),
 	}
 	// Keep the range the user was looking at.
 	from, to, _ := h.dateRange(r.Context(), url.Values{"from": {r.PostFormValue("from")}, "to": {r.PostFormValue("to")}})
 
-	entry := domain.LedgerEntry{WorkspaceID: workspaceID(r), Kind: form.Kind, Category: form.Category, Description: form.Description}
+	entry := domain.LedgerEntry{WorkspaceID: workspaceID(r), Kind: form.Kind, Category: form.Category, Description: form.Description, RequestKey: form.RequestKey}
 	errs := map[string]string{}
+	status := http.StatusUnprocessableEntity
 	if d, err := time.Parse(time.DateOnly, form.Date); err != nil {
 		errs["date"] = "Enter a date such as 2026-12-06."
 	} else {
@@ -211,6 +226,15 @@ func (h *LedgerHandler) add(w http.ResponseWriter, r *http.Request) {
 		switch {
 		case errors.As(err, &fe):
 			errs[fe.Field] = fe.Msg
+		case errors.Is(err, accounting.ErrPeriodClosed):
+			errs["date"] = err.Error()
+		case errors.Is(err, repository.ErrFormKeyUsed):
+			// A fresh key, so the owner can add this one after checking.
+			status, form.RequestKey = http.StatusConflict, ""
+			errs["form"] = "This form was already used to save a different entry, so nothing new was saved. Check your ledger, then add this entry again if you still need it."
+		case errors.Is(err, repository.ErrFormKey):
+			status, form.RequestKey = http.StatusBadRequest, ""
+			errs["form"] = "The page was out of date, so nothing was saved. Check your ledger, then try again."
 		case err != nil:
 			log.Println("❌ AddEntry error:", err)
 			errs["form"] = "The entry could not be saved. Please try again."
@@ -219,7 +243,7 @@ func (h *LedgerHandler) add(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 	}
-	h.page(w, r, http.StatusUnprocessableEntity, from, to, "", form, errs)
+	h.page(w, r, status, from, to, "", form, errs)
 }
 
 func (h *LedgerHandler) delete(w http.ResponseWriter, r *http.Request) {
@@ -236,6 +260,14 @@ func (h *LedgerHandler) delete(w http.ResponseWriter, r *http.Request) {
 	switch {
 	case errors.Is(err, repository.ErrNotFound):
 		http.NotFound(w, r)
+	case errors.Is(err, accounting.ErrPeriodClosed):
+		msg := "This entry was not deleted, because its date is closed."
+		var pc *accounting.PeriodClosedError
+		if errors.As(err, &pc) {
+			msg = fmt.Sprintf("This entry was not deleted, because the books are closed through %s. The owner can reopen them first.", pc.ClosedThrough.Format("2 Jan 2006"))
+		}
+		from, to, _ := h.dateRange(r.Context(), url.Values{"from": {r.PostFormValue("from")}, "to": {r.PostFormValue("to")}})
+		h.page(w, r, http.StatusUnprocessableEntity, from, to, msg, render.LedgerForm{Kind: domain.LedgerExpense, Date: h.Ledger.Today(r.Context()).Format(time.DateOnly)}, nil)
 	case err != nil:
 		log.Println("❌ DeleteEntry error:", err)
 		http.Error(w, "The entry could not be deleted. Please try again.", http.StatusInternalServerError)

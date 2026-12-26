@@ -29,6 +29,8 @@ type SubscriptionRepository interface {
 	// PendingOrder returns the workspace's open order (ErrNotFound if none).
 	PendingOrder(ctx context.Context, workspaceID int) (domain.PlanOrder, error)
 	// CancelOrder cancels the workspace's open order (ErrNotFound if none).
+	// It returns ErrOrderHasPayments while money recorded on the order has
+	// not been refunded (#938).
 	CancelOrder(ctx context.Context, workspaceID, orderID int) error
 	// Orders lists orders from every workspace, newest first, with the
 	// workspace's name: open ones only when pendingOnly.
@@ -37,7 +39,9 @@ type SubscriptionRepository interface {
 	// workspace on that plan through the end of the purchased periods
 	// (counted on from the current paid-through day, if later than
 	// today). It returns ErrNotFound if the order is not open.
-	// A launch offer order always activates LaunchOfferMonths.
+	// A launch offer order always activates LaunchOfferMonths. When earlier
+	// payments fixed the order's periods, other periods return
+	// ErrPaymentPeriods.
 	ActivateOrder(ctx context.Context, orderID, periods int, interval domain.BillingInterval, by string, today time.Time) (domain.PlanOrder, time.Time, error)
 	// LaunchOffer reports the first-year start fee and whether the
 	// workspace may claim one. CreateOrder claims it for an order with
@@ -182,14 +186,16 @@ func (t stripeEventTx) SaveSubscription(ctx context.Context, workspaceID int, su
 const orderColumns = `o.id, o.workspace_id, COALESCE(w.name, ''), o.plan, o.locations,
 	o.contact_name, o.contact_phone, o.notes, o.status, COALESCE(o.created_by, 0),
 	o.created_by_email, o.created_at, COALESCE(o.weeks_paid, o.months_paid, 0), o.activated_at, o.activated_by_email,
-	o.billing_interval, o.unit_price_cents, o.launch_offer, o.start_fee_cents, COALESCE(w.currency, '')`
+	o.billing_interval, o.unit_price_cents, o.launch_offer, o.start_fee_cents, COALESCE(o.periods_due, 0),
+	COALESCE((SELECT ` + fullRefundSQL + ` FROM subscriptions s WHERE s.workspace_id = o.workspace_id), 'changed'),
+	COALESCE(w.currency, '')`
 
 func scanOrder(row interface{ Scan(...any) error }) (domain.PlanOrder, error) {
 	var o domain.PlanOrder
 	err := row.Scan(&o.ID, &o.WorkspaceID, &o.WorkspaceName, &o.Plan, &o.Locations,
 		&o.ContactName, &o.ContactPhone, &o.Notes, &o.Status, &o.CreatedBy,
 		&o.CreatedByEmail, &o.CreatedAt, &o.PeriodsPaid, &o.ActivatedAt, &o.ActivatedBy,
-		&o.Rate.Interval, &o.Rate.UnitCents, &o.LaunchOffer, &o.StartFeeCents, &o.WorkspaceCurrency)
+		&o.Rate.Interval, &o.Rate.UnitCents, &o.LaunchOffer, &o.StartFeeCents, &o.PeriodsDue, &o.FullRefund, &o.WorkspaceCurrency)
 	return o, err
 }
 
@@ -258,14 +264,27 @@ func (r *subscriptionRepository) CancelOrder(ctx context.Context, workspaceID, o
 		return err
 	}
 	defer tx.Rollback(ctx)
-	tag, err := tx.Exec(ctx, `
-		UPDATE plan_orders SET status = 'cancelled'
-		WHERE id = $1 AND workspace_id = $2 AND status = 'pending'`, orderID, workspaceID)
+	// Lock the order before reading its payments, as recording one does, so
+	// a payment that arrives at the same time is never left behind.
+	var id int
+	err = tx.QueryRow(ctx, `
+		SELECT id FROM plan_orders
+		WHERE id = $1 AND workspace_id = $2 AND status = 'pending' FOR UPDATE`, orderID, workspaceID).Scan(&id)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return ErrNotFound
+	}
 	if err != nil {
 		return fmt.Errorf("cancel plan order: %w", err)
 	}
-	if tag.RowsAffected() == 0 {
-		return ErrNotFound
+	paid, err := netPaid(ctx, tx, orderID)
+	if err != nil {
+		return err
+	}
+	if paid > 0 {
+		return ErrOrderHasPayments
+	}
+	if _, err := tx.Exec(ctx, `UPDATE plan_orders SET status = 'cancelled' WHERE id = $1`, orderID); err != nil {
+		return fmt.Errorf("cancel plan order: %w", err)
 	}
 	return tx.Commit(ctx)
 }
@@ -305,12 +324,44 @@ func paidThroughFrom(start string) string {
 	                      ((` + start + `)::date + make_interval(months => $2::int, weeks => $3::int))::date AS finish) d)`
 }
 
-func (r *subscriptionRepository) ActivateOrder(ctx context.Context, orderID, periods int, interval domain.BillingInterval, by string, today time.Time) (domain.PlanOrder, time.Time, error) {
-	tx, err := r.repos.beginAudited(ctx)
+// activateOrderTx marks an open order paid for the given periods inside tx
+// and puts its workspace on that plan (see ActivateOrder). It also keeps
+// the subscription it replaces, so a full refund can restore it.
+func activateOrderTx(ctx context.Context, tx pgx.Tx, orderID, periods int, interval domain.BillingInterval, by string, today time.Time) (domain.PlanOrder, time.Time, error) {
+	// Lock the order, then the plan (the order refunds use), so what is
+	// kept for a later refund is what this activation replaces.
+	var workspaceID int
+	var periodsDue *int
+	err := tx.QueryRow(ctx, `
+		SELECT workspace_id, CASE WHEN launch_offer THEN NULL ELSE periods_due END
+		FROM plan_orders WHERE id = $1 AND status = 'pending' AND billing_interval = $2 FOR UPDATE`,
+		orderID, interval).Scan(&workspaceID, &periodsDue)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return domain.PlanOrder{}, time.Time{}, ErrNotFound
+	}
 	if err != nil {
 		return domain.PlanOrder{}, time.Time{}, fmt.Errorf("activate plan order: %w", err)
 	}
-	defer tx.Rollback(ctx)
+	// Payments already recorded were taken toward this many periods.
+	if periodsDue != nil && *periodsDue != periods {
+		return domain.PlanOrder{}, time.Time{}, ErrPaymentPeriods
+	}
+	var before *time.Time
+	err = tx.QueryRow(ctx, `
+		SELECT CASE WHEN payment_method = 'in_person' THEN paid_through END
+		FROM subscriptions WHERE workspace_id = $1 FOR UPDATE`, workspaceID).Scan(&before)
+	if err != nil && !errors.Is(err, pgx.ErrNoRows) {
+		return domain.PlanOrder{}, time.Time{}, fmt.Errorf("activate plan order: %w", err)
+	}
+
+	if _, err := tx.Exec(ctx, `
+		UPDATE plan_orders o
+		SET status_before = s.status, plan_before = s.plan, locations_before = s.locations,
+		    billing_interval_before = s.billing_interval, unit_price_cents_before = s.unit_price_cents,
+		    payment_method_before = s.payment_method
+		FROM subscriptions s WHERE o.id = $1 AND s.workspace_id = o.workspace_id`, orderID); err != nil {
+		return domain.PlanOrder{}, time.Time{}, fmt.Errorf("activate plan order: %w", err)
+	}
 
 	var months, weeks int
 	err = tx.QueryRow(ctx, `
@@ -361,6 +412,32 @@ func (r *subscriptionRepository) ActivateOrder(ctx context.Context, orderID, per
 		return domain.PlanOrder{}, time.Time{}, fmt.Errorf("record plan activation: %w", err)
 	}
 
+	if _, err := tx.Exec(ctx, `
+		UPDATE plan_orders
+		SET periods_due = COALESCE(weeks_paid, months_paid), paid_through_before = $2, paid_through_after = $3
+		WHERE id = $1`, orderID, before, paidThrough); err != nil {
+		return domain.PlanOrder{}, time.Time{}, fmt.Errorf("activate plan order: %w", err)
+	}
+	o.PeriodsDue = o.PeriodsPaid
+	return o, paidThrough, nil
+}
+
+func (r *subscriptionRepository) ActivateOrder(ctx context.Context, orderID, periods int, interval domain.BillingInterval, by string, today time.Time) (domain.PlanOrder, time.Time, error) {
+	tx, err := r.repos.beginAudited(ctx)
+	if err != nil {
+		return domain.PlanOrder{}, time.Time{}, fmt.Errorf("activate plan order: %w", err)
+	}
+	defer tx.Rollback(ctx)
+
+	o, paidThrough, err := activateOrderTx(ctx, tx, orderID, periods, interval, by, today)
+	if err != nil {
+		return domain.PlanOrder{}, time.Time{}, err
+	}
+	// Record what was collected in the payment ledger (#938), so the order
+	// can be refunded later. Earlier partial payments count toward it.
+	if _, err := recordBalancePaid(ctx, tx, o, by); err != nil {
+		return domain.PlanOrder{}, time.Time{}, err
+	}
 	if err := tx.Commit(ctx); err != nil {
 		return domain.PlanOrder{}, time.Time{}, fmt.Errorf("activate plan order: %w", err)
 	}

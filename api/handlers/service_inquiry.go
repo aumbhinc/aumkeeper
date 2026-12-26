@@ -25,6 +25,7 @@ import (
 
 	"github.com/jackc/pgx/v5"
 
+	"aumkeeper/internal/httpsec"
 	"aumkeeper/internal/mail"
 	"aumkeeper/internal/pickupmail"
 	"aumkeeper/internal/render"
@@ -122,7 +123,7 @@ func inquiryProblems(f inquiryForm) []checkoutFieldError {
 
 func renderInquiry(w http.ResponseWriter, status int, view inquiryView) {
 	w.Header().Set("Content-Type", "text/html; charset=utf-8")
-	w.Header().Set("Referrer-Policy", "no-referrer")
+	w.Header().Set("Referrer-Policy", "strict-origin")
 	w.WriteHeader(status)
 	_ = commercePages.ExecuteTemplate(w, "inquiry.html", view)
 }
@@ -276,7 +277,9 @@ func NewServiceInquiriesHandler(db repository.CommerceDB, loc *time.Location) ht
 			return
 		}
 		if r.Method == http.MethodPost {
-			if r.Header.Get("Sec-Fetch-Site") != "same-origin" {
+			// The site-wide rule, which also accepts browsers that send only
+			// Origin, such as Safari before 16.4 (#144, #1347).
+			if !httpsec.IsSameOrigin(r) {
 				http.Error(w, "Invalid request origin", http.StatusForbidden)
 				return
 			}

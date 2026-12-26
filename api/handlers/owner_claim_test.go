@@ -14,6 +14,7 @@ import (
 	"time"
 
 	"aumkeeper/internal/domain"
+	"aumkeeper/internal/httpsec"
 	mailer "aumkeeper/internal/mail"
 	"aumkeeper/internal/repository"
 	"aumkeeper/internal/services"
@@ -36,11 +37,12 @@ func (m *claimMail) Send(_ context.Context, msg mailer.Message) error {
 var claimTokenRE = regexp.MustCompile(`/claim/([A-Za-z0-9_-]{43})`)
 
 type claimEnv struct {
-	pool *pgxpool.Pool
-	ctx  context.Context
-	mux  *http.ServeMux
-	mail *claimMail
-	ws   int
+	auditStart int64
+	pool       *pgxpool.Pool
+	ctx        context.Context
+	mux        *http.ServeMux
+	mail       *claimMail
+	ws         int
 }
 
 func newClaimEnv(t *testing.T) *claimEnv {
@@ -59,7 +61,7 @@ func newClaimEnv(t *testing.T) *claimEnv {
 	}
 	mux.Handle("GET /claim/{token}", claim)
 	mux.Handle("POST /claim/{token}", claim)
-	e := &claimEnv{pool: pool, ctx: ctx, mux: mux, mail: mm}
+	e := &claimEnv{auditStart: prospectAuditStart(t, pool), pool: pool, ctx: ctx, mux: mux, mail: mm}
 	name := fmt.Sprintf("Claim Test %d", time.Now().UnixNano())
 	if w := prospectDo(mux, prospectAdmin, "POST", "/admin/prospects", url.Values{"name": {name}, "address": {"1 Main St"}, "timezone": {"America/Denver"}}); w.Code != http.StatusSeeOther {
 		t.Fatalf("create: %d", w.Code)
@@ -138,7 +140,7 @@ func TestOwnerClaimInviteEmailOnlyAndAdminGate(t *testing.T) {
 		!strings.Contains(page.Body.String(), "This sends an email to this address now") {
 		t.Fatalf("admin page: %d", page.Code)
 	}
-	e.pool.QueryRow(e.ctx, `SELECT count(*) FROM prospect_audit WHERE workspace_id=$1 AND admin_email=$2 AND action='claim_invite'`, e.ws, prospectAdmin).Scan(&n)
+	e.pool.QueryRow(e.ctx, `SELECT count(*) FROM prospect_audit WHERE id > $3 AND workspace_id=$1 AND admin_email=$2 AND action='claim_invite'`, e.ws, prospectAdmin, e.auditStart).Scan(&n)
 	if n != 1 {
 		t.Fatalf("claim_invite audit = %d", n)
 	}
@@ -170,7 +172,9 @@ func TestOwnerClaimSucceedsOnceAndPreservesData(t *testing.T) {
 		t.Fatal("opening the link changed the workspace")
 	}
 	cross := httptest.NewRecorder()
-	e.mux.ServeHTTP(cross, httptest.NewRequest("POST", "/claim/"+token, nil))
+	evil := httptest.NewRequest("POST", "/claim/"+token, nil)
+	evil.Header.Set("Origin", "https://evil.test")
+	e.mux.ServeHTTP(cross, evil)
 	if cross.Code != http.StatusForbidden {
 		t.Fatalf("cross-site claim: %d, want 403", cross.Code)
 	}
@@ -197,7 +201,7 @@ func TestOwnerClaimSucceedsOnceAndPreservesData(t *testing.T) {
 	var claimed int
 	e.pool.QueryRow(e.ctx, `SELECT count(*) FROM ownership_claims WHERE workspace_id=$1 AND accepted_user_id=$2 AND accepted_at IS NOT NULL`, e.ws, uid).Scan(&claimed)
 	var audited int
-	e.pool.QueryRow(e.ctx, `SELECT count(*) FROM prospect_audit WHERE workspace_id=$1 AND action='claimed'`, e.ws).Scan(&audited)
+	e.pool.QueryRow(e.ctx, `SELECT count(*) FROM prospect_audit WHERE id > $2 AND workspace_id=$1 AND action='claimed'`, e.ws, e.auditStart).Scan(&audited)
 	if claimed != 1 || audited != 1 {
 		t.Fatalf("claim rows=%d audit=%d", claimed, audited)
 	}
@@ -211,6 +215,33 @@ func TestOwnerClaimSucceedsOnceAndPreservesData(t *testing.T) {
 		if w := prospectDo(e.mux, prospectAdmin, parts[0], parts[1], url.Values{"email": {uniqueEmail("x")}, "confirm": {"yes"}}); w.Code != http.StatusNotFound {
 			t.Errorf("%s after claim: %d, want 404", p, w.Code)
 		}
+	}
+}
+
+// Safari before 16.4 sends Origin and no Sec-Fetch-Site (#1357). The page's
+// Referrer-Policy matters too: under no-referrer the browser would send
+// "Origin: null", which is refused.
+func TestOwnerClaimWithOriginOnly(t *testing.T) {
+	e := newClaimEnv(t)
+	token, _ := e.invite(t, uniqueEmail("safari-owner"))
+	page := e.claim("GET", token)
+	if got := page.Header().Get("Referrer-Policy"); page.Code != http.StatusOK || got != "strict-origin" {
+		t.Fatalf("claim page: %d, Referrer-Policy %q, want strict-origin", page.Code, got)
+	}
+	post := func(origin string) *httptest.ResponseRecorder {
+		req := httptest.NewRequest("POST", "https://claim.example.test/claim/"+token, nil)
+		req.Header.Set("Origin", origin)
+		w := httptest.NewRecorder()
+		e.mux.ServeHTTP(w, req)
+		return w
+	}
+	for _, origin := range []string{"https://evil.test", "https://shop.claim.example.test", "null"} {
+		if w := post(origin); w.Code != http.StatusForbidden || len(w.Header().Values("Set-Cookie")) != 0 {
+			t.Errorf("claim from Origin %q: %d, want 403 and no session", origin, w.Code)
+		}
+	}
+	if w := post("https://claim.example.test"); w.Code != http.StatusSeeOther || !strings.Contains(strings.Join(w.Header().Values("Set-Cookie"), ";"), SessionCookie) {
+		t.Fatalf("claim with Origin only: %d, want a redirect and a session", w.Code)
 	}
 }
 
@@ -301,5 +332,20 @@ func TestOwnerClaimConcurrentExactlyOne(t *testing.T) {
 	e.pool.QueryRow(e.ctx, `SELECT count(*) FROM workspace_members WHERE workspace_id=$1 AND role='owner'`, e.ws).Scan(&owners)
 	if ok != 1 || notFound != 1 || owners != 1 {
 		t.Fatalf("codes=%v owners=%d, want exactly one success", codes, owners)
+	}
+}
+
+// Accepting a claim link needs no session, so another site must not be able
+// to post it for a visitor whose old browser sends neither Origin nor
+// Sec-Fetch-Site (review of #1361).
+func TestOwnerClaimRefusesAPostWithNoOrigin(t *testing.T) {
+	e := newClaimEnv(t)
+	token, _ := e.invite(t, uniqueEmail("claim-no-origin"))
+	req := httptest.NewRequest(http.MethodPost, "https://claim.example.test/claim/"+token, nil)
+	req.Header.Set("Referer", "https://evil.test/lure.html")
+	w := httptest.NewRecorder()
+	httpsec.SameOrigin(e.mux, nil).ServeHTTP(w, req)
+	if signedIn := strings.Contains(strings.Join(w.Header().Values("Set-Cookie"), ";"), SessionCookie); w.Code != http.StatusForbidden || signedIn {
+		t.Errorf("status %d, session cookie set=%t; want 403 and no session", w.Code, signedIn)
 	}
 }

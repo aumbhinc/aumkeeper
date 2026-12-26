@@ -85,7 +85,8 @@ jobs:
           set -o pipefail
           # -coverpkg counts code exercised by any package's tests (most
           # handlers are tested end to end from cmd/myapp).
-          go test -p 1 -count=1 -covermode=atomic -coverpkg=./... -coverprofile=coverage.out ./... | tee test.out
+          # -timeout is per package; cmd/myapp outgrew go's 10 minutes (#1628).
+          go test -p 1 -count=1 -timeout 20m -covermode=atomic -coverpkg=./... -coverprofile=coverage.out ./... | tee test.out
       - name: Summary
         if: always()
         run: |

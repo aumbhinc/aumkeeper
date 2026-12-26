@@ -4,6 +4,8 @@ import (
 	"fmt"
 	"math"
 	"time"
+
+	"aumkeeper/internal/currency"
 )
 
 // Invoice statuses. An unpaid invoice becomes paid once its payments add
@@ -19,7 +21,10 @@ const (
 type Invoice struct {
 	ID          int
 	WorkspaceID int
-	Number      int // per workspace, shown as INV-0001
+	Number      int    // per workspace, shown as INV-0001
+	Currency    string // the business's ISO code; filled in by List
+	// Tax is the tax's name and the seller's registration number, to print.
+	Tax currency.Tax
 
 	OrderID  int
 	Order    Order // filled in by List: number, customer, items, notes

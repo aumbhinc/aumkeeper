@@ -30,7 +30,7 @@ func (e *ErrCodeTaken) Error() string {
 
 // ErrEditConflict is returned when a product changed since it was loaded
 // for editing.
-var ErrEditConflict = errors.New("the product was changed by someone else")
+var ErrEditConflict = errors.New("the record was changed by someone else")
 
 // ErrStockBelowZero is returned when a stock change would leave less than
 // none. Available is what's on hand.
@@ -135,6 +135,12 @@ func logEvents(ctx context.Context, tx pgx.Tx, workspaceID, productID int, by do
 // moveStock changes a locked product's stock by change, records why, and
 // returns the new balance. *ErrStockBelowZero when it would go negative.
 func moveStock(ctx context.Context, tx pgx.Tx, workspaceID, productID, change int, reason, note string, orderID int, by domain.User) (int, error) {
+	return moveStockKeyed(ctx, tx, workspaceID, productID, change, reason, note, orderID, by, "")
+}
+
+// moveStockKeyed is moveStock recording the form's one-time key ("" for
+// none) on the movement.
+func moveStockKeyed(ctx context.Context, tx pgx.Tx, workspaceID, productID, change int, reason, note string, orderID int, by domain.User, key string) (int, error) {
 	if change == 0 {
 		var bal int
 		err := tx.QueryRow(ctx, `SELECT stock_quantity FROM products WHERE id = $1`, productID).Scan(&bal)
@@ -156,9 +162,9 @@ func moveStock(ctx context.Context, tx pgx.Tx, workspaceID, productID, change in
 		return 0, fmt.Errorf("move stock: %w", err)
 	}
 	if _, err := tx.Exec(ctx, `
-		INSERT INTO stock_movements (workspace_id, product_id, change, balance, reason, note, order_id, user_id, user_email)
-		VALUES ($1, $2, $3, $4, $5, $6, NULLIF($7, 0), $8, $9)`,
-		workspaceID, productID, change, bal, reason, note, orderID, nullIfZero(by.ID), by.Email); err != nil {
+		INSERT INTO stock_movements (workspace_id, product_id, change, balance, reason, note, order_id, user_id, user_email, request_key)
+		VALUES ($1, $2, $3, $4, $5, $6, NULLIF($7, 0), $8, $9, NULLIF($10, ''))`,
+		workspaceID, productID, change, bal, reason, note, orderID, nullIfZero(by.ID), by.Email, key); err != nil {
 		return 0, fmt.Errorf("record stock movement: %w", err)
 	}
 	return bal, nil
@@ -175,6 +181,9 @@ func loadCatalogExtras(ctx context.Context, q db, workspaceID int, products []do
 	for i, p := range products {
 		index[p.ID] = i
 		ids[i] = p.ID
+	}
+	if err := loadProductTax(ctx, q, workspaceID, ids, products, index); err != nil {
+		return err
 	}
 
 	packs := map[int]*domain.Pack{} // by pack id
@@ -262,6 +271,7 @@ func (r *productRepository) Get(ctx context.Context, workspaceID, id int) (domai
 	err := r.repos.DB.QueryRow(ctx, `
 		SELECT `+productColumns+`
 		FROM products p
+		JOIN workspaces w ON w.id = p.workspace_id
 		LEFT JOIN product_images i ON i.product_id = p.id
         LEFT JOIN product_families f ON f.workspace_id=p.workspace_id AND f.id=p.family_id
 		WHERE p.workspace_id = $1 AND p.id = $2`, workspaceID, id).Scan(productDest(&p)...)
@@ -304,17 +314,20 @@ func updateProductTx(ctx context.Context, tx pgx.Tx, p domain.Product, version t
 	if err := checkCodesFree(ctx, tx, p.WorkspaceID, p.ID, 0, append([]string{p.SKU}, p.Barcodes...)); err != nil {
 		return domain.Product{}, err
 	}
+	if err := productTaxCategory(ctx, tx, p); err != nil {
+		return domain.Product{}, err
+	}
 	familyID, err := resolveFamily(ctx, tx, &p)
 	if err != nil {
 		return domain.Product{}, err
 	}
 	err = tx.QueryRow(ctx, `
 		UPDATE products SET sku = $3, name = $4, brand = $5, description = $6, category = $7, unit = $8,
-		       price = $9, wholesale_price = $10, cost = $11, reorder_level = $12, status = $13, family_id=NULLIF($15::bigint,0),variant=$16,manufacturer=$17,part_number=$18,attributes=$19, updated_at = NOW()
+		       price = $9, wholesale_price = $10, cost = $11, reorder_level = $12, status = $13, family_id=NULLIF($15::bigint,0),variant=$16,manufacturer=$17,part_number=$18,attributes=$19,tax_category_id=NULLIF($20::bigint,0), updated_at = NOW()
 		WHERE workspace_id = $1 AND id = $2 AND updated_at = $14
 		RETURNING updated_at`,
 		p.WorkspaceID, p.ID, p.SKU, p.Name, p.Brand, p.Description, p.Category, p.Unit,
-		p.Price, p.WholesalePrice, p.Cost, p.ReorderLevel, p.Status, version, familyID, p.Variant, p.Manufacturer, p.PartNumber, p.Attributes,
+		p.Price, p.WholesalePrice, p.Cost, p.ReorderLevel, p.Status, version, familyID, p.Variant, p.Manufacturer, p.PartNumber, p.Attributes, p.TaxCategoryID,
 	).Scan(&p.UpdatedAt)
 	if errors.Is(err, pgx.ErrNoRows) {
 		var exists bool
@@ -453,6 +466,17 @@ func (r *productRepository) SetTiers(ctx context.Context, workspaceID, productID
 }
 
 func (r *productRepository) AdjustStock(ctx context.Context, workspaceID, productID int, change int, setTo *int, reason, note string, by domain.User) (domain.StockMovement, error) {
+	return r.adjustStock(ctx, workspaceID, productID, change, setTo, reason, note, by, "")
+}
+
+func (r *productRepository) AdjustStockOnce(ctx context.Context, workspaceID, productID int, change int, key, reason, note string, by domain.User) (domain.StockMovement, error) {
+	if !validReceiptKey(key) {
+		return domain.StockMovement{}, ErrFormKey
+	}
+	return r.adjustStock(ctx, workspaceID, productID, change, nil, reason, note, by, key)
+}
+
+func (r *productRepository) adjustStock(ctx context.Context, workspaceID, productID int, change int, setTo *int, reason, note string, by domain.User, key string) (domain.StockMovement, error) {
 	tx, err := r.repos.DB.Begin(ctx)
 	if err != nil {
 		return domain.StockMovement{}, fmt.Errorf("begin: %w", err)
@@ -472,14 +496,48 @@ func (r *productRepository) AdjustStock(ctx context.Context, workspaceID, produc
 	if err != nil {
 		return domain.StockMovement{}, fmt.Errorf("lock product: %w", err)
 	}
+	// With the product locked, an earlier movement with this key is visible.
+	// Checked before the stock limit: repeating a write-off of everything on
+	// hand is still the same write-off.
+	if key != "" {
+		var priorProduct, priorChange, priorBalance int
+		var priorReason, priorNote string
+		err := tx.QueryRow(ctx, `
+			SELECT product_id, change, balance, reason, note FROM stock_movements
+			WHERE workspace_id = $1 AND request_key = $2`, workspaceID, key).
+			Scan(&priorProduct, &priorChange, &priorBalance, &priorReason, &priorNote)
+		switch {
+		case err == nil:
+			if priorProduct != productID || priorChange != change || priorReason != reason || priorNote != note {
+				return domain.StockMovement{}, ErrFormKeyUsed
+			}
+			return domain.StockMovement{ProductID: productID, Change: change, Balance: priorBalance, Reason: reason, Note: note, UserEmail: by.Email}, nil
+		case !errors.Is(err, pgx.ErrNoRows):
+			return domain.StockMovement{}, fmt.Errorf("read stock key: %w", err)
+		}
+	}
 	if setTo != nil {
 		change = *setTo - have
 	}
 	if change == 0 {
+		if setTo != nil && *setTo == 0 {
+			if err := countZero(ctx, tx, workspaceID, productID, setToZeroNote(note), by); err != nil {
+				return domain.StockMovement{}, err
+			}
+			if err := tx.Commit(ctx); err != nil {
+				return domain.StockMovement{}, fmt.Errorf("commit: %w", err)
+			}
+		}
 		return domain.StockMovement{ProductID: productID, Balance: have, Reason: reason}, nil
 	}
-	bal, err := moveStock(ctx, tx, workspaceID, productID, change, reason, note, 0, by)
+	bal, err := moveStockKeyed(ctx, tx, workspaceID, productID, change, reason, note, 0, by, key)
 	if err != nil {
+		// The product lock orders repeats of one form, so a clash on the
+		// key is another product's submit running at the same time.
+		var pgErr *pgconn.PgError
+		if errors.As(err, &pgErr) && pgErr.Code == "23505" && pgErr.ConstraintName == "idx_stock_movements_request_key" {
+			return domain.StockMovement{}, ErrFormKeyUsed
+		}
 		return domain.StockMovement{}, err
 	}
 	if err := tx.Commit(ctx); err != nil {
@@ -533,12 +591,19 @@ func (r *productRepository) Events(ctx context.Context, workspaceID, productID, 
 	return out, rows.Err()
 }
 
+// Sales leaves out tax: a line's total holds it when the price did.
 func (r *productRepository) Sales(ctx context.Context, workspaceID, productID int, since time.Time) (domain.ProductSales, error) {
 	var s domain.ProductSales
 	err := r.repos.DB.QueryRow(ctx, `
-		SELECT COALESCE(SUM(i.quantity * i.pack_units), 0)::int, COALESCE(SUM(i.line_total), 0)::float8,
+		SELECT COALESCE(SUM(i.quantity * i.pack_units), 0)::int, 
+		       COALESCE(SUM(i.line_total - CASE WHEN o.tax_inclusive AND COALESCE(g.base, o.total) > 0
+		                                        THEN round(i.line_total * COALESCE(g.tax, o.tax) / COALESCE(g.base, o.total), 2) ELSE 0 END), 0)::float8,
 		       COUNT(DISTINCT o.id)::int
 		FROM order_items i JOIN orders o ON o.id = i.order_id
+		LEFT JOIN LATERAL ( -- the lines taxed as this one was; none say for an old order
+			SELECT SUM(a.tax_cents) / 100.0 AS tax, SUM(a.net_cents + a.tax_cents) / 100.0 AS base
+			FROM order_items a WHERE o.tax_inclusive AND a.order_id = o.id AND a.tax_kind = i.tax_kind AND a.tax_rate = i.tax_rate
+		) g ON TRUE
 		WHERE o.workspace_id = $1 AND i.product_id = $2 AND o.status <> 'cancelled' AND o.order_date >= $3`,
 		workspaceID, productID, since).Scan(&s.Units, &s.Revenue, &s.Orders)
 	if err != nil {
@@ -565,45 +630,41 @@ func (r *productRepository) Sales(ctx context.Context, workspaceID, productID in
 func (r *productRepository) salesProfit(ctx context.Context, workspaceID, productID int, since time.Time, s *domain.ProductSales) error {
 	var revenue, cost int64
 	var missing int
-	// The window runs over every line of the order, so the product's share
-	// of the order-level discount is the same whichever product is asked for.
+	// Shares are worked out over every line of the order, so the product's
+	// part is the same whichever product is asked for.
 	lineRows, err := r.repos.DB.Query(ctx, `
-		SELECT id, quantity, pack_units, cum, line, net, subtotal, unit_cost, sold
-		FROM (
-			SELECT i.id, i.product_id, i.quantity, i.pack_units,
-			       SUM((i.line_total*100)::bigint) OVER (PARTITION BY o.id ORDER BY i.id)::bigint AS cum,
-			       (i.line_total*100)::bigint AS line,
-			       ((o.total-o.tax)*100)::bigint AS net, (o.subtotal*100)::bigint AS subtotal,
-			       (i.unit_cost_snapshot*100)::bigint AS unit_cost, o.order_date >= $3 AS sold
-			FROM orders o JOIN order_items i ON i.order_id = o.id
-			WHERE o.workspace_id = $1 AND o.status = 'fulfilled'
-			  AND (o.order_date >= $3 OR EXISTS (
-			    SELECT 1 FROM sale_reversals v WHERE v.order_id = o.id AND v.reversal_date >= $3))
-		) l WHERE product_id = $2 ORDER BY id`, workspaceID, productID, since)
+		WITH `+lineSharesSQL+`
+		SELECT id, quantity, pack_units, lo::bigint, hi::bigint, base::bigint, tax::bigint,
+		       (unit_cost_snapshot*100)::bigint, order_date >= $2::date
+		FROM lines WHERE product_id = $4 ORDER BY id`, workspaceID, since, "infinity", productID)
 	if err != nil {
 		return fmt.Errorf("product sold profit: %w", err)
 	}
 	defer lineRows.Close()
-	netShare := map[int]int64{} // net revenue cents of each line, discounts included
-	lineQty := map[int]int64{}
+	// Each line's stretch of its order's money, as refunds divide it.
+	type stretch struct{ from, to, base, tax, qty int64 }
+	net := func(s stretch, from, to int64) int64 {
+		return to - from - domain.AllocateCents(s.tax, to, s.base) + domain.AllocateCents(s.tax, from, s.base)
+	}
+	shares := map[int]stretch{}
 	for lineRows.Next() {
-		var id, qty, pack int
-		var cum, line, net, subtotal int64
+		var id int
+		var sh stretch
+		var pack int64
 		var unitCost *int64
 		var sold bool
-		if err := lineRows.Scan(&id, &qty, &pack, &cum, &line, &net, &subtotal, &unitCost, &sold); err != nil {
+		if err := lineRows.Scan(&id, &sh.qty, &pack, &sh.from, &sh.to, &sh.base, &sh.tax, &unitCost, &sold); err != nil {
 			return fmt.Errorf("scan product line: %w", err)
 		}
-		share := allocatedCents(net, cum, subtotal) - allocatedCents(net, cum-line, subtotal)
-		netShare[id], lineQty[id] = share, int64(qty)
+		shares[id] = sh
 		if !sold {
 			continue
 		}
-		revenue += share
+		revenue += net(sh, sh.from, sh.to)
 		if unitCost == nil {
 			missing++
 		} else {
-			cost += *unitCost * int64(qty) * int64(pack)
+			cost += *unitCost * sh.qty * pack
 		}
 	}
 	if err := lineRows.Err(); err != nil {
@@ -640,7 +701,8 @@ func (r *productRepository) salesProfit(ctx context.Context, workspaceID, produc
 		}
 		after := before + int64(qty)
 		if inPeriod {
-			returnedRevenue += allocatedCents(netShare[item], after, lineQty[item]) - allocatedCents(netShare[item], before, lineQty[item])
+			sh := shares[item]
+			returnedRevenue += net(sh, sh.from+domain.AllocateCents(sh.to-sh.from, before, sh.qty), sh.from+domain.AllocateCents(sh.to-sh.from, after, sh.qty))
 			if returnCost == nil {
 				missing++
 			} else {

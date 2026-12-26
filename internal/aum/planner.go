@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"sort"
 	"strings"
+	"time"
 	"unicode/utf8"
 )
 
@@ -236,8 +237,53 @@ func (e *Engine) StartFromWords(ctx context.Context, actor Actor, key, job strin
 	if !validKey(key) || len(key) > 100 {
 		return Objective{}, nil, false, ErrBadKey
 	}
-	if _, err := e.member(ctx, actor); err != nil {
+	member, err := e.member(ctx, actor)
+	if err != nil {
 		return Objective{}, nil, false, err
+	}
+	if e.Claims == nil {
+		return e.startFromWords(ctx, actor, member, key, job, planner)
+	}
+	// Two sends of one form that arrive together both find the key unused,
+	// so one claims it first (#1577).
+	var (
+		ran     bool
+		obj     Objective
+		tasks   []Task
+		created bool
+		planErr error
+	)
+	_, err = e.Claims.once(ctx, member, claimPlan, key, json.RawMessage(`{}`), planLease,
+		func(ctx context.Context) (json.RawMessage, error) {
+			ran = true
+			obj, tasks, created, planErr = e.startFromWords(ctx, actor, member, key, job, planner)
+			if planErr != nil {
+				return nil, &Failure{Message: "Not planned."}
+			}
+			return json.RawMessage(`{}`), nil
+		})
+	switch {
+	case ran:
+		return obj, tasks, created, planErr
+	case err != nil:
+		return Objective{}, nil, false, err
+	}
+	return Objective{}, nil, false, ErrKeyReused
+}
+
+// planLease bounds drafting and saving one plan; past it, after a crash,
+// the same form may be planned again.
+const planLease = time.Minute
+
+func (e *Engine) startFromWords(ctx context.Context, actor, member Actor, key, job string, planner *Planner) (Objective, []Task, bool, error) {
+	// A form already sent cannot start a second session, so asking the model
+	// again would buy nothing (#1473).
+	used, err := e.Store.KeyUsed(ctx, member.WorkspaceID, key)
+	if err != nil {
+		return Objective{}, nil, false, err
+	}
+	if used {
+		return Objective{}, nil, false, ErrKeyReused
 	}
 	plan, err := planner.Draft(ctx, job)
 	if err != nil {

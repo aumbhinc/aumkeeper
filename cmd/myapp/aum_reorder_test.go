@@ -65,6 +65,16 @@ func TestReorderListMatchesProductsPage(t *testing.T) {
 	add(owner, "AT", "Jam", 5, 5, 2, domain.ProductStatusActive)
 	add(owner, "OUT", "Tea", 0, 4, 1.25, domain.ProductStatusActive)
 	add(owner, "OUT0", "Paper cups", 0, 0, 0, domain.ProductStatusActive)
+	// The two at 0 were counted: 0 is what is on the shelf (#1650).
+	for _, sku := range []string{"OUT", "OUT0"} {
+		p, _, err := svc.LookupCode(ctx, owner.Workspace.ID, sku)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, err := svc.AdjustStock(ctx, owner.Workspace.ID, p.ProductID, services.StockChange{Reason: domain.StockCounted}, owner.User); err != nil {
+			t.Fatal(err)
+		}
+	}
 	add(owner, "FINE", "Sugar", 40, 5, 1, domain.ProductStatusActive)
 	add(owner, "UNTR", "Twine", 12, 0, 1, domain.ProductStatusActive)
 	add(owner, "OFF", "Old stock", 0, 5, 1, domain.ProductStatusInactive)

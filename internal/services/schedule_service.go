@@ -216,21 +216,22 @@ func (s *ScheduleService) Add(ctx context.Context, in ShiftInput, loc *time.Loca
 	return id, err
 }
 
-// Update changes a shift; it goes back to draft until published again.
-func (s *ScheduleService) Update(ctx context.Context, id int, in ShiftInput, loc *time.Location) error {
+// Update changes a shift and says whether staff still see it: a published
+// shift goes back to draft when its person or times change.
+func (s *ScheduleService) Update(ctx context.Context, id int, in ShiftInput, loc *time.Location) (published bool, err error) {
 	sh, errs := s.parse(in, loc)
 	if len(errs) > 0 {
-		return errs
+		return false, errs
 	}
 	sh.ID = id
-	err := s.repo.Update(ctx, sh)
+	published, err = s.repo.Update(ctx, sh)
 	if errors.Is(err, repository.ErrNotFound) {
 		if _, gerr := s.repo.Get(ctx, in.WorkspaceID, id); errors.Is(gerr, repository.ErrNotFound) {
-			return ErrShiftNotFound
+			return false, ErrShiftNotFound
 		}
-		return TaskErrors{"staff": "Choose someone on your team."}
+		return false, TaskErrors{"staff": "Choose someone on your team."}
 	}
-	return err
+	return published, err
 }
 
 // Get returns one shift.
@@ -292,6 +293,22 @@ func (s *ScheduleService) CopyPrevious(ctx context.Context, workspaceID int, sta
 
 func shiftKey(staffID int, t time.Time) string {
 	return t.UTC().Format(time.RFC3339) + "#" + itoa(staffID)
+}
+
+// WorksBetween reports whether a published shift of the staff member covers
+// any part of [from, to), including one that started the day before.
+func (s *ScheduleService) WorksBetween(ctx context.Context, workspaceID, staffID int, from, to time.Time) (bool, error) {
+	// A shift is at most 24 hours long (a day more covers a clock change).
+	shifts, err := s.repo.List(ctx, workspaceID, staffID, from.Add(-48*time.Hour), to, true)
+	if err != nil {
+		return false, err
+	}
+	for _, sh := range shifts {
+		if sh.End.After(from) {
+			return true, nil
+		}
+	}
+	return false, nil
 }
 
 // Upcoming returns a staff member's published shifts that haven't ended,

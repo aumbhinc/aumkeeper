@@ -52,12 +52,16 @@
 .drawer-grid summary{cursor:pointer;min-height:44px;align-content:center;font-weight:600}
 .drawer-variance{font-weight:600}
 .drawer-alert{margin-top:var(--space-3)}
+/* The count under review comes before the rest of the day. */
+.drawer-grid:has(>#closeout-review){display:flex;flex-direction:column}
+#closeout-review{order:-1;scroll-margin-top:80px}
+#closeout-review:focus{outline:none}
 </style>
 </head>
 <body>
 {{ template "app_nav" (dict "Active" "orders" "Account" $.Account) }}
 {{ template "auth_nav" . }}
-{{ $v := .CashDrawer }}
+{{ $v := .CashDrawer }}{{ $reader := .Account.Accountant }}
 <main class="page wide drawer-grid">
     <section class="card" aria-labelledby="drawer-title">
         <div class="drawer-heading">
@@ -77,19 +81,21 @@
             </nav>
         </div>
         <p class="drawer-meta"><a href="/cash-opening">Review cash history from before the drawer</a></p>
-        {{ with $v.Error }}<div class="alert alert-error drawer-alert" role="alert">{{ . }}</div>{{ end }}
+        {{ if not $v.Reviewing }}{{ with $v.Error }}<div class="alert alert-error drawer-alert" role="alert">{{ . }}</div>{{ end }}{{ end }}
     </section>
 
     {{ if not $v.Opened }}
     <section class="card" aria-labelledby="drawer-open">
         <h2 id="drawer-open">Opening cash</h2>
+        {{ if $reader }}<p>No opening cash is recorded for this business day.</p>{{ else }}
         <p>Enter the cash already in the drawer at the start of this business day.</p>
         <form class="drawer-fields" method="post" action="/cash-drawer">
             <input type="hidden" name="date" value="{{ $v.Date }}">
             <input type="hidden" name="token" value="{{ $v.Token }}">
-            <label>Cash at opening ($) <input name="amount" type="number" min="0" step="0.01" inputmode="decimal" value="{{ $v.OpeningInput }}" required></label>
+            <label>Cash at opening ({{ currencySign }}) <input name="amount" type="number" min="0" step="0.01" inputmode="decimal" value="{{ $v.OpeningInput }}" required></label>
             <button name="action" value="open" class="btn btn-primary" type="submit">Record opening cash</button>
         </form>
+        {{ end }}
     </section>
     {{ else }}
     <section class="card" aria-labelledby="drawer-summary">
@@ -103,14 +109,14 @@
         <p class="drawer-meta">Opened by {{ $v.Day.OpenedBy }} on {{ $v.OpeningTime }}.</p>
     </section>
 
-    {{ if and (not $v.Closed) (not $v.Reviewing) }}
+    {{ if and (not $v.Closed) (not $v.Reviewing) (not $reader) }}
     <section class="card" aria-labelledby="drawer-move">
         <h2 id="drawer-move">Cash paid in or out</h2>
         <p>Use this for cash added or removed outside a sale or refund.</p>
         <form class="drawer-fields" method="post" action="/cash-drawer">
             <input type="hidden" name="date" value="{{ $v.Date }}">
             <input type="hidden" name="token" value="{{ $v.Token }}">
-            <label>Amount ($) <input name="amount" type="number" min="0.01" step="0.01" inputmode="decimal" value="{{ $v.MovementInput }}" required></label>
+            <label>Amount ({{ currencySign }}) <input name="amount" type="number" min="0.01" step="0.01" inputmode="decimal" value="{{ $v.MovementInput }}" required></label>
             <label>Reason <input name="note" maxlength="500" value="{{ $v.MovementNote }}" required></label>
             <button name="action" value="paid_in" class="btn" type="submit">Record paid-in</button>
             <button name="action" value="paid_out" class="btn" type="submit">Record paid-out</button>
@@ -118,12 +124,14 @@
     </section>
     {{ end }}
 
-    <section class="card" aria-labelledby="drawer-count">
-        <h2 id="drawer-count">{{ if $v.Closed }}Closeout record{{ else if $v.Reviewing }}Review closeout{{ else }}Count tenders{{ end }}</h2>
+    <section class="card" aria-labelledby="drawer-count"{{ if $v.Reviewing }} id="closeout-review" tabindex="-1"{{ end }}>
+        <h2 id="drawer-count">{{ if $v.Closed }}Closeout record{{ else if $v.Reviewing }}Review closeout{{ else if $reader }}Closeout{{ else }}Count tenders{{ end }}</h2>
         {{ if $v.Closed }}
         <p>Closed by {{ $v.Day.ClosedBy }} on {{ $v.ClosedTime }}. This business date is locked.</p>
         {{ with $v.Day.Note }}<p><strong>Closeout note</strong> · {{ . }}</p>{{ end }}
         {{ end }}
+        {{ if $v.Reviewing }}{{ with $v.Error }}<div class="alert alert-error drawer-alert" role="alert">{{ . }}</div>{{ end }}
+        <p>The drawer is still open. Check the counts, then confirm to close it.</p>{{ end }}
         {{ if or $v.Closed $v.Reviewing }}
         <p class="drawer-variance">{{ if $v.HasVariance }}One or more tenders are over or short.{{ else }}All tender counts match.{{ end }}</p>
         <ul class="drawer-reconciliations" aria-label="Tender reconciliation">
@@ -139,7 +147,7 @@
             {{ end }}
         </ul>
         {{ end }}
-        {{ if not $v.Closed }}
+        {{ if and $reader (not $v.Closed) }}<p>This day hasn't been counted and closed yet.</p>{{ else if not $v.Closed }}
         <form method="post" action="/cash-drawer">
             <input type="hidden" name="date" value="{{ $v.Date }}">
             <input type="hidden" name="token" value="{{ $v.Token }}">
@@ -194,6 +202,14 @@
     </details>
     {{ end }}
 </main>
+{{ if $v.Reviewing }}<script>
+// The review is read next, not the top of the page (#1461).
+(() => {
+  const review = document.getElementById("closeout-review");
+  review.focus({ preventScroll: true });
+  review.scrollIntoView({ block: "start" });
+})();
+</script>{{ end }}
 </body>
 </html>
 {{ end }}
@@ -203,7 +219,7 @@
     <strong>{{ .Name }}</strong>
     <small>Expected {{ .Expected }}</small>
     {{ if .Required }}<small>Receipts {{ .Receipts }} · Refunds {{ .Refunds }}</small>{{ end }}
-    <label>Counted {{ .Name }} ($)
+    <label>Counted {{ .Name }} ({{ currencySign }})
         <input name="counted-{{ .Key }}" type="number" {{ if eq .Key "cash" }}min="0"{{ end }} step="0.01" inputmode="decimal" value="{{ .Input }}" {{ if .Required }}required{{ end }}>
     </label>
 </div>

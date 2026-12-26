@@ -62,6 +62,9 @@ var (
 	ErrOrderPending = errors.New("you already have an order waiting")
 	// ErrOrderNotFound is returned for an order that is not open.
 	ErrOrderNotFound = errors.New("order not found")
+	// ErrOrderPaid: the order holds money, so it must be refunded before it
+	// can be cancelled (#938).
+	ErrOrderPaid = errors.New("order has recorded payments")
 )
 
 // OrderErrors maps order form fields to messages.
@@ -71,11 +74,12 @@ func (e OrderErrors) Error() string { return "the order is not valid" }
 
 // BillingService connects workspaces to Stripe subscriptions.
 type BillingService struct {
-	repo   repository.SubscriptionRepository
-	stripe StripeAPI // nil: billing disabled
-	mail   mailer.Mailer
-	cfg    BillingConfig
-	now    func() time.Time
+	repo     repository.SubscriptionRepository
+	payments repository.PlanPaymentRepository // nil: payments can't be recorded
+	stripe   StripeAPI                        // nil: billing disabled
+	mail     mailer.Mailer
+	cfg      BillingConfig
+	now      func() time.Time
 }
 
 func NewBillingService(repo repository.SubscriptionRepository, stripe StripeAPI, cfg BillingConfig) *BillingService {
@@ -631,8 +635,11 @@ func (s *BillingService) PendingOrder(ctx context.Context, workspaceID int) (*do
 // CancelOrder cancels the workspace's open order.
 func (s *BillingService) CancelOrder(ctx context.Context, workspaceID, orderID int) error {
 	err := s.repo.CancelOrder(ctx, workspaceID, orderID)
-	if errors.Is(err, repository.ErrNotFound) {
+	switch {
+	case errors.Is(err, repository.ErrNotFound):
 		return ErrOrderNotFound
+	case errors.Is(err, repository.ErrOrderHasPayments):
+		return ErrOrderPaid
 	}
 	return err
 }
@@ -655,6 +662,9 @@ func (s *BillingService) ActivateOrder(ctx context.Context, admin domain.User, o
 	o, through, err := s.repo.ActivateOrder(ctx, orderID, periods, interval, admin.Email, today)
 	if errors.Is(err, repository.ErrNotFound) {
 		return domain.PlanOrder{}, time.Time{}, ErrOrderNotFound
+	}
+	if errors.Is(err, repository.ErrPaymentPeriods) {
+		return domain.PlanOrder{}, time.Time{}, OrderErrors{"periods": PaymentErrorMessage(string(PayErrPeriods))}
 	}
 	if err == nil {
 		log.Printf("💵 plan order %d activated by %s: workspace %d paid through %s",

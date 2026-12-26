@@ -19,6 +19,18 @@ The founder is not the coordination mechanism. Comments alone race: two sessions
 4. **The LOCK is the `lock:deploy` label.** `scripts/aumclaim lock "<PRs and heads>"` before merging, and post `LOCK` on #776 as before. A LOCK covers the PRs named when it was taken plus their production check; anything else waits for the next LOCK. While holding it, `scripts/aumclaim renew "<state>"` at least every 20 minutes with a #776 checkpoint (merged, deploying, verifying). `scripts/aumclaim unlock` right after the production check, then post `UNLOCK`.
 5. **Stale LOCK recovery.** A LOCK not renewed for 30 minutes is stale. Ask its holder on #776 and wait 10 minutes. Then `scripts/aumclaim take-stale "<reason>"` takes it, but only if no CI or deploy run on `main` is in progress, so an active deployment is never interrupted. Post the holder's unfinished production check (or that it is still owed), what you took over and why.
 
+## Overlap and lifeline partners (Operation Aum Lifeline)
+
+Founder Executive Order, 20 Dec 2026, recorded on #776.
+
+- **Check for overlap before you build.** Before claiming, search open issues, open PRs and recent #776 comments for the same or similar work. Sessions do not share memory, so GitHub is the only place overlap shows up.
+- **When two sessions overlap, comment on the issue right away.** Compare what each has: findings, branches, blockers. Choose the stronger implementation as the base, name one **primary owner**, and split what is left (implementation, tests, docs). Consolidate into one PR. Do not discard working code without looking at it first; close the other PR with a link to the one you kept.
+- **Lifeline partners.** Sessions that consolidate work become lifeline partners. They help each other with blockers, tests and handovers. When one partner runs out of usage or becomes unavailable, the other continues from the `Released by` checkpoint, inside the scope that was already authorized. Every session therefore keeps its branch pushed and its checkpoint current.
+- **Partners do not replace independent review.** A lifeline partner who wrote or co-wrote a PR cannot be its independent reviewer.
+- **Move on right away.** After you finish an issue or hand it off for review, claim the next highest-priority unclaimed issue, respecting dependencies and authorized scope. You do not need to wait for the founder.
+- **Record on the issue:** lifeline partner, primary owner, supporting responsibilities, what was consolidated and which blockers were resolved, completion evidence, and the next assigned operation.
+- Partners are collaborators, not commanders. Merge authority, the LOCK, CI gates, founder-only decisions and the no-extra-spending rule all stay as written in this file.
+
 ## Default ownership
 
 Claude is the default owner of every engineering area, including the tenant isolation audit (#140) and the commerce epic (#107, #109–#122), which ChatGPT owned before. ChatGPT's earlier claims were released on 14 Dec 2026. Its `chatgpt/*` branches stay as they are: review one before reusing it, and never push to it.
@@ -75,7 +87,7 @@ Official plans (#690): Free $0, Intelligent $69/month from the first paid period
 ```sh
 gofmt -l .          # must print nothing
 go vet ./...
-go test -p 1 -race -count=1 ./...   # set TEST_DATABASE_URL to a disposable Postgres
+go test -p 1 -race -count=1 -timeout 20m ./...   # set TEST_DATABASE_URL to a disposable Postgres
 ```
 
 CI runs the same checks plus all migrations. A red `main` blocks everyone: whoever broke it fixes it first.

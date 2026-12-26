@@ -1,0 +1,11 @@
+Opening balance | $0.00
+Invoiced | $2,486.62
+Payments | $1,000.00
+Returns credited | $0.00
+Refunded | $0.00
+Closing balance | $1,486.62
+<date> | Opening balance | | | $0.00
+<date> | Invoice INV-0002 | $32.48 | | $32.48
+<date> | Invoice INV-0003 | $2,454.14 | | $2,486.62
+<date> | Payment (check) on INV-0003 | | $1,000.00 | $1,486.62
+<date> | Closing balance | | | $1,486.62

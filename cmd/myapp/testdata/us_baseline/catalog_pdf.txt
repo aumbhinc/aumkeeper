@@ -1,0 +1,24 @@
+Baseline Goods
+Product catalog - <date>
+B
+Breakfast tea
+SKU TEA  |  Pantry
+$10.00 / each
+E
+Espresso machine
+SKU MACHINE  |  Pantry
+$1,234.50 / each
+H
+Honey
+SKU HONEY  |  Pantry
+$7.50 / each
+M
+Mint
+SKU MINT  |  Pantry
+$0.99 / each
+A
+Powered by AumKeeper
+Manage products, orders, customers, and staff in one place.
+Start free
+aumkeeper.com
+Prices as of <date> and subject to change. | Page 1 of 1

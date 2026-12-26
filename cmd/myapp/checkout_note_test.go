@@ -11,6 +11,7 @@ import (
 	"strconv"
 	"strings"
 	"testing"
+	"time"
 
 	"aumkeeper/db"
 	"aumkeeper/internal/domain"
@@ -103,8 +104,29 @@ func TestCheckoutNoteForTheStore(t *testing.T) {
 	if err := pool.QueryRow(ctx, `SELECT o.notes, t.notes FROM orders o JOIN tasks t ON t.pickup_order_id = o.id WHERE o.workspace_id = $1`, ws).Scan(&orderNotes, &taskNotes); err != nil {
 		t.Fatal(err)
 	}
-	const want = "Customer note: No onions, extra napkins <b>please</b>"
-	if !strings.Contains(orderNotes, want) || !strings.HasPrefix(taskNotes, want+" · ") {
+	const note = "No onions, extra napkins <b>please</b>"
+	if !strings.Contains(orderNotes, "Customer note: "+note) || !strings.HasPrefix(taskNotes, `Customer note: "`+note+`" · `) {
 		t.Errorf("order notes %q, task notes %q", orderNotes, taskNotes)
+	}
+
+	// #1322: the owner's Orders and Tasks pages show the note as text.
+	var orderID int
+	if err := pool.QueryRow(ctx, `SELECT id FROM orders WHERE workspace_id = $1`, ws).Scan(&orderID); err != nil {
+		t.Fatal(err)
+	}
+	token := strings.Repeat("n", 43)
+	if err := repository.NewAccountRepository(repository.New(pool)).CreateSession(ctx, owner.User.ID, scheduleTokenHash(token), time.Now().Add(time.Hour)); err != nil {
+		t.Fatal(err)
+	}
+	office := &browser{t: t, app: app, cookies: map[string]string{"aumkeeper_session": token}}
+	for _, path := range []string{"/orders?id=" + strconv.Itoa(orderID), "/tasks", "/orders/pickups"} {
+		body := office.page(path)
+		if !strings.Contains(body, "extra napkins &lt;b&gt;please&lt;/b&gt;") || strings.Contains(body, "<b>please</b>") {
+			t.Errorf("%s should show the note as escaped text", path)
+		}
+	}
+	// The kitchen works from the list, so it says what to make as well (#1554).
+	if body := office.page("/orders/pickups"); !strings.Contains(body, `<ul class="pickup-items" aria-label="Items"><li>1 × `) {
+		t.Error("the pickup list doesn't say what to make")
 	}
 }

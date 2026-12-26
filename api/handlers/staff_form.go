@@ -35,12 +35,17 @@ func (h *AddStaffHandler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	case http.MethodPost:
 		staff, form, errs := staffFromForm(r, canPay, domain.Staff{})
 		staff.WorkspaceID = workspaceID(r)
+		staff.RequestKey = staffFormKey(r)
 		if errs == nil {
 			created, err := h.StaffService.CreateStaff(r.Context(), staff)
 			if err == nil {
 				// Never log the full record: it contains personal information.
 				log.Printf("✅ Staff created: id=%d code=%s", created.ID, created.EmployeeCode)
-				http.Redirect(w, r, "/staffs?msg=added", http.StatusSeeOther)
+				target := fmt.Sprintf("/staffs?msg=added&staff=%d", created.ID)
+				if r.PostFormValue("then") == "another" {
+					target = "/addstaff?msg=added"
+				}
+				http.Redirect(w, r, target, http.StatusSeeOther)
 				return
 			}
 			errs = formErrors(err, "create")
@@ -101,12 +106,28 @@ func (h *EditStaffHandler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	case strings.HasSuffix(r.URL.Path, "/edit") && r.Method == http.MethodPost:
 		staff, form, errs := staffFromForm(r, canPay, saved)
 		staff.ID, staff.WorkspaceID = saved.ID, saved.WorkspaceID
+		staff.OpenedVersion = openedVersion(form.Version)
 		if errs == nil {
 			_, err := h.StaffService.UpdateStaff(r.Context(), staff)
 			if err == nil {
 				log.Printf("✅ Staff updated: id=%d", saved.ID)
 				http.Redirect(w, r, "/staffs?msg=updated", http.StatusSeeOther)
 				return
+			}
+			if errors.Is(err, services.ErrEditConflict) {
+				if latest, err := h.StaffService.GetStaff(r.Context(), saved.WorkspaceID, saved.ID); err == nil {
+					typed := staffDifferences(services.NormalizedStaff(staff), latest, canPay)
+					if len(typed) == 0 {
+						// Already saved, as after a double tap on Save.
+						http.Redirect(w, r, "/staffs?msg=updated", http.StatusSeeOther)
+						return
+					}
+					page.staff = &latest
+					shown := formDataFrom(latest)
+					shown.Typed = typed
+					renderStaffForm(h.Renderer, w, r, http.StatusConflict, page, shown, map[string]string{"form": fmt.Sprintf(staleSaveMsg, "staff member")})
+					return
+				}
 			}
 			errs = formErrors(err, "update")
 		}
@@ -153,6 +174,14 @@ func renderStaffForm(rd *render.Renderer, w http.ResponseWriter, r *http.Request
 		CanPay:      page.canPay,
 	}
 	title, desc := "Add Staff", "Create employee onboarding record"
+	if page.staff == nil {
+		// A form with an error keeps its key, so sending it again is still
+		// the same form.
+		if view.FormKey = staffFormKey(r); view.FormKey == "" {
+			view.FormKey = newFormToken()
+		}
+		view.Added = r.Method == http.MethodGet && r.URL.Query().Get("msg") == "added"
+	}
 	if page.staff != nil {
 		view.Editing = true
 		view.ID = page.staff.ID
@@ -181,6 +210,16 @@ func renderStaffForm(rd *render.Renderer, w http.ResponseWriter, r *http.Request
 	})
 }
 
+// staffFormKey is the posted one-time key, or "" when it is missing or
+// malformed. A page opened before a deploy has none and still saves.
+func staffFormKey(r *http.Request) string {
+	k := r.PostFormValue("formKey")
+	if len(k) < 16 || len(k) > 64 {
+		return ""
+	}
+	return k
+}
+
 // staffFromForm reads the posted form. It returns the staff record, the
 // raw values to show again, and errors for numbers that do not parse.
 // Pay (wage, dependents, frequency) is read only when canPay is set. For
@@ -206,6 +245,7 @@ func staffFromForm(r *http.Request, canPay bool, current domain.Staff) (domain.S
 		PaymentFrequency: r.PostFormValue("paymentFrequency"),
 		Comments:         r.PostFormValue("comments"),
 		Status:           r.PostFormValue("status"),
+		Version:          r.PostFormValue("version"),
 	}
 	staff := domain.Staff{
 		FirstName:        form.FirstName,
@@ -236,6 +276,9 @@ func staffFromForm(r *http.Request, canPay bool, current domain.Staff) (domain.S
 			staff.Wage = v
 		} else {
 			errs["wage"] = "Enter an amount such as 18.50"
+		}
+		if staff.Wage > 0 && strings.TrimSpace(form.PaymentFrequency) == "" {
+			errs["paymentFrequency"] = "Choose how this wage is paid, such as Hourly."
 		}
 	} else {
 		// Ignore whatever was posted for pay and keep the stored values.
@@ -290,7 +333,13 @@ func frequencyOptions() []render.Option {
 	return out
 }
 
+// formDataFrom fills the edit form from a saved record. A pay frequency
+// stored with no wage was never chosen: older releases saved "monthly" for
+// everyone. It is left blank, so whoever enters the wage has to choose it.
 func formDataFrom(staff domain.Staff) render.FormData {
+	if staff.Wage == 0 {
+		staff.PaymentFrequency = ""
+	}
 	return render.FormData{
 		FirstName:        staff.FirstName,
 		MiddleName:       staff.MiddleName,
@@ -307,6 +356,7 @@ func formDataFrom(staff domain.Staff) render.FormData {
 		PaymentFrequency: staff.PaymentFrequency,
 		Comments:         staff.Comments,
 		Status:           staff.Status,
+		Version:          formVersion(staff.UpdatedAt),
 	}
 }
 

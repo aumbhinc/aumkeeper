@@ -1,0 +1,17 @@
+ALTER TABLE routine_rounds DROP COLUMN IF EXISTS told_at;
+DROP INDEX IF EXISTS idx_routine_rounds_due;
+ALTER TABLE routine_reports DROP COLUMN IF EXISTS round_id;
+ALTER TABLE routine_rounds DROP COLUMN IF EXISTS reported_by_staff;
+ALTER TABLE routine_rounds DROP COLUMN IF EXISTS reported_by;
+ALTER TABLE routine_settings DROP COLUMN IF EXISTS prepared;
+ALTER TABLE routine_settings DROP COLUMN IF EXISTS package;
+ALTER TABLE routine_settings DROP COLUMN IF EXISTS last_summary_on;
+ALTER TABLE routine_settings DROP COLUMN IF EXISTS features;
+ALTER TABLE routine_settings DROP COLUMN IF EXISTS jurisdictions;
+ALTER TABLE routine_rounds DROP COLUMN IF EXISTS qualified;
+ALTER TABLE routine_rounds DROP COLUMN IF EXISTS basis;
+ALTER TABLE routines DROP COLUMN IF EXISTS qualified;
+ALTER TABLE routines DROP COLUMN IF EXISTS people;
+ALTER TABLE routines DROP COLUMN IF EXISTS away;
+ALTER TABLE routines DROP COLUMN IF EXISTS minutes;
+ALTER TABLE routines DROP COLUMN IF EXISTS basis;

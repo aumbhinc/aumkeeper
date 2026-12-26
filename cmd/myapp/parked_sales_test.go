@@ -50,6 +50,27 @@ func TestParkedCartServiceJSON(t *testing.T) {
 	}
 }
 
+// A parked cart keeps a chosen order date; the default "today" is not stored,
+// as in carts parked before the field existed (#1308).
+func TestParkedCartDateJSON(t *testing.T) {
+	for _, date := range []string{"2026-12-06", ""} {
+		raw, err := json.Marshal(services.ParkedCart{WalkIn: true, Date: date})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if has := strings.Contains(string(raw), `"date"`); has != (date != "") {
+			t.Errorf("date %q stored as %s", date, raw)
+		}
+		var got services.ParkedCart
+		if err := json.Unmarshal(raw, &got); err != nil {
+			t.Fatal(err)
+		}
+		if got.Date != date {
+			t.Errorf("date %q came back as %q", date, got.Date)
+		}
+	}
+}
+
 func TestParkedSales(t *testing.T) {
 	dbURL := os.Getenv("TEST_DATABASE_URL")
 	if dbURL == "" {
@@ -139,7 +160,7 @@ func TestParkedSales(t *testing.T) {
 		}
 		// Resuming brings the same cart back, with the server's prices (the
 		// page sent a 1-cent unit; it was ignored).
-		res, err := svc.Resume(ctx, ws, s.ID, owner.User)
+		res, err := svc.Resume(ctx, ws, s.ID, owner.User, "")
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -149,7 +170,7 @@ func TestParkedSales(t *testing.T) {
 		if list, _ := svc.List(ctx, ws); len(list) != 0 {
 			t.Fatalf("still listed after resume: %+v", list)
 		}
-		if _, err := svc.Resume(ctx, ws, s.ID, owner.User); !gone(err) || !strings.Contains(err.Error(), "already picked up") {
+		if _, err := svc.Resume(ctx, ws, s.ID, owner.User, ""); !gone(err) || !strings.Contains(err.Error(), "already picked up") {
 			t.Fatalf("second resume: %v", err)
 		}
 	})
@@ -158,7 +179,7 @@ func TestParkedSales(t *testing.T) {
 		for _, service := range []string{domain.OrderServiceDineIn, domain.OrderServiceTakeaway, ""} {
 			c := cart(services.ParkedLine{ProductID: tea.ID, Qty: 1})
 			c.Service = service
-			res, err := svc.Resume(ctx, ws, park("", c).ID, owner.User)
+			res, err := svc.Resume(ctx, ws, park("", c).ID, owner.User, "")
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -175,7 +196,7 @@ func TestParkedSales(t *testing.T) {
 		exec(`UPDATE products SET price = 5.00 WHERE id = $1`, tea.ID)
 		exec(`UPDATE products SET stock_quantity = 1 WHERE id = $1`, mug.ID)
 		exec(`UPDATE products SET status = 'archived' WHERE id = $1`, cup.ID)
-		res, err := svc.Resume(ctx, ws, s.ID, owner.User)
+		res, err := svc.Resume(ctx, ws, s.ID, owner.User, "")
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -204,7 +225,7 @@ func TestParkedSales(t *testing.T) {
 		if list, _ := svc.List(ctx, other.Workspace.ID); len(list) != 0 {
 			t.Fatalf("other business sees %+v", list)
 		}
-		if _, err := svc.Resume(ctx, other.Workspace.ID, s.ID, other.User); !gone(err) || !strings.Contains(err.Error(), "not available") {
+		if _, err := svc.Resume(ctx, other.Workspace.ID, s.ID, other.User, ""); !gone(err) || !strings.Contains(err.Error(), "not available") {
 			t.Fatalf("other business resume: %v", err)
 		}
 		if err := svc.Discard(ctx, other.Workspace.ID, s.ID, other.User); !gone(err) {
@@ -217,7 +238,7 @@ func TestParkedSales(t *testing.T) {
 		if err := svc.Discard(ctx, ws, s.ID, owner.User); err != nil {
 			t.Fatal(err)
 		}
-		if _, err := svc.Resume(ctx, ws, s.ID, owner.User); !gone(err) || !strings.Contains(err.Error(), "discarded") {
+		if _, err := svc.Resume(ctx, ws, s.ID, owner.User, ""); !gone(err) || !strings.Contains(err.Error(), "discarded") {
 			t.Fatalf("resume after discard: %v", err)
 		}
 	})
@@ -228,7 +249,7 @@ func TestParkedSales(t *testing.T) {
 		if list, _ := svc.List(ctx, ws); len(list) != 0 {
 			t.Fatalf("expired sale listed: %+v", list)
 		}
-		if _, err := svc.Resume(ctx, ws, s.ID, owner.User); !gone(err) || !strings.Contains(err.Error(), "expired") {
+		if _, err := svc.Resume(ctx, ws, s.ID, owner.User, ""); !gone(err) || !strings.Contains(err.Error(), "expired") {
 			t.Fatalf("resume expired: %v", err)
 		}
 	})
@@ -241,7 +262,7 @@ func TestParkedSales(t *testing.T) {
 			wg.Add(1)
 			go func(i int) {
 				defer wg.Done()
-				_, errs[i] = svc.Resume(ctx, ws, s.ID, owner.User)
+				_, errs[i] = svc.Resume(ctx, ws, s.ID, owner.User, "")
 			}(i)
 		}
 		wg.Wait()
@@ -266,6 +287,7 @@ func TestParkedSales(t *testing.T) {
 			"bad pack":      cart(services.ParkedLine{ProductID: tea.ID, Pack: 999999, Qty: 1}),
 			"bad level":     {Level: "vip", Lines: []services.ParkedLine{{ProductID: tea.ID, Qty: 1}}},
 			"bad service":   {Service: "delivery", Lines: []services.ParkedLine{{ProductID: tea.ID, Qty: 1}}},
+			"bad date":      {Date: "06/12/2026", Lines: []services.ParkedLine{{ProductID: tea.ID, Qty: 1}}},
 		} {
 			if _, err := svc.Park(ctx, ws, owner.User, "", c); err == nil {
 				t.Errorf("%s: parked", name)
@@ -299,7 +321,7 @@ func TestParkedSales(t *testing.T) {
 			_ = json.Unmarshal(rec.Body.Bytes(), &out)
 			return rec.Code, out
 		}
-		code, out := do(owner, "POST", "/addorder/parked", `{"label":"Till 2","cart":{"walk_in":true,"level":"retail","service":"takeaway","lines":[{"id":`+itoa(tea.ID)+`,"qty":2}]}}`)
+		code, out := do(owner, "POST", "/addorder/parked", `{"label":"Till 2","cart":{"walk_in":true,"level":"retail","service":"takeaway","date":"2026-12-06","lines":[{"id":`+itoa(tea.ID)+`,"qty":2}]}}`)
 		if code != http.StatusOK || out["sale"] == nil {
 			t.Fatalf("park: %d %v", code, out)
 		}
@@ -322,6 +344,12 @@ func TestParkedSales(t *testing.T) {
 		}
 		if got := out["resumed"].(map[string]any)["cart"].(map[string]any)["service"]; got != "takeaway" {
 			t.Fatalf("resumed service = %v", got)
+		}
+		if got := out["resumed"].(map[string]any)["cart"].(map[string]any)["date"]; got != "2026-12-06" {
+			t.Fatalf("resumed date = %v", got)
+		}
+		if got, _ := out["today"].(string); len(got) != len("2006-01-02") {
+			t.Fatalf("today = %q", got)
 		}
 		if code, _ := do(owner, "POST", "/addorder/parked/"+itoa(id)+"/resume", `{}`); code != http.StatusConflict {
 			t.Fatalf("second resume: %d", code)

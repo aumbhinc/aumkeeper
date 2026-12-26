@@ -1,0 +1,112 @@
+{{ define "clean_slate" }}
+<!DOCTYPE html>
+<html lang="en" class="dark-ready">
+<head>
+{{ template "auth_head" . }}
+<style>
+.orders{width:100%;border-collapse:collapse;font-size:14px}
+.orders th{text-align:left;font-size:13px;color:var(--text-muted);padding:8px;border-bottom:1px solid var(--line)}
+.orders td{padding:10px 8px;border-bottom:1px solid var(--line);vertical-align:top}
+.orders .muted,.pn-note{color:var(--text-muted);font-size:13px}
+.pn-list{margin:0;padding-left:20px}
+.pn-form{display:flex;gap:8px;align-items:center;flex-wrap:wrap;margin-top:12px}
+.page.wide.admin{max-width:1100px}
+</style>
+</head>
+<body>
+{{ template "auth_nav" . }}
+<main class="page wide admin">
+    {{ with .CleanSlate }}
+    {{ if .Preview }}<a class="back-link" href="/admin/clean-slate">{{ icon "back" }}Clean slate</a>{{ else }}<a class="back-link" href="/admin">{{ icon "back" }}Admin</a>{{ end }}
+    {{ with .Notice }}<div class="alert alert-notice" role="status">{{ . }}</div>{{ end }}
+    {{ with .Error }}<div class="alert alert-error" role="alert">{{ . }}</div>{{ end }}
+
+    {{ with .Preview }}
+    <section class="card">
+        <h1>Dry run: {{ .Name }}</h1>
+        <p class="lead">Nothing has been removed. This shows what removing this business would do. This look is recorded.</p>
+        <h2>Would be removed</h2>
+        <ul class="pn-list">
+            <li>Members: {{ .Members }}. Store staff: {{ .StoreStaff }}. Time entries: {{ .TimeEntries }}.</li>
+            <li>Extra locations: {{ .Locations }}. Products: {{ .Products }}. Customers: {{ .Customers }}.</li>
+            <li>Orders: {{ .Orders }} (online pickup: {{ .OnlineOrders }}). Invoices: {{ .Invoices }}.</li>
+            <li>Invoice payments: {{ .InvoicePayments }}, total {{ .InvoicePaymentsTotal }}. Plan orders: {{ .PlanOrders }} (activated: {{ .PlanOrdersActivated }}).</li>
+            <li>Journal entries: {{ .Journals }} (posted: {{ .JournalsPosted }}). Payroll runs: {{ .PayrollRuns }} (paid: {{ .PayrollRunsPaid }}).</li>
+            <li>Customers' quote requests: {{ .ServiceInquiries }}. Own domains: {{ .CustomDomains }}.</li>
+            <li>Storefront: {{ if .Storefront }}{{ .Storefront }}{{ if .StorefrontPublished }} (published){{ end }}{{ else }}none{{ end }}. Plan: {{ .Plan }}{{ if .CardSubscription }}, card subscription{{ end }}.</li>
+        </ul>
+        <h2>Every record that would go</h2>
+        <ul class="pn-list">{{ range .Tables }}<li>{{ .Name }}: {{ .Rows }}</li>{{ end }}</ul>
+        <p class="pn-note">Review code: <code>{{ .ReviewCode }}</code>. The founder approves this state by adding <code>{{ .ID }}:{{ .ReviewCode }}</code> to the approved list. Any later change to these records makes a new code and ends the approval.</p>
+        <h2>Would stay</h2>
+        <ul class="pn-list">
+            <li>People's sign-ins (only their membership in this business goes).</li>
+            <li>The store address name, held so it never serves another business.</li>
+            <li>Entitlement grants and feedback, unlinked from the business.</li>
+            <li>The removal record and this audit.</li>
+            <li>Anything at Stripe: nothing there is changed.</li>
+        </ul>
+    </section>
+
+    <section class="card">
+        <h2>Can it be removed?</h2>
+        {{ if .Blockers }}
+        <p>No. Every reason:</p>
+        <ul class="pn-list">{{ range .Blockers }}<li>{{ . }}</li>{{ end }}</ul>
+        {{ else }}
+        <p>Yes. It is on the founder's approved list and has no money records.</p>
+        <form method="POST" action="/admin/clean-slate/remove">
+            <input type="hidden" name="ws" value="{{ .ID }}">
+            <div class="pn-form">
+                <label for="cs-name">Type the business name</label>
+                <input id="cs-name" name="name" type="text" autocomplete="off" required>
+            </div>
+            <div class="pn-form">
+                <label for="cs-confirm">Type REMOVE to confirm</label>
+                <input id="cs-confirm" name="confirm" type="text" autocomplete="off" required>
+                <button class="btn btn-danger" type="submit">{{ icon "trash" }}Remove this business</button>
+            </div>
+            <p class="pn-note">This can't be undone except by restoring a backup. Every check runs again when you press the button.</p>
+        </form>
+        {{ end }}
+    </section>
+    {{ else }}
+    <section class="card">
+        <h1>Clean slate</h1>
+        <p class="lead">Read-only inventory of every business, counts only. Nothing on this page removes anything.</p>
+        <ul class="pn-list">
+            <li>Users: {{ .Users }}. Businesses: {{ .Businesses }}. Extra locations: {{ .ExtraLocations }}. Storefronts: {{ .Storefronts }} (published: {{ .StorefrontsPublished }}).</li>
+            <li>Removal is {{ if .RemovalEnabled }}on for {{ .ApprovedCount }} founder-approved {{ if eq .ApprovedCount 1 }}business{{ else }}businesses{{ end }}{{ else }}off: the founder has not approved a removal list{{ end }}.</li>
+            <li>The class is a suggestion for the founder. Picayune G Mart and every business with money records are kept.</li>
+        </ul>
+    </section>
+
+    <section class="card">
+        <h2>Businesses</h2>
+        <div class="table-scroll" role="region" aria-label="Businesses" tabindex="0">
+        <table class="orders">
+            <thead><tr><th>Id</th><th>Business</th><th>Suggested class</th><th>Records</th><th>Money</th><th>Storefront</th><th>Dry run</th></tr></thead>
+            <tbody>
+            {{ range .Rows }}
+            <tr>
+                <td>{{ .ID }}</td>
+                <td><strong>{{ .Name }}</strong><div class="muted">Created {{ .Created }}{{ if .Unclaimed }}, unclaimed{{ end }}{{ if .Approved }}, on the approved list{{ end }}</div></td>
+                <td>{{ .Class }}</td>
+                <td>{{ .Members }} members, {{ .StoreStaff }} staff, {{ .Products }} products, {{ .Customers }} customers, {{ .Orders }} orders, {{ .Invoices }} invoices, {{ .ServiceInquiries }} quote requests</td>
+                <td>{{ .InvoicePayments }} payments ({{ .InvoicePaymentsTotal }}), {{ .PlanOrders }} plan orders, plan {{ .Plan }}{{ if .JournalsPosted }}, {{ .JournalsPosted }} posted journals{{ end }}{{ if .PayrollRunsPaid }}, {{ .PayrollRunsPaid }} paid payroll{{ end }}</td>
+                <td>{{ if .Storefront }}{{ .Storefront }}{{ if .StorefrontPublished }} (published){{ end }}{{ else }}<span class="muted">none</span>{{ end }}</td>
+                <td><a href="/admin/clean-slate/preview?ws={{ .ID }}">Preview</a></td>
+            </tr>
+            {{ else }}
+            <tr><td colspan="7" class="empty">No businesses.</td></tr>
+            {{ end }}
+            </tbody>
+        </table>
+        </div>
+    </section>
+    {{ end }}
+    {{ end }}
+</main>
+</body>
+</html>
+{{ end }}

@@ -3,6 +3,7 @@ package repository
 import (
 	"context"
 	"errors"
+	"strings"
 	"time"
 
 	"aumkeeper/internal/domain"
@@ -33,6 +34,12 @@ func GoOnlineReviewVersion(ctx context.Context, db StorefrontQueryer, workspaceI
 	return v, err
 }
 
+// ReviewedStoreClosed reports whether a GoOnlineReviewVersion was read while
+// the store existed and was switched off, so going online would open it.
+func ReviewedStoreClosed(version string) bool {
+	return strings.HasSuffix(version, ".false")
+}
+
 // ReviewedItem is the owner's approved review form.
 type ReviewedItem struct {
 	// Product is the draft with the reviewed details applied, as active.
@@ -41,13 +48,16 @@ type ReviewedItem struct {
 	ReadAt time.Time
 	// Version is GoOnlineReviewVersion when the review page was opened.
 	Version string
+	// Mode is how customers buy it (SellOrder, SellQuote or SellShow); ""
+	// is SellQuote, what this step did before owners could choose (#1499).
+	Mode string
 	// Changes are the product history lines.
 	Changes []string
 }
 
 // PublishReviewedItem puts the reviewed draft online in one transaction:
-// it activates the product, publishes it as a showcase item customers can
-// ask about (#1202), creates the store if there is none and switches it on.
+// it activates the product, publishes it the way the owner chose to sell it
+// (#1499), creates the store if there is none and switches it on.
 // Either all of that happens or none of it. It writes only while the item
 // is still a draft and nothing has changed since the review page was
 // opened, so a repeated or old form can't undo a newer decision. It
@@ -93,7 +103,14 @@ func PublishReviewedItem(ctx context.Context, db txBeginner, workspaceID int, it
 	} else if err != nil {
 		return err
 	}
-	pub := OnlinePublishing{Published: true, PriceCents: domain.Cents(p.Price), Inquiry: true}
+	mode := item.Mode
+	if mode == "" {
+		mode = SellQuote
+	}
+	pub, known := OnlinePublishing{Published: true, PriceCents: domain.Cents(p.Price)}.WithMode(mode)
+	if !known || (mode != SellQuote && pub.PriceCents <= 0) {
+		return errors.New("invalid selling mode")
+	}
 	if err := SaveOnlinePublishing(ctx, tx, workspaceID, p.ID, pub); err != nil {
 		return err
 	}

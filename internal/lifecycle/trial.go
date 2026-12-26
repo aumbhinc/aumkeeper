@@ -6,6 +6,7 @@ package lifecycle
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"log"
 	"strings"
@@ -92,7 +93,14 @@ func (m *TrialMailer) RunOnce(ctx context.Context) (int, error) {
 	}
 	sent := 0
 	for _, c := range due {
-		ok, err := m.Store.ClaimTrialEmail(ctx, c.WorkspaceID, c.Kind)
+		// Once ctx ends nothing more is claimed, and the email already
+		// claimed is still sent or released (#1514).
+		if ctx.Err() != nil {
+			break
+		}
+		claimCtx, cancel := mail.Finish(ctx, mail.ClaimTimeout)
+		ok, err := m.Store.ClaimTrialEmail(claimCtx, c.WorkspaceID, c.Kind)
+		cancel()
 		if err != nil {
 			return sent, fmt.Errorf("claim trial email: %w", err)
 		}
@@ -100,9 +108,18 @@ func (m *TrialMailer) RunOnce(ctx context.Context) (int, error) {
 			continue // another machine has it
 		}
 		msg := m.Compose(c, now)
-		if err := m.Mail.Send(ctx, msg); err != nil {
+		sendCtx, cancel := mail.Finish(ctx, mail.ScheduledSendTimeout)
+		err = m.Mail.Send(sendCtx, msg)
+		cancel()
+		if err != nil {
 			log.Printf("❌ %s email for workspace %d: %v", c.Kind, c.WorkspaceID, err)
-			if rerr := m.Store.ReleaseTrialEmail(ctx, c.WorkspaceID, c.Kind); rerr != nil {
+			if errors.Is(err, mail.ErrUnconfirmed) {
+				continue // it may have gone out: never send it twice
+			}
+			releaseCtx, cancel := mail.Finish(ctx, mail.ClaimTimeout)
+			rerr := m.Store.ReleaseTrialEmail(releaseCtx, c.WorkspaceID, c.Kind)
+			cancel()
+			if rerr != nil {
 				log.Printf("❌ release %s claim for workspace %d: %v", c.Kind, c.WorkspaceID, rerr)
 			}
 			continue

@@ -19,6 +19,7 @@ import (
 	"aumkeeper/internal/domain"
 	"aumkeeper/internal/repository"
 
+	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
 )
 
@@ -524,5 +525,129 @@ func TestObjectiveBasisAndRevision(t *testing.T) {
 	// Correcting the old (superseded) version again is refused.
 	if _, err := f.store.Revise(ctx, f.a.owner, m.ID, Revision{Content: "again"}, f.now); !errors.Is(err, ErrInvalid) {
 		t.Fatalf("already corrected: %v", err)
+	}
+}
+
+// The hourly job deletes a memory a day after its last day, not on that
+// day's evening in the Americas, and leaves the rest (#1517).
+func TestMemoryRunRetention(t *testing.T) {
+	f := newMemFixture(t, "aum_memory_run_retention")
+	long, just := time.Now().Add(-retentionGrace-time.Hour), time.Now().Add(-time.Hour)
+	// Remembered while each date was still ahead.
+	add := func(content string, expires *time.Time) {
+		t.Helper()
+		if _, err := f.store.Remember(context.Background(), f.a.owner, New{Kind: KindProject, Source: SourcePerson, Content: content, ExpiresAt: expires}, time.Now().Add(-72*time.Hour)); err != nil {
+			t.Fatal(err)
+		}
+	}
+	add("long past", &long)
+	add("just past", &just)
+	add("no end", nil)
+
+	ctx, cancel := context.WithCancel(context.Background())
+	done := make(chan struct{})
+	go func() {
+		f.store.RunRetention(ctx, time.Hour)
+		close(done)
+	}()
+	count := func(content string) int {
+		t.Helper()
+		var n int
+		if err := f.pool.QueryRow(context.Background(), `SELECT count(*) FROM aum_memories WHERE content = $1`, content).Scan(&n); err != nil {
+			t.Fatal(err)
+		}
+		return n
+	}
+	for deadline := time.Now().Add(10 * time.Second); count("long past") != 0; time.Sleep(20 * time.Millisecond) {
+		if time.Now().After(deadline) {
+			t.Fatal("the retention job did not purge an expired memory")
+		}
+	}
+	cancel()
+	<-done
+	if count("just past") != 1 || count("no end") != 1 {
+		t.Fatal("the retention job purged a memory it should keep")
+	}
+}
+
+// Deleting expired memories touches nothing but memories: not the books, not
+// sales or pay, not audit records or decisions, in this business or another
+// (founder's condition 4 for #1517). Every table is compared, row for row.
+func TestMemoryPurgeLeavesTheBooksAndAuditAlone(t *testing.T) {
+	ctx := context.Background()
+	f := newMemFixture(t, "aum_memory_purge_books")
+	exec := func(q string, args ...any) {
+		t.Helper()
+		if _, err := f.pool.Exec(ctx, q, args...); err != nil {
+			t.Fatalf("%s: %v", q, err)
+		}
+	}
+	for _, b := range []biz{f.a, f.b} {
+		for _, q := range []string{
+			`INSERT INTO customers (workspace_id, first_name) VALUES ($1, 'Carl')`,
+			`INSERT INTO orders (workspace_id, number, customer_id, order_date, status, subtotal, total) SELECT $1, 1, id, '2026-12-01', 'fulfilled', 5, 5 FROM customers WHERE workspace_id = $1`,
+			`INSERT INTO invoices (workspace_id, number, order_id, issue_date, due_date, amount) SELECT $1, 1, id, '2026-12-01', '2026-12-31', 5 FROM orders WHERE workspace_id = $1`,
+			`INSERT INTO invoice_payments (workspace_id, invoice_id, paid_on, amount, method) SELECT $1, id, '2026-12-02', 2, 'cash' FROM invoices WHERE workspace_id = $1`,
+			`INSERT INTO accounting_accounts (workspace_id, code, name, account_group, normal_side) VALUES ($1, 'T-1', 'Test cash', 1, 'debit'), ($1, 'T-4', 'Test sales', 4, 'credit')`,
+			`INSERT INTO accounting_journals (workspace_id, entry_date, source_key) VALUES ($1, '2026-12-01', 'test:1')`,
+			`INSERT INTO accounting_lines (workspace_id, journal_id, account_id, debit_cents, credit_cents)
+				SELECT $1, j.id, a.id, CASE a.code WHEN 'T-1' THEN 500 ELSE 0 END, CASE a.code WHEN 'T-4' THEN 500 ELSE 0 END
+				FROM accounting_journals j JOIN accounting_accounts a ON a.workspace_id = j.workspace_id AND a.code IN ('T-1', 'T-4') WHERE j.workspace_id = $1 AND j.source_key = 'test:1'`,
+			`UPDATE accounting_journals SET posted = true WHERE workspace_id = $1 AND source_key = 'test:1'`,
+			`INSERT INTO payroll_runs (workspace_id, period_start, period_end, total_gross) VALUES ($1, '2026-12-01', '2026-12-07', 100)`,
+			`INSERT INTO ledger_entries (workspace_id, entry_date, kind, category, amount) VALUES ($1, '2026-12-01', 'expense', 'Rent', 10)`,
+			`INSERT INTO owner_decisions (workspace_id, id, kind, summary, status) VALUES ($1, 'test-1', 'test', 'Order more beans', 'approved')`,
+			`INSERT INTO delegation_decisions (workspace_id, request_key, action_kind, scope, amount_cents, outcome, reason) VALUES ($1, 'test-1', 'test', '', 0, 'allowed', 'test')`,
+		} {
+			exec(q, b.ws)
+		}
+		past := f.now.Add(time.Hour)
+		f.remember(t, b.owner, New{Content: "expired", ExpiresAt: &past})
+		f.remember(t, b.owner, New{Content: "kept"})
+	}
+
+	rows, err := f.pool.Query(ctx, `SELECT tablename FROM pg_tables WHERE schemaname = current_schema() AND tablename <> 'aum_memories' ORDER BY 1`)
+	if err != nil {
+		t.Fatal(err)
+	}
+	tables, err := pgx.CollectRows(rows, pgx.RowTo[string])
+	if err != nil {
+		t.Fatal(err)
+	}
+	type content struct {
+		rows int
+		sum  string
+	}
+	snapshot := func() map[string]content {
+		t.Helper()
+		out := make(map[string]content, len(tables))
+		for _, name := range tables {
+			var c content
+			if err := f.pool.QueryRow(ctx, `SELECT count(*), COALESCE(md5(string_agg(r::text, '|' ORDER BY r::text)), '') FROM `+pgx.Identifier{name}.Sanitize()+` r`).Scan(&c.rows, &c.sum); err != nil {
+				t.Fatalf("%s: %v", name, err)
+			}
+			out[name] = c
+		}
+		return out
+	}
+	before := snapshot()
+	for _, name := range []string{"orders", "invoices", "invoice_payments", "accounting_journals", "accounting_lines",
+		"payroll_runs", "ledger_entries", "owner_decisions", "delegation_decisions", "audit_events"} {
+		if before[name].rows < 2 {
+			t.Fatalf("%s has %d rows, so this test would prove nothing about it", name, before[name].rows)
+		}
+	}
+	if n, err := f.store.PurgeExpired(ctx, f.now.Add(48*time.Hour)); err != nil || n != 2 {
+		t.Fatalf("purged %d, %v; want one memory in each business", n, err)
+	}
+	after := snapshot()
+	for _, name := range tables {
+		if after[name] != before[name] {
+			t.Errorf("the purge changed %s: %d rows before, %d after", name, before[name].rows, after[name].rows)
+		}
+	}
+	var kept int
+	if err := f.pool.QueryRow(ctx, `SELECT count(*) FROM aum_memories WHERE content = 'kept'`).Scan(&kept); err != nil || kept != 2 {
+		t.Fatalf("%d memories without a last day left, %v; want 2", kept, err)
 	}
 }

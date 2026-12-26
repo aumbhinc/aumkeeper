@@ -1,12 +1,15 @@
 package api
 
 import (
+	"fmt"
 	"html/template"
 	"log"
 	"os"
+	"strconv"
 	"strings"
 
 	"aumkeeper/internal/adtag"
+	"aumkeeper/internal/currency"
 	"aumkeeper/internal/render"
 
 	"aumkeeper/internal/domain"
@@ -86,9 +89,22 @@ func FuncMap() template.FuncMap {
 			return m
 		},
 
-		// currency helper: format float64 as USD currency
+		// currency helper: format a business amount. Here it is US dollars;
+		// CurrencyTemplates gives each other currency its own copy (#1334).
 		// Usage: {{ currency 1234.56 }} → $1,234.56
 		"currency": formatUSD,
+		// currencySymbol is what a money field shows before the amount:
+		// "$" here, "Rs " in a business that uses Nepalese rupees.
+		// Usage: <span class="pre">{{ currencySymbol }}</span>
+		"currencySymbol": usd.symbol,
+		// currencySign is the symbol alone, for a label: "Price ($)",
+		// "Price (Rs)".
+		"currencySign": usd.sign,
+		// currencyWhole writes a whole amount: {{ currencyWhole 0 }} → $0.
+		"currencyWhole": usd.whole,
+
+		// inlineTax writes a tax name inside a sentence: "sales tax", "VAT".
+		"inlineTax": currency.InlineTaxName,
 
 		// icon helper: an inline SVG icon from internal/render/icons.go
 		// Usage: {{ icon "clock" }}
@@ -120,6 +136,52 @@ func FuncMap() template.FuncMap {
 		},
 	}
 }
+
+// CurrencyFuncs are the helpers that print a business's amounts in c.
+func CurrencyFuncs(c currency.Currency) template.FuncMap {
+	h := moneyHelpers{c}
+	return template.FuncMap{
+		"currency":       c.Format,
+		"currencySymbol": h.symbol,
+		"currencySign":   h.sign,
+		"currencyWhole":  h.whole,
+	}
+}
+
+// CurrencyTemplates copies the parsed templates once for each registered
+// currency other than US dollars, with that currency's helpers, so a page
+// renders a business's amounts in its own currency (#1334). Call it after
+// parsing and before any template runs: html/template refuses to copy a
+// template that has already been executed. US dollars keep the original
+// set, so US pages are unchanged.
+func CurrencyTemplates(t *template.Template) (map[string]*template.Template, error) {
+	out := map[string]*template.Template{}
+	for _, c := range currency.All() {
+		if c.Code == currency.DefaultCode {
+			continue
+		}
+		clone, err := t.Clone()
+		if err != nil {
+			return nil, fmt.Errorf("templates for %s: %w", c.Code, err)
+		}
+		out[c.Code] = clone.Funcs(CurrencyFuncs(c))
+	}
+	return out, nil
+}
+
+// moneyHelpers are the symbol helpers for one currency. Every symbol comes
+// from the currency registry, never from a literal here (#1344's check).
+type moneyHelpers struct{ c currency.Currency }
+
+// usd are the helpers of the default set: US dollars.
+var usd = moneyHelpers{currency.For(currency.DefaultCode)}
+
+func (h moneyHelpers) symbol() string { return h.c.Symbol }
+func (h moneyHelpers) sign() string   { return strings.TrimSpace(h.c.Symbol) }
+
+// whole writes a whole amount as the symbol then the digits, ungrouped:
+// "$0", "Rs 0".
+func (h moneyHelpers) whole(v int64) string { return h.c.Symbol + strconv.FormatInt(v, 10) }
 
 // formatUSD formats v as dollars with thousands separators:
 // 1234.5 → "$1,234.50", -12 → "-$12.00".
