@@ -1007,7 +1007,7 @@
       "status": "blocked:owner-decision",
       "tool": "",
       "autonomy": "none",
-      "note": "Records a delivery with its bill and payment after a check screen (#1733). A read invoice can fill the form in; confirming stays a person's decision."
+      "note": "Records a delivery with its bill and payment after a check screen (#1733). A read invoice, or the supplier's CSV or Excel file (action=file, #1760), can fill the form in and records nothing; confirming stays a person's decision."
     },
     {
       "key": "POST /purchasing/orders",

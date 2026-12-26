@@ -196,6 +196,7 @@ closed  POST /products/counts/{id}
 closed  /products/import
 closed  /products/import/
 closed  GET /purchasing/buy
+closed  GET /purchasing/buy/example
 closed  POST /purchasing/buy
 closed  POST /purchasing/orders
 closed  POST /purchasing/orders/{id}
