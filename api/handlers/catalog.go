@@ -215,7 +215,7 @@ func (h *CatalogHandler) render(w http.ResponseWriter, r *http.Request, status i
 				continue
 			}
 			view.Total++
-			if p.StockQuantity > 0 {
+			if p.StockQuantity > 0 || p.MadeToOrder {
 				view.InStock++
 			}
 			if c := strings.TrimSpace(p.Category); c != "" && !seen[strings.ToLower(c)] {

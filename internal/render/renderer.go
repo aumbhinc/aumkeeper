@@ -461,6 +461,7 @@ type ExecutiveView struct {
 	TaxOnBooks         *TaxOnBooksView
 	GrossProfit        float64
 	GrossProfitKnown   bool
+	EstimatedFoodCost  float64
 	MissingSalesCosts  int64
 	MissingReturnCosts int64
 	// MissingCost names the products whose sales lack a cost, when gross
@@ -552,6 +553,9 @@ type ProductReportRow struct {
 	Margin         string
 	CostKnown      bool
 	HasMargin      bool
+	// MadeToOrder: the cost is the owner's estimate for a dish (#1158), so
+	// the profit and margin are incomplete. On the total, some row's is.
+	MadeToOrder bool
 }
 
 // DayBar is one day in the sales chart; Pct is its height (0-100).
@@ -1233,11 +1237,12 @@ type OrderReceipt struct {
 }
 
 type ReceiptReturnItem struct {
-	ID        int
-	Name      string
-	Sold      int // quantity sold on the original sale
-	Returned  int // already returned in earlier reversals
-	Available int // still returnable
+	MadeToOrder bool // nothing goes back to stock
+	ID          int
+	Name        string
+	Sold        int // quantity sold on the original sale
+	Returned    int // already returned in earlier reversals
+	Available   int // still returnable
 }
 
 // ReturnLine is one item in a return being reviewed, before it is recorded.
@@ -1345,6 +1350,9 @@ type OrderOption struct {
 	// Products only: price and stock, for the form's running total.
 	Price float64
 	Stock int
+	// MadeToOrder products are sold without tracking stock (#1158); Stock
+	// then holds a large limit and the page says "Made to order".
+	MadeToOrder bool
 	// Name and Sub show the choice: a product's name and SKU, or a
 	// customer's name and company / email / phone. Search is the text the
 	// search box matches; Category and Thumb are for products.
@@ -1377,6 +1385,7 @@ type ProductFormData struct {
 	Cost                                                      string
 	StockQuantity                                             string
 	ReorderLevel                                              string
+	MadeToOrder                                               bool
 	Status                                                    string
 	RequestKey                                                string // the add form's one-time key
 	TaxCategory                                               string // a category's id, "0" for the standard rate
@@ -1410,6 +1419,9 @@ type ProductRow struct {
 	BelowCost bool
 	// OutOfStock is set at zero stock (LowStock is set too when tracked).
 	OutOfStock bool
+	// MadeToOrder is set for a product sold without tracking stock (#1158).
+	MadeToOrder bool
+	SoldOut     bool // off sale for now
 	// NotCounted is set when nobody has counted it yet: the stock is unknown.
 	NotCounted bool
 	// MinAge is the product's age restriction, 0 when none (#1166).
@@ -2330,8 +2342,11 @@ type ProductDetailView struct {
 	Reorder    int
 	LowStock   bool
 	OutOfStock bool
-	NotCounted bool // nobody has counted it yet; Stock is 0 but unknown
-	Reasons    []Choice
+	// MadeToOrder products are sold without tracking stock (#1158).
+	MadeToOrder bool
+	SoldOut     bool // off sale for now
+	NotCounted  bool // nobody has counted it yet; Stock is 0 but unknown
+	Reasons     []Choice
 	// ReceiptKey is the receive form's one-time key; ReceivePacks are the
 	// pack sizes a delivery can be counted in. Receipt explains the
 	// delivery just recorded.

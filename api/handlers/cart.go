@@ -61,7 +61,7 @@ func checkCart(ctx context.Context, db repository.CommerceDB, store repository.S
 	for _, item := range items {
 		line := cartLine{ID: item.ID, Quantity: item.Quantity}
 		var stock int
-		err := db.QueryRow(ctx, `SELECT p.name,p.variant,(p.online_price*100)::bigint,p.stock_quantity FROM products p JOIN storefronts s ON s.workspace_id=p.workspace_id WHERE s.slug=$1 AND s.workspace_id=$2 AND s.enabled AND p.id=$3 AND p.online_published AND p.status='active' AND p.online_price IS NOT NULL AND (p.online_pickup OR p.online_delivery OR p.online_shipping)`, store.Slug, store.WorkspaceID, item.ID).Scan(&line.Name, &line.Variant, &line.Price, &stock)
+		err := db.QueryRow(ctx, `SELECT p.name,p.variant,(p.online_price*100)::bigint,CASE WHEN p.track_stock THEN p.stock_quantity WHEN p.sold_out THEN 0 ELSE 2147483647 END FROM products p JOIN storefronts s ON s.workspace_id=p.workspace_id WHERE s.slug=$1 AND s.workspace_id=$2 AND s.enabled AND p.id=$3 AND p.online_published AND p.status='active' AND p.online_price IS NOT NULL AND (p.online_pickup OR p.online_delivery OR p.online_shipping)`, store.Slug, store.WorkspaceID, item.ID).Scan(&line.Name, &line.Variant, &line.Price, &stock)
 		if errors.Is(err, pgx.ErrNoRows) {
 			out.Issues[item.ID] = cartIssue{Gone: true}
 			out.Notes = append(out.Notes, "An item the store no longer sells was taken out of your cart.")

@@ -666,8 +666,8 @@ dialog.sheet.closing::backdrop{animation:fade .22s ease reverse forwards}
       if (d.status !== "active") badge("inactive", d.statusLabel || d.status);
       if (d.out) badge("out", "Out of stock"); else if (d.low) badge("low", "Low stock");
       if (d.below) badge("out", "Below cost");
-      setText("s-stock", d.uncounted ? "Not counted yet" : d.stock);
-      row("s-reorder-row", d.reorder > 0); setText("s-reorder", d.reorder);
+      setText("s-stock", d.made ? "Made to order" : d.uncounted ? "Not counted yet" : d.stock);
+      row("s-reorder-row", d.reorder > 0 && !d.made); setText("s-reorder", d.reorder);
       row("s-cost-row", !!d.costText); setText("s-cost", d.costText);
       row("s-margin-row", d.margin !== ""); setText("s-margin", d.margin + "%");
       row("s-markup-row", !!d.markup); setText("s-markup", d.markup + "%");
@@ -767,7 +767,7 @@ dialog.sheet.closing::backdrop{animation:fade .22s ease reverse forwards}
       data-family="{{ .Family }}" data-brand="{{ .Brand }}" data-packs="{{ .Packs }}"
       data-price="{{ .Price }}" data-price-text="{{ currency .Price }}" data-cost-text="{{ if and $cost .Cost }}{{ currency .Cost }}{{ end }}"
       data-margin="{{ if and $cost .HasMargin }}{{ .Margin }}{{ end }}"{{ if and $cost .HasMargin }} data-markup="{{ .Markup }}"{{ end }}{{ if and $cost .BelowCost }} data-below="1"{{ end }} data-stock="{{ .StockQuantity }}" data-reorder="{{ .ReorderLevel }}"
-      data-low="{{ if .LowStock }}1{{ end }}" data-out="{{ if .OutOfStock }}1{{ end }}" data-uncounted="{{ if .NotCounted }}1{{ end }}"
+      data-made="{{ if .MadeToOrder }}1{{ end }}" data-low="{{ if .LowStock }}1{{ end }}" data-out="{{ if .OutOfStock }}1{{ end }}" data-uncounted="{{ if .NotCounted }}1{{ end }}"
       data-img="{{ .ImageURL }}" data-initial="{{ .Initial }}"
       data-search="{{ .Name }} {{ .SKU }} {{ .Category }} {{ .Brand }} {{ .Codes }} {{ .Family }} {{ .Variant }} {{ .Specifications }}">
       <span class="pic">{{ if .ThumbURL }}<img src="{{ .ThumbURL }}" alt="" loading="lazy" decoding="async">{{ else }}<span class="ph" aria-hidden="true">{{ .Initial }}</span>{{ end }}</span>
@@ -778,11 +778,13 @@ dialog.sheet.closing::backdrop{animation:fade .22s ease reverse forwards}
       <span class="trail">
         <span class="trail-text">
           <span class="price">{{ currency .Price }}</span>
-          {{ if .OutOfStock }}<span class="stock out">Out of stock</span>
+          {{ if .SoldOut }}<span class="stock out">Sold out for now</span>
+          {{ else if .MadeToOrder }}<span class="stock">Made to order</span>
+          {{ else if .OutOfStock }}<span class="stock out">Out of stock</span>
           {{ else if .NotCounted }}<span class="stock">Not counted yet</span>
           {{ else if .LowStock }}<span class="stock low">{{ .StockQuantity }} left<span class="restock-only"> · reorder at {{ .ReorderLevel }}</span></span>
           {{ else }}<span class="stock">{{ .StockQuantity }} in stock</span>{{ end }}
-          {{ if and $cost .HasMargin }}<span class="stock margin">{{ .Margin }}% margin</span>{{ end }}
+          {{ if and $cost .HasMargin }}<span class="stock margin">{{ .Margin }}% margin{{ if .MadeToOrder }}, incomplete{{ end }}</span>{{ end }}
         </span>
         <svg class="chev" width="8" height="13" viewBox="0 0 8 13" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m1.5 1.5 5 5-5 5"/></svg>
       </span>

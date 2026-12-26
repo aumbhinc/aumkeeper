@@ -69,7 +69,12 @@ func ownerRecommendations(ws int, cur currency.Currency, today time.Time, b Dash
 	if profit.MissingOrders > 0 || profit.MissingReversals > 0 {
 		add("cost-coverage", fmt.Sprintf("Historical costs are missing from %d of %d fulfilled sales and %d reversals. Review cost coverage before relying on gross profit.", profit.MissingOrders, profit.TotalOrders, profit.MissingReversals))
 	} else if gross, ok := profit.GrossProfit(); ok && gross < 0 {
-		add("gross-loss", fmt.Sprintf("Month-to-date gross loss is %s. Review prices and costs.", cur.Plain(-gross)))
+		say := fmt.Sprintf("Month-to-date gross loss is %s. Review prices and costs.", cur.Plain(-gross))
+		if profit.EstimatedCostCents != 0 {
+			say = fmt.Sprintf("Month-to-date gross loss is about %s. It includes %s of food cost you estimated, not what you paid. Review prices and estimates.",
+				cur.Plain(-gross), cur.Plain(profit.EstimatedCostCents))
+		}
+		add("gross-loss", say)
 	}
 	if counts.OverdueTasks > 0 {
 		add("workforce-tasks", fmt.Sprintf("%d staff tasks are overdue. Review their assignments and due dates.", counts.OverdueTasks))

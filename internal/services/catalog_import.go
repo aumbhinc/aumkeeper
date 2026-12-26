@@ -509,7 +509,8 @@ func (s *ProductService) planTable(ctx context.Context, workspaceID int, t impor
 				return &[2]int64{a, b}
 			}
 			change.Price, change.Cost = money("price", old.Price, p.Price), money("cost", old.Cost, p.Cost)
-			if t.update["stock"] && cell("stock") != "" && old.StockQuantity != p.StockQuantity {
+			// A made-to-order dish keeps no stock (#1158): its stock cell is ignored.
+			if t.update["stock"] && cell("stock") != "" && !old.MadeToOrder && old.StockQuantity != p.StockQuantity {
 				change.Stock = &[2]int64{int64(old.StockQuantity), int64(p.StockQuantity)}
 			}
 			textErr := t.changeTexts(&change, old, p, cell("description"))

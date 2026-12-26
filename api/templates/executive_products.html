@@ -20,6 +20,7 @@
 .hint a{color:var(--action);text-decoration:underline}
 .products tfoot td,.products tfoot th{font-weight:700}
 .products .sku{display:block;font-size:13px;font-weight:400;color:var(--text-muted)}
+.products .est{display:block;font-size:12px;font-weight:400;color:var(--text-muted)}
 .returns-note{font-size:13px;color:var(--text-muted);margin:-14px 4px 22px}
 .pager{display:flex;align-items:center;justify-content:space-between;gap:8px;margin-bottom:22px;font-size:15px}
 @media (max-width:720px){
@@ -100,9 +101,9 @@
           <th scope="row">{{ if .URL }}<a href="{{ .URL }}">{{ .Name }}</a>{{ else }}{{ .Name }}{{ end }}{{ with .SKU }}<span class="sku">{{ . }}</span>{{ end }}</th>
           <td class="num" data-label="Units">{{ .Units }}</td>
           <td class="num" data-label="Sales">{{ currency .Sales }}</td>
-          <td class="num" data-label="Cost">{{ if .CostKnown }}{{ currency .Cost }}{{ else if .URL }}<a href="{{ .URL }}#cost">cost missing</a>{{ else }}cost missing{{ end }}</td>
-          <td class="num" data-label="Gross profit">{{ if .CostKnown }}{{ currency .Profit }}{{ else }}cost missing{{ end }}</td>
-          <td class="num" data-label="Margin">{{ if .HasMargin }}{{ .Margin }}%{{ else if .CostKnown }}none{{ else }}cost missing{{ end }}</td>
+          <td class="num" data-label="Cost">{{ if .CostKnown }}{{ currency .Cost }}{{ if .MadeToOrder }}<span class="est">your estimate</span>{{ end }}{{ else if .URL }}<a href="{{ .URL }}#cost">{{ if .MadeToOrder }}no estimate{{ else }}cost missing{{ end }}</a>{{ else }}cost missing{{ end }}</td>
+          <td class="num" data-label="Gross profit">{{ if .CostKnown }}{{ currency .Profit }}{{ if .MadeToOrder }}<span class="est">incomplete</span>{{ end }}{{ else }}{{ if .MadeToOrder }}missing{{ else }}cost missing{{ end }}{{ end }}</td>
+          <td class="num" data-label="Margin">{{ if .HasMargin }}{{ .Margin }}%{{ if .MadeToOrder }}<span class="est">incomplete</span>{{ end }}{{ else if .CostKnown }}none{{ else }}{{ if .MadeToOrder }}missing{{ else }}cost missing{{ end }}{{ end }}</td>
         </tr>
         {{ end }}
       </tbody>
@@ -112,15 +113,15 @@
           <th scope="row">Total{{ if $v.Products }}, all {{ $v.Products }} product{{ if ne $v.Products 1 }}s{{ end }}{{ end }}</th>
           <td class="num" data-label="Units">{{ .Units }}</td>
           <td class="num" data-label="Sales">{{ currency .Sales }}</td>
-          <td class="num" data-label="Cost">{{ if .CostKnown }}{{ currency .Cost }}{{ else }}cost missing{{ end }}</td>
-          <td class="num" data-label="Gross profit">{{ if .CostKnown }}{{ currency .Profit }}{{ else }}cost missing{{ end }}</td>
-          <td class="num" data-label="Margin">{{ if .HasMargin }}{{ .Margin }}%{{ else if .CostKnown }}none{{ else }}cost missing{{ end }}</td>
+          <td class="num" data-label="Cost">{{ if .CostKnown }}{{ currency .Cost }}{{ if .MadeToOrder }}<span class="est">with estimates</span>{{ end }}{{ else }}cost missing{{ end }}</td>
+          <td class="num" data-label="Gross profit">{{ if .CostKnown }}{{ currency .Profit }}{{ if .MadeToOrder }}<span class="est">incomplete</span>{{ end }}{{ else }}cost missing{{ end }}</td>
+          <td class="num" data-label="Margin">{{ if .HasMargin }}{{ .Margin }}%{{ if .MadeToOrder }}<span class="est">incomplete</span>{{ end }}{{ else if .CostKnown }}none{{ else }}cost missing{{ end }}</td>
         </tr>
         {{ end }}
       </tfoot>
     </table>
   </div>
-  <p class="returns-note">If a returned item can't be sold again, its cost still counts against that product here.</p>
+  <p class="returns-note">{{ if $v.Total.MadeToOrder }}<span id="dish-estimates">Dishes made to order show your own estimate of their food cost, not what they cost to make, so their gross profit and margin are incomplete. A dish with no estimate has no margin.</span> {{ end }}If a returned item can't be sold again, its cost still counts against that product here.</p>
 
   {{ if gt $v.Pages 1 }}
   <nav class="pager" aria-label="Pages">

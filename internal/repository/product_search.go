@@ -62,8 +62,8 @@ type ProductTotals struct {
 }
 
 // onReorderList is domain.Product.OnReorderList in SQL, on a product p of the
-// workspace in $1.
-var onReorderList = `(p.status = 'active' AND (p.stock_quantity <= 0 OR (p.reorder_level > 0 AND p.stock_quantity <= p.reorder_level)) AND NOT ` + neverCounted("$1") + `)`
+// workspace in $1. A made-to-order dish (#1158) keeps no stock, so it is never on it.
+var onReorderList = `(p.status = 'active' AND p.track_stock AND (p.stock_quantity <= 0 OR (p.reorder_level > 0 AND p.stock_quantity <= p.reorder_level)) AND NOT ` + neverCounted("$1") + `)`
 
 func (r *productRepository) Search(ctx context.Context, workspaceID int, q ProductQuery) ([]domain.Product, int, error) {
 	args := []any{workspaceID}
@@ -171,14 +171,14 @@ func (r *productRepository) Totals(ctx context.Context, workspaceID int) (Produc
 		SELECT count(*),
 		       count(*) FILTER (WHERE p.status = 'active'),
 		       count(*) FILTER (WHERE `+onReorderList+`),
-		       count(*) FILTER (WHERE p.status = 'active' AND p.reorder_level <= 0),
-		       count(*) FILTER (WHERE p.stock_quantity <= 0 AND NOT `+neverCounted("$1")+`),
+		       count(*) FILTER (WHERE p.status = 'active' AND p.track_stock AND p.reorder_level <= 0),
+		       count(*) FILTER (WHERE p.track_stock AND p.stock_quantity <= 0 AND NOT `+neverCounted("$1")+`),
 		       count(*) FILTER (WHERE p.status = 'active' AND `+neverCounted("$1")+`),
 		       count(*) FILTER (WHERE p.status = 'active' AND `+noPhoto+`),
 		       count(*) FILTER (WHERE p.status = 'active' AND `+noPrice+`),
 		       count(*) FILTER (WHERE p.status = 'active' AND `+belowCost+`),
-		       COALESCE(sum(p.cost * p.stock_quantity) FILTER (WHERE p.stock_quantity > 0), 0)::float8,
-		       COALESCE(sum(p.price * p.stock_quantity) FILTER (WHERE p.stock_quantity > 0), 0)::float8
+		       COALESCE(sum(p.cost * p.stock_quantity) FILTER (WHERE p.track_stock AND p.stock_quantity > 0), 0)::float8,
+		       COALESCE(sum(p.price * p.stock_quantity) FILTER (WHERE p.track_stock AND p.stock_quantity > 0), 0)::float8
 		FROM products p LEFT JOIN product_images i ON i.product_id = p.id
 		WHERE p.workspace_id = $1`, workspaceID).
 		Scan(&t.Total, &t.Active, &t.Restock, &t.NoReorderLevel, &t.OutOfStock, &t.Uncounted,

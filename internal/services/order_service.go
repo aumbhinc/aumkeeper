@@ -141,6 +141,8 @@ func orderError(err error) error {
 	switch {
 	case errors.As(err, &dated):
 		return &SaleDateError{Today: dated.Today}
+	case errors.As(err, &short) && short.SoldOut:
+		return &FieldError{"items", short.Product + " is marked sold out. Put it back on sale from its product page to sell it."}
 	case errors.As(err, &short):
 		return &FieldError{"items", fmt.Sprintf("Not enough stock: only %d of %s left.", short.Available, short.Product)}
 	case errors.Is(err, repository.ErrNotFound):

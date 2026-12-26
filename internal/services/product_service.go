@@ -199,6 +199,10 @@ func (s *ProductService) CreateProductAs(ctx context.Context, p domain.Product, 
 	if p.SKU == "" {
 		p.SKU = generateSKU()
 	}
+	if p.MadeToOrder {
+		// Nothing to count or reorder for a dish made when it is ordered.
+		p.StockQuantity, p.ReorderLevel = 0, 0
+	}
 	if errs := validateProduct(p); errs != nil {
 		return domain.Product{}, fmt.Errorf("%w: %w", ErrInvalidInput, errs)
 	}
@@ -387,6 +391,13 @@ func productChanges(old, p domain.Product) []string {
 	if old.ReorderLevel != p.ReorderLevel {
 		out = append(out, fmt.Sprintf("Reorder level %d → %d", old.ReorderLevel, p.ReorderLevel))
 	}
+	if old.MadeToOrder != p.MadeToOrder {
+		if p.MadeToOrder {
+			out = append(out, "Made to order: stock is no longer tracked")
+		} else {
+			out = append(out, "Stock is tracked again")
+		}
+	}
 	if old.Status != p.Status {
 		out = append(out, fmt.Sprintf("Status %s → %s", statusLabel(old.Status), statusLabel(p.Status)))
 	}
@@ -423,6 +434,8 @@ type ProductEdit struct {
 	// rate; nil leaves the product as it is (#1536).
 	Tax          *domain.TaxCategory
 	ReorderLevel int
+	// MadeToOrder sells the product without tracking stock (#1158).
+	MadeToOrder bool
 }
 
 // PrepareEdit applies e to old: the normalized, validated product and the
@@ -436,6 +449,7 @@ func PrepareEdit(old domain.Product, e ProductEdit) (domain.Product, []string, e
 	}
 	p.SKU, p.Name, p.Brand, p.Description, p.Category, p.Unit = e.SKU, e.Name, e.Brand, e.Description, e.Category, e.Unit
 	p.Status, p.Barcodes, p.Price, p.Cost, p.WholesalePrice, p.ReorderLevel = e.Status, e.Barcodes, e.Price, e.Cost, e.WholesalePrice, e.ReorderLevel
+	p.MadeToOrder = e.MadeToOrder
 	if e.Tax != nil && e.Tax.ID != old.TaxCategoryID {
 		p.TaxCategoryID, p.Tax = e.Tax.ID, nil
 		if e.Tax.ID != 0 {
@@ -469,7 +483,7 @@ func (s *ProductService) UpdateProduct(ctx context.Context, workspaceID, id int,
 	if !canPrice {
 		cur := currency.For(old.Currency)
 		changed := domain.Cents(p.Price) != domain.Cents(old.Price) || domain.Cents(p.Cost) != domain.Cents(old.Cost) ||
-			optMoney(cur, p.WholesalePrice) != optMoney(cur, old.WholesalePrice) || p.Status != old.Status || p.TaxCategoryID != old.TaxCategoryID
+			optMoney(cur, p.WholesalePrice) != optMoney(cur, old.WholesalePrice) || p.Status != old.Status || p.TaxCategoryID != old.TaxCategoryID || p.MadeToOrder != old.MadeToOrder
 		if changed {
 			return domain.Product{}, ErrPricesLocked
 		}
@@ -773,6 +787,8 @@ func (s *ProductService) AdjustStock(ctx context.Context, workspaceID, productID
 	switch {
 	case errors.Is(err, repository.ErrNotFound):
 		return domain.StockMovement{}, ErrProductNotFound
+	case errors.Is(err, repository.ErrStockNotTracked):
+		return domain.StockMovement{}, ProductErrors{"form": "This product is made to order, so its stock is not tracked."}
 	case errors.As(err, &below):
 		return domain.StockMovement{}, ProductErrors{"quantity": fmt.Sprintf("Only %d on hand, so you can't take out %d.", below.Available, c.Quantity)}
 	}
@@ -826,4 +842,16 @@ func invalidAmount(v float64) bool {
 // Simple generator, same approach as generateEmployeeCode.
 func generateSKU() string {
 	return shortSKU(rand.Uint64())
+}
+
+// SetSoldOut takes a made-to-order product off sale for now, or puts it back.
+func (s *ProductService) SetSoldOut(ctx context.Context, workspaceID, id int, soldOut bool, by domain.User) error {
+	if workspaceID <= 0 {
+		return ErrNoWorkspace
+	}
+	err := s.repo.SetSoldOut(ctx, workspaceID, id, soldOut, by)
+	if errors.Is(err, repository.ErrNotFound) {
+		return ErrProductNotFound
+	}
+	return err
 }

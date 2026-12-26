@@ -227,7 +227,8 @@ func (q adviceQuery) products(ctx context.Context) error {
 	       sold.on_day, COALESCE(sold.open_units, 0), a.at,
 	       -- Goods: it was bought at a recorded cost, or the business sells
 	       -- goods and it was delivered or its number is one a shelf could hold.
-	       NOT p.online_inquiry AND (
+	       -- A made-to-order dish (#1158) keeps no stock, so it is never goods.
+	       NOT p.online_inquiry AND p.track_stock AND (
 	         EXISTS (SELECT 1 FROM stock_receipts b WHERE b.workspace_id = p.workspace_id AND b.product_id = p.id AND b.unit_cost > 0) OR
 	         (w.industry IN ('', 'Retail', 'Wholesale & distribution') AND (a.at IS NOT NULL OR p.stock_quantity < 1000))),
 	       `+neverCounted("$1")+`
@@ -510,7 +511,7 @@ func (q adviceQuery) forecast(ctx context.Context) error {
 			FROM sale GROUP BY product_id
 		)
 		SELECT s.before, p.created_at, s.since,
-		       p.stock_quantity <= 0 OR EXISTS (SELECT 1 FROM stock_movements m
+		       (p.track_stock AND p.stock_quantity <= 0) OR EXISTS (SELECT 1 FROM stock_movements m
 		         WHERE m.workspace_id = $1 AND m.product_id = p.id AND m.created_at >= $5 AND m.balance <= 0)
 		FROM sums s JOIN products p ON p.id = s.product_id AND p.workspace_id = $1
 		WHERE p.status = 'active' AND s.before > 0 ORDER BY p.id`,

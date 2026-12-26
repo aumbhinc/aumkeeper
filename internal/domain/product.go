@@ -83,6 +83,14 @@ type Product struct {
 	// Inventory
 	StockQuantity int
 	ReorderLevel  int
+	// MadeToOrder products (a dish cooked when it is ordered) are sold
+	// without tracking stock: no stock check, no deduction, no restore,
+	// no valuation and no reorder alert. It is the inverse of the
+	// products.track_stock column so the zero value stays "tracked".
+	MadeToOrder bool
+	// SoldOut takes a made-to-order product off sale for now. It means
+	// nothing for a tracked product, whose stock says it.
+	SoldOut bool
 	// NotCounted is set when StockQuantity is 0 only because nobody has
 	// counted the product or moved its stock yet: how many there are is
 	// unknown. It is read from the records and never saved.
@@ -106,16 +114,35 @@ type Product struct {
 	UpdatedAt time.Time
 }
 
+// SellableStock is how many single units can be sold: the stock on hand,
+// or effectively no limit for a made-to-order product (#1158) that isn't
+// marked sold out.
+func (p Product) SellableStock() int {
+	if p.MadeToOrder {
+		if p.SoldOut {
+			return 0
+		}
+		return MadeToOrderStock
+	}
+	return p.StockQuantity
+}
+
+// MadeToOrderStock stands in for "no limit" wherever a sale page or
+// check compares quantities with stock.
+const MadeToOrderStock = 1_000_000
+
 // NeedsReorder reports whether stock has fallen to or below the reorder level.
 // A reorder level of 0 means reordering is not tracked for this product, and
 // stock nobody has counted yet cannot be judged.
 func (p Product) NeedsReorder() bool {
-	return !p.NotCounted && p.ReorderLevel > 0 && p.StockQuantity <= p.ReorderLevel
+	return !p.MadeToOrder && !p.NotCounted && p.ReorderLevel > 0 && p.StockQuantity <= p.ReorderLevel
 }
 
 // OutOfStock reports whether there is known to be none left. A product
 // nobody has counted yet cannot be sold either, but it is not out of stock.
-func (p Product) OutOfStock() bool { return p.StockQuantity <= 0 && !p.NotCounted }
+// A made-to-order product keeps no stock, so it is never out of it; whether
+// it is on sale is SoldOut.
+func (p Product) OutOfStock() bool { return !p.MadeToOrder && p.StockQuantity <= 0 && !p.NotCounted }
 
 // OnReorderList reports whether the product is on the reorder list: it is
 // active and either out of stock or at or below its reorder level. The
@@ -124,7 +151,7 @@ func (p Product) OutOfStock() bool { return p.StockQuantity <= 0 && !p.NotCounte
 // reorder level (stock not tracked against a level) is listed only when it
 // is out of stock. One nobody has counted yet is not listed.
 func (p Product) OnReorderList() bool {
-	return p.Status == ProductStatusActive && (p.NeedsReorder() || p.OutOfStock())
+	return p.Status == ProductStatusActive && !p.MadeToOrder && (p.NeedsReorder() || p.OutOfStock())
 }
 
 // ProductImage is a product's picture.

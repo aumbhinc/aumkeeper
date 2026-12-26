@@ -15,7 +15,7 @@ const shopAumLimit = 20000
 // catalog pages and nothing else about them. No cost, stock count or note
 // is read.
 func PublicCatalogIndex(ctx context.Context, db CommerceDB, store Storefront) ([]shopaum.Product, error) {
-	rows, err := db.Query(ctx, `SELECT p.id, p.name, p.variant, p.brand, p.category, (p.online_pickup AND p.stock_quantity > 0)
+	rows, err := db.Query(ctx, `SELECT p.id, p.name, p.variant, p.brand, p.category, (p.online_pickup AND `+hasSome+`)
 		FROM `+publishedIn+` AND p.min_age IS NULL ORDER BY p.id LIMIT $3`, store.Slug, store.WorkspaceID, shopAumLimit)
 	if err != nil {
 		return nil, err

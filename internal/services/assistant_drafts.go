@@ -584,6 +584,12 @@ func (s *SaleDrafts) preview(ctx context.Context, row repository.AssistantDraft)
 		lines = append(lines, domain.PriceLine{UnitCents: unit, Quantity: l.Quantity, Tax: p.Tax})
 		pl := PreviewLine{ProductID: p.ID, Name: p.Name, Quantity: l.Quantity, Unit: unit, Net: unit * int64(l.Quantity),
 			PriceNote: note, StockBefore: p.StockQuantity, StockAfter: p.StockQuantity - l.Quantity}
+		if p.MadeToOrder {
+			pl.StockAfter = p.StockQuantity
+			if p.SoldOut && (row.Status == repository.DraftPending || row.Status == repository.DraftPosting) {
+				pv.Missing = append(pv.Missing, p.Name+" is marked sold out.")
+			}
+		}
 		if p.Tax != nil {
 			pl.tax = p.Tax.Code()
 		}

@@ -308,7 +308,7 @@ func (h *GoOnlineHandler) showReview(w http.ResponseWriter, r *http.Request, vie
 	// An address, a price and stock: start from ordering. Otherwise from
 	// asking, so an item never goes live as sold out or with no way to buy.
 	view.Sell = repository.SellQuote
-	if view.PickupReady && view.Price != "" && p.StockQuantity > 0 {
+	if view.PickupReady && view.Price != "" && p.SellableStock() > 0 {
 		view.Sell = repository.SellOrder
 	}
 	h.render(w, http.StatusOK, "go_online_review.html", view)
@@ -435,7 +435,7 @@ func (h *GoOnlineHandler) goOnline(w http.ResponseWriter, r *http.Request, acct 
 		SKU: p.SKU, Name: view.Name, Brand: p.Brand, Description: view.Description,
 		Category: view.Category, Unit: p.Unit, Status: domain.ProductStatusActive,
 		Barcodes: p.Barcodes, Price: dollars, Cost: p.Cost, WholesalePrice: p.WholesalePrice,
-		ReorderLevel: p.ReorderLevel,
+		ReorderLevel: p.ReorderLevel, MadeToOrder: p.MadeToOrder,
 	}
 	edited, changes, err := services.PrepareEdit(p, edit)
 	if err != nil {
@@ -532,7 +532,8 @@ func quoteOnlyCount(ctx context.Context, db repository.CommerceDB, store reposit
 }
 
 // firstSale picks where "Record your first sale" leads. It is nil once the
-// business has a sale. An active product with a price and stock goes
+// business has a sale. An active product with a price and stock, or a
+// made-to-order one with a price that isn't sold out (#1158), goes
 // straight to New sale. If none has a price, that comes first, or the sale
 // is recorded at $0.00 (#1608); then stock, as in the first-sale tour.
 func (h *GoOnlineHandler) firstSale(ctx context.Context, ws int) *firstSaleAction {
@@ -554,9 +555,10 @@ func (h *GoOnlineHandler) firstSale(ctx context.Context, ws int) *firstSaleActio
 		) u ON true
 		LEFT JOIN LATERAL (
 			SELECT id, name FROM products
-			WHERE workspace_id = $1 AND status = 'active' AND price > 0
+			WHERE workspace_id = $1 AND status = 'active' AND price > 0 AND track_stock
 			  AND NOT EXISTS (SELECT 1 FROM products q
-			    WHERE q.workspace_id = $1 AND q.status = 'active' AND q.price > 0 AND q.stock_quantity > 0)
+			    WHERE q.workspace_id = $1 AND q.status = 'active' AND q.price > 0
+			      AND CASE WHEN q.track_stock THEN q.stock_quantity > 0 ELSE NOT q.sold_out END)
 			ORDER BY id LIMIT 1
 		) p ON true
 	`, ws).Scan(&sold, &priceID, &priceName, &stockID, &stockName); err != nil {

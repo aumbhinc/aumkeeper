@@ -113,7 +113,7 @@ func LoadStorefrontReadiness(ctx context.Context, db CommerceDB, workspaceID int
 	var country, taxName string
 	var taxAnswered bool
 	if err := db.QueryRow(ctx, `
-		SELECT count(*), count(*) FILTER (WHERE stock_quantity > 0),
+		SELECT count(*), count(*) FILTER (WHERE CASE WHEN track_stock THEN stock_quantity > 0 ELSE NOT sold_out END),
 			(SELECT currency FROM workspaces WHERE id=$1),
 			(SELECT sales_tax_rate::float8 FROM workspaces WHERE id=$1),
 			(SELECT prices_include_tax FROM workspaces WHERE id=$1),

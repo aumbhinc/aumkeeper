@@ -124,7 +124,7 @@ func CountPublishing(ctx context.Context, db CommerceDB, workspaceID int) (Publi
 	var c PublishCounts
 	rows, err := db.Query(ctx, `
 		SELECT id, name, category, brand, status = 'active', online_published, min_age IS NOT NULL,
-		COALESCE(NULLIF(online_price,0), price) > 0, stock_quantity > 0
+		COALESCE(NULLIF(online_price,0), price) > 0, CASE WHEN track_stock THEN stock_quantity > 0 ELSE NOT sold_out END
 		FROM products WHERE workspace_id=$1 AND status IN ('active','draft','inactive')
 	`, workspaceID)
 	if err != nil {

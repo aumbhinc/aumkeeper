@@ -61,9 +61,9 @@ func (r *FirstSaleTourRepository) Get(ctx context.Context, workspaceID, userID i
 			COALESCE((SELECT skipped_at IS NOT NULL FROM s), false),
 			EXISTS (SELECT 1 FROM products p WHERE p.workspace_id = $1 AND p.status = 'active'),
 			COALESCE((SELECT p.id FROM products p
-			  WHERE p.workspace_id = $1 AND p.status = 'active'
+			  WHERE p.workspace_id = $1 AND p.status = 'active' AND p.track_stock
 			    AND NOT EXISTS (SELECT 1 FROM products q
-			      WHERE q.workspace_id = $1 AND q.status = 'active' AND q.stock_quantity > 0)
+			      WHERE q.workspace_id = $1 AND q.status = 'active' AND (q.stock_quantity > 0 OR NOT q.track_stock))
 			  ORDER BY p.id LIMIT 1), 0),
 			COALESCE((SELECT p.id FROM products p
 			  WHERE p.workspace_id = $1 AND p.status = 'draft' AND p.min_age IS NULL

@@ -15,7 +15,7 @@ const productReportSQL = saleEventsCTE + `,
 		SELECT e.* FROM (
 			SELECT * FROM events
 			UNION ALL
-			SELECT o.id, o.channel, 0, '', 0, (o.total - o.tax) * 100, NULL, TRUE, TRUE
+			SELECT o.id, o.channel, 0, '', 0, (o.total - o.tax) * 100, NULL, TRUE, TRUE, FALSE
 			FROM orders o
 			WHERE o.workspace_id = $1 AND o.status = 'fulfilled' AND o.order_date BETWEEN $2 AND $3
 			  AND NOT EXISTS (SELECT 1 FROM order_items i WHERE i.order_id = o.id)
@@ -24,11 +24,12 @@ const productReportSQL = saleEventsCTE + `,
 		SELECT product_id, MAX(name) AS line_name, SUM(units)::int AS units, SUM(net_cents)::bigint AS sales,
 		       (COALESCE(SUM(cost_cents), 0) * 100)::bigint AS cost_hundredths,
 		       BOOL_OR(cost_cents IS NULL) AS missing,
-		       COALESCE(SUM(net_cents) FILTER (WHERE uncosted), 0)::bigint AS missing_sales
+		       COALESCE(SUM(net_cents) FILTER (WHERE uncosted), 0)::bigint AS missing_sales,
+		       BOOL_OR(made_to_order) AS made_to_order
 		FROM picked GROUP BY product_id
 	)
 	SELECT s.product_id, COALESCE(p.sku, ''), COALESCE(p.name, s.line_name), s.units, s.sales,
-	       s.cost_hundredths, s.missing, s.missing_sales,
+	       s.cost_hundredths, s.missing, s.missing_sales, s.made_to_order,
 	       (SELECT COUNT(DISTINCT order_id) FROM picked WHERE cost_cents IS NULL)
 	FROM per_product s
 	LEFT JOIN products p ON p.id = s.product_id AND p.workspace_id = $1`
@@ -48,7 +49,7 @@ func (r *reportRepository) ProductReport(ctx context.Context, ws int, from, to t
 		var cost, missingSales int64
 		var missing bool
 		if err := rows.Scan(&p.ProductID, &p.SKU, &p.Name, &p.Units, &p.SalesCents,
-			&cost, &missing, &missingSales, &out.MissingCostSales); err != nil {
+			&cost, &missing, &missingSales, &p.MadeToOrder, &out.MissingCostSales); err != nil {
 			return out, fmt.Errorf("scan product report: %w", err)
 		}
 		p.CostKnown = !missing
@@ -65,6 +66,7 @@ func (r *reportRepository) ProductReport(ctx context.Context, ws int, from, to t
 		totalCost += cost
 		out.Total.Units += p.Units
 		out.Total.SalesCents += p.SalesCents
+		out.Total.MadeToOrder = out.Total.MadeToOrder || p.MadeToOrder
 		out.Rows = append(out.Rows, p)
 	}
 	if err := rows.Err(); err != nil {

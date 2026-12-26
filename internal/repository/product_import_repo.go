@@ -476,6 +476,9 @@ func (r *ProductImportRepository) RestoreNext(ctx context.Context, i domain.Prod
 type figures struct {
 	price, cost, stock int64
 	texts              map[string]string
+	// madeToOrder is a dish that keeps no stock (#1158): a file never
+	// gives it any.
+	madeToOrder bool
 }
 
 // lockFigures reads them and locks the product. The workspace comes first,
@@ -486,8 +489,8 @@ func lockFigures(ctx context.Context, tx pgx.Tx, workspaceID, productID int) (f 
 	}
 	var name, brand, description, category string
 	err = tx.QueryRow(ctx, `
-		SELECT round(price * 100)::bigint, round(cost * 100)::bigint, stock_quantity, name, brand, description, category FROM products
-		WHERE workspace_id = $1 AND id = $2 FOR UPDATE`, workspaceID, productID).Scan(&f.price, &f.cost, &f.stock, &name, &brand, &description, &category)
+		SELECT round(price * 100)::bigint, round(cost * 100)::bigint, stock_quantity, name, brand, description, category, NOT track_stock FROM products
+		WHERE workspace_id = $1 AND id = $2 FOR UPDATE`, workspaceID, productID).Scan(&f.price, &f.cost, &f.stock, &name, &brand, &description, &category, &f.madeToOrder)
 	f.texts = map[string]string{"name": name, "brand": brand, "description": description, "category": category}
 	if errors.Is(err, pgx.ErrNoRows) {
 		return f, ErrNotFound
@@ -499,8 +502,12 @@ func lockFigures(ctx context.Context, tx pgx.Tx, workspaceID, productID int) (f 
 }
 
 // are reports whether every detail that c changes has its old (0) or new (1)
-// value.
+// value. A stock change to a product made to order since the file was read
+// never is: the row is left as it is.
 func (f figures) are(c domain.ImportChange, side int) bool {
+	if c.Stock != nil && f.madeToOrder {
+		return false
+	}
 	for _, t := range c.Texts() {
 		if f.texts[t.Key] != t.Value[side] {
 			return false
