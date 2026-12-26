@@ -5,6 +5,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"os"
+	"regexp"
 	"strings"
 	"testing"
 
@@ -68,7 +69,9 @@ func TestPlanMoneyStaysUSDollars(t *testing.T) {
 		if rec.Code != http.StatusOK {
 			t.Fatalf("billing page: status %d", rec.Code)
 		}
-		return rec.Body.String()
+		// The page's scripts are told the business's currency on <html>
+		// (#1334); that is the business's money, not AumKeeper's.
+		return htmlCurrency.ReplaceAllString(rec.Body.String(), "<html")
 	}
 	stored := func() string {
 		t.Helper()
@@ -112,6 +115,9 @@ func TestPlanMoneyStaysUSDollars(t *testing.T) {
 		t.Errorf("changing the currency changed plan records:\n%s\n%s", before, after)
 	}
 }
+
+// htmlCurrency is the currency markCurrency puts on <html>.
+var htmlCurrency = regexp.MustCompile(`<html(?: data-currency[-a-z]*(?:="[^"]*")?)+`)
 
 // The dashboard's plan banner labels the price for a business that uses
 // another currency, and is unchanged for a US dollar business (#1343).
