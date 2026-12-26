@@ -170,6 +170,7 @@ details.pu-card summary{cursor:pointer;font-weight:600;min-height:44px;display:f
   {{ if not $reader }}
   <section class="pu-card" aria-labelledby="pu-reorder">
     <h2 id="pu-reorder">Reorder list</h2>
+    <p class="pu-sub"><a href="/purchasing/plan">What to order, by how fast things sell</a>: how many of each, and which supplier last charged less.</p>
     {{ if $v.Reorder }}
     <form method="post" action="/purchasing/orders">
       <input type="hidden" name="token" value="{{ $v.Token }}">

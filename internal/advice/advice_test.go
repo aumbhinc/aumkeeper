@@ -178,7 +178,7 @@ func TestCheaperSupplier(t *testing.T) {
 	p := with(func(p *Product) {
 		p.Recent = Sales{Units: 560, NetCents: 112000, CostCents: 67200, CostKnown: true}
 		p.Prior, p.Stock = p.Recent, 600
-		p.Purchases = []Purchase{{1, "Acme", 120, ago(5)}, {2, "Best", 100, ago(50)}, {1, "Acme", 118, ago(60)}}
+		p.Purchases = []Purchase{{SupplierID: 1, Supplier: "Acme", UnitCents: 120, On: ago(5)}, {SupplierID: 2, Supplier: "Best", UnitCents: 100, On: ago(50)}, {SupplierID: 1, Supplier: "Acme", UnitCents: 118, On: ago(60)}}
 	})
 	it := only(t, Recommend(facts(p)), "cheaper-supplier")
 	if it.BenefitCents != 11200 || !strings.HasPrefix(it.Title, "Best charged you less") {
@@ -189,7 +189,7 @@ func TestCheaperSupplier(t *testing.T) {
 	if got := Recommend(facts(p)); len(got) != 0 {
 		t.Fatalf("an old price was used: %+v", got)
 	}
-	p.Purchases[1] = Purchase{0, "", 50, ago(1)} // no supplier recorded
+	p.Purchases[1] = Purchase{SupplierID: 0, Supplier: "", UnitCents: 50, On: ago(1)} // no supplier recorded
 	for _, it := range Recommend(facts(p)) {
 		if it.Kind == "cheaper-supplier" {
 			t.Fatalf("a delivery without a supplier was compared: %+v", it)
@@ -372,7 +372,7 @@ func TestReviewedCases(t *testing.T) {
 	if got := kinds(with(func(p *Product) {
 		p.Recent = Sales{Units: 560, NetCents: 112000, CostCents: 67200, CostKnown: true}
 		p.Prior, p.Stock = p.Recent, 600
-		p.Purchases = []Purchase{{0, "", 90, ago(1)}, {1, "Acme", 120, ago(5)}, {2, "Best", 100, ago(50)}}
+		p.Purchases = []Purchase{{SupplierID: 0, Supplier: "", UnitCents: 90, On: ago(1)}, {SupplierID: 1, Supplier: "Acme", UnitCents: 120, On: ago(5)}, {SupplierID: 2, Supplier: "Best", UnitCents: 100, On: ago(50)}}
 	})); got["cheaper-supplier"].Kind != "" {
 		t.Errorf("unnamed supplier: %+v", got)
 	}

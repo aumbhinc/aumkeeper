@@ -367,37 +367,74 @@ type PurchaseOrderInput struct {
 // nothing. Owners and admins only. Reusing in.Key returns the first order
 // with Duplicate set.
 func CreatePurchaseOrder(ctx context.Context, pool *pgxpool.Pool, ws int, in PurchaseOrderInput, by domain.User) (PurchaseOrder, error) {
-	in.Note = strings.TrimSpace(in.Note)
-	switch {
-	case !validReceiptKey(in.Key):
-		return PurchaseOrder{}, ErrPOKey
-	case utf8.RuneCountInString(in.Note) > 500:
-		return PurchaseOrder{}, ErrPOText
-	case len(in.Lines) == 0 || len(in.Lines) > maxPOLines:
-		return PurchaseOrder{}, ErrPOLines
+	out, err := CreatePurchaseOrders(ctx, pool, ws, []PurchaseOrderInput{in}, by)
+	if err != nil {
+		return PurchaseOrder{}, err
 	}
-	seen := map[int]bool{}
-	for _, l := range in.Lines {
-		if l.ProductID <= 0 || !l.validCount() || l.UnitCostCents < 0 || l.UnitCostCents > maxCents || seen[l.ProductID] {
-			return PurchaseOrder{}, ErrPOLines
+	return out[0], nil
+}
+
+// CreatePurchaseOrders saves several draft orders, all of them or none, each
+// as CreatePurchaseOrder does.
+func CreatePurchaseOrders(ctx context.Context, pool *pgxpool.Pool, ws int, in []PurchaseOrderInput, by domain.User) ([]PurchaseOrder, error) {
+	for i := range in {
+		if err := in[i].check(); err != nil {
+			return nil, err
 		}
-		seen[l.ProductID] = true
 	}
 	if err := requireManager(ctx, pool, ws, by.ID); err != nil {
-		return PurchaseOrder{}, err
+		return nil, err
 	}
 	tx, err := pool.Begin(ctx)
 	if err != nil {
-		return PurchaseOrder{}, fmt.Errorf("begin: %w", err)
+		return nil, fmt.Errorf("begin: %w", err)
 	}
 	defer tx.Rollback(ctx)
 	// One order is numbered at a time in a business, and a retry of the same
 	// form sees the first attempt.
 	if _, err := tx.Exec(ctx, `SELECT pg_advisory_xact_lock(hashtextextended('purchase_orders:' || $1::bigint::text, 0))`, ws); err != nil {
-		return PurchaseOrder{}, fmt.Errorf("lock numbering: %w", err)
+		return nil, fmt.Errorf("lock numbering: %w", err)
 	}
+	var out []PurchaseOrder
+	for _, o := range in {
+		saved, err := createPurchaseOrder(ctx, tx, ws, o, by)
+		if err != nil {
+			return nil, err
+		}
+		out = append(out, saved)
+	}
+	if err := tx.Commit(ctx); err != nil {
+		return nil, fmt.Errorf("commit: %w", err)
+	}
+	return out, nil
+}
+
+// check tidies the order and refuses one that can't be saved.
+func (in *PurchaseOrderInput) check() error {
+	in.Note = strings.TrimSpace(in.Note)
+	switch {
+	case !validReceiptKey(in.Key):
+		return ErrPOKey
+	case utf8.RuneCountInString(in.Note) > 500:
+		return ErrPOText
+	case len(in.Lines) == 0 || len(in.Lines) > maxPOLines:
+		return ErrPOLines
+	}
+	seen := map[int]bool{}
+	for _, l := range in.Lines {
+		if l.ProductID <= 0 || !l.validCount() || l.UnitCostCents < 0 || l.UnitCostCents > maxCents || seen[l.ProductID] {
+			return ErrPOLines
+		}
+		seen[l.ProductID] = true
+	}
+	return nil
+}
+
+// createPurchaseOrder saves one checked order in the caller's transaction,
+// which holds the numbering lock.
+func createPurchaseOrder(ctx context.Context, tx pgx.Tx, ws int, in PurchaseOrderInput, by domain.User) (PurchaseOrder, error) {
 	var prior int64
-	err = tx.QueryRow(ctx, `SELECT id FROM purchase_orders WHERE workspace_id = $1 AND request_key = $2`, ws, in.Key).Scan(&prior)
+	err := tx.QueryRow(ctx, `SELECT id FROM purchase_orders WHERE workspace_id = $1 AND request_key = $2`, ws, in.Key).Scan(&prior)
 	if err == nil {
 		o, err := GetPurchaseOrder(ctx, tx, ws, prior)
 		o.Duplicate = true
@@ -443,14 +480,7 @@ func CreatePurchaseOrder(ctx context.Context, pool *pgxpool.Pool, ws int, in Pur
 			return PurchaseOrder{}, fmt.Errorf("add order line: %w", err)
 		}
 	}
-	o, err := GetPurchaseOrder(ctx, tx, ws, id)
-	if err != nil {
-		return PurchaseOrder{}, err
-	}
-	if err := tx.Commit(ctx); err != nil {
-		return PurchaseOrder{}, fmt.Errorf("commit: %w", err)
-	}
-	return o, nil
+	return GetPurchaseOrder(ctx, tx, ws, id)
 }
 
 // GetPurchaseOrder reads one order with its lines.
@@ -500,6 +530,19 @@ func PurchaseOrderByKey(ctx context.Context, q poReader, ws int, key string) (in
 		return 0, fmt.Errorf("read order by key: %w", err)
 	}
 	return id, nil
+}
+
+// PurchaseOrdersOfForm returns the ids of the orders one form made: those
+// whose key is the form's, a dash and anything after it.
+func PurchaseOrdersOfForm(ctx context.Context, q poReader, ws int, key string) ([]int64, error) {
+	if !validReceiptKey(key) {
+		return nil, nil
+	}
+	rows, err := q.Query(ctx, `SELECT id FROM purchase_orders WHERE workspace_id = $1 AND starts_with(request_key, $2 || '-') ORDER BY id`, ws, key)
+	if err != nil {
+		return nil, fmt.Errorf("read orders by form: %w", err)
+	}
+	return pgx.CollectRows(rows, pgx.RowTo[int64])
 }
 
 // ListPurchaseOrders returns the business's orders, newest first. A

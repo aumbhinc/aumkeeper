@@ -998,6 +998,18 @@
       "note": "Changes a supplier's details, restores it, and adds, changes or removes its contacts (#1731)."
     },
     {
+      "key": "POST /purchasing/plan",
+      "surface": "form",
+      "route": "POST /purchasing/plan",
+      "job": "purchasing",
+      "service": "handlers.PurchasePlanHandler",
+      "permission": "owner-admin",
+      "status": "blocked:no-typed-tool",
+      "tool": "",
+      "autonomy": "none",
+      "note": "Makes one draft order for each supplier from the buying plan. Orders nothing (#1730)."
+    },
+    {
       "key": "POST /purchasing/buy",
       "surface": "form",
       "route": "POST /purchasing/buy",

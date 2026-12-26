@@ -14,6 +14,7 @@ import (
 	"aumkeeper/internal/advice"
 	"aumkeeper/internal/config"
 	"aumkeeper/internal/currency"
+	"aumkeeper/internal/domain"
 )
 
 // AdviceRepository reads the records behind the owner's recommendations and
@@ -31,12 +32,17 @@ var ErrAdviceOwner = errors.New("advice: owner access required")
 // snapshot runs f in one read-only snapshot after checking, in it, that
 // userID owns ws. It gives f the business's time zone and currency.
 func (r *AdviceRepository) snapshot(ctx context.Context, ws, userID int, f func(tx pgx.Tx, loc *time.Location, cur currency.Currency) error) error {
+	return r.snapshotFor(ctx, ws, userID, []string{domain.RoleOwner}, f)
+}
+
+// snapshotFor is snapshot for anyone with one of the roles.
+func (r *AdviceRepository) snapshotFor(ctx context.Context, ws, userID int, roles []string, f func(tx pgx.Tx, loc *time.Location, cur currency.Currency) error) error {
 	return pgx.BeginTxFunc(ctx, r.pool, pgx.TxOptions{IsoLevel: pgx.RepeatableRead, AccessMode: pgx.ReadOnly}, func(tx pgx.Tx) error {
 		var zone, code string
 		err := tx.QueryRow(ctx, `
 			SELECT w.time_zone, w.currency FROM workspaces w
-			JOIN workspace_members m ON m.workspace_id = w.id AND m.user_id = $2 AND m.role = 'owner'
-			WHERE w.id = $1`, ws, userID).Scan(&zone, &code)
+			JOIN workspace_members m ON m.workspace_id = w.id AND m.user_id = $2 AND m.role = ANY($3)
+			WHERE w.id = $1`, ws, userID, roles).Scan(&zone, &code)
 		if errors.Is(err, pgx.ErrNoRows) {
 			return ErrAdviceOwner
 		}
@@ -130,6 +136,31 @@ func (r *AdviceRepository) Facts(ctx context.Context, ws, userID int, now time.T
 		return nil, err
 	}
 	return f, nil
+}
+
+// Buying is what the buying plan reads: products, their sales and their last
+// deliveries. Owners and admins, who can order; ErrNotManager for others.
+func (r *AdviceRepository) Buying(ctx context.Context, ws, userID int, now time.Time) (*advice.Facts, error) {
+	var f *advice.Facts
+	err := r.snapshotFor(ctx, ws, userID, []string{domain.RoleOwner, domain.RoleAdmin}, func(tx pgx.Tx, loc *time.Location, cur currency.Currency) error {
+		today := config.BusinessDate(now, loc)
+		f = &advice.Facts{Today: today, From: today.AddDate(0, 0, -advice.WindowDays), To: today.AddDate(0, 0, -1), Money: cur.Cents, Scale: advice.Scale(cur.Code)}
+		q := adviceQuery{tx: tx, ws: ws, loc: loc, f: f, now: now,
+			start: config.BusinessDayStart(f.From, loc), end: config.BusinessDayStart(today, loc)}
+		if err := q.products(ctx); err != nil {
+			return err
+		}
+		if err := q.purchases(ctx); err != nil {
+			return err
+		}
+		var err error
+		f.NotCounted, err = NotCountedProducts(ctx, tx, ws)
+		return err
+	})
+	if errors.Is(err, ErrAdviceOwner) {
+		return nil, ErrNotManager
+	}
+	return f, err
 }
 
 func (r *AdviceRepository) location(ctx context.Context, ws int) (*time.Location, error) {
@@ -301,9 +332,10 @@ func (q adviceQuery) purchases(ctx context.Context) error {
 		at[q.f.Products[i].ID] = &q.f.Products[i]
 	}
 	return q.each(ctx, "deliveries", `
-		SELECT product_id, supplier_id, supplier, cents, created_at FROM (
+		SELECT product_id, supplier_id, supplier, cents, pack_units, pack_cents, created_at FROM (
 			SELECT r.product_id, COALESCE(s.id, 0) AS supplier_id, COALESCE(s.name, '') AS supplier,
-			       (r.unit_cost * 100)::float8 AS cents, r.created_at, r.id,
+			       (r.unit_cost * 100)::float8 AS cents, r.pack_units,
+			       round(COALESCE(r.pack_cost, r.unit_cost * r.pack_units) * 100)::bigint AS pack_cents, r.created_at, r.id,
 			       ROW_NUMBER() OVER (PARTITION BY r.product_id ORDER BY r.created_at DESC, r.id DESC) AS n
 			FROM stock_receipts r
 			LEFT JOIN purchase_order_lines l ON l.workspace_id = r.workspace_id AND l.id = r.po_line_id
@@ -315,7 +347,7 @@ func (q adviceQuery) purchases(ctx context.Context) error {
 			var id int
 			var b advice.Purchase
 			var on time.Time
-			if err := rows.Scan(&id, &b.SupplierID, &b.Supplier, &b.UnitCents, &on); err != nil {
+			if err := rows.Scan(&id, &b.SupplierID, &b.Supplier, &b.UnitCents, &b.PackUnits, &b.PackCents, &on); err != nil {
 				return err
 			}
 			b.On = config.BusinessDate(on, q.loc)

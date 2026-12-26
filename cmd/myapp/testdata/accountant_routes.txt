@@ -198,6 +198,8 @@ closed  /products/import/
 closed  GET /purchasing/buy
 closed  GET /purchasing/buy/example
 closed  POST /purchasing/buy
+closed  GET /purchasing/plan
+closed  POST /purchasing/plan
 closed  POST /purchasing/orders
 closed  POST /purchasing/orders/{id}
 closed  POST /purchasing/payables/credit

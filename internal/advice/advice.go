@@ -106,6 +106,10 @@ type Purchase struct {
 	Supplier   string
 	UnitCents  float64 // cents a unit, up to 4 decimals of a dollar
 	On         time.Time
+	// PackUnits is how many units came in a case, 1 for single units, and
+	// PackCents what the case cost.
+	PackUnits int
+	PackCents int64
 }
 
 // Product is what the records say about one active product.

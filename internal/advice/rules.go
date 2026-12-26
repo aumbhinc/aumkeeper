@@ -100,6 +100,9 @@ func (f *Facts) unitMoney(v float64) string {
 	return f.Money(cents(v))
 }
 
+// UnitMoney is unitMoney for a page.
+func (f *Facts) UnitMoney(v float64) string { return f.unitMoney(v) }
+
 func cents(v float64) int64 { return int64(math.Round(v)) }
 
 func perWeek(rate float64) string { return fmt.Sprintf("%.1f a week", rate*7) }
