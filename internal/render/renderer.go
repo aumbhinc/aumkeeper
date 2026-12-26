@@ -277,6 +277,8 @@ type RenderData struct {
 	Workload WorkloadView
 	Results  ResultsView
 	Week     WeekView
+	// Fit is a published week's crew against the routines (#1429).
+	Fit CrewFitView
 	// Catalog is the view model for the catalog page.
 	Catalog CatalogView
 
@@ -2700,6 +2702,9 @@ type ScheduleView struct {
 	UndoRepeat int
 	// Repeat is the form for repeating a day or a shift on other days.
 	Repeat *ScheduleRepeatView
+	// RoutineFit says when a published week's crew can't do the routines
+	// that are on (#1429).
+	RoutineFit *RoutineFitNotice
 }
 
 // ScheduleRepeatView is the "repeat on other days" form (#1738).
