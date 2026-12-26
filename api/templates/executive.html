@@ -102,7 +102,7 @@ details.days .num{text-align:right}
       </tbody></table>
       {{ with $v.BooksGap }}<p id="books-gap" style="padding:10px 14px 0;margin:0"><strong>{{ . }}</strong></p>{{ end }}
       <p class="hint" style="padding:6px 14px 12px">{{ if not $v.FoodBought }}No food purchases are recorded for these dates, so there is nothing to compare your estimates with. {{ else if not $v.EstimatedFoodCost }}No dish with an estimated cost was sold in these dates, so there is nothing to compare this with. {{ else if and $v.GrossProfitKnown (gt $v.FoodBought $v.EstimatedFoodCost) }}You bought more food than your estimates say you used. That can be food still in the kitchen, waste, or estimates that are too low. {{ end }}The first two are management figures, not accounting results.</p>
-      <p style="padding:0 14px 14px">{{ if not $reader }}<a class="btn" href="/ledger?add=food">Add food you bought</a> {{ end }}<a class="btn" href="/food-costs">Food cost &amp; accounting</a></p>
+      {{ if not $reader }}<p style="padding:0 14px 14px"><a class="btn" href="/ledger?add=food">Add food you bought</a> <a class="btn" href="/food-costs">Food cost &amp; accounting</a></p>{{ end }}
     </div>
   </section>
   {{ end }}

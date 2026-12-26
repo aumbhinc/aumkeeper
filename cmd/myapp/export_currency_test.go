@@ -108,8 +108,9 @@ func TestExportsAndPDFCarryTheBusinessCurrency(t *testing.T) {
 			}
 			last := len(rows[0]) - 1
 			hasCurrency := rows[0][last] == "currency"
-			// price_level names a tier and total_rows counts an import's rows: neither is an amount.
-			if money.MatchString(strings.NewReplacer("price_level", "", "total_rows", "").Replace(strings.Join(rows[0], ","))) && !hasCurrency {
+			// price_level names a tier, total_rows counts an import's rows and
+			// cost_code is a ledger account's code (#1540): none is an amount.
+			if money.MatchString(strings.NewReplacer("price_level", "", "total_rows", "", "cost_code", "").Replace(strings.Join(rows[0], ","))) && !hasCurrency {
 				t.Errorf("%s has money columns but no currency column: %v", name, rows[0])
 			}
 			if !hasCurrency {
