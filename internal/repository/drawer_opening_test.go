@@ -66,7 +66,7 @@ func TestCashOpeningAdjustmentClearsHistoryOnce(t *testing.T) {
 	}
 
 	// Another business's owner cannot adjust this one; a stale amount is refused.
-	if _, err := d.drawers.AdjustCashOpening(ctx, d.f.ws.ID, d.f.other.CreatedBy, 8_000); !errors.Is(err, ErrDrawerRole) {
+	if _, err := d.drawers.AdjustCashOpening(ctx, d.f.ws.ID, d.f.other.CreatedBy, 8_000, 0); !errors.Is(err, ErrDrawerRole) {
 		t.Fatalf("other owner: %v", err)
 	}
 	// An admin is refused: only the owner confirms the adjustment.
@@ -78,11 +78,11 @@ func TestCashOpeningAdjustmentClearsHistoryOnce(t *testing.T) {
 		}
 	}
 	setRole("admin")
-	if _, err := d.drawers.AdjustCashOpening(ctx, d.f.ws.ID, d.f.ws.CreatedBy, 8_000); !errors.Is(err, ErrDrawerRole) {
+	if _, err := d.drawers.AdjustCashOpening(ctx, d.f.ws.ID, d.f.ws.CreatedBy, 8_000, 0); !errors.Is(err, ErrDrawerRole) {
 		t.Fatalf("admin: %v", err)
 	}
 	setRole("owner")
-	if _, err := d.drawers.AdjustCashOpening(ctx, d.f.ws.ID, d.f.ws.CreatedBy, 7_999); !errors.Is(err, ErrOpeningChanged) {
+	if _, err := d.drawers.AdjustCashOpening(ctx, d.f.ws.ID, d.f.ws.CreatedBy, 7_999, 0); !errors.Is(err, ErrOpeningChanged) {
 		t.Fatalf("stale amount: %v", err)
 	}
 	if d.journalsLike("drawer-opening-adjustment") != 0 || d.balance("1100") != 18_000 {
@@ -91,13 +91,13 @@ func TestCashOpeningAdjustmentClearsHistoryOnce(t *testing.T) {
 
 	// Confirmed, also twice at once and again later: one journal.
 	a, b := registerRace(func(string) error {
-		_, err := d.drawers.AdjustCashOpening(ctx, d.f.ws.ID, d.f.ws.CreatedBy, 8_000)
+		_, err := d.drawers.AdjustCashOpening(ctx, d.f.ws.ID, d.f.ws.CreatedBy, 8_000, 0)
 		return err
 	})
 	if a != nil || b != nil {
 		t.Fatalf("concurrent confirm: %v / %v", a, b)
 	}
-	if _, err := d.drawers.AdjustCashOpening(ctx, d.f.ws.ID, d.f.ws.CreatedBy, 0); err != nil {
+	if _, err := d.drawers.AdjustCashOpening(ctx, d.f.ws.ID, d.f.ws.CreatedBy, 0, 0); err != nil {
 		t.Fatalf("repeat confirm: %v", err)
 	}
 	if n := d.journalsLike("drawer-opening-adjustment"); n != 1 {
@@ -127,7 +127,7 @@ func TestCashOpeningAdjustmentClearsHistoryOnce(t *testing.T) {
 	if st, err := other.drawers.CashOpening(ctx, other.f.ws.ID); err != nil || st.HistoryCents != 0 {
 		t.Fatalf("no history: %+v, %v", st, err)
 	}
-	if _, err := other.drawers.AdjustCashOpening(ctx, other.f.ws.ID, other.f.ws.CreatedBy, 0); err != nil {
+	if _, err := other.drawers.AdjustCashOpening(ctx, other.f.ws.ID, other.f.ws.CreatedBy, 0, 0); err != nil {
 		t.Fatalf("nothing to adjust: %v", err)
 	}
 	if other.journalsLike("drawer-opening-adjustment") != 0 {

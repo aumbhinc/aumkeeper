@@ -245,7 +245,11 @@ func (h *OrdersHandler) add(w http.ResponseWriter, r *http.Request) {
 			errs["items"] = "Enter each quantity as a whole number, such as 3."
 			continue
 		}
-		d, err := domain.ParseDiscount(disc)
+		d, err := domain.ParseDiscountIn(businessCurrency(r), disc)
+		if errors.As(err, new(*currency.InputError)) {
+			errs["discount"] = err.Error()
+			continue
+		}
 		if err != nil {
 			errs["discount"] = "Enter each discount as a percentage or an amount, such as 10% or 2.50."
 			continue
@@ -253,7 +257,9 @@ func (h *OrdersHandler) add(w http.ResponseWriter, r *http.Request) {
 		discounted = discounted || !d.IsZero()
 		order.Items = append(order.Items, domain.OrderItem{ProductID: id, PackID: packID, Quantity: n, LineDiscount: d})
 	}
-	if d, err := domain.ParseDiscount(form.OrderDiscount); err != nil {
+	if d, err := domain.ParseDiscountIn(businessCurrency(r), form.OrderDiscount); errors.As(err, new(*currency.InputError)) {
+		errs["discount"] = err.Error()
+	} else if err != nil {
 		errs["discount"] = "Enter the order discount as a percentage or an amount, such as 10% or 5.00."
 	} else {
 		order.OrderDiscount = d
@@ -287,7 +293,11 @@ func (h *OrdersHandler) add(w http.ResponseWriter, r *http.Request) {
 		for i, m := range methods {
 			p := services.PaymentInput{Method: m}
 			if i < len(amounts) {
-				p.Amount = services.ParseAmount(amounts[i])
+				typed, err := typedMoney(r, amounts[i])
+				if err != nil {
+					errs["form"] = err.Error()
+				}
+				p.Amount = services.ParseAmount(typed)
 			}
 			if i < len(refs) {
 				p.Reference = refs[i]
@@ -296,7 +306,11 @@ func (h *OrdersHandler) add(w http.ResponseWriter, r *http.Request) {
 		}
 		// No payments is only right for a sale that comes to $0.00; the
 		// server checks the payments against the total it works out.
-		sale.Tendered = services.ParseAmount(r.PostFormValue("tendered"))
+		typed, err := typedMoney(r, r.PostFormValue("tendered"))
+		if err != nil {
+			errs["form"] = err.Error()
+		}
+		sale.Tendered = services.ParseAmount(typed)
 	}
 
 	if len(errs) > 0 {

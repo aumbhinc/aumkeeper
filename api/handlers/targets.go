@@ -1,6 +1,7 @@
 package handlers
 
 import (
+	"cmp"
 	"errors"
 	"fmt"
 	"log"
@@ -41,6 +42,7 @@ var targetNotices = map[string]string{
 var targetErrors = map[string]string{
 	"forbidden": "Only owners and admins can change targets.",
 	"invalid":   "Check what you entered. Pick a measure, give a target above zero and dates such as 2026-12-31. A reason is needed to change an approved target.",
+	"money":     "The amount couldn't be read, so nothing was saved. Enter it in your business's own currency, without another currency's symbol.",
 	"range":     "Choose a start date on or before the end date, at most a year apart.",
 	"approved":  "That target is already approved, so saving did not change it. Use Change target to revise it.",
 	"owner":     "The owner must be someone in this workspace.",
@@ -147,9 +149,16 @@ func (h *TargetsHandler) show(w http.ResponseWriter, r *http.Request, acct domai
 }
 
 func (h *TargetsHandler) save(w http.ResponseWriter, r *http.Request, acct domain.Account) {
+	baseline, err1 := typedMoney(r, r.PostFormValue("baseline"))
+	target, err2 := typedMoney(r, r.PostFormValue("target"))
+	budget, err3 := typedMoney(r, r.PostFormValue("budget"))
+	if cmp.Or(err1, err2, err3) != nil {
+		targetBack(w, r, "err", "money")
+		return
+	}
 	_, err := h.Targets.Save(r.Context(), acct.Workspace.ID, acct.User.ID, services.TargetForm{
-		Measure: r.PostFormValue("measure"), Baseline: r.PostFormValue("baseline"), Target: r.PostFormValue("target"),
-		Budget: r.PostFormValue("budget"), From: r.PostFormValue("from"), To: r.PostFormValue("to"), Owner: r.PostFormValue("owner"),
+		Measure: r.PostFormValue("measure"), Baseline: baseline, Target: target,
+		Budget: budget, From: r.PostFormValue("from"), To: r.PostFormValue("to"), Owner: r.PostFormValue("owner"),
 	})
 	if err != nil {
 		targetFail(w, r, err)
@@ -169,8 +178,14 @@ func (h *TargetsHandler) approve(w http.ResponseWriter, r *http.Request, acct do
 
 func (h *TargetsHandler) revise(w http.ResponseWriter, r *http.Request, acct domain.Account) {
 	id, _ := strconv.Atoi(r.PathValue("id"))
+	target, err1 := typedMoney(r, r.PostFormValue("target"))
+	budget, err2 := typedMoney(r, r.PostFormValue("budget"))
+	if cmp.Or(err1, err2) != nil {
+		targetBack(w, r, "err", "money")
+		return
+	}
 	err := h.Targets.Revise(r.Context(), acct.Workspace.ID, acct.User.ID, id,
-		r.PostFormValue("target"), r.PostFormValue("budget"), r.PostFormValue("reason"))
+		target, budget, r.PostFormValue("reason"))
 	if err != nil {
 		targetFail(w, r, err)
 		return
