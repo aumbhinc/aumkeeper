@@ -329,6 +329,7 @@ func (s *ProductService) planTable(ctx context.Context, workspaceID int, t impor
 		if st := cell("status"); st != "" {
 			p.Status = st
 		}
+		p.MadeToOrder = cell("made to order") == "1" // a menu's (#1103)
 		p.Family, p.Variant, p.Manufacturer, p.PartNumber = short("family"), short("variant"), short("manufacturer"), short("part")
 		if p.Variant != "" {
 			row.Name += " · " + p.Variant
@@ -594,7 +595,9 @@ func (s *ProductService) planTable(ctx context.Context, workspaceID int, t impor
 						zerosAt = fmt.Sprintf("%s in row %d and %s", row.product.SKU, row.Line, alike.sku)
 					}
 				}
-				unsold[row.product.Status]++
+				if !row.product.MadeToOrder { // a menu's drafts are counted on its own page (#1103)
+					unsold[row.product.Status]++
+				}
 				named[strings.ToLower(row.product.Name)] = true
 				if row.product.Family != "" {
 					variants[variantKey(row.product)] = true

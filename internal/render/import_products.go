@@ -5,6 +5,9 @@ package render
 type ImportProductsView struct {
 	// Files: any Excel or CSV list is accepted and added in the background.
 	Files bool
+	// Menus: a menu's web page, PDF or photo can be read (#1103).
+	Menus       bool
+	MenuAddress string // what was typed, after a refusal
 	// Recent are the business's past imports.
 	Recent []ImportFileRow
 	// Stage is "form", "preview" or "done".
@@ -87,6 +90,16 @@ type ImportFileView struct {
 	ShowsOnline bool // a name, description or category is to be updated
 	Digest      string
 
+	// A menu (#1103): how it was read, and every product on it.
+	IsMenu     bool
+	ReadNotes  []string
+	MenuGroups []ImportMenuGroup
+	Unpriced   int
+	Priced     int
+	Confirmed  bool // the owner has said the prices are right
+	ForSale    int  // products of a finished menu that can be sold now
+	Drafts     int  // and those that can't yet
+
 	// Progress and result.
 	Total, Processed, Percent         int
 	Created, Skipped, Failed, Removed int
@@ -106,6 +119,21 @@ type ImportFieldChoice struct {
 type ImportColumnChoice struct {
 	Index int
 	Name  string
+}
+
+// ImportMenuGroup is a menu's products under one of its headings.
+type ImportMenuGroup struct {
+	Category string
+	Rows     []ImportMenuRow
+}
+
+// ImportMenuRow is one product of a menu, which the owner can correct.
+type ImportMenuRow struct {
+	Index                             int
+	Name, Variant, Price, Description string
+	Read                              bool // the price is read, not typed
+	Skip                              bool // already in the catalog
+	Reason                            string
 }
 
 // ImportUpdateChoice is a detail the import may change on existing products.

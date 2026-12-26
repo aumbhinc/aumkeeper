@@ -4,7 +4,7 @@
 <head>
 <meta charset="UTF-8" />
 <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-{{ if or (eq $v.Status "queued") (eq $v.Status "running") (eq $v.Status "undoing") }}<meta http-equiv="refresh" content="3">{{ end }}
+{{ if or (eq $v.Status "queued") (eq $v.Status "running") (eq $v.Status "undoing") (eq $v.Status "reading") }}<meta http-equiv="refresh" content="3">{{ end }}
 <title>{{ .Title }} • AumKeeper ERP</title>
 {{ template "record_form_styles" }}
 <style>
@@ -29,6 +29,11 @@
 .import-page .check input{width:20px;height:20px}
 .import-page .actions{display:flex;gap:12px;flex-wrap:wrap;align-items:center;margin-top:16px}
 .import-page progress{width:100%;height:14px;margin-top:12px;accent-color:var(--action)}
+.menu-row{display:grid;grid-template-columns:28px minmax(0,1fr) 104px;gap:4px 10px;align-items:center;padding:10px 0;border-bottom:1px solid var(--line)}
+.menu-row input[type=checkbox]{width:22px;height:22px}
+.menu-row input[type=text]{width:100%;min-height:44px;font-size:16px;padding:0 10px;border-radius:10px;border:1px solid var(--control-border);background:var(--card);color:var(--text)}
+.menu-row .hint{grid-column:2/-1;overflow-wrap:anywhere}
+.import-page h3{margin:22px 0 0;font-size:1rem}
 .sr-only{position:absolute;width:1px;height:1px;overflow:hidden;clip:rect(0 0 0 0);white-space:nowrap}
 </style>
 {{ template "app_meta" . }}
@@ -38,12 +43,58 @@
 <main class="record-form import-page">
   <header class="form-header">
     <a href="/products/import">&larr; Import products</a>
-    <h1>{{ if eq $v.Status "draft" }}Check your products{{ else }}Product import{{ end }}</h1>
+    <h1>{{ if and $v.IsMenu (eq $v.Status "draft") }}Check your menu{{ else if eq $v.Status "draft" }}Check your products{{ else if or (eq $v.Status "reading") (eq $v.Status "unread") }}Menu{{ else }}Product import{{ end }}</h1>
   </header>
   <p class="file-name">{{ $v.Name }}</p>
   {{ with $v.Problem }}<div class="error-msg" role="alert">{{ . }}</div>{{ end }}
 
-  {{ if eq $v.Status "draft" }}
+  {{ if eq $v.Status "reading" }}
+  <section>
+    <p class="big" role="status">Aum is reading your menu…</p>
+    <p class="hint">Most menus should take a minute or two. You can close this page and come back to it from Import products.</p>
+  </section>
+
+  {{ else if eq $v.Status "unread" }}
+  <section>
+    <p class="big">This menu couldn't be read</p>
+    {{ range $v.ReadNotes }}<p>{{ . }}</p>{{ end }}
+    <div class="actions"><a class="btn btn-primary" href="/products/import#menu">Try another way</a></div>
+  </section>
+
+  {{ else if and $v.IsMenu (eq $v.Status "draft") }}
+  <section>
+    <p class="big">{{ $v.Create }} product{{ if ne $v.Create 1 }}s{{ end }} to add{{ if $v.Skip }} &middot; {{ $v.Skip }} already there{{ end }}{{ if $v.Errors }} &middot; {{ $v.Errors }} to fix{{ end }}</p>
+    {{ if $v.Unpriced }}<p>{{ $v.Unpriced }} {{ if eq $v.Unpriced 1 }}has{{ else }}have{{ end }} no price. Type yours, or add {{ if eq $v.Unpriced 1 }}it{{ else }}them{{ end }} later.</p>{{ end }}
+    {{ range $v.ReadNotes }}<p class="hint">{{ . }}</p>{{ end }}
+    {{ range $v.Notes }}<p class="hint">{{ . }}</p>{{ end }}
+    <p class="hint">Nothing has been added yet, and nothing goes on your online store. Check that nothing on your menu is missing, and untick what you don't sell. These are made to order, so you never count stock for them. Aum doesn't read nutrition or allergens: get those from the brand or your own recipes.</p>
+    <form method="post" action="/products/import/{{ $v.ID }}/menu">
+      <input type="hidden" name="revision" value="{{ $v.Revision }}">
+      {{/* The Enter key presses a form's first button: it must save, never add. */}}
+      <button class="sr-only" type="submit" name="then" value="save" tabindex="-1" aria-hidden="true">Save</button>
+      {{ range $v.MenuGroups }}
+      <h3>{{ with .Category }}{{ . }}{{ else }}No category{{ end }}</h3>
+      {{ range .Rows }}<div class="menu-row">
+        <input type="hidden" name="line" value="{{ .Index }}">
+        <input type="checkbox" name="keep{{ .Index }}" value="1" checked aria-label="Add {{ .Name }}{{ with .Variant }}, {{ . }}{{ end }}">
+        <input type="text" name="name{{ .Index }}" value="{{ .Name }}" maxlength="200" aria-label="Name">
+        <input type="text" name="price{{ .Index }}" value="{{ .Price }}" inputmode="decimal" maxlength="20" placeholder="No price" aria-label="Price of {{ .Name }}{{ with .Variant }}, {{ . }}{{ end }}">
+        {{ if or .Variant .Read }}<span class="hint">{{ with .Variant }}<strong>{{ . }}</strong>{{ end }}{{ if and .Variant .Read }} &middot; {{ end }}{{ if .Read }}Check this price{{ end }}</span>{{ end }}
+        {{ with .Description }}<span class="hint">{{ . }}</span>{{ end }}
+        {{ with .Reason }}<span class="hint"><strong>{{ . }}</strong></span>{{ end }}
+      </div>{{ end }}
+      {{ end }}
+      <label class="check"><input type="checkbox" name="confirmed" value="1"{{ if $v.Confirmed }} checked{{ end }}> <span><strong>I've checked the prices and they are right</strong></span></label>
+      <p class="hint">Ticked: everything with a price can be sold at your counter right away. Anything without a price is added as a draft.</p>
+      <div class="actions">
+        <button class="btn btn-primary" style="flex:1 1 100%" type="submit" name="then" value="add">Add to my products</button>
+        {{ if $v.Priced }}<button class="btn btn-secondary" type="submit" name="then" value="drafts">Add all as drafts</button>{{ end }}
+        <button class="btn btn-secondary" type="submit" name="then" value="save">Save and check later</button>
+      </div>
+    </form>
+  </section>
+
+  {{ else if eq $v.Status "draft" }}
   {{ with $v.OtherSheets }}<p class="other-sheets" role="alert"><strong>Only the sheet “{{ $v.Sheet }}” is read.</strong> This workbook also has {{ range $i, $n := . }}{{ if $i }}, {{ end }}“{{ $n }}”{{ end }}. If those hold products too, save each as its own file and import it as well.</p>{{ end }}
   {{ if $v.NeedsName }}
   <section><p class="big">Which column has the product name?</p>
@@ -155,6 +206,7 @@
     {{ else }}
     <p class="big">{{ $v.Created }} product{{ if ne $v.Created 1 }}s{{ end }} added{{ if $v.Updated }}, {{ $v.Updated }} updated{{ end }}</p>
     <p>{{ $v.Skipped }} skipped &middot; {{ $v.Failed }} not added.</p>
+    {{ if and $v.IsMenu $v.Created }}<p><strong>{{ $v.ForSale }} for sale{{ if $v.Drafts }}, {{ $v.Drafts }} not yet{{ end }}.</strong>{{ if $v.Drafts }} To sell a draft, open it on the Products page, check its price and make it active.{{ end }}</p>{{ end }}
     <div class="actions"><a class="btn btn-primary" href="/products">View products</a><a href="/products/import">Import another file</a></div>
     {{ end }}
   </section>
@@ -168,7 +220,7 @@
   {{ if or $v.Created $v.Updated (eq $v.Status "failed") }}
   <section aria-labelledby="undo-title">
     {{ if $v.Removed }}<p role="alert">An undo stopped partway: {{ $v.Removed }} of these products are already removed. Undo again to finish.</p>{{ end }}
-    <h2 id="undo-title">Wrong file or wrong columns?</h2>
+    <h2 id="undo-title">{{ if $v.IsMenu }}Added the wrong menu?{{ else }}Wrong file or wrong columns?{{ end }}</h2>
     <details><summary>Undo this import</summary>
       <p>This deletes the products it added{{ if $v.Updated }} and gives the ones it updated their old details back{{ end }}. Any that have since been sold, ordered, counted, edited or put online stay.{{ if $v.Updated }} An updated product whose details have changed again keeps them. Stock is put back in your main location.{{ end }}</p>
       <form method="post" action="/products/import/{{ $v.ID }}/undo" class="actions"><button class="btn btn-secondary" type="submit">{{ if $v.Updated }}Undo this import{{ else }}Delete the products this import added{{ end }}</button></form>

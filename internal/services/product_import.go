@@ -50,6 +50,7 @@ var readingFiles = make(chan struct{}, 1)
 type ProductImports struct {
 	repo     *repository.ProductImportRepository
 	products *ProductService
+	menus    menuReading
 }
 
 func NewProductImports(repo *repository.ProductImportRepository, products *ProductService) *ProductImports {
@@ -70,6 +71,8 @@ type ImportReview struct {
 	// What the products to add bring in.
 	Units int
 	Value float64 // at cost
+	// Menu lists everything on a menu for the owner to check and correct.
+	Menu []MenuLine
 }
 
 func readSlot(ctx context.Context) (func(), error) {
@@ -175,6 +178,11 @@ func (s *ProductImports) Problems(ctx context.Context, workspaceID int, id int64
 	return s.repo.Rows(ctx, workspaceID, id, limit, domain.ImportRowFailed, domain.ImportRowSkipped)
 }
 
+// ForSale is how many of the products an import added can be sold now.
+func (s *ProductImports) ForSale(ctx context.Context, workspaceID int, id int64) (int, error) {
+	return s.repo.ForSale(ctx, workspaceID, id)
+}
+
 // Review works out what a draft would do. It changes nothing.
 func (s *ProductImports) Review(ctx context.Context, i domain.ProductImport) (ImportReview, error) {
 	done, err := readSlot(ctx)
@@ -186,6 +194,9 @@ func (s *ProductImports) Review(ctx context.Context, i domain.ProductImport) (Im
 }
 
 func (s *ProductImports) review(ctx context.Context, i domain.ProductImport) (ImportReview, error) {
+	if i.Kind == domain.ImportKindMenu {
+		return s.reviewMenu(ctx, i)
+	}
 	file, err := unpackFile(i.File)
 	if err != nil {
 		return ImportReview{}, err

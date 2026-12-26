@@ -155,7 +155,7 @@ Every model call (command bar, photos, field guide, website helper, and the sess
 | The public website helper, per UTC day | $3 | `AI_PUBLIC_DAILY_CAP_CENTS` |
 | The whole platform, per UTC day | $50 | `AI_PLATFORM_DAILY_CAP_CENTS` |
 
-`AI_SPEND_KILL=1` stops every model call at once (an emergency stop; it works even without a database). An owner's own cap (`ai_spend_limits`) can only lower the plan's. After the call, the reservation becomes the actual cost from the reported tokens, with cache writes at 1.25x or 2x and every server-side fallback attempt included ([ai-cost-audit.md](ai-cost-audit.md)); a failed call is released; an unsettled reservation stops counting after 15 minutes.
+`AI_SPEND_KILL=1` stops every model call at once (an emergency stop; it works even without a database). An owner's own cap (`ai_spend_limits`) can only lower the plan's. After the call, the reservation becomes the actual cost from the reported tokens, with cache writes at 1.25x or 2x and every server-side fallback attempt included ([ai-cost-audit.md](ai-cost-audit.md)); a failed call is released; one we stopped waiting for counts at its worst case, since it may still be billed; an unsettled reservation stops counting after 15 minutes.
 
 Prices: `AI_PRICES="model=in:out,prefix*=in:out"`, in cents per million tokens. A model not listed is priced at a deliberately high fallback ($15 in, $75 out per million tokens), so costs are never under-estimated. Set real prices for the models in use. The caps above are placeholders until the founder sets them.
 
@@ -174,3 +174,16 @@ When a business reaches its cap, the command bar says so and does not offer a re
 - A conversation's rows reference the person's membership: removing the person from the business, deleting the person, or deleting the business deletes their conversations there.
 - Limits: titles up to 120 characters (cut), messages 1 to 12,000 characters with the role `user` or `assistant`, 200 messages per conversation, 200 conversations per person per business.
 - Retention: `PurgeExpired` removes conversations with no activity for 90 days (`DefaultRetention`), oldest first, in batches of 500. A person can delete one conversation or all of theirs in the business.
+
+## Menus into products (#1103)
+
+Owners and administrators open **Import products** and, under **From a menu**, give a web address, a PDF, or up to 4 photos. A menu kept as Excel or CSV goes to the ordinary file import. `POST /products/import/menu` answers at once with the import's page; the reading runs in the background and must finish within 90 seconds of the tap (`menuBudget`). The log line `menu import … products read in …s` is the measurement of that target.
+
+- **One flow.** What is read becomes a product import (#627): `services/menu_import.go` adds the reading, the owner's corrections and how a menu is stored. Duplicate checks, adding, history and undo are the import's own.
+- **Nothing made up.** From a web page, a name, size or description that isn't in the page's text is dropped by Go code (`assistant.CheckMenu`), and so is a price that isn't printed beside its item. Notes name what was left out. A PDF or photo has no text to compare with, so the page tells the owner to check every line. A price that isn't printed is blank, never 0. A menu in another currency gets blank prices; nothing is converted.
+- **Nutrition and allergens** are never read, and a description that mentions them is left out. The page says to get them from the brand.
+- **Someone else's content.** Pictures are never copied. Descriptions are kept only when the owner ticks that they may use them, which is recorded on the import (`wording_allowed`).
+- **For sale only when confirmed.** Menu products are made to order (#1158), so they need no stock count, and carry the specification `Source: Menu`. One with a price is for sale at the counter only if the owner ticked *I've checked the prices and they are right*. Every other one is a draft. Nothing goes on the online store.
+- **Web addresses** are fetched by `internal/menufetch`: public addresses on ports 80 and 443 only, checked when connecting and on every redirect, 10 MB and 15 seconds at most. Only the first 120 kB of text is kept, and the work of matching names and prices is bounded whatever the page says.
+- **Limits.** Part of Aum (Intelligent or the first month), metered as `menu_import`. One menu at a time per business, 400 products per menu, 20 pages per PDF (where they can be counted). The PDF or photo stays in memory and is never stored.
+- **Measuring it.** `ANTHROPIC_API_KEY=… AI_PRICES=… go run ./cmd/menueval cmd/menueval/testdata/*.json` reads the Krispy Krunchy web page, a made-up PDF and a simulated phone photo with the real model, one call each, and prints products and prices right, time, tokens and cost. Add a case for a real photo: a JSON file with `files` and the `items` printed on it. It touches no database.

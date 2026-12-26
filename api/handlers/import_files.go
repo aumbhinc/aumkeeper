@@ -24,7 +24,7 @@ import (
 // Product files (#627): /products/import takes an upload, and
 // /products/import/{id} is that file from the owner's check to the result.
 
-var importPath = regexp.MustCompile(`^/products/import/([1-9][0-9]{0,17})(?:/(columns|updates|start|undo|rows\.csv))?$`)
+var importPath = regexp.MustCompile(`^/products/import/([1-9][0-9]{0,17})(?:/(columns|updates|start|undo|menu|rows\.csv))?$`)
 
 const (
 	importShown    = 10  // products listed on the check
@@ -92,6 +92,10 @@ func (h *ImportProductsHandler) recent(r *http.Request) []render.ImportFileRow {
 		switch i.Status {
 		case domain.ImportDraft:
 			row.Status = "Not added yet"
+		case domain.ImportReading:
+			row.Status = "Reading the menu"
+		case domain.ImportUnread:
+			row.Status = "Couldn't be read"
 		case domain.ImportDone:
 			row.Status, row.Result = "Finished", importCounts(i)
 		case domain.ImportFailed:
@@ -148,7 +152,13 @@ func (h *ImportProductsHandler) file(w http.ResponseWriter, r *http.Request) {
 		h.showFile(w, r, i, http.StatusOK, "")
 	case "rows.csv":
 		h.rowsCSV(w, r, i)
+	case "menu":
+		h.saveMenu(w, r, i)
 	case "columns":
+		if i.Kind == domain.ImportKindMenu { // its columns are ours
+			http.Redirect(w, r, importURL(i.ID), http.StatusSeeOther)
+			return
+		}
 		m := services.ImportMapping{Custom: true, Update: h.Imports.Updates(i), NoHeader: r.PostFormValue("noHeader") == "1", Columns: map[string]int{}}
 		for _, f := range services.ImportFields {
 			if c, err := strconv.Atoi(r.PostFormValue(f.Key)); err == nil && c >= 0 {
@@ -195,7 +205,10 @@ func (h *ImportProductsHandler) showFile(w http.ResponseWriter, r *http.Request,
 	v := render.ImportFileView{
 		ID: i.ID, Name: importName(i), Status: i.Status, Revision: i.Revision, Problem: problem,
 		Total: i.Total, Processed: i.Processed(), Created: i.Created, Skipped: i.Skipped, Failed: i.Failed,
-		Removed: i.Removed, Kept: i.Created - i.Removed + i.Updated - i.Restored, Updated: i.Updated, Restored: i.Restored,
+		Removed: i.Removed, Kept: i.Created - i.Removed + i.Updated - i.Restored, Updated: i.Updated, Restored: i.Restored, IsMenu: i.Kind == domain.ImportKindMenu,
+	}
+	if i.Note != "" {
+		v.ReadNotes = strings.Split(i.Note, "\n")
 	}
 	if i.Total > 0 {
 		v.Percent = min(100, 100*v.Processed/i.Total)
@@ -219,6 +232,13 @@ func (h *ImportProductsHandler) showFile(w http.ResponseWriter, r *http.Request,
 			return
 		}
 		v.MoreNotAdd = i.Skipped + i.Failed
+		if v.IsMenu {
+			if v.ForSale, err = h.Imports.ForSale(r.Context(), i.WorkspaceID, i.ID); err != nil {
+				h.unavailable(w, err)
+				return
+			}
+			v.Drafts = max(0, i.Created-i.Removed-v.ForSale)
+		}
 		for _, x := range rows {
 			v.NotAdding = append(v.NotAdding, render.ImportProductsRow{Line: x.Line, Name: x.Name, SKU: x.SKU, Reason: x.Reason})
 		}
@@ -231,6 +251,22 @@ func (h *ImportProductsHandler) showFile(w http.ResponseWriter, r *http.Request,
 }
 
 func fillReview(v *render.ImportFileView, review services.ImportReview) {
+	for _, l := range review.Menu {
+		v.Confirmed = v.Confirmed || l.Confirmed // one tick is for all of them
+		if l.Outcome == services.ImportCreate {
+			if l.Price == "" {
+				v.Unpriced++
+			} else {
+				v.Priced++
+			}
+		}
+		row := render.ImportMenuRow{Index: l.Index, Name: l.Name, Variant: l.Variant, Price: l.Price, Description: l.Description, Read: l.Read, Reason: l.Reason, Skip: l.Outcome == services.ImportSkip}
+		if n := len(v.MenuGroups); n == 0 || v.MenuGroups[n-1].Category != l.Category {
+			v.MenuGroups = append(v.MenuGroups, render.ImportMenuGroup{Category: l.Category})
+		}
+		g := &v.MenuGroups[len(v.MenuGroups)-1]
+		g.Rows = append(g.Rows, row)
+	}
 	v.Source, v.NeedsName, v.NoHeader = review.Source, review.NeedsName, review.Mapping.NoHeader
 	// These come from the file, so they can be of any number and length.
 	for n, name := range review.Ignored {
