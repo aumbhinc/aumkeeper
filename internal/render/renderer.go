@@ -110,6 +110,8 @@ type RenderData struct {
 	StaffBulk StaffBulkView
 	// ListImport adds many tasks, customers or orders at once.
 	ListImport ListImportView
+	// Imported is drafts and past orders from Shopify (/draft-orders).
+	Imported ImportedOrdersView
 	// BulkEdit changes many existing records at once (/bulk-edit/{kind}).
 	BulkEdit BulkEditView
 	// ImportProducts is the spreadsheet product import (/products/import).
@@ -2176,7 +2178,7 @@ func (r *Renderer) RenderStatus(w http.ResponseWriter, status int, page string, 
 			if data.Account.Store {
 				aumScope = ""
 			}
-			fmt.Fprintf(w, `<script defer src="/static/js/ask-aum.js?v=5c17cd10" data-mode="%s" data-ai="%t" data-endpoint="%s" data-scope="%s"></script>`,
+			fmt.Fprintf(w, `<script defer src="/static/js/ask-aum.js?v=9c0e4039" data-mode="%s" data-ai="%t" data-endpoint="%s" data-scope="%s"></script>`,
 				mode, aumDrafts(data.Account), endpoint, template.HTMLEscapeString(aumScope))
 		}
 		body = body[i:]
@@ -2687,6 +2689,36 @@ type ScheduleView struct {
 	// warnings acknowledged then.
 	LastPublished         string
 	PublishedAcknowledged []string
+	// UndoRepeat is the repeat the notice is about, when its shifts can
+	// still be taken back (#1738).
+	UndoRepeat int
+	// Repeat is the form for repeating a day or a shift on other days.
+	Repeat *ScheduleRepeatView
+}
+
+// ScheduleRepeatView is the "repeat on other days" form (#1738).
+type ScheduleRepeatView struct {
+	Title   string // "Repeat Monday, Dec 21"
+	Day     string // the day repeated, 2026-12-21; empty for one shift
+	ShiftID int    // the one shift repeated, or 0
+	Summary string // "4 shifts, 33 hours"
+	Shifts  []ShiftChip
+	Days    []ScheduleRepeatDay
+	Error   string
+}
+
+// ScheduleRepeatDay is a day the shifts can be repeated on.
+type ScheduleRepeatDay struct {
+	Date, Long string // "2026-12-22", "Tuesday, Dec 22"
+	Weekend    bool
+	Adds       int    // copies that would be added
+	Hours      string // their hours, as a plain number for the running total
+	Note       string // "Empty now", "2 shifts already; 1 left out"
+	// Prev is the day before, when it is in the list too. With that day
+	// also chosen this one gets AfterAdds copies and AfterHours hours.
+	Prev       string
+	AfterAdds  int
+	AfterHours string
 }
 
 // ScheduleDayHead is a day column heading.

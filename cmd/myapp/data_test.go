@@ -210,11 +210,14 @@ func TestExportAndDeleteBusiness(t *testing.T) {
 	// (#1274): this business's only, without internal tokens.
 	for file, want := range map[string]string{
 		"quote_requests.csv": "quote-a@client.test", "income_and_expenses.csv": "Rent,Shop rent a,850.25",
-		"suppliers.csv": "Supply house a", "supplier_contacts.csv": "Supply rep a", "purchase_orders.csv": "Weekly order a", "purchase_order_items.csv": ",12,345,0,0",
+		"suppliers.csv": "Supply house a", "supplier_contacts.csv": "Supply rep a", "purchase_orders.csv": "Weekly order a", "purchase_order_items.csv": ",12,345,0,0,1,",
 	} {
 		if !strings.Contains(files[file], want) || strings.Count(files[file], "\n") != 2 {
 			t.Errorf("%s must hold this business's one record %q: %q", file, want, files[file])
 		}
+	}
+	if items := csvRows(t, files["purchase_order_items.csv"]); len(items) != 1 || items[0]["pack_units"] != "1" {
+		t.Errorf("an order line's case size is not in the export: %v", items)
 	}
 	// A quote alert has no order, so it names its quote request.
 	quotes, messages := csvRows(t, files["quote_requests.csv"]), csvRows(t, files["pickup_messages.csv"])

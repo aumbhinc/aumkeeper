@@ -1,3 +1,4 @@
+{{ define "pb_counts" }}{{ if or (eq .Counts "cases") (eq .Counts "units") }}You said the quantity counts {{ if eq .Counts "cases" }}cases{{ else }}single units{{ end }}.{{ if or (eq .Settled "quantity") (eq .Settled "both") }} That was used for lines where the file doesn't say what the quantity counts.{{ end }}{{ if or (eq .Settled "cost") (eq .Settled "both") }} So the cost was read as the cost of one {{ if eq .Counts "cases" }}case{{ else }}unit{{ end }} on lines where the file doesn't say what it is for.{{ end }}{{ if not .Settled }} No line filled in needed it.{{ end }}{{ else }}What the quantity counts was read only from what the file says.{{ end }}{{ end }}
 {{ define "purchase_buy" }}
 <!DOCTYPE html>
 <html lang="en" class="dark-ready">
@@ -28,11 +29,16 @@ a{color:var(--action)}
 .pb-field{display:flex;flex-direction:column;gap:6px;font-weight:600;font-size:.9375rem;min-width:0}
 .pb-field input,.pb-field select,.pb-row input:not([type=hidden]){font:inherit;font-size:16px;min-height:44px;padding:8px 12px;
   border:1px solid var(--field-border);border-radius:10px;background:var(--bg);color:var(--text);width:100%;min-width:0;font-weight:400}
+.pb-field input[type=file]{padding:9px 12px}
+.pb-banner li,.pb-file{overflow-wrap:anywhere}
+.pb-banner p+p,.pb-banner ul+p{margin-top:8px}
 .pb-grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(200px,1fr));gap:12px}
-.pb-row{display:grid;grid-template-columns:1fr 1fr;gap:8px;padding:12px 0;border-top:1px solid var(--line)}
+.pb-row{display:grid;grid-template-columns:1fr 1fr 1fr;gap:8px;padding:12px 0;border-top:1px solid var(--line)}
 .pb-row:first-child{border-top:0;padding-top:0}
+.pb-head{display:grid;grid-template-columns:1fr 1fr 1fr;gap:8px;align-items:end;color:var(--text-muted);font-size:.8125rem}
+.pb-head span:first-child{display:none}
 .pb-row .pb-item{grid-column:1 / -1}
-@media (min-width:600px){.pb-row{grid-template-columns:3fr 1fr 1fr}.pb-row .pb-item{grid-column:auto}}
+@media (min-width:600px){.pb-row,.pb-head{grid-template-columns:3fr 1fr 1fr 1fr}.pb-row .pb-item{grid-column:auto}.pb-head span:first-child{display:block}}
 .pb-line{padding:12px 0;border-top:1px solid var(--line);display:flex;flex-direction:column;gap:4px}
 .pb-line:first-child{border-top:0}
 .pb-top{display:flex;justify-content:space-between;gap:12px}
@@ -57,7 +63,8 @@ a{color:var(--action)}
   {{ with $v.Error }}<div class="pb-banner problem" role="alert">{{ . }}</div>{{ end }}
   {{ if and .Order (not .UsedOn) }}<div class="pb-banner review">This form already made {{ .Order }}. Confirming adds only what is still missing on it; the products are not received twice.</div>{{ end }}
   {{ if .UsedOn }}<div class="pb-banner problem" role="alert">Invoice {{ $v.Invoice }} from {{ .Supplier }} {{ if .UsedUnbilled }}came with <a href="/purchasing/orders/{{ .UsedOnID }}">{{ .UsedOn }}</a>, which is received but has no bill yet. If this is the same delivery, record its bill there.{{ else }}is already recorded on <a href="/purchasing/orders/{{ .UsedOnID }}">{{ .UsedOn }}</a>.{{ if not .Order }} If this is the same delivery, there is nothing left to do.{{ end }}{{ end }} If it is another one, go back and correct the invoice number.{{ if .Order }} This form also made <a href="/purchasing/orders/{{ .OrderID }}">{{ .Order }}</a>, {{ if .OrderReceived }}and its products are in stock. If it is the same delivery, it is in stock twice: don't record its bill again.{{ else if .OrderPartReceived }}on which part of the delivery was received, and those units are in stock. If it is the same delivery, they are in stock twice: open it, cancel what hasn't arrived, don't record its bill, and count those products again.{{ else }}on which nothing was received. If it is the same delivery, open it and cancel it.{{ end }}{{ end }}</div>{{ end }}
-  {{ if $v.LeftOut }}<div class="pb-banner review">On the invoice, but left out when Aum filled in the form:<ul>{{ range $v.LeftOut }}<li>{{ . }}</li>{{ end }}</ul></div>{{ end }}
+  {{ if $v.FromFile }}<p class="pb-sub">{{ template "pb_counts" $v }}</p>{{ end }}
+  {{ if $v.LeftOut }}<div class="pb-banner review">{{ if $v.FromFile }}In the supplier's file, but left out when the form was filled in:{{ else }}On the invoice, but left out when Aum filled in the form:{{ end }}<ul>{{ range $v.LeftOut }}<li>{{ . }}</li>{{ end }}</ul></div>{{ end }}
   <form method="post" action="/purchasing/buy">
     <input type="hidden" name="token" value="{{ $v.Token }}">
     <input type="hidden" name="supplier" value="{{ if $v.SupplierID }}{{ $v.SupplierID }}{{ end }}">
@@ -67,7 +74,7 @@ a{color:var(--action)}
     <input type="hidden" name="tax" value="{{ $v.Tax }}">
     {{ with $v.TaxForm }}<input type="hidden" name="treatment" value="{{ .Treatment }}">{{ end }}
     <input type="hidden" name="pay" value="{{ $v.Pay }}">
-    {{ if $v.FromInvoice }}<input type="hidden" name="from" value="invoice">{{ end }}
+    {{ if $v.FromInvoice }}<input type="hidden" name="from" value="invoice">{{ else if $v.FromFile }}<input type="hidden" name="from" value="file"><input type="hidden" name="counts" value="{{ $v.Counts }}"><input type="hidden" name="settled" value="{{ $v.Settled }}">{{ end }}
     {{ range $v.LeftOut }}<input type="hidden" name="left" value="{{ . }}">{{ end }}
     <section class="pb-card" aria-labelledby="pb-what">
       <h2 id="pb-what">{{ .Supplier }}{{ if .NewSupplier }} (new supplier, added when you confirm){{ end }}</h2>
@@ -76,13 +83,14 @@ a{color:var(--action)}
         <div class="pb-line">
           <input type="hidden" name="product" value="{{ .ProductID }}">
           <input type="hidden" name="units" value="{{ .Units }}">
+          <input type="hidden" name="caseUnits" value="{{ if .CaseOf }}{{ .CaseOf }}{{ end }}">
           <input type="hidden" name="cost" value="{{ .CostValue }}">
           <div class="pb-top"><span class="pb-name">{{ .Name }}</span><b class="pb-num">{{ .Total }}</b></div>
-          <p class="pb-sub">{{ .SKU }} · {{ .Units }} at {{ .Cost }} each</p>
+          <p class="pb-sub">{{ .SKU }} · {{ if .CaseOf }}{{ .Cases }} at {{ .Cost }} a case, {{ .UnitCost }} a unit{{ else }}{{ .Units }} at {{ .Cost }} each{{ end }}</p>
           {{ if .NotCounted }}<p class="pb-warn">Nobody has counted this product yet. After this its stock will read {{ .StockAfter }}: only what arrives now. If you already had some, <a href="/products/counts">count it</a> afterwards.</p>
           {{ else }}<p class="pb-sub">Stock {{ .StockBefore }} → {{ .StockAfter }}</p>{{ end }}
           {{ if .NoCost }}<p class="pb-sub">No cost on file yet.{{ if .Margin }} At the {{ .Price }} price this one leaves {{ .Margin }}.{{ end }}</p>
-          {{ else if .OldCost }}<p class="{{ if .MarginDrop }}pb-warn{{ else }}pb-sub{{ end }}">Cost was {{ .OldCost }}, this delivery {{ .Cost }}.{{ if and .OldMargin .Margin }} Margin at the {{ .Price }} price: {{ .OldMargin }} before, {{ .Margin }} at this cost.{{ else if not .Price }} It has no selling price, so there is no margin to show.{{ end }}</p>{{ end }}
+          {{ else if .OldCost }}<p class="{{ if .MarginDrop }}pb-warn{{ else }}pb-sub{{ end }}">Cost was {{ .OldCost }}, this delivery {{ .UnitCost }}{{ if .CaseOf }} a unit{{ end }}.{{ if and .OldMargin .Margin }} Margin at the {{ .Price }} price: {{ .OldMargin }} before, {{ .Margin }} at this cost.{{ else if not .Price }} It has no selling price, so there is no margin to show.{{ end }}</p>{{ end }}
         </div>
       {{ end }}
       </div>
@@ -130,11 +138,24 @@ a{color:var(--action)}
     <p class="pb-lead">For a delivery that came with its invoice. The next screen shows everything before it is recorded.</p>
   </div>
   {{ with $v.Error }}<div class="pb-banner problem" role="alert">{{ . }}</div>{{ end }}
-  {{ if $v.FromInvoice }}<div class="pb-banner review">Aum filled this in from the invoice. Check every line against the paper.{{ if $v.LeftOut }} These lines are left out, because Aum couldn't tell which product they are, or their cost is not below the selling price, as when a case is read as one unit. Add them by hand:<ul>{{ range $v.LeftOut }}<li>{{ . }}</li>{{ end }}</ul>{{ end }}</div>{{ end }}
+  {{ if $v.FromInvoice }}<div class="pb-banner review">Aum filled this in from the invoice. Check every line against the paper.{{ if $v.LeftOut }} These lines are left out, because Aum couldn't tell which product they are, their cost is not below the selling price, as when a case is read as one unit, or how many are in a case or what one costs isn't clear. Add them by hand:<ul>{{ range $v.LeftOut }}<li>{{ . }}</li>{{ end }}</ul>{{ end }}</div>{{ end }}
+  {{ if $v.FromFile }}<div class="pb-banner review pb-file" id="pb-file-read">
+    {{ with $v.File }}{{ if .Filled }}<p><b>{{ .Filled }} of {{ .Lines }} {{ if eq .Lines 1 }}line{{ else }}lines{{ end }} from the file {{ if eq .Filled 1 }}is{{ else }}are{{ end }} filled in below, and {{ if eq .Filled 1 }}adds{{ else }}add{{ end }} up to {{ .Sum }}.</b> Nothing is recorded yet. Check every line against the invoice, then give the supplier, the invoice number and the bill total.</p>{{ else }}<p><b>None of the lines in the file could be filled in.</b> Nothing is recorded.</p>{{ end }}
+    {{ if .Undecided }}<p id="pb-undecided"><b>{{ .Undecided }} {{ if eq .Undecided 1 }}line is{{ else }}lines are{{ end }} left out because the file doesn't say whether {{ if eq .Undecided 1 }}its{{ else }}their{{ end }} quantity or cost is for cases or single units.</b> Choose what the quantity counts below, and choose the file again. Cases would fill in {{ .AsCases }} more, single units {{ .AsUnits }} more.</p>{{ end }}
+    <p>Columns used: {{ range $i, $c := .Columns }}{{ if $i }}; {{ end }}{{ $c.Use }} from “{{ $c.Heading }}”{{ end }}. {{ template "pb_counts" $v }}{{ with .NotUsed }} Not used: {{ range $i, $c := . }}{{ if $i }}, {{ end }}{{ $c }}{{ end }}.{{ end }}{{ with .Discounts }} Nothing under {{ range $i, $c := . }}{{ if $i }}, {{ end }}“{{ $c }}”{{ end }} was taken off a cost: a line with an amount there is left out, unless a net total shows that its cost is what was paid.{{ end }}{{ with .OtherSheets }} Only the sheet “{{ $v.File.Sheet }}” was read, not: {{ range $i, $c := . }}{{ if $i }}, {{ end }}{{ $c }}{{ end }}.{{ end }}</p>{{ else }}<p>Filled in from the supplier's file. Check every line against the invoice. {{ template "pb_counts" $v }}</p>{{ end }}
+    {{ if $v.LeftOut }}<p>Left out. Add what arrived by hand:</p><ul>{{ range $v.LeftOut }}<li>{{ . }}</li>{{ end }}</ul>{{ end }}
+  </div>{{ end }}
   {{ range $v.Notes }}<div class="pb-banner review">{{ . }}</div>{{ end }}
+  {{ if $v.OfferFile }}<form method="post" action="/purchasing/buy" enctype="multipart/form-data" class="pb-card" id="pb-file-form">
+    <label class="pb-field">{{ if $v.FromFile }}Choose the file again{{ else }}Have the invoice as a file?{{ end }}<input type="file" name="file" id="pb-file" accept=".csv,.xlsx" required aria-describedby="pb-file-hint"></label>
+    <label class="pb-field">In this file, the quantity counts<select name="counts" id="pb-counts" aria-describedby="pb-counts-hint"><option value="file">What the file says</option><option value="cases"{{ if eq $v.Counts "cases" }} selected{{ end }}>Cases</option><option value="units"{{ if eq $v.Counts "units" }} selected{{ end }}>Single units</option></select></label>
+    <p class="pb-sub" id="pb-counts-hint">Your choice is used only for lines where the file doesn't say. The cost is then for one case, or one unit.</p>
+    <p class="pb-sub" id="pb-file-hint">{{ if $v.FromFile }}It replaces what is filled in below. {{ end }}Choose the supplier's CSV or Excel file, and the form opens filled in with the lines that match your products. Nothing is recorded until you check and confirm. <a href="/purchasing/buy/example" download>Download a sample file</a>.</p>
+    <div class="pb-actions"><button class="pb-btn" type="submit" name="action" value="file" id="pb-file-send">Fill in from the file</button></div>
+  </form>{{ end }}
   <form method="post" action="/purchasing/buy" id="pb-form">
     <input type="hidden" name="token" value="{{ $v.Token }}">
-    {{ if $v.FromInvoice }}<input type="hidden" name="from" value="invoice">{{ end }}
+    {{ if $v.FromInvoice }}<input type="hidden" name="from" value="invoice">{{ else if $v.FromFile }}<input type="hidden" name="from" value="file"><input type="hidden" name="counts" value="{{ $v.Counts }}"><input type="hidden" name="settled" value="{{ $v.Settled }}">{{ end }}
     {{ range $v.LeftOut }}<input type="hidden" name="left" value="{{ . }}">{{ end }}
     <section class="pb-card" aria-labelledby="pb-who">
       <h2 id="pb-who">Supplier</h2>
@@ -145,15 +166,17 @@ a{color:var(--action)}
     </section>
     <section class="pb-card" aria-labelledby="pb-lines">
       <h2 id="pb-lines">What arrived</h2>
-      <p class="pb-sub">Count single units, not cases, and give the cost of one.{{ with $.Account.CostTaxHint }} {{ . }}{{ end }}</p>
+      <p class="pb-sub" id="pb-case-hint">Bought by the case? Fill in how many units are in a case. Then count the cases, and give the cost of one case as the invoice says. Leave it blank for single units.{{ with $.Account.CostTaxHint }} {{ . }}{{ end }}</p>
       <datalist id="pb-products">{{ range $v.Products }}<option value="{{ . }}"></option>{{ end }}</datalist>
+      <div class="pb-head" aria-hidden="true"><span>Product</span><span>Units, or cases</span><span>Units in a case</span><span>Cost of one unit, or one case</span></div>
       <div>
       {{ range $v.Lines }}
         <div class="pb-row">
           <input type="hidden" name="product" value="{{ if .ProductID }}{{ .ProductID }}{{ end }}">
           <input class="pb-item" name="item" list="pb-products" value="{{ .Item }}" placeholder="Product name, SKU or barcode" aria-label="Product" autocomplete="off">
-          <input name="units" inputmode="numeric" value="{{ .Units }}" placeholder="Units" aria-label="Units that arrived" autocomplete="off">
-          <input name="cost" inputmode="decimal" value="{{ .Cost }}" placeholder="Unit cost" aria-label="Cost of one unit" autocomplete="off">
+          <input name="units" inputmode="numeric" value="{{ .Units }}" placeholder="How many" aria-label="Units, or cases, that arrived" autocomplete="off">
+          <input name="caseUnits" inputmode="numeric" value="{{ .CaseUnits }}" placeholder="1" aria-label="Units in a case, blank for single units" aria-describedby="pb-case-hint" autocomplete="off">
+          <input name="cost" inputmode="decimal" value="{{ .Cost }}" placeholder="Cost" aria-label="Cost of one unit, or of one case" autocomplete="off">
         </div>
       {{ end }}
       </div>

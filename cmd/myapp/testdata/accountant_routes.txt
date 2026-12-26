@@ -200,6 +200,7 @@ closed  GET /products/counts/{id}/{list}
 closed  /products/import
 closed  /products/import/
 closed  GET /purchasing/buy
+closed  GET /purchasing/buy/example
 closed  POST /purchasing/buy
 closed  POST /purchasing/orders
 closed  POST /purchasing/orders/{id}
@@ -214,6 +215,8 @@ closed  POST /review-business/prices
 closed  GET /schedule
 closed  POST /schedule/copy
 closed  POST /schedule/publish
+closed  POST /schedule/repeat
+closed  POST /schedule/repeat/{batch}/undo
 closed  POST /schedule/shifts
 closed  POST /schedule/shifts/{id}/delete
 closed  GET /schedule/shifts/{id}/edit
@@ -301,6 +304,12 @@ closed  POST /tasks/import/commit
 closed  /customers/import
 closed  GET /customers/import/template
 closed  POST /customers/import/commit
+closed  GET /draft-orders
+closed  /draft-orders/import
+closed  POST /draft-orders/import/commit
+closed  /draft-orders/{id}
+closed  POST /draft-orders/{id}/confirm
+closed  POST /draft-orders/{id}/discard
 closed  /orders/import
 closed  GET /orders/import/template
 closed  POST /orders/import/commit
@@ -383,6 +392,7 @@ public  GET /shop/{slug}
 public  POST /shop/{slug}/age
 public  GET /shop/{slug}/ask
 public  POST /shop/{slug}/ask
+public  POST /shop/{slug}/aum
 public  GET /shop/{slug}/branding/{kind}
 public  GET /shop/{slug}/cart
 public  POST /shop/{slug}/cart

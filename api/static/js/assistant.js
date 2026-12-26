@@ -628,8 +628,12 @@
       inv.lines.forEach(function (l) {
         if (!fits(l)) { add("left", l.description); return; }
         add("product", l.match.product_id);
-        add("units", l.match.units);
-        add("cost", l.match.new_unit_cost.toFixed(4));
+        // A case goes along as the invoice has it, never as units at a
+        // rounded cost (#1743).
+        var byCase = l.units_per_case > 1;
+        add("units", byCase ? l.quantity : l.match.units);
+        add("caseUnits", byCase ? l.units_per_case : "");
+        add("cost", (byCase ? l.unit_cost : l.match.new_unit_cost).toFixed(4));
       });
       var go = button("Receive these and record the bill", "ak-btn ak-send");
       go.type = "submit";

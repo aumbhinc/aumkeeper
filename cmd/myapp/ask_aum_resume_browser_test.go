@@ -124,9 +124,17 @@ func TestAskAumResumesConversationInBrowser(t *testing.T) {
 		run(t, chromedp.Evaluate(`[...Object.keys(sessionStorage), ...Object.keys(localStorage)].filter(k => k.startsWith("aum.chat.")).sort().join(",")`, &got))
 		return got
 	}
+	// Listen before submitting so the next assertion runs in the new
+	// document, not the execution context being torn down (#1759).
+	submitAndNavigate := func(t *testing.T, id string) {
+		t.Helper()
+		if _, err := chromedp.RunResponse(bctx, chromedp.Evaluate(`document.getElementById("`+id+`").closest("form").requestSubmit(); true`, nil)); err != nil {
+			t.Fatal(err)
+		}
+	}
 	submit := func(t *testing.T, id, wait string) {
 		t.Helper()
-		run(t, chromedp.Evaluate(`document.getElementById("`+id+`").closest("form").requestSubmit(); true`, nil))
+		submitAndNavigate(t, id)
 		if err := waitTrue(bctx, `document.querySelector("h1")?.textContent === "`+wait+`"`, 10*time.Second); err != nil {
 			t.Fatal(err)
 		}
@@ -135,7 +143,7 @@ func TestAskAumResumesConversationInBrowser(t *testing.T) {
 	signIn := func(t *testing.T, to string) {
 		t.Helper()
 		visit(t, "/verify?to="+to)
-		run(t, chromedp.Evaluate(`document.getElementById("continue").closest("form").requestSubmit(); true`, nil))
+		submitAndNavigate(t, "continue")
 		if err := waitTrue(bctx, `location.pathname === "`+to+`" && !!document.querySelector("aum-guide")?.shadowRoot?.getElementById("open")`, 10*time.Second); err != nil {
 			t.Fatal(err)
 		}

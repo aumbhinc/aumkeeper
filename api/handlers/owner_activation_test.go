@@ -153,7 +153,7 @@ func TestOwnerReviewPricesAndActivation(t *testing.T) {
 		t.Fatalf("published=%d live=%v enabled=%d", published, live, enabled)
 	}
 	var audited int
-	d.pool.QueryRow(d.ctx, `SELECT count(*) FROM prospect_audit WHERE workspace_id=$1 AND admin_email=$2 AND action='activated' AND detail->>'published'='1'`, d.ws, strings.ToLower(d.owner.User.Email)).Scan(&audited)
+	d.pool.QueryRow(d.ctx, `SELECT count(*) FROM prospect_audit WHERE id > $3 AND workspace_id=$1 AND admin_email=$2 AND action='activated' AND detail->>'published'='1'`, d.ws, strings.ToLower(d.owner.User.Email), d.auditStart).Scan(&audited)
 	if audited != 1 {
 		t.Fatalf("activation audit rows = %d", audited)
 	}

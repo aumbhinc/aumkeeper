@@ -198,8 +198,8 @@ func (q adviceQuery) products(ctx context.Context) error {
 		FROM ev GROUP BY product_id
 	), coming AS (
 		SELECT l.product_id,
-		       SUM(l.ordered_units - l.received_units - l.cancelled_units) FILTER (WHERE o.status IN ('sent', 'partly_received')) AS ordered,
-		       SUM(l.ordered_units - l.received_units - l.cancelled_units) FILTER (WHERE o.status IN ('draft', 'approved')) AS draft
+		       SUM(`+poStockOutstandingSQL+`) FILTER (WHERE o.status IN ('sent', 'partly_received')) AS ordered,
+		       SUM(`+poStockOutstandingSQL+`) FILTER (WHERE o.status IN ('draft', 'approved')) AS draft
 		FROM purchase_order_lines l JOIN purchase_orders o ON o.workspace_id = l.workspace_id AND o.id = l.po_id
 		WHERE l.workspace_id = $1 AND o.status IN ('draft', 'approved', 'sent', 'partly_received')
 		GROUP BY l.product_id
@@ -555,7 +555,7 @@ func (q adviceQuery) debtors(ctx context.Context) error {
 func (q adviceQuery) lateOrders(ctx context.Context) error {
 	return q.each(ctx, "late orders", `
 		SELECT o.id, o.number, s.name, ($2::date - o.expected_on)::int,
-		       SUM(l.ordered_units - l.received_units - l.cancelled_units)::bigint,
+		       SUM(`+poStockOutstandingSQL+`)::bigint,
 		       SUM((l.ordered_units - l.received_units - l.cancelled_units) * l.unit_cost_cents)::bigint
 		FROM purchase_orders o
 		JOIN suppliers s ON s.workspace_id = o.workspace_id AND s.id = o.supplier_id

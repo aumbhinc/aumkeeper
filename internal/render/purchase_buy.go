@@ -22,6 +22,19 @@ type PurchaseBuyView struct {
 
 	// FromInvoice is set when Aum filled the form in from an invoice.
 	FromInvoice bool
+	// FromFile is set when it was filled in from the supplier's file (#1760),
+	// and File says how that was read, right after the upload only.
+	FromFile bool
+	File     *PurchaseBuyFile
+	// Counts is what the owner said the file's quantity counts: "file" for
+	// what the file says, "cases" or "units".
+	Counts string
+	// Settled is which of the two the owner's word settled on the lines filled
+	// in: "quantity", "cost", "both", or "" when the file said it all.
+	Settled string
+	// OfferFile shows where to choose such a file: on the empty form, and
+	// again when what the quantity counts would bring in more lines.
+	OfferFile bool
 	// LeftOut are the invoice's lines that are not in the form.
 	LeftOut []string
 	// Notes say what was changed while filling the form in.
@@ -29,12 +42,31 @@ type PurchaseBuyView struct {
 	Check *PurchaseBuyCheck
 }
 
+// PurchaseBuyFile is how a supplier's file was read.
+type PurchaseBuyFile struct {
+	Lines, Filled int    // in the file, and in the form
+	Sum           string // what the lines in the form add up to, "" when there are none
+	// Undecided are the lines left out only because the file doesn't say
+	// what the quantity counts; AsCases and AsUnits how many of them would be
+	// filled in if the owner did.
+	Undecided, AsCases, AsUnits int
+	Columns                     []PurchaseBuyColumn
+	Discounts                   []string // headings whose lines were left out
+	NotUsed                     []string // headings
+	Sheet                       string
+	OtherSheets                 []string // not read
+}
+
+// PurchaseBuyColumn is a column of the file, by its heading there.
+type PurchaseBuyColumn struct{ Use, Heading string }
+
 // PurchaseBuyLine is one row of the form, as typed.
 type PurchaseBuyLine struct {
 	// ProductID is the product Item was filled in from, 0 when it was typed.
 	// It counts only while Item still names that product.
 	ProductID         int
 	Item, Units, Cost string
+	CaseUnits         string // units in a case; then Units are cases and Cost is one case's
 }
 
 // PurchaseBuyCheck is what confirming will record.
@@ -68,9 +100,12 @@ type PurchaseBuyCheck struct {
 type PurchaseBuyCheckLine struct {
 	ProductID         int
 	Name, SKU         string
-	Units             int
+	Units             int    // cases when CaseOf is set
 	CostValue         string // "2.50", sent back with the form
-	Cost, Total       string
+	Cost, Total       string // of one unit or, when CaseOf is set, one case
+	CaseOf            int    // units in a case; 0 on a line of single units
+	Cases             string // "2 cases of 12 (24 units)"
+	UnitCost          string // of one unit: "$2.0833" when it isn't whole cents
 	StockBefore       int
 	StockAfter        int
 	NotCounted        bool
