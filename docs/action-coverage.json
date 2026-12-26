@@ -1430,6 +1430,17 @@
       "note": "Sends email to customers."
     },
     {
+      "key": "POST /invoices/{}/dates",
+      "surface": "form",
+      "route": "/invoices/",
+      "job": "customer-follow-up",
+      "service": "services.InvoiceService",
+      "permission": "owner-admin",
+      "status": "blocked:no-typed-tool",
+      "tool": "",
+      "autonomy": "none"
+    },
+    {
       "key": "POST /invoices/{}/email",
       "surface": "form",
       "route": "/invoices/",
