@@ -157,6 +157,24 @@ func TestRoleMatrix(t *testing.T) {
 		}
 	}
 
+	// Staff navigation uses the same role predicates as the guarded routes.
+	for _, role := range []struct {
+		name   string
+		client *browser
+		manage bool
+	}{
+		{"owner", ownerB, true},
+		{"admin", adminB, true},
+		{"member", memberB, false},
+	} {
+		page := role.client.page("/staffs")
+		for _, path := range []string{"/staff/review", "/payroll", "/store/setup"} {
+			if got := strings.Contains(page, `href="`+path+`"`); got != role.manage {
+				t.Errorf("%s staff page shows %s = %v, want %v", role.name, path, got, role.manage)
+			}
+		}
+	}
+
 	today := time.Now()
 	period := "from=" + today.AddDate(0, 0, -30).Format(time.DateOnly) + "&to=" + today.AddDate(0, 0, 1).Format(time.DateOnly)
 

@@ -9,7 +9,7 @@
 <body>
 {{ template "app_nav" (dict "Active" "staffs" "Account" $.Account) }}
 {{ template "auth_nav" . }}
-{{ template "staff_tabs" "tasks" }}
+{{ template "staff_tabs" (dict "Active" "tasks" "Account" .Account) }}
 
 <main class="page wide">
 

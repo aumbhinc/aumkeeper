@@ -36,7 +36,7 @@
 <body>
 {{ template "app_nav" (dict "Active" "staffs" "Account" $.Account) }}
 {{ template "auth_nav" . }}
-{{ template "staff_tabs" "checklists" }}
+{{ template "staff_tabs" (dict "Active" "checklists" "Account" .Account) }}
 <main class="page wide">
   {{ with .Checklists }}
   {{ with .Notice }}<div class="alert alert-notice" role="status">{{ . }}</div>{{ end }}
