@@ -133,7 +133,8 @@ func buildProspectPackage(p repository.ProspectPreview, hasHours bool, items []r
 			// Same as the public pages: a plan that is coming soon shows no price.
 			pp.Price = "Coming soon"
 		case plan.Rate.UnitCents == 0:
-			pp.Price = "$0"
+			// Same wording as the public pricing cards.
+			pp.Price = domain.PublicPlanPrice(plan)
 		case plan.PerLocation:
 			pp.Price = fmt.Sprintf("%s a %s per location", dollars(int64(plan.Rate.UnitCents)), plan.Rate.Interval)
 		default:
