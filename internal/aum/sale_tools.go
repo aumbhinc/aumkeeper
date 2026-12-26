@@ -8,6 +8,7 @@ import (
 	"fmt"
 
 	"aumkeeper/internal/assistant"
+	"aumkeeper/internal/currency"
 	"aumkeeper/internal/domain"
 	"aumkeeper/internal/services"
 )
@@ -158,7 +159,7 @@ func SaleTools(d SaleDrafter) []Tool {
 
 // draftObserved describes a draft as read: its status, lines and total.
 func draftObserved(pv services.SalePreview) string {
-	return fmt.Sprintf("draft %d is %s with %d line(s), total %d cents", pv.ID, pv.Status, len(pv.Lines), pv.Total)
+	return fmt.Sprintf("draft %d is %s with %d line(s), total %s", pv.ID, pv.Status, len(pv.Lines), currency.For(pv.Currency).Cents(pv.Total))
 }
 
 func draftOutput(pv services.SalePreview) (json.RawMessage, error) {

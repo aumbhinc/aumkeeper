@@ -7,6 +7,7 @@ import (
 	"math"
 	"sort"
 
+	"aumkeeper/internal/currency"
 	"aumkeeper/internal/domain"
 )
 
@@ -53,6 +54,7 @@ type ReorderLine struct {
 
 // ReorderListOutput is what reorder_list returns.
 type ReorderListOutput struct {
+	Currency string        `json:"currency"` // of every cost here
 	Products []ReorderLine `json:"products"`
 	// Total counts every product to restock, including any left out by
 	// the limit.
@@ -106,7 +108,7 @@ func StockTools(products ProductLister) []Tool {
 			if err != nil {
 				return nil, err
 			}
-			out := ReorderListOutput{Products: []ReorderLine{}}
+			out := ReorderListOutput{Currency: currency.For(a.Business.Currency).Code, Products: []ReorderLine{}}
 			active := 0
 			for _, p := range all {
 				if p.WorkspaceID != a.WorkspaceID || p.Status != domain.ProductStatusActive {

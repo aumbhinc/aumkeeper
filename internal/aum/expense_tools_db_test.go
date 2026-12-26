@@ -13,6 +13,7 @@ import (
 	"time"
 
 	"aumkeeper/internal/accounting"
+	"aumkeeper/internal/assistant"
 	"aumkeeper/internal/domain"
 )
 
@@ -100,6 +101,27 @@ func TestExpenseReviewComparesMonths(t *testing.T) {
 			}
 		default:
 			t.Errorf("unexpected account %+v", l)
+		}
+	}
+
+	if out.Currency != "USD" {
+		t.Errorf("currency %q", out.Currency)
+	}
+	// $50 means nothing in rupees: there a rise counts by its share of the
+	// business's own expenses (#1342). Rs 40 over Rs 20 is one, in books
+	// this small.
+	np := f.b.asOwner()
+	np.Business = assistant.Business{Country: "NP", Currency: "NPR"}
+	pay(f.b.ws, "b-oct", "6150", 2000, time.Date(2026, time.April, 5, 0, 0, 0, 0, time.UTC))
+	pay(f.b.ws, "b-nov", "6150", 4000, time.Date(2026, time.May, 5, 0, 0, 0, 0, time.UTC))
+	for _, c := range []struct {
+		actor    Actor
+		currency string
+		rising   int
+	}{{np, "NPR", 1}, {f.b.asOwner(), "USD", 0}} {
+		out, err := run(c.actor, `{"month":"2026-05","compare_months":1}`)
+		if err != nil || out.Currency != c.currency || len(out.Rising) != c.rising {
+			t.Errorf("%s: %+v %v", c.currency, out, err)
 		}
 	}
 

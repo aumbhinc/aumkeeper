@@ -7,6 +7,8 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	"aumkeeper/internal/assistant"
 )
 
 // allTools is every tool the app registers (cmd/myapp/aum_registry.go).
@@ -266,6 +268,10 @@ type storeSpy struct {
 }
 
 func (s *storeSpy) MemberRole(context.Context, int, int) (string, error) { return "owner", nil }
+
+func (s *storeSpy) Business(context.Context, int) (assistant.Business, error) {
+	return assistant.Business{}, nil
+}
 
 func (s *storeSpy) Begin(context.Context, Start) (Execution, bool, error) {
 	s.began++
