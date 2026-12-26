@@ -125,3 +125,37 @@ func TestImportComparesWithTheCatalog(t *testing.T) {
 		t.Errorf("%q %v", plan.Notes, err)
 	}
 }
+
+// A spreadsheet saved as CSV writes 3.00 as 3: a large file with a few
+// percent of whole prices, and a column of words with the odd number, gets
+// a line each in its notes and a handful of rows pointed out, not one per
+// whole price. A row that breaks both patterns, as a split price does, is
+// still pointed out (review of #1776).
+func TestImportWholePricesInALargeFileAreOneNote(t *testing.T) {
+	var b strings.Builder
+	b.WriteString("name,price,stock,notes\n")
+	for i := 1; i <= 1200; i++ {
+		price, notes := "1.99", "shelf "+two(i%7)
+		if i%15 == 0 {
+			price = "3"
+		}
+		if i%37 == 0 {
+			notes = "12"
+		}
+		b.WriteString("Product " + strings.Repeat("x", i%5) + two(i/100) + two(i) + "," + price + ",4," + notes + "\n")
+	}
+	b.WriteString("TV,2,99,5\n") // line 1202
+	got := doubted(t, b.String())
+	if len(got) > 5 || !slices.ContainsFunc(got, func(s string) bool { return strings.HasPrefix(s, "02: create: Its price, 2, has no cents") }) {
+		t.Errorf("%d rows pointed out, want a handful with the split TV row (line 1202): %q", len(got), got)
+	}
+	r, _ := reading(t, b.String(), ImportMapping{})
+	var whole, words bool
+	for _, n := range r.table.notes {
+		whole = whole || strings.HasPrefix(n, "81 prices in your file have no cents, though most have them, for example on lines 16, 31 and 46.")
+		words = words || strings.HasPrefix(n, "33 rows have a number in “notes”, where most rows have words, for example on lines 38, 75 and 112.")
+	}
+	if !whole || !words {
+		t.Errorf("the notes: %q", r.table.notes)
+	}
+}
