@@ -45,7 +45,7 @@ func (h *OnboardingHandler) secondFactor(w http.ResponseWriter, r *http.Request,
 	if _, _, err := h.TwoFactor.Pending(r.Context(), c.Value); err != nil {
 		if !errors.Is(err, services.ErrNotSignedIn) {
 			log.Println("❌ two-factor session lookup:", err)
-			serviceUnavailable(w)
+			serviceUnavailable(w, r)
 			return
 		}
 		// Not waiting for a code: signed in already, or not at all.
@@ -73,7 +73,7 @@ func (h *OnboardingHandler) secondFactor(w http.ResponseWriter, r *http.Request,
 			status = http.StatusUnprocessableEntity
 		default:
 			log.Println("❌ two-factor check:", err)
-			serviceUnavailable(w)
+			serviceUnavailable(w, r)
 			return
 		}
 	}
@@ -103,7 +103,7 @@ func clearSessionCookie(w http.ResponseWriter, secure bool) {
 //	POST /account/two-factor/confirm         first code turns it on
 //	POST /account/two-factor/recovery-codes  new recovery codes (needs a code)
 //	POST /account/two-factor/disable         turn off (needs a code)
-//	POST /account/two-factor/require         owner: require it for owner and admins
+//	POST /account/two-factor/require         owner: require it for owner, admins and accountants
 type TwoFactorHandler struct {
 	Renderer  *render.Renderer
 	Service   *services.TwoFactorService
@@ -165,7 +165,7 @@ func (h *TwoFactorHandler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			err = h.Service.SetRequired(ctx, acct, on)
 			if err == nil {
 				acct.Workspace.RequireTwoFactor = on
-				view.Notice = map[bool]string{true: "Two-factor sign-in is now required for the owner and admins.", false: "Two-factor sign-in is no longer required."}[on]
+				view.Notice = map[bool]string{true: "Two-factor sign-in is now required for the owner, admins and accountants.", false: "Two-factor sign-in is no longer required."}[on]
 				log.Printf("🔐 workspace id=%d two-factor required=%v", acct.Workspace.ID, on)
 			}
 		default:
@@ -191,7 +191,7 @@ func (h *TwoFactorHandler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			return
 		default:
 			log.Println("❌ two-factor settings:", err)
-			serviceUnavailable(w)
+			serviceUnavailable(w, r)
 			return
 		}
 	} else if r.Method != http.MethodGet && r.Method != http.MethodHead {
@@ -205,7 +205,7 @@ func (h *TwoFactorHandler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	st, err := h.Service.Status(ctx, acct.User.ID, acct.User.Email)
 	if err != nil {
 		log.Println("❌ two-factor status:", err)
-		serviceUnavailable(w)
+		serviceUnavailable(w, r)
 		return
 	}
 	view.Enabled, view.CodesLeft = st.Enabled, st.CodesLeft
@@ -214,7 +214,7 @@ func (h *TwoFactorHandler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	}
 	acct.TwoFactorOn = st.Enabled
 	if acct.Workspace != nil {
-		view.Required = acct.Workspace.RequireTwoFactor && (acct.Role == domain.RoleOwner || acct.Role == domain.RoleAdmin)
+		view.Required = acct.TwoFactorRequired()
 		view.IsOwner = acct.Role == domain.RoleOwner
 		view.BusinessRequires = acct.Workspace.RequireTwoFactor
 		view.BusinessName = acct.Workspace.Name

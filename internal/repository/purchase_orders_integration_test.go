@@ -117,7 +117,7 @@ func TestPurchaseOrderAcceptanceScenario(t *testing.T) {
 	f := newPOFixture(t, "ak05")
 	ctx := context.Background()
 	ws := f.ws
-	if err := f.orders.SetTaxRate(ctx, ws.ID, 5); err != nil {
+	if err := setTestRate(ctx, f.orders, ws.ID, 5); err != nil {
 		t.Fatal(err)
 	}
 	// Two units on hand at $2.00, reorder level 4.

@@ -56,6 +56,9 @@ func TestDailyDigest(t *testing.T) {
 
 	exec(`INSERT INTO tasks (workspace_id, title, due_date) VALUES ($1, 'Count the till', CURRENT_DATE - 3)`, ws)
 	exec(`INSERT INTO products (workspace_id, sku, name, price, stock_quantity, reorder_level) VALUES ($1, 'M', 'Oat milk', 3, 0, 6)`, ws)
+	exec(`INSERT INTO stock_movements (workspace_id, product_id, change, balance, reason) SELECT workspace_id, id, -4, 0, 'sale' FROM products`)
+	// Never counted, so it is not said to be out of stock (#1650).
+	exec(`INSERT INTO products (workspace_id, sku, name, price, stock_quantity, reorder_level) VALUES ($1, 'N', 'Imported mug', 3, 0, 6)`, ws)
 
 	store := repository.NewDigestStore(repository.New(pool))
 	box := &captureMailer{}
@@ -77,6 +80,8 @@ func TestDailyDigest(t *testing.T) {
 	if s := got["owner@example.com"]; !strings.Contains(s, "1 overdue task and 1 product to restock") || !strings.Contains(s, "Count the till (Unassigned · due") ||
 		!strings.Contains(s, "Oat milk (out of stock · reorder at 6)") {
 		t.Errorf("owner digest:\n%s", s)
+	} else if strings.Contains(s, "Imported mug") {
+		t.Errorf("the digest lists a product nobody has counted:\n%s", s)
 	}
 	if n, _ := sender.RunOnce(ctx); n != 0 {
 		t.Fatalf("second run the same day sent %d", n)

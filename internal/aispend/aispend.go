@@ -13,8 +13,9 @@
 //     counts the ones before it.
 //  2. Settle: after the model answers, the reservation becomes the actual
 //     cost, from the token counts the provider reports. A failed request is
-//     released. A reservation never settled (a crash) stops counting after
-//     reservationTTL.
+//     released, unless the caller cancelled it after it was sent: then it
+//     counts at its worst case. A reservation never settled (a crash) stops
+//     counting after reservationTTL.
 //
 // Costs are estimates from a price table (Prices), kept in millicents
 // (1/1000 of a cent). Unknown models are priced at the conservative

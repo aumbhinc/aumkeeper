@@ -1,0 +1,58 @@
+{{ define "routine_workload" }}
+<!DOCTYPE html>
+<html lang="en" class="dark-ready">
+<head>
+{{ template "auth_head" . }}
+{{ template "round_styles" }}
+<style>
+.wl-crew{border:0;border-top:1px solid var(--line);margin:0;padding:12px 0}
+.wl-crew legend{font-weight:600;padding:0;float:left;width:100%;margin-bottom:8px}
+.wl-jobs{clear:both;display:grid;grid-template-columns:repeat(auto-fit,minmax(120px,1fr));gap:10px}
+.wl-over{color:var(--problem);font-weight:600}
+</style>
+</head>
+<body>
+{{ template "app_nav" (dict "Active" "staffs" "Account" $.Account) }}
+{{ template "auth_nav" . }}
+{{ template "staff_tabs" "routines" }}
+<main class="page wide">
+  {{ with .Workload }}
+  {{ with .Error }}<div class="alert alert-error" role="alert">{{ . }}</div>{{ end }}
+  <section class="card">
+    <p><a class="back-link" href="/routines">&larr; Routines</a></p>
+    <h1>Can your crew do it?</h1>
+    <p class="rd-hint">Say who works each shift. This compares it with your routines on the busiest day of the next four weeks. It changes nothing.</p>
+    {{ if .Crews }}
+    <form class="rd-form" method="GET" action="/routines/workload">
+      <input type="hidden" name="plan" value="1">
+      {{ range .Crews }}<fieldset class="wl-crew"><legend>{{ .Name }}</legend><div class="wl-jobs">
+        {{ range .Jobs }}<label>{{ .Job }}<input type="number" name="{{ .Field }}" value="{{ .Count }}" min="0" max="20" inputmode="numeric"></label>{{ end }}
+      </div></fieldset>{{ end }}
+      <label>How much of a shift is free for this work, in percent?<input type="number" name="free" value="{{ .Free }}" min="10" max="90" inputmode="numeric"><span class="rd-hint">The rest goes to customers, cooking and breaks. Your guess decides the result, so try a few.</span></label>
+      <button class="btn btn-primary" type="submit">Work it out</button>
+    </form>
+    {{ end }}
+  </section>
+  {{ range .Loads }}
+  <section class="card rd-sec">
+    <h2>{{ .Name }}</h2>
+    {{ if .NoCrew }}<p class="wl-over">Nobody works this shift in your numbers.</p>{{ else }}
+    <p{{ if gt .Load 100 }} class="wl-over"{{ end }}>{{ .Rounds }} rounds, {{ .Hours }} hours of work. That is {{ .Load }}% of the time {{ .People }} {{ if eq .People 1 }}person has{{ else }}people have{{ end }}.</p>
+    <p class="rd-meta">{{ .Required }}% of it is for a rule or for safety.</p>{{ end }}
+    {{ if .Passed }}<p class="rd-meta">{{ .Passed }} left for the next shift, still in time.</p>{{ end }}
+    {{ if .Conflicts }}<details class="rd-more" open><summary>Does not fit ({{ len .Conflicts }})</summary>
+    <ul class="rd-list">{{ range .Conflicts }}<li class="rd-row"><span class="rd-main"><b>{{ .Title }}</b><span class="rd-meta">{{ .At }}: {{ .Why }}</span></span>{{ if .Required }}<span class="rd-tag bad">Needed</span>{{ end }}</li>{{ end }}</ul></details>{{ else if not .NoCrew }}<p class="rd-meta">Everything fits.</p>{{ end }}
+  </section>
+  {{ end }}
+  {{ if .Moves }}
+  <section class="card rd-sec"><h2>Try these times</h2><p class="rd-hint">Recommended work only. What a rule or safety asks for is never moved for you.</p>
+    <ul class="rd-list">{{ range .Moves }}<li class="rd-row"><span class="rd-main"><b>{{ .Title }}</b><span class="rd-meta">{{ .From }}. Try: {{ .To }}</span></span><a class="btn" href="/routines/{{ .ID }}/edit" aria-label="Change {{ .Title }}">Change</a></li>{{ end }}</ul>
+  </section>
+  {{ end }}
+  {{ if .Cut }}<p class="rd-hint">There are many routines here, so not every other time was tried. Move these first, then work it out again.</p>{{ end }}
+  <p class="rd-hint">The minutes are estimates. Time a few rounds yourselves and correct what is far off.</p>
+  {{ end }}
+</main>
+</body>
+</html>
+{{ end }}

@@ -130,10 +130,10 @@ func (f posFixture) docTotals(t *testing.T, ws int) docTotals {
 func TestBooksMonthCounterSalesAndRefundsReconcile(t *testing.T) {
 	f := newPOSFixture(t, "month")
 	ctx := context.Background()
-	if err := f.orders.SetTaxRate(ctx, f.ws.ID, 5); err != nil {
+	if err := setTestRate(ctx, f.orders, f.ws.ID, 5); err != nil {
 		t.Fatal(err)
 	}
-	if err := f.orders.SetTaxRate(ctx, f.other.ID, 8); err != nil {
+	if err := setTestRate(ctx, f.orders, f.other.ID, 8); err != nil {
 		t.Fatal(err)
 	}
 	soap := f.product(t, f.ws, "SOAP", 9, 3.75)

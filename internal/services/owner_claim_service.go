@@ -58,20 +58,25 @@ func (s *OwnerClaimService) Invite(ctx context.Context, admin string, ws int, ra
 	}
 	mctx, cancel := context.WithTimeout(ctx, mailTimeout)
 	defer cancel()
-	err = s.mail.Send(mctx, mailer.Message{
-		To:      email,
-		Subject: "Your business is ready to claim on AumKeeper",
-		Body: "Hi,\n\nAumKeeper prepared a private workspace for your business, ready for you to take over as its owner.\n\n" +
-			"Open this link to review it and confirm:\n\n" + claimBase + "/" + token + "\n\n" +
-			fmt.Sprintf("The link works once and expires in %d days.\n", int(OwnerClaimTTL.Hours()/24)) +
-			"If you were not expecting it, you can ignore this email.\n\n— AumKeeper\n",
-	})
+	subject, body := OwnerClaimEmail(claimBase + "/" + token)
+	err = s.mail.Send(mctx, mailer.Message{To: email, Subject: subject, Body: body})
 	if err != nil {
 		log.Printf("❌ owner claim email (claim id=%d) failed: %v", id, err)
 		_ = repository.RevokeOwnerClaim(ctx, s.pool, admin, ws, id, s.now())
 		return ErrMailUnavailable
 	}
 	return nil
+}
+
+// OwnerClaimEmail is the one wording of the owner claim email. Invite sends
+// it; the onboarding package (#1107) shows it as a draft with a placeholder
+// link, so staff review exactly what the owner would receive.
+func OwnerClaimEmail(link string) (subject, body string) {
+	return "Your business is ready to claim on AumKeeper",
+		"Hi,\n\nAumKeeper prepared a private workspace for your business, ready for you to take over as its owner.\n\n" +
+			"Open this link to review it and confirm:\n\n" + link + "\n\n" +
+			fmt.Sprintf("The link works once and expires in %d days.\n", int(OwnerClaimTTL.Hours()/24)) +
+			"If you were not expecting it, you can ignore this email.\n\n— AumKeeper\n"
 }
 
 // Details returns the business name for an open claim token.

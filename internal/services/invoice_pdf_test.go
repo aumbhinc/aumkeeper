@@ -7,6 +7,7 @@ import (
 	"testing"
 	"time"
 
+	"aumkeeper/internal/currency"
 	"aumkeeper/internal/domain"
 )
 
@@ -26,7 +27,7 @@ func TestRenderInvoicePDF(t *testing.T) {
 	for _, status := range []string{domain.InvoiceStatusUnpaid, domain.InvoiceStatusPaid, domain.InvoiceStatusVoid} {
 		inv.Status = status
 		inv.PaidOn = day("2026-12-05")
-		data, err := renderInvoice("Rivera Coffee", inv, day("2026-12-07"))
+		data, err := renderInvoice(currency.Locale{}, "Rivera Coffee", inv, day("2026-12-07"))
 		if err != nil {
 			t.Fatalf("%s: %v", status, err)
 		}
@@ -55,7 +56,7 @@ func TestRenderInvoicePDF(t *testing.T) {
 		{PaidOn: day("2026-12-02"), Amount: 300, Method: domain.PayCash},
 		{PaidOn: day("2026-12-04"), Amount: 200, Method: domain.PayCheck, Reference: "#1042"},
 	}
-	if data, err := renderInvoice("Rivera Coffee", inv, day("2026-12-07")); err != nil || !bytes.HasPrefix(data, []byte("%PDF-")) {
+	if data, err := renderInvoice(currency.Locale{}, "Rivera Coffee", inv, day("2026-12-07")); err != nil || !bytes.HasPrefix(data, []byte("%PDF-")) {
 		t.Fatalf("partly paid: %v", err)
 	}
 	if got := fileSlug(CustomerName(inv.Customer)); got == "" {

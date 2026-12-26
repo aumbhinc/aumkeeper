@@ -85,6 +85,8 @@ func (g *GuideGrounder) Facts(ctx context.Context, acct domain.Account) []assist
 			text := fmt.Sprintf("Price %s; %d in stock", moneyfmt.Cents(int64(math.Round(p.Price*100))), p.StockQuantity)
 			if p.MadeToOrder {
 				text = fmt.Sprintf("Price %s; made to order, so stock is not tracked", moneyfmt.Cents(int64(math.Round(p.Price*100))))
+			} else if p.NotCounted {
+				text = fmt.Sprintf("Price %s; stock not counted yet", moneyfmt.Cents(int64(math.Round(p.Price*100))))
 			}
 			if p.OnReorderList() {
 				text += "; on the reorder list"

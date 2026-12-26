@@ -19,11 +19,19 @@ import (
 type ExecutiveHandler struct {
 	Renderer *render.Renderer
 	Reports  *services.ReportService // nil when no database is configured
-	// accountantExport shows owners and admins the CSV downloads for
-	// the accountant (#419).
+	// accountantExport shows owners, admins and accountants the CSV
+	// downloads for the accountant (#419).
 	accountantExport bool
 	// targets shows the owner's targets against the real figures (#465).
 	targets *services.TargetService
+	// taxCategories says whether to link the tax by rate (#1536).
+	taxCategories TaxCategoryLister
+}
+
+// WithTaxCategories links the tax by rate for a business that has any.
+func (h *ExecutiveHandler) WithTaxCategories(l TaxCategoryLister) *ExecutiveHandler {
+	h.taxCategories = l
+	return h
 }
 
 // WithTargets shows targets and their progress on the report.
@@ -49,9 +57,9 @@ func (h *ExecutiveHandler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	}
 	// The report shows sales, gross profit (from costs), collections and
 	// who owes what: money that members don't see on the dashboard, the
-	// ledger or product costs either (#547). With no account in the context
+	// ledger or product costs either (#547). An accountant reads it (#1537). With no account in the context
 	// (local mode, no database) there is nothing to protect.
-	if acct, ok := AccountFrom(r.Context()); ok && !acct.CanManageTeam() {
+	if acct, ok := AccountFrom(r.Context()); ok && !acct.CanSeeBooks() {
 		http.Error(w, "Only an owner or administrator can see reports.", http.StatusForbidden)
 		return
 	}
@@ -98,6 +106,7 @@ func (h *ExecutiveHandler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			} else {
 				fillWaste(view, waste)
 			}
+			h.taxOnBooks(r, view, from, to)
 			if acct, ok := AccountFrom(r.Context()); ok && h.targets != nil && acct.CanManageTeam() {
 				if progress, err := h.targets.Progress(r.Context(), workspaceID(r)); err != nil {
 					log.Println("❌ Executive targets:", err)
@@ -108,8 +117,15 @@ func (h *ExecutiveHandler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 					}
 				}
 			}
-			if acct, ok := AccountFrom(r.Context()); ok && h.accountantExport && acct.CanManageTeam() {
+			if acct, ok := AccountFrom(r.Context()); ok && h.accountantExport && acct.CanSeeBooks() {
 				view.AccountantExport = true
+			}
+			if h.taxCategories != nil {
+				categories, err := h.taxCategories(r.Context(), workspaceID(r))
+				if err != nil {
+					log.Println("❌ Executive tax categories:", err)
+				}
+				view.TaxByRate = len(categories) > 0
 			}
 		}
 	}
@@ -120,6 +136,30 @@ func (h *ExecutiveHandler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	}
 	data.Account = accountFor(r)
 	h.Renderer.RenderStatus(w, status, "executive", data)
+}
+
+// taxOnBooks adds tax on sales and purchases for a business that claims tax
+// back, or has in this period (#1538).
+func (h *ExecutiveHandler) taxOnBooks(r *http.Request, view *render.ExecutiveView, from, to time.Time) {
+	acct, ok := AccountFrom(r.Context())
+	if !ok || acct.Workspace == nil {
+		return
+	}
+	t, err := h.Reports.TaxOnBooks(r.Context(), acct.Workspace.ID, from, to)
+	if err != nil {
+		log.Println("❌ Executive tax on books:", err)
+		return
+	}
+	if acct.Workspace.PurchaseTax != domain.PurchaseTaxRecoverable && t.RecoverableCents == 0 {
+		return
+	}
+	money := currency.For(acct.Workspace.Currency).Cents
+	net := t.NetCents()
+	view.TaxOnBooks = &render.TaxOnBooksView{Collected: money(t.CollectedCents), Recoverable: money(t.RecoverableCents),
+		Net: money(max(net, -net)), Claimable: net < 0}
+	if t.OtherCents != 0 {
+		view.TaxOnBooks.Other = money(t.OtherCents)
+	}
 }
 
 // rangePresets are quick date-range links for a report page at path.
@@ -181,6 +221,7 @@ func fillExecutive(v *render.ExecutiveView, s domain.ExecutiveSummary, money fun
 	}
 	v.TopProducts = rankRows(s.TopProducts)
 	v.TopCustomers = rankRows(s.TopCustomers)
+	v.NotCounted = s.NotCounted
 	for _, p := range s.LowStock {
 		v.LowStock = append(v.LowStock, render.LowStockRow{Name: p.Name, SKU: p.SKU, Unit: p.Unit, Stock: p.StockQuantity, Reorder: p.ReorderLevel})
 	}

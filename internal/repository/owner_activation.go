@@ -16,6 +16,10 @@ import (
 
 var ErrNothingToPublish = errors.New("no priced items to publish")
 
+// ErrOnlyAgeChecks: every priced item looks like tobacco, vapor or alcohol
+// and has no age limit, so turning the store on would show nothing (#1594).
+var ErrOnlyAgeChecks = errors.New("every priced item needs an age check")
+
 type ReviewItem struct {
 	ProductID      int
 	Name, Category string
@@ -111,47 +115,50 @@ func SetOwnerPrices(ctx context.Context, pool *pgxpool.Pool, userID int, email s
 
 // ActivateStore publishes the owner-priced imported items and turns the
 // store on, in one transaction, with the app's own publish and storefront
-// functions. It returns how many items it published.
-func ActivateStore(ctx context.Context, pool *pgxpool.Pool, userID int, email string, ws int) (int, error) {
+// functions. It returns what it published and left out.
+func ActivateStore(ctx context.Context, pool *pgxpool.Pool, userID int, email string, ws int) (BulkPublish, error) {
+	var done BulkPublish
 	tx, err := pool.Begin(ctx)
 	if err != nil {
-		return 0, err
+		return done, err
 	}
 	defer tx.Rollback(ctx)
 	if err := lockOwnedClaimed(ctx, tx, userID, ws); err != nil {
-		return 0, err
+		return done, err
 	}
 	rows, err := tx.Query(ctx, `
 		SELECT p.id FROM prospect_menu_items m JOIN products p ON p.id=m.product_id AND p.workspace_id=m.workspace_id
 		WHERE m.workspace_id=$1 AND p.status='active' AND NOT p.online_published AND p.price > 0`, ws)
 	if err != nil {
-		return 0, err
+		return done, err
 	}
 	ids, err := pgx.CollectRows(rows, func(r pgx.CollectableRow) (int, error) {
 		var id int
 		return id, r.Scan(&id)
 	})
 	if err != nil {
-		return 0, err
+		return done, err
 	}
 	var live int
 	if err := tx.QueryRow(ctx, `SELECT count(*) FROM products p JOIN prospect_menu_items m ON m.product_id=p.id WHERE p.workspace_id=$1 AND p.online_published AND p.status='active'`, ws).Scan(&live); err != nil {
-		return 0, err
+		return done, err
 	}
 	if len(ids) == 0 && live == 0 {
-		return 0, ErrNothingToPublish
+		return done, ErrNothingToPublish
 	}
-	var n int64
 	if len(ids) > 0 {
-		if n, err = PublishProducts(ctx, tx, ws, ids); err != nil {
-			return 0, err
+		if done, err = PublishProducts(ctx, tx, ws, ids); err != nil {
+			return done, err
+		}
+		if done.Added == 0 && done.LeftOut > 0 && live == 0 {
+			return done, ErrOnlyAgeChecks
 		}
 	}
 	if err := PublishPickupStorefront(ctx, tx, ws); err != nil {
-		return 0, err
+		return done, err
 	}
-	if err := audit(ctx, tx, ws, email, "activated", map[string]any{"published": n, "by": strings.ToLower(email)}); err != nil {
-		return 0, err
+	if err := audit(ctx, tx, ws, email, "activated", map[string]any{"published": done.Added, "by": strings.ToLower(email)}); err != nil {
+		return done, err
 	}
-	return int(n), tx.Commit(ctx)
+	return done, tx.Commit(ctx)
 }

@@ -23,7 +23,7 @@ Run `fly status -a aumkeeper-icy-smoke-5765` and `fly apps list`. Identify the a
 
 ## Rehearsal commands
 
-Not yet run against production snapshots. Step 3 creates a billed app holding **real customer data**; remove it in step 7. Never run `fly postgres attach` or change the web app's `DATABASE_URL` during a rehearsal.
+**Proved on 24 Dec 2026** with a fresh production snapshot, through the workflow below ([run](https://github.com/aumbhinc/aumkeeper/actions/runs/51509181498), evidence on #46): restored into `iad`, readable about 37 seconds after the restore started, every total and check matched, and the copy was destroyed. That is the database only, at that day's size; a real recovery also takes the decisions and checks under "Actual incident". Step 3 creates a billed app holding **real customer data**; remove it in step 7. Never run `fly postgres attach` or change the web app's `DATABASE_URL` during a rehearsal.
 
 1. Find the volume ID (`vol_...`), take a fresh snapshot, then wait until the list shows it as `created`:
 
@@ -103,7 +103,7 @@ It does not cover ids kept without a foreign key (`audit_events.subject_id`, `cu
 
 It refuses to start if `aumkeeper-db-drill` already exists, prints no totals, keeps the new cluster's password out of the log, and destroys the copy even when an earlier step fails. If the summary says the drill app still exists, destroy it by hand at once: it holds real customer data. `TestRestoreDrillWorkflowStaysSafe` in `db/` fails if a later edit loosens any of these rules.
 
-What the workflow assumes and has not yet been proved against production: the JSON field names that `fly apps list`, `fly volumes list` and `fly volumes snapshots list` print, and that a `fly ssh console` session on a `postgres-flex` machine can see `OPERATOR_PASSWORD` and reach Postgres on `localhost:5433`. Check mode tests all of these except the restore itself.
+What the workflow relies on, proved against production on 24 Dec 2026: the JSON field names that `fly apps list`, `fly volumes list` and `fly volumes snapshots list` print, and that a `fly ssh console` session on a `postgres-flex` machine can see `OPERATOR_PASSWORD` and reach Postgres on `localhost:5433`. Check mode tests all of these except the restore itself.
 
 ## Actual incident
 

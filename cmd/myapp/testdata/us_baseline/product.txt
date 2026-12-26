@@ -1,0 +1,20 @@
+Price $1,234.50 per each
+Cost $800.25 35% margin
+Sold, last 30 days 3 $3,456.60
+Retail price ($)
+@value: 1234.50
+Wholesale price ($) (blank = retail)
+Cost ($) (what you pay)
+@value: 800.25
+Quantity prices (one per line, such as “10+ 1.25”: 10 or more cost $1.25 each)
+@placeholder: 10+ 1.25
+Quantity prices (one per line, such as “10+ 1.25”: 10 or more cost $1.25 each) | 24+ 1.10
+@data-cost: 800.25
+Cost per each ($) (optional)
+Price ($)
+@placeholder: 0.00
+Wholesale price ($) (blank = retail)
+Online price ($)
+@value: 1234.50
+$3,456.60 from 2 orders
+$3,456.60 from 2 orders

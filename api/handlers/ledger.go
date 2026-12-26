@@ -35,6 +35,8 @@ type BooksLocker interface {
 	Close(ctx context.Context, workspaceID, userID int, through time.Time) error
 	Reopen(ctx context.Context, workspaceID, userID int, through time.Time, reason string) error
 	History(ctx context.Context, workspaceID, limit int) ([]accounting.LockEvent, error)
+	// TrialBalance reads the books at the end of a day (#585).
+	TrialBalance(ctx context.Context, workspaceID, userID int, asOf time.Time) (accounting.TrialBalance, error)
 }
 
 // WithBooks adds the close-the-books actions.
@@ -47,9 +49,10 @@ func NewLedgerHandler(r *render.Renderer, svc *services.LedgerService) *LedgerHa
 func (h *LedgerHandler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	// The ledger holds every sale, expense and payroll payout, so only an
 	// owner or administrator may read, change or export it, as with the
-	// accountant export and the cash drawer. With no account in the
-	// context (local mode, no database) there is nothing to protect.
-	if acct, ok := AccountFrom(r.Context()); ok && !acct.CanManageTeam() {
+	// accountant export and the cash drawer. An accountant reads and
+	// exports it (#1537). With no account in the context (local mode, no
+	// database) there is nothing to protect.
+	if acct, ok := AccountFrom(r.Context()); ok && !mayUseBooks(r, acct) {
 		http.Error(w, "Only an owner or administrator can see the ledger.", http.StatusForbidden)
 		return
 	}
@@ -76,6 +79,8 @@ func (h *LedgerHandler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		h.add(w, r)
 	case (r.URL.Path == "/ledger/close-books" || r.URL.Path == "/ledger/reopen-books") && r.Method == http.MethodPost:
 		h.changeLock(w, r)
+	case r.URL.Path == TrialBalancePath:
+		h.trialBalance(w, r)
 	case strings.HasPrefix(r.URL.Path, "/ledger/") && strings.HasSuffix(r.URL.Path, "/delete") && r.Method == http.MethodPost:
 		h.delete(w, r)
 	case r.URL.Path == "/ledger" || r.URL.Path == "/ledger/close-books" || r.URL.Path == "/ledger/reopen-books" || strings.HasSuffix(r.URL.Path, "/delete"):
@@ -134,6 +139,9 @@ func (h *LedgerHandler) page(w http.ResponseWriter, r *http.Request, status int,
 		v.Notice = "Books closed."
 	case "reopened":
 		v.Notice = "Books reopened. The change is recorded."
+	}
+	if n := listNotice(r, services.ListExpenses); n != "" {
+		v.Notice = n
 	}
 	h.booksPanel(r, v)
 

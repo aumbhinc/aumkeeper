@@ -13,6 +13,7 @@
 .bulk-page small{display:block;color:var(--muted);font-size:.875rem;margin-top:2px}
 .bulk-page textarea{min-height:200px}
 .bulk-page .form-group{margin-top:16px}
+.bulk-page #list-help{margin:4px 0 12px}
 </style>
 {{ template "app_meta" . }}
 </head>
@@ -60,18 +61,28 @@
   </form>
   {{ end }}
   {{ else }}
-  <form method="POST" action="/staffs/import" enctype="multipart/form-data">
+  <form method="POST" action="/staffs/import" enctype="multipart/form-data" id="staffListForm">
+    <input type="hidden" name="save" value="1">
+    <input type="hidden" name="formKey" value="{{ $v.FormKey }}">
     <div class="card">
       <label for="list">One person on each line</label>
-      <p class="field-hint" id="list-help">A role, phone number or email can follow the name, with commas between them.</p>
-      <textarea id="list" name="list" aria-describedby="list-help" autocomplete="off" spellcheck="false" placeholder="Maria Lopez, Cook, 555-123-4567&#10;Jose">{{ "\n" }}{{ $v.List }}</textarea>
+      <p class="field-hint" id="list-help">Only names? They are saved at once. A role, phone number or email can follow the name, with commas between them, and then you check the list first.</p>
+      <textarea id="list" name="list" aria-describedby="list-help" autocomplete="off" spellcheck="false" autocapitalize="words"{{ if not $v.Problem }} autofocus{{ end }} placeholder="Maria Lopez, Cook, 555-123-4567&#10;Jose">{{ "\n" }}{{ $v.List }}</textarea>
       <div class="form-group">
-        <label for="file">Or choose a spreadsheet saved as CSV</label>
-        <input id="file" name="file" type="file" accept=".csv,.txt,text/csv,text/plain">
+        <label for="file">Or choose an Excel or CSV file</label>
+        <input id="file" name="file" type="file" accept=".xlsx,.csv,.txt,text/csv,text/plain,application/vnd.openxmlformats-officedocument.spreadsheetml.sheet">
       </div>
     </div>
-    <div class="form-actions"><button class="btn btn-primary" type="submit">Check the list</button></div>
+    <div class="form-actions"><button class="btn btn-primary" type="submit">Add staff</button></div>
   </form>
+  <script>
+  // A second tap while saving does nothing; coming back allows it again.
+  (function () {
+    var sent = false;
+    document.getElementById("staffListForm").addEventListener("submit", function (e) { if (sent) e.preventDefault(); sent = true; });
+    addEventListener("pageshow", function () { sent = false; });
+  })();
+  </script>
   {{ end }}
 </main>
 </body>

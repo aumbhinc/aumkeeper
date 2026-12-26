@@ -21,7 +21,13 @@ type Draft struct {
 	Address  string
 	Phone    string
 	TimeZone string
-	Menu     []MenuItem
+	// Category is the kind of business, as an admin would type it.
+	Category string `json:",omitempty"`
+	// Restricted marks a business that sells age-restricted products
+	// (tobacco, vape, alcohol). Such products are never in a draft, and
+	// their online checkout stays off until compliance is verified.
+	Restricted bool `json:",omitempty"`
+	Menu       []MenuItem
 }
 
 // Validate rejects ambiguous duplicate entries and missing provenance.

@@ -178,7 +178,10 @@ func readFoodCosts(ctx context.Context, q db, ws int, from, to time.Time, profit
 	if f.Method, err = foodMethodOn(ctx, q, ws, to); err != nil {
 		return f, err
 	}
-	if err = q.QueryRow(ctx, saleEventsSQL+` SELECT COALESCE(SUM(net_cents), 0)::bigint FROM events WHERE NOT stock_tracked`, ws, from, to).Scan(&f.Sales); err != nil {
+	// A dish's lines are those that took no stock. One order never has the
+	// same product both ways: its lines are priced under one lock.
+	if err = q.QueryRow(ctx, saleEventsCTE+` SELECT COALESCE(SUM(e.net_cents), 0)::bigint FROM events e
+		WHERE EXISTS (SELECT 1 FROM order_items i WHERE i.order_id = e.order_id AND i.product_id = e.product_id AND NOT i.stock_tracked)`, ws, from, to).Scan(&f.Sales); err != nil {
 		return f, fmt.Errorf("dish sales: %w", err)
 	}
 	if err = q.QueryRow(ctx, `

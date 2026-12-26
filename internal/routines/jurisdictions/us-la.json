@@ -1,0 +1,167 @@
+{
+  "key": "us-la",
+  "name": "Louisiana",
+  "checked": "2026-12-23",
+  "unknown": [
+    "No Louisiana lawyer or compliance professional has checked these rules yet. Before you rely on one, ask yours or the agency named next to it.",
+    "Fuel pumps may need yearly registration. State law counts fuel meters as commercial measuring devices (R.S. 3:4602), and each device is registered to its owner (LAC 7:XXXV.127). The state's 2024 change to that rule's definitions no longer lists motor fuel among the exceptions (Louisiana Register, March 2024). Its fee list (LAC 7:XXXV.125) shows no fee for pumps. Ask Weights and Measures, 225-925-3780.",
+    "Food-allergen training: a 2025 bill (SB 177) did not pass and we found no later law. Ask the Department of Health if that has changed.",
+    "The fire marshal's list of adopted codes (LAC 55:V.103) names the 2015 Fire Code. Ask your fire inspector how often your hood and ducts must be cleaned.",
+    "Most rules were read from published copies dated March 2024 to June 2025, and one act of 2026 was added. Ask each agency whether anything has changed."
+  ],
+  "change": [
+    {
+      "key": "ust-30-day",
+      "basis": "law",
+      "source": "LAC 33:XI.513: every 30 days",
+      "confirm": "Do the first one within 30 days of your last. After that it comes every 28 days. Louisiana wants a list of what was checked, the result and any repair, kept 3 years."
+    },
+    {
+      "key": "ust-annual",
+      "basis": "law",
+      "source": "LAC 33:XI.513: every 12 months",
+      "add_steps": [
+        "Check under each dispenser and at each tank pump, even where there is no sump",
+        "Keep the record 3 years"
+      ]
+    },
+    {
+      "key": "fuel-annual-tests",
+      "basis": "law",
+      "source": "LAC 33:XI.515 and 40 CFR 280.40: every 12 months",
+      "add_steps": [
+        "Shear valve under every dispenser: anchored, and trips to stop the fuel",
+        "Keep the reports 3 years"
+      ]
+    },
+    {
+      "key": "ust-three-year",
+      "source": "LAC 33:XI.511 and Chapter 6"
+    },
+    {
+      "key": "fuel-spill",
+      "source": "LAC 33:XI.713",
+      "confirm": "Louisiana: motor fuel over 25 gallons, a sheen on water, or an emergency is reported right away, one hour at most, to the State Police hazardous materials line, 225-925-6595, with a written report in 7 days. A smaller spill is cleaned up at once; if that takes over 24 hours, report it too. Check the number and post it by the phone.",
+      "add_steps": [
+        "Over 25 gallons, a sheen on water, or an emergency: once people are safe, call the State Police hazmat line right away, 225-925-6595. One hour at most"
+      ],
+      "add_after": 5
+    },
+    {
+      "key": "chicken-cook",
+      "basis": "law",
+      "source": "LAC 51:XXIII.1305; FDA Food Code 3-401.11: poultry to 165°F"
+    },
+    {
+      "key": "kitchen-temps",
+      "basis": "law",
+      "source": "LAC 51:XXIII.1307 and 1309: hot food at 135°F or above, cold food at 41°F or below"
+    },
+    {
+      "key": "roller-grill",
+      "basis": "law",
+      "source": "LAC 51:XXIII.1307: hot food at 135°F or above"
+    },
+    {
+      "key": "cooler-temps",
+      "basis": "law",
+      "source": "LAC 51:XXIII.1309: cold food at 41°F or below"
+    },
+    {
+      "key": "cooling-log",
+      "basis": "law",
+      "source": "LAC 51:XXIII.1311: 135°F to 70°F within 2 hours"
+    },
+    {
+      "key": "cooling-final",
+      "basis": "law",
+      "source": "LAC 51:XXIII.1311: then 41°F within 4 more hours"
+    },
+    {
+      "key": "food-certificates",
+      "basis": "law",
+      "source": "R.S. 40:5.5 and LAC 51:XXIII.305",
+      "confirm": "Louisiana: one owner or employee at each store must hold the state food safety certificate, the one with the gold seal. It is renewed every 5 years and must be on display."
+    },
+    {
+      "key": "hood-suppression",
+      "basis": "law",
+      "source": "LAC 55:V.3059: every 6 months, by a firm the fire marshal has endorsed"
+    },
+    {
+      "key": "extinguisher-annual",
+      "basis": "law",
+      "source": "LAC 55:V.3059 and OSHA 29 CFR 1910.157(e): every year, by an endorsed firm"
+    },
+    {
+      "key": "age-check",
+      "source": "R.S. 26:911: ID from every tobacco or vape buyer, none under 21. R.S. 47:9070: no lottery sale under 21",
+      "add_steps": [
+        "Lottery: nobody under 21. An expired, damaged or altered ID does not count"
+      ]
+    },
+    {
+      "key": "licenses",
+      "add_steps": [
+        "If you sell lottery: the lottery certificate is on show where tickets are sold",
+        "If your register scans prices: renew the scanners' registration with the state's Weights and Measures office each year. It expires on December 31 (LAC 7:XXXV.125 and 127)"
+      ]
+    },
+    {
+      "key": "pump-maintenance",
+      "confirm": "The state tests pumps and fuel about once a year. When a pump meter is installed or repaired, the registered service company sends the state its report within 10 days (R.S. 3:4621). Questions: Weights and Measures, 225-925-3780.",
+      "add_steps": [
+        "Octane and ethanol labels are on every pump and easy to read",
+        "One sign on every pump says the price includes all taxes (Louisiana law, R.S. 47:818.62)"
+      ]
+    },
+    {
+      "key": "fuel-price-check",
+      "source": "R.S. 47:818.62 and LAC 7:XXXV.321",
+      "confirm": "The law sets what the signs must say. Checking them every day is our advice.",
+      "add_steps": [
+        "The street sign says which price is cash and which is credit, and shows the highest price for each grade on it"
+      ]
+    },
+    {
+      "key": "labor-posters",
+      "add_steps": [
+        "If you want it: the state's sign that hurting or threatening counter staff is a crime (Act 342 of 2026, R.S. 23:271 to 274). Ask Louisiana Works for it"
+      ]
+    }
+  ],
+  "add": [
+    {
+      "key": "la-server-permits",
+      "title": "Alcohol and tobacco seller permits are current",
+      "category": "compliance",
+      "department": "management",
+      "role": "Manager",
+      "location": "Office",
+      "priority": "critical",
+      "cadence": "every 4 weeks on wed at 11:00",
+      "due_minutes": 2880,
+      "steps": [
+        "List everyone who sells alcohol or tobacco",
+        "New sellers: responsible vendor course done and permit received within 45 days of starting",
+        "Check each permit's end date. They last 4 years",
+        "Only someone with a valid permit, or in their first 45 days, sells these products",
+        "Keep the training records",
+        "Check the signs about no sales to minors are up"
+      ],
+      "proof": [
+        {
+          "kind": "note",
+          "label": "Who is due next, and by when"
+        }
+      ],
+      "basis": "advice",
+      "minutes": 15,
+      "needs": [
+        "alcohol|tobacco"
+      ],
+      "source": "R.S. 26:934; Louisiana Alcohol and Tobacco Control: permit within 45 days, valid 4 years",
+      "confirm": "We could not confirm that this is required of every store. The law we read (R.S. 26:933 and 934) asks it of stores that want to be certified as responsible vendors. Ask Alcohol and Tobacco Control before you drop it. Your city or parish may also want its own employee card before the first day."
+    }
+  ]
+}

@@ -44,6 +44,8 @@
         {{ end }}
     </section>
 
+    {{ template "quote_only" .QuoteOnly }}
+
     {{ if .Later }}
     <section class="commerce-card commerce-stack" aria-labelledby="later-title">
         <h2 id="later-title">Later</h2>

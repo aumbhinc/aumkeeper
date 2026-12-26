@@ -116,7 +116,7 @@ func TestProductSaveIsRecoverableInSafari(t *testing.T) {
 		}
 	}
 	follow("bad price", url.Values{"id": {itoa(id)}, "price": {"abc"}, "pickup": {"on"}}, "Enter the online price")
-	follow("nothing to order", url.Values{"id": {itoa(id)}, "price": {"5"}, "published": {"on"}}, "Turn on pickup or quote requests")
+	follow("nothing to order", url.Values{"id": {itoa(id)}, "price": {"5"}, "published": {"on"}}, "Choose how customers buy it")
 	if _, err := pool.Exec(ctx, `UPDATE products SET online_published=FALSE, min_age=21 WHERE id=$1`, id); err != nil {
 		t.Fatal(err)
 	}
