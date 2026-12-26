@@ -229,8 +229,15 @@ func (h *PurchasingHandler) overview(w http.ResponseWriter, r *http.Request, sta
 	if err != nil {
 		fail("products", err)
 	}
+	if len(products) >= repository.PurchasableLimit {
+		n, err := repository.PurchasableCount(ctx, h.Pool, ws)
+		if err != nil {
+			fail("products", err)
+		}
+		v.ProductsInAll = n
+	}
 	for _, p := range products {
-		v.Products = append(v.Products, render.PurchaseProductOption{ID: p.ID,
+		v.Products = append(v.Products, render.PurchaseProductOption{ID: p.ID, Typed: buyLabel(domain.Product{Name: p.Name, SKU: p.SKU}),
 			Label: fmt.Sprintf("%s (%s) · %d on hand", p.Name, p.SKU, p.Stock), UnitCost: plainCents(p.CostCents)})
 	}
 	h.render(w, r, status, "Purchasing", v)
@@ -313,6 +320,11 @@ func (h *PurchasingHandler) createOrder(w http.ResponseWriter, r *http.Request, 
 		o, err = repository.CreateDraftFromReorder(ctx, h.Pool, ws, supplierID, ids, key, acct.User)
 	} else {
 		products, units, costs := r.PostForm["product"], r.PostForm["units"], r.PostForm["cost"]
+		// A catalog too large to list has its products typed (#1395).
+		items, typed := r.PostForm["item"]
+		if typed {
+			products = items
+		}
 		sizes := r.PostForm["caseUnits"]
 		var lines []repository.POLineInput
 		for i, ps := range products {
@@ -320,6 +332,18 @@ func (h *PurchasingHandler) createOrder(w http.ResponseWriter, r *http.Request, 
 				continue // an unused row
 			}
 			pid, err1 := strconv.Atoi(ps)
+			if typed {
+				var why string
+				if pid, why, err1 = h.namedProduct(r, ps); why != "" {
+					h.overview(w, r, http.StatusBadRequest, why)
+					return
+				}
+				if err1 != nil {
+					log.Println("❌ Purchasing find product:", err1)
+					h.overview(w, r, http.StatusInternalServerError, "The order could not be saved. Please try again.")
+					return
+				}
+			}
 			var u string
 			var c string
 			if i < len(units) {
@@ -667,4 +691,20 @@ func (h *PurchasingHandler) pay(w http.ResponseWriter, r *http.Request, acct dom
 	default:
 		http.Redirect(w, r, fmt.Sprintf("%s/orders/%d?done=paid", PurchasingPath, id), http.StatusSeeOther)
 	}
+}
+
+// namedProduct is the active product that typed text names, as Record a
+// purchase finds it: "Name (SKU)" from the list, a SKU, a barcode or a whole
+// name. why says what to do when it names none, or more than one.
+func (h *PurchasingHandler) namedProduct(r *http.Request, text string) (id int, why string, err error) {
+	ids, err := repository.PurchaseProductsNamed(r.Context(), h.Pool, workspaceID(r), text)
+	switch {
+	case err != nil:
+		return 0, "", err
+	case len(ids) > 1:
+		return 0, fmt.Sprintf("More than one of your products is called “%s”. Pick it from the list, or type its SKU.", clip(strings.TrimSpace(text), 80)), nil
+	case len(ids) == 0:
+		return 0, fmt.Sprintf("“%s” is not an active product in your catalog. Pick it from the list, or type its SKU or barcode.", clip(strings.TrimSpace(text), 80)), nil
+	}
+	return ids[0], "", nil
 }

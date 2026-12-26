@@ -134,18 +134,24 @@ label.sc-label{display:flex;flex-direction:column;gap:6px;font-weight:600;font-s
     <video id="camera-feed" muted playsinline></video>
     <button class="sc-btn" type="button" id="stop-scan">Cancel</button>
   </dialog>
+  {{ with $v.Paged }}
+  <form method="get" action="/products/counts" class="sc-card" id="count-find" role="search">
+    <label class="sc-label" for="count-q">Find a product</label>
+    <div class="sc-scan-row">
+      <input class="sc-search" type="search" id="count-q" name="q" value="{{ .Query }}" placeholder="Name, SKU or barcode" autocomplete="off">
+      <button class="sc-btn" type="submit">Find</button>
+    </div>
+    <p class="sc-sub" id="count-shown" role="status">{{ if .Query }}{{ .Found }} of your {{ .Total }} products match.{{ else }}You have {{ .Total }} products. The first {{ .Shown }} by name are below: find or scan the others.{{ end }}</p>
+  </form>
+  {{ end }}
   <form method="post" action="/products/counts" class="sc-card">
     <input type="hidden" name="token" value="{{ $v.Token }}">
     <input type="hidden" name="since" value="{{ $v.Since }}">
-    <input class="sc-search" type="search" id="count-filter" placeholder="Find a product" aria-label="Find a product" hidden>
-    <ul class="sc-list" id="count-list">
-      {{ range $v.Products }}
-      <li class="sc-item" data-name="{{ .Name }} {{ .SKU }}">
-        <label class="sc-name" for="count-{{ .ID }}">{{ .Name }}<small>{{ .SKU }} · {{ .Stock }} {{ .Unit }} expected{{ with .Held }} · {{ . }} more in open orders: don't count {{ if eq . 1 }}it{{ else }}them{{ end }}{{ end }}</small></label>
-        <input type="number" inputmode="numeric" min="0" step="1" id="count-{{ .ID }}" name="count-{{ .ID }}" value="{{ .Entered }}" placeholder="—">
-      </li>
-      {{ end }}
+    {{ if not $v.Paged }}<input class="sc-search" type="search" id="count-filter" placeholder="Find a product" aria-label="Find a product" hidden>{{ end }}
+    <ul class="sc-list" id="count-list"{{ with $v.Paged }} data-found="{{ .Found }}" data-next="{{ .Next }}"{{ end }}>
+      {{ range $v.Products }}{{ template "stock_count_item" . }}{{ end }}
     </ul>
+    {{ with $v.Paged }}<a class="sc-btn" id="count-more" href="/products/counts?q={{ .Query }}&amp;offset={{ .Next }}"{{ if not .Next }} hidden{{ end }}>Show more</a>{{ end }}
     <label class="sc-label">Note <input class="sc-note" type="text" name="note" maxlength="300" placeholder="For example: Back room, Friday close"></label>
     <div class="sc-actions"><button class="sc-btn primary" type="submit">Review count</button></div>
   </form>
@@ -163,7 +169,7 @@ label.sc-label{display:flex;flex-direction:column;gap:6px;font-weight:600;font-s
 <script>
 (function () {
   var f = document.getElementById("count-filter"), list = document.getElementById("count-list");
-  if (!f || !list) return;
+  if (!f || !list) return; // a large catalog is searched by the server
   f.hidden = false;
   f.addEventListener("input", function () {
     var q = f.value.trim().toLowerCase();
@@ -175,7 +181,14 @@ label.sc-label{display:flex;flex-direction:column;gap:6px;font-weight:600;font-s
 </script>
 {{ end }}
 </main>
-<script defer src="/static/js/stock-count.js?v=2"></script>
+<script defer src="/static/js/stock-count.js?v=3"></script>
 </body>
 </html>
 {{ end }}
+
+{{ define "stock_count_item" }}<li class="sc-item" data-name="{{ .Name }} {{ .SKU }}">
+        <label class="sc-name" for="count-{{ .ID }}">{{ .Name }}<small>{{ .SKU }} · {{ .Stock }} {{ .Unit }} expected{{ with .Held }} · {{ . }} more in open orders: don't count {{ if eq . 1 }}it{{ else }}them{{ end }}{{ end }}</small></label>
+        <input type="number" inputmode="numeric" min="0" step="1" id="count-{{ .ID }}" name="count-{{ .ID }}" value="{{ .Entered }}" placeholder="—">
+      </li>{{ end }}
+
+{{ define "stock_count_rows" }}{{ $p := .StockCount.Paged }}<ul data-rows data-found="{{ $p.Found }}" data-next="{{ $p.Next }}">{{ range .StockCount.Products }}{{ template "stock_count_item" . }}{{ end }}</ul>{{ end }}

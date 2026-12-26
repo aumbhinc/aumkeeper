@@ -854,6 +854,18 @@
       "note": "A person counts the shelf; recording the count has no tool yet."
     },
     {
+      "key": "GET /products/counts",
+      "surface": "form",
+      "route": "GET /products/counts",
+      "job": "purchasing",
+      "service": "handlers.StockCountHandler",
+      "permission": "owner-admin",
+      "status": "exception:read-only",
+      "tool": "",
+      "autonomy": "none",
+      "note": "Finds products to count in a large catalog (#1395)."
+    },
+    {
       "key": "GET /bulk-edit/{}",
       "surface": "form",
       "route": "GET /bulk-edit/{kind}",

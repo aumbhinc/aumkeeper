@@ -436,19 +436,15 @@ func brokenLines(rows []sheetimport.Row, header int) string {
 		declared = rows[header].Width
 	}
 	usual := usualWidth(body, declared)
-	width, trailing, named := usual, false, usual
+	width, named := usual, usual
 	if header >= 0 {
 		head := rows[header]
 		width = head.Width
-		if len(head.Cells) < width {
-			named = len(head.Cells) // the last headings are empty
-		} else {
-			named = width
-		}
-		// Only the headings, or only the rows, may end with a separator.
-		// Then the rows still have to be like each other.
-		trailing = usual == width+1
-		if trailing || usual == width-1 && len(head.Cells) < width {
+		named = len(head.Cells) // up to the last heading filled in
+		// Only the headings, or only the rows, may end with separators,
+		// as many as a spreadsheet left there. Then the rows still have to
+		// be like each other, and nothing may stand past the last heading.
+		if usual > width || usual < width && usual >= named {
 			width = usual
 		}
 	}
@@ -460,7 +456,7 @@ func brokenLines(rows []sheetimport.Row, header int) string {
 		case r.Width == 0, short: // a section's title or a total is often printed short
 		case width > 1 && r.Joined >= width-1:
 			joined = append(joined, line)
-		case r.Width != width, trailing && len(r.Cells) == width, named < width && len(r.Cells) > named:
+		case r.Width != width, len(r.Cells) > named:
 			uneven = append(uneven, line)
 		}
 	}
@@ -469,7 +465,7 @@ func brokenLines(rows []sheetimport.Row, header int) string {
 	case len(joined) > 0:
 		return "several rows look joined into one, starting at " + lineList(joined) + ". A quotation mark (\") that doesn't belong there does this, or a long description on several lines." + remedy
 	case len(uneven) > 0:
-		return lineList(uneven) + " " + plural(len(uneven), "doesn't", "don't") + " have the same number of values as the headings, so prices and names could end up in the wrong columns. A comma inside a name or an amount, without quotation marks around it, does this, or empty cells left off at the end of a line." + remedy
+		return lineList(uneven) + " " + plural(len(uneven), "doesn't", "don't") + " have the same number of values as the headings, so prices and names could end up in the wrong columns. A comma inside a name or an amount, without quotation marks around it, does this, or empty cells left off at the end of a line, or a note in a column without a heading." + remedy
 	}
 	return ""
 }
