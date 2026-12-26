@@ -842,6 +842,18 @@
       "note": "A person counts the shelf; recording the count has no tool yet."
     },
     {
+      "key": "POST /products/counts/file",
+      "surface": "form",
+      "route": "POST /products/counts/file",
+      "job": "purchasing",
+      "service": "handlers.StockCountHandler",
+      "permission": "owner-admin",
+      "status": "exception:physical",
+      "tool": "",
+      "autonomy": "none",
+      "note": "Reads a counted file into a draft; a person counted the shelf and posts it (#1747)."
+    },
+    {
       "key": "POST /products/counts/{}",
       "surface": "form",
       "route": "POST /products/counts/{id}",

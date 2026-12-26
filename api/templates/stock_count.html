@@ -56,6 +56,15 @@ label.sc-label{display:flex;flex-direction:column;gap:6px;font-weight:600;font-s
 .sc-recent li{border-top:1px solid var(--line)}
 .sc-recent li:first-child{border-top:0}
 .sc-recent a{display:flex;justify-content:space-between;gap:10px;min-height:44px;align-items:center;padding:8px 0;color:var(--text);text-decoration:none}
+.sc-totals{display:grid;grid-template-columns:repeat(auto-fit,minmax(130px,1fr));gap:12px;font-variant-numeric:tabular-nums}
+.sc-totals div{display:flex;flex-direction:column;font-size:1.125rem;font-weight:600}
+.sc-totals span{color:var(--text-muted);font-size:.8125rem;font-weight:400}
+.sc-left{padding-left:18px;display:flex;flex-direction:column;gap:6px;font-size:.9375rem;line-height:1.45;overflow-wrap:anywhere}
+.sc-set[hidden],.sc-label[hidden]{display:none!important}
+.sc-set{border:0;display:flex;flex-direction:column;gap:4px}
+.sc-set legend{font-weight:600;font-size:.9375rem;padding:0}
+.sc-toggle small{display:block;color:var(--text-muted);font-size:.8125rem;font-weight:400}
+textarea.sc-note{min-height:112px;resize:vertical}
 .sc-tag{font-size:.8125rem;font-weight:600;padding:2px 8px;border-radius:999px;background:var(--review-soft);color:var(--review)}
 .sc-tag.posted{background:var(--done-soft);color:var(--done)}
 .sc-tag.discarded{background:var(--bg-2);color:var(--text-muted)}
@@ -68,29 +77,78 @@ label.sc-label{display:flex;flex-direction:column;gap:6px;font-weight:600;font-s
 <main class="sc-wrap" id="stock-count" data-business="{{ $v.Business }}" data-closed="{{ range $v.Closed }}{{ . }} {{ end }}">
 {{ with $v.Count }}
   <div>
-    <h1>Stock count #{{ .ID }}</h1>
-    <p class="sc-lead">{{ .Status }} · counted by {{ .CreatedBy }}, {{ .CreatedAt }}{{ if .PostedAt }} · posted by {{ .PostedBy }}, {{ .PostedAt }}{{ end }}{{ with .Note }} · {{ . }}{{ end }}</p>
+    <h1>{{ if .Adjust }}Stock changes{{ else if .Undo }}Undo{{ else }}Stock count{{ end }} #{{ .ID }}</h1>
+    <p class="sc-lead">{{ .Status }} · {{ if or .Adjust .Undo }}by{{ else }}counted by{{ end }} {{ .CreatedBy }}, {{ .CreatedAt }}{{ if .PostedAt }} · posted by {{ .PostedBy }}, {{ .PostedAt }}{{ end }}{{ with .Source }} · from {{ . }}{{ end }}{{ with .Note }} · {{ . }}{{ end }}</p>
+    {{ with .Undoes }}<p class="sc-lead">This put back stock that <a href="/products/counts/{{ . }}">#{{ . }}</a> had changed.</p>{{ end }}
+    {{ with .UndoneBy }}<p class="sc-lead">This was undone by <a href="/products/counts/{{ . }}">#{{ . }}</a>.</p>{{ end }}
   </div>
   {{ with $v.Notice }}<div class="sc-banner ok" role="status">{{ . }}</div>{{ end }}
   {{ with $v.Error }}<div class="sc-banner problem" role="alert">{{ . }}</div>{{ end }}
-  {{ if and .Draft .NeedsChoice }}<div class="sc-banner soon">Stock changed for {{ .NeedsChoice }} product{{ if ne .NeedsChoice 1 }}s{{ end }} after you counted. Choose how to apply each one below.</div>{{ end }}
+  {{ if and .Draft .NeedsChoice }}<div class="sc-banner soon">Stock changed for {{ .NeedsChoice }} product{{ if ne .NeedsChoice 1 }}s{{ end }} after you counted. Choose how to apply {{ if gt .NeedsChoice 1 }}them{{ else }}it{{ end }} below.</div>{{ end }}
+  {{ if or .Source .More .Adjust .Undo .Left.Rows .Left.Blank .Left.Notes }}
+  <section class="sc-card" aria-labelledby="totals-title">
+    <h2 id="totals-title">{{ if .Draft }}Check before you post{{ else }}Totals{{ end }}</h2>
+    {{ with .AsOf }}<p class="sc-lead">Compared with your stock on {{ . }}. {{ if $v.Count.Draft }}What was sold or received after that is asked about below.{{ end }}</p>{{ end }}
+    <div class="sc-totals">
+      <div><span>Products</span>{{ .Total }}</div>
+      {{ if not (or .Adjust .Undo) }}<div><span>Different from stock</span>{{ .Differ }}</div>{{ end }}
+      <div><span>{{ if or .Adjust .Undo }}Units added{{ else }}Units found{{ end }}</span>+{{ .Up }}</div>
+      <div><span>{{ if or .Adjust .Undo }}Units taken away{{ else }}Units missing{{ end }}</span>−{{ .Down }}</div>
+      {{ with .Value }}<div><span>Difference at today's cost</span>{{ . }}</div>{{ end }}
+    </div>
+    {{ if and .Value .NoCost }}<p class="sc-sub">{{ .NoCost }} product{{ if ne .NoCost 1 }}s have{{ else }} has{{ end }} no cost, so {{ if ne .NoCost 1 }}they are{{ else }}it is{{ end }} not in that amount.</p>{{ end }}
+    {{ if .Value }}<p class="sc-sub">This doesn't make an entry in your books. Give the amount to your accountant if you keep stock in them.</p>{{ end }}
+    {{ with .Left.Notes }}<ul class="sc-left">{{ range . }}<li>{{ . }}</li>{{ end }}</ul>{{ end }}
+    <div class="sc-actions"><a class="sc-btn" href="/products/counts/{{ .ID }}/changes.csv" download>Download all lines</a></div>
+  </section>
+  {{ end }}
+  {{ if or .Left.Rows .Left.Blank .Left.Hidden .Left.Unused }}
+  <section class="sc-card" aria-labelledby="left-title">
+    <h2 id="left-title">Not in this {{ if .Adjust }}change{{ else if .Undo }}undo{{ else }}count{{ end }}</h2>
+    {{ with .Left.Blank }}<p class="sc-lead">{{ . }} product{{ if ne . 1 }}s{{ end }} without a number. {{ if ne . 1 }}Their{{ else }}Its{{ end }} stock stays as it is.</p>{{ end }}
+    {{ with .Left.Hidden }}<p class="sc-lead">{{ . }} row{{ if ne . 1 }}s{{ end }} hidden or filtered out in Excel.</p>{{ end }}
+    {{ with .Left.Unused }}<p class="sc-lead">Not used: {{ range $i, $u := . }}{{ if $i }}, {{ end }}{{ $u }}{{ end }}.</p>{{ end }}
+    {{ if .Left.Rows }}
+    <p class="sc-lead">{{ len .Left.Rows }} {{ if .Undo }}product{{ else }}line{{ end }}{{ if ne (len .Left.Rows) 1 }}s{{ end }} left out{{ if .Left.Unknown }}, {{ .Left.Unknown }} of them not in your products{{ end }}.{{ if not .Undo }} Fix them in a new file with only these lines.{{ end }}</p>
+    <ul class="sc-left">{{ range .LeftRows }}<li>{{ with .Line }}Line {{ . }}: {{ end }}<b>{{ if .Name }}{{ .Name }}{{ else }}{{ .Code }}{{ end }}</b>{{ with .Number }} ({{ . }}){{ end }}. {{ .Why }}</li>{{ end }}</ul>
+    <div class="sc-actions"><a class="sc-btn" href="/products/counts/{{ .ID }}/left-out.csv" download>Download these lines</a>{{ if .Left.Unknown }}<a class="sc-btn" href="/products/import">Import products</a>{{ end }}</div>
+    {{ end }}
+  </section>
+  {{ end }}
   <form method="post" action="/products/counts/{{ .ID }}" class="sc-card">
+    <input type="hidden" name="seen" value="{{ .Seen }}">
+    <input type="hidden" name="kind" value="{{ if .Adjust }}adjustment{{ else }}count{{ end }}">
+    {{ if and .Draft .Stale }}
+    <div class="sc-stale">{{ .Stale }} product{{ if ne .Stale 1 }}s were{{ else }} was{{ end }} counted again after this count. Leave {{ if ne .Stale 1 }}them{{ else }}it{{ end }} out to post the rest.</div>
+    <div class="sc-actions"><button class="sc-btn" type="submit" name="action" value="leave-out" formnovalidate>Leave out {{ if ne .Stale 1 }}{{ .Stale }} products{{ else }}this product{{ end }}</button></div>
+    {{ end }}
+    {{ $bulk := gt .NeedsChoice 5 }}
+    {{ if and .Draft $bulk }}
+    <fieldset class="sc-choice">
+      <legend class="sc-sub">{{ .NeedsChoice }} products were sold, delivered or changed after you counted</legend>
+      <label><input type="radio" name="apply-all" value="keep" required> Apply the difference, so those changes still count</label>
+      <label><input type="radio" name="apply-all" value="exact"> Set stock to exactly what was counted</label>
+      <p class="sc-sub">Counted before those changes? Apply the difference. A choice made on one product below is used for that product.</p>
+    </fieldset>
+    {{ end }}
+    {{ if .More }}<p class="sc-sub">The first {{ len .Lines }} of {{ .Total }} lines, those that differ first.{{ if .Draft }} Posting applies all {{ .Total }}.{{ end }}</p>{{ end }}
     <div>
     {{ range .Lines }}
       <div class="sc-line">
         <div class="sc-name">{{ .Name }}<small>{{ .SKU }}{{ with .Unit }} · {{ . }}{{ end }}</small></div>
         <div class="sc-nums">
-          <div><span>Expected</span>{{ .Expected }}</div>
-          <div><span>Counted</span>{{ .Counted }}</div>
-          <div><span>Difference</span><b class="sc-diff{{ if .Negative }} neg{{ else if .Positive }} pos{{ end }}">{{ .Difference }}</b></div>
+          <div><span>{{ if or $v.Count.Adjust $v.Count.Undo }}In stock{{ else }}Expected{{ end }}</span>{{ .Expected }}</div>
+          <div><span>{{ if or $v.Count.Adjust $v.Count.Undo }}Becomes{{ else }}Counted{{ end }}</span>{{ .Counted }}</div>
+          <div><span>{{ if or $v.Count.Adjust $v.Count.Undo }}Change{{ else }}Difference{{ end }}</span><b class="sc-diff{{ if .Negative }} neg{{ else if .Positive }} pos{{ end }}">{{ .Difference }}</b></div>
         </div>
-        {{ with .Held }}<span class="sc-sub">{{ . }} in open orders {{ if eq . 1 }}is{{ else }}are{{ end }} not part of Expected. If your count included {{ if eq . 1 }}it{{ else }}them{{ end }}, discard this count and count again without {{ if eq . 1 }}it{{ else }}them{{ end }}.</span>{{ end }}
+        {{ if not $v.Count.Adjust }}{{ with .Held }}<span class="sc-sub">{{ . }} in open orders {{ if eq . 1 }}is{{ else }}are{{ end }} not part of Expected. If your count included {{ if eq . 1 }}it{{ else }}them{{ end }}, discard this count and count again without {{ if eq . 1 }}it{{ else }}them{{ end }}.</span>{{ end }}{{ end }}
+        {{ if $v.Count.Adjust }}{{ with .ChangeNote }}<span class="sc-sub">{{ . }}</span>{{ end }}{{ end }}
         {{ with .Applied }}<span class="sc-sub">Stock changed by {{ . }} when posted.</span>{{ end }}
         {{ if .Stale }}<div class="sc-stale">{{ .ChangeNote }}</div>{{ end }}
         {{ if .Changed }}
         <fieldset class="sc-choice">
           <legend class="sc-sub">{{ .ChangeNote }}</legend>
-          <label><input type="radio" name="apply-{{ .ProductID }}" value="keep" required> Apply the difference ({{ .Difference }}): stock becomes {{ .KeepResult }}</label>
+          <label><input type="radio" name="apply-{{ .ProductID }}" value="keep"{{ if not $bulk }} required{{ end }}> Apply the difference ({{ .Difference }}): stock becomes {{ .KeepResult }}</label>
           <label><input type="radio" name="apply-{{ .ProductID }}" value="exact"> Set stock to exactly {{ .Counted }}</label>
           <p class="sc-sub">Counted before this change? Apply the difference. Counted after it? Set stock to exactly {{ .Counted }}.</p>
         </fieldset>
@@ -100,20 +158,85 @@ label.sc-label{display:flex;flex-direction:column;gap:6px;font-weight:600;font-s
     </div>
     {{ if .Draft }}
     <div class="sc-actions">
-      {{ if not .Stale }}<button class="sc-btn primary" type="submit" name="action" value="post">Post count</button>{{ end }}
+      {{ if not .Stale }}<button class="sc-btn primary" type="submit" name="action" value="post">Post {{ if .Adjust }}changes{{ else }}count{{ end }}</button>{{ end }}
       <button class="sc-btn" type="submit" name="action" value="discard" formnovalidate>Discard</button>
       <a class="sc-btn" href="/products/counts">Back</a>
     </div>
     <p class="sc-sub">Posting records each difference in the product's stock history with this count's number. You can only post a count once.</p>
     {{ else }}
-    <div class="sc-actions"><a class="sc-btn" href="/products/counts">All counts</a></div>
+    <div class="sc-actions"><a class="sc-btn" href="/products/counts">All counts</a>{{ if eq .Status "Posted" }}<a class="sc-btn" href="/online-store/products">Choose products to sell online</a>{{ end }}{{ if and .CanUndo (not .UndoPlan) }}<a class="sc-btn" href="/products/counts/{{ .ID }}?undo=1#undo">Undo</a>{{ end }}</div>
     {{ end }}
   </form>
-{{ else }}
+  {{ with .UndoPlan }}
+  <form method="post" action="/products/counts/{{ $v.Count.ID }}" class="sc-card" id="undo">
+    <input type="hidden" name="plan" value="{{ .Seen }}">
+    <h2>Undo #{{ $v.Count.ID }}?</h2>
+    {{ if .Back }}<p class="sc-lead">Stock is put back for {{ .Back }} product{{ if ne .Back 1 }}s{{ end }}, with a new entry in each one's history. Sales and deliveries since then still count.</p>{{ end }}
+    {{ with .Zeros }}<p class="sc-lead">{{ . }} product{{ if ne . 1 }}s{{ end }} counted as 0 without a change {{ if ne . 1 }}are{{ else }}is{{ end }} no longer counted by this. One that nobody else counted says "Not counted yet" again.</p>{{ end }}
+    <p class="sc-sub">The whole count stops being used, including products that matched.</p>
+    {{ if .Left }}<p class="sc-lead">These stay as they are:</p>
+    <ul class="sc-left">{{ range .Left }}<li><b>{{ .Name }}</b>. {{ .Left }}</li>{{ end }}{{ with .More }}<li>And {{ . }} more.</li>{{ end }}</ul>{{ end }}
+    <div class="sc-actions">{{ if or .Back .Zeros }}<button class="sc-btn primary" type="submit" name="action" value="undo">Undo</button>{{ end }}<a class="sc-btn" href="/products/counts/{{ $v.Count.ID }}">Keep it</a></div>
+  </form>
+  {{ end }}
+{{ else }}{{ if $v.File }}{{ with $v.File }}
+  <div>
+    <h1>Count from a file</h1>
+    <p class="sc-lead">For up to 10,000 products at once. You check the differences before stock changes.</p>
+  </div>
+  {{ with $v.Error }}<div class="sc-banner problem" role="alert">{{ . }}</div>{{ end }}
+  <form method="post" action="/products/counts/file" enctype="multipart/form-data" class="sc-card" style="gap:18px">
+    <input type="hidden" name="token" value="{{ .Token }}">
+    <fieldset class="sc-set">
+      <legend>What do the numbers say?</legend>
+      <label class="sc-toggle"><input type="radio" name="kind" value="count"{{ if not .Adjust }} checked{{ end }}><span>What I counted<small>Stock becomes this number</small></span></label>
+      <label class="sc-toggle"><input type="radio" name="kind" value="adjustment"{{ if .Adjust }} checked{{ end }}><span>Changes to add or take away<small>For example 5 or -3, added to the stock you have</small></span></label>
+    </fieldset>
+    <fieldset class="sc-set" id="count-when">
+      <legend>When did you count?</legend>
+      <label class="sc-toggle"><input type="radio" name="counted" value="now"{{ if eq .Now "now" }} checked{{ end }}><span>Just now<small>Nothing was sold or received since</small></span></label>
+      <label class="sc-toggle"><input type="radio" name="counted" value="earlier"{{ if eq .Now "earlier" }} checked{{ end }}><span>Earlier<small>Sales and deliveries since then are kept</small></span></label>
+      <label class="sc-label" id="count-at">Date and time ({{ .Zone }}) <input class="sc-note" type="datetime-local" name="when" value="{{ .When }}"></label>
+    </fieldset>
+    <div>
+      <label class="sc-label" for="count-file">Excel or CSV file</label>
+      <p class="sc-sub" id="file-help" style="margin:4px 0 8px">The first row names the columns: Barcode, SKU or Product, and Counted (or Change). Leave the number blank for a product you didn't count. Write 0 when there are none.</p>
+      <input id="count-file" name="file" type="file" accept=".xlsx,.csv,.txt,.tsv,text/csv,application/vnd.openxmlformats-officedocument.spreadsheetml.sheet" aria-describedby="file-help" style="min-height:44px;max-width:100%">
+      <p class="sc-sub" style="margin-top:8px"><a href="/products/counts/sheet.csv" download>Download a count sheet</a> with all your products to fill in.</p>
+    </div>
+    <label class="sc-label">Or paste from a spreadsheet, with its first row
+      <textarea class="sc-note" name="list" autocomplete="off" spellcheck="false">{{ "\n" }}{{ .Pasted }}</textarea></label>
+    <details{{ if or .AddRepeats .Note }} open{{ end }}>
+      <summary style="min-height:44px;display:flex;align-items:center;cursor:pointer;font-weight:600;color:var(--action)">More choices</summary>
+      <div style="display:flex;flex-direction:column;gap:14px;padding-top:6px">
+        <label class="sc-toggle"><input type="checkbox" name="repeats" value="add"{{ if .AddRepeats }} checked{{ end }}><span>Add repeated products together<small>For the same product counted in two places. Otherwise they are left out for you to check.</small></span></label>
+        <label class="sc-label">Note <input class="sc-note" type="text" name="note" maxlength="300" value="{{ .Note }}" placeholder="For example: Back room, Friday close"></label>
+      </div>
+    </details>
+    <div class="sc-actions"><button class="sc-btn primary" type="submit">Check the file</button><a class="sc-btn" href="/products/counts">Back</a></div>
+  </form>
+<script>
+// Ask when it was counted only for a count, and for the time only if earlier.
+(function () {
+  var box = document.getElementById("count-when"), at = document.getElementById("count-at");
+  var form = box.form;
+  function show() {
+    var count = form.elements.kind.value !== "adjustment", earlier = form.elements.counted.value === "earlier";
+    box.hidden = box.disabled = !count;
+    form.elements.counted[0].required = count;
+    at.hidden = !earlier;
+    form.elements.when.required = count && earlier;
+  }
+  form.addEventListener("change", show);
+  show();
+})();
+</script>
+{{ end }}{{ else }}
   <div>
     <h1>Count stock</h1>
     <p class="sc-lead">Enter what's on the shelf for the products you counted. Leave the rest blank. You'll review the differences before stock changes.</p>
   </div>
+  <div class="sc-actions"><a class="sc-btn" href="/products/counts/file">Count from a file</a></div>
   {{ with $v.Notice }}<div class="sc-banner ok" role="status">{{ . }}</div>{{ end }}
   {{ with $v.Error }}<div class="sc-banner problem" role="alert">{{ . }}</div>{{ end }}
   {{ if $v.Products }}
@@ -156,7 +279,7 @@ label.sc-label{display:flex;flex-direction:column;gap:6px;font-weight:600;font-s
   <section class="sc-card" aria-labelledby="recent-title">
     <h2 id="recent-title">Recent counts</h2>
     <ul class="sc-recent">
-      {{ range . }}<li><a href="/products/counts/{{ .ID }}"><span>#{{ .ID }} · {{ .When }}<span class="sc-sub">{{ .Products }} product{{ if ne .Products 1 }}s{{ end }} · difference {{ .Difference }} · {{ .By }}</span></span><span class="sc-tag {{ if eq .Status "Posted" }}posted{{ else if eq .Status "Discarded" }}discarded{{ end }}">{{ .Status }}</span></a></li>{{ end }}
+      {{ range . }}<li><a href="/products/counts/{{ .ID }}"><span>#{{ .ID }}{{ with .What }} · {{ . }}{{ end }} · {{ .When }}<span class="sc-sub">{{ .Products }} product{{ if ne .Products 1 }}s{{ end }} · difference {{ .Difference }} · {{ .By }}</span></span><span class="sc-tag {{ if eq .Status "Posted" }}posted{{ else if eq .Status "Discarded" }}discarded{{ end }}">{{ .Status }}</span></a></li>{{ end }}
     </ul>
   </section>
   {{ end }}
@@ -173,7 +296,7 @@ label.sc-label{display:flex;flex-direction:column;gap:6px;font-weight:600;font-s
   });
 })();
 </script>
-{{ end }}
+{{ end }}{{ end }}
 </main>
 <script defer src="/static/js/stock-count.js?v=2"></script>
 </body>

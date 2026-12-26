@@ -34,7 +34,10 @@ var ErrEditConflict = errors.New("the record was changed by someone else")
 
 // ErrStockBelowZero is returned when a stock change would leave less than
 // none. Available is what's on hand.
-type ErrStockBelowZero struct{ Available int }
+type ErrStockBelowZero struct {
+	Available int
+	Product   string // its name, when several products change at once
+}
 
 func (e *ErrStockBelowZero) Error() string { return fmt.Sprintf("only %d on hand", e.Available) }
 
@@ -168,6 +171,68 @@ func moveStockKeyed(ctx context.Context, tx pgx.Tx, workspaceID, productID, chan
 		return 0, fmt.Errorf("record stock movement: %w", err)
 	}
 	return bal, nil
+}
+
+// stockChange is one product's part of moveStockMany.
+type stockChange struct {
+	ProductID, Change int // Change is never 0
+	Note              string
+}
+
+// moveStockMany is moveStock for many products at once, for changes too many
+// to send one by one. The caller holds the products' locks; each product may
+// appear once. It returns each product's movement. Nothing changes when one
+// of them would go below zero.
+func moveStockMany(ctx context.Context, tx pgx.Tx, workspaceID int, changes []stockChange, reason string, by domain.User) (map[int]int64, error) {
+	movements := make(map[int]int64, len(changes))
+	if len(changes) == 0 {
+		return movements, nil
+	}
+	ids, by32, notes := make([]int64, len(changes)), make([]int32, len(changes)), make([]string, len(changes))
+	for i, c := range changes {
+		ids[i], by32[i], notes[i] = int64(c.ProductID), int32(c.Change), c.Note
+	}
+	var name string
+	var have int
+	err := tx.QueryRow(ctx, `
+		SELECT p.name, p.stock_quantity FROM products p
+		JOIN unnest($2::bigint[], $3::int[]) AS c(id, change) ON c.id = p.id
+		WHERE p.workspace_id = $1 AND p.stock_quantity + c.change < 0 ORDER BY lower(p.name), p.id LIMIT 1`,
+		workspaceID, ids, by32).Scan(&name, &have)
+	if err == nil {
+		return nil, &ErrStockBelowZero{Available: have, Product: name}
+	}
+	if !errors.Is(err, pgx.ErrNoRows) {
+		return nil, fmt.Errorf("check stock: %w", err)
+	}
+	tag, err := tx.Exec(ctx, `
+		UPDATE products p SET stock_quantity = p.stock_quantity + c.change, updated_at = NOW()
+		FROM unnest($2::bigint[], $3::int[]) AS c(id, change)
+		WHERE p.id = c.id AND p.workspace_id = $1`, workspaceID, ids, by32)
+	if err != nil {
+		return nil, fmt.Errorf("move stock: %w", err)
+	}
+	if int(tag.RowsAffected()) != len(changes) {
+		return nil, ErrNotFound
+	}
+	rows, err := tx.Query(ctx, `
+		INSERT INTO stock_movements (workspace_id, product_id, change, balance, reason, note, user_id, user_email)
+		SELECT p.workspace_id, p.id, c.change, p.stock_quantity, $5::text, c.note, $6::bigint, $7::text
+		FROM unnest($2::bigint[], $3::int[], $4::text[]) AS c(id, change, note)
+		JOIN products p ON p.id = c.id AND p.workspace_id = $1 ORDER BY p.id
+		RETURNING product_id, id`, workspaceID, ids, by32, notes, reason, nullIfZero(by.ID), by.Email)
+	if err != nil {
+		return nil, fmt.Errorf("record stock movements: %w", err)
+	}
+	var product int
+	var movement int64
+	if _, err := pgx.ForEachRow(rows, []any{&product, &movement}, func() error {
+		movements[product] = movement
+		return nil
+	}); err != nil {
+		return nil, fmt.Errorf("record stock movements: %w", err)
+	}
+	return movements, nil
 }
 
 // loadCatalogExtras fills in barcodes, packs (with their codes and tiers)

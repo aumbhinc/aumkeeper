@@ -25,7 +25,7 @@ import (
 var perfPages = []string{
 	"/dashboard", "/products", "/customers", "/orders", "/invoices", "/staffs", "/tasks",
 	"/timeclock", "/timesheet", "/payroll", "/ledger", "/executive", "/executive/products", "/register-report", "/advice", "/brief", "/brief?span=month", "/team", "/billing",
-	"/products/catalog", "/myday", "/data", "/data/import",
+	"/products/catalog", "/myday", "/data", "/data/import", "/products/counts/file",
 }
 
 // perfBudget is the issue's target: every page under 500 ms at p95.

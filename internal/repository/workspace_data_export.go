@@ -328,7 +328,7 @@ var exportQueries = []exportQuery{
 		"FROM stock_movements WHERE workspace_id = $1", "stock_movements.id", anyone, nil},
 	{"stock_receipts", []string{"id", "product_id", "movement_id", "po_line_id", "pack_id", "pack_name", "pack_units", "packs", "units", "pack_cost", "unit_cost", "cost_before", "cost_after", "stock_before", "vendor_ref", "note", "user_email", "created_at"},
 		"FROM stock_receipts WHERE workspace_id = $1", "stock_receipts.id", anyone, nil},
-	{"stock_counts", []string{"id", "status", "note", "created_email", "created_at", "posted_email", "posted_at"},
+	{"stock_counts", []string{"id", "status", "note", "created_email", "created_at", "posted_email", "posted_at", "kind", "source", "left_out", "undoes"},
 		"FROM stock_counts WHERE workspace_id = $1", "stock_counts.id", anyone, nil},
 	{"stock_count_lines", []string{"l.count_id", "l.product_id", "l.expected", "l.counted", "l.counted_at", "l.applied_change", "l.movement_id"},
 		"FROM stock_count_lines l JOIN stock_counts c ON c.id = l.count_id WHERE c.workspace_id = $1", "l.count_id, l.product_id", anyone, nil},
