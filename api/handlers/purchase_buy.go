@@ -624,6 +624,16 @@ func (h *PurchaseBuyHandler) checkScreen(w http.ResponseWriter, r *http.Request,
 			return
 		}
 	}
+	if q.isNew {
+		near, err := repository.PossibleSupplierDuplicates(ctx, h.Pool, ws, repository.Supplier{Name: q.supplier})
+		if err != nil {
+			h.unavailable(w, "check", err)
+			return
+		}
+		for _, d := range near {
+			c.LooksLike = append(c.LooksLike, render.SupplierDuplicateRow{ID: d.Supplier.ID, Name: d.Supplier.Name})
+		}
+	}
 	used, err := repository.InvoiceUsed(ctx, h.Pool, ws, supplier, q.in.InvoiceRef, prior.ID)
 	if err != nil {
 		h.unavailable(w, "check", err)

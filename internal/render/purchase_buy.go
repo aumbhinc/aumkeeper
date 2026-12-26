@@ -73,6 +73,8 @@ type PurchaseBuyLine struct {
 type PurchaseBuyCheck struct {
 	Supplier    string
 	NewSupplier bool
+	// LooksLike are current suppliers whose name is nearly the new one's.
+	LooksLike []SupplierDuplicateRow
 	// Order is the order this form already made, "" on a first try.
 	// OrderReceived says all of its products are in stock, OrderPartReceived
 	// that some are (a delivery received by hand on the order's own page);

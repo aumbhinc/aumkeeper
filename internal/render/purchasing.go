@@ -13,13 +13,26 @@ type PurchasingView struct {
 	Orders        []PurchaseOrderRow
 	Suppliers     []SupplierRow
 	Products      []PurchaseProductOption
-	LineSlots     []int // empty line rows on the new order form
+	NewOrder      PurchaseOrderForm // the new order form, empty or as typed
 	Order         *PurchaseOrderDetail
 	// ScanInvoice offers the link to Aum's Invoice photo: only when Aum is
 	// running and this person may use it (#1730).
 	ScanInvoice bool
 	// NewSupplier is what was typed when adding a supplier was refused.
 	NewSupplier *SupplierForm
+}
+
+// PurchaseOrderForm is the new order form.
+type PurchaseOrderForm struct {
+	Open     bool   // it was sent and refused: show it with what was typed
+	Supplier string // the chosen supplier's ID
+	Note     string
+	Lines    []PurchaseOrderFormLine
+}
+
+// PurchaseOrderFormLine is one row of the form, as typed.
+type PurchaseOrderFormLine struct {
+	Product, Units, CaseUnits, Cost string
 }
 
 // ReorderRow is a product at or under its reorder level.
