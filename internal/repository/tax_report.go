@@ -47,7 +47,7 @@ func (t TaxReport) Balanced() bool { return t.Tax()+t.OtherCents == t.LedgerCent
 // saleJournalsSQL lists the posted journals of $1 dated $2 to $3 that record
 // a sale: which order or reversal each one is, and whether it adds or takes
 // away. The source keys are those of postSale, postInvoiceIssue,
-// reverseInvoiceIssued and postSaleReversal.
+// reverseInvoiceIssued, moveInvoiceJournals and postSaleReversal.
 const saleJournalsSQL = `
 	SELECT j.id, 1 AS sign, substr(j.source_key, length('pos-sale:') + 1)::bigint AS order_id, NULL::bigint AS reversal_id
 	FROM accounting_journals j
@@ -56,6 +56,11 @@ const saleJournalsSQL = `
 	SELECT j.id, CASE WHEN j.source_key LIKE 'invoice-issue:%' THEN 1 ELSE -1 END, i.order_id, NULL
 	FROM accounting_journals j JOIN invoices i ON i.workspace_id = j.workspace_id
 	     AND j.source_key IN ('invoice-issue:' || i.id, 'invoice-issue-reversal:' || i.id)
+	WHERE j.workspace_id = $1 AND j.posted AND j.entry_date BETWEEN $2 AND $3 AND i.order_id IS NOT NULL
+	UNION ALL
+	SELECT j.id, CASE WHEN j.source_key LIKE 'invoice-redate-in:%' THEN 1 ELSE -1 END, i.order_id, NULL
+	FROM accounting_journals j JOIN invoices i ON i.workspace_id = j.workspace_id
+	     AND j.source_key ~ '^invoice-redate-(in|out):' AND split_part(j.source_key, ':', 2) = i.id::text
 	WHERE j.workspace_id = $1 AND j.posted AND j.entry_date BETWEEN $2 AND $3 AND i.order_id IS NOT NULL
 	UNION ALL
 	SELECT j.id, -1, NULL, substr(j.source_key, length('pos-reversal:') + 1)::bigint

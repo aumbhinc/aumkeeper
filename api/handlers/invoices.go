@@ -10,6 +10,7 @@ import (
 	"strings"
 	"time"
 
+	"aumkeeper/internal/accounting"
 	"aumkeeper/internal/domain"
 	"aumkeeper/internal/invoicemail"
 	"aumkeeper/internal/render"
@@ -59,6 +60,8 @@ func (h *InvoicesHandler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		h.pdf(w, r)
 	case strings.HasPrefix(r.URL.Path, "/invoices/") && strings.HasSuffix(r.URL.Path, "/status") && r.Method == http.MethodPost:
 		h.setStatus(w, r)
+	case strings.HasPrefix(r.URL.Path, "/invoices/") && strings.HasSuffix(r.URL.Path, "/dates") && r.Method == http.MethodPost:
+		h.setDates(w, r)
 	case strings.HasPrefix(r.URL.Path, "/invoices/") && strings.Contains(r.URL.Path, "/payments") && r.Method == http.MethodPost:
 		h.payments(w, r)
 	case strings.HasPrefix(r.URL.Path, "/invoices/") && strings.HasSuffix(r.URL.Path, "/email") && r.Method == http.MethodPost:
@@ -142,6 +145,8 @@ func (h *InvoicesHandler) list(w http.ResponseWriter, r *http.Request) {
 					} else {
 						view.Notice = fmt.Sprintf("Payment recorded. %s still due on %s.", businessCurrency(r).Format(row.Balance), row.Code)
 					}
+				case "dates":
+					view.Notice = row.Code + " is now issued " + row.IssueDate + " and due " + row.DueDate + "."
 				case "payment_removed":
 					view.Notice = "Payment removed from " + row.Code + "."
 				case "emailed":
@@ -284,6 +289,54 @@ func (h *InvoicesHandler) setStatus(w http.ResponseWriter, r *http.Request) {
 	}
 }
 
+// setDates handles POST /invoices/{id}/dates. It moves the sale to another
+// day in the books, so it is for owners and admins.
+func (h *InvoicesHandler) setDates(w http.ResponseWriter, r *http.Request) {
+	if h.Invoices == nil {
+		http.Error(w, "Invoices are unavailable right now.", http.StatusServiceUnavailable)
+		return
+	}
+	id, err := strconv.Atoi(strings.TrimSuffix(strings.TrimPrefix(r.URL.Path, "/invoices/"), "/dates"))
+	if err != nil || id <= 0 {
+		http.NotFound(w, r)
+		return
+	}
+	back := func(q string) { http.Redirect(w, r, fmt.Sprintf("/invoices?id=%d&%s", id, q), http.StatusSeeOther) }
+	if !canReverse(r) {
+		back("error=dates_role")
+		return
+	}
+	// A date that can't be read stays zero, which the service refuses.
+	issue, _ := time.Parse(time.DateOnly, strings.TrimSpace(r.PostFormValue("issue_date")))
+	due, _ := time.Parse(time.DateOnly, strings.TrimSpace(r.PostFormValue("due_date")))
+	var by domain.User
+	if acct, ok := AccountFrom(r.Context()); ok {
+		by = acct.User
+	}
+	err = h.Invoices.SetInvoiceDates(r.Context(), workspaceID(r), id, issue, due, by)
+	switch {
+	case errors.Is(err, repository.ErrNotFound):
+		http.NotFound(w, r)
+	case errors.Is(err, services.ErrInvoiceDates):
+		back("error=dates")
+	case errors.Is(err, repository.ErrInvoiceBeforeOrder):
+		back("error=dates_order")
+	case errors.Is(err, repository.ErrStatusChange):
+		back("error=closed")
+	case errors.Is(err, repository.ErrHasPayments):
+		back("error=dates_paid")
+	case errors.Is(err, repository.ErrInvoiceSalePosted):
+		back("error=dates_sale")
+	case errors.Is(err, accounting.ErrPeriodClosed):
+		back("error=dates_period")
+	case err != nil:
+		log.Println("❌ SetInvoiceDates error:", err)
+		http.Error(w, "The dates could not be changed. Please try again.", http.StatusInternalServerError)
+	default:
+		back("done=dates")
+	}
+}
+
 func invoiceRow(inv domain.Invoice, today time.Time) render.InvoiceRow {
 	const day = "Jan 2, 2006"
 	c := inv.Customer
@@ -306,6 +359,7 @@ func invoiceRow(inv domain.Invoice, today time.Time) render.InvoiceRow {
 	row.StatusLabel = invoiceStatusLabel(row.Status)
 	row.AmountPaid, row.Balance, row.PartlyPaid = inv.AmountPaid, inv.Balance(), inv.PartlyPaid()
 	row.Voidable = row.Open && inv.AmountPaid == 0
+	row.IssueISO, row.DueISO, row.OrderDate = inv.IssueDate.Format(time.DateOnly), inv.DueDate.Format(time.DateOnly), inv.Order.OrderDate.Format(day)
 	row.CustomerEmail = strings.TrimSpace(c.Email)
 	row.CanRemind = row.Open && row.Balance > 0
 	if row.PartlyPaid && row.Status == domain.InvoiceStatusUnpaid {
@@ -360,6 +414,12 @@ func canReverse(r *http.Request) bool {
 // invoiceErrors are messages for ?error= on the invoices page.
 var invoiceErrors = map[string]string{
 	"status":           "Only unpaid invoices can be marked paid or voided.",
+	"dates":            "Enter an issue date that isn't in the future, and a due date on or after it.",
+	"dates_order":      "An invoice can't be dated before its order.",
+	"dates_paid":       "This invoice has payments, so its dates can't be changed.",
+	"dates_sale":       "This invoice belongs to a register sale, so it keeps the sale's date.",
+	"dates_period":     "Your books are closed for one of those dates. Reopen them first, then change the date.",
+	"dates_role":       "Only an owner or administrator can change an invoice's dates.",
 	"has_payments":     "This invoice has payments. Remove them before voiding it.",
 	"closed":           "This invoice is already paid or void.",
 	"amount":           "Enter the amount received, up to the balance due.",

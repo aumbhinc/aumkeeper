@@ -119,6 +119,40 @@ func TestInvoiceReversalRoles(t *testing.T) {
 		t.Error("the refusal should be explained")
 	}
 
+	// Changing an invoice's dates moves the sale in the books (#1766), so it
+	// follows the same rule.
+	datesPath := "/invoices/" + strconv.Itoa(unpaid) + "/dates"
+	unpaidPage := "/invoices?id=" + strconv.Itoa(unpaid)
+	if strings.Contains(do(member, http.MethodGet, unpaidPage, nil).Body.String(), datesPath) {
+		t.Error("members should not be offered Change dates")
+	}
+	if !strings.Contains(do(owner, http.MethodGet, unpaidPage, nil).Body.String(), datesPath) {
+		t.Error("owners should be offered Change dates")
+	}
+	if strings.Contains(do(owner, http.MethodGet, "/invoices?id="+paid, nil).Body.String(), "/invoices/"+paid+"/dates") {
+		t.Error("an invoice with payments should not offer Change dates")
+	}
+	var issued string
+	if err := pool.QueryRow(ctx, `SELECT issue_date::text FROM invoices WHERE id = $1`, unpaid).Scan(&issued); err != nil {
+		t.Fatal(err)
+	}
+	dated := `SELECT count(*) FROM invoices WHERE id = $1 AND due_date = '2030-01-25'`
+	form := url.Values{"issue_date": {issued}, "due_date": {"2030-01-25"}}
+	if loc := do(member, http.MethodPost, datesPath, form).Header().Get("Location"); !strings.HasSuffix(loc, "&error=dates_role") || count(dated, unpaid) != 0 {
+		t.Errorf("member changes the dates: redirect %q", loc)
+	}
+	for issue, want := range map[string]string{"2020-01-01": "dates", "2029-01-01": "dates", "": "dates", "2026-01-01": "dates_order"} {
+		if loc := do(owner, http.MethodPost, datesPath, url.Values{"issue_date": {issue}, "due_date": {"2030-01-25"}}).Header().Get("Location"); !strings.HasSuffix(loc, "&error="+want) || count(dated, unpaid) != 0 {
+			t.Errorf("issue date %q: redirect %q, want error=%s", issue, loc, want)
+		}
+	}
+	if loc := do(admin, http.MethodPost, datesPath, form).Header().Get("Location"); !strings.HasSuffix(loc, "&done=dates") || count(dated, unpaid) != 1 {
+		t.Errorf("admin changes the dates: redirect %q", loc)
+	}
+	if body := do(admin, http.MethodGet, unpaidPage+"&done=dates", nil).Body.String(); !strings.Contains(body, "due Jan 25, 2030") {
+		t.Error("the new dates should be confirmed")
+	}
+
 	// Admins may.
 	if loc := do(admin, http.MethodPost, voidPath, url.Values{"status": {"void"}}).Header().Get("Location"); !strings.HasSuffix(loc, "&done=void") {
 		t.Errorf("admin voids an invoice: redirect %q", loc)

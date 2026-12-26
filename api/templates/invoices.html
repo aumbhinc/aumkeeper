@@ -450,6 +450,21 @@ a.fact span{color:var(--action)}
           </div>
           {{ end }}
 
+          {{ if and .Voidable $v.CanManage (not $reader) }}
+          <div class="payform mailform">
+            <details><summary>Change dates</summary>
+              <form method="POST" action="/invoices/{{ .ID }}/dates">
+                <div class="pf-grid">
+                  <label>Issued<input name="issue_date" type="date" required value="{{ .IssueISO }}" max="{{ $v.Today }}"></label>
+                  <label>Due<input name="due_date" type="date" required value="{{ .DueISO }}"></label>
+                </div>
+                <div class="muted small" style="margin-top:8px">The order is dated {{ .OrderDate }}. Your books count this sale on the issue date.</div>
+                <button class="btn" type="submit">Save dates</button>
+              </form>
+            </details>
+          </div>
+          {{ end }}
+
           <div class="acts">
             {{ if and .Open (not $reader) }}
             <form method="POST" action="/invoices/{{ .ID }}/status" data-review="Mark {{ .Code }} paid in full? This records the {{ currency .Balance }} balance as one payment received today." data-review-confirm="Record {{ currency .Balance }} payment"><input type="hidden" name="status" value="paid"><button class="btn" type="submit">{{ icon "check" }}Mark paid</button></form>
