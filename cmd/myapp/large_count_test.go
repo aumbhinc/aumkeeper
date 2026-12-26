@@ -131,7 +131,7 @@ func TestLargeCatalogCountInBrowser(t *testing.T) {
 	run("reload", chromedp.Reload())
 	wait("the typed numbers are back with their products", value(zebra)+` === "6" && `+value(zinnia)+` === "4"
 		&& document.getElementById("scan-restored").textContent.includes("2 numbers")`)
-	run("review", chromedp.Evaluate(`document.querySelector("#count-list").closest("form").querySelector("button[type=submit]").click()`, nil))
+	run("review", chromedp.Click(`form[method="post"][action="/products/counts"] button[type=submit]`, chromedp.ByQuery), chromedp.WaitVisible(".sc-nums", chromedp.ByQuery))
 	wait("both are on the count", `/^\/products\/counts\/\d+$/.test(location.pathname) && document.body.innerText.includes("Zebra ginger beer") && document.body.innerText.includes("Zinnia seeds")`)
 }
 
