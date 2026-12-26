@@ -553,6 +553,9 @@ type ProductReportRow struct {
 	Margin         string
 	CostKnown      bool
 	HasMargin      bool
+	// MadeToOrder: the cost is the owner's estimate for a dish (#1158), so
+	// the profit and margin are incomplete. On the total, some row's is.
+	MadeToOrder bool
 }
 
 // DayBar is one day in the sales chart; Pct is its height (0-100).
