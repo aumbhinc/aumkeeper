@@ -255,3 +255,9 @@ func (s *TaskService) CheckTask(ctx context.Context, workspaceID, id int, approv
 	}
 	return nil
 }
+
+// Projects is optional for task stores without project support.
+func (s *TaskService) Projects() repository.TaskProjects {
+	p, _ := s.repo.(repository.TaskProjects)
+	return p
+}

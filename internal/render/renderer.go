@@ -2012,10 +2012,12 @@ type StaffToDo struct {
 
 // TasksView is everything the task list and add task pages render.
 type TasksView struct {
-	Unavailable       bool
-	IssuesUnavailable bool
-	Notice            string
-	Error             string
+	ProjectTools, ProjectsUnavailable bool
+	Milestones                        []domain.TaskMilestone
+	Unavailable                       bool
+	IssuesUnavailable                 bool
+	Notice                            string
+	Error                             string
 
 	// Filter is "open", "done" or "all"; StaffFilter is a staff ID or 0.
 	Filter      string
@@ -2047,15 +2049,17 @@ type TasksView struct {
 // Unassigned are only counted for owners and admins.
 type TaskAttention struct {
 	Overdue, DueToday, ToCheck, Unassigned int
+	Day, Upcoming, Issues, Rework          int
 }
 
 // Any reports whether any task needs attention.
 func (a TaskAttention) Any() bool {
-	return a.Overdue+a.DueToday+a.ToCheck+a.Unassigned > 0
+	return a.Overdue+a.DueToday+a.ToCheck+a.Unassigned+a.Issues+a.Rework > 0
 }
 
 // TaskRow is one task in a list.
 type TaskRow struct {
+	Milestone     string
 	PickupOrderID int
 	ID            int
 	Title         string

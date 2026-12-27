@@ -118,6 +118,10 @@ func (h *ScheduleHandler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	id, _ := strconv.Atoi(r.PathValue("id"))
 	switch r.Pattern {
 	case "GET /schedule":
+		if r.URL.Query().Get("format") == "pdf" {
+			h.downloadSchedule(w, r, start)
+			return
+		}
 		h.show(w, r, start, http.StatusOK, nil, nil)
 	case "POST /schedule/shifts":
 		h.save(w, r, start, 0)

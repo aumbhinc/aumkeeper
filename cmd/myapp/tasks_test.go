@@ -63,6 +63,7 @@ func TestTasksFlow(t *testing.T) {
 		mux := http.NewServeMux()
 		h := asAccount(acct, handlers.NewTasksHandler(r, taskSvc, staffSvc, time.UTC))
 		mux.Handle("/tasks", h)
+		mux.Handle("POST /tasks/bulk", h)
 		mux.Handle("/addtask", h)
 		mux.Handle("POST /tasks/{id}/action", h)
 		mux.Handle("POST /tasks/{id}/delete", h)
@@ -135,7 +136,32 @@ func TestTasksFlow(t *testing.T) {
 		t.Fatalf("open redirect not blocked: %q", loc)
 	}
 
+	day := do(alice, http.MethodGet, "/tasks?focus=day", nil).Body.String()
+	if !strings.Contains(day, "Aum To-Do") || !strings.Contains(day, "Restock counter") || strings.Contains(day, "Mop floor") {
+		t.Fatal("daily work should include the overdue assignment and omit undated routine work")
+	}
 	restock := taskID("Restock counter")
+	for range 2 {
+		rec = do(alice, http.MethodPost, "/tasks/bulk", url.Values{"action": {"milestone"}, "project_id": {"0"}, "project": {"Store refit"}, "target": {"2028-01-01"}, "milestone": {"Counters ready"}, "due": {"2027-12-01"}})
+		if !strings.Contains(rec.Header().Get("Location"), "milestone_saved") {
+			t.Fatal(rec.Header())
+		}
+	}
+	ms, err := taskSvc.Projects().Milestones(ctx, alice.Workspace.ID)
+	if err != nil || len(ms) != 2 {
+		t.Fatal(ms, err)
+	}
+	do(alice, http.MethodPost, "/tasks/bulk", url.Values{"action": {"move"}, "id": {strconv.Itoa(restock)}, "destination": {strconv.Itoa(ms[1].ID)}})
+	page := do(alice, http.MethodGet, "/tasks", nil).Body.String()
+	_, after, found := strings.Cut(page, `id="task-`+strconv.Itoa(restock)+`">`)
+	row, _, closed := strings.Cut(after, "</li>")
+	want := "Store refit #" + strconv.Itoa(ms[1].ProjectID) + " / Counters ready #" + strconv.Itoa(ms[1].ID)
+	if !found || !closed || !strings.Contains(row, want) || !strings.Contains(page, "0/1 done") {
+		t.Error("missing milestone or progress")
+	}
+	if strings.Contains(do(bob, http.MethodGet, "/tasks", nil).Body.String(), "Store refit") {
+		t.Error("project leaked")
+	}
 	staffPage := do(alice, http.MethodGet, "/staffs?staff="+strconv.Itoa(jane)+"&msg=task_added", nil).Body.String()
 	for _, want := range []string{"Restock counter", "1 open", "Task added.", "Overdue · Jan 3", "High priority"} {
 		if !strings.Contains(staffPage, want) {
