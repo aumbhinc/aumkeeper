@@ -127,4 +127,27 @@ func TestAddProductNeedsAPrice(t *testing.T) {
 	if after, err := products.GetProduct(ctx, owner.Workspace.ID, free.ID); err != nil || after.Name != "Free sample" || after.Price != 0 {
 		t.Fatalf("free product after edit: %+v (%v)", after, err)
 	}
+
+	current, err := products.GetProduct(ctx, owner.Workspace.ID, free.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	form := url.Values{"sku": {free.SKU}, "name": {"Free sample"}, "unit": {free.Unit}, "status": {"active"}, "price": {"0.00"}, "cost": {"0.00"}, "version": {current.UpdatedAt.Format(time.RFC3339Nano)}, "madeToOrder": {"1"}, "confirmBelowCost": {"1"}}
+	if r := send(http.MethodPost, target, form); r.Code != http.StatusUnprocessableEntity || !strings.Contains(r.Body.String(), `name="confirmFreeDish"`) {
+		t.Fatalf("missing free dish confirmation: %d", r.Code)
+	}
+	form.Set("confirmFreeDish", "1")
+	if r := send(http.MethodPost, target, form); r.Code != http.StatusSeeOther {
+		t.Fatalf("confirmed conversion: %d", r.Code)
+	}
+	dish, err := products.GetProduct(ctx, owner.Workspace.ID, free.ID)
+	if err != nil || !dish.MadeToOrder {
+		t.Fatalf("conversion failed: %v", err)
+	}
+	form.Del("confirmFreeDish")
+	form.Set("version", dish.UpdatedAt.Format(time.RFC3339Nano))
+	form.Set("name", "Free sample renamed")
+	if r := send(http.MethodPost, target, form); r.Code != http.StatusSeeOther {
+		t.Fatalf("unrelated edit: %d", r.Code)
+	}
 }
