@@ -174,7 +174,7 @@ func TestTwoColumnsForOne(t *testing.T) {
 		t.Errorf("not told: %v", plan.Unread)
 	}
 	// An order is known again by its notes, so these are read as before.
-	recs, plan, err = parseList(context.Background(), ListOrders, []byte("Customer,Product,Notes,Comments\nAna,Cola,Gate 2,Call first\n"))
+	recs, plan, err = parseList(context.Background(), ListOrders, []byte("Customer,Product,Notes,Note\nAna,Cola,Gate 2,Call first\n"))
 	if err != nil || recs[0].get("notes") != "Gate 2" || len(plan.Unread) != 1 {
 		t.Errorf("order notes: %v %+v %v", err, recs, plan.Unread)
 	}
