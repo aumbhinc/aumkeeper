@@ -136,6 +136,10 @@ func TestTasksFlow(t *testing.T) {
 		t.Fatalf("open redirect not blocked: %q", loc)
 	}
 
+	day := do(alice, http.MethodGet, "/tasks?focus=day", nil).Body.String()
+	if !strings.Contains(day, "Aum To-Do") || !strings.Contains(day, "Restock counter") || strings.Contains(day, "Mop floor") {
+		t.Fatal("daily work should include the overdue assignment and omit undated routine work")
+	}
 	restock := taskID("Restock counter")
 	for range 2 {
 		rec = do(alice, http.MethodPost, "/tasks/bulk", url.Values{"action": {"milestone"}, "project_id": {"0"}, "project": {"Store refit"}, "target": {"2028-01-01"}, "milestone": {"Counters ready"}, "due": {"2027-12-01"}})

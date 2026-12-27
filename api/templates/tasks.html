@@ -20,18 +20,23 @@
 
     <section class="card task-toolbar">
         <div class="task-head">
-            <h1>Tasks</h1>
+            <h1>Aum To-Do</h1>
             <div class="task-head-actions">
             {{ if and .CanDelete (not .Unavailable) }}<a class="btn" href="/tasks/import">Add several</a>{{ end }}
             <a class="btn btn-primary" href="/addtask{{ with .StaffFilter }}?staff={{ . }}{{ end }}">
-                {{ icon "plus" }}Add task
+                {{ icon "plus" }}Add To-Do
             </a>
             </div>
         </div>
 
+        <nav class="todo-links" aria-label="Work tools">
+            <a href="/myday">My Day</a>
+            {{ if .ProjectTools }}<a href="#todo-projects">Projects</a>{{ end }}
+            {{ if .CanDelete }}<a href="/routines">Routines</a><a href="/checklists">Checklists</a>{{ end }}
+        </nav>
         {{ if .ProjectsUnavailable }}<p role="alert">Projects could not load. Refresh to try again.</p>{{ end }}
         {{ if .ProjectTools }}
-        <details class="project-panel" {{ if .Milestones }}open{{ end }}>
+        <details id="todo-projects" class="project-panel" {{ if .Milestones }}open{{ end }}>
             <summary>Projects &amp; milestones</summary>
             {{ $previous := 0 }}
             {{ range .Milestones }}
@@ -68,6 +73,7 @@
                 <a href="/tasks?status=all{{ with $s }}&staff={{ . }}{{ end }}{{ with $.Tasks.Query }}&q={{ . }}{{ end }}"{{ if eq $f "all" }} class="current" aria-current="true"{{ end }}>All</a>
             </div>
             <input type="hidden" name="status" value="{{ .Filter }}">
+            {{ with .Focus }}<input type="hidden" name="focus" value="{{ . }}">{{ end }}
             <label class="sr-only" for="staffFilter">Staff</label>
             <select id="staffFilter" name="staff" onchange="this.form.submit()">
                 <option value="">Everyone</option>
@@ -82,7 +88,17 @@
         {{ with .Query }}<p class="task-search-note">Showing tasks matching “{{ . }}”. <a href="/tasks?status={{ $.Tasks.Filter }}{{ with $.Tasks.StaffFilter }}&staff={{ . }}{{ end }}">Clear</a></p>{{ end }}
         {{ if and (eq .Filter "open") (not .Unavailable) }}
         {{ $a := .Attention }}{{ $base := printf "/tasks?status=open%s%s" (or (and .StaffFilter (printf "&staff=%d" .StaffFilter)) "") "" }}{{ $q := .Query }}{{ $focus := .Focus }}
-        {{ if $a.Any }}
+        <nav class="todo-queues" aria-label="Daily work">
+            <a class="attn-chip" href="{{ $base }}{{ with $q }}&q={{ . }}{{ end }}{{ if ne $focus "day" }}&focus=day{{ end }}"{{ if eq $focus "day" }} aria-current="true"{{ end }}><strong>{{ $a.Day }}</strong> Today</a>
+            <a class="attn-chip" href="{{ $base }}{{ with $q }}&q={{ . }}{{ end }}{{ if ne $focus "upcoming" }}&focus=upcoming{{ end }}"{{ if eq $focus "upcoming" }} aria-current="true"{{ end }}><strong>{{ $a.Upcoming }}</strong> Upcoming</a>
+            {{ if not .IssuesUnavailable }}<a class="attn-chip" href="{{ $base }}{{ with $q }}&q={{ . }}{{ end }}{{ if ne $focus "issues" }}&focus=issues{{ end }}"{{ if eq $focus "issues" }} aria-current="true"{{ end }}><strong>{{ $a.Issues }}</strong> Open issues</a>{{ end }}
+            {{ if $a.Rework }}<a class="attn-chip" href="{{ $base }}{{ with $q }}&q={{ . }}{{ end }}{{ if ne $focus "rework" }}&focus=rework{{ end }}"{{ if eq $focus "rework" }} aria-current="true"{{ end }}><strong>{{ $a.Rework }}</strong> Sent back</a>{{ end }}
+        </nav>
+        {{ if eq $focus "day" }}<p class="task-search-note">Due today, overdue, in progress, critical or sent back. Work awaiting review is separate.</p>{{ end }}
+        {{ if eq $focus "upcoming" }}<p class="task-search-note">Due after today. Urgent or active work can also appear in Today.</p>{{ end }}
+        {{ if eq $focus "issues" }}<p class="task-search-note">Tasks with unresolved issues. Open a task’s issue list to review or resolve them.</p>{{ end }}
+        {{ if and $focus (not (or $a.Overdue $a.DueToday $a.ToCheck $a.Unassigned)) }}<a class="attn-clear" href="{{ $base }}{{ with $q }}&q={{ . }}{{ end }}">Show all open</a>{{ end }}
+        {{ if or $a.Overdue $a.DueToday $a.ToCheck $a.Unassigned }}
         <nav class="attn" aria-label="Needs attention">
             <span class="attn-label">Needs you</span>
             {{ if $a.Overdue }}<a class="attn-chip bad" href="{{ $base }}{{ with $q }}&q={{ . }}{{ end }}{{ if ne $focus "overdue" }}&focus=overdue{{ end }}"{{ if eq $focus "overdue" }} aria-current="true"{{ end }}><strong>{{ $a.Overdue }}</strong> overdue</a>{{ end }}
@@ -91,7 +107,7 @@
             {{ if $a.Unassigned }}<a class="attn-chip" href="{{ $base }}{{ with $q }}&q={{ . }}{{ end }}{{ if ne $focus "unassigned" }}&focus=unassigned{{ end }}"{{ if eq $focus "unassigned" }} aria-current="true"{{ end }}><strong>{{ $a.Unassigned }}</strong> unassigned</a>{{ end }}
             {{ if $focus }}<a class="attn-clear" href="{{ $base }}{{ with $q }}&q={{ . }}{{ end }}">Show all open</a>{{ end }}
         </nav>
-        {{ else if .Rows }}
+        {{ else if and .Rows (not $a.Any) (not .IssuesUnavailable) }}
         <p class="attn-ok"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 12.5l4.5 4.5L19 7.5"/></svg>Nothing overdue{{ if .CanDelete }} or waiting on you{{ end }}.</p>
         {{ end }}
         {{ end }}
@@ -372,7 +388,12 @@
 .tm-add input[type=url]{min-width:0;min-height:44px}
 .tm-file{grid-column:1/-1;display:flex;flex-direction:column;gap:4px;font-weight:600;font-size:13px;color:var(--text-muted)}
 .tm-file input{font-size:16px;width:100%;border:1px dashed var(--field-border);border-radius:10px;padding:10px;background:var(--bg-2)}
-.task-head{display:flex;justify-content:space-between;align-items:center;gap:12px;margin-bottom:14px}
+.todo-links,.todo-queues{display:flex;flex-wrap:wrap;gap:8px;align-items:center}
+.todo-links a{padding:12px 8px;color:var(--tint);font-weight:600;text-decoration:underline;text-underline-offset:4px}
+.todo-queues{margin-top:14px}
+.todo-queues .attn-chip{min-height:44px;border-radius:12px}
+.todo-queues .attn-chip[aria-current=true]{box-shadow:inset 0 0 0 2px var(--tint);font-weight:700}
+.task-head{display:flex;flex-wrap:wrap;justify-content:space-between;align-items:center;gap:12px;margin-bottom:14px}
 .task-head h1{margin:0}
 .task-head-actions{display:flex;gap:8px;align-items:center}
 .task-head-actions .btn:not(.btn-primary){min-height:44px;padding:0 16px;border-radius:12px;background:var(--bg-2);color:var(--action);font-weight:600}
