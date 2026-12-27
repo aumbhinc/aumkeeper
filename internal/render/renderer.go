@@ -197,6 +197,8 @@ type RenderData struct {
 	ShiftReview ShiftReviewView
 	// StaffReview is the weekly staff review for managers (#430).
 	StaffReview StaffReviewView
+	// Applicants is the job applications page for managers (#467).
+	Applicants ApplicantsView
 	// Launch is the seven-day launch guide (#387).
 	Launch LaunchView
 	// Support is the support cases pages (#460).
@@ -2298,6 +2300,9 @@ type StaffSummary struct {
 	OpenTasks int
 	// ToDo is how many active people have details to add.
 	ToDo int
+	// NewApplicants is how many job applications nobody has decided on or
+	// marked for an interview; 0 unless the viewer may see applicants.
+	NewApplicants int
 	// CanClock: the viewer may clock staff in and out from this page.
 	CanClock bool
 }

@@ -1,6 +1,7 @@
 package handlers
 
 import (
+	"context"
 	"fmt"
 	"html/template"
 	"log"
@@ -17,9 +18,10 @@ import (
 
 type StaffsHandler struct {
 	Renderer     *render.Renderer
-	StaffService *services.StaffService     // nil when no database is configured
-	Tasks        *services.TaskService      // nil: no task feed
-	Clock        *services.TimeClockService // nil: no clock status
+	StaffService *services.StaffService                                  // nil when no database is configured
+	Tasks        *services.TaskService                                   // nil: no task feed
+	Clock        *services.TimeClockService                              // nil: no clock status
+	Applicants   func(ctx context.Context, workspaceID int) (int, error) // nil: no count of new applicants
 	Location     *time.Location
 	now          func() time.Time
 }
@@ -32,6 +34,12 @@ func NewStaffsHandler(r *render.Renderer, svc *services.StaffService) *StaffsHan
 // and out.
 func (h *StaffsHandler) WithClock(clock *services.TimeClockService) *StaffsHandler {
 	h.Clock = clock
+	return h
+}
+
+// WithApplicants shows managers how many new job applications there are (#467).
+func (h *StaffsHandler) WithApplicants(count func(ctx context.Context, workspaceID int) (int, error)) *StaffsHandler {
+	h.Applicants = count
 	return h
 }
 
@@ -62,6 +70,14 @@ func (h *StaffsHandler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	// Members see who is on the clock but clock only themselves, from My
 	// day (issue 701).
 	data.StaffSummary.CanClock = canManage(r)
+
+	if h.Applicants != nil && data.StaffCanManage {
+		n, err := h.Applicants(r.Context(), workspaceID(r))
+		if err != nil {
+			log.Println("❌ new applicants:", err)
+		}
+		data.StaffSummary.NewApplicants = n
+	}
 
 	if h.StaffService == nil {
 		data.StaffUnavailable = true
@@ -126,6 +142,7 @@ func (h *StaffsHandler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		"updated":    "Changes saved.",
 		"list_added": "List added. Anyone already here was skipped.",
 		"deleted":    "Staff member deleted.",
+		"hired":      "Hired and added to your staff. Set their pay, and invite them if they'll sign in.",
 		"clock_in":   "Clocked in.",
 		"clock_out":  "Clocked out.",
 	}[q.Get("msg")]

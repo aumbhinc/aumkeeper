@@ -622,7 +622,7 @@ func buildRoutesWithMailer(renderer *render.Renderer, pool *pgxpool.Pool, mailer
 	mux.Handle("GET /about", handlers.NewAboutHandler(renderer))
 	mux.HandleFunc("GET /robots.txt", func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Content-Type", "text/plain; charset=utf-8")
-		_, _ = w.Write([]byte("User-agent: *\nAllow: /\nDisallow: /dashboard\nDisallow: /auth/\nSitemap: https://aumkeeper.com/sitemap.xml\n"))
+		_, _ = w.Write([]byte("User-agent: *\nAllow: /\nDisallow: /dashboard\nDisallow: /auth/\nDisallow: /apply/\nSitemap: https://aumkeeper.com/sitemap.xml\n"))
 	})
 	mux.HandleFunc("GET /sitemap.xml", func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Content-Type", "application/xml; charset=utf-8")
@@ -897,7 +897,25 @@ func buildRoutesWithMailer(renderer *render.Renderer, pool *pgxpool.Pool, mailer
 		mux.HandleFunc("GET /online-store/preview", dbUnavailable)
 		mux.HandleFunc("POST /online-store/products", dbUnavailable)
 	}
-	mux.Handle("/staffs", protect(handlers.NewStaffsHandler(renderer, staffService).WithTasks(taskService, config.Location()).WithClock(timeClockService)))
+	staffsHandler := handlers.NewStaffsHandler(renderer, staffService).WithTasks(taskService, config.Location()).WithClock(timeClockService)
+	if pool != nil {
+		// Job applications (#467): a public form behind the business's own
+		// link, and the applicants in the Staff section.
+		applyBrowse := handlers.NewRateLimiter(60, time.Minute).WithStore(rateStore, "apply-browse")
+		applyWrite := handlers.NewRateLimiter(10, time.Minute).WithStore(rateStore, "apply-write")
+		apply := handlers.NewApplyHandler(pool)
+		mux.Handle("GET /apply/{code}", httpsec.RateLimit(applyBrowse, time.Minute, apply))
+		mux.Handle("POST /apply/{code}", httpsec.RateLimit(applyWrite, time.Minute, apply))
+		applicants := protect(handlers.NewApplicantsHandler(renderer, pool, staffService, baseURL, config.Location()))
+		mux.Handle("GET /applicants", applicants)
+		mux.Handle("POST /applicants/link", applicants)
+		mux.Handle("POST /applicants/{id}", applicants)
+		staffsHandler.WithApplicants(func(ctx context.Context, workspaceID int) (int, error) {
+			counts, err := repository.CountJobApplications(ctx, pool, workspaceID)
+			return counts["new"], err
+		})
+	}
+	mux.Handle("/staffs", protect(staffsHandler))
 	mux.Handle("/timeclock", protect(handlers.NewTimeClockHandler(renderer, timeClockService)))
 	var checklistService *services.ChecklistService
 	if pool != nil {

@@ -4467,6 +4467,54 @@
       "tool": "",
       "autonomy": "none",
       "note": "Owner puts chosen questionnaire answers on the store."
+    },
+    {
+      "key": "POST /applicants/link",
+      "surface": "form",
+      "route": "POST /applicants/link",
+      "job": "team-operations",
+      "service": "repository.CommerceDB",
+      "permission": "owner-admin",
+      "status": "blocked:no-typed-tool",
+      "tool": "",
+      "autonomy": "none",
+      "note": "Makes the business's application link, or changes its jobs and message (#467)."
+    },
+    {
+      "key": "POST /applicants/{}",
+      "surface": "form",
+      "route": "POST /applicants/{id}",
+      "job": "team-operations",
+      "service": "services.StaffService",
+      "permission": "owner-admin",
+      "status": "blocked:owner-decision",
+      "tool": "",
+      "autonomy": "none",
+      "note": "Interview, decline, note, delete or hire. A person decides (#467)."
+    },
+    {
+      "key": "POST /apply/{}",
+      "surface": "form",
+      "route": "POST /apply/{code}",
+      "job": "team-operations",
+      "service": "repository.CommerceDB",
+      "permission": "public",
+      "status": "exception:external-consent",
+      "tool": "",
+      "autonomy": "none",
+      "note": "A person applies for a job from the business's link (#467)."
+    },
+    {
+      "key": "GET /schedule",
+      "surface": "form",
+      "route": "GET /schedule",
+      "job": "team-operations",
+      "service": "services.ScheduleService",
+      "permission": "owner-admin",
+      "status": "exception:read-only",
+      "tool": "",
+      "autonomy": "none",
+      "note": "Previews copying the shifts of one day; saves nothing."
     }
   ]
 }
