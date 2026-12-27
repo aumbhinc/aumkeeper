@@ -402,6 +402,19 @@ func headingRow(kind string, rec []string, below []sheetimport.Row, leave []stri
 		if !has("title") {
 			into = "title"
 		}
+		if i := slices.Index(cols, "description"); i >= 0 && into == "notes" {
+			// The description is the notes, so a near name for them is not.
+			near = slices.DeleteFunc(near, func(n ListNear) bool {
+				if cols[n.at] != "" && n.As != listLabels[kind]["notes"] {
+					return false
+				}
+				if cols[n.at] != "" {
+					cols[n.at], ignored = "", append(ignored, rec[n.at])
+				}
+				return true
+			})
+			unclear = slices.DeleteFunc(unclear, func(u ListUnclear) bool { return u.As == listLabels[kind]["notes"] })
+		}
 		for i := range cols {
 			if cols[i] == "description" {
 				cols[i] = into
@@ -444,10 +457,22 @@ type listRec struct {
 	line  int
 	cols  []string
 	cells []string
+	// allNotes keeps the notes of every column that has them. Orders and
+	// expenses are known again by their notes, so there the first is used.
+	allNotes bool
 }
 
 // get is the first filled cell of a column.
 func (r listRec) get(col string) string {
+	if col == "notes" && r.allNotes {
+		var all []string
+		for i, c := range r.cols {
+			if c == col && i < len(r.cells) && r.cells[i] != "" && !slices.Contains(all, r.cells[i]) {
+				all = append(all, r.cells[i])
+			}
+		}
+		return strings.Join(all, "\n")
+	}
 	for i, c := range r.cols {
 		if c == col && i < len(r.cells) && r.cells[i] != "" {
 			return r.cells[i]
@@ -523,6 +548,8 @@ func parseList(ctx context.Context, kind string, src []byte, leave ...string) ([
 		kept.write(rows0, plan.heading)
 	}
 	hidden := 0
+	allNotes := kind != ListOrders && kind != ListExpenses
+	second := map[int]int{} // lines with a value that an earlier column has
 	for _, row := range rows {
 		if row.Hidden {
 			hidden++
@@ -588,7 +615,29 @@ func parseList(ctx context.Context, kind string, src []byte, leave ...string) ([
 		if len(recs) == ListMax[kind] {
 			return nil, plan, listError(fmt.Sprintf("Add up to %d lines at a time. Split the list and add one part at a time.", ListMax[kind]))
 		}
-		recs = append(recs, listRec{line: row.Line, cols: used, cells: rec})
+		recs = append(recs, listRec{line: row.Line, cols: used, cells: rec, allNotes: allNotes})
+		for i, c := range used {
+			if c == "notes" && allNotes || strings.HasPrefix(c, dayPrefix) || i >= len(rec) || rec[i] == "" {
+				continue
+			}
+			for j := range i {
+				if used[j] == c && rec[j] != "" {
+					if rec[j] != rec[i] {
+						second[i]++
+					}
+					break
+				}
+			}
+		}
+	}
+	for i := range used {
+		if n := second[i]; n > 0 {
+			lines := "1 line"
+			if n > 1 {
+				lines = fmt.Sprintf("%d lines", n)
+			}
+			plan.Unread = append(plan.Unread, fmt.Sprintf("“%s” on %s that already had this from another column", plan.heading[i], lines))
+		}
 	}
 	if hidden > 0 {
 		plan.Unread = append(plan.Unread, fmt.Sprintf("%d hidden or filtered out in Excel (show them there to add them)", hidden))

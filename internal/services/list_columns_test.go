@@ -134,3 +134,48 @@ func TestStillNear(t *testing.T) {
 		t.Errorf("still near: %+v", got)
 	}
 }
+
+// A task's Description is its notes when there is a title, so "Task notes"
+// is not read as well, and nothing hides the description.
+func TestNearNotesBesideDescription(t *testing.T) {
+	for _, src := range []string{
+		"Task,Task notes,Description\nSweep,Earlier,Important\n",
+		"Task,Description,Extra notes\nSweep,Important,Earlier\n",
+		"Taks,Task notes,Due,Description\nSweep,Earlier,,Important\n",
+	} {
+		recs, plan, err := parseList(context.Background(), ListTasks, []byte(src))
+		if err != nil || recs[0].get("title") != "Sweep" || recs[0].get("notes") != "Important" || len(plan.Ignored) != 1 {
+			t.Errorf("%q: %v %+v, not used %v", src, err, recs, plan.Ignored)
+			continue
+		}
+		if again, p2, err := parseList(context.Background(), ListTasks, []byte(plan.Text)); err != nil || again[0].get("notes") != "Important" || p2.Text != plan.Text {
+			t.Errorf("%q sent back: %v %+v", src, err, again)
+		}
+	}
+	// Without a title the description says what to do, and near notes are read.
+	recs, plan, err := parseList(context.Background(), ListTasks, []byte("Description,Task notes\nSweep,Slowly\n"))
+	if err != nil || recs[0].get("title") != "Sweep" || recs[0].get("notes") != "Slowly" || len(plan.Near) != 1 {
+		t.Errorf("description only: %v %+v %+v", err, recs, plan.Near)
+	}
+}
+
+// Two known names for one column: notes are kept from both, and of anything
+// else the owner is told what was not used.
+func TestTwoColumnsForOne(t *testing.T) {
+	recs, plan, err := parseList(context.Background(), ListTasks, []byte("Task,Notes,Description\nSweep,Earlier,Important\nMop,Same,Same\n"))
+	if err != nil || recs[0].get("notes") != "Earlier\nImportant" || recs[1].get("notes") != "Same" || len(plan.Unread) != 0 {
+		t.Errorf("notes: %v %+v %v", err, recs, plan.Unread)
+	}
+	recs, plan, err = parseList(context.Background(), ListCustomers, []byte("Name,Phone,Mobile\nAna,555-123-4567,555-000-1111\nBen,,555-000-2222\nCy,555-123-9999,555-123-9999\n"))
+	if err != nil || recs[0].get("phone") != "555-123-4567" || recs[1].get("phone") != "555-000-2222" {
+		t.Fatalf("phones: %v %+v", err, recs)
+	}
+	if len(plan.Unread) != 1 || !strings.Contains(plan.Unread[0], "“Mobile” on 1 line") {
+		t.Errorf("not told: %v", plan.Unread)
+	}
+	// An order is known again by its notes, so these are read as before.
+	recs, plan, err = parseList(context.Background(), ListOrders, []byte("Customer,Product,Notes,Comments\nAna,Cola,Gate 2,Call first\n"))
+	if err != nil || recs[0].get("notes") != "Gate 2" || len(plan.Unread) != 1 {
+		t.Errorf("order notes: %v %+v %v", err, recs, plan.Unread)
+	}
+}
