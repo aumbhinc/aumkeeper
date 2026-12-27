@@ -26,6 +26,11 @@
 .sc-more[open] > summary{background:var(--tint-soft)}
 .sc-menu{position:absolute;right:0;top:48px;z-index:30;min-width:200px;background:var(--card);border:1px solid var(--line);border-radius:14px;box-shadow:0 12px 32px rgba(15,23,42,.16);padding:6px}
 .sc-menu form{margin:0}
+.sc-menu .sc-copy-day{padding:10px 12px;border-block:1px solid var(--line)}
+.sc-copy-day label{display:grid;gap:6px;font-size:14px;font-weight:600}
+.sc-copy-day input{padding:6px;min-height:44px;color:var(--text);background:var(--card);border:1px solid var(--line);border-radius:8px;font-size:16px}
+.sc-menu .sc-copy-day button{padding:0;color:var(--tint);font-weight:650}
+.sc-menu{max-height:65vh;overflow:auto}
 .sc-menu button,.sc-menu a{display:flex;align-items:center;width:100%;min-height:44px;padding:0 12px;border:0;border-radius:10px;background:none;color:var(--text);font:inherit;font-size:15px;text-align:left;text-decoration:none;cursor:pointer;-webkit-appearance:none;appearance:none}
 .sc-menu button:hover,.sc-menu a:hover{background:var(--tint-soft)}
 @media(max-width:480px){
@@ -204,13 +209,21 @@ a.sc-x{display:inline-flex;align-items:center;justify-content:center;text-decora
         <a class="sc-nav" href="/schedule?week={{ .NextWeek }}" aria-label="Next week">&#8250;</a>
         {{ if not .IsThisWeek }}<a class="sc-thisweek" href="/schedule">Today</a>{{ end }}
       </nav>
-      {{ if .CanEdit }}
+      {{ if not .Unavailable }}
       <details class="sc-more">
         <summary aria-label="More schedule actions"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="5" cy="12" r="1.8"/><circle cx="12" cy="12" r="1.8"/><circle cx="19" cy="12" r="1.8"/></svg></summary>
         <div class="sc-menu">
+          <a href="/schedule?week={{ .Week }}&amp;format=pdf" download>Download PDF</a>
+          {{ if .CanEdit }}
+          <form method="GET" action="/schedule" class="sc-copy-day">
+            <input type="hidden" name="week" value="{{ .Week }}">
+            <label>Copy from day<input type="date" name="repeat" required></label>
+            <button type="submit">Preview shifts</button>
+          </form>
           <form method="POST" action="/schedule/copy"><input type="hidden" name="week" value="{{ .Week }}"><button type="submit">Copy last week</button></form>
           <a href="/schedule/import?week={{ .Week }}">Add from a list or spreadsheet</a>
           {{ if and .Drafts (not .Warnings) }}<form method="POST" action="/schedule/publish"><input type="hidden" name="week" value="{{ .Week }}"><button type="submit">Publish this week</button></form>{{ end }}
+          {{ end }}
         </div>
       </details>
       {{ end }}
@@ -285,7 +298,7 @@ a.sc-x{display:inline-flex;align-items:center;justify-content:center;text-decora
         <h2>{{ $d.Long }}</h2>
         {{ if $d.IsToday }}<span class="pill">Today</span>{{ end }}
         {{ with $d.Hours }}<span class="hrs">{{ . }}</span>{{ end }}
-        {{ if and $v.CanEdit .Shifts }}<a class="rpt" href="/schedule?week={{ $v.Week }}&repeat={{ $d.Date }}" aria-label="Repeat {{ $d.Long }} on other days">Repeat</a>{{ end }}
+        {{ if and $v.CanEdit .Shifts }}<a class="rpt" href="/schedule?week={{ $v.Week }}&repeat={{ $d.Date }}" aria-label="Copy day: Repeat {{ $d.Long }} on other days">Copy day</a>{{ end }}
         {{ if $v.CanEdit }}<a class="add" href="/schedule?week={{ $v.Week }}&date={{ $d.Date }}" data-add="{{ $d.Date }}" aria-label="Add a shift on {{ $d.Long }}">+</a>{{ end }}
       </div>
       {{ range .Shifts }}
@@ -306,7 +319,7 @@ a.sc-x{display:inline-flex;align-items:center;justify-content:center;text-decora
       <thead>
         <tr>
           <th class="who" scope="col">Team</th>
-          {{ range .Days }}<th scope="col"{{ if .IsToday }} class="today"{{ end }}>{{ .Name }}<span class="num">{{ .Num }}</span><span class="dh">{{ .Hours }}</span>{{ if and $v.CanEdit .Hours }}<a class="th-rpt" href="/schedule?week={{ $v.Week }}&repeat={{ .Date }}" aria-label="Repeat {{ .Long }} on other days">Repeat</a>{{ end }}</th>{{ end }}
+          {{ range .Days }}<th scope="col"{{ if .IsToday }} class="today"{{ end }}>{{ .Name }}<span class="num">{{ .Num }}</span><span class="dh">{{ .Hours }}</span>{{ if and $v.CanEdit .Hours }}<a class="th-rpt" href="/schedule?week={{ $v.Week }}&repeat={{ .Date }}" aria-label="Copy day: Repeat {{ .Long }} on other days">Copy day</a>{{ end }}</th>{{ end }}
         </tr>
       </thead>
       <tbody>
