@@ -37,6 +37,7 @@ Roles: **Owner**, **Admin** and **Member** of business A; **PIN**, a staff membe
 | `/payroll` | 200 | 200 | 403 | → My day | — |
 | `/timesheet`, `?format=csv` (hours, no pay) | 200 | 200 | 200 | → My day | — |
 | `/timesheet/review`, `/staff/review` | 200 | 200 | 403 | → My day | — |
+| `/applicants` | 200 | 200 | 403 | → My day | own applicants only |
 | `/cash-drawer` | 200 | 200 | 403 | → My day | — |
 | `/cash-opening` | 200 | 200 (view only; confirming is 403) | 403 | → My day | — |
 | `/data` | 200 | 200 | 200 | → My day | — |

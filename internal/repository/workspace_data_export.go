@@ -233,6 +233,11 @@ var exportQueries = []exportQuery{
 	// Quote requests from the online store. The form token stays out.
 	{"quote_requests", []string{"id", "product_id", "product_name", "name", "email", "phone", "message", "status", "created_at", "updated_at"},
 		"FROM service_inquiries WHERE workspace_id = $1", "id", anyone, nil},
+	// Job applications (#467). The form token stays out.
+	{"job_application_link", []string{"code", "open", "positions", "intro", "created_at", "updated_at"},
+		"FROM hiring_pages WHERE workspace_id = $1", "hiring_pages.workspace_id", anyone, nil},
+	{"job_applications", []string{"id", "first_name", "last_name", "email", "phone", "position", "availability", "experience", "status", "note", "staff_id", "created_at", "updated_at"},
+		"FROM job_applications WHERE workspace_id = $1", "job_applications.id", anyone, nil},
 	{"income_and_expenses", []string{"id", "entry_date", "kind", "category", "description", "amount", "created_at"},
 		"FROM ledger_entries WHERE workspace_id = $1", "id", anyone, nil},
 	{"food_cost_methods", []string{"id", "method", "cost_code", "pay_code", "accountant", "starts_on", "set_by", "created_at"},

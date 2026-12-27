@@ -28,6 +28,7 @@ What the code enforces on 18 Dec 2026, read from `internal/domain/account.go`, t
 | Remove people | admins, members and accountants | members only | no | no | `team_service.go:165`; `internal/repository/team_repo.go:46-48`; `api/handlers/team.go:126` |
 | Change someone's role | yes | no | no | no | `team.go:127`; `team_repo.go:46-48` |
 | See wages, dependents and payroll | yes | yes | no | no | `CanManagePay`, `account.go:94`; `api/handlers/staff_form.go:30`, `timesheet.go:161`, `staff_review.go:44` |
+| See job applicants, change the application link, hire (#467) | yes | yes | no | no | `CanManageTeam`; `api/handlers/job_applications.go` |
 | Give discounts, sell without sales tax | yes | yes | no | no | `CanGiveDiscounts` in `account.go` |
 | See and change Business settings, the tax rate on New sale included (#1535). An accountant: [below](#accountant) | yes | only if an owner allowed them | no | no | `CanChangeFinance` in `account.go`; again at every save in `financeActor`, `internal/repository/finance_repo.go` |
 | Add, change and retire tax categories (#1536) | yes | only if an owner allowed them | no | no | as above; `FinanceRepository.SaveTaxCategory` |

@@ -222,6 +222,9 @@ closed  POST /settings/business/access
 closed  GET /setup/business
 closed  POST /setup/business
 closed  GET /staff/review
+closed  GET /applicants
+closed  POST /applicants/link
+closed  POST /applicants/{id}
 closed  /staffs
 closed  POST /staffs/{id}/delete
 closed  /staffs/{id}/edit
@@ -369,6 +372,8 @@ closed  GET /admin/advice
 public  /
 public  GET /
 public  GET /about
+public  GET /apply/{code}
+public  POST /apply/{code}
 public  POST /assistant/ask
 public  /auth/
 public  GET /claim/{token}

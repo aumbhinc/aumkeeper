@@ -1,0 +1,67 @@
+<!doctype html>
+<html lang="en" class="dark-ready">
+<head>
+    {{ template "commerce_head" }}
+    <meta name="robots" content="noindex, nofollow">
+    <meta name="referrer" content="strict-origin">
+    <title>{{ if .Sent }}Application sent{{ else }}Apply for a job{{ end }} · {{ .Page.BusinessName }}</title>
+</head>
+<body>
+<main class="commerce-page commerce-narrow">
+    {{ if .Sent }}
+    <header class="commerce-heading">
+        <div>
+            <h1>Application sent</h1>
+            <p>{{ .Page.BusinessName }} has your application and will contact you if they want to talk.</p>
+        </div>
+    </header>
+    <p class="commerce-muted">You can close this page.</p>
+    {{ else if not .Page.Open }}
+    <header class="commerce-heading">
+        <div>
+            <h1>Not hiring right now</h1>
+            <p>{{ .Page.BusinessName }} isn't taking applications at the moment. Nothing was sent.</p>
+        </div>
+    </header>
+    {{ else }}
+    <header class="commerce-heading">
+        <div>
+            <h1>Work at {{ .Page.BusinessName }}</h1>
+            <p style="white-space:pre-wrap">{{ with .Page.Intro }}{{ . }}{{ else }}Tell us how to reach you and when you can work. It takes about two minutes.{{ end }}</p>
+        </div>
+    </header>
+
+    {{ if .Errors }}
+    <section class="commerce-notice commerce-error" role="alert" aria-labelledby="error-summary" id="apply-errors" tabindex="-1">
+        <h2 id="error-summary">Check your details. Nothing was sent.</h2>
+        <ul>{{ range .Errors }}<li><a class="commerce-link" href="#apply-{{ .Field }}">{{ .Message }}</a></li>{{ end }}</ul>
+    </section>
+    {{ end }}
+    {{ with .Notice }}<p class="commerce-notice commerce-error" role="alert">{{ . }}</p>{{ end }}
+
+    <form method="post" action="/apply/{{ .Page.Code }}" class="commerce-card commerce-stack" aria-labelledby="apply-heading">
+        <h2 id="apply-heading">Your application</h2>
+        <input type="hidden" name="token" value="{{ .Token }}">
+        <label class="commerce-field">First name <input name="first_name" required maxlength="100" autocomplete="given-name" id="apply-first_name" value="{{ .Form.FirstName }}"{{ if .HasError "first_name" }} aria-invalid="true"{{ end }}></label>
+        <label class="commerce-field">Last name <input name="last_name" maxlength="100" autocomplete="family-name" id="apply-last_name" value="{{ .Form.LastName }}"{{ if .HasError "last_name" }} aria-invalid="true"{{ end }}></label>
+        <p class="commerce-muted commerce-small" id="apply-contact">Give a phone number or an email address, or both.</p>
+        <label class="commerce-field">Phone <input name="phone" type="tel" maxlength="40" autocomplete="tel" id="apply-phone" value="{{ .Form.Phone }}" aria-describedby="apply-contact"{{ if .HasError "phone" }} aria-invalid="true"{{ end }}></label>
+        <label class="commerce-field">Email <input name="email" type="email" maxlength="200" autocomplete="email" id="apply-email" value="{{ .Form.Email }}" aria-describedby="apply-contact"{{ if .HasError "email" }} aria-invalid="true"{{ end }}></label>
+        {{ if .Jobs }}{{ $chosen := .Form.Position }}
+        <label class="commerce-field">Job <select name="position" required id="apply-position"{{ if .HasError "position" }} aria-invalid="true"{{ end }}>
+            <option value="">Choose a job</option>
+            {{ range .Jobs }}<option value="{{ . }}"{{ if eq . $chosen }} selected{{ end }}>{{ . }}</option>{{ end }}
+        </select></label>
+        {{ else }}
+        <label class="commerce-field">Job you want (optional) <input name="position" maxlength="100" id="apply-position" value="{{ .Form.Position }}"{{ if .HasError "position" }} aria-invalid="true"{{ end }}></label>
+        {{ end }}
+        <label class="commerce-field">When can you work? (optional) <textarea name="availability" maxlength="500" rows="3" id="apply-availability" placeholder="Days, hours and when you could start"{{ if .HasError "availability" }} aria-invalid="true"{{ end }}>{{ .Form.Availability }}</textarea></label>
+        <label class="commerce-field">Your experience (optional) <textarea name="experience" maxlength="2000" rows="5" id="apply-experience" placeholder="Where you've worked and what you did"{{ if .HasError "experience" }} aria-invalid="true"{{ end }}>{{ .Form.Experience }}</textarea></label>
+        <label class="commerce-sr-only" aria-hidden="true">Leave this empty <input name="website" tabindex="-1" autocomplete="off"></label>
+        <p class="commerce-muted commerce-small">The owner and managers of {{ .Page.BusinessName }} see what you send. Don't include your Social Security number, date of birth or bank details.</p>
+        <button class="commerce-button" type="submit">Send application</button>
+    </form>
+    {{ end }}
+</main>
+</body>
+</html>

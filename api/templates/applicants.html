@@ -1,0 +1,143 @@
+{{ define "applicants" }}
+<!DOCTYPE html>
+<html lang="en" class="dark-ready">
+<head>
+<meta charset="UTF-8">
+<title>Applicants · AumKeeper</title>
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+{{ template "app_meta" . }}
+{{ template "shift_review_styles" }}
+<style>
+.ap-link{display:flex;flex-wrap:wrap;gap:8px}
+.ap-link input{flex:1 1 240px;width:auto;min-width:0}
+.ap-check{flex-direction:row;align-items:center;gap:10px;min-height:44px}
+.ap-check input{width:22px;height:22px;min-height:0;flex:none}
+.ap-text{white-space:pre-wrap;overflow-wrap:anywhere;line-height:1.45}
+.ap-label{color:var(--text-muted);font-size:.8125rem}
+.ap-card summary{cursor:pointer;min-height:44px;display:flex;align-items:center;color:var(--action);font-size:.9375rem}
+.ap-card details form{display:flex;flex-direction:column;gap:10px;align-items:flex-start}
+.ap-card details p{margin-bottom:10px}
+.ap-del{color:var(--problem)}
+</style>
+</head>
+<body>
+{{ template "app_nav" (dict "Active" "staffs" "Account" $.Account) }}
+{{ $v := .Applicants }}
+{{ template "staff_tabs" "applicants" }}
+<header class="rv-head">
+  <h1>Applicants</h1>
+  <p>Share one link. People apply from their phone, and you decide here.</p>
+</header>
+<main class="rv">
+  {{ if $v.Unavailable }}
+  <div class="rv-banner problem" role="alert">Applicants can't be loaded right now. Please try again.</div>
+  {{ else }}
+  {{ with $v.Error }}<div class="rv-banner problem" role="alert">{{ . }}</div>{{ end }}
+  {{ with $v.Notice }}<div class="rv-banner ok" role="status">{{ . }}</div>{{ end }}
+
+  <section class="rv-card ap-card" aria-labelledby="ap-link-h">
+    <div class="rv-row">
+      <h2 class="rv-name" id="ap-link-h">Application link</h2>
+      {{ if $v.HasLink }}{{ if $v.Open }}<span class="rv-tag done">Taking applications</span>{{ else }}<span class="rv-tag open">Closed</span>{{ end }}{{ end }}
+    </div>
+    {{ if $v.HasLink }}
+    <div class="ap-link">
+      <input id="ap-url" value="{{ $v.URL }}" readonly aria-label="Application link">
+      <button class="rv-btn primary" type="button" id="ap-copy">Copy link</button>
+      <button class="rv-btn" type="button" id="ap-share" hidden>Share</button>
+      <a class="rv-btn" href="{{ $v.URL }}" target="_blank" rel="noopener">See the form</a>
+    </div>
+    <details>
+      <summary>Change jobs, message or close applications</summary>
+      {{ template "applicants_link_form" $v }}
+    </details>
+    {{ else }}
+    <p class="rv-when">Make a link to share by text, on social media or on a sign in the window. No online store or website needed.</p>
+    {{ template "applicants_link_form" $v }}
+    {{ end }}
+  </section>
+
+  <nav class="rv-nav" aria-label="Applicants">
+    {{ range $v.Tabs }}<a class="rv-btn{{ if eq .Key $v.Show }} primary{{ end }}" href="/applicants?show={{ .Key }}"{{ if eq .Key $v.Show }} aria-current="page"{{ end }}>{{ .Label }} ({{ .Count }})</a>{{ end }}
+  </nav>
+
+  {{ range $v.Rows }}
+  <section class="rv-card ap-card" id="applicant-{{ .ID }}" aria-labelledby="ap-name-{{ .ID }}">
+    <div class="rv-row">
+      <h2 class="rv-name" id="ap-name-{{ .ID }}">{{ .Name }}</h2>
+      {{ if eq .Status "new" }}<span class="rv-tag wait">New</span>{{ else if eq .Status "interview" }}<span class="rv-tag open">Interview</span>{{ else if eq .Status "hired" }}<span class="rv-tag done">Hired</span>{{ end }}
+    </div>
+    <p class="rv-when">{{ with .Position }}{{ . }} · {{ end }}Applied {{ .Applied }}</p>
+    {{ if or .Phone .Email }}<p class="ap-text">{{ .Phone }}{{ if and .Phone .Email }} · {{ end }}{{ .Email }}</p>{{ end }}
+    {{ with .Availability }}<div><p class="ap-label">Can work</p><p class="ap-text">{{ . }}</p></div>{{ end }}
+    {{ with .Experience }}<div><p class="ap-label">Experience</p><p class="ap-text">{{ . }}</p></div>{{ end }}
+    {{ with .Note }}<div><p class="ap-label">Your note</p><p class="ap-text">{{ . }}</p></div>{{ end }}
+
+    <div class="rv-actions">
+      {{ if .PhoneURI }}<a class="rv-btn" href="{{ .PhoneURI }}">Call</a><a class="rv-btn" href="{{ .SMSURI }}">Text</a>{{ end }}
+      {{ with .Email }}<a class="rv-btn" href="mailto:{{ . }}">Email</a>{{ end }}
+    </div>
+    {{ if eq .Status "hired" }}
+    {{ if .StaffID }}<div class="rv-actions"><a class="rv-btn primary" href="/staffs?staff={{ .StaffID }}">Open staff record</a></div>
+    {{ else }}<p class="rv-when">Their staff record was deleted.</p>{{ end }}
+    {{ else }}
+    <form method="post" action="/applicants/{{ .ID }}" class="rv-actions">
+      <input type="hidden" name="show" value="{{ $v.Show }}">
+      <button class="rv-btn primary" name="action" value="hire">Hire</button>
+      {{ if eq .Status "new" }}<button class="rv-btn" name="action" value="interview">Interview</button>{{ end }}
+      {{ if eq .Status "declined" }}<button class="rv-btn" name="action" value="new">Reconsider</button>{{ else }}<button class="rv-btn" name="action" value="decline">Decline</button>{{ end }}
+    </form>
+    {{ end }}
+    <details>
+      <summary>Note or delete</summary>
+      <form method="post" action="/applicants/{{ .ID }}">
+        <input type="hidden" name="show" value="{{ $v.Show }}">
+        <label style="width:100%">Your note <span class="rv-hint">Owners and admins see it. The applicant doesn't.</span>
+          <textarea name="note" maxlength="1000">{{ .Note }}</textarea></label>
+        <button class="rv-btn" name="action" value="note">Save note</button>
+      </form>
+      <form method="post" action="/applicants/{{ .ID }}" style="margin-top:10px" data-confirm="Delete this application for good?">
+        <input type="hidden" name="show" value="{{ $v.Show }}">
+        <button class="rv-btn ap-del" name="action" value="delete">Delete application</button>
+      </form>
+    </details>
+  </section>
+  {{ else }}
+  <p class="rv-empty">{{ if eq $v.Show "hired" }}Nobody hired from an application yet.{{ else if eq $v.Show "declined" }}No declined applications.{{ else if $v.HasLink }}No applications to decide on. Share your link to get some.{{ else }}Applications will show here once you share your link.{{ end }}</p>
+  {{ end }}
+  {{ if $v.Limited }}<p class="rv-note">Only the 200 most recent are shown. Decide on or delete some to see the rest.</p>{{ end }}
+
+  <p class="rv-note">Hire adds the person to your staff list. It doesn't email them, set their pay or give them a sign-in; you do that from their staff record.</p>
+  {{ end }}
+</main>
+<script>
+(function () {
+  var input = document.getElementById("ap-url"), copy = document.getElementById("ap-copy"), share = document.getElementById("ap-share");
+  if (input && copy) copy.addEventListener("click", function () {
+    var done = function () { copy.textContent = "Copied"; setTimeout(function () { copy.textContent = "Copy link"; }, 2000); };
+    var select = function () { input.focus(); input.select(); };
+    if (navigator.clipboard) navigator.clipboard.writeText(input.value).then(done, select); else select();
+  });
+  if (input && share && navigator.share) {
+    share.hidden = false;
+    share.addEventListener("click", function () { navigator.share({ title: "Apply for a job", url: input.value }).catch(function () {}); });
+  }
+  document.querySelectorAll("form[data-confirm]").forEach(function (f) {
+    f.addEventListener("submit", function (e) { if (!confirm(f.getAttribute("data-confirm"))) e.preventDefault(); });
+  });
+})();
+</script>
+</body>
+</html>
+{{ end }}
+
+{{ define "applicants_link_form" }}
+<form method="post" action="/applicants/link" class="rv-form">
+  <label>Jobs you're hiring for <span class="rv-hint">One per line. Leave it empty to let people type the job they want.</span>
+    <textarea name="positions" maxlength="2100" placeholder="Cashier&#10;Cook">{{ .Positions }}</textarea></label>
+  <label>Message at the top of the form <span class="rv-hint">Optional. For example your hours or pay range.</span>
+    <textarea name="intro" maxlength="1000">{{ .Intro }}</textarea></label>
+  {{ if .HasLink }}<label class="ap-check"><input type="checkbox" name="open"{{ if .Open }} checked{{ end }}> Take applications</label>{{ end }}
+  <div class="rv-actions"><button class="rv-btn primary" type="submit">{{ if .HasLink }}Save{{ else }}Make my application link{{ end }}</button></div>
+</form>
+{{ end }}

@@ -176,6 +176,7 @@ func TestRoleMatrix(t *testing.T) {
 		{"/timesheet?format=csv", ok, ok, ok},
 		{"/timesheet/review", ok, ok, forbidden},
 		{"/staff/review", ok, ok, forbidden},
+		{"/applicants", ok, ok, forbidden},
 		{"/cash-drawer", ok, ok, forbidden},
 		{"/data", ok, ok, ok},
 		{"/data/export.zip", ok, ok, forbidden},
