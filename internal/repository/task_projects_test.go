@@ -35,6 +35,16 @@ func TestTaskProjects(t *testing.T) {
 	if rows, e := p.Milestones(ctx, b); e != nil || len(rows) > 0 {
 		t.Fatal(rows, e)
 	}
+	other, err := repo.Create(ctx, domain.Task{WorkspaceID: b, Title: "Inspect", Priority: "medium", Status: domain.TaskTodo})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if p.MoveTasks(ctx, b, []int{other.ID}, m[0].ID) == nil {
+		t.Fatal("accepted another workspace's milestone")
+	}
+	if p.MoveTasks(ctx, a, []int{task.ID, other.ID}, m[0].ID) == nil || list()[0].Total != 0 {
+		t.Fatal("mixed workspace move must fail without moving the valid task")
+	}
 	for i := range m {
 		if e := p.MoveTasks(ctx, a, ids, m[i].ID); e != nil {
 			t.Fatal(e)

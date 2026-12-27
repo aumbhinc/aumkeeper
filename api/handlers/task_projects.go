@@ -25,6 +25,10 @@ func (h *TasksHandler) loadProjects(r *http.Request, v *render.TasksView, today 
 	labels := map[int]string{}
 	for i := range milestones {
 		m := &milestones[i]
+		// Names and dates can repeat. Use the same identifiers in both
+		// selectors, the progress summary and each task row.
+		m.Project += " #" + strconv.Itoa(m.ProjectID)
+		m.Title += " #" + strconv.Itoa(m.ID)
 		m.Overdue = m.Due < today && (m.Total == 0 || m.Done < m.Total)
 		for _, id := range m.TaskIDs {
 			labels[id] = m.Project + " / " + m.Title
@@ -52,7 +56,7 @@ func (h *TasksHandler) loadProjects(r *http.Request, v *render.TasksView, today 
 func (h *TasksHandler) changeProject(w http.ResponseWriter, r *http.Request, next string, ids []int) {
 	acct, ok := AccountFrom(r.Context())
 	if !ok || !acct.CanManageTeam() || h.Tasks.Projects() == nil {
-		http.Error(w, "Access denied", 403)
+		http.Error(w, "Access denied", http.StatusForbidden)
 		return
 	}
 	f := r.PostForm
