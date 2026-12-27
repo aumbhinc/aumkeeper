@@ -1,0 +1,25 @@
+{
+ "name": "Made-up menu, simulated phone photo (tilted, uneven light, blur)",
+ "files": [
+  "sample-menu.jpg"
+ ],
+ "items": [
+  "Vegetable Samosa |  | 4.50",
+  "Onion Bhaji |  | 4.25",
+  "Chicken Wings | 6 pc | 7.99",
+  "Chicken Wings | 12 pc | 13.99",
+  "Butter Chicken |  | 14.95",
+  "Lamb Curry |  | 16.50",
+  "Paneer Tikka |  | 13.25",
+  "Goat Biryani | Regular | 15.00",
+  "Goat Biryani | Family | 38.00",
+  "Garlic Naan |  | 3.25",
+  "Plain Rice |  | 2.50",
+  "Raita |  | 2.00",
+  "Mango Lassi |  | 4.75",
+  "Masala Chai |  | 2.75",
+  "Fountain Soda | Small | 1.79",
+  "Fountain Soda | Large | 2.49",
+  "Bottled Water |  | 1.25"
+ ]
+}

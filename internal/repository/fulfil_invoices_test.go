@@ -314,3 +314,29 @@ func TestFulfilOrderRaceAndClosedBooks(t *testing.T) {
 	}
 	f.books(t, sales{inventory: 2800, cost: 1200, revenue: 3000, owed: 3000}, "refused in a closed period")
 }
+
+// A pay-later dish made to order (#1158): fulfilling it issues its invoice
+// and posts the sale and what is owed, but no cost of goods, since the
+// dish's cost is the owner's estimate and it keeps no stock.
+func TestFulfilledPayLaterDishPostsNoCost(t *testing.T) {
+	f := newPayLaterOrders(t, "pay-later-dish")
+	ctx := context.Background()
+	dish, err := NewProductRepository(f.repos).Create(ctx, domain.Product{WorkspaceID: f.ws.ID, SKU: "DISH-" + f.suffix,
+		Name: "Curry", Unit: "each", Price: 10, Cost: 3, Status: domain.ProductStatusActive, MadeToOrder: true}, f.actor)
+	if err != nil {
+		t.Fatal(err)
+	}
+	f.item = dish
+	o := f.payLater(t, 2, 0)
+	if n := f.count(t, `SELECT COUNT(*) FROM order_items WHERE order_id = $1 AND unit_cost_snapshot > 0 AND NOT stock_tracked`, o.ID); n != 1 {
+		t.Fatalf("the dish line has no estimate on it (%d lines), so this test proves nothing", n)
+	}
+	if err := f.orders.SetStatus(ctx, f.ws.ID, o.ID, domain.OrderStatusFulfilled); err != nil {
+		t.Fatal(err)
+	}
+	if inv := f.invoiceOf(t, o.ID); inv.Amount != 20 {
+		t.Errorf("invoice for %v, want 20", inv.Amount)
+	}
+	f.books(t, sales{inventory: 4000, revenue: 2000, owed: 2000}, "pay-later dish fulfilled")
+	f.checksClean(t, "pay-later dish fulfilled")
+}

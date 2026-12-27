@@ -58,11 +58,25 @@ func enoughDays(have, of int) bool { return of > 0 && have*7 >= of*6 }
 func resultRecords(b domain.ResultPeriod) []render.ResultRecord {
 	return []render.ResultRecord{
 		{Name: "Sales", OK: enoughDays(b.SalesDays, b.Days), Have: fmt.Sprintf("Recorded on %d of %d days", b.SalesDays, b.Days), Need: "Ring up every sale in AumKeeper"},
-		{Name: "Costs", OK: b.GrossProfitKnown && b.SalesDays > 0, Have: yesNo(b.GrossProfitKnown && b.SalesDays > 0, "Every item sold has a cost", yesNo(b.SalesDays == 0, "No sales to check yet", "Some items sold have no cost")), Need: "Add what you pay for each product"},
+		{Name: "Costs", OK: b.GrossProfitKnown && b.SalesDays > 0, Have: yesNo(b.GrossProfitKnown && b.SalesDays > 0, costsHave(b), yesNo(b.SalesDays == 0, "No sales to check yet", "Some items sold have no cost")), Need: "Add what you pay for each product"},
 		{Name: "Hours worked", OK: hoursWhy(b) == "", Have: fmt.Sprintf("Someone clocked in on %d of %d days", b.ClockDays, b.Days) + yesNo(b.LongShifts > 0, fmt.Sprintf(". Shifts over 16 hours: %d", b.LongShifts), ""), Need: "Everyone clocks in and out, and a forgotten clock-out is corrected"},
 		{Name: "Waste", OK: wasteWhy(b) == "", Have: yesNo(b.WasteDays > 0, fmt.Sprintf("Recorded on %d of %d days", b.WasteDays, b.Days)+yesNo(b.WasteUnknown > 0, ", some of it without a cost", ""), "Nothing recorded"), Need: "Record what is thrown out, damaged or lost, every day"},
 	}
 }
+
+// costsHave describes costs that are all recorded. A dish made to order
+// has the owner's own estimate as its cost, not what it cost to make, so
+// its margin is incomplete (#1158; founder rule, 25 Dec 2026).
+func costsHave(p domain.ResultPeriod) string {
+	if p.EstimatedFoodCost != 0 {
+		return "Every item sold has a cost, but dishes use your own cost estimates, so gross profit is incomplete"
+	}
+	return "Every item sold has a cost"
+}
+
+// estimatedNote qualifies a gross profit that rests on the owner's
+// estimates for dishes made to order (#1158).
+const estimatedNote = "Incomplete: includes your own cost estimates for dishes, not what they cost to make"
 
 // hoursWhy says why the clocked hours can't be used, or "".
 func hoursWhy(p domain.ResultPeriod) string {
@@ -206,6 +220,25 @@ func resultRows(b domain.ResultPeriod, a *domain.ResultPeriod) []render.ResultRo
 			}
 			return 100 * float64(p.RepairsDone) / float64(p.Repairs), ""
 		}),
+	}
+	// A gross profit built on the owner's estimates for dishes is shown as
+	// incomplete and never called better or worse (#1158).
+	for i := range rows {
+		if rows[i].Name != "Gross profit" {
+			continue
+		}
+		shown := rows[i].WhyBefore == "" && b.EstimatedFoodCost != 0
+		judged := b.EstimatedFoodCost != 0
+		if a != nil {
+			shown = shown || rows[i].WhyAfter == "" && a.EstimatedFoodCost != 0
+			judged = judged || a.EstimatedFoodCost != 0
+		}
+		if shown {
+			rows[i].Note = estimatedNote
+		}
+		if judged {
+			rows[i].Better, rows[i].Worse = false, false
+		}
 	}
 	// A share says little without the number behind it: 100% can be one check.
 	for i := range rows {

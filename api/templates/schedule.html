@@ -254,6 +254,16 @@ a.sc-x{display:inline-flex;align-items:center;justify-content:center;text-decora
   </section>
   {{ end }}
 
+  {{ with .RoutineFit }}
+  <section class="sc-cov" id="routines-fit" aria-labelledby="routines-fit-title">
+    <h2 id="routines-fit-title">Your routines and this week's crew</h2>
+    {{ if .Failed }}<p>We couldn't check this week against your routines. <a href="{{ .URL }}">Check it</a></p>
+    {{ else }}<p>{{ .Shifts }} {{ if eq .Shifts 1 }}shift{{ else }}shifts{{ end }} on the published schedule can't do all their routines.{{ if .More }} Some of it is for a rule or for safety, so more people are needed.{{ end }}</p>
+    <ul>{{ range .Lines }}<li class="may">{{ . }}</li>{{ end }}</ul>
+    <p class="sc-cov-note">The schedule stays published. <a href="{{ .URL }}">See what doesn't fit and better times</a></p>{{ end }}
+  </section>
+  {{ end }}
+
   {{ if .Unavailable }}
   <p class="sc-empty">The schedule can't be loaded right now. Please refresh in a few seconds.</p>
   {{ else if not .Rows }}

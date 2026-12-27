@@ -351,6 +351,7 @@ func (s *ProductService) planTable(ctx context.Context, workspaceID int, t impor
 		if st := cell("status"); st != "" {
 			p.Status = st
 		}
+		p.MadeToOrder = cell("made to order") == "1" // a menu's (#1103)
 		p.Family, p.Variant, p.Manufacturer, p.PartNumber = short("family"), short("variant"), short("manufacturer"), short("part")
 		if p.Variant != "" {
 			row.Name += " · " + p.Variant
@@ -531,7 +532,8 @@ func (s *ProductService) planTable(ctx context.Context, workspaceID int, t impor
 				return &[2]int64{a, b}
 			}
 			change.Price, change.Cost = money("price", old.Price, p.Price), money("cost", old.Cost, p.Cost)
-			if t.update["stock"] && cell("stock") != "" && old.StockQuantity != p.StockQuantity {
+			// A made-to-order dish keeps no stock (#1158): its stock cell is ignored.
+			if t.update["stock"] && cell("stock") != "" && !old.MadeToOrder && old.StockQuantity != p.StockQuantity {
 				change.Stock = &[2]int64{int64(old.StockQuantity), int64(p.StockQuantity)}
 			}
 			textErr := t.changeTexts(&change, old, p, cell("description"))
@@ -615,7 +617,9 @@ func (s *ProductService) planTable(ctx context.Context, workspaceID int, t impor
 						zerosAt = fmt.Sprintf("%s in row %d and %s", row.product.SKU, row.Line, alike.sku)
 					}
 				}
-				unsold[row.product.Status]++
+				if !row.product.MadeToOrder { // a menu's drafts are counted on its own page (#1103)
+					unsold[row.product.Status]++
+				}
 				named[strings.ToLower(row.product.Name)] = true
 				if row.product.Family != "" {
 					variants[variantKey(row.product)] = true

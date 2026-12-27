@@ -195,6 +195,7 @@ closed  GET /products/counts/{id}
 closed  POST /products/counts/{id}
 closed  /products/import
 closed  /products/import/
+closed  POST /products/import/menu
 closed  GET /purchasing/buy
 closed  GET /purchasing/buy/example
 closed  POST /purchasing/buy
@@ -287,11 +288,15 @@ closed  POST /routines/site
 closed  POST /routines/settings
 closed  POST /routines/stage
 closed  POST /routines/import
+closed  GET /routines/template
 closed  POST /routines/approve
 closed  POST /routines/discard
 closed  POST /routines/estimates
 closed  POST /routines/{id}/edit
 closed  POST /routines/{id}/status
+closed  GET /routines/fit
+closed  POST /routines/fit/apply
+closed  POST /routines/fit/undo/{batch}
 closed  GET /rounds/{id}
 closed  GET /rounds/{id}/photo
 closed  POST /rounds/{id}/done
@@ -327,6 +332,9 @@ closed  GET /bulk-edit/{kind}/{id}
 closed  POST /bulk-edit/{kind}/{id}/apply
 closed  POST /bulk-edit/{kind}/{id}/undo
 closed  GET /executive/products
+closed  GET /food-costs
+closed  POST /food-costs/method
+closed  POST /food-costs/estimates
 closed  /register-report
 closed  /register-report/
 closed  GET /admin/clean-slate

@@ -78,7 +78,10 @@ type WeekProblem struct {
 // ResultRow is one measure. A side with no figure says why.
 type ResultRow struct {
 	Name, About, Before, After, WhyBefore, WhyAfter, Change string
-	Better, Worse                                           bool
+	// Note qualifies the figures, as "incomplete" does when part of a
+	// gross profit rests on the owner's estimates for dishes (#1158).
+	Note          string
+	Better, Worse bool
 }
 
 // ResultRecord is how complete the baseline is for one kind of record.
@@ -251,4 +254,32 @@ type RoundPersonRow struct {
 	Name           string
 	Done, Late     int
 	Hours, PerHour string
+}
+
+// RoutineImportView is what a spreadsheet would add, before anything is
+// saved (/routines/import).
+type RoutineImportView struct {
+	Data           string // the file, sent back with the owner's choice
+	Sheet          string // the worksheet read; "" for CSV
+	Choose         []RoutineImportSheet
+	Hidden, Others []string // worksheets not read
+	HiddenRows     string   // rows hidden in Excel, read all the same
+	Rows           []RoutineImportRow
+	New, Have      int
+}
+
+// RoutineImportSheet is a worksheet to choose.
+type RoutineImportSheet struct {
+	Name           string
+	Hidden, Unread bool
+	Rows           int // under the headings
+}
+
+// RoutineImportRow is one row as it would be saved.
+type RoutineImportRow struct {
+	Line                                  int
+	Title, HowOften, Who, Where, Priority string
+	Due                                   string
+	Steps, Proof                          []string
+	Approval, Have                        bool
 }
