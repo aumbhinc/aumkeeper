@@ -21,6 +21,8 @@ type ImportProductsHandler struct {
 	// background (#627). nil (no database) leaves the one-request import,
 	// whose commit also serves previews opened before a deploy.
 	Imports *services.ProductImports
+	// Ents says whether the business's plan includes reading menus (#1103).
+	Ents Entitlements
 }
 
 func NewImportProductsHandler(r *render.Renderer, s *services.ProductService) *ImportProductsHandler {
@@ -80,6 +82,8 @@ func (h *ImportProductsHandler) ServeHTTP(w http.ResponseWriter, r *http.Request
 			return
 		}
 		h.show(w, http.StatusOK, render.ImportProductsView{Stage: "form", Menu: importsMenu(r), Recent: h.recent(r)})
+	case r.URL.Path == menuImportPath && r.Method == http.MethodPost && h.Imports.Menus():
+		h.readMenu(w, r)
 	case h.Imports != nil && r.URL.Path == "/products/import" && r.Method == http.MethodPost:
 		h.upload(w, r)
 	case h.Imports != nil && importPath.MatchString(r.URL.Path):
@@ -96,6 +100,7 @@ func (h *ImportProductsHandler) ServeHTTP(w http.ResponseWriter, r *http.Request
 
 func (h *ImportProductsHandler) show(w http.ResponseWriter, status int, v render.ImportProductsView) {
 	v.Files = h.Imports != nil
+	v.Menus = h.Imports.Menus()
 	if h.Renderer == nil {
 		http.Error(w, "Import is unavailable right now.", http.StatusServiceUnavailable)
 		return
