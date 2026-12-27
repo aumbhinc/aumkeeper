@@ -102,6 +102,10 @@ func (h *TasksHandler) bulk(w http.ResponseWriter, r *http.Request) {
 			ids = append(ids, id)
 		}
 	}
+	if action := r.PostForm.Get("action"); action == "move" || action == "milestone" {
+		h.changeProject(w, r, next, ids)
+		return
+	}
 	if len(ids) == 0 {
 		http.Redirect(w, r, withParam(next, "err", "task_bulk_none", 0), http.StatusSeeOther)
 		return

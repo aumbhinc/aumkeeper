@@ -47,6 +47,7 @@ func NewTasksHandler(r *render.Renderer, tasks *services.TaskService, staff *ser
 // TaskNotices are the messages after a task change, keyed by the msg
 // parameter (shared with the staff page).
 var TaskNotices = map[string]string{
+	"project_moved": "Selected tasks moved.", "milestone_saved": "Milestone saved. Select tasks and choose Move to milestone.",
 	"task_added":          "Task added.",
 	"task_start":          "Task started.",
 	"task_done":           "Task marked done. If it needs checking, it's now waiting for an owner or admin.",
@@ -72,6 +73,7 @@ var TaskNotices = map[string]string{
 // TaskErrors are the messages after a failed task change, keyed by the
 // err parameter.
 var TaskErrors = map[string]string{
+	"project_invalid":       "No changes saved. Check the selection and make sure the milestone falls on or before the project target.",
 	"task_missing":          "That task no longer exists.",
 	"task_forbidden":        "Only owners and admins can delete tasks.",
 	"task_cancel_forbidden": "Only owners and admins can cancel tasks.",
@@ -161,6 +163,9 @@ func (h *TasksHandler) list(w http.ResponseWriter, r *http.Request) {
 		loc := config.BusinessLocation(r.Context(), h.Location)
 		domain.SortByUrgency(tasks, config.BusinessDate(h.Now(), loc))
 		view.Rows = TaskRows(tasks, h.Now(), loc)
+		if view.CanDelete && !view.Unavailable {
+			h.loadProjects(r, &view, config.BusinessDate(h.Now(), loc).Format(time.DateOnly))
+		}
 		if view.Filter == "open" {
 			view.Attention = TaskAttentionFor(view.Rows, view.CanDelete)
 			view.Focus, view.FocusLabel, view.Rows = FocusTasks(view.Rows, q.Get("focus"), view.CanDelete)
