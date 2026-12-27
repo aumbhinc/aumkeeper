@@ -29,6 +29,36 @@
             </div>
         </div>
 
+        {{ if .ProjectsUnavailable }}<p role="alert">Projects could not load. Refresh to try again.</p>{{ end }}
+        {{ if .ProjectTools }}
+        <details class="project-panel" {{ if .Milestones }}open{{ end }}>
+            <summary>Projects &amp; milestones</summary>
+            {{ $previous := 0 }}
+            {{ range .Milestones }}
+                {{ if ne $previous .ProjectID }}<h3>{{ .Project }}</h3><span class="muted">{{ .CompletedMilestones }} of {{ .MilestoneCount }} milestones complete · Target {{ .Target }}</span>{{ $previous = .ProjectID }}{{ end }}
+                <div class="project-line">
+                    <strong>{{ .Title }}</strong>
+                    <span>{{ if .Overdue }}<b class="project-late">Overdue</b> · {{ end }}Due {{ .Due }}</span>
+                    {{ if .Total }}<progress aria-label="{{ .Title }}" max="{{ .Total }}" value="{{ .Done }}"></progress> {{ .Done }}/{{ .Total }} done{{ else }}No active tasks{{ end }}
+                </div>
+            {{ end }}
+            <details>
+                <summary>Add a project or milestone</summary>
+                <form class="project-line" method="POST" action="/tasks/bulk">
+                    <input type="hidden" name="next" value="{{ .Next }}">
+                    <label>Project<select name="project_id">
+                        <option value="0">New project</option>
+                        {{ $last := 0 }}{{ range .Milestones }}{{ if ne $last .ProjectID }}<option value="{{ .ProjectID }}">{{ .Project }}</option>{{ $last = .ProjectID }}{{ end }}{{ end }}
+                    </select></label>
+                    <label>New project name<input name="project" maxlength="100"></label>
+                    <label>New project target<input name="target" type="date"></label>
+                    <label>Milestone<input required name="milestone" maxlength="100"></label>
+                    <label>Due by<input required name="due" type="date"></label>
+                    <button class="btn btn-primary" name="action" value="milestone">Save milestone</button>
+                </form>
+            </details>
+        </details>
+        {{ end }}
         <form class="task-filters" method="GET" action="/tasks">
             <div class="tabs" role="group" aria-label="Status">
                 {{ $f := .Filter }}{{ $s := .StaffFilter }}
@@ -77,6 +107,14 @@
                 {{ range .Staff }}<option value="{{ .Value }}">{{ .Label }}</option>{{ end }}
             </select>
             <button class="act primary" type="submit" name="action" value="assign">Assign</button>
+            {{ if .Milestones }}
+            <select aria-label="Destination milestone" name="destination">
+                <option value="" disabled selected>Choose milestone</option>
+                <option value="0">Standalone task</option>
+                {{ range .Milestones }}<option value="{{ .ID }}">{{ .Project }} / {{ .Title }}</option>{{ end }}
+            </select>
+            <button class="act" name="action" value="move">Move to milestone</button>
+            {{ end }}
             <details class="bulk-cancel">
                 <summary class="act">Cancel tasks</summary>
                 <div class="bulk-cancel-panel">
@@ -121,6 +159,7 @@
         <label class="task-select"><input type="checkbox" name="id" value="{{ $t.ID }}" form="task-bulk" data-bulk-pick><span class="sr-only">Select {{ $t.Title }}</span></label>
         {{ end }}
         <div class="task-main">
+            {{ with $t.Milestone }}<div class="muted">{{ . }}</div>{{ end }}
             <div class="task-titlerow">
                 <h3 class="task-title">{{ $t.Title }}</h3>
                 <span class="status {{ $t.Status }}">{{ $t.StatusLabel }}</span>
@@ -483,6 +522,14 @@ textarea{width:100%;font:inherit;padding:10px 12px;border:1px solid var(--field-
 .bulk-cancel > summary{list-style:none}
 .bulk-cancel > summary::-webkit-details-marker{display:none}
 .bulk-cancel-panel{position:absolute;right:0;bottom:56px;width:min(300px,80vw);display:flex;flex-direction:column;gap:8px;padding:12px;border-radius:14px;background:var(--bg);color:var(--text);box-shadow:0 12px 32px rgba(15,23,42,.25)}
+.project-panel{margin:12px 0;overflow-wrap:anywhere}
+.project-panel summary{cursor:pointer;padding:12px 0;font-weight:600}
+.project-panel h3{margin:12px 0 2px}
+.project-line{display:flex;align-items:center;flex-wrap:wrap;gap:12px;padding:12px 0;border-bottom:1px solid var(--line)}
+.project-line strong{flex:1 1 180px}
+.project-line label{display:grid;gap:5px;max-width:100%}
+.project-line input,.project-line select{min-width:0;min-height:44px;font-size:16px}
+.project-late{color:var(--danger)}
 .bulk-cancel-panel input{min-height:44px;font-size:16px}
 .task-bulk .bulk-cancel-panel .act.primary{background:var(--action);color:var(--bg);border-color:var(--action)}
 .task-empty{list-style:none;text-align:center;padding:36px 16px;color:var(--text-muted)}

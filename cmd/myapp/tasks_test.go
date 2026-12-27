@@ -63,6 +63,7 @@ func TestTasksFlow(t *testing.T) {
 		mux := http.NewServeMux()
 		h := asAccount(acct, handlers.NewTasksHandler(r, taskSvc, staffSvc, time.UTC))
 		mux.Handle("/tasks", h)
+		mux.Handle("POST /tasks/bulk", h)
 		mux.Handle("/addtask", h)
 		mux.Handle("POST /tasks/{id}/action", h)
 		mux.Handle("POST /tasks/{id}/delete", h)
@@ -136,6 +137,22 @@ func TestTasksFlow(t *testing.T) {
 	}
 
 	restock := taskID("Restock counter")
+	rec = do(alice, http.MethodPost, "/tasks/bulk", url.Values{"action": {"milestone"}, "project_id": {"0"}, "project": {"Store refit"}, "target": {"2028-01-01"}, "milestone": {"Counters ready"}, "due": {"2027-12-01"}})
+	if !strings.Contains(rec.Header().Get("Location"), "milestone_saved") {
+		t.Fatal(rec.Header())
+	}
+	ms, err := taskSvc.Projects().Milestones(ctx, alice.Workspace.ID)
+	if err != nil || len(ms) != 1 {
+		t.Fatal(ms, err)
+	}
+	do(alice, http.MethodPost, "/tasks/bulk", url.Values{"action": {"move"}, "id": {strconv.Itoa(restock)}, "destination": {strconv.Itoa(ms[0].ID)}})
+	page := do(alice, http.MethodGet, "/tasks", nil).Body.String()
+	if !strings.Contains(page, "Store refit / Counters ready") || !strings.Contains(page, "0/1 done") {
+		t.Error("missing milestone or progress")
+	}
+	if strings.Contains(do(bob, http.MethodGet, "/tasks", nil).Body.String(), "Store refit") {
+		t.Error("project leaked")
+	}
 	staffPage := do(alice, http.MethodGet, "/staffs?staff="+strconv.Itoa(jane)+"&msg=task_added", nil).Body.String()
 	for _, want := range []string{"Restock counter", "1 open", "Task added.", "Overdue · Jan 3", "High priority"} {
 		if !strings.Contains(staffPage, want) {
