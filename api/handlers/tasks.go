@@ -166,15 +166,19 @@ func (h *TasksHandler) list(w http.ResponseWriter, r *http.Request) {
 		if view.CanDelete && !view.Unavailable {
 			h.loadProjects(r, &view, config.BusinessDate(h.Now(), loc).Format(time.DateOnly))
 		}
-		if view.Filter == "open" {
-			view.Attention = TaskAttentionFor(view.Rows, view.CanDelete)
-			view.Focus, view.FocusLabel, view.Rows = FocusTasks(view.Rows, q.Get("focus"), view.CanDelete)
-		}
 		AttachTaskMedia(r, h.Tasks, view.Rows)
 		MarkTaskPermissions(r, h.Tasks, view.Rows)
 		if err := AttachTaskIssues(r, h.Tasks, view.Rows); err != nil {
 			log.Println("❌ list task issues:", err)
 			view.IssuesUnavailable = true
+		}
+		if view.Filter == "open" {
+			view.Attention = TaskAttentionFor(view.Rows, view.CanDelete)
+			focus := q.Get("focus")
+			if view.IssuesUnavailable && focus == "issues" {
+				focus = ""
+			}
+			view.Focus, view.FocusLabel, view.Rows = FocusTasks(view.Rows, focus, view.CanDelete)
 		}
 		if err := AttachTaskComments(r, h.Tasks, view.Rows, loc); err != nil {
 			log.Println("❌ list task comments:", err)
@@ -182,7 +186,7 @@ func (h *TasksHandler) list(w http.ResponseWriter, r *http.Request) {
 	}
 
 	h.Renderer.OK(w, "tasks", &render.RenderData{
-		Title: "Tasks", Description: "Work assigned to your staff", Page: "tasks",
+		Title: "Aum To-Do", Description: "Work assigned to your staff", Page: "tasks",
 		Account: accountFor(r), Auth: render.AuthView{UserEmail: accountFor(r).Email}, Tasks: view,
 	})
 }
