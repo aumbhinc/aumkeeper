@@ -6,6 +6,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"os"
+	"os/exec"
 	"strings"
 	"testing"
 	"time"
@@ -22,10 +23,15 @@ func TestHistoryShowsBusinessTime(t *testing.T) {
 	if dbURL == "" {
 		t.Skip("TEST_DATABASE_URL not set")
 	}
-	// Production runs in UTC; pgx reads times in time.Local.
-	local := time.Local
-	time.Local = time.UTC
-	t.Cleanup(func() { time.Local = local })
+	// Match production without changing time.Local under pgx goroutines.
+	if os.Getenv("TZ") != "UTC" {
+		cmd := exec.Command(os.Args[0], "-test.run=^TestHistoryShowsBusinessTime$", "-test.v")
+		cmd.Env = append(os.Environ(), "TZ=UTC")
+		if out, err := cmd.CombinedOutput(); err != nil {
+			t.Fatalf("history test in UTC: %v\n%s", err, out)
+		}
+		return
+	}
 	ctx := context.Background()
 	pool := isolatedPool(t, ctx, dbURL, "e2e_history_time")
 	if err := db.Migrate(ctx, pool); err != nil {
