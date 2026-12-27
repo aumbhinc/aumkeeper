@@ -124,6 +124,23 @@ func TestProductImportFreeDishNeedsTheOwnersTick(t *testing.T) {
 		t.Errorf("soup: tracks stock %v at %v; want a free dish", track, price)
 	}
 
+	// The owner prices it on the product page, then undoes the import: the
+	// import never changed the price, so the undo still puts stock tracking
+	// back and leaves the owner's price as it is (review of #1783).
+	if _, err := pool.Exec(ctx, `UPDATE products SET price = 6 WHERE id = $1`, soup.ID); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.Undo(ctx, ws, i.ID); err != nil {
+		t.Fatal(err)
+	}
+	work(t, ctx, s)
+	if i = getImport(t, ctx, s, ws, i.ID); i.Status != domain.ImportUndone || i.Restored != 1 {
+		t.Fatalf("undo after a price edit: %s, %d restored; want undone, 1", i.Status, i.Restored)
+	}
+	if track, price := state(soup.ID); !track || price != 6 {
+		t.Errorf("after the undo: tracks stock %v at %v; want true at the owner's 6", track, price)
+	}
+
 	// Shown at 4.50, approved, and the price is taken off before it runs:
 	// the row is left alone, since nobody approved a dish at 0.
 	broth, i, review := prepare("BROTH", 4.5)
