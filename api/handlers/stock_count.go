@@ -20,6 +20,7 @@ import (
 //	GET  /products/counts        recent counts and the new count form
 //	POST /products/counts        save a draft count, then review it
 //	GET  /products/counts/{id}   review expected vs counted
+//	GET  /products/counts/rows   more of a large catalog's products (#1395)
 //	POST /products/counts/{id}   action=post|discard
 type StockCountHandler struct {
 	Renderer *render.Renderer
@@ -49,6 +50,10 @@ func (h *StockCountHandler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			http.Error(w, "Invalid form submission.", http.StatusBadRequest)
 			return
 		}
+	}
+	if r.PathValue("id") == countRowsID && r.Method == http.MethodGet {
+		h.rows(w, r)
+		return
 	}
 	id, _ := strconv.Atoi(r.PathValue("id"))
 	switch {
@@ -106,7 +111,7 @@ func (h *StockCountHandler) list(w http.ResponseWriter, r *http.Request, status 
 	}
 	var products []repository.CountableProduct
 	if err == nil {
-		products, err = repository.CountableProducts(r.Context(), h.DB, workspaceID(r))
+		products, err = h.countable(r, &v, entered)
 	}
 	if err == nil {
 		var recent []repository.StockCountSummary

@@ -212,11 +212,13 @@ details.pu-card summary{cursor:pointer;font-weight:600;min-height:44px;display:f
       <form method="post" action="/purchasing/orders" class="pu-grid">
         <input type="hidden" name="token" value="{{ $v.Token }}">
         <label class="pu-field">Supplier<select name="supplier" required>{{ range $v.Suppliers }}<option value="{{ .ID }}">{{ .Name }}</option>{{ end }}</select></label>
+        {{ if $v.TypedProducts }}<p class="pu-sub">You have {{ $v.AllProducts }} products, too many for one list. Type each product's name, SKU or barcode: the first {{ $v.ListedProducts }} by name are suggested as you type, and any other is found when you save.</p>
+        <datalist id="pu-products">{{ range $v.Products }}<option value="{{ .Typed }}"></option>{{ end }}</datalist>{{ end }}
         <p class="pu-sub" id="pu-case-hint">Buying by the case? Fill in how many units are in a case. Then the order is that many cases, and the cost is the cost of one case. Leave it blank for single units.</p>
         <div class="pu-row pu-head" aria-hidden="true"><span>Product</span><span>Units, or cases</span><span>Units in a case</span><span>Cost of one unit, or one case</span></div>
         {{ range $v.LineSlots }}
         <div class="pu-row">
-          <select name="product" aria-label="Product"><option value="">Product</option>{{ range $v.Products }}<option value="{{ .ID }}">{{ .Label }}</option>{{ end }}</select>
+          {{ if $v.TypedProducts }}<input name="item" list="pu-products" aria-label="Product: name, SKU or barcode" placeholder="Product" autocomplete="off">{{ else }}<select name="product" aria-label="Product"><option value="">Product</option>{{ range $v.Products }}<option value="{{ .ID }}">{{ .Label }}</option>{{ end }}</select>{{ end }}
           <input name="units" inputmode="numeric" placeholder="How many" aria-label="Units, or cases">
           <input name="caseUnits" inputmode="numeric" placeholder="1" aria-label="Units in a case, blank for single units" aria-describedby="pu-case-hint">
           <input name="cost" inputmode="decimal" placeholder="Cost" aria-label="Cost of one unit, or of one case">

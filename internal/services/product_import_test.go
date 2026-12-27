@@ -250,6 +250,12 @@ func TestImportRefusesMalformedCSV(t *testing.T) {
 		// Every row cut in two, under headings with a spare empty one.
 		"name,price,stock,\nTea,2,99,5\nMug,3,50,1\n":    "lines 2, 3 don't",
 		"name,price,stock,,\nTea,2,99,5,\nMug,3,50,1,\n": "lines 2, 3 don't",
+		// Spare separators still have to be the same on every row, and
+		// hold nothing.
+		"name,price,stock,,,\nTea,2,99,5\nMug,3,50,1\n":                "lines 2, 3 don't",
+		"name,price,stock\nTea,2,1,,\nMug,3,4,,new\nPan,4,2,,\n":       "line 3 doesn't",
+		"name,price,stock\nTea,2,1,,\nMug,3,4\nPan,4,2,,\nCup,1,1,,\n": "line 3 doesn't",
+		"name,price,stock\nTea,2,1,,,\nMug,3,4,,\nPan,4,2,,,\n":        "line 3 doesn't",
 		many: "lines 22, 23, 24, 25, 26 and 4 more don't",
 	} {
 		r, ok := reading(t, src, ImportMapping{})
@@ -262,6 +268,14 @@ func TestImportRefusesMalformedCSV(t *testing.T) {
 		"name,price,stock\nTea,2,1,\nMug,3,4,\n":  {"Tea 2 1", "Mug 3 4"},
 		"name,price,stock,\nTea,2,1,\nMug,3,4,\n": {"Tea 2 1", "Mug 3 4"},
 		"name,price,stock,\nTea,2,1\nMug,3,4\n":   {"Tea 2 1", "Mug 3 4"},
+		// As many spare separators as a spreadsheet left (#1395).
+		"name,price,stock,,\nTea,2,1\nMug,3,4\n":     {"Tea 2 1", "Mug 3 4"},
+		"name,price,stock,,,,\nTea,2,1\nMug,3,4\n":   {"Tea 2 1", "Mug 3 4"},
+		"name,price,stock\nTea,2,1,,\nMug,3,4,,\n":   {"Tea 2 1", "Mug 3 4"},
+		"name,price,stock\nTea,2,1,,,\nMug,3,4,,,\n": {"Tea 2 1", "Mug 3 4"},
+		"name,price,stock,,\nTea,2,1,\nMug,3,4,\n":   {"Tea 2 1", "Mug 3 4"},
+		// A long description on several lines in the last column.
+		"name,price,description\nTea,2,\"Soft, warm\nand green, too\"\nMug,3,x\nPan,4,\"a,\nb\nc\"\n": {"Tea 2 0", "Mug 3 0", "Pan 4 0"},
 		// Titles above the headings, and section names and totals between
 		// the products, are often printed short.
 		"Item list\nPrinted,Dec 20\nname,price,stock\nDRINKS\nTea,2,1\nTotal,1\n": {
@@ -1087,5 +1101,14 @@ func TestProductImportLargeCatalog(t *testing.T) {
 	t.Logf("%d rows: read %v, check %v, add %v, undo %v", MaxUploadRows, up, check, add, time.Since(t0))
 	if i = getImport(t, ctx, s, ws, id); i.Removed != MaxUploadRows {
 		t.Fatalf("undo: %+v", i)
+	}
+}
+
+// A note typed beside the last heading refuses the file, and the message
+// says that this can be why (#1395).
+func TestImportNamesAColumnWithoutAHeading(t *testing.T) {
+	r, ok := reading(t, "name,price,stock\nTea,2,1,fragile\nMug,3,4,\nPan,4,2,\n", ImportMapping{})
+	if ok || !strings.Contains(r.broken, "line 2 doesn't") || !strings.Contains(r.broken, "or a note in a column without a heading") {
+		t.Errorf("ok %v, %q", ok, r.broken)
 	}
 }

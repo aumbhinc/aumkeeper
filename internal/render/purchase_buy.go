@@ -20,6 +20,10 @@ type PurchaseBuyView struct {
 	Pay          string // "", "owed" or a pay account's id
 	PayAccounts  []PayAccountOption
 
+	// ProductsInAll counts the active products when there are more than
+	// Products suggests, otherwise 0 (#1395).
+	ProductsInAll int
+
 	// FromInvoice is set when Aum filled the form in from an invoice.
 	FromInvoice bool
 	// FromFile is set when it was filled in from the supplier's file (#1760),
@@ -115,3 +119,8 @@ type PurchaseBuyCheckLine struct {
 	OldMargin, Margin string // "40%", "" when it can't be stated
 	MarginDrop        bool
 }
+
+// AllProducts and ListedProducts are ProductsInAll and how many are
+// suggested, written with thousands apart.
+func (v PurchaseBuyView) AllProducts() string    { return groupThousands(v.ProductsInAll) }
+func (v PurchaseBuyView) ListedProducts() string { return groupThousands(len(v.Products)) }
