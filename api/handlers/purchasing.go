@@ -229,8 +229,15 @@ func (h *PurchasingHandler) overview(w http.ResponseWriter, r *http.Request, sta
 	if err != nil {
 		fail("products", err)
 	}
+	if len(products) >= repository.PurchasableLimit {
+		n, err := repository.PurchasableCount(ctx, h.Pool, ws)
+		if err != nil {
+			fail("products", err)
+		}
+		v.ProductsInAll = n
+	}
 	for _, p := range products {
-		v.Products = append(v.Products, render.PurchaseProductOption{ID: p.ID,
+		v.Products = append(v.Products, render.PurchaseProductOption{ID: p.ID, Typed: buyLabel(domain.Product{Name: p.Name, SKU: p.SKU}),
 			Label: fmt.Sprintf("%s (%s) · %d on hand", p.Name, p.SKU, p.Stock), UnitCost: plainCents(p.CostCents)})
 	}
 	h.render(w, r, status, "Purchasing", v)
@@ -313,6 +320,11 @@ func (h *PurchasingHandler) createOrder(w http.ResponseWriter, r *http.Request, 
 		o, err = repository.CreateDraftFromReorder(ctx, h.Pool, ws, supplierID, ids, key, acct.User)
 	} else {
 		products, units, costs := r.PostForm["product"], r.PostForm["units"], r.PostForm["cost"]
+		// A catalog too large to list has its products typed (#1395).
+		items, typed := r.PostForm["item"]
+		if typed {
+			products = items
+		}
 		sizes := r.PostForm["caseUnits"]
 		var lines []repository.POLineInput
 		for i, ps := range products {
@@ -320,6 +332,18 @@ func (h *PurchasingHandler) createOrder(w http.ResponseWriter, r *http.Request, 
 				continue // an unused row
 			}
 			pid, err1 := strconv.Atoi(ps)
+			if typed {
+				var why string
+				if pid, why, err1 = h.namedProduct(r, ps); why != "" {
+					h.overview(w, r, http.StatusBadRequest, why)
+					return
+				}
+				if err1 != nil {
+					log.Println("❌ Purchasing find product:", err1)
+					h.overview(w, r, http.StatusInternalServerError, "The order could not be saved. Please try again.")
+					return
+				}
+			}
 			var u string
 			var c string
 			if i < len(units) {
@@ -329,6 +353,11 @@ func (h *PurchasingHandler) createOrder(w http.ResponseWriter, r *http.Request, 
 				c = costs[i]
 			}
 			n, err2 := strconv.Atoi(strings.TrimSpace(u))
+			c, typedErr := typedMoney(r, c)
+			if typedErr != nil {
+				h.overview(w, r, http.StatusBadRequest, typedErr.Error())
+				return
+			}
 			cents, okCost := poParseCents(c)
 			if err1 != nil || err2 != nil || n <= 0 || !okCost {
 				h.overview(w, r, http.StatusBadRequest, "For each product, enter whole units above zero and a unit cost such as 3.00.")
@@ -554,6 +583,8 @@ func (h *PurchasingHandler) receive(w http.ResponseWriter, r *http.Request, acct
 		h.order(w, r, id, http.StatusConflict, "That is more than is still expected on a line, so nothing was received. If the supplier sent extra, receive what was ordered and add the rest on the product page.", entered)
 	case errors.Is(err, repository.ErrPOState):
 		h.order(w, r, id, http.StatusConflict, "This order can't take deliveries now. Approve it first, or it is already closed.", nil)
+	case errors.Is(err, repository.ErrStockNotTracked):
+		h.order(w, r, id, http.StatusConflict, "A product on this delivery is now made to order, so its stock is not tracked and nothing was received. Clear that line, or untick Made to order on the product page first.", entered)
 	case errors.Is(err, repository.ErrPOReceiveLine):
 		h.order(w, r, id, http.StatusBadRequest, "One of those lines is not on this order. Refresh the page and try again.", nil)
 	case errors.Is(err, repository.ErrPOKey), errors.Is(err, repository.ErrPOText):
@@ -576,7 +607,12 @@ func (h *PurchasingHandler) today(r *http.Request) time.Time {
 }
 
 func (h *PurchasingHandler) bill(w http.ResponseWriter, r *http.Request, acct domain.Account, id int64) {
-	cents, ok := poParseCents(r.PostFormValue("amount"))
+	typed, err := typedMoney(r, r.PostFormValue("amount"))
+	if err != nil {
+		h.order(w, r, id, http.StatusBadRequest, err.Error(), nil)
+		return
+	}
+	cents, ok := poParseCents(typed)
 	if !ok || cents <= 0 {
 		h.order(w, r, id, http.StatusBadRequest, "Enter the bill's total, such as 30.00.", nil)
 		return
@@ -631,7 +667,12 @@ func (h *PurchasingHandler) bill(w http.ResponseWriter, r *http.Request, acct do
 }
 
 func (h *PurchasingHandler) pay(w http.ResponseWriter, r *http.Request, acct domain.Account, id int64) {
-	cents, ok := poParseCents(r.PostFormValue("amount"))
+	typed, err := typedMoney(r, r.PostFormValue("amount"))
+	if err != nil {
+		h.order(w, r, id, http.StatusBadRequest, err.Error(), nil)
+		return
+	}
+	cents, ok := poParseCents(typed)
 	if !ok || cents <= 0 {
 		h.order(w, r, id, http.StatusBadRequest, "Enter the amount paid, such as 20.00.", nil)
 		return
@@ -667,4 +708,20 @@ func (h *PurchasingHandler) pay(w http.ResponseWriter, r *http.Request, acct dom
 	default:
 		http.Redirect(w, r, fmt.Sprintf("%s/orders/%d?done=paid", PurchasingPath, id), http.StatusSeeOther)
 	}
+}
+
+// namedProduct is the active, stock-tracked product that typed text names,
+// as Record a purchase finds it: "Name (SKU)" from the list, a SKU, a barcode or a whole
+// name. why says what to do when it names none, or more than one.
+func (h *PurchasingHandler) namedProduct(r *http.Request, text string) (id int, why string, err error) {
+	ids, err := repository.StockedProductsNamed(r.Context(), h.Pool, workspaceID(r), text)
+	switch {
+	case err != nil:
+		return 0, "", err
+	case len(ids) > 1:
+		return 0, fmt.Sprintf("More than one of your products is called “%s”. Pick it from the list, or type its SKU.", clip(strings.TrimSpace(text), 80)), nil
+	case len(ids) == 0:
+		return 0, fmt.Sprintf("“%s” is not an active product in your catalog. Pick it from the list, or type its SKU or barcode.", clip(strings.TrimSpace(text), 80)), nil
+	}
+	return ids[0], "", nil
 }

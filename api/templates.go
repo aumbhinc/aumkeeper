@@ -57,9 +57,12 @@ func FuncMap() template.FuncMap {
 		"earlyAccess": func() bool { return domain.EarlyAccess },
 		// The owner's canonical plan offer, from the plan catalog (#731).
 		// Pages use these for their early-access-off wording.
-		"offerBrief":   domain.OfferCopyBrief,
-		"offerAfter":   domain.OfferAfter,
-		"offerPromise": func() string { return domain.OfferPromise },
+		"offerBrief": domain.OfferCopyBrief,
+		"offerAfter": domain.OfferAfter,
+		// The same, for a signed-in business: "US$" when it uses another
+		// currency (#1343).
+		"offerAfterFor": domain.OfferAfterFor,
+		"offerPromise":  func() string { return domain.OfferPromise },
 		// The plan catalog for pricing cards: prices and lists come from it.
 		"planCatalog":      domain.Catalog,
 		"planPriceLabel":   domain.PublicPlanPrice,

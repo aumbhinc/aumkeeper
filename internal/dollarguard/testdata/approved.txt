@@ -10,3 +10,5 @@ internal/lifecycle/pricing_notice.go	Email about AumKeeper plan prices
 internal/lifecycle/trial.go	Emails about AumKeeper plan prices
 internal/render/money.go	The shared formatter behind render.USD
 internal/services/plan_payments.go	AumKeeper plan payments and refunds
+cmd/menueval/main.go	AumKeeper's own AI spend on a test menu, a developer tool
+internal/assistant/menu.go	Reads the currency marks printed on a menu, and tells the model about them; it formats no amount

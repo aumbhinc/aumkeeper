@@ -1,0 +1,56 @@
+{{ define "routine_fit" }}
+<!DOCTYPE html>
+<html lang="en" class="dark-ready">
+<head>
+{{ template "auth_head" . }}
+{{ template "round_styles" }}
+<style>
+.fit-weeks{display:flex;gap:12px;flex-wrap:wrap;align-items:center}
+.fit-over{color:var(--problem);font-weight:600}
+.fit-undo{display:inline;margin-left:8px}
+</style>
+</head>
+<body>
+{{ template "app_nav" (dict "Active" "staffs" "Account" $.Account) }}
+{{ template "auth_nav" . }}
+{{ template "staff_tabs" "routines" }}
+<main class="page wide">
+  {{ with .Fit }}{{ $v := . }}
+  {{ with .Error }}<div class="alert alert-error" role="alert">{{ . }}</div>{{ end }}
+  {{ with .Notice }}<div class="alert alert-notice" role="status">{{ . }}{{ if $v.Batch }}<form method="POST" action="/routines/fit/undo/{{ $v.Batch }}" class="fit-undo"><input type="hidden" name="week" value="{{ $v.Week }}"><button class="btn" type="submit">Undo</button></form>{{ end }}
+    {{ with $v.Changed }}<ul class="rd-list">{{ range . }}<li class="rd-row"><span class="rd-main"><b>{{ .Title }}</b><span class="rd-meta">Was: {{ .From }}. Now: {{ .To }}</span></span></li>{{ end }}</ul>{{ end }}</div>{{ end }}
+  <section class="card">
+    <p><a class="back-link" href="/routines">&larr; Routines</a></p>
+    <h1>Can this week's crew do it?</h1>
+    <p class="fit-weeks"><a href="/routines/fit?week={{ .PrevWeek }}">&larr; Week before</a><b>{{ .WeekLabel }}</b><a href="/routines/fit?week={{ .NextWeek }}">Week after &rarr;</a></p>
+    <p class="rd-hint">This compares the people on your published schedule, shift by shift, with the routines that are on. A shift nobody is planned for counts as empty. It counts {{ .Free }}% of each shift as free for this work; the rest goes to customers, cooking and breaks. <a href="/routines/workload">Try other numbers</a>.</p>
+    {{ with .Why }}<p>{{ . }}</p>{{ end }}
+    {{ if .Checked }}{{ if not .Shifts }}<p>Everything fits this week's crew.</p>{{ else }}
+    <p class="fit-over">{{ len .Shifts }} {{ if eq (len .Shifts) 1 }}shift{{ else }}shifts{{ end }} can't do all their work.</p>{{ end }}{{ end }}
+    {{ if .More }}<div class="alert alert-error" role="alert">Some of the work that doesn't fit is for a rule or for safety. It is never moved or made rarer for you, so those shifts need more people. Add someone on the <a href="/schedule?week={{ .Week }}">schedule</a>.</div>{{ end }}
+  </section>
+  {{ range .Shifts }}
+  <section class="card rd-sec">
+    <h2>{{ .Name }}</h2>
+    {{ if eq .People 0 }}<p class="fit-over">Nobody is planned for this shift.</p>{{ else }}<p class="rd-meta">{{ .People }} {{ if eq .People 1 }}person{{ else }}people{{ end }} planned.</p>{{ end }}
+    <ul class="rd-list">{{ range .Conflicts }}<li class="rd-row"><span class="rd-main"><b>{{ .Title }}</b><span class="rd-meta">{{ .At }}: {{ .Why }}</span></span>{{ if .Required }}<span class="rd-tag bad">Needed</span>{{ end }}</li>{{ end }}</ul>
+  </section>
+  {{ end }}
+  {{ if .Moves }}
+  <section class="card rd-sec"><h2>Better times</h2>
+    <p class="rd-hint">Recommended work only, at another time of day; how often stays the same. What a rule or safety asks for is never moved.{{ if .Alone }} Some nights have one person or nobody, so nothing here is moved to a time that would send someone alone outside, into the kitchen or away from the counter at night.{{ end }}</p>
+    <form method="POST" action="/routines/fit/apply">
+      <input type="hidden" name="week" value="{{ .Week }}">
+      <ul class="rd-list">{{ range .Moves }}<li class="rd-row"><input type="hidden" name="move" value="{{ .Pick }}"><span class="rd-main"><b>{{ .Title }}</b><span class="rd-meta">Now: {{ .From }}. Better: {{ .To }}</span></span></li>{{ end }}</ul>
+      <button class="btn btn-primary" type="submit">Use these times</button>
+      <p class="rd-hint">You can undo it right after.</p>
+    </form>
+  </section>
+  {{ else if and .Checked .Shifts }}<p class="rd-hint">No better time was found for the work that doesn't fit. Add people on the schedule, or change the routines yourself.</p>{{ end }}
+  {{ if .Cut }}<p class="rd-hint">There are many routines here, so not every other time was tried. Use these first, then check again.</p>{{ end }}
+  <p class="rd-hint">The minutes are estimates. The schedule says who is planned, not who really comes in.</p>
+  {{ end }}
+</main>
+</body>
+</html>
+{{ end }}

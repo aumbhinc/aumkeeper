@@ -9,7 +9,7 @@ var moneyTables = map[string]bool{
 	"advice_decisions": true, "bank_deposit_matches": true, "bank_deposits": true, "card_settlements": true,
 	"cash_drawer_days": true, "cash_drawer_movements": true, "income_and_expenses": true, "imported_orders": true, "imported_order_lines": true,
 	"invoice_payments": true, "invoices": true, "menu_price_sources": true,
-	"order_items": true, "orders": true, "parked_sales": true, "payroll_lines": true,
+	"order_item_ingredients": true, "order_items": true, "orders": true, "parked_sales": true, "payroll_lines": true,
 	"payroll_runs": true, "pickup_orders": true, "pickup_steps": true, "price_tiers": true,
 	"pricing_checks": true, "product_packs": true, "products": true, "purchase_order_items": true,
 	"returned_payments": true, "sale_reversal_items": true, "sale_reversal_tenders": true, "sale_reversals": true,

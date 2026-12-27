@@ -36,6 +36,11 @@ type PickupWorkflow struct {
 	Items []string
 	// Note is what the customer asked for, such as "No onions".
 	Note string
+	// PrepMinutes is the longest usual preparation time among the order's
+	// lines (#1555), and PrepItem the line it comes from; 0 and "" when no
+	// line's product has one. Read from the products now, as a suggestion.
+	PrepMinutes int
+	PrepItem    string
 }
 
 type PickupNotice struct {
@@ -96,8 +101,16 @@ func (r *PickupWorkflowRepository) Queue(ctx context.Context, workspaceID int) (
 		       ARRAY(SELECT i.quantity || ' × ' || i.name || CASE WHEN p.variant <> '' AND right(lower(i.name), length(p.variant) + 1) <> ' ' || lower(p.variant)
 		                    AND right(i.name, length(p.variant) + 2) <> '(' || p.variant || ')' THEN ' (' || p.variant || ')' ELSE '' END
 		             FROM order_items i JOIN products p ON p.id = i.product_id WHERE i.order_id = pickups.id ORDER BY i.id) AS items, notes,
-		       accept_hours, hold_booked, collect_days, slot_end, reminder, reminded_at
-		FROM pickups WHERE position <= CASE WHEN active THEN 200 ELSE 20 END
+		       accept_hours, hold_booked, collect_days, slot_end, reminder, reminded_at,
+		       prep.minutes, prep.item
+		FROM pickups
+		LEFT JOIN LATERAL (
+		    SELECT p.prep_minutes::int AS minutes, i.name AS item
+		    FROM order_items i JOIN products p ON p.id = i.product_id AND p.workspace_id = $1
+		    WHERE i.order_id = pickups.id AND p.prep_minutes IS NOT NULL
+		    ORDER BY p.prep_minutes DESC, i.id LIMIT 1
+		) prep ON true
+		WHERE position <= CASE WHEN active THEN 200 ELSE 20 END
 		ORDER BY active DESC, position
 	`, workspaceID, domain.OrderChannelOnlinePickup)
 	if err != nil {
@@ -111,14 +124,18 @@ func (r *PickupWorkflowRepository) Queue(ctx context.Context, workspaceID int) (
 		var hours, days *int
 		var hold *bool
 		var slotEnd, reminded *time.Time
-		var reminder *string
+		var reminder, prepItem *string
+		var prepMinutes *int
 		if err := rows.Scan(&row.OrderID, &row.Number, &row.InvoiceID, &row.TaskID, &row.Customer, &row.Stage,
 			&row.Due, &row.CanNotify, &row.Notice, &row.FailedMail, &row.PreparingAt, &row.ReadyAt, &row.CollectedAt, &row.CheckoutEmail, &row.Details,
 			&row.Version, &row.EstimateAt, &row.DeclineReason, &row.UnpaidCents, &row.PlacedAt, &row.Items, &notes,
-			&hours, &hold, &days, &slotEnd, &reminder, &reminded); err != nil {
+			&hours, &hold, &days, &slotEnd, &reminder, &reminded, &prepMinutes, &prepItem); err != nil {
 			return nil, err
 		}
 		row.Note = domain.CustomerNote(notes)
+		if prepMinutes != nil && prepItem != nil {
+			row.PrepMinutes, row.PrepItem = *prepMinutes, *prepItem
+		}
 		if hours != nil && hold != nil && days != nil && row.InvoiceID == 0 {
 			rules := domain.PickupRules{AcceptHours: *hours, HoldBooked: *hold, CollectDays: *days}
 			switch row.Stage {
@@ -288,12 +305,12 @@ type PickupAction struct {
 	// the same code staff use on the invoice page. Only with "decline".
 	ReversePayments bool
 	// Now is the clock for the grace check; zero is now. BusinessDay is the
-	// store-local date that reversal journals, and the invoice of an unpaid
-	// handoff, post on; zero uses Now.
+	// store-local date that reversal journals, and the invoice a handoff
+	// issues, post on; zero uses the business's day at Now.
 	Now         time.Time
 	BusinessDay time.Time
-	// InvoiceDueDays is the terms of the invoice an unpaid handoff issues
-	// (#1108): days from BusinessDay until it is due.
+	// InvoiceDueDays is the terms of the invoice a handoff issues (#1108,
+	// #1663): days from BusinessDay until it is due.
 	InvoiceDueDays int
 	Actor          domain.User
 }
@@ -384,7 +401,9 @@ func (r *PickupWorkflowRepository) Transition(ctx context.Context, workspaceID, 
 	defer tx.Rollback(ctx)
 	// Reversing payments, taking one and invoicing an unpaid handoff follow
 	// the invoice flows' lock order: workspace, then order, then invoice.
-	if a.ReversePayments || a.Payment != nil || (a.Action == "collect" && a.AllowUnpaid) {
+	// Every handover may issue an invoice: an unpaid one (#1108) and a free
+	// one (#1663) too.
+	if a.ReversePayments || a.Payment != nil || a.Action == "collect" {
 		if err := lockDrawerWorkspace(ctx, tx, workspaceID); err != nil {
 			return PickupResult{}, err
 		}
@@ -531,12 +550,35 @@ func (r *PickupWorkflowRepository) Transition(ctx context.Context, workspaceID, 
 		if due > 0 && !a.AllowUnpaid {
 			return PickupResult{}, ErrPickupUnpaid
 		}
-		if due > 0 {
-			if invoiceDue == nil {
-				if err = invoiceUnpaidHandoff(ctx, tx, workspaceID, orderID, now, a); err != nil {
+		if invoiceDue == nil {
+			// No invoice: handed over unpaid (#1108), or given away free
+			// (#1663), whose $0.00 invoice still records what the goods cost.
+			day := a.BusinessDay
+			if day.IsZero() {
+				if day, err = businessDay(ctx, tx, workspaceID, now); err != nil {
 					return PickupResult{}, err
 				}
 			}
+			if _, err = issueHandoverInvoice(ctx, tx, workspaceID, orderID, day, a.InvoiceDueDays, a.Actor.ID); err != nil {
+				return PickupResult{}, err
+			}
+		} else if due == 0 {
+			// A $0.00 invoice created by hand before the handover is
+			// settled now, as the handover's own is, so it never counts as
+			// an overdue invoice. Nothing posts: there is nothing to pay.
+			day := a.BusinessDay
+			if day.IsZero() {
+				if day, err = businessDay(ctx, tx, workspaceID, now); err != nil {
+					return PickupResult{}, err
+				}
+			}
+			if _, err = tx.Exec(ctx, `UPDATE invoices SET status = 'paid', paid_on = $3, updated_at = NOW()
+				WHERE order_id = $1 AND workspace_id = $2 AND status = 'unpaid' AND amount = 0 AND amount_paid = 0`,
+				orderID, workspaceID, time.Date(day.Year(), day.Month(), day.Day(), 0, 0, 0, 0, time.UTC)); err != nil {
+				return PickupResult{}, fmt.Errorf("settle free invoice: %w", err)
+			}
+		}
+		if due > 0 {
 			unpaid = &due
 		} else {
 			a.Reason = "" // nothing owed: no exception to explain
@@ -636,29 +678,4 @@ func takePickupPayment(ctx context.Context, tx pgx.Tx, workspaceID, orderID int,
 		PaidOn: day, Amount: float64(pay.ExpectedCents) / 100, Method: pay.Method,
 		Note: "Paid at pickup handoff", RecordedBy: a.Actor.Email, RequestKey: a.EventKey,
 	}, a.Actor.ID, a.Actor.Email)
-}
-
-// invoiceUnpaidHandoff issues the invoice of an order handed over unpaid
-// that has none (#1108), inside the collect transaction, so the sale, its
-// tax, its cost and what the customer owes reach the books with the handoff.
-// The workspace and order are locked. Stock left when the order was placed
-// and is not moved here. An order has at most one invoice, and a voided one
-// still counts, so an order whose invoice was voided before the handoff gets
-// no new one: it is handed over as before and the pickup check lists it.
-func invoiceUnpaidHandoff(ctx context.Context, tx pgx.Tx, workspaceID, orderID int, now time.Time, a PickupAction) error {
-	var invoiced bool
-	if err := tx.QueryRow(ctx, `SELECT EXISTS (SELECT 1 FROM invoices WHERE order_id = $1 AND workspace_id = $2)`,
-		orderID, workspaceID).Scan(&invoiced); err != nil {
-		return err
-	}
-	if invoiced {
-		return nil
-	}
-	day := a.BusinessDay
-	if day.IsZero() {
-		day = now
-	}
-	day = time.Date(day.Year(), day.Month(), day.Day(), 0, 0, 0, 0, time.UTC)
-	_, err := issueInvoiceTx(ctx, tx, workspaceID, orderID, day, day.AddDate(0, 0, a.InvoiceDueDays), a.Actor.ID)
-	return err
 }

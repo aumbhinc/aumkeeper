@@ -11,6 +11,7 @@ import (
 	"strings"
 
 	"aumkeeper/internal/assistant"
+	"aumkeeper/internal/currency"
 	"aumkeeper/internal/domain"
 	"aumkeeper/internal/repository"
 )
@@ -50,6 +51,7 @@ type SalePreview struct {
 	Lines    []PreviewLine `json:"lines"`
 	Customer string        `json:"customer,omitempty"`
 	Payment  string        `json:"payment"`
+	Currency string        `json:"currency"` // of every amount here
 	Subtotal int64         `json:"subtotal"` // cents
 	Tax      int64         `json:"tax"`
 	Total    int64         `json:"total"`
@@ -356,7 +358,7 @@ func (s *SaleDrafts) Confirm(ctx context.Context, ws, id int, a Approval) (SaleP
 		refuse = &DraftError{Message: strings.Join(pv.Missing, " ")}
 	case a.Quote != pv.Quote:
 		refuse = &DraftError{Stale: true, Message: fmt.Sprintf(
-			"Prices changed since you checked. The total is now $%.2f. Check the sale again, then confirm.", domain.Dollars(pv.Total))}
+			"Prices changed since you checked. The total is now %s. Check the sale again, then confirm.", currency.For(pv.Currency).Plain(pv.Total))}
 	}
 	if refuse != nil {
 		if row.Status == repository.DraftPosting {
@@ -560,7 +562,7 @@ func (s *SaleDrafts) preview(ctx context.Context, row repository.AssistantDraft)
 		return SalePreview{}, err
 	}
 	pv := SalePreview{ID: row.ID, Version: row.Version, Status: row.Status, Customer: d.Customer, Payment: d.Payment,
-		OrderID: row.OrderID, Payments: paymentMethodKeys()}
+		Currency: currency.For(row.Currency).Code, OrderID: row.OrderID, Payments: paymentMethodKeys()}
 	if row.OrderID != 0 {
 		pv.OrderHref = fmt.Sprintf("/orders?id=%d", row.OrderID)
 	}
@@ -584,6 +586,12 @@ func (s *SaleDrafts) preview(ctx context.Context, row repository.AssistantDraft)
 		lines = append(lines, domain.PriceLine{UnitCents: unit, Quantity: l.Quantity, Tax: p.Tax})
 		pl := PreviewLine{ProductID: p.ID, Name: p.Name, Quantity: l.Quantity, Unit: unit, Net: unit * int64(l.Quantity),
 			PriceNote: note, StockBefore: p.StockQuantity, StockAfter: p.StockQuantity - l.Quantity}
+		if p.MadeToOrder {
+			pl.StockAfter = p.StockQuantity
+			if p.SoldOut && (row.Status == repository.DraftPending || row.Status == repository.DraftPosting) {
+				pv.Missing = append(pv.Missing, p.Name+" is marked sold out.")
+			}
+		}
 		if p.Tax != nil {
 			pl.tax = p.Tax.Code()
 		}

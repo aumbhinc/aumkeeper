@@ -20,6 +20,9 @@ type PurchasingView struct {
 	ScanInvoice bool
 	// NewSupplier is what was typed when adding a supplier was refused.
 	NewSupplier *SupplierForm
+	// ProductsInAll counts the active products when there are more than
+	// Products lists, otherwise 0.
+	ProductsInAll int
 }
 
 // ReorderRow is a product at or under its reorder level.
@@ -57,6 +60,27 @@ type PurchaseProductOption struct {
 	ID       int
 	Label    string // "Item WIDGET (WIDGET) · 3 on hand"
 	UnitCost string
+	Typed    string // "Item WIDGET (WIDGET)", as a product is typed
+}
+
+// TypedProducts reports a catalog too large for a list to choose from: the
+// new order form then has products typed, with the first ones suggested
+// (#1395).
+func (v PurchasingView) TypedProducts() bool {
+	return v.ProductsInAll > len(v.Products)
+}
+
+// AllProducts and ListedProducts are ProductsInAll and how many are listed,
+// written with thousands apart: "10,000" and "2,000".
+func (v PurchasingView) AllProducts() string    { return groupThousands(v.ProductsInAll) }
+func (v PurchasingView) ListedProducts() string { return groupThousands(len(v.Products)) }
+
+func groupThousands(n int) string {
+	s := strconv.Itoa(n)
+	for i := len(s) - 3; i > 0; i -= 3 {
+		s = s[:i] + "," + s[i:]
+	}
+	return s
 }
 
 // PurchaseOrderDetail is one order.

@@ -37,7 +37,7 @@ func TestClosedBooksRefuseLedgerEntries(t *testing.T) {
 			t.Errorf("add on the closed day (key %q): %v", key, err)
 		}
 	}
-	if err := ledger.Delete(ctx, f.ws.ID, november.ID); !errors.Is(err, accounting.ErrPeriodClosed) {
+	if err := ledger.Delete(ctx, f.ws.ID, november.ID, 0); !errors.Is(err, accounting.ErrPeriodClosed) {
 		t.Errorf("delete a closed entry: %v", err)
 	}
 	if n := rows(f.ws.ID); n != 1 {
@@ -48,7 +48,7 @@ func TestClosedBooksRefuseLedgerEntries(t *testing.T) {
 		t.Errorf("repeat of a saved entry: %+v, %v", again, err)
 	}
 	// Another business can't learn about the entry, and isn't closed.
-	if err := ledger.Delete(ctx, f.other.ID, november.ID); !errors.Is(err, ErrNotFound) {
+	if err := ledger.Delete(ctx, f.other.ID, november.ID, 0); !errors.Is(err, ErrNotFound) {
 		t.Errorf("another business's delete: %v", err)
 	}
 	if _, err := ledger.Create(ctx, entry(f.other.ID, last, ""), f.other.CreatedBy); err != nil {
@@ -60,13 +60,13 @@ func TestClosedBooksRefuseLedgerEntries(t *testing.T) {
 	if err != nil {
 		t.Fatalf("the refused key must stay usable: %v", err)
 	}
-	if err := ledger.Delete(ctx, f.ws.ID, december.ID); err != nil {
+	if err := ledger.Delete(ctx, f.ws.ID, december.ID, 0); err != nil {
 		t.Errorf("delete an open entry: %v", err)
 	}
 	if err := locks.Reopen(ctx, f.ws.ID, f.ws.CreatedBy, time.Time{}, "Wrong rent"); err != nil {
 		t.Fatal(err)
 	}
-	if err := ledger.Delete(ctx, f.ws.ID, november.ID); err != nil || rows(f.ws.ID) != 0 {
+	if err := ledger.Delete(ctx, f.ws.ID, november.ID, 0); err != nil || rows(f.ws.ID) != 0 {
 		t.Errorf("delete after reopening: %v, %d left", err, rows(f.ws.ID))
 	}
 }
