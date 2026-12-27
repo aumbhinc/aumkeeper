@@ -85,7 +85,7 @@
             <input id="taskSearch" class="task-search" type="search" name="q" value="{{ .Query }}" maxlength="100" placeholder="Search tasks" enterkeyhint="search">
             <noscript><button class="btn" type="submit">Filter</button></noscript>
         </form>
-        {{ with .Query }}<p class="task-search-note">Showing tasks matching “{{ . }}”. <a href="/tasks?status={{ $.Tasks.Filter }}{{ with $.Tasks.StaffFilter }}&staff={{ . }}{{ end }}">Clear</a></p>{{ end }}
+        {{ with .Query }}<p class="task-search-note">Showing tasks matching “{{ . }}”. <a href="/tasks?status={{ $.Tasks.Filter }}{{ with $.Tasks.StaffFilter }}&staff={{ . }}{{ end }}{{ with $.Tasks.Focus }}&focus={{ . }}{{ end }}">Clear</a></p>{{ end }}
         {{ if and (eq .Filter "open") (not .Unavailable) }}
         {{ $a := .Attention }}{{ $base := printf "/tasks?status=open%s%s" (or (and .StaffFilter (printf "&staff=%d" .StaffFilter)) "") "" }}{{ $q := .Query }}{{ $focus := .Focus }}
         <nav class="todo-queues" aria-label="Daily work">
@@ -154,7 +154,7 @@
             <li class="task-empty empty">
                 <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 12.5l4.5 4.5L19 7.5"/></svg>
                 <p>{{ if .Focus }}No tasks {{ .FocusLabel }} right now.{{ else if .Query }}No tasks match your search.{{ else if eq .Filter "done" }}No finished tasks yet.{{ else if eq .Filter "cancelled" }}No cancelled tasks.{{ else }}All clear. Nothing to do.{{ end }}</p>
-                {{ if .Focus }}<a class="act" href="/tasks?status=open{{ with .StaffFilter }}&staff={{ . }}{{ end }}">Show all open tasks</a>{{ else if and (not .Query) (ne .Filter "done") (ne .Filter "cancelled") }}<a class="act primary" href="/addtask">Add a task</a>{{ end }}
+                {{ if .Focus }}<a class="act" href="/tasks?status=open{{ with .StaffFilter }}&staff={{ . }}{{ end }}{{ with .Query }}&q={{ . }}{{ end }}">Show all open tasks</a>{{ else if and (not .Query) (ne .Filter "done") (ne .Filter "cancelled") }}<a class="act primary" href="/addtask">Add a task</a>{{ end }}
             </li>
             {{ end }}
         </ul>
