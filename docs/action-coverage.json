@@ -4467,6 +4467,18 @@
       "tool": "",
       "autonomy": "none",
       "note": "Owner puts chosen questionnaire answers on the store."
+    },
+    {
+      "key": "GET /schedule",
+      "surface": "form",
+      "route": "GET /schedule",
+      "job": "team-operations",
+      "service": "services.ScheduleService",
+      "permission": "owner-admin",
+      "status": "exception:read-only",
+      "tool": "",
+      "autonomy": "none",
+      "note": "Previews copying the shifts of one day; saves nothing."
     }
   ]
 }
