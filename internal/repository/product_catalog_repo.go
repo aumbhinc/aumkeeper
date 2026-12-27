@@ -677,7 +677,8 @@ func (r *productRepository) Sales(ctx context.Context, workspaceID, productID in
 // of the line's net revenue for the units returned (cumulative allocation, so
 // several partial returns lose and invent no cent), and the cost recorded on
 // the return (a restocked unit gives its cost back; a damaged unit does not).
-// A line or return with no recorded cost counts as missing, and the profit is
+// A line that lists ingredients takes theirs (lineTotalCost). A line or
+// return with no recorded cost counts as missing, and the profit is
 // then unknown rather than guessed.
 func (r *productRepository) salesProfit(ctx context.Context, workspaceID, productID int, since time.Time, s *domain.ProductSales) error {
 	var revenue, cost int64
@@ -686,9 +687,9 @@ func (r *productRepository) salesProfit(ctx context.Context, workspaceID, produc
 	// part is the same whichever product is asked for.
 	lineRows, err := r.repos.DB.Query(ctx, `
 		WITH `+lineSharesSQL+`
-		SELECT id, quantity, pack_units, lo::bigint, hi::bigint, base::bigint, tax::bigint,
-		       (unit_cost_snapshot*100)::bigint, order_date >= $2::date
-		FROM lines WHERE product_id = $4 ORDER BY id`, workspaceID, since, "infinity", productID)
+		SELECT l.id, l.quantity, l.lo::bigint, l.hi::bigint, l.base::bigint, l.tax::bigint,
+		       (`+lineTotalCost+`*100)::bigint, l.order_date >= $2::date
+		FROM lines l JOIN order_items i ON i.id = l.id WHERE l.product_id = $4 ORDER BY l.id`, workspaceID, since, "infinity", productID)
 	if err != nil {
 		return fmt.Errorf("product sold profit: %w", err)
 	}
@@ -702,10 +703,9 @@ func (r *productRepository) salesProfit(ctx context.Context, workspaceID, produc
 	for lineRows.Next() {
 		var id int
 		var sh stretch
-		var pack int64
-		var unitCost *int64
+		var lineCost *int64
 		var sold bool
-		if err := lineRows.Scan(&id, &sh.qty, &pack, &sh.from, &sh.to, &sh.base, &sh.tax, &unitCost, &sold); err != nil {
+		if err := lineRows.Scan(&id, &sh.qty, &sh.from, &sh.to, &sh.base, &sh.tax, &lineCost, &sold); err != nil {
 			return fmt.Errorf("scan product line: %w", err)
 		}
 		shares[id] = sh
@@ -713,10 +713,10 @@ func (r *productRepository) salesProfit(ctx context.Context, workspaceID, produc
 			continue
 		}
 		revenue += net(sh, sh.from, sh.to)
-		if unitCost == nil {
+		if lineCost == nil {
 			missing++
 		} else {
-			cost += *unitCost * sh.qty * pack
+			cost += *lineCost
 		}
 	}
 	if err := lineRows.Err(); err != nil {
@@ -727,7 +727,7 @@ func (r *productRepository) salesProfit(ctx context.Context, workspaceID, produc
 	// Every return of a line that has one in the period, oldest first, so the
 	// share of the line already returned before each one is known.
 	rows, err := r.repos.DB.Query(ctx, `
-		SELECT i.id, ri.quantity, COALESCE(ri.cost_cents, ((`+lineCost+`)*100)::bigint * ri.quantity * i.pack_units), r.reversal_date >= $3
+		SELECT i.id, ri.quantity, COALESCE(ri.cost_cents, (`+lineTotalCost+` * 100 * ri.quantity / i.quantity)::bigint), r.reversal_date >= $3
 		FROM order_items i JOIN orders o ON o.id = i.order_id
 		LEFT JOIN products p ON p.id = i.product_id AND p.workspace_id = o.workspace_id
 		JOIN sale_reversal_items ri ON ri.item_id = i.id

@@ -17,6 +17,7 @@ type ExecutiveSummary struct {
 	FoodBought         float64 // Ledger expenses under FoodCategory
 	Food               FoodCosts
 	EstimatedFoodCost  float64 // in GrossProfit, but not in the books (#1158)
+	UncountedCost      float64 // in GrossProfit: ingredients used beyond the stock count (#1529)
 	MissingSalesCosts  int64
 	MissingReturnCosts int64
 	// MissingCostProducts names the products behind MissingSalesCosts, most

@@ -73,7 +73,9 @@ func posTender(accounts map[string]int64, method string, cents int64) accounting
 // is the one sale reversals look for, so a refund reverses this journal.
 //
 // A made-to-order dish posts no cost (founder decision on #1161, 23 Dec
-// 2026). Its cost is the owner's estimate and nothing left Inventory.
+// 2026) unless it lists tracked ingredients (#1529): then what left Inventory
+// is posted, at its recorded cost. Otherwise its cost is the owner's estimate
+// and nothing left Inventory.
 // Reports use the estimate (readProfit). What the owner really pays for food
 // is a Ledger expense (domain.FoodCategory, #1417), a cash record that posts
 // no journal either: how food reaches these books needs an accountant first.
@@ -87,9 +89,7 @@ func postSale(ctx context.Context, tx pgx.Tx, workspaceID, orderID int, day time
 		return fmt.Errorf("sale journal: read sale: %w", err)
 	}
 	var cost int64
-	if err := tx.QueryRow(ctx, `
-		SELECT COALESCE(SUM((unit_cost_snapshot * 100)::bigint * quantity * pack_units), 0)::bigint
-		FROM order_items WHERE order_id = $1 AND unit_cost_snapshot IS NOT NULL AND stock_tracked`, orderID).Scan(&cost); err != nil {
+	if err := tx.QueryRow(ctx, `SELECT `+bookedCost+` FROM order_items WHERE order_id = $1`, orderID).Scan(&cost); err != nil {
 		return fmt.Errorf("sale journal: cost: %w", err)
 	}
 	if net+tax+cost == 0 {
