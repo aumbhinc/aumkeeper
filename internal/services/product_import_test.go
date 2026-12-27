@@ -461,7 +461,7 @@ func startImport(t *testing.T, ctx context.Context, s *ProductImports, ws int, s
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := s.Start(ctx, getImport(t, ctx, s, ws, id), 1, ""); err != nil {
+	if err := s.Start(ctx, getImport(t, ctx, s, ws, id), 1, "", false); err != nil {
 		t.Fatal(err)
 	}
 	return getImport(t, ctx, s, ws, id)
@@ -499,7 +499,7 @@ func TestProductImportLifecycle(t *testing.T) {
 
 	const csv = "Item,UPC,Retail,Qty\nTea,111,2.50,5\nMug,222,4,3\nIce,,1,2\nBad,333,abc,1\nTea again,111,2,1\n"
 	i := startImport(t, ctx, s, ws, csv)
-	if err := s.Start(ctx, i, 1, ""); !errors.Is(err, repository.ErrImportChanged) {
+	if err := s.Start(ctx, i, 1, "", false); !errors.Is(err, repository.ErrImportChanged) {
 		t.Fatalf("second tap on Add: %v", err)
 	}
 	if inCatalog(ws) != 0 {
@@ -536,7 +536,7 @@ func TestProductImportLifecycle(t *testing.T) {
 		t.Errorf("another business reads the import: %v", err)
 	}
 	for name, err := range map[string]error{
-		"undo": s.Undo(ctx, other, i.ID), "start": s.Start(ctx, domain.ProductImport{ID: i.ID, WorkspaceID: other, Status: domain.ImportFailed}, 1, ""), "columns": s.SetColumns(ctx, other, i.ID, ImportMapping{}),
+		"undo": s.Undo(ctx, other, i.ID), "start": s.Start(ctx, domain.ProductImport{ID: i.ID, WorkspaceID: other, Status: domain.ImportFailed}, 1, "", false), "columns": s.SetColumns(ctx, other, i.ID, ImportMapping{}),
 	} {
 		if !errors.Is(err, repository.ErrImportChanged) {
 			t.Errorf("another business can %s: %v", name, err)
@@ -584,15 +584,15 @@ func TestProductImportApprovesWhatWasShown(t *testing.T) {
 	if err := s.SetColumns(ctx, ws, id, ImportMapping{Custom: true, Columns: map[string]int{"name": 0}}); err != nil {
 		t.Fatal(err)
 	}
-	if err := s.Start(ctx, getImport(t, ctx, s, ws, id), 1, ""); !errors.Is(err, repository.ErrImportChanged) {
+	if err := s.Start(ctx, getImport(t, ctx, s, ws, id), 1, "", false); !errors.Is(err, repository.ErrImportChanged) {
 		t.Fatalf("an old page approved it: %v", err)
 	}
-	if err := s.Start(ctx, getImport(t, ctx, s, ws, id), 2, ""); err != nil {
+	if err := s.Start(ctx, getImport(t, ctx, s, ws, id), 2, "", false); err != nil {
 		t.Fatal(err)
 	}
 	// One at a time in a business.
 	second, _ := s.Upload(ctx, ws, domain.User{}, "b.csv", strings.NewReader("name\nMug\n"))
-	if err := s.Start(ctx, getImport(t, ctx, s, ws, second), 1, ""); !errors.Is(err, repository.ErrImportBusy) {
+	if err := s.Start(ctx, getImport(t, ctx, s, ws, second), 1, "", false); !errors.Is(err, repository.ErrImportBusy) {
 		t.Fatalf("two at once: %v", err)
 	}
 }
@@ -728,7 +728,7 @@ func TestProductImportUpdatesExistingProducts(t *testing.T) {
 	// What was shown is what is done: a price edited in the meantime, or no
 	// sign of having seen the changes, stops it.
 	i := getImport(t, ctx, s, ws, id)
-	if err := s.Start(ctx, i, i.Revision, ""); !errors.Is(err, ErrImportStale) {
+	if err := s.Start(ctx, i, i.Revision, "", false); !errors.Is(err, ErrImportStale) {
 		t.Fatalf("started without the changes having been shown: %v", err)
 	}
 	mug := find("MUG-1")
@@ -739,11 +739,11 @@ func TestProductImportUpdatesExistingProducts(t *testing.T) {
 		}
 	}
 	edit(mug, 4.5)
-	if err := s.Start(ctx, i, i.Revision, r.Digest()); !errors.Is(err, ErrImportStale) {
+	if err := s.Start(ctx, i, i.Revision, r.Digest(), false); !errors.Is(err, ErrImportStale) {
 		t.Fatalf("started on figures nobody saw: %v", err)
 	}
 	r = review()
-	if err := s.Start(ctx, i, i.Revision, r.Digest()); err != nil {
+	if err := s.Start(ctx, i, i.Revision, r.Digest(), false); err != nil {
 		t.Fatal(err)
 	}
 	// Edited between the approval and the work: left alone, and said so.
@@ -816,7 +816,7 @@ func TestProductImportUpdateOnceAndUndoSafely(t *testing.T) {
 	if err != nil || r.Update != 30 || r.Create != 0 || r.Errors != 0 {
 		t.Fatalf("a price list without names: %+v %v", r.ImportPreview, err)
 	}
-	if err := s.Start(ctx, i, i.Revision, r.Digest()); err != nil {
+	if err := s.Start(ctx, i, i.Revision, r.Digest(), false); err != nil {
 		t.Fatal(err)
 	}
 	dead, err := repo.Claim(ctx, "dead")
@@ -927,7 +927,7 @@ func TestProductImportUpdateMatching(t *testing.T) {
 	if _, err := products.AdjustStock(ctx, ws, id["A"], StockChange{Reason: domain.StockDamaged, Quantity: 1}, by); err != nil {
 		t.Fatal(err)
 	}
-	if err := s.Start(ctx, i, i.Revision, r.Digest()); !errors.Is(err, ErrImportStale) {
+	if err := s.Start(ctx, i, i.Revision, r.Digest(), false); !errors.Is(err, ErrImportStale) {
 		t.Errorf("a count over stock nobody saw: %v", err)
 	}
 	// Stock below zero says nothing about a product that is there.
@@ -1054,7 +1054,7 @@ func TestProductImportLargeCatalog(t *testing.T) {
 		t.Fatalf("review: %d %v", r.Create, err)
 	}
 	check := time.Since(t0)
-	if err := s.Start(ctx, getImport(t, ctx, s, ws, id), 1, ""); err != nil {
+	if err := s.Start(ctx, getImport(t, ctx, s, ws, id), 1, "", false); err != nil {
 		t.Fatal(err)
 	}
 	t0 = time.Now()
@@ -1075,7 +1075,7 @@ func TestProductImportLargeCatalog(t *testing.T) {
 	if r, err = s.Review(ctx, u); err != nil || r.Update != MaxUploadRows {
 		t.Fatalf("review of the update: %d %v", r.Update, err)
 	}
-	if err := s.Start(ctx, u, u.Revision, r.Digest()); err != nil {
+	if err := s.Start(ctx, u, u.Revision, r.Digest(), false); err != nil {
 		t.Fatal(err)
 	}
 	t0 = time.Now()

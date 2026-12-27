@@ -597,7 +597,10 @@ func lockFigures(ctx context.Context, tx pgx.Tx, workspaceID, productID int) (f 
 // value. A stock change to a product made to order since the file was read
 // never is: the row is left as it is. A dish that the change itself stocks
 // again (#1432) has its stock on record checked as that change's old figure,
-// or as the Counted figure the owner was shown.
+// or as the Counted figure the owner was shown. A product that becomes a dish
+// at its price on record has that price checked as the Priced figure, when
+// it is applied only: the import never changed that price, so an undo puts
+// stock tracking back whatever the owner has priced it at since.
 func (f figures) are(c domain.ImportChange, side int) bool {
 	if c.Stock != nil && f.madeToOrder && c.MadeToOrder == nil {
 		return false
@@ -606,6 +609,9 @@ func (f figures) are(c domain.ImportChange, side int) bool {
 		return false
 	}
 	if c.Counted != nil && *c.Counted != f.stock {
+		return false
+	}
+	if side == 0 && c.Priced != nil && *c.Priced != f.price {
 		return false
 	}
 	for _, t := range c.Texts() {

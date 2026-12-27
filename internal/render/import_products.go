@@ -103,6 +103,11 @@ type ImportFileView struct {
 	ToDishes, ToStocked int
 	// StockedNote says which stock those dishes start counting.
 	StockedNote string
+	// FreeDishes become dishes made to order that sell at 0 with no stock
+	// limit, which the owner confirms with a tick; FreeNames names them
+	// (#1432).
+	FreeDishes  int
+	FreeNames   string
 	UpdateOnly  bool // rows that match no product are skipped, not added
 	ShowsOnline bool // a name, description or category is to be updated
 	Digest      string
@@ -166,7 +171,10 @@ type ImportChangeRow struct {
 	Theirs    string // the file's name for it, if that differs
 	Unlike    bool   // the two names have no word in common
 	Archived  bool
-	Figures   []ImportFigure
+	// Free: it becomes a dish made to order that sells at 0, with no stock
+	// limit (#1432).
+	Free    bool
+	Figures []ImportFigure
 }
 
 // ImportFigure is an old and a new value. Amount is false for stock. With

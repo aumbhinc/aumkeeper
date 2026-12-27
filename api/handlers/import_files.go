@@ -186,7 +186,7 @@ func (h *ImportProductsHandler) file(w http.ResponseWriter, r *http.Request) {
 		}
 	case "start":
 		revision, _ := strconv.Atoi(r.PostFormValue("revision"))
-		h.after(w, r, i, h.Imports.Start(r.Context(), i, revision, r.PostFormValue("seen")))
+		h.after(w, r, i, h.Imports.Start(r.Context(), i, revision, r.PostFormValue("seen"), r.PostFormValue("free") == "1"))
 	case "undo":
 		h.after(w, r, i, h.Imports.Undo(r.Context(), i.WorkspaceID, i.ID))
 	}
@@ -198,6 +198,8 @@ func (h *ImportProductsHandler) after(w http.ResponseWriter, r *http.Request, i 
 	switch {
 	case errors.Is(err, repository.ErrImportBusy):
 		h.showFile(w, r, i, http.StatusConflict, "Another import is still being worked on. Wait until it finishes, then try again.")
+	case errors.Is(err, services.ErrImportFreeDish):
+		h.showFile(w, r, i, http.StatusUnprocessableEntity, "Nothing was done yet. Some products would become dishes made to order that sell for nothing, with no stock limit. Tick the box to confirm that, or put their price in your file and choose to update Selling price.")
 	case errors.Is(err, services.ErrImportStale):
 		h.showFile(w, r, i, http.StatusConflict, "Some of these products were sold, counted or edited after this page was opened, so nothing was done. The figures below are now up to date. Check them, then approve again soon. For stock, a quiet time works best.")
 	case err != nil && !errors.Is(err, repository.ErrImportChanged):
@@ -394,6 +396,9 @@ func fillChanges(v *render.ImportFileView, review services.ImportReview) {
 		}
 	}
 	v.StockedNote = stockedNote(v.ToStocked, onRecord, fromFile, units)
+	if free := review.FreeDishes(); len(free) > 0 {
+		v.FreeDishes, v.FreeNames = len(free), someNames(free, 3)
+	}
 	labels := map[string]string{"name": "Name", "brand": "Brand", "description": "Description", "category": "Category", "price": "Selling price", "cost": "Cost", "stock": "Stock on hand", "madetoorder": "Made to order"}
 	menu := review.Mapping.Menu != nil && *review.Mapping.Menu
 	for _, f := range services.ImportUpdatable {
@@ -426,6 +431,11 @@ func fillChanges(v *render.ImportFileView, review services.ImportReview) {
 		if x.Unlike {
 			v.Unlike++
 			one.size = math.Inf(1) // the likeliest mistake of all
+		}
+		if x.Change.FreeDish() {
+			// Sells at 0 without a stock limit: listed right after those (#1432).
+			one.row.Free = true
+			one.size = max(one.size, math.MaxFloat64)
 		}
 		for _, t := range x.Change.Texts() {
 			one.row.Figures = append(one.row.Figures, render.ImportFigure{Label: t.Label, Text: true, Was: short(t.Value[0], 200), Now: short(t.Value[1], 200)})
@@ -478,6 +488,21 @@ func fillChanges(v *render.ImportFileView, review services.ImportReview) {
 		v.Changes = append(v.Changes, x.row)
 	}
 	v.MoreChanges = len(all) - len(v.Changes)
+}
+
+// someNames lists the first n names in words, and how many more there are.
+func someNames(names []string, n int) string {
+	shown := make([]string, 0, n)
+	for _, name := range names[:min(len(names), n)] {
+		shown = append(shown, short(name, 60))
+	}
+	if more := len(names) - len(shown); more > 0 {
+		return strings.Join(shown, ", ") + " and " + strconv.Itoa(more) + " more"
+	}
+	if len(shown) == 1 {
+		return shown[0]
+	}
+	return strings.Join(shown[:len(shown)-1], ", ") + " and " + shown[len(shown)-1]
 }
 
 // unitsOf is a count of units in words.

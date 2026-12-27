@@ -317,6 +317,10 @@ func (s *ProductImports) SetUpdates(ctx context.Context, i domain.ProductImport,
 // would do to them.
 var ErrImportStale = errors.New("products changed since the import was checked")
 
+// ErrImportFreeDish: the import makes a product a dish that sells at 0 with
+// no stock limit, and the owner didn't confirm it (#1432).
+var ErrImportFreeDish = errors.New("a dish made to order would sell at 0")
+
 // sameColumns reports whether m reads the draft's file as it is read now, and
 // updates the same details.
 func (s *ProductImports) sameColumns(ctx context.Context, i domain.ProductImport, m ImportMapping) (bool, error) {
@@ -362,8 +366,10 @@ func (s *ProductImports) SetMenu(ctx context.Context, i domain.ProductImport, me
 
 // Start has the products of a draft, as shown at revision, added in the
 // background, or continues an import that stopped. seen is the Digest of the
-// changes to existing products that the owner was shown.
-func (s *ProductImports) Start(ctx context.Context, i domain.ProductImport, revision int, seen string) error {
+// changes to existing products that the owner was shown. free is the owner's
+// tick that the dishes it names in FreeDishes may sell at 0 (#1432): the
+// Digest includes them, so a page opened before can't approve them.
+func (s *ProductImports) Start(ctx context.Context, i domain.ProductImport, revision int, seen string, free bool) error {
 	if i.Status != domain.ImportDraft {
 		return s.repo.Start(ctx, i.WorkspaceID, i.ID, revision, nil)
 	}
@@ -376,6 +382,9 @@ func (s *ProductImports) Start(ctx context.Context, i domain.ProductImport, revi
 	}
 	if review.Digest() != seen {
 		return ErrImportStale
+	}
+	if len(review.FreeDishes()) > 0 && !free {
+		return ErrImportFreeDish
 	}
 	basis, err := packJSON(review.changes())
 	if err != nil {
@@ -393,6 +402,17 @@ func (r ImportReview) changes() map[int]domain.ImportChange {
 		}
 	}
 	return out
+}
+
+// FreeDishes are the products, by name as in the catalog, that the review
+// makes dishes made to order that will sell at 0 with no stock limit (#1432).
+func (r ImportReview) FreeDishes() (names []string) {
+	for _, row := range r.Rows {
+		if row.Outcome == ImportUpdate && row.Change.FreeDish() {
+			names = append(names, row.Name)
+		}
+	}
+	return names
 }
 
 // Digest stands for the changes to existing products that a review shows, ""
@@ -421,6 +441,12 @@ func (r ImportReview) Digest() string {
 			}
 			if c.Counted != nil {
 				fmt.Fprintf(h, ",counted %d", *c.Counted)
+			}
+			if c.Priced != nil {
+				fmt.Fprintf(h, ",priced %d", *c.Priced)
+			}
+			if c.FreeDish() {
+				fmt.Fprint(h, ",free")
 			}
 			fmt.Fprint(h, ";")
 		}
