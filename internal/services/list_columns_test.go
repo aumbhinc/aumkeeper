@@ -6,6 +6,7 @@ import (
 	"strings"
 	"testing"
 
+	"aumkeeper/internal/domain"
 	"aumkeeper/internal/sheetimport"
 )
 
@@ -177,5 +178,33 @@ func TestTwoColumnsForOne(t *testing.T) {
 	recs, plan, err = parseList(context.Background(), ListOrders, []byte("Customer,Product,Notes,Note\nAna,Cola,Gate 2,Call first\n"))
 	if err != nil || recs[0].get("notes") != "Gate 2" || len(plan.Unread) != 1 {
 		t.Errorf("order notes: %v %+v %v", err, recs, plan.Unread)
+	}
+}
+
+// A whole name beside a first or last name keeps all of it.
+func TestWholeName(t *testing.T) {
+	for _, c := range []struct {
+		name, first, last, company string
+		want                       [3]string
+		note, problem              bool
+	}{
+		{"Maria Lopez", "Maria", "", "", [3]string{"Maria", "Lopez", ""}, false, false},
+		{"Peter Brown", "", "Brown", "", [3]string{"Peter", "Brown", ""}, false, false},
+		{"Lopez, Maria", "Maria", "", "", [3]string{"Maria", "Lopez", ""}, false, false},
+		{"Maria Elena Lopez", "Maria", "", "", [3]string{"Maria Elena", "Lopez", ""}, false, false},
+		{"Lopez", "Maria", "", "", [3]string{"Maria", "Lopez", ""}, false, false},
+		{"Maria", "", "Lopez", "", [3]string{"Maria", "Lopez", ""}, false, false},
+		{"maria lopez", "Maria", "Lopez", "", [3]string{"Maria", "Lopez", ""}, false, false},
+		{"Maria", "Maria", "", "", [3]string{"Maria", "", ""}, false, false},
+		{"Corner Store", "Maria", "Lopez", "", [3]string{"Maria", "Lopez", "Corner Store"}, false, false},
+		{"Corner Store", "Maria", "", "", [3]string{"Maria", "", "Corner Store"}, false, false},
+		{"Maria Elena Lopez", "Maria", "Lopez", "", [3]string{"Maria", "Lopez", ""}, true, false},
+		{"Ana Diaz", "Maria", "", "", [3]string{"Maria", "", ""}, false, true},
+	} {
+		x := domain.Customer{FirstName: c.first, LastName: c.last, Company: c.company}
+		note, problem := wholeName(&x, c.name)
+		if got := [3]string{x.FirstName, x.LastName, x.Company}; got != c.want || (note != "") != c.note || (problem != "") != c.problem {
+			t.Errorf("%q with %q %q = %q, note %q, problem %q", c.name, c.first, c.last, got, note, problem)
+		}
 	}
 }

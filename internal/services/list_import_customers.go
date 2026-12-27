@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 	"regexp"
+	"slices"
 	"strings"
 
 	"aumkeeper/internal/config"
@@ -89,6 +90,13 @@ func (s *ListImportService) planCustomers(ctx context.Context, workspaceID int, 
 				}
 			}
 		}
+		if name != "" && c.FirstName+c.LastName != "" {
+			var said string
+			said, problem = wholeName(&c, name)
+			if said != "" {
+				note(said)
+			}
+		}
 		if c.FirstName == "" && c.LastName == "" && name != "" && nameKey(name) != nameKey(c.Company) {
 			if companyShape.MatchString(name) && c.Company == "" {
 				c.Company = name
@@ -164,4 +172,38 @@ func (s *ListImportService) planCustomers(ctx context.Context, workspaceID int, 
 		plan.Rows = append(plan.Rows, row)
 	}
 	return nil
+}
+
+// wholeName settles a line that has a whole name beside a first or last
+// name, so that no part of either is lost. It returns what to tell the
+// owner, or why the line can't be read.
+func wholeName(c *domain.Customer, name string) (note, problem string) {
+	words := func(s string) []string { return strings.Fields(strings.ReplaceAll(nameKey(s), ",", " ")) }
+	in := func(part, whole string) bool {
+		w := words(whole)
+		return !slices.ContainsFunc(words(part), func(p string) bool { return !slices.Contains(w, p) })
+	}
+	given := strings.TrimSpace(c.FirstName + " " + c.LastName)
+	if in(name, given) || nameKey(name) == nameKey(c.Company) {
+		return "", "" // it says nothing more
+	}
+	if companyShape.MatchString(name) && c.Company == "" {
+		c.Company = name
+		return "", ""
+	}
+	if c.FirstName != "" && c.LastName != "" {
+		return "“" + name + "” was not used, because the line has a first and last name.", ""
+	}
+	first, last := splitName(name)
+	switch {
+	case in(given, name) && last != "":
+		c.FirstName, c.LastName = first, last
+	case last == "" && c.FirstName != "":
+		c.LastName = name // the name column has last names
+	case last == "":
+		c.FirstName = name
+	default:
+		return "", "This line has two names, “" + name + "” and “" + given + "”. Keep the right one."
+	}
+	return "", ""
 }

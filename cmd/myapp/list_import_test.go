@@ -160,7 +160,21 @@ func TestListImport(t *testing.T) {
 	}
 	if n := count("SELECT count(*) FROM customers WHERE workspace_id = $1 AND phone_number = '555-123-4567' AND email = 'maria@example.com' AND state = 'Texas'", ws); n != 1 {
 		t.Errorf("Maria: %d", n)
+	}	// A whole name beside a first or last name is saved whole.
+	for _, c := range []struct{ list, first, last string }{
+		{"Name,Frist name\nRosa Vega,Rosa\n", "Rosa", "Vega"},
+		{"Name,Lasst name\nPeter Brown,Brown\n", "Peter", "Brown"},
+		{"Name,First name\nInes Costa,Ines\n", "Ines", "Costa"},
+	} {
+		commit("customers", check("customers", "", c.list, "1 to add"))
+		if n := count("SELECT count(*) FROM customers WHERE workspace_id = $1 AND first_name = '"+c.first+"' AND last_name = '"+c.last+"' AND COALESCE(company, '') = ''", ws); n != 1 {
+			t.Errorf("%q saved %s %s %d times, want once", c.list, c.first, c.last, n)
+		}
 	}
+	if _, err := pool.Exec(ctx, "DELETE FROM customers WHERE workspace_id = $1 AND last_name IN ('Vega', 'Brown', 'Costa')", ws); err != nil {
+		t.Fatal(err)
+	}
+
 
 	// Orders: priced and taken out of stock by AumKeeper.
 	for _, p := range []domain.Product{{SKU: "OJ-1", Name: "Orange juice", Price: 3, StockQuantity: 10}, {SKU: "BG-1", Name: "Bagel", Price: 1.5, StockQuantity: 5}} {
