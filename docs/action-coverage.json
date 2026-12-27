@@ -2466,6 +2466,30 @@
       "autonomy": "none"
     },
     {
+      "key": "GET /products/{}/ingredients",
+      "surface": "form",
+      "route": "/products/",
+      "job": "daily-reconciliation",
+      "service": "services.IngredientService",
+      "permission": "owner-admin",
+      "status": "blocked:no-typed-tool",
+      "tool": "",
+      "autonomy": "none",
+      "note": "Finds a tracked product to add to a made-to-order dish; reads only (#1529)."
+    },
+    {
+      "key": "POST /products/{}/ingredients",
+      "surface": "form",
+      "route": "/products/",
+      "job": "daily-reconciliation",
+      "service": "services.IngredientService",
+      "permission": "owner-admin",
+      "status": "blocked:no-typed-tool",
+      "tool": "",
+      "autonomy": "none",
+      "note": "Sets how much of a tracked product a made-to-order dish uses (#1529)."
+    },
+    {
       "key": "POST /products/{}/sold-out",
       "surface": "form",
       "route": "/products/",
@@ -3737,6 +3761,30 @@
       "tool": "",
       "autonomy": "none",
       "note": "Reopens a resolved case; its history is kept."
+    },
+    {
+      "key": "POST /food-costs/method",
+      "surface": "form",
+      "route": "POST /food-costs/method",
+      "job": "daily-reconciliation",
+      "service": "repository.FoodCostRepository",
+      "permission": "owner-admin",
+      "status": "blocked:no-typed-tool",
+      "tool": "",
+      "autonomy": "none",
+      "note": "Owner only. Records how food purchases reach the books from today, with the accountant who approved it. Never changes what is already posted; the same choice again saves nothing."
+    },
+    {
+      "key": "POST /food-costs/estimates",
+      "surface": "form",
+      "route": "POST /food-costs/estimates",
+      "job": "daily-reconciliation",
+      "service": "repository.FoodCostRepository",
+      "permission": "owner-admin",
+      "status": "blocked:no-typed-tool",
+      "tool": "",
+      "autonomy": "none",
+      "note": "Saves made-to-order dishes' estimated food cost, all or none. Refused when someone else changed one meanwhile. Never posts to the books."
     },
     {
       "key": "POST /targets",

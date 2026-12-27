@@ -31,6 +31,8 @@ type ProductsHandler struct {
 	ProductService *services.ProductService // nil when no database is configured
 	// Online is the online store's database; nil hides it on product pages.
 	Online repository.CommerceDB
+	// Ingredients keeps what made-to-order dishes use; nil hides it (#1529).
+	Ingredients *services.IngredientService
 	// TaxCategories lists the business's tax categories; nil offers none.
 	TaxCategories TaxCategoryLister
 }

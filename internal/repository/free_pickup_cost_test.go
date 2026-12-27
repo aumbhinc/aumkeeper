@@ -436,3 +436,50 @@ func TestFreeDishPickupIsNotListed(t *testing.T) {
 	f.books(t, 4000, 0, "free dish handed over")
 	f.checksClean(t, "free dish handed over")
 }
+
+// A dish that lists a tracked ingredient (#1529) takes it from stock, and
+// the books take what it cost. A free pickup of it handed over with no
+// invoice leaves that cost in stock, so the pickup check lists it, and
+// invoicing it by hand posts the ingredient's cost.
+func TestFreeIngredientDishPickupIsListed(t *testing.T) {
+	f := newFreePickups(t, "free-recipe")
+	ctx := context.Background()
+	dish, err := NewProductRepository(f.repos).Create(ctx, domain.Product{WorkspaceID: f.ws.ID, SKU: "MEAL-" + f.suffix, Name: "Meal",
+		Unit: "each", Price: 9, Cost: 3, Status: domain.ProductStatusActive, MadeToOrder: true}, f.actor)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := NewDishIngredientRepository(f.repos).Set(ctx, f.ws.ID, dish.ID, f.item.ID, 1, f.actor); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := f.pool.Exec(ctx, `UPDATE products SET online_published = true, online_pickup = true, online_price = 0 WHERE id = $1`, dish.ID); err != nil {
+		t.Fatal(err)
+	}
+	gift := f.item
+	f.item = dish
+	id := f.ready(t, 3)
+	f.item = gift
+	if s := f.stock(t); s != 7 {
+		t.Fatalf("ingredient stock after the order %d, want 7", s)
+	}
+	// Handed over before #1772: fulfilled, collected, no invoice.
+	if _, err := f.pool.Exec(ctx, `UPDATE pickup_workflows SET stage = 'collected', collected_at = NOW() WHERE order_id = $1`, id); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := f.pool.Exec(ctx, `UPDATE orders SET status = 'fulfilled' WHERE id = $1`, id); err != nil {
+		t.Fatal(err)
+	}
+	f.books(t, 4000, 0, "free meal handed over before the fix")
+	found, _, err := f.flow.PickupDiscrepancies(ctx, f.ws.ID, time.Now(), 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(found) != 1 || found[0].OrderID != id || found[0].Kind != DiscrepancyFreeNotInvoiced {
+		t.Fatalf("pickup check: %+v, want order %d given away with no invoice", found, id)
+	}
+	if _, err := NewInvoiceRepository(f.repos).Create(ctx, f.ws.ID, id, f.day, f.day); err != nil {
+		t.Fatal(err)
+	}
+	f.books(t, 2800, 1200, "invoiced by hand")
+	f.checksClean(t, "invoiced by hand")
+}
