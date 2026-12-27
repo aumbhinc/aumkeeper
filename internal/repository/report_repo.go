@@ -94,12 +94,10 @@ func (r *reportRepository) Executive(ctx context.Context, ws int, from, to, toda
 	gross, known := profit.GrossProfit()
 	s.GrossProfit, s.GrossProfitKnown = domain.Dollars(gross), known
 	s.EstimatedFoodCost = domain.Dollars(profit.EstimatedCostCents)
-	if err := db.QueryRow(ctx, `
-		SELECT COALESCE(SUM(amount), 0)::float8 FROM ledger_entries
-		WHERE workspace_id = $1 AND kind = 'expense' AND lower(trim(category)) = lower($4) AND entry_date BETWEEN $2 AND $3`,
-		ws, from, to, domain.FoodCategory).Scan(&s.FoodBought); err != nil {
-		return s, fmt.Errorf("food bought: %w", err)
+	if s.Food, err = readFoodCosts(ctx, db, ws, from, to, profit); err != nil {
+		return s, err
 	}
+	s.FoodBought = domain.Dollars(s.Food.Bought)
 	s.MissingSalesCosts, s.MissingReturnCosts = profit.MissingOrders, profit.MissingReversals
 	if !known && profit.MissingOrders > 0 {
 		if s.MissingCostProducts, s.MissingCostMore, err = readMissingCostProducts(ctx, db, ws, from, to); err != nil {

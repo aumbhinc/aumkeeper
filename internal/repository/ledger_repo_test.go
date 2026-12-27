@@ -91,10 +91,10 @@ func TestLedgerRepositoryIntegration(t *testing.T) {
 		t.Fatalf("categories: %v %v %v", in, ex, err)
 	}
 
-	if err := repo.Delete(ctx, other.ID, rent.ID); !errors.Is(err, ErrNotFound) {
+	if err := repo.Delete(ctx, other.ID, rent.ID, 0); !errors.Is(err, ErrNotFound) {
 		t.Fatalf("delete from other workspace: %v", err)
 	}
-	if err := repo.Delete(ctx, ws.ID, rent.ID); err != nil {
+	if err := repo.Delete(ctx, ws.ID, rent.ID, 0); err != nil {
 		t.Fatal(err)
 	}
 	if list, _ := repo.List(ctx, ws.ID, d(1), d(10)); len(list) != 1 || !list[0].FromInvoice() {
