@@ -267,6 +267,9 @@ func (s *ProductImports) SetColumns(ctx context.Context, workspaceID int, id int
 	if m.Only == nil { // choosing columns leaves this choice alone
 		m.Only = now.Only
 	}
+	if m.Menu == nil { // and the answer about a menu (#1432)
+		m.Menu = now.Menu
+	}
 	if i.Status == domain.ImportDraft {
 		same, err := s.sameColumns(ctx, i, m)
 		if err != nil || same {
@@ -330,11 +333,31 @@ func (s *ProductImports) sameColumns(ctx context.Context, i domain.ProductImport
 	if err := json.Unmarshal(i.Mapping, &now); err != nil {
 		return false, fmt.Errorf("read import columns: %w", err)
 	}
-	if !maps.Equal(now.Update, m.Update) || (now.Only == nil) != (m.Only == nil) || now.Only != nil && *now.Only != *m.Only {
+	if !maps.Equal(now.Update, m.Update) || !sameChoice(now.Only, m.Only) || !sameChoice(now.Menu, m.Menu) {
 		return false, nil
 	}
 	read, _ := readImport(file.Sheet.Rows, now)
 	return read.mapping.NoHeader == m.NoHeader && maps.Equal(read.mapping.Columns, m.Columns), nil
+}
+
+// sameChoice reports whether two yes-or-no choices are the same, nil being
+// none.
+func sameChoice(a, b *bool) bool {
+	return (a == nil) == (b == nil) && (a == nil || *a == *b)
+}
+
+// SetMenu saves the owner's answer to "Is this a food menu, made to order?"
+// for a draft (#1432). Yes adds the file's products as dishes that sell at
+// once and keep no stock, unless a row's own made-to-order cell says no.
+// Products already in the catalog change only if the owner also ticks
+// Made to order among the details to update.
+func (s *ProductImports) SetMenu(ctx context.Context, i domain.ProductImport, menu bool) error {
+	var m ImportMapping
+	if err := json.Unmarshal(i.Mapping, &m); err != nil {
+		return fmt.Errorf("read import columns: %w", err)
+	}
+	m.Menu = &menu
+	return s.SetColumns(ctx, i.WorkspaceID, i.ID, m)
 }
 
 // Start has the products of a draft, as shown at revision, added in the
@@ -392,6 +415,12 @@ func (r ImportReview) Digest() string {
 			}
 			for _, t := range c.Texts() {
 				fmt.Fprintf(h, ",%s %q>%q", t.Key, t.Value[0], t.Value[1])
+			}
+			if c.MadeToOrder != nil {
+				fmt.Fprintf(h, ",made to order %t>%t", c.MadeToOrder[0], c.MadeToOrder[1])
+			}
+			if c.Counted != nil {
+				fmt.Fprintf(h, ",counted %d", *c.Counted)
 			}
 			fmt.Fprint(h, ";")
 		}

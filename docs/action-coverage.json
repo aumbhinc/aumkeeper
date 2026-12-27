@@ -779,6 +779,18 @@
       "note": "Saves the owner's corrections to a menu and, when asked, adds its products as drafts."
     },
     {
+      "key": "POST /products/import/{}/made-to-order",
+      "surface": "form",
+      "route": "/products/import/",
+      "job": "purchasing",
+      "service": "services.ProductImports",
+      "permission": "owner-admin",
+      "status": "blocked:no-typed-tool",
+      "tool": "",
+      "autonomy": "none",
+      "note": "Answers whether an uploaded product file is a food menu made to order; nothing is added until it is approved."
+    },
+    {
       "key": "POST /products/import/{}/start",
       "surface": "form",
       "route": "/products/import/",

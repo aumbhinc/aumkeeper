@@ -27,6 +27,8 @@
 .import-page summary{padding:12px 0;cursor:pointer;font-weight:600;color:var(--action)}
 .import-page .check{display:flex;gap:10px;align-items:center;min-height:44px;margin-top:8px}
 .import-page .check input{width:20px;height:20px}
+.import-page .menu-question{margin-top:16px;padding:12px 14px;border:1px solid var(--line);border-radius:10px}
+.import-page .menu-question .actions{margin-top:8px}
 .import-page .actions{display:flex;gap:12px;flex-wrap:wrap;align-items:center;margin-top:16px}
 .import-page progress{width:100%;height:14px;margin-top:12px;accent-color:var(--action)}
 .menu-row{display:grid;grid-template-columns:28px minmax(0,1fr) 104px;gap:4px 10px;align-items:center;padding:10px 0;border-bottom:1px solid var(--line)}
@@ -103,6 +105,7 @@
   <section aria-labelledby="summary-title">
     <h2 id="summary-title" class="sr-only">What will happen</h2>
     <p class="big">{{ $v.Create }} product{{ if ne $v.Create 1 }}s{{ end }} to add{{ if $v.Update }} &middot; {{ $v.Update }} to update{{ end }}{{ if $v.Skip }} &middot; {{ $v.Skip }} skipped{{ end }}{{ if $v.Errors }} &middot; {{ $v.Errors }} to fix{{ end }}</p>
+    {{ if $v.Dishes }}<p>{{ if eq $v.Dishes $v.Create }}{{ if eq $v.Dishes 1 }}It is a dish{{ else }}All are dishes{{ end }}{{ else }}{{ $v.Dishes }} of them {{ if eq $v.Dishes 1 }}is a dish{{ else }}are dishes{{ end }}{{ end }} made to order: {{ if eq $v.Dishes 1 }}it sells{{ else }}they sell{{ end }} as soon as {{ if eq $v.Dishes 1 }}it is{{ else }}they are{{ end }} added, and no stock is kept.</p>{{ end }}
     {{ if $v.Units }}<p>Adds {{ $v.Units }} units of opening stock, worth {{ currency $v.Value }} at cost. To leave stock out, set Stock on hand to “Don't import”.</p>{{ end }}
     {{ with $v.Source }}<p>Read as a <strong>{{ . }}</strong>. Each variant becomes its own product.</p>{{ end }}
     {{ range $v.Notes }}<p class="hint">{{ . }}</p>{{ end }}
@@ -111,7 +114,16 @@
     {{ if $v.ShowsOnline }}<p>New names, descriptions and categories show in your online store as soon as you approve.</p>{{ end }}
     {{ if $v.Unlike }}<p role="alert"><strong>{{ $v.Unlike }} product{{ if ne $v.Unlike 1 }}s have{{ else }} has{{ end }} a completely different name in your file.</strong> The file may use the same item number for something else. Check {{ if eq $v.Unlike 1 }}it{{ else }}them{{ end }} below before you continue.</p>{{ end }}
     {{ with $v.DoubtCount }}<p role="alert"><strong>{{ $n := . }}{{ $n }} row{{ if ne $n 1 }}s look{{ else }} looks{{ end }} unlike the rest of your file.</strong> {{ if eq $n 1 }}It is{{ else }}They are{{ end }} listed under “Rows to look at” below, with what we read. Nothing is refused for this: check {{ if eq $n 1 }}it{{ else }}them{{ end }} against your own list.</p>{{ end }}
+    {{ if $v.ToDishes }}<p role="alert"><strong>{{ $v.ToDishes }} product{{ if ne $v.ToDishes 1 }}s{{ end }} you stock will become made to order.</strong> {{ if eq $v.ToDishes 1 }}It sells{{ else }}They sell{{ end }} without stock from then on, and {{ if eq $v.ToDishes 1 }}its{{ else }}their{{ end }} stock is no longer counted. Check {{ if eq $v.ToDishes 1 }}it{{ else }}them{{ end }} below.</p>{{ end }}
+    {{ if $v.ToStocked }}<p role="alert"><strong>{{ $v.ToStocked }} dish{{ if ne $v.ToStocked 1 }}es{{ end }} made to order will have {{ if eq $v.ToStocked 1 }}its{{ else }}their{{ end }} stock counted again.</strong>{{ with $v.StockedNote }} {{ . }}{{ end }} Check {{ if eq $v.ToStocked 1 }}it{{ else }}them{{ end }} below.</p>{{ end }}
     {{ if $v.BigChanges }}<p role="alert"><strong>{{ $v.BigChanges }} large change{{ if ne $v.BigChanges 1 }}s{{ end }}, in bold below.</strong> That is a price or cost by more than half, or stock that goes to 0 or changes at least threefold.</p>{{ end }}
+    <form method="post" action="/products/import/{{ $v.ID }}/made-to-order" class="menu-question">
+      <p><strong>Is this a food menu, made to order?</strong> {{ if eq $v.Menu "yes" }}Yes: the dishes sell as soon as they are added, and no stock is kept for them.{{ else if eq $v.Menu "no" }}No: products are added with their stock, as usual.{{ else }}Dishes made to order sell as soon as they are added, and no stock is kept for them.{{ end }}{{ if $v.MenuColumn }} A row whose made-to-order column says yes or no follows that instead.{{ end }}</p>
+      <div class="actions">
+        <button class="btn {{ if eq $v.Menu "yes" }}btn-primary{{ else }}btn-secondary{{ end }}" type="submit" name="menu" value="yes" aria-pressed="{{ if eq $v.Menu "yes" }}true{{ else }}false{{ end }}">Yes, made to order</button>
+        <button class="btn {{ if eq $v.Menu "no" }}btn-primary{{ else }}btn-secondary{{ end }}" type="submit" name="menu" value="no" aria-pressed="{{ if eq $v.Menu "no" }}true{{ else }}false{{ end }}">No, products I stock</button>
+      </div>
+    </form>
     <form method="post" action="/products/import/{{ $v.ID }}/start" class="actions">
       <input type="hidden" name="revision" value="{{ $v.Revision }}">
       <input type="hidden" name="seen" value="{{ $v.Digest }}">
@@ -172,7 +184,7 @@
     <h2 id="adding-title">First products to add</h2>
     <table>
       <thead><tr><th scope="col">Product</th><th scope="col">Price</th><th scope="col">Stock</th></tr></thead>
-      <tbody>{{ range $v.Adding }}<tr><td>{{ .Name }}<span class="hint">{{ with .SKU }}SKU {{ . }}{{ end }}{{ if and .SKU .Barcode }} &middot; {{ end }}{{ with .Barcode }}Barcode {{ . }}{{ end }}</span></td><td>{{ currency .Price }}{{ if .Cost }}<span class="hint">Cost {{ currency .Cost }}</span>{{ end }}</td><td>{{ .Stock }}</td></tr>{{ end }}</tbody>
+      <tbody>{{ range $v.Adding }}<tr><td>{{ .Name }}<span class="hint">{{ with .SKU }}SKU {{ . }}{{ end }}{{ if and .SKU .Barcode }} &middot; {{ end }}{{ with .Barcode }}Barcode {{ . }}{{ end }}</span></td><td>{{ currency .Price }}{{ if .Cost }}<span class="hint">Cost {{ currency .Cost }}</span>{{ end }}</td><td>{{ if .MadeToOrder }}Made to order{{ else }}{{ .Stock }}{{ end }}</td></tr>{{ end }}</tbody>
     </table>
     {{ if $v.MoreAdding }}<p class="hint">And {{ $v.MoreAdding }} more.</p>{{ end }}
   </section>

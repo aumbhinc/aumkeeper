@@ -45,6 +45,8 @@ type ImportProductsRow struct {
 	Barcode     string
 	Price, Cost float64
 	Stock       int
+	// MadeToOrder: a dish that sells at once and keeps no stock (#1432).
+	MadeToOrder bool
 }
 
 // ImportFileRow is a past import in the list.
@@ -63,18 +65,23 @@ type ImportFileView struct {
 	Problem  string
 
 	// The check.
-	Source                 string // a recognised export file
-	NeedsName              bool
-	Sheet                  string   // the worksheet that is read; empty for a CSV file
-	OtherSheets            []string // those that aren't
-	NoHeader               bool
-	Fields, MoreFields     []ImportFieldChoice
-	MoreOpen               bool
-	Ignored, Notes         []string
-	IgnoredCount           int
-	Create, Skip, Errors   int
-	Units                  int
-	Value                  float64
+	Source               string // a recognised export file
+	NeedsName            bool
+	Sheet                string   // the worksheet that is read; empty for a CSV file
+	OtherSheets          []string // those that aren't
+	NoHeader             bool
+	Fields, MoreFields   []ImportFieldChoice
+	MoreOpen             bool
+	Ignored, Notes       []string
+	IgnoredCount         int
+	Create, Skip, Errors int
+	Units                int
+	Value                float64
+	// The owner's answer to "Is this a food menu, made to order?": "yes",
+	// "no" or "" for none yet (#1432). MenuColumn: a column says it per row.
+	Menu                   string
+	MenuColumn             bool
+	Dishes                 int // products to add that are made to order
 	Adding, NotAdding      []ImportProductsRow
 	MoreAdding, MoreNotAdd int
 	// Doubts are rows that look unlike the rest of the file, or unlike
@@ -89,8 +96,13 @@ type ImportFileView struct {
 	Update      int
 	Changes     []ImportChangeRow // the largest first
 	MoreChanges int
-	BigChanges  int  // figures that are ImportFigure.Big
-	Unlike      int  // updated products whose name in the file is quite different
+	BigChanges  int // figures that are ImportFigure.Big
+	Unlike      int // updated products whose name in the file is quite different
+	// Products you stock that become made to order, and dishes that become
+	// stocked, as the owner ticked (#1432).
+	ToDishes, ToStocked int
+	// StockedNote says which stock those dishes start counting.
+	StockedNote string
 	UpdateOnly  bool // rows that match no product are skipped, not added
 	ShowsOnline bool // a name, description or category is to be updated
 	Digest      string
