@@ -7,6 +7,7 @@ import (
 	"errors"
 	"log"
 	"net/http"
+	"net/url"
 	"strconv"
 	"strings"
 	"time"
@@ -15,6 +16,8 @@ import (
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgconn"
 
+	"aumkeeper/internal/assistant"
+	"aumkeeper/internal/currency"
 	"aumkeeper/internal/domain"
 	"aumkeeper/internal/httpsec"
 	"aumkeeper/internal/render"
@@ -64,12 +67,17 @@ type goOnlineView struct {
 	Look         domain.AgeLook // the item may need an age limit, so the form asks (#1594)
 	AnyAge       bool           // the owner said customers of any age can buy it
 	PhotoVersion int64
-	Error        string
-	Errors       map[string]string
-	ShopURL      string
-	FirstSale    *firstSaleAction // the primary action on the live page; nil once the business has a sale
-	QuoteOnly    int              // see quoteOnlyCount
-	Later        []laterTask
+	// Shown is the currency Aum read on a price tag that is not the
+	// business's own, and PriceQuestion what the owner is asked about it
+	// instead of a price being filled in (#1342).
+	Shown         string
+	PriceQuestion string
+	Error         string
+	Errors        map[string]string
+	ShopURL       string
+	FirstSale     *firstSaleAction // the primary action on the live page; nil once the business has a sale
+	QuoteOnly     int              // see quoteOnlyCount
+	Later         []laterTask
 }
 
 // firstSaleAction is the primary action after going online (#1328): record
@@ -247,6 +255,8 @@ func (h *GoOnlineHandler) photoTaken(w http.ResponseWriter, r *http.Request, acc
 	if price := fields["price"]; price != "" {
 		// Only a price clearly marked in the photo (see photoPrompt).
 		next += "&price=" + price
+	} else if shown := fields["shown"]; shown != "" {
+		next += "&shown=" + url.QueryEscape(shown)
 	}
 	http.Redirect(w, r, next, http.StatusSeeOther)
 }
@@ -300,7 +310,8 @@ func (h *GoOnlineHandler) showReview(w http.ResponseWriter, r *http.Request, vie
 		view.Price = strconv.FormatFloat(p.Price, 'f', 2, 64)
 	}
 	if price := r.URL.Query().Get("price"); price != "" {
-		if _, ok := parseMoney(price); ok {
+		typed, err := typedMoney(r, price)
+		if _, ok := parseMoney(typed); ok && err == nil {
 			view.Price = price
 		}
 	}
@@ -308,10 +319,21 @@ func (h *GoOnlineHandler) showReview(w http.ResponseWriter, r *http.Request, vie
 	// An address, a price and stock: start from ordering. Otherwise from
 	// asking, so an item never goes live as sold out or with no way to buy.
 	view.Sell = repository.SellQuote
-	if view.PickupReady && view.Price != "" && p.StockQuantity > 0 {
+	if view.PickupReady && view.Price != "" && p.SellableStock() > 0 {
 		view.Sell = repository.SellOrder
 	}
+	acct, _ := AccountFrom(r.Context()) // ServeHTTP let only a business in
+	view.askPrice(r.URL.Query().Get("shown"), businessOf(acct))
 	h.render(w, http.StatusOK, "go_online_review.html", view)
+}
+
+// askPrice asks what the price is when the tag showed another currency. The
+// page address and the form carry only that currency's code; the words are
+// always our own.
+func (v *goOnlineView) askPrice(shown string, b assistant.Business) {
+	if (shown == currency.Other || currency.Known(shown)) && shown != currency.For(b.Currency).Code {
+		v.Shown, v.PriceQuestion = shown, b.PriceTagQuestion(shown)
+	}
 }
 
 // pickupReady reports whether this business's store can take pickup orders.
@@ -364,6 +386,7 @@ func (h *GoOnlineHandler) outdated(w http.ResponseWriter, r *http.Request, view 
 	}
 	view.Name, view.Description, view.Category, view.Price = p.Name, p.Description, p.Category, ""
 	if p.Price > 0 {
+		view.Shown, view.PriceQuestion = "", ""
 		view.Price = strconv.FormatFloat(p.Price, 'f', 2, 64)
 	}
 	view.PhotoVersion, view.Version, view.Errors = photoVersion(p), version, nil
@@ -397,6 +420,9 @@ func (h *GoOnlineHandler) goOnline(w http.ResponseWriter, r *http.Request, acct 
 	view.Category = strings.Join(strings.Fields(r.PostForm.Get("category")), " ")
 	view.Price = strings.TrimSpace(r.PostForm.Get("price"))
 	view.PickupReady = h.pickupReady(r)
+	if view.Price == "" {
+		view.askPrice(r.PostForm.Get("shown"), businessOf(acct))
+	}
 	view.Errors = map[string]string{}
 	view.Look = domain.LooksAgeRestricted(view.Name, view.Category, p.Brand)
 	view.AnyAge = r.PostForm.Get("anyAge") == "1"
@@ -418,8 +444,11 @@ func (h *GoOnlineHandler) goOnline(w http.ResponseWriter, r *http.Request, acct 
 	if utf8.RuneCountInString(view.Description) > 2000 {
 		view.Errors["description"] = "Keep the description under 2,000 characters."
 	}
-	dollars, priceOK := parseMoney(view.Price)
-	if !priceOK || dollars < 0 || dollars > 99999999 {
+	typed, typedErr := typedMoney(r, view.Price)
+	dollars, priceOK := parseMoney(typed)
+	if typedErr != nil {
+		view.Errors["price"] = typedErr.Error()
+	} else if !priceOK || dollars < 0 || dollars > 99999999 {
 		view.Errors["price"] = "Enter a price such as 12.99, or leave it blank for \"Price on request\"."
 	}
 	if priceOK && dollars == 0 && view.Sell != repository.SellQuote && view.Errors["price"] == "" {
@@ -435,7 +464,7 @@ func (h *GoOnlineHandler) goOnline(w http.ResponseWriter, r *http.Request, acct 
 		SKU: p.SKU, Name: view.Name, Brand: p.Brand, Description: view.Description,
 		Category: view.Category, Unit: p.Unit, Status: domain.ProductStatusActive,
 		Barcodes: p.Barcodes, Price: dollars, Cost: p.Cost, WholesalePrice: p.WholesalePrice,
-		ReorderLevel: p.ReorderLevel,
+		ReorderLevel: p.ReorderLevel, MadeToOrder: p.MadeToOrder,
 	}
 	edited, changes, err := services.PrepareEdit(p, edit)
 	if err != nil {
@@ -532,7 +561,8 @@ func quoteOnlyCount(ctx context.Context, db repository.CommerceDB, store reposit
 }
 
 // firstSale picks where "Record your first sale" leads. It is nil once the
-// business has a sale. An active product with a price and stock goes
+// business has a sale. An active product with a price and stock, or a
+// made-to-order one with a price that isn't sold out (#1158), goes
 // straight to New sale. If none has a price, that comes first, or the sale
 // is recorded at $0.00 (#1608); then stock, as in the first-sale tour.
 func (h *GoOnlineHandler) firstSale(ctx context.Context, ws int) *firstSaleAction {
@@ -554,9 +584,10 @@ func (h *GoOnlineHandler) firstSale(ctx context.Context, ws int) *firstSaleActio
 		) u ON true
 		LEFT JOIN LATERAL (
 			SELECT id, name FROM products
-			WHERE workspace_id = $1 AND status = 'active' AND price > 0
+			WHERE workspace_id = $1 AND status = 'active' AND price > 0 AND track_stock
 			  AND NOT EXISTS (SELECT 1 FROM products q
-			    WHERE q.workspace_id = $1 AND q.status = 'active' AND q.price > 0 AND q.stock_quantity > 0)
+			    WHERE q.workspace_id = $1 AND q.status = 'active' AND q.price > 0
+			      AND CASE WHEN q.track_stock THEN q.stock_quantity > 0 ELSE NOT q.sold_out END)
 			ORDER BY id LIMIT 1
 		) p ON true
 	`, ws).Scan(&sold, &priceID, &priceName, &stockID, &stockName); err != nil {

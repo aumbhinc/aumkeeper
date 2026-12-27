@@ -31,6 +31,9 @@ type Actor struct {
 	WorkspaceID int
 	UserID      int
 	Role        string
+	// Business is the workspace's country and currency (#1342). The
+	// executor reads it again from the database before a tool runs.
+	Business Business
 }
 
 // seesCost reports whether the actor may see costs and margins: owners and
@@ -126,6 +129,7 @@ type SaleLine struct {
 // invoice's cost. Nothing is received from a draft.
 type InvoiceDraft struct {
 	Supplier    string        `json:"supplier,omitempty"`
+	Currency    string        `json:"currency"` // of every amount here
 	Lines       []InvoiceLine `json:"lines"`
 	Unresolved  int           `json:"unresolved"`
 	MarginDrops int           `json:"margin_drops"`
@@ -159,9 +163,11 @@ type ProfitQuery struct {
 	LastDay  string    `json:"last_day"`
 
 	// The answer (#568), set when the router has a ProfitReader. Figures
-	// are in cents. GrossProfit and Margin are nil when they cannot be
-	// stated: costs are missing, or (for Margin) there are no sales.
+	// are in hundredths of Currency. GrossProfit and Margin are nil when
+	// they cannot be stated: costs are missing, or (for Margin) there are
+	// no sales.
 	Answered      bool     `json:"answered"`
+	Currency      string   `json:"currency,omitempty"`
 	NetSales      int64    `json:"net_sales"`
 	Cost          int64    `json:"cost"`
 	GrossProfit   *int64   `json:"gross_profit,omitempty"`
@@ -191,6 +197,7 @@ type Input struct {
 	Command     string
 	InvoiceText string
 	Today       string // YYYY-MM-DD, shop-local
+	Business    Business
 }
 
 // ErrRefused is returned by an Interpreter when the model declined.

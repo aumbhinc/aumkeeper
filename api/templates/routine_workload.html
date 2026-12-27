@@ -22,6 +22,8 @@
     <p><a class="back-link" href="/routines">&larr; Routines</a></p>
     <h1>Can your crew do it?</h1>
     <p class="rd-hint">Say who works each shift. This compares it with your routines on the busiest day of the next four weeks. It changes nothing.</p>
+    {{ if .FromSchedule }}<p>These are the people on your published schedule for the coming week, on the day each shift has the fewest. Change the numbers to try something else.</p>{{ end }}
+    {{ template "night_check" .Nights }}
     {{ if .Crews }}
     <form class="rd-form" method="GET" action="/routines/workload">
       <input type="hidden" name="plan" value="1">
@@ -56,3 +58,10 @@
 </body>
 </html>
 {{ end }}
+
+{{ define "night_check" }}{{ if .Failed }}<div class="alert alert-error" role="alert">We couldn't check who works at night. Look at the schedule yourself.</div>
+{{ else if .Unknown }}<p><a href="/routines#site">Say who works at night</a>, so we can check the schedule.</p>
+{{ else if .Someone }}<div class="alert alert-error" role="alert">You said nobody works at night, but the schedule has someone at 3 AM on {{ .Someone }}. Change one of them. The work we gave you assumes the store is closed.</div>
+{{ else if .None }}<p>Nothing is published on the schedule from now on, so we can't check that enough people work at night.</p>
+{{ else if .Nights }}{{ if .Gaps }}<div class="alert alert-error" role="alert"><b>Too few people at night on the published schedule:</b><ul>{{ range .Gaps }}<li>{{ . }}</li>{{ end }}</ul>Add someone, or change who works at night under <a href="/routines#site">Your store</a> and prepare the set again. Work outside, in the kitchen or away from the counter is not safe for one person at night.</div>{{ end }}
+<p class="rd-hint">{{ if not .Gaps }}Enough people are on the schedule for each night checked. {{ end }}Checked {{ .Nights }} {{ if eq .Nights 1 }}night{{ else }}nights{{ end }}, {{ .Hours }}, the last starting {{ .Last }}. This reads the schedule, not who really comes in.</p>{{ end }}{{ end }}

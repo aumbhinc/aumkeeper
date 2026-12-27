@@ -160,6 +160,7 @@ func pickupQueueRow(row repository.PickupWorkflow, loc *time.Location, mailEnabl
 	switch row.Stage {
 	case "new":
 		item.Status, item.CanAccept = "New: accept or decline", true
+		item.ReadyIn, item.ReadyHint = suggestedReadyIn(row)
 		if domain.PickupUnattended(row.PlacedAt, time.Now(), row.Stage, domain.UnattendedThreshold()) {
 			item.Unattended = true
 			item.Status = "Waiting too long: accept or decline"
@@ -202,6 +203,22 @@ func pickupQueueRow(row repository.PickupWorkflow, loc *time.Location, mailEnabl
 		item.Notice = strings.TrimSpace(item.Notice + " An email to this customer couldn't be delivered.")
 	}
 	return item
+}
+
+// defaultReadyMinutes is what the accept form offers when no line of the
+// order has a usual preparation time.
+const defaultReadyMinutes = 20
+
+// suggestedReadyIn is the minutes until ready that accepting an order
+// offers: the longest usual preparation time among its lines (#1555), or
+// defaultReadyMinutes when none has one. It is only a suggestion; the hint
+// says where it came from.
+func suggestedReadyIn(row repository.PickupWorkflow) (int, string) {
+	if row.PrepMinutes < repository.PrepMinutesLowest || row.PrepMinutes > repository.PrepMinutesHighest {
+		return defaultReadyMinutes, ""
+	}
+	return row.PrepMinutes, fmt.Sprintf("Suggested from %s, which usually takes %s. Change it if needed.",
+		row.PrepItem, repository.PrepMinutesLabel(row.PrepMinutes))
 }
 
 // pickupTimeLabel says when the customer wants an order, in the store's
@@ -290,8 +307,9 @@ func (h *PickupQueueHandler) transition(w http.ResponseWriter, r *http.Request, 
 		pa.ReversePayments = true
 		pa.BusinessDay = time.Now().In(config.BusinessLocation(r.Context(), h.loc))
 	}
-	if pa.Action == "collect" && pa.AllowUnpaid {
-		// An uninvoiced order is invoiced as it is handed over (#1108).
+	if pa.Action == "collect" {
+		// An uninvoiced order is invoiced as it is handed over: unpaid
+		// (#1108), or free, so its cost reaches the books (#1663).
 		pa.BusinessDay = time.Now().In(config.BusinessLocation(r.Context(), h.loc))
 		pa.InvoiceDueDays = services.InvoiceTermsDays
 	}

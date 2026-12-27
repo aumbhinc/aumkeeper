@@ -191,8 +191,8 @@ func CountPricedQuoteItems(ctx context.Context, db CommerceDB, workspaceID int) 
 // those that look like tobacco, vapor or alcohol: a bulk step leaves those
 // out (#1594), and the owner changes them one at a time.
 func pricedQuotes(ctx context.Context, db CommerceDB, workspaceID int, ids []int64) (items []PricedQuoteItem, leftOut int, err error) {
-	rows, err := db.Query(ctx, `SELECT id, name, category, brand, (online_price*100)::bigint, stock_quantity > 0
-		FROM products WHERE `+pricedQuoteItems+` AND ($2::bigint[] IS NULL OR id = ANY($2::bigint[])) ORDER BY id`, workspaceID, ids)
+	rows, err := db.Query(ctx, `SELECT id, name, category, brand, (online_price*100)::bigint, `+hasSome+`
+		FROM products p WHERE `+pricedQuoteItems+` AND ($2::bigint[] IS NULL OR id = ANY($2::bigint[])) ORDER BY id`, workspaceID, ids)
 	if err != nil {
 		return nil, 0, err
 	}
@@ -290,11 +290,15 @@ type CatalogFilter struct {
 // every width.
 const CatalogPageSize = 36
 
+// hasSome is the one rule, as SQL on a product p, for "the store has some":
+// stock above 0, or a made-to-order dish (#1158) that isn't marked sold out.
+const hasSome = `(CASE WHEN p.track_stock THEN p.stock_quantity>0 ELSE NOT p.sold_out END)`
+
 // orderableNow is the one rule, as SQL on a product p, for "a customer can
 // put this in a cart now": it is sold online in some way and the store has
 // said it has some. The storefront lists these first and counts them. The
-// cart and checkout make the same test on stock_quantity themselves.
-const orderableNow = `((p.online_pickup OR p.online_delivery OR p.online_shipping) AND p.stock_quantity>0)`
+// cart and checkout make the same test on stock themselves.
+const orderableNow = `((p.online_pickup OR p.online_delivery OR p.online_shipping) AND ` + hasSome + `)`
 
 // publishedIn is the products customers may see in the enabled store with
 // slug $1 and workspace $2, as SQL after "FROM".
@@ -349,7 +353,7 @@ func PublicCatalogPage(ctx context.Context, db CommerceDB, store Storefront, f C
 	rows, err := db.Query(ctx, `
 		SELECT p.id,p.name,p.description,p.category,(p.online_price*100)::bigint,
 		p.online_pickup,p.online_delivery,p.online_shipping,p.online_inquiry,
-		COALESCE(EXTRACT(EPOCH FROM i.updated_at)::bigint,0),p.variant,p.stock_quantity>0,`+neverCounted("$3")+`,
+		COALESCE(EXTRACT(EPOCH FROM i.updated_at)::bigint,0),p.variant,`+hasSome+`,`+neverCounted("$3")+`,
 		count(*) OVER ()
 		FROM products p JOIN storefronts s ON s.workspace_id=p.workspace_id
 		LEFT JOIN product_images i ON i.product_id=p.id AND i.workspace_id=p.workspace_id
@@ -405,7 +409,7 @@ func PublicCatalogFiltered(ctx context.Context, db CommerceDB, store Storefront,
 	rows, err := db.Query(ctx, `
 		SELECT p.id,p.name,p.description,p.category,(p.online_price*100)::bigint,
 		p.online_pickup,p.online_delivery,p.online_shipping,p.online_inquiry,
-		COALESCE(EXTRACT(EPOCH FROM i.updated_at)::bigint,0),p.variant,p.stock_quantity>0,`+neverCounted("$3")+`
+		COALESCE(EXTRACT(EPOCH FROM i.updated_at)::bigint,0),p.variant,`+hasSome+`,`+neverCounted("$3")+`
 		FROM products p JOIN storefronts s ON s.workspace_id=p.workspace_id
 		LEFT JOIN product_images i ON i.product_id=p.id AND i.workspace_id=p.workspace_id
 		WHERE s.slug=$1 AND s.workspace_id=$3 AND s.enabled AND p.online_published AND p.status='active'

@@ -101,7 +101,14 @@ func TestImportWorkbookThroughThePages(t *testing.T) {
 	if strings.Contains(page, compare) {
 		t.Error("cells can't move in a workbook")
 	}
-	wants(owner.page(upload(owner, "list.csv", []byte("name,price,stock\nTea,2,5\nMug,3,4\n")).Header().Get("Location")), "2 products to add", compare)
+	ordinary := owner.page(upload(owner, "list.csv", []byte("name,price,stock\nTea,2,5\nMug,3,4\n")).Header().Get("Location"))
+	wants(ordinary, "2 products to add", compare)
+	if strings.Contains(ordinary, "Rows to look at") {
+		t.Error("an ordinary file has rows to look at")
+	}
+	// A row whose two mistakes cancel out is pointed out, not refused (#1420).
+	cancels := owner.page(upload(owner, "list.csv", []byte("name,price,stock,notes\nTea,2.50,7,good\nMug,3.25,1,new\nPan,4.99,3,on sale\nTV,2,99,5\n")).Header().Get("Location"))
+	wants(cancels, "4 products to add", "1 row looks unlike the rest of your file", "Rows to look at", "Its price, 2, has no cents", "<td>5</td><td>TV</td><td>Price $2.00<span class=\"hint\">Stock 99</span>")
 	if n := len(owner.page("/products")); n == 0 || strings.Contains(owner.page("/products"), "Cola 20 oz") {
 		t.Error("products were added before the owner approved")
 	}
@@ -202,9 +209,11 @@ func TestImportWorkbookThroughThePages(t *testing.T) {
 	owner.do(http.MethodPost, next+"/updates", url.Values{"update-name": {"1"}, "update-brand": {"1"}, "update-only": {"1"}})
 	page = owner.page(next)
 	wants(page, online, "0 products to add", "Update 1 product<", "Cola 20 oz &rarr; Cola Classic 20 oz", "(blank) &rarr; Cola Co", "changes on 1 product<", `name="update-only" value="1" checked`, "No product in your catalog matches this row")
-	if strings.Contains(page, "$9.99") {
+	if strings.Contains(page, "&rarr; $9.99") {
 		t.Error("a price that isn't ticked is shown as a change")
 	}
+	// Far from the catalog's, it is pointed out instead (#1420).
+	wants(page, "Rows to look at", "Its price here is 9.99, far from")
 	if seen = regexp.MustCompile(`name="seen" value="([0-9a-f]+)"`).FindStringSubmatch(page); seen == nil {
 		t.Fatal("the page doesn't say what was shown")
 	}

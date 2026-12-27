@@ -16,6 +16,7 @@ const (
 	DiscrepancyStockReturnedTwice  = "stock_returned_twice"  // cancelled order whose stock came back more than once
 	DiscrepancyNoPaymentRecord     = "no_payment_record"     // handed over: no invoice and no unpaid-handoff record
 	DiscrepancyUnpaidNotInvoiced   = "unpaid_not_invoiced"   // handed over unpaid with no invoice, so nothing is in the books (#1108)
+	DiscrepancyFreeNotInvoiced     = "free_not_invoiced"     // given away free and handed over with no invoice, so the goods' cost is not in the books (#1663)
 	DiscrepancyBalanceAfterHandoff = "balance_after_handoff" // handed over: invoice still owes money, no unpaid-handoff record
 	DiscrepancyPaidButCancelled    = "paid_but_cancelled"    // cancelled order whose invoice has money paid against it
 	DiscrepancyStageMismatch       = "stage_mismatch"        // order status and pickup stage disagree
@@ -66,7 +67,11 @@ func (r *PickupWorkflowRepository) PickupDiscrepancies(ctx context.Context, work
 			                 WHERE m.workspace_id = $1 AND m.order_id = po.id AND m.product_id = li.product_id
 			                   AND m.reason IN ('sale', 'cancelled')), 0)::int AS net
 			FROM po
-			JOIN LATERAL (SELECT DISTINCT product_id FROM order_items WHERE order_id = po.id) li ON true
+			JOIN LATERAL (
+				SELECT product_id FROM order_items WHERE order_id = po.id AND stock_tracked
+				UNION
+				SELECT x.product_id FROM order_item_ingredients x JOIN order_items oi ON oi.id = x.item_id
+				WHERE oi.order_id = po.id AND x.units_taken > 0) li ON true
 			LEFT JOIN products pr ON pr.id = li.product_id AND pr.workspace_id = $1
 		), found AS (
 			SELECT id, number, created_at, 'stock_not_taken'::text AS kind, name AS detail, 0::float8 AS amount, 0 AS invoice_id
@@ -88,6 +93,22 @@ func (r *PickupWorkflowRepository) PickupDiscrepancies(ctx context.Context, work
 			       unpaid_handoff_cents::float8 / 100, 0
 			  FROM po WHERE status = 'fulfilled' AND invoice_id = 0 AND unpaid_handoff_cents IS NOT NULL
 			    AND NOT EXISTS (SELECT 1 FROM invoices v WHERE v.order_id = po.id AND v.workspace_id = $1 AND v.updated_at > po.collected_at)
+			UNION ALL
+			-- Handed over free with no live invoice: before #1663 issued their
+			-- free invoice, or after a zero-amount invoice was voided before the
+			-- handoff (no second one is issued). The goods left, but their
+			-- cost is still counted as stock. As for unpaid_not_invoiced, an
+			-- invoice voided after the handoff was taken out on purpose. A
+			-- dish made to order (#1158) keeps no stock and its cost is an
+			-- estimate that never enters the books, so only what the books
+			-- take counts: stock lines, and a dish's ingredients taken from
+			-- stock (#1529), as bookedCost reads them.
+			SELECT id, number, created_at, 'free_not_invoiced',
+			       CASE WHEN EXISTS (SELECT 1 FROM invoices v WHERE v.order_id = po.id AND v.workspace_id = $1) THEN 'void' ELSE '' END,
+			       0::float8, 0
+			  FROM po WHERE status = 'fulfilled' AND total <= 0 AND invoice_id = 0 AND unpaid_handoff_cents IS NULL
+			    AND NOT EXISTS (SELECT 1 FROM invoices v WHERE v.order_id = po.id AND v.workspace_id = $1 AND v.updated_at > po.collected_at)
+			    AND EXISTS (SELECT 1 FROM order_items li WHERE li.order_id = po.id AND ((li.stock_tracked AND li.unit_cost_snapshot > 0) OR li.ingredient_cost_cents > 0))
 			UNION ALL
 			SELECT id, number, created_at, 'balance_after_handoff', '', invoice_amount - invoice_paid, invoice_id
 			  FROM po WHERE status = 'fulfilled' AND invoice_id <> 0 AND invoice_amount - invoice_paid > 0.005 AND unpaid_handoff_cents IS NULL

@@ -23,7 +23,7 @@ var _ lifecycle.TrialStore = (*TrialEmailStore)(nil)
 // and that haven't been sent that email.
 func (s *TrialEmailStore) DueTrialEmails(ctx context.Context, now time.Time) ([]lifecycle.TrialCandidate, error) {
 	rows, err := s.repos.DB.Query(ctx, `
-		SELECT w.id, w.name, u.email, sub.trial_ends_at,
+		SELECT w.id, w.name, w.currency, u.email, sub.trial_ends_at,
 		       CASE WHEN sub.trial_ends_at > $1 THEN 'trial_ending' ELSE 'trial_ended' END AS kind,`+activationFlags+`
 		FROM workspaces w
 		JOIN subscriptions sub ON sub.workspace_id = w.id
@@ -49,7 +49,7 @@ func (s *TrialEmailStore) DueTrialEmails(ctx context.Context, now time.Time) ([]
 	for rows.Next() {
 		var c lifecycle.TrialCandidate
 		a := &c.Activation
-		if err := rows.Scan(&c.WorkspaceID, &c.BusinessName, &c.OwnerEmail, &c.TrialEndsAt, &c.Kind,
+		if err := rows.Scan(&c.WorkspaceID, &c.BusinessName, &c.Currency, &c.OwnerEmail, &c.TrialEndsAt, &c.Kind,
 			&a[domain.StepStaff], &a[domain.StepTask], &a[domain.StepRated], &a[domain.StepProduct], &a[domain.StepOrder], &a[domain.StepPaid]); err != nil {
 			return nil, fmt.Errorf("due trial emails: %w", err)
 		}
