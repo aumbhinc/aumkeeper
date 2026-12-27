@@ -28,6 +28,8 @@
 .import-page .check{display:flex;gap:10px;align-items:center;min-height:44px;margin-top:8px}
 .import-page .check input{width:20px;height:20px}
 .import-page .actions .check{flex-basis:100%;margin-top:0}
+.import-page .free-list ul{margin:0 0 8px;padding-left:20px;max-height:50vh;overflow:auto;overflow-wrap:anywhere}
+.import-page .free-list li{padding:2px 0}
 .import-page .menu-question{margin-top:16px;padding:12px 14px;border:1px solid var(--line);border-radius:10px}
 .import-page .menu-question .actions{margin-top:8px}
 .import-page .actions{display:flex;gap:12px;flex-wrap:wrap;align-items:center;margin-top:16px}
@@ -118,6 +120,9 @@
     {{ if $v.ToDishes }}<p role="alert"><strong>{{ $v.ToDishes }} product{{ if ne $v.ToDishes 1 }}s{{ end }} you stock will become made to order.</strong> {{ if eq $v.ToDishes 1 }}It sells{{ else }}They sell{{ end }} without stock from then on, and {{ if eq $v.ToDishes 1 }}its{{ else }}their{{ end }} stock is no longer counted. Check {{ if eq $v.ToDishes 1 }}it{{ else }}them{{ end }} below.</p>{{ end }}
     {{ if $v.ToStocked }}<p role="alert"><strong>{{ $v.ToStocked }} dish{{ if ne $v.ToStocked 1 }}es{{ end }} made to order will have {{ if eq $v.ToStocked 1 }}its{{ else }}their{{ end }} stock counted again.</strong>{{ with $v.StockedNote }} {{ . }}{{ end }} Check {{ if eq $v.ToStocked 1 }}it{{ else }}them{{ end }} below.</p>{{ end }}
     {{ if $v.FreeDishes }}<p role="alert"><strong>{{ $v.FreeNames }} will sell at {{ currency 0.0 }} with no stock limit.</strong> {{ if eq $v.FreeDishes 1 }}It becomes a dish made to order and has no price{{ else }}They become dishes made to order and have no price{{ end }}. To charge for {{ if eq $v.FreeDishes 1 }}it{{ else }}them{{ end }}, put the price in your file and choose to update Selling price. If {{ if eq $v.FreeDishes 1 }}it is{{ else }}they are{{ end }} free on purpose, tick the box below to confirm.</p>{{ end }}
+    {{ with $v.FreeList }}<details class="free-list"{{ if le (len .) 10 }} open{{ end }}><summary>{{ if eq (len .) 1 }}The product{{ else }}All {{ len . }} products{{ end }} that will sell at {{ currency 0.0 }} with no stock limit</summary>
+      <ul tabindex="0" aria-label="Products that will sell at {{ currency 0.0 }} with no stock limit">{{ range . }}<li>{{ .Name }}{{ with .SKU }} <span class="hint">SKU {{ . }}</span>{{ end }}</li>{{ end }}</ul>
+    </details>{{ end }}
     {{ if $v.BigChanges }}<p role="alert"><strong>{{ $v.BigChanges }} large change{{ if ne $v.BigChanges 1 }}s{{ end }}, in bold below.</strong> That is a price or cost by more than half, or stock that goes to 0 or changes at least threefold.</p>{{ end }}
     <form method="post" action="/products/import/{{ $v.ID }}/made-to-order" class="menu-question">
       <p><strong>Is this a food menu, made to order?</strong> {{ if eq $v.Menu "yes" }}Yes: the dishes sell as soon as they are added, and no stock is kept for them.{{ else if eq $v.Menu "no" }}No: products are added with their stock, as usual.{{ else }}Dishes made to order sell as soon as they are added, and no stock is kept for them.{{ end }}{{ if $v.MenuColumn }} A row whose made-to-order column says yes or no follows that instead.{{ end }}</p>
