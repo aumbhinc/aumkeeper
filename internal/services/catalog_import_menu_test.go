@@ -270,7 +270,7 @@ func TestProductImportMenuMadeToOrder(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		if err := s.Start(ctx, i, i.Revision, review.Digest()); err != nil {
+		if err := s.Start(ctx, i, i.Revision, review.Digest(), false); err != nil {
 			t.Fatal(err)
 		}
 		work(t, ctx, s)
@@ -300,7 +300,7 @@ func TestProductImportMenuMadeToOrder(t *testing.T) {
 			t.Fatal("products were added before the owner approved")
 		}
 		// The page opened before the answer can't approve the new reading.
-		if err := s.Start(ctx, i, i.Revision, ""); !errors.Is(err, repository.ErrImportChanged) {
+		if err := s.Start(ctx, i, i.Revision, "", false); !errors.Is(err, repository.ErrImportChanged) {
 			t.Fatalf("an old page approved it: %v", err)
 		}
 		i = approve(i)
@@ -380,7 +380,7 @@ func TestProductImportMenuMadeToOrder(t *testing.T) {
 		t.Fatalf("%d to update, want 1", review.Update)
 	}
 	// What was shown without the change to made to order doesn't approve it.
-	if err := s.Start(ctx, i, i.Revision, "0"); !errors.Is(err, ErrImportStale) {
+	if err := s.Start(ctx, i, i.Revision, "0", false); !errors.Is(err, ErrImportStale) {
 		t.Fatalf("approved without seeing it: %v", err)
 	}
 	if i = approve(i); i.Updated != 1 {
@@ -516,7 +516,7 @@ func TestProductImportDishStockedAgain(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		if err := s.Start(ctx, i, i.Revision, review.Digest()); err != nil {
+		if err := s.Start(ctx, i, i.Revision, review.Digest(), false); err != nil {
 			t.Fatal(err)
 		}
 		work(t, ctx, s)
@@ -575,7 +575,7 @@ func TestProductImportDishStockedAgain(t *testing.T) {
 	if _, err := pool.Exec(ctx, `UPDATE products SET stock_quantity = 30 WHERE id = $1`, soup.ID); err != nil {
 		t.Fatal(err)
 	}
-	if err := s.Start(ctx, i, i.Revision, review.Digest()); err != nil && !errors.Is(err, ErrImportStale) {
+	if err := s.Start(ctx, i, i.Revision, review.Digest(), false); err != nil && !errors.Is(err, ErrImportStale) {
 		t.Fatal(err)
 	} else if err == nil {
 		work(t, ctx, s)

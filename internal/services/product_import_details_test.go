@@ -275,7 +275,7 @@ func TestProductImportUpdatesDetailsOf2000Products(t *testing.T) {
 	if r.Update != many || r.Create != 0 || r.Skip != 2 || r.Errors != 0 {
 		t.Fatalf("%d to update, %d to add, %d skipped, %d to fix", r.Update, r.Create, r.Skip, r.Errors)
 	}
-	if err := s.Start(ctx, i, i.Revision, r.Digest()); err != nil {
+	if err := s.Start(ctx, i, i.Revision, r.Digest(), false); err != nil {
 		t.Fatal(err)
 	}
 	began := time.Now()
@@ -357,13 +357,13 @@ func TestProductImportDetailsLeaveLaterEditsAlone(t *testing.T) {
 	}
 	seen := r.Digest()
 	rename("A", "Tea by hand")
-	if err := s.Start(ctx, i, i.Revision, seen); err != ErrImportStale {
+	if err := s.Start(ctx, i, i.Revision, seen, false); err != ErrImportStale {
 		t.Fatalf("started on a name nobody saw: %v", err)
 	}
 	if r, err = s.Review(ctx, i); err != nil {
 		t.Fatal(err)
 	}
-	if err := s.Start(ctx, i, i.Revision, r.Digest()); err != nil {
+	if err := s.Start(ctx, i, i.Revision, r.Digest(), false); err != nil {
 		t.Fatal(err)
 	}
 	rename("B", "Mug by hand")

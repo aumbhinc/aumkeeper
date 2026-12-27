@@ -27,6 +27,7 @@
 .import-page summary{padding:12px 0;cursor:pointer;font-weight:600;color:var(--action)}
 .import-page .check{display:flex;gap:10px;align-items:center;min-height:44px;margin-top:8px}
 .import-page .check input{width:20px;height:20px}
+.import-page .actions .check{flex-basis:100%;margin-top:0}
 .import-page .menu-question{margin-top:16px;padding:12px 14px;border:1px solid var(--line);border-radius:10px}
 .import-page .menu-question .actions{margin-top:8px}
 .import-page .actions{display:flex;gap:12px;flex-wrap:wrap;align-items:center;margin-top:16px}
@@ -116,6 +117,7 @@
     {{ with $v.DoubtCount }}<p role="alert"><strong>{{ $n := . }}{{ $n }} row{{ if ne $n 1 }}s look{{ else }} looks{{ end }} unlike the rest of your file.</strong> {{ if eq $n 1 }}It is{{ else }}They are{{ end }} listed under “Rows to look at” below, with what we read. Nothing is refused for this: check {{ if eq $n 1 }}it{{ else }}them{{ end }} against your own list.</p>{{ end }}
     {{ if $v.ToDishes }}<p role="alert"><strong>{{ $v.ToDishes }} product{{ if ne $v.ToDishes 1 }}s{{ end }} you stock will become made to order.</strong> {{ if eq $v.ToDishes 1 }}It sells{{ else }}They sell{{ end }} without stock from then on, and {{ if eq $v.ToDishes 1 }}its{{ else }}their{{ end }} stock is no longer counted. Check {{ if eq $v.ToDishes 1 }}it{{ else }}them{{ end }} below.</p>{{ end }}
     {{ if $v.ToStocked }}<p role="alert"><strong>{{ $v.ToStocked }} dish{{ if ne $v.ToStocked 1 }}es{{ end }} made to order will have {{ if eq $v.ToStocked 1 }}its{{ else }}their{{ end }} stock counted again.</strong>{{ with $v.StockedNote }} {{ . }}{{ end }} Check {{ if eq $v.ToStocked 1 }}it{{ else }}them{{ end }} below.</p>{{ end }}
+    {{ if $v.FreeDishes }}<p role="alert"><strong>{{ $v.FreeNames }} will sell at {{ currency 0.0 }} with no stock limit.</strong> {{ if eq $v.FreeDishes 1 }}It becomes a dish made to order and has no price{{ else }}They become dishes made to order and have no price{{ end }}. To charge for {{ if eq $v.FreeDishes 1 }}it{{ else }}them{{ end }}, put the price in your file and choose to update Selling price. If {{ if eq $v.FreeDishes 1 }}it is{{ else }}they are{{ end }} free on purpose, tick the box below to confirm.</p>{{ end }}
     {{ if $v.BigChanges }}<p role="alert"><strong>{{ $v.BigChanges }} large change{{ if ne $v.BigChanges 1 }}s{{ end }}, in bold below.</strong> That is a price or cost by more than half, or stock that goes to 0 or changes at least threefold.</p>{{ end }}
     <form method="post" action="/products/import/{{ $v.ID }}/made-to-order" class="menu-question">
       <p><strong>Is this a food menu, made to order?</strong> {{ if eq $v.Menu "yes" }}Yes: the dishes sell as soon as they are added, and no stock is kept for them.{{ else if eq $v.Menu "no" }}No: products are added with their stock, as usual.{{ else }}Dishes made to order sell as soon as they are added, and no stock is kept for them.{{ end }}{{ if $v.MenuColumn }} A row whose made-to-order column says yes or no follows that instead.{{ end }}</p>
@@ -127,6 +129,7 @@
     <form method="post" action="/products/import/{{ $v.ID }}/start" class="actions">
       <input type="hidden" name="revision" value="{{ $v.Revision }}">
       <input type="hidden" name="seen" value="{{ $v.Digest }}">
+      {{ if $v.FreeDishes }}<label class="check"><input type="checkbox" name="free" value="1" required> <span>Yes, {{ $v.FreeNames }} will sell at {{ currency 0.0 }} with no stock limit</span></label>{{ end }}
       <button class="btn btn-primary" type="submit"{{ if not (or $v.Create $v.Update) }} disabled{{ end }}>{{ if or $v.Create (not $v.Update) }}Add {{ $v.Create }} product{{ if ne $v.Create 1 }}s{{ end }}{{ if $v.Update }} and update {{ $v.Update }}{{ end }}{{ else }}Update {{ $v.Update }} product{{ if ne $v.Update 1 }}s{{ end }}{{ end }}</button>
       <a href="/products/import">Choose a different file</a>
     </form>
@@ -158,7 +161,7 @@
     {{ if $v.Changes }}
     <table>
       <thead><tr><th scope="col">Product</th><th scope="col">Change</th></tr></thead>
-      <tbody>{{ range $v.Changes }}<tr><td>{{ .Name }}{{ if .Archived }} (archived){{ end }}{{ with .SKU }}<span class="hint">SKU {{ . }}</span>{{ end }}{{ if .Theirs }}<span class="hint">{{ if .Unlike }}<strong>In your file: {{ .Theirs }}</strong>{{ else }}In your file: {{ .Theirs }}{{ end }}</span>{{ end }}</td><td>{{ range .Figures }}<div>{{ .Label }}: {{ if .Text }}{{ with .Was }}{{ . }}{{ else }}(blank){{ end }} &rarr; {{ .Now }}{{ else }}{{ if .Amount }}{{ currency .Old }}{{ else }}{{ .Old }}{{ end }} &rarr; {{ if .Big }}<strong>{{ end }}{{ if .Amount }}{{ currency .New }}{{ else }}{{ .New }}{{ end }}{{ if .Big }}</strong>{{ end }}{{ end }}</div>{{ end }}</td></tr>{{ end }}</tbody>
+      <tbody>{{ range $v.Changes }}<tr><td>{{ .Name }}{{ if .Archived }} (archived){{ end }}{{ with .SKU }}<span class="hint">SKU {{ . }}</span>{{ end }}{{ if .Theirs }}<span class="hint">{{ if .Unlike }}<strong>In your file: {{ .Theirs }}</strong>{{ else }}In your file: {{ .Theirs }}{{ end }}</span>{{ end }}</td><td>{{ if .Free }}<div><strong>Sells at {{ currency 0.0 }} with no stock limit</strong></div>{{ end }}{{ range .Figures }}<div>{{ .Label }}: {{ if .Text }}{{ with .Was }}{{ . }}{{ else }}(blank){{ end }} &rarr; {{ .Now }}{{ else }}{{ if .Amount }}{{ currency .Old }}{{ else }}{{ .Old }}{{ end }} &rarr; {{ if .Big }}<strong>{{ end }}{{ if .Amount }}{{ currency .New }}{{ else }}{{ .New }}{{ end }}{{ if .Big }}</strong>{{ end }}{{ end }}</div>{{ end }}</td></tr>{{ end }}</tbody>
     </table>
     {{ if $v.MoreChanges }}<p class="hint">And {{ $v.MoreChanges }} more product{{ if ne $v.MoreChanges 1 }}s{{ end }}. The largest changes are listed first.</p>{{ end }}
     {{ end }}

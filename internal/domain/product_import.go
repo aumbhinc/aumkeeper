@@ -56,6 +56,24 @@ type ImportChange struct {
 	// left alone if they change before it runs. With a count from the file,
 	// Stock says both figures instead.
 	Counted *int64 `json:"counted,omitempty"`
+	// Priced is the price on record, in cents, of a product that the change
+	// makes a dish without changing its price (#1432). The dish sells at it
+	// with no stock limit, so the owner is shown it, and the row is left
+	// alone if the price changes before it runs.
+	Priced *int64 `json:"priced,omitempty"`
+}
+
+// FreeDish reports that the change makes a product a dish made to order
+// that will sell at 0, with no stock limit (#1432): the owner has to
+// confirm it, since that is far more often a missing price than a free dish.
+func (c ImportChange) FreeDish() bool {
+	if c.MadeToOrder == nil || !c.MadeToOrder[1] {
+		return false
+	}
+	if c.Price != nil {
+		return c.Price[1] <= 0
+	}
+	return c.Priced == nil || *c.Priced <= 0
 }
 
 // ImportText is an old and a new text. Key is its column in products.

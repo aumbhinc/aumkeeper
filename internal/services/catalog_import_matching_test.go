@@ -350,7 +350,7 @@ func TestImportMatchingWorker(t *testing.T) {
 				want[c.ProductID] = old[:strings.Index(old, " price ")] + fmt.Sprintf(" price %d cost 100 stock %d", c.Price[1], c.Stock[1])
 			}
 		}
-		if err := s.Start(ctx, i, i.Revision, review.Digest()); err != nil {
+		if err := s.Start(ctx, i, i.Revision, review.Digest(), false); err != nil {
 			t.Fatal(err)
 		}
 		work(t, ctx, s)

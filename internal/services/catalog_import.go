@@ -564,6 +564,12 @@ func (s *ProductService) planTable(ctx context.Context, workspaceID int, t impor
 				kept := int64(old.StockQuantity)
 				change.Counted = &kept
 			}
+			if change.MadeToOrder != nil && change.MadeToOrder[1] && change.Price == nil {
+				// It sells at the price on record from now on, without a
+				// stock limit, so the check shows it (#1432).
+				priced := domain.Cents(old.Price)
+				change.Priced = &priced
+			}
 			textErr := t.changeTexts(&change, old, p, cell("description"))
 			if change.Name != nil && !row.Unlike {
 				row.Theirs = "" // shown as the change
