@@ -106,8 +106,11 @@ type ImportFileView struct {
 	// FreeDishes become dishes made to order that sell at 0 with no stock
 	// limit, which the owner confirms with a tick; FreeNames names them
 	// (#1432).
-	FreeDishes  int
-	FreeNames   string
+	FreeDishes int
+	FreeNames  string
+	// FreeList is every one of them, in file order, shown in full whatever
+	// the cap on Changes (#1432).
+	FreeList    []ImportNamed
 	UpdateOnly  bool // rows that match no product are skipped, not added
 	ShowsOnline bool // a name, description or category is to be updated
 	Digest      string
@@ -175,6 +178,11 @@ type ImportChangeRow struct {
 	// limit (#1432).
 	Free    bool
 	Figures []ImportFigure
+}
+
+// ImportNamed is a product by name and SKU.
+type ImportNamed struct {
+	Name, SKU string
 }
 
 // ImportFigure is an old and a new value. Amount is false for stock. With

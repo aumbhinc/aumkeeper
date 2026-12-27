@@ -398,6 +398,14 @@ func fillChanges(v *render.ImportFileView, review services.ImportReview) {
 	v.StockedNote = stockedNote(v.ToStocked, onRecord, fromFile, units)
 	if free := review.FreeDishes(); len(free) > 0 {
 		v.FreeDishes, v.FreeNames = len(free), someNames(free, 3)
+		// Every one of them, name and SKU, whatever the cap on the changes
+		// listed below (review of #1783, #1432): the owner's tick covers them all.
+		v.FreeList = make([]render.ImportNamed, 0, len(free))
+		for _, x := range review.Rows {
+			if x.Outcome == services.ImportUpdate && x.Change.FreeDish() {
+				v.FreeList = append(v.FreeList, render.ImportNamed{Name: short(x.Name, 200), SKU: short(x.SKU, 100)})
+			}
+		}
 	}
 	labels := map[string]string{"name": "Name", "brand": "Brand", "description": "Description", "category": "Category", "price": "Selling price", "cost": "Cost", "stock": "Stock on hand", "madetoorder": "Made to order"}
 	menu := review.Mapping.Menu != nil && *review.Mapping.Menu
