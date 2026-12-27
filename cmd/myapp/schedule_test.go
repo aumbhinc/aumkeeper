@@ -105,6 +105,22 @@ func TestStaffSchedule(t *testing.T) {
 		}
 	}
 
+	if !strings.Contains(page, "Copy from day") || !strings.Contains(page, "Download PDF") {
+		t.Fatal("missing schedule actions")
+	}
+	preview := office.page("/schedule?week=2030-01-14&repeat=2030-01-07")
+	if !strings.Contains(preview, "repeat-sheet") || !strings.Contains(preview, "9am") {
+		t.Fatal("could not preview a source day from a different week")
+	}
+	for _, viewer := range []*browser{office, samB} {
+		rec := viewer.do(http.MethodGet, "/schedule?week=2030-01-09&format=pdf", nil)
+		if rec.Code != http.StatusOK || rec.Header().Get("Content-Type") != "application/pdf" ||
+			!strings.Contains(rec.Header().Get("Content-Disposition"), "schedule-2030-01-07.pdf") ||
+			!strings.HasPrefix(rec.Body.String(), "%PDF-") {
+			t.Fatalf("schedule PDF response: %d %v", rec.Code, rec.Header())
+		}
+	}
+
 	// Staff see nothing until it's published, and can't change it.
 	if body := samB.page("/schedule?week=" + week); strings.Contains(body, "9am – 5pm") || strings.Contains(body, "Add shift") {
 		t.Fatal("drafts and editing should be hidden from staff")
