@@ -65,7 +65,7 @@ details.days .num{text-align:right}
   <div class="kpis">
     <div class="kpi wide"><div class="label">Net sales</div><div class="value">{{ currency $v.Sales }}</div><div class="sub">{{ $v.Orders }} fulfilled order{{ if ne $v.Orders 1 }}s{{ end }} · excluding tax</div></div>
     <div class="kpi"><div class="label">Net collections</div><div class="value">{{ currency $v.Collected }}</div><div class="sub">Payments less refunds</div></div>
-    <div class="kpi" id="gross-profit"><div class="label">Gross profit</div><div class="value">{{ if $v.GrossProfitKnown }}{{ currency $v.GrossProfit }}{{ else }}Unavailable{{ end }}</div><div class="sub">{{ if $v.GrossProfitKnown }}Using captured product costs{{ if $v.EstimatedFoodCost }}. Incomplete for dishes: {{ currency $v.EstimatedFoodCost }} of the cost is your own estimate, not what they cost to make{{ end }}{{ else }}Missing historical costs for {{ $v.MissingSalesCosts }} sales and {{ $v.MissingReturnCosts }} reversals{{ end }}</div></div>
+    <div class="kpi" id="gross-profit"><div class="label">Gross profit</div><div class="value">{{ if $v.GrossProfitKnown }}{{ currency $v.GrossProfit }}{{ else }}Unavailable{{ end }}</div><div class="sub">{{ if $v.GrossProfitKnown }}Using captured product costs{{ if $v.EstimatedFoodCost }}. Incomplete for dishes: {{ currency $v.EstimatedFoodCost }} of the cost is <a href="#food">your own estimate</a>, not what they cost to make{{ end }}{{ else }}Missing historical costs for {{ $v.MissingSalesCosts }} sales and {{ $v.MissingReturnCosts }} reversals{{ end }}</div></div>
     <div class="kpi"><div class="label">Net {{ $.Account.Tax.Inline }} recorded</div><div class="value">{{ currency $v.SalesTax }}</div><div class="sub">{{ $.Account.Tax.Label }} less tax refunded</div></div>
     <div class="kpi"><div class="label">Invoices issued</div><div class="value">{{ currency $v.Invoiced }}</div><div class="sub">Original invoice amounts</div></div>
     <div class="kpi"><div class="label">Outstanding today</div><div class="value">{{ currency $v.Outstanding }}</div><div class="sub"><a href="/invoices">View invoices</a></div></div>
@@ -89,7 +89,23 @@ details.days .num{text-align:right}
       <p class="hint" style="padding:6px 14px 12px">Counted on the day each sale, refund and supplier bill went into your books, so it can differ from Net {{ $.Account.Tax.Inline }} recorded above, which counts fulfilled sales. Ask your accountant what you can claim.</p>
     </div>
   </section>
-  {{ end }}{{ if $v.MissingCost }}
+  {{ end }}
+
+  {{ if $v.Food }}
+  <section id="food">
+    <div class="sec"><div><h2>Food</h2><p>What your dishes should have cost, beside what you recorded paying for food.</p></div></div>
+    <div class="card">
+      <table style="width:100%;border-collapse:collapse;font-size:15px"><tbody>
+        <tr><th scope="row" style="text-align:left;padding:9px 14px;font-weight:400">Estimated food cost of dishes sold<div class="sub">{{ if $v.GrossProfitKnown }}Your estimates, in the gross profit above{{ else }}Your estimates. Some sales have no cost yet, so this can be too low{{ end }}</div></th><td style="padding:9px 14px;text-align:right">{{ currency $v.EstimatedFoodCost }}</td></tr>
+        <tr><th scope="row" style="text-align:left;padding:9px 14px;font-weight:400;border-top:.5px solid var(--line)">Food you recorded buying<div class="sub">From your Ledger. Never part of gross profit</div></th><td style="padding:9px 14px;border-top:.5px solid var(--line);text-align:right">{{ currency $v.FoodBought }}</td></tr>
+      </tbody></table>
+      <p class="hint" style="padding:6px 14px 12px">{{ if not $v.FoodBought }}No food purchases are recorded for these dates, so there is nothing to compare your estimates with. {{ else if not $v.EstimatedFoodCost }}No dish with an estimated cost was sold in these dates, so there is nothing to compare this with. {{ else if and $v.GrossProfitKnown (gt $v.FoodBought $v.EstimatedFoodCost) }}You bought more food than your estimates say you used. That can be food still in the kitchen, waste, or estimates that are too low. {{ end }}These are management figures, not accounting results.</p>
+      {{ if not $reader }}<p style="padding:0 14px 14px"><a class="btn" href="/ledger?add=food">Add food you bought</a></p>{{ end }}
+    </div>
+  </section>
+  {{ end }}
+
+  {{ if $v.MissingCost }}
   <section id="missing-costs">
     <div class="sec"><div><h2>Products missing a cost</h2><p>Sales of these products in this period have no cost recorded, so gross profit can't be worked out.</p></div></div>
     <div class="card">

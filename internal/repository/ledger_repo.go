@@ -36,6 +36,8 @@ type LedgerRepository interface {
 	Delete(ctx context.Context, workspaceID, id int) error
 	// Categories returns the workspace's categories in use, by kind.
 	Categories(ctx context.Context, workspaceID int) (income, expense []string, err error)
+	// SellsFood reports whether the workspace has a made-to-order product.
+	SellsFood(ctx context.Context, workspaceID int) (bool, error)
 }
 
 type ledgerRepository struct {
@@ -44,6 +46,14 @@ type ledgerRepository struct {
 
 func NewLedgerRepository(r *Repositories) LedgerRepository {
 	return &ledgerRepository{repos: r}
+}
+
+func (r *ledgerRepository) SellsFood(ctx context.Context, workspaceID int) (sells bool, err error) {
+	err = r.repos.DB.QueryRow(ctx, `SELECT EXISTS (SELECT 1 FROM products WHERE workspace_id = $1 AND NOT track_stock)`, workspaceID).Scan(&sells)
+	if err != nil {
+		return false, fmt.Errorf("read food products: %w", err)
+	}
+	return sells, nil
 }
 
 func (r *ledgerRepository) Create(ctx context.Context, e domain.LedgerEntry, createdBy int) (domain.LedgerEntry, error) {
