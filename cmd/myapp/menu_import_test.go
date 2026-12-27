@@ -188,7 +188,19 @@ func TestMenuPhotoThroughThePages(t *testing.T) {
 		t.Fatalf("work: %v %v", worked, err)
 	}
 	page = owner.page(at)
-	wants(page, "2 products added", "2 for sale", "Undo this import")
+	wants(page, "2 products added", "2 for sale", "Start a sale", "Undo this import")
+	// With only drafts there is nothing to sell yet.
+	status := func(to string) {
+		t.Helper()
+		if _, err := pool.Exec(ctx, `UPDATE products SET status = $2 WHERE workspace_id = $1`, acct.Workspace.ID, to); err != nil {
+			t.Fatal(err)
+		}
+	}
+	status("draft")
+	if none := owner.page(at); strings.Contains(none, "Start a sale") || !strings.Contains(none, "0 for sale, 2 not yet") {
+		t.Error("drafts alone lead to a sale")
+	}
+	status("active")
 	keep("done", page)
 	var drafts, priced int
 	if err := pool.QueryRow(ctx, `SELECT count(*), count(*) FILTER (WHERE price > 0) FROM products WHERE workspace_id = $1 AND status = 'active' AND NOT track_stock AND NOT online_published`, acct.Workspace.ID).Scan(&drafts, &priced); err != nil || drafts != 2 || priced != 2 {
