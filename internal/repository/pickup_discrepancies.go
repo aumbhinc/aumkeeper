@@ -67,7 +67,11 @@ func (r *PickupWorkflowRepository) PickupDiscrepancies(ctx context.Context, work
 			                 WHERE m.workspace_id = $1 AND m.order_id = po.id AND m.product_id = li.product_id
 			                   AND m.reason IN ('sale', 'cancelled')), 0)::int AS net
 			FROM po
-			JOIN LATERAL (SELECT DISTINCT product_id FROM order_items WHERE order_id = po.id AND stock_tracked) li ON true
+			JOIN LATERAL (
+				SELECT product_id FROM order_items WHERE order_id = po.id AND stock_tracked
+				UNION
+				SELECT x.product_id FROM order_item_ingredients x JOIN order_items oi ON oi.id = x.item_id
+				WHERE oi.order_id = po.id AND x.units_taken > 0) li ON true
 			LEFT JOIN products pr ON pr.id = li.product_id AND pr.workspace_id = $1
 		), found AS (
 			SELECT id, number, created_at, 'stock_not_taken'::text AS kind, name AS detail, 0::float8 AS amount, 0 AS invoice_id
@@ -96,13 +100,15 @@ func (r *PickupWorkflowRepository) PickupDiscrepancies(ctx context.Context, work
 			-- cost is still counted as stock. As for unpaid_not_invoiced, an
 			-- invoice voided after the handoff was taken out on purpose. A
 			-- dish made to order (#1158) keeps no stock and its cost is an
-			-- estimate that never enters the books, so only stock lines count.
+			-- estimate that never enters the books, so only what the books
+			-- take counts: stock lines, and a dish's ingredients taken from
+			-- stock (#1529), as bookedCost reads them.
 			SELECT id, number, created_at, 'free_not_invoiced',
 			       CASE WHEN EXISTS (SELECT 1 FROM invoices v WHERE v.order_id = po.id AND v.workspace_id = $1) THEN 'void' ELSE '' END,
 			       0::float8, 0
 			  FROM po WHERE status = 'fulfilled' AND total <= 0 AND invoice_id = 0 AND unpaid_handoff_cents IS NULL
 			    AND NOT EXISTS (SELECT 1 FROM invoices v WHERE v.order_id = po.id AND v.workspace_id = $1 AND v.updated_at > po.collected_at)
-			    AND EXISTS (SELECT 1 FROM order_items li WHERE li.order_id = po.id AND li.unit_cost_snapshot > 0 AND li.stock_tracked)
+			    AND EXISTS (SELECT 1 FROM order_items li WHERE li.order_id = po.id AND ((li.stock_tracked AND li.unit_cost_snapshot > 0) OR li.ingredient_cost_cents > 0))
 			UNION ALL
 			SELECT id, number, created_at, 'balance_after_handoff', '', invoice_amount - invoice_paid, invoice_id
 			  FROM po WHERE status = 'fulfilled' AND invoice_id <> 0 AND invoice_amount - invoice_paid > 0.005 AND unpaid_handoff_cents IS NULL

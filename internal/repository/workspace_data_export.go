@@ -105,6 +105,8 @@ var exportOmitted = map[string]string{
 	// AumKeeper's own bookkeeping and each person's own settings.
 	"admin_removal_audit":      "log of AumKeeper staff's removal reviews (#1120)",
 	"routine_reports":          "a marker that stops one report from being sent twice",
+	"routine_move_batches":     "when suggested routine times were applied, kept to undo them; the times are in routines",
+	"routine_moves":            "the routine times before and after a suggestion was applied, kept to undo it",
 	"cash_drawer_ledger_days":  "a marker of which drawer days are already in the journals",
 	"digest_prefs":             "each person's own email choices",
 	"digest_sends":             "log of AumKeeper's summary emails",
@@ -184,7 +186,7 @@ var exportQueries = []exportQuery{
 		"FROM owner_questionnaire_answers a JOIN owner_questionnaires q ON q.id = a.questionnaire_id WHERE q.workspace_id = $1", "a.question", ownerOnly, nil},
 	{"customers", []string{"id", "first_name", "last_name", "company", "email", "phone_number", "street_address", "city", "state", "zip_code", "price_level", "is_walk_in", "status", "notes", "created_at"},
 		"FROM customers WHERE workspace_id = $1", "id", anyone, nil},
-	{"products", []string{"id", "sku", "name", "brand", "category", "description", "unit", "price", "wholesale_price", "cost", "stock_quantity", "reorder_level", "status", "created_at", "family_id", "variant", "manufacturer", "part_number", "attributes", "min_age", "online_published", "online_price", "online_pickup", "online_delivery", "online_shipping", "online_inquiry", "NOT track_stock AS made_to_order", "sold_out"},
+	{"products", []string{"id", "sku", "name", "brand", "category", "description", "unit", "price", "wholesale_price", "cost", "stock_quantity", "reorder_level", "status", "created_at", "family_id", "variant", "manufacturer", "part_number", "attributes", "min_age", "online_published", "online_price", "online_pickup", "online_delivery", "online_shipping", "online_inquiry", "NOT track_stock AS made_to_order", "sold_out", "prep_minutes"},
 		"FROM products WHERE workspace_id = $1", "id", anyone, nil},
 	// Bulk edits: who changed what, and each record's value before and after.
 	{"bulk_edits", []string{"id", "kind", "field", "action", "find_text", "new_value", "status", "selected", "too_long", "user_email", "undone_by_email", "created_at", "applied_at", "undone_at"},
@@ -201,8 +203,12 @@ var exportQueries = []exportQuery{
 		"FROM tax_categories WHERE workspace_id = $1", "id", anyone, nil},
 	{"orders", []string{"id", "number", "customer_id", "order_date", "status", "subtotal", "discount", "tax_rate", "tax", "total", "notes", "channel", "service", "created_at"},
 		"FROM orders WHERE workspace_id = $1", "id", anyone, nil},
-	{"order_items", []string{"i.id", "i.order_id", "i.product_id", "i.sku", "i.name", "i.quantity", "i.unit_price", "i.discount", "i.line_total", "i.price_note", "i.unit_cost_snapshot", "i.pack_units", "i.pack_id", "NOT i.stock_tracked AS made_to_order"},
+	{"order_items", []string{"i.id", "i.order_id", "i.product_id", "i.sku", "i.name", "i.quantity", "i.unit_price", "i.discount", "i.line_total", "i.price_note", "i.unit_cost_snapshot", "i.pack_units", "i.pack_id", "i.ingredient_cost_cents", "i.ingredient_estimate_cents", "NOT i.stock_tracked AS made_to_order"},
 		"FROM order_items i JOIN orders o ON o.id = i.order_id WHERE o.workspace_id = $1", "i.id", anyone, nil},
+	{"dish_ingredients", []string{"dish_id", "ingredient_id", "units", "updated_at"},
+		"FROM dish_ingredients WHERE workspace_id = $1", "dish_id, ingredient_id", anyone, nil},
+	{"order_item_ingredients", []string{"item_id", "product_id", "name", "units", "units_taken", "unit_cost_cents"},
+		"FROM order_item_ingredients WHERE workspace_id = $1", "item_id, product_id", anyone, nil},
 	// Drafts and past orders from another system. They are not sales here.
 	{"imported_orders", []string{"id", "kind", "state", "source", "number", "order_date", "source_status", "invoice_sent", "payment_status", "fulfillment_status", "customer_id", "customer_name", "customer_company", "customer_email", "customer_phone", "discount_cents", "shipping_cents", "tax_cents", "tax_inclusive", "total_cents", "notes", "order_id", "created_at", "closed_at"},
 		"FROM imported_orders WHERE workspace_id = $1", "id", anyone, nil},
@@ -229,6 +235,8 @@ var exportQueries = []exportQuery{
 		"FROM service_inquiries WHERE workspace_id = $1", "id", anyone, nil},
 	{"income_and_expenses", []string{"id", "entry_date", "kind", "category", "description", "amount", "created_at"},
 		"FROM ledger_entries WHERE workspace_id = $1", "id", anyone, nil},
+	{"food_cost_methods", []string{"id", "method", "cost_code", "pay_code", "accountant", "starts_on", "set_by", "created_at"},
+		"FROM food_cost_methods WHERE workspace_id = $1", "id", anyone, nil},
 	{"suppliers", []string{"id", "name", "kind", "contact_name", "email", "phone", "address", "website", "account_number", "terms", "lead_time_days", "notes", "archived_at", "created_at"},
 		"FROM suppliers WHERE workspace_id = $1", "id", anyone, nil},
 	// The form key stays out.

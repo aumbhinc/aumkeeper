@@ -439,6 +439,9 @@ func fillMoney(v *render.DashboardView, o services.Overview) {
 				// estimate, not a recipe, has an incomplete margin.
 				v.ProfitNote += fmt.Sprintf(" Incomplete for dishes: %s of the cost is your own estimate, not what they cost to make.", money.Format(float64(e)/100))
 			}
+			if u := o.Profit.UncountedCostCents; u != 0 {
+				v.ProfitNote += fmt.Sprintf(" Includes %s for ingredients your sales used beyond your stock count.", money.Format(float64(u)/100))
+			}
 		} else if o.Profit.MissingReversals > 0 {
 			v.ProfitNote = fmt.Sprintf("Historical costs are missing from %d sales and %d reversals. Profit cannot be calculated.", o.Profit.MissingOrders, o.Profit.MissingReversals)
 		} else {

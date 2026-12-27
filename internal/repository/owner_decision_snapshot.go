@@ -74,6 +74,9 @@ func ownerRecommendations(ws int, cur currency.Currency, today time.Time, b Dash
 			say = fmt.Sprintf("Month-to-date gross loss is about %s. It includes %s of food cost you estimated, not what you paid. Review prices and estimates.",
 				cur.Plain(-gross), cur.Plain(profit.EstimatedCostCents))
 		}
+		if profit.UncountedCostCents != 0 {
+			say += fmt.Sprintf(" It includes %s for ingredients your sales used beyond your stock count.", cur.Plain(profit.UncountedCostCents))
+		}
 		add("gross-loss", say)
 	}
 	if counts.OverdueTasks > 0 {

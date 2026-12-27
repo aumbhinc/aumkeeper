@@ -106,6 +106,8 @@ type RenderData struct {
 	Feature FeaturePage
 	// BusinessPlan is the free business plan tool.
 	BusinessPlan *BusinessPlanView
+	// Ingredients is what a made-to-order dish uses (/products/{id}/ingredients).
+	Ingredients IngredientsView
 	// StaffBulk is the page that adds many staff at once (/staffs/import).
 	StaffBulk StaffBulkView
 	// ListImport adds many tasks, customers or orders at once.
@@ -199,6 +201,8 @@ type RenderData struct {
 	Launch LaunchView
 	// Support is the support cases pages (#460).
 	Support SupportView
+	// FoodCosts is the Food cost & accounting page (#1540).
+	FoodCosts FoodCostsView
 	// Targets is the targets page (#465).
 	Targets TargetsView
 
@@ -270,6 +274,8 @@ type RenderData struct {
 	MyDay MyDayView
 	// Checklists is the daily checklist progress and management page (/checklists).
 	Checklists ChecklistsView
+	// RoutineImport is what a spreadsheet of routines would add (#1427).
+	RoutineImport RoutineImportView
 	// Routines is the routines setup page, and Round one round or a report.
 	Routines RoutinesView
 	Round    RoundView
@@ -277,6 +283,8 @@ type RenderData struct {
 	Workload WorkloadView
 	Results  ResultsView
 	Week     WeekView
+	// Fit is a published week's crew against the routines (#1429).
+	Fit CrewFitView
 	// Catalog is the view model for the catalog page.
 	Catalog CatalogView
 
@@ -374,7 +382,12 @@ type LedgerView struct {
 	Entries               []LedgerRow
 
 	// Add entry form.
-	Form              LedgerForm
+	Form        LedgerForm
+	SellsFood   bool                // offer "Food bought"
+	AddFood     bool                // the form is for food: it opens with only the amount to fill in
+	PayAccounts []FoodAccountOption // what food can be paid from, when that is posted (#1540)
+	// FoodPostsWhen says which dates of food bought go into the books.
+	FoodPostsWhen     string
 	IncomeCategories  []string
 	ExpenseCategories []string
 
@@ -420,6 +433,8 @@ type LedgerForm struct {
 	Amount      string
 	// RequestKey is the form's one-time key.
 	RequestKey string
+	// PaidFrom is the account food was paid from (#1540).
+	PaidFrom string
 }
 
 // ExecutiveView is everything the executive report renders.
@@ -464,6 +479,11 @@ type ExecutiveView struct {
 	GrossProfit        float64
 	GrossProfitKnown   bool
 	EstimatedFoodCost  float64
+	UncountedCost      float64
+	FoodBought         float64
+	FoodInBooks        float64
+	BooksGap           string // what the books are missing about food
+	Food               bool   // show the two side by side
 	MissingSalesCosts  int64
 	MissingReturnCosts int64
 	// MissingCost names the products whose sales lack a cost, when gross
@@ -2311,14 +2331,18 @@ type FeedbackRow struct {
 
 // ProductDetailView is everything the product page shows.
 type ProductDetailView struct {
-	Locations     []domain.StockLocation
-	LocationError bool
-	ID            int
-	Name          string
-	Initial       string
-	ImageURL      string
-	Status        string
-	StatusTag     string // draft, active, …: for the badge
+	// CanUseIngredients shows the ingredient list of a made-to-order product;
+	// Ingredients is how many it has (#1529).
+	CanUseIngredients bool
+	Ingredients       int
+	Locations         []domain.StockLocation
+	LocationError     bool
+	ID                int
+	Name              string
+	Initial           string
+	ImageURL          string
+	Status            string
+	StatusTag         string // draft, active, …: for the badge
 	// Form holds the details as saved (or as typed, after an error).
 	Form ProductFormData
 	// Version is the product's last change time, so a save can tell when
@@ -2367,6 +2391,9 @@ type ProductDetailView struct {
 	// Age is the product's age restriction (#1166); nil when the viewer
 	// can't change it.
 	Age *ProductAgeView
+	// Prep is the product's usual preparation time (#1555); nil when the
+	// viewer can't change it.
+	Prep *ProductPrepView
 
 	Notice string
 	Error  string
@@ -2715,6 +2742,9 @@ type ScheduleView struct {
 	UndoRepeat int
 	// Repeat is the form for repeating a day or a shift on other days.
 	Repeat *ScheduleRepeatView
+	// RoutineFit says when a published week's crew can't do the routines
+	// that are on (#1429).
+	RoutineFit *RoutineFitNotice
 }
 
 // ScheduleRepeatView is the "repeat on other days" form (#1738).

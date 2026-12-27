@@ -107,10 +107,10 @@ func TestImportMenuMadeToOrderThroughThePages(t *testing.T) {
 		page := owner.page(at)
 		wants(page, "Is this a food menu, made to order?", "Yes, made to order", "No, products I stock", "2 products to add", "Adds 20 units of opening stock")
 		// Another business can't answer for this file.
-		if rec := other.do(http.MethodPost, at+"/menu", url.Values{"menu": {"yes"}}); rec.Code != http.StatusNotFound {
+		if rec := other.do(http.MethodPost, at+"/made-to-order", url.Values{"menu": {"yes"}}); rec.Code != http.StatusNotFound {
 			t.Errorf("another business, /menu: %d", rec.Code)
 		}
-		if rec := owner.do(http.MethodPost, at+"/menu", url.Values{"menu": {"yes"}}); rec.Code != http.StatusSeeOther {
+		if rec := owner.do(http.MethodPost, at+"/made-to-order", url.Values{"menu": {"yes"}}); rec.Code != http.StatusSeeOther {
 			t.Fatalf("answer: %d", rec.Code)
 		}
 		page = owner.page(at)
@@ -142,7 +142,7 @@ func TestImportMenuMadeToOrderThroughThePages(t *testing.T) {
 		t.Fatal(err)
 	}
 	at := upload("drinks.csv", []byte("SKU,Name,Price\nTEA-1,Thai iced tea,4.00\n"))
-	owner.do(http.MethodPost, at+"/menu", url.Values{"menu": {"yes"}})
+	owner.do(http.MethodPost, at+"/made-to-order", url.Values{"menu": {"yes"}})
 	page := owner.page(at)
 	wants(page, "Made to order, as you answered above")
 	if strings.Contains(page, "will become made to order") {
