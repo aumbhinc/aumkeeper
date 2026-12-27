@@ -624,7 +624,9 @@ func (s *ProductService) planTable(ctx context.Context, workspaceID int, t impor
 				row.Outcome, row.Reason = ImportSkip, "Its code is already used by "+packOf[barcodeKey(sku)]+". Existing products are not changed."
 			case slices.ContainsFunc(append([]string{sku}, codes...), func(c string) bool { return c != "" && seenAny[strings.ToLower(c)] }):
 				row.Outcome, row.Reason = ImportSkip, "Its code repeats an earlier row in this file."
-			case row.product.MadeToOrder && row.product.Price <= 0:
+			// A menu read from a page or photos adds an unpriced dish as a
+			// draft instead (#1103): only a product file's dishes need one.
+			case dish && row.product.Price <= 0:
 				row.Outcome, row.Reason = ImportError, "A dish made to order sells as soon as it is added, so it needs its price in your file."
 			case alike.sku != "" && !strings.EqualFold(alike.sku, sku) && alike.name == label(row.product):
 				row.Outcome, row.Reason = ImportSkip, "This looks like the product you already have with SKU "+alike.sku+": only the zeros in front differ. If it is a different product, give it another name or SKU."
