@@ -217,12 +217,12 @@ const firstSaleLabel = "Record your first sale"
 
 // menuFirstSteps puts a restaurant's first-sale card and tour in menu
 // words (#1296). Links and progress stay as they are; only the words change.
-// Stock is still counted for every item until made-to-order lands (#1158),
-// so the hint asks how many can be made today.
+// Stock is counted unless the item is marked made to order (#1158), so the
+// hint asks how many can be made today and names the other choice.
 func menuFirstSteps(v *render.DashboardView) {
 	const (
 		addLabel = "Add your first menu item"
-		addHint  = "Add one dish you serve, with its price and how many you can make today."
+		addHint  = "Add one dish you serve, with its price and how many you can make today, or tick Made to order."
 		sellHint = "Pick the dish and place the order, just like at the counter."
 
 		stockLabel  = "Add stock for your menu item"
@@ -434,6 +434,11 @@ func fillMoney(v *render.DashboardView, o services.Overview) {
 		if cents, ok := o.Profit.GrossProfit(); ok {
 			v.GrossProfit = money.Format(float64(cents) / 100)
 			v.ProfitNote = fmt.Sprintf("%d of %d fulfilled orders have captured costs; before operating expenses.", o.Profit.TotalOrders, o.Profit.TotalOrders)
+			if e := o.Profit.EstimatedCostCents; e != 0 {
+				// Founder decision, 25 Dec 2026: a dish costed by the owner's
+				// estimate, not a recipe, has an incomplete margin.
+				v.ProfitNote += fmt.Sprintf(" Incomplete for dishes: %s of the cost is your own estimate, not what they cost to make.", money.Format(float64(e)/100))
+			}
 		} else if o.Profit.MissingReversals > 0 {
 			v.ProfitNote = fmt.Sprintf("Historical costs are missing from %d sales and %d reversals. Profit cannot be calculated.", o.Profit.MissingOrders, o.Profit.MissingReversals)
 		} else {

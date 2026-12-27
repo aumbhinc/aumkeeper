@@ -43,7 +43,7 @@
   <section class="card rd-sec"><h2>What it took</h2>{{ range .Costs }}{{ template "week_row" . }}{{ end }}<p class="rd-hint">Repairs, supplies and what AumKeeper costs you are not here. Neither is net profit: your bills and pay are kept in separate places in AumKeeper. Use your accountant's monthly statement.</p></section>
   {{ end }}
   {{ if .Other }}<section class="card rd-sec"><h2>{{ if .Compare }}Other figures{{ else }}This week{{ end }}</h2>
-    {{ $compare := .Compare }}{{ range .Other }}{{ if $compare }}{{ template "week_row" . }}{{ else }}<div class="wk-row"><h3>{{ .Name }}</h3><p class="rd-hint">{{ .About }}</p><p>{{ if .WhyBefore }}{{ .WhyBefore }}{{ else }}<b>{{ .Before }}</b>{{ end }}</p></div>{{ end }}{{ end }}</section>{{ end }}
+    {{ $compare := .Compare }}{{ range .Other }}{{ if $compare }}{{ template "week_row" . }}{{ else }}<div class="wk-row"><h3>{{ .Name }}</h3><p class="rd-hint">{{ .About }}</p><p>{{ if .WhyBefore }}{{ .WhyBefore }}{{ else }}<b>{{ .Before }}</b>{{ end }}</p>{{ with .Note }}<p class="rd-hint">{{ . }}.</p>{{ end }}</div>{{ end }}{{ end }}</section>{{ end }}
   {{ if .Compare }}<p class="rd-hint">One week is noisy, and starting to ring up more of your sales looks like growth. A holiday, the weather or a payday can move every figure here, so this shows what changed, not why.</p>{{ end }}
   {{ end }}
   {{ end }}
@@ -54,4 +54,4 @@
 
 {{ define "week_row" }}<div class="wk-row"><h3>{{ .Name }}</h3><p class="rd-hint">{{ .About }}</p>
 {{ if .Change }}<p><b>{{ .Change }}</b></p>{{ end }}
-<p>Before: {{ if .WhyBefore }}{{ .WhyBefore }}{{ else }}{{ .Before }}{{ end }}. This week: {{ if .WhyAfter }}{{ .WhyAfter }}{{ else }}{{ .After }}{{ end }}.</p></div>{{ end }}
+<p>Before: {{ if .WhyBefore }}{{ .WhyBefore }}{{ else }}{{ .Before }}{{ end }}. This week: {{ if .WhyAfter }}{{ .WhyAfter }}{{ else }}{{ .After }}{{ end }}.</p>{{ with .Note }}<p class="rd-hint">{{ . }}.</p>{{ end }}</div>{{ end }}

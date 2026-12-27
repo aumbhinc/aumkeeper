@@ -11,12 +11,22 @@ import (
 // ProfitSnapshot measures fulfilled orders using captured catalog costs.
 // It is an operational estimate, not inventory-ledger or GAAP profit.
 type ProfitSnapshot struct {
-	RevenueCents     int64
-	KnownCostCents   int64
-	MissingOrders    int64
-	TotalOrders      int64
-	MissingReversals int64
+	RevenueCents   int64
+	KnownCostCents int64
+	// EstimatedCostCents is the part of KnownCostCents that is the owner's
+	// estimate of made-to-order food (#1158). The books never hold it.
+	EstimatedCostCents int64
+	MissingOrders      int64
+	TotalOrders        int64
+	MissingReversals   int64
 }
+
+// lineCost is what one unit of order line i cost, for reports: the cost saved
+// when it was sold, and nothing else. A line sold without one, a dish's too,
+// is missing, never filled in from today's cost: historical sales keep their
+// original recorded cost, and an unknown cost is flagged, not guessed
+// (founder decision, 25 Dec 2026, Operation Aum Catalog section 1).
+const lineCost = `i.unit_cost_snapshot`
 
 // GrossProfit returns no figure when any fulfilled order lacks a cost.
 func (p ProfitSnapshot) GrossProfit() (int64, bool) {
@@ -39,27 +49,35 @@ func readProfit(ctx context.Context, conn db, ws int, from, to time.Time) (Profi
 	err := conn.QueryRow(ctx, `
 		WITH per_order AS (
 			SELECT o.id, o.total - o.tax AS revenue,
-			       COALESCE(SUM(i.unit_cost_snapshot * i.quantity * i.pack_units), 0) AS known_cost,
-			       COUNT(i.order_id) = 0 OR COUNT(i.unit_cost_snapshot) <> COUNT(i.order_id) AS incomplete
+			       COALESCE(SUM(`+lineCost+` * i.quantity * i.pack_units), 0) AS known_cost,
+			       COALESCE(SUM(`+lineCost+` * i.quantity * i.pack_units) FILTER (WHERE NOT i.stock_tracked), 0) AS estimated,
+			       COUNT(i.order_id) = 0 OR COUNT(`+lineCost+`) <> COUNT(i.order_id) AS incomplete
 			FROM orders o
 			LEFT JOIN order_items i ON i.order_id = o.id
 			WHERE o.workspace_id = $1 AND o.status = 'fulfilled'
 			  AND o.order_date BETWEEN $2::date AND $3::date
 			GROUP BY o.id, o.total, o.tax
+		), returned AS (
+			SELECT x.reversal_id, i.stock_tracked,
+			       COALESCE(x.cost_cents, ((`+lineCost+`) * 100)::bigint * x.quantity * i.pack_units) AS cost_cents
+			FROM sale_reversal_items x JOIN order_items i ON i.id = x.item_id JOIN orders o ON o.id = i.order_id
+			WHERE o.workspace_id = $1
 		), per_reversal AS (
 			SELECT r.id, r.net_cents, COALESCE(SUM(i.cost_cents), 0) AS cost_cents,
+			       COALESCE(SUM(i.cost_cents) FILTER (WHERE NOT i.stock_tracked), 0) AS estimated,
 			       BOOL_OR(i.cost_cents IS NULL) AS incomplete
 			FROM sale_reversals r JOIN orders o ON o.id = r.order_id
-			JOIN sale_reversal_items i ON i.reversal_id = r.id
+			JOIN returned i ON i.reversal_id = r.id
 			WHERE o.workspace_id = $1 AND o.status = 'fulfilled' AND r.reversal_date BETWEEN $2::date AND $3::date
 			GROUP BY r.id
 		)
 		SELECT (COALESCE(SUM(revenue), 0) * 100 - (SELECT COALESCE(SUM(net_cents), 0) FROM per_reversal))::bigint,
 		       (COALESCE(SUM(known_cost), 0) * 100 - (SELECT COALESCE(SUM(cost_cents), 0) FROM per_reversal))::bigint,
+		       (COALESCE(SUM(estimated), 0) * 100 - (SELECT COALESCE(SUM(estimated), 0) FROM per_reversal))::bigint,
 		       COUNT(*) FILTER (WHERE incomplete), COUNT(*),
 		       (SELECT COUNT(*) FROM per_reversal WHERE incomplete)
 		FROM per_order`, ws, from.Format("2006-01-02"), to.Format("2006-01-02")).Scan(
-		&p.RevenueCents, &p.KnownCostCents, &p.MissingOrders, &p.TotalOrders, &p.MissingReversals)
+		&p.RevenueCents, &p.KnownCostCents, &p.EstimatedCostCents, &p.MissingOrders, &p.TotalOrders, &p.MissingReversals)
 	if err != nil {
 		return ProfitSnapshot{}, fmt.Errorf("profit snapshot: %w", err)
 	}
@@ -81,7 +99,7 @@ func readMissingCostProducts(ctx context.Context, conn db, ws int, from, to time
 		LEFT JOIN products p ON p.id = i.product_id AND p.workspace_id = o.workspace_id
 		WHERE o.workspace_id = $1 AND o.status = 'fulfilled'
 		  AND o.order_date BETWEEN $2::date AND $3::date
-		  AND i.unit_cost_snapshot IS NULL
+		  AND `+lineCost+` IS NULL
 		GROUP BY p.id, p.name, p.cost
 		ORDER BY COUNT(*) DESC, p.id IS NULL, LOWER(COALESCE(p.name, '')), p.id
 		LIMIT $4`, ws, from.Format("2006-01-02"), to.Format("2006-01-02"), domain.MissingCostLimit+1)

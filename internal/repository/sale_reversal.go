@@ -28,6 +28,8 @@ type reversibleItem struct {
 	net                                   int64
 	unitCost                              *int64
 	sold                                  domain.TaxedLine
+	// tracked is whether the sale took stock for this line (#1158).
+	tracked bool
 }
 
 func (r *orderRepository) ReverseSale(ctx context.Context, workspaceID, orderID int, actor domain.User, request domain.SaleReversal) (domain.SaleReversal, error) {
@@ -111,7 +113,7 @@ func (r *orderRepository) ReverseSale(ctx context.Context, workspaceID, orderID 
 
 	rows, err := tx.Query(ctx, `
 		SELECT oi.id, oi.product_id, oi.quantity, oi.pack_units, (oi.line_total*100)::bigint,
-		       (oi.unit_cost_snapshot*100)::bigint,
+		       (oi.unit_cost_snapshot*100)::bigint, oi.stock_tracked,
 		       COALESCE((SELECT sum(ri.quantity) FROM sale_reversal_items ri WHERE ri.item_id = oi.id), 0)::int, `+soldColumns+`
 		FROM order_items oi WHERE oi.order_id = $1 ORDER BY oi.id`, orderID)
 	if err != nil {
@@ -119,7 +121,7 @@ func (r *orderRepository) ReverseSale(ctx context.Context, workspaceID, orderID 
 	}
 	items, err := pgx.CollectRows(rows, func(row pgx.CollectableRow) (reversibleItem, error) {
 		var item reversibleItem
-		err := row.Scan(append([]any{&item.id, &item.product, &item.quantity, &item.pack, &item.net, &item.unitCost, &item.reversed}, soldDest(&item.sold)...)...)
+		err := row.Scan(append([]any{&item.id, &item.product, &item.quantity, &item.pack, &item.net, &item.unitCost, &item.tracked, &item.reversed}, soldDest(&item.sold)...)...)
 		item.sold.Total = item.net
 		return item, err
 	})
@@ -154,7 +156,7 @@ func (r *orderRepository) ReverseSale(ctx context.Context, workspaceID, orderID 
 	selected := 0
 	for i, item := range items {
 		totalLineNet += item.net
-		if item.unitCost != nil {
+		if item.unitCost != nil && item.tracked { // as postSale posts it
 			knownCost += *item.unitCost * int64(item.quantity) * int64(item.pack)
 		}
 		selection, ok := request.Items[item.id]
@@ -163,6 +165,12 @@ func (r *orderRepository) ReverseSale(ctx context.Context, workspaceID, orderID 
 		}
 		if selection.Quantity <= 0 || selection.Quantity > item.quantity-item.reversed {
 			return domain.SaleReversal{}, ErrInvalidReversal
+		}
+		if !item.tracked && selection.Restock {
+			// There is no stock for a dish to go back to, and the receipt
+			// must not say so.
+			selection.Restock = false
+			request.Items[item.id] = selection
 		}
 		selected++
 		lineNet, lineTax := shares[i].Units(int64(item.reversed), int64(item.reversed+selection.Quantity), int64(item.quantity))
@@ -216,19 +224,27 @@ func (r *orderRepository) ReverseSale(ctx context.Context, workspaceID, orderID 
 		if !ok {
 			continue
 		}
+		// cost is what the reports give back; restoredCost and damagedCost
+		// are what the books do. A made-to-order dish posted no cost, so the
+		// books give none back. Its estimate comes back only when the sale is
+		// voided: the food of a refunded dish was still used.
 		var cost *int64
-		if selection.Restock {
+		if selection.Restock || !item.tracked && request.Kind == domain.SaleVoid {
 			units := item.pack * selection.Quantity
-			restocks[item.product] += units
+			if item.tracked {
+				restocks[item.product] += units
+			}
 			if item.unitCost != nil {
 				amount := *item.unitCost * int64(units)
 				cost = &amount
-				restoredCost += amount
+				if item.tracked {
+					restoredCost += amount
+				}
 			}
 		} else {
 			zero := int64(0)
 			cost = &zero
-			if item.unitCost != nil {
+			if item.unitCost != nil && item.tracked {
 				damagedCost += *item.unitCost * int64(item.pack*selection.Quantity)
 			}
 		}

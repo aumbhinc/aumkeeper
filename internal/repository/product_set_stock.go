@@ -35,13 +35,17 @@ func (r *productRepository) SetStockOnce(ctx context.Context, workspaceID, produ
 	}
 	var have int
 	var updated time.Time
-	err = tx.QueryRow(ctx, `SELECT stock_quantity, updated_at FROM products WHERE workspace_id = $1 AND id = $2 FOR UPDATE`,
-		workspaceID, productID).Scan(&have, &updated)
+	var tracked bool
+	err = tx.QueryRow(ctx, `SELECT stock_quantity, updated_at, track_stock FROM products WHERE workspace_id = $1 AND id = $2 FOR UPDATE`,
+		workspaceID, productID).Scan(&have, &updated, &tracked)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return none, ErrNotFound
 	}
 	if err != nil {
 		return none, fmt.Errorf("lock product: %w", err)
+	}
+	if !tracked { // a made-to-order dish has no stock to set (#1158)
+		return none, ErrStockNotTracked
 	}
 	// A repeat of a saved form is answered before the version check: the
 	// first save is what changed the product.
