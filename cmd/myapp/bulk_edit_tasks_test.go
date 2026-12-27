@@ -158,6 +158,25 @@ func TestBulkEditTasks(t *testing.T) {
 	}
 	do(check(url.Values{"field": {"person"}, "value": {"nobody"}, "scope": {"all"}}), "apply")
 
+	// Two people with one name are told apart in the list and on the check.
+	twin := func(email string) int64 {
+		return add(`INSERT INTO staff (workspace_id, first_name, last_name, job_role, email, status) VALUES ($1, 'Dee', 'Twin', 'Clerk', $2, 'active')`, ws, email)
+	}
+	d1, d2 := twin("dee.one@tasks.test"), twin("dee.two@tasks.test")
+	has("/bulk-edit/tasks", "Dee Twin (dee.one@tasks.test)", "Dee Twin (dee.two@tasks.test)", ">Ben Test<")
+	do(check(url.Values{"field": {"person"}, "value": {fmt.Sprint(d1)}, "scope": {"all"}}), "apply")
+	at = check(url.Values{"field": {"person"}, "value": {fmt.Sprint(d2)}, "scope": {"all"}})
+	has(at, "Dee Twin (dee.one@tasks.test) → Dee Twin (dee.two@tasks.test)")
+	do(check(url.Values{"field": {"person"}, "value": {"nobody"}, "scope": {"all"}}), "apply")
+
+	// A move past the last year a date can have leaves the task out.
+	late := task("Late", "todo", nil, "2100-12-31")
+	at = check(url.Values{"field": {"due"}, "action": {"move"}, "days": {"1"}, "way": {"later"}, "scope": {"these"}, "id": {fmt.Sprint(late)}})
+	has(at, "1 task left out: the new date would be before 2000 or after 2100")
+	if _, err := pool.Exec(ctx, "DELETE FROM tasks WHERE id = $1", late); err != nil {
+		t.Fatal(err)
+	}
+
 	// Due date: moved by days, over the new year, where there is one.
 	at = check(url.Values{"field": {"due"}, "action": {"move"}, "days": {"7"}, "way": {"later"}, "scope": {"all"}})
 	has(at, "Due date moved 7 days later", "1 task will change", "1 task with no due date, not changed", "Thu, Dec 31, 2026 → Thu, Jan 7, 2027")

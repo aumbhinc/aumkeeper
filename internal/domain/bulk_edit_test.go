@@ -74,3 +74,34 @@ func TestBulkEditCounts(t *testing.T) {
 		t.Error("an applied change can't expire")
 	}
 }
+
+func TestBulkDateMoveStaysInRange(t *testing.T) {
+	f := BulkField{Key: "due", Date: true}
+	for _, c := range []struct {
+		days, before, want string
+		ok                 bool
+	}{
+		{"+1", "2100-12-30", "2100-12-31", true}, {"+1", "2100-12-31", "2101-01-01", false},
+		{"-1", "2000-01-02", "2000-01-01", true}, {"-1", "2000-01-01", "1999-12-31", false},
+	} {
+		got, ok := BulkChange{Action: BulkSet, Value: c.days}.After(f, c.before)
+		if got != c.want || ok != c.ok {
+			t.Errorf("%s moved %s = %s, %v", c.before, c.days, got, ok)
+		}
+	}
+}
+
+func TestBulkNames(t *testing.T) {
+	got := BulkNames([]BulkPerson{
+		{ID: "1", Name: "Ana Diaz", Role: "Cook"}, {ID: "2", Name: "ana diaz", Role: "Clerk"}, // by position
+		{ID: "3", Name: "Bo Li", Role: "Clerk", Email: "a@x.test"}, {ID: "4", Name: "Bo Li", Role: "clerk", Email: "b@x.test"}, // by email
+		{ID: "5", Name: "Cy", Role: "Clerk"}, {ID: "6", Name: "Cy", Role: "Clerk"}, // by number
+		{ID: "7", Name: "Dee", Role: "Clerk"},
+	})
+	for id, want := range map[string]string{"1": "Ana Diaz (Cook)", "2": "ana diaz (Clerk)", "3": "Bo Li (a@x.test)", "4": "Bo Li (b@x.test)",
+		"5": "Cy (staff no. 5)", "6": "Cy (staff no. 6)", "7": "Dee"} {
+		if got[id] != want {
+			t.Errorf("%s = %q, want %q", id, got[id], want)
+		}
+	}
+}

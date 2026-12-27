@@ -326,7 +326,11 @@ func (h *BulkEditHandler) show(w http.ResponseWriter, r *http.Request, k reposit
 		} else {
 			fact(e.Same(), "already like this, not changed")
 		}
-		fact(e.TooLong, "left out: the new text would be too long")
+		if f.Date {
+			fact(e.TooLong, "left out: the new date would be before 2000 or after 2100")
+		} else {
+			fact(e.TooLong, "left out: the new text would be too long")
+		}
 		v.CanApply = e.Planned > 0 && !e.Expired(time.Now())
 		v.ApplyLabel = "Change " + k.Count(e.Planned)
 		switch {

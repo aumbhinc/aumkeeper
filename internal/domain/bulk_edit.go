@@ -152,7 +152,7 @@ func (c BulkChange) Check(f BulkField) (BulkChange, error) {
 				if strings.ContainsAny(c.Value[:1], "+-") {
 					return c, BulkInputError("Enter from 1 to 365 days.")
 				}
-				if d, err := time.Parse(time.DateOnly, c.Value); err != nil || d.Year() < 2000 || d.Year() > 2100 {
+				if d, err := time.Parse(time.DateOnly, c.Value); err != nil || !bulkYear(d) {
 					return c, BulkInputError("Choose a date.")
 				}
 			}
@@ -198,7 +198,8 @@ func (c BulkChange) After(f BulkField, before string) (after string, ok bool) {
 		if err != nil {
 			return before, true // nothing to move
 		}
-		return d.AddDate(0, 0, days).Format(time.DateOnly), true
+		d = d.AddDate(0, 0, days)
+		return d.Format(time.DateOnly), bulkYear(d)
 	}
 	switch c.Action {
 	case BulkSet, BulkClear:
@@ -245,4 +246,48 @@ type BulkEditLine struct {
 type BulkRecord struct {
 	ID          int64
 	Name, Value string
+}
+
+// bulkYear says whether a day is in the years a date can have, as where one
+// record is edited.
+func bulkYear(d time.Time) bool { return d.Year() >= 2000 && d.Year() <= 2100 }
+
+// BulkPerson is someone on the staff list, for the names of a People field.
+type BulkPerson struct{ ID, Name, Role, Email, Phone string }
+
+// BulkNames gives each person's name by id. People with the same name also
+// get what tells them apart: their position, email or phone, or else their
+// number.
+func BulkNames(people []BulkPerson) map[string]string {
+	same := map[string][]BulkPerson{}
+	for _, p := range people {
+		k := strings.ToLower(tidyBulk(p.Name))
+		same[k] = append(same[k], p)
+	}
+	names := make(map[string]string, len(people))
+	for _, group := range same {
+		tell := func(p BulkPerson) string { return "staff no. " + p.ID }
+		for _, by := range []func(BulkPerson) string{
+			func(p BulkPerson) string { return p.Role },
+			func(p BulkPerson) string { return p.Email },
+			func(p BulkPerson) string { return p.Phone },
+		} {
+			seen := map[string]bool{}
+			for _, p := range group {
+				if v := strings.ToLower(tidyBulk(by(p))); v != "" {
+					seen[v] = true
+				}
+			}
+			if len(seen) == len(group) {
+				tell = by
+				break
+			}
+		}
+		for _, p := range group {
+			if names[p.ID] = p.Name; len(group) > 1 {
+				names[p.ID] = strings.TrimSpace(p.Name + " (" + tidyBulk(tell(p)) + ")")
+			}
+		}
+	}
+	return names
 }

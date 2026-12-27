@@ -156,26 +156,32 @@ func (r *BulkEditRepository) WithPeople(ctx context.Context, ws int, k BulkKind)
 	}
 	rows, err := r.repos.DB.Query(ctx, `
 		SELECT id::text, concat_ws(' ', NULLIF(first_name, ''), NULLIF(middle_name, ''), NULLIF(last_name, '')),
+		       COALESCE(job_role, ''), COALESCE(email, ''), COALESCE(phone_number, ''),
 		       COALESCE(NULLIF(status, ''), 'active') = 'active'
 		FROM staff WHERE workspace_id = $1 ORDER BY lower(first_name), lower(last_name), id`, ws)
 	if err != nil {
 		return k, fmt.Errorf("list staff: %w", err)
 	}
 	defer rows.Close()
-	var options []domain.BulkOption
-	names := map[string]string{}
+	var people []domain.BulkPerson
+	active := map[string]bool{}
 	for rows.Next() {
-		var id, name string
-		var active bool
-		if err := rows.Scan(&id, &name, &active); err != nil {
+		var p domain.BulkPerson
+		var now bool
+		if err := rows.Scan(&p.ID, &p.Name, &p.Role, &p.Email, &p.Phone, &now); err != nil {
 			return k, fmt.Errorf("list staff: %w", err)
 		}
-		if names[id] = name; active {
-			options = append(options, domain.BulkOption{Value: id, Label: name})
-		}
+		people, active[p.ID] = append(people, p), now
 	}
 	if err := rows.Err(); err != nil {
 		return k, fmt.Errorf("list staff: %w", err)
+	}
+	names := domain.BulkNames(people)
+	var options []domain.BulkOption
+	for _, p := range people {
+		if active[p.ID] {
+			options = append(options, domain.BulkOption{Value: p.ID, Label: names[p.ID]})
+		}
 	}
 	k.Fields = slices.Clone(k.Fields)
 	for i := range k.Fields {
