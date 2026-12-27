@@ -304,3 +304,61 @@ func TestLargeCatalogCountKeepsEveryTypedNumber(t *testing.T) {
 	run("find another whose row couldn't be loaded", chromedp.SendKeys("#count-q", strconv.Itoa(100000000000+kept[7]), chromedp.ByQuery))
 	wait("its kept number is in its box", box(kept[7])+` === "8" && `+keptValue(kept[7])+` === "8"`)
 }
+
+// A made-to-order dish has no stock to count or buy: a large catalog's
+// Count stock page and its search never offer it, and a purchase order that
+// types it is refused, as the lists of a small catalog leave it out (#1158,
+// #1395).
+func TestLargeCatalogLeavesOutDishes(t *testing.T) {
+	ctx := context.Background()
+	s := newLargeCatalog(t, ctx, largeCatalogDB(t), "large_dishes", 2100)
+	var dish, supplier, stocked int
+	if err := s.pool.QueryRow(ctx, `INSERT INTO products (workspace_id, sku, name, category, unit, price, cost, stock_quantity, status, track_stock)
+		VALUES ($1, 'DISH-1', 'Aardvark lamb curry', 'Mains', 'each', 14, 4, 0, 'active', false) RETURNING id`, s.ws).Scan(&dish); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.pool.Exec(ctx, `INSERT INTO product_codes (workspace_id, product_id, kind, code) VALUES ($1, $2, 'barcode', '049000099997')`, s.ws, dish); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.pool.QueryRow(ctx, `INSERT INTO suppliers (workspace_id, name) VALUES ($1, 'Acme') RETURNING id`, s.ws).Scan(&supplier); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.pool.QueryRow(ctx, `SELECT count(*) FROM products WHERE workspace_id = $1 AND status = 'active' AND track_stock`, s.ws).Scan(&stocked); err != nil {
+		t.Fatal(err)
+	}
+
+	page := s.owner.page("/products/counts")
+	if slices.Contains(countIDs(page), dish) || strings.Contains(page, "lamb curry") {
+		t.Error("Count stock offers the dish on its first page")
+	}
+	for _, want := range []string{fmt.Sprintf(`data-found="%d"`, stocked), fmt.Sprintf("You have %d products.", stocked)} {
+		if !strings.Contains(page, want) {
+			t.Errorf("Count stock has no %s: the dish is counted among the products", want)
+		}
+	}
+	for _, path := range []string{"/products/counts/rows?q=lamb+curry", "/products/counts/rows?q=DISH-1", "/products/counts/rows?q=049000099997",
+		fmt.Sprintf("/products/counts/rows?ids=%d", dish), "/products/counts?q=lamb+curry"} {
+		if body := s.owner.page(path); slices.Contains(countIDs(body), dish) || strings.Contains(body, "lamb curry") {
+			t.Errorf("GET %s offers the dish to count", path)
+		}
+	}
+
+	purchasing := s.owner.page("/purchasing")
+	if !strings.Contains(purchasing, `<input name="item" list="pu-products"`) || strings.Contains(purchasing, "lamb curry") {
+		t.Error("the purchase order form is not typed, or suggests the dish")
+	}
+	if buy := s.owner.page("/purchasing/buy"); strings.Contains(buy, "lamb curry") {
+		t.Error("Record a purchase suggests the dish")
+	}
+	for _, item := range []string{"Aardvark lamb curry", "Aardvark lamb curry (DISH-1)", "dish-1", "049000099997"} {
+		form := url.Values{"token": {"typed-dish-order-1"}, "supplier": {strconv.Itoa(supplier)},
+			"item": {item}, "units": {"3"}, "caseUnits": {""}, "cost": {"1.50"}}
+		if rec := s.owner.do(http.MethodPost, "/purchasing/orders", form); rec.Code != http.StatusBadRequest || !strings.Contains(rec.Body.String(), "is not an active product") {
+			t.Errorf("a purchase order for %q: %d, want it refused", item, rec.Code)
+		}
+	}
+	var lines int
+	if err := s.pool.QueryRow(ctx, `SELECT count(*) FROM purchase_order_lines WHERE product_id = $1`, dish).Scan(&lines); err != nil || lines != 0 {
+		t.Errorf("the dish is on %d purchase order lines (%v)", lines, err)
+	}
+}

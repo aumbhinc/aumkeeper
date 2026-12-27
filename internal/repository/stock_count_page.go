@@ -17,11 +17,11 @@ type CountQuery struct {
 	Limit, Offset int
 }
 
-// CountableActive counts workspaceID's active products, the ones a count
-// can name.
+// CountableActive counts workspaceID's active products whose stock is
+// tracked, the ones a count can name: never a made-to-order dish (#1158).
 func CountableActive(ctx context.Context, db StockCountDB, workspaceID int) (int, error) {
 	var n int
-	if err := db.QueryRow(ctx, `SELECT count(*) FROM products WHERE workspace_id = $1 AND status = 'active'`, workspaceID).Scan(&n); err != nil {
+	if err := db.QueryRow(ctx, `SELECT count(*) FROM products WHERE workspace_id = $1 AND status = 'active' AND track_stock`, workspaceID).Scan(&n); err != nil {
 		return 0, fmt.Errorf("count countable products: %w", err)
 	}
 	return n, nil
@@ -35,7 +35,7 @@ func CountableProductsPage(ctx context.Context, db StockCountDB, workspaceID int
 		args = append(args, v)
 		return fmt.Sprintf("$%d", len(args))
 	}
-	where := []string{"p.workspace_id = $1", "p.status = 'active'"}
+	where := []string{"p.workspace_id = $1", "p.status = 'active'", "p.track_stock"}
 	if q.IDs != nil {
 		where = append(where, "p.id = ANY("+arg(q.IDs)+"::bigint[])")
 	}

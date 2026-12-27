@@ -710,11 +710,11 @@ func (h *PurchasingHandler) pay(w http.ResponseWriter, r *http.Request, acct dom
 	}
 }
 
-// namedProduct is the active product that typed text names, as Record a
-// purchase finds it: "Name (SKU)" from the list, a SKU, a barcode or a whole
+// namedProduct is the active, stock-tracked product that typed text names,
+// as Record a purchase finds it: "Name (SKU)" from the list, a SKU, a barcode or a whole
 // name. why says what to do when it names none, or more than one.
 func (h *PurchasingHandler) namedProduct(r *http.Request, text string) (id int, why string, err error) {
-	ids, err := repository.PurchaseProductsNamed(r.Context(), h.Pool, workspaceID(r), text)
+	ids, err := repository.StockedProductsNamed(r.Context(), h.Pool, workspaceID(r), text)
 	switch {
 	case err != nil:
 		return 0, "", err
