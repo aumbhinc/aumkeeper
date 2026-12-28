@@ -515,3 +515,19 @@ func TestCreditOnABillWithClaimedTax(t *testing.T) {
 		t.Errorf("a credit note with no tax: %v", err)
 	}
 }
+
+func TestFutureBillRefusals(t *testing.T) {
+	p := newPayer(t, "futurebill")
+	b := p.billFrom(p.supplier, 10000, "INV-F", 1)
+	p.today = p.today.AddDate(0, 0, -2)
+	n := p.journals()
+	if _, err := p.pay(p.payment(SupplierBillShare{b.ID, 1000})); !errors.Is(err, ErrBeforeBill) {
+		t.Errorf("early payment: %v", err)
+	}
+	if _, err := p.credit(p.creditFor(b, 1000)); !errors.Is(err, ErrBeforeBill) {
+		t.Errorf("early credit: %v", err)
+	}
+	if p.journals() != n {
+		t.Error("refusal changed journals")
+	}
+}

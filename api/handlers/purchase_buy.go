@@ -772,6 +772,8 @@ func buyRefused(r *http.Request, res repository.DirectPurchase, err error, payin
 		why = "your books can't take this tax: account 1205, Tax recoverable on purchases, is archived or used for something else. Ask your accountant."
 	case errors.Is(err, repository.ErrNoInventoryAccount):
 		why = "your books have no active inventory or accounts payable account. Ask your accountant."
+	case errors.Is(err, repository.ErrBeforeBill):
+		why = "the bill is dated after today. You can pay it on or after the bill date."
 	case errors.Is(err, repository.ErrPayMoreThanOwed):
 		why = "less than the whole bill is still owed."
 	case errors.Is(err, repository.ErrPayAccount):
