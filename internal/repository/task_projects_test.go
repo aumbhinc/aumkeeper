@@ -12,7 +12,7 @@ func TestTaskProjects(t *testing.T) {
 	repo := NewTaskRepository(New(pool))
 	p := repo.(TaskProjects)
 	for _, name := range []string{"Kitchen", "Floor"} {
-		if err := p.AddMilestone(ctx, a, domain.TaskMilestone{Project: name, Target: "2027-02-01", Title: "Ready", Due: "2027-01-31"}); err != nil {
+		if _, err := p.AddMilestone(ctx, a, domain.TaskMilestone{Project: name, Target: "2027-02-01", Title: "Ready", Due: "2027-01-31"}); err != nil {
 			t.Fatal(err)
 		}
 	}
@@ -57,4 +57,20 @@ func TestTaskProjects(t *testing.T) {
 	if e := repo.Delete(ctx, a, task.ID); e != nil || list()[1].Total != 0 {
 		t.Fatal(e)
 	}
+
+	// To-dos go in with their milestone, or nothing does.
+	if e := p.AddTasks(ctx, a, m[0].ID, 0, []string{"Sweep", "Mop"}); e != nil || list()[0].Total != 2 {
+		t.Fatal(e)
+	}
+	if p.AddTasks(ctx, b, m[0].ID, 0, []string{"Mine"}) == nil || list()[0].Total != 2 {
+		t.Fatal("another workspace added a task")
+	}
+	late := domain.TaskMilestone{ProjectID: m[0].ProjectID, Title: "Late", Due: "2028-01-01", NewTasks: []string{"Lost"}}
+	if _, e := p.AddMilestone(ctx, a, late); e == nil {
+		t.Fatal("milestone after the project target")
+	}
+	if _, e := p.AddMilestone(ctx, a, domain.TaskMilestone{Project: "Bad", Target: "2027-02-01", Title: "Ready", Due: "2027-01-31", NewTasks: []string{"ok", "bad\x00"}}); e == nil {
+		t.Fatal("a refused to-do should refuse the project")
+	}
+	list() // still two milestones
 }

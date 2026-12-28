@@ -7,4 +7,7 @@ type TaskMilestone struct {
 	Done, Total                         int
 	TaskIDs                             []int
 	Overdue                             bool
+	// NewTasks are the titles to add under a new milestone, in order.
+	NewTasks  []string
+	CreatedBy int
 }
