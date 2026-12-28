@@ -611,6 +611,7 @@ textarea{width:100%;font:inherit;padding:10px 12px;border:1px solid var(--field-
 .task-listhead .task-count{margin:8px 4px}
 .task-all{display:flex;align-items:center;gap:10px;min-height:44px;padding:0 4px;font-size:15px;font-weight:600;cursor:pointer}
 .task-all[hidden]{display:none}
+.task-select input:disabled{opacity:.4}
 .task-all input{width:22px;height:22px;accent-color:var(--action)}
 .task-toolbar{margin-bottom:0}
 .task-toolbar .task-filters{margin-bottom:0}
@@ -713,10 +714,13 @@ document.addEventListener("DOMContentLoaded", function () {
     var update = function () {
       var n = picks.filter(function (p) { return p.checked; }).length;
       bar.hidden = n === 0;
-      count.textContent = n + " selected";
+      // At the limit the unticked boxes wait, so no action is refused.
+      var full = picks.length > most && n >= most;
+      picks.forEach(function (p) { p.disabled = full && !p.checked; });
+      count.textContent = n + " selected" + (full ? ". That's the most at once: untick one to pick another." : "");
       if (all) {
-        all.checked = n > 0 && n >= most;
-        all.indeterminate = n > 0 && n < most;
+        all.checked = n > 0 && picks.slice(0, most).every(function (p) { return p.checked; });
+        all.indeterminate = n > 0 && !all.checked;
       }
     };
     document.addEventListener("change", function (e) {
