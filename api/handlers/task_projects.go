@@ -11,6 +11,7 @@ import (
 
 	"aumkeeper/internal/domain"
 	"aumkeeper/internal/render"
+	"aumkeeper/internal/services"
 )
 
 func (h *TasksHandler) loadProjects(r *http.Request, v *render.TasksView, today string) {
@@ -76,6 +77,9 @@ func taskProjects(milestones []domain.TaskMilestone, today string) []render.Task
 		if m.Total > 0 && m.Done == m.Total {
 			p.Completed++
 		}
+		p.Done += m.Done
+		p.Total += m.Total
+		p.Overdue = p.Overdue || milestoneLate(m, today)
 		p.Milestones = append(p.Milestones, render.TaskProjectMilestone{
 			ID: m.ID, Name: m.Title, Due: m.Due, DueLabel: longDate(m.Due),
 			Done: m.Done, Total: m.Total, Overdue: milestoneLate(m, today),
@@ -111,6 +115,7 @@ func nestTasks(v *render.TasksView) {
 				m.OpenIssues += len(row.Issues) - row.IssuesResolved
 				p.Hidden = false
 			}
+			p.OpenIssues += m.OpenIssues
 		}
 	}
 }
@@ -170,6 +175,8 @@ func (h *TasksHandler) changeProject(w http.ResponseWriter, r *http.Request, nex
 	ws := workspaceID(r)
 	msg, key := "project_invalid", "err"
 	valid := func(s string) bool { return s != "" && utf8.RuneCountInString(s) <= 100 }
+	titles, titlesOK := taskLines(f.Get("tasks"))
+	jump := 0 // the milestone to come back to
 	isDate := func(s string) bool { _, err := time.Parse(time.DateOnly, s); return err == nil }
 	switch f.Get("action") {
 	case "move":
@@ -178,13 +185,22 @@ func (h *TasksHandler) changeProject(w http.ResponseWriter, r *http.Request, nex
 			msg, key = "project_moved", "msg"
 		}
 	case "milestone":
-		m := domain.TaskMilestone{Title: strings.TrimSpace(f.Get("milestone")), Project: strings.TrimSpace(f.Get("project")), Due: f.Get("due"), Target: f.Get("target")}
+		m := domain.TaskMilestone{Title: strings.TrimSpace(f.Get("milestone")), Project: strings.TrimSpace(f.Get("project")), Due: f.Get("due"), Target: f.Get("target"), NewTasks: titles, CreatedBy: acct.User.ID}
+		if m.Target == "" {
+			m.Target = m.Due
+		}
 		id, e := strconv.Atoi(f.Get("project_id"))
 		m.ProjectID = id
-		if e == nil && id >= 0 && valid(m.Title) && isDate(m.Due) && (id > 0 || (valid(m.Project) && isDate(m.Target) && m.Target >= m.Due)) {
-			if store.AddMilestone(r.Context(), ws, m) == nil {
-				msg, key = "milestone_saved", "msg"
+		if e == nil && id >= 0 && titlesOK && valid(m.Title) && isDate(m.Due) && (id > 0 || (valid(m.Project) && isDate(m.Target) && m.Target >= m.Due)) {
+			if saved, err := store.AddMilestone(r.Context(), ws, m); err == nil {
+				msg, key, jump = "milestone_saved", "msg", saved
 			}
+		}
+	case "add_tasks":
+		msg = "project_tasks_invalid"
+		id, err := strconv.Atoi(f.Get("milestone_id"))
+		if err == nil && id > 0 && titlesOK && len(titles) > 0 && store.AddTasks(r.Context(), ws, id, acct.User.ID, titles) == nil {
+			msg, key, jump = "project_tasks_added", "msg", id
 		}
 	case "edit_project":
 		id, err := strconv.Atoi(f.Get("project_id"))
@@ -200,5 +216,31 @@ func (h *TasksHandler) changeProject(w http.ResponseWriter, r *http.Request, nex
 			msg, key = "milestone_updated", "msg"
 		}
 	}
-	http.Redirect(w, r, withParam(next, key, msg, 0), http.StatusSeeOther)
+	to := withParam(next, key, msg, 0)
+	if jump > 0 {
+		to += "#milestone-" + strconv.Itoa(jump)
+	}
+	http.Redirect(w, r, to, http.StatusSeeOther)
+}
+
+// taskLinesMax is how many to-dos one project form adds.
+const taskLinesMax = 50
+
+// taskLines reads to-dos typed one per line, without list bullets. ok is
+// false when there are too many or one is too long.
+func taskLines(s string) (titles []string, ok bool) {
+	for _, line := range strings.Split(s, "\n") {
+		line = strings.Join(strings.Fields(line), " ")
+		for _, bullet := range []string{"- ", "* ", "• "} {
+			line = strings.TrimPrefix(line, bullet)
+		}
+		if line == "" {
+			continue
+		}
+		if utf8.RuneCountInString(line) > services.TaskTitleMax || len(titles) == taskLinesMax {
+			return nil, false
+		}
+		titles = append(titles, line)
+	}
+	return titles, true
 }

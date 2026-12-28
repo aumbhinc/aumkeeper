@@ -116,6 +116,32 @@ func TestTasksByProject(t *testing.T) {
 		t.Error("search should narrow the tree and keep the view")
 	}
 
+	// Build a project top down in one go, then add under it in place.
+	post(alice, "/tasks/bulk", "msg=milestone_saved&view=project#milestone-", url.Values{"action": {"milestone"}, "next": {tree}, "project_id": {"0"}, "project": {"Kitchen refresh"}, "target": {""}, "milestone": {"Deep clean"}, "due": {"2090-08-01"}, "tasks": {"- Degrease floor\r\n\r\n  Clean   fryer \r\n"}})
+	kitchen, clean := id("task_projects", "Kitchen refresh"), id("task_milestones", "Deep clean")
+	post(alice, "/tasks/bulk", "#milestone-"+clean, url.Values{"action": {"add_tasks"}, "next": {tree}, "milestone_id": {clean}, "tasks": {"Empty the hood trap"}})
+	post(alice, "/tasks/bulk", "milestone_saved", url.Values{"action": {"milestone"}, "next": {tree}, "project_id": {kitchen}, "milestone": {"Inspection"}, "due": {"2090-08-01"}, "tasks": {"Call the inspector"}})
+	built := do(alice, http.MethodGet, tree, nil).Body.String()
+	inOrder(built, `">Kitchen refresh</h2>`, "0 of 2 milestones", "0/4 to-dos done", "Deep clean", ">Degrease floor<", ">Clean fryer<", ">Empty the hood trap<",
+		`value="add_tasks"`, "Inspection", ">Call the inspector<", "Add milestone")
+	// Refused as a whole: no half-built project, no empty or oversized to-do.
+	post(alice, "/tasks/bulk", "project_invalid", url.Values{"action": {"milestone"}, "project_id": {"0"}, "project": {"Half built"}, "milestone": {"One"}, "due": {"2090-08-01"}, "tasks": {"Fine\n" + strings.Repeat("x", 201)}})
+	post(alice, "/tasks/bulk", "project_tasks_invalid", url.Values{"action": {"add_tasks"}, "milestone_id": {clean}, "tasks": {"  \n"}})
+	if strings.Contains(do(alice, http.MethodGet, tree, nil).Body.String(), "Half built") {
+		t.Error("a refused to-do left a half-built project")
+	}
+	// The longest allowed list fits in any script; a far larger form is refused.
+	post(alice, "/tasks/bulk", "milestone_saved", url.Values{"action": {"milestone"}, "project_id": {kitchen}, "milestone": {"Longest"}, "due": {"2090-08-01"}, "tasks": {strings.Repeat(strings.Repeat("𠀀", 200)+"\r\n", 50)}})
+	var longest int
+	if err := pool.QueryRow(ctx, "SELECT count(*) FROM tasks WHERE milestone_id = $1 AND char_length(title) = 200", id("task_milestones", "Longest")).Scan(&longest); err != nil || longest != 50 {
+		t.Fatalf("longest list saved %d to-dos: %v", longest, err)
+	}
+	if rec := do(alice, http.MethodPost, "/tasks/bulk", url.Values{"action": {"add_tasks"}, "milestone_id": {clean}, "tasks": {strings.Repeat("x", 200<<10)}}); rec.Code != http.StatusBadRequest {
+		t.Errorf("oversized form: %d", rec.Code)
+	}
+	post(bob, "/tasks/bulk", "project_tasks_invalid", url.Values{"action": {"add_tasks"}, "milestone_id": {clean}, "tasks": {"Mine"}})
+	post(member, "/tasks/bulk", "task_forbidden", url.Values{"action": {"add_tasks"}, "milestone_id": {clean}, "tasks": {"Mine"}})
+
 	// Edit the milestone and move it, with its task, to the other project.
 	second := id("task_projects", "Second shop")
 	post(alice, "/tasks/bulk", "milestone_updated", url.Values{"action": {"edit_milestone"}, "milestone_id": {counters}, "project_id": {second}, "milestone": {"Counters fitted"}, "due": {"2090-04-01"}})
