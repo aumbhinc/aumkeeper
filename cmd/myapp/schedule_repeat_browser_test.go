@@ -188,12 +188,20 @@ func TestRepeatDayInBrowser(t *testing.T) {
 
 	// Undo, then a wide screen: Repeat is in Monday's column heading.
 	var heading string
+	var tabletFits bool
 	if err := chromedp.Run(bctx,
 		chromedp.Navigate(base+"/schedule?week=2030-01-07&repeated="+batch+"-0"),
 		chromedp.Click(".sc-undo button", chromedp.ByQuery),
 		chromedp.WaitNotPresent(".sc-undo", chromedp.ByQuery),
 		chromedp.WaitVisible(".alert-notice", chromedp.ByQuery),
 		chromedp.TextContent(".alert-notice", &notice, chromedp.ByQuery),
+		// A tablet held upright shows the week as a table that fits (#1819).
+		chromedp.EmulateViewport(800, 1280, chromedp.EmulateMobile),
+		chromedp.Navigate(base+"/schedule?week=2030-01-07"),
+		chromedp.WaitVisible(".sc-grid", chromedp.ByQuery),
+		chromedp.WaitNotVisible(".sc-days", chromedp.ByQuery),
+		chromedp.Evaluate(`(() => { const g = document.querySelector(".sc-grid-wrap"); return g.scrollWidth <= g.clientWidth && document.documentElement.scrollWidth <= innerWidth })()`, &tabletFits),
+		shot("repeat-6-week-tablet.png", true),
 		chromedp.EmulateViewport(1280, 900),
 		chromedp.Navigate(base+"/schedule?week=2030-01-07"),
 		chromedp.WaitVisible(".sc-grid thead a.th-rpt", chromedp.ByQuery),
@@ -208,6 +216,9 @@ func TestRepeatDayInBrowser(t *testing.T) {
 	}
 	if n, h := shifts(); n != 4 || h != 33 || !strings.Contains(notice, "Undone: 24 shifts removed.") {
 		t.Fatalf("after undo: %d drafts, %v hours, notice %q", n, h, notice)
+	}
+	if !tabletFits {
+		t.Fatal("the week table needs sideways scrolling on a tablet")
 	}
 	if heading != "Repeat Monday, Jan 7" {
 		t.Fatalf("the wide screen's Repeat opened %q", heading)

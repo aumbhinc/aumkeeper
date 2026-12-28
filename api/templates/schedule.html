@@ -126,13 +126,16 @@ dialog.sc-sheet[open]{animation:sc-up .22s ease-out}
 .sc-save{width:100%;min-height:52px;margin-top:18px;border:0;border-radius:14px;background:var(--tint);color:var(--on-action);font:inherit;font-size:17px;font-weight:700;cursor:pointer}
 .sc-del{width:100%;min-height:48px;margin-top:8px;border:0;border-radius:14px;background:none;color:var(--danger);font:inherit;font-size:16px;font-weight:600;cursor:pointer}
 
-/* Team-by-day grid (wide screens). */
+/* Team-by-day grid (tablets and wide screens). */
 .sc-grid-wrap{display:none}
-@media(min-width:900px){
-  .sc{padding-bottom:40px}
+@media(min-width:640px){
+  .sc{padding-bottom:calc(var(--fab-slot-2) + 72px)}
   .sc-head{position:static;margin:0 0 12px;background:none;-webkit-backdrop-filter:none;backdrop-filter:none;border:0;padding:0}
   .sc-strip,.sc-days{display:none}
   .sc-grid-wrap{display:block;overflow-x:auto;border:1px solid var(--line);border-radius:16px;background:var(--card)}
+}
+@media(min-width:900px){
+  .sc{padding-bottom:40px}
   .sc-pub{left:auto;right:24px;bottom:96px;width:360px}
   body:has(.sc-pub){--fab-lift:96px}
   dialog.sc-sheet{inset:0;margin:auto;width:min(480px,92vw);border-radius:22px;max-height:88vh}
@@ -157,6 +160,21 @@ dialog.sc-sheet[open]{animation:sc-up .22s ease-out}
 .chip.draft{background:var(--card);border:1.5px dashed var(--draft)}
 .cell-add{display:flex;align-items:center;justify-content:center;min-height:32px;border-radius:10px;color:var(--muted);text-decoration:none;font-size:20px;opacity:0}
 .sc-grid td:hover .cell-add,.cell-add:focus-visible{opacity:1;background:var(--tint-soft)}
+/* A tablet held upright: the whole week fits without scrolling sideways. */
+@media screen and (min-width:640px) and (max-width:899px){
+  .sc-grid{min-width:0}
+  .sc-grid th,.sc-grid td{padding:4px}
+  .sc-grid th.who{width:88px;padding:8px 6px}
+  .chip{padding:6px 4px}
+}
+@media screen and (min-width:640px) and (max-width:699px){.chip{padding:6px 2px}}
+/* Touch has no hover: show the + in empty cells and make targets a finger
+   wide. Add shift adds a second one to a cell. */
+@media screen and (hover:none){
+  .chip{min-height:44px;box-sizing:border-box}
+  .cell-add{opacity:1;min-height:44px}
+  .sc-grid td:has(.chip) .cell-add{display:none}
+}
 .sc-empty{text-align:center;padding:28px 16px;color:var(--muted)}
 
 /* Repeat a day or a shift on other days (#1738). */
@@ -164,6 +182,7 @@ dialog.sc-sheet[open]{animation:sc-up .22s ease-out}
 .sc-day-head .rpt + .add{margin-left:0}
 .th-rpt{display:inline-flex;align-items:center;min-height:36px;margin-top:4px;padding:0 12px;border-radius:999px;border:1px solid var(--line);background:var(--card);color:var(--tint);font-size:13px;font-weight:650;text-decoration:none}
 .th-rpt:hover,.sc-day-head .rpt:active{background:var(--tint-soft)}
+@media screen and (min-width:640px) and (max-width:899px){.th-rpt{display:flex;justify-content:center;min-height:44px;padding:0 4px;text-align:center;line-height:1.2}}
 .sc-rep{display:flex;align-items:center;justify-content:center;min-height:48px;margin-top:8px;border-radius:14px;border:1px solid var(--line);color:var(--tint);font-size:16px;font-weight:600;text-decoration:none}
 .sc-undo{display:inline;margin:0}
 .sc-undo button{min-height:44px;margin-left:8px;padding:0 16px;border-radius:10px;border:1.5px solid currentColor;background:none;color:inherit;font:inherit;font-weight:700;cursor:pointer}
@@ -501,7 +520,7 @@ a.sc-x{display:inline-flex;align-items:center;justify-content:center;text-decora
 (function () {
   // Bring today (or the first day with shifts) into view on phones.
   var strip = document.querySelector(".sc-strip");
-  if (strip && window.matchMedia("(max-width: 899px)").matches && !location.hash) {
+  if (strip && window.matchMedia("(max-width: 639px)").matches && !location.hash) {
     var target = strip.querySelector("a.today") || strip.querySelector("a.has");
     var day = target && document.getElementById("day-" + target.dataset.day);
     if (day && target !== strip.querySelector("a")) day.scrollIntoView({ block: "start" });
