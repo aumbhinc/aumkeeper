@@ -200,8 +200,6 @@ a.sc-x{display:inline-flex;align-items:center;justify-content:center;text-decora
 /* Print: the team-by-day grid to pin up. No hours, pay, warnings or buttons. */
 @media print{
   @page{size:landscape;margin:10mm}
-  :root{color-scheme:light;--bg:#fff;--surface:#fff;--text:#000;--text-muted:#333;--line:#999;--action:#000;--action-soft:#fff;--soon:#333}
-  html,body{background:#fff}
   body > *:not(main),main.sc > *:not(.sc-head):not(.sc-grid-wrap),.sc-nav,.sc-thisweek,.sc-acts,.sc-strip,.th-rpt,.cell-add,.who-sub,.who-warn,.sc-grid thead .dh{display:none!important}
   main.page.sc{width:auto;max-width:none;margin:0;padding:0}
   body{margin:0;padding:0}
