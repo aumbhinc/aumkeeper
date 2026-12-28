@@ -124,6 +124,31 @@ func TestListImport(t *testing.T) {
 	}
 	check("tasks", "", "Task,Assigned to,Due date,Priority,Pay\nRestock,Zoe,someday,High,19.25\nWipe,Zoe,,Soon,\n", "1 to add", "1 to fix", "Not used: Pay", "due date can't be read", "Nobody on your staff list is called Zoe", "Priority set to Medium")
 
+	// Finished tasks come in as done, with the day they were finished
+	// (#1806), and the same list sent again adds nothing.
+	done := "Task,Assigned to,Due date,Repeat,Status,Completed on,Notes\n" +
+		"Degrease kitchen,Maria,2026-12-25,,,,[Completed on 2026-12-25 at 18:02 UTC] Use 409\n" +
+		"Restock tea,Maria,2026-12-25,Daily,Done,2026-12-24,\n" +
+		"Restock tea,Maria,2026-12-25,,Done,2026-12-23,\n" +
+		"Flatten boxes,,2026-12-25,,Completed,,\n" +
+		"Wash windows,,,,In progress,,\n" +
+		"Old sign,,,,Cancelled,,\n" +
+		"Count the drawer,,,,Done,2026-12-20,\n" +
+		"Paint wall,,,,Done,2099-01-01,\n"
+	list = check("tasks", "", done, "5 to add", "2 skipped", "1 to fix", "Done Fri, Dec 25, 2026", "Done, day not given",
+		"In progress", "cancelled, so it is left out", "Mark it done there", "hasn't happened yet", "won't repeat")
+	commit("tasks", list)
+	if n := count("SELECT count(*) FROM tasks WHERE workspace_id = $1 AND status = 'done'", ws); n != 4 {
+		t.Errorf("finished tasks = %d, want 4", n)
+	}
+	if n := count("SELECT count(*) FROM tasks WHERE workspace_id = $1 AND title = 'Degrease kitchen' AND status = 'done' AND completed_at = '2026-12-25 18:02+00' AND notes LIKE '[Completed on%'", ws); n != 1 {
+		t.Errorf("finish time from the notes: %d", n)
+	}
+	if n := count("SELECT count(*) FROM tasks WHERE workspace_id = $1 AND title = 'Flatten boxes' AND completed_at IS NULL", ws); n != 1 {
+		t.Error("an unknown finish day was made up")
+	}
+	check("tasks", "", done, "0 to add", "already on your task list")
+
 	// Customers.
 	list = check("customers", "", "Name,Phone,Email,State,Zip,Balance\nMaria Lopez,(555) 123-4567,MARIA@example.com,tx,75040,12.00\nJose,12,,,7305,\nGolden Moon LLC,,,,,\nmaria lopez,555-123-4567,,,,\n",
 		"3 to add", "1 skipped", "Not used: Balance", "Texas", "ZIP code read as 07305", "Phone number left out", "Saved under Company")

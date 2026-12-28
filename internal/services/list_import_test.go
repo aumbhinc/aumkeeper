@@ -9,6 +9,44 @@ import (
 	"aumkeeper/internal/domain"
 )
 
+func TestReadTaskProgress(t *testing.T) {
+	now := time.Date(2026, 12, 28, 15, 0, 0, 0, time.UTC)
+	day := time.Date(2026, 12, 28, 0, 0, 0, 0, time.UTC)
+	loc := time.FixedZone("CST", -6*3600)
+	for _, c := range []struct {
+		name, status, done, notes string
+		want, at                  string // at is UTC
+		fix, skip                 bool
+	}{
+		{name: "nothing", want: "todo"},
+		{name: "a marker in the notes", notes: "[Completed on 2026-12-25 at 18:02 UTC] Scrub", want: "done", at: "2026-12-25 18:02"},
+		{name: "a marker later in the notes says nothing", notes: "See [Completed on 2026-12-25]", want: "todo"},
+		{name: "status wins over the notes", status: "To Do", notes: "[Completed on 2026-12-25]", want: "todo"},
+		{name: "a day is the business's day", status: "done", done: "12/25/2026", want: "done", at: "2026-12-25 06:00"},
+		{name: "today", done: "2026-12-28", want: "done", at: "2026-12-28 06:00"},
+		{name: "a clock without a zone is local", done: "2026-12-25 13:30", want: "done", at: "2026-12-25 19:30"},
+		{name: "an exported time", done: "2026-12-25T18:02:33Z", want: "done", at: "2026-12-25 18:02"},
+		{name: "yes", done: "Yes", want: "done"},
+		{name: "no", done: "FALSE", want: "todo"},
+		{name: "in progress", status: "In-Progress", want: "in_progress"},
+		{name: "unknown status", status: "Zzz", want: "todo"},
+		{name: "cancelled", status: "Canceled", want: "todo", skip: true},
+		{name: "in the future", status: "done", done: "2026-12-29", want: "done", fix: true},
+		{name: "no year", status: "done", done: "12/25", want: "done", fix: true},
+		{name: "not a day", status: "done", done: "a while ago", want: "done", fix: true},
+	} {
+		rec := listRec{cols: []string{"status", "done", "notes"}, cells: []string{c.status, c.done, c.notes}}
+		p := readTaskProgress(rec, day, now, loc, "US")
+		at := ""
+		if p.at != nil {
+			at = p.at.UTC().Format("2006-01-02 15:04")
+		}
+		if p.status != c.want || at != c.at || (p.problem != nil) != c.fix || (p.skip != "") != c.skip {
+			t.Errorf("%s: got %q at %q, problem %v, skip %q", c.name, p.status, at, p.problem, p.skip)
+		}
+	}
+}
+
 func TestListDate(t *testing.T) {
 	today := time.Date(2026, 12, 24, 0, 0, 0, 0, time.UTC) // a Thursday
 	for _, c := range []struct{ in, country, want string }{

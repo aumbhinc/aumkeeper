@@ -41,7 +41,9 @@ func lockListImport(ctx context.Context, tx pgx.Tx, workspaceID int) error {
 
 // AddTasks adds the tasks that are not on the task list already, and says
 // how many. A task finished in the last day still counts as there, so a
-// list sent again late doesn't bring it back.
+// list sent again late doesn't bring it back. Tasks that come in finished are
+// matched by when they were finished instead, because the same work is done
+// again and again. Rows with this save's own time are the list's other lines.
 func (r *ListImportRepository) AddTasks(ctx context.Context, workspaceID int, tasks []domain.Task) (int, error) {
 	if len(tasks) == 0 {
 		return 0, nil
@@ -54,14 +56,18 @@ func (r *ListImportRepository) AddTasks(ctx context.Context, workspaceID int, ta
 	added := 0
 	for _, t := range tasks {
 		tag, err := tx.Exec(ctx, `
-			INSERT INTO tasks (workspace_id, staff_id, title, notes, priority, status, due_date, created_by, kind, repeat)
-			SELECT $1::bigint, (SELECT id FROM staff WHERE id = $2::bigint AND workspace_id = $1::bigint), $3::text, $4, $5, $6, $7::date, $8, $9, $10
+			INSERT INTO tasks (workspace_id, staff_id, title, notes, priority, status, due_date, created_by, kind, repeat, completed_at)
+			SELECT $1::bigint, (SELECT id FROM staff WHERE id = $2::bigint AND workspace_id = $1::bigint), $3::text, $4, $5, $6, $7::date, $8, $9, $10, $11::timestamptz
 			WHERE NOT EXISTS (
 				SELECT 1 FROM tasks
 				WHERE workspace_id = $1::bigint AND lower(title) = lower($3::text)
 				  AND staff_id IS NOT DISTINCT FROM $2::bigint AND due_date IS NOT DISTINCT FROM $7::date
-				  AND (status IN ('todo', 'in_progress', 'submitted') OR created_at > NOW() - INTERVAL '1 day'))`,
-			workspaceID, nullIfZero(t.StaffID), t.Title, t.Notes, t.Priority, t.Status, t.DueDate, nullIfZero(t.CreatedBy), t.Kind, t.Repeat)
+				  AND created_at <> NOW()
+				  AND (status IN ('todo', 'in_progress', 'submitted')
+				       OR CASE WHEN $12::boolean THEN status = 'done' AND completed_at IS NOT DISTINCT FROM $11::timestamptz
+				               ELSE created_at > NOW() - INTERVAL '1 day' END))`,
+			workspaceID, nullIfZero(t.StaffID), t.Title, t.Notes, t.Priority, t.Status, t.DueDate, nullIfZero(t.CreatedBy), t.Kind, t.Repeat,
+			t.CompletedAt, t.Status == domain.TaskDone)
 		if err != nil {
 			return 0, fmt.Errorf("add task list: %w", err)
 		}
