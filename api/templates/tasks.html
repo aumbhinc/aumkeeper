@@ -209,7 +209,7 @@
         <details class="tree-ms" id="milestone-{{ $m.ID }}"{{ if or $m.Rows (lt $m.Done $m.Total) (not $m.Total) }} open{{ end }}>
             <summary>
                 <svg class="chev" viewBox="0 0 24 24" aria-hidden="true"><path d="M9 6l6 6-6 6"/></svg>
-                <span class="tree-name"><span class="level-tag">Milestone</span>{{ $m.Name }}</span>
+                <span class="tree-title"><span class="level-tag">Milestone</span><span class="tree-name">{{ $m.Name }}</span></span>
                 <span class="tree-meta">{{ if $m.Overdue }}<b class="project-late">Overdue</b> · {{ end }}Due {{ $m.DueLabel }}{{ if $m.Total }} · {{ $m.Done }}/{{ $m.Total }} done{{ end }}{{ if $m.OpenIssues }} · {{ $m.OpenIssues }} open issue{{ if ne $m.OpenIssues 1 }}s{{ end }}{{ end }}</span>
                 {{ if $m.Total }}<progress aria-label="{{ $m.Name }}" max="{{ $m.Total }}" value="{{ $m.Done }}"></progress>{{ end }}
             </summary>
@@ -701,7 +701,8 @@ textarea{width:100%;font:inherit;padding:10px 12px;border:1px solid var(--field-
 .tree-ms > summary{display:flex;flex-wrap:wrap;align-items:center;gap:4px 10px;min-height:44px;margin-bottom:8px;cursor:pointer;list-style:none}
 .tree-ms > summary::-webkit-details-marker{display:none}
 .tree-ms[open] > summary .chev{transform:rotate(90deg)}
-.tree-name{flex:1 1 180px;font-size:17px;font-weight:650;overflow-wrap:anywhere}
+.tree-title{flex:1 1 180px;min-width:0}
+.tree-name{font-size:17px;font-weight:650;overflow-wrap:anywhere}
 .tree-tools summary:focus-visible,.tree-ms > summary:focus-visible{outline:2px solid var(--action);outline-offset:2px}
 .bulk-cancel-panel input{min-height:44px;font-size:16px}
 .task-bulk .bulk-cancel-panel .act.primary{background:var(--action);color:var(--bg);border-color:var(--action)}
