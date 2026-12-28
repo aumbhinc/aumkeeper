@@ -157,6 +157,10 @@ dialog.sc-sheet[open]{animation:sc-up .22s ease-out}
 .chip{display:block;border-radius:10px;background:var(--tint-soft);color:var(--tint);padding:6px 7px;margin-bottom:6px;font-size:13px;line-height:1.3;text-decoration:none}
 .chip b{display:block;font-weight:650;font-size:13px}
 .chip span{display:block;opacity:.85;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+/* A note is an instruction: show all of it to staff, who have no edit page
+   to open. Managers see the start. */
+.chip .chip-note{white-space:normal;overflow-wrap:anywhere;margin-top:2px;color:var(--text);opacity:1}
+a.chip .chip-note{display:-webkit-box;-webkit-box-orient:vertical;-webkit-line-clamp:3}
 .chip.draft{background:var(--card);border:1.5px dashed var(--draft)}
 .cell-add{display:flex;align-items:center;justify-content:center;min-height:32px;border-radius:10px;color:var(--muted);text-decoration:none;font-size:20px;opacity:0}
 .sc-grid td:hover .cell-add,.cell-add:focus-visible{opacity:1;background:var(--tint-soft)}
@@ -220,7 +224,7 @@ a.sc-x{display:inline-flex;align-items:center;justify-content:center;text-decora
 /* Print: the team-by-day grid to pin up. No hours, pay, warnings or buttons. */
 @media print{
   @page{size:landscape;margin:10mm}
-  body > *:not(main),main.sc > *:not(.sc-letterhead):not(.sc-grid-wrap):not(.sc-madeby),.th-rpt,.cell-add,.who-sub,.who-warn,.sc-grid thead .dh{display:none!important}
+  body > *:not(main),main.sc > *:not(.sc-letterhead):not(.sc-grid-wrap):not(.sc-madeby),.th-rpt,.cell-add,.chip-note,.who-sub,.who-warn,.sc-grid thead .dh{display:none!important}
   main.page.sc{width:auto;max-width:none;margin:0;padding:0}
   body{margin:0;padding:0}
   .sc-letterhead{display:flex;justify-content:space-between;align-items:flex-start;gap:24px;margin:0 0 12px;color:var(--text)}
@@ -397,7 +401,7 @@ a.sc-x{display:inline-flex;align-items:center;justify-content:center;text-decora
           <td{{ if $day.IsToday }} class="today"{{ end }}>
             {{ range $cell }}
             {{ if $v.CanEdit }}<a class="chip{{ if .Draft }} draft{{ end }}" href="/schedule/shifts/{{ .ID }}/edit" aria-label="{{ $row.Name }}, {{ $day.Name }} {{ .Time }}{{ if .Draft }}, not published{{ end }}">{{ else }}<div class="chip">{{ end }}
-              <b>{{ .Time }}</b>{{ with .Position }}<span>{{ . }}</span>{{ end }}
+              <b>{{ .Time }}</b>{{ with .Position }}<span>{{ . }}</span>{{ end }}{{ with .Notes }}<span class="chip-note">{{ . }}</span>{{ end }}
             {{ if $v.CanEdit }}</a>{{ else }}</div>{{ end }}
             {{ end }}
             {{ if $v.CanEdit }}<a class="cell-add" href="/schedule?week={{ $v.Week }}&staff={{ $row.StaffID }}&date={{ $day.Date }}" data-add="{{ $day.Date }}" data-staff="{{ $row.StaffID }}" aria-label="Add a shift for {{ $row.Name }} on {{ $day.Name }} {{ $day.Num }}">+</a>{{ end }}

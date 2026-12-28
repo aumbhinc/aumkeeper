@@ -13,6 +13,7 @@ import (
 	"aumkeeper/internal/render"
 	"aumkeeper/internal/repository"
 
+	"github.com/chromedp/cdproto/emulation"
 	"github.com/chromedp/cdproto/network"
 	"github.com/chromedp/chromedp"
 )
@@ -222,5 +223,43 @@ func TestRepeatDayInBrowser(t *testing.T) {
 	}
 	if heading != "Repeat Monday, Jan 7" {
 		t.Fatalf("the wide screen's Repeat opened %q", heading)
+	}
+
+	// Staff on a tablet can read a published shift's note in the table. It
+	// stays off the printout (#1819).
+	if _, err := pool.Exec(ctx, `UPDATE shifts SET notes = 'Lock the cooler', published_at = now() WHERE workspace_id = $1 AND position = 'Kitchen'`, ws); err != nil {
+		t.Fatal(err)
+	}
+	accounts := repository.NewAccountRepository(repository.New(pool))
+	member, err := accounts.UpsertUser(ctx, "tablet-staff@example.test")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := pool.Exec(ctx, `INSERT INTO workspace_members (workspace_id, user_id, role) VALUES ($1, $2, 'member')`, ws, member.ID); err != nil {
+		t.Fatal(err)
+	}
+	staffToken := strings.Repeat("q", 43)
+	if err := accounts.CreateSession(ctx, member.ID, scheduleTokenHash(staffToken), time.Now().Add(time.Hour)); err != nil {
+		t.Fatal(err)
+	}
+	const noteShown = `(() => { const n = document.querySelector(".sc-grid .chip-note"); return !!n && n.textContent === "Lock the cooler" && n.getClientRects().length > 0 && n.scrollWidth <= n.clientWidth })()`
+	var onScreen, onPaper, staffFits bool
+	var staffChips int
+	if err := chromedp.Run(bctx,
+		network.SetCookie("aumkeeper_session", staffToken).WithDomain("127.0.0.1").WithPath("/").WithHTTPOnly(true),
+		chromedp.EmulateViewport(800, 1280, chromedp.EmulateMobile),
+		chromedp.Navigate(base+"/schedule?week=2030-01-07"),
+		chromedp.WaitVisible(".sc-grid", chromedp.ByQuery),
+		chromedp.Evaluate(noteShown, &onScreen),
+		chromedp.Evaluate(`document.querySelectorAll(".sc-grid .chip").length`, &staffChips),
+		chromedp.Evaluate(`document.querySelector(".sc-grid-wrap").scrollWidth <= document.querySelector(".sc-grid-wrap").clientWidth`, &staffFits),
+		shot("repeat-7-staff-tablet.png", true),
+		emulation.SetEmulatedMedia().WithMedia("print"),
+		chromedp.Evaluate(noteShown, &onPaper),
+	); err != nil {
+		t.Fatal(err)
+	}
+	if !onScreen || onPaper || !staffFits || staffChips != 1 {
+		t.Fatalf("staff tablet: note on screen %v, on paper %v, fits %v, %d shifts (want only the published one)", onScreen, onPaper, staffFits, staffChips)
 	}
 }
