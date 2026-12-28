@@ -61,19 +61,30 @@ func (h *TasksHandler) edit(w http.ResponseWriter, r *http.Request) {
 		if task.DueDate != nil {
 			form.DueDate = task.DueDate.Format("2006-01-02")
 		}
+		if _, current := h.milestoneChoices(r); current[id] != 0 {
+			form.MilestoneID = strconv.Itoa(current[id])
+		}
 		h.showForm(w, r, form, nil, next)
 		return
 	}
 
 	form, t, errs := taskFromForm(r)
 	form.EditID = id
+	milestone, place := h.chosenMilestone(r, &form, errs)
 	t.ID, t.WorkspaceID = id, workspaceID(r)
 	if len(errs) == 0 {
 		err := h.Tasks.UpdateTask(r.Context(), t)
 		var te services.TaskErrors
 		switch {
 		case err == nil:
-			target := withParam(next, "msg", "task_updated", 0) + "#task-" + strconv.Itoa(id)
+			key, msg := "msg", "task_updated"
+			if acct, ok := AccountFrom(r.Context()); place && ok && acct.CanManageTeam() && h.Tasks.Projects() != nil {
+				if err := h.Tasks.Projects().MoveTasks(r.Context(), workspaceID(r), []int{id}, milestone); err != nil {
+					log.Println("❌ move edited task:", err)
+					key, msg = "err", "task_not_placed"
+				}
+			}
+			target := withParam(next, key, msg, 0) + "#task-" + strconv.Itoa(id)
 			http.Redirect(w, r, target, http.StatusSeeOther)
 			return
 		case errors.As(err, &te):

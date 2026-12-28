@@ -31,11 +31,29 @@
 
         <nav class="todo-links" aria-label="Work tools">
             <a href="/myday">My Day</a>
-            {{ if .ProjectTools }}<a href="#todo-projects">Projects</a>{{ end }}
+            {{ if .ProjectTools }}<a href="/tasks?view=project">Projects</a>{{ end }}
             {{ if .CanDelete }}<a href="/routines">Routines</a><a href="/checklists">Checklists</a>{{ end }}
         </nav>
         {{ if .ProjectsUnavailable }}<p role="alert">Projects could not load. Refresh to try again.</p>{{ end }}
-        {{ if .ProjectTools }}
+        {{ if .Projects }}
+        <div class="tabs task-view" role="group" aria-label="Arrange to-dos">
+            <a href="/tasks?status={{ .Filter }}{{ with .StaffFilter }}&staff={{ . }}{{ end }}{{ with .Query }}&q={{ . }}{{ end }}{{ with .Focus }}&focus={{ . }}{{ end }}"{{ if not .ByProject }} class="current" aria-current="true"{{ end }}>List</a>
+            <a href="/tasks?status={{ .Filter }}{{ with .StaffFilter }}&staff={{ . }}{{ end }}{{ with .Query }}&q={{ . }}{{ end }}{{ with .Focus }}&focus={{ . }}{{ end }}&view=project"{{ if .ByProject }} class="current" aria-current="true"{{ end }}>By project</a>
+        </div>
+        {{ end }}
+        {{ if .ByProject }}
+        <details class="project-panel"{{ if not .Projects }} open{{ end }}>
+            <summary>New project</summary>
+            <form class="project-line" method="POST" action="/tasks/bulk">
+                <input type="hidden" name="next" value="{{ .Next }}"><input type="hidden" name="project_id" value="0">
+                <label>Project name<input required name="project" maxlength="100"></label>
+                <label>Project target<input required name="target" type="date"></label>
+                <label>First milestone<input required name="milestone" maxlength="100"></label>
+                <label>Milestone due<input required name="due" type="date"></label>
+                <button class="btn btn-primary" name="action" value="milestone">Save project</button>
+            </form>
+        </details>
+        {{ else if .ProjectTools }}
         <details id="todo-projects" class="project-panel" {{ if .Milestones }}open{{ end }}>
             <summary>Projects &amp; milestones</summary>
             {{ $previous := 0 }}
@@ -67,12 +85,13 @@
         <form class="task-filters" method="GET" action="/tasks">
             <div class="tabs" role="group" aria-label="Status">
                 {{ $f := .Filter }}{{ $s := .StaffFilter }}
-                <a href="/tasks?status=open{{ with $s }}&staff={{ . }}{{ end }}{{ with $.Tasks.Query }}&q={{ . }}{{ end }}"{{ if eq $f "open" }} class="current" aria-current="true"{{ end }}>Open</a>
-                <a href="/tasks?status=done{{ with $s }}&staff={{ . }}{{ end }}{{ with $.Tasks.Query }}&q={{ . }}{{ end }}"{{ if eq $f "done" }} class="current" aria-current="true"{{ end }}>Done</a>
-                <a href="/tasks?status=cancelled{{ with $s }}&staff={{ . }}{{ end }}{{ with $.Tasks.Query }}&q={{ . }}{{ end }}"{{ if eq $f "cancelled" }} class="current" aria-current="true"{{ end }}>Cancelled</a>
-                <a href="/tasks?status=all{{ with $s }}&staff={{ . }}{{ end }}{{ with $.Tasks.Query }}&q={{ . }}{{ end }}"{{ if eq $f "all" }} class="current" aria-current="true"{{ end }}>All</a>
+                <a href="/tasks?status=open{{ with $s }}&staff={{ . }}{{ end }}{{ with $.Tasks.Query }}&q={{ . }}{{ end }}{{ if $.Tasks.ByProject }}&view=project{{ end }}"{{ if eq $f "open" }} class="current" aria-current="true"{{ end }}>Open</a>
+                <a href="/tasks?status=done{{ with $s }}&staff={{ . }}{{ end }}{{ with $.Tasks.Query }}&q={{ . }}{{ end }}{{ if $.Tasks.ByProject }}&view=project{{ end }}"{{ if eq $f "done" }} class="current" aria-current="true"{{ end }}>Done</a>
+                <a href="/tasks?status=cancelled{{ with $s }}&staff={{ . }}{{ end }}{{ with $.Tasks.Query }}&q={{ . }}{{ end }}{{ if $.Tasks.ByProject }}&view=project{{ end }}"{{ if eq $f "cancelled" }} class="current" aria-current="true"{{ end }}>Cancelled</a>
+                <a href="/tasks?status=all{{ with $s }}&staff={{ . }}{{ end }}{{ with $.Tasks.Query }}&q={{ . }}{{ end }}{{ if $.Tasks.ByProject }}&view=project{{ end }}"{{ if eq $f "all" }} class="current" aria-current="true"{{ end }}>All</a>
             </div>
             <input type="hidden" name="status" value="{{ .Filter }}">
+            {{ if .ByProject }}<input type="hidden" name="view" value="project">{{ end }}
             {{ with .Focus }}<input type="hidden" name="focus" value="{{ . }}">{{ end }}
             <label class="sr-only" for="staffFilter">Staff</label>
             <select id="staffFilter" name="staff" onchange="this.form.submit()">
@@ -85,9 +104,9 @@
             <input id="taskSearch" class="task-search" type="search" name="q" value="{{ .Query }}" maxlength="100" placeholder="Search tasks" enterkeyhint="search">
             <noscript><button class="btn" type="submit">Filter</button></noscript>
         </form>
-        {{ with .Query }}<p class="task-search-note">Showing tasks matching “{{ . }}”. <a href="/tasks?status={{ $.Tasks.Filter }}{{ with $.Tasks.StaffFilter }}&staff={{ . }}{{ end }}{{ with $.Tasks.Focus }}&focus={{ . }}{{ end }}">Clear</a></p>{{ end }}
+        {{ with .Query }}<p class="task-search-note">Showing tasks matching “{{ . }}”. <a href="/tasks?status={{ $.Tasks.Filter }}{{ with $.Tasks.StaffFilter }}&staff={{ . }}{{ end }}{{ with $.Tasks.Focus }}&focus={{ . }}{{ end }}{{ if $.Tasks.ByProject }}&view=project{{ end }}">Clear</a></p>{{ end }}
         {{ if and (eq .Filter "open") (not .Unavailable) }}
-        {{ $a := .Attention }}{{ $base := printf "/tasks?status=open%s%s" (or (and .StaffFilter (printf "&staff=%d" .StaffFilter)) "") "" }}{{ $q := .Query }}{{ $focus := .Focus }}
+        {{ $a := .Attention }}{{ $base := printf "/tasks?status=open%s%s" (or (and .StaffFilter (printf "&staff=%d" .StaffFilter)) "") (or (and .ByProject "&view=project") "") }}{{ $q := .Query }}{{ $focus := .Focus }}
         <nav class="todo-queues" aria-label="Daily work">
             <a class="attn-chip" href="{{ $base }}{{ with $q }}&q={{ . }}{{ end }}{{ if ne $focus "day" }}&focus=day{{ end }}"{{ if eq $focus "day" }} aria-current="true"{{ end }}><strong>{{ $a.Day }}</strong> Today</a>
             <a class="attn-chip" href="{{ $base }}{{ with $q }}&q={{ . }}{{ end }}{{ if ne $focus "upcoming" }}&focus=upcoming{{ end }}"{{ if eq $focus "upcoming" }} aria-current="true"{{ end }}><strong>{{ $a.Upcoming }}</strong> Upcoming</a>
@@ -147,6 +166,7 @@
         {{ else }}
         {{ $next := .Next }}{{ $canDelete := .CanDelete }}
         {{ with .Rows }}<p class="task-count">{{ len . }} {{ if $.Tasks.FocusLabel }}{{ else if eq $.Tasks.Filter "open" }}open {{ else if eq $.Tasks.Filter "done" }}finished {{ else if eq $.Tasks.Filter "cancelled" }}cancelled {{ end }}task{{ if ne (len .) 1 }}s{{ end }}{{ with $.Tasks.FocusLabel }} {{ . }}{{ end }}</p>{{ end }}
+        {{ if and .ByProject .Projects (or .Rows (not .Narrowed)) }}{{ template "task_tree" . }}{{ else }}
         <ul class="task-list">
             {{ range .Rows }}
             {{ template "task_item" (dict "Row" . "Next" $next "CanDelete" $canDelete "ShowStaff" true "Select" $canDelete) }}
@@ -154,10 +174,11 @@
             <li class="task-empty empty">
                 <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 12.5l4.5 4.5L19 7.5"/></svg>
                 <p>{{ if .Focus }}No tasks {{ .FocusLabel }} right now.{{ else if .Query }}No tasks match your search.{{ else if eq .Filter "done" }}No finished tasks yet.{{ else if eq .Filter "cancelled" }}No cancelled tasks.{{ else }}All clear. Nothing to do.{{ end }}</p>
-                {{ if .Focus }}<a class="act" href="/tasks?status=open{{ with .StaffFilter }}&staff={{ . }}{{ end }}{{ with .Query }}&q={{ . }}{{ end }}">Show all open tasks</a>{{ else if and (not .Query) (ne .Filter "done") (ne .Filter "cancelled") }}<a class="act primary" href="/addtask">Add a task</a>{{ end }}
+                {{ if .Focus }}<a class="act" href="/tasks?status=open{{ with .StaffFilter }}&staff={{ . }}{{ end }}{{ with .Query }}&q={{ . }}{{ end }}{{ if $.Tasks.ByProject }}&view=project{{ end }}">Show all open tasks</a>{{ else if and (not .Query) (ne .Filter "done") (ne .Filter "cancelled") }}<a class="act primary" href="/addtask">Add a task</a>{{ end }}
             </li>
             {{ end }}
         </ul>
+        {{ end }}
         {{ end }}
     {{ end }}
 </main>
@@ -165,8 +186,82 @@
 </html>
 {{ end }}
 
+{{/* task_tree lists the page's tasks top down: project, milestone, task, and
+     each task's issues. Expects a render.TasksView with ByProject set. */}}
+{{ define "task_tree" }}
+{{ $v := . }}
+<div class="tree">
+    {{ range $p := .Projects }}{{ if not $p.Hidden }}
+    <section class="tree-project" aria-labelledby="project-{{ $p.ID }}">
+        <h2 id="project-{{ $p.ID }}">{{ $p.Name }}</h2>
+        <p class="tree-meta">{{ $p.Completed }} of {{ len $p.Milestones }} milestone{{ if ne (len $p.Milestones) 1 }}s{{ end }} complete · Target {{ $p.TargetLabel }}</p>
+        <div class="tree-tools">
+            <details>
+                <summary>Add milestone</summary>
+                <form class="project-line" method="POST" action="/tasks/bulk">
+                    <input type="hidden" name="next" value="{{ $v.Next }}"><input type="hidden" name="project_id" value="{{ $p.ID }}">
+                    <label>Milestone<input required name="milestone" maxlength="100"></label>
+                    <label>Due by<input required name="due" type="date" max="{{ $p.Target }}"></label>
+                    <button class="btn btn-primary" name="action" value="milestone">Save milestone</button>
+                </form>
+            </details>
+            <details>
+                <summary>Edit project</summary>
+                <form class="project-line" method="POST" action="/tasks/bulk">
+                    <input type="hidden" name="next" value="{{ $v.Next }}"><input type="hidden" name="project_id" value="{{ $p.ID }}">
+                    <label>Project name<input required name="project" maxlength="100" value="{{ $p.Name }}"></label>
+                    <label>Target<input required name="target" type="date" value="{{ $p.Target }}"></label>
+                    <button class="btn btn-primary" name="action" value="edit_project">Save project</button>
+                </form>
+            </details>
+        </div>
+        {{ range $m := $p.Milestones }}{{ if or $m.Rows (not $v.Narrowed) }}
+        <details class="tree-ms"{{ if or $m.Rows (lt $m.Done $m.Total) (not $m.Total) }} open{{ end }}>
+            <summary>
+                <svg class="chev" viewBox="0 0 24 24" aria-hidden="true"><path d="M9 6l6 6-6 6"/></svg>
+                <span class="tree-name">{{ $m.Name }}</span>
+                <span class="tree-meta">{{ if $m.Overdue }}<b class="project-late">Overdue</b> · {{ end }}Due {{ $m.DueLabel }}{{ if $m.Total }} · {{ $m.Done }}/{{ $m.Total }} done{{ end }}{{ if $m.OpenIssues }} · {{ $m.OpenIssues }} open issue{{ if ne $m.OpenIssues 1 }}s{{ end }}{{ end }}</span>
+                {{ if $m.Total }}<progress aria-label="{{ $m.Name }}" max="{{ $m.Total }}" value="{{ $m.Done }}"></progress>{{ end }}
+            </summary>
+            {{ if $m.Rows }}
+            <ul class="task-list">
+                {{ range $m.Rows }}{{ template "task_item" (dict "Row" . "Next" $v.Next "CanDelete" $v.CanDelete "ShowStaff" true "Select" $v.CanDelete "Nested" true) }}{{ end }}
+            </ul>
+            {{ else }}<p class="tree-meta">No {{ if eq $v.Filter "done" }}finished {{ else if eq $v.Filter "all" }}{{ else }}{{ $v.Filter }} {{ end }}to-dos here.</p>{{ end }}
+            <div class="tree-tools">
+                <a class="act" href="/addtask?milestone={{ $m.ID }}&next={{ $v.Next }}" aria-label="Add to-do to {{ $m.Name }}">{{ icon "plus" }}Add to-do</a>
+                <details>
+                    <summary>Edit milestone</summary>
+                    <form class="project-line" method="POST" action="/tasks/bulk">
+                        <input type="hidden" name="next" value="{{ $v.Next }}"><input type="hidden" name="milestone_id" value="{{ $m.ID }}">
+                        <label>Milestone<input required name="milestone" maxlength="100" value="{{ $m.Name }}"></label>
+                        <label>Due by<input required name="due" type="date" value="{{ $m.Due }}"></label>
+                        <label>Project<select name="project_id">
+                            {{ range $v.Projects }}<option value="{{ .ID }}"{{ if eq .ID $p.ID }} selected{{ end }}>{{ .Name }} (target {{ .TargetLabel }})</option>{{ end }}
+                        </select></label>
+                        <button class="btn btn-primary" name="action" value="edit_milestone">Save milestone</button>
+                    </form>
+                </details>
+            </div>
+        </details>
+        {{ end }}{{ end }}
+    </section>
+    {{ end }}{{ end }}
+    {{ if .Loose }}
+    <section class="tree-project" aria-labelledby="project-none">
+        <h2 id="project-none">Not in a project</h2>
+        <p class="tree-meta">Tick to-dos to move them under a milestone together.</p>
+        <ul class="task-list">
+            {{ range .Loose }}{{ template "task_item" (dict "Row" . "Next" $v.Next "CanDelete" $v.CanDelete "ShowStaff" true "Select" $v.CanDelete "Nested" true) }}{{ end }}
+        </ul>
+    </section>
+    {{ end }}
+</div>
+{{ end }}
+
 {{/* task_item is one task with its action buttons. Expects a dict with
-     Row (render.TaskRow), Next (return path), CanDelete and ShowStaff. */}}
+     Row (render.TaskRow), Next (return path), CanDelete and ShowStaff.
+     Nested drops the milestone name and opens the issues. */}}
 {{ define "task_item" }}
 {{ $t := .Row }}{{ $next := .Next }}{{ $open := or (eq $t.Status "todo") (eq $t.Status "in_progress") }}
 <li class="task s-{{ $t.Status }}{{ if $t.Overdue }} is-overdue{{ end }}" data-task="{{ $t.ID }}" id="task-{{ $t.ID }}">
@@ -175,7 +270,7 @@
         <label class="task-select"><input type="checkbox" name="id" value="{{ $t.ID }}" form="task-bulk" data-bulk-pick><span class="sr-only">Select {{ $t.Title }}</span></label>
         {{ end }}
         <div class="task-main">
-            {{ with $t.Milestone }}<div class="muted">{{ . }}</div>{{ end }}
+            {{ if not .Nested }}{{ with $t.Milestone }}<div class="muted">{{ . }}</div>{{ end }}{{ end }}
             <div class="task-titlerow">
                 <h3 class="task-title">{{ $t.Title }}</h3>
                 <span class="status {{ $t.Status }}">{{ $t.StatusLabel }}</span>
@@ -265,7 +360,7 @@
 
     {{ $hasMore := or $t.Issues $t.Comments $t.Media }}
     {{ if or $hasMore $t.CanEditIssues $t.CanComment $t.CanAddMedia }}
-    <details class="task-details" data-task-details>
+    <details class="task-details" data-task-details{{ if and .Nested (lt $t.IssuesResolved (len $t.Issues)) }} open{{ end }}>
         <summary>
             <svg class="chev" viewBox="0 0 24 24" aria-hidden="true"><path d="M9 6l6 6-6 6"/></svg>
             {{ if $hasMore }}
@@ -551,6 +646,19 @@ textarea{width:100%;font:inherit;padding:10px 12px;border:1px solid var(--field-
 .project-line label{display:grid;gap:5px;max-width:100%}
 .project-line input,.project-line select{min-width:0;min-height:44px;font-size:16px}
 .project-late{color:var(--danger)}
+.task-view{margin:4px 0 12px}
+.tree-project{margin:20px 0 32px}
+.tree-project h2{margin:0;font-size:20px;overflow-wrap:anywhere}
+.tree-meta{margin:2px 0;font-size:14px;color:var(--text-muted)}
+.tree-tools{display:flex;flex-wrap:wrap;align-items:flex-start;gap:4px 16px;margin:8px 0}
+.tree-tools details[open]{flex:1 1 100%}
+.tree-tools summary{display:flex;align-items:center;min-height:44px;font-size:15px;font-weight:600;color:var(--action);cursor:pointer}
+.tree-ms{margin:12px 0 0 4px;padding-left:14px;border-left:3px solid var(--line)}
+.tree-ms > summary{display:flex;flex-wrap:wrap;align-items:center;gap:4px 10px;min-height:44px;margin-bottom:8px;cursor:pointer;list-style:none}
+.tree-ms > summary::-webkit-details-marker{display:none}
+.tree-ms[open] > summary .chev{transform:rotate(90deg)}
+.tree-name{flex:1 1 180px;font-size:17px;font-weight:650;overflow-wrap:anywhere}
+.tree-tools summary:focus-visible,.tree-ms > summary:focus-visible{outline:2px solid var(--action);outline-offset:2px}
 .bulk-cancel-panel input{min-height:44px;font-size:16px}
 .task-bulk .bulk-cancel-panel .act.primary{background:var(--action);color:var(--bg);border-color:var(--action)}
 .task-empty{list-style:none;text-align:center;padding:36px 16px;color:var(--text-muted)}
