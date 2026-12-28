@@ -2358,6 +2358,18 @@
       "autonomy": "none"
     },
     {
+      "key": "ANY /tasks/{id}",
+      "surface": "route",
+      "route": "/tasks/{id}",
+      "job": "team-operations",
+      "service": "services.TaskService",
+      "permission": "member",
+      "status": "exception:read-only",
+      "tool": "",
+      "autonomy": "none",
+      "note": "One task in full. Refuses anything but GET and HEAD."
+    },
+    {
       "key": "POST /tasks/{}/action",
       "surface": "form",
       "route": "POST /tasks/{id}/action",

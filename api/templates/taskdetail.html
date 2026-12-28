@@ -1,0 +1,46 @@
+{{/* taskdetail is one task in full: its instructions, facts, issues,
+     comments and photos, with the same actions as on the list. */}}
+{{ define "taskdetail" }}
+<!DOCTYPE html>
+<html lang="en" class="dark-ready">
+<head>
+{{ template "auth_head" . }}
+{{ template "task_styles" }}
+{{ template "workspace_form_theme" }}
+<style>
+.task-back{display:inline-flex;align-items:center;min-height:44px;color:var(--tint);font-weight:600;text-decoration:none}
+.task-back:hover{text-decoration:underline}
+h1.task-title{font-size:22px}
+.task-facts{display:grid;grid-template-columns:repeat(auto-fit,minmax(150px,1fr));gap:14px 20px;margin:12px 0 0;padding:16px;border:1px solid var(--line);border-radius:16px;background:var(--bg)}
+.task-facts dt{font-size:13px;color:var(--text-muted)}
+.task-facts dd{margin:2px 0 0;font-size:15px;font-weight:600;color:var(--text);overflow-wrap:anywhere}
+</style>
+</head>
+<body>
+{{ template "app_nav" (dict "Active" "staffs" "Account" $.Account) }}
+{{ template "auth_nav" . }}
+{{ template "staff_tabs" "tasks" }}
+
+<main class="page wide">
+    {{ with .Tasks }}
+    <a class="task-back" href="{{ .Back }}">← Back</a>
+    {{ with .Notice }}<div class="alert alert-notice" role="status">{{ . }}</div>{{ end }}
+    {{ with .Error }}<div class="alert alert-error" role="alert">{{ . }}</div>{{ end }}
+    {{ if .Unavailable }}
+    <p class="empty">This task can't be loaded right now. Please refresh in a few seconds.</p>
+    {{ else }}
+    {{ if .IssuesUnavailable }}<div class="alert alert-error" role="status">Task issues could not be loaded. Refresh to try again.</div>{{ end }}
+    {{ $v := . }}
+    <ul class="task-list">
+        {{ range .Rows }}{{ template "task_item" (dict "Row" . "Next" $v.Next "DeleteNext" $v.DeleteNext "CanDelete" $v.CanDelete "ShowStaff" true "Detail" true) }}{{ end }}
+    </ul>
+    <dl class="task-facts" aria-label="Task details">
+        {{ range .Facts }}<div><dt>{{ .Label }}</dt><dd>{{ .Value }}</dd></div>
+        {{ end }}
+    </dl>
+    {{ end }}
+    {{ end }}
+</main>
+</body>
+</html>
+{{ end }}

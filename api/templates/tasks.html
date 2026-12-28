@@ -166,7 +166,9 @@
 {{ end }}
 
 {{/* task_item is one task with its action buttons. Expects a dict with
-     Row (render.TaskRow), Next (return path), CanDelete and ShowStaff. */}}
+     Row (render.TaskRow), Next (return path), CanDelete and ShowStaff.
+     The task's own page also passes Detail (show everything, no links to
+     itself) and DeleteNext (where to go once the task is gone). */}}
 {{ define "task_item" }}
 {{ $t := .Row }}{{ $next := .Next }}{{ $open := or (eq $t.Status "todo") (eq $t.Status "in_progress") }}
 <li class="task s-{{ $t.Status }}{{ if $t.Overdue }} is-overdue{{ end }}" data-task="{{ $t.ID }}" id="task-{{ $t.ID }}">
@@ -177,7 +179,7 @@
         <div class="task-main">
             {{ with $t.Milestone }}<div class="muted">{{ . }}</div>{{ end }}
             <div class="task-titlerow">
-                <h3 class="task-title">{{ $t.Title }}</h3>
+                {{ if .Detail }}<h1 class="task-title">{{ $t.Title }}</h1>{{ else }}<h3 class="task-title"><a href="/tasks/{{ $t.ID }}?next={{ $next }}">{{ $t.Title }}</a></h3>{{ end }}
                 <span class="status {{ $t.Status }}">{{ $t.StatusLabel }}</span>
             </div>
             <div class="task-meta">
@@ -193,7 +195,7 @@
                 <span class="tp-text">{{ $t.IssuesResolved }}/{{ len $t.Issues }} {{ if $t.PickupOrderID }}steps{{ else }}issues{{ end }}</span>
             </div>
             {{ end }}
-    {{ with $t.Notes }}<p class="task-notes">{{ . }}</p>{{ end }}
+    {{ if $t.Notes }}{{ if .Detail }}<p class="task-notes full">{{ $t.Notes }}</p>{{ else }}<p class="task-notes"><a href="/tasks/{{ $t.ID }}?next={{ $next }}" tabindex="-1">{{ $t.Notes }}</a></p>{{ end }}{{ end }}
     {{ with $t.CheckNote }}<p class="task-note warn">Sent back: {{ . }}</p>{{ end }}
     {{ if $t.NeedsCheck }}{{ if ne $t.Status "done" }}<p class="task-note">A manager checks this when it's done.</p>{{ end }}{{ end }}
     {{ if eq $t.Status "cancelled" }}<p class="task-note">Cancelled{{ with $t.CancelReason }}: {{ . }}{{ end }} · not counted in performance</p>{{ end }}
@@ -253,7 +255,7 @@
                 </details>
                 {{ end }}
                 <form method="POST" action="/tasks/{{ $t.ID }}/delete" onsubmit="return confirm('Delete this task? This can\'t be undone.')">
-                    <input type="hidden" name="next" value="{{ $next }}"><input type="hidden" name="staff" value="{{ $t.StaffID }}">
+                    <input type="hidden" name="next" value="{{ or .DeleteNext $next }}"><input type="hidden" name="staff" value="{{ $t.StaffID }}">
                     <button class="danger" type="submit" aria-label="Delete task">Delete</button>
                 </form>
             </div>
@@ -265,7 +267,7 @@
 
     {{ $hasMore := or $t.Issues $t.Comments $t.Media }}
     {{ if or $hasMore $t.CanEditIssues $t.CanComment $t.CanAddMedia }}
-    <details class="task-details" data-task-details>
+    <details class="task-details" data-task-details{{ if .Detail }} open{{ end }}>
         <summary>
             <svg class="chev" viewBox="0 0 24 24" aria-hidden="true"><path d="M9 6l6 6-6 6"/></svg>
             {{ if $hasMore }}
@@ -469,6 +471,12 @@ textarea{width:100%;font:inherit;padding:10px 12px;border:1px solid var(--field-
 .tp-bar span{display:block;height:100%;border-radius:3px;background:var(--action);transition:width .3s}
 .tp-text{font-size:13px;color:var(--text-muted);font-variant-numeric:tabular-nums}
 .task-notes{margin:10px 0 0;font-size:15px;line-height:1.45;color:var(--text-muted);white-space:pre-line;display:-webkit-box;-webkit-line-clamp:3;-webkit-box-orient:vertical;overflow:hidden}
+.task-notes.full{display:block;overflow:visible;color:var(--text);overflow-wrap:anywhere}
+.task-title a,.task-notes a{color:inherit;text-decoration:none}
+.task-title a{display:block}
+.task-title a:hover{color:var(--action);text-decoration:underline;text-underline-offset:3px}
+.s-done .task-title a,.s-cancelled .task-title a{text-decoration:inherit}
+.task-title a:focus-visible{outline:2px solid var(--action);outline-offset:2px;border-radius:4px}
 .task-note{margin:8px 0 0;font-size:14px;color:var(--text-muted)}
 .task-note.warn{color:var(--soon);background:var(--soon-soft);border-radius:10px;padding:8px 10px}
 .task-select{flex:none;display:flex;align-items:center;justify-content:center;width:28px;min-height:28px;margin-top:-2px}
