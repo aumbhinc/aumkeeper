@@ -86,7 +86,9 @@ func (h *TasksHandler) bulk(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "Tasks are temporarily unavailable.", http.StatusServiceUnavailable)
 		return
 	}
-	r.Body = http.MaxBytesReader(w, r.Body, 64<<10)
+	// A project form holds up to 50 to-dos of 200 characters. At four bytes
+	// each, URL-encoded, that is 120 KB before its other fields.
+	r.Body = http.MaxBytesReader(w, r.Body, 160<<10)
 	if err := r.ParseForm(); err != nil {
 		http.Error(w, "Invalid form submission.", http.StatusBadRequest)
 		return

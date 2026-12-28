@@ -130,6 +130,15 @@ func TestTasksByProject(t *testing.T) {
 	if strings.Contains(do(alice, http.MethodGet, tree, nil).Body.String(), "Half built") {
 		t.Error("a refused to-do left a half-built project")
 	}
+	// The longest allowed list fits in any script; a far larger form is refused.
+	post(alice, "/tasks/bulk", "milestone_saved", url.Values{"action": {"milestone"}, "project_id": {kitchen}, "milestone": {"Longest"}, "due": {"2090-08-01"}, "tasks": {strings.Repeat(strings.Repeat("𠀀", 200)+"\r\n", 50)}})
+	var longest int
+	if err := pool.QueryRow(ctx, "SELECT count(*) FROM tasks WHERE milestone_id = $1 AND char_length(title) = 200", id("task_milestones", "Longest")).Scan(&longest); err != nil || longest != 50 {
+		t.Fatalf("longest list saved %d to-dos: %v", longest, err)
+	}
+	if rec := do(alice, http.MethodPost, "/tasks/bulk", url.Values{"action": {"add_tasks"}, "milestone_id": {clean}, "tasks": {strings.Repeat("x", 200<<10)}}); rec.Code != http.StatusBadRequest {
+		t.Errorf("oversized form: %d", rec.Code)
+	}
 	post(bob, "/tasks/bulk", "project_tasks_invalid", url.Values{"action": {"add_tasks"}, "milestone_id": {clean}, "tasks": {"Mine"}})
 	post(member, "/tasks/bulk", "task_forbidden", url.Values{"action": {"add_tasks"}, "milestone_id": {clean}, "tasks": {"Mine"}})
 
