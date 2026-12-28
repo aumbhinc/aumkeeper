@@ -50,6 +50,12 @@ func TestStoreShelf(t *testing.T) {
 		FROM products, generate_series(1, 2000) g WHERE name = 'Cold brew coffee'`)
 	exec(`UPDATE products SET stock_quantity = 5 WHERE sku IN ('IMP-8', 'IMP-400', 'IMP-1203', 'IMP-1999', 'IMP-2')`)
 
+	// Published but missing an online price. Stock and a regular price
+	// must not put this item in the page, totals or Soda tile (#1729).
+	exec(`INSERT INTO products (workspace_id, sku, name, price, stock_quantity, status, online_published, online_pickup, online_price, category)
+		SELECT workspace_id, 'NO-PRICE', 'Unpriced soda', 2, 9, 'active', TRUE, TRUE, NULL, 'Soda'
+		FROM products WHERE name = 'Cold brew coffee'`)
+
 	app := secureHandler(buildRoutes(render.NewRenderer(loadTemplates(t), false), pool), false)
 	get := func(query string) (int, string) {
 		t.Helper()
@@ -67,6 +73,12 @@ func TestStoreShelf(t *testing.T) {
 	}
 	articles := func(b string) int { return strings.Count(b, `<article class="commerce-product">`) }
 	boxes := func(b string) int { return strings.Count(b, `name="qty_`) }
+
+	for _, q := range []string{"?q=unpriced", "?q=unpriced&show=ready"} {
+		if body := page(q); articles(body) != 0 || strings.Contains(body, "Unpriced soda") {
+			t.Errorf("%q lists a product with no online price", q)
+		}
+	}
 
 	// Page one: 36 products, the eight that can be ordered first.
 	start := time.Now()
