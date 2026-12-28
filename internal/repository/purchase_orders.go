@@ -943,6 +943,17 @@ func (b POBill) RecoverableCents() int64 {
 	return domain.RecoverableTax(b.TaxTreatment, *b.TaxCents)
 }
 
+// goodsCents is the inventory portion of the bill. Keep it in sync with billCostSQL.
+func (b POBill) goodsCents() int64 {
+	return b.Cents - b.RecoverableCents()
+}
+
+// aheadCents counts only this bill's goods, even when earlier bills
+// already exceed what has arrived.
+func (b POBill) aheadCents(received, alreadyBilled int64) int64 {
+	return max(0, b.goodsCents()-max(0, received-alreadyBilled))
+}
+
 // billCostSQL is what a purchase_order_bills row b cost the business: its
 // total less the tax claimed back.
 const billCostSQL = `(b.cents - CASE WHEN b.tax_treatment = 'recoverable' THEN COALESCE(b.tax_cents, 0) ELSE 0 END)`
@@ -1047,7 +1058,7 @@ func RecordSupplierBill(ctx context.Context, pool *pgxpool.Pool, ws int, poID in
 	}
 	b := POBill{POID: poID, InvoiceRef: in.InvoiceRef, Cents: in.Cents, BilledOn: day, TaxCents: in.TaxCents, TaxTreatment: treatment}
 	recoverable := b.RecoverableCents()
-	goods := in.Cents - recoverable
+	goods := b.goodsCents()
 	// A business that has not posted to these accounts yet has no row for
 	// them: create what a bill needs, as POS journals do, never overwriting
 	// an account the business already has.
@@ -1069,8 +1080,8 @@ func RecordSupplierBill(ctx context.Context, pool *pgxpool.Pool, ws int, poID in
 	if err != nil {
 		return POBill{}, err
 	}
-	var ahead int64
-	if excess := rec.BilledCostCents + goods - rec.ReceivedCents; excess > 0 && goods > 0 {
+	ahead := b.aheadCents(rec.ReceivedCents, rec.BilledCostCents)
+	if ahead > 0 {
 		if !in.AcceptAhead {
 			var code string
 			if err := tx.QueryRow(ctx, `SELECT currency FROM workspaces WHERE id = $1`, ws).Scan(&code); err != nil {
@@ -1083,7 +1094,6 @@ func RecordSupplierBill(ctx context.Context, pool *pgxpool.Pool, ws int, poID in
 		if in.AheadReason == "" {
 			return POBill{}, ErrBillAheadReason
 		}
-		ahead = min(excess, goods)
 	}
 	var inventory int64
 	err = tx.QueryRow(ctx, `SELECT id FROM accounting_accounts WHERE workspace_id = $1 AND code = $2 AND active`, ws, accounting.CodeInventory).Scan(&inventory)
