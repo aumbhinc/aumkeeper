@@ -133,7 +133,7 @@
     </section>
 
         {{ if and .CanDelete .Rows (ne .Filter "done") (ne .Filter "cancelled") }}
-        <form id="task-bulk" class="task-bulk" method="POST" action="/tasks/bulk">
+        <form id="task-bulk" class="task-bulk" method="POST" action="/tasks/bulk" data-bulk-max="{{ .BulkMax }}">
             <input type="hidden" name="next" value="{{ .Next }}">
             <span class="task-bulk-label" data-bulk-count aria-live="polite">With selected:</span>
             <label class="sr-only" for="bulkStaff">Assign selected to</label>
@@ -165,7 +165,12 @@
         <p class="empty">Tasks can't be loaded right now. Please refresh in a few seconds.</p>
         {{ else }}
         {{ $next := .Next }}{{ $canDelete := .CanDelete }}
-        {{ with .Rows }}<p class="task-count">{{ len . }} {{ if $.Tasks.FocusLabel }}{{ else if eq $.Tasks.Filter "open" }}open {{ else if eq $.Tasks.Filter "done" }}finished {{ else if eq $.Tasks.Filter "cancelled" }}cancelled {{ end }}task{{ if ne (len .) 1 }}s{{ end }}{{ with $.Tasks.FocusLabel }} {{ . }}{{ end }}</p>{{ end }}
+        {{ if .Rows }}<div class="task-listhead">
+            {{ with .Rows }}<p class="task-count">{{ len . }} {{ if $.Tasks.FocusLabel }}{{ else if eq $.Tasks.Filter "open" }}open {{ else if eq $.Tasks.Filter "done" }}finished {{ else if eq $.Tasks.Filter "cancelled" }}cancelled {{ end }}task{{ if ne (len .) 1 }}s{{ end }}{{ with $.Tasks.FocusLabel }} {{ . }}{{ end }}</p>{{ end }}
+            {{ if and .CanDelete (ne .Filter "done") (ne .Filter "cancelled") }}
+            <label class="task-all" data-bulk-all-wrap hidden><input type="checkbox" data-bulk-all autocomplete="off"><span data-bulk-all-label>Select all</span></label>
+            {{ end }}
+        </div>{{ end }}
         {{ if and .ByProject .Projects (or .Rows (not .Narrowed)) }}{{ template "task_tree" . }}{{ else }}
         <ul class="task-list">
             {{ range .Rows }}
@@ -602,6 +607,11 @@ textarea{width:100%;font:inherit;padding:10px 12px;border:1px solid var(--field-
 .task-bulk .act{border-color:var(--text);background:var(--text);color:var(--on-action)}
 .task-bulk .act.primary{background:var(--bg);color:var(--text);border-color:var(--bg)}
 .task-count{font-size:14px;color:var(--text-muted);margin:16px 4px 10px}
+.task-listhead{display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;gap:0 12px;margin:8px 0 4px}
+.task-listhead .task-count{margin:8px 4px}
+.task-all{display:flex;align-items:center;gap:10px;min-height:44px;padding:0 4px;font-size:15px;font-weight:600;cursor:pointer}
+.task-all[hidden]{display:none}
+.task-all input{width:22px;height:22px;accent-color:var(--action)}
 .task-toolbar{margin-bottom:0}
 .task-toolbar .task-filters{margin-bottom:0}
 .task-toolbar .tabs{width:100%;flex-wrap:nowrap;overflow-x:auto}
@@ -692,12 +702,30 @@ document.addEventListener("DOMContentLoaded", function () {
   var bar = document.getElementById("task-bulk");
   if (bar) {
     var count = bar.querySelector("[data-bulk-count]");
+    // Select all ticks the open tasks shown, up to what one action can change.
+    var picks = Array.prototype.slice.call(document.querySelectorAll("[data-bulk-pick]"));
+    var most = Math.min(picks.length, Number(bar.dataset.bulkMax));
+    var all = document.querySelector("[data-bulk-all]");
+    if (all && picks.length > 1) {
+      document.querySelector("[data-bulk-all-label]").textContent = most < picks.length ? "Select first " + most : "Select all " + most;
+      document.querySelector("[data-bulk-all-wrap]").hidden = false;
+    }
     var update = function () {
-      var n = document.querySelectorAll("[data-bulk-pick]:checked").length;
+      var n = picks.filter(function (p) { return p.checked; }).length;
       bar.hidden = n === 0;
       count.textContent = n + " selected";
+      if (all) {
+        all.checked = n > 0 && n >= most;
+        all.indeterminate = n > 0 && n < most;
+      }
     };
-    document.addEventListener("change", function (e) { if (e.target.matches("[data-bulk-pick]")) update(); });
+    document.addEventListener("change", function (e) {
+      if (e.target === all) {
+        var on = all.checked;
+        picks.forEach(function (p, i) { p.checked = on && i < most; });
+        update();
+      } else if (e.target.matches("[data-bulk-pick]")) update();
+    });
     update();
   }
 });
