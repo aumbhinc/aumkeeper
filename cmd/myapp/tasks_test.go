@@ -65,6 +65,7 @@ func TestTasksFlow(t *testing.T) {
 		mux.Handle("/tasks", h)
 		mux.Handle("POST /tasks/bulk", h)
 		mux.Handle("/addtask", h)
+		mux.Handle("/tasks/{id}", h)
 		mux.Handle("POST /tasks/{id}/action", h)
 		mux.Handle("POST /tasks/{id}/delete", h)
 		mux.Handle("/staffs", asAccount(acct, handlers.NewStaffsHandler(r, staffSvc).WithTasks(taskSvc, time.UTC)))
@@ -190,6 +191,35 @@ func TestTasksFlow(t *testing.T) {
 	}
 	if loc := do(bob, http.MethodPost, "/tasks/"+strconv.Itoa(restock)+"/delete", url.Values{}).Header().Get("Location"); loc != "/tasks?err=task_missing" {
 		t.Errorf("cross-workspace delete: %q", loc)
+	}
+
+	// The title opens the whole task, and Back keeps the list's filters.
+	long := strings.Repeat("Face every shelf. ", 20) + "Lock the cooler."
+	if _, err := pool.Exec(ctx, "UPDATE tasks SET notes = $2 WHERE id = $1", restock, long); err != nil {
+		t.Fatal(err)
+	}
+	detailURL := "/tasks/" + strconv.Itoa(restock)
+	if !strings.Contains(do(alice, http.MethodGet, "/tasks", nil).Body.String(), `href="`+detailURL+`?next=`) {
+		t.Error("the list should link to the task")
+	}
+	rec = do(alice, http.MethodGet, detailURL+"?next="+url.QueryEscape("/tasks?msg=task_done&status=all"), nil)
+	detail := rec.Body.String()
+	if rec.Code != http.StatusOK {
+		t.Fatalf("task page: %d", rec.Code)
+	}
+	for _, want := range []string{
+		`<h1 class="task-title">Restock counter</h1>`, "Lock the cooler.", "Jane Doe", "Mon, Jan 3, 2000", "Counters ready",
+		`class="task-back" href="/tasks?status=all#task-` + strconv.Itoa(restock) + `"`,
+	} {
+		if !strings.Contains(detail, want) {
+			t.Errorf("task page missing %q", want)
+		}
+	}
+	if rec := do(alice, http.MethodGet, detailURL+"?next=//evil.example", nil); strings.Contains(rec.Body.String(), "evil.example") {
+		t.Error("the task page must not link to another site")
+	}
+	if rec := do(bob, http.MethodGet, detailURL, nil); rec.Header().Get("Location") != "/tasks?err=task_missing" {
+		t.Errorf("cross-workspace task page: %d %q", rec.Code, rec.Header().Get("Location"))
 	}
 
 	// Start → done → reopen.

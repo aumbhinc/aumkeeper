@@ -21,6 +21,7 @@ import (
 // TasksHandler serves the task pages:
 //
 //	GET  /tasks?status=open|done|all&staff=ID  task list
+//	GET  /tasks/{id}?next=PATH                  one task in full
 //	GET  /addtask?staff=ID                      add task form
 //	POST /addtask                               create a task
 //	POST /tasks/{id}/action  (action=start|done|reopen, or cancel with
@@ -105,6 +106,8 @@ func (h *TasksHandler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		h.create(w, r)
 	case r.URL.Path == "/tasks" && r.Method == http.MethodGet:
 		h.list(w, r)
+	case r.Pattern == "/tasks/{id}":
+		h.detail(w, r)
 	case r.Pattern == "GET /tasks/{id}/media/{mid}" && h.Tasks != nil:
 		h.serveMedia(w, r)
 	case r.Pattern == "POST /tasks/{id}/media" && h.Tasks != nil:

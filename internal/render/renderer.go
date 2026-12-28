@@ -2043,6 +2043,11 @@ type TasksView struct {
 	Repeats    []Option
 	// Next is where the form returns after saving (a local path).
 	Next string
+
+	// One task's page: Back is the list it was opened from, DeleteNext the
+	// same page without a place on it, and Facts who, when and how often.
+	Back, DeleteNext string
+	Facts            []Option
 }
 
 // TaskAttention counts the open tasks that need action now. ToCheck and

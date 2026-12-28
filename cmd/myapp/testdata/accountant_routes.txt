@@ -254,6 +254,7 @@ closed  POST /targets/{id}/approve
 closed  POST /targets/{id}/revise
 closed  /tasks
 closed  POST /tasks/bulk
+closed  /tasks/{id}
 closed  POST /tasks/{id}/action
 closed  POST /tasks/{id}/comments
 closed  POST /tasks/{id}/delete

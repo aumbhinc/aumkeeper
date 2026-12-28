@@ -979,6 +979,8 @@ func buildRoutesWithMailer(renderer *render.Renderer, pool *pgxpool.Pool, mailer
 	tasksHandler := protect(handlers.NewTasksHandler(renderer, taskService, staffService, config.Location()))
 	mux.Handle("/tasks", tasksHandler)
 	mux.Handle("/addtask", tasksHandler)
+	// No method here: "GET /tasks/{id}" would conflict with "/tasks/import".
+	mux.Handle("/tasks/{id}", tasksHandler)
 	mux.Handle("POST /tasks/{id}/action", tasksHandler)
 	mux.Handle("POST /tasks/{id}/delete", tasksHandler)
 	mux.Handle("POST /tasks/bulk", tasksHandler)
