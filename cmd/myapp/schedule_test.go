@@ -112,6 +112,22 @@ func TestStaffSchedule(t *testing.T) {
 	if !strings.Contains(preview, "repeat-sheet") || !strings.Contains(preview, "9am") {
 		t.Fatal("could not preview a source day from a different week")
 	}
+	// The printed week carries the business and AumKeeper. The contact line
+	// appears once the business has saved one, and never on another's.
+	if !strings.Contains(page, `class="lh-name">`+owner.Workspace.Name+`<`) || !strings.Contains(page, `class="sc-madeby"`) || strings.Contains(page, "1400 Lake Rd") {
+		t.Fatal("print letterhead without a saved address")
+	}
+	if _, err := pool.Exec(ctx, `INSERT INTO storefronts (workspace_id, slug, display_name, pickup_address, public_phone) VALUES ($1, 'sched-shop', 'Shop', $2, '555-0100')`, owner.Workspace.ID, "1400 Lake Rd,\r\nBossier City, LA"); err != nil {
+		t.Fatal(err)
+	}
+	for _, viewer := range []*browser{office, samB} {
+		if !strings.Contains(viewer.page("/schedule?week="+week), "<p>1400 Lake Rd · Bossier City, LA · 555-0100</p>") {
+			t.Fatal("print letterhead should show the saved address and phone")
+		}
+	}
+	if strings.Contains(other.page("/schedule?week="+week), "1400 Lake Rd") {
+		t.Fatal("another business printed this address")
+	}
 	for _, viewer := range []*browser{office, samB} {
 		rec := viewer.do(http.MethodGet, "/schedule?week=2030-01-09&format=pdf", nil)
 		if rec.Code != http.StatusOK || rec.Header().Get("Content-Type") != "application/pdf" ||

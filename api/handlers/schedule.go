@@ -1,6 +1,7 @@
 package handlers
 
 import (
+	"context"
 	"errors"
 	"fmt"
 	"log"
@@ -24,6 +25,9 @@ type ScheduleHandler struct {
 	Staff    *services.StaffService
 	Location *time.Location
 	Routines *services.RoutineService // nil: published weeks are not checked against routines
+	// Contact reads the business's saved address and phone for the printed
+	// schedule. nil: the name prints alone.
+	Contact func(ctx context.Context, workspaceID int) (address, phone string, err error)
 }
 
 func NewScheduleHandler(r *render.Renderer, s *services.ScheduleService, staff *services.StaffService, loc *time.Location) *ScheduleHandler {
@@ -31,6 +35,28 @@ func NewScheduleHandler(r *render.Renderer, s *services.ScheduleService, staff *
 		loc = time.UTC
 	}
 	return &ScheduleHandler{Renderer: r, Schedule: s, Staff: staff, Location: loc}
+}
+
+// letterhead heads the printed week and the PDF. A failed read leaves out
+// the contact line rather than the schedule.
+func (h *ScheduleHandler) letterhead(r *http.Request) render.ScheduleLetterhead {
+	head := render.ScheduleLetterhead{Name: accountFor(r).WorkspaceName}
+	if h.Contact == nil {
+		return head
+	}
+	address, phone, err := h.Contact(r.Context(), workspaceID(r))
+	if err != nil {
+		log.Println("❌ schedule letterhead:", err)
+		return head
+	}
+	var parts []string
+	for _, line := range strings.Split(address+"\n"+phone, "\n") {
+		if line = strings.Trim(strings.Join(strings.Fields(line), " "), ", "); line != "" {
+			parts = append(parts, line)
+		}
+	}
+	head.Contact = strings.Join(parts, " · ")
+	return head
 }
 
 var scheduleNotices = map[string]string{
@@ -203,6 +229,7 @@ func (h *ScheduleHandler) show(w http.ResponseWriter, r *http.Request, start tim
 		v.WeekLabel = start.Format("Jan 2") + " – " + end.Format("Jan 2, 2006")
 	}
 	v.Week, v.PrevWeek, v.NextWeek = start.Format(time.DateOnly), start.AddDate(0, 0, -7).Format(time.DateOnly), start.AddDate(0, 0, 7).Format(time.DateOnly)
+	v.Letterhead = h.letterhead(r)
 	v.IsThisWeek = services.WeekStart(time.Now().In(loc), loc).Equal(start)
 
 	staff, err := h.staffPay(r)

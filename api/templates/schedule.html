@@ -197,18 +197,23 @@ a.sc-x{display:inline-flex;align-items:center;justify-content:center;text-decora
   .sc-fab,.sc-pub ~ .sc-fab{bottom:72px}
   .sc-pub{bottom:144px}
 }
+.sc-letterhead,.sc-madeby{display:none}
 /* Print: the team-by-day grid to pin up. No hours, pay, warnings or buttons. */
 @media print{
   @page{size:landscape;margin:10mm}
-  body > *:not(main),main.sc > *:not(.sc-head):not(.sc-grid-wrap),.sc-nav,.sc-thisweek,.sc-acts,.sc-strip,.th-rpt,.cell-add,.who-sub,.who-warn,.sc-grid thead .dh{display:none!important}
+  body > *:not(main),main.sc > *:not(.sc-letterhead):not(.sc-grid-wrap):not(.sc-madeby),.th-rpt,.cell-add,.who-sub,.who-warn,.sc-grid thead .dh{display:none!important}
   main.page.sc{width:auto;max-width:none;margin:0;padding:0}
   body{margin:0;padding:0}
-  .sc-head{position:static;margin:0 0 8px;padding:0;border:0;background:none}
-  .sc-row{display:flex;justify-content:space-between}
-  .sc-label{font-size:16px}
+  .sc-letterhead{display:flex;justify-content:space-between;align-items:flex-start;gap:24px;margin:0 0 12px;color:var(--text)}
+  .sc-letterhead p{margin:0;font-size:15px;line-height:1.4;overflow-wrap:anywhere}
+  .sc-letterhead .lh-name{font-size:24px;font-weight:700;line-height:1.2}
+  .lh-week{flex:none;text-align:right}
+  .sc-letterhead .lh-title{font-weight:700;font-size:18px}
+  .sc-madeby{display:flex;align-items:center;gap:8px;margin:14px 0 0;font-size:14px;color:var(--text-muted);break-inside:avoid}
+  .sc-madeby b{font-size:16px;color:var(--text)}
   .sc-grid-wrap{display:block;overflow:visible;border-radius:0}
   .sc-grid{min-width:0;border-collapse:collapse}
-  .sc-grid :is(th,td),.sc-grid tr > :last-child,.sc-grid tbody tr:last-child > *{border:1px solid var(--line);background:none!important}
+  .sc-grid :is(th,td),.sc-grid tr > :last-child,.sc-grid tbody tr:last-child > *{border:1px solid var(--text-muted);background:none!important}
   .sc-grid tr{break-inside:avoid}
   .sc-grid thead{display:table-header-group}
   .sc-grid th.who{position:static}
@@ -226,6 +231,10 @@ a.sc-x{display:inline-flex;align-items:center;justify-content:center;text-decora
 {{ template "staff_tabs" "schedule" }}
 <main class="page wide sc">
 {{ with .Schedule }}{{ $v := . }}{{ $e := .Errors }}
+  <div class="sc-letterhead">
+    <div>{{ with .Letterhead.Name }}<p class="lh-name">{{ . }}</p>{{ end }}{{ with .Letterhead.Contact }}<p>{{ . }}</p>{{ end }}</div>
+    <div class="lh-week"><p class="lh-title">Staff schedule</p><p>{{ .WeekLabel }}</p></div>
+  </div>
   <header class="sc-head">
     <div class="sc-row">
       <h1>Schedule</h1>
@@ -380,6 +389,7 @@ a.sc-x{display:inline-flex;align-items:center;justify-content:center;text-decora
       </tbody>
     </table>
   </div>
+  <p class="sc-madeby"><img src="/static/icons/icon.svg" alt="" width="28" height="28"><b>AumKeeper</b> aumkeeper.com</p>
   {{ end }}
 
   {{ if .CanEdit }}
