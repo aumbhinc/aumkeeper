@@ -218,6 +218,9 @@ func TestTasksFlow(t *testing.T) {
 	if rec := do(alice, http.MethodGet, detailURL+"?next=//evil.example", nil); strings.Contains(rec.Body.String(), "evil.example") {
 		t.Error("the task page must not link to another site")
 	}
+	if rec := do(alice, http.MethodPost, detailURL, url.Values{"action": {"done"}}); rec.Code != http.StatusMethodNotAllowed || status(restock) != "todo" {
+		t.Errorf("the task page must be read-only: %d %s", rec.Code, status(restock))
+	}
 	if rec := do(bob, http.MethodGet, detailURL, nil); rec.Header().Get("Location") != "/tasks?err=task_missing" {
 		t.Errorf("cross-workspace task page: %d %q", rec.Code, rec.Header().Get("Location"))
 	}
