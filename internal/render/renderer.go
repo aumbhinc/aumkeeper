@@ -2014,10 +2014,18 @@ type StaffToDo struct {
 type TasksView struct {
 	ProjectTools, ProjectsUnavailable bool
 	Milestones                        []domain.TaskMilestone
-	Unavailable                       bool
-	IssuesUnavailable                 bool
-	Notice                            string
-	Error                             string
+	// ByProject shows Rows top down: Projects, then Loose (tasks outside
+	// any project). Narrowed means a filter hides some tasks.
+	ByProject, Narrowed bool
+	Projects            []TaskProject
+	Loose               []TaskRow
+	// MilestoneChoices are the places a task can go, on the task form.
+	MilestoneChoices []Option
+
+	Unavailable       bool
+	IssuesUnavailable bool
+	Notice            string
+	Error             string
 
 	// Filter is "open", "done" or "all"; StaffFilter is a staff ID or 0.
 	Filter      string
@@ -2034,6 +2042,9 @@ type TasksView struct {
 	// CanDelete is set for owners and admins. They can also cancel tasks
 	// and rate finished ones.
 	CanDelete bool
+	// BulkMax is how many tasks one bulk action can change; Select all
+	// stops there.
+	BulkMax int
 
 	// Add task form.
 	Form       TaskForm
@@ -2043,6 +2054,31 @@ type TasksView struct {
 	Repeats    []Option
 	// Next is where the form returns after saving (a local path).
 	Next string
+}
+
+// TaskProject is one project with its milestones, for the By project view.
+type TaskProject struct {
+	ID                  int
+	Name                string
+	Target, TargetLabel string // "2027-02-01", "Feb 1, 2027"
+	Completed           int    // finished milestones
+	// Rolled up from the milestones. OpenIssues counts the tasks listed.
+	Done, Total, OpenIssues int
+	Overdue                 bool
+	Milestones              []TaskProjectMilestone
+	// Hidden is set when a filter leaves nothing to show here.
+	Hidden bool
+}
+
+// TaskProjectMilestone is one milestone with the tasks the page lists.
+type TaskProjectMilestone struct {
+	ID            int
+	Name          string
+	Due, DueLabel string
+	Done, Total   int
+	Overdue       bool
+	OpenIssues    int
+	Rows          []TaskRow
 }
 
 // TaskAttention counts the open tasks that need action now. ToCheck and
@@ -2060,6 +2096,7 @@ func (a TaskAttention) Any() bool {
 // TaskRow is one task in a list.
 type TaskRow struct {
 	Milestone     string
+	MilestoneID   int
 	PickupOrderID int
 	ID            int
 	Title         string
@@ -2128,6 +2165,8 @@ type TaskForm struct {
 	NeedsCheck bool
 	// Repeat is how often it comes back (domain.TaskRepeat*).
 	Repeat string
+	// MilestoneID is the milestone it belongs to, or "".
+	MilestoneID string
 }
 
 type Renderer struct {
@@ -2747,9 +2786,17 @@ type ScheduleView struct {
 	UndoRepeat int
 	// Repeat is the form for repeating a day or a shift on other days.
 	Repeat *ScheduleRepeatView
+	// Letterhead heads the printed week and the PDF.
+	Letterhead ScheduleLetterhead
 	// RoutineFit says when a published week's crew can't do the routines
 	// that are on (#1429).
 	RoutineFit *RoutineFitNotice
+}
+
+// ScheduleLetterhead is the business on a printed schedule. Contact is its
+// address and phone on one line, "" when neither is saved.
+type ScheduleLetterhead struct {
+	Name, Contact string
 }
 
 // ScheduleRepeatView is the "repeat on other days" form (#1738).

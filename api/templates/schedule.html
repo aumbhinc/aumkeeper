@@ -23,6 +23,10 @@
 .sc-more > summary{list-style:none;display:flex;align-items:center;justify-content:center;width:44px;height:44px;border-radius:12px;cursor:pointer;color:var(--muted)}
 .sc-more > summary::-webkit-details-marker{display:none}
 .sc-more > summary svg{width:22px;height:22px;fill:currentColor}
+.sc-acts{display:flex;align-items:center;gap:4px}
+.sc-dl > summary{width:auto;gap:6px;padding:0 14px;border:1px solid var(--line);background:var(--card);color:var(--tint);font-size:15px;font-weight:650}
+.sc-dl > summary svg{width:20px;height:20px;fill:none;stroke:currentColor;stroke-width:2;stroke-linecap:round;stroke-linejoin:round}
+.sc-dl .sc-menu{width:max-content;max-width:calc(100vw - 32px)}
 .sc-more[open] > summary{background:var(--tint-soft)}
 .sc-menu{position:absolute;right:0;top:48px;z-index:30;min-width:200px;background:var(--card);border:1px solid var(--line);border-radius:14px;box-shadow:0 12px 32px rgba(15,23,42,.16);padding:6px}
 .sc-menu form{margin:0}
@@ -36,7 +40,8 @@
 @media(max-width:480px){
   .sc-row{display:grid;grid-template-columns:minmax(0,1fr) auto}
   .sc-week{grid-column:1/-1;grid-row:2;justify-content:center}
-  .sc-more{grid-column:2;grid-row:1}
+  .sc-acts{grid-column:2;grid-row:1;position:relative}
+  .sc-dl{position:static}
 }
 
 .sc-strip{display:grid;grid-template-columns:repeat(7,1fr);gap:4px;margin-top:8px}
@@ -192,6 +197,32 @@ a.sc-x{display:inline-flex;align-items:center;justify-content:center;text-decora
   .sc-fab,.sc-pub ~ .sc-fab{bottom:72px}
   .sc-pub{bottom:144px}
 }
+.sc-letterhead,.sc-madeby{display:none}
+/* Print: the team-by-day grid to pin up. No hours, pay, warnings or buttons. */
+@media print{
+  @page{size:landscape;margin:10mm}
+  body > *:not(main),main.sc > *:not(.sc-letterhead):not(.sc-grid-wrap):not(.sc-madeby),.th-rpt,.cell-add,.who-sub,.who-warn,.sc-grid thead .dh{display:none!important}
+  main.page.sc{width:auto;max-width:none;margin:0;padding:0}
+  body{margin:0;padding:0}
+  .sc-letterhead{display:flex;justify-content:space-between;align-items:flex-start;gap:24px;margin:0 0 12px;color:var(--text)}
+  .sc-letterhead p{margin:0;font-size:15px;line-height:1.4;overflow-wrap:anywhere}
+  .sc-letterhead .lh-name{font-size:24px;font-weight:700;line-height:1.2}
+  .lh-week{flex:none;text-align:right}
+  .sc-letterhead .lh-title{font-weight:700;font-size:18px}
+  .sc-madeby{display:flex;align-items:center;gap:8px;margin:14px 0 0;font-size:14px;color:var(--text-muted);break-inside:avoid}
+  .sc-madeby b{font-size:16px;color:var(--text)}
+  .sc-grid-wrap{display:block;overflow:visible;border-radius:0}
+  .sc-grid{min-width:0;border-collapse:collapse}
+  .sc-grid :is(th,td),.sc-grid tr > :last-child,.sc-grid tbody tr:last-child > *{border:1px solid var(--text-muted);background:none!important}
+  .sc-grid tr{break-inside:avoid}
+  .sc-grid thead{display:table-header-group}
+  .sc-grid th.who{position:static}
+  .chip{padding:2px 0;margin:0 0 4px;font-size:15px}
+  .chip b{font-size:15px}
+  .chip.draft{padding:2px 4px}
+  .chip.draft b::before{content:"Draft: "}
+  .chip span{white-space:normal}
+}
 </style>
 </head>
 <body>
@@ -200,6 +231,10 @@ a.sc-x{display:inline-flex;align-items:center;justify-content:center;text-decora
 {{ template "staff_tabs" "schedule" }}
 <main class="page wide sc">
 {{ with .Schedule }}{{ $v := . }}{{ $e := .Errors }}
+  <div class="sc-letterhead">
+    <div>{{ with .Letterhead.Name }}<p class="lh-name">{{ . }}</p>{{ end }}{{ with .Letterhead.Contact }}<p>{{ . }}</p>{{ end }}</div>
+    <div class="lh-week"><p class="lh-title">Staff schedule</p><p>{{ .WeekLabel }}</p></div>
+  </div>
   <header class="sc-head">
     <div class="sc-row">
       <h1>Schedule</h1>
@@ -210,11 +245,19 @@ a.sc-x{display:inline-flex;align-items:center;justify-content:center;text-decora
         {{ if not .IsThisWeek }}<a class="sc-thisweek" href="/schedule">Today</a>{{ end }}
       </nav>
       {{ if not .Unavailable }}
+      <div class="sc-acts">
+      <details class="sc-more sc-dl">
+        <summary><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 4v11M7 11l5 5 5-5M5 20h14"/></svg>Download</summary>
+        <div class="sc-menu">
+          <a href="/schedule?week={{ .Week }}&amp;format=pdf" download>PDF, day by day</a>
+          <a href="/schedule?week={{ .Week }}&amp;format=csv" download>Spreadsheet (Excel, Google Sheets)</a>
+          {{ if .Rows }}<button type="button" data-print hidden>Print the week</button>{{ end }}
+        </div>
+      </details>
+      {{ if .CanEdit }}
       <details class="sc-more">
         <summary aria-label="More schedule actions"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="5" cy="12" r="1.8"/><circle cx="12" cy="12" r="1.8"/><circle cx="19" cy="12" r="1.8"/></svg></summary>
         <div class="sc-menu">
-          <a href="/schedule?week={{ .Week }}&amp;format=pdf" download>Download PDF</a>
-          {{ if .CanEdit }}
           <form method="GET" action="/schedule" class="sc-copy-day">
             <input type="hidden" name="week" value="{{ .Week }}">
             <label>Copy from day<input type="date" name="repeat" required></label>
@@ -223,9 +266,10 @@ a.sc-x{display:inline-flex;align-items:center;justify-content:center;text-decora
           <form method="POST" action="/schedule/copy"><input type="hidden" name="week" value="{{ .Week }}"><button type="submit">Copy last week</button></form>
           <a href="/schedule/import?week={{ .Week }}">Add from a list or spreadsheet</a>
           {{ if and .Drafts (not .Warnings) }}<form method="POST" action="/schedule/publish"><input type="hidden" name="week" value="{{ .Week }}"><button type="submit">Publish this week</button></form>{{ end }}
-          {{ end }}
         </div>
       </details>
+      {{ end }}
+      </div>
       {{ end }}
     </div>
     <nav class="sc-strip" aria-label="Days this week">
@@ -345,6 +389,7 @@ a.sc-x{display:inline-flex;align-items:center;justify-content:center;text-decora
       </tbody>
     </table>
   </div>
+  <p class="sc-madeby"><img src="/static/icons/icon.svg" alt="" width="28" height="28"><b>AumKeeper</b> aumkeeper.com</p>
   {{ end }}
 
   {{ if .CanEdit }}
@@ -474,6 +519,16 @@ a.sc-x{display:inline-flex;align-items:center;justify-content:center;text-decora
     }, { rootMargin: "-160px 0px -60% 0px" });
     document.querySelectorAll(".sc-day").forEach(function (d) { io.observe(d); });
   }
+
+  // One menu open at a time; tapping elsewhere or Escape closes it.
+  var menus = document.querySelectorAll(".sc-more");
+  function closeMenus(keep) { menus.forEach(function (m) { if (m !== keep) m.open = false; }); }
+  document.addEventListener("click", function (e) { closeMenus(e.target.closest(".sc-more")); });
+  document.addEventListener("keydown", function (e) { if (e.key === "Escape") closeMenus(null); });
+  document.querySelectorAll("[data-print]").forEach(function (b) {
+    b.hidden = false;
+    b.addEventListener("click", function () { closeMenus(null); window.print(); });
+  });
 
   // Repeat on other days (#1738): quick picks and a running total.
   var rp = document.getElementById("repeat-sheet");

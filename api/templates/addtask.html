@@ -104,6 +104,19 @@
                     {{ with index $e "staff" }}<div class="field-error" id="staff-error">{{ . }}</div>{{ end }}
                 </div>
 
+                {{ if .MilestoneChoices }}
+                <div class="field full{{ if index $e "milestone" }} has-error{{ end }}">
+                    <label for="milestone">Project and milestone <span class="muted">(optional)</span></label>
+                    <select id="milestone" name="milestone"{{ with index $e "milestone" }} aria-invalid="true" aria-describedby="milestone-error"{{ end }}>
+                        <option value="">Not in a project</option>
+                        {{ range .MilestoneChoices }}
+                        <option value="{{ .Value }}"{{ if eq .Value $f.MilestoneID }} selected{{ end }}>{{ .Label }}</option>
+                        {{ end }}
+                    </select>
+                    {{ with index $e "milestone" }}<div class="field-error" id="milestone-error">{{ . }}</div>{{ end }}
+                </div>
+                {{ end }}
+
                 <fieldset class="field full{{ if index $e "priority" }} has-error{{ end }}"{{ with index $e "priority" }} aria-invalid="true" aria-describedby="priority-error"{{ end }}>
                     <legend>Priority</legend>
                     <div class="seg">
