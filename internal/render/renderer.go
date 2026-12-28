@@ -2786,9 +2786,17 @@ type ScheduleView struct {
 	UndoRepeat int
 	// Repeat is the form for repeating a day or a shift on other days.
 	Repeat *ScheduleRepeatView
+	// Letterhead heads the printed week and the PDF.
+	Letterhead ScheduleLetterhead
 	// RoutineFit says when a published week's crew can't do the routines
 	// that are on (#1429).
 	RoutineFit *RoutineFitNotice
+}
+
+// ScheduleLetterhead is the business on a printed schedule. Contact is its
+// address and phone on one line, "" when neither is saved.
+type ScheduleLetterhead struct {
+	Name, Contact string
 }
 
 // ScheduleRepeatView is the "repeat on other days" form (#1738).

@@ -939,7 +939,11 @@ func buildRoutesWithMailer(renderer *render.Renderer, pool *pgxpool.Pool, mailer
 	if pool != nil {
 		scheduleService = services.NewScheduleService(repository.NewShiftRepository(repository.New(pool)), repository.NewPayrollRepository(repository.New(pool)))
 		// A published week is checked against the routines (#1429).
-		scheduleHandler := protect(handlers.NewScheduleHandler(renderer, scheduleService, staffService, config.Location()).WithRoutines(routineService))
+		schedulePages := handlers.NewScheduleHandler(renderer, scheduleService, staffService, config.Location()).WithRoutines(routineService)
+		schedulePages.Contact = func(ctx context.Context, workspaceID int) (string, string, error) {
+			return repository.StoreContact(ctx, pool, workspaceID)
+		}
+		scheduleHandler := protect(schedulePages)
 		mux.Handle("GET /schedule", scheduleHandler)
 		mux.Handle("POST /schedule/shifts", scheduleHandler)
 		mux.Handle("GET /schedule/shifts/{id}/edit", scheduleHandler)
