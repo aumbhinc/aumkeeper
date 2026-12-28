@@ -102,7 +102,7 @@ func (h *TasksHandler) bulk(w http.ResponseWriter, r *http.Request) {
 			ids = append(ids, id)
 		}
 	}
-	if action := r.PostForm.Get("action"); action == "move" || action == "milestone" {
+	if action := r.PostForm.Get("action"); action == "move" || action == "milestone" || action == "edit_project" || action == "edit_milestone" {
 		h.changeProject(w, r, next, ids)
 		return
 	}

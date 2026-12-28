@@ -2014,10 +2014,18 @@ type StaffToDo struct {
 type TasksView struct {
 	ProjectTools, ProjectsUnavailable bool
 	Milestones                        []domain.TaskMilestone
-	Unavailable                       bool
-	IssuesUnavailable                 bool
-	Notice                            string
-	Error                             string
+	// ByProject shows Rows top down: Projects, then Loose (tasks outside
+	// any project). Narrowed means a filter hides some tasks.
+	ByProject, Narrowed bool
+	Projects            []TaskProject
+	Loose               []TaskRow
+	// MilestoneChoices are the places a task can go, on the task form.
+	MilestoneChoices []Option
+
+	Unavailable       bool
+	IssuesUnavailable bool
+	Notice            string
+	Error             string
 
 	// Filter is "open", "done" or "all"; StaffFilter is a staff ID or 0.
 	Filter      string
@@ -2045,6 +2053,28 @@ type TasksView struct {
 	Next string
 }
 
+// TaskProject is one project with its milestones, for the By project view.
+type TaskProject struct {
+	ID                  int
+	Name                string
+	Target, TargetLabel string // "2027-02-01", "Feb 1, 2027"
+	Completed           int    // finished milestones
+	Milestones          []TaskProjectMilestone
+	// Hidden is set when a filter leaves nothing to show here.
+	Hidden bool
+}
+
+// TaskProjectMilestone is one milestone with the tasks the page lists.
+type TaskProjectMilestone struct {
+	ID            int
+	Name          string
+	Due, DueLabel string
+	Done, Total   int
+	Overdue       bool
+	OpenIssues    int
+	Rows          []TaskRow
+}
+
 // TaskAttention counts the open tasks that need action now. ToCheck and
 // Unassigned are only counted for owners and admins.
 type TaskAttention struct {
@@ -2060,6 +2090,7 @@ func (a TaskAttention) Any() bool {
 // TaskRow is one task in a list.
 type TaskRow struct {
 	Milestone     string
+	MilestoneID   int
 	PickupOrderID int
 	ID            int
 	Title         string
@@ -2128,6 +2159,8 @@ type TaskForm struct {
 	NeedsCheck bool
 	// Repeat is how often it comes back (domain.TaskRepeat*).
 	Repeat string
+	// MilestoneID is the milestone it belongs to, or "".
+	MilestoneID string
 }
 
 type Renderer struct {

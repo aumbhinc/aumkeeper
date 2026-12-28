@@ -47,7 +47,8 @@ func NewTasksHandler(r *render.Renderer, tasks *services.TaskService, staff *ser
 // TaskNotices are the messages after a task change, keyed by the msg
 // parameter (shared with the staff page).
 var TaskNotices = map[string]string{
-	"project_moved": "Selected tasks moved.", "milestone_saved": "Milestone saved. Select tasks and choose Move to milestone.",
+	"project_moved": "Selected tasks moved.", "milestone_saved": "Milestone saved. Add to-dos under it, or select tasks and choose Move to milestone.",
+	"project_updated": "Project updated.", "milestone_updated": "Milestone updated.",
 	"task_added":          "Task added.",
 	"task_start":          "Task started.",
 	"task_done":           "Task marked done. If it needs checking, it's now waiting for an owner or admin.",
@@ -74,6 +75,7 @@ var TaskNotices = map[string]string{
 // err parameter.
 var TaskErrors = map[string]string{
 	"project_invalid":       "No changes saved. Check the selection and make sure the milestone falls on or before the project target.",
+	"task_not_placed":       "The task was saved, but not its milestone. Choose Edit on the task to try again.",
 	"task_missing":          "That task no longer exists.",
 	"task_forbidden":        "Only owners and admins can delete tasks.",
 	"task_cancel_forbidden": "Only owners and admins can cancel tasks.",
@@ -100,7 +102,7 @@ var TaskErrors = map[string]string{
 func (h *TasksHandler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	switch {
 	case r.URL.Path == "/addtask" && r.Method == http.MethodGet:
-		h.showForm(w, r, render.TaskForm{StaffID: r.URL.Query().Get("staff"), Priority: "medium"}, nil, r.URL.Query().Get("next"))
+		h.showForm(w, r, render.TaskForm{StaffID: r.URL.Query().Get("staff"), Priority: "medium", MilestoneID: r.URL.Query().Get("milestone")}, nil, r.URL.Query().Get("next"))
 	case r.URL.Path == "/addtask" && r.Method == http.MethodPost:
 		h.create(w, r)
 	case r.URL.Path == "/tasks" && r.Method == http.MethodGet:
@@ -183,6 +185,9 @@ func (h *TasksHandler) list(w http.ResponseWriter, r *http.Request) {
 		if err := AttachTaskComments(r, h.Tasks, view.Rows, loc); err != nil {
 			log.Println("❌ list task comments:", err)
 		}
+		if view.ByProject = view.ProjectTools && q.Get("view") == "project"; view.ByProject {
+			nestTasks(&view)
+		}
 	}
 
 	h.Renderer.OK(w, "tasks", &render.RenderData{
@@ -200,6 +205,7 @@ func (h *TasksHandler) showForm(w http.ResponseWriter, r *http.Request, form ren
 		Form: form, Errors: errs, Staff: h.staffOptions(r), Next: safeNext(next, "/tasks"),
 		Unavailable: h.Tasks == nil,
 	}
+	view.MilestoneChoices, _ = h.milestoneChoices(r)
 	for _, p := range domain.TaskPriorities {
 		view.Priorities = append(view.Priorities, render.Option{Value: p, Label: strings.ToUpper(p[:1]) + p[1:]})
 	}
@@ -236,6 +242,7 @@ func (h *TasksHandler) create(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	form, t, errs := taskFromForm(r)
+	milestone, _ := h.chosenMilestone(r, &form, errs)
 	next := r.PostFormValue("next")
 	t.WorkspaceID = workspaceID(r)
 	if acct, ok := AccountFrom(r.Context()); ok {
@@ -284,7 +291,14 @@ func (h *TasksHandler) create(w http.ResponseWriter, r *http.Request) {
 			msg = "task_added_nomedia"
 		}
 	}
-	http.Redirect(w, r, withParam(safeNext(next, "/tasks"), "msg", msg, created.StaffID), http.StatusSeeOther)
+	key := "msg"
+	if milestone > 0 {
+		if err := h.Tasks.Projects().MoveTasks(r.Context(), workspaceID(r), []int{created.ID}, milestone); err != nil {
+			log.Println("❌ put new task under milestone:", err)
+			msg, key = "task_not_placed", "err"
+		}
+	}
+	http.Redirect(w, r, withParam(safeNext(next, "/tasks"), key, msg, created.StaffID), http.StatusSeeOther)
 }
 
 func (h *TasksHandler) act(w http.ResponseWriter, r *http.Request) {

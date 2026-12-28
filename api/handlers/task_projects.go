@@ -1,7 +1,9 @@
 package handlers
 
 import (
+	"log"
 	"net/http"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -22,16 +24,19 @@ func (h *TasksHandler) loadProjects(r *http.Request, v *render.TasksView, today 
 		return
 	}
 	v.ProjectTools = true
-	labels := map[int]string{}
+	v.Projects = taskProjects(milestones, today)
+	// A project without milestones has nowhere to put a task yet.
+	milestones = slices.DeleteFunc(milestones, func(m domain.TaskMilestone) bool { return m.ID == 0 })
+	labels, parents := map[int]string{}, map[int]int{}
 	for i := range milestones {
 		m := &milestones[i]
 		// Names and dates can repeat. Use the same identifiers in both
 		// selectors, the progress summary and each task row.
 		m.Project += " #" + strconv.Itoa(m.ProjectID)
 		m.Title += " #" + strconv.Itoa(m.ID)
-		m.Overdue = m.Due < today && (m.Total == 0 || m.Done < m.Total)
+		m.Overdue = milestoneLate(*m, today)
 		for _, id := range m.TaskIDs {
-			labels[id] = m.Project + " / " + m.Title
+			labels[id], parents[id] = m.Project+" / "+m.Title, m.ID
 		}
 	}
 	// The query groups milestones by project. Empty milestones stay open.
@@ -49,8 +54,109 @@ func (h *TasksHandler) loadProjects(r *http.Request, v *render.TasksView, today 
 	}
 	v.Milestones = milestones
 	for i := range v.Rows {
-		v.Rows[i].Milestone = labels[v.Rows[i].ID]
+		v.Rows[i].Milestone, v.Rows[i].MilestoneID = labels[v.Rows[i].ID], parents[v.Rows[i].ID]
 	}
+}
+
+func milestoneLate(m domain.TaskMilestone, today string) bool {
+	return m.Due < today && (m.Total == 0 || m.Done < m.Total)
+}
+
+// taskProjects nests milestones under their projects. They arrive grouped.
+func taskProjects(milestones []domain.TaskMilestone, today string) []render.TaskProject {
+	var out []render.TaskProject
+	for _, m := range milestones {
+		if len(out) == 0 || out[len(out)-1].ID != m.ProjectID {
+			out = append(out, render.TaskProject{ID: m.ProjectID, Name: m.Project, Target: m.Target, TargetLabel: longDate(m.Target)})
+		}
+		if m.ID == 0 {
+			continue
+		}
+		p := &out[len(out)-1]
+		if m.Total > 0 && m.Done == m.Total {
+			p.Completed++
+		}
+		p.Milestones = append(p.Milestones, render.TaskProjectMilestone{
+			ID: m.ID, Name: m.Title, Due: m.Due, DueLabel: longDate(m.Due),
+			Done: m.Done, Total: m.Total, Overdue: milestoneLate(m, today),
+		})
+	}
+	return out
+}
+
+func longDate(iso string) string {
+	d, err := time.Parse(time.DateOnly, iso)
+	if err != nil {
+		return iso
+	}
+	return d.Format("Jan 2, 2006")
+}
+
+// nestTasks puts the listed tasks under their milestones, keeping their
+// order. Call it last, once the rows carry their issues and comments.
+func nestTasks(v *render.TasksView) {
+	byMilestone := map[int][]render.TaskRow{}
+	for _, row := range v.Rows {
+		byMilestone[row.MilestoneID] = append(byMilestone[row.MilestoneID], row)
+	}
+	v.Loose = byMilestone[0]
+	v.Narrowed = v.Query != "" || v.Focus != "" || v.StaffFilter != 0
+	for i := range v.Projects {
+		p := &v.Projects[i]
+		p.Hidden = v.Narrowed
+		for j := range p.Milestones {
+			m := &p.Milestones[j]
+			m.Rows = byMilestone[m.ID]
+			for _, row := range m.Rows {
+				m.OpenIssues += len(row.Issues) - row.IssuesResolved
+				p.Hidden = false
+			}
+		}
+	}
+}
+
+// milestoneChoices lists where an owner or admin can put a task, and the
+// milestone each task is in now.
+func (h *TasksHandler) milestoneChoices(r *http.Request) ([]render.Option, map[int]int) {
+	if acct, ok := AccountFrom(r.Context()); !ok || !acct.CanManageTeam() || h.Tasks == nil || h.Tasks.Projects() == nil {
+		return nil, nil
+	}
+	milestones, err := h.Tasks.Projects().Milestones(r.Context(), workspaceID(r))
+	if err != nil {
+		log.Println("❌ list milestones:", err)
+		return nil, nil
+	}
+	var out []render.Option
+	current := map[int]int{}
+	for _, m := range milestones {
+		if m.ID == 0 {
+			continue
+		}
+		out = append(out, render.Option{Value: strconv.Itoa(m.ID), Label: m.Project + " / " + m.Title + " (due " + longDate(m.Due) + ")"})
+		for _, id := range m.TaskIDs {
+			current[id] = m.ID
+		}
+	}
+	return out, current
+}
+
+// chosenMilestone reads the task form's milestone. sent is false when the
+// form didn't offer one, so an edit leaves the task where it is.
+func (h *TasksHandler) chosenMilestone(r *http.Request, form *render.TaskForm, errs map[string]string) (id int, sent bool) {
+	if _, sent = r.PostForm["milestone"]; !sent {
+		return 0, false
+	}
+	form.MilestoneID = r.PostForm.Get("milestone")
+	if form.MilestoneID == "" {
+		return 0, true
+	}
+	choices, _ := h.milestoneChoices(r)
+	if !slices.ContainsFunc(choices, func(o render.Option) bool { return o.Value == form.MilestoneID }) {
+		errs["milestone"] = "Choose a milestone from the list."
+		return 0, true
+	}
+	id, _ = strconv.Atoi(form.MilestoneID)
+	return id, true
 }
 
 func (h *TasksHandler) changeProject(w http.ResponseWriter, r *http.Request, next string, ids []int) {
@@ -63,6 +169,8 @@ func (h *TasksHandler) changeProject(w http.ResponseWriter, r *http.Request, nex
 	store := h.Tasks.Projects()
 	ws := workspaceID(r)
 	msg, key := "project_invalid", "err"
+	valid := func(s string) bool { return s != "" && utf8.RuneCountInString(s) <= 100 }
+	isDate := func(s string) bool { _, err := time.Parse(time.DateOnly, s); return err == nil }
 	switch f.Get("action") {
 	case "move":
 		id, err := strconv.Atoi(f.Get("destination"))
@@ -73,13 +181,23 @@ func (h *TasksHandler) changeProject(w http.ResponseWriter, r *http.Request, nex
 		m := domain.TaskMilestone{Title: strings.TrimSpace(f.Get("milestone")), Project: strings.TrimSpace(f.Get("project")), Due: f.Get("due"), Target: f.Get("target")}
 		id, e := strconv.Atoi(f.Get("project_id"))
 		m.ProjectID = id
-		_, dueErr := time.Parse(time.DateOnly, m.Due)
-		_, targetErr := time.Parse(time.DateOnly, m.Target)
-		valid := func(s string) bool { return s != "" && utf8.RuneCountInString(s) <= 100 }
-		if e == nil && id >= 0 && valid(m.Title) && dueErr == nil && (id > 0 || (valid(m.Project) && targetErr == nil && m.Target >= m.Due)) {
+		if e == nil && id >= 0 && valid(m.Title) && isDate(m.Due) && (id > 0 || (valid(m.Project) && isDate(m.Target) && m.Target >= m.Due)) {
 			if store.AddMilestone(r.Context(), ws, m) == nil {
 				msg, key = "milestone_saved", "msg"
 			}
+		}
+	case "edit_project":
+		id, err := strconv.Atoi(f.Get("project_id"))
+		title, target := strings.TrimSpace(f.Get("project")), f.Get("target")
+		if err == nil && id > 0 && valid(title) && isDate(target) && store.EditProject(r.Context(), ws, id, title, target) == nil {
+			msg, key = "project_updated", "msg"
+		}
+	case "edit_milestone":
+		id, err := strconv.Atoi(f.Get("milestone_id"))
+		project, perr := strconv.Atoi(f.Get("project_id"))
+		m := domain.TaskMilestone{ID: id, ProjectID: project, Title: strings.TrimSpace(f.Get("milestone")), Due: f.Get("due")}
+		if err == nil && perr == nil && id > 0 && project > 0 && valid(m.Title) && isDate(m.Due) && store.EditMilestone(r.Context(), ws, m) == nil {
+			msg, key = "milestone_updated", "msg"
 		}
 	}
 	http.Redirect(w, r, withParam(next, key, msg, 0), http.StatusSeeOther)

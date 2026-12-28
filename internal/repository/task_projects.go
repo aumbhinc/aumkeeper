@@ -10,15 +10,24 @@ type TaskProjects interface {
 	Milestones(context.Context, int) ([]domain.TaskMilestone, error)
 	AddMilestone(context.Context, int, domain.TaskMilestone) error
 	MoveTasks(context.Context, int, []int, int) error
+	// EditProject renames a project and changes its target, which cannot
+	// fall before one of its milestones.
+	EditProject(ctx context.Context, ws, id int, title, target string) error
+	// EditMilestone saves m's title, due date and project. Its tasks stay
+	// with it when it moves to another project.
+	EditMilestone(context.Context, int, domain.TaskMilestone) error
 }
 
+// Milestones lists every project's milestones, grouped by project. A project
+// left without milestones is one row whose ID is 0. TaskIDs include cancelled
+// tasks; Done and Total do not.
 func (r *taskRepository) Milestones(ctx context.Context, ws int) ([]domain.TaskMilestone, error) {
 	rows, err := r.repos.DB.Query(ctx, `
- SELECT p.id,p.title,p.target::text,m.id,m.title,m.due::text,
- count(t.id) FILTER (WHERE t.status='done'),count(t.id),
+ SELECT p.id,p.title,p.target::text,COALESCE(m.id,0),COALESCE(m.title,''),COALESCE(m.due::text,''),
+ count(t.id) FILTER (WHERE t.status='done'),count(t.id) FILTER (WHERE t.status <> 'cancelled'),
  array_agg(t.id) FILTER (WHERE t.id IS NOT NULL)
- FROM task_projects p JOIN task_milestones m ON m.workspace_id=p.workspace_id AND m.project_id=p.id
- LEFT JOIN tasks t ON t.workspace_id=m.workspace_id AND t.milestone_id=m.id AND t.status <> 'cancelled'
+ FROM task_projects p LEFT JOIN task_milestones m ON m.workspace_id=p.workspace_id AND m.project_id=p.id
+ LEFT JOIN tasks t ON t.workspace_id=m.workspace_id AND t.milestone_id=m.id
  WHERE p.workspace_id=$1 GROUP BY p.id,m.id ORDER BY p.target,p.id,m.due,m.id`, ws)
 	if err != nil {
 		return nil, err
@@ -72,4 +81,30 @@ func (r *taskRepository) MoveTasks(ctx context.Context, ws int, ids []int, dest 
 		}
 		return nil
 	})
+}
+
+func (r *taskRepository) EditProject(ctx context.Context, ws, id int, title, target string) error {
+	tag, err := r.repos.DB.Exec(ctx, `UPDATE task_projects p SET title=$3, target=$4::text::date
+ WHERE p.workspace_id=$1 AND p.id=$2 AND NOT EXISTS (
+ SELECT 1 FROM task_milestones m WHERE m.workspace_id=$1 AND m.project_id=$2 AND m.due > $4::text::date)`, ws, id, title, target)
+	if err != nil {
+		return err
+	}
+	if tag.RowsAffected() != 1 {
+		return ErrNotFound
+	}
+	return nil
+}
+
+func (r *taskRepository) EditMilestone(ctx context.Context, ws int, m domain.TaskMilestone) error {
+	tag, err := r.repos.DB.Exec(ctx, `UPDATE task_milestones m SET title=$4, due=$5::text::date, project_id=p.id
+ FROM task_projects p
+ WHERE m.workspace_id=$1 AND m.id=$2 AND p.workspace_id=$1 AND p.id=$3 AND p.target >= $5::text::date`, ws, m.ID, m.ProjectID, m.Title, m.Due)
+	if err != nil {
+		return err
+	}
+	if tag.RowsAffected() != 1 {
+		return ErrNotFound
+	}
+	return nil
 }
