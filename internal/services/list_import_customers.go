@@ -175,17 +175,48 @@ func (s *ListImportService) planCustomers(ctx context.Context, workspaceID int, 
 }
 
 // wholeName settles a line that has a whole name beside a first or last
-// name, so that no part of either is lost. It returns what to tell the
-// owner, or why the line can't be read.
+// name. The name the owner gave on its own is kept as it is, and the whole
+// name gives the rest, so that no part of either is lost. It returns what to
+// tell the owner, or why the line can't be read.
 func wholeName(c *domain.Customer, name string) (note, problem string) {
-	words := func(s string) []string { return strings.Fields(strings.ReplaceAll(nameKey(s), ",", " ")) }
+	words := func(s string) []string { return strings.Fields(strings.ReplaceAll(s, ",", " ")) }
+	// in says whether whole has every word of part, as many times.
 	in := func(part, whole string) bool {
-		w := words(whole)
-		return !slices.ContainsFunc(words(part), func(p string) bool { return !slices.Contains(w, p) })
+		w := words(nameKey(whole))
+		for _, p := range words(nameKey(part)) {
+			i := slices.Index(w, p)
+			if i < 0 {
+				return false
+			}
+			w = slices.Delete(w, i, i+1)
+		}
+		return true
+	}
+	// rest is name without part at its end, or else at its start.
+	rest := func(part string) string {
+		w, p := words(name), words(part)
+		n := len(w) - len(p)
+		if n < 1 || len(p) == 0 {
+			return ""
+		}
+		same := func(a []string) bool { return slices.EqualFunc(a, p, strings.EqualFold) }
+		switch end, start := same(w[n:]), same(w[:len(p)]); {
+		case start && (!end || c.FirstName != ""):
+			return strings.Join(w[len(p):], " ")
+		case end:
+			return strings.Join(w[:n], " ")
+		}
+		return ""
 	}
 	given := strings.TrimSpace(c.FirstName + " " + c.LastName)
 	if in(name, given) || nameKey(name) == nameKey(c.Company) {
 		return "", "" // it says nothing more
+	}
+	if c.FirstName == "" {
+		if r := rest(c.LastName); r != "" {
+			c.FirstName = r
+			return "", ""
+		}
 	}
 	if companyShape.MatchString(name) && c.Company == "" {
 		c.Company = name
@@ -196,12 +227,14 @@ func wholeName(c *domain.Customer, name string) (note, problem string) {
 	}
 	first, last := splitName(name)
 	switch {
-	case in(given, name) && last != "":
-		c.FirstName, c.LastName = first, last
+	case c.FirstName != "" && rest(c.FirstName) != "":
+		c.LastName = rest(c.FirstName)
 	case last == "" && c.FirstName != "":
 		c.LastName = name // the name column has last names
 	case last == "":
 		c.FirstName = name
+	case in(c.FirstName, first) && in(c.LastName, last): // "Dr Maria Lopez" beside Maria
+		c.FirstName, c.LastName = first, last
 	default:
 		return "", "This line has two names, “" + name + "” and “" + given + "”. Keep the right one."
 	}
