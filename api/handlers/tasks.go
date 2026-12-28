@@ -151,6 +151,7 @@ func (h *TasksHandler) list(w http.ResponseWriter, r *http.Request) {
 	if acct, ok := AccountFrom(r.Context()); ok {
 		view.CanDelete = acct.CanManageTeam()
 	}
+	view.BulkMax = services.TaskBulkMax
 
 	if h.Tasks == nil {
 		view.Unavailable = true

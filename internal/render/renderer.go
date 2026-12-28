@@ -2042,6 +2042,9 @@ type TasksView struct {
 	// CanDelete is set for owners and admins. They can also cancel tasks
 	// and rate finished ones.
 	CanDelete bool
+	// BulkMax is how many tasks one bulk action can change; Select all
+	// stops there.
+	BulkMax int
 
 	// Add task form.
 	Form       TaskForm
