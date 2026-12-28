@@ -2059,7 +2059,10 @@ type TaskProject struct {
 	Name                string
 	Target, TargetLabel string // "2027-02-01", "Feb 1, 2027"
 	Completed           int    // finished milestones
-	Milestones          []TaskProjectMilestone
+	// Rolled up from the milestones. OpenIssues counts the tasks listed.
+	Done, Total, OpenIssues int
+	Overdue                 bool
+	Milestones              []TaskProjectMilestone
 	// Hidden is set when a filter leaves nothing to show here.
 	Hidden bool
 }

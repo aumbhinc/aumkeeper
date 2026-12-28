@@ -3,12 +3,19 @@ package repository
 import (
 	"aumkeeper/internal/domain"
 	"context"
+	"errors"
+
 	"github.com/jackc/pgx/v5"
 )
 
 type TaskProjects interface {
 	Milestones(context.Context, int) ([]domain.TaskMilestone, error)
-	AddMilestone(context.Context, int, domain.TaskMilestone) error
+	// AddMilestone saves a milestone with its NewTasks, and a new project
+	// when ProjectID is 0. All of it is saved, or none. It returns the
+	// milestone's ID.
+	AddMilestone(context.Context, int, domain.TaskMilestone) (int, error)
+	// AddTasks adds one task per title under a milestone.
+	AddTasks(ctx context.Context, ws, milestone, createdBy int, titles []string) error
 	MoveTasks(context.Context, int, []int, int) error
 	// EditProject renames a project and changes its target, which cannot
 	// fall before one of its milestones.
@@ -45,27 +52,52 @@ func (r *taskRepository) Milestones(ctx context.Context, ws int) ([]domain.TaskM
 }
 
 // Create the first milestone and its project together.
-func (r *taskRepository) AddMilestone(ctx context.Context, ws int, m domain.TaskMilestone) error {
+func (r *taskRepository) AddMilestone(ctx context.Context, ws int, m domain.TaskMilestone) (int, error) {
 	tx, err := r.repos.DB.Begin(ctx)
 	if err != nil {
-		return err
+		return 0, err
 	}
 	defer tx.Rollback(ctx)
 	if m.ProjectID == 0 {
 		err = tx.QueryRow(ctx, `INSERT INTO task_projects(workspace_id,title,target) VALUES($1,$2,$3::text::date) RETURNING id`, ws, m.Project, m.Target).Scan(&m.ProjectID)
 		if err != nil {
-			return err
+			return 0, err
 		}
 	}
-	tag, err := tx.Exec(ctx, `INSERT INTO task_milestones(workspace_id,project_id,title,due)
- SELECT workspace_id,id,$3,$4::text::date FROM task_projects WHERE workspace_id=$1 AND id=$2 AND target >= $4::text::date`, ws, m.ProjectID, m.Title, m.Due)
+	err = tx.QueryRow(ctx, `INSERT INTO task_milestones(workspace_id,project_id,title,due)
+ SELECT workspace_id,id,$3,$4::text::date FROM task_projects WHERE workspace_id=$1 AND id=$2 AND target >= $4::text::date RETURNING id`, ws, m.ProjectID, m.Title, m.Due).Scan(&m.ID)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return 0, ErrNotFound
+	}
 	if err != nil {
-		return err
+		return 0, err
 	}
-	if tag.RowsAffected() != 1 {
-		return ErrNotFound
+	if err := addTasks(ctx, tx, ws, m.ID, m.CreatedBy, m.NewTasks); err != nil {
+		return 0, err
 	}
-	return tx.Commit(ctx)
+	return m.ID, tx.Commit(ctx)
+}
+
+func (r *taskRepository) AddTasks(ctx context.Context, ws, milestone, createdBy int, titles []string) error {
+	return pgx.BeginFunc(ctx, r.repos.DB, func(tx pgx.Tx) error {
+		return addTasks(ctx, tx, ws, milestone, createdBy, titles)
+	})
+}
+
+// addTasks inserts one at a time so the IDs, and so the list, keep the
+// order they were typed in.
+func addTasks(ctx context.Context, tx pgx.Tx, ws, milestone, createdBy int, titles []string) error {
+	for _, title := range titles {
+		tag, err := tx.Exec(ctx, `INSERT INTO tasks(workspace_id,title,notes,priority,status,created_by,milestone_id)
+ SELECT workspace_id,$3,'','medium','todo',$4,id FROM task_milestones WHERE workspace_id=$1 AND id=$2`, ws, milestone, title, nullIfZero(createdBy))
+		if err != nil {
+			return err
+		}
+		if tag.RowsAffected() != 1 {
+			return ErrNotFound
+		}
+	}
+	return nil
 }
 
 func (r *taskRepository) MoveTasks(ctx context.Context, ws int, ids []int, dest int) error {
