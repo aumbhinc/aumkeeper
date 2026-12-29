@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"strings"
+	"sync"
 	"time"
 
 	"aumkeeper/internal/accounting"
@@ -35,7 +36,9 @@ var listTables = map[string]string{
 }
 
 // recordList remembers what a list added, in the transaction that added it.
-func recordList(ctx context.Context, tx pgx.Tx, workspaceID int, kind string, ids []int64, by domain.User) error {
+// stamps are the records' versions when they were created, and nil when this
+// transaction created them.
+func recordList(ctx context.Context, tx pgx.Tx, workspaceID int, kind string, ids []int64, stamps []string, by domain.User) error {
 	table, ok := listTables[kind]
 	if !ok || len(ids) == 0 {
 		return nil
@@ -47,14 +50,66 @@ func recordList(ctx context.Context, tx pgx.Tx, workspaceID int, kind string, id
 	}
 	if _, err := tx.Exec(ctx, `
 		INSERT INTO list_import_records (list_import_id, workspace_id, record_id, stamp)
-		SELECT $1, $2, t.id, t.xmin::text FROM `+table+` t WHERE t.workspace_id = $2 AND t.id = ANY($3::bigint[])`, id, workspaceID, ids); err != nil {
+		SELECT $1, $2, t.id, COALESCE(c.stamp, t.xmin::text)
+		FROM `+table+` t LEFT JOIN unnest($3::bigint[], $4::text[]) AS c(id, stamp) ON c.id = t.id
+		WHERE t.workspace_id = $2 AND t.id = ANY($3::bigint[])`, id, workspaceID, ids, stamps); err != nil {
 		return fmt.Errorf("record list: %w", err)
 	}
 	return nil
 }
 
-// Record remembers a list whose records were each saved on their own.
-func (r *ListImportRepository) Record(ctx context.Context, workspaceID int, kind string, ids []int64, by domain.User) error {
+// CreatedRecords notes the version each record had when it was created. A
+// list whose records are saved one by one is remembered only at its end, and
+// by then somebody may have changed the first ones: those must stay.
+type CreatedRecords struct {
+	mu     sync.Mutex
+	stamps map[int64]string
+}
+
+type createdRecordsKey struct{}
+
+// NoteCreated returns a context in which every supplier, expense and order
+// that is created is noted. It is for one kind of record at a time.
+func NoteCreated(ctx context.Context) (context.Context, *CreatedRecords) {
+	c := &CreatedRecords{stamps: map[int64]string{}}
+	return context.WithValue(ctx, createdRecordsKey{}, c), c
+}
+
+func noteCreated(ctx context.Context, id int64, stamp string) {
+	if c, ok := ctx.Value(createdRecordsKey{}).(*CreatedRecords); ok {
+		c.mu.Lock()
+		defer c.mu.Unlock()
+		c.stamps[id] = stamp
+	}
+}
+
+// noteCreatedIn is noteCreated for a record that tx created and has finished
+// writing. table is never what a person typed.
+func noteCreatedIn(ctx context.Context, tx pgx.Tx, table string, id int) error {
+	if ctx.Value(createdRecordsKey{}) == nil {
+		return nil
+	}
+	var stamp string
+	if err := tx.QueryRow(ctx, `SELECT xmin::text FROM `+table+` WHERE id = $1`, id).Scan(&stamp); err != nil {
+		return fmt.Errorf("note created: %w", err)
+	}
+	noteCreated(ctx, int64(id), stamp)
+	return nil
+}
+
+// Record remembers a list whose records were each saved on their own, as
+// they were when created. One that was not created, but found, is not part
+// of it.
+func (r *ListImportRepository) Record(ctx context.Context, workspaceID int, kind string, added []int64, created *CreatedRecords, by domain.User) error {
+	var ids []int64
+	var stamps []string
+	created.mu.Lock()
+	for _, id := range added {
+		if stamp, ok := created.stamps[id]; ok {
+			ids, stamps = append(ids, id), append(stamps, stamp)
+		}
+	}
+	created.mu.Unlock()
 	if len(ids) == 0 {
 		return nil
 	}
@@ -63,7 +118,7 @@ func (r *ListImportRepository) Record(ctx context.Context, workspaceID int, kind
 		return fmt.Errorf("begin: %w", err)
 	}
 	defer tx.Rollback(ctx)
-	if err := recordList(ctx, tx, workspaceID, kind, ids, by); err != nil {
+	if err := recordList(ctx, tx, workspaceID, kind, ids, stamps, by); err != nil {
 		return err
 	}
 	return tx.Commit(ctx)

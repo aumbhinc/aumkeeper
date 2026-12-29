@@ -73,7 +73,7 @@ func (r *ListImportRepository) AddTasks(ctx context.Context, workspaceID int, ta
 		}
 		ids = append(ids, id)
 	}
-	if err := recordList(ctx, tx, workspaceID, "tasks", ids, by); err != nil {
+	if err := recordList(ctx, tx, workspaceID, "tasks", ids, nil, by); err != nil {
 		return 0, err
 	}
 	if err := tx.Commit(ctx); err != nil {
@@ -118,7 +118,7 @@ func (r *ListImportRepository) AddCustomers(ctx context.Context, workspaceID int
 		}
 		ids = append(ids, id)
 	}
-	if err := recordList(ctx, tx, workspaceID, "customers", ids, by); err != nil {
+	if err := recordList(ctx, tx, workspaceID, "customers", ids, nil, by); err != nil {
 		return 0, err
 	}
 	if err := tx.Commit(ctx); err != nil {
@@ -180,7 +180,7 @@ func (r *ListImportRepository) AddShifts(ctx context.Context, workspaceID int, s
 		}
 		ids = append(ids, id)
 	}
-	if err := recordList(ctx, tx, workspaceID, "schedule", ids, by); err != nil {
+	if err := recordList(ctx, tx, workspaceID, "schedule", ids, nil, by); err != nil {
 		return 0, err
 	}
 	if err := tx.Commit(ctx); err != nil {

@@ -184,6 +184,33 @@ func TestListUndo(t *testing.T) {
 		t.Errorf("expenses = %d cents, want 150000", n)
 	}
 
+	// Someone changes the first record while the second is still being added:
+	// it was changed since it was added, so it stays, with the change.
+	for _, c := range []struct{ kind, table, list, second, change, changed, want string }{
+		{"purchasing", "suppliers", "Early Farms\nLate Farms", "NEW.name = 'Late Farms'",
+			"UPDATE suppliers SET contact_name = 'Ana' WHERE workspace_id = NEW.workspace_id AND name = 'Early Farms'",
+			"contact_name = 'Ana'", "Undone: 1 supplier removed. 1 supplier left"},
+		{"ledger", "ledger_entries", "2026-12-21, Supplies, 41\n2026-12-22, Supplies, 42", "NEW.amount = 42",
+			"UPDATE ledger_entries SET description = 'changed' WHERE workspace_id = NEW.workspace_id AND amount = 41",
+			"description = 'changed'", "Undone: 1 expense removed. 1 expense left"},
+		{"orders", "orders", "Order #,Customer,Product,Qty,Notes\n201,Walk-in,OJ-1,1,early\n202,Walk-in,OJ-1,1,late\n", "NEW.notes LIKE '%late%'",
+			"UPDATE orders SET notes = 'changed' WHERE workspace_id = NEW.workspace_id AND notes LIKE '%early%'",
+			"notes = 'changed' AND status = 'open'", "Undone: 1 order cancelled. 1 order left"},
+	} {
+		if _, err := pool.Exec(ctx, "CREATE FUNCTION change_first() RETURNS trigger LANGUAGE plpgsql AS $$ BEGIN "+c.change+"; RETURN NEW; END $$;"+
+			"CREATE TRIGGER change_first BEFORE INSERT ON "+c.table+" FOR EACH ROW WHEN ("+c.second+") EXECUTE FUNCTION change_first()"); err != nil {
+			t.Fatal(err)
+		}
+		add(c.kind, c.list)
+		if _, err := pool.Exec(ctx, "DROP FUNCTION change_first() CASCADE"); err != nil {
+			t.Fatal(err)
+		}
+		takeBack(c.kind, c.want)
+		if n := count("SELECT count(*) FROM "+c.table+" WHERE workspace_id = $1 AND "+c.changed, ws); n != 1 {
+			t.Errorf("%s: the record changed meanwhile is there %d times, want once", c.kind, n)
+		}
+	}
+
 	// Nobody else can: not another business, not a member, not through the
 	// wrong page.
 	add("tasks", "Polish")

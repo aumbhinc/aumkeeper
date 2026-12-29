@@ -237,8 +237,9 @@ func (s *ListImportService) Add(ctx context.Context, workspaceID int, kind strin
 	// Suppliers, expenses and orders are each saved on their own. What was
 	// saved can be undone, also when a later one fails.
 	var ids []int64
+	ctx, created := repository.NoteCreated(ctx)
 	defer func() {
-		if err := s.Repo.Record(context.WithoutCancel(ctx), workspaceID, kind, ids, by); err != nil {
+		if err := s.Repo.Record(context.WithoutCancel(ctx), workspaceID, kind, ids, created, by); err != nil {
 			log.Printf("❌ %s list was added but can't be undone as one: %v", kind, err)
 		}
 	}()
