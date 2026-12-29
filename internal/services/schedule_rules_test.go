@@ -200,3 +200,41 @@ func TestWeekBoundary(t *testing.T) {
 		t.Errorf("next week counted: %+v", o)
 	}
 }
+
+// Sunday night against a Monday shift that is already published: too little
+// rest is a warning, and being booked twice stops the week. Two shifts of
+// next week are next week's business.
+func TestSundayNightAgainstMonday(t *testing.T) {
+	loc, start, sh := rulesWeek(t)
+	staff := []StaffPay{{ID: 1, Name: "Ana", Active: true, Hourly: true}}
+	var rules domain.ScheduleRules
+	rules.Saved, rules.RestHours = true, 8
+	for i := range rules.Days {
+		rules.Days[i].Closed = true
+	}
+	sunday := sh(1, 1, "Ana", 6, 20, 6)
+	monday := func(id, from, hours int) domain.Shift {
+		s := sh(id, 1, "Ana", 7, from, hours)
+		s.Published = true
+		return s
+	}
+	check := func(shifts ...domain.Shift) []ScheduleWarning {
+		return weekWarnings(shifts, staff, rules, start, loc, start)
+	}
+	if got := check(sunday, monday(2, 6, 8)); len(got) != 1 || got[0].Kind != WarnRest || got[0].Blocking || got[0].Message != "Ana has only 4 hours off between Sun 8pm–2am and Mon 6am–2pm. Your rule is 8 hours." {
+		t.Errorf("4 hours off: %+v", got)
+	}
+	if got := check(sunday, monday(2, 1, 8)); len(got) != 1 || got[0].Kind != WarnOverlap || !got[0].Blocking || got[0].Key != "overlap:1-2" {
+		t.Errorf("booked twice for an hour: %+v", got)
+	}
+	if got := check(sunday, monday(2, 10, 8)); len(got) != 0 {
+		t.Errorf("8 hours off is enough: %+v", got)
+	}
+	if got := check(sh(9, 1, "Ana", 2, 9, 8), monday(2, 6, 8), monday(3, 13, 4), monday(4, 20, 2)); len(got) != 0 {
+		t.Errorf("both shifts are next week's: %+v", got)
+	}
+	// An overlap inside the week is still reported once.
+	if got := warningsOf(check(sh(5, 1, "Ana", 2, 9, 8), sh(6, 1, "Ana", 2, 12, 8)), WarnOverlap); len(got) != 1 {
+		t.Errorf("overlap inside the week: %+v", got)
+	}
+}

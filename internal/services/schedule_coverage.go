@@ -93,6 +93,9 @@ func weekWarnings(shifts []domain.Shift, staff []StaffPay, rules domain.Schedule
 			week = append(week, sh)
 		}
 	}
+	if rules.Saved {
+		out = overlapsIntoNextWeek(shifts, start, loc)
+	}
 	for _, w := range coverageWarnings(week, staff, start, loc) {
 		if w.Kind == WarnEmptyDay && rules.Saved {
 			continue
@@ -104,6 +107,15 @@ func weekWarnings(shifts []domain.Shift, staff []StaffPay, rules domain.Schedule
 		out = append(out, w)
 	}
 	return append(out, ruleWarnings(shifts, staff, rules, start, loc, now)...)
+}
+
+// overlapWarning says a person is booked for a and b at once.
+func overlapWarning(a, b domain.Shift, loc *time.Location) ScheduleWarning {
+	return ScheduleWarning{
+		Key: "overlap:" + itoa(a.ID) + "-" + itoa(b.ID), Kind: WarnOverlap, Blocking: true,
+		Message:  a.StaffName + " is booked twice: " + shiftLabel(a, loc) + " and " + shiftLabel(b, loc) + ". Change or delete one.",
+		ShiftIDs: []int{a.ID, b.ID},
+	}
 }
 
 func coverageWarnings(shifts []domain.Shift, staff []StaffPay, start time.Time, loc *time.Location) []ScheduleWarning {
@@ -133,11 +145,7 @@ func coverageWarnings(shifts []domain.Shift, staff []StaffPay, start time.Time, 
 				if !inWeek(a) && !inWeek(b) {
 					continue
 				}
-				out = append(out, ScheduleWarning{
-					Key: "overlap:" + itoa(a.ID) + "-" + itoa(b.ID), Kind: WarnOverlap, Blocking: true,
-					Message:  a.StaffName + " is booked twice: " + shiftLabel(a, loc) + " and " + shiftLabel(b, loc) + ". Change or delete one.",
-					ShiftIDs: []int{a.ID, b.ID},
-				})
+				out = append(out, overlapWarning(a, b, loc))
 			}
 		}
 	}

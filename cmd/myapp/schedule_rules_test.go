@@ -155,4 +155,16 @@ func TestScheduleOpenHoursAndRules(t *testing.T) {
 	if strings.Contains(office.page("/schedule?week=2030-01-28"), "Try this:") {
 		t.Error("Lax works Monday from midnight and can't take Sunday night")
 	}
+
+	// Ana's own Monday: too soon after one Sunday night, during the other.
+	office.expect(http.MethodPost, "/schedule/rules", url.Values{"rest": {"8"}}, "/schedule", "msg", "rules")
+	add(ana, "2030-02-11", "06:00", "14:00")
+	if !strings.Contains(office.page("/schedule?week=2030-02-04"), "Ana Lake has only 6 hours off between Sun 8pm") {
+		t.Error("Sunday's shift should be checked against Monday's rest")
+	}
+	add(ana, "2030-02-04", "03:00", "05:00")
+	if !strings.Contains(office.page("/schedule?week=2030-01-28"), "Ana Lake is booked twice: Sun 8pm–4am and Mon 3am–5am") {
+		t.Error("Sunday's shift runs into Monday's")
+	}
+	office.expect(http.MethodPost, "/schedule/publish", url.Values{"week": {"2030-01-28"}}, "/schedule", "err", "blocked")
 }

@@ -174,6 +174,28 @@ func uncoveredWarnings(shifts []domain.Shift, rules domain.ScheduleRules, start 
 	return out
 }
 
+// overlapsIntoNextWeek finds people whose shift this week runs into one of
+// theirs that starts next week. coverageWarnings sees the other overlaps.
+func overlapsIntoNextWeek(shifts []domain.Shift, start time.Time, loc *time.Location) []ScheduleWarning {
+	var out []ScheduleWarning
+	byStaff := shiftsByStaff(shifts)
+	for _, id := range sortedKeys(byStaff) {
+		for i, a := range byStaff[id] {
+			if !startsInWeek(a, start) {
+				continue
+			}
+			for _, b := range byStaff[id][i+1:] {
+				if !startsInWeek(b, start) && b.Start.Before(a.End) {
+					out = append(out, overlapWarning(a, b, loc))
+				}
+			}
+		}
+	}
+	return out
+}
+
+// restWarning names the short breaks next to a shift of this week, also
+// when the other shift is in the week before or after.
 func restWarning(p StaffPay, list []domain.Shift, rest int, start time.Time, loc *time.Location) (ScheduleWarning, bool) {
 	if rest <= 0 {
 		return ScheduleWarning{}, false
@@ -185,7 +207,7 @@ func restWarning(p StaffPay, list []domain.Shift, rest int, start time.Time, loc
 		off := b.Start.Sub(a.End)
 		// No time off at all is one long stretch or an overlap, which has
 		// its own warning.
-		if off <= 0 || off >= time.Duration(rest)*time.Hour || !startsInWeek(b, start) {
+		if off <= 0 || off >= time.Duration(rest)*time.Hour || !startsInWeek(a, start) && !startsInWeek(b, start) {
 			continue
 		}
 		key += ":" + itoa(int(a.End.Unix()/60)) + "-" + itoa(int(b.Start.Unix()/60))
