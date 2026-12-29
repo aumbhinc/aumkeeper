@@ -34,6 +34,9 @@ type ScheduleWarning struct {
 	Message  string
 	Blocking bool
 	ShiftIDs []int // shifts to edit, for blocking warnings
+	// Suggestion is one way out of it, with the shift to change.
+	Suggestion      string
+	SuggestionShift int
 }
 
 var (
@@ -69,7 +72,29 @@ func (s *ScheduleService) CoverageWarnings(ctx context.Context, workspaceID int,
 	if err != nil {
 		return nil, err
 	}
-	return coverageWarnings(shifts, staff, start, loc), nil
+	rules, err := s.Rules(ctx, workspaceID)
+	if err != nil {
+		return nil, err
+	}
+	return weekWarnings(shifts, staff, rules, start, loc, s.now()), nil
+}
+
+// weekWarnings is everything to look at before publishing. A business that
+// saved its open hours is told about uncovered hours instead of empty days,
+// so a day it is closed is not a warning.
+func weekWarnings(shifts []domain.Shift, staff []StaffPay, rules domain.ScheduleRules, start time.Time, loc *time.Location, now time.Time) []ScheduleWarning {
+	var out []ScheduleWarning
+	for _, w := range coverageWarnings(shifts, staff, start, loc) {
+		if w.Kind == WarnEmptyDay && rules.Saved {
+			continue
+		}
+		if w.Kind == WarnOvertime {
+			id, _ := strconv.Atoi(strings.Split(w.Key, ":")[1])
+			w.Suggestion, w.SuggestionShift, _ = suggestCover(id, shifts, staff, rules, start, loc, now)
+		}
+		out = append(out, w)
+	}
+	return append(out, ruleWarnings(shifts, staff, rules, start, loc, now)...)
 }
 
 func coverageWarnings(shifts []domain.Shift, staff []StaffPay, start time.Time, loc *time.Location) []ScheduleWarning {

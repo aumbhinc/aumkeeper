@@ -394,6 +394,8 @@ var exportQueries = []exportQuery{
 		"FROM shifts WHERE workspace_id = $1", "shifts.id", anyone, nil},
 	{"schedule_publications", []string{"id", "week_start", "published_at", "actor_email", "shift_count", "acknowledged"},
 		"FROM schedule_publications WHERE workspace_id = $1", "schedule_publications.id", anyone, nil},
+	{"schedule_rules", []string{"days", "rest_hours", "daily_hours", "notice_days", "updated_at"},
+		"FROM schedule_rules WHERE workspace_id = $1", "updated_at", anyone, nil},
 	{"time_entry_changes", []string{"id", "entry_id", "kind", "old_clock_in", "old_clock_out", "new_clock_in", "new_clock_out", "reason", "actor_email", "created_at"},
 		"FROM time_entry_changes WHERE workspace_id = $1", "time_entry_changes.id", anyone, nil},
 	{"improvement_plans", []string{"id", "staff_id", "notes", "status", "outcome", "baseline_rating", "baseline_reviews", "created_by_name", "created_at", "closed_at"},
