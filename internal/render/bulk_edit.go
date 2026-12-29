@@ -14,6 +14,8 @@ type BulkEditView struct {
 	Field, FieldLabel   string
 	Options             []BulkEditOption // for a field with fixed values
 	Number, Text        bool
+	People, Date        bool
+	Days, Way           string // how far a date moves, after a problem
 	Max                 int
 	Action, Find, Value string // what was typed, after a problem
 	Search, Status      string

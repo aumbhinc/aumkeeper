@@ -11,6 +11,16 @@ const (
 	ImportFailed  = "failed" // stopped after repeated errors; can be continued
 	ImportUndoing = "undoing"
 	ImportUndone  = "undone"
+
+	// A menu (#1103) is read before there is a draft to check.
+	ImportReading = "reading"
+	ImportUnread  = "unread" // it couldn't be read; Note says why
+)
+
+// Kinds of import.
+const (
+	ImportKindFile = "file" // a spreadsheet
+	ImportKindMenu = "menu" // a menu read from a web page, PDF or photo
 )
 
 // Outcomes of an imported row.
@@ -37,6 +47,33 @@ type ImportChange struct {
 	Brand       *[2]string `json:"brand,omitempty"`
 	Description *[2]string `json:"description,omitempty"`
 	Category    *[2]string `json:"category,omitempty"`
+	// MadeToOrder turns a stocked product into a dish made when it is
+	// ordered, or back (#1432). Only the owner's tick changes it.
+	MadeToOrder *[2]bool `json:"madeToOrder,omitempty"`
+	// Counted is the stock still on record when a dish becomes a stocked
+	// product with no count of its own from the file: those units are
+	// counted again as they are, so the owner is shown them and the row is
+	// left alone if they change before it runs. With a count from the file,
+	// Stock says both figures instead.
+	Counted *int64 `json:"counted,omitempty"`
+	// Priced is the price on record, in cents, of a product that the change
+	// makes a dish without changing its price (#1432). The dish sells at it
+	// with no stock limit, so the owner is shown it, and the row is left
+	// alone if the price changes before it runs.
+	Priced *int64 `json:"priced,omitempty"`
+}
+
+// FreeDish reports that the change makes a product a dish made to order
+// that will sell at 0, with no stock limit (#1432): the owner has to
+// confirm it, since that is far more often a missing price than a free dish.
+func (c ImportChange) FreeDish() bool {
+	if c.MadeToOrder == nil || !c.MadeToOrder[1] {
+		return false
+	}
+	if c.Price != nil {
+		return c.Price[1] <= 0
+	}
+	return c.Priced == nil || *c.Priced <= 0
 }
 
 // ImportText is an old and a new text. Key is its column in products.
@@ -60,7 +97,7 @@ func (c ImportChange) Texts() (out []ImportText) {
 
 // Empty reports that nothing changes.
 func (c ImportChange) Empty() bool {
-	return c.Price == nil && c.Cost == nil && c.Stock == nil && len(c.Texts()) == 0
+	return c.Price == nil && c.Cost == nil && c.Stock == nil && c.MadeToOrder == nil && len(c.Texts()) == 0
 }
 
 // ProductImport is one uploaded product file and what became of it.
@@ -73,6 +110,11 @@ type ProductImport struct {
 	File        []byte // stored rows; only loaded when asked for
 	Mapping     []byte // JSON
 	Revision    int
+	Kind        string
+	Note        string // how a menu was read, or why it wasn't
+	// WordingAllowed: the person who uploaded a menu said the business may
+	// use its descriptions. Without it none are kept.
+	WordingAllowed bool
 
 	Total, Created, Skipped, Failed int
 	Removed                         int    // products taken out again by an undo

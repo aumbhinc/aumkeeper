@@ -58,6 +58,10 @@ func TestGuideGroundingScopedToSessionPerson(t *testing.T) {
 	}
 	product(a.ws.ID, "Alpha beans")
 	product(b.ws.ID, "Bravo secret blend")
+	if _, err := pool.Exec(ctx, `INSERT INTO products (workspace_id, sku, name, price, track_stock) VALUES ($1,$2,'Alpha soup',8,FALSE)`,
+		a.ws.ID, fmt.Sprintf("S%d", tag)); err != nil {
+		t.Fatal(err)
+	}
 	remember := func(ws, user int, n aummemory.New) {
 		if _, err := mem.Remember(ctx, aummemory.Actor{WorkspaceID: ws, UserID: user}, n, now); err != nil {
 			t.Fatal(err)
@@ -81,7 +85,7 @@ func TestGuideGroundingScopedToSessionPerson(t *testing.T) {
 	owner := render(domain.Account{User: a.owner, Workspace: &wsA, Role: domain.RoleOwner})
 	member := render(domain.Account{User: a.member, Workspace: &wsA, Role: domain.RoleMember})
 
-	for _, want := range []string{"[Product: Alpha beans] Price $12.50; 4 in stock", "Alpha closes early on Sundays", "[Memory #", "[Sales report, 2026-12-12 to 2026-12-18] Net sales $0.00 from 0 completed orders"} {
+	for _, want := range []string{"[Product: Alpha beans] Price $12.50; 4 in stock", "[Product: Alpha soup] Price $8.00; made to order, so stock is not tracked", "Alpha closes early on Sundays", "[Memory #", "[Sales report, 2026-12-12 to 2026-12-18] Net sales $0.00 from 0 completed orders"} {
 		if !strings.Contains(owner, want) {
 			t.Errorf("owner facts lack %q:\n%s", want, owner)
 		}
@@ -123,3 +127,14 @@ func TestGuideHandlerGroundsQuestionsNotDrafts(t *testing.T) {
 type fakeProducts []domain.Product
 
 func (f fakeProducts) ListProducts(_ context.Context, _ int) ([]domain.Product, error) { return f, nil }
+
+// A business's prices reach the model in its own currency (#1342).
+func TestGuideGrounderUsesTheBusinessCurrency(t *testing.T) {
+	g := &GuideGrounder{Products: fakeProducts{{WorkspaceID: 1, Name: "Tea", Price: 1500, Status: domain.ProductStatusActive}}}
+	for code, want := range map[string]string{"NPR": "Price Rs 1,500.00;", "USD": "Price $1,500.00;"} {
+		facts := g.Facts(context.Background(), domain.Account{Workspace: &domain.Workspace{ID: 1, Currency: code}})
+		if len(facts) != 1 || !strings.HasPrefix(facts[0].Text, want) {
+			t.Errorf("%s: %+v", code, facts)
+		}
+	}
+}

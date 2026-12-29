@@ -31,6 +31,8 @@ type ProductsHandler struct {
 	ProductService *services.ProductService // nil when no database is configured
 	// Online is the online store's database; nil hides it on product pages.
 	Online repository.CommerceDB
+	// Ingredients keeps what made-to-order dishes use; nil hides it (#1529).
+	Ingredients *services.IngredientService
 	// TaxCategories lists the business's tax categories; nil offers none.
 	TaxCategories TaxCategoryLister
 }
@@ -424,7 +426,7 @@ func productRows(r *http.Request, products []domain.Product) ([]render.ProductRo
 			ID:          p.ID, SKU: p.SKU, Name: p.Name, Description: p.Description,
 			Category: p.Category, Unit: p.Unit, Price: p.Price, Cost: p.Cost,
 			StockQuantity: p.StockQuantity, ReorderLevel: p.ReorderLevel,
-			Status: p.Status, LowStock: p.NeedsReorder(), OutOfStock: p.OutOfStock(), NotCounted: p.NotCounted,
+			Status: p.Status, LowStock: p.NeedsReorder(), OutOfStock: p.OutOfStock(), NotCounted: p.NotCounted, MadeToOrder: p.MadeToOrder, SoldOut: p.SoldOut,
 			ImageURL: productImageURL(p), ThumbURL: productThumbURL(p), Initial: initial(p.Name),
 		}
 		// The template shows these three only to those who may see cost. With
@@ -434,6 +436,8 @@ func productRows(r *http.Request, products []domain.Product) ([]render.ProductRo
 		row.Markup, _ = markup(kept, p.Cost)
 		row.BelowCost = belowCost(kept, p.Cost)
 		switch {
+		case p.MadeToOrder:
+			row.StockPercent = 100
 		case p.StockQuantity <= 0:
 			row.StockPercent = 0
 		case p.ReorderLevel > 0:
@@ -456,7 +460,7 @@ func productRows(r *http.Request, products []domain.Product) ([]render.ProductRo
 				sum.LowNames = append(sum.LowNames, p.Name)
 			}
 		}
-		if p.Status == domain.ProductStatusActive && p.ReorderLevel <= 0 {
+		if p.Status == domain.ProductStatusActive && !p.MadeToOrder && p.ReorderLevel <= 0 {
 			sum.NoReorderLevel++
 		}
 		if p.Status == domain.ProductStatusActive && p.NotCounted {
@@ -476,7 +480,7 @@ func productRows(r *http.Request, products []domain.Product) ([]render.ProductRo
 		if row.OutOfStock {
 			sum.OutOfStock++
 		}
-		if p.StockQuantity > 0 {
+		if p.StockQuantity > 0 && !p.MadeToOrder {
 			sum.CostValue += p.Cost * float64(p.StockQuantity)
 			sum.RetailValue += p.Price * float64(p.StockQuantity)
 		}

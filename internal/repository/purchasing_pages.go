@@ -46,7 +46,7 @@ type PurchasableProduct struct {
 func PurchasableProducts(ctx context.Context, q poReader, ws int) ([]PurchasableProduct, error) {
 	rows, err := q.Query(ctx, `
 		SELECT id, sku, name, stock_quantity, round(cost * 100)::bigint
-		FROM products WHERE workspace_id = $1 AND status = $2
+		FROM products WHERE workspace_id = $1 AND status = $2 AND track_stock
 		ORDER BY lower(name), id LIMIT 2000`, ws, domain.ProductStatusActive)
 	if err != nil {
 		return nil, fmt.Errorf("list products: %w", err)

@@ -416,7 +416,7 @@ func newLargeCatalogTill(t *testing.T, schema string, n int, viewport chromedp.A
 	b.largeCatalog = newLargeCatalog(t, context.Background(), dbURL, schema, n)
 	t.Chdir("../..")
 	srv := httptest.NewUnstartedServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if r.URL.Path == "/products/rows" || r.URL.Path == "/addorder/products" {
+		if r.URL.Path == "/products/rows" || r.URL.Path == "/addorder/products" || r.URL.Path == "/products/counts/rows" {
 			if b.down.Load() {
 				http.Error(w, "down", http.StatusBadGateway)
 				return

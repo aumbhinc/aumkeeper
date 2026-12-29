@@ -104,7 +104,7 @@ func (s *CatalogService) Build(ctx context.Context, workspaceID int, business st
 		if opts.Category != "" && !strings.EqualFold(strings.TrimSpace(p.Category), strings.TrimSpace(opts.Category)) {
 			continue
 		}
-		if !opts.IncludeOutOfStock && p.StockQuantity <= 0 {
+		if !opts.IncludeOutOfStock && p.StockQuantity <= 0 && !p.MadeToOrder {
 			continue
 		}
 		items = append(items, p)
@@ -399,7 +399,10 @@ func renderCatalog(business string, opts CatalogOptions, items []domain.Product,
 		if opts.ShowStock && !p.NotCounted {
 			pdf.SetFont("Helvetica", "", 8.5)
 			stock := fmt.Sprintf("%d in stock", p.StockQuantity)
-			if p.StockQuantity <= 0 {
+			if p.MadeToOrder {
+				setTextColor(pdf, brand.Done)
+				stock = "Made to order"
+			} else if p.StockQuantity <= 0 {
 				setTextColor(pdf, brand.Problem)
 				stock = "Out of stock"
 			} else {

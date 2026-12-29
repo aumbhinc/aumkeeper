@@ -27,6 +27,10 @@ type ProductReportRow struct {
 	SalesCents int64
 	CostCents  int64
 	CostKnown  bool
+	// MadeToOrder: some of its lines are made-to-order dishes (#1158), whose
+	// cost is the owner's estimate, not one the books hold, so its profit and
+	// margin are incomplete. On the total, some row is.
+	MadeToOrder bool
 }
 
 // Profit is the gross profit in cents, if the cost is known.
