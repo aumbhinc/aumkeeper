@@ -371,6 +371,39 @@ func TestStockCountFile(t *testing.T) {
 	want("put back, delivery and sale kept", chips, 15)
 	want("put back", juice, 0)
 
+	// Made to order (#1158) keeps no stock: such a product isn't on the sheet
+	// or counted, a draft from before changes nothing, and an undo leaves it.
+	track := func(id int, on bool) {
+		t.Helper()
+		if _, err := pool.Exec(ctx, `UPDATE products SET track_stock = $2 WHERE id = $1`, id, on); err != nil {
+			t.Fatal(err)
+		}
+	}
+	made, _ := send(map[string]string{"token": "count-made-1"}, "SKU,Counted\n00123,20\nJUICE,6")
+	post(made, url.Values{"action": {"post"}}, http.StatusSeeOther, "done=posted")
+	draft, _ := send(map[string]string{"token": "count-made-2"}, "SKU,Counted\n00123,30\nJUICE,7")
+	stale := undoFields(office.page(made + "?undo=1"))
+	track(chips, false)
+	post(made, stale, http.StatusConflict, "")
+	want("the undo changed with the product", juice, 6)
+	if p := office.page(made + "?undo=1"); !strings.Contains(p, "Made to order now") || !strings.Contains(p, "Stock is put back for 1 product,") {
+		t.Error("the page doesn't say that a made-to-order product stays")
+	}
+	post(draft, url.Values{"action": {"post"}}, http.StatusSeeOther, "done=posted")
+	want("a draft from before", chips, 20)
+	want("the rest of the draft", juice, 7)
+	post(draft, undoForm(draft), http.StatusSeeOther, "done=undone")
+	post(made, undoForm(made), http.StatusSeeOther, "done=undone")
+	want("left alone by the undo", chips, 20)
+	want("undone beside it", juice, 0)
+	if s := office.do(http.MethodGet, "/products/counts/sheet.csv", nil).Body.String(); strings.Contains(s, "Chips") || !strings.Contains(s, "Juice") {
+		t.Errorf("a made-to-order product is on the count sheet: %s", s)
+	}
+	if to, body := send(map[string]string{"list": "SKU,Counted\n00123,4"}, ""); to != "" || !strings.Contains(body, "made to order") {
+		t.Errorf("a made-to-order product was counted: %q", to)
+	}
+	track(chips, true)
+
 	// Files that can't be used say why, keep what was typed and save nothing.
 	var before, after int
 	if err := pool.QueryRow(ctx, `SELECT count(*) FROM stock_counts`).Scan(&before); err != nil {

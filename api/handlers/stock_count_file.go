@@ -290,7 +290,7 @@ func countCSV(w http.ResponseWriter, name string) func(cells ...string) {
 	}
 }
 
-// sheet is every active product to count on. Counted is empty, and what is
+// sheet is every active product that keeps stock, to count on. Counted is empty, and what is
 // left empty is not counted.
 func (h *StockCountHandler) sheet(w http.ResponseWriter, r *http.Request) {
 	products, err := repository.CountProducts(r.Context(), h.DB, workspaceID(r))
@@ -302,7 +302,7 @@ func (h *StockCountHandler) sheet(w http.ResponseWriter, r *http.Request) {
 	line := countCSV(w, "aumkeeper-count-sheet.csv")
 	line(slices.Clone(services.CountSheetColumns)...)
 	for _, p := range products {
-		if !p.Active {
+		if !p.Active || p.MadeToOrder {
 			continue
 		}
 		barcode, expected := "", strconv.Itoa(p.Stock)

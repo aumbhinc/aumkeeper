@@ -12,9 +12,10 @@ import (
 // neverCounted is the one rule for stock nobody has ever told us (#1650), as
 // SQL on a product p: its stock is 0, nothing ever moved it, and no posted
 // stock count found it at 0. An import without a stock column leaves
-// products this way, and that 0 is a blank, not an empty shelf. A count that was undone
-// says nothing (#1747). Readers in
-// Go use domain.Product.NotCounted, which is this expression.
+// products this way, and that 0 is a blank, not an empty shelf. A count that
+// was undone says nothing (#1747). Readers in Go use
+// domain.Product.NotCounted, which is this expression. A made-to-order
+// product (#1158) keeps no stock at all, so it is never "not counted".
 //
 // ws is the workspace's placeholder, such as "$1". It is not p.workspace_id
 // so that the posted counts are read once for the query, not once for each
@@ -27,7 +28,7 @@ import (
 // for every product (10 seconds and more for 10,000) when work_mem was
 // small, the counts were many or the statistics were old.
 func neverCounted(ws string) string {
-	return `(p.stock_quantity = 0
+	return `(p.track_stock AND p.stock_quantity = 0
 		AND NOT EXISTS (SELECT 1 FROM stock_movements nm WHERE nm.product_id = p.id AND NOT nm.undone)
 		AND NOT COALESCE((SELECT jsonb_object_agg(z.product_id, 0) FROM (
 			SELECT DISTINCT nl.product_id FROM stock_counts nc JOIN stock_count_lines nl ON nl.count_id = nc.id

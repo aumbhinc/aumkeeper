@@ -72,8 +72,10 @@ type CountProduct struct {
 	Active     bool
 	Stock      int
 	NotCounted bool
-	Codes      []CountCode
-	Packs      []CountPack
+	// MadeToOrder products keep no stock, so there is nothing to count.
+	MadeToOrder bool
+	Codes       []CountCode
+	Packs       []CountPack
 }
 
 // CountCode is a barcode, or a pack's own SKU. PackID is 0 for one unit.
@@ -109,6 +111,7 @@ type StockCountLine struct {
 	CountedSince  bool
 	AppliedChange *int
 	Cost          float64 // recorded cost of one unit now, 0 when unknown
+	MadeToOrder   bool    // keeps no stock now, so nothing is changed (#1158)
 }
 
 // Variance is counted minus expected: + found, − missing.

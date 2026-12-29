@@ -428,7 +428,10 @@ func countNumber(v string, signed bool) (n int, why string) {
 			return 0, "The number has to be a whole number."
 		}
 	}
-	t = ungroup(strings.TrimPrefix(t, "+"))
+	t, plus := strings.CutPrefix(t, "+")
+	if t = ungroup(strings.TrimSpace(t)); plus && strings.HasPrefix(t, "-") { // "+-3" could be either
+		return 0, "The number has to be a whole number."
+	}
 	if whole, zeros, ok := strings.Cut(t, "."); ok && whole != "" && strings.Trim(zeros, "0") == "" {
 		t = whole
 	}
@@ -556,6 +559,19 @@ func PlanCountFile(sheets []sheetimport.Sheet, products []domain.CountProduct, o
 			leave("This product isn't active. Make it active first.")
 			continue
 		}
+		if p.MadeToOrder {
+			leave("This product is made to order, so AumKeeper keeps no stock of it.")
+			continue
+		}
+		var pack *domain.CountPack // the one the code is for
+		if m.pack != 0 {
+			k := slices.IndexFunc(p.Packs, func(k domain.CountPack) bool { return k.ID == m.pack })
+			if k < 0 {
+				leave("This code is for a pack that is no longer used. Use the product's own code.")
+				continue
+			}
+			pack = &p.Packs[k]
+		}
 
 		n := 0
 		if cols.number >= 0 {
@@ -570,17 +586,12 @@ func PlanCountFile(sheets []sheetimport.Sheet, products []domain.CountProduct, o
 					continue
 				}
 			}
-			if m.pack != 0 {
-				k := slices.IndexFunc(p.Packs, func(k domain.CountPack) bool { return k.ID == m.pack })
-				if k < 0 {
-					leave("This code is for a pack that is no longer used. Use the product's own code.")
+			if pack != nil {
+				if unit != "" && per != pack.Units {
+					leave(fmt.Sprintf("The code is for %s, but the line says %q.", pack.Name, cutTo(unit)))
 					continue
 				}
-				if unit != "" && per != p.Packs[k].Units {
-					leave(fmt.Sprintf("The code is for %s, but the line says %q.", p.Packs[k].Name, cutTo(unit)))
-					continue
-				}
-				per = p.Packs[k].Units
+				per = pack.Units
 			}
 			n *= per
 		} else {
@@ -593,7 +604,13 @@ func PlanCountFile(sheets []sheetimport.Sheet, products []domain.CountProduct, o
 				n, why = countNumber(loose, signed)
 			}
 			per := 1
-			if why == "" && full != 0 {
+			switch {
+			case why != "":
+			case pack != nil && strings.Contains(nameKey(pack.Name), "case"):
+				per = pack.Units // the code says which case
+			case pack != nil:
+				why = fmt.Sprintf("The code is for %s, but the line counts cases. Use the product's own code, or the code of the case.", pack.Name)
+			case full != 0:
 				per, why = countUnits(p, "case")
 			}
 			if why != "" {

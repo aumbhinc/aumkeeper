@@ -141,6 +141,8 @@ func orderError(err error) error {
 	switch {
 	case errors.As(err, &dated):
 		return &SaleDateError{Today: dated.Today}
+	case errors.As(err, &short) && short.SoldOut:
+		return &FieldError{"items", short.Product + " is marked sold out. Put it back on sale from its product page to sell it."}
 	case errors.As(err, &short):
 		return &FieldError{"items", fmt.Sprintf("Not enough stock: only %d of %s left.", short.Available, short.Product)}
 	case errors.Is(err, repository.ErrNotFound):
@@ -370,6 +372,11 @@ var ErrOrderStatus = errors.New("only open orders can be fulfilled or cancelled"
 // that has an invoice that is not void.
 var ErrOrderInvoiced = errors.New("void the order's invoice before cancelling it")
 
+// ErrOrderInvoiceVoided is returned by SetOrderStatus when fulfilling an
+// order whose invoice was voided: it can't have a second one, so nothing
+// changes (#1662).
+var ErrOrderInvoiceVoided = errors.New("the order's invoice was voided; cancel it and place a new order")
+
 // SetOrderStatus marks an open order fulfilled or cancelled (cancelling
 // restocks it). repository.ErrNotFound for an unknown order.
 func (s *OrderService) SetOrderStatus(ctx context.Context, workspaceID, orderID int, status string) error {
@@ -385,6 +392,8 @@ func (s *OrderService) SetOrderStatus(ctx context.Context, workspaceID, orderID 
 		return ErrOrderStatus
 	case errors.Is(err, repository.ErrOrderInvoiced):
 		return ErrOrderInvoiced
+	case errors.Is(err, repository.ErrOrderInvoiceVoided):
+		return ErrOrderInvoiceVoided
 	}
 	return err
 }

@@ -14,6 +14,9 @@ type StockCountView struct {
 	Business      int      // keys the numbers kept on the device
 	Closed        []string // form tokens of posted or discarded counts
 	File          *CountFileForm
+	// Paged is set when the catalog is too large to send whole: Products
+	// are then one page of it (#1395).
+	Paged *CountPage
 }
 
 // CountFileForm is the page that reads a count from a file (#1747).
@@ -23,6 +26,15 @@ type CountFileForm struct {
 	Now                string // "now", "earlier" or not answered yet
 	Zone               string // the business's time zone, beside When
 	Token              string
+}
+
+// CountPage is the part of a large catalog that the count form shows.
+type CountPage struct {
+	Total int    // active products in all
+	Found int    // those that match Query
+	Shown int    // the first ones, on the page as it opens
+	Query string // what was searched for, "" for the first page
+	Next  int    // offset of the next rows, 0 when there are none
 }
 
 // CountProductRow is a product on the new count form.

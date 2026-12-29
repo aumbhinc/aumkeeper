@@ -106,6 +106,8 @@ type RenderData struct {
 	Feature FeaturePage
 	// BusinessPlan is the free business plan tool.
 	BusinessPlan *BusinessPlanView
+	// Ingredients is what a made-to-order dish uses (/products/{id}/ingredients).
+	Ingredients IngredientsView
 	// StaffBulk is the page that adds many staff at once (/staffs/import).
 	StaffBulk StaffBulkView
 	// ListImport adds many tasks, customers or orders at once.
@@ -199,6 +201,8 @@ type RenderData struct {
 	Launch LaunchView
 	// Support is the support cases pages (#460).
 	Support SupportView
+	// FoodCosts is the Food cost & accounting page (#1540).
+	FoodCosts FoodCostsView
 	// Targets is the targets page (#465).
 	Targets TargetsView
 
@@ -270,11 +274,17 @@ type RenderData struct {
 	MyDay MyDayView
 	// Checklists is the daily checklist progress and management page (/checklists).
 	Checklists ChecklistsView
+	// RoutineImport is what a spreadsheet of routines would add (#1427).
+	RoutineImport RoutineImportView
 	// Routines is the routines setup page, and Round one round or a report.
 	Routines RoutinesView
 	Round    RoundView
 	Report   RoutineReportView
 	Workload WorkloadView
+	Results  ResultsView
+	Week     WeekView
+	// Fit is a published week's crew against the routines (#1429).
+	Fit CrewFitView
 	// Catalog is the view model for the catalog page.
 	Catalog CatalogView
 
@@ -372,7 +382,12 @@ type LedgerView struct {
 	Entries               []LedgerRow
 
 	// Add entry form.
-	Form              LedgerForm
+	Form        LedgerForm
+	SellsFood   bool                // offer "Food bought"
+	AddFood     bool                // the form is for food: it opens with only the amount to fill in
+	PayAccounts []FoodAccountOption // what food can be paid from, when that is posted (#1540)
+	// FoodPostsWhen says which dates of food bought go into the books.
+	FoodPostsWhen     string
 	IncomeCategories  []string
 	ExpenseCategories []string
 
@@ -418,6 +433,8 @@ type LedgerForm struct {
 	Amount      string
 	// RequestKey is the form's one-time key.
 	RequestKey string
+	// PaidFrom is the account food was paid from (#1540).
+	PaidFrom string
 }
 
 // ExecutiveView is everything the executive report renders.
@@ -461,6 +478,12 @@ type ExecutiveView struct {
 	TaxOnBooks         *TaxOnBooksView
 	GrossProfit        float64
 	GrossProfitKnown   bool
+	EstimatedFoodCost  float64
+	UncountedCost      float64
+	FoodBought         float64
+	FoodInBooks        float64
+	BooksGap           string // what the books are missing about food
+	Food               bool   // show the two side by side
 	MissingSalesCosts  int64
 	MissingReturnCosts int64
 	// MissingCost names the products whose sales lack a cost, when gross
@@ -552,6 +575,9 @@ type ProductReportRow struct {
 	Margin         string
 	CostKnown      bool
 	HasMargin      bool
+	// MadeToOrder: the cost is the owner's estimate for a dish (#1158), so
+	// the profit and margin are incomplete. On the total, some row's is.
+	MadeToOrder bool
 }
 
 // DayBar is one day in the sales chart; Pct is its height (0-100).
@@ -642,8 +668,10 @@ type InvoiceRow struct {
 	SellerNumber, SellerNumberLabel string
 	IssueDate                       string
 	DueDate                         string
-	PaidOn                          string
-	Amount                          float64
+	// IssueISO and DueISO fill the change dates form ("2026-10-29").
+	IssueISO, DueISO, OrderDate string
+	PaidOn                      string
+	Amount                      float64
 	// Status is unpaid, overdue, paid or void.
 	Status      string
 	StatusLabel string // "Unpaid", "Overdue", "Paid", "Void"
@@ -783,6 +811,7 @@ type DashboardView struct {
 	// yet (#398). It sends a product-less workspace through the product form
 	// and back to the sale.
 	FirstSaleShow                 bool
+	MenuImport                    bool // Aum can read a menu into the first products (#1103)
 	FirstSaleHref, FirstSaleLabel string
 	FirstSaleHint                 string
 
@@ -1231,11 +1260,12 @@ type OrderReceipt struct {
 }
 
 type ReceiptReturnItem struct {
-	ID        int
-	Name      string
-	Sold      int // quantity sold on the original sale
-	Returned  int // already returned in earlier reversals
-	Available int // still returnable
+	MadeToOrder bool // nothing goes back to stock
+	ID          int
+	Name        string
+	Sold        int // quantity sold on the original sale
+	Returned    int // already returned in earlier reversals
+	Available   int // still returnable
 }
 
 // ReturnLine is one item in a return being reviewed, before it is recorded.
@@ -1295,9 +1325,11 @@ type OrderRow struct {
 	Breakdown          bool
 	// Open orders can be marked fulfilled or cancelled.
 	Open bool
-	// InvoiceID / InvoiceCode are set when the order has an invoice.
+	// InvoiceID / InvoiceCode are set when the order has an invoice;
+	// InvoiceVoid when that invoice was voided.
 	InvoiceID   int
 	InvoiceCode string
+	InvoiceVoid bool
 }
 
 // OrderItemRow is one product line of an order.
@@ -1343,6 +1375,9 @@ type OrderOption struct {
 	// Products only: price and stock, for the form's running total.
 	Price float64
 	Stock int
+	// MadeToOrder products are sold without tracking stock (#1158); Stock
+	// then holds a large limit and the page says "Made to order".
+	MadeToOrder bool
 	// Name and Sub show the choice: a product's name and SKU, or a
 	// customer's name and company / email / phone. Search is the text the
 	// search box matches; Category and Thumb are for products.
@@ -1375,6 +1410,7 @@ type ProductFormData struct {
 	Cost                                                      string
 	StockQuantity                                             string
 	ReorderLevel                                              string
+	MadeToOrder                                               bool
 	Status                                                    string
 	RequestKey                                                string // the add form's one-time key
 	TaxCategory                                               string // a category's id, "0" for the standard rate
@@ -1408,6 +1444,9 @@ type ProductRow struct {
 	BelowCost bool
 	// OutOfStock is set at zero stock (LowStock is set too when tracked).
 	OutOfStock bool
+	// MadeToOrder is set for a product sold without tracking stock (#1158).
+	MadeToOrder bool
+	SoldOut     bool // off sale for now
 	// NotCounted is set when nobody has counted it yet: the stock is unknown.
 	NotCounted bool
 	// MinAge is the product's age restriction, 0 when none (#1166).
@@ -1973,6 +2012,16 @@ type StaffToDo struct {
 
 // TasksView is everything the task list and add task pages render.
 type TasksView struct {
+	ProjectTools, ProjectsUnavailable bool
+	Milestones                        []domain.TaskMilestone
+	// ByProject shows Rows top down: Projects, then Loose (tasks outside
+	// any project). Narrowed means a filter hides some tasks.
+	ByProject, Narrowed bool
+	Projects            []TaskProject
+	Loose               []TaskRow
+	// MilestoneChoices are the places a task can go, on the task form.
+	MilestoneChoices []Option
+
 	Unavailable       bool
 	IssuesUnavailable bool
 	Notice            string
@@ -1993,6 +2042,9 @@ type TasksView struct {
 	// CanDelete is set for owners and admins. They can also cancel tasks
 	// and rate finished ones.
 	CanDelete bool
+	// BulkMax is how many tasks one bulk action can change; Select all
+	// stops there.
+	BulkMax int
 
 	// Add task form.
 	Form       TaskForm
@@ -2004,19 +2056,47 @@ type TasksView struct {
 	Next string
 }
 
+// TaskProject is one project with its milestones, for the By project view.
+type TaskProject struct {
+	ID                  int
+	Name                string
+	Target, TargetLabel string // "2027-02-01", "Feb 1, 2027"
+	Completed           int    // finished milestones
+	// Rolled up from the milestones. OpenIssues counts the tasks listed.
+	Done, Total, OpenIssues int
+	Overdue                 bool
+	Milestones              []TaskProjectMilestone
+	// Hidden is set when a filter leaves nothing to show here.
+	Hidden bool
+}
+
+// TaskProjectMilestone is one milestone with the tasks the page lists.
+type TaskProjectMilestone struct {
+	ID            int
+	Name          string
+	Due, DueLabel string
+	Done, Total   int
+	Overdue       bool
+	OpenIssues    int
+	Rows          []TaskRow
+}
+
 // TaskAttention counts the open tasks that need action now. ToCheck and
 // Unassigned are only counted for owners and admins.
 type TaskAttention struct {
 	Overdue, DueToday, ToCheck, Unassigned int
+	Day, Upcoming, Issues, Rework          int
 }
 
 // Any reports whether any task needs attention.
 func (a TaskAttention) Any() bool {
-	return a.Overdue+a.DueToday+a.ToCheck+a.Unassigned > 0
+	return a.Overdue+a.DueToday+a.ToCheck+a.Unassigned+a.Issues+a.Rework > 0
 }
 
 // TaskRow is one task in a list.
 type TaskRow struct {
+	Milestone     string
+	MilestoneID   int
 	PickupOrderID int
 	ID            int
 	Title         string
@@ -2085,6 +2165,8 @@ type TaskForm struct {
 	NeedsCheck bool
 	// Repeat is how often it comes back (domain.TaskRepeat*).
 	Repeat string
+	// MilestoneID is the milestone it belongs to, or "".
+	MilestoneID string
 }
 
 type Renderer struct {
@@ -2293,14 +2375,18 @@ type FeedbackRow struct {
 
 // ProductDetailView is everything the product page shows.
 type ProductDetailView struct {
-	Locations     []domain.StockLocation
-	LocationError bool
-	ID            int
-	Name          string
-	Initial       string
-	ImageURL      string
-	Status        string
-	StatusTag     string // draft, active, …: for the badge
+	// CanUseIngredients shows the ingredient list of a made-to-order product;
+	// Ingredients is how many it has (#1529).
+	CanUseIngredients bool
+	Ingredients       int
+	Locations         []domain.StockLocation
+	LocationError     bool
+	ID                int
+	Name              string
+	Initial           string
+	ImageURL          string
+	Status            string
+	StatusTag         string // draft, active, …: for the badge
 	// Form holds the details as saved (or as typed, after an error).
 	Form ProductFormData
 	// Version is the product's last change time, so a save can tell when
@@ -2328,8 +2414,11 @@ type ProductDetailView struct {
 	Reorder    int
 	LowStock   bool
 	OutOfStock bool
-	NotCounted bool // nobody has counted it yet; Stock is 0 but unknown
-	Reasons    []Choice
+	// MadeToOrder products are sold without tracking stock (#1158).
+	MadeToOrder bool
+	SoldOut     bool // off sale for now
+	NotCounted  bool // nobody has counted it yet; Stock is 0 but unknown
+	Reasons     []Choice
 	// ReceiptKey is the receive form's one-time key; ReceivePacks are the
 	// pack sizes a delivery can be counted in. Receipt explains the
 	// delivery just recorded.
@@ -2346,6 +2435,9 @@ type ProductDetailView struct {
 	// Age is the product's age restriction (#1166); nil when the viewer
 	// can't change it.
 	Age *ProductAgeView
+	// Prep is the product's usual preparation time (#1555); nil when the
+	// viewer can't change it.
+	Prep *ProductPrepView
 
 	Notice string
 	Error  string
@@ -2694,6 +2786,17 @@ type ScheduleView struct {
 	UndoRepeat int
 	// Repeat is the form for repeating a day or a shift on other days.
 	Repeat *ScheduleRepeatView
+	// Letterhead heads the printed week and the PDF.
+	Letterhead ScheduleLetterhead
+	// RoutineFit says when a published week's crew can't do the routines
+	// that are on (#1429).
+	RoutineFit *RoutineFitNotice
+}
+
+// ScheduleLetterhead is the business on a printed schedule. Contact is its
+// address and phone on one line, "" when neither is saved.
+type ScheduleLetterhead struct {
+	Name, Contact string
 }
 
 // ScheduleRepeatView is the "repeat on other days" form (#1738).
@@ -2875,7 +2978,10 @@ type AIUsageView struct {
 	AtCap               bool
 	Stopped             bool   // the platform stop is on
 	OwnerCap            string // the owner's own cap in dollars, "" when none
-	Features            []AIFeatureUse
+	// LabelUSD says "US dollars" at the cap field: the business uses another
+	// currency (#1343).
+	LabelUSD bool
+	Features []AIFeatureUse
 }
 
 // AIFeatureUse is one feature's line on the AI spending card.

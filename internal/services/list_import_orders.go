@@ -240,7 +240,7 @@ func (s *ListImportService) planOrders(ctx context.Context, workspaceID int, pla
 		}
 		for id, n := range need {
 			if _, ok := left[id]; !ok {
-				left[id] = items[id].StockQuantity
+				left[id] = items[id].SellableStock()
 			}
 			if left[id] < n && row.Outcome == ListAdd {
 				row.Outcome, row.Reason = ListFix, fmt.Sprintf("Not enough stock: only %d of %s left for this order.", max(left[id], 0), items[id].Name)

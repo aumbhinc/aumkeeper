@@ -59,18 +59,19 @@ func TestExecutiveReportIntegration(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	for _, id := range []int{o1.ID, o2.ID} {
-		if err := orders.SetStatus(ctx, ws.ID, id, domain.OrderStatusFulfilled); err != nil {
-			t.Fatal(err)
-		}
-	}
-
+	// o1 is invoiced before it is fulfilled. Fulfilling o2 issues its
+	// invoice today (#1662), after the report's range.
 	invoices := NewInvoiceRepository(New(pool))
 	inv, err := invoices.Create(ctx, ws.ID, o1.ID, d(2), d(3)) // due Dec 3: overdue on Dec 5
 	if err != nil {
 		t.Fatal(err)
 	}
 	_ = inv
+	for _, id := range []int{o1.ID, o2.ID} {
+		if err := orders.SetStatus(ctx, ws.ID, id, domain.OrderStatusFulfilled); err != nil {
+			t.Fatal(err)
+		}
+	}
 
 	// Staff: one 8h shift inside the range, one shift straddling its end.
 	var staffID int
@@ -95,7 +96,9 @@ func TestExecutiveReportIntegration(t *testing.T) {
 	if len(s.DailySales) != 5 || s.DailySales[1].Amount != 30 || s.DailySales[3].Amount != 10 || s.DailySales[0].Amount != 0 {
 		t.Errorf("daily: %+v", s.DailySales)
 	}
-	if s.Invoiced != 30 || s.Collected != 0 || s.Outstanding != 30 || s.Overdue != 30 || s.OverdueCount != 1 {
+	// Outstanding is what is owed now: o1's $30.00 and o2's $10.00, whose
+	// invoice fulfilling it issued (#1662).
+	if s.Invoiced != 30 || s.Collected != 0 || s.Outstanding != 40 || s.Overdue != 30 || s.OverdueCount != 1 {
 		t.Errorf("invoices: %+v", s)
 	}
 	if len(s.TopProducts) != 2 || s.TopProducts[0] != (domain.RankedAmount{Name: "Rice", Quantity: 3, Amount: 30}) {

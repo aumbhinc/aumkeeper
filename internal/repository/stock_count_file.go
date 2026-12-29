@@ -29,7 +29,7 @@ var (
 // the packs in use, for matching a counted file.
 func CountProducts(ctx context.Context, db StockCountDB, workspaceID int) ([]domain.CountProduct, error) {
 	rows, err := db.Query(ctx, `
-		SELECT p.id, p.name, COALESCE(p.sku, ''), COALESCE(p.unit, ''), COALESCE(p.category, ''), p.status = 'active', p.stock_quantity, `+neverCounted("$1")+`
+		SELECT p.id, p.name, COALESCE(p.sku, ''), COALESCE(p.unit, ''), COALESCE(p.category, ''), p.status = 'active', p.stock_quantity, `+neverCounted("$1")+`, NOT p.track_stock
 		FROM products p WHERE p.workspace_id = $1 ORDER BY lower(p.name), p.id`, workspaceID)
 	if err != nil {
 		return nil, fmt.Errorf("products to count: %w", err)
@@ -37,7 +37,7 @@ func CountProducts(ctx context.Context, db StockCountDB, workspaceID int) ([]dom
 	var out []domain.CountProduct
 	at := map[int]int{}
 	var p domain.CountProduct
-	if _, err := pgx.ForEachRow(rows, []any{&p.ID, &p.Name, &p.SKU, &p.Unit, &p.Category, &p.Active, &p.Stock, &p.NotCounted}, func() error {
+	if _, err := pgx.ForEachRow(rows, []any{&p.ID, &p.Name, &p.SKU, &p.Unit, &p.Category, &p.Active, &p.Stock, &p.NotCounted, &p.MadeToOrder}, func() error {
 		at[p.ID] = len(out)
 		out = append(out, p)
 		return nil
@@ -145,10 +145,12 @@ func LeaveOutRecounted(ctx context.Context, db StockCountDB, workspaceID, id int
 // undoSQL is what undoing a posted count would do now. A product whose stock
 // was set by a newer count is left alone: that count saw the shelf after this
 // one, and putting back a difference would make it wrong. So is one that has
-// since sold what would be taken away.
+// since sold what would be taken away, and one that no longer keeps stock.
 const undoSQL = `
 	SELECT l.product_id, p.name, COALESCE(p.sku, ''), p.stock_quantity, -l.applied_change,
-	       CASE WHEN EXISTS (SELECT 1 FROM stock_movements m WHERE m.product_id = l.product_id
+	       CASE WHEN NOT p.track_stock
+	            THEN 'Made to order now, so it has no stock to put back.'
+	            WHEN EXISTS (SELECT 1 FROM stock_movements m WHERE m.product_id = l.product_id
 	                         AND m.id > l.movement_id AND m.reason = 'counted' AND NOT m.undone)
 	              OR EXISTS (SELECT 1 FROM stock_count_lines nl JOIN stock_counts nc ON nc.id = nl.count_id
 	                         WHERE nl.product_id = l.product_id AND nl.count_id <> l.count_id
@@ -202,6 +204,7 @@ func UndoneZeros(ctx context.Context, q interface {
 	var n int
 	err := q.QueryRow(ctx, `
 		SELECT count(*) FROM stock_count_lines l JOIN stock_counts c ON c.id = l.count_id
+		JOIN products p ON p.id = l.product_id AND p.track_stock
 		WHERE c.id = $1 AND c.workspace_id = $2 AND c.kind = 'count' AND l.counted = 0 AND l.applied_change = 0`, id, workspaceID).Scan(&n)
 	if err != nil {
 		return 0, fmt.Errorf("zeros to undo: %w", err)

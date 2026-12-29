@@ -755,6 +755,42 @@
       "note": "Says which column of an uploaded product file is which."
     },
     {
+      "key": "POST /products/import/menu",
+      "surface": "form",
+      "route": "POST /products/import/menu",
+      "job": "purchasing",
+      "service": "services.ProductImports",
+      "permission": "owner-admin",
+      "status": "blocked:no-typed-tool",
+      "tool": "",
+      "autonomy": "none",
+      "note": "Reads a menu's web page, PDF or photos into a list the owner checks (#1103). Adds nothing."
+    },
+    {
+      "key": "POST /products/import/{}/menu",
+      "surface": "form",
+      "route": "/products/import/",
+      "job": "purchasing",
+      "service": "services.ProductImports",
+      "permission": "owner-admin",
+      "status": "blocked:no-typed-tool",
+      "tool": "",
+      "autonomy": "none",
+      "note": "Saves the owner's corrections to a menu and, when asked, adds its products as drafts."
+    },
+    {
+      "key": "POST /products/import/{}/made-to-order",
+      "surface": "form",
+      "route": "/products/import/",
+      "job": "purchasing",
+      "service": "services.ProductImports",
+      "permission": "owner-admin",
+      "status": "blocked:no-typed-tool",
+      "tool": "",
+      "autonomy": "none",
+      "note": "Answers whether an uploaded product file is a food menu made to order; nothing is added until it is approved."
+    },
+    {
       "key": "POST /products/import/{}/start",
       "surface": "form",
       "route": "/products/import/",
@@ -864,6 +900,18 @@
       "tool": "",
       "autonomy": "none",
       "note": "A person counts the shelf; recording the count has no tool yet."
+    },
+    {
+      "key": "GET /products/counts",
+      "surface": "form",
+      "route": "GET /products/counts",
+      "job": "purchasing",
+      "service": "handlers.StockCountHandler",
+      "permission": "owner-admin",
+      "status": "exception:read-only",
+      "tool": "",
+      "autonomy": "none",
+      "note": "Finds products to count in a large catalog (#1395)."
     },
     {
       "key": "GET /bulk-edit/{}",
@@ -1139,7 +1187,7 @@
       "status": "blocked:owner-decision",
       "tool": "",
       "autonomy": "none",
-      "note": "The owner reviews the cash history before the first drawer day and confirms clearing it to opening balance equity, once (#831)."
+      "note": "The owner reviews the cash history before the first drawer day and confirms clearing it to opening balance equity (#831). Cash recorded or removed for those days later shows as a difference to confirm in a further entry (#1657)."
     },
     {
       "key": "GET /executive/products",
@@ -1440,6 +1488,17 @@
       "tool": "",
       "autonomy": "none",
       "note": "Sends email to customers."
+    },
+    {
+      "key": "POST /invoices/{}/dates",
+      "surface": "form",
+      "route": "/invoices/",
+      "job": "customer-follow-up",
+      "service": "services.InvoiceService",
+      "permission": "owner-admin",
+      "status": "blocked:no-typed-tool",
+      "tool": "",
+      "autonomy": "none"
     },
     {
       "key": "POST /invoices/{}/email",
@@ -2443,6 +2502,42 @@
       "autonomy": "none"
     },
     {
+      "key": "GET /products/{}/ingredients",
+      "surface": "form",
+      "route": "/products/",
+      "job": "daily-reconciliation",
+      "service": "services.IngredientService",
+      "permission": "owner-admin",
+      "status": "blocked:no-typed-tool",
+      "tool": "",
+      "autonomy": "none",
+      "note": "Finds a tracked product to add to a made-to-order dish; reads only (#1529)."
+    },
+    {
+      "key": "POST /products/{}/ingredients",
+      "surface": "form",
+      "route": "/products/",
+      "job": "daily-reconciliation",
+      "service": "services.IngredientService",
+      "permission": "owner-admin",
+      "status": "blocked:no-typed-tool",
+      "tool": "",
+      "autonomy": "none",
+      "note": "Sets how much of a tracked product a made-to-order dish uses (#1529)."
+    },
+    {
+      "key": "POST /products/{}/sold-out",
+      "surface": "form",
+      "route": "/products/",
+      "job": "daily-reconciliation",
+      "service": "services.ProductService",
+      "permission": "owner-admin",
+      "status": "blocked:no-typed-tool",
+      "tool": "",
+      "autonomy": "none",
+      "note": "Takes a made-to-order dish off sale for now, or puts it back (#1158)."
+    },
+    {
       "key": "POST /products/{}/age",
       "surface": "form",
       "route": "/products/",
@@ -2453,6 +2548,18 @@
       "tool": "",
       "autonomy": "none",
       "note": "Sets or clears a product's age limit (#1166); restricting takes it off the online store. An owner's decision, never Aum's."
+    },
+    {
+      "key": "POST /products/{}/prep",
+      "surface": "form",
+      "route": "/products/",
+      "job": "daily-reconciliation",
+      "service": "handlers.ProductsHandler",
+      "permission": "owner-admin",
+      "status": "blocked:no-typed-tool",
+      "tool": "",
+      "autonomy": "none",
+      "note": "Sets or clears a dish's usual preparation time (#1555). Accepting a pickup order then suggests the longest one as the ready time."
     },
     {
       "key": "POST /start/photo",
@@ -3692,6 +3799,30 @@
       "note": "Reopens a resolved case; its history is kept."
     },
     {
+      "key": "POST /food-costs/method",
+      "surface": "form",
+      "route": "POST /food-costs/method",
+      "job": "daily-reconciliation",
+      "service": "repository.FoodCostRepository",
+      "permission": "owner-admin",
+      "status": "blocked:no-typed-tool",
+      "tool": "",
+      "autonomy": "none",
+      "note": "Owner only. Records how food purchases reach the books from today, with the accountant who approved it. Never changes what is already posted; the same choice again saves nothing."
+    },
+    {
+      "key": "POST /food-costs/estimates",
+      "surface": "form",
+      "route": "POST /food-costs/estimates",
+      "job": "daily-reconciliation",
+      "service": "repository.FoodCostRepository",
+      "permission": "owner-admin",
+      "status": "blocked:no-typed-tool",
+      "tool": "",
+      "autonomy": "none",
+      "note": "Saves made-to-order dishes' estimated food cost, all or none. Refused when someone else changed one meanwhile. Never posts to the books."
+    },
+    {
       "key": "POST /targets",
       "surface": "form",
       "route": "POST /targets",
@@ -4008,7 +4139,20 @@
       "permission": "owner-admin",
       "status": "blocked:no-typed-tool",
       "tool": "",
-      "autonomy": "none"
+      "autonomy": "none",
+      "note": "Routines (#1427): reads an Excel or CSV file and shows what it adds, asking which sheet when there are several. Only the press of Add saves, as drafts that nothing runs until the owner turns them on."
+    },
+    {
+      "key": "GET /routines/template",
+      "surface": "route",
+      "route": "GET /routines/template",
+      "job": "team-operations",
+      "service": "services.RoutineService",
+      "permission": "owner-admin",
+      "status": "exception:read-only",
+      "tool": "",
+      "autonomy": "none",
+      "note": "Routines (#1427): downloads a blank sheet to write routines in. It changes nothing."
     },
     {
       "key": "POST /routines/approve",
@@ -4121,6 +4265,78 @@
       "tool": "",
       "autonomy": "none",
       "note": "Routines (#1405): compares planned work with a crew the owner types. It changes nothing."
+    },
+    {
+      "key": "GET /routines/fit",
+      "surface": "route",
+      "route": "GET /routines/fit",
+      "job": "team-operations",
+      "service": "services.RoutineService",
+      "permission": "owner-admin",
+      "status": "exception:read-only",
+      "tool": "",
+      "autonomy": "none",
+      "note": "Routines (#1429): checks a published week's crew against the routines that are on and suggests better times for recommended work. It changes nothing."
+    },
+    {
+      "key": "POST /routines/fit/apply",
+      "surface": "form",
+      "route": "POST /routines/fit/apply",
+      "job": "team-operations",
+      "service": "services.RoutineService",
+      "permission": "owner-admin",
+      "status": "blocked:no-typed-tool",
+      "tool": "",
+      "autonomy": "none",
+      "note": "Routines (#1429): gives recommended routines the suggested time of day in one tap, checked again on the server; a rule's or safety's routine is never moved, and nothing is turned on, paused or made rarer. It can be undone."
+    },
+    {
+      "key": "POST /routines/fit/undo/{}",
+      "surface": "form",
+      "route": "POST /routines/fit/undo/{batch}",
+      "job": "team-operations",
+      "service": "services.RoutineService",
+      "permission": "owner-admin",
+      "status": "blocked:no-typed-tool",
+      "tool": "",
+      "autonomy": "none",
+      "note": "Routines (#1429): puts back the times one tap changed, except a routine changed again since."
+    },
+    {
+      "key": "GET /routines/results",
+      "surface": "route",
+      "route": "GET /routines/results",
+      "job": "team-operations",
+      "service": "services.ResultsService",
+      "permission": "owner-admin",
+      "status": "exception:read-only",
+      "tool": "",
+      "autonomy": "none",
+      "note": "Routines (#1428): compares the business with itself. It changes nothing."
+    },
+    {
+      "key": "GET /routines/week",
+      "surface": "route",
+      "route": "GET /routines/week",
+      "job": "team-operations",
+      "service": "services.ResultsService",
+      "permission": "owner-admin",
+      "status": "exception:read-only",
+      "tool": "",
+      "autonomy": "none",
+      "note": "Routines (#1428): the owner's weekly report. It changes nothing."
+    },
+    {
+      "key": "GET /routines/own.csv",
+      "surface": "route",
+      "route": "GET /routines/own.csv",
+      "job": "team-operations",
+      "service": "services.RoutineService",
+      "permission": "owner-admin",
+      "status": "exception:read-only",
+      "tool": "",
+      "autonomy": "none",
+      "note": "Routines (#1428): downloads the routines the business wrote itself, for another store."
     },
     {
       "key": "POST /answers/save",
@@ -4263,6 +4479,18 @@
       "tool": "",
       "autonomy": "none",
       "note": "Owner puts chosen questionnaire answers on the store."
+    },
+    {
+      "key": "GET /schedule",
+      "surface": "form",
+      "route": "GET /schedule",
+      "job": "team-operations",
+      "service": "services.ScheduleService",
+      "permission": "owner-admin",
+      "status": "exception:read-only",
+      "tool": "",
+      "autonomy": "none",
+      "note": "Previews copying the shifts of one day; saves nothing."
     }
   ]
 }

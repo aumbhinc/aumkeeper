@@ -552,6 +552,17 @@ const anySpace = `[\s\u0085\u00a0\u1680\u2000-\u200a\u2028\u2029\u202f\u205f\u30
 // the product itself (never one of its packs', which counts more units) or a
 // whole name, in that order. More than one means the text does not say which.
 func PurchaseProductsNamed(ctx context.Context, q poReader, ws int, text string) ([]int, error) {
+	return productsNamed(ctx, q, ws, text, "")
+}
+
+// StockedProductsNamed is PurchaseProductsNamed among the products whose
+// stock is tracked: what a purchase order can name, as PurchasableProducts
+// lists it, never a made-to-order dish (#1158, #1395).
+func StockedProductsNamed(ctx context.Context, q poReader, ws int, text string) ([]int, error) {
+	return productsNamed(ctx, q, ws, text, " AND p.track_stock")
+}
+
+func productsNamed(ctx context.Context, q poReader, ws int, text, and string) ([]int, error) {
 	text = strings.Join(strings.Fields(text), " ")
 	if text == "" {
 		return nil, nil
@@ -564,7 +575,7 @@ func PurchaseProductsNamed(ctx context.Context, q poReader, ws int, text string)
 				WHEN EXISTS (SELECT 1 FROM product_codes c WHERE c.workspace_id = $1 AND c.product_id = p.id
 					AND c.pack_id IS NULL AND c.kind = 'barcode' AND c.code = $2) THEN 3
 				WHEN lower(btrim(regexp_replace(p.name, '`+anySpace+`', ' ', 'g'))) = lower($2) THEN 4 END AS rank
-			FROM products p WHERE p.workspace_id = $1 AND p.status = 'active') x
+			FROM products p WHERE p.workspace_id = $1 AND p.status = 'active'`+and+`) x
 		WHERE rank IS NOT NULL ORDER BY rank, id LIMIT 20`, ws, text)
 	if err != nil {
 		return nil, fmt.Errorf("find product: %w", err)

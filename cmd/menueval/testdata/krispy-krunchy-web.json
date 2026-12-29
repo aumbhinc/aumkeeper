@@ -1,0 +1,26 @@
+{
+ "name": "Krispy Krunchy Chicken web page (prints no prices; read by hand 23 Dec 2026)",
+ "url": "https://www.krispykrunchy.com/menu/",
+ "items": [
+  "Chicken Nuggets",
+  "Chicken Nuggets Meals",
+  "Hand-Breaded Chicken",
+  "Hand-Breaded Chicken Meals | 2 pc",
+  "Hand-Breaded Chicken Meals | 3 pc",
+  "Hand-Breaded Chicken Meals | 4 pc",
+  "Hand-Breaded Jumbo Tenders",
+  "Hand-Breaded Jumbo Tenders Meals | 3 pc",
+  "Hand-Breaded Jumbo Tenders Meals | 4 pc",
+  "Hand-Breaded Jumbo Tenders Meals | 6 pc",
+  "Wings",
+  "Honey Butter Fried Shrimp",
+  "Chicken Sandwich",
+  "Fries",
+  "Mashed Potatoes & Gravy",
+  "Red Beans & Rice",
+  "Mac-N-Cheese",
+  "Honey Biscuits",
+  "Jambalaya",
+  "Family Meals"
+ ]
+}

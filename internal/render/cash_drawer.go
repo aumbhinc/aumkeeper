@@ -31,6 +31,12 @@ type CashDrawerView struct {
 	PaidIn        string
 	PaidOut       string
 	SubmittedNote string
+	// OpeningOff is the difference left after a confirmed opening cash
+	// adjustment, when cash for days before the first drawer day was
+	// recorded or removed since (#1657); "" when there is none. OpeningMore
+	// is true when the books hold more cash than the drawer.
+	OpeningOff  string
+	OpeningMore bool
 }
 
 type CashDrawerTender struct {

@@ -15,16 +15,17 @@ import (
 func countTestProducts() []domain.CountProduct {
 	return []domain.CountProduct{
 		{ID: 1, Name: "Cola 12oz", SKU: "COLA", Unit: "can", Active: true, Stock: 50,
-			Codes: []domain.CountCode{{Code: "012000001291"}, {Code: "10012000001298", PackID: 9}}, Packs: []domain.CountPack{{ID: 8, Name: "6-pack", Units: 6}, {ID: 9, Name: "Case of 24", Units: 24}}},
+			Codes: []domain.CountCode{{Code: "012000001291"}, {Code: "10012000001298", PackID: 9}, {Code: "COLA6", PackID: 8}, {Code: "OLDPACK", PackID: 99}}, Packs: []domain.CountPack{{ID: 8, Name: "6-pack", Units: 6}, {ID: 9, Name: "Case of 24", Units: 24}}},
 		{ID: 2, Name: "Chips", SKU: "00123", Unit: "each", Active: true, Stock: 5},
 		{ID: 3, Name: "Juice", SKU: "J-1", Active: true, Stock: 3},
 		{ID: 4, Name: "Juice", SKU: "J-2", Active: true, Stock: 4},
 		{ID: 8, Name: "Soda", SKU: "777", Active: true},
 		{ID: 9, Name: "Mints", SKU: "00777", Active: true},
 		{ID: 10, Name: "Dash", SKU: "-D1", Active: true},
+		{ID: 12, Name: "Pizza", SKU: "PIZZA", Active: true, MadeToOrder: true},
 		{ID: 5, Name: "Old gum", SKU: "GUM", Stock: 2},
 		{ID: 6, Name: "New soap", SKU: "SOAP", Active: true, NotCounted: true},
-		{ID: 7, Name: "Water", SKU: "W", Active: true, Stock: 1, Packs: []domain.CountPack{{ID: 11, Name: "Case of 12", Units: 12}, {ID: 12, Name: "Case of 24", Units: 24}}},
+		{ID: 7, Name: "Water", SKU: "W", Active: true, Stock: 1, Codes: []domain.CountCode{{Code: "W24", PackID: 12}}, Packs: []domain.CountPack{{ID: 11, Name: "Case of 12", Units: 12}, {ID: 12, Name: "Case of 24", Units: 24}}},
 	}
 }
 
@@ -63,6 +64,10 @@ func TestPlanCountFile(t *testing.T) {
 		{"SKUs that differ by zeros need the name", together, "SKU,Product,Counted\n777,Mints,7\n777,Soda,2\n777,,9\n00777,,9", map[int]int{9: 7, 8: 2}, 0, []string{"differ only by zeros", "differ only by zeros"}},
 		{"a SKU our own sheet protects", count, "SKU,Counted\n'-D1,3", map[int]int{10: 3}, 0, nil},
 		{"two minuses", adjust, "SKU,Change\nCOLA,(-5)\nJ-2,(5", map[int]int{}, 0, []string{"whole number", "whole number"}},
+		{"two signs", adjust, "SKU,Change\nCOLA,+-3\nJ-1,++3\nJ-2,-+3\nW,+−1\n00123,+ -1", map[int]int{}, 0, []string{"whole number", "whole number", "whole number", "whole number", "whole number"}},
+		{"the code says which case", count, "Barcode,SKU,Cases,Loose units\n10012000001298,,2,1\nW24,,1,0\n,W,1,0", map[int]int{1: 49, 7: 24}, 0, []string{"more than one thing"}},
+		{"a code of another pack, or an old one, in cases", count, "Barcode,Cases,Loose units\nCOLA6,2,0\nCOLA6,0,3\nOLDPACK,2,0", map[int]int{}, 0, []string{"code is for 6-pack", "code is for 6-pack", "no longer used"}},
+		{"made to order keeps no stock", count, "SKU,Counted\nPIZZA,4\nCOLA,5", map[int]int{1: 5}, 0, []string{"made to order"}},
 		{"add and take away", adjust, "SKU,Change\nCOLA,+5\nJ-1,-3\nJ-2,(2)\nCHIPS,1\n00123,−1", map[int]int{1: 5, 3: -3, 4: -2, 2: -1}, 0, []string{"Not in your products"}},
 		{"take away too much, or add to the unknown", adjust, "SKU,Change\nJ-1,-4\nSOAP,5\nCOLA,0", map[int]int{}, 0, []string{"Only 3 in stock", "Nobody has counted"}},
 	} {

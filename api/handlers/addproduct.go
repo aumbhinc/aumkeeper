@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"io"
 	"log"
+	"maps"
 	"net/http"
 	"strconv"
 	"strings"
@@ -100,10 +101,19 @@ func (h *AddProductHandler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			// #1356: no repeat check.
 			RequestKey:  r.PostFormValue("requestKey"),
 			TaxCategory: r.FormValue("taxCategory"),
+			MadeToOrder: r.FormValue("madeToOrder") == "1",
 		}
 
 		readMaster(r, &form)
-		product, fieldErrs := productFromForm(form)
+		product, fieldErrs := productFromTypedForm(r, form)
+		product.MadeToOrder = form.MadeToOrder
+		if form.MadeToOrder {
+			// Stock is not tracked, so a count typed before ticking the box
+			// is ignored rather than refused.
+			product.StockQuantity, product.ReorderLevel, product.CountedZero = 0, 0, false
+			delete(fieldErrs, "stockQuantity")
+			delete(fieldErrs, "reorderLevel")
+		}
 		// An empty price would be saved as 0 and the item would sell for
 		// free (#1619).
 		if form.Price == "" {
@@ -111,7 +121,7 @@ func (h *AddProductHandler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		}
 		fromSale := r.URL.Query().Get("next") == "order"
 		if fromSale {
-			if product.StockQuantity == 0 && fieldErrs["stockQuantity"] == "" {
+			if product.StockQuantity == 0 && !product.MadeToOrder && fieldErrs["stockQuantity"] == "" {
 				fieldErrs["stockQuantity"] = "Enter at least 1 in stock to sell this product."
 			}
 			product.Status = domain.ProductStatusActive
@@ -146,7 +156,7 @@ func (h *AddProductHandler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		product.WorkspaceID = workspaceID(r)
 		// The same form sent again finds the product it added (#1356).
 		// Going back and typing another product is a new one.
-		product.RequestKey = onceKey(form.RequestKey, fmt.Sprintf("%q", form), string(imageData))
+		product.RequestKey = onceKey(form.RequestKey, fmt.Sprintf("%#v", form), string(imageData))
 		// A 0 somebody typed is a count; an empty box is not (#1650).
 		product.CountedZero = form.StockQuantity != "" && product.StockQuantity == 0
 		created, err := h.ProductService.CreateProductAs(r.Context(), product, actor(r))
@@ -188,6 +198,22 @@ func (h *AddProductHandler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	default:
 		http.Error(w, http.StatusText(http.StatusMethodNotAllowed), http.StatusMethodNotAllowed)
 	}
+}
+
+// productFromTypedForm is productFromForm with the amounts read in the
+// business's currency. form itself keeps what was typed, to show it again.
+func productFromTypedForm(r *http.Request, form render.ProductFormData) (domain.Product, map[string]string) {
+	refused := map[string]string{}
+	for field, v := range map[string]*string{"price": &form.Price, "cost": &form.Cost, "wholesalePrice": &form.WholesalePrice} {
+		plain, err := typedMoney(r, *v)
+		if err != nil {
+			refused[field] = err.Error()
+		}
+		*v = plain
+	}
+	p, errs := productFromForm(form)
+	maps.Copy(errs, refused)
+	return p, errs
 }
 
 // onceKey is what the database keeps for a form's one-time key together with

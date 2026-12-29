@@ -54,7 +54,7 @@ type CountableProduct struct {
 func CountableProducts(ctx context.Context, db StockCountDB, workspaceID int) ([]CountableProduct, error) {
 	rows, err := db.Query(ctx, `
 		SELECT id, name, COALESCE(sku, ''), COALESCE(unit, ''), stock_quantity
-		FROM products WHERE workspace_id = $1 AND status = 'active'
+		FROM products WHERE workspace_id = $1 AND status = 'active' AND track_stock
 		ORDER BY lower(name), id`, workspaceID)
 	if err != nil {
 		return nil, fmt.Errorf("countable products: %w", err)
@@ -162,7 +162,7 @@ func SaveStockCount(ctx context.Context, db StockCountDB, workspaceID int, d Sto
 			           WHERE m.product_id = p.id AND ($5::bigint < 0 OR m.id <= $5::bigint OR m.reason = 'opening')), 0) AS last
 			FROM unnest($2::bigint[], $4::int[]) AS c(id, number)
 			JOIN products p ON p.id = c.id
-			WHERE p.workspace_id = $3 AND p.status = 'active') x
+			WHERE p.workspace_id = $3 AND p.status = 'active' AND p.track_stock) x
 		WHERE NOT $6 OR x.expected + x.number >= 0
 		ORDER BY x.id`, // the order in which everyone locks products
 		id, ids, workspaceID, numbers, d.Since, d.Kind == domain.CountAdjustment, countedAt)
@@ -192,13 +192,13 @@ const linesSQL = `
 	             AND nc.status = 'posted' AND nc.kind = 'count' AND nl.counted_at > l.counted_at
 	             AND NOT EXISTS (SELECT 1 FROM stock_counts nu WHERE nu.undoes = nc.id)
 	             AND (nl.counted <> l.counted OR COUNT(m.id) > 0 OR p.stock_quantity <> l.counted)),
-	       l.applied_change, p.cost::float8
+	       l.applied_change, p.cost::float8, NOT p.track_stock
 	FROM stock_count_lines l
 	JOIN products p ON p.id = l.product_id
 	LEFT JOIN stock_movements m ON m.product_id = l.product_id AND m.id > l.last_movement_id
 	     AND (l.movement_id IS NULL OR m.id < l.movement_id)
 	WHERE l.count_id = $1
-	GROUP BY l.count_id, l.product_id, p.name, p.sku, p.unit, l.expected, l.counted, l.counted_at, p.stock_quantity, p.cost, l.applied_change
+	GROUP BY l.count_id, l.product_id, p.name, p.sku, p.unit, l.expected, l.counted, l.counted_at, p.stock_quantity, p.cost, p.track_stock, l.applied_change
 	ORDER BY lower(p.name), l.product_id`
 
 func readLines(ctx context.Context, q interface {
@@ -213,7 +213,7 @@ func readLines(ctx context.Context, q interface {
 	for rows.Next() {
 		var l domain.StockCountLine
 		if err := rows.Scan(&l.ProductID, &l.Name, &l.SKU, &l.Unit, &l.Expected, &l.Counted, &l.CountedAt,
-			&l.Current, &l.MovedSince, &l.MovesSince, &l.CountedSince, &l.AppliedChange, &l.Cost); err != nil {
+			&l.Current, &l.MovedSince, &l.MovesSince, &l.CountedSince, &l.AppliedChange, &l.Cost, &l.MadeToOrder); err != nil {
 			return nil, fmt.Errorf("scan count line: %w", err)
 		}
 		out = append(out, l)
@@ -349,6 +349,11 @@ func PostStockCountSeen(ctx context.Context, db StockCountDB, workspaceID, id in
 	var changes []stockChange
 	applied := make([]int32, len(lines))
 	for i, l := range lines {
+		// A product switched to made to order after it was counted has no
+		// stock to correct: its line is kept and changes nothing (#1158).
+		if l.MadeToOrder {
+			continue
+		}
 		if l.CountedSince {
 			return &ErrCountStale{Product: l.Name}
 		}

@@ -306,6 +306,12 @@ func (h *PurchaseBuyHandler) form(w http.ResponseWriter, r *http.Request, status
 	for _, p := range products {
 		v.Products = append(v.Products, buyLabel(domain.Product{Name: p.Name, SKU: p.SKU}))
 	}
+	if len(products) >= repository.PurchasableLimit {
+		if v.ProductsInAll, err = repository.PurchasableCount(ctx, h.Pool, ws); err != nil {
+			h.unavailable(w, "products", err)
+			return
+		}
+	}
 	accounts, err := repository.PayAccounts(ctx, h.Pool, ws)
 	if err != nil {
 		h.unavailable(w, "pay accounts", err)
