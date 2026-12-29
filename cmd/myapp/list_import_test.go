@@ -8,6 +8,7 @@ import (
 	"mime/multipart"
 	"net/http"
 	"net/http/httptest"
+	"net/url"
 	"os"
 	"regexp"
 	"strings"
@@ -66,6 +67,23 @@ func TestListImport(t *testing.T) {
 		asAccount(acct, h).ServeHTTP(rec, req)
 		return rec
 	}
+	// near sends a list back with the button that leaves a column out.
+	near := func(list, leave string) string {
+		form := url.Values{"list": {list}, "leave": {leave}, "near_heading": {"Phone daytime", "Customer notes"}, "near_as": {"Phone", "Notes"}}
+		var body bytes.Buffer
+		m := multipart.NewWriter(&body)
+		for k, vs := range form {
+			for _, v := range vs {
+				_ = m.WriteField(k, v)
+			}
+		}
+		_ = m.Close()
+		req := httptest.NewRequest(http.MethodPost, "/customers/import", &body)
+		req.Header.Set("Content-Type", m.FormDataContentType())
+		rec := httptest.NewRecorder()
+		asAccount(owner, h).ServeHTTP(rec, req)
+		return rec.Body.String()
+	}
 	count := func(q string, args ...any) (n int) {
 		t.Helper()
 		if err := pool.QueryRow(ctx, q, args...).Scan(&n); err != nil {
@@ -122,6 +140,15 @@ func TestListImport(t *testing.T) {
 	if n := count("SELECT count(*) FROM tasks t JOIN staff s ON s.id = t.staff_id WHERE t.workspace_id = $1 AND s.last_name = 'Lopez' AND t.due_date IS NOT NULL AND t.created_by = $2", ws, owner.User.ID); n != 1 {
 		t.Errorf("Maria's task: %d", n)
 	}
+	// A column with a near name is read, said, and can be left out (#1725).
+	check("customers", "", "Name,Phone daytime,Customer notes,Emergency phone\nNora Near,555-123-9999,Call first,555-000-1111\n",
+		"1 to add", "Not used: Emergency phone", "“Phone daytime” was read as <strong>Phone</strong>", "“Customer notes” was read as <strong>Notes</strong>", "Leave it out")
+	check("customers", "", "Name,Home phone,Phone daytime\nNora Near,555-123-9999,555-000-1111\n",
+		"1 to add", "The columns “Home phone” and “Phone daytime” could each be Phone, so none of them was read.")
+	if page := near("Name,Phone,Notes\nNora Near,555-123-9999,Call first\n", "Phone"); strings.Contains(page, "555-123-9999") || strings.Contains(page, "“Phone daytime”") ||
+		!strings.Contains(page, "“Customer notes” was read as") || !strings.Contains(page, "1 to add") {
+		t.Errorf("phone was not left out, or the other notice went:\n%s", page)
+	}
 	check("tasks", "", "Task,Assigned to,Due date,Priority,Pay\nRestock,Zoe,someday,High,19.25\nWipe,Zoe,,Soon,\n", "1 to add", "1 to fix", "Not used: Pay", "due date can't be read", "Nobody on your staff list is called Zoe", "Priority set to Medium")
 
 	// Customers.
@@ -133,6 +160,23 @@ func TestListImport(t *testing.T) {
 	}
 	if n := count("SELECT count(*) FROM customers WHERE workspace_id = $1 AND phone_number = '555-123-4567' AND email = 'maria@example.com' AND state = 'Texas'", ws); n != 1 {
 		t.Errorf("Maria: %d", n)
+	}
+	// A whole name beside a first or last name is saved whole.
+	for _, c := range []struct{ list, first, last string }{
+		{"Name,Frist name\nRosa Vega,Rosa\n", "Rosa", "Vega"},
+		{"Name,Lasst name\nPeter Brown,Brown\n", "Peter", "Brown"},
+		{"Name,First name\nInes Costa,Ines\n", "Ines", "Costa"},
+		{"Name,Last name\nAna de la Cruz,de la Cruz\n", "Ana", "de la Cruz"},
+		{"Name,Frist name\nJohn John,John\n", "John", "John"},
+		{"Name,First name\n\"John Smith, John\",John\n", "John", "John Smith"},
+	} {
+		commit("customers", check("customers", "", c.list, "1 to add"))
+		if n := count("SELECT count(*) FROM customers WHERE workspace_id = $1 AND first_name = '"+c.first+"' AND last_name = '"+c.last+"' AND COALESCE(company, '') = ''", ws); n != 1 {
+			t.Errorf("%q saved %s %s %d times, want once", c.list, c.first, c.last, n)
+		}
+	}
+	if _, err := pool.Exec(ctx, "DELETE FROM customers WHERE workspace_id = $1 AND last_name IN ('Vega', 'Brown', 'Costa', 'de la Cruz', 'John', 'John Smith')", ws); err != nil {
+		t.Fatal(err)
 	}
 
 	// Orders: priced and taken out of stock by AumKeeper.
