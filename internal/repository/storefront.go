@@ -99,6 +99,16 @@ func PublicStorefront(ctx context.Context, db StorefrontQueryer, slug string) (S
 	return scanStorefront(db.QueryRow(ctx, storefrontProjection+` WHERE s.slug = $1 AND s.enabled`, slug))
 }
 
+// StoreContact is the address and phone a business saved for its online
+// store, for its own printed pages. Both are "" when it has no store yet.
+func StoreContact(ctx context.Context, db StorefrontQueryer, workspaceID int) (address, phone string, err error) {
+	err = db.QueryRow(ctx, `SELECT pickup_address, public_phone FROM storefronts WHERE workspace_id = $1`, workspaceID).Scan(&address, &phone)
+	if errors.Is(err, pgx.ErrNoRows) {
+		err = nil
+	}
+	return address, phone, err
+}
+
 // TrackingStorefront finds a store for a guest's existing order, even after
 // the merchant has turned the storefront off. Turning a store off stops new
 // orders; it must not strand customers who already ordered. Use it only for

@@ -274,6 +274,14 @@ func TestTaskEditAndAssigneeOnly(t *testing.T) {
 	if !strings.Contains(get(ownerSession, "/tasks"), `form="task-bulk"`) || strings.Contains(get(samSession, "/tasks"), `form="task-bulk"`) {
 		t.Fatal("only owners and admins should get bulk selection")
 	}
+	for _, page := range []string{"/tasks", "/tasks?view=project"} {
+		if body := get(ownerSession, page); !strings.Contains(body, `<input type="checkbox" data-bulk-all`) || !strings.Contains(body, `data-bulk-max="200"`) {
+			t.Fatalf("%s should offer Select all, up to one action's limit", page)
+		}
+	}
+	if strings.Contains(get(samSession, "/tasks"), `<input type="checkbox" data-bulk-all`) || strings.Contains(get(ownerSession, "/tasks?status=done"), `<input type="checkbox" data-bulk-all`) {
+		t.Fatal("Select all is only for owners and admins, on lists with open tasks")
+	}
 	b1, b2 := create("Restock cups", alexStaff), create("Restock lids", 0)
 	expect(ownerSession, "/tasks/bulk", url.Values{"action": {"assign"}, "staff": {strconv.Itoa(samStaff)}, "id": {b1, b2}}, "msg", "task_bulk_assigned")
 	if task(b1).StaffID != samStaff || task(b2).StaffID != samStaff {

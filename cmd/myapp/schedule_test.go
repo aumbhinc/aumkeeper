@@ -105,12 +105,28 @@ func TestStaffSchedule(t *testing.T) {
 		}
 	}
 
-	if !strings.Contains(page, "Copy from day") || !strings.Contains(page, "Download PDF") {
+	if !strings.Contains(page, "Copy from day") || !strings.Contains(page, "</svg>Download</summary>") || !strings.Contains(page, "format=pdf") || !strings.Contains(page, "format=csv") {
 		t.Fatal("missing schedule actions")
 	}
 	preview := office.page("/schedule?week=2030-01-14&repeat=2030-01-07")
 	if !strings.Contains(preview, "repeat-sheet") || !strings.Contains(preview, "9am") {
 		t.Fatal("could not preview a source day from a different week")
+	}
+	// The printed week carries the business and AumKeeper. The contact line
+	// appears once the business has saved one, and never on another's.
+	if !strings.Contains(page, `class="lh-name">`+owner.Workspace.Name+`<`) || !strings.Contains(page, `class="sc-madeby"`) || strings.Contains(page, "1400 Lake Rd") {
+		t.Fatal("print letterhead without a saved address")
+	}
+	if _, err := pool.Exec(ctx, `INSERT INTO storefronts (workspace_id, slug, display_name, pickup_address, public_phone) VALUES ($1, 'sched-shop', 'Shop', $2, '555-0100')`, owner.Workspace.ID, "1400 Lake Rd,\r\nBossier City, LA"); err != nil {
+		t.Fatal(err)
+	}
+	for _, viewer := range []*browser{office, samB} {
+		if !strings.Contains(viewer.page("/schedule?week="+week), "<p>1400 Lake Rd · Bossier City, LA · 555-0100</p>") {
+			t.Fatal("print letterhead should show the saved address and phone")
+		}
+	}
+	if strings.Contains(other.page("/schedule?week="+week), "1400 Lake Rd") {
+		t.Fatal("another business printed this address")
 	}
 	for _, viewer := range []*browser{office, samB} {
 		rec := viewer.do(http.MethodGet, "/schedule?week=2030-01-09&format=pdf", nil)
@@ -119,6 +135,23 @@ func TestStaffSchedule(t *testing.T) {
 			!strings.HasPrefix(rec.Body.String(), "%PDF-") {
 			t.Fatalf("schedule PDF response: %d %v", rec.Code, rec.Header())
 		}
+	}
+
+	sheet := func(b *browser) string {
+		rec := b.do(http.MethodGet, "/schedule?week=2030-01-09&format=csv", nil)
+		if rec.Code != http.StatusOK || !strings.HasPrefix(rec.Header().Get("Content-Type"), "text/csv") || !strings.Contains(rec.Header().Get("Content-Disposition"), "schedule-2030-01-07.csv") {
+			t.Fatalf("schedule CSV response: %d %v", rec.Code, rec.Header())
+		}
+		return rec.Body.String()
+	}
+	if got := sheet(office); !strings.Contains(got, "Team,Mon Jan 7 2030,Tue Jan 8 2030") || !strings.Contains(got, "Sam Lee,DRAFT 9am - 5pm (Cashier),") || strings.Contains(got, "160") {
+		t.Fatalf("the manager's sheet should show drafts and no pay: %s", got)
+	}
+	if got := sheet(samB); !strings.Contains(got, "Sam Lee") || strings.Contains(got, "9am") {
+		t.Fatalf("staff downloaded a draft: %s", got)
+	}
+	if strings.Contains(sheet(other), "Sam Lee") {
+		t.Fatal("another business downloaded this schedule")
 	}
 
 	// Staff see nothing until it's published, and can't change it.
@@ -136,6 +169,9 @@ func TestStaffSchedule(t *testing.T) {
 	office.expect(http.MethodPost, "/schedule/publish", closed, "/schedule", "msg", "nothing")
 	if body := samB.page("/schedule?week=" + week); !strings.Contains(body, "9am – 5pm") || !strings.Contains(body, "10pm – 6am") {
 		t.Fatal("staff should see the published week")
+	}
+	if got := sheet(samB); !strings.Contains(got, "Sam Lee,9am - 5pm (Cashier),") {
+		t.Fatalf("staff sheet after publishing: %s", got)
 	}
 
 	// Editing puts a shift back in draft; overlaps are flagged.
