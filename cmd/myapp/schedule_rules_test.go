@@ -59,7 +59,7 @@ func TestScheduleOpenHoursAndRules(t *testing.T) {
 		}
 		return id
 	}
-	ana, _ := person("Ana"), person("Lax")
+	ana, lax := person("Ana"), person("Lax")
 	const week = "2030-01-14"
 	for _, d := range []string{"14", "15", "16", "17", "18"} {
 		office.expect(http.MethodPost, "/schedule/shifts", url.Values{"staff": {strconv.Itoa(ana)}, "date": {"2030-01-" + d}, "start": {"06:00"}, "end": {"16:00"}}, "/schedule", "msg", "added")
@@ -126,5 +126,33 @@ func TestScheduleOpenHoursAndRules(t *testing.T) {
 	office.expect(http.MethodPost, "/schedule/publish", ack, "/schedule", "msg", "published")
 	if !strings.Contains(office.page("/schedule?week="+week), "Published as is:") {
 		t.Error("the accepted gaps should be on record")
+	}
+
+	// Across Sunday midnight, as the week is read from the database: Monday
+	// morning's shift covers Sunday's late hours, and rules out its person.
+	add := func(staff int, date, start, end string) {
+		t.Helper()
+		office.expect(http.MethodPost, "/schedule/shifts", url.Values{"staff": {strconv.Itoa(staff)}, "date": {date}, "start": {start}, "end": {end}}, "/schedule", "msg", "added")
+	}
+	office.expect(http.MethodPost, "/schedule/rules", url.Values{"open6": {"1"}, "from6": {"20:00"}, "to6": {"04:00"}, "people6": {"1"}}, "/schedule", "msg", "rules")
+	add(ana, "2030-02-10", "20:00", "00:00")
+	if !strings.Contains(office.page("/schedule?week=2030-02-04"), "nobody is scheduled midnight–4am") {
+		t.Error("Sunday's hours after midnight are uncovered")
+	}
+	add(lax, "2030-02-11", "00:00", "04:00")
+	if strings.Contains(office.page("/schedule?week=2030-02-04"), "nobody is scheduled") {
+		t.Error("Monday's early shift covers Sunday night")
+	}
+	for _, d := range []string{"01-28", "01-29", "01-30", "01-31", "02-01"} {
+		add(ana, "2030-"+d, "09:00", "17:00")
+		add(lax, "2030-"+d, "09:00", "13:00")
+	}
+	add(ana, "2030-02-03", "20:00", "04:00")
+	if !strings.Contains(office.page("/schedule?week=2030-01-28"), "isn&#39;t scheduled Sun 8pm–4am") {
+		t.Error("Lax is free on Sunday night")
+	}
+	add(lax, "2030-02-04", "00:00", "08:00")
+	if strings.Contains(office.page("/schedule?week=2030-01-28"), "Try this:") {
+		t.Error("Lax works Monday from midnight and can't take Sunday night")
 	}
 }

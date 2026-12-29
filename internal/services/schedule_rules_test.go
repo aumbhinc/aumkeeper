@@ -156,3 +156,47 @@ func TestSuggestCover(t *testing.T) {
 		t.Errorf("nobody else on the team, but %q", s)
 	}
 }
+
+// The week ends at midnight on Sunday, but the night doesn't: Monday's early
+// shift covers Sunday's late hours and keeps its person from being
+// suggested, without counting toward this week.
+func TestWeekBoundary(t *testing.T) {
+	loc, start, sh := rulesWeek(t)
+	staff := []StaffPay{{ID: 1, Name: "Ana", Active: true, Hourly: true}, {ID: 2, Name: "Ben", Active: true, Hourly: true}}
+	var rules domain.ScheduleRules
+	rules.Saved, rules.DailyHours = true, 8
+	for i := range 6 {
+		rules.Days[i].Closed = true
+	}
+	rules.Days[6] = domain.OpenHours{Open: 20 * 60, Close: 28 * 60, People: 1}
+	night := []domain.Shift{sh(1, 1, "Ana", 6, 20, 4)}
+	if got := weekWarnings(night, staff, rules, start, loc, start); len(got) != 1 || got[0].Message != "Monday, Jan 14: nobody is scheduled midnight–4am." {
+		t.Fatalf("a real gap after midnight: %+v", got)
+	}
+	if got := weekWarnings(append(night, sh(2, 2, "Ben", 7, 0, 4)), staff, rules, start, loc, start); len(got) != 0 {
+		t.Fatalf("Monday's early shift covers it: %+v", got)
+	}
+	// Next week alone plans nothing for this one.
+	if got := weekWarnings([]domain.Shift{sh(2, 2, "Ben", 7, 0, 12)}, staff, rules, start, loc, start); len(got) != 0 {
+		t.Errorf("only next week is planned: %+v", got)
+	}
+
+	var shifts []domain.Shift
+	for d := range 5 {
+		shifts = append(shifts, sh(1+d, 1, "Ana", d, 9, 8), sh(10+d, 2, "Ben", d, 9, 4))
+	}
+	shifts = append(shifts, sh(6, 1, "Ana", 6, 20, 8))
+	if _, id, ok := suggestCover(1, shifts, staff, domain.ScheduleRules{}, start, loc, start); !ok || id != 6 {
+		t.Fatalf("Ben is free on Sunday night: shift %d, %v", id, ok)
+	}
+	for _, monday := range []domain.Shift{sh(20, 2, "Ben", 7, 0, 8), sh(20, 2, "Ben", 7, 10, 8)} { // at the same time; 6 hours after
+		if s, _, ok := suggestCover(1, append(shifts, monday), staff, domain.ScheduleRules{}, start, loc, start); ok {
+			t.Errorf("Ben works Monday %s: %q", monday.Start.In(loc).Format("3pm"), s)
+		}
+	}
+	// Monday's hours are not this week's overtime.
+	ws := weekWarnings(append(shifts[:10:10], sh(6, 1, "Ana", 7, 0, 8)), staff, domain.ScheduleRules{}, start, loc, start)
+	if o := warningsOf(ws, WarnOvertime); len(o) != 0 {
+		t.Errorf("next week counted: %+v", o)
+	}
+}

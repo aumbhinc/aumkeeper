@@ -45,15 +45,15 @@ func (s *ScheduleService) SaveRules(ctx context.Context, workspaceID int, r doma
 }
 
 // ruleWarnings checks the week starting at start (a Monday in loc) against
-// the business's rules. shifts also holds the day before, as in
-// coverageWarnings.
+// the business's rules. shifts also holds the days around it, as in
+// weekWarnings.
 func ruleWarnings(shifts []domain.Shift, staff []StaffPay, rules domain.ScheduleRules, start time.Time, loc *time.Location, now time.Time) []ScheduleWarning {
 	if !rules.Saved {
 		return nil
 	}
 	planned, drafts := false, false
 	for _, sh := range shifts {
-		if !sh.Start.Before(start) {
+		if startsInWeek(sh, start) {
 			planned = true
 			drafts = drafts || !sh.Published
 		}
@@ -185,7 +185,7 @@ func restWarning(p StaffPay, list []domain.Shift, rest int, start time.Time, loc
 		off := b.Start.Sub(a.End)
 		// No time off at all is one long stretch or an overlap, which has
 		// its own warning.
-		if off <= 0 || off >= time.Duration(rest)*time.Hour || b.Start.Before(start) {
+		if off <= 0 || off >= time.Duration(rest)*time.Hour || !startsInWeek(b, start) {
 			continue
 		}
 		key += ":" + itoa(int(a.End.Unix()/60)) + "-" + itoa(int(b.Start.Unix()/60))
@@ -205,7 +205,7 @@ func longDayWarning(p StaffPay, list []domain.Shift, limit int, start time.Time,
 	var days []string
 	total := map[string]time.Duration{}
 	for _, sh := range list {
-		if sh.Start.Before(start) {
+		if !startsInWeek(sh, start) {
 			continue
 		}
 		d := sh.Start.In(loc).Format("2006-01-02 Mon")
@@ -247,7 +247,7 @@ func suggestCover(id int, shifts []domain.Shift, staff []StaffPay, rules domain.
 	byStaff := shiftsByStaff(shifts)
 	week := func(id int) (d time.Duration) {
 		for _, sh := range byStaff[id] {
-			if !sh.Start.Before(start) {
+			if startsInWeek(sh, start) {
 				d += sh.End.Sub(sh.Start)
 			}
 		}
@@ -282,7 +282,7 @@ func suggestCover(id int, shifts []domain.Shift, staff []StaffPay, rules domain.
 		}
 	}
 	for _, sh := range byStaff[id] {
-		if sh.Start.Before(start) || sh.Start.Before(now) {
+		if !startsInWeek(sh, start) || sh.Start.Before(now) {
 			continue
 		}
 	next:
@@ -306,6 +306,12 @@ func suggestCover(id int, shifts []domain.Shift, staff []StaffPay, rules domain.
 	left := week(id) - best.End.Sub(best.Start)
 	return to.Name + " has " + hoursNumber(week(to.ID)) + " hours and isn't scheduled " + shiftLabel(best, loc) + ". Giving " + to.Name +
 		" that shift would leave " + from.Name + " with " + hoursNumber(left) + ".", best.ID, true
+}
+
+// startsInWeek reports whether a shift counts as part of the week starting
+// at start: a shift belongs to the week it starts in.
+func startsInWeek(sh domain.Shift, start time.Time) bool {
+	return !sh.Start.Before(start) && sh.Start.Before(start.AddDate(0, 0, 7))
 }
 
 // shiftsByStaff groups shifts by person, in start order.
