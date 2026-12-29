@@ -20,7 +20,7 @@ func TestReceivingSaleAndReturnReconcileStockCostAndLedger(t *testing.T) {
 	f := newPOSFixture(t, "procure")
 	ctx := context.Background()
 	ws := f.ws
-	if err := f.orders.SetTaxRate(ctx, ws.ID, 5); err != nil {
+	if err := setTestRate(ctx, f.orders, ws.ID, 5); err != nil {
 		t.Fatal(err)
 	}
 	slug := fmt.Sprintf("procure-%d", time.Now().UnixNano())

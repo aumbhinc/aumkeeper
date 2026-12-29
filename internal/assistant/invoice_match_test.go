@@ -354,3 +354,23 @@ func TestInvoiceDraftJSON(t *testing.T) {
 		}
 	}
 }
+
+// A case size comes only from what the invoice says (#1743). A pack's code on
+// the line, of a pack still sold or an archived one, gives none: 24 single
+// units at $2.08 would become 24 cases. At or above the price such a line is
+// flagged, so the purchase form leaves it out and lists it.
+func TestInvoicePackCodeGivesNoCaseSize(t *testing.T) {
+	c := &fakeCatalog{byWorkspace: map[int][]domain.Product{shopA: {{ID: 1, WorkspaceID: shopA, Name: "Ginger soda", Status: domain.ProductStatusActive, Price: 2, Cost: 1.9,
+		Packs: []domain.Pack{{ID: 7, ProductID: 1, Name: "Case of 12", Units: 12, Active: true, SKU: "GS-CASE", Barcodes: []string{"0123456789012"}},
+			{ID: 8, ProductID: 1, Name: "Case of 24", Units: 24, SKU: "GS-OLD"}}}}}}
+	got := routeInvoice(t, owner, c, invLine("GS-CASE", 24, 2.08, 0), invLine("0123456789012", 24, 2.08, 0), invLine("GS-OLD", 2, 25, 0))
+	if got.Kind != KindInvoiceDraft {
+		t.Fatalf("got %+v", got)
+	}
+	for i, units := range []int{24, 24, 2} {
+		l := got.Invoice.Lines[i]
+		if l.Match == nil || l.UnitsPerCase != 0 || l.Match.Units != units || l.Match.Pack != "" || l.Match.NewUnitCost != l.UnitCost || !slices.Contains(l.Match.Flags, FlagBelowCost) || l.Check == "" {
+			t.Errorf("line %d: %+v, match %+v", i, l, l.Match)
+		}
+	}
+}

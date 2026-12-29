@@ -48,7 +48,7 @@ func TestInvoicedOrderJournalsTieToDocuments(t *testing.T) {
 	pool := f.pool
 	today := time.Now().UTC().Truncate(24 * time.Hour)
 	suffix := strconv.FormatInt(time.Now().UnixNano(), 36)
-	if err := f.orders.SetTaxRate(ctx, f.ws.ID, 0); err != nil {
+	if err := setTestRate(ctx, f.orders, f.ws.ID, 0); err != nil {
 		t.Fatal(err)
 	}
 	slug := "inv-" + suffix

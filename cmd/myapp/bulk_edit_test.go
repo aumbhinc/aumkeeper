@@ -185,6 +185,14 @@ func TestBulkEdit(t *testing.T) {
 	if got := value("suppliers", "terms", acme); got != "" {
 		t.Errorf("terms not cleared: %q", got)
 	}
+	// The profile's fields (#1731).
+	for field, want := range map[string][2]string{"kind": {"kind", "non_inventory"}, "address": {"address", "12 Market St"},
+		"website": {"website", "www.acme.test"}, "account-number": {"account_number", "A-1001"}} {
+		do(check("suppliers", url.Values{"field": {field}, "action": {"set"}, "value": {want[1]}, "scope": {"ticked"}, "id": ids(acme)}), "apply")
+		if got := value("suppliers", want[0], acme); got != want[1] {
+			t.Errorf("suppliers %s = %q, want %q", field, got, want[1])
+		}
+	}
 
 	// Refusals. What was typed and ticked comes back.
 	for name, c := range map[string]struct {

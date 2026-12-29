@@ -21,12 +21,12 @@ func TestChartGroupsAndContraBalances(t *testing.T) {
 	a := newBook(t, pool, "shop-a")
 	day := time.Date(2026, 12, 15, 0, 0, 0, 0, time.UTC)
 
-	// Starter counts per group: 24, 16, 11, 11, 12, 28, 5 and 6.
+	// Starter counts per group: 25, 16, 11, 11, 12, 28, 5 and 6.
 	_, groups, err := accounting.Balances(ctx, pool, a.ws, day)
 	if err != nil {
 		t.Fatal(err)
 	}
-	want := map[int]int{1: 24, 2: 16, 3: 11, 4: 11, 5: 12, 6: 28, 7: 5, 8: 6}
+	want := map[int]int{1: 25, 2: 16, 3: 11, 4: 11, 5: 12, 6: 28, 7: 5, 8: 6}
 	if len(groups) != 8 {
 		t.Fatalf("%d groups", len(groups))
 	}

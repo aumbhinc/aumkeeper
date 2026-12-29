@@ -1,0 +1,111 @@
+{{ define "supplier_statement" }}
+<!DOCTYPE html>
+<html lang="en" class="dark-ready">
+<head>
+<meta charset="UTF-8">
+<title>{{ .Title }} · AumKeeper</title>
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+{{ template "app_meta" . }}
+<style>
+*{box-sizing:border-box;margin:0;padding:0}
+body{font-family:var(--font);background:var(--bg-2);color:var(--text)}
+a{color:var(--action)}
+.py-wrap{max-width:860px;margin:0 auto;padding:16px 16px 96px;display:flex;flex-direction:column;gap:14px}
+.py-wrap h1{font-size:1.5rem;font-weight:600;overflow-wrap:anywhere}
+.py-wrap h2{font-size:1.0625rem;font-weight:600;overflow-wrap:anywhere}
+.py-lead,.py-sub{color:var(--text-muted);font-size:.9375rem;line-height:1.45}
+.py-card{background:var(--bg);border:1px solid var(--line);border-radius:12px;padding:14px;display:flex;flex-direction:column;gap:12px}
+.py-banner{padding:12px 14px;border-radius:10px;font-size:.9375rem;line-height:1.45}
+.py-banner.ok{background:var(--done-soft);color:var(--done)}
+.py-banner.problem{background:var(--problem-soft);color:var(--problem)}
+.py-btn{display:inline-flex;align-items:center;justify-content:center;min-height:44px;padding:0 16px;border-radius:10px;
+  border:1px solid var(--field-border);background:var(--bg);color:var(--text);font:inherit;font-size:.9375rem;font-weight:600;cursor:pointer;text-decoration:none}
+.py-btn.primary{background:var(--action);border-color:var(--action);color:var(--on-action)}
+.py-actions{display:flex;flex-wrap:wrap;gap:8px;align-items:center}
+.py-dates{align-items:flex-end}
+.py-field{display:flex;flex-direction:column;gap:6px;font-weight:600;font-size:.9375rem}
+.py-field input,.py-field select{font:inherit;font-size:16px;min-height:44px;padding:8px 12px;
+  border:1px solid var(--field-border);border-radius:10px;background:var(--bg);color:var(--text);width:100%;font-weight:400}
+.py-grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(180px,1fr));gap:10px;align-items:end}
+.py-head{display:flex;justify-content:space-between;gap:12px;align-items:baseline}
+.py-num{font-variant-numeric:tabular-nums;text-align:right;white-space:nowrap}
+.py-total{font-size:1.5rem;font-weight:700;font-variant-numeric:tabular-nums}
+.py-ages{display:grid;grid-template-columns:repeat(auto-fit,minmax(120px,1fr));gap:8px}
+.py-ages div{display:flex;flex-direction:column;font-size:.9375rem;font-variant-numeric:tabular-nums}
+.py-ages dt{color:var(--text-muted);font-size:.8125rem}
+.py-ages dd{font-weight:600}
+.py-table{overflow-x:auto}
+.py-table table{width:100%;border-collapse:collapse;font-size:.9375rem}
+.py-table th,.py-table td{padding:10px 8px;text-align:left;border-bottom:1px solid var(--line);vertical-align:top}
+.py-table th{font-size:.8125rem;color:var(--text-muted);font-weight:600}
+.py-table td small{display:block;color:var(--text-muted);font-size:.8125rem;overflow-wrap:anywhere}
+.py-table .py-num{text-align:right}
+@media screen and (max-width:640px){
+  .py-table thead{display:none}
+  .py-table tr{display:grid;grid-template-columns:minmax(0,1fr) auto;gap:2px 12px;padding:10px 0;border-bottom:1px solid var(--line)}
+  .py-table td{border:0;padding:0;grid-column:1}
+  .py-table td:first-child{color:var(--text-muted);font-size:.8125rem}
+  .py-table td.py-num{grid-column:2;grid-row:1}
+  .py-table td.py-num:last-child{grid-row:2}
+  .py-table td.py-num:empty{display:none}
+  .py-table .py-taken::before{content:"−"}
+  .py-table .py-num:last-child::before{content:"Owed ";color:var(--text-muted);font-size:.8125rem}
+}
+@media print{
+  .py-noprint{display:none}
+  body{background:none}
+  .py-wrap{max-width:none;padding:0}
+  .py-card{border:0;padding:0}
+  .py-table{overflow:visible}
+  .py-table tr{break-inside:avoid}
+}
+</style>
+</head>
+<body>
+{{ $reader := .Account.Accountant }}
+{{ template "app_nav" (dict "Active" (or (and $reader "purchasing") "products") "Account" $.Account) }}
+{{ if not $reader }}<div class="py-noprint">{{ template "products_tabs" "purchasing" }}</div>{{ end }}
+<main class="py-wrap">
+{{ with .Payables.Statement }}
+  <div>
+    <h1>Statement: {{ .Supplier }}{{ if .Archived }} (archived){{ end }}</h1>
+    <p class="py-lead">{{ $.Account.WorkspaceName }} · {{ .FromLabel }} to {{ .ToLabel }}</p>
+  </div>
+  {{ with $.Payables.Error }}<div class="py-banner problem" role="alert">{{ . }}</div>{{ end }}
+  <form method="get" action="/purchasing/suppliers/{{ .SupplierID }}/statement" class="py-actions py-dates py-noprint">
+    <label class="py-field">From<input type="date" name="from" value="{{ .From }}" max="{{ $.Payables.Today }}" required></label>
+    <label class="py-field">To<input type="date" name="to" value="{{ .To }}" max="{{ $.Payables.Today }}" required></label>
+    <button class="py-btn" type="submit">Show</button>
+  </form>
+  <section class="py-card" aria-label="Totals">
+    <div class="py-head"><h2>Owed on {{ .ToLabel }}</h2><span class="py-total">{{ .Closing }}</span></div>
+    <dl class="py-ages">
+      <div><dt>Brought forward</dt><dd>{{ .Opening }}</dd></div>
+      <div><dt>Billed</dt><dd>{{ .Billed }}</dd></div>
+      <div><dt>Paid</dt><dd>{{ .Paid }}</dd></div>
+      <div><dt>Credits</dt><dd>{{ .Credited }}</dd></div>
+      {{ with .Reversed }}<div><dt>Payments reversed</dt><dd>{{ . }}</dd></div>{{ end }}
+    </dl>
+  </section>
+  <section class="py-card" aria-label="Activity">
+    <div class="py-table" tabindex="0" role="region" aria-label="Statement lines">
+    <table>
+      <thead><tr><th scope="col">Date</th><th scope="col">What happened</th><th scope="col" class="py-num">Added</th><th scope="col" class="py-num">Paid or credited</th><th scope="col" class="py-num">Owed</th></tr></thead>
+      <tbody>
+        <tr><td>{{ .FromLabel }}</td><td>Balance brought forward</td><td></td><td></td><td class="py-num">{{ .Opening }}</td></tr>
+        {{ range .Lines }}
+        <tr><td>{{ .Date }}</td><td>{{ .What }}{{ with .Detail }}<small>{{ . }}</small>{{ end }}</td><td class="py-num">{{ .Added }}</td><td class="py-num{{ if .Taken }} py-taken{{ end }}">{{ .Taken }}</td><td class="py-num">{{ .Balance }}</td></tr>
+        {{ else }}
+        <tr><td colspan="5">Nothing was billed, paid or credited between these dates.</td></tr>
+        {{ end }}
+        <tr><td>{{ .ToLabel }}</td><td><strong>Closing balance</strong></td><td></td><td></td><td class="py-num"><strong>{{ .Closing }}</strong></td></tr>
+      </tbody>
+    </table>
+    </div>
+  </section>
+  <div class="py-actions py-noprint"><a class="py-btn" href="/purchasing/payables">What you owe</a></div>
+{{ end }}
+</main>
+</body>
+</html>
+{{ end }}

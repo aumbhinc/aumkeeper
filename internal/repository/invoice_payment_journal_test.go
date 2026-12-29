@@ -210,7 +210,7 @@ func TestInvoiceIssueSplitsTax(t *testing.T) {
 	f := newPayKeyFixture(t)
 	ctx := context.Background()
 	repos := New(f.pool)
-	if err := NewOrderRepository(repos).SetTaxRate(ctx, f.ws.ID, 10); err != nil {
+	if err := setTestRate(ctx, NewOrderRepository(repos), f.ws.ID, 10); err != nil {
 		t.Fatal(err)
 	}
 	item, err := NewProductRepository(repos).Create(ctx, domain.Product{WorkspaceID: f.ws.ID, SKU: "TAXED", Name: "Taxed", Unit: "each", Price: 50, StockQuantity: 10, Status: "active"}, domain.User{})

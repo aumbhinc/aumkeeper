@@ -103,7 +103,7 @@ func clearSessionCookie(w http.ResponseWriter, secure bool) {
 //	POST /account/two-factor/confirm         first code turns it on
 //	POST /account/two-factor/recovery-codes  new recovery codes (needs a code)
 //	POST /account/two-factor/disable         turn off (needs a code)
-//	POST /account/two-factor/require         owner: require it for owner and admins
+//	POST /account/two-factor/require         owner: require it for owner, admins and accountants
 type TwoFactorHandler struct {
 	Renderer  *render.Renderer
 	Service   *services.TwoFactorService
@@ -165,7 +165,7 @@ func (h *TwoFactorHandler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			err = h.Service.SetRequired(ctx, acct, on)
 			if err == nil {
 				acct.Workspace.RequireTwoFactor = on
-				view.Notice = map[bool]string{true: "Two-factor sign-in is now required for the owner and admins.", false: "Two-factor sign-in is no longer required."}[on]
+				view.Notice = map[bool]string{true: "Two-factor sign-in is now required for the owner, admins and accountants.", false: "Two-factor sign-in is no longer required."}[on]
 				log.Printf("🔐 workspace id=%d two-factor required=%v", acct.Workspace.ID, on)
 			}
 		default:
@@ -214,7 +214,7 @@ func (h *TwoFactorHandler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	}
 	acct.TwoFactorOn = st.Enabled
 	if acct.Workspace != nil {
-		view.Required = acct.Workspace.RequireTwoFactor && (acct.Role == domain.RoleOwner || acct.Role == domain.RoleAdmin)
+		view.Required = acct.TwoFactorRequired()
 		view.IsOwner = acct.Role == domain.RoleOwner
 		view.BusinessRequires = acct.Workspace.RequireTwoFactor
 		view.BusinessName = acct.Workspace.Name

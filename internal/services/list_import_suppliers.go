@@ -21,11 +21,12 @@ func (s *ListImportService) planSuppliers(ctx context.Context, workspaceID int, 
 	for _, rec := range recs {
 		row := ListRow{Line: rec.line, Outcome: ListAdd, cells: [][]string{rec.cells}}
 		var in repository.SupplierInput
-		lead, problem := "", ""
+		lead, kind, problem := "", "", ""
 		if rec.cols != nil {
 			in = repository.SupplierInput{Name: rec.get("name"), ContactName: rec.get("contact"), Email: rec.get("email"), Phone: rec.get("phone"),
-				Terms: rec.get("terms"), Notes: rec.get("notes")}
-			lead = rec.get("lead")
+				Terms: rec.get("terms"), Notes: rec.get("notes"),
+				Address: rec.get("address"), Website: rec.get("website"), AccountNumber: rec.get("account")}
+			lead, kind = rec.get("lead"), rec.get("kind")
 		} else {
 			in.Name = rec.cells[0]
 			for _, v := range rec.cells[1:] {
@@ -35,6 +36,8 @@ func (s *ListImportService) planSuppliers(ctx context.Context, workspaceID int, 
 					continue
 				case strings.Contains(v, "@"):
 					f = &in.Email
+				case strings.HasPrefix(k, "www.") || strings.HasPrefix(k, "http://") || strings.HasPrefix(k, "https://"):
+					f = &in.Website
 				case phoneLike(v):
 					f = &in.Phone
 				case strings.HasPrefix(k, "net ") || k == "cod" || k == "c.o.d." || k == "prepaid" || strings.HasPrefix(k, "due on"):
@@ -56,6 +59,17 @@ func (s *ListImportService) planSuppliers(ctx context.Context, workspaceID int, 
 		leave(&in.Terms, "Payment terms", 120)
 		leave(&in.Phone, "Phone", 40)
 		leave(&in.Notes, "Notes", 1000)
+		leave(&in.Address, "Address", 300)
+		leave(&in.Website, "Website", 200)
+		leave(&in.AccountNumber, "Account number", 80)
+		in.Kind = repository.SupplierKindInventory
+		if kind != "" {
+			if k, ok := supplierKindWords[nameKey(kind)]; ok {
+				in.Kind = k
+			} else {
+				row.Notes = append(row.Notes, "Kind left out: write stock, running costs or both. It is added as stock for sale.")
+			}
+		}
 		if in.Email != "" && !validEmail(in.Email) {
 			in.Email = ""
 			row.Notes = append(row.Notes, "Email left out: it is not an email address.")
@@ -73,6 +87,16 @@ func (s *ListImportService) planSuppliers(ctx context.Context, workspaceID int, 
 		row.Details = []string{in.ContactName, in.Phone, in.Email, in.Terms}
 		if in.LeadTimeDays > 0 {
 			row.Details = append(row.Details, fmt.Sprintf("%d days to deliver", in.LeadTimeDays))
+		}
+		switch in.Kind {
+		case repository.SupplierKindNonInventory:
+			row.Details = append(row.Details, "Running costs")
+		case repository.SupplierKindBoth:
+			row.Details = append(row.Details, "Stock and running costs")
+		}
+		row.Details = append(row.Details, in.Address, in.Website)
+		if in.AccountNumber != "" {
+			row.Details = append(row.Details, "Account "+in.AccountNumber)
 		}
 		where, dup := seen[nameKey(in.Name)]
 		switch {
@@ -92,6 +116,14 @@ func (s *ListImportService) planSuppliers(ctx context.Context, workspaceID int, 
 	return nil
 }
 
+// supplierKindWords are the ways a list says what kind a supplier is.
+var supplierKindWords = map[string]string{
+	"stock": repository.SupplierKindInventory, "stock for sale": repository.SupplierKindInventory, "inventory": repository.SupplierKindInventory,
+	"running costs": repository.SupplierKindNonInventory, "expenses": repository.SupplierKindNonInventory,
+	"non-inventory": repository.SupplierKindNonInventory, "non inventory": repository.SupplierKindNonInventory, "non_inventory": repository.SupplierKindNonInventory,
+	"both": repository.SupplierKindBoth, "stock and running costs": repository.SupplierKindBoth,
+}
+
 func init() {
 	listHeadings[ListSuppliers] = map[string]string{
 		"supplier": "name", "supplier name": "name", "vendor": "name", "vendor name": "name", "name": "name", "company": "name", "company name": "name", "distributor": "name",
@@ -101,5 +133,9 @@ func init() {
 		"terms": "terms", "payment terms": "terms",
 		"lead time": "lead", "lead days": "lead", "lead time days": "lead", "days to deliver": "lead", "delivery days": "lead",
 		"notes": "notes", "note": "notes", "comments": "notes",
+		"kind": "kind", "type": "kind", "supplier kind": "kind", "supplier type": "kind", "vendor type": "kind",
+		"address": "address", "street address": "address",
+		"website": "website", "web": "website", "url": "website", "web site": "website",
+		"account number": "account", "account no": "account", "our account number": "account", "your account number": "account", "customer number": "account",
 	}
 }

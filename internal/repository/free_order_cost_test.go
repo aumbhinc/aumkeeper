@@ -24,7 +24,7 @@ type freeOrders struct {
 func newFreeOrders(t *testing.T, tag string) freeOrders {
 	t.Helper()
 	f := newPOSFixture(t, tag)
-	if err := f.orders.SetTaxRate(context.Background(), f.ws.ID, 0); err != nil {
+	if err := f.orders.SetTaxRate(context.Background(), f.ws.ID, f.actor.ID, 0); err != nil {
 		t.Fatal(err)
 	}
 	return freeOrders{posFixture: f, invoices: NewInvoiceRepository(f.repos), item: f.product(t, f.ws, "GIFT", 10, 4)}

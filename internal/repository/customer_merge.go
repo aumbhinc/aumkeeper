@@ -279,6 +279,11 @@ func MergeCustomers(ctx context.Context, pool *pgxpool.Pool, workspaceID, keepID
 		return res, fmt.Errorf("move orders: %w", err)
 	}
 	res.OrdersMoved = int(moved.RowsAffected())
+	// Imported drafts and past orders follow too (#1756). They are not sales,
+	// so they are not in the totals checked below.
+	if _, err := tx.Exec(ctx, `UPDATE imported_orders SET customer_id = $3, updated_at = NOW() WHERE workspace_id = $1 AND customer_id = $2`, workspaceID, dropID, keepID); err != nil {
+		return res, fmt.Errorf("move imported orders: %w", err)
+	}
 	docs, err := tx.Exec(ctx, `UPDATE customer_documents SET customer_id = $3 WHERE workspace_id = $1 AND customer_id = $2`, workspaceID, dropID, keepID)
 	if err != nil {
 		return res, fmt.Errorf("move documents: %w", err)

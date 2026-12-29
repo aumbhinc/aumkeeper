@@ -1,0 +1,27 @@
+<!DOCTYPE html>
+<html lang="en" class="dark-ready">
+<head>{{ template "commerce_head" . }}<meta name="robots" content="noindex,nofollow"><title>Owner questionnaires</title></head>
+<body>
+<main class="commerce-page ask-page">
+    <header class="commerce-stack"><p><a class="commerce-link" href="/admin">Admin</a></p><h1>Owner questionnaires</h1></header>
+    {{ with .Problem }}<p class="commerce-notice" role="alert">{{ . }}</p>{{ end }}
+    {{ range .Rows }}
+    <section class="commerce-card commerce-stack">
+        <h2><a class="commerce-link" href="/admin/questionnaires/{{ .Q.ID }}">{{ .Q.Business }}</a></h2>
+        <p>{{ .Status }} · {{ .Done }} of {{ .Total }} answered · {{ len .Q.Files }} files</p>
+        <progress max="{{ .Total }}" value="{{ .Done }}" aria-label="Answered"></progress>
+        <p><strong>Next:</strong> {{ .Next }}</p>
+    </section>
+    {{ else }}<p class="commerce-card">No questionnaires yet.</p>{{ end }}
+    <section class="commerce-card commerce-stack"><h2>New questionnaire</h2>
+        <form class="commerce-stack" method="get" action="/admin/questionnaires"><label class="commerce-field">Find the business<input type="search" name="business" value="{{ .Search }}" required></label><button class="commerce-button commerce-secondary">Search</button></form>
+        {{ if .Search }}{{ if .Businesses }}
+        <form class="commerce-stack" method="post" action="/admin/questionnaires">
+            <fieldset class="commerce-stack"><legend>Business</legend>{{ range $id, $name := .Businesses }}<label class="commerce-check"><input type="radio" name="business" value="{{ $id }}" required>{{ $name }} <span class="commerce-muted">#{{ $id }}</span></label>{{ end }}</fieldset>
+            <label class="commerce-field">Questions<select name="template">{{ range .Templates }}<option value="{{ .Key }}">{{ .Name }} ({{ len .Questions }})</option>{{ end }}</select></label>
+            <button class="commerce-button">Make the link</button>
+        </form>{{ else }}<p>No business with an owner and no questionnaire matches.</p>{{ end }}{{ end }}
+    </section>
+</main>
+</body>
+</html>

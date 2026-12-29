@@ -116,14 +116,14 @@ func InventoryDiscrepancies(ctx context.Context, q poReader, ws int) ([]Inventor
 	}
 
 	if err := collect(DiscOrderLineUnits, `
-		SELECT p.id, p.sku, p.name, o.number, l.received_units, COALESCE(SUM(r.units), 0)::int
+		SELECT p.id, p.sku, p.name, o.number, l.received_units * l.pack_units, COALESCE(SUM(r.units), 0)::int
 		FROM purchase_order_lines l
 		JOIN purchase_orders o ON o.workspace_id = l.workspace_id AND o.id = l.po_id
 		JOIN products p ON p.workspace_id = l.workspace_id AND p.id = l.product_id
 		LEFT JOIN stock_receipts r ON r.workspace_id = l.workspace_id AND r.po_line_id = l.id
 		WHERE l.workspace_id = $1
-		GROUP BY l.id, l.received_units, o.number, p.id, p.sku, p.name
-		HAVING l.received_units <> COALESCE(SUM(r.units), 0)
+		GROUP BY l.id, l.received_units, l.pack_units, o.number, p.id, p.sku, p.name
+		HAVING l.received_units * l.pack_units <> COALESCE(SUM(r.units), 0)
 		ORDER BY l.id LIMIT $2`,
 		func(r pgx.CollectableRow) (InventoryDiscrepancy, error) {
 			var d InventoryDiscrepancy

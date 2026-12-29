@@ -87,6 +87,7 @@ func countRows(t *testing.T, pool *pgxpool.Pool, ctx context.Context, q string, 
 // privately, with nothing priced, published or sent.
 func TestAdminProspectsPrepareFromUpload(t *testing.T) {
 	pool, ctx := prospectPool(t)
+	auditStart := prospectAuditStart(t, pool)
 	mux := prospectMux(pool)
 	d, raw := syntheticDraft(t, "1 Upload Way")
 	other, otherRaw := syntheticDraft(t, "2 Upload Way")
@@ -128,7 +129,7 @@ func TestAdminProspectsPrepareFromUpload(t *testing.T) {
 	if n := one(`SELECT count(*) FROM ownership_claims WHERE workspace_id=$1`, ws); n != 0 {
 		t.Fatal("an owner claim was made")
 	}
-	if n := one(`SELECT count(*) FROM prospect_audit WHERE workspace_id=$1 AND admin_email=$2 AND action IN ('create','import_draft')`, ws, prospectAdmin); n != 2 {
+	if n := one(`SELECT count(*) FROM prospect_audit WHERE id > $3 AND workspace_id=$1 AND admin_email=$2 AND action IN ('create','import_draft')`, ws, prospectAdmin, auditStart); n != 2 {
 		t.Fatalf("audit rows %d, want 2", n)
 	}
 	if n := one(`SELECT count(*) FROM workspaces WHERE id=$1 AND time_zone='America/Chicago' AND industry=$2`, ws, d.Category); n != 1 {

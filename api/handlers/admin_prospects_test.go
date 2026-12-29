@@ -61,6 +61,17 @@ func prospectPool(t *testing.T) (*pgxpool.Pool, context.Context) {
 	return pool, ctx
 }
 
+// Workspace IDs can restart in other packages, but audit rows survive.
+// Count only events from this fixture, without clearing the audit trail.
+func prospectAuditStart(t *testing.T, pool *pgxpool.Pool) int64 {
+	t.Helper()
+	var id int64
+	if err := pool.QueryRow(context.Background(), `SELECT COALESCE(MAX(id),0) FROM prospect_audit`).Scan(&id); err != nil {
+		t.Fatal(err)
+	}
+	return id
+}
+
 func TestAdminProspectsNonAdminDenied(t *testing.T) {
 	pool, _ := prospectPool(t)
 	mux := prospectMux(pool)
@@ -78,6 +89,7 @@ func TestAdminProspectsNonAdminDenied(t *testing.T) {
 
 func TestAdminProspectsCreateImportPreviewIdempotentAndPrivate(t *testing.T) {
 	pool, ctx := prospectPool(t)
+	auditStart := prospectAuditStart(t, pool)
 	mux := prospectMux(pool)
 	name := fmt.Sprintf("Delfina Test %d", time.Now().UnixNano())
 
@@ -136,7 +148,7 @@ func TestAdminProspectsCreateImportPreviewIdempotentAndPrivate(t *testing.T) {
 
 	// Audit: every action carries the admin's identity.
 	var audited int
-	pool.QueryRow(ctx, `SELECT count(*) FROM prospect_audit WHERE workspace_id=$1 AND admin_email=$2 AND action IN ('create','import_draft','preview')`, ws, prospectAdmin).Scan(&audited)
+	pool.QueryRow(ctx, `SELECT count(*) FROM prospect_audit WHERE id > $3 AND workspace_id=$1 AND admin_email=$2 AND action IN ('create','import_draft','preview')`, ws, prospectAdmin, auditStart).Scan(&audited)
 	if audited != 4 {
 		t.Fatalf("audit rows = %d, want 4 (create, 2 imports, preview)", audited)
 	}
@@ -196,6 +208,7 @@ func TestAdminProspectsCreateImportPreviewIdempotentAndPrivate(t *testing.T) {
 
 func TestAdminProspectsEditInfoHoursItems(t *testing.T) {
 	pool, ctx := prospectPool(t)
+	auditStart := prospectAuditStart(t, pool)
 	mux := prospectMux(pool)
 	name := fmt.Sprintf("Edit Test %d", time.Now().UnixNano())
 	if w := prospectDo(mux, prospectAdmin, "POST", "/admin/prospects", url.Values{"name": {name}, "address": {"1 Main St"}}); w.Code != http.StatusSeeOther {
@@ -290,7 +303,7 @@ func TestAdminProspectsEditInfoHoursItems(t *testing.T) {
 	// Audit rows carry the admin and a small detail.
 	for _, a := range []string{"edit_info", "edit_item", "remove_item"} {
 		var n int
-		pool.QueryRow(ctx, `SELECT count(*) FROM prospect_audit WHERE workspace_id=$1 AND admin_email=$2 AND action=$3 AND detail<>'{}'`, ws, prospectAdmin, a).Scan(&n)
+		pool.QueryRow(ctx, `SELECT count(*) FROM prospect_audit WHERE id > $4 AND workspace_id=$1 AND admin_email=$2 AND action=$3 AND detail<>'{}'`, ws, prospectAdmin, a, auditStart).Scan(&n)
 		if n != 1 {
 			t.Errorf("audit %s rows = %d, want 1", a, n)
 		}
@@ -344,7 +357,15 @@ func TestAdminProspectsEditInfoHoursItems(t *testing.T) {
 		t.Fatalf("claimed workspace was edited: %q", claimedName)
 	}
 	// An item of this prospect cannot be edited through another prospect's id.
-	if w := prospectDo(mux, prospectAdmin, "POST", "/admin/prospects/1/items/"+fmt.Sprint(pid)+"/remove", nil); w.Code != http.StatusNotFound {
+	otherName := "Second " + name
+	if w := prospectDo(mux, prospectAdmin, "POST", "/admin/prospects", url.Values{"name": {otherName}, "address": {"2 Main St"}}); w.Code != http.StatusSeeOther {
+		t.Fatalf("create second prospect: %d", w.Code)
+	}
+	var second int
+	if err := pool.QueryRow(ctx, `SELECT id FROM workspaces WHERE name=$1 AND unclaimed AND id<>$2`, otherName, ws).Scan(&second); err != nil {
+		t.Fatal(err)
+	}
+	if w := prospectDo(mux, prospectAdmin, "POST", fmt.Sprintf("/admin/prospects/%d/items/%d/remove", second, pid), nil); w.Code != http.StatusNotFound {
 		t.Errorf("cross-workspace remove: %d, want 404", w.Code)
 	}
 }

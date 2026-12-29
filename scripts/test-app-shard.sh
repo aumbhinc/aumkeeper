@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Runs one shard of the cmd/myapp tests with the race detector (#1628).
 #
-#   scripts/test-app-shard.sh <shard> <shards>     e.g. 1 2, then 2 2
+#   scripts/test-app-shard.sh <shard> <shards>     e.g. 1 3, 2 3, then 3 3
 #
 # Go stops a package's tests after 10 minutes, and this package grew past
 # that. The tests are dealt out in turn from go's own list, so a new test

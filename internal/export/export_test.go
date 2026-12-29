@@ -220,3 +220,25 @@ func TestWriterNamesTheCurrency(t *testing.T) {
 		}
 	}
 }
+
+// A case line of a purchase order counts and costs cases (#1743), which its
+// column names don't say.
+func TestReadmeExplainsCaseLines(t *testing.T) {
+	var buf bytes.Buffer
+	w := NewWriter(&buf, "Corner shop", time.Now(), currency.Locale{})
+	if err := w.Close(); err != nil {
+		t.Fatal(err)
+	}
+	zr, err := zip.NewReader(bytes.NewReader(buf.Bytes()), int64(buf.Len()))
+	if err != nil {
+		t.Fatal(err)
+	}
+	f, err := zr.Open("README.txt")
+	if err != nil {
+		t.Fatal(err)
+	}
+	readme, err := io.ReadAll(f)
+	if err != nil || !strings.Contains(string(readme), "with pack_units above 1 counts cases of that many units, and its unit_cost_cents is the cost of one case") {
+		t.Errorf("README: %s, %v", readme, err)
+	}
+}

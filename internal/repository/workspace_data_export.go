@@ -61,6 +61,7 @@ func (q exportQuery) statement(access export.Access) (sql string, header []strin
 var exportOmitted = map[string]string{
 	// Sign-in and security material.
 	"ownership_claims":          "hand-over links made by AumKeeper staff (token hashes)",
+	"owner_questionnaires":      "a private link made by AumKeeper staff (token hash); its answers are in owner_questionnaire_answers",
 	"pickup_status_links":       "private order-status links (token digests)",
 	"store_devices":             "which devices are signed in for store PIN use (token hashes)",
 	"store_sessions":            "sign-in sessions",
@@ -94,6 +95,7 @@ var exportOmitted = map[string]string{
 
 	// Photos and files.
 	"customer_photos":               "photos",
+	"owner_questionnaire_files":     "photos and menus the owner sent",
 	"product_images":                "photos",
 	"routine_photos":                "photos",
 	"staff_photos":                  "photos",
@@ -103,6 +105,8 @@ var exportOmitted = map[string]string{
 	// AumKeeper's own bookkeeping and each person's own settings.
 	"admin_removal_audit":      "log of AumKeeper staff's removal reviews (#1120)",
 	"routine_reports":          "a marker that stops one report from being sent twice",
+	"routine_move_batches":     "when suggested routine times were applied, kept to undo them; the times are in routines",
+	"routine_moves":            "the routine times before and after a suggestion was applied, kept to undo it",
 	"cash_drawer_ledger_days":  "a marker of which drawer days are already in the journals",
 	"digest_prefs":             "each person's own email choices",
 	"digest_sends":             "log of AumKeeper's summary emails",
@@ -117,6 +121,33 @@ var exportOmitted = map[string]string{
 	"workspace_deletions":      "AumKeeper's record that a business was deleted",
 }
 
+type extraColumn struct{ column, usual string }
+
+// exportExtras are more last columns for a file, each left out while every
+// row holds its usual value, so the file of a business that doesn't use them
+// stays as it was. orders.tax_inclusive: the tax is inside the total, not
+// added. orders.tax_removed: how much of the discount is tax taken out of
+// the price of a sale with no tax.
+var exportExtras = map[string][]extraColumn{
+	"orders":   {{"tax_inclusive", "false"}, {"tax_removed", "0.00"}},
+	"invoices": {{"seller_tax_number", ""}},
+}
+
+// categoryColumns are more last columns for a business that has made a tax
+// category (#1536): the category of each product, and how each line and
+// return was taxed.
+var categoryColumns = map[string][]string{
+	"products":            {"(SELECT c.name FROM tax_categories c WHERE c.workspace_id = products.workspace_id AND c.id = tax_category_id) AS tax_category"},
+	"order_items":         {"i.tax_category", "i.tax_kind", "i.tax_rate", "i.net_cents", "i.tax_cents"},
+	"sale_reversal_items": {"i.net_cents", "i.tax_cents"},
+}
+
+// withExtra returns q with its extra column.
+func (q exportQuery) withExtra(column string) exportQuery {
+	q.columns = append(q.columns[:len(q.columns):len(q.columns)], column)
+	return q
+}
+
 // ExportFile is one file of the export: the table it covers and the columns
 // someone with every permission gets.
 type ExportFile struct {
@@ -128,6 +159,12 @@ type ExportFile struct {
 func ExportFiles() []ExportFile {
 	out := make([]ExportFile, len(exportQueries))
 	for i, q := range exportQueries {
+		for _, extra := range exportExtras[q.name] {
+			q = q.withExtra(extra.column)
+		}
+		for _, column := range categoryColumns[q.name] {
+			q = q.withExtra(column)
+		}
 		_, header, _ := q.statement(export.Access{Payroll: true, Owner: true})
 		out[i] = ExportFile{Name: q.name, Table: strings.Fields(q.from)[1], Columns: header}
 	}
@@ -145,9 +182,11 @@ func ExportCoverage() (exported map[string]bool, omitted map[string]string) {
 }
 
 var exportQueries = []exportQuery{
+	{"owner_questionnaire_answers", []string{"a.question", "a.known", "a.state", "a.answer", "a.answered_at", "a.applied_at", "q.submitted_at", "q.submitted_name", "q.consent_text"},
+		"FROM owner_questionnaire_answers a JOIN owner_questionnaires q ON q.id = a.questionnaire_id WHERE q.workspace_id = $1", "a.question", ownerOnly, nil},
 	{"customers", []string{"id", "first_name", "last_name", "company", "email", "phone_number", "street_address", "city", "state", "zip_code", "price_level", "is_walk_in", "status", "notes", "created_at"},
 		"FROM customers WHERE workspace_id = $1", "id", anyone, nil},
-	{"products", []string{"id", "sku", "name", "brand", "category", "description", "unit", "price", "wholesale_price", "cost", "stock_quantity", "reorder_level", "status", "created_at", "family_id", "variant", "manufacturer", "part_number", "attributes", "min_age", "online_published", "online_price", "online_pickup", "online_delivery", "online_shipping", "online_inquiry"},
+	{"products", []string{"id", "sku", "name", "brand", "category", "description", "unit", "price", "wholesale_price", "cost", "stock_quantity", "reorder_level", "status", "created_at", "family_id", "variant", "manufacturer", "part_number", "attributes", "min_age", "online_published", "online_price", "online_pickup", "online_delivery", "online_shipping", "online_inquiry", "NOT track_stock AS made_to_order", "sold_out", "prep_minutes"},
 		"FROM products WHERE workspace_id = $1", "id", anyone, nil},
 	// Bulk edits: who changed what, and each record's value before and after.
 	{"bulk_edits", []string{"id", "kind", "field", "action", "find_text", "new_value", "status", "selected", "too_long", "user_email", "undone_by_email", "created_at", "applied_at", "undone_at"},
@@ -155,14 +194,26 @@ var exportQueries = []exportQuery{
 	{"bulk_edit_changes", []string{"bulk_edit_id", "record_id", "before_value", "after_value", "state"},
 		"FROM bulk_edit_changes WHERE workspace_id = $1", "bulk_edit_id, record_id", anyone, nil},
 	// What each product import did. The uploaded file itself isn't kept.
-	{"product_imports", []string{"id", "file_name", "status", "total_rows", "created", "skipped", "failed", "removed", "user_email", "created_at", "started_at", "finished_at"},
+	{"product_imports", []string{"id", "file_name", "status", "total_rows", "created", "updated", "skipped", "failed", "removed", "restored", "user_email", "created_at", "started_at", "finished_at"},
 		"FROM product_imports WHERE workspace_id = $1", "id", anyone, nil},
-	{"product_import_rows", []string{"import_id", "line", "name", "sku", "outcome", "reason", "product_id"},
+	{"product_import_rows", []string{"import_id", "line", "name", "sku", "outcome", "reason", "product_id", "change"},
 		"FROM product_import_rows WHERE workspace_id = $1", "import_id, position", anyone, nil},
+	// Left out while the business has none: see ExportWorkspace.
+	{"tax_categories", []string{"id", "name", "kind", "rate", "active", "created_at", "updated_at"},
+		"FROM tax_categories WHERE workspace_id = $1", "id", anyone, nil},
 	{"orders", []string{"id", "number", "customer_id", "order_date", "status", "subtotal", "discount", "tax_rate", "tax", "total", "notes", "channel", "service", "created_at"},
 		"FROM orders WHERE workspace_id = $1", "id", anyone, nil},
-	{"order_items", []string{"i.id", "i.order_id", "i.product_id", "i.sku", "i.name", "i.quantity", "i.unit_price", "i.discount", "i.line_total", "i.price_note", "i.unit_cost_snapshot", "i.pack_units", "i.pack_id"},
+	{"order_items", []string{"i.id", "i.order_id", "i.product_id", "i.sku", "i.name", "i.quantity", "i.unit_price", "i.discount", "i.line_total", "i.price_note", "i.unit_cost_snapshot", "i.pack_units", "i.pack_id", "i.ingredient_cost_cents", "i.ingredient_estimate_cents", "NOT i.stock_tracked AS made_to_order"},
 		"FROM order_items i JOIN orders o ON o.id = i.order_id WHERE o.workspace_id = $1", "i.id", anyone, nil},
+	{"dish_ingredients", []string{"dish_id", "ingredient_id", "units", "updated_at"},
+		"FROM dish_ingredients WHERE workspace_id = $1", "dish_id, ingredient_id", anyone, nil},
+	{"order_item_ingredients", []string{"item_id", "product_id", "name", "units", "units_taken", "unit_cost_cents"},
+		"FROM order_item_ingredients WHERE workspace_id = $1", "item_id, product_id", anyone, nil},
+	// Drafts and past orders from another system. They are not sales here.
+	{"imported_orders", []string{"id", "kind", "state", "source", "number", "order_date", "source_status", "invoice_sent", "payment_status", "fulfillment_status", "customer_id", "customer_name", "customer_company", "customer_email", "customer_phone", "discount_cents", "shipping_cents", "tax_cents", "tax_inclusive", "total_cents", "notes", "order_id", "created_at", "closed_at"},
+		"FROM imported_orders WHERE workspace_id = $1", "id", anyone, nil},
+	{"imported_order_lines", []string{"id", "imported_order_id", "position", "product_id", "name", "sku", "barcode", "quantity", "unit_price_cents", "discount_cents", "not_taxable"},
+		"FROM imported_order_lines WHERE workspace_id = $1", "imported_order_id, position", anyone, nil},
 	{"sale_reversals", []string{"r.id", "r.order_id", "r.kind", "r.reversal_date", "r.reason", "r.actor_email", "r.net_cents", "r.tax_cents", "r.created_at"},
 		"FROM sale_reversals r JOIN orders o ON o.id = r.order_id WHERE o.workspace_id = $1", "r.id", anyone, nil},
 	{"sale_reversal_items", []string{"i.reversal_id", "i.item_id", "i.quantity", "i.restocked", "i.cost_cents"},
@@ -184,17 +235,26 @@ var exportQueries = []exportQuery{
 		"FROM service_inquiries WHERE workspace_id = $1", "id", anyone, nil},
 	{"income_and_expenses", []string{"id", "entry_date", "kind", "category", "description", "amount", "created_at"},
 		"FROM ledger_entries WHERE workspace_id = $1", "id", anyone, nil},
-	{"suppliers", []string{"id", "name", "contact_name", "email", "phone", "terms", "lead_time_days", "notes", "archived_at", "created_at"},
+	{"food_cost_methods", []string{"id", "method", "cost_code", "pay_code", "accountant", "starts_on", "set_by", "created_at"},
+		"FROM food_cost_methods WHERE workspace_id = $1", "id", anyone, nil},
+	{"suppliers", []string{"id", "name", "kind", "contact_name", "email", "phone", "address", "website", "account_number", "terms", "lead_time_days", "notes", "archived_at", "created_at"},
 		"FROM suppliers WHERE workspace_id = $1", "id", anyone, nil},
+	// The form key stays out.
+	{"supplier_contacts", []string{"id", "supplier_id", "name", "role", "phone", "email", "notes", "created_at"},
+		"FROM supplier_contacts WHERE workspace_id = $1", "supplier_contacts.id", anyone, nil},
 	{"purchase_orders", []string{"id", "number", "supplier_id", "status", "expected_on", "note", "approved_at", "sent_at", "cancelled_at", "created_at", "updated_at"},
 		"FROM purchase_orders WHERE workspace_id = $1", "id", anyone, nil},
-	{"purchase_order_items", []string{"id", "po_id", "product_id", "ordered_units", "unit_cost_cents", "received_units", "cancelled_units"},
+	{"purchase_order_items", []string{"id", "po_id", "product_id", "ordered_units", "unit_cost_cents", "received_units", "cancelled_units", "pack_units"},
 		"FROM purchase_order_lines WHERE workspace_id = $1", "po_id, id", anyone, nil},
 	{"staff", []string{"id", "employee_code", "first_name", "middle_name", "last_name", "job_role", "email", "phone_number", "street_address", "city", "state", "zip_code", "status", "notes", "created_at"},
 		"FROM staff WHERE workspace_id = $1", "id", anyone, []string{"wage", "payment_frequency", "tax_file_status", "dependents_claimed"}},
 	{"time_entries", []string{"t.id", "t.staff_id", "t.clock_in", "t.clock_out", "t.reviewed_at"},
 		"FROM time_entries t JOIN staff s ON s.id = t.staff_id WHERE s.workspace_id = $1", "t.id", anyone, nil},
-	{"tasks", []string{"id", "staff_id", "title", "notes", "kind", "priority", "status", "due_date", "created_at", "completed_at", "cancelled_at", "cancel_reason", "plan_id", "repeat", "needs_check", "submitted_at", "checked_at", "check_note", "pickup_order_id", "repeat_day"},
+	{"task_projects", []string{"id", "title", "target"},
+		"FROM task_projects WHERE workspace_id = $1", "id", anyone, nil},
+	{"task_milestones", []string{"id", "project_id", "title", "due"},
+		"FROM task_milestones WHERE workspace_id = $1", "id", anyone, nil},
+	{"tasks", []string{"id", "staff_id", "title", "notes", "kind", "priority", "status", "due_date", "created_at", "completed_at", "cancelled_at", "cancel_reason", "plan_id", "repeat", "needs_check", "submitted_at", "checked_at", "check_note", "pickup_order_id", "milestone_id", "repeat_day"},
 		"FROM tasks WHERE workspace_id = $1", "id", anyone, nil},
 	{"task_issues", []string{"i.id", "i.task_id", "i.title", "i.resolved"},
 		"FROM task_issues i JOIN tasks t ON t.id = i.task_id WHERE t.workspace_id = $1", "i.task_id, i.id", anyone, nil},
@@ -234,6 +294,11 @@ var exportQueries = []exportQuery{
 	// The business itself and who is on its team.
 	{"business", []string{"name", "industry", "team_size", "state", "sales_tax_rate", "invoice_reminders", "require_two_factor", "time_zone", "created_at", "country", "currency"},
 		"FROM workspaces WHERE id = $1", "name", anyone, nil},
+	{"business_settings", []string{"w.country", "w.time_zone", "w.tax_name", "w.tax_number", "w.sales_tax_rate", "w.prices_include_tax",
+		"f.tax_registration", "f.no_tax_price", "f.purchase_tax", "f.year_start_month", "f.year_start_day", "f.confirmed_at", "f.confirmed_label", "w.currency"},
+		"FROM business_finance_settings f JOIN workspaces w ON w.id = f.workspace_id WHERE f.workspace_id = $1", "w.id", anyone, nil},
+	{"business_settings_changes", []string{"id", "changed_at", "actor_label", "actor_role", "field", "old_value", "new_value"},
+		"FROM business_finance_changes WHERE workspace_id = $1", "id", anyone, nil},
 	{"team_members", []string{"u.email", "u.full_name", "m.role", "m.created_at"},
 		"FROM workspace_members m JOIN users u ON u.id = m.user_id WHERE m.workspace_id = $1", "u.email", anyone, nil},
 	{"invitations", []string{"id", "email", "role", "created_at", "expires_at", "accepted_at"},
@@ -279,7 +344,7 @@ var exportQueries = []exportQuery{
 		"FROM stock_counts WHERE workspace_id = $1", "stock_counts.id", anyone, nil},
 	{"stock_count_lines", []string{"l.count_id", "l.product_id", "l.expected", "l.counted", "l.counted_at", "l.applied_change", "l.movement_id"},
 		"FROM stock_count_lines l JOIN stock_counts c ON c.id = l.count_id WHERE c.workspace_id = $1", "l.count_id, l.product_id", anyone, nil},
-	{"supplier_bills", []string{"b.id", "b.po_id", "b.supplier_id", "b.invoice_ref", "b.cents", "b.billed_on", "b.ahead_cents", "b.ahead_reason", "b.created_at", "(SELECT j.id FROM accounting_journals j WHERE j.workspace_id = b.workspace_id AND j.source_key = 'receipt:' || b.bill_key) AS journal_id"},
+	{"supplier_bills", []string{"b.id", "b.po_id", "b.supplier_id", "b.invoice_ref", "b.cents", "b.billed_on", "b.ahead_cents", "b.ahead_reason", "b.created_at", "(SELECT j.id FROM accounting_journals j WHERE j.workspace_id = b.workspace_id AND j.source_key = 'receipt:' || b.bill_key) AS journal_id", "b.tax_cents", "b.tax_treatment"},
 		"FROM purchase_order_bills b WHERE b.workspace_id = $1", "b.id", anyone, nil},
 
 	// Reports of another register that the owner kept (#1677).
@@ -386,6 +451,8 @@ var exportQueries = []exportQuery{
 		"FROM accounting_period_lock_events WHERE workspace_id = $1", "accounting_period_lock_events.id", ownerOnly, nil},
 	{"audit_history", []string{"id", "recorded_at", "actor_label", "subject", "subject_id", "action", "fields"},
 		"FROM audit_events WHERE workspace_id = $1", "audit_events.id", ownerOnly, nil},
+	{"advice_decisions", []string{"id", "kind", "ref", "period", "title", "status", "decided_on", "ask_again_on", "worth_cents", "urgency", "measure", "baseline_cents", "decided_at"},
+		"FROM advice_decisions WHERE workspace_id = $1", "id", ownerOnly, nil},
 	{"owner_decisions", []string{"id", "kind", "summary", "status", "expires_at"},
 		"FROM owner_decisions WHERE workspace_id = $1", "owner_decisions.id", ownerOnly, nil},
 	{"owner_decision_history", []string{"decision_id", "from_status", "to_status", "reason", "decided_at"},

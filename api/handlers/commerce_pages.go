@@ -15,6 +15,7 @@ var commerceTemplates embed.FS
 
 var commercePages = template.Must(template.New("commerce").Funcs(template.FuncMap{
 	"foodicon": foodIcon,
+	"shopicon": shopIcon,
 	// kitchencard gives a product card its page: a template takes one value.
 	"kitchencard": func(page storefrontView, p repository.PublicProduct) kitchenCard { return kitchenCard{page, p} },
 	// money writes an amount in a business's currency: every caller says

@@ -5,6 +5,8 @@ import (
 	"compress/gzip"
 	"context"
 	"crypto/rand"
+	"crypto/sha256"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -48,6 +50,7 @@ var readingFiles = make(chan struct{}, 1)
 type ProductImports struct {
 	repo     *repository.ProductImportRepository
 	products *ProductService
+	menus    menuReading
 }
 
 func NewProductImports(repo *repository.ProductImportRepository, products *ProductService) *ProductImports {
@@ -68,6 +71,8 @@ type ImportReview struct {
 	// What the products to add bring in.
 	Units int
 	Value float64 // at cost
+	// Menu lists everything on a menu for the owner to check and correct.
+	Menu []MenuLine
 }
 
 func readSlot(ctx context.Context) (func(), error) {
@@ -129,10 +134,12 @@ type importFile struct {
 	Others []string `json:",omitempty"` // worksheets that aren't imported
 }
 
-func (f importFile) pack() ([]byte, error) {
+func (f importFile) pack() ([]byte, error) { return packJSON(f) }
+
+func packJSON(v any) ([]byte, error) {
 	var b bytes.Buffer
 	z := gzip.NewWriter(&b)
-	if err := json.NewEncoder(z).Encode(f); err != nil {
+	if err := json.NewEncoder(z).Encode(v); err != nil {
 		return nil, err
 	}
 	if err := z.Close(); err != nil {
@@ -142,14 +149,18 @@ func (f importFile) pack() ([]byte, error) {
 }
 
 func unpackFile(stored []byte) (f importFile, err error) {
+	return f, unpackJSON(stored, &f)
+}
+
+func unpackJSON(stored []byte, v any) error {
 	z, err := gzip.NewReader(bytes.NewReader(stored))
 	if err != nil {
-		return f, fmt.Errorf("read stored import: %w", err)
+		return fmt.Errorf("read stored import: %w", err)
 	}
-	if err := json.NewDecoder(z).Decode(&f); err != nil {
-		return f, fmt.Errorf("read stored import: %w", err)
+	if err := json.NewDecoder(z).Decode(v); err != nil {
+		return fmt.Errorf("read stored import: %w", err)
 	}
-	return f, nil
+	return nil
 }
 
 // Get returns one of the business's imports, or repository.ErrNotFound.
@@ -167,6 +178,11 @@ func (s *ProductImports) Problems(ctx context.Context, workspaceID int, id int64
 	return s.repo.Rows(ctx, workspaceID, id, limit, domain.ImportRowFailed, domain.ImportRowSkipped)
 }
 
+// ForSale is how many of the products an import added can be sold now.
+func (s *ProductImports) ForSale(ctx context.Context, workspaceID int, id int64) (int, error) {
+	return s.repo.ForSale(ctx, workspaceID, id)
+}
+
 // Review works out what a draft would do. It changes nothing.
 func (s *ProductImports) Review(ctx context.Context, i domain.ProductImport) (ImportReview, error) {
 	done, err := readSlot(ctx)
@@ -178,6 +194,9 @@ func (s *ProductImports) Review(ctx context.Context, i domain.ProductImport) (Im
 }
 
 func (s *ProductImports) review(ctx context.Context, i domain.ProductImport) (ImportReview, error) {
+	if i.Kind == domain.ImportKindMenu {
+		return s.reviewMenu(ctx, i)
+	}
 	file, err := unpackFile(i.File)
 	if err != nil {
 		return ImportReview{}, err
@@ -209,6 +228,9 @@ func (s *ProductImports) review(ctx context.Context, i domain.ProductImport) (Im
 	if out.ImportPreview, err = s.products.planTable(ctx, i.WorkspaceID, read.table); err != nil {
 		return out, err
 	}
+	// Without names and without one known code, the likelier reading is that
+	// the name is in a column we didn't recognise.
+	out.NeedsName = read.table.nameless && out.Matched == 0
 	for _, r := range out.Rows {
 		if r.Outcome == ImportCreate {
 			out.Units += r.product.StockQuantity
@@ -238,6 +260,16 @@ func (s *ProductImports) SetColumns(ctx context.Context, workspaceID int, id int
 	if err != nil {
 		return err
 	}
+	var now ImportMapping
+	if err := json.Unmarshal(i.Mapping, &now); err != nil {
+		return fmt.Errorf("read import columns: %w", err)
+	}
+	if m.Only == nil { // choosing columns leaves this choice alone
+		m.Only = now.Only
+	}
+	if m.Menu == nil { // and the answer about a menu (#1432)
+		m.Menu = now.Menu
+	}
 	if i.Status == domain.ImportDraft {
 		same, err := s.sameColumns(ctx, i, m)
 		if err != nil || same {
@@ -251,6 +283,46 @@ func (s *ProductImports) SetColumns(ctx context.Context, workspaceID int, id int
 	return s.repo.SetMapping(ctx, workspaceID, id, b)
 }
 
+// Updates are the details of existing products that an import changes.
+func (s *ProductImports) Updates(i domain.ProductImport) map[string]bool {
+	var m ImportMapping
+	_ = json.Unmarshal(i.Mapping, &m)
+	return m.Update
+}
+
+// SetUpdates saves which details of products already in the catalog a draft
+// changes. ImportUpdateOnly among the fields says whether it may add new
+// ones; without it that stays as it is.
+func (s *ProductImports) SetUpdates(ctx context.Context, i domain.ProductImport, fields map[string]bool) error {
+	var m ImportMapping
+	if err := json.Unmarshal(i.Mapping, &m); err != nil {
+		return fmt.Errorf("read import columns: %w", err)
+	}
+	if only, chosen := fields[ImportUpdateOnly]; chosen {
+		m.Only = &only
+	}
+	m.Update = nil
+	for _, f := range ImportUpdatable {
+		if fields[f] {
+			if m.Update == nil {
+				m.Update = map[string]bool{}
+			}
+			m.Update[f] = true
+		}
+	}
+	return s.SetColumns(ctx, i.WorkspaceID, i.ID, m)
+}
+
+// ErrImportStale: products changed after the owner was shown what the import
+// would do to them.
+var ErrImportStale = errors.New("products changed since the import was checked")
+
+// ErrImportFreeDish: the import makes a product a dish that sells at 0 with
+// no stock limit, and the owner didn't confirm it (#1432).
+var ErrImportFreeDish = errors.New("a dish made to order would sell at 0")
+
+// sameColumns reports whether m reads the draft's file as it is read now, and
+// updates the same details.
 func (s *ProductImports) sameColumns(ctx context.Context, i domain.ProductImport, m ImportMapping) (bool, error) {
 	done, err := readSlot(ctx)
 	if err != nil {
@@ -265,14 +337,121 @@ func (s *ProductImports) sameColumns(ctx context.Context, i domain.ProductImport
 	if err := json.Unmarshal(i.Mapping, &now); err != nil {
 		return false, fmt.Errorf("read import columns: %w", err)
 	}
+	if !maps.Equal(now.Update, m.Update) || !sameChoice(now.Only, m.Only) || !sameChoice(now.Menu, m.Menu) {
+		return false, nil
+	}
 	read, _ := readImport(file.Sheet.Rows, now)
 	return read.mapping.NoHeader == m.NoHeader && maps.Equal(read.mapping.Columns, m.Columns), nil
 }
 
+// sameChoice reports whether two yes-or-no choices are the same, nil being
+// none.
+func sameChoice(a, b *bool) bool {
+	return (a == nil) == (b == nil) && (a == nil || *a == *b)
+}
+
+// SetMenu saves the owner's answer to "Is this a food menu, made to order?"
+// for a draft (#1432). Yes adds the file's products as dishes that sell at
+// once and keep no stock, unless a row's own made-to-order cell says no.
+// Products already in the catalog change only if the owner also ticks
+// Made to order among the details to update.
+func (s *ProductImports) SetMenu(ctx context.Context, i domain.ProductImport, menu bool) error {
+	var m ImportMapping
+	if err := json.Unmarshal(i.Mapping, &m); err != nil {
+		return fmt.Errorf("read import columns: %w", err)
+	}
+	m.Menu = &menu
+	return s.SetColumns(ctx, i.WorkspaceID, i.ID, m)
+}
+
 // Start has the products of a draft, as shown at revision, added in the
-// background, or continues an import that stopped.
-func (s *ProductImports) Start(ctx context.Context, workspaceID int, id int64, revision int) error {
-	return s.repo.Start(ctx, workspaceID, id, revision)
+// background, or continues an import that stopped. seen is the Digest of the
+// changes to existing products that the owner was shown. free is the owner's
+// tick that the dishes it names in FreeDishes may sell at 0 (#1432): the
+// Digest includes them, so a page opened before can't approve them.
+func (s *ProductImports) Start(ctx context.Context, i domain.ProductImport, revision int, seen string, free bool) error {
+	if i.Status != domain.ImportDraft {
+		return s.repo.Start(ctx, i.WorkspaceID, i.ID, revision, nil)
+	}
+	review, err := s.Review(ctx, i)
+	if err != nil {
+		return err
+	}
+	if review.Update == 0 && seen == "" {
+		return s.repo.Start(ctx, i.WorkspaceID, i.ID, revision, nil)
+	}
+	if review.Digest() != seen {
+		return ErrImportStale
+	}
+	if len(review.FreeDishes()) > 0 && !free {
+		return ErrImportFreeDish
+	}
+	basis, err := packJSON(review.changes())
+	if err != nil {
+		return err
+	}
+	return s.repo.Start(ctx, i.WorkspaceID, i.ID, revision, basis)
+}
+
+// changes are the approved changes by row position.
+func (r ImportReview) changes() map[int]domain.ImportChange {
+	out := map[int]domain.ImportChange{}
+	for n, row := range r.Rows {
+		if row.Outcome == ImportUpdate {
+			out[n] = *row.Change
+		}
+	}
+	return out
+}
+
+// FreeDishes are the products, by name as in the catalog, that the review
+// makes dishes made to order that will sell at 0 with no stock limit (#1432).
+func (r ImportReview) FreeDishes() (names []string) {
+	for _, row := range r.Rows {
+		if row.Outcome == ImportUpdate && row.Change.FreeDish() {
+			names = append(names, row.Name)
+		}
+	}
+	return names
+}
+
+// Digest stands for the changes to existing products that a review shows, ""
+// for none. A sale or delivery after the page was opened changes it too, so
+// that a count can't silently write over units the owner never saw.
+func (r ImportReview) Digest() string {
+	if r.Update == 0 {
+		return ""
+	}
+	h := sha256.New()
+	for n, row := range r.Rows {
+		if c := row.Change; row.Outcome == ImportUpdate {
+			fmt.Fprintf(h, "%d:%d", n, c.ProductID)
+			for _, v := range []*[2]int64{c.Price, c.Cost, c.Stock} {
+				if v != nil {
+					fmt.Fprintf(h, ",%d>%d", v[0], v[1])
+				} else {
+					fmt.Fprint(h, ",")
+				}
+			}
+			for _, t := range c.Texts() {
+				fmt.Fprintf(h, ",%s %q>%q", t.Key, t.Value[0], t.Value[1])
+			}
+			if c.MadeToOrder != nil {
+				fmt.Fprintf(h, ",made to order %t>%t", c.MadeToOrder[0], c.MadeToOrder[1])
+			}
+			if c.Counted != nil {
+				fmt.Fprintf(h, ",counted %d", *c.Counted)
+			}
+			if c.Priced != nil {
+				fmt.Fprintf(h, ",priced %d", *c.Priced)
+			}
+			if c.FreeDish() {
+				fmt.Fprint(h, ",free")
+			}
+			fmt.Fprint(h, ";")
+		}
+	}
+	return hex.EncodeToString(h.Sum(nil)[:16])
 }
 
 // Undo has an import's untouched products deleted in the background.
@@ -364,7 +543,7 @@ func (s *ProductImports) turn(ctx context.Context, i *domain.ProductImport) (err
 		}
 	}()
 	if i.Status == domain.ImportUndoing {
-		return s.undo(ctx, *i)
+		return s.undo(ctx, i)
 	}
 	return s.add(ctx, i)
 }
@@ -382,6 +561,12 @@ func (s *ProductImports) add(ctx context.Context, i *domain.ProductImport) error
 	recorded, err := s.repo.DonePositions(ctx, *i)
 	if err != nil {
 		return err
+	}
+	approved := map[int]domain.ImportChange{}
+	if len(i.Basis) > 0 {
+		if err := unpackJSON(i.Basis, &approved); err != nil {
+			return err
+		}
 	}
 	saved := time.Now().Round(0) // wall clock: it also runs while a machine sleeps
 	for from := 0; from < len(plan.Rows); from += importBatch {
@@ -406,6 +591,15 @@ func (s *ProductImports) add(ctx context.Context, i *domain.ProductImport) error
 			}
 			if time.Now().Round(0).Sub(saved) > importStall {
 				return repository.ErrImportLeaseLost
+			}
+			if change, ok := approved[n]; ok {
+				// Saved together with its result, so it is done once.
+				if err := s.repo.ApplyChange(ctx, *i, importedRow(n, plan.Rows[n]), change); err != nil {
+					return err
+				}
+				saved = time.Now().Round(0)
+				i.Attempts = 1
+				continue
 			}
 			row, err := s.addRow(ctx, *i, n, plan.Rows[n], made)
 			if err != nil {
@@ -432,16 +626,24 @@ func importRowKey(id int64, position int) string {
 	return repository.ImportKeyPrefix(id) + strconv.Itoa(position)
 }
 
-func (s *ProductImports) addRow(ctx context.Context, i domain.ProductImport, position int, r ImportRow, made map[string]int) (domain.ProductImportRow, error) {
+func importedRow(position int, r ImportRow) domain.ProductImportRow {
 	out := domain.ProductImportRow{Position: position, Line: r.Line, Reason: r.Reason}
 	out.Name, _ = cutRunes(r.Name, 200)
 	out.SKU, _ = cutRunes(r.SKU, 64)
+	return out
+}
+
+func (s *ProductImports) addRow(ctx context.Context, i domain.ProductImport, position int, r ImportRow, made map[string]int) (domain.ProductImportRow, error) {
+	out := importedRow(position, r)
 	key := importRowKey(i.ID, position)
 	if id, ok := made[key]; ok {
 		out.Outcome, out.Reason, out.ProductID = domain.ImportRowCreated, "", id
 		return out, nil
 	}
 	switch r.Outcome {
+	case ImportUpdate: // not among the changes that were approved
+		out.Outcome, out.Reason = domain.ImportRowSkipped, "This product changed after you checked the file. It is left as it is."
+		return out, nil
 	case ImportSkip:
 		out.Outcome = domain.ImportRowSkipped
 		return out, nil
@@ -480,11 +682,20 @@ func (s *ProductImports) addRow(ctx context.Context, i domain.ProductImport, pos
 	return out, nil
 }
 
-func (s *ProductImports) undo(ctx context.Context, i domain.ProductImport) error {
+func (s *ProductImports) undo(ctx context.Context, i *domain.ProductImport) error {
 	for {
-		n, err := s.repo.UndoBatch(ctx, i, undoBatch)
+		if more, err := s.repo.RestoreNext(ctx, *i); err != nil {
+			return err
+		} else if !more {
+			break
+		}
+		i.Attempts = 1
+	}
+	for {
+		n, err := s.repo.UndoBatch(ctx, *i, undoBatch)
 		if err != nil || n == 0 {
 			return err
 		}
+		i.Attempts = 1
 	}
 }

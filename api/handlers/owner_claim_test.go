@@ -37,11 +37,12 @@ func (m *claimMail) Send(_ context.Context, msg mailer.Message) error {
 var claimTokenRE = regexp.MustCompile(`/claim/([A-Za-z0-9_-]{43})`)
 
 type claimEnv struct {
-	pool *pgxpool.Pool
-	ctx  context.Context
-	mux  *http.ServeMux
-	mail *claimMail
-	ws   int
+	auditStart int64
+	pool       *pgxpool.Pool
+	ctx        context.Context
+	mux        *http.ServeMux
+	mail       *claimMail
+	ws         int
 }
 
 func newClaimEnv(t *testing.T) *claimEnv {
@@ -60,7 +61,7 @@ func newClaimEnv(t *testing.T) *claimEnv {
 	}
 	mux.Handle("GET /claim/{token}", claim)
 	mux.Handle("POST /claim/{token}", claim)
-	e := &claimEnv{pool: pool, ctx: ctx, mux: mux, mail: mm}
+	e := &claimEnv{auditStart: prospectAuditStart(t, pool), pool: pool, ctx: ctx, mux: mux, mail: mm}
 	name := fmt.Sprintf("Claim Test %d", time.Now().UnixNano())
 	if w := prospectDo(mux, prospectAdmin, "POST", "/admin/prospects", url.Values{"name": {name}, "address": {"1 Main St"}, "timezone": {"America/Denver"}}); w.Code != http.StatusSeeOther {
 		t.Fatalf("create: %d", w.Code)
@@ -139,7 +140,7 @@ func TestOwnerClaimInviteEmailOnlyAndAdminGate(t *testing.T) {
 		!strings.Contains(page.Body.String(), "This sends an email to this address now") {
 		t.Fatalf("admin page: %d", page.Code)
 	}
-	e.pool.QueryRow(e.ctx, `SELECT count(*) FROM prospect_audit WHERE workspace_id=$1 AND admin_email=$2 AND action='claim_invite'`, e.ws, prospectAdmin).Scan(&n)
+	e.pool.QueryRow(e.ctx, `SELECT count(*) FROM prospect_audit WHERE id > $3 AND workspace_id=$1 AND admin_email=$2 AND action='claim_invite'`, e.ws, prospectAdmin, e.auditStart).Scan(&n)
 	if n != 1 {
 		t.Fatalf("claim_invite audit = %d", n)
 	}
@@ -200,7 +201,7 @@ func TestOwnerClaimSucceedsOnceAndPreservesData(t *testing.T) {
 	var claimed int
 	e.pool.QueryRow(e.ctx, `SELECT count(*) FROM ownership_claims WHERE workspace_id=$1 AND accepted_user_id=$2 AND accepted_at IS NOT NULL`, e.ws, uid).Scan(&claimed)
 	var audited int
-	e.pool.QueryRow(e.ctx, `SELECT count(*) FROM prospect_audit WHERE workspace_id=$1 AND action='claimed'`, e.ws).Scan(&audited)
+	e.pool.QueryRow(e.ctx, `SELECT count(*) FROM prospect_audit WHERE id > $2 AND workspace_id=$1 AND action='claimed'`, e.ws, e.auditStart).Scan(&audited)
 	if claimed != 1 || audited != 1 {
 		t.Fatalf("claim rows=%d audit=%d", claimed, audited)
 	}

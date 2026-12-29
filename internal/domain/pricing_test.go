@@ -38,11 +38,11 @@ func TestPriceSale(t *testing.T) {
 		{UnitCents: 450, Quantity: 2, Discount: Discount{Amount: 1}},   // 9.00 − 1.00
 		{UnitCents: 999, Quantity: 1, Discount: Discount{Percent: 15}}, // 9.99 − 1.50 (1.4985 half-up)
 	}
-	priced, tot, err := PriceSale(lines, Discount{Percent: 10}, 8.25, false)
+	priced, tot, err := PriceSale(lines, Discount{Percent: 10}, SaleTax{Rate: 8.25})
 	if err != nil {
 		t.Fatal(err)
 	}
-	if priced[1] != (PricedLine{Gross: 900, Discount: 100, Net: 800}) || priced[2].Discount != 150 {
+	if l := priced[1]; l.Gross != 900 || l.Discount != 100 || l.Net != 800 || priced[2].Discount != 150 {
 		t.Fatalf("lines: %+v", priced)
 	}
 	want := SaleTotals{ItemsGross: 5796, ItemDiscounts: 250, Subtotal: 5546, OrderDiscount: 555, Tax: 412, Total: 5403}
@@ -51,20 +51,20 @@ func TestPriceSale(t *testing.T) {
 		t.Fatalf("totals %+v, want %+v", tot, want)
 	}
 
-	_, tot, _ = PriceSale(lines, Discount{}, 8.25, true)
+	_, tot, _ = PriceSale(lines, Discount{}, SaleTax{})
 	if tot.Tax != 0 || tot.Total != tot.Subtotal {
 		t.Errorf("exempt sale should have no tax: %+v", tot)
 	}
-	_, tot, _ = PriceSale([]PriceLine{{UnitCents: 1000, Quantity: 1}}, Discount{}, 8.875, false)
+	_, tot, _ = PriceSale([]PriceLine{{UnitCents: 1000, Quantity: 1}}, Discount{}, SaleTax{Rate: 8.875})
 	if tot.Tax != 89 { // 0.8875 → 0.89
 		t.Errorf("three-decimal rate: tax %d", tot.Tax)
 	}
 
 	var pe *PriceError
-	if _, _, err := PriceSale([]PriceLine{{UnitCents: 100, Quantity: 1, Discount: Discount{Amount: 2}}}, Discount{}, 0, false); !errors.As(err, &pe) || pe.Line != 0 {
+	if _, _, err := PriceSale([]PriceLine{{UnitCents: 100, Quantity: 1, Discount: Discount{Amount: 2}}}, Discount{}, SaleTax{}); !errors.As(err, &pe) || pe.Line != 0 {
 		t.Errorf("line discount above the line: %v", err)
 	}
-	if _, _, err := PriceSale([]PriceLine{{UnitCents: 100, Quantity: 1}}, Discount{Amount: 5}, 0, false); !errors.As(err, &pe) || pe.Line != -1 {
+	if _, _, err := PriceSale([]PriceLine{{UnitCents: 100, Quantity: 1}}, Discount{Amount: 5}, SaleTax{}); !errors.As(err, &pe) || pe.Line != -1 {
 		t.Errorf("order discount above the subtotal: %v", err)
 	}
 }

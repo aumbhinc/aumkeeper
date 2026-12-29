@@ -85,6 +85,8 @@ LANGUAGE sql VOLATILE AS $$
         OR EXISTS (SELECT 1 FROM prospect_menu_items WHERE workspace_id = ws)
         OR EXISTS (SELECT 1 FROM orders WHERE workspace_id = ws)
         OR EXISTS (SELECT 1 FROM parked_sales WHERE workspace_id = ws)
+        OR EXISTS (SELECT 1 FROM imported_orders WHERE workspace_id = ws)
+        OR EXISTS (SELECT 1 FROM pos_imports WHERE workspace_id = ws)
         OR EXISTS (SELECT 1 FROM invoices WHERE workspace_id = ws)
         OR EXISTS (SELECT 1 FROM invoice_payments WHERE workspace_id = ws)
         OR EXISTS (SELECT 1 FROM invoice_payment_returns WHERE workspace_id = ws)
@@ -107,5 +109,4 @@ LANGUAGE sql VOLATILE AS $$
         OR EXISTS (SELECT 1 FROM delegation_decisions WHERE workspace_id = ws)
         OR EXISTS (SELECT 1 FROM delegation_spend WHERE workspace_id = ws)
         OR EXISTS (SELECT 1 FROM startup_plans WHERE workspace_id = ws)
-        OR EXISTS (SELECT 1 FROM pos_imports WHERE workspace_id = ws)
 $$;

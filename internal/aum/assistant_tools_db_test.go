@@ -42,13 +42,13 @@ func (p *fakeProfits) Profit(_ context.Context, ws int, _, _ time.Time) (reposit
 // fakePhotos stands in for the model.
 type fakePhotos struct{ invoice, product int }
 
-func (p *fakePhotos) InvoicePhoto(_ context.Context, img domain.ProductImage) (assistant.InvoicePhotoDraft, error) {
+func (p *fakePhotos) InvoicePhoto(_ context.Context, _ assistant.Business, img domain.ProductImage) (assistant.InvoicePhotoDraft, error) {
 	p.invoice++
 	return assistant.InvoicePhotoDraft{Supplier: fmt.Sprintf("Supplier for workspace %d", img.WorkspaceID),
 		Lines: []assistant.InvoicePhotoLine{}, Uncertain: []string{}, Problems: []string{}}, nil
 }
 
-func (p *fakePhotos) ProductPhoto(_ context.Context, img domain.ProductImage) (map[string]string, error) {
+func (p *fakePhotos) ProductPhoto(_ context.Context, _ assistant.Business, img domain.ProductImage) (map[string]string, error) {
 	p.product++
 	return map[string]string{"name": "Green tea 20 bags", "brand": fmt.Sprintf("Acme %d", img.WorkspaceID), "price": "4.50"}, nil
 }

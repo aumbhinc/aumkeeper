@@ -30,6 +30,11 @@ const (
 const (
 	CodeAccountsPayable = "2100"
 	CodeInventory       = "1160"
+	// CodeRecoverableTax holds the tax on purchases the business claims
+	// back (#1538): owed to it, so never part of a cost. 1205 keeps it out
+	// of the cash flow's investing range (1210 to 1329).
+	CodeRecoverableTax = "1205"
+	CodeSalesTax       = "2130"
 )
 
 // Split is one part of a receipt: what it bought, in cents.

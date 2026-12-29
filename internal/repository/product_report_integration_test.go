@@ -53,7 +53,7 @@ func TestProductReportAgreesWithExecutive(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := orders.SetTaxRate(ctx, ws.ID, 7); err != nil {
+	if err := orders.SetTaxRate(ctx, ws.ID, actor.ID, 7); err != nil {
 		t.Fatal(err)
 	}
 	d := func(day int) time.Time { return time.Date(2026, 12, day, 0, 0, 0, 0, time.UTC) }

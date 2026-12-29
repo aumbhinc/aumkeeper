@@ -7,7 +7,6 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"math/big"
 	"sort"
 	"strings"
 	"time"
@@ -28,17 +27,12 @@ type reversibleItem struct {
 	id, product, quantity, pack, reversed int
 	net                                   int64
 	unitCost                              *int64
-}
-
-// allocatedCents assigns the cumulative fraction of a nonnegative amount,
-// rounded down. Differences of successive allocations recover every cent.
-func allocatedCents(amount, numerator, denominator int64) int64 {
-	if denominator == 0 {
-		return 0
-	}
-	var result big.Int
-	result.Mul(big.NewInt(amount), big.NewInt(numerator))
-	return result.Quo(&result, big.NewInt(denominator)).Int64()
+	sold                                  domain.TaxedLine
+	// tracked is whether the sale took stock for this line (#1158).
+	tracked bool
+	// ingredientCost and ingredientEstimate are the two parts of the cost of
+	// a dish that lists ingredients, for the whole line (#1529).
+	ingredientCost, ingredientEstimate *int64
 }
 
 func (r *orderRepository) ReverseSale(ctx context.Context, workspaceID, orderID int, actor domain.User, request domain.SaleReversal) (domain.SaleReversal, error) {
@@ -72,11 +66,12 @@ func (r *orderRepository) ReverseSale(ctx context.Context, workspaceID, orderID 
 	var status string
 	var orderDate string
 	var net, tax, subtotal int64
+	var inclusive bool
 	err = tx.QueryRow(ctx, `
 		SELECT status, order_date::text, ((total-tax)*100)::bigint,
-		       (tax*100)::bigint, (subtotal*100)::bigint
+		       (tax*100)::bigint, (subtotal*100)::bigint, tax_inclusive
 		FROM orders WHERE workspace_id = $1 AND id = $2 FOR UPDATE`, workspaceID, orderID).
-		Scan(&status, &orderDate, &net, &tax, &subtotal)
+		Scan(&status, &orderDate, &net, &tax, &subtotal, &inclusive)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return domain.SaleReversal{}, ErrNotFound
 	}
@@ -120,16 +115,18 @@ func (r *orderRepository) ReverseSale(ctx context.Context, workspaceID, orderID 
 	}
 
 	rows, err := tx.Query(ctx, `
-		SELECT i.id, i.product_id, i.quantity, i.pack_units, (i.line_total*100)::bigint,
-		       (i.unit_cost_snapshot*100)::bigint,
-		       COALESCE((SELECT sum(ri.quantity) FROM sale_reversal_items ri WHERE ri.item_id = i.id), 0)::int
-		FROM order_items i WHERE i.order_id = $1 ORDER BY i.id`, orderID)
+		SELECT oi.id, oi.product_id, oi.quantity, oi.pack_units, (oi.line_total*100)::bigint,
+		       (oi.unit_cost_snapshot*100)::bigint, oi.stock_tracked,
+		       oi.ingredient_cost_cents, oi.ingredient_estimate_cents,
+		       COALESCE((SELECT sum(ri.quantity) FROM sale_reversal_items ri WHERE ri.item_id = oi.id), 0)::int, `+soldColumns+`
+		FROM order_items oi WHERE oi.order_id = $1 ORDER BY oi.id`, orderID)
 	if err != nil {
 		return domain.SaleReversal{}, err
 	}
 	items, err := pgx.CollectRows(rows, func(row pgx.CollectableRow) (reversibleItem, error) {
 		var item reversibleItem
-		err := row.Scan(&item.id, &item.product, &item.quantity, &item.pack, &item.net, &item.unitCost, &item.reversed)
+		err := row.Scan(append([]any{&item.id, &item.product, &item.quantity, &item.pack, &item.net, &item.unitCost, &item.tracked, &item.ingredientCost, &item.ingredientEstimate, &item.reversed}, soldDest(&item.sold)...)...)
+		item.sold.Total = item.net
 		return item, err
 	})
 	if err != nil {
@@ -148,13 +145,26 @@ func (r *orderRepository) ReverseSale(ctx context.Context, workspaceID, orderID 
 		}
 	}
 	request.NetCents, request.TaxCents = 0, 0
+	sold := make([]domain.TaxedLine, len(items))
+	for i, item := range items {
+		sold[i] = item.sold
+	}
+	// Each line gives back its own net and tax, as they were when it sold.
+	shares, ok := domain.ShareSale(sold, net, tax, inclusive)
+	if !ok {
+		return domain.SaleReversal{}, ErrInvalidReversal
+	}
+	type returned struct{ net, tax int64 }
+	gaveBack := make(map[int]returned, len(request.Items))
 	var totalLineNet, knownCost int64
 	selected := 0
-	for _, item := range items {
-		previous := totalLineNet
+	for i, item := range items {
 		totalLineNet += item.net
-		if item.unitCost != nil {
+		if item.unitCost != nil && item.tracked { // as postSale posts it
 			knownCost += *item.unitCost * int64(item.quantity) * int64(item.pack)
+		}
+		if item.ingredientCost != nil {
+			knownCost += *item.ingredientCost
 		}
 		selection, ok := request.Items[item.id]
 		if !ok {
@@ -163,12 +173,17 @@ func (r *orderRepository) ReverseSale(ctx context.Context, workspaceID, orderID 
 		if selection.Quantity <= 0 || selection.Quantity > item.quantity-item.reversed {
 			return domain.SaleReversal{}, ErrInvalidReversal
 		}
+		if !item.tracked && selection.Restock {
+			// There is no stock for a dish to go back to, and the receipt
+			// must not say so.
+			selection.Restock = false
+			request.Items[item.id] = selection
+		}
 		selected++
-		netShare := allocatedCents(net, totalLineNet, subtotal) - allocatedCents(net, previous, subtotal)
-		taxShare := allocatedCents(tax, totalLineNet, subtotal) - allocatedCents(tax, previous, subtotal)
-		before, after, qty := int64(item.reversed), int64(item.reversed+selection.Quantity), int64(item.quantity)
-		request.NetCents += allocatedCents(netShare, after, qty) - allocatedCents(netShare, before, qty)
-		request.TaxCents += allocatedCents(taxShare, after, qty) - allocatedCents(taxShare, before, qty)
+		lineNet, lineTax := shares[i].Units(int64(item.reversed), int64(item.reversed+selection.Quantity), int64(item.quantity))
+		gaveBack[item.id] = returned{lineNet, lineTax}
+		request.NetCents += lineNet
+		request.TaxCents += lineTax
 	}
 	if selected == 0 || selected != len(request.Items) || totalLineNet != subtotal ||
 		(subtotal == 0 && net+tax != 0) {
@@ -211,34 +226,59 @@ func (r *orderRepository) ReverseSale(ctx context.Context, workspaceID, orderID 
 	// restoredCost goes back to inventory; damagedCost (units not fit to
 	// sell again) moves from cost of goods sold to a write-down (#584).
 	var restoredCost, damagedCost int64
+	var uncooked []int // voided lines whose ingredients go back
 	for _, item := range items {
 		selection, ok := request.Items[item.id]
 		if !ok {
 			continue
 		}
+		// cost is what the reports give back; restoredCost and damagedCost
+		// are what the books do. A made-to-order dish posted no cost, so the
+		// books give none back. Its estimate comes back only when the sale is
+		// voided: the food of a refunded dish was still used. The same holds
+		// for a dish that lists ingredients: a refund leaves them used and
+		// their cost in cost of goods, and a void puts both back.
 		var cost *int64
-		if selection.Restock {
+		if item.ingredientCost != nil && request.Kind == domain.SaleVoid {
+			uncooked = append(uncooked, item.id)
+			restoredCost += *item.ingredientCost
+			if item.ingredientEstimate != nil {
+				amount := *item.ingredientCost + *item.ingredientEstimate
+				cost = &amount
+			}
+		} else if selection.Restock || !item.tracked && request.Kind == domain.SaleVoid {
 			units := item.pack * selection.Quantity
-			restocks[item.product] += units
+			if item.tracked {
+				restocks[item.product] += units
+			}
 			if item.unitCost != nil {
 				amount := *item.unitCost * int64(units)
 				cost = &amount
-				restoredCost += amount
+				if item.tracked {
+					restoredCost += amount
+				}
 			}
 		} else {
 			zero := int64(0)
 			cost = &zero
-			if item.unitCost != nil {
+			if item.unitCost != nil && item.tracked {
 				damagedCost += *item.unitCost * int64(item.pack*selection.Quantity)
 			}
 		}
 		if _, err := tx.Exec(ctx, `
-			INSERT INTO sale_reversal_items (reversal_id, item_id, quantity, restocked, cost_cents)
-			VALUES ($1,$2,$3,$4,$5)`, request.ID, item.id, selection.Quantity, selection.Restock, cost); err != nil {
+			INSERT INTO sale_reversal_items (reversal_id, item_id, quantity, restocked, cost_cents, net_cents, tax_cents)
+			VALUES ($1,$2,$3,$4,$5,$6,$7)`, request.ID, item.id, selection.Quantity, selection.Restock, cost, gaveBack[item.id].net, gaveBack[item.id].tax); err != nil {
 			return domain.SaleReversal{}, err
 		}
 	}
 
+	back, err := ingredientsTaken(ctx, tx, uncooked)
+	if err != nil {
+		return domain.SaleReversal{}, err
+	}
+	for product, n := range back {
+		restocks[product] += n
+	}
 	products := make([]int, 0, len(restocks))
 	for id := range restocks {
 		products = append(products, id)

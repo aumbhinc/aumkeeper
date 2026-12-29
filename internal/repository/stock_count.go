@@ -47,7 +47,7 @@ type CountableProduct struct {
 func CountableProducts(ctx context.Context, db StockCountDB, workspaceID int) ([]CountableProduct, error) {
 	rows, err := db.Query(ctx, `
 		SELECT id, name, COALESCE(sku, ''), COALESCE(unit, ''), stock_quantity
-		FROM products WHERE workspace_id = $1 AND status = 'active'
+		FROM products WHERE workspace_id = $1 AND status = 'active' AND track_stock
 		ORDER BY lower(name), id`, workspaceID)
 	if err != nil {
 		return nil, fmt.Errorf("countable products: %w", err)
@@ -118,7 +118,7 @@ func CreateStockCount(ctx context.Context, db StockCountDB, workspaceID int, cou
 			           WHERE m.product_id = p.id AND $5::bigint >= 0 AND m.id > $5::bigint), 0), $4,
 			       COALESCE((SELECT max(m.id) FROM stock_movements m
 			           WHERE m.product_id = p.id AND ($5::bigint < 0 OR m.id <= $5::bigint)), 0)
-			FROM products p WHERE p.id = $2 AND p.workspace_id = $3 AND p.status = 'active'`,
+			FROM products p WHERE p.id = $2 AND p.workspace_id = $3 AND p.status = 'active' AND p.track_stock`,
 			id, pid, workspaceID, counted[pid], since)
 		if err != nil {
 			return 0, fmt.Errorf("add count line: %w", err)
@@ -229,6 +229,18 @@ func PostStockCount(ctx context.Context, db StockCountDB, workspaceID, id int, d
 		return err
 	}
 	for _, l := range lines {
+		// A product switched to made to order after it was counted has no
+		// stock to correct: its line is kept and changes nothing (#1158).
+		var tracked bool
+		if err := tx.QueryRow(ctx, `SELECT track_stock FROM products WHERE id = $1`, l.ProductID).Scan(&tracked); err != nil {
+			return fmt.Errorf("read stock tracking: %w", err)
+		}
+		if !tracked {
+			if _, err := tx.Exec(ctx, `UPDATE stock_count_lines SET applied_change = 0 WHERE count_id = $1 AND product_id = $2`, id, l.ProductID); err != nil {
+				return fmt.Errorf("record applied count: %w", err)
+			}
+			continue
+		}
 		if l.CountedSince {
 			return &ErrCountStale{Product: l.Name}
 		}

@@ -77,7 +77,7 @@ func (f posFixture) setAccountActive(t *testing.T, ws int, code string, active b
 func TestDuplicatePostingCounterSaleRace(t *testing.T) {
 	f := newPOSFixture(t, "dup-sale")
 	ctx := context.Background()
-	if err := f.orders.SetTaxRate(ctx, f.ws.ID, 0); err != nil {
+	if err := setTestRate(ctx, f.orders, f.ws.ID, 0); err != nil {
 		t.Fatal(err)
 	}
 	tea := f.product(t, f.ws, "TEA", 4, 1.5)
@@ -177,7 +177,7 @@ func (f posFixture) invoicedOrder(t *testing.T, sku string) domain.Order {
 func TestDuplicatePostingInvoiceIssueRace(t *testing.T) {
 	f := newPOSFixture(t, "dup-issue")
 	ctx := context.Background()
-	if err := f.orders.SetTaxRate(ctx, f.ws.ID, 0); err != nil {
+	if err := setTestRate(ctx, f.orders, f.ws.ID, 0); err != nil {
 		t.Fatal(err)
 	}
 	invoices := NewInvoiceRepository(f.repos)
@@ -251,7 +251,7 @@ func (f posFixture) invoiceFor(t *testing.T, sku string) domain.Invoice {
 func TestDuplicatePostingInvoicePaymentRace(t *testing.T) {
 	f := newPOSFixture(t, "dup-pay")
 	ctx := context.Background()
-	if err := f.orders.SetTaxRate(ctx, f.ws.ID, 0); err != nil {
+	if err := setTestRate(ctx, f.orders, f.ws.ID, 0); err != nil {
 		t.Fatal(err)
 	}
 	invoices := NewInvoiceRepository(f.repos)
@@ -310,7 +310,7 @@ func TestDuplicatePostingInvoicePaymentRace(t *testing.T) {
 func TestDuplicatePostingPaymentRemovalRace(t *testing.T) {
 	f := newPOSFixture(t, "dup-unpay")
 	ctx := context.Background()
-	if err := f.orders.SetTaxRate(ctx, f.ws.ID, 0); err != nil {
+	if err := setTestRate(ctx, f.orders, f.ws.ID, 0); err != nil {
 		t.Fatal(err)
 	}
 	invoices := NewInvoiceRepository(f.repos)
@@ -353,7 +353,7 @@ func TestDuplicatePostingPaymentRemovalRace(t *testing.T) {
 func TestDuplicatePostingInvoiceStatusRace(t *testing.T) {
 	f := newPOSFixture(t, "dup-status")
 	ctx := context.Background()
-	if err := f.orders.SetTaxRate(ctx, f.ws.ID, 0); err != nil {
+	if err := setTestRate(ctx, f.orders, f.ws.ID, 0); err != nil {
 		t.Fatal(err)
 	}
 	invoices := NewInvoiceRepository(f.repos)
@@ -469,7 +469,7 @@ func TestDuplicatePostingDrawerRace(t *testing.T) {
 func TestDuplicatePostingSaleReversalRetry(t *testing.T) {
 	f := newPOSFixture(t, "dup-refund")
 	ctx := context.Background()
-	if err := f.orders.SetTaxRate(ctx, f.ws.ID, 0); err != nil {
+	if err := setTestRate(ctx, f.orders, f.ws.ID, 0); err != nil {
 		t.Fatal(err)
 	}
 	tea := f.product(t, f.ws, "TEA", 4, 1.5)

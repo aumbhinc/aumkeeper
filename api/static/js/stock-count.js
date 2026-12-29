@@ -49,6 +49,43 @@
   const restored = byId('scan-restored');
   const clear = byId('scan-clear');
   const countInput = el => el?.matches?.('input[name^="count-"]') ? el : null;
+  // A large catalog's page has some of its products; the server sends the
+  // others as they are searched for, scanned or typed earlier (#1395).
+  const paged = list.dataset.found !== undefined;
+
+  async function fetchRows(params, signal) {
+    const res = await fetch('/products/counts/rows?' + new URLSearchParams(params),
+      { credentials: 'same-origin', signal: signal || AbortSignal.timeout?.(15000) });
+    if (!res.ok) throw new Error();
+    const t = document.createElement('template');
+    t.innerHTML = await res.text();
+    const ul = t.content.querySelector('[data-rows]');
+    if (!ul) throw new Error();
+    return { rows: [...ul.children], found: ul.dataset.found, next: Number(ul.dataset.next) || 0 };
+  }
+
+  // fill puts the number kept on this device for a box into it. The device
+  // copy is what was last typed, so it wins over a blank or a value the
+  // server sent; a box with no kept number is left as it is.
+  function fill(input) {
+    const e = input && draft.n[input.name.slice('count-'.length)];
+    if (!e) return false;
+    e.s ??= pageSince;
+    input.value = e.v;
+    return true;
+  }
+
+  // adopt puts a fetched row on the list, filled from the device, or gives
+  // the one already there, which keeps what was typed in it. A row comes
+  // blank from the server, so without this a scan in "scan adds" mode
+  // would count 1 over a kept 8 (#1395).
+  function adopt(li) {
+    const have = byId(li.querySelector('input')?.id);
+    if (have) return have.closest('li');
+    fill(countInput(li.querySelector('input')));
+    list.append(li);
+    return li;
+  }
 
   // A count keeps the oldest "since" of its numbers, so a sale made between
   // counting and a reload is still asked about at review.
@@ -73,31 +110,74 @@
     showClear();
   }
 
-  let kept = 0;
-  for (const [id, e] of Object.entries(draft.n)) {
-    const input = byId('count-' + id);
-    if (!input) { // no longer on the list: it can't be submitted
-      delete draft.n[id];
-      continue;
+  // maxCountIDs in api/handlers/stock_count_page.go: how many products one
+  // request for rows may name.
+  const MAX_IDS = 500;
+  const review = form.querySelector('button[type=submit]');
+
+  async function restore() {
+    // The boxes already on the page are filled at once, before anything is
+    // fetched: scanning works while the other rows load, and a scan adds to
+    // what is in the box. A number typed before this script ran is newer
+    // than the device copy, so it is kept instead.
+    const typed = [];
+    for (const input of list.querySelectorAll('input[name^="count-"]')) {
+      if (input.value !== input.defaultValue) typed.push(input);
+      else fill(input);
     }
-    e.s ??= pageSince;
-    input.value = e.v;
-    kept++;
+    const earlier = Object.keys(draft.n).filter(id => !typed.some(i => i.id === 'count-' + id));
+    // Numbers the server sent back after an error are part of the draft too.
+    for (const input of list.querySelectorAll('input[value]:not([value=""])')) {
+      if (!draft.n[input.name.slice('count-'.length)]) remember(input);
+    }
+    for (const input of typed) remember(input);
+    const missing = Object.keys(draft.n).filter(id => !byId('count-' + id));
+    let failed = false;
+    if (paged && missing.length) {
+      // Every kept number is asked for, a batch at a time; only once every
+      // batch has answered is a product the server left out known to be gone.
+      // adopt fills each row as it comes, as it does for a scan or a search.
+      review.disabled = true;
+      try {
+        for (let i = 0; i < missing.length; i += MAX_IDS) {
+          for (const li of (await fetchRows({ ids: missing.slice(i, i + MAX_IDS).join(',') })).rows) adopt(li);
+        }
+      } catch { // keep them for the next visit: nothing typed is dropped
+        failed = true;
+      } finally {
+        review.disabled = false;
+      }
+    }
+    // Every box was filled as it came onto the page, and has been kept up
+    // to date since, so here the numbers are only counted.
+    let kept = 0;
+    for (const id of earlier) {
+      if (!draft.n[id]) continue; // cleared while the rows loaded
+      if (byId('count-' + id)) kept++;
+      // No longer an active product: it can't be submitted. After a failed
+      // load that isn't known, so the number stays for the next visit.
+      else if (!failed) delete draft.n[id];
+    }
+    const filled = kept === 1 ? '1 number typed earlier on this device is filled in.' : kept + ' numbers typed earlier on this device are filled in.';
+    if (failed) restored.textContent = (kept ? filled + ' Others' : 'Numbers typed earlier on this device') + ' could not be loaded. Check the connection and reload the page.';
+    else if (kept) restored.textContent = filled;
+    useSince();
+    save();
+    showClear();
   }
-  if (kept) restored.textContent = kept === 1 ? '1 number typed earlier on this device is filled in.' : kept + ' numbers typed earlier on this device are filled in.';
-  // Numbers the server sent back after an error are part of the draft too.
-  for (const input of list.querySelectorAll('input[value]:not([value=""])')) {
-    if (!draft.n[input.name.slice('count-'.length)]) remember(input);
-  }
-  useSince();
-  save();
-  showClear();
+  restore();
 
   form.addEventListener('input', e => { if (countInput(e.target)) remember(e.target); });
   form.addEventListener('submit', () => {
     useSince();
+    // Only what the form carries is sent. A kept number whose row could not
+    // be loaded, or whose box doesn't hold it, stays on this device when this
+    // count is posted or discarded.
     const sent = {};
-    for (const [id, e] of Object.entries(draft.n)) sent[id] = e.v;
+    for (const [id, e] of Object.entries(draft.n)) {
+      const input = byId('count-' + id);
+      if (input && input.value === e.v) sent[id] = e.v;
+    }
     draft.sent[form.elements.token.value] = sent;
     save();
   });
@@ -117,8 +197,11 @@
     const row = input.closest('li');
     if (row.hidden) {
       const filter = byId('count-filter');
-      filter.value = '';
-      filter.dispatchEvent(new Event('input'));
+      if (filter) {
+        filter.value = '';
+        filter.dispatchEvent(new Event('input'));
+      }
+      row.hidden = false;
     }
     row.scrollIntoView({ block: 'center' });
   }
@@ -139,7 +222,16 @@
       status.textContent = 'No product has the code ' + code + '. Nothing was counted.';
       return;
     }
-    const input = byId('count-' + found.id);
+    let input = byId('count-' + found.id);
+    if (!input && paged) {
+      try {
+        const row = (await fetchRows({ ids: String(found.id) })).rows[0];
+        if (row) input = adopt(row).querySelector('input');
+      } catch {
+        status.textContent = 'Could not look up ' + code + '. Check the connection and scan it again.';
+        return;
+      }
+    }
     if (!input) {
       status.textContent = found.name + ' (code ' + code + ') is not on this list. Reload the page if you just added it; only active products are counted.';
       return;
@@ -218,6 +310,40 @@
   list.addEventListener('keypress', e => {
     if (e.key === 'Enter' && countInput(e.target)) e.preventDefault();
   });
+
+  // Finding a product in a large catalog asks the server. Rows already on
+  // the list stay, hidden or not, so what was typed in them is sent.
+  const find = byId('count-find');
+  if (paged && find) {
+    const q = byId('count-q'), shown = byId('count-shown'), more = byId('count-more');
+    const first = shown.textContent;
+    let next = Number(list.dataset.next) || 0, call = null, timer = 0;
+    const search = async append => {
+      clearTimeout(timer);
+      call?.abort();
+      const ctl = call = new AbortController();
+      const text = q.value.trim();
+      setTimeout(() => ctl.abort(), 15000);
+      try {
+        const r = await fetchRows({ q: text, offset: append ? next : 0 }, ctl.signal);
+        if (ctl !== call) return;
+        if (!append) for (const li of list.children) li.hidden = true;
+        for (const li of r.rows) {
+          const row = adopt(li);
+          list.append(row);
+          row.hidden = false;
+        }
+        next = r.next;
+        shown.textContent = !text ? first : r.found === '1' ? '1 product matches.' : (r.found || '0') + ' products match.';
+      } catch {
+        if (ctl === call) shown.textContent = 'Could not search. Check the connection and try again.';
+      }
+      if (ctl === call) more.hidden = !next;
+    };
+    find.addEventListener('submit', e => { e.preventDefault(); search(false); });
+    q.addEventListener('input', () => { clearTimeout(timer); timer = setTimeout(() => search(false), 300); });
+    more.addEventListener('click', e => { e.preventDefault(); search(true); });
+  }
 
   adds.checked = storage.get(MODE_KEY) === '1';
   adds.onchange = () => {

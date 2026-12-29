@@ -8,6 +8,7 @@ One inventory. One business. Every sales channel.
 
 - GET/POST /online-store: merchant settings, manager access required.
 - GET /shop/{slug}: public catalog; GET/POST cart routes registered.
+- POST /shop/{slug}/aum: Aum in the store (#1746). It finds published products and changes the cart in the customer's words, by rules in `internal/shopaum`, with no AI model or outside service and nothing typed stored or logged. Every cart change passes the cart's own price, stock and quantity checks. It never places an order: it links to checkout, where the customer confirms.
 - GET /shop/{slug}/cart/checkout: the pickup checkout page. `POST /shop/{slug}/cart/checkout` (guest pickup order submit) is registered only when `STOREFRONT_ORDERS_ENABLED=true` and `CHECKOUT_SIGNING_KEY` is at least 32 bytes (`cmd/myapp/main.go:454-455,587`); without them the page is a preview with ordering off.
 - GET/POST /online-store/products: merchant product publishing, manager access required.
 - Merchant settings say "Checkout is in preview" while ordering is off (`api/handlers/commerce_pages/merchant_store.html:14`). Custom domains are covered in [custom-domains.md](custom-domains.md) and are off unless `CUSTOM_DOMAINS_ENABLED=true` (`cmd/myapp/custom_domains.go:20`).

@@ -1,6 +1,7 @@
 package handlers
 
 import (
+	"cmp"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -31,6 +32,7 @@ import (
 //	POST /products/{id}/stock               record a stock change
 //	POST /products/{id}/online              publish to the online store
 //	POST /products/{id}/age                 set or clear the age restriction (#1166)
+//	GET, POST /products/{id}/ingredients    what a made-to-order dish uses (#1529)
 //	GET  /products/lookup?code=             what a SKU or barcode belongs to (JSON)
 //
 // Owners and admins change prices, cost, status and pack sizes, and see
@@ -112,14 +114,38 @@ func (h *ProductsHandler) productRoute(w http.ResponseWriter, r *http.Request, i
 		h.saveOnline(w, r, id)
 	case action == "age" && r.Method == http.MethodPost && h.Online != nil:
 		h.saveAge(w, r, id)
+	case action == "prep" && r.Method == http.MethodPost && h.Online != nil:
+		h.savePrep(w, r, id)
 	case action == "transfer" && r.Method == http.MethodPost && h.Locations != nil:
 		h.transferStock(w, r, id)
+	case action == "ingredients" && (r.Method == http.MethodGet || r.Method == http.MethodPost) && h.Ingredients != nil:
+		h.ingredients(w, r, id)
+	case action == "sold-out" && r.Method == http.MethodPost:
+		h.setSoldOut(w, r, id)
 	case action == "stock" && r.Method == http.MethodPost:
 		h.adjustStock(w, r, id)
 	default:
 		return false
 	}
 	return true
+}
+
+// setSoldOut takes a made-to-order dish off sale for now, or puts it back.
+func (h *ProductsHandler) setSoldOut(w http.ResponseWriter, r *http.Request, id int) {
+	if !canPrice(r) {
+		http.Error(w, "Only an owner or administrator can change what is on sale.", http.StatusForbidden)
+		return
+	}
+	err := h.ProductService.SetSoldOut(r.Context(), workspaceID(r), id, r.PostFormValue("soldOut") == "1", actor(r))
+	switch {
+	case errors.Is(err, services.ErrProductNotFound):
+		http.NotFound(w, r)
+	case err != nil:
+		log.Println("❌ SetSoldOut error:", err)
+		http.Error(w, "That didn't save. Go back and try again.", http.StatusInternalServerError)
+	default:
+		http.Redirect(w, r, fmt.Sprintf("/products/%d?msg=sold-out", id), http.StatusSeeOther)
+	}
 }
 
 // lookup answers GET /products/lookup?code=: {"found":false} or
@@ -190,7 +216,7 @@ func productForm(p domain.Product) render.ProductFormData {
 		SKU: p.SKU, Name: p.Name, Brand: p.Brand, Barcodes: strings.Join(p.Barcodes, "\n"),
 		Description: p.Description, Category: p.Category, Unit: p.Unit,
 		Price: moneyText(p.Price), WholesalePrice: optMoneyText(p.WholesalePrice), Cost: moneyText(p.Cost),
-		StockQuantity: strconv.Itoa(p.StockQuantity), ReorderLevel: strconv.Itoa(p.ReorderLevel), Status: p.Status,
+		StockQuantity: strconv.Itoa(p.StockQuantity), ReorderLevel: strconv.Itoa(p.ReorderLevel), Status: p.Status, MadeToOrder: p.MadeToOrder,
 	}
 }
 
@@ -236,14 +262,37 @@ func (h *ProductsHandler) detail(w http.ResponseWriter, r *http.Request, id, sta
 		v.LocationError = err != nil
 	}
 	data.ProductsCanSeeCost = v.CanPrice
+	if v.CanPrice {
+		chosen := p.TaxCategoryID
+		if form != nil && form.TaxCategory != "" {
+			chosen, _ = strconv.Atoi(form.TaxCategory)
+		}
+		v.Taxes, _ = taxChoices(r, h.TaxCategories, chosen)
+	}
 	for _, s := range domain.ProductStatuses {
 		v.Statuses = append(v.Statuses, render.Choice{Key: s.Key, Label: s.Label, Selected: s.Key == v.Form.Status})
 	}
+	if v.CanPrice && p.MadeToOrder && h.Ingredients != nil {
+		used, err := h.Ingredients.List(r.Context(), workspaceID(r), p.ID)
+		if err != nil {
+			log.Println("❌ dish ingredients error:", err)
+		} else {
+			v.CanUseIngredients, v.Ingredients = true, len(used)
+		}
+		if v.Ingredients > 0 {
+			// From here on the page shows what a sale costs: the
+			// ingredients, or nothing when one has no cost.
+			cents, known := ingredientsCost(used)
+			if p.Cost = 0; known {
+				p.Cost = float64(cents) / 100
+			}
+		}
+	}
 	v.Price, v.Cost = p.Price, p.Cost
-	v.Margin, v.HasMargin = margin(p.Price, p.Cost)
+	v.Margin, v.HasMargin = margin(keptPrice(r, p.Price, p.Tax), p.Cost)
 	if p.WholesalePrice != nil {
 		v.WholesalePrice, v.HasWholesale = *p.WholesalePrice, true
-		v.WMargin, v.HasWMg = margin(*p.WholesalePrice, p.Cost)
+		v.WMargin, v.HasWMg = margin(keptPrice(r, *p.WholesalePrice, p.Tax), p.Cost)
 	}
 	v.Tiers, v.TiersText = tierRows(p.Tiers), services.FormatTiers(p.Tiers)
 	for _, pk := range p.Packs {
@@ -253,12 +302,13 @@ func (h *ProductsHandler) detail(w http.ResponseWriter, r *http.Request, id, sta
 			SKU: pk.SKU, Barcodes: strings.Join(pk.Barcodes, "\n"), Active: pk.Active,
 			TiersText: services.FormatTiers(pk.Tiers), Tiers: tierRows(pk.Tiers), InStock: p.StockQuantity / pk.Units,
 		}
-		row.Margin, row.HasMargin = margin(pk.Price, p.Cost*float64(pk.Units))
+		row.Margin, row.HasMargin = margin(keptPrice(r, pk.Price, p.Tax), p.Cost*float64(pk.Units))
 		v.Packs = append(v.Packs, row)
 	}
 	v.Stock, v.Reorder = p.StockQuantity, p.ReorderLevel
 	v.LowStock, v.OutOfStock = p.NeedsReorder(), p.OutOfStock()
 	v.NotCounted = p.NotCounted
+	v.MadeToOrder, v.SoldOut = p.MadeToOrder, p.SoldOut
 	// "Receive a delivery" from the reorder list opens the stock form on
 	// the received reason, so staff only enter the quantity.
 	preselect := ""
@@ -343,9 +393,29 @@ func (h *ProductsHandler) detail(w http.ResponseWriter, r *http.Request, id, sta
 		}
 	}
 
+	if v.CanPrice && h.Online != nil {
+		if m, err := repository.ProductPrepMinutes(r.Context(), h.Online, ws, p.ID); err != nil {
+			log.Println("❌ ProductPrepMinutes error:", err)
+		} else {
+			v.Prep = &render.ProductPrepView{}
+			if m != nil {
+				v.Prep.Minutes, v.Prep.Saved = strconv.Itoa(*m), repository.PrepMinutesLabel(*m)
+			}
+			if section == "prep" && r.Method == http.MethodPost {
+				v.Prep.Minutes = r.PostFormValue("prepMinutes") // keep what was typed
+			}
+		}
+	}
+
 	switch r.URL.Query().Get("msg") {
 	case "saved":
 		v.Notice = "Saved."
+	case "sold-out":
+		if p.SoldOut {
+			v.Notice = "Marked sold out. Nobody can order it until you put it back."
+		} else {
+			v.Notice = "Back on sale."
+		}
 	case "pack":
 		v.Notice = "Pack size saved."
 	case "pack-removed":
@@ -376,6 +446,8 @@ func (h *ProductsHandler) detail(w http.ResponseWriter, r *http.Request, id, sta
 		v.Notice = "Online store updated."
 	case "age":
 		v.Notice = "Age restriction saved."
+	case "prep":
+		v.Notice = "Usual preparation time saved."
 	}
 	v.Error, v.Section = msg, section
 	if acct, ok := AccountFrom(r.Context()); ok {
@@ -389,7 +461,11 @@ func (h *ProductsHandler) detail(w http.ResponseWriter, r *http.Request, id, sta
 func receiptView(rc repository.Receipt, p domain.Product, canPrice, again bool) *render.ReceiptView {
 	v := &render.ReceiptView{Again: again, Units: rc.Units, StockBefore: rc.StockBefore, StockAfter: rc.StockAfter, VendorRef: rc.VendorRef, Unit: p.Unit}
 	if rc.PackName != "" {
-		v.Counted = fmt.Sprintf("%d × %s of %d", rc.Packs, rc.PackName, rc.PackUnits)
+		v.Counted = fmt.Sprintf("%d × %s", rc.Packs, rc.PackName)
+		// An order's case is named by its size: "Case of 12" (#1743).
+		if size := fmt.Sprintf(" of %d", rc.PackUnits); !strings.HasSuffix(rc.PackName, size) {
+			v.Counted += size
+		}
 	}
 	if p.ReorderLevel > 0 {
 		v.ReorderLevel = p.ReorderLevel
@@ -467,7 +543,8 @@ func (h *ProductsHandler) saveDetails(w http.ResponseWriter, r *http.Request, id
 		Barcodes: r.PostFormValue("barcodes"), Description: r.PostFormValue("description"),
 		Category: r.PostFormValue("category"), Unit: r.PostFormValue("unit"), Status: r.PostFormValue("status"),
 		Price: r.PostFormValue("price"), WholesalePrice: r.PostFormValue("wholesalePrice"), Cost: r.PostFormValue("cost"),
-		ReorderLevel: r.PostFormValue("reorderLevel"),
+		ReorderLevel: r.PostFormValue("reorderLevel"), TaxCategory: r.PostFormValue("taxCategory"),
+		MadeToOrder: r.PostFormValue("madeToOrder") == "1",
 	}
 	readMaster(r, &f)
 	version, err := time.Parse(time.RFC3339Nano, r.PostFormValue("version"))
@@ -488,27 +565,48 @@ func (h *ProductsHandler) saveDetails(w http.ResponseWriter, r *http.Request, id
 		e.Master = &master
 	}
 	var ok1, ok2, ok3 bool
-	e.Price, ok1 = amount(f.Price)
-	e.Cost, ok2 = amount(f.Cost)
-	e.WholesalePrice, ok3 = optAmount(f.WholesalePrice)
+	price, err1 := typedMoney(r, f.Price)
+	cost, err2 := typedMoney(r, f.Cost)
+	wholesale, err3 := typedMoney(r, f.WholesalePrice)
+	if err := cmp.Or(err1, err2, err3); err != nil {
+		h.detail(w, r, id, http.StatusUnprocessableEntity, &f, "details", err.Error())
+		return
+	}
+	e.Price, ok1 = amount(price)
+	e.Cost, ok2 = amount(cost)
+	e.WholesalePrice, ok3 = optAmount(wholesale)
 	n, err := strconv.Atoi(strings.TrimSpace(f.ReorderLevel))
 	if strings.TrimSpace(f.ReorderLevel) == "" {
 		n, err = 0, nil
 	}
-	e.ReorderLevel = n
+	e.ReorderLevel, e.MadeToOrder = n, f.MadeToOrder
 	if !ok1 || !ok2 || !ok3 || err != nil {
 		h.detail(w, r, id, http.StatusUnprocessableEntity, &f, "details", "Enter prices as amounts such as 12.50, and the reorder level as a whole number.")
 		return
 	}
-	if canPrice(r) && belowCost(e.Price, e.Cost) && r.PostFormValue("confirmBelowCost") != "1" {
+	tax, known := taxFromForm(r, h.TaxCategories)
+	if !known {
+		h.detail(w, r, id, http.StatusUnprocessableEntity, &f, "details", "That tax category is no longer offered. Choose another.")
+		return
+	}
+	if e.Tax = tax; !canPrice(r) {
+		e.Tax = nil // like the price, not a member's to change
+	}
+	if canPrice(r) && e.Cost > 0 && r.PostFormValue("confirmBelowCost") != "1" {
 		// Only a change to the price or cost needs confirming; saving
 		// other details of a product already priced below cost does not.
+		// Its tax counts as the price: it may be inside it.
 		cur, err := h.ProductService.GetProduct(r.Context(), workspaceID(r), id)
 		if err != nil {
 			h.productError(w, r, id, &f, "details", err)
 			return
 		}
-		if domain.Cents(cur.Price) != domain.Cents(e.Price) || domain.Cents(cur.Cost) != domain.Cents(e.Cost) {
+		taxes := cur.Tax
+		if e.Tax != nil {
+			taxes = lineTax(e.Tax)
+		}
+		if belowCost(keptPrice(r, e.Price, taxes), e.Cost) &&
+			(domain.Cents(cur.Price) != domain.Cents(e.Price) || domain.Cents(cur.Cost) != domain.Cents(e.Cost) || (e.Tax != nil && e.Tax.ID != cur.TaxCategoryID)) {
 			h.detail(w, r, id, http.StatusUnprocessableEntity, &f, "details", belowCostMsg)
 			return
 		}
@@ -522,6 +620,7 @@ func (h *ProductsHandler) saveDetails(w http.ResponseWriter, r *http.Request, id
 			return
 		}
 		e.Price, e.Cost, e.WholesalePrice, e.Status = cur.Price, cur.Cost, cur.WholesalePrice, cur.Status
+		e.MadeToOrder = cur.MadeToOrder
 	}
 	if _, err := h.ProductService.UpdateProduct(r.Context(), workspaceID(r), id, e, version, actor(r), canPrice(r)); err != nil {
 		h.productError(w, r, id, &f, "details", err)
@@ -544,8 +643,14 @@ func (h *ProductsHandler) savePack(w http.ResponseWriter, r *http.Request, id in
 		in.Active = true
 	}
 	units, err := strconv.Atoi(strings.TrimSpace(r.PostFormValue("units")))
-	price, ok1 := amount(r.PostFormValue("packPrice"))
-	wp, ok2 := optAmount(r.PostFormValue("packWholesale"))
+	typedPrice, err1 := typedMoney(r, r.PostFormValue("packPrice"))
+	typedWholesale, err2 := typedMoney(r, r.PostFormValue("packWholesale"))
+	if err := cmp.Or(err1, err2); err != nil {
+		h.detail(w, r, id, http.StatusUnprocessableEntity, nil, packSection(in.ID), err.Error())
+		return
+	}
+	price, ok1 := amount(typedPrice)
+	wp, ok2 := optAmount(typedWholesale)
 	if err != nil || !ok1 || !ok2 || strings.TrimSpace(r.PostFormValue("packPrice")) == "" {
 		h.detail(w, r, id, http.StatusUnprocessableEntity, nil, packSection(in.ID), "Enter how many units the pack holds and its price, such as 24 and 28.00.")
 		return
@@ -583,7 +688,11 @@ func (h *ProductsHandler) saveTiers(w http.ResponseWriter, r *http.Request, id i
 	if packID != 0 {
 		section = packSection(packID)
 	}
-	tiers, err := services.ParseTiers(r.PostFormValue("tiers"))
+	tiers, err := services.ParseTiersIn(businessCurrency(r), r.PostFormValue("tiers"))
+	if errors.As(err, new(*currency.InputError)) {
+		h.detail(w, r, id, http.StatusUnprocessableEntity, nil, section, err.Error())
+		return
+	}
 	if err != nil {
 		h.detail(w, r, id, http.StatusUnprocessableEntity, nil, section, "Write each quantity price as quantity and price, such as 10+ 11.50.")
 		return
@@ -621,7 +730,12 @@ func (h *ProductsHandler) saveOnline(w http.ResponseWriter, r *http.Request, id 
 		http.Error(w, "Please try again.", http.StatusInternalServerError)
 		return
 	}
-	price, ok := parseMoney(strings.TrimSpace(r.PostFormValue("onlinePrice")))
+	typed, err := typedMoney(r, r.PostFormValue("onlinePrice"))
+	if err != nil {
+		h.detail(w, r, id, http.StatusUnprocessableEntity, nil, "online", err.Error())
+		return
+	}
+	price, ok := parseMoney(strings.TrimSpace(typed))
 	if !ok || price < 0 || price > 9999999999 {
 		h.detail(w, r, id, http.StatusUnprocessableEntity, nil, "online", "Enter the online price in dollars, such as 6.99.")
 		return
@@ -732,6 +846,43 @@ func (h *ProductsHandler) saveAge(w http.ResponseWriter, r *http.Request, id int
 	http.Redirect(w, r, fmt.Sprintf("/products/%d?msg=age#age", id), http.StatusSeeOther)
 }
 
+// savePrep sets or clears the product's usual preparation time (#1555).
+// Owners and admins only. An empty box clears it. Accepting an online
+// pickup order then offers the longest usual time among its lines as the
+// ready time; nothing else uses it.
+func (h *ProductsHandler) savePrep(w http.ResponseWriter, r *http.Request, id int) {
+	if !canPrice(r) {
+		http.Error(w, "Only an owner or admin can change the preparation time.", http.StatusForbidden)
+		return
+	}
+	r.Body = http.MaxBytesReader(w, r.Body, 1024)
+	if err := r.ParseForm(); err != nil {
+		http.Error(w, "Invalid form submission.", http.StatusBadRequest)
+		return
+	}
+	var minutes *int
+	if raw := strings.TrimSpace(r.PostFormValue("prepMinutes")); raw != "" {
+		n, err := strconv.Atoi(raw)
+		if err != nil || !repository.ValidPrepMinutes(n) {
+			h.detail(w, r, id, http.StatusUnprocessableEntity, nil, "prep",
+				fmt.Sprintf("Enter whole minutes from %d to %d, or leave it empty for no usual time.", repository.PrepMinutesLowest, repository.PrepMinutesHighest))
+			return
+		}
+		minutes = &n
+	}
+	err := repository.SetProductPrepMinutes(r.Context(), h.Online, workspaceID(r), id, minutes, actor(r))
+	if errors.Is(err, pgx.ErrNoRows) || errors.Is(err, repository.ErrNotFound) {
+		http.NotFound(w, r)
+		return
+	}
+	if err != nil {
+		log.Println("❌ SetProductPrepMinutes error:", err)
+		h.detail(w, r, id, http.StatusInternalServerError, nil, "prep", "That could not be saved. Please try again.")
+		return
+	}
+	http.Redirect(w, r, fmt.Sprintf("/products/%d?msg=prep#prep", id), http.StatusSeeOther)
+}
+
 func (h *ProductsHandler) adjustStock(w http.ResponseWriter, r *http.Request, id int) {
 	if err := r.ParseForm(); err != nil {
 		http.Error(w, "Invalid form submission.", http.StatusBadRequest)
@@ -791,6 +942,11 @@ func (h *ProductsHandler) receiveStock(w http.ResponseWriter, r *http.Request, i
 			h.detail(w, r, id, http.StatusForbidden, nil, "stock", "Only an owner or admin can record what a delivery cost. Leave the cost blank.")
 			return
 		}
+		c, err := typedMoney(r, c)
+		if err != nil {
+			h.detail(w, r, id, http.StatusUnprocessableEntity, nil, "stock", err.Error())
+			return
+		}
 		v, ok := optAmount(c)
 		if !ok || v == nil || invalidMoney(*v) {
 			h.detail(w, r, id, http.StatusUnprocessableEntity, nil, "stock", "Enter the cost as an amount, like 12.50, or leave it blank.")
@@ -811,6 +967,8 @@ func (h *ProductsHandler) receiveStock(w http.ResponseWriter, r *http.Request, i
 		http.NotFound(w, r)
 	case errors.Is(err, repository.ErrReceiptQuantity):
 		h.detail(w, r, id, http.StatusUnprocessableEntity, nil, "stock", fmt.Sprintf("Enter how many arrived, as a whole number above zero (up to %d units).", repository.MaxReceiptUnits))
+	case errors.Is(err, repository.ErrStockNotTracked):
+		h.detail(w, r, id, http.StatusUnprocessableEntity, nil, "stock", "This product is made to order, so its stock is not tracked.")
 	case errors.Is(err, repository.ErrReceiptPack):
 		h.detail(w, r, id, http.StatusUnprocessableEntity, nil, "stock", "That pack size is no longer on this product. Choose how the delivery was counted.")
 	case errors.Is(err, repository.ErrReceiptCost):

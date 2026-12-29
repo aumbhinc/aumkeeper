@@ -101,7 +101,7 @@
         {{ template "addproduct_name" . }}
         {{ template "addproduct_price" . }}
         {{ template "addproduct_stock" . }}
-        {{ template "addproduct_cost" . }}
+        {{ template "addproduct_cost" . }}{{ template "addproduct_tax" . }}
         {{ template "addproduct_below_cost" . }}
       </div>
     </div>
@@ -150,7 +150,7 @@
       <div class="form-grid">
         {{ template "addproduct_price" . }}
         {{ template "addproduct_wholesale" . }}
-        {{ template "addproduct_cost" . }}
+        {{ template "addproduct_cost" . }}{{ template "addproduct_tax" . }}
         {{ template "addproduct_below_cost" . }}
         {{ template "addproduct_stock" . }}
         {{ template "addproduct_reorder" . }}
@@ -175,7 +175,7 @@
       <p class="field-hint" id="summary-meta">Review before saving</p>
       <dl>
         <div><dt>Retail</dt><dd id="summary-price">—</dd></div>
-        <div><dt>Gross margin</dt><dd id="summary-margin">—</dd></div>
+        <div><dt>Gross margin</dt><dd id="summary-margin"{{ if $.Account.PriceTaxRate }} data-tax-rate="{{ $.Account.PriceTaxRate }}"{{ end }}>—</dd></div>
         <div><dt>On hand</dt><dd id="summary-stock">—</dd></div>
         <div><dt>Stock cost</dt><dd id="summary-value">—</dd></div>
       </dl>
@@ -205,6 +205,15 @@
 {{ template "image_upload_script" }}
 {{ template "record_form_focus" }}
 <script>
+(function () {
+  // A made-to-order product has no stock to count: the stock fields are not required.
+  var made = document.getElementById("madeToOrder"), stockFields = ["stockQuantity", "reorderLevel"].map(function (id) { return document.getElementById(id); }).filter(Boolean);
+  var wasRequired = stockFields.map(function (el) { return el.required; });
+  function syncMade() {
+    stockFields.forEach(function (el, i) { el.disabled = made.checked; el.required = !made.checked && wasRequired[i]; });
+  }
+  if (made) { made.addEventListener("change", syncMade); syncMade(); }
+})();
 (function () {
   // Stop duplicates early: say at once if a barcode or SKU is already used.
   document.querySelectorAll("[data-check-code]").forEach(function (el) {
@@ -331,11 +340,20 @@
           {{ with index .Errors "wholesalePrice" }}<div class="error-msg" id="wholesalePrice-error">{{ . }}</div>{{ end }}
         </div>
 {{ end }}
+{{ define "product_tax_options" }}{{ range . }}<option value="{{ .ID }}" data-rate="{{ .InPrice }}"{{ if .Selected }} selected{{ end }}>{{ .Label }}</option>{{ end }}{{ end }}
+{{ define "addproduct_tax" }}{{ if .ProductTaxes }}
+        <div class="form-group">
+          <label for="taxCategory">{{ .Account.Tax.Label }}</label>
+          <select id="taxCategory" name="taxCategory"{{ if index .Errors "tax" }} aria-invalid="true" aria-describedby="tax-error"{{ end }}>{{ template "product_tax_options" .ProductTaxes }}</select>
+          {{ with index .Errors "tax" }}<div class="error-msg" id="tax-error">{{ . }}</div>{{ end }}
+        </div>
+{{ end }}{{ end }}
 {{ define "addproduct_cost" }}
         <div class="form-group">
           <label for="cost">Cost ({{ currencySign }})</label>
           <input id="cost" name="cost" inputmode="decimal" placeholder="0.00" value="{{ .ProductForm.Cost }}"{{ if index .Errors "cost" }} aria-invalid="true" aria-describedby="cost-error"{{ end }}>
-          {{ with index .Errors "cost" }}<div class="error-msg" id="cost-error">{{ . }}</div>{{ end }}
+          {{ with index .Errors "cost" }}<div class="error-msg" id="cost-error">{{ . }}</div>{{ end }}{{ with .Account.CostTaxHint }}
+          <div class="hint">{{ . }}</div>{{ end }}
         </div>
 {{ end }}
 {{ define "addproduct_below_cost" }}
@@ -346,15 +364,18 @@
 {{ end }}
 {{ define "addproduct_stock" }}
         <div class="form-group">
+          <label><input type="checkbox" id="madeToOrder" name="madeToOrder" value="1"{{ if .ProductForm.MadeToOrder }} checked{{ end }}> Made to order (don't track stock)</label>
+        </div>
+        <div class="form-group">
           <label for="stockQuantity">Stock on hand</label>
-          <input id="stockQuantity" name="stockQuantity"{{ if .ProductFromSale }} required="required"{{ end }} inputmode="numeric" placeholder="0" value="{{ .ProductForm.StockQuantity }}"{{ if index .Errors "stockQuantity" }} aria-invalid="true" aria-describedby="stockQuantity-error"{{ end }}>
+          <input id="stockQuantity" name="stockQuantity"{{ if and .ProductFromSale (not .ProductForm.MadeToOrder) }} required="required"{{ end }}{{ if .ProductForm.MadeToOrder }} disabled{{ end }} inputmode="numeric" placeholder="0" value="{{ .ProductForm.StockQuantity }}"{{ if index .Errors "stockQuantity" }} aria-invalid="true" aria-describedby="stockQuantity-error"{{ end }}>
           {{ with index .Errors "stockQuantity" }}<div class="error-msg" id="stockQuantity-error">{{ . }}</div>{{ end }}
         </div>
 {{ end }}
 {{ define "addproduct_reorder" }}
         <div class="form-group">
           <label for="reorderLevel">Reorder level <span class="hint">(0 = not tracked)</span></label>
-          <input id="reorderLevel" name="reorderLevel" inputmode="numeric" placeholder="0" value="{{ .ProductForm.ReorderLevel }}"{{ if index .Errors "reorderLevel" }} aria-invalid="true" aria-describedby="reorderLevel-error"{{ end }}>
+          <input id="reorderLevel" name="reorderLevel"{{ if .ProductForm.MadeToOrder }} disabled{{ end }} inputmode="numeric" placeholder="0" value="{{ .ProductForm.ReorderLevel }}"{{ if index .Errors "reorderLevel" }} aria-invalid="true" aria-describedby="reorderLevel-error"{{ end }}>
           {{ with index .Errors "reorderLevel" }}<div class="error-msg" id="reorderLevel-error">{{ . }}</div>{{ end }}
         </div>
 {{ end }}

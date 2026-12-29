@@ -25,11 +25,18 @@ func (r *ListImportRepository) begin(ctx context.Context, workspaceID int) (pgx.
 	if err != nil {
 		return nil, fmt.Errorf("begin: %w", err)
 	}
-	if _, err := tx.Exec(ctx, `SELECT pg_advisory_xact_lock(hashtextextended('list_import:' || $1::bigint::text, 0))`, workspaceID); err != nil {
+	if err := lockListImport(ctx, tx, workspaceID); err != nil {
 		tx.Rollback(ctx)
-		return nil, fmt.Errorf("lock list import: %w", err)
+		return nil, err
 	}
 	return tx, nil
+}
+
+func lockListImport(ctx context.Context, tx pgx.Tx, workspaceID int) error {
+	if _, err := tx.Exec(ctx, `SELECT pg_advisory_xact_lock(hashtextextended('list_import:' || $1::bigint::text, 0))`, workspaceID); err != nil {
+		return fmt.Errorf("lock list import: %w", err)
+	}
+	return nil
 }
 
 // AddTasks adds the tasks that are not on the task list already, and says

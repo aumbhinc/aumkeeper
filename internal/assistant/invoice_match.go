@@ -8,6 +8,7 @@ import (
 	"strings"
 	"unicode"
 
+	"aumkeeper/internal/currency"
 	"aumkeeper/internal/domain"
 )
 
@@ -38,7 +39,7 @@ const maxCaseUnits = 10000
 const minCodeRunes = 3
 
 // InvoiceMatch is the product a line was matched to, with the cost and
-// margin before and after. Money is in dollars per single unit; the unit
+// margin before and after. Money is in the draft's currency per single unit; the unit
 // cost keeps four decimals, as stock receipts do. A margin is nil when it
 // cannot be stated: no cost on file, or no retail price.
 type InvoiceMatch struct {
@@ -66,7 +67,7 @@ type InvoiceChoice struct {
 
 // matchInvoiceLines fills in each line's Status, Match or Choices and
 // Check, and the draft's counts, from one workspace's products.
-func matchInvoiceLines(draft *InvoiceDraft, products []domain.Product) {
+func matchInvoiceLines(draft *InvoiceDraft, products []domain.Product, money currency.Currency) {
 	draft.Unresolved, draft.MarginDrops = 0, 0
 	for i := range draft.Lines {
 		l := &draft.Lines[i]
@@ -80,7 +81,7 @@ func matchInvoiceLines(draft *InvoiceDraft, products []domain.Product) {
 		case 1:
 			l.Status = InvoiceMatched
 			l.Match = invoiceMatch(found[0], *l)
-			l.Check = matchCheck(*l.Match)
+			l.Check = matchCheck(*l.Match, money)
 			if slices.Contains(l.Match.Flags, FlagMarginDrop) {
 				draft.MarginDrops++
 			}
@@ -117,21 +118,12 @@ func matchInvoiceProducts(products []domain.Product, desc string) []domain.Produ
 		code = normalize(code)
 		return code != "" && slices.Contains(codes, code)
 	}
-	var byCode []domain.Product
-	for _, p := range products {
-		if p.Status != domain.ProductStatusActive {
-			continue
+	if byCode := productsWithCode(products, has); len(byCode) > 0 {
+		out := make([]domain.Product, len(byCode))
+		for i, h := range byCode {
+			out[i] = h.product
 		}
-		hit := has(p.SKU) || slices.ContainsFunc(p.Barcodes, has)
-		for _, pk := range p.Packs {
-			hit = hit || has(pk.SKU) || slices.ContainsFunc(pk.Barcodes, has)
-		}
-		if hit {
-			byCode = append(byCode, p)
-		}
-	}
-	if len(byCode) > 0 {
-		return byCode
+		return out
 	}
 	words := nameWords(desc)
 	if m := wholeWordMatches(products, words); len(m) > 0 {
@@ -148,6 +140,35 @@ func matchInvoiceProducts(products []domain.Product, desc string) []domain.Produ
 		}
 	}
 	return byName
+}
+
+// codeHit is a product one of whose codes was given. pack is the pack the
+// code belongs to, nil when it is the product's own.
+type codeHit struct {
+	product domain.Product
+	pack    *domain.Pack
+}
+
+// productsWithCode finds the active products with a SKU or barcode, their own
+// or one of their packs', that has reports.
+func productsWithCode(products []domain.Product, has func(string) bool) []codeHit {
+	var out []codeHit
+	for _, p := range products {
+		if p.Status != domain.ProductStatusActive {
+			continue
+		}
+		if has(p.SKU) || slices.ContainsFunc(p.Barcodes, has) {
+			out = append(out, codeHit{product: p})
+			continue
+		}
+		for i, pk := range p.Packs {
+			if has(pk.SKU) || slices.ContainsFunc(pk.Barcodes, has) {
+				out = append(out, codeHit{p, &p.Packs[i]})
+				break
+			}
+		}
+	}
+	return out
 }
 
 // wholeWordMatches finds the active products whose name contains every
@@ -186,7 +207,7 @@ func nameWords(s string) []string {
 
 // invoiceMatch works out units, unit cost and margins for a line matched
 // to p. Prices and case costs are in whole cents; unit costs are compared
-// in ten-thousandths of a dollar, the precision stock receipts keep. The
+// in ten-thousandths of a unit of currency, the precision stock receipts keep. The
 // model's figures are only the line's quantity, case size and printed cost.
 func invoiceMatch(p domain.Product, l InvoiceLine) *InvoiceMatch {
 	per := max(l.UnitsPerCase, 1)
@@ -201,7 +222,7 @@ func invoiceMatch(p domain.Product, l InvoiceLine) *InvoiceMatch {
 	}
 	caseCents := domain.Cents(l.UnitCost) // one counted item: a case, or a unit
 	price := domain.Cents(p.Price)
-	// Both unit costs in ten-thousandths of a dollar, so an unchanged cost
+	// Both unit costs in ten-thousandths, so an unchanged cost
 	// compares equal however many fractional cents it has.
 	oldTenK := int64(math.Round(p.Cost * 1e4))
 	newTenK := int64(math.Round(float64(caseCents) * 100 / float64(per)))
@@ -239,8 +260,8 @@ func percent(ratio float64) float64 { return math.Round(ratio*1000) / 10 }
 
 // matchCheck is the sentence shown for a matched line that needs a look,
 // or "" when nothing does.
-func matchCheck(m InvoiceMatch) string {
-	price := fmt.Sprintf("$%.2f", m.Price)
+func matchCheck(m InvoiceMatch, money currency.Currency) string {
+	price := money.PlainAmount(m.Price)
 	switch {
 	case slices.Contains(m.Flags, FlagNoPrice):
 		return m.Name + " has no retail price, so there is no margin to show."

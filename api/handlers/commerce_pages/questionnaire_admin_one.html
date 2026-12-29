@@ -1,0 +1,44 @@
+<!DOCTYPE html>
+<html lang="en" class="dark-ready">
+<head>{{ template "commerce_head" . }}<meta name="robots" content="noindex,nofollow"><title>{{ .Row.Q.Business }} questionnaire</title></head>
+<body>
+<main class="commerce-page ask-page">
+    <header class="commerce-stack"><p><a class="commerce-link" href="/admin/questionnaires">Owner questionnaires</a></p><h1>{{ .Row.Q.Business }}</h1>
+        <p>{{ .Row.Status }} · {{ .Row.Done }} of {{ .Row.Total }} answered · {{ len .Row.Q.Files }} files</p>
+        <progress max="{{ .Row.Total }}" value="{{ .Row.Done }}" aria-label="Answered"></progress>
+        <p><strong>Next:</strong> {{ .Row.Next }}</p></header>
+    {{ with .Problem }}<p class="commerce-notice" role="alert">{{ . }}</p>{{ end }}
+    {{ with .Link }}<section class="commerce-card commerce-stack" role="status"><h2>The owner’s link</h2>
+        <p>Copy it now. For safety it is shown only once. Anyone with this link can answer, so send it only to the owner.</p>
+        <input class="ask-input" readonly value="{{ . }}" aria-label="The owner’s link" id="ask-link"><button class="commerce-button" type="button" id="ask-copy">Copy link</button>
+        <p class="commerce-muted">It works for 60 days. AumKeeper sends nothing to the owner by itself.</p></section>{{ end }}
+    {{ if .Row.Q.Submitted }}<p class="commerce-card">Sent by {{ .Row.Q.SubmittedName }} on {{ .Row.Q.Submitted.Format "Jan 2, 2006 15:04 MST" }}. They agreed: “{{ .Row.Q.ConsentText }}”</p>{{ end }}
+    {{ range .Row.Cards }}
+    <section class="commerce-card commerce-stack"><h2>{{ .Ask }}</h2>
+        <p>{{ if .Text }}<span class="ask-value">{{ .Text }}</span>{{ end }} <span class="commerce-muted">{{ if eq .State "open" }}Not answered{{ else if eq .State "confirmed" }}Confirmed by the owner{{ else if eq .State "corrected" }}Corrected by the owner{{ else if eq .State "answered" }}Answered by the owner{{ else }}The owner isn’t sure{{ end }}{{ if .AppliedAt }} · on the store{{ end }}</span></p>
+        {{ if .Known }}<p class="commerce-muted">We had: {{ .KnownText }} ({{ if eq .KnownFrom "store" }}from the live store{{ else }}prepared by staff, unconfirmed{{ end }})</p>{{ end }}
+        {{ if and (eq .State "open") (not .Locked) }}
+        <details><summary>Prepare this question</summary>
+        <form class="commerce-stack" method="post" action="/admin/questionnaires/{{ .ID }}/prepare"><input type="hidden" name="question" value="{{ .Key }}">
+            {{ if ne .Question.Kind "files" }}{{ if eq .Question.Kind "yesno" }}<label class="commerce-field">What we have<select name="answer"><option value="">Nothing</option><option value="yes"{{ if eq .Known "yes" }} selected{{ end }}>Yes</option><option value="no"{{ if eq .Known "no" }} selected{{ end }}>No</option></select></label>{{ else }}{{ template "ask_input" . }}{{ end }}{{ end }}
+            <label class="commerce-field">Note to the owner<input name="note" maxlength="300" value="{{ .Note }}"></label>
+            <button class="commerce-button commerce-secondary">Save</button></form></details>
+        {{ end }}
+    </section>
+    {{ end }}
+    {{ if .Row.Q.Files }}<section class="commerce-card commerce-stack"><h2>Files</h2>
+        <ul class="ask-files">{{ range .Row.Q.Files }}<li><a href="/admin/questionnaires/{{ $.Row.Q.ID }}/file/{{ .ID }}">{{ if eq .ContentType "application/pdf" }}Menu (PDF){{ else }}<img src="/admin/questionnaires/{{ $.Row.Q.ID }}/file/{{ .ID }}" alt="Uploaded {{ .Kind }}" loading="lazy">{{ end }}</a></li>{{ end }}</ul></section>{{ end }}
+    {{ with .Advice }}<section class="commerce-card commerce-stack"><h2>Suggestions</h2><ul>{{ range . }}<li>{{ . }}</li>{{ end }}</ul></section>{{ end }}
+    <section class="commerce-card commerce-stack"><h2>Link</h2>
+        <form method="post" action="/admin/questionnaires/{{ .Row.Q.ID }}/link"><button class="commerce-button commerce-secondary">Make a new link</button></form><p class="commerce-muted">The old link stops working. Answers are kept.</p>
+        {{ if not .Row.Q.RevokedAt }}<form method="post" action="/admin/questionnaires/{{ .Row.Q.ID }}/stop"><button class="commerce-button commerce-secondary">Stop the link</button></form>{{ end }}
+    </section>
+</main>
+{{ if .Link }}<script nonce="{{ .Nonce }}">
+document.getElementById("ask-copy").addEventListener("click", function () {
+    var b = this, i = document.getElementById("ask-link"); i.select();
+    navigator.clipboard.writeText(i.value).then(function () { b.textContent = "Copied"; }, function () { b.textContent = "Press and hold the link to copy"; });
+});
+</script>{{ end }}
+</body>
+</html>

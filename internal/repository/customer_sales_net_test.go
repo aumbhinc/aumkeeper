@@ -14,7 +14,7 @@ func TestCustomerSalesLessRefundsAndVoids(t *testing.T) {
 	f := newPOSFixture(t, "customer-sales-net")
 	ctx := context.Background()
 	actor := domain.User{ID: f.ws.CreatedBy}
-	if err := f.orders.SetTaxRate(ctx, f.ws.ID, 8.25); err != nil {
+	if err := f.orders.SetTaxRate(ctx, f.ws.ID, f.ws.CreatedBy, 8.25); err != nil {
 		t.Fatal(err)
 	}
 	customers := NewCustomerRepository(f.repos)

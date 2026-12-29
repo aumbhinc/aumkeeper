@@ -97,7 +97,7 @@ func (r *targetRepository) Save(ctx context.Context, workspaceID, userID int, in
 	defer tx.Rollback(ctx)
 
 	var member bool
-	if err := tx.QueryRow(ctx, `SELECT EXISTS (SELECT 1 FROM workspace_members WHERE workspace_id = $1 AND user_id = $2)`,
+	if err := tx.QueryRow(ctx, `SELECT EXISTS (SELECT 1 FROM workspace_members WHERE workspace_id = $1 AND user_id = $2 AND role <> 'accountant')`,
 		workspaceID, in.OwnerUserID).Scan(&member); err != nil {
 		return domain.Target{}, err
 	}

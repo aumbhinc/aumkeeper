@@ -12,7 +12,7 @@ func TestDiscountedSaleReconciliation(t *testing.T) {
 		{UnitCents: 1299, Quantity: 3},
 		{UnitCents: 450, Quantity: 2, Discount: domain.Discount{Amount: 1}},
 		{UnitCents: 999, Quantity: 1, Discount: domain.Discount{Percent: 15}},
-	}, domain.Discount{Percent: 10}, 8.25, false)
+	}, domain.Discount{Percent: 10}, domain.SaleTax{Rate: 8.25})
 	if err != nil {
 		t.Fatal(err)
 	}

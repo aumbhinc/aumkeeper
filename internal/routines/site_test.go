@@ -352,26 +352,49 @@ func TestNightCrews(t *testing.T) {
 				}
 			}
 			alone := plan(NightOne)
-			for _, x := range alone {
-				c, err := ParseCadence(x.Cadence)
-				if err != nil {
-					t.Fatal(err)
-				}
-				if !x.Away || x.Role == "Owner" || c.Unit == OnEvent {
-					continue
-				}
-				from := local(t, "2026-12-01 00:00")
-				for _, at := range c.Next(from, 200, chicago, set) {
-					// Nor may an afternoon job still be waiting when only the
-					// clerk is left. What has days to be done says "daytime only".
-					day := at.In(chicago)
-					h, late := day.Hour(), x.Due() < 12*time.Hour && at.Add(x.Due()).After(time.Date(day.Year(), day.Month(), day.Day(), 22, 0, 0, 0, chicago))
-					if (h >= 22 || h < 6 || late) && at.Before(from.AddDate(0, 3, 0)) {
-						t.Errorf("alone at night, %s sends the clerk away at %s", x.Key, at.In(chicago).Format("15:04"))
-						break
+			sendsAway := func(list []Template, what string) {
+				t.Helper()
+				for _, x := range list {
+					c, err := ParseCadence(x.Cadence)
+					if err != nil {
+						t.Fatal(err)
+					}
+					if !x.Away || x.Role == "Owner" || c.Unit == OnEvent {
+						continue
+					}
+					from := local(t, "2026-12-01 00:00")
+					for _, at := range c.Next(from, 200, chicago, set) {
+						// Nor may an afternoon job still be waiting when only the
+						// clerk is left. What has days to be done says "daytime only".
+						day := at.In(chicago)
+						h, late := day.Hour(), x.Due() < 12*time.Hour && at.Add(x.Due()).After(time.Date(day.Year(), day.Month(), day.Day(), 22, 0, 0, 0, chicago))
+						if (h >= 22 || h < 6 || late) && at.Before(from.AddDate(0, 3, 0)) {
+							t.Errorf("alone at night, %s %s sends the clerk away at %s", what, x.Key, at.In(chicago).Format("15:04"))
+							break
+						}
 					}
 				}
 			}
+			var list []Template
+			for _, x := range alone {
+				list = append(list, x)
+			}
+			slices.SortFunc(list, func(a, b Template) int { return strings.Compare(a.Key, b.Key) })
+			sendsAway(list, "the set")
+			// Nor do the times suggested for it, when the day is too thin
+			// for the work and the night has one person (#1429).
+			thin := []Crew{{0, map[string]int{"Cashier": 1}}, {1, map[string]int{"Cashier": 1}}, {2, map[string]int{"Cashier": 1}}}
+			if len(place) > 0 || pkg.Key != "gas-station-kitchen-24h" {
+				continue // the most work, once: suggesting takes a while
+			}
+			moved, moves, err := Suggest(t.Context(), list, set, thin, local(t, "2026-12-21 00:00"), chicago, Assumptions{FreeShare: 0.2})
+			if err != nil {
+				t.Fatal(err)
+			}
+			if len(moves) == 0 {
+				t.Error("nothing was suggested, so nothing was checked")
+			}
+			sendsAway(moved, "a suggestion")
 			if _, ok := alone["night-check-in"]; pkg.Key != "restaurant" && !ok {
 				t.Error("nobody checks on a clerk who is alone")
 			}
@@ -512,5 +535,30 @@ func TestHandoverSaysTheFryersAreOff(t *testing.T) {
 	}
 	if s := setup("fuel"); slices.Contains(s, KitchenOff) {
 		t.Error("a store that does not cook hears about fryers")
+	}
+}
+
+// Louisiana's steps show there and nowhere else (#1435 review).
+func TestLouisianaStepsStayInLouisiana(t *testing.T) {
+	has := []string{"fuel", "tanks", "kitchen", "tobacco"}
+	find := func(site Site) bool {
+		plan, err := ForSite("gas-station-kitchen-24h", site)
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, x := range plan.Routines {
+			for _, s := range x.Steps {
+				if strings.Contains(s, "R.S. 47:818.62") {
+					return true
+				}
+			}
+		}
+		return false
+	}
+	if !find(Site{Jurisdictions: []string{"us-la"}, Has: has}) {
+		t.Error("a Louisiana store lacks the fuel tax sign")
+	}
+	if find(Site{Has: has}) {
+		t.Error("a store elsewhere gets Louisiana's law")
 	}
 }

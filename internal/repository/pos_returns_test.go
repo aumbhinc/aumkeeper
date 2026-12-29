@@ -41,7 +41,7 @@ func (f posFixture) accountTotals(t *testing.T, ws int) map[string]int64 {
 func TestPOSReturnsRestockAndDamaged(t *testing.T) {
 	f := newPOSFixture(t, "returns")
 	ctx := context.Background()
-	if err := f.orders.SetTaxRate(ctx, f.ws.ID, 5); err != nil {
+	if err := setTestRate(ctx, f.orders, f.ws.ID, 5); err != nil {
 		t.Fatal(err)
 	}
 	mug := f.product(t, f.ws, "MUG", 10, 6)

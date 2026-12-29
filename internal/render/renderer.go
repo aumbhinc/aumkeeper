@@ -106,10 +106,14 @@ type RenderData struct {
 	Feature FeaturePage
 	// BusinessPlan is the free business plan tool.
 	BusinessPlan *BusinessPlanView
+	// Ingredients is what a made-to-order dish uses (/products/{id}/ingredients).
+	Ingredients IngredientsView
 	// StaffBulk is the page that adds many staff at once (/staffs/import).
 	StaffBulk StaffBulkView
 	// ListImport adds many tasks, customers or orders at once.
 	ListImport ListImportView
+	// Imported is drafts and past orders from Shopify (/draft-orders).
+	Imported ImportedOrdersView
 	// BulkEdit changes many existing records at once (/bulk-edit/{kind}).
 	BulkEdit BulkEditView
 	// ImportProducts is the spreadsheet product import (/products/import).
@@ -146,6 +150,14 @@ type RenderData struct {
 	AumSessions AumSessionsView
 	// TwoFactor is the two-factor sign-in settings and code pages (#468).
 	TwoFactor TwoFactorView
+	// BusinessSettings is the financial settings page and its summary (#1535).
+	BusinessSettings BusinessSettingsView
+	// TaxCategories is the page of products taxed differently, TaxReport the
+	// tax collected at each rate, and ProductTaxes the choices on the add
+	// product form, nil for a business with no categories (#1536).
+	TaxCategories TaxCategoriesView
+	TaxReport     TaxReportView
+	ProductTaxes  []TaxChoice
 	// YourData is the export and delete page.
 	YourData DataView
 	// BusinessImport is the page that brings every list in (#1707).
@@ -169,6 +181,14 @@ type RenderData struct {
 	// Purchasing is suppliers, purchase orders, receiving, bills and
 	// supplier payments (#538).
 	Purchasing PurchasingView
+	// SupplierList and Supplier are the supplier pages (#1731).
+	SupplierList SupplierListView
+	Supplier     SupplierPageView
+	// Payables is what is owed to suppliers, and one supplier's statement
+	// (#1732).
+	Payables PayablesView
+	// PurchaseBuy records a delivery and its invoice in one step (#1733).
+	PurchaseBuy PurchaseBuyView
 	// PricingCheck is the three pricing checks (#386).
 	PricingCheck PricingCheckView
 	// PlanTasks is the confirmation page for a saved business plan (#413).
@@ -183,8 +203,14 @@ type RenderData struct {
 	Launch LaunchView
 	// Support is the support cases pages (#460).
 	Support SupportView
+	// FoodCosts is the Food cost & accounting page (#1540).
+	FoodCosts FoodCostsView
 	// Targets is the targets page (#465).
 	Targets TargetsView
+
+	// Advice and Brief are the owner's recommendations and brief (#1467).
+	Advice AdviceView
+	Brief  BriefView
 	// ShiftEdit corrects one shift or adds a missed one (#428).
 	ShiftEdit ShiftEditView
 	// Customers is the view model for the customer list and add form.
@@ -250,11 +276,17 @@ type RenderData struct {
 	MyDay MyDayView
 	// Checklists is the daily checklist progress and management page (/checklists).
 	Checklists ChecklistsView
+	// RoutineImport is what a spreadsheet of routines would add (#1427).
+	RoutineImport RoutineImportView
 	// Routines is the routines setup page, and Round one round or a report.
 	Routines RoutinesView
 	Round    RoundView
 	Report   RoutineReportView
 	Workload WorkloadView
+	Results  ResultsView
+	Week     WeekView
+	// Fit is a published week's crew against the routines (#1429).
+	Fit CrewFitView
 	// Catalog is the view model for the catalog page.
 	Catalog CatalogView
 
@@ -352,7 +384,12 @@ type LedgerView struct {
 	Entries               []LedgerRow
 
 	// Add entry form.
-	Form              LedgerForm
+	Form        LedgerForm
+	SellsFood   bool                // offer "Food bought"
+	AddFood     bool                // the form is for food: it opens with only the amount to fill in
+	PayAccounts []FoodAccountOption // what food can be paid from, when that is posted (#1540)
+	// FoodPostsWhen says which dates of food bought go into the books.
+	FoodPostsWhen     string
 	IncomeCategories  []string
 	ExpenseCategories []string
 
@@ -398,6 +435,8 @@ type LedgerForm struct {
 	Amount      string
 	// RequestKey is the form's one-time key.
 	RequestKey string
+	// PaidFrom is the account food was paid from (#1540).
+	PaidFrom string
 }
 
 // ExecutiveView is everything the executive report renders.
@@ -410,22 +449,43 @@ type MissingCostRow struct {
 	CostNow bool
 }
 
+// TaxOnBooksView is the report's tax section, as printed amounts. Other is
+// "" when nothing else touched the tax accounts.
+type TaxOnBooksView struct {
+	Collected, Recoverable, Net, Other string
+	// Claimable is set when more was paid on purchases than collected; Net
+	// is then printed without its sign.
+	Claimable bool
+}
+
 type ExecutiveView struct {
 	Unavailable bool
 	Error       string
 	// AccountantExport offers the sales, tax and payments CSV downloads.
 	AccountantExport bool
+	// TaxByRate links to the tax at each rate, for a business with tax
+	// categories (#1536).
+	TaxByRate bool
 
 	// Range: From / To as YYYY-MM-DD for the form, Label for display.
 	From, To string
 	Label    string
 	Presets  []ReportPreset
 
-	Orders             int
-	Sales              float64
-	SalesTax           float64
+	Orders   int
+	Sales    float64
+	SalesTax float64
+	// TaxOnBooks is tax on sales beside tax claimed back on purchases, from
+	// the ledger (#1538); nil for a business that claims none back.
+	TaxOnBooks         *TaxOnBooksView
 	GrossProfit        float64
 	GrossProfitKnown   bool
+	EstimatedFoodCost  float64
+	UncountedCost      float64
+	FoodBought         float64
+	FoodInBooks        float64
+	BooksGap           string // what the books are missing about food
+	Food               bool   // show the two side by side
 	MissingSalesCosts  int64
 	MissingReturnCosts int64
 	// MissingCost names the products whose sales lack a cost, when gross
@@ -517,6 +577,9 @@ type ProductReportRow struct {
 	Margin         string
 	CostKnown      bool
 	HasMargin      bool
+	// MadeToOrder: the cost is the owner's estimate for a dish (#1158), so
+	// the profit and margin are incomplete. On the total, some row's is.
+	MadeToOrder bool
 }
 
 // DayBar is one day in the sales chart; Pct is its height (0-100).
@@ -601,11 +664,16 @@ type InvoiceRow struct {
 	OrderCode string
 	Customer  string
 	// BillTo is the customer's company, address and contact lines.
-	BillTo    []string
-	IssueDate string
-	DueDate   string
-	PaidOn    string
-	Amount    float64
+	BillTo []string
+	// SellerNumber is the seller's tax registration number and its label,
+	// both "" when none is printed.
+	SellerNumber, SellerNumberLabel string
+	IssueDate                       string
+	DueDate                         string
+	// IssueISO and DueISO fill the change dates form ("2026-10-29").
+	IssueISO, DueISO, OrderDate string
+	PaidOn                      string
+	Amount                      float64
 	// Status is unpaid, overdue, paid or void.
 	Status      string
 	StatusLabel string // "Unpaid", "Overdue", "Paid", "Void"
@@ -619,9 +687,15 @@ type InvoiceRow struct {
 	Subtotal      float64
 	ItemDiscounts float64
 	Discount      float64
+	TaxRemoved    float64 // tax taken out of the price of a sale with no tax
 	TaxRate       float64
 	Tax           float64
-	Breakdown     bool
+	TaxName       string // "Sales tax", "VAT"
+	TaxInclusive  bool   // Tax is inside Total, not added to it
+	// TaxAdded is printed above the total and TaxNotes below it, rate by
+	// rate when products have tax categories (domain.TaxLines).
+	TaxAdded, TaxNotes []domain.TaxLine
+	Breakdown          bool
 
 	// CustomerEmail is where "Email invoice" sends it ("" if none);
 	// LastEmailed describes the newest send, e.g. "Reminder emailed Dec 8".
@@ -739,6 +813,7 @@ type DashboardView struct {
 	// yet (#398). It sends a product-less workspace through the product form
 	// and back to the sale.
 	FirstSaleShow                 bool
+	MenuImport                    bool // Aum can read a menu into the first products (#1103)
 	FirstSaleHref, FirstSaleLabel string
 	FirstSaleHint                 string
 
@@ -1105,11 +1180,22 @@ type OrdersView struct {
 	LineProducts                map[int]*OrderOption
 
 	// Point of sale. TaxRate is the workspace's sales tax rate in percent.
-	// CanDiscount is set for owners and admins: they may give discounts,
-	// remove tax and change the tax rate. Cashier names who is selling.
+	// CanDiscount is set for owners and admins: they may give discounts
+	// and remove tax. CanSetTax is set for those who may change the tax
+	// rate and the other financial settings (#1535). Cashier names who is selling.
 	TaxRate     float64
 	CanDiscount bool
+	CanSetTax   bool
 	Cashier     string
+	// AskTax puts the tax question on the payment screen: nobody has said
+	// what the business charges, and this person may (#1618).
+	AskTax bool
+	// TaxInclusive means the prices already include the tax.
+	TaxInclusive bool
+	// NoTaxReduces means a sale with no tax loses the tax inside its price.
+	NoTaxReduces bool
+	// ExampleRate is the rate shown as an example, never one that is set.
+	ExampleRate string
 	// Today is the business's calendar day (YYYY-MM-DD) in its own time
 	// zone, so the sale screen doesn't treat today as another date when
 	// the device's clock is in a different zone.
@@ -1121,6 +1207,15 @@ type OrdersView struct {
 	Receipt OrderReceipt
 }
 
+// ReceiptWarning says how the sale just sent differs from the one recorded,
+// and what to do about it: a title, a sentence or two at a time, and a link to
+// where it is done when that isn't the receipt itself.
+type ReceiptWarning struct {
+	Title      string
+	Text       []string
+	Href, Link string
+}
+
 // OrderReceipt is a placed order shown as a receipt.
 type OrderReceipt struct {
 	// JustSold: this receipt is the landing page of a counter sale that was
@@ -1129,8 +1224,11 @@ type OrderReceipt struct {
 	JustSold bool
 	Order    OrderRow
 	Business string
-	Placed   string // e.g. "Dec 8, 2026, 1:42 PM"
-	Paid     float64
+	// SellerTax is the business's registration number as issued on the
+	// invoice, when it had one.
+	SellerTax currency.Tax
+	Placed    string // e.g. "Dec 8, 2026, 1:42 PM"
+	Paid      float64
 	// PaymentState is "paid", "partial" or "unpaid" (#401). The receipt
 	// never says a sale is complete or collected unless it is paid.
 	PaymentState string
@@ -1143,7 +1241,12 @@ type OrderReceipt struct {
 	// PDFURL is the invoice PDF, when there is an invoice.
 	PDFURL string
 	// Again is set when the same sale was sent twice: it was charged once.
-	Again         bool
+	Again bool
+	// Warn is set with Again when what was sent again is not what was
+	// recorded, for example because another tab recorded the sale first.
+	Warn *ReceiptWarning
+	// Differs is the ?again= that Warn is about, "" without one.
+	Differs       string
 	ReturnToken   string
 	CanVoid       bool
 	ReturnItems   []ReceiptReturnItem
@@ -1159,11 +1262,12 @@ type OrderReceipt struct {
 }
 
 type ReceiptReturnItem struct {
-	ID        int
-	Name      string
-	Sold      int // quantity sold on the original sale
-	Returned  int // already returned in earlier reversals
-	Available int // still returnable
+	MadeToOrder bool // nothing goes back to stock
+	ID          int
+	Name        string
+	Sold        int // quantity sold on the original sale
+	Returned    int // already returned in earlier reversals
+	Available   int // still returnable
 }
 
 // ReturnLine is one item in a return being reviewed, before it is recorded.
@@ -1212,14 +1316,22 @@ type OrderRow struct {
 	Subtotal      float64
 	ItemDiscounts float64
 	Discount      float64
+	TaxRemoved    float64 // tax taken out of the price of a sale with no tax
 	TaxRate       float64
 	Tax           float64
-	Breakdown     bool
+	TaxName       string // "Sales tax", "VAT"
+	TaxInclusive  bool   // Tax is inside Total, not added to it
+	// TaxAdded is printed above the total and TaxNotes below it, rate by
+	// rate when products have tax categories (domain.TaxLines).
+	TaxAdded, TaxNotes []domain.TaxLine
+	Breakdown          bool
 	// Open orders can be marked fulfilled or cancelled.
 	Open bool
-	// InvoiceID / InvoiceCode are set when the order has an invoice.
+	// InvoiceID / InvoiceCode are set when the order has an invoice;
+	// InvoiceVoid when that invoice was voided.
 	InvoiceID   int
 	InvoiceCode string
+	InvoiceVoid bool
 }
 
 // OrderItemRow is one product line of an order.
@@ -1265,6 +1377,9 @@ type OrderOption struct {
 	// Products only: price and stock, for the form's running total.
 	Price float64
 	Stock int
+	// MadeToOrder products are sold without tracking stock (#1158); Stock
+	// then holds a large limit and the page says "Made to order".
+	MadeToOrder bool
 	// Name and Sub show the choice: a product's name and SKU, or a
 	// customer's name and company / email / phone. Search is the text the
 	// search box matches; Category and Thumb are for products.
@@ -1297,8 +1412,10 @@ type ProductFormData struct {
 	Cost                                                      string
 	StockQuantity                                             string
 	ReorderLevel                                              string
+	MadeToOrder                                               bool
 	Status                                                    string
 	RequestKey                                                string // the add form's one-time key
+	TaxCategory                                               string // a category's id, "0" for the standard rate
 }
 
 // ProductRow is the view model for one catalog entry.
@@ -1329,6 +1446,9 @@ type ProductRow struct {
 	BelowCost bool
 	// OutOfStock is set at zero stock (LowStock is set too when tracked).
 	OutOfStock bool
+	// MadeToOrder is set for a product sold without tracking stock (#1158).
+	MadeToOrder bool
+	SoldOut     bool // off sale for now
 	// NotCounted is set when nobody has counted it yet: the stock is unknown.
 	NotCounted bool
 	// MinAge is the product's age restriction, 0 when none (#1166).
@@ -1499,6 +1619,9 @@ type TeamView struct {
 	// Values to keep in the invite form after an error.
 	InviteEmail string
 	InviteRole  string
+	// AccountantSees says what an accountant can open, on the form and on
+	// their invitation.
+	AccountantSees string
 
 	// Accept page.
 	Token         string
@@ -1527,6 +1650,121 @@ type TeamInvite struct {
 	ExpiresOn string // e.g. "Dec 13"
 }
 
+// BusinessSettingsView is Business settings (/settings/business, #1535), its
+// live example and the summary for an accountant.
+type BusinessSettingsView struct {
+	Notice, Problem string // what just happened; Problem when nothing was saved
+	Business        string
+	Facts           []Fact // the settings as saved, in words
+	Findings        []domain.Finding
+	Confirmed       string // "Dec 24, 2026, 9:15 AM by owner@example.com", "" if not
+	Open            bool   // show the form unfolded
+
+	// The form, as typed or as saved, and what the country suggests.
+	Registration, Name, Number, Rate string
+	Inclusive, NoTaxReduces          bool
+	YearMonth, YearDay, Version      string
+	Months                           []SettingChoice
+	Usual                            currency.Tax
+	Suggested, RateNote              string
+	SuggestedMonth, SuggestedDay     int // 0 when it is the calendar year
+	SuggestedYear, YearNote          string
+	Country                          string
+
+	// Examples are sales under the values in the form; ExampleError stands
+	// in when they can't be read. Asking lists what a money change does
+	// and is set when the page is asking the owner to confirm one.
+	Examples     []ExampleRow
+	ExamplePrice string
+	ExampleTax   string // the tax column's heading
+	ExampleError string
+	Asking       []string
+	AskingSales  bool // the change is to what sales charge
+
+	// PurchaseTax is the choice for tax on purchases (#1538), and
+	// PurchaseTaxNote what the country's profile says about it.
+	PurchaseTax, PurchaseTaxNote string
+
+	TimeZoneURL string // where the time zone is changed, "" if not by this person
+	YearURL     string // the report for this financial year
+	Owner       bool   // may choose who changes these settings
+	ReadOnly    bool   // an accountant who may look but not change
+	Admins      []SettingChoice
+	History     []FinanceHistoryRow
+	MadeOn      string // on the summary
+}
+
+// Fact is one setting in words.
+type Fact struct{ Label, Value string }
+
+// SettingChoice is an option; On is whether it is chosen.
+type SettingChoice struct {
+	Value, Label string
+	On           bool
+}
+
+// ExampleRow is one example sale. Was is what the customer pays now, when
+// that would change.
+type ExampleRow struct{ Label, Pays, Was, Tax, Keep string }
+
+// TaxCategoriesView is /settings/business/tax-categories (#1536).
+type TaxCategoriesView struct {
+	Notice, Problem string
+	ReadOnly        bool   // an accountant the owner has not allowed to change it
+	Standard        string // the standard rate, "13%", or "" when none is set
+	Rows            []TaxCategoryRow
+	Form            TaxCategoryForm // as typed, after a problem or while asking
+	Asking          []string        // what a change does, to confirm first
+}
+
+// TaxCategoryRow is one category. Title is its saved name; the rest is as
+// saved, or as typed when Open.
+type TaxCategoryRow struct {
+	ID                   int
+	Title, Name, Kind    string
+	Rate, Treatment, Was string
+	Products             int
+	Active, Open         bool
+}
+
+// TaxCategoryForm is a category as typed. Was is what the page showed.
+type TaxCategoryForm struct {
+	ID                    int
+	Name, Kind, Rate, Was string
+}
+
+// TaxChoice is one way to tax a product. InPrice is the rate inside its
+// price, 0 when tax is added on top.
+type TaxChoice struct {
+	ID       int
+	Label    string
+	Selected bool
+	InPrice  float64
+}
+
+// TaxReportView is /executive/tax.
+type TaxReportView struct {
+	From, To, Error string
+	Presets         []ReportPreset
+	Rows            []TaxReportRow
+	NetSales, Tax   float64
+	// Ledger is what Sales tax payable gained; Other is the part that isn't
+	// from sales. Balanced: the rates and Other explain it exactly.
+	Ledger, Other float64
+	Balanced      bool
+	Unposted      int
+	UnpostedTax   float64
+}
+
+// TaxReportRow is one rate, net of refunds; Returned is the tax given back.
+type TaxReportRow struct {
+	Label                           string
+	Net, Tax, Returned, ReturnedNet float64
+}
+
+// FinanceHistoryRow is one change to the settings.
+type FinanceHistoryRow struct{ At, Who, What, Old, New string }
+
 // AccountBar identifies the signed-in user on app pages.
 type AccountBar struct {
 	// Store is set for a staff member signed in with their PIN on a store
@@ -1534,6 +1772,13 @@ type AccountBar struct {
 	Store bool
 
 	CanManageCash bool
+	// CanFinance links to Business settings: an owner, an admin an owner
+	// allowed (#1535), or an accountant.
+	CanFinance bool
+	// Accountant is set for a business's outside accountant (#1537): the
+	// menu lists only what they can open, pages leave out what they can't
+	// use, and Aum isn't there.
+	Accountant bool
 	// PlatformAdmin is set for AumKeeper staff (ADMIN_EMAILS): the menu
 	// links to the staff pages. The pages check the address themselves.
 	PlatformAdmin bool
@@ -1547,6 +1792,17 @@ type AccountBar struct {
 	// Currency is the business's ISO currency code ("USD", "NPR"; #1334).
 	// Pages print the business's amounts in it; empty means US dollars.
 	Currency string
+	// Tax is what the business calls its tax, and its registration number
+	// (#1339).
+	Tax currency.Tax
+	// CostTaxHint says whether to type costs with or without tax (#1538);
+	// "" while the business hasn't said how tax on purchases is treated.
+	CostTaxHint string
+	PurchaseTax string // the setting itself, a domain.PurchaseTax constant
+	// PriceTaxRate is the tax rate inside the business's prices, in
+	// percent; 0 when tax is added or none is charged. Pages that compare
+	// a price with a cost take it off first.
+	PriceTaxRate float64
 	// Scope names this workspace and person ("w12u34"). Browser storage that
 	// holds work in progress is keyed by it, so a shared device never shows
 	// one account's draft to another (#547).
@@ -1758,6 +2014,16 @@ type StaffToDo struct {
 
 // TasksView is everything the task list and add task pages render.
 type TasksView struct {
+	ProjectTools, ProjectsUnavailable bool
+	Milestones                        []domain.TaskMilestone
+	// ByProject shows Rows top down: Projects, then Loose (tasks outside
+	// any project). Narrowed means a filter hides some tasks.
+	ByProject, Narrowed bool
+	Projects            []TaskProject
+	Loose               []TaskRow
+	// MilestoneChoices are the places a task can go, on the task form.
+	MilestoneChoices []Option
+
 	Unavailable       bool
 	IssuesUnavailable bool
 	Notice            string
@@ -1778,6 +2044,9 @@ type TasksView struct {
 	// CanDelete is set for owners and admins. They can also cancel tasks
 	// and rate finished ones.
 	CanDelete bool
+	// BulkMax is how many tasks one bulk action can change; Select all
+	// stops there.
+	BulkMax int
 
 	// Add task form.
 	Form       TaskForm
@@ -1789,19 +2058,47 @@ type TasksView struct {
 	Next string
 }
 
+// TaskProject is one project with its milestones, for the By project view.
+type TaskProject struct {
+	ID                  int
+	Name                string
+	Target, TargetLabel string // "2027-02-01", "Feb 1, 2027"
+	Completed           int    // finished milestones
+	// Rolled up from the milestones. OpenIssues counts the tasks listed.
+	Done, Total, OpenIssues int
+	Overdue                 bool
+	Milestones              []TaskProjectMilestone
+	// Hidden is set when a filter leaves nothing to show here.
+	Hidden bool
+}
+
+// TaskProjectMilestone is one milestone with the tasks the page lists.
+type TaskProjectMilestone struct {
+	ID            int
+	Name          string
+	Due, DueLabel string
+	Done, Total   int
+	Overdue       bool
+	OpenIssues    int
+	Rows          []TaskRow
+}
+
 // TaskAttention counts the open tasks that need action now. ToCheck and
 // Unassigned are only counted for owners and admins.
 type TaskAttention struct {
 	Overdue, DueToday, ToCheck, Unassigned int
+	Day, Upcoming, Issues, Rework          int
 }
 
 // Any reports whether any task needs attention.
 func (a TaskAttention) Any() bool {
-	return a.Overdue+a.DueToday+a.ToCheck+a.Unassigned > 0
+	return a.Overdue+a.DueToday+a.ToCheck+a.Unassigned+a.Issues+a.Rework > 0
 }
 
 // TaskRow is one task in a list.
 type TaskRow struct {
+	Milestone     string
+	MilestoneID   int
 	PickupOrderID int
 	ID            int
 	Title         string
@@ -1870,6 +2167,8 @@ type TaskForm struct {
 	NeedsCheck bool
 	// Repeat is how often it comes back (domain.TaskRepeat*).
 	Repeat string
+	// MilestoneID is the milestone it belongs to, or "".
+	MilestoneID string
 }
 
 type Renderer struct {
@@ -1952,17 +2251,20 @@ func (r *Renderer) RenderStatus(w http.ResponseWriter, status int, page string, 
 		if b := data.Account.Business; b != "" {
 			fmt.Fprintf(w, `<script src="/static/js/business-binding.js?v=1" data-business="%s"></script>`, template.HTMLEscapeString(b))
 		}
-		// Aum, the one assistant on every page (#604).
-		mode, endpoint := aumSetup(data.Account)
-		// data-scope keys the conversation Aum keeps in the tab (#904), as
-		// drafts are keyed (#547): one person in one business. A store
-		// device (staff PIN sessions) gets none, so Aum keeps nothing there.
-		aumScope := data.Account.Scope
-		if data.Account.Store {
-			aumScope = ""
+		// Aum, the one assistant on every page (#604), except an
+		// accountant's (#1537).
+		if !data.Account.Accountant {
+			mode, endpoint := aumSetup(data.Account)
+			// data-scope keys the conversation Aum keeps in the tab (#904), as
+			// drafts are keyed (#547): one person in one business. A store
+			// device (staff PIN sessions) gets none, so Aum keeps nothing there.
+			aumScope := data.Account.Scope
+			if data.Account.Store {
+				aumScope = ""
+			}
+			fmt.Fprintf(w, `<script defer src="/static/js/ask-aum.js?v=9c0e4039" data-mode="%s" data-ai="%t" data-endpoint="%s" data-scope="%s"></script>`,
+				mode, aumDrafts(data.Account), endpoint, template.HTMLEscapeString(aumScope))
 		}
-		fmt.Fprintf(w, `<script defer src="/static/js/ask-aum.js?v=5c17cd10" data-mode="%s" data-ai="%t" data-endpoint="%s" data-scope="%s"></script>`,
-			mode, aumDrafts(data.Account), endpoint, template.HTMLEscapeString(aumScope))
 		body = body[i:]
 	}
 	w.Write(body)
@@ -2075,14 +2377,18 @@ type FeedbackRow struct {
 
 // ProductDetailView is everything the product page shows.
 type ProductDetailView struct {
-	Locations     []domain.StockLocation
-	LocationError bool
-	ID            int
-	Name          string
-	Initial       string
-	ImageURL      string
-	Status        string
-	StatusTag     string // draft, active, …: for the badge
+	// CanUseIngredients shows the ingredient list of a made-to-order product;
+	// Ingredients is how many it has (#1529).
+	CanUseIngredients bool
+	Ingredients       int
+	Locations         []domain.StockLocation
+	LocationError     bool
+	ID                int
+	Name              string
+	Initial           string
+	ImageURL          string
+	Status            string
+	StatusTag         string // draft, active, …: for the badge
 	// Form holds the details as saved (or as typed, after an error).
 	Form ProductFormData
 	// Version is the product's last change time, so a save can tell when
@@ -2093,6 +2399,8 @@ type ProductDetailView struct {
 	CanPrice bool
 	Statuses []Choice
 	Unit     string
+	// Taxes are the ways to tax it, nil for a business with no categories.
+	Taxes []TaxChoice
 
 	Price, Cost       float64
 	WholesalePrice    float64
@@ -2108,8 +2416,11 @@ type ProductDetailView struct {
 	Reorder    int
 	LowStock   bool
 	OutOfStock bool
-	NotCounted bool // nobody has counted it yet; Stock is 0 but unknown
-	Reasons    []Choice
+	// MadeToOrder products are sold without tracking stock (#1158).
+	MadeToOrder bool
+	SoldOut     bool // off sale for now
+	NotCounted  bool // nobody has counted it yet; Stock is 0 but unknown
+	Reasons     []Choice
 	// ReceiptKey is the receive form's one-time key; ReceivePacks are the
 	// pack sizes a delivery can be counted in. Receipt explains the
 	// delivery just recorded.
@@ -2126,6 +2437,9 @@ type ProductDetailView struct {
 	// Age is the product's age restriction (#1166); nil when the viewer
 	// can't change it.
 	Age *ProductAgeView
+	// Prep is the product's usual preparation time (#1555); nil when the
+	// viewer can't change it.
+	Prep *ProductPrepView
 
 	Notice string
 	Error  string
@@ -2469,6 +2783,47 @@ type ScheduleView struct {
 	// warnings acknowledged then.
 	LastPublished         string
 	PublishedAcknowledged []string
+	// UndoRepeat is the repeat the notice is about, when its shifts can
+	// still be taken back (#1738).
+	UndoRepeat int
+	// Repeat is the form for repeating a day or a shift on other days.
+	Repeat *ScheduleRepeatView
+	// Letterhead heads the printed week and the PDF.
+	Letterhead ScheduleLetterhead
+	// RoutineFit says when a published week's crew can't do the routines
+	// that are on (#1429).
+	RoutineFit *RoutineFitNotice
+}
+
+// ScheduleLetterhead is the business on a printed schedule. Contact is its
+// address and phone on one line, "" when neither is saved.
+type ScheduleLetterhead struct {
+	Name, Contact string
+}
+
+// ScheduleRepeatView is the "repeat on other days" form (#1738).
+type ScheduleRepeatView struct {
+	Title   string // "Repeat Monday, Dec 21"
+	Day     string // the day repeated, 2026-12-21; empty for one shift
+	ShiftID int    // the one shift repeated, or 0
+	Summary string // "4 shifts, 33 hours"
+	Shifts  []ShiftChip
+	Days    []ScheduleRepeatDay
+	Error   string
+}
+
+// ScheduleRepeatDay is a day the shifts can be repeated on.
+type ScheduleRepeatDay struct {
+	Date, Long string // "2026-12-22", "Tuesday, Dec 22"
+	Weekend    bool
+	Adds       int    // copies that would be added
+	Hours      string // their hours, as a plain number for the running total
+	Note       string // "Empty now", "2 shifts already; 1 left out"
+	// Prev is the day before, when it is in the list too. With that day
+	// also chosen this one gets AfterAdds copies and AfterHours hours.
+	Prev       string
+	AfterAdds  int
+	AfterHours string
 }
 
 // ScheduleDayHead is a day column heading.
@@ -2625,7 +2980,10 @@ type AIUsageView struct {
 	AtCap               bool
 	Stopped             bool   // the platform stop is on
 	OwnerCap            string // the owner's own cap in dollars, "" when none
-	Features            []AIFeatureUse
+	// LabelUSD says "US dollars" at the cap field: the business uses another
+	// currency (#1343).
+	LabelUSD bool
+	Features []AIFeatureUse
 }
 
 // AIFeatureUse is one feature's line on the AI spending card.

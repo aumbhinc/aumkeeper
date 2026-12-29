@@ -25,6 +25,18 @@
       "note": "Aum drafts the sale; a person confirms it at /assistant/drafts/{id}/confirm."
     },
     {
+      "key": "POST /addorder/startover",
+      "surface": "script",
+      "route": "/addorder/",
+      "job": "signup-to-first-sale",
+      "service": "services.OrderService",
+      "permission": "member",
+      "status": "blocked:no-typed-tool",
+      "tool": "",
+      "autonomy": "none",
+      "note": "Throws a kept sale away after making sure it can't still be recorded."
+    },
+    {
       "key": "POST /addorder/tax",
       "surface": "script",
       "route": "/addorder/",
@@ -34,7 +46,7 @@
       "status": "blocked:no-typed-tool",
       "tool": "",
       "autonomy": "none",
-      "note": "Sets the default sales tax rate."
+      "note": "Sets the tax rate alone, for owners and admins an owner has allowed (#1535)."
     },
     {
       "key": "POST <dynamic> api/templates/addorder.html#fetch(path)",
@@ -521,6 +533,18 @@
       "note": "First-run and lifecycle cards."
     },
     {
+      "key": "POST /advice",
+      "surface": "form",
+      "route": "POST /advice",
+      "job": "daily-reconciliation",
+      "service": "repository.AdviceRepository",
+      "permission": "owner",
+      "status": "blocked:owner-decision",
+      "tool": "",
+      "autonomy": "none",
+      "note": "An owner's answer to a recommendation stays with the owner."
+    },
+    {
       "key": "POST /owner-decisions/{}",
       "surface": "form",
       "route": "POST /owner-decisions/{id}",
@@ -731,6 +755,42 @@
       "note": "Says which column of an uploaded product file is which."
     },
     {
+      "key": "POST /products/import/menu",
+      "surface": "form",
+      "route": "POST /products/import/menu",
+      "job": "purchasing",
+      "service": "services.ProductImports",
+      "permission": "owner-admin",
+      "status": "blocked:no-typed-tool",
+      "tool": "",
+      "autonomy": "none",
+      "note": "Reads a menu's web page, PDF or photos into a list the owner checks (#1103). Adds nothing."
+    },
+    {
+      "key": "POST /products/import/{}/menu",
+      "surface": "form",
+      "route": "/products/import/",
+      "job": "purchasing",
+      "service": "services.ProductImports",
+      "permission": "owner-admin",
+      "status": "blocked:no-typed-tool",
+      "tool": "",
+      "autonomy": "none",
+      "note": "Saves the owner's corrections to a menu and, when asked, adds its products as drafts."
+    },
+    {
+      "key": "POST /products/import/{}/made-to-order",
+      "surface": "form",
+      "route": "/products/import/",
+      "job": "purchasing",
+      "service": "services.ProductImports",
+      "permission": "owner-admin",
+      "status": "blocked:no-typed-tool",
+      "tool": "",
+      "autonomy": "none",
+      "note": "Answers whether an uploaded product file is a food menu made to order; nothing is added until it is approved."
+    },
+    {
       "key": "POST /products/import/{}/start",
       "surface": "form",
       "route": "/products/import/",
@@ -741,6 +801,18 @@
       "tool": "",
       "autonomy": "none",
       "note": "Approves an uploaded product file; its products are added in the background."
+    },
+    {
+      "key": "POST /products/import/{}/updates",
+      "surface": "form",
+      "route": "/products/import/",
+      "job": "purchasing",
+      "service": "services.ProductImports",
+      "permission": "owner-admin",
+      "status": "blocked:no-typed-tool",
+      "tool": "",
+      "autonomy": "none",
+      "note": "Chooses which figures of existing products an import updates; nothing changes until it is approved."
     },
     {
       "key": "POST /products/import/{}/undo",
@@ -818,6 +890,18 @@
       "note": "A person counts the shelf; recording the count has no tool yet."
     },
     {
+      "key": "GET /products/counts",
+      "surface": "form",
+      "route": "GET /products/counts",
+      "job": "purchasing",
+      "service": "handlers.StockCountHandler",
+      "permission": "owner-admin",
+      "status": "exception:read-only",
+      "tool": "",
+      "autonomy": "none",
+      "note": "Finds products to count in a large catalog (#1395)."
+    },
+    {
       "key": "GET /bulk-edit/{}",
       "surface": "form",
       "route": "GET /bulk-edit/{kind}",
@@ -866,6 +950,18 @@
       "note": "Puts the old values back, except in records changed since (#1708)."
     },
     {
+      "key": "GET /purchasing/suppliers",
+      "surface": "form",
+      "route": "GET /purchasing/suppliers",
+      "job": "purchasing",
+      "service": "handlers.PurchasingHandler",
+      "permission": "owner-admin",
+      "status": "exception:read-only",
+      "tool": "",
+      "autonomy": "none",
+      "note": "Searches, filters and sorts the suppliers (#1731)."
+    },
+    {
       "key": "POST /purchasing/suppliers",
       "surface": "form",
       "route": "POST /purchasing/suppliers",
@@ -890,6 +986,30 @@
       "note": "Archives a supplier; open orders and bills stay (#538)."
     },
     {
+      "key": "POST /purchasing/suppliers/{}",
+      "surface": "form",
+      "route": "POST /purchasing/suppliers/{id}",
+      "job": "purchasing",
+      "service": "handlers.PurchasingHandler",
+      "permission": "owner-admin",
+      "status": "blocked:no-typed-tool",
+      "tool": "",
+      "autonomy": "none",
+      "note": "Changes a supplier's details, restores it, and adds, changes or removes its contacts (#1731)."
+    },
+    {
+      "key": "POST /purchasing/buy",
+      "surface": "form",
+      "route": "POST /purchasing/buy",
+      "job": "purchasing",
+      "service": "handlers.PurchaseBuyHandler",
+      "permission": "owner-admin",
+      "status": "blocked:owner-decision",
+      "tool": "",
+      "autonomy": "none",
+      "note": "Records a delivery with its bill and payment after a check screen (#1733). A read invoice, or the supplier's CSV or Excel file (action=file, #1760), can fill the form in and records nothing; confirming stays a person's decision."
+    },
+    {
       "key": "POST /purchasing/orders",
       "surface": "form",
       "route": "POST /purchasing/orders",
@@ -912,6 +1032,54 @@
       "tool": "",
       "autonomy": "none",
       "note": "Approve, send, cancel, receive, record the supplier bill or pay it (#538). Approving and paying stay a person's decision."
+    },
+    {
+      "key": "GET /purchasing/payables",
+      "surface": "form",
+      "route": "GET /purchasing/payables",
+      "job": "purchasing",
+      "service": "handlers.PayablesHandler",
+      "permission": "owner-admin",
+      "status": "exception:read-only",
+      "tool": "",
+      "autonomy": "none",
+      "note": "Picks the date to see what is owed on (#1732). An accountant reads it too."
+    },
+    {
+      "key": "GET /purchasing/suppliers/{}/statement",
+      "surface": "form",
+      "route": "GET /purchasing/suppliers/{id}/statement",
+      "job": "purchasing",
+      "service": "handlers.PayablesHandler",
+      "permission": "owner-admin",
+      "status": "exception:read-only",
+      "tool": "",
+      "autonomy": "none",
+      "note": "Picks the dates of a supplier's statement (#1732). An accountant reads it too."
+    },
+    {
+      "key": "POST /purchasing/payables/pay",
+      "surface": "form",
+      "route": "POST /purchasing/payables/pay",
+      "job": "purchasing",
+      "service": "handlers.PayablesHandler",
+      "permission": "owner-admin",
+      "status": "blocked:owner-decision",
+      "tool": "",
+      "autonomy": "none",
+      "note": "Records one payment across several of a supplier's bills (#1732). Paying stays a person's decision."
+    },
+    {
+      "key": "POST /purchasing/payables/credit",
+      "surface": "form",
+      "route": "POST /purchasing/payables/credit",
+      "job": "purchasing",
+      "service": "handlers.PayablesHandler",
+      "permission": "owner-admin",
+      "status": "blocked:owner-decision",
+      "tool": "",
+      "autonomy": "none",
+      "note": "Records a supplier's credit against one bill (#1732). No stock moves."
     },
     {
       "key": "POST /pricing-checks",
@@ -1007,7 +1175,7 @@
       "status": "blocked:owner-decision",
       "tool": "",
       "autonomy": "none",
-      "note": "The owner reviews the cash history before the first drawer day and confirms clearing it to opening balance equity, once (#831)."
+      "note": "The owner reviews the cash history before the first drawer day and confirms clearing it to opening balance equity (#831). Cash recorded or removed for those days later shows as a difference to confirm in a further entry (#1657)."
     },
     {
       "key": "GET /executive/products",
@@ -1204,6 +1372,18 @@
       "note": "Read-only filter or download."
     },
     {
+      "key": "GET /executive/tax",
+      "surface": "form",
+      "route": "GET /executive/tax",
+      "job": "daily-reconciliation",
+      "service": "handlers.TaxReportHandler",
+      "permission": "owner-admin",
+      "status": "exception:read-only",
+      "tool": "",
+      "autonomy": "none",
+      "note": "Read-only filter or download."
+    },
+    {
       "key": "GET /orders/find",
       "surface": "form",
       "route": "GET /orders/find",
@@ -1320,6 +1500,17 @@
       "tool": "",
       "autonomy": "none",
       "note": "Sends email to customers."
+    },
+    {
+      "key": "POST /invoices/{}/dates",
+      "surface": "form",
+      "route": "/invoices/",
+      "job": "customer-follow-up",
+      "service": "services.InvoiceService",
+      "permission": "owner-admin",
+      "status": "blocked:no-typed-tool",
+      "tool": "",
+      "autonomy": "none"
     },
     {
       "key": "POST /invoices/{}/email",
@@ -1734,6 +1925,66 @@
       "note": "Adds many customers from a list."
     },
     {
+      "key": "POST /draft-orders/import",
+      "surface": "form",
+      "route": "/draft-orders/import",
+      "job": "signup-to-first-sale",
+      "service": "services.ImportedOrderService",
+      "permission": "owner-admin",
+      "status": "blocked:no-typed-tool",
+      "tool": "",
+      "autonomy": "none",
+      "note": "Reads a Shopify order file and shows what importing it would do. Saves nothing."
+    },
+    {
+      "key": "POST /draft-orders/import/commit",
+      "surface": "form",
+      "route": "POST /draft-orders/import/commit",
+      "job": "signup-to-first-sale",
+      "service": "services.ImportedOrderService",
+      "permission": "owner-admin",
+      "status": "blocked:no-typed-tool",
+      "tool": "",
+      "autonomy": "none",
+      "note": "Keeps Shopify drafts or past orders apart from orders. No stock, books or messages."
+    },
+    {
+      "key": "POST /draft-orders/{}",
+      "surface": "form",
+      "route": "/draft-orders/{id}",
+      "job": "signup-to-first-sale",
+      "service": "services.ImportedOrderService",
+      "permission": "owner-admin",
+      "status": "blocked:no-typed-tool",
+      "tool": "",
+      "autonomy": "none",
+      "note": "Edits an imported draft or past order."
+    },
+    {
+      "key": "POST /draft-orders/{}/confirm",
+      "surface": "form",
+      "route": "POST /draft-orders/{id}/confirm",
+      "job": "signup-to-first-sale",
+      "service": "services.ImportedOrderService",
+      "permission": "owner-admin",
+      "status": "blocked:no-typed-tool",
+      "tool": "",
+      "autonomy": "none",
+      "note": "Places an imported draft as an open order at its own prices. Takes no payment."
+    },
+    {
+      "key": "POST /draft-orders/{}/discard",
+      "surface": "form",
+      "route": "POST /draft-orders/{id}/discard",
+      "job": "signup-to-first-sale",
+      "service": "services.ImportedOrderService",
+      "permission": "owner-admin",
+      "status": "blocked:no-typed-tool",
+      "tool": "",
+      "autonomy": "none",
+      "note": "Takes an imported order off the lists."
+    },
+    {
       "key": "POST /orders/import",
       "surface": "form",
       "route": "/orders/import",
@@ -2006,6 +2257,28 @@
       "autonomy": "none"
     },
     {
+      "key": "POST /schedule/repeat",
+      "surface": "form",
+      "route": "POST /schedule/repeat",
+      "job": "team-operations",
+      "service": "services.ScheduleService",
+      "permission": "owner-admin",
+      "status": "blocked:no-typed-tool",
+      "tool": "",
+      "autonomy": "none"
+    },
+    {
+      "key": "POST /schedule/repeat/{}/undo",
+      "surface": "form",
+      "route": "POST /schedule/repeat/{batch}/undo",
+      "job": "team-operations",
+      "service": "services.ScheduleService",
+      "permission": "owner-admin",
+      "status": "blocked:no-typed-tool",
+      "tool": "",
+      "autonomy": "none"
+    },
+    {
       "key": "POST /schedule/shifts",
       "surface": "form",
       "route": "POST /schedule/shifts",
@@ -2241,6 +2514,42 @@
       "autonomy": "none"
     },
     {
+      "key": "GET /products/{}/ingredients",
+      "surface": "form",
+      "route": "/products/",
+      "job": "daily-reconciliation",
+      "service": "services.IngredientService",
+      "permission": "owner-admin",
+      "status": "blocked:no-typed-tool",
+      "tool": "",
+      "autonomy": "none",
+      "note": "Finds a tracked product to add to a made-to-order dish; reads only (#1529)."
+    },
+    {
+      "key": "POST /products/{}/ingredients",
+      "surface": "form",
+      "route": "/products/",
+      "job": "daily-reconciliation",
+      "service": "services.IngredientService",
+      "permission": "owner-admin",
+      "status": "blocked:no-typed-tool",
+      "tool": "",
+      "autonomy": "none",
+      "note": "Sets how much of a tracked product a made-to-order dish uses (#1529)."
+    },
+    {
+      "key": "POST /products/{}/sold-out",
+      "surface": "form",
+      "route": "/products/",
+      "job": "daily-reconciliation",
+      "service": "services.ProductService",
+      "permission": "owner-admin",
+      "status": "blocked:no-typed-tool",
+      "tool": "",
+      "autonomy": "none",
+      "note": "Takes a made-to-order dish off sale for now, or puts it back (#1158)."
+    },
+    {
       "key": "POST /products/{}/age",
       "surface": "form",
       "route": "/products/",
@@ -2251,6 +2560,18 @@
       "tool": "",
       "autonomy": "none",
       "note": "Sets or clears a product's age limit (#1166); restricting takes it off the online store. An owner's decision, never Aum's."
+    },
+    {
+      "key": "POST /products/{}/prep",
+      "surface": "form",
+      "route": "/products/",
+      "job": "daily-reconciliation",
+      "service": "handlers.ProductsHandler",
+      "permission": "owner-admin",
+      "status": "blocked:no-typed-tool",
+      "tool": "",
+      "autonomy": "none",
+      "note": "Sets or clears a dish's usual preparation time (#1555). Accepting a pickup order then suggests the longest one as the ready time."
     },
     {
       "key": "POST /start/photo",
@@ -2551,6 +2872,18 @@
       "note": "A shopper changes their own cart."
     },
     {
+      "key": "POST /shop/{}/aum",
+      "surface": "route",
+      "route": "POST /shop/{slug}/aum",
+      "job": "storefront",
+      "service": "repository.CommerceDB",
+      "permission": "public",
+      "status": "exception:external-consent",
+      "tool": "",
+      "autonomy": "none",
+      "note": "A shopper tells Aum in the store what they want: it finds published products and changes their own cart, by rules and with no model (#1746). It never places an order."
+    },
+    {
       "key": "POST /shop/{}/age",
       "surface": "form",
       "route": "POST /shop/{slug}/age",
@@ -2705,6 +3038,54 @@
       "status": "blocked:no-typed-tool",
       "tool": "",
       "autonomy": "none"
+    },
+    {
+      "key": "POST /settings/business",
+      "surface": "form",
+      "route": "POST /settings/business",
+      "job": "account-and-data",
+      "service": "services.FinanceService",
+      "permission": "owner-admin",
+      "status": "blocked:owner-decision",
+      "tool": "",
+      "autonomy": "none",
+      "note": "Owners, and admins an owner has allowed (#1535). Aum may explain these settings, never change them."
+    },
+    {
+      "key": "POST /settings/business/access",
+      "surface": "form",
+      "route": "POST /settings/business/access",
+      "job": "account-and-data",
+      "service": "services.FinanceService",
+      "permission": "owner",
+      "status": "blocked:access-change",
+      "tool": "",
+      "autonomy": "none",
+      "note": "An owner chooses which admins may change the financial settings."
+    },
+    {
+      "key": "POST /settings/business/preview",
+      "surface": "script",
+      "route": "POST /settings/business/preview",
+      "job": "account-and-data",
+      "service": "services.FinanceService",
+      "permission": "owner-admin",
+      "status": "exception:read-only",
+      "tool": "",
+      "autonomy": "none",
+      "note": "Works out example sales for what is typed; saves nothing."
+    },
+    {
+      "key": "POST /settings/business/tax-categories",
+      "surface": "form",
+      "route": "POST /settings/business/tax-categories",
+      "job": "account-and-data",
+      "service": "services.FinanceService",
+      "permission": "owner-admin",
+      "status": "blocked:owner-decision",
+      "tool": "",
+      "autonomy": "none",
+      "note": "Which products are taxed differently, and at what rate (#1536). Aum may explain it, never change it."
     },
     {
       "key": "ANY /data/audit",
@@ -3126,7 +3507,8 @@
       "key": "POST <dynamic> api/static/js/ask-aum.js#fetch(url)",
       "surface": "script",
       "paths": [
-        "/assistant/ask"
+        "/assistant/ask",
+        "/shop/corner/aum"
       ],
       "route": "POST /assistant/ask",
       "job": "public-site",
@@ -3427,6 +3809,30 @@
       "tool": "",
       "autonomy": "none",
       "note": "Reopens a resolved case; its history is kept."
+    },
+    {
+      "key": "POST /food-costs/method",
+      "surface": "form",
+      "route": "POST /food-costs/method",
+      "job": "daily-reconciliation",
+      "service": "repository.FoodCostRepository",
+      "permission": "owner-admin",
+      "status": "blocked:no-typed-tool",
+      "tool": "",
+      "autonomy": "none",
+      "note": "Owner only. Records how food purchases reach the books from today, with the accountant who approved it. Never changes what is already posted; the same choice again saves nothing."
+    },
+    {
+      "key": "POST /food-costs/estimates",
+      "surface": "form",
+      "route": "POST /food-costs/estimates",
+      "job": "daily-reconciliation",
+      "service": "repository.FoodCostRepository",
+      "permission": "owner-admin",
+      "status": "blocked:no-typed-tool",
+      "tool": "",
+      "autonomy": "none",
+      "note": "Saves made-to-order dishes' estimated food cost, all or none. Refused when someone else changed one meanwhile. Never posts to the books."
     },
     {
       "key": "POST /targets",
@@ -3745,7 +4151,20 @@
       "permission": "owner-admin",
       "status": "blocked:no-typed-tool",
       "tool": "",
-      "autonomy": "none"
+      "autonomy": "none",
+      "note": "Routines (#1427): reads an Excel or CSV file and shows what it adds, asking which sheet when there are several. Only the press of Add saves, as drafts that nothing runs until the owner turns them on."
+    },
+    {
+      "key": "GET /routines/template",
+      "surface": "route",
+      "route": "GET /routines/template",
+      "job": "team-operations",
+      "service": "services.RoutineService",
+      "permission": "owner-admin",
+      "status": "exception:read-only",
+      "tool": "",
+      "autonomy": "none",
+      "note": "Routines (#1427): downloads a blank sheet to write routines in. It changes nothing."
     },
     {
       "key": "POST /routines/approve",
@@ -3858,6 +4277,232 @@
       "tool": "",
       "autonomy": "none",
       "note": "Routines (#1405): compares planned work with a crew the owner types. It changes nothing."
+    },
+    {
+      "key": "GET /routines/fit",
+      "surface": "route",
+      "route": "GET /routines/fit",
+      "job": "team-operations",
+      "service": "services.RoutineService",
+      "permission": "owner-admin",
+      "status": "exception:read-only",
+      "tool": "",
+      "autonomy": "none",
+      "note": "Routines (#1429): checks a published week's crew against the routines that are on and suggests better times for recommended work. It changes nothing."
+    },
+    {
+      "key": "POST /routines/fit/apply",
+      "surface": "form",
+      "route": "POST /routines/fit/apply",
+      "job": "team-operations",
+      "service": "services.RoutineService",
+      "permission": "owner-admin",
+      "status": "blocked:no-typed-tool",
+      "tool": "",
+      "autonomy": "none",
+      "note": "Routines (#1429): gives recommended routines the suggested time of day in one tap, checked again on the server; a rule's or safety's routine is never moved, and nothing is turned on, paused or made rarer. It can be undone."
+    },
+    {
+      "key": "POST /routines/fit/undo/{}",
+      "surface": "form",
+      "route": "POST /routines/fit/undo/{batch}",
+      "job": "team-operations",
+      "service": "services.RoutineService",
+      "permission": "owner-admin",
+      "status": "blocked:no-typed-tool",
+      "tool": "",
+      "autonomy": "none",
+      "note": "Routines (#1429): puts back the times one tap changed, except a routine changed again since."
+    },
+    {
+      "key": "GET /routines/results",
+      "surface": "route",
+      "route": "GET /routines/results",
+      "job": "team-operations",
+      "service": "services.ResultsService",
+      "permission": "owner-admin",
+      "status": "exception:read-only",
+      "tool": "",
+      "autonomy": "none",
+      "note": "Routines (#1428): compares the business with itself. It changes nothing."
+    },
+    {
+      "key": "GET /routines/week",
+      "surface": "route",
+      "route": "GET /routines/week",
+      "job": "team-operations",
+      "service": "services.ResultsService",
+      "permission": "owner-admin",
+      "status": "exception:read-only",
+      "tool": "",
+      "autonomy": "none",
+      "note": "Routines (#1428): the owner's weekly report. It changes nothing."
+    },
+    {
+      "key": "GET /routines/own.csv",
+      "surface": "route",
+      "route": "GET /routines/own.csv",
+      "job": "team-operations",
+      "service": "services.RoutineService",
+      "permission": "owner-admin",
+      "status": "exception:read-only",
+      "tool": "",
+      "autonomy": "none",
+      "note": "Routines (#1428): downloads the routines the business wrote itself, for another store."
+    },
+    {
+      "key": "POST /answers/save",
+      "surface": "form",
+      "route": "POST /answers/save",
+      "job": "signup-to-first-sale",
+      "service": "repository.Questionnaire",
+      "permission": "public",
+      "status": "exception:auth",
+      "tool": "",
+      "autonomy": "none",
+      "note": "Owner questionnaire link (#1570): only the holder of the private link; changes no store."
+    },
+    {
+      "key": "POST /answers/file",
+      "surface": "form",
+      "route": "POST /answers/file",
+      "job": "signup-to-first-sale",
+      "service": "repository.Questionnaire",
+      "permission": "public",
+      "status": "exception:auth",
+      "tool": "",
+      "autonomy": "none",
+      "note": "Owner questionnaire link (#1570): only the holder of the private link; changes no store."
+    },
+    {
+      "key": "POST /answers/file/remove",
+      "surface": "form",
+      "route": "POST /answers/file/remove",
+      "job": "signup-to-first-sale",
+      "service": "repository.Questionnaire",
+      "permission": "public",
+      "status": "exception:auth",
+      "tool": "",
+      "autonomy": "none",
+      "note": "Owner questionnaire link (#1570): only the holder of the private link; changes no store."
+    },
+    {
+      "key": "POST /answers/send",
+      "surface": "form",
+      "route": "POST /answers/send",
+      "job": "signup-to-first-sale",
+      "service": "repository.Questionnaire",
+      "permission": "public",
+      "status": "exception:auth",
+      "tool": "",
+      "autonomy": "none",
+      "note": "Owner questionnaire link (#1570): only the holder of the private link; changes no store."
+    },
+    {
+      "key": "POST /answers/reopen",
+      "surface": "form",
+      "route": "POST /answers/reopen",
+      "job": "signup-to-first-sale",
+      "service": "repository.Questionnaire",
+      "permission": "public",
+      "status": "exception:auth",
+      "tool": "",
+      "autonomy": "none",
+      "note": "Owner questionnaire link (#1570): only the holder of the private link; changes no store."
+    },
+    {
+      "key": "POST <dynamic> api/handlers/commerce_pages/questionnaire.html#fetch(form.action)",
+      "surface": "script",
+      "route": "POST /answers/save",
+      "job": "signup-to-first-sale",
+      "service": "repository.Questionnaire",
+      "permission": "public",
+      "status": "exception:auth",
+      "tool": "",
+      "autonomy": "none",
+      "paths": [
+        "/answers/save",
+        "/answers/file"
+      ]
+    },
+    {
+      "key": "GET /admin/questionnaires",
+      "surface": "form",
+      "route": "GET /admin/questionnaires",
+      "job": "platform-admin",
+      "service": "services.AdminService",
+      "permission": "platform-admin",
+      "status": "exception:platform-admin",
+      "tool": "",
+      "autonomy": "none"
+    },
+    {
+      "key": "POST /admin/questionnaires",
+      "surface": "form",
+      "route": "POST /admin/questionnaires",
+      "job": "platform-admin",
+      "service": "services.AdminService",
+      "permission": "platform-admin",
+      "status": "exception:platform-admin",
+      "tool": "",
+      "autonomy": "none"
+    },
+    {
+      "key": "POST /admin/questionnaires/{}/link",
+      "surface": "form",
+      "route": "POST /admin/questionnaires/{id}/link",
+      "job": "platform-admin",
+      "service": "services.AdminService",
+      "permission": "platform-admin",
+      "status": "exception:platform-admin",
+      "tool": "",
+      "autonomy": "none"
+    },
+    {
+      "key": "POST /admin/questionnaires/{}/stop",
+      "surface": "form",
+      "route": "POST /admin/questionnaires/{id}/stop",
+      "job": "platform-admin",
+      "service": "services.AdminService",
+      "permission": "platform-admin",
+      "status": "exception:platform-admin",
+      "tool": "",
+      "autonomy": "none"
+    },
+    {
+      "key": "POST /admin/questionnaires/{}/prepare",
+      "surface": "form",
+      "route": "POST /admin/questionnaires/{id}/prepare",
+      "job": "platform-admin",
+      "service": "services.AdminService",
+      "permission": "platform-admin",
+      "status": "exception:platform-admin",
+      "tool": "",
+      "autonomy": "none"
+    },
+    {
+      "key": "POST /online-store/answers",
+      "surface": "form",
+      "route": "POST /online-store/answers",
+      "job": "storefront",
+      "service": "repository.Questionnaire",
+      "permission": "owner",
+      "status": "blocked:no-typed-tool",
+      "tool": "",
+      "autonomy": "none",
+      "note": "Owner puts chosen questionnaire answers on the store."
+    },
+    {
+      "key": "GET /schedule",
+      "surface": "form",
+      "route": "GET /schedule",
+      "job": "team-operations",
+      "service": "services.ScheduleService",
+      "permission": "owner-admin",
+      "status": "exception:read-only",
+      "tool": "",
+      "autonomy": "none",
+      "note": "Previews copying the shifts of one day; saves nothing."
     }
   ]
 }

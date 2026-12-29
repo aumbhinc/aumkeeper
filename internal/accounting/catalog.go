@@ -22,6 +22,7 @@ func StarterCatalog() []AccountTemplate {
 		{"1180", "Work in progress", 1, "debit"},
 		{"1190", "Finished goods", 1, "debit"},
 		{"1200", "Prepaid expenses", 1, "debit"},
+		{CodeRecoverableTax, "Tax recoverable on purchases", 1, "debit"},
 		{"1210", "Land", 1, "debit"},
 		{"1220", "Buildings", 1, "debit"},
 		{"1230", "Equipment", 1, "debit"},

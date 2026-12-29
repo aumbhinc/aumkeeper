@@ -122,7 +122,7 @@ func TestSupportAccessScopesRevokeExpiry(t *testing.T) {
 	}
 
 	// Audit carries the admin and the delegated flag.
-	d.pool.QueryRow(d.ctx, `SELECT count(*) FROM prospect_audit WHERE workspace_id=$1 AND admin_email=$2 AND action IN ('edit_info','edit_item') AND detail->>'delegated'='true'`, d.ws, prospectAdmin).Scan(&n)
+	d.pool.QueryRow(d.ctx, `SELECT count(*) FROM prospect_audit WHERE id > $3 AND workspace_id=$1 AND admin_email=$2 AND action IN ('edit_info','edit_item') AND detail->>'delegated'='true'`, d.ws, prospectAdmin, d.auditStart).Scan(&n)
 	if n != 2 {
 		t.Fatalf("delegated audit rows = %d, want 2", n)
 	}

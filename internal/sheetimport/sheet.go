@@ -50,14 +50,18 @@ type Row struct {
 	// Those have a dot for decimals, whatever the owner's country. nil when
 	// there are none.
 	Numbers []bool `json:",omitempty"`
+	// Percent marks, by column, the numbers Excel shows as a percentage:
+	// 50% is stored, and read, as 0.5. nil when there are none.
+	Percent []bool `json:",omitempty"`
 	// Hidden is a row the owner hid or filtered out in Excel.
 	Hidden bool `json:",omitempty"`
 }
 
 // Sheet is one worksheet, or a whole CSV file.
 type Sheet struct {
-	Name string // "" for a CSV file
-	Rows []Row  // nil when there was no room left to read it
+	Name   string // "" for a CSV file
+	Rows   []Row  // nil when there was no room left to read it
+	Hidden bool   // the owner hid this worksheet in Excel
 }
 
 // Read returns the worksheets with any text of an .xlsx workbook, in tab
@@ -285,12 +289,14 @@ func sniffDelimiter(text string) rune {
 	return best
 }
 
-var errTooManyRows = unreadable("it has more than 10,000 products. Split it into smaller files")
+// ErrTooManyRows refuses a file of more than MaxRows rows. Its words are for a
+// product list; another caller may have its own.
+var ErrTooManyRows = unreadable("it has more than 10,000 products. Split it into smaller files")
 
 // add appends a row, refusing a file past the limits.
 func add(rows []Row, r Row, size *int) ([]Row, error) {
 	if len(rows) >= MaxRows {
-		return nil, errTooManyRows
+		return nil, ErrTooManyRows
 	}
 	for _, c := range r.Cells {
 		*size += len(c)

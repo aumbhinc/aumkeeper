@@ -10,8 +10,9 @@ import (
 	"aumkeeper/internal/repository"
 )
 
-// InvoiceTermsDays is how long after issue an invoice is due.
-const InvoiceTermsDays = 30
+// InvoiceTermsDays is how long after issue an invoice is due. Fulfilling
+// an order that has none issues it on the same terms (#1662).
+const InvoiceTermsDays = repository.InvoiceTermsDays
 
 var (
 	// ErrInvoiceCancelledOrder: cancelled orders cannot be invoiced.
@@ -20,6 +21,10 @@ var (
 	ErrAlreadyInvoiced = errors.New("this order already has an invoice")
 	// ErrInvoiceStatus: only unpaid invoices can be marked paid or voided.
 	ErrInvoiceStatus = errors.New("only unpaid invoices can be marked paid or voided")
+
+	// ErrInvoiceDates: the dates are missing, in the wrong order or the
+	// issue date is in the future.
+	ErrInvoiceDates = errors.New("an invoice's issue date can't be in the future or after its due date")
 
 	// ErrInvoiceHasPayments is returned when voiding an invoice that has
 	// payments: remove them first.
@@ -89,6 +94,19 @@ func (s *InvoiceService) SetInvoiceStatus(ctx context.Context, workspaceID, invo
 		return ErrInvoiceHasPayments
 	}
 	return err
+}
+
+// SetInvoiceDates changes when an unpaid invoice was issued and is due, for
+// an order older than the day it was invoiced. Repository errors that name
+// the reason pass through.
+func (s *InvoiceService) SetInvoiceDates(ctx context.Context, workspaceID, invoiceID int, issue, due time.Time, by domain.User) error {
+	if workspaceID <= 0 {
+		return ErrNoWorkspace
+	}
+	if issue.IsZero() || due.IsZero() || due.Before(issue) || issue.After(s.Today(ctx)) || due.After(issue.AddDate(5, 0, 0)) {
+		return ErrInvoiceDates
+	}
+	return s.repo.SetDates(ctx, workspaceID, invoiceID, issue, due, by.ID)
 }
 
 // Location is the time zone invoice dates are read in.

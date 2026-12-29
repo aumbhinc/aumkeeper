@@ -58,7 +58,7 @@ func ValidParticipant(p string) bool { return participantRe.MatchString(p) }
 
 // ValidTask reports whether k is a benchmark task.
 func ValidTask(k string) bool {
-	for _, t := range Tasks {
+	for _, t := range AllTasks() {
 		if t.Key == k {
 			return true
 		}
@@ -127,19 +127,24 @@ type TaskRow struct {
 	Abandoned           int
 	Errors              int
 	Participants        int
+	Finishers           int     // people with at least one finished attempt
 	MedianSeconds       float64 // finished runs only; 0 when none
 	MedianTaps          float64 // finished runs only
 	// Learning is the median of each participant's second-attempt time
 	// divided by their first, for finished first and second attempts; 0
 	// when nobody has both.
 	Learning float64
+	// First attempts only, so that practice doesn't look like time saved
+	// (#1576): how many people tried, how many finished, and their median.
+	FirstTried, FirstFinished int
+	FirstSeconds              float64
 }
 
 // Completion is the share of runs finished, in whole percent.
 func (r TaskRow) Completion() int64 { return Rate(int64(r.Finished), int64(r.Runs)) }
 
 // TaskReport returns one row per benchmark task for each method that has
-// runs, in #1223's task order. Medians are computed here, from every run,
+// runs, in #1223's task order and then AdviceTasks. Medians are computed here, from every run,
 // so small samples stay exact.
 func TaskReport(ctx context.Context, db DB) ([]TaskRow, error) {
 	rows, err := db.Query(ctx, `
@@ -155,6 +160,7 @@ func TaskReport(ctx context.Context, db DB) ([]TaskRow, error) {
 		secs   []float64
 		taps   []float64
 		people map[string]bool
+		done   map[string]bool
 		first  map[string]float64
 		second map[string]float64
 	}
@@ -169,17 +175,21 @@ func TaskReport(ctx context.Context, db DB) ([]TaskRow, error) {
 		k := key{task, method}
 		a := accs[k]
 		if a == nil {
-			a = &acc{people: map[string]bool{}, first: map[string]float64{}, second: map[string]float64{}}
+			a = &acc{people: map[string]bool{}, done: map[string]bool{}, first: map[string]float64{}, second: map[string]float64{}}
 			accs[k] = a
 		}
 		a.row.Runs++
 		a.row.Errors += errs
 		a.people[p] = true
+		if attempt == 1 {
+			a.row.FirstTried++
+		}
 		if !finished {
 			a.row.Abandoned++
 			continue
 		}
 		a.row.Finished++
+		a.done[p] = true
 		s := float64(ms) / 1000
 		a.secs = append(a.secs, s)
 		a.taps = append(a.taps, float64(taps))
@@ -194,7 +204,7 @@ func TaskReport(ctx context.Context, db DB) ([]TaskRow, error) {
 	}
 	var out []TaskRow
 	for _, m := range TaskMethods {
-		for _, t := range Tasks {
+		for _, t := range AllTasks() {
 			a := accs[key{t.Key, m}]
 			if a == nil {
 				continue
@@ -202,8 +212,14 @@ func TaskReport(ctx context.Context, db DB) ([]TaskRow, error) {
 			r := a.row
 			r.Task, r.Label, r.Method = t.Key, t.Label, m
 			r.Participants = len(a.people)
+			r.Finishers = len(a.done)
 			r.MedianSeconds = median(a.secs)
 			r.MedianTaps = median(a.taps)
+			first := make([]float64, 0, len(a.first))
+			for _, s := range a.first {
+				first = append(first, s)
+			}
+			r.FirstFinished, r.FirstSeconds = len(first), median(first)
 			var ratios []float64
 			for p, f := range a.first {
 				if s, ok := a.second[p]; ok && f > 0 {

@@ -112,6 +112,8 @@ func TestExportAndDeleteBusiness(t *testing.T) {
 				VALUES ($1, 'Main', 'items', $2, '2026-12-01', '2026-12-01', '2026-12-01', true, repeat('a', 64), repeat('b', 64), 1, 0, 900, 0, false, false, false, true, ARRAY['Tax is unclear.'], '') RETURNING id),
 			f AS (INSERT INTO pos_import_facts (workspace_id, import_id, position, day, code, name, category, row_count, quantity_milli, net_cents, tax_cents) SELECT $1, id, 1, '2026-12-01', '', 'Mug', '', 1, 1000, 900, 0 FROM i)
 			INSERT INTO pos_import_days (workspace_id, register_key, day, import_id) SELECT $1, 'main', '2026-12-01', id FROM i`, ws, "Register "+tag+".csv")
+		exec(`INSERT INTO supplier_contacts (workspace_id, supplier_id, name, request_key)
+			SELECT $1, id, $2, $3 FROM suppliers WHERE workspace_id = $1`, ws, "Supply rep "+tag, "secret-request-key-contact-"+tag)
 		// A receipt and a bill hang off the order; together they used to block
 		// the delete below (#1275).
 		exec(`INSERT INTO stock_receipts (workspace_id, product_id, packs, units, cost_before, cost_after, stock_before, request_key, po_line_id)
@@ -195,7 +197,7 @@ func TestExportAndDeleteBusiness(t *testing.T) {
 		t.Errorf("duplicate file names in the export")
 	}
 	for _, n := range []string{"customers.csv", "products.csv", "orders.csv", "order_items.csv", "invoices.csv", "invoice_payments.csv", "staff.csv", "time_entries.csv", "tasks.csv", "task_issues.csv", "ratings.csv", "README.txt",
-		"quote_requests.csv", "income_and_expenses.csv", "suppliers.csv", "purchase_orders.csv", "purchase_order_items.csv",
+		"quote_requests.csv", "income_and_expenses.csv", "suppliers.csv", "supplier_contacts.csv", "purchase_orders.csv", "purchase_order_items.csv",
 		"supplier_bills.csv", "stock_receipts.csv", "stock_movements.csv", "stock_counts.csv", "stock_count_lines.csv", "shifts.csv",
 		"accounting_accounts.csv", "accounting_journals.csv", "accounting_lines.csv", "payroll_runs.csv", "payroll_lines.csv",
 		"parked_sales.csv", "online_store.csv", "pickup_steps.csv", "product_packs.csv", "price_tiers.csv", "product_codes.csv",
@@ -215,11 +217,14 @@ func TestExportAndDeleteBusiness(t *testing.T) {
 	// (#1274): this business's only, without internal tokens.
 	for file, want := range map[string]string{
 		"quote_requests.csv": "quote-a@client.test", "income_and_expenses.csv": "Rent,Shop rent a,850.25",
-		"suppliers.csv": "Supply house a", "purchase_orders.csv": "Weekly order a", "purchase_order_items.csv": ",12,345,0,0",
+		"suppliers.csv": "Supply house a", "supplier_contacts.csv": "Supply rep a", "purchase_orders.csv": "Weekly order a", "purchase_order_items.csv": ",12,345,0,0,1,",
 	} {
 		if !strings.Contains(files[file], want) || strings.Count(files[file], "\n") != 2 {
 			t.Errorf("%s must hold this business's one record %q: %q", file, want, files[file])
 		}
+	}
+	if items := csvRows(t, files["purchase_order_items.csv"]); len(items) != 1 || items[0]["pack_units"] != "1" {
+		t.Errorf("an order line's case size is not in the export: %v", items)
 	}
 	// A quote alert has no order, so it names its quote request.
 	quotes, messages := csvRows(t, files["quote_requests.csv"]), csvRows(t, files["pickup_messages.csv"])
@@ -239,7 +244,7 @@ func TestExportAndDeleteBusiness(t *testing.T) {
 			t.Errorf("%s must hold %q: %q", file, want, files[file])
 		}
 	}
-	for _, theirs := range []string{"Front counter b", "Payline b", "test-b", "auditor-b", "other@example.com", "Supply house b", "Old menu b", "alert-b@shop.test"} {
+	for _, theirs := range []string{"Front counter b", "Payline b", "test-b", "auditor-b", "other@example.com", "Supply house b", "Supply rep b", "Old menu b", "alert-b@shop.test"} {
 		if strings.Contains(all, theirs) {
 			t.Errorf("export holds another business's %q", theirs)
 		}
@@ -310,15 +315,15 @@ func TestExportAndDeleteBusiness(t *testing.T) {
 		t.Fatalf("delete: %d %s", rec.Code, rec.Body.String())
 	}
 	for _, table := range []string{"customers", "products", "orders", "invoices", "invoice_payments", "staff", "tasks",
-		"service_inquiries", "ledger_entries", "suppliers", "purchase_orders", "purchase_order_lines",
-		"purchase_order_bills", "stock_receipts",
+		"service_inquiries", "ledger_entries", "suppliers", "supplier_contacts", "purchase_orders", "purchase_order_lines",
+		"purchase_order_bills", "stock_receipts", "business_finance_settings", "business_finance_changes",
 		"product_imports", "product_import_rows", "pos_imports", "pos_import_facts", "pos_import_days",
 		"accounting_journals", "accounting_lines", "accounting_accounts", "subscriptions", "workspace_members"} {
 		if n := count(`SELECT count(*) FROM `+table+` WHERE workspace_id = $1`, ws); n != 0 {
 			t.Errorf("%s: %d rows left", table, n)
 		}
 	}
-	for _, table := range []string{"service_inquiries", "purchase_orders", "purchase_order_lines", "purchase_order_bills", "stock_receipts",
+	for _, table := range []string{"service_inquiries", "supplier_contacts", "purchase_orders", "purchase_order_lines", "purchase_order_bills", "stock_receipts",
 		"product_imports", "product_import_rows", "pos_imports", "pos_import_facts", "pos_import_days"} {
 		if n := count(`SELECT count(*) FROM `+table+` WHERE workspace_id = $1`, other.Workspace.ID); n != 1 {
 			t.Errorf("%s: the other business has %d rows, want 1", table, n)
@@ -767,7 +772,7 @@ func TestEveryBusinessTableIsExportedOrOmitted(t *testing.T) {
 func checkExportCurrencies(t *testing.T, ctx context.Context, pool *pgxpool.Pool) {
 	t.Helper()
 	notMoney := map[string]bool{
-		"orders.tax_rate": true, "workspaces.sales_tax_rate": true,
+		"orders.tax_rate": true, "workspaces.sales_tax_rate": true, "tax_categories.rate": true, "order_items.tax_rate": true,
 		"payroll_lines.regular_hours": true, "payroll_lines.overtime_hours": true,
 		"task_reviews.overall": true, "improvement_plans.baseline_rating": true,
 	}

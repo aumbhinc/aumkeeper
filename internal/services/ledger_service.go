@@ -15,7 +15,7 @@ import (
 // Suggested categories, offered alongside the workspace's own.
 var (
 	DefaultIncomeCategories  = []string{"Sales", "Services", "Other income"}
-	DefaultExpenseCategories = []string{"Inventory", "Rent", "Utilities", "Supplies", "Marketing", "Fees", "Other"}
+	DefaultExpenseCategories = []string{"Inventory", domain.FoodCategory, "Rent", "Utilities", "Supplies", "Marketing", "Fees", "Other"}
 )
 
 type LedgerService struct {
@@ -56,6 +56,9 @@ func (s *LedgerService) AddEntry(ctx context.Context, e domain.LedgerEntry, crea
 		return domain.LedgerEntry{}, &FieldError{"category", "Keep the category under 60 characters."}
 	case math.IsNaN(e.Amount) || e.Amount <= 0 || e.Amount > maxAmount:
 		return domain.LedgerEntry{}, &FieldError{"amount", "Enter an amount greater than 0, such as 120.50."}
+	}
+	if e.PaidFrom != "" && domain.FoodAccountName(domain.FoodPayAccounts, e.PaidFrom) == "" {
+		return domain.LedgerEntry{}, &FieldError{"paidFrom", "Choose what you paid from."}
 	}
 	e.Amount = math.Round(e.Amount*100) / 100
 	if e.Amount <= 0 {
@@ -129,11 +132,20 @@ func sortedTotals(m map[string]float64) []CategoryTotal {
 }
 
 // DeleteEntry removes a manual entry. repository.ErrNotFound otherwise.
-func (s *LedgerService) DeleteEntry(ctx context.Context, workspaceID, id int) error {
+func (s *LedgerService) DeleteEntry(ctx context.Context, workspaceID, id, by int) error {
 	if workspaceID <= 0 {
 		return ErrNoWorkspace
 	}
-	return s.repo.Delete(ctx, workspaceID, id)
+	return s.repo.Delete(ctx, workspaceID, id, by)
+}
+
+// SellsFood reports whether the business has made-to-order products, and so
+// buys food that no stock count covers.
+func (s *LedgerService) SellsFood(ctx context.Context, workspaceID int) (bool, error) {
+	if workspaceID <= 0 {
+		return false, ErrNoWorkspace
+	}
+	return s.repo.SellsFood(ctx, workspaceID)
 }
 
 // Categories returns suggested and used categories for the add form.

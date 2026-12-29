@@ -13,12 +13,13 @@
         <div class="card-icon">{{ icon "person-add" }}</div>
 
         <h1>Join {{ .Team.WorkspaceName }}</h1>
-        {{ $role := "a member" }}{{ if eq .Team.InvitedRole "admin" }}{{ $role = "an admin" }}{{ end }}
+        {{ $role := "a member" }}{{ if eq .Team.InvitedRole "admin" }}{{ $role = "an admin" }}{{ else if eq .Team.InvitedRole "accountant" }}{{ $role = "their accountant" }}{{ end }}
         <p class="lead">
             {{ if .Team.InvitedBy }}{{ .Team.InvitedBy }} invited <strong>{{ .Team.InvitedEmail }}</strong>
             {{ else }}<strong>{{ .Team.InvitedEmail }}</strong> was invited{{ end }}
             to join as {{ $role }}.
         </p>
+        {{ with .Team.AccountantSees }}<p>{{ . }}</p>{{ end }}
 
         <form method="POST" action="/invite">
             <input type="hidden" name="token" value="{{ .Team.Token }}">

@@ -17,6 +17,8 @@
       return (v < 0 ? "-" : "") + sym + group(i) + (f ? "." + f : "");
     };
   })();
+  // symbol is what goes before a cost sent back as invoice text (#1342).
+  const symbol = document.documentElement.dataset.currencySymbol || "$";
   document.querySelectorAll("[data-assistant]").forEach(setup);
   // Public pages: the Ask button opens the helper's dialog.
   document.querySelectorAll("[data-ak-open]").forEach(function (b) {
@@ -43,6 +45,7 @@
     var out = root.querySelector(".ak-result");
     var busy = false;
     var lastInvoice = "";
+    var photoInvoice = null; // what the invoice photo said besides its lines (#1733)
     var sent = null; // the last command's body and Idempotency-Key
 
     form.addEventListener("submit", function (e) {
@@ -230,20 +233,22 @@
           rows.forEach(function (row, i) {
             var desc = row.desc.value.trim();
             var qty = parseInt(row.qty.value, 10);
-            var cost = row.cost.value.replace(/[$,\s]/g, "");
+            var cost = typedCost(row.cost.value);
             if (!desc && !row.qty.value && !cost) return; // cleared line
             if (!desc || !(qty > 0) || !/^\d+(\.\d{1,2})?$/.test(cost)) {
               if (!bad) bad = "Line " + (i + 1) + " needs an item, a quantity and a unit cost like 6.50.";
               return;
             }
             var pack = parseInt(row.pack.value, 10);
-            lines.push(desc + (pack > 0 ? " (case of " + pack + ")" : "") + " | qty " + qty + " | unit cost $" + cost);
+            lines.push(desc + (pack > 0 ? " (case of " + pack + ")" : "") + " | qty " + qty + " | unit cost " + symbol + cost);
           });
           if (!bad && !lines.length) bad = "Add at least one line.";
           msg.hidden = !bad;
           msg.textContent = bad;
           if (bad) return;
           var text = "Supplier: " + supplier.value.trim() + "\nInvoice number: " + number.value.trim() + "\n" + lines.join("\n");
+          // A total that could not be read clearly is asked for, not passed on.
+          photoInvoice = { text: text, number: number.value.trim(), total: unsure.indexOf("total") >= 0 ? "" : dollars(d.total) };
           submit(text);
         });
         wrap.appendChild(form);
@@ -495,9 +500,13 @@
 
       var totals = el("ul", "ak-lines ak-totals");
       totals.appendChild(row("Subtotal", usd(d.subtotal)));
-      if (d.tax) totals.appendChild(row("Sales tax", usd(d.tax)));
+      // Tax inside the prices (#1339) is not a line to add up: it is a
+      // note under the total. The server sends a tax name when there is one.
+      var taxName = d.tax_name || "Sales tax";
+      if (d.tax && !d.tax_included) totals.appendChild(row(taxName, usd(d.tax)));
       totals.appendChild(row("Total", usd(d.total)));
       form.appendChild(totals);
+      if (d.tax && d.tax_included) form.appendChild(p("Includes " + taxName + " " + usd(d.tax), "ak-note"));
       (d.missing || []).forEach(function (m) { form.appendChild(p(m, "ak-missing")); });
 
       var acts = el("div", "ak-actions");
@@ -592,6 +601,51 @@
       });
       out.appendChild(ul);
       out.appendChild(p("Nothing has been received yet, and no cost has changed.", "ak-note"));
+      buy(inv);
+    }
+
+    // buy offers the matched lines to the purchase form (#1733), which opens
+    // filled in for the owner to check and confirm. Lines without one product
+    // go along by name only, so the form can list them, and so do lines whose
+    // cost is not below the price: often a case read as one unit. Only the real command
+    // bar has it, not the practice shop.
+    function buy(inv) {
+      function fits(l) { return l.match && (l.match.flags || []).indexOf("below_cost") < 0; }
+      if (endpoint !== "/assistant/command" || !inv.lines.some(fits)) return;
+      var form = el("form", "ak-actions");
+      form.method = "post";
+      form.action = "/purchasing/buy";
+      function add(name, value) {
+        var i = el("input");
+        i.type = "hidden";
+        i.name = name;
+        i.value = value;
+        form.appendChild(i);
+      }
+      // POST forms name the page's business (#841); this one is made here.
+      var bound = document.querySelector("script[data-business]");
+      if (bound) add("_business", bound.getAttribute("data-business"));
+      add("action", "open");
+      add("from", "invoice");
+      add("supplierName", inv.supplier || "");
+      var read = photoInvoice && photoInvoice.text === lastInvoice ? photoInvoice : null;
+      add("invoice", read ? read.number : "");
+      add("total", read ? read.total : "");
+      inv.lines.forEach(function (l) {
+        if (!fits(l)) { add("left", l.description); return; }
+        add("product", l.match.product_id);
+        // A case goes along as the invoice has it, never as units at a
+        // rounded cost (#1743).
+        var byCase = l.units_per_case > 1;
+        add("units", byCase ? l.quantity : l.match.units);
+        add("caseUnits", byCase ? l.units_per_case : "");
+        add("cost", (byCase ? l.unit_cost : l.match.new_unit_cost).toFixed(4));
+      });
+      var go = button("Receive these and record the bill", "ak-btn ak-send");
+      go.type = "submit";
+      form.appendChild(go);
+      out.appendChild(form);
+      out.appendChild(p("Opens a form filled in with these lines. You check it before anything is recorded.", "ak-note"));
     }
 
     // unitCost shows a cost per single unit: cents, or up to four decimals
@@ -714,5 +768,19 @@
   function usd(cents) {
     if (money) return money(cents / 100);
     return (cents / 100).toLocaleString("en-US", { style: "currency", currency: "USD" });
+  }
+  // typedCost takes commas, spaces and the business's own symbol off a cost
+  // (#1342). Another currency's symbol stays, so the line is refused, not
+  // relabelled. A US dollar page (no data-currency) reads it as it always
+  // has, with every "$" taken out, so "6.50$" still counts.
+  function typedCost(text) {
+    if (!money) return text.replace(/[$,\s]/g, "");
+    var cost = text.replace(/[,\s]/g, "");
+    var own = symbol.trim();
+    if (cost.toLowerCase().indexOf(own.toLowerCase()) === 0) {
+      cost = cost.slice(own.length);
+      if (own !== "$") cost = cost.replace(/^\./, "");
+    }
+    return cost;
   }
 })();

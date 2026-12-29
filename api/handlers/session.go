@@ -134,7 +134,7 @@ func requireWorkspace(svc *services.OnboardingService, rule workspaceRule, next 
 			http.Redirect(w, r, nextStep(acct), http.StatusSeeOther)
 			return
 		}
-		// The business requires two-factor of its owner and admins (#468):
+		// The business requires two-factor of its owner, admins and accountants (#468):
 		// until this person sets it up, only the setup pages open.
 		if acct.NeedsTwoFactorSetup() && !twoFactorSetupExempt(r.URL.Path) {
 			w.Header().Set("Cache-Control", "private, no-store")
@@ -144,6 +144,12 @@ func requireWorkspace(svc *services.OnboardingService, rule workspaceRule, next 
 			}
 			formProblem(w, r, http.StatusForbidden, "Set up two-factor sign-in first",
 				"Your business requires two-factor sign-in. Set it up at "+TwoFactorSettingsPath+" first. Nothing was saved.")
+			return
+		}
+		// An accountant opens only accountantRoutes (#1537), and a role this
+		// release doesn't know opens nothing. A new route is closed to both.
+		if !roleMayOpen(r, acct) {
+			refuseRole(w, r, acct)
 			return
 		}
 		// Keep regularly used sessions alive (writes about once a month).

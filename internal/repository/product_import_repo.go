@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"strings"
 	"time"
 
 	"aumkeeper/internal/domain"
@@ -38,11 +39,11 @@ func NewProductImportRepository(r *Repositories) *ProductImportRepository {
 }
 
 const importColumns = `id, workspace_id, COALESCE(user_id, 0), user_email, file_name, status, mapping, revision,
-	total_rows, created, skipped, failed, removed, attempts, lease_token, created_at, finished_at`
+	total_rows, created, skipped, failed, removed, updated, restored, attempts, lease_token, created_at, finished_at, kind, note`
 
 func importDest(i *domain.ProductImport) []any {
 	return []any{&i.ID, &i.WorkspaceID, &i.User.ID, &i.User.Email, &i.FileName, &i.Status, &i.Mapping, &i.Revision,
-		&i.Total, &i.Created, &i.Skipped, &i.Failed, &i.Removed, &i.Attempts, &i.LeaseToken, &i.CreatedAt, &i.FinishedAt}
+		&i.Total, &i.Created, &i.Skipped, &i.Failed, &i.Removed, &i.Updated, &i.Restored, &i.Attempts, &i.LeaseToken, &i.CreatedAt, &i.FinishedAt, &i.Kind, &i.Note}
 }
 
 // Add stores an uploaded file as a draft and drops the business's oldest
@@ -60,19 +61,104 @@ func (r *ProductImportRepository) Add(ctx context.Context, i domain.ProductImpor
 		i.WorkspaceID, nullIfZero(i.User.ID), i.User.Email, i.FileName, i.File).Scan(&id); err != nil {
 		return 0, fmt.Errorf("add import: %w", err)
 	}
+	if err := dropExtraDrafts(ctx, tx, i.WorkspaceID); err != nil {
+		return 0, err
+	}
+	return id, tx.Commit(ctx)
+}
+
+func dropExtraDrafts(ctx context.Context, tx pgx.Tx, workspaceID int) error {
 	if _, err := tx.Exec(ctx, `
 		DELETE FROM product_imports WHERE workspace_id = $1 AND status = 'draft' AND id NOT IN (
 			SELECT id FROM product_imports WHERE workspace_id = $1 AND status = 'draft' ORDER BY id DESC LIMIT $2)`,
-		i.WorkspaceID, maxImportDrafts); err != nil {
-		return 0, fmt.Errorf("drop old drafts: %w", err)
+		workspaceID, maxImportDrafts); err != nil {
+		return fmt.Errorf("drop old drafts: %w", err)
 	}
-	return id, tx.Commit(ctx)
+	return nil
+}
+
+// menuReadLimit is how long a menu may take to read. Past it the machine
+// that was reading it has stopped.
+const menuReadLimit = "3 minutes"
+
+// AddReading records that a menu is being read, or returns ErrImportBusy
+// when the business already has one being read.
+func (r *ProductImportRepository) AddReading(ctx context.Context, i domain.ProductImport) (int64, error) {
+	if err := r.endStaleReading(ctx, i.WorkspaceID); err != nil {
+		return 0, err
+	}
+	var id int64
+	err := r.repos.DB.QueryRow(ctx, `
+		INSERT INTO product_imports (workspace_id, user_id, user_email, file_name, kind, status, wording_allowed)
+		VALUES ($1, $2, $3, $4, 'menu', 'reading', $5) RETURNING id`,
+		i.WorkspaceID, nullIfZero(i.User.ID), i.User.Email, i.FileName, i.WordingAllowed).Scan(&id)
+	var pgErr *pgconn.PgError
+	if errors.As(err, &pgErr) && pgErr.Code == "23505" && pgErr.ConstraintName == "product_imports_reading" {
+		return 0, ErrImportBusy
+	}
+	if err != nil {
+		return 0, fmt.Errorf("add menu: %w", err)
+	}
+	return id, nil
+}
+
+func (r *ProductImportRepository) endStaleReading(ctx context.Context, workspaceID int) error {
+	if _, err := r.repos.DB.Exec(ctx, `
+		UPDATE product_imports SET status = 'unread', finished_at = NOW(), note = 'Reading this menu stopped partway. Nothing was added. Try again.'
+		WHERE workspace_id = $1 AND status = 'reading' AND created_at < NOW() - interval '`+menuReadLimit+`'`, workspaceID); err != nil {
+		return fmt.Errorf("end stale menu: %w", err)
+	}
+	return nil
+}
+
+// SaveReading turns a menu that was read into a draft for the owner to check.
+func (r *ProductImportRepository) SaveReading(ctx context.Context, workspaceID int, id int64, file []byte, note string) error {
+	tx, err := r.repos.DB.Begin(ctx)
+	if err != nil {
+		return fmt.Errorf("begin: %w", err)
+	}
+	defer tx.Rollback(ctx)
+	if err := changedOne(tx.Exec(ctx, `
+		UPDATE product_imports SET status = 'draft', file = $3, note = $4
+		WHERE workspace_id = $1 AND id = $2 AND status = 'reading'`, workspaceID, id, file, note)); err != nil {
+		return err
+	}
+	if err := dropExtraDrafts(ctx, tx, workspaceID); err != nil {
+		return err
+	}
+	return tx.Commit(ctx)
+}
+
+// FailReading records why a menu couldn't be read.
+func (r *ProductImportRepository) FailReading(ctx context.Context, workspaceID int, id int64, why string) error {
+	return changedOne(r.repos.DB.Exec(ctx, `
+		UPDATE product_imports SET status = 'unread', note = $3, finished_at = NOW()
+		WHERE workspace_id = $1 AND id = $2 AND status = 'reading'`, workspaceID, id, why))
+}
+
+// SetFile replaces the rows of a menu's draft with the owner's corrections
+// to what the page showed at revision, and returns the new revision.
+func (r *ProductImportRepository) SetFile(ctx context.Context, workspaceID int, id int64, revision int, file []byte) (int, error) {
+	err := r.repos.DB.QueryRow(ctx, `
+		UPDATE product_imports SET file = $4, revision = revision + 1
+		WHERE workspace_id = $1 AND id = $2 AND revision = $3 AND status = 'draft' AND kind = 'menu'
+		RETURNING revision`, workspaceID, id, revision, file).Scan(&revision)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return 0, ErrImportChanged
+	}
+	if err != nil {
+		return 0, fmt.Errorf("save menu: %w", err)
+	}
+	return revision, nil
 }
 
 // Get returns one import, or ErrNotFound. Only a draft comes with its stored
 // file: the progress page asks every few seconds.
 func (r *ProductImportRepository) Get(ctx context.Context, workspaceID int, id int64) (domain.ProductImport, error) {
 	var i domain.ProductImport
+	if err := r.endStaleReading(ctx, workspaceID); err != nil {
+		return i, err
+	}
 	err := r.repos.DB.QueryRow(ctx, `SELECT `+importColumns+`, CASE WHEN status = 'draft' THEN file END FROM product_imports WHERE workspace_id = $1 AND id = $2`,
 		workspaceID, id).Scan(append(importDest(&i), &i.File)...)
 	if errors.Is(err, pgx.ErrNoRows) {
@@ -111,6 +197,13 @@ func (r *ProductImportRepository) Currency(ctx context.Context, workspaceID int)
 	return code, nil
 }
 
+// ForSale is how many of the products an import added can be sold now.
+func (r *ProductImportRepository) ForSale(ctx context.Context, workspaceID int, id int64) (n int, err error) {
+	err = r.repos.DB.QueryRow(ctx, `SELECT count(*) FROM product_import_rows x JOIN products p ON p.id = x.product_id AND p.workspace_id = x.workspace_id
+		WHERE x.workspace_id = $1 AND x.import_id = $2 AND x.outcome = $3 AND p.status = $4`, workspaceID, id, domain.ImportRowCreated, domain.ProductStatusActive).Scan(&n)
+	return n, err
+}
+
 // SetMapping saves how a draft's columns are read. ErrImportChanged when it
 // is no longer a draft.
 func (r *ProductImportRepository) SetMapping(ctx context.Context, workspaceID int, id int64, mapping []byte) error {
@@ -141,10 +234,12 @@ func (r *ProductImportRepository) BarcodeOwner(ctx context.Context, workspaceID 
 
 // Start approves a draft for adding, as it was shown at revision, or lets a
 // stopped import continue.
-func (r *ProductImportRepository) Start(ctx context.Context, workspaceID int, id int64, revision int) error {
+// basis is the changes to existing products that were approved with a draft.
+func (r *ProductImportRepository) Start(ctx context.Context, workspaceID int, id int64, revision int, basis []byte) error {
 	tag, err := r.repos.DB.Exec(ctx, `
-		UPDATE product_imports SET status = 'queued', started_at = COALESCE(started_at, NOW()), attempts = 0, lease_token = '', lease_until = NULL
-		WHERE workspace_id = $1 AND id = $2 AND revision = $3 AND status IN ('draft', 'failed') AND file IS NOT NULL`, workspaceID, id, revision)
+		UPDATE product_imports SET status = 'queued', started_at = COALESCE(started_at, NOW()), attempts = 0, lease_token = '', lease_until = NULL,
+			basis = COALESCE($4, basis)
+		WHERE workspace_id = $1 AND id = $2 AND revision = $3 AND status IN ('draft', 'failed') AND file IS NOT NULL`, workspaceID, id, revision, basis)
 	return changedOne(tag, err)
 }
 
@@ -215,7 +310,7 @@ func (r *ProductImportRepository) Claim(ctx context.Context, token string) (doma
 			SELECT id FROM product_imports
 			WHERE status IN ('queued', 'running', 'undoing') AND (lease_until IS NULL OR lease_until < NOW())
 			ORDER BY attempts, started_at NULLS LAST, id LIMIT 1 FOR UPDATE SKIP LOCKED)
-		RETURNING `+importColumns+`, file`, token).Scan(append(importDest(&i), &i.File)...)
+		RETURNING `+importColumns+`, file, basis`, token).Scan(append(importDest(&i), &i.File, &i.Basis)...)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return i, ErrNotFound
 	}
@@ -296,7 +391,7 @@ func (r *ProductImportRepository) DonePositions(ctx context.Context, i domain.Pr
 func (r *ProductImportRepository) Finish(ctx context.Context, i domain.ProductImport, status string) error {
 	tag, err := r.repos.DB.Exec(ctx, `
 		UPDATE product_imports SET status = $3, lease_token = '', lease_until = NULL, finished_at = NOW(),
-			file = CASE WHEN $3 = 'failed' THEN file END
+			file = CASE WHEN $3 = 'failed' THEN file END, basis = CASE WHEN $3 = 'failed' THEN basis END
 		WHERE id = $1 AND lease_token = $2`, i.ID, i.LeaseToken, status)
 	if err != nil {
 		return fmt.Errorf("finish import: %w", err)
@@ -320,6 +415,7 @@ func (r *ProductImportRepository) Release(ctx context.Context, i domain.ProductI
 const untouched = `(p.updated_at = p.created_at AND NOT p.online_published
 	AND NOT EXISTS (SELECT 1 FROM order_items o WHERE o.product_id = p.id)
 	AND NOT EXISTS (SELECT 1 FROM purchase_order_lines l WHERE l.workspace_id = p.workspace_id AND l.product_id = p.id)
+	AND NOT EXISTS (SELECT 1 FROM imported_order_lines d WHERE d.workspace_id = p.workspace_id AND d.product_id = p.id)
 	AND NOT EXISTS (SELECT 1 FROM stock_receipts s WHERE s.workspace_id = p.workspace_id AND s.product_id = p.id)
 	AND NOT EXISTS (SELECT 1 FROM stock_count_lines c WHERE c.product_id = p.id)
 	AND NOT EXISTS (SELECT 1 FROM location_stock b WHERE b.workspace_id = p.workspace_id AND b.product_id = p.id)
@@ -374,8 +470,227 @@ func (r *ProductImportRepository) UndoBatch(ctx context.Context, i domain.Produc
 	return n, tx.Commit(ctx)
 }
 
-// DropOldDrafts deletes uploads nobody approved within a week.
+// ApplyChange changes a product that is already in the catalog as approved,
+// and records the row, in one transaction. A product whose figures are no
+// longer those the owner was shown is left alone.
+func (r *ProductImportRepository) ApplyChange(ctx context.Context, i domain.ProductImport, row domain.ProductImportRow, c domain.ImportChange) error {
+	tx, err := r.repos.DB.Begin(ctx)
+	if err != nil {
+		return fmt.Errorf("begin: %w", err)
+	}
+	defer tx.Rollback(ctx)
+	row.Outcome, row.Reason, row.ProductID = domain.ImportRowUpdated, "", c.ProductID
+	now, err := lockFigures(ctx, tx, i.WorkspaceID, c.ProductID)
+	switch {
+	case errors.Is(err, ErrNotFound):
+		row.Outcome, row.Reason, row.ProductID = domain.ImportRowSkipped, "This product was removed after you checked the file.", 0
+	case err != nil:
+		return err
+	case !now.are(c, 0):
+		row.Outcome, row.Reason = domain.ImportRowSkipped, "This product was sold, counted or edited after you checked the file. It is left as it is."
+	default:
+		if err := setFigures(ctx, tx, i, c, 1, "Import of "+i.FileName); err != nil {
+			return err
+		}
+	}
+	column, change := "updated", any(c)
+	if row.Outcome == domain.ImportRowSkipped {
+		column, change = "skipped", nil
+	}
+	tag, err := tx.Exec(ctx, `
+		UPDATE product_imports SET `+column+` = `+column+` + 1, attempts = 1, lease_until = NOW() + interval '`+importLease+`'
+		WHERE id = $1 AND lease_token = $2 AND status = 'running'`, i.ID, i.LeaseToken)
+	if err != nil {
+		return fmt.Errorf("save import progress: %w", err)
+	}
+	if tag.RowsAffected() == 0 {
+		return ErrImportLeaseLost
+	}
+	if _, err := tx.Exec(ctx, `
+		INSERT INTO product_import_rows (workspace_id, import_id, position, line, name, sku, outcome, reason, product_id, change)
+		VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10)`,
+		i.WorkspaceID, i.ID, row.Position, row.Line, row.Name, row.SKU, row.Outcome, row.Reason, nullIfZero(row.ProductID), change); err != nil {
+		return fmt.Errorf("save import row: %w", err)
+	}
+	return tx.Commit(ctx)
+}
+
+// RestoreNext undoes one updated row: the product gets its old figures back
+// if they are still the ones the import set. more is false when none is left.
+func (r *ProductImportRepository) RestoreNext(ctx context.Context, i domain.ProductImport) (more bool, err error) {
+	tx, err := r.repos.DB.Begin(ctx)
+	if err != nil {
+		return false, fmt.Errorf("begin: %w", err)
+	}
+	defer tx.Rollback(ctx)
+	var position int
+	var productID *int
+	var c domain.ImportChange
+	err = tx.QueryRow(ctx, `
+		SELECT position, product_id, change FROM product_import_rows
+		WHERE workspace_id = $1 AND import_id = $2 AND outcome = 'updated' ORDER BY position LIMIT 1`, i.WorkspaceID, i.ID).Scan(&position, &productID, &c)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return false, nil
+	}
+	if err != nil {
+		return false, fmt.Errorf("read updated row: %w", err)
+	}
+	outcome, restored := domain.ImportRowKept, 0
+	if productID != nil {
+		now, err := lockFigures(ctx, tx, i.WorkspaceID, *productID)
+		if err != nil && !errors.Is(err, ErrNotFound) {
+			return false, err
+		}
+		if err == nil && now.are(c, 1) {
+			if err := setFigures(ctx, tx, i, c, 0, "Undo of the import of "+i.FileName); err != nil {
+				return false, err
+			}
+			outcome, restored = domain.ImportRowRestored, 1
+		}
+	}
+	if _, err := tx.Exec(ctx, `UPDATE product_import_rows SET outcome = $3 WHERE import_id = $1 AND position = $2`, i.ID, position, outcome); err != nil {
+		return false, fmt.Errorf("save restored row: %w", err)
+	}
+	tag, err := tx.Exec(ctx, `
+		UPDATE product_imports SET restored = restored + $3, attempts = 1, lease_until = NOW() + interval '`+importLease+`'
+		WHERE id = $1 AND lease_token = $2 AND status = 'undoing'`, i.ID, i.LeaseToken, restored)
+	if err != nil {
+		return false, fmt.Errorf("save undo progress: %w", err)
+	}
+	if tag.RowsAffected() == 0 {
+		return false, ErrImportLeaseLost
+	}
+	return true, tx.Commit(ctx)
+}
+
+// figures are a product's price and cost in cents, its stock, and the texts
+// an import can change, by column.
+type figures struct {
+	price, cost, stock int64
+	texts              map[string]string
+	// madeToOrder is a dish that keeps no stock (#1158): a file never
+	// gives it any.
+	madeToOrder bool
+}
+
+// lockFigures reads them and locks the product. The workspace comes first,
+// as for a sale (#544), so the two can't deadlock.
+func lockFigures(ctx context.Context, tx pgx.Tx, workspaceID, productID int) (f figures, err error) {
+	if _, err := tx.Exec(ctx, `SELECT 1 FROM workspaces WHERE id = $1 FOR KEY SHARE`, workspaceID); err != nil {
+		return f, fmt.Errorf("lock workspace: %w", err)
+	}
+	var name, brand, description, category string
+	err = tx.QueryRow(ctx, `
+		SELECT round(price * 100)::bigint, round(cost * 100)::bigint, stock_quantity, name, brand, description, category, NOT track_stock FROM products
+		WHERE workspace_id = $1 AND id = $2 FOR UPDATE`, workspaceID, productID).Scan(&f.price, &f.cost, &f.stock, &name, &brand, &description, &category, &f.madeToOrder)
+	f.texts = map[string]string{"name": name, "brand": brand, "description": description, "category": category}
+	if errors.Is(err, pgx.ErrNoRows) {
+		return f, ErrNotFound
+	}
+	if err != nil {
+		return f, fmt.Errorf("lock product: %w", err)
+	}
+	return f, nil
+}
+
+// are reports whether every detail that c changes has its old (0) or new (1)
+// value. A stock change to a product made to order since the file was read
+// never is: the row is left as it is. A dish that the change itself stocks
+// again (#1432) has its stock on record checked as that change's old figure,
+// or as the Counted figure the owner was shown. A product that becomes a dish
+// at its price on record has that price checked as the Priced figure, when
+// it is applied only: the import never changed that price, so an undo puts
+// stock tracking back whatever the owner has priced it at since.
+func (f figures) are(c domain.ImportChange, side int) bool {
+	if c.Stock != nil && f.madeToOrder && c.MadeToOrder == nil {
+		return false
+	}
+	if c.MadeToOrder != nil && c.MadeToOrder[side] != f.madeToOrder {
+		return false
+	}
+	if c.Counted != nil && *c.Counted != f.stock {
+		return false
+	}
+	if side == 0 && c.Priced != nil && *c.Priced != f.price {
+		return false
+	}
+	for _, t := range c.Texts() {
+		if f.texts[t.Key] != t.Value[side] {
+			return false
+		}
+	}
+	return (c.Price == nil || c.Price[side] == f.price) && (c.Cost == nil || c.Cost[side] == f.cost) && (c.Stock == nil || c.Stock[side] == f.stock)
+}
+
+// setFigures gives a locked product the old (0) or new (1) values of c, with
+// the same history as an edit and a stock count by hand.
+func setFigures(ctx context.Context, tx pgx.Tx, i domain.ProductImport, c domain.ImportChange, side int, note string) error {
+	var events []string
+	for _, f := range []struct {
+		label, column string
+		v             *[2]int64
+	}{{"Price", "price", c.Price}, {"Cost", "cost", c.Cost}} {
+		if f.v == nil {
+			continue
+		}
+		if _, err := tx.Exec(ctx, `UPDATE products SET `+f.column+` = $3::numeric / 100, updated_at = NOW() WHERE workspace_id = $1 AND id = $2`,
+			i.WorkspaceID, c.ProductID, f.v[side]); err != nil {
+			return fmt.Errorf("update %s: %w", f.column, err)
+		}
+		amount := func(cents int64) string { return fmt.Sprintf("%d.%02d", cents/100, cents%100) }
+		events = append(events, fmt.Sprintf("%s %s → %s. %s", f.label, amount(f.v[1-side]), amount(f.v[side]), note))
+	}
+	var set []string
+	args := []any{i.WorkspaceID, c.ProductID}
+	for _, t := range c.Texts() {
+		args = append(args, t.Value[side])
+		set = append(set, fmt.Sprintf("%s = $%d", t.Key, len(args)))
+		was, now := t.Value[1-side], t.Value[side]
+		switch {
+		case t.Key == "description":
+			events = append(events, "Description changed. "+note)
+		case was == "":
+			events = append(events, fmt.Sprintf("%s set to “%s”. %s", t.Label, now, note))
+		case now == "":
+			events = append(events, fmt.Sprintf("%s cleared (was “%s”). %s", t.Label, was, note))
+		default:
+			events = append(events, fmt.Sprintf("%s “%s” → “%s”. %s", t.Label, was, now, note))
+		}
+	}
+	if len(set) > 0 {
+		if _, err := tx.Exec(ctx, `UPDATE products SET `+strings.Join(set, ", ")+`, updated_at = NOW() WHERE workspace_id = $1 AND id = $2`, args...); err != nil {
+			return fmt.Errorf("update product details: %w", err)
+		}
+	}
+	if c.MadeToOrder != nil {
+		// As the product's own page does (#1158): the stock it had stays
+		// on record, untouched, and counts again if it is stocked again.
+		if _, err := tx.Exec(ctx, `UPDATE products SET track_stock = NOT $3::boolean, updated_at = NOW() WHERE workspace_id = $1 AND id = $2`,
+			i.WorkspaceID, c.ProductID, c.MadeToOrder[side]); err != nil {
+			return fmt.Errorf("update made to order: %w", err)
+		}
+		switch {
+		case c.MadeToOrder[side]:
+			events = append(events, "Made to order: stock is no longer tracked. "+note)
+		case c.Counted != nil:
+			events = append(events, fmt.Sprintf("Stock is tracked again, from the %d on record. %s", *c.Counted, note))
+		case c.Stock != nil:
+			events = append(events, fmt.Sprintf("Stock is tracked again, counted as %d (%d were on record). %s", c.Stock[side], c.Stock[1-side], note))
+		default:
+			events = append(events, "Stock is tracked again. "+note)
+		}
+	}
+	if c.Stock != nil {
+		if _, err := moveStock(ctx, tx, i.WorkspaceID, c.ProductID, int(c.Stock[side]-c.Stock[1-side]), domain.StockCounted, note, 0, i.User); err != nil {
+			return err
+		}
+	}
+	return logEvents(ctx, tx, i.WorkspaceID, c.ProductID, i.User, events...)
+}
+
+// DropOldDrafts deletes uploads nobody approved within a week, and menus that
+// couldn't be read.
 func (r *ProductImportRepository) DropOldDrafts(ctx context.Context) error {
-	_, err := r.repos.DB.Exec(ctx, `DELETE FROM product_imports WHERE status = 'draft' AND created_at < NOW() - interval '7 days'`)
+	_, err := r.repos.DB.Exec(ctx, `DELETE FROM product_imports WHERE status IN ('draft', 'reading', 'unread') AND created_at < NOW() - interval '7 days'`)
 	return err
 }

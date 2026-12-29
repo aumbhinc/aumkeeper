@@ -6,6 +6,7 @@ import (
 	"os"
 	"time"
 
+	"aumkeeper/internal/currency"
 	"aumkeeper/internal/domain"
 	"aumkeeper/internal/pickupexpiry"
 	"aumkeeper/internal/repository"
@@ -32,9 +33,18 @@ type guestCheckoutView struct {
 	Pickup          domain.PickupDetails
 	Lines           []cartLine
 	Subtotal, Tax   int64
-	Total           int64
-	Quote           string
-	CanSubmit       bool
+	// TaxName is what the business calls the tax; ShowTax is off for a
+	// business that charges none where only registered ones do (#1339).
+	TaxName currency.Tax
+	ShowTax bool
+	Total   int64
+	// TaxIncluded means Tax is inside the prices and the total.
+	TaxIncluded bool
+	// TaxAdded and TaxNotes replace the one tax line when an item has a tax
+	// category (domain.TaxLines).
+	TaxAdded, TaxNotes []domain.TaxLine
+	Quote              string
+	CanSubmit          bool
 	// PickupNotice explains why orders are off now (paused, closed).
 	PickupNotice string
 	PickupReady  string
@@ -123,13 +133,13 @@ func checkoutPage(w http.ResponseWriter, r *http.Request, db repository.Commerce
 		return guestCheckoutView{}, false
 	}
 	view := guestCheckoutView{
-		Slug: slug, StoreName: store.DisplayName, Currency: store.Currency, Pickup: store.PickupDetails(),
+		Slug: slug, StoreName: store.DisplayName, Currency: store.Currency, Pickup: store.PickupDetails(), TaxName: store.Tax,
 		CanSubmit: submit && len(key) >= 32 && store.PickupLocationReady(),
 	}
 	for _, item := range items {
 		line := cartLine{ID: item.ID, Quantity: item.Quantity}
 		var stock int
-		err := db.QueryRow(r.Context(), `SELECT p.name,(p.online_price*100)::bigint,p.stock_quantity FROM products p JOIN storefronts s ON s.workspace_id=p.workspace_id WHERE s.slug=$1 AND s.workspace_id=$2 AND s.enabled AND p.id=$3 AND p.online_published AND p.status='active' AND p.online_price IS NOT NULL AND p.online_pickup`, slug, store.WorkspaceID, item.ID).Scan(&line.Name, &line.Price, &stock)
+		err := db.QueryRow(r.Context(), `SELECT p.name,(p.online_price*100)::bigint,CASE WHEN p.track_stock THEN p.stock_quantity WHEN p.sold_out THEN 0 ELSE 2147483647 END FROM products p JOIN storefronts s ON s.workspace_id=p.workspace_id WHERE s.slug=$1 AND s.workspace_id=$2 AND s.enabled AND p.id=$3 AND p.online_published AND p.status='active' AND p.online_price IS NOT NULL AND p.online_pickup`, slug, store.WorkspaceID, item.ID).Scan(&line.Name, &line.Price, &stock)
 		if errors.Is(err, pgx.ErrNoRows) || (err == nil && stock < item.Quantity) {
 			renderShopMessage(w, http.StatusConflict, "Something in your cart changed", "An item can't be picked up in that quantity any more.", "/shop/"+slug+"/cart", "Review your cart")
 			return view, false
@@ -142,8 +152,8 @@ func checkoutPage(w http.ResponseWriter, r *http.Request, db repository.Commerce
 		view.Subtotal += line.Total
 		view.Lines = append(view.Lines, line)
 	}
-	var rate float64
-	if err := db.QueryRow(r.Context(), `SELECT sales_tax_rate::float8 FROM workspaces WHERE id=$1`, store.WorkspaceID).Scan(&rate); err != nil {
+	tax, err := storeTax(r.Context(), db, store)
+	if err != nil {
 		http.Error(w, "Checkout unavailable", http.StatusServiceUnavailable)
 		return view, false
 	}
@@ -152,19 +162,40 @@ func checkoutPage(w http.ResponseWriter, r *http.Request, db repository.Commerce
 		return view, false
 	}
 	unitPrices := make([]int64, 0, len(view.Lines))
-	prices := make([]domain.PriceLine, 0, len(view.Lines))
-	for _, line := range view.Lines {
-		unitPrices = append(unitPrices, line.Price)
-		prices = append(prices, domain.PriceLine{UnitCents: line.Price, Quantity: line.Quantity})
-	}
-	_, totals, err := domain.PriceSale(prices, domain.Discount{}, rate, false)
+	taxes, err := repository.ProductTaxes(r.Context(), db, store.WorkspaceID, cartIDs(items))
 	if err != nil {
 		http.Error(w, "Checkout unavailable", http.StatusServiceUnavailable)
 		return view, false
 	}
-	view.Tax, view.Total = totals.Tax, totals.Total
+	prices := make([]domain.PriceLine, 0, len(view.Lines))
+	for _, line := range view.Lines {
+		unitPrices = append(unitPrices, line.Price)
+		prices = append(prices, domain.PriceLine{UnitCents: line.Price, Quantity: line.Quantity, Tax: taxes[line.ID]})
+	}
+	priced, totals, err := domain.PriceSale(prices, domain.Discount{}, tax)
+	if err != nil {
+		http.Error(w, "Checkout unavailable", http.StatusServiceUnavailable)
+		return view, false
+	}
+	view.Tax, view.Total, view.ShowTax = totals.Tax, totals.Total, !store.Tax.Quiet(tax.Rate)
+	view.TaxIncluded = tax.Inclusive
+	var codes []string
+	if len(taxes) > 0 {
+		var amounts []domain.TaxAmount
+		for i, line := range view.Lines {
+			code := ""
+			if t := taxes[line.ID]; t != nil {
+				code = t.Code()
+			}
+			codes = append(codes, code)
+			sold := priced[i].Sold
+			amounts = append(amounts, domain.TaxAmount{LineTax: sold.LineTax, Net: sold.Net, TaxCents: sold.TaxCents})
+		}
+		view.TaxAdded, view.TaxNotes = domain.TaxLines(domain.SumTax(amounts), tax.Inclusive, true, store.Tax.Label())
+		view.ShowTax = view.ShowTax || view.Tax > 0
+	}
 	if len(key) >= 32 {
-		view.Quote, err = signCheckoutQuote(key, checkoutQuote{WorkspaceID: store.WorkspaceID, Slug: slug, Items: items, Total: view.Total, UnitPrices: unitPrices, Tax: view.Tax}, time.Now())
+		view.Quote, err = signCheckoutQuote(key, checkoutQuote{WorkspaceID: store.WorkspaceID, Slug: slug, Items: items, Total: view.Total, UnitPrices: unitPrices, Tax: view.Tax, TaxIncluded: view.TaxIncluded, TaxCodes: codes}, time.Now())
 		if err != nil {
 			http.Error(w, "Checkout unavailable", http.StatusServiceUnavailable)
 			return view, false

@@ -7,6 +7,7 @@ import (
 	"math"
 	"time"
 
+	"aumkeeper/internal/currency"
 	"aumkeeper/internal/domain"
 
 	"github.com/jackc/pgx/v5"
@@ -25,6 +26,12 @@ var (
 	// journal is already in the books, so it cannot be removed from the
 	// invoice. Refund or void the sale instead (#780).
 	ErrPaymentPosted = errors.New("payment is part of a posted sale")
+	// ErrInvoiceSalePosted means an invoice belongs to a register sale,
+	// whose own journal holds it, so its dates stay with the sale.
+	ErrInvoiceSalePosted = errors.New("invoice is part of a posted sale")
+	// ErrInvoiceBeforeOrder means an invoice would be dated before its
+	// order.
+	ErrInvoiceBeforeOrder = errors.New("invoice date is before the order's date")
 	// ErrPaymentKey means a payment form key is malformed, or was already
 	// used for a payment on a different invoice.
 	ErrPaymentKey = errors.New("payment form key is malformed or already used")
@@ -56,6 +63,14 @@ type InvoiceRepository interface {
 	// needs it to have no payments (ErrHasPayments). ErrNotFound for an
 	// unknown invoice; ErrStatusChange if not unpaid.
 	SetStatus(ctx context.Context, workspaceID, invoiceID int, status string, paidOn time.Time) error
+
+	// SetDates changes an unpaid invoice's issue and due dates, and moves
+	// its entries in the books to the new issue date. ErrNotFound for an
+	// unknown invoice; ErrStatusChange if not unpaid; ErrHasPayments once
+	// money was received; ErrInvoiceSalePosted for a register sale's
+	// invoice; ErrInvoiceBeforeOrder; accounting.ErrPeriodClosed when
+	// either issue date is in a closed period.
+	SetDates(ctx context.Context, workspaceID, invoiceID int, issue, due time.Time, actorID int) error
 
 	// AddPayment records a payment on an unpaid invoice. When payments
 	// reach the amount the invoice becomes paid on p.PaidOn. ErrNotFound,
@@ -129,9 +144,9 @@ func (r *invoiceRepository) Create(ctx context.Context, workspaceID, orderID int
 func issueInvoiceTx(ctx context.Context, tx pgx.Tx, workspaceID, orderID int, issue, due time.Time, actorID int) (domain.Invoice, error) {
 	inv := domain.Invoice{WorkspaceID: workspaceID, OrderID: orderID, IssueDate: issue, DueDate: due, Status: domain.InvoiceStatusUnpaid}
 	err := tx.QueryRow(ctx, `
-		INSERT INTO invoices (workspace_id, number, order_id, issue_date, due_date, amount, status)
+		INSERT INTO invoices (workspace_id, number, order_id, issue_date, due_date, amount, status, seller_tax_number)
 		SELECT $1, (SELECT COALESCE(MAX(number), 0) + 1 FROM invoices WHERE workspace_id = $1),
-		       o.id, $3, $4, o.total, 'unpaid'
+		       o.id, $3, $4, o.total, 'unpaid', (SELECT tax_number FROM workspaces WHERE id = $1)
 		FROM orders o WHERE o.id = $2
 		RETURNING id, number, amount::float8, created_at, updated_at`,
 		workspaceID, orderID, issue, due,
@@ -155,7 +170,8 @@ func (r *invoiceRepository) List(ctx context.Context, workspaceID, limit int, in
 		       i.amount::float8, i.status, i.paid_on, i.created_at, i.updated_at, i.amount_paid::float8,
 		       o.number, o.order_date, o.notes, o.subtotal::float8, o.discount::float8, o.tax_rate::float8, o.tax::float8, o.total::float8,
 		       c.id, c.first_name, c.last_name, c.company, c.email, c.phone_number,
-		       c.street_address, c.city, c.state, c.zip_code, w.currency
+		       c.street_address, c.city, c.state, c.zip_code, w.currency, w.country,
+		       COALESCE(o.tax_name, w.tax_name), COALESCE(i.seller_tax_number, w.tax_number), o.tax_inclusive, o.tax_removed::float8
 		FROM invoices i
 		JOIN workspaces w ON w.id = i.workspace_id
 		JOIN orders o ON o.id = i.order_id
@@ -173,12 +189,13 @@ func (r *invoiceRepository) List(ctx context.Context, workspaceID, limit int, in
 	for rows.Next() {
 		var inv domain.Invoice
 		var paidOn *time.Time
+		var country, taxName, taxNumber string
 		c := &inv.Customer
 		if err := rows.Scan(&inv.ID, &inv.WorkspaceID, &inv.Number, &inv.OrderID, &inv.IssueDate, &inv.DueDate,
 			&inv.Amount, &inv.Status, &paidOn, &inv.CreatedAt, &inv.UpdatedAt, &inv.AmountPaid,
 			&inv.Order.Number, &inv.Order.OrderDate, &inv.Order.Notes, &inv.Order.Subtotal, &inv.Order.Discount, &inv.Order.TaxRate, &inv.Order.Tax, &inv.Order.Total,
 			&c.ID, &c.FirstName, &c.LastName, &c.Company, &c.Email, &c.PhoneNumber,
-			&c.Street, &c.City, &c.State, &c.ZipCode, &inv.Currency); err != nil {
+			&c.Street, &c.City, &c.State, &c.ZipCode, &inv.Currency, &country, &taxName, &taxNumber, &inv.Order.TaxInclusive, &inv.Order.TaxRemoved); err != nil {
 			rows.Close()
 			return nil, fmt.Errorf("scan invoice: %w", err)
 		}
@@ -186,6 +203,8 @@ func (r *invoiceRepository) List(ctx context.Context, workspaceID, limit int, in
 			inv.PaidOn = *paidOn
 		}
 		inv.Order.ID = inv.OrderID
+		inv.Tax = currency.TaxFor(country, taxName, taxNumber)
+		inv.Order.TaxName = inv.Tax.Label()
 		byOrder[inv.OrderID] = len(out)
 		orderIDs = append(orderIDs, inv.OrderID)
 		out = append(out, inv)
@@ -199,15 +218,16 @@ func (r *invoiceRepository) List(ctx context.Context, workspaceID, limit int, in
 	}
 
 	items, err := r.repos.DB.Query(ctx, `
-		SELECT order_id, product_id, sku, name, quantity, unit_price::float8, discount::float8, line_total::float8
-		FROM order_items WHERE order_id = ANY($1) ORDER BY id`, orderIDs)
+		SELECT order_id, product_id, sku, name, quantity, unit_price::float8, discount::float8, line_total::float8, `+soldColumns+`
+		FROM order_items oi WHERE order_id = ANY($1) ORDER BY id`, orderIDs)
 	if err != nil {
 		return nil, fmt.Errorf("list items: %w", err)
 	}
 	for items.Next() {
 		var orderID int
 		var it domain.OrderItem
-		if err := items.Scan(&orderID, &it.ProductID, &it.SKU, &it.Name, &it.Quantity, &it.UnitPrice, &it.Discount, &it.LineTotal); err != nil {
+		if err := items.Scan(append([]any{&orderID, &it.ProductID, &it.SKU, &it.Name, &it.Quantity, &it.UnitPrice, &it.Discount, &it.LineTotal},
+			soldDest(&it.Sold)...)...); err != nil {
 			items.Close()
 			return nil, fmt.Errorf("scan item: %w", err)
 		}

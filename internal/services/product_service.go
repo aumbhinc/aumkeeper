@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"math"
 	"math/rand/v2"
+	"regexp"
 	"slices"
 	"sort"
 	"strconv"
@@ -21,6 +22,16 @@ import (
 type ProductService struct {
 	repo repository.ProductRepository
 	now  func() time.Time
+	// currency is what imported amounts are read in; see InCurrency.
+	currency currency.Currency
+}
+
+// InCurrency returns the service for a business in c: its product files are
+// read in that currency (#1337). Without it they are read as US dollars.
+func (s *ProductService) InCurrency(c currency.Currency) *ProductService {
+	in := *s
+	in.currency = c
+	return &in
 }
 
 func NewProductService(repo repository.ProductRepository) *ProductService {
@@ -199,10 +210,17 @@ func (s *ProductService) CreateProductAs(ctx context.Context, p domain.Product, 
 	if p.SKU == "" {
 		p.SKU = generateSKU()
 	}
+	if p.MadeToOrder {
+		// Nothing to count or reorder for a dish made when it is ordered.
+		p.StockQuantity, p.ReorderLevel = 0, 0
+	}
 	if errs := validateProduct(p); errs != nil {
 		return domain.Product{}, fmt.Errorf("%w: %w", ErrInvalidInput, errs)
 	}
 	created, err := s.repo.Create(ctx, p, by)
+	if errors.Is(err, repository.ErrTaxCategory) {
+		return domain.Product{}, fmt.Errorf("%w: %w", ErrInvalidInput, ProductErrors{"tax": taxCategoryGone})
+	}
 	if err != nil {
 		err = codeError(err, p.SKU)
 		var taken *CodeTakenError
@@ -378,8 +396,18 @@ func productChanges(old, p domain.Product) []string {
 	if domain.Cents(old.Cost) != domain.Cents(p.Cost) {
 		out = append(out, fmt.Sprintf("Cost %s → %s", cur.Format(old.Cost), cur.Format(p.Cost)))
 	}
+	if old.TaxCategoryID != p.TaxCategoryID {
+		out = append(out, fmt.Sprintf("Tax %s → %s", taxWords(old.Tax), taxWords(p.Tax)))
+	}
 	if old.ReorderLevel != p.ReorderLevel {
 		out = append(out, fmt.Sprintf("Reorder level %d → %d", old.ReorderLevel, p.ReorderLevel))
+	}
+	if old.MadeToOrder != p.MadeToOrder {
+		if p.MadeToOrder {
+			out = append(out, "Made to order: stock is no longer tracked")
+		} else {
+			out = append(out, "Stock is tracked again")
+		}
 	}
 	if old.Status != p.Status {
 		out = append(out, fmt.Sprintf("Status %s → %s", statusLabel(old.Status), statusLabel(p.Status)))
@@ -390,12 +418,21 @@ func productChanges(old, p domain.Product) []string {
 	return out
 }
 
+func taxWords(t *domain.LineTax) string {
+	if t == nil {
+		return "standard rate"
+	}
+	return fmt.Sprintf("“%s” (%s)", t.Category, t.Treatment())
+}
+
 func orNone(s string) string {
 	if s == "" {
 		return "none"
 	}
 	return s
 }
+
+const taxCategoryGone = "That tax category is no longer offered. Choose another."
 
 // ProductEdit is the editable part of a product.
 type ProductEdit struct {
@@ -404,7 +441,12 @@ type ProductEdit struct {
 	Barcodes                                              []string
 	Price, Cost                                           float64
 	WholesalePrice                                        *float64
-	ReorderLevel                                          int
+	// Tax is the tax category chosen, with ID 0 for the business's standard
+	// rate; nil leaves the product as it is (#1536).
+	Tax          *domain.TaxCategory
+	ReorderLevel int
+	// MadeToOrder sells the product without tracking stock (#1158).
+	MadeToOrder bool
 }
 
 // PrepareEdit applies e to old: the normalized, validated product and the
@@ -418,6 +460,14 @@ func PrepareEdit(old domain.Product, e ProductEdit) (domain.Product, []string, e
 	}
 	p.SKU, p.Name, p.Brand, p.Description, p.Category, p.Unit = e.SKU, e.Name, e.Brand, e.Description, e.Category, e.Unit
 	p.Status, p.Barcodes, p.Price, p.Cost, p.WholesalePrice, p.ReorderLevel = e.Status, e.Barcodes, e.Price, e.Cost, e.WholesalePrice, e.ReorderLevel
+	p.MadeToOrder = e.MadeToOrder
+	if e.Tax != nil && e.Tax.ID != old.TaxCategoryID {
+		p.TaxCategoryID, p.Tax = e.Tax.ID, nil
+		if e.Tax.ID != 0 {
+			tax := e.Tax.Tax()
+			p.Tax = &tax
+		}
+	}
 	normalizeProduct(&p)
 	if p.SKU == "" {
 		p.SKU = old.SKU
@@ -444,7 +494,7 @@ func (s *ProductService) UpdateProduct(ctx context.Context, workspaceID, id int,
 	if !canPrice {
 		cur := currency.For(old.Currency)
 		changed := domain.Cents(p.Price) != domain.Cents(old.Price) || domain.Cents(p.Cost) != domain.Cents(old.Cost) ||
-			optMoney(cur, p.WholesalePrice) != optMoney(cur, old.WholesalePrice) || p.Status != old.Status
+			optMoney(cur, p.WholesalePrice) != optMoney(cur, old.WholesalePrice) || p.Status != old.Status || p.TaxCategoryID != old.TaxCategoryID || p.MadeToOrder != old.MadeToOrder
 		if changed {
 			return domain.Product{}, ErrPricesLocked
 		}
@@ -458,6 +508,8 @@ func (s *ProductService) UpdateProduct(ctx context.Context, workspaceID, id int,
 		return domain.Product{}, ErrEditConflict
 	case errors.Is(err, repository.ErrNotFound):
 		return domain.Product{}, ErrProductNotFound
+	case errors.Is(err, repository.ErrTaxCategory):
+		return domain.Product{}, ProductErrors{"tax": taxCategoryGone}
 	case err != nil:
 		return domain.Product{}, codeError(err, p.SKU)
 	}
@@ -623,6 +675,34 @@ func ParseTiers(s string) ([]domain.PriceTier, error) {
 	return out, nil
 }
 
+var tierBreak = regexp.MustCompile(`[\n;]|,(?:\s|$)`)
+
+// ParseTiersIn reads quantity prices for a business in c. In US dollars it is
+// ParseTiers. In any other currency the price may have the currency's mark
+// and commas ("10+ Rs 1,250"), so only a comma before a space or at the end
+// starts another price. A price that can't be read is a *currency.InputError.
+func ParseTiersIn(c currency.Currency, s string) ([]domain.PriceTier, error) {
+	if c.UsesUSReaders() {
+		return ParseTiers(s)
+	}
+	var plain []string
+	for _, line := range tierBreak.Split(s, -1) {
+		if line = strings.TrimSpace(line); line == "" {
+			continue
+		}
+		end := strings.IndexFunc(line, func(r rune) bool { return r < '0' || r > '9' })
+		if end <= 0 {
+			return nil, errors.New("write each price as quantity and price, such as 10+ 11.50")
+		}
+		price, err := c.PlainTyped(strings.TrimLeft(line[end:], "+:=@ \t"))
+		if err != nil {
+			return nil, err
+		}
+		plain = append(plain, line[:end]+" "+price)
+	}
+	return ParseTiers(strings.Join(plain, "\n"))
+}
+
 // FormatTiers writes tiers the way ParseTiers reads them.
 func FormatTiers(tiers []domain.PriceTier) string {
 	var b strings.Builder
@@ -746,6 +826,8 @@ func (s *ProductService) AdjustStock(ctx context.Context, workspaceID, productID
 	switch {
 	case errors.Is(err, repository.ErrNotFound):
 		return domain.StockMovement{}, ErrProductNotFound
+	case errors.Is(err, repository.ErrStockNotTracked):
+		return domain.StockMovement{}, ProductErrors{"form": "This product is made to order, so its stock is not tracked."}
 	case errors.As(err, &below):
 		return domain.StockMovement{}, ProductErrors{"quantity": fmt.Sprintf("Only %d on hand, so you can't take out %d.", below.Available, c.Quantity)}
 	}
@@ -799,4 +881,16 @@ func invalidAmount(v float64) bool {
 // Simple generator, same approach as generateEmployeeCode.
 func generateSKU() string {
 	return shortSKU(rand.Uint64())
+}
+
+// SetSoldOut takes a made-to-order product off sale for now, or puts it back.
+func (s *ProductService) SetSoldOut(ctx context.Context, workspaceID, id int, soldOut bool, by domain.User) error {
+	if workspaceID <= 0 {
+		return ErrNoWorkspace
+	}
+	err := s.repo.SetSoldOut(ctx, workspaceID, id, soldOut, by)
+	if errors.Is(err, repository.ErrNotFound) {
+		return ErrProductNotFound
+	}
+	return err
 }

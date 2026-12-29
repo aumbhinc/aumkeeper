@@ -49,7 +49,7 @@ func TestProductSalesProfitAgreesWithExecutiveTopProducts(t *testing.T) {
 	sold := time.Date(2026, 12, 7, 0, 0, 0, 0, time.UTC)
 	returned := sold.AddDate(0, 0, 1)
 	later := returned.AddDate(0, 0, 1)
-	if err := orders.SetTaxRate(ctx, ws.ID, 7); err != nil {
+	if err := setTestRate(ctx, orders, ws.ID, 7); err != nil {
 		t.Fatal(err)
 	}
 	// Same sale as the financial reconciliation test: a $3 order discount, a

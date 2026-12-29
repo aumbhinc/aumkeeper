@@ -1,0 +1,95 @@
+{{ define "tax_category_fields" }}{{ $p := .Prefix }}
+<div class="field{{ if .Errs.name }} has-error{{ end }}">
+    <label for="{{ $p }}-name">Name</label>
+    <input id="{{ $p }}-name" name="name" type="text" autocomplete="off" maxlength="40" value="{{ .Name }}"{{ if .Errs.name }} aria-invalid="true" aria-describedby="{{ $p }}-name-error"{{ end }}>
+    {{ with .Errs.name }}<span class="field-error" id="{{ $p }}-name-error">{{ . }}</span>{{ end }}
+</div>
+<div class="field{{ if .Errs.kind }} has-error{{ end }}" role="radiogroup" aria-label="How these products are taxed">
+    <label class="choice"><input type="radio" name="kind" value="taxable"{{ if eq .Kind "taxable" }} checked{{ end }}><span>Taxed at another rate</span></label>
+    <label class="choice"><input type="radio" name="kind" value="zero_rated"{{ if eq .Kind "zero_rated" }} checked{{ end }}><span>Zero-rated<small>Taxed at 0%. Tax offices count these sales apart from exempt ones.</small></span></label>
+    <label class="choice"><input type="radio" name="kind" value="exempt"{{ if eq .Kind "exempt" }} checked{{ end }}><span>Exempt<small>Outside the tax altogether.</small></span></label>
+    {{ with .Errs.kind }}<span class="field-error">{{ . }}</span>{{ end }}
+</div>
+<div class="field tc-rate{{ if .Errs.rate }} has-error{{ end }}">
+    <label for="{{ $p }}-rate">Rate (%) <span class="opt">(only if taxed at another rate)</span></label>
+    <input id="{{ $p }}-rate" name="rate" type="text" inputmode="decimal" autocomplete="off" maxlength="8" value="{{ .Rate }}"{{ if .Errs.rate }} aria-invalid="true" aria-describedby="{{ $p }}-rate-error"{{ end }}>
+    {{ with .Errs.rate }}<span class="field-error" id="{{ $p }}-rate-error">{{ . }}</span>{{ end }}
+</div>
+{{ end }}
+
+{{ define "tax_categories" }}
+<!DOCTYPE html>
+<html lang="en" class="dark-ready">
+<head>
+{{ template "auth_head" . }}
+<style>
+.tc-list{list-style:none;margin:0;padding:0}
+.tc-list>li{padding:12px 0;border-bottom:1px solid var(--line)}
+.tc-top{display:flex;justify-content:space-between;gap:16px;overflow-wrap:anywhere}
+.tc-top>*{min-width:0}.tc-top small{display:block;color:var(--text-muted);font-size:var(--text-small)}
+.tc-list details>summary{cursor:pointer;min-height:44px;display:inline-flex;align-items:center;color:var(--action);font-weight:600}
+.tc-actions{display:flex;flex-wrap:wrap;gap:10px;margin-top:8px}
+.field{margin-bottom:18px}
+.choice{display:flex;gap:12px;align-items:flex-start;min-height:44px;padding:8px 0;cursor:pointer;font-weight:400;font-size:var(--text-body)}
+.choice input{width:22px;height:22px;min-height:0;flex:none;margin:1px 0 0;accent-color:var(--action)}
+.choice small{display:block;color:var(--text-muted);font-size:var(--text-small)}
+main p{margin-bottom:10px}
+.sr-only{position:absolute;width:1px;height:1px;overflow:hidden;clip-path:inset(50%);white-space:nowrap}
+main a:not(.btn):not(.back-link){color:var(--action)}
+</style>
+</head>
+<body>
+{{ template "app_nav" (dict "Active" "business-settings" "Account" $.Account "Tabs" false) }}
+{{ template "auth_nav" . }}
+{{ $v := .TaxCategories }}{{ $tax := $.Account.Tax }}
+<main class="page wide">
+    <a class="back-link" href="/settings/business">{{ icon "back" }}Business settings</a>
+    {{ with $v.Notice }}<div class="alert alert-notice" role="status">{{ . }}</div>{{ end }}
+    {{ with $v.Problem }}<div class="alert alert-error" role="alert">{{ . }}</div>{{ end }}
+    {{ if $v.Asking }}
+    <section class="card" aria-labelledby="ask-title">
+        <h1 id="ask-title">Check this change</h1>
+        {{ range $v.Asking }}<p>{{ . }}</p>{{ end }}
+        <p>It applies from the next sale. Sales, invoices and refunds you already made stay as they are.</p>
+        <form method="POST" action="/settings/business/tax-categories">
+            <input type="hidden" name="id" value="{{ $v.Form.ID }}"><input type="hidden" name="was" value="{{ $v.Form.Was }}">
+            <input type="hidden" name="name" value="{{ $v.Form.Name }}"><input type="hidden" name="kind" value="{{ $v.Form.Kind }}"><input type="hidden" name="rate" value="{{ $v.Form.Rate }}">
+            <div class="tc-actions"><button class="btn btn-primary" type="submit" name="step" value="confirm">Yes, change it</button>
+            <a class="btn" href="/settings/business/tax-categories">Cancel</a></div>
+        </form>
+    </section>
+    {{ else }}
+    <section class="card">
+        <h1>Products taxed differently</h1>
+        {{ if $v.ReadOnly }}<p class="lead">{{ if $v.Standard }}Products are charged {{ $v.Standard }} {{ $tax.Inline }}{{ else }}Products are charged no {{ $tax.Inline }}{{ end }} unless they have a category here.{{ if not $v.Rows }} There are none.{{ end }} You can read this page. To change it, ask the owner to allow you on their Business settings page.</p>
+        {{ else }}<p class="lead">{{ if $v.Standard }}Your products are charged {{ $v.Standard }} {{ $tax.Inline }}{{ else }}Your products are charged no {{ $tax.Inline }}{{ end }} unless you give them a category here. Add one, then choose it on each product.</p>{{ end }}
+        {{ if $v.Rows }}<ul class="tc-list">
+            {{ range $v.Rows }}<li>
+                <div class="tc-top"><div><strong>{{ .Title }}</strong><small>{{ if .Active }}{{ .Products }} product{{ if ne .Products 1 }}s{{ end }}{{ else }}Retired: not offered on products{{ end }}</small></div>{{ if ne .Treatment .Title }}<strong>{{ .Treatment }}</strong>{{ end }}</div>
+                {{ if $v.ReadOnly }}{{ else if .Active }}<details{{ if .Open }} open{{ end }}><summary>Change<span class="sr-only"> {{ .Title }}</span></summary>
+                <form method="POST" action="/settings/business/tax-categories">
+                    <input type="hidden" name="id" value="{{ .ID }}"><input type="hidden" name="was" value="{{ .Was }}">
+                    {{ if .Open }}{{ template "tax_category_fields" (dict "Prefix" (printf "c%d" .ID) "Name" .Name "Kind" .Kind "Rate" .Rate "Errs" $.Errors) }}{{ else }}{{ template "tax_category_fields" (dict "Prefix" (printf "c%d" .ID) "Name" .Name "Kind" .Kind "Rate" .Rate "Errs" dict) }}{{ end }}
+                    <div class="tc-actions"><button class="btn btn-primary" type="submit" name="step" value="save">Save</button>{{ if not .Products }}<button class="btn" type="submit" name="step" value="retire" formnovalidate>Retire</button>{{ end }}</div>
+                    {{ if .Products }}<p class="micro">To retire it, first give its products another tax.</p>{{ end }}
+                </form></details>
+                {{ else }}<form method="POST" action="/settings/business/tax-categories"><input type="hidden" name="id" value="{{ .ID }}"><input type="hidden" name="was" value="{{ .Was }}"><div class="tc-actions"><button class="btn" type="submit" name="step" value="restore">Use again<span class="sr-only"> {{ .Title }}</span></button></div></form>{{ end }}
+            </li>
+            {{ end }}
+        </ul>
+        <p style="margin-top:14px"><a href="/executive/tax">{{ $tax.Label }} collected at each rate</a></p>{{ end }}
+    </section>
+    {{ if not $v.ReadOnly }}<section class="card">
+        <h2>Add a category</h2>
+        <p>Common names are Reduced, Zero-rated and Exempt. AumKeeper doesn't know which of your products belong in which: ask your accountant or tax office first.</p>
+        <form method="POST" action="/settings/business/tax-categories">
+            {{ if $v.Form.ID }}{{ template "tax_category_fields" (dict "Prefix" "new" "Name" "" "Kind" "" "Rate" "" "Errs" dict) }}
+            {{ else }}{{ template "tax_category_fields" (dict "Prefix" "new" "Name" $v.Form.Name "Kind" $v.Form.Kind "Rate" $v.Form.Rate "Errs" $.Errors) }}{{ end }}
+            <button class="btn btn-primary" type="submit" name="step" value="save">Add category</button>
+        </form>
+    </section>{{ end }}
+    {{ end }}
+</main>
+</body>
+</html>
+{{ end }}

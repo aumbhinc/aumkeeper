@@ -99,8 +99,10 @@ type ListPlan struct {
 	Currency currency.Currency
 	// Warn is what the owner should look at before adding.
 	Warn []string
-	// TaxRate is the sales tax added to orders, in percent.
-	TaxRate float64
+	// TaxRate is the tax on orders, in percent. TaxInclusive says the prices
+	// already include it; otherwise it is added.
+	TaxRate      float64
+	TaxInclusive bool
 
 	heading []string
 }
@@ -178,6 +180,9 @@ func (s *ListImportService) Plan(ctx context.Context, workspaceID int, kind stri
 	day := in.Day
 	if d := today.Sub(day); d < -24*time.Hour || d > 24*time.Hour {
 		day = today
+	}
+	if kind == ListOrders && looksLikeShopifyOrders(src) {
+		return ListPlan{}, listError("This is an order file from Shopify. Import it under Draft orders or Past orders, which keep its dates and prices and leave your stock alone.")
 	}
 	recs, plan, err := parseList(ctx, kind, src)
 	if err != nil {

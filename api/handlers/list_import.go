@@ -13,6 +13,7 @@ import (
 	"strings"
 	"time"
 
+	"aumkeeper/internal/currency"
 	"aumkeeper/internal/render"
 	"aumkeeper/internal/services"
 )
@@ -51,7 +52,7 @@ var listPages = map[string]render.ListImportView{
 		Example: [][]string{{"Name", "Company", "Phone", "Email", "Address", "City", "State", "ZIP", "Notes"}, {"", "Smith Catering", "555-123-4567", "john@example.com", "1 Main St", "Garland", "Texas", "75040", ""}},
 	},
 	services.ListOrders: {
-		Nav: "orders", Title: "Add several orders", Intro: "New orders to be paid later. For past sales, don't use this page.",
+		Nav: "orders", Title: "Add several orders", Intro: "New orders to be paid later. For drafts or past orders from Shopify, use the pages below.",
 		Label:       "One product on each line",
 		Help:        "Write the customer, product and quantity, with commas between them. Lines for the same customer and day become one order.",
 		Columns:     "Customer, Product or SKU, Quantity, Date, Order number, Notes",
@@ -71,11 +72,12 @@ var listPages = map[string]render.ListImportView{
 	services.ListSuppliers: {
 		Nav: "products", Title: "Add several suppliers", Intro: "A name is enough. Nobody is contacted.",
 		Label:       "One supplier on each line",
-		Help:        "A contact, phone number, email or payment terms can follow the name, with commas between them.",
-		Columns:     "Supplier, Contact, Phone, Email, Payment terms, Lead time days, Notes",
+		Help:        "A contact, phone number, email, website or payment terms can follow the name, with commas between them.",
+		Columns:     "Supplier, Contact, Phone, Email, Payment terms, Lead time days, Notes, Kind, Address, Website, Account number",
 		Placeholder: "Garland Beverage, 555-123-4567, Net 30\nFresh Bakery, orders@example.com",
 		One:         "supplier", Many: "suppliers",
-		Example: [][]string{{"Supplier", "Contact", "Phone", "Email", "Payment terms", "Lead time days", "Notes"}, {"", "Ana Diaz", "555-123-4567", "orders@example.com", "Net 30", "7", ""}},
+		Example: [][]string{{"Supplier", "Contact", "Phone", "Email", "Payment terms", "Lead time days", "Notes", "Kind", "Address", "Website", "Account number"},
+			{"", "Ana Diaz", "555-123-4567", "orders@example.com", "Net 30", "7", "", "Stock", "12 Market St", "www.example.com", "A-1001"}},
 	},
 	services.ListExpenses: {
 		Nav: "ledger", Title: "Add several expenses", Intro: "What you paid goes into your ledger as expenses. Sales and income can't be added here.",
@@ -202,10 +204,19 @@ func (h *ListImportHandler) post(w http.ResponseWriter, r *http.Request, kind st
 	v.Headings, v.Ignored, v.Unread = plan.Headings, plan.Ignored, plan.Unread
 	if kind == services.ListOrders {
 		v.Money = "Prices come from your products, and items are taken out of stock. "
-		if plan.TaxRate > 0 {
-			v.Money += fmt.Sprintf("Sales tax of %s%% is added.", strconv.FormatFloat(plan.TaxRate, 'f', -1, 64))
-		} else {
-			v.Money += "No sales tax is added, because no tax rate is set."
+		// Named as the business names it: "Sales tax", "VAT" (#1339).
+		tax := currency.TaxFor("", "", "")
+		if acct, ok := AccountFrom(r.Context()); ok && acct.Workspace != nil {
+			tax = acct.Workspace.Tax()
+		}
+		rate := strconv.FormatFloat(plan.TaxRate, 'f', -1, 64)
+		switch {
+		case plan.TaxRate > 0 && plan.TaxInclusive:
+			v.Money += fmt.Sprintf("Prices include %s of %s%%.", tax.Inline(), rate)
+		case plan.TaxRate > 0:
+			v.Money += fmt.Sprintf("%s of %s%% is added.", tax.Label(), rate)
+		default:
+			v.Money += "No " + tax.Inline() + " is added, because no tax rate is set."
 		}
 	}
 	h.show(w, r, http.StatusOK, v)

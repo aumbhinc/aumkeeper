@@ -62,7 +62,7 @@ const (
 
 // Register adds the performance routes to mux, each wrapped by wrap (for
 // example sign-in checks).
-func (h *PerformanceHandler) Register(mux *http.ServeMux, wrap func(http.Handler) http.Handler) {
+func (h *PerformanceHandler) Register(mux Router, wrap func(http.Handler) http.Handler) {
 	if wrap == nil {
 		wrap = func(h http.Handler) http.Handler { return h }
 	}

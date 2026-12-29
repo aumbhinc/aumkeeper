@@ -180,6 +180,12 @@ func TestReorderListEmptyAndErrors(t *testing.T) {
 	if out := runReorder(t, reorderTool(t, &fakeProducts{}), owner, `{}`); out.Total != 0 || out.NoReorderLevel != 0 || strings.Contains(out.Message, "no reorder level") {
 		t.Errorf("empty catalog = %+v", out)
 	}
+	// A dish is cooked when it's ordered: no reorder level is missing (#1158).
+	dish := product(3, 3, "Fried chicken", 0, 0, 9, active)
+	dish.MadeToOrder = true
+	if out := runReorder(t, reorderTool(t, &fakeProducts{byWS: map[int][]domain.Product{3: {dish}}}), owner, `{}`); out.Total != 0 || out.NoReorderLevel != 0 {
+		t.Errorf("a dish = %+v", out)
+	}
 
 	// Strict input: unknown fields, a workspace named by the caller, bad limits.
 	for _, in := range []string{`{"workspace_id":8}`, `{"limit":-1}`, `{"limit":201}`, `{"limit":"all"}`, `{"product":"Tea"}`, `{} {}`, `[]`} {

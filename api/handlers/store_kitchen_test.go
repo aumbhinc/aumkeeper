@@ -70,12 +70,13 @@ func TestKitchenLayoutPutsFoodFirst(t *testing.T) {
 }
 
 // A store that has not chosen the layout keeps its page, floating Aum
-// button included.
+// button included. It shares the drawings for products without a photo
+// (#1729), and nothing else of the kitchen's.
 func TestStandardLayoutUnchangedByKitchen(t *testing.T) {
 	v := kitchenView()
 	v.applyTheme(domain.StoreTheme{})
 	page := renderStore(t, v)
-	for _, no := range []string{"kitchen-", "food-icon", "data-launcher", "data-aum-open", "open 24 hours"} {
+	for _, no := range []string{"kitchen-", "data-launcher", "data-aum-open", "open 24 hours"} {
 		if strings.Contains(page, no) {
 			t.Errorf("standard page contains %q", no)
 		}

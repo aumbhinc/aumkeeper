@@ -251,17 +251,19 @@ func TestStorefrontCartAcceptance(t *testing.T) {
 	exec(`INSERT INTO products (workspace_id, sku, name, price, stock_quantity, status, online_published, online_pickup, online_price, category)
 		SELECT workspace_id, 'BULK-' || g, 'Bulk item ' || g, 1, 5, 'active', TRUE, TRUE, 1, 'Bulk' FROM products, generate_series(1, 105) g WHERE id = $1`, coffee)
 	articles := func(b string) int { return strings.Count(b, `<article class="commerce-product">`) }
+	// A page holds 36 (#1729): 105 products are three pages, the last of 33.
 	first := get(shopper, store+"?q=bulk")
-	next := regexp.MustCompile(`href="(\?after=[^"]+)"`).FindStringSubmatch(first)
-	if articles(first) != 100 || next == nil {
-		t.Fatalf("page one: %d products, more link %v", articles(first), next)
+	next := regexp.MustCompile(`href="/shop/corner-shop(\?[^"#]+)#products-heading" rel="next"`).FindStringSubmatch(first)
+	if articles(first) != 36 || next == nil {
+		t.Fatalf("page one: %d products, next link %v", articles(first), next)
 	}
 	link := html.UnescapeString(next[1])
-	if !strings.Contains(link, "q=bulk") {
+	if !strings.Contains(link, "q=bulk") || !strings.Contains(link, "page=2") {
 		t.Errorf("the search is lost on the next page: %s", link)
 	}
 	second := get(shopper, store+link)
-	if articles(second) != 5 || strings.Contains(second, "More products") || strings.Contains(first+second, "Oat milk") {
-		t.Errorf("page two: %d products (want 5), or a hidden product shown", articles(second))
+	third := get(shopper, store+"?q=bulk&page=3")
+	if articles(second) != 36 || articles(third) != 33 || strings.Contains(third, `rel="next"`) || strings.Contains(first+second+third, "Oat milk") {
+		t.Errorf("pages two and three: %d and %d products (want 36 and 33), or a hidden product shown", articles(second), articles(third))
 	}
 }

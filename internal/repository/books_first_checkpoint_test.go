@@ -78,7 +78,7 @@ func TestBooksFirstCheckpoint(t *testing.T) {
 	suffix := strconv.FormatInt(time.Now().UnixNano(), 36)
 
 	for _, w := range []int{f.ws.ID, f.other.ID} {
-		if err := f.orders.SetTaxRate(ctx, w, 0); err != nil {
+		if err := setTestRate(ctx, f.orders, w, 0); err != nil {
 			t.Fatal(err)
 		}
 		if err := accounting.SeedCatalog(ctx, pool, int64(w)); err != nil {

@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"math"
+	"regexp"
 	"slices"
 	"strings"
 	"time"
@@ -140,6 +141,8 @@ func orderError(err error) error {
 	switch {
 	case errors.As(err, &dated):
 		return &SaleDateError{Today: dated.Today}
+	case errors.As(err, &short) && short.SoldOut:
+		return &FieldError{"items", short.Product + " is marked sold out. Put it back on sale from its product page to sell it."}
 	case errors.As(err, &short):
 		return &FieldError{"items", fmt.Sprintf("Not enough stock: only %d of %s left.", short.Available, short.Product)}
 	case errors.Is(err, repository.ErrNotFound):
@@ -260,6 +263,38 @@ func (s *OrderService) PlacedWith(ctx context.Context, workspaceID int, token st
 	return s.repo.PlacedWith(ctx, workspaceID, token)
 }
 
+// KeyClosed reports whether an order form's one-time key was used up
+// without placing an order: its sale was parked or started over.
+func (s *OrderService) KeyClosed(ctx context.Context, workspaceID int, token string) (bool, error) {
+	if workspaceID <= 0 {
+		return false, ErrNoWorkspace
+	}
+	return s.repo.KeyClosed(ctx, workspaceID, clientKey(token))
+}
+
+// StartOver uses up an order form's one-time key, so a charge still on its
+// way with it can't be recorded after the sale is rung up again. It returns
+// the order the key placed, or 0 when it placed none and now never will.
+func (s *OrderService) StartOver(ctx context.Context, workspaceID int, token string, by domain.User) (int, error) {
+	if workspaceID <= 0 {
+		return 0, ErrNoWorkspace
+	}
+	if !saleKey.MatchString(token) {
+		return 0, ErrSaleKey
+	}
+	return s.repo.CloseKey(ctx, workspaceID, by.ID, clientKey(token))
+}
+
+// ErrSaleKey is returned by StartOver for a key no order form was given.
+var ErrSaleKey = errors.New("not an order form's one-time key")
+
+var saleKey = regexp.MustCompile(`^[A-Za-z0-9_-]{1,64}$`)
+
+// clientKey is a one-time key as it is stored with an order.
+func clientKey(token string) string {
+	return token[:min(len(token), MaxClientToken)]
+}
+
 // TaxRate is the workspace's sales tax rate in percent.
 func (s *OrderService) TaxRate(ctx context.Context, workspaceID int) (float64, error) {
 	if workspaceID <= 0 {
@@ -268,19 +303,37 @@ func (s *OrderService) TaxRate(ctx context.Context, workspaceID int) (float64, e
 	return s.repo.TaxRate(ctx, workspaceID)
 }
 
+// SaleTax is how the workspace's next sale is taxed: the rate, and whether
+// its prices already include the tax.
+func (s *OrderService) SaleTax(ctx context.Context, workspaceID int) (domain.SaleTax, error) {
+	if workspaceID <= 0 {
+		return domain.SaleTax{}, ErrNoWorkspace
+	}
+	return s.repo.SaleTax(ctx, workspaceID)
+}
+
+// TaxAsked reports whether the business still has to say what tax it charges.
+func (s *OrderService) TaxAsked(ctx context.Context, workspaceID int) (bool, error) {
+	if workspaceID == 0 {
+		return false, ErrNoWorkspace
+	}
+	return s.repo.TaxAsked(ctx, workspaceID)
+}
+
 // ErrTaxRate is returned by SetTaxRate for a rate out of range.
 var ErrTaxRate = fmt.Errorf("enter a sales tax rate from 0 to %d%%, such as 8.25", domain.MaxSalesTaxRate)
 
 // SetTaxRate sets the workspace's sales tax rate in percent (up to three
-// decimals). It applies to orders placed from now on.
-func (s *OrderService) SetTaxRate(ctx context.Context, workspaceID int, rate float64) error {
+// decimals). It applies to orders placed from now on. Only someone who may
+// change the financial settings can: anyone else gets repository.ErrNotFound.
+func (s *OrderService) SetTaxRate(ctx context.Context, workspaceID, userID int, rate float64) error {
 	if workspaceID <= 0 {
 		return ErrNoWorkspace
 	}
 	if math.IsNaN(rate) || rate < 0 || rate > domain.MaxSalesTaxRate {
 		return ErrTaxRate
 	}
-	return s.repo.SetTaxRate(ctx, workspaceID, math.Round(rate*1000)/1000)
+	return s.repo.SetTaxRate(ctx, workspaceID, userID, math.Round(rate*1000)/1000)
 }
 
 // ListOrders returns a workspace's most recent orders, newest first.
@@ -319,6 +372,11 @@ var ErrOrderStatus = errors.New("only open orders can be fulfilled or cancelled"
 // that has an invoice that is not void.
 var ErrOrderInvoiced = errors.New("void the order's invoice before cancelling it")
 
+// ErrOrderInvoiceVoided is returned by SetOrderStatus when fulfilling an
+// order whose invoice was voided: it can't have a second one, so nothing
+// changes (#1662).
+var ErrOrderInvoiceVoided = errors.New("the order's invoice was voided; cancel it and place a new order")
+
 // SetOrderStatus marks an open order fulfilled or cancelled (cancelling
 // restocks it). repository.ErrNotFound for an unknown order.
 func (s *OrderService) SetOrderStatus(ctx context.Context, workspaceID, orderID int, status string) error {
@@ -334,6 +392,8 @@ func (s *OrderService) SetOrderStatus(ctx context.Context, workspaceID, orderID 
 		return ErrOrderStatus
 	case errors.Is(err, repository.ErrOrderInvoiced):
 		return ErrOrderInvoiced
+	case errors.Is(err, repository.ErrOrderInvoiceVoided):
+		return ErrOrderInvoiceVoided
 	}
 	return err
 }

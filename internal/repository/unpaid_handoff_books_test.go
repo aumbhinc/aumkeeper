@@ -25,7 +25,7 @@ func TestUnpaidHandoffReachesTheBooks(t *testing.T) {
 	// The store's business day, which need not be the UTC one.
 	day := today.AddDate(0, 0, -1)
 	suffix := strconv.FormatInt(time.Now().UnixNano(), 36)
-	if err := f.orders.SetTaxRate(ctx, f.ws.ID, 5); err != nil {
+	if err := f.orders.SetTaxRate(ctx, f.ws.ID, f.actor.ID, 5); err != nil {
 		t.Fatal(err)
 	}
 	slug := "unpaid-" + suffix

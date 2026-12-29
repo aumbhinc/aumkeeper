@@ -31,6 +31,10 @@ type ProductsHandler struct {
 	ProductService *services.ProductService // nil when no database is configured
 	// Online is the online store's database; nil hides it on product pages.
 	Online repository.CommerceDB
+	// Ingredients keeps what made-to-order dishes use; nil hides it (#1529).
+	Ingredients *services.IngredientService
+	// TaxCategories lists the business's tax categories; nil offers none.
+	TaxCategories TaxCategoryLister
 }
 
 func NewProductsHandler(r *render.Renderer, svc *services.ProductService) *ProductsHandler {
@@ -151,7 +155,7 @@ func (h *ProductsHandler) loadCatalog(r *http.Request, data *render.RenderData) 
 		if err != nil {
 			return err
 		}
-		data.Products, data.ProductsSummary = productRows(products)
+		data.Products, data.ProductsSummary = productRows(r, products)
 		return nil
 	}
 	categories, err := h.ProductService.ProductCategories(ctx, ws, false)
@@ -162,7 +166,7 @@ func (h *ProductsHandler) loadCatalog(r *http.Request, data *render.RenderData) 
 	if err != nil {
 		return err
 	}
-	data.Products, _ = productRows(products)
+	data.Products, _ = productRows(r, products)
 	data.ProductsPaged = true
 	data.ProductsFound, data.ProductsNext = found, nextOffset(0, len(products), found)
 	data.ProductsSummary = render.ProductsSummary{
@@ -226,7 +230,7 @@ func (h *ProductsHandler) rows(w http.ResponseWriter, r *http.Request) {
 	}
 	// The account picks the business's currency (#1581).
 	data := &render.RenderData{Account: accountFor(r), ProductsCanSeeCost: canPrice(r), ProductsFound: found}
-	data.Products, _ = productRows(products)
+	data.Products, _ = productRows(r, products)
 	data.ProductsNext = nextOffset(query.Offset, len(products), found)
 	h.addAges(r, data.Products)
 	w.Header().Set("Cache-Control", "private, no-store")
@@ -398,7 +402,7 @@ func initial(name string) string {
 }
 
 // productRows builds the catalog rows and their totals.
-func productRows(products []domain.Product) ([]render.ProductRow, render.ProductsSummary) {
+func productRows(r *http.Request, products []domain.Product) ([]render.ProductRow, render.ProductsSummary) {
 	var (
 		rows []render.ProductRow
 		sum  render.ProductsSummary
@@ -422,14 +426,18 @@ func productRows(products []domain.Product) ([]render.ProductRow, render.Product
 			ID:          p.ID, SKU: p.SKU, Name: p.Name, Description: p.Description,
 			Category: p.Category, Unit: p.Unit, Price: p.Price, Cost: p.Cost,
 			StockQuantity: p.StockQuantity, ReorderLevel: p.ReorderLevel,
-			Status: p.Status, LowStock: p.NeedsReorder(), OutOfStock: p.OutOfStock(), NotCounted: p.NotCounted,
+			Status: p.Status, LowStock: p.NeedsReorder(), OutOfStock: p.OutOfStock(), NotCounted: p.NotCounted, MadeToOrder: p.MadeToOrder, SoldOut: p.SoldOut,
 			ImageURL: productImageURL(p), ThumbURL: productThumbURL(p), Initial: initial(p.Name),
 		}
-		// The template shows these three only to those who may see cost.
-		row.Margin, row.HasMargin = margin(p.Price, p.Cost)
-		row.Markup, _ = markup(p.Price, p.Cost)
-		row.BelowCost = belowCost(p.Price, p.Cost)
+		// The template shows these three only to those who may see cost. With
+		// prices that include tax, the business keeps the price less the tax.
+		kept := keptPrice(r, p.Price, p.Tax)
+		row.Margin, row.HasMargin = margin(kept, p.Cost)
+		row.Markup, _ = markup(kept, p.Cost)
+		row.BelowCost = belowCost(kept, p.Cost)
 		switch {
+		case p.MadeToOrder:
+			row.StockPercent = 100
 		case p.StockQuantity <= 0:
 			row.StockPercent = 0
 		case p.ReorderLevel > 0:
@@ -452,7 +460,7 @@ func productRows(products []domain.Product) ([]render.ProductRow, render.Product
 				sum.LowNames = append(sum.LowNames, p.Name)
 			}
 		}
-		if p.Status == domain.ProductStatusActive && p.ReorderLevel <= 0 {
+		if p.Status == domain.ProductStatusActive && !p.MadeToOrder && p.ReorderLevel <= 0 {
 			sum.NoReorderLevel++
 		}
 		if p.Status == domain.ProductStatusActive && p.NotCounted {
@@ -472,7 +480,7 @@ func productRows(products []domain.Product) ([]render.ProductRow, render.Product
 		if row.OutOfStock {
 			sum.OutOfStock++
 		}
-		if p.StockQuantity > 0 {
+		if p.StockQuantity > 0 && !p.MadeToOrder {
 			sum.CostValue += p.Cost * float64(p.StockQuantity)
 			sum.RetailValue += p.Price * float64(p.StockQuantity)
 		}

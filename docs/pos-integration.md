@@ -142,7 +142,7 @@ Not handled yet: two shifts of one day in two files (keep them as two registers,
 
 ## Schema
 
-Migration `202612250130_pos_imports`:
+Migration `202612290915_pos_imports`:
 
 | Table | Holds | Keys |
 |---|---|---|

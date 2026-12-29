@@ -5,6 +5,7 @@ import (
 	"errors"
 	"time"
 
+	"aumkeeper/internal/accounting"
 	"aumkeeper/internal/config"
 	"aumkeeper/internal/domain"
 	"aumkeeper/internal/repository"
@@ -53,6 +54,18 @@ func (s *ReportService) Executive(ctx context.Context, workspaceID int, from, to
 	start := config.BusinessDayStart(from, loc)
 	end := config.BusinessDayStart(to.AddDate(0, 0, 1), loc)
 	return s.repo.Executive(ctx, workspaceID, from, to, s.Today(ctx), start, end)
+}
+
+// TaxOnBooks returns the tax on sales and purchases in the books for
+// [from, to] (inclusive dates, #1538). Read-only.
+func (s *ReportService) TaxOnBooks(ctx context.Context, workspaceID int, from, to time.Time) (accounting.TaxOnBooks, error) {
+	if workspaceID <= 0 {
+		return accounting.TaxOnBooks{}, ErrNoWorkspace
+	}
+	if to.Before(from) || to.Sub(from) > (MaxReportDays-1)*24*time.Hour {
+		return accounting.TaxOnBooks{}, ErrReportRange
+	}
+	return s.repo.TaxOnBooks(ctx, workspaceID, from, to)
 }
 
 // Waste returns the stock taken out as damaged, expired or lost in

@@ -52,6 +52,7 @@ Owners and admins tap **Invoice photo** in the command bar (on a phone it opens 
 
 - **What is read:** supplier, invoice number, each goods line (item as printed, quantity, units per case, unit cost, line total), subtotal and total. Amounts are cents. Shipping, tax, deposits and discounts are not lines.
 - **Uncertain fields** are listed per line and for the header: anything the model marked unclear, anything out of range or not a plain amount (dropped, never guessed), and every figure in a sum that does not add up (quantity × unit cost ≠ line total; lines ≠ subtotal, or ≠ total when no subtotal is printed). Each mismatch also gets a sentence in `problems`. The page shows the photo beside the editable lines and marks these fields.
+- **Another currency** → 422 with a question in `message` and no draft (docs/currency.md).
 - **Failures:** not an image → 400; over 5 MB → 413; nothing readable (blurry, cut off, not an invoice) → 422 with `retake`; provider error or timeout → 502 with `retry` and `retake`. The command bar keeps the typed text in all cases.
 - **Nothing is recorded.** "Use these lines" sends the corrected lines as `invoice_text` to `POST /assistant/command`, which only proposes an invoice draft. Receiving stock is a separate, approved step (#572, #567).
 - **Access:** session workspace only; members and store logins get 403 before the photo is read. 20 requests per minute, shared with commands.
@@ -65,10 +66,11 @@ The server does not store invoice photos. The upload is read into memory for the
 An `invoice_draft` matches every line to this workspace's catalog and shows what the new cost does to the margin. It is read-only: nothing is received and no cost changes.
 
 - **Matching.** A SKU or barcode printed on the line wins (the product's own or one of its packs'). Otherwise the line is matched like a sale (exact name, or every word found in a name), then by a product whose whole name appears in the description. Only active products match. Each line has a `status`: `matched` (with `match`), `ambiguous` (with up to five `choices`) or `unmatched`. A line with more than one candidate is never picked for the owner; `unresolved` counts those lines.
-- **Cases.** The model reports the line as printed: `quantity`, `unit_cost` of one counted item, and `units_per_case` (0 for single units). The server does the arithmetic in cents: `match.units` = quantity × units per case, and `match.new_unit_cost` = case cost ÷ units, kept to four decimals as stock receipts do. `match.pack` names the product's own pack of that size, if it has one.
+- **Cases.** The model reports the line as printed: `quantity`, `unit_cost` of one counted item, and `units_per_case` (0 for single units). The server does the arithmetic in cents: `match.units` = quantity × units per case, and `match.new_unit_cost` = case cost ÷ units, kept to four decimals as stock receipts do. `match.pack` names the product's own pack of that size, if it has one. A pack's code on the line never gives a case size: only the invoice does (#1743).
 - **Cost and margin.** `match` carries `price` (retail, per unit), `old_unit_cost` and `new_unit_cost`, and `old_margin` and `new_margin` in percent, (price − cost) ÷ price. At $10 retail a cost going from $6 to $7 shows 40% → 30% with the `margin_drop` flag, and `margin_drops` counts such lines. Other flags: `below_cost` (the new cost is at or above the retail price) and `no_price`. Both unit costs keep four decimals, and `margin_drop` is set only when the new unit cost is higher than the old one at that precision. A product with no cost on file has no old margin. `check` is the sentence shown for a line that needs a look. The new margin is at the invoice's cost; receiving averages cost with the stock on hand (#434), so the saved cost can be lower.
 - **Access.** Owners and admins only, checked before the catalog is read; products, prices and costs come from the session's workspace only.
-- **Not yet (#572).** Choosing the product for an ambiguous or unmatched line in the card, a warning for an invoice number already received, and the confirm-once step that receives the stock and updates the costs together.
+- **Receiving them (#1733).** "Receive these and record the bill" posts the matched lines, the supplier and, from a photo, the invoice number and clearly read total to `/purchasing/buy`, which opens filled in. A line read as cases goes as cases, with the case size and the cost of one case (#1743); one whose case cost is not in whole cents, or whose case size is not a possible one, is left out and listed. Lines flagged `below_cost` are left out and listed, because a case is often read as one unit. The server looks every product up again. Nothing is recorded until the owner has seen the check screen, and confirms; an invoice number already recorded can't be confirmed.
+- **Not yet (#572).** Choosing the product for an ambiguous or unmatched line in the card: those are listed on the form to add by hand.
 
 ## Rules
 
@@ -93,7 +95,7 @@ An `invoice_draft` matches every line to this workspace's catalog and shows what
 ## Not yet
 
 - Per-business usage metering and limits for billing.
-- Restock posting from a matched supplier invoice (#572); customer matching and split payments (#571).
+- Choosing the product for an unmatched invoice line in the card (#572); customer matching and split payments (#571).
 
 ## Aum: one assistant on every page (#604)
 
@@ -154,7 +156,7 @@ Every model call (command bar, photos, field guide, website helper, and the sess
 | The public website helper, per UTC day | $3 | `AI_PUBLIC_DAILY_CAP_CENTS` |
 | The whole platform, per UTC day | $50 | `AI_PLATFORM_DAILY_CAP_CENTS` |
 
-`AI_SPEND_KILL=1` stops every model call at once (an emergency stop; it works even without a database). An owner's own cap (`ai_spend_limits`) can only lower the plan's. After the call, the reservation becomes the actual cost from the reported tokens, with cache writes at 1.25x or 2x and every server-side fallback attempt included ([ai-cost-audit.md](ai-cost-audit.md)); a failed call is released; an unsettled reservation stops counting after 15 minutes.
+`AI_SPEND_KILL=1` stops every model call at once (an emergency stop; it works even without a database). An owner's own cap (`ai_spend_limits`) can only lower the plan's. After the call, the reservation becomes the actual cost from the reported tokens, with cache writes at 1.25x or 2x and every server-side fallback attempt included ([ai-cost-audit.md](ai-cost-audit.md)); a failed call is released; one we stopped waiting for counts at its worst case, since it may still be billed; an unsettled reservation stops counting after 15 minutes.
 
 Prices: `AI_PRICES="model=in:out,prefix*=in:out"`, in cents per million tokens. A model not listed is priced at a deliberately high fallback ($15 in, $75 out per million tokens), so costs are never under-estimated. Set real prices for the models in use. The caps above are placeholders until the founder sets them.
 
@@ -173,3 +175,16 @@ When a business reaches its cap, the command bar says so and does not offer a re
 - A conversation's rows reference the person's membership: removing the person from the business, deleting the person, or deleting the business deletes their conversations there.
 - Limits: titles up to 120 characters (cut), messages 1 to 12,000 characters with the role `user` or `assistant`, 200 messages per conversation, 200 conversations per person per business.
 - Retention: `PurgeExpired` removes conversations with no activity for 90 days (`DefaultRetention`), oldest first, in batches of 500. A person can delete one conversation or all of theirs in the business.
+
+## Menus into products (#1103)
+
+Owners and administrators open **Import products** and, under **From a menu**, give a web address, a PDF, or up to 4 photos. A menu kept as Excel or CSV goes to the ordinary file import. `POST /products/import/menu` answers at once with the import's page; the reading runs in the background and must finish within 90 seconds of the tap (`menuBudget`). The log line `menu import … products read in …s` is the measurement of that target.
+
+- **One flow.** What is read becomes a product import (#627): `services/menu_import.go` adds the reading, the owner's corrections and how a menu is stored. Duplicate checks, adding, history and undo are the import's own.
+- **Nothing made up.** From a web page, a name, size or description that isn't in the page's text is dropped by Go code (`assistant.CheckMenu`), and so is a price that isn't printed beside its item. Notes name what was left out. A PDF or photo has no text to compare with, so the page tells the owner to check every line. A price that isn't printed is blank, never 0. A menu in another currency gets blank prices; nothing is converted.
+- **Nutrition and allergens** are never read, and a description that mentions them is left out. The page says to get them from the brand.
+- **Someone else's content.** Pictures are never copied. Descriptions are kept only when the owner ticks that they may use them, which is recorded on the import (`wording_allowed`).
+- **For sale only when confirmed.** Menu products are made to order (#1158), so they need no stock count, and carry the specification `Source: Menu`. One with a price is for sale at the counter only if the owner ticked *I've checked the prices and they are right*. Every other one is a draft. Nothing goes on the online store.
+- **Web addresses** are fetched by `internal/menufetch`: public addresses on ports 80 and 443 only, checked when connecting and on every redirect, 10 MB and 15 seconds at most. Only the first 120 kB of text is kept, and the work of matching names and prices is bounded whatever the page says.
+- **Limits.** Part of Aum (Intelligent or the first month), metered as `menu_import`. One menu at a time per business, 400 products per menu, 20 pages per PDF (where they can be counted). The PDF or photo stays in memory and is never stored.
+- **Measuring it.** `ANTHROPIC_API_KEY=… AI_PRICES=… go run ./cmd/menueval cmd/menueval/testdata/*.json` reads the Krispy Krunchy web page, a made-up PDF and a simulated phone photo with the real model, one call each, and prints products and prices right, time, tokens and cost. Add a case for a real photo: a JSON file with `files` and the `items` printed on it. It touches no database.

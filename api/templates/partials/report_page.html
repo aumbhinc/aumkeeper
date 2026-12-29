@@ -230,3 +230,28 @@ a.tag{color:var(--action);min-height:28px}
 })();
 </script>
 {{ end }}
+
+{{/* accountant_links: on the reports, where an accountant starts, what the
+     phone's tab bar has no room for (issue 1537). Wide screens have the side
+     menu. */}}
+{{ define "accountant_links" }}
+<style>
+.acct-links{margin:0 0 14px}
+.acct-links p{margin:0 4px 8px;color:var(--text-muted);font-size:15px;line-height:1.4}
+.acct-links ul{display:flex;flex-wrap:wrap;gap:8px;list-style:none;margin:0;padding:0}
+.acct-links form{margin:0}
+.acct-links a,.acct-links button{display:flex;align-items:center;min-height:44px;padding:0 14px;box-sizing:border-box;border:0;border-radius:12px;background:var(--surface);color:var(--action);font:inherit;font-size:15px;font-weight:600;text-decoration:none;cursor:pointer}
+@media (min-width:1024px){.acct-links{display:none}}
+@media print{.acct-links{display:none}}
+</style>
+<nav class="acct-links" aria-label="Your pages">
+  <p>You're the accountant for {{ .Account.WorkspaceName }}: you can read and download, not change records.</p>
+  <ul>
+    <li><a href="/invoices">Invoices</a></li>
+    <li><a href="/cash-drawer">Cash drawer</a></li>
+    <li><a href="/account/two-factor">Two-factor</a></li>
+    <li><a href="/help">Help</a></li>
+    <li><form method="POST" action="/auth/logout"><button type="submit">Sign out</button></form></li>
+  </ul>
+</nav>
+{{ end }}

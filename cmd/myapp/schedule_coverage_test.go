@@ -100,7 +100,9 @@ func TestScheduleCoverage(t *testing.T) {
 	for _, d := range []string{"14", "15", "16", "17", "18", "19"} {
 		add(ben, "2030-01-"+d, "09:00", "17:00")
 	}
-	add(ben, "2030-01-20", "22:00", "23:30")
+	// Ana takes it, so Ben stays at 40 hours: past that the owner is also
+	// asked about overtime, which has its own test (#1738).
+	add(ana, "2030-01-20", "22:00", "23:30")
 	add(ana, "2030-01-14", "05:00", "13:00") // overlaps her overnight shift
 	add(cy, "2030-01-16", "12:00", "16:00")
 	if _, err := pool.Exec(ctx, `UPDATE staff SET status = 'inactive' WHERE id = $1`, cy); err != nil {

@@ -257,6 +257,15 @@ func main() {
 			pickupMail := &pickupmail.Sender{DB: pool, Mail: mail.FromEnv(), BaseURL: os.Getenv("BASE_URL")}
 			emails.run(func() { pickupMail.Run(ctx, 30*time.Second, time.Minute) })
 
+			// AumKeeper's team hears that an owner sent their answers
+			// (#1570); a failed email is tried again.
+			team := os.Getenv("SALES_EMAIL")
+			if team == "" {
+				team, _, _ = strings.Cut(os.Getenv("ADMIN_EMAILS"), ",")
+			}
+			questionnaireMail := &handlers.QuestionnaireMailer{Pool: pool, Mail: mail.FromEnv(), To: strings.TrimSpace(team), BaseURL: os.Getenv("BASE_URL")}
+			emails.run(func() { questionnaireMail.Run(ctx, 30*time.Second) })
+
 			// Online pickup orders past the deadline in their store's rules
 			// are cancelled and their stock returns (#527, #1556): not
 			// accepted in time (48 hours unless the owner chose otherwise),
@@ -387,6 +396,28 @@ func buildRoutes(renderer *render.Renderer, pool *pgxpool.Pool) http.Handler {
 // its worker; tests that build routes never do.
 var aumEngine atomic.Pointer[aumtools.Engine]
 
+// routeMux is a ServeMux that remembers what was registered, so a test can
+// try every route as every role (#1537).
+type routeMux struct {
+	*http.ServeMux
+	patterns []string
+}
+
+func newRouteMux() *routeMux { return &routeMux{ServeMux: http.NewServeMux()} }
+
+func (m *routeMux) Handle(pattern string, h http.Handler) {
+	m.patterns = append(m.patterns, pattern)
+	m.ServeMux.Handle(pattern, h)
+}
+
+func (m *routeMux) HandleFunc(pattern string, h func(http.ResponseWriter, *http.Request)) {
+	m.Handle(pattern, http.HandlerFunc(h))
+}
+
+// appRoutes is the app's and the store pages' routes as built last. Only
+// tests read it.
+var appRoutes atomic.Pointer[[]*routeMux]
+
 func buildRoutesWithMailer(renderer *render.Renderer, pool *pgxpool.Pool, mailer mail.Mailer) http.Handler {
 	var staffService *services.StaffService
 	var timeClockService *services.TimeClockService
@@ -491,8 +522,8 @@ func buildRoutesWithMailer(renderer *render.Renderer, pool *pgxpool.Pool, mailer
 	}
 	teamHandler := handlers.NewTeamHandler(renderer, teamService, baseURL, devMode)
 
-	mux := http.NewServeMux()
-	shopMux := http.NewServeMux()
+	mux, shopMux := newRouteMux(), newRouteMux()
+	appRoutes.Store(&[]*routeMux{mux, shopMux})
 
 	// Static files
 	static := http.StripPrefix(
@@ -664,6 +695,10 @@ func buildRoutesWithMailer(renderer *render.Renderer, pool *pgxpool.Pool, mailer
 		shopMux.Handle("GET /shop/{slug}/branding/{kind}", httpsec.RateLimit(shopPhotos, time.Minute, handlers.NewPublicStorefrontBrandHandler(pool)))
 		shopMux.Handle("POST /shop/{slug}/cart", write(handlers.NewCartHandler(pool, ordersEnabled)))
 		shopMux.Handle("GET /shop/{slug}/cart", browse(handlers.NewCartHandler(pool, ordersEnabled)))
+		// Aum in the store (#1746): finds products and changes the cart in
+		// the visitor's words. No AI model; its own allowance.
+		shopAum := handlers.NewRateLimiter(30, time.Minute).WithStore(rateStore, "shop-aum")
+		shopMux.Handle("POST /shop/{slug}/aum", httpsec.RateLimit(shopAum, time.Minute, handlers.NewShopAumHandler(pool, ordersEnabled)))
 		shopMux.Handle("GET /shop/{slug}/cart/checkout", write(handlers.NewGuestCheckoutHandlerWithOrders(pool, ordersEnabled, checkoutKey)))
 		// Without the flag the checkout stays read-only: POST is not registered,
 		// so the mux answers 405 as it did before orders existed.
@@ -700,10 +735,13 @@ func buildRoutesWithMailer(renderer *render.Renderer, pool *pgxpool.Pool, mailer
 	if pool != nil {
 		pageEnts = services.NewEntitlementService(repository.NewEntitlementRepository(repository.New(pool)))
 	}
-	protect := func(h http.Handler) http.Handler {
-		return handlers.RequireWorkspace(onboardingService,
-			handlers.WithEntitlement(pageEnts, render.AumDrafting, handlers.RequireWritable(h)))
+	protectWith := func(offered func() bool) func(http.Handler) http.Handler {
+		return func(h http.Handler) http.Handler {
+			return handlers.RequireWorkspace(onboardingService,
+				handlers.WithEntitlement(pageEnts, offered, handlers.RequireWritable(h)))
+		}
 	}
+	protect := protectWith(render.AumDrafting)
 	// pages is protect without the read-only check, for pages that stay
 	// open when saving is blocked (data, billing, admin).
 	pages := func(h http.Handler) http.Handler {
@@ -785,6 +823,12 @@ func buildRoutesWithMailer(renderer *render.Renderer, pool *pgxpool.Pool, mailer
 	mux.Handle("POST "+handlers.DashboardLifecyclePath, dashboardHandler)
 	if pool != nil {
 		mux.Handle("POST /owner-decisions/{id}", protect(handlers.NewOwnerDecisionHandler(repository.NewOwnerDecisionRepository(repository.New(pool)))))
+		// The owner's recommendations and brief (#1467). pages, not
+		// protect: a read-only business can still read them.
+		ownerAdvice := pages(handlers.NewAdviceHandler(renderer, repository.NewAdviceRepository(pool)))
+		mux.Handle("GET "+handlers.AdvicePath, ownerAdvice)
+		mux.Handle("GET "+handlers.BriefPath, ownerAdvice)
+		mux.Handle("POST "+handlers.AdvicePath, protect(handlers.NewAdviceHandler(renderer, repository.NewAdviceRepository(pool))))
 		reviewBusiness := protect(handlers.NewOwnerActivationHandler(pool))
 		mux.Handle("GET /review-business", reviewBusiness)
 		mux.Handle("POST /review-business/prices", reviewBusiness)
@@ -886,10 +930,20 @@ func buildRoutesWithMailer(renderer *render.Renderer, pool *pgxpool.Pool, mailer
 	handoffsHandler := protect(handlers.NewHandoffsHandler(checklistService))
 	mux.Handle("POST /checklists/handoff", handoffsHandler)
 	mux.Handle("POST /handoffs/{id}/resolve", handoffsHandler)
+	// Routines: work that comes back by time, shift or event (#1405).
+	var routineService *services.RoutineService
+	if pool != nil {
+		routineService = services.NewRoutineService(repository.NewRoutineRepository(repository.New(pool)), taskService, config.Location())
+	}
 	var scheduleService *services.ScheduleService
 	if pool != nil {
 		scheduleService = services.NewScheduleService(repository.NewShiftRepository(repository.New(pool)), repository.NewPayrollRepository(repository.New(pool)))
-		scheduleHandler := protect(handlers.NewScheduleHandler(renderer, scheduleService, staffService, config.Location()))
+		// A published week is checked against the routines (#1429).
+		schedulePages := handlers.NewScheduleHandler(renderer, scheduleService, staffService, config.Location()).WithRoutines(routineService)
+		schedulePages.Contact = func(ctx context.Context, workspaceID int) (string, string, error) {
+			return repository.StoreContact(ctx, pool, workspaceID)
+		}
+		scheduleHandler := protect(schedulePages)
 		mux.Handle("GET /schedule", scheduleHandler)
 		mux.Handle("POST /schedule/shifts", scheduleHandler)
 		mux.Handle("GET /schedule/shifts/{id}/edit", scheduleHandler)
@@ -897,13 +951,20 @@ func buildRoutesWithMailer(renderer *render.Renderer, pool *pgxpool.Pool, mailer
 		mux.Handle("POST /schedule/shifts/{id}/delete", scheduleHandler)
 		mux.Handle("POST /schedule/publish", scheduleHandler)
 		mux.Handle("POST /schedule/copy", scheduleHandler)
+		mux.Handle("POST /schedule/repeat", scheduleHandler)
+		mux.Handle("POST /schedule/repeat/{batch}/undo", scheduleHandler)
 	}
-	// Routines: work that comes back by time, shift or event (#1405).
-	var routineService *services.RoutineService
-	if pool != nil {
-		routineService = services.NewRoutineService(repository.NewRoutineRepository(repository.New(pool)), taskService, config.Location())
+	routinesHandler := handlers.NewRoutinesHandler(renderer, routineService, staffService, config.Location())
+	if pool != nil && reportService != nil {
+		routinesHandler.WithResults(services.NewResultsService(repository.NewRoutineRepository(repository.New(pool)), reportService, config.Location()))
 	}
-	registerRoutines(mux, protect(handlers.NewRoutinesHandler(renderer, routineService, staffService, config.Location())))
+	registerRoutines(mux, protect(routinesHandler))
+	// Whether a published week's crew can do the routines, and better
+	// times for recommended work, applied with one tap (#1429).
+	routineFit := protect(handlers.NewRoutineFitHandler(renderer, routineService, config.Location()))
+	for _, p := range []string{"GET /routines/fit", "POST /routines/fit/apply", "POST /routines/fit/undo/{batch}"} {
+		mux.Handle(p, routineFit)
+	}
 	myDayHandler := protect(handlers.NewMyDayHandler(renderer, myDayService, taskService, config.Location()).WithChecklists(checklistService).WithSchedule(scheduleService).WithRoutines(routineService))
 	mux.Handle("/myday", myDayHandler)
 	mux.Handle("/myday/", myDayHandler)
@@ -1005,10 +1066,25 @@ func buildRoutesWithMailer(renderer *render.Renderer, pool *pgxpool.Pool, mailer
 		mux.Handle("GET "+page+"/import/template", listImport)
 		mux.Handle("POST "+page+"/import/commit", listImport)
 	}
+	// Drafts and past orders from Shopify, kept apart from orders until the
+	// owner confirms one (#1756).
+	var importedService *services.ImportedOrderService
+	if pool != nil {
+		importedService = &services.ImportedOrderService{Repo: repository.NewImportedOrders(repository.New(pool)),
+			Customers: customerService, Products: productService, Location: config.Location(), Now: time.Now}
+	}
+	importedOrders := protect(handlers.NewImportedOrdersHandler(renderer, importedService))
+	mux.Handle("GET "+handlers.ImportedOrdersPath, importedOrders)
+	mux.Handle(handlers.ImportedOrdersPath+"/import", importedOrders)
+	mux.Handle("POST "+handlers.ImportedOrdersPath+"/import/commit", importedOrders)
+	mux.Handle(handlers.ImportedOrdersPath+"/{id}", importedOrders)
+	mux.Handle("POST "+handlers.ImportedOrdersPath+"/{id}/confirm", importedOrders)
+	mux.Handle("POST "+handlers.ImportedOrdersPath+"/{id}/discard", importedOrders)
 	products := handlers.NewProductsHandler(renderer, productService)
 	if pool != nil {
 		products.Online = pool
 		products.Locations = pool
+		products.TaxCategories = repository.NewFinanceRepository(repository.New(pool)).TaxCategories
 	}
 	productsHandler := protect(products)
 	mux.Handle("/products", productsHandler)
@@ -1023,7 +1099,14 @@ func buildRoutesWithMailer(renderer *render.Renderer, pool *pgxpool.Pool, mailer
 	if pool != nil {
 		// Suppliers, purchase orders, deliveries, supplier bills and payments
 		// for owners and admins (#538).
-		handlers.NewPurchasingHandler(renderer, pool, config.Location()).Register(mux, protect)
+		purchasing := handlers.NewPurchasingHandler(renderer, pool, config.Location())
+		purchasing.Assistant = assistantOn // offers "Scan an invoice" only where Aum can read one
+		// Invoice photo needs the plan check even when field drafting is off (#1751).
+		purchasing.Register(mux, protectWith(func() bool { return assistantOn || render.AumDrafting() }))
+		// What is owed to suppliers, statements, payments and credits (#1732).
+		handlers.NewPayablesHandler(renderer, pool, config.Location()).Register(mux, protect)
+		// A delivery with its bill and payment in one step (#1733).
+		handlers.NewPurchaseBuyHandler(renderer, pool, config.Location()).Register(mux, protect)
 		handlers.NewBulkEditHandler(renderer, repository.NewBulkEditRepository(repository.New(pool)), config.Location()).Register(mux, protect)
 	}
 	if pool != nil {
@@ -1042,9 +1125,12 @@ func buildRoutesWithMailer(renderer *render.Renderer, pool *pgxpool.Pool, mailer
 	mux.Handle("/products/catalog.pdf", catalogHandler)
 	mux.Handle("/products/catalog/send", catalogHandler)
 	addProduct := handlers.NewAddProductHandler(renderer, productService)
+	if pool != nil {
+		addProduct.TaxCategories = repository.NewFinanceRepository(repository.New(pool)).TaxCategories
+	}
 	mux.Handle("/addproduct", protect(addProduct))
+	importPages := handlers.NewImportProductsHandler(renderer, productService)
 	if productService != nil {
-		importPages := handlers.NewImportProductsHandler(renderer, productService)
 		if pool != nil {
 			importPages.WithImports(newProductImports(pool))
 		}
@@ -1071,6 +1157,15 @@ func buildRoutesWithMailer(renderer *render.Renderer, pool *pgxpool.Pool, mailer
 	mux.Handle("GET "+handlers.PickupQueuePath, pickupQueue)
 	mux.Handle("POST "+handlers.PickupQueuePath+"/{id}", pickupQueue)
 	mux.Handle("GET "+handlers.PickupReviewPath, protect(handlers.NewPickupReviewHandler(renderer, pickupRepo, config.Location())))
+	if pool != nil {
+		// Business settings: tax, pricing and the financial year (#1535).
+		finance := protect(handlers.NewBusinessSettingsHandler(renderer,
+			services.NewFinanceService(repository.NewFinanceRepository(repository.New(pool))), config.Location()))
+		for _, p := range []string{"GET /settings/business", "POST /settings/business", "POST /settings/business/preview",
+			"POST /settings/business/access", "GET /settings/business/tax-categories", "POST /settings/business/tax-categories", "GET /settings/business/summary", "GET /settings/business/summary.csv"} {
+			mux.Handle(p, finance)
+		}
+	}
 	mux.Handle("/addorder", ordersHandler)
 	mux.Handle("/addorder/", ordersHandler) // /addorder/tax
 	// Park and resume a counter sale (#443). More specific than /addorder/.
@@ -1133,6 +1228,13 @@ func buildRoutesWithMailer(renderer *render.Renderer, pool *pgxpool.Pool, mailer
 			goOnline.Draft = handlers.ExecProductPhoto(executor)
 		}
 		mux.Handle("POST /assistant/product-photo", aum(httpsec.RateLimit(commands, time.Minute, handlers.WithIdempotencyKey(handlers.ProductPhotoHandler(handlers.ExecProductPhoto(executor))))))
+		// Menus become product drafts the owner checks (#1103). The page
+		// itself checks the plan and says so in words, not JSON.
+		if importPages.Imports != nil {
+			importPages.Imports.WithMenus(model)
+			importPages.Ents = ents
+			mux.Handle("POST /products/import/menu", protect(httpsec.RateLimit(commands, time.Minute, importPages)))
+		}
 		mux.Handle("POST "+handlers.InvoicePhotoPath, aum(httpsec.RateLimit(commands, time.Minute, handlers.WithIdempotencyKey(handlers.InvoicePhotoHandler(handlers.ExecInvoicePhoto(executor))))))
 		toolsHandler := &handlers.AumToolsHandler{Exec: executor}
 		mux.Handle("POST /assistant/tools/{tool}", aum(httpsec.RateLimit(commands, time.Minute, http.HandlerFunc(toolsHandler.ServeRun))))
@@ -1232,7 +1334,8 @@ func buildRoutesWithMailer(renderer *render.Renderer, pool *pgxpool.Pool, mailer
 		// Targets against the real figures, for owners and admins (#465).
 		targetRepos := repository.New(pool)
 		targetService := services.NewTargetService(repository.NewTargetRepository(targetRepos), reportService, repository.NewTeamRepository(targetRepos))
-		execHandler.WithTargets(targetService)
+		execHandler.WithTargets(targetService).WithTaxCategories(repository.NewFinanceRepository(targetRepos).TaxCategories)
+		mux.Handle("GET /executive/tax", protect(&handlers.TaxReportHandler{Renderer: renderer, Reports: reportService, DB: pool}))
 		targetsHandler := protect(handlers.NewTargetsHandler(renderer, targetService))
 		mux.Handle("GET /targets", targetsHandler)
 		mux.Handle("POST /targets", targetsHandler)
@@ -1256,6 +1359,13 @@ func buildRoutesWithMailer(renderer *render.Renderer, pool *pgxpool.Pool, mailer
 	ledgerPage := handlers.NewLedgerHandler(renderer, ledgerService)
 	if pool != nil {
 		ledgerPage = ledgerPage.WithBooks(repository.NewBooksLock(repository.New(pool)))
+		// How food cost reaches the books (#1540).
+		foodStore := repository.NewFoodCostRepository(repository.New(pool))
+		ledgerPage.FoodCosts = foodStore
+		foodCosts := protect(&handlers.FoodCostsHandler{Renderer: renderer, Store: foodStore, Period: reportService.MonthToDate})
+		mux.Handle("GET "+handlers.FoodCostsPath, foodCosts)
+		mux.Handle("POST "+handlers.FoodCostsPath+"/method", foodCosts)
+		mux.Handle("POST "+handlers.FoodCostsPath+"/estimates", foodCosts)
 	}
 	ledgerHandler := protect(ledgerPage)
 	mux.Handle("/ledger", ledgerHandler)
@@ -1390,6 +1500,26 @@ func buildRoutesWithMailer(renderer *render.Renderer, pool *pgxpool.Pool, mailer
 		mux.Handle("POST /admin/prospects/{id}/items/{item}/remove", prospects)
 		mux.Handle("GET /admin/prospects/{id}/package", pages(handlers.NewAdminProspectPackageHandler(pool, billingService.IsAdmin)))
 	}
+	// The owner questionnaire (#1570): the owner's private link, the signed-in
+	// owner's approval, and staff's progress page.
+	if pool != nil {
+		answers := handlers.NewQuestionnaireHandler(pool, strings.HasPrefix(baseURL, "https://"))
+		for _, route := range []string{"GET /answers", "POST /answers/save", "POST /answers/file", "POST /answers/file/remove", "POST /answers/send", "POST /answers/reopen"} {
+			mux.Handle(route, answers)
+		}
+		ownerAnswers := protect(handlers.NewQuestionnaireOwnerHandler(pool))
+		mux.Handle("GET /online-store/answers", ownerAnswers)
+		mux.Handle("POST /online-store/answers", ownerAnswers)
+		mux.Handle("GET /online-store/answers/file/{id}", ownerAnswers)
+		staffAnswers := staffPages(handlers.NewQuestionnaireAdminHandler(pool, billingService.IsAdmin, baseURL))
+		mux.Handle("GET /admin/questionnaires", staffAnswers)
+		mux.Handle("POST /admin/questionnaires", staffAnswers)
+		mux.Handle("GET /admin/questionnaires/{id}", staffAnswers)
+		mux.Handle("GET /admin/questionnaires/{id}/file/{file}", staffAnswers)
+		mux.Handle("POST /admin/questionnaires/{id}/link", staffAnswers)
+		mux.Handle("POST /admin/questionnaires/{id}/stop", staffAnswers)
+		mux.Handle("POST /admin/questionnaires/{id}/prepare", staffAnswers)
+	}
 	// Aum Influencer registration (#1209, AI01-1): the person's own page for
 	// anyone signed in, business or not, and staff verification of
 	// credentials (ADMIN_EMAILS only).
@@ -1420,6 +1550,13 @@ func buildRoutesWithMailer(renderer *render.Renderer, pool *pgxpool.Pool, mailer
 		mux.Handle("POST /assignments/{id}/deliverables/{n}/{action}", businessAssignments)
 		adminInfluencers := staffPages(handlers.NewAdminInfluencersHandler(pool, billingService.IsAdmin))
 		mux.Handle("GET /admin/influencers", adminInfluencers)
+		adminRepo := repository.NewAdminRepository(repository.New(pool))
+		mux.Handle("GET "+handlers.AdminAdvicePath, staffPages(handlers.NewAdminAdviceHandler(handlers.AdminAdvice{
+			IsAdmin: billingService.IsAdmin,
+			Score:   repository.NewAdviceRepository(pool).Score,
+			Timing:  func(ctx context.Context) ([]growth.TaskRow, error) { return growth.TaskReport(ctx, pool) },
+			AICost:  func(ctx context.Context) (domain.AIEconomics, error) { return adminRepo.AIEconomics(ctx, time.Now()) },
+		})))
 		mux.Handle("POST /admin/influencers/credentials/{id}/verify", adminInfluencers)
 	}
 	// AumKeeper staff's overview of every business (ADMIN_EMAILS).
@@ -1660,10 +1797,11 @@ func stripeClient() services.StripeAPI {
 
 // registerRoutines adds the routine pages (#1405): setup and reports for
 // owners and admins, rounds for whoever is on shift.
-func registerRoutines(mux *http.ServeMux, h http.Handler) {
+func registerRoutines(mux handlers.Router, h http.Handler) {
 	for _, p := range []string{
-		"GET /routines", "GET /routines/report", "GET /routines/workload", "GET /routines/{id}/edit", "POST /routines/site",
+		"GET /routines", "GET /routines/report", "GET /routines/workload", "GET /routines/results", "GET /routines/week", "GET /routines/own.csv", "GET /routines/{id}/edit", "POST /routines/site",
 		"POST /routines/settings", "POST /routines/stage", "POST /routines/import",
+		"GET /routines/template",
 		"POST /routines/approve", "POST /routines/discard", "POST /routines/estimates",
 		"POST /routines/{id}/edit", "POST /routines/{id}/status",
 		"GET /rounds/{id}", "GET /rounds/{id}/photo",
