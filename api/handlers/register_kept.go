@@ -210,6 +210,7 @@ func (h *RegisterReportHandler) keep(r *http.Request, rep posreport.Report, file
 	case !save:
 		return form, 0, http.StatusOK
 	case r.PostFormValue("seen") != seen:
+		form.OtherPeriod = false // that was said of another file
 		return refuse("This file is not the one you looked at, or it was read in another way. This page now shows what it says. Check it, then keep it.")
 	case days != "":
 		return refuse(days)

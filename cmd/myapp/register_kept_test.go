@@ -249,6 +249,18 @@ func TestKeepRegisterReport(t *testing.T) {
 	if n := rows(); n != 3 {
 		t.Fatalf("%d reports are kept, want 3", n)
 	}
+	// What the owner said is about the file they looked at, not the next one.
+	unticked, ticked := `name="other-period" value="`+kiosk+`">`, `name="other-period" value="`+kiosk+`" checked>`
+	rec = keep(ownerB, undated, with(with(seen, earlier...), "other-period", kiosk, "seen", strings.Repeat("0", 64)))
+	refused("a file that wasn't shown", rec, "This file is not the one you looked at")
+	if !strings.Contains(rec.Body.String(), unticked) {
+		t.Error("another file keeps the answer about the last one")
+	}
+	rec = keep(ownerB, undated, with(with(seen, earlier...), "other-period", kiosk, "register", " "))
+	refused("no name for the register", rec, "Give the register a name")
+	if !strings.Contains(rec.Body.String(), ticked) {
+		t.Error("the same file loses the answer about it")
+	}
 	for _, same := range [][]string{{"first", day(6), "last", day(1)}, {"first", day(8), "last", day(6)}} {
 		refused("the same report again", keep(ownerB, undated, with(with(seen, same...), "register", "Kiosk", "other-period", kiosk, "answer", "replace", "known", kiosk)), "already kept a report with exactly these sales")
 	}
