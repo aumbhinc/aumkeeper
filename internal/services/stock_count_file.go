@@ -103,7 +103,8 @@ var (
 type countColumns struct {
 	row    int // index of the heading row
 	kinds  []string
-	number int // the column with the number, or -1 when cases and loose units say it
+	number int  // the column with the number, or -1 when cases and loose units say it
+	loose  bool // that column counts single units, so never packs
 	unused []string
 }
 
@@ -151,7 +152,7 @@ func readCountColumns(s sheetimport.Sheet, kind string) (c countColumns, ok bool
 		case chosen != "":
 			c.number = c.at(chosen)
 		case seen["loose"] != "":
-			c.number = c.at("loose")
+			c.number, c.loose = c.at("loose"), true
 		case kind == domain.CountShelf && seen["change"] != "":
 			return c, false, countFileError("The file has a %q column. To add or take away, choose \"Changes to add or take away\".", seen["change"])
 		case kind == domain.CountAdjustment:
@@ -264,7 +265,7 @@ func (x countIndex) code(kind, c, name string) (m countMatch, ok bool, why strin
 				all = append(all, countMatch{i, 0})
 			}
 		}
-		if slices.ContainsFunc(all, func(o countMatch) bool { return o.product != hits[0].product }) {
+		if slices.ContainsFunc(all, func(o countMatch) bool { return o != hits[0] }) {
 			return m, false, x.either(c, all)
 		}
 	}
@@ -273,6 +274,15 @@ func (x countIndex) code(kind, c, name string) (m countMatch, ok bool, why strin
 	}
 	if len(hits) == 1 {
 		m = hits[0]
+		// In a column for either, a barcode that lost its zeros can look
+		// like a SKU.
+		if kind == "code" && allDigits(c) {
+			for _, b := range x.barcodes[barcodeKey(c)] {
+				if b != m {
+					return m, false, x.either(c, []countMatch{m, b})
+				}
+			}
+		}
 		// A spreadsheet turns 00123 into 123, which may be another
 		// product's SKU: then only the name can tell them apart.
 		if near := x.zeros[numberKey(c)]; isSKU && allDigits(c) && len(near) > 1 && slices.Contains(near, m.product) {
@@ -297,7 +307,7 @@ func (x countIndex) code(kind, c, name string) (m countMatch, ok bool, why strin
 	if len(near) == 1 {
 		if kind != "barcode" {
 			for _, i := range bySKU {
-				if i != near[0].product {
+				if (countMatch{i, 0}) != near[0] {
 					return m, false, x.either(c, []countMatch{near[0], {i, 0}})
 				}
 			}
@@ -423,7 +433,7 @@ func countNumber(v string, signed bool) (n int, why string) {
 	t := strings.ReplaceAll(strings.TrimSpace(v), "−", "-")
 	negative := false
 	if len(t) > 2 && t[0] == '(' && t[len(t)-1] == ')' { // how accountants write a minus
-		negative, t = true, t[1:len(t)-1]
+		negative, t = true, strings.TrimSpace(t[1:len(t)-1])
 		if strings.HasPrefix(t, "-") || strings.HasPrefix(t, "+") {
 			return 0, "The number has to be a whole number."
 		}
@@ -585,6 +595,14 @@ func PlanCountFile(sheets []sheetimport.Sheet, products []domain.CountProduct, o
 					leave(why)
 					continue
 				}
+			}
+			if cols.loose && (pack != nil || per != 1) {
+				what := unit
+				if pack != nil {
+					what = pack.Name
+				}
+				leave(fmt.Sprintf("The line is for %s, but the column counts loose units. Use the product's own code, or name the column \"Counted\".", cutTo(what)))
+				continue
 			}
 			if pack != nil {
 				if unit != "" && per != pack.Units {

@@ -1,11 +1,15 @@
 package repository
 
 import (
+	"cmp"
 	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
+	"maps"
 	"slices"
+	"strconv"
+	"strings"
 	"time"
 
 	"aumkeeper/internal/domain"
@@ -192,13 +196,13 @@ const linesSQL = `
 	             AND nc.status = 'posted' AND nc.kind = 'count' AND nl.counted_at > l.counted_at
 	             AND NOT EXISTS (SELECT 1 FROM stock_counts nu WHERE nu.undoes = nc.id)
 	             AND (nl.counted <> l.counted OR COUNT(m.id) > 0 OR p.stock_quantity <> l.counted)),
-	       l.applied_change, p.cost::float8, NOT p.track_stock
+	       l.applied_change, p.cost::float8, NOT p.track_stock, GREATEST(l.last_movement_id, MAX(m.id))
 	FROM stock_count_lines l
 	JOIN products p ON p.id = l.product_id
 	LEFT JOIN stock_movements m ON m.product_id = l.product_id AND m.id > l.last_movement_id
 	     AND (l.movement_id IS NULL OR m.id < l.movement_id)
 	WHERE l.count_id = $1
-	GROUP BY l.count_id, l.product_id, p.name, p.sku, p.unit, l.expected, l.counted, l.counted_at, p.stock_quantity, p.cost, p.track_stock, l.applied_change
+	GROUP BY l.count_id, l.product_id, p.name, p.sku, p.unit, l.expected, l.counted, l.counted_at, p.stock_quantity, p.cost, p.track_stock, l.applied_change, l.last_movement_id
 	ORDER BY lower(p.name), l.product_id`
 
 func readLines(ctx context.Context, q interface {
@@ -213,7 +217,7 @@ func readLines(ctx context.Context, q interface {
 	for rows.Next() {
 		var l domain.StockCountLine
 		if err := rows.Scan(&l.ProductID, &l.Name, &l.SKU, &l.Unit, &l.Expected, &l.Counted, &l.CountedAt,
-			&l.Current, &l.MovedSince, &l.MovesSince, &l.CountedSince, &l.AppliedChange, &l.Cost, &l.MadeToOrder); err != nil {
+			&l.Current, &l.MovedSince, &l.MovesSince, &l.CountedSince, &l.AppliedChange, &l.Cost, &l.MadeToOrder, &l.LastMove); err != nil {
 			return nil, fmt.Errorf("scan count line: %w", err)
 		}
 		out = append(out, l)
@@ -271,18 +275,47 @@ func GetStockCount(ctx context.Context, db StockCountDB, workspaceID, id int) (d
 // the count (CountExact). A count that is already posted gets
 // ErrCountClosed and moves nothing.
 func PostStockCount(ctx context.Context, db StockCountDB, workspaceID, id int, decisions map[int]string, by domain.User) error {
-	return PostStockCountSeen(ctx, db, workspaceID, id, CountDecisions{Each: decisions, Seen: -1}, by)
+	return PostStockCountSeen(ctx, db, workspaceID, id, CountDecisions{Each: decisions}, by)
 }
 
 // CountDecisions are the choices for products that moved after they were
-// counted: one for a product, or All for those without their own. Seen is
-// LatestStockMovement from when the choices were shown. A product that moved
-// after that is asked about again, so nobody decides about a sale they have
-// not seen. A negative Seen checks nothing, and then All is not used.
+// counted: one for a product, or All for those without their own. A product
+// that moved after its choice was shown (Seen) is asked about again, so
+// nobody decides about a sale they have not seen. A nil Seen checks nothing,
+// and then All is not used.
 type CountDecisions struct {
 	Each map[int]string
 	All  string
-	Seen int64
+	Seen SeenMoves
+}
+
+// SeenMoves is the newest stock movement (StockCountLine.LastMove) of each
+// product a page asked about. It is kept per product: one product's movements
+// get their numbers while it is locked, so in the order they are saved, but
+// across products a lower number can be saved after a higher one.
+type SeenMoves map[int]int64
+
+// String is s for a form field.
+func (s SeenMoves) String() string {
+	parts := make([]string, 0, len(s))
+	for _, id := range slices.Sorted(maps.Keys(s)) {
+		parts = append(parts, fmt.Sprintf("%d.%d", id, s[id]))
+	}
+	return strings.Join(parts, "-")
+}
+
+// ParseSeenMoves reads what String wrote. What can't be read was not seen.
+func ParseSeenMoves(v string) SeenMoves {
+	s := SeenMoves{}
+	for _, part := range strings.Split(v, "-") {
+		product, move, _ := strings.Cut(part, ".")
+		id, err1 := strconv.Atoi(product)
+		n, err2 := strconv.ParseInt(move, 10, 64)
+		if err1 == nil && err2 == nil {
+			s[id] = n
+		}
+	}
+	return s
 }
 
 // PostStockCountSeen is PostStockCount for choices made on a page.
@@ -313,22 +346,6 @@ func PostStockCountSeen(ctx context.Context, db StockCountDB, workspaceID, id in
 	lines, err := readLines(ctx, tx, id)
 	if err != nil {
 		return err
-	}
-	unseen := map[int]bool{}
-	if d.Seen >= 0 {
-		rows, err := tx.Query(ctx, `
-			SELECT l.product_id FROM stock_count_lines l WHERE l.count_id = $1
-			AND EXISTS (SELECT 1 FROM stock_movements m WHERE m.product_id = l.product_id AND m.id > $2)`, id, d.Seen)
-		if err != nil {
-			return fmt.Errorf("moved since shown: %w", err)
-		}
-		var product int
-		if _, err := pgx.ForEachRow(rows, []any{&product}, func() error {
-			unseen[product] = true
-			return nil
-		}); err != nil {
-			return fmt.Errorf("moved since shown: %w", err)
-		}
 	}
 	adjust := kind == domain.CountAdjustment
 	reason := domain.StockCounted
@@ -361,11 +378,11 @@ func PostStockCountSeen(ctx context.Context, db StockCountDB, workspaceID, id in
 		// An adjustment is always the difference, whatever happened since.
 		if l.Changed() && !adjust {
 			choice := d.Each[l.ProductID]
-			if choice == "" && d.Seen >= 0 {
-				choice = d.All
-			}
-			if unseen[l.ProductID] {
-				choice = ""
+			if d.Seen != nil {
+				choice = cmp.Or(choice, d.All)
+				if d.Seen[l.ProductID] != l.LastMove {
+					choice = ""
+				}
 			}
 			switch choice {
 			case domain.CountKeepChanges:

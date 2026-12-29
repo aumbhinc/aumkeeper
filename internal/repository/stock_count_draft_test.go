@@ -189,3 +189,82 @@ func TestDraftBlockedWhenSameNumberLeftOtherStock(t *testing.T) {
 		t.Errorf("matching counts changed the stock to %d", got)
 	}
 }
+
+// A sale can get its number before another product's and be saved after it.
+// Whoever chose without seeing that sale is asked again, for a choice on the
+// product and for one on all of them, so the sale is not overwritten (#1747).
+func TestCountNeverOverwritesAnUnseenSale(t *testing.T) {
+	for _, choose := range []func(a int) CountDecisions{
+		func(a int) CountDecisions { return CountDecisions{Each: map[int]string{a: domain.CountExact}} },
+		func(int) CountDecisions { return CountDecisions{All: domain.CountExact} },
+	} {
+		f, ctx := newDraftFixture(t), context.Background()
+		a, b := f.product(t, "A"), f.product(t, "B")
+		move := func(id, change int) {
+			t.Helper()
+			if _, err := f.repo.AdjustStock(ctx, f.ws, id, change, nil, domain.StockReceived, "", f.by); err != nil {
+				t.Fatal(err)
+			}
+		}
+		stock := func() int {
+			t.Helper()
+			p, err := f.repo.Get(ctx, f.ws, a)
+			if err != nil {
+				t.Fatal(err)
+			}
+			return p.StockQuantity
+		}
+		shown := func(id int) SeenMoves {
+			t.Helper()
+			c, err := GetStockCount(ctx, f.pool, f.ws, id)
+			if err != nil {
+				t.Fatal(err)
+			}
+			seen := SeenMoves{}
+			for _, l := range c.Lines {
+				if l.Changed() {
+					seen[l.ProductID] = l.LastMove
+				}
+			}
+			if len(seen) != 1 {
+				t.Fatalf("the page asks about %d products, want 1", len(seen))
+			}
+			return ParseSeenMoves(seen.String())
+		}
+		move(a, 50)
+		move(b, 50)
+		id := f.draft(t, map[int]int{a: 49})
+		move(a, -1)
+
+		sale, err := f.pool.Begin(ctx)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer sale.Rollback(ctx)
+		if err := shareWorkspace(ctx, sale, f.ws); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := moveStock(ctx, sale, f.ws, a, -1, domain.StockSale, "", 0, f.by); err != nil {
+			t.Fatal(err)
+		}
+		move(b, -1) // a higher number, saved first
+		d := choose(a)
+		d.Seen = shown(id)
+		if err := sale.Commit(ctx); err != nil {
+			t.Fatal(err)
+		}
+		if err := PostStockCountSeen(ctx, f.pool, f.ws, id, d, f.by); !errors.Is(err, ErrCountNeedsDecision) {
+			t.Errorf("posted over a sale nobody saw: %v", err)
+		}
+		if n := stock(); n != 48 {
+			t.Errorf("stock is %d, want 48", n)
+		}
+		d.Seen = shown(id)
+		if err := PostStockCountSeen(ctx, f.pool, f.ws, id, d, f.by); err != nil {
+			t.Errorf("after seeing it: %v", err)
+		}
+		if n := stock(); n != 49 {
+			t.Errorf("stock is %d after seeing the sale, want 49", n)
+		}
+	}
+}

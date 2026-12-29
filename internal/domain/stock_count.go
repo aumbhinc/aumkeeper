@@ -112,6 +112,7 @@ type StockCountLine struct {
 	AppliedChange *int
 	Cost          float64 // recorded cost of one unit now, 0 when unknown
 	MadeToOrder   bool    // keeps no stock now, so nothing is changed (#1158)
+	LastMove      int64   // the product's newest stock movement when this was read
 }
 
 // Variance is counted minus expected: + found, − missing.

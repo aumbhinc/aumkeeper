@@ -61,7 +61,7 @@ func (h *StockCountHandler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if r.Method == http.MethodPost {
-		r.Body = http.MaxBytesReader(w, r.Body, 256<<10)
+		r.Body = http.MaxBytesReader(w, r.Body, 1<<20) // a changed product of 10,000 takes some 20 bytes
 		if err := r.ParseForm(); err != nil {
 			http.Error(w, "Invalid form submission.", http.StatusBadRequest)
 			return
@@ -213,13 +213,6 @@ func (h *StockCountHandler) create(w http.ResponseWriter, r *http.Request, acct 
 
 func (h *StockCountHandler) review(w http.ResponseWriter, r *http.Request, id, status int, errMsg string) {
 	loc := config.BusinessLocation(r.Context(), h.Location)
-	// Read before the lines are: what moves in between is asked about.
-	seen, err := repository.LatestStockMovement(r.Context(), h.DB, workspaceID(r))
-	if err != nil {
-		log.Println("❌ Stock count review:", err)
-		http.Error(w, "This count is unavailable right now. Please try again.", http.StatusInternalServerError)
-		return
-	}
 	c, err := repository.GetStockCount(r.Context(), h.DB, workspaceID(r), id)
 	if errors.Is(err, repository.ErrNotFound) {
 		http.NotFound(w, r)
@@ -230,7 +223,7 @@ func (h *StockCountHandler) review(w http.ResponseWriter, r *http.Request, id, s
 		http.Error(w, "This count is unavailable right now. Please try again.", http.StatusInternalServerError)
 		return
 	}
-	cv := &render.CountReview{Seen: seen, ID: c.ID, Status: countStatus[c.Status], Draft: c.Status == domain.CountDraft, Note: c.Note,
+	cv := &render.CountReview{ID: c.ID, Status: countStatus[c.Status], Draft: c.Status == domain.CountDraft, Note: c.Note,
 		CreatedBy: c.CreatedEmail, CreatedAt: c.CreatedAt.In(loc).Format("Mon, Jan 2, 3:04 PM"), PostedBy: c.PostedEmail}
 	if c.PostedAt != nil {
 		cv.PostedAt = c.PostedAt.In(loc).Format("Mon, Jan 2, 3:04 PM")
@@ -243,6 +236,7 @@ func (h *StockCountHandler) review(w http.ResponseWriter, r *http.Request, id, s
 			return
 		}
 	}
+	seen := repository.SeenMoves{}
 	for _, l := range c.Lines {
 		row := render.CountLineRow{ProductID: l.ProductID, Name: l.Name, SKU: l.SKU, Unit: l.Unit, Expected: l.Expected,
 			Counted: l.Counted, Difference: signed(l.Variance()), Negative: l.Variance() < 0, Positive: l.Variance() > 0,
@@ -264,6 +258,7 @@ func (h *StockCountHandler) review(w http.ResponseWriter, r *http.Request, id, s
 				row.ChangeNote = "Another count was posted for this product after you counted it. Count it again in a new count."
 			case row.Changed:
 				cv.NeedsChoice++
+				seen[l.ProductID] = l.LastMove
 				row.ChangeNote = fmt.Sprintf("Stock changed by %s since you counted (%d %s), so it's %d now.",
 					signed(l.MovedSince), l.MovesSince, moves, l.Current)
 			}
@@ -272,6 +267,7 @@ func (h *StockCountHandler) review(w http.ResponseWriter, r *http.Request, id, s
 		}
 		cv.Lines = append(cv.Lines, row)
 	}
+	cv.Seen = seen.String()
 	if err := h.summarize(r, cv, c); err != nil {
 		log.Println("❌ Stock count undo plan:", err)
 		http.Error(w, "This count is unavailable right now. Please try again.", http.StatusInternalServerError)
@@ -315,9 +311,9 @@ func (h *StockCountHandler) act(w http.ResponseWriter, r *http.Request, acct dom
 	}
 	allowLongAnswer(w)
 	decisions := map[int]string{}
-	seen, err := strconv.ParseInt(r.PostFormValue("seen"), 10, 64)
-	if err != nil {
-		seen = -1 // a page from before it carried this
+	var seen repository.SeenMoves // none on a page from before it carried this
+	if v, ok := r.PostForm["seen"]; ok {
+		seen = repository.ParseSeenMoves(v[0])
 	}
 	for key, vals := range r.PostForm {
 		if pid, ok := strings.CutPrefix(key, "apply-"); ok && len(vals) > 0 {
@@ -326,7 +322,7 @@ func (h *StockCountHandler) act(w http.ResponseWriter, r *http.Request, acct dom
 			}
 		}
 	}
-	err = repository.PostStockCountSeen(r.Context(), h.DB, workspaceID(r), id,
+	err := repository.PostStockCountSeen(r.Context(), h.DB, workspaceID(r), id,
 		repository.CountDecisions{Each: decisions, All: r.PostFormValue("apply-all"), Seen: seen}, acct.User)
 	var stale *repository.ErrCountStale
 	var below *repository.ErrStockBelowZero

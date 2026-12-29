@@ -74,7 +74,7 @@ type CountReview struct {
 	Adjust, Undo bool // adds or takes away, or puts back; otherwise a count
 	Source       string
 	AsOf         string // the moment a file's count is compared with
-	Seen         int64  // newest stock movement when the page was made
+	Seen         string // which movements of each changed product the page shows
 	Total        int    // all lines; Lines holds the first, those that differ before the rest
 	More         int    // lines not shown
 	Differ       int
