@@ -212,6 +212,13 @@ func wholeName(c *domain.Customer, name string) (note, problem string) {
 	if in(name, given) || nameKey(name) == nameKey(c.Company) {
 		return "", "" // it says nothing more
 	}
+	// "Lopez, Maria" says itself which part is the last name.
+	if strings.Contains(name, ",") && (c.FirstName == "" || c.LastName == "") {
+		if first, last := splitName(name); last != "" && in(c.FirstName, first) && in(c.LastName, last) {
+			c.FirstName, c.LastName = first, last
+			return "", ""
+		}
+	}
 	if c.FirstName == "" {
 		if r := rest(c.LastName); r != "" {
 			c.FirstName = r

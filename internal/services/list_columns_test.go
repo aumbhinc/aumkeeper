@@ -205,6 +205,11 @@ func TestWholeName(t *testing.T) {
 		{"Maria Lopez Jr", "", "Lopez", "", [3]string{"Maria", "Lopez Jr", ""}, false, false},
 		{"Dr Maria Lopez", "Maria", "", "", [3]string{"Dr Maria", "Lopez", ""}, false, false},
 		{"Lopez, Maria Elena", "Maria", "", "", [3]string{"Maria Elena", "Lopez", ""}, false, false},
+		{"John Smith, John", "John", "", "", [3]string{"John", "John Smith", ""}, false, false},
+		{"John Smith, John", "", "John Smith", "", [3]string{"John", "John Smith", ""}, false, false},
+		{"Smith John, John", "John", "", "", [3]string{"John", "Smith John", ""}, false, false},
+		{"Church, Charlotte", "Charlotte", "", "", [3]string{"Charlotte", "Church", ""}, false, false},
+		{"Maria Lopez, Jr", "Maria", "", "", [3]string{"Maria", "Lopez, Jr", ""}, false, false},
 		// A last name in the middle: the two disagree.
 		{"Maria Elena Lopez", "", "Elena", "", [3]string{"", "Elena", ""}, false, true},
 		{"Lopez", "Maria", "", "", [3]string{"Maria", "Lopez", ""}, false, false},

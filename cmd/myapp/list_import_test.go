@@ -168,13 +168,14 @@ func TestListImport(t *testing.T) {
 		{"Name,First name\nInes Costa,Ines\n", "Ines", "Costa"},
 		{"Name,Last name\nAna de la Cruz,de la Cruz\n", "Ana", "de la Cruz"},
 		{"Name,Frist name\nJohn John,John\n", "John", "John"},
+		{"Name,First name\n\"John Smith, John\",John\n", "John", "John Smith"},
 	} {
 		commit("customers", check("customers", "", c.list, "1 to add"))
 		if n := count("SELECT count(*) FROM customers WHERE workspace_id = $1 AND first_name = '"+c.first+"' AND last_name = '"+c.last+"' AND COALESCE(company, '') = ''", ws); n != 1 {
 			t.Errorf("%q saved %s %s %d times, want once", c.list, c.first, c.last, n)
 		}
 	}
-	if _, err := pool.Exec(ctx, "DELETE FROM customers WHERE workspace_id = $1 AND last_name IN ('Vega', 'Brown', 'Costa', 'de la Cruz', 'John')", ws); err != nil {
+	if _, err := pool.Exec(ctx, "DELETE FROM customers WHERE workspace_id = $1 AND last_name IN ('Vega', 'Brown', 'Costa', 'de la Cruz', 'John', 'John Smith')", ws); err != nil {
 		t.Fatal(err)
 	}
 
