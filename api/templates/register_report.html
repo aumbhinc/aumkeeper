@@ -88,6 +88,15 @@
           <div class="field"><label for="last">Last day</label><input id="last" name="last" type="date" max="{{ .Today }}" value="{{ .Last }}" required></div>
         </div>
         {{ end }}
+        {{ if .SameTotals }}
+        <div id="same-totals">
+          <p class="need">You have already kept a report with exactly these totals.</p>
+          <ul class="list plain">{{ range .SameTotals }}{{ template "register_row" . }}{{ end }}</ul>
+          {{ if .SameTotalsMore }}<p class="muted">There are older ones too, under <a href="/register-report/kept">Kept reports</a>.</p>{{ end }}
+          <label class="choice"><input type="checkbox" name="other-period" value="{{ .SameTotalsID }}"{{ if .OtherPeriod }} checked{{ end }}> This file is for other days, and the totals happen to be the same</label>
+          <p class="muted">If it is the same report, don't keep it again. That would double your sales.</p>
+        </div>
+        {{ end }}
         {{ with .Unfinished }}<p id="unfinished">{{ . }}</p>{{ end }}
         {{ if .Overlaps }}
         <p class="need">Some of these days are already kept.</p>

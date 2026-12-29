@@ -39,7 +39,8 @@ CREATE TABLE pos_imports (
     CHECK (by_day OR through_day = last_day),
     CHECK (by_day OR last_day - first_day < 366),
     UNIQUE (workspace_id, id),
-    -- The same sales are kept once in a business, under any register's name.
+    -- The same sales of the same days are kept once in a business, under any
+    -- register's name.
     CONSTRAINT pos_imports_fingerprint UNIQUE (workspace_id, fingerprint)
 );
 

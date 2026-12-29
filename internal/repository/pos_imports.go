@@ -83,6 +83,10 @@ type PosKeep struct {
 	// Known are the imports the owner was shown when they answered. The
 	// answer says nothing about any other.
 	Known []int64
+	// OtherPeriod is the newest report with the same totals for other days
+	// that the owner was shown when they said that this one is not it. 0
+	// when they said nothing.
+	OtherPeriod int64
 	// Currency is the one the amounts were read in.
 	Currency string
 }
@@ -95,6 +99,13 @@ var ErrPosCurrency = errors.New("the business has another currency now")
 type PosKept struct{ Import PosImport }
 
 func (e *PosKept) Error() string { return "this register report is kept already" }
+
+// PosSameTotals: reports with the same totals are kept for other days. That
+// can be another week that sold the same, or the same file with the wrong
+// days, and only the owner knows. The newest are first; see SameTotals.
+type PosSameTotals struct{ Imports []PosImport }
+
+func (e *PosSameTotals) Error() string { return "the same totals are kept for other days" }
 
 // PosOverlapping: days are kept already and the owner hasn't said, for all of
 // these reports, what to do. SameRegister are the ones that would be
@@ -154,6 +165,26 @@ func (s *PosImports) Same(ctx context.Context, ws int, fingerprint string) (*Pos
 		return nil, err
 	}
 	return &found[0], nil
+}
+
+// PosSameShown is how many reports with the same totals are shown.
+const PosSameShown = 3
+
+// SameTotals are the newest kept reports with the same sales, however they
+// were read and for any days. It returns one more than PosSameShown when
+// there are more.
+func (s *PosImports) SameTotals(ctx context.Context, ws int, sales string) ([]PosImport, error) {
+	return posSameTotals(ctx, s.repos.DB, ws, sales, nil, nil)
+}
+
+// posSameTotals leaves out the reports for any day from first to last.
+func posSameTotals(ctx context.Context, db posDB, ws int, sales string, first, last *time.Time) ([]PosImport, error) {
+	found, err := posImports(ctx, db, `WHERE i.workspace_id = $1 AND i.sales_hash = $2 AND ($3::date IS NULL OR i.first_day > $4::date OR i.last_day < $3::date)
+		ORDER BY i.id DESC LIMIT $5`, ws, sales, first, last, PosSameShown+1)
+	if err != nil {
+		return nil, fmt.Errorf("register reports with the same totals: %w", err)
+	}
+	return found, nil
 }
 
 // Overlaps are the kept reports of any register that count for these days,
@@ -250,7 +281,7 @@ func dayCount(n int) string {
 	return fmt.Sprintf("%d days", n)
 }
 
-// Keep saves a report. It is a *PosKept, *PosOverlapping or *PosWhole error,
+// Keep saves a report. It is a *PosKept, *PosSameTotals, *PosOverlapping or *PosWhole error,
 // with nothing saved, when the owner has to decide something first.
 func (s *PosImports) Keep(ctx context.Context, k PosKeep) (int64, error) {
 	days := k.Report.Days()
@@ -264,9 +295,10 @@ func (s *PosImports) Keep(ctx context.Context, k PosKeep) (int64, error) {
 	defer tx.Rollback(ctx)
 	id, err := keepPosImport(ctx, tx, k, days)
 	var kept *PosKept
+	var totals *PosSameTotals
 	var overlapping *PosOverlapping
 	var whole *PosWhole
-	if errors.Is(err, ErrPosCurrency) || errors.As(err, &kept) || errors.As(err, &overlapping) || errors.As(err, &whole) {
+	if errors.Is(err, ErrPosCurrency) || errors.As(err, &kept) || errors.As(err, &totals) || errors.As(err, &overlapping) || errors.As(err, &whole) {
 		return 0, err
 	}
 	if err == nil {
@@ -287,15 +319,26 @@ func keepPosImport(ctx context.Context, tx pgx.Tx, k PosKeep, days []time.Time) 
 	if currency != k.Currency {
 		return 0, ErrPosCurrency
 	}
-	// The same sales under another register's name would be counted twice,
-	// however they were read. In the same register they replace the days.
-	same, err := posImports(ctx, tx, `WHERE i.workspace_id = $1 AND (i.fingerprint = $2 OR i.sales_hash = $3 AND lower(i.register) <> lower($4::text))
-		ORDER BY i.fingerprint = $2 DESC, i.id LIMIT 1`, ws, rep.Fingerprint, rep.Sales, k.Register)
+	// The same sales for the same days under another register's name would be
+	// counted twice, however they were read. In the same register a better
+	// reading replaces the days. Days that the owner gave can be wrong, so
+	// the same reading for some of the same days is the same report.
+	same, err := posImports(ctx, tx, `WHERE i.workspace_id = $1 AND (i.fingerprint = $2 OR i.sales_hash = $3 AND i.first_day <= $6 AND i.last_day >= $5
+			AND (lower(i.register) <> lower($4::text) OR $7 AND i.kind = $8 AND i.includes_tax = $9 AND i.unsure = $10 AND i.before_discounts = $11 AND i.tax_unclear = $12))
+		ORDER BY i.fingerprint = $2 DESC, i.id LIMIT 1`, ws, rep.Fingerprint, rep.Sales, k.Register, rep.First, rep.Last,
+		rep.OwnerDays, string(rep.Kind), rep.IncludesTax, rep.Unsure, rep.BeforeDiscounts, rep.TaxUnclear)
 	if err != nil {
 		return 0, err
 	}
 	if len(same) > 0 {
 		return 0, &PosKept{same[0]}
+	}
+	totals, err := posSameTotals(ctx, tx, ws, rep.Sales, &rep.First, &rep.Last)
+	if err != nil {
+		return 0, err
+	}
+	if len(totals) > 0 && totals[0].ID > k.OtherPeriod {
+		return 0, &PosSameTotals{totals}
 	}
 
 	// A name in other capitals is the same register, spelled as before.

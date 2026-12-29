@@ -136,6 +136,12 @@ func (h *RegisterReportHandler) keep(r *http.Request, rep posreport.Report, file
 		return h.already(r, form, t, *same, save)
 	}
 
+	// The file can't tell another week with the same totals from this one.
+	totals, err := h.Kept.SameTotals(ctx, ws, snap.Sales)
+	if err != nil {
+		return fail(err)
+	}
+
 	// Which days is it about?
 	var days string
 	var firstSold, lastSold time.Time // the heading can name more days than these
@@ -159,6 +165,7 @@ func (h *RegisterReportHandler) keep(r *http.Request, rep posreport.Report, file
 		snap.Cover(snap.First, snap.Last)
 		form.Period = registerPeriod(snap.First, snap.Last)
 	default:
+		h.showSameTotals(r, form, t, totals)
 		if !snap.First.IsZero() {
 			form.First = snap.First.Format(time.DateOnly)
 		}
@@ -214,8 +221,10 @@ func (h *RegisterReportHandler) keep(r *http.Request, rep posreport.Report, file
 	id, err := h.Kept.Keep(ctx, repository.PosKeep{
 		WorkspaceID: ws, Actor: acct.User, Register: form.Register, FileName: registerFileName(file), Report: snap,
 		Answer: repository.PosAnswer(r.PostFormValue("answer")), Known: knownImports(r.PostFormValue("known")), Currency: cur.Code,
+		OtherPeriod: otherPeriod(r),
 	})
 	var kept *repository.PosKept
+	var sameTotals *repository.PosSameTotals
 	var overlapping *repository.PosOverlapping
 	var whole *repository.PosWhole
 	switch {
@@ -225,6 +234,9 @@ func (h *RegisterReportHandler) keep(r *http.Request, rep posreport.Report, file
 		return refuse("Your business has another currency now. Read the file again, so that its amounts are shown in it.")
 	case errors.As(err, &kept):
 		return h.already(r, form, t, kept.Import, true)
+	case errors.As(err, &sameTotals):
+		h.showSameTotals(r, form, t, sameTotals.Imports)
+		return refuse("A report with exactly these totals is kept for other days. If this file is for " + registerPeriod(snap.First, snap.Last) + ", say so below.")
 	case errors.As(err, &whole):
 		form.Link, form.LinkText = fmt.Sprintf("%s/%d", registerKeptPath, whole.Import.ID), "Open the kept report"
 		return refuse(fmt.Sprintf("You kept one total for %s, and one total can't be split. Export a report that covers all of those days, or remove the kept one first.",
@@ -257,6 +269,31 @@ func (h *RegisterReportHandler) already(r *http.Request, form *render.RegisterKe
 		return form, 0, http.StatusConflict
 	}
 	return form, 0, http.StatusOK
+}
+
+// showSameTotals lists the kept reports with the same totals on the form, so
+// that the owner can say that this one is for other days.
+func (h *RegisterReportHandler) showSameTotals(r *http.Request, form *render.RegisterKeep, t registerWords, found []repository.PosImport) {
+	form.SameTotals, form.SameTotalsMore, form.SameTotalsID = nil, false, 0
+	if len(found) == 0 {
+		return
+	}
+	form.SameTotalsID = found[0].ID
+	form.OtherPeriod = otherPeriod(r) >= found[0].ID
+	form.SameTotalsMore = len(found) > repository.PosSameShown
+	for _, i := range found[:min(len(found), repository.PosSameShown)] {
+		form.SameTotals = append(form.SameTotals, h.keptRow(r, t, i))
+	}
+}
+
+// otherPeriod is the newest report with the same totals that was on the page
+// when the owner said that this file is for other days, or 0.
+func otherPeriod(r *http.Request) int64 {
+	id, err := strconv.ParseInt(r.PostFormValue("other-period"), 10, 64)
+	if err != nil {
+		return 0
+	}
+	return id
 }
 
 // showOverlaps lists the kept reports of the same days on the form, each

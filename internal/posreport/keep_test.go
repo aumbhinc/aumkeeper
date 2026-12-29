@@ -92,18 +92,32 @@ func TestSnapshotDays(t *testing.T) {
 	if s.ByDay || s.Days() != nil || !s.HasProducts() {
 		t.Errorf("undated: %+v", s)
 	}
-	before := s.Fingerprint
-	s.Cover(nov(2), nov(8))
-	if s.ByDay || len(s.Days()) != 7 || len(s.Facts) != 1 || !s.Facts[0].Day.IsZero() || s.Fingerprint != before {
-		t.Errorf("a week's total: %+v", s)
+	before, week := s, s
+	week.Cover(nov(2), nov(8))
+	if week.ByDay || len(week.Days()) != 7 || len(week.Facts) != 1 || !week.Facts[0].Day.IsZero() {
+		t.Errorf("a week's total: %+v", week)
+	}
+	// Two weeks can have the same totals: the same file, and two reports.
+	next, again := Snap(undated), Snap(undated)
+	next.Cover(nov(9), nov(15))
+	again.Cover(nov(2), nov(8))
+	if week.Fingerprint == before.Fingerprint || next.Fingerprint == week.Fingerprint || again.Fingerprint != week.Fingerprint || !week.OwnerDays {
+		t.Error("the owner's days don't tell two weeks apart")
+	}
+	if next.Sales != before.Sales || next.Seen != before.Seen {
+		t.Error("the owner's days changed what the file says")
 	}
 	s.Cover(nov(3), nov(3))
 	if !s.ByDay || !reflect.DeepEqual(s.Days(), []time.Time{nov(3)}) {
 		t.Errorf("one day's total: %+v", s)
 	}
 	undated.From, undated.To = nov(2), nov(8)
-	if s = Snap(undated); !s.First.Equal(nov(2)) || !s.Last.Equal(nov(8)) || s.Fingerprint == before {
+	if s = Snap(undated); !s.First.Equal(nov(2)) || !s.Last.Equal(nov(8)) || s.Fingerprint == before.Fingerprint {
 		t.Errorf("the days in the heading: %+v", s)
+	}
+	dated := s.Fingerprint
+	if s.Cover(s.First, s.Last); s.Fingerprint != dated || s.OwnerDays {
+		t.Error("the heading's own days count as the owner's")
 	}
 	// Days on some rows only: the others can be from any of them.
 	undated.Lines = append(undated.Lines, Line{Name: "Cup", Date: nov(3), NetCents: 5})

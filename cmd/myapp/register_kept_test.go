@@ -236,6 +236,27 @@ func TestKeepRegisterReport(t *testing.T) {
 	if sum = ownerB.page("/register-report/summary"); !strings.Contains(sum, "$95.00") || !strings.Contains(sum, "Totals for several days") || !strings.Contains(sum, "Kiosk: No report for 1 of these 7 days") {
 		t.Error("the summary lacks the week's total of the second register")
 	}
+	// The week before sold exactly the same, and the file can't say which week
+	// it is: the owner is asked. The same week again stays refused.
+	earlier := []string{"register", "Kiosk", "first", day(13), "last", day(8)}
+	body = read(ownerB, undated)
+	seen = keepFields(t, body)
+	if !strings.Contains(body, `id="same-totals"`) || !strings.Contains(body, "/register-report/kept/"+kiosk) || !strings.Contains(body, `name="other-period" value="`+kiosk+`">`) {
+		t.Error("the page doesn't ask about the report with the same totals")
+	}
+	rec = keep(ownerB, undated, with(seen, earlier...))
+	refused("the same totals for other days", rec, "exactly these totals is kept for other days")
+	if n := rows(); n != 3 {
+		t.Fatalf("%d reports are kept, want 3", n)
+	}
+	for _, same := range [][]string{{"first", day(6), "last", day(1)}, {"first", day(8), "last", day(6)}} {
+		refused("the same report again", keep(ownerB, undated, with(with(seen, same...), "register", "Kiosk", "other-period", kiosk, "answer", "replace", "known", kiosk)), "already kept a report with exactly these sales")
+	}
+	weekBefore := keptID(keep(ownerB, undated, with(with(keepFields(t, rec.Body.String()), earlier...), "other-period", kiosk)))
+	if sum := ownerB.page("/register-report/summary?days=30"); !strings.Contains(sum, "$140.00") {
+		t.Error("the summary lacks the week before")
+	}
+	ownerB.do(http.MethodPost, "/register-report/kept/"+weekBefore+"/remove", nil)
 	one := "Item,Quantity,Net sales\nTea,1,4.00\n"
 	seen = keepFields(t, read(ownerB, one))
 	seen = keepFields(t, keep(ownerB, one, with(seen, "register", "Kiosk", "first", day(2), "last", day(2))).Body.String())

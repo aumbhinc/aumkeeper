@@ -39,6 +39,13 @@ type RegisterKeep struct {
 	// Overlaps are kept reports for the same days, and Known their ids.
 	Overlaps []RegisterRow
 	Known    string
+	// SameTotals are the newest kept reports with the same totals, whose
+	// days the file can't tell from its own. OtherPeriod: the owner has said
+	// that this one is for other days, up to the report SameTotalsID.
+	SameTotals     []RegisterRow
+	SameTotalsMore bool
+	SameTotalsID   int64
+	OtherPeriod    bool
 	// Unfinished says that the last day isn't over.
 	Unfinished string
 }

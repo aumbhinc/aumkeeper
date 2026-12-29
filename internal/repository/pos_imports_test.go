@@ -173,6 +173,89 @@ func TestPosImportOverlapAndUndo(t *testing.T) {
 	f.mustKeep(ws, "Main register", dailySnap(1000, 2, 3, 4), PosAsk)
 }
 
+// Two weeks, or two days, can sell exactly the same, and a file without days
+// can't say so. The owner is asked, and the same report is still kept once.
+func TestPosImportSameTotals(t *testing.T) {
+	f := newPosImportFixture(t, "pos-same-totals")
+	ctx, ws := context.Background(), f.ws.ID
+	keep := func(register string, s posreport.Snapshot, other int64, answer PosAnswer, known ...int64) (int64, error) {
+		return f.store.Keep(ctx, PosKeep{WorkspaceID: ws, Actor: domain.User{ID: f.actor.ID, Email: "owner@example.test"},
+			Register: register, FileName: "week.csv", Report: s, Answer: answer, Known: known, Currency: "USD", OtherPeriod: other})
+	}
+	must := func(id int64, err error) int64 {
+		t.Helper()
+		if err != nil {
+			t.Fatal(err)
+		}
+		return id
+	}
+	var kept *PosKept
+	var totals *PosSameTotals
+	first := must(keep("Kiosk", periodSnap(4500, 8, 14), 0, PosAsk))
+
+	// Another week: only when the owner says so, about every one there is.
+	if _, err := keep("Kiosk", periodSnap(4500, 1, 7), 0, PosAsk); !errors.As(err, &totals) || len(totals.Imports) != 1 || totals.Imports[0].ID != first {
+		t.Fatalf("the same totals for other days: %v", err)
+	}
+	f.want(ws, 4500, "after the question")
+	second := must(keep("Kiosk", periodSnap(4500, 1, 7), first, PosAsk))
+	f.want(ws, 9000, "two weeks with the same totals")
+	if _, err := keep("Kiosk", periodSnap(4500, 15, 21), first, PosAsk); !errors.As(err, &totals) || len(totals.Imports) != 2 || totals.Imports[0].ID != second {
+		t.Fatalf("an answer about an older report only: %v", err)
+	}
+	if _, err := keep("Van", periodSnap(4500, 15, 21), 0, PosAsk); !errors.As(err, &totals) {
+		t.Fatalf("the same totals for other days in another register: %v", err)
+	}
+
+	// The same week again, or some of its days, is the same report whatever
+	// the owner answers, also under another name.
+	for name, s := range map[string]posreport.Snapshot{"the same days": periodSnap(4500, 8, 14), "a day in common": periodSnap(4500, 14, 20), "inside it": periodSnap(4500, 9, 9)} {
+		for _, register := range []string{"Kiosk", "KIOSK", "Van"} {
+			for _, answer := range []PosAnswer{PosAsk, PosReplace, PosBoth} {
+				if _, err := keep(register, s, second, answer, first, second); !errors.As(err, &kept) {
+					t.Errorf("%s in %s, answer %q: %v", name, register, answer, err)
+				}
+			}
+		}
+	}
+	f.want(ws, 9000, "after the repeats")
+
+	// Read better, it takes the place of the first reading.
+	better := posreport.Snap(posreport.Report{Kind: posreport.ItemSales, TaxUnclear: true, Lines: []posreport.Line{{Name: "Mug", NetCents: 4500}}})
+	better.Cover(posDay(8), posDay(14))
+	must(keep("Kiosk", better, second, PosReplace, first))
+	f.want(ws, 9000, "after another reading of the first week")
+
+	// Days work like weeks, and another business isn't told.
+	day := must(keep("Kiosk", periodSnap(700, 22, 22), 0, PosAsk))
+	must(keep("Kiosk", periodSnap(700, 23, 23), day, PosAsk))
+	f.want(ws, 10400, "two days with the same totals")
+	if found, err := f.store.SameTotals(ctx, f.other.ID, periodSnap(700, 22, 22).Sales); err != nil || len(found) != 0 {
+		t.Errorf("the other business: %+v %v", found, err)
+	}
+
+	// At the same moment, one save of a new week goes through.
+	var wg sync.WaitGroup
+	errs := make([]error, 6)
+	last := must(keep("Kiosk", periodSnap(700, 24, 24), day+1, PosAsk))
+	for n := range errs {
+		wg.Add(1)
+		go func() { defer wg.Done(); _, errs[n] = keep("Kiosk", periodSnap(700, 25+n%2, 25+n%2), last, PosAsk) }()
+	}
+	wg.Wait()
+	saved := 0
+	for _, err := range errs {
+		if err == nil {
+			saved++
+		} else if !errors.As(err, &kept) && !errors.As(err, &totals) {
+			t.Errorf("a save failed: %v", err)
+		}
+	}
+	if saved != 1 {
+		t.Errorf("%d saves went through on one answer, want 1", saved)
+	}
+}
+
 // A total for several days gets them back only when all of them are free.
 func TestPosImportUndoWholePeriod(t *testing.T) {
 	f := newPosImportFixture(t, "pos-undo-period")

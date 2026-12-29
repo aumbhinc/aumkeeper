@@ -47,6 +47,9 @@ type Snapshot struct {
 	// longer period in the report's heading. They are zero when only the
 	// owner can say which days the report covers; see Cover.
 	First, Last time.Time
+	// OwnerDays: the owner gave First and Last, and the file says nothing of
+	// the kind. Two periods can then have the same file; see Cover.
+	OwnerDays bool
 	// Through is the last day the report speaks for, Last when it is zero;
 	// see Until.
 	Through     time.Time
@@ -63,7 +66,7 @@ type Snapshot struct {
 	Facts                               []Fact
 	// Sales is the same for two files with the same sales, whatever their
 	// name, row order, receipts and unused columns, and however they were
-	// read.
+	// read. Days that only the owner knows are not in it.
 	Sales string
 	// Fingerprint is Sales and how they were read: with tax or not, sure or
 	// not, for which days.
@@ -154,9 +157,7 @@ func Snap(rep Report) Snapshot {
 		fmt.Fprintf(h, "%s|%q|%q|%q|%d|%d|%d|%d\n", date(f.Day), f.Code, f.Name, f.Category, f.QtyMilli, f.NetCents, f.TaxCents, costOr(f.CostCents))
 	}
 	s.Sales = hex.EncodeToString(h.Sum(nil))
-	h.Reset()
-	fmt.Fprintf(h, "%s|%s|%s|%s|%t|%t|%t|%t", s.Sales, s.Kind, date(s.First), date(s.Last), s.IncludesTax, s.Unsure, s.BeforeDiscounts, s.TaxUnclear)
-	s.Fingerprint = hex.EncodeToString(h.Sum(nil))
+	s.print()
 	h.Reset()
 	fmt.Fprintf(h, "%s|%d|%d|%s|%s", s.Fingerprint, s.Rows, s.Skipped, date(rep.From), date(rep.To))
 	if s.StatedCents != nil {
@@ -167,10 +168,22 @@ func Snap(rep Report) Snapshot {
 	return s
 }
 
+// print works out the fingerprint.
+func (s *Snapshot) print() {
+	sum := sha256.Sum256(fmt.Appendf(nil, "%s|%s|%s|%s|%t|%t|%t|%t", s.Sales, s.Kind, date(s.First), date(s.Last), s.IncludesTax, s.Unsure, s.BeforeDiscounts, s.TaxUnclear))
+	s.Fingerprint = hex.EncodeToString(sum[:])
+}
+
 // Cover sets the days of a report whose rows have none. Totals for one
-// single day are that day's.
+// single day are that day's. When the owner gives other days than the file
+// does, they become part of the fingerprint: two weeks can have the same
+// totals, and are two reports. Seen stays what it was, as the file has not
+// changed.
 func (s *Snapshot) Cover(first, last time.Time) {
-	s.First, s.Last, s.Through = Day(first), Day(last), time.Time{}
+	first, last = Day(first), Day(last)
+	s.OwnerDays = s.OwnerDays || !first.Equal(s.First) || !last.Equal(s.Last)
+	s.First, s.Last, s.Through = first, last, time.Time{}
+	s.print()
 	if !s.First.Equal(s.Last) {
 		return
 	}
