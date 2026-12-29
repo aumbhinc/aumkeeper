@@ -6,9 +6,11 @@ import (
 	"fmt"
 	"os"
 	"testing"
+	"time"
 
 	"aumkeeper/internal/domain"
 
+	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
 )
 
@@ -267,4 +269,104 @@ func TestCountNeverOverwritesAnUnseenSale(t *testing.T) {
 			t.Errorf("stock is %d after seeing the sale, want 49", n)
 		}
 	}
+}
+
+// The same between opening the count form and saving the draft, and for a
+// count made at an earlier time, where a long sale is saved late with an
+// early time (#1747).
+func TestCountBaselineIsPerProduct(t *testing.T) {
+	f, ctx := newDraftFixture(t), context.Background()
+	move := func(id, change int) {
+		t.Helper()
+		if _, err := f.repo.AdjustStock(ctx, f.ws, id, change, nil, domain.StockDamaged, "", f.by); err != nil {
+			t.Fatal(err)
+		}
+	}
+	// open starts a write-off of one that is saved by commit.
+	open := func() (pgx.Tx, func(id int)) {
+		t.Helper()
+		tx, err := f.pool.Begin(ctx)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := shareWorkspace(ctx, tx, f.ws); err != nil {
+			t.Fatal(err)
+		}
+		return tx, func(id int) {
+			t.Helper()
+			if _, err := moveStock(ctx, tx, f.ws, id, -1, domain.StockDamaged, "", 0, f.by); err != nil {
+				t.Fatal(err)
+			}
+		}
+	}
+	// asked posts the draft: first without a choice, which must be refused,
+	// then keeping what moved.
+	asked := func(d StockCountDraft, a, expected, current int) {
+		t.Helper()
+		d.Kind = domain.CountShelf
+		id, err := SaveStockCount(ctx, f.pool, f.ws, d, f.by)
+		if err != nil {
+			t.Fatal(err)
+		}
+		c, err := GetStockCount(ctx, f.pool, f.ws, id)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if l := c.Lines[0]; l.Expected != expected || l.Current != current || !l.Changed() {
+			t.Errorf("expected %d, now %d, changed %v; want %d, %d and a change", l.Expected, l.Current, l.Changed(), expected, current)
+		}
+		if err := PostStockCountSeen(ctx, f.pool, f.ws, id, CountDecisions{Seen: SeenMoves{}}, f.by); !errors.Is(err, ErrCountNeedsDecision) {
+			t.Errorf("posted without a choice: %v", err)
+		}
+		if err := PostStockCount(ctx, f.pool, f.ws, id, map[int]string{a: domain.CountKeepChanges}, f.by); err != nil {
+			t.Error(err)
+		}
+		if p, err := f.repo.Get(ctx, f.ws, a); err != nil || p.StockQuantity != current {
+			t.Errorf("stock is %d, want %d (%v)", p.StockQuantity, current, err)
+		}
+	}
+	a, b := f.product(t, "A"), f.product(t, "B")
+	for _, id := range []int{a, b} {
+		if _, err := f.repo.AdjustStock(ctx, f.ws, id, 50, nil, domain.StockReceived, "", f.by); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	// Form open to draft: A's write-off has the lower number, and is saved
+	// after the form was opened.
+	tx, writeOff := open()
+	defer tx.Rollback(ctx)
+	writeOff(a)
+	move(b, -1)
+	since, err := LatestStockMovement(ctx, f.pool, f.ws)
+	if err != nil {
+		t.Fatal(err)
+	}
+	page, err := CountableProducts(ctx, f.pool, f.ws)
+	if err != nil {
+		t.Fatal(err)
+	}
+	seen := SeenMoves{}
+	for _, p := range page {
+		seen[p.ID] = p.LastMove
+	}
+	if err := tx.Commit(ctx); err != nil {
+		t.Fatal(err)
+	}
+	asked(StockCountDraft{Numbers: map[int]int{a: 50}, Since: since, Seen: seen}, a, 50, 49)
+
+	// Counted earlier: B's write-off began before the count and is saved
+	// after A's, so the highest number has the earliest time.
+	tx2, writeOff := open()
+	defer tx2.Rollback(ctx)
+	var at time.Time
+	if err := f.pool.QueryRow(ctx, `SELECT clock_timestamp()`).Scan(&at); err != nil {
+		t.Fatal(err)
+	}
+	move(a, -1)
+	writeOff(b)
+	if err := tx2.Commit(ctx); err != nil {
+		t.Fatal(err)
+	}
+	asked(StockCountDraft{Numbers: map[int]int{a: 49}, Since: -1, CountedAt: at}, a, 49, 48)
 }

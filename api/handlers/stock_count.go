@@ -154,14 +154,18 @@ func (h *StockCountHandler) list(w http.ResponseWriter, r *http.Request, status 
 		status, products = http.StatusInternalServerError, nil
 	}
 	for _, p := range products {
-		v.Products = append(v.Products, render.CountProductRow{ID: p.ID, Name: p.Name, SKU: p.SKU, Unit: p.Unit, Stock: p.Stock,
-			Entered: entered[p.ID], Held: held[p.ID]})
+		row := render.CountProductRow{ID: p.ID, Name: p.Name, SKU: p.SKU, Unit: p.Unit, Stock: p.Stock,
+			Entered: entered[p.ID], Held: held[p.ID], Seen: strconv.FormatInt(p.LastMove, 10)}
+		if row.Entered != "" { // counted against what the form showed before
+			row.Seen = r.PostFormValue(fmt.Sprintf("seen-%d", p.ID))
+		}
+		v.Products = append(v.Products, row)
 	}
 	h.render(w, r, status, "Count stock", v)
 }
 
 func (h *StockCountHandler) create(w http.ResponseWriter, r *http.Request, acct domain.Account) {
-	counted := map[int]int{}
+	counted, seen := map[int]int{}, repository.SeenMoves{}
 	entered := map[int]string{}
 	for key, vals := range r.PostForm {
 		if pid, ok := strings.CutPrefix(key, "count-"); ok && len(vals) > 0 {
@@ -182,6 +186,9 @@ func (h *StockCountHandler) create(w http.ResponseWriter, r *http.Request, acct 
 			return
 		}
 		counted[id] = n
+		if last, err := strconv.ParseInt(r.PostFormValue("seen-"+pid), 10, 64); err == nil && last >= 0 {
+			seen[id] = last
+		}
 	}
 	if len(counted) == 0 {
 		h.list(w, r, http.StatusBadRequest, "Enter the count for at least one product. Leave the rest blank.", entered)
@@ -199,7 +206,8 @@ func (h *StockCountHandler) create(w http.ResponseWriter, r *http.Request, acct 
 	if err != nil {
 		since = -1 // a form opened before it carried this
 	}
-	id, err := repository.CreateStockCount(r.Context(), h.DB, workspaceID(r), counted, note, token, since, acct.User)
+	id, err := repository.SaveStockCount(r.Context(), h.DB, workspaceID(r),
+		repository.StockCountDraft{Kind: domain.CountShelf, Numbers: counted, Note: note, Token: token, Since: since, Seen: seen}, acct.User)
 	switch {
 	case errors.Is(err, repository.ErrNotFound):
 		h.list(w, r, http.StatusBadRequest, "One of those products is no longer in your catalog. Refresh and count again.", entered)

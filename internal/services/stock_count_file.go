@@ -282,6 +282,15 @@ func (x countIndex) code(kind, c, name string) (m countMatch, ok bool, why strin
 					return m, false, x.either(c, []countMatch{m, b})
 				}
 			}
+			// And a SKU that lost them like a barcode. Two SKUs that differ
+			// only by zeros are told apart by name, below.
+			if near := x.zeros[numberKey(c)]; m.pack != 0 || !slices.Contains(near, m.product) {
+				for _, i := range near {
+					if o := (countMatch{i, 0}); o != m {
+						return m, false, x.either(c, []countMatch{o, m})
+					}
+				}
+			}
 		}
 		// A spreadsheet turns 00123 into 123, which may be another
 		// product's SKU: then only the name can tell them apart.

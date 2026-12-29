@@ -13,7 +13,8 @@
     remove(k) { try { localStorage.removeItem(k); } catch { /* nothing kept */ } },
   };
 
-  // draft.n: product ID -> {v: typed number, s: stock movement when typed}.
+  // draft.n: product ID -> {v: typed number, s: the page's newest stock
+  // movement when typed, m: the newest one of this product}.
   // draft.sent: form token -> the numbers submitted with it.
   let draft = { n: {}, sent: {} };
   try {
@@ -32,7 +33,7 @@
     if (!sent) continue;
     for (const [id, v] of Object.entries(sent)) {
       if (draft.n[id]?.v === v) delete draft.n[id];
-      else if (draft.n[id]) delete draft.n[id].s;
+      else if (draft.n[id]) { delete draft.n[id].s; delete draft.n[id].m; }
     }
     delete draft.sent[token];
   }
@@ -64,14 +65,26 @@
     return { rows: [...ul.children], found: ul.dataset.found, next: Number(ul.dataset.next) || 0 };
   }
 
+  // seen sends what the product's stock was when its number was typed: from
+  // the kept number, or else as this page shows it. A number kept before
+  // products had this goes by the form's "since".
+  function seen(input) {
+    const e = draft.n[input.name.slice('count-'.length)];
+    const field = input.parentElement.querySelector('input[name^="seen-"]');
+    if (!field) return;
+    field.disabled = false;
+    field.value = e ? e.m ?? '' : input.dataset.seen;
+  }
+
   // fill puts the number kept on this device for a box into it. The device
   // copy is what was last typed, so it wins over a blank or a value the
   // server sent; a box with no kept number is left as it is.
   function fill(input) {
     const e = input && draft.n[input.name.slice('count-'.length)];
     if (!e) return false;
-    e.s ??= pageSince;
+    if (e.s === undefined) Object.assign(e, { s: pageSince, m: input.dataset.seen });
     input.value = e.v;
+    seen(input);
     return true;
   }
 
@@ -104,7 +117,9 @@
   function remember(input) {
     const id = input.name.slice('count-'.length);
     if (input.value === '') delete draft.n[id];
-    else draft.n[id] = { v: input.value, s: draft.n[id]?.s ?? pageSince };
+    else if (draft.n[id]?.s !== undefined) draft.n[id].v = input.value;
+    else draft.n[id] = { v: input.value, s: pageSince, m: input.dataset.seen };
+    seen(input);
     useSince();
     save();
     showClear();
@@ -127,7 +142,7 @@
     }
     const earlier = Object.keys(draft.n).filter(id => !typed.some(i => i.id === 'count-' + id));
     // Numbers the server sent back after an error are part of the draft too.
-    for (const input of list.querySelectorAll('input[value]:not([value=""])')) {
+    for (const input of list.querySelectorAll('input[name^="count-"][value]:not([value=""])')) {
       if (!draft.n[input.name.slice('count-'.length)]) remember(input);
     }
     for (const input of typed) remember(input);
@@ -178,6 +193,10 @@
       const input = byId('count-' + id);
       if (input && input.value === e.v) sent[id] = e.v;
     }
+    // A product without a number needs nothing sent about it.
+    for (const field of list.querySelectorAll('input[name^="seen-"]')) {
+      field.disabled = field.parentElement.querySelector('input[name^="count-"]').value === '';
+    }
     draft.sent[form.elements.token.value] = sent;
     save();
   });
@@ -185,7 +204,7 @@
     if (!confirm('Clear all the numbers typed for this count?')) return;
     draft = { n: {}, sent: {} };
     save();
-    for (const input of list.querySelectorAll('input[name^="count-"]')) input.value = '';
+    for (const input of list.querySelectorAll('input[name^="count-"]')) { input.value = ''; seen(input); }
     since.value = pageSince;
     restored.textContent = '';
     status.textContent = '';

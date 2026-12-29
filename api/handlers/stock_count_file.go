@@ -88,7 +88,6 @@ func (h *StockCountHandler) file(w http.ResponseWriter, r *http.Request, acct do
 		draft.Source = "a pasted list"
 	}
 
-	// Read before the products are: a sale in between is then asked about.
 	ctx, ws := r.Context(), workspaceID(r)
 	unavailable := func(err error) {
 		log.Printf("❌ stock count file: workspace %d: %v", ws, err)
@@ -98,7 +97,6 @@ func (h *StockCountHandler) file(w http.ResponseWriter, r *http.Request, acct do
 		// Never assumed: a sale since the count would be lost without a word.
 		switch form.Now {
 		case "now":
-			draft.Since, err = repository.LatestStockMovement(ctx, h.DB, ws)
 		case "earlier":
 			at, bad := time.ParseInLocation(countWhen, form.When, loc)
 			if bad != nil {
@@ -110,13 +108,8 @@ func (h *StockCountHandler) file(w http.ResponseWriter, r *http.Request, acct do
 				return
 			}
 			draft.CountedAt = at
-			draft.Since, err = repository.StockMovementAt(ctx, h.DB, ws, at)
 		default:
 			show(http.StatusUnprocessableEntity, "Say when you counted, so that sales and deliveries since then are kept.")
-			return
-		}
-		if err != nil {
-			unavailable(err)
 			return
 		}
 	}
@@ -149,6 +142,10 @@ func (h *StockCountHandler) file(w http.ResponseWriter, r *http.Request, acct do
 		return
 	}
 	draft.Numbers, draft.LeftOut = read.Numbers, read.LeftOut
+	draft.Seen = make(repository.SeenMoves, len(products)) // a sale while the file was read is asked about
+	for _, p := range products {
+		draft.Seen[p.ID] = p.LastMove
+	}
 	id, err := repository.SaveStockCount(ctx, h.DB, ws, draft, acct.User)
 	switch {
 	case errors.Is(err, repository.ErrNotFound):

@@ -74,6 +74,7 @@ type CountProduct struct {
 	NotCounted bool
 	// MadeToOrder products keep no stock, so there is nothing to count.
 	MadeToOrder bool
+	LastMove    int64 // the newest movement that Stock has in it
 	Codes       []CountCode
 	Packs       []CountPack
 }

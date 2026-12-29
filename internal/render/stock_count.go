@@ -45,6 +45,7 @@ type CountProductRow struct {
 	Stock     int
 	Entered   string // typed count, kept after an error
 	Held      int    // units on open orders, already out of Stock
+	Seen      string // the newest movement that Stock has in it, sent with the number
 }
 
 // CountSummaryRow is a count in the recent list.

@@ -305,14 +305,15 @@ textarea.sc-note{min-height:112px;resize:vertical}
 </script>
 {{ end }}{{ end }}
 </main>
-<script defer src="/static/js/stock-count.js?v=6"></script>
+<script defer src="/static/js/stock-count.js?v=7"></script>
 </body>
 </html>
 {{ end }}
 
 {{ define "stock_count_item" }}<li class="sc-item" data-name="{{ .Name }} {{ .SKU }}">
         <label class="sc-name" for="count-{{ .ID }}">{{ .Name }}<small>{{ .SKU }} · {{ .Stock }} {{ .Unit }} expected{{ with .Held }} · {{ . }} more in open orders: don't count {{ if eq . 1 }}it{{ else }}them{{ end }}{{ end }}</small></label>
-        <input type="number" inputmode="numeric" min="0" step="1" id="count-{{ .ID }}" name="count-{{ .ID }}" value="{{ .Entered }}" placeholder="—" autocomplete="off">
+        <input type="number" inputmode="numeric" min="0" step="1" id="count-{{ .ID }}" name="count-{{ .ID }}" value="{{ .Entered }}" data-seen="{{ .Seen }}" placeholder="—" autocomplete="off">
+        <input type="hidden" name="seen-{{ .ID }}" value="{{ .Seen }}">
       </li>{{ end }}
 
 {{ define "stock_count_rows" }}{{ $p := .StockCount.Paged }}<ul data-rows data-found="{{ $p.Found }}" data-next="{{ $p.Next }}">{{ range .StockCount.Products }}{{ template "stock_count_item" . }}{{ end }}</ul>{{ end }}

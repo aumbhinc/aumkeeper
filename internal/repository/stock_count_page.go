@@ -46,7 +46,7 @@ func CountableProductsPage(ctx context.Context, db StockCountDB, workspaceID int
 			OR p.id IN (SELECT c.product_id FROM product_codes c WHERE c.workspace_id = $1 AND strpos(lower(c.code), lower(`+t+`)) > 0))`)
 	}
 	rows, err := db.Query(ctx, `
-		SELECT p.id, p.name, COALESCE(p.sku, ''), COALESCE(p.unit, ''), p.stock_quantity, count(*) OVER ()
+		SELECT p.id, p.name, COALESCE(p.sku, ''), COALESCE(p.unit, ''), p.stock_quantity, `+lastMove+`, count(*) OVER ()
 		FROM products p WHERE `+strings.Join(where, " AND ")+`
 		ORDER BY lower(p.name), p.id
 		LIMIT `+arg(max(q.Limit, 0))+` OFFSET `+arg(max(q.Offset, 0)), args...)
@@ -58,7 +58,7 @@ func CountableProductsPage(ctx context.Context, db StockCountDB, workspaceID int
 	total := 0
 	for rows.Next() {
 		var p CountableProduct
-		if err := rows.Scan(&p.ID, &p.Name, &p.SKU, &p.Unit, &p.Stock, &total); err != nil {
+		if err := rows.Scan(&p.ID, &p.Name, &p.SKU, &p.Unit, &p.Stock, &p.LastMove, &total); err != nil {
 			return nil, 0, fmt.Errorf("scan countable product: %w", err)
 		}
 		out = append(out, p)

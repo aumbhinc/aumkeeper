@@ -29,7 +29,7 @@ var (
 // the packs in use, for matching a counted file.
 func CountProducts(ctx context.Context, db StockCountDB, workspaceID int) ([]domain.CountProduct, error) {
 	rows, err := db.Query(ctx, `
-		SELECT p.id, p.name, COALESCE(p.sku, ''), COALESCE(p.unit, ''), COALESCE(p.category, ''), p.status = 'active', p.stock_quantity, `+neverCounted("$1")+`, NOT p.track_stock
+		SELECT p.id, p.name, COALESCE(p.sku, ''), COALESCE(p.unit, ''), COALESCE(p.category, ''), p.status = 'active', p.stock_quantity, `+neverCounted("$1")+`, NOT p.track_stock, `+lastMove+`
 		FROM products p WHERE p.workspace_id = $1 ORDER BY lower(p.name), p.id`, workspaceID)
 	if err != nil {
 		return nil, fmt.Errorf("products to count: %w", err)
@@ -37,7 +37,7 @@ func CountProducts(ctx context.Context, db StockCountDB, workspaceID int) ([]dom
 	var out []domain.CountProduct
 	at := map[int]int{}
 	var p domain.CountProduct
-	if _, err := pgx.ForEachRow(rows, []any{&p.ID, &p.Name, &p.SKU, &p.Unit, &p.Category, &p.Active, &p.Stock, &p.NotCounted, &p.MadeToOrder}, func() error {
+	if _, err := pgx.ForEachRow(rows, []any{&p.ID, &p.Name, &p.SKU, &p.Unit, &p.Category, &p.Active, &p.Stock, &p.NotCounted, &p.MadeToOrder, &p.LastMove}, func() error {
 		at[p.ID] = len(out)
 		out = append(out, p)
 		return nil
@@ -72,17 +72,6 @@ func CountProducts(ctx context.Context, db StockCountDB, workspaceID int) ([]dom
 		return nil, fmt.Errorf("codes to count: %w", err)
 	}
 	return out, nil
-}
-
-// StockMovementAt is the workspace's newest stock movement at a moment, 0
-// with none: what a count made then had seen.
-func StockMovementAt(ctx context.Context, db StockCountDB, workspaceID int, at time.Time) (int64, error) {
-	var id int64
-	err := db.QueryRow(ctx, `SELECT COALESCE(max(id), 0) FROM stock_movements WHERE workspace_id = $1 AND created_at <= $2`, workspaceID, at).Scan(&id)
-	if err != nil {
-		return 0, fmt.Errorf("stock movement at: %w", err)
-	}
-	return id, nil
 }
 
 // LeaveOutRecounted takes the products that were counted again since out of

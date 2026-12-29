@@ -52,14 +52,15 @@ type CountableProduct struct {
 	Name, SKU string
 	Unit      string
 	Stock     int
+	LastMove  int64 // the newest movement that Stock has in it, 0 with none
 }
 
 // CountableProducts lists workspaceID's active products by name.
 func CountableProducts(ctx context.Context, db StockCountDB, workspaceID int) ([]CountableProduct, error) {
 	rows, err := db.Query(ctx, `
-		SELECT id, name, COALESCE(sku, ''), COALESCE(unit, ''), stock_quantity
-		FROM products WHERE workspace_id = $1 AND status = 'active' AND track_stock
-		ORDER BY lower(name), id`, workspaceID)
+		SELECT p.id, p.name, COALESCE(p.sku, ''), COALESCE(p.unit, ''), p.stock_quantity, `+lastMove+`
+		FROM products p WHERE p.workspace_id = $1 AND p.status = 'active' AND p.track_stock
+		ORDER BY lower(p.name), p.id`, workspaceID)
 	if err != nil {
 		return nil, fmt.Errorf("countable products: %w", err)
 	}
@@ -67,7 +68,7 @@ func CountableProducts(ctx context.Context, db StockCountDB, workspaceID int) ([
 	var out []CountableProduct
 	for rows.Next() {
 		var p CountableProduct
-		if err := rows.Scan(&p.ID, &p.Name, &p.SKU, &p.Unit, &p.Stock); err != nil {
+		if err := rows.Scan(&p.ID, &p.Name, &p.SKU, &p.Unit, &p.Stock, &p.LastMove); err != nil {
 			return nil, fmt.Errorf("scan countable product: %w", err)
 		}
 		out = append(out, p)
@@ -75,9 +76,14 @@ func CountableProducts(ctx context.Context, db StockCountDB, workspaceID int) ([
 	return out, rows.Err()
 }
 
+// lastMove is the newest movement of a product p that a statement sees, as
+// it sees the product's stock.
+const lastMove = `COALESCE((SELECT max(lm.id) FROM stock_movements lm WHERE lm.product_id = p.id), 0)`
+
 // LatestStockMovement is the workspace's newest stock movement, 0 with
-// none. The count form carries it so that a count knows what moved while
-// the person was counting.
+// none. Across products a lower number can still be on its way when a higher
+// one is seen, so a count goes by it only for a product without a number of
+// its own (StockCountDraft.Seen).
 func LatestStockMovement(ctx context.Context, db StockCountDB, workspaceID int) (int64, error) {
 	var id int64
 	err := db.QueryRow(ctx, `SELECT COALESCE(max(id), 0) FROM stock_movements WHERE workspace_id = $1`, workspaceID).Scan(&id)
@@ -99,13 +105,16 @@ func CreateStockCount(ctx context.Context, db StockCountDB, workspaceID int, cou
 
 // StockCountDraft is a count to save. Numbers are product ID → what was
 // counted, or for an adjustment what to add or take away. Since is as for
-// CreateStockCount; an adjustment has none.
+// CreateStockCount, for products not in Seen; an adjustment has none.
 type StockCountDraft struct {
 	Kind        string
 	Numbers     map[int]int
 	Note, Token string
 	Since       int64
-	// CountedAt is when the shelf was counted; zero means now.
+	// Seen is the LastMove that each product's stock was shown with.
+	Seen SeenMoves
+	// CountedAt is when the shelf was counted, and what moved after it is a
+	// change, whatever Since and Seen say; zero means now.
 	CountedAt time.Time
 	Source    string
 	LeftOut   domain.CountLeftOut
@@ -141,13 +150,18 @@ func SaveStockCount(ctx context.Context, db StockCountDB, workspaceID int, d Sto
 	if err != nil {
 		return 0, fmt.Errorf("create stock count: %w", err)
 	}
-	ids, numbers := make([]int64, 0, len(d.Numbers)), make([]int32, 0, len(d.Numbers))
+	ids, numbers, seen := make([]int64, 0, len(d.Numbers)), make([]int32, 0, len(d.Numbers)), make([]int64, 0, len(d.Numbers))
 	for pid := range d.Numbers {
 		ids = append(ids, int64(pid))
 	}
 	slices.Sort(ids)
 	for _, pid := range ids {
 		numbers = append(numbers, int32(d.Numbers[int(pid)]))
+		last, ok := d.Seen[int(pid)]
+		if !ok {
+			last = -1
+		}
+		seen = append(seen, last)
 	}
 	var countedAt *time.Time
 	if !d.CountedAt.IsZero() {
@@ -159,17 +173,26 @@ func SaveStockCount(ctx context.Context, db StockCountDB, workspaceID int, d Sto
 		INSERT INTO stock_count_lines (count_id, product_id, expected, counted, last_movement_id, counted_at)
 		SELECT $1, x.id, x.expected, CASE WHEN $6 THEN x.expected + x.number ELSE x.number END, x.last, COALESCE($7::timestamptz, NOW())
 		FROM (
-			SELECT p.id, c.number,
+			SELECT p.id, c.number, b.last,
 			       (p.stock_quantity - COALESCE((SELECT sum(m.change) FROM stock_movements m
-			           WHERE m.product_id = p.id AND $5::bigint >= 0 AND m.id > $5::bigint AND m.reason <> 'opening'), 0))::int AS expected,
-			       COALESCE((SELECT max(m.id) FROM stock_movements m
-			           WHERE m.product_id = p.id AND ($5::bigint < 0 OR m.id <= $5::bigint OR m.reason = 'opening')), 0) AS last
-			FROM unnest($2::bigint[], $4::int[]) AS c(id, number)
+			           WHERE m.product_id = p.id AND m.id > b.last AND m.reason <> 'opening'), 0))::int AS expected
+			FROM unnest($2::bigint[], $4::int[], $8::bigint[]) AS c(id, number, seen)
 			JOIN products p ON p.id = c.id
+			-- The last movement the count has in it. One product's movements
+			-- are numbered in the order they are saved, but a long sale can
+			-- carry an earlier time than one saved before it: the first one
+			-- after the moment of counting and all that follow are asked about.
+			CROSS JOIN LATERAL (
+				SELECT GREATEST(COALESCE(max(m.id) FILTER (WHERE m.reason = 'opening'), 0), CASE
+					WHEN $7::timestamptz IS NOT NULL THEN COALESCE(min(m.id) FILTER (WHERE m.created_at > $7::timestamptz AND m.reason <> 'opening') - 1, max(m.id), 0)
+					WHEN c.seen >= 0 THEN c.seen
+					WHEN $5::bigint < 0 THEN COALESCE(max(m.id), 0)
+					ELSE COALESCE(max(m.id) FILTER (WHERE m.id <= $5::bigint), 0) END) AS last
+				FROM stock_movements m WHERE m.product_id = p.id) b
 			WHERE p.workspace_id = $3 AND p.status = 'active' AND p.track_stock) x
 		WHERE NOT $6 OR x.expected + x.number >= 0
 		ORDER BY x.id`, // the order in which everyone locks products
-		id, ids, workspaceID, numbers, d.Since, d.Kind == domain.CountAdjustment, countedAt)
+		id, ids, workspaceID, numbers, d.Since, d.Kind == domain.CountAdjustment, countedAt, seen)
 	if err != nil {
 		return 0, fmt.Errorf("add count lines: %w", err)
 	}
