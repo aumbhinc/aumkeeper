@@ -814,6 +814,8 @@ func buildRoutesWithMailer(renderer *render.Renderer, pool *pgxpool.Pool, mailer
 		}
 		guide := httpsec.RateLimit(limit, time.Minute, handlers.GuideHandlerWithGrounding(newGuideModel(), budget, perBusiness, grounder))
 		mux.Handle("POST /assistant/guide", protectAPI(handlers.RequireFeature(guideEnts, domain.FeatureAum, guide)))
+		taxGuide := httpsec.RateLimit(limit, time.Minute, handlers.GuideHandler(handlers.TaxEducation{GuideModel: newGuideModel()}, budget, perBusiness))
+		mux.Handle("POST /settings/tax-forms/help/{topic}", protectAPI(handlers.RequireFeature(guideEnts, domain.FeatureAum, handlers.TaxGuide(taxGuide))))
 	}
 	practice := http.HandlerFunc(handlers.AskPractice)
 	mux.Handle("GET /assistant/practice/", protect(practice))
@@ -1099,6 +1101,9 @@ func buildRoutesWithMailer(renderer *render.Renderer, pool *pgxpool.Pool, mailer
 	if pool != nil {
 		// Suppliers, purchase orders, deliveries, supplier bills and payments
 		// for owners and admins (#538).
+		tax := protect(handlers.NewTaxForms(pool, os.Getenv("TAX_FORMS_KEY")))
+		mux.Handle("GET /settings/tax-forms", tax)
+		mux.Handle("POST /settings/tax-forms", tax)
 		purchasing := handlers.NewPurchasingHandler(renderer, pool, config.Location())
 		purchasing.Assistant = assistantOn // offers "Scan an invoice" only where Aum can read one
 		// Invoice photo needs the plan check even when field drafting is off (#1751).

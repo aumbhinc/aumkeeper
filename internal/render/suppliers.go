@@ -2,8 +2,9 @@ package render
 
 // SupplierListView is the list of suppliers (#1731).
 type SupplierListView struct {
-	Notice string
-	Rows   []SupplierListRow
+	TaxForms bool
+	Notice   string
+	Rows     []SupplierListRow
 	// What the list is narrowed and ordered by.
 	Search, Kind, Sort string
 	Owed, Archived     bool

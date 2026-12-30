@@ -96,7 +96,8 @@ func (h *PurchasingHandler) supplierList(w http.ResponseWriter, r *http.Request)
 		return
 	}
 	cur := businessCurrency(r)
-	v := render.SupplierListView{Notice: listNotice(r, services.ListSuppliers), Search: f.Search, Kind: f.Kind,
+	account, _ := AccountFrom(r.Context())
+	v := render.SupplierListView{TaxForms: account.Role == domain.RoleOwner && taxFormsEnabled(), Notice: listNotice(r, services.ListSuppliers), Search: f.Search, Kind: f.Kind,
 		Owed: f.Owed, Archived: f.Archived, Filtered: f.Search != "" || f.Kind != "" || f.Owed || f.Archived,
 		Total: list.Total, Page: list.Page, Pages: list.Pages}
 	if f.ByOwed {

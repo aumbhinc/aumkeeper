@@ -1,0 +1,47 @@
+<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Tax &amp; compliance · AumKeeper</title>
+<style>
+*{box-sizing:border-box}body{margin:auto;padding:24px 14px 80px;background:#f4f7f6;color:#173531;font:16px/1.5 system-ui;max-width:780px}section,article{background:white;border:1px solid #d3e2dc;border-radius:16px;padding:clamp(14px,4vw,28px);margin:16px 0;overflow-wrap:anywhere}h1,h2,h3{line-height:1.2;margin:12px 0}a,summary{color:#096258;font-weight:600;cursor:pointer}input,select,button{font:inherit;max-width:100%;padding:11px;border:1px solid #79908c;border-radius:8px;background:white;color:inherit}input:not([type=checkbox]),select{width:100%;display:block}label,button{display:block;margin:14px 0}button{background:#096258;color:white;cursor:pointer;font-weight:600}small{color:#415954}.note{background:#ecf6f2;padding:14px;border-radius:8px}details{margin:12px 0}summary{padding:7px}form{margin:0}article{padding:14px}input[type=checkbox]{width:20px;height:20px;vertical-align:middle}
+</style></head><body><nav><a href="/settings/business">Business settings</a> / <a href="#vendors">Vendor tax documents</a></nav>
+<main><h1>Tax &amp; compliance</h1>
+<p>Prepare a U.S. substitute W-9 for a requester. Nothing is sent automatically.</p>
+<p class="note">Use the <a href="https://www.irs.gov/pub/irs-pdf/fw9.pdf">official IRS form and instructions</a> for line 3b, exemption codes, non-English characters, pending TINs or other special cases. A disregarded entity generally enters its owner's name, classification and TIN.</p>
+{{if .Guide}}<details><summary>Ask Aum for general guidance</summary>
+<p>Check AI answers against IRS instructions. Only the selected question goes to Aum. Your forms stay private.</p>
+<form method="post" action="/settings/tax-forms/help/certification" target="_blank" rel="noopener"><button>Explain W-9 certifications</button></form>
+<form method="post" action="/settings/tax-forms/help/vendors" target="_blank" rel="noopener"><button>What should I check before 1099s?</button></form></details>{{end}}
+<section><h2>Business tax profile</h2>
+{{with .P}}{{if $.Revision}}<p>{{.Name}} · {{.Kind}} {{.TIN}}<br>{{.DBA}} · {{.Class}}<br>{{.Address}}, {{.City}}</p>
+<p>Backup withholding · {{if eq .Status "subject"}}Currently subject{{else}}Not subject{{end}}</p>{{end}}
+<details {{if not $.Revision}}open{{end}}><summary>{{if $.Revision}}Edit or prepare another copy{{else}}Enter tax details{{end}}</summary>
+<form method="post" autocomplete="off"><input type="hidden" name="revision" value="{{$.Revision}}">
+<label>Taxpayer name as shown on return<input required maxlength="80" name="name" value="{{.Name}}"></label>
+<label>Business or disregarded entity name, if different<input maxlength="80" name="dba" value="{{.DBA}}"></label>
+<label>Federal tax classification<select required name="class"><option value="">Choose classification</option>{{range $.Classes}}<option {{if eq . $.P.Class}}selected{{end}}>{{.}}</option>{{end}}</select></label>
+<label>Mailing address<input required maxlength="80" name="address" value="{{.Address}}"></label>
+<label>City, state and ZIP<input required maxlength="80" name="city" value="{{.City}}"></label>
+<label>Identification type<select required name="type"><option value="">Choose type</option><option {{if eq .Kind "EIN"}}selected{{end}}>EIN</option><option {{if eq .Kind "SSN"}}selected{{end}}>SSN</option></select></label>
+<label>Taxpayer identification number · 9 digits<input type="password" autocomplete="new-password" inputmode="numeric" pattern="[0-9]{9}" maxlength="9" name="tin" {{if not $.Revision}}required{{end}}></label>
+{{if $.Revision}}Leave blank to keep {{.TIN}}. Re-enter if changing taxpayer name or ID type.{{end}}
+<label>IRS backup withholding for underreported interest or dividends<select required name="status"><option value="">Check your IRS notices</option><option value="clear" {{if eq .Status "clear"}}selected{{end}}>Not subject</option><option value="subject" {{if eq .Status "subject"}}selected{{end}}>Currently subject</option></select></label>
+<small>If you received a current notice, item 2 will be omitted. If unsure, confirm with your tax professional before signing.</small>
+<label>Authorized signer's full name<input name="signer" required maxlength="80" value="{{.Signer}}"></label>
+<button name="action" value="profile">Save for review</button></form></details>{{end}}</section>
+{{if and .Revision (not .Signed)}}<section><h2>Review and sign</h2>
+<form method="post"><input type="hidden" name="revision" value="{{.Revision}}"><button name="action" value="preview">Review PDF with full TIN</button></form>
+<p>Keep the download private. Confirm the TIN matches the taxpayer on line 1.</p>
+<form method="post" autocomplete="off"><input type="hidden" name="revision" value="{{.Revision}}">
+<label><input type="checkbox" required name="review" value="yes"> I reviewed the full form and am authorized to sign.</label>
+<strong>{{.Oath}}</strong>{{range $i,$s:=.Statements}}<p>{{if and (eq $i 1) (eq $.P.Status "subject")}}2. Omitted because backup withholding applies.{{else}}{{$s}}{{end}}</p>{{end}}
+<label><input type="checkbox" required name="confirm" value="yes"> I certify the statements above and agree to sign electronically.</label>
+<label>Type {{.P.Signer}} to sign<input name="signature" required maxlength="80"></label><button name="action" value="signed">Sign and save W-9</button></form></section>{{end}}
+{{if .History}}<section><h2>Signed W-9s</h2>These PDFs contain your full taxpayer ID.{{range .History}}<p><a href="?document={{.Document}}">Download signed PDF · {{.Date}} UTC</a></p>{{end}}</section>{{end}}
+<section id="vendors"><h2>Vendor tax documents</h2><p>Review each supplier before preparing 1099s. Request a replacement when tax details change. Receipt alone does not verify a form or establish reporting obligations.</p>
+<details><summary>Request wording to copy</summary>Please provide your current signed Form W-9 through our agreed secure channel. Please do not email a taxpayer ID in plain text.</details>
+{{range .Vendors}}<article><h3>{{.Name}}</h3>{{.State}} {{.Date}}
+<p><a href="/purchasing/suppliers/{{.ID}}/statement?from={{$.PriorYear}}-01-01&amp;to={{$.PriorYear}}-12-31">Review {{$.PriorYear}} payments for 1099 preparation</a></p>
+{{if .Document}}<p><a href="?document={{.Document}}">Download last received PDF</a></p>{{end}}
+{{with .RequestURL}}<a href="{{.}}">Draft W-9 request in email</a>{{end}}
+<details><summary>Record a request or upload</summary><form method="post"><input type="hidden" name="vendor" value="{{.ID}}"><button name="action" value="requested">I requested a W-9</button></form>
+<form method="post" enctype="multipart/form-data"><input type="hidden" name="vendor" value="{{.ID}}"><label>Signed PDF from trusted supplier · up to 5 MB<input required type="file" accept="application/pdf" name="file"></label><button name="action" value="received">Save supplier PDF</button></form></details></article>
+{{else}}<p>No active suppliers.</p>{{end}}</section></main></body></html>

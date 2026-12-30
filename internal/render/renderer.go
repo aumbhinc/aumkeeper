@@ -1651,6 +1651,7 @@ type TeamInvite struct {
 // BusinessSettingsView is Business settings (/settings/business, #1535), its
 // live example and the summary for an accountant.
 type BusinessSettingsView struct {
+	TaxForms        bool
 	Notice, Problem string // what just happened; Problem when nothing was saved
 	Business        string
 	Facts           []Fact // the settings as saved, in words

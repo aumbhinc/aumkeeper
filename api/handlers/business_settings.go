@@ -239,6 +239,7 @@ func (p *settingsPage) render(w http.ResponseWriter, status int, errs map[string
 	}
 
 	v.Owner, v.ReadOnly = p.acct.Role == domain.RoleOwner, !p.acct.CanChangeFinance()
+	v.TaxForms = v.Owner && taxFormsEnabled()
 	if v.Owner {
 		v.TimeZoneURL = "/data#business-zone"
 		admins, err := p.h.finance.Admins(p.r.Context(), p.acct.Workspace.ID)
