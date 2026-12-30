@@ -37,10 +37,10 @@ var listPages = map[string]render.ListImportView{
 		Nav: "staffs", Title: "Add several tasks", Intro: "What to do is enough. The rest is optional.",
 		Label:       "One task on each line",
 		Help:        "Who does it, when it's due, a priority or how often it repeats can follow, with commas between them.",
-		Columns:     "Task, Assigned to, Due date, Priority, Repeat, Notes",
+		Columns:     "Task, Assigned to, Due date, Priority, Repeat, Status, Completed on, Notes",
 		Placeholder: "Clean the fryer, Maria, tomorrow\nCount the drawer, daily",
 		One:         "task", Many: "tasks",
-		Example: [][]string{{"Task", "Assigned to", "Due date", "Priority", "Repeat", "Notes"}, {"", "Maria Lopez", "2026-12-31", "High", "Weekly", "Use the blue cloth"}},
+		Example: [][]string{{"Task", "Assigned to", "Due date", "Priority", "Repeat", "Status", "Completed on", "Notes"}, {"", "Maria Lopez", "2026-12-31", "High", "Weekly", "To do", "", "Use the blue cloth"}},
 	},
 	services.ListCustomers: {
 		Nav: "customers", Title: "Add several customers", Intro: "A name is enough. Nobody is contacted.",

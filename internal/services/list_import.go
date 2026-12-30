@@ -337,6 +337,9 @@ var listHeadings = map[string]map[string]string{
 		"due": "due", "due date": "due", "due on": "due", "deadline": "due", "date": "due",
 		"priority": "priority",
 		"repeat":   "repeat", "repeats": "repeat", "frequency": "repeat", "how often": "repeat",
+		"status": "status", "task status": "status", "progress": "status",
+		"completed": "done", "completed on": "done", "completed at": "done", "completed date": "done", "date completed": "done", "completion date": "done",
+		"done": "done", "done on": "done", "finished": "done", "finished on": "done",
 	},
 	ListCustomers: {
 		"name": "name", "full name": "name", "customer": "name", "customer name": "name", "client": "name", "client name": "name", "display name": "name", "contact name": "name",

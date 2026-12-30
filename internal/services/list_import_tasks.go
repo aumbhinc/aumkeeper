@@ -76,10 +76,17 @@ func (s *ListImportService) planTasks(ctx context.Context, workspaceID int, plan
 	if err != nil {
 		return err
 	}
+	open := map[string]bool{}
 	for _, t := range have {
+		open[taskListKey(t)] = true
 		seen[taskListKey(t)] = "already on your task list"
 	}
 	country := config.BusinessCountry(ctx)
+	loc := config.BusinessLocation(ctx, s.Location)
+	finished, err := s.finishedTaskKeys(ctx, workspaceID, recs)
+	if err != nil {
+		return err
+	}
 
 	for _, rec := range recs {
 		row := ListRow{Line: rec.line, cells: [][]string{rec.cells}}
@@ -103,15 +110,22 @@ func (s *ListImportService) planTasks(ctx context.Context, workspaceID int, plan
 			}
 			if ok && bad == "" {
 				t.DueDate = &d
-				if d.Before(plan.Day) {
+				if d.Before(plan.Day) && t.Status != domain.TaskDone {
 					note("This date has passed, so the task starts overdue.")
 				}
 			}
 			return ok
 		}
 
+		skip := ""
 		if rec.cols != nil {
 			t.Title, t.Notes = rec.get("title"), rec.get("notes")
+			// Before the due date: finished work isn't overdue.
+			p := readTaskProgress(rec, plan.Day, s.Now(), loc, country)
+			t.Status, t.CompletedAt, problem, skip = p.status, p.at, p.problem, p.skip
+			for _, n := range p.notes {
+				note(n)
+			}
 			if v := rec.get("staff"); v != "" && nameKey(v) != "unassigned" {
 				assign(v)
 			}
@@ -126,6 +140,9 @@ func (s *ListImportService) planTasks(ctx context.Context, workspaceID int, plan
 			if v := nameKey(rec.get("repeat")); v != "" && !listNever[v] {
 				if t.Repeat = listRepeats[v]; t.Repeat == "" {
 					note("It won't repeat: use Daily, Weekdays, Weekly or Monthly.")
+				} else if t.Status == domain.TaskDone {
+					t.Repeat = ""
+					note("It comes in as finished, so it won't repeat.")
 				}
 			}
 		} else {
@@ -180,6 +197,14 @@ func (s *ListImportService) planTasks(ctx context.Context, workspaceID int, plan
 		}
 
 		row.Name, row.task = t.Title, t
+		switch {
+		case t.Status == domain.TaskInProgress:
+			row.Details = append(row.Details, "In progress")
+		case t.Status == domain.TaskDone && t.CompletedAt != nil:
+			row.Details = append(row.Details, "Done "+t.CompletedAt.In(loc).Format("Mon, Jan 2, 2006"))
+		case t.Status == domain.TaskDone:
+			row.Details = append(row.Details, "Done, day not given")
+		}
 		if t.StaffID != 0 {
 			row.Details = append(row.Details, labels[t.StaffID])
 		} else {
@@ -194,9 +219,21 @@ func (s *ListImportService) planTasks(ctx context.Context, workspaceID int, plan
 		if l := domain.TaskRepeatLabel(t.Repeat); l != "" {
 			row.Details = append(row.Details, l)
 		}
-		if where, dup := seen[taskListKey(t)]; problem != nil {
+		if skip != "" {
+			row.Outcome, row.Reason = ListSkip, skip
+		} else if problem != nil {
 			row.Outcome, row.Reason = ListFix, problem.Error()
-		} else if dup {
+		} else if t.Status == domain.TaskDone {
+			key := finishedTaskKey(t)
+			if where := finished[key]; where != "" {
+				row.Outcome, row.Reason = ListSkip, "The same finished task is "+where+"."
+			} else if open[taskListKey(t)] {
+				row.Outcome, row.Reason = ListSkip, "This task is still open on your task list. Mark it done there."
+			} else {
+				row.Outcome = ListAdd
+				finished[key] = fmt.Sprintf("already on line %d", rec.line)
+			}
+		} else if where, dup := seen[taskListKey(t)]; dup {
 			row.Outcome, row.Reason = ListSkip, "The same task is "+where+"."
 		} else {
 			row.Outcome = ListAdd
