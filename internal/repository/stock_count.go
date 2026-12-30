@@ -181,12 +181,13 @@ func SaveStockCount(ctx context.Context, db StockCountDB, workspaceID int, d Sto
 			-- The last movement the count has in it. One product's movements
 			-- are numbered in the order they are saved, but a long sale can
 			-- carry an earlier time than one saved before it: the first one
-			-- after the moment of counting and all that follow are asked about,
+			-- after the moment of counting, or too near it to tell, and all
+			-- that follow are asked about,
 			-- and so is one saved after the stock was read, whatever its time.
 			CROSS JOIN LATERAL (
 				SELECT GREATEST(COALESCE(max(m.id) FILTER (WHERE m.reason = 'opening'), 0), CASE
 					WHEN $7::timestamptz IS NOT NULL THEN LEAST(CASE WHEN c.seen >= 0 THEN c.seen END,
-						COALESCE(min(m.id) FILTER (WHERE m.created_at > $7::timestamptz AND m.reason <> 'opening') - 1, max(m.id), 0))
+						COALESCE(min(m.id) FILTER (WHERE m.created_at > $7::timestamptz - `+countNear+` AND m.reason <> 'opening') - 1, max(m.id), 0))
 					WHEN c.seen >= 0 THEN c.seen
 					WHEN $5::bigint < 0 THEN COALESCE(max(m.id), 0)
 					ELSE COALESCE(max(m.id) FILTER (WHERE m.id <= $5::bigint), 0) END) AS last
@@ -215,19 +216,23 @@ const linesSQL = `
 	       -- that found the same number agrees with it (#1650), if nothing
 	       -- moved since this line was counted and the stock is that
 	       -- number: then posting this line changes nothing.
-	       COALESCE(bool_or(m.reason = 'counted' AND NOT m.undone), false) OR EXISTS (
+	       COALESCE(bool_or(m.reason = 'counted' AND NOT m.undone AND NOT (l.counted_at < sc.created_at AND m.created_at <= l.counted_at)), false) OR EXISTS (
 	           SELECT 1 FROM stock_count_lines nl JOIN stock_counts nc ON nc.id = nl.count_id
 	           WHERE nl.product_id = l.product_id AND nl.count_id <> l.count_id
 	             AND nc.status = 'posted' AND nc.kind = 'count' AND nl.counted_at > l.counted_at
 	             AND NOT EXISTS (SELECT 1 FROM stock_counts nu WHERE nu.undoes = nc.id)
 	             AND (nl.counted <> l.counted OR COUNT(m.id) > 0 OR p.stock_quantity <> l.counted)),
-	       l.applied_change, p.cost::float8, NOT p.track_stock, GREATEST(l.last_movement_id, MAX(m.id))
+	       l.applied_change, p.cost::float8, NOT p.track_stock, GREATEST(l.last_movement_id, MAX(m.id)),
+	       -- With a time that the owner gave: about then, not surely after.
+	       COUNT(m.id) FILTER (WHERE l.counted_at < sc.created_at AND m.created_at <= l.counted_at)::int,
+	       COALESCE(SUM(m.change) FILTER (WHERE l.counted_at < sc.created_at AND m.created_at <= l.counted_at), 0)::int
 	FROM stock_count_lines l
+	JOIN stock_counts sc ON sc.id = l.count_id
 	JOIN products p ON p.id = l.product_id
 	LEFT JOIN stock_movements m ON m.product_id = l.product_id AND m.id > l.last_movement_id
 	     AND (l.movement_id IS NULL OR m.id < l.movement_id)
 	WHERE l.count_id = $1
-	GROUP BY l.count_id, l.product_id, p.name, p.sku, p.unit, l.expected, l.counted, l.counted_at, p.stock_quantity, p.cost, p.track_stock, l.applied_change, l.last_movement_id
+	GROUP BY l.count_id, l.product_id, p.name, p.sku, p.unit, l.expected, l.counted, l.counted_at, p.stock_quantity, p.cost, p.track_stock, l.applied_change, l.last_movement_id, sc.created_at
 	ORDER BY lower(p.name), l.product_id`
 
 func readLines(ctx context.Context, q interface {
@@ -242,7 +247,7 @@ func readLines(ctx context.Context, q interface {
 	for rows.Next() {
 		var l domain.StockCountLine
 		if err := rows.Scan(&l.ProductID, &l.Name, &l.SKU, &l.Unit, &l.Expected, &l.Counted, &l.CountedAt,
-			&l.Current, &l.MovedSince, &l.MovesSince, &l.CountedSince, &l.AppliedChange, &l.Cost, &l.MadeToOrder, &l.LastMove); err != nil {
+			&l.Current, &l.MovedSince, &l.MovesSince, &l.CountedSince, &l.AppliedChange, &l.Cost, &l.MadeToOrder, &l.LastMove, &l.NearMoves, &l.NearMoved); err != nil {
 			return nil, fmt.Errorf("scan count line: %w", err)
 		}
 		out = append(out, l)
@@ -303,14 +308,22 @@ func PostStockCount(ctx context.Context, db StockCountDB, workspaceID, id int, d
 	return PostStockCountSeen(ctx, db, workspaceID, id, CountDecisions{Each: decisions}, by)
 }
 
+// countNear is how long before the time an owner gives a movement may still
+// be after the count. The time is typed to the minute, and a movement has
+// the time its transaction began: the server ends one that waits a minute.
+const countNear = `interval '5 minutes'`
+
 // CountDecisions are the choices for products that moved after they were
 // counted: one for a product, or All for those without their own. A product
 // that moved after its choice was shown (Seen) is asked about again, so
 // nobody decides about a sale they have not seen. A nil Seen checks nothing,
 // and then All is not used.
+// Near is All for the products that moved about when they were counted: All
+// says nothing about those.
 type CountDecisions struct {
 	Each map[int]string
 	All  string
+	Near string
 	Seen SeenMoves
 }
 
@@ -389,8 +402,9 @@ func PostStockCountSeen(ctx context.Context, db StockCountDB, workspaceID, id in
 		}
 	}
 	var changes []stockChange
-	applied := make([]int32, len(lines))
+	applied, expected := make([]int32, len(lines)), make([]int32, len(lines))
 	for i, l := range lines {
+		expected[i] = int32(l.Expected)
 		// A product switched to made to order after it was counted has no
 		// stock to correct: its line is kept and changes nothing (#1158).
 		if l.MadeToOrder {
@@ -404,7 +418,11 @@ func PostStockCountSeen(ctx context.Context, db StockCountDB, workspaceID, id in
 		if l.Changed() && !adjust {
 			choice := d.Each[l.ProductID]
 			if d.Seen != nil {
-				choice = cmp.Or(choice, d.All)
+				if l.NearMoves > 0 {
+					choice = cmp.Or(choice, d.Near)
+				} else {
+					choice = cmp.Or(choice, d.All)
+				}
 				if d.Seen[l.ProductID] != l.LastMove {
 					choice = ""
 				}
@@ -413,11 +431,14 @@ func PostStockCountSeen(ctx context.Context, db StockCountDB, workspaceID, id in
 			case domain.CountKeepChanges:
 			case domain.CountExact:
 				change = l.Counted - l.Current
+			case domain.CountAfterNear:
+				l.Expected += l.NearMoved
+				change = l.Variance()
 			default:
 				return ErrCountNeedsDecision
 			}
 		}
-		applied[i] = int32(change)
+		applied[i], expected[i] = int32(change), int32(l.Expected)
 		if change != 0 {
 			note := fmt.Sprintf("Stock count #%d: counted %d, expected %d", id, l.Counted, l.Expected)
 			if adjust {
@@ -435,9 +456,9 @@ func PostStockCountSeen(ctx context.Context, db StockCountDB, workspaceID, id in
 		ids[i], moved[i] = int64(l.ProductID), movements[l.ProductID]
 	}
 	if _, err := tx.Exec(ctx, `
-		UPDATE stock_count_lines l SET applied_change = c.change, movement_id = NULLIF(c.movement, 0)
-		FROM unnest($2::bigint[], $3::int[], $4::bigint[]) AS c(id, change, movement)
-		WHERE l.count_id = $1 AND l.product_id = c.id`, id, ids, applied, moved); err != nil {
+		UPDATE stock_count_lines l SET applied_change = c.change, movement_id = NULLIF(c.movement, 0), expected = c.expected
+		FROM unnest($2::bigint[], $3::int[], $4::bigint[], $5::int[]) AS c(id, change, movement, expected)
+		WHERE l.count_id = $1 AND l.product_id = c.id`, id, ids, applied, moved, expected); err != nil {
 		return fmt.Errorf("record applied count: %w", err)
 	}
 	if adjust { // keep the stock it was really added to

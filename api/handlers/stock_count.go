@@ -269,6 +269,14 @@ func (h *StockCountHandler) review(w http.ResponseWriter, r *http.Request, id, s
 				seen[l.ProductID] = l.LastMove
 				row.ChangeNote = fmt.Sprintf("Stock changed by %s since you counted (%d %s), so it's %d now.",
 					signed(l.MovedSince), l.MovesSince, moves, l.Current)
+				if l.NearMoves > 0 {
+					cv.NearChoice++
+					row.Near, row.AfterResult = true, row.KeepResult-l.NearMoved
+					row.ChangeNote = fmt.Sprintf("Stock changed by %s just before the time you gave, so it may be in your count or not.", signed(l.NearMoved))
+					if l.MovesSince > l.NearMoves {
+						row.ChangeNote += fmt.Sprintf(" It changed by %s after that, which is kept.", signed(l.MovedSince-l.NearMoved))
+					}
+				}
 			}
 		} else if l.AppliedChange != nil {
 			row.Applied = signed(*l.AppliedChange)
@@ -331,7 +339,7 @@ func (h *StockCountHandler) act(w http.ResponseWriter, r *http.Request, acct dom
 		}
 	}
 	err := repository.PostStockCountSeen(r.Context(), h.DB, workspaceID(r), id,
-		repository.CountDecisions{Each: decisions, All: r.PostFormValue("apply-all"), Seen: seen}, acct.User)
+		repository.CountDecisions{Each: decisions, All: r.PostFormValue("apply-all"), Near: r.PostFormValue("apply-near"), Seen: seen}, acct.User)
 	var stale *repository.ErrCountStale
 	var below *repository.ErrStockBelowZero
 	var unknown *repository.ErrCountUnknown

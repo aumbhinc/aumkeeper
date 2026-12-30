@@ -88,7 +88,7 @@ textarea.sc-note{min-height:112px;resize:vertical}
   {{ if or .Source .More .Adjust .Undo .Left.Rows .Left.Blank .Left.Notes }}
   <section class="sc-card" aria-labelledby="totals-title">
     <h2 id="totals-title">{{ if .Draft }}Check before you post{{ else }}Totals{{ end }}</h2>
-    {{ with .AsOf }}<p class="sc-lead">Compared with your stock on {{ . }}. {{ if $v.Count.Draft }}What was sold or received after that is asked about below.{{ end }}</p>{{ end }}
+    {{ with .AsOf }}<p class="sc-lead">Compared with your stock on {{ . }}. {{ if $v.Count.Draft }}What was sold or received after that, or just before it, is asked about below.{{ end }}</p>{{ end }}
     <div class="sc-totals">
       <div><span>Products</span>{{ .Total }}</div>
       {{ if not (or .Adjust .Undo) }}<div><span>Different from stock</span>{{ .Differ }}</div>{{ end }}
@@ -123,9 +123,18 @@ textarea.sc-note{min-height:112px;resize:vertical}
     <div class="sc-actions"><button class="sc-btn" type="submit" name="action" value="leave-out" formnovalidate>Leave out {{ if ne .Stale 1 }}{{ .Stale }} products{{ else }}this product{{ end }}</button></div>
     {{ end }}
     {{ $bulk := gt .NeedsChoice 5 }}
-    {{ if and .Draft $bulk }}
+    {{ $later := gt .NeedsChoice .NearChoice }}
+    {{ if and .Draft $bulk .NearChoice }}
     <fieldset class="sc-choice">
-      <legend class="sc-sub">{{ .NeedsChoice }} products were sold, delivered or changed after you counted</legend>
+      <legend class="sc-sub">{{ .NearChoice }} product{{ if ne .NearChoice 1 }}s{{ end }} changed just before the time you gave</legend>
+      <label><input type="radio" name="apply-near" value="after" required> I counted after that: the changes are in my count</label>
+      <label><input type="radio" name="apply-near" value="keep"> I counted before that: add the changes to my count</label>
+      <p class="sc-sub">Not the same for all? Choose for each product below.</p>
+    </fieldset>
+    {{ end }}
+    {{ if and .Draft $bulk $later }}
+    <fieldset class="sc-choice">
+      <legend class="sc-sub">{{ if .NearChoice }}The other products that{{ else }}{{ .NeedsChoice }} products{{ end }} were sold, delivered or changed after you counted</legend>
       <label><input type="radio" name="apply-all" value="keep" required> Apply the difference, so those changes still count</label>
       <label><input type="radio" name="apply-all" value="exact"> Set stock to exactly what was counted</label>
       <p class="sc-sub">Counted before those changes? Apply the difference. A choice made on one product below is used for that product.</p>
@@ -148,9 +157,14 @@ textarea.sc-note{min-height:112px;resize:vertical}
         {{ if .Changed }}
         <fieldset class="sc-choice">
           <legend class="sc-sub">{{ .ChangeNote }}</legend>
+          {{ if .Near }}
+          <label><input type="radio" name="apply-{{ .ProductID }}" value="after"{{ if not $bulk }} required{{ end }}> I counted after that: stock becomes {{ .AfterResult }}</label>
+          <label><input type="radio" name="apply-{{ .ProductID }}" value="keep"> I counted before that: stock becomes {{ .KeepResult }}</label>
+          {{ else }}
           <label><input type="radio" name="apply-{{ .ProductID }}" value="keep"{{ if not $bulk }} required{{ end }}> Apply the difference ({{ .Difference }}): stock becomes {{ .KeepResult }}</label>
           <label><input type="radio" name="apply-{{ .ProductID }}" value="exact"> Set stock to exactly {{ .Counted }}</label>
           <p class="sc-sub">Counted before this change? Apply the difference. Counted after it? Set stock to exactly {{ .Counted }}.</p>
+          {{ end }}
         </fieldset>
         {{ end }}
       </div>

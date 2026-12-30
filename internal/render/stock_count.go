@@ -70,6 +70,7 @@ type CountReview struct {
 	PostedAt    string
 	Lines       []CountLineRow
 	NeedsChoice int // lines that changed after counting
+	NearChoice  int // of those, the ones that changed about when they were counted
 	Stale       int // lines counted again elsewhere since
 
 	Adjust, Undo bool // adds or takes away, or puts back; otherwise a count
@@ -110,7 +111,9 @@ type CountLineRow struct {
 	Changed            bool
 	ChangeNote         string // e.g. "Stock changed by −2 since you counted (1 movement)."
 	Stale              bool
-	KeepResult         int // stock after posting with CountKeepChanges
+	KeepResult         int  // stock after posting with CountKeepChanges
+	Near               bool // changed about when it was counted
+	AfterResult        int  // then, stock after posting with CountAfterNear
 	Applied            string
 	Held               int // units on open orders, draft counts only
 }

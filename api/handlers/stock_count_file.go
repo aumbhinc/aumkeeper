@@ -206,12 +206,14 @@ func (h *StockCountHandler) summarize(r *http.Request, cv *render.CountReview, c
 			switch {
 			case l.Stale:
 				return 0
-			case l.Changed:
+			case l.Near:
 				return 1
-			case l.Negative || l.Positive:
+			case l.Changed:
 				return 2
+			case l.Negative || l.Positive:
+				return 3
 			}
-			return 3
+			return 4
 		}
 		slices.SortStableFunc(cv.Lines, func(a, b render.CountLineRow) int { return weight(a) - weight(b) })
 		cv.More = len(cv.Lines) - countLinesShown

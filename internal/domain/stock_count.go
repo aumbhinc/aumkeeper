@@ -23,6 +23,9 @@ const (
 	CountKeepChanges = "keep"
 	// CountExact sets stock to exactly what was counted.
 	CountExact = "exact"
+	// CountAfterNear says that what moved about when it was counted (Near) is
+	// in the count already. Changes after that still count.
+	CountAfterNear = "after"
 )
 
 // StockCount is a physical shelf count of some products.
@@ -114,6 +117,8 @@ type StockCountLine struct {
 	Cost          float64 // recorded cost of one unit now, 0 when unknown
 	MadeToOrder   bool    // keeps no stock now, so nothing is changed (#1158)
 	LastMove      int64   // the product's newest stock movement when this was read
+	NearMoves     int     // of MovesSince, those just before the time the owner says it was counted
+	NearMoved     int     // what they changed: only the owner knows whether the count has it
 }
 
 // Variance is counted minus expected: + found, − missing.

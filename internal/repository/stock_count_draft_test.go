@@ -355,6 +355,15 @@ func TestCountBaselineIsPerProduct(t *testing.T) {
 	}
 	asked(StockCountDraft{Numbers: map[int]int{a: 50}, Since: since, Seen: seen}, a, 50, 49)
 
+	// What moved so far is long before the counts below.
+	old := func() {
+		t.Helper()
+		if _, err := f.pool.Exec(ctx, `UPDATE stock_movements SET created_at = created_at - interval '1 hour' WHERE workspace_id = $1`, f.ws); err != nil {
+			t.Fatal(err)
+		}
+	}
+	old()
+
 	// Counted earlier: B's write-off began before the count and is saved
 	// after A's, so the highest number has the earliest time.
 	tx2, writeOff := open()
@@ -370,6 +379,7 @@ func TestCountBaselineIsPerProduct(t *testing.T) {
 	}
 	asked(StockCountDraft{Numbers: map[int]int{a: 49}, Since: -1, CountedAt: at}, a, 49, 48)
 
+	old()
 	// Counted earlier, and saved only after the file's products were read: a
 	// write-off that began before the count has a time from before it, but
 	// nobody has seen it.
@@ -390,4 +400,82 @@ func TestCountBaselineIsPerProduct(t *testing.T) {
 		t.Fatal(err)
 	}
 	asked(StockCountDraft{Numbers: map[int]int{a: 48}, Since: -1, CountedAt: at, Seen: seen}, a, 48, 47)
+}
+
+// A write-off that began before the time the owner gives and was saved after
+// it, before the file was sent, can't be told from one that the count has in
+// it. So the owner says which, and later sales still count (#1747).
+func TestCountAsksWhatMovedAboutThen(t *testing.T) {
+	for _, c := range []struct {
+		counted                   int
+		later                     int // sold after the count
+		choice                    string
+		stock, expected, variance int
+	}{
+		{50, 0, domain.CountKeepChanges, 49, 50, 0}, // counted before the write-off
+		{49, 0, domain.CountAfterNear, 49, 49, 0},   // counted after it
+		{49, -2, domain.CountAfterNear, 47, 49, 0},  // and two sold since
+		{48, -2, domain.CountAfterNear, 46, 49, -1}, // and one was missing
+		{50, -2, domain.CountKeepChanges, 47, 50, 0},
+	} {
+		f, ctx := newDraftFixture(t), context.Background()
+		a := f.product(t, "A")
+		if _, err := f.repo.AdjustStock(ctx, f.ws, a, 50, nil, domain.StockReceived, "", f.by); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := f.pool.Exec(ctx, `UPDATE stock_movements SET created_at = created_at - interval '1 hour' WHERE workspace_id = $1`, f.ws); err != nil {
+			t.Fatal(err)
+		}
+		tx, err := f.pool.Begin(ctx)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer tx.Rollback(ctx)
+		if err := shareWorkspace(ctx, tx, f.ws); err != nil {
+			t.Fatal(err)
+		}
+		var at time.Time
+		if err := f.pool.QueryRow(ctx, `SELECT clock_timestamp()`).Scan(&at); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := moveStock(ctx, tx, f.ws, a, -1, domain.StockDamaged, "", 0, f.by); err != nil {
+			t.Fatal(err)
+		}
+		if err := tx.Commit(ctx); err != nil {
+			t.Fatal(err)
+		}
+		if c.later != 0 {
+			if _, err := f.repo.AdjustStock(ctx, f.ws, a, c.later, nil, domain.StockDamaged, "", f.by); err != nil {
+				t.Fatal(err)
+			}
+		}
+		products, err := CountProducts(ctx, f.pool, f.ws)
+		if err != nil {
+			t.Fatal(err)
+		}
+		seen := SeenMoves{a: products[0].LastMove}
+		id, err := SaveStockCount(ctx, f.pool, f.ws, StockCountDraft{Kind: domain.CountShelf, Numbers: map[int]int{a: c.counted}, Since: -1, CountedAt: at, Seen: seen}, f.by)
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, d := range []CountDecisions{{Seen: seen}, {Seen: seen, All: domain.CountExact}} {
+			if err := PostStockCountSeen(ctx, f.pool, f.ws, id, d, f.by); !errors.Is(err, ErrCountNeedsDecision) {
+				t.Errorf("%+v: posted without saying which: %v", c, err)
+			}
+		}
+		if err := PostStockCountSeen(ctx, f.pool, f.ws, id, CountDecisions{Seen: seen, Near: c.choice}, f.by); err != nil {
+			t.Errorf("%+v: %v", c, err)
+		}
+		p, err := f.repo.Get(ctx, f.ws, a)
+		if err != nil {
+			t.Fatal(err)
+		}
+		posted, err := GetStockCount(ctx, f.pool, f.ws, id)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if l := posted.Lines[0]; p.StockQuantity != c.stock || l.Expected != c.expected || l.Variance() != c.variance {
+			t.Errorf("%+v: stock %d, expected %d, difference %d", c, p.StockQuantity, l.Expected, l.Variance())
+		}
+	}
 }
