@@ -211,7 +211,7 @@ func TestLargeCatalogCountKeepsEveryTypedNumber(t *testing.T) {
 
 	run("open Count stock", chromedp.Navigate(s.base+"/products/counts"), chromedp.WaitVisible("#count-list li", chromedp.ByQuery))
 	var onPage []int
-	run("read the first page", chromedp.Evaluate(`[...document.querySelectorAll("#count-list input")].map(i => Number(i.name.slice(6)))`, &onPage))
+	run("read the first page", chromedp.Evaluate(`[...document.querySelectorAll('#count-list input[name^="count-"]')].map(i => Number(i.name.slice(6)))`, &onPage))
 	if len(onPage) != services.ProductPage {
 		t.Fatalf("the first page has %d products", len(onPage))
 	}
