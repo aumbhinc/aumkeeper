@@ -189,13 +189,14 @@ type countIndex struct {
 	products []domain.CountProduct
 	skus     map[string][]countMatch // in lower case
 	codes    map[string][]countMatch // barcodes, in lower case
-	barcodes map[string][]countMatch // by barcodeKey: without the zeros a spreadsheet drops
+	barcodes map[string][]countMatch // of 8 to 14 digits, by numberKey: without the zeros a spreadsheet drops
+	digits   map[string][]countMatch // the same for a number of any length, to doubt a match
 	zeros    map[string][]int        // SKUs by numberKey
 	names    map[string][]int
 }
 
 func indexCountProducts(products []domain.CountProduct) countIndex {
-	x := countIndex{products: products, skus: map[string][]countMatch{}, codes: map[string][]countMatch{}, barcodes: map[string][]countMatch{}, zeros: map[string][]int{}, names: map[string][]int{}}
+	x := countIndex{products: products, skus: map[string][]countMatch{}, codes: map[string][]countMatch{}, barcodes: map[string][]countMatch{}, digits: map[string][]countMatch{}, zeros: map[string][]int{}, names: map[string][]int{}}
 	put := func(to map[string][]countMatch, k string, m countMatch) {
 		if !slices.Contains(to[k], m) {
 			to[k] = append(to[k], m)
@@ -212,7 +213,12 @@ func indexCountProducts(products []domain.CountProduct) countIndex {
 				exact = x.skus
 			}
 			put(exact, strings.ToLower(c.Code), m)
-			put(x.barcodes, barcodeKey(c.Code), m)
+			if allDigits(c.Code) {
+				put(x.digits, numberKey(c.Code), m)
+				if len(c.Code) >= 8 && len(c.Code) <= 14 {
+					put(x.barcodes, numberKey(c.Code), m)
+				}
+			}
 		}
 		x.names[nameKey(p.Name)] = append(x.names[nameKey(p.Name)], i)
 	}
@@ -259,7 +265,7 @@ func (x countIndex) code(kind, c, name string) (m countMatch, ok bool, why strin
 		// by zeros in front may be the one meant.
 		all := slices.Clone(hits)
 		if kind == "barcode" {
-			all = append(all, x.barcodes[barcodeKey(c)]...)
+			all = append(all, x.digits[numberKey(c)]...)
 		} else if allDigits(c) {
 			for _, i := range x.zeros[numberKey(c)] {
 				all = append(all, countMatch{i, 0})
@@ -277,7 +283,7 @@ func (x countIndex) code(kind, c, name string) (m countMatch, ok bool, why strin
 		// In a column for either, a barcode that lost its zeros can look
 		// like a SKU.
 		if kind == "code" && allDigits(c) {
-			for _, b := range x.barcodes[barcodeKey(c)] {
+			for _, b := range x.digits[numberKey(c)] {
 				if b != m {
 					return m, false, x.either(c, []countMatch{m, b})
 				}
@@ -306,11 +312,14 @@ func (x countIndex) code(kind, c, name string) (m countMatch, ok bool, why strin
 	if shortened.MatchString(c) {
 		return m, false, ""
 	}
-	near, bySKU := x.barcodes[barcodeKey(c)], x.zeros[numberKey(c)]
+	near, bySKU := x.digits[numberKey(c)], x.zeros[numberKey(c)]
 	if !allDigits(c) {
-		bySKU = nil
+		near, bySKU = nil, nil
 	}
 	if len(near) > 1 {
+		if near[0].product == near[1].product {
+			return m, false, x.either(c, near)
+		}
 		return m, false, "Two products have this barcode with more and fewer zeros in front. Use the SKU."
 	}
 	if len(near) == 1 {
@@ -320,6 +329,9 @@ func (x countIndex) code(kind, c, name string) (m countMatch, ok bool, why strin
 					return m, false, x.either(c, []countMatch{near[0], {i, 0}})
 				}
 			}
+		}
+		if len(x.barcodes[numberKey(c)]) == 0 { // too short to be sure of
+			return m, false, fmt.Sprintf("Only the zeros in front differ from a code of %s. Write the code in full.", x.products[near[0].product].Name)
 		}
 		return near[0], true, ""
 	}

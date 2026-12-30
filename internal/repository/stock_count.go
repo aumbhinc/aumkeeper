@@ -113,8 +113,8 @@ type StockCountDraft struct {
 	Since       int64
 	// Seen is the LastMove that each product's stock was shown with.
 	Seen SeenMoves
-	// CountedAt is when the shelf was counted, and what moved after it is a
-	// change, whatever Since and Seen say; zero means now.
+	// CountedAt is when the shelf was counted: what moved after it is a
+	// change too, whatever Since says; zero means now.
 	CountedAt time.Time
 	Source    string
 	LeftOut   domain.CountLeftOut
@@ -181,10 +181,12 @@ func SaveStockCount(ctx context.Context, db StockCountDB, workspaceID int, d Sto
 			-- The last movement the count has in it. One product's movements
 			-- are numbered in the order they are saved, but a long sale can
 			-- carry an earlier time than one saved before it: the first one
-			-- after the moment of counting and all that follow are asked about.
+			-- after the moment of counting and all that follow are asked about,
+			-- and so is one saved after the stock was read, whatever its time.
 			CROSS JOIN LATERAL (
 				SELECT GREATEST(COALESCE(max(m.id) FILTER (WHERE m.reason = 'opening'), 0), CASE
-					WHEN $7::timestamptz IS NOT NULL THEN COALESCE(min(m.id) FILTER (WHERE m.created_at > $7::timestamptz AND m.reason <> 'opening') - 1, max(m.id), 0)
+					WHEN $7::timestamptz IS NOT NULL THEN LEAST(CASE WHEN c.seen >= 0 THEN c.seen END,
+						COALESCE(min(m.id) FILTER (WHERE m.created_at > $7::timestamptz AND m.reason <> 'opening') - 1, max(m.id), 0))
 					WHEN c.seen >= 0 THEN c.seen
 					WHEN $5::bigint < 0 THEN COALESCE(max(m.id), 0)
 					ELSE COALESCE(max(m.id) FILTER (WHERE m.id <= $5::bigint), 0) END) AS last

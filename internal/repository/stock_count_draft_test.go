@@ -369,4 +369,25 @@ func TestCountBaselineIsPerProduct(t *testing.T) {
 		t.Fatal(err)
 	}
 	asked(StockCountDraft{Numbers: map[int]int{a: 49}, Since: -1, CountedAt: at}, a, 49, 48)
+
+	// Counted earlier, and saved only after the file's products were read: a
+	// write-off that began before the count has a time from before it, but
+	// nobody has seen it.
+	tx3, writeOff := open()
+	defer tx3.Rollback(ctx)
+	if err := f.pool.QueryRow(ctx, `SELECT clock_timestamp()`).Scan(&at); err != nil {
+		t.Fatal(err)
+	}
+	products, err := CountProducts(ctx, f.pool, f.ws)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, p := range products {
+		seen[p.ID] = p.LastMove
+	}
+	writeOff(a)
+	if err := tx3.Commit(ctx); err != nil {
+		t.Fatal(err)
+	}
+	asked(StockCountDraft{Numbers: map[int]int{a: 48}, Since: -1, CountedAt: at, Seen: seen}, a, 48, 47)
 }
