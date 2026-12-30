@@ -59,6 +59,7 @@ func (q exportQuery) statement(access export.Access) (sql string, header []strin
 
 // exportOmitted names every business table left out of the export, and why.
 var exportOmitted = map[string]string{
+	"tax_records": "encrypted taxpayer profiles and W-9s are available only in owner tax forms",
 	// Sign-in and security material.
 	"ownership_claims":          "hand-over links made by AumKeeper staff (token hashes)",
 	"owner_questionnaires":      "a private link made by AumKeeper staff (token hash); its answers are in owner_questionnaire_answers",
