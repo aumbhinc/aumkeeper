@@ -479,3 +479,78 @@ func TestCountAsksWhatMovedAboutThen(t *testing.T) {
 		}
 	}
 }
+
+// A count between two write-offs that are both about its time: one is in it
+// and one is not, so neither answer is right. The owner can leave the stock
+// as it is, for one product or for all of them, and the product is then not
+// said to be counted (#1747).
+func TestCountCanLeaveAnUnsureProduct(t *testing.T) {
+	for _, bulk := range []bool{false, true} {
+		f, ctx := newDraftFixture(t), context.Background()
+		a, b := f.product(t, "A"), f.product(t, "B")
+		move := func(id, change int) {
+			t.Helper()
+			if _, err := f.repo.AdjustStock(ctx, f.ws, id, change, nil, domain.StockDamaged, "", f.by); err != nil {
+				t.Fatal(err)
+			}
+		}
+		for _, id := range []int{a, b} {
+			if _, err := f.repo.AdjustStock(ctx, f.ws, id, 50, nil, domain.StockReceived, "", f.by); err != nil {
+				t.Fatal(err)
+			}
+		}
+		if _, err := f.pool.Exec(ctx, `UPDATE stock_movements SET created_at = created_at - interval '1 hour' WHERE workspace_id = $1`, f.ws); err != nil {
+			t.Fatal(err)
+		}
+		move(a, -2)
+		tx, err := f.pool.Begin(ctx)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer tx.Rollback(ctx)
+		if err := shareWorkspace(ctx, tx, f.ws); err != nil {
+			t.Fatal(err)
+		}
+		var at time.Time
+		if err := f.pool.QueryRow(ctx, `SELECT clock_timestamp()`).Scan(&at); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := moveStock(ctx, tx, f.ws, a, -1, domain.StockDamaged, "", 0, f.by); err != nil {
+			t.Fatal(err)
+		}
+		if err := tx.Commit(ctx); err != nil {
+			t.Fatal(err)
+		}
+		products, err := CountProducts(ctx, f.pool, f.ws)
+		if err != nil {
+			t.Fatal(err)
+		}
+		seen := SeenMoves{}
+		for _, p := range products {
+			seen[p.ID] = p.LastMove
+		}
+		id, err := SaveStockCount(ctx, f.pool, f.ws, StockCountDraft{Kind: domain.CountShelf, Numbers: map[int]int{a: 48, b: 44}, Since: -1, CountedAt: at, Seen: seen}, f.by)
+		if err != nil {
+			t.Fatal(err)
+		}
+		d := CountDecisions{Seen: seen, Each: map[int]string{a: domain.CountLeave}}
+		if bulk {
+			d = CountDecisions{Seen: seen, Near: domain.CountLeave}
+		}
+		if err := PostStockCountSeen(ctx, f.pool, f.ws, id, d, f.by); err != nil {
+			t.Fatal(err)
+		}
+		for product, want := range map[int]int{a: 47, b: 44} {
+			if p, err := f.repo.Get(ctx, f.ws, product); err != nil || p.StockQuantity != want {
+				t.Errorf("stock is %d, want %d (%v)", p.StockQuantity, want, err)
+			}
+		}
+		c, err := GetStockCount(ctx, f.pool, f.ws, id)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if len(c.Lines) != 1 || c.Lines[0].ProductID != b || len(c.LeftOut.Rows) != 1 || c.LeftOut.Rows[0].Name != "A" {
+			t.Errorf("counted %+v, left out %+v", c.Lines, c.LeftOut.Rows)
+		}
+	}
+}

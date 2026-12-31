@@ -143,7 +143,7 @@ td.num,th.num{text-align:right;font-variant-numeric:tabular-nums}
     <div><div class="panel-sub">Total gross pay</div><div class="total">{{ currency .Total }}</div></div>
   </div>
   {{ with .Blocker }}<div class="warn" role="alert">{{ . }}</div>{{ end }}
-  {{ with .OpenShifts }}<div class="warn">Still clocked in: {{ range $i, $n := . }}{{ if $i }}, {{ end }}{{ $n }}{{ end }}</div>{{ end }}
+  {{ with .OpenShifts }}<div class="warn">Still clocked in: {{ range $i, $n := . }}{{ if $i }}, {{ end }}{{ $n }}{{ end }}. <a href="/timesheet/review">Review hours</a></div>{{ end }}
   {{ if .Unreviewed }}<div class="warn">{{ .Unreviewed }} shift{{ if ne .Unreviewed 1 }}s{{ end }} in this period {{ if eq .Unreviewed 1 }}hasn't{{ else }}haven't{{ end }} been reviewed. <a href="/timesheet/review?week={{ .ReviewWeek }}">Review hours</a></div>{{ end }}
   {{ if .Lines }}
   <table class="pay-lines">

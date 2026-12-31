@@ -31,6 +31,7 @@
 
         <nav class="todo-links" aria-label="Work tools">
             <a href="/myday">My Day</a>
+            <a href="/tasks?view=maintenance">Maintenance Portal</a>
             {{ if .ProjectTools }}<a href="/tasks?view=project">Projects</a>{{ end }}
             {{ if .CanDelete }}<a href="/routines">Routines</a><a href="/checklists">Checklists</a>{{ end }}
         </nav>
@@ -301,6 +302,7 @@
                 <h3 class="task-title">{{ $t.Title }}</h3>
                 <span class="status {{ $t.Status }}">{{ $t.StatusLabel }}</span>
             </div>
+            {{ if $t.Maintenance }}<a class="act" href="/tasks?view=maintenance&amp;order={{ $t.ID }}">View order MO-{{ $t.ID }}</a>{{ end }}
             <div class="task-meta">
                 {{ if .ShowStaff }}<span class="tm-who">{{ with $t.StaffName }}{{ . }}{{ else }}Unassigned{{ end }}</span>{{ end }}
                 {{ with $t.Due }}<span class="tm-due{{ if $t.Overdue }} overdue{{ end }}">{{ . }}</span>{{ end }}

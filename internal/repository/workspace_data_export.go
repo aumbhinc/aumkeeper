@@ -189,6 +189,10 @@ var exportQueries = []exportQuery{
 	{"products", []string{"id", "sku", "name", "brand", "category", "description", "unit", "price", "wholesale_price", "cost", "stock_quantity", "reorder_level", "status", "created_at", "family_id", "variant", "manufacturer", "part_number", "attributes", "min_age", "online_published", "online_price", "online_pickup", "online_delivery", "online_shipping", "online_inquiry", "NOT track_stock AS made_to_order", "sold_out", "prep_minutes"},
 		"FROM products WHERE workspace_id = $1", "id", anyone, nil},
 	// Bulk edits: who changed what, and each record's value before and after.
+	{"list_imports", []string{"id", "kind", "user_email", "undone_by_email", "created_at", "undone_at"},
+		"FROM list_imports WHERE workspace_id = $1", "id", anyone, nil},
+	{"list_import_records", []string{"list_import_id", "record_id", "state"},
+		"FROM list_import_records WHERE workspace_id = $1", "list_import_id, record_id", anyone, nil},
 	{"bulk_edits", []string{"id", "kind", "field", "action", "find_text", "new_value", "status", "selected", "too_long", "user_email", "undone_by_email", "created_at", "applied_at", "undone_at"},
 		"FROM bulk_edits WHERE workspace_id = $1", "id", anyone, nil},
 	{"bulk_edit_changes", []string{"bulk_edit_id", "record_id", "before_value", "after_value", "state"},
@@ -254,7 +258,7 @@ var exportQueries = []exportQuery{
 		"FROM task_projects WHERE workspace_id = $1", "id", anyone, nil},
 	{"task_milestones", []string{"id", "project_id", "title", "due"},
 		"FROM task_milestones WHERE workspace_id = $1", "id", anyone, nil},
-	{"tasks", []string{"id", "staff_id", "title", "notes", "kind", "priority", "status", "due_date", "created_at", "completed_at", "cancelled_at", "cancel_reason", "plan_id", "repeat", "needs_check", "submitted_at", "checked_at", "check_note", "pickup_order_id", "milestone_id"},
+	{"tasks", []string{"id", "staff_id", "title", "notes", "kind", "priority", "status", "due_date", "created_at", "completed_at", "cancelled_at", "cancel_reason", "plan_id", "repeat", "needs_check", "submitted_at", "checked_at", "check_note", "pickup_order_id", "milestone_id", "repeat_day"},
 		"FROM tasks WHERE workspace_id = $1", "id", anyone, nil},
 	{"task_issues", []string{"i.id", "i.task_id", "i.title", "i.resolved"},
 		"FROM task_issues i JOIN tasks t ON t.id = i.task_id WHERE t.workspace_id = $1", "i.task_id, i.id", anyone, nil},
@@ -346,6 +350,14 @@ var exportQueries = []exportQuery{
 		"FROM stock_count_lines l JOIN stock_counts c ON c.id = l.count_id WHERE c.workspace_id = $1", "l.count_id, l.product_id", anyone, nil},
 	{"supplier_bills", []string{"b.id", "b.po_id", "b.supplier_id", "b.invoice_ref", "b.cents", "b.billed_on", "b.ahead_cents", "b.ahead_reason", "b.created_at", "(SELECT j.id FROM accounting_journals j WHERE j.workspace_id = b.workspace_id AND j.source_key = 'receipt:' || b.bill_key) AS journal_id", "b.tax_cents", "b.tax_treatment"},
 		"FROM purchase_order_bills b WHERE b.workspace_id = $1", "b.id", anyone, nil},
+
+	// Reports of another register that the owner kept (#1677).
+	{"register_reports", []string{"id", "register", "kind", "file_name", "first_day", "last_day", "through_day", "by_day", "row_count", "skipped_count", "net_cents", "tax_cents", "stated_cents", "includes_tax", "unsure", "before_discounts", "tax_unclear", "array_to_string(cautions, ' ') AS warnings", "created_email", "created_at"},
+		"FROM pos_imports WHERE workspace_id = $1", "pos_imports.id", anyone, nil},
+	{"register_report_sales", []string{"import_id AS report_id", "position", "day", "code", "name", "category", "row_count", "quantity_milli", "net_cents", "tax_cents", "cost_cents"},
+		"FROM pos_import_facts WHERE workspace_id = $1", "import_id, pos_import_facts.position", anyone, nil},
+	{"register_report_days", []string{"register_key AS register", "day", "import_id AS report_id"},
+		"FROM pos_import_days WHERE workspace_id = $1", "register_key, pos_import_days.day", anyone, nil},
 
 	// Customers, sales and service.
 	{"customer_consent", []string{"customer_id", "channel", "status", "source", "granted_at", "withdrawn_at", "updated_at"},

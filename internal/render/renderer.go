@@ -122,6 +122,8 @@ type RenderData struct {
 	RegisterReport RegisterReportView
 	// ImportFile is one uploaded product file (/products/import/{id}).
 	ImportFile ImportFileView
+	// RegisterKept is the kept register reports (/register-report/kept).
+	RegisterKept RegisterKeptView
 	// Margin is the free profit margin calculator.
 	Margin *MarginView
 	// PlanProfit is the free plan profitability calculator (#625).
@@ -2095,6 +2097,8 @@ func (a TaskAttention) Any() bool {
 
 // TaskRow is one task in a list.
 type TaskRow struct {
+	Maintenance   bool
+	Reported      string
 	Milestone     string
 	MilestoneID   int
 	PickupOrderID int
@@ -2154,6 +2158,7 @@ type TaskMediaRow struct {
 
 // TaskForm holds the add task form's values.
 type TaskForm struct {
+	Maintenance bool
 	// EditID is the task being edited, or 0 on the add form.
 	EditID   int
 	Title    string

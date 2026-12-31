@@ -129,6 +129,7 @@ textarea.sc-note{min-height:112px;resize:vertical}
       <legend class="sc-sub">{{ .NearChoice }} product{{ if ne .NearChoice 1 }}s{{ end }} changed just before the time you gave</legend>
       <label><input type="radio" name="apply-near" value="after" required> I counted after that: the changes are in my count</label>
       <label><input type="radio" name="apply-near" value="keep"> I counted before that: add the changes to my count</label>
+      <label><input type="radio" name="apply-near" value="leave"> Not sure, or some of each: leave their stock as it is</label>
       <p class="sc-sub">Not the same for all? Choose for each product below.</p>
     </fieldset>
     {{ end }}
@@ -160,6 +161,7 @@ textarea.sc-note{min-height:112px;resize:vertical}
           {{ if .Near }}
           <label><input type="radio" name="apply-{{ .ProductID }}" value="after"{{ if not $bulk }} required{{ end }}> I counted after that: stock becomes {{ .AfterResult }}</label>
           <label><input type="radio" name="apply-{{ .ProductID }}" value="keep"> I counted before that: stock becomes {{ .KeepResult }}</label>
+          <label><input type="radio" name="apply-{{ .ProductID }}" value="leave"> Not sure, or some of each: leave stock at {{ .Current }} and count it again later</label>
           {{ else }}
           <label><input type="radio" name="apply-{{ .ProductID }}" value="keep"{{ if not $bulk }} required{{ end }}> Apply the difference ({{ .Difference }}): stock becomes {{ .KeepResult }}</label>
           <label><input type="radio" name="apply-{{ .ProductID }}" value="exact"> Set stock to exactly {{ .Counted }}</label>

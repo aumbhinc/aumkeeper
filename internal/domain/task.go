@@ -17,8 +17,9 @@ const (
 
 // Task kinds.
 const (
-	TaskKindWork     = "work"
-	TaskKindTraining = "training" // assigned under an improvement plan
+	TaskKindMaintenance = "maintenance"
+	TaskKindWork        = "work"
+	TaskKindTraining    = "training" // assigned under an improvement plan
 )
 
 // TaskPriorities lists the priorities, lowest first.
@@ -41,7 +42,7 @@ type Task struct {
 	// DueDate is a calendar day (midnight UTC), or nil for no due date.
 	DueDate *time.Time
 
-	// Kind is TaskKindWork or TaskKindTraining ("" means work).
+	// Kind is one of the task kinds above ("" means work).
 	Kind string
 	// PlanID links a training task to its improvement plan (0 for none).
 	PlanID int
@@ -61,6 +62,10 @@ type Task struct {
 	// Repeat is how often the task comes back (TaskRepeat*); "" for once.
 	// Finishing or cancelling it creates the next one.
 	Repeat string
+	// RepeatDay is the day of the month a monthly task repeats on, kept when
+	// a short month moved its due date (31 on a task due Feb 28). 0 means the
+	// day of its due date.
+	RepeatDay int
 }
 
 // Waiting reports whether the task is done but waiting to be checked.

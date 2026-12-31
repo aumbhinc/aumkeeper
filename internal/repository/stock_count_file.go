@@ -83,8 +83,7 @@ func LeaveOutRecounted(ctx context.Context, db StockCountDB, workspaceID, id int
 	}
 	defer tx.Rollback(ctx)
 	var status, kind string
-	var stored []byte
-	err = tx.QueryRow(ctx, `SELECT status, kind, left_out FROM stock_counts WHERE id = $1 AND workspace_id = $2 FOR UPDATE`, id, workspaceID).Scan(&status, &kind, &stored)
+	err = tx.QueryRow(ctx, `SELECT status, kind FROM stock_counts WHERE id = $1 AND workspace_id = $2 FOR UPDATE`, id, workspaceID).Scan(&status, &kind)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return 0, ErrNotFound
 	}
@@ -97,37 +96,55 @@ func LeaveOutRecounted(ctx context.Context, db StockCountDB, workspaceID, id int
 	if kind != domain.CountShelf {
 		return 0, nil
 	}
-	var left domain.CountLeftOut
-	if len(stored) > 0 {
-		if err := json.Unmarshal(stored, &left); err != nil {
-			return 0, fmt.Errorf("stock count left out: %w", err)
-		}
-	}
 	lines, err := readLines(ctx, tx, id)
 	if err != nil {
 		return 0, err
 	}
-	var ids []int64
+	var out []domain.StockCountLine
 	for _, l := range lines {
 		if l.CountedSince {
-			ids = append(ids, int64(l.ProductID))
-			left.Rows = append(left.Rows, domain.CountProblem{Code: l.SKU, Name: l.Name, Number: fmt.Sprint(l.Counted), Why: "Counted again since, so the newer count stays."})
+			out = append(out, l)
 		}
 	}
-	if len(ids) == 0 {
+	if len(out) == 0 {
 		return 0, nil
+	}
+	why := func(domain.StockCountLine) string { return "Counted again since, so the newer count stays." }
+	if err := leaveOut(ctx, tx, id, out, why); err != nil {
+		return 0, err
+	}
+	return len(out), tx.Commit(ctx)
+}
+
+// leaveOut takes lines out of a count that tx has locked, and notes them on
+// it with the reason.
+func leaveOut(ctx context.Context, tx pgx.Tx, id int, lines []domain.StockCountLine, why func(domain.StockCountLine) string) error {
+	var stored []byte
+	if err := tx.QueryRow(ctx, `SELECT left_out FROM stock_counts WHERE id = $1`, id).Scan(&stored); err != nil {
+		return fmt.Errorf("stock count left out: %w", err)
+	}
+	var left domain.CountLeftOut
+	if len(stored) > 0 {
+		if err := json.Unmarshal(stored, &left); err != nil {
+			return fmt.Errorf("stock count left out: %w", err)
+		}
+	}
+	ids := make([]int64, 0, len(lines))
+	for _, l := range lines {
+		ids = append(ids, int64(l.ProductID))
+		left.Rows = append(left.Rows, domain.CountProblem{Code: l.SKU, Name: l.Name, Number: fmt.Sprint(l.Counted), Why: why(l)})
 	}
 	b, err := json.Marshal(left)
 	if err != nil {
-		return 0, fmt.Errorf("stock count left out: %w", err)
+		return fmt.Errorf("stock count left out: %w", err)
 	}
 	if _, err := tx.Exec(ctx, `DELETE FROM stock_count_lines WHERE count_id = $1 AND product_id = ANY($2)`, id, ids); err != nil {
-		return 0, fmt.Errorf("leave out counted again: %w", err)
+		return fmt.Errorf("leave out of count: %w", err)
 	}
 	if _, err := tx.Exec(ctx, `UPDATE stock_counts SET left_out = $2::jsonb WHERE id = $1`, id, string(b)); err != nil {
-		return 0, fmt.Errorf("leave out counted again: %w", err)
+		return fmt.Errorf("leave out of count: %w", err)
 	}
-	return len(ids), tx.Commit(ctx)
+	return nil
 }
 
 // undoSQL is what undoing a posted count would do now. A product whose stock

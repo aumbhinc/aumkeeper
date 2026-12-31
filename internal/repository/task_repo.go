@@ -14,6 +14,7 @@ import (
 
 // TaskFilter narrows a task list. Zero values mean "any".
 type TaskFilter struct {
+	Kind    string
 	StaffID int
 	// Status is a task status, or "open" for anything not done or
 	// cancelled.
@@ -58,10 +59,11 @@ type TaskRepository interface {
 	// or ErrTaskClosed.
 	Update(ctx context.Context, t domain.Task) error
 	// SpawnNext creates the next occurrence of a finished or cancelled
-	// repeating task, due on due, at most once per task. It returns the
-	// new task's ID, or 0 if there was nothing to create. The new task is
-	// unassigned if the person is no longer active.
-	SpawnNext(ctx context.Context, workspaceID, id int, due time.Time) (int, error)
+	// repeating task, due on due with repeatDay as its Task.RepeatDay, at
+	// most once per task. It returns the new task's ID, or 0 if there was
+	// nothing to create. The new task is unassigned if the person is no
+	// longer active.
+	SpawnNext(ctx context.Context, workspaceID, id int, due time.Time, repeatDay int) (int, error)
 	// CommentsFor groups the requested tasks' comments by task, oldest first.
 	CommentsFor(ctx context.Context, workspaceID int, taskIDs []int) (map[int][]domain.TaskComment, error)
 	// AddComment adds a comment to a task in the workspace; ErrNotFound.
@@ -127,12 +129,13 @@ func (r *taskRepository) List(ctx context.Context, workspaceID int, f TaskFilter
 		  AND ($3 = '' OR ($3 = 'open' AND t.status IN ('todo', 'in_progress', 'submitted')) OR t.status = $3)
 		  AND ($4::timestamptz IS NULL OR t.status IN ('todo', 'in_progress', 'submitted')
 		       OR COALESCE(t.completed_at, t.cancelled_at) >= $4)
+		  AND ($6::text = '' OR t.kind = $6)
 		  AND ($5::text = '' OR t.title ILIKE $5 ESCAPE '\' OR t.notes ILIKE $5 ESCAPE '\')
 		ORDER BY t.status IN ('done', 'cancelled'), t.status = 'cancelled', t.status <> 'in_progress',
 		         t.due_date NULLS LAST,
 		         array_position(ARRAY['critical','high','medium','low'], t.priority),
 		         t.completed_at DESC NULLS LAST, t.created_at, t.id
-	`, workspaceID, f.StaffID, f.Status, doneSince, query)
+	`, workspaceID, f.StaffID, f.Status, doneSince, query, f.Kind)
 	if err != nil {
 		return nil, fmt.Errorf("list tasks: %w", err)
 	}
@@ -155,7 +158,7 @@ const taskColumns = `t.id, t.workspace_id, COALESCE(t.staff_id, 0),
 		       t.title, t.notes, t.priority, t.status, t.due_date,
 		       COALESCE(t.created_by, 0), t.created_at, t.completed_at,
 		       t.kind, COALESCE(t.plan_id, 0), t.cancel_reason,
-		       t.needs_check, t.submitted_at, t.check_note, t.repeat, COALESCE(t.pickup_order_id, 0)`
+		       t.needs_check, t.submitted_at, t.check_note, t.repeat, COALESCE(t.repeat_day, 0), COALESCE(t.pickup_order_id, 0)`
 
 func scanTask(row interface{ Scan(...any) error }) (domain.Task, error) {
 	var t domain.Task
@@ -163,7 +166,7 @@ func scanTask(row interface{ Scan(...any) error }) (domain.Task, error) {
 		&t.Title, &t.Notes, &t.Priority, &t.Status, &t.DueDate,
 		&t.CreatedBy, &t.CreatedAt, &t.CompletedAt,
 		&t.Kind, &t.PlanID, &t.CancelReason,
-		&t.NeedsCheck, &t.SubmittedAt, &t.CheckNote, &t.Repeat, &t.PickupOrderID); err != nil {
+		&t.NeedsCheck, &t.SubmittedAt, &t.CheckNote, &t.Repeat, &t.RepeatDay, &t.PickupOrderID); err != nil {
 		return domain.Task{}, fmt.Errorf("scan task: %w", err)
 	}
 	return t, nil

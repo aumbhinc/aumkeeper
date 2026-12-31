@@ -99,7 +99,7 @@ func (s *TaskService) CreateTask(ctx context.Context, t domain.Task) (domain.Tas
 	switch t.Kind {
 	case "":
 		t.Kind = domain.TaskKindWork
-	case domain.TaskKindWork, domain.TaskKindTraining:
+	case domain.TaskKindWork, domain.TaskKindTraining, domain.TaskKindMaintenance:
 	default:
 		errs["form"] = "Unknown kind of task."
 	}

@@ -26,6 +26,9 @@ const (
 	// CountAfterNear says that what moved about when it was counted (Near) is
 	// in the count already. Changes after that still count.
 	CountAfterNear = "after"
+	// CountLeave leaves the product out of the count, with its stock as it
+	// is: some of what moved can be in the count and some not.
+	CountLeave = "leave"
 )
 
 // StockCount is a physical shelf count of some products.

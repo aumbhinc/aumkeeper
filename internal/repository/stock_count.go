@@ -402,6 +402,7 @@ func PostStockCountSeen(ctx context.Context, db StockCountDB, workspaceID, id in
 		}
 	}
 	var changes []stockChange
+	var unsure []domain.StockCountLine
 	applied, expected := make([]int32, len(lines)), make([]int32, len(lines))
 	for i, l := range lines {
 		expected[i] = int32(l.Expected)
@@ -431,6 +432,9 @@ func PostStockCountSeen(ctx context.Context, db StockCountDB, workspaceID, id in
 			case domain.CountKeepChanges:
 			case domain.CountExact:
 				change = l.Counted - l.Current
+			case domain.CountLeave:
+				unsure = append(unsure, l)
+				continue
 			case domain.CountAfterNear:
 				l.Expected += l.NearMoved
 				change = l.Variance()
@@ -460,6 +464,14 @@ func PostStockCountSeen(ctx context.Context, db StockCountDB, workspaceID, id in
 		FROM unnest($2::bigint[], $3::int[], $4::bigint[], $5::int[]) AS c(id, change, movement, expected)
 		WHERE l.count_id = $1 AND l.product_id = c.id`, id, ids, applied, moved, expected); err != nil {
 		return fmt.Errorf("record applied count: %w", err)
+	}
+	if len(unsure) > 0 {
+		why := func(l domain.StockCountLine) string {
+			return fmt.Sprintf("Its stock changed about when it was counted, so it was left at %d. Count it again to be sure.", l.Current)
+		}
+		if err := leaveOut(ctx, tx, id, unsure, why); err != nil {
+			return err
+		}
 	}
 	if adjust { // keep the stock it was really added to
 		if _, err := tx.Exec(ctx, `
