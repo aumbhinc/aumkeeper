@@ -65,6 +65,9 @@
         {{ if .Form.EditID }}
         <h1>Edit task</h1>
         <p class="lead">Change the details, due date or who it's assigned to.</p>
+        {{ else if .Form.Maintenance }}
+        <h1>Report a maintenance issue</h1>
+        <p class="lead">Include the work address and symptoms. Review the order and photos before sharing.</p>
         {{ else }}
         <h1>Add a task</h1>
         <p class="lead">Say what needs doing and who should do it.</p>
@@ -80,13 +83,14 @@
         {{ else }}
         <form method="POST" action="/addtask" enctype="multipart/form-data" novalidate data-task-form>
         {{ end }}
+            {{ if .Form.Maintenance }}<input type="hidden" name="maintenance" value="1">{{ end }}
             <input type="hidden" name="next" value="{{ .Next }}">
             <div class="form-grid">
                 {{ $e := .Errors }}{{ $f := .Form }}
                 <div class="field full{{ if index $e "title" }} has-error{{ end }}">
-                    <label for="title">Task</label>
+                    <label for="title">{{ if $f.Maintenance }}What needs repair?{{ else }}Task{{ end }}</label>
                     <input id="title" name="title" type="text" maxlength="200" value="{{ $f.Title }}"
-                           placeholder="e.g. Restock the front counter" required
+                           placeholder="{{ if $f.Maintenance }}e.g. Fuel dispenser out of service{{ else }}e.g. Restock the front counter{{ end }}" required
                            autocomplete="off" autocapitalize="sentences" enterkeyhint="next"
                            {{ if not $e }}autofocus{{ end }}
                            {{ with index $e "title" }}aria-invalid="true" aria-describedby="title-error"{{ end }}>
@@ -152,9 +156,9 @@
                     {{ with index $e "repeat" }}<div class="field-error" id="repeat-error">{{ . }}</div>{{ end }}
                 </div>
                 <div class="field full{{ if index $e "notes" }} has-error{{ end }}">
-                    <label for="notes">Notes <span class="muted">(optional)</span></label>
+                    <label for="notes">{{ if $f.Maintenance }}Work address and details{{ else }}Notes{{ end }} <span class="muted">(optional)</span></label>
                     <textarea id="notes" name="notes" rows="3" maxlength="2000" autocapitalize="sentences"
-                              placeholder="Anything that helps get it done right"
+                              placeholder="{{ if $f.Maintenance }}Location, symptoms, error messages and requested repairs{{ else }}Anything that helps get it done right{{ end }}"
                               {{ with index $e "notes" }}aria-invalid="true" aria-describedby="notes-error"{{ end }}>{{ $f.Notes }}</textarea>
                     {{ with index $e "notes" }}<div class="field-error" id="notes-error">{{ . }}</div>{{ end }}
                 </div>
@@ -166,8 +170,8 @@
 
                 {{ if not .Form.EditID }}
                 <fieldset class="field full show-how{{ if index $e "media" }} has-error{{ end }}"{{ with index $e "media" }} aria-invalid="true" aria-describedby="media-error"{{ end }}>
-                    <legend>Show how <span class="muted">(optional)</span></legend>
-                    <p class="how-hint">Add a photo of how it should look, a short video, or a link to a video or guide.</p>
+                    <legend>{{ if $f.Maintenance }}Issue photos and videos{{ else }}Show how{{ end }} <span class="muted">(optional)</span></legend>
+                    <p class="how-hint">{{ if $f.Maintenance }}Only photos appear on the printed order.{{ else }}Add a photo of how it should look, a short video, or a link to a video or guide.{{ end }}</p>
                     <div class="how-actions">
                         <label class="how-btn"><input type="file" name="media" accept="image/*,video/*" capture="environment" data-pick><svg class="how-ic" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 7h3l2-3h6l2 3h3a1 1 0 0 1 1 1v11a1 1 0 0 1-1 1H4a1 1 0 0 1-1-1V8a1 1 0 0 1 1-1z"/><circle cx="12" cy="13" r="4"/></svg>Take photo or video</label>
                         <label class="how-btn"><input type="file" name="media" accept="image/*,video/*" multiple data-pick><svg class="how-ic" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="4" width="18" height="16" rx="2"/><circle cx="9" cy="10" r="2"/><path d="M21 16l-5-5-9 9"/></svg>Choose files</label>
@@ -184,7 +188,7 @@
                 {{ end }}
             </div>
             <div class="save-bar">
-                <button class="btn btn-primary btn-block" type="submit"{{ if .Unavailable }} disabled{{ end }}>{{ if .Form.EditID }}Save changes{{ else }}Save task{{ end }}</button>
+                <button class="btn btn-primary btn-block" type="submit"{{ if .Unavailable }} disabled{{ end }}>{{ if .Form.EditID }}Save changes{{ else if .Form.Maintenance }}Create maintenance order{{ else }}Save task{{ end }}</button>
             </div>
         </form>
     </section>
@@ -342,7 +346,7 @@
         if (xhr.status === 200 && xhr.responseURL && !xhr.responseURL.endsWith("/addtask")) { location.href = xhr.responseURL; return; }
         document.open(); document.write(xhr.responseText); document.close();
       };
-      xhr.onerror = () => { btn.disabled = false; btn.textContent = "Save task"; bar.remove(); alert("The upload stopped. Check your connection and try again."); };
+      xhr.onerror = () => { btn.disabled = false; btn.textContent = form.elements.maintenance ? "Create maintenance order" : "Save task"; bar.remove(); alert("The upload stopped. Check your connection and try again."); };
       xhr.send(new FormData(form));
       return;
     }

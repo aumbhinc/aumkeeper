@@ -104,6 +104,10 @@ var TaskErrors = map[string]string{
 func (h *TasksHandler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	switch {
 	case r.URL.Path == "/addtask" && r.Method == http.MethodGet:
+		if r.URL.Query().Get("view") == "maintenance" {
+			h.showForm(w, r, render.TaskForm{Maintenance: true, NeedsCheck: true, Priority: "medium"}, nil, maintenanceURL)
+			return
+		}
 		h.showForm(w, r, render.TaskForm{StaffID: r.URL.Query().Get("staff"), Priority: "medium", MilestoneID: r.URL.Query().Get("milestone")}, nil, r.URL.Query().Get("next"))
 	case r.URL.Path == "/addtask" && r.Method == http.MethodPost:
 		h.create(w, r)
@@ -133,6 +137,11 @@ func (h *TasksHandler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 
 func (h *TasksHandler) list(w http.ResponseWriter, r *http.Request) {
 	q := r.URL.Query()
+	maintenance := q.Get("view") == "maintenance"
+	if maintenance && q.Has("order") {
+		h.maintenanceOrder(w, r)
+		return
+	}
 	view := render.TasksView{
 		Filter: q.Get("status"),
 		Notice: cmp.Or(listNotice(r, services.ListTasks), TaskNotices[q.Get("msg")]),
@@ -157,6 +166,9 @@ func (h *TasksHandler) list(w http.ResponseWriter, r *http.Request) {
 		view.Unavailable = true
 	} else {
 		f := repository.TaskFilter{StaffID: view.StaffFilter, Status: view.Filter, Query: view.Query}
+		if maintenance {
+			f.Kind = domain.TaskKindMaintenance
+		}
 		if f.Status == "all" {
 			f.Status = ""
 		}
@@ -168,7 +180,7 @@ func (h *TasksHandler) list(w http.ResponseWriter, r *http.Request) {
 		loc := config.BusinessLocation(r.Context(), h.Location)
 		domain.SortByUrgency(tasks, config.BusinessDate(h.Now(), loc))
 		view.Rows = TaskRows(tasks, h.Now(), loc)
-		if view.CanDelete && !view.Unavailable {
+		if !maintenance && view.CanDelete && !view.Unavailable {
 			h.loadProjects(r, &view, config.BusinessDate(h.Now(), loc).Format(time.DateOnly))
 		}
 		AttachTaskMedia(r, h.Tasks, view.Rows)
@@ -177,7 +189,7 @@ func (h *TasksHandler) list(w http.ResponseWriter, r *http.Request) {
 			log.Println("❌ list task issues:", err)
 			view.IssuesUnavailable = true
 		}
-		if view.Filter == "open" {
+		if !maintenance && view.Filter == "open" {
 			view.Attention = TaskAttentionFor(view.Rows, view.CanDelete)
 			focus := q.Get("focus")
 			if view.IssuesUnavailable && focus == "issues" {
@@ -193,8 +205,12 @@ func (h *TasksHandler) list(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 
-	h.Renderer.OK(w, "tasks", &render.RenderData{
-		Title: "Aum To-Do", Description: "Work assigned to your staff", Page: "tasks",
+	page, title := "tasks", "Aum To-Do"
+	if maintenance {
+		page, title = "maintenance", "Maintenance Portal"
+	}
+	h.Renderer.OK(w, page, &render.RenderData{
+		Title: title, Description: "Work assigned to your staff", Page: "tasks",
 		Account: accountFor(r), Auth: render.AuthView{UserEmail: accountFor(r).Email}, Tasks: view,
 	})
 }
@@ -217,6 +233,9 @@ func (h *TasksHandler) showForm(w http.ResponseWriter, r *http.Request, form ren
 		view.Repeats = append(view.Repeats, render.Option{Value: v, Label: label})
 	}
 	title := "Add Task"
+	if form.Maintenance {
+		title = "Report a maintenance issue"
+	}
 	if form.EditID != 0 {
 		title = "Edit Task"
 	}
@@ -247,6 +266,11 @@ func (h *TasksHandler) create(w http.ResponseWriter, r *http.Request) {
 	form, t, errs := taskFromForm(r)
 	milestone, _ := h.chosenMilestone(r, &form, errs)
 	next := r.PostFormValue("next")
+	if r.PostFormValue("maintenance") == "1" {
+		form.Maintenance = true
+		t.Kind = domain.TaskKindMaintenance
+		next = maintenanceURL
+	}
 	t.WorkspaceID = workspaceID(r)
 	if acct, ok := AccountFrom(r.Context()); ok {
 		t.CreatedBy = acct.User.ID
@@ -405,6 +429,10 @@ func TaskRows(tasks []domain.Task, now time.Time, loc *time.Location) []render.T
 			// for staff viewing other people's tasks.
 			CanWork:     true,
 			RepeatLabel: domain.TaskRepeatLabel(t.Repeat),
+		}
+		if t.Kind == domain.TaskKindMaintenance {
+			row.Maintenance = true
+			row.Reported = t.CreatedAt.In(loc).Format("Jan 2, 2006")
 		}
 		if t.SentBack() {
 			row.CheckNote = t.CheckNote

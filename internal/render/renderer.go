@@ -2095,6 +2095,8 @@ func (a TaskAttention) Any() bool {
 
 // TaskRow is one task in a list.
 type TaskRow struct {
+	Maintenance   bool
+	Reported      string
 	Milestone     string
 	MilestoneID   int
 	PickupOrderID int
@@ -2154,6 +2156,7 @@ type TaskMediaRow struct {
 
 // TaskForm holds the add task form's values.
 type TaskForm struct {
+	Maintenance bool
 	// EditID is the task being edited, or 0 on the add form.
 	EditID   int
 	Title    string

@@ -17,8 +17,9 @@ const (
 
 // Task kinds.
 const (
-	TaskKindWork     = "work"
-	TaskKindTraining = "training" // assigned under an improvement plan
+	TaskKindMaintenance = "maintenance"
+	TaskKindWork        = "work"
+	TaskKindTraining    = "training" // assigned under an improvement plan
 )
 
 // TaskPriorities lists the priorities, lowest first.
@@ -41,7 +42,7 @@ type Task struct {
 	// DueDate is a calendar day (midnight UTC), or nil for no due date.
 	DueDate *time.Time
 
-	// Kind is TaskKindWork or TaskKindTraining ("" means work).
+	// Kind is one of the task kinds above ("" means work).
 	Kind string
 	// PlanID links a training task to its improvement plan (0 for none).
 	PlanID int

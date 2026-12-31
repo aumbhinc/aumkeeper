@@ -14,6 +14,7 @@ import (
 
 // TaskFilter narrows a task list. Zero values mean "any".
 type TaskFilter struct {
+	Kind    string
 	StaffID int
 	// Status is a task status, or "open" for anything not done or
 	// cancelled.
@@ -127,12 +128,13 @@ func (r *taskRepository) List(ctx context.Context, workspaceID int, f TaskFilter
 		  AND ($3 = '' OR ($3 = 'open' AND t.status IN ('todo', 'in_progress', 'submitted')) OR t.status = $3)
 		  AND ($4::timestamptz IS NULL OR t.status IN ('todo', 'in_progress', 'submitted')
 		       OR COALESCE(t.completed_at, t.cancelled_at) >= $4)
+		  AND ($6::text = '' OR t.kind = $6)
 		  AND ($5::text = '' OR t.title ILIKE $5 ESCAPE '\' OR t.notes ILIKE $5 ESCAPE '\')
 		ORDER BY t.status IN ('done', 'cancelled'), t.status = 'cancelled', t.status <> 'in_progress',
 		         t.due_date NULLS LAST,
 		         array_position(ARRAY['critical','high','medium','low'], t.priority),
 		         t.completed_at DESC NULLS LAST, t.created_at, t.id
-	`, workspaceID, f.StaffID, f.Status, doneSince, query)
+	`, workspaceID, f.StaffID, f.Status, doneSince, query, f.Kind)
 	if err != nil {
 		return nil, fmt.Errorf("list tasks: %w", err)
 	}
