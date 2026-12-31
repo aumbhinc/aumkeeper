@@ -128,7 +128,7 @@ func (h *PayrollHandler) page(w http.ResponseWriter, r *http.Request, status int
 			case !p.Ended:
 				d.Blocker = "This period has not ended yet, so it can't be saved."
 			case len(p.OpenShifts) > 0:
-				d.Blocker = "Some staff are still clocked in during this period. Clock them out on the time clock, or add the clock-out time in Review hours."
+				d.Blocker = openShiftsMessage
 			default:
 				d.CanSave = true
 			}
@@ -149,6 +149,9 @@ func (h *PayrollHandler) page(w http.ResponseWriter, r *http.Request, status int
 	data.Account = accountFor(r)
 	h.Renderer.RenderStatus(w, status, "payroll", data)
 }
+
+// Not "clock them out": that would save the current time as the time they left.
+const openShiftsMessage = "Some staff are still clocked in during this period. Enter the time they left in Review hours."
 
 const payOverlapMessage = "This period overlaps a pay run that already exists. Choose a period that does not overlap, or delete that run's draft to redo it."
 
@@ -192,7 +195,7 @@ func (h *PayrollHandler) save(w http.ResponseWriter, r *http.Request) {
 	case errors.Is(err, services.ErrPayPeriodOpen):
 		msg = "This period has not ended yet, so it can't be saved."
 	case errors.Is(err, services.ErrOpenShifts):
-		msg = "Some staff are still clocked in during this period. Clock them out on the time clock first."
+		msg = openShiftsMessage
 	case errors.Is(err, services.ErrUnpaidHours):
 		msg = unpaidHoursMessage
 	case errors.Is(err, services.ErrPayRunExists):

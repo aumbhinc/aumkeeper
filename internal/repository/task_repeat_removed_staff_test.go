@@ -31,7 +31,7 @@ func TestRepeatingTaskLeavesAnInactivePerson(t *testing.T) {
 		if err := repo.SetStatus(ctx, ws.ID, task.ID, domain.TaskDone, due); err != nil {
 			t.Fatal(err)
 		}
-		id, err := repo.SpawnNext(ctx, ws.ID, task.ID, due.AddDate(0, 0, 1))
+		id, err := repo.SpawnNext(ctx, ws.ID, task.ID, due.AddDate(0, 0, 1), 0)
 		if err != nil || id == 0 {
 			t.Fatalf("%s: spawn = %d, %v", tc.status, id, err)
 		}

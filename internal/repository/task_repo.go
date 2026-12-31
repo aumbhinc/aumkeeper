@@ -58,10 +58,11 @@ type TaskRepository interface {
 	// or ErrTaskClosed.
 	Update(ctx context.Context, t domain.Task) error
 	// SpawnNext creates the next occurrence of a finished or cancelled
-	// repeating task, due on due, at most once per task. It returns the
-	// new task's ID, or 0 if there was nothing to create. The new task is
-	// unassigned if the person is no longer active.
-	SpawnNext(ctx context.Context, workspaceID, id int, due time.Time) (int, error)
+	// repeating task, due on due with repeatDay as its Task.RepeatDay, at
+	// most once per task. It returns the new task's ID, or 0 if there was
+	// nothing to create. The new task is unassigned if the person is no
+	// longer active.
+	SpawnNext(ctx context.Context, workspaceID, id int, due time.Time, repeatDay int) (int, error)
 	// CommentsFor groups the requested tasks' comments by task, oldest first.
 	CommentsFor(ctx context.Context, workspaceID int, taskIDs []int) (map[int][]domain.TaskComment, error)
 	// AddComment adds a comment to a task in the workspace; ErrNotFound.
@@ -155,7 +156,7 @@ const taskColumns = `t.id, t.workspace_id, COALESCE(t.staff_id, 0),
 		       t.title, t.notes, t.priority, t.status, t.due_date,
 		       COALESCE(t.created_by, 0), t.created_at, t.completed_at,
 		       t.kind, COALESCE(t.plan_id, 0), t.cancel_reason,
-		       t.needs_check, t.submitted_at, t.check_note, t.repeat, COALESCE(t.pickup_order_id, 0)`
+		       t.needs_check, t.submitted_at, t.check_note, t.repeat, COALESCE(t.repeat_day, 0), COALESCE(t.pickup_order_id, 0)`
 
 func scanTask(row interface{ Scan(...any) error }) (domain.Task, error) {
 	var t domain.Task
@@ -163,7 +164,7 @@ func scanTask(row interface{ Scan(...any) error }) (domain.Task, error) {
 		&t.Title, &t.Notes, &t.Priority, &t.Status, &t.DueDate,
 		&t.CreatedBy, &t.CreatedAt, &t.CompletedAt,
 		&t.Kind, &t.PlanID, &t.CancelReason,
-		&t.NeedsCheck, &t.SubmittedAt, &t.CheckNote, &t.Repeat, &t.PickupOrderID); err != nil {
+		&t.NeedsCheck, &t.SubmittedAt, &t.CheckNote, &t.Repeat, &t.RepeatDay, &t.PickupOrderID); err != nil {
 		return domain.Task{}, fmt.Errorf("scan task: %w", err)
 	}
 	return t, nil

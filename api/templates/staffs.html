@@ -138,6 +138,7 @@ h1{font-size:34px;line-height:1.1;font-weight:700;letter-spacing:.01em;margin:0}
 .clock{display:flex;align-items:center;gap:12px;border-radius:12px;padding:12px 14px;background:var(--fill)}
 @media (prefers-color-scheme: light){ .clock{background:var(--canvas)} }
 .clock .txt{flex:1;min-width:0;font-size:15px;color:var(--text-muted)}
+.clock .txt a{color:var(--action)}
 .clock .txt strong{display:block;color:var(--text);font-size:16px}
 .clock.on .txt strong{color:var(--done)}
 .clock.long .txt strong{color:var(--soon)}
@@ -285,7 +286,7 @@ a.fact span{color:var(--action)}
 
           {{ if .OnClock }}
           <div class="clock on{{ if .Long }} long{{ end }}">
-            <div class="txt"><strong>On the clock · {{ .OnFor }}</strong>since {{ .OnSince }}{{ if .Long }}. Forgot to clock out?{{ end }}</div>
+            <div class="txt"><strong>On the clock · {{ .OnFor }}</strong>since {{ .OnSince }}{{ if .Long }}. If they left earlier, {{ if $.StaffSummary.CanClock }}enter that time in <a href="/timesheet/review">Review hours</a>{{ else }}ask an owner or admin to enter that time{{ end }}.{{ end }}</div>
             {{ if $.StaffSummary.CanClock }}<form method="POST" action="/timeclock"><input type="hidden" name="staff_id" value="{{ .ID }}"><input type="hidden" name="action" value="out"><input type="hidden" name="next" value="{{ $next }}"><button class="btn stop" type="submit">Clock out</button></form>{{ end }}
           </div>
           {{ else if eq .Status "active" }}

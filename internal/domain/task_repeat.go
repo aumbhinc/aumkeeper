@@ -43,10 +43,12 @@ func TaskRepeatLabel(r string) string {
 // task. It steps from the finished task's due date (or today if it had
 // none), keeping the weekday or day of month, and keeps stepping until the
 // date is today or later, so a task finished late is not born overdue.
+// repeatDay is the finished task's Task.RepeatDay. The second result is the
+// next task's RepeatDay: the day a monthly task counts from, else 0.
 // Dates are calendar days at midnight UTC, as Task.DueDate is.
-func NextTaskDue(due *time.Time, repeat string, today time.Time) (time.Time, bool) {
+func NextTaskDue(due *time.Time, repeat string, repeatDay int, today time.Time) (time.Time, int, bool) {
 	if !ValidTaskRepeat(repeat) || repeat == TaskRepeatNone {
-		return time.Time{}, false
+		return time.Time{}, 0, false
 	}
 	today = time.Date(today.Year(), today.Month(), today.Day(), 0, 0, 0, 0, time.UTC)
 	from := today
@@ -54,8 +56,15 @@ func NextTaskDue(due *time.Time, repeat string, today time.Time) (time.Time, boo
 		from = time.Date(due.Year(), due.Month(), due.Day(), 0, 0, 0, 0, time.UTC)
 	}
 	// Monthly steps count from the original day, so Jan 31 gives Feb 28
-	// then Mar 31 rather than drifting to the 28th.
-	day := from.Day()
+	// then Mar 31 rather than drifting to the 28th. A stored day counts only
+	// while it explains the due date: a date moved without it wins.
+	day := 0
+	if repeat == TaskRepeatMonthly {
+		day = from.Day()
+		if due != nil && repeatDay > day && day == monthDays(from) {
+			day = repeatDay
+		}
+	}
 	next := from
 	for i := 1; i <= 1000; i++ {
 		switch repeat {
@@ -70,12 +79,16 @@ func NextTaskDue(due *time.Time, repeat string, today time.Time) (time.Time, boo
 			next = next.AddDate(0, 0, 7)
 		case TaskRepeatMonthly:
 			first := time.Date(from.Year(), from.Month()+time.Month(i), 1, 0, 0, 0, 0, time.UTC)
-			last := first.AddDate(0, 1, -1).Day()
-			next = first.AddDate(0, 0, min(day, last)-1)
+			next = first.AddDate(0, 0, min(day, monthDays(first))-1)
 		}
 		if !next.Before(today) {
-			return next, true
+			return next, day, true
 		}
 	}
-	return next, true
+	return next, day, true
+}
+
+// monthDays is how many days the month of t has.
+func monthDays(t time.Time) int {
+	return time.Date(t.Year(), t.Month()+1, 0, 0, 0, 0, 0, time.UTC).Day()
 }

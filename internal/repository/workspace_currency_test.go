@@ -134,6 +134,7 @@ func TestCurrencyLockCoversMoneyTables(t *testing.T) {
 		"order_item_ingredients":      "needs an orders row",
 		"pickup_events":               "needs an orders row",
 		"imported_order_lines":        "needs an imported_orders row",
+		"pos_import_facts":            "needs a pos_imports row",
 		"product_packs":               "needs a products row",
 		"purchase_order_lines":        "needs a purchase_orders row",
 		"ai_spend_events":             "AumKeeper's own US dollar billing or AI cost, not the business's money",
