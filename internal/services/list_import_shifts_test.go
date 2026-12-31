@@ -106,7 +106,7 @@ func TestSampleHeadings(t *testing.T) {
 		ListCustomers: {"Name", "Company", "Phone", "Email", "Address", "City", "State", "ZIP", "Notes"},
 		ListOrders:    {"Customer", "Product or SKU", "Quantity", "Date", "Order number", "Notes"},
 	} {
-		if cols, ignored := headingRow(kind, names); cols == nil || len(ignored) > 0 {
+		if cols, ignored, _, _ := headingRow(kind, names, nil, nil); cols == nil || len(ignored) > 0 {
 			t.Errorf("%s: not read: %v", kind, ignored)
 		}
 	}

@@ -280,17 +280,19 @@ func CreateSupplier(ctx context.Context, pool *pgxpool.Pool, ws int, in Supplier
 	s := Supplier{Name: in.Name, ContactName: in.ContactName, Email: in.Email, Phone: in.Phone,
 		Terms: in.Terms, LeadTimeDays: in.LeadTimeDays, Notes: in.Notes,
 		Kind: in.Kind, Address: in.Address, Website: in.Website, AccountNumber: in.AccountNumber}
+	var stamp string
 	err := pool.QueryRow(ctx, `
 		INSERT INTO suppliers (workspace_id, name, contact_name, email, phone, terms, lead_time_days, notes, kind, address, website, account_number)
-		VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12) RETURNING id, created_at`,
+		VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12) RETURNING id, created_at, xmin::text`,
 		ws, in.Name, in.ContactName, in.Email, in.Phone, in.Terms, in.LeadTimeDays, in.Notes,
-		in.Kind, in.Address, in.Website, in.AccountNumber).Scan(&s.ID, &s.CreatedAt)
+		in.Kind, in.Address, in.Website, in.AccountNumber).Scan(&s.ID, &s.CreatedAt, &stamp)
 	if poUnique(err) {
 		return Supplier{}, ErrSupplierExists
 	}
 	if err != nil {
 		return Supplier{}, fmt.Errorf("create supplier: %w", err)
 	}
+	noteCreated(ctx, int64(s.ID), stamp)
 	return s, nil
 }
 

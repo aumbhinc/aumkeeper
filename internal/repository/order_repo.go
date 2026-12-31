@@ -202,6 +202,9 @@ func (r *orderRepository) Create(ctx context.Context, o domain.Order) (domain.Or
 	if err := accounting.CheckPeriod(ctx, tx, int64(o.WorkspaceID), o.OrderDate); err != nil {
 		return domain.Order{}, err
 	}
+	if err := noteCreatedIn(ctx, tx, "orders", o.ID); err != nil {
+		return domain.Order{}, err
+	}
 	if err := tx.Commit(ctx); err != nil {
 		return domain.Order{}, fmt.Errorf("commit: %w", err)
 	}

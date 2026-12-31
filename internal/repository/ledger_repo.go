@@ -107,6 +107,9 @@ func (r *ledgerRepository) Create(ctx context.Context, e domain.LedgerEntry, cre
 			return domain.LedgerEntry{}, fmt.Errorf("post food purchase: %w", err)
 		}
 	}
+	if err := noteCreatedIn(ctx, tx, "ledger_entries", int(e.ID)); err != nil {
+		return domain.LedgerEntry{}, err
+	}
 	if err := tx.Commit(ctx); err != nil {
 		return domain.LedgerEntry{}, fmt.Errorf("commit: %w", err)
 	}
