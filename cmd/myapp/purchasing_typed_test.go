@@ -337,8 +337,8 @@ func TestPurchasingFormsHaveTheirOwnKeys(t *testing.T) {
 	_, first = send("corrected", typed(back, "5"), http.StatusSeeOther)
 	_, second = send("reorder from the refused page", reorder(l, chip), http.StatusSeeOther)
 	saved("both forms of the refused page", "3:COLAx5 4:CHIPSx17")
-	if _, again := send("the refused order once more", typed(k, "two"), http.StatusSeeOther); again != first {
-		t.Errorf("the refused form sent after it was saved went to %s, want %s", again, first)
+	if _, again := send("the refused order once more", typed(k, "two"), http.StatusSeeOther); again != first || second == first {
+		t.Errorf("the refused form sent after it was saved went to %s, want %s; the reorder went to %s", again, first, second)
 	}
 
 	// A refused reorder keeps its key and gives the new order form another.
