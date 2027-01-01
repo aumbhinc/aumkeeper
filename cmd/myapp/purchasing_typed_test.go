@@ -796,9 +796,28 @@ func TestPurchasingFormKeepsItsKeyWhenItsPageFails(t *testing.T) {
 	// A reorder the previous release saved, sent again from its old page.
 	const key = "saved-before-the-upgrade"
 	o := k.oldReorder(key)
+	unavailable := map[string]bool{
+		"The reorder list could not be loaded.": false,
+		"Purchase orders could not be loaded.":  false,
+		"Suppliers could not be loaded.":        false,
+		"Balance unavailable":                   false,
+	}
 	noForm := 0
 	code, body := k.eachQueryFailing(k.reorder(key, chip), func(what, body string) {
 		unsure(what, body)
+		for msg := range unavailable {
+			if strings.Contains(body, msg) {
+				unavailable[msg] = true
+			}
+		}
+		for _, empty := range []string{"No purchase orders yet.", "Nothing is at or under", "No suppliers yet.", "Add a supplier below"} {
+			if strings.Contains(body, empty) {
+				t.Errorf("%s: misleading empty state %q", what, empty)
+			}
+		}
+		if strings.Contains(body, "Balance unavailable") && strings.Contains(body, "Nothing owed") {
+			t.Errorf("%s: missing balances shown as zero", what)
+		}
 		m := reorderKeyRE.FindStringSubmatch(body)
 		if m == nil {
 			noForm++ // the reorder list itself couldn't be read
@@ -811,6 +830,11 @@ func TestPurchasingFormKeepsItsKeyWhenItsPageFails(t *testing.T) {
 		k.asked(what, body, o.ID, o.Label())
 		k.orders(what, 1)
 	})
+	for msg, seen := range unavailable {
+		if !seen {
+			t.Errorf("missing failure message %q", msg)
+		}
+	}
 	if noForm != 1 {
 		t.Errorf("%d pages have no reorder list, want only the one that couldn't read it", noForm)
 	}
