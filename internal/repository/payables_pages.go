@@ -411,6 +411,8 @@ func PaySupplier(ctx context.Context, pool *pgxpool.Pool, ws int, in SupplierPay
 	switch {
 	case errors.Is(err, accounting.ErrOverpayment):
 		return SupplierPayResult{}, ErrPayMoreThanOwed
+	case errors.Is(err, accounting.ErrBeforeBill):
+		return SupplierPayResult{}, ErrBeforeBill
 	case errors.Is(err, accounting.ErrPeriodClosed):
 		return SupplierPayResult{}, ErrPayPeriodClosed
 	case errors.Is(err, accounting.ErrReplayConflict):
@@ -556,6 +558,8 @@ func RecordSupplierCredit(ctx context.Context, pool *pgxpool.Pool, ws int, in Su
 		return SupplierPayResult{}, ErrCreditOverOwed
 	case errors.Is(err, accounting.ErrCreditTax):
 		return SupplierPayResult{}, ErrCreditTaxAmount
+	case errors.Is(err, accounting.ErrBeforeBill):
+		return SupplierPayResult{}, ErrBeforeBill
 	case errors.Is(err, accounting.ErrPeriodClosed):
 		return SupplierPayResult{}, ErrPayPeriodClosed
 	case errors.Is(err, accounting.ErrReplayConflict):

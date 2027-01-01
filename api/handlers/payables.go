@@ -342,6 +342,8 @@ func (h *PayablesHandler) pay(w http.ResponseWriter, r *http.Request, acct domai
 		fail(http.StatusBadRequest, amountMsg)
 	case errors.Is(err, repository.ErrPayMoreThanOwed):
 		fail(http.StatusConflict, "One of those amounts is more than is still owed on its bill, so nothing was recorded.")
+	case errors.Is(err, repository.ErrBeforeBill):
+		fail(http.StatusConflict, "A selected bill is dated after today. Nothing was recorded. Try again on or after the bill date.")
 	case errors.Is(err, repository.ErrPayPeriodClosed):
 		fail(http.StatusConflict, "Your books are closed for today's date, so the payment can't be recorded. Reopen the period first.")
 	case errors.Is(err, repository.ErrPayablesAccount):
@@ -408,6 +410,8 @@ func (h *PayablesHandler) credit(w http.ResponseWriter, r *http.Request, acct do
 		fail(http.StatusConflict, "Your books can't take this credit: account 5200, Purchase discounts, is archived or used for something else. Ask your accountant, then record the credit again.")
 	case errors.Is(err, repository.ErrPayablesAccount):
 		fail(http.StatusConflict, "Your books can't take this credit: account 2100, Accounts payable, or 1205, Tax recoverable on purchases, is archived. Ask your accountant, then record the credit again.")
+	case errors.Is(err, repository.ErrBeforeBill):
+		fail(http.StatusConflict, "A selected bill is dated after today. Nothing was recorded. Try again on or after the bill date.")
 	case errors.Is(err, repository.ErrPayPeriodClosed):
 		fail(http.StatusConflict, "Your books are closed for today's date, so the credit can't be recorded. Reopen the period first.")
 	case errors.Is(err, repository.ErrCreditKeyUsed):
