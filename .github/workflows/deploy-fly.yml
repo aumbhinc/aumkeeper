@@ -85,7 +85,9 @@ jobs:
       - uses: actions/setup-go@v7
         with:
           go-version-file: go.mod
-      - uses: superfly/flyctl-actions/setup-flyctl@master
+      # Pinned: this job holds the deploy token. Same commit as restore-drill.yml;
+      # update it on purpose.
+      - uses: superfly/flyctl-actions/setup-flyctl@bbcd1a56a152a17ba6a0f72011ea586b7364cbaa
 
       - name: Check inputs
         env:
