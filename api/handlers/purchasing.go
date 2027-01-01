@@ -168,7 +168,7 @@ func (h *PurchasingHandler) overview(w http.ResponseWriter, r *http.Request, sta
 	cur := businessCurrency(r)
 	ctx, ws := r.Context(), workspaceID(r)
 	loc := config.BusinessLocation(ctx, h.Location)
-	v := render.PurchasingView{Error: errMsg, Notice: cmp.Or(listNotice(r, services.ListSuppliers), purchasingNotices[r.URL.Query().Get("done")]), Token: newFormToken(),
+	v := render.PurchasingView{Error: errMsg, Notice: cmp.Or(listNotice(r, services.ListSuppliers), purchasingNotices[r.URL.Query().Get("done")]), Token: newFormToken(), ReorderToken: newFormToken(),
 		NewOrder: render.PurchaseOrderForm{Lines: make([]render.PurchaseOrderFormLine, orderFormLines)}}
 	if acct, ok := AccountFrom(ctx); ok {
 		// The rule the dashboard uses to show Aum's bar (#570), with the plan
@@ -180,9 +180,15 @@ func (h *PurchasingHandler) overview(w http.ResponseWriter, r *http.Request, sta
 		v.NewSupplier = &render.SupplierForm{Name: in.Name, Kind: in.Kind, Contact: in.ContactName, Email: in.Email,
 			Phone: in.Phone, Terms: in.Terms, LeadDays: r.PostFormValue("leadDays")}
 	}
-	if r.Method == http.MethodPost && r.URL.Path == PurchasingPath+"/orders" && r.PostFormValue("action") != "reorder" {
-		// With its key, so an order that was saved after all isn't made twice.
-		v.NewOrder, v.Token = typedOrder(r), cmp.Or(poFormKey(r), v.Token)
+	if r.Method == http.MethodPost && r.URL.Path == PurchasingPath+"/orders" {
+		// The refused form keeps its key, so an order that was saved after all
+		// isn't made twice. The other form never gets it: its order would be
+		// taken for this one and lost.
+		if r.PostFormValue("action") == "reorder" {
+			v.ReorderToken = cmp.Or(poFormKey(r), v.ReorderToken)
+		} else {
+			v.NewOrder, v.Token = typedOrder(r), cmp.Or(poFormKey(r), v.Token)
+		}
 	}
 	fail := func(what string, err error) {
 		log.Printf("❌ Purchasing %s: %v", what, err)
@@ -360,6 +366,29 @@ func typedOrder(r *http.Request) render.PurchaseOrderForm {
 	return f
 }
 
+// fromOtherForm reports whether o, found by this form's key, was made by the
+// page's other form: the reorder list when this is the new order form, or the
+// other way round. A page opened before each form had its own key can send
+// one key from both. A new order whose typed note is the reorder list's can't
+// be told apart, and counts as this form's.
+func fromOtherForm(r *http.Request, o repository.PurchaseOrder) bool {
+	if r.PostFormValue("action") == "reorder" {
+		return o.Note != repository.ReorderNote
+	}
+	return o.Note == repository.ReorderNote && strings.TrimSpace(r.PostFormValue("note")) != repository.ReorderNote
+}
+
+// otherFormsKey refuses an order whose key already made o from the page's
+// other form. The form comes back with a new key, so sending it again saves.
+func (h *PurchasingHandler) otherFormsKey(w http.ResponseWriter, r *http.Request, o repository.PurchaseOrder) {
+	next := "Check it and save it again."
+	if r.PostFormValue("action") == "reorder" {
+		next = "Check which products are ticked and make it again."
+	}
+	r.PostForm.Del("token")
+	h.overview(w, r, http.StatusConflict, fmt.Sprintf("%s was already made from the other form on that page, so this order was not saved. %s", o.Label(), next))
+}
+
 // createOrder saves a draft: from ticked reorder rows (action=reorder) or
 // from typed lines (product, units, units in a case and cost, in matching
 // order).
@@ -367,7 +396,16 @@ func (h *PurchasingHandler) createOrder(w http.ResponseWriter, r *http.Request, 
 	ctx, ws := r.Context(), workspaceID(r)
 	key := poFormKey(r)
 	// A form that already made its order goes to it, whatever it says now.
-	if id, err := repository.PurchaseOrderByKey(ctx, h.Pool, ws, key); err == nil {
+	id, err := repository.PurchaseOrderByKey(ctx, h.Pool, ws, key)
+	var made repository.PurchaseOrder
+	if err == nil {
+		made, err = repository.GetPurchaseOrder(ctx, h.Pool, ws, id)
+	}
+	if err == nil {
+		if fromOtherForm(r, made) {
+			h.otherFormsKey(w, r, made)
+			return
+		}
 		http.Redirect(w, r, fmt.Sprintf("%s/orders/%d?done=created", PurchasingPath, id), http.StatusSeeOther)
 		return
 	} else if !errors.Is(err, repository.ErrNotFound) {
@@ -381,7 +419,6 @@ func (h *PurchasingHandler) createOrder(w http.ResponseWriter, r *http.Request, 
 		return
 	}
 	var o repository.PurchaseOrder
-	var err error
 	var onForm []int // each line's number on the form
 	if r.PostFormValue("action") == "reorder" {
 		var ids []int
@@ -496,6 +533,8 @@ func (h *PurchasingHandler) createOrder(w http.ResponseWriter, r *http.Request, 
 	case err != nil:
 		log.Println("❌ Purchasing create order:", err)
 		h.overview(w, r, http.StatusInternalServerError, "The order could not be saved. Please try again.")
+	case o.Duplicate && fromOtherForm(r, o): // both forms sent at once
+		h.otherFormsKey(w, r, o)
 	default:
 		http.Redirect(w, r, fmt.Sprintf("%s/orders/%d?done=created", PurchasingPath, o.ID), http.StatusSeeOther)
 	}

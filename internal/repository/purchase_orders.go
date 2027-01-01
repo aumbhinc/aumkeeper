@@ -1377,6 +1377,10 @@ func ReorderSuggestions(ctx context.Context, q poReader, ws int) ([]ReorderSugge
 	return out, nil
 }
 
+// ReorderNote is the note of an order made from the reorder list. A note is
+// never changed, so it says which form made the order.
+const ReorderNote = "From the reorder list"
+
 // CreateDraftFromReorder makes a draft order for a supplier from the reorder
 // suggestions, at each product's recorded cost. productIDs limits it to
 // those products; empty means every suggestion. Nothing is ordered until the
@@ -1404,6 +1408,6 @@ func CreateDraftFromReorder(ctx context.Context, pool *pgxpool.Pool, ws int, sup
 		return PurchaseOrder{}, ErrNoReorder
 	}
 	return CreatePurchaseOrder(ctx, pool, ws, PurchaseOrderInput{
-		SupplierID: supplierID, Lines: lines, Note: "From the reorder list", Key: key,
+		SupplierID: supplierID, Lines: lines, Note: ReorderNote, Key: key,
 	}, by)
 }

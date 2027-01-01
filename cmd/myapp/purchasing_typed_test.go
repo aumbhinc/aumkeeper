@@ -7,6 +7,7 @@ import (
 	"net/http"
 	"net/url"
 	"os"
+	"regexp"
 	"strings"
 	"testing"
 	"time"
@@ -248,4 +249,160 @@ func TestPurchaseOrderNamesTheLineWithoutAProduct(t *testing.T) {
 	if got, want := saved(), fmt.Sprintf("1:%sx3 2:%sx3 2:%dx9", zebra, zebra, other); got != want {
 		t.Errorf("saved %q, want %q", got, want)
 	}
+}
+
+var (
+	reorderKeyRE  = regexp.MustCompile(`name="token" value="([^"]+)">\s*<input type="hidden" name="action" value="reorder">`)
+	newOrderKeyRE = regexp.MustCompile(`(?s)<form method="post" action="/purchasing/orders" class="pu-grid">.*?name="token" value="([^"]+)"`)
+)
+
+// The reorder list and the new order form each have their own key on every
+// page, so an order from one is never taken for the other's and lost, while
+// each form sent twice still makes one order (third review of #1830).
+func TestPurchasingFormsHaveTheirOwnKeys(t *testing.T) {
+	ctx := context.Background()
+	s := newLargeCatalog(t, ctx, largeCatalogDB(t), "purchasing_own_keys", 20)
+	var supplier, cola, chips int
+	if err := s.pool.QueryRow(ctx, `INSERT INTO suppliers (workspace_id, name) VALUES ($1, 'Acme') RETURNING id`, s.ws).Scan(&supplier); err != nil {
+		t.Fatal(err)
+	}
+	for sku, id := range map[string]*int{"COLA": &cola, "CHIPS": &chips} {
+		if err := s.pool.QueryRow(ctx, `INSERT INTO products (workspace_id, sku, name, category, unit, price, cost, stock_quantity, reorder_level, status)
+			VALUES ($1, $2, $2, 'Shelf', 'each', 5, 2, 3, 10, 'active') RETURNING id`, s.ws, sku).Scan(id); err != nil {
+			t.Fatal(err)
+		}
+	}
+	// keys are the new order form's and the reorder list's, never the same.
+	keys := func(what, page string) (order, reorder string) {
+		t.Helper()
+		o, l := newOrderKeyRE.FindStringSubmatch(page), reorderKeyRE.FindStringSubmatch(page)
+		if o == nil || l == nil {
+			t.Fatalf("%s: a form or its key is missing", what)
+		}
+		if o[1] == l[1] {
+			t.Errorf("%s: both forms have the key %s", what, o[1])
+		}
+		return o[1], l[1]
+	}
+	typed := func(key, units string) url.Values {
+		return url.Values{"token": {key}, "supplier": {fmt.Sprint(supplier)}, "product": {fmt.Sprint(cola)}, "units": {units}, "caseUnits": {""}, "cost": {"1.25"}}
+	}
+	reorder := func(key string, picks ...string) url.Values {
+		return url.Values{"token": {key}, "action": {"reorder"}, "supplier": {fmt.Sprint(supplier)}, "pick": picks}
+	}
+	send := func(what string, f url.Values, code int) (body, location string) {
+		t.Helper()
+		rec := s.owner.do(http.MethodPost, "/purchasing/orders", f)
+		if rec.Code != code {
+			t.Fatalf("%s: %d, want %d", what, rec.Code, code)
+		}
+		return rec.Body.String(), rec.Header().Get("Location")
+	}
+	want := ""
+	saved := func(what, added string) {
+		t.Helper()
+		want = strings.TrimSpace(want + " " + added)
+		var got string
+		if err := s.pool.QueryRow(ctx, `SELECT COALESCE(string_agg(o.number || ':' || p.sku || 'x' || l.ordered_units, ' ' ORDER BY o.number, l.id), '')
+			FROM purchase_orders o JOIN purchase_order_lines l ON l.po_id = o.id JOIN products p ON p.id = l.product_id WHERE o.workspace_id = $1`, s.ws).Scan(&got); err != nil {
+			t.Fatal(err)
+		}
+		if got != want {
+			t.Fatalf("%s: saved %q, want %q", what, got, want)
+		}
+	}
+	chip := fmt.Sprint(chips)
+
+	// One fresh page, both forms, each sent twice: two orders.
+	k, l := keys("a fresh page", s.owner.page("/purchasing"))
+	_, first := send("new order", typed(k, "4"), http.StatusSeeOther)
+	saved("new order", "1:COLAx4")
+	_, second := send("reorder from the same page", reorder(l, chip), http.StatusSeeOther)
+	saved("reorder from the same page", "2:CHIPSx17")
+	if _, again := send("new order again", typed(k, "4"), http.StatusSeeOther); again != first || first == second {
+		t.Errorf("the new order sent twice went to %s, then %s; the reorder to %s", first, again, second)
+	}
+	if _, again := send("reorder again", reorder(l, chip), http.StatusSeeOther); again != second {
+		t.Errorf("the reorder sent twice went to %s, then %s", second, again)
+	}
+	saved("each form sent twice", "")
+
+	// A refused new order keeps its key and gives the reorder list another.
+	k, _ = keys("a fresh page", s.owner.page("/purchasing"))
+	body, _ := send("a bad quantity", typed(k, "two"), http.StatusBadRequest)
+	back, l := keys("a refused new order", body)
+	if back != k {
+		t.Error("the refused new order lost its key")
+	}
+	_, first = send("corrected", typed(back, "5"), http.StatusSeeOther)
+	_, second = send("reorder from the refused page", reorder(l, chip), http.StatusSeeOther)
+	saved("both forms of the refused page", "3:COLAx5 4:CHIPSx17")
+	if _, again := send("the refused order once more", typed(k, "two"), http.StatusSeeOther); again != first {
+		t.Errorf("the refused form sent after it was saved went to %s, want %s", again, first)
+	}
+
+	// A refused reorder keeps its key and gives the new order form another.
+	_, l = keys("a fresh page", s.owner.page("/purchasing"))
+	body, _ = send("nothing ticked", reorder(l), http.StatusBadRequest)
+	k, back = keys("a refused reorder", body)
+	if back != l {
+		t.Error("the refused reorder lost its key")
+	}
+	send("reorder after it was refused", reorder(back, chip), http.StatusSeeOther)
+	send("new order from the refused page", typed(k, "6"), http.StatusSeeOther)
+	saved("both forms of the refused reorder's page", "5:CHIPSx17 6:COLAx6")
+
+	// An expired form of either kind: two new keys.
+	const bad = "key with spaces 123"
+	for what, f := range map[string]url.Values{"new order": typed(bad, "4"), "reorder": reorder(bad, chip)} {
+		body, _ := send("expired "+what, f, http.StatusBadRequest)
+		if !strings.Contains(body, "This form expired") {
+			t.Errorf("expired %s: no message", what)
+		}
+		if k, l := keys("an expired "+what, body); k == bad || l == bad {
+			t.Errorf("an expired %s gets its old key back", what)
+		}
+	}
+	// Another form refused on the page: neither has a key from it.
+	rec := s.owner.do(http.MethodPost, "/purchasing/suppliers", url.Values{"name": {"Beta"}, "leadDays": {"soon"}, "token": {bad + "4"}})
+	if k, l := keys("a refused supplier", rec.Body.String()); rec.Code != http.StatusBadRequest || k == bad+"4" || l == bad+"4" {
+		t.Errorf("a refused supplier: %d, or its token is on an order form", rec.Code)
+	}
+
+	// A page from before, with one key for both forms: the second form is
+	// refused, never answered with the first one's order, and saves when sent
+	// again as it came back.
+	const shared = "one-key-for-both-forms-1"
+	send("new order with a shared key", typed(shared, "7"), http.StatusSeeOther)
+	body, _ = send("reorder with a shared key", reorder(shared, chip), http.StatusConflict)
+	if !strings.Contains(body, "PO-0007 was already made from the other form on that page, so this order was not saved.") {
+		t.Error("the reorder isn't told that it was not saved")
+	}
+	saved("a shared key, new order first", "7:COLAx7")
+	k, l = keys("after a shared key", body)
+	if k == shared || l == shared {
+		t.Error("the used key is on the page again")
+	}
+	send("reorder sent again", reorder(l, chip), http.StatusSeeOther)
+	saved("reorder sent again", "8:CHIPSx17")
+	const shared2 = "one-key-for-both-forms-2"
+	_, first = send("reorder with a shared key first", reorder(shared2, chip), http.StatusSeeOther)
+	body, _ = send("new order with a shared key second", typed(shared2, "8"), http.StatusConflict)
+	if k, _ = keys("after a shared key", body); k == shared2 || !strings.Contains(body, `name="units" value="8"`) {
+		t.Error("the new order lost what was typed, or has the used key again")
+	}
+	send("new order sent again", typed(k, "8"), http.StatusSeeOther)
+	if _, again := send("the reorder once more", reorder(shared2, chip), http.StatusSeeOther); again != first {
+		t.Errorf("the reorder sent twice went to %s, then %s", first, again)
+	}
+	saved("a shared key, reorder first", "9:CHIPSx17 10:COLAx8")
+
+	// A new order whose note is the reorder list's still replays as itself.
+	noted := typed("typed-with-that-note-1", "9")
+	noted.Set("note", repository.ReorderNote)
+	_, first = send("a typed note like the reorder list's", noted, http.StatusSeeOther)
+	if _, again := send("the same again", noted, http.StatusSeeOther); again != first {
+		t.Errorf("it went to %s, then %s", first, again)
+	}
+	saved("a typed note like the reorder list's", "11:COLAx9")
 }

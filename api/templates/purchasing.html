@@ -173,7 +173,7 @@ details.pu-card summary{cursor:pointer;font-weight:600;min-height:44px;display:f
     <h2 id="pu-reorder">Reorder list</h2>
     {{ if $v.Reorder }}
     <form method="post" action="/purchasing/orders">
-      <input type="hidden" name="token" value="{{ $v.Token }}">
+      <input type="hidden" name="token" value="{{ $v.ReorderToken }}">
       <input type="hidden" name="action" value="reorder">
       <ul class="pu-list">
         {{ range $v.Reorder }}

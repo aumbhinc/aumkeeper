@@ -7,7 +7,8 @@ import "strconv"
 // otherwise one order with its delivery, bill and payment forms.
 type PurchasingView struct {
 	Notice, Error string
-	Token         string // one-time key for the form on the page
+	Token         string // one-time key: the new order form's, or the forms' on an order's page
+	ReorderToken  string // the reorder list's own one-time key
 	Reorder       []ReorderRow
 	NotCounted    int // active products not counted yet, so not suggested
 	Orders        []PurchaseOrderRow
