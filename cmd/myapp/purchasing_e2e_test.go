@@ -217,6 +217,9 @@ func TestPurchasingEndToEnd(t *testing.T) {
 	}
 
 	// Receive six: 2 at $2.00 and 6 at $3.00 average to $2.75.
+	if !strings.Contains(owner.page(orderPath), "receiving sets stock to just this delivery") {
+		t.Error("missing guidance for uncounted deliveries")
+	}
 	receiveSix := url.Values{"action": {"receive"}, "token": {formToken(owner.page(orderPath))}, "recv-" + fmt.Sprint(lineID): {"6"}, "vendorRef": {"SLIP-1"}}
 	if loc := post(owner, orderPath, receiveSix, http.StatusSeeOther); loc != orderPath+"?done=received" {
 		t.Fatalf("receive six redirect %q", loc)
