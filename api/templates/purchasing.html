@@ -27,6 +27,7 @@ a{color:var(--action)}
 .pu-field input,.pu-field select,.pu-row input,.pu-row select{font:inherit;font-size:16px;min-height:44px;padding:8px 12px;
   border:1px solid var(--field-border);border-radius:10px;background:var(--bg);color:var(--text);width:100%;font-weight:400}
 .pu-grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(180px,1fr));gap:10px}
+.pu-grid>.pu-banner{grid-column:1 / -1}
 .pu-row{display:grid;grid-template-columns:1fr 1fr 1fr;gap:8px;align-items:end}
 .pu-row select{grid-column:1 / -1}
 .pu-row.pu-head{color:var(--text-muted);font-size:.8125rem}
@@ -210,6 +211,7 @@ details.pu-card summary{cursor:pointer;font-weight:600;min-height:44px;display:f
     {{ $new := $v.NewOrder }}<details class="pu-card"{{ if $new.Open }} open{{ end }}>
       <summary>New order</summary>
       <form method="post" action="/purchasing/orders" class="pu-grid">
+        {{ if and $new.Open $v.Error }}<p class="pu-banner problem" id="pu-order-error" tabindex="-1" autofocus>{{ $v.Error }}</p>{{ end }}
         <input type="hidden" name="token" value="{{ $v.Token }}">
         <label class="pu-field">Supplier<select name="supplier" required>{{ if $new.Open }}<option value="">Choose a supplier</option>{{ end }}{{ range $v.Suppliers }}<option value="{{ .ID }}"{{ if eq (print .ID) $new.Supplier }} selected{{ end }}>{{ .Name }}</option>{{ end }}</select></label>
         {{ if $v.TypedProducts }}<p class="pu-sub">You have {{ $v.AllProducts }} products, too many for one list. Type each product's name, SKU or barcode: the first {{ $v.ListedProducts }} by name are suggested as you type, and any other is found when you save.</p>

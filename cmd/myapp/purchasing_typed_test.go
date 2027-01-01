@@ -61,14 +61,14 @@ func TestPurchasingKeepsWhatWasTyped(t *testing.T) {
 	order := url.Values{"token": {key}, "supplier": {fmt.Sprint(acme)}, "note": {"Leave at the \"back\" door"},
 		"product": {fmt.Sprint(cola), "", fmt.Sprint(chips), "", "", fmt.Sprint(cola)}, "units": {"4", "", "two", "", "", ""}, "caseUnits": {"24", "", "", "", "", ""}, "cost": {"31.50", "", "1.25", "", "", ""}}
 	rec := owner.do(http.MethodPost, "/purchasing/orders", order)
-	page := html.UnescapeString(rec.Body.String())
+	page := rec.Body.String() // as sent, so that an unescaped value fails
 	if rec.Code != http.StatusBadRequest {
 		t.Fatalf("an order with words for a quantity: %d", rec.Code)
 	}
 	for _, s := range []string{
 		fmt.Sprintf(`value="%d" selected>Acme Wholesale<`, acme), fmt.Sprintf(`<option value="%d" selected>COLA (COLA)`, cola), fmt.Sprintf(`<option value="%d" selected>CHIPS (CHIPS)`, chips),
 		`name="units" value="4"`, `name="units" value="two"`, `name="caseUnits" value="24"`, `name="cost" value="31.50"`, `name="cost" value="1.25"`,
-		`value="Leave at the "back" door"`, `name="token" value="` + key + `"`, "Choose a supplier",
+		`value="Leave at the &#34;back&#34; door"`, `name="token" value="` + key + `"`, "Choose a supplier",
 	} {
 		if !strings.Contains(page, s) {
 			t.Errorf("the refused order lost %q", s)
@@ -80,6 +80,41 @@ func TestPurchasingKeepsWhatWasTyped(t *testing.T) {
 	var saved int
 	if err := pool.QueryRow(ctx, `SELECT count(*) FROM purchase_orders WHERE workspace_id = $1`, ws).Scan(&saved); err != nil || saved != 0 {
 		t.Errorf("the refused order saved %d orders (%v)", saved, err)
+	}
+	if !strings.Contains(page, `id="pu-order-error" tabindex="-1" autofocus>For each product, enter whole units`) {
+		t.Error("the message isn't at the form")
+	}
+	// Markup typed anywhere in the form comes back as text.
+	const typed, escaped = `"><script>x`, `&#34;&gt;&lt;script&gt;x`
+	rec = owner.do(http.MethodPost, "/purchasing/orders", url.Values{"token": {key}, "supplier": {typed}, "note": {typed}, "product": {typed}, "units": {typed}, "caseUnits": {typed}, "cost": {typed}})
+	body := rec.Body.String()
+	if rec.Code != http.StatusBadRequest || strings.Contains(body, typed) || strings.Contains(body, `" selected>`) {
+		t.Errorf("markup in an order: %d, shown unescaped or chosen in a list", rec.Code)
+	}
+	for _, name := range []string{"note", "units", "caseUnits", "cost"} {
+		if !strings.Contains(body, fmt.Sprintf(`name="%s" value="%s"`, name, escaped)) {
+			t.Errorf("markup typed as %s isn't kept and escaped", name)
+		}
+	}
+	// A key the books refuse is replaced: the form works sent as it came back.
+	const bad = "key with spaces 123"
+	rec = owner.do(http.MethodPost, "/purchasing/orders", url.Values{"token": {bad}, "supplier": {fmt.Sprint(acme)}, "product": {fmt.Sprint(chips)}, "units": {"3"}, "caseUnits": {""}, "cost": {"1.25"}})
+	body = rec.Body.String()
+	expired := formTokenRE.FindAllStringSubmatch(body, -1)
+	if rec.Code != http.StatusBadRequest || !strings.Contains(body, "This form expired, so the order was not saved. It is still on the form") || strings.Contains(body, bad) || len(expired) == 0 {
+		t.Fatalf("a key the books refuse: %d, kept: %v", rec.Code, strings.Contains(body, bad))
+	}
+	if err := pool.QueryRow(ctx, `SELECT count(*) FROM purchase_orders WHERE workspace_id = $1`, ws).Scan(&saved); err != nil || saved != 0 {
+		t.Errorf("refused orders saved %d orders (%v)", saved, err)
+	}
+	again := url.Values{"token": {expired[0][1]}, "supplier": {fmt.Sprint(acme)}, "product": {fmt.Sprint(chips)}, "units": {"3"}, "caseUnits": {""}, "cost": {"1.25"}}
+	for range 2 {
+		if rec := owner.do(http.MethodPost, "/purchasing/orders", again); rec.Code != http.StatusSeeOther {
+			t.Errorf("sent again with its new key: %d", rec.Code)
+		}
+	}
+	if err := pool.QueryRow(ctx, `SELECT count(*) FROM purchase_orders WHERE workspace_id = $1`, ws).Scan(&saved); err != nil || saved != 1 {
+		t.Errorf("the form sent again twice saved %d orders (%v), want 1", saved, err)
 	}
 	// Corrected and sent again with the same key, it is saved once.
 	order["product"], order["units"] = []string{fmt.Sprint(cola), fmt.Sprint(chips)}, []string{"4", "2"}

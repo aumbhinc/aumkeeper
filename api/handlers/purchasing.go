@@ -240,6 +240,14 @@ func (h *PurchasingHandler) overview(w http.ResponseWriter, r *http.Request, sta
 		}
 		v.ProductsInAll = n
 	}
+	keep := listedFormLines
+	if v.ProductsInAll > len(products) {
+		keep = typedFormLines
+	}
+	var sent int
+	if v.NewOrder.Lines, sent = keptLines(v.NewOrder.Lines, keep); sent > keep && len(products) > 0 && len(v.Suppliers) > 0 {
+		v.Error += fmt.Sprintf(" You sent %d lines, and this form can hold %d. The lines after the first %d are not on it: saving it orders only the lines shown.", sent, keep, keep)
+	}
 	for _, p := range products {
 		v.Products = append(v.Products, render.PurchaseProductOption{ID: p.ID, Typed: buyLabel(domain.Product{Name: p.Name, SKU: p.SKU}),
 			Label: fmt.Sprintf("%s (%s) · %d on hand", p.Name, p.SKU, p.Stock), UnitCost: plainCents(p.CostCents)})
@@ -288,11 +296,34 @@ func (h *PurchasingHandler) archiveSupplier(w http.ResponseWriter, r *http.Reque
 	}
 }
 
-// orderFormLines is how many empty rows the new order form has.
-const orderFormLines = 5
+// orderFormLines is how many empty rows the new order form has. A refused
+// one comes back with up to typedFormLines, the most an order can have, where
+// products are typed, and up to listedFormLines where each row carries the
+// whole list of products to choose from.
+const (
+	orderFormLines  = 5
+	listedFormLines = 20
+	typedFormLines  = 200
+)
+
+// keptLines is the rows the form shows, at most keep, and how many were sent
+// with something in them. Empty rows go first when there are too many.
+func keptLines(lines []render.PurchaseOrderFormLine, keep int) ([]render.PurchaseOrderFormLine, int) {
+	if len(lines) <= keep {
+		return lines, len(lines)
+	}
+	used := slices.DeleteFunc(lines, func(l render.PurchaseOrderFormLine) bool {
+		return strings.TrimSpace(l.Product+l.Item+l.Units+l.CaseUnits+l.Cost) == ""
+	})
+	sent := len(used)
+	for len(used) < orderFormLines {
+		used = append(used, render.PurchaseOrderFormLine{})
+	}
+	return used[:min(len(used), keep)], sent
+}
 
 // typedOrder is the new order form as it was sent, so a refusal never costs
-// the owner what was typed.
+// the owner what was typed. keptLines then limits its rows.
 func typedOrder(r *http.Request) render.PurchaseOrderForm {
 	f := render.PurchaseOrderForm{Open: true, Supplier: r.PostFormValue("supplier"), Note: r.PostFormValue("note")}
 	at := func(name string, i int) string {
@@ -302,7 +333,7 @@ func typedOrder(r *http.Request) render.PurchaseOrderForm {
 		return ""
 	}
 	// A large catalog's products are typed as item, not chosen as product (#1395).
-	for i := range min(max(len(r.PostForm["product"]), len(r.PostForm["item"]), orderFormLines), 200) {
+	for i := range max(len(r.PostForm["product"]), len(r.PostForm["item"]), orderFormLines) {
 		f.Lines = append(f.Lines, render.PurchaseOrderFormLine{Product: at("product", i), Item: at("item", i), Units: at("units", i), CaseUnits: at("caseUnits", i), Cost: at("cost", i)})
 	}
 	return f
@@ -409,6 +440,10 @@ func (h *PurchasingHandler) createOrder(w http.ResponseWriter, r *http.Request, 
 			h.overview(w, r, http.StatusBadRequest, "Add at least one product to the order.")
 			return
 		}
+		if len(lines) > typedFormLines {
+			h.overview(w, r, http.StatusBadRequest, fmt.Sprintf("An order can have at most %d lines, so this one was not saved.", typedFormLines))
+			return
+		}
 		o, err = repository.CreatePurchaseOrder(ctx, h.Pool, ws, repository.PurchaseOrderInput{
 			SupplierID: supplierID, Lines: lines, Note: r.PostFormValue("note"), Key: key,
 		}, acct.User)
@@ -425,7 +460,12 @@ func (h *PurchasingHandler) createOrder(w http.ResponseWriter, r *http.Request, 
 	case errors.Is(err, repository.ErrPOText):
 		h.overview(w, r, http.StatusBadRequest, "The note is too long. Keep it under 500 characters.")
 	case errors.Is(err, repository.ErrPOKey):
-		h.overview(w, r, http.StatusBadRequest, "This form expired. Please enter the order again.")
+		msg := "This form expired, so the order was not saved. It is still on the form: check it and save it again."
+		if r.PostFormValue("action") == "reorder" {
+			msg = "This form expired, so the order was not saved. Check which products are ticked and make it again."
+		}
+		r.PostForm.Del("token") // never one that saves: the form gets a new key
+		h.overview(w, r, http.StatusBadRequest, msg)
 	case errors.Is(err, repository.ErrNotManager):
 		http.Error(w, "Only the workspace owner or an admin can manage purchasing.", http.StatusForbidden)
 	case err != nil:

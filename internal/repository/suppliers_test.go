@@ -515,6 +515,12 @@ func TestPossibleSupplierDuplicates(t *testing.T) {
 	if fmt.Sprint(found) != fmt.Sprint(want) {
 		t.Errorf("duplicates = %v, want %v", found, want)
 	}
+	// A typed name is not a duplicate of the supplier of that very name, only
+	// of the others like it.
+	typed, err := PossibleSupplierDuplicates(ctx, f.pool, ws, Supplier{Name: "  GARLAND   Beverage, inc. "})
+	if err != nil || len(typed) != 1 || typed[0].Supplier.Name != "garland beverage L.L.C." {
+		t.Errorf("the typed name's duplicates = %v, %v", typed, err)
+	}
 	// Words that only look like suffixes stay, and a name is never emptied.
 	for in, want := range map[string]string{"Co": "co", "Company Co.": "company", "Inc Magazine Ltd": "inc magazine", "Smith & Co., Ltd": "smith"} {
 		if got := supplierNameKey(in); got != want {

@@ -193,16 +193,32 @@ func TestLargeCatalogPurchasing(t *testing.T) {
 		if rec.Code != http.StatusBadRequest {
 			t.Errorf("%q: %d, want it refused", items, rec.Code)
 		}
-		var kept []string
+		var kept, want []string
 		for _, m := range typedItem.FindAllStringSubmatch(rec.Body.String(), -1) {
-			kept = append(kept, html.UnescapeString(m[1]))
+			kept = append(kept, m[1])
 		}
-		if !slices.Equal(kept, items) {
-			t.Errorf("the refused order came back with %q, want %q", kept, items)
+		for _, item := range items {
+			want = append(want, html.EscapeString(item))
+		}
+		if !slices.Equal(kept, want) {
+			t.Errorf("the refused order came back with %q, want %q", kept, want)
 		}
 		if strings.Contains(rec.Body.String(), `"><script> `) {
 			t.Error("a typed product is not escaped")
 		}
+	}
+	// One line more than an order can have is left off the form, and it says so.
+	many := make([]string, 201)
+	for i := range many {
+		many[i] = fmt.Sprintf("S-%d", i+1+i/49) // every 50th is not for sale
+	}
+	if rec := order("typed-order-refused-3", many...); rec.Code != http.StatusBadRequest || len(typedItem.FindAllString(rec.Body.String(), -1)) != 200 ||
+		!strings.Contains(rec.Body.String(), "An order can have at most 200 lines") || !strings.Contains(rec.Body.String(), "You sent 201 lines, and this form can hold 200.") {
+		t.Errorf("201 lines: %d, %d came back, or the message is missing", rec.Code, len(typedItem.FindAllString(rec.Body.String(), -1)))
+	}
+	// 200 lines fit, and nothing is said about lines left off.
+	if rec := order("typed-order-refused-4", append(many[:199:199], "NOT-A-SKU")...); len(typedItem.FindAllString(rec.Body.String(), -1)) != 200 || strings.Contains(rec.Body.String(), "You sent") {
+		t.Error("200 lines don't all come back, or are said not to")
 	}
 	var saved int
 	if err := s.pool.QueryRow(ctx, `SELECT count(*) FROM purchase_orders WHERE workspace_id = $1`, s.ws).Scan(&saved); err != nil || saved != 0 {
@@ -328,6 +344,65 @@ func TestLargeCatalogCountKeepsEveryTypedNumber(t *testing.T) {
 		&& document.getElementById("scan-status").textContent.endsWith("Counted so far: 9")`)
 	run("find another whose row couldn't be loaded", chromedp.SendKeys("#count-q", strconv.Itoa(100000000000+kept[7]), chromedp.ByQuery))
 	wait("its kept number is in its box", box(kept[7])+` === "8" && `+keptValue(kept[7])+` === "8"`)
+}
+
+// Where products are chosen from a list, every row of the form carries the
+// list, so a hand-made order with many rows must not come back whole: that
+// was a 34 MB page (review of #1830).
+func TestListedCatalogRefusedOrderStaysSmall(t *testing.T) {
+	ctx := context.Background()
+	s := newLargeCatalog(t, ctx, largeCatalogDB(t), "listed_refused", 2030)
+	var supplier, listed int
+	if err := s.pool.QueryRow(ctx, `INSERT INTO suppliers (workspace_id, name) VALUES ($1, 'Acme') RETURNING id`, s.ws).Scan(&supplier); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.pool.QueryRow(ctx, `SELECT count(*) FROM products WHERE workspace_id = $1 AND status = 'active'`, s.ws).Scan(&listed); err != nil || listed < 1900 || listed >= 2000 {
+		t.Fatalf("%d products are listed (%v), want nearly 2,000", listed, err)
+	}
+	send := func(rows int) string {
+		t.Helper()
+		form := url.Values{"token": {"listed-order-refused"}, "supplier": {strconv.Itoa(supplier)}}
+		for i := range rows {
+			units := "1"
+			if i == 0 {
+				units = "bad"
+			}
+			form["product"] = append(form["product"], strconv.Itoa(s.zebra))
+			form["units"] = append(form["units"], units)
+			form["caseUnits"] = append(form["caseUnits"], "")
+			form["cost"] = append(form["cost"], "1.00")
+		}
+		// Empty rows in between don't push out the filled ones.
+		for range 30 {
+			for _, name := range []string{"product", "units", "caseUnits", "cost"} {
+				form[name] = append([]string{""}, form[name]...)
+			}
+		}
+		rec := s.owner.do(http.MethodPost, "/purchasing/orders", form)
+		if rec.Code != http.StatusBadRequest {
+			t.Fatalf("%d rows: %d, want it refused", rows, rec.Code)
+		}
+		return rec.Body.String()
+	}
+	body := send(200)
+	t.Logf("200 rows refused: %d KB", len(body)/1000)
+	if len(body) > 6_000_000 {
+		t.Errorf("200 rows come back as %.1f MB, want under 6 MB", float64(len(body))/1e6)
+	}
+	if n := strings.Count(body, `<select name="product"`); n != 20 {
+		t.Errorf("%d rows came back, want 20", n)
+	}
+	if !strings.Contains(body, "You sent 200 lines, and this form can hold 20.") {
+		t.Error("the page doesn't say that lines were left off")
+	}
+	body = send(7)
+	if n := strings.Count(body, fmt.Sprintf(`<option value="%d" selected>`, s.zebra)); n != 7 || strings.Contains(body, "You sent") {
+		t.Errorf("%d of 7 filled rows came back among empty ones, or the page says some were left off", n)
+	}
+	var saved int
+	if err := s.pool.QueryRow(ctx, `SELECT count(*) FROM purchase_orders WHERE workspace_id = $1`, s.ws).Scan(&saved); err != nil || saved != 0 {
+		t.Errorf("refused orders saved %d orders (%v)", saved, err)
+	}
 }
 
 // A made-to-order dish has no stock to count or buy: a large catalog's
