@@ -527,3 +527,19 @@ func TestPurchaseTaxCreditsAndReversedPayment(t *testing.T) {
 		t.Errorf("report after the bill is undone: %+v", r)
 	}
 }
+
+func TestBillGoodsAhead(t *testing.T) {
+	tax := int64(100)
+	b := POBill{Cents: 1100, TaxCents: &tax, TaxTreatment: "recoverable"}
+	for _, tc := range []struct{ received, billed, want int64 }{
+		{1000, 0, 0}, {1200, 500, 300}, {500, 700, 1000}, {0, 0, 1000},
+	} {
+		if got := b.aheadCents(tc.received, tc.billed); got != tc.want {
+			t.Errorf("received %d billed %d: got %d want %d", tc.received, tc.billed, got, tc.want)
+		}
+	}
+	b.TaxCents = nil
+	if got := b.aheadCents(1000, 0); got != 100 {
+		t.Errorf("no tax entered: %d", got)
+	}
+}

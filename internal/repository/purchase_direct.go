@@ -349,11 +349,8 @@ func orderPurchase(ctx context.Context, pool *pgxpool.Pool, ws int, in DirectPur
 		return PurchaseOrder{}, false, ErrPOText
 	}
 	// The rule RecordSupplierBill applies once the goods are in.
-	goods := in.BillCents
-	if in.TaxCents != nil {
-		goods -= domain.RecoverableTax(in.TaxTreatment, *in.TaxCents)
-	}
-	if goods > sum {
+	bill := POBill{Cents: in.BillCents, TaxCents: in.TaxCents, TaxTreatment: in.TaxTreatment}
+	if bill.aheadCents(sum, 0) > 0 {
 		if !in.AcceptAhead {
 			return PurchaseOrder{}, false, ErrBillExceedsReceived
 		}
