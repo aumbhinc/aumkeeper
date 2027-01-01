@@ -33,9 +33,11 @@ type PurchaseOrderForm struct {
 	Lines    []PurchaseOrderFormLine
 }
 
-// PurchaseOrderFormLine is one row of the form, as typed.
+// PurchaseOrderFormLine is one row of the form, as typed: Product is the ID
+// chosen from the list, Item the text typed when the catalog is too large to
+// list (see TypedProducts).
 type PurchaseOrderFormLine struct {
-	Product, Units, CaseUnits, Cost string
+	Product, Item, Units, CaseUnits, Cost string
 }
 
 // ReorderRow is a product at or under its reorder level.

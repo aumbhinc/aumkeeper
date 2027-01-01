@@ -301,8 +301,9 @@ func typedOrder(r *http.Request) render.PurchaseOrderForm {
 		}
 		return ""
 	}
-	for i := range min(max(len(r.PostForm["product"]), orderFormLines), 200) {
-		f.Lines = append(f.Lines, render.PurchaseOrderFormLine{Product: at("product", i), Units: at("units", i), CaseUnits: at("caseUnits", i), Cost: at("cost", i)})
+	// A large catalog's products are typed as item, not chosen as product (#1395).
+	for i := range min(max(len(r.PostForm["product"]), len(r.PostForm["item"]), orderFormLines), 200) {
+		f.Lines = append(f.Lines, render.PurchaseOrderFormLine{Product: at("product", i), Item: at("item", i), Units: at("units", i), CaseUnits: at("caseUnits", i), Cost: at("cost", i)})
 	}
 	return f
 }

@@ -77,6 +77,10 @@ func TestPurchasingKeepsWhatWasTyped(t *testing.T) {
 	if n := strings.Count(page, `name="units"`); n != 6 {
 		t.Errorf("%d lines came back, want the 6 sent", n)
 	}
+	var saved int
+	if err := pool.QueryRow(ctx, `SELECT count(*) FROM purchase_orders WHERE workspace_id = $1`, ws).Scan(&saved); err != nil || saved != 0 {
+		t.Errorf("the refused order saved %d orders (%v)", saved, err)
+	}
 	// Corrected and sent again with the same key, it is saved once.
 	order["product"], order["units"] = []string{fmt.Sprint(cola), fmt.Sprint(chips)}, []string{"4", "2"}
 	order["caseUnits"], order["cost"] = []string{"24", ""}, []string{"31.50", "1.25"}
@@ -106,5 +110,17 @@ func TestPurchasingKeepsWhatWasTyped(t *testing.T) {
 		if strings.Contains(buy(name), "You already have") {
 			t.Errorf("%s is pointed out as a duplicate", name)
 		}
+	}
+
+	// Supplier names are shown as text, never as markup.
+	const markup = `"><script>x`
+	if _, err := repository.CreateSupplier(ctx, pool, ws, repository.SupplierInput{Name: markup}, a.User); err != nil {
+		t.Fatal(err)
+	}
+	rec = owner.do(http.MethodPost, handlers.PurchaseBuyPath, url.Values{"token": {formTokenRE.FindStringSubmatch(owner.page(handlers.PurchaseBuyPath))[1]}, "action": {"check"},
+		"supplierName": {markup + ", Inc."}, "item": {"COLA"}, "units": {"1"}, "cost": {"2.00"}, "invoice": {"A-2"}, "total": {"2.00"}, "pay": {"owed"}})
+	if body := rec.Body.String(); rec.Code != http.StatusOK || strings.Contains(body, markup) ||
+		!strings.Contains(body, `name="supplierName" value="&#34;&gt;&lt;script&gt;x, Inc."`) || !strings.Contains(html.UnescapeString(body), "You already have") {
+		t.Errorf("a supplier's name typed as markup: %d, not kept and escaped", rec.Code)
 	}
 }

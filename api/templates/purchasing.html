@@ -218,7 +218,7 @@ details.pu-card summary{cursor:pointer;font-weight:600;min-height:44px;display:f
         <div class="pu-row pu-head" aria-hidden="true"><span>Product</span><span>Units, or cases</span><span>Units in a case</span><span>Cost of one unit, or one case</span></div>
         {{ range $line := $new.Lines }}
         <div class="pu-row">
-          {{ if $v.TypedProducts }}<input name="item" list="pu-products" aria-label="Product: name, SKU or barcode" placeholder="Product" autocomplete="off">{{ else }}<select name="product" aria-label="Product"><option value="">Product</option>{{ range $v.Products }}<option value="{{ .ID }}"{{ if eq (print .ID) $line.Product }} selected{{ end }}>{{ .Label }}</option>{{ end }}</select>{{ end }}
+          {{ if $v.TypedProducts }}<input name="item" list="pu-products" value="{{ $line.Item }}" aria-label="Product: name, SKU or barcode" placeholder="Product" autocomplete="off">{{ else }}<select name="product" aria-label="Product"><option value="">Product</option>{{ range $v.Products }}<option value="{{ .ID }}"{{ if eq (print .ID) $line.Product }} selected{{ end }}>{{ .Label }}</option>{{ end }}</select>{{ end }}
           <input name="units" value="{{ $line.Units }}" inputmode="numeric" placeholder="How many" aria-label="Units, or cases">
           <input name="caseUnits" value="{{ $line.CaseUnits }}" inputmode="numeric" placeholder="1" aria-label="Units in a case, blank for single units" aria-describedby="pu-case-hint">
           <input name="cost" value="{{ $line.Cost }}" inputmode="decimal" placeholder="Cost" aria-label="Cost of one unit, or of one case">

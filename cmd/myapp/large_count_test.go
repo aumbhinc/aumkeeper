@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"html"
 	"net/http"
 	"net/http/httptest"
 	"net/url"
@@ -18,6 +19,8 @@ import (
 
 	"github.com/chromedp/chromedp"
 )
+
+var typedItem = regexp.MustCompile(`<input name="item" list="pu-products" value="([^"]*)"`)
 
 var countInputID = regexp.MustCompile(`name="count-(\d+)"`)
 
@@ -182,6 +185,28 @@ func TestLargeCatalogPurchasing(t *testing.T) {
 		if rec := order("typed-order-refused-1", item); rec.Code != http.StatusBadRequest || !strings.Contains(rec.Body.String(), want) {
 			t.Errorf("%q: %d, want %q", item, rec.Code, want)
 		}
+	}
+	// A refused order comes back with every product as it was typed, found or
+	// not, in its own row, and is not saved (review of #1769).
+	for _, items := range [][]string{{"ZIN-1", "NOT-A-SKU", "S-1", "S-2", "S-3", "S-4"}, {"S-1", "", ` "><script> `, "", ""}} {
+		rec := order("typed-order-refused-2", items...)
+		if rec.Code != http.StatusBadRequest {
+			t.Errorf("%q: %d, want it refused", items, rec.Code)
+		}
+		var kept []string
+		for _, m := range typedItem.FindAllStringSubmatch(rec.Body.String(), -1) {
+			kept = append(kept, html.UnescapeString(m[1]))
+		}
+		if !slices.Equal(kept, items) {
+			t.Errorf("the refused order came back with %q, want %q", kept, items)
+		}
+		if strings.Contains(rec.Body.String(), `"><script> `) {
+			t.Error("a typed product is not escaped")
+		}
+	}
+	var saved int
+	if err := s.pool.QueryRow(ctx, `SELECT count(*) FROM purchase_orders WHERE workspace_id = $1`, s.ws).Scan(&saved); err != nil || saved != 0 {
+		t.Errorf("refused orders saved %d orders (%v)", saved, err)
 	}
 	rec := order("typed-order-key-0001", "Zinnia seeds (ZIN-1)", "zgb-1")
 	if rec.Code != http.StatusSeeOther {
