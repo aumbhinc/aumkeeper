@@ -433,7 +433,7 @@ func (h *PurchaseBuyHandler) parse(r *http.Request) (q buyRequest, msg string, e
 			continue // an unused row
 		}
 		if name == "" {
-			return q, fmt.Sprintf("Say which product line %d is, or clear the line.", i+1), nil
+			return q, fmt.Sprintf(lineProductMessage, i+1), nil
 		}
 		// The id beside a row the server filled in counts while the row still
 		// names that product; anything typed is looked up.
@@ -461,7 +461,7 @@ func (h *PurchaseBuyHandler) parse(r *http.Request) (q buyRequest, msg string, e
 		}
 		if !ok {
 			if byID {
-				return q, fmt.Sprintf("The product on line %d is not an active product in your catalog.", i+1), nil
+				return q, fmt.Sprintf(lineInactiveMessage, i+1), nil
 			}
 			return q, fmt.Sprintf("“%s” is not an active product in your catalog. Pick it from the list, or add it under Products first.", clip(name, 80)), nil
 		}

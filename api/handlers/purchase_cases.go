@@ -29,6 +29,13 @@ func parseCase(s string) (int, bool) {
 	return n, err == nil && n >= 1 && n <= repository.MaxPackUnits
 }
 
+// A purchase and an order name the line of a product that is missing, or not
+// an active one of this business.
+const (
+	lineProductMessage  = "Say which product line %d is, or clear the line."
+	lineInactiveMessage = "The product on line %d is not an active product in your catalog."
+)
+
 const caseSizeMessage = "Enter how many units are in a case of %s as a whole number from 2 to 100,000, or leave it blank if you count single units."
 
 // caseTotalMessage refuses a line of more units than one delivery can hold.

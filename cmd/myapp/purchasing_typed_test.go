@@ -159,3 +159,93 @@ func TestPurchasingKeepsWhatWasTyped(t *testing.T) {
 		t.Errorf("a supplier's name typed as markup: %d, not kept and escaped", rec.Code)
 	}
 }
+
+// A line never leaves an order without a word: a row whose product can't be
+// ordered any more, or that has none, is refused by its line until it is
+// cleared or given a product (second review of #1830).
+func TestPurchaseOrderNamesTheLineWithoutAProduct(t *testing.T) {
+	ctx := context.Background()
+	s := newLargeCatalog(t, ctx, largeCatalogDB(t), "order_line_named", 20)
+	var supplier int
+	if err := s.pool.QueryRow(ctx, `INSERT INTO suppliers (workspace_id, name) VALUES ($1, 'Acme') RETURNING id`, s.ws).Scan(&supplier); err != nil {
+		t.Fatal(err)
+	}
+	// An untouched form has nothing in its rows, so no row is refused that the
+	// owner never used.
+	fresh := s.owner.page("/purchasing")
+	for _, name := range []string{"units", "caseUnits", "cost"} {
+		if n := strings.Count(fresh, fmt.Sprintf(`<input name="%s" value=""`, name)); n != 5 {
+			t.Errorf("a new form has %d empty %s boxes, want 5", n, name)
+		}
+	}
+	saved := func() (lines string) {
+		t.Helper()
+		if err := s.pool.QueryRow(ctx, `SELECT COALESCE(string_agg(o.number || ':' || l.product_id || 'x' || l.ordered_units, ' ' ORDER BY o.number, l.id), '')
+			FROM purchase_orders o LEFT JOIN purchase_order_lines l ON l.po_id = o.id WHERE o.workspace_id = $1`, s.ws).Scan(&lines); err != nil {
+			t.Fatal(err)
+		}
+		return lines
+	}
+	form := func(key string, products, units, costs []string) url.Values {
+		return url.Values{"token": {key}, "supplier": {fmt.Sprint(supplier)}, "product": products, "units": units, "caseUnits": make([]string, len(products)), "cost": costs}
+	}
+	send := func(f url.Values) (int, string) {
+		t.Helper()
+		rec := s.owner.do(http.MethodPost, "/purchasing/orders", f)
+		return rec.Code, rec.Body.String()
+	}
+	zebra, zinnia := fmt.Sprint(s.zebra), fmt.Sprint(s.zinnia)
+
+	if _, err := s.pool.Exec(ctx, `UPDATE products SET status = 'inactive' WHERE workspace_id = $1 AND id = $2`, s.ws, s.zinnia); err != nil {
+		t.Fatal(err)
+	}
+	// Row 2 is empty, so the product is on line 3.
+	units, costs := []string{"3", "", "9", "", ""}, []string{"4.00", "", "4.00", "", ""}
+	code, body := send(form("order-line-named-1", []string{zebra, "", zinnia, "", ""}, units, costs))
+	if code != http.StatusBadRequest || !strings.Contains(body, "The product on line 3 is not an active product in your catalog. Choose another, or clear the line.") {
+		t.Errorf("a product no longer active: %d, or its line isn't named", code)
+	}
+	if !strings.Contains(body, `name="units" value="9"`) || strings.Contains(body, "Zinnia") {
+		t.Error("the line lost its quantity, or the page names a product it can't order")
+	}
+	// Sent again as it came back: that row has no product now.
+	code, body = send(form("order-line-named-1", []string{zebra, "", "", "", ""}, units, costs))
+	if code != http.StatusBadRequest || !strings.Contains(body, "Say which product line 3 is, or clear the line.") ||
+		!strings.Contains(body, fmt.Sprintf(`<option value="%s" selected>`, zebra)) || !strings.Contains(body, `name="units" value="9"`) {
+		t.Errorf("sent again untouched: %d, or its line isn't named, or the form lost something", code)
+	}
+	// Only a case size, only a cost, and a quantity after the last product.
+	for what, f := range map[string]url.Values{
+		"a case size": {"product": {zebra, ""}, "units": {"1", ""}, "caseUnits": {"", "12"}, "cost": {"1.00", ""}},
+		"a cost":      {"product": {zebra, ""}, "units": {"1", ""}, "caseUnits": {"", ""}, "cost": {"1.00", "2.00"}},
+		"a quantity":  {"product": {zebra}, "units": {"1", "2"}, "cost": {"1.00"}},
+	} {
+		f["token"], f["supplier"] = []string{"order-line-named-2"}, []string{fmt.Sprint(supplier)}
+		if code, body := send(f); code != http.StatusBadRequest || !strings.Contains(body, "Say which product line 2 is") {
+			t.Errorf("a row with only %s: %d, or its line isn't named", what, code)
+		}
+	}
+	// Another business's product: its line, never its name.
+	code, body = send(form("order-line-named-3", []string{zebra, fmt.Sprint(s.rival)}, []string{"1", "1"}, []string{"1.00", "1.00"}))
+	if code != http.StatusBadRequest || !strings.Contains(body, "The product on line 2 is not an active product") || strings.Contains(strings.ToLower(body), "rival") {
+		t.Errorf("another business's product: %d, or its line isn't named, or its name is shown", code)
+	}
+	if got := saved(); got != "" {
+		t.Errorf("refused orders saved %q", got)
+	}
+	// Cleared, it saves what is on the form, past empty rows and spaces.
+	if code, _ := send(form("order-line-named-1", []string{zebra, "", " ", "", ""}, []string{"3", "", " ", "", ""}, []string{"4.00", "", "", "", ""})); code != http.StatusSeeOther {
+		t.Errorf("with the line cleared: %d", code)
+	}
+	// With another product chosen instead, both lines are saved.
+	var other int
+	if err := s.pool.QueryRow(ctx, `SELECT min(id) FROM products WHERE workspace_id = $1 AND status = 'active'`, s.ws).Scan(&other); err != nil {
+		t.Fatal(err)
+	}
+	if code, _ := send(form("order-line-named-4", []string{zebra, "", fmt.Sprint(other), "", ""}, units, costs)); code != http.StatusSeeOther {
+		t.Errorf("with another product chosen: %d", code)
+	}
+	if got, want := saved(), fmt.Sprintf("1:%sx3 2:%sx3 2:%dx9", zebra, zebra, other); got != want {
+		t.Errorf("saved %q, want %q", got, want)
+	}
+}

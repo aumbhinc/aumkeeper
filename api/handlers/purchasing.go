@@ -312,14 +312,31 @@ func keptLines(lines []render.PurchaseOrderFormLine, keep int) ([]render.Purchas
 	if len(lines) <= keep {
 		return lines, len(lines)
 	}
-	used := slices.DeleteFunc(lines, func(l render.PurchaseOrderFormLine) bool {
-		return strings.TrimSpace(l.Product+l.Item+l.Units+l.CaseUnits+l.Cost) == ""
-	})
+	used := slices.DeleteFunc(lines, unusedLine)
 	sent := len(used)
 	for len(used) < orderFormLines {
 		used = append(used, render.PurchaseOrderFormLine{})
 	}
 	return used[:min(len(used), keep)], sent
+}
+
+// unusedLine reports a row with nothing chosen or typed in it.
+func unusedLine(l render.PurchaseOrderFormLine) bool {
+	return strings.TrimSpace(l.Product+l.Item+l.Units+l.CaseUnits+l.Cost) == ""
+}
+
+// formLineNumber is which line of the form row i is when the form comes back
+// with at most keep rows, where keptLines leaves the empty ones out.
+func formLineNumber(lines []render.PurchaseOrderFormLine, i, keep int) int {
+	n := i + 1
+	if len(lines) > keep {
+		for _, l := range lines[:i] {
+			if unusedLine(l) {
+				n--
+			}
+		}
+	}
+	return n
 }
 
 // typedOrder is the new order form as it was sent, so a refusal never costs
@@ -333,7 +350,11 @@ func typedOrder(r *http.Request) render.PurchaseOrderForm {
 		return ""
 	}
 	// A large catalog's products are typed as item, not chosen as product (#1395).
-	for i := range max(len(r.PostForm["product"]), len(r.PostForm["item"]), orderFormLines) {
+	n := orderFormLines
+	for _, name := range []string{"product", "item", "units", "caseUnits", "cost"} {
+		n = max(n, len(r.PostForm[name]))
+	}
+	for i := range n {
 		f.Lines = append(f.Lines, render.PurchaseOrderFormLine{Product: at("product", i), Item: at("item", i), Units: at("units", i), CaseUnits: at("caseUnits", i), Cost: at("cost", i)})
 	}
 	return f
@@ -361,6 +382,7 @@ func (h *PurchasingHandler) createOrder(w http.ResponseWriter, r *http.Request, 
 	}
 	var o repository.PurchaseOrder
 	var err error
+	var onForm []int // each line's number on the form
 	if r.PostFormValue("action") == "reorder" {
 		var ids []int
 		for _, s := range r.PostForm["pick"] {
@@ -374,17 +396,25 @@ func (h *PurchasingHandler) createOrder(w http.ResponseWriter, r *http.Request, 
 		}
 		o, err = repository.CreateDraftFromReorder(ctx, h.Pool, ws, supplierID, ids, key, acct.User)
 	} else {
-		products, units, costs := r.PostForm["product"], r.PostForm["units"], r.PostForm["cost"]
+		rows := typedOrder(r).Lines
 		// A catalog too large to list has its products typed (#1395).
-		items, typed := r.PostForm["item"]
+		_, typed := r.PostForm["item"]
+		keep := listedFormLines
 		if typed {
-			products = items
+			keep = typedFormLines
 		}
-		sizes := r.PostForm["caseUnits"]
 		var lines []repository.POLineInput
-		for i, ps := range products {
+		for i, row := range rows {
+			if unusedLine(row) {
+				continue
+			}
+			ps := row.Product
+			if typed {
+				ps = row.Item
+			}
 			if strings.TrimSpace(ps) == "" {
-				continue // an unused row
+				h.overview(w, r, http.StatusBadRequest, fmt.Sprintf(lineProductMessage, formLineNumber(rows, i, keep)))
+				return
 			}
 			pid, err1 := strconv.Atoi(ps)
 			if typed {
@@ -399,16 +429,8 @@ func (h *PurchasingHandler) createOrder(w http.ResponseWriter, r *http.Request, 
 					return
 				}
 			}
-			var u string
-			var c string
-			if i < len(units) {
-				u = units[i]
-			}
-			if i < len(costs) {
-				c = costs[i]
-			}
-			n, err2 := strconv.Atoi(strings.TrimSpace(u))
-			c, typedErr := typedMoney(r, c)
+			n, err2 := strconv.Atoi(strings.TrimSpace(row.Units))
+			c, typedErr := typedMoney(r, row.Cost)
 			if typedErr != nil {
 				h.overview(w, r, http.StatusBadRequest, typedErr.Error())
 				return
@@ -418,10 +440,7 @@ func (h *PurchasingHandler) createOrder(w http.ResponseWriter, r *http.Request, 
 				h.overview(w, r, http.StatusBadRequest, "For each product, enter whole units above zero and a unit cost such as 3.00.")
 				return
 			}
-			size, okSize := 1, true
-			if i < len(sizes) {
-				size, okSize = parseCase(sizes[i])
-			}
+			size, okSize := parseCase(row.CaseUnits)
 			if !okSize {
 				h.overview(w, r, http.StatusBadRequest, fmt.Sprintf(caseSizeMessage, "each product"))
 				return
@@ -435,6 +454,7 @@ func (h *PurchasingHandler) createOrder(w http.ResponseWriter, r *http.Request, 
 				return
 			}
 			lines = append(lines, repository.POLineInput{ProductID: pid, Units: n, UnitCostCents: cents, PackUnits: size})
+			onForm = append(onForm, formLineNumber(rows, i, keep))
 		}
 		if len(lines) == 0 {
 			h.overview(w, r, http.StatusBadRequest, "Add at least one product to the order.")
@@ -454,7 +474,12 @@ func (h *PurchasingHandler) createOrder(w http.ResponseWriter, r *http.Request, 
 	case errors.Is(err, repository.ErrPOLines):
 		h.overview(w, r, http.StatusBadRequest, "Each product can be on the order once, with whole units above zero and a cost in range.")
 	case errors.Is(err, repository.ErrPOProduct):
-		h.overview(w, r, http.StatusBadRequest, "One of those products is not an active product in your catalog.")
+		msg := "One of those products is not an active product in your catalog."
+		var at *repository.POLineError
+		if errors.As(err, &at) && at.Line < len(onForm) {
+			msg = fmt.Sprintf(lineInactiveMessage, onForm[at.Line]) + " Choose another, or clear the line."
+		}
+		h.overview(w, r, http.StatusBadRequest, msg)
 	case errors.Is(err, repository.ErrSupplierArchived), errors.Is(err, repository.ErrNotFound):
 		h.overview(w, r, http.StatusBadRequest, "Choose one of your current suppliers.")
 	case errors.Is(err, repository.ErrPOText):

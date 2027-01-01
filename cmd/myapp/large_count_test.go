@@ -216,6 +216,15 @@ func TestLargeCatalogPurchasing(t *testing.T) {
 		!strings.Contains(rec.Body.String(), "An order can have at most 200 lines") || !strings.Contains(rec.Body.String(), "You sent 201 lines, and this form can hold 200.") {
 		t.Errorf("201 lines: %d, %d came back, or the message is missing", rec.Code, len(typedItem.FindAllString(rec.Body.String(), -1)))
 	}
+	// A quantity without a product is refused by its line, never left out.
+	gap := order("typed-order-refused-5", "S-1", "", "S-2")
+	if !strings.Contains(gap.Body.String(), "Say which product line 2 is, or clear the line.") || gap.Code != http.StatusBadRequest {
+		t.Errorf("a typed order with a quantity and no product: %d, or its line isn't named", gap.Code)
+	}
+	if kept := typedItem.FindAllStringSubmatch(gap.Body.String(), -1); len(kept) != 5 || kept[0][1] != "S-1" || kept[1][1] != "" || kept[2][1] != "S-2" ||
+		strings.Count(gap.Body.String(), `name="units" value="3"`) != 3 {
+		t.Errorf("the refused order came back as %q", kept)
+	}
 	// 200 lines fit, and nothing is said about lines left off.
 	if rec := order("typed-order-refused-4", append(many[:199:199], "NOT-A-SKU")...); len(typedItem.FindAllString(rec.Body.String(), -1)) != 200 || strings.Contains(rec.Body.String(), "You sent") {
 		t.Error("200 lines don't all come back, or are said not to")
@@ -398,6 +407,32 @@ func TestListedCatalogRefusedOrderStaysSmall(t *testing.T) {
 	body = send(7)
 	if n := strings.Count(body, fmt.Sprintf(`<option value="%d" selected>`, s.zebra)); n != 7 || strings.Contains(body, "You sent") {
 		t.Errorf("%d of 7 filled rows came back among empty ones, or the page says some were left off", n)
+	}
+	// 26 rows, six of them only a quantity: the first of those is named, as
+	// numbered on the form that comes back, and nothing is saved without them.
+	var ids []int
+	if err := s.pool.QueryRow(ctx, `SELECT array_agg(id ORDER BY id) FROM (SELECT id FROM products WHERE workspace_id = $1 AND status = 'active' ORDER BY id LIMIT 26) p`, s.ws).Scan(&ids); err != nil {
+		t.Fatal(err)
+	}
+	form := url.Values{"token": {"listed-order-26-rows"}, "supplier": {strconv.Itoa(supplier)}}
+	for i, id := range ids {
+		product, cost := strconv.Itoa(id), "1.00"
+		if i >= 4 && i < 10 {
+			product, cost = "", ""
+		}
+		form["product"], form["units"], form["caseUnits"], form["cost"] = append(form["product"], product), append(form["units"], "2"), append(form["caseUnits"], ""), append(form["cost"], cost)
+	}
+	for _, blank := range []bool{false, true} {
+		want := "Say which product line 5 is, or clear the line."
+		if blank { // an empty row before it goes, so it is still line 5
+			for _, name := range []string{"product", "units", "caseUnits", "cost"} {
+				form[name] = append([]string{" "}, form[name]...)
+			}
+		}
+		rec := s.owner.do(http.MethodPost, "/purchasing/orders", form)
+		if body := rec.Body.String(); rec.Code != http.StatusBadRequest || !strings.Contains(body, want) || !strings.Contains(body, "You sent 26 lines, and this form can hold 20.") {
+			t.Errorf("26 rows, six without a product (an empty row first: %v): %d, or the messages are missing", blank, rec.Code)
+		}
 	}
 	var saved int
 	if err := s.pool.QueryRow(ctx, `SELECT count(*) FROM purchase_orders WHERE workspace_id = $1`, s.ws).Scan(&saved); err != nil || saved != 0 {
