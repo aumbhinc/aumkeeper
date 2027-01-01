@@ -9,6 +9,7 @@ import (
 	"os"
 	"regexp"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -17,6 +18,9 @@ import (
 	"aumkeeper/internal/domain"
 	"aumkeeper/internal/render"
 	"aumkeeper/internal/repository"
+
+	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/pgxpool"
 )
 
 // A refused order comes back with everything typed (#1758), and a purchase
@@ -461,13 +465,13 @@ func TestPurchasingFormsHaveTheirOwnKeys(t *testing.T) {
 	send("the form that came back", reorder(l, chip), http.StatusSeeOther)
 	saved("the form that came back", "12:CHIPSx17")
 
-	// The longest key a page may send, also after a refusal added the prefix.
+	// The longest key a page may send, also after a refusal gave it back.
 	longest := strings.Repeat("k", 40)
 	body, _ = send("nothing ticked, with the longest key", reorder(longest), http.StatusBadRequest)
-	if _, l = keys("the longest key", body); l != "ro-"+longest {
+	if _, l = keys("the longest key", body); l != longest {
 		t.Errorf("the refused reorder comes back with %s", l)
 	}
-	_, second = send("the longest key with the prefix", reorder(l, chip), http.StatusSeeOther)
+	_, second = send("the longest key as it came back", reorder(l, chip), http.StatusSeeOther)
 	if _, again := send("the longest key", reorder(longest, chip), http.StatusSeeOther); again != second {
 		t.Errorf("the longest key went to %s, then %s", second, again)
 	}
@@ -479,7 +483,7 @@ func TestPurchasingFormsHaveTheirOwnKeys(t *testing.T) {
 	if !strings.Contains(body, "This form expired") {
 		t.Error("a key that is too long isn't refused as expired")
 	}
-	body, _ = send("a longer key with the prefix", reorder("ro-"+longest+"k", chip), http.StatusBadRequest)
+	body, _ = send("a longer key with the prefix", reorder("ro-"+longest, chip), http.StatusBadRequest)
 	if !strings.Contains(body, "This form expired") {
 		t.Error("a key with the prefix that is too long isn't refused as expired")
 	}
@@ -494,4 +498,246 @@ func TestPurchasingFormsHaveTheirOwnKeys(t *testing.T) {
 	send("a reorder with another business's key", reorder(theirs, chip), http.StatusSeeOther)
 	send("a new order with another business's key", typed(theirs, "9"), http.StatusSeeOther)
 	saved("another business's key", "14:CHIPSx17 15:COLAx9")
+}
+
+// failOnce is a database connection hook that fails the next query it
+// matches, and no other. Only a test's own pool has one.
+type failOnce struct {
+	match atomic.Pointer[func(sql string, args []any) bool]
+}
+
+func (f *failOnce) TraceQueryStart(ctx context.Context, _ *pgx.Conn, q pgx.TraceQueryStartData) context.Context {
+	match := f.match.Load()
+	if match == nil || !(*match)(q.SQL, q.Args) || !f.match.CompareAndSwap(match, nil) {
+		return ctx
+	}
+	ctx, cancel := context.WithCancel(ctx)
+	cancel()
+	return ctx
+}
+
+func (f *failOnce) TraceQueryEnd(context.Context, *pgx.Conn, pgx.TraceQueryEndData) {}
+
+// keyShop is a shop whose purchasing requests can meet a failed query.
+type keyShop struct {
+	t        *testing.T
+	s        largeCatalog
+	fail     *failOnce
+	supplier int64
+	cola     int
+	chips    int
+	by       domain.User
+}
+
+func newKeyShop(t *testing.T, schema string) keyShop {
+	t.Helper()
+	ctx := context.Background()
+	k := keyShop{t: t, s: newLargeCatalog(t, ctx, largeCatalogDB(t), schema, 20), fail: &failOnce{}}
+	cfg := k.s.pool.Config()
+	cfg.ConnConfig.Tracer = k.fail
+	pool, err := pgxpool.NewWithConfig(ctx, cfg)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(pool.Close)
+	k.s.owner.app = secureHandler(buildRoutes(render.NewRenderer(loadTemplates(t), false), pool), true)
+	if err := k.s.pool.QueryRow(ctx, `INSERT INTO suppliers (workspace_id, name) VALUES ($1, 'Acme') RETURNING id`, k.s.ws).Scan(&k.supplier); err != nil {
+		t.Fatal(err)
+	}
+	for sku, id := range map[string]*int{"COLA": &k.cola, "CHIPS": &k.chips} {
+		if err := k.s.pool.QueryRow(ctx, `INSERT INTO products (workspace_id, sku, name, category, unit, price, cost, stock_quantity, reorder_level, status)
+			VALUES ($1, $2, $2, 'Shelf', 'each', 5, 2, 3, 10, 'active') RETURNING id`, k.s.ws, sku).Scan(id); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := k.s.pool.QueryRow(ctx, `SELECT id, email FROM users WHERE email = 'owner@large.example'`).Scan(&k.by.ID, &k.by.Email); err != nil {
+		t.Fatal(err)
+	}
+	return k
+}
+
+// oldReorder is a CHIPS draft as the previous release saved it: under the key
+// as it was sent.
+func (k keyShop) oldReorder(key string) repository.PurchaseOrder {
+	k.t.Helper()
+	o, err := repository.CreateDraftFromReorder(context.Background(), k.s.pool, k.s.ws, k.supplier, []int{k.chips}, key, k.by)
+	if err != nil {
+		k.t.Fatal(err)
+	}
+	return o
+}
+
+func (k keyShop) send(what string, f url.Values, code int) (body, location string) {
+	k.t.Helper()
+	rec := k.s.owner.do(http.MethodPost, "/purchasing/orders", f)
+	if rec.Code != code {
+		k.t.Fatalf("%s: %d, want %d", what, rec.Code, code)
+	}
+	return rec.Body.String(), rec.Header().Get("Location")
+}
+
+// failing sends a form while the query that match picks fails.
+func (k keyShop) failing(what string, match func(sql string, args []any) bool, f url.Values) (body string) {
+	k.t.Helper()
+	k.fail.match.Store(&match)
+	body, _ = k.send(what, f, http.StatusInternalServerError)
+	if k.fail.match.Load() != nil {
+		k.t.Fatalf("%s: no query failed", what)
+	}
+	return body
+}
+
+func (k keyShop) reorder(key string, picks ...string) url.Values {
+	return url.Values{"token": {key}, "action": {"reorder"}, "supplier": {fmt.Sprint(k.supplier)}, "pick": picks}
+}
+
+func (k keyShop) typed(key string) url.Values {
+	return url.Values{"token": {key}, "supplier": {fmt.Sprint(k.supplier)}, "product": {fmt.Sprint(k.cola)}, "units": {"4"}, "caseUnits": {""}, "cost": {"1.25"}}
+}
+
+// rendered is the key a form on the page carries.
+func (k keyShop) rendered(re *regexp.Regexp, body string) string {
+	k.t.Helper()
+	m := re.FindStringSubmatch(body)
+	if m == nil {
+		k.t.Fatal("the form or its key is missing")
+	}
+	return m[1]
+}
+
+func (k keyShop) orders(what string, want int) {
+	k.t.Helper()
+	var n int
+	if err := k.s.pool.QueryRow(context.Background(), `SELECT count(*) FROM purchase_orders WHERE workspace_id = $1`, k.s.ws).Scan(&n); err != nil || n != want {
+		k.t.Fatalf("%s: %d orders (%v), want %d", what, n, err, want)
+	}
+}
+
+// asked checks that the page asks whether o is the reorder, with its link.
+func (k keyShop) asked(what, body string, o int64, label string) {
+	k.t.Helper()
+	if !strings.Contains(body, label+" was already saved from this page, so nothing was saved now.") ||
+		!strings.Contains(body, fmt.Sprintf(`<a href="/purchasing/orders/%d">Open %s</a>`, o, label)) {
+		k.t.Errorf("%s: the owner isn't asked about %s, with a link", what, label)
+	}
+}
+
+// keyLookup matches the look for an order under key.
+func keyLookup(key string) func(string, []any) bool {
+	return func(sql string, args []any) bool {
+		return strings.Contains(sql, "SELECT id FROM purchase_orders WHERE workspace_id = $1 AND request_key = $2") && len(args) == 2 && args[1] == key
+	}
+}
+
+// A form refused because the database failed part-way comes back with the key
+// it was sent with, so sending it again makes every check again and never
+// saves an order twice (review of #1830 at eb37a2d9).
+func TestPurchasingFormKeepsItsKeyWhenALookupFails(t *testing.T) {
+	k := newKeyShop(t, "purchasing_key_retry")
+	chip, orders := fmt.Sprint(k.chips), 0
+
+	// A reorder the previous release saved, sent again from the same page.
+	for i, c := range []struct {
+		what  string
+		match func(key string) func(string, []any) bool
+	}{
+		{"the first lookup fails", func(key string) func(string, []any) bool { return keyLookup("ro-" + key) }},
+		{"the second lookup fails", keyLookup},
+		{"reading the order fails", func(string) func(string, []any) bool {
+			return func(sql string, _ []any) bool {
+				return strings.Contains(sql, "WHERE o.workspace_id = $1 AND o.id = $2")
+			}
+		}},
+		{"reading the order's lines fails", func(string) func(string, []any) bool {
+			return func(sql string, _ []any) bool {
+				return strings.Contains(sql, "WHERE l.workspace_id = $1 AND l.po_id = $2")
+			}
+		}},
+	} {
+		key := fmt.Sprintf("saved-before-the-upgrade-%d", i)
+		o := k.oldReorder(key)
+		orders++
+		body := k.failing(c.what, c.match(key), k.reorder(key, chip))
+		if !strings.Contains(body, "The order could not be checked.") {
+			t.Errorf("%s: no message", c.what)
+		}
+		back := k.rendered(reorderKeyRE, body)
+		if back != key {
+			t.Errorf("%s: the form comes back with %s, want %s", c.what, back, key)
+		}
+		if other := k.rendered(newOrderKeyRE, body); other == key {
+			t.Errorf("%s: the new order form has the reorder's key", c.what)
+		}
+		body, _ = k.send(c.what+", sent again", k.reorder(back, chip), http.StatusConflict)
+		k.asked(c.what, body, o.ID, o.Label())
+		k.orders(c.what, orders)
+	}
+
+	// Saving fails after the lookups found nothing: sent again, it saves once.
+	saving := func(sql string, _ []any) bool { return strings.Contains(sql, "INSERT INTO purchase_orders") }
+	body := k.failing("saving a reorder fails", saving, k.reorder("reorder-not-saved-at-first", chip))
+	k.orders("saving a reorder fails", orders)
+	again := k.reorder(k.rendered(reorderKeyRE, body), chip)
+	_, first := k.send("the reorder sent again", again, http.StatusSeeOther)
+	_, second := k.send("and once more", again, http.StatusSeeOther)
+	orders++
+	k.orders("the reorder sent again twice", orders)
+	if first != second {
+		t.Errorf("the reorder went to %s, then %s", first, second)
+	}
+
+	// The new order form: a failed lookup, then a failed save.
+	const key = "new-order-with-failures"
+	body = k.failing("saving a new order fails", saving, k.typed(key))
+	if back := k.rendered(newOrderKeyRE, body); back != key {
+		t.Errorf("a new order that could not be saved comes back with %s", back)
+	}
+	_, first = k.send("the new order sent again", k.typed(key), http.StatusSeeOther)
+	orders++
+	body = k.failing("looking up a new order fails", keyLookup(key), k.typed(key))
+	back := k.rendered(newOrderKeyRE, body)
+	if back != key || k.rendered(reorderKeyRE, body) == key {
+		t.Errorf("a new order that could not be checked comes back with %s, or its key is on the reorder list", back)
+	}
+	if _, second = k.send("the saved new order sent again", k.typed(back), http.StatusSeeOther); second != first {
+		t.Errorf("the new order went to %s, then %s", first, second)
+	}
+	k.orders("the new order sent three times", orders)
+}
+
+// A reorder refused on an old page keeps that page's key as it was sent, so
+// it is still asked about when the page's new order took the key meanwhile.
+func TestRefusedReorderFromAnOldPageKeepsItsKey(t *testing.T) {
+	k := newKeyShop(t, "purchasing_old_page_key")
+	const key = "one-key-of-an-old-page"
+	body, _ := k.send("nothing ticked", k.reorder(key), http.StatusBadRequest)
+	back := k.rendered(reorderKeyRE, body)
+	if back != key {
+		t.Errorf("the refused reorder comes back with %s, want %s", back, key)
+	}
+	_, location := k.send("the new order of that page", k.typed(key), http.StatusSeeOther)
+	var id int64
+	if _, err := fmt.Sscanf(location, "/purchasing/orders/%d?done=created", &id); err != nil {
+		t.Fatalf("the new order went to %q: %v", location, err)
+	}
+	body, _ = k.send("the reorder sent again", k.reorder(back, fmt.Sprint(k.chips)), http.StatusConflict)
+	k.asked("the reorder sent again", body, id, "PO-0001")
+	k.orders("the reorder sent again", 1)
+	k.send("the form that came back", k.reorder(k.rendered(reorderKeyRE, body), fmt.Sprint(k.chips)), http.StatusSeeOther)
+	k.orders("the form that came back", 2)
+}
+
+// A documented limit, not a wish: when the previous release saved a reorder
+// under an old page's key, the new order sent from that page is answered with
+// that draft, as it was then, because it looks the same as a new order sent
+// twice. Once new orders' keys are marked too, this test changes with it.
+func TestKnownLimitNewOrderAfterAPreUpgradeReorder(t *testing.T) {
+	k := newKeyShop(t, "purchasing_known_limit")
+	const key = "one-key-of-an-old-page"
+	o := k.oldReorder(key)
+	_, location := k.send("the new order of that page", k.typed(key), http.StatusSeeOther)
+	if want := fmt.Sprintf("/purchasing/orders/%d?done=created", o.ID); location != want {
+		t.Errorf("it went to %q, want %q", location, want)
+	}
+	k.orders("the new order of that page", 1)
 }

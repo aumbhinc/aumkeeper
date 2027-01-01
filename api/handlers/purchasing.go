@@ -176,17 +176,11 @@ func newOrderKey(r *http.Request) string {
 // page opened before the reorder list had its own keys sends one without the
 // prefix, which both of its forms have: that is shared, otherwise "".
 func reorderKey(r *http.Request) (key, shared string) {
-	if k := strings.TrimSpace(r.PostFormValue("token")); strings.HasPrefix(k, reorderPrefix) {
-		// The longest is the longest one without the prefix, and the prefix.
-		if len(k) < 16 || len(k) > 40+len(reorderPrefix) {
-			return "", ""
-		}
+	k := poFormKey(r)
+	if k == "" || strings.HasPrefix(k, reorderPrefix) {
 		return k, ""
 	}
-	if shared = poFormKey(r); shared == "" {
-		return "", ""
-	}
-	return reorderPrefix + shared, shared
+	return reorderPrefix + k, k
 }
 
 func (h *PurchasingHandler) render(w http.ResponseWriter, r *http.Request, status int, title string, v render.PurchasingView) {
@@ -224,10 +218,10 @@ func (h *PurchasingHandler) overviewAbout(w http.ResponseWriter, r *http.Request
 	}
 	if r.Method == http.MethodPost && r.URL.Path == PurchasingPath+"/orders" {
 		// The refused form keeps its key, so an order that was saved after all
-		// isn't made twice. The other form never gets it.
+		// isn't made twice: exactly as it was sent, so that sending the form
+		// again makes every check again. The other form never gets it.
 		if r.PostFormValue("action") == "reorder" {
-			key, _ := reorderKey(r)
-			v.ReorderToken = cmp.Or(key, v.ReorderToken)
+			v.ReorderToken = cmp.Or(poFormKey(r), v.ReorderToken)
 		} else {
 			v.NewOrder, v.Token = typedOrder(r), cmp.Or(newOrderKey(r), v.Token)
 		}
@@ -434,11 +428,12 @@ func (h *PurchasingHandler) createOrder(w http.ResponseWriter, r *http.Request, 
 	// order. Nothing stored says which, so the owner does.
 	if shared != "" {
 		id, err := repository.PurchaseOrderByKey(ctx, h.Pool, ws, shared)
-		var made repository.PurchaseOrder
 		if err == nil {
-			made, err = repository.GetPurchaseOrder(ctx, h.Pool, ws, id)
-		}
-		if err == nil {
+			made, err := repository.GetPurchaseOrder(ctx, h.Pool, ws, id)
+			if err != nil { // also when not found: the key has an order
+				unchecked(err)
+				return
+			}
 			r.PostForm.Del("token") // the form gets a new key, so sending it again saves
 			h.overviewAbout(w, r, http.StatusConflict, fmt.Sprintf("%s was already saved from this page, so nothing was saved now. If it is this reorder, nothing more is needed. If it is not, check which products are ticked and make the draft order again.", made.Label()), made)
 			return
