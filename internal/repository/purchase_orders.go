@@ -1377,8 +1377,8 @@ func ReorderSuggestions(ctx context.Context, q poReader, ws int) ([]ReorderSugge
 	return out, nil
 }
 
-// ReorderNote is the note of an order made from the reorder list. A note is
-// never changed, so it says which form made the order.
+// ReorderNote is the note of an order made from the reorder list. It is for
+// people to read: an owner can type the same, so it decides nothing.
 const ReorderNote = "From the reorder list"
 
 // CreateDraftFromReorder makes a draft order for a supplier from the reorder

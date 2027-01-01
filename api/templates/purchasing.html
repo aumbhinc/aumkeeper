@@ -158,7 +158,7 @@ details.pu-card summary{cursor:pointer;font-weight:600;min-height:44px;display:f
     <p class="pu-lead">{{ if $reader }}What's on order, what has arrived and what is owed to suppliers.{{ else }}Reorder what's running low, track what's on order, receive deliveries and record what you owe suppliers.{{ end }}</p>
   </div>
   {{ with $v.Notice }}<div class="pu-banner ok" role="status">{{ . }}</div>{{ end }}
-  {{ with $v.Error }}<div class="pu-banner problem" role="alert">{{ . }}</div>{{ end }}
+  {{ with $v.Error }}<div class="pu-banner problem" role="alert">{{ . }}{{ if $v.ErrorOrderID }} <a href="/purchasing/orders/{{ $v.ErrorOrderID }}">Open {{ $v.ErrorOrder }}</a>{{ end }}</div>{{ end }}
 
   <nav class="pu-actions" aria-label="Quick actions">
     {{ if not $reader }}<a class="pu-btn primary" href="/purchasing/buy">Record a purchase</a>

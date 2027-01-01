@@ -369,40 +369,129 @@ func TestPurchasingFormsHaveTheirOwnKeys(t *testing.T) {
 		t.Errorf("a refused supplier: %d, or its token is on an order form", rec.Code)
 	}
 
-	// A page from before, with one key for both forms: the second form is
-	// refused, never answered with the first one's order, and saves when sent
-	// again as it came back.
-	const shared = "one-key-for-both-forms-1"
-	send("new order with a shared key", typed(shared, "7"), http.StatusSeeOther)
-	body, _ = send("reorder with a shared key", reorder(shared, chip), http.StatusConflict)
-	if !strings.Contains(body, "PO-0007 was already made from the other form on that page, so this order was not saved.") {
-		t.Error("the reorder isn't told that it was not saved")
+	// The page says which form a key is for.
+	k, l = keys("a fresh page", s.owner.page("/purchasing"))
+	if !strings.HasPrefix(l, "ro-") || strings.HasPrefix(k, "ro-") {
+		t.Errorf("the reorder list's key is %s and the new order's %s", l, k)
 	}
-	saved("a shared key, new order first", "7:COLAx7")
-	k, l = keys("after a shared key", body)
-	if k == shared || l == shared {
-		t.Error("the used key is on the page again")
+	expired, _ := send("a new order with a reorder key", typed(l, "7"), http.StatusBadRequest)
+	if back, _ := keys("a new order with a reorder key", expired); back == l || !strings.Contains(expired, "This form expired") || !strings.Contains(expired, `name="units" value="7"`) {
+		t.Error("a new order with a reorder key isn't refused as expired, with a new key and what was typed")
 	}
-	send("reorder sent again", reorder(l, chip), http.StatusSeeOther)
-	saved("reorder sent again", "8:CHIPSx17")
-	const shared2 = "one-key-for-both-forms-2"
-	_, first = send("reorder with a shared key first", reorder(shared2, chip), http.StatusSeeOther)
-	body, _ = send("new order with a shared key second", typed(shared2, "8"), http.StatusConflict)
-	if k, _ = keys("after a shared key", body); k == shared2 || !strings.Contains(body, `name="units" value="8"`) {
-		t.Error("the new order lost what was typed, or has the used key again")
-	}
-	send("new order sent again", typed(k, "8"), http.StatusSeeOther)
-	if _, again := send("the reorder once more", reorder(shared2, chip), http.StatusSeeOther); again != first {
-		t.Errorf("the reorder sent twice went to %s, then %s", first, again)
-	}
-	saved("a shared key, reorder first", "9:CHIPSx17 10:COLAx8")
+	saved("a new order with a reorder key", "")
 
-	// A new order whose note is the reorder list's still replays as itself.
-	noted := typed("typed-with-that-note-1", "9")
+	// A page opened before the forms had their own keys sends one from both.
+	// The new order first, its note the one reorders have: it is always that
+	// new order's, whatever its note says when it is sent again.
+	stored := func(number int) (key string) {
+		t.Helper()
+		if err := s.pool.QueryRow(ctx, `SELECT request_key FROM purchase_orders WHERE workspace_id = $1 AND number = $2`, s.ws, number).Scan(&key); err != nil {
+			t.Fatal(err)
+		}
+		return key
+	}
+	const verify = " was already saved from this page, so nothing was saved now. If it is this reorder, nothing more is needed. If it is not, check which products are ticked and make the draft order again."
+	const shared = "typed-with-that-note-1"
+	noted := typed(shared, "7")
 	noted.Set("note", repository.ReorderNote)
 	_, first = send("a typed note like the reorder list's", noted, http.StatusSeeOther)
+	saved("a typed note like the reorder list's", "7:COLAx7")
 	if _, again := send("the same again", noted, http.StatusSeeOther); again != first {
 		t.Errorf("it went to %s, then %s", first, again)
 	}
-	saved("a typed note like the reorder list's", "11:COLAx9")
+	noted.Set("note", "corrected")
+	if _, again := send("the same with its note changed", noted, http.StatusSeeOther); again != first {
+		t.Errorf("with its note changed it went to %s, want %s", again, first)
+	}
+	saved("the same new order three times", "")
+	// Then the reorder: it may be that order or not, so the owner is asked.
+	link := func(location string) string {
+		path, _, _ := strings.Cut(location, "?")
+		return fmt.Sprintf(`<a href="%s">Open PO-`, path)
+	}
+	body, _ = send("a reorder with the new order's key", reorder(shared, chip), http.StatusConflict)
+	if !strings.Contains(body, "PO-0007"+verify) || !strings.Contains(body, link(first)+"0007</a>") || strings.Contains(body, "other form") {
+		t.Error("the reorder isn't told which order the key has, with a link")
+	}
+	saved("a reorder with the new order's key", "")
+	k, l = keys("a reorder to verify", body)
+	if !strings.HasPrefix(l, "ro-") || l == "ro-"+shared || k == shared {
+		t.Errorf("the reorder comes back with the key %s, and the new order form with %s", l, k)
+	}
+	_, second = send("the reorder sent again", reorder(l, chip), http.StatusSeeOther)
+	if _, again := send("and once more", reorder(l, chip), http.StatusSeeOther); again != second || second == first {
+		t.Errorf("the reorder went to %s, then %s; the new order to %s", second, again, first)
+	}
+	saved("the reorder sent again twice", "8:CHIPSx17")
+
+	// The reorder first: it is saved as the reorder list's, and the new order
+	// with the same key as its own.
+	const shared2 = "one-key-for-both-forms-2"
+	_, second = send("a reorder from an old page", reorder(shared2, chip), http.StatusSeeOther)
+	if got := stored(9); got != "ro-"+shared2 {
+		t.Errorf("the reorder is stored under %s", got)
+	}
+	_, first = send("the new order from that page", typed(shared2, "8"), http.StatusSeeOther)
+	saved("both forms of an old page", "9:CHIPSx17 10:COLAx8")
+	if _, again := send("the reorder again", reorder(shared2, chip), http.StatusSeeOther); again != second {
+		t.Errorf("the reorder went to %s, then %s", second, again)
+	}
+	if _, again := send("the new order again", typed(shared2, "8"), http.StatusSeeOther); again != first {
+		t.Errorf("the new order went to %s, then %s", first, again)
+	}
+	saved("both forms of an old page again", "")
+
+	// A reorder the previous release saved, under the key as it was sent.
+	const old = "saved-by-the-last-release"
+	var by domain.User
+	if err := s.pool.QueryRow(ctx, `SELECT id, email FROM users WHERE email = 'owner@large.example'`).Scan(&by.ID, &by.Email); err != nil {
+		t.Fatal(err)
+	}
+	draft, err := repository.CreateDraftFromReorder(ctx, s.pool, s.ws, int64(supplier), []int{chips}, old, by)
+	if err != nil {
+		t.Fatal(err)
+	}
+	saved("the previous release's reorder", "11:CHIPSx17")
+	body, _ = send("that reorder sent again", reorder(old, chip), http.StatusConflict)
+	if !strings.Contains(body, "PO-0011"+verify) || !strings.Contains(body, fmt.Sprintf(`<a href="/purchasing/orders/%d">Open PO-0011</a>`, draft.ID)) {
+		t.Error("the reorder isn't told that it may be saved already, with a link")
+	}
+	saved("that reorder sent again", "")
+	_, l = keys("that reorder", body)
+	send("the form that came back", reorder(l, chip), http.StatusSeeOther)
+	saved("the form that came back", "12:CHIPSx17")
+
+	// The longest key a page may send, also after a refusal added the prefix.
+	longest := strings.Repeat("k", 40)
+	body, _ = send("nothing ticked, with the longest key", reorder(longest), http.StatusBadRequest)
+	if _, l = keys("the longest key", body); l != "ro-"+longest {
+		t.Errorf("the refused reorder comes back with %s", l)
+	}
+	_, second = send("the longest key with the prefix", reorder(l, chip), http.StatusSeeOther)
+	if _, again := send("the longest key", reorder(longest, chip), http.StatusSeeOther); again != second {
+		t.Errorf("the longest key went to %s, then %s", second, again)
+	}
+	saved("the longest key", "13:CHIPSx17")
+	if got := stored(13); got != "ro-"+longest {
+		t.Errorf("the longest key is stored as %s", got)
+	}
+	body, _ = send("a longer key", reorder(longest+"k", chip), http.StatusBadRequest)
+	if !strings.Contains(body, "This form expired") {
+		t.Error("a key that is too long isn't refused as expired")
+	}
+	body, _ = send("a longer key with the prefix", reorder("ro-"+longest+"k", chip), http.StatusBadRequest)
+	if !strings.Contains(body, "This form expired") {
+		t.Error("a key with the prefix that is too long isn't refused as expired")
+	}
+
+	// A key another business's order has is an unknown key here.
+	const theirs = "a-key-of-another-business"
+	if _, err := s.pool.Exec(ctx, `WITH w AS (SELECT workspace_id AS id FROM products WHERE id = $1),
+		v AS (INSERT INTO suppliers (workspace_id, name) SELECT id, 'Rival Foods' FROM w RETURNING id, workspace_id)
+		INSERT INTO purchase_orders (workspace_id, supplier_id, number, request_key) SELECT workspace_id, id, 77, $2 FROM v`, s.rival, theirs); err != nil {
+		t.Fatal(err)
+	}
+	send("a reorder with another business's key", reorder(theirs, chip), http.StatusSeeOther)
+	send("a new order with another business's key", typed(theirs, "9"), http.StatusSeeOther)
+	saved("another business's key", "14:CHIPSx17 15:COLAx9")
 }

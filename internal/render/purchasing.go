@@ -24,6 +24,9 @@ type PurchasingView struct {
 	// ProductsInAll counts the active products when there are more than
 	// Products lists, otherwise 0.
 	ProductsInAll int
+	// ErrorOrderID and ErrorOrder link the order that Error is about, if any.
+	ErrorOrderID int64
+	ErrorOrder   string // PO-0001
 }
 
 // PurchaseOrderForm is the new order form.
