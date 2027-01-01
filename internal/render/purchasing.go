@@ -7,13 +7,14 @@ import "strconv"
 // otherwise one order with its delivery, bill and payment forms.
 type PurchasingView struct {
 	Notice, Error string
-	Token         string // one-time key for the form on the page
+	Token         string // one-time key: the new order form's, or the forms' on an order's page
+	ReorderToken  string // the reorder list's own one-time key
 	Reorder       []ReorderRow
 	NotCounted    int // active products not counted yet, so not suggested
 	Orders        []PurchaseOrderRow
 	Suppliers     []SupplierRow
 	Products      []PurchaseProductOption
-	LineSlots     []int // empty line rows on the new order form
+	NewOrder      PurchaseOrderForm // the new order form, empty or as typed
 	Order         *PurchaseOrderDetail
 	// ScanInvoice offers the link to Aum's Invoice photo: only when Aum is
 	// running and this person may use it (#1730).
@@ -23,6 +24,26 @@ type PurchasingView struct {
 	// ProductsInAll counts the active products when there are more than
 	// Products lists, otherwise 0.
 	ProductsInAll int
+	// TypeProducts has products typed although ProductsInAll couldn't be read.
+	TypeProducts bool
+	// ErrorOrderID and ErrorOrder link the order that Error is about, if any.
+	ErrorOrderID int64
+	ErrorOrder   string // PO-0001
+}
+
+// PurchaseOrderForm is the new order form.
+type PurchaseOrderForm struct {
+	Open     bool   // it was sent and refused: show it with what was typed
+	Supplier string // the chosen supplier's ID
+	Note     string
+	Lines    []PurchaseOrderFormLine
+}
+
+// PurchaseOrderFormLine is one row of the form, as typed: Product is the ID
+// chosen from the list, Item the text typed when the catalog is too large to
+// list (see TypedProducts).
+type PurchaseOrderFormLine struct {
+	Product, Item, Units, CaseUnits, Cost string
 }
 
 // ReorderRow is a product at or under its reorder level.
@@ -67,7 +88,7 @@ type PurchaseProductOption struct {
 // new order form then has products typed, with the first ones suggested
 // (#1395).
 func (v PurchasingView) TypedProducts() bool {
-	return v.ProductsInAll > len(v.Products)
+	return v.TypeProducts || v.ProductsInAll > len(v.Products)
 }
 
 // AllProducts and ListedProducts are ProductsInAll and how many are listed,

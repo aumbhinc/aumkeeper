@@ -156,6 +156,33 @@ func poFormKey(r *http.Request) string {
 	return k
 }
 
+// The reorder list and the new order form make orders under keys of their
+// own, so a key one of them used never answers for the other: the reorder
+// list's all start with reorderPrefix, a new order's never do.
+const reorderPrefix = "ro-"
+
+func newReorderToken() string { return reorderPrefix + newFormToken() }
+
+// newOrderKey is the new order form's one-time key, or "" if it is not one.
+func newOrderKey(r *http.Request) string {
+	k := poFormKey(r)
+	if strings.HasPrefix(k, reorderPrefix) {
+		return ""
+	}
+	return k
+}
+
+// reorderKey is the key a reorder is saved under, or "" if it has none. A
+// page opened before the reorder list had its own keys sends one without the
+// prefix, which both of its forms have: that is shared, otherwise "".
+func reorderKey(r *http.Request) (key, shared string) {
+	k := poFormKey(r)
+	if k == "" || strings.HasPrefix(k, reorderPrefix) {
+		return k, ""
+	}
+	return reorderPrefix + k, k
+}
+
 func (h *PurchasingHandler) render(w http.ResponseWriter, r *http.Request, status int, title string, v render.PurchasingView) {
 	w.Header().Set("Cache-Control", "private, no-store")
 	h.Renderer.RenderStatus(w, status, "purchasing", &render.RenderData{
@@ -165,11 +192,30 @@ func (h *PurchasingHandler) render(w http.ResponseWriter, r *http.Request, statu
 }
 
 func (h *PurchasingHandler) overview(w http.ResponseWriter, r *http.Request, status int, errMsg string) {
+	h.overviewFor(w, r, status, overviewMessage{text: errMsg})
+}
+
+// overviewMessage is what the overview has to say about a form it refused.
+type overviewMessage struct {
+	text  string
+	about repository.PurchaseOrder // linked beside text, if any
+	// newKey gives the refused order form a new key. The owner must then have
+	// read why, so it only counts when text is really shown.
+	newKey bool
+}
+
+// overviewFor is the overview with a message. A form that comes back carries
+// its key exactly as it was sent, so sending it again makes every check
+// again, unless the page shows a message that says why the key is new.
+func (h *PurchasingHandler) overviewFor(w http.ResponseWriter, r *http.Request, status int, msg overviewMessage) {
 	cur := businessCurrency(r)
 	ctx, ws := r.Context(), workspaceID(r)
 	loc := config.BusinessLocation(ctx, h.Location)
-	v := render.PurchasingView{Error: errMsg, Notice: cmp.Or(listNotice(r, services.ListSuppliers), purchasingNotices[r.URL.Query().Get("done")]), Token: newFormToken(),
-		LineSlots: []int{1, 2, 3, 4, 5}}
+	v := render.PurchasingView{Error: msg.text, Notice: cmp.Or(listNotice(r, services.ListSuppliers), purchasingNotices[r.URL.Query().Get("done")]), Token: newFormToken(), ReorderToken: newReorderToken(),
+		NewOrder: render.PurchaseOrderForm{Lines: make([]render.PurchaseOrderFormLine, orderFormLines)}}
+	if msg.about.ID != 0 {
+		v.ErrorOrderID, v.ErrorOrder = msg.about.ID, msg.about.Label()
+	}
 	if acct, ok := AccountFrom(ctx); ok {
 		// The rule the dashboard uses to show Aum's bar (#570), with the plan
 		// and role checks the invoice photo route makes.
@@ -180,9 +226,16 @@ func (h *PurchasingHandler) overview(w http.ResponseWriter, r *http.Request, sta
 		v.NewSupplier = &render.SupplierForm{Name: in.Name, Kind: in.Kind, Contact: in.ContactName, Email: in.Email,
 			Phone: in.Phone, Terms: in.Terms, LeadDays: r.PostFormValue("leadDays")}
 	}
+	orderForm := r.Method == http.MethodPost && r.URL.Path == PurchasingPath+"/orders"
+	reorder := orderForm && r.PostFormValue("action") == "reorder"
+	if orderForm && !reorder {
+		v.NewOrder = typedOrder(r)
+	}
+	shown := true // msg, and not that the page couldn't be read
 	fail := func(what string, err error) {
 		log.Printf("❌ Purchasing %s: %v", what, err)
-		v.Error = "Purchasing is unavailable right now. Please try again."
+		v.Error, v.ErrorOrderID, v.ErrorOrder = "Purchasing is unavailable right now. Please try again.", 0, ""
+		shown = false
 		status = http.StatusInternalServerError
 	}
 	suggestions, err := repository.ReorderSuggestions(ctx, h.Pool, ws)
@@ -211,11 +264,11 @@ func (h *PurchasingHandler) overview(w http.ResponseWriter, r *http.Request, sta
 	}
 	// Every supplier can be ordered from; the Suppliers section shows the
 	// first few, so only theirs need a balance.
-	var shown []int64
+	var listed []int64
 	for _, s := range suppliers[:min(len(suppliers), overviewSuppliers)] {
-		shown = append(shown, s.ID)
+		listed = append(listed, s.ID)
 	}
-	balances, err := repository.SupplierBalancesFor(ctx, h.Pool, ws, shown)
+	balances, err := repository.SupplierBalancesFor(ctx, h.Pool, ws, listed)
 	if err != nil {
 		fail("supplier balances", err)
 	}
@@ -233,12 +286,32 @@ func (h *PurchasingHandler) overview(w http.ResponseWriter, r *http.Request, sta
 		n, err := repository.PurchasableCount(ctx, h.Pool, ws)
 		if err != nil {
 			fail("products", err)
+			// Not known to be more than are listed: the form stays as it was sent.
+			_, chosen := r.PostForm["product"]
+			v.TypeProducts = !chosen
 		}
 		v.ProductsInAll = n
+	}
+	keep := listedFormLines
+	if v.TypeProducts || v.ProductsInAll > len(products) {
+		keep = typedFormLines
+	}
+	var sent int
+	if v.NewOrder.Lines, sent = keptLines(v.NewOrder.Lines, keep); sent > keep && len(products) > 0 && len(v.Suppliers) > 0 {
+		v.Error += fmt.Sprintf(" You sent %d lines, and this form can hold %d. The lines after the first %d are not on it: saving it orders only the lines shown.", sent, keep, keep)
 	}
 	for _, p := range products {
 		v.Products = append(v.Products, render.PurchaseProductOption{ID: p.ID, Typed: buyLabel(domain.Product{Name: p.Name, SKU: p.SKU}),
 			Label: fmt.Sprintf("%s (%s) · %d on hand", p.Name, p.SKU, p.Stock), UnitCost: plainCents(p.CostCents)})
+	}
+	// The last thing decided, with the page's message: the form that was sent
+	// keeps its key. The other form never gets it.
+	if key := r.PostFormValue("token"); orderForm && strings.TrimSpace(key) != "" && !(msg.newKey && shown) {
+		if reorder {
+			v.ReorderToken = key
+		} else {
+			v.Token = key
+		}
 	}
 	h.render(w, r, status, "Purchasing", v)
 }
@@ -284,20 +357,110 @@ func (h *PurchasingHandler) archiveSupplier(w http.ResponseWriter, r *http.Reque
 	}
 }
 
+// orderFormLines is how many empty rows the new order form has. A refused
+// one comes back with up to typedFormLines, the most an order can have, where
+// products are typed, and up to listedFormLines where each row carries the
+// whole list of products to choose from.
+const (
+	orderFormLines  = 5
+	listedFormLines = 20
+	typedFormLines  = 200
+)
+
+// keptLines is the rows the form shows, at most keep, and how many were sent
+// with something in them. Empty rows go first when there are too many.
+func keptLines(lines []render.PurchaseOrderFormLine, keep int) ([]render.PurchaseOrderFormLine, int) {
+	if len(lines) <= keep {
+		return lines, len(lines)
+	}
+	used := slices.DeleteFunc(lines, unusedLine)
+	sent := len(used)
+	for len(used) < orderFormLines {
+		used = append(used, render.PurchaseOrderFormLine{})
+	}
+	return used[:min(len(used), keep)], sent
+}
+
+// unusedLine reports a row with nothing chosen or typed in it.
+func unusedLine(l render.PurchaseOrderFormLine) bool {
+	return strings.TrimSpace(l.Product+l.Item+l.Units+l.CaseUnits+l.Cost) == ""
+}
+
+// formLineNumber is which line of the form row i is when the form comes back
+// with at most keep rows, where keptLines leaves the empty ones out.
+func formLineNumber(lines []render.PurchaseOrderFormLine, i, keep int) int {
+	n := i + 1
+	if len(lines) > keep {
+		for _, l := range lines[:i] {
+			if unusedLine(l) {
+				n--
+			}
+		}
+	}
+	return n
+}
+
+// typedOrder is the new order form as it was sent, so a refusal never costs
+// the owner what was typed. keptLines then limits its rows.
+func typedOrder(r *http.Request) render.PurchaseOrderForm {
+	f := render.PurchaseOrderForm{Open: true, Supplier: r.PostFormValue("supplier"), Note: r.PostFormValue("note")}
+	at := func(name string, i int) string {
+		if vs := r.PostForm[name]; i < len(vs) {
+			return vs[i]
+		}
+		return ""
+	}
+	// A large catalog's products are typed as item, not chosen as product (#1395).
+	n := orderFormLines
+	for _, name := range []string{"product", "item", "units", "caseUnits", "cost"} {
+		n = max(n, len(r.PostForm[name]))
+	}
+	for i := range n {
+		f.Lines = append(f.Lines, render.PurchaseOrderFormLine{Product: at("product", i), Item: at("item", i), Units: at("units", i), CaseUnits: at("caseUnits", i), Cost: at("cost", i)})
+	}
+	return f
+}
+
 // createOrder saves a draft: from ticked reorder rows (action=reorder) or
 // from typed lines (product, units, units in a case and cost, in matching
 // order).
 func (h *PurchasingHandler) createOrder(w http.ResponseWriter, r *http.Request, acct domain.Account) {
 	ctx, ws := r.Context(), workspaceID(r)
-	key := poFormKey(r)
+	key, shared := newOrderKey(r), ""
+	if r.PostFormValue("action") == "reorder" {
+		key, shared = reorderKey(r)
+	}
+	unchecked := func(err error) {
+		log.Println("❌ Purchasing find order:", err)
+		h.overview(w, r, http.StatusInternalServerError, "The order could not be checked. Look under Purchase orders before you enter it again.")
+	}
 	// A form that already made its order goes to it, whatever it says now.
 	if id, err := repository.PurchaseOrderByKey(ctx, h.Pool, ws, key); err == nil {
 		http.Redirect(w, r, fmt.Sprintf("%s/orders/%d?done=created", PurchasingPath, id), http.StatusSeeOther)
 		return
 	} else if !errors.Is(err, repository.ErrNotFound) {
-		log.Println("❌ Purchasing find order:", err)
-		h.overview(w, r, http.StatusInternalServerError, "The order could not be checked. Look under Purchase orders before you enter it again.")
+		unchecked(err)
 		return
+	}
+	// An order under a key both forms of an old page had may be this reorder,
+	// saved before the reorder list had its own keys, or that page's new
+	// order. Nothing stored says which, so the owner does.
+	if shared != "" {
+		id, err := repository.PurchaseOrderByKey(ctx, h.Pool, ws, shared)
+		if err == nil {
+			made, err := repository.GetPurchaseOrder(ctx, h.Pool, ws, id)
+			if err != nil { // also when not found: the key has an order
+				unchecked(err)
+				return
+			}
+			// With a new key, so that sending the form again saves.
+			h.overviewFor(w, r, http.StatusConflict, overviewMessage{about: made, newKey: true, text: fmt.Sprintf("%s was already saved from this page, so nothing was saved now. If it is this reorder, nothing more is needed. If it is not, check which products are ticked and make the draft order again.", made.Label())})
+			return
+		}
+		if !errors.Is(err, repository.ErrNotFound) {
+			unchecked(err)
+			return
+		}
 	}
 	supplierID, _ := strconv.ParseInt(r.PostFormValue("supplier"), 10, 64)
 	if supplierID <= 0 {
@@ -306,6 +469,7 @@ func (h *PurchasingHandler) createOrder(w http.ResponseWriter, r *http.Request, 
 	}
 	var o repository.PurchaseOrder
 	var err error
+	var onForm []int // each line's number on the form
 	if r.PostFormValue("action") == "reorder" {
 		var ids []int
 		for _, s := range r.PostForm["pick"] {
@@ -319,17 +483,25 @@ func (h *PurchasingHandler) createOrder(w http.ResponseWriter, r *http.Request, 
 		}
 		o, err = repository.CreateDraftFromReorder(ctx, h.Pool, ws, supplierID, ids, key, acct.User)
 	} else {
-		products, units, costs := r.PostForm["product"], r.PostForm["units"], r.PostForm["cost"]
+		rows := typedOrder(r).Lines
 		// A catalog too large to list has its products typed (#1395).
-		items, typed := r.PostForm["item"]
+		_, typed := r.PostForm["item"]
+		keep := listedFormLines
 		if typed {
-			products = items
+			keep = typedFormLines
 		}
-		sizes := r.PostForm["caseUnits"]
 		var lines []repository.POLineInput
-		for i, ps := range products {
+		for i, row := range rows {
+			if unusedLine(row) {
+				continue
+			}
+			ps := row.Product
+			if typed {
+				ps = row.Item
+			}
 			if strings.TrimSpace(ps) == "" {
-				continue // an unused row
+				h.overview(w, r, http.StatusBadRequest, fmt.Sprintf(lineProductMessage, formLineNumber(rows, i, keep)))
+				return
 			}
 			pid, err1 := strconv.Atoi(ps)
 			if typed {
@@ -344,16 +516,8 @@ func (h *PurchasingHandler) createOrder(w http.ResponseWriter, r *http.Request, 
 					return
 				}
 			}
-			var u string
-			var c string
-			if i < len(units) {
-				u = units[i]
-			}
-			if i < len(costs) {
-				c = costs[i]
-			}
-			n, err2 := strconv.Atoi(strings.TrimSpace(u))
-			c, typedErr := typedMoney(r, c)
+			n, err2 := strconv.Atoi(strings.TrimSpace(row.Units))
+			c, typedErr := typedMoney(r, row.Cost)
 			if typedErr != nil {
 				h.overview(w, r, http.StatusBadRequest, typedErr.Error())
 				return
@@ -363,10 +527,7 @@ func (h *PurchasingHandler) createOrder(w http.ResponseWriter, r *http.Request, 
 				h.overview(w, r, http.StatusBadRequest, "For each product, enter whole units above zero and a unit cost such as 3.00.")
 				return
 			}
-			size, okSize := 1, true
-			if i < len(sizes) {
-				size, okSize = parseCase(sizes[i])
-			}
+			size, okSize := parseCase(row.CaseUnits)
 			if !okSize {
 				h.overview(w, r, http.StatusBadRequest, fmt.Sprintf(caseSizeMessage, "each product"))
 				return
@@ -380,9 +541,14 @@ func (h *PurchasingHandler) createOrder(w http.ResponseWriter, r *http.Request, 
 				return
 			}
 			lines = append(lines, repository.POLineInput{ProductID: pid, Units: n, UnitCostCents: cents, PackUnits: size})
+			onForm = append(onForm, formLineNumber(rows, i, keep))
 		}
 		if len(lines) == 0 {
 			h.overview(w, r, http.StatusBadRequest, "Add at least one product to the order.")
+			return
+		}
+		if len(lines) > typedFormLines {
+			h.overview(w, r, http.StatusBadRequest, fmt.Sprintf("An order can have at most %d lines, so this one was not saved.", typedFormLines))
 			return
 		}
 		o, err = repository.CreatePurchaseOrder(ctx, h.Pool, ws, repository.PurchaseOrderInput{
@@ -395,13 +561,23 @@ func (h *PurchasingHandler) createOrder(w http.ResponseWriter, r *http.Request, 
 	case errors.Is(err, repository.ErrPOLines):
 		h.overview(w, r, http.StatusBadRequest, "Each product can be on the order once, with whole units above zero and a cost in range.")
 	case errors.Is(err, repository.ErrPOProduct):
-		h.overview(w, r, http.StatusBadRequest, "One of those products is not an active product in your catalog.")
+		msg := "One of those products is not an active product in your catalog."
+		var at *repository.POLineError
+		if errors.As(err, &at) && at.Line < len(onForm) {
+			msg = fmt.Sprintf(lineInactiveMessage, onForm[at.Line]) + " Choose another, or clear the line."
+		}
+		h.overview(w, r, http.StatusBadRequest, msg)
 	case errors.Is(err, repository.ErrSupplierArchived), errors.Is(err, repository.ErrNotFound):
 		h.overview(w, r, http.StatusBadRequest, "Choose one of your current suppliers.")
 	case errors.Is(err, repository.ErrPOText):
 		h.overview(w, r, http.StatusBadRequest, "The note is too long. Keep it under 500 characters.")
 	case errors.Is(err, repository.ErrPOKey):
-		h.overview(w, r, http.StatusBadRequest, "This form expired. Please enter the order again.")
+		msg := "This form expired, so the order was not saved. It is still on the form: check it and save it again."
+		if r.PostFormValue("action") == "reorder" {
+			msg = "This form expired, so the order was not saved. Check which products are ticked and make it again."
+		}
+		// The key it was sent with never saves, so the form gets a new one.
+		h.overviewFor(w, r, http.StatusBadRequest, overviewMessage{text: msg, newKey: true})
 	case errors.Is(err, repository.ErrNotManager):
 		http.Error(w, "Only the workspace owner or an admin can manage purchasing.", http.StatusForbidden)
 	case err != nil:

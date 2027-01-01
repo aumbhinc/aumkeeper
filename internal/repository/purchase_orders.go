@@ -346,6 +346,15 @@ type POLineInput struct {
 	PackUnits int
 }
 
+// POLineError says which line of a new order, from 0, Err is about.
+type POLineError struct {
+	Line int
+	Err  error
+}
+
+func (e *POLineError) Error() string { return fmt.Sprintf("order line %d: %v", e.Line+1, e.Err) }
+func (e *POLineError) Unwrap() error { return e.Err }
+
 // pack is the line's case size, 1 for single units.
 func (l POLineInput) pack() int { return cmp.Or(l.PackUnits, 1) }
 
@@ -367,7 +376,8 @@ type PurchaseOrderInput struct {
 
 // CreatePurchaseOrder saves a draft order. It changes no stock and posts
 // nothing. Owners and admins only. Reusing in.Key returns the first order
-// with Duplicate set.
+// with Duplicate set. A product that is not an active one of this business
+// is a *POLineError of ErrPOProduct.
 func CreatePurchaseOrder(ctx context.Context, pool *pgxpool.Pool, ws int, in PurchaseOrderInput, by domain.User) (PurchaseOrder, error) {
 	in.Note = strings.TrimSpace(in.Note)
 	switch {
@@ -419,11 +429,11 @@ func CreatePurchaseOrder(ctx context.Context, pool *pgxpool.Pool, ws int, in Pur
 	if archived {
 		return PurchaseOrder{}, ErrSupplierArchived
 	}
-	for _, l := range in.Lines {
+	for i, l := range in.Lines {
 		var one int
 		err := tx.QueryRow(ctx, `SELECT 1 FROM products WHERE workspace_id = $1 AND id = $2 AND status = 'active'`, ws, l.ProductID).Scan(&one)
 		if errors.Is(err, pgx.ErrNoRows) {
-			return PurchaseOrder{}, ErrPOProduct
+			return PurchaseOrder{}, &POLineError{Line: i, Err: ErrPOProduct}
 		}
 		if err != nil {
 			return PurchaseOrder{}, fmt.Errorf("read product: %w", err)
@@ -1367,6 +1377,10 @@ func ReorderSuggestions(ctx context.Context, q poReader, ws int) ([]ReorderSugge
 	return out, nil
 }
 
+// ReorderNote is the note of an order made from the reorder list. It is for
+// people to read: an owner can type the same, so it decides nothing.
+const ReorderNote = "From the reorder list"
+
 // CreateDraftFromReorder makes a draft order for a supplier from the reorder
 // suggestions, at each product's recorded cost. productIDs limits it to
 // those products; empty means every suggestion. Nothing is ordered until the
@@ -1394,6 +1408,6 @@ func CreateDraftFromReorder(ctx context.Context, pool *pgxpool.Pool, ws int, sup
 		return PurchaseOrder{}, ErrNoReorder
 	}
 	return CreatePurchaseOrder(ctx, pool, ws, PurchaseOrderInput{
-		SupplierID: supplierID, Lines: lines, Note: "From the reorder list", Key: key,
+		SupplierID: supplierID, Lines: lines, Note: ReorderNote, Key: key,
 	}, by)
 }

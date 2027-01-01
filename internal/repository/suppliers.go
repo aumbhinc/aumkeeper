@@ -485,16 +485,19 @@ func phoneDigits(s string) string {
 
 // PossibleSupplierDuplicates lists the business's other current suppliers
 // whose name, phone number or email is very close to s's. It only reports:
-// nothing is merged or refused.
+// nothing is merged or refused. A name not saved yet (s has no ID) is never
+// its own duplicate: a supplier of exactly that name, whatever its capitals
+// and spaces, is the one meant, as SupplierByName finds it.
 func PossibleSupplierDuplicates(ctx context.Context, q poReader, ws int, s Supplier) ([]SupplierDuplicate, error) {
 	others, err := ListSuppliers(ctx, q, ws, false)
 	if err != nil {
 		return nil, err
 	}
 	name, phone, email := supplierNameKey(s.Name), phoneDigits(s.Phone), strings.ToLower(s.Email)
+	oneSpaced := func(name string) string { return strings.Join(strings.Fields(name), " ") }
 	var out []SupplierDuplicate
 	for _, o := range others {
-		if o.ID == s.ID {
+		if o.ID == s.ID || s.ID == 0 && strings.EqualFold(oneSpaced(o.Name), oneSpaced(s.Name)) {
 			continue
 		}
 		var same []string

@@ -433,7 +433,7 @@ func (h *PurchaseBuyHandler) parse(r *http.Request) (q buyRequest, msg string, e
 			continue // an unused row
 		}
 		if name == "" {
-			return q, fmt.Sprintf("Say which product line %d is, or clear the line.", i+1), nil
+			return q, fmt.Sprintf(lineProductMessage, i+1), nil
 		}
 		// The id beside a row the server filled in counts while the row still
 		// names that product; anything typed is looked up.
@@ -461,7 +461,7 @@ func (h *PurchaseBuyHandler) parse(r *http.Request) (q buyRequest, msg string, e
 		}
 		if !ok {
 			if byID {
-				return q, fmt.Sprintf("The product on line %d is not an active product in your catalog.", i+1), nil
+				return q, fmt.Sprintf(lineInactiveMessage, i+1), nil
 			}
 			return q, fmt.Sprintf("“%s” is not an active product in your catalog. Pick it from the list, or add it under Products first.", clip(name, 80)), nil
 		}
@@ -628,6 +628,16 @@ func (h *PurchaseBuyHandler) checkScreen(w http.ResponseWriter, r *http.Request,
 		if supplier, _, err = repository.SupplierByName(ctx, h.Pool, ws, q.in.SupplierName); err != nil {
 			h.unavailable(w, "check", err)
 			return
+		}
+	}
+	if q.isNew {
+		near, err := repository.PossibleSupplierDuplicates(ctx, h.Pool, ws, repository.Supplier{Name: q.supplier})
+		if err != nil {
+			h.unavailable(w, "check", err)
+			return
+		}
+		for _, d := range near {
+			c.LooksLike = append(c.LooksLike, render.SupplierDuplicateRow{ID: d.Supplier.ID, Name: d.Supplier.Name})
 		}
 	}
 	used, err := repository.InvoiceUsed(ctx, h.Pool, ws, supplier, q.in.InvoiceRef, prior.ID)

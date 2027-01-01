@@ -27,6 +27,7 @@ a{color:var(--action)}
 .pu-field input,.pu-field select,.pu-row input,.pu-row select{font:inherit;font-size:16px;min-height:44px;padding:8px 12px;
   border:1px solid var(--field-border);border-radius:10px;background:var(--bg);color:var(--text);width:100%;font-weight:400}
 .pu-grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(180px,1fr));gap:10px}
+.pu-grid>.pu-banner{grid-column:1 / -1}
 .pu-row{display:grid;grid-template-columns:1fr 1fr 1fr;gap:8px;align-items:end}
 .pu-row select{grid-column:1 / -1}
 .pu-row.pu-head{color:var(--text-muted);font-size:.8125rem}
@@ -157,7 +158,7 @@ details.pu-card summary{cursor:pointer;font-weight:600;min-height:44px;display:f
     <p class="pu-lead">{{ if $reader }}What's on order, what has arrived and what is owed to suppliers.{{ else }}Reorder what's running low, track what's on order, receive deliveries and record what you owe suppliers.{{ end }}</p>
   </div>
   {{ with $v.Notice }}<div class="pu-banner ok" role="status">{{ . }}</div>{{ end }}
-  {{ with $v.Error }}<div class="pu-banner problem" role="alert">{{ . }}</div>{{ end }}
+  {{ with $v.Error }}<div class="pu-banner problem" role="alert">{{ . }}{{ if $v.ErrorOrderID }} <a href="/purchasing/orders/{{ $v.ErrorOrderID }}">Open {{ $v.ErrorOrder }}</a>{{ end }}</div>{{ end }}
 
   <nav class="pu-actions" aria-label="Quick actions">
     {{ if not $reader }}<a class="pu-btn primary" href="/purchasing/buy">Record a purchase</a>
@@ -165,14 +166,14 @@ details.pu-card summary{cursor:pointer;font-weight:600;min-height:44px;display:f
     <a class="pu-btn" href="/purchasing/payables">{{ if $reader }}What is owed{{ else }}Pay suppliers{{ end }}</a>
     <a class="pu-btn" href="/purchasing/suppliers">Suppliers</a>
   </nav>
-  {{ if not $reader }}<p class="pu-sub">A delivery with its invoice: Record a purchase receives the stock and records the bill and the payment after one check.{{ if $v.ScanInvoice }} Scan an invoice opens Aum: tap Invoice photo there, and Aum reads it and fills the purchase in for you to check.{{ end }} Nothing is recorded until you confirm.</p>{{ end }}
+  {{ if not $reader }}<p class="pu-sub">A delivery with its invoice: Record a purchase receives the stock and records the bill, and the payment if you paid, after one check.{{ if $v.ScanInvoice }} Scan an invoice opens Aum: tap Invoice photo there, and Aum reads it and fills the purchase in for you to check.{{ end }} Nothing is recorded until you confirm.</p>{{ end }}
 
   {{ if not $reader }}
   <section class="pu-card" aria-labelledby="pu-reorder">
     <h2 id="pu-reorder">Reorder list</h2>
     {{ if $v.Reorder }}
     <form method="post" action="/purchasing/orders">
-      <input type="hidden" name="token" value="{{ $v.Token }}">
+      <input type="hidden" name="token" value="{{ $v.ReorderToken }}">
       <input type="hidden" name="action" value="reorder">
       <ul class="pu-list">
         {{ range $v.Reorder }}
@@ -207,25 +208,26 @@ details.pu-card summary{cursor:pointer;font-weight:600;min-height:44px;display:f
     </ul>
     {{ else }}<p class="pu-sub">No purchase orders yet.</p>{{ end }}
     {{ if and $v.Suppliers $v.Products (not $reader) }}
-    <details class="pu-card">
+    {{ $new := $v.NewOrder }}<details class="pu-card"{{ if $new.Open }} open{{ end }}>
       <summary>New order</summary>
       <form method="post" action="/purchasing/orders" class="pu-grid">
+        {{ if and $new.Open $v.Error }}<p class="pu-banner problem" id="pu-order-error" tabindex="-1" autofocus>{{ $v.Error }}</p>{{ end }}
         <input type="hidden" name="token" value="{{ $v.Token }}">
-        <label class="pu-field">Supplier<select name="supplier" required>{{ range $v.Suppliers }}<option value="{{ .ID }}">{{ .Name }}</option>{{ end }}</select></label>
-        {{ if $v.TypedProducts }}<p class="pu-sub">You have {{ $v.AllProducts }} products, too many for one list. Type each product's name, SKU or barcode: the first {{ $v.ListedProducts }} by name are suggested as you type, and any other is found when you save.</p>
+        <label class="pu-field">Supplier<select name="supplier" required>{{ if $new.Open }}<option value="">Choose a supplier</option>{{ end }}{{ range $v.Suppliers }}<option value="{{ .ID }}"{{ if eq (print .ID) $new.Supplier }} selected{{ end }}>{{ .Name }}</option>{{ end }}</select></label>
+        {{ if $v.TypedProducts }}<p class="pu-sub">{{ if $v.ProductsInAll }}You have {{ $v.AllProducts }} products, too many for one list. {{ end }}Type each product's name, SKU or barcode: the first {{ $v.ListedProducts }} by name are suggested as you type, and any other is found when you save.</p>
         <datalist id="pu-products">{{ range $v.Products }}<option value="{{ .Typed }}"></option>{{ end }}</datalist>{{ end }}
         <p class="pu-sub" id="pu-case-hint">Buying by the case? Fill in how many units are in a case. Then the order is that many cases, and the cost is the cost of one case. Leave it blank for single units.</p>
         <div class="pu-row pu-head" aria-hidden="true"><span>Product</span><span>Units, or cases</span><span>Units in a case</span><span>Cost of one unit, or one case</span></div>
-        {{ range $v.LineSlots }}
+        {{ range $line := $new.Lines }}
         <div class="pu-row">
-          {{ if $v.TypedProducts }}<input name="item" list="pu-products" aria-label="Product: name, SKU or barcode" placeholder="Product" autocomplete="off">{{ else }}<select name="product" aria-label="Product"><option value="">Product</option>{{ range $v.Products }}<option value="{{ .ID }}">{{ .Label }}</option>{{ end }}</select>{{ end }}
-          <input name="units" inputmode="numeric" placeholder="How many" aria-label="Units, or cases">
-          <input name="caseUnits" inputmode="numeric" placeholder="1" aria-label="Units in a case, blank for single units" aria-describedby="pu-case-hint">
-          <input name="cost" inputmode="decimal" placeholder="Cost" aria-label="Cost of one unit, or of one case">
+          {{ if $v.TypedProducts }}<input name="item" list="pu-products" value="{{ $line.Item }}" aria-label="Product: name, SKU or barcode" placeholder="Product" autocomplete="off">{{ else }}<select name="product" aria-label="Product"><option value="">Product</option>{{ range $v.Products }}<option value="{{ .ID }}"{{ if eq (print .ID) $line.Product }} selected{{ end }}>{{ .Label }}</option>{{ end }}</select>{{ end }}
+          <input name="units" value="{{ $line.Units }}" inputmode="numeric" placeholder="How many" aria-label="Units, or cases">
+          <input name="caseUnits" value="{{ $line.CaseUnits }}" inputmode="numeric" placeholder="1" aria-label="Units in a case, blank for single units" aria-describedby="pu-case-hint">
+          <input name="cost" value="{{ $line.Cost }}" inputmode="decimal" placeholder="Cost" aria-label="Cost of one unit, or of one case">
         </div>
         {{ end }}{{ with $.Account.CostTaxHint }}
         <p class="pu-sub">Unit cost: {{ . }}</p>{{ end }}
-        <label class="pu-field">Note (optional)<input name="note" maxlength="500"></label>
+        <label class="pu-field">Note (optional)<input name="note" value="{{ $new.Note }}" maxlength="500"></label>
         <div class="pu-actions"><button class="pu-btn primary" type="submit">Save draft order</button></div>
       </form>
     </details>
