@@ -6,6 +6,11 @@ import "strconv"
 // nil (reorder list, orders, suppliers, new order and supplier forms),
 // otherwise one order with its delivery, bill and payment forms.
 type PurchasingView struct {
+	ReorderUnavailable   bool
+	OrdersUnavailable    bool
+	SuppliersUnavailable bool
+	BalancesUnavailable  bool
+
 	Notice, Error string
 	Token         string // one-time key: the new order form's, or the forms' on an order's page
 	ReorderToken  string // the reorder list's own one-time key

@@ -241,6 +241,8 @@ func (h *PurchasingHandler) overviewFor(w http.ResponseWriter, r *http.Request, 
 	suggestions, err := repository.ReorderSuggestions(ctx, h.Pool, ws)
 	if err != nil {
 		fail("reorder list", err)
+		v.ReorderUnavailable = true
+		suggestions = nil
 	}
 	for _, s := range suggestions {
 		v.Reorder = append(v.Reorder, render.ReorderRow{ProductID: s.ProductID, Name: s.Name, SKU: s.SKU, Stock: s.Stock,
@@ -252,6 +254,8 @@ func (h *PurchasingHandler) overviewFor(w http.ResponseWriter, r *http.Request, 
 	orders, err := repository.ListPurchaseOrders(ctx, h.Pool, ws, 0, 50)
 	if err != nil {
 		fail("orders", err)
+		v.OrdersUnavailable = true
+		orders = nil
 	}
 	for _, o := range orders {
 		v.Orders = append(v.Orders, render.PurchaseOrderRow{ID: o.ID, Label: o.Label(), Supplier: o.SupplierName,
@@ -261,6 +265,8 @@ func (h *PurchasingHandler) overviewFor(w http.ResponseWriter, r *http.Request, 
 	suppliers, err := repository.ListSuppliers(ctx, h.Pool, ws, false)
 	if err != nil {
 		fail("suppliers", err)
+		v.SuppliersUnavailable = true
+		suppliers = nil
 	}
 	// Every supplier can be ordered from; the Suppliers section shows the
 	// first few, so only theirs need a balance.
@@ -271,6 +277,8 @@ func (h *PurchasingHandler) overviewFor(w http.ResponseWriter, r *http.Request, 
 	balances, err := repository.SupplierBalancesFor(ctx, h.Pool, ws, listed)
 	if err != nil {
 		fail("supplier balances", err)
+		v.BalancesUnavailable = true
+		balances = nil
 	}
 	for _, s := range suppliers {
 		b := balances[s.ID]
