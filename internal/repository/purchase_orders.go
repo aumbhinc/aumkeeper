@@ -280,17 +280,19 @@ func CreateSupplier(ctx context.Context, pool *pgxpool.Pool, ws int, in Supplier
 	s := Supplier{Name: in.Name, ContactName: in.ContactName, Email: in.Email, Phone: in.Phone,
 		Terms: in.Terms, LeadTimeDays: in.LeadTimeDays, Notes: in.Notes,
 		Kind: in.Kind, Address: in.Address, Website: in.Website, AccountNumber: in.AccountNumber}
+	var stamp string
 	err := pool.QueryRow(ctx, `
 		INSERT INTO suppliers (workspace_id, name, contact_name, email, phone, terms, lead_time_days, notes, kind, address, website, account_number)
-		VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12) RETURNING id, created_at`,
+		VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12) RETURNING id, created_at, xmin::text`,
 		ws, in.Name, in.ContactName, in.Email, in.Phone, in.Terms, in.LeadTimeDays, in.Notes,
-		in.Kind, in.Address, in.Website, in.AccountNumber).Scan(&s.ID, &s.CreatedAt)
+		in.Kind, in.Address, in.Website, in.AccountNumber).Scan(&s.ID, &s.CreatedAt, &stamp)
 	if poUnique(err) {
 		return Supplier{}, ErrSupplierExists
 	}
 	if err != nil {
 		return Supplier{}, fmt.Errorf("create supplier: %w", err)
 	}
+	noteCreated(ctx, int64(s.ID), stamp)
 	return s, nil
 }
 
@@ -1340,7 +1342,7 @@ func ReorderSuggestions(ctx context.Context, q poReader, ws int) ([]ReorderSugge
 			JOIN purchase_orders po ON po.workspace_id = l.workspace_id AND po.id = l.po_id
 			WHERE l.workspace_id = p.workspace_id AND l.product_id = p.id
 			  AND po.status IN ('approved', 'sent', 'partly_received')) o ON true
-		WHERE p.workspace_id = $1 AND p.status = 'active' AND p.reorder_level > 0
+		WHERE p.workspace_id = $1 AND p.status = 'active' AND p.track_stock AND p.reorder_level > 0
 		  AND p.stock_quantity + COALESCE(o.units, 0) <= p.reorder_level
 		  AND NOT `+neverCounted("$1")+`
 		ORDER BY p.stock_quantity::float8 / p.reorder_level, lower(p.name), p.id`, ws)

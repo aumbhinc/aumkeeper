@@ -97,6 +97,21 @@
         <input id="with" name="with" value="{{ if eq $v.Action "replace" }}{{ $v.Value }}{{ end }}" maxlength="{{ $v.Max }}" autocomplete="off">
       </div>
       <label class="pick"><input type="radio" name="action" value="clear"{{ if eq $v.Action "clear" }} checked{{ end }}><span>Clear</span></label>
+      {{ else if $v.Date }}
+      <label class="pick"><input type="radio" name="action" value="set"{{ if and (ne $v.Action "move") (ne $v.Action "clear") }} checked{{ end }}><span>The same day for all of them</span></label>
+      <div class="sub"><input name="value" type="date" value="{{ $v.Value }}" aria-label="New date"></div>
+      <label class="pick"><input type="radio" name="action" value="move"{{ if eq $v.Action "move" }} checked{{ end }}><span>Move each one</span></label>
+      <div class="sub find">
+        <input name="days" type="number" inputmode="numeric" min="1" max="365" step="1" value="{{ $v.Days }}" placeholder="Days" aria-label="How many days">
+        <select name="way" aria-label="Later or earlier"><option value="later">days later</option><option value="earlier"{{ if eq $v.Way "earlier" }} selected{{ end }}>days earlier</option></select>
+      </div>
+      <label class="pick"><input type="radio" name="action" value="clear"{{ if eq $v.Action "clear" }} checked{{ end }}><span>No date</span></label>
+      {{ else if $v.People }}
+      <select name="value" aria-label="Assigned to">
+        <option value="">Choose a person</option>
+        {{ range $v.Options }}<option value="{{ .Value }}"{{ if eq .Value $v.Value }} selected{{ end }}>{{ .Label }}</option>{{ end }}
+        <option value="nobody"{{ if eq $v.Value "nobody" }} selected{{ end }}>Nobody</option>
+      </select>
       {{ else if $v.Number }}
       <input name="value" type="number" inputmode="numeric" min="0" max="{{ $v.Max }}" step="1" value="{{ $v.Value }}" aria-label="New value">
       {{ else }}

@@ -50,7 +50,7 @@ func publishProblem(w http.ResponseWriter, r *http.Request, key string, productI
 // counted again for every product right after a large import, when the
 // table's statistics still say the shop is empty (#1543). Filters go outside
 // it, so names are always counted across the whole catalog.
-const catalogWithSameNames = `(SELECT id, name, price, online_price, online_published, online_pickup, online_delivery, online_shipping, online_inquiry, stock_quantity, category, brand, min_age,
+const catalogWithSameNames = `(SELECT id, name, price, online_price, online_published, online_pickup, online_delivery, online_shipping, online_inquiry, stock_quantity, track_stock, sold_out, category, brand, min_age,
 	count(*) OVER (PARTITION BY lower(btrim(name))) - 1 AS others
 	FROM products WHERE workspace_id=$1 AND status='active') p`
 
@@ -209,11 +209,16 @@ func NewPublishingHandler(db repository.CommerceDB) http.Handler {
 				return
 			}
 			id, e1 := strconv.Atoi(r.PostForm.Get("id"))
-			dollars, ok := parseMoney(strings.TrimSpace(r.PostForm.Get("price")))
+			typed, err := typedMoney(r, r.PostForm.Get("price"))
 			if e1 != nil || id <= 0 {
 				formProblem(w, r, http.StatusBadRequest, "That didn't go through", "That product couldn't be found. Nothing was saved. Open the page again and choose from the list.")
 				return
 			}
+			if err != nil {
+				formProblem(w, r, http.StatusBadRequest, "That wasn't saved", err.Error())
+				return
+			}
+			dollars, ok := parseMoney(strings.TrimSpace(typed))
 			if !ok || dollars < 0 || dollars > 9999999999 {
 				publishProblem(w, r, "price", id)
 				return
@@ -249,7 +254,7 @@ func NewPublishingHandler(db repository.CommerceDB) http.Handler {
 					return
 				}
 			}
-			err := repository.SaveOnlinePublishing(r.Context(), db, ws, id, p)
+			err = repository.SaveOnlinePublishing(r.Context(), db, ws, id, p)
 			switch {
 			case errors.Is(err, repository.ErrAgeRestrictedOnline):
 				publishProblem(w, r, "age", id)
@@ -282,7 +287,7 @@ func NewPublishingHandler(db repository.CommerceDB) http.Handler {
 		// owner can review that subset first.
 		waitingOnly := r.URL.Query().Get("show") == "waiting"
 		rows, err := db.Query(r.Context(), `SELECT p.id,p.name,(COALESCE(NULLIF(p.online_price,0),p.price)*100)::bigint,p.online_published,p.online_pickup,p.online_delivery,p.online_shipping,p.online_inquiry,
-			p.stock_quantity, EXISTS (SELECT 1 FROM product_images i WHERE i.product_id=p.id),
+			CASE WHEN p.track_stock THEN p.stock_quantity WHEN p.sold_out THEN 0 ELSE 2147483647 END, EXISTS (SELECT 1 FROM product_images i WHERE i.product_id=p.id),
 			p.others, p.category, p.brand, p.min_age IS NOT NULL
 			FROM `+catalogWithSameNames+` WHERE p.id>$2
 			AND (NOT $3 OR (NOT p.online_published AND p.min_age IS NULL AND COALESCE(NULLIF(p.online_price,0),p.price) > 0))
@@ -406,7 +411,7 @@ func NewPublishingHandler(db repository.CommerceDB) http.Handler {
 		if err := db.QueryRow(r.Context(), `WITH c AS (
 			SELECT (NOT p.online_inquiry AND COALESCE(NULLIF(p.online_price,0),p.price) <= 0) AS blocked,
 				((p.online_published AND NOT p.online_pickup AND NOT p.online_inquiry)
-				 OR (p.stock_quantity <= 0 AND NOT (p.online_inquiry AND NOT p.online_pickup))
+				 OR (p.track_stock AND p.stock_quantity <= 0 AND NOT (p.online_inquiry AND NOT p.online_pickup))
 				 OR NOT EXISTS (SELECT 1 FROM product_images i WHERE i.product_id=p.id)
 				 OR p.others > 0) AS doubtful
 			FROM `+catalogWithSameNames+`

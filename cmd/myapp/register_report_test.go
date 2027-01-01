@@ -3,7 +3,6 @@ package main
 import (
 	"bytes"
 	"context"
-	"fmt"
 	"log"
 	"mime/multipart"
 	"net/http"
@@ -52,6 +51,28 @@ func everyTable(t *testing.T, ctx context.Context, pool *pgxpool.Pool) map[strin
 		out[name] = sum
 	}
 	return out
+}
+
+// postReport uploads a report file with the other fields of its form.
+func postReport(b *browser, path, origin, content string, fields map[string]string) *httptest.ResponseRecorder {
+	b.t.Helper()
+	var body bytes.Buffer
+	mw := multipart.NewWriter(&body)
+	for name, value := range fields {
+		mw.WriteField(name, value)
+	}
+	f, _ := mw.CreateFormFile("file", "week.csv")
+	f.Write([]byte(content))
+	mw.Close()
+	req := httptest.NewRequest(http.MethodPost, "https://app.test"+path, &body)
+	req.Header.Set("Content-Type", mw.FormDataContentType())
+	req.Header.Set("Origin", origin)
+	for name, value := range b.cookies {
+		req.AddCookie(&http.Cookie{Name: name, Value: value})
+	}
+	rec := httptest.NewRecorder()
+	b.app.ServeHTTP(rec, req)
+	return rec
 }
 
 // Another register's report through the real router (#1677): what it means,
@@ -113,20 +134,7 @@ func TestRegisterReport(t *testing.T) {
 	ownerB, otherB, memberB := signIn(owner.User.ID, "o"), signIn(other.User.ID, "p"), signIn(staff.ID, "q")
 	upload := func(b *browser, origin, content string) *httptest.ResponseRecorder {
 		t.Helper()
-		var body bytes.Buffer
-		mw := multipart.NewWriter(&body)
-		f, _ := mw.CreateFormFile("file", "week.csv")
-		f.Write([]byte(content))
-		mw.Close()
-		req := httptest.NewRequest(http.MethodPost, "https://app.test/register-report", &body)
-		req.Header.Set("Content-Type", mw.FormDataContentType())
-		req.Header.Set("Origin", origin)
-		for name, value := range b.cookies {
-			req.AddCookie(&http.Cookie{Name: name, Value: value})
-		}
-		rec := httptest.NewRecorder()
-		app.ServeHTTP(rec, req)
-		return rec
+		return postReport(b, "/register-report", origin, content, nil)
 	}
 	const site = "https://app.test"
 
@@ -239,19 +247,7 @@ func TestRegisterReportCurrency(t *testing.T) {
 	ctx := context.Background()
 	b, _, _ := currencyOwner(t, ctx, "e2e_register_report_npr", "NP", "NPR")
 	page := b.page("/register-report")
-	var body bytes.Buffer
-	mw := multipart.NewWriter(&body)
-	f, _ := mw.CreateFormFile("file", "week.csv")
-	fmt.Fprint(f, b.page("/register-report/sample.csv"), "2026-11-07,400000000060,Sample rug,Gifts,1,150000.00,0,120000.00\r\n")
-	mw.Close()
-	req := httptest.NewRequest(http.MethodPost, "https://app.test/register-report", &body)
-	req.Header.Set("Content-Type", mw.FormDataContentType())
-	req.Header.Set("Origin", "https://app.test")
-	for name, value := range b.cookies {
-		req.AddCookie(&http.Cookie{Name: name, Value: value})
-	}
-	rec := httptest.NewRecorder()
-	b.app.ServeHTTP(rec, req)
+	rec := postReport(b, "/register-report", "https://app.test", b.page("/register-report/sample.csv")+"2026-11-07,400000000060,Sample rug,Gifts,1,150000.00,0,120000.00\r\n", nil)
 	page += rec.Body.String()
 	if !strings.Contains(page, "Rs 1,50,215.75") {
 		t.Error("the sales aren't in rupees")

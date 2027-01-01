@@ -10,6 +10,8 @@ import (
 	"strings"
 	"time"
 	"unicode/utf8"
+
+	"aumkeeper/internal/assistant"
 )
 
 // The planner (#969) turns a person's words into a Plan for the objective
@@ -37,8 +39,9 @@ type PlannerTool struct {
 
 // PlanRequest is what the model sees.
 type PlanRequest struct {
-	Job   string
-	Tools []PlannerTool
+	Job      string
+	Tools    []PlannerTool
+	Business assistant.Business
 }
 
 // PlanModel drafts a plan. It returns the model's raw JSON answer, which the
@@ -133,9 +136,9 @@ func CheckJob(job string) (string, error) {
 	return job, nil
 }
 
-// Draft asks the model for a plan for job and validates it. The result has
+// Draft asks the model for a plan for business b's job and validates it. The result has
 // been through Plan.Normalize. A *PlanError is a message for the person.
-func (p *Planner) Draft(ctx context.Context, job string) (Plan, error) {
+func (p *Planner) Draft(ctx context.Context, b assistant.Business, job string) (Plan, error) {
 	if p == nil || p.Model == nil || p.Tools == nil {
 		return Plan{}, ErrNoPlanner
 	}
@@ -147,7 +150,7 @@ func (p *Planner) Draft(ctx context.Context, job string) (Plan, error) {
 	if len(offered) == 0 {
 		return Plan{}, p.cannotPlan()
 	}
-	raw, err := p.Model.DraftPlan(ctx, PlanRequest{Job: job, Tools: offered})
+	raw, err := p.Model.DraftPlan(ctx, PlanRequest{Job: job, Tools: offered, Business: b})
 	if errors.Is(err, ErrPlanRefused) {
 		return Plan{}, p.cannotPlan()
 	}
@@ -285,7 +288,7 @@ func (e *Engine) startFromWords(ctx context.Context, actor, member Actor, key, j
 	if used {
 		return Objective{}, nil, false, ErrKeyReused
 	}
-	plan, err := planner.Draft(ctx, job)
+	plan, err := planner.Draft(ctx, actor.Business, job)
 	if err != nil {
 		return Objective{}, nil, false, err
 	}

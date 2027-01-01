@@ -5,6 +5,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"log"
 	"regexp"
 	"slices"
 	"strings"
@@ -85,6 +86,8 @@ type ListPlan struct {
 	Add, Skip, Fix int
 	Headings       bool
 	Ignored        []string // columns not used
+	Near           []ListNear
+	Unclear        []ListUnclear // columns not used, because either could be the one
 	// Unread names other parts that were not read, such as a second sheet.
 	Unread []string
 	// Text is the list to send back. It has only the columns that are used,
@@ -164,6 +167,11 @@ type ListContext struct {
 	// Week is any day of the week a schedule is for; zero means this week.
 	Week     time.Time
 	Currency currency.Currency
+	// Leave names columns the owner doesn't want used.
+	Leave []string
+	// Near is what an earlier check read under another name: the list it
+	// sent back has the known names, and the owner is still told.
+	Near []ListNear
 }
 
 // Today is the business's own day.
@@ -184,10 +192,11 @@ func (s *ListImportService) Plan(ctx context.Context, workspaceID int, kind stri
 	if kind == ListOrders && looksLikeShopifyOrders(src) {
 		return ListPlan{}, listError("This is an order file from Shopify. Import it under Draft orders or Past orders, which keep its dates and prices and leave your stock alone.")
 	}
-	recs, plan, err := parseList(ctx, kind, src)
+	recs, plan, err := parseList(ctx, kind, src, in.Leave...)
 	if err != nil {
 		return ListPlan{}, err
 	}
+	plan.Near = append(stillNear(kind, in, plan), plan.Near...)
 	if in.Week.IsZero() {
 		in.Week = day
 	}
@@ -233,6 +242,15 @@ func (s *ListImportService) Add(ctx context.Context, workspaceID int, kind strin
 	if err != nil {
 		return res, err
 	}
+	// Suppliers, expenses and orders are each saved on their own. What was
+	// saved can be undone, also when a later one fails.
+	var ids []int64
+	ctx, created := repository.NoteCreated(ctx)
+	defer func() {
+		if err := s.Repo.Record(context.WithoutCancel(ctx), workspaceID, kind, ids, created, by); err != nil {
+			log.Printf("❌ %s list was added but can't be undone as one: %v", kind, err)
+		}
+	}()
 	var tasks []domain.Task
 	var customers []domain.Customer
 	var shifts []domain.Shift
@@ -249,10 +267,11 @@ func (s *ListImportService) Add(ctx context.Context, workspaceID int, kind strin
 		case kind == ListShifts:
 			shifts = append(shifts, r.shift)
 		case kind == ListSuppliers:
-			err := s.Repo.AddSupplier(ctx, workspaceID, r.supplier, by)
+			id, err := s.Repo.AddSupplier(ctx, workspaceID, r.supplier, by)
 			switch {
 			case err == nil:
 				res.Added++
+				ids = append(ids, id)
 			case errors.Is(err, repository.ErrSupplierExists):
 				res.Already++
 			default:
@@ -260,9 +279,10 @@ func (s *ListImportService) Add(ctx context.Context, workspaceID int, kind strin
 			}
 		case kind == ListExpenses:
 			var field *FieldError
-			switch _, err := s.Ledger.AddEntry(ctx, r.entry, by.ID); {
+			switch e, err := s.Ledger.AddEntry(ctx, r.entry, by.ID); {
 			case err == nil:
 				res.Added++
+				ids = append(ids, int64(e.ID))
 			case errors.As(err, &field), errors.Is(err, accounting.ErrPeriodClosed):
 				r.Outcome, r.Reason = ListFix, err.Error()
 				res.Left = append(res.Left, r)
@@ -271,12 +291,13 @@ func (s *ListImportService) Add(ctx context.Context, workspaceID int, kind strin
 			}
 		default:
 			r.order.CreatedBy = by
-			_, err := s.Orders.CreateOrder(ctx, r.order)
+			o, err := s.Orders.CreateOrder(ctx, r.order)
 			var placed *AlreadyPlacedError
 			var field *FieldError
 			switch {
 			case err == nil:
 				res.Added++
+				ids = append(ids, int64(o.ID))
 			case errors.As(err, &placed):
 				res.Already++
 			case errors.As(err, &field):
@@ -290,11 +311,11 @@ func (s *ListImportService) Add(ctx context.Context, workspaceID int, kind strin
 	}
 	switch kind {
 	case ListTasks:
-		res.Added, err = s.Repo.AddTasks(ctx, workspaceID, tasks)
+		res.Added, err = s.Repo.AddTasks(ctx, workspaceID, tasks, by)
 	case ListCustomers:
-		res.Added, err = s.Repo.AddCustomers(ctx, workspaceID, customers)
+		res.Added, err = s.Repo.AddCustomers(ctx, workspaceID, customers, by)
 	case ListShifts:
-		res.Added, err = s.Repo.AddShifts(ctx, workspaceID, shifts, by.ID)
+		res.Added, err = s.Repo.AddShifts(ctx, workspaceID, shifts, by)
 	}
 	if err != nil {
 		return res, err
@@ -363,8 +384,9 @@ var headingNames = sync.OnceValue(func() map[string]map[string]string {
 	return out
 })
 
-// headingRow reads a heading row, or returns nil when rec isn't one.
-func headingRow(kind string, rec []string) (cols, ignored []string) {
+// headingRow reads a heading row, or returns nil when rec isn't one. below is
+// what is under it, and leave names columns the owner wants left out.
+func headingRow(kind string, rec []string, below []sheetimport.Row, leave []string) (cols, ignored []string, near []ListNear, unclear []ListUnclear) {
 	cols = make([]string, len(rec))
 	for i, h := range rec {
 		if kind == ListShifts && h != "" && headingNames()[kind][sheetimport.NormalizeHeader(h)] == "" && dayColumn(h) {
@@ -372,9 +394,15 @@ func headingRow(kind string, rec []string) (cols, ignored []string) {
 			continue
 		}
 		if strings.Contains(h, "@") || len(digits(h)) >= 7 {
-			return nil, nil
+			return nil, nil, nil, nil
 		}
 		cols[i] = headingNames()[kind][sheetimport.NormalizeHeader(h)]
+	}
+	near, unclear = nearColumns(kind, rec, cols, below)
+	for i, h := range rec {
+		if cols[i] != "" && slices.Contains(extraColumns[kind], cols[i]) && slices.Contains(leave, h) {
+			cols[i] = ""
+		}
 		if cols[i] == "" && h != "" {
 			ignored = append(ignored, h)
 		}
@@ -387,41 +415,54 @@ func headingRow(kind string, rec []string) (cols, ignored []string) {
 		if !has("title") {
 			into = "title"
 		}
+		if i := slices.Index(cols, "description"); i >= 0 && into == "notes" {
+			// The description is the notes, so a near name for them is not.
+			near = slices.DeleteFunc(near, func(n ListNear) bool {
+				if cols[n.at] != "" && n.As != listLabels[kind]["notes"] {
+					return false
+				}
+				if cols[n.at] != "" {
+					cols[n.at], ignored = "", append(ignored, rec[n.at])
+				}
+				return true
+			})
+			unclear = slices.DeleteFunc(unclear, func(u ListUnclear) bool { return u.As == listLabels[kind]["notes"] })
+		}
 		for i := range cols {
 			if cols[i] == "description" {
 				cols[i] = into
 			}
 		}
 		if !has("title") {
-			return nil, nil
+			return nil, nil, nil, nil
 		}
 	case ListCustomers:
 		if !has("name") && !has("first") && !has("company") {
-			return nil, nil
+			return nil, nil, nil, nil
 		}
 	case ListShifts:
 		grid := slices.ContainsFunc(cols, func(c string) bool { return strings.HasPrefix(c, dayPrefix) })
 		if !has("staff") || !grid && !has("times") && !has("start") {
 			// A grid often has nothing above the names.
 			if days := len(rec) - len(ignored); rec[0] != "" || days < 3 || !grid {
-				return nil, nil
+				return nil, nil, nil, nil
 			}
 			cols[0] = "staff"
 		}
 	case ListSuppliers:
 		if !has("name") {
-			return nil, nil
+			return nil, nil, nil, nil
 		}
 	case ListExpenses:
 		if !has("amount") || !has("date") {
-			return nil, nil
+			return nil, nil, nil, nil
 		}
 	default:
 		if !has("customer") || !has("product") && !has("sku") {
-			return nil, nil
+			return nil, nil, nil, nil
 		}
 	}
-	return cols, ignored
+	return cols, ignored, near, unclear
 }
 
 // listRec is one line of the list. cols is nil without a heading row.
@@ -429,10 +470,22 @@ type listRec struct {
 	line  int
 	cols  []string
 	cells []string
+	// allNotes keeps the notes of every column that has them. Orders and
+	// expenses are known again by their notes, so there the first is used.
+	allNotes bool
 }
 
 // get is the first filled cell of a column.
 func (r listRec) get(col string) string {
+	if col == "notes" && r.allNotes {
+		var all []string
+		for i, c := range r.cols {
+			if c == col && i < len(r.cells) && r.cells[i] != "" && !slices.Contains(all, r.cells[i]) {
+				all = append(all, r.cells[i])
+			}
+		}
+		return strings.Join(all, "\n")
+	}
 	for i, c := range r.cols {
 		if c == col && i < len(r.cells) && r.cells[i] != "" {
 			return r.cells[i]
@@ -446,7 +499,7 @@ func (r listRec) get(col string) string {
 const ListTemplateRow = "EXAMPLE (delete this row)"
 
 // parseList reads a typed or pasted list, a CSV file or an Excel workbook.
-func parseList(ctx context.Context, kind string, src []byte) ([]listRec, ListPlan, error) {
+func parseList(ctx context.Context, kind string, src []byte, leave ...string) ([]listRec, ListPlan, error) {
 	var plan ListPlan
 	if len(bytes.TrimSpace(src)) == 0 {
 		return nil, plan, listError("The list is empty. Put one on each line.")
@@ -472,7 +525,7 @@ func parseList(ctx context.Context, kind string, src []byte) ([]listRec, ListPla
 	unnamed := map[int]bool{} // columns without a name, until one is reported
 	rows0 := 1
 	for i := range min(len(rows), 5) {
-		c, ignored := headingRow(kind, rows[i].Cells)
+		c, ignored, near, unclear := headingRow(kind, rows[i].Cells, rows[i+1:], leave)
 		if c == nil {
 			continue
 		}
@@ -487,11 +540,17 @@ func parseList(ctx context.Context, kind string, src []byte) ([]listRec, ListPla
 		for _, above := range rows[:i] {
 			plan.Unread = append(plan.Unread, fmt.Sprintf("line %d (%s)", above.Line, strings.Join(above.Cells, " ")))
 		}
-		cols, plan.Ignored = c, ignored
+		cols, plan.Ignored, plan.Near, plan.Unclear = c, ignored, near, unclear
 		for j, h := range rows[i].Cells {
 			unnamed[j] = h == ""
 		}
-		plan.Headings, plan.heading, used = true, usedCells(cols, rows[i].Cells), usedCells(cols, cols)
+		// A near name is replaced by the known one, so the list reads the same
+		// when it is sent back to be added.
+		names := slices.Clone(rows[i].Cells)
+		for _, n := range near {
+			names[n.at] = n.As
+		}
+		plan.Headings, plan.heading, used = true, usedCells(cols, names), usedCells(cols, cols)
 		rows0, rows = rows[i].Line, rows[i+1:]
 		break
 	}
@@ -502,6 +561,8 @@ func parseList(ctx context.Context, kind string, src []byte) ([]listRec, ListPla
 		kept.write(rows0, plan.heading)
 	}
 	hidden := 0
+	allNotes := kind != ListOrders && kind != ListExpenses
+	second := map[int]int{} // lines with a value that an earlier column has
 	for _, row := range rows {
 		if row.Hidden {
 			hidden++
@@ -567,7 +628,29 @@ func parseList(ctx context.Context, kind string, src []byte) ([]listRec, ListPla
 		if len(recs) == ListMax[kind] {
 			return nil, plan, listError(fmt.Sprintf("Add up to %d lines at a time. Split the list and add one part at a time.", ListMax[kind]))
 		}
-		recs = append(recs, listRec{line: row.Line, cols: used, cells: rec})
+		recs = append(recs, listRec{line: row.Line, cols: used, cells: rec, allNotes: allNotes})
+		for i, c := range used {
+			if c == "notes" && allNotes || strings.HasPrefix(c, dayPrefix) || i >= len(rec) || rec[i] == "" {
+				continue
+			}
+			for j := range i {
+				if used[j] == c && rec[j] != "" {
+					if rec[j] != rec[i] {
+						second[i]++
+					}
+					break
+				}
+			}
+		}
+	}
+	for i := range used {
+		if n := second[i]; n > 0 {
+			lines := "1 line"
+			if n > 1 {
+				lines = fmt.Sprintf("%d lines", n)
+			}
+			plan.Unread = append(plan.Unread, fmt.Sprintf("“%s” on %s that already had this from another column", plan.heading[i], lines))
+		}
 	}
 	if hidden > 0 {
 		plan.Unread = append(plan.Unread, fmt.Sprintf("%d hidden or filtered out in Excel (show them there to add them)", hidden))

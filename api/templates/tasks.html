@@ -20,24 +20,77 @@
 
     <section class="card task-toolbar">
         <div class="task-head">
-            <h1>Tasks</h1>
+            <h1>Aum To-Do</h1>
             <div class="task-head-actions">
             {{ if and .CanDelete (not .Unavailable) }}<a class="btn" href="/tasks/import">Add several</a>{{ end }}
             <a class="btn btn-primary" href="/addtask{{ with .StaffFilter }}?staff={{ . }}{{ end }}">
-                {{ icon "plus" }}Add task
+                {{ icon "plus" }}Add To-Do
             </a>
             </div>
         </div>
 
+        <nav class="todo-links" aria-label="Work tools">
+            <a href="/myday">My Day</a>
+            <a href="/tasks?view=maintenance">Maintenance Portal</a>
+            {{ if .ProjectTools }}<a href="/tasks?view=project">Projects</a>{{ end }}
+            {{ if .CanDelete }}<a href="/routines">Routines</a><a href="/checklists">Checklists</a>{{ end }}
+        </nav>
+        {{ if .ProjectsUnavailable }}<p role="alert">Projects could not load. Refresh to try again.</p>{{ end }}
+        {{ if .Projects }}
+        <div class="tabs task-view" role="group" aria-label="Arrange to-dos">
+            <a href="/tasks?status={{ .Filter }}{{ with .StaffFilter }}&staff={{ . }}{{ end }}{{ with .Query }}&q={{ . }}{{ end }}{{ with .Focus }}&focus={{ . }}{{ end }}"{{ if not .ByProject }} class="current" aria-current="true"{{ end }}>List</a>
+            <a href="/tasks?status={{ .Filter }}{{ with .StaffFilter }}&staff={{ . }}{{ end }}{{ with .Query }}&q={{ . }}{{ end }}{{ with .Focus }}&focus={{ . }}{{ end }}&view=project"{{ if .ByProject }} class="current" aria-current="true"{{ end }}>By project</a>
+        </div>
+        {{ end }}
+        {{ if .ByProject }}
+        <details class="project-panel"{{ if not .Projects }} open{{ end }}>
+            <summary>New project</summary>
+            <form class="outline" method="POST" action="/tasks/bulk" data-outline>
+                <input type="hidden" name="next" value="{{ .Next }}"><input type="hidden" name="project_id" value="0">
+                <fieldset class="level">
+                    <legend class="level-tag">Project</legend>
+                    <div class="level-row">
+                        <label class="grow">Name<input required name="project" maxlength="100" autocomplete="off" placeholder="e.g. Kitchen refresh"></label>
+                        <label>Finish by <span class="opt">(optional)</span><input name="target" type="date"></label>
+                    </div>
+                    <fieldset class="level">
+                        <legend class="level-tag">First milestone</legend>
+                        <div class="level-row">
+                            <label class="grow">Name<input required name="milestone" maxlength="100" autocomplete="off" placeholder="e.g. Deep clean finished"></label>
+                            <label>Due by<input required name="due" type="date"></label>
+                        </div>
+                        {{ template "outline_tasks" }}
+                    </fieldset>
+                </fieldset>
+                <button class="btn btn-primary" name="action" value="milestone">Save project</button>
+            </form>
+        </details>
+        {{ else if .ProjectTools }}
+        <details id="todo-projects" class="project-panel" {{ if .Milestones }}open{{ end }}>
+            <summary>Projects &amp; milestones</summary>
+            {{ $previous := 0 }}
+            {{ range .Milestones }}
+                {{ if ne $previous .ProjectID }}<h3>{{ .Project }}</h3><span class="muted">{{ .CompletedMilestones }} of {{ .MilestoneCount }} milestones complete · Target {{ .Target }}</span>{{ $previous = .ProjectID }}{{ end }}
+                <div class="project-line">
+                    <strong>{{ .Title }}</strong>
+                    <span>{{ if .Overdue }}<b class="project-late">Overdue</b> · {{ end }}Due {{ .Due }}</span>
+                    {{ if .Total }}<progress aria-label="{{ .Title }}" max="{{ .Total }}" value="{{ .Done }}"></progress> {{ .Done }}/{{ .Total }} done{{ else }}No active tasks{{ end }}
+                </div>
+            {{ end }}
+            <p><a class="act" href="/tasks?view=project">Add projects, milestones and to-dos</a></p>
+        </details>
+        {{ end }}
         <form class="task-filters" method="GET" action="/tasks">
             <div class="tabs" role="group" aria-label="Status">
                 {{ $f := .Filter }}{{ $s := .StaffFilter }}
-                <a href="/tasks?status=open{{ with $s }}&staff={{ . }}{{ end }}{{ with $.Tasks.Query }}&q={{ . }}{{ end }}"{{ if eq $f "open" }} class="current" aria-current="true"{{ end }}>Open</a>
-                <a href="/tasks?status=done{{ with $s }}&staff={{ . }}{{ end }}{{ with $.Tasks.Query }}&q={{ . }}{{ end }}"{{ if eq $f "done" }} class="current" aria-current="true"{{ end }}>Done</a>
-                <a href="/tasks?status=cancelled{{ with $s }}&staff={{ . }}{{ end }}{{ with $.Tasks.Query }}&q={{ . }}{{ end }}"{{ if eq $f "cancelled" }} class="current" aria-current="true"{{ end }}>Cancelled</a>
-                <a href="/tasks?status=all{{ with $s }}&staff={{ . }}{{ end }}{{ with $.Tasks.Query }}&q={{ . }}{{ end }}"{{ if eq $f "all" }} class="current" aria-current="true"{{ end }}>All</a>
+                <a href="/tasks?status=open{{ with $s }}&staff={{ . }}{{ end }}{{ with $.Tasks.Query }}&q={{ . }}{{ end }}{{ if $.Tasks.ByProject }}&view=project{{ end }}"{{ if eq $f "open" }} class="current" aria-current="true"{{ end }}>Open</a>
+                <a href="/tasks?status=done{{ with $s }}&staff={{ . }}{{ end }}{{ with $.Tasks.Query }}&q={{ . }}{{ end }}{{ if $.Tasks.ByProject }}&view=project{{ end }}"{{ if eq $f "done" }} class="current" aria-current="true"{{ end }}>Done</a>
+                <a href="/tasks?status=cancelled{{ with $s }}&staff={{ . }}{{ end }}{{ with $.Tasks.Query }}&q={{ . }}{{ end }}{{ if $.Tasks.ByProject }}&view=project{{ end }}"{{ if eq $f "cancelled" }} class="current" aria-current="true"{{ end }}>Cancelled</a>
+                <a href="/tasks?status=all{{ with $s }}&staff={{ . }}{{ end }}{{ with $.Tasks.Query }}&q={{ . }}{{ end }}{{ if $.Tasks.ByProject }}&view=project{{ end }}"{{ if eq $f "all" }} class="current" aria-current="true"{{ end }}>All</a>
             </div>
             <input type="hidden" name="status" value="{{ .Filter }}">
+            {{ if .ByProject }}<input type="hidden" name="view" value="project">{{ end }}
+            {{ with .Focus }}<input type="hidden" name="focus" value="{{ . }}">{{ end }}
             <label class="sr-only" for="staffFilter">Staff</label>
             <select id="staffFilter" name="staff" onchange="this.form.submit()">
                 <option value="">Everyone</option>
@@ -49,10 +102,21 @@
             <input id="taskSearch" class="task-search" type="search" name="q" value="{{ .Query }}" maxlength="100" placeholder="Search tasks" enterkeyhint="search">
             <noscript><button class="btn" type="submit">Filter</button></noscript>
         </form>
-        {{ with .Query }}<p class="task-search-note">Showing tasks matching “{{ . }}”. <a href="/tasks?status={{ $.Tasks.Filter }}{{ with $.Tasks.StaffFilter }}&staff={{ . }}{{ end }}">Clear</a></p>{{ end }}
+        {{ if and .CanDelete (gt (len .Rows) 1) (ne .Filter "done") (ne .Filter "cancelled") }}<p class="task-search-note"><a href="/bulk-edit/tasks">Change several at once</a>: who, priority or due date</p>{{ end }}
+        {{ with .Query }}<p class="task-search-note">Showing tasks matching “{{ . }}”. <a href="/tasks?status={{ $.Tasks.Filter }}{{ with $.Tasks.StaffFilter }}&staff={{ . }}{{ end }}{{ with $.Tasks.Focus }}&focus={{ . }}{{ end }}{{ if $.Tasks.ByProject }}&view=project{{ end }}">Clear</a></p>{{ end }}
         {{ if and (eq .Filter "open") (not .Unavailable) }}
-        {{ $a := .Attention }}{{ $base := printf "/tasks?status=open%s%s" (or (and .StaffFilter (printf "&staff=%d" .StaffFilter)) "") "" }}{{ $q := .Query }}{{ $focus := .Focus }}
-        {{ if $a.Any }}
+        {{ $a := .Attention }}{{ $base := printf "/tasks?status=open%s%s" (or (and .StaffFilter (printf "&staff=%d" .StaffFilter)) "") (or (and .ByProject "&view=project") "") }}{{ $q := .Query }}{{ $focus := .Focus }}
+        <nav class="todo-queues" aria-label="Daily work">
+            <a class="attn-chip" href="{{ $base }}{{ with $q }}&q={{ . }}{{ end }}{{ if ne $focus "day" }}&focus=day{{ end }}"{{ if eq $focus "day" }} aria-current="true"{{ end }}><strong>{{ $a.Day }}</strong> Today</a>
+            <a class="attn-chip" href="{{ $base }}{{ with $q }}&q={{ . }}{{ end }}{{ if ne $focus "upcoming" }}&focus=upcoming{{ end }}"{{ if eq $focus "upcoming" }} aria-current="true"{{ end }}><strong>{{ $a.Upcoming }}</strong> Upcoming</a>
+            {{ if not .IssuesUnavailable }}<a class="attn-chip" href="{{ $base }}{{ with $q }}&q={{ . }}{{ end }}{{ if ne $focus "issues" }}&focus=issues{{ end }}"{{ if eq $focus "issues" }} aria-current="true"{{ end }}><strong>{{ $a.Issues }}</strong> Open issues</a>{{ end }}
+            {{ if $a.Rework }}<a class="attn-chip" href="{{ $base }}{{ with $q }}&q={{ . }}{{ end }}{{ if ne $focus "rework" }}&focus=rework{{ end }}"{{ if eq $focus "rework" }} aria-current="true"{{ end }}><strong>{{ $a.Rework }}</strong> Sent back</a>{{ end }}
+        </nav>
+        {{ if eq $focus "day" }}<p class="task-search-note">Due today, overdue, in progress, critical or sent back. Work awaiting review is separate.</p>{{ end }}
+        {{ if eq $focus "upcoming" }}<p class="task-search-note">Due after today. Urgent or active work can also appear in Today.</p>{{ end }}
+        {{ if eq $focus "issues" }}<p class="task-search-note">Tasks with unresolved issues. Open a task’s issue list to review or resolve them.</p>{{ end }}
+        {{ if and $focus (not (or $a.Overdue $a.DueToday $a.ToCheck $a.Unassigned)) }}<a class="attn-clear" href="{{ $base }}{{ with $q }}&q={{ . }}{{ end }}">Show all open</a>{{ end }}
+        {{ if or $a.Overdue $a.DueToday $a.ToCheck $a.Unassigned }}
         <nav class="attn" aria-label="Needs attention">
             <span class="attn-label">Needs you</span>
             {{ if $a.Overdue }}<a class="attn-chip bad" href="{{ $base }}{{ with $q }}&q={{ . }}{{ end }}{{ if ne $focus "overdue" }}&focus=overdue{{ end }}"{{ if eq $focus "overdue" }} aria-current="true"{{ end }}><strong>{{ $a.Overdue }}</strong> overdue</a>{{ end }}
@@ -61,14 +125,14 @@
             {{ if $a.Unassigned }}<a class="attn-chip" href="{{ $base }}{{ with $q }}&q={{ . }}{{ end }}{{ if ne $focus "unassigned" }}&focus=unassigned{{ end }}"{{ if eq $focus "unassigned" }} aria-current="true"{{ end }}><strong>{{ $a.Unassigned }}</strong> unassigned</a>{{ end }}
             {{ if $focus }}<a class="attn-clear" href="{{ $base }}{{ with $q }}&q={{ . }}{{ end }}">Show all open</a>{{ end }}
         </nav>
-        {{ else if .Rows }}
+        {{ else if and .Rows (not $a.Any) (not .IssuesUnavailable) }}
         <p class="attn-ok"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 12.5l4.5 4.5L19 7.5"/></svg>Nothing overdue{{ if .CanDelete }} or waiting on you{{ end }}.</p>
         {{ end }}
         {{ end }}
     </section>
 
         {{ if and .CanDelete .Rows (ne .Filter "done") (ne .Filter "cancelled") }}
-        <form id="task-bulk" class="task-bulk" method="POST" action="/tasks/bulk">
+        <form id="task-bulk" class="task-bulk" method="POST" action="/tasks/bulk" data-bulk-max="{{ .BulkMax }}">
             <input type="hidden" name="next" value="{{ .Next }}">
             <span class="task-bulk-label" data-bulk-count aria-live="polite">With selected:</span>
             <label class="sr-only" for="bulkStaff">Assign selected to</label>
@@ -77,6 +141,14 @@
                 {{ range .Staff }}<option value="{{ .Value }}">{{ .Label }}</option>{{ end }}
             </select>
             <button class="act primary" type="submit" name="action" value="assign">Assign</button>
+            {{ if .Milestones }}
+            <select aria-label="Destination milestone" name="destination">
+                <option value="" disabled selected>Choose milestone</option>
+                <option value="0">Standalone task</option>
+                {{ range .Milestones }}<option value="{{ .ID }}">{{ .Project }} / {{ .Title }}</option>{{ end }}
+            </select>
+            <button class="act" name="action" value="move">Move to milestone</button>
+            {{ end }}
             <details class="bulk-cancel">
                 <summary class="act">Cancel tasks</summary>
                 <div class="bulk-cancel-panel">
@@ -92,7 +164,13 @@
         <p class="empty">Tasks can't be loaded right now. Please refresh in a few seconds.</p>
         {{ else }}
         {{ $next := .Next }}{{ $canDelete := .CanDelete }}
-        {{ with .Rows }}<p class="task-count">{{ len . }} {{ if $.Tasks.FocusLabel }}{{ else if eq $.Tasks.Filter "open" }}open {{ else if eq $.Tasks.Filter "done" }}finished {{ else if eq $.Tasks.Filter "cancelled" }}cancelled {{ end }}task{{ if ne (len .) 1 }}s{{ end }}{{ with $.Tasks.FocusLabel }} {{ . }}{{ end }}</p>{{ end }}
+        {{ if .Rows }}<div class="task-listhead">
+            {{ with .Rows }}<p class="task-count">{{ len . }} {{ if $.Tasks.FocusLabel }}{{ else if eq $.Tasks.Filter "open" }}open {{ else if eq $.Tasks.Filter "done" }}finished {{ else if eq $.Tasks.Filter "cancelled" }}cancelled {{ end }}task{{ if ne (len .) 1 }}s{{ end }}{{ with $.Tasks.FocusLabel }} {{ . }}{{ end }}</p>{{ end }}
+            {{ if and .CanDelete (ne .Filter "done") (ne .Filter "cancelled") }}
+            <label class="task-all" data-bulk-all-wrap hidden><input type="checkbox" data-bulk-all autocomplete="off"><span data-bulk-all-label>Select all</span></label>
+            {{ end }}
+        </div>{{ end }}
+        {{ if and .ByProject .Projects (or .Rows (not .Narrowed)) }}{{ template "task_tree" . }}{{ else }}
         <ul class="task-list">
             {{ range .Rows }}
             {{ template "task_item" (dict "Row" . "Next" $next "CanDelete" $canDelete "ShowStaff" true "Select" $canDelete) }}
@@ -100,10 +178,11 @@
             <li class="task-empty empty">
                 <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 12.5l4.5 4.5L19 7.5"/></svg>
                 <p>{{ if .Focus }}No tasks {{ .FocusLabel }} right now.{{ else if .Query }}No tasks match your search.{{ else if eq .Filter "done" }}No finished tasks yet.{{ else if eq .Filter "cancelled" }}No cancelled tasks.{{ else }}All clear. Nothing to do.{{ end }}</p>
-                {{ if .Focus }}<a class="act" href="/tasks?status=open{{ with .StaffFilter }}&staff={{ . }}{{ end }}">Show all open tasks</a>{{ else if and (not .Query) (ne .Filter "done") (ne .Filter "cancelled") }}<a class="act primary" href="/addtask">Add a task</a>{{ end }}
+                {{ if .Focus }}<a class="act" href="/tasks?status=open{{ with .StaffFilter }}&staff={{ . }}{{ end }}{{ with .Query }}&q={{ . }}{{ end }}{{ if $.Tasks.ByProject }}&view=project{{ end }}">Show all open tasks</a>{{ else if and (not .Query) (ne .Filter "done") (ne .Filter "cancelled") }}<a class="act primary" href="/addtask">Add a task</a>{{ end }}
             </li>
             {{ end }}
         </ul>
+        {{ end }}
         {{ end }}
     {{ end }}
 </main>
@@ -111,8 +190,105 @@
 </html>
 {{ end }}
 
+{{/* task_tree lists the page's tasks top down: project, milestone, task, and
+     each task's issues. Expects a render.TasksView with ByProject set. */}}
+{{ define "task_tree" }}
+{{ $v := . }}
+<div class="tree">
+    {{ range $p := .Projects }}{{ if not $p.Hidden }}
+    <section class="tree-project" aria-labelledby="project-{{ $p.ID }}">
+        <span class="level-tag">Project</span>
+        <h2 id="project-{{ $p.ID }}">{{ $p.Name }}</h2>
+        <p class="tree-meta">{{ if $p.Overdue }}<b class="project-late">Overdue</b> · {{ end }}{{ $p.Completed }} of {{ len $p.Milestones }} milestone{{ if ne (len $p.Milestones) 1 }}s{{ end }} complete{{ if $p.Total }} · {{ $p.Done }}/{{ $p.Total }} to-dos done{{ end }}{{ if $p.OpenIssues }} · {{ $p.OpenIssues }} open issue{{ if ne $p.OpenIssues 1 }}s{{ end }}{{ end }} · Finish by {{ $p.TargetLabel }}</p>
+        {{ if $p.Total }}<progress class="tree-bar" aria-label="{{ $p.Name }}: to-dos done" max="{{ $p.Total }}" value="{{ $p.Done }}"></progress>{{ end }}
+        <div class="tree-tools">
+            <details>
+                <summary>Edit project</summary>
+                <form class="project-line" method="POST" action="/tasks/bulk">
+                    <input type="hidden" name="next" value="{{ $v.Next }}"><input type="hidden" name="project_id" value="{{ $p.ID }}">
+                    <label>Project name<input required name="project" maxlength="100" value="{{ $p.Name }}"></label>
+                    <label>Finish by<input required name="target" type="date" value="{{ $p.Target }}"></label>
+                    <button class="btn btn-primary" name="action" value="edit_project">Save project</button>
+                </form>
+            </details>
+        </div>
+        {{ range $m := $p.Milestones }}{{ if or $m.Rows (not $v.Narrowed) }}
+        <details class="tree-ms" id="milestone-{{ $m.ID }}"{{ if or $m.Rows (lt $m.Done $m.Total) (not $m.Total) }} open{{ end }}>
+            <summary>
+                <svg class="chev" viewBox="0 0 24 24" aria-hidden="true"><path d="M9 6l6 6-6 6"/></svg>
+                <span class="tree-title"><span class="level-tag">Milestone</span><span class="tree-name">{{ $m.Name }}</span></span>
+                <span class="tree-meta">{{ if $m.Overdue }}<b class="project-late">Overdue</b> · {{ end }}Due {{ $m.DueLabel }}{{ if $m.Total }} · {{ $m.Done }}/{{ $m.Total }} done{{ end }}{{ if $m.OpenIssues }} · {{ $m.OpenIssues }} open issue{{ if ne $m.OpenIssues 1 }}s{{ end }}{{ end }}</span>
+                {{ if $m.Total }}<progress aria-label="{{ $m.Name }}" max="{{ $m.Total }}" value="{{ $m.Done }}"></progress>{{ end }}
+            </summary>
+            {{ if $m.Rows }}
+            <ul class="task-list">
+                {{ range $m.Rows }}{{ template "task_item" (dict "Row" . "Next" $v.Next "CanDelete" $v.CanDelete "ShowStaff" true "Select" $v.CanDelete "Nested" true) }}{{ end }}
+            </ul>
+            {{ else }}<p class="tree-meta">No {{ if eq $v.Filter "done" }}finished {{ else if eq $v.Filter "all" }}{{ else }}{{ $v.Filter }} {{ end }}to-dos here.</p>{{ end }}
+            {{ if and (ne $v.Filter "done") (ne $v.Filter "cancelled") }}
+            <form class="quick-add" method="POST" action="/tasks/bulk">
+                <input type="hidden" name="next" value="{{ $v.Next }}"><input type="hidden" name="milestone_id" value="{{ $m.ID }}">
+                <input required name="tasks" maxlength="200" autocomplete="off" enterkeyhint="done" placeholder="Add a to-do" aria-label="Add a to-do to {{ $m.Name }}">
+                <button class="act primary" name="action" value="add_tasks">{{ icon "plus" }}Add</button>
+            </form>
+            {{ end }}
+            <div class="tree-tools">
+                <a class="tree-link" href="/addtask?milestone={{ $m.ID }}&next={{ $v.Next }}" aria-label="Add a to-do with details to {{ $m.Name }}">Add with person, date or photo</a>
+                <details>
+                    <summary>Edit milestone</summary>
+                    <form class="project-line" method="POST" action="/tasks/bulk">
+                        <input type="hidden" name="next" value="{{ $v.Next }}"><input type="hidden" name="milestone_id" value="{{ $m.ID }}">
+                        <label>Milestone<input required name="milestone" maxlength="100" value="{{ $m.Name }}"></label>
+                        <label>Due by<input required name="due" type="date" value="{{ $m.Due }}"></label>
+                        <label>Project<select name="project_id">
+                            {{ range $v.Projects }}<option value="{{ .ID }}"{{ if eq .ID $p.ID }} selected{{ end }}>{{ .Name }} (target {{ .TargetLabel }})</option>{{ end }}
+                        </select></label>
+                        <button class="btn btn-primary" name="action" value="edit_milestone">Save milestone</button>
+                    </form>
+                </details>
+            </div>
+        </details>
+        {{ end }}{{ end }}
+        <details class="tree-add"{{ if and (not $p.Milestones) (not $v.Narrowed) }} open{{ end }}>
+            <summary>{{ icon "plus" }}Add milestone<span class="sr-only"> to {{ $p.Name }}</span></summary>
+            <form class="outline" method="POST" action="/tasks/bulk" data-outline>
+                <input type="hidden" name="next" value="{{ $v.Next }}"><input type="hidden" name="project_id" value="{{ $p.ID }}">
+                <fieldset class="level">
+                    <legend class="level-tag">Milestone</legend>
+                    <div class="level-row">
+                        <label class="grow">Name<input required name="milestone" maxlength="100" autocomplete="off"></label>
+                        <label>Due by<input required name="due" type="date" max="{{ $p.Target }}"></label>
+                    </div>
+                    {{ template "outline_tasks" }}
+                </fieldset>
+                <button class="btn btn-primary" name="action" value="milestone">Save milestone</button>
+            </form>
+        </details>
+    </section>
+    {{ end }}{{ end }}
+    {{ if .Loose }}
+    <section class="tree-project" aria-labelledby="project-none">
+        <h2 id="project-none">Not in a project</h2>
+        <p class="tree-meta">Tick to-dos to move them under a milestone together.</p>
+        <ul class="task-list">
+            {{ range .Loose }}{{ template "task_item" (dict "Row" . "Next" $v.Next "CanDelete" $v.CanDelete "ShowStaff" true "Select" $v.CanDelete "Nested" true) }}{{ end }}
+        </ul>
+    </section>
+    {{ end }}
+</div>
+{{ end }}
+
+{{/* outline_tasks is the to-do level of the project and milestone forms. */}}
+{{ define "outline_tasks" }}
+<fieldset class="level">
+    <legend class="level-tag">To-dos</legend>
+    <label>One per line <span class="opt">(optional)</span><textarea name="tasks" rows="4" placeholder="Degrease the floor&#10;Clean under the fryer"></textarea></label>
+</fieldset>
+{{ end }}
+
 {{/* task_item is one task with its action buttons. Expects a dict with
-     Row (render.TaskRow), Next (return path), CanDelete and ShowStaff. */}}
+     Row (render.TaskRow), Next (return path), CanDelete and ShowStaff.
+     Nested drops the milestone name and opens the issues. */}}
 {{ define "task_item" }}
 {{ $t := .Row }}{{ $next := .Next }}{{ $open := or (eq $t.Status "todo") (eq $t.Status "in_progress") }}
 <li class="task s-{{ $t.Status }}{{ if $t.Overdue }} is-overdue{{ end }}" data-task="{{ $t.ID }}" id="task-{{ $t.ID }}">
@@ -121,10 +297,12 @@
         <label class="task-select"><input type="checkbox" name="id" value="{{ $t.ID }}" form="task-bulk" data-bulk-pick><span class="sr-only">Select {{ $t.Title }}</span></label>
         {{ end }}
         <div class="task-main">
+            {{ if not .Nested }}{{ with $t.Milestone }}<div class="muted">{{ . }}</div>{{ end }}{{ end }}
             <div class="task-titlerow">
                 <h3 class="task-title">{{ $t.Title }}</h3>
                 <span class="status {{ $t.Status }}">{{ $t.StatusLabel }}</span>
             </div>
+            {{ if $t.Maintenance }}<a class="act" href="/tasks?view=maintenance&amp;order={{ $t.ID }}">View order MO-{{ $t.ID }}</a>{{ end }}
             <div class="task-meta">
                 {{ if .ShowStaff }}<span class="tm-who">{{ with $t.StaffName }}{{ . }}{{ else }}Unassigned{{ end }}</span>{{ end }}
                 {{ with $t.Due }}<span class="tm-due{{ if $t.Overdue }} overdue{{ end }}">{{ . }}</span>{{ end }}
@@ -210,7 +388,7 @@
 
     {{ $hasMore := or $t.Issues $t.Comments $t.Media }}
     {{ if or $hasMore $t.CanEditIssues $t.CanComment $t.CanAddMedia }}
-    <details class="task-details" data-task-details>
+    <details class="task-details" data-task-details{{ if and .Nested (lt $t.IssuesResolved (len $t.Issues)) }} open{{ end }}>
         <summary>
             <svg class="chev" viewBox="0 0 24 24" aria-hidden="true"><path d="M9 6l6 6-6 6"/></svg>
             {{ if $hasMore }}
@@ -333,7 +511,12 @@
 .tm-add input[type=url]{min-width:0;min-height:44px}
 .tm-file{grid-column:1/-1;display:flex;flex-direction:column;gap:4px;font-weight:600;font-size:13px;color:var(--text-muted)}
 .tm-file input{font-size:16px;width:100%;border:1px dashed var(--field-border);border-radius:10px;padding:10px;background:var(--bg-2)}
-.task-head{display:flex;justify-content:space-between;align-items:center;gap:12px;margin-bottom:14px}
+.todo-links,.todo-queues{display:flex;flex-wrap:wrap;gap:8px;align-items:center}
+.todo-links a{padding:12px 8px;color:var(--tint);font-weight:600;text-decoration:underline;text-underline-offset:4px}
+.todo-queues{margin-top:14px}
+.todo-queues .attn-chip{min-height:44px;border-radius:12px}
+.todo-queues .attn-chip[aria-current=true]{box-shadow:inset 0 0 0 2px var(--tint);font-weight:700}
+.task-head{display:flex;flex-wrap:wrap;justify-content:space-between;align-items:center;gap:12px;margin-bottom:14px}
 .task-head h1{margin:0}
 .task-head-actions{display:flex;gap:8px;align-items:center}
 .task-head-actions .btn:not(.btn-primary){min-height:44px;padding:0 16px;border-radius:12px;background:var(--bg-2);color:var(--action);font-weight:600}
@@ -447,6 +630,12 @@ textarea{width:100%;font:inherit;padding:10px 12px;border:1px solid var(--field-
 .task-bulk .act{border-color:var(--text);background:var(--text);color:var(--on-action)}
 .task-bulk .act.primary{background:var(--bg);color:var(--text);border-color:var(--bg)}
 .task-count{font-size:14px;color:var(--text-muted);margin:16px 4px 10px}
+.task-listhead{display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;gap:0 12px;margin:8px 0 4px}
+.task-listhead .task-count{margin:8px 4px}
+.task-all{display:flex;align-items:center;gap:10px;min-height:44px;padding:0 4px;font-size:15px;font-weight:600;cursor:pointer}
+.task-all[hidden]{display:none}
+.task-select input:disabled{opacity:.4}
+.task-all input{width:22px;height:22px;accent-color:var(--action)}
 .task-toolbar{margin-bottom:0}
 .task-toolbar .task-filters{margin-bottom:0}
 .task-toolbar .tabs{width:100%;flex-wrap:nowrap;overflow-x:auto}
@@ -483,6 +672,52 @@ textarea{width:100%;font:inherit;padding:10px 12px;border:1px solid var(--field-
 .bulk-cancel > summary{list-style:none}
 .bulk-cancel > summary::-webkit-details-marker{display:none}
 .bulk-cancel-panel{position:absolute;right:0;bottom:56px;width:min(300px,80vw);display:flex;flex-direction:column;gap:8px;padding:12px;border-radius:14px;background:var(--bg);color:var(--text);box-shadow:0 12px 32px rgba(15,23,42,.25)}
+.project-panel{margin:12px 0;overflow-wrap:anywhere}
+.project-panel summary{cursor:pointer;padding:12px 0;font-weight:600}
+.project-panel h3{margin:12px 0 2px}
+.project-line{display:flex;align-items:center;flex-wrap:wrap;gap:12px;padding:12px 0;border-bottom:1px solid var(--line)}
+.project-line strong{flex:1 1 180px}
+.project-line label{display:grid;gap:5px;max-width:100%}
+.project-line input,.project-line select{min-width:0;min-height:44px;font-size:16px}
+.project-late{color:var(--danger)}
+.task-view{margin:4px 0 12px}
+.tree-project{margin:16px 0 28px;padding:16px;border:1px solid var(--line);border-radius:18px}
+.tree-project h2{margin:0;font-size:20px;overflow-wrap:anywhere}
+.level-tag{display:block;padding:0;font-size:13px;font-weight:650;color:var(--text-muted)}
+.tree-bar{display:block;width:100%;height:8px;margin:8px 0;accent-color:var(--action)}
+.outline{display:grid;gap:12px;justify-items:start;padding:4px 0 12px}
+.level{display:grid;gap:10px;width:100%;min-width:0;margin:0;padding:0 0 0 14px;border:0;border-left:3px solid var(--line)}
+.level > .level{margin-top:4px}
+.level legend{float:left;width:100%}
+.level legend + *{clear:both}
+.level-row{display:flex;flex-wrap:wrap;gap:10px 12px}
+.outline label{display:grid;gap:5px;min-width:0;font-size:14px;font-weight:600}
+.outline .grow{flex:1 1 200px}
+.outline .opt{font-weight:400;color:var(--text-muted)}
+.outline label:has(.opt){grid-template-columns:auto 1fr}
+.outline label:has(.opt) > :is(input,textarea){grid-column:1/-1}
+.outline input,.outline textarea{box-sizing:border-box;width:100%;min-width:0;min-height:44px;font-size:16px}
+.outline textarea{resize:vertical;line-height:1.5;padding:10px 12px;border:1px solid var(--line);border-radius:12px;background:var(--bg);color:var(--text);font-family:inherit;font-weight:400}
+.quick-add{display:flex;gap:8px;margin:8px 0 0}
+.quick-add input[name=tasks]{flex:1;min-width:0;min-height:44px;font-size:16px}
+.quick-add .act{flex:none}
+.tree-link{display:inline-flex;align-items:center;min-height:44px;font-size:15px;font-weight:600;color:var(--action)}
+.tree-add{margin:12px 0 0 4px}
+.tree-add > summary{display:inline-flex;align-items:center;gap:6px;min-height:44px;font-size:15px;font-weight:650;color:var(--action);cursor:pointer;list-style:none}
+.tree-add > summary::-webkit-details-marker{display:none}
+.tree-add > summary:focus-visible{outline:2px solid var(--action);outline-offset:2px}
+.tree-ms{scroll-margin-top:90px}
+.tree-meta{margin:2px 0;font-size:14px;color:var(--text-muted)}
+.tree-tools{display:flex;flex-wrap:wrap;align-items:flex-start;gap:4px 16px;margin:8px 0}
+.tree-tools details[open]{flex:1 1 100%}
+.tree-tools summary{display:flex;align-items:center;min-height:44px;font-size:15px;font-weight:600;color:var(--action);cursor:pointer}
+.tree-ms{margin:12px 0 0 4px;padding-left:14px;border-left:3px solid var(--line)}
+.tree-ms > summary{display:flex;flex-wrap:wrap;align-items:center;gap:4px 10px;min-height:44px;margin-bottom:8px;cursor:pointer;list-style:none}
+.tree-ms > summary::-webkit-details-marker{display:none}
+.tree-ms[open] > summary .chev{transform:rotate(90deg)}
+.tree-title{flex:1 1 180px;min-width:0}
+.tree-name{font-size:17px;font-weight:650;overflow-wrap:anywhere}
+.tree-tools summary:focus-visible,.tree-ms > summary:focus-visible{outline:2px solid var(--action);outline-offset:2px}
 .bulk-cancel-panel input{min-height:44px;font-size:16px}
 .task-bulk .bulk-cancel-panel .act.primary{background:var(--action);color:var(--bg);border-color:var(--action)}
 .task-empty{list-style:none;text-align:center;padding:36px 16px;color:var(--text-muted)}
@@ -513,15 +748,47 @@ document.addEventListener("DOMContentLoaded", function () {
   document.addEventListener("keydown", function (e) {
     if (e.key === "Escape") menus.forEach(function (m) { m.open = false; });
   });
+  // Say what's wrong before sending, so nothing typed is lost.
+  document.querySelectorAll("[data-outline]").forEach(function (f) {
+    var el = f.elements, check = function () {
+      var end = el.target ? el.target.value : el.due.max;
+      el.due.setCustomValidity(end && el.due.value > end ? "The milestone must be due on or before the project's finish date." : "");
+      var lines = el.tasks.value.split("\n").filter(function (l) { return l.trim(); });
+      el.tasks.setCustomValidity(lines.length > 50 ? "Add up to 50 to-dos at a time." : lines.some(function (l) { return l.trim().length > 200; }) ? "Keep each to-do under 200 characters." : "");
+    };
+    f.addEventListener("input", check);
+    check();
+  });
   var bar = document.getElementById("task-bulk");
   if (bar) {
     var count = bar.querySelector("[data-bulk-count]");
+    // Select all ticks the open tasks shown, up to what one action can change.
+    var picks = Array.prototype.slice.call(document.querySelectorAll("[data-bulk-pick]"));
+    var most = Math.min(picks.length, Number(bar.dataset.bulkMax));
+    var all = document.querySelector("[data-bulk-all]");
+    if (all && picks.length > 1) {
+      document.querySelector("[data-bulk-all-label]").textContent = most < picks.length ? "Select first " + most : "Select all " + most;
+      document.querySelector("[data-bulk-all-wrap]").hidden = false;
+    }
     var update = function () {
-      var n = document.querySelectorAll("[data-bulk-pick]:checked").length;
+      var n = picks.filter(function (p) { return p.checked; }).length;
       bar.hidden = n === 0;
-      count.textContent = n + " selected";
+      // At the limit the unticked boxes wait, so no action is refused.
+      var full = picks.length > most && n >= most;
+      picks.forEach(function (p) { p.disabled = full && !p.checked; });
+      count.textContent = n + " selected" + (full ? ". That's the most at once: untick one to pick another." : "");
+      if (all) {
+        all.checked = n > 0 && picks.slice(0, most).every(function (p) { return p.checked; });
+        all.indeterminate = n > 0 && !all.checked;
+      }
     };
-    document.addEventListener("change", function (e) { if (e.target.matches("[data-bulk-pick]")) update(); });
+    document.addEventListener("change", function (e) {
+      if (e.target === all) {
+        var on = all.checked;
+        picks.forEach(function (p, i) { p.checked = on && i < most; });
+        update();
+      } else if (e.target.matches("[data-bulk-pick]")) update();
+    });
     update();
   }
 });

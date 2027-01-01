@@ -47,6 +47,9 @@ func NewTasksHandler(r *render.Renderer, tasks *services.TaskService, staff *ser
 // TaskNotices are the messages after a task change, keyed by the msg
 // parameter (shared with the staff page).
 var TaskNotices = map[string]string{
+	"project_moved": "Selected tasks moved.", "milestone_saved": "Saved. Add more to-dos under the milestone, or tick tasks and choose Move to milestone.",
+	"project_tasks_added": "Added to the milestone.",
+	"project_updated":     "Project updated.", "milestone_updated": "Milestone updated.",
 	"task_added":          "Task added.",
 	"task_start":          "Task started.",
 	"task_done":           "Task marked done. If it needs checking, it's now waiting for an owner or admin.",
@@ -72,6 +75,9 @@ var TaskNotices = map[string]string{
 // TaskErrors are the messages after a failed task change, keyed by the
 // err parameter.
 var TaskErrors = map[string]string{
+	"project_invalid":       "No changes saved. Check the selection and make sure the milestone falls on or before the project target.",
+	"project_tasks_invalid": "Nothing added. Type a to-do of up to 200 characters.",
+	"task_not_placed":       "The task was saved, but not its milestone. Choose Edit on the task to try again.",
 	"task_missing":          "That task no longer exists.",
 	"task_forbidden":        "Only owners and admins can delete tasks.",
 	"task_cancel_forbidden": "Only owners and admins can cancel tasks.",
@@ -98,7 +104,11 @@ var TaskErrors = map[string]string{
 func (h *TasksHandler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	switch {
 	case r.URL.Path == "/addtask" && r.Method == http.MethodGet:
-		h.showForm(w, r, render.TaskForm{StaffID: r.URL.Query().Get("staff"), Priority: "medium"}, nil, r.URL.Query().Get("next"))
+		if r.URL.Query().Get("view") == "maintenance" {
+			h.showForm(w, r, render.TaskForm{Maintenance: true, NeedsCheck: true, Priority: "medium"}, nil, maintenanceURL)
+			return
+		}
+		h.showForm(w, r, render.TaskForm{StaffID: r.URL.Query().Get("staff"), Priority: "medium", MilestoneID: r.URL.Query().Get("milestone")}, nil, r.URL.Query().Get("next"))
 	case r.URL.Path == "/addtask" && r.Method == http.MethodPost:
 		h.create(w, r)
 	case r.URL.Path == "/tasks" && r.Method == http.MethodGet:
@@ -127,6 +137,11 @@ func (h *TasksHandler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 
 func (h *TasksHandler) list(w http.ResponseWriter, r *http.Request) {
 	q := r.URL.Query()
+	maintenance := q.Get("view") == "maintenance"
+	if maintenance && q.Has("order") {
+		h.maintenanceOrder(w, r)
+		return
+	}
 	view := render.TasksView{
 		Filter: q.Get("status"),
 		Notice: cmp.Or(listNotice(r, services.ListTasks), TaskNotices[q.Get("msg")]),
@@ -145,11 +160,15 @@ func (h *TasksHandler) list(w http.ResponseWriter, r *http.Request) {
 	if acct, ok := AccountFrom(r.Context()); ok {
 		view.CanDelete = acct.CanManageTeam()
 	}
+	view.BulkMax = services.TaskBulkMax
 
 	if h.Tasks == nil {
 		view.Unavailable = true
 	} else {
 		f := repository.TaskFilter{StaffID: view.StaffFilter, Status: view.Filter, Query: view.Query}
+		if maintenance {
+			f.Kind = domain.TaskKindMaintenance
+		}
 		if f.Status == "all" {
 			f.Status = ""
 		}
@@ -161,9 +180,8 @@ func (h *TasksHandler) list(w http.ResponseWriter, r *http.Request) {
 		loc := config.BusinessLocation(r.Context(), h.Location)
 		domain.SortByUrgency(tasks, config.BusinessDate(h.Now(), loc))
 		view.Rows = TaskRows(tasks, h.Now(), loc)
-		if view.Filter == "open" {
-			view.Attention = TaskAttentionFor(view.Rows, view.CanDelete)
-			view.Focus, view.FocusLabel, view.Rows = FocusTasks(view.Rows, q.Get("focus"), view.CanDelete)
+		if !maintenance && view.CanDelete && !view.Unavailable {
+			h.loadProjects(r, &view, config.BusinessDate(h.Now(), loc).Format(time.DateOnly))
 		}
 		AttachTaskMedia(r, h.Tasks, view.Rows)
 		MarkTaskPermissions(r, h.Tasks, view.Rows)
@@ -171,13 +189,28 @@ func (h *TasksHandler) list(w http.ResponseWriter, r *http.Request) {
 			log.Println("❌ list task issues:", err)
 			view.IssuesUnavailable = true
 		}
+		if !maintenance && view.Filter == "open" {
+			view.Attention = TaskAttentionFor(view.Rows, view.CanDelete)
+			focus := q.Get("focus")
+			if view.IssuesUnavailable && focus == "issues" {
+				focus = ""
+			}
+			view.Focus, view.FocusLabel, view.Rows = FocusTasks(view.Rows, focus, view.CanDelete)
+		}
 		if err := AttachTaskComments(r, h.Tasks, view.Rows, loc); err != nil {
 			log.Println("❌ list task comments:", err)
 		}
+		if view.ByProject = view.ProjectTools && q.Get("view") == "project"; view.ByProject {
+			nestTasks(&view)
+		}
 	}
 
-	h.Renderer.OK(w, "tasks", &render.RenderData{
-		Title: "Tasks", Description: "Work assigned to your staff", Page: "tasks",
+	page, title := "tasks", "Aum To-Do"
+	if maintenance {
+		page, title = "maintenance", "Maintenance Portal"
+	}
+	h.Renderer.OK(w, page, &render.RenderData{
+		Title: title, Description: "Work assigned to your staff", Page: "tasks",
 		Account: accountFor(r), Auth: render.AuthView{UserEmail: accountFor(r).Email}, Tasks: view,
 	})
 }
@@ -191,6 +224,7 @@ func (h *TasksHandler) showForm(w http.ResponseWriter, r *http.Request, form ren
 		Form: form, Errors: errs, Staff: h.staffOptions(r), Next: safeNext(next, "/tasks"),
 		Unavailable: h.Tasks == nil,
 	}
+	view.MilestoneChoices, _ = h.milestoneChoices(r)
 	for _, p := range domain.TaskPriorities {
 		view.Priorities = append(view.Priorities, render.Option{Value: p, Label: strings.ToUpper(p[:1]) + p[1:]})
 	}
@@ -199,6 +233,9 @@ func (h *TasksHandler) showForm(w http.ResponseWriter, r *http.Request, form ren
 		view.Repeats = append(view.Repeats, render.Option{Value: v, Label: label})
 	}
 	title := "Add Task"
+	if form.Maintenance {
+		title = "Report a maintenance issue"
+	}
 	if form.EditID != 0 {
 		title = "Edit Task"
 	}
@@ -227,7 +264,13 @@ func (h *TasksHandler) create(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	form, t, errs := taskFromForm(r)
+	milestone, _ := h.chosenMilestone(r, &form, errs)
 	next := r.PostFormValue("next")
+	if r.PostFormValue("maintenance") == "1" {
+		form.Maintenance = true
+		t.Kind = domain.TaskKindMaintenance
+		next = maintenanceURL
+	}
 	t.WorkspaceID = workspaceID(r)
 	if acct, ok := AccountFrom(r.Context()); ok {
 		t.CreatedBy = acct.User.ID
@@ -275,7 +318,14 @@ func (h *TasksHandler) create(w http.ResponseWriter, r *http.Request) {
 			msg = "task_added_nomedia"
 		}
 	}
-	http.Redirect(w, r, withParam(safeNext(next, "/tasks"), "msg", msg, created.StaffID), http.StatusSeeOther)
+	key := "msg"
+	if milestone > 0 {
+		if err := h.Tasks.Projects().MoveTasks(r.Context(), workspaceID(r), []int{created.ID}, milestone); err != nil {
+			log.Println("❌ put new task under milestone:", err)
+			msg, key = "task_not_placed", "err"
+		}
+	}
+	http.Redirect(w, r, withParam(safeNext(next, "/tasks"), key, msg, created.StaffID), http.StatusSeeOther)
 }
 
 func (h *TasksHandler) act(w http.ResponseWriter, r *http.Request) {
@@ -379,6 +429,10 @@ func TaskRows(tasks []domain.Task, now time.Time, loc *time.Location) []render.T
 			// for staff viewing other people's tasks.
 			CanWork:     true,
 			RepeatLabel: domain.TaskRepeatLabel(t.Repeat),
+		}
+		if t.Kind == domain.TaskKindMaintenance {
+			row.Maintenance = true
+			row.Reported = t.CreatedAt.In(loc).Format("Jan 2, 2006")
 		}
 		if t.SentBack() {
 			row.CheckNote = t.CheckNote

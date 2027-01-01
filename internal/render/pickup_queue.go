@@ -35,4 +35,9 @@ type PickupQueueRow struct {
 	Items []string
 	// Note is what the customer asked for.
 	Note string
+	// ReadyIn is the minutes the accept form offers until ready, and
+	// ReadyHint says where a suggestion came from: the longest usual
+	// preparation time among the order's lines (#1555). Staff can change it.
+	ReadyIn   int
+	ReadyHint string
 }

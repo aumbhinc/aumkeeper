@@ -13,6 +13,9 @@ type ListImportView struct {
 	Placeholder string
 	One, Many   string     // "task", "tasks"
 	Example     [][]string // the downloadable sample: column names and a row
+	// Recent are the lists added lately, and Notice what an undo did.
+	Recent []ListImportPast
+	Notice string
 	// AskWeek shows the week a schedule is for (Week, 2026-12-28).
 	AskWeek   bool
 	Week      string
@@ -29,7 +32,9 @@ type ListImportView struct {
 	Fix      int
 	Headings bool
 	Ignored  []string
-	Unread   []string // parts of the file that were not read
+	Near     []ListImportNear // columns read under another name
+	Unclear  []string         // columns that could each be one, so not read
+	Unread   []string         // parts of the file that were not read
 	// Money says how orders are priced and taxed.
 	Money string
 	// Warn is something the owner should know before adding.
@@ -41,6 +46,16 @@ type ListImportView struct {
 	Already int
 }
 
+// ListImportPast is one list that was added.
+type ListImportPast struct {
+	ID      int64
+	When    string
+	By      string
+	Count   string // "12 tasks"
+	Undone  string // what undoing did, once undone
+	Warning string // what undoing would do
+}
+
 // ListImportRow is one row of the check.
 type ListImportRow struct {
 	Line    int
@@ -50,4 +65,10 @@ type ListImportRow struct {
 	Reason  string
 	Notes   []string
 	Total   string // an order's total
+}
+
+// ListImportNear is a column whose name was not known exactly.
+type ListImportNear struct {
+	Heading, As string
+	CanLeave    bool
 }

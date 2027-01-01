@@ -69,7 +69,7 @@ func Read(data []byte, opt Options) (Report, error) {
 			if len(sheets) > 1 && opt.Sheet == "" {
 				said := fmt.Sprintf("The file has %d sheets. Only %q was read.", len(sheets), short(sheets[i].Name))
 				if other := salesSheet(sheets[i+1:], opt); other != "" {
-					rep.Cautions = append(rep.Cautions, said+fmt.Sprintf(" %q looks like it has sales too. To read it, give its name below and choose the file again.", short(other)))
+					rep.Cautions = append(rep.Cautions, said+fmt.Sprintf(" %q looks like it has sales too.", short(other))+nameSheetBelow)
 				} else {
 					rep.Notes = append(rep.Notes, said)
 				}
@@ -1050,7 +1050,7 @@ func (w *walk) finish() {
 		t.doubt("%s was read as a total and not counted. If it is a product, the sales here are too low.%s", w.guessed[0], more)
 	}
 	if w.unread > 0 {
-		t.doubt("%s not be read and %s not in these figures. See the rows left out below.", many(w.unread, "row could", "rows could"), oneOr(w.unread, "is", "are"))
+		t.doubt("%s not be read and %s not in these figures."+seeRowsBelow, many(w.unread, "row could", "rows could"), oneOr(w.unread, "is", "are"))
 	}
 	t.above()
 	t.stores()

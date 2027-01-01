@@ -152,6 +152,12 @@ func (h *OrdersHandler) list(w http.ResponseWriter, r *http.Request) {
 					view.Notice = row.Code + " was placed."
 				case domain.OrderStatusFulfilled:
 					view.Notice = row.Code + " was marked fulfilled."
+					if row.InvoiceID != 0 && !row.InvoiceVoid {
+						// An order with no invoice gets one as it is
+						// fulfilled (#1662); say where the sale now is,
+						// never on a voided invoice.
+						view.Notice = row.Code + " was marked fulfilled. Its sale is on " + row.InvoiceCode + "."
+					}
 				case domain.OrderStatusCancelled:
 					view.Notice = row.Code + " was cancelled and its stock put back."
 				}
@@ -175,6 +181,10 @@ func (h *OrdersHandler) list(w http.ResponseWriter, r *http.Request) {
 		view.Error = "That form was already used for a different step on this order, so nothing changed. Reload the page and try again."
 	case "cancelled":
 		view.Error = "A cancelled order cannot be invoiced."
+	case "voided":
+		view.Error = "This order's invoice was voided, and an order can't have a second invoice, so it was not marked fulfilled: its sale would be missing from your books. Nothing changed. If the customer is getting the goods, cancel this order and place a new one; marking the new one fulfilled issues its invoice."
+	case "booksclosed":
+		view.Error = "The books are closed for today's date, so this order could not be invoiced and marked fulfilled. Nothing changed."
 	}
 	// No order opens unless asked for: on a phone the card is a sheet
 	// over the list. Wide screens show the first one from script.
@@ -245,7 +255,11 @@ func (h *OrdersHandler) add(w http.ResponseWriter, r *http.Request) {
 			errs["items"] = "Enter each quantity as a whole number, such as 3."
 			continue
 		}
-		d, err := domain.ParseDiscount(disc)
+		d, err := domain.ParseDiscountIn(businessCurrency(r), disc)
+		if errors.As(err, new(*currency.InputError)) {
+			errs["discount"] = err.Error()
+			continue
+		}
 		if err != nil {
 			errs["discount"] = "Enter each discount as a percentage or an amount, such as 10% or 2.50."
 			continue
@@ -253,7 +267,9 @@ func (h *OrdersHandler) add(w http.ResponseWriter, r *http.Request) {
 		discounted = discounted || !d.IsZero()
 		order.Items = append(order.Items, domain.OrderItem{ProductID: id, PackID: packID, Quantity: n, LineDiscount: d})
 	}
-	if d, err := domain.ParseDiscount(form.OrderDiscount); err != nil {
+	if d, err := domain.ParseDiscountIn(businessCurrency(r), form.OrderDiscount); errors.As(err, new(*currency.InputError)) {
+		errs["discount"] = err.Error()
+	} else if err != nil {
 		errs["discount"] = "Enter the order discount as a percentage or an amount, such as 10% or 5.00."
 	} else {
 		order.OrderDiscount = d
@@ -287,7 +303,11 @@ func (h *OrdersHandler) add(w http.ResponseWriter, r *http.Request) {
 		for i, m := range methods {
 			p := services.PaymentInput{Method: m}
 			if i < len(amounts) {
-				p.Amount = services.ParseAmount(amounts[i])
+				typed, err := typedMoney(r, amounts[i])
+				if err != nil {
+					errs["form"] = err.Error()
+				}
+				p.Amount = services.ParseAmount(typed)
 			}
 			if i < len(refs) {
 				p.Reference = refs[i]
@@ -296,7 +316,11 @@ func (h *OrdersHandler) add(w http.ResponseWriter, r *http.Request) {
 		}
 		// No payments is only right for a sale that comes to $0.00; the
 		// server checks the payments against the total it works out.
-		sale.Tendered = services.ParseAmount(r.PostFormValue("tendered"))
+		typed, err := typedMoney(r, r.PostFormValue("tendered"))
+		if err != nil {
+			errs["form"] = err.Error()
+		}
+		sale.Tendered = services.ParseAmount(typed)
 	}
 
 	if len(errs) > 0 {
@@ -517,7 +541,7 @@ func (h *OrdersHandler) receiptWithReversal(w http.ResponseWriter, r *http.Reque
 		o.InvoiceID != 0 && domain.Cents(rc.Paid) == domain.Cents(o.Total) {
 		for _, item := range o.Items {
 			if remaining := item.Quantity - item.Reversed; remaining > 0 {
-				rc.ReturnItems = append(rc.ReturnItems, render.ReceiptReturnItem{ID: item.ID, Name: item.Name, Sold: item.Quantity, Returned: item.Reversed, Available: remaining})
+				rc.ReturnItems = append(rc.ReturnItems, render.ReceiptReturnItem{ID: item.ID, Name: item.Name, Sold: item.Quantity, Returned: item.Reversed, Available: remaining, MadeToOrder: item.MadeToOrder})
 			}
 		}
 		if len(rc.ReturnItems) != 0 {
@@ -822,6 +846,10 @@ func (h *OrdersHandler) setStatus(w http.ResponseWriter, r *http.Request) {
 		http.Redirect(w, r, fmt.Sprintf("/orders?id=%d&error=status", id), http.StatusSeeOther)
 	case errors.Is(err, services.ErrOrderInvoiced):
 		http.Redirect(w, r, fmt.Sprintf("/orders?id=%d&error=invoiced", id), http.StatusSeeOther)
+	case errors.Is(err, services.ErrOrderInvoiceVoided):
+		http.Redirect(w, r, fmt.Sprintf("/orders?id=%d&error=voided", id), http.StatusSeeOther)
+	case errors.Is(err, accounting.ErrPeriodClosed):
+		http.Redirect(w, r, fmt.Sprintf("/orders?id=%d&error=booksclosed", id), http.StatusSeeOther)
 	case err != nil:
 		log.Println("❌ SetOrderStatus error:", err)
 		http.Error(w, "The order could not be updated. Please try again.", http.StatusInternalServerError)
@@ -1024,7 +1052,7 @@ func saleOption(p domain.Product) render.OrderOption {
 		displayName += " · " + p.Variant
 	}
 	return render.OrderOption{
-		ID: p.ID, Label: displayName + " (" + p.SKU + ")", Price: p.Price, Stock: p.StockQuantity,
+		ID: p.ID, Label: displayName + " (" + p.SKU + ")", Price: p.Price, Stock: p.SellableStock(), MadeToOrder: p.MadeToOrder,
 		Name: displayName, Sub: p.SKU, Category: p.Category, Thumb: productThumbURL(p),
 		Search: strings.ToLower(strings.Join([]string{p.Name, p.SKU, p.Category, p.Brand, p.Family, p.Variant, p.PartNumber, codes}, " ")),
 		Sell:   sell, Packs: packNames,
@@ -1110,6 +1138,7 @@ func orderRow(o domain.Order) render.OrderRow {
 	if o.InvoiceID != 0 {
 		row.InvoiceID = o.InvoiceID
 		row.InvoiceCode = domain.Invoice{Number: o.InvoiceNumber}.Code()
+		row.InvoiceVoid = o.InvoiceVoid
 	}
 	for _, it := range o.Items {
 		row.ItemCount += it.Quantity

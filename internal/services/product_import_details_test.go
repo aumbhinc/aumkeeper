@@ -18,7 +18,7 @@ import (
 )
 
 // The columns of products.csv in the data export, as exported.
-const exportedColumns = "id,sku,name,brand,category,description,unit,price,wholesale_price,cost,stock_quantity,reorder_level,status,created_at,family_id,variant,manufacturer,part_number,attributes,min_age,online_published,online_price,online_pickup,online_delivery,online_shipping,online_inquiry"
+const exportedColumns = "id,sku,name,brand,category,description,unit,price,wholesale_price,cost,stock_quantity,reorder_level,status,created_at,family_id,variant,manufacturer,part_number,attributes,min_age,online_published,online_price,online_pickup,online_delivery,online_shipping,online_inquiry,made_to_order,sold_out,prep_minutes"
 
 func detailsCatalog() []domain.Product {
 	return []domain.Product{
@@ -59,7 +59,7 @@ func reviewDetails(t *testing.T, src string, only *bool, updates ...string) Impo
 // change (#1714).
 func TestImportDetailsFromTheExport(t *testing.T) {
 	row := func(id, sku, name, brand, category, description, figures, status string) string {
-		return strings.Join([]string{id, sku, name, brand, category, `"` + description + `"`, "each", figures, "0", status, "2026-12-24 10:00:00+00", "", "", "", "", `"{""Size"": ""20 oz""}"`, "", "false", "", "false", "false", "false", "false"}, ",") + "\n"
+		return strings.Join([]string{id, sku, name, brand, category, `"` + description + `"`, "each", figures, "0", status, "2026-12-24 10:00:00+00", "", "", "", "", `"{""Size"": ""20 oz""}"`, "", "false", "", "false", "false", "false", "false", "false", "false", ""}, ",") + "\n"
 	}
 	texts := []string{"name", "brand", "description", "category"}
 	same := exportedColumns + "\n" +
@@ -275,7 +275,7 @@ func TestProductImportUpdatesDetailsOf2000Products(t *testing.T) {
 	if r.Update != many || r.Create != 0 || r.Skip != 2 || r.Errors != 0 {
 		t.Fatalf("%d to update, %d to add, %d skipped, %d to fix", r.Update, r.Create, r.Skip, r.Errors)
 	}
-	if err := s.Start(ctx, i, i.Revision, r.Digest()); err != nil {
+	if err := s.Start(ctx, i, i.Revision, r.Digest(), false); err != nil {
 		t.Fatal(err)
 	}
 	began := time.Now()
@@ -357,13 +357,13 @@ func TestProductImportDetailsLeaveLaterEditsAlone(t *testing.T) {
 	}
 	seen := r.Digest()
 	rename("A", "Tea by hand")
-	if err := s.Start(ctx, i, i.Revision, seen); err != ErrImportStale {
+	if err := s.Start(ctx, i, i.Revision, seen, false); err != ErrImportStale {
 		t.Fatalf("started on a name nobody saw: %v", err)
 	}
 	if r, err = s.Review(ctx, i); err != nil {
 		t.Fatal(err)
 	}
-	if err := s.Start(ctx, i, i.Revision, r.Digest()); err != nil {
+	if err := s.Start(ctx, i, i.Revision, r.Digest(), false); err != nil {
 		t.Fatal(err)
 	}
 	rename("B", "Mug by hand")

@@ -20,9 +20,13 @@ import (
 type ErrInsufficientStock struct {
 	Product   string
 	Available int
+	SoldOut   bool // a made-to-order product the owner took off sale for now
 }
 
 func (e *ErrInsufficientStock) Error() string {
+	if e.SoldOut {
+		return e.Product + " is sold out for now"
+	}
 	return fmt.Sprintf("only %d of %s in stock", e.Available, e.Product)
 }
 
@@ -42,6 +46,13 @@ var ErrPickupDeclineRequired = errors.New("online pickups are cancelled by decli
 // ErrOrderInvoiced is returned when cancelling an order that has an
 // invoice that is not void.
 var ErrOrderInvoiced = errors.New("order has an invoice")
+
+// ErrOrderInvoiceVoided is returned when fulfilling an open order whose
+// only invoice was voided (#1662). An order has at most one invoice, so
+// fulfilling it would hand the goods over with no sale in the books.
+// SetStatus changes nothing: the owner cancels the order (its stock comes
+// back) and places a new one, whose fulfilment issues its invoice.
+var ErrOrderInvoiceVoided = errors.New("the order's invoice was voided")
 
 // ErrAlreadyPlaced is returned by Create and CreateSale when an order with
 // the same client token was already placed: the form was submitted twice.
@@ -133,9 +144,13 @@ type OrderRepository interface {
 	Page(ctx context.Context, workspaceID int, q OrderPage) (OrderPageResult, error)
 
 	// SetStatus moves an open order to fulfilled or cancelled. Cancelling
-	// puts its quantities back into stock. ErrNotFound for an unknown
-	// order; ErrStatusChange if the order is not open; ErrOrderInvoiced
-	// when cancelling an order whose invoice is not void.
+	// puts its quantities back into stock. Fulfilling an order that was
+	// never invoiced issues its invoice, dated the business's today and due
+	// in InvoiceTermsDays, so the sale reaches the books (#1662).
+	// ErrNotFound for an unknown order; ErrStatusChange if the order is not
+	// open; ErrOrderInvoiced when cancelling an order whose invoice is not
+	// void; ErrOrderInvoiceVoided when fulfilling an order whose invoice was
+	// voided; ErrPeriodClosed when the books are closed for today.
 	SetStatus(ctx context.Context, workspaceID, orderID int, status string) error
 
 	// PlacedWith returns the order placed with a client token, or 0.
@@ -185,6 +200,9 @@ func (r *orderRepository) Create(ctx context.Context, o domain.Order) (domain.Or
 	// it, but sales reports count it on its date (#1490). Checked last: a
 	// repeated submit still finds its order, and the workspace is locked first.
 	if err := accounting.CheckPeriod(ctx, tx, int64(o.WorkspaceID), o.OrderDate); err != nil {
+		return domain.Order{}, err
+	}
+	if err := noteCreatedIn(ctx, tx, "orders", o.ID); err != nil {
 		return domain.Order{}, err
 	}
 	if err := tx.Commit(ctx); err != nil {
@@ -394,8 +412,12 @@ func createOrderWithChannel(ctx context.Context, tx pgx.Tx, o domain.Order, pick
 			return domain.Order{}, err
 		}
 	}
+	recipes, err := lockRecipes(ctx, tx, o.WorkspaceID, ids)
+	if err != nil {
+		return domain.Order{}, err
+	}
 	rows, err := tx.Query(ctx, `
-		SELECT id, sku, name, price::float8, wholesale_price::float8, stock_quantity
+		SELECT id, sku, name, price::float8, wholesale_price::float8, stock_quantity, NOT track_stock, sold_out
 		FROM products
 		WHERE workspace_id = $1 AND id = ANY($2) AND status = 'active'
 		ORDER BY id
@@ -406,7 +428,7 @@ func createOrderWithChannel(ctx context.Context, tx pgx.Tx, o domain.Order, pick
 	var locked []domain.Product
 	for rows.Next() {
 		var p domain.Product
-		if err := rows.Scan(&p.ID, &p.SKU, &p.Name, &p.Price, &p.WholesalePrice, &p.StockQuantity); err != nil {
+		if err := rows.Scan(&p.ID, &p.SKU, &p.Name, &p.Price, &p.WholesalePrice, &p.StockQuantity, &p.MadeToOrder, &p.SoldOut); err != nil {
 			rows.Close()
 			return domain.Order{}, fmt.Errorf("scan product: %w", err)
 		}
@@ -473,7 +495,12 @@ func createOrderWithChannel(ctx context.Context, tx pgx.Tx, o domain.Order, pick
 			unit, note = o.Fixed.Lines[i].Unit, o.Fixed.Source
 		}
 		o.Items[i].UnitPrice, o.Items[i].PriceNote = domain.Dollars(unit), note
-		need[it.ProductID] += o.Items[i].StockUnits()
+		if p.MadeToOrder && p.SoldOut {
+			return domain.Order{}, &ErrInsufficientStock{Product: p.Name, SoldOut: true}
+		}
+		if !p.MadeToOrder {
+			need[it.ProductID] += o.Items[i].StockUnits()
+		}
 		lines[i] = domain.PriceLine{UnitCents: unit, Quantity: it.Quantity, Discount: it.LineDiscount, Tax: p.Tax}
 	}
 	for id, n := range need {
@@ -519,20 +546,27 @@ func createOrderWithChannel(ctx context.Context, tx pgx.Tx, o domain.Order, pick
 		o.Items[i].Sold = priced[i].Sold
 		// The unit price was worked out above from the locked catalog rows;
 		// the line total must match what was priced.
+		var itemID int
 		if err := tx.QueryRow(ctx, `
 			INSERT INTO order_items (order_id, product_id, sku, name, quantity, unit_price, discount, line_total,
 			                         pack_id, pack_units, price_note, unit_cost_snapshot,
-			                         tax_category, tax_kind, tax_rate, net_cents, tax_cents)
+			                         tax_category, tax_kind, tax_rate, net_cents, tax_cents, stock_tracked)
 			VALUES ($1, $2, $3, $4, $5::int, $6::numeric, $7::numeric, $6::numeric * $5::int - $7::numeric,
 			        NULLIF($8, 0), $9, $10, (SELECT NULLIF(cost, 0) FROM products WHERE id = $2 AND workspace_id = $11),
-			        NULLIF($12, ''), $13, $14, $15, $16)
-			RETURNING unit_price::float8, discount::float8, line_total::float8`,
+			        NULLIF($12, ''), $13, $14, $15, $16, $17)
+			RETURNING id, unit_price::float8, discount::float8, line_total::float8`,
 			o.ID, it.ProductID, o.Items[i].SKU, o.Items[i].Name, it.Quantity,
 			domain.DecimalString(lines[i].UnitCents), domain.DecimalString(priced[i].Discount),
 			it.PackID, o.Items[i].PackUnits, o.Items[i].PriceNote, o.WorkspaceID,
 			o.Items[i].Sold.Category, o.Items[i].Sold.Kind, o.Items[i].Sold.Rate, o.Items[i].Sold.Net, o.Items[i].Sold.TaxCents,
-		).Scan(&o.Items[i].UnitPrice, &o.Items[i].Discount, &o.Items[i].LineTotal); err != nil {
+			!products[it.ProductID].MadeToOrder,
+		).Scan(&itemID, &o.Items[i].UnitPrice, &o.Items[i].Discount, &o.Items[i].LineTotal); err != nil {
 			return domain.Order{}, fmt.Errorf("insert item: %w", err)
+		}
+		if recipe := recipes[it.ProductID]; len(recipe) > 0 && products[it.ProductID].MadeToOrder {
+			if err := useIngredients(ctx, tx, o.WorkspaceID, itemID, o.Items[i].StockUnits(), recipe, need); err != nil {
+				return domain.Order{}, err
+			}
 		}
 		if domain.Cents(o.Items[i].LineTotal) != priced[i].Net {
 			return domain.Order{}, fmt.Errorf("line %d: stored total %.2f does not match priced %d cents", i, o.Items[i].LineTotal, priced[i].Net)
@@ -613,7 +647,7 @@ func (r *orderRepository) Get(ctx context.Context, workspaceID, orderID int) (do
 	items, err := r.repos.DB.Query(ctx, `
 		SELECT id, product_id, sku, name, quantity, unit_price::float8, discount::float8, line_total::float8,
 		       COALESCE(pack_id, 0), pack_units, price_note,
-		       COALESCE((SELECT SUM(ri.quantity) FROM sale_reversal_items ri WHERE ri.item_id = oi.id), 0)::int, `+soldColumns+`
+		       COALESCE((SELECT SUM(ri.quantity) FROM sale_reversal_items ri WHERE ri.item_id = oi.id), 0)::int, NOT stock_tracked, `+soldColumns+`
 		FROM order_items oi WHERE order_id = $1 ORDER BY id`, o.ID)
 	if err != nil {
 		return domain.Order{}, fmt.Errorf("get items: %w", err)
@@ -621,7 +655,7 @@ func (r *orderRepository) Get(ctx context.Context, workspaceID, orderID int) (do
 	for items.Next() {
 		var it domain.OrderItem
 		if err := items.Scan(append([]any{&it.ID, &it.ProductID, &it.SKU, &it.Name, &it.Quantity, &it.UnitPrice, &it.Discount, &it.LineTotal,
-			&it.PackID, &it.PackUnits, &it.PriceNote, &it.Reversed}, soldDest(&it.Sold)...)...); err != nil {
+			&it.PackID, &it.PackUnits, &it.PriceNote, &it.Reversed, &it.MadeToOrder}, soldDest(&it.Sold)...)...); err != nil {
 			items.Close()
 			return domain.Order{}, fmt.Errorf("scan item: %w", err)
 		}
@@ -855,7 +889,8 @@ func (r *orderRepository) listIDs(ctx context.Context, workspaceID int, want []i
 		       COALESCE(NULLIF(TRIM(c.first_name || ' ' || c.last_name), ''), c.company),
 		       o.order_date, o.status, o.notes, o.channel, o.service, o.subtotal::float8, o.discount::float8, o.tax_rate::float8,
 		       o.tax::float8, o.total::float8, o.created_at, o.updated_at,
-		       COALESCE(i.id, 0), COALESCE(i.number, 0), w.country, w.tax_name, COALESCE(o.tax_name, ''), o.tax_inclusive, o.tax_removed::float8
+		       COALESCE(i.id, 0), COALESCE(i.number, 0), COALESCE(i.status = 'void', false),
+		       w.country, w.tax_name, COALESCE(o.tax_name, ''), o.tax_inclusive, o.tax_removed::float8
 		FROM orders o
 		JOIN workspaces w ON w.id = o.workspace_id
 		JOIN customers c ON c.id = o.customer_id
@@ -874,7 +909,7 @@ func (r *orderRepository) listIDs(ctx context.Context, workspaceID int, want []i
 		if err := rows.Scan(&o.ID, &o.WorkspaceID, &o.Number, &o.CustomerID, &o.CustomerName,
 			&o.OrderDate, &o.Status, &o.Notes, &o.Channel, &o.Service, &o.Subtotal, &o.Discount, &o.TaxRate,
 			&o.Tax, &o.Total, &o.CreatedAt, &o.UpdatedAt,
-			&o.InvoiceID, &o.InvoiceNumber, &country, &taxName, &o.TaxName, &o.TaxInclusive, &o.TaxRemoved); err != nil {
+			&o.InvoiceID, &o.InvoiceNumber, &o.InvoiceVoid, &country, &taxName, &o.TaxName, &o.TaxInclusive, &o.TaxRemoved); err != nil {
 			rows.Close()
 			return nil, fmt.Errorf("scan order: %w", err)
 		}
@@ -915,14 +950,20 @@ func (r *orderRepository) listIDs(ctx context.Context, workspaceID int, want []i
 }
 
 func (r *orderRepository) SetStatus(ctx context.Context, workspaceID, orderID int, status string) error {
-	tx, err := r.repos.DB.Begin(ctx)
+	tx, err := r.repos.beginAudited(ctx)
 	if err != nil {
 		return fmt.Errorf("begin: %w", err)
 	}
 	defer tx.Rollback(ctx)
 
 	// Before the order too: a refund locks the workspace, then the order.
-	if err := shareWorkspace(ctx, tx, workspaceID); err != nil {
+	// Fulfilling may issue an invoice, whose numbering needs the workspace
+	// itself, as creating one does.
+	if status == domain.OrderStatusFulfilled {
+		if err := lockDrawerWorkspace(ctx, tx, workspaceID); err != nil {
+			return err
+		}
+	} else if err := shareWorkspace(ctx, tx, workspaceID); err != nil {
 		return err
 	}
 	var current, channel string
@@ -947,6 +988,33 @@ func (r *orderRepository) SetStatus(ctx context.Context, workspaceID, orderID in
 
 	if status == domain.OrderStatusCancelled {
 		if err := cancelOrderTx(ctx, tx, workspaceID, orderID); err != nil {
+			return err
+		}
+	}
+	if status == domain.OrderStatusFulfilled {
+		// The goods are handed over: a pay-later order with no invoice is
+		// invoiced now, so its sale, its cost and what the customer owes
+		// reach the books with them (#1662), as an unpaid pickup's handover
+		// does (#1108). An order that already has one keeps it. One whose
+		// invoice was voided can't get a second, so it is not fulfilled:
+		// its sale would be missing from the books while the page called
+		// it done. Nothing changes; the owner cancels it and places a new
+		// order. (A pickup handover goes ahead and the pickup check lists
+		// it; the orders page has no such check.)
+		var voided bool
+		if err := tx.QueryRow(ctx, `SELECT EXISTS (SELECT 1 FROM invoices WHERE order_id = $1 AND workspace_id = $2)
+			AND NOT EXISTS (SELECT 1 FROM invoices WHERE order_id = $1 AND workspace_id = $2 AND status <> 'void')`,
+			orderID, workspaceID).Scan(&voided); err != nil {
+			return fmt.Errorf("check invoice: %w", err)
+		}
+		if voided {
+			return ErrOrderInvoiceVoided
+		}
+		day, err := businessDay(ctx, tx, workspaceID, time.Now())
+		if err != nil {
+			return err
+		}
+		if _, err := issueHandoverInvoice(ctx, tx, workspaceID, orderID, day, InvoiceTermsDays, 0); err != nil {
 			return err
 		}
 	}
@@ -984,9 +1052,16 @@ func cancelOrderWith(ctx context.Context, tx pgx.Tx, workspaceID, orderID int, r
 			return err
 		}
 	}
+	// Only lines that took stock when they were sold give it back: the
+	// product may have been switched to or from made to order since (#1158).
+	// A dish gives back the ingredients it took (#1529).
 	rows, err := tx.Query(ctx, `
-		SELECT product_id, SUM(quantity * pack_units)::int FROM order_items
-		WHERE order_id = $1 GROUP BY product_id ORDER BY product_id`, orderID)
+		SELECT product_id, SUM(n)::int FROM (
+			SELECT product_id, quantity * pack_units AS n FROM order_items WHERE order_id = $1 AND stock_tracked
+			UNION ALL
+			SELECT x.product_id, x.units_taken FROM order_item_ingredients x
+			JOIN order_items i ON i.id = x.item_id WHERE i.order_id = $1 AND x.units_taken > 0
+		) t GROUP BY product_id ORDER BY product_id`, orderID)
 	if err != nil {
 		return fmt.Errorf("restock: %w", err)
 	}

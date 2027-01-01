@@ -9,9 +9,13 @@
 <style>
 .bulk-page{max-width:720px}
 .bulk-page ul{list-style:none;margin:12px 0 0;padding:0}
+.bulk-page .near{display:flex;flex-wrap:wrap;align-items:center;gap:4px 12px;margin-top:8px}
 .bulk-page li{padding:12px 0;border-top:1px solid var(--line);overflow-wrap:anywhere}
 .bulk-page small{display:block;color:var(--muted);font-size:.875rem;margin-top:2px}
 .bulk-page textarea{min-height:200px}
+.bulk-page h2{margin:0;font-size:1.05rem}
+.bulk-page summary{min-height:44px;display:inline-flex;align-items:center;cursor:pointer;color:var(--action);font-weight:600}
+.bulk-page details p{margin:0 0 12px}
 .bulk-page .form-group{margin-top:16px}
 .bulk-page .form-group.first{margin:0 0 16px}
 </style>
@@ -29,6 +33,7 @@
   </header>
 
   {{ with $v.Problem }}<div class="error-msg form-error" role="alert">{{ . }}</div>{{ end }}
+  {{ with $v.Notice }}<p class="card" role="status" style="margin-bottom:16px">{{ . }}</p>{{ end }}
   {{ if $v.Removed }}<p class="field-hint" role="status">We removed a number that looked like a Social Security or card number. It was not saved. Please keep those out of this list.</p>{{ end }}
 
   {{ if and (eq $v.Kind "orders") (not $v.Checking) }}<p style="margin-bottom:16px"><a href="/draft-orders">Draft orders from Shopify</a> · <a href="/draft-orders?kind=historical">Past orders from Shopify</a></p>{{ end }}
@@ -39,6 +44,12 @@
     {{ with $v.WeekLabel }}<p>Week of {{ . }}</p>{{ end }}
     {{ with $v.Money }}<p class="field-hint">{{ . }}</p>{{ end }}
     {{ if $v.Headings }}<p class="field-hint">The first line was read as column names.{{ with $v.Ignored }} Not used: {{ range $i, $c := . }}{{ if $i }}, {{ end }}{{ $c }}{{ end }}.{{ end }}</p>{{ end }}
+    {{ if and $v.Near $v.List }}<button type="submit" form="again" hidden>Check again</button>{{/* what Enter does, before the buttons below */}}{{ end }}
+    {{ range $v.Near }}
+    <p role="status" class="near"><span>The column “{{ .Heading }}” was read as <strong>{{ .As }}</strong>.</span>
+      {{ if and .CanLeave $v.List }}<button class="btn" type="submit" form="again" name="leave" value="{{ .As }}">Leave it out</button>{{ end }}</p>
+    {{ end }}
+    {{ range $v.Unclear }}<p class="field-hint" role="status">{{ . }}</p>{{ end }}
     {{ with $v.Unread }}<p class="field-hint" role="status">Not read: {{ range $i, $c := . }}{{ if $i }}, {{ end }}{{ $c }}{{ end }}.</p>{{ end }}
     {{ with $v.Warn }}<p class="field-hint" role="status">{{ . }}</p>{{ end }}
     <ul>
@@ -61,8 +72,9 @@
   </form>
   {{ end }}
   {{ if $v.List }}
-  <form method="POST" action="{{ if eq $v.Kind "tasks" }}/tasks/import{{ else if eq $v.Kind "customers" }}/customers/import{{ else if eq $v.Kind "schedule" }}/schedule/import{{ else if eq $v.Kind "ledger" }}/ledger/import{{ else if eq $v.Kind "purchasing" }}/purchasing/import{{ else }}/orders/import{{ end }}" enctype="multipart/form-data" class="card" style="margin-top:16px">
+  <form id="again" method="POST" action="{{ if eq $v.Kind "tasks" }}/tasks/import{{ else if eq $v.Kind "customers" }}/customers/import{{ else if eq $v.Kind "schedule" }}/schedule/import{{ else if eq $v.Kind "ledger" }}/ledger/import{{ else if eq $v.Kind "purchasing" }}/purchasing/import{{ else }}/orders/import{{ end }}" enctype="multipart/form-data" class="card" style="margin-top:16px">
     <input type="hidden" name="day" value="{{ $v.Day }}">
+    {{ range $v.Near }}<input type="hidden" name="near_heading" value="{{ .Heading }}"><input type="hidden" name="near_as" value="{{ .As }}">{{ end }}
     <label for="list">Change the list</label>
     <textarea id="list" name="list" autocomplete="off" spellcheck="false">{{ "\n" }}{{ $v.List }}</textarea>
     {{ if $v.AskWeek }}<div class="form-group"><label for="week">Week of</label>
@@ -89,6 +101,25 @@
     </div>
     <div class="form-actions"><button class="btn btn-primary" type="submit">Check the list</button></div>
   </form>
+  {{ if $v.Recent }}
+  <section class="card" aria-labelledby="recent-lists" style="margin-top:24px">
+    <h2 id="recent-lists">Added lately</h2>
+    <ul>
+      {{ range $v.Recent }}
+      <li><strong>{{ .Count }}</strong> · {{ .When }}{{ with .By }}<small>{{ . }}</small>{{ end }}
+        {{ if .Undone }}<small>{{ .Undone }}</small>{{ else }}
+        <details><summary>Undo</summary>
+          <p>{{ .Warning }}</p>
+          <form method="POST" action="{{ if eq $v.Kind "tasks" }}/tasks/import/undo{{ else if eq $v.Kind "customers" }}/customers/import/undo{{ else if eq $v.Kind "schedule" }}/schedule/import/undo{{ else if eq $v.Kind "ledger" }}/ledger/import/undo{{ else if eq $v.Kind "purchasing" }}/purchasing/import/undo{{ else }}/orders/import/undo{{ end }}">
+            <input type="hidden" name="id" value="{{ .ID }}">
+            <button class="btn" type="submit">Undo this list</button>
+          </form>
+        </details>{{ end }}
+      </li>
+      {{ end }}
+    </ul>
+  </section>
+  {{ end }}
   {{ end }}
 </main>
 </body>

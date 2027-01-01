@@ -16,7 +16,8 @@ import (
 var ErrStaffNotInWorkspace = errors.New("staff member not in workspace")
 
 // Update changes an open task's details and assignee. Only tasks that are
-// assigned or in progress can be edited; ErrTaskClosed otherwise.
+// assigned or in progress can be edited; ErrTaskClosed otherwise. A new due
+// date or repeat starts a new day of the month, so the kept one is dropped.
 func (r *taskRepository) Update(ctx context.Context, t domain.Task) error {
 	var staffOK, updated bool
 	err := r.repos.DB.QueryRow(ctx, `
@@ -26,7 +27,8 @@ func (r *taskRepository) Update(ctx context.Context, t domain.Task) error {
 		), upd AS (
 			UPDATE tasks
 			SET staff_id = $3, title = $4, notes = $5, priority = $6, due_date = $7,
-			    needs_check = $8, repeat = $9, updated_at = NOW()
+			    needs_check = $8, repeat = $9, updated_at = NOW(),
+			    repeat_day = CASE WHEN due_date IS NOT DISTINCT FROM $7::date AND repeat = $9 THEN repeat_day END
 			WHERE workspace_id = $1 AND id = $2 AND status IN ('todo', 'in_progress')
 			  AND (SELECT staff_ok FROM ok)
 			RETURNING id
@@ -67,7 +69,7 @@ func (r *taskRepository) StaffIDForUser(ctx context.Context, workspaceID, userID
 	return id, nil
 }
 
-func (r *taskRepository) SpawnNext(ctx context.Context, workspaceID, id int, due time.Time) (int, error) {
+func (r *taskRepository) SpawnNext(ctx context.Context, workspaceID, id int, due time.Time, repeatDay int) (int, error) {
 	var next int
 	err := r.repos.DB.QueryRow(ctx, `
 		WITH src AS (
@@ -76,14 +78,14 @@ func (r *taskRepository) SpawnNext(ctx context.Context, workspaceID, id int, due
 			  AND status IN ('done', 'cancelled')
 			RETURNING workspace_id, staff_id, title, notes, priority, created_by, kind, needs_check, repeat
 		)
-		INSERT INTO tasks (workspace_id, staff_id, title, notes, priority, status, due_date, created_by, kind, needs_check, repeat)
+		INSERT INTO tasks (workspace_id, staff_id, title, notes, priority, status, due_date, created_by, kind, needs_check, repeat, repeat_day)
 		SELECT workspace_id,
 		       (SELECT st.id FROM staff st WHERE st.id = src.staff_id
 		          AND COALESCE(NULLIF(st.status, ''), 'active') = 'active'),
-		       title, notes, priority, 'todo', $3, created_by, kind, needs_check, repeat
+		       title, notes, priority, 'todo', $3, created_by, kind, needs_check, repeat, $4
 		FROM src
 		RETURNING id
-	`, workspaceID, id, due).Scan(&next)
+	`, workspaceID, id, due, nullIfZero(repeatDay)).Scan(&next)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return 0, nil
 	}

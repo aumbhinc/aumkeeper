@@ -701,8 +701,8 @@ func repair(ctx context.Context, tx pgx.Tx, ws, roundID, routineID int, f Finish
 	}
 	if task == 0 { // new, or the old one was closed meanwhile
 		if err := tx.QueryRow(ctx, `
-			INSERT INTO tasks (workspace_id, title, notes, priority, status, created_by, needs_check)
-			VALUES ($1, $2, $3, $4, 'todo', $5, TRUE) RETURNING id`,
+			INSERT INTO tasks (workspace_id, title, notes, priority, status, created_by, needs_check, kind)
+			VALUES ($1, $2, $3, $4, 'todo', $5, TRUE, 'maintenance') RETURNING id`,
 			ws, f.Repair.Title, f.Repair.Notes, f.Repair.Priority, nullIfZero(f.UserID)).Scan(&task); err != nil {
 			return fmt.Errorf("open repair: %w", err)
 		}

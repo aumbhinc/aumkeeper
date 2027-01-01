@@ -39,6 +39,10 @@ type ProductRepository interface {
 	// Get returns one product with its barcodes, packs and tiers.
 	Get(ctx context.Context, workspaceID, id int) (domain.Product, error)
 
+	// SetSoldOut takes a made-to-order product off sale for now, or puts it
+	// back. ErrNotFound when it isn't a made-to-order product of the workspace.
+	SetSoldOut(ctx context.Context, workspaceID, id int, soldOut bool, by domain.User) error
+
 	// Lookup says what a SKU or barcode means in the workspace.
 	Lookup(ctx context.Context, workspaceID int, code string) (CodeOwner, bool, error)
 
@@ -110,13 +114,13 @@ func NewProductRepository(r *Repositories) ProductRepository {
 // productColumns and productDest read a product row (joined to its
 // picture as i) in a query whose $1 is the workspace.
 var productColumns = `p.id, p.workspace_id, p.sku, p.name, p.brand, p.description, p.category,
-	p.unit, p.price::float8, p.wholesale_price::float8, p.cost::float8, p.stock_quantity, p.reorder_level,
+	p.unit, p.price::float8, p.wholesale_price::float8, p.cost::float8, p.stock_quantity, p.reorder_level, NOT p.track_stock, p.sold_out AND NOT p.track_stock,
 	p.status, i.updated_at, p.created_at, p.updated_at,
     COALESCE(f.name,''), p.variant, p.manufacturer, p.part_number, p.attributes, w.currency, COALESCE(p.tax_category_id, 0), ` + neverCounted("$1")
 
 func productDest(p *domain.Product) []any {
 	return []any{&p.ID, &p.WorkspaceID, &p.SKU, &p.Name, &p.Brand, &p.Description, &p.Category,
-		&p.Unit, &p.Price, &p.WholesalePrice, &p.Cost, &p.StockQuantity, &p.ReorderLevel,
+		&p.Unit, &p.Price, &p.WholesalePrice, &p.Cost, &p.StockQuantity, &p.ReorderLevel, &p.MadeToOrder, &p.SoldOut,
 		&p.Status, &p.ImageUpdatedAt, &p.CreatedAt, &p.UpdatedAt, &p.Family, &p.Variant, &p.Manufacturer, &p.PartNumber, &p.Attributes, &p.Currency, &p.TaxCategoryID, &p.NotCounted}
 }
 
@@ -194,14 +198,17 @@ func (r *productRepository) create(ctx context.Context, p domain.Product, by dom
 	if err != nil {
 		return domain.Product{}, err
 	}
+	if p.MadeToOrder {
+		p.StockQuantity = 0 // nothing is counted, so there is no opening stock (#1158)
+	}
 	// Stock starts at 0 and the starting amount is recorded as a movement.
 	err = tx.QueryRow(ctx, `
 		INSERT INTO products (workspace_id, sku, name, brand, description, category, unit,
-		                      price, wholesale_price, cost, stock_quantity, reorder_level, status,family_id,variant,manufacturer,part_number,attributes,request_key,tax_category_id)
-		VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,0,$11,$12,NULLIF($13::bigint,0),$14,$15,$16,$17,NULLIF($18,''),NULLIF($19::bigint,0))
+		                      price, wholesale_price, cost, stock_quantity, reorder_level, status,family_id,variant,manufacturer,part_number,attributes,request_key,tax_category_id,track_stock)
+		VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,0,$11,$12,NULLIF($13::bigint,0),$14,$15,$16,$17,NULLIF($18,''),NULLIF($19::bigint,0),NOT $20::boolean)
 		RETURNING id, created_at`,
 		p.WorkspaceID, p.SKU, p.Name, p.Brand, p.Description, p.Category, p.Unit,
-		p.Price, p.WholesalePrice, p.Cost, p.ReorderLevel, p.Status, familyID, p.Variant, p.Manufacturer, p.PartNumber, p.Attributes, p.RequestKey, p.TaxCategoryID,
+		p.Price, p.WholesalePrice, p.Cost, p.ReorderLevel, p.Status, familyID, p.Variant, p.Manufacturer, p.PartNumber, p.Attributes, p.RequestKey, p.TaxCategoryID, p.MadeToOrder,
 	).Scan(&p.ID, &p.CreatedAt)
 	if err != nil {
 		var pgErr *pgconn.PgError
@@ -219,7 +226,7 @@ func (r *productRepository) create(ctx context.Context, p domain.Product, by dom
 	if _, err := moveStock(ctx, tx, p.WorkspaceID, p.ID, p.StockQuantity, domain.StockOpening, "", 0, by); err != nil {
 		return domain.Product{}, err
 	}
-	p.NotCounted = p.StockQuantity == 0 && !p.CountedZero
+	p.NotCounted = !p.MadeToOrder && p.StockQuantity == 0 && !p.CountedZero
 	if p.StockQuantity == 0 && p.CountedZero {
 		if err := countZero(ctx, tx, p.WorkspaceID, p.ID, "Added with 0 in stock", by); err != nil {
 			return domain.Product{}, err

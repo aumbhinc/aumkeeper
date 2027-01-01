@@ -13,6 +13,7 @@ Tracking: #1405. Work that comes back by the clock, the shift or an event, with 
 ## Rules the code keeps
 
 - **Staging makes no work.** A set or an import is saved as drafts. Only the owner turns drafts on; an admin can prepare and edit them.
+- **An import is read before it is saved (#1427).** `/routines/import` takes Excel (.xlsx, read by `internal/sheetimport`) or CSV, and both go through `routineRows` in `internal/services/routine_import.go`, so they refuse the same things. A preview shows every row; only the press of Add saves them, as drafts. The file is sent back with the preview, not kept. A workbook with more than one sheet asks which one; a hidden sheet is named and never read unasked. An Excel date, time or percentage where how_often or due_minutes belongs is refused with its row. `/routines/template` is a blank sheet with one example for each kind of timing; every column but due_minutes is formatted as text, so Excel doesn't turn 05:30 into a time.
 - **An owner approves what they read.** If a draft changed after the page was opened, nothing is turned on.
 - **AumKeeper staff prepare, the owner confirms (#1683).** With the `routines` scope of owner-granted support access (#870), or in a business nobody has claimed yet, staff can enter where the store is, what it has, who works at night, its shift times and kitchen hours, and prepare a set, at `/admin/prospects/{id}/routines`. Those answers are estimates. The owner's Routines page lists every one of them, and nothing can be turned on until the owner has confirmed them; an admin cannot confirm, and a later staff change asks again. Staff never turn a routine on, change or remove one, or confirm that a cook stays. While the business has a routine that is on or paused, staff can save nothing. Each save is one transaction (`WithSupportRoutines` in `internal/repository/support_routines.go`): it reads the grant while holding the business's row, so it waits for a revoke in progress, and the answers, their estimate mark and the record with the staff email are kept together or not at all. Turning routines on takes the same row and refuses over unconfirmed estimates. The owner's confirmation is recorded too. **Before rolling the code back past this change,** have no estimate waiting (`estimated_at` set): the older release does not know the mark and would turn such a set on.
 - **Unknown facts stop it.** Who works at night, shift start times and kitchen hours must be given before routines that use them can be approved.
@@ -56,7 +57,13 @@ The night is the shift that covers 3 in the morning. The check-ins (`every 2 hou
 
 ## Can the crew do it?
 
-`/routines/workload` takes a crew for each shift and the share of a shift that is free, then plays four weeks, earliest deadline first. It shows the busiest day, what does not fit and why, and quieter times for recommended work. It never moves what a rule or safety asks for, and it changes nothing. The minutes in the library are estimates, not measurements.
+`/routines/results` compares four weeks before the first routine was turned on with the latest one to four whole weeks since, a day at a time. The day it started is in neither. Before anything runs it shows the last four weeks and how complete the records are. A figure with thin records is left out and says why, because a guess would look like a result. It has no net profit: bills typed in the ledger and pay runs don't post to the journals, so a sum of the journals can show a profit that isn't there. The start is the day most of today's running routines were turned on. It names no person, and it does not claim that the routines caused a change. Steps for a new store are in `docs/routines-activation.md`.
+
+`/routines/week` is the owner's weekly report: the last seven full days next to the four weeks before the start. It lists what got better, what got worse, what it took in hours and pay, and what is not solved: open repairs, required checks missed and readings outside a limit. The Monday email links to it and carries no amounts, because email is easy to forward.
+
+`/routines/own.csv` downloads the routines a business wrote itself, to import at another store. Library routines stay out: each store prepares its own set, so that its own place and crew decide the rules.
+
+`/routines/workload` starts from the published schedule for the coming week: for each shift, the day with the fewest people. Separately, it checks each night the schedule reaches, up to two weeks and at least 22:00 to 06:00, minute by minute, and names every night with fewer people than the owner said, also on the Routines page. When it can't check, it says so. It takes a crew for each shift and the share of a shift that is free, then plays four weeks, earliest deadline first. It shows the busiest day, what does not fit and why, and quieter times for recommended work. It never moves what a rule or safety asks for, and it changes nothing. The minutes in the library are estimates, not measurements.
 
 ## Adding to the library
 
@@ -70,4 +77,4 @@ Tell the stores first: with an older app their routines and emergency steps are 
 
 ## Not built yet
 
-Aum drafting a set from a description, Excel import (needs `internal/sheetimport` from #1393), emailed weekly and monthly summaries, rounds inside Performance.
+Aum drafting a set from a description, emailed weekly and monthly summaries, rounds inside Performance.

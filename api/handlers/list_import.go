@@ -15,6 +15,7 @@ import (
 
 	"aumkeeper/internal/currency"
 	"aumkeeper/internal/render"
+	"aumkeeper/internal/repository"
 	"aumkeeper/internal/services"
 )
 
@@ -130,7 +131,10 @@ func (h *ListImportHandler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			}
 			v.Week = week.Format(time.DateOnly)
 		}
+		h.recent(r, &v)
 		h.show(w, r, http.StatusOK, v)
+	case r.Method == http.MethodPost && strings.HasSuffix(r.URL.Path, "/undo"):
+		h.undo(w, r, kind)
 	case r.Method == http.MethodPost:
 		h.post(w, r, kind, strings.HasSuffix(r.URL.Path, "/commit"))
 	default:
@@ -143,6 +147,65 @@ func (h *ListImportHandler) show(w http.ResponseWriter, r *http.Request, status 
 	h.Renderer.RenderStatus(w, status, "listimport", &render.RenderData{
 		Title: v.Title, Page: v.Nav, Account: accountFor(r), ListImport: v,
 	})
+}
+
+// recent adds the lists of the last 30 days, which can be undone. The page
+// works without them.
+func (h *ListImportHandler) recent(r *http.Request, v *render.ListImportView) {
+	lists, err := h.Service.Repo.RecentLists(r.Context(), workspaceID(r), v.Kind, time.Now().AddDate(0, 0, -30), 5)
+	if err != nil {
+		log.Printf("❌ %s recent lists: %v", v.Kind, err)
+		return
+	}
+	count := func(n int) string {
+		if n == 1 {
+			return "1 " + v.One
+		}
+		return fmt.Sprintf("%d %s", n, v.Many)
+	}
+	loc, asked := businessLocation(r), r.URL.Query().Get("undone")
+	for _, l := range lists {
+		p := render.ListImportPast{ID: l.ID, By: l.By, Count: count(l.Added), When: l.CreatedAt.In(loc).Format("Mon, Jan 2, 3:04 PM"),
+			Warning: "This removes what the list added. Anything changed or used since stays."}
+		if v.Kind == services.ListOrders {
+			p.Warning = "This cancels the orders and puts their items back in stock. Orders that were changed, handed over or invoiced since stay."
+		}
+		if l.UndoneAt != nil {
+			p.Undone = "Undone: " + count(l.Undone) + " removed."
+			if v.Kind == services.ListOrders {
+				p.Undone = "Undone: " + count(l.Undone) + " cancelled."
+			}
+			if l.Left > 0 {
+				p.Undone += " " + count(l.Left) + " left, changed or used since."
+			}
+			if asked == strconv.FormatInt(l.ID, 10) {
+				v.Notice = p.Undone
+			}
+		}
+		v.Recent = append(v.Recent, p)
+	}
+}
+
+func (h *ListImportHandler) undo(w http.ResponseWriter, r *http.Request, kind string) {
+	id, err := strconv.ParseInt(r.PostFormValue("id"), 10, 64)
+	if err != nil || id <= 0 {
+		http.NotFound(w, r)
+		return
+	}
+	switch err := h.Service.Repo.UndoList(r.Context(), workspaceID(r), kind, id, actor(r)); {
+	case err == nil:
+		http.Redirect(w, r, fmt.Sprintf("/%s/import?undone=%d", kind, id), http.StatusSeeOther)
+	case errors.Is(err, repository.ErrNotFound):
+		http.NotFound(w, r)
+	case errors.Is(err, repository.ErrNotManager):
+		http.Error(w, "Only an owner or administrator can undo a list.", http.StatusForbidden)
+	default:
+		log.Printf("❌ %s list undo: %v", kind, err)
+		v := listPage(kind)
+		v.Problem = "Something went wrong, and nothing was undone. Please try again."
+		h.recent(r, &v)
+		h.show(w, r, http.StatusInternalServerError, v)
+	}
 }
 
 func (h *ListImportHandler) post(w http.ResponseWriter, r *http.Request, kind string, commit bool) {
@@ -176,7 +239,12 @@ func (h *ListImportHandler) post(w http.ResponseWriter, r *http.Request, kind st
 			list = data
 		}
 	}
-	in := services.ListContext{Currency: businessCurrency(r)}
+	in := services.ListContext{Currency: businessCurrency(r), Leave: r.PostForm["leave"]}
+	if as := r.PostForm["near_as"]; len(as) <= 20 && len(as) == len(r.PostForm["near_heading"]) {
+		for i, h := range r.PostForm["near_heading"] {
+			in.Near = append(in.Near, services.ListNear{Heading: h, As: as[i]})
+		}
+	}
 	in.Day, _ = time.Parse(time.DateOnly, r.PostFormValue("day"))
 	if v.AskWeek {
 		in.Week, _ = time.Parse(time.DateOnly, r.PostFormValue("week"))
@@ -202,6 +270,13 @@ func (h *ListImportHandler) post(w http.ResponseWriter, r *http.Request, kind st
 		v.WeekLabel = plan.Week.Format("Mon, Jan 2") + " – " + plan.Week.AddDate(0, 0, 6).Format("Mon, Jan 2, 2006")
 	}
 	v.Headings, v.Ignored, v.Unread = plan.Headings, plan.Ignored, plan.Unread
+	for _, n := range plan.Near {
+		v.Near = append(v.Near, render.ListImportNear{Heading: n.Heading, As: n.As, CanLeave: n.CanLeave})
+	}
+	for _, u := range plan.Unclear {
+		v.Unclear = append(v.Unclear, fmt.Sprintf("The columns “%s” could each be %s, so none of them was read. To use one, name it %s in your list and check it again.",
+			strings.Join(u.Headings, "” and “"), u.As, u.As))
+	}
 	if kind == services.ListOrders {
 		v.Money = "Prices come from your products, and items are taken out of stock. "
 		// Named as the business names it: "Sales tax", "VAT" (#1339).
@@ -260,6 +335,8 @@ func listNotice(r *http.Request, kind string) string {
 	out := were(added) + " added."
 	if added == 0 {
 		out = "No new " + v.Many + " were added."
+	} else {
+		out += " You can undo it on the page where you added the list."
 	}
 	if already > 0 {
 		out += " " + were(already) + " already there, and not added again."

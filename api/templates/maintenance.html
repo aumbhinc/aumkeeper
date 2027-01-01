@@ -1,0 +1,113 @@
+{{ define "maintenance" }}
+<!DOCTYPE html>
+<html lang="en" class="dark-ready">
+<head>
+{{ template "auth_head" . }}
+{{ template "task_styles" }}
+{{ template "workspace_form_theme" }}
+<style>
+.maintenance-filter{display:flex;gap:8px;margin-top:12px}
+.maintenance-filter input{flex:1;min-width:0}
+.maintenance-filter button{flex:none;width:auto}
+.todo-links a[aria-current]{background:var(--action-soft);border-radius:10px;text-decoration:none}
+.maintenance-orders{font-size:18px;margin:20px 0 12px}
+</style>
+</head>
+<body>
+{{ template "app_nav" (dict "Active" "staffs" "Account" $.Account) }}
+{{ template "auth_nav" . }}
+<main class="page wide">
+    {{ with .Tasks }}
+    <a class="back-link" href="/tasks">{{ icon "back" }}Aum To-Do</a>
+    {{ with .Notice }}<div class="alert alert-notice" role="status">{{ . }}</div>{{ end }}
+    {{ with .Error }}<div class="alert alert-error" role="alert">{{ . }}</div>{{ end }}
+    <section class="card task-toolbar">
+        <div class="task-head">
+            <h1>Maintenance Portal</h1>
+            {{ if not .Unavailable }}<a class="btn btn-primary" href="/addtask?view=maintenance">{{ icon "plus" }}Report issue</a>{{ end }}
+        </div>
+        <p class="muted">Includes repairs from routine checks.</p>
+        <nav class="todo-links" aria-label="Maintenance status">
+            <a href="/tasks?view=maintenance" {{ if eq .Filter "open" }}aria-current="page"{{ end }}>Open</a>
+            <a href="/tasks?view=maintenance&amp;status=done" {{ if eq .Filter "done" }}aria-current="page"{{ end }}>Completed</a>
+            <a href="/tasks?view=maintenance&amp;status=cancelled" {{ if eq .Filter "cancelled" }}aria-current="page"{{ end }}>Cancelled</a>
+            <a href="/tasks?view=maintenance&amp;status=all" {{ if eq .Filter "all" }}aria-current="page"{{ end }}>All orders</a>
+        </nav>
+        <form method="get" action="/tasks" class="maintenance-filter">
+            <input type="hidden" name="view" value="maintenance">
+            <input type="hidden" name="status" value="{{ .Filter }}">
+            <input type="search" name="q" maxlength="100" value="{{ .Query }}" aria-label="Search maintenance orders" placeholder="Search orders">
+            <button class="btn">Search</button>
+        </form>
+    </section>
+    {{ if .Unavailable }}
+    <p role="alert">Maintenance orders are unavailable. Please try again shortly.</p>
+    {{ else }}
+    {{ if .IssuesUnavailable }}<p role="alert">The issue checklist could not be loaded.</p>{{ end }}
+    <h2 class="maintenance-orders">{{ len .Rows }} {{ if eq .Filter "done" }}completed{{ else if ne .Filter "all" }}{{ .Filter }}{{ end }} order{{ if ne (len .Rows) 1 }}s{{ end }}</h2>
+    <ul class="task-list">
+        {{ range .Rows }}
+        {{ template "task_item" (dict "Row" . "Next" $.Tasks.Next "CanDelete" $.Tasks.CanDelete "ShowStaff" true) }}
+        {{ else }}
+        <li class="task-empty empty">{{ if .Query }}No orders match your search.{{ else }}No maintenance orders in this view.{{ end }}</li>
+        {{ end }}
+    </ul>
+    {{ end }}
+    {{ end }}
+</main>
+</body>
+</html>
+{{ end }}
+
+{{ define "maintenance_order" }}
+<!DOCTYPE html>
+<html lang="en" class="dark-ready">
+<head>
+{{ template "auth_head" . }}
+<style>
+.order{max-width:760px;margin:auto;padding:24px;overflow-wrap:anywhere}
+.order [hidden]{display:none}.order nav{display:flex;gap:12px;flex-wrap:wrap;align-items:center}
+.order article{margin:24px 0;padding:clamp(18px,5vw,42px);background:var(--surface);border-top:5px solid var(--action)}
+.order h2{margin-top:18px}.order h1{font-size:clamp(22px,5vw,32px);letter-spacing:.03em}
+.order p{white-space:pre-wrap;line-height:1.6}
+.order img{display:block;max-width:100%;max-height:65vh;margin:20px auto;break-inside:avoid}
+@media print{.order nav,.order aside{display:none}.order,.order article{padding:0;margin:0;border:none;max-width:none}.order *{color:black!important;background:white!important}.order img{max-height:7in}}
+</style>
+</head>
+<body>
+<main class="order">
+<nav>
+    <a href="/tasks?view=maintenance">Maintenance Portal</a>
+    <button class="btn btn-primary" id="print">Print / Save PDF</button>
+    <button class="btn" id="share" hidden>Share text</button>
+</nav>
+{{ range .Tasks.Rows }}
+<article>
+    <h1>MAINTENANCE ORDER</h1>
+    <h2>{{ $.Account.WorkspaceName }}</h2>
+    <p>MO-{{ .ID }} · Reported {{ .Reported }} · {{ .StatusLabel }}</p>
+    <p>{{ .PriorityLabel }} priority · {{ or .StaffName "Unassigned" }}{{ with .Due }} · {{ . }}{{ end }}</p>
+    <h2>{{ .Title }}</h2>
+    {{ with .Notes }}<p>{{ . }}</p>{{ end }}
+    {{ range .Media }}{{ if eq .Kind "photo" }}<img src="{{ .URL }}" alt="Repair photo for this order">{{ end }}{{ end }}
+</article>
+{{ end }}
+<aside>Review the order before sharing. Use Print / Save PDF to include photos.</aside>
+</main>
+<script>
+document.getElementById("print").onclick = () => window.print();
+const share = document.getElementById("share");
+if (navigator.share) {
+    share.hidden = false;
+    share.onclick = async () => {
+        try {
+            await navigator.share({text: document.querySelector(".order article").innerText});
+        } catch (err) {
+            if (err.name !== "AbortError") document.querySelector(".order aside").textContent = "Could not share. Try Print / Save PDF.";
+        }
+    };
+}
+</script>
+</body>
+</html>
+{{ end }}

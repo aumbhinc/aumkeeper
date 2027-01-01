@@ -930,10 +930,20 @@ func buildRoutesWithMailer(renderer *render.Renderer, pool *pgxpool.Pool, mailer
 	handoffsHandler := protect(handlers.NewHandoffsHandler(checklistService))
 	mux.Handle("POST /checklists/handoff", handoffsHandler)
 	mux.Handle("POST /handoffs/{id}/resolve", handoffsHandler)
+	// Routines: work that comes back by time, shift or event (#1405).
+	var routineService *services.RoutineService
+	if pool != nil {
+		routineService = services.NewRoutineService(repository.NewRoutineRepository(repository.New(pool)), taskService, config.Location())
+	}
 	var scheduleService *services.ScheduleService
 	if pool != nil {
 		scheduleService = services.NewScheduleService(repository.NewShiftRepository(repository.New(pool)), repository.NewPayrollRepository(repository.New(pool)))
-		scheduleHandler := protect(handlers.NewScheduleHandler(renderer, scheduleService, staffService, config.Location()))
+		// A published week is checked against the routines (#1429).
+		schedulePages := handlers.NewScheduleHandler(renderer, scheduleService, staffService, config.Location()).WithRoutines(routineService)
+		schedulePages.Contact = func(ctx context.Context, workspaceID int) (string, string, error) {
+			return repository.StoreContact(ctx, pool, workspaceID)
+		}
+		scheduleHandler := protect(schedulePages)
 		mux.Handle("GET /schedule", scheduleHandler)
 		mux.Handle("POST /schedule/shifts", scheduleHandler)
 		mux.Handle("GET /schedule/shifts/{id}/edit", scheduleHandler)
@@ -944,12 +954,17 @@ func buildRoutesWithMailer(renderer *render.Renderer, pool *pgxpool.Pool, mailer
 		mux.Handle("POST /schedule/repeat", scheduleHandler)
 		mux.Handle("POST /schedule/repeat/{batch}/undo", scheduleHandler)
 	}
-	// Routines: work that comes back by time, shift or event (#1405).
-	var routineService *services.RoutineService
-	if pool != nil {
-		routineService = services.NewRoutineService(repository.NewRoutineRepository(repository.New(pool)), taskService, config.Location())
+	routinesHandler := handlers.NewRoutinesHandler(renderer, routineService, staffService, config.Location())
+	if pool != nil && reportService != nil {
+		routinesHandler.WithResults(services.NewResultsService(repository.NewRoutineRepository(repository.New(pool)), reportService, config.Location()))
 	}
-	registerRoutines(mux, protect(handlers.NewRoutinesHandler(renderer, routineService, staffService, config.Location())))
+	registerRoutines(mux, protect(routinesHandler))
+	// Whether a published week's crew can do the routines, and better
+	// times for recommended work, applied with one tap (#1429).
+	routineFit := protect(handlers.NewRoutineFitHandler(renderer, routineService, config.Location()))
+	for _, p := range []string{"GET /routines/fit", "POST /routines/fit/apply", "POST /routines/fit/undo/{batch}"} {
+		mux.Handle(p, routineFit)
+	}
 	myDayHandler := protect(handlers.NewMyDayHandler(renderer, myDayService, taskService, config.Location()).WithChecklists(checklistService).WithSchedule(scheduleService).WithRoutines(routineService))
 	mux.Handle("/myday", myDayHandler)
 	mux.Handle("/myday/", myDayHandler)
@@ -1050,6 +1065,7 @@ func buildRoutesWithMailer(renderer *render.Renderer, pool *pgxpool.Pool, mailer
 		mux.Handle(page+"/import", listImport)
 		mux.Handle("GET "+page+"/import/template", listImport)
 		mux.Handle("POST "+page+"/import/commit", listImport)
+		mux.Handle("POST "+page+"/import/undo", listImport)
 	}
 	// Drafts and past orders from Shopify, kept apart from orders until the
 	// owner confirms one (#1756).
@@ -1114,8 +1130,8 @@ func buildRoutesWithMailer(renderer *render.Renderer, pool *pgxpool.Pool, mailer
 		addProduct.TaxCategories = repository.NewFinanceRepository(repository.New(pool)).TaxCategories
 	}
 	mux.Handle("/addproduct", protect(addProduct))
+	importPages := handlers.NewImportProductsHandler(renderer, productService)
 	if productService != nil {
-		importPages := handlers.NewImportProductsHandler(renderer, productService)
 		if pool != nil {
 			importPages.WithImports(newProductImports(pool))
 		}
@@ -1213,6 +1229,13 @@ func buildRoutesWithMailer(renderer *render.Renderer, pool *pgxpool.Pool, mailer
 			goOnline.Draft = handlers.ExecProductPhoto(executor)
 		}
 		mux.Handle("POST /assistant/product-photo", aum(httpsec.RateLimit(commands, time.Minute, handlers.WithIdempotencyKey(handlers.ProductPhotoHandler(handlers.ExecProductPhoto(executor))))))
+		// Menus become product drafts the owner checks (#1103). The page
+		// itself checks the plan and says so in words, not JSON.
+		if importPages.Imports != nil {
+			importPages.Imports.WithMenus(model)
+			importPages.Ents = ents
+			mux.Handle("POST /products/import/menu", protect(httpsec.RateLimit(commands, time.Minute, importPages)))
+		}
 		mux.Handle("POST "+handlers.InvoicePhotoPath, aum(httpsec.RateLimit(commands, time.Minute, handlers.WithIdempotencyKey(handlers.InvoicePhotoHandler(handlers.ExecInvoicePhoto(executor))))))
 		toolsHandler := &handlers.AumToolsHandler{Exec: executor}
 		mux.Handle("POST /assistant/tools/{tool}", aum(httpsec.RateLimit(commands, time.Minute, http.HandlerFunc(toolsHandler.ServeRun))))
@@ -1323,8 +1346,12 @@ func buildRoutesWithMailer(renderer *render.Renderer, pool *pgxpool.Pool, mailer
 	mux.Handle("/executive", protect(execHandler))
 	// Every product sold in a date range, with its profit (#1653).
 	mux.Handle("GET /executive/products", protect(http.HandlerFunc(execHandler.Products)))
-	// Another register's sales report, read and never saved (#1677).
-	registerReport := protect(handlers.NewRegisterReportHandler(renderer, productService, ledgerService, config.Location()))
+	// Another register's sales report, saved only when the owner keeps it (#1677).
+	registerReports := handlers.NewRegisterReportHandler(renderer, productService, ledgerService, config.Location())
+	if pool != nil {
+		registerReports.WithKeeping(repository.NewPosImports(repository.New(pool)), reportService)
+	}
+	registerReport := protect(registerReports)
 	mux.Handle("/register-report", registerReport)
 	mux.Handle("/register-report/", registerReport)
 	if accountantExport {
@@ -1333,6 +1360,13 @@ func buildRoutesWithMailer(renderer *render.Renderer, pool *pgxpool.Pool, mailer
 	ledgerPage := handlers.NewLedgerHandler(renderer, ledgerService)
 	if pool != nil {
 		ledgerPage = ledgerPage.WithBooks(repository.NewBooksLock(repository.New(pool)))
+		// How food cost reaches the books (#1540).
+		foodStore := repository.NewFoodCostRepository(repository.New(pool))
+		ledgerPage.FoodCosts = foodStore
+		foodCosts := protect(&handlers.FoodCostsHandler{Renderer: renderer, Store: foodStore, Period: reportService.MonthToDate})
+		mux.Handle("GET "+handlers.FoodCostsPath, foodCosts)
+		mux.Handle("POST "+handlers.FoodCostsPath+"/method", foodCosts)
+		mux.Handle("POST "+handlers.FoodCostsPath+"/estimates", foodCosts)
 	}
 	ledgerHandler := protect(ledgerPage)
 	mux.Handle("/ledger", ledgerHandler)
@@ -1766,8 +1800,9 @@ func stripeClient() services.StripeAPI {
 // owners and admins, rounds for whoever is on shift.
 func registerRoutines(mux handlers.Router, h http.Handler) {
 	for _, p := range []string{
-		"GET /routines", "GET /routines/report", "GET /routines/workload", "GET /routines/{id}/edit", "POST /routines/site",
+		"GET /routines", "GET /routines/report", "GET /routines/workload", "GET /routines/results", "GET /routines/week", "GET /routines/own.csv", "GET /routines/{id}/edit", "POST /routines/site",
 		"POST /routines/settings", "POST /routines/stage", "POST /routines/import",
+		"GET /routines/template",
 		"POST /routines/approve", "POST /routines/discard", "POST /routines/estimates",
 		"POST /routines/{id}/edit", "POST /routines/{id}/status",
 		"GET /rounds/{id}", "GET /rounds/{id}/photo",

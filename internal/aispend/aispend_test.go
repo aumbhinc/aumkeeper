@@ -12,6 +12,7 @@ import (
 	"sync"
 	"sync/atomic"
 	"testing"
+	"time"
 
 	"github.com/anthropics/anthropic-sdk-go/v2"
 	"github.com/anthropics/anthropic-sdk-go/v2/option"
@@ -82,6 +83,11 @@ func TestEstimateCountsImagesNotTheirBytes(t *testing.T) {
 	// be 1,000,000 tokens.
 	if model != "m" || est < 4884 || est > 5100 {
 		t.Errorf("estimate %q %d", model, est)
+	}
+	// A PDF can hold many pages, so more is set aside for it.
+	pdf := strings.NewReplacer("image/jpeg", "application/pdf", `"type":"image"`, `"type":"document"`).Replace(body)
+	if _, est := g.estimate([]byte(pdf)); est < 125_000 || est > 127_000 {
+		t.Errorf("PDF estimate %d", est)
 	}
 }
 
@@ -329,6 +335,24 @@ func TestMiddlewareMetersRealClientCalls(t *testing.T) {
 	}
 	if err := pool.QueryRow(ctx, `SELECT status FROM ai_spend_events ORDER BY id DESC LIMIT 1`).Scan(&st); err != nil || st != "released" {
 		t.Errorf("after a provider error: %s %v", st, err)
+	}
+	// An answer we stopped waiting for counts at its worst case: the provider
+	// may have done the work.
+	status = http.StatusOK
+	slow := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		io.Copy(io.Discard, r.Body) // or the server never sees the client leave
+		<-r.Context().Done()
+	}))
+	defer slow.Close()
+	hurried, cancel := context.WithTimeout(ctx, 100*time.Millisecond)
+	defer cancel()
+	late := anthropic.NewClient(option.WithBaseURL(slow.URL), option.WithAPIKey("test"), option.WithMaxRetries(0), g.Option())
+	if _, err := late.Messages.New(hurried, anthropic.MessageNewParams{Model: "claude-test", MaxTokens: 1000,
+		Messages: []anthropic.MessageParam{anthropic.NewUserMessage(anthropic.NewTextBlock("hello"))}}); err == nil {
+		t.Error("a timeout was not returned")
+	}
+	if err := pool.QueryRow(ctx, `SELECT status FROM ai_spend_events ORDER BY id DESC LIMIT 1`).Scan(&st); err != nil || st != "settled" {
+		t.Errorf("after a timeout: %s %v", st, err)
 	}
 	// With no guard, only the platform stop applies.
 	var nilGuard *Guard
