@@ -192,19 +192,29 @@ func (h *PurchasingHandler) render(w http.ResponseWriter, r *http.Request, statu
 }
 
 func (h *PurchasingHandler) overview(w http.ResponseWriter, r *http.Request, status int, errMsg string) {
-	h.overviewAbout(w, r, status, errMsg, repository.PurchaseOrder{})
+	h.overviewFor(w, r, status, overviewMessage{text: errMsg})
 }
 
-// overviewAbout is the overview with a link beside errMsg to the order it is
-// about, if any.
-func (h *PurchasingHandler) overviewAbout(w http.ResponseWriter, r *http.Request, status int, errMsg string, about repository.PurchaseOrder) {
+// overviewMessage is what the overview has to say about a form it refused.
+type overviewMessage struct {
+	text  string
+	about repository.PurchaseOrder // linked beside text, if any
+	// newKey gives the refused order form a new key. The owner must then have
+	// read why, so it only counts when text is really shown.
+	newKey bool
+}
+
+// overviewFor is the overview with a message. A form that comes back carries
+// its key exactly as it was sent, so sending it again makes every check
+// again, unless the page shows a message that says why the key is new.
+func (h *PurchasingHandler) overviewFor(w http.ResponseWriter, r *http.Request, status int, msg overviewMessage) {
 	cur := businessCurrency(r)
 	ctx, ws := r.Context(), workspaceID(r)
 	loc := config.BusinessLocation(ctx, h.Location)
-	v := render.PurchasingView{Error: errMsg, Notice: cmp.Or(listNotice(r, services.ListSuppliers), purchasingNotices[r.URL.Query().Get("done")]), Token: newFormToken(), ReorderToken: newReorderToken(),
+	v := render.PurchasingView{Error: msg.text, Notice: cmp.Or(listNotice(r, services.ListSuppliers), purchasingNotices[r.URL.Query().Get("done")]), Token: newFormToken(), ReorderToken: newReorderToken(),
 		NewOrder: render.PurchaseOrderForm{Lines: make([]render.PurchaseOrderFormLine, orderFormLines)}}
-	if about.ID != 0 {
-		v.ErrorOrderID, v.ErrorOrder = about.ID, about.Label()
+	if msg.about.ID != 0 {
+		v.ErrorOrderID, v.ErrorOrder = msg.about.ID, msg.about.Label()
 	}
 	if acct, ok := AccountFrom(ctx); ok {
 		// The rule the dashboard uses to show Aum's bar (#570), with the plan
@@ -216,19 +226,16 @@ func (h *PurchasingHandler) overviewAbout(w http.ResponseWriter, r *http.Request
 		v.NewSupplier = &render.SupplierForm{Name: in.Name, Kind: in.Kind, Contact: in.ContactName, Email: in.Email,
 			Phone: in.Phone, Terms: in.Terms, LeadDays: r.PostFormValue("leadDays")}
 	}
-	if r.Method == http.MethodPost && r.URL.Path == PurchasingPath+"/orders" {
-		// The refused form keeps its key, so an order that was saved after all
-		// isn't made twice: exactly as it was sent, so that sending the form
-		// again makes every check again. The other form never gets it.
-		if r.PostFormValue("action") == "reorder" {
-			v.ReorderToken = cmp.Or(poFormKey(r), v.ReorderToken)
-		} else {
-			v.NewOrder, v.Token = typedOrder(r), cmp.Or(newOrderKey(r), v.Token)
-		}
+	orderForm := r.Method == http.MethodPost && r.URL.Path == PurchasingPath+"/orders"
+	reorder := orderForm && r.PostFormValue("action") == "reorder"
+	if orderForm && !reorder {
+		v.NewOrder = typedOrder(r)
 	}
+	shown := true // msg, and not that the page couldn't be read
 	fail := func(what string, err error) {
 		log.Printf("❌ Purchasing %s: %v", what, err)
-		v.Error = "Purchasing is unavailable right now. Please try again."
+		v.Error, v.ErrorOrderID, v.ErrorOrder = "Purchasing is unavailable right now. Please try again.", 0, ""
+		shown = false
 		status = http.StatusInternalServerError
 	}
 	suggestions, err := repository.ReorderSuggestions(ctx, h.Pool, ws)
@@ -257,11 +264,11 @@ func (h *PurchasingHandler) overviewAbout(w http.ResponseWriter, r *http.Request
 	}
 	// Every supplier can be ordered from; the Suppliers section shows the
 	// first few, so only theirs need a balance.
-	var shown []int64
+	var listed []int64
 	for _, s := range suppliers[:min(len(suppliers), overviewSuppliers)] {
-		shown = append(shown, s.ID)
+		listed = append(listed, s.ID)
 	}
-	balances, err := repository.SupplierBalancesFor(ctx, h.Pool, ws, shown)
+	balances, err := repository.SupplierBalancesFor(ctx, h.Pool, ws, listed)
 	if err != nil {
 		fail("supplier balances", err)
 	}
@@ -279,11 +286,14 @@ func (h *PurchasingHandler) overviewAbout(w http.ResponseWriter, r *http.Request
 		n, err := repository.PurchasableCount(ctx, h.Pool, ws)
 		if err != nil {
 			fail("products", err)
+			// Not known to be more than are listed: the form stays as it was sent.
+			_, chosen := r.PostForm["product"]
+			v.TypeProducts = !chosen
 		}
 		v.ProductsInAll = n
 	}
 	keep := listedFormLines
-	if v.ProductsInAll > len(products) {
+	if v.TypeProducts || v.ProductsInAll > len(products) {
 		keep = typedFormLines
 	}
 	var sent int
@@ -293,6 +303,15 @@ func (h *PurchasingHandler) overviewAbout(w http.ResponseWriter, r *http.Request
 	for _, p := range products {
 		v.Products = append(v.Products, render.PurchaseProductOption{ID: p.ID, Typed: buyLabel(domain.Product{Name: p.Name, SKU: p.SKU}),
 			Label: fmt.Sprintf("%s (%s) · %d on hand", p.Name, p.SKU, p.Stock), UnitCost: plainCents(p.CostCents)})
+	}
+	// The last thing decided, with the page's message: the form that was sent
+	// keeps its key. The other form never gets it.
+	if key := r.PostFormValue("token"); orderForm && strings.TrimSpace(key) != "" && !(msg.newKey && shown) {
+		if reorder {
+			v.ReorderToken = key
+		} else {
+			v.Token = key
+		}
 	}
 	h.render(w, r, status, "Purchasing", v)
 }
@@ -434,8 +453,8 @@ func (h *PurchasingHandler) createOrder(w http.ResponseWriter, r *http.Request, 
 				unchecked(err)
 				return
 			}
-			r.PostForm.Del("token") // the form gets a new key, so sending it again saves
-			h.overviewAbout(w, r, http.StatusConflict, fmt.Sprintf("%s was already saved from this page, so nothing was saved now. If it is this reorder, nothing more is needed. If it is not, check which products are ticked and make the draft order again.", made.Label()), made)
+			// With a new key, so that sending the form again saves.
+			h.overviewFor(w, r, http.StatusConflict, overviewMessage{about: made, newKey: true, text: fmt.Sprintf("%s was already saved from this page, so nothing was saved now. If it is this reorder, nothing more is needed. If it is not, check which products are ticked and make the draft order again.", made.Label())})
 			return
 		}
 		if !errors.Is(err, repository.ErrNotFound) {
@@ -557,8 +576,8 @@ func (h *PurchasingHandler) createOrder(w http.ResponseWriter, r *http.Request, 
 		if r.PostFormValue("action") == "reorder" {
 			msg = "This form expired, so the order was not saved. Check which products are ticked and make it again."
 		}
-		r.PostForm.Del("token") // never one that saves: the form gets a new key
-		h.overview(w, r, http.StatusBadRequest, msg)
+		// The key it was sent with never saves, so the form gets a new one.
+		h.overviewFor(w, r, http.StatusBadRequest, overviewMessage{text: msg, newKey: true})
 	case errors.Is(err, repository.ErrNotManager):
 		http.Error(w, "Only the workspace owner or an admin can manage purchasing.", http.StatusForbidden)
 	case err != nil:

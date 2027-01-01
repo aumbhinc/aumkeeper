@@ -24,6 +24,8 @@ type PurchasingView struct {
 	// ProductsInAll counts the active products when there are more than
 	// Products lists, otherwise 0.
 	ProductsInAll int
+	// TypeProducts has products typed although ProductsInAll couldn't be read.
+	TypeProducts bool
 	// ErrorOrderID and ErrorOrder link the order that Error is about, if any.
 	ErrorOrderID int64
 	ErrorOrder   string // PO-0001
@@ -86,7 +88,7 @@ type PurchaseProductOption struct {
 // new order form then has products typed, with the first ones suggested
 // (#1395).
 func (v PurchasingView) TypedProducts() bool {
-	return v.ProductsInAll > len(v.Products)
+	return v.TypeProducts || v.ProductsInAll > len(v.Products)
 }
 
 // AllProducts and ListedProducts are ProductsInAll and how many are listed,

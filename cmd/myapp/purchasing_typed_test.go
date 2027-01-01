@@ -529,10 +529,10 @@ type keyShop struct {
 	by       domain.User
 }
 
-func newKeyShop(t *testing.T, schema string) keyShop {
+func newKeyShop(t *testing.T, schema string, products int) keyShop {
 	t.Helper()
 	ctx := context.Background()
-	k := keyShop{t: t, s: newLargeCatalog(t, ctx, largeCatalogDB(t), schema, 20), fail: &failOnce{}}
+	k := keyShop{t: t, s: newLargeCatalog(t, ctx, largeCatalogDB(t), schema, products), fail: &failOnce{}}
 	cfg := k.s.pool.Config()
 	cfg.ConnConfig.Tracer = k.fail
 	pool, err := pgxpool.NewWithConfig(ctx, cfg)
@@ -633,7 +633,7 @@ func keyLookup(key string) func(string, []any) bool {
 // it was sent with, so sending it again makes every check again and never
 // saves an order twice (review of #1830 at eb37a2d9).
 func TestPurchasingFormKeepsItsKeyWhenALookupFails(t *testing.T) {
-	k := newKeyShop(t, "purchasing_key_retry")
+	k := newKeyShop(t, "purchasing_key_retry", 20)
 	chip, orders := fmt.Sprint(k.chips), 0
 
 	// A reorder the previous release saved, sent again from the same page.
@@ -708,7 +708,7 @@ func TestPurchasingFormKeepsItsKeyWhenALookupFails(t *testing.T) {
 // A reorder refused on an old page keeps that page's key as it was sent, so
 // it is still asked about when the page's new order took the key meanwhile.
 func TestRefusedReorderFromAnOldPageKeepsItsKey(t *testing.T) {
-	k := newKeyShop(t, "purchasing_old_page_key")
+	k := newKeyShop(t, "purchasing_old_page_key", 20)
 	const key = "one-key-of-an-old-page"
 	body, _ := k.send("nothing ticked", k.reorder(key), http.StatusBadRequest)
 	back := k.rendered(reorderKeyRE, body)
@@ -732,7 +732,7 @@ func TestRefusedReorderFromAnOldPageKeepsItsKey(t *testing.T) {
 // that draft, as it was then, because it looks the same as a new order sent
 // twice. Once new orders' keys are marked too, this test changes with it.
 func TestKnownLimitNewOrderAfterAPreUpgradeReorder(t *testing.T) {
-	k := newKeyShop(t, "purchasing_known_limit")
+	k := newKeyShop(t, "purchasing_known_limit", 20)
 	const key = "one-key-of-an-old-page"
 	o := k.oldReorder(key)
 	_, location := k.send("the new order of that page", k.typed(key), http.StatusSeeOther)
@@ -740,4 +740,161 @@ func TestKnownLimitNewOrderAfterAPreUpgradeReorder(t *testing.T) {
 		t.Errorf("it went to %q, want %q", location, want)
 	}
 	k.orders("the new order of that page", 1)
+}
+
+// eachQueryFailing sends f once for every query its request makes from the
+// look for its key on, that query failing, and calls check with the page that
+// came back. It ends when no query is left to fail, and returns that page.
+func (k keyShop) eachQueryFailing(f url.Values, check func(what, body string)) (code int, body string) {
+	k.t.Helper()
+	for n := 1; n < 50; n++ {
+		count, failed := 0, ""
+		match := func(sql string, _ []any) bool {
+			if count == 0 && !strings.Contains(sql, "request_key = $2") {
+				return false
+			}
+			count++
+			if count == n {
+				failed = strings.Join(strings.Fields(sql), " ")
+			}
+			return count == n
+		}
+		k.fail.match.Store(&match)
+		rec := k.s.owner.do(http.MethodPost, "/purchasing/orders", f)
+		k.fail.match.Store(nil)
+		if failed == "" {
+			if n < 8 {
+				k.t.Errorf("only %d queries could fail", n-1)
+			}
+			return rec.Code, rec.Body.String()
+		}
+		what := fmt.Sprintf("query %d fails (%.90s)", n, failed)
+		if rec.Code != http.StatusInternalServerError {
+			k.t.Errorf("%s: %d, want 500", what, rec.Code)
+		}
+		check(what, rec.Body.String())
+	}
+	k.t.Fatal("the request never ends")
+	return 0, ""
+}
+
+// Whatever fails while a refused order's page is made, the form on it carries
+// the key it was sent with: a new key comes only with the message that says
+// why. Sent again, it is then asked or told the same, and never saves an
+// order the owner wasn't asked about (review of #1830 at 34a699d2).
+func TestPurchasingFormKeepsItsKeyWhenItsPageFails(t *testing.T) {
+	k := newKeyShop(t, "purchasing_page_fails", 20)
+	chip := fmt.Sprint(k.chips)
+	// unsure checks that a page that couldn't be read says no more than that.
+	unsure := func(what, body string) {
+		t.Helper()
+		if strings.Contains(body, "already saved") || strings.Contains(body, ">Open PO-") || strings.Contains(body, "This form expired") {
+			t.Errorf("%s: the page says what it can't know", what)
+		}
+	}
+
+	// A reorder the previous release saved, sent again from its old page.
+	const key = "saved-before-the-upgrade"
+	o := k.oldReorder(key)
+	noForm := 0
+	code, body := k.eachQueryFailing(k.reorder(key, chip), func(what, body string) {
+		unsure(what, body)
+		m := reorderKeyRE.FindStringSubmatch(body)
+		if m == nil {
+			noForm++ // the reorder list itself couldn't be read
+			return
+		}
+		if m[1] != key {
+			t.Errorf("%s: the reorder comes back with %s", what, m[1])
+		}
+		body, _ = k.send(what+", sent again", k.reorder(m[1], chip), http.StatusConflict)
+		k.asked(what, body, o.ID, o.Label())
+		k.orders(what, 1)
+	})
+	if noForm != 1 {
+		t.Errorf("%d pages have no reorder list, want only the one that couldn't read it", noForm)
+	}
+	k.asked("nothing fails", body, o.ID, o.Label())
+	if back := k.rendered(reorderKeyRE, body); code != http.StatusConflict || back == key || !strings.HasPrefix(back, "ro-") {
+		t.Errorf("the question: %d, and the form has the key %s", code, back)
+	}
+	k.orders("the question", 1)
+
+	// An expired form of either kind.
+	const bad = "key with spaces 123"
+	for what, form := range map[string]struct {
+		re   *regexp.Regexp
+		send func(key string) url.Values
+	}{
+		"reorder":   {reorderKeyRE, func(key string) url.Values { return k.reorder(key, chip) }},
+		"new order": {newOrderKeyRE, k.typed},
+	} {
+		code, body := k.eachQueryFailing(form.send(bad), func(failed, body string) {
+			unsure(what+": "+failed, body)
+			if m := form.re.FindStringSubmatch(body); m != nil && m[1] != bad {
+				t.Errorf("an expired %s, %s: it comes back with %s", what, failed, m[1])
+			}
+		})
+		if back := k.rendered(form.re, body); code != http.StatusBadRequest || back == bad || !strings.Contains(body, "This form expired") {
+			t.Errorf("an expired %s: %d, and the form has the key %s", what, code, back)
+		}
+	}
+	k.orders("expired forms", 1)
+
+	// A new order refused for its quantity.
+	const typedKey = "new-order-with-a-bad-line"
+	f := k.typed(typedKey)
+	f["units"], f["note"] = []string{"two"}, []string{"Back door"}
+	kept := func(what, body string) {
+		t.Helper()
+		if back := k.rendered(newOrderKeyRE, body); back != typedKey {
+			t.Errorf("%s: the new order comes back with %s", what, back)
+		}
+		for _, want := range []string{fmt.Sprintf(`value="%d" selected>Acme`, k.supplier), fmt.Sprintf(`value="%d" selected>COLA`, k.cola),
+			`name="units" value="two"`, `name="cost" value="1.25"`, `name="note" value="Back door"`} {
+			if !strings.Contains(body, want) {
+				t.Errorf("%s: the new order lost %s", what, want)
+			}
+		}
+	}
+	noForm = 0
+	code, body = k.eachQueryFailing(f, func(what, body string) {
+		unsure(what, body)
+		if !newOrderKeyRE.MatchString(body) {
+			noForm++ // no supplier, or no product, to choose
+			return
+		}
+		kept(what, body)
+	})
+	if kept("nothing fails", body); code != http.StatusBadRequest || noForm != 2 {
+		t.Errorf("a bad quantity: %d, and %d pages have no form, want the two that couldn't read suppliers or products", code, noForm)
+	}
+	f["units"] = []string{"2"}
+	_, first := k.send("corrected", f, http.StatusSeeOther)
+	if _, again := k.send("and again", f, http.StatusSeeOther); again != first {
+		t.Errorf("the corrected order went to %s, then %s", first, again)
+	}
+	k.orders("corrected", 2)
+}
+
+// Where products are typed and the catalog can't be counted, what was typed
+// is still on the form that comes back.
+func TestTypedProductsAreKeptWhenTheCountFails(t *testing.T) {
+	k := newKeyShop(t, "purchasing_count_fails", 2100)
+	f := k.typed("typed-with-no-count")
+	delete(f, "product")
+	f["item"], f["units"] = []string{"COLA"}, []string{"two"}
+	counting := func(sql string, _ []any) bool {
+		return strings.Contains(sql, "SELECT count(*)") && strings.Contains(sql, "FROM products WHERE workspace_id = $1 AND status = $2")
+	}
+	body := k.failing("the count fails", counting, f)
+	if m := typedItem.FindStringSubmatch(body); m == nil || m[1] != "COLA" || k.rendered(newOrderKeyRE, body) != "typed-with-no-count" || strings.Contains(body, "You have 0 products") {
+		t.Errorf("the typed product came back as %q, or the key or the hint is wrong", m)
+	}
+	// Chosen from a list, it stays chosen.
+	f = k.typed("chosen-with-no-count")
+	f["product"], f["units"] = []string{fmt.Sprint(k.chips)}, []string{"two"}
+	if body = k.failing("the count fails", counting, f); !strings.Contains(body, fmt.Sprintf(`<option value="%d" selected>CHIPS`, k.chips)) {
+		t.Error("the chosen product is lost")
+	}
 }
