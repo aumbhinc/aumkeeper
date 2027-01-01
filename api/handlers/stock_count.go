@@ -1,6 +1,7 @@
 package handlers
 
 import (
+	"cmp"
 	"errors"
 	"fmt"
 	"log"
@@ -21,7 +22,11 @@ import (
 //	POST /products/counts        save a draft count, then review it
 //	GET  /products/counts/{id}   review expected vs counted
 //	GET  /products/counts/rows   more of a large catalog's products (#1395)
-//	POST /products/counts/{id}   action=post|discard
+//	POST /products/counts/{id}   action=post|discard|leave-out|undo
+//	GET  /products/counts/{id}/{list}  changes.csv or left-out.csv
+//	GET  /products/counts/file   count from a file (#1747)
+//	POST /products/counts/file   read it into a draft count
+//	GET  /products/counts/sheet.csv    a sheet to count on
 type StockCountHandler struct {
 	Renderer *render.Renderer
 	DB       repository.StockCountDB
@@ -36,6 +41,9 @@ var stockCountNotices = map[string]string{
 	"posted":    "Count posted. Stock now matches your shelves, and each change is in the product's history.",
 	"already":   "This count is already closed (posted or discarded), so nothing changed.",
 	"discarded": "Count discarded. Stock was not changed.",
+	"adjusted":  "Changes posted. Each one is in the product's history.",
+	"undone":    "Undone. Stock was put back with new entries in each product's history, and the original count is kept.",
+	"left-out":  "Products counted again since were left out. The rest can be posted.",
 }
 
 func (h *StockCountHandler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
@@ -44,8 +52,16 @@ func (h *StockCountHandler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "Only the workspace owner or an admin can count stock.", http.StatusForbidden)
 		return
 	}
+	switch {
+	case r.URL.Path == countFilePath:
+		h.file(w, r, acct)
+		return
+	case r.URL.Path == countSheetPath:
+		h.sheet(w, r)
+		return
+	}
 	if r.Method == http.MethodPost {
-		r.Body = http.MaxBytesReader(w, r.Body, 256<<10)
+		r.Body = http.MaxBytesReader(w, r.Body, 1<<20) // a changed product of 10,000 takes some 20 bytes
 		if err := r.ParseForm(); err != nil {
 			http.Error(w, "Invalid form submission.", http.StatusBadRequest)
 			return
@@ -61,6 +77,8 @@ func (h *StockCountHandler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		h.list(w, r, http.StatusOK, "", nil)
 	case id == 0 && r.Method == http.MethodPost:
 		h.create(w, r, acct)
+	case r.Method == http.MethodGet && r.PathValue("list") != "":
+		h.download(w, r, id, r.PathValue("list"))
 	case r.Method == http.MethodGet:
 		h.review(w, r, id, http.StatusOK, "")
 	case r.Method == http.MethodPost:
@@ -79,6 +97,9 @@ func signed(n int) string {
 	}
 	return "0"
 }
+
+// countWhat names a recent entry that isn't a shelf count.
+var countWhat = map[string]string{domain.CountAdjustment: "Changes", domain.CountUndo: "Undo"}
 
 var countStatus = map[string]string{domain.CountDraft: "Draft", domain.CountPosted: "Posted", domain.CountDiscarded: "Discarded"}
 
@@ -118,7 +139,7 @@ func (h *StockCountHandler) list(w http.ResponseWriter, r *http.Request, status 
 		recent, err = repository.RecentStockCounts(r.Context(), h.DB, workspaceID(r), 20)
 		for _, c := range recent {
 			v.Recent = append(v.Recent, render.CountSummaryRow{ID: c.ID, Status: countStatus[c.Status],
-				When: c.CreatedAt.In(loc).Format("Mon, Jan 2, 3:04 PM"), By: c.By, Products: c.Products, Difference: signed(c.Difference)})
+				When: c.CreatedAt.In(loc).Format("Mon, Jan 2, 3:04 PM"), By: c.By, Products: c.Products, Difference: signed(c.Difference), What: countWhat[c.Kind]})
 		}
 	}
 	if err != nil {
@@ -133,14 +154,18 @@ func (h *StockCountHandler) list(w http.ResponseWriter, r *http.Request, status 
 		status, products = http.StatusInternalServerError, nil
 	}
 	for _, p := range products {
-		v.Products = append(v.Products, render.CountProductRow{ID: p.ID, Name: p.Name, SKU: p.SKU, Unit: p.Unit, Stock: p.Stock,
-			Entered: entered[p.ID], Held: held[p.ID]})
+		row := render.CountProductRow{ID: p.ID, Name: p.Name, SKU: p.SKU, Unit: p.Unit, Stock: p.Stock,
+			Entered: entered[p.ID], Held: held[p.ID], Seen: strconv.FormatInt(p.LastMove, 10)}
+		if row.Entered != "" { // counted against what the form showed before
+			row.Seen = r.PostFormValue(fmt.Sprintf("seen-%d", p.ID))
+		}
+		v.Products = append(v.Products, row)
 	}
 	h.render(w, r, status, "Count stock", v)
 }
 
 func (h *StockCountHandler) create(w http.ResponseWriter, r *http.Request, acct domain.Account) {
-	counted := map[int]int{}
+	counted, seen := map[int]int{}, repository.SeenMoves{}
 	entered := map[int]string{}
 	for key, vals := range r.PostForm {
 		if pid, ok := strings.CutPrefix(key, "count-"); ok && len(vals) > 0 {
@@ -161,6 +186,9 @@ func (h *StockCountHandler) create(w http.ResponseWriter, r *http.Request, acct 
 			return
 		}
 		counted[id] = n
+		if last, err := strconv.ParseInt(r.PostFormValue("seen-"+pid), 10, 64); err == nil && last >= 0 {
+			seen[id] = last
+		}
 	}
 	if len(counted) == 0 {
 		h.list(w, r, http.StatusBadRequest, "Enter the count for at least one product. Leave the rest blank.", entered)
@@ -178,7 +206,8 @@ func (h *StockCountHandler) create(w http.ResponseWriter, r *http.Request, acct 
 	if err != nil {
 		since = -1 // a form opened before it carried this
 	}
-	id, err := repository.CreateStockCount(r.Context(), h.DB, workspaceID(r), counted, note, token, since, acct.User)
+	id, err := repository.SaveStockCount(r.Context(), h.DB, workspaceID(r),
+		repository.StockCountDraft{Kind: domain.CountShelf, Numbers: counted, Note: note, Token: token, Since: since, Seen: seen}, acct.User)
 	switch {
 	case errors.Is(err, repository.ErrNotFound):
 		h.list(w, r, http.StatusBadRequest, "One of those products is no longer in your catalog. Refresh and count again.", entered)
@@ -215,13 +244,18 @@ func (h *StockCountHandler) review(w http.ResponseWriter, r *http.Request, id, s
 			return
 		}
 	}
+	seen := repository.SeenMoves{}
 	for _, l := range c.Lines {
 		row := render.CountLineRow{ProductID: l.ProductID, Name: l.Name, SKU: l.SKU, Unit: l.Unit, Expected: l.Expected,
 			Counted: l.Counted, Difference: signed(l.Variance()), Negative: l.Variance() < 0, Positive: l.Variance() > 0,
 			Current: l.Current, KeepResult: l.Current + l.Variance(), Held: held[l.ProductID]}
-		if cv.Draft {
+		if cv.Draft && c.Kind == domain.CountAdjustment {
+			if l.Changed() {
+				row.ChangeNote = "Stock changed after the file was read. The change is added to the stock there is now."
+			}
+		} else if cv.Draft {
 			row.Stale = l.CountedSince
-			row.Changed = l.Changed() && !l.CountedSince
+			row.Changed = l.Changed() && !l.CountedSince && c.Kind == domain.CountShelf
 			moves := "movements"
 			if l.MovesSince == 1 {
 				moves = "movement"
@@ -232,16 +266,35 @@ func (h *StockCountHandler) review(w http.ResponseWriter, r *http.Request, id, s
 				row.ChangeNote = "Another count was posted for this product after you counted it. Count it again in a new count."
 			case row.Changed:
 				cv.NeedsChoice++
+				seen[l.ProductID] = l.LastMove
 				row.ChangeNote = fmt.Sprintf("Stock changed by %s since you counted (%d %s), so it's %d now.",
 					signed(l.MovedSince), l.MovesSince, moves, l.Current)
+				if l.NearMoves > 0 {
+					cv.NearChoice++
+					row.Near, row.AfterResult = true, row.KeepResult-l.NearMoved
+					row.ChangeNote = fmt.Sprintf("Stock changed by %s just before the time you gave, so it may be in your count or not.", signed(l.NearMoved))
+					if l.MovesSince > l.NearMoves {
+						row.ChangeNote += fmt.Sprintf(" It changed by %s after that, which is kept.", signed(l.MovedSince-l.NearMoved))
+					}
+				}
 			}
 		} else if l.AppliedChange != nil {
 			row.Applied = signed(*l.AppliedChange)
 		}
 		cv.Lines = append(cv.Lines, row)
 	}
+	cv.Seen = seen.String()
+	if err := h.summarize(r, cv, c); err != nil {
+		log.Println("❌ Stock count undo plan:", err)
+		http.Error(w, "This count is unavailable right now. Please try again.", http.StatusInternalServerError)
+		return
+	}
+	title := fmt.Sprintf("Stock count #%d", c.ID)
+	if cv.Adjust {
+		title = fmt.Sprintf("Stock changes #%d", c.ID)
+	}
 	v := render.StockCountView{Count: cv, Error: errMsg, Notice: stockCountNotices[r.URL.Query().Get("done")]}
-	h.render(w, r, status, fmt.Sprintf("Stock count #%d", c.ID), v)
+	h.render(w, r, status, title, v)
 }
 
 func (h *StockCountHandler) act(w http.ResponseWriter, r *http.Request, acct domain.Account, id int) {
@@ -261,17 +314,35 @@ func (h *StockCountHandler) act(w http.ResponseWriter, r *http.Request, acct dom
 		}
 		return
 	}
+	switch r.PostFormValue("action") {
+	case "leave-out":
+		_, err := repository.LeaveOutRecounted(r.Context(), h.DB, workspaceID(r), id)
+		h.acted(w, r, id, err, back+"?done=left-out")
+		return
+	case "undo":
+		allowLongAnswer(w)
+		undo, err := repository.UndoStockCount(r.Context(), h.DB, workspaceID(r), id, r.PostFormValue("plan"), acct.User)
+		h.acted(w, r, id, err, fmt.Sprintf("/products/counts/%d?done=undone", undo))
+		return
+	}
+	allowLongAnswer(w)
 	decisions := map[int]string{}
+	var seen repository.SeenMoves // none on a page from before it carried this
+	if v, ok := r.PostForm["seen"]; ok {
+		seen = repository.ParseSeenMoves(v[0])
+	}
 	for key, vals := range r.PostForm {
 		if pid, ok := strings.CutPrefix(key, "apply-"); ok && len(vals) > 0 {
-			if n, err := strconv.Atoi(pid); err == nil {
+			if n, err := strconv.Atoi(pid); err == nil && n > 0 {
 				decisions[n] = vals[0]
 			}
 		}
 	}
-	err := repository.PostStockCount(r.Context(), h.DB, workspaceID(r), id, decisions, acct.User)
+	err := repository.PostStockCountSeen(r.Context(), h.DB, workspaceID(r), id,
+		repository.CountDecisions{Each: decisions, All: r.PostFormValue("apply-all"), Near: r.PostFormValue("apply-near"), Seen: seen}, acct.User)
 	var stale *repository.ErrCountStale
 	var below *repository.ErrStockBelowZero
+	var unknown *repository.ErrCountUnknown
 	switch {
 	case errors.Is(err, repository.ErrNotFound):
 		http.NotFound(w, r)
@@ -280,13 +351,19 @@ func (h *StockCountHandler) act(w http.ResponseWriter, r *http.Request, acct dom
 	case errors.Is(err, repository.ErrCountNeedsDecision):
 		h.review(w, r, id, http.StatusConflict, "Stock changed for some products after you counted them. Choose how to apply each one, then post again.")
 	case errors.As(err, &stale):
-		h.review(w, r, id, http.StatusConflict, stale.Product+" was counted again since. Remove it by starting a new count, or discard this one.")
+		h.review(w, r, id, http.StatusConflict, stale.Product+" was counted again since. Leave out the products counted again, then post the rest.")
+	case errors.As(err, &unknown):
+		h.review(w, r, id, http.StatusConflict, "Nobody has counted "+unknown.Product+", so there is nothing to add to. Nothing was changed. Discard this, count that product, and send the file again.")
 	case errors.As(err, &below):
-		h.review(w, r, id, http.StatusConflict, "Applying this count would make stock go below zero. Set it to exactly what you counted instead.")
+		h.review(w, r, id, http.StatusConflict, fmt.Sprintf("%s has only %d in stock, so this would make it go below zero. Nothing was changed. For a count, set it to exactly what you counted instead.", cmp.Or(below.Product, "A product"), below.Available))
 	case err != nil:
 		log.Println("❌ Stock count post:", err)
 		h.review(w, r, id, http.StatusInternalServerError, "The count could not be posted. Please try again.")
 	default:
-		http.Redirect(w, r, back+"?done=posted", http.StatusSeeOther)
+		done := "posted"
+		if r.PostFormValue("kind") == domain.CountAdjustment {
+			done = "adjusted"
+		}
+		http.Redirect(w, r, back+"?done="+done, http.StatusSeeOther)
 	}
 }

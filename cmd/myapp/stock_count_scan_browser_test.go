@@ -176,8 +176,12 @@ func TestStockCountScanInBrowser(t *testing.T) {
 	if _, err := pool.Exec(ctx, `UPDATE products SET stock_quantity = 9 WHERE id = $1`, ids[5]); err != nil {
 		t.Fatal(err)
 	}
+	seen := fmt.Sprintf(`document.querySelector('input[name="seen-%d"]').value`, ids[5])
+	var before string
+	run(chromedp.Evaluate(seen, &before))
 	run(chromedp.Reload())
 	focused("scan-box")
+	wait(seen + ` === "` + before + `"`)
 	value(0, "25")
 	value(2, "5")
 	value(99, "1")

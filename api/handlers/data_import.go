@@ -30,9 +30,13 @@ var businessLists = []render.BusinessList{
 		Help: "What to do, and if you like who does it, when, and how often it repeats. Add staff first."},
 	{Name: "orders", Title: "New orders", Page: "/orders", Import: "/orders/import",
 		Help: "Orders still to be filled. They take items out of stock, so add products and customers first."},
-	{Name: "suppliers", Title: "Suppliers", Page: "/purchasing"},
-	{Name: "shifts", Title: "Shifts", Page: "/schedule"},
-	{Name: "income_and_expenses", Title: "Income and expenses", Page: "/ledger"},
+	{Name: "stock_counts", Title: "Stock counts", Page: "/products/counts", Import: countFilePath,
+		Help: "What you counted, from a spreadsheet, for up to 10,000 products. You check it before stock changes."},
+	{Name: "suppliers", Title: "Suppliers", Page: "/purchasing", Import: "/purchasing/import", Help: "A name is enough."},
+	{Name: "shifts", Title: "Shifts", Page: "/schedule", Import: "/schedule/import",
+		Help: "Added as drafts. Your team sees them after you publish the week. Add staff first."},
+	{Name: "income_and_expenses", Title: "Expenses", Page: "/ledger", Import: "/ledger/import",
+		Help: "Money you already spent. The download has your income too."},
 }
 
 // importPage shows every list with how much is in it, how to add many at

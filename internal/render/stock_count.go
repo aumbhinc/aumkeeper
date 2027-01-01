@@ -1,5 +1,7 @@
 package render
 
+import "aumkeeper/internal/domain"
+
 // StockCountView is the shelf count pages (#432): the list and new count
 // form when Count is nil, otherwise one count's review.
 type StockCountView struct {
@@ -11,9 +13,19 @@ type StockCountView struct {
 	Count         *CountReview
 	Business      int      // keys the numbers kept on the device
 	Closed        []string // form tokens of posted or discarded counts
+	File          *CountFileForm
 	// Paged is set when the catalog is too large to send whole: Products
 	// are then one page of it (#1395).
 	Paged *CountPage
+}
+
+// CountFileForm is the page that reads a count from a file (#1747).
+type CountFileForm struct {
+	Adjust, AddRepeats bool
+	Pasted, Note, When string
+	Now                string // "now", "earlier" or not answered yet
+	Zone               string // the business's time zone, beside When
+	Token              string
 }
 
 // CountPage is the part of a large catalog that the count form shows.
@@ -33,6 +45,7 @@ type CountProductRow struct {
 	Stock     int
 	Entered   string // typed count, kept after an error
 	Held      int    // units on open orders, already out of Stock
+	Seen      string // the newest movement that Stock has in it, sent with the number
 }
 
 // CountSummaryRow is a count in the recent list.
@@ -42,6 +55,7 @@ type CountSummaryRow struct {
 	When, By   string
 	Products   int
 	Difference string // "+2", "−3", "0"
+	What       string // "", "Changes" or "Undo"
 }
 
 // CountReview is one count with its lines.
@@ -56,7 +70,34 @@ type CountReview struct {
 	PostedAt    string
 	Lines       []CountLineRow
 	NeedsChoice int // lines that changed after counting
+	NearChoice  int // of those, the ones that changed about when they were counted
 	Stale       int // lines counted again elsewhere since
+
+	Adjust, Undo bool // adds or takes away, or puts back; otherwise a count
+	Source       string
+	AsOf         string // the moment a file's count is compared with
+	Seen         string // which movements of each changed product the page shows
+	Total        int    // all lines; Lines holds the first, those that differ before the rest
+	More         int    // lines not shown
+	Differ       int
+	Up, Down     int    // units found and missing
+	Value        string // of the difference at recorded cost, or ""
+	NoCost       int    // products that differ and have no cost
+	Left         domain.CountLeftOut
+	LeftRows     []domain.CountProblem // the first of Left.Rows
+	Undoes       int
+	UndoneBy     int
+	CanUndo      bool
+	UndoPlan     *CountUndoPlan
+}
+
+// CountUndoPlan is what undoing would do, before it is done.
+type CountUndoPlan struct {
+	Back  int               // products put back
+	Zeros int               // found at 0 without a change: that is taken back too
+	Left  []domain.UndoLine // the first that stay as they are
+	More  int               // others that stay
+	Seen  string            // identifies this plan, sent back to confirm it
 }
 
 // CountLineRow is one product's count on the review.
@@ -70,7 +111,9 @@ type CountLineRow struct {
 	Changed            bool
 	ChangeNote         string // e.g. "Stock changed by −2 since you counted (1 movement)."
 	Stale              bool
-	KeepResult         int // stock after posting with CountKeepChanges
+	KeepResult         int  // stock after posting with CountKeepChanges
+	Near               bool // changed about when it was counted
+	AfterResult        int  // then, stock after posting with CountAfterNear
 	Applied            string
 	Held               int // units on open orders, draft counts only
 }

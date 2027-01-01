@@ -71,8 +71,8 @@ func TestImportMyBusiness(t *testing.T) {
 			imports++
 		}
 	}
-	if imports != 5 {
-		t.Errorf("%d importers on the page, want 5", imports)
+	if imports != 8 {
+		t.Errorf("%d importers on the page, want 8", imports)
 	}
 	if !strings.Contains(b.page("/data"), `href="/data/import"`) {
 		t.Error("Your data doesn't lead to the page")

@@ -95,7 +95,8 @@ func (h *StockCountHandler) rows(w http.ResponseWriter, r *http.Request) {
 		v.Paged.Next = 0
 	}
 	for _, p := range products {
-		v.Products = append(v.Products, render.CountProductRow{ID: p.ID, Name: p.Name, SKU: p.SKU, Unit: p.Unit, Stock: p.Stock, Held: held[p.ID]})
+		v.Products = append(v.Products, render.CountProductRow{ID: p.ID, Name: p.Name, SKU: p.SKU, Unit: p.Unit, Stock: p.Stock, Held: held[p.ID],
+			Seen: strconv.FormatInt(p.LastMove, 10)})
 	}
 	w.Header().Set("Cache-Control", "private, no-store")
 	h.Renderer.OK(w, "stock_count_rows", &render.RenderData{Account: accountFor(r), StockCount: v})
