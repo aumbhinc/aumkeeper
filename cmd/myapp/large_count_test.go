@@ -82,8 +82,8 @@ func TestLargeCatalogCount(t *testing.T) {
 			t.Errorf("a search with no match: %.200s", body)
 		}
 		s.owner.page("/products/counts/rows?q=%00%ff")
-		if rec := s.member.do(http.MethodGet, "/products/counts/rows?q=zebra", nil); rec.Code != http.StatusForbidden {
-			t.Errorf("a member gets the rows: %d", rec.Code)
+		if rec := s.member.do(http.MethodGet, "/products/counts/rows?q=zebra", nil); rec.Code != http.StatusOK || !slices.Contains(countIDs(rec.Body.String()), s.zebra) || strings.Contains(rec.Body.String(), "expected") {
+			t.Errorf("a member should find a product to count, without the number expected (#458): %d", rec.Code)
 		}
 	})
 

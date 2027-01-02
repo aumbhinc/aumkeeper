@@ -146,8 +146,13 @@ func TestStockCountFile(t *testing.T) {
 		if rec := other.do(http.MethodGet, p, nil); rec.Code != http.StatusNotFound {
 			t.Errorf("another business opened %s: %d", p, rec.Code)
 		}
-		if rec := clerk.do(http.MethodGet, p, nil); rec.Code != http.StatusForbidden {
-			t.Errorf("a member opened %s: %d", p, rec.Code)
+		// A member sees only what they counted (#458), and downloads nothing.
+		closed := http.StatusForbidden
+		if p == first {
+			closed = http.StatusNotFound
+		}
+		if rec := clerk.do(http.MethodGet, p, nil); rec.Code != closed {
+			t.Errorf("a member opened %s: %d, want %d", p, rec.Code, closed)
 		}
 	}
 	for _, action := range []string{"post", "undo", "leave-out"} {
