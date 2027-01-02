@@ -61,13 +61,19 @@ func ruleWarnings(shifts []domain.Shift, staff []StaffPay, rules domain.Schedule
 	if !planned {
 		return nil
 	}
-	out := uncoveredWarnings(shifts, rules, start, loc)
 	active := map[int]StaffPay{}
 	for _, p := range staff {
 		if p.Active {
 			active[p.ID] = p
 		}
 	}
+	coverage := make([]domain.Shift, 0, len(shifts))
+	for _, sh := range shifts {
+		if _, ok := active[sh.StaffID]; ok {
+			coverage = append(coverage, sh)
+		}
+	}
+	out := uncoveredWarnings(coverage, rules, start, loc)
 	byStaff := shiftsByStaff(shifts)
 	for _, id := range sortedKeys(byStaff) {
 		p, ok := active[id]
@@ -83,7 +89,7 @@ func ruleWarnings(shifts []domain.Shift, staff []StaffPay, rules domain.Schedule
 		}
 	}
 	if due := start.AddDate(0, 0, -rules.NoticeDays); rules.NoticeDays > 0 && drafts && now.After(due) {
-		out = append(out, ScheduleWarning{Key: WarnNotice + ":" + start.In(loc).Format(time.DateOnly), Kind: WarnNotice,
+		out = append(out, ScheduleWarning{Key: WarnNotice + ":" + itoa(rules.NoticeDays) + ":" + start.In(loc).Format(time.DateOnly), Kind: WarnNotice,
 			Message: "Your rule is to publish " + countOf(rules.NoticeDays, "day") + " ahead. For this week that was " + due.In(loc).Format("Mon, Jan 2") + "."})
 	}
 	return out
@@ -200,7 +206,7 @@ func restWarning(p StaffPay, list []domain.Shift, rest int, start time.Time, loc
 	if rest <= 0 {
 		return ScheduleWarning{}, false
 	}
-	key := WarnRest + ":" + itoa(p.ID)
+	key := WarnRest + ":" + itoa(p.ID) + ":" + itoa(rest)
 	var parts []string
 	for i := 1; i < len(list); i++ {
 		a, b := list[i-1], list[i]
@@ -236,7 +242,7 @@ func longDayWarning(p StaffPay, list []domain.Shift, limit int, start time.Time,
 		}
 		total[d] += sh.End.Sub(sh.Start)
 	}
-	key := WarnLongDay + ":" + itoa(p.ID)
+	key := WarnLongDay + ":" + itoa(p.ID) + ":" + itoa(limit)
 	var parts []string
 	for _, d := range days {
 		if total[d] <= time.Duration(limit)*time.Hour {

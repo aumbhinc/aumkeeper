@@ -238,3 +238,51 @@ func TestSundayNightAgainstMonday(t *testing.T) {
 		t.Errorf("overlap inside the week: %+v", got)
 	}
 }
+
+func TestRuleChangesRequireFreshAcknowledgement(t *testing.T) {
+	loc, start, sh := rulesWeek(t)
+	staff := []StaffPay{{ID: 1, Name: "Ana", Active: true, Hourly: true}}
+	shifts := []domain.Shift{sh(1, 1, "Ana", 0, 14, 8), sh(2, 1, "Ana", 1, 4, 11)}
+	rules := openAll(0, 1440, 1)
+	rules.NoticeDays, rules.RestHours, rules.DailyHours = 7, 8, 8
+	before := weekWarnings(shifts, staff, rules, start, loc, start)
+	rules.NoticeDays, rules.RestHours, rules.DailyHours = 14, 10, 9
+	after := weekWarnings(shifts, staff, rules, start, loc, start)
+	for _, kind := range []string{WarnNotice, WarnRest, WarnLongDay} {
+		old, fresh := warningsOf(before, kind), warningsOf(after, kind)
+		if len(old) != 1 || len(fresh) != 1 || old[0].Key == fresh[0].Key {
+			t.Errorf("%s needs a new acknowledgement: %v -> %v", kind, old, fresh)
+		}
+	}
+}
+
+func TestSundayCoverageRequiresActiveStaff(t *testing.T) {
+	loc, start, sh := rulesWeek(t)
+	staff := []StaffPay{{ID: 1, Active: true}, {ID: 2}}
+	rules := openAll(0, 1440, 1)
+	for i := range 6 {
+		rules.Days[i].Closed = true
+	}
+	rules.Days[6] = domain.OpenHours{Open: 1200, Close: 1560, People: 1}
+	shifts := []domain.Shift{sh(1, 1, "Ana", 6, 20, 4), sh(2, 2, "Ben", 7, 0, 2)}
+	shifts[1].Published = true
+	for _, active := range []bool{false, true} {
+		staff[1].Active = active
+		gaps := warningsOf(weekWarnings(shifts, staff, rules, start, loc, start), WarnUncovered)
+		if active && len(gaps) != 0 || !active && len(gaps) != 1 {
+			t.Errorf("Monday staff active=%t, gaps=%v", active, gaps)
+		}
+	}
+}
+
+func TestDailyLimitUsesShiftStartDate(t *testing.T) {
+	loc, start, sh := rulesWeek(t)
+	p := StaffPay{ID: 1, Name: "Ana", Active: true, Hourly: true}
+	shifts := []domain.Shift{sh(1, 1, "Ana", 0, 22, 8), sh(2, 1, "Ana", 1, 12, 6)}
+	if w, ok := longDayWarning(p, shifts, 8, start, loc); ok {
+		t.Errorf("expected eight hours Monday and six Tuesday: %v", w)
+	}
+	if w, ok := longDayWarning(p, shifts, 7, start, loc); !ok || !strings.Contains(w.Message, "8 hours on Mon") {
+		t.Errorf("expected Monday warning: %v", w)
+	}
+}
