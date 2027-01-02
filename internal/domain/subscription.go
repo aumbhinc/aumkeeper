@@ -233,8 +233,10 @@ type LaunchOffer struct {
 }
 
 // SpecialistComingSoon keeps the Specialist plan on show as "Coming soon",
-// with no price, and refuses orders and checkouts for it.
-var SpecialistComingSoon = true
+// with no price, and refuses orders and checkouts for it. Off since the
+// founder opened Specialist at $690/week per location, paid in person
+// (16 Dec 2026, #690); set it back to true to pause new Specialist orders.
+var SpecialistComingSoon = false
 
 // Available reports whether the plan can be ordered or bought now.
 func (p PlanOption) Available() bool {
