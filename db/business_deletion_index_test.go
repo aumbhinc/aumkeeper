@@ -30,6 +30,7 @@ func TestBusinessDeletionIndexed(t *testing.T) {
 		{"stock_movements", "order_id"}, {"order_items", "product_id"},
 		{"order_items", "pack_id"},
 		{"stock_count_lines", "movement_id"}, {"stock_count_lines", "product_id"},
+		{"stock_count_areas", "count_id"}, {"stock_count_area_lines", "product_id"}, {"stock_counts", "joined_into"},
 		{"stock_receipts", "movement_id"}, {"invoice_emails", "invoice_id"},
 		{"assistant_drafts", "order_id"}, {"support_cases", "order_id"},
 	} {
