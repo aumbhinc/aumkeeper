@@ -34,6 +34,9 @@ type ScheduleWarning struct {
 	Message  string
 	Blocking bool
 	ShiftIDs []int // shifts to edit, for blocking warnings
+	// Suggestion is one way out of it, with the shift to change.
+	Suggestion      string
+	SuggestionShift int
 }
 
 var (
@@ -60,8 +63,10 @@ func clockLabel(t time.Time) string {
 // shift that starts late Sunday of the previous week and runs past
 // midnight counts for overlaps.
 func (s *ScheduleService) CoverageWarnings(ctx context.Context, workspaceID int, start time.Time, loc *time.Location) ([]ScheduleWarning, error) {
-	// Shifts are at most 24 hours, so one day back catches overnight ones.
-	shifts, err := s.repo.List(ctx, workspaceID, 0, start.AddDate(0, 0, -1), start.AddDate(0, 0, 7), false)
+	// Shifts and rest are at most 24 hours each, and a Sunday can close up
+	// to 24 hours into Monday, so two days each side hold every shift that
+	// can matter to this week.
+	shifts, err := s.repo.List(ctx, workspaceID, 0, start.AddDate(0, 0, -2), start.AddDate(0, 0, 9), false)
 	if err != nil {
 		return nil, err
 	}
@@ -69,7 +74,48 @@ func (s *ScheduleService) CoverageWarnings(ctx context.Context, workspaceID int,
 	if err != nil {
 		return nil, err
 	}
-	return coverageWarnings(shifts, staff, start, loc), nil
+	rules, err := s.Rules(ctx, workspaceID)
+	if err != nil {
+		return nil, err
+	}
+	return weekWarnings(shifts, staff, rules, start, loc, s.now()), nil
+}
+
+// weekWarnings is everything to look at before publishing. A business that
+// saved its open hours is told about uncovered hours instead of empty days,
+// so a day it is closed is not a warning. shifts holds the days around the
+// week too: they fill open hours and take up people's time, but are not
+// part of the week's hours or of what is published.
+func weekWarnings(shifts []domain.Shift, staff []StaffPay, rules domain.ScheduleRules, start time.Time, loc *time.Location, now time.Time) []ScheduleWarning {
+	var out, week = []ScheduleWarning(nil), []domain.Shift(nil)
+	for _, sh := range shifts {
+		if !sh.Start.Before(start.AddDate(0, 0, -1)) && sh.Start.Before(start.AddDate(0, 0, 7)) {
+			week = append(week, sh)
+		}
+	}
+	if rules.Saved {
+		out = overlapsIntoNextWeek(shifts, start, loc)
+	}
+	for _, w := range coverageWarnings(week, staff, start, loc) {
+		if w.Kind == WarnEmptyDay && rules.Saved {
+			continue
+		}
+		if w.Kind == WarnOvertime {
+			id, _ := strconv.Atoi(strings.Split(w.Key, ":")[1])
+			w.Suggestion, w.SuggestionShift, _ = suggestCover(id, shifts, staff, rules, start, loc, now)
+		}
+		out = append(out, w)
+	}
+	return append(out, ruleWarnings(shifts, staff, rules, start, loc, now)...)
+}
+
+// overlapWarning says a person is booked for a and b at once.
+func overlapWarning(a, b domain.Shift, loc *time.Location) ScheduleWarning {
+	return ScheduleWarning{
+		Key: "overlap:" + itoa(a.ID) + "-" + itoa(b.ID), Kind: WarnOverlap, Blocking: true,
+		Message:  a.StaffName + " is booked twice: " + shiftLabel(a, loc) + " and " + shiftLabel(b, loc) + ". Change or delete one.",
+		ShiftIDs: []int{a.ID, b.ID},
+	}
 }
 
 func coverageWarnings(shifts []domain.Shift, staff []StaffPay, start time.Time, loc *time.Location) []ScheduleWarning {
@@ -99,11 +145,7 @@ func coverageWarnings(shifts []domain.Shift, staff []StaffPay, start time.Time, 
 				if !inWeek(a) && !inWeek(b) {
 					continue
 				}
-				out = append(out, ScheduleWarning{
-					Key: "overlap:" + itoa(a.ID) + "-" + itoa(b.ID), Kind: WarnOverlap, Blocking: true,
-					Message:  a.StaffName + " is booked twice: " + shiftLabel(a, loc) + " and " + shiftLabel(b, loc) + ". Change or delete one.",
-					ShiftIDs: []int{a.ID, b.ID},
-				})
+				out = append(out, overlapWarning(a, b, loc))
 			}
 		}
 	}

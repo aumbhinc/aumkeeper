@@ -46,6 +46,10 @@ type ShiftRepository interface {
 	// UndoCopy removes a copy step's shifts that are still drafts and were
 	// not changed since, and says how many it removed and how many it kept.
 	UndoCopy(ctx context.Context, workspaceID, batch int) (removed, kept int, err error)
+	// Rules and SaveRules read and replace the open hours and rules a week
+	// is checked against.
+	Rules(ctx context.Context, workspaceID int) (domain.ScheduleRules, error)
+	SaveRules(ctx context.Context, workspaceID int, r domain.ScheduleRules) error
 }
 
 type shiftRepository struct{ repos *Repositories }

@@ -945,6 +945,8 @@ func buildRoutesWithMailer(renderer *render.Renderer, pool *pgxpool.Pool, mailer
 		}
 		scheduleHandler := protect(schedulePages)
 		mux.Handle("GET /schedule", scheduleHandler)
+		mux.Handle("GET /schedule/rules", scheduleHandler)
+		mux.Handle("POST /schedule/rules", scheduleHandler)
 		mux.Handle("POST /schedule/shifts", scheduleHandler)
 		mux.Handle("GET /schedule/shifts/{id}/edit", scheduleHandler)
 		mux.Handle("POST /schedule/shifts/{id}/edit", scheduleHandler)

@@ -65,6 +65,7 @@ var scheduleNotices = map[string]string{
 	"saved":     "Shift updated. Your team can see it now.",
 	"deleted":   "Shift deleted.",
 	"published": "Schedule published. Your team can see it now.",
+	"rules":     "Open hours and rules saved. This week is checked against them.",
 	"nothing":   "Everything this week is already published.",
 	"copied":    "Last week's shifts were copied as drafts.",
 	"nocopy":    "There was nothing new to copy from last week.",
@@ -153,6 +154,8 @@ func (h *ScheduleHandler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		h.show(w, r, start, http.StatusOK, nil, nil)
+	case "GET /schedule/rules", "POST /schedule/rules":
+		h.rules(w, r)
 	case "POST /schedule/shifts":
 		h.save(w, r, start, 0)
 	case "GET /schedule/shifts/{id}/edit":
@@ -373,10 +376,18 @@ func (h *ScheduleHandler) coverage(r *http.Request, v *render.ScheduleView, star
 		if len(w.ShiftIDs) > 0 {
 			wv.EditURL = fmt.Sprintf("/schedule/shifts/%d/edit", w.ShiftIDs[0])
 		}
+		if w.Suggestion != "" {
+			wv.Suggestion, wv.SuggestionURL = w.Suggestion, fmt.Sprintf("/schedule/shifts/%d/edit", w.SuggestionShift)
+		}
 		if w.Blocking {
 			v.Blocking++
 		}
 		v.Warnings = append(v.Warnings, wv)
+	}
+	if rules, err := h.Schedule.Rules(r.Context(), workspaceID(r)); err != nil {
+		log.Println("❌ schedule rules:", err)
+	} else {
+		v.AskHours = !rules.Saved && v.Shifts > 0
 	}
 	last, err := h.Schedule.LastPublication(r.Context(), workspaceID(r), start)
 	if err != nil {

@@ -77,6 +77,8 @@ type RenderData struct {
 	Store *StoreView
 	// Schedule is the staff schedule (week of shifts).
 	Schedule *ScheduleView
+	// ScheduleRules is the open hours and rules page.
+	ScheduleRules *ScheduleRulesView
 
 	FormData FormData
 	Errors   map[string]string
@@ -2781,6 +2783,8 @@ type ScheduleView struct {
 	// Coverage warnings before publishing, for managers (#429). Blocking
 	// counts the ones that must be fixed.
 	Warnings []ScheduleWarningView
+	// AskHours offers to save open hours, to a manager who has not.
+	AskHours bool
 	Blocking int
 	// LastPublished confirms the week's latest publication, with the
 	// warnings acknowledged then.
@@ -2796,6 +2800,20 @@ type ScheduleView struct {
 	// RoutineFit says when a published week's crew can't do the routines
 	// that are on (#1429).
 	RoutineFit *RoutineFitNotice
+}
+
+// ScheduleRulesView is the open hours and rules form, as typed or as saved.
+type ScheduleRulesView struct {
+	Week, Error         string
+	Days                [7]ScheduleRulesDay
+	Rest, Daily, Notice string
+}
+
+// ScheduleRulesDay is one weekday of the form. From and To are "09:00".
+type ScheduleRulesDay struct {
+	Name             string
+	Open             bool
+	From, To, People string
 }
 
 // ScheduleLetterhead is the business on a printed schedule. Contact is its
@@ -2878,6 +2896,8 @@ type ScheduleWarningView struct {
 	Key, Message string
 	Blocking     bool
 	EditURL      string // the shift to fix, for blocking warnings
+	// Suggestion is one way out of it; SuggestionURL opens that shift.
+	Suggestion, SuggestionURL string
 }
 
 // ShiftReviewView is a week of shifts for a manager to check before
