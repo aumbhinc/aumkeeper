@@ -1,0 +1,105 @@
+{{ define "schedule_rules" }}
+<!DOCTYPE html>
+<html lang="en" class="dark-ready">
+<head>
+{{ template "auth_head" . }}
+{{ template "workspace_form_theme" }}
+<style>
+.sr-days{list-style:none;margin:0;padding:0}
+.sr-day{display:grid;grid-template-columns:minmax(130px,1fr) auto auto 92px;align-items:end;gap:8px 12px;padding:12px 0;border-top:1px solid var(--line)}
+.sr-on{display:flex;align-items:center;gap:10px;min-height:48px;font-size:16px;font-weight:650;cursor:pointer}
+.sr-on input{width:22px;height:22px;flex:none;accent-color:var(--action)}
+.sr-f{display:grid;gap:4px;font-size:14px;font-weight:600;color:var(--text-muted)}
+.sr-f input{box-sizing:border-box;width:100%;min-height:48px;font-size:16px}
+.sr-day:has(.sr-on input:not(:checked)) .sr-f{display:none}
+.sr-closed{display:none;align-self:center;font-size:15px;color:var(--text-muted)}
+.sr-day:has(.sr-on input:not(:checked)) .sr-closed{display:block;grid-column:2/-1}
+.sr-quick{display:flex;flex-wrap:wrap;gap:8px;margin:12px 0}
+.sr-quick button{min-height:44px;padding:0 16px;border:1px solid var(--line);border-radius:999px;background:var(--surface);color:var(--action);font:inherit;font-size:15px;font-weight:650;cursor:pointer}
+.sr-rule{display:grid;grid-template-columns:minmax(0,1fr) 110px;gap:4px 16px;align-items:center;padding:14px 0;border-top:1px solid var(--line)}
+.sr-rule label{font-size:16px;font-weight:650}
+.sr-rule p{grid-column:1;margin:0;font-size:14px;color:var(--text-muted)}
+.sr-rule input{grid-column:2;grid-row:1/3;box-sizing:border-box;width:100%;min-height:48px;font-size:16px}
+.sr-note{font-size:14px;color:var(--text-muted)}
+@media(max-width:560px){
+  .sr-day{grid-template-columns:1fr 1fr}
+  .sr-f:has([type=number]){grid-column:1/-1;grid-template-columns:auto 92px;align-items:center;justify-content:start;gap:12px}
+  .sr-on{grid-column:1/-1;min-height:44px}
+  .sr-day:has(.sr-on input:not(:checked)){grid-template-columns:1fr auto}
+  .sr-day:has(.sr-on input:not(:checked)) .sr-on{grid-column:1}
+  .sr-day:has(.sr-on input:not(:checked)) .sr-closed{grid-column:2}
+}
+</style>
+</head>
+<body>
+{{ template "app_nav" (dict "Active" "staffs" "Account" $.Account) }}
+{{ template "auth_nav" . }}
+{{ template "staff_tabs" "schedule" }}
+<main class="page wide">
+{{ with .ScheduleRules }}
+<a class="back-link" href="/schedule?week={{ .Week }}">{{ icon "back" }}Schedule</a>
+<section class="card">
+  <h1>Open hours and rules</h1>
+  <p class="lead">Before you publish a week, AumKeeper checks it against these and tells you what doesn't fit. You always decide.</p>
+  {{ with .Error }}<div class="alert alert-error" role="alert">{{ . }}</div>{{ end }}
+  <form method="POST" action="/schedule/rules" id="sr-form">
+    <input type="hidden" name="week" value="{{ .Week }}">
+    <h2>When someone must be working</h2>
+    <p class="sr-note">A closing time before the opening time means the next day. The same time twice means 24 hours.</p>
+    <div class="sr-quick" data-quick hidden>
+      <button type="button" data-all="00:00-00:00">Open 24 hours every day</button>
+      <button type="button" data-copy>Make every day like Monday</button>
+    </div>
+    <ul class="sr-days">
+      {{ range $i, $d := .Days }}
+      <li class="sr-day" data-day>
+        <label class="sr-on"><input type="checkbox" name="open{{ $i }}" value="1"{{ if $d.Open }} checked{{ end }}>{{ $d.Name }}</label>
+        <label class="sr-f">Opens<input type="time" name="from{{ $i }}" value="{{ $d.From }}" aria-label="{{ $d.Name }} opens"></label>
+        <label class="sr-f">Closes<input type="time" name="to{{ $i }}" value="{{ $d.To }}" aria-label="{{ $d.Name }} closes"></label>
+        <label class="sr-f">People<input type="number" name="people{{ $i }}" min="1" max="200" inputmode="numeric" value="{{ $d.People }}" aria-label="People needed on {{ $d.Name }}"></label>
+        <span class="sr-closed">Closed</span>
+      </li>
+      {{ end }}
+    </ul>
+    <h2>Your rules</h2>
+    <p class="sr-note">Leave a rule empty to turn it off. Advance notice, rest and daily overtime laws differ by state and city, so check which apply to you.</p>
+    <div class="sr-rule">
+      <label for="sr-rest">Least rest between shifts, in hours</label>
+      <p>Catches someone who closes late and opens early.</p>
+      <input id="sr-rest" type="number" name="rest" min="0" max="24" inputmode="numeric" value="{{ .Rest }}" placeholder="Off">
+    </div>
+    <div class="sr-rule">
+      <label for="sr-daily">Longest day before overtime, in hours</label>
+      <p>For hourly staff, where overtime is counted by the day as well as the week. Overnight shifts count toward the day they start.</p>
+      <input id="sr-daily" type="number" name="daily" min="0" max="24" inputmode="numeric" value="{{ .Daily }}" placeholder="Off">
+    </div>
+    <div class="sr-rule">
+      <label for="sr-notice">Publish at least this many days ahead</label>
+      <p>Warns when a week goes out later than that.</p>
+      <input id="sr-notice" type="number" name="notice" min="0" max="60" inputmode="numeric" value="{{ .Notice }}" placeholder="Off">
+    </div>
+    <button class="btn btn-primary" type="submit">Save</button>
+  </form>
+</section>
+{{ end }}
+</main>
+<script>
+(function () {
+  var form = document.getElementById("sr-form");
+  if (!form) return;
+  var days = form.querySelectorAll("[data-day]");
+  function fields(d) { return d.querySelectorAll("input"); }
+  form.querySelector("[data-quick]").hidden = false;
+  form.querySelector("[data-all]").addEventListener("click", function () {
+    var t = this.dataset.all.split("-");
+    days.forEach(function (d) { var f = fields(d); f[0].checked = true; f[1].value = t[0]; f[2].value = t[1]; });
+  });
+  form.querySelector("[data-copy]").addEventListener("click", function () {
+    var m = fields(days[0]);
+    days.forEach(function (d) { var f = fields(d); f[0].checked = m[0].checked; f[1].value = m[1].value; f[2].value = m[2].value; f[3].value = m[3].value; });
+  });
+})();
+</script>
+</body>
+</html>
+{{ end }}

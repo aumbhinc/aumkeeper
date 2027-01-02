@@ -171,7 +171,8 @@ details.pu-card summary{cursor:pointer;font-weight:600;min-height:44px;display:f
   {{ if not $reader }}
   <section class="pu-card" aria-labelledby="pu-reorder">
     <h2 id="pu-reorder">Reorder list</h2>
-    {{ if $v.Reorder }}
+    {{ if $v.ReorderUnavailable }}<p class="pu-sub">The reorder list could not be loaded.</p>
+    {{ else if $v.Reorder }}
     <form method="post" action="/purchasing/orders">
       <input type="hidden" name="token" value="{{ $v.ReorderToken }}">
       <input type="hidden" name="action" value="reorder">
@@ -182,7 +183,8 @@ details.pu-card summary{cursor:pointer;font-weight:600;min-height:44px;display:f
           <span class="pu-num">Order {{ .Units }} at {{ currencySymbol }}{{ .UnitCost }}</span></li>
         {{ end }}
       </ul>
-      {{ if $v.Suppliers }}
+      {{ if $v.SuppliersUnavailable }}<p class="pu-sub">Suppliers could not be loaded.</p>
+      {{ else if $v.Suppliers }}
       <div class="pu-grid">
         <label class="pu-field">Supplier<select name="supplier" required>{{ range $v.Suppliers }}<option value="{{ .ID }}">{{ .Name }}</option>{{ end }}</select></label>
         <div class="pu-actions"><button class="pu-btn primary" type="submit">Make a draft order</button></div>
@@ -198,7 +200,8 @@ details.pu-card summary{cursor:pointer;font-weight:600;min-height:44px;display:f
 
   <section class="pu-card" aria-labelledby="pu-orders">
     <h2 id="pu-orders">Purchase orders</h2>
-    {{ if $v.Orders }}
+    {{ if $v.OrdersUnavailable }}<p class="pu-sub">Purchase orders could not be loaded.</p>
+    {{ else if $v.Orders }}
     <ul class="pu-list">
       {{ range $v.Orders }}
       <li><a class="pu-item" href="/purchasing/orders/{{ .ID }}">
@@ -236,19 +239,20 @@ details.pu-card summary{cursor:pointer;font-weight:600;min-height:44px;display:f
 
   <section class="pu-card" aria-labelledby="pu-suppliers">
     <h2 id="pu-suppliers">Suppliers</h2>
-    {{ if $v.Suppliers }}
+    {{ if $v.SuppliersUnavailable }}<p class="pu-sub">Suppliers could not be loaded.</p>
+    {{ else if $v.Suppliers }}
     {{ if not $reader }}<p class="pu-sub"><a href="/bulk-edit/suppliers">Change several suppliers at once</a></p>{{ end }}
     <ul class="pu-list">
       {{ range $i, $s := $v.Suppliers }}{{ if lt $i 10 }}
       <li><a class="pu-item" href="/purchasing/suppliers/{{ .ID }}">
-          <span class="pu-name">{{ .Name }}<small>{{ with .Terms }}{{ . }} · {{ end }}on order {{ .OnOrder }} · not billed yet {{ .Unbilled }}</small></span>
-          <span class="pu-num">{{ if .OwesSomething }}<span class="pu-owed">{{ .Owed }} owed</span>{{ else }}Nothing owed{{ end }}</span></a>
+          <span class="pu-name">{{ .Name }}<small>{{ with .Terms }}{{ . }}{{ if not $v.BalancesUnavailable }} · {{ end }}{{ end }}{{ if not $v.BalancesUnavailable }}on order {{ .OnOrder }} · not billed yet {{ .Unbilled }}{{ end }}</small></span>
+          <span class="pu-num">{{ if $v.BalancesUnavailable }}Balance unavailable{{ else if .OwesSomething }}<span class="pu-owed">{{ .Owed }} owed</span>{{ else }}Nothing owed{{ end }}</span></a>
         {{ if not $reader }}<form method="post" action="/purchasing/suppliers/{{ .ID }}/archive"><button class="pu-btn" type="submit" aria-label="Archive {{ .Name }}">Archive</button></form>{{ end }}</li>
       {{ end }}{{ end }}
     </ul>
     {{ else }}<p class="pu-sub">No suppliers yet.</p>{{ end }}
     <div class="pu-actions"><a class="pu-btn" href="/purchasing/suppliers">All suppliers</a>{{ if gt (len $v.Suppliers) 10 }}<span class="pu-sub">Showing 10 of {{ len $v.Suppliers }}</span>{{ end }}{{ if not $reader }}<a class="pu-btn" href="/purchasing/import">Add several suppliers</a>{{ end }}</div>
-    {{ if not $reader }}{{ $typed := $v.NewSupplier }}<details class="pu-card"{{ if or $typed (not $v.Suppliers) }} open{{ end }}>
+    {{ if not $reader }}{{ $typed := $v.NewSupplier }}<details class="pu-card"{{ if or $typed (and (not $v.Suppliers) (not $v.SuppliersUnavailable)) }} open{{ end }}>
       <summary>Add a supplier</summary>
       <form method="post" action="/purchasing/suppliers" class="pu-line">
         <label class="pu-field">Name<input name="name" maxlength="120"{{ with $typed }} value="{{ .Name }}"{{ end }} required></label>

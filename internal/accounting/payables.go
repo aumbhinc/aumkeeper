@@ -21,6 +21,7 @@ import (
 
 // Errors vendor payments return, besides Post's and the receipt errors.
 var (
+	ErrBeforeBill = fmt.Errorf("%w: transaction precedes bill", ErrInvalidJournal)
 	// ErrOverpayment means more was applied to a bill than is still owed
 	// on it. Nothing is posted.
 	ErrOverpayment = errors.New("accounting: more than is still owed on the bill")
@@ -157,7 +158,7 @@ func lockBills(ctx context.Context, tx pgx.Tx, workspaceID, payable int64, keys 
 	bySource := make(map[string]int64, len(list))
 	for _, f := range list {
 		if on.Format(time.DateOnly) < f.date.Format(time.DateOnly) {
-			return nil, fmt.Errorf("%w: dated %s, before its bill of %s", ErrInvalidJournal,
+			return nil, fmt.Errorf("%w: dated %s, before its bill of %s", ErrBeforeBill,
 				on.Format(time.DateOnly), f.date.Format(time.DateOnly))
 		}
 		bySource[f.source] = f.id

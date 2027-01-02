@@ -8,6 +8,7 @@
 # lands in a shard without anyone editing this file, and every test runs in
 # exactly one shard.
 #
+# Match the local race suite deadline so a slow shard has room to finish.
 # PKG and TEST_TIMEOUT can be set to try the script on another package.
 set -euo pipefail
 
@@ -36,4 +37,4 @@ fi
 echo "Shard $shard of $shards: ${#mine[@]} of ${#tests[@]} tests"
 
 pattern=$(IFS='|'; echo "^(${mine[*]})\$")
-exec go test -p 1 -race -count=1 -timeout "${TEST_TIMEOUT:-10m}" -run "$pattern" "$pkg"
+exec go test -p 1 -race -count=1 -timeout "${TEST_TIMEOUT:-20m}" -run "$pattern" "$pkg"

@@ -138,7 +138,7 @@ func TestPartPaymentAndVendorCredit(t *testing.T) {
 	early := over
 	early.Ref, early.Date = "chk-103", receiptDay.AddDate(0, 0, -1)
 	early.Bills = []accounting.BillAmount{{BillKey: "inv-1001", Cents: 100}}
-	if _, err := accounting.PayBills(ctx, pool, early, owner); !errors.Is(err, accounting.ErrInvalidJournal) {
+	if _, err := accounting.PayBills(ctx, pool, early, owner); !errors.Is(err, accounting.ErrInvalidJournal) || !errors.Is(err, accounting.ErrBeforeBill) {
 		t.Errorf("payment dated before its bill: %v", err)
 	}
 	if n := count(t, pool, `SELECT COUNT(*) FROM accounting_journals WHERE workspace_id = $1`, a.ws); n != 3 {
