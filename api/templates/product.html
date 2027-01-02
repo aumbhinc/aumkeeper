@@ -180,6 +180,9 @@ details.pack .body h3{font-size:15px;margin:14px 0 8px}
         </div>
         <div class="full">{{ template "product_master" $f }}</div>
         <div class="full"><label class="f"><input type="checkbox" id="madeToOrder" name="madeToOrder" value="1"{{ if $f.MadeToOrder }} checked{{ end }}{{ if not $v.CanPrice }} disabled{{ end }}> Made to order (don't track stock)</label></div>
+        {{ if and $v.CanPrice $f.MadeToOrder $v.Error (eq $v.Section "details") }}
+        <div class="full"><label class="f"><input type="checkbox" name="confirmFreeDish" value="1"> Allow this item to sell at {{ currency 0.0 }} with no stock limit</label></div>
+        {{ end }}
         <div><label class="f" for="reorderLevel">Reorder when stock reaches <span class="hint">(0 = don't track)</span></label><input class="in num" id="reorderLevel" name="reorderLevel" inputmode="numeric" value="{{ $f.ReorderLevel }}"></div>
       </div>
       </details>

@@ -592,6 +592,17 @@ func (h *ProductsHandler) saveDetails(w http.ResponseWriter, r *http.Request, id
 	if e.Tax = tax; !canPrice(r) {
 		e.Tax = nil // like the price, not a member's to change
 	}
+	if canPrice(r) && e.MadeToOrder && domain.Cents(e.Price) == 0 && r.PostFormValue("confirmFreeDish") != "1" {
+		cur, err := h.ProductService.GetProduct(r.Context(), workspaceID(r), id)
+		if err != nil {
+			h.productError(w, r, id, &f, "details", err)
+			return
+		}
+		if !cur.MadeToOrder || domain.Cents(cur.Price) != 0 {
+			h.detail(w, r, id, http.StatusUnprocessableEntity, &f, "details", "This item will sell for free with no stock limit. Set a price or confirm the free sale under Made to order.")
+			return
+		}
+	}
 	if canPrice(r) && e.Cost > 0 && r.PostFormValue("confirmBelowCost") != "1" {
 		// Only a change to the price or cost needs confirming; saving
 		// other details of a product already priced below cost does not.
