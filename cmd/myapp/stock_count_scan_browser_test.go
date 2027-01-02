@@ -137,6 +137,23 @@ func TestStockCountScanInBrowser(t *testing.T) {
 
 	enter("000000000000")
 	says("No product has the code 000000000000")
+	wait(`document.activeElement.name === "name"`) // it asks what the code is
+	run(chromedp.Click("#learn-skip", chromedp.ByQuery))
+	focused("scan-box")
+
+	// A new barcode is named once and counted, then known.
+	enter("012345678905")
+	wait(`document.activeElement.name === "name"`)
+	run(chromedp.SendKeys(`#learn input[name="name"]`, "Learned item", chromedp.ByQuery),
+		chromedp.Click(`#learn button[type="submit"]`, chromedp.ByQuery))
+	wait(`document.getElementById("learn").hidden && document.activeElement.name.startsWith("count-")`)
+	enter("6")
+	focused("scan-box")
+	enter("012345678905")
+	says("Learned item. Type the number on the shelf.")
+	wait(`document.activeElement.value === "6"`)
+	enter("")
+	focused("scan-box")
 	enter("CASE-24")
 	says("Case of 24: 24 units")
 	// The cursor goes to the product's box for that pack (#458).
@@ -191,7 +208,7 @@ func TestStockCountScanInBrowser(t *testing.T) {
 	value(2, "5")
 	value(99, "1")
 	wait(`document.querySelector('input[name="since"]').value === "` + since + `"`)
-	wait(`document.getElementById("scan-restored").textContent.startsWith("100 numbers")`)
+	wait(`document.getElementById("scan-restored").textContent.startsWith("101 numbers")`)
 
 	run(chromedp.Click(`form.sc-card button[type="submit"]`, chromedp.ByQuery),
 		chromedp.WaitVisible(`button[value="post"]`, chromedp.ByQuery))

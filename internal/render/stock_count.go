@@ -57,6 +57,7 @@ type CountProductRow struct {
 	Held      int    // units on open orders, already out of Stock
 	Seen      string // the newest movement that Stock has in it, sent with the number
 	Packs     []domain.CountPack
+	Draft     bool // not for sale yet
 }
 
 // CountSummaryRow is a count in the recent list.
@@ -104,6 +105,7 @@ type CountReview struct {
 
 	Areas       []CountAreaRow
 	PartAreas   int            // products that some areas have no number for
+	Drafts      int            // products that are not for sale yet
 	JoinedInto  int            // the count this one was added to
 	JoinTo      []OpenCountRow // older open counts it can be added to
 	JoinFrom    []OpenCountRow // newer ones that can be added to this
@@ -146,4 +148,5 @@ type CountLineRow struct {
 	Areas              []domain.CountLineArea
 	Missing            string // the areas without a number for it
 	Between            bool   // stock moved after one area was counted and before another
+	Draft              bool   // not for sale yet
 }
