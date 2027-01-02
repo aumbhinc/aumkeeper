@@ -45,7 +45,7 @@ func TestKitchenLayoutPutsFoodFirst(t *testing.T) {
 		t.Error("search description is not the short text")
 	}
 	last := -1
-	for _, want := range []string{`/b/logo`, "Store open 24 hours", "5:00 AM – 8:00 PM daily", `/b/banner`, `aria-label="Categories"`,
+	for _, want := range []string{`/b/logo`, "data-aum-open", "Store open 24 hours", "5:00 AM – 8:00 PM daily", `/b/banner`, `aria-label="Categories"`,
 		">Family Meals <span", `/p/2?v=7`, `name="qty_2"`, `name="qty_1"`, ">More</h3>", "Sold out", "View cart · 2 items · $3.98", "How pickup works", "Pickup details", "First sentence. Second one!"} {
 		i := strings.Index(page, want)
 		if i < 0 {
