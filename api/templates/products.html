@@ -259,7 +259,7 @@ dialog.sheet.closing::backdrop{animation:fade .22s ease reverse forwards}
     <h1 id="title">Products</h1>
     {{ if .Products }}<a href="/products/photos" style="display:inline-flex;align-items:center;min-height:44px;margin:-6px 0 -6px auto;color:var(--action);font-weight:600">Add photos</a>{{ end }}
     <div class="head-actions">
-      {{ if .Account.CanManageCash }}<a class="btn plain" href="/products/counts">Count stock</a>{{ end }}
+      <a class="btn plain" href="/products/counts">Count stock{{ with .CountsToCheck }} ({{ . }} to check){{ end }}</a>
       {{ if .Account.CanManageCash }}<a class="btn plain" href="/pricing-checks">Pricing checks</a>{{ end }}
       {{ if .Account.CanManageCash }}<a class="btn plain" href="/products/import">Import products</a>{{ end }}
       <a class="btn primary" href="/addproduct">Add product</a>
@@ -336,7 +336,7 @@ dialog.sheet.closing::backdrop{animation:fade .22s ease reverse forwards}
   {{ end }}
 
   {{ if $s.Uncounted }}<p class="restock-note above" id="uncounted-note" hidden>
-    Nobody has counted these products yet, so AumKeeper can’t say how many you have, and they can’t be sold until they are counted or a delivery is received.{{ if .ProductsCanSeeCost }} <a href="/products/counts">Count stock</a>{{ else }} Ask an owner or admin to count stock.{{ end }}
+    Nobody has counted these products yet, so AumKeeper can’t say how many you have, and they can’t be sold until they are counted or a delivery is received. <a href="/products/counts">Count stock</a>
   </p>{{ end }}
   {{ if $s.NoPhoto }}<p class="restock-note above" id="nophoto-note" hidden><a class="btn primary" id="photograph" href="/products/photograph">Photograph these</a></p>{{ end }}
   <section class="list" id="list" aria-label="Products"{{ if .ProductsPaged }} data-found="{{ .ProductsFound }}" data-next="{{ .ProductsNext }}"{{ end }}>
@@ -383,7 +383,7 @@ dialog.sheet.closing::backdrop{animation:fade .22s ease reverse forwards}
 
 <nav class="toolbar" data-fab-bar aria-label="Actions">
   <a class="btn plain" href="/products/catalog">Share</a>
-  {{ if .Account.CanManageCash }}<a class="btn plain" href="/products/counts">Count</a>{{ end }}
+  <a class="btn plain" href="/products/counts">Count{{ with .CountsToCheck }} ({{ . }} to check){{ end }}</a>
   <a class="btn primary" href="/addproduct">
     <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="round" aria-hidden="true"><path d="M12 5v14M5 12h14"/></svg>
     Add product

@@ -270,6 +270,8 @@ type RenderData struct {
 	// ProductsCanSeeCost is set for owners and admins: cost, margin and
 	// stock value are shown only to them.
 	ProductsCanSeeCost bool
+	// CountsToCheck is how many counts staff sent that nobody checked yet.
+	CountsToCheck int
 	// ProductDetail is the product page (/products/{id}).
 	ProductDetail ProductDetailView
 	// MyDay is the My day page.

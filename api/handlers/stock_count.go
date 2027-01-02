@@ -17,13 +17,15 @@ import (
 	"aumkeeper/internal/services"
 )
 
-// StockCountHandler serves shelf counts for owners and admins (#432):
+// StockCountHandler serves shelf counts (#432). Members count; owners and
+// admins also check and post (see stock_count_staff.go):
 //
 //	GET  /products/counts        recent counts and the new count form
 //	POST /products/counts        save a draft count, then review it
 //	GET  /products/counts/{id}   review expected vs counted
 //	GET  /products/counts/rows   more of a large catalog's products (#1395)
-//	POST /products/counts/{id}   action=post|discard|leave-out|undo|join|remove-area
+//	POST /products/counts/{id}   action=post|discard|leave-out|undo|join|remove-area|
+//	                            recheck|leave-unsure
 //	GET  /products/counts/{id}/{list}  changes.csv or left-out.csv
 //	GET  /products/counts/file   count from a file (#1747)
 //	POST /products/counts/file   read it into a draft count
@@ -41,20 +43,27 @@ func NewStockCountHandler(r *render.Renderer, db repository.StockCountDB, loc *t
 }
 
 var stockCountNotices = map[string]string{
-	"posted":    "Count posted. Stock now matches your shelves, and each change is in the product's history.",
-	"already":   "This count is already closed (posted or discarded), so nothing changed.",
-	"discarded": "Count discarded. Stock was not changed.",
-	"adjusted":  "Changes posted. Each one is in the product's history.",
-	"undone":    "Undone. Stock was put back with new entries in each product's history, and the original count is kept.",
-	"left-out":  "Products counted again since were left out. The rest can be posted.",
-	"added":     "Added. Each product's areas are added together below.",
-	"removed":   "Area removed. Its numbers are no longer in this count.",
+	"posted":      "Count posted. Stock now matches your shelves, and each change is in the product's history.",
+	"already":     "This count is already closed (posted or discarded), so nothing changed.",
+	"discarded":   "Count discarded. Stock was not changed.",
+	"adjusted":    "Changes posted. Each one is in the product's history.",
+	"undone":      "Undone. Stock was put back with new entries in each product's history, and the original count is kept.",
+	"left-out":    "Products counted again since were left out. The rest can be posted.",
+	"left-unsure": "The numbers nobody was sure of were left out. Those products keep the stock they had.",
+	"added":       "Added. Each product's areas are added together below.",
+	"removed":     "Area removed. Its numbers are no longer in this count.",
+	"rechecked":   "New number saved.",
 }
 
 func (h *StockCountHandler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	acct, ok := AccountFrom(r.Context())
-	if !ok || !acct.CanManageTeam() {
-		http.Error(w, "Only the workspace owner or an admin can count stock.", http.StatusForbidden)
+	if !ok || !mayCount(acct) {
+		http.Error(w, "You can't count stock here.", http.StatusForbidden)
+		return
+	}
+	manager := acct.CanManageTeam()
+	if !manager && (r.URL.Path == countFilePath || r.URL.Path == countSheetPath || r.PathValue("list") != "") {
+		http.Error(w, "Only the workspace owner or an admin can do this.", http.StatusForbidden)
 		return
 	}
 	switch {
@@ -91,7 +100,9 @@ func (h *StockCountHandler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	case r.Method == http.MethodGet:
 		h.review(w, r, id, http.StatusOK, "")
 	case r.Method == http.MethodPost:
-		h.act(w, r, acct, id)
+		if manager || h.staffMay(w, r, acct, id) {
+			h.act(w, r, acct, id)
+		}
 	default:
 		http.Error(w, http.StatusText(http.StatusMethodNotAllowed), http.StatusMethodNotAllowed)
 	}
@@ -121,6 +132,8 @@ func (h *StockCountHandler) render(w http.ResponseWriter, r *http.Request, statu
 		log.Println("❌ Stock count tokens:", err)
 	}
 	v.Closed = closed
+	acct, _ := AccountFrom(r.Context())
+	v.Blind = !acct.CanManageTeam()
 	h.Renderer.RenderStatus(w, status, "stock_count", &render.RenderData{
 		Account: accountFor(r), Title: title, Description: "Count your shelves and fix stock differences",
 		Page: "products", StockCount: v,
@@ -148,7 +161,10 @@ func (h *StockCountHandler) list(w http.ResponseWriter, r *http.Request, status 
 	if err == nil {
 		products, err = h.countable(r, &v, entered)
 	}
-	if err == nil {
+	blind := !canPrice(r)
+	if err == nil && blind {
+		v.Recent, err = h.staffRecent(r, actor(r).Email)
+	} else if err == nil {
 		var recent []repository.StockCountSummary
 		recent, err = repository.RecentStockCounts(r.Context(), h.DB, workspaceID(r), 20)
 		for _, c := range recent {
@@ -175,10 +191,11 @@ func (h *StockCountHandler) list(w http.ResponseWriter, r *http.Request, status 
 		status, products = http.StatusInternalServerError, nil
 	}
 	for _, p := range products {
-		row := render.CountProductRow{ID: p.ID, Name: p.Name, SKU: p.SKU, Unit: p.Unit, Stock: p.Stock, Packs: packs[p.ID], Draft: p.Draft,
+		row := render.CountProductRow{ID: p.ID, Name: p.Name, SKU: p.SKU, Unit: p.Unit, Stock: p.Stock, Packs: packs[p.ID], Draft: p.Draft, Blind: blind,
 			Entered: entered[p.ID], Held: held[p.ID], Seen: strconv.FormatInt(p.LastMove, 10)}
 		if row.Entered != "" { // counted against what the form showed before
 			row.Seen = r.PostFormValue(fmt.Sprintf("seen-%d", p.ID))
+			row.Unsure = r.PostFormValue(fmt.Sprintf("unsure-%d", p.ID)) != ""
 		}
 		v.Products = append(v.Products, row)
 	}
@@ -187,6 +204,7 @@ func (h *StockCountHandler) list(w http.ResponseWriter, r *http.Request, status 
 
 func (h *StockCountHandler) create(w http.ResponseWriter, r *http.Request, acct domain.Account) {
 	counted, seen := map[int]int{}, repository.SeenMoves{}
+	var unsure []int
 	entered := map[int]string{}
 	for key, vals := range r.PostForm {
 		if pid, ok := strings.CutPrefix(key, "count-"); ok && len(vals) > 0 {
@@ -207,6 +225,9 @@ func (h *StockCountHandler) create(w http.ResponseWriter, r *http.Request, acct 
 			return
 		}
 		counted[id] = n
+		if r.PostFormValue("unsure-"+pid) != "" {
+			unsure = append(unsure, id)
+		}
 		if last, err := strconv.ParseInt(r.PostFormValue("seen-"+pid), 10, 64); err == nil && last >= 0 {
 			seen[id] = last
 		}
@@ -234,7 +255,7 @@ func (h *StockCountHandler) create(w http.ResponseWriter, r *http.Request, acct 
 		since = -1 // a form opened before it carried this
 	}
 	id, err := repository.SaveStockCount(r.Context(), h.DB, workspaceID(r),
-		repository.StockCountDraft{Kind: domain.CountShelf, Numbers: counted, Note: note, Token: token, Since: since, Seen: seen, Area: area}, acct.User)
+		repository.StockCountDraft{Kind: domain.CountShelf, Numbers: counted, Note: note, Token: token, Since: since, Seen: seen, Area: area, Unsure: unsure}, acct.User)
 	switch {
 	case errors.Is(err, repository.ErrNotFound):
 		h.list(w, r, http.StatusBadRequest, "One of those products is no longer in your catalog. Refresh and count again.", entered)
@@ -279,6 +300,17 @@ func (h *StockCountHandler) reviewAdding(w http.ResponseWriter, r *http.Request,
 		return
 	}
 	cv.ReplaceInto = replaceInto
+	if acct, _ := AccountFrom(r.Context()); !acct.CanManageTeam() {
+		if !workedOn(c, acct.User.Email) {
+			http.NotFound(w, r)
+			return
+		}
+		h.staffReview(w, r, c, cv, status, errMsg, acct.User.Email)
+		return
+	}
+	if cv.Draft {
+		cv.Recheck = recheckRows(c, "")
+	}
 	var held map[int]int
 	if cv.Draft {
 		if held, err = repository.HeldWhenCounted(r.Context(), h.DB, workspaceID(r), c.ID); err != nil {
@@ -294,6 +326,10 @@ func (h *StockCountHandler) reviewAdding(w http.ResponseWriter, r *http.Request,
 			Current: l.Current, KeepResult: l.Current + l.Variance(), Held: held[l.ProductID], Areas: l.Areas, Draft: l.Draft}
 		if l.Draft {
 			cv.Drafts++
+		}
+		if l.Unsure && cv.Draft {
+			row.Unsure = true
+			cv.Unsure++
 		}
 		if row.Missing = missingAreas(c, l); row.Missing != "" {
 			cv.PartAreas++
@@ -373,6 +409,12 @@ func (h *StockCountHandler) act(w http.ResponseWriter, r *http.Request, acct dom
 		into, _ := strconv.Atoi(r.PostFormValue("into"))
 		h.join(w, r, id, into, r.PostFormValue("area"), r.PostFormValue("replace") == "1")
 		return
+	case "recheck":
+		h.recheck(w, r, id)
+		return
+	case "leave-unsure":
+		h.acted(w, r, id, repository.LeaveOutUnsure(r.Context(), h.DB, workspaceID(r), id), back+"?done=left-unsure")
+		return
 	case "remove-area":
 		area, _ := strconv.ParseInt(r.PostFormValue("remove"), 10, 64)
 		err := repository.RemoveCountArea(r.Context(), h.DB, workspaceID(r), id, area)
@@ -406,6 +448,7 @@ func (h *StockCountHandler) act(w http.ResponseWriter, r *http.Request, acct dom
 	var stale *repository.ErrCountStale
 	var below *repository.ErrStockBelowZero
 	var unknown *repository.ErrCountUnknown
+	var unsure *repository.ErrCountUnsure
 	switch {
 	case errors.Is(err, repository.ErrNotFound):
 		http.NotFound(w, r)
@@ -413,6 +456,8 @@ func (h *StockCountHandler) act(w http.ResponseWriter, r *http.Request, acct dom
 		http.Redirect(w, r, back+"?done=already", http.StatusSeeOther)
 	case errors.Is(err, repository.ErrCountNeedsDecision):
 		h.review(w, r, id, http.StatusConflict, "Stock changed for some products after you counted them. Choose how to apply each one, then post again.")
+	case errors.As(err, &unsure):
+		h.review(w, r, id, http.StatusConflict, fmt.Sprintf("%s must be counted again first. Nothing was changed.", unsure.Product))
 	case errors.As(err, &stale):
 		h.review(w, r, id, http.StatusConflict, stale.Product+" was counted again since. Leave out the products counted again, then post the rest.")
 	case errors.As(err, &unknown):

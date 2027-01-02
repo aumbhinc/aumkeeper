@@ -115,15 +115,13 @@ func TestStockCount(t *testing.T) {
 		return b.do(http.MethodPost, "/products/counts/"+strconv.Itoa(id), form).Result()
 	}
 
-	t.Run("members cannot count", func(t *testing.T) {
-		if rec := clerk.do(http.MethodGet, "/products/counts", nil); rec.Code != http.StatusForbidden {
-			t.Errorf("GET: %d, want 403", rec.Code)
+	// What a member can do with a count is in TestStockCountStaff (#458).
+	t.Run("members can open it", func(t *testing.T) {
+		if page := clerk.page("/products/counts"); strings.Contains(page, "expected") {
+			t.Error("a member should not be told how many to expect")
 		}
-		if _, res := create(clerk, "m1", map[int]string{apples: "1"}); res.StatusCode != http.StatusForbidden {
-			t.Errorf("POST: %d, want 403", res.StatusCode)
-		}
-		if strings.Contains(clerk.page("/products"), "/products/counts") {
-			t.Error("members should not see the Count stock link")
+		if !strings.Contains(clerk.page("/products"), "/products/counts") {
+			t.Error("members should see the Count stock link")
 		}
 		if !strings.Contains(office.page("/products"), "/products/counts") {
 			t.Error("owners should see the Count stock link")

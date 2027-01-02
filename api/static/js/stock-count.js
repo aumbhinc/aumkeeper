@@ -67,7 +67,16 @@
       : String(fields.reduce((n, f) => n + (parseInt(f.value, 10) || 0) * Number(f.dataset.units), 0));
     keep(input);
   }
+  // "Not sure" is offered once there is a number, and is kept with it.
+  const unsureOf = input => input.closest('li').querySelector('.sc-unsure input');
+  function showUnsure(input) {
+    const box = unsureOf(input);
+    if (!box) return;
+    if (input.value === '') box.checked = false;
+    box.closest('label').hidden = input.value === '';
+  }
   function showPacks(li) {
+    showUnsure(li.querySelector('input[name^="count-"]'));
     const packs = li.querySelector('.sc-packs');
     if (!packs) return;
     packs.hidden = false;
@@ -109,6 +118,8 @@
     if (!e) return false;
     if (e.s === undefined) Object.assign(e, { s: pageSince, m: input.dataset.seen });
     input.value = e.v;
+    if (unsureOf(input)) unsureOf(input).checked = !!e.u;
+    showUnsure(input);
     seen(input);
     syncPacks(input);
     return true;
@@ -151,6 +162,8 @@
     if (input.value === '') delete draft.n[id];
     else if (draft.n[id]?.s !== undefined) draft.n[id].v = input.value;
     else draft.n[id] = { v: input.value, s: pageSince, m: input.dataset.seen };
+    showUnsure(input);
+    if (draft.n[id]) draft.n[id].u = unsureOf(input)?.checked || undefined;
     seen(input);
     useSince();
     save();
@@ -218,6 +231,7 @@
   form.addEventListener('input', e => {
     if (countInput(e.target)) remember(e.target);
     else if (packInput(e.target)) countPacks(e.target);
+    else if (e.target.matches('.sc-unsure input')) keep(e.target.closest('li').querySelector('input[name^="count-"]'));
   });
   form.addEventListener('submit', () => {
     useSince();
@@ -240,7 +254,7 @@
     if (!confirm('Clear all the numbers typed for this count?')) return;
     draft = { n: {}, sent: {} };
     save();
-    for (const input of list.querySelectorAll('input[name^="count-"]')) { input.value = ''; seen(input); syncPacks(input); }
+    for (const input of list.querySelectorAll('input[name^="count-"]')) { input.value = ''; seen(input); syncPacks(input); showUnsure(input); }
     since.value = pageSince;
     restored.textContent = '';
     status.textContent = '';
@@ -508,7 +522,7 @@
   // Enter in a count box never sends the form, even when the cursor moved
   // into the box between the key going down and its character arriving.
   list.addEventListener('keypress', e => {
-    if (e.key === 'Enter' && (countInput(e.target) || packInput(e.target))) e.preventDefault();
+    if (e.key === 'Enter' && e.target.matches('input')) e.preventDefault();
   });
 
   // Finding a product in a large catalog asks the server. Rows already on

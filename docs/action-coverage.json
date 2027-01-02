@@ -871,11 +871,11 @@
       "route": "POST /products/counts",
       "job": "purchasing",
       "service": "handlers.StockCountHandler",
-      "permission": "owner-admin",
+      "permission": "member",
       "status": "exception:physical",
       "tool": "",
       "autonomy": "none",
-      "note": "A person counts the shelf; recording the count has no tool yet."
+      "note": "Staff count the shelf without seeing what is expected; an owner or admin posts it (#458). Recording the count has no tool yet."
     },
     {
       "key": "POST /products/counts/file",
@@ -895,7 +895,7 @@
       "route": "POST /products/counts/learn",
       "job": "purchasing",
       "service": "services.ProductService",
-      "permission": "owner-admin",
+      "permission": "member",
       "status": "exception:physical",
       "tool": "",
       "autonomy": "none",
@@ -907,11 +907,11 @@
       "route": "POST /products/counts/{id}",
       "job": "purchasing",
       "service": "handlers.StockCountHandler",
-      "permission": "owner-admin",
+      "permission": "member",
       "status": "exception:physical",
       "tool": "",
       "autonomy": "none",
-      "note": "A person counts the shelf; recording the count, or adding one area's count to another, has no tool yet (#458)."
+      "note": "Members count again, add an area and discard their own; posting, undo and leaving out are for owners and admins (#458). No tool yet."
     },
     {
       "key": "GET /products/counts",

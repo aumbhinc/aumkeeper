@@ -37,8 +37,10 @@ a{color:var(--action)}
 .sc-item:first-child{border-top:0}
 .sc-name{flex:1;min-width:0;overflow-wrap:anywhere}
 .sc-name small,.sc-sub{display:block;color:var(--text-muted);font-size:.8125rem}
-.sc-item input{font:inherit;font-size:16px;width:96px;min-height:44px;padding:8px 10px;border:1px solid var(--field-border);border-radius:10px;background:var(--bg);color:var(--text);text-align:right}
+.sc-item input[type=number]{font:inherit;font-size:16px;width:96px;min-height:44px;padding:8px 10px;border:1px solid var(--field-border);border-radius:10px;background:var(--bg);color:var(--text);text-align:right}
 .sc-note{font:inherit;font-size:16px;min-height:44px;padding:8px 12px;border:1px solid var(--field-border);border-radius:10px;background:var(--bg);color:var(--text);width:100%}
+.sc-unsure{flex-basis:100%}
+.sc-unsure[hidden]{display:none}
 .sc-learn{display:flex;flex-direction:column;gap:10px}
 .sc-learn[hidden],#learn[hidden]{display:none}
 .sc-packs{flex-basis:100%}
@@ -81,7 +83,11 @@ textarea.sc-note{min-height:112px;resize:vertical}
 {{ template "products_tabs" "products" }}
 {{ $v := .StockCount }}
 <main class="sc-wrap" id="stock-count" data-business="{{ $v.Business }}" data-closed="{{ range $v.Closed }}{{ . }} {{ end }}">
-{{ with $v.Count }}
+{{ with $v.Count }}{{ if .Blind }}
+  {{ with $v.Notice }}<div class="sc-banner ok" role="status">{{ . }}</div>{{ end }}
+  {{ with $v.Error }}<div class="sc-banner problem" role="alert">{{ . }}</div>{{ end }}
+  {{ template "stock_count_staff" . }}
+{{ else }}
   <div>
     <h1>{{ if .Adjust }}Stock changes{{ else if .Undo }}Undo{{ else }}Stock count{{ end }} #{{ .ID }}</h1>
     <p class="sc-lead">{{ .Status }} · {{ if or .Adjust .Undo }}by{{ else }}counted by{{ end }} {{ .CreatedBy }}, {{ .CreatedAt }}{{ if .PostedAt }} · posted by {{ .PostedBy }}, {{ .PostedAt }}{{ end }}{{ with .Source }} · from {{ . }}{{ end }}{{ with .Note }} · {{ . }}{{ end }}</p>
@@ -134,27 +140,8 @@ textarea.sc-note{min-height:112px;resize:vertical}
     {{ if .Draft }}<div class="sc-actions"><a class="sc-btn" href="/products/counts?into={{ .ID }}">Count another area</a></div>{{ end }}
   </section>
   {{ end }}
-  {{ if and .Draft (or .JoinTo .JoinFrom) }}
-  <section class="sc-card" aria-labelledby="join-title">
-    <h2 id="join-title">Part of the same count?</h2>
-    <p class="sc-lead">When one product is in two places, add the counts together. Posted one after the other, the second would replace the first.</p>
-    {{ if .ReplaceInto }}
-    <form method="post" action="/products/counts/{{ .ID }}" class="sc-actions">
-      <input type="hidden" name="action" value="join"><input type="hidden" name="replace" value="1"><input type="hidden" name="into" value="{{ .ReplaceInto }}"><input type="hidden" name="area" value="{{ .Area }}">
-      <button class="sc-btn" type="submit">Replace the numbers in #{{ .ReplaceInto }}</button>
-    </form>
-    {{ end }}
-    {{ if .JoinTo }}
-    <form method="post" action="/products/counts/{{ .ID }}" class="sc-set">
-      <input type="hidden" name="action" value="join">
-      {{ if not .Areas }}<label class="sc-label">Area you counted here <input class="sc-note" type="text" name="area" maxlength="60" required value="{{ .Area }}" placeholder="For example: Stock room"></label>{{ end }}
-      <label class="sc-label">Add to <select class="sc-note" name="into">{{ range .JoinTo }}<option value="{{ .ID }}">#{{ .ID }}{{ with .Areas }} · {{ . }}{{ end }} · {{ .When }}</option>{{ end }}</select></label>
-      <div class="sc-actions"><button class="sc-btn" type="submit">Add this count to it</button></div>
-    </form>
-    {{ end }}
-    {{ with .JoinFrom }}<p class="sc-sub">Also open: {{ range $i, $o := . }}{{ if $i }}, {{ end }}<a href="/products/counts/{{ $o.ID }}">#{{ $o.ID }}{{ with $o.Areas }} · {{ . }}{{ end }}</a>{{ end }}. Open it to add it to this one.</p>{{ end }}
-  </section>
-  {{ end }}
+  {{ template "stock_count_join" . }}
+  {{ if .Recheck }}{{ template "stock_count_recheck" . }}{{ end }}
   <form method="post" action="/products/counts/{{ .ID }}" class="sc-card">
     <input type="hidden" name="seen" value="{{ .Seen }}">
     <input type="hidden" name="kind" value="{{ if .Adjust }}adjustment{{ else }}count{{ end }}">
@@ -193,6 +180,7 @@ textarea.sc-note{min-height:112px;resize:vertical}
         </div>
         {{ with .Areas }}<span class="sc-sub">{{ range $i, $a := . }}{{ if $i }} + {{ end }}{{ $a.Name }} {{ $a.Counted }}{{ end }}</span>{{ end }}
         {{ if .Draft }}<span class="sc-sub">Not for sale yet. <a href="/products/{{ .ProductID }}">Add its price and make it active</a></span>{{ end }}
+        {{ if .Unsure }}<span class="sc-sub">Not sure: count it again above.</span>{{ end }}
         {{ with .Missing }}<span class="sc-sub">No number for {{ . }}.</span>{{ end }}
         {{ if not $v.Count.Adjust }}{{ with .Held }}<span class="sc-sub">{{ . }} in open orders {{ if eq . 1 }}is{{ else }}are{{ end }} not part of Expected. If your count included {{ if eq . 1 }}it{{ else }}them{{ end }}, discard this count and count again without {{ if eq . 1 }}it{{ else }}them{{ end }}.</span>{{ end }}{{ end }}
         {{ if $v.Count.Adjust }}{{ with .ChangeNote }}<span class="sc-sub">{{ . }}</span>{{ end }}{{ end }}
@@ -222,7 +210,7 @@ textarea.sc-note{min-height:112px;resize:vertical}
     </div>
     {{ if .Draft }}
     <div class="sc-actions">
-      {{ if not .Stale }}<button class="sc-btn primary" type="submit" name="action" value="post">Post {{ if .Adjust }}changes{{ else }}count{{ end }}</button>{{ end }}
+      {{ if not (or .Stale .Unsure) }}<button class="sc-btn primary" type="submit" name="action" value="post">Post {{ if .Adjust }}changes{{ else }}count{{ end }}</button>{{ end }}
       <button class="sc-btn" type="submit" name="action" value="discard" formnovalidate>Discard</button>
       <a class="sc-btn" href="/products/counts">Back</a>
     </div>
@@ -243,7 +231,7 @@ textarea.sc-note{min-height:112px;resize:vertical}
     <div class="sc-actions">{{ if or .Back .Zeros }}<button class="sc-btn primary" type="submit" name="action" value="undo">Undo</button>{{ end }}<a class="sc-btn" href="/products/counts/{{ $v.Count.ID }}">Keep it</a></div>
   </form>
   {{ end }}
-{{ else }}{{ if $v.File }}{{ with $v.File }}
+{{ end }}{{ else }}{{ if $v.File }}{{ with $v.File }}
   <div>
     <h1>Count from a file</h1>
     <p class="sc-lead">For up to 10,000 products at once. You check the differences before stock changes.</p>
@@ -298,12 +286,12 @@ textarea.sc-note{min-height:112px;resize:vertical}
 {{ end }}{{ else }}
   <div>
     <h1>Count stock</h1>
-    <p class="sc-lead">Enter what's on the shelf for the products you counted. Leave the rest blank. You'll review the differences before stock changes.</p>
+    <p class="sc-lead">Enter what's on the shelf for the products you counted. Leave the rest blank. {{ if $v.Blind }}An owner or admin checks your count before stock changes.{{ else }}You'll review the differences before stock changes.{{ end }}</p>
   </div>
-  <div class="sc-actions"><a class="sc-btn" href="/products/counts/file">Count from a file</a></div>
+  {{ if not $v.Blind }}<div class="sc-actions"><a class="sc-btn" href="/products/counts/file">Count from a file</a></div>{{ end }}
   {{ with $v.Notice }}<div class="sc-banner ok" role="status">{{ . }}</div>{{ end }}
   {{ with $v.Error }}<div class="sc-banner problem" role="alert">{{ . }}</div>{{ end }}
-  {{ if not (or $v.Products $v.Paged) }}<div class="sc-card"><p>No products yet. Scan the first one and say what it is, or <a href="/addproduct">add a product</a> or <a href="/products/import">import a list</a>.</p></div>{{ end }}
+  {{ if not (or $v.Products $v.Paged) }}<div class="sc-card"><p>No products yet. Scan the first one and say what it is, or <a href="/addproduct">add a product</a>{{ if not $v.Blind }} or <a href="/products/import">import a list</a>{{ end }}.</p></div>{{ end }}
   <section class="sc-card sc-scan" id="scan-card" aria-label="Scan products" hidden>
     <div class="sc-scan-row">
       <input class="sc-search" type="text" id="scan-box" placeholder="Scan a code" aria-label="Scan or type a barcode or SKU" autocomplete="off" autocapitalize="off" spellcheck="false" enterkeyhint="search">
@@ -333,8 +321,8 @@ textarea.sc-note{min-height:112px;resize:vertical}
     </div>
     <div id="learn-more" class="sc-learn">
       <label class="sc-label">Category (optional) <input class="sc-note" type="text" name="category" maxlength="100" autocomplete="off"></label>
-      <label class="sc-label">Selling price of one (optional) <input class="sc-note" type="text" name="price" inputmode="decimal" autocomplete="off"></label>
-      <p class="sc-sub">Without a price it is counted, but not for sale yet.</p>
+      {{ if $v.Blind }}<input type="hidden" name="price" value=""><p class="sc-sub">It is counted now. An owner or admin sets the price before it is sold.</p>{{ else }}<label class="sc-label">Selling price of one (optional) <input class="sc-note" type="text" name="price" inputmode="decimal" autocomplete="off"></label>
+      <p class="sc-sub">Without a price it is counted, but not for sale yet.</p>{{ end }}
     </div>
     <p class="sc-banner problem" id="learn-error" role="alert" hidden></p>
     <div class="sc-actions"><button class="sc-btn primary" type="submit">Save and count it</button><button class="sc-btn" type="button" id="learn-skip">Skip</button></div>
@@ -371,13 +359,13 @@ textarea.sc-note{min-height:112px;resize:vertical}
     {{ with $v.Paged }}<noscript><p class="sc-sub">Press Review count before you find another product or show more: numbers typed on this page are not kept when you leave it.</p></noscript>
     <a class="sc-btn" id="count-more" href="/products/counts?q={{ .Query }}&amp;offset={{ .Next }}"{{ if not .Next }} hidden{{ end }}>Show more</a>{{ end }}
     <label class="sc-label">Note <input class="sc-note" type="text" name="note" maxlength="300" placeholder="For example: Back room, Friday close"></label>
-    <div class="sc-actions"><button class="sc-btn primary" type="submit">Review count</button></div>
+    <div class="sc-actions"><button class="sc-btn primary" type="submit">{{ if $v.Blind }}Save count{{ else }}Review count{{ end }}</button></div>
   </form>
   {{ with $v.Recent }}
   <section class="sc-card" aria-labelledby="recent-title">
-    <h2 id="recent-title">Recent counts</h2>
+    <h2 id="recent-title">{{ if $v.Blind }}My counts{{ else }}Recent counts{{ end }}</h2>
     <ul class="sc-recent">
-      {{ range . }}<li><a href="/products/counts/{{ .ID }}"><span>#{{ .ID }}{{ with .What }} · {{ . }}{{ end }} · {{ .When }}<span class="sc-sub">{{ .Products }} product{{ if ne .Products 1 }}s{{ end }} · difference {{ .Difference }} · {{ .By }}</span></span><span class="sc-tag {{ if eq .Status "Posted" }}posted{{ else if eq .Status "Discarded" }}discarded{{ end }}">{{ if .JoinedInto }}Added to #{{ .JoinedInto }}{{ else }}{{ .Status }}{{ end }}</span></a></li>{{ end }}
+      {{ range . }}<li><a href="/products/counts/{{ .ID }}"><span>#{{ .ID }}{{ with .What }} · {{ . }}{{ end }} · {{ .When }}<span class="sc-sub">{{ .Products }} product{{ if ne .Products 1 }}s{{ end }}{{ with .Difference }} · difference {{ . }}{{ end }} · {{ .By }}</span></span><span class="sc-tag {{ if eq .Status "Posted" }}posted{{ else if eq .Status "Discarded" }}discarded{{ end }}">{{ if .JoinedInto }}Added to #{{ .JoinedInto }}{{ else }}{{ .Status }}{{ end }}</span></a></li>{{ end }}
     </ul>
   </section>
   {{ end }}
@@ -396,15 +384,75 @@ textarea.sc-note{min-height:112px;resize:vertical}
 </script>
 {{ end }}{{ end }}
 </main>
-<script defer src="/static/js/stock-count.js?v=9"></script>
+<script defer src="/static/js/stock-count.js?v=10"></script>
 </body>
 </html>
 {{ end }}
 
+{{ define "stock_count_recheck" }}{{ $id := .ID }}
+  <section class="sc-card" aria-labelledby="recheck-title">
+    <h2 id="recheck-title">Count these again</h2>
+    <p class="sc-lead">Whoever counted wasn't sure of {{ if gt (len .Recheck) 1 }}these numbers{{ else }}this number{{ end }}.{{ if not .Blind }} The count can't be posted until {{ if gt (len .Recheck) 1 }}they are{{ else }}it is{{ end }} counted again or left out.{{ end }}</p>
+    {{ range .Recheck }}
+    <form method="post" action="/products/counts/{{ $id }}" class="sc-item">
+      <input type="hidden" name="action" value="recheck"><input type="hidden" name="product" value="{{ .ProductID }}"><input type="hidden" name="area" value="{{ .AreaID }}">
+      <label class="sc-name" for="recheck-{{ .AreaID }}-{{ .ProductID }}">{{ .Name }}<small>{{ with .Area }}{{ . }} · {{ end }}{{ .Counted }} the first time</small></label>
+      <input type="number" inputmode="numeric" min="0" step="1" required id="recheck-{{ .AreaID }}-{{ .ProductID }}" name="number" placeholder="—" autocomplete="off">
+      <button class="sc-btn" type="submit">Save</button>
+    </form>
+    {{ end }}
+    {{ if not .Blind }}<form method="post" action="/products/counts/{{ $id }}" class="sc-actions"><input type="hidden" name="action" value="leave-unsure"><button class="sc-btn" type="submit">Leave {{ if gt .Unsure 1 }}these {{ .Unsure }} products{{ else }}this product{{ end }} out</button></form>{{ end }}
+  </section>
+{{ end }}
+
+{{ define "stock_count_join" }}{{ if and .Draft (or .JoinTo .JoinFrom) }}
+  <section class="sc-card" aria-labelledby="join-title">
+    <h2 id="join-title">Part of the same count?</h2>
+    <p class="sc-lead">When one product is in two places, add the counts together. Posted one after the other, the second would replace the first.</p>
+    {{ if .ReplaceInto }}
+    <form method="post" action="/products/counts/{{ .ID }}" class="sc-actions">
+      <input type="hidden" name="action" value="join"><input type="hidden" name="replace" value="1"><input type="hidden" name="into" value="{{ .ReplaceInto }}"><input type="hidden" name="area" value="{{ .Area }}">
+      <button class="sc-btn" type="submit">Replace the numbers in #{{ .ReplaceInto }}</button>
+    </form>
+    {{ end }}
+    {{ if .JoinTo }}
+    <form method="post" action="/products/counts/{{ .ID }}" class="sc-set">
+      <input type="hidden" name="action" value="join">
+      {{ if not .Areas }}<label class="sc-label">Area you counted here <input class="sc-note" type="text" name="area" maxlength="60" required value="{{ .Area }}" placeholder="For example: Stock room"></label>{{ end }}
+      <label class="sc-label">Add to <select class="sc-note" name="into">{{ range .JoinTo }}<option value="{{ .ID }}">#{{ .ID }}{{ with .Areas }} · {{ . }}{{ end }} · {{ .When }}</option>{{ end }}</select></label>
+      <div class="sc-actions"><button class="sc-btn" type="submit">Add this count to it</button></div>
+    </form>
+    {{ end }}
+    {{ with .JoinFrom }}<p class="sc-sub">Also open: {{ range $i, $o := . }}{{ if $i }}, {{ end }}<a href="/products/counts/{{ $o.ID }}">#{{ $o.ID }}{{ with $o.Areas }} · {{ . }}{{ end }}</a>{{ end }}. Open it to add it to this one.</p>{{ end }}
+  </section>
+  {{ end }}{{ end }}
+
+{{ define "stock_count_staff" }}
+  <div>
+    <h1>Stock count #{{ .ID }}</h1>
+    <p class="sc-lead">Counted by {{ .CreatedBy }}, {{ .CreatedAt }}{{ with .Note }} · {{ . }}{{ end }}</p>
+  </div>
+  {{ if .Draft }}<div class="sc-banner soon">Saved. An owner or admin checks it before stock changes.</div>
+  {{ else if .JoinedInto }}<div class="sc-banner soon">This was added to <a href="/products/counts/{{ .JoinedInto }}">#{{ .JoinedInto }}</a>.</div>
+  {{ else }}<div class="sc-banner soon">{{ if eq .Status "Posted" }}Checked and posted. Thank you.{{ else }}This count was discarded, so stock did not change.{{ end }}</div>{{ end }}
+  {{ if and .Draft .Recheck }}{{ template "stock_count_recheck" . }}{{ end }}
+  {{ template "stock_count_join" . }}
+  <section class="sc-card" aria-labelledby="counted-title">
+    <h2 id="counted-title">What was counted</h2>
+    <ul class="sc-list">{{ range .Lines }}<li class="sc-item"><span class="sc-name">{{ .Name }}<small>{{ .SKU }}{{ with .Areas }} · {{ range $i, $a := . }}{{ if $i }} + {{ end }}{{ $a.Name }} {{ $a.Counted }}{{ end }}{{ end }}{{ with .Missing }} · no number for {{ . }}{{ end }}{{ if .Unsure }} · not sure{{ end }}</small></span><b>{{ .Counted }}</b></li>{{ end }}</ul>
+  </section>
+  <div class="sc-actions">
+    {{ if .Draft }}<a class="sc-btn primary" href="/products/counts?into={{ .ID }}">Count another area</a>{{ end }}
+    <a class="sc-btn" href="/products/counts">All my counts</a>
+    {{ if and .Draft .CanDiscard }}<form method="post" action="/products/counts/{{ .ID }}"><button class="sc-btn" type="submit" name="action" value="discard">Discard</button></form>{{ end }}
+  </div>
+{{ end }}
+
 {{ define "stock_count_item" }}<li class="sc-item" data-name="{{ .Name }} {{ .SKU }}">
-        <label class="sc-name" for="count-{{ .ID }}">{{ .Name }}<small>{{ .SKU }} · {{ .Stock }} {{ .Unit }} expected{{ if .Draft }} · not for sale yet{{ end }}{{ with .Held }} · {{ . }} more in open orders: don't count {{ if eq . 1 }}it{{ else }}them{{ end }}{{ end }}</small></label>
+        <label class="sc-name" for="count-{{ .ID }}">{{ .Name }}<small>{{ .SKU }}{{ if not .Blind }} · {{ .Stock }} {{ .Unit }} expected{{ end }}{{ if .Draft }} · not for sale yet{{ end }}{{ with .Held }} · {{ . }} more in open orders: don't count {{ if eq . 1 }}it{{ else }}them{{ end }}{{ end }}</small></label>
         <input type="number" inputmode="numeric" min="0" step="1" id="count-{{ .ID }}" name="count-{{ .ID }}" value="{{ .Entered }}" data-seen="{{ .Seen }}" placeholder="—" autocomplete="off">
         <input type="hidden" name="seen-{{ .ID }}" value="{{ .Seen }}">
+        <label class="sc-toggle sc-unsure"><input type="checkbox" name="unsure-{{ .ID }}" value="1"{{ if .Unsure }} checked{{ end }}>Not sure, count again</label>
         {{ with .Packs }}<details class="sc-packs" hidden><summary>Count packs</summary><div>{{ range . }}<label>{{ .Name }} ({{ .Units }})<input type="number" inputmode="numeric" min="0" step="1" data-units="{{ .Units }}" placeholder="—" autocomplete="off"></label>{{ end }}<label>Single units<input type="number" inputmode="numeric" min="0" step="1" data-units="1" placeholder="—" autocomplete="off"></label></div></details>{{ end }}
       </li>{{ end }}
 

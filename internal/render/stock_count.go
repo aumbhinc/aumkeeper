@@ -21,6 +21,8 @@ type StockCountView struct {
 	Area string         // the area typed, kept after an error (#458)
 	Into int            // the open count to add it to, likewise
 	Open []OpenCountRow // drafts that another area can be added to
+
+	Blind bool // for staff: what is expected is not shown
 }
 
 // OpenCountRow is a draft count that another area can be added to.
@@ -58,6 +60,8 @@ type CountProductRow struct {
 	Seen      string // the newest movement that Stock has in it, sent with the number
 	Packs     []domain.CountPack
 	Draft     bool // not for sale yet
+	Unsure    bool // marked to count again, kept after an error
+	Blind     bool // don't show Stock
 }
 
 // CountSummaryRow is a count in the recent list.
@@ -111,6 +115,20 @@ type CountReview struct {
 	JoinFrom    []OpenCountRow // newer ones that can be added to this
 	ReplaceInto int            // the count that already has these numbers, after an error
 	Area        string         // the area name typed when adding it
+
+	Unsure     int          // products to count again before posting
+	Recheck    []RecheckRow // their numbers
+	Blind      bool         // for the person who counted: nothing expected is shown
+	CanDiscard bool         // with Blind, when nobody else counted here
+}
+
+// RecheckRow is one number to count again.
+type RecheckRow struct {
+	ProductID int
+	Name, SKU string
+	AreaID    int64
+	Area      string
+	Counted   int
 }
 
 // CountAreaRow is one area of a count, such as the stock room.
@@ -149,4 +167,5 @@ type CountLineRow struct {
 	Missing            string // the areas without a number for it
 	Between            bool   // stock moved after one area was counted and before another
 	Draft              bool   // not for sale yet
+	Unsure             bool   // to be counted again
 }

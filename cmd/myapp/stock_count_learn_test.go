@@ -68,10 +68,8 @@ func TestStockCountLearn(t *testing.T) {
 			t.Fatalf("learn %v: %d, want %d: %s", pairs, rec.Code, want, rec.Body.String())
 		}
 		var a answer
-		if want != http.StatusForbidden {
-			if err := json.Unmarshal(rec.Body.Bytes(), &a); err != nil {
-				t.Fatal(err)
-			}
+		if err := json.Unmarshal(rec.Body.Bytes(), &a); err != nil {
+			t.Fatal(err)
 		}
 		return a
 	}
@@ -87,7 +85,9 @@ func TestStockCountLearn(t *testing.T) {
 	if page := office.page("/products/counts"); !strings.Contains(page, "No products yet. Scan the first one") || !strings.Contains(page, `id="scan-box"`) {
 		t.Error("an empty store should be able to start by scanning")
 	}
-	learn(clerk, http.StatusForbidden, "code", "012345678905", "name", "Crowns", "kind", "one")
+	if a := learn(clerk, http.StatusUnprocessableEntity, "code", "012345678905", "name", "Crowns", "kind", "one", "price", "5"); !strings.Contains(a.Error, "Only an owner or admin can set a price") {
+		t.Errorf("a member setting a price: %+v", a)
+	}
 
 	// A new item without a price: counted, not for sale. Sent twice, one product.
 	crowns := learn(office, http.StatusOK, "code", "012345678905", "name", " Crowns  Menthol ", "kind", "one")
