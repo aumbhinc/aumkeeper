@@ -65,8 +65,8 @@ func nameArea(ctx context.Context, tx pgx.Tx, countID int, name string) error {
 			INSERT INTO stock_count_areas (count_id, name, counted_by, counted_at)
 			SELECT id, $2::text, created_email, created_at FROM stock_counts WHERE id = $1
 			RETURNING id)
-		INSERT INTO stock_count_area_lines (area_id, product_id, counted, expected, last_movement_id, counted_at)
-		SELECT a.id, l.product_id, l.counted, l.expected, l.last_movement_id, l.counted_at
+		INSERT INTO stock_count_area_lines (area_id, product_id, counted, expected, last_movement_id, counted_at, unsure)
+		SELECT a.id, l.product_id, l.counted, l.expected, l.last_movement_id, l.counted_at, l.unsure
 		FROM a, stock_count_lines l WHERE l.count_id = $1 ORDER BY l.product_id`, countID, name); err != nil {
 		return fmt.Errorf("name count area: %w", err)
 	}
@@ -84,19 +84,19 @@ func totalAreas(ctx context.Context, tx pgx.Tx, countID int) error {
 		return fmt.Errorf("drop uncounted lines: %w", err)
 	}
 	if _, err := tx.Exec(ctx, `
-		INSERT INTO stock_count_lines (count_id, product_id, expected, counted, last_movement_id, counted_at)
+		INSERT INTO stock_count_lines (count_id, product_id, expected, counted, last_movement_id, counted_at, unsure)
 		SELECT c.id, al.product_id,
 		       (array_agg(al.expected ORDER BY al.last_movement_id, al.area_id))[1],
 		       sum(al.counted)::int, min(al.last_movement_id),
 		       -- Never before the count: that means a time the owner gave.
-		       GREATEST(min(al.counted_at), c.created_at)
+		       GREATEST(min(al.counted_at), c.created_at), bool_or(al.unsure)
 		FROM stock_counts c JOIN stock_count_areas a ON a.count_id = c.id
 		JOIN stock_count_area_lines al ON al.area_id = a.id
 		WHERE c.id = $1
 		GROUP BY c.id, al.product_id
 		ORDER BY al.product_id
 		ON CONFLICT (count_id, product_id) DO UPDATE SET expected = excluded.expected,
-			counted = excluded.counted, last_movement_id = excluded.last_movement_id, counted_at = excluded.counted_at`, countID); err != nil {
+			counted = excluded.counted, last_movement_id = excluded.last_movement_id, counted_at = excluded.counted_at, unsure = excluded.unsure`, countID); err != nil {
 		return fmt.Errorf("total count areas: %w", err)
 	}
 	return nil
@@ -180,13 +180,13 @@ func JoinStockCount(ctx context.Context, db StockCountDB, workspaceID, from, int
 		}
 	}
 	if _, err := tx.Exec(ctx, `
-		INSERT INTO stock_count_area_lines (area_id, product_id, counted, expected, last_movement_id, counted_at)
-		SELECT ta.id, fl.product_id, fl.counted, fl.expected, fl.last_movement_id, fl.counted_at
+		INSERT INTO stock_count_area_lines (area_id, product_id, counted, expected, last_movement_id, counted_at, unsure)
+		SELECT ta.id, fl.product_id, fl.counted, fl.expected, fl.last_movement_id, fl.counted_at, fl.unsure
 		FROM stock_count_areas fa JOIN stock_count_area_lines fl ON fl.area_id = fa.id
 		JOIN stock_count_areas ta ON ta.count_id = $2 AND lower(ta.name) = lower(fa.name)
 		WHERE fa.count_id = $1 ORDER BY ta.id, fl.product_id
 		ON CONFLICT (area_id, product_id) DO UPDATE SET counted = excluded.counted, expected = excluded.expected,
-			last_movement_id = excluded.last_movement_id, counted_at = excluded.counted_at`, from, into); err != nil {
+			last_movement_id = excluded.last_movement_id, counted_at = excluded.counted_at, unsure = excluded.unsure`, from, into); err != nil {
 		return fmt.Errorf("add to counted area: %w", err)
 	}
 	if _, err := tx.Exec(ctx, `
@@ -260,7 +260,7 @@ func RemoveCountArea(ctx context.Context, db StockCountDB, workspaceID, id int, 
 // held of it.
 func readAreas(ctx context.Context, db StockCountDB, c *domain.StockCount) error {
 	rows, err := db.Query(ctx, `
-		SELECT a.id, a.name, a.counted_by, a.counted_at, al.product_id, al.counted, al.last_movement_id
+		SELECT a.id, a.name, a.counted_by, a.counted_at, al.product_id, al.counted, al.last_movement_id, COALESCE(al.unsure, false)
 		FROM stock_count_areas a LEFT JOIN stock_count_area_lines al ON al.area_id = a.id
 		WHERE a.count_id = $1 ORDER BY a.id, al.product_id`, c.ID)
 	if err != nil {
@@ -273,7 +273,8 @@ func readAreas(ctx context.Context, db StockCountDB, c *domain.StockCount) error
 	var a domain.CountArea
 	var product, counted *int
 	var last *int64
-	if _, err := pgx.ForEachRow(rows, []any{&a.ID, &a.Name, &a.By, &a.At, &product, &counted, &last}, func() error {
+	var unsure bool
+	if _, err := pgx.ForEachRow(rows, []any{&a.ID, &a.Name, &a.By, &a.At, &product, &counted, &last, &unsure}, func() error {
 		if n := len(c.Areas); n == 0 || c.Areas[n-1].ID != a.ID {
 			c.Areas = append(c.Areas, a)
 		}
@@ -284,7 +285,7 @@ func readAreas(ctx context.Context, db StockCountDB, c *domain.StockCount) error
 			area := &c.Areas[len(c.Areas)-1]
 			area.Products++
 			area.Units += *counted
-			c.Lines[i].Areas = append(c.Lines[i].Areas, domain.CountLineArea{Name: a.Name, Counted: *counted, LastMove: *last})
+			c.Lines[i].Areas = append(c.Lines[i].Areas, domain.CountLineArea{ID: a.ID, Name: a.Name, Counted: *counted, LastMove: *last, Unsure: unsure})
 		}
 		return nil
 	}); err != nil {

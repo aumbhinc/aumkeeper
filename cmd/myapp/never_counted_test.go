@@ -92,7 +92,7 @@ func TestNeverCountedProductPages(t *testing.T) {
 	check("the products page", owner.page("/products"),
 		[]string{`<span class="stock">Not counted yet</span>`, `Not counted<span class="n">1</span>`, `Restock<span class="n">0</span>`, `id="uncounted-note"`, count},
 		[]string{`<span class="stock out">`, `class="chip-alert"`})
-	check("a member's products page", member.page("/products"), []string{"Not counted yet", "Ask an owner or admin"}, []string{`href="/products/counts"`})
+	check("a member's products page", member.page("/products"), []string{"Not counted yet", count}, nil)
 	check("the product page", owner.page(product), []string{"<b>Not counted yet</b>", count, `<span class="muted">Not counted yet</span>`},
 		[]string{"Out of stock", "0 in stock", `<b class="num">0</b> each on hand`, "0 × Box of 6"})
 	check("a member's product page", member.page(product), []string{"<b>Not counted yet</b>", "Enter the count below"}, []string{`href="/products/counts"`})

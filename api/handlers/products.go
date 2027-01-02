@@ -114,6 +114,14 @@ func (h *ProductsHandler) list(w http.ResponseWriter, r *http.Request) {
 		h.addAges(r, data.Products)
 	}
 	data.ProductsCanSeeCost = canPrice(r)
+	if h.Online != nil && data.ProductsCanSeeCost {
+		// The page is as good without it.
+		n, err := repository.StaffCountsToCheck(r.Context(), h.Online, workspaceID(r))
+		if err != nil {
+			log.Println("❌ ListProducts counts:", err)
+		}
+		data.CountsToCheck = n
+	}
 
 	q := r.URL.Query()
 	switch q.Get("msg") {

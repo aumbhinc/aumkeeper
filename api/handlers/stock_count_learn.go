@@ -47,7 +47,10 @@ func (h *StockCountHandler) learn(w http.ResponseWriter, r *http.Request, acct d
 		}
 	}
 	if in.ProductID == 0 {
-		if typed := strings.TrimSpace(r.PostFormValue("price")); typed != "" {
+		if typed := strings.TrimSpace(r.PostFormValue("price")); typed != "" && !acct.CanManageTeam() {
+			refuse("Only an owner or admin can set a price. Leave it blank.")
+			return
+		} else if typed != "" {
 			plain, err := typedMoney(r, typed)
 			if err == nil {
 				in.Price, err = strconv.ParseFloat(plain, 64)

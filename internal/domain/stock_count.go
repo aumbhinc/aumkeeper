@@ -65,9 +65,11 @@ type CountArea struct {
 // CountLineArea is how much of a product one area held. LastMove is the
 // product's newest stock movement when that area was counted.
 type CountLineArea struct {
+	ID       int64
 	Name     string
 	Counted  int
 	LastMove int64
+	Unsure   bool
 }
 
 // CountLeftOut is what a file held that is not in the count.
@@ -145,6 +147,7 @@ type StockCountLine struct {
 	NearMoved     int     // what they changed: only the owner knows whether the count has it
 	Areas         []CountLineArea
 	Draft         bool // the product is not for sale yet
+	Unsure        bool // to be counted again before posting
 }
 
 // MovedBetweenAreas reports whether stock moved after one area was counted

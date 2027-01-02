@@ -125,6 +125,7 @@ type StockCountDraft struct {
 	Source    string
 	LeftOut   domain.CountLeftOut
 	Area      string // where it was counted, or "" (#458)
+	Unsure    []int  // the products to count again before posting
 }
 
 // SaveStockCount saves a draft in one go, however many products it has.
@@ -209,6 +210,9 @@ func SaveStockCount(ctx context.Context, db StockCountDB, workspaceID int, d Sto
 	if int(tag.RowsAffected()) != len(ids) {
 		return 0, ErrNotFound
 	}
+	if err := markUnsure(ctx, tx, id, d.Unsure); err != nil {
+		return 0, err
+	}
 	if d.Area != "" {
 		if err := nameArea(ctx, tx, id, d.Area); err != nil {
 			return 0, err
@@ -238,14 +242,14 @@ const linesSQL = `
 	       -- With a time that the owner gave: about then, not surely after.
 	       COUNT(m.id) FILTER (WHERE l.counted_at < sc.created_at AND m.created_at <= l.counted_at)::int,
 	       COALESCE(SUM(m.change) FILTER (WHERE l.counted_at < sc.created_at AND m.created_at <= l.counted_at), 0)::int,
-	       p.status = 'draft'
+	       p.status = 'draft', l.unsure
 	FROM stock_count_lines l
 	JOIN stock_counts sc ON sc.id = l.count_id
 	JOIN products p ON p.id = l.product_id
 	LEFT JOIN stock_movements m ON m.product_id = l.product_id AND m.id > l.last_movement_id
 	     AND (l.movement_id IS NULL OR m.id < l.movement_id)
 	WHERE l.count_id = $1
-	GROUP BY l.count_id, l.product_id, p.name, p.sku, p.unit, l.expected, l.counted, l.counted_at, p.stock_quantity, p.cost, p.track_stock, p.status, l.applied_change, l.last_movement_id, sc.created_at
+	GROUP BY l.count_id, l.product_id, p.name, p.sku, p.unit, l.expected, l.counted, l.counted_at, p.stock_quantity, p.cost, p.track_stock, p.status, l.unsure, l.applied_change, l.last_movement_id, sc.created_at
 	ORDER BY lower(p.name), l.product_id`
 
 func readLines(ctx context.Context, q interface {
@@ -260,7 +264,7 @@ func readLines(ctx context.Context, q interface {
 	for rows.Next() {
 		var l domain.StockCountLine
 		if err := rows.Scan(&l.ProductID, &l.Name, &l.SKU, &l.Unit, &l.Expected, &l.Counted, &l.CountedAt,
-			&l.Current, &l.MovedSince, &l.MovesSince, &l.CountedSince, &l.AppliedChange, &l.Cost, &l.MadeToOrder, &l.LastMove, &l.NearMoves, &l.NearMoved, &l.Draft); err != nil {
+			&l.Current, &l.MovedSince, &l.MovesSince, &l.CountedSince, &l.AppliedChange, &l.Cost, &l.MadeToOrder, &l.LastMove, &l.NearMoves, &l.NearMoved, &l.Draft, &l.Unsure); err != nil {
 			return nil, fmt.Errorf("scan count line: %w", err)
 		}
 		out = append(out, l)
@@ -402,6 +406,18 @@ func PostStockCountSeen(ctx context.Context, db StockCountDB, workspaceID, id in
 	lines, err := readLines(ctx, tx, id)
 	if err != nil {
 		return err
+	}
+	unsureErr := &ErrCountUnsure{}
+	for _, l := range lines {
+		if l.Unsure && !l.MadeToOrder {
+			if unsureErr.Products == 0 {
+				unsureErr.Product = l.Name
+			}
+			unsureErr.Products++
+		}
+	}
+	if unsureErr.Products > 0 {
+		return unsureErr
 	}
 	adjust := kind == domain.CountAdjustment
 	reason := domain.StockCounted
