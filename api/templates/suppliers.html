@@ -65,6 +65,7 @@ details.pu-card summary,summary.pu-link{cursor:pointer;font-weight:600;min-heigh
 <main class="pu-wrap">
   <div>
     <h1>Suppliers</h1>
+    {{ if $v.TaxForms }}<a href="/settings/tax-forms#vendors">Tax documents</a>{{ end }}
     <p class="pu-lead">Find a supplier, see what is on order and what is owed.</p>
   </div>
   {{ with $v.Notice }}<div class="pu-banner ok" role="status">{{ . }}</div>{{ end }}

@@ -114,6 +114,7 @@ main a:not(.btn):not(.back-link){color:var(--action)}
 
     <section class="card">
         <h1>Business settings</h1>
+        {{ if $v.TaxForms }}<a href="/settings/tax-forms">Tax &amp; compliance · W-9</a>{{ end }}
         <p class="lead">How {{ $v.Business }} charges tax and keeps its year. Changes apply to new sales only.</p>
         {{ with $v.Findings }}<ul class="bs-finds">{{ range . }}{{ template "finance_finding" . }}{{ end }}</ul>{{ end }}
         <dl class="bs-facts">

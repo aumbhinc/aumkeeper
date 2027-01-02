@@ -219,6 +219,9 @@ closed  POST /schedule/shifts/{id}/delete
 closed  GET /schedule/shifts/{id}/edit
 closed  POST /schedule/shifts/{id}/edit
 closed  POST /settings/business/access
+closed  GET /settings/tax-forms
+closed  POST /settings/tax-forms
+closed  POST /settings/tax-forms/help/{topic}
 closed  GET /setup/business
 closed  POST /setup/business
 closed  GET /staff/review
