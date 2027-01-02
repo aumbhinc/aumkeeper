@@ -166,7 +166,8 @@ details.pack .body h3{font-size:15px;margin:14px 0 8px}
         <summary><span class="more-title">More details</span><span class="more-sub">{{ with $f.SKU }}SKU {{ . }}{{ else }}Brand, category, SKU, barcodes{{ end }}{{ with $f.Category }} · {{ . }}{{ end }}</span></summary>
       <div class="grid">
         <div><label class="f" for="brand">Brand</label><input class="in" id="brand" name="brand" maxlength="100" value="{{ $f.Brand }}" autocomplete="off"></div>
-        <div><label class="f" for="category">Category</label><input class="in" id="category" name="category" maxlength="100" value="{{ $f.Category }}"></div>
+        <div><label class="f" for="category">Category</label><input class="in" id="category" name="category" maxlength="100" value="{{ $f.Category }}">
+          {{ if $v.AskRelease }}<label class="f"><input type="checkbox" name="confirmRelease" value="1"> I checked: this may go online with everything else</label>{{ end }}</div>
         <div><label class="f" for="sku">SKU</label><input class="in" id="sku" name="sku" maxlength="64" value="{{ $f.SKU }}" autocapitalize="characters" spellcheck="false" data-check-code></div>
         <div><label class="f" for="unit">Sold by <span class="hint">(each, can, kg…)</span></label><input class="in" id="unit" name="unit" maxlength="20" value="{{ $f.Unit }}"></div>
         <div class="full">

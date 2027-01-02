@@ -40,3 +40,61 @@ func (t CategoryAgeTally) Held(category string) bool {
 	r := t.restricted[category]
 	return r >= 3 && r*4 >= t.total[category]
 }
+
+// PublishState is what the publishing hold reads of one product.
+type PublishState struct {
+	ID                    int
+	Name, Category, Brand string
+	Active, Online        bool
+	AgeLimited            bool // the owner set an age limit
+}
+
+func (p PublishState) looksAged() bool {
+	return p.AgeLimited || LooksAgeRestricted(p.Name, p.Category, p.Brand) != ""
+}
+
+// held lists the products that only their category keeps back from a step
+// that publishes everything.
+func held(products []PublishState) map[int]bool {
+	var tally CategoryAgeTally
+	for _, p := range products {
+		if p.Active {
+			tally.Add(p.Category, p.looksAged())
+		}
+	}
+	out := map[int]bool{}
+	for _, p := range products {
+		if p.Active && !p.Online && !p.looksAged() && tally.Held(p.Category) {
+			out[p.ID] = true
+		}
+	}
+	return out
+}
+
+// ReleasedByEdit names the products that the next step for everything could
+// publish because of one edit, and that their category keeps back now
+// (#1703): the edited product when it leaves a held category, or others when
+// the category stops being held without it, or because of it. edited replaces
+// the product with its ID.
+func ReleasedByEdit(products []PublishState, edited PublishState) []string {
+	before := held(products)
+	if len(before) == 0 {
+		return nil
+	}
+	after := make([]PublishState, len(products))
+	copy(after, products)
+	for i := range after {
+		if after[i].ID == edited.ID {
+			edited.Online, edited.AgeLimited = after[i].Online, after[i].AgeLimited
+			after[i] = edited
+		}
+	}
+	still := held(after)
+	var out []string
+	for _, p := range after {
+		if before[p.ID] && !still[p.ID] && p.Active && !p.looksAged() {
+			out = append(out, p.Name)
+		}
+	}
+	return out
+}

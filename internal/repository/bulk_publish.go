@@ -212,6 +212,27 @@ func LeftOutOfBulk(ctx context.Context, db CommerceDB, workspaceID int, quotes b
 	return total, first, nil
 }
 
+// ReleasedByEdit names the products that saving edited would let the next
+// step for everything put online, although their category keeps them back now
+// (domain.ReleasedByEdit). It only reads.
+func ReleasedByEdit(ctx context.Context, db CommerceDB, workspaceID int, edited domain.PublishState) ([]string, error) {
+	rows, err := db.Query(ctx, `
+		SELECT id, name, category, brand, status='active', online_published, min_age IS NOT NULL
+		FROM products WHERE workspace_id=$1 ORDER BY lower(name), id
+	`, workspaceID)
+	if err != nil {
+		return nil, err
+	}
+	all, err := pgx.CollectRows(rows, func(r pgx.CollectableRow) (p domain.PublishState, err error) {
+		err = r.Scan(&p.ID, &p.Name, &p.Category, &p.Brand, &p.Active, &p.Online, &p.AgeLimited)
+		return p, err
+	})
+	if err != nil {
+		return nil, err
+	}
+	return domain.ReleasedByEdit(all, edited), nil
+}
+
 // AgeQuestion is what a product looks like when the owner should be asked
 // about its age limit before it goes online: it isn't online yet, has no
 // age limit and looks age-restricted. Otherwise "", also for a product
