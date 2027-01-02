@@ -67,6 +67,9 @@
 .sc-cov label{display:flex;gap:10px;align-items:flex-start;min-height:44px;cursor:pointer}
 .sc-cov label input{width:22px;height:22px;flex:none;margin-top:1px}
 .sc-cov label span{font-weight:650;white-space:nowrap}
+.sc-try{margin:4px 0 0 32px;font-size:15px}
+.sc-ask{margin:0 2px 14px;font-size:15px;color:var(--muted)}
+.sc-ask a{color:var(--tint);font-weight:650}
 .sc-cov-last,.sc-cov-note{font-size:15px;color:var(--muted)}
 .sc-cov button{align-self:flex-start;min-height:44px;padding:0 18px;border:0;border-radius:12px;background:var(--action);color:var(--on-action);font:inherit;font-size:15px;font-weight:700;cursor:pointer}
 
@@ -287,6 +290,7 @@ a.sc-x{display:inline-flex;align-items:center;justify-content:center;text-decora
             <button type="submit">Preview shifts</button>
           </form>
           <form method="POST" action="/schedule/copy"><input type="hidden" name="week" value="{{ .Week }}"><button type="submit">Copy last week</button></form>
+          <a href="/schedule/rules?week={{ .Week }}">Open hours and rules</a>
           <a href="/schedule/import?week={{ .Week }}">Add from a list or spreadsheet</a>
           {{ if and .Drafts (not .Warnings) }}<form method="POST" action="/schedule/publish"><input type="hidden" name="week" value="{{ .Week }}"><button type="submit">Publish this week</button></form>{{ end }}
         </div>
@@ -323,7 +327,7 @@ a.sc-x{display:inline-flex;align-items:center;justify-content:center;text-decora
         {{ range .Warnings }}
         <li class="{{ if .Blocking }}must{{ else }}may{{ end }}">
           {{ if .Blocking }}<strong>Must fix:</strong> {{ .Message }}{{ with .EditURL }} <a href="{{ . }}">Edit shift</a>{{ end }}
-          {{ else }}<label><input type="checkbox" name="ack" value="{{ .Key }}"> {{ .Message }} <span>Publish anyway</span></label>{{ end }}
+          {{ else }}<label><input type="checkbox" name="ack" value="{{ .Key }}"> {{ .Message }} <span>Publish anyway</span></label>{{ if .Suggestion }}<p class="sc-try"><b>Try this:</b> {{ .Suggestion }} <a href="{{ .SuggestionURL }}">Change this shift</a></p>{{ end }}{{ end }}
         </li>
         {{ end }}
       </ul>
@@ -333,6 +337,8 @@ a.sc-x{display:inline-flex;align-items:center;justify-content:center;text-decora
     {{ end }}
   </section>
   {{ end }}
+
+  {{ if .AskHours }}<p class="sc-ask"><a href="/schedule/rules?week={{ .Week }}">Set your open hours</a> and AumKeeper will tell you when nobody is scheduled.</p>{{ end }}
 
   {{ with .RoutineFit }}
   <section class="sc-cov" id="routines-fit" aria-labelledby="routines-fit-title">

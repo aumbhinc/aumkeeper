@@ -2329,6 +2329,17 @@
       "autonomy": "none"
     },
     {
+      "key": "POST /schedule/rules",
+      "surface": "form",
+      "route": "POST /schedule/rules",
+      "job": "team-operations",
+      "service": "services.ScheduleService",
+      "permission": "owner-admin",
+      "status": "blocked:no-typed-tool",
+      "tool": "",
+      "autonomy": "none"
+    },
+    {
       "key": "POST /schedule/repeat",
       "surface": "form",
       "route": "POST /schedule/repeat",
