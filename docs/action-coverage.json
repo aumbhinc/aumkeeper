@@ -899,7 +899,7 @@
       "status": "exception:physical",
       "tool": "",
       "autonomy": "none",
-      "note": "A person counts the shelf; recording the count has no tool yet."
+      "note": "A person counts the shelf; recording the count, or adding one area's count to another, has no tool yet (#458)."
     },
     {
       "key": "GET /products/counts",

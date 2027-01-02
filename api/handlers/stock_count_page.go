@@ -7,6 +7,7 @@ import (
 	"strconv"
 	"strings"
 
+	"aumkeeper/internal/domain"
 	"aumkeeper/internal/render"
 	"aumkeeper/internal/repository"
 	"aumkeeper/internal/services"
@@ -85,6 +86,10 @@ func (h *StockCountHandler) rows(w http.ResponseWriter, r *http.Request) {
 	if err == nil {
 		held, err = repository.HeldForOpenOrders(ctx, h.DB, ws)
 	}
+	var packs map[int][]domain.CountPack
+	if err == nil {
+		packs, err = repository.PacksToCount(ctx, h.DB, ws, products)
+	}
 	if err != nil {
 		log.Println("❌ Stock count rows:", err)
 		http.Error(w, "The products could not be loaded. Please try again.", http.StatusInternalServerError)
@@ -95,7 +100,7 @@ func (h *StockCountHandler) rows(w http.ResponseWriter, r *http.Request) {
 		v.Paged.Next = 0
 	}
 	for _, p := range products {
-		v.Products = append(v.Products, render.CountProductRow{ID: p.ID, Name: p.Name, SKU: p.SKU, Unit: p.Unit, Stock: p.Stock, Held: held[p.ID],
+		v.Products = append(v.Products, render.CountProductRow{ID: p.ID, Name: p.Name, SKU: p.SKU, Unit: p.Unit, Stock: p.Stock, Held: held[p.ID], Packs: packs[p.ID],
 			Seen: strconv.FormatInt(p.LastMove, 10)})
 	}
 	w.Header().Set("Cache-Control", "private, no-store")

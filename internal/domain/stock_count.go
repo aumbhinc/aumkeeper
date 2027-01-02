@@ -47,6 +47,27 @@ type StockCount struct {
 	LeftOut  CountLeftOut
 	Undoes   int // the count this one undid, or 0
 	UndoneBy int // the count that undid this one, or 0
+
+	Areas      []CountArea // where it was counted, when that was named (#458)
+	JoinedInto int         // the count its areas were added to, or 0
+}
+
+// CountArea is one part of the store in a count, such as the stock room.
+type CountArea struct {
+	ID       int64
+	Name     string
+	By       string
+	At       time.Time
+	Products int
+	Units    int
+}
+
+// CountLineArea is how much of a product one area held. LastMove is the
+// product's newest stock movement when that area was counted.
+type CountLineArea struct {
+	Name     string
+	Counted  int
+	LastMove int64
 }
 
 // CountLeftOut is what a file held that is not in the count.
@@ -122,6 +143,19 @@ type StockCountLine struct {
 	LastMove      int64   // the product's newest stock movement when this was read
 	NearMoves     int     // of MovesSince, those just before the time the owner says it was counted
 	NearMoved     int     // what they changed: only the owner knows whether the count has it
+	Areas         []CountLineArea
+}
+
+// MovedBetweenAreas reports whether stock moved after one area was counted
+// and before another: some areas have the change in their number, and some
+// don't.
+func (l StockCountLine) MovedBetweenAreas() bool {
+	for _, a := range l.Areas {
+		if a.LastMove != l.Areas[0].LastMove {
+			return true
+		}
+	}
+	return false
 }
 
 // Variance is counted minus expected: + found, − missing.

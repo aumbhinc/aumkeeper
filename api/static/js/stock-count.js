@@ -50,6 +50,31 @@
   const restored = byId('scan-restored');
   const clear = byId('scan-clear');
   const countInput = el => el?.matches?.('input[name^="count-"]') ? el : null;
+
+  // Packs: a product's pack boxes and its single units always add up to its
+  // count box, which is what is kept and sent. They have no name, so they
+  // are never sent themselves.
+  const packInput = el => el?.matches?.('.sc-packs input') ? el : null;
+  const packsOf = input => [...input.closest('li').querySelectorAll('.sc-packs input')];
+  // A number typed or scanned into the count box is all single units.
+  function syncPacks(input) {
+    for (const f of packsOf(input)) f.value = f.dataset.units === '1' ? input.value : '';
+  }
+  function countPacks(field) {
+    const input = field.closest('li').querySelector('input[name^="count-"]');
+    const fields = packsOf(input);
+    input.value = fields.every(f => f.value === '') ? ''
+      : String(fields.reduce((n, f) => n + (parseInt(f.value, 10) || 0) * Number(f.dataset.units), 0));
+    keep(input);
+  }
+  function showPacks(li) {
+    const packs = li.querySelector('.sc-packs');
+    if (!packs) return;
+    packs.hidden = false;
+    syncPacks(li.querySelector('input[name^="count-"]'));
+    // A wrong number in a closed box would stop the form without a word.
+    packs.addEventListener('invalid', () => { packs.open = true; }, true);
+  }
   // A large catalog's page has some of its products; the server sends the
   // others as they are searched for, scanned or typed earlier (#1395).
   const paged = list.dataset.found !== undefined;
@@ -85,6 +110,7 @@
     if (e.s === undefined) Object.assign(e, { s: pageSince, m: input.dataset.seen });
     input.value = e.v;
     seen(input);
+    syncPacks(input);
     return true;
   }
 
@@ -95,6 +121,7 @@
   function adopt(li) {
     const have = byId(li.querySelector('input')?.id);
     if (have) return have.closest('li');
+    showPacks(li);
     fill(countInput(li.querySelector('input')));
     list.append(li);
     return li;
@@ -115,6 +142,11 @@
   }
 
   function remember(input) {
+    syncPacks(input);
+    keep(input);
+  }
+
+  function keep(input) {
     const id = input.name.slice('count-'.length);
     if (input.value === '') delete draft.n[id];
     else if (draft.n[id]?.s !== undefined) draft.n[id].v = input.value;
@@ -180,9 +212,13 @@
     save();
     showClear();
   }
+  for (const li of list.children) showPacks(li);
   restore();
 
-  form.addEventListener('input', e => { if (countInput(e.target)) remember(e.target); });
+  form.addEventListener('input', e => {
+    if (countInput(e.target)) remember(e.target);
+    else if (packInput(e.target)) countPacks(e.target);
+  });
   form.addEventListener('submit', () => {
     useSince();
     // Only what the form carries is sent. A kept number whose row could not
@@ -204,7 +240,7 @@
     if (!confirm('Clear all the numbers typed for this count?')) return;
     draft = { n: {}, sent: {} };
     save();
-    for (const input of list.querySelectorAll('input[name^="count-"]')) { input.value = ''; seen(input); }
+    for (const input of list.querySelectorAll('input[name^="count-"]')) { input.value = ''; seen(input); syncPacks(input); }
     since.value = pageSince;
     restored.textContent = '';
     status.textContent = '';
@@ -263,11 +299,14 @@
       status.textContent = found.name + pack + '. Counted so far: ' + input.value;
       return;
     }
-    status.textContent = found.name + pack + (pack ? '. Type the number of single units.' : '. Type the number on the shelf.');
+    const field = pack && packsOf(input).find(f => Number(f.dataset.units) === found.units);
+    if (field) field.closest('details').open = true;
+    status.textContent = found.name + pack + (field ? '. Type how many of these packs.' : pack ? '. Type the number of single units.' : '. Type the number on the shelf.');
     // Don't move the cursor while the next code is arriving.
     if (waiting === 1 && box.value === '') {
-      input.focus({ preventScroll: true });
-      input.select();
+      const to = field || input;
+      to.focus({ preventScroll: true });
+      to.select();
     }
   }
 
@@ -294,10 +333,10 @@
   let keys = [];
   list.addEventListener('focusin', e => {
     keys = [];
-    if (countInput(e.target)) e.target.enterKeyHint = 'done';
+    if (countInput(e.target) || packInput(e.target)) e.target.enterKeyHint = 'done';
   });
   list.addEventListener('keydown', e => {
-    const input = countInput(e.target);
+    const input = countInput(e.target) || packInput(e.target);
     if (!input) return;
     if (e.key.length === 1) {
       keys.push({ key: e.key, at: e.timeStamp, before: input.value });
@@ -319,7 +358,8 @@
     box.focus();
     if (burst.length) {
       input.value = burst[0].before;
-      remember(input);
+      if (packInput(input)) countPacks(input);
+      else remember(input);
       scan(burst.map(k => k.key).join(''));
     }
   });
@@ -327,7 +367,7 @@
   // Enter in a count box never sends the form, even when the cursor moved
   // into the box between the key going down and its character arriving.
   list.addEventListener('keypress', e => {
-    if (e.key === 'Enter' && countInput(e.target)) e.preventDefault();
+    if (e.key === 'Enter' && (countInput(e.target) || packInput(e.target))) e.preventDefault();
   });
 
   // Finding a product in a large catalog asks the server. Rows already on

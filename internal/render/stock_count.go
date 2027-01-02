@@ -17,6 +17,16 @@ type StockCountView struct {
 	// Paged is set when the catalog is too large to send whole: Products
 	// are then one page of it (#1395).
 	Paged *CountPage
+
+	Area string         // the area typed, kept after an error (#458)
+	Into int            // the open count to add it to, likewise
+	Open []OpenCountRow // drafts that another area can be added to
+}
+
+// OpenCountRow is a draft count that another area can be added to.
+type OpenCountRow struct {
+	ID              int
+	Areas, When, By string
 }
 
 // CountFileForm is the page that reads a count from a file (#1747).
@@ -46,6 +56,7 @@ type CountProductRow struct {
 	Entered   string // typed count, kept after an error
 	Held      int    // units on open orders, already out of Stock
 	Seen      string // the newest movement that Stock has in it, sent with the number
+	Packs     []domain.CountPack
 }
 
 // CountSummaryRow is a count in the recent list.
@@ -56,6 +67,7 @@ type CountSummaryRow struct {
 	Products   int
 	Difference string // "+2", "−3", "0"
 	What       string // "", "Changes" or "Undo"
+	JoinedInto int    // the count its areas were added to
 }
 
 // CountReview is one count with its lines.
@@ -89,6 +101,21 @@ type CountReview struct {
 	UndoneBy     int
 	CanUndo      bool
 	UndoPlan     *CountUndoPlan
+
+	Areas       []CountAreaRow
+	PartAreas   int            // products that some areas have no number for
+	JoinedInto  int            // the count this one was added to
+	JoinTo      []OpenCountRow // older open counts it can be added to
+	JoinFrom    []OpenCountRow // newer ones that can be added to this
+	ReplaceInto int            // the count that already has these numbers, after an error
+	Area        string         // the area name typed when adding it
+}
+
+// CountAreaRow is one area of a count, such as the stock room.
+type CountAreaRow struct {
+	ID              int64
+	Name, By, When  string
+	Products, Units int
 }
 
 // CountUndoPlan is what undoing would do, before it is done.
@@ -116,4 +143,7 @@ type CountLineRow struct {
 	AfterResult        int  // then, stock after posting with CountAfterNear
 	Applied            string
 	Held               int // units on open orders, draft counts only
+	Areas              []domain.CountLineArea
+	Missing            string // the areas without a number for it
+	Between            bool   // stock moved after one area was counted and before another
 }

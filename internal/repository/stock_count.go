@@ -118,6 +118,7 @@ type StockCountDraft struct {
 	CountedAt time.Time
 	Source    string
 	LeftOut   domain.CountLeftOut
+	Area      string // where it was counted, or "" (#458)
 }
 
 // SaveStockCount saves a draft in one go, however many products it has.
@@ -144,7 +145,7 @@ func SaveStockCount(ctx context.Context, db StockCountDB, workspaceID int, d Sto
 	var pgErr *pgconn.PgError
 	if errors.As(err, &pgErr) && pgErr.Code == "23505" {
 		tx.Rollback(ctx)
-		err := db.QueryRow(ctx, `SELECT id FROM stock_counts WHERE workspace_id = $1 AND client_token = $2`, workspaceID, d.Token).Scan(&id)
+		err := db.QueryRow(ctx, `SELECT COALESCE(joined_into, id) FROM stock_counts WHERE workspace_id = $1 AND client_token = $2`, workspaceID, d.Token).Scan(&id)
 		return id, err
 	}
 	if err != nil {
@@ -201,6 +202,11 @@ func SaveStockCount(ctx context.Context, db StockCountDB, workspaceID int, d Sto
 	}
 	if int(tag.RowsAffected()) != len(ids) {
 		return 0, ErrNotFound
+	}
+	if d.Area != "" {
+		if err := nameArea(ctx, tx, id, d.Area); err != nil {
+			return 0, err
+		}
 	}
 	return id, tx.Commit(ctx)
 }
@@ -269,11 +275,11 @@ func GetStockCount(ctx context.Context, db StockCountDB, workspaceID, id int) (d
 	var leftOut []byte
 	err := db.QueryRow(ctx, `
 		SELECT c.id, c.status, c.note, c.created_email, c.created_at, c.posted_email, c.posted_at,
-		       c.kind, c.source, c.left_out, COALESCE(c.undoes, 0), COALESCE(u.id, 0)
+		       c.kind, c.source, c.left_out, COALESCE(c.undoes, 0), COALESCE(u.id, 0), COALESCE(c.joined_into, 0)
 		FROM stock_counts c LEFT JOIN stock_counts u ON u.undoes = c.id
 		WHERE c.id = $1 AND c.workspace_id = $2`, id, workspaceID).
 		Scan(&c.ID, &c.Status, &c.Note, &c.CreatedEmail, &c.CreatedAt, &c.PostedEmail, &c.PostedAt,
-			&c.Kind, &c.Source, &leftOut, &c.Undoes, &c.UndoneBy)
+			&c.Kind, &c.Source, &leftOut, &c.Undoes, &c.UndoneBy, &c.JoinedInto)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return c, ErrNotFound
 	}
@@ -285,7 +291,12 @@ func GetStockCount(ctx context.Context, db StockCountDB, workspaceID, id int) (d
 			return c, fmt.Errorf("stock count left out: %w", err)
 		}
 	}
-	c.Lines, err = readLines(ctx, db, id)
+	if c.Lines, err = readLines(ctx, db, id); err != nil {
+		return c, err
+	}
+	if err := readAreas(ctx, db, &c); err != nil {
+		return c, err
+	}
 	if c.Kind != domain.CountShelf {
 		notCounted(c.Lines)
 	}
@@ -295,7 +306,7 @@ func GetStockCount(ctx context.Context, db StockCountDB, workspaceID, id int) (d
 			c.Lines[i].Expected, c.Lines[i].Counted = l.Current, l.Current+l.Variance()
 		}
 	}
-	return c, err
+	return c, nil
 }
 
 // PostStockCount applies a draft count as 'counted' stock movements, in one
@@ -525,6 +536,7 @@ type StockCountSummary struct {
 	Products   int
 	Difference int // sum of counted − expected
 	Kind       string
+	JoinedInto int // the count its areas were added to, or 0
 }
 
 // RecentStockCounts lists workspaceID's latest counts, open drafts first so
@@ -532,7 +544,7 @@ type StockCountSummary struct {
 func RecentStockCounts(ctx context.Context, db StockCountDB, workspaceID, limit int) ([]StockCountSummary, error) {
 	rows, err := db.Query(ctx, `
 		SELECT c.id, c.status, c.created_at, c.created_email, COUNT(l.product_id)::int,
-		       COALESCE(SUM(l.counted - l.expected), 0)::bigint, c.kind
+		       COALESCE(SUM(l.counted - l.expected), 0)::bigint, c.kind, COALESCE(c.joined_into, 0)
 		FROM stock_counts c LEFT JOIN stock_count_lines l ON l.count_id = c.id
 		WHERE c.workspace_id = $1
 		GROUP BY c.id ORDER BY (c.status = 'draft') DESC, c.id DESC LIMIT $2`, workspaceID, limit)
@@ -543,7 +555,7 @@ func RecentStockCounts(ctx context.Context, db StockCountDB, workspaceID, limit 
 	var out []StockCountSummary
 	for rows.Next() {
 		var s StockCountSummary
-		if err := rows.Scan(&s.ID, &s.Status, &s.CreatedAt, &s.By, &s.Products, &s.Difference, &s.Kind); err != nil {
+		if err := rows.Scan(&s.ID, &s.Status, &s.CreatedAt, &s.By, &s.Products, &s.Difference, &s.Kind, &s.JoinedInto); err != nil {
 			return nil, fmt.Errorf("scan stock count: %w", err)
 		}
 		out = append(out, s)
@@ -552,12 +564,15 @@ func RecentStockCounts(ctx context.Context, db StockCountDB, workspaceID, limit 
 }
 
 // ClosedCountTokens returns the form tokens of workspaceID's latest posted
-// or discarded counts, so a device can drop the numbers it kept for them.
+// or discarded counts, so a device can drop the numbers it kept for them. So
+// is a draft with a named area: its numbers are saved, and kept on the phone
+// they would be counted again in the next area (#458).
 func ClosedCountTokens(ctx context.Context, db StockCountDB, workspaceID, limit int) ([]string, error) {
 	rows, err := db.Query(ctx, `
-		SELECT client_token FROM stock_counts
-		WHERE workspace_id = $1 AND status <> 'draft' AND client_token <> ''
-		ORDER BY id DESC LIMIT $2`, workspaceID, limit)
+		SELECT c.client_token FROM stock_counts c
+		WHERE c.workspace_id = $1 AND c.client_token <> ''
+		  AND (c.status <> 'draft' OR EXISTS (SELECT 1 FROM stock_count_areas a WHERE a.count_id = c.id))
+		ORDER BY c.id DESC LIMIT $2`, workspaceID, limit)
 	if err != nil {
 		return nil, fmt.Errorf("closed count tokens: %w", err)
 	}

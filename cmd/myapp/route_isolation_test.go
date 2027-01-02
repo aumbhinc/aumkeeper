@@ -86,6 +86,7 @@ func TestRecordRoutesStayInTheirBusiness(t *testing.T) {
 	handoff := add(`INSERT INTO checklist_handoffs (workspace_id, item_id, day, checklist_name, item_title, note) VALUES ($1, $2, CURRENT_DATE, 'Routed list', 'Routed step', 'Routed note')`, ws, item)
 	count := add(`INSERT INTO stock_counts (workspace_id, created_email) VALUES ($1, 'owner@routes.test')`, ws)
 	run(`INSERT INTO stock_count_lines (count_id, product_id, expected, counted) VALUES ($1, $2, 20, 19)`, count, product)
+	run(`INSERT INTO stock_count_areas (count_id, name) VALUES ($1, 'Routed room')`, count)
 	check := add(`INSERT INTO pricing_checks (workspace_id, created_email, price_cents, unit_cost_cents, fixed_cents, units, plan_price_cents) VALUES ($1, 'owner@routes.test', 9000, 4731, 100, 10, 9000)`, ws)
 	supplier := add(`INSERT INTO suppliers (workspace_id, name) VALUES ($1, 'Routed Supply')`, ws)
 	po := add(`INSERT INTO purchase_orders (workspace_id, supplier_id, number, request_key) VALUES ($1, $2, 1, 'routes-request-key-0001')`, ws, supplier)
@@ -134,6 +135,7 @@ func TestRecordRoutesStayInTheirBusiness(t *testing.T) {
 		"checklist_items":   "checklist_id IN (SELECT id FROM checklists WHERE workspace_id = $1)",
 		"checklist_ticks":   "item_id IN (SELECT i.id FROM checklist_items i JOIN checklists c ON c.id = i.checklist_id WHERE c.workspace_id = $1)",
 		"stock_count_lines": "count_id IN (SELECT id FROM stock_counts WHERE workspace_id = $1)",
+		"stock_count_areas": "count_id IN (SELECT id FROM stock_counts WHERE workspace_id = $1)",
 	}
 	for rows.Next() {
 		var name string

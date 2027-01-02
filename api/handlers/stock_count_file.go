@@ -350,7 +350,7 @@ func (h *StockCountHandler) download(w http.ResponseWriter, r *http.Request, id 
 		}
 		return
 	}
-	line("SKU", "Product", "Expected", "Counted", "Difference", "Unit cost", "Difference at cost", "Stock changed by")
+	line("SKU", "Product", "Expected", "Counted", "Difference", "Unit cost", "Difference at cost", "Stock changed by", "Counted in")
 	for _, l := range c.Lines {
 		cost, value, applied := "", "", ""
 		if l.Cost > 0 {
@@ -359,6 +359,6 @@ func (h *StockCountHandler) download(w http.ResponseWriter, r *http.Request, id 
 		if l.AppliedChange != nil {
 			applied = strconv.Itoa(*l.AppliedChange)
 		}
-		line(l.SKU, l.Name, strconv.Itoa(l.Expected), strconv.Itoa(l.Counted), strconv.Itoa(l.Variance()), cost, value, applied)
+		line(l.SKU, l.Name, strconv.Itoa(l.Expected), strconv.Itoa(l.Counted), strconv.Itoa(l.Variance()), cost, value, applied, areaText(l))
 	}
 }

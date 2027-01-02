@@ -141,6 +141,11 @@ func leaveOut(ctx context.Context, tx pgx.Tx, id int, lines []domain.StockCountL
 	if _, err := tx.Exec(ctx, `DELETE FROM stock_count_lines WHERE count_id = $1 AND product_id = ANY($2)`, id, ids); err != nil {
 		return fmt.Errorf("leave out of count: %w", err)
 	}
+	// Or the next area added to the count would bring them back.
+	if _, err := tx.Exec(ctx, `DELETE FROM stock_count_area_lines al USING stock_count_areas a
+		WHERE a.id = al.area_id AND a.count_id = $1 AND al.product_id = ANY($2)`, id, ids); err != nil {
+		return fmt.Errorf("leave out of count areas: %w", err)
+	}
 	if _, err := tx.Exec(ctx, `UPDATE stock_counts SET left_out = $2::jsonb WHERE id = $1`, id, string(b)); err != nil {
 		return fmt.Errorf("leave out of count: %w", err)
 	}

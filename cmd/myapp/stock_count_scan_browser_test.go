@@ -139,7 +139,12 @@ func TestStockCountScanInBrowser(t *testing.T) {
 	says("No product has the code 000000000000")
 	enter("CASE-24")
 	says("Case of 24: 24 units")
-	focused(input(0))
+	// The cursor goes to the product's box for that pack (#458).
+	wait(`document.activeElement.dataset.units === "24" && document.activeElement.closest("li").contains(document.getElementById("` + input(0) + `"))`)
+	run(chromedp.KeyEvent("2"))
+	value(0, "49") // and the 1 typed before
+	run(chromedp.KeyEvent(kb.Backspace))
+	value(0, "1")
 	// Scanning again before typing a number looks the code up; the barcode
 	// is never taken as the count.
 	enter(code(1))
