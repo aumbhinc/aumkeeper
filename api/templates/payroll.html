@@ -87,7 +87,7 @@ td.num,th.num{text-align:right;font-variant-numeric:tabular-nums}
 <body>
 {{ template "app_nav" (dict "Active" "staffs" "Account" $.Account) }}
 {{ $v := .Payroll }}
-{{ template "staff_tabs" "payroll" }}
+{{ template "staff_tabs" (dict "Active" "payroll" "Account" .Account) }}
 
 <section class="topbar">
   <div>

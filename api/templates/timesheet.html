@@ -61,7 +61,7 @@ tfoot td{font-weight:600;background:var(--fill);border-bottom:none}
 <body>
 {{ template "app_nav" (dict "Active" "staffs" "Account" $.Account) }}
 {{ $ts := .Timesheet }}
-{{ template "staff_tabs" "timesheet" }}
+{{ template "staff_tabs" (dict "Active" "timesheet" "Account" .Account) }}
 <header class="clock-header">
   <h1>Timesheet — <span class="range">{{ $ts.Range }}</span></h1>
   <form class="weeknav" method="get" action="/timesheet">

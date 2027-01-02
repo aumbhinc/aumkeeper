@@ -30,7 +30,7 @@
 <body>
 {{ template "app_nav" (dict "Active" "staffs" "Account" $.Account) }}
 {{ $v := .StaffReview }}
-{{ template "staff_tabs" "review" }}
+{{ template "staff_tabs" (dict "Active" "review" "Account" .Account) }}
 <header class="rv-head">
   <h1>Weekly review</h1>
   <p>{{ $v.Range }}. What to fix and whom to coach, from the schedule, the time clock, checklists and tasks. Nothing here changes a record.</p>

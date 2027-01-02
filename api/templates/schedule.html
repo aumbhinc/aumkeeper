@@ -251,7 +251,7 @@ a.sc-x{display:inline-flex;align-items:center;justify-content:center;text-decora
 <body>
 {{ template "app_nav" (dict "Active" "staffs" "Account" $.Account) }}
 {{ template "auth_nav" . }}
-{{ template "staff_tabs" "schedule" }}
+{{ template "staff_tabs" (dict "Active" "schedule" "Account" .Account) }}
 <main class="page wide sc">
 {{ with .Schedule }}{{ $v := . }}{{ $e := .Errors }}
   <div class="sc-letterhead">

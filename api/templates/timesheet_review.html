@@ -54,7 +54,7 @@ textarea{min-height:88px;resize:vertical}
 <body>
 {{ template "app_nav" (dict "Active" "staffs" "Account" $.Account) }}
 {{ $v := .ShiftReview }}
-{{ template "staff_tabs" "timesheet" }}
+{{ template "staff_tabs" (dict "Active" "timesheet" "Account" .Account) }}
 <header class="rv-head">
   <h1>Review hours</h1>
   <p>{{ $v.Range }}. Fix missed or wrong punches before payroll prep. Every change keeps the original punches and your reason.</p>
@@ -117,7 +117,7 @@ textarea{min-height:88px;resize:vertical}
 <body>
 {{ template "app_nav" (dict "Active" "staffs" "Account" $.Account) }}
 {{ $v := .ShiftEdit }}
-{{ template "staff_tabs" "timesheet" }}
+{{ template "staff_tabs" (dict "Active" "timesheet" "Account" .Account) }}
 <header class="rv-head">
   <h1>{{ if $v.New }}Add a missed shift{{ else }}Correct {{ $v.Name }}'s shift{{ end }}</h1>
   <p>{{ if $v.New }}For a shift someone worked but forgot to punch.{{ else }}The original punches stay in the history below.{{ end }} Times are in {{ $v.Timezone }}.</p>

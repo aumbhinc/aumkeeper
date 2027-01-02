@@ -21,7 +21,7 @@
 </head>
 <body>
 {{ template "auth_nav" . }}
-{{ template "staff_tabs" "performance" }}
+{{ template "staff_tabs" (dict "Active" "performance" "Account" .Account) }}
 
 <main class="page perf">
 {{ with .Performance }}
