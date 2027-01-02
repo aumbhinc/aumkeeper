@@ -338,7 +338,7 @@ func TestLargeCatalogLeavesOutDishes(t *testing.T) {
 	}
 	for _, path := range []string{"/products/counts/rows?q=lamb+curry", "/products/counts/rows?q=DISH-1", "/products/counts/rows?q=049000099997",
 		fmt.Sprintf("/products/counts/rows?ids=%d", dish), "/products/counts?q=lamb+curry"} {
-		if body := s.owner.page(path); slices.Contains(countIDs(body), dish) || strings.Contains(body, "lamb curry") {
+		if body := s.owner.page(path); slices.Contains(countIDs(body), dish) || strings.Contains(body, "Aardvark") { // the search box keeps "lamb curry"
 			t.Errorf("GET %s offers the dish to count", path)
 		}
 	}

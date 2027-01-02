@@ -144,6 +144,7 @@ type StockCountLine struct {
 	NearMoves     int     // of MovesSince, those just before the time the owner says it was counted
 	NearMoved     int     // what they changed: only the owner knows whether the count has it
 	Areas         []CountLineArea
+	Draft         bool // the product is not for sale yet
 }
 
 // MovedBetweenAreas reports whether stock moved after one area was counted

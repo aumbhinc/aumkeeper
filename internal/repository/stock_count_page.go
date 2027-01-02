@@ -17,11 +17,11 @@ type CountQuery struct {
 	Limit, Offset int
 }
 
-// CountableActive counts workspaceID's active products whose stock is
-// tracked, the ones a count can name: never a made-to-order dish (#1158).
+// CountableActive counts workspaceID's active and draft products whose stock
+// is tracked, the ones a count can name: never a made-to-order dish (#1158).
 func CountableActive(ctx context.Context, db StockCountDB, workspaceID int) (int, error) {
 	var n int
-	if err := db.QueryRow(ctx, `SELECT count(*) FROM products WHERE workspace_id = $1 AND status = 'active' AND track_stock`, workspaceID).Scan(&n); err != nil {
+	if err := db.QueryRow(ctx, `SELECT count(*) FROM products p WHERE p.workspace_id = $1 AND `+countableStatus+` AND p.track_stock`, workspaceID).Scan(&n); err != nil {
 		return 0, fmt.Errorf("count countable products: %w", err)
 	}
 	return n, nil
@@ -35,7 +35,7 @@ func CountableProductsPage(ctx context.Context, db StockCountDB, workspaceID int
 		args = append(args, v)
 		return fmt.Sprintf("$%d", len(args))
 	}
-	where := []string{"p.workspace_id = $1", "p.status = 'active'", "p.track_stock"}
+	where := []string{"p.workspace_id = $1", countableStatus, "p.track_stock"}
 	if q.IDs != nil {
 		where = append(where, "p.id = ANY("+arg(q.IDs)+"::bigint[])")
 	}
@@ -46,7 +46,7 @@ func CountableProductsPage(ctx context.Context, db StockCountDB, workspaceID int
 			OR p.id IN (SELECT c.product_id FROM product_codes c WHERE c.workspace_id = $1 AND strpos(lower(c.code), lower(`+t+`)) > 0))`)
 	}
 	rows, err := db.Query(ctx, `
-		SELECT p.id, p.name, COALESCE(p.sku, ''), COALESCE(p.unit, ''), p.stock_quantity, `+lastMove+`, count(*) OVER ()
+		SELECT p.id, p.name, COALESCE(p.sku, ''), COALESCE(p.unit, ''), p.stock_quantity, `+lastMove+`, p.status = 'draft', count(*) OVER ()
 		FROM products p WHERE `+strings.Join(where, " AND ")+`
 		ORDER BY lower(p.name), p.id
 		LIMIT `+arg(max(q.Limit, 0))+` OFFSET `+arg(max(q.Offset, 0)), args...)
@@ -58,7 +58,7 @@ func CountableProductsPage(ctx context.Context, db StockCountDB, workspaceID int
 	total := 0
 	for rows.Next() {
 		var p CountableProduct
-		if err := rows.Scan(&p.ID, &p.Name, &p.SKU, &p.Unit, &p.Stock, &p.LastMove, &total); err != nil {
+		if err := rows.Scan(&p.ID, &p.Name, &p.SKU, &p.Unit, &p.Stock, &p.LastMove, &p.Draft, &total); err != nil {
 			return nil, 0, fmt.Errorf("scan countable product: %w", err)
 		}
 		out = append(out, p)

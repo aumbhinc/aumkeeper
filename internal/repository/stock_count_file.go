@@ -28,7 +28,7 @@ var (
 // the packs in use, for matching a counted file.
 func CountProducts(ctx context.Context, db StockCountDB, workspaceID int) ([]domain.CountProduct, error) {
 	rows, err := db.Query(ctx, `
-		SELECT p.id, p.name, COALESCE(p.sku, ''), COALESCE(p.unit, ''), COALESCE(p.category, ''), p.status = 'active', p.stock_quantity, `+neverCounted("$1")+`, NOT p.track_stock, `+lastMove+`
+		SELECT p.id, p.name, COALESCE(p.sku, ''), COALESCE(p.unit, ''), COALESCE(p.category, ''), `+countableStatus+`, p.stock_quantity, `+neverCounted("$1")+`, NOT p.track_stock, `+lastMove+`
 		FROM products p WHERE p.workspace_id = $1 ORDER BY lower(p.name), p.id`, workspaceID)
 	if err != nil {
 		return nil, fmt.Errorf("products to count: %w", err)
@@ -46,7 +46,7 @@ func CountProducts(ctx context.Context, db StockCountDB, workspaceID int) ([]dom
 	var product int
 	var pack domain.CountPack
 	if rows, err = db.Query(ctx, `SELECT product_id, id, name, units FROM product_packs
-		WHERE workspace_id = $1 AND active ORDER BY product_id, units`, workspaceID); err != nil {
+		WHERE workspace_id = $1 AND `+packToCount+` ORDER BY product_id, units`, workspaceID); err != nil {
 		return nil, fmt.Errorf("packs to count: %w", err)
 	}
 	if _, err := pgx.ForEachRow(rows, []any{&product, &pack.ID, &pack.Name, &pack.Units}, func() error {

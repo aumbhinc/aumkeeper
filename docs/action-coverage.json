@@ -890,6 +890,18 @@
       "note": "Reads a counted file into a draft; a person counted the shelf and posts it (#1747)."
     },
     {
+      "key": "POST /products/counts/learn",
+      "surface": "script",
+      "route": "POST /products/counts/learn",
+      "job": "purchasing",
+      "service": "services.ProductService",
+      "permission": "owner-admin",
+      "status": "exception:physical",
+      "tool": "",
+      "autonomy": "none",
+      "note": "A person holding the product says what its barcode is while counting (#458)."
+    },
+    {
       "key": "POST /products/counts/{}",
       "surface": "form",
       "route": "POST /products/counts/{id}",

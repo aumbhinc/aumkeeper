@@ -14,7 +14,7 @@ a{color:var(--action)}
 .sc-wrap h1{font-size:1.5rem;font-weight:600}
 .sc-wrap h2{font-size:1.0625rem;font-weight:600}
 .sc-lead{color:var(--text-muted);font-size:.9375rem;line-height:1.45}
-.sc-card{background:var(--bg);border:1px solid var(--line);border-radius:12px;padding:14px;display:flex;flex-direction:column;gap:10px}
+.sc-card,.sc-ask{background:var(--bg);border:1px solid var(--line);border-radius:12px;padding:14px;display:flex;flex-direction:column;gap:10px}
 .sc-banner{padding:12px 14px;border-radius:10px;font-size:.9375rem;line-height:1.45}
 .sc-banner.ok{background:var(--done-soft);color:var(--done)}
 .sc-banner.problem{background:var(--problem-soft);color:var(--problem)}
@@ -39,6 +39,8 @@ a{color:var(--action)}
 .sc-name small,.sc-sub{display:block;color:var(--text-muted);font-size:.8125rem}
 .sc-item input{font:inherit;font-size:16px;width:96px;min-height:44px;padding:8px 10px;border:1px solid var(--field-border);border-radius:10px;background:var(--bg);color:var(--text);text-align:right}
 .sc-note{font:inherit;font-size:16px;min-height:44px;padding:8px 12px;border:1px solid var(--field-border);border-radius:10px;background:var(--bg);color:var(--text);width:100%}
+.sc-learn{display:flex;flex-direction:column;gap:10px}
+.sc-learn[hidden],#learn[hidden]{display:none}
 .sc-packs{flex-basis:100%}
 .sc-packs summary{min-height:44px;display:flex;align-items:center;cursor:pointer;font-weight:600;font-size:.9375rem;color:var(--action)}
 .sc-packs div{display:flex;flex-wrap:wrap;gap:10px}
@@ -120,6 +122,7 @@ textarea.sc-note{min-height:112px;resize:vertical}
     {{ end }}
   </section>
   {{ end }}
+  {{ with .Drafts }}<div class="sc-banner soon">{{ . }} product{{ if ne . 1 }}s are{{ else }} is{{ end }} not for sale yet. Posting saves {{ if ne . 1 }}their{{ else }}its{{ end }} stock. To sell {{ if ne . 1 }}them{{ else }}it{{ end }}, add a price and make {{ if ne . 1 }}them{{ else }}it{{ end }} active.</div>{{ end }}
   {{ if .Areas }}
   <section class="sc-card" aria-labelledby="areas-title">
     <h2 id="areas-title">Areas counted</h2>
@@ -189,6 +192,7 @@ textarea.sc-note{min-height:112px;resize:vertical}
           <div><span>{{ if or $v.Count.Adjust $v.Count.Undo }}Change{{ else }}Difference{{ end }}</span><b class="sc-diff{{ if .Negative }} neg{{ else if .Positive }} pos{{ end }}">{{ .Difference }}</b></div>
         </div>
         {{ with .Areas }}<span class="sc-sub">{{ range $i, $a := . }}{{ if $i }} + {{ end }}{{ $a.Name }} {{ $a.Counted }}{{ end }}</span>{{ end }}
+        {{ if .Draft }}<span class="sc-sub">Not for sale yet. <a href="/products/{{ .ProductID }}">Add its price and make it active</a></span>{{ end }}
         {{ with .Missing }}<span class="sc-sub">No number for {{ . }}.</span>{{ end }}
         {{ if not $v.Count.Adjust }}{{ with .Held }}<span class="sc-sub">{{ . }} in open orders {{ if eq . 1 }}is{{ else }}are{{ end }} not part of Expected. If your count included {{ if eq . 1 }}it{{ else }}them{{ end }}, discard this count and count again without {{ if eq . 1 }}it{{ else }}them{{ end }}.</span>{{ end }}{{ end }}
         {{ if $v.Count.Adjust }}{{ with .ChangeNote }}<span class="sc-sub">{{ . }}</span>{{ end }}{{ end }}
@@ -299,7 +303,7 @@ textarea.sc-note{min-height:112px;resize:vertical}
   <div class="sc-actions"><a class="sc-btn" href="/products/counts/file">Count from a file</a></div>
   {{ with $v.Notice }}<div class="sc-banner ok" role="status">{{ . }}</div>{{ end }}
   {{ with $v.Error }}<div class="sc-banner problem" role="alert">{{ . }}</div>{{ end }}
-  {{ if $v.Products }}
+  {{ if not (or $v.Products $v.Paged) }}<div class="sc-card"><p>No products yet. Scan the first one and say what it is, or <a href="/addproduct">add a product</a> or <a href="/products/import">import a list</a>.</p></div>{{ end }}
   <section class="sc-card sc-scan" id="scan-card" aria-label="Scan products" hidden>
     <div class="sc-scan-row">
       <input class="sc-search" type="text" id="scan-box" placeholder="Scan a code" aria-label="Scan or type a barcode or SKU" autocomplete="off" autocapitalize="off" spellcheck="false" enterkeyhint="search">
@@ -308,6 +312,33 @@ textarea.sc-note{min-height:112px;resize:vertical}
     <label class="sc-toggle"><input type="checkbox" id="scan-adds"><span>Count by scanning<span class="sc-sub">Each scan adds 1, or all the units for a pack barcode</span></span></label>
     <p role="status" id="scan-status"></p>
   </section>
+  <form method="post" action="/products/counts/learn" class="sc-ask" id="learn" aria-labelledby="learn-title" hidden>
+    <h2 id="learn-title">New barcode</h2>
+    <p class="sc-lead">Say what <b id="learn-code"></b> is once, and every scan after this counts it.</p>
+    <p class="sc-banner soon" id="learn-odd" hidden>This doesn't look like a whole barcode. Scan it again if you can.</p>
+    <div id="learn-new" class="sc-learn">
+      <label class="sc-label">Name on the package <input class="sc-note" type="text" name="name" maxlength="200" placeholder="Brand, kind and size" autocomplete="off"></label>
+      <div id="learn-have" hidden><p class="sc-sub">Is it one you have?</p><div class="sc-actions" id="learn-matches"></div></div>
+    </div>
+    <p id="learn-chosen" hidden><b id="learn-chosen-name"></b> <button class="sc-btn" type="button" id="learn-other">Choose another</button></p>
+    <fieldset class="sc-set">
+      <legend>This barcode is on</legend>
+      <label class="sc-toggle"><input type="radio" name="kind" value="one" checked><span>One item</span></label>
+      <label class="sc-toggle"><input type="radio" name="kind" value="pack"><span>A carton, box or pack of several</span></label>
+    </fieldset>
+    <div id="learn-pack" class="sc-learn" hidden>
+      <label class="sc-label">How many are in it? <input class="sc-note" type="number" name="units" inputmode="numeric" min="2" max="100000" step="1" placeholder="Read it on the package" autocomplete="off"></label>
+      <label class="sc-label">What is it called? <input class="sc-note" type="text" name="packName" maxlength="60" value="Carton" autocomplete="off"></label>
+      <p class="sc-sub">Count the smallest thing you sell as one item. A carton is not for sale until you give it a price.</p>
+    </div>
+    <div id="learn-more" class="sc-learn">
+      <label class="sc-label">Category (optional) <input class="sc-note" type="text" name="category" maxlength="100" autocomplete="off"></label>
+      <label class="sc-label">Selling price of one (optional) <input class="sc-note" type="text" name="price" inputmode="decimal" autocomplete="off"></label>
+      <p class="sc-sub">Without a price it is counted, but not for sale yet.</p>
+    </div>
+    <p class="sc-banner problem" id="learn-error" role="alert" hidden></p>
+    <div class="sc-actions"><button class="sc-btn primary" type="submit">Save and count it</button><button class="sc-btn" type="button" id="learn-skip">Skip</button></div>
+  </form>
   <div class="sc-actions" id="scan-draft" hidden>
     <p class="sc-sub" id="scan-restored"></p>
     <button class="sc-btn" type="button" id="scan-clear">Clear typed numbers</button>
@@ -342,9 +373,6 @@ textarea.sc-note{min-height:112px;resize:vertical}
     <label class="sc-label">Note <input class="sc-note" type="text" name="note" maxlength="300" placeholder="For example: Back room, Friday close"></label>
     <div class="sc-actions"><button class="sc-btn primary" type="submit">Review count</button></div>
   </form>
-  {{ else }}
-  <div class="sc-card"><p>Add products first, then count them here. <a href="/addproduct">Add product</a></p></div>
-  {{ end }}
   {{ with $v.Recent }}
   <section class="sc-card" aria-labelledby="recent-title">
     <h2 id="recent-title">Recent counts</h2>
@@ -368,13 +396,13 @@ textarea.sc-note{min-height:112px;resize:vertical}
 </script>
 {{ end }}{{ end }}
 </main>
-<script defer src="/static/js/stock-count.js?v=8"></script>
+<script defer src="/static/js/stock-count.js?v=9"></script>
 </body>
 </html>
 {{ end }}
 
 {{ define "stock_count_item" }}<li class="sc-item" data-name="{{ .Name }} {{ .SKU }}">
-        <label class="sc-name" for="count-{{ .ID }}">{{ .Name }}<small>{{ .SKU }} · {{ .Stock }} {{ .Unit }} expected{{ with .Held }} · {{ . }} more in open orders: don't count {{ if eq . 1 }}it{{ else }}them{{ end }}{{ end }}</small></label>
+        <label class="sc-name" for="count-{{ .ID }}">{{ .Name }}<small>{{ .SKU }} · {{ .Stock }} {{ .Unit }} expected{{ if .Draft }} · not for sale yet{{ end }}{{ with .Held }} · {{ . }} more in open orders: don't count {{ if eq . 1 }}it{{ else }}them{{ end }}{{ end }}</small></label>
         <input type="number" inputmode="numeric" min="0" step="1" id="count-{{ .ID }}" name="count-{{ .ID }}" value="{{ .Entered }}" data-seen="{{ .Seen }}" placeholder="—" autocomplete="off">
         <input type="hidden" name="seen-{{ .ID }}" value="{{ .Seen }}">
         {{ with .Packs }}<details class="sc-packs" hidden><summary>Count packs</summary><div>{{ range . }}<label>{{ .Name }} ({{ .Units }})<input type="number" inputmode="numeric" min="0" step="1" data-units="{{ .Units }}" placeholder="—" autocomplete="off"></label>{{ end }}<label>Single units<input type="number" inputmode="numeric" min="0" step="1" data-units="1" placeholder="—" autocomplete="off"></label></div></details>{{ end }}

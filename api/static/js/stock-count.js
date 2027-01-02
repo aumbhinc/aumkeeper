@@ -275,20 +275,28 @@
     }
     if (!found.found) {
       status.textContent = 'No product has the code ' + code + '. Nothing was counted.';
+      ask(code);
       return;
     }
+    await count(found, code, false);
+  }
+
+  // count puts a scanned product's number in. fresh says the product or its
+  // pack was saved just now, so its row on the page is missing or old.
+  async function count(found, code, fresh) {
     let input = byId('count-' + found.id);
-    if (!input && paged) {
+    if (!input || fresh) {
       try {
         const row = (await fetchRows({ ids: String(found.id) })).rows[0];
-        if (row) input = adopt(row).querySelector('input');
+        if (row && input) renewPacks(input.closest('li'), row);
+        else if (row) input = adopt(row).querySelector('input');
       } catch {
         status.textContent = 'Could not look up ' + code + '. Check the connection and scan it again.';
         return;
       }
     }
     if (!input) {
-      status.textContent = found.name + ' (code ' + code + ') is not on this list. Reload the page if you just added it; only active products are counted.';
+      status.textContent = found.name + ' (code ' + code + ') is not on this list. Only products that are active or a draft, and keep stock, are counted.';
       return;
     }
     const pack = found.pack && found.units ? '. ' + found.pack + ': ' + found.units + ' units' : '';
@@ -303,12 +311,145 @@
     if (field) field.closest('details').open = true;
     status.textContent = found.name + pack + (field ? '. Type how many of these packs.' : pack ? '. Type the number of single units.' : '. Type the number on the shelf.');
     // Don't move the cursor while the next code is arriving.
-    if (waiting === 1 && box.value === '') {
+    if (waiting <= 1 && box.value === '') {
       const to = field || input;
       to.focus({ preventScroll: true });
       to.select();
     }
   }
+
+  function renewPacks(have, row) {
+    const packs = row.querySelector('.sc-packs');
+    if (!packs) return;
+    have.querySelector('.sc-packs')?.remove();
+    have.append(packs);
+    showPacks(have);
+  }
+
+  // A barcode that no product has: the person holding it says what it is,
+  // it is saved, and the count goes on (#458). Nothing is guessed.
+  const learn = byId('learn');
+  const say = learn.elements;
+  let asked = '', product = 0, saving = false, matching = 0, matches = null;
+
+  // whole says whether a code has the check digit of a UPC or EAN.
+  function whole(code) {
+    if (!/^(\d{8}|\d{12,14})$/.test(code)) return false;
+    const sum = [...code].reverse().reduce((n, d, i) => n + Number(d) * (i % 2 ? 3 : 1), 0);
+    return sum % 10 === 0;
+  }
+  function fail(text) {
+    byId('learn-error').textContent = text;
+    byId('learn-error').hidden = !text;
+  }
+  function layout() {
+    byId('learn-new').hidden = byId('learn-more').hidden = product !== 0;
+    byId('learn-chosen').hidden = product === 0;
+    byId('learn-pack').hidden = say.units.disabled = say.packName.disabled = say.kind.value !== 'pack';
+    say.units.required = say.kind.value === 'pack';
+    say.name.required = product === 0;
+  }
+  function ask(code) {
+    if (!learn.hidden) {
+      if (code !== asked) status.textContent = 'Save or skip the new barcode first, then scan ' + code + ' again.';
+      return;
+    }
+    learn.reset();
+    asked = code;
+    product = 0;
+    byId('learn-code').textContent = code;
+    byId('learn-odd').hidden = whole(code);
+    byId('learn-have').hidden = true;
+    fail('');
+    layout();
+    learn.hidden = false;
+    learn.scrollIntoView({ block: 'center' });
+    if (waiting <= 1 && box.value === '') say.name.focus({ preventScroll: true });
+  }
+  function close() {
+    learn.hidden = true;
+    asked = '';
+    clearTimeout(matching);
+    matches?.abort();
+    box.focus();
+  }
+  byId('learn-skip').onclick = () => {
+    status.textContent = asked + ' was skipped. Nothing was counted.';
+    close();
+  };
+  byId('learn-other').onclick = () => { product = 0; layout(); say.name.focus(); };
+  learn.addEventListener('change', e => { if (e.target.name === 'kind') { layout(); if (!byId('learn-pack').hidden) say.units.focus(); } });
+
+  // While a name is typed, the products that have it are offered, so one
+  // that is already there gets the barcode and is not added twice.
+  say.name.addEventListener('input', () => {
+    clearTimeout(matching);
+    matching = setTimeout(async () => {
+      matches?.abort();
+      const text = say.name.value.trim(), ctl = matches = new AbortController();
+      const have = byId('learn-have'), to = byId('learn-matches');
+      if (text.length < 2) { have.hidden = true; return; }
+      let rows;
+      try {
+        rows = (await fetchRows({ q: text }, ctl.signal)).rows.slice(0, 5);
+      } catch { return; } // it can still be added by name
+      if (ctl !== matches || learn.hidden) return;
+      to.replaceChildren(...rows.map(li => {
+        const b = document.createElement('button');
+        b.type = 'button';
+        b.className = 'sc-btn';
+        b.textContent = li.querySelector('.sc-name').firstChild.textContent.trim();
+        b.onclick = () => {
+          product = Number(li.querySelector('input').name.slice('count-'.length));
+          byId('learn-chosen-name').textContent = b.textContent;
+          fail('');
+          layout();
+        };
+        return b;
+      }));
+      have.hidden = rows.length === 0;
+    }, 300);
+  });
+
+  // A scanner fired into one of these boxes must not become a name or a
+  // number, and Enter doesn't save half an answer.
+  let typed = [];
+  learn.addEventListener('focusin', () => { typed = []; });
+  learn.addEventListener('keydown', e => {
+    if (!e.target.matches('input:not([type="radio"])')) return;
+    if (e.key.length === 1) { typed.push({ key: e.key, at: e.timeStamp, before: e.target.value }); return; }
+    if (e.key !== 'Enter') { if (e.key !== 'Shift') typed = []; return; }
+    e.preventDefault();
+    let start = typed.length, next = e.timeStamp;
+    while (start > 0 && next - typed[start - 1].at < 50) next = typed[--start].at;
+    const burst = typed.slice(start);
+    typed = [];
+    if (burst.length < 4) return;
+    e.target.value = burst[0].before;
+    scan(burst.map(k => k.key).join(''));
+  });
+
+  learn.addEventListener('submit', async e => {
+    e.preventDefault();
+    if (saving) return;
+    saving = true;
+    fail('');
+    const code = asked, body = new URLSearchParams({ code, kind: say.kind.value });
+    if (product) body.set('product', product);
+    else for (const f of ['name', 'category', 'price']) body.set(f, say[f].value);
+    if (say.kind.value === 'pack') { body.set('units', say.units.value); body.set('packName', say.packName.value); }
+    let found;
+    try {
+      const res = await fetch('/products/counts/learn', { method: 'POST', body, credentials: 'same-origin', signal: AbortSignal.timeout?.(15000) });
+      found = await res.json();
+    } catch {
+      found = { error: 'That could not be saved. Check the connection and try again.' };
+    }
+    saving = false;
+    if (!found.found) { fail(found.error || 'That could not be saved. Please try again.'); return; }
+    close();
+    await count(found, code, true);
+  });
 
   let queue = Promise.resolve();
   function scan(code) {

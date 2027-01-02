@@ -319,6 +319,10 @@ func OpenStockCounts(ctx context.Context, db StockCountDB, workspaceID int) ([]d
 	return out, nil
 }
 
+// packToCount is a pack size that is still found on a shelf: one for sale, or
+// one without a price, known from counting but not for sale yet.
+const packToCount = `(active OR price = 0)`
+
 // PacksToCount is the packs in use of the given products, smallest first.
 func PacksToCount(ctx context.Context, db StockCountDB, workspaceID int, products []CountableProduct) (map[int][]domain.CountPack, error) {
 	ids := make([]int64, 0, len(products))
@@ -327,7 +331,7 @@ func PacksToCount(ctx context.Context, db StockCountDB, workspaceID int, product
 	}
 	rows, err := db.Query(ctx, `
 		SELECT product_id, id, name, units FROM product_packs
-		WHERE workspace_id = $1 AND product_id = ANY($2) AND active ORDER BY product_id, units`, workspaceID, ids)
+		WHERE workspace_id = $1 AND product_id = ANY($2) AND `+packToCount+` ORDER BY product_id, units`, workspaceID, ids)
 	if err != nil {
 		return nil, fmt.Errorf("packs to count: %w", err)
 	}

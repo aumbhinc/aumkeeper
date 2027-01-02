@@ -53,13 +53,19 @@ type CountableProduct struct {
 	Unit      string
 	Stock     int
 	LastMove  int64 // the newest movement that Stock has in it, 0 with none
+	Draft     bool  // not for sale yet
 }
 
-// CountableProducts lists workspaceID's active products by name.
+// countableStatus is the products p that are on a shelf to count: those for
+// sale, and drafts, such as one added while counting that has no price yet.
+// A draft is never sold, so counting it puts nothing on sale.
+const countableStatus = `p.status IN ('active', 'draft')`
+
+// CountableProducts lists workspaceID's products to count by name.
 func CountableProducts(ctx context.Context, db StockCountDB, workspaceID int) ([]CountableProduct, error) {
 	rows, err := db.Query(ctx, `
-		SELECT p.id, p.name, COALESCE(p.sku, ''), COALESCE(p.unit, ''), p.stock_quantity, `+lastMove+`
-		FROM products p WHERE p.workspace_id = $1 AND p.status = 'active' AND p.track_stock
+		SELECT p.id, p.name, COALESCE(p.sku, ''), COALESCE(p.unit, ''), p.stock_quantity, `+lastMove+`, p.status = 'draft'
+		FROM products p WHERE p.workspace_id = $1 AND `+countableStatus+` AND p.track_stock
 		ORDER BY lower(p.name), p.id`, workspaceID)
 	if err != nil {
 		return nil, fmt.Errorf("countable products: %w", err)
@@ -68,7 +74,7 @@ func CountableProducts(ctx context.Context, db StockCountDB, workspaceID int) ([
 	var out []CountableProduct
 	for rows.Next() {
 		var p CountableProduct
-		if err := rows.Scan(&p.ID, &p.Name, &p.SKU, &p.Unit, &p.Stock, &p.LastMove); err != nil {
+		if err := rows.Scan(&p.ID, &p.Name, &p.SKU, &p.Unit, &p.Stock, &p.LastMove, &p.Draft); err != nil {
 			return nil, fmt.Errorf("scan countable product: %w", err)
 		}
 		out = append(out, p)
@@ -122,7 +128,7 @@ type StockCountDraft struct {
 }
 
 // SaveStockCount saves a draft in one go, however many products it has.
-// ErrNotFound when one is no longer an active product of the business, or an
+// ErrNotFound when one is no longer a product to count of the business, or an
 // adjustment would now take more than there is.
 func SaveStockCount(ctx context.Context, db StockCountDB, workspaceID int, d StockCountDraft, by domain.User) (int, error) {
 	if len(d.Numbers) == 0 {
@@ -193,7 +199,7 @@ func SaveStockCount(ctx context.Context, db StockCountDB, workspaceID int, d Sto
 					WHEN $5::bigint < 0 THEN COALESCE(max(m.id), 0)
 					ELSE COALESCE(max(m.id) FILTER (WHERE m.id <= $5::bigint), 0) END) AS last
 				FROM stock_movements m WHERE m.product_id = p.id) b
-			WHERE p.workspace_id = $3 AND p.status = 'active' AND p.track_stock) x
+			WHERE p.workspace_id = $3 AND `+countableStatus+` AND p.track_stock) x
 		WHERE NOT $6 OR x.expected + x.number >= 0
 		ORDER BY x.id`, // the order in which everyone locks products
 		id, ids, workspaceID, numbers, d.Since, d.Kind == domain.CountAdjustment, countedAt, seen)
@@ -231,14 +237,15 @@ const linesSQL = `
 	       l.applied_change, p.cost::float8, NOT p.track_stock, GREATEST(l.last_movement_id, MAX(m.id)),
 	       -- With a time that the owner gave: about then, not surely after.
 	       COUNT(m.id) FILTER (WHERE l.counted_at < sc.created_at AND m.created_at <= l.counted_at)::int,
-	       COALESCE(SUM(m.change) FILTER (WHERE l.counted_at < sc.created_at AND m.created_at <= l.counted_at), 0)::int
+	       COALESCE(SUM(m.change) FILTER (WHERE l.counted_at < sc.created_at AND m.created_at <= l.counted_at), 0)::int,
+	       p.status = 'draft'
 	FROM stock_count_lines l
 	JOIN stock_counts sc ON sc.id = l.count_id
 	JOIN products p ON p.id = l.product_id
 	LEFT JOIN stock_movements m ON m.product_id = l.product_id AND m.id > l.last_movement_id
 	     AND (l.movement_id IS NULL OR m.id < l.movement_id)
 	WHERE l.count_id = $1
-	GROUP BY l.count_id, l.product_id, p.name, p.sku, p.unit, l.expected, l.counted, l.counted_at, p.stock_quantity, p.cost, p.track_stock, l.applied_change, l.last_movement_id, sc.created_at
+	GROUP BY l.count_id, l.product_id, p.name, p.sku, p.unit, l.expected, l.counted, l.counted_at, p.stock_quantity, p.cost, p.track_stock, p.status, l.applied_change, l.last_movement_id, sc.created_at
 	ORDER BY lower(p.name), l.product_id`
 
 func readLines(ctx context.Context, q interface {
@@ -253,7 +260,7 @@ func readLines(ctx context.Context, q interface {
 	for rows.Next() {
 		var l domain.StockCountLine
 		if err := rows.Scan(&l.ProductID, &l.Name, &l.SKU, &l.Unit, &l.Expected, &l.Counted, &l.CountedAt,
-			&l.Current, &l.MovedSince, &l.MovesSince, &l.CountedSince, &l.AppliedChange, &l.Cost, &l.MadeToOrder, &l.LastMove, &l.NearMoves, &l.NearMoved); err != nil {
+			&l.Current, &l.MovedSince, &l.MovesSince, &l.CountedSince, &l.AppliedChange, &l.Cost, &l.MadeToOrder, &l.LastMove, &l.NearMoves, &l.NearMoved, &l.Draft); err != nil {
 			return nil, fmt.Errorf("scan count line: %w", err)
 		}
 		out = append(out, l)

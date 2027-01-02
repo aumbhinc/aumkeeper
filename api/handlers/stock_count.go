@@ -14,6 +14,7 @@ import (
 	"aumkeeper/internal/domain"
 	"aumkeeper/internal/render"
 	"aumkeeper/internal/repository"
+	"aumkeeper/internal/services"
 )
 
 // StockCountHandler serves shelf counts for owners and admins (#432):
@@ -27,10 +28,12 @@ import (
 //	GET  /products/counts/file   count from a file (#1747)
 //	POST /products/counts/file   read it into a draft count
 //	GET  /products/counts/sheet.csv    a sheet to count on
+//	POST /products/counts/learn  what an unknown barcode is (#458)
 type StockCountHandler struct {
 	Renderer *render.Renderer
 	DB       repository.StockCountDB
 	Location *time.Location
+	Products *services.ProductService // saves barcodes learned while counting
 }
 
 func NewStockCountHandler(r *render.Renderer, db repository.StockCountDB, loc *time.Location) *StockCountHandler {
@@ -71,6 +74,10 @@ func (h *StockCountHandler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	}
 	if r.PathValue("id") == countRowsID && r.Method == http.MethodGet {
 		h.rows(w, r)
+		return
+	}
+	if r.URL.Path == countLearnPath {
+		h.learn(w, r, acct)
 		return
 	}
 	id, _ := strconv.Atoi(r.PathValue("id"))
@@ -168,7 +175,7 @@ func (h *StockCountHandler) list(w http.ResponseWriter, r *http.Request, status 
 		status, products = http.StatusInternalServerError, nil
 	}
 	for _, p := range products {
-		row := render.CountProductRow{ID: p.ID, Name: p.Name, SKU: p.SKU, Unit: p.Unit, Stock: p.Stock, Packs: packs[p.ID],
+		row := render.CountProductRow{ID: p.ID, Name: p.Name, SKU: p.SKU, Unit: p.Unit, Stock: p.Stock, Packs: packs[p.ID], Draft: p.Draft,
 			Entered: entered[p.ID], Held: held[p.ID], Seen: strconv.FormatInt(p.LastMove, 10)}
 		if row.Entered != "" { // counted against what the form showed before
 			row.Seen = r.PostFormValue(fmt.Sprintf("seen-%d", p.ID))
@@ -284,7 +291,10 @@ func (h *StockCountHandler) reviewAdding(w http.ResponseWriter, r *http.Request,
 	for _, l := range c.Lines {
 		row := render.CountLineRow{ProductID: l.ProductID, Name: l.Name, SKU: l.SKU, Unit: l.Unit, Expected: l.Expected,
 			Counted: l.Counted, Difference: signed(l.Variance()), Negative: l.Variance() < 0, Positive: l.Variance() > 0,
-			Current: l.Current, KeepResult: l.Current + l.Variance(), Held: held[l.ProductID], Areas: l.Areas}
+			Current: l.Current, KeepResult: l.Current + l.Variance(), Held: held[l.ProductID], Areas: l.Areas, Draft: l.Draft}
+		if l.Draft {
+			cv.Drafts++
+		}
 		if row.Missing = missingAreas(c, l); row.Missing != "" {
 			cv.PartAreas++
 		}
