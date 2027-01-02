@@ -93,7 +93,6 @@ func TestNeverCountedProductPages(t *testing.T) {
 		[]string{`<span class="stock">Not counted yet</span>`, `Not counted<span class="n">1</span>`, `Restock<span class="n">0</span>`, `id="uncounted-note"`, count},
 		[]string{`<span class="stock out">`, `class="chip-alert"`})
 	check("a member's products page", member.page("/products"), []string{"Not counted yet", "Ask an owner or admin"}, []string{`href="/products/counts"`})
-	check("uncounted receipt", owner.page(product), []string{"Receiving now sets stock to just this delivery"}, nil)
 	check("the product page", owner.page(product), []string{"<b>Not counted yet</b>", count, `<span class="muted">Not counted yet</span>`},
 		[]string{"Out of stock", "0 in stock", `<b class="num">0</b> each on hand`, "0 × Box of 6"})
 	check("a member's product page", member.page(product), []string{"<b>Not counted yet</b>", "Enter the count below"}, []string{`href="/products/counts"`})
@@ -128,7 +127,6 @@ func TestNeverCountedProductPages(t *testing.T) {
 	}
 	check("the products page after", owner.page("/products"), []string{`<span class="stock out">Out of stock</span>`, `Restock<span class="n">1</span>`},
 		[]string{`Not counted<span`, `>Not counted yet<`, `id="uncounted-note"`})
-	check("counted receipt", owner.page(product), nil, []string{"Receiving now sets stock to just this delivery"})
 	check("the product page after", owner.page(product), []string{"Out of stock"}, []string{"Not counted yet"})
 	check("the dashboard after", owner.page("/dashboard"), []string{"1 product to restock"}, []string{"not counted yet"})
 	for _, path := range stores {

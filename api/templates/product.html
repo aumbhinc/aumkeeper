@@ -252,7 +252,6 @@ details.pack .body h3{font-size:15px;margin:14px 0 8px}
           <select class="in" id="pack" name="pack"><option value="0" data-units="1">Single {{ $v.Unit }}</option>{{ range $v.ReceivePacks }}<option value="{{ .ID }}" data-units="{{ .Units }}" data-name="{{ .Name }}">{{ .Name }} ({{ .Units }} {{ $v.Unit }})</option>{{ end }}</select></div>
         <div data-receive><label class="f" for="vendorRef">Supplier reference <span class="hint">(optional: invoice or delivery number)</span></label><input class="in" id="vendorRef" name="vendorRef" maxlength="80"></div>
         {{ if $v.CanPrice }}<div data-receive><label class="f" for="packCost">Cost per <span id="costPer">{{ $v.Unit }}</span> ({{ currencySign }}) <span class="hint">(optional)</span></label><input class="in num" id="packCost" name="packCost" inputmode="decimal">{{ with $.Account.CostTaxHint }}<p class="muted">{{ . }}</p>{{ end }}</div>{{ end }}
-        {{ if $v.NotCounted }}<p class="full" data-receive>Receiving now sets stock to just this delivery. Count any units already on the shelf before receiving, or count the full total afterward.</p>{{ end }}
         <p class="full muted" data-receive id="receivePreview" aria-live="polite"></p>
         <div class="full"><label class="f" for="note">Note <span class="hint">(delivery number, what was damaged…)</span></label><input class="in" id="note" name="note" maxlength="500"></div>
       </div>
