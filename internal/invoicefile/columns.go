@@ -72,7 +72,7 @@ var headings = func() map[string]heading {
 		{heading{field: quantity, rank: 1, per: byCase}, "cases|number of cases|qty cases|cases qty"},
 		{heading{field: ordered}, "ordered|qty ordered|quantity ordered|ordered qty|ordered quantity|order qty|order quantity|units ordered|cases ordered"},
 		{heading{field: backOrdered}, "back ordered|backordered|back order|backorder|b o|bo|qty bo|bo qty|qty back ordered|qty backordered|quantity back ordered|quantity backordered|back ordered qty|backordered qty|back order qty|backorder qty|qty b o|b o qty"},
-		{heading{field: adjusted}, "discount|disc|discount amount|discount amt|disc amount|disc amt|discount percent|disc percent|discount rate|line discount|unit discount|case discount|deposit|deposits|bottle deposit|container deposit|deposit amount|crv|allowance|allowances|off invoice|promotion|promotions|promo|promotional allowance|rebate"},
+		{heading{field: adjusted}, "discount|disc|discount amount|discount amt|disc amount|disc amt|discount percent|disc percent|discount rate|line discount|trade discount|scheme|cash disc|less|unit discount|case discount|deposit|deposits|bottle deposit|container deposit|deposit amount|crv|allowance|allowances|off invoice|promotion|promotions|promo|promotional allowance|rebate"},
 		{heading{field: measured}, "uom|u m|um|unit of measure|unit"},
 		{heading{field: caseSize}, "pack|pack size|packsize|pack qty|pack quantity|case size|case pack|casepack|case qty|case quantity|case count|units per case|units case|units in case|units in a case|units per pack|per case|qty per case|quantity per case|items per case|pieces per case|pcs per case"},
 		{heading{field: cost}, "cost|price|rate|net cost|net price|your cost|your price|wholesale cost|wholesale price|invoice cost|invoice price"},
