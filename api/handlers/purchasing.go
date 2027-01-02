@@ -873,6 +873,8 @@ func (h *PurchasingHandler) pay(w http.ResponseWriter, r *http.Request, acct dom
 		h.order(w, r, id, http.StatusBadRequest, "Choose the account you paid from.", nil)
 	case errors.Is(err, repository.ErrPayMoreThanOwed):
 		h.order(w, r, id, http.StatusConflict, "That is more than is still owed on the bill, so nothing was recorded.", nil)
+	case errors.Is(err, repository.ErrBeforeBill):
+		h.order(w, r, id, http.StatusConflict, "This bill is dated after today. You can pay it on or after the bill date.", nil)
 	case errors.Is(err, repository.ErrPayPeriodClosed):
 		h.order(w, r, id, http.StatusConflict, "Your books are closed for today's date, so the payment can't be recorded. Reopen the period first.", nil)
 	case errors.Is(err, repository.ErrPayKeyUsed):

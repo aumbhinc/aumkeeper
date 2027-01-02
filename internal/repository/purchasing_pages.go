@@ -23,6 +23,7 @@ var (
 	ErrPayAmount         = errors.New("payment amount is out of range")
 	ErrPayAccount        = errors.New("pay from cash on hand, checking, savings, petty cash or a credit card")
 	ErrPayMoreThanOwed   = errors.New("the payment is more than is still owed on the bill")
+	ErrBeforeBill        = errors.New("transaction precedes bill")
 	ErrPayPeriodClosed   = errors.New("the books are closed for that date")
 	ErrPayKeyUsed        = errors.New("payment form key was used for another payment")
 	ErrBillNotOnPurchase = errors.New("that bill is not on this order")
@@ -250,6 +251,8 @@ func PaySupplierBill(ctx context.Context, pool *pgxpool.Pool, ws int, poID int64
 	switch {
 	case errors.Is(err, accounting.ErrOverpayment):
 		return SupplierPayResult{}, ErrPayMoreThanOwed
+	case errors.Is(err, accounting.ErrBeforeBill):
+		return SupplierPayResult{}, ErrBeforeBill
 	case errors.Is(err, accounting.ErrPeriodClosed):
 		return SupplierPayResult{}, ErrPayPeriodClosed
 	case errors.Is(err, accounting.ErrReplayConflict):
