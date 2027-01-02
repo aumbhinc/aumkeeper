@@ -282,4 +282,101 @@ func TestPickupPaidHandoff(t *testing.T) {
 		WHERE i.order_id = $1 AND j.posted`, third).Scan(&issues); err != nil || issues != 1 {
 		t.Fatalf("unpaid handoff posted %d invoice journals, want 1 (%v)", issues, err)
 	}
+
+	// 6. A paid handoff the books can't take is refused in plain words, with
+	// a next step that works, and writes nothing (#1369).
+	records := func(t *testing.T) string {
+		t.Helper()
+		var out string
+		if err := pool.QueryRow(ctx, `
+			SELECT concat_ws(' ',
+			  'invoices', (SELECT count(*) FROM invoices WHERE workspace_id = $1),
+			  'payments', (SELECT count(*) FROM invoice_payments WHERE workspace_id = $1),
+			  'paid', (SELECT sum(amount_paid) FROM invoices WHERE workspace_id = $1),
+			  'journals', (SELECT count(*) FROM accounting_journals WHERE workspace_id = $1),
+			  'lines', (SELECT count(*) FROM accounting_lines WHERE workspace_id = $1),
+			  'drawer', (SELECT count(*) FROM cash_drawer_movements WHERE workspace_id = $1),
+			  'stock', (SELECT sum(stock_quantity) FROM products WHERE workspace_id = $1),
+			  'stock moves', (SELECT count(*) FROM stock_movements WHERE workspace_id = $1),
+			  'pickup steps', (SELECT count(*) FROM pickup_events WHERE workspace_id = $1),
+			  'emails', (SELECT count(*) FROM pickup_notifications WHERE workspace_id = $1),
+			  'open orders', (SELECT count(*) FROM orders WHERE workspace_id = $1 AND status = 'open'))`, ws).Scan(&out); err != nil {
+			t.Fatal(err)
+		}
+		return out
+	}
+	payForm := func(id int, method, event string) url.Values {
+		t.Helper()
+		return url.Values{"action": {"paid"}, "version": {strconv.Itoa(version(id))}, "event": {event}, "method": {method}, "due": {"500"}}
+	}
+	// refused submits form and checks the answer, the message and that no
+	// record changed. It reports every miss, so one run shows them all.
+	refused := func(t *testing.T, id int, form url.Values, notice string, says ...string) {
+		t.Helper()
+		before := records(t)
+		rec := send(office, id, form)
+		if after := records(t); after != before {
+			t.Errorf("the refusal changed records:\n was %s\n now %s", before, after)
+		}
+		if m := read(id); m.stage != "ready" || m.status != domain.OrderStatusOpen {
+			t.Errorf("the refusal moved the order: %+v", m)
+		}
+		want := queue + "?notice=" + notice + "#pickup-" + strconv.Itoa(id)
+		if got := rec.Header().Get("Location"); rec.Code != http.StatusSeeOther || got != want {
+			t.Errorf("paid handoff: got %d %q %q, want a redirect to %s", rec.Code, got, strings.TrimSpace(rec.Body.String()), want)
+		}
+		page := html.UnescapeString(office.page(queue + "?notice=" + notice))
+		for _, text := range says {
+			if !strings.Contains(page, text) {
+				t.Errorf("the queue does not say %q", text)
+			}
+		}
+	}
+	invoice := func(id int) string {
+		t.Helper()
+		office.do(http.MethodPost, "/invoices", url.Values{"order": {strconv.Itoa(id)}})
+		var inv int
+		if err := pool.QueryRow(ctx, "SELECT id FROM invoices WHERE order_id = $1", id).Scan(&inv); err != nil {
+			t.Fatalf("invoice for order %d: %v", id, err)
+		}
+		return strconv.Itoa(inv)
+	}
+
+	// The order's only invoice was voided.
+	voided := place(1)
+	ready(voided)
+	office.expect(http.MethodPost, "/invoices/"+invoice(voided)+"/status", url.Values{"status": {"void"}}, "/invoices", "done", "void")
+	t.Run("voided invoice", func(t *testing.T) {
+		refused(t, voided, payForm(voided, "cash", "paid-handoff-voided-01"), "invoicevoided",
+			"This order's invoice was voided", "can't have a second one", "Nothing changed.", "tick \"Hand over unpaid\"")
+	})
+	// The next step it names works: nothing is paid or posted.
+	posted := read(voided)
+	step(voided, "collect", "unpaid", "1", "reason", "Paid $5.00 cash, invoice voided")
+	if m := read(voided); m.stage != "collected" || m.invoices != 1 || m.payments != 0 || m.journals != posted.journals {
+		t.Fatalf("handover after the voided-invoice refusal: %+v", m)
+	}
+
+	// The books are closed for today: an order with no invoice yet, and one
+	// already invoiced.
+	fresh, billed := place(1), place(1)
+	ready(fresh)
+	ready(billed)
+	invoice(billed)
+	if err := repository.NewBooksLock(repository.New(pool)).Close(ctx, ws, owner.User.ID, time.Now().AddDate(0, 0, 1)); err != nil {
+		t.Fatal(err)
+	}
+	closedSays := []string{"The books are closed for today's date", "Nothing changed.", "The owner can reopen the books on the Ledger page"}
+	freshForm, billedForm := payForm(fresh, "cash", "paid-handoff-closed-01"), payForm(billed, "card", "paid-handoff-closed-02")
+	t.Run("books closed, no invoice", func(t *testing.T) { refused(t, fresh, freshForm, "booksclosed", closedSays...) })
+	t.Run("books closed, invoiced", func(t *testing.T) { refused(t, billed, billedForm, "booksclosed", closedSays...) })
+	// The next step it names works: reopen, then the same submit goes through.
+	office.expect(http.MethodPost, "/ledger/reopen-books", url.Values{"reason": {"Finish today's pickups"}}, "/ledger", "done", "reopened")
+	office.expect(http.MethodPost, queue+"/"+strconv.Itoa(fresh), freshForm, queue, "notice", "paid")
+	office.expect(http.MethodPost, queue+"/"+strconv.Itoa(billed), billedForm, queue, "notice", "paid")
+	for _, id := range []int{fresh, billed} {
+		if m := read(id); m.invoices != 1 || m.payments != 1 || m.paid != 5 || m.stage != "collected" {
+			t.Fatalf("after reopening the books: %+v", m)
+		}
+	}
 }
