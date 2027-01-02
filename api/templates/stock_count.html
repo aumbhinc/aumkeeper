@@ -312,7 +312,7 @@ textarea.sc-note{min-height:112px;resize:vertical}
     <label class="sc-toggle"><input type="checkbox" id="scan-adds"><span>Count by scanning<span class="sc-sub">Each scan adds 1, or all the units for a pack barcode</span></span></label>
     <p role="status" id="scan-status"></p>
   </section>
-  <form class="sc-ask" id="learn" aria-labelledby="learn-title" hidden>
+  <form method="post" action="/products/counts/learn" class="sc-ask" id="learn" aria-labelledby="learn-title" hidden>
     <h2 id="learn-title">New barcode</h2>
     <p class="sc-lead">Say what <b id="learn-code"></b> is once, and every scan after this counts it.</p>
     <p class="sc-banner soon" id="learn-odd" hidden>This doesn't look like a whole barcode. Scan it again if you can.</p>
